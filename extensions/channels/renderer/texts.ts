@@ -7,6 +7,7 @@ import type { PaneEmblem, PickItem, PickSpec } from '../../../app/renderer/ext-a
 import type { ChannelSummary, MemberInfo } from '../daemon/requests.ts'
 import { GROUP_IDS, GROUP_LABELS, channelGroupFolds, createGroupFolds, groupChannels, type GroupFolds, type GroupId } from './channel-groups.ts'
 import { isRoomName } from '../rules.ts'
+import { NOTIFY_LABEL, type NotifyLevel } from './notify-rules.ts'
 import { membersCount, type EmblemReader, type MembersAnswer } from './view-model.ts'
 
 /** The picker's icon for a channel row, and the icons of the menus (names of app/renderer/icons.ts: the core's table). */
@@ -507,11 +508,11 @@ export const MEMBER_MENU_ROW_ID: Record<Exclude<MemberMenuEntry, 'sep' | { headi
   go: 'channels.go-tab', peek: 'channels.peek-tab', emblem: 'channels.emblem', copy: 'channels.copy-pane-link',
 }
 
-export type ChannelMenuId = 'join' | 'members' | 'toEnd' | 'star' | 'mute' | 'unmute' | 'remove' | 'poll' | 'link' | 'channelLink' | 'move' | 'closePane' | 'close' | 'reopen'
+export type ChannelMenuId = 'join' | 'members' | 'toEnd' | 'star' | 'notifyAll' | 'notifyMine' | 'notifyOff' | 'mute' | 'unmute' | 'remove' | 'poll' | 'link' | 'channelLink' | 'move' | 'closePane' | 'close' | 'reopen'
 
 /** The stable menu-row id of each row of the channel's menu (a row that runs a command of the extension has its id). */
 export const CHANNEL_MENU_ROW_ID: Record<ChannelMenuId, string> = {
-  join: 'channels.join', members: 'channels.members', toEnd: 'channels.to-end', star: 'channels.star', mute: 'channels.mute',
+  join: 'channels.join', members: 'channels.members', toEnd: 'channels.to-end', star: 'channels.star', notifyAll: 'channels.notify-all', notifyMine: 'channels.notify-mine', notifyOff: 'channels.notify-off', mute: 'channels.mute',
   unmute: 'channels.unmute', remove: 'channels.remove', poll: 'channels.poll', link: 'channels.copy-pane-link',
   channelLink: 'channels.copy-channel-link', move: 'channels.move', closePane: 'channels.close-pane', close: 'channels.close', reopen: 'channels.reopen',
 }
@@ -531,7 +532,7 @@ export const CHANNEL_MENU_SAME_AS: Partial<Record<ChannelMenuId, 'pane.copy-link
  * What the pane knows that the daemon does not: whether the members column is open now, and the star: `star` is present only
  * where the host can star (`on` is the channel's CURRENT state); without it the menu has no star row.
  */
-export interface ChannelMenuView { membersOpen: boolean; star?: { on: boolean } }
+export interface ChannelMenuView { membersOpen: boolean; star?: { on: boolean }; notify?: NotifyLevel }
 
 /** The star's rows of the channel's menu and the words of its buttons (the popover's too). */
 export const STAR_TEXT = {
@@ -561,6 +562,11 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
   if (count > 0) rows.push({ id: 'members', icon: 'sidebar-simple', label: PANE_TEXT.members, checked: view.membersOpen })
   rows.push({ id: 'toEnd', icon: 'arrow-line-down', label: PANE_TEXT.toEnd })
   if (view.star) rows.push(view.star.on ? { id: 'star', icon: 'star-fill', label: STAR_TEXT.take } : { id: 'star', icon: 'star', label: STAR_TEXT.put })
+  // The desktop notification of this channel (window-local): three rows, the current one checked. Only where the host can notify.
+  if (view.notify) {
+    const pick = (id: 'notifyAll' | 'notifyMine' | 'notifyOff', level: NotifyLevel): ChannelMenuEntry => ({ id, icon: 'bell', label: NOTIFY_LABEL[level], checked: view.notify === level })
+    rows.push(pick('notifyAll', 'all'), pick('notifyMine', 'mine'), pick('notifyOff', 'off'))
+  }
   if (!closed) {
     rows.push({ id: 'mute', icon: ICON.mute, label: 'Calar agente…', group: 'agent', ...(nobody ? { disabled: true } : {}) })
     if (muted > 0) rows.push({ id: 'unmute', icon: ICON.unmute, label: 'Devolver a voz…', group: 'agent' })

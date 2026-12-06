@@ -1,0 +1,83 @@
+// The desktop notification of a speech addressed to the person (channels): the wiring. A line (or a poll) for her, or a ❓ an
+// agent put on a speech of hers, becomes a system notification when the window is out of focus or that channel's pane is not in
+// front; the per-channel level and the coalescing are in notify-rules.ts. Cost: one listener per event kind for the whole app and
+// one timer that exists only while a notification waits its window; nothing per channel, per agent or per pane at rest.
+import type { Disposable, TetherUi } from '../../../app/renderer/ext-api.ts'
+import type { LineEvent, PollEvent } from '../daemon/fanout.ts'
+import { reactionKey } from '../rules.ts'
+import { channelPaneId } from '../manifest.ts'
+import { firstLineOf } from '../mark-board.ts'
+import type { Marks } from './marks.ts'
+import { createCoalescer, isForPerson, isSpeechOfOthers, readNotifyLevel, shouldNotify, type Hit, type Toast } from './notify-rules.ts'
+import { DEFAULT_MODERATOR_NAME } from './view-model.ts'
+
+export interface NotifyDeps {
+  nameOf(channelId: string): string
+  /** Goes to a speech of a channel (the pane comes forward and shows it). */
+  openSpeech(channelId: string, seq: number): boolean
+}
+
+const storage = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
+
+export function createNotifier(ui: TetherUi, marks: Marks, deps: NotifyDeps): Disposable[] {
+  const coalescer = createCoalescer(deps.nameOf)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let disposed = false
+  const live = new Set<Notification>()
+
+  const moderator = (): string => ui.settings.get<string>('moderatorName') ?? DEFAULT_MODERATOR_NAME
+  const windowFocused = (): boolean => document.hasFocus() && document.visibilityState === 'visible'
+  const paneShown = (channelId: string): boolean => ui.panes.activeId() === channelPaneId(channelId)
+
+  const show = (t: Toast): void => {
+    if (typeof Notification === 'undefined') return
+    try {
+      const n = new Notification(t.title, { body: t.body, tag: `tether-channel-${t.channelId}`, silent: false })
+      live.add(n)
+      n.onclick = () => { live.delete(n); n.close(); try { window.focus() } catch { /* nothing to raise */ } deps.openSpeech(t.channelId, t.seq) }
+      n.onclose = () => { live.delete(n) }
+    } catch (e) { console.error('channels notification', e) }
+  }
+
+  const arm = (): void => {
+    if (timer || disposed) return
+    const left = coalescer.nextIn(Date.now())
+    if (left === undefined) return
+    timer = setTimeout(() => {
+      timer = undefined
+      if (disposed) return
+      for (const t of coalescer.due(Date.now())) show(t)
+      arm()
+    }, left + 20)
+  }
+
+  const hit = (h: Hit): void => {
+    const t = coalescer.offer(h, Date.now())
+    if (t) show(t)
+    else arm()
+  }
+
+  const hear = (ev: LineEvent | PollEvent): void => {
+    const line = ev.line
+    const level = readNotifyLevel(storage(), ev.channelId)
+    if (level === 'off') return
+    const fromOthers = isSpeechOfOthers(line)
+    if (!shouldNotify({ level, forPerson: isForPerson(line, moderator()), fromOthers, windowFocused: windowFocused(), paneShown: paneShown(ev.channelId) })) return
+    const text = line.kind === 'poll' && line.poll ? line.poll.question : line.body
+    hit({ channelId: ev.channelId, who: line.from.name, seq: line.seq, snippet: firstLineOf(text) })
+  }
+
+  const asked = (channelId: string, asks: readonly { on: number; emoji: string; by: string }[]): void => {
+    const level = readNotifyLevel(storage(), channelId)
+    if (!shouldNotify({ level, forPerson: true, fromOthers: true, windowFocused: windowFocused(), paneShown: paneShown(channelId) })) return
+    for (const a of asks) if (reactionKey(a.emoji) === reactionKey('❓')) hit({ channelId, who: a.by, seq: a.on, snippet: '❓ pergunta sobre a sua fala' })
+  }
+
+  return [
+    ui.daemon.onEvent<LineEvent>('line', hear),
+    ui.daemon.onEvent<PollEvent>('poll', ev => { if (ev.line.kind === 'poll') hear(ev) }),
+    marks.onNewAsks(asked),
+    { dispose: () => { disposed = true; if (timer) clearTimeout(timer); timer = undefined; for (const n of live) { n.onclick = null; n.close() } live.clear() } },
+  ]
+}
+

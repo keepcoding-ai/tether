@@ -47,6 +47,8 @@ export interface Marks {
   /** A channel's pane appeared or went: its tab and seal are drawn (or taken down) again. */
   paneChanged(channelId: string): void
   onDidChange(listener: () => void): Disposable
+  /** Reactions that ask her which were not there before (a new ❓ or ❌ on a speech of hers): the desktop notification hears them. */
+  onNewAsks(listener: (channelId: string, asks: readonly Ask[]) => void): Disposable
 }
 
 export interface MarksDeps {
@@ -58,11 +60,14 @@ export interface MarksDeps {
 export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
   const board = new MarkBoard()
   const listeners = new Set<() => void>()
+  const askListeners = new Set<(channelId: string, asks: readonly Ask[]) => void>()
   const dirty = new Set<string>()
   const seals = new Map<string, AttentionHandle>()
   /** Channels whose newest page was read. */
   const known = new Set<string>()
   const sent = new Map<string, number>()
+  /** Channels whose asks were read at least once: the first read is the state of the world, not news. */
+  const askSeen = new Set<string>()
   let syncTimer: ReturnType<typeof setTimeout> | undefined
   let syncing = false
   let again = false
@@ -121,10 +126,15 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
     try {
       const r = await ui.daemon.request<{ asks: Ask[]; polls?: PollOwed[] }>('asks', { channel: channelId })
       if (disposed) return
+      const before = new Set(board.asksOf(channelId).map(a => a.seq))
       // Both sets are replaced (no short circuit).
       const asksChanged = board.setAsks(channelId, r.asks)
       const owedChanged = board.setOwed(channelId, r.polls ?? [])
       if (asksChanged || owedChanged) schedule(channelId)
+      // Only what came after the first read of the channel is news (the reconcile at start is not).
+      const fresh = asksChanged && known.has(channelId) && askSeen.has(channelId) ? board.asksOf(channelId).filter(a => !before.has(a.seq)) : []
+      askSeen.add(channelId)
+      if (fresh.length > 0) for (const l of [...askListeners]) { try { l(channelId, fresh) } catch (e) { console.error('channels asks listener', e) } }
     } catch { /* the next reaction or sync asks again */ }
   }
 
@@ -198,7 +208,7 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
     ui.daemon.onEvent<ReactionEvent>('reaction', onReaction),
     ui.daemon.onEvent<PollEvent>('poll', onPoll),
     ui.daemon.onEvent('channel', syncSoon),
-    { dispose: () => { disposed = true; if (syncTimer) clearTimeout(syncTimer); for (const h of seals.values()) h.resolve(); seals.clear(); listeners.clear() } },
+    { dispose: () => { disposed = true; if (syncTimer) clearTimeout(syncTimer); for (const h of seals.values()) h.resolve(); seals.clear(); listeners.clear(); askListeners.clear() } },
   ]
   void sync()
 
@@ -243,5 +253,6 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
     },
     paneChanged: channelId => schedule(channelId),
     onDidChange: listener => { listeners.add(listener); return { dispose: () => { listeners.delete(listener) } } },
+    onNewAsks: listener => { askListeners.add(listener); return { dispose: () => { askListeners.delete(listener) } } },
   }
 }

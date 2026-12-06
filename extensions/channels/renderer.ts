@@ -8,6 +8,7 @@ import { holds } from './renderer/holds.ts'
 import { channelEmbeds } from './renderer/embed.ts'
 import { createMarks } from './renderer/marks.ts'
 import { createMenus } from './renderer/menus.ts'
+import { createNotifier } from './renderer/notify.ts'
 import { createStatus } from './renderer/status.ts'
 import { failedDialog, refusalWords } from './renderer/texts.ts'
 
@@ -82,6 +83,7 @@ export function activate(ui: TetherUi): Disposable[] {
     links,
     ...directory.disposables, ...marks.disposables, ...panes.disposables,
     ...createStatus(ui, marks, directory.list),
+    ...createNotifier(ui, marks, { nameOf: id => directory.list().find(c => c.id === id)?.name ?? id, openSpeech: (id, seq) => panes.openSpeech(id, seq) }),
     ...createCommands(ui, { open: panes.open, directory }),
     ...createMenus(ui, directory, panes.open, panes.openAtDesk),
     ...holds(ui, directory.memberIds),

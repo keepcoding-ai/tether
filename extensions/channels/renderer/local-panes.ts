@@ -12,6 +12,7 @@ import { channelEmbeds, type EmbeddedChannel, type EmbedOptions } from './embed.
 import { createBusyBoard } from './busy-board.ts'
 import type { ChannelHost } from './host.ts'
 import type { Marks } from './marks.ts'
+import { readNotifyLevel, writeNotifyLevel } from './notify-rules.ts'
 import { FIVE } from './reactions.ts'
 
 export interface ChannelPanes {
@@ -29,6 +30,8 @@ export interface ChannelPanes {
   openSpeech(channel: string, seq: number): boolean
 }
 
+const windowStorage = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
+
 /** The app as the channel's view sees it: every member is the app's own call, unchanged. */
 export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => readonly ChannelSummary[]): ChannelHost {
   // Attaching files (A1): main looks at the files and stages a pasted print; the daemon copies them on `say`.
@@ -38,6 +41,7 @@ export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => 
     onEvent: (name, listener) => ui.daemon.onEvent(name, listener),
     marks,
     channels: channelList,
+    notify: { get: id => readNotifyLevel(windowStorage(), id), set: (id, level) => writeNotifyLevel(windowStorage(), id, level) },
     star: (channelId, on) => channelEmbeds.star(channelId, on),
     agent: id => ui.agents.get(id),
     busy: createBusyBoard(ui),

@@ -1948,6 +1948,7 @@ export function createChannelViews(host: ChannelHost) {
         members: () => this.toggleMembers(),
         toEnd: () => this.toEnd(),
         star: () => { if (star) void this.starChannel(!star.on) },
+        notifyAll: () => host.notify?.set(channel, 'all'), notifyMine: () => host.notify?.set(channel, 'mine'), notifyOff: () => host.notify?.set(channel, 'off'),
         poll: () => this.openPollForm(),
         mute: ask(CMD.mute), unmute: ask(CMD.unmute), remove: ask(CMD.remove), close: ask(CMD.close), reopen: ask(CMD.reopen),
         link: () => host.copyLink(paneId),
@@ -1958,7 +1959,7 @@ export function createChannelViews(host: ChannelHost) {
       const rowOf = (e: ChannelMenuEntry): ContextMenuRow =>
         e === 'sep' || 'heading' in e ? e
           : { id: CHANNEL_MENU_ROW_ID[e.id], ...(CHANNEL_MENU_SAME_AS[e.id] ? { sameAs: CHANNEL_MENU_SAME_AS[e.id]! } : {}), ...(e.group ? { group: e.group } : {}), icon: e.icon, label: e.label, run: run[e.id], ...(e.danger ? { danger: true } : {}), ...(e.checked !== undefined ? { checked: e.checked } : {}), ...(e.disabled ? { disabled: true } : {}) }
-      const entries = channelMenu(answer.channel, answer, { membersOpen: this.sideShown(), ...(star ? { star } : {}) })
+      const entries = channelMenu(answer.channel, answer, { membersOpen: this.sideShown(), ...(star ? { star } : {}), ...(host.notify ? { notify: host.notify.get(channel) } : {}) })
       if (this.kind === 'pane') return entries.map(rowOf)
       // Embedded: no tab to link, move or close (and no members' toggle when the column lives in the host); "Abrir como guia"
       // opens the channel's tab, or brings the one that exists forward (P3).
