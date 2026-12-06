@@ -2,10 +2,13 @@
 // every list of the app and its extensions, so the same agent reads the same everywhere. A tight place takes the compact
 // form: the emblem or letter at full size and the engine as a small seal on its corner.
 import { ICON_NAMES, icon, type IconName } from './icons.ts'
-import { emblemBadge } from './tab-emblems.ts'
+import { emblemBadge, emblemOfPanel } from './tab-emblems.ts'
 import { identityLabel, identityOf, type Identity, type IdentityInput, type IdentityMark } from './agent-identity-rules.ts'
+import { hueOf } from './agent-hue.ts'
+import { agentRowOf, type AgentRowInput, type RowSeal } from './agent-row-rules.ts'
 
 export { identityOf, letterOf, type Identity, type IdentityInput } from './agent-identity-rules.ts'
+export { agentRowOf, stateSeals, tabSeals, type AgentRowInput, type RowSeal } from './agent-row-rules.ts'
 
 export interface MarkOptions {
   /** The engine as a seal on the mark's corner, for a place that cannot hold the pair side by side. */
@@ -91,4 +94,66 @@ export function identityView(input: IdentityInput, opts: MarkOptions = {}): HTML
   name.textContent = id.name
   root.append(identityMark(id, opts), name)
   return root
+}
+
+/** One seal of a row: its icon (else the state's dot and word, else the owner's letter), tooltip and tone. */
+export function rowSeal(seal: RowSeal): HTMLElement {
+  const el = document.createElement('span')
+  el.className = 'arow-seal'
+  el.dataset.seal = seal.kind
+  el.dataset.tone = seal.tone
+  if (seal.state) el.dataset.state = seal.state
+  if (seal.icon) {
+    el.append(icon((ICON_NAMES as readonly string[]).includes(seal.icon) ? seal.icon as IconName : 'circle'))
+  } else if (seal.kind === 'state') {
+    const dot = document.createElement('span')
+    dot.className = 'arow-dot'
+    el.append(dot, seal.text ?? '')
+  } else {
+    if (seal.agent) el.style.setProperty('--aid-hue', String(hueOf(seal.agent)))
+    el.append(seal.text ?? '')
+  }
+  el.title = seal.tip
+  el.setAttribute('role', 'img')
+  el.setAttribute('aria-label', seal.tip)
+  return el
+}
+
+/** The seals of a row, in their order (agent-row-rules.ts); empty when there are none. */
+export function rowSeals(seals: readonly RowSeal[]): HTMLElement {
+  const box = document.createElement('span')
+  box.className = 'arow-seals'
+  box.append(...seals.map(rowSeal))
+  return box
+}
+
+/**
+ * The line that names an agent in a list: `{engine}{emblem|letter} {name} … {seals}`. Identity on the left, the agent's state
+ * (and its tab's, when given) on the right, all read from its slot (agent-row-rules.ts agentRowOf): a list with no tab draws
+ * the same line. `nameEl` lets a list keep its own name element (its class, its italics); absent: plain text.
+ */
+export function agentRow(input: AgentRowInput, now: number, nameEl?: HTMLElement): HTMLElement {
+  const m = agentRowOf(input, now)
+  const root = document.createElement('span')
+  root.className = 'arow'
+  root.dataset.mark = m.identity.mark.type
+  const name = nameEl ?? document.createElement('span')
+  name.classList.add('aid-name')
+  if (!nameEl) name.textContent = m.identity.name
+  root.title = identityLabel(m.identity)
+  root.append(identityMark(m.identity), name, rowSeals(m.seals))
+  return root
+}
+
+/** Where a list finds a profile's extensions (`profile.extensions`, by profile id); computer use reads them. */
+export type ProfileExtensionsOf = (profileId: string) => Record<string, unknown> | undefined
+
+/** A row's input from the slot the renderer holds: the emblem the agent wears now and its profile's extensions. */
+export function slotRowInput(slot: AgentRowInput['slot'], profileExtensions?: ProfileExtensionsOf, extra: Partial<AgentRowInput> = {}): AgentRowInput {
+  return {
+    slot,
+    emblem: emblemOfPanel(slot.slotId),
+    profileExtensions: slot.profileId ? profileExtensions?.(slot.profileId) : undefined,
+    ...extra,
+  }
 }
