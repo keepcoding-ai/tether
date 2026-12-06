@@ -123,7 +123,8 @@ test('Processos M5: groups by owner, port conflict as a request, the problem det
     assert.equal(late.dot, 'warn')
 
     // ---- the list groups by owner (the CLI's runs are the shell user's, an agent's group per label): each with its summary ----
-    const snap = await pad()
+    // tetherd's first memory sample comes ~5 s after a spawn (MEMORY_INTERVAL_MS): the summary gains its MB then.
+    const snap = await until("kai's summary with its memory", async () => { const p = await pad(); return p.groups.find(g => g.title === 'kai')?.summary.includes('MB') ? p : undefined })
     assert.equal(snap.groups.length, 2)
     const kai = snap.groups.find(g => g.title === 'kai')!
     const shell = snap.groups.find(g => g.title !== 'kai')!

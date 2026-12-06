@@ -416,7 +416,8 @@ describe('computer control: ComputerControl, ComputerLog and the export', () => 
       assert.equal((await t.mcp.call('B', 'ComputerLog', { shot: name })).isError, true, 'another slot cannot read it')
       const ex = data(await t.mcp.call('A', 'ComputerLog', { export: true }))
       assert.equal(ex.exported, true)
-      assert.equal(ex.shots, 1)
+      // The screenshot's image and the small capture the tether takes by itself after the click (it changes the screen).
+      assert.equal(ex.shots, 2)
       assert.ok(existsSync(ex.path))
       assert.ok(ex.path.startsWith(exportDirOf(h)))
       assert.equal((await t.mcp.call('A', 'ComputerLog', { limit: 0 })).isError, true)

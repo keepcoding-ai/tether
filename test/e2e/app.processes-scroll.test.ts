@@ -3,7 +3,7 @@
 // (hidden window, private home and pipe), a REAL tetherd and a REAL tether-procd. Enough processes (each with a port) are
 // started through the CLI to make "Processos" and "Portas" scroll; the list is scrolled down and changes the person did not
 // ask for come:
-//   - a process event (a use taken and released by another agent): its row changes, the list stays;
+//   - a process event (another agent notes what the process is for: the row's tip changes): its row changes, the list stays;
 //   - the pad hidden and shown again;
 // and the position (scrollTop) and the keyboard's place stay put, even on the row that changed. Each view keeps its own
 // position across a switch. The minute's clock writes the time cells only (app.perf-processes-pad counts it).
@@ -25,7 +25,7 @@ type Box = { top: number; scrollHeight: number; clientHeight: number }
 declare const window: {
   __tether: {
     connection(): { connected: boolean; pid?: number } | undefined
-    processesPad(): { visible: boolean; view: string; groups: { rows: { name: string; people: string }[] }[]; ports: { port: number }[]; stats: { stats: { bound: number; created: number } } } | null
+    processesPad(): { visible: boolean; view: string; groups: { rows: { name: string; title: string }[] }[]; ports: { port: number }[]; stats: { stats: { bound: number; created: number } } } | null
     processesOpenPad(): void
     processesPadExpand(owner?: string): void
     runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
@@ -94,7 +94,7 @@ test('processes pad: the list stays where it was on a redraw, in Processos and i
       return b ? { top: b.scrollTop, scrollHeight: b.scrollHeight, clientHeight: b.clientHeight } : null
     }, await scroller())
     const scrollTo = async (top: number): Promise<void> => { await win.evaluate(([sel, t]) => { (document.querySelector(sel as string) as { scrollTop: number }).scrollTop = t as number }, [await scroller(), top] as const) }
-    const rowOf = async (name: string): Promise<{ name: string; people: string } | undefined> => (await pad()).groups.flatMap(g => g.rows).find(r => r.name === name)
+    const rowOf = async (name: string): Promise<{ name: string; title: string } | undefined> => (await pad()).groups.flatMap(g => g.rows).find(r => r.name === name)
     /** "Portas" is a toggle of the pad's header. */
     const view = async (v: 'procs' | 'ports'): Promise<void> => {
       if ((await pad()).view === v) return
@@ -120,9 +120,14 @@ test('processes pad: the list stays where it was on a redraw, in Processos and i
       const names = (await pad()).groups.flatMap(g => g.rows).map(r => r.name).filter(n => n !== but)
       return names[Math.floor(names.length / 2)]!
     }
-    /** The keyboard on a row's "Ver saída", as Tab does it (no scroll of its own). */
-    const focusOutput = (name: string): Promise<void> => win.evaluate(sel => { (document.querySelector(sel) as unknown as { focus(o: object): void }).focus({ preventScroll: true }) },
-      `${PAD} .pr-r[data-proc="${name}"] button[data-action="output"]`)
+    /** The keyboard on a row's "Ver saída", as the keyboard gets there (no scroll of its own): the row first (its actions show
+     *  while it holds the focus, modelo das pranchetas), then Tab to the button. */
+    const focusOutput = (name: string): Promise<void> => win.evaluate(n => {
+      type F = { focus(o: object): void; closest(s: string): F | null; querySelector(s: string): F | null }
+      const box = document.querySelector(`#pads div[data-pad="processes.list"] .pr-r[data-proc="${n}"]`) as unknown as F
+      box.closest('.rpad-row')!.focus({ preventScroll: true })
+      box.querySelector('button[data-action="output"]')!.focus({ preventScroll: true })
+    }, name)
     const focused = (): Promise<string> => win.evaluate(() => {
       const a = document.activeElement
       return `${a?.closest?.('.pr-r')?.dataset.proc ?? ''}/${a?.dataset?.action ?? ''}`
@@ -137,16 +142,16 @@ test('processes pad: the list stays where it was on a redraw, in Processos and i
     const procs = JSON.parse(await ok(['proc', 'ls', '--json'])) as ProcState[]
     for (const p of procs) if (p.pid) seen.add(p.pid)
     await win.evaluate(() => window.__tether.processesPadExpand())
-    await until('the rows are up', async () => (await pad()).groups.flatMap(g => g.rows).length > 0 && (await box())!.scrollHeight > COUNT * 90)
+    await until('the rows are up', async () => (await pad()).groups.flatMap(g => g.rows).length > 0 && (await box())!.scrollHeight > COUNT * 40)
 
     // ---- Processos: a process event (a use by another agent) on a row in view, and the pad shown again ----
     let changed = ''
     const procsAt = await holdsAcross('Processos, process event', async () => {
       changed = await middleRow()
       await focusOutput(changed)
-      await ok(['proc', 'use', changed, '10m', 'e2e do scroll', '--as', 'kai'])
+      await ok(['proc', 'note', changed, '--purpose', 'e2e do scroll', '--as', 'kai'])
     }, async () => {
-      await until('the use shows on the row', async () => (await rowOf(changed))?.people.includes('em uso por'))
+      await until('the note shows on the row', async () => (await rowOf(changed))?.title === 'e2e do scroll')
       assert.equal(await focused(), `${changed}/output`, 'the keyboard stayed on the row that changed')
     })
     await win.evaluate(() => window.__tether.togglePad('processes.list'))
@@ -162,8 +167,8 @@ test('processes pad: the list stays where it was on a redraw, in Processos and i
     await focusOutput(other)
     assert.equal(await focused(), `${other}/output`)
     const topBefore = (await box())!.top
-    await ok(['proc', 'release', changed, '--as', 'kai'])
-    await until('the use ended on the row', async () => (await rowOf(changed))?.people.includes('em uso por') === false)
+    await ok(['proc', 'note', changed, '--purpose', 'e2e do scroll, de novo', '--as', 'kai'])
+    await until('the second note on the row', async () => (await rowOf(changed))?.title === 'e2e do scroll, de novo')
     assert.equal(await focused(), `${other}/output`, 'the focus was lost on a change')
     assert.equal((await box())!.top, topBefore, 'the focused control scrolled the list')
 
