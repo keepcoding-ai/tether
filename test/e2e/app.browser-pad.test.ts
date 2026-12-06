@@ -281,9 +281,9 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     // "Liberar": the ghost's closed tab to the Lixeira; "Restaurar" brings it back
     await row(`g:${GHOST}`).hover()
     await row(`g:${GHOST}`).locator('.rpad-release').click()
-    v = await until('in the Lixeira', async () => { const x = await pad(); return x.header === '3 abertas · 0 fechadas · 1 na lixeira' ? x : undefined })
+    // The header follows the adapter's answer and the list the history's event: both land within a frame or two.
+    v = await until('in the Lixeira, its group gone (nothing left in it)', async () => { const x = await pad(); return x.header === '3 abertas · 0 fechadas · 1 na lixeira' && !group(x, GHOST) ? x : undefined })
     assert.equal(v.trash, 'Lixeira · 1')
-    assert.equal(group(v, GHOST), undefined, 'nothing left in its group: the group goes')
     await win.locator(`${PAD} .rpad-trash-btn`).click()
     await win.locator(`${PAD} .rpad-trash .rpad-restore`).first().click()
     await until('restored', async () => (await pad()).header === '3 abertas · 1 fechada · 0 na lixeira')
