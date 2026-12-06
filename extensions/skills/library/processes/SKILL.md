@@ -13,7 +13,7 @@ O tether guarda processos de fundo para você e para os outros agentes da máqui
 
 ## Fechar ou apagar
 
-Você cuida do ciclo de vida do que sobe. Parar (`proc stop`) é fechar: o processo fica no quadro, parado, com receita, histórico e logs, para você ou a pessoa subirem de novo. Use quando alguém vai voltar a ele. Apagar (`proc rm`, só de um parado) é para o que ninguém precisa mais: ele sai da vista de todos os agentes e vai para a reserva da pessoa, que pode restaurar. Parado ou apagado, ele some sozinho depois da retenção que a pessoa configurou (`resources.retentionDays`, 30 dias por padrão); um parado que alguém ainda usa (uso declarado ou pedido de espera em vigor) não some.
+Você cuida do ciclo de vida do que sobe. Parar (`proc stop`) é fechar: o processo fica no quadro, parado, com receita, histórico e logs, para você ou a pessoa subirem de novo. Use quando alguém vai voltar a ele. Apagar (`proc rm`, só de um parado) é para o que ninguém precisa mais: ele sai da vista de todos os agentes e vai para a lixeira da pessoa (a "Lixeira" da prancheta Processos), que pode restaurar até expirar ou esvaziar na hora. Parado ou na lixeira, ele some sozinho depois da retenção que a pessoa configurou (`resources.retentionDays`, 30 dias por padrão); um parado que alguém ainda usa (uso declarado ou pedido de espera em vigor) não some. Na prancheta, um parado há mais de 7 dias mostra quando expira ("expira em 12 dias"), e "Liberar" no grupo de um agente manda os parados dele para a lixeira.
 
 ## Como chamar o tether
 
@@ -31,7 +31,7 @@ Tudo passa pela CLI do tether, em qualquer shell: `node "$TETHER_CLI" proc …` 
 | depender dele por um tempo | `proc use <nome> 30m "para quê"` (padrão 15m, até 60m; declarar de novo renova) |
 | terminou de depender | `proc release <nome>` |
 | parar ou reiniciar | `proc stop <nome> --reason "…"`, `proc restart <nome> --reason "…"` |
-| não precisa mais | `proc rm <nome>` (parado: sai do quadro para a reserva da pessoa) |
+| não precisa mais | `proc rm <nome>` (parado: sai do quadro para a lixeira da pessoa) |
 | entender uma falha | `proc history <nome>` e `proc logs <nome> [--tail N] [--since HH:MM]` |
 | detalhes | `proc info <nome>` |
 

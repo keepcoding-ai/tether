@@ -285,10 +285,12 @@ test('remote afar: a process row in the board says its record is read from afar,
     await page.waitForSelector('#conn.on', { timeout: 30_000 })
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1440, 900) })
     await page.evaluate(() => (window as unknown as { __tether: { runCommand(id: string): void } }).__tether.runCommand('processes.open'))
-    const row = '#pads div[data-pad="processes.list"] .pr-row[data-proc="web"]'
+    const row = '#pads div[data-pad="processes.list"] .pr-r[data-proc="web"]'
+    // The pad's groups (by agent) are folded by default: open them all to see the row.
+    await page.evaluate(() => (window as unknown as { __tether: { processesPadExpand(): void } }).__tether.processesPadExpand())
     await page.waitForSelector(row)
     const marks = (): Promise<{ text: string; label: string }[]> => page.evaluate((sel) =>
-      [...document.querySelectorAll(`${sel} .pr-afar`)].map((m) => ({ text: m.textContent ?? '', label: m.getAttribute('aria-label') ?? '' })), row)
+      [...document.querySelectorAll(`${sel} .pr-afar:not([hidden])`)].map((m) => ({ text: m.textContent ?? '', label: m.getAttribute('aria-label') ?? '' })), row)
     const until = async (what: string, fn: () => Promise<boolean>): Promise<void> => {
       const end = Date.now() + 20_000
       while (Date.now() < end) { if (await fn()) return; await page.waitForTimeout(150) }

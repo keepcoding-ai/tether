@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import {
   clampScroll, compareGroups, compareRecords, countWord, DEFAULT_WORDS, emptyQuestion, findSorted, formatBytes, groupSummary, headerText,
   insertSorted, isFiltering, locate, matchesView, prefixOf, releasableIds, removeSorted, type ResourceRecord, type ResourceWords, sameRecord,
-  sortedIndex, trashButtonText, viewIsDefault, visibleRows, windowOf,
+  sortedIndex, trashButtonText, viewIsDefault, windowOf, groupedLayout, uniformLayout, windowIn, shownRows, compareRecords as cmpRecords,
 } from '../../app/renderer/resource-pad-rules.ts'
 import { memoryAdapter, syntheticRecords } from '../fixtures/resource-pad/memory-adapter.ts'
 import { checkResourceAdapter } from './resource-pad.contract.ts'
@@ -78,15 +78,30 @@ test('virtual window: the rows in view plus the overscan, clamped to the list', 
   assert.deepEqual(windowOf(0, 280, 28, 3, 6), { start: 0, end: 3 })
   assert.deepEqual(windowOf(0, 0, 28, 5000, 6), { start: 0, end: 0 }, 'no room, no rows')
   assert.deepEqual(windowOf(0, 280, 28, 0, 6), { start: 0, end: 0 })
-  assert.equal(visibleRows(280, 28), 11)
+  assert.equal(shownRows(uniformLayout(28), 0, 280, 5000), 11)
   assert.equal(clampScroll(-5, 280, 28, 100), 0)
   assert.equal(clampScroll(5000, 280, 28, 100), 2520)
   assert.equal(clampScroll(NaN, 280, 28, 100), 0)
   // The DOM never holds more than the screen and twice the overscan.
   for (const top of [0, 1234, 55_555, 139_000]) {
     const s = windowOf(top, 600, 28, 5025, 6)
-    assert.ok(s.end - s.start <= visibleRows(600, 28) + 12)
+    assert.ok(s.end - s.start <= Math.ceil(600 / 28) + 1 + 12)
+    assert.deepEqual(windowIn(uniformLayout(28), top, 600, 5025, 6), s, 'the uniform layout is the same window')
   }
+})
+
+test('a group header of its own height: tops, the row at a height and the window, by arithmetic', () => {
+  // Three groups: open with 2 rows, folded, open with 3 rows. Headers 28 px, rows 96 px.
+  const prefix = prefixOf([3, 1, 4])
+  const l = groupedLayout(() => prefix, 28, 96)
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map(i => l.top(i)), [0, 28, 124, 220, 248, 276, 372, 468])
+  assert.equal(l.total(8), 564)
+  assert.deepEqual([0, 27, 28, 123, 124, 230, 250, 300, 563, 9999].map(px => l.at(px, 8)), [0, 0, 1, 1, 2, 3, 4, 5, 7, 7])
+  assert.deepEqual(windowIn(l, 0, 100, 8, 0), { start: 0, end: 2 })
+  assert.deepEqual(windowIn(l, 230, 40, 8, 1), { start: 2, end: 6 }, 'a folded header and the next one, the overscan around')
+  assert.equal(shownRows(l, 230, 40, 8), 2)
+  assert.deepEqual(windowIn(groupedLayout(() => [0], 28, 96), 0, 100, 0, 2), { start: 0, end: 0 })
+  assert.equal(cmpRecords('size')({ id: 'a', owner: 'o', state: 'active', title: 'a', at: 1, bytes: 10 }, { id: 'b', owner: 'o', state: 'active', title: 'b', at: 1, bytes: 20 }) > 0, true, 'size: the heaviest first')
 })
 
 test('groups as rows: a header, then the open group\'s items; locate maps a row back by binary search', () => {

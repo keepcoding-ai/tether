@@ -1,8 +1,9 @@
 // The "Processos" board groups "Pedem atenção" by an UNSEEN notice, shows when it ended as a relative date once it is not
 // today, and says who stopped a process and why. Against the real app (TETHER_TEST_EXTENSIONS=1, hidden window, private
 // home and pipe), a REAL tetherd and a REAL tether-procd:
-//   - a process that ends by itself while the pad is hidden: the board opens with it still in "Pedem atenção" (showing the
-//     pad clears nothing), and stays there; "Ver saída" is the look that moves it to "Parados" and clears the badge;
+//   - a process that ends by itself while the pad is hidden: the board opens with it still in "Pedem atenção" (its own group,
+//     first; showing the pad clears nothing), and stays there; "Ver saída" (the detail inside the pad) is the look that moves
+//     it to its agent's group and clears the badge;
 //   - the renderer's clock moved 3 days ahead: the end time reads "há 3 dias" instead of a clock time;
 //   - a process stopped with a reason shows "parado por <quem>" and "motivo: <por quê>" on its row.
 // Run: TETHER_TEST_EXTENSIONS=1 node app/build.mjs && node --test test/e2e/app.processes-attention.test.ts
@@ -18,12 +19,13 @@ import { killElectron } from './electron.ts'
 import { cleanEnv, daemonMain, launchHidden, pidAlive, root, sleep } from './browser-kit.ts'
 
 type Row = { name: string; status: string; when: string; people: string }
-type PadSnap = { visible: boolean; view: string; badge: { count: number } | null; groups: { id: string; rows: Row[] }[] }
+type PadSnap = { visible: boolean; view: string; mode: string; badge: { count: number } | null; groups: { id: string; rows: Row[] }[] }
 declare const window: {
   __tether: {
     connection(): { connected: boolean; pid?: number } | undefined
     processesPad(): PadSnap | null
     processesOpenPad(): void
+    processesPadExpand(owner?: string): void
     runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
     togglePad(id: string): void
   }
@@ -76,8 +78,13 @@ test('processes pad: attention is an unseen notice, old ends show a relative dat
     daemons.push(await claim((await win.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 820))
     const pad = async (): Promise<PadSnap> => (await win.evaluate(() => window.__tether.processesPad()))!
-    const rowOf = async (name: string): Promise<Row | undefined> => (await pad()).groups.flatMap(g => g.rows).find(r => r.name === name)
-    const groupOf = async (name: string): Promise<string | undefined> => (await pad()).groups.find(g => g.rows.some(r => r.name === name))?.id
+    /** The groups are folded by default: every group open (as a click on each header), then the rows in view. */
+    const rowOf = async (name: string): Promise<Row | undefined> => {
+      await win.evaluate(() => window.__tether.processesPadExpand())
+      return (await pad()).groups.flatMap(g => g.rows).find(r => r.name === name)
+    }
+    const groupOf = async (name: string): Promise<string | undefined> => { await rowOf(name); return (await pad()).groups.find(g => g.rows.some(r => r.name === name))?.id }
+    const statusOf = async (name: string): Promise<string | undefined> => (await rowOf(name))?.status
     const reshow = async (): Promise<void> => {
       await win.evaluate(() => window.__tether.togglePad('processes.list'))
       await until('pad hidden', async () => !(await pad()).visible)
@@ -86,11 +93,11 @@ test('processes pad: attention is an unseen notice, old ends show a relative dat
     }
 
     assert.equal(await win.evaluate(() => window.__tether.runCommand('processes.open')), 'ran')
-    await win.waitForSelector(`${PAD} .pr-empty`)
+    await win.waitForSelector(`${PAD} .rpad-list .rpad-empty:not([hidden])`)
     // the pad hidden while the process ends by itself: nobody looked
     await ok(['proc', 'start', 'quick', '--', 'node', join(work, 'quick.mjs')])
     await ok(['proc', 'start', 'stay', '--', 'node', join(work, 'stay.mjs')])
-    await until('quick is running', async () => (await groupOf('quick')) === 'running')
+    await until('quick is running', async () => (await statusOf('quick')) === 'running')
     await win.evaluate(() => window.__tether.togglePad('processes.list'))
     await until('pad hidden', async () => !(await pad()).visible)
     await until('quick ended by itself', async () => { const p = JSON.parse(await ok(['proc', 'ls', '--json'])) as { name: string; status: string; pid?: number }[]; return p.find(x => x.name === 'quick')?.status === 'exited' })
@@ -99,7 +106,8 @@ test('processes pad: attention is an unseen notice, old ends show a relative dat
     // ---- the board opens with the unseen notice still in "Pedem atenção", and keeps it ----
     await win.evaluate(() => window.__tether.processesOpenPad())
     await until('pad shown', async () => (await pad()).visible)
-    assert.equal(await groupOf('quick'), 'attention')
+    await until('quick in "Pedem atenção"', async () => (await groupOf('quick')) === 'attention')
+    assert.equal((await pad()).groups[0]?.id, 'attention', 'its own group, first')
     await sleep(1500)
     assert.equal(await groupOf('quick'), 'attention', 'showing the pad must not clear the notice')
     assert.equal((await pad()).badge?.count, 1)
@@ -112,13 +120,17 @@ test('processes pad: attention is an unseen notice, old ends show a relative dat
     assert.equal(await groupOf('quick'), 'attention')
 
     // ---- "Ver saída" is the look: the row moves to "Parados", the badge clears ----
-    await win.locator(`${PAD} .pr-row[data-proc="quick"] button[data-action="output"]`).click()
-    await until('moved to stopped', async () => (await groupOf('quick')) === 'stopped')
+    await win.locator(`${PAD} .pr-r[data-proc="quick"] button[data-action="output"]`).click()
+    await until('the detail of quick', async () => (await pad()).mode === 'detail')
     await until('badge cleared', async () => (await pad()).badge === null)
+    await win.keyboard.press('Escape')
+    await until('back in the list', async () => (await pad()).mode === 'list')
+    await until('moved to its agent', async () => { const g = await groupOf('quick'); return g !== undefined && g !== 'attention' })
+    assert.ok(!(await pad()).groups.some(g => g.id === 'attention'), 'nothing unseen: no "Pedem atenção"')
 
     // ---- who stopped it and why ----
     await ok(['proc', 'stop', 'stay', '--reason', 'liberar a porta para o teste', '--as', 'kai'])
-    await until('stay stopped', async () => (await groupOf('stay')) === 'stopped')
+    await until('stay stopped', async () => (await statusOf('stay')) === 'stopped')
     const stay = await until('who and why on the row', async () => { const r = await rowOf('stay'); return r?.people.includes('motivo:') ? r : undefined })
     assert.match(stay.people, /parado por .*kai/)
     assert.match(stay.people, /motivo: liberar a porta para o teste/)

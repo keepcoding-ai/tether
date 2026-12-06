@@ -1,7 +1,9 @@
-// The "Processos" board puts a process down for more than 7 days into "Antigos": last, collapsed by default (the header
-// expands it), with "Esquecer todos" in its header (a confirmation there, then the per-process forget once for each).
-// Against the real app (TETHER_TEST_EXTENSIONS=1, hidden window, private home and pipe), a REAL tetherd and tether-procd;
-// the renderer's clock is moved ahead to age the stopped processes.
+// The "Processos" pad and processes stopped long ago (the lifecycle of agent resources, app/shared/resource-life.ts): a process
+// down for more than 7 days stays on the board, in its agent's group after the running ones, and its row says when it expires
+// ("expira em 22 dias": tetherd purges a stopped process after the retention, `resources.retentionDays`, 30 by default);
+// "Liberar" on the group's header sends that agent's stopped processes to the Lixeira (the running one stays), and the
+// Lixeira lists them to restore or empty. Against the real app (TETHER_TEST_EXTENSIONS=1, hidden window, private home and
+// pipe), a REAL tetherd and tether-procd; the renderer's clock is moved ahead to age the stopped processes.
 // Run: TETHER_TEST_EXTENSIONS=1 node app/build.mjs && node --test test/e2e/app.processes-old.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -14,13 +16,14 @@ import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { cleanEnv, daemonMain, launchHidden, pidAlive, root, sleep } from './browser-kit.ts'
 
-type Row = { name: string; status: string }
-type PadSnap = { visible: boolean; view: string; groups: { id: string; collapsed: boolean; count: number; rows: Row[] }[] }
+type Row = { name: string; status: string; when: string }
+type PadSnap = { visible: boolean; view: string; mode: string; trash: string; summary: string; groups: { id: string; collapsed: boolean; count: number; rows: Row[] }[] }
 declare const window: {
   __tether: {
     connection(): { connected: boolean; pid?: number } | undefined
     processesPad(): PadSnap | null
     processesOpenPad(): void
+    processesPadExpand(owner?: string): void
     runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
     togglePad(id: string): void
   }
@@ -47,7 +50,7 @@ async function until<T>(what: string, fn: () => Promise<T | undefined | false>, 
   throw new Error(`timed out: ${what}${last ? ` (${(last as Error).message})` : ''}`)
 }
 
-test('processes pad: down for more than 7 days goes to a collapsed "Antigos" group, and "Esquecer todos" empties it', { timeout: 300_000 }, async () => {
+test('processes pad: down for more than 7 days says when it expires, "Liberar" sends the stopped ones to the Lixeira', { timeout: 300_000 }, async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-procs-old-'))
@@ -73,47 +76,63 @@ test('processes pad: down for more than 7 days goes to a collapsed "Antigos" gro
     daemons.push(await claim((await win.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 820))
     const pad = async (): Promise<PadSnap> => (await win.evaluate(() => window.__tether.processesPad()))!
-    const rowOf = async (name: string): Promise<Row | undefined> => (await pad()).groups.flatMap(g => g.rows).find(r => r.name === name)
-    const groupOf = async (name: string): Promise<string | undefined> => (await pad()).groups.find(g => g.rows.some(r => r.name === name))?.id
+    const rowOf = async (name: string): Promise<Row | undefined> => {
+      await win.evaluate(() => window.__tether.processesPadExpand())
+      return (await pad()).groups.flatMap(g => g.rows).find(r => r.name === name)
+    }
+    const groupOf = async (name: string): Promise<string | undefined> => { await rowOf(name); return (await pad()).groups.find(g => g.rows.some(r => r.name === name))?.id }
     const reshow = async (): Promise<void> => {
       await win.evaluate(() => window.__tether.togglePad('processes.list'))
       await until('pad hidden', async () => !(await pad()).visible)
       await win.evaluate(() => window.__tether.processesOpenPad())
       await until('pad shown', async () => (await pad()).visible)
     }
+    const ahead = (ms: number): Promise<void> => win.evaluate(d => { const real = window.Date.now; window.Date.now = () => real.call(window.Date) + d }, ms)
 
     assert.equal(await win.evaluate(() => window.__tether.runCommand('processes.open')), 'ran')
-    await win.waitForSelector(`${PAD} .pr-empty`)
+    await win.waitForSelector(`${PAD} .rpad-list .rpad-empty:not([hidden])`)
     for (const n of ['old-a', 'old-b', 'live']) await ok(['proc', 'start', n, '--', 'node', join(work, 'stay.mjs')])
-    await until('all running', async () => (await pad()).groups.find(g => g.id === 'running')?.rows.length === 3)
+    await until('all running', async () => { for (const n of ['old-a', 'old-b', 'live']) if ((await rowOf(n))?.status !== 'running') return false; return true })
     for (const p of JSON.parse(await ok(['proc', 'ls', '--json'])) as { pid?: number }[]) if (p.pid) seen.add(p.pid)
     for (const n of ['old-a', 'old-b']) await ok(['proc', 'stop', n])
-    await until('two stopped', async () => (await groupOf('old-a')) === 'stopped' && (await groupOf('old-b')) === 'stopped')
+    await until('two stopped', async () => (await rowOf('old-a'))?.status === 'stopped' && (await rowOf('old-b'))?.status === 'stopped')
+    const owner = (await groupOf('live'))!
+    assert.equal(await groupOf('old-a'), owner, 'one agent, one group')
 
-    // ---- 6 days down: still "Parados" ----
-    await win.evaluate(d => { const real = window.Date.now; window.Date.now = () => real.call(window.Date) + d }, 6 * DAY)
+    // ---- 6 days down: no expiry yet ----
+    await ahead(6 * DAY)
     await reshow()
-    assert.equal(await groupOf('old-a'), 'stopped')
+    assert.doesNotMatch((await rowOf('old-a'))!.when, /expira/)
 
-    // ---- 8 days down: "Antigos", last, collapsed (header only) ----
-    await win.evaluate(d => { const real = window.Date.now; window.Date.now = () => real.call(window.Date) + d }, 2 * DAY)
+    // ---- 8 days down: still on the board, after the running one, saying when it expires ----
+    await ahead(2 * DAY)
     await reshow()
-    const groups = (await pad()).groups
-    assert.deepEqual(groups.map(g => g.id), ['running', 'old'])
-    assert.deepEqual([groups[1]!.collapsed, groups[1]!.count, groups[1]!.rows.length], [true, 2, 0])
+    await until('the expiry on the row', async () => /^parado .* · expira em 22 dias$/.test((await rowOf('old-a'))?.when ?? ''))
+    assert.doesNotMatch((await rowOf('live'))!.when, /expira/, 'a running process never expires')
+    const order = (await pad()).groups.find(g => g.id === owner)!.rows.map(r => r.name)
+    assert.deepEqual(order, ['live', 'old-a', 'old-b'], 'the running one first, then the stopped ones')
 
-    // ---- expand by the header ----
-    await win.locator(`${PAD} .pr-group[data-group="old"] .pr-group-head`).click()
-    await until('expanded', async () => { const g = (await pad()).groups.find(x => x.id === 'old'); return g && !g.collapsed && g.rows.length === 2 })
+    // ---- "Liberar": the stopped ones go to the Lixeira; the running one stays ----
+    const release = win.locator(`${PAD} .rpad-row.rpad-group[data-key="g:${owner}"] .rpad-release`)
+    await win.mouse.move(0, 0)
+    assert.ok(await release.isVisible(), '"Liberar" is in view without a hover')
+    await release.click()
+    await until('the stopped ones left the board', async () => !(await rowOf('old-a')) && !(await rowOf('old-b')))
+    assert.ok(await rowOf('live'), 'the running one stays')
+    assert.deepEqual((JSON.parse(await ok(['proc', 'ls', '--json'])) as { name: string }[]).map(p => p.name), ['live'])
+    await until('the Lixeira counts them', async () => (await pad()).trash === 'Lixeira · 2')
 
-    // ---- batch forget: confirm first, nothing is forgotten until then ----
-    await win.locator(`${PAD} .pr-group[data-group="old"] button[data-keep="forget-old"]`).click()
-    await win.waitForSelector(`${PAD} .pr-group[data-group="old"] [data-role="confirm"]`)
-    assert.equal(JSON.parse(await ok(['proc', 'ls', '--json'])).length, 3)
-    await win.locator(`${PAD} .pr-group[data-group="old"] button[data-keep="forget-old-yes"]`).click()
-    await until('Antigos gone', async () => !(await pad()).groups.some(g => g.id === 'old'))
-    const left = JSON.parse(await ok(['proc', 'ls', '--json'])) as { name: string }[]
-    assert.deepEqual(left.map(p => p.name), ['live'])
+    // ---- the Lixeira lists them; Restaurar brings one back, Esvaziar agora ends the other ----
+    await win.locator(`${PAD} .rpad-trash-btn`).click()
+    await win.locator(`${PAD} .rpad-trash .rpad-row`, { hasText: 'old-a' }).locator('.rpad-restore').click()
+    await until('old-a restored', async () => (JSON.parse(await ok(['proc', 'ls', '--json'])) as { name: string }[]).some(p => p.name === 'old-a'))
+    await win.locator(`${PAD} .rpad-empty-now`).click()
+    await win.locator(`${PAD} .rpad-confirm .rpad-danger`).click()
+    await until('the Lixeira is empty', async () => (await pad()).trash === 'Lixeira')
+    await win.keyboard.press('Escape')
+    await until('back in the list', async () => (await pad()).mode === 'list')
+    await until('old-a back on the board', async () => (await rowOf('old-a'))?.status === 'stopped')
+    assert.equal(await rowOf('old-b'), undefined)
   } finally {
     try {
       const h = await cli(['proc', 'host', '--json'])

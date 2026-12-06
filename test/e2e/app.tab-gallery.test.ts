@@ -472,9 +472,10 @@ test('tab gallery: the tab of every type of pane is the same tab', { timeout: 90
     await page.evaluate(() => window.__tether.processesOpenPad())
     for (const name of ['servidor', 'parado', 'falha']) {
       await open(`processo ${name}`, 'process', async () => {
-        const row = page.locator(`#pads div[data-pad="processes.list"] .pr-row[data-proc="${name}"]`)
-        await row.hover()
-        await row.locator('button[data-action="output"]').click()
+        // "Abrir em guia" (the row's ⋯): the process as a tab.
+        await page.evaluate(() => (window as unknown as { __tether: { processesPadExpand(): void } }).__tether.processesPadExpand())
+        await page.locator(`#pads div[data-pad="processes.list"] .pr-r[data-proc="${name}"] button[data-action="more"]`).click()
+        await page.locator('#ctx-menu li[data-row-id="processes.pane"]').click()
       })
     }
     await page.evaluate(() => window.__tether.togglePad('processes.list'))

@@ -1,11 +1,12 @@
-// The "Processos" pad keeps where the list was when it redraws (extensions/processes/pad-keep.ts), in both views:
-// against the real app built with TETHER_TEST_EXTENSIONS=1 (hidden window, private home and pipe), a REAL tetherd and a
-// REAL tether-procd. Enough processes (each with a port) are started through the CLI to make "Processos" and "Portas"
-// scroll; the list is scrolled down and redraws the person did not ask for are fired:
-//   - a process event (a use taken and released by another agent): the row changes, the tree is replaced;
-//   - the pad hidden and shown again (what the pad does on every show);
-// and the position (scrollTop) and the keyboard's place stay put. Each view keeps its own position across a switch.
-// The 1-minute clock runs the same `draw()`; it is not waited for here.
+// The "Processos" pad keeps where the list was when something changes (the mold's virtual list, app/renderer/resource-pad.ts:
+// a change rebinds its own row, nothing else), in both views: against the real app built with TETHER_TEST_EXTENSIONS=1
+// (hidden window, private home and pipe), a REAL tetherd and a REAL tether-procd. Enough processes (each with a port) are
+// started through the CLI to make "Processos" and "Portas" scroll; the list is scrolled down and changes the person did not
+// ask for come:
+//   - a process event (a use taken and released by another agent): its row changes, the list stays;
+//   - the pad hidden and shown again;
+// and the position (scrollTop) and the keyboard's place stay put, even on the row that changed. Each view keeps its own
+// position across a switch. The minute's clock writes the time cells only (app.perf-processes-pad counts it).
 // Run: TETHER_TEST_EXTENSIONS=1 node app/build.mjs && node --test test/e2e/app.processes-scroll.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -24,8 +25,9 @@ type Box = { top: number; scrollHeight: number; clientHeight: number }
 declare const window: {
   __tether: {
     connection(): { connected: boolean; pid?: number } | undefined
-    processesPad(): { visible: boolean; view: string; groups: { rows: { name: string; people: string }[] }[]; ports: { port: number }[] } | null
+    processesPad(): { visible: boolean; view: string; groups: { rows: { name: string; people: string }[] }[]; ports: { port: number }[]; stats: { stats: { bound: number; created: number } } } | null
     processesOpenPad(): void
+    processesPadExpand(owner?: string): void
     runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
     togglePad(id: string): void
   }
@@ -85,96 +87,106 @@ test('processes pad: the list stays where it was on a redraw, in Processos and i
     daemons.push(await claim((await win.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 520))
     const pad = async () => (await win.evaluate(() => window.__tether.processesPad()))!
-    const box = (): Promise<Box | null> => win.evaluate(sel => {
-      const b = document.querySelector(`${sel} .pr-body`) as { scrollTop: number; scrollHeight: number; clientHeight: number } | null
+    /** The scroller of the view in front: the mold's list, or the ports' table. */
+    const scroller = async (): Promise<string> => `${PAD} ${(await pad()).view === 'ports' ? '.pr-ports-view' : '.rpad-list .rpad-scroller'}`
+    const box = async (): Promise<Box | null> => win.evaluate(sel => {
+      const b = document.querySelector(sel) as { scrollTop: number; scrollHeight: number; clientHeight: number } | null
       return b ? { top: b.scrollTop, scrollHeight: b.scrollHeight, clientHeight: b.clientHeight } : null
-    }, PAD)
-    const scrollTo = (top: number): Promise<void> => win.evaluate(([sel, t]) => { (document.querySelector(`${sel} .pr-body`) as { scrollTop: number }).scrollTop = t as number }, [PAD, top] as const)
-    /** Tags the tree on screen; a redraw replaces it, so the tag disappearing proves a redraw happened. */
-    const tag = (): Promise<void> => win.evaluate(sel => { (document.querySelector(`${sel} .pr-pad-in`) as { dataset: Record<string, string> }).dataset.tag = 'old' }, PAD)
-    const redrawn = async (): Promise<boolean> => win.evaluate(sel => (document.querySelector(`${sel} .pr-pad-in`) as { dataset: Record<string, string> }).dataset.tag !== 'old', PAD)
-    // The view is a pinned group of the pad's header: its button opens the choices.
+    }, await scroller())
+    const scrollTo = async (top: number): Promise<void> => { await win.evaluate(([sel, t]) => { (document.querySelector(sel as string) as { scrollTop: number }).scrollTop = t as number }, [await scroller(), top] as const) }
+    const rowOf = async (name: string): Promise<{ name: string; people: string } | undefined> => (await pad()).groups.flatMap(g => g.rows).find(r => r.name === name)
+    /** "Portas" is a toggle of the pad's header. */
     const view = async (v: 'procs' | 'ports'): Promise<void> => {
-      await win.locator('#pads section[data-pad="processes.list"] .pad-head .ab-act[data-id="group:processes.view"]').click()
-      await win.locator(`#ctx-menu li[data-row-id="processes.view-${v}"]`).click()
+      if ((await pad()).view === v) return
+      await win.locator('#pads section[data-pad="processes.list"] .pad-head .ab-act[data-id="processes.ports"]').click()
+      await until(`the ${v} view`, async () => (await pad()).view === v)
     }
-    /** Scrolls the current view down, fires the redraws, and checks the position did not move. */
-    const holdsAcrossRedraws = async (label: string, fire: () => Promise<void>, wait: () => Promise<unknown>): Promise<number> => {
+    /** Scrolls the current view down, lets the change come, and checks the position did not move. */
+    const holdsAcross = async (label: string, fire: () => Promise<void>, wait: () => Promise<unknown>): Promise<number> => {
       const b = (await box())!
       assert.ok(b.scrollHeight > b.clientHeight + 200, `${label}: the list must scroll (scrollHeight ${b.scrollHeight}, clientHeight ${b.clientHeight})`)
       await scrollTo(Math.floor((b.scrollHeight - b.clientHeight) / 2))
+      await sleep(300)
       const at = (await box())!.top
       assert.ok(at > 100, `${label}: scrolled down (${at})`)
-      await tag()
       await fire()
       await wait()
-      await until(`${label}: the tree was redrawn`, redrawn)
       await sleep(300)
       assert.equal((await box())!.top, at, `${label}: the list jumped`)
       return at
     }
+    /** A row in the middle of the ones drawn (the edges are overscan, out of view). */
+    const middleRow = async (but = ''): Promise<string> => {
+      const names = (await pad()).groups.flatMap(g => g.rows).map(r => r.name).filter(n => n !== but)
+      return names[Math.floor(names.length / 2)]!
+    }
+    /** The keyboard on a row's "Ver saída", as Tab does it (no scroll of its own). */
+    const focusOutput = (name: string): Promise<void> => win.evaluate(sel => { (document.querySelector(sel) as unknown as { focus(o: object): void }).focus({ preventScroll: true }) },
+      `${PAD} .pr-r[data-proc="${name}"] button[data-action="output"]`)
+    const focused = (): Promise<string> => win.evaluate(() => {
+      const a = document.activeElement
+      return `${a?.closest?.('.pr-r')?.dataset.proc ?? ''}/${a?.dataset?.action ?? ''}`
+    })
 
     assert.equal(await win.evaluate(() => window.__tether.runCommand('processes.open')), 'ran')
-    await win.waitForSelector(`${PAD} .pr-empty`)
+    await win.waitForSelector(`${PAD} .rpad-list .rpad-empty:not([hidden])`)
     for (let i = 0; i < COUNT; i++) {
       const port = await freePort()
       await ok(['proc', 'start', `svc-${String(i).padStart(2, '0')}`, '--port', String(port), '--', 'node', fixture, String(port)])
     }
     const procs = JSON.parse(await ok(['proc', 'ls', '--json'])) as ProcState[]
     for (const p of procs) if (p.pid) seen.add(p.pid)
-    await until('all rows are up', async () => (await pad()).groups.flatMap(g => g.rows).length === COUNT)
+    await win.evaluate(() => window.__tether.processesPadExpand())
+    await until('the rows are up', async () => (await pad()).groups.flatMap(g => g.rows).length > 0 && (await box())!.scrollHeight > COUNT * 90)
 
-    // ---- Processos: a process event (a use by another agent) and the pad shown again ----
-    const procsAt = await holdsAcrossRedraws('Processos, process event',
-      () => ok(['proc', 'use', 'svc-00', '10m', 'e2e do scroll', '--as', 'kai']).then(() => undefined),
-      () => until('the use shows on the row', async () => (await pad()).groups.flatMap(g => g.rows).find(r => r.name === 'svc-00')?.people.includes('em uso por')))
-    await tag()
+    // ---- Processos: a process event (a use by another agent) on a row in view, and the pad shown again ----
+    let changed = ''
+    const procsAt = await holdsAcross('Processos, process event', async () => {
+      changed = await middleRow()
+      await focusOutput(changed)
+      await ok(['proc', 'use', changed, '10m', 'e2e do scroll', '--as', 'kai'])
+    }, async () => {
+      await until('the use shows on the row', async () => (await rowOf(changed))?.people.includes('em uso por'))
+      assert.equal(await focused(), `${changed}/output`, 'the keyboard stayed on the row that changed')
+    })
     await win.evaluate(() => window.__tether.togglePad('processes.list'))
     await until('pad hidden', async () => !(await pad()).visible)
     await win.evaluate(() => window.__tether.processesOpenPad())
     await until('pad shown again', async () => (await pad()).visible)
-    await until('the tree was redrawn when shown', redrawn)
-    await sleep(300)
+    await sleep(400)
     assert.equal((await box())!.top, procsAt, 'Processos: the list jumped when the pad was shown again')
+    assert.ok((await pad()).groups.flatMap(g => g.rows).length > 0, 'shown again, the rows in view are drawn')
 
-    // ---- the keyboard stays on its control across a redraw ----
-    const focusName = 'svc-12'
-    await win.locator(`${PAD} .pr-row[data-proc="${focusName}"] button[data-action="output"]`).focus()
-    const focused = (): Promise<string> => win.evaluate(() => {
-      const a = document.activeElement
-      return `${a?.closest?.('.pr-row')?.dataset.proc ?? ''}/${a?.dataset?.action ?? ''}`
-    })
-    assert.equal(await focused(), `${focusName}/output`)
+    // ---- the keyboard stays on its control while another row changes ----
+    const other = await middleRow(changed)
+    await focusOutput(other)
+    assert.equal(await focused(), `${other}/output`)
     const topBefore = (await box())!.top
-    await tag()
-    await ok(['proc', 'release', 'svc-00', '--as', 'kai'])
-    await until('the use ended on the row', async () => (await pad()).groups.flatMap(g => g.rows).find(r => r.name === 'svc-00')?.people.includes('em uso por') === false)
-    await until('the tree was redrawn', redrawn)
-    assert.equal(await focused(), `${focusName}/output`, 'the focus was lost on a redraw')
+    await ok(['proc', 'release', changed, '--as', 'kai'])
+    await until('the use ended on the row', async () => (await rowOf(changed))?.people.includes('em uso por') === false)
+    assert.equal(await focused(), `${other}/output`, 'the focus was lost on a change')
     assert.equal((await box())!.top, topBefore, 'the focused control scrolled the list')
 
-    // ---- Portas: its own position, kept across the same redraws ----
+    // ---- Portas: its own position, kept across the same changes ----
     await view('ports')
     await until('ports listed', async () => (await pad()).ports.length >= COUNT)
     assert.equal((await box())!.top, 0, 'the ports view starts at the top, not at the other view\'s position')
-    const portsAt = await holdsAcrossRedraws('Portas, process event',
+    const portsAt = await holdsAcross('Portas, process event',
       () => ok(['proc', 'use', 'svc-01', '10m', 'e2e do scroll', '--as', 'kai']).then(() => undefined),
       () => sleep(1500))
     await win.evaluate(() => window.__tether.togglePad('processes.list'))
     await until('pad hidden (ports)', async () => !(await pad()).visible)
-    await tag()
     await win.evaluate(() => window.__tether.processesOpenPad())
     await until('pad shown again (ports)', async () => (await pad()).visible)
-    await until('the tree was redrawn when shown (ports)', redrawn)
-    await sleep(300)
+    await sleep(400)
     assert.equal((await box())!.top, portsAt, 'Portas: the list jumped when the pad was shown again')
 
     // ---- each view keeps its own position across a switch ----
     await view('procs')
-    await until('back in Processos', async () => (await pad()).view === 'procs')
+    await sleep(400)
     assert.equal((await box())!.top, topBefore, 'Processos did not return to where it was')
     await view('ports')
-    await until('back in Portas', async () => (await pad()).view === 'ports')
+    await sleep(400)
     assert.equal((await box())!.top, portsAt, 'Portas did not return to where it was')
     await ok(['proc', 'release', 'svc-01', '--as', 'kai'])
   } finally {

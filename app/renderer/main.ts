@@ -6867,6 +6867,10 @@ function activateRendererExtensions(): void {
         info: name => procsStore.info(name),
         ports: () => procsStore.ports(),
         memory: () => procsStore.memory(),
+        resources: () => procsStore.resources(),
+        reserved: () => procsStore.reserved(),
+        restore: name => procsStore.restore(name),
+        empty: names => procsStore.empty(names),
         attach: (name, onData) => procsStore.attach(name, onData),
       },
       profiles: {

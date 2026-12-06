@@ -100,6 +100,14 @@ export class ProcsStore {
   }
   ports(): Promise<Reply> { return this.request({ t: 'proc-ports' }) }
   memory(): Promise<Reply> { return this.request({ t: 'proc-memory' }) }
+  // The lifecycle (app/shared/resource-life.ts): the person's reserve, which only the app sees.
+  resources(): Promise<Reply> { return this.request({ t: 'proc-resources' }) }
+  async reserved(): Promise<Reply> {
+    const r = await this.request({ t: 'proc-reserved' })
+    return r.t === 'ok' && r.procs ? { ...r, procs: r.procs.map(namesOnly) } : r
+  }
+  restore(name: string): Promise<Reply> { return this.request({ t: 'proc-restore', name }) }
+  empty(names?: readonly string[]): Promise<Reply> { return this.request({ t: 'proc-empty', ...(names ? { names: [...names] } : {}) }) }
 
   /**
    * Watches the output of the process' current run: the scrollback now, then `onData` for what follows. Output that

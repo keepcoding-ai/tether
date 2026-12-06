@@ -1,7 +1,7 @@
 // The "Processos" board under memory pressure (P6), against the real app (TETHER_TEST_EXTENSIONS=1, hidden window, private
 // home and pipe), a REAL tetherd and tether-procd: the header says how much memory the machine has free; every running
-// process shows what it uses and a stopped one what it used when it last ran ("usou"); "Ordenar: memória" puts the
-// heaviest first; "Pode liberar memória" shows ONLY on a running service (declares a port) with no wait request, and a
+// process shows what it uses and a stopped one what it used when it last ran ("usou"); "Memória" in the pad's one filter
+// icon (the mold's sort) puts the heaviest first; "Pode liberar memória" shows ONLY on a running service (declares a port) with no wait request, and a
 // task without a port or a process someone asked to wait for never gets it (lifting the wait brings it).
 // Run: TETHER_TEST_EXTENSIONS=1 node app/build.mjs && node --test --test-concurrency=1 test/e2e/app.processes-memory.test.ts
 import { test } from 'node:test'
@@ -23,6 +23,7 @@ declare const window: {
     connection(): { connected: boolean; pid?: number } | undefined
     processesPad(): PadSnap | null
     processesOpenPad(): void
+    processesPadExpand(owner?: string): void
     runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
   }
 }
@@ -79,11 +80,21 @@ test('processes board: free memory in the header, memory per process (and the la
     daemons.push(await claim((await win.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 820))
     const pad = async (): Promise<PadSnap> => (await win.evaluate(() => window.__tether.processesPad()))!
-    const rowOf = async (name: string): Promise<Row | undefined> => (await pad()).groups.flatMap(g => g.rows).find(r => r.name === name)
-    const order = async (group: string): Promise<string[]> => (await pad()).groups.find(g => g.id === group)?.rows.map(r => r.name) ?? []
+    /** The groups are folded by default: every group open (as a click on each header), then the rows in view. */
+    const rows = async (): Promise<Row[]> => { await win.evaluate(() => window.__tether.processesPadExpand()); return (await pad()).groups.flatMap(g => g.rows) }
+    const rowOf = async (name: string): Promise<Row | undefined> => (await rows()).find(r => r.name === name)
+    /** The running rows in the order the pad shows them (a group keeps its running ones first). */
+    const order = async (): Promise<string[]> => (await rows()).filter(r => r.status === 'running').map(r => r.name)
+    /** The sort lives behind the pad's one filter icon (the mold's panel): a click there, a click on the choice. */
+    const sortBy = async (label: 'Nome' | 'Memória', id: string): Promise<void> => {
+      await win.locator(`${PAD} .rpad-filter`).click()
+      await win.locator(`${PAD} .rpad-pop .rpad-opt`, { hasText: label }).click()
+      await win.keyboard.press('Escape')
+      await until(`sorted by ${label}`, async () => (await pad()).sort === id)
+    }
 
     assert.equal(await win.evaluate(() => window.__tether.runCommand('processes.open')), 'ran')
-    await win.waitForSelector(`${PAD} .pr-empty`)
+    await win.waitForSelector(`${PAD} .rpad-list .rpad-empty:not([hidden])`)
 
     // ---- the header: the machine's free memory, read from tetherd ----
     const head = await until('free memory in the header', async () => { const p = await pad(); return /^memória livre .+ de .+/.test(p.sysmem) ? p : undefined })
@@ -110,11 +121,9 @@ test('processes board: free memory in the header, memory per process (and the la
 
     // ---- sort: by name first, then by memory (the heavy one rises) ----
     assert.equal((await pad()).sort, 'name')
-    assert.deepEqual(await order('running'), ['held', 'job', 'svc-a', 'svc-b', 'zz-heavy'])
-    // The sort is a pinned group of the pad's header: its button opens the choices.
-    { await win.locator('#pads section[data-pad="processes.list"] .pad-head .ab-act[data-id="group:processes.sort"]').click(); await win.locator('#ctx-menu li[data-row-id="processes.sort-memory"]').click() }
-    await until('sorted by memory', async () => (await pad()).sort === 'memory')
-    const byMemory = await order('running')
+    assert.deepEqual(await order(), ['held', 'job', 'svc-a', 'svc-b', 'zz-heavy'])
+    await sortBy('Memória', 'size')
+    const byMemory = await until('the heavy one rises', async () => { const o = await order(); return o[0] === 'zz-heavy' ? o : undefined })
     assert.equal(byMemory[0], 'zz-heavy', `heaviest first: ${byMemory.join(',')}`)
     const used = await Promise.all(byMemory.map(async n => mb((await rowOf(n))!.memory)))
     assert.ok(used.every((m, i) => i === 0 || m <= used[i - 1]!), `descending: ${used.join(',')}`)
@@ -126,12 +135,12 @@ test('processes board: free memory in the header, memory per process (and the la
     const down = await until('heavy stopped with its last memory', async () => { const r = await rowOf('zz-heavy'); return r && r.status === 'stopped' && /^usou \d/.test(r.memory) ? r : undefined })
     assert.ok(Math.abs(mb(down.memory) - heavyMB) <= 5, `${down.memory} vs ${heavyMB}`)
     assert.equal(down.suggest, '')
-    assert.equal((await pad()).groups.find(g => g.rows.some(r => r.name === 'zz-heavy'))?.id, 'stopped')
+    const all = (await rows()).map(r => r.name)
+    assert.equal(all.at(-1), 'zz-heavy', 'stopped, it goes after the running ones of its group')
 
     // ---- and back to the name ----
-    { await win.locator('#pads section[data-pad="processes.list"] .pad-head .ab-act[data-id="group:processes.sort"]').click(); await win.locator('#ctx-menu li[data-row-id="processes.sort-name"]').click() }
-    await until('sorted by name', async () => (await pad()).sort === 'name')
-    assert.deepEqual(await order('running'), ['held', 'job', 'svc-a', 'svc-b'])
+    await sortBy('Nome', 'name')
+    assert.deepEqual(await order(), ['held', 'job', 'svc-a', 'svc-b'])
   } finally {
     try {
       const h = await cli(['proc', 'host', '--json'])

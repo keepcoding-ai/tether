@@ -11,7 +11,9 @@ import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { HostClient } from '../../src/procd/client.ts'
 import { ProcHost } from '../../src/procd/host.ts'
 import { hostStore } from '../../src/procd/run-store.ts'
-import { canFreeMemory, isReversible, memoryLabel, memoryOf, procGroups, systemMemoryText } from '../../extensions/processes/proc-rules.ts'
+import { canFreeMemory, isReversible, memoryLabel, memoryOf, systemMemoryText } from '../../extensions/processes/proc-rules.ts'
+import { procRecord } from '../../extensions/processes/pad-records.ts'
+import { compareRecords } from '../../app/renderer/resource-pad-rules.ts'
 import { readProcEvents } from './daemon.proc-disk.ts'
 import { Recorder, removeHome, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
 
@@ -56,8 +58,10 @@ describe('memory on the board: labels, ordering, header', () => {
       proc('b', { memoryMB: 100 }), proc('a', { memoryMB: 100 }), proc('heavy', { memoryMB: 900 }), proc('unknown'),
       proc('z', { status: 'stopped', lastMemoryMB: 50 }), proc('y', { status: 'stopped', lastMemoryMB: 400 }),
     ]
-    assert.deepEqual(procGroups(list, NOW).map(g => g.procs.map(p => p.name)), [['a', 'b', 'heavy', 'unknown'], ['y', 'z']])
-    assert.deepEqual(procGroups(list, NOW, 'memory').map(g => g.procs.map(p => p.name)), [['heavy', 'a', 'b', 'unknown'], ['y', 'z']])
+    // The pad's records in the mold's order: running first, then stopped (the record's bytes are the memory).
+    const sorted = (sort: 'name' | 'size'): string[] => list.map(p => procRecord(p, undefined, () => undefined, NOW)).sort(compareRecords(sort)).map(r => r.id)
+    assert.deepEqual(sorted('name'), ['a', 'b', 'heavy', 'unknown', 'y', 'z'])
+    assert.deepEqual(sorted('size'), ['heavy', 'a', 'b', 'unknown', 'y', 'z'])
   })
   test('the header text and the machine reading', () => {
     assert.equal(systemMemoryText({ freeMB: 3277, totalMB: 16384 }), 'memória livre 3,2 GB de 16,0 GB')
