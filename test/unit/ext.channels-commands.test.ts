@@ -196,6 +196,24 @@ test('joinItems: removed, stopped and sleeping-desk marks; the sleeping desk\'s 
   assert.deepEqual(joinItems([], new Set(), 'desk-1'), [])
 })
 
+test('joinItems: state of a hibernated pane (desk awake), of a pane of a sleeping desk, and of the others; none for a stopped one or one no pane shows', () => {
+  const ctx = {
+    desks: [{ id: 'desk-1', asleep: false }, { id: 'desk-2', asleep: true }],
+    panes: new Map([
+      ['s1', { asleep: true }], ['s2', { busy: true }], ['s3', { attention: 'waiting' as const }], ['s4', {}],
+      ['s5', {}], ['s6', { exited: true }],
+    ]),
+  }
+  const items = joinItems([
+    agent('s1', 'guia-dormindo', 'desk-1', false), agent('s2', 'ocupado', 'desk-1'), agent('s3', 'espera', 'desk-1'), agent('s4', 'livre', 'desk-1'),
+    agent('s5', 'da-mesa-dormindo', 'desk-2'), agent('s6', 'encerrado', 'desk-1', false), { slotId: 's7', kind: 'claude', name: 'solto', alive: true, placed: false },
+  ], new Set(), 'desk-1', undefined, ctx)
+  const by = Object.fromEntries(items.map(i => [i.value, i.state]))
+  assert.deepEqual(by, { s1: 'asleep', s2: 'busy', s3: 'waiting', s4: 'idle', s5: 'asleep', s6: undefined, s7: undefined })
+  assert.equal('state' in items.find(i => i.value === 's6')!, false)
+  assert.equal(joinItems([agent('s1', 'a', 'desk-1')], new Set(), 'desk-1')[0]!.state, undefined, 'no tree facts: no state')
+})
+
 test('joinItems: a live agent with no pane goes to "Sem mesa" after the drawer and before the stopped, marked "sem mesa"', () => {
   const loose = (slotId: string, name: string): AgentChoice => ({ slotId, kind: 'claude', name, alive: true, placed: false })
   const items = joinItems([
