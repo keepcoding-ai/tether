@@ -27,6 +27,7 @@ import {
   type Pending, type Pill, type Tallies,
 } from './reactions.ts'
 import { CMD, channelIdOfPane, channelPaneId } from '../manifest.ts'
+import { readHistory, rememberSent } from './own-history.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
 import { createDraftSaver, draftKey, parseDraft, type DraftSaver } from './draft-store.ts'
 import { createFileViews } from './files.ts'
@@ -50,6 +51,9 @@ import {
   agentLinkOf, applyLine, applyPage, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
   MODERATOR_ARIA, muteBar, olderCursor, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
 } from './view-model.ts'
+
+/** This window's storage, or nothing when it is unavailable. */
+const localStorageOrUndefined = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
 
 /** Lines asked per page (the daemon's ceiling is 200). */
 export const PAGE_SIZE = 50
@@ -371,6 +375,8 @@ export function createChannelViews(host: ChannelHost) {
       },
       channels: () => channelChoices(openChannels(), this.channelId),
       changed: () => this.draftSaver?.schedule(),
+      history: () => readHistory(localStorageOrUndefined(), this.channelId),
+      sent: text => rememberSent(localStorageOrUndefined(), this.channelId, text),
     })
     /** Keeps the box's draft in this window's storage (draft-store.ts); made when the channel is known. */
     private draftSaver: DraftSaver | undefined

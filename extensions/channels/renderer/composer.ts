@@ -7,6 +7,7 @@ import type { Identity } from '../../../app/renderer/agent-identity-rules.ts'
 import { ICON_NAMES, type IconName } from '../../../app/renderer/icons.ts'
 import { createSelect } from '../../../app/renderer/select-button.ts'
 import { glyph } from './glyphs.ts'
+import { createHistoryWalker } from './own-history.ts'
 import { addresseesOf, applyPick, filterChannelOptions, filterMentionOptions, HASH_TEXT, listTrigger, mentionToken, type ChannelChoice, type ListTrigger, type MentionOption } from './mentions.ts'
 import { createPollForm, type PollFormSnapshot } from './poll-form.ts'
 import { pollCommand, type PollArgs, type PollMember } from './poll-form-rules.ts'
@@ -31,6 +32,10 @@ export interface ComposerOptions {
   channels?(): readonly ChannelChoice[]
   /** The text or the speech answered changed (typing, a pick, a send, giving up): the host keeps the draft. */
   changed?(): void
+  /** The own speeches already sent in this channel (oldest first) for ↑/↓ in the field; read when a walk starts. Absent: no walk. */
+  history?(): readonly string[]
+  /** A speech went out (its text): the host remembers it for `history`. */
+  sent?(text: string): void
 }
 
 /** One row of whichever list is open: its text, the discreet mark and what goes after the mark when it is picked. */
@@ -318,6 +323,8 @@ export function createComposer(opts: ComposerOptions): Composer {
     const answering = replying
     try {
       await opts.send(text, addresseesOf(pick.value, text, names), files.length ? files : undefined, answering?.seq)
+      if (text !== '') opts.sent?.(text)
+      walker.reset()
       field.value = ''
       pick.value = ''
       box?.sent()
@@ -333,6 +340,20 @@ export function createComposer(opts: ComposerOptions): Composer {
   }
 
   const isOpen = (): boolean => !list.hidden
+  const walker = createHistoryWalker()
+
+  /** ↑/↓ in the field walk the person's own sent speeches (the mention list, when open, has the arrows before this). */
+  const walkHistory = (ev: KeyboardEvent): void => {
+    if (!opts.history || ev.isComposing || ev.shiftKey || ev.ctrlKey || ev.altKey || ev.metaKey || !enabled) return
+    const { value, selectionStart: s, selectionEnd: e } = field
+    const next = ev.key === 'ArrowUp' ? walker.up(opts.history(), value, s, e) : walker.down(value, s, e)
+    if (next === undefined) return
+    ev.preventDefault()
+    field.value = next
+    field.setSelectionRange(next.length, next.length)
+    error.hidden = true
+    opts.changed?.()
+  }
 
   const close = (): void => {
     list.hidden = true
@@ -420,6 +441,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       if ((ev.key === 'Enter' && !ev.shiftKey) || ev.key === 'Tab') { ev.preventDefault(); choose(active); return }
       if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); dismissedAt = trigger?.start ?? -1; close(); return }
     }
+    if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') { walkHistory(ev); return }
     if (ev.key === 'Escape' && replying && !ev.isComposing) { ev.preventDefault(); ev.stopPropagation(); cancelReply(); return }
     if (ev.key !== 'Enter' || ev.shiftKey || ev.isComposing) return
     const caret = field.selectionStart
@@ -436,7 +458,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     void submit()
   })
   replyX.addEventListener('click', () => { cancelReply(); if (enabled) field.focus() })
-  field.addEventListener('input', () => { error.hidden = true; refresh(); opts.changed?.() })
+  field.addEventListener('input', () => { error.hidden = true; walker.edited(field.value); refresh(); opts.changed?.() })
   field.addEventListener('keyup', ev => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) refresh() })
   field.addEventListener('click', refresh)
   field.addEventListener('blur', () => { close() })
@@ -486,6 +508,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     cancelReply,
     draft: () => ({ text: field.value, ...(replying ? { reply: replying } : {}) }),
     restore(d) {
+      walker.reset()
       field.value = d.text
       field.setSelectionRange(d.text.length, d.text.length)
       replying = d.reply
