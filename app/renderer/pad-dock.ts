@@ -1,5 +1,5 @@
-// The row that docks or floats a pad (`pad.dock`): one action of every pad's menu, pinned by the app, so its icon sits in the
-// pad's bar as the last pin, right before the rule of "⋯" and X. It flips the same value the gear's "Pranchetas da direita"
+// The row that docks or floats a pad (`pad.dock`): one action of every pad's menu; its icon sits in the
+// pad's bar once the person pins it from the menu (not pinned by default), as the last pin before "⋯" and X. It flips the same value the gear's "Pranchetas da direita"
 // (Fixa / Flutua) sets (sidebars.ts setMode): the two doors stay in step. The icon shows the state: docked, the pad stuck to
 // the frame's right edge (in the accent color, styles.css); floating, the pad loose in the middle. Pure (no DOM, no icons)
 // so a unit can exercise it.
@@ -23,7 +23,6 @@ export interface PadDockRow {
   icon: typeof PAD_DOCKED_ICON | typeof PAD_FLOATING_ICON
   label: string
   tip: string
-  pin: 'icon'
   run(): void
 }
 
@@ -38,7 +37,6 @@ export function padDockRow(mode: PadMode, set: (next: PadMode) => void): PadDock
     icon: docked ? PAD_DOCKED_ICON : PAD_FLOATING_ICON,
     label: docked ? 'Deixar flutuar' : 'Fixar ao lado',
     tip: docked ? 'Fixo: clique para deixar flutuar' : 'Flutuando: clique para fixar',
-    pin: 'icon',
     run: () => set(flippedMode(mode)),
   }
 }

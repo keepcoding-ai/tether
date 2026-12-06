@@ -1,4 +1,4 @@
-// A pad's dock row (app/renderer/pad-dock.ts): its faces, the flip it asks for, and its place as the bar's last pin.
+// A pad's dock row (app/renderer/pad-dock.ts): its faces, the flip it asks for, and that it is no preset pin.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -13,7 +13,7 @@ test('docked: the docked icon, "Deixar flutuar", and the click asks to float', (
   assert.equal(r.icon, 'pad-docked')
   assert.equal(r.label, 'Deixar flutuar')
   assert.equal(r.tip, 'Fixo: clique para deixar flutuar')
-  assert.equal(r.pin, 'icon')
+  assert.equal('pin' in r, false, 'not pinned by default: the person pins it from the menu')
   r.run()
   assert.equal(asked, 'float')
 })
@@ -34,23 +34,20 @@ test('flippedMode swaps the two modes', () => {
   assert.equal(flippedMode('float'), 'sticky')
 })
 
-test('in a pad bar\'s rows (core, view, dock), the dock row is the last pin, after the view\'s texts and icons', () => {
+test("in a pad bar's rows (core, view, dock), the dock row is no preset pin: the view's pins stay alone", () => {
   const rows = [
     { id: 'pad.toggle', label: 'Fechar', icon: 'x' }, 'sep',
     { id: 'view.a', label: 'A', icon: 'eye', pin: 'icon' as const },
     { id: 'view.b', label: 'B', icon: 'eye', pin: 'primary' as const },
     'sep', padDockRow('sticky', () => {}),
   ]
-  const pins = presetPins(rows)
-  assert.deepEqual(pins.map(p => p.id), ['view.b', 'view.a', PAD_DOCK_ID])
-  assert.equal(pins.at(-1)!.side, 'right')
-  assert.equal(pins.at(-1)!.text, false, 'the icon alone')
+  assert.deepEqual(presetPins(rows).map(p => p.id), ['view.b', 'view.a'])
 })
 
-test('in a frames pad\'s bar, the dock row inside the pad\'s group is pinned after the group', () => {
+test("in a frames pad's bar, the dock row inside the pad's group is no preset pin either", () => {
   const group = { id: 'group:pad:x', label: 'Prancheta', icon: 'push-pin', pin: 'icon' as const, children: [{ id: 'pad.toggle', label: 'Fechar', icon: 'x' }, 'sep', padDockRow('float', () => {})] }
   const rows = [{ id: 'pane.details', label: 'Detalhes', icon: 'rows', pin: 'icon' as const }, 'sep', group]
-  assert.deepEqual(presetPins(rows).map(p => p.id), ['pane.details', 'group:pad:x', PAD_DOCK_ID])
+  assert.deepEqual(presetPins(rows).map(p => p.id), ['pane.details', 'group:pad:x'])
 })
 
 test('both faces are icons of icons.ts', () => {
