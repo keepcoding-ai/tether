@@ -55,6 +55,8 @@ interface Slot {
   held: { data: string; off: number | undefined }[] | undefined
   /** A resync was asked while one was in flight. */
   again: boolean
+  /** The last resync: settles once it (and the one it was asked to run again) handed its output over. */
+  settled?: Promise<void>
 }
 
 export const WRITE_MAX_PENDING = 1024 * 1024
@@ -154,10 +156,12 @@ export class PanelLink {
    * A paused slot stays attached but its output is not delivered (the window's terminal is off screen and need not parse it);
    * the offset stops where it was. Resuming re-attaches from that offset with the host's epoch: the host answers only what is
    * missing (delivered through `onData`) or, when the offset left its ring, the whole ring (`onReset`). No-op for a slot not attached.
+   * A resume returns a promise that settles once what was missing has been handed over (or the re-attach failed); a call
+   * that resumes nothing returns undefined.
    */
-  setPaused(slotId: string, paused: boolean): void {
-    if (paused) { if (this.slots.has(slotId)) this.paused.add(slotId); return }
-    if (this.paused.delete(slotId)) this.resync(slotId)
+  setPaused(slotId: string, paused: boolean): Promise<void> | undefined {
+    if (paused) { if (this.slots.has(slotId)) this.paused.add(slotId); return undefined }
+    return this.paused.delete(slotId) ? this.resync(slotId) : undefined
   }
 
   isPaused(slotId: string): boolean {
@@ -290,16 +294,19 @@ export class PanelLink {
     }
   }
 
-  /** Re-attaches from the last offset with the same epoch; what comes back is delivered in order, then the held events. */
-  private resync(name: string): void {
+  /**
+   * Re-attaches from the last offset with the same epoch; what comes back is delivered in order, then the held events.
+   * Settles once that is done, including the re-attach a resync in flight asked for.
+   */
+  private resync(name: string): Promise<void> {
     const s = this.slots.get(name)
     const c = this.conn
-    if (!s || !c || c.isClosed || this.paused.has(name)) return
-    if (s.held && s.epoch !== '' && s.held.length >= 0 && this.inflight.has(s)) { s.again = true; return }
+    if (!s || !c || c.isClosed || this.paused.has(name)) return Promise.resolve()
+    if (s.held && s.epoch !== '' && s.held.length >= 0 && this.inflight.has(s)) { s.again = true; return s.settled ?? Promise.resolve() }
     this.inflight.add(s)
     s.held = []
     this.counters.resyncs++
-    void (async () => {
+    const settled = (async () => {
       try {
         const r = await c.request({ t: 'attach', name, from: s.next, epoch: s.epoch })
         if (this.slots.get(name) !== s || c !== this.conn || this.paused.has(name)) return
@@ -317,10 +324,13 @@ export class PanelLink {
         const again = s.again
         s.again = false
         this.release(name, s)
-        if (again) this.resync(name)
+        const next = again ? this.resync(name) : undefined
         this.drain()
+        await next
       }
     })()
+    s.settled = settled
+    return settled
   }
 
   private readonly inflight = new Set<Slot>()

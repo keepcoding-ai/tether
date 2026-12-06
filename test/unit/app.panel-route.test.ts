@@ -28,10 +28,10 @@ class FakeLink implements RouteLink {
   pauses: [string, boolean][] = []
   /** What a resume returns (the link settles it once the missed output was delivered). */
   resume: () => Promise<void> = () => Promise.resolve()
-  setPaused(id: string, paused: boolean): Promise<void> {
+  setPaused(id: string, paused: boolean): Promise<void> | undefined {
     this.pauses.push([id, paused])
-    if (paused) { this.paused.add(id); return Promise.resolve() }
-    return this.paused.delete(id) ? this.resume() : Promise.resolve()
+    if (paused) { this.paused.add(id); return undefined }
+    return this.paused.delete(id) ? this.resume() : undefined
   }
   has(id: string): boolean { return this.attached.has(id) }
   async attach(id: string, from?: number): Promise<{ scrollback: string }> {

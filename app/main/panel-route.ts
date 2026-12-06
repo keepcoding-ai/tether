@@ -4,6 +4,7 @@
 // remembers cols/rows for the next launch. Every other pane goes through tetherd as before. Pure: no Electron, no sockets.
 import type { Reply, SlotState } from '../../src/daemon/protocol.ts'
 import type { RequestBody } from '../shared/api.ts'
+import { PANE_SHOWN_MARK } from '../shared/pane-shown.ts'
 
 /** What the router needs from the PanelLink. */
 export interface RouteLink {
@@ -13,8 +14,11 @@ export interface RouteLink {
   detach(slotId: string): Promise<void>
   write(slotId: string, data: string): boolean
   resize(slotId: string, cols: number, rows: number): void
-  /** Stops (or resumes) delivering the slot's output; resuming reads what was missed from the host. */
-  setPaused(slotId: string, paused: boolean): void
+  /**
+   * Stops (or resumes) delivering the slot's output; resuming reads what was missed from the host and returns a promise
+   * that settles once it was handed over (undefined: nothing was resumed).
+   */
+  setPaused(slotId: string, paused: boolean): Promise<void> | undefined
 }
 
 /** What the router needs from the tetherd connection (DaemonClient satisfies it). */
@@ -127,11 +131,18 @@ export class PanelRouter {
     }
   }
 
-  /** The window reports whether a pane's terminal is on screen. Hosted panes stop receiving output while off screen. */
+  /**
+   * The window reports whether a pane's terminal is on screen. Hosted panes stop receiving output while off screen. A pane
+   * shown gets PANE_SHOWN_MARK in its output right after what it missed (after the resume, or at once when nothing was
+   * paused): it fits to its box only then (app/shared/pane-shown.ts).
+   */
   setVisible(slotId: string, visible: boolean): void {
     if (visible) this.hidden.delete(slotId)
     else this.hidden.add(slotId)
-    this.applyPause(slotId)
+    const resumed = this.applyPause(slotId)
+    if (!visible || !this.viewed.has(slotId)) return
+    if (!resumed) { this.o.emit(slotId, PANE_SHOWN_MARK); return }
+    void resumed.then(() => { if (this.viewed.has(slotId) && !this.hidden.has(slotId)) this.o.emit(slotId, PANE_SHOWN_MARK) })
   }
 
   /** The window was minimized / hidden (false) or came back (true): minimized counts as hidden, since nothing is drawn. */
@@ -146,10 +157,11 @@ export class PanelRouter {
     for (const id of this.runs.keys()) this.applyPause(id)
   }
 
-  private applyPause(id: string): void {
-    if (!this.o.link.has(id)) return
+  /** Pauses or resumes the slot by the policy; a resume's promise (see RouteLink.setPaused), else undefined. */
+  private applyPause(id: string): Promise<void> | undefined {
+    if (!this.o.link.has(id)) return undefined
     const enabled = this.o.hiddenPanes?.() ?? true
-    this.o.link.setPaused(id, enabled && (this.windowHidden || this.hidden.has(id)))
+    return this.o.link.setPaused(id, enabled && (this.windowHidden || this.hidden.has(id)))
   }
 
   // ---- tetherd -> router ---------------------------------------------------------------------
