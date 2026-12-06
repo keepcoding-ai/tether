@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DEFAULT_UI, normalizeUi, type UiSettings } from '../../app/shared/ui-settings.ts'
-import { applyMark, applyMovePin, applyMoveStar, applyPin, connectMenuState, getMenuState, menuStateChange, onMenuStateChange, resetMenuState, type MenuStateChange } from '../../app/renderer/menu-state.ts'
+import { applyMark, applyMovePin, applyMoveStar, applyPin, connectMenuState, seedMenuSurface, getMenuState, menuStateChange, onMenuStateChange, resetMenuState, type MenuStateChange } from '../../app/renderer/menu-state.ts'
 
 /** A fake `window.tether` that behaves like main: setUi normalizes and echoes through onUi. */
 function fake(stored: unknown) {
@@ -97,4 +97,23 @@ test('menu state: a change says which surfaces it touched (its own entry; every 
   assert.equal(menuStateChange(doc({ tab: { starred: ['a'] } }), doc({ tab: { starred: ['a'] }, pad: {} }))?.touches('pad'), true, 'a new surface entry touches it')
   assert.equal(menuStateChange(doc({ tab: { starred: ['a'] }, pad: {} }), doc({ tab: { starred: ['a'] } }))?.touches('tab'), false, 'a removed entry touches only it')
   assert.equal(menuStateChange(undefined, doc({ tab: { starred: ['a'] } }))?.touches('tab'), true)
+})
+
+test('menu state: a seeded surface stays seeded after the person clears every mark (the seed runs once)', async () => {
+  resetMenuState()
+  const ids = ['pad.dock', 'pad.toggle']
+  const f = fake({ menus: { version: 1, menus: { 'pad:a': { pins: [{ id: 'pad.dock' }], starred: ['pad.dock'] } } } })
+  await connectMenuState(f.api)
+  await seedMenuSurface('pad-icon', ids, 'pad:')
+  assert.deepEqual(getMenuState().menus['pad-icon']?.starred, ['pad.dock'])
+  await applyMark('pad-icon', 'pad.dock', 'pin')
+  await applyMark('pad-icon', 'pad.dock', 'star')
+  assert.equal(getMenuState().menus['pad-icon'], undefined, 'nothing marked')
+  await seedMenuSurface('pad-icon', ids, 'pad:')
+  assert.equal(getMenuState().menus['pad-icon'], undefined, 'the seed did not come back')
+  // survives a reload of the stored document
+  resetMenuState()
+  await connectMenuState(fake(f.writes.at(-1)).api)
+  await seedMenuSurface('pad-icon', ids, 'pad:')
+  assert.equal(getMenuState().menus['pad-icon'], undefined, 'still cleared after reload')
 })
