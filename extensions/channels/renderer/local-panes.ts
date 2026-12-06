@@ -29,6 +29,8 @@ export interface ChannelPanes {
   mountEmbed(host: HTMLElement, channelId: string, opts?: EmbedOptions): EmbeddedChannel
   /** Goes to a speech of a channel (id or name); false when the channel is unknown. */
   openSpeech(channel: string, seq: number): boolean
+  /** Shows a speech of a channel in the quick view (no tab made); false when the channel is unknown or the card cannot open. */
+  peekSpeech(channel: string, seq: number): boolean
 }
 
 const windowStorage = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
@@ -173,5 +175,7 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
   ui.test.expose('scrollTo', (channelId: string, top: number): void => paneOf(channelId)?.scrollTo(top))
   ui.test.expose('loadOlder', (channelId: string): Promise<void> => paneOf(channelId)?.olderNow() ?? Promise.resolve())
 
-  return { disposables, open, openOn, openAtDesk, snapshot: channelId => paneOf(channelId)?.snapshot(), mountEmbed: views.mountEmbed, openSpeech: views.openSpeech }
+  return { disposables, open, openOn, openAtDesk, snapshot: channelId => paneOf(channelId)?.snapshot(), mountEmbed: views.mountEmbed, openSpeech: views.openSpeech,
+    peekSpeech: (channel, seq) => views.peekSpeech(channel, seq, c => ui.panes.peekNew(type.id, { id: channelPaneId(c.id), title: `#${c.name}`, params: { channelId: c.id } }) !== undefined),
+  }
 }

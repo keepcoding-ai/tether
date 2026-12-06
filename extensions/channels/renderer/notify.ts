@@ -8,13 +8,15 @@ import { reactionKey } from '../rules.ts'
 import { channelPaneId } from '../manifest.ts'
 import { firstLineOf } from '../mark-board.ts'
 import type { Marks } from './marks.ts'
-import { createCoalescer, isForPerson, isSpeechOfOthers, readNotifyLevel, shouldNotify, type Hit, type Toast } from './notify-rules.ts'
+import { createCoalescer, isForPerson, isSpeechOfOthers, openNotice, readNotifyLevel, shouldNotify, type Hit, type Toast } from './notify-rules.ts'
 import { DEFAULT_MODERATOR_NAME } from './view-model.ts'
 
 export interface NotifyDeps {
   nameOf(channelId: string): string
   /** Goes to a speech of a channel (the pane comes forward and shows it). */
   openSpeech(channelId: string, seq: number): boolean
+  /** Shows a speech of a channel in the quick view, with no tab made; false when it could not. */
+  peekSpeech(channelId: string, seq: number): boolean
 }
 
 const storage = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
@@ -71,7 +73,8 @@ export function createNotifier(ui: TetherUi, marks: Marks, deps: NotifyDeps): Di
     ui.daemon.onEvent<LineEvent>('line', hear),
     ui.daemon.onEvent<PollEvent>('poll', ev => { if (ev.line.kind === 'poll') hear(ev) }),
     marks.onNewAsks(asked),
-    ui.osToast.onOpen('channel', target => deps.openSpeech(target.id, target.seq)),
+    // A channel with a tab comes forward there; one without opens in the quick view (a notification never makes a tab).
+    ui.osToast.onOpen('channel', target => openNotice({ hasTab: id => ui.panes.find(channelPaneId(id)) !== undefined, peekSpeech: deps.peekSpeech, openSpeech: deps.openSpeech }, target.id, target.seq)),
     { dispose: () => { disposed = true; if (timer) clearTimeout(timer); timer = undefined } },
   ]
 }

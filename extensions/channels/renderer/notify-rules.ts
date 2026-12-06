@@ -126,3 +126,23 @@ export function createCoalescer(nameOf: (channelId: string) => string): Coalesce
     forget(channelId) { shown.delete(channelId); waiting.delete(channelId) },
   }
 }
+
+/** Where a click on a channel's notification goes: a channel with a tab brings the tab forward; one without opens in the quick view (no tab is made). */
+export function noticeOpening(hasTab: boolean): 'tab' | 'peek' {
+  return hasTab ? 'tab' : 'peek'
+}
+
+export interface NoticeOpener {
+  /** Whether the channel has a tab (any desk). */
+  hasTab(channelId: string): boolean
+  /** Shows the speech in the quick view; false when it could not (unknown channel, no card). */
+  peekSpeech(channelId: string, seq: number): boolean
+  /** Brings the tab forward on the speech (opens one when none: the fallback). */
+  openSpeech(channelId: string, seq: number): boolean
+}
+
+/** The click on a channel's notification: tab when it has one, else the quick view; a quick view that cannot open falls back to the tab. */
+export function openNotice(o: NoticeOpener, channelId: string, seq: number): boolean {
+  if (noticeOpening(o.hasTab(channelId)) === 'peek' && o.peekSpeech(channelId, seq)) return true
+  return o.openSpeech(channelId, seq)
+}

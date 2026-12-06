@@ -41,7 +41,7 @@ test('TargetMailbox: ready delivers at once; a reload (reset) makes the next one
   assert.deepEqual(got, [target(3), target(4)])
 })
 
-test('createNotifier: the toast goes to the main with the channel target and a click handler opens the speech; no Notification is made', () => {
+test('createNotifier: the toast goes to the main with the channel target and a click handler opens the speech (the tab when the channel has one, else the quick view); no Notification is made', () => {
   const g = globalThis as Record<string, unknown>
   const had = { document: g.document, Notification: g.Notification }
   let constructed = 0
@@ -50,22 +50,29 @@ test('createNotifier: the toast goes to the main with the channel target and a c
   try {
     const shown: unknown[] = []
     const opened: [string, number][] = []
+    const peeked: [string, number][] = []
+    let tabs: string[] = []
     let onOpen: ((t: ToastTarget) => boolean | void) | undefined
     let lineListener: ((ev: never) => void) | undefined
     const ui = {
       settings: { get: () => 'Guga' },
-      panes: { activeId: () => undefined },
+      panes: { activeId: () => undefined, find: (id: string) => (tabs.includes(id) ? {} : undefined) },
       daemon: { onEvent: (name: string, l: (ev: never) => void) => { if (name === 'line') lineListener = l; return { dispose() {} } } },
       osToast: { show: (r: unknown) => { shown.push(r) }, onOpen: (_k: string, h: (t: ToastTarget) => boolean | void) => { onOpen = h; return { dispose() {} } } },
     } as unknown as TetherUi
     const marks = { onNewAsks: () => ({ dispose() {} }) } as never
-    const parts = createNotifier(ui, marks, { nameOf: id => `#${id}`, openSpeech: (id, seq) => { opened.push([id, seq]); return true } })
+    const parts = createNotifier(ui, marks, { nameOf: id => `#${id}`, openSpeech: (id, seq) => { opened.push([id, seq]); return true }, peekSpeech: (id, seq) => { peeked.push([id, seq]); return true } })
     lineListener!({ channelId: 'c1', line: { seq: 9, at: 'x', kind: 'message', from: { id: 'a1', name: 'Knot', role: 'member' }, body: 'oi', to: ['Guga'] } } as never)
     assert.equal(shown.length, 1)
     assert.deepEqual((shown[0] as { target: unknown }).target, { kind: 'channel', id: 'c1', seq: 9 })
     assert.equal(constructed, 0, 'the renderer no longer builds a web Notification')
     assert.equal(onOpen!({ kind: 'channel', id: 'c1', seq: 9 }), true)
-    assert.deepEqual(opened, [['c1', 9]])
+    assert.deepEqual(peeked, [['c1', 9]], 'no tab: the quick view')
+    assert.deepEqual(opened, [])
+    tabs = ['channel:c1']
+    assert.equal(onOpen!({ kind: 'channel', id: 'c1', seq: 10 }), true)
+    assert.deepEqual(opened, [['c1', 10]], 'a tab: the tab')
+    assert.equal(peeked.length, 1)
     for (const p of parts) p.dispose()
   } finally { g.document = had.document; g.Notification = had.Notification }
 })

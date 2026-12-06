@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  COALESCE_MS, DEFAULT_NOTIFY_LEVEL, createCoalescer, isForPerson, notifyKey, parseNotifyLevel, readNotifyLevel, shouldNotify, writeNotifyLevel,
+  COALESCE_MS, DEFAULT_NOTIFY_LEVEL, createCoalescer, isForPerson, noticeOpening, notifyKey, openNotice, parseNotifyLevel, readNotifyLevel, shouldNotify, writeNotifyLevel,
   type NotifyContext, type NotifyStorage,
 } from '../../extensions/channels/renderer/notify-rules.ts'
 import { channelMenu } from '../../extensions/channels/renderer/texts.ts'
@@ -93,4 +93,22 @@ test('channelMenu: the notification rows only where the host can notify, the cur
   assert.deepEqual(rows('mine').map(r => [r.id, r.checked]), [['notifyAll', false], ['notifyMine', true], ['notifyOff', false]])
   assert.equal(rows('off').find(r => r.checked)!.id, 'notifyOff')
   assert.equal(rows('all')[1]!.label, 'Notificar: só o que é para mim')
+})
+
+test('notification click: a channel with a tab goes to the tab, one without opens in the quick view and makes no tab', () => {
+  assert.equal(noticeOpening(true), 'tab')
+  assert.equal(noticeOpening(false), 'peek')
+  const calls: string[] = []
+  const opener = (tabs: string[], peekOk = true) => ({
+    hasTab: (id: string) => tabs.includes(id),
+    peekSpeech: (id: string, seq: number) => { calls.push(`peek:${id}:${seq}`); return peekOk },
+    openSpeech: (id: string, seq: number) => { calls.push(`tab:${id}:${seq}`); return true },
+  })
+  assert.equal(openNotice(opener(['a']), 'a', 4), true)
+  assert.deepEqual(calls.splice(0), ['tab:a:4'])
+  assert.equal(openNotice(opener(['a']), 'b', 7), true)
+  assert.deepEqual(calls.splice(0), ['peek:b:7'])
+  // No card to show it in: the tab (as before) rather than nothing.
+  assert.equal(openNotice(opener([], false), 'b', 7), true)
+  assert.deepEqual(calls.splice(0), ['peek:b:7', 'tab:b:7'])
 })
