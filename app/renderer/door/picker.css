@@ -44,6 +44,14 @@ dialog.picker .pk-field input[type="text"]:focus { outline: none; }
 /* An agent list: the engine's icon in a column of its own at the left (same width in every row, so names line up); the emblem or the letter follows it. */
 .pk-engine { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 18px; height: 16px; color: var(--fg-dim); }
 .pk-engine .ph { width: 16px; height: 16px; }
+/* A list with states (PickItem.state): a column of its own at the right end. A dot coloured by state; the sleeper has the moon and its row is dimmed. */
+.pk-state { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 16px; color: var(--fg-dim); }
+.pk-state.waiting::before, .pk-state.busy::before, .pk-state.idle::before { content: ''; width: 7px; height: 7px; border-radius: 50%; }
+.pk-state.waiting::before { background: var(--x-alert); }
+.pk-state.busy::before { background: var(--ok); }
+.pk-state.idle::before { box-shadow: inset 0 0 0 1.5px var(--fg-dim); opacity: .7; }
+.pk-state .ph { width: 14px; height: 14px; }
+.pk-item.asleep { opacity: .6; }
 .pk-slot { flex: none; width: 16px; height: 16px; margin-left: auto; }
 .pk-item.featured .pk-label { font-weight: 600; }
 .pk-sep { height: 1px; margin: 4px 4px; padding: 0; background: var(--border); cursor: default; }
