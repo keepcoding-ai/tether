@@ -145,7 +145,8 @@ import { DoorHost, withDeskMenuGroup, withPaneMenuItems, withPaneMenuTop, type D
 import { ExtensionsPanel, extensionsTab, type ExtensionsHost } from './extensions-panel.ts'
 import { type EmblemHost, emblemOfPanel, initEmblems, openEmblemMenu, openHueMenu, slotIdentityChanged } from './tab-emblems.ts'
 import { chosenHueOf, emblemIdOf, emblemParam, planEmblemMigration } from './slot-identity-rules.ts'
-import { identityOf, markOf } from './agent-identity.ts'
+import { identityOf, markOf, rowSeals, slotRowInput } from './agent-identity.ts'
+import { tabListRowOf } from './agent-row-rules.ts'
 import { letterOf } from './agent-identity-rules.ts'
 import { extensionRows } from './extensions-list.ts'
 import { agentPaneChanges, agentPaneOf, loosePaneOf, rondaAnswerOf, rondaSetRequest, type AgentPane } from './agent-panes.ts'
@@ -706,9 +707,9 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => 
           const s = slots.get(id)
           return { icon: paneTabs.get(id)?.icon ?? (liveTypeOf(paneTypes, id)?.icon as IconName | undefined) ?? 'question', label: findPanel(id)?.api.title ?? id, attention: !!paneAttention(id), busy: s?.turn === 'busy' }
         },
-        showHidden: (x, y, list, pick, opener) => showContextMenu(x, y, list.map(t => ({ id: dynamicRowId('tab.go', t.id), dynamic: true, icon: t.icon, label: t.label, attention: t.attention, run: () => pick(t.id) })), opener),
+        showHidden: (x, y, list, pick, opener) => showContextMenu(x, y, list.map(t => ({ id: dynamicRowId('tab.go', t.id), dynamic: true, icon: t.icon, label: t.label, attention: t.attention, ...tabListParts(t.id, t.label, 'hidden'), run: () => pick(t.id) })), opener),
         isAsleep: id => asleepPanes.has(id),
-        showAsleep: (x, y, list, wake, opener) => showContextMenu(x, y, [{ heading: 'Guias hibernadas' }, ...list.map(t => ({ id: dynamicRowId('tab.wake', t.id), dynamic: true, icon: t.icon, label: t.label, attention: t.attention, ...leadOf(t.id, t.label), run: () => { wake(t.id); void startSlot(t.id) } }))], opener),
+        showAsleep: (x, y, list, wake, opener) => showContextMenu(x, y, [{ heading: 'Guias hibernadas' }, ...list.map(t => ({ id: dynamicRowId('tab.wake', t.id), dynamic: true, icon: t.icon, label: t.label, attention: t.attention, ...tabListParts(t.id, t.label, 'asleep'), run: () => { wake(t.id); void startSlot(t.id) } }))], opener),
         paneEntries: id => toExtEntries(paneMenuEntries(id)),
         paneMenu: (id, x, y, opener, rows, lead) => {
           menuOpener = opener
@@ -2440,6 +2441,7 @@ function peekHost(): PeekHost {
     copyLink: copyPaneLink,
     emblemMenu: (slotId, x, y, back) => { if (findPanel(slotId) || slots.has(slotId)) openEmblemMenu(slotId, x, y, back) },
     slot: id => slots.get(id),
+    profileExtensions: profileExtensionsOf,
     createPanel: createPeekPanel,
     releasePanel: (panel, detach) => {
       const id = panel.slotId
@@ -3625,6 +3627,7 @@ async function forgetClosed(slotId: string): Promise<string | undefined> {
 function setupSessionsMenu(): void {
   sessionsMenu = createSessionsMenu({
     slots: () => slots.values(),
+    profileExtensions: profileExtensionsOf,
     hasTab: id => findPanel(id) !== undefined,
     batch: () => pauseBatch,
     titleOf: slotId => { const s = slots.get(slotId); return s ? panelTitle(s) : undefined },
@@ -4184,6 +4187,19 @@ let menuCapture: MenuEntry[] | undefined
 function leadOf(panelId: string, name: string): { lead?: HTMLElement } {
   const s = slots.get(panelId)
   return s ? { lead: markOf(identityOf({ kind: s.kind, name, seed: panelId, emblem: emblemOfPanel(panelId) })) } : {}
+}
+
+/**
+ * A row of a tab list ("+N", the moon): an agent's identity before its name and its state seals at the end of the line, read
+ * from its slot (agent-row-rules.ts tabListRowOf). The state seal says "espera você" already, so the attention dot is left out
+ * of a row that draws it. A tab that is not an agent's keeps its icon and its dot.
+ */
+function tabListParts(panelId: string, name: string, list: 'hidden' | 'asleep'): { lead?: HTMLElement; trail?: HTMLElement; attention?: boolean } {
+  const s = slots.get(panelId)
+  if (!s) return {}
+  const row = tabListRowOf(slotRowInput(s, profileExtensionsOf, { name, asleep: asleepPanes.has(panelId) }), list, Date.now())
+  const seals = rowSeals(row.seals)
+  return { lead: markOf(row.identity), ...(row.seals.length ? { trail: seals } : {}), ...(list === 'hidden' && row.seals.some(x => x.kind === 'state') ? { attention: false } : {}) }
 }
 
 /** A "+N" row's seals beside the desk's name, drawn as the pill draws them (desk-switch.ts sealNode), each named by its tooltip. */
@@ -5605,7 +5621,7 @@ const commandHost: CommandHost = {
   asleepMenu: () => {
     const ids = deskPanes(desks.activeDeskId).map(p => p.id).filter(id => asleepPanes.has(id))
     const items: MenuEntry[] = ids.length
-      ? ids.map(id => ({ id: dynamicRowId('tab.wake', id), dynamic: true, icon: (slots.get(id) ? KIND_ICON[slots.get(id)!.kind] : undefined) ?? 'terminal-window', label: findPanel(id)?.api.title ?? id, ...leadOf(id, findPanel(id)?.api.title ?? id), run: () => { findPanel(id)?.api.setActive(); void startSlot(id) } }))
+      ? ids.map(id => ({ id: dynamicRowId('tab.wake', id), dynamic: true, icon: (slots.get(id) ? KIND_ICON[slots.get(id)!.kind] : undefined) ?? 'terminal-window', label: findPanel(id)?.api.title ?? id, ...tabListParts(id, findPanel(id)?.api.title ?? id, 'asleep'), run: () => { findPanel(id)?.api.setActive(); void startSlot(id) } }))
       : [{ id: 'tab.wake.none', dynamic: true, icon: 'moon' as const, label: 'Nenhuma guia hibernada nesta mesa', run: () => {} }]
     showContextMenu(Math.round(innerWidth / 2) - 120, 80, [{ heading: 'Guias hibernadas' }, ...items])
   },
