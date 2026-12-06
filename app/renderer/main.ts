@@ -3204,7 +3204,7 @@ function onDaemonEvent(ev: DaemonEvent): void {
     case 'profiles': setProfiles(ev.profiles, undefined); break
     case 'sessions-changed': quickMenu?.onSessionsChanged(); break
     case 'pause': pauseBatch = ev.batch; refreshSessions(); refreshSessionsDialog(); break
-    case 'proc': case 'proc-removed': case 'proc-data': procsStore.onEvent(ev); break
+    case 'proc': case 'proc-removed': case 'proc-data': case 'proc-problems': procsStore.onEvent(ev); break
     case 'desks': door.desksEvent(ev.map); break
     case 'object': door.objectEvent(ev); break
     case 'ext-event': door.extEvent(ev); break
@@ -7030,6 +7030,8 @@ function activateRendererExtensions(): void {
         reserved: () => procsStore.reserved(),
         restore: name => procsStore.restore(name),
         empty: names => procsStore.empty(names),
+        problems: () => procsStore.problems(),
+        answerProblem: (problem, act) => procsStore.answerProblem(problem, act),
         attach: (name, onData) => procsStore.attach(name, onData),
       },
       profiles: {

@@ -12,7 +12,8 @@ import { isSameProcess, pidExists, processStartTime } from '../core/liveness.ts'
 import { HostClient, HostRequestError } from '../procd/client.ts'
 import type { HostRun, RunExit } from '../procd/protocol.ts'
 import { relativeTime } from '../cli/format.ts'
-import { sampleProcessTable } from './memory.ts'
+import { sampleProcessTable, systemMemory } from './memory.ts'
+import { detectProblems, ProblemBook, type ProblemOptionId, type ProblemProc, type ProcProblem } from './proc-problems.ts'
 import { noticeLine, quoted } from './notices.ts'
 import { askLease, CLOSE_REASON_TEXT, LEASE_SWEEP_MS, LeaseClock, newLease, nudgeText, ownerGone, parseSpan, type Lease } from '../../app/shared/resource-lease.ts'
 import { AfarCaps, afarDevice, type Release } from './afar-caps.ts'
@@ -126,6 +127,8 @@ export interface ProcManagerOptions {
   now?: () => number
   /** How often expired processes are purged after the one at init (default PURGE_EVERY_MS; 0: never on a timer). */
   purgeEveryMs?: number
+  /** The machine's memory for the problems' sweep (default os.freemem/totalmem; the tests give their own). */
+  systemMemory?: () => { freeMB: number; totalMB: number }
   /** How often the leases are swept (default LEASE_SWEEP_MS). */
   leaseSweepMs?: number
 }
@@ -188,6 +191,18 @@ export class ProcManager {
   private readonly leaseOwner = new Map<string, string>()
   private leaseTimer: NodeJS.Timeout | undefined
   private readonly leaseSweepMs: number
+  /**
+   * The problems no agent solves alone (proc-problems.ts): one book, one coalesced sweep (after a run starts or ends, after a
+   * memory sample, at the book's next deadline), never a timer per process.
+   */
+  private readonly problems = new ProblemBook()
+  private problemTimer: NodeJS.Timeout | undefined
+  private problemAt = 0
+  private problemsSig = ''
+  private problemSweeping: Promise<void> | undefined
+  /** Starts refused because a declared port was taken (`port-busy`), per process of the board, until it starts again. */
+  private readonly portRefused = new Map<string, { port: number; at: number; count: number }>()
+  private readonly freeMemory: () => { freeMB: number; totalMB: number }
   /** `proc rm`: the person's reserve, out of every agent's sight (the lifecycle of app/shared/resource-life.ts). */
   private readonly reserved = new Map<string, Entry>()
   /** Stopped and reserved processes by the time they entered that state: what the purge looks at, oldest first. */
@@ -225,6 +240,7 @@ export class ProcManager {
     this.now = opts.now ?? Date.now
     this.purgeEveryMs = opts.purgeEveryMs ?? PURGE_EVERY_MS
     this.leaseSweepMs = opts.leaseSweepMs ?? LEASE_SWEEP_MS
+    this.freeMemory = opts.systemMemory ?? (() => systemMemory())
   }
 
   /** Loads the cards; with any, only TRIES the host (never launches it) and reconciles. */
@@ -270,6 +286,7 @@ export class ProcManager {
     this.closing = true
     if (this.purgeTimer) clearInterval(this.purgeTimer)
     if (this.leaseTimer) clearInterval(this.leaseTimer)
+    if (this.problemTimer) clearTimeout(this.problemTimer)
     for (const e of this.entries.values()) {
       if (e.useTimer) clearTimeout(e.useTimer)
       for (const w of e.waiters) w()
@@ -360,6 +377,7 @@ export class ProcManager {
       const mb = Math.round(bytes / 1048576)
       if (changed(e.memoryMB, mb)) { e.memoryMB = mb; this.emit(e) }
     }
+    this.problemsSoon()
   }
 
   /** The ports view (`check`: that port only). */
@@ -415,6 +433,7 @@ export class ProcManager {
       const fields = recipe ? normalizeRecipe(recipe) : undefined
       if (!force) {
         const busy = await this.portConflict(name, fields?.ports ?? e!.card.ports)
+        if (busy && e) this.noteRefusal(name, fields?.ports ?? e.card.ports)
         if (busy) throw new ProcError('port-busy', `não iniciei ${name}: ${busy}. Escolha outra porta (tether proc ports mostra quem ouve onde), pare quem ocupa, ou inicie mesmo assim com --force`)
       }
       const afar = client === 'remote'
@@ -781,6 +800,143 @@ export class ProcManager {
     }
   }
 
+  // ---- problems (proc-problems.ts) -------------------------------------------------------------
+
+  /** The problems as the app shows them. */
+  problemList(): ProcProblem[] { return this.problems.view(this.problemFacts(), this.now()) }
+
+  /** A start refused for a taken port: a fact of the problems' sweep (the later one cannot have the port). */
+  private noteRefusal(name: string, ports: number[]): void {
+    const taken = ports.find((port) => [...this.entries.values()].some((x) => x.card.name !== name && isLive(x) && x.card.ports.includes(port))) ?? ports[0]
+    if (taken === undefined) return
+    const cur = this.portRefused.get(name)
+    this.portRefused.set(name, { port: taken, at: this.now(), count: (cur?.count ?? 0) + 1 })
+    this.problemsSoon()
+  }
+
+  /** One sweep soon (coalesced: a burst of starts and ends is one sweep). The ports are probed first, as a broadcast does. */
+  problemsSoon(ms = 400): void {
+    if (this.closing) return
+    this.armProblems(this.now() + ms)
+  }
+  private armProblems(at: number): void {
+    if (this.problemTimer && this.problemAt <= at) return
+    if (this.problemTimer) clearTimeout(this.problemTimer)
+    this.problemAt = at
+    this.problemTimer = setTimeout(() => { this.problemTimer = undefined; void this.sweepProblems() }, Math.max(0, at - this.now()))
+    this.problemTimer.unref()
+  }
+
+  /** What a sweep reads of each process: its probed ports, how its last runs ended, its memory, its owner. */
+  private problemFacts(): Map<string, ProblemProc> {
+    const now = this.now()
+    const out = new Map<string, ProblemProc>()
+    for (const e of this.entries.values()) {
+      const s = this.state(e)
+      const live = isLive(e)
+      let failedAt: number | undefined
+      let failCode: number | undefined
+      let failures = 0
+      for (let i = e.events.length - 1; i >= 0; i--) {
+        const ev = e.events[i]!
+        const t = Date.parse(ev.at ?? ev.ts)
+        if (now - t > 3_600_000) break
+        const bad = (ev.kind === 'ended' && ev.cause === 'own' && ev.code !== 0) || ev.kind === 'start-failed'
+        if (!bad) continue
+        failures++
+        if (failedAt === undefined) { failedAt = t; failCode = ev.code }
+      }
+      if (failedAt === undefined && !live) {
+        // An older failure (beyond the hour) still says when the run went down.
+        const last = e.events.findLast((ev) => ev.kind === 'ended' || ev.kind === 'start-failed')
+        if (last && ((last.kind === 'ended' && last.cause === 'own' && last.code !== 0) || last.kind === 'start-failed')) { failedAt = Date.parse(last.at ?? last.ts); failCode = last.code; failures = 1 }
+      }
+      const refused = live ? undefined : this.portRefused.get(e.card.name)
+      if (refused && now - refused.at <= 3_600_000) {
+        if (failedAt === undefined || refused.at > failedAt) { failedAt = refused.at; failCode = undefined }
+        failures += refused.count
+      }
+      const by = s.startedBy ?? s.card.registeredBy
+      const slotId = by?.slotId && by.kind !== 'app' && (!this.slotExists || this.slotExists(by.slotId)) ? by.slotId : undefined
+      const lease = this.leases.get(e.card.name)
+      out.set(e.card.name, {
+        name: e.card.name, live, ports: s.ports ?? [],
+        ...(failedAt !== undefined ? { failedAt, failures } : { failures: 0 }), ...(failCode !== undefined ? { failCode } : {}),
+        ...(live && s.startedAt ? { startedAt: Date.parse(s.startedAt) } : {}),
+        ...(s.memoryMB !== undefined ? { memoryMB: s.memoryMB } : {}),
+        ...(slotId ? { slotId } : {}),
+        owner: s.card.owner || (by?.kind === 'app' ? 'você' : ownerName(by) ?? 'sem dono'),
+        ...(s.card.purpose ? { purpose: s.card.purpose } : {}),
+        ...(lease?.until !== undefined ? { leaseUntil: lease.until } : {}),
+        inUse: liveUses(e.uses).length > 0,
+      })
+    }
+    return out
+  }
+
+  /** The one sweep: the facts read again, the book moved on, the notices left, the app told when the view changed. */
+  private sweepProblems(): Promise<void> {
+    if (this.problemSweeping) return this.problemSweeping.then(() => this.sweepProblems())
+    this.problemSweeping = (async () => {
+      // The ports as the board's next broadcast would say: a process that just went down is probed now, not at its next event.
+      await Promise.all([...this.entries.values()].filter((e) => e.card.ports.length).map((e) => this.probe(e).catch(() => undefined)))
+      for (const n of this.portRefused.keys()) if (!this.entries.has(n)) this.portRefused.delete(n)
+      const now = this.now()
+      let facts = this.problemFacts()
+      const notices = this.problems.sweep(detectProblems([...facts.values()], this.freeMemory(), now), facts, now)
+      for (const n of notices) this.notifySlot(n.slotId, n.text)
+      for (const need of this.problems.needFreePort()) {
+        const free = await this.freePortNear(need.port)
+        if (free !== undefined) this.problems.setFreePort(need.id, free)
+      }
+      facts = this.problemFacts()
+      this.publishProblems(facts)
+      const next = this.problems.nextDeadline()
+      if (next !== undefined) this.armProblems(next)
+    })().finally(() => { this.problemSweeping = undefined })
+    return this.problemSweeping
+  }
+
+  private publishProblems(facts = this.problemFacts()): void {
+    const list = this.problems.view(facts, this.now())
+    const sig = JSON.stringify(list)
+    if (sig === this.problemsSig) return
+    this.problemsSig = sig
+    this.broadcast({ t: 'proc-problems', problems: list })
+  }
+
+  /** A port near `port` that nothing listens on and no process declares: `port + 10` first, then the next ones. */
+  private async freePortNear(port: number): Promise<number | undefined> {
+    const declared = new Set<number>()
+    for (const e of this.entries.values()) for (const p of e.card.ports) declared.add(p)
+    const candidates = [port + 10, ...Array.from({ length: 40 }, (_, i) => port + 1 + i)].filter((p) => p < 65536)
+    for (const p of candidates) if (!declared.has(p) && !(await probePort(p))) return p
+    return undefined
+  }
+
+  private notifySlot(slotId: string, text: string): void {
+    try { this.store.append(slotNoticesPath(this.home, slotId), noticeLine(text)) } catch (err) { this.log(`problem notice to ${slotId} failed: ${(err as Error).message}`) }
+  }
+
+  /**
+   * The person answered a problem: an option applied (its stops and starts carried out as hers, the agents told) or "Adiar 1 h".
+   * Answers with the problems after a sweep.
+   */
+  async problemAct(id: string, act: { option?: string; snooze?: boolean }, client: string | undefined): Promise<ProcProblem[]> {
+    const now = this.now()
+    if (act.snooze) {
+      if (!this.problems.snooze(id, now)) throw new ProcError('bad-request', `não há problema ${id} em aberto`)
+    } else {
+      const plan = this.problems.apply(id, String(act.option) as ProblemOptionId, this.problemFacts(), now)
+      if (!plan) throw new ProcError('bad-request', `opção inválida para ${id}: ${String(act.option)}`)
+      for (const n of plan.notices) this.notifySlot(n.slotId, n.text)
+      if (plan.stop) await this.stop(plan.stop.name, plan.stop.reason, undefined, client, { force: plan.stop.reason })
+      if (plan.start) await this.start(plan.start, undefined, undefined, client)
+    }
+    await this.sweepProblems()
+    return this.problemList()
+  }
+
   /** The tether stops a live run for `reason` ("prazo vencido", "dono sumiu"): recorded as the tether's, the users told. */
   private closeByTether(name: string, reason: string): Promise<void> {
     return this.locked(name, async () => {
@@ -945,6 +1101,8 @@ export class ProcManager {
       else if (!isLive(e)) { this.leases.delete(e.card.name); this.leaseOwner.delete(e.card.name) }
     }
     this.emit(e)
+    if (full.kind === 'started') this.portRefused.delete(e.card.name)
+    if (full.kind === 'started' || full.kind === 'ended' || full.kind === 'start-failed') this.problemsSoon()
     if (full.kind === 'ended' && full.cause === 'own') {
       this.tellUsers(e, undefined, `${e.card.name} encerrou sozinho às ${clockTime(full.at ?? full.ts)}${typeof full.code === 'number' ? ` com código ${full.code}` : ''}; o tether não o sobe de novo sozinho. Veja: tether proc logs ${e.card.name}`)
     } else if (full.kind === 'ended' && full.cause === 'external') {

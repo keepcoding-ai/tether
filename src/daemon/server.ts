@@ -2816,6 +2816,12 @@ class DaemonImpl implements Daemon {
         await this.procAct(() => this.procs.seen(req.name))
         return { t: 'ok', id }
       // The reserve is the person's: no agent sees or touches it (app/shared/resource-life.ts).
+      case 'proc-problems':
+        this.appOnly(client.kind)
+        return { t: 'ok', id, problems: this.procs.problemList() }
+      case 'proc-problem':
+        this.appOnly(client.kind)
+        return { t: 'ok', id, problems: await this.procAct(() => this.procs.problemAct(String(req.problem), { ...(typeof req.option === 'string' ? { option: req.option } : {}), ...(req.snooze === true ? { snooze: true } : {}) }, client.kind)) }
       case 'proc-resources':
         this.appOnly(client.kind)
         return { t: 'ok', id, resources: this.procs.resources() }

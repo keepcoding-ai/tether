@@ -2,6 +2,7 @@
 // Transport: a named pipe (Windows) / unix socket, newline-delimited JSON, one message per line.
 // Terminal bytes travel as UTF-8 strings (node-pty emits strings).
 
+import type { ProcProblem } from './proc-problems.ts'
 import type { AgentName, Binding, SlotCreator, SlotWant } from '../core/event.ts'
 import type { PerfSnapshot } from '../core/perf.ts'
 import type { Probe } from '../core/perf-probe.ts'
@@ -470,6 +471,10 @@ export type Request =
   | { t: 'proc-ports'; id: number; check?: number }
   /** The machine's memory now (os.freemem / os.totalmem, in MB): the board's header. Reply: `memory`. */
   | { t: 'proc-memory'; id: number }
+  /** The problems no agent solved alone (src/daemon/proc-problems.ts). The app only. Reply: `problems`. */
+  | { t: 'proc-problems'; id: number }
+  /** The person answers a problem: an option applied (`option`) or "Adiar 1 h" (`snooze`). The app only. Reply: `problems`. */
+  | { t: 'proc-problem'; id: number; problem: string; option?: string; snooze?: boolean }
   /** Someone looked: clears `attention`. */
   | { t: 'proc-seen'; id: number; name: string }
   /**
@@ -545,6 +550,8 @@ export type Reply =
       memory?: { freeMB: number; totalMB: number }
       /** proc-forget: something worth telling the caller (an adopted process was left running). */
       note?: string
+      /** proc-problems / proc-problem. */
+      problems?: ProcProblem[]
       /** proc-resources. */
       resources?: { active: number; closed: number; reserved: number }
       /** proc-empty: the processes that went for good. */
@@ -593,6 +600,8 @@ export type Event =
   /** A background process changed (any client). */
   | { t: 'proc'; proc: ProcState }
   | { t: 'proc-removed'; name: string }
+  /** The processes' problems changed (the whole list: a handful). Only to the app. */
+  | { t: 'proc-problems'; problems: ProcProblem[] }
   /** Output of a process this client attached to (proc-attach). */
   | { t: 'proc-data'; name: string; data: string }
   /** Agent door: the desk map changed (any client reads it). */

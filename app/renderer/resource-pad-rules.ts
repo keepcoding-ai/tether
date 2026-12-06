@@ -33,6 +33,8 @@ export interface ResourceRecord {
   icon?: string
   /** The one the person has in front now (her tab in view): the row is lit. */
   current?: boolean
+  /** A closed record the pad keeps in the list (the Processos: a stopped one with an unseen notice or an open problem). */
+  keep?: boolean
 }
 
 /** 'size': the heaviest first (a record's `bytes`: the space on disk, a process' memory). */
@@ -279,7 +281,7 @@ export function matchesView(r: ResourceRecord, v: ResourceView): boolean {
 /** Whether two versions of a record show the same: no redraw when true. Field by field, never a serialization. */
 export const sameRecord = (a: ResourceRecord, b: ResourceRecord): boolean =>
   a.id === b.id && a.owner === b.owner && a.state === b.state && a.title === b.title && a.sub === b.sub && a.at === b.at &&
-  a.bytes === b.bytes && a.badge === b.badge && a.sig === b.sig && a.closedNote === b.closedNote && a.icon === b.icon && a.current === b.current
+  a.bytes === b.bytes && a.badge === b.badge && a.sig === b.sig && a.closedNote === b.closedNote && a.icon === b.icon && a.current === b.current && a.keep === b.keep
 
 
 // ── The virtual window ──────────────────────────────────────────────────────────────────────────────────────────────────

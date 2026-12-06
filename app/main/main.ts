@@ -311,6 +311,7 @@ function connectDaemon(): Promise<void> {
       client.on('profiles', () => void forwardProfiles(client))
       client.on('proc', proc => win?.webContents.send('tether:event', { t: 'proc', proc }))
       client.on('proc-removed', name => win?.webContents.send('tether:event', { t: 'proc-removed', name }))
+      client.on('proc-problems', problems => win?.webContents.send('tether:event', { t: 'proc-problems', problems }))
       client.on('proc-data', (name, data) => win?.webContents.send('tether:event', { t: 'proc-data', name, data }))
       // Agent door: the desk map and the extensions' object data reach the renderer as they come; main's own mirror of the
       // object data is the extension host's (TetherMain.objects).

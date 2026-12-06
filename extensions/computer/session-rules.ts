@@ -321,3 +321,15 @@ export function nextStopAt(list: Iterable<ComputerSession>, now: number, seen: R
   }
   return at
 }
+
+/** The trail of a session's detail: the agent and when it started ("knot-m7 · 16:40"). */
+export const sessionCrumb = (agent: string, startedAt: number, now: number): string => `${agent} · ${startText(startedAt, now)}`
+
+/** Where the sessions whose stopping error the person looked at are kept across reloads (the renderer's localStorage). */
+export const SEEN_KEY = 'tether.computer.seen-sessions'
+/** How many seen sessions are kept: the oldest go first. */
+export const SEEN_MAX = 500
+/** The seen sessions from what was stored (anything unreadable: none). */
+export function readSeen(raw: string | null | undefined): string[] {
+  try { const v: unknown = JSON.parse(raw ?? '[]'); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(-SEEN_MAX) : [] } catch { return [] }
+}
