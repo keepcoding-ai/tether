@@ -416,6 +416,14 @@ document.addEventListener('focusin', ev => {
   focusOwner = focusOwnerOf(t)
   focusInCard = !!peekCard?.contains(t)
 })
+/** `body.frame-focus`: some frame holds the DOM focus. The dim rules read this class instead of a :has() on body,
+ * which would re-check the whole document on every mutation inside a pane. Lives as long as the window. */
+function syncFrameFocus(el: EventTarget | null): void {
+  const inFrame = el instanceof Element && el.closest('.frame') !== null
+  if (document.body.classList.contains('frame-focus') !== inFrame) document.body.classList.toggle('frame-focus', inFrame)
+}
+document.addEventListener('focusin', ev => syncFrameFocus(ev.target))
+document.addEventListener('focusout', ev => syncFrameFocus(ev.relatedTarget))
 
 /** The card and the keyboard, as peek-rules.ts commandAim reads them. */
 function cardKeyboard(): CardKeyboard {

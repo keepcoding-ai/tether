@@ -1745,8 +1745,8 @@ body.dim-strong { --dim-veil: .45; }
 }
 body.dim-unfocused .frame .dv-groupview::after { opacity: var(--dim-veil); }
 body.dim-unfocused .frame:focus-within .dv-groupview.dv-active-group::after { opacity: 0; }
-body.dim-unfocused:not(:has(.frame:focus-within)) .frame:is(.kbd-focused, .drawer-focused) .dv-groupview.dv-active-group::after { opacity: 0; }
-body.dim-unfocused:not(:has(.frame:focus-within, .frame.kbd-focused, .frame.drawer-focused)) .frame.focused .dv-groupview.dv-active-group::after { opacity: 0; }
+body.dim-unfocused:not(.frame-focus) .frame:is(.kbd-focused, .drawer-focused) .dv-groupview.dv-active-group::after { opacity: 0; }
+body.dim-unfocused:not(.frame-focus, .frame-marked) .frame.focused .dv-groupview.dv-active-group::after { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .frame .dv-groupview::after { transition: none; } }
 @media (prefers-reduced-motion: reduce) { .frame::after { transition: none; } }
 
