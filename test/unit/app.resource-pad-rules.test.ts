@@ -4,9 +4,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  clampScroll, compareGroups, compareRecords, countWord, DEFAULT_WORDS, emptyQuestion, findSorted, formatBytes, groupSummary, headerText,
-  insertSorted, isFiltering, locate, matchesView, prefixOf, releasableIds, removeSorted, type ResourceRecord, type ResourceWords, sameRecord,
-  sortedIndex, trashButtonText, viewIsDefault, windowOf, groupedLayout, uniformLayout, windowIn, shownRows, compareRecords as cmpRecords,
+  clampScroll, closedDetail, closedLead, compareClosed, compareGroups, compareRecords, contextText, countWord, crumbItem, fadeText, findSorted,
+  formatBytes, groupRequests, idsByOwner, insertSorted, isFiltering, locate, matchesView, type PadRequest, prefixOf, removeSorted, requestAct,
+  requestDetail, requestGroupTitle, type RequestKind, requestStripText, type ResourceRecord, type ResourceWords, sameRecord, sortedIndex,
+  viewIsDefault, windowOf, groupedLayout, uniformLayout, windowIn, shownRows, compareRecords as cmpRecords,
 } from '../../app/renderer/resource-pad-rules.ts'
 import { memoryAdapter, syntheticRecords } from '../fixtures/resource-pad/memory-adapter.ts'
 import { checkResourceAdapter } from './resource-pad.contract.ts'
@@ -49,17 +50,17 @@ test('sorted arrays: insert, find and remove by binary search, the record found 
   assert.equal(sortedIndex([], target, cmp), 0)
 })
 
-test('filter: the state and the words over title, address and badge', () => {
-  const r: ResourceRecord = { id: '1', owner: 'a', state: 'closed', at: 1, title: 'Relatório de vendas', sub: 'https://exemplo.test/painel', badge: ':5173' }
-  assert.equal(matchesView(r, { sort: 'recent', show: 'all', text: '' }), true)
-  assert.equal(matchesView(r, { sort: 'recent', show: 'active', text: '' }), false)
-  assert.equal(matchesView(r, { sort: 'recent', show: 'closed', text: 'relatorio' }), true, 'accents fold')
-  assert.equal(matchesView(r, { sort: 'recent', show: 'all', text: 'painel' }), true)
-  assert.equal(matchesView(r, { sort: 'recent', show: 'all', text: '5173' }), true)
-  assert.equal(matchesView(r, { sort: 'recent', show: 'all', text: 'compras' }), false)
-  assert.equal(isFiltering({ sort: 'name', show: 'all', text: '  ' }), false)
-  assert.equal(isFiltering({ sort: 'recent', show: 'active', text: '' }), true)
-  assert.equal(viewIsDefault({ sort: 'name', show: 'all', text: '' }), false)
+test('filter: the words over title, address and badge (the list shows only open records: no state filter)', () => {
+  const r: ResourceRecord = { id: '1', owner: 'a', state: 'active', at: 1, title: 'Relatório de vendas', sub: 'https://exemplo.test/painel', badge: ':5173' }
+  assert.equal(matchesView(r, { sort: 'recent', text: '' }), true)
+  assert.equal(matchesView(r, { sort: 'recent', text: 'relatorio' }), true, 'accents fold')
+  assert.equal(matchesView(r, { sort: 'recent', text: 'painel' }), true)
+  assert.equal(matchesView(r, { sort: 'recent', text: '5173' }), true)
+  assert.equal(matchesView(r, { sort: 'recent', text: 'compras' }), false)
+  assert.equal(isFiltering({ sort: 'name', text: '  ' }), false)
+  assert.equal(isFiltering({ sort: 'recent', text: 'x' }), true)
+  assert.equal(viewIsDefault({ sort: 'name', text: '' }), false)
+  assert.equal(viewIsDefault({ sort: 'name', text: '' }, 'name'), true)
 })
 
 test('same record: field by field (no serialization); sig carries what the pad\'s own row shows', () => {
@@ -67,7 +68,6 @@ test('same record: field by field (no serialization); sig carries what the pad\'
   assert.equal(sameRecord(a, { ...a }), true)
   assert.equal(sameRecord(a, { ...a, sig: 'y' }), false)
   assert.equal(sameRecord(a, { ...a, sub: 'u' }), false)
-  assert.deepEqual(releasableIds([a, { ...a, id: '2', state: 'closed' }, { ...a, id: '3', state: 'closed' }]), ['2', '3'])
 })
 
 test('virtual window: the rows in view plus the overscan, clamped to the list', () => {
@@ -112,17 +112,68 @@ test('groups as rows: a header, then the open group\'s items; locate maps a row 
   assert.deepEqual(locate(prefixOf([1]), 0), { group: 0, item: -1 })
 })
 
-test('texts: header, summaries, sizes, the reserve', () => {
-  assert.equal(groupSummary(3, 12, TABS), '3 abertas · 12 fechadas')
-  assert.equal(groupSummary(0, 1, TABS), '1 fechada')
-  assert.equal(groupSummary(0, 0, TABS), '')
-  assert.equal(headerText({ active: 3, closed: 12, reserved: 4 }, DEFAULT_WORDS), '3 ativos · 12 fechados · 4 reservados')
-  assert.equal(headerText({ active: 1, closed: 0, reserved: 0, bytes: 12.3 * 1024 * 1024 }, DEFAULT_WORDS), '1 ativo · 0 fechados · 0 reservados · 12,3 MB')
+test('texts: the bar\'s context, sizes', () => {
+  assert.equal(contextText(3, TABS), '3 abertas')
+  assert.equal(contextText(1, TABS), '1 aberta')
+  assert.equal(contextText(0, TABS), '', 'nothing at zero: the empty list says it')
   assert.deepEqual([0, 512, 1536, 150 * 1024, 1.1 * 1024 ** 3].map(formatBytes), ['0 B', '512 B', '1,5 KB', '150 KB', '1,1 GB'])
   assert.equal(countWord(1, TABS.reserved), '1 reservada')
-  assert.equal(emptyQuestion(37, TABS), 'Apagar 37 reservadas para sempre?')
-  assert.equal(trashButtonText(0), 'Lixeira')
-  assert.equal(trashButtonText(4), 'Lixeira · 4')
+})
+
+test('inner views: the bar\'s trail names the view; the list has none', () => {
+  assert.equal(crumbItem('list', 'x'), undefined)
+  assert.equal(crumbItem('detail', 'stacking-input'), 'stacking-input')
+  assert.equal(crumbItem('detail', undefined), '…')
+  assert.equal(crumbItem('closed', undefined), 'Fechados')
+  assert.equal(crumbItem('requests', undefined), 'Pedidos')
+})
+
+test('closed: footer and lead texts with the retention, who closed and why, newest first, ids by owner for "Limpar"', () => {
+  assert.equal(fadeText(7), 'somem em 7 dias')
+  assert.equal(fadeText(1), 'somem em 1 dia')
+  assert.equal(closedLead(30), 'Fechados pelo agente, por prazo vencido ou por você. Somem sozinhos em 30 dias.')
+  const now = new Date(2026, 11, 6, 15, 0).getTime()
+  const r: ResourceRecord = { id: 'c', owner: 'k', state: 'closed', at: new Date(2026, 11, 6, 14, 2).getTime(), title: 'docs', closedNote: 'prazo vencido' }
+  assert.equal(closedDetail(r, 'knot-m7', now), 'knot-m7 · prazo vencido · 14:02')
+  assert.equal(closedDetail({ ...r, closedNote: undefined }, 'knot-m7', now), 'knot-m7 · fechado · 14:02', 'no reason known: "fechado"')
+  assert.equal(closedDetail({ ...r, sub: '12 min' }, 'knot-m7', now), 'knot-m7 · 12 min · prazo vencido · 14:02', 'what it was, from the record')
+  const list = [rec('a', 'closed', 1, 'a', 'x'), rec('b', 'closed', 9, 'b', 'y'), rec('c', 'closed', 9, 'c', 'x')]
+  assert.deepEqual([...list].sort(compareClosed).map(x => x.id), ['b', 'c', 'a'], 'newest first, the id breaks the tie')
+  assert.deepEqual([...idsByOwner(list)], [['x', ['a', 'c']], ['y', ['b']]])
+  assert.equal(sameRecord(r, { ...r, closedNote: 'você fechou' }), false, 'a new reason redraws the row')
+})
+
+const KINDS: RequestKind[] = [
+  { id: 'login', label: ['login', 'logins'], act: 'Entrar', actMerged: 'Entrar uma vez', batch: 'Abrir todos' },
+  { id: 'confirm', label: ['confirmação', 'confirmações'], title: 'Confirmações', batch: 'Recusar todas' },
+]
+const ask = (id: string, kind: string, owner: string, title: string, key?: string, sub?: string): PadRequest => ({ id, kind, owner, title, ...(key ? { key } : {}), ...(sub ? { sub } : {}) })
+
+test('requests: grouped by kind in the pad\'s order, identical asks merged, the strip counts asks', () => {
+  const list = [
+    ask('1', 'confirm', 'soul', 'Enviar formulário', undefined, 'criar a máquina'),
+    ask('2', 'login', 'knot', 'github.com', 'github.com'),
+    ask('3', 'login', 'soul', 'github.com', 'github.com'),
+    ask('4', 'login', 'knot', 'github.com', 'github.com'),
+    ask('5', 'login', 'cdp', 'npmjs.com', 'npmjs.com', 'publicar o pacote'),
+    ask('6', 'memory', 'tetherd', 'Memória baixa'),
+  ]
+  const groups = groupRequests(list, KINDS)
+  assert.deepEqual(groups.map(g => [g.kind.id, g.count, g.rows.length]), [['login', 4, 2], ['confirm', 1, 1], ['memory', 1, 1]], 'unknown kinds after, counts are asks')
+  const gh = groups[0]!.rows[0]!
+  assert.deepEqual([gh.title, gh.ids, gh.owners], ['github.com', ['2', '3', '4'], ['knot', 'soul']], 'one row, every id, each owner once')
+  assert.equal(requestAct(KINDS[0]!, gh), 'Entrar uma vez')
+  assert.equal(requestAct(KINDS[0]!, groups[0]!.rows[1]!), 'Entrar')
+  assert.equal(requestAct(KINDS[1]!, groups[1]!.rows[0]!), undefined, 'a kind with no row button')
+  const name = (o: string): string => `@${o}`
+  assert.equal(requestDetail(gh, name), '@knot, @soul')
+  assert.equal(requestDetail(groups[0]!.rows[1]!, name), '@cdp · publicar o pacote')
+  assert.equal(requestGroupTitle(KINDS[0]!), 'Logins')
+  assert.equal(requestGroupTitle(KINDS[1]!), 'Confirmações')
+  assert.equal(requestGroupTitle(groups[2]!.kind), 'Pedidos', 'an unknown kind is a "pedido"')
+  assert.equal(requestStripText(groups), '⚠ 6 pedidos · 4 logins · 1 confirmação · 1 pedido')
+  assert.equal(requestStripText(groupRequests([], KINDS)), '', 'none: the strip hides')
+  assert.deepEqual(groupRequests([], KINDS), [], 'kinds with no ask leave no group')
 })
 
 test('adapter contract: the in-memory reference adapter keeps it', async () => {

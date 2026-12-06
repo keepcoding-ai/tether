@@ -278,7 +278,17 @@ test('M5 B: Processos (the "Portas" toggle; the sort in the mold filter), Browse
     console.log(JSON.stringify({ processes: ph }))
     assertCoreHead(ph, 'Processos', [PORTS], 'processes')
     assert.equal(await page.locator(`${PR} .pad-body .pr-chipbtn, ${PR} .pad-body [data-role="sort"]`).count(), 0, 'no view or sort buttons of its own in the content')
-    assert.equal(await page.locator(`${PR} .pad-body .rpad-filter`).count(), 1, 'the sort lives behind the one filter icon of the mold')
+    // The sort and the search: "Buscar e filtrar…", one entry of the pad's header (a pin or a row of its "⋯").
+    const inHead = await page.locator(`${PR} .pad-head [data-id="processes.pad-filter"]`).count()
+    let inMore = false
+    if (!inHead) {
+      await page.click(`${PR} .pad-head .pad-more`)
+      await page.waitForSelector('#ctx-menu')
+      inMore = (await page.locator('#ctx-menu li[role^=menuitem]').allTextContents()).some(t => t.includes('Buscar e filtrar…'))
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('#ctx-menu', { state: 'detached' })
+    }
+    assert.ok(inHead === 1 || inMore, 'the sort lives behind the one "Buscar e filtrar…" of the header')
     assert.equal(await page.locator(`${PR} .pad-body [data-role="sysmem"]`).count(), 1, 'free memory stays in the content')
     assert.equal(await page.getAttribute(pin(PR, PORTS), 'aria-pressed'), 'false', '"Portas" is a toggle, off')
     const procsSpot = await spotOf(page, PR)

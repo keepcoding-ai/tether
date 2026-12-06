@@ -290,6 +290,9 @@ export class ProcessPads {
   }
 }
 
+/** A stopped process' own actions in the closed view: its card and output, and starting it again. */
+const CLOSED_ACTIONS = [{ id: 'output', label: 'Saída' }, { id: 'start', label: 'Religar' }] as const
+
 export class Pad implements PadView {
   readonly element = el('div', 'pr-pad')
   visible = false
@@ -322,7 +325,6 @@ export class Pad implements PadView {
       // An old board's sort ('memory') is the mold's 'size'.
       initial: { ...state, sort: state.sort === 'memory' ? 'size' : state.sort },
       rowHeight: PROC_ROW, groupHeight: ROW_HEIGHT, overscan: 2, firstOwner: ATTENTION, emptyText: EMPTY_TEXT,
-      canRelease: owner => owner !== ATTENTION,
       onStateChange: () => host.persist(),
       row: procRow({ proc: n => pads.ui.procs.get(n), row: n => pads.row(n), parts: pads.parts, retentionDays: () => pads.retentionDays(), agentName: s => pads.agentName(s),
         bar: { entries: n => pads.rowEntries(n), openMenu: (x, y, opener, rows, n) => { pads.rowMenu(x, y, opener, rows, n) } } }),
@@ -351,6 +353,14 @@ export class Pad implements PadView {
         const d = pads.detail(r.id, body, timeline)
         return { dispose: () => { d.dispose(); if (this.detailName === r.id) this.detailName = undefined } }
       },
+      // A stopped process that asks for attention stays in its group (first) until someone looks at it.
+      listed: r => r.state === 'active' || r.owner === ATTENTION,
+      closedActions: () => CLOSED_ACTIONS,
+      onClosedAction: (r, act) => { if (act === 'start') pads.act(r.id, 'start'); else this.openDetail(r.id) },
+      retentionDays: () => pads.retentionDays(),
+      setCrumb: c => host.setCrumb?.(c),
+      filterId: 'processes.pad-filter',
+      onMode: m => { this.element.classList.toggle('is-inner', m !== 'list') },
     })
     this.element.append(this.info, this.mold.element, this.portsView)
     pads.add(this)
@@ -419,7 +429,7 @@ export class Pad implements PadView {
     return [{
       id: 'processes.ports', icon: 'plugs-connected', label: 'Portas', tip: ports ? 'Voltar aos processos' : 'Ver quem ouve em cada porta', pin: 'primary', checked: ports,
       run: () => this.setView(ports ? 'procs' : 'ports'),
-    }]
+    }, ...(ports ? [] : this.mold.menuEntries())]
   }
 
   setView(v: View): void {

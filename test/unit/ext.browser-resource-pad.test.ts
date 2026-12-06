@@ -77,7 +77,7 @@ describe('browser pad adapter: the person\'s side', () => {
 describe('browser pad: the records', () => {
   test('a closed entry: its title (or address), the address and who closed it, at the time it entered its state', () => {
     const r = closedRecord(entry('c1', NOW, { by: 'user', restoredAt: NOW + 5 }))
-    assert.deepEqual(r, { id: 'c1', owner: 'a', state: 'closed', title: 'Página c1', sub: 'c1.test/x · fechada por você', at: NOW + 5 })
+    assert.deepEqual(r, { id: 'c1', owner: 'a', state: 'closed', title: 'Página c1', sub: 'c1.test/x', closedNote: 'fechada por você', at: NOW + 5 })
     assert.equal(closedRecord(entry('c2', NOW, { title: '' })).title, 'c2.test/x')
     assert.equal(closedRecord(entry('d1', NOW, { deletedAt: NOW + 9 })).state, 'deleted')
   })

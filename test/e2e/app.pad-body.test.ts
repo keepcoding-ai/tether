@@ -154,23 +154,24 @@ test('pad bodies: inner padding, a row’s title and address apart, its buttons 
 
     // ---- Computador ----
     await win.evaluate(() => window.__tether.computerPadOpen())
-    await win.waitForSelector(`#pads ${COMPUTER} .rpad-row[data-key="g:${ANTIGO}"]`, { timeout: 30_000 })
-    await win.evaluate(o => window.__tether.computerPadExpand(o), ANTIGO)
-    const sessionRow = `r:${seeded[0]!.id}`
-    await win.waitForSelector(`#pads ${COMPUTER} .rpad-row[data-key="${sessionRow}"]`)
+    // The seeded sessions are closed: they are behind the footer, in the closed view.
+    await win.waitForSelector(`#pads ${COMPUTER} .rpad-foot`, { timeout: 30_000 })
     await shot('computer.control')
     const ci = await bodyInset(win, COMPUTER)
     console.log(`computer inset ${JSON.stringify(ci)}`)
     assert.ok(ci.left > 0 && ci.right > 0, `Computador: the content keeps a padding from the card's edge (${JSON.stringify(ci)})`)
+    await win.click(`#pads ${COMPUTER} .rpad-foot-label`)
+    const sessionRow = `c:${seeded[0]!.id}`
+    await win.waitForSelector(`#pads ${COMPUTER} .rpad-closed .rpad-row[data-key="${sessionRow}"]`)
     await win.hover(`#pads ${COMPUTER} .rpad-row[data-key="${sessionRow}"]`)
     const sr = await rowParts(win, COMPUTER, sessionRow)
     console.log(`computer row ${JSON.stringify(sr)}`)
-    assert.ok(sr.buttons.length > 0, 'the session row has its buttons in view')
+    assert.ok(sr.title && sr.sub, 'a closed session row shows a title and a second line')
+    assert.ok(sr.title!.y + sr.title!.h <= sr.sub!.y + 0.5, 'the name above, the detail below')
+    assert.ok(sr.buttons.length > 0, 'the session row has its buttons on hover')
     for (const b of sr.buttons) assert.ok(inside(b, sr.row), `a session row's button inside the row (${JSON.stringify(b)} in ${JSON.stringify(sr.row)})`)
-    const cg = await rowParts(win, COMPUTER, `g:${ANTIGO}`)
-    for (const b of cg.buttons) assert.ok(inside(b, cg.row), `a group row's button inside the row (${JSON.stringify(b)} in ${JSON.stringify(cg.row)})`)
-    // The replay's head: back, the session's name and "Exportar sessão" on one row.
-    await win.locator(`#pads ${COMPUTER} .rpad-row[data-key="${sessionRow}"]`).click()
+    // The replay ("Ver"): back, the session's name and "Exportar sessão" on one row.
+    await win.locator(`#pads ${COMPUTER} .rpad-row[data-key="${sessionRow}"] [data-act="view"]`).click()
     await until('the replay', async () => win.locator(`#pads ${COMPUTER} .rpad[data-mode="detail"]`).count())
     await sleep(300)
     await shot('computer.control-replay')

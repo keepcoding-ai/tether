@@ -53,6 +53,9 @@ const FREEZING: { reason: string; matches(): Element[]; spares?(el: Element): Co
   // The peek card (peek.ts): over everything, the open drawer included. A surface lent to it (the browser's page in the
   // quick view) lives inside it and is spared; everything behind freezes. Docked (the quick view over the Regency's
   // conversation) it is not modal: the window around it stays live, nothing freezes, and its own page sits inside its body.
+  // A float pad (sidebars.ts, PadMode 'float'): drawn over the desks, so over the native page too. The person opened it: it
+  // freezes like a menu, sparing its own body (a surface the pad hosts). A sticky pad takes room from the desks: no hold.
+  { reason: 'float-pad', matches: () => visible('#pads .pad.floating.shown'), spares: el => sparing(el) },
   { reason: 'peek', matches: () => [...document.querySelectorAll('#peek[data-open="true"]:not([data-mode="docked"])')], spares: el => sparing(el) },
 ]
 
@@ -88,6 +91,7 @@ export function isRelevant(record: MutationRecord): boolean {
       const was = record.oldValue
       const now = target.getAttribute?.('class')
       if (hasWord(was, 'pinned') !== hasWord(now, 'pinned') || hasWord(was, 'menu') !== hasWord(now, 'menu')) return true
+      if (target.matches?.('.pad') && (hasWord(was, 'floating') !== hasWord(now, 'floating') || hasWord(was, 'shown') !== hasWord(now, 'shown'))) return true
     }
     return target.matches?.(OVERLAY_TARGET) === true || target.querySelector?.('.popover') != null
   }

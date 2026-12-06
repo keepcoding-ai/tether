@@ -287,6 +287,9 @@ export interface PadType {
   create(host: PadHost): PadView
 }
 
+/** The trail of an inner view (see PadHost.setCrumb). */
+export interface PadCrumb { item: string; back(): void }
+
 export interface PadHost {
   readonly padId: string
   /** The desk this view belongs to (scope 'desk'). */
@@ -308,6 +311,11 @@ export interface PadHost {
   setMenuHosted(hosted: boolean): void
   /** The dim text after the pad's name in its header ('3 rodando'); empty or undefined clears it. A desk's or panel's pad shows it before the desk's or panel's name. The same text twice touches nothing. */
   setContext(text: string | undefined): void
+  /**
+   * An inner view's trail in the bar, where the pad's name is: '‹ Computador / stacking-input'. The ‹, a click on the pad's
+   * name and Esc on the bar call `back`; undefined puts the name alone back. The same trail twice touches nothing.
+   */
+  setCrumb?(crumb: PadCrumb | undefined): void
   /** The view's menu() changed: the header's pinned items are redrawn. */
   menuChanged(): void
 }
@@ -1184,6 +1192,15 @@ export interface TetherUi {
    */
   attention: {
     raise(opts: AttentionRaise): AttentionHandle
+  }
+  /**
+   * System toasts (the Windows notification). The extension decides whether to notify; the core shows it with the app's own
+   * identity (the bell's temporary mute applies) and, on a click, brings the window back and tells the handler of the target's kind.
+   */
+  osToast: {
+    show(req: { title: string; body: string; target: { kind: 'channel'; id: string; seq: number } }): void
+    /** The handler of a kind of target: heard once the layout is restored, one listener of the app for all. `false` says the target is not known yet (tried again for a few seconds). */
+    onOpen(kind: 'channel', handler: (target: { kind: 'channel'; id: string; seq: number }) => boolean | void): IDisposable
   }
   /** The extension's own pane pills (`contributes.panePills`; another id throws). */
   panePills: {

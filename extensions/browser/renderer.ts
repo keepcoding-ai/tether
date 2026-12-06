@@ -38,7 +38,7 @@ import { icon, type IconName } from '../../app/renderer/icons.ts'
 import { identityMark } from '../../app/renderer/agent-identity.ts'
 import { createResourcePad, type ResourcePad } from '../../app/renderer/resource-pad.ts'
 import type { ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
-import type { ResourceCounts } from '../../app/shared/resource-life.ts'
+import { RETENTION_KEY, retentionDaysOf, type ResourceCounts } from '../../app/shared/resource-life.ts'
 import { identityOf, type Identity } from '../../app/renderer/agent-identity-rules.ts'
 import { factsOf } from '../../app/renderer/surface-host.ts'
 import { hostVisible } from '../../app/shared/surface-panel-rules.ts'
@@ -469,6 +469,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     }
   }
 
+  /** A closed tab's own action in the closed view. */
+  const CLOSED_ACTIONS = [{ id: 'reopen', label: PAD_REOPEN }] as const
   const pads = new Set<Pad>()
   let lastBadge: ReturnType<typeof padBadge>
   let refreshQueued = false
@@ -516,8 +518,6 @@ export function activate(ui: TetherUi): IDisposable[] {
     private visible = true
     private stale = true
     private closedSeen = -1
-    /** How many closed records the list holds now (set when they are pushed). */
-    private closedShown = 0
     private labelsSeen = 0
     private openSeen = -1
     private topSig = ''
@@ -534,9 +534,16 @@ export function activate(ui: TetherUi): IDisposable[] {
         onGroupActivate: activateGroup,
         itemExtra: padRowActions,
         groupExtra: groupActions,
-        firstOwner: PERSON_OWNER,
+        personOwner: PERSON_OWNER,
         // The Browser has no detail of its own: a row's gesture goes to the tab (onActivate).
         renderDetail: () => undefined,
+        closedActions: () => CLOSED_ACTIONS,
+        onClosedAction: r => { void reopenClosed(r.id) },
+        retentionDays: () => retentionDaysOf(ui.settings.get<number>(RETENTION_KEY)),
+        setCrumb: c => host.setCrumb?.(c),
+        setContext: t => host.setContext(t),
+        filterId: 'browser.pad-filter',
+        onMode: m => { this.element.classList.toggle('is-inner', m !== 'list') },
       })
       this.openSync = new RecordSync(this.mold)
       this.closedSync = new RecordSync(this.mold)
@@ -562,9 +569,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.openSync.sync(open)
       if (this.closedSeen !== closedVersion) {
         this.closedSeen = closedVersion
-        const closed = shownClosed()
-        this.closedShown = closed.length
-        this.closedSync.sync(closed)
+        this.closedSync.sync(shownClosed())
       }
       if (this.labelsSeen !== labelsVersion) {
         this.labelsSeen = labelsVersion
@@ -582,7 +587,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     /** The empty state while no tab is open (and no filter is on), or the filter's line; the mold's own empty line yields to them. */
     private drawTop(shownOpen: number, total: number): void {
       const filtered = padFilter !== undefined
-      const nothing = shownOpen === 0 && this.closedShown === 0
+      // Nothing open: the empty state (the closed ones are in the footer).
+      const nothing = shownOpen === 0
       const sig = filtered ? `f:${padFilter}:${agentName(padFilter)}:${shownOpen}` : total === 0 ? `e:${serveMode()}` : ''
       this.element.classList.toggle('is-empty', nothing && !filtered)
       if (sig === this.topSig) return
@@ -596,7 +602,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     }
     setCounts(c: ResourceCounts): void { this.openSeen = openTotal(); this.mold.setCounts({ ...c, active: this.openSeen }) }
     expand(owner: string): void { this.mold.expand(owner) }
-    menu(): ContextMenuEntry[] { return padMenuEntries() }
+    menu(): ContextMenuEntry[] { return [...padMenuEntries(), ...this.mold.menuEntries()] }
     /** The open groups, the sort and the filter (layout.json: they survive reopening the pad and the app). */
     serialize(): unknown { return this.mold.serialize() }
     setVisible(visible: boolean): void {
@@ -1754,7 +1760,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     const rows = view.keys.map(key => {
       const r = pad.element.querySelector<HTMLElement>(`.rpad-row[data-key="${CSS.escape(key)}"]`)
       return key.startsWith('g:')
-        ? { key, kind: 'group', owner: key.slice(2), name: text(r?.querySelector('.rpad-owner')), summary: text(r?.querySelector('.rpad-summary')), open: r?.classList.contains('is-open') ?? false, agentLink: r?.classList.contains('is-agent') ?? false, acts: acts(r) }
+        ? { key, kind: 'group', owner: key.slice(2), name: text(r?.querySelector('.rpad-owner')), count: text(r?.querySelector('.rpad-n')), summary: text(r?.querySelector('.rpad-summary')), open: r?.classList.contains('is-open') ?? false, agentLink: r?.classList.contains('is-agent') ?? false, acts: acts(r) }
         : { key, kind: 'item', id: key.slice(2), state: r?.dataset.state ?? '', title: text(r?.querySelector('.rpad-title')), sub: text(r?.querySelector('.rpad-sub')), badge: text(r?.querySelector('.rpad-badge')), acts: acts(r) }
     })
     return {
@@ -1764,7 +1770,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       filter: text(pad.element.querySelector('[data-role="filter"]')),
       noneOfAgent: !!pad.element.querySelector('.br-pad-top > .br-empty-help'),
       header: view.header,
-      trash: text(pad.element.querySelector('.rpad-trash-text')),
+      footer: view.footer,
       view,
       rows,
       badge: lastBadge ?? null,

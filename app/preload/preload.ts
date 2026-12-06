@@ -12,6 +12,7 @@ import type { KeybindingsFileState } from '../shared/keybindings.ts'
 import type { ExtSettingChange } from '../shared/api.ts'
 import type { SettingsError } from '../shared/settings-file.ts'
 import type { AttentionState } from '../shared/os-notify.ts'
+import type { ToastTarget } from '../shared/toast-target.ts'
 import { extChannel } from '../shared/ext-ipc.ts'
 import type { SurfaceEvent } from '../shared/surface-panel-rules.ts'
 
@@ -113,6 +114,9 @@ const api: TetherApi = {
   perfReport: report => ipcRenderer.send('perf:renderer', report),
   attentionSeen: (slotId?: string) => ipcRenderer.send('attention:seen', slotId),
   attentionMute: choice => ipcRenderer.send('attention:mute', choice),
+  osToast: req => ipcRenderer.send('toast:show', req),
+  onOpenTarget: listener => on<ToastTarget>('tether:open-target', listener),
+  targetsReady: () => ipcRenderer.send('toast:ready'),
   onAttention: listener => on<AttentionState>('tether:attention', listener),
   onSettingsChanged: listener => on<string[]>('tether:settings-changed', listener),
   onSettingsErrors: listener => on<SettingsError[]>('tether:settings-errors', listener),

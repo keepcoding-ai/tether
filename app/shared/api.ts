@@ -1,6 +1,7 @@
 // The narrow API the preload exposes to the renderer as `window.tether` (contextBridge).
 // Shared by the preload (implements it) and the renderer (consumes it).
 import type { AttentionState, MuteChoice } from './os-notify.ts'
+import type { ToastRequest, ToastTarget } from './toast-target.ts'
 import type { Event as DaemonEvent, Notice, ObjectKind, Profile, ProfileInput, Reply, Request } from '../../src/daemon/protocol.ts'
 import type { IDisposable } from './vscode-lifecycle.ts'
 import type { AskRequest, Confirmations, DialogAnswer } from './dialog.ts'
@@ -246,6 +247,12 @@ export interface TetherApi {
   settingsOpen(): Promise<{ ok: true; path: string } | { ok: false; message: string }>
   /** The bell (top bar): recent attention notices and the temporary mute of the system toasts (app/shared/os-notify.ts). */
   attentionGet(): Promise<AttentionState>
+  /** A system toast of an extension: the main shows it (same identity as every toast, the bell's mute applies); a click brings the window back and then `onOpenTarget` fires. */
+  osToast(req: ToastRequest): void
+  /** A toast's click: the window is back and the target is where the person meant to go. Heard once the renderer called `targetsReady` (a target that came earlier waits). */
+  onOpenTarget(listener: (target: ToastTarget) => void): () => void
+  /** The renderer listens for `onOpenTarget`: the main delivers the target a click left waiting. */
+  targetsReady(): void
   /** Performance ruler: main-process and daemon snapshots newer than `since` (wall-clock ms). */
   perfGet(since?: number): Promise<PerfGet>
   /** The renderer's ruler reports to the main (summary every 5 s when something happened; incidents at once). */

@@ -57,6 +57,7 @@ import { AgentTracker } from './agents.ts'
 import { FONT_SIZE_LABEL, type FontSizeCommand } from '../shared/font.ts'
 import { slotLabel, trayModel, trayWanted } from '../shared/tray.ts'
 import { windowsPtyFor } from '../shared/windows-pty.ts'
+import { normalizeToastRequest, TargetMailbox, type ToastRequest, type ToastTarget } from '../shared/toast-target.ts'
 import { AttentionHistory, isMuted, isMuteChoice, muteUntil, normalizeOsNotify, OS_NOTIFY_COALESCE_MS, OsNotifyRules, toastFor, type AttentionState, type PendingToast } from '../shared/os-notify.ts'
 import type { TrayCommand } from '../shared/tray.ts'
 import { createTray, type TrayController } from './tray.ts'
@@ -410,15 +411,39 @@ function dropOsToasts(): void {
 function showOsToast(): void {
   const t = toastFor(osNotifyBatch)
   dropOsToasts()
-  // E2E windows never reach the user's screen; focus may also have come back while coalescing (the tab seal is enough).
-  if (!t || hidden || windowInFront() || isMuted(mutedUntil, Date.now()) || !Notification.isSupported()) return
-  const n = new Notification({ title: t.title, body: t.body, icon: join(__dirname, 'tether.ico') })
+  // Focus may have come back while coalescing (the tab seal is enough).
+  if (!t || windowInFront()) return
+  displayToast(t.title, t.body, () => { void openWindow(t.slotId) })
+}
+
+/**
+ * The one door every system toast goes through (terminals' attention and extensions' notices): same icon and name, the mute of
+ * the bell, the taskbar flash. E2E windows never reach the user's screen, so they show none.
+ */
+function displayToast(title: string, body: string, onClick: () => void): void {
+  if (hidden || isMuted(mutedUntil, Date.now()) || !Notification.isSupported()) return
+  const n = new Notification({ title, body, icon: join(__dirname, 'tether.ico') })
   liveToasts.add(n)
-  n.on('click', () => { liveToasts.delete(n); void openWindow(t.slotId) })
+  n.on('click', () => { liveToasts.delete(n); onClick() })
   n.on('close', () => liveToasts.delete(n))
   n.show()
   if (win && !win.isDestroyed()) win.flashFrame(true)
 }
+
+/** Where a toast's click goes once the window is back: the renderer opens it (waiting here until it is listening). */
+const targetMailbox = new TargetMailbox(target => win?.webContents.send('tether:open-target', target))
+
+function clickToast(target: ToastTarget): void {
+  void openWindow().then(() => targetMailbox.post(target))
+}
+
+// An extension's toast (the renderer decided to notify; showing it and the click are the main's).
+ipcMain.on('toast:show', (e, raw: unknown) => {
+  if (!win || e.sender !== win.webContents) return
+  const req: ToastRequest | undefined = normalizeToastRequest(raw)
+  if (req) displayToast(req.title, req.body, () => clickToast(req.target))
+})
+ipcMain.on('toast:ready', e => { if (win && e.sender === win.webContents) targetMailbox.ready() })
 
 /** Loads the slot list for the tray (the renderer asks for its own copy). */
 async function syncSlots(client: DaemonClient): Promise<void> {
@@ -913,11 +938,11 @@ function createWindow(): void {
     e.preventDefault()
     void hideToTray()
   })
-  created.webContents.on('did-start-loading', () => { if (win === created) tetherLinkListening = false }) // a reload asks again too
+  created.webContents.on('did-start-loading', () => { if (win === created) { tetherLinkListening = false; targetMailbox.reset() } }) // a reload asks again too
   // A reloaded page (main frame; a subframe never fires this) attaches its panes again, the old ones never detach: the link starts over.
   created.webContents.on('did-navigate', () => { if (win === created) panelRouter.reset() })
   created.on('closed', () => {
-    if (win === created) { win = undefined; tetherLinkListening = false } // a new window asks for its pending link again
+    if (win === created) { win = undefined; tetherLinkListening = false; targetMailbox.reset() } // a new window asks for its pending link again
     // Nobody will answer the dialogs asked of a window that is gone.
     for (const resolve of pendingAsks.values()) resolve({ choice: 'cancel', remember: false })
     pendingAsks.clear()
