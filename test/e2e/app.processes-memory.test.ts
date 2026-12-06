@@ -111,7 +111,8 @@ test('processes board: free memory in the header, memory per process (and the la
     // ---- sort: by name first, then by memory (the heavy one rises) ----
     assert.equal((await pad()).sort, 'name')
     assert.deepEqual(await order('running'), ['held', 'job', 'svc-a', 'svc-b', 'zz-heavy'])
-    await win.locator(`${PAD} button[data-keep="sort-memory"]`).click()
+    // The sort is a pinned group of the pad's header: its button opens the choices.
+    { await win.locator('#pads section[data-pad="processes.list"] .pad-head .ab-act[data-id="group:processes.sort"]').click(); await win.locator('#ctx-menu li[data-row-id="processes.sort-memory"]').click() }
     await until('sorted by memory', async () => (await pad()).sort === 'memory')
     const byMemory = await order('running')
     assert.equal(byMemory[0], 'zz-heavy', `heaviest first: ${byMemory.join(',')}`)
@@ -128,7 +129,7 @@ test('processes board: free memory in the header, memory per process (and the la
     assert.equal((await pad()).groups.find(g => g.rows.some(r => r.name === 'zz-heavy'))?.id, 'stopped')
 
     // ---- and back to the name ----
-    await win.locator(`${PAD} button[data-keep="sort-name"]`).click()
+    { await win.locator('#pads section[data-pad="processes.list"] .pad-head .ab-act[data-id="group:processes.sort"]').click(); await win.locator('#ctx-menu li[data-row-id="processes.sort-name"]').click() }
     await until('sorted by name', async () => (await pad()).sort === 'name')
     assert.deepEqual(await order('running'), ['held', 'job', 'svc-a', 'svc-b'])
   } finally {

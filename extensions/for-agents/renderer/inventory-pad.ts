@@ -1,10 +1,10 @@
-// The inventory pad (tether for agents): "O que <dono> pode · <mesa>". A pad of the side bar (scope global, absorbing its header:
-// the title carries the owner's name, which the manifest cannot) with a top bar (title; "Ligar tudo" pinned with text; "Ir para"
-// pinned as icon) and a free content area planned from the inventory itself: the desk's lines, the panes that differ with
-// "herdar", the panes of another owner. It reads `objects` and writes `inventory` on a desk or a pane; the daemon's verbs
-// answer `off` from that same data. The command `for-agents.inventory` (`{ kind, id }`) opens it on a desk or on a pane's
-// line; opening only draws the pad: it activates no pane and switches no desk. With no target it follows the desk on screen.
-import { createActionBar, type ActionBar } from '../../../app/renderer/action-bar.ts'
+// The inventory pad (tether for agents): "O que o agente pode". A pad of the side bar (scope global) on the core's header: the
+// title is the pad's name, the owner and the desk are its context ("Atrium · kai-aware"), and its two actions are declared
+// pins ("Ligar tudo" with text; "Ir para ‹dono›" as icon, in place and disabled while the desk has no owner); a free content
+// area planned from the inventory itself: the desk's lines, the panes that differ with "herdar", the panes of another owner.
+// It reads `objects` and writes `inventory` on a desk or a pane; the daemon's verbs answer `off` from that same data. The
+// command `for-agents.inventory` (`{ kind, id }`) opens it on a desk or on a pane's line; opening only draws the pad: it
+// activates no pane and switches no desk. With no target it follows the desk on screen.
 import type { ContextMenuEntry, PadHost, PadView, TetherUi } from '../../../app/renderer/ext-api.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 import { identityMark } from '../../../app/renderer/agent-identity.ts'
@@ -58,12 +58,10 @@ export function inventoryPad(ui: Ui): IDisposable[] {
 
   class View implements PadView {
     readonly element = el('div', 'fa-inv')
-    /** The owner of the desk: [engine icon] [emblem or letter], before the title that names it. */
-    private readonly lead = el('span', 'fa-inv-lead')
-    private readonly title = el('span', 'fa-inv-title')
-    private readonly bar: ActionBar
     private readonly body = el('div', 'fa-inv-body')
     private model: InventoryModel | undefined
+    /** What the core's header last drew from menu(): a change asks it to redraw, nothing else does. */
+    private headSig: string | undefined
     private queued = false
     private disposed = false
     private readonly subs: IDisposable[]
@@ -71,16 +69,7 @@ export function inventoryPad(ui: Ui): IDisposable[] {
 
     constructor(host: PadHost) {
       this.host = host
-      this.bar = createActionBar({
-        entries: () => this.menu(),
-        label: 'Ações do inventário',
-        surface: { id: 'ext:for-agents:inventory', label: 'Agentes: inventário' },
-        openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? [...host.menuItems(), 'sep', ...this.menu()], opener, { menu: 'inventory', label: 'Agentes: inventário', strip: false, preset: true }),
-      })
-      const top = el('div', 'fa-inv-top')
-      top.append(this.lead, this.title, this.bar.element)
-      this.element.append(top, this.body)
-      host.setMenuHosted(true)
+      this.element.append(this.body)
       this.subs = [
         ui.objects.onDidChange(() => this.schedule()),
         ui.desks.onDidChange(() => this.schedule()),
@@ -99,13 +88,14 @@ export function inventoryPad(ui: Ui): IDisposable[] {
 
     focus(): void { this.body.querySelector<HTMLElement>('button:not(:disabled)')?.focus() }
 
+    /** The header's two pins, always there: "Ir para" stays in place, disabled, while the desk has no live owner. */
     menu(): ContextMenuEntry[] {
       const m = this.model
-      if (!m) return []
-      const out: ContextMenuEntry[] = []
-      if (m.owner) { const id = m.owner.id; out.push({ id: 'for-agents.go-to-owner', icon: 'arrow-square-out', label: T.goTo(m.owner.name), pin: 'icon', run: () => { ui.agents.focus(id) } }) }
-      out.push({ id: 'for-agents.all-on', icon: 'arrow-counter-clockwise', label: T.allOn, pin: 'primary', disabled: m.writes.length === 0, run: () => this.allOn() })
-      return out
+      const owner = m?.owner
+      return [
+        { id: 'for-agents.go-to-owner', icon: 'arrow-square-out', label: owner ? T.goTo(owner.name) : T.goToOwner, pin: 'icon', disabled: !owner, run: () => { if (owner) ui.agents.focus(owner.id) } },
+        { id: 'for-agents.all-on', icon: 'arrow-counter-clockwise', label: T.allOn, tip: T.allOnTip, pin: 'primary', disabled: !m || m.writes.length === 0, run: () => this.allOn() },
+      ]
     }
 
     private allOn(): void {
@@ -119,25 +109,24 @@ export function inventoryPad(ui: Ui): IDisposable[] {
       this.model = m
       const keep = this.body.scrollTop
       const focused = this.body.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined
-      this.title.textContent = m.title
-      this.title.title = m.title
-      this.paintLead(m.owner)
+      this.host.setContext(m.owner ? `${m.owner.name} · ${m.deskName}` : m.deskName)
       this.body.replaceChildren(...this.sections(m, facts))
       this.body.scrollTop = keep
       if (focused) this.body.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus()
-      this.bar.refresh()
-      this.host.menuChanged()
+      // The header's pins redraw only when what they show changed (the owner, "Ligar tudo" having something to do). The
+      // first draw is the core's own, right after the view is created.
+      const sig = [m.owner?.id, m.owner?.name, m.writes.length === 0].join('|')
+      if (sig !== this.headSig) {
+        const first = this.headSig === undefined
+        this.headSig = sig
+        if (!first) this.host.menuChanged()
+      }
     }
 
     /** The pair of an agent the app knows (undefined for an owner with no pane). */
     private pairOf(id: string, name: string): HTMLElement | undefined {
       const pane = ui.agents.get(id)
       return pane ? identityMark(identityOf({ kind: pane.kind, name, seed: id, emblem: ui.panes.personEmblem(id) })) : undefined
-    }
-
-    private paintLead(owner: { id: string; name: string } | undefined): void {
-      const pair = owner ? this.pairOf(owner.id, owner.name) : undefined
-      if (pair) this.lead.replaceChildren(pair); else this.lead.replaceChildren()
     }
 
     private sections(m: InventoryModel, facts: InventoryFacts): HTMLElement[] {
@@ -250,7 +239,6 @@ export function inventoryPad(ui: Ui): IDisposable[] {
       this.disposed = true
       views.delete(this)
       for (const s of this.subs) s.dispose()
-      this.bar.dispose()
     }
   }
 

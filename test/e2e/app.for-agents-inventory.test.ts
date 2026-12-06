@@ -1,4 +1,4 @@
-// E2E of the inventory pad (tether for agents, slice U3): "O que <dono> pode · <mesa>" opened from the pill and from the tab (with the
+// E2E of the inventory pad (tether for agents, slice U3): "O que o agente pode" (owner and desk as the header's context) opened from the pill and from the tab (with the
 // pane's line open), the desk's lines, the panes that differ with "herdar", the panes of another owner, "Ligar tudo", a desk with
 // no owner offering to give, and that turning a line off writes the right `inventory` and makes the verb answer `off` (the
 // daemon's own check, with the terminal conductor). Opening the pad activates no pane and switches no desk. A tetherd in this
@@ -118,10 +118,13 @@ test('for-agents inventory pad: desk and pane lines, "herdar", other owners, "Li
     const pill = (d: string) => page.locator(`#desk-switch .seg[data-desk="${d}"]`)
     const state = () => page.evaluate(() => ({ desk: window.__tether.activeDesk(), active: window.__tether.activeId(), current: window.__tether.currentPane() }))
     const pad = page.locator(`#pads .pad.shown[data-pad="${PAD}"] .fa-inv`)
-    const title = () => pad.locator('.fa-inv-title').innerText()
+    // The core's header: the pad's name as the title, the owner and the desk as its context; the two pins on its bar.
+    const HEAD = `#pads .pad.shown[data-pad="${PAD}"] .pad-head`
+    const head = page.locator(HEAD)
+    const title = () => head.locator(':scope > .pad-context').innerText()
     const line = (key: string) => pad.locator(`[data-key="${key}"]`)
     const sections = () => pad.locator('.fa-sec').allTextContents()
-    const titleIs = (t: string) => page.waitForFunction(x => document.querySelector('.fa-inv-title')?.textContent === x, t)
+    const titleIs = (t: string) => page.waitForFunction(([h, x]) => document.querySelector(`${h} > .pad-context`)?.textContent === x, [HEAD, t] as const)
     const dir = process.env.TETHER_U3_PRINTS
     if (dir) mkdirSync(dir, { recursive: true })
     const shot = async (name: string): Promise<void> => {
@@ -166,7 +169,7 @@ test('for-agents inventory pad: desk and pane lines, "herdar", other owners, "Li
     await page.waitForSelector('#ctx-menu li')
     await choose('O que Atrium pode aqui…')
     await pad.waitFor()
-    assert.equal(await title(), 'O que Atrium pode · kai-aware')
+    assert.equal(await title(), 'Atrium · kai-aware')
     assert.deepEqual(await state(), start, 'opening the pad from the pill changed nothing')
     assert.deepEqual(await sections(), ['A mesa · vale para toda guia que Atrium comanda pela mesa', 'Guias desta mesa com outro dono'])
     assert.deepEqual(await pad.locator('.fa-row[data-line^="desk:"] .fa-grow').allInnerTexts(), [
@@ -177,8 +180,8 @@ test('for-agents inventory pad: desk and pane lines, "herdar", other owners, "Li
     const others = await pad.locator('.fa-other').allInnerTexts()
     assert.match(others[0]!, /codex · conferência · de kai · Claude · tudo ligado\s*abrir o de kai · Claude/)
     assert.match(others[1]!, /kai · Claude · de kai · Claude, de si · tudo ligado\s*abrir o de kai · Claude/)
-    assert.equal(await pad.locator('.ab-act[data-label="Ligar tudo"]').isDisabled(), true, 'nothing stored: "Ligar tudo" has nothing to do')
-    assert.equal(await pad.locator('.ab-act[data-label="Ir para Atrium"]').count(), 1)
+    assert.equal(await head.locator('.ab-act[data-label="Ligar tudo"]').isDisabled(), true, 'nothing stored: "Ligar tudo" has nothing to do')
+    assert.equal(await head.locator('.ab-act[data-label="Ir para Atrium"]').count(), 1)
     await shot('mesa')
 
     // ---- 2. a desk line off: the data, and the verb answers off for every pane of the desk ----
@@ -194,7 +197,7 @@ test('for-agents inventory pad: desk and pane lines, "herdar", other owners, "Li
     await line('desk:give-revoke').click()
     await until(() => stored('desk', D1) === '{"interrupt":false}', 'turned on again: the key goes, only what is off stays')
     assert.equal(await verb('give', { guia: C1, to: 'ninguem' }), 'unknown-agent', 'on again: the check passes and the verb goes on')
-    await page.waitForFunction(() => !(document.querySelector('.fa-inv .ab-act[data-label="Ligar tudo"]') as HTMLButtonElement | null)?.disabled)
+    await page.waitForFunction(h => !(document.querySelector(`${h} .ab-act[data-label="Ligar tudo"]`) as HTMLButtonElement | null)?.disabled, HEAD)
 
     // ---- 3. by the tab: the pane's line opens, three states, "herdar" ----
     const beforeTab = await state()
@@ -250,17 +253,17 @@ test('for-agents inventory pad: desk and pane lines, "herdar", other owners, "Li
     await api.objects.set('pane', C2, 'inventory', { send: false })
     await api.objects.set('pane', G, 'inventory', { keys: false })
     await page.evaluate(d => window.__tether.forAgentsRun('for-agents.inventory', { kind: 'desk', id: d }), D1)
-    await page.waitForFunction(() => { const b = document.querySelector('.fa-inv .ab-act[data-label="Ligar tudo"]') as HTMLButtonElement | null; return !!b && !b.disabled })
-    await pad.locator('.ab-act[data-label="Ligar tudo"]').click()
+    await page.waitForFunction(h => { const b = document.querySelector(`${h} .ab-act[data-label="Ligar tudo"]`) as HTMLButtonElement | null; return !!b && !b.disabled }, HEAD)
+    await head.locator('.ab-act[data-label="Ligar tudo"]').click()
     await until(() => stored('desk', D1) === undefined && stored('pane', C2) === undefined && stored('pane', G) === undefined, 'everything back to the born state')
     for (const id of [C1, C2, C3]) assert.notEqual(await interrupt(id), 'off', `${id} is on again`)
     await page.waitForFunction(() => document.querySelectorAll('.fa-inv .fa-row[data-line^="desk:"] .fa-tg.on').length === 8)
-    assert.equal(await pad.locator('.ab-act[data-label="Ligar tudo"]').isDisabled(), true)
+    assert.equal(await head.locator('.ab-act[data-label="Ligar tudo"]').isDisabled(), true)
 
     // ---- 7. a desk with no owner (not the one on screen): the message and the way to give; nothing switches ----
     const beforeFree = await state()
     await page.evaluate(() => window.__tether.forAgentsRun('for-agents.inventory', { kind: 'desk', id: 'desk-2' }))
-    await titleIs('O que um agente pode · geral')
+    await titleIs('geral')
     assert.equal(await pad.locator('.fa-inv-free p').innerText(), 'Esta mesa não foi dada a ninguém.')
     assert.equal(await pad.locator('.fa-inv-free .fa-link').innerText(), 'Dar a mesa a um agente…')
     assert.equal(await pad.locator('.fa-row[data-line^="desk:"]').count(), 0, 'nothing stored: no lines under the message')
@@ -275,9 +278,9 @@ test('for-agents inventory pad: desk and pane lines, "herdar", other owners, "Li
 
     // ---- 8. with nothing pointed, it follows the desk on screen ----
     await page.evaluate(() => window.__tether.forAgentsRun('for-agents.inventory'))
-    await titleIs('O que Atrium pode · kai-aware')
+    await titleIs('Atrium · kai-aware')
     await page.evaluate(id => window.__tether.switchDesk(id), D2)
-    await titleIs('O que um agente pode · geral')
+    await titleIs('geral')
     assert.equal(await page.locator('.attn.done, .attn.waiting, .attn.attention').count(), 0, 'nothing of the pad counts in the orange')
   } catch (e) {
     console.error(`daemon log:\n${logs.slice(-25).join('\n')}`)

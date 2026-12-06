@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ComputerState } from '../../extensions/computer/control.ts'
 import type { JournalEntry } from '../../extensions/computer/journal.ts'
-import { agentOrder, argsText, countText, entryView, padBadge, padStatus, shortcutHint, toolLabel, whenText } from '../../extensions/computer/pad-rules.ts'
+import { agentOrder, argsText, countText, entryView, padBadge, padMenuRows, padStatus, shortcutHint, toolLabel, whenText } from '../../extensions/computer/pad-rules.ts'
 
 const state = (over: Partial<ComputerState> = {}): ComputerState => ({
   control: 'agent', pausedAt: null, person: { active: false, at: null, hook: 'ok' }, turn: null, now: 1_000, ...over,
@@ -89,5 +89,15 @@ describe('pad: who paused', () => {
     assert.equal(by.detail, 'Nenhum agente usa o mouse nem o teclado até alguém retomar. Pausado por Sonda às 10:04:00.')
     const person = padStatus(state({ control: 'paused', pausedAt: now - 60_000, now, pausedBy: { kind: 'person' } }), now, now)
     assert.match(person.detail, /até você retomar\. Pausado às 10:04:00\.$/)
+  })
+})
+
+describe('padMenuRows', () => {
+  test('"Pausar" ↔ "Retomar" are one slot; with nothing to pause "Pausar" stays, disabled', () => {
+    const face = (s: { canPause: boolean; canResume: boolean }) => padMenuRows(s).map(r => [r.id, r.slot, r.label, r.pin, r.disabled === true])
+    assert.deepEqual(face({ canPause: true, canResume: false }), [['computer.pause', 'computer.pause-resume', 'Pausar', 'primary', false]])
+    assert.deepEqual(face({ canPause: false, canResume: true }), [['computer.resume', 'computer.pause-resume', 'Retomar', 'highlight', false]])
+    assert.deepEqual(face({ canPause: false, canResume: false }), [['computer.pause', 'computer.pause-resume', 'Pausar', 'primary', true]], 'offline: in place, disabled')
+    assert.deepEqual(face(padStatus(null, 0, 0)), [['computer.pause', 'computer.pause-resume', 'Pausar', 'primary', true]])
   })
 })

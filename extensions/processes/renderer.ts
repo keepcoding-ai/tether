@@ -11,7 +11,7 @@
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { FitAddon } from '@xterm/addon-fit'
 import type { Terminal } from '@xterm/xterm'
-import type { ContextMenuEntry, Disposable, PadView, ProcAttachment, TetherUi } from '../../app/renderer/ext-api.ts'
+import type { ContextMenuEntry, Disposable, PadHost, PadView, ProcAttachment, TetherUi } from '../../app/renderer/ext-api.ts'
 import { createActionBar, type ActionBar } from '../../app/renderer/action-bar.ts'
 import { icon } from '../../app/renderer/icons.ts'
 import { createTerminal } from '../../app/renderer/panel.ts'
@@ -340,9 +340,31 @@ export function activate(ui: TetherUi): IDisposable[] {
       if (this.sort === s) return
       this.sort = s
       this.host?.persist()
+      this.host?.menuChanged()
       this.draw()
     }
-    focus(): void { this.element.querySelector<HTMLElement>('button')?.focus() }
+    /**
+     * The pad's actions, drawn by the core's header: the view and the sort are two pinned groups (a caret, the choices in
+     * a menu, the current one marked). The sort stays in place, disabled, in the ports view (the bar never loses a pin).
+     */
+    menu(): ContextMenuEntry[] {
+      const procs = this.view === 'procs'
+      return [
+        {
+          id: 'group:processes.view', icon: 'squares-four', label: procs ? 'Processos' : 'Portas', tip: 'Ver: Processos ou Portas', pin: 'primary', run: () => {},
+          children: [
+            { id: 'processes.view-procs', icon: 'pulse', label: 'Processos', checked: procs, radio: true, run: () => this.setView('procs', this.host) },
+            { id: 'processes.view-ports', icon: 'plugs-connected', label: 'Portas', checked: !procs, radio: true, run: () => this.setView('ports', this.host) },
+          ],
+        },
+        {
+          id: 'group:processes.sort', icon: 'sort-ascending', label: 'Ordenar', tip: procs ? 'Ordenar: nome ou memória' : 'Ordenar: só na vista Processos', pin: 'icon', disabled: !procs, run: () => {},
+          children: (['name', 'memory'] as const).map(s => ({ id: `processes.sort-${s}`, icon: s === 'name' ? 'text-aa' : 'gauge', label: SORT_LABELS[s], checked: this.sort === s, radio: true, run: () => this.setSort(s) })),
+        },
+      ]
+    }
+    // The first button is now a row's (the view and the sort left for the header): focusing it must not scroll the list.
+    focus(): void { this.element.querySelector<HTMLElement>('button')?.focus({ preventScroll: true }) }
     setVisible(visible: boolean): void {
       this.visible = visible
       syncClock()
@@ -353,6 +375,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.saveScroll()                 // before the view changes: the body on screen still belongs to the old one
       this.view = v
       host?.persist()
+      this.host?.menuChanged()
       if (v === 'ports') void loadPorts()
       this.draw()
     }
@@ -364,7 +387,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.element.querySelector<HTMLElement>(`.pr-row[data-proc="${CSS.escape(name)}"]`)?.scrollIntoView({ block: 'nearest' })
       setTimeout(() => { this.flashName = undefined; this.draw() }, 1200)
     }
-    host: { persist(): void; setContext?(text: string | undefined): void } | undefined
+    host: Pick<PadHost, 'persist' | 'setContext' | 'menuChanged'> | undefined
     /** One scroll position per view, kept across redraws (the whole tree is replaced each time). */
     private readonly scroll = new ScrollKeep()
     /** The scrolling body on screen, if it belongs to the current view. */
@@ -393,7 +416,8 @@ export function activate(ui: TetherUi): IDisposable[] {
         .map(b => ({ ctl: b.dataset.action ?? b.dataset.keep ?? b.dataset.view ?? '', el: b }))
       return {
         controls: (scope, id) => named(scope === 'row' ? `.pr-row[data-proc="${CSS.escape(id)}"] button` : `.pr-port-row[data-port="${CSS.escape(id)}"] button`),
-        fixed: scope => named(scope === 'head' ? '.pr-chipbtn[data-view], .pr-chipbtn[data-keep^="sort-"]' : '.pr-ports-bar button'),
+        // The view and the sort live in the core's header now: the pad's own fixed controls are the ports view's bar.
+        fixed: scope => (scope === 'head' ? [] : named('.pr-ports-bar button')),
       }
     }
     /** The bars of the rows on screen: disposed when the tree is rebuilt or the pad goes. */
@@ -401,7 +425,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     /** The header's context: how many are running ("3 rodando"), nothing at zero. */
     syncContext(list = ui.procs.list(), now = Date.now()): void {
       const running = list.filter(p => groupOf(p, now) === 'running').length
-      this.host?.setContext?.(running ? `${running} rodando` : undefined)
+      this.host?.setContext(running ? `${running} rodando` : undefined)
     }
     draw(): void {
       this.saveScroll()
@@ -413,37 +437,19 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.syncContext(list, now)
       const root = el('div', 'pr-pad-in')
       root.dataset.view = this.view
-      const head = el('div', 'pr-head')
+      // One line of facts over the list (the view and the sort live in the header): the summary and, in Processos, the
+      // machine's free memory.
+      const info = el('div', 'pr-info')
       const summary = el('div', 'pr-summary', summaryText(list, now))
       summary.dataset.role = 'summary'
-      const toggle = el('div', 'pr-toggle')
-      toggle.setAttribute('role', 'group')
-      for (const [v, label] of [['procs', 'Processos'], ['ports', 'Portas']] as const) {
-        const b = button('pr-chipbtn', label, () => this.setView(v, this.host))
-        b.dataset.view = v
-        b.setAttribute('aria-pressed', String(this.view === v))
-        toggle.append(b)
-      }
-      const tools = el('div', 'pr-head-tools')
-      tools.append(toggle)
+      info.append(summary)
       if (this.view === 'procs') {
         const sys = el('span', 'pr-sysmem', sysMem ? systemMemoryText(sysMem) : '')
         sys.dataset.role = 'sysmem'
         if (sysMem) sys.dataset.freeMb = String(sysMem.freeMB)
-        const sort = el('div', 'pr-toggle')
-        sort.setAttribute('role', 'group')
-        sort.setAttribute('aria-label', 'Ordenar')
-        sort.dataset.role = 'sort'
-        for (const s of ['name', 'memory'] as const) {
-          const b = keyed(button('pr-chipbtn', `Ordenar: ${SORT_LABELS[s].toLowerCase()}`, () => this.setSort(s)), `sort-${s}`)
-          b.dataset.sort = s
-          b.setAttribute('aria-pressed', String(this.sort === s))
-          sort.append(b)
-        }
-        tools.append(sort, sys)
+        info.append(sys)
       }
-      head.append(summary, tools)
-      root.append(head)
+      root.append(info)
       const body = el('div', 'pr-body')
       root.append(body)
       if (this.view === 'ports') this.drawPorts(body)
@@ -830,7 +836,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       ports: [...root.querySelectorAll<HTMLElement>('.pr-port-row')].map(r => ({ port: Number(r.dataset.port), listening: r.dataset.listening === 'true', who: text(r.querySelector('[data-role="who"]')), declared: text(r.querySelector('.pr-declared')) })),
     }
   })
-  ui.test.expose('processesSetContext', (text?: string) => { for (const p of pads) p.host?.setContext?.(text) })
+  ui.test.expose('processesSetContext', (text?: string) => { for (const p of pads) p.host?.setContext(text) })
   ui.test.expose('processesOpenPad', () => { ui.pads.open(PAD_ID) })
   ui.test.expose('processesMenuRun', (name: string, action: MenuAction) => { void runMenu(name, action) })
   ui.test.expose('processesOutput', (name: string) => outputs.get(paneIdOf(name))?.snapshot() ?? null)

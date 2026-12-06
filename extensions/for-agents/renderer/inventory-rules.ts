@@ -33,6 +33,8 @@ export const T = {
   padName: 'O que o agente pode',
   title: (owner: string | undefined, desk: string): string => `${owner ? `O que ${owner} pode` : 'O que um agente pode'} · ${desk}`,
   goTo: (o: string): string => `Ir para ${o}`,
+  /** "Ir para" while the desk has no live owner: the pin stays in place, disabled. */
+  goToOwner: 'Ir para o dono',
   allOn: 'Ligar tudo',
   allOnTip: 'Ligar tudo: volta a mesa e as guias dela ao que nasce (tudo ligado)',
   deskHeading: (o: string | undefined): string => `A mesa · vale para toda guia que ${o ?? 'um agente'} ${o ? 'comanda' : 'comandar'} pela mesa`,

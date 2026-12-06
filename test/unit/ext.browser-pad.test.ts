@@ -199,27 +199,33 @@ describe('browser pad: sections, menus and row state', () => {
   })
 
   const model = (over: Partial<PadModel>): PadModel => ({ ...m, ...over })
-  const pins = (x: PadModel, f = false) => Object.fromEntries(padMenu(x, f).filter(i => i !== 'sep').map(i => [(i as { id: string }).id, i])) as Record<string, { pin?: string; disabled?: boolean }>
-  test('panel menu pins in the four brakeable/paused cases', () => {
-    let p = pins(model({ brakeable: 3, paused: 0 }))
-    assert.equal(p['pause-all']!.pin, 'primary'); assert.equal(p['resume-all']!.disabled, true); assert.equal(p['resume-all']!.pin, undefined)
-    p = pins(model({ brakeable: 2, paused: 1 }))
-    assert.equal(p['pause-all']!.pin, 'icon'); assert.equal(p['resume-all']!.pin, 'highlight')
-    p = pins(model({ brakeable: 0, paused: 2 }))
-    assert.equal(p['pause-all']!.disabled, true); assert.equal(p['pause-all']!.pin, undefined); assert.equal(p['resume-all']!.pin, 'highlight')
-    p = pins(model({ brakeable: 0, paused: 0 }))
-    assert.equal(p['pause-all']!.disabled, true); assert.equal(p['resume-all']!.disabled, true)
+  /** The brake slot's face and the rows by id. */
+  const rows = (x: PadModel, f = false) => padMenu(x, f).filter((i): i is Exclude<typeof i, 'sep'> => i !== 'sep')
+  const brakeOf = (x: PadModel) => rows(x).find(i => i.slot === 'brake-all')!
+  test('panel menu: "Pausar" ↔ "Retomar" are one slot, one face at a time, never two pins', () => {
+    let b = brakeOf(model({ brakeable: 3, paused: 0 }))
+    assert.deepEqual([b.id, b.label, b.pin, b.disabled], ['pause-all', 'Pausar', 'primary', undefined])
+    b = brakeOf(model({ brakeable: 2, paused: 1 }))
+    assert.deepEqual([b.id, b.label, b.pin, b.disabled], ['resume-all', 'Retomar', 'highlight', undefined], 'the brake is on: the face is Retomar')
+    b = brakeOf(model({ brakeable: 0, paused: 2 }))
+    assert.deepEqual([b.id, b.label, b.pin, b.disabled], ['resume-all', 'Retomar', 'highlight', undefined])
+    b = brakeOf(model({ brakeable: 0, paused: 0 }))
+    assert.deepEqual([b.id, b.label, b.pin, b.disabled], ['pause-all', 'Pausar', 'primary', true], 'nothing to pause: in place, disabled')
+    for (const over of [{ brakeable: 3, paused: 0 }, { brakeable: 0, paused: 2 }, { brakeable: 0, paused: 0 }]) {
+      assert.equal(rows(model(over)).filter(i => i.slot === 'brake-all').length, 1, 'one face only')
+      assert.match(brakeOf(model(over)).tip!, /todas as guias/, 'the tooltip says the reach')
+    }
   })
 
-  test('panel menu: order, labels, filter entry, one highlight, logout last and dangerous', () => {
+  test('panel menu: order, "Mostrar todas" always there (disabled with no filter), logout last and dangerous', () => {
     const list = padMenu(model({ brakeable: 1, paused: 1 }), true)
-    assert.deepEqual(list.map(i => i === 'sep' ? 'sep' : i.id), ['show-all', 'sep', 'pause-all', 'resume-all', 'sep', 'logout-all'])
+    assert.deepEqual(list.map(i => i === 'sep' ? 'sep' : i.id), ['show-all', 'resume-all', 'sep', 'logout-all'])
     const items = list.filter(i => i !== 'sep')
-    assert.equal(items.filter(i => i.pin === 'highlight').length, 1)
-    assert.equal(items[0]!.pin, 'primary')
-    assert.deepEqual(items.map(i => i.label), ['Mostrar todas', 'Pausar todas as guias', 'Retomar todas', 'Sair de todas as contas…'])
+    assert.deepEqual(items.map(i => [i.label, i.pin]), [['Mostrar todas', 'primary'], ['Retomar', 'highlight'], ['Sair de todas as contas…', undefined]])
+    assert.equal(items[0]!.disabled, undefined, 'a filter: "Mostrar todas" enabled')
     assert.equal(items.at(-1)!.danger, true)
-    assert.equal((padMenu(m, false)[0] as { id: string }).id, 'pause-all')
+    const plain = rows(m, false)
+    assert.deepEqual([plain[0]!.id, plain[0]!.disabled], ['show-all', true], 'no filter: "Mostrar todas" in place, disabled')
   })
 
   const grp = (over: Partial<PadGroup>): PadGroup => ({ slotId: 'a', name: 'Sonda', ended: false, tabs: [], total: 2, paused: 0, asking: 0, ...over })
@@ -317,7 +323,8 @@ describe('browser pad: the person\'s own tabs', () => {
     assert.equal(only.total, 1)
     assert.equal(only.brakeable, 0)
     assert.equal(padBadge(only), undefined)
-    assert.equal(padMenu(only, false).find(i => i !== 'sep' && i.id === 'pause-all') && (padMenu(only, false).find(i => i !== 'sep' && i.id === 'pause-all') as { disabled?: boolean }).disabled, true)
+    const brake = padMenu(only, false).find(i => i !== 'sep' && i.slot === 'brake-all') as { id: string; disabled?: boolean }
+    assert.deepEqual([brake.id, brake.disabled], ['pause-all', true])
   })
   test('"Pausar todas" never takes her tabs, even unwrapped (agentOf without the rule) and not loaded', () => {
     const tabs = [tab('t1', 'a'), tab('m1', P, { control: 'agent' }), tab('t2', 'c'), tab('t3', 'b', { control: 'paused' })]

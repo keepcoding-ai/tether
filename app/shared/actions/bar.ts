@@ -7,6 +7,15 @@ export function barLayout<P extends { side: PinSide }>(strip: readonly P[]): { l
   return { left: strip.filter(p => p.side === 'left'), right: strip.filter(p => p.side === 'right') }
 }
 
+/**
+ * A pin's tooltip: its own `tip` when the label alone does not say the reach ("Pausar" → "Pausar todas as guias dos
+ * agentes"), else its label; then its shortcut when it has one.
+ */
+export function pinTip(label: string, hint?: string, tip?: string): string {
+  const words = tip || label
+  return hint ? `${words} (${hint})` : words
+}
+
 /** The order modes give up room in: the plainest first, the primary last. */
 export const COLLAPSE_MODES: readonly PinMode[] = ['none', 'secondary', 'risk', 'accent', 'primary']
 

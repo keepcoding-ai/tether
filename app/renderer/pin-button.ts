@@ -1,6 +1,7 @@
 // The one drawer of a pin: a button of the strip on top of a surface's menu (main.ts menuStrip) and of an action bar
 // (action-bar.ts), which is that same strip taken to the header of a thing. The look of a pin is its mode (the theme's
 // colors, styles.css `.pin-<mode>`) and whether its label shows; a pin without an icon always shows its label.
+import { pinTip } from '../shared/actions/bar.ts'
 import type { PinMode } from '../shared/actions/schema.ts'
 import { icon, ICON_NAMES, type IconName } from './icons.ts'
 
@@ -16,12 +17,11 @@ export interface PinView {
   checked?: boolean
   /** The keys that do the same ("Ctrl+W"): the tooltip names them after the label. */
   hint?: string
+  /** The tooltip's words in place of the label, when the label alone does not say the reach. */
+  tip?: string
 }
 
-/** A pin's tooltip: its name, and its shortcut when it has one. */
-export function pinTip(label: string, hint?: string): string {
-  return hint ? `${label} (${hint})` : label
-}
+export { pinTip }
 
 /** Whether the app draws this icon: a pin whose icon it does not have is always its text. */
 export function hasPinIcon(name: string | undefined): boolean {
@@ -36,7 +36,7 @@ export function pinButton(p: PinView, onClick: (button: HTMLButtonElement) => vo
   b.draggable = false
   b.className = `pin pin-${p.mode}${className ? ` ${className}` : ''}`
   b.dataset.mode = p.mode
-  b.title = pinTip(p.label, p.hint)
+  b.title = pinTip(p.label, p.hint, p.tip)
   b.setAttribute('aria-label', p.label)
   b.disabled = !!p.disabled
   if (p.danger) b.classList.add('danger')

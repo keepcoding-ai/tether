@@ -129,6 +129,7 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
       label: item.label, icon: item.icon, mode: p.mode, text: p.text, isGroup: p.isGroup,
       ...(item.danger ? { danger: true } : {}), ...(item.disabled ? { disabled: true } : {}),
       ...(item.checked !== undefined ? { checked: item.checked } : {}), ...(item.hint ? { hint: item.hint } : {}),
+      ...(item.tip ? { tip: item.tip } : {}),
     }, btn => {
       if (p.isGroup) o.openMenu(...at(btn), btn, [...(item.children ?? [])])
       else item.run()

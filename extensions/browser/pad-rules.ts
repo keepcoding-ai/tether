@@ -284,21 +284,28 @@ export function padSections(m: PadModel): PadSections {
 // ---- the menus of the pad's action bars ----
 
 export type PadMenuId = 'show-all' | 'pause-all' | 'resume-all' | 'logout-all'
-export interface PadMenuItem { id: PadMenuId; icon: string; label: string; pin?: MenuPin; disabled?: boolean; danger?: boolean }
+/** `slot`: the swap pair a face belongs to (ContextMenuItem.slot, without the extension's prefix); `tip`: the pin's tooltip. */
+export interface PadMenuItem { id: PadMenuId; slot?: 'brake-all'; icon: string; label: string; tip?: string; pin?: MenuPin; disabled?: boolean; danger?: boolean }
 
-/** The panel's menu. It always lists every item; pinning only promotes. `all` is the model of every tab (never the filtered one). */
+/** The brake's two faces carry the Computador's names; the tooltip says the reach. */
+export const PAD_PAUSE = 'Pausar'
+export const PAD_RESUME = 'Retomar'
+export const PAD_PAUSE_TIP = 'Pausar todas as guias dos agentes'
+export const PAD_RESUME_TIP = 'Retomar todas as guias pausadas'
+
+/**
+ * The panel's menu; `all` is the model of every tab (never the filtered one). The bar never gains or loses a pin with the
+ * state: "Mostrar todas" stays, disabled with no filter; "Pausar" ↔ "Retomar" are one slot in one place. The face is
+ * "Retomar" while any tab is paused (the brake is on; a tab the person holds is never paused, so "nothing left to brake"
+ * can not be the sign), else "Pausar", disabled when there is nothing to brake. An agent still running beside a paused one
+ * is paused from its own group's bar.
+ */
 export function padMenu(all: PadModel, filtered: boolean): (PadMenuItem | 'sep')[] {
-  const t = controlTexts('')
-  const out: (PadMenuItem | 'sep')[] = []
-  if (filtered) out.push({ id: 'show-all', icon: 'list', label: PAD_SHOW_ALL, pin: 'primary' }, 'sep')
-  const pause: PadMenuItem = { id: 'pause-all', icon: 'pause', label: t.pauseAll }
-  if (all.brakeable === 0) pause.disabled = true
-  else pause.pin = all.paused === 0 ? 'primary' : 'icon'
-  const resume: PadMenuItem = { id: 'resume-all', icon: 'play', label: t.resumeAll }
-  if (all.paused === 0) resume.disabled = true
-  else resume.pin = 'highlight'
-  out.push(pause, resume, 'sep', { id: 'logout-all', icon: 'shield-warning', label: `${PAD_LOGOUT_ALL}…`, danger: true })
-  return out
+  const showAll: PadMenuItem = { id: 'show-all', icon: 'list', label: PAD_SHOW_ALL, pin: 'primary', ...(filtered ? {} : { disabled: true }) }
+  const brake: PadMenuItem = all.paused > 0
+    ? { id: 'resume-all', slot: 'brake-all', icon: 'play', label: PAD_RESUME, tip: PAD_RESUME_TIP, pin: 'highlight' }
+    : { id: 'pause-all', slot: 'brake-all', icon: 'pause', label: PAD_PAUSE, tip: PAD_PAUSE_TIP, pin: 'primary', ...(all.brakeable === 0 ? { disabled: true } : {}) }
+  return [showAll, brake, 'sep', { id: 'logout-all', icon: 'shield-warning', label: `${PAD_LOGOUT_ALL}…`, danger: true }]
 }
 
 export type PadGroupMenuId = 'pause-agent' | 'resume-agent' | 'see-agent' | 'close-agent'

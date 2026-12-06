@@ -119,9 +119,16 @@ export interface ContextMenuItem {
   danger?: boolean
   disabled?: boolean
   checked?: boolean
+  /** With `checked`: one choice among its siblings (a view, an order), drawn as a radio row. */
+  radio?: boolean
   pin?: MenuPin
   /** The gesture that does the same, written on the right of the row ("Ctrl+clique"). */
   hint?: string
+  /**
+   * The pin's tooltip when the label alone does not say the reach ("Pausar" → "Pausar todas as guias dos agentes"); the
+   * shortcut (`hint`) still follows it. Absent: the label.
+   */
+  tip?: string
   /**
    * The agent (its slot id) the row is about ("Ir para ‹agente›"): the menu draws its emblem, or its letter when it wears none,
    * between the icon and the label. Ignored when the app has no such agent.

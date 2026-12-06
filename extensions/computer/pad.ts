@@ -8,7 +8,7 @@ import type { ComputerLastAction, ComputerState, ComputerStatus } from './contro
 import type { LogPage } from './journal.ts'
 import { PAD_ID } from './manifest.ts'
 import {
-  agentOrder, type AgentLog, countText, entryView, exportedText, exportFailedText, PAD_EMPTY, PAD_EXPORT, PAD_EXPORTING, PAD_LOADING, PAD_MORE, PAD_PAGE, PAD_PAUSE, PAD_RESUME, padBadge, padStatus,
+  agentOrder, type AgentLog, countText, entryView, exportedText, exportFailedText, PAD_EMPTY, PAD_EXPORT, PAD_EXPORTING, PAD_LOADING, PAD_MORE, PAD_PAGE, padBadge, padMenuRows, padStatus,
   type PadStatus, shortcutHint,
 } from './pad-rules.ts'
 import { type ExportAnswer, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESUME, REQUEST_SHOT, REQUEST_STATUS, type ShotAnswer } from './wire.ts'
@@ -115,11 +115,7 @@ export class ComputerPads {
   async resume(): Promise<void> { await this.act(REQUEST_RESUME) }
 
   menu(): ContextMenuEntry[] {
-    const s = this.status()
-    return [
-      { id: 'computer.pause', icon: 'pause', label: PAD_PAUSE, run: () => { void this.pause() }, ...(s.canPause ? { pin: 'primary' as const } : { disabled: true }) },
-      { id: 'computer.resume', icon: 'play', label: PAD_RESUME, run: () => { void this.resume() }, ...(s.canResume ? { pin: 'highlight' as const } : { disabled: true }) },
-    ]
+    return padMenuRows(this.status()).map(r => ({ ...r, run: () => { void (r.id === 'computer.resume' ? this.resume() : this.pause()) } }))
   }
 
   /** A pad came into view: every agent's log is read (the first time and again after a while away). */
@@ -229,7 +225,8 @@ export class ComputerPads {
 
   private redraw(): void {
     const s = this.status()
-    const changed = !this.lastStatus || this.lastStatus.mode !== s.mode || this.lastStatus.canPause !== s.canPause
+    // The header shows one face of the pause slot: it redraws only when that face or its enabled state changes.
+    const changed = !this.lastStatus || this.lastStatus.canResume !== s.canResume || this.lastStatus.canPause !== s.canPause
     this.lastStatus = s
     this.ui.pads.setBadge(PAD_ID, padBadge(s))
     for (const v of this.views) v.redraw(changed)
