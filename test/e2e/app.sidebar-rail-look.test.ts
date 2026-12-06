@@ -1,6 +1,6 @@
 // E2E of the side bars' rail look (app/renderer/sidebars.ts `iconButton`, styles.css `.sb-icon.open-*`): a closed pad wears
 // Phosphor's regular weight, an open one the fill weight; an open sticky is accent blue with a 3px bar on the rail's
-// content side, an open float lilac (--float-accent) with the same bar; both at once on one side; each side independent.
+// outer edge, an open float lilac (--float-accent) with the same bar; both at once on one side; each side independent.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -91,8 +91,8 @@ function opened(l: Look, slot: 'sticky' | 'float', side: string, what: string): 
   assert.equal(l.color, c, `${what}: icon colour`)
   assert.equal(l.barBg, c, `${what}: bar colour`)
   assert.equal(l.barWidth, '3px', `${what}: 3px bar`)
-  // The content side: right edge of the left rail, left edge of the right rail.
-  assert.equal(side === 'left' ? l.barRight : l.barLeft, '0px', `${what}: bar on the content side`)
+  // The outer edge: left edge of the left rail, right edge of the right rail.
+  assert.equal(side === 'left' ? l.barLeft : l.barRight, '0px', `${what}: bar on the outer edge`)
 }
 
 test('side bar rail: Phosphor regular/fill, sticky blue and float lilac, sides independent', { timeout: 300_000 }, async () => {

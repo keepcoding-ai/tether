@@ -434,7 +434,7 @@ body.sb-resizing, body.sb-resizing * { cursor: ew-resize !important; user-select
 body.sb-resizing #pads, body.sb-resizing #dock { pointer-events: none; }
 /* The activity bar's items, as VS Code's: no box, a 24px glyph in a 44px cell. Closed pad: the muted outline (regular);
    hover: a subtle background on the whole cell; open: the fill weight, coloured by its slot, and a short bar on the strip's
-   content edge (the desk colour stays the Foco de Mesa's). */
+   outer edge (the desk colour stays the Foco de Mesa's). */
 .sb-icon {
   position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0;
   border: 0; border-radius: 0; background: none; color: var(--fg-dim); cursor: pointer;
@@ -442,13 +442,13 @@ body.sb-resizing #pads, body.sb-resizing #dock { pointer-events: none; }
 .sb-icon .ph { width: 24px; height: 24px; }
 .sb-icon:hover { background: var(--bg-hover); color: var(--fg); }
 .sb-icon:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-/* An open pad: sticky in the accent blue, float in lilac; a 3px bar on the rail's content side (the pad's side). */
+/* An open pad: sticky in the accent blue, float in lilac; a 3px bar on the rail's outer edge. */
 .sb-icon.open-sticky { color: var(--accent); }
 .sb-icon.open-float { color: var(--float-accent); }
 .sb-icon.open-sticky::before, .sb-icon.open-float::before { content: ""; position: absolute; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--accent); }
 .sb-icon.open-float::before { background: var(--float-accent); }
-.sidebar[data-side="left"] .sb-icon::before { right: 0; }
-.sidebar[data-side="right"] .sb-icon::before { left: 0; }
+.sidebar[data-side="left"] .sb-icon::before { left: 0; }
+.sidebar[data-side="right"] .sb-icon::before { right: 0; }
 #pads { position: absolute; inset: 0; z-index: 1; pointer-events: none; isolation: isolate; }
 .pad {
   position: absolute; top: 0; bottom: 0; display: flex; flex-direction: column; min-width: 0;
