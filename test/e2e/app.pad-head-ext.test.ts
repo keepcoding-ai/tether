@@ -43,8 +43,8 @@ const EXPLORER = 'explorer.files'
 const SEARCH = 'search.view'
 const XP = `#pads .pad.shown[data-pad="${EXPLORER}"]`
 const SR = `#pads .pad.shown[data-pad="${SEARCH}"]`
-const EXPLORER_PINS = ['explorer.new-file', 'explorer.new-folder', 'explorer.collapse-all', 'explorer.follow', 'explorer.auto-reveal', 'explorer.open-folder', 'pad.dock']
-const SEARCH_PINS = ['search.refresh-cancel', 'search.clear', 'search.open-editor', 'search.view-mode', 'search.collapse-expand', 'pad.dock']
+const EXPLORER_PINS = ['explorer.new-file', 'explorer.new-folder', 'explorer.collapse-all', 'explorer.follow', 'explorer.auto-reveal', 'explorer.open-folder']
+const SEARCH_PINS = ['search.refresh-cancel', 'search.clear', 'search.open-editor', 'search.view-mode', 'search.collapse-expand']
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 
 async function launch(home: string): Promise<{ app: ElectronApplication; page: Page }> {
