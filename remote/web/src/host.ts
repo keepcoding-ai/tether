@@ -580,7 +580,6 @@ export function remoteChannelHost(house: RemoteHouse, acts: RemoteActs, talk?: R
     get star() { return talk && afar?.canStar() ? (channelId: string, on: boolean) => afar.star(channelId, on) : undefined },
     peek: paneId => acts.quick(paneId),
     copyLink: () => {},
-    emblemMenu: () => {},
     movePane: () => {},
     closePane: () => {},
     tabMenu: () => {},

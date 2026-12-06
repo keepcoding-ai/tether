@@ -1,7 +1,7 @@
 // The words and the rows of the channel commands (U2), as pure functions: the picker's items, the confirmation dialogs and the
 // refusals in plain language. No DOM and no daemon, so a unit test reads them. Words on the screen are Portuguese (P12: dono,
 // membro, moderador, calado).
-import { agentHue } from '../../../app/shared/agent-color.ts'
+import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import type { DialogSpec } from '../../../app/shared/dialog.ts'
 import { paneStateOf, type PaneState, type PaneStateFacts } from '../../../app/shared/pane-state.ts'
 import type { PaneEmblem, PickItem, PickSpec } from '../../../app/renderer/ext-api.ts'
@@ -66,7 +66,7 @@ export function channelItem(c: ChannelSummary): PickItem<string> {
   return {
     value: c.id, label: `#${c.name}`, detail: channelDetail(c),
     icon: c.closed ? ICON.closed : ICON.channel,
-    ...(c.owner.kind === 'agent' ? { hue: agentHue(c.owner.id) } : {}),
+    ...(c.owner.kind === 'agent' ? { hue: hueOf(c.owner.id) } : {}),
   }
 }
 
@@ -117,6 +117,15 @@ export type KindReader = (id: string) => string | undefined
 function engineField(id: string, kindOf: KindReader | undefined): { engine?: string } {
   const kind = kindOf?.(id)
   return kind ? { engine: kind } : {}
+}
+
+/** Reads the state of the pane behind a member (the app's one state of a pane); undefined when it has none or says nothing. */
+export type StateReader = (id: string) => PaneState | undefined
+
+/** The row's `state` field (the picker's right end, beside the identity on the left), or nothing. */
+function stateField(id: string, stateOf: StateReader | undefined): { state?: PaneState } {
+  const state = stateOf?.(id)
+  return state ? { state } : {}
 }
 
 /** The agent panes the person can add: alive, not in the channel, not removed from the question (they come back by a join). */
@@ -188,7 +197,7 @@ export function joinItems(agents: readonly AgentChoice[], inside: ReadonlySet<st
     const state = stateOf(a)
     return {
       ...(state ? { state } : {}),
-      value: a.slotId, label: agentLabel(a), engine: a.kind, letter: a.name.charAt(0).toUpperCase() || '?', hue: agentHue(a.slotId),
+      value: a.slotId, label: agentLabel(a), engine: a.kind, letter: a.name.charAt(0).toUpperCase() || '?', hue: hueOf(a.slotId),
       ...(m.length > 0 ? { detail: m.join(' · ') } : {}), group: groupOf(a), ...emblemField(a.slotId, emblemOf),
     }
   }
@@ -202,11 +211,12 @@ export function joinItems(agents: readonly AgentChoice[], inside: ReadonlySet<st
 export type MemberGesture = 'remove' | 'mute' | 'unmute'
 
 /** The second step of remove, mute and unmute: the owner first, as the pane lists them; muted ones only for "devolver a voz". */
-export function memberItems(members: readonly MemberInfo[], ownerId: string | undefined, gesture: MemberGesture, emblemOf?: EmblemReader, kindOf?: KindReader): PickItem<string>[] {
+export function memberItems(members: readonly MemberInfo[], ownerId: string | undefined, gesture: MemberGesture, emblemOf?: EmblemReader, kindOf?: KindReader, stateOf?: StateReader): PickItem<string>[] {
   const kept = members.filter(m => (gesture === 'unmute' ? m.muted : gesture === 'mute' ? !m.muted : true))
   const ordered = [...kept.filter(m => m.id === ownerId), ...kept.filter(m => m.id !== ownerId)]
   return ordered.map(m => ({
-    value: m.id, label: m.name, letter: m.name.charAt(0).toUpperCase() || '?', hue: agentHue(m.id),
+    ...stateField(m.id, stateOf),
+    value: m.id, label: m.name, letter: m.name.charAt(0).toUpperCase() || '?', hue: hueOf(m.id),
     detail: [...(m.id === ownerId ? ['dono'] : []), ...(m.muted ? ['calado'] : []), ...(m.by === 'desk' ? ['da mesa'] : [])].join(' · '),
     ...emblemField(m.id, emblemOf), ...engineField(m.id, kindOf),
   }))
@@ -474,8 +484,6 @@ export const PANE_TEXT = {
   goTab: 'Ir para a guia',
   peekTab: 'Espiar',
   copyLink: 'Copiar link',
-  /** The tab menu's own row, opening the same emblem popover. */
-  emblem: 'Emblema…',
   goHint: 'Clique',
   peekHint: 'Alt+clique',
   nameTip: 'Clique: ir para a guia · Alt+clique ou botão direito: espiar',
@@ -492,15 +500,15 @@ export const memberOfText = (n: number): string => (n === 1 ? 'membro de 1 canal
 export type MemberMenuEntry =
   | { heading: string }
   | 'sep'
-  | { id: 'mute' | 'unmute' | 'remove' | 'talk' | 'go' | 'peek' | 'emblem' | 'copy'; icon: string; label: string; hint?: string; danger?: boolean }
+  | { id: 'mute' | 'unmute' | 'remove' | 'talk' | 'go' | 'peek' | 'identity' | 'copy'; icon: string; label: string; hint?: string; danger?: boolean }
 
 const goRows = (noDesk = false): MemberMenuEntry[] => noDesk
-  ? [{ id: 'peek', icon: 'eye', label: PANE_TEXT.peekTab, hint: PANE_TEXT.goHint }]
+  ? [{ id: 'peek', icon: 'eye', label: PANE_TEXT.peekTab, hint: PANE_TEXT.goHint }, { id: 'identity', icon: 'tag', label: '' }]
   : [
     { id: 'go', icon: 'arrow-square-out', label: PANE_TEXT.goTab, hint: PANE_TEXT.goHint },
     { id: 'peek', icon: 'eye', label: PANE_TEXT.peekTab, hint: PANE_TEXT.peekHint },
-    // The emblem is the tab's (same row as the tab menu's): an agent with no tab has none to manage.
-    { id: 'emblem', icon: 'tag', label: PANE_TEXT.emblem },
+    // The identity block (Renomear…, Emblema…, Cor…) is the core's: the pane swaps this row for its rows (`host.identityMenu`).
+    { id: 'identity', icon: 'tag', label: '' },
   ]
 
 /**
@@ -535,7 +543,7 @@ export function memberMenu(m: MemberMenuInput): MemberMenuEntry[] {
 /** The stable menu-row id of each row of the member's menu; mute and unmute are one toggle, so one id in both states. */
 export const MEMBER_MENU_ROW_ID: Record<Exclude<MemberMenuEntry, 'sep' | { heading: string }>['id'], string> = {
   talk: 'channels.talk', mute: 'channels.mute', unmute: 'channels.mute', remove: 'channels.remove',
-  go: 'channels.go-tab', peek: 'channels.peek-tab', emblem: 'channels.emblem', copy: 'channels.copy-pane-link',
+  go: 'channels.go-tab', peek: 'channels.peek-tab', identity: 'channels.identity', copy: 'channels.copy-pane-link',
 }
 
 export type ChannelMenuId = 'join' | 'members' | 'toEnd' | 'star' | 'notifyAll' | 'notifyMine' | 'notifyOff' | 'mute' | 'unmute' | 'remove' | 'poll' | 'link' | 'channelLink' | 'move' | 'closePane' | 'close' | 'reopen'

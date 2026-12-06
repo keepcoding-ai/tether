@@ -227,8 +227,8 @@ test('joinItems: a live agent with no pane goes to "Sem mesa" after the drawer a
 
 test('memberMenu: a member with no pane has "Espiar" first and no "Ir para a guia"', () => {
   const ids = (m: ReturnType<typeof memberMenu>): string[] => m.map(e => (e === 'sep' ? '-' : 'heading' in e ? `# ${e.heading}` : e.id))
-  assert.deepEqual(ids(memberMenu({ name: 'x', owner: false, muted: false, fromDesk: false, noDesk: true })), ['# x', 'peek', '-', 'talk', 'mute', 'remove'])
-  assert.deepEqual(ids(agentNameMenu('x', true)), ['# x', 'peek', '-', 'copy'])
+  assert.deepEqual(ids(memberMenu({ name: 'x', owner: false, muted: false, fromDesk: false, noDesk: true })), ['# x', 'peek', 'identity', '-', 'talk', 'mute', 'remove'])
+  assert.deepEqual(ids(agentNameMenu('x', true)), ['# x', 'peek', 'identity', '-', 'copy'])
 })
 
 test('PICK.agentJoin: the empty texts tell nobody outside the channel from no agent pane at all', () => {
@@ -267,6 +267,10 @@ test('agent rows carry the emblem the reader gives, and none when it gives none'
   const rows = memberItems([m('a', 'Atrium'), m('c', 'conferente')], 'a', 'remove', reader)
   assert.deepEqual(rows[0]!.emblem, deploy)
   assert.equal('emblem' in rows[1]!, false)
+  // The state rides at the row's right end, as in the join's list; none when the reader says nothing.
+  const withState = memberItems([m('a', 'Atrium'), m('c', 'conferente')], 'a', 'remove', undefined, undefined, id => (id === 'a' ? 'busy' : undefined))
+  assert.equal(withState[0]!.state, 'busy')
+  assert.equal('state' in withState[1]!, false)
   // Channel rows never carry one.
   assert.equal('emblem' in channelItem(sum({ id: 'c9', name: 'obra' })), false)
 })
@@ -320,16 +324,15 @@ test('removeDialog: three variants of the consequence (member, owner of a common
 test('memberMenu: member, muted, owner and desk member; the rows and their order', () => {
   const ids = (m: ReturnType<typeof memberMenu>): string[] => m.map(e => (e === 'sep' ? '-' : 'heading' in e ? `# ${e.heading}` : e.id))
   assert.deepEqual(ids(memberMenu({ name: 'claude · conferente', owner: false, muted: false, fromDesk: false })),
-    ['# claude · conferente', 'go', 'peek', 'emblem', '-', 'talk', 'mute', 'remove'])
+    ['# claude · conferente', 'go', 'peek', 'identity', '-', 'talk', 'mute', 'remove'])
   assert.deepEqual(ids(memberMenu({ name: 'codex · conferência', owner: false, muted: true, fromDesk: false })),
-    ['# codex · conferência · calado', 'go', 'peek', 'emblem', '-', 'talk', 'unmute', 'remove'])
+    ['# codex · conferência · calado', 'go', 'peek', 'identity', '-', 'talk', 'unmute', 'remove'])
   // The way to the pane comes first and names its gestures; a name that is no longer a member has only the way and the link.
   const way = memberMenu({ name: 'x', owner: false, muted: false, fromDesk: false }).filter((e): e is Exclude<typeof e, 'sep' | { heading: string }> => e !== 'sep' && 'id' in e)
   assert.deepEqual(way.slice(0, 2).map(e => [e.label, e.hint]), [['Ir para a guia', 'Clique'], ['Espiar', 'Alt+clique']])
-  assert.deepEqual(ids(agentNameMenu('claude · conferente')), ['# claude · conferente', 'go', 'peek', 'emblem', '-', 'copy'])
-  // "Emblema…" is the tab menu's own row (same label and icon): the emblem is the tab's, so no tab, no row.
-  const emblem = agentNameMenu('x').find(e => e !== 'sep' && 'id' in e && e.id === 'emblem') as { label: string; icon: string }
-  assert.deepEqual([emblem.label, emblem.icon], ['Emblema…', 'tag'])
+  assert.deepEqual(ids(agentNameMenu('claude · conferente')), ['# claude · conferente', 'go', 'peek', 'identity', '-', 'copy'])
+  // The identity block (Renomear…, Emblema…, Cor…) is the core's: the menu carries one place for it, which the pane swaps for those rows.
+  assert.equal(agentNameMenu('x').filter(e => e !== 'sep' && 'id' in e && e.id === 'identity').length, 1)
   assert.equal((memberMenu({ name: 'Atrium', owner: true, muted: false, fromDesk: true })[0] as { heading: string }).heading, 'Atrium · dono · da mesa')
   const rows = memberMenu({ name: 'soul · bancada', owner: false, muted: false, fromDesk: true })
   const talk = rows.find(e => e !== 'sep' && 'id' in e && e.id === 'talk') as { label: string }

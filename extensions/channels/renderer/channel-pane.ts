@@ -38,18 +38,17 @@ import type { AttachDeps } from './attach-box.ts'
 import type { FileSource } from '../attachments.ts'
 import { createViewer, type ViewerSnapshot } from './viewer.ts'
 import { DROP_CLOSED, DROP_NO_FILE, DROP_SUB, DROP_TITLE, dragHasFiles } from './viewer-rules.ts'
-import { bareMark } from '../../../app/renderer/agent-identity.ts'
+import { bareMark, engineSeal } from '../../../app/renderer/agent-identity.ts'
 import { identityOf, type Identity } from '../../../app/renderer/agent-identity-rules.ts'
-import { ICON_NAMES, type IconName } from '../../../app/renderer/icons.ts'
 import { glyph, NOTICE_ICON } from './glyphs.ts'
 import { isPeekModifier } from '../../../app/renderer/link-open.ts'
-import { agentHue } from '../../../app/shared/agent-color.ts'
+import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { channelChoices, channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { createFindBar } from './find-bar.ts'
 import type { ExitPlan } from './find-rules.ts'
-import { filterPins, groupByDay, hueOfName, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
+import { filterPins, groupByDay, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, jumpPill, speechAsMarkdown } from './reading-rules.ts'
 import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, type Quote } from './speech-refs.ts'
 import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry } from './texts.ts'
@@ -239,16 +238,20 @@ export function createChannelViews(host: ChannelHost) {
   const noDesk = (id: string): boolean => host.agent(id)?.placed === false
   /** Who an agent is as the lists draw it: its engine and, in the emblem's place, the emblem its tab wears or its letter (agent-identity.ts). */
   const identityOfAgent = (id: string, name: string): Identity => identityOf({ kind: host.agent(id)?.kind ?? '', name, seed: id, emblem: host.personEmblem(id) })
-  /** The engine's cell (`.ch-em`): the agent's engine icon, the generic robot when the app does not know the agent. `crown` rings the owner's. */
+  /**
+   * The engine's cell (`.ch-em`, the fixed column of the lists): the app's engine seal (agent-identity.ts) inside it, the generic robot
+   * when the app does not know the agent. `crown` rings the owner's. The cell speaks for it (title, label), the seal is its picture.
+   */
   const engineCell = (ident: Identity, crown: boolean): HTMLElement => {
     const cell = el('span', `ch-em${crown ? ' crown' : ''}`)
     if (ident.kind === '') { cell.append(glyph('robot')); return cell }
-    const name = (ICON_NAMES as readonly string[]).includes(ident.engine.icon) ? ident.engine.icon as IconName : 'robot'
+    const seal = engineSeal(ident)
+    for (const a of ['title', 'role', 'aria-label', 'data-engine']) seal.removeAttribute(a)
     cell.dataset.engine = ident.kind
     cell.title = ident.engine.label
     cell.setAttribute('role', 'img')
     cell.setAttribute('aria-label', ident.engine.label)
-    cell.append(glyph(name))
+    cell.append(seal)
     return cell
   }
   /** The emblem's chip or the letter's square, in the emblem's own place. */
@@ -1174,7 +1177,8 @@ export function createChannelViews(host: ChannelHost) {
       go.type = 'button'
       go.title = PIN_TEXT.goTo(pin.author)
       const av = el('span', 'ch-pb-av', initialOf(pin.author))
-      av.style.setProperty('--oh', String(hueOfName(pin.author)))
+      // The person's own pin keeps the avatar's neutral colour; an agent's is the hue of its identity.
+      if (pin.authorId !== USER) av.style.setProperty('--oh', String(hueOf(pin.authorId)))
       const tx = el('span', 'ch-pb-tx')
       const l1 = el('span', 'ch-pb-l1')
       const time = timeLabel(pin.at)
@@ -1592,7 +1596,7 @@ export function createChannelViews(host: ChannelHost) {
         const faces = el('span', 'faces')
         for (const v of o.voters) {
           const f = el('span', `ch-face${v.mine ? ' me' : ''}`, (v.name.trim()[0] ?? '?').toUpperCase())
-          if (!v.mine) hueStyle(f, agentHue(v.id))
+          if (!v.mine) hueStyle(f, hueOf(v.id))
           f.title = v.reason ? `${v.name}: "${v.reason}"` : v.name
           faces.append(f)
         }
@@ -3159,7 +3163,7 @@ export function createChannelViews(host: ChannelHost) {
         }
         const m = el('span', 'ch-mention', text.slice(s.start, s.end))
         const id = members.find(x => x.name === s.name)?.id
-        if (id !== undefined) hueStyle(m, agentHue(id))
+        if (id !== undefined) hueStyle(m, hueOf(id))
         m.dataset.member = s.name
         p.append(m)
         at = s.end
@@ -3289,7 +3293,6 @@ export function createChannelViews(host: ChannelHost) {
         go: () => (noDesk(id) ? host.peek(id) : host.follow(linkTargetOfUrl(agentLinkOf(id) ?? ''))),
         peek: () => host.peek(id),
         copy: () => host.copyLink(id),
-        emblem: () => host.emblemMenu(id, x, y),
         ...(m ? {
           mute: () => this.memberAct('mute', id),
           unmute: () => this.memberAct('unmute', id),
@@ -3297,13 +3300,16 @@ export function createChannelViews(host: ChannelHost) {
           talk: () => this.composer.address(m.name),
         } : {}),
       }
-      // From afar there is no tab: its ways (go, the tab's emblem, the link) are left out, and a separator left last goes too.
-      const AFAR_OMITS = new Set(['go', 'emblem', 'copy'])
+      // From afar there is no tab: its ways (go, the identity block, the link) are left out, and a separator left last goes too.
+      const AFAR_OMITS = new Set(['go', 'identity', 'copy'])
       const kept = tabs ? entries : entries.filter(e => e === 'sep' || 'heading' in e || !AFAR_OMITS.has(e.id))
       while (kept.length > 0 && kept[kept.length - 1] === 'sep') kept.pop()
-      const rows: ContextMenuRow[] = kept.map((e): ContextMenuRow =>
-        e === 'sep' || 'heading' in e ? e
-          : { id: MEMBER_MENU_ROW_ID[e.id], icon: e.icon, label: e.label, run: run[e.id]!, ...(e.hint ? { hint: e.hint } : {}), ...(e.danger ? { danger: true } : {}) })
+      // "Identidade" (Renomear…, Emblema…, Cor…) is the core's block: its rows take the place of this one, popovers opening at the click.
+      const identity = (): ContextMenuRow[] => host.identityMenu?.(id, { x, y }) ?? []
+      const rows: ContextMenuRow[] = kept.flatMap((e): ContextMenuRow[] =>
+        e === 'sep' || 'heading' in e ? [e]
+          : e.id === 'identity' ? identity()
+            : [{ id: MEMBER_MENU_ROW_ID[e.id], icon: e.icon, label: e.label, run: run[e.id]!, ...(e.hint ? { hint: e.hint } : {}), ...(e.danger ? { danger: true } : {}) }])
       // The menu takes headings (the core's `fromExtMenu`); only its declared parameter type leaves them out.
       host.menu(x, y, rows as ContextMenuEntry[])
     }

@@ -2,7 +2,7 @@
 // drawn apart, the members come with the state of each, and the page of the history merges into what is held. The pane only
 // paints these. Words on the screen are Portuguese (P12: dono, membro, moderador, calado); the code says owner, member, moderator,
 // muted. Nothing here is orange: the "to me" mark is the U3's.
-import { agentHue } from '../../../app/shared/agent-color.ts'
+import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { tabUrl } from '../../../app/shared/tether-url.ts'
 import type { PaneEmblem } from '../../../app/renderer/ext-api.ts'
 import { fileRef, kindOf, KIND_LABEL, sizeLabel, type FileKind } from '../attachments.ts'
@@ -269,7 +269,7 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
   const quote = (seq: number): Quote & { hue?: number } => {
     bySeq ??= new Map(lines.map(l => [l.seq, l]))
     const q = quoteOf(seq, bySeq)
-    return q.held && !q.mine ? { ...q, hue: agentHue(q.authorId) } : q
+    return q.held && !q.mine ? { ...q, hue: hueOf(q.authorId) } : q
   }
   for (const l of lines) {
     // The person's edit or deletion of a speech: it changed that speech (a read folds it) and is no row of its own.
@@ -292,7 +292,7 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
     const mine = l.from.id === 'user' || l.from.role === 'moderator'
     if (l.kind === 'poll' && l.poll) {
       rows.push({
-        kind: 'poll', seq: l.seq, at: l.at, time: timeOf(l.at), name: mine ? 'Você' : l.from.name, ...(mine ? {} : { hue: agentHue(l.from.id) }),
+        kind: 'poll', seq: l.seq, at: l.at, time: timeOf(l.at), name: mine ? 'Você' : l.from.name, ...(mine ? {} : { hue: hueOf(l.from.id) }),
         role: ROLE_TEXT[mine ? 'moderator' : l.from.role === 'owner' ? 'owner' : 'member'],
         crown: !mine && (l.from.role === 'owner' || (opts.ownerId !== undefined && l.from.id === opts.ownerId)),
         mine, authorId: mine ? 'user' : l.from.id, question: l.poll.question,
@@ -304,14 +304,14 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
     const to: Addressee[] = (l.to ?? []).map(n => {
       if (n === moderator) return { name: 'você', you: true }
       const id = opts.idByName?.get(n)
-      return { name: n, you: false, ...(id !== undefined ? { hue: agentHue(id) } : {}) }
+      return { name: n, you: false, ...(id !== undefined ? { hue: hueOf(id) } : {}) }
     })
     const toKey = to.map(t => t.name).join('\u0000')
     const role = mine ? 'moderator' : l.from.role === 'owner' ? 'owner' : 'member'
     const row: SayRow = {
       kind: 'say', seq: l.seq, at: l.at, time: timeOf(l.at),
       name: mine ? 'Você' : l.from.name,
-      ...(mine ? {} : { hue: agentHue(l.from.id) }),
+      ...(mine ? {} : { hue: hueOf(l.from.id) }),
       role: ROLE_TEXT[role],
       crown: !mine && (l.from.role === 'owner' || (opts.ownerId !== undefined && l.from.id === opts.ownerId)),
       mine, to, body: l.body,
@@ -383,7 +383,7 @@ export function memberRows(answer: MembersAnswer, emblemOf?: EmblemReader, noDes
     const noDesk = noDeskOf?.(m.id) === true
     const hint = m.path === 'wait' && noDesk ? NO_DESK_WAIT_HINT : route.hint
     return {
-      id: m.id, name: m.name, hue: agentHue(m.id), role: m.id === ownerId ? 'dono' : '', crown: m.id === ownerId,
+      id: m.id, name: m.name, hue: hueOf(m.id), role: m.id === ownerId ? 'dono' : '', crown: m.id === ownerId,
       muted: m.muted, route: m.path, state: route.state, tone: route.tone, ...(hint !== undefined ? { hint } : {}),
       fromDesk: m.by === 'desk', ...(emblem ? { emblem } : {}), noDesk,
     }
@@ -424,7 +424,7 @@ export interface Header {
 
 export function headerOf(answer: MembersAnswer): Header {
   const c = answer.channel
-  const owner = c.owner.kind === 'agent' ? { name: c.owner.name, hue: agentHue(c.owner.id) } : { name: 'Você' }
+  const owner = c.owner.kind === 'agent' ? { name: c.owner.name, hue: hueOf(c.owner.id) } : { name: 'Você' }
   const mutedCount = answer.members.filter(m => m.muted).length
   const parts = [membersCount(answer.members.length), `dono: ${owner.name}`]
   if (c.closed) parts.push('encerrado')

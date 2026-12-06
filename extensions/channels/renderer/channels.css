@@ -109,6 +109,9 @@
   color: hsl(var(--oh, 0) var(--mark-s) var(--mark-fg-l)); background: hsl(var(--oh, 0) var(--mark-s) 50% / var(--mark-bg-a));
   border: 1px solid hsl(var(--oh, 0) var(--mark-s) 50% / var(--mark-line-a)); }
 .ch-em svg.ph { width: 10px; height: 10px; }
+.ch-em .aid-seal, .ch-mention-eng .aid-seal { position: static; width: auto; height: auto; background: none; color: inherit; border-radius: 0; display: inline-grid; place-items: center; }
+.ch-em .aid-seal svg { width: 10px; height: 10px; }
+.ch-mention-eng .aid-seal svg { width: 14px; height: 14px; }
 .ch-em.crown { box-shadow: 0 0 0 1.5px hsl(var(--oh, 0) var(--mark-solid-s) var(--mark-solid-l)); }
 .ch-em.me { background: var(--bg-3); color: var(--fg); border: 1px solid var(--border); }
 
