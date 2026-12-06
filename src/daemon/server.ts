@@ -2591,8 +2591,9 @@ class DaemonImpl implements Daemon {
           this.resize(slot, req.cols, req.rows)
         }
         this.afarChanged(slot, afar)
-        // The observer reads the size the PTY has; it never sets it.
-        const size = observe ? { cols: slot.cols, rows: slot.rows } : {}
+        // Every reply carries the size the PTY has now: the observer draws at it (it never sets it), and an attach sent
+        // without cols/rows (a window pane that has not measured yet) leaves the PTY as it is and sizes its xterm by it.
+        const size = { cols: slot.cols, rows: slot.rows }
         // A direct client takes a hosted pane's scrollback from the host's ring, as it takes its output.
         if (client.direct && slot.ptyHosted && slot.pty && !slot.pty.exit) return { t: 'ok', id, slot: this.stateOf(slot), ...size }
         return { t: 'ok', id, slot: this.stateOf(slot), scrollback: slot.scrollback.text(), ...size }
