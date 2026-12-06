@@ -59,7 +59,8 @@ import { stateFor, type Customization, type LevelInput, type Pin, type ResolvedM
 import { presetPins } from '../shared/actions/preset.ts'
 import { pinButton } from './pin-button.ts'
 import type { Mark } from '../shared/actions/mutate.ts'
-import { applyMark, applyMovePin, getMenuState, onMenuStateChange } from './menu-state.ts'
+import { applyMark, applyMovePin, getMenuState, onMenuStateChange, seedMenuSurface } from './menu-state.ts'
+import { PAD_DOCK_ID } from './pad-dock.ts'
 import { attachPinDrag } from './pin-drag.ts'
 import { openPinMenu, setPinMenuHost } from './pin-menu.ts'
 import { menuCatalog, menuTree, type CloseKind, type RowMarks, type TreeStripPin } from './menu-tree.ts'
@@ -849,11 +850,35 @@ function setupDock(): void {
   sidebars.render()
 }
 
-/** A pad's menu (right-click on its icon, its header's "⋯"): open or close it, move it to the other side bar, back to its default side. */
+/** The one surface of every pad icon's menu: a mark there holds for all the pads. */
+const PAD_ICON_SURFACE = 'pad-icon'
+/** The core's actions the icon's menu holds, whose marks the surface is seeded with from the pads' own surfaces. */
+const PAD_ICON_ACTIONS = ['pad.toggle', 'pad.move-to-other-side', 'pad.reset-location', PAD_DOCK_ID]
+
+/**
+ * A pad's menu: right-click on its icon (`opts.icon`, always the short menu, one surface for all the pads), its header's
+ * "⋯" (strip false) and the other callers (the view's menu, one surface per pad, the one its header's action bar shows).
+ */
 function showPadMenu(id: string, x: number, y: number, opener?: HTMLElement, opts: PadMenuOptions = {}): void {
+  if (opts.icon) {
+    const items = padIconEntries(id)
+    if (!items.length) return
+    // The first time, the surface starts from what the person marked on the pads' own menus (the originals stay).
+    void seedMenuSurface(PAD_ICON_SURFACE, PAD_ICON_ACTIONS, 'pad:').then(() => {
+      showContextMenu(x, y, items, opener, undefined, { id: PAD_ICON_SURFACE, label: 'Ícone da prancheta', preset: true })
+    })
+    return
+  }
   const items = opts.rows ? fromExtMenu(opts.rows, padRegistry.get(id)?.extension) : padMenuEntries(id)
   // One surface per pad (its view's actions are its own), the one its header's action bar shows.
   if (items.length) showContextMenu(x, y, items, opener, undefined, { id: `pad:${id}`, label: `Prancheta: ${sidebars?.padDescriptorTitle(id) ?? 'sem título'}`, preset: true, ...(opts.strip === false ? { strip: false } : {}) })
+}
+
+/** The short menu of a pad's icon: its title and the core's items only (open or close, move, restore, dock), open or not. */
+function padIconEntries(id: string): MenuEntry[] {
+  const core = padCoreItems(id)
+  if (!core.length || !sidebars) return []
+  return [{ heading: sidebars.padTitle(id) ?? id }, ...core, SEP, sidebars.dockItem(id)]
 }
 
 /** A pad's whole menu: its title as the heading, the core's items, then the view's own. */
