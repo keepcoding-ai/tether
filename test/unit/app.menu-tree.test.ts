@@ -2,7 +2,7 @@
 // in the order strip, quick rows, body, settings ("Ocultos ›", "Ações rápidas…"), close.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { menuTree, type MenuTreeOps, type TreeEntry } from '../../app/renderer/menu-tree.ts'
+import { menuTree, stripBySide, type MenuTreeOps, type TreeEntry } from '../../app/renderer/menu-tree.ts'
 import { presetPins, setMark, setPin, stateFor, type MenuStateDocInput } from '../../app/shared/actions/index.ts'
 
 interface Item { id?: string; slot?: string; pin?: 'highlight' | 'primary' | 'icon'; dynamic?: boolean; label: string; icon?: string; checked?: boolean; disabled?: boolean; children?: TreeEntry<Item>[] }
@@ -344,3 +344,15 @@ test('without slot, the tree and the preset are what they were (snapshot of a ma
 })
 
 const SNAPSHOT = {"preset":[{"id":"tab.rename","side":"right","mode":"primary","text":true},{"id":"new.browser","side":"right","mode":"none","text":true},{"id":"tab.peek","side":"right","mode":"none","text":false}],"strip":[["group:Dormir","Dormir",true,true,false,"risk","right"],["tab.rename","Renomear",false,true,true,"none","left"]],"rows":["Nota","---","# Guia","Renomear","---","# Web","Navegador",["Dormir",["Hibernar","Suspender"]],"---",["Ocultos 1",["# Guia","Espiar"]],"Ações rápidas…","---","Fechar"],"marks":[["Nota","new.note",["hide","pin","star"]],["Renomear","tab.rename",["hide","pin","star"]],["Navegador","new.browser",["hide","pin","star"]],["Dormir","group:Dormir",["hide","pin","star"]],["Hibernar","sleep.hibernate",["hide","pin","star"]],["Suspender","sleep.suspend",["hide","pin","star"]],["Ocultos 1",null,null],["Espiar","tab.peek",["hide","pin","star"]],["Ações rápidas…",null,null],["Fechar","tab.close",["pin"]]]}
+
+test('the strip splits by the side of each pin and keeps the order inside each side', () => {
+  const t = of({ version: 1, menus: { tab: { pins: [{ id: 'tab.rename', side: 'right' }, { id: 'group:Dormir', side: 'left' }, { id: 'tab.peek', side: 'right' }, { id: 'tab.close', side: 'left' }] } } })
+  const { left, right } = stripBySide(t.strip)
+  assert.deepEqual(left.map(p => p.id), ['group:Dormir', 'tab.close'])
+  assert.deepEqual(right.map(p => p.id), ['tab.rename', 'tab.peek'])
+  // With no right pin the strip is the one it was.
+  const onlyLeft = of({ version: 1, menus: { tab: { pins: [{ id: 'tab.rename', side: 'left' }, { id: 'tab.peek', side: 'left' }] } } })
+  const s = stripBySide(onlyLeft.strip)
+  assert.deepEqual(s.right, [])
+  assert.deepEqual(s.left.map(p => p.id), onlyLeft.strip.map(p => p.id))
+})

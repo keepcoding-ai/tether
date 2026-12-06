@@ -88,6 +88,14 @@ export interface TreeStripPin<I> {
   side: PinSide
 }
 
+/** The strip split by the side each pin has: the order inside each side is the one the strip had. Nothing is read or watched. */
+export function stripBySide<I>(pins: readonly TreeStripPin<I>[]): { left: TreeStripPin<I>[]; right: TreeStripPin<I>[] } {
+  const left: TreeStripPin<I>[] = []
+  const right: TreeStripPin<I>[] = []
+  for (const p of pins) (p.side === 'left' ? left : right).push(p)
+  return { left, right }
+}
+
 /** The marks a row takes, by the id they are written under. */
 export interface RowMarks {
   id: string

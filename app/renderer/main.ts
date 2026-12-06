@@ -64,7 +64,7 @@ import { applyMark, applyMovePin, getMenuState, onMenuStateChange, seedMenuSurfa
 import { PAD_DOCK_ID } from './pad-dock.ts'
 import { attachPinDrag } from './pin-drag.ts'
 import { openPinMenu, setPinMenuHost } from './pin-menu.ts'
-import { menuCatalog, menuTree, type CloseKind, type RowMarks, type TreeStripPin } from './menu-tree.ts'
+import { menuCatalog, menuTree, stripBySide, type CloseKind, type RowMarks, type TreeStripPin } from './menu-tree.ts'
 import { noteSurface, openQuickActionsScreen } from './surface-catalog.ts'
 import { GROUP_SUBMENUS, groupedPaneMenu, groupedTabMenu, withSubmenuBeforeLast, type PaneMenuOps, type TabMenuGroup, type TabMenuOps } from './tab-menu-groups.ts'
 import type { SearchTab } from './session-search-rules.ts'
@@ -4344,8 +4344,8 @@ interface StripEdit { surface: string; customization: Customization; preset?: Pi
  * The strip of pins on top of a surface's menu: a button per pin (its icon; its label too when the pin asks for text or
  * has no icon), and the ⚙ at the far right, always there so the place of the settings never moves (when the level has
  * the editor: `settings` absent, no ⚙). A group pin opens its submenu below it. With `edit`, the right button on a pin
- * closes the menu and opens the pin's own (pin-menu.ts), and a pin drags to another place (the side is kept: it does
- * not show here).
+ * closes the menu and opens the pin's own (pin-menu.ts), and a pin drags to another place. A pin keeps its side: the left
+ * ones stay at the left, the right ones are drawn at the right end, just before the ⚙.
  */
 function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem) => void, settings: (() => void) | undefined, openGroup: (pin: TreeStripPin<MenuItem>, at: DOMRect) => void, edit?: StripEdit): HTMLElement {
   const li = document.createElement('li')
@@ -4356,7 +4356,8 @@ function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem
     hint.append('Fixe ações com', ...rowIcon('push-pin'))
     bar.append(hint)
   }
-  for (const pin of pins) {
+  const sides = stripBySide(pins)
+  for (const pin of [...sides.left, ...sides.right]) {
     const { item } = pin
     const b = pinButton({
       label: item.label, icon: item.icon, ...(item.glyph ? { glyph: item.glyph } : {}), mode: pin.mode, text: pin.text, isGroup: pin.isGroup,
@@ -4368,6 +4369,8 @@ function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem
     }))
     b.dataset.id = pin.id
     b.dataset.side = pin.side
+    // The first pin of the right side takes the free space on its left (a class set here, no selector over the siblings).
+    if (pin === sides.right[0]) b.classList.add('ctx-pin-right-start')
     bar.append(b)
   }
   if (edit) attachPinDrag({ container: bar, enabled: () => edit.customization.reorder, drop: (id, beforeId) => { void applyMovePin(edit.surface, id, beforeId, undefined, edit.preset) } })

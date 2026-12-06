@@ -1095,6 +1095,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 :is(#ctx-menu, #app-menu) .ctx-pins .pin-caret { width: 10px; height: 10px; margin-left: -2px; }
 :is(#ctx-menu, #app-menu) .ctx-pins .ctx-pins-hint { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; font-size: 11px; color: var(--fg-dim); white-space: nowrap; }
 :is(#ctx-menu, #app-menu) .ctx-pins .ctx-pins-hint .ph { width: 12px; height: 12px; }
+:is(#ctx-menu, #app-menu) .ctx-pins .ctx-pin-right-start { margin-left: auto; }
+:is(#ctx-menu, #app-menu) .ctx-pins .ctx-pin-right-start ~ .ctx-pins-gear { margin-left: 0; }
 :is(#ctx-menu, #app-menu) .ctx-pins .ctx-pins-gear { margin-left: auto; color: var(--fg-dim); }
 /* The five looks of a pin (pin-button.ts), the same in a menu's strip and in an action bar: none = no background, secondary =
    a discreet outline, primary = the accent, accent = the highlight (warn), risk = the danger colour. */
