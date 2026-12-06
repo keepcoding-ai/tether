@@ -44,7 +44,6 @@ const NOT_A_MENU_OR_BAR: Readonly<Record<string, string>> = {
   'extensions/channels/renderer/viewer.ts': 'shared screen also bundled by the remote web client (createActionBar is app-only); the app draws its menus through host.menu → showContextMenu',
   'extensions/channels/renderer/channel-pane.ts': 'shared screen also bundled by the remote web client (createActionBar is app-only); the app draws its menus through host.menu → showContextMenu',
   'extensions/browser/pad-row-actions.ts': 'Browser pad: the "…" at the end of a virtual-list row (opens the row\'s menu through ui.panes.showTabMenu / ui.menus.context; a bar per row would put a ResizeObserver on each row in view)',
-  'extensions/processes/pad-row-actions.ts': 'Processos pad: the "⋯" among the visible actions of a virtual-list row (opens the menu of the row through ui.menus.context; a bar per row would put a ResizeObserver on each row in view)',
   'extensions/search/renderer/widget.ts':'the "…" of the search box toggles the details of the search: no menu',
 }
 

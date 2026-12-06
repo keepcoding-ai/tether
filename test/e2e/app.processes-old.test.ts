@@ -113,9 +113,10 @@ test('processes pad: down for more than 7 days says when it expires, "Liberar" s
     assert.deepEqual(order, ['live', 'old-a', 'old-b'], 'the running one first, then the stopped ones')
 
     // ---- "Liberar": the stopped ones go to the Lixeira; the running one stays ----
-    const head = win.locator(`${PAD} .rpad-row.rpad-group[data-key="g:${owner}"]`)
-    await head.hover()
-    await head.locator('.rpad-release').click()
+    const release = win.locator(`${PAD} .rpad-row.rpad-group[data-key="g:${owner}"] .rpad-release`)
+    await win.mouse.move(0, 0)
+    assert.ok(await release.isVisible(), '"Liberar" is in view without a hover')
+    await release.click()
     await until('the stopped ones left the board', async () => !(await rowOf('old-a')) && !(await rowOf('old-b')))
     assert.ok(await rowOf('live'), 'the running one stays')
     assert.deepEqual((JSON.parse(await ok(['proc', 'ls', '--json'])) as { name: string }[]).map(p => p.name), ['live'])

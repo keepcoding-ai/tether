@@ -64,7 +64,7 @@ export interface ResourcePadOptions {
   /** The pad's words for each state ('aberta/abertas'...). */
   words?: Partial<ResourceWords>
   /** The pad's own row content (default: a state dot, title, address, badge and time). Called only for new or changed rows. */
-  row?: { create(): HTMLElement; bind(content: HTMLElement, record: ResourceRecord): void }
+  row?: { create(): HTMLElement; bind(content: HTMLElement, record: ResourceRecord): void; dispose?(content: HTMLElement): void }
   /** What serialize() returned last time. */
   initial?: unknown
   /** The state serialize() gives changed (a group opened, the sort): the adopting pad persists. */
@@ -139,6 +139,8 @@ interface VirtualSource {
   kindAt(i: number): RowKind
   create(kind: RowKind): RowEl
   bind(row: RowEl, i: number): void
+  /** A row the list lets go of for good (past the pool, or the list disposed): what its content holds is released. */
+  drop?(row: RowEl): void
 }
 
 /** A virtual list of fixed-height rows inside `scroller`, keyed: a row is created or bound only when it enters or changes. */
@@ -171,6 +173,13 @@ class VirtualRows {
   /** The rows the viewport shows now. */
   shown(): number { return shownRows(this.layout, this.scrollTop, this.viewport, this.src.count()) }
   markAllDirty(): void { this.allDirty = true }
+  /** Every row it holds, in view and pooled, let go of (the pad is disposed). */
+  dispose(): void {
+    for (const row of this.mounted.values()) this.src.drop?.(row)
+    for (const rows of this.pool.values()) for (const row of rows) this.src.drop?.(row)
+    this.mounted.clear()
+    this.pool.clear()
+  }
   get size(): number { return this.mounted.size }
   keys(): string[] { return [...this.mounted.values()].sort((a, b) => (a._i ?? 0) - (b._i ?? 0)).map(r => r._key!) }
   rowOf(key: string): RowEl | undefined { return this.mounted.get(key) }
@@ -201,6 +210,7 @@ class VirtualRows {
       let p = this.pool.get(kind)
       if (!p) this.pool.set(kind, p = [])
       if (p.length < POOL_MAX) p.push(row)
+      else this.src.drop?.(row)
     }
     for (const [key, i] of want) {
       let row = this.mounted.get(key)
@@ -438,6 +448,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     },
     kindAt: i => (locate(prefix, i).item < 0 ? 'group' : 'item'),
     create: kind => (kind === 'group' ? createGroupRow() : createItemRow()),
+    drop(row) { if (row._kind === 'item' && opts.row?.dispose) opts.row.dispose(row.firstElementChild as HTMLElement) },
     bind(row, i) {
       const at = locate(prefix, i), g = order[at.group]!
       if (at.item < 0) bindGroupRow(row, g)
@@ -930,6 +941,8 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       scroller.removeEventListener('scroll', onScroll)
       trashScroller.removeEventListener('scroll', onTrashScroll)
       disposeDetail()
+      rowsList.dispose()
+      trashList.dispose()
       root.remove()
     },
   }

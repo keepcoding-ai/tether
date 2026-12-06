@@ -55,8 +55,7 @@
 .rpad-btn:hover:not(:disabled) { background: var(--bg-hover); }
 .rpad-btn:disabled { opacity: .6; cursor: default; }
 .rpad-danger { border-color: var(--err); color: var(--err); }
-.rpad-release { visibility: hidden; }
-.rpad-group:hover .rpad-release, .rpad-group:focus-within .rpad-release, .rpad-release:focus-visible { visibility: visible; }
+/* "Liberar" always in view on a group with something to release (an action only on hover is a hidden action). */
 
 .rpad-foot { flex: none; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 6px; border-top: 1px solid var(--border); }
 .rpad-trash-btn { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font-size: 12px; cursor: pointer; }

@@ -7,7 +7,9 @@
 //      changes inside the list all fall in that row;
 //   C. a memory sample of the running process changes only its memory cell: the mold hands that one row its new size (the
 //      record's `bytes`), the row's per-cell diff writes the memory text and nothing else in the document moves;
-//   D. the minute's clock writes only the time cells whose text changed, of rows in view, and rebinds no row.
+//   D. the minute's clock writes only the time cells whose text changed, of rows in view, and rebinds no row;
+//   E. each row's action bar (the core's, pins customisable) lives with the row element: after scrolling the whole list the
+//      bars alive are no more than the rows the list holds (in view and its pool), never one per process.
 // Times (the pad's first fill, the gestures) are printed, never asserted.
 // Run: TETHER_TEST_EXTENSIONS=1 node app/build.mjs && node --test test/e2e/app.perf-processes-pad.test.ts
 import { test } from 'node:test'
@@ -24,7 +26,7 @@ import { cleanEnv, daemonMain, launchHidden, pidAlive, root, sleep } from './bro
 
 type Stats = { renders: number; created: number; bound: number; moved: number; released: number }
 type View = { rows: number; visible: number; scrollTop: number; expanded: string[]; header: string; stats: Stats }
-type PadSnap = { visible: boolean; groups: { id: string; rows: { name: string; memory: string; when: string }[] }[]; clock: { ticks: number; written: number }; stats: View }
+type PadSnap = { visible: boolean; groups: { id: string; rows: { name: string; memory: string; when: string; actions: string[] }[] }[]; clock: { ticks: number; written: number }; rowBars: number; stats: View }
 declare const window: {
   __tether: {
     connection(): { connected: boolean; pid?: number } | undefined
@@ -180,7 +182,12 @@ test('perf: the Processos pad with 2,000 processes holds the rows in view, and o
       check(v, where)
       const dom = await win.locator(`${PAD} .rpad-list .rpad-row`).count()
       assert.ok(dom <= 2 * v.stats.visible, `${where}: the document holds ${dom} rows`)
+      const shown = v.groups.flatMap(g => g.rows)
+      assert.ok(shown.length > 0 && shown.every(r => r.actions.includes('Ver saída') && r.actions.includes('more')), `${where}: every row shows its action bar`)
     }
+    // ---- E. the bars: one per row element the list holds (48 pooled at most), not one per process ----
+    console.log(`action bars alive after the scrolls: ${v.rowBars} (rows in the DOM ${v.stats.rows})`)
+    assert.ok(v.rowBars <= v.stats.rows + 48, `${v.rowBars} row bars alive for ${v.stats.rows} rows in the DOM`)
 
     // ---- B. one event on one process in view: one row ----
     await win.evaluate(sel => { (document.querySelector(sel) as { scrollTop: number }).scrollTop = 1_500 }, SCROLLER)

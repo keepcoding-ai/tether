@@ -201,7 +201,8 @@ test('D. fold a group, "Liberar" to the reserve, the Lixeira: restore one, empty
   assert.ok(folded.rows <= 2 * folded.visible)
 
   const c0 = await page.evaluate(() => window.__rpad.counts())
-  await page.hover(`.rpad-row[data-key="g:${owner}"]`)
+  await page.mouse.move(0, 0)
+  assert.equal(await page.isVisible(`.rpad-row[data-key="g:${owner}"] .rpad-release`), true, '"Liberar" is in view without a hover')
   await page.click(`.rpad-row[data-key="g:${owner}"] .rpad-release`)
   await page.waitForFunction(o => window.__rpad.calls().some(c => c.startsWith(`release ${o}`)), owner)
   await frame()

@@ -13,7 +13,7 @@ import type { ProcAuthor, ProcState } from '../../src/daemon/procs.ts'
 import type { ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
 import { activeWait } from '../../src/daemon/proc-texts.ts'
 import { type CardParts, el } from './card-parts.ts'
-import { bindRowActions, createRowActions } from './pad-row-actions.ts'
+import { bindRowActions, createRowActions, disposeRowActions, type RowBarHost } from './pad-row-actions.ts'
 import type { RowState } from './pad-records.ts'
 import { procAfarBadge } from './proc-afar.ts'
 import { canFreeMemory, commandLine, FREE_MEMORY_TEXT, FREE_MEMORY_TIP, markOf, memoryLabel, waitingText, whenLine } from './proc-rules.ts'
@@ -28,6 +28,8 @@ export interface ProcRowHost {
   retentionDays(): number
   /** An agent's pane name now, for the chips' signature (a rename redraws the chip). */
   agentName(slotId: string): string | undefined
+  /** The rows of the row's action bar and its menus. */
+  bar: RowBarHost
 }
 
 type Line = HTMLElement & { _sig?: string }
@@ -43,7 +45,7 @@ function rebuild(line: Line, sig: string, build: () => void): void {
   build()
 }
 
-export function procRow(host: ProcRowHost): { create(): HTMLElement; bind(content: HTMLElement, r: ResourceRecord): void } {
+export function procRow(host: ProcRowHost): { create(): HTMLElement; bind(content: HTMLElement, r: ResourceRecord): void; dispose(content: HTMLElement): void } {
   const by = (a: ProcAuthor | undefined): string => (a ? `${a.kind}/${a.slotId ?? ''}/${a.name ?? ''}/${a.label ?? a.user ?? ''}/${a.slotId ? host.agentName(a.slotId) ?? '' : ''}` : '')
   return {
     create(): HTMLElement {
@@ -71,9 +73,13 @@ export function procRow(host: ProcRowHost): { create(): HTMLElement; bind(conten
       const l4 = el('div', 'pr-l4')
       l4.dataset.role = 'people'
       const l5 = el('div', 'pr-l5')
-      l5.append(createRowActions(), el('span', 'pr-status'))
+      l5.append(createRowActions(host.bar), el('span', 'pr-status'))
       box.append(l1, l2, l3, l4, l5)
       return box
+    },
+    dispose(box: HTMLElement): void {
+      const acts = box.lastElementChild?.firstElementChild
+      if (acts instanceof HTMLElement) disposeRowActions(acts)
     },
     bind(box: HTMLElement, r: ResourceRecord): void {
       const p = host.proc(r.id)

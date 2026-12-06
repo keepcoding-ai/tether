@@ -290,7 +290,7 @@ test('remote afar: a process row in the board says its record is read from afar,
     await page.evaluate(() => (window as unknown as { __tether: { processesPadExpand(): void } }).__tether.processesPadExpand())
     await page.waitForSelector(row)
     const marks = (): Promise<{ text: string; label: string }[]> => page.evaluate((sel) =>
-      [...document.querySelectorAll(`${sel} .pr-afar`)].map((m) => ({ text: m.textContent ?? '', label: m.getAttribute('aria-label') ?? '' })), row)
+      [...document.querySelectorAll(`${sel} .pr-afar:not([hidden])`)].map((m) => ({ text: m.textContent ?? '', label: m.getAttribute('aria-label') ?? '' })), row)
     const until = async (what: string, fn: () => Promise<boolean>): Promise<void> => {
       const end = Date.now() + 20_000
       while (Date.now() < end) { if (await fn()) return; await page.waitForTimeout(150) }

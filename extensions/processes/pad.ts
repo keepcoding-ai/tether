@@ -15,7 +15,7 @@
 //   - hidden, a pad's mold only keeps the model.
 import { createResourcePad, ROW_HEIGHT, type ResourcePad, type ResourcePadTestView } from '../../app/renderer/resource-pad.ts'
 import type { ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
-import type { ContextMenuEntry, Disposable, PadHost, PadView, TetherUi } from '../../app/renderer/ext-api.ts'
+import type { ContextMenuEntry, ContextMenuRow, Disposable, PadHost, PadView, TetherUi } from '../../app/renderer/ext-api.ts'
 import { RETENTION_KEY, retentionDaysOf } from '../../app/shared/resource-life.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { PortRow } from '../../src/daemon/ports.ts'
@@ -40,8 +40,9 @@ export type View = 'procs' | 'ports'
 /** What the pads ask of the extension: the acts on a process (renderer.ts) and the detail's view. */
 export interface PadActs {
   act(name: string, a: RowAction): void
-  /** The row's "⋯" under its button. */
-  menu(name: string, opener: HTMLElement): void
+  /** The rows of a row's action bar (its pinned actions, then its menu's), and that menu opened under a button. */
+  rowEntries(name: string): ContextMenuEntry[]
+  rowMenu(x: number, y: number, opener: HTMLElement, rows: ContextMenuRow[] | undefined, name: string): void
   forget(name: string): void
   cancelForget(name: string): void
   /** The process' card and output inside `host` (the detail); `timeline`: open its timeline. */
@@ -274,7 +275,8 @@ export class ProcessPads {
   portsAt(): number { return this.portsVersion }
 
   act(name: string, a: RowAction): void { this.acts.act(name, a) }
-  menu(name: string, opener: HTMLElement): void { this.acts.menu(name, opener) }
+  rowEntries(name: string): ContextMenuEntry[] { return this.acts.rowEntries(name) }
+  rowMenu(x: number, y: number, opener: HTMLElement, rows: ContextMenuRow[] | undefined, name: string): void { this.acts.rowMenu(x, y, opener, rows, name) }
   forget(name: string): void { this.acts.forget(name) }
   cancelForget(name: string): void { this.acts.cancelForget(name) }
   detail(name: string, host: HTMLElement, timeline: boolean): Disposable { return this.acts.detail(name, host, timeline) }
@@ -322,7 +324,8 @@ export class Pad implements PadView {
       rowHeight: PROC_ROW, groupHeight: ROW_HEIGHT, overscan: 2, firstOwner: ATTENTION, emptyText: EMPTY_TEXT,
       canRelease: owner => owner !== ATTENTION,
       onStateChange: () => host.persist(),
-      row: procRow({ proc: n => pads.ui.procs.get(n), row: n => pads.row(n), parts: pads.parts, retentionDays: () => pads.retentionDays(), agentName: s => pads.agentName(s) }),
+      row: procRow({ proc: n => pads.ui.procs.get(n), row: n => pads.row(n), parts: pads.parts, retentionDays: () => pads.retentionDays(), agentName: s => pads.agentName(s),
+        bar: { entries: n => pads.rowEntries(n), openMenu: (x, y, opener, rows, n) => { pads.rowMenu(x, y, opener, rows, n) } } }),
       onActivate: (r, target) => this.activate(r.id, target),
       onGroupActivate: (owner, target) => {
         const slot = pads.ownerPane(owner)
@@ -358,16 +361,13 @@ export class Pad implements PadView {
   }
 
   private activate(name: string, target: EventTarget | null): boolean {
+    // The action bar's buttons handle their own clicks; a click elsewhere on the bar is not the row's.
+    if ((target as Element | null)?.closest?.('.action-bar')) return true
     const hit = padRowAction(target)
     if (!hit) return false
-    if (hit.el.getAttribute('aria-disabled') === 'true') return true
-    switch (hit.action) {
-      case 'output': this.mold.openDetail(name); return true
-      case 'more': this.pads.menu(name, hit.el); return true
-      case 'forget-yes': this.pads.forget(name); return true
-      case 'forget-no': this.pads.cancelForget(name); return true
-      default: this.pads.act(name, hit.action); return true
-    }
+    if (hit.action === 'forget-yes') this.pads.forget(name)
+    else this.pads.cancelForget(name)
+    return true
   }
 
   /** The detail of a process (its card and output inside the pad), from the list. */

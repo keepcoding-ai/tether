@@ -30,9 +30,12 @@
 .pr-fact:not(:empty) ~ .pr-fact:not(:empty)::before { content: '·'; opacity: .6; margin-right: 1px; }
 .pr-r > .pr-l4 > * { flex: none; }
 .pr-r[data-status="exited"] .pr-when, .pr-r[data-status="host-lost"] .pr-when, .pr-r[data-status="failed"] .pr-when { color: var(--warn); }
-.pr-acts { flex: none; display: inline-flex; align-items: center; gap: 4px; }
-.pr-acts .rpad-btn { height: 17px; padding: 0 7px; font-size: 11px; line-height: 15px; }
-.pr-acts .rpad-btn[aria-disabled="true"] { opacity: .5; cursor: default; }
+.pr-acts { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 4px; }
+/* The row's action bar (app/renderer/action-bar.ts): left on the fifth line, its room the row's width; pins of 20 px. */
+.pr-r > .pr-l5 { height: 20px; }
+.pr-acts .action-bar { margin-left: -6px; justify-content: flex-start; }
+.pr-acts .ab-act { height: 20px; min-width: 20px; }
+.pr-acts .rpad-btn { height: 18px; padding: 0 7px; font-size: 11px; line-height: 16px; }
 .pr-acts .pr-danger { color: var(--err); }
 .pr-confirm-box { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 .pr-confirm-box .pr-confirm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

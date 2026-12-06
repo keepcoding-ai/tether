@@ -22,6 +22,7 @@ import {
 import { button, cardParts, el } from './card-parts.ts'
 import { ATTENTION } from './pad-records.ts'
 import { ProcessPads } from './pad.ts'
+import { rowBarStats } from './pad-row-actions.ts'
 import { ProcessView, type ProcessSnapshot } from './process-view.ts'
 import { processTab } from './tab.ts'
 import { createProcessActs, processEmbeds } from './embed.ts'
@@ -44,11 +45,9 @@ export function activate(ui: TetherUi): IDisposable[] {
   const parts = cardParts({ agent: s => ui.agents.get(s), focusAgent: s => { ui.agents.focus(s) }, openUrl: url => openLink({ kind: 'external', url }) })
   const pads: ProcessPads = new ProcessPads(ui, parts, {
     act: (name, a) => { void runAction(name, a) },
-    menu: (name, opener) => {
-      const p = ui.procs.get(name)
-      if (!p) return
-      const r = opener.getBoundingClientRect()
-      ui.menus.context(r.left, r.bottom + 4, menuEntries(p, 'row'), opener, { menu: 'row', label: 'Processos: linha', strip: false, preset: true })
+    rowEntries: name => rowEntries(name),
+    rowMenu: (x, y, opener, rows, name) => {
+      ui.menus.context(x, y, rows ?? rowEntries(name), opener, { menu: 'row', label: 'Processos: linha', strip: false, preset: true })
     },
     forget: name => { void forget(name) },
     cancelForget: name => { pads.rowOf(name).confirmForget = false; pads.touch(name) },
@@ -157,6 +156,19 @@ export function activate(ui: TetherUi): IDisposable[] {
   /** The card's bar: one per process seen up close (the surface "Processos: cartão", where the person pins what she wants). */
   const CARD_SURFACE = 'ext:processes:card'
   const ACTION_ICONS: Record<RowAction, string> = { output: 'terminal-window', restart: 'arrow-clockwise', stop: 'stop-circle', start: 'play' }
+
+  /** A row's labelled actions as its bar's rows (pinned as texts; stop in danger), then the "⋯" rows; busy: not pressable. */
+  function rowEntries(name: string): ContextMenuEntry[] {
+    const p = ui.procs.get(name)
+    if (!p) return []
+    const busy = !!pads.row(name)?.busy
+    const acts: ContextMenuEntry[] = rowActions(p).map(a => ({
+      id: `processes.${a}`, icon: ACTION_ICONS[a], label: ACTION_LABELS[a], pin: 'primary' as const,
+      ...(a === 'stop' ? { danger: true } : {}), ...(busy ? { disabled: true } : {}),
+      run: () => { void runAction(name, a) },
+    }))
+    return [...acts, 'sep', ...menuEntries(p, 'row')]
+  }
 
   /** The card's labelled actions as the bar's rows (pinned as texts; stop in danger), then the menu's rows. */
   function barEntries(p: ProcState, where: Where): ContextMenuEntry[] {
@@ -345,7 +357,7 @@ export function activate(ui: TetherUi): IDisposable[] {
         purpose: text(box.querySelector('[data-role="purpose"]')), ficha: text(box.querySelector('[data-role="ficha"]')),
         error: status?.dataset.role === 'error' ? text(status) : '', waiting: status?.dataset.role === 'waiting' ? text(status) : '',
         failed: status?.dataset.role === 'failed' ? text(status) : '',
-        actions: [...box.querySelectorAll<HTMLButtonElement>('.pr-acts > button')].filter(b => !b.hidden).map(b => (b.dataset.action === 'more' ? 'more' : b.textContent ?? '')),
+        actions: box.querySelector<HTMLElement>('.pr-acts > .action-bar')?.hidden ? [] : [...box.querySelectorAll<HTMLButtonElement>('.pr-acts > .action-bar > button')].filter(b => !b.hidden).map(b => (b.dataset.action === 'more' ? 'more' : b.dataset.label ?? b.textContent ?? '')),
         confirm: box.querySelector<HTMLElement>('[data-role="confirm"]')?.hidden === false ? text(box.querySelector('[data-role="confirm"] .pr-confirm')) : '',
       })
     }
@@ -365,6 +377,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       groups,
       ports: [...root.querySelectorAll<HTMLElement>('.pr-port-row')].map(r => ({ port: Number(r.dataset.port), listening: r.dataset.listening === 'true', who: text(r.querySelector('[data-role="who"]')), declared: text(r.querySelector('.pr-declared')) })),
       clock: { ...pads.clockStats },
+      rowBars: rowBarStats.live,
       stats: view,
     }
   })
