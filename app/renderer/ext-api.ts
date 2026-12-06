@@ -1185,6 +1185,15 @@ export interface TetherUi {
   attention: {
     raise(opts: AttentionRaise): AttentionHandle
   }
+  /**
+   * System toasts (the Windows notification). The extension decides whether to notify; the core shows it with the app's own
+   * identity (the bell's temporary mute applies) and, on a click, brings the window back and tells the handler of the target's kind.
+   */
+  osToast: {
+    show(req: { title: string; body: string; target: { kind: 'channel'; id: string; seq: number } }): void
+    /** The handler of a kind of target: heard once the layout is restored, one listener of the app for all. `false` says the target is not known yet (tried again for a few seconds). */
+    onOpen(kind: 'channel', handler: (target: { kind: 'channel'; id: string; seq: number }) => boolean | void): IDisposable
+  }
   /** The extension's own pane pills (`contributes.panePills`; another id throws). */
   panePills: {
     /** Brings the pill's pane forward (opening it by the pill's command, with PANE_PILL_OPEN); already in front, goes back to where the person was. */

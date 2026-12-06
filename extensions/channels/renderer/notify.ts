@@ -23,20 +23,14 @@ export function createNotifier(ui: TetherUi, marks: Marks, deps: NotifyDeps): Di
   const coalescer = createCoalescer(deps.nameOf)
   let timer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
-  const live = new Set<Notification>()
 
   const moderator = (): string => ui.settings.get<string>('moderatorName') ?? DEFAULT_MODERATOR_NAME
   const windowFocused = (): boolean => document.hasFocus() && document.visibilityState === 'visible'
   const paneShown = (channelId: string): boolean => ui.panes.activeId() === channelPaneId(channelId)
 
+  // The main shows the toast (the app's identity, the bell's mute) and, on a click, brings the window back before the renderer is told.
   const show = (t: Toast): void => {
-    if (typeof Notification === 'undefined') return
-    try {
-      const n = new Notification(t.title, { body: t.body, tag: `tether-channel-${t.channelId}`, silent: false })
-      live.add(n)
-      n.onclick = () => { live.delete(n); n.close(); try { window.focus() } catch { /* nothing to raise */ } deps.openSpeech(t.channelId, t.seq) }
-      n.onclose = () => { live.delete(n) }
-    } catch (e) { console.error('channels notification', e) }
+    try { ui.osToast.show({ title: t.title, body: t.body, target: { kind: 'channel', id: t.channelId, seq: t.seq } }) } catch (e) { console.error('channels notification', e) }
   }
 
   const arm = (): void => {
@@ -77,7 +71,8 @@ export function createNotifier(ui: TetherUi, marks: Marks, deps: NotifyDeps): Di
     ui.daemon.onEvent<LineEvent>('line', hear),
     ui.daemon.onEvent<PollEvent>('poll', ev => { if (ev.line.kind === 'poll') hear(ev) }),
     marks.onNewAsks(asked),
-    { dispose: () => { disposed = true; if (timer) clearTimeout(timer); timer = undefined; for (const n of live) { n.onclick = null; n.close() } live.clear() } },
+    ui.osToast.onOpen('channel', target => deps.openSpeech(target.id, target.seq)),
+    { dispose: () => { disposed = true; if (timer) clearTimeout(timer); timer = undefined } },
   ]
 }
 

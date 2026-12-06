@@ -137,6 +137,7 @@ import { MenuId, type MenuItem as RegistryMenuItem } from '../shared/vscode-menu
 import { appMenuRows, coreMenuRegistry, menuItemOf, type AppMenuItem } from './app-menu.ts'
 import { attachSubmenus } from './menu-submenus.ts'
 import { compareFolders, deriveFolders, EMPTY_WORKSPACE, folderOf, isEmptyChange, moveFolder, openFolder as openWorkspaceFolder, pathKey, pinnedInOrder, readWorkspace, togglePin, unpinFolder, workspaceCommands, type PaneSource, type ProjectFolder, type WorkspaceState } from './workspace.ts'
+import type { ToastTarget } from '../shared/toast-target.ts'
 import type { CreateResult, DeskTree, DeskView, PaneInfo, PeekNewSpec, PickItem } from './ext-api.ts'
 import { deskTreeOf, type TreePaneFacts } from './desk-tree-rules.ts'
 import type { DeskInfo } from './desks.ts'
@@ -6939,6 +6940,13 @@ function activateRendererExtensions(): void {
         onDidChange: listener => add(statusRegistry.onDidChange(() => listener())),
         show: statusId => statusBar?.show(statusId) ?? false,
       },
+      osToast: {
+        show: req => window.tether.osToast(req),
+        onOpen: (kind, handler) => {
+          toastHandlers.set(kind, handler)
+          return add(toDisposable(() => { if (toastHandlers.get(kind) === handler) toastHandlers.delete(kind) }))
+        },
+      },
       attention: {
         raise: opts => {
           const paneId = opts.paneId ?? opts.slotId
@@ -7114,6 +7122,21 @@ window.tether.onOpenDrawer(() => {
     setDrawerOpen(true)
   })()
 })
+// A toast's click (app/main/main.ts): the window is back; wait for the layout and the extension's handler, then go to the target.
+const toastHandlers = new Map<ToastTarget['kind'], (target: ToastTarget) => boolean | void>()
+window.tether.onOpenTarget(target => {
+  void (async () => {
+    // A handler answering false does not know the target yet (the channel list is still loading): a few tries, then it is let go.
+    for (let i = 0; i < 50; i++) {
+      if (layoutRestored) {
+        const handler = toastHandlers.get(target.kind)
+        if (handler && handler(target) !== false) return
+      }
+      await new Promise(r => setTimeout(r, 200))
+    }
+  })()
+})
+window.tether.targetsReady()
 window.tether.onFocusSlot(slotId => {
   void (async () => {
     for (let i = 0; i < 100 && !(layoutRestored && slots.has(slotId)); i++) await new Promise(r => setTimeout(r, 100))
