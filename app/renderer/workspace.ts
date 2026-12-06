@@ -226,7 +226,7 @@ export function workspaceCommands(host: WorkspaceCommandHost): Command[] {
   return [
     { id: 'workspace.open-folder', title: 'Abrir pasta como projeto…', group: WORKSPACE_GROUP, icon: 'folder-open', run: () => host.pickAndOpen() },
     {
-      id: 'workspace.toggle-pin', title: 'Fixar/Desafixar projeto', group: WORKSPACE_GROUP, icon: 'push-pin',
+      id: 'workspace.toggle-pin', title: 'Fixar/Desafixar projeto', group: WORKSPACE_GROUP, icon: 'pin-top',
       when: () => host.toggleTarget() !== undefined,
       run: () => { const f = host.toggleTarget(); if (f) host.togglePin(f.path) },
     },

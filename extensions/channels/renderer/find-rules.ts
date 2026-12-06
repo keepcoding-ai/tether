@@ -30,13 +30,13 @@ export const PERIOD_DAYS_MAX = 3650
 
 /**
  * The smart field: `de:Nome`, `de:"Nome Composto"` and `@Nome` filter by author (the first one counts), `hoje` and `7d` by period (the
- * first one counts), `📌` keeps the pinned ones; the rest of the typed text, as typed, is what the speech must hold.
+ * first one counts), `📌` or `fixadas` keeps the pinned ones; the rest of the typed text, as typed, is what the speech must hold.
  */
 export function parseQuery(raw: string): FindQuery {
   let author = ''
   let period: Period | undefined
   let pinned = false
-  const re = /(^|\s)(?:de:"([^"]*)"|de:(\S*)|@(\S+)|(hoje)|(\d{1,4})d|(📌))(?=\s|$)/giu
+  const re = /(^|\s)(?:de:"([^"]*)"|de:(\S*)|@(\S+)|(hoje)|(\d{1,4})d|(📌|fixadas))(?=\s|$)/giu
   const rest: string[] = []
   let at = 0
   for (const m of raw.matchAll(re)) {

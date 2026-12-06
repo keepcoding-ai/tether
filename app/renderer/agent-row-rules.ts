@@ -93,7 +93,7 @@ export interface TabSealInput {
 export function tabSeals(t: TabSealInput | undefined): RowSeal[] {
   if (!t) return []
   const out: RowSeal[] = []
-  if (t.fixed) out.push({ kind: 'fixed', icon: 'push-pin', tip: NO_SUSPEND_TIP, tone: 'dim' })
+  if (t.fixed) out.push({ kind: 'fixed', icon: 'pin-top', tip: NO_SUSPEND_TIP, tone: 'dim' })
   if (t.lentTip) out.push({ kind: 'lent', icon: 'eye', tip: t.lentTip, tone: 'dim' })
   if (t.owner) out.push({ kind: 'owner', text: letterOf(t.owner.name), tip: t.owner.tip, tone: 'dim', agent: t.owner.agent })
   return out

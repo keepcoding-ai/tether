@@ -41,6 +41,7 @@ test('parseQuery: hoje, Nd and 📌 are filters only as whole words', () => {
   assert.deepEqual(parseQuery('traefik 7d'), { text: 'traefik', author: '', pinned: false, period: { kind: 'days', n: 7 } })
   assert.deepEqual(parseQuery('30D'), { text: '', author: '', pinned: false, period: { kind: 'days', n: 30 } })
   assert.deepEqual(parseQuery('📌 deploy'), { text: 'deploy', author: '', pinned: true })
+  assert.deepEqual(parseQuery('fixadas deploy'), { text: 'deploy', author: '', pinned: true })
   assert.equal(parseQuery('hoje 7d').period?.kind, 'today')
   // inside a word, or out of range, they are words to look for
   assert.equal(parseQuery('hojes').text, 'hojes')

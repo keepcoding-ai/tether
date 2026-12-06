@@ -68,11 +68,11 @@ export function menuRowId(action: RootAction | ItemAction): string {
 export function rootMenu(root: RootInfo, index: number, count: number, options: MenuOptions = {}): (RootMenuItem | 'sep')[] {
   const out: (RootMenuItem | 'sep')[] = []
   if (root.pinned) {
-    out.push({ action: 'unpin', label: 'Desafixar', icon: 'push-pin' })
+    out.push({ action: 'unpin', label: 'Desafixar', icon: 'pin-top' })
     // A pinned root with no agent in it just goes away; with agents, unpinning leaves it inferred (it stays).
     if (root.agents.length === 0) out.push({ action: 'close', label: 'Fechar projeto', icon: 'x' })
   } else {
-    out.push({ action: 'pin', label: 'Fixar', icon: 'push-pin' })
+    out.push({ action: 'pin', label: 'Fixar', icon: 'pin-top' })
     out.push({ action: 'auto-close', label: 'Fecha sozinho quando os agentes saírem', icon: 'info', disabled: true })
   }
   out.push('sep', ...CREATE_ITEMS)

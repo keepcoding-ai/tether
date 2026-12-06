@@ -141,7 +141,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
 
   const MENU_ICONS: Record<MenuAction, string> = {
-    'copy-command': 'copy', history: 'clock-counter-clockwise', pane: 'arrow-square-out', hold: 'push-pin', release: 'push-pin-fill', forget: 'trash',
+    'copy-command': 'copy', history: 'clock-counter-clockwise', pane: 'arrow-square-out', hold: 'pin-top', release: 'pin-top-fill', forget: 'trash',
   }
   /** The "⋯" rows of a process: a tab offers no "Histórico" (its own timeline button) nor "Abrir em guia" (it is the tab). */
   const menuEntries = (p: ProcState, where: 'row' | Where): ContextMenuEntry[] => menuActions(p)

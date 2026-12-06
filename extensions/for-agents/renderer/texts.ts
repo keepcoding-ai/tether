@@ -39,7 +39,7 @@ export const L = {
   closeOpened: (o: string, n: number) => `Fechar as guias que ${o} abriu (${n})…`,
   whatIsOf: (o: string) => `O que é de ${o}`,
   deskChild: (name: string) => `${name} (mesa)`,
-  paneChild: (place: string, title: string) => `${place} › ${title} (guia)`,
+  paneChild: (place: string, title: string) => `${title} · ${place} (guia)`,
 } as const
 
 // ---- lines of information (the heading at the top of the group) ----------------------------------------------------------
