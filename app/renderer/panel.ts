@@ -32,6 +32,7 @@ import { focusIfStillActive, followActive, type ActivePanelApi } from './focus-f
 import { startProbe } from '../../src/core/perf-probe.ts'
 import { perfKey } from './perf-collector.ts'
 import { DEFAULT_SCROLL_BAR_WIDTH, gridFor, measuringCell, type Cell, type Grid, type TermBox } from './term-grid.ts'
+import { PANE_SHOWN_OSC } from '../shared/pane-shown.ts'
 import { effectiveStatus, KIND_LABEL, NO_PROFILE_LABEL, panelTitle, STATUS_LABEL, UNSAFE_LABEL, UNSAFE_TOOLTIP } from './slot-text.ts'
 
 export { effectiveStatus, KIND_LABEL, panelTitle, STATUS_LABEL, UNSAFE_LABEL, UNSAFE_TOOLTIP } from './slot-text.ts'
@@ -234,6 +235,8 @@ export interface PanelHost {
 
 /** How long a running pane with an empty scrollback waits for its first output before showing the terminal anyway. */
 const FIRST_OUTPUT_GRACE_MS = 1500
+/** How long a pane shown waits for PANE_SHOWN_MARK before it fits anyway (the mark lost: a reconnect, a reload mid-way). */
+const SHOWN_MARK_WAIT_MS = 1000
 /** The loading skeleton's fade-out (matches the CSS transition). */
 const LOADING_FADE_MS = 160
 
@@ -377,6 +380,12 @@ export class TerminalPanel implements IContentRenderer {
   /** The next fit sends its size to the pty even if `lastSize` says it did not change (a terminal given back by the peek card). */
   private forceResize = false
   private fitTimer: ReturnType<typeof setTimeout> | undefined
+  /**
+   * Reported out of view since its last fit: the pane keeps its grid (no xterm resize, no pty resize) and, once shown, fits
+   * only after PANE_SHOWN_MARK, which the main puts after the output the pane missed (app/shared/pane-shown.ts).
+   */
+  private awaitingShown = false
+  private shownTimer: ReturnType<typeof setTimeout> | undefined
   /** The terminal's body (xterm, loading skeleton, suspended sign, overlays): the part lent to the peek card. */
   private readonly body: HTMLElement
   /** While the body is lent: what stands in its place in the pane, and who hears if the pane goes away meanwhile. */
@@ -532,6 +541,7 @@ export class TerminalPanel implements IContentRenderer {
       if (handled) ev.preventDefault()
       return !handled
     })
+    term.parser.registerOscHandler(PANE_SHOWN_OSC, () => { this.shownMark(); return true })
     // OSC 52 from the program (Claude, tmux, neovim's clipboard provider): straight to the Windows clipboard.
     term.parser.registerOscHandler(52, data => {
       const text = decodeOsc52(data)
@@ -574,8 +584,10 @@ export class TerminalPanel implements IContentRenderer {
       this.inView = visible
       this.syncMount()
       this.addons?.setVisible(visible)
-      // Back in view, with the renderer in view: measure again (layout may have changed while out of view).
-      if (visible) this.scheduleFit()
+      // Back in view, with the renderer in view: measure again (layout may have changed while out of view), once the
+      // output it missed is written (PANE_SHOWN_MARK).
+      if (!visible) this.awaitingShown = true
+      else this.fitWhenShown()
       window.tether.panelVisible?.(this.slotId, visible)
     })
     await this.host.daemonReady()
@@ -972,9 +984,25 @@ export class TerminalPanel implements IContentRenderer {
     return this.measure(term)
   }
 
+  /** Shown: fits now, or after PANE_SHOWN_MARK when it was out of view (at most SHOWN_MARK_WAIT_MS later). */
+  private fitWhenShown(): void {
+    if (!this.awaitingShown) { this.scheduleFit(); return }
+    if (this.shownTimer) clearTimeout(this.shownTimer)
+    this.shownTimer = setTimeout(() => { this.shownTimer = undefined; this.shownMark() }, SHOWN_MARK_WAIT_MS)
+  }
+
+  /** The xterm parsed PANE_SHOWN_MARK: what the pane missed is written, so it fits to its box (not while out of view again). */
+  private shownMark(): void {
+    if (!this.inView) return
+    if (this.shownTimer) { clearTimeout(this.shownTimer); this.shownTimer = undefined }
+    this.awaitingShown = false
+    this.scheduleFit()
+  }
+
   private applyFit(): void {
     const term = this.term
     if (!term || !this.termHost.isConnected || this.termHost.clientHeight === 0) return
+    if (!this.inView || this.awaitingShown) return // out of view it keeps its grid; shown, it waits for PANE_SHOWN_MARK
     const grid = this.measure(term)
     if (!grid) return
     this.measured = true
@@ -1052,6 +1080,8 @@ export class TerminalPanel implements IContentRenderer {
         this.lastSize = { cols: reply.cols, rows: reply.rows }
         if (term.cols !== reply.cols || term.rows !== reply.rows) term.resize(reply.cols, reply.rows)
       }
+      // In view, the ring is the whole screen up to now: nothing missed is still to come (a mark sent before the attach was dropped).
+      if (this.inView) this.shownMark()
       if (reply.scrollback) { term.write(reply.scrollback); this.markReady() }
       else {
         // An empty scrollback: wait for the first output; a running process that stays silent shows its terminal anyway.
@@ -1093,6 +1123,7 @@ export class TerminalPanel implements IContentRenderer {
     this.observer?.disconnect()
     this.visibility?.dispose()
     if (this.fitTimer) clearTimeout(this.fitTimer)
+    if (this.shownTimer) clearTimeout(this.shownTimer)
     if (this.graceTimer) clearTimeout(this.graceTimer)
     if (this.fadeTimer) clearTimeout(this.fadeTimer)
     if (this.attached && this.slotId && opts.detach !== false) void window.tether.request({ t: 'detach', slotId: this.slotId })
