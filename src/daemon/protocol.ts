@@ -290,8 +290,11 @@ export type Request =
    * `paneRequest`, which the app serves). Refused when the desk map is known and has no such desk, the desk sleeps or is a system
    * desk. Absent: as before. `slotId` + `key` (TETHER_SLOT_ID, TETHER_SLOT_KEY): the request comes from an agent's pane; with
    * `desk`, only a desk that agent owns is accepted (`door-denied` otherwise, or when the key does not prove the slot).
+   * `cols` + `rows`: the grid the pane will show, measured by the client; the pty is born at it, so a program that writes from
+   * the first instant never writes at a size nobody sees. Absent (or not both positive numbers): the default 120×30, and the
+   * pane's first fit resizes it.
    */
-  | { t: 'create'; id: number; kind: SlotKind; cwd: string; name?: string; args?: string[]; start?: boolean; profileId?: string; desk?: string; slotId?: string; key?: string; ext?: Record<string, Record<string, boolean | number | string>> }
+  | { t: 'create'; id: number; kind: SlotKind; cwd: string; name?: string; args?: string[]; start?: boolean; profileId?: string; desk?: string; slotId?: string; key?: string; cols?: number; rows?: number; ext?: Record<string, Record<string, boolean | number | string>> }
   /** Start the slot's process: resumes the binding; `choice: 'new'` starts a new session instead. */
   | { t: 'start'; id: number; slotId: string; choice?: 'resume' | 'new' }
   /**

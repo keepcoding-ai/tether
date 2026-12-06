@@ -2870,7 +2870,7 @@ class DaemonImpl implements Daemon {
   // ---- slot operations: one body for the pipe's requests and the agent door's SlotPort ------------
 
   /** `door`: the agent door's meta fields, passed by its SlotPort only (never read from a pipe request). */
-  private async createSlot(req: Omit<SlotCreateInput, 'kind' | 'meta'> & { kind: unknown; slotId?: unknown }, door?: SlotCreateInput['meta']): Promise<Slot> {
+  private async createSlot(req: Omit<SlotCreateInput, 'kind' | 'meta'> & { kind: unknown; slotId?: unknown; cols?: unknown; rows?: unknown }, door?: SlotCreateInput['meta']): Promise<Slot> {
     if (!isKind(req.kind)) throw new RequestError('bad-request', `tipo inválido: ${String(req.kind)}`)
     if (req.kind !== 'shell' && !this.adapterOf(req.kind)) throw new RequestError('bad-request', `tipo inválido: ${req.kind} (use ${agentChoices()})`)
     if (typeof req.cwd !== 'string' || !req.cwd) throw new RequestError('bad-request', 'cwd obrigatório')
@@ -2901,6 +2901,7 @@ class DaemonImpl implements Daemon {
     assertSlotId(meta.slotId)
     const slot = this.load(meta)
     slot.hydrating = Promise.resolve() // brand new: no files yet
+    this.resize(slot, req.cols, req.rows) // the grid the client measured for its pane, before any spawn (no pty yet: the slot's size only)
     this.saveMeta(meta)
     this.broadcastState(slot)
     await this.store.flush(slotMetaPath(this.home, meta.slotId)) // barrier: on disk before the reply (and before any launch)
