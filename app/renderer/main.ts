@@ -102,7 +102,7 @@ import { resolveExtensions, type ExtensionChoices } from '../shared/ext-state.ts
 import { registerAgentUi } from './agent-ui.ts'
 import { registerProfileOption } from './profile-options.ts'
 import { ProcsStore } from './procs-store.ts'
-import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ContextMenuEntry, CoreRowId, ContextMenuRow, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
+import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
 import { DESK_PLACE_LABEL, EMBLEM_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries } from './manager-menu-rules.ts'
 import { DisabledPane, disabledTab, type DisabledPaneHost } from './disabled-pane.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
@@ -703,16 +703,22 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => 
         isAsleep: id => asleepPanes.has(id),
         showAsleep: (x, y, list, wake, opener) => showContextMenu(x, y, [{ heading: 'Guias hibernadas' }, ...list.map(t => ({ id: dynamicRowId('tab.wake', t.id), dynamic: true, icon: t.icon, label: t.label, attention: t.attention, ...leadOf(t.id, t.label), run: () => { wake(t.id); void startSlot(t.id) } }))], opener),
         paneEntries: id => toExtEntries(paneMenuEntries(id)),
-        paneMenu: (id, x, y, opener, rows) => {
+        paneMenu: (id, x, y, opener, rows, lead) => {
           menuOpener = opener
-          // A pad that absorbs its header: its frame's "⋯" is the pad's menu too (the pad's items after the pane's).
-          padSection = scope instanceof FramesPad && padRegistry.get(scope.padId)?.absorbsHeader ? scope.padId : undefined
-          try { showTabMenu(id, x, y, undefined, { rows }) } finally { padSection = undefined }
+          // A pad that holds panes: its bar's "⋯" is the pad's menu too (the pad's rows in a submenu, after the pane's).
+          // A pinned group's own rows (`rows`) are not the whole menu: they take no pad submenu.
+          padSection = scope instanceof FramesPad && !rows ? scope.padId : undefined
+          try { showTabMenu(id, x, y, undefined, { rows, lead }) } finally { padSection = undefined }
         },
         toggleDetails: id => togglePaneDetails(id),
         addTab: id => { newTabBeside(id) },
         canPreview: id => liveTypeOf(paneTypes, id)?.canPreviewSide?.(id) ?? false,
         previewSide: id => liveTypeOf(paneTypes, id)?.previewSide?.(id),
+        // A pad's frame: its tab strip is the pad's bar (the pad's own group pinned, the X that closes the pad).
+        ...(scope instanceof FramesPad ? { pad: {
+          group: () => { const sub = padSubmenu(scope.padId); return sub ? toExtEntries([sub]).find((e): e is ContextMenuItem => e !== 'sep') : undefined },
+          close: () => { sidebars?.toggle(scope.padId, false) },
+        } } : {}),
       }),
       createWatermarkComponent: () => {
         // A system desk whose extension drew its own empty state shows that instead of the generic text.
@@ -4354,7 +4360,7 @@ function openQuickActions(surface: string): void {
  * The pane menu: right-click on a tab and the "⋯" at the tab strip's right end (one source). Grouped: open
  * next to it, name and profile, the status bar and its folder entries, where it lives, close.
  */
-function showTabMenu(slotId: string, x: number, y: number, opener?: HTMLElement, bar?: { rows?: readonly ContextMenuRow[] }): void {
+function showTabMenu(slotId: string, x: number, y: number, opener?: HTMLElement, bar?: BarMenu): void {
   emblemSection = slotId
   try { showTabMenuOf(slotId, x, y, opener, bar) } finally { emblemSection = undefined }
 }
@@ -4372,10 +4378,13 @@ function showSlotMenuOn(surface: string, label: string, slotId: string, x: numbe
   } finally { emblemSection = undefined }
 }
 
-function showTabMenuOf(slotId: string, x: number, y: number, opener?: HTMLElement, bar?: { rows?: readonly ContextMenuRow[] }): void {
+/** What a header's action bar asks of the pane's menu: a pinned group's `rows` alone, or the whole menu with the bar's own `lead` rows first. */
+interface BarMenu { rows?: readonly ContextMenuRow[] | undefined; lead?: readonly ContextMenuRow[] | undefined }
+
+function showTabMenuOf(slotId: string, x: number, y: number, opener?: HTMLElement, bar?: BarMenu): void {
   // The header's action bar opens it on its own surface without the strip (the bar is the strip), or the rows of a pinned group.
   const surface: string | MenuSurface = bar ? { id: 'pane-header', label: 'Cabeçalho do painel', strip: false, preset: true } : 'tab'
-  const rowsOf = (): MenuEntry[] => bar?.rows ? fromExtMenu(bar.rows) : basePaneEntries(slotId)
+  const rowsOf = (): MenuEntry[] => bar?.rows ? fromExtMenu(bar.rows) : [...(bar?.lead?.length ? [...fromExtMenu(bar.lead), SEP] : []), ...basePaneEntries(slotId)]
   const slot = slots.get(slotId)
   const panel = findPanel(slotId)
   if (!slot) {
@@ -4653,7 +4662,8 @@ function padSubmenu(id: string): MenuItem | undefined {
   const rows = tidyRows(padMenuEntries(id).filter(e => e === SEP || !('heading' in e)))
   if (rows.length === 0) return undefined
   const pad = padRegistry.get(id)
-  return { id: groupId(`pad:${id}`), icon: (pad?.icon ?? 'sidebar-simple') as IconName, label: sidebars?.padTitle(id) ?? id, run: () => {}, children: rows }
+  // The app pins the group in the bar of a pad that holds panes (tab-strip.ts): there it says which pad this is.
+  return { id: groupId(`pad:${id}`), icon: (pad?.icon ?? 'sidebar-simple') as IconName, label: sidebars?.padTitle(id) ?? id, pin: 'icon', run: () => {}, children: rows }
 }
 
 /**

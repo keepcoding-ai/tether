@@ -3,8 +3,8 @@
 //      44px cell), the bar on the strip's outer edge (left bar on the left side bar, right bar on the right one) in --accent;
 //   2. the gap: the explorer's card (left) and the desk pad's frame (right) are one --gap from the desks' cards, the same
 //      as between two frames of the desk; their tops are level with the desks';
-//   3. header absorption: no pad header row; the desk pad's frame "⋯" carries the pad's title and items ("Mover para a
-//      barra esquerda" moves it, "Restaurar posição padrão" brings it back); its floating "⋯" is hidden while it has tabs;
+//   3. the desk pad's bar is its frame's tab strip (one bar, no floating "⋯"); its "⋯" carries the pad's title and items
+//      ("Mover para a barra esquerda" moves it, "Restaurar posição padrão" brings it back);
 //      the explorer's top bar "⋯" opens the pad's menu, with its own items, and "Fechar" closes it;
 //      the icon's tooltip carries the pad's title with the desk's name.
 // Screenshots light and dark in <atrium>/.tmp/tether-pads.
@@ -206,11 +206,12 @@ test('pads chrome: activity-bar icons, one --gap to the desks, content that abso
     assert.ok(Math.abs(m.rightFrame - m.rightEdge) <= 0.5, `right: icon to frame = icon to window edge (${m.rightFrame} vs ${m.rightEdge})`)
     await page.screenshot({ path: join(atriumTmp, 'tether-pad-margin.png') })
 
-    // ---- 3. header absorbed ----
+    // ---- 3. the pads' bars ----
     console.log('step 3')
-    // Only the frames pads absorb their header now; the explorer's is the core's.
-    assert.equal(await page.evaluate(() => document.querySelectorAll('#pads .pad[data-pad="frame-pads.desk"] .pad-head').length), 0, 'desk pad: no pad header row')
-    assert.equal(await visible(page, `.pad.shown[data-pad="${DESK_PAD}"] .pad-float .pad-more`), false, 'desk pad with tabs: no floating ⋯')
+    // The desk pad's bar is its frame's tab strip, with the tabs in it; the explorer's is the core's.
+    assert.equal(await page.evaluate(() => document.querySelectorAll('#pads .pad[data-pad="frame-pads.desk"] .pad-head').length), 1, 'desk pad: one bar')
+    assert.ok(await page.evaluate(() => document.querySelectorAll('#pads .pad[data-pad="frame-pads.desk"] .pad-head .dv-tab').length) > 0, 'desk pad: the tabs are in the bar')
+    assert.equal(await page.evaluate(() => document.querySelectorAll('#pads .pad[data-pad="frame-pads.desk"] .pad-float').length), 0, 'desk pad: no floating ⋯')
     assert.equal(await visible(page, `.pad.shown[data-pad="${EXPLORER}"] .pad-float .pad-more`), false, 'explorer: no floating ⋯ (the core header hosts it)')
     assert.equal(await page.locator(`.pad.shown[data-pad="${EXPLORER}"] .pad-head > .pad-title`).textContent(), 'Explorador')
     assert.equal(await page.locator(`.pad.shown[data-pad="${EXPLORER}"] .pad-head .ab-act[data-id="explorer.open-folder"]`).getAttribute('aria-label'), 'Abrir pasta…')

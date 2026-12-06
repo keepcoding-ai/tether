@@ -48,14 +48,30 @@ export interface ActionBarOptions {
    * element where it is, with its own handlers (it is not moved into the bar, and `openMenu` is not called for it).
    */
   moreButton?: HTMLElement
+  /**
+   * The room the pins and the "⋮" may take, when the header shares its room between the bar and something else (a pad's
+   * tabs, tab-strip.ts) and so decides it itself. The bar then fits against this number, not its own width, and only when
+   * asked (`fit()`, or a refresh): its observer no longer starts a fit on a change of width.
+   */
+  room?(): number
+  /** The rows a pinned group opens, read when it is clicked, for a group whose rows change with no redraw of the bar. Undefined: the rows the bar last read. */
+  groupRows?(id: string): ContextMenuRow[] | undefined
+  /** The bar was drawn again (its buttons are new): a header that sets `room` shares the room again. */
+  onRefresh?(): void
 }
-export interface ActionBar { readonly element: HTMLElement; refresh(): void; dispose(): void }
+export interface ActionBar {
+  readonly element: HTMLElement
+  refresh(): void
+  /** Fits the pins to the room again (a header that sets `room` calls it when the room changed). */
+  fit(): void
+  dispose(): void
+}
 
 /**
  * What the bars did since the last reset (the e2e of a pin reads it through `window.__tether.actionBars()`): live bars,
  * refreshes, `entries()` calls and measures (fits that read the bar's width), with the time spent in each part.
  */
-export const barStats = { live: 0, refreshes: 0, entries: 0, entriesMs: 0, noteMs: 0, measures: 0, fitMs: 0, refreshMs: 0, menuRedraws: 0, menuRedrawMs: 0, agentWalks: 0, entriesWalks: 0 }
+export const barStats = { live: 0, refreshes: 0, entries: 0, entriesMs: 0, noteMs: 0, measures: 0, fitMs: 0, refreshMs: 0, menuRedraws: 0, menuRedrawMs: 0, agentWalks: 0, entriesWalks: 0, /** Passes of a pad's bar with tabs that read widths (tab-strip.ts). */ tabFits: 0 }
 /** Zeroes the counters (the live count stays). */
 export function resetBarStats(): void {
   for (const k of Object.keys(barStats) as (keyof typeof barStats)[]) if (k !== 'live') barStats[k] = 0
@@ -131,7 +147,7 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
       ...(item.checked !== undefined ? { checked: item.checked } : {}), ...(item.hint ? { hint: item.hint } : {}),
       ...(item.tip ? { tip: item.tip } : {}),
     }, btn => {
-      if (p.isGroup) o.openMenu(...at(btn), btn, [...(item.children ?? [])])
+      if (p.isGroup) o.openMenu(...at(btn), btn, o.groupRows?.(p.id) ?? [...(item.children ?? [])])
       else item.run()
     }, 'ab-act', (btn, x, y) => {
       openPinMenu(x, y, btn, { surface, id: p.id, pin: p, ...(item.icon !== undefined ? { icon: item.icon } : {}), customization: can, preset })
@@ -168,13 +184,15 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     barStats.measures++
     // What the shown buttons need against what the bar has. Not scrollWidth: the bar packs to the end, and what spills
     // over its start is not counted there. The "⋮" may carry a margin (the pad header's rule before it): counted too.
+    // The bar's own width follows what it shows (read again after each step); a header's share does not change during a fit.
+    const share = o.room?.()
     const gap = parseFloat(getComputedStyle(bar).columnGap) || 0
     let fixed = 0
     if (more.parentElement === bar) { const s = getComputedStyle(more); fixed = (parseFloat(s.marginLeft) || 0) + (parseFloat(s.marginRight) || 0) }
     const over = (): boolean => {
       const shown = [...bar.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c !== sp && !c.hidden)
       const need = shown.reduce((sum, c) => sum + c.getBoundingClientRect().width, 0) + gap * shown.length + fixed
-      return need > bar.clientWidth + 0.5
+      return need > (share ?? bar.clientWidth) + 0.5
     }
     if (!over()) return
     bar.classList.add('ab-tight')
@@ -225,6 +243,7 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
       if (target && !target.hidden) target.focus()
     }
     barStats.refreshMs += performance.now() - t0
+    o.onRefresh?.()
   }
 
   // The room: the bar is watched until it is placed, then its host (whose width does not follow the bar's pins). A fit
@@ -238,7 +257,8 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     const w = (host ?? bar).clientWidth
     const changed = w !== width
     width = w
-    if (frame || (!changed && !stale && !owed)) return
+    // A header that sets the room asks for the fits itself: here only what was missed out of view is paid.
+    if (frame || (!stale && !owed && (!changed || o.room))) return
     frame = requestAnimationFrame(() => { frame = 0; if (stale) catchUp(); else fit() })
   })
   ro?.observe(bar)
@@ -270,5 +290,5 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   refresh()
   barStats.live++
   let disposed = false
-  return { element: bar, refresh, dispose: () => { if (!disposed) { disposed = true; barStats.live-- } stale = false; owed = false; unwait(catchUp); ro?.disconnect(); if (frame) cancelAnimationFrame(frame); undrag(); unfollow() } }
+  return { element: bar, refresh, fit: () => { if (stale) catchUp(); else fit() }, dispose: () => { if (!disposed) { disposed = true; barStats.live-- } stale = false; owed = false; unwait(catchUp); ro?.disconnect(); if (frame) cancelAnimationFrame(frame); undrag(); unfollow() } }
 }

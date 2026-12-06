@@ -67,6 +67,11 @@ interface Mounted {
  * Header absorption (PadContribution.absorbsHeader): the wrapper carries `.absorbed` (no header row; the content starts
  * at the top) and `.menu-hosted` while the view shows the pad's menu itself; without it the pad's "⋯" (`.pad-float`)
  * floats in the top-right corner, so the pad's menu is always reachable.
+ *
+ * A pad that holds panes (`frames`): while it has a tab, the tab strip of its frame is its bar (tab-strip.ts, the pad
+ * mode: the tabs where the name would be, then the pins, one "⋯" and the X), and the wrapper carries `.tabs-hosted`: the
+ * core's own bar is out of the card, which is then only a box around the frame's own card. With no tab left the core's
+ * bar is back (name, "⋯", X). One bar at a time, never two rows.
  */
 
 const STRIP = '.sb-strip'
@@ -87,6 +92,8 @@ export class SideBars {
   private readonly views = new Map<string, Mounted>()
   /** What each mounted view set as its context (see PadHost.setContext). */
   private readonly contexts = new WeakMap<HTMLElement, string>()
+  /** The core's bar of each wrapper that has one, in its card or out of it (see hostTabs). */
+  private readonly heads = new WeakMap<HTMLElement, HTMLElement>()
   /** The view keys whose view is being created right now (see ensureView). */
   private readonly creating = new Set<string>()
   /** A per-panel pad shown while no panel has the focus: just the blank view saying so (one per pad, no state). */
@@ -470,8 +477,9 @@ export class SideBars {
       m.wrapper.classList.toggle('shown', shown)
       m.wrapper.toggleAttribute('inert', !shown)
       m.wrapper.setAttribute('aria-hidden', String(!shown))
-      const head = m.wrapper.querySelector<HTMLElement>('.pad-head')
-      if (head && (m.deskId || m.panelId)) this.paintContext(head, this.contexts.get(m.wrapper), m.deskId, m.panelId)
+      // The core's bar, while it is in the card (a pad showing its tabs there has it out: hostTabs paints it when it comes back).
+      const head = this.heads.get(m.wrapper)
+      if (head?.isConnected && (m.deskId || m.panelId)) this.paintContext(head, this.contexts.get(m.wrapper), m.deskId, m.panelId)
       if (shown !== m.shown) { m.shown = shown; m.view.setVisible?.(shown) }
     }
     this.shownWrappers = shownWrappers
@@ -769,6 +777,7 @@ export class SideBars {
       card.className = 'pad-card'
       card.append(head, body)
       wrapper.append(card)
+      this.heads.set(wrapper, head)
     }
     this.layer.append(wrapper)
     return { wrapper, body, bar, ...(header ? { header } : {}) }
@@ -792,6 +801,21 @@ export class SideBars {
       return
     }
     if (cur.textContent !== text) { cur.textContent = text; cur.title = text }
+  }
+
+  /**
+   * A pad that holds panes shows their tabs in its bar: `hosted` while its view's tab strip is the bar. The core's own bar
+   * leaves the card then, and comes back, drawn again, when the view has no tab left.
+   */
+  private hostTabs(wrapper: HTMLElement, hosted: boolean, bar: ActionBar | undefined, deskId: string | undefined, panelId: string | undefined): void {
+    if (wrapper.classList.contains('tabs-hosted') === hosted) return
+    wrapper.classList.toggle('tabs-hosted', hosted)
+    const head = this.heads.get(wrapper)
+    if (!head) return
+    if (hosted) { head.remove(); return }
+    wrapper.querySelector(':scope > .pad-card')?.prepend(head)
+    this.paintContext(head, this.contexts.get(wrapper), deskId, panelId)
+    bar?.refresh()
   }
 
   /** Takes a wrapper out of the page and releases its action bar (observer and menu-state subscription). */
@@ -835,14 +859,17 @@ export class SideBars {
         persist: () => this.host.onChange(),
         title: () => this.padTitle(pad.id, deskId, panelId),
         menuItems: () => this.host.padMenuItems(pad.id),
-        setMenuHosted: hosted => { wrapper.classList.toggle('menu-hosted', !!pad.absorbsHeader && hosted) },
+        setMenuHosted: hosted => {
+          if (pad.absorbsHeader) wrapper.classList.toggle('menu-hosted', hosted)
+          else if (pad.frames) this.hostTabs(wrapper, hosted, header, deskId, panelId)
+        },
         menuChanged: () => header?.refresh(),
         setContext: text => {
           const next = text || undefined
           if (this.contexts.get(wrapper) === next) return
           if (next === undefined) this.contexts.delete(wrapper); else this.contexts.set(wrapper, next)
-          const head = wrapper.querySelector<HTMLElement>(':scope > .pad-card > .pad-head')
-          if (head) this.paintContext(head, next, deskId, panelId)
+          const head = this.heads.get(wrapper)
+          if (head?.isConnected) this.paintContext(head, next, deskId, panelId)
         },
       })
     } catch (err) {

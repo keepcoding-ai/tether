@@ -7,6 +7,7 @@ import { Desk, type DeskHost } from './desk.ts'
 import { DEFAULT_DESK_HUE } from './desks.ts'
 import type { PadHost, PadView } from './ext-api.ts'
 import { type DrawerLayout, emptyDrawer, isDrawerLayout } from './layout.ts'
+import { remeasureTabStripsIn } from './tab-strip.ts'
 
 export interface FramesPadHost {
   /** The host of this pad's frames (its "+" acts in this Desk). */
@@ -55,8 +56,8 @@ export class FramesPad implements PadView {
   }
 
   /**
-   * With a header absorbed, the frame's tab bar is the pad's header: its "⋯" carries the pad's items while there is a
-   * tab; an empty frame (no tab bar) lets the core float the pad's "⋯".
+   * While there is a tab, the frame's tab strip is the pad's bar (tab-strip.ts, the pad mode: tabs, pins, the pad's own
+   * group, one "⋯", the X); with no tab at all the core draws the bar, with the pad's name.
    */
   syncMenuHosted(): void {
     if (!this.disposing) this.pad.setMenuHosted(this.desk.panels.length > 0)
@@ -77,6 +78,8 @@ export class FramesPad implements PadView {
   setVisible(visible: boolean): void {
     this.visible = visible
     if (!visible) this.host.onHidden(this)
+    // Out of view the pad's bar shares no room (it reads nothing): what it skipped is paid now.
+    else remeasureTabStripsIn(this.element)
   }
 
   /** Seeds the empty pane again when the pad's frame has no tab left (not while it is being disposed). True when it did. */

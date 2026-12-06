@@ -8,12 +8,20 @@
 // (`.tab-hidden` on dockview's `.dv-tab`) until the rest fits, and picking one in the "+N" moves it (`moveTo`,
 // saved with the layout) into the place of the visible tab used longest ago. The active tab left alone gets
 // `.tab-alone`: only then may its title shrink (styles.css). Rules in tab-strip-rules.ts.
+//
+// In a pad that holds panes (`TabStripHost.pad`, frames-pad.ts) the strip is the pad's bar: it wears the pad header's
+// look (`.pad-head.pad-tabs`), the tabs stand where the other pads show their name, and its end is the pad's: the
+// pane's pins, the pad's own group pinned by the app, one "⋯" (the pane's menu, with the pad's rows in a submenu) and
+// the X that closes the pad. There the room is shared by another rule (pad-tabs-rules.ts): the tabs shrink, the pins give
+// way, and only then tabs leave to the "+N", from the end to the start; one read of the widths and one write per pass,
+// and no pass at all while the pad is out of view.
 import type { IDockviewGroupPanel, IDockviewPanel, IGroupHeaderProps, IHeaderActionsRenderer } from 'dockview-core'
-import { createActionBar, type ActionBar } from './action-bar.ts'
-import type { ContextMenuEntry, ContextMenuRow } from './ext-api.ts'
+import { barStats, createActionBar, type ActionBar } from './action-bar.ts'
+import type { ContextMenuEntry, ContextMenuItem, ContextMenuRow } from './ext-api.ts'
 import { icon, type IconName } from './icons.ts'
 import { detailsLabel, detailsOpen } from './pane-details.ts'
 import { shortcutHint } from './shortcuts.ts'
+import { PAD_TAB_MIN, padPinsRoom, padTabsPlan, type PadTabsPlan } from './pad-tabs-rules.ts'
 import { aloneTab, fitTabs, hiddenTabs, pickIndex, touchTab } from './tab-strip-rules.ts'
 
 /** One hidden tab as the "+N" lists it. */
@@ -28,8 +36,11 @@ export interface TabStripHost {
   isAsleep(id: string): boolean
   /** The moon menu at (x, y): one entry per hibernated tab; `wake` wakes it and makes it active. */
   showAsleep(x: number, y: number, tabs: HiddenTab[], wake: (id: string) => void, opener: HTMLElement): void
-  /** "⋯": the pane menu (the same one as a right-click on the tab). `opener` is the "⋯" button. */
-  paneMenu(id: string, x: number, y: number, opener: HTMLElement, rows?: ContextMenuRow[]): void
+  /**
+   * "⋯": the pane menu (the same one as a right-click on the tab). `opener` is the "⋯" button. `rows`: the rows of a
+   * pinned group instead. `lead`: rows of the strip itself that go first in the whole menu (the "+" that left a pad's bar).
+   */
+  paneMenu(id: string, x: number, y: number, opener: HTMLElement, rows?: ContextMenuRow[], lead?: ContextMenuRow[]): void
   /** The pane's whole menu as rows, without their pins (the header's bar shows only what the person pinned, besides its own two). */
   paneEntries(id: string): ContextMenuEntry[]
   toggleDetails(id: string): void
@@ -39,7 +50,24 @@ export interface TabStripHost {
   canPreview(id: string): boolean
   /** The button: the pane's markdown preview to its side (VS Code's editor-title button). */
   previewSide(id: string): void
+  /** The strip is the bar of a pad that holds panes: see the head of this file. */
+  pad?: PadBarHost
 }
+
+/** What a pad gives the strip that is its bar. */
+export interface PadBarHost {
+  /** The pad's own rows as one group named for it (its icon, its title), which the app pins; none while the pad has no row. */
+  group(): ContextMenuItem | undefined
+  /** The X: closes the pad. */
+  close(): void
+}
+
+/** The title of the X of a pad's bar. */
+export const PAD_CLOSE_LABEL = 'Fechar a prancheta'
+/** The id of the "+" as a row of the "⋯", while it is out of a pad's bar. */
+const ADD_TAB_ID = 'pane.new-tab'
+/** The side margin of the "+", the "+N" and the moon (styles.css .tab-more, .tab-act.add). */
+const BUTTON_MARGIN = 2
 
 /** The title of the "+" button (the chord follows). */
 export const ADD_TAB_LABEL = 'Nova aba'
@@ -73,6 +101,11 @@ export function remeasureTabStrips(): void {
   for (const s of strips) s.schedule()
 }
 
+/** A pad came into view: the strips in it that skipped a pass while it was out pay it now. */
+export function remeasureTabStripsIn(root: HTMLElement): void {
+  for (const s of strips) if (s.owes && root.contains(s.element)) s.schedule()
+}
+
 export class TabStripActions implements IHeaderActionsRenderer {
   readonly element: HTMLElement
   private readonly add: HTMLButtonElement
@@ -96,6 +129,21 @@ export class TabStripActions implements IHeaderActionsRenderer {
   private readonly moreCount = document.createTextNode('')
   private moreDot: HTMLElement | undefined
   private observer: MutationObserver | undefined
+  // ---- a pad's bar (host.pad) ----
+  /** The room the pins may take, as the last pass shared it (action-bar.ts `room`). */
+  private pinsRoom = Number.POSITIVE_INFINITY
+  /** A pass was skipped out of view. */
+  private owed = false
+  /** The "+" is out of the bar: a row of the "⋯". */
+  private plusOut = false
+  /** The widths of the "+" and the "+N", margins included: read while each shows, a guess until then. */
+  private plusWidth = 30
+  private moreWidth = 40
+  /** What the last pass read and what it planned: the same reading gives the same plan, with no fit of the bar. */
+  private padKey = ''
+  private padPlan: PadTabsPlan | undefined
+  /** Counts the bar's redraws (new buttons: the pins must be fitted again). */
+  private barGen = 0
 
   private readonly host: TabStripHost
 
@@ -121,9 +169,19 @@ export class TabStripActions implements IHeaderActionsRenderer {
       label: 'Ações do painel',
       surface: { id: PANE_HEADER_SURFACE, label: 'Cabeçalho do painel' },
       moreLabel: PANE_MENU_LABEL,
-      moreClass: 'tab-act',
+      // In a pad the "⋯" is the pad's too: the same pair, rule before it included, as every pad's bar (styles.css .pad-more).
+      moreClass: host.pad ? 'tab-act pad-more' : 'tab-act',
       actions: { 'note.open-preview-side': 'md-preview-side', 'pane.details': 'status-bar' },
-      openMenu: (x, y, opener, rows) => { const id = this.activeId(); if (id) this.host.paneMenu(id, x, y, opener, rows) },
+      openMenu: (x, y, opener, rows) => {
+        const id = this.activeId()
+        if (id) this.host.paneMenu(id, x, y, opener, rows, !rows && this.plusOut ? [{ id: ADD_TAB_ID, icon: 'plus', label: ADD_TAB_LABEL, hint: shortcutHint('pane.new-tab'), run: () => this.host.addTab(id) }] : undefined)
+      },
+      ...(host.pad ? {
+        room: () => this.pinsRoom,
+        // The pad's rows change with no redraw of the bar (the side it is on, its view's state): read when the group opens.
+        groupRows: (id: string) => { const g = this.host.pad?.group(); return g && g.id === id ? [...(g.children ?? [])] : undefined },
+        onRefresh: () => { this.barGen++; this.schedule() },
+      } : {}),
     })
     const more = this.bar.element.querySelector<HTMLButtonElement>('.ab-more')
     if (more) {
@@ -131,6 +189,14 @@ export class TabStripActions implements IHeaderActionsRenderer {
       more.addEventListener('keydown', ev => { if (ev.key === 'ArrowDown') { ev.preventDefault(); more.click() } })
     }
     this.element.append(this.bar.element)
+    const pad = host.pad
+    if (pad) {
+      const close = document.createElement('button')
+      close.className = 'ib pad-close'; close.type = 'button'; close.title = PAD_CLOSE_LABEL; close.setAttribute('aria-label', PAD_CLOSE_LABEL)
+      close.append(icon('x'))
+      close.addEventListener('click', ev => { ev.stopPropagation(); pad.close() })
+      this.element.append(close)
+    }
     // The "+N" is not one of the actions: it lives in the tab row right after the last visible tab (placed by measure).
     this.more.addEventListener('pointerdown', ev => ev.stopPropagation())
     this.sleep.addEventListener('pointerdown', ev => ev.stopPropagation())
@@ -152,7 +218,10 @@ export class TabStripActions implements IHeaderActionsRenderer {
     const own: ContextMenuEntry[] = []
     if (id && this.host.canPreview(id)) own.push({ id: PREVIEW_SIDE_ID, icon: 'square-split-horizontal', label: PREVIEW_SIDE_LABEL, pin: 'icon', run: () => this.host.previewSide(id) })
     if (id) own.push({ id: DETAILS_ID, icon: 'rows', label: detailsLabel(open), hint: shortcutHint('pane.details'), checked: open, pin: 'icon', run: () => this.host.toggleDetails(id) })
-    return id ? [...own, 'sep', ...withoutRows(this.host.paneEntries(id), new Set([PREVIEW_SIDE_ID, DETAILS_ID]))] : own
+    if (!id) return own
+    // A pad's bar: the pad's own group after the pane's rows, pinned by the app (the row's `pin`); it says which pad this is.
+    const group = this.host.pad?.group()
+    return [...own, 'sep', ...withoutRows(this.host.paneEntries(id), new Set([PREVIEW_SIDE_ID, DETAILS_ID])), ...(group ? ['sep' as const, group] : [])]
   }
 
   init(params: IGroupHeaderProps): void {
@@ -188,6 +257,9 @@ export class TabStripActions implements IHeaderActionsRenderer {
 
   /** The hidden tabs (for tests and the "+N"). */
   hiddenIds(): readonly string[] { return this.hidden }
+
+  /** A pass was skipped while the strip was out of view (remeasureTabStripsIn). */
+  get owes(): boolean { return this.owed }
 
   private activeId(): string | undefined { return this.group?.activePanel?.id }
 
@@ -236,6 +308,9 @@ export class TabStripActions implements IHeaderActionsRenderer {
     const head = this.header()
     const list = head?.querySelector<HTMLElement>('.dv-tabs-container')
     if (!head || !list) return
+    const pad = this.host.pad !== undefined
+    // A pad's bar: the strip wears the pad header's look (styles.css .pad-head.pad-tabs).
+    if (pad && !head.classList.contains('pad-tabs')) head.classList.add('pad-head', 'pad-tabs')
     // Right after the tabs, before dockview's void and the actions: the "+N" and the "+" read as the end of the tab row.
     // dockview may wrap the tab list in a scroller (.dv-scrollable): the "+N" goes after the wrapper, never inside it.
     const row = list.parentElement?.classList.contains('dv-scrollable') ? list.parentElement : list
@@ -248,9 +323,8 @@ export class TabStripActions implements IHeaderActionsRenderer {
     const order = [...els.keys()].filter(id => !sleeping.has(id))
     // Writes only what changed. The tabs shown and the one that may shrink change together, before anything is
     // measured: a tab still allowed to shrink beside another would say they fit too soon.
-    const apply = (vis: readonly string[]): void => {
+    const apply = (vis: readonly string[], alone = aloneTab(vis, active)): void => {
       const v = new Set(vis)
-      const alone = aloneTab(vis, active)
       for (const [id, el] of els) {
         const hide = !v.has(id) || sleeping.has(id)
         if (el.classList.contains('tab-hidden') !== hide) el.classList.toggle('tab-hidden', hide)
@@ -264,15 +338,57 @@ export class TabStripActions implements IHeaderActionsRenderer {
     // The trial passes show and hide the "+N" (its width changes the room); a hidden element loses the focus, so a
     // keyboard user sitting on it would be thrown to <body> by any re-measure. Put it back when it is still there.
     const hadFocus = document.activeElement === this.more
-    const fits = (vis: readonly string[]): boolean => { apply(vis); return list.scrollWidth <= list.clientWidth + 1 }
-    const vis = fitTabs(order, this.activeId(), this.used, fits)
-    apply(vis)
+    let vis: readonly string[]
+    if (pad) {
+      const guessed = this.more.hidden
+      const plan = this.planPad(head, order, active)
+      // Out of view: what the strip showed stays until the pad is seen again.
+      if (!plan) { this.observer?.takeRecords(); return }
+      vis = plan.visible
+      apply(vis, plan.activeShrinks ? vis[0] : undefined)
+      if (this.add.hidden === plan.plus) this.add.hidden = !plan.plus
+      this.plusOut = !plan.plus
+      // The "+N" shows for the first time: this pass counted a guess of its width; the next one reads it.
+      if (guessed && !this.more.hidden) this.schedule()
+    } else {
+      const fits = (vis: readonly string[]): boolean => { apply(vis); return list.scrollWidth <= list.clientWidth + 1 }
+      vis = fitTabs(order, this.activeId(), this.used, fits)
+      apply(vis)
+    }
     if (hadFocus && !this.more.hidden && document.activeElement !== this.more) this.more.focus({ preventScroll: true })
     this.hidden = hiddenTabs(order, vis)
     this.paintMore()
     this.paintSleep()
     // Everything queued up to here is either this pass's own writes or a change this pass has already read.
     this.observer?.takeRecords()
+  }
+
+  /**
+   * A pad's bar: who stays in it (pad-tabs-rules.ts). Every width is read first, then the pins are fitted to their share
+   * (the bar's own writes) and one more width is read: what the pins took. The caller writes the rest. Undefined out of view
+   * (a closed pad, the pad of another desk or panel): nothing is read, the pass is owed and paid when the pad shows.
+   */
+  private planPad(head: HTMLElement, order: readonly string[], active: string | undefined): PadTabsPlan | undefined {
+    if (this.element.closest('[inert]:not([data-inert-onscreen])')) { this.owed = true; return undefined }
+    const room = head.clientWidth
+    if (room <= 0) { this.owed = true; return undefined }
+    this.owed = false
+    barStats.tabFits++
+    const end = this.element.parentElement ?? this.element
+    // The end that never leaves: the X, the paddings and whatever a pad adds beside the bar; the bar's own part is shared below.
+    const fixed = end.getBoundingClientRect().width - this.bar.element.getBoundingClientRect().width
+    if (!this.add.hidden) this.plusWidth = this.add.offsetWidth + 2 * BUTTON_MARGIN
+    if (!this.more.hidden) this.moreWidth = this.more.offsetWidth + 2 * BUTTON_MARGIN
+    const moon = this.asleep.length === 0 ? 0 : this.sleep.hidden ? this.moreWidth : this.sleep.offsetWidth + 2 * BUTTON_MARGIN
+    const w = { min: PAD_TAB_MIN, more: this.moreWidth, plus: this.plusWidth }
+    const key = `${room}|${fixed}|${moon}|${w.more}|${w.plus}|${active ?? ''}|${order.join(' ')}|${this.barGen}`
+    if (key === this.padKey && this.padPlan) return this.padPlan
+    this.pinsRoom = padPinsRoom(room - moon, fixed, order.length, w)
+    this.bar.fit()
+    const pins = this.bar.element.getBoundingClientRect().width
+    this.padKey = key
+    this.padPlan = padTabsPlan(order, active, room - moon - fixed - pins, w)
+    return this.padPlan
   }
 
   private paintMore(): void {
@@ -330,10 +446,13 @@ export class TabStripActions implements IHeaderActionsRenderer {
     const head = this.header()
     const panel = g?.panels.find(p => p.id === id)
     if (!g || !head || !panel) return
-    const order = [...this.tabs(head).keys()]
-    const visible = order.filter(x => !this.hidden.includes(x))
-    const index = pickIndex(order, visible, id, this.activeId(), this.used)
-    if (index !== undefined) panel.api.moveTo({ group: g as Parameters<typeof panel.api.moveTo>[0]["group"], index })
+    // In a pad's bar the tabs keep their place: the active tab never leaves, so the picked one shows where it is.
+    if (!this.host.pad) {
+      const order = [...this.tabs(head).keys()]
+      const visible = order.filter(x => !this.hidden.includes(x))
+      const index = pickIndex(order, visible, id, this.activeId(), this.used)
+      if (index !== undefined) panel.api.moveTo({ group: g as Parameters<typeof panel.api.moveTo>[0]["group"], index })
+    }
     touchTab(this.used, id)
     panel.api.setActive()
     this.measure()

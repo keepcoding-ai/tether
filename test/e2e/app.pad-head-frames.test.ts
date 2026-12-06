@@ -21,6 +21,7 @@ import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { startDaemon } from '../../src/daemon/server.ts'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
+import { ctxRows, revealCtxItem } from './ctx-menu-helpers.ts'
 import { killElectron } from './electron.ts'
 
 type Stats = { measures: number; tabFits?: number }
@@ -84,6 +85,12 @@ before(() => {
 
 /** Two frames: a pass of the bar runs on the frame after the observer. */
 const frames = (page: Page): Promise<void> => page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
+
+/** Closes the open context menu, submenus included. */
+async function closeMenu(page: Page): Promise<void> {
+  for (let i = 0; i < 4 && await page.locator('#ctx-menu').count() > 0; i++) await page.keyboard.press('Escape')
+  assert.equal(await page.locator('#ctx-menu').count(), 0, 'the menu closed')
+}
 
 type State = {
   width: number
@@ -173,7 +180,8 @@ test('frame pads on the model: one bar with the tabs, the pad group pinned, one 
     // The first tab is the active one: the tabs that leave are the ones after it.
     await page.locator(`${WRAPPER} .dv-tab`).first().click()
     await page.waitForFunction(s => document.querySelector(`${s} .dv-tab`)!.classList.contains('dv-active-tab'), WRAPPER)
-    await frames(page)
+    // Wide enough for everything to show (at the pad's own width the bar has already given way: step 4).
+    await stateAt(page, 1000)
     const one = await page.evaluate(([s, group]) => {
       const w = document.querySelector(s)!
       const heads = w.querySelectorAll('.pad-head')
@@ -217,15 +225,17 @@ test('frame pads on the model: one bar with the tabs, the pad group pinned, one 
     // ---- 3. the "⋯": the pane's menu, the pad's rows in one submenu; the pinned group opens the pad's rows ----
     await page.click(`${WRAPPER} .pad-head .ab-more`)
     await page.locator('#ctx-menu > li').first().waitFor()
-    const rootRows = await page.locator('#ctx-menu > li').evaluateAll(els => els.map(e => (e as unknown as El).textContent ?? ''))
+    const rootRows = await ctxRows(page)
     assert.equal(rootRows.filter(r => r.includes('Prancheta da mesa')).length, 1, `one submenu named for the pad: ${rootRows.join(' | ')}`)
     assert.ok(!rootRows.some(r => r.includes('Fechar Prancheta da mesa')), 'the pad\'s rows are not in the root')
     assert.ok(!rootRows.some(r => r.includes('Nova aba')), 'the "+" is in the bar, not in the menu')
-    await page.keyboard.press('Escape')
+    await (await revealCtxItem(page, 'Fechar Prancheta da mesa')).waitFor({ state: 'visible' })
+    await closeMenu(page)
     await page.click(`${WRAPPER} .pad-head .ab-act[data-id="${PAD_GROUP}"]`)
     await page.locator('#ctx-menu li', { hasText: 'Fechar Prancheta da mesa' }).first().waitFor({ state: 'visible' })
     await page.locator('#ctx-menu li', { hasText: 'Mover para a barra esquerda' }).first().waitFor({ state: 'visible' })
-    await page.keyboard.press('Escape')
+    await closeMenu(page)
+    await frames(page)
 
     // ---- 4. the space negotiation ----
     // Both pins with their text, written in the person's marks, so that "drop the text" is a step to see.
@@ -243,7 +253,9 @@ test('frame pads on the model: one bar with the tabs, the pad group pinned, one 
 
     const prefix = (ids: string[]): boolean => ids.every(id => ORDER.slice(0, ids.length).includes(id))
     const ids = down[0]!.tabs.map(t => t.id)
-    let last = { noText: 0, hidden: 0, out: 0, plusOut: false }
+    let last = { noText: 0, hidden: 0, out: 0, plusOut: false, widest: 0 }
+    /** A sweep step of 10 px shared by the tabs: how far over their least width they may be right before the next thing gives way. */
+    const NEAR = 10
     for (const s of down) {
       const at = `${s.width}px`
       const shown = s.tabs.filter(t => !t.out)
@@ -260,8 +272,10 @@ test('frame pads on the model: one bar with the tabs, the pad group pinned, one 
       assert.ok(shown.every(t => t.inside), `${at}: every shown tab is whole inside the bar`)
       // The order.
       const gave = s.noText.length + s.hidden.length
-      if (gave) assert.ok(shown.every(t => t.width <= TAB_MIN + 0.5), `${at}: the tabs are at their least width before any pin gives way (${shown.map(t => t.width).join('/')})`)
-      assert.ok(prefix(s.noText), `${at}: texts drop from the end (${s.noText.join(', ')})`)
+      // A pin that gives way frees room the tabs take back, so the tabs are read at the width right before: there they were at their least.
+      if (gave > last.noText + last.hidden) assert.ok(last.widest <= TAB_MIN + NEAR, `${at}: the tabs were at their least width before a pin gave way (${last.widest})`)
+      // A pin that left had dropped its text first: the texts are counted with the pins that left.
+      assert.ok(prefix([...s.hidden, ...s.noText]), `${at}: texts drop from the end (${s.noText.join(', ')})`)
       assert.ok(prefix(s.hidden), `${at}: pins leave from the end (${s.hidden.join(', ')})`)
       if (s.hidden.length) assert.equal(s.noText.length + s.hidden.length, ORDER.length, `${at}: every text dropped before any pin leaves`)
       if (out.length) assert.equal(s.hidden.length, ORDER.length, `${at}: every pin left before any tab leaves`)
@@ -270,7 +284,7 @@ test('frame pads on the model: one bar with the tabs, the pad group pinned, one 
       if (active.width < TAB_MIN - 0.5) assert.ok(!s.plus, `${at}: the active tab shrinks only once the "+" left`)
       if (shown.length > 1) assert.ok(shown.every(t => t.width >= TAB_MIN - 0.5), `${at}: beside another, no tab is under its least width`)
       assert.ok(s.noText.length + s.hidden.length >= last.noText + last.hidden && s.hidden.length >= last.hidden && out.length >= last.out && (!last.plusOut || !s.plus), `${at}: narrower never gives back`)
-      last = { noText: s.noText.length, hidden: s.hidden.length, out: out.length, plusOut: !s.plus }
+      last = { noText: s.noText.length, hidden: s.hidden.length, out: out.length, plusOut: !s.plus, widest: Math.max(...shown.map(t => t.width)) }
     }
     const first = down[0]!, end = down[down.length - 1]!
     const outOf = (s: State): number => s.tabs.filter(t => t.out).length
@@ -294,7 +308,7 @@ test('frame pads on the model: one bar with the tabs, the pad group pinned, one 
     await stateAt(page, noPlus.width)
     await page.click(`${WRAPPER} .pad-head .ab-more`)
     await page.locator('#ctx-menu li', { hasText: 'Nova aba' }).first().waitFor({ state: 'visible' })
-    await page.keyboard.press('Escape')
+    await closeMenu(page)
 
     // ---- 5. the "+N" lists the tabs that left; choosing one activates it ----
     const two = down.find(s => outOf(s) === 2)!
