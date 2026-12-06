@@ -1,7 +1,7 @@
 // The Claude Code conductor (tether for agents, contract 5.3): only what is the engine's. `type`, `keys` and `read` are absent and
 // fall to the terminal conductor. Every byte goes through `ctx.write` / `ctx.keys` (the gate); the bytes and waits are the sonda's
-// of 21/11 (Claude Code 2.1.330): one line = text, 150 ms, `\r` (always two writes); several lines = a bracketed paste, 400 ms,
-// `\r` (the model receives `<pasted_content>`); `esc` once interrupts and fires no `Stop`; on a permission card the digit acts
+// of 21/11 (Claude Code 2.1.330) and 05/12 (2.1.337): one line goes through `submitLine` (the box cleared, a bracketed paste, the
+// echo awaited, Enter, the box checked); several lines = a bracketed paste, 400 ms, `\r` (the model receives `<pasted_content>`); `esc` once interrupts and fires no `Stop`; on a permission card the digit acts
 // with no Enter (`1` once, `2` always, `4` or `esc` denies); a new folder opens the trust dialog whose default is "No, exit":
 // down, 400 ms, enter. What no probe proved is marked `proven: false`.
 import { slotAnswerPath } from '../../src/core/paths.ts'
@@ -13,7 +13,6 @@ export const CLAUDE_CONDUCTOR_ID = 'claude'
 
 const PASTE_START = '\x1b[200~'
 const PASTE_END = '\x1b[201~'
-const ENTER_DELAY_MS = 150
 const PASTE_ENTER_DELAY_MS = 400
 const TRUST_GAP_MS = 400
 const BOOT_MAX_MS = 90_000
@@ -35,14 +34,151 @@ function refuseOverCard(s: Seen, what: string): void {
   if (hasCard(s)) throw new ConductError('busy', `há um pedido na tela desta guia (${s.card.title || s.kind}): responda com \`answer\` antes de ${what}`)
 }
 
-/** The text of one line, or the lines as a bracketed paste; the escape characters of the text never reach the terminal. */
-export function sendChunks(text: string): { data: string; waitMs?: number }[] {
+/**
+ * What `send` does with a text: one line is submitted by `submitLine`; several lines are a bracketed paste, 400 ms, Enter.
+ * The escape characters of the text never reach the terminal.
+ */
+export function sendPlan(text: string): { line: string } | { chunks: { data: string; waitMs?: number }[] } {
   const clean = text.replace(/\x1b/g, '').replace(/\r\n?/g, '\n').replace(/\n$/, '')
   if (clean.trim() === '') throw new ConductError('bad-request', 'send: texto vazio')
   const lines = clean.split('\n')
-  if (lines.length === 1) return [{ data: clean }, { data: '\r', waitMs: ENTER_DELAY_MS }]
-  return [{ data: `${PASTE_START}${lines.join('\r')}${PASTE_END}` }, { data: '\r', waitMs: PASTE_ENTER_DELAY_MS }]
+  if (lines.length === 1) return { line: clean }
+  return { chunks: [{ data: `${PASTE_START}${lines.join('\r')}${PASTE_END}` }, { data: '\r', waitMs: PASTE_ENTER_DELAY_MS }] }
 }
+
+// ---- one line into the box (sonda of 05/12, Claude Code 2.1.337, 18 of 18) ------------------------------------------------
+// Claude Code takes any single read of 64 bytes or more as a paste, and a CR inside a paste becomes a newline; under load the
+// line and a CR written later still arrive in one read. So the line goes as a bracketed paste, the CR only once the box shows
+// the line, and the result is read back from the box. Ctrl+E Ctrl+U deletes one screen row of the box (nothing on an empty
+// box); Ctrl+C and Esc are never used (exit, rewind, interrupt).
+
+const CLEAR_ROW = '\x05\x15'
+
+/** Why a line was not submitted. */
+export type UnsentReason =
+  /** The screen showed no prompt box to type into (or it vanished mid-way). */
+  | 'unreadable'
+  /** The box did not empty within its bound of clear presses. */
+  | 'not-cleared'
+  /** The box never showed the line after the paste. */
+  | 'not-echoed'
+  /** Every Enter became a newline in the box, through every redo. */
+  | 'newline'
+  /** The box kept the line through every Enter. */
+  | 'not-taken'
+
+export type SubmitResult = { submitted: true } | { submitted: false; reason: UnsentReason; dirty: boolean }
+
+/** An act that submits a line: `unsent` says why it did not (`dirty`: the box was left with text in it). */
+export type Submitted = Proven<void> & { unsent?: { reason: UnsentReason; dirty: boolean } }
+
+export interface SubmitTiming {
+  pollMs: number
+  /** How long the box has to show up, and the pasted line to show in it. */
+  echoMs: number
+  /** How long the box has to let the line go after an Enter, before the next Enter. */
+  enterMs: number
+  /** How long one clear press has to change the box. */
+  clearStepMs: number
+  enters: number
+  /** Redos from the paste after an Enter became a newline. */
+  redos: number
+  sleep: (ms: number) => Promise<void>
+}
+
+export const SUBMIT_TIMING: SubmitTiming = { pollMs: 50, echoMs: 3000, enterMs: 1000, clearStepMs: 500, enters: 3, redos: 2, sleep }
+
+interface Look { seen: Seen; width: number }
+
+async function look(ctx: ConductorContext): Promise<Look> {
+  const s = await ctx.screen()
+  return { seen: readClaudeScreen(s.screen), width: Math.max(10, s.cols - 4) }
+}
+
+/** Polls the screen until `done` holds or `ms` pass; the last look either way. */
+async function until(ctx: ConductorContext, t: SubmitTiming, ms: number, done: (l: Look) => boolean): Promise<{ ok: boolean; last: Look }> {
+  const end = Date.now() + ms
+  let last = await look(ctx)
+  while (!done(last)) {
+    if (Date.now() >= end) return { ok: false, last }
+    await t.sleep(t.pollMs)
+    last = await look(ctx)
+  }
+  return { ok: true, last }
+}
+
+/** The screen rows a text takes in the box: what bounds the clear presses (each deletes one row). */
+function rowsOf(text: string, width: number): number {
+  return text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / width)), 0)
+}
+
+/** Empties the box, one row per press, at most 2 × rows + 1 presses. False when it did not empty (or there is no box). */
+async function clearBox(ctx: ConductorContext, t: SubmitTiming, first: Look): Promise<boolean> {
+  let box = first.seen.boxText
+  if (box === undefined) return false
+  if (box === '') return true
+  const max = 2 * rowsOf(box, first.width) + 1
+  for (let i = 0; i < max; i++) {
+    await ctx.write([{ data: CLEAR_ROW }])
+    const before = box
+    const r = await until(ctx, t, t.clearStepMs, (l) => l.seen.boxText !== before)
+    box = r.last.seen.boxText
+    if (box === '') return true
+    if (box === undefined) return false
+  }
+  return false
+}
+
+const hasBoxOrCard = (l: Look): boolean => l.seen.boxText !== undefined || 'card' in l.seen
+
+/**
+ * Submits one line of the tether's own text into Claude's prompt box: clears the box, pastes the line, waits for the box to
+ * show it, presses Enter and checks the box let it go (up to `enters` Enters); an Enter that became a newline clears the box
+ * and redoes from the paste (up to `redos` times). `submitted` only when the box was seen to let the line go.
+ */
+export async function submitLine(ctx: ConductorContext, line: string, t: SubmitTiming = SUBMIT_TIMING): Promise<SubmitResult> {
+  const unsent = (reason: UnsentReason, dirty: boolean): SubmitResult => {
+    ctx.log(`submit: não enviado (${reason}${dirty ? ', caixa suja' : ''})`)
+    return { submitted: false, reason, dirty }
+  }
+  for (let round = 0; ; round++) {
+    // 1. An empty box (a card on the screen is not a box to type into).
+    const start = await until(ctx, t, t.echoMs, hasBoxOrCard)
+    if (start.last.seen.boxText === undefined) return unsent('unreadable', round > 0)
+    if (!(await clearBox(ctx, t, start.last))) {
+      const now = (await look(ctx)).seen.boxText
+      return unsent(now === undefined ? 'unreadable' : 'not-cleared', now !== '')
+    }
+    // 2-3. The line as a bracketed paste, until the box shows exactly it.
+    await ctx.write([{ data: `${PASTE_START}${line}${PASTE_END}` }])
+    const echo = await until(ctx, t, t.echoMs, (l) => l.seen.boxText === line)
+    if (!echo.ok) {
+      // The paste may still be on its way (a frozen agent): clear presses queued behind it erase it whenever it lands.
+      await ctx.write([{ data: CLEAR_ROW.repeat(rowsOf(line, echo.last.width) + 1) }])
+      const after = await until(ctx, t, t.clearStepMs, (l) => l.seen.boxText === '')
+      return unsent('not-echoed', !after.ok)
+    }
+    // 4. Enter, until the box no longer holds the line; the line plus a newline means the Enter went into the paste.
+    let newline = false
+    for (let n = 0; n < t.enters; n++) {
+      await ctx.write([{ data: '\r' }])
+      const r = await until(ctx, t, t.enterMs, (l) => 'card' in l.seen || (l.seen.boxText !== undefined && l.seen.boxText !== line))
+      if (!r.ok) {
+        if (r.last.seen.boxText === undefined) return unsent('unreadable', true)
+        continue
+      }
+      const box = r.last.seen.boxText
+      if (box !== undefined && box.includes(line) && box.includes('\n')) { newline = true; break }
+      return { submitted: true }
+    }
+    if (!newline) return unsent('not-taken', true)
+    if (round >= t.redos) return unsent('newline', !(await clearBox(ctx, t, await look(ctx))))
+    ctx.log(`submit: o Enter virou quebra de linha; refazendo (${round + 1}/${t.redos})`)
+  }
+}
+
+const fromSubmit = (r: SubmitResult): Submitted =>
+  r.submitted ? { value: undefined, proven: true } : { value: undefined, proven: false, unsent: { reason: r.reason, dirty: r.dirty } }
 
 /** The digit an `answer` choice means on this card. */
 function digitFor(seen: Extract<Seen, { card: unknown }>, choice: string): string | 'esc' {
@@ -118,10 +254,11 @@ export const claudeConductor: Conductor = {
     ctx.log('boot: o prompt não apareceu a tempo')
   },
 
-  async send(ctx: ConductorContext, text: string): Promise<Proven<void>> {
-    const chunks = sendChunks(text)
+  async send(ctx: ConductorContext, text: string): Promise<Submitted> {
+    const plan = sendPlan(text)
     refuseOverCard(await seeScreen(ctx), 'enviar texto')
-    await ctx.write(chunks)
+    if ('line' in plan) return fromSubmit(await submitLine(ctx, plan.line))
+    await ctx.write(plan.chunks)
     return { value: undefined, proven: true }
   },
 
@@ -146,15 +283,17 @@ export const claudeConductor: Conductor = {
     return { value: undefined, proven: seen.kind !== 'question' || what !== 'esc' }
   },
 
-  /** `/name args`, typed as a line. The tether only types it: what the command does is the agent's to check. */
-  async command(ctx: ConductorContext, name: string, args?: string): Promise<Proven<void>> {
+  /**
+   * `/name args`, submitted as a line (`submitLine`): `proven` only when the box was seen to let it go, else `unsent` says why.
+   * The tether only types it: what the command does is the agent's to check.
+   */
+  async command(ctx: ConductorContext, name: string, args?: string): Promise<Submitted> {
     if (!/^[A-Za-z][\w:.-]*$/.test(name)) throw new ConductError('bad-request', `comando inválido: ${JSON.stringify(name)}`)
     if (args !== undefined && /[\r\n\x1b]/.test(args)) throw new ConductError('bad-request', 'os argumentos do comando têm de caber numa linha')
     const seen = await seeScreen(ctx)
     refuseOverCard(seen, `rodar /${name}`)
     const line = `/${name}${args ? ` ${args}` : ''}`
-    await ctx.write([{ data: line }, { data: '\r', waitMs: ENTER_DELAY_MS }])
-    return { value: undefined, proven: true }
+    return fromSubmit(await submitLine(ctx, line))
   },
 
   async detect(ctx: ConductorContext): Promise<Detected> {

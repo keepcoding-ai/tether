@@ -2,7 +2,7 @@
 // context that records what is written (the gate's side is the daemon's, proven in the E2E). No process, no daemon, no LLM.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { claudeConductor, sendChunks } from '../../extensions/conductor-claude/conductor.ts'
+import { claudeConductor, sendPlan, submitLine, SUBMIT_TIMING, type Submitted } from '../../extensions/conductor-claude/conductor.ts'
 import { manifest } from '../../extensions/conductor-claude/daemon.ts'
 import { readClaudeScreen } from '../../extensions/conductor-claude/screen.ts'
 import type { ConductorContext, ScreenText } from '../../extensions/for-agents/conductor-api.ts'
@@ -136,6 +136,38 @@ function fakeCtx(screens: string[][], files: Record<string, string> = {}): { ctx
   }
   return { ctx, writes, keys }
 }
+// A Claude prompt box that reacts to the bytes: Ctrl+E Ctrl+U deletes one row, a bracketed paste lands in the box (or not, with
+// `echo: false`), and each Enter does what `enters` says (default: submits, the box empties).
+const PS = '\x1b[200~'
+const PE = '\x1b[201~'
+const CLR = '\x05\x15'
+const FAST = { ...SUBMIT_TIMING, pollMs: 1, echoMs: 40, enterMs: 20, clearStepMs: 10 }
+function boxSim(o: { box?: string; echo?: boolean; enters?: ('submit' | 'newline' | 'ignore')[]; busy?: boolean } = {}): { ctx: ConductorContext; writes: string[]; box: () => string } {
+  let box = o.box ?? ''
+  let enter = 0
+  const writes: string[] = []
+  const foot = o.busy ? '  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt' : FOOT
+  const { ctx } = fakeCtx([IDLE])
+  ctx.screen = async (): Promise<ScreenText> => {
+    const rows = box.split('\n').map((r, i) => (i === 0 ? (r === '' ? '❯' : `❯ ${r}`) : `  ${r}`))
+    return { screen: [...HEAD337, R100, ...rows, R100, foot], history: [], cols: 100, rows: 30, end: 0 }
+  }
+  ctx.write = async (chunks) => {
+    for (const { data } of chunks) {
+      writes.push(data)
+      if (data.startsWith(CLR)) {
+        for (let n = data.length / CLR.length; n > 0; n--) { const rows = box.split('\n'); rows.pop(); box = rows.join('\n') }
+      } else if (data.startsWith(PS)) {
+        if (o.echo !== false) box += data.slice(PS.length, -PE.length)
+      } else if (data === '\r') {
+        const what = o.enters?.[enter++] ?? 'submit'
+        if (what === 'submit') box = ''
+        else if (what === 'newline') box += '\n'
+      }
+    }
+  }
+  return { ctx, writes, box: () => box }
+}
 const codeOf = async (p: Promise<unknown>): Promise<string | undefined> => p.then(() => undefined, (e: { code?: string }) => e.code)
 
 describe('conductor-claude: the acts', () => {
@@ -150,15 +182,18 @@ describe('conductor-claude: the acts', () => {
     assert.deepEqual(claudeConductor.capabilities.map((c) => c.id), ['send', 'interrupt', 'answer', 'command'])
   })
 
-  test('send: one line is the text, then Enter 150 ms later in its own write; several lines are a bracketed paste, 400 ms, Enter', async () => {
-    assert.deepEqual(sendChunks('olá'), [{ data: 'olá' }, { data: '\r', waitMs: 150 }])
-    assert.deepEqual(sendChunks('a\nb\n'), [{ data: '\x1b[200~a\rb\x1b[201~' }, { data: '\r', waitMs: 400 }])
-    assert.deepEqual(sendChunks('x\x1b[201~y'), [{ data: 'x[201~y' }, { data: '\r', waitMs: 150 }], 'an escape in the text never reaches the terminal')
-    assert.throws(() => sendChunks('  \n'), { code: 'bad-request' })
+  test('send: one line is submitted through the box; several lines are a bracketed paste, 400 ms, Enter', async () => {
+    assert.deepEqual(sendPlan('olá'), { line: 'olá' })
+    assert.deepEqual(sendPlan('a\nb\n'), { chunks: [{ data: '\x1b[200~a\rb\x1b[201~' }, { data: '\r', waitMs: 400 }] })
+    assert.deepEqual(sendPlan('x\x1b[201~y'), { line: 'x[201~y' }, 'an escape in the text never reaches the terminal')
+    assert.throws(() => sendPlan('  \n'), { code: 'bad-request' })
     const f = fakeCtx([IDLE])
     const r = await claudeConductor.send!(f.ctx, 'um\ndois')
     assert.equal(r.proven, true)
     assert.equal(f.writes.length, 2)
+    const one = boxSim()
+    assert.deepEqual(await claudeConductor.send!(one.ctx, 'olá'), { value: undefined, proven: true })
+    assert.deepEqual(one.writes, [`${PS}olá${PE}`, '\r'])
   })
 
   test('send and command write nothing over a card', async () => {
@@ -199,14 +234,51 @@ describe('conductor-claude: the acts', () => {
     assert.deepEqual(f.keys, [{ keys: ['esc'] }])
   })
 
-  test('command: the slash line, then Enter; the same proven for every name, busy or idle', async () => {
-    const f = fakeCtx([IDLE])
+  test('command: the slash line pasted, Enter once the box shows it, proven when the box let it go (idle or busy)', async () => {
+    const f = boxSim()
     assert.deepEqual(await claudeConductor.command!(f.ctx, 'compact'), { value: undefined, proven: true })
-    assert.deepEqual(f.writes, [{ data: '/compact' }, { data: '\r', waitMs: 150 }])
-    assert.equal((await claudeConductor.command!(fakeCtx([BUSY]).ctx, 'compact')).proven, true)
-    assert.equal((await claudeConductor.command!(fakeCtx([BUSY]).ctx, 'clear')).proven, true)
-    assert.equal((await claudeConductor.command!(fakeCtx([IDLE]).ctx, 'model', 'haiku')).proven, true)
+    assert.deepEqual(f.writes, [`${PS}/compact${PE}`, '\r'])
+    const b = boxSim({ busy: true })
+    assert.equal((await claudeConductor.command!(b.ctx, 'model', 'haiku')).proven, true)
+    assert.deepEqual(b.writes, [`${PS}/model haiku${PE}`, '\r'])
     assert.equal(await codeOf(claudeConductor.command!(fakeCtx([IDLE]).ctx, '../x')), 'bad-request')
+  })
+
+  test('submit: a leftover of the tether in the box is cleared first, one row per Ctrl+E Ctrl+U; never Ctrl+C or Esc', async () => {
+    const f = boxSim({ box: 'old\nleftover' })
+    assert.deepEqual(await submitLine(f.ctx, '/compact', FAST), { submitted: true })
+    assert.deepEqual(f.writes, [CLR, CLR, `${PS}/compact${PE}`, '\r'])
+    assert.equal(f.writes.some((w) => w.includes('\x03') || w === '\x1b'), false)
+  })
+
+  test('submit: an Enter that became a newline is cleared and redone from the paste', async () => {
+    const f = boxSim({ enters: ['newline'] })
+    const line = '/compact Also retain the decisions and the paths of context-x.md please'
+    assert.deepEqual(await submitLine(f.ctx, line, FAST), { submitted: true })
+    assert.deepEqual(f.writes, [`${PS}${line}${PE}`, '\r', CLR, CLR, `${PS}${line}${PE}`, '\r'])
+    assert.equal(f.box(), '')
+  })
+
+  test('submit: the box never shows the line -> unsent, no Enter, blind clears queued behind the paste', async () => {
+    const f = boxSim({ echo: false })
+    assert.deepEqual(await submitLine(f.ctx, '/compact', FAST), { submitted: false, reason: 'not-echoed', dirty: false })
+    assert.equal(f.writes.includes('\r'), false)
+    assert.equal(f.writes.at(-1), CLR.repeat(2))
+    const r = await claudeConductor.command!(boxSim({ echo: false }).ctx, 'compact') as Submitted
+    assert.deepEqual(r, { value: undefined, proven: false, unsent: { reason: 'not-echoed', dirty: false } })
+  })
+
+  test('submit: the Enter never taken after 3 tries -> unsent and the box left dirty', async () => {
+    const f = boxSim({ enters: ['ignore', 'ignore', 'ignore', 'ignore'] })
+    assert.deepEqual(await submitLine(f.ctx, '/compact', FAST), { submitted: false, reason: 'not-taken', dirty: true })
+    assert.equal(f.writes.filter((w) => w === '\r').length, 3)
+    assert.equal(f.box(), '/compact')
+  })
+
+  test('submit: every Enter a newline through every redo -> unsent newline, the box cleared', async () => {
+    const f = boxSim({ enters: ['newline', 'newline', 'newline'] })
+    assert.deepEqual(await submitLine(f.ctx, '/compact', FAST), { submitted: false, reason: 'newline', dirty: false })
+    assert.equal(f.writes.filter((w) => w.startsWith(PS)).length, 3)
   })
 
   test('detect: card, question, idle (also after an interrupt), busy, dialog', async () => {
