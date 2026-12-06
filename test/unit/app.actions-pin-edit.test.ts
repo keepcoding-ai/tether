@@ -62,6 +62,21 @@ test('drop on a strip (no gap): reorders and never names a side; alone, nowhere 
   assert.equal(pinDropAt([strip[0]!], 'a', 10), undefined)
 })
 
+test('drop on a menu strip: its spacer is the bar\'s gap, also when a side is empty', () => {
+  // Left empty: the spacer runs from the strip's start to the first right pin (the ⚙ is not a pin).
+  const onlyRight: PinSpot[] = [{ id: 'R1', side: 'right', left: 150, right: 180 }, { id: 'R2', side: 'right', left: 182, right: 212 }]
+  const sp = { left: 0, right: 148 }
+  assert.deepEqual(pinDropAt(onlyRight, 'R2', 20, sp), { beforeId: null, side: 'left', mark: { gap: 'left' } })
+  assert.deepEqual(pinDropAt(onlyRight, 'R2', 120, sp), { beforeId: 'R1', side: 'right', mark: { gap: 'right' } })
+  // Right empty: the spacer runs from the last left pin to the ⚙; its right half still makes the pin right, at the end.
+  const onlyLeft: PinSpot[] = [{ id: 'L1', side: 'left', left: 0, right: 30 }, { id: 'L2', side: 'left', left: 32, right: 62 }]
+  const sp2 = { left: 64, right: 200 }
+  assert.deepEqual(pinDropAt(onlyLeft, 'L1', 190, sp2), { beforeId: null, side: 'right', mark: { gap: 'right' } })
+  assert.deepEqual(pinDropAt(onlyLeft, 'L1', 70, sp2), { beforeId: null, side: 'left', mark: { gap: 'left' } })
+  // Among the left pins: left, in the drop's order.
+  assert.deepEqual(pinDropAt(onlyLeft, 'L2', 5, sp2), { beforeId: 'L1', side: 'left', mark: { id: 'L1', edge: 'before' } })
+})
+
 test('a drop written by movePin lands where pinDropAt said, in the side\'s own order', () => {
   // Stored order mixes the sides: R1 L1 R2 L2. The bar draws L1 L2 | R1 R2.
   const doc: MenuStateDocInput = { version: 1, menus: { s: { pins: [{ id: 'R1' }, { id: 'L1', side: 'left' }, { id: 'R2' }, { id: 'L2', side: 'left' }] } } }

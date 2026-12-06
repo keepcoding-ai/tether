@@ -1,4 +1,4 @@
-// Dragging a pin of an action bar or of a menu's strip to reorder it (and, on a bar, to change its side). The drag starts
+// Dragging a pin of an action bar or of a menu's strip to reorder it and to change its side. The drag starts
 // only past DRAG_THRESHOLD, so a click still runs the action; the click that ends a drag is swallowed. Where the pin lands
 // is shared/actions/pin-edit.ts pinDropAt; while dragging, the landing place is marked with `data-drop` (styles.css).
 import { DRAG_THRESHOLD, pinDropAt, type PinDrop, type PinSide, type PinSpot } from '../shared/actions/index.ts'
@@ -8,7 +8,7 @@ export interface PinDragOptions {
   container: HTMLElement
   /** Whether the level lets the pins move now (`reorder`). */
   enabled(): boolean
-  /** The bar's elastic space between its sides; none in a menu's strip (the side never changes there). */
+  /** The elastic space between the sides (the bar's `.ab-sp`, the menu strip's `.ctx-pins-sp`); without it the side never changes. */
   gap?(): HTMLElement | undefined
   drop(id: string, beforeId: string | null, side?: PinSide): void
 }

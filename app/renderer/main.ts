@@ -4357,6 +4357,7 @@ function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem
     bar.append(hint)
   }
   const sides = stripBySide(pins)
+  const sp = document.createElement('div'); sp.className = 'ctx-pins-sp'
   for (const pin of [...sides.left, ...sides.right]) {
     const { item } = pin
     const b = pinButton({
@@ -4369,11 +4370,12 @@ function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem
     }))
     b.dataset.id = pin.id
     b.dataset.side = pin.side
-    // The first pin of the right side takes the free space on its left (a class set here, no selector over the siblings).
-    if (pin === sides.right[0]) b.classList.add('ctx-pin-right-start')
+    // The elastic space between the sides sits before the first right pin: it is the drop target the bar's gap is.
+    if (pin === sides.right[0]) bar.append(sp)
     bar.append(b)
   }
-  if (edit) attachPinDrag({ container: bar, enabled: () => edit.customization.reorder, drop: (id, beforeId) => { void applyMovePin(edit.surface, id, beforeId, undefined, edit.preset) } })
+  if (!sp.isConnected && pins.length > 0) bar.append(sp)
+  if (edit) attachPinDrag({ container: bar, enabled: () => edit.customization.reorder, gap: () => sp, drop: (id, beforeId, side) => { void applyMovePin(edit.surface, id, beforeId, side, edit.preset) } })
   if (settings) {
     const gear = document.createElement('button'); gear.type = 'button'; gear.className = 'ctx-pins-gear'
     gear.title = 'Ações rápidas…'; gear.setAttribute('aria-label', 'Ações rápidas…')
