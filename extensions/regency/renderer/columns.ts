@@ -631,12 +631,13 @@ const DESK_KIND: Record<TreeDeskRow['kind'], { icon: string; tip: string }> = {
   drawer: { icon: 'tray', tip: 'Gaveta' },
 }
 
-function ownerSeal(name: string, what: string): HTMLElement {
+function ownerSeal(name: string, what: string, slotId?: string): HTMLElement {
   const s = el('span', 'rg-own')
   // The crown alone says "owner": the tooltip and the screen reader say whose ("de conferente").
   s.title = `de ${name} · dono ${what}`
   s.setAttribute('aria-label', s.title)
-  s.append(icon('crown-simple'), el('span', '', name))
+  // The owner is drawn by the shared identity, ringed (the crown); without its slot id the crown glyph stays.
+  s.append(slotId ? markOf(identityOf({ kind: '', name, seed: slotId }), { crown: true }) : icon('crown-simple'), el('span', '', name))
   return s
 }
 
@@ -665,7 +666,7 @@ function deskRow(d: TreeDeskRow, effort?: Pick<Summary, 'id' | 'title' | 'status
     el('span', 'rg-dn', d.name),
   )
   if (effort) r.append(effortDeskSeal(effort))
-  if (d.owner) r.append(ownerSeal(d.owner, 'da mesa'))
+  if (d.owner) r.append(ownerSeal(d.owner, 'da mesa', d.ownerId))
   const n = el('span', 'rg-n2', `${d.paneCount} guia${d.paneCount === 1 ? '' : 's'}${d.asleep ? ' · hibernando' : ''}`)
   // Only a desk of the queue sleeps; Browser and the drawer have the menu alone ("Ir até a mesa").
   const sleep: RowAct[] = d.kind !== 'queue' ? [] : d.asleep
@@ -730,10 +731,10 @@ function paneRow(p: TreePaneRow | AgentPaneRow, ctx: ColumnsContext, group?: Age
     r.append(glyph(p.icon, p.type), el('span', 'rg-gn', p.title))
   }
   if ('deskName' in p) r.append(deskBadge(p.deskName, p.deskColor))
-  else if (p.ownerBadge) r.append(ownerSeal(p.ownerBadge, 'da guia'))
+  else if (p.ownerBadge) r.append(ownerSeal(p.ownerBadge, 'da guia', p.ownerBadgeId))
   if (group?.inDeskOf) {
     // Short on the line, as the desk row draws its owner (the crown says "owner"), whole in the tooltip.
-    const seal = ownerSeal(group.inDeskOf, 'da mesa')
+    const seal = ownerSeal(group.inDeskOf, 'da mesa', group.inDeskOfId)
     seal.title = `Esta guia está numa mesa de ${group.inDeskOf}`
     seal.setAttribute('aria-label', seal.title)
     r.append(seal)

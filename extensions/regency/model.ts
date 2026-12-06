@@ -230,6 +230,8 @@ export interface TreePaneRow {
   identity?: Identity
   /** The owner's name, only when it differs from the desk's owner. */
   ownerBadge?: string
+  /** The slot id of `ownerBadge`: what the shared identity piece is drawn from. */
+  ownerBadgeId?: string
 }
 
 export interface TreeDeskRow {
@@ -244,10 +246,12 @@ export interface TreeDeskRow {
   /** Empty when collapsed. */
   panes: TreePaneRow[]
   owner?: string
+  /** The slot id of `owner`. */
+  ownerId?: string
 }
 
 /** A pane in the by-agent view: it also says the desk it sits in. */
-export interface AgentPaneRow extends Omit<TreePaneRow, 'ownerBadge'> {
+export interface AgentPaneRow extends Omit<TreePaneRow, 'ownerBadge' | 'ownerBadgeId'> {
   deskName: string
   deskColor: string
 }
@@ -271,6 +275,8 @@ export interface AgentGroupRow {
   self?: AgentPaneRow
   /** Another agent's name, when this agent's pane sits in a desk (or is a pane) that agent owns. */
   inDeskOf?: string
+  /** The slot id of `inDeskOf`. */
+  inDeskOfId?: string
 }
 
 /** An ended session (only sessions, never notes or previews). */
@@ -597,7 +603,7 @@ function stateOf(pane: RawPane, deskAsleep: boolean): ReturnType<typeof paneStat
   return paneStateOf({ attention: pane.attention, busy: pane.busy, asleep: pane.asleep, exited: pane.exited, deskAsleep })
 }
 
-function paneRow(input: RegencyInput, deskId: string, pane: RawPane, deskAsleep: boolean): Omit<TreePaneRow, 'ownerBadge'> {
+function paneRow(input: RegencyInput, deskId: string, pane: RawPane, deskAsleep: boolean): Omit<TreePaneRow, 'ownerBadge' | 'ownerBadgeId'> {
   const agent = agentOf(input, pane.id)
   const { state, mark } = stateOf(pane, deskAsleep)
   return {
@@ -676,20 +682,20 @@ export function treeOf(input: RegencyInput): TreeDeskRow[] {
     const panes: TreePaneRow[] = collapsed ? [] : shown.map(pane => {
       const own = input.owners.pane[pane.id]
       const differs = own !== undefined && own.id !== deskOwner?.id
-      return { ...paneRow(input, desk.id, pane, desk.asleep), ...(differs ? { ownerBadge: own.name } : {}) }
+      return { ...paneRow(input, desk.id, pane, desk.asleep), ...(differs ? { ownerBadge: own.name, ownerBadgeId: own.id } : {}) }
     })
     rows.push({
       target: { kind: 'desk' as const, id: desk.id }, name: desk.name, color: desk.color, kind: desk.kind,
       ...(desk.icon !== undefined ? { icon: desk.icon } : {}),
       asleep: desk.asleep, collapsed, paneCount: shown.length, panes,
-      ...(deskOwner ? { owner: deskOwner.name } : {}),
+      ...(deskOwner ? { owner: deskOwner.name, ownerId: deskOwner.id } : {}),
     })
   }
   return rows
 }
 
 interface AgentEntry { row: AgentPaneRow; raw: RawPane; deskHit: boolean; deskAsleep: boolean }
-interface AgentBucket { id: string; name: string; self?: AgentEntry; inDeskOf?: string; kids: AgentEntry[] }
+interface AgentBucket { id: string; name: string; self?: AgentEntry; inDeskOf?: string; inDeskOfId?: string; kids: AgentEntry[] }
 
 /**
  * "Por agente": every agent alive in the tree is a group, even with nothing under it, and the group's line is the agent's own
@@ -721,7 +727,7 @@ export function agentTreeOf(input: RegencyInput): AgentGroupRow[] {
     const owner = ownerOfPane(deskId, paneId)
     const ownerBucket = owner !== undefined && owner.id !== paneId ? buckets.get(owner.id) : undefined
     if (alive.has(paneId)) {
-      if (ownerBucket) buckets.get(paneId)!.inDeskOf = ownerBucket.name
+      if (ownerBucket) { const me = buckets.get(paneId)!; me.inDeskOf = ownerBucket.name; me.inDeskOfId = owner!.id }
     } else (ownerBucket ?? you).kids.push(entry)
   }
 
@@ -741,7 +747,7 @@ export function agentTreeOf(input: RegencyInput): AgentGroupRow[] {
       group: true, target: { kind: 'agent' as const, id: b.id }, name: b.name, you: b === you, collapsed,
       paneCount: kids.length, panes: collapsed ? [] : kids.map(k => k.row),
       ...(b.self ? { self: b.self.row } : {}),
-      ...(b.inDeskOf !== undefined ? { inDeskOf: b.inDeskOf } : {}),
+      ...(b.inDeskOf !== undefined ? { inDeskOf: b.inDeskOf, inDeskOfId: b.inDeskOfId! } : {}),
     })
   }
   return out

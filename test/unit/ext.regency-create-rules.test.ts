@@ -136,7 +136,7 @@ describe('desks of "Onde"', () => {
   const owners = { desk: { d1: { id: 'a9', name: 'conferente' } }, pane: {} }
   test('only awake queue desks (with the owner), "Mesa nova…" last, the origin marked', () => {
     assert.deepEqual(deskChoices(desks, owners, 'd3'), [
-      { id: 'd1', name: 'obra', color: 'blue', owner: 'conferente' },
+      { id: 'd1', name: 'obra', color: 'blue', owner: 'conferente', ownerId: 'a9' },
       { id: 'd3', name: 'estudo', color: 'red', origin: true },
       { id: NEW_DESK, name: 'Mesa nova…', color: 'gray', isNew: true },
     ])
