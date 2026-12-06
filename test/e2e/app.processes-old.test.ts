@@ -1,8 +1,7 @@
-// The "Processos" pad and processes stopped long ago (the lifecycle of agent resources, app/shared/resource-life.ts): a process
-// down for more than 7 days stays on the board, in its agent's group after the running ones, and its row says when it expires
-// ("expira em 22 dias": tetherd purges a stopped process after the retention, `resources.retentionDays`, 30 by default);
-// "Liberar" on the group's header sends that agent's stopped processes to the Lixeira (the running one stays), and the
-// Lixeira lists them to restore or empty. Against the real app (TETHER_TEST_EXTENSIONS=1, hidden window, private home and
+// The "Processos" pad and stopped processes (the lifecycle of agent resources, app/shared/resource-life.ts): a stopped process
+// leaves the board for the closed ones; the footer counts them and says when they go ("somem em 30 dias": tetherd purges a
+// stopped process after the retention, `resources.retentionDays`, 30 by default). The closed view lists them; a row's ✕
+// takes one out (tetherd forgets it) and "Limpar" takes out the rest; the running one stays on the board. Against the real app (TETHER_TEST_EXTENSIONS=1, hidden window, private home and
 // pipe), a REAL tetherd and tether-procd; the renderer's clock is moved ahead to age the stopped processes.
 // Run: TETHER_TEST_EXTENSIONS=1 node app/build.mjs && node --test test/e2e/app.processes-old.test.ts
 import { test } from 'node:test'
@@ -17,7 +16,7 @@ import { killElectron } from './electron.ts'
 import { cleanEnv, daemonMain, launchHidden, pidAlive, root, sleep } from './browser-kit.ts'
 
 type Row = { name: string; status: string; when: string }
-type PadSnap = { visible: boolean; view: string; mode: string; trash: string; summary: string; groups: { id: string; collapsed: boolean; count: number; rows: Row[] }[] }
+type PadSnap = { visible: boolean; view: string; mode: string; footer: string; groups: { id: string; collapsed: boolean; count: number; rows: Row[] }[] }
 declare const window: {
   __tether: {
     connection(): { connected: boolean; pid?: number } | undefined
@@ -95,44 +94,32 @@ test('processes pad: down for more than 7 days says when it expires, "Liberar" s
     await until('all running', async () => { for (const n of ['old-a', 'old-b', 'live']) if ((await rowOf(n))?.status !== 'running') return false; return true })
     for (const p of JSON.parse(await ok(['proc', 'ls', '--json'])) as { pid?: number }[]) if (p.pid) seen.add(p.pid)
     for (const n of ['old-a', 'old-b']) await ok(['proc', 'stop', n])
-    await until('two stopped', async () => (await rowOf('old-a'))?.status === 'stopped' && (await rowOf('old-b'))?.status === 'stopped')
-    const owner = (await groupOf('live'))!
-    assert.equal(await groupOf('old-a'), owner, 'one agent, one group')
+    await until('two stopped, behind the footer', async () => !(await rowOf('old-a')) && !(await rowOf('old-b')) && (await pad()).footer === 'Fechados 2 · somem em 30 dias')
+    assert.equal((await rowOf('live'))?.status, 'running', 'the running one stays on the board')
+    const names = (): Promise<string[]> => ok(['proc', 'ls', '--json']).then(t => (JSON.parse(t) as { name: string }[]).map(p => p.name).sort())
 
-    // ---- 6 days down: no expiry yet ----
-    await ahead(6 * DAY)
+    // ---- the closed view: the two, with what they were and who stopped them ----
+    await win.locator(`${PAD} .rpad-foot-label`).click()
+    await until('the closed view', async () => (await pad()).mode === 'closed')
+    const row = (n: string) => win.locator(`${PAD} .rpad-closed .rpad-row[data-key="c:${n}"]`)
+    await row('old-a').waitFor()
+    assert.match((await row('old-a').locator('.rpad-sub').textContent()) ?? '', /parado/)
+    // aged 8 days, the footer still says when they go
+    await ahead(8 * DAY)
     await reshow()
-    assert.doesNotMatch((await rowOf('old-a'))!.when, /expira/)
 
-    // ---- 8 days down: still on the board, after the running one, saying when it expires ----
-    await ahead(2 * DAY)
-    await reshow()
-    await until('the expiry on the row', async () => /^parado .* · expira em 22 dias$/.test((await rowOf('old-a'))?.when ?? ''))
-    assert.doesNotMatch((await rowOf('live'))!.when, /expira/, 'a running process never expires')
-    const order = (await pad()).groups.find(g => g.id === owner)!.rows.map(r => r.name)
-    assert.deepEqual(order, ['live', 'old-a', 'old-b'], 'the running one first, then the stopped ones')
-
-    // ---- "Liberar": the stopped ones go to the Lixeira; the running one stays ----
-    const release = win.locator(`${PAD} .rpad-row.rpad-group[data-key="g:${owner}"] .rpad-release`)
-    await win.mouse.move(0, 0)
-    assert.ok(await release.isVisible(), '"Liberar" is in view without a hover')
-    await release.click()
-    await until('the stopped ones left the board', async () => !(await rowOf('old-a')) && !(await rowOf('old-b')))
-    assert.ok(await rowOf('live'), 'the running one stays')
-    assert.deepEqual((JSON.parse(await ok(['proc', 'ls', '--json'])) as { name: string }[]).map(p => p.name), ['live'])
-    await until('the Lixeira counts them', async () => (await pad()).trash === 'Lixeira · 2')
-
-    // ---- the Lixeira lists them; Restaurar brings one back, Esvaziar agora ends the other ----
-    await win.locator(`${PAD} .rpad-trash-btn`).click()
-    await win.locator(`${PAD} .rpad-trash .rpad-row`, { hasText: 'old-a' }).locator('.rpad-restore').click()
-    await until('old-a restored', async () => (JSON.parse(await ok(['proc', 'ls', '--json'])) as { name: string }[]).some(p => p.name === 'old-a'))
-    await win.locator(`${PAD} .rpad-empty-now`).click()
-    await win.locator(`${PAD} .rpad-confirm .rpad-danger`).click()
-    await until('the Lixeira is empty', async () => (await pad()).trash === 'Lixeira')
+    // ---- ✕ takes one out; "Limpar" the rest ----
+    if ((await pad()).mode !== 'closed') await win.locator(`${PAD} .rpad-foot-label`).click()
+    await row('old-a').hover()
+    await row('old-a').locator('.rpad-remove').click()
+    await until('old-a forgotten', async () => !(await names()).includes('old-a'))
+    await until('one closed', async () => (await row('old-a').count()) === 0 && (await row('old-b').count()) === 1)
+    await win.locator(`${PAD} .rpad-closed .rpad-clear`).click()
+    await until('only the running one', async () => (await names()).join() === 'live')
     await win.keyboard.press('Escape')
     await until('back in the list', async () => (await pad()).mode === 'list')
-    await until('old-a back on the board', async () => (await rowOf('old-a'))?.status === 'stopped')
-    assert.equal(await rowOf('old-b'), undefined)
+    await until('no footer', async () => (await pad()).footer === '')
+    assert.ok(await rowOf('live'))
   } finally {
     try {
       const h = await cli(['proc', 'host', '--json'])

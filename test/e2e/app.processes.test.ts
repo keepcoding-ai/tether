@@ -12,7 +12,8 @@
 //   - the ports view shows the process' port and a server outside tether as "fora do tether";
 //   - the output pane shows the output live, takes no key (typing reaches nothing), shows the new run after Reiniciar,
 //     keeps the output when moved to the drawer, and says "processo esquecido" when its process is forgotten;
-//   - Esquecer confirms on the row and sends the process to the Lixeira; Restaurar brings it back; Esvaziar agora ends it.
+//   - a stopped process leaves the board for the closed ones (the footer); "Religar" there starts it again; its ✕ forgets it
+//     (out of every agent's list) and an open output pane says "processo esquecido"; Esquecer on a live row confirms first.
 // Captures (light and dark) of the pad with the three groups, of the ports view and of the output pane go to
 // test/e2e/artifacts/processes-*.png. The teardown stops the test's host and checks by pid that nothing is left.
 // Run: TETHER_TEST_EXTENSIONS=1 node app/build.mjs && node --test test/e2e/app.processes.test.ts
@@ -33,7 +34,7 @@ import { EMPTY_TEXT, FORGET_CONFIRM } from '../../extensions/processes/proc-rule
 
 type Row = { name: string; status: string; title: string; when: string; facts: string; people: string; purpose: string; ficha: string; error: string; waiting: string; actions: string[]; confirm: string }
 type PadSnap = {
-  visible: boolean; view: string; mode: string; detail: string | null; summary: string; trash: string; empty: string; badge: { count: number } | null
+  visible: boolean; view: string; mode: string; detail: string | null; footer: string; empty: string; badge: { count: number } | null
   groups: { id: string; title: string; summary: string; rows: Row[] }[]
   ports: { port: number; listening: boolean; who: string; declared: string }[]
 }
@@ -43,6 +44,7 @@ declare const window: {
     connection(): { connected: boolean; pid?: number } | undefined
     processesPad(): PadSnap | null
     processesOpenPad(): void
+    processesMenuRun(name: string, action: string): void
     processesOutput(name: string): OutSnap | null
     processesDetail(): (OutSnap & { name: string }) | null
     processesPadExpand(owner?: string): void
@@ -172,8 +174,7 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     let v = await pad()
     assert.equal(v.visible, true)
     assert.equal(v.empty, EMPTY_TEXT)
-    assert.equal(v.summary, '0 rodando · 0 parados · 0 na lixeira')
-    assert.equal(v.trash, 'Lixeira')
+    assert.equal(v.footer, '', 'nothing closed: no footer')
     assert.equal(v.badge, null)
 
     // ---- started by the CLI: shows up without a reload, summary and groups ----
@@ -192,14 +193,22 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     await ok(['proc', 'start', 'crash', '--', 'node', fixture])
     await track('worker')
     const crash = await track('crash')
-    await until('three running', async () => (await pad()).summary.startsWith('3 rodando'))
     await win.waitForFunction(() => (document.querySelector('#pads .pad[data-pad="processes.list"] .pad-head .pad-context') as unknown as { textContent?: string } | null)?.textContent === '3 rodando')   // the header's context
 
     // ---- Parar and Iniciar by the buttons: "você (pelo app)" ----
     await click('worker', 'stop')
-    await until('worker stopped', async () => (await statusOf('worker')) === 'stopped')
+    await until('worker stopped: off the board, behind the footer', async () => (await proc('worker'))?.status === 'stopped' && !(await rowOf('worker')) && (await pad()).footer.startsWith('Fechados 1 '))
     assert.equal((await history('worker')).filter(e => e.kind === 'stop-requested').at(-1)?.by?.kind, 'app')
-    await click('worker', 'start')
+    await win.locator(`${PAD} .rpad-foot-label`).click()
+    const workerClosed = win.locator(`${PAD} .rpad-closed .rpad-row[data-key="c:worker"]`)
+    await workerClosed.waitFor()
+    assert.match((await workerClosed.locator('.rpad-sub').textContent()) ?? '', /parado por você/, 'who stopped it')
+    await workerClosed.hover()
+    await workerClosed.locator('[data-act="start"]').click()
+    await until('worker started again', async () => (await proc('worker'))?.status === 'running')
+    await win.keyboard.press('Escape')
+    await until('back in the list', async () => (await pad()).mode === 'list')
+    await until('worker back on the board', async () => !!(await rowOf('worker')))
     await until('worker running again', async () => (await statusOf('worker')) === 'running')
     const started = (await history('worker')).filter(e => e.kind === 'started').at(-1)!
     assert.equal(started.by?.kind, 'app')
@@ -207,7 +216,7 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     await track('worker')
     await until('worker row says "iniciado por você"', async () => (await rowOf('worker'))?.people.includes('iniciado por você'))
     await click('worker', 'stop')
-    await until('worker stopped', async () => (await statusOf('worker')) === 'stopped')
+    await until('worker stopped', async () => (await proc('worker'))?.status === 'stopped' && !(await rowOf('worker')))
 
     // ---- killed from outside, with the pad hidden: "Pedem atenção" with its code, the badge counts 1, seeing clears it ----
     await win.evaluate(() => window.__tether.togglePad('processes.list'))
@@ -226,7 +235,7 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     assert.equal(v.groups[0]?.title, 'Pedem atenção', '"Pedem atenção" is the first group')
     assert.equal(await groupOf('crash'), 'attention')
     assert.equal((await proc('crash'))!.attention, true)
-    assert.match(v.summary, /^1 rodando · 2 parados · 0 na lixeira/)
+    assert.equal(v.footer, 'Fechados 1 · somem em 30 dias', 'worker is closed; crash waits for a look on the board')
     // opening it is the look: the detail (card and output) inside the pad; the notice clears and the row goes to its agent
     await click('crash', 'output')
     await until('the detail of crash', async () => { const p = await pad(); return p.mode === 'detail' && p.detail === 'crash' })
@@ -234,7 +243,7 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     await until('badge cleared by seeing it', async () => (await pad()).badge === null)
     await until('attention cleared in tetherd', async () => !(await proc('crash'))!.attention)
     await back()
-    await until('crash left "Pedem atenção"', async () => { const g = await groupOf('crash'); return g !== undefined && g !== 'attention' })
+    await until('crash left the board for the closed ones', async () => (await groupOf('crash')) === undefined && (await pad()).footer.startsWith('Fechados 2 '))
     v = await pad()
     assert.ok(!v.groups.some(g => g.id === 'attention'), 'no notice left: no "Pedem atenção"')
 
@@ -259,7 +268,7 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     await win.evaluate(() => window.__tether.processesOpenPad())
     await win.locator(`${PAD} .rpad-detail .rpad-back`).click()
     await until('back in the list', async () => (await pad()).mode === 'list')
-    await menuRow('crash', 'processes.pane')
+    await win.evaluate(() => window.__tether.processesMenuRun('crash', 'pane'))
     await until('output pane shows crash', async () => (await output('crash')) !== null)
     await win.evaluate(() => { window.__tether.closePanel('process:web'); window.__tether.closePanel('process:crash') })
     await until('output panes closed', async () => (await output('web')) === null && (await output('crash')) === null)
@@ -347,44 +356,28 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     await until('pane in the drawer', async () => (await win.evaluate(() => window.__tether.drawer())).panes.includes('process:web'))
     await until('output kept after the move', async () => { const x = await output('web'); return x && x.text.includes('pronto') && /tick \d+/.test(x.text) })
 
-    // ---- Esquecer confirms on the row and goes to the Lixeira; a forgotten process' pane says so; Restaurar, Esvaziar agora ----
+    // ---- Esquecer on a live row confirms first; a closed row's ✕ forgets; a forgotten process' pane says so ----
     await win.evaluate(() => window.__tether.processesOpenPad())
-    await menuRow('worker', 'processes.pane')
+    await menuRow('web', 'processes.forget')
+    const confirmRow = await until('confirmation on the row', async () => { const r = await rowOf('web'); return r?.confirm ? r : undefined })
+    assert.equal(confirmRow.confirm, FORGET_CONFIRM)
+    assert.deepEqual(confirmRow.actions, [], 'the confirmation takes the place of the actions')
+    await click('web', 'forget-no')
+    await until('the confirmation undone', async () => !(await rowOf('web'))?.confirm)
+    assert.ok(await proc('web'), 'nothing forgotten without the confirmation')
+    await win.evaluate(() => window.__tether.processesMenuRun('worker', 'pane'))
     await until('worker pane', async () => (await output('worker')) !== null)
     await win.evaluate(() => window.__tether.processesOpenPad())
-    const forgetWorker = async (): Promise<void> => {
-      await menuRow('worker', 'processes.forget')
-      const confirmRow = await until('confirmation on the row', async () => { const r = await rowOf('worker'); return r?.confirm ? r : undefined })
-      assert.equal(confirmRow.confirm, FORGET_CONFIRM)
-      assert.deepEqual(confirmRow.actions, [], 'the confirmation takes the place of the actions')
-      assert.ok(await proc('worker'), 'nothing forgotten before the confirmation')
-      await click('worker', 'forget-yes')
-      await until('worker gone from the pad', async () => !(await rowOf('worker')))
-      assert.equal(await proc('worker'), undefined, 'out of every agent\'s list')
-      await until('the Lixeira counts it', async () => (await pad()).trash === 'Lixeira · 1')
-    }
-    await forgetWorker()
+    await win.locator(`${PAD} .rpad-foot-label`).click()
+    const workerRow = win.locator(`${PAD} .rpad-closed .rpad-row[data-key="c:worker"]`)
+    await workerRow.hover()
+    await workerRow.locator('.rpad-remove').click()
+    await until('worker forgotten', async () => (await proc('worker')) === undefined)
+    await until('worker gone from the closed view', async () => (await workerRow.count()) === 0)
     await until('the pane says forgotten', async () => (await output('worker'))?.forgotten)
     assert.match((await output('worker')).card, /processo esquecido/)
-    assert.match((await pad()).summary, /· 1 na lixeira/)
-    await win.locator(`${PAD} .rpad-trash-btn`).click()
-    await win.locator(`${PAD} .rpad-trash .rpad-row`, { hasText: 'worker' }).locator('.rpad-restore').click()
-    await until('worker back on the board', async () => (await proc('worker'))?.status === 'stopped')
-    await until('the pane follows it back', async () => (await output('worker'))?.forgotten === false)
     await win.keyboard.press('Escape')
     await until('back in the list', async () => (await pad()).mode === 'list')
-    await until('worker back in the pad', async () => !!(await rowOf('worker')))
-    await forgetWorker()
-    await win.locator(`${PAD} .rpad-trash-btn`).click()
-    await win.locator(`${PAD} .rpad-empty-now`).click()
-    await win.locator(`${PAD} .rpad-confirm .rpad-danger`).click()
-    await until('the Lixeira is empty', async () => (await pad()).trash === 'Lixeira')
-    await win.keyboard.press('Escape')
-    await until('back in the list', async () => (await pad()).mode === 'list')
-    // the next process event pushes the counts again: the emptied Lixeira stays empty (no count kept from before)
-    await ok(['proc', 'note', 'crash', '--purpose', 'depois de esvaziar'])
-    await until('the event reached the row', async () => (await rowOf('crash'))?.purpose === 'depois de esvaziar')
-    assert.equal((await pad()).trash, 'Lixeira', 'an event after Esvaziar brings no old count back')
 
     // ---- the feed (the Regency's "Sistema"): the list without env, the record on another desk, a peek with no tab, stop and start ----
     const feed = (op: string, name?: string, arg?: Record<string, unknown>): Promise<EmbedAnswer> => win.evaluate(a => window.__tether.processesEmbed(a.op, a.name, a.arg), { op, name, arg })

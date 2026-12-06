@@ -4,8 +4,8 @@
 // independent of the machine:
 //   A. rows in the pad's DOM ≤ 2 × the rows its viewport shows, with every group open, at the top, the middle and the end;
 //   B. a tab the person takes (one record's state word changes to "com você") binds at most 2 rows and creates none;
-//   C. "Liberar" of an owner's 50 closed tabs: they leave the list for the Lixeira (header and Lixeira count them), and the list
-//      binds no more rows than the viewport shows twice; "Restaurar" brings one back.
+//   C. the 500 closed tabs are out of the list, behind the footer "Fechados 500": the closed view is virtual too (its DOM holds
+//      the rows in view), a row's ✕ releases that one tab, and Esc goes back to the list.
 // Times (the pad's first fill, the gestures) are printed, never asserted.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -23,7 +23,7 @@ import { killElectron } from './electron.ts'
 import { daemonMain, inBrowser, launchHidden, pidAlive, root, sleep } from './browser-kit.ts'
 
 type Row = { key: string; kind: string; owner?: string; name?: string; summary?: string; open?: boolean; id?: string; state?: string; title?: string; sub?: string; badge?: string }
-type PadView = { state: string; header: string; trash: string; view: ResourcePadTestView; rows: Row[] }
+type PadView = { state: string; header: string; footer: string; view: ResourcePadTestView; rows: Row[] }
 declare const window: {
   __tether: {
     connection(): { connected: boolean; pid?: number } | undefined
@@ -99,21 +99,21 @@ test('perf: the Browser pad with 500 closed and 40 open tabs keeps the DOM to th
     let last: PadView | undefined
     await win.evaluate(() => window.__tether.browserPadOpen())
     await win.waitForSelector(`${PAD} .rpad`)
-    let v = await until('the header counts 40 open and 500 closed, one row per agent', async () => {
+    let v = await until('40 open in the list, 500 closed behind the footer, one row per agent', async () => {
       const x = await pad()
       last = x
-      return /^40 abertas · 500 fechadas · 0 na lixeira/.test(x.header) && x.view.rows === OPEN_OWNERS + CLOSED_OWNERS ? x : undefined
+      return x.header === '40 abertas' && x.view.closed === 500 && x.view.rows === OPEN_OWNERS ? x : undefined
     }).catch(e => { throw new Error(`${(e as Error).message}: ${JSON.stringify({ header: last?.header, view: last?.view })}`) })
     console.log(`pad filled in ${Date.now() - t0} ms: ${v.header}`)
-    assert.equal(v.view.rows, OPEN_OWNERS + CLOSED_OWNERS, 'collapsed by default: one row per agent')
+    assert.equal(v.view.rows, OPEN_OWNERS, 'collapsed by default: one row per agent with open tabs')
     assert.equal(v.rows[0]!.kind, 'group')
-    assert.match(v.rows.find(r => r.owner === 'opener-0')!.summary!, /^10 abertas$/)
-    assert.ok(v.rows.findIndex(r => r.owner?.startsWith('opener-')) < v.rows.findIndex(r => r.owner?.startsWith('closer-')), 'groups with open tabs first')
+    assert.ok(!v.rows.some(r => r.owner?.startsWith('closer-')), 'an agent with only closed tabs has no group in the list')
+    assert.equal(v.footer, 'Fechados 500 · somem em 30 dias')
 
     // ---- A. every group open: the DOM holds the rows in view, wherever the scroll is ----
     for (const r of v.rows) await win.evaluate(o => window.__tether.browserPadExpand(o), r.owner!)
-    v = await until('every group open', async () => { const x = await pad(); return x.view.expanded.length === OPEN_OWNERS + CLOSED_OWNERS && x.view.rows > OPEN_OWNERS + CLOSED_OWNERS ? x : undefined })
-    const total = OPEN_OWNERS + CLOSED_OWNERS + OPEN_OWNERS * PER_OPEN + CLOSED_OWNERS * PER_CLOSED
+    v = await until('every group open', async () => { const x = await pad(); return x.view.expanded.length === OPEN_OWNERS && x.view.rows > OPEN_OWNERS ? x : undefined })
+    const total = OPEN_OWNERS + OPEN_OWNERS * PER_OPEN
     const scrollTo = async (where: 'middle' | 'end'): Promise<void> => {
       await win.evaluate(w => {
         const s = document.querySelector<HTMLElement>('#pads [data-pad="browser.tabs"] .rpad-list > .rpad-scroller')!
@@ -152,30 +152,19 @@ test('perf: the Browser pad with 500 closed and 40 open tabs keeps the DOM to th
     assert.equal(takeStats.created, 0, 'no row created for a change in place')
     assert.ok(takeStats.bound <= 2, `a take binds ${takeStats.bound} rows`)
 
-    // ---- C. "Liberar" an owner's 50 closed tabs; "Restaurar" one ----
-    // closer-0's group comes after the four open groups and their 40 rows: scrolled into view, as the person would.
-    await win.evaluate(top => { document.querySelector<HTMLElement>('#pads [data-pad="browser.tabs"] .rpad-list > .rpad-scroller')!.scrollTop = top }, (OPEN_OWNERS + OPEN_OWNERS * PER_OPEN) * 28)
-    await until('closer-0 in view', async () => (await pad()).rows.some(r => r.key === 'g:closer-0'))
-    await sleep(300)
-    await pad(true)
+    // ---- C. the closed view: virtual, ✕ releases one, Esc back ----
     t0 = Date.now()
-    await win.evaluate(() => {
-      const row = document.querySelector<HTMLElement>('#pads [data-pad="browser.tabs"] .rpad-row[data-key="g:closer-0"]')!
-      row.querySelector<HTMLButtonElement>('.rpad-release')!.click()
-    })
-    v = await until('50 in the Lixeira', async () => { const x = await pad(); return /450 fechadas · 50 na lixeira/.test(x.header) && !x.rows.some(r => r.id?.startsWith('closed-0-')) ? x : undefined })
-    console.log(`release of 50: ${Date.now() - t0} ms, stats ${JSON.stringify(v.view.stats)}`)
-    assert.equal(v.trash, 'Lixeira · 50')
-    assert.ok(v.view.stats.bound <= 2 * v.view.visible, `the release binds ${v.view.stats.bound} rows for ${v.view.visible} visible`)
-    assert.ok(v.view.rows <= 2 * v.view.visible)
+    await win.locator(`${PAD} .rpad-foot-label`).click()
+    v = await until('the closed view lists them', async () => { const x = await pad(); return x.view.mode === 'closed' && x.view.closedRows > 0 ? x : undefined })
+    console.log(`closed view: ${Date.now() - t0} ms, ${v.view.closedRows} rows in the DOM for ${v.view.closed}`)
+    assert.ok(v.view.closedRows <= 2 * v.view.visible + 2, `the closed view holds ${v.view.closedRows} rows for ${v.view.closed}`)
+    const first = win.locator(`${PAD} .rpad-closed .rpad-row`).first()
+    await first.hover()
+    await first.locator('.rpad-remove').click()
+    await until('one released', async () => (await pad()).view.closed === 499)
     assert.equal((await B(t => t.registry.list())).length, OPEN_OWNERS * PER_OPEN, 'the open tabs are not touched')
-    await win.locator(`${PAD} .rpad-trash-btn`).click()
-    await until('the Lixeira lists them', async () => (await pad()).view.trashRows > 0)
-    const inTrash = await pad()
-    assert.ok(inTrash.view.trashRows <= 2 * inTrash.view.visible + 2, `the Lixeira holds ${inTrash.view.trashRows} rows`)
-    await win.locator(`${PAD} .rpad-trash .rpad-restore`).first().click()
-    await until('one restored', async () => /451 fechadas · 49 na lixeira/.test((await pad()).header))
-    await win.locator(`${PAD} .rpad-trash .rpad-back`).click()
+    await win.locator(`${PAD} .rpad-closed`).focus()
+    await win.keyboard.press('Escape')
     await until('back in the list', async () => (await pad()).view.mode === 'list')
   } finally {
     if (app) await killElectron(app, root).catch(() => {})
