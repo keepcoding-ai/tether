@@ -276,6 +276,7 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     await until('output pane shows web', async () => (await output('web'))?.text.includes('pronto'))
     await win.evaluate(() => window.__tether.processesOpenPad())
     // The trail's ‹ in the pad's bar (the mold's own ← voltar is hidden when the bar carries the trail).
+    await win.locator(`${PAD_SECTION} .pad-head .pad-crumb-back`).waitFor({ state: 'visible' })
     await win.locator(`${PAD_SECTION} .pad-head .pad-crumb-back`).click()
     await until('back in the list', async () => (await pad()).mode === 'list')
     await win.evaluate(() => window.__tether.processesMenuRun('crash', 'pane'))
@@ -386,7 +387,8 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     await until('worker gone from the closed view', async () => (await workerRow.count()) === 0)
     await until('the pane says forgotten', async () => (await output('worker'))?.forgotten)
     assert.match((await output('worker')).card, /processo esquecido/)
-    await win.keyboard.press('Escape')
+    // The forgotten row left the DOM with the focus: the trail's ‹ goes back (Esc needs focus inside the pad).
+    await win.locator(`${PAD_SECTION} .pad-head .pad-crumb-back`).click()
     await until('back in the list', async () => (await pad()).mode === 'list')
 
     // ---- the feed (the Regency's "Sistema"): the list without env, the record on another desk, a peek with no tab, stop and start ----
