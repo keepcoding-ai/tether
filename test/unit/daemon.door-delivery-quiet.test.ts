@@ -107,4 +107,15 @@ describe('delivery quiet', () => {
     svc.input(SLOT, 'x', 'user')
     assert.equal(quiet(), true, 'the box is the person’s now')
   })
+
+  test('a command that left text in the box marks it dirty (markDirty); ignoreDirty lets that command in again; a proven one cleans it', () => {
+    const api = svc.apiFor('a', own)
+    assert.equal(api.boxDirty(SLOT), false)
+    api.markDirty(SLOT)
+    assert.equal(api.boxDirty(SLOT), true)
+    assert.equal(quiet(), false)
+    assert.equal(api.quiet(SLOT, { ignoreDirty: true }), true, 'the typist that clears the box may go')
+    api.markDirty(SLOT, false)
+    assert.equal(quiet(), true)
+  })
 })

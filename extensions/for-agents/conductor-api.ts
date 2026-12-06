@@ -41,7 +41,12 @@ export type Detected =
   | { state: 'permission' | 'question' | 'dialog'; card: DetectedCard }
 
 /** An act's result and whether a probe proved that act on this engine (an unproven act still runs, marked). */
-export interface Proven<T> { value: T; proven: boolean }
+export interface Proven<T> {
+  value: T
+  proven: boolean
+  /** An act that submits text and did not: why, and whether text of the tether's was left in the pane's box (`dirty`). */
+  unsent?: { reason: string; dirty: boolean }
+}
 
 /**
  * What a conductor's act (or verb) throws to answer with one of the contract's error codes: `bad-request`, `busy`,

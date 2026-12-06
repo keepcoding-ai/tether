@@ -253,7 +253,9 @@ export class DeliveryService {
       pathOf: (slotId) => this.pathOf(slotId),
       routeOf: (slotId) => this.routeOf(slotId),
       hasTools: (slotId) => this.hasTools(slotId),
-      quiet: (slotId) => this.quiet(slotId),
+      quiet: (slotId, opts) => this.quiet(slotId, opts),
+      boxDirty: (slotId) => this.boxDirty(slotId),
+      markDirty: (slotId, dirty) => this.markDirty(slotId, dirty),
       claim: (slotId, why) => {
         const claim = this.claim(slotId, why)
         // The extension's end releases what it still holds; a release takes the claim out of the store (no growth per claim).
@@ -338,10 +340,17 @@ export class DeliveryService {
    * Pure: the delivery leaves the slot's box alone now. No extension's item waits for it, none is being typed, the last
    * terminal delivery settled, and no `unsent` text of the tether's sits in the box. Another typist of the tether checks it.
    */
-  quiet(slotId: string): boolean {
+  quiet(slotId: string, opts?: { ignoreDirty?: boolean }): boolean {
     // A claimed slot's queue waits for the claimer: counting it would leave both waiting for each other.
-    if ((this.queues.has(slotId) && !this.claims.has(slotId)) || this.typing.has(slotId) || this.dirtyBox.has(slotId)) return false
+    if ((this.queues.has(slotId) && !this.claims.has(slotId)) || this.typing.has(slotId) || (!opts?.ignoreDirty && this.dirtyBox.has(slotId))) return false
     return this.now() >= (this.settleAt.get(slotId) ?? 0)
+  }
+
+  boxDirty(slotId: string): boolean { return this.dirtyBox.has(slotId) }
+
+  markDirty(slotId: string, dirty = true): void {
+    if (dirty) this.dirtyBox.add(slotId)
+    else this.dirtyBox.delete(slotId)
   }
 
   /** The slot's window is reserved by a claim, or it settles after one released with `typed` (DoorDelivery.claim). */

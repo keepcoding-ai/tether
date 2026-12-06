@@ -6,6 +6,9 @@ import { toDisposable, type IDisposable } from '../../../../app/shared/vscode-li
 import { slotIsLive } from '../../../../app/shared/agent-info.ts'
 import type { ScreenRead } from '../../../../src/daemon/protocol.ts'
 import type { DeliveryClaim } from '../../../../src/daemon/door/types.ts'
+import { CLAUDE_CONDUCTOR_ID } from '../../../conductor-claude/conductor.ts'
+import { readClaudeScreen } from '../../../conductor-claude/screen.ts'
+import type { Proven } from '../../conductor-api.ts'
 import { createScreenReaders, historyString, screenString } from '../../screen/index.ts'
 import { conductorFor } from './common.ts'
 import { buildContext, type ContextDeps } from '../context.ts'
@@ -36,10 +39,36 @@ async function renderRaw(raw: ScreenRead): Promise<string> {
 }
 
 /** Types the command through the conductor for `owner`, once: the tether is the hand and does not judge what the command does. */
-export async function runCommand(deps: VerbDeps, owner: string, paneId: string, name: string, args: string | undefined): Promise<void> {
+export async function runCommand(deps: VerbDeps, owner: string, paneId: string, name: string, args: string | undefined): Promise<Proven<void>> {
   const target = targetOf(deps, paneId)
   const c = conductorFor(target, 'command')
-  await c.command!(buildContext(deps as ContextDeps, owner, target), name, args)
+  return c.command!(buildContext(deps as ContextDeps, owner, target), name, args)
+}
+
+/** The command goes to a Claude pane: only there is the box read, and its text judged, before typing. */
+function isClaudePane(paneId: string, deps: VerbDeps): boolean {
+  try { return conductorFor(targetOf(deps, paneId), 'command').id === CLAUDE_CONDUCTOR_ID } catch { return false }
+}
+
+/** The text in the pane's box now ('' = empty); undefined when it cannot be read (the conductor then judges by itself). */
+async function boxTextOf(deps: VerbDeps, owner: string, paneId: string): Promise<string | undefined> {
+  try {
+    const target = targetOf(deps, paneId)
+    return readClaudeScreen((await buildContext(deps as ContextDeps, owner, target).screen()).screen).boxText
+  } catch { return undefined }
+}
+
+/**
+ * What a command's result leaves behind on the pane: an `unsent` one marks the box dirty (when it says text was left) and
+ * answers the sentence for the owner; a proven one on a Claude pane leaves the box clean. Undefined: it ran.
+ */
+function settle(deps: VerbDeps, paneId: string, name: string, r: Proven<void> | undefined, claude: boolean): string | undefined {
+  if (r?.unsent) {
+    if (r.unsent.dirty) deps.api.delivery.markDirty(paneId)
+    return `comando /${name} não rodou: ${r.unsent.reason}`
+  }
+  if (claude && r?.proven) deps.api.delivery.markDirty(paneId, false)
+  return undefined
 }
 
 /**
@@ -108,16 +137,21 @@ export class PendingCommands {
         // A command of oneself may go while only background subagents keep the turn busy: the main turn is over.
         const delegating = slot.turn === 'busy' && slot.delegating === true
         const busy = slot.turn === 'busy' && !(delegating && next.owner === paneId)
+        // On a Claude pane the tether's own leftover in the box does not hold (the conductor clears it); a draft of the person does.
+        const claude = isClaudePane(paneId, deps)
         next.heldBy = busy ? (delegating ? 'subagentes em background' : 'turno busy')
           : deps.gate.check(paneId, next.owner) !== undefined ? 'pessoa na guia'
-            : !deps.api.delivery.quiet(paneId) ? 'avisos do tether na caixa' : undefined
+            : !deps.api.delivery.quiet(paneId, claude ? { ignoreDirty: true } : undefined) ? 'avisos do tether na caixa' : undefined
+        if (next.heldBy === undefined && claude && !deps.api.delivery.boxDirty(paneId) && (await boxTextOf(deps, next.owner, paneId))) next.heldBy = 'rascunho na caixa'
         if (next.heldBy !== undefined) continue
         list.shift()
-        if (next.ret) await this.fireWithReturn(deps, paneId, next)
+        if (next.ret) await this.fireWithReturn(deps, paneId, next, claude)
         else {
           try {
-            await runCommand(deps, next.owner, paneId, next.name, next.args)
+            const r = await runCommand(deps, next.owner, paneId, next.name, next.args)
             touch(deps, paneId, next.owner, 'command')
+            const notRun = settle(deps, paneId, next.name, r, claude)
+            if (notRun) await this.deliver(deps, next.owner, notRun)
           } catch (e) { deps.api.log(`comando ${next.name} de ${paneId} falhou: ${(e as Error).message}`) }
         }
         // The command was typed (or failed): the pane settles before a delivery or the ronda may start a turn there.
@@ -131,13 +165,15 @@ export class PendingCommands {
   }
 
   /** Reads the mark, types the command and starts the watch that hands the screen back to the owner. */
-  private async fireWithReturn(deps: VerbDeps, paneId: string, next: Waiting): Promise<void> {
+  private async fireWithReturn(deps: VerbDeps, paneId: string, next: Waiting, claude: boolean): Promise<void> {
     const label = `/${next.name}`
     const mark = deps.api.slots.readScreen(paneId).end
     const typedAt = this.clock.now()
     try {
-      await runCommand(deps, next.owner, paneId, next.name, next.args)
+      const r = await runCommand(deps, next.owner, paneId, next.name, next.args)
       touch(deps, paneId, next.owner, 'command')
+      const notRun = settle(deps, paneId, next.name, r, claude)
+      if (notRun) { await this.deliver(deps, next.owner, notRun); return }
     } catch (e) {
       deps.api.log(`comando ${next.name} de ${paneId} falhou: ${(e as Error).message}`)
       await this.deliver(deps, next.owner, `comando ${label} falhou: ${(e as Error).message}`)
@@ -217,8 +253,10 @@ export const commandVerb: VerbDef = {
       deps.pending.add(paneId, caller.slotId, name, extra, true)
       return ok(`Comando ${name} na fila da guia; vai quando o turno dela acabar e a pessoa estiver quieta, e o resultado volta como aviso.`, { deferred: true, return: true })
     }
-    await runCommand(deps, caller.slotId, paneId, name, extra)
+    const r = await runCommand(deps, caller.slotId, paneId, name, extra)
     touch(deps, paneId, caller.slotId, 'command')
+    const notRun = settle(deps, paneId, name, r, isClaudePane(paneId, deps))
+    if (notRun) return ok(`${notRun[0]!.toUpperCase()}${notRun.slice(1)}.`, { sent: false, unsent: r.unsent!.reason })
     return ok(`Comando ${name} enviado.`, { sent: true })
   },
 }

@@ -299,7 +299,11 @@ export interface DoorDelivery {
    * being typed, the last terminal delivery settled (DOOR_SETTLE_MS), and no `unsent` text of the tether's sits in the box
    * (cleared when the turn goes busy or the person types there). Another typist of the tether waits for it.
    */
-  quiet(slotId: string): boolean
+  quiet(slotId: string, opts?: { ignoreDirty?: boolean }): boolean
+  /** Whether `unsent` text of the tether's is known to sit in the slot's box (what `quiet` counts, unless `ignoreDirty`). */
+  boxDirty(slotId: string): boolean
+  /** A typist outside the delivery (a command) left text of the tether's in the box (`dirty`), or cleared it (`false`). */
+  markDirty(slotId: string, dirty?: boolean): void
   /**
    * Reserves the slot's turn window for a typist of this extension (a command it will type itself): while the claim holds,
    * no delivery STARTS on the slot by any path (inside or terminal, busy turn or not; the queue keeps its order), and the
