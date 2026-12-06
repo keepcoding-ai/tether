@@ -7,6 +7,7 @@ import type { Identity } from '../../../app/renderer/agent-identity-rules.ts'
 import { ICON_NAMES, type IconName } from '../../../app/renderer/icons.ts'
 import { createSelect } from '../../../app/renderer/select-button.ts'
 import { glyph } from './glyphs.ts'
+import { openEmojiPicker, type EmojiPicker } from './emoji-picker.ts'
 import { createHistoryWalker } from './own-history.ts'
 import { addresseesOf, applyPick, filterChannelOptions, filterMentionOptions, HASH_TEXT, listTrigger, mentionToken, type ChannelChoice, type ListTrigger, type MentionOption } from './mentions.ts'
 import { createPollForm, type PollFormSnapshot } from './poll-form.ts'
@@ -235,6 +236,13 @@ export function createComposer(opts: ComposerOptions): Composer {
   clipBtn.title = CLIP_TITLE
   clipBtn.setAttribute('aria-label', 'Anexar arquivo')
   clipBtn.append(glyph('paperclip'))
+  // The emoji button: opens the picker and writes the chosen emoji at the caret.
+  const emojiBtn = el('button', 'ch-act ch-emoji-btn')
+  emojiBtn.type = 'button'
+  emojiBtn.title = 'Emoji'
+  emojiBtn.setAttribute('aria-label', 'Emoji')
+  emojiBtn.append(glyph('smiley'))
+  let emojiPicker: EmojiPicker | undefined
   // The chips' references (file-refs.ts): a paste or a click on a chip writes them at the caret; a chip taken out renumbers them.
   const box = opts.attach ? createAttachBox(opts.attach, () => paintFiles(), {
     cite(refs) {
@@ -256,7 +264,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   }) : undefined
   // A host whose box is a phone's first (the remote) puts the clip beside "Enquete", where the thumb reaches both.
   const clipNearPoll = opts.clipNearPoll === true
-  row.append(...(box && !clipNearPoll ? [clipBtn] : []), hint, el('span', 'ch-say-sp'), ...(box && clipNearPoll ? [clipBtn] : []), ...(opts.poll ? [pollBtn] : []), sendBtn)
+  row.append(...(box && !clipNearPoll ? [clipBtn] : []), emojiBtn, hint, el('span', 'ch-say-sp'), ...(box && clipNearPoll ? [clipBtn] : []), ...(opts.poll ? [pollBtn] : []), sendBtn)
   // The "@" list floats over the box, anchored on the caret; the field keeps the focus and points at the active row.
   const listId = `ch-mention-${++composerSeq}`
   const list = el('ul', 'ch-mention-list')
@@ -315,6 +323,8 @@ export function createComposer(opts: ComposerOptions): Composer {
     element.classList.toggle('editing', editing !== undefined)
     pollBtn.disabled = !enabled || editing !== undefined
     clipBtn.disabled = !enabled || editing !== undefined
+    emojiBtn.disabled = !enabled
+    if (!enabled) emojiPicker?.close()
     // "Enter envia" becomes "Enter salva": the button says what it does while the box edits.
     sendBtn.lastChild!.textContent = editing ? 'Salvar' : 'Enviar'
   }
@@ -616,6 +626,17 @@ export function createComposer(opts: ComposerOptions): Composer {
   // Ctrl+V of a print or of copied files: chips, and the focus stays in the field. Plain text pastes as always.
   field.addEventListener('paste', ev => { if (enabled && box?.paste(ev)) ev.preventDefault() })
   pollBtn.addEventListener('click', () => form.show())
+  emojiBtn.addEventListener('click', () => {
+    if (!enabled) return
+    if (emojiPicker?.isOpen) { emojiPicker.close(); return }
+    emojiPicker = openEmojiPicker(element, emoji => {
+      const a = field.selectionStart, b = field.selectionEnd
+      field.setRangeText(emoji, a, b, 'end')
+      error.hidden = true
+      walker.edited(field.value)
+      opts.changed?.()
+    }, () => { emojiPicker = undefined; if (enabled) field.focus() })
+  })
 
   const api: Composer = {
     element,
