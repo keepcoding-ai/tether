@@ -434,7 +434,7 @@ export function headerOf(answer: MembersAnswer): Header {
 /** How many emblems the folded strip of the narrow composition stacks (the rest is in the count). */
 export const FOLD_MARKS = 4
 
-export interface FoldMark { id: string; hue: number; crown: boolean }
+export interface FoldMark { id: string; name: string; hue: number; crown: boolean }
 
 /** What the narrow strip says of the members while folded: who (the first emblems), how many, how many muted, how many do not hear now. */
 export interface Fold {
@@ -453,7 +453,7 @@ export function foldOf(answer: MembersAnswer): Fold {
     count: rows.length,
     muted: rows.filter(r => r.muted).length,
     waiting: rows.filter(r => r.tone === 'wait').length,
-    marks: rows.slice(0, FOLD_MARKS).map(r => ({ id: r.id, hue: r.hue, crown: r.crown })),
+    marks: rows.slice(0, FOLD_MARKS).map(r => ({ id: r.id, name: r.name, hue: r.hue, crown: r.crown })),
     label: membersCount(rows.length),
   }
 }

@@ -5,7 +5,7 @@
 // with a tab; the icons and words are the tab's (pane-tab.ts, slot-text.ts, ronda-rules.ts, afar-rules.ts), so the tab and
 // the line agree. Pure (no DOM): agent-identity.ts draws it.
 import type { SlotState } from '../../src/daemon/protocol.ts'
-import { EMBLEM_TOOLTIP as COMPUTER_TOOLTIP, computerOn } from '../../extensions/computer/rules.ts'
+import { EMBLEM_TOOLTIP as COMPUTER_TOOLTIP, computerOn } from '../shared/computer-option.ts'
 import { afarBadge } from './afar-rules.ts'
 import { identityOf, letterOf, type Identity } from './agent-identity-rules.ts'
 import type { PaneEmblem } from './ext-api.ts'
