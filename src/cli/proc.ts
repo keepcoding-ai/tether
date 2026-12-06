@@ -467,7 +467,7 @@ export async function cmdProc(argv: string[], io: ProcIo): Promise<number> {
       }
       case 'lease': {
         const s = (await client.request({ t: 'proc-lease', name, ...leaseArgs!, by: who })).proc!
-        io.out(a.flags.has('json') ? JSON.stringify(s, null, 2) + '\n' : `prazo de ${name} até ${s.lease ? new Date(s.lease.until).toLocaleString('pt-BR') : '?'} (${s.lease?.reason ?? ''}). Pare quando não precisar mais: tether proc stop ${name}\n`)
+        io.out(a.flags.has('json') ? JSON.stringify(s, null, 2) + '\n' : `prazo de ${name} até ${s.lease?.until ? new Date(s.lease.until).toLocaleString('pt-BR') : '?'} (${s.lease?.reason ?? ''}). Pare quando não precisar mais: tether proc stop ${name}\n`)
         return 0
       }
       case 'release': {

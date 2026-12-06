@@ -126,6 +126,8 @@ export interface ProcManagerOptions {
   now?: () => number
   /** How often expired processes are purged after the one at init (default PURGE_EVERY_MS; 0: never on a timer). */
   purgeEveryMs?: number
+  /** How often the leases are swept (default LEASE_SWEEP_MS). */
+  leaseSweepMs?: number
 }
 
 interface Entry {
@@ -185,6 +187,7 @@ export class ProcManager {
   private readonly leases = new LeaseClock<string>()
   private readonly leaseOwner = new Map<string, string>()
   private leaseTimer: NodeJS.Timeout | undefined
+  private readonly leaseSweepMs: number
   /** `proc rm`: the person's reserve, out of every agent's sight (the lifecycle of app/shared/resource-life.ts). */
   private readonly reserved = new Map<string, Entry>()
   /** Stopped and reserved processes by the time they entered that state: what the purge looks at, oldest first. */
@@ -221,6 +224,7 @@ export class ProcManager {
     this.retentionMs = opts.retentionMs ?? (() => retentionMsOf(RETENTION_DEFAULT_DAYS))
     this.now = opts.now ?? Date.now
     this.purgeEveryMs = opts.purgeEveryMs ?? PURGE_EVERY_MS
+    this.leaseSweepMs = opts.leaseSweepMs ?? LEASE_SWEEP_MS
   }
 
   /** Loads the cards; with any, only TRIES the host (never launches it) and reconciles. */
@@ -255,9 +259,9 @@ export class ProcManager {
       this.purgeTimer.unref()
     }
     // A run found live at boot keeps at least a nudge's time: it is never stopped before its owner could answer.
-    for (const e of this.entries.values()) if (isLive(e)) this.armLease(e, Date.now() + BOOT_LEASE_FLOOR_MS)
+    for (const e of this.entries.values()) if (isLive(e)) this.armLease(e, this.now() + BOOT_LEASE_FLOOR_MS)
     if (!this.closing) {
-      this.leaseTimer = setInterval(() => this.sweepLeases(), LEASE_SWEEP_MS)
+      this.leaseTimer = setInterval(() => this.sweepLeases(), this.leaseSweepMs)
       this.leaseTimer.unref()
     }
   }
@@ -718,7 +722,7 @@ export class ProcManager {
     return this.locked(name, async () => {
       const e = this.require(name)
       if (!isLive(e)) throw new ProcError('bad-request', `${name} não está rodando: não há prazo a mudar`)
-      if (!this.leases.get(name)) throw new ProcError('bad-request', `${name} não tem prazo (processo da pessoa ou adotado)`)
+      if (!this.leases.get(name)) throw new ProcError('bad-request', `${name} está sem prazo (processo da pessoa, adotado ou iniciado antes dos prazos): nada a mudar`)
       this.askLeaseOn(e, ms, reason, this.author(by, client))
       await this.files.flush(name)
       return this.state(e)
@@ -728,20 +732,23 @@ export class ProcManager {
   private askLeaseOn(e: Entry, ms: number, reason: string | undefined, author: ProcAuthor): void {
     const cur = this.leases.get(e.card.name)
     if (!cur) return
-    const a = askLease(cur, ms, reason, Date.now())
+    const a = askLease(cur, ms, reason, this.now())
     if (!a.ok) throw new ProcError('bad-request', a.why === 'say why you need it: every lease needs a reason' ? 'diga o motivo do prazo (--reason "…")' : `prazo longo demais: o teto é 24 h a partir de agora; renove antes de vencer`)
     this.leases.set(e.card.name, a.lease)
     this.append(e, { kind: 'lease-set', by: author, until: new Date(a.lease.until!).toISOString(), reason: a.lease.reason! })
   }
 
-  /** The live run's lease from its history: the default from its start, then each `lease-set` after it. Only an agent's run. */
+  /**
+   * The live run's lease from its history: the default from its start, then each `lease-set` after it. Only a run whose `started`
+   * carries the mark (`leased`): the person's runs, adopted ones and those started before leases existed have none ("sem prazo").
+   */
   private armLease(e: Entry, floor?: number): void {
     const name = e.card.name
     let i = -1
     for (let k = e.events.length - 1; k >= 0; k--) if (e.events[k]!.kind === 'started') { i = k; break }
     const started = e.events[i]
-    const slotId = started?.by?.slotId
-    if (!started || !slotId || (started.by!.kind !== 'agent' && started.by!.kind !== 'shell')) { this.leases.delete(name); this.leaseOwner.delete(name); return }
+    if (!started?.leased) { this.leases.delete(name); this.leaseOwner.delete(name); return }
+    const slotId = started.by?.slotId
     let l: Lease = newLease('process', Date.parse(started.ts))
     for (const ev of e.events.slice(i + 1)) {
       if (ev.kind !== 'lease-set' || !ev.until || !ev.reason) continue
@@ -750,12 +757,13 @@ export class ProcManager {
     }
     if (floor !== undefined && l.until! < floor) l = { ...l, until: floor }
     this.leases.set(name, l)
-    this.leaseOwner.set(name, slotId)
+    if (slotId) this.leaseOwner.set(name, slotId)
+    else this.leaseOwner.delete(name)
   }
 
   /** The one sweep of the leases: nudges to the panel that started the run, and the runs whose lease ran out are stopped. */
   private sweepLeases(): void {
-    const now = Date.now()
+    const now = this.now()
     const due = this.leases.sweep(now)
     for (const n of due.nudge) {
       const slotId = this.leaseOwner.get(n.key)
@@ -897,8 +905,10 @@ export class ProcManager {
     const uses = liveUses(e.uses)
     if (uses.length) s.uses = uses.map(useView)
     if (this.watchedFromAfar?.(e.card.name)) s.afar = {}
-    const l = isLive(e) ? this.leases.get(e.card.name) : undefined
-    if (l?.until !== undefined) s.lease = { until: new Date(l.until).toISOString(), ...(l.reason ? { reason: l.reason } : {}), renewals: l.renewals.length }
+    if (isLive(e)) {
+      const l = this.leases.get(e.card.name)
+      s.lease = l?.until !== undefined ? { until: new Date(l.until).toISOString(), ...(l.reason ? { reason: l.reason } : {}), renewals: l.renewals.length } : { renewals: 0 }
+    }
     return s
   }
 
@@ -919,6 +929,8 @@ export class ProcManager {
 
   private append(e: Entry, ev: Omit<ProcEvent, 'v' | 'ts'>): void {
     const full: ProcEvent = { v: 1, ts: new Date().toISOString(), ...ev }
+    // A run started from now on carries a lease, unless the person started it (her processes have none).
+    if (full.kind === 'started' && full.by && full.by.kind !== 'app') full.leased = true
     if (full.kind === 'started' || full.kind === 'adopted') e.memoryMB = undefined   // a new run has no sample yet
     // An end keeps the run's last memory sample: the stopped process still tells what it used.
     if (full.kind === 'ended' && full.memoryMB === undefined && e.memoryMB !== undefined) full.memoryMB = e.memoryMB

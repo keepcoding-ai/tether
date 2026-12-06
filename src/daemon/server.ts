@@ -214,6 +214,8 @@ export interface DaemonOptions {
   /** Tests: the clock of the processes' lifecycle (stopped and reserved expire by it) and how often the purge runs. */
   procNow?: () => number
   procPurgeEveryMs?: number
+  /** How often the process leases are swept (tests; default LEASE_SWEEP_MS). */
+  procLeaseSweepMs?: number
   /** Launch new panes in the terminal-pane host. Default: panelHostEnabled(settings), once the settings snapshot is loaded. */
   panelHost?: boolean
   /**
@@ -645,6 +647,7 @@ class DaemonImpl implements Daemon {
       retentionMs: () => retentionMsOf(retentionDaysIn(this.userSettings.get())),
       ...(opts.procNow ? { now: opts.procNow } : {}),
       ...(opts.procPurgeEveryMs !== undefined ? { purgeEveryMs: opts.procPurgeEveryMs } : {}),
+      ...(opts.procLeaseSweepMs !== undefined ? { leaseSweepMs: opts.procLeaseSweepMs } : {}),
     })
     this.door = opts.door ?? new DoorHost({ log: this.log })
     this.door.attach(this.slotPort())
