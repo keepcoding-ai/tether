@@ -4,7 +4,6 @@
 import { isAgentUnavailable } from './agent-ui.ts'
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { Terminal } from '@xterm/xterm'
-import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import type { LinkTarget } from '../shared/links.ts'
 import { FOLLOW_LINK_TIP, terminalLinkProvider } from './terminal-links.ts'
@@ -32,6 +31,7 @@ import { applyAppearance, loadTerminalFonts, TerminalAddons, terminalFontsLoaded
 import { focusIfStillActive, followActive, type ActivePanelApi } from './focus-follow.ts'
 import { startProbe } from '../../src/core/perf-probe.ts'
 import { perfKey } from './perf-collector.ts'
+import { DEFAULT_SCROLL_BAR_WIDTH, gridFor, measuringCell, type Cell, type TermBox } from './term-grid.ts'
 import { effectiveStatus, KIND_LABEL, NO_PROFILE_LABEL, panelTitle, STATUS_LABEL, UNSAFE_LABEL, UNSAFE_TOOLTIP } from './slot-text.ts'
 
 export { effectiveStatus, KIND_LABEL, panelTitle, STATUS_LABEL, UNSAFE_LABEL, UNSAFE_TOOLTIP } from './slot-text.ts'
@@ -338,7 +338,6 @@ export class TerminalPanel implements IContentRenderer {
   /** The xterm while mounted; undefined for a parked pane out of view. Readers that need the buffer use `terminal()`. */
   term: Terminal | undefined
   slotId = ''
-  private fit: FitAddon | undefined
   private readonly head: { status: HTMLElement; bell: HTMLElement; ronda: HTMLButtonElement; profile: HTMLElement; unsafe: HTMLElement; cwd: HTMLElement; bar: ActionBar }
   /** Whether the "Trocar perfil…" action shows (an agent, or a shell with a profile). */
   private profileShown = false
@@ -365,7 +364,16 @@ export class TerminalPanel implements IContentRenderer {
   private visibility: VisibilityReporter | undefined
   private attached = false
   private attaching: Promise<void> | undefined
+  /** The pty's size as far as this pane knows: what it last sent (measured) or what tetherd answered on attach. */
   private lastSize = { cols: 0, rows: 0 }
+  /**
+   * Whether this pane has measured its grid. Until it has, it never sends a size to the pty: an attach goes without one
+   * (tetherd leaves the pty as it is and answers its size) instead of xterm's 80×24 default, which would resize a live
+   * program to a size nobody sees (a pane mounted out of view after a reload cannot measure until it is shown).
+   */
+  private measured = false
+  /** The cell of the renderer that draws this terminal in view (term-grid.ts): out of view the grid is measured with it. */
+  private viewCell: Cell | undefined
   /** The next fit sends its size to the pty even if `lastSize` says it did not change (a terminal given back by the peek card). */
   private forceResize = false
   private fitTimer: ReturnType<typeof setTimeout> | undefined
@@ -566,6 +574,8 @@ export class TerminalPanel implements IContentRenderer {
       this.inView = visible
       this.syncMount()
       this.addons?.setVisible(visible)
+      // Back in view, with the renderer in view: measure again (layout may have changed while out of view).
+      if (visible) this.scheduleFit()
       window.tether.panelVisible?.(this.slotId, visible)
     })
     await this.host.daemonReady()
@@ -599,8 +609,6 @@ export class TerminalPanel implements IContentRenderer {
     const term = createTerminal(this.host.getAppearance(), this.host.getScheme(), { size: this.lastSize })
     this.term = term
     this.addons = new TerminalAddons(term)
-    this.fit = new FitAddon()
-    term.loadAddon(this.fit)
     this.wireTerm(term)
     term.open(this.termHost)
     this.opened = true
@@ -632,7 +640,6 @@ export class TerminalPanel implements IContentRenderer {
     term.dispose()
     this.term = undefined
     this.addons = undefined
-    this.fit = undefined
     this.renderLoading()
   }
 
@@ -879,6 +886,7 @@ export class TerminalPanel implements IContentRenderer {
     applyAppearance(term, appearance, scheme)
     this.addons?.update(appearance)
     term.refresh(0, term.rows - 1)
+    this.viewCell = undefined // the font may have changed the cell: out of view, wait to measure in view again
     this.scheduleFit()
   }
 
@@ -930,10 +938,36 @@ export class TerminalPanel implements IContentRenderer {
     this.fitTimer = setTimeout(() => { this.fitTimer = undefined; this.applyFit() }, 40)
   }
 
+  /** The grid for the xterm's box, measured with the cell of the renderer in view (term-grid.ts); undefined: do not measure. */
+  private measure(term: Terminal): { cols: number; rows: number } | undefined {
+    const el = term.element
+    const parent = el?.parentElement
+    if (!el || !parent) return undefined
+    const dims = (term as unknown as { _core?: { _renderService?: { dimensions?: { css: { cell: Cell } } } } })._core?._renderService?.dimensions
+    const pick = measuringCell(this.inView, dims?.css.cell, this.viewCell)
+    this.viewCell = pick.keep
+    if (!pick.cell) return undefined
+    const ps = window.getComputedStyle(parent)
+    const es = window.getComputedStyle(el)
+    const box: TermBox = {
+      width: parseInt(ps.getPropertyValue('width')),
+      height: parseInt(ps.getPropertyValue('height')),
+      padLeft: parseInt(es.getPropertyValue('padding-left')),
+      padRight: parseInt(es.getPropertyValue('padding-right')),
+      padTop: parseInt(es.getPropertyValue('padding-top')),
+      padBottom: parseInt(es.getPropertyValue('padding-bottom')),
+      scrollbar: term.options.scrollback === 0 ? 0 : (term.options.overviewRuler?.width || DEFAULT_SCROLL_BAR_WIDTH),
+    }
+    return gridFor(box, pick.cell)
+  }
+
   private applyFit(): void {
     const term = this.term
-    if (!term || !this.fit || !this.termHost.isConnected || this.termHost.clientHeight === 0) return
-    this.fit.fit()
+    if (!term || !this.termHost.isConnected || this.termHost.clientHeight === 0) return
+    const grid = this.measure(term)
+    if (!grid) return
+    this.measured = true
+    if (grid.cols !== term.cols || grid.rows !== term.rows) term.resize(grid.cols, grid.rows)
     if (!this.attached) return // attach() in flight: it schedules a fit when done
     const { cols, rows } = term
     if (!this.forceResize && cols === this.lastSize.cols && rows === this.lastSize.rows) return
@@ -988,10 +1022,11 @@ export class TerminalPanel implements IContentRenderer {
     const term = this.term
     if (!term) return Promise.resolve()
     const gen = this.gen
-    const { cols, rows } = term
-    this.lastSize = { cols, rows }
+    // Measured: the pane's size goes with the attach. Not yet: no size, and tetherd leaves the pty as it is (answering its size).
+    const size = this.measured ? { cols: term.cols, rows: term.rows } : {}
+    if (this.measured) this.lastSize = { cols: term.cols, rows: term.rows }
     this.visibility?.resend() // the main forgets visibility on a reload or reconnect: it must know before the attach
-    this.attaching = window.tether.request({ t: 'attach', slotId: this.slotId, cols, rows }).then(reply => {
+    this.attaching = window.tether.request({ t: 'attach', slotId: this.slotId, ...size }).then(reply => {
       // A reply for a released xterm (or one before a reattach) is dropped; the unmount already detached it.
       if (gen !== this.gen || this.term !== term || this.disposed) return
       this.attaching = undefined
@@ -1001,6 +1036,11 @@ export class TerminalPanel implements IContentRenderer {
         return
       }
       this.attached = true
+      // The ring was written at the pty's size: the xterm takes it before the ring lands (a later fit resizes both).
+      if (typeof reply.cols === 'number' && typeof reply.rows === 'number' && reply.cols > 0 && reply.rows > 0) {
+        this.lastSize = { cols: reply.cols, rows: reply.rows }
+        if (term.cols !== reply.cols || term.rows !== reply.rows) term.resize(reply.cols, reply.rows)
+      }
       if (reply.scrollback) { term.write(reply.scrollback); this.markReady() }
       else {
         // An empty scrollback: wait for the first output; a running process that stays silent shows its terminal anyway.
@@ -1052,7 +1092,6 @@ export class TerminalPanel implements IContentRenderer {
     this.term?.dispose()
     this.term = undefined
     this.addons = undefined
-    this.fit = undefined
     // Disposed while lent: the borrower drops the body (it closes); there is nothing left to give back.
     const loan = this.loan
     this.loan = undefined
