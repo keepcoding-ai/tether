@@ -21,6 +21,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   const host = {
     tree: () => ui.pads.panelFrames.tree(),
+    emblem: id => ui.panes.personEmblem(id),
     agent: paneId => ui.agents.get(paneId) ?? ui.agents.list().find(a => a.paneId === paneId),
     describe: paneId => ui.panes.describe(paneId),
     mount: key => ui.pads.panelFrames.mount(key),

@@ -46,6 +46,8 @@
 .rpad-caret { flex: none; display: inline-flex; width: 14px; color: var(--fg-dim); }
 .rpad-caret .ph { width: 12px; height: 12px; }
 .rpad-group.is-open .rpad-caret .ph { transform: rotate(90deg); }
+.rpad-mark { flex: none; display: inline-flex; margin-right: 6px; }
+.rpad-mark:empty { display: none; }
 .rpad-owner { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--fg); }
 .rpad-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fg-dim); }
 

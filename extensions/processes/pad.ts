@@ -13,6 +13,7 @@
 //     its text changed (rows in view and the overscan, never the list); the machine's memory every 15 s writes one line;
 //   - an agent renamed redraws the rows whose chips name it (an index by slot), nothing else;
 //   - hidden, a pad's mold only keeps the model.
+import { identityOf, ownerMarkOf, type Identity } from '../../app/renderer/agent-identity.ts'
 import { createResourcePad, ROW_HEIGHT, type ResourcePad, type ResourcePadTestView } from '../../app/renderer/resource-pad.ts'
 import type { ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
 import type { ContextMenuEntry, ContextMenuRow, Disposable, PadHost, PadView, TetherUi } from '../../app/renderer/ext-api.ts'
@@ -149,6 +150,12 @@ export class ProcessPads {
     if (owner === NOBODY) return NOBODY_LABEL
     const slot = this.ownerSlots.get(owner)
     return slot && this.ui.agents.get(slot) ? this.ui.agents.nameOf(slot) : owner
+  }
+  /** The identity of a group's agent (its engine and emblem or letter) while its pane is in the tether; the other groups have none. */
+  ownerIdentity(owner: string): Identity | undefined {
+    const slot = this.ownerSlots.get(owner)
+    const pane = slot ? this.ui.agents.get(slot) : undefined
+    return slot && pane ? identityOf({ kind: pane.kind, name: pane.name, seed: slot, emblem: this.ui.panes.personEmblem(slot) }) : undefined
   }
   ownerPane(owner: string): string | undefined {
     const slot = this.ownerSlots.get(owner)
@@ -321,7 +328,7 @@ export class Pad implements PadView {
     this.portsView.append(bar, this.portsBody)
     this.portsView.addEventListener('scroll', () => { this.portsScroll = this.portsView.scrollTop }, { passive: true })
     this.mold = createResourcePad({
-      adapter: pads.adapter, ownerLabel: o => pads.ownerLabel(o), words: PROC_WORDS, sorts: PROC_SORTS, className: 'pr-rpad',
+      adapter: pads.adapter, ownerLabel: o => pads.ownerLabel(o), ownerMark: ownerMarkOf(o => pads.ownerIdentity(o)), words: PROC_WORDS, sorts: PROC_SORTS, className: 'pr-rpad',
       // An old board's sort ('memory') is the mold's 'size'.
       initial: { ...state, sort: state.sort === 'memory' ? 'size' : state.sort },
       rowHeight: PROC_ROW, groupHeight: ROW_HEIGHT, overscan: 2, firstOwner: ATTENTION, emptyText: EMPTY_TEXT, emptyOpenText: EMPTY_OPEN_TEXT,

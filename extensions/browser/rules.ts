@@ -1,5 +1,5 @@
 // The browser extension's texts (design §5.3 and §12a), pure so the unit test and the views share them.
-import { agentHue } from '../../app/shared/agent-color.ts'
+import { hueOf } from '../../app/renderer/agent-hue.ts'
 
 export const EMPTY_TITLE = 'Nenhuma guia aberta'
 export const EMPTY_HELP = 'Quando um agente abrir uma guia, ela aparece aqui.'
@@ -96,8 +96,8 @@ export function ownerChip(agent: { name: string; alive: boolean } | undefined): 
   return agent.alive ? { text: shortName(agent.name), ended: false, known: true } : { text: `${shortName(agent.name)} encerrado`, ended: true, known: true }
 }
 
-/** The owner's hue is the agent's hue: one colour function for every host (app/shared/agent-color.ts). */
-export const ownerHue = agentHue
+/** The owner's hue is the agent's hue: one colour function for every host (app/renderer/agent-hue.ts: the one the person chose, else the automatic). */
+export const ownerHue = hueOf
 
 /**
  * The address as the bar writes it: never longer than `max` characters; a `data:` address (which can be megabytes) shows only its

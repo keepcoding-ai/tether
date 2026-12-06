@@ -3,6 +3,7 @@
 // paused, the desk taken and the cut at three emblems. A = Atrium (the owner of desk 'kai-aware'), K = Kai.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { registerAgentUi } from '../../app/renderer/agent-ui.ts'
 import { agentHue } from '../../app/shared/agent-color.ts'
 import { clockOf, computeView, MAX_EMBLEMS, type PaneMarks, type ViewInput } from '../../extensions/for-agents/renderer/view-model.ts'
 import type { Hand, LastAct, Ownership } from '../../extensions/for-agents/rules.ts'
@@ -23,6 +24,8 @@ interface Spec {
   deskOwner?: Record<string, Ownership>
   deskHand?: Record<string, Hand>
 }
+// The owner's seal is its engine's icon: the engine is described as the claude extension does.
+registerAgentUi({ name: 'claude', label: 'Claude', icon: 'sparkle', keywords: [], argsPlaceholder: '' })
 const input = (s: Spec): ViewInput => ({
   panes: (s.panes ?? []).map(p => ({ id: p.id, type: p.type ?? 'terminal', deskId: p.deskId })),
   desks: (s.desks ?? []).map(id => ({ id })),
@@ -33,6 +36,7 @@ const input = (s: Spec): ViewInput => ({
   deskOwner: new Map(Object.entries(s.deskOwner ?? {})),
   deskHand: new Map(Object.entries(s.deskHand ?? {})),
   nameOf: id => NAMES[id],
+  kindOf: id => (id === 'A' ? 'claude' : undefined),
 })
 const marksOf = (s: Spec, id: string): PaneMarks | undefined => computeView(input(s)).panes.get(id)
 const kinds = (m: PaneMarks | undefined): string[] => (m?.emblems ?? []).map(e => e.kind)
@@ -45,7 +49,7 @@ describe('the four pills (section 1)', () => {
   test('kai-aware: a desk with an owner has the solid seal, the name and the hue of the owner, and a click that goes to the owner', () => {
     const seal = computeView(input({ desks: ['kai-aware'], deskOwner: { 'kai-aware': own('A') } })).seals.get('kai-aware')!
     // Where the seal is not clickable (the "+N" menu) it says only the owner.
-    assert.deepEqual(seal, { icon: 'robot', hue: agentHue('A'), label: 'Atrium', variant: 'solid', tooltip: 'Dono: Atrium · clique: ir para Atrium', menuTooltip: 'Dono: Atrium', focus: 'A' })
+    assert.deepEqual(seal, { icon: 'sparkle', hue: agentHue('A'), label: 'Atrium', variant: 'solid', tooltip: 'Dono: Atrium · clique: ir para Atrium', menuTooltip: 'Dono: Atrium', focus: 'A' })
   })
 
   test('bancada: the owner of another desk has its seal; nothing here carries the orange', () => {
@@ -198,7 +202,7 @@ describe('the status bar line', () => {
   test('commanded by the desk: "Atrium pela mesa · enviou pedido 14:02", in the hue of the owner', () => {
     const h = marksOf(kaiAware({ panes: [inDesk('p')], paneLast: { p: last('send') } }), 'p')!.head!
     assert.equal(hhmm, '14:02')
-    assert.deepEqual(h, { icon: 'robot', hue: agentHue('A'), text: 'Atrium pela mesa · enviou pedido 14:02', tooltip: 'Quem comanda e a última coisa que fez' })
+    assert.deepEqual(h, { icon: 'sparkle', hue: agentHue('A'), text: 'Atrium pela mesa · enviou pedido 14:02', tooltip: 'Quem comanda e a última coisa que fez' })
   })
 
   test('given: just the name; with no last act: the who alone', () => {

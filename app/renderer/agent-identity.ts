@@ -157,3 +157,16 @@ export function slotRowInput(slot: AgentRowInput['slot'], profileExtensions?: Pr
     ...extra,
   }
 }
+
+/** What a pad's group header (resource-pad.ts `ownerMark`) needs: redraw only when the identity's engine, emblem or letter changed. */
+export function ownerMarkOf(identityFor: (owner: string) => Identity | undefined): { key(owner: string): string; build(owner: string): HTMLElement | undefined } {
+  return {
+    key: owner => {
+      const id = identityFor(owner)
+      if (!id) return ''
+      const m = id.mark
+      return `${id.kind}|${m.type === 'emblem' ? `e${m.emblem.name}${m.emblem.color}${m.emblem.icon}` : `l${m.letter}${m.hue}`}`
+    },
+    build: owner => { const id = identityFor(owner); return id ? identityMark(id) : undefined },
+  }
+}

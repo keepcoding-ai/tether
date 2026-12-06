@@ -233,7 +233,7 @@ describe('the picker rows', () => {
     ])
     assert.equal(items[0]!.detail, 'mora em atrium · dono de 1 mesa')
     assert.equal(items[4]!.detail, 'mora em a Gaveta')
-    assert.ok(items.every(i => i.icon === 'robot' && typeof i.hue === 'number'))
+    assert.ok(items.every(i => i.icon === undefined && typeof i.hue === 'number'))
     assert.deepEqual(items.map(i => i.letter), ['A', 'K', 'S', 'C', 'N'], 'the initial of the name, as on its tab emblem')
     assert.deepEqual(pickItems(agents, { ...ctx, exclude: 'A' }).map(i => i.value).includes('A'), false)
     assert.equal(pickItems(agents, { ...ctx, paneId: 'K' }).find(i => i.value === 'K')!.detail?.startsWith('ela mesma: de si'), true)

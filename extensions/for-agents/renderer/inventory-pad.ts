@@ -16,7 +16,7 @@ import {
   type InventoryFacts, type InventoryModel, type PadTarget,
 } from './inventory-rules.ts'
 import { readFacts, type Target } from './menus.ts'
-import { agentHue } from '../../../app/shared/agent-color.ts'
+import { hueOf } from '../../../app/renderer/agent-hue.ts'
 
 export const INVENTORY_PAD = 'for-agents.inventory'
 export const INVENTORY_COMMAND = 'for-agents.inventory'
@@ -197,7 +197,7 @@ export function inventoryPad(ui: Ui): IDisposable[] {
         for (const o of m.others) {
           const row = el('div', 'fa-row fa-other')
           row.dataset.line = `other:${o.paneId}`
-          row.style.setProperty('--hue', String(agentHue(o.ownerId)))
+          row.style.setProperty('--hue', String(hueOf(o.ownerId)))
           const grow = el('span', 'fa-grow')
           grow.append(el('b', undefined, o.title), document.createTextNode(` · ${T.ofOwner(o.ownerName, o.self)} · ${o.summary}`))
           const open = el('button', 'fa-btn', T.openOf(o.ownerName))
