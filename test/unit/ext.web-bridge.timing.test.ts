@@ -27,6 +27,7 @@ import { daemonEnv, findNode, findNodeAsync, readDaemonRecord, writeDaemonRecord
 import { extensionOutdated, extensionVersionOf, readUpdateMarker, restartIfOutdated, storedExtensionVersion, syncExtensionVersion, updateExtensionDir, updateMarkerPath } from '../../extensions/web-bridge/update.ts'
 import type { DaemonCheck, TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
+import { INERT_CONTEXT } from '../../src/daemon/context-service.ts'
 import { DisposableStore, toDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { BRAND } from '../../app/shared/brand.ts'
@@ -438,6 +439,7 @@ describe('web-bridge: daemon host (real vendored bundle, temp home)', () => {
       io: fsIo,
       log: m => log.push(m),
       onSlot: () => toDisposable(() => {}),
+      context: INERT_CONTEXT,
     }
     const disposables = activateDaemon(api)
     assert.equal(disposables.length, 10, 'onStarted + launch middleware + the HTTP host + slot listener (C3) + 3 checks + calls in flight + the debug line + the trace source')

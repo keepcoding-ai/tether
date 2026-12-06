@@ -1,5 +1,6 @@
 // Executor: the coordinator's door to blocking work. `run(op, args)` sends a request from the closed table to one of
-// two worker_threads (lane `io`: short and strictly FIFO; lane `work`: long, no order) and resolves with the reply.
+// three worker_threads (lane `io`: short and strictly FIFO; lane `work`: long, no order; lane `context`: the context
+// service's sliced reads) and resolves with the reply.
 // TETHER_EXECUTOR=worker|inline picks the backend (inline = same table in the loop; the default of the unit tests).
 //
 // This file must stay free of node:fs: the coordinator imports it, and the implementations (ops-*.ts) live behind
@@ -139,12 +140,12 @@ class WorkerTransport implements Transport {
       ioDelayMs: opts.ioDelayMs ?? (Number(process.env.TETHER_TEST_IO_DELAY_MS) || undefined),
       log: opts.log ?? (() => {}),
     }
-    this.lanes = { io: new WorkerLane('io', base), work: new WorkerLane('work', base) }
+    this.lanes = { io: new WorkerLane('io', base), work: new WorkerLane('work', base), context: new WorkerLane('context', base) }
   }
   call(lane: Lane, req: ExecRequest): Promise<ExecReply> { return this.lanes[lane].call(req) }
   forget(lane: Lane, id: number): void { this.lanes[lane].forget(id) }
   terminateLane(lane: Lane): Promise<void> { return this.lanes[lane].terminate() }
-  async close(): Promise<void> { await Promise.all([this.lanes.io.close(), this.lanes.work.close()]) }
+  async close(): Promise<void> { await Promise.all(Object.values(this.lanes).map((l) => l.close())) }
 }
 
 export class Executor {

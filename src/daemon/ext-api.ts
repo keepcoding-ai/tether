@@ -9,8 +9,10 @@ import type { Profile } from '../core/profile.ts'
 import type { SlotState } from './protocol.ts'
 import type { TraceSource } from '../trace/timeline.ts'
 import type { DoorApi } from './door/types.ts'
+import type { ContextListFilter, ContextQuery } from './context-service.ts'
+import type { ContextGauge } from '../context/gauge.ts'
 
-export type { AgentContribution, AgentMcp, TraceSource }
+export type { AgentContribution, AgentMcp, TraceSource, ContextGauge, ContextListFilter, ContextQuery }
 export type * from './door/types.ts'
 
 /** A doctor check an extension contributes (same shape `tether doctor` prints). */
@@ -103,4 +105,9 @@ export interface TetherDaemon extends DoorApi {
   /** tetherd.log, prefixed with the extension's id. */
   log(msg: string): void
   onSlot(listener: (ev: { kind: SlotEventKind; slot: SlotState }) => void): IDisposable
+  /**
+   * The context of the agent slots (src/daemon/context-service.ts): synchronous, memory only, never touches the disk. Only the
+   * tetherd that owns the pipe has it live; elsewhere it knows no slot.
+   */
+  context: ContextQuery
 }

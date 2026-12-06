@@ -37,6 +37,7 @@ import { forBroadcast } from './env-names.ts'
 import { clientProof, daemonProof, discardKeyFile, fillKeyFile, folderIsPrivate, isNonce, newNonce, pipeKeyPath, prepareKeyFile, sameProof, servedHome, servePipeHome, unservePipeHome } from './pipe-key.ts'
 import { isPortalCredential } from './handshake.ts'
 import { SessionsIndex } from './sessions-index.ts'
+import { ContextService } from './context-service.ts'
 import { runQuery } from './sessions-query.ts'
 import { LAST_ANSWER_REQUEST } from '../remote/peek.ts'
 import { PIPE_REACH, remoteMayAct, remoteMayObserve, remoteMayRequest, remoteMaySend } from '../remoted/reach.ts'
@@ -246,6 +247,11 @@ export interface DaemonOptions {
   door?: DoorSeams
   /** The ceilings on what is made from afar (RR5 M-2, afar-caps.ts; tests lower them). Default: AFAR_CAPS. */
   afarCaps?: AfarCaps
+  /**
+   * The context service (context-service.ts): the daemon tells it every slot state and lifecycle event. tetherd passes the one
+   * its extensions read as `api.context`. Default: one of the daemon's own, on its executor, disposed by `close`.
+   */
+  context?: ContextService
 }
 
 /** The disk reads `fsProbe` reports: the boot scan of slots/, an events file (whole or from an offset), a slot's marker listing and stats, a run file, the hook's attention and pause reports, a start's folder check. */
@@ -553,6 +559,8 @@ class DaemonImpl implements Daemon {
   private panelHostPid: number | undefined
   /** The agent door's hooks (door/port.ts); no-ops while no door service is on. */
   private readonly door: DoorSeams
+  private readonly context: ContextService
+  private readonly ownContext: boolean
   /** The ceilings on what is made from afar: here, the live one on a `remote` client's start of a slot made from afar. */
   private readonly afarCaps: AfarCaps
 
@@ -653,6 +661,8 @@ class DaemonImpl implements Daemon {
       ...(opts.procLeaseSweepMs !== undefined ? { leaseSweepMs: opts.procLeaseSweepMs } : {}),
     })
     this.door = opts.door ?? new DoorHost({ log: this.log })
+    this.ownContext = opts.context === undefined
+    this.context = opts.context ?? new ContextService({ exec: this.executor, home: opts.home, log: this.log })
     this.door.attach(this.slotPort())
   }
 
@@ -1330,6 +1340,7 @@ class DaemonImpl implements Daemon {
     unservePipeHome(this.pipe, this.home)
     // What is queued for the disk lands before `closed` (a hard death loses only this queue). The executor is closed here
     // only when it is the daemon's own; tetherd's main closes the process' one after the log is flushed.
+    if (this.ownContext) this.context.dispose()
     await this.store.drain()
     await this.executor.drain()
     if (isAgentExecutor(this.executor)) setAgentExecutor(undefined)
@@ -1350,6 +1361,7 @@ class DaemonImpl implements Daemon {
   }
 
   private emitSlot(kind: SlotEventKind, slot: Slot, state = this.stateOf(slot)): void {
+    this.context.noteSlot(kind, state)
     if (slot.meta.agent !== 'shell') this.agentNames?.learn(slot.meta.slotId, slotTitle(state))
     if (!this.onSlot) return
     if (slot.meta.agent !== 'shell') slot.tabTitle = slotTitle(state)
@@ -1390,6 +1402,7 @@ class DaemonImpl implements Daemon {
 
   /** Puts a slot's state in the sessions index and schedules the push when the summary may have changed. */
   private indexSlot(state: SlotState): void {
+    this.context.noteState(state) // constant work: a transition (end of turn, new session) queues a read on the context lane
     this.sessions.upsert(state)
     this.sessionStates.set(state.slotId, state)
     this.noteSessionsChanged()

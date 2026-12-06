@@ -6,9 +6,14 @@ import type { ExeName, ExeResult } from '../core/exe.ts'
 import type { ProcRow } from '../daemon/memory.ts'
 import type { Listener } from '../daemon/ports.ts'
 import type { ProcPlan } from '../procd/protocol.ts'
+import type { ContextCursor, ContextReadReply } from '../context/gauge.ts'
 
-/** `io`: short, ordered operations (state, log, config), strictly FIFO. `work`: long ones (hashing, scans), no ordering promise. */
-export type Lane = 'io' | 'work'
+/**
+ * `io`: short, ordered operations (state, log, config), strictly FIFO. `work`: long ones (hashing, scans, agent launches), no
+ * ordering promise. `context`: the context service's reads (transcripts, rollouts), in bounded slices on a worker of their own,
+ * so a long first read never delays an agent launch on `work`.
+ */
+export type Lane = 'io' | 'work' | 'context'
 
 /** An environment as the adapters see it (values may be missing). */
 export type EnvMap = Record<string, string | undefined>
@@ -64,6 +69,8 @@ export interface OpTypes {
   restrictKeyFile: { args: [path: string]; value: null }
   isPrivateFolder: { args: [dir: string]; value: boolean }
   gitRun: { args: [cwd: string, args: string[]]; value: { code: number | null; out: string } }
+  /** One slice of a slot's context read: the cursor travels in and out (the worker keeps no state); `done` false = call again. */
+  contextRead: { args: [engine: string, slotId: string, home: string, cursor: ContextCursor | null, budgetBytes: number]; value: ContextReadReply }
 }
 
 export type OpName = keyof OpTypes
@@ -108,6 +115,7 @@ export const OP_META = {
   restrictKeyFile: { lane: 'work', idempotent: true },
   isPrivateFolder: { lane: 'work', idempotent: true },
   gitRun: { lane: 'work', idempotent: true },
+  contextRead: { lane: 'context', idempotent: true },
 } as const satisfies Record<OpName, { lane: Lane; idempotent: boolean }>
 
 export interface ExecRequest { id: number; op: string; args: unknown[] }

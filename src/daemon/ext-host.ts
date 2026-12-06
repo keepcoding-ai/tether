@@ -22,6 +22,7 @@ import type { SlotState } from './protocol.ts'
 import { BRAND } from '../../app/shared/brand.ts'
 import type { Executor } from '../exec/executor.ts'
 import { createExecutorIo, fsIo } from './ext-io.ts'
+import { INERT_CONTEXT, type ContextQuery } from './context-service.ts'
 import { AgentNames, AGENT_NAMES_FILE } from '../core/agent-names.ts'
 import { slotTitle } from '../../app/shared/agent-info.ts'
 import { join } from 'node:path'
@@ -62,6 +63,8 @@ export interface DaemonHostOptions {
   planTimeoutMs?: number
   /** The agent door the extensions get (tetherd shares its own with the daemon). Default: an inert one (satellites, bare tests). */
   door?: DoorHost
+  /** The context service the extensions read as `api.context` (tetherd shares its own with the daemon). Default: an inert one. */
+  context?: ContextQuery
 }
 
 export class DaemonExtensionHost implements IDisposable {
@@ -206,6 +209,7 @@ export class DaemonExtensionHost implements IDisposable {
       },
       io,
       log: (msg) => log(`[${id}] ${msg}`),
+      context: this.opts.context ?? INERT_CONTEXT,
       onSlot: (l) => {
         const timed: SlotListener = perf.wrap(`ext:${id}:slot`, l)
         this.slotListeners.add(timed)

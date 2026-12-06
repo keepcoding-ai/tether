@@ -1,0 +1,283 @@
+// The context service of tetherd (proposta.md §1 and §3): a map slotId -> ContextGauge in memory and a queue of refreshes run on
+// the executor's `context` lane. The loop never touches the disk for it: a query is a map lookup, an event marks a slot and
+// queues it, a reply swaps one small object. Refreshes come only from events (end of turn, session change, a launch or a
+// binding, a query of data older than STALE_MS, a cold batch); no timer and no watcher per slot. One read in flight at a time,
+// coalesced per slot (one pending, one running), a floor of MIN_INTERVAL_MS between two reads of a slot, and a ceiling on the
+// queue. A large file is read in slices of `budgetBytes`; the slot goes back to the tail of its queue between slices and its
+// gauge is published only when the read is done. At rest: empty queue, nothing scheduled, zero work.
+import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
+import { isContextEngine, type ContextCursor, type ContextGauge, type ContextReadReply, type ContextSource } from '../context/gauge.ts'
+import type { SlotState } from './protocol.ts'
+import type { SlotEventKind } from './ext-api.ts'
+
+export const STALE_MS = 1_000
+export const MIN_INTERVAL_MS = 1_000
+export const BUDGET_BYTES = 4 * 1024 * 1024
+export const MAX_QUEUE = 4_096
+
+/** What the extensions see as `api.context`: memory only, synchronous. */
+export interface ContextQuery {
+  /** The slot's gauge (an `unknown` one before the first read), undefined for a slot that is not an agent the service reads. Data older than STALE_MS asks for a refresh; the answer is the cache, now. */
+  get(slotId: string): ContextGauge | undefined
+  /** Several or all gauges. `slots` narrows, `since` keeps entries with a higher `rev`, `limit` caps. Slots never read are queued (cold batch). */
+  list(filter?: ContextListFilter): { rev: number; items: ContextGauge[] }
+}
+
+export interface ContextListFilter { slots?: readonly string[]; since?: number; limit?: number }
+
+/** Why a read was queued, in priority order: a direct query passes an event, an event passes a cold batch. */
+export type ContextReason = 'query' | 'event' | 'cold'
+const PRIO: Record<ContextReason, number> = { query: 0, event: 1, cold: 2 }
+
+export interface ContextRunner {
+  run(op: 'contextRead', args: [engine: string, slotId: string, home: string, cursor: ContextCursor | null, budgetBytes: number]): Promise<ContextReadReply>
+}
+
+export interface ContextServiceOptions {
+  exec: ContextRunner
+  home: string
+  log?: (msg: string) => void
+  now?: () => number
+  staleMs?: number
+  minIntervalMs?: number
+  budgetBytes?: number
+  maxQueue?: number
+  /** Tests: told about every slice sent to the lane (slot, why, bytes read, whether the read is done). */
+  onRead?: (ev: { slotId: string; reason: ContextReason; bytes: number; done: boolean }) => void
+}
+
+export interface ContextStats {
+  /** Slices sent to the lane. */
+  slices: number
+  /** Reads finished (gauges published). */
+  reads: number
+  /** Triggers that found the slot already queued or running. */
+  coalesced: number
+  /** Triggers refused by the queue's ceiling. */
+  dropped: number
+  /** The largest slice, in bytes. */
+  maxSliceBytes: number
+  queued: number
+}
+
+interface Entry {
+  slotId: string
+  engine: string
+  gauge: ContextGauge | undefined
+  cursor: ContextCursor | null
+  /** Epoch ms of the last finished read. */
+  readAt: number | undefined
+  /** Epoch ms when the last read started (the floor counts from it). */
+  startedAt: number | undefined
+  /** Priority of the queue it waits in, undefined when not queued. */
+  queued: number | undefined
+  running: boolean
+  /** Triggered again while running: one more read after this one. */
+  again: ContextReason | undefined
+  /** Between two slices of one read: the floor does not apply. */
+  continuing: boolean
+  /** Baseline of the last state seen, to see transitions. */
+  busy: boolean
+  sessionId: string | undefined
+}
+
+const SOURCE: Record<string, ContextSource> = { claude: 'statusline' }
+
+export class ContextService implements ContextQuery, IDisposable {
+  private readonly o: Required<Omit<ContextServiceOptions, 'onRead' | 'log' | 'now'>> & Pick<ContextServiceOptions, 'onRead'>
+  private readonly log: (msg: string) => void
+  private readonly now: () => number
+  private readonly entries = new Map<string, Entry>()
+  private readonly queues: string[][] = [[], [], []]
+  private queuedCount = 0
+  private running = false
+  private timer: NodeJS.Timeout | undefined
+  private pumpSoon = false
+  private disposed = false
+  private rev = 0
+  private readonly s: ContextStats = { slices: 0, reads: 0, coalesced: 0, dropped: 0, maxSliceBytes: 0, queued: 0 }
+
+  constructor(opts: ContextServiceOptions) {
+    this.o = {
+      exec: opts.exec,
+      home: opts.home,
+      staleMs: opts.staleMs ?? STALE_MS,
+      minIntervalMs: opts.minIntervalMs ?? MIN_INTERVAL_MS,
+      budgetBytes: opts.budgetBytes ?? BUDGET_BYTES,
+      maxQueue: opts.maxQueue ?? MAX_QUEUE,
+      onRead: opts.onRead,
+    }
+    this.log = opts.log ?? (() => {})
+    this.now = opts.now ?? Date.now
+  }
+
+  // ---------- queries (memory only) ----------
+
+  get(slotId: string): ContextGauge | undefined {
+    const e = this.entries.get(slotId)
+    if (!e) return undefined
+    if (e.readAt === undefined || this.now() - e.readAt > this.o.staleMs) this.request(e, 'query')
+    return e.gauge ?? this.placeholder(e)
+  }
+
+  list(filter: ContextListFilter = {}): { rev: number; items: ContextGauge[] } {
+    const limit = filter.limit ?? Infinity
+    const since = filter.since ?? -1
+    const items: ContextGauge[] = []
+    const pick = (e: Entry | undefined): boolean => {
+      if (!e) return true
+      if (!e.gauge && e.readAt === undefined) this.request(e, 'cold')
+      const g = e.gauge ?? this.placeholder(e)
+      if (g.rev > since) items.push(g)
+      return items.length < limit
+    }
+    if (filter.slots) { for (const id of filter.slots) if (!pick(this.entries.get(id))) break }
+    else for (const e of this.entries.values()) if (!pick(e)) break
+    return { rev: this.rev, items }
+  }
+
+  stats(): ContextStats { return { ...this.s, queued: this.queuedCount } }
+
+  // ---------- events (constant work: mark and queue) ----------
+
+  /** Every state the daemon broadcasts. The first state of a slot only records the baseline (no read at rest). */
+  noteState(state: SlotState): void {
+    if (this.disposed) return
+    if (!isContextEngine(state.kind)) { if (this.entries.has(state.slotId)) this.entries.delete(state.slotId); return }
+    const busy = state.turn === 'busy'
+    const sessionId = state.binding?.sessionId
+    let e = this.entries.get(state.slotId)
+    if (!e || e.engine !== state.kind) {
+      e = { slotId: state.slotId, engine: state.kind, gauge: undefined, cursor: null, readAt: undefined, startedAt: undefined, queued: undefined, running: false, again: undefined, continuing: false, busy, sessionId }
+      this.entries.set(state.slotId, e)
+      return
+    }
+    const turnEnded = e.busy && !busy
+    const sessionChanged = sessionId !== undefined && sessionId !== e.sessionId
+    e.busy = busy
+    e.sessionId = sessionId
+    if (turnEnded || sessionChanged) this.request(e, 'event')
+  }
+
+  /** The daemon's slot lifecycle: a launch or a binding refreshes, a removal forgets entry and cursor. */
+  noteSlot(kind: SlotEventKind, state: SlotState): void {
+    if (this.disposed) return
+    if (kind === 'removed') { this.entries.delete(state.slotId); return }
+    if (kind !== 'spawned' && kind !== 'bound') return
+    this.noteState(state)
+    const e = this.entries.get(state.slotId)
+    if (e) this.request(e, 'event')
+  }
+
+  dispose(): void {
+    this.disposed = true
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = undefined
+    this.entries.clear()
+    for (const q of this.queues) q.length = 0
+    this.queuedCount = 0
+  }
+
+  // ---------- the queue ----------
+
+  private placeholder(e: Entry): ContextGauge {
+    return { slotId: e.slotId, engine: e.engine, freshness: 'unknown', source: SOURCE[e.engine] ?? 'statusline', rev: 0 }
+  }
+
+  private request(e: Entry, reason: ContextReason): void {
+    const prio = PRIO[reason]
+    if (e.running) {
+      this.s.coalesced++
+      if (e.again === undefined || PRIO[e.again] > prio) e.again = reason
+      return
+    }
+    if (e.queued !== undefined) {
+      this.s.coalesced++
+      if (prio < e.queued) { e.queued = prio; this.queues[prio]!.push(e.slotId) } // the old position is skipped when reached
+      return
+    }
+    if (!e.continuing && this.queuedCount >= this.o.maxQueue) { this.s.dropped++; return } // a read under way always gets its next slice
+    e.queued = prio
+    this.queues[prio]!.push(e.slotId)
+    this.queuedCount++
+    this.schedule()
+  }
+
+  /** The pump runs after the caller's synchronous step: triggers fired in one step coalesce. */
+  private schedule(): void {
+    if (this.pumpSoon || this.running || this.disposed) return
+    this.pumpSoon = true
+    queueMicrotask(() => { this.pumpSoon = false; this.pump() })
+  }
+
+  private pump(): void {
+    if (this.running || this.disposed || this.queuedCount === 0) return
+    const now = this.now()
+    let wait = Infinity
+    for (let p = 0; p < this.queues.length; p++) {
+      const q = this.queues[p]!
+      for (let i = 0; i < q.length; i++) {
+        const e = this.entries.get(q[i]!)
+        if (!e || e.queued !== p) { q.splice(i--, 1); continue } // forgotten, or moved to a higher queue
+        const left = e.continuing || e.startedAt === undefined ? 0 : e.startedAt + this.o.minIntervalMs - now
+        if (left > 0) { wait = Math.min(wait, left); continue }
+        q.splice(i, 1)
+        this.queuedCount--
+        e.queued = undefined
+        this.start(e, p)
+        return
+      }
+    }
+    // Everything queued is under its floor: one timer for the whole service, until the earliest is due.
+    if (wait !== Infinity && !this.timer) {
+      this.timer = setTimeout(() => { this.timer = undefined; this.pump() }, wait)
+      this.timer.unref()
+    }
+  }
+
+  private start(e: Entry, prio: number): void {
+    const reason = (Object.keys(PRIO) as ContextReason[])[prio]!
+    this.running = true
+    e.running = true
+    if (!e.continuing) e.startedAt = this.now()
+    this.s.slices++
+    this.o.exec.run('contextRead', [e.engine, e.slotId, this.o.home, e.cursor, this.o.budgetBytes]).then(
+      (r) => this.finish(e, reason, r),
+      (err: Error) => this.finish(e, reason, undefined, err),
+    )
+  }
+
+  private finish(e: Entry, reason: ContextReason, r: ContextReadReply | undefined, err?: Error): void {
+    this.running = false
+    e.running = false
+    if (this.disposed) return
+    const live = this.entries.get(e.slotId) === e
+    if (r) {
+      if (r.bytes > this.s.maxSliceBytes) this.s.maxSliceBytes = r.bytes
+      this.o.onRead?.({ slotId: e.slotId, reason, bytes: r.bytes, done: r.done })
+    }
+    if (live) {
+      if (!r) {
+        this.log(`context: read of ${e.slotId} failed: ${err?.message ?? 'unknown'}`)
+        e.cursor = null
+        e.continuing = false
+        e.readAt = this.now()
+      } else if (r.done) {
+        e.cursor = r.cursor
+        e.continuing = false
+        e.readAt = this.now()
+        this.s.reads++
+        e.gauge = { ...r.gauge, readAt: new Date(e.readAt).toISOString(), rev: ++this.rev }
+      } else {
+        e.cursor = r.cursor
+        e.continuing = true
+        this.request(e, reason) // the next slice, at the tail of its queue
+      }
+      if (!e.continuing && e.again !== undefined) { const again = e.again; e.again = undefined; this.request(e, again) }
+    }
+    this.pump()
+  }
+}
+
+/** The `api.context` of a host without a live service (satellites, bare tests): nothing is known. */
+export const INERT_CONTEXT: ContextQuery = { get: () => undefined, list: () => ({ rev: 0, items: [] }) }
