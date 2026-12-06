@@ -8,7 +8,7 @@ import { engineOf } from './agent-ui.ts'
 import type { IconName } from './icons.ts'
 import { hintParam } from './loading.ts'
 import type { PaneTabFacts, PaneTabMark, PaneTabPane, PaneTabSpec, PaneTabView } from './pane-tab-rules.ts'
-import { rondaTooltip } from './ronda-rules.ts'
+import { rondaMarkTooltip } from './ronda-rules.ts'
 import { effectiveStatus, panelTooltip } from './slot-text.ts'
 import { SUSPENDED_TIP } from './suspend.ts'
 
@@ -28,7 +28,7 @@ export interface SlotTabState {
 const iconOf = (kind: string): IconName => engineOf(kind).icon as IconName
 
 /** The ronda's tooltip on the tab, where a click does not turn it off (the status bar's chip does). */
-const rondaTip = (r: NonNullable<SlotState['ronda']>, now?: number): string => rondaTooltip(r, now).replace(/\nClique para desligar\.$/, '')
+const rondaTip = rondaMarkTooltip
 
 /** The view of a terminal's tab. The title is the pane's. */
 export function slotTabView(pane: PaneTabPane, { slot: s, daemonReady, asleep, suspended, noSuspend }: SlotTabState, now?: number): PaneTabView {

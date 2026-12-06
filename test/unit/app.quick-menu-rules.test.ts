@@ -74,6 +74,7 @@ describe('quick menu model', () => {
     assert.equal(m.lines[0]!.button, 'Reabrir')
     assert.equal(m.lines[0]!.desk, 'Sem mesa')
     assert.equal(m.lines[1]!.anonymous, true)
+    assert.equal(m.lines[0]!.engine, 'claude', 'a result carries the engine, so the menu draws the identity of a session the app holds no slot for')
     assert.equal(searchModel([], undefined, NOW).empty, 'Nenhuma sessão encontrada.')
     assert.ok(searchModel(Array.from({ length: 20 }, (_, i) => row(`x${i}`, 'ended')), undefined, NOW).lines.length <= 8)
   })

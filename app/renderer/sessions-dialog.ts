@@ -14,6 +14,7 @@
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import type { PauseBatch, PauseEntry } from '../../src/daemon/pause.ts'
 import type { RequestBody } from '../shared/api.ts'
+import { agentRow, agentRowOf, identityMark, rowSeals, slotRowInput, type AgentRowInput, type ProfileExtensionsOf } from './agent-identity.ts'
 import { agentUi } from './agent-ui.ts'
 import { icon } from './icons.ts'
 import {
@@ -36,6 +37,8 @@ export interface SessionsDialogHost {
   request(body: RequestBody): Promise<string | undefined>
   /** Brings the user to the session (the dialog closes first). */
   openSlot(slotId: string): void
+  /** A profile's extensions (computer use reads them for the row's seals); absent: only the slot's own say. */
+  profileExtensions?: ProfileExtensionsOf
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -103,15 +106,18 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
   dlg.append(head, body, foot)
 
   // ---- model ----
-  interface View { rows: Map<string, SessionRow>; batch: PauseBatch | null; groups: ReturnType<typeof popupGroups> }
+  interface View { rows: Map<string, SessionRow>; slots: Map<string, SlotState>; batch: PauseBatch | null; groups: ReturnType<typeof popupGroups> }
   function view(): View {
     const b = host.batch()
     const batch = hasBatch(b) ? b : null
-    const rows = sessionRows(host.slots(), host.hasTab, Date.now())
-    return { rows: new Map(rows.map(r => [r.slotId, r])), batch, groups: popupGroups(rows, batch) }
+    const all = [...host.slots()]
+    const rows = sessionRows(all, host.hasTab, Date.now())
+    return { rows: new Map(rows.map(r => [r.slotId, r])), slots: new Map(all.map(s => [s.slotId, s])), batch, groups: popupGroups(rows, batch) }
   }
   const entryOf = (v: View, slotId: string | undefined): PauseEntry | undefined => v.batch && slotId ? v.batch.entries.find(e => e.slotId === slotId && e.state !== 'removed') : undefined
   const nameOf = (v: View, slotId: string): string => host.titleOf(slotId) ?? v.rows.get(slotId)?.name ?? slotId
+  /** The agent's row facts (identity and state seals; the turn stays the row's own dot, so no state seal). */
+  const rowInput = (v: View, slot: SlotState): AgentRowInput => slotRowInput(slot, host.profileExtensions, { name: nameOf(v, slot.slotId), state: false })
 
   /** The line under a name: a pause entry says its pause state; a session says its turn, where it is and its folder. */
   function lineOf(v: View, slotId: string, now: number): string {
@@ -145,7 +151,9 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
         if (e) mark.append(icon('pause'))
         const tx = el('span', 'tx')
         const cw = el('span', 'cw', lineOf(v, slotId, now)); cw.title = r?.slot.cwd ?? ''
-        tx.append(el('span', 'nm', nameOf(v, slotId)), cw)
+        const nm = el('span', 'nm', nameOf(v, slotId))
+        const slot = v.slots.get(slotId)
+        tx.append(slot ? agentRow(rowInput(v, slot), now, nm) : nm, cw)
         row.append(mark, tx)
         grp.append(row)
       }
@@ -214,8 +222,10 @@ export function openSessionsDialog(host: SessionsDialogHost): void {
     const now = Date.now()
     const tone = e ? entryTone(e) : r!.state
     const hd = el('div', `pd-dh ${tone}`)
-    hd.append(e ? (() => { const g = el('span', 'pg'); g.append(icon('pause')); return g })() : el('span', 'led'), el('h3', undefined, nameOf(v, slotId)),
-      el('span', 'pd-state', e ? timeline(e, now).at(-1)?.label ?? '' : cap(r!.text)))
+    const slot = v.slots.get(slotId)
+    const row = slot ? agentRowOf(rowInput(v, slot), now) : undefined
+    hd.append(e ? (() => { const g = el('span', 'pg'); g.append(icon('pause')); return g })() : el('span', 'led'), ...(row ? [identityMark(row.identity)] : []),
+      el('h3', undefined, nameOf(v, slotId)), el('span', 'pd-state', e ? timeline(e, now).at(-1)?.label ?? '' : cap(r!.text)), ...(row ? [rowSeals(row.seals)] : []))
     detail.append(hd)
 
     if (r) {
