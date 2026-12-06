@@ -311,11 +311,12 @@ test('channel pane: reactions by keyboard (arrows, 1-5, R, picker, menu key, pal
     await menu.waitFor({ state: 'detached' })
     await onMsg(s2)
     // A row of the menu reacts: walk to "Dúvida" with the arrows, Enter.
+    await page.mouse.move(0, 0) // a resting pointer over a row would close the submenu the keys open
     await key('ContextMenu')
     await menu.waitFor({ state: 'visible' })
     await tabTo('"Reagir ›"', w => w.menu && w.text.startsWith('Reagir'), 'ArrowDown')
     await key('ArrowRight') // opens the submenu with the five reactions
-    await tabTo('Dúvida', w => w.menu && w.text.includes('Dúvida'), 'ArrowDown')
+    await tabTo('Dúvida', w => w.menu && w.text.startsWith('❓'), 'ArrowDown')
     await key('Enter')
     await pillIs(s2, '❓', 1, true)
     await onMsg(s2)

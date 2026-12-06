@@ -236,7 +236,7 @@ test('channel pane: reactions (pills, click, bar, menu, refusal, closed)', { tim
     const reactRows = await menu.locator(':scope > li.sub > ul.submenu > li[role^="menuitem"]').allTextContents()
     assert.deepEqual(reactRows.slice(0, 5).map(t => t.replace(/\s+/g, ' ').trim()), ['👀Vi', '👍Concordo', '✅Feito', '❌Discordo', '❓Dúvida'])
     await page.screenshot({ path: join(SHOTS, 'guia-larga-menu.png') })
-    await menu.locator('li', { hasText: 'Dúvida' }).click()
+    await menu.locator('li[data-row-id="channels.react:❓"]').click()
     await pillIs(s2, '❓', 1, true)
     assert.deepEqual(await personReactions(s2), ['❓'])
     await msg(s2).locator('p').click({ button: 'right' })
@@ -244,7 +244,7 @@ test('channel pane: reactions (pills, click, bar, menu, refusal, closed)', { tim
     await menu.locator(':scope > li.sub', { hasText: 'Reagir' }).click()
     assert.equal(await menu.locator('li[aria-checked="true"]').count(), 1, 'the menu marks what is given')
     assert.match((await menu.locator('li[aria-checked="true"]').textContent())!, /Dúvida/)
-    await menu.locator('li', { hasText: 'Dúvida' }).click() // takes it back
+    await menu.locator('li[data-row-id="channels.react:❓"]').click() // takes it back
     await pillIs(s2, '❓', 0)
     // The menu of a pill.
     await pill(s1, '👍').click({ button: 'right' })
@@ -267,7 +267,7 @@ test('channel pane: reactions (pills, click, bar, menu, refusal, closed)', { tim
     } finally {
       await app!.evaluate(({ clipboard }, t) => clipboard.writeText(t), savedClip)
     }
-    const replyBar = pane.locator('.ch-say .ch-reply')
+    const replyBar = pane.locator('.ch-say .ch-reply:not(.ch-editbar)')
     const startReply = async (seq: number): Promise<void> => {
       await msg(seq).hover()
       const b = msg(seq).locator('.ch-hb .ab-act[data-id="channels.reply"]')
@@ -392,7 +392,7 @@ test('channel pane: reactions (pills, click, bar, menu, refusal, closed)', { tim
     await msg(s1).locator('p').click({ button: 'right' })
     await menu.waitFor({ state: 'visible' })
     const closedLabels = (await menu.locator('li[role^="menuitem"]').allTextContents()).map(t => t.trim())
-    assert.deepEqual(closedLabels.map(t => t.replace(/\s.*$/, '')), ['Copiar', 'Copiar'], 'only copy is left')
+    assert.deepEqual(closedLabels.map(t => t.replace(/\s.*$/, '')).filter(t => t !== 'Ações'), ['Copiar', 'Copiar', 'Copiar'], 'only copy is left (the menu\'s own "Ações rápidas…" aside)')
     await page.keyboard.press('Escape')
     const before = (await ch.store.lastSeq(id))
     const refused = await ch.react(USER, id, { seq: s1, reaction: 'seen' })
