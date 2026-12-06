@@ -609,9 +609,10 @@ button.ch-opt:hover { background: var(--bg-hover); }
 @keyframes ch-find-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ch-find-status:not([hidden])::before { animation: none; } }
 .ch-find .ch-btn { padding: 1px 8px; }
-.ch-find-close { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
-.ch-find-close:hover { background: var(--bg-hover); color: var(--fg); }
-.ch-find-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ch-find-close, .ch-find-step { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
+.ch-find-close:hover, .ch-find-step:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
+.ch-find-step:disabled { opacity: .35; cursor: default; }
+.ch-find-close:focus-visible, .ch-find-step:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-find-older { font-size: 11.5px; }
 .ch-msg.ch-find-sel { background: color-mix(in srgb, var(--accent) 24%, transparent); outline: 1.5px solid var(--accent); outline-offset: -1px; }
 ::highlight(ch-find) { background-color: color-mix(in srgb, var(--x-alert) 40%, transparent); color: inherit; }

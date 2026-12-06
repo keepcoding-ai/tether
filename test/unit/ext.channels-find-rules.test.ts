@@ -186,4 +186,6 @@ test('counterLabel says "N mensagens", one, none, or nothing yet', () => {
   assert.equal(counterLabel(1, false), '1 mensagem')
   assert.equal(counterLabel(0, false), 'Nenhuma mensagem')
   assert.equal(counterLabel(0, true), '')
+  assert.equal(counterLabel(13, false, 3), '3 de 13')
+  assert.equal(counterLabel(13, false, undefined), '13 mensagens')
 })

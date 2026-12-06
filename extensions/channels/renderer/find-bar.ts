@@ -144,7 +144,18 @@ export function createFindBar(d: FindBarDeps): FindBar {
   closeBtn.append(glyph('x'))
   closeBtn.title = FIND_TEXT.close
   closeBtn.setAttribute('aria-label', FIND_TEXT.close)
-  root.append(field, count, status, older, closeBtn)
+  const step = (icon: 'caret-up' | 'caret-down', tip: string): HTMLButtonElement => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'ch-find-step'
+    b.append(glyph(icon))
+    b.title = tip
+    b.setAttribute('aria-label', tip)
+    return b
+  }
+  const prevBtn = step('caret-up', FIND_TEXT.prevTip)
+  const nextBtn = step('caret-down', FIND_TEXT.nextTip)
+  root.append(field, count, status, older, prevBtn, nextBtn, closeBtn)
   d.host.prepend(root)
 
   let flags: FindFlags = NO_FLAGS
@@ -206,9 +217,13 @@ export function createFindBar(d: FindBarDeps): FindBar {
   }
 
   function paintBar(): void {
-    count.textContent = invalid ? FIND_TEXT.badRegex : counterLabel(hits.length, !filtering)
+    count.textContent = invalid ? FIND_TEXT.badRegex : counterLabel(hits.length, !filtering, selected === undefined ? undefined : hits.indexOf(selected) + 1)
     count.classList.toggle('bad', invalid)
     status.hidden = !seeking
+    const at = selected === undefined ? -1 : hits.indexOf(selected)
+    prevBtn.hidden = nextBtn.hidden = !filtering || invalid || hits.length === 0
+    prevBtn.disabled = at <= 0
+    nextBtn.disabled = at >= hits.length - 1
     older.hidden = !filtering || seeking || !d.more()
     for (const [b, on] of [[tgCase, flags.caseSensitive], [tgWord, flags.word], [tgRegex, flags.regex]] as const) {
       b.classList.toggle('on', on)
@@ -219,6 +234,7 @@ export function createFindBar(d: FindBarDeps): FindBar {
   function select(seq: number | undefined): void {
     selected = seq
     markSelected()
+    paintBar()
     if (seq !== undefined) rowOf(seq)?.scrollIntoView({ block: 'nearest' })
   }
 
@@ -320,7 +336,7 @@ export function createFindBar(d: FindBarDeps): FindBar {
     } else if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
       ev.preventDefault(); ev.stopPropagation()
       if (timer !== undefined) run()
-      select(moveSelection(hits, selected, ev.key === 'ArrowUp' ? -1 : 1))
+      stepBy(ev.key === 'ArrowUp' ? -1 : 1)
     }
   })
   // Esc ends the search from the field or from a speech of the filtered conversation (a menu or a box that took it first has marked it).
@@ -345,6 +361,13 @@ export function createFindBar(d: FindBarDeps): FindBar {
   flip(tgWord, 'word')
   flip(tgRegex, 'regex')
   closeBtn.addEventListener('click', () => leaveWith(selected))
+  const stepBy = (dir: 1 | -1): void => {
+    if (timer !== undefined) run()
+    select(moveSelection(hits, selected, dir))
+    input.focus({ preventScroll: true })
+  }
+  prevBtn.addEventListener('click', () => stepBy(-1))
+  nextBtn.addEventListener('click', () => stepBy(1))
   older.addEventListener('click', () => { gen++; void seekOlder(gen) })
 
   // A click on a hit selects it (the field keeps the keys); a double click ends the search on it.

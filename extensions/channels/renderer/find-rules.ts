@@ -249,8 +249,9 @@ export const enterTarget = (hits: readonly number[], selected: number | undefine
 // ---------- the words of the bar ----------
 
 /** "N mensagens": nothing before there is something to look for, "Nenhuma mensagem" with no hit. */
-export function counterLabel(count: number, empty: boolean): string {
+export function counterLabel(count: number, empty: boolean, position?: number): string {
   if (empty) return ''
   if (count === 0) return FIND_TEXT.none
+  if (position !== undefined && position >= 1 && position <= count) return FIND_TEXT.position(position, count)
   return FIND_TEXT.count(count)
 }
