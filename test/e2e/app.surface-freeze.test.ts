@@ -10,6 +10,7 @@
 //   6. the drawer open: the desk's surface freezes, the drawer's own stays shown;
 //   7. a tab drag: frozen while the drag is on, back after the drop;
 //   8. a picture left behind (the main side made to fail the thaw): a click on it restores;
+//   8b. a float pad open over the page: the page freezes under it (reason float-pad), thaws when it closes;
 //   9. the freeze and thaw times (logged for the report).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -33,6 +34,9 @@ type Hooks = {
   openDrawer(): void
   closeDrawer(): void
   freeze(): Freeze
+  sidebars(): { right: { strip: string[]; open?: string; float?: string } } | undefined
+  togglePad(id: string): void
+  setPadMode(id: string, mode: 'sticky' | 'float'): void
   palette(): { open: boolean }
   ext: Record<string, unknown>
 }
@@ -175,6 +179,18 @@ test('surface freeze: overlays swap the shown surfaces for their picture and par
     assert.ok((await freeze()).reasons.some(r => r.endsWith(':upload')), 'the reason carries the extension id')
     await probe('unfreeze', h1)
     await thawed(A, 'extension hold released')
+
+    // ---- 2b. a float pad is over the page: the native view would hide it, so the page is frozen to a picture ----
+    console.log('step 2b: float pad')
+    const padId = (await page.evaluate(() => window.__tether.sidebars()!.right.strip))[0]!
+    await page.evaluate(id => { window.__tether.setPadMode(id, 'float'); window.__tether.togglePad(id) }, padId)
+    await page.waitForFunction(id => window.__tether.sidebars()!.right.float === id, padId)
+    await frozen(A, 'float pad open: A frozen')
+    assert.ok((await freeze()).reasons.includes('float-pad'), 'the float pad holds the signal')
+    await page.evaluate(id => window.__tether.togglePad(id), padId)
+    await page.waitForFunction(() => window.__tether.sidebars()!.right.float === undefined)
+    await thawed(A, 'float pad closed: A back')
+    await page.evaluate(id => window.__tether.setPadMode(id, 'sticky'), padId)
 
     // ---- 3. nested ----
     console.log('step 3: nested')
