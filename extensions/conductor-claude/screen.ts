@@ -6,6 +6,11 @@
 //   - `esc to interrupt` in the footer of the prompt box = a turn is running;
 //   - `Interrupted · What should Claude do instead?` just above the prompt box = the agent was stopped;
 //   - a prompt box (`❯` between two full-width rules) with none of those = idle.
+// The box's text (`boxText`, sonda of 05/12, Claude Code 2.1.337): the first row starts `❯ `, every further row is indented two
+// columns; the text is `cols - 4` wide (the rule is `cols` wide), word-wrapped, a word longer than that split hard. An empty box
+// shows `❯` alone or the dim placeholder `❯ Try "…"`. A real newline and a wrap look alike on the screen: a continuation row is a
+// wrap when its first word could not have fit on the row above, else a newline (a line whose first word could not have fit
+// either reads as a wrap: the screen cannot tell them apart).
 // A text outside those markers is `unknown`: the conductor never guesses. No state, no I/O.
 import type { DetectedCard } from '../for-agents/conductor-api.ts'
 
@@ -20,14 +25,16 @@ export interface ParsedOption {
 }
 
 export type Seen =
-  | { kind: 'permission' | 'question' | 'dialog'; card: DetectedCard; options: ParsedOption[] }
-  | { kind: 'busy' | 'idle' | 'interrupted' | 'unknown' }
+  | { kind: 'permission' | 'question' | 'dialog'; card: DetectedCard; options: ParsedOption[]; boxText?: undefined }
+  | { kind: 'busy' | 'idle' | 'interrupted' | 'unknown'; boxText?: string }
 
 const RULE = /^\s*─{10,}\s*$/
 const OPTION = /^\s*(?:❯\s*)?(\d+)\.\s+(\S.*)$/
 const FOOTER = /esc to cancel|enter to (?:select|confirm)/i
 const BUSY = /esc to interrupt/i
 const INTERRUPTED = /^\s*(?:⎿\s*)?Interrupted\s*·/
+
+const PLACEHOLDER = /^Try ".*"$/
 
 const isBlank = (l: string): boolean => l.trim() === ''
 
@@ -98,6 +105,44 @@ function cardOf(rows: readonly string[], footer: number): Seen | undefined {
   return { kind, card: { title, text: lines.join('\n'), options: shown }, options }
 }
 
+interface Box { top: number; text: string }
+
+/** The prompt box near the bottom: its top rule and its text; undefined when the rows there are not a box. */
+function boxOf(rows: readonly string[], last: number): Box | undefined {
+  // The bottom rule is the lowest rule near the end (under it: the footer, a hint, a suggestion list).
+  let bottom = -1
+  for (let i = last; i >= Math.max(0, last - 8); i--) if (RULE.test(rows[i]!)) { bottom = i; break }
+  if (bottom < 1) return undefined
+  // The top rule: the nearest rule above whose next row is the `❯` row; every row between is that row or an indented one.
+  let top = -1
+  for (let i = bottom - 1; i >= 1; i--) {
+    const row = rows[i]!
+    if (row.startsWith('❯')) {
+      if (RULE.test(rows[i - 1]!)) top = i - 1
+      break
+    }
+    if (!row.startsWith('  ') && !isBlank(row)) break
+  }
+  if (top < 0) return undefined
+  const width = rows[bottom]!.trim().length - 4
+  const lines = rows.slice(top + 1, bottom).map((r, i) => (i === 0 ? r.replace(/^❯ ?/, '') : r.slice(2)))
+  let text = lines[0] ?? ''
+  for (let i = 1; i < lines.length; i++) {
+    const prev = lines[i - 1]!
+    const line = lines[i]!
+    const head = /^\S*/.exec(line)![0]
+    const tail = /\S*$/.exec(prev)![0]
+    if (head !== '' && prev.length + 1 + head.length > width) {
+      // A wrap: one word split hard (its two pieces could not fit one row) is glued; a word that moved down took a space.
+      text += tail.length + head.length > width ? line : ` ${line}`
+    } else {
+      text += `\n${line}`
+    }
+  }
+  if (lines.length === 1 && PLACEHOLDER.test(text)) text = ''
+  return { top, text }
+}
+
 /** What the screen shows now. `screen` is `ScreenText.screen`: the rows of the terminal as the person sees them. */
 export function readClaudeScreen(screen: readonly string[]): Seen {
   const rows = screen.map((l) => l.replace(/\s+$/, ''))
@@ -111,19 +156,15 @@ export function readClaudeScreen(screen: readonly string[]): Seen {
     if (card) return card
   }
 
+  // The prompt box: a `❯` row (and its continuation rows) between two full-width rules, near the bottom.
+  const box = boxOf(rows, last)
   const tail = rows.slice(Math.max(0, last - 5), last + 1)
-  if (tail.some((l) => BUSY.test(l))) return { kind: 'busy' }
-
-  // The prompt box: a `❯` line between two full-width rules, near the bottom.
-  let box = -1
-  for (let i = last; i >= Math.max(0, last - 8); i--) {
-    if (RULE.test(rows[i]!) && i + 2 <= last && RULE.test(rows[i + 2]!) && rows[i + 1]!.trimStart().startsWith('❯')) { box = i; break }
-  }
-  if (box < 0) return { kind: 'unknown' }
-  let above = box - 1
+  if (tail.some((l) => BUSY.test(l))) return box ? { kind: 'busy', boxText: box.text } : { kind: 'busy' }
+  if (!box) return { kind: 'unknown' }
+  let above = box.top - 1
   while (above >= 0 && isBlank(rows[above]!)) above--
-  if (above >= 0 && INTERRUPTED.test(rows[above]!)) return { kind: 'interrupted' }
-  return { kind: 'idle' }
+  if (above >= 0 && INTERRUPTED.test(rows[above]!)) return { kind: 'interrupted', boxText: box.text }
+  return { kind: 'idle', boxText: box.text }
 }
 
 /** Whether every fragment is on the screen, compared without whitespace (the rule of the core's channel confirmation). */

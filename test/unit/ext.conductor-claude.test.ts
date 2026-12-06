@@ -39,6 +39,13 @@ const TRUST = [
 ]
 const PASTED = [...HEAD, RULE, '❯ [Pasted text #1 +14 lines]', RULE, '  paste again to expand']
 
+// The box of Claude Code 2.1.337 at 100 columns (sonda of 05/12, captured headless): the text is 96 columns wide.
+const R100 = '─'.repeat(100)
+const HEAD337 = [' ▐▛███▛█   Claude Code v2.1.337', '▝▜██████▀  Opus 5.5 with low effort · Claude Ultra', ' ▝▝   ▝▝   ~\\work\\bench', '', '']
+const FOOT = '  ⏵⏵ auto mode on (shift+tab to cycle)                                ctrl+y to paste deleted text'
+const box337 = (...inner: string[]): string[] => [...HEAD337, R100, ...inner, R100, FOOT]
+const LONG = 'Use the Bash tool to run exactly this command and then report the full output back to me word by word please thanks a lot'
+
 describe('conductor-claude: the screens of the sonda', () => {
   test('permission card: the options are yes, always (the text varies) and no; the auto-mode option is not offered', () => {
     const s = readClaudeScreen(PERMISSION)
@@ -82,6 +89,25 @@ describe('conductor-claude: the screens of the sonda', () => {
     assert.equal(readClaudeScreen(PASTED).kind, 'idle', 'a draft pasted in the box and not sent: nothing is running')
     assert.equal(readClaudeScreen(['', '']).kind, 'unknown')
     assert.equal(readClaudeScreen(['PS C:\\> dir']).kind, 'unknown')
+  })
+
+  test('boxText: the text in the prompt box, empty for the placeholder, wrapped rows joined, a newline kept', () => {
+    assert.deepEqual(readClaudeScreen(box337('❯')), { kind: 'idle', boxText: '' })
+    assert.deepEqual(readClaudeScreen(box337('❯ Try "fix typecheck errors"')), { kind: 'idle', boxText: '' }, 'the placeholder is an empty box')
+    assert.deepEqual(readClaudeScreen(box337('❯ hello world')), { kind: 'idle', boxText: 'hello world' })
+    assert.deepEqual(readClaudeScreen(box337('❯   indented text')), { kind: 'idle', boxText: '  indented text' })
+    const wrapped = box337('❯ Use the Bash tool to run exactly this command and then report the full output back to me word by', '  word please thanks a lot')
+    assert.deepEqual(readClaudeScreen(wrapped), { kind: 'idle', boxText: LONG }, 'a two-row box is not unknown; the wrap is joined')
+    const hard = box337(`❯ ${'x'.repeat(96)}`, `  ${'x'.repeat(34)}`)
+    assert.deepEqual(readClaudeScreen(hard), { kind: 'idle', boxText: 'x'.repeat(130) }, 'a word split hard is glued back')
+    const newline = box337('❯ first line', '  second line')
+    assert.deepEqual(readClaudeScreen(newline), { kind: 'idle', boxText: 'first line\nsecond line' })
+    const stacked = box337('❯ /compact Also retain the decisions and the paths of context-x.md please', '  /compact Also retain the decisions and the paths of context-x.md please')
+    assert.equal(readClaudeScreen(stacked).boxText, '/compact Also retain the decisions and the paths of context-x.md please\n/compact Also retain the decisions and the paths of context-x.md please', 'two glued copies of a command read as two lines')
+    assert.equal(readClaudeScreen(IDLE).boxText, '')
+    assert.equal(readClaudeScreen(PASTED).boxText, '[Pasted text #1 +14 lines]')
+    assert.deepEqual(readClaudeScreen([...HEAD337, R100, '❯ draft', R100, '  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt']), { kind: 'busy', boxText: 'draft' })
+    assert.deepEqual(readClaudeScreen([...INTERRUPTED.slice(0, -4), R100, '❯ next', '  thing', R100, FOOT]), { kind: 'interrupted', boxText: 'next\nthing' })
   })
 
   test('an old card in the scrollback above an idle screen is not a card', () => {
