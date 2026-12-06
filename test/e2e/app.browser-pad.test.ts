@@ -313,9 +313,9 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
 
     // ---- 7. close each group's tabs; the empty state ----
     for (const owner of [sonda, beta]) await groupMenu(owner, `Fechar as guias do ${owner === sonda ? 'Sonda' : 'Beta'}`)
-    v = await until('the empty state', async () => { const x = await pad(); return x.state === 'empty' ? x : undefined })
+    // The empty state is drawn with the pad's sync, the mold's header at its next frame: both are waited for.
+    v = await until('the empty state', async () => { const x = await pad(); return x.state === 'empty' && x.header.startsWith('0 abertas · 4 fechadas') ? x : undefined })
     assert.equal(v.emptyText, EMPTY_HELP)
-    assert.ok(v.header.startsWith('0 abertas'), v.header)
     assert.equal(v.badge, null)
     assert.equal((await panes()).length, 0)
   } finally {
