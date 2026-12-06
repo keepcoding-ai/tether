@@ -1,6 +1,7 @@
 // Renderer entry: dockview grid of terminal panels (panel id === slotId), toolbar, new-panel dialog,
 // keyboard shortcuts, layout persistence, the "closed slots" menu, and the start/resume flow of each
 // panel (auto-start of exited slots on launch, the unconfirmed choice, error actions).
+import { systemNewTabOf } from './system-new-tab-rules.ts'
 import { type AddPanelOptions, type DockviewTheme, type GroupPanelPartInitParameters, type IDockviewPanel, type SerializedDockview } from 'dockview-core'
 import type { Event as DaemonEvent, Notice, Profile, SlotKind, SlotState } from '../../src/daemon/protocol.ts'
 import type { SlotExt as SlotCreateExt } from '../../src/core/slot-ext.ts'
@@ -269,6 +270,8 @@ const statusRegistry = new StatusRegistry()
 const systemDeskRegistry = new SystemDeskRegistry()
 /** The empty state an extension drew for its system desk (`systemDesks.setEmptyState`), by desk id. */
 const systemDeskEmpty = new Map<string, () => HTMLElement>()
+/** The "new tab" an extension gave its system desk's "+" and Ctrl+Shift+T (`systemDesks.setNewTab`), by desk id. */
+const systemDeskNewTab = new Map<string, () => void>()
 /** The titles the manifests give the system desks' toggle commands (`toggleTitle`). */
 const systemToggleTitles = new Map<string, string>()
 /** The panes the extensions pin in the capsule (`contributes.panePills`). */
@@ -4726,12 +4729,16 @@ function addEmptyPanel(target?: Target, reference?: string, cwd = paneCwdOf(refe
 }
 
 /** The "+" of a group's tab strip: an empty pane as a new tab beside `reference`, a request in progress (origin `add`). */
-function newTabBeside(reference: string): IDockviewPanel {
+function newTabBeside(reference: string): IDockviewPanel | undefined {
+  const own = systemNewTabOf(desks.deskOf(reference), systemDeskNewTab)
+  if (own) { own(); return undefined }
   return addEmptyPanel({ level: 'pane', placement: 'within' }, reference, paneCwdOf(reference), 'add')
 }
 
 /** Ctrl+Shift+T: a new empty tab in the active group; with no pane at all, simply the first pane (still a request: Esc closes it). */
 function newTab(): void {
+  const own = systemNewTabOf(desks.activeDeskId, systemDeskNewTab)
+  if (own) { own(); return }
   const reference = currentDesk().activePanel?.id
   if (reference && findPanel(reference)) newTabBeside(reference)
   else addEmptyPanel(undefined, undefined, undefined, 'add')
@@ -6937,6 +6944,11 @@ function activateRendererExtensions(): void {
           ownSystemDesk(deskId)
           systemDeskEmpty.set(deskId, draw)
           return add(toDisposable(() => { if (systemDeskEmpty.get(deskId) === draw) systemDeskEmpty.delete(deskId) }))
+        },
+        setNewTab: (deskId, run) => {
+          ownSystemDesk(deskId)
+          systemDeskNewTab.set(deskId, run)
+          return add(toDisposable(() => { if (systemDeskNewTab.get(deskId) === run) systemDeskNewTab.delete(deskId) }))
         },
         isActive: deskId => { ownSystemDesk(deskId); return desks.activeDeskId === deskId },
         addPane: (deskId, options, where) => {
