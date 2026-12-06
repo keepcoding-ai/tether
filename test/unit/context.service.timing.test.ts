@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks'
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { after, before, test } from 'node:test'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
 import type { SlotMeta } from '../../src/core/event.ts'
@@ -106,7 +106,7 @@ async function shut(r: Run): Promise<void> {
 }
 
 interface Measure { ms: number; p50: number; p99: number; max: number; queries: number; pipeLists: number }
-const ms = (h: IntervalHistogram, p?: number): number => Math.round(((p === undefined ? h.max : h.percentile(p)) / 1e6) * 10) / 10
+const ms = (h: ReturnType<typeof monitorEventLoopDelay>, p?: number): number => Math.round(((p === undefined ? h.max : h.percentile(p)) / 1e6) * 10) / 10
 
 /**
  * The workload, the same with and without the service: the end of a turn in every slot (what the hooks bring), a batch query
