@@ -105,7 +105,8 @@ async function dockFlow(page: Page, padId: string, label: string): Promise<void>
   if (!shared) assert.equal(await dockPin(page), undefined, `${label}: no dock pin by default`)
   if (!shared) {
     if (hosted) await page.click(`${SHOWN} .ab-act[data-id="group:pad:${padId}"]`)
-    else await page.click(`#sidebar-right .sb-icon[data-pad="${padId}"]`, { button: 'right' })
+    // The icon's right button has its own surface (pad-icon); the bar's marks are written from the header's "⋯".
+    else await page.click(`${SHOWN} .action-bar > .pad-more`)
     const dockRow = page.locator('#ctx-menu li[data-row-id="pad.dock"]')
     await dockRow.waitFor({ state: 'visible' })
     await dockRow.hover()

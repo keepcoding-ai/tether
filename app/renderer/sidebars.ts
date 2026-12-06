@@ -50,7 +50,7 @@ export interface SideBarsHost {
 }
 
 /** A pad's menu as its header's action bar opens it: without the strip (the bar is the strip), or a pinned group's rows. */
-export interface PadMenuOptions { strip?: boolean; rows?: ContextMenuRow[] }
+export interface PadMenuOptions { strip?: boolean; /** The pad icon's short menu (one surface for every pad). */ icon?: boolean; rows?: ContextMenuRow[] }
 
 interface Mounted {
   padId: string
@@ -728,7 +728,7 @@ export class SideBars {
     }
     b.addEventListener('mousedown', ev => ev.preventDefault()) // the keyboard moves only into the pad that opens
     b.addEventListener('click', () => this.toggle(pad.id))
-    b.addEventListener('contextmenu', ev => { ev.preventDefault(); this.host.onPadMenu(pad.id, ev.clientX, ev.clientY, b) })
+    b.addEventListener('contextmenu', ev => { ev.preventDefault(); this.host.onPadMenu(pad.id, ev.clientX, ev.clientY, b, { icon: true }) })
     return b
   }
 
