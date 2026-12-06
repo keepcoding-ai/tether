@@ -49,13 +49,6 @@ export function filterPins(pins: readonly PinView[], query: string): PinView[] {
   })
 }
 
-/** A stable hue (0-359) from the author's name: the avatar's colour. */
-export function hueOfName(name: string): number {
-  let h = 0
-  for (const c of name) h = (h * 31 + c.codePointAt(0)!) % 360
-  return h
-}
-
 /** The avatar's letter. */
 export const initialOf = (name: string): string => (name.trim()[0] ?? '?').toUpperCase()
 

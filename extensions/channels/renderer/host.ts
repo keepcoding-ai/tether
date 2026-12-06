@@ -132,7 +132,11 @@ export interface ChannelHost {
   /** The quick view of a pane. */
   peek(paneId: string): void
   copyLink(paneId: string): void
-  emblemMenu(paneId: string, x: number, y: number): void
+  /**
+   * The "Identidade" rows of an agent (Renomear…, Emblema…, Cor…), the core's own (`ui.panes.identityMenu`), opening their popovers at
+   * (x, y). Absent where the app is not (the remote web client): the menu then has no identity rows.
+   */
+  identityMenu?(paneId: string, at: { x: number; y: number }): ContextMenuEntry[]
   movePane(paneId: string): void
   closePane(paneId: string): void
   /** The menu of the channel's tab (a view that is a tab of the app). */

@@ -1,10 +1,8 @@
 // The speaking box of the channel's pane (slice U1b): "para [todos ▾]", a text field, Enter sends,
 // Shift+Enter breaks the line. The recipient is an address, not a lock (P8): everyone hears, `to` only marks who it speaks to.
 // The line comes back through the channel's `line` event; this file only asks `say` and keeps the text when the ask fails.
-import { engineOf } from '../../../app/renderer/agent-ui.ts'
-import { bareMark } from '../../../app/renderer/agent-identity.ts'
+import { bareMark, engineSeal } from '../../../app/renderer/agent-identity.ts'
 import type { Identity } from '../../../app/renderer/agent-identity-rules.ts'
-import { ICON_NAMES, type IconName } from '../../../app/renderer/icons.ts'
 import { createSelect } from '../../../app/renderer/select-button.ts'
 import { glyph } from './glyphs.ts'
 import { openEmojiPicker, type EmojiPicker } from './emoji-picker.ts'
@@ -165,16 +163,17 @@ function markCell(ident: Identity | undefined): HTMLElement {
   return cell
 }
 
-/** The fixed column of the "@" list that holds an engine's icon (named by title and label); an empty column of the same width when there is none. */
-function engineCell(kind: string | undefined): HTMLElement {
+/** The fixed column of the "@" list that holds an engine's seal (named by title and label); an empty column of the same width when there is none. */
+function engineCell(ident: Identity | undefined): HTMLElement {
   const cell = el('span', 'ch-mention-eng')
-  if (!kind) { cell.setAttribute('aria-hidden', 'true'); return cell }
-  const e = engineOf(kind)
-  cell.append(glyph((ICON_NAMES as readonly string[]).includes(e.icon) ? e.icon as IconName : 'robot'))
-  cell.title = e.label
+  if (!ident || ident.kind === '') { cell.setAttribute('aria-hidden', 'true'); return cell }
+  const seal = engineSeal(ident)
+  for (const a of ['title', 'role', 'aria-label', 'data-engine']) seal.removeAttribute(a)
+  cell.append(seal)
+  cell.title = ident.engine.label
   cell.setAttribute('role', 'img')
-  cell.setAttribute('aria-label', e.label)
-  cell.dataset.engine = kind
+  cell.setAttribute('aria-label', ident.engine.label)
+  cell.dataset.engine = ident.kind
   return cell
 }
 
@@ -562,7 +561,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       li.id = `${listId}-${i}`
       li.setAttribute('role', 'option')
       // The "@" list of members: the engine's icon in a fixed column, empty for "todos" and for a member whose engine is unknown.
-      if (t.mark === '@') li.append(engineCell(o.ident?.kind), markCell(o.ident))
+      if (t.mark === '@') li.append(engineCell(o.ident), markCell(o.ident))
       li.append(el('span', 'ch-mention-name', o.label))
       if (o.mark !== '') li.append(el('span', 'ch-mention-mark', o.mark))
       // mousedown would blur the field; the choice is taken on click.
