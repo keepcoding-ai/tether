@@ -475,6 +475,8 @@ export class Desk {
       f.element.classList.toggle('kbd-focused', kind === 'keyboard' && f === active)
       f.element.classList.toggle('drawer-focused', kind === 'drawer' && f === active)
     }
+    // Document-wide "some frame carries a pad/drawer mark", read by the dim rules instead of a :has() on body.
+    document.body.classList.toggle('frame-marked', document.querySelector('.frame.kbd-focused, .frame.drawer-focused') !== null)
   }
 
   get activeFrame(): Frame | undefined {
