@@ -3,6 +3,8 @@
 // precisam, espere). The pad's rows (pad-row.ts) rebuild one line from these only when that line changed; the card of the
 // detail and of the `process` pane (process-view.ts) builds them whole. Texts and rules in proc-rules.ts.
 import { icon } from '../../app/renderer/icons.ts'
+import { identityMark, identityOf } from '../../app/renderer/agent-identity.ts'
+import type { PaneEmblem } from '../../app/renderer/ext-api.ts'
 import type { ProcState } from '../../src/daemon/procs.ts'
 import { canFreeMemory, chipOf, fichaView, FREE_MEMORY_TEXT, FREE_MEMORY_TIP, memoryLabel, portViews, untilText } from './proc-rules.ts'
 
@@ -23,7 +25,9 @@ const sep = (): HTMLElement => el('span', 'pr-sep', '·')
 
 export interface CardPartsHost {
   /** The agent's pane by slot id, if it is still in the tether. */
-  agent(slotId: string): { name: string } | undefined
+  agent(slotId: string): { name: string; kind?: string } | undefined
+  /** The emblem the agent's tab wears (`panes.personEmblem`), when it has one: its mark then is the emblem, else its letter. */
+  emblem?(slotId: string): PaneEmblem | undefined
   focusAgent(slotId: string): void
   openUrl(url: string): void
 }
@@ -44,7 +48,9 @@ export function cardParts(host: CardPartsHost): CardParts {
   function chip(by: ProcState['startedBy']): HTMLElement {
     const c = chipOf(by, by?.slotId ? host.agent(by.slotId) : undefined)
     const e = c.focusable ? button('pr-chip link', '', () => { if (c.slotId) host.focusAgent(c.slotId) }) : el('span', 'pr-chip')
-    e.append(icon(c.icon === 'agent' ? 'sparkle' : c.icon === 'shell' ? 'terminal-window' : c.icon === 'person' ? 'eye' : 'globe-simple'), document.createTextNode(c.text))
+    // An agent author is drawn as everywhere else: its engine, its emblem or letter (agent-identity.ts), then its name.
+    const mark = c.icon === 'agent' && c.kind !== undefined ? identityMark(identityOf({ kind: c.kind, name: c.text, seed: c.slotId ?? c.text, emblem: c.slotId ? host.emblem?.(c.slotId) : undefined })) : undefined
+    e.append(mark ?? icon(c.icon === 'agent' ? 'terminal-window' : c.icon === 'shell' ? 'terminal-window' : c.icon === 'person' ? 'eye' : 'globe-simple'), document.createTextNode(c.text))
     if (c.focusable) e.title = `Ir para o painel ${c.text}`
     return e
   }

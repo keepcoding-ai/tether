@@ -44,7 +44,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   /** Every process seen up close (the pad's details and the panes): repainted when the person's own state of a row changes. */
   const views = new Set<ProcessView>()
   const details = new Map<string, ProcessView>()
-  const parts = cardParts({ agent: s => ui.agents.get(s), focusAgent: s => { ui.agents.focus(s) }, openUrl: url => openLink({ kind: 'external', url }) })
+  const parts = cardParts({ agent: s => ui.agents.get(s), emblem: s => ui.panes.personEmblem(s), focusAgent: s => { ui.agents.focus(s) }, openUrl: url => openLink({ kind: 'external', url }) })
   const pads: ProcessPads = new ProcessPads(ui, parts, {
     act: (name, a) => { void runAction(name, a) },
     rowEntries: name => rowEntries(name),

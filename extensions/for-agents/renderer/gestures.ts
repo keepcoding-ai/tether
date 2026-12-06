@@ -8,7 +8,8 @@
 import type { AgentPane } from '../../../app/renderer/agent-panes.ts'
 import type { PaneEmblem, PickItem, TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import { agentHue } from '../../../app/shared/agent-color.ts'
+import { hueOf } from '../../../app/renderer/agent-hue.ts'
+import { identityOf } from '../../../app/renderer/agent-identity-rules.ts'
 import { OBJECT_KEYS, type Frozen, type Hand, type OwnerId, type Ownership } from '../rules.ts'
 import { effOf, menus, openedPanes, readFacts, type Action, type MenuFacts, type Target } from './menus.ts'
 import { ownsCount } from './holds.ts'
@@ -49,7 +50,7 @@ export function pickItems(agents: readonly AgentPane[], c: PickContext): PickIte
     const where = a.placed === false ? PICK.noDesk : place ? PICK.livesIn(place) : ''
     const detail = [a.slotId === c.paneId ? PICK.itself : where,o.mesas + o.guias > 0 ? PICK.owns(o.mesas, o.guias) : ''].filter(Boolean).join(' · ')
     const emblem = c.emblemOf?.(a.slotId)
-    return { value: a.slotId, label: a.name, engine: a.kind, icon: 'robot', letter: initialOf(a.name), hue: agentHue(a.slotId), ...(detail ? { detail } : {}), ...(emblem ? { emblem } : {}), group }
+    return { value: a.slotId, label: a.name, engine: a.kind, letter: initialOf(a.name), hue: hueOf(a.slotId), ...(detail ? { detail } : {}), ...(emblem ? { emblem } : {}), group }
   }
   return [...recent.map(a => row(a, PICK.groupRecent)), ...here.map(a => row(a, PICK.groupHere)), ...elsewhere.map(a => row(a, PICK.groupElsewhere)), ...loose.map(a => row(a, PICK.groupNoDesk))]
 }
@@ -111,6 +112,8 @@ export function gestures(ui: TetherUi): IDisposable[] {
   /** The dialog of step 2 for `to` on the target, from the facts of now. */
   const dialogFor = (f: MenuFacts, t: Target, to: OwnerId) => {
     const name = f.nameOf(to)
+    const who = identityOf({ kind: ui.agents.get(to)?.kind ?? 'shell', name, seed: to, emblem: ui.panes.personEmblem(to) })
+    const engine = { icon: who.engine.icon, mark: who.mark }
     if (t.kind === 'desk') {
       const from = f.deskOwner.get(t.id)
       const members = f.panes.filter(p => p.deskId === t.id && p.id !== to)
@@ -123,6 +126,7 @@ export function gestures(ui: TetherUi): IDisposable[] {
         commands: members.filter(p => { const o = f.paneOwner.get(p.id); return !o || o.owner === to }).length,
         keptByOthers: kept.map(p => ({ title: p.title, owner: f.nameOf(f.paneOwner.get(p.id)!.owner) })),
         livesIn: away,
+        engine,
       })
     }
     const eff = effOf(f, t.id)
@@ -134,6 +138,7 @@ export function gestures(ui: TetherUi): IDisposable[] {
       from: eff.commander !== undefined ? { name: f.nameOf(eff.commander), byDesk: eff.via === 'desk' } : undefined,
       viewer: deskOwner && !deskOwner.ended && deskOwner.owner !== to ? f.nameOf(deskOwner.owner) : undefined,
       pending: w ? `${waitingWhat(w.kind)}${w.at ? `, ${clockOf(w.at)}` : ''}` : undefined,
+      engine,
     })
   }
 

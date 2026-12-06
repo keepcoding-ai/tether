@@ -24,6 +24,7 @@ function readInput(ui: TetherUi): ViewInput {
     deskOwner: map<Ownership>('desk', OBJECT_KEYS.owner),
     deskHand: map<Hand>('desk', OBJECT_KEYS.hand),
     nameOf: id => ui.agents.get(id)?.name,
+    kindOf: id => ui.agents.get(id)?.kind,
   }
 }
 

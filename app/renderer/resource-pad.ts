@@ -54,6 +54,12 @@ export interface ResourcePadOptions {
   adapter: ResourceAdapter
   /** The agent's name for a group's header. */
   ownerLabel(owner: string): string
+  /**
+   * The agent's identity for a group's header, drawn before its name (agent-identity.ts `identityMark`): `key` says when it must be
+   * drawn again (engine, emblem or letter, hue), `build` draws it; undefined: no mark (the person's own group). Cheap: it runs once
+   * per header drawn, and `build` only when the key changed.
+   */
+  ownerMark?: { key(owner: string): string; build(owner: string): HTMLElement | undefined }
   /** The adopting pad's detail of a record, drawn into `host` (emptied before each open); the result is disposed on back. */
   renderDetail(record: ResourceRecord, host: HTMLElement): { dispose(): void } | void
   /**
@@ -501,7 +507,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     row.tabIndex = -1
     const caret = el('span', 'rpad-caret')
     caret.append(icon('caret-right'))
-    row.append(caret, el('span', 'rpad-owner'), el('span', 'rpad-n'), el('span', 'rpad-summary'))
+    row.append(caret, el('span', 'rpad-mark'), el('span', 'rpad-owner'), el('span', 'rpad-n'), el('span', 'rpad-summary'))
     if (opts.groupExtra) row.append(opts.groupExtra.create())
     return row
   }
@@ -510,7 +516,15 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     row.classList.toggle('is-open', open)
     row.setAttribute('aria-expanded', String(open))
     row.classList.toggle('is-person', g.owner === opts.personOwner)
-    const [, owner, n, summary, extra] = row.children as unknown as HTMLElement[]
+    const [, mark, owner, n, summary, extra] = row.children as unknown as HTMLElement[]
+    if (opts.ownerMark) {
+      const key = opts.ownerMark.key(g.owner)
+      if (mark!.dataset.key !== key) {
+        mark!.dataset.key = key
+        const built = opts.ownerMark.build(g.owner)
+        mark!.replaceChildren(...(built ? [built] : []))
+      }
+    }
     owner!.textContent = g.name
     n!.textContent = String(g.items.length)
     summary!.textContent = opts.groupSummary?.(g.owner, g.items) ?? ''

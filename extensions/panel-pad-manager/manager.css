@@ -45,6 +45,8 @@
 .pf-r-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .pf-r-icon { display: inline-flex; flex: none; color: var(--fg-dim); }
 .pf-r-icon svg { width: 14px; height: 14px; }
+.pf-o-icon .aid-eng svg, .pf-r-icon .aid-eng svg { width: 14px; height: 14px; }
+.pf-o-icon .aid-letter svg, .pf-r-icon .aid-letter svg { width: auto; height: auto; }
 .pf-r-title.live { color: var(--ok); }
 .pf-r-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .pf-r-kind { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fg-dim); }

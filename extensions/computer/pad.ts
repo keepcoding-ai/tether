@@ -15,6 +15,7 @@
 //     no layout read of ours), once: the cache holds more screens than the list can have rows, so scrolling back asks nothing;
 //   - one timer for the pad's "using now" card (its lapse, and its minutes while it shows), not one per agent; one timer for the
 //     next session that turns stopped on an error, armed only while a pad shows.
+import { identityOf, ownerMarkOf, type Identity } from '../../app/renderer/agent-identity.ts'
 import { createResourcePad, type ResourcePad, type ResourcePadTestView } from '../../app/renderer/resource-pad.ts'
 import type { ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
 import type { ContextMenuEntry, PadHost, PadView, TetherUi } from '../../app/renderer/ext-api.ts'
@@ -210,6 +211,12 @@ export class ComputerPads {
   ownerLabel(slotId: string): string {
     if (this.ui.agents.get(slotId)) return this.ui.agents.nameOf(slotId)
     return this.names.get(slotId) ?? slotId
+  }
+
+  /** The identity of a group's agent (its engine and emblem or letter) while its pane is in the tether. */
+  ownerIdentity(slotId: string): Identity | undefined {
+    const pane = this.ui.agents.get(slotId)
+    return pane ? identityOf({ kind: pane.kind, name: pane.name, seed: slotId, emblem: this.ui.panes.personEmblem(slotId) }) : undefined
   }
 
   /** "Exportar sessão": the daemon writes the session as an HTML page; it is opened as any file, or its path is shown. */
@@ -577,7 +584,7 @@ class Pad implements PadView {
     this.head.append(this.liveEl, this.exportEl)
     this.thumbs = new ThumbLoader(pads, () => this.mold.element.querySelector<HTMLElement>('.rpad-list > .rpad-scroller')!)
     this.mold = createResourcePad({
-      adapter: pads.adapter, ownerLabel: o => pads.ownerLabel(o), words: SESSION_WORDS, initial: host.state, className: 'cu-rpad',
+      adapter: pads.adapter, ownerLabel: o => pads.ownerLabel(o), ownerMark: ownerMarkOf(o => pads.ownerIdentity(o)), words: SESSION_WORDS, initial: host.state, className: 'cu-rpad',
       rowHeight: SESSION_ROW,
       onStateChange: () => host.persist(),
       row: sessionRow(pads, this.thumbs),

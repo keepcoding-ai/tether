@@ -11,8 +11,10 @@
 //   struck letter ......... the pane's owner was forgotten, the pane went back to the person
 //   line under the tab .... the pane is commanded by its desk (inherited), quiet otherwise
 //   status bar line ....... who commands and the last thing it did
-// Nothing here is orange: the hue is always `agentHue(owner)`, or none.
-import { agentHue } from '../../../app/shared/agent-color.ts'
+// Nothing here is orange: the hue is always `hueOf(owner)` (the one chosen, else the automatic), or none. The owner's icon is its
+// engine's (`engineOf`), never a generic robot.
+import { hueOf } from '../../../app/renderer/agent-hue.ts'
+import { engineOf } from '../../../app/renderer/agent-ui.ts'
 import { effective, type DeskFacts, type Hand, type LastAct, type OwnerId, type Ownership, type PaneFacts } from '../rules.ts'
 
 /** The most emblems one pane's tab takes (the app's MAX_TAB_EMBLEMS); the cases below never exceed it. */
@@ -33,10 +35,13 @@ export interface ViewInput {
   deskHand: ReadonlyMap<string, Hand>
   /** The name an agent's tab shows (undefined: unknown, the id is shown). */
   nameOf(id: OwnerId): string | undefined
+  /** The engine kind of an agent ('claude', 'soul'…), when it is known: its seal is the engine's icon. */
+  kindOf?(id: OwnerId): string | undefined
 }
 
 export interface SealMark {
-  icon: 'robot'
+  /** The owner's engine icon (agent-ui.ts engineOf). */
+  icon: string
   hue: number
   label: string
   tooltip: string
@@ -108,15 +113,16 @@ export const initialOf = (name: string): string => {
 export function computeView(input: ViewInput, clock: (iso: string) => string = clockOf): ViewModel {
   const name = (id: OwnerId): string => input.nameOf(id) ?? id
   const seals = new Map<string, SealMark>()
+  const engine = (id: OwnerId): string => engineOf(input.kindOf?.(id) ?? 'shell').icon
 
   for (const desk of input.desks) {
     const o = input.deskOwner.get(desk.id)
     if (!o) continue
     if (o.ended) {
-      seals.set(desk.id, { icon: 'robot', hue: agentHue(o.owner), label: o.ended.name, variant: 'struck', tooltip: `${o.ended.name} encerrou: as guias voltaram para você` })
+      seals.set(desk.id, { icon: engine(o.owner), hue: hueOf(o.owner), label: o.ended.name, variant: 'struck', tooltip: `${o.ended.name} encerrou: as guias voltaram para você` })
     } else {
       const n = name(o.owner)
-      seals.set(desk.id, { icon: 'robot', hue: agentHue(o.owner), label: n, variant: 'solid', tooltip: `Dono: ${n} · clique: ir para ${n}`, menuTooltip: `Dono: ${n}`, focus: o.owner })
+      seals.set(desk.id, { icon: engine(o.owner), hue: hueOf(o.owner), label: n, variant: 'solid', tooltip: `Dono: ${n} · clique: ir para ${n}`, menuTooltip: `Dono: ${n}`, focus: o.owner })
     }
   }
 
@@ -139,11 +145,11 @@ export function computeView(input: ViewInput, clock: (iso: string) => string = c
 
     // The crown is the owner's pane in the desk it owns; an owner living in another desk has no tab here, and no crown elsewhere.
     const crowned = deskOwner !== undefined && !deskOwner.ended && deskOwner.owner === p.id
-    if (crowned) emblems.push({ kind: 'crown', icon: 'crown-simple', hue: agentHue(p.id), tooltip: `${name(p.id)} · dono da mesa` })
+    if (crowned) emblems.push({ kind: 'crown', icon: 'crown-simple', hue: hueOf(p.id), tooltip: `${name(p.id)} · dono da mesa` })
 
     if (commander !== undefined) {
       const n = name(commander)
-      const hue = agentHue(commander)
+      const hue = hueOf(commander)
       if (eff.via === 'pane') emblems.push({ kind: 'owner', icon: '', label: initialOf(n), hue, tooltip: `Dono: ${n}` })
       if (eff.via === 'self') {
         if (!crowned) emblems.push({ kind: 'owner', icon: '', label: initialOf(n), hue, tooltip: `${n}, de si` })
@@ -158,22 +164,22 @@ export function computeView(input: ViewInput, clock: (iso: string) => string = c
     }
 
     if (eff.ended?.on === 'pane') {
-      emblems.push({ kind: 'ended', icon: '', label: initialOf(eff.ended.name), hue: agentHue(eff.ended.owner), variant: 'struck', tooltip: `${eff.ended.name} encerrou` })
+      emblems.push({ kind: 'ended', icon: '', label: initialOf(eff.ended.name), hue: hueOf(eff.ended.owner), variant: 'struck', tooltip: `${eff.ended.name} encerrou` })
     }
 
     // Three at most, without a cut: the crown only goes with the pane being the desk's owner, who is then its own viewer
     // (no eye), and a pane that is its own owner has no letter beside the crown.
 
     const marks: PaneMarks = { emblems }
-    if (commander !== undefined && eff.via === 'desk' && eff.hand === 'owner') marks.line = agentHue(commander)
-    if (commander !== undefined && p.type === 'terminal') marks.head = headOf(commander, eff.via!, eff.hand, eff.handWhy, input.paneLast.get(p.id), name(commander), clock)
+    if (commander !== undefined && eff.via === 'desk' && eff.hand === 'owner') marks.line = hueOf(commander)
+    if (commander !== undefined && p.type === 'terminal') marks.head = headOf(commander, eff.via!, eff.hand, eff.handWhy, input.paneLast.get(p.id), name(commander), clock, engine(commander))
     if (emblems.length > 0 || marks.line !== undefined || marks.head) panes.set(p.id, marks)
   }
   return { seals, panes }
 }
 
 function headOf(commander: OwnerId, via: 'pane' | 'desk' | 'self', hand: 'owner' | 'user', why: 'taken' | 'paused' | undefined,
-  last: LastAct | undefined, name: string, clock: (iso: string) => string): HeadMark {
+  last: LastAct | undefined, name: string, clock: (iso: string) => string, engineIcon: string): HeadMark {
   const tooltip = 'Quem comanda e a última coisa que fez'
   if (hand === 'user') {
     return why === 'paused'
@@ -182,5 +188,5 @@ function headOf(commander: OwnerId, via: 'pane' | 'desk' | 'self', hand: 'owner'
   }
   const who = via === 'desk' ? `${name} pela mesa` : via === 'self' ? `${name} · de si` : name
   const did = last && last.by === commander ? `${LAST_VERBS[last.verb] ?? last.verb} ${clock(last.at)}`.trim() : ''
-  return { icon: 'robot', hue: agentHue(commander), text: did ? `${who} · ${did}` : who, tooltip }
+  return { icon: engineIcon, hue: hueOf(commander), text: did ? `${who} · ${did}` : who, tooltip }
 }

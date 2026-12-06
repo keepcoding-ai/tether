@@ -1,7 +1,7 @@
 // The words of the gestures of ownership (tether for agents): the labels of the menus, the lines of information, the picker and
 // the two dialogs ("dar" with its "Voltar", "revogar"), in one place. Pure: no `ui`, no DOM. The wording is the approved
 // preview's (sections 3 and 4); "Dono" is written with no gender ("Dono: Atrium"), and an owner's name is the name of its tab.
-import type { DialogSpec } from '../../../app/shared/dialog.ts'
+import type { DialogContext, DialogSpec } from '../../../app/shared/dialog.ts'
 
 export const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
@@ -97,6 +97,9 @@ export const PICK = {
   itself: 'ela mesma: de si',
 } as const
 
+/** The agent being given to, as its identity draws it: its engine's icon and its emblem or letter (agent-identity.ts identityOf). */
+export interface ToEngine { icon: string; mark: NonNullable<DialogContext['mark']> }
+
 // ---- the dialogs (step 2 of giving, revoking) -------------------------------------------------------------------------------------
 export interface GiveDeskText {
   desk: string
@@ -109,6 +112,7 @@ export interface GiveDeskText {
   keptByOthers: { title: string; owner: string }[]
   /** Where `to` lives when it is not in this desk ("atrium"). */
   livesIn?: string | undefined
+  engine?: ToEngine | undefined
 }
 
 export function giveDeskDialog(t: GiveDeskText): DialogSpec {
@@ -123,15 +127,15 @@ export function giveDeskDialog(t: GiveDeskText): DialogSpec {
   return {
     situation: passing ? 'for-agents.pass-desk' : 'for-agents.give-desk',
     tone: 'info',
-    icon: passing ? 'swap' : 'robot',
+    icon: passing ? 'swap' : (t.engine?.icon ?? 'robot'),
     title: passing ? `Passar a mesa ${t.desk} de ${t.from} para ${t.to}` : `Dar a mesa ${t.desk} a ${t.to}`,
     message: passing
       ? `${t.from} deixa de comandar esta mesa. O que ${t.from} tinha deixado diferente no inventário fica para ${t.to} como está.`
       : `${t.to} passa a comandar ${t.commands === 1 ? 'a guia' : `as ${t.commands} guias`} desta mesa como você comanda.`,
-    ...(lines.length > 0 ? { context: { icon: 'robot', name: t.to, lines } } : {}),
+    ...(lines.length > 0 ? { context: { icon: t.engine?.icon ?? 'robot', ...(t.engine ? { mark: t.engine.mark } : {}), name: t.to, lines } } : {}),
     choices: [
       { id: 'back', icon: 'arrow-u-up-left', label: 'Voltar', consequence: 'Escolher outro agente.', tone: 'safe' },
-      { id: 'give', icon: passing ? 'swap' : 'robot', label: passing ? 'Passar a mesa' : 'Dar a mesa', consequence: `${t.to} passa a comandar; você pode assumir o comando ou tirar a mesa quando quiser.`, tone: 'neutral' },
+      { id: 'give', icon: passing ? 'swap' : (t.engine?.icon ?? 'robot'), label: passing ? 'Passar a mesa' : 'Dar a mesa', consequence: `${t.to} passa a comandar; você pode assumir o comando ou tirar a mesa quando quiser.`, tone: 'neutral' },
     ],
     defaultChoice: 'give',
     cancelLabel: 'Cancelar',
@@ -149,6 +153,7 @@ export interface GivePaneText {
   viewer?: string | undefined
   /** A request waiting on the pane ("permissão, 14:05"), when known. */
   pending?: string | undefined
+  engine?: ToEngine | undefined
 }
 
 export function givePaneDialog(t: GivePaneText): DialogSpec {
@@ -156,12 +161,12 @@ export function givePaneDialog(t: GivePaneText): DialogSpec {
     return {
       situation: 'for-agents.give-pane-self',
       tone: 'info',
-      icon: 'robot',
+      icon: t.engine?.icon ?? 'robot',
       title: `Dar a guia ${t.pane} ao próprio ${t.to}`,
       message: `${t.to} passa a comandar a si mesmo nesta guia (por exemplo, compactar a própria sessão).`,
       choices: [
         { id: 'back', icon: 'arrow-u-up-left', label: 'Voltar', consequence: 'Escolher outro agente.', tone: 'safe' },
-        { id: 'give', icon: 'robot', label: 'Dar a guia', consequence: `${t.to} passa a poder digitar nesta guia; o pedido dela continua indo para você.`, tone: 'neutral' },
+        { id: 'give', icon: t.engine?.icon ?? 'robot', label: 'Dar a guia', consequence: `${t.to} passa a poder digitar nesta guia; o pedido dela continua indo para você.`, tone: 'neutral' },
       ],
       defaultChoice: 'give',
       cancelLabel: 'Cancelar',
@@ -174,13 +179,13 @@ export function givePaneDialog(t: GivePaneText): DialogSpec {
   return {
     situation: 'for-agents.give-pane',
     tone: 'info',
-    icon: 'robot',
+    icon: t.engine?.icon ?? 'robot',
     title: `Dar a guia ${t.pane} a ${t.to}`,
     message: message.join(' '),
-    context: { icon: 'robot', name: t.to, lines: ['Tudo começa ligado, igual à mesa.'] },
+    context: { icon: t.engine?.icon ?? 'robot', ...(t.engine ? { mark: t.engine.mark } : {}), name: t.to, lines: ['Tudo começa ligado, igual à mesa.'] },
     choices: [
       { id: 'back', icon: 'arrow-u-up-left', label: 'Voltar', consequence: 'Escolher outro agente.', tone: 'safe' },
-      { id: 'give', icon: 'robot', label: 'Dar a guia', consequence: `${t.to} passa a comandar; você pode assumir o comando ou tirar a guia quando quiser.`, tone: 'neutral' },
+      { id: 'give', icon: t.engine?.icon ?? 'robot', label: 'Dar a guia', consequence: `${t.to} passa a comandar; você pode assumir o comando ou tirar a guia quando quiser.`, tone: 'neutral' },
     ],
     defaultChoice: 'give',
     cancelLabel: 'Cancelar',

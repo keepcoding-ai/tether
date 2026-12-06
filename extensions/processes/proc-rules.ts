@@ -148,14 +148,15 @@ export function portViews(p: ProcState): PortView[] {
 }
 
 /** An author as a chip: the panel's current name when the pane still exists (clicking focuses it), else the portrait's. */
-export interface ChipView { text: string; slotId?: string; focusable: boolean; icon: 'agent' | 'shell' | 'person' | 'outside' }
+/** `kind`: the engine of an agent author ('claude', 'soul'… from `ProcAuthor.agent`, else its pane's), what its identity mark draws. */
+export interface ChipView { text: string; slotId?: string; kind?: string; focusable: boolean; icon: 'agent' | 'shell' | 'person' | 'outside' }
 
-export function chipOf(by: ProcAuthor | undefined, pane: { name: string } | undefined): ChipView {
+export function chipOf(by: ProcAuthor | undefined, pane: { name: string; kind?: string } | undefined): ChipView {
   if (!by) return { text: '?', focusable: false, icon: 'outside' }
   if (by.kind === 'app') return { text: 'você', focusable: false, icon: 'person' }
   if (by.kind === 'external') return { text: by.label ?? by.user ?? 'externo', focusable: false, icon: 'outside' }
   const text = pane?.name ?? by.name ?? by.slotId ?? 'painel'
-  return { text, ...(by.slotId ? { slotId: by.slotId } : {}), focusable: !!pane && !!by.slotId, icon: by.kind === 'shell' ? 'shell' : 'agent' }
+  return { text, ...(by.slotId ? { slotId: by.slotId } : {}), focusable: !!pane && !!by.slotId, ...(by.kind !== 'shell' ? { kind: by.agent ?? pane?.kind ?? '' } : {}), icon: by.kind === 'shell' ? 'shell' : 'agent' }
 }
 
 /** How many pending needs the row names before "+N" (the full list is the tooltip). */

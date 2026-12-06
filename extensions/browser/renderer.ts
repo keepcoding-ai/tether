@@ -35,7 +35,8 @@ import { type ActionBar, createActionBar } from '../../app/renderer/action-bar.t
 import type { Target } from '../../app/renderer/create.ts'
 import type { AttentionHandle, ContextMenuEntry, ContextMenuSurface, PadHost, PadView, SurfaceBinding, TetherUi } from '../../app/renderer/ext-api.ts'
 import { icon, type IconName } from '../../app/renderer/icons.ts'
-import { identityMark } from '../../app/renderer/agent-identity.ts'
+import { identityMark, ownerMarkOf } from '../../app/renderer/agent-identity.ts'
+import { engineOf } from '../../app/renderer/agent-ui.ts'
 import { createResourcePad, type ResourcePad } from '../../app/renderer/resource-pad.ts'
 import type { PadRequest, ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
 import { type LeaseShow, leaseOpenEnded, leaseRowText, type PersonLeaseOp } from '../../app/shared/resource-lease.ts'
@@ -284,7 +285,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     })
     if (to === undefined || !canGive(actionState(tabId))) return
     const agent = shortName(ui.agents.get(to)?.name || 'o agente')
-    const a = await ui.dialogs.ask(giveTabDialog(agent, title)).catch(() => undefined)
+    const a = await ui.dialogs.ask(giveTabDialog(agent, title, engineOf(ui.agents.get(to)?.kind ?? 'shell').icon)).catch(() => undefined)
     if (a?.choice !== 'give') return
     // The agent's tab is a new one (main opens it at the same address and closes hers once it loaded): named here, so its pane
     // is drawn where hers is.
@@ -608,7 +609,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.host = host
       this.element.dataset.pad = PAD_ID
       this.mold = createResourcePad({
-        adapter, ownerLabel, words: BROWSER_WORDS, initial: host.state, className: 'br-rpad',
+        adapter, ownerLabel, ownerMark: ownerMarkOf(ownerIdentity), words: BROWSER_WORDS, initial: host.state, className: 'br-rpad',
         onStateChange: () => host.persist(),
         onActivate: activateRecord,
         onGroupActivate: activateGroup,

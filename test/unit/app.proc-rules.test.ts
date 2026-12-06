@@ -56,8 +56,8 @@ test('row texts: time since it runs, how it ended with time and code, ports as l
 
 test('chips: the pane\'s current name when it exists (focusable), else the portrait; the person is "você"', () => {
   const by = { kind: 'agent' as const, slotId: 's1', name: 'kai-velho', agent: 'claude' }
-  assert.deepEqual(chipOf(by, { name: 'kai' }), { text: 'kai', slotId: 's1', focusable: true, icon: 'agent' })
-  assert.deepEqual(chipOf(by, undefined), { text: 'kai-velho', slotId: 's1', focusable: false, icon: 'agent' })
+  assert.deepEqual(chipOf(by, { name: 'kai' }), { text: 'kai', slotId: 's1', kind: 'claude', focusable: true, icon: 'agent' })
+  assert.deepEqual(chipOf(by, undefined), { text: 'kai-velho', slotId: 's1', kind: 'claude', focusable: false, icon: 'agent' })
   assert.deepEqual(chipOf({ kind: 'app' }, undefined), { text: 'você', focusable: false, icon: 'person' })
   assert.deepEqual(chipOf({ kind: 'external', label: 'ci', user: 'guga' }, undefined), { text: 'ci', focusable: false, icon: 'outside' })
   assert.deepEqual(chipOf({ kind: 'external', user: 'guga' }, undefined), { text: 'guga', focusable: false, icon: 'outside' })

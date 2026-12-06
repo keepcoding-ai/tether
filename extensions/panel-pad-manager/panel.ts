@@ -12,8 +12,9 @@
 // pad back to the frame. The model is app/renderer/panel-frames.ts; the frames live in the core (TetherUi.pads.panelFrames).
 import { type ActionBar, createActionBar } from '../../app/renderer/action-bar.ts'
 import { ICON_NAMES, icon, type IconName } from '../../app/renderer/icons.ts'
+import { identityMark, identityOf } from '../../app/renderer/agent-identity.ts'
 import { emblemNode } from '../../app/renderer/door/tab-emblem-rules.ts'
-import type { AgentPane, ContextMenuEntry, FrameFilter, FramePane, PaneHeadItem, PaneInfo, PanelFrameRow, PanelFrameTree, TabEmblem } from '../../app/renderer/ext-api.ts'
+import type { AgentPane, ContextMenuEntry, FrameFilter, FramePane, PaneEmblem, PaneHeadItem, PaneInfo, PanelFrameRow, PanelFrameTree, TabEmblem } from '../../app/renderer/ext-api.ts'
 import { guideGroups, visibleRows, type FrameGuideGroup } from '../../app/renderer/panel-frames.ts'
 import { CLOSE_ID, FOCUS_ID, mainActions, type MenuItem } from './bar-rules.ts'
 import type { ManagerView } from '../frame-pads/manager-slot.ts'
@@ -36,6 +37,8 @@ export interface ManagerHost {
   tree(): PanelFrameTree
   /** The agent a pane shows, when the pane is an agent's and lives somewhere in the window. */
   agent(paneId: string): AgentPane | undefined
+  /** The emblem the agent's tab wears (`panes.personEmblem`), when it has one. */
+  emblem(slotId: string): PaneEmblem | undefined
   /** A live pane as the core describes it (type, folder, file, agent kind, place). */
   describe(paneId: string): PaneInfo | undefined
   /** Mounts a frame's view so its panes are live (a closed owner's frame). */
@@ -57,7 +60,6 @@ export interface ManagerHost {
 }
 
 const PANE_ICON: Record<string, IconName> = { note: 'note-pencil', empty: 'square-half', terminal: 'terminal-window', 'md-preview': 'file-md', 'html-preview': 'file-html', 'browser-web': 'globe-simple' }
-const AGENT_ICON: Record<string, IconName> = { claude: 'brand', soul: 'brand', hands: 'brand' }
 const items = (entries: readonly ContextMenuEntry[]): MenuItem[] => entries.filter((e): e is MenuItem => e !== 'sep')
 /** The item a key or gesture runs, found by its id (the menu is the only definition). */
 const itemOf = (entries: readonly ContextMenuEntry[], id: string): MenuItem | undefined => items(entries).find(e => e.id === id)
@@ -261,7 +263,9 @@ export class PanelPadManager implements ManagerView {
     h.classList.toggle('loose', r.loose)
     h.classList.toggle('focused', r.focused)
     const ic = el('span', 'pf-o-icon')
-    ic.append(icon(agent || info?.agent ? AGENT_ICON[agent?.kind ?? info?.agent ?? ''] ?? 'brand' : PANE_ICON[info?.type ?? (r.panelId.startsWith('note:') ? 'note' : 'terminal')] ?? 'app-window'))
+    // An agent is drawn by the shared piece (its engine, its emblem or letter); any other owner by the icon of its kind.
+    if (agent || info?.agent) ic.append(identityMark(identityOf({ kind: agent?.kind ?? info?.agent ?? '', name: r.label || '?', seed: agent?.slotId ?? r.panelId, emblem: this.host.emblem(agent?.slotId ?? r.panelId) })))
+    else ic.append(icon(PANE_ICON[info?.type ?? (r.panelId.startsWith('note:') ? 'note' : 'terminal')] ?? 'app-window'))
     const name = el('span', 'pf-o-name', r.label || '(sem nome)')
     const state = [panelKind(r, agent, info), ...ownerState(r, agent, r.loose ? this.host.revivable(r.key) : undefined)].join(' · ')
     const meta = el('span', 'pf-o-state', state)
@@ -282,7 +286,8 @@ export class PanelPadManager implements ManagerView {
     b.setAttribute('aria-selected', String(p.id === this.selected))
     const head = el('div', 'pf-r-head')
     const ic = el('span', 'pf-r-icon')
-    ic.append(icon(agent ? AGENT_ICON[agent.kind] ?? 'brand' : PANE_ICON[p.component] ?? 'app-window'))
+    if (agent) ic.append(identityMark(identityOf({ kind: agent.kind, name: paneLabel(p, agent) || '?', seed: agent.slotId, emblem: this.host.emblem(agent.slotId) })))
+    else ic.append(icon(PANE_ICON[p.component] ?? 'app-window'))
     const name = el('span', 'pf-r-title', paneLabel(p, agent) || '(sem nome)')
     const detail = paneDetail(p, info)
     const marks = this.host.marks(p.id)

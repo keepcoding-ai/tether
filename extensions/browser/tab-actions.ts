@@ -100,30 +100,31 @@ export interface GiveAgent { slotId: string; name: string; kind?: string; alive:
  * it lives, plus the emblem its tab wears, the way the tether lists agents to give a pane to.
  */
 export function giveItems<E>(agents: readonly GiveAgent[], hue: (slotId: string) => number, emblemOf?: (slotId: string) => E | undefined): {
-  value: string; label: string; detail?: string; engine?: string; icon: string; letter: string; hue: number; emblem?: E
+  value: string; label: string; detail?: string; engine?: string; letter: string; hue: number; emblem?: E
 }[] {
   return agents.filter(a => a.alive).sort((a, b) => a.name.localeCompare(b.name)).map(a => {
     const where = a.placed === false ? 'sem guia' : a.inDrawer ? 'na Gaveta' : a.deskTitle ? `na mesa ${a.deskTitle}` : ''
     const emblem = emblemOf?.(a.slotId)
     return {
-      value: a.slotId, label: a.name, icon: 'robot', letter: a.name.trim().charAt(0).toUpperCase() || '?', hue: hue(a.slotId),
+      value: a.slotId, label: a.name, letter: a.name.trim().charAt(0).toUpperCase() || '?', hue: hue(a.slotId),
       ...(where ? { detail: where } : {}), ...(a.kind ? { engine: a.kind } : {}), ...(emblem ? { emblem } : {}),
     }
   })
 }
 
 /** The one-line question before giving: what changes for her (the page reloads, her logins go along with the tab). */
-export function giveTabDialog(agent: string, title: string): DialogSpec {
+/** `engineIcon`: the engine's icon of the agent given to (agent-ui.ts engineOf); absent: the generic give icon. */
+export function giveTabDialog(agent: string, title: string, engineIcon: string = GIVE_TAB_ICON): DialogSpec {
   return {
     situation: GIVE_TAB_SITUATION,
     tone: 'warn',
-    icon: GIVE_TAB_ICON,
+    icon: engineIcon,
     title: `Entregar esta guia a ${agent}?`,
     message: 'A página recarrega e as contas em que você entrou ficam com ele.',
     context: { icon: 'globe-simple', name: title || 'Guia', lines: [] },
     choices: [
       { id: 'cancel', icon: 'globe-simple', label: 'Manter comigo', consequence: 'Nada muda: a guia continua sua.', tone: 'safe' },
-      { id: 'give', icon: GIVE_TAB_ICON, label: 'Entregar', consequence: `A guia passa a ser de ${agent}; você pode assumir de volta quando quiser.`, tone: 'neutral' },
+      { id: 'give', icon: engineIcon, label: 'Entregar', consequence: `A guia passa a ser de ${agent}; você pode assumir de volta quando quiser.`, tone: 'neutral' },
     ],
     defaultChoice: 'cancel',
     escChoice: 'cancel',
