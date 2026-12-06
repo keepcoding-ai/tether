@@ -929,8 +929,7 @@ export class PeekCard {
 
   /** Redraws a header's seals only when what they say changed (the card repaints on every state change). */
   private paintSeals(box: HTMLElement, field: 'sealKey' | 'qvSealKey', seals: readonly RowSeal[]): void {
-    const key = seals.map(x => `${x.kind}|${x.icon ?? ''}|${x.text ?? ''}|${x.tone}|${x.tip}`).join('
-')
+    const key = seals.map(x => `${x.kind}|${x.icon ?? ''}|${x.text ?? ''}|${x.tone}|${x.tip}`).join('\n')
     box.hidden = seals.length === 0
     if (key === this[field]) return
     this[field] = key
