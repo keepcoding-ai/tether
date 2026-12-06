@@ -491,22 +491,12 @@ body.sb-resizing #pads, body.sb-resizing #dock { pointer-events: none; }
 /* Where a pad's card sits in its body (--pad-inset, top right bottom left): none on the side facing the icon strip (the
    card touches it, so icon-to-card equals icon-to-window-edge, the icon being centred in its cell) and none on the side
    facing the desks, whose own border already has one --gap, so pad and desk are one --gap apart, as two frames are. */
+/* Every pad draws the core's card, one --gap from the top so its top is level with the desks' cards. */
 .pad { --pad-inset: 0 0 var(--gap); }
-.pad[data-side="left"] { --pad-inset: 0 0 var(--gap) 0; }
-.pad[data-side="right"] { --pad-inset: 0 0 var(--gap) 0; }
-/* A pad that absorbs its header (PadContribution.absorbsHeader) has no header row: its card starts one --gap from the
-   top, level with the desks' cards. Its "⋯" floats over the card's top-right corner unless the view hosts the menu
-   (.menu-hosted: a frame's tab bar); while it floats, --pad-menu-room is the room a view leaves for it on its top row. */
-.pad.absorbed[data-side="left"], .pad.absorbed[data-side="right"] { --pad-inset: var(--gap) 0 var(--gap) 0; }
-.pad.absorbed:not(.menu-hosted) { --pad-menu-room: 32px; }
-.pad-float { position: absolute; z-index: 2; top: calc(var(--gap) + 3px); right: 4px; }
-.pad.menu-hosted > .pad-float { display: none; }
-.pad-float .ib { width: 24px; height: 24px; }
-/* A pad with the core's header draws a card (the same frame the absorbed pads' views draw, at the same --pad-inset, so its top
-   is level with the desks' cards); the header is the card's first row, on the desks' tab-strip tone (--pad-head-bg, one step
-   darker than the card) with a rule under it. */
+.pad[data-side="left"], .pad[data-side="right"] { --pad-inset: var(--gap) 0 var(--gap) 0; }
+/* The title bar is the card's first row, on the desks' tab-strip tone (--pad-head-bg, one step darker than the card) with a
+   rule under it. */
 .pad { --pad-head-bg: color-mix(in srgb, var(--desk-bg) 55%, var(--frame-bg)); }
-.pad:not(.absorbed)[data-side="left"], .pad:not(.absorbed)[data-side="right"] { --pad-inset: var(--gap) 0 var(--gap) 0; }
 .pad-card {
   position: absolute; inset: var(--pad-inset); display: flex; flex-direction: column; min-width: 0; overflow: hidden;
   background: var(--frame-bg); border: 1px solid var(--frame-border); border-radius: var(--frame-radius);
@@ -781,9 +771,6 @@ body[data-builder="true"] .frame-dock :is(.dv-content-container, .dv-watermark-c
 .blank-view { height: 100%; min-height: 0; box-sizing: border-box; padding: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; color: var(--fg-dim); background: var(--frame-bg); }
 .blank-message { margin: 0; font-size: 13px; }
 .blank-action { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; font: 13px var(--ui); color: var(--fg); background: var(--bg-3); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
-/* A per-panel pad with no panel in focus draws its line on a card, level with the frames' cards. */
-.pad-no-target.absorbed .pad-body { padding: var(--gap) 0; box-sizing: border-box; }
-.pad-no-target.absorbed .blank-view { border-radius: 8px; }
 .blank-action:hover { background: var(--bg-2); }
 .blank-action:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
 .blank-action .ph { width: 14px; height: 14px; }

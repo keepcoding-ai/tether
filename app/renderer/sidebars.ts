@@ -40,7 +40,7 @@ export interface SideBarsHost {
   hint(commandId: string): string
   /** The person changed something of the side bars (a pad opened or closed, a width, a side, a pad's state): save soon. */
   onChange(): void
-  /** Right-click on a pad's icon, or its header's "⋯" (floating, or the action bar's: `opts`). */
+  /** Right-click on a pad's icon, or its header's "⋯" (the action bar's: `opts`). */
   onPadMenu(padId: string, x: number, y: number, opener: HTMLElement, opts?: PadMenuOptions): void
   /** The core's items of a pad's menu (PadHost.menuItems). */
   padMenuItems(padId: string): ContextMenuEntry[]
@@ -57,16 +57,15 @@ interface Mounted {
   /** The focusable panel a per-panel pad's view belongs to. */
   panelId?: string
   wrapper: HTMLElement
-  /** The wrapper's action bar (header or floating "⋯"): disposed when the wrapper goes. */
+  /** The header's action bar: disposed when the wrapper goes. */
   bar: ActionBar
   view: PadView
   shown: boolean
 }
 
 /**
- * Header absorption (PadContribution.absorbsHeader): the wrapper carries `.absorbed` (no header row; the content starts
- * at the top) and `.menu-hosted` while the view shows the pad's menu itself; without it the pad's "⋯" (`.pad-float`)
- * floats in the top-right corner, so the pad's menu is always reachable.
+ * Every pad wears the core's title bar: a `.pad-card` whose first row is the `.pad-head` (name, the view's context and the
+ * desk's or panel's name, the view's pinned items, "⋯", X) and whose body is the view. No view draws a header of its own.
  *
  * A pad that holds panes (`frames`): while it has a tab, the tab strip of its frame is its bar (tab-strip.ts, the pad
  * mode: the tabs where the name would be, then the pins, one "⋯" and the X), and the wrapper carries `.tabs-hosted`: the
@@ -715,13 +714,12 @@ export class SideBars {
   }
 
   /**
-   * The wrapper of a pad's area (header or floating "⋯") and the body its content goes in. `bar` is the action bar the
-   * wrapper owns (header or floating); `header` is the same bar when it is the header's (the one that shows the view's pins).
-   * Whoever drops the wrapper releases the bar with it (dropWrapper).
+   * The wrapper of a pad's area (the card: header row, then the body its content goes in). `bar` is the header's action
+   * bar (the one that shows the view's pins). Whoever drops the wrapper releases the bar with it (dropWrapper).
    */
-  private buildWrapper(pad: PadDescriptor, deskId: string | undefined, panelId: string | undefined, viewOf?: () => PadView | undefined): { wrapper: HTMLElement; body: HTMLElement; bar: ActionBar; header?: ActionBar } {
+  private buildWrapper(pad: PadDescriptor, deskId: string | undefined, panelId: string | undefined, viewOf?: () => PadView | undefined): { wrapper: HTMLElement; body: HTMLElement; bar: ActionBar } {
     const wrapper = document.createElement('section')
-    wrapper.className = pad.absorbsHeader ? 'pad absorbed' : 'pad'
+    wrapper.className = 'pad'
     wrapper.dataset.pad = pad.id
     if (deskId) wrapper.dataset.desk = deskId
     if (panelId) wrapper.dataset.panel = panelId
@@ -735,52 +733,32 @@ export class SideBars {
     title.className = 'pad-title'
     title.textContent = pad.title
     head.append(title)
-    if (!pad.absorbsHeader) this.paintContext(head, undefined, deskId, panelId)
+    this.paintContext(head, undefined, deskId, panelId)
     const sp = document.createElement('span'); sp.className = 'sp'
     const body = document.createElement('div')
     body.className = 'pad-body'
-    let bar: ActionBar
-    let header: ActionBar | undefined
-    if (pad.absorbsHeader) {
-      // No header row: the "⋯" floats over the content's top-right corner (hidden while the view hosts the menu).
-      const float = document.createElement('div')
-      float.className = 'pad-float'
-      // A bar with no pins: the base's "⋯" alone, opening the pad's whole menu (the menu keeps its own strip: no bar draws it here).
-      const floatBar = createActionBar({
-        entries: () => [],
-        label: 'Ações da prancheta',
-        surface: { id: `pad-float:${pad.id}`, label: `Prancheta: ${pad.title}` },
-        openMenu: (x, y, opener) => this.host.onPadMenu(pad.id, x, y, opener),
-        moreClass: 'ib pad-more',
-      })
-      float.append(floatBar.element)
-      wrapper.append(body, float)
-      bar = floatBar
-    } else {
-      const close = document.createElement('button')
-      close.className = 'ib pad-close'; close.type = 'button'; close.title = 'Fechar a prancheta'; close.setAttribute('aria-label', 'Fechar a prancheta')
-      close.append(icon('x'))
-      close.addEventListener('click', () => this.toggle(pad.id, false))
-      // The header's "⋯" lives in the action bar, after the view's pinned menu items; it opens the same complete menu.
-      // The bar is the strip of the pad's menu: the core's rows and the view's, on the pad's surface.
-      bar = createActionBar({
-        entries: () => [...this.host.padMenuItems(pad.id), 'sep', ...(viewOf?.()?.menu?.() ?? [])],
-        label: 'Ações da prancheta',
-        surface: { id: `pad:${pad.id}`, label: `Prancheta: ${pad.title}` },
-        openMenu: (x, y, opener, rows) => this.host.onPadMenu(pad.id, x, y, opener, { strip: false, ...(rows ? { rows } : {}) }),
-        moreClass: 'ib pad-more',
-      })
-      header = bar
-      head.append(sp, bar.element, close)
-      // The card holds the header as its first row and the body under it: one framed piece, as the absorbed pads' views draw.
-      const card = document.createElement('div')
-      card.className = 'pad-card'
-      card.append(head, body)
-      wrapper.append(card)
-      this.heads.set(wrapper, head)
-    }
+    const close = document.createElement('button')
+    close.className = 'ib pad-close'; close.type = 'button'; close.title = 'Fechar a prancheta'; close.setAttribute('aria-label', 'Fechar a prancheta')
+    close.append(icon('x'))
+    close.addEventListener('click', () => this.toggle(pad.id, false))
+    // The header's "⋯" lives in the action bar, after the view's pinned menu items; it opens the same complete menu.
+    // The bar is the strip of the pad's menu: the core's rows and the view's, on the pad's surface.
+    const bar = createActionBar({
+      entries: () => [...this.host.padMenuItems(pad.id), 'sep', ...(viewOf?.()?.menu?.() ?? [])],
+      label: 'Ações da prancheta',
+      surface: { id: `pad:${pad.id}`, label: `Prancheta: ${pad.title}` },
+      openMenu: (x, y, opener, rows) => this.host.onPadMenu(pad.id, x, y, opener, { strip: false, ...(rows ? { rows } : {}) }),
+      moreClass: 'ib pad-more',
+    })
+    head.append(sp, bar.element, close)
+    // The card holds the header as its first row and the body under it: one framed piece.
+    const card = document.createElement('div')
+    card.className = 'pad-card'
+    card.append(head, body)
+    wrapper.append(card)
+    this.heads.set(wrapper, head)
     this.layer.append(wrapper)
-    return { wrapper, body, bar, ...(header ? { header } : {}) }
+    return { wrapper, body, bar }
   }
 
   /**
@@ -851,7 +829,7 @@ export class SideBars {
 
   private createView(pad: PadDescriptor, type: PadType, key: string, deskId: string | undefined, panelId: string | undefined): Mounted | undefined {
     let view: PadView | undefined
-    const { wrapper, body, bar, header } = this.buildWrapper(pad, deskId, panelId, () => view)
+    const { wrapper, body, bar } = this.buildWrapper(pad, deskId, panelId, () => view)
     const state = panelId !== undefined ? this.state.pads[panelPadKey(pad.id, panelId)] : deskId === undefined ? this.state.pads[pad.id] : this.deskStates.get(deskId)?.[pad.id]
     try {
       view = type.create({
@@ -859,11 +837,8 @@ export class SideBars {
         persist: () => this.host.onChange(),
         title: () => this.padTitle(pad.id, deskId, panelId),
         menuItems: () => this.host.padMenuItems(pad.id),
-        setMenuHosted: hosted => {
-          if (pad.absorbsHeader) wrapper.classList.toggle('menu-hosted', hosted)
-          else if (pad.frames) this.hostTabs(wrapper, hosted, header, deskId, panelId)
-        },
-        menuChanged: () => header?.refresh(),
+        setMenuHosted: hosted => { if (pad.frames) this.hostTabs(wrapper, hosted, bar, deskId, panelId) },
+        menuChanged: () => bar.refresh(),
         setContext: text => {
           const next = text || undefined
           if (this.contexts.get(wrapper) === next) return
@@ -878,7 +853,7 @@ export class SideBars {
       return undefined
     }
     body.append(view.element)
-    header?.refresh()
+    bar.refresh()
     const m: Mounted = { padId: pad.id, ...(deskId ? { deskId } : {}), ...(panelId ? { panelId } : {}), wrapper, bar, view, shown: false }
     this.views.set(key, m)
     return m
