@@ -458,7 +458,7 @@ export interface TreePane {
 export interface DeskSeal {
   /** An icon name of app/renderer/icons.ts. */
   icon: string
-  /** The seal's hue (0-359), usually agentHue(slotId). Absent: the pill's text colour. */
+  /** The seal's hue (0-359), usually hueOf(slotId). Absent: the pill's text colour. */
   hue?: number
   /** A short name drawn beside the glyph (the owner's name), cut with an ellipsis past a fixed width. Absent: the glyph alone. */
   label?: string
