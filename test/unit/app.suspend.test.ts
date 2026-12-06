@@ -6,7 +6,7 @@ import { describe, test } from 'node:test'
 import { deskMapOf } from '../../app/renderer/door/desk-map.ts'
 import { emptyLayout, type DeskLayout, type Layout } from '../../app/renderer/layout.ts'
 import { readFileSync } from 'node:fs'
-import { AUTO_SUSPEND_OFF, canSuspendNow, DEFAULT_SUSPEND, isBusyTurn, isMouseMotion, normalizeSuspend, RESUME_INPUT_MAX, ResumeInput, shouldSuspend, SuspendBook, sweepSuspend, SUSPEND_ENABLED_KEY, SUSPEND_IDLE_KEY, type SuspendCandidate } from '../../app/renderer/suspend.ts'
+import { AUTO_SUSPEND_OFF, canSuspendNow, DEFAULT_SUSPEND, isBusyTurn, isFocusReport, isMouseMotion, normalizeSuspend, RESUME_INPUT_MAX, ResumeInput, shouldSuspend, SuspendBook, sweepSuspend, SUSPEND_ENABLED_KEY, SUSPEND_IDLE_KEY, type SuspendCandidate } from '../../app/renderer/suspend.ts'
 import type { SuspendSettings } from '../../app/shared/suspend-settings.ts'
 import { CORE_SETTINGS } from '../../app/shared/core-settings.ts'
 import { parseDeskMap } from '../../src/daemon/door/desks.ts'
@@ -308,6 +308,11 @@ describe('suspend: mouse movement is not use', () => {
 
   test('keys and paste are not motion', () => {
     for (const d of ['a', '\r', '\x1b', '\x1b[A', '\x1b[I', '\x1b[200~hello\x1b[201~', '\x1b[<35;1;1M text', 'oi', '']) assert.equal(isMouseMotion(d), false, JSON.stringify(d))
+  })
+
+  test('focus reports (CSI I / CSI O, alone or together) are not use; keys and other sequences are', () => {
+    for (const d of ['\x1b[I', '\x1b[O', '\x1b[O\x1b[I']) assert.equal(isFocusReport(d), true, JSON.stringify(d))
+    for (const d of ['', 'I', '\x1b[A', '\x1b[Ia', 'a\x1b[I', '\x1b[200~\x1b[I\x1b[201~', '\x1bOI']) assert.equal(isFocusReport(d), false, JSON.stringify(d))
   })
 
   test('motion the pane drops while suspended never reaches the held input; a click still resumes', () => {

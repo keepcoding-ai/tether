@@ -134,6 +134,15 @@ export function isMouseMotion(data: string): boolean {
   return true
 }
 
+/**
+ * Focus reports (a program that turns DECSET 1004 on, as PowerShell and Claude Code do, gets `CSI I` when the terminal
+ * takes the keyboard and `CSI O` when it loses it): they say where the keyboard went, not that the person used the pane.
+ * Like mouse motion they never resume a suspended pane (a pane shown or focused would wake on its own) and are dropped
+ * while it is suspended.
+ */
+const FOCUS_REPORTS = /^(?:\x1b\[[IO])+$/
+export function isFocusReport(data: string): boolean { return FOCUS_REPORTS.test(data) }
+
 /** What the panes' suspension asks of main.ts after an event. */
 export interface SuspendOutcome {
   /** The set of suspended panes changed: the layout (and the desk map) must be saved. */

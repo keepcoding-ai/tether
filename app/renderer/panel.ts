@@ -26,7 +26,7 @@ import { headerKey } from './panel-header-rules.ts'
 import { detailsOpen } from './pane-details.ts'
 import { IS_MAC, paneShortcutOf, shortcutHint } from './shortcuts.ts'
 import { hintParam, loadingStage, type PaneHint } from './loading.ts'
-import { isMouseMotion, RESUMING_LABEL, SUSPENDED_LABEL, SUSPENDED_TIP } from './suspend.ts'
+import { isFocusReport, isMouseMotion, RESUMING_LABEL, SUSPENDED_LABEL, SUSPENDED_TIP } from './suspend.ts'
 import { applyAppearance, loadTerminalFonts, TerminalAddons, terminalFontsLoaded, type TerminalRenderer } from './terminal-theme.ts'
 import { focusIfStillActive, followActive, type ActivePanelApi } from './focus-follow.ts'
 import { startProbe } from '../../src/core/perf-probe.ts'
@@ -506,7 +506,7 @@ export class TerminalPanel implements IContentRenderer {
       // Mouse movement with no button (a program with mouse mode on gets one report per pointer move) is not use of the
       // pane: it never resumes a suspended pane, is dropped while suspended or resuming (it must not reach the agent when it
       // returns), and while the agent is up it goes through without renewing the pane's last use.
-      if (isMouseMotion(data)) {
+      if (isMouseMotion(data) || isFocusReport(data)) { // focus reports (CSI I / CSI O) likewise (suspend.ts)
         if (!this.host.isSuspended?.(this.slotId)) window.tether.notice({ t: 'input', slotId: this.slotId, data })
         return
       }
