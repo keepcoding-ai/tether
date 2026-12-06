@@ -4057,7 +4057,7 @@ interface MenuSurface { id: string; label?: string; level?: LevelInput; strip?: 
 
 /**
  * The pad whose items the next context menu appends (its title, then close, move…): set by the "⋯" of a frame inside a
- * pad that absorbs its header, around the pane menu it opens, whichever pane type draws that menu.
+ * pad (its tab strip is the pad's title bar), around the pane menu it opens, whichever pane type draws that menu.
  */
 let padSection: string | undefined
 

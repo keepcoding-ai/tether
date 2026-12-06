@@ -268,7 +268,7 @@ await page.waitForTimeout(200)
     '  Com um modelo só, desenhado pelo núcleo, toda prancheta tem nome, ações, ⋯ e X no mesmo lugar, e a pessoa',
     '  fixa, oculta e reordena as ações de qualquer uma.',
     'done_when:',
-    '  - as dez pranchetas desenham a barra do modelo no develop do tether (nenhum absorbsHeader em extensions/)',
+    '  - as dez pranchetas desenham a barra do modelo no develop do tether (nenhuma prancheta desenha cabeçalho próprio)',
     '  - cada marco provado pelo seu teste',
     'driver: o modelo aprovado em 05/12 (pranchetas-modelo.html)',
     'yields: velocidade; não mesclo marco sem prova',

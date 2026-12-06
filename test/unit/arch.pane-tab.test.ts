@@ -592,7 +592,7 @@ function scopes(c: Compound): boolean {
  */
 const HOLDS_TAB = new Set([
   'desk-set', 'desk-layer', 'desk', 'desk-grid', 'frame', 'frame-dock', 'focused', 'kbd-focused', 'drawer-focused', 'inactive',
-  'drawer', 'drawer-card', 'drawer-body', 'drawer-desk', 'sidebar', 'sb-slot', 'pad', 'absorbed', 'pad-body', 'shown', 'pad-frames', 'pad-desk-box',
+  'drawer', 'drawer-card', 'drawer-body', 'drawer-desk', 'sidebar', 'sb-slot', 'pad', 'pad-card', 'pad-body', 'shown', 'pad-frames', 'pad-desk-box',
 ])
 const HOLDS_TAB_IDS = new Set(['workbench', 'dock', 'drawer', 'sidebar-left', 'sidebar-right', 'pads'])
 
