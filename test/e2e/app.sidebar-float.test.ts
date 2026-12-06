@@ -2,7 +2,7 @@
 // private home/pipe, real tetherd, CLAUDE* stripped):
 //   - factory default: no mode stored, every pad opens sticky (a column, as before);
 //   - a float opens over the side's sticky (on top at a point both cover, taking no room from the desks); the sticky stays;
-//   - a pointer down outside the float closes it, one inside does not; Esc closes it; the icon toggles it;
+//   - a pointer down outside the float closes it, one inside it or anywhere on the other side does not; Esc closes it; the icon toggles it;
 //   - the other side (a sticky on the left) is untouched by everything on the right;
 //   - each pad keeps its own width: the float's sash resizes and stores it, it comes back after close/open, and the sticky's
 //     width is its own; modes and widths are saved in layout.json.
@@ -129,6 +129,17 @@ test('sticky and float pads: float over sticky, closes on outside pointer and Es
     await page.mouse.click(fr.right - 40, (fr.top + fr.bottom) / 2)
     await sleep(150)
     assert.equal((await bars(page)).right.float, GLOBAL_PAD, 'a pointer down inside the float keeps it')
+    // The sides are independent: the left sticky's content and the left strip's icon leave the right float open.
+    const lp = await rect(page, `#pads .pad.shown[data-side="left"]`)
+    await page.mouse.click(lp.left + lp.width / 2, (lp.top + lp.bottom) / 2)
+    await sleep(150)
+    assert.equal((await bars(page)).right.float, GLOBAL_PAD, 'a pointer down in the left pad keeps the right float')
+    await page.click(`#sidebar-left .sb-icon[data-pad="${PANEL_PAD}"]`)
+    b = await bars(page)
+    assert.deepEqual([b.left.open, b.right.float], [undefined, GLOBAL_PAD], 'the left icon closes the left sticky and keeps the right float')
+    await page.click(`#sidebar-left .sb-icon[data-pad="${PANEL_PAD}"]`)
+    b = await bars(page)
+    assert.deepEqual([b.left.open, b.right.float, b.right.open], [PANEL_PAD, GLOBAL_PAD, DESK_PAD])
     const dock = await rect(page, '#dock')
     await page.mouse.click(dock.left + dock.width / 2, (dock.top + dock.bottom) / 2)
     await page.waitForFunction(() => window.__tether.sidebars()!.right.float === undefined)

@@ -18,7 +18,7 @@ import { icon, ICON_NAMES, type IconName } from './icons.ts'
 import { createActionBar, type ActionBar } from './action-bar.ts'
 import {
   DEFAULT_SIDEBAR_WIDTH, emptySideBars, fitWidth, clampWidth, closeFloat, floatPadOn, MIN_SIDEBAR_WIDTH, padMode, padWidth, setPadMode, setPadWidth, type PadMode, isMoved, isNarrowWorkbench, keepOneOpen, movePad, openPad, padsOn, padToggleCommand, panelIdsOfPad, panelPadKey, restorePad, SIDES, sideOf,
-  togglePad, toggleSideBar, shownPadOn, togglePadFollowing, openPadFollowing, toggleSideBarFollowing, type PadOwners, type PadDescriptor, type Side, type SideBarsLayout,
+  otherSide, togglePad, toggleSideBar, shownPadOn, togglePadFollowing, openPadFollowing, toggleSideBarFollowing, type PadOwners, type PadDescriptor, type Side, type SideBarsLayout,
 } from './sidebar-rules.ts'
 
 export interface SideBarsHost {
@@ -270,12 +270,15 @@ export class SideBars {
     return undefined
   }
 
-  /** Whether a pointer down on `t` leaves `side`'s float open: in it, on its sash, on its own icon strip, in a menu or dialog. */
+  /** Whether a pointer down on `t` leaves `side`'s float open: in it, on its sash, on its own icons, anywhere on the other side, in a menu or dialog. */
   private keepsFloat(side: Side, t: Element | null): boolean {
     if (!this.state[side].float) return true
     if (!t) return false
     if (this.floatSideOf(t) === side) return true
     if (this.strip(side).contains(t) && t.closest('.sb-icon')) return true
+    // The sides are independent: the other side's bar (strip, sash), its pads and its float leave this float open.
+    const other = otherSide(side)
+    if (this.asides[other].contains(t) || this.floatSash[other].contains(t) || t.closest<HTMLElement>('#pads > .pad')?.dataset.side === other) return true
     return !!t.closest(FLOAT_KEEPS)
   }
 
