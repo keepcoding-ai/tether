@@ -148,27 +148,41 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     return b
   }
 
-  /** Gives up room until the bar fits: texts first, then whole pins, in collapseOrder's order. */
+  /**
+   * Gives up room until the bar fits: texts first, then whole pins, in collapseOrder's order. The bar says how far it went,
+   * for its header to order its own parts around it (styles.css, .pad-head): `ab-tight` once it gave anything up,
+   * `ab-spent` once no pin is left (a bar with no pins is spent from the start).
+   * Out of view (not placed, no width, or in an inert layer) it neither measures nor changes: it owes the fit and pays it
+   * when seen (the observer or the inert watch), keeping what it showed until then.
+   */
   const fit = (): void => {
+    if (!seen()) {
+      if (bar.isConnected) { owed = true; wait(catchUp) }
+      return
+    }
+    if (owed) { owed = false; if (!stale) unwait(catchUp) }
     for (const b of buttons.values()) { b.hidden = false; b.classList.remove('ab-compact') }
-    // No measure to trust yet: a bar built apart from the page (a list that is rebuilt often makes a new one each time) or in a
-    // hidden place has no width, and fitting to nothing would hide every pin. It shows all until the observer sees it placed.
-    if (!bar.isConnected || bar.clientWidth === 0) return
+    bar.classList.remove('ab-tight')
+    bar.classList.toggle('ab-spent', buttons.size === 0)
     barStats.measures++
     // What the shown buttons need against what the bar has. Not scrollWidth: the bar packs to the end, and what spills
-    // over its start is not counted there.
+    // over its start is not counted there. The "⋮" may carry a margin (the pad header's rule before it): counted too.
     const gap = parseFloat(getComputedStyle(bar).columnGap) || 0
+    let fixed = 0
+    if (more.parentElement === bar) { const s = getComputedStyle(more); fixed = (parseFloat(s.marginLeft) || 0) + (parseFloat(s.marginRight) || 0) }
     const over = (): boolean => {
       const shown = [...bar.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c !== sp && !c.hidden)
-      const need = shown.reduce((sum, c) => sum + c.getBoundingClientRect().width, 0) + gap * shown.length
+      const need = shown.reduce((sum, c) => sum + c.getBoundingClientRect().width, 0) + gap * shown.length + fixed
       return need > bar.clientWidth + 0.5
     }
     if (!over()) return
+    bar.classList.add('ab-tight')
+    let left = buttons.size
     for (const step of collapseOrder(pins)) {
       const b = buttons.get(step.id)
       if (!b) continue
       if (step.step === 'drop-text') b.classList.add('ab-compact')
-      else b.hidden = true
+      else { b.hidden = true; if (--left === 0) { bar.classList.add('ab-spent'); return } }
       if (!over()) return
     }
   }
@@ -198,6 +212,9 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     buttons.clear()
     for (const p of pins) buttons.set(p.id, button(p))
     bar.classList.toggle('ab-has-left', left.length > 0)
+    // New buttons show whole: the marks of the last fit no longer hold (fit() sets them again when the bar is seen).
+    bar.classList.remove('ab-tight')
+    bar.classList.toggle('ab-spent', pins.length === 0)
     bar.replaceChildren(...left.map(p => buttons.get(p.id)!), sp, ...right.map(p => buttons.get(p.id)!), ...(o.moreButton ? [] : [more]))
     const t3 = performance.now()
     fit()
@@ -220,7 +237,7 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     const w = (host ?? bar).clientWidth
     const changed = w !== width
     width = w
-    if (frame || (!changed && !stale)) return
+    if (frame || (!changed && !stale && !owed)) return
     frame = requestAnimationFrame(() => { frame = 0; if (stale) catchUp(); else fit() })
   })
   ro?.observe(bar)
@@ -229,10 +246,11 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   // with a width (the observer's last word: no layout is read) and not in an inert layer (a desk out of view, a closed side
   // bar or drawer; the peek's inert over what stays on screen does not count). Two signals bring it back: the observer
   // (watched afresh, so the next time the host is rendered with a size it speaks, e.g. a tab shown again or a display:none
-  // lifted) and the inert layer opening (the shared watch below).
+  // lifted) and the inert layer opening (the shared watch below). A fit asked out of view (`owed`) waits the same way.
   let stale = false
+  let owed = false
   const seen = (): boolean => bar.isConnected && width > 0 && !bar.closest('[inert]:not([data-inert-onscreen])')
-  const catchUp = (): void => { if (stale && seen()) refresh() }
+  const catchUp = (): void => { if (!seen()) return; if (stale) refresh(); else if (owed) fit() }
   const onChange = (): void => {
     if (seen()) { refresh(); return }
     if (stale) return
@@ -251,5 +269,5 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   refresh()
   barStats.live++
   let disposed = false
-  return { element: bar, refresh, dispose: () => { if (!disposed) { disposed = true; barStats.live-- } stale = false; unwait(catchUp); ro?.disconnect(); if (frame) cancelAnimationFrame(frame); undrag(); unfollow() } }
+  return { element: bar, refresh, dispose: () => { if (!disposed) { disposed = true; barStats.live-- } stale = false; owed = false; unwait(catchUp); ro?.disconnect(); if (frame) cancelAnimationFrame(frame); undrag(); unfollow() } }
 }
