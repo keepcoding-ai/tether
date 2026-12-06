@@ -40,7 +40,7 @@ export const PIPE_REACH = {
   'pause-start': 'never', 'pause-get': 'never', 'pause-remove': 'never', 'pause-cancel': 'never', 'pause-resume': 'never', 'pause-more-answer': 'never',
   'ronda-set': 'op', 'ronda-get': 'op', 'ronda-off': 'op',
   'proc-list': 'op', 'proc-info': 'op', 'proc-start': 'op', 'proc-stop': 'op', 'proc-restart': 'op',
-  'proc-forget': 'op', 'proc-use': 'op', 'proc-release': 'op',
+  'proc-forget': 'op', 'proc-use': 'op', 'proc-release': 'op', 'proc-lease': 'never',
   'proc-adopt': 'never', 'proc-ports': 'never', 'proc-memory': 'never', 'proc-note': 'never', 'proc-wait': 'never', 'proc-unwait': 'never',
   'proc-seen': 'never', 'proc-host': 'never', 'proc-host-stop': 'never',
   // The person's reserve of deleted processes is the app's alone (server.ts appOnly): no remote path.

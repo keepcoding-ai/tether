@@ -11,6 +11,10 @@ Argumentos desta chamada: `$ARGUMENTS`
 
 O tether guarda processos de fundo para você e para os outros agentes da máquina. Cada processo tem um nome, uma receita (comando, pasta, ambiente, portas), um log em disco e um histórico de quem iniciou, parou ou reiniciou, quando e por quê. O processo continua rodando quando o seu painel fecha e quando o tetherd reinicia.
 
+## Propósito e prazo
+
+Todo processo que você sobe diz para que existe (`--purpose "…"` no start) e nasce com prazo: 4 h, mesmo rodando. Se precisa de mais, peça com motivo, até 24 h a partir de agora: `tether proc start <nome> --lease 8h --lease-reason "…" -- <comando…>`, ou depois `tether proc lease <nome> 8h --reason "…"`; pedir de novo prorroga, e cada prazo fica no histórico. Perto do fim o tether avisa você (nunca a pessoa); sem resposta, ele para o processo com o motivo "prazo vencido". Se o seu painel for fechado de vez, o tether para o que você subiu ("dono sumiu"). Pare o que não precisa mais assim que terminar.
+
 ## Fechar ou apagar
 
 Você cuida do ciclo de vida do que sobe. Parar (`proc stop`) é fechar: o processo fica no quadro, parado, com receita, histórico e logs, para você ou a pessoa subirem de novo. Use quando alguém vai voltar a ele. Apagar (`proc rm`, só de um parado) é para o que ninguém precisa mais: ele sai da vista de todos os agentes e vai para a lixeira da pessoa (a "Lixeira" da prancheta Processos), que pode restaurar até expirar ou esvaziar na hora. Parado ou na lixeira, ele some sozinho depois da retenção que a pessoa configurou (`resources.retentionDays`, 30 dias por padrão); um parado que alguém ainda usa (uso declarado ou pedido de espera em vigor) não some. Na prancheta, um parado há mais de 7 dias mostra quando expira ("expira em 12 dias"), e "Liberar" no grupo de um agente manda os parados dele para a lixeira.

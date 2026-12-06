@@ -38,7 +38,9 @@ describe('computer sessions: the rules', () => {
     const s = { id: 'cs-a-1', slotId: 'A', startedAt: 0, lastAt: 1000, actions: 3, state: 'active' as const }
     assert.equal(sessionAt(s, 1000 + SESSION_IDLE_MS - 1).state, 'active')
     assert.deepEqual(sessionAt(s, 1000 + SESSION_IDLE_MS + 5), { ...s, state: 'closed', closedAt: 1000 + SESSION_IDLE_MS, closedBy: 'idle' })
-    assert.equal(SESSION_IDLE_MS, 15 * MIN)
+    assert.equal(SESSION_IDLE_MS, 5 * MIN)
+    const busy = { ...s, lastAt: 60 * MIN - 1000 }
+    assert.deepEqual(sessionAt(busy, 60 * MIN), { ...busy, state: 'closed', closedAt: 60 * MIN, closedBy: 'expired' }, 'the hour is the lease: past it, prazo vencido')
   })
   test('the file read back: only well-formed sessions', () => {
     const ok = { id: 'cs-abc-1', slotId: 'A', startedAt: 1, lastAt: 2, actions: 1, state: 'deleted', deletedAt: 3 }
@@ -49,6 +51,33 @@ describe('computer sessions: the rules', () => {
     const tool = TOOLS.find(t => t.name === 'ComputerSession')!
     assert.match(String(tool.description), /close the session if you or the person will look at what was done, or delete it if nobody needs it/)
     assert.match(INSTRUCTIONS, /ComputerSession/)
+  })
+})
+
+describe('computer sessions: the lease', () => {
+  test('lease with a reason holds past idle, logged; above the hour refused; one nudge, then prazo vencido', async () => {
+    const t = rig()
+    await act(t)
+    const refused = await t.mcp.call('A', 'ComputerSession', { action: 'lease', minutes: 90, reason: 'instalador longo' })
+    assert.equal(refused.isError, true, 'above the hour')
+    const noReason = await t.mcp.call('A', 'ComputerSession', { action: 'lease', minutes: 30 })
+    assert.equal(noReason.isError, true, 'a reason is required')
+    const ok = data(await t.mcp.call('A', 'ComputerSession', { action: 'lease', minutes: 30, reason: 'instalador longo' }))
+    assert.equal((ok.lease as { reason: string }).reason, 'instalador longo')
+    t.k.t += 20 * MIN
+    assert.ok(t.sessions.current('A'), 'the asked lease holds past the idle window')
+    assert.equal(t.sessions.sweepLeases().length, 0)
+    t.k.t += 5 * MIN
+    const n = t.sessions.sweepLeases()
+    assert.equal(n.length, 1, 'one nudge close to the deadline')
+    assert.equal(n[0]!.slotId, 'A')
+    assert.equal(t.sessions.sweepLeases().length, 0, 'once')
+    t.k.t += 6 * MIN
+    t.sessions.sweepLeases()
+    const s = t.sessions.visibleOf('A')[0]!
+    assert.equal(s.state, 'closed')
+    assert.equal(s.closedBy, 'expired')
+    assert.deepEqual(s.renewals?.map(r => r.reason), ['instalador longo'])
   })
 })
 

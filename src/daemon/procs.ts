@@ -125,6 +125,8 @@ export type ProcEventKind =
   | 'registered' | 'recipe-changed' | 'started' | 'adopted' | 'start-failed' | 'stop-requested' | 'restart-requested' | 'ended' | 'forgotten' | 'restored'
   | 'use-declared' | 'use-released' | 'use-expired' | 'refused-in-use' | 'forced' | 'note-changed'
   | 'wait-set' | 'wait-cleared' | 'refused-wait' | 'forced-wait'
+  /** The run's lease (app/shared/resource-lease.ts): another one asked for, with `until` and `reason`. */
+  | 'lease-set'
 /** `external`: an adopted process vanished (or is no longer the recorded one): its exit code is unknown. */
 export type EndCause = 'requested' | 'own' | 'host' | 'external'
 /** Why a use ended before its time: its author released it, or the author's panel left (exited or was forgotten). */
@@ -162,6 +164,11 @@ export interface ProcEvent {
   /** ended: why the run ended; use-released: why the use ended. */
   cause?: EndCause | UseEndCause
   message?: string
+  /**
+   * started: the run carries a lease (app/shared/resource-lease.ts). A run started before leases existed has no mark and no
+   * lease ("sem prazo") until it is started again: nothing that already ran is stopped by surprise.
+   */
+  leased?: true
   /** use-declared / use-expired. */
   until?: string
   purpose?: string
@@ -197,6 +204,11 @@ export interface ProcState {
   ports?: { port: number; listening: boolean }[]
   /** Working set of the process tree, from the last memory sample (live processes only). */
   memoryMB?: number
+  /**
+   * The live run's lease: when it ends, why the one in force was asked for, how many were asked. `until` absent = "sem prazo"
+   * (the person's run, an adopted one, or one started before leases existed). Absent on a run that is not live.
+   */
+  lease?: { until?: string; reason?: string; renewals: number }
   /** A process that ended: what the run used by its last memory sample (absent when it ended before any sample). */
   lastMemoryMB?: number
   /** Uses in force. */

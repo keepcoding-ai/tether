@@ -12,15 +12,19 @@
 //     mode inside the owner-only folder. Addresses never go to the log.
 // The pure rules (no node import: the renderer bundle uses them too); `ClosedHistory` (closed-history.ts) is the file around them.
 import { isExpired } from '../../app/shared/resource-life.ts'
+import { CLOSE_REASON_TEXT } from '../../app/shared/resource-lease.ts'
 import { PERSON_NAME } from './rules.ts'
 import { cleanTitle, isId, isPersonOwned, storableUrl } from './tab-rules.ts'
 
 /** The ceiling of kept entries, whatever the expiry. */
 export const CLOSED_HISTORY_MAX = 500
 
-/** Who closed the tab: its agent (WebCloseTab), the person, the clean-up of an ended agent's tabs, or the agent's end. */
-export type ClosedBy = 'agent' | 'user' | 'cleanup' | 'ended'
-const BY: readonly ClosedBy[] = ['agent', 'user', 'cleanup', 'ended']
+/**
+ * Who closed the tab: its agent (WebCloseTab), the person, the clean-up of an ended agent's tabs, the agent's end (its pane closed
+ * for good), or the tether when the tab's lease ran out (app/shared/resource-lease.ts).
+ */
+export type ClosedBy = 'agent' | 'user' | 'cleanup' | 'ended' | 'expired'
+const BY: readonly ClosedBy[] = ['agent', 'user', 'cleanup', 'ended', 'expired']
 
 export interface ClosedTab {
   /** The entry's own id (the closed tab's id: a tab closes once). */
@@ -104,5 +108,8 @@ export function tabsToCloseOnEnd<T extends { tabId: string; ownerSlotId: string 
 // ---- the texts ----
 
 export const PAD_REOPEN = 'Reabrir'
-const BY_TEXT: Record<ClosedBy, string> = { agent: 'fechada pelo agente', user: 'fechada por você', cleanup: 'fechada na limpeza', ended: 'agente encerrado' }
+/** The reasons of the closed view (CLOSE_REASON_TEXT), one per way a tab closes. */
+const BY_TEXT: Record<ClosedBy, string> = {
+  agent: CLOSE_REASON_TEXT.done, user: CLOSE_REASON_TEXT.user, cleanup: CLOSE_REASON_TEXT.user, ended: CLOSE_REASON_TEXT.gone, expired: CLOSE_REASON_TEXT.expired,
+}
 export const closedByText = (by: ClosedBy): string => BY_TEXT[by]

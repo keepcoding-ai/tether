@@ -16,8 +16,9 @@ import { LEGACY_REVISIONS } from '../../src/daemon/ronda-channel.ts'
 import { ControlRefusal, isGated, type ComputerControl, type ComputerState, type ControlActor, type InputProbe, type RefusalReason } from './control.ts'
 import { ExecutorError, type ExecutorHost } from './executor-host.ts'
 import { briefArgs, briefText, LOG_PAGE_MAX, SESSIONLESS_TOOLS, THUMB_SIDE, type ComputerJournal } from './journal.ts'
-import { type ComputerSessions, SESSION_IDLE_MS, sessionView } from './sessions.ts'
+import { type ComputerSessions, SESSION_IDLE_MS, SESSION_MAX_MS, sessionView } from './sessions.ts'
 import { LIFECYCLE_RULE } from '../../app/shared/resource-life.ts'
+import { LEASE_RULE, parseSpan, spanText } from '../../app/shared/resource-lease.ts'
 import type { ActAction, DisplaysResult, ElementNode, Guard, Mark, Modifier, MouseButton, Rect, ScreenshotArgs, WindowInfo } from './executor-protocol.ts'
 import { captureSize, GeometryError, imageToScreen, type Point, type ShotGeometry } from './geometry.ts'
 
@@ -161,7 +162,7 @@ const WAIT_POLL_MS = 500
 
 /** What ComputerControl does. */
 export const CONTROL_ACTIONS = ['status', 'pause', 'resume'] as const
-export const SESSION_ACTIONS = ['status', 'close', 'delete'] as const
+export const SESSION_ACTIONS = ['status', 'close', 'delete', 'lease'] as const
 /** The tools that read the agent's own record or session: they never start (nor keep alive) a session. */
 const SESSIONLESS = SESSIONLESS_TOOLS
 
@@ -341,12 +342,14 @@ export const TOOLS: readonly Json[] = [
   },
   {
     name: 'ComputerSession',
-    description: `Your sessions of computer use: a session is one run of your actions; it starts with your first action and closes when you close it, when your run ends, or after ${SESSION_IDLE_MS / 60_000} minutes without an action. \`status\` lists your sessions (the active one first is \`current\`); \`close\` ends a session (your active one by default) and keeps it, with its log, where you can see it (ComputerLog with \`session\`); \`delete\` throws a session away (active or closed): it leaves your sight and its log entries leave ComputerLog, kept only in the person's reserve. When you finish a task on the computer, close the session if you or the person will look at what was done, or delete it if nobody needs it. ${LIFECYCLE_RULE}`,
+    description: `Your sessions of computer use: a session is one run of your actions; it starts with your first action and closes when you close it, when your run ends, after ${SESSION_IDLE_MS / 60_000} minutes without an action (the control goes back), or after ${spanText(SESSION_MAX_MS)} on (its lease). \`lease\` asks for another lease on your active session: \`minutes\` from now (up to ${spanText(SESSION_MAX_MS)}) and a \`reason\` (required); ask again to renew; every lease is logged for the person. \`status\` lists your sessions (the active one first is \`current\`); \`close\` ends a session (your active one by default) and keeps it, with its log, where you can see it (ComputerLog with \`session\`); \`delete\` throws a session away (active or closed): it leaves your sight and its log entries leave ComputerLog, kept only in the person's reserve. When you finish a task on the computer, close the session if you or the person will look at what was done, or delete it if nobody needs it. ${LEASE_RULE} ${LIFECYCLE_RULE}`,
     inputSchema: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: SESSION_ACTIONS },
         session: { type: 'string', description: 'A session id of yours (from status). Default: your active session.' },
+        minutes: { type: 'number', description: `lease: how long from now, in minutes (up to ${SESSION_MAX_MS / 60_000}).` },
+        reason: { type: 'string', description: 'lease: why you need the computer that long (required).' },
       },
       required: ['action'],
     },
@@ -371,6 +374,7 @@ export const INSTRUCTIONS = [
   'Take a new screenshot after acting to see the result. Use ComputerZoom to read small text, and ComputerBatch to chain several actions in one call.',
   'To work without the mouse: ComputerWindows finds windows, ComputerOpen starts programs, ComputerElements reads what a window offers (with ids), ComputerAct presses, fills and selects by id, ComputerClipboard moves text, and ComputerWait can wait for an element to appear.',
   'Your actions form sessions (ComputerSession): when you finish a task, close the session if you or the person will look back at it, or delete it if nobody needs it.',
+  `Say what each session is for, and close it as soon as you are done: the control goes back after ${SESSION_IDLE_MS / 60_000} minutes without an action and a session runs ${spanText(SESSION_MAX_MS)} at most; for longer, ask ComputerSession \`lease\` with a reason.`,
 ].join(' ')
 
 // ---- the server ------------------------------------------------------------------------------------------------------
@@ -624,6 +628,13 @@ export class ComputerMcp {
       const list = sessions.visibleOf(slotId)
       const current = sessions.current(slotId)
       return { data: { current: current ?? null, sessions: list.map(sessionView) } }
+    }
+    if (action === 'lease') {
+      const ms = parseSpan(a.minutes)
+      if (ms === undefined) throw new ToolInputError('"minutes" is required for lease: how long from now, in minutes')
+      const r = sessions.lease(slotId, ms, a.reason)
+      if (!r.ok) throw new ToolInputError(r.why)
+      return { data: { session: r.session!.id, lease: { until: new Date(r.lease.until!).toISOString(), reason: r.lease.reason, renewals: r.lease.renewals.length } } }
     }
     if (action === 'close') {
       const s = sessions.close(slotId, id)

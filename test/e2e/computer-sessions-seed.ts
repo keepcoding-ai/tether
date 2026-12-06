@@ -15,6 +15,8 @@ export interface SeedSession {
   failAt?: readonly number[]
   refusedAt?: readonly number[]
   shotsAt?: readonly number[]
+  /** How the session closed (default 'agent'). */
+  closedBy?: string
 }
 
 export interface SeededSession extends SeedSession { id: string; shots: string[]; lastShot?: string }
@@ -49,7 +51,7 @@ export function seedSessions(home: string, list: readonly SeedSession[]): Seeded
     const lastAt = s.startedAt + (s.actions - 1) * ACTION_GAP_MS
     const failures = (s.failAt?.length ?? 0) + (s.refusedAt?.length ?? 0)
     return {
-      id: s.id, slotId: s.slotId, name: s.name, startedAt: s.startedAt, lastAt, actions: s.actions, state: 'closed', closedAt: lastAt + 1000, closedBy: 'agent',
+      id: s.id, slotId: s.slotId, name: s.name, startedAt: s.startedAt, lastAt, actions: s.actions, state: 'closed', closedAt: lastAt + 1000, closedBy: s.closedBy ?? 'agent',
       ...(failures ? { failures } : {}), ...(s.lastShot ? { lastShot: s.lastShot } : {}),
     }
   })
