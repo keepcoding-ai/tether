@@ -89,7 +89,7 @@ export interface Surface {
   setRect(rect: Rect): Promise<SurfaceState>
   /** hidden ↔ shown ↔ parked, without recreating the view (shown needs a rect; parked only from shown). Showing raises it. */
   setVisibility(visibility: Visibility): Promise<SurfaceState>
-  /** Fixed page size (emulated), 'auto' for the page to follow the rectangle again (SurfaceOptions.autoSize), or null for none. */
+  /** Fixed page size (emulated), 'auto' for the page to follow the rectangle again (SurfaceOptions.autoSize; hidden, it takes the last automatic size), or null for none. */
   setPageSize(size: Size | 'auto' | null): Promise<SurfaceState>
   /** Clears and re-sends the page-size override (re-sending the same one is ignored): after a clipped screenshot, or when a debugger client of the owner leaves. */
   reapplyEmulation(): Promise<void>

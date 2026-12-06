@@ -100,6 +100,8 @@ interface SurfaceRecord {
   pageSize: Size | undefined
   /** The page follows the rectangle it is shown in (surface-rules.ts pageSizeNow). */
   auto: boolean
+  /** The size the automatic mode had last: a fixed size asked meanwhile is not a size the person saw, so 'auto' starts from this. */
+  autoPage: Size | undefined
   /** The override last sent, as JSON (undefined: no override in force). */
   applied: string | undefined
   shieldOn: boolean
@@ -172,7 +174,7 @@ export class SurfaceManager {
     const r: SurfaceRecord = {
       id: randomUUID(), owner, win, view, shield: undefined, visibility: 'hidden', rect: undefined,
       pageSize: options.pageSize ? { width: options.pageSize.width, height: options.pageSize.height } : undefined,
-      auto: options.autoSize === true, applied: undefined, shieldOn: false, destroyed: false, chain: Promise.resolve(),
+      auto: options.autoSize === true, autoPage: options.autoSize === true && options.pageSize ? { ...options.pageSize } : undefined, applied: undefined, shieldOn: false, destroyed: false, chain: Promise.resolve(),
       messages: new Listeners(), detach: new Listeners(), shieldInput: new Listeners(), destroyedL: new Listeners(),
       handle: undefined as unknown as Surface,
     }
@@ -228,6 +230,7 @@ export class SurfaceManager {
         if (!isRect(rect)) throw new Error('superfície: retângulo inválido')
         r.rect = { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
         r.pageSize = pageSizeNow(r.auto, r.pageSize, r.visibility, r.rect)
+        if (r.auto) r.autoPage = r.pageSize
         await this.emulate(r, false)
         this.place(r)
         return this.stateOf(r)
@@ -239,6 +242,7 @@ export class SurfaceManager {
         const raise = visibility === 'shown' && r.visibility !== 'shown'
         r.visibility = visibility
         r.pageSize = pageSizeNow(r.auto, r.pageSize, r.visibility, r.rect)
+        if (r.auto) r.autoPage = r.pageSize
         // The page never sees the 1×1 view nor shows cropped (surface-rules.ts emulateBeforePlace).
         const first = emulateBeforePlace(r.auto, visibility === 'hidden')
         if (!first) this.place(r)
@@ -252,7 +256,8 @@ export class SurfaceManager {
         if (size === 'auto') {
           // Back to automatic: on screen it takes the rectangle now; hidden it keeps the size it has until it shows.
           r.auto = true
-          r.pageSize = pageSizeNow(true, r.pageSize, r.visibility, r.rect)
+          r.pageSize = pageSizeNow(true, r.autoPage ?? r.pageSize, r.visibility, r.rect)
+          r.autoPage = r.pageSize
         } else {
           r.auto = false
           r.pageSize = size ? { width: size.width, height: size.height } : undefined
