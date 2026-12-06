@@ -381,6 +381,10 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     await until('the Lixeira is empty', async () => (await pad()).trash === 'Lixeira')
     await win.keyboard.press('Escape')
     await until('back in the list', async () => (await pad()).mode === 'list')
+    // the next process event pushes the counts again: the emptied Lixeira stays empty (no count kept from before)
+    await ok(['proc', 'note', 'crash', '--purpose', 'depois de esvaziar'])
+    await until('the event reached the row', async () => (await rowOf('crash'))?.purpose === 'depois de esvaziar')
+    assert.equal((await pad()).trash, 'Lixeira', 'an event after Esvaziar brings no old count back')
 
     // ---- the feed (the Regency's "Sistema"): the list without env, the record on another desk, a peek with no tab, stop and start ----
     const feed = (op: string, name?: string, arg?: Record<string, unknown>): Promise<EmbedAnswer> => win.evaluate(a => window.__tether.processesEmbed(a.op, a.name, a.arg), { op, name, arg })

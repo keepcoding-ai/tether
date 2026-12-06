@@ -98,7 +98,14 @@ export class ProcessPads {
     this.retention = retentionDaysOf(ui.settings.get<number>(RETENTION_KEY))
     const ok = <T>(r: { t: string; message?: string }, v: T): T => { if (r.t === 'error') throw new Error(r.message ?? 'erro'); return v }
     this.adapter = processesAdapter({
-      resources: async () => { const r = await ui.procs.resources(); return ok(r, r.t === 'ok' && r.resources ? r.resources : { active: 0, closed: 0, reserved: 0 }) },
+      // Every reading of tetherd's counts keeps the reserve's (the mold reads them after Esvaziar, Restaurar and Liberar,
+      // which no process event follows): the counts pushed on the next event never bring an old Lixeira back.
+      resources: async () => {
+        const r = await ui.procs.resources()
+        const c = ok(r, r.t === 'ok' && r.resources ? r.resources : { active: 0, closed: 0, reserved: 0 })
+        this.reserved = c.reserved
+        return c
+      },
       reserved: async () => { const r = await ui.procs.reserved(); return ok(r, r.t === 'ok' ? r.procs ?? [] : []) },
       restore: async name => (await ui.procs.restore(name)).t === 'ok',
       empty: async names => { const r = await ui.procs.empty(names); return ok(r, r.t === 'ok' ? r.names ?? [] : []) },
@@ -230,7 +237,7 @@ export class ProcessPads {
     if (this.reserveTimer !== undefined) return
     this.reserveTimer = setTimeout(() => {
       this.reserveTimer = undefined
-      void this.adapter.counts().then(c => { this.reserved = c.reserved; this.pushCounts() }, () => {})
+      void this.adapter.counts().then(() => { this.pushCounts() }, () => {})
     }, RESERVE_DELAY_MS)
   }
 
