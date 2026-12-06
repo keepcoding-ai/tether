@@ -110,6 +110,23 @@ describe('conductor-claude: the screens of the sonda', () => {
     assert.deepEqual(readClaudeScreen([...INTERRUPTED.slice(0, -4), R100, '❯ next', '  thing', R100, FOOT]), { kind: 'interrupted', boxText: 'next\nthing' })
   })
 
+  test('boxText of a named session: the title rides on the top rule (Claude Code 2.1.337, the live failure of 06/12)', () => {
+    // The tail of the screen of a pane whose session is named "stacking-input", read from the daemon on 06/12: the top rule
+    // carries the title, the empty box is `❯` + NBSP, and under the bottom rule come the statusline, the mode line and the
+    // list of background agents.
+    const named = [
+      ...HEAD337, '✻ Waiting for 1 background agent to finish', '',
+      `${'─'.repeat(147)} stacking-input ─`, '❯\u00a0', '─'.repeat(164),
+      '  Opus 5.5  effort: low  C:\\atrium', '  ⏵⏵ bypass permissions on (shift+tab to cycle) · ↓ to manage', '',
+      '  ● main', `  ◯ Knot  Reading lib.mjs and shot.mjs${' '.repeat(97)}1m 38s · ↓ 88.8k tokens  `, '',
+    ]
+    assert.deepEqual(readClaudeScreen(named), { kind: 'idle', boxText: '' }, 'an empty box under a titled rule is an empty box, not unknown')
+    const draft = named.map((r) => (r === '❯\u00a0' ? '❯ /compact keep it' : r))
+    assert.deepEqual(readClaudeScreen(draft), { kind: 'idle', boxText: '/compact keep it' })
+    const prose = [...HEAD337, '──── a line of prose with dashes', '❯ hi', R100, FOOT]
+    assert.equal(readClaudeScreen(prose).kind, 'unknown', 'a row that only starts with dashes is not a titled rule')
+  })
+
   test('an old card in the scrollback above an idle screen is not a card', () => {
     const rows = ['  Do you want to proceed?', '  ❯ 1. Yes', '    2. No', ' Esc to cancel · Tab to amend', ...IDLE]
     assert.equal(readClaudeScreen(rows).kind, 'idle')
@@ -142,7 +159,7 @@ const PS = '\x1b[200~'
 const PE = '\x1b[201~'
 const CLR = '\x05\x15'
 const FAST = { ...SUBMIT_TIMING, pollMs: 1, echoMs: 40, enterMs: 20, clearStepMs: 10 }
-function boxSim(o: { box?: string; echo?: boolean; enters?: ('submit' | 'newline' | 'ignore')[]; busy?: boolean } = {}): { ctx: ConductorContext; writes: string[]; box: () => string } {
+function boxSim(o: { box?: string; echo?: boolean; enters?: ('submit' | 'newline' | 'ignore')[]; busy?: boolean; title?: string } = {}): { ctx: ConductorContext; writes: string[]; box: () => string } {
   let box = o.box ?? ''
   let enter = 0
   const writes: string[] = []
@@ -150,7 +167,8 @@ function boxSim(o: { box?: string; echo?: boolean; enters?: ('submit' | 'newline
   const { ctx } = fakeCtx([IDLE])
   ctx.screen = async (): Promise<ScreenText> => {
     const rows = box.split('\n').map((r, i) => (i === 0 ? (r === '' ? '❯' : `❯ ${r}`) : `  ${r}`))
-    return { screen: [...HEAD337, R100, ...rows, R100, foot], history: [], cols: 100, rows: 30, end: 0 }
+    const top = o.title ? `${'─'.repeat(100 - o.title.length - 3)} ${o.title} ─` : R100
+    return { screen: [...HEAD337, top, ...rows, R100, foot], history: [], cols: 100, rows: 30, end: 0 }
   }
   ctx.write = async (chunks) => {
     for (const { data } of chunks) {
@@ -242,6 +260,13 @@ describe('conductor-claude: the acts', () => {
     assert.equal((await claudeConductor.command!(b.ctx, 'model', 'haiku')).proven, true)
     assert.deepEqual(b.writes, [`${PS}/model haiku${PE}`, '\r'])
     assert.equal(await codeOf(claudeConductor.command!(fakeCtx([IDLE]).ctx, '../x')), 'bad-request')
+  })
+
+  test('submitLine on a named session: the titled top rule is a box, the line goes (was `unreadable` before any byte)', async () => {
+    const sim = boxSim({ title: 'stacking-input' })
+    const line = '/compact Also retain the information in C:/atrium/.tmp/context-stacking-input.md (live test of the box fix)'
+    assert.deepEqual(await submitLine(sim.ctx, line, FAST), { submitted: true })
+    assert.deepEqual(sim.writes, [`${PS}${line}${PE}`, '\r'])
   })
 
   test('submit: a leftover of the tether in the box is cleared first, one row per Ctrl+E Ctrl+U; never Ctrl+C or Esc', async () => {
