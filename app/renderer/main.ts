@@ -6545,6 +6545,8 @@ const extensionStates = (choices: ExtensionChoices): ExtensionStates => resolveE
 /** The states this window activated with. */
 let runningStates: ExtensionStates = new Map()
 let rendererActivation: ActivationResult = { active: [], disabled: [], failed: [] }
+// Declared before the extensions activate (a handler is registered during activation); a toast's click reads it (onOpenTarget below).
+const toastHandlers = new Map<ToastTarget['kind'], (target: ToastTarget) => boolean | void>()
 
 /** The JSON schema of the user's settings.json for the Monaco editor (app/shared/settings-schema.ts): re-generated whenever the registry changes. */
 let settingsFilePath: string | undefined
@@ -7126,7 +7128,6 @@ window.tether.onOpenDrawer(() => {
   })()
 })
 // A toast's click (app/main/main.ts): the window is back; wait for the layout and the extension's handler, then go to the target.
-const toastHandlers = new Map<ToastTarget['kind'], (target: ToastTarget) => boolean | void>()
 window.tether.onOpenTarget(target => {
   void (async () => {
     // A handler answering false does not know the target yet (the channel list is still loading): a few tries, then it is let go.
