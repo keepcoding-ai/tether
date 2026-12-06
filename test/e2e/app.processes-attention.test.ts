@@ -1,8 +1,8 @@
-// The "Processos" board groups "Pedem atenção" by an UNSEEN notice, shows when it ended as a relative date once it is not
-// today, and says who stopped a process and why. Against the real app (TETHER_TEST_EXTENSIONS=1, hidden window, private
+// The "Processos" board keeps a process with an UNSEEN notice on the list (in its owner's group, a badge on the pad, never a
+// pile of its own), shows when it ended as a relative date once it is not today, and says who stopped a process and why. Against the real app (TETHER_TEST_EXTENSIONS=1, hidden window, private
 // home and pipe), a REAL tetherd and a REAL tether-procd:
-//   - a process that ends by itself while the pad is hidden: the board opens with it still in "Pedem atenção" (its own group,
-//     first; showing the pad clears nothing), and stays there; "Ver saída" (the detail inside the pad) is the look that moves
+//   - a process that ends by itself while the pad is hidden: the board opens with it still on the list, in its owner's group
+//     (there is no "Pedem atenção" group; showing the pad clears nothing), and stays there; "Ver saída" (the detail inside the pad) is the look that moves
 //     it to the closed ones (the footer's "Fechados") and clears the badge;
 //   - the renderer's clock moved 3 days ahead: the end time reads "há 3 dias" instead of a clock time;
 //   - a process stopped with a reason shows "parado por <quem>" and "motivo: <por quê>" on its row in the closed view.
@@ -103,13 +103,14 @@ test('processes pad: attention is an unseen notice, old ends show a relative dat
     await until('quick ended by itself', async () => { const p = JSON.parse(await ok(['proc', 'ls', '--json'])) as { name: string; status: string; pid?: number }[]; return p.find(x => x.name === 'quick')?.status === 'exited' })
     for (const p of JSON.parse(await ok(['proc', 'ls', '--json'])) as { pid?: number }[]) if (p.pid) seen.add(p.pid)
 
-    // ---- the board opens with the unseen notice still in "Pedem atenção", and keeps it ----
+    // ---- the board opens with the unseen notice still on the list, in its owner's group, and keeps it ----
     await win.evaluate(() => window.__tether.processesOpenPad())
     await until('pad shown', async () => (await pad()).visible)
-    await until('quick in "Pedem atenção"', async () => (await groupOf('quick')) === 'attention')
-    assert.equal((await pad()).groups[0]?.id, 'attention', 'its own group, first')
+    const owner = await until('quick still on the list', async () => groupOf('quick'))
+    assert.equal(owner, await groupOf('stay'), "in its owner's group, with the other process of the same owner")
+    assert.ok(!(await pad()).groups.some(g => g.id === 'attention'), 'no "Pedem atenção" group')
     await sleep(1500)
-    assert.equal(await groupOf('quick'), 'attention', 'showing the pad must not clear the notice')
+    assert.equal(await groupOf('quick'), owner, 'showing the pad must not clear the notice')
     assert.equal((await pad()).badge?.count, 1)
     assert.match((await rowOf('quick'))!.when, /^encerrou sozinho \d\d:\d\d \(3\)$/)
 
@@ -117,9 +118,11 @@ test('processes pad: attention is an unseen notice, old ends show a relative dat
     await win.evaluate(d => { const real = window.Date.now; window.Date.now = () => real.call(window.Date) + d }, 3 * DAY)
     await reshow()
     assert.equal((await rowOf('quick'))!.when, 'encerrou sozinho há 3 dias (3)')
-    assert.equal(await groupOf('quick'), 'attention')
+    assert.equal(await groupOf('quick'), owner)
 
-    // ---- "Ver saída" is the look: the row moves to "Parados", the badge clears ----
+    // ---- "Ver saída" is the look: the row moves to the closed ones, the badge clears ----
+    // The row's actions show on hover, in the same row (modelo das pranchetas).
+    await win.locator(`${PAD} .pr-r[data-proc="quick"]`).hover()
     await win.locator(`${PAD} .pr-r[data-proc="quick"] button[data-action="output"]`).click()
     await until('the detail of quick', async () => (await pad()).mode === 'detail')
     await until('badge cleared', async () => (await pad()).badge === null)
@@ -138,7 +141,7 @@ test('processes pad: attention is an unseen notice, old ends show a relative dat
     assert.match(stay, /parado por .*kai/)
     assert.match(stay, /motivo: liberar a porta para o teste/)
     const quick = (await closedSub('quick')) ?? ''
-    assert.ok(quick.includes('encerrou sozinho (3)'), `how it ended (${quick})`)
+    assert.ok(quick.includes('caiu e o agente não religou'), `how it ended (${quick})`)
     assert.doesNotMatch(quick, /parado por/, 'a process that ended by itself has no one who stopped it')
     await win.locator(`${PAD} .rpad-closed`).focus()
     await win.keyboard.press('Escape')

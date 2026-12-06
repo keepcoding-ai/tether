@@ -167,7 +167,10 @@ test('computer pad: sessions by agent, the replay, export, release and the Lixei
     await win.hover(`${PAD} .rpad-row[data-key="${inView}"]`)
     await win.locator(`${PAD} .rpad-row[data-key="${inView}"] [data-act="view"]`).click()
     v = await until('the replay at its first action', async () => { const x = await pad(); return x.view.mode === 'detail' && x.replay && !x.replay.loading && x.replay.frameLoaded && x.replay.listRows > 0 ? x : undefined })
-    assert.equal(v.view.crumb, await win.textContent(`${PAD} .rpad-row[data-key="${inView}"] .rpad-title`), 'the trail names the session')
+    // The trail names the session by its agent and when it started ("Sonda · 03:27"), the row's title by the time alone.
+    const started = /\d\d:\d\d$/.exec((await win.textContent(`${PAD} .rpad-row[data-key="${inView}"] .rpad-title`)) ?? '')?.[0]
+    assert.ok(started, 'the row names the session by when it started')
+    assert.equal(v.view.crumb, `Sonda · ${started}`, 'the trail names the session: the agent and when it started')
     let r = v.replay!
     assert.deepEqual([r.count, r.step, r.position, r.frame, r.words], [25, 0, '1/25', session.shots[0], 'Capturou a tela'])
     assert.ok(r.listRows > 0 && r.listRows < 25, `the action list holds ${r.listRows} rows`)

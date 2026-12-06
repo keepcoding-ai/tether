@@ -1,8 +1,10 @@
 // The "Processos" board under memory pressure (P6), against the real app (TETHER_TEST_EXTENSIONS=1, hidden window, private
 // home and pipe), a REAL tetherd and tether-procd: the header says how much memory the machine has free; every running
-// process shows what it uses and a stopped one what it used when it last ran ("usou"); "Memória" in the pad's one filter
-// icon (the mold's sort) puts the heaviest first; "Pode liberar memória" shows ONLY on a running service (declares a port) with no wait request, and a
-// task without a port or a process someone asked to wait for never gets it (lifting the wait brings it).
+// process shows on its row what it uses, and a stopped one (in the closed view) what it used when it last ran, in its detail's
+// ficha ("(última leitura)"); "Memória" in the pad's one filter icon (the mold's sort) puts the heaviest first; "Pode liberar
+// memória" (the process' card, in its pane: the row keeps one line, modelo das pranchetas) shows ONLY on a running service
+// (declares a port) with no wait request, and a task without a port or a process someone asked to wait for never gets it
+// (lifting the wait brings it).
 // Run: TETHER_TEST_EXTENSIONS=1 node app/build.mjs && node --test --test-concurrency=1 test/e2e/app.processes-memory.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -17,7 +19,7 @@ import { killElectron } from './electron.ts'
 import { cleanEnv, daemonMain, launchHidden, pidAlive, root, sleep } from './browser-kit.ts'
 
 type Row = { name: string; status: string; memory: string; suggest: string }
-type PadSnap = { visible: boolean; view: string; sort: string; sysmem: string; sysmemFreeMB: number; groups: { id: string; rows: Row[] }[] }
+type PadSnap = { visible: boolean; view: string; mode: string; detail: string | null; ficha: string; footer: string; sort: string; sysmem: string; sysmemFreeMB: number; groups: { id: string; rows: Row[] }[] }
 declare const window: {
   __tether: {
     connection(): { connected: boolean; pid?: number } | undefined
@@ -25,11 +27,16 @@ declare const window: {
     processesOpenPad(): void
     processesPadExpand(owner?: string): void
     runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
+    processesMenuRun(name: string, action: string): void
+    processesOutput(name: string): { card: string } | null
+    closePanel(id: string): void
   }
 }
 
 const CLI = join(root, 'bin', 'tether.mjs')
 const PAD = '#pads div[data-pad="processes.list"]'
+/** The pad's bar lives in its section, around the body. */
+const HEAD = '#pads section[data-pad="processes.list"] .pad-head'
 const pipe = `\\\\.\\pipe\\tether-procs-mem-${process.pid}`
 
 /** Stays up and light. */
@@ -85,12 +92,21 @@ test('processes board: free memory in the header, memory per process (and the la
     const rowOf = async (name: string): Promise<Row | undefined> => (await rows()).find(r => r.name === name)
     /** The running rows in the order the pad shows them (a group keeps its running ones first). */
     const order = async (): Promise<string[]> => (await rows()).filter(r => r.status === 'running').map(r => r.name)
+    /** "Pode liberar memória" on the process' card, in its pane ("Abrir em guia": the row keeps one line, the pad's detail the
+     *  ficha): opened, read, closed. */
+    const suggestOf = async (name: string): Promise<string> => {
+      await win.evaluate(n => window.__tether.processesMenuRun(n, 'pane'), name)
+      const card = await until(`${name}'s pane`, async () => (await win.evaluate(n => window.__tether.processesOutput(n), name))?.card)
+      await win.evaluate(n => window.__tether.closePanel(`process:${n}`), name)
+      await until(`${name}'s pane closed`, async () => (await win.evaluate(n => window.__tether.processesOutput(n), name)) === null)
+      return card.includes('Pode liberar memória') ? 'Pode liberar memória' : ''
+    }
     /** The sort lives behind the header's "Buscar e filtrar…" (a pin, or a row of its "⋯"): a click there, a click on the choice. */
     const sortBy = async (label: 'Nome' | 'Memória', id: string): Promise<void> => {
-      const pin = win.locator(`${PAD} .pad-head [data-id="processes.pad-filter"]`)
+      const pin = win.locator(`${HEAD} [data-id="processes.pad-filter"]`)
       if (await pin.count()) await pin.click()
       else {
-        await win.locator(`${PAD} .pad-head .pad-more`).click()
+        await win.locator(`${HEAD} .pad-more`).click()
         await win.locator('#ctx-menu li[role^=menuitem]', { hasText: 'Buscar e filtrar…' }).click()
       }
       await win.locator(`${PAD} .rpad-pop .rpad-opt`, { hasText: label }).click()
@@ -118,11 +134,11 @@ test('processes board: free memory in the header, memory per process (and the la
     await until('every running process measured', async () => { const rows = await Promise.all(NAMES.map(rowOf)); return rows.every(r => r && r.status === 'running' && /\d+ (MB|GB)/.test(r.memory)) })
 
     // ---- the suggestion: a running, reversible service nobody asked to wait for; nothing else ----
-    for (const n of ['svc-a', 'svc-b', 'zz-heavy']) assert.equal((await rowOf(n))!.suggest, 'Pode liberar memória', n)
-    assert.equal((await rowOf('job'))!.suggest, '', 'a task without a port is not reversible')
-    assert.equal((await rowOf('held'))!.suggest, '', 'somebody asked to wait')
+    for (const n of ['svc-a', 'svc-b', 'zz-heavy']) assert.equal(await suggestOf(n), 'Pode liberar memória', n)
+    assert.equal(await suggestOf('job'), '', 'a task without a port is not reversible')
+    assert.equal(await suggestOf('held'), '', 'somebody asked to wait')
     await ok(['proc', 'unwait', 'held', '--as', 'kai'])
-    await until('the wait lifted brings the suggestion', async () => (await rowOf('held'))!.suggest === 'Pode liberar memória')
+    await until('the wait lifted brings the suggestion', async () => (await suggestOf('held')) === 'Pode liberar memória')
 
     // ---- sort: by name first, then by memory (the heavy one rises) ----
     assert.equal((await pad()).sort, 'name')
@@ -135,13 +151,21 @@ test('processes board: free memory in the header, memory per process (and the la
     assert.ok(used[0]! >= 250, `the heavy one shows its ~300 MB (${used[0]})`)
     const heavyMB = used[0]!
 
-    // ---- a stopped process shows what it used ("usou"), and no suggestion ----
+    // ---- a stopped process leaves the list for the closed ones; its detail says what it used, and no suggestion ----
     await ok(['proc', 'stop', 'zz-heavy'])
-    const down = await until('heavy stopped with its last memory', async () => { const r = await rowOf('zz-heavy'); return r && r.status === 'stopped' && /^usou \d/.test(r.memory) ? r : undefined })
-    assert.ok(Math.abs(mb(down.memory) - heavyMB) <= 5, `${down.memory} vs ${heavyMB}`)
-    assert.equal(down.suggest, '')
-    const all = (await rows()).map(r => r.name)
-    assert.equal(all.at(-1), 'zz-heavy', 'stopped, it goes after the running ones of its group')
+    await until('heavy stopped: off the list, behind the footer', async () => !(await rowOf('zz-heavy')) && (await pad()).footer.startsWith('Fechados 1 '))
+    await win.locator(`${PAD} .rpad-foot-label`).click()
+    const closedRow = win.locator(`${PAD} .rpad-closed .rpad-row[data-key="c:zz-heavy"]`)
+    await closedRow.waitFor()
+    await closedRow.hover()
+    await closedRow.locator('[data-act="output"]').click()
+    const used0 = await until('the last memory in the ficha', async () => { const p = await pad(); return p.mode === 'detail' && p.detail === 'zz-heavy' ? /Memória (\S+ (?:MB|GB)) \(última leitura\)/.exec(p.ficha)?.[1] : undefined })
+    assert.ok(Math.abs(mb(used0) - heavyMB) <= 5, `${used0} vs ${heavyMB}`)
+    await win.keyboard.press('Escape')
+    await until('back in the closed view', async () => (await pad()).mode === 'closed')
+    await win.keyboard.press('Escape')
+    await until('back in the list', async () => (await pad()).mode === 'list')
+    assert.equal(await suggestOf('zz-heavy'), '', 'no suggestion on a stopped one')
 
     // ---- and back to the name ----
     await sortBy('Nome', 'name')
