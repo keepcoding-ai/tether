@@ -279,8 +279,7 @@ button.ch-agent:focus-visible { outline: 2px solid var(--accent); outline-offset
 .ch-pill.ro:hover { background: none; }
 .ch-hb { position: absolute; right: 8px; top: -14px; z-index: 2; display: none; align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-3); box-shadow: var(--shadow); }
 .ch-msg:hover > .ch-hb, .ch-msg:focus-within > .ch-hb { display: flex; }
-/* The bar inside is the core's action bar on the speech surface (channel-pane.ts buildHoverBar): its pins and look are the core's; this is only the floating box. */
-.ch-hb .action-bar { margin-left: 0; flex: none; }
+/* The bar inside is the core's action bar: the channel only places this floating box. */
 .ch-toast { flex: none; margin: 0 14px 6px; padding: 6px 10px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--err, var(--x-alert)) 50%, var(--border)); background: color-mix(in srgb, var(--err, var(--x-alert)) 10%, var(--bg-2)); font-size: 12px; }
 .ch-toast[hidden] { display: none; }
 /* A calm confirmation (a copy), not a refusal: the neutral frame. */
@@ -295,15 +294,14 @@ button.ch-agent:focus-visible { outline: 2px solid var(--accent); outline-offset
 .ch-msg-more { display: none; }
 .ch-pane.narrow .ch-msg-more { display: inline-grid; place-items: center; position: absolute; top: 2px; right: 4px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); cursor: pointer; }
 /* The narrow pane keeps the hover bar for a mouse (compact, icons with hints); a touch has the "⋯" only (a wide pane on a touch too). */
-.ch-pane.narrow .ch-hb { right: 36px; top: -12px; gap: 0; padding: 1px; max-width: calc(100% - 8px); }
+.ch-pane.narrow .ch-hb { right: 36px; top: -12px; max-width: calc(100% - 8px); }
 .ch-pane.narrow .ch-msg:not(:hover) > .ch-hb { display: none; }
 @media (hover: none), (pointer: coarse) {
   .ch-pane.narrow .ch-hb { display: none !important; }
   .ch-pane:not(.narrow) .ch-msg-more { display: inline-grid; place-items: center; position: absolute; top: 2px; right: 4px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); cursor: pointer; }
 }
-/* The "⋯" stays where it is (above the header of the speech); the bar sits at its left and leaves its own "⋯" out. */
+/* The speech's own "⋯" stays where it is (touch and narrow); the bar sits at its left. */
 .ch-pane.narrow .ch-msg-more { z-index: 3; }
-.ch-pane.narrow .ch-hb .ab-more { display: none; }
 .ch-pane.narrow .ch-rx { gap: 6px; }
 .ch-pane.narrow .ch-pill { height: 28px; }
 .ch-pane.narrow .ch-pill-add { width: 32px; }

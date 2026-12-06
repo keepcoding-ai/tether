@@ -416,8 +416,22 @@ test('channel pane: reactions (pills, click, bar, menu, refusal, closed)', { tim
     await page.waitForTimeout(300)
     const compact = await geometry(msg(s2).locator('.ch-hb'))
     assert.ok(compact.barW > 40 && compact.buttons.filter(b => b.id !== 'more').length === 7 && compact.buttons.filter(b => b.id !== 'more').every(b => !b.hidden && b.w > 10 && b.h > 10), `the compact bar on hover has its pins: ${JSON.stringify(compact)}`)
+    const moreOk = async (at: Locator, label: string) => {
+      const m = at.locator('.ab-more').first()
+      const box = await m.boundingBox()
+      assert.ok(box && box.width > 10 && box.height > 10, `the bar's "⋯" has size ${label}: ${JSON.stringify(box)}`)
+      await m.click()
+      await menu.waitFor({ state: 'visible' })
+      const rows = (await menu.locator('li[role^="menuitem"]').allTextContents()).map(t => t.trim())
+      assert.ok(rows.some(t => t.startsWith('Reagir')), `Reagir in the bar's "⋯" ${label}: ${rows.join(' | ')}`)
+      await page.keyboard.press('Escape')
+      await menu.waitFor({ state: 'detached' })
+    }
+    await moreOk(msg(s2).locator('.ch-hb'), 'compact')
     await pane.evaluate(e => { e.style.width = '900px'; e.style.maxWidth = '900px' })
     await page.waitForFunction(i => !document.querySelector(`.ch-pane[data-channel="${i}"]`)?.classList.contains('narrow'), id)
+    await msg(s2).hover()
+    await moreOk(msg(s2).locator('.ch-hb'), 'wide')
     await pane.screenshot({ path: join(SHOTS_NARROW, 'canal-900.png') })
     await pane.evaluate(e => { e.style.width = ''; e.style.maxWidth = '' })
 
