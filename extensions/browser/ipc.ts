@@ -1,6 +1,7 @@
 // The browser extension's channels between its renderer and main sides (E2: the tab registry; E4: the local-network question).
 import type { ClosedTab } from './closed-rules.ts'
 import type { ResourceCounts } from '../../app/shared/resource-life.ts'
+import type { LeaseShow, PersonLeaseOp } from '../../app/shared/resource-lease.ts'
 import type { ControlView } from './control.ts'
 import type { DownloadEntry, UploadAsk } from './files-rules.ts'
 import type { LocalNetworkAsk } from './local-network-rules.ts'
@@ -126,11 +127,17 @@ export interface BrowserChannels {
      * `person`: the device holds `peek:browser:person`; main refuses the person's own tab with `no-scope` unless it is `true`.
      */
     shot: (tabId: string, person: boolean) => ShotOutcome
+    /** The leases of the agents' open tabs, as the pad's rows show them (the person's tabs have none). */
+    leases: () => [string, LeaseShow][]
+    /** The person extends an agent's tab lease or leaves it with no deadline (the row's "⋯"). False when the tab has none. */
+    setLease: (tabId: string, op: PersonLeaseOp) => boolean
   }
   events: {
     /** A tab was created or changed (title, address, loading). */
     tab: (info: TabInfo) => void
     closed: (tabId: string) => void
+    /** An agent's tab lease was set (born, asked for, extended by the person): its new shape (a use alone sends nothing). */
+    lease: (tabId: string, lease: LeaseShow) => void
     /** The closed history changed: the whole list of closed entries again (the reserve is not in it). */
     closedHistory: (list: ClosedTab[]) => void
     /** The reserve or the counts changed (a delete, a restore, an emptying, an expiry). */
@@ -174,7 +181,7 @@ export const BROWSER_INVOKES = [
   'list', 'get', 'restore', 'close', 'reopen', 'status', 'localNetworkOpen', 'localNetworkAnswer', 'fileFolderOpen', 'fileFolderAnswer', 'controls', 'take', 'giveBack', 'decline',
   'cleanReload', 'pause', 'resume', 'back', 'forward', 'reload', 'pauseTabs', 'resumeTabs', 'agents', 'logoutAll', 'downloads',
   'showDownload', 'uploadOpen', 'uploadAnswer', 'closedList', 'reservedList', 'resourceCounts', 'restoreReserved', 'emptyReserved', 'reopenClosed', 'releaseClosed', 'releaseAllClosed', 'openForPerson', 'openForAgent', 'go', 'give',
-  'pageDialogOpen', 'pageDialogAnswer', 'shot',
+  'pageDialogOpen', 'pageDialogAnswer', 'shot', 'leases', 'setLease',
 ] as const satisfies readonly (keyof BrowserChannels['invoke'])[]
 type Missing = Exclude<keyof BrowserChannels['invoke'], (typeof BROWSER_INVOKES)[number]>
 const whole: [Missing] extends [never] ? true : Missing = true

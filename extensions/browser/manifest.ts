@@ -14,6 +14,9 @@ export const WEB_COMPONENT = 'browser-web'
 export const WEB_TAB = 'browser-web-tab'
 /** The person opens a tab of her own (the palette; the pad's "+" and Ctrl+T in the Browser desk do the same). */
 export const NEW_TAB_COMMAND_ID = 'browser.new-tab'
+/** Her newest closed tab back (Ctrl+Shift+T reaches it too, through the panes' "Reabrir o último painel fechado"). */
+export const REOPEN_LAST_COMMAND_ID = 'browser.reopen-last'
+export const REOPEN_LAST_LABEL = 'Reabrir a última sua'
 
 export const manifest: ExtensionManifest = {
   id: 'browser',
@@ -24,6 +27,7 @@ export const manifest: ExtensionManifest = {
   contributes: {
     commands: [
       { command: NEW_TAB_COMMAND_ID, title: 'Navegador: nova guia', category: 'Navegador', icon: 'plus' },
+      { command: REOPEN_LAST_COMMAND_ID, title: 'Navegador: reabrir a última guia sua', category: 'Navegador', icon: 'arrow-counter-clockwise' },
     ],
     paneTypes: [{
       id: 'web', idPrefix: WEB_PANE_PREFIX, component: WEB_COMPONENT, tabComponent: WEB_TAB,

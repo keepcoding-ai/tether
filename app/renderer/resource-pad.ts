@@ -27,7 +27,7 @@
 import type { ContextMenuEntry, PadCrumb } from './ext-api.ts'
 import { icon } from './icons.ts'
 import {
-  CLEAR, CLEAR_TITLE, CLOSED_NONE, CLOSED_TITLE, closedDetail, closedLead, compareClosed, compareGroups, compareRecords, contextText,
+  CLEAR, CLEAR_TITLE, CLOSED_NONE, CLOSED_TITLE, closedDetail, closedLead, compareClosed, compareGroups, compareRecords, contextText, requestOwners, rowLetter,
   crumbItem, DEFAULT_SORTS, DEFAULT_WORDS, fadeText, FILTER_LABEL, findSorted, groupRequests, idsByOwner, insertSorted, isFiltering, LIST_EMPTY, LIST_NONE_OPEN,
   LIST_NO_MATCH, locate, matchesView, type PadCounts, type PadMode, type PadRequest, PERSON_GROUP, prefixOf, REMOVE_ONE, removeSorted,
   requestAct, requestDetail, requestGroupTitle, type RequestGroup, type RequestKind, requestStripText, REQUESTS_TITLE, type ResourceAdapter,
@@ -78,8 +78,10 @@ export interface ResourcePadOptions {
    * fields: the Processos keep a stopped process that asks for attention in its group until someone looks at it.
    */
   listed?(record: ResourceRecord): boolean
-  /** The owner of the person's own resources: its group is named "Suas" and comes first. */
+  /** The owner of the person's own resources: its group is named "Suas", comes first and is open unless she folds it. */
   personOwner?: string
+  /** Rows lead with the record's picture (`icon`) or its letter (the Browser's favicons). */
+  icons?: boolean
   /** An owner whose group comes first after the person's (the Processos' "Pedem atenção"). */
   firstOwner?: string
   /** A closed row's own actions, before its ✕; their clicks call onClosedAction. */
@@ -177,13 +179,13 @@ export interface ResourcePad {
   menuEntries(): ContextMenuEntry[]
   focus(): void
   setVisible(visible: boolean): void
-  serialize(): { expanded: string[]; sort: ResourceSort }
+  serialize(): { expanded: string[]; folded: string[]; sort: ResourceSort }
   testView(resetStats?: boolean): ResourcePadTestView
   dispose(): void
 }
 
 type RowKind = 'group' | 'item' | 'closed'
-type RowEl = HTMLElement & { _i?: number; _top?: number; _kind?: RowKind; _key?: string; _acts?: string }
+type RowEl = HTMLElement & { _i?: number; _top?: number; _kind?: RowKind; _key?: string; _acts?: string; _icon?: string }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
@@ -314,7 +316,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   const rowHeight = opts.rowHeight ?? ROW_HEIGHT
   const groupHeight = opts.groupHeight ?? GROUP_HEIGHT
   const overscan = opts.overscan ?? OVERSCAN
-  const initial = (opts.initial && typeof opts.initial === 'object' ? opts.initial : {}) as { expanded?: unknown; sort?: unknown }
+  const initial = (opts.initial && typeof opts.initial === 'object' ? opts.initial : {}) as { expanded?: unknown; folded?: unknown; sort?: unknown }
   const sorts = opts.sorts?.length ? opts.sorts : DEFAULT_SORTS
   const defaultSort = sorts[0]!.id
   const kinds = opts.requestKinds ?? []
@@ -329,6 +331,10 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   let closed: ResourceRecord[] = []
   let active = 0
   const expanded = new Set<string>(Array.isArray(initial.expanded) ? initial.expanded.filter((x): x is string => typeof x === 'string') : [])
+  /** The groups open by default (the person's, an agent's with a request open) that she folded. */
+  const folded = new Set<string>(Array.isArray(initial.folded) ? initial.folded.filter((x): x is string => typeof x === 'string') : [])
+  /** The agents with a request open (setRequests): their groups come right after the person's, open. */
+  let asking = new Set<string>()
   let view: ResourceView = { sort: sorts.find(s => s.id === initial.sort)?.id ?? defaultSort, text: '' }
   let cmp = compareRecords(view.sort)
   let order: Group[] = []
@@ -427,9 +433,11 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   root.append(listSection, detailSection, closedSection, requestsSection, note)
 
   // ── Groups ──
-  const isOpen = (g: Group): boolean => expanded.has(g.owner) || isFiltering(view)
+  const opensByDefault = (owner: string): boolean => owner === opts.personOwner || asking.has(owner)
+  const ownerOpen = (owner: string): boolean => (opensByDefault(owner) ? !folded.has(owner) : expanded.has(owner))
+  const isOpen = (g: Group): boolean => ownerOpen(g.owner) || isFiltering(view)
   const nameOf = (owner: string): string => (owner === opts.personOwner ? PERSON_GROUP : opts.ownerLabel(owner))
-  const rank = (owner: string): number => (owner === opts.personOwner ? 2 : owner === opts.firstOwner ? 1 : 0)
+  const rank = (owner: string): number => (owner === opts.personOwner ? 3 : owner === opts.firstOwner ? 2 : asking.has(owner) ? 1 : 0)
 
   function groupOf(owner: string): Group {
     let g = groups.get(owner)
@@ -510,6 +518,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     row.tabIndex = -1
     if (opts.row) { row.append(opts.row.create()); return row }
     row.classList.add('rpad-std')
+    if (opts.icons) { row.classList.add('rpad-with-fav'); row.append(el('span', 'rpad-fav')) }
     const main = el('div', 'rpad-main')
     main.append(el('span', 'rpad-title'), el('span', 'rpad-sub'))
     const state = el('span', 'rpad-state')
@@ -522,7 +531,10 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   function bindItemRow(row: RowEl, r: ResourceRecord): void {
     if (row.dataset.state !== r.state) row.dataset.state = r.state
     if (opts.row) { opts.row.bind(row.firstElementChild as HTMLElement, r); return }
-    const [main, state, acts] = row.children as unknown as HTMLElement[]
+    const current = r.current === true
+    if (row.classList.contains('is-current') !== current) row.classList.toggle('is-current', current)
+    if (opts.icons) bindFav(row.firstElementChild as HTMLElement, row, r)
+    const [main, state, acts] = (opts.icons ? [...row.children].slice(1) : row.children) as unknown as HTMLElement[]
     const [title, sub] = main!.children as unknown as HTMLElement[]
     const [badge, when] = state!.children as unknown as HTMLElement[]
     title!.textContent = r.title
@@ -531,6 +543,22 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     badge!.textContent = r.badge ?? ''
     when!.textContent = r.badge ? '' : shortTime(r.at, Date.now())
     if (opts.itemExtra) opts.itemExtra.bind(acts!.firstElementChild as HTMLElement, r)
+  }
+
+  /** The row's picture, written only when it changed (a pooled row keeps the last one it showed); a broken one falls to the letter. */
+  function bindFav(fav: HTMLElement, row: RowEl, r: ResourceRecord): void {
+    const want = r.icon ? `i:${r.icon}` : `l:${rowLetter(r.title)}`
+    if (row._icon === want) return
+    row._icon = want
+    if (!r.icon) { fav.replaceChildren(); fav.textContent = want.slice(2); return }
+    const img = el('img', 'rpad-fav-img')
+    img.alt = ''
+    img.decoding = 'async'
+    img.draggable = false
+    const letter = rowLetter(r.title)
+    img.addEventListener('error', () => { if (row._icon === want) fav.textContent = letter }, { once: true })
+    img.src = r.icon
+    fav.replaceChildren(img)
   }
 
   const listSource: VirtualSource = {
@@ -806,8 +834,9 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
 
   // ── Gestures ──
   function toggleGroup(owner: string): void {
-    if (expanded.has(owner)) expanded.delete(owner)
-    else expanded.add(owner)
+    const set = opensByDefault(owner) ? folded : expanded
+    if (set.has(owner)) set.delete(owner)
+    else set.add(owner)
     structureDirty = true
     rowsList.markDirty(`g:${owner}`)
     changed()
@@ -1020,6 +1049,17 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   }
   function setRequests(list: readonly PadRequest[]): void {
     requests = groupRequests(list, kinds)
+    const next = requestOwners(list)
+    let moved = next.size !== asking.size
+    for (const o of next) if (!asking.has(o)) { moved = true; rowsList.markDirty(`g:${o}`) }
+    for (const o of asking) {
+      if (next.has(o)) continue
+      moved = true
+      rowsList.markDirty(`g:${o}`)
+      // The request is over: the group goes back to how she keeps it (folded by default), and opens by itself on the next one.
+      folded.delete(o)
+    }
+    if (moved) { asking = next; structureDirty = true; listDirty = true }
     chromeDirty = true
     requestsDirty = true
     schedule()
@@ -1048,12 +1088,12 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     refreshCounts,
     setRequests,
     relabel,
-    expand(owner) { if (!expanded.has(owner)) toggleGroup(owner) },
+    expand(owner) { if (!ownerOpen(owner)) toggleGroup(owner) },
     reveal(id) {
       const r = records.get(id)
       if (!r || !listed(r)) return
       if (mode !== 'list') back()
-      if (!expanded.has(r.owner) && !isFiltering(view)) toggleGroup(r.owner)
+      if (!ownerOpen(r.owner) && !isFiltering(view)) toggleGroup(r.owner)
       if (isFiltering(view) && !matchesView(r, view)) setView({ ...view, text: '' })
       rebuild()
       const g = groups.get(r.owner)!
@@ -1093,7 +1133,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       chromeDirty = true
       schedule()
     },
-    serialize: () => ({ expanded: [...expanded], sort: view.sort }),
+    serialize: () => ({ expanded: [...expanded], folded: [...folded], sort: view.sort }),
     testView(resetStats) {
       const out: ResourcePadTestView = {
         mode,

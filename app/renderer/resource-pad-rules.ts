@@ -29,6 +29,10 @@ export interface ResourceRecord {
   sig?: string
   /** A closed record: who closed it and why ("fechou ao terminar", "prazo vencido", "você fechou"), as the pad knows it. */
   closedNote?: string
+  /** The row's picture (a page's favicon), for a pad with `icons`: without one the row shows the title's first letter. */
+  icon?: string
+  /** The one the person has in front now (her tab in view): the row is lit. */
+  current?: boolean
 }
 
 /** 'size': the heaviest first (a record's `bytes`: the space on disk, a process' memory). */
@@ -194,6 +198,17 @@ export function requestDetail(row: RequestRow, ownerName: (owner: string) => str
 }
 /** A row's button: the merged label when several agents asked the same. */
 export const requestAct = (k: RequestKind, row: RequestRow): string | undefined => (row.ids.length > 1 ? k.actMerged ?? k.act : k.act)
+/** The agents with a request open: their groups come first in the list and open by themselves. */
+export function requestOwners(list: readonly PadRequest[]): Set<string> {
+  const out = new Set<string>()
+  for (const r of list) out.add(r.owner)
+  return out
+}
+/** The letter a row shows without a picture: the title's first letter or digit, upper case ('G' for 'github.com'). */
+export function rowLetter(title: string): string {
+  const m = /[\p{L}\p{N}]/u.exec(title)
+  return m ? m[0].toLocaleUpperCase('pt-BR') : '·'
+}
 
 /** The time a row shows: the hour today, the day otherwise (no timer: the text is right when drawn and stays true). */
 export function shortTime(at: number, now: number): string {
@@ -264,7 +279,7 @@ export function matchesView(r: ResourceRecord, v: ResourceView): boolean {
 /** Whether two versions of a record show the same: no redraw when true. Field by field, never a serialization. */
 export const sameRecord = (a: ResourceRecord, b: ResourceRecord): boolean =>
   a.id === b.id && a.owner === b.owner && a.state === b.state && a.title === b.title && a.sub === b.sub && a.at === b.at &&
-  a.bytes === b.bytes && a.badge === b.badge && a.sig === b.sig && a.closedNote === b.closedNote
+  a.bytes === b.bytes && a.badge === b.badge && a.sig === b.sig && a.closedNote === b.closedNote && a.icon === b.icon && a.current === b.current
 
 
 // ── The virtual window ──────────────────────────────────────────────────────────────────────────────────────────────────
