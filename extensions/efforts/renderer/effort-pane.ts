@@ -69,7 +69,6 @@ export class EffortPane implements IContentRenderer {
   private frame = 0
   private disposed = false
   private mounted: { channelId: string; view: MountedChannel } | undefined
-  private toastTimer: ReturnType<typeof setTimeout> | undefined
 
   private readonly main = el('div', 'ef-ep-main')
   private readonly side = el('aside', 'ef-ep-side')
@@ -78,7 +77,6 @@ export class EffortPane implements IContentRenderer {
   private readonly membersHost = el('div', 'ef-ep-members')
   private readonly fold = el('button', 'ef-ep-fold')
   private readonly notice = el('div', 'ef-notice')
-  private readonly toast = el('div', 'ef-ep-toast')
   private readonly sections: HTMLElement
   private readonly acts: EffortActs
   private readonly header: ReturnType<typeof createHeader>
@@ -140,8 +138,6 @@ export class EffortPane implements IContentRenderer {
     this.api = p.api
     this.checklist.restore(p.params)
     this.notice.hidden = true
-    this.toast.hidden = true
-    this.toast.setAttribute('role', 'alert')
     this.main.append(this.notice, this.header.element, this.decisions.element, this.props.element, this.sections)
     this.fold.type = 'button'
     this.fold.title = 'Recolher o canal'
@@ -154,7 +150,7 @@ export class EffortPane implements IContentRenderer {
     })
     this.sideHead.append(this.fold)
     this.side.append(this.sideHead, this.sideBody, this.membersHost)
-    this.element.append(this.main, this.side, this.toast)
+    this.element.append(this.main, this.side)
     this.api.setTitle?.(paneTitle(this.host.client.get(this.effortId)?.title))
     this.subs.push(
       this.host.client.onDidChange(c => {
@@ -171,7 +167,6 @@ export class EffortPane implements IContentRenderer {
   dispose(): void {
     this.disposed = true
     if (this.frame) cancelAnimationFrame(this.frame)
-    if (this.toastTimer) clearTimeout(this.toastTimer)
     for (const s of this.subs) s.dispose()
     this.checklist.dispose()
     this.body.dispose()
@@ -281,10 +276,7 @@ export class EffortPane implements IContentRenderer {
   }
 
   private say(words: string): void {
-    this.toast.textContent = words
-    this.toast.hidden = false
-    if (this.toastTimer) clearTimeout(this.toastTimer)
-    this.toastTimer = setTimeout(() => { this.toast.hidden = true }, 6000)
+    this.host.toast?.(words, 6000)
   }
 }
 

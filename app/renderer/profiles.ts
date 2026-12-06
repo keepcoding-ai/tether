@@ -3,6 +3,7 @@
 // (app/renderer/index.html #dlg-profiles): list on the left, one form on the right (name, agent, shell executable,
 // args with a chips preview, env rows, default folder, default flag). Validation is the daemon's
 // (src/core/profile.ts): every error it returns in Portuguese lands next to the field it is about; warnings do not block a save.
+import { showToast } from './toast.ts'
 import { agentTable, agentUi, agentUiNames } from './agent-ui.ts'
 import type { Profile, ProfileInput, SlotState } from '../../src/daemon/protocol.ts'
 import type { ProfileAgent } from '../../src/core/profile.ts'
@@ -136,7 +137,6 @@ export class ProfileManager {
   private editing: string | undefined
   /** The edited profile's `extensions` as stored: what the editor has no checkbox for (an extension that is off) is saved back as it was. */
   private extensions: NonNullable<Profile['extensions']> = {}
-  private savedTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(host: ManagerHost) {
     this.host = host
@@ -356,7 +356,6 @@ export class ProfileManager {
   private clearErrors(): void {
     for (const el of this.form.querySelectorAll<HTMLElement>('.field-error')) { el.textContent = ''; el.hidden = true }
     for (const el of this.form.querySelectorAll<HTMLElement>('.field.invalid')) el.classList.remove('invalid')
-    document.getElementById('profile-saved')!.hidden = true
   }
 
   private showErrors(message: string): void {
@@ -389,10 +388,7 @@ export class ProfileManager {
     this.edit(r.profile.id)
     const warn = this.form.querySelector<HTMLElement>('.field-warning[data-for=env]')!
     if (r.warnings.length) { warn.textContent = r.warnings.join('\n'); warn.hidden = false }
-    const saved = document.getElementById('profile-saved')!
-    saved.hidden = false
-    if (this.savedTimer) clearTimeout(this.savedTimer)
-    this.savedTimer = setTimeout(() => { saved.hidden = true }, 2500)
+    showToast({ text: 'Perfil salvo.', ms: 2500 })
   }
 
   private duplicate(): void {

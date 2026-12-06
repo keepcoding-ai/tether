@@ -1239,7 +1239,7 @@ dialog.manager > header .cancel .ph { width: 16px; height: 16px; }
 .field-error, .field-warning { display: block; white-space: pre-line; font-size: 12px; line-height: 1.4; margin-top: 5px; padding: 6px 9px; border-radius: 6px; }
 .field-error { color: var(--err); background: color-mix(in srgb, var(--err) 12%, transparent); }
 .field-warning { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
-.field[hidden], .field-error[hidden], .field-warning[hidden], .chips[hidden], .saved[hidden] { display: none; }
+.field[hidden], .field-error[hidden], .field-warning[hidden], .chips[hidden] { display: none; }
 .field-error.general { margin: 0 0 10px; }
 .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 .chip { display: inline-flex; align-items: center; gap: 4px; font: 11px var(--mono); padding: 2px 8px; border-radius: 999px; background: var(--bg-3); border: 1px solid var(--border); color: var(--fg); }
@@ -1256,8 +1256,6 @@ dialog.manager > header .cancel .ph { width: 16px; height: 16px; }
 .field.check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .field.check input { accent-color: var(--accent); margin: 0; }
 .field.check .ph { width: 15px; height: 15px; color: var(--warn); }
-.saved { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; color: var(--ok); font-size: 12px; }
-.saved .ph { width: 15px; height: 15px; }
 .manager-form footer.actions { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border); }
 .manager-form footer .spacer { flex: 1; }
 button.danger { color: var(--err); }

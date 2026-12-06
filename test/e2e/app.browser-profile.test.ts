@@ -13,7 +13,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 
-type Hooks = { connection(): { connected: boolean; pid?: number } | undefined; profiles(): Array<{ id: string; extensions?: Record<string, Record<string, unknown>> }> }
+type Hooks = { uiToast(): { text: string } | undefined; connection(): { connected: boolean; pid?: number } | undefined; profiles(): Array<{ id: string; extensions?: Record<string, Record<string, unknown>> }> }
 declare const window: { __tether: Hooks }
 
 const require = createRequire(import.meta.url)
@@ -65,7 +65,7 @@ test('browser option in the profile editor', { timeout: 300_000 }, async () => {
     assert.match(hint, /mesmos para todos os perfis/)
     await page.check(OPTION)
     await page.click('#btn-profile-save')
-    await page.waitForSelector('#profile-saved:not([hidden])')
+    await page.waitForFunction(() => window.__tether.uiToast()?.text === 'Perfil salvo.')
     await page.waitForFunction(() => window.__tether.profiles().find(p => p.id === 'claude')?.extensions?.browser?.serve === true)
     const file = JSON.parse(readFileSync(join(home, 'profiles.json'), 'utf8')) as { profiles: Array<{ id: string; extensions?: unknown }> }
     assert.deepEqual(file.profiles.find(p => p.id === 'claude')!.extensions, { browser: { serve: true } })

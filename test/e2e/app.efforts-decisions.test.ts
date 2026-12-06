@@ -151,7 +151,7 @@ test('efforts effort pane: answered decisions sit behind a closed line', { timeo
       for (const e of Array.from(document.querySelectorAll<HTMLElement>('.ef-ep *'))) {
         const b = e.getBoundingClientRect()
         if (b.width === 0 || b.height === 0) continue
-        if (e.closest('[hidden]') || e.closest('.ef-ep-toast')) continue
+        if (e.closest('[hidden]') || e.closest('.core-toast')) continue
         if (b.right > pane.right + 1) out.push(`${e.className || e.tagName} right=${Math.round(b.right)} pane=${Math.round(pane.right)}`)
       }
       return out.slice(0, 8)

@@ -30,6 +30,7 @@ import { killElectron } from './electron.ts'
 import { aliveProcs, CLAUDE_DIALECT, processTree, type Proc } from './harness.ts'
 
 type Hooks = {
+  uiToast(): { text: string; action?: string } | undefined
   panelIds(): string[]
   slots(): SlotState[]
   text(id: string): string
@@ -317,7 +318,7 @@ test('profiles in the app: Novo painel by profile, unsafe badge, Git Bash, manag
     await fillProfileForm(page, { name: 'Bash de teste', agent: 'shell', shell: bash, args: '--login --noediting -i', env: { PROFILE_MARK: 'tether-marca-7' } })
     assert.deepEqual(await page.locator('#profile-args-preview .chip').allTextContents(), ['--login', '--noediting', '-i'], 'chips preview the parsed args')
     await page.click('#btn-profile-save')
-    await page.waitForSelector('#profile-saved:not([hidden])')
+    await page.waitForFunction(() => window.__tether.uiToast()?.text === 'Perfil salvo.')
     await page.waitForFunction(() => window.__tether.profiles().some(p => p.id === 'bash-de-teste'))
     const saved = (await hooks.profiles(page)).find(p => p.id === 'bash-de-teste')!
     assert.deepEqual([saved.agent, saved.shell?.command, saved.shell?.args, saved.args, saved.env], ['shell', bash, ['--login', '--noediting', '-i'], [], { PROFILE_MARK: 'tether-marca-7' }])
@@ -342,7 +343,7 @@ test('profiles in the app: Novo painel by profile, unsafe badge, Git Bash, manag
     await argsError.waitFor()
     assert.match((await argsError.textContent())!, /--resume não pode ficar no perfil/, 'the validator error lands next to the args field')
     assert.ok(await page.locator('#form-profile input[name=args]').evaluate(el => el === (el as { ownerDocument: { activeElement: unknown } }).ownerDocument.activeElement), 'focus goes to the field with the error')
-    assert.equal(await page.locator('#profile-saved:not([hidden])').count(), 0, 'nothing saved')
+    assert.equal(await page.evaluate(() => window.__tether.uiToast()?.text), undefined, 'nothing saved')
     assert.ok(!(await hooks.profiles(page)).some(p => p.name === 'Inválido'), 'the invalid profile was not saved')
     await shoot(page, 'profiles-manager-light')
     // The manager is modal (the toolbar is inert behind it): the native menu item switches the theme here.
