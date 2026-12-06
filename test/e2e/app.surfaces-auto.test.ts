@@ -151,6 +151,17 @@ test('surfaces: automatic page size follows the visible rectangle and keeps the 
     assert.deepEqual(await metrics([700, 480, dpr]), [700, 480, dpr], 'automatic again: the rectangle, at the screen\'s density')
     await resizes()
 
+    // ---- 4b. fixed while hidden, then automatic again while still hidden: the last automatic size, not the fixed one ----
+    await setVis('hidden')
+    st = await setPageSize({ width: 1024, height: 768 })
+    assert.deepEqual((await metrics([1024, 768])).slice(0, 2), [1024, 768], 'fixed while hidden')
+    st = await setPageSize('auto')
+    assert.deepEqual(st.pageSize, { width: 700, height: 480 })
+    assert.deepEqual(await metrics([700, 480, dpr]), [700, 480, dpr], 'automatic while hidden: the size the person last saw')
+    await setVis('shown')
+    assert.deepEqual(await metrics([700, 480, dpr]), [700, 480, dpr])
+    await resizes()
+
     // ---- 5. hidden, override lost behind the core's back (a clipped capture), then reapplied ----
     await setVis('hidden')
     await a.evaluate(() => (globalThis as unknown as G).__s.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride'))
