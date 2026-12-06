@@ -69,6 +69,8 @@ type Tabs = {
 
 const pipe = `\\\\.\\pipe\\tether-brpad-${process.pid}`
 const PAD = '[data-pad="browser.tabs"]'
+/** A row's detail without its lease ("até 15:40", M3): what this test checks is the address and the place. */
+const noLease = (s: string | undefined): string | undefined => s?.replace(/ · até \d\d:\d\d( · prorrogada \d+×)?/, '')
 
 function serve(): Promise<{ server: Server; base: string }> {
   const server = createServer((req, res) => {
@@ -201,7 +203,7 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     v = await until('Sonda open with its titles', async () => { const x = await pad(); return item(x, `open:${a1}`)?.title === 'Página a1' && item(x, `open:${a2}`) ? x : undefined })
     // Born beside its agent's pane (not on the Browser desk): the row says where.
     const born = (await panes()).find(p => p.tabId === a1)!.place!
-    assert.deepEqual([item(v, `open:${a1}`)!.state, item(v, `open:${a1}`)!.sub, item(v, `open:${a1}`)!.badge], ['active', `localhost:${port}/a1 · Em ${born}`, ''], 'an idle agent: no state word')
+    assert.deepEqual([item(v, `open:${a1}`)!.state, noLease(item(v, `open:${a1}`)!.sub), item(v, `open:${a1}`)!.badge], ['active', `localhost:${port}/a1 · Em ${born}`, ''], 'an idle agent: no state word')
     assert.deepEqual(item(v, `open:${a1}`)!.acts, ['close', 'menu'], 'an open tab: its "✕" and "⋯" in view')
     assert.equal(group(v, sonda)!.open, true)
 
@@ -245,7 +247,7 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     await until('a1 moved', async () => (await panes()).find(p => p.tabId === a1)?.place !== undefined)
     assert.equal((await panes()).find(p => p.tabId === a1)!.owner, sonda, 'the owner follows the tab')
     const place = (await panes()).find(p => p.tabId === a1)!.place!
-    await until('the row says where it lives', async () => item(await pad(), `open:${a1}`)?.sub === `localhost:${port}/a1 · Em ${place}`)
+    await until('the row says where it lives', async () => noLease(item(await pad(), `open:${a1}`)?.sub) === `localhost:${port}/a1 · Em ${place}`)
     await win.evaluate(d => window.__tether.switchDesk(d), d1)
     await row(`r:open:${a1}`).click()
     await until('a click on the row goes to its desk', async () => (await win.evaluate(() => window.__tether.activeDesk())) === d2)
