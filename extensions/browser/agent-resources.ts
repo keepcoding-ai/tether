@@ -5,7 +5,9 @@
 //   WebDeleteTab   a tab it no longer needs, open (`tab`, the id WebTabs gives; default the active one) or closed (`closed`,
 //                  an id of WebClosedTabs), goes to the person's reserve: out of the agent's sight, until she restores it or
 //                  it expires.
-// Both transports answer them before the server sees them (mcp-proxy.mjs over stdio, daemon.ts over HTTP): the call goes to
+//   WebResize      replaces the server's (which refuses to resize a page it does not own): the visible tab defines the page
+//                  size; the agent fixes one on its active tab to test a dimension, and `mode: "auto"` gives it back.
+// The transports answer them before the server sees them (mcp-proxy.mjs over stdio, daemon.ts over HTTP): the call goes to
 // the gatekeeper, `POST /tether/resources` with the agent's own key (gate.ts), so the owner is the key's slot and nothing else.
 // The definitions join the server's list in mcp-texts.ts (`patchToolsListResult`).
 import { request } from 'node:http'
@@ -13,6 +15,10 @@ import { LIFECYCLE_RULE } from '../../app/shared/resource-life.ts'
 
 export const CLOSED_TABS_TOOL = 'WebClosedTabs'
 export const DELETE_TAB_TOOL = 'WebDeleteTab'
+export const RESIZE_TOOL = 'WebResize'
+/** The sides a fixed size may have (the server's own limits for WebResize). */
+export const RESIZE_MIN = 100
+export const RESIZE_MAX = 4000
 
 type Json = Record<string, unknown>
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -37,23 +43,54 @@ export const RESOURCE_TOOLS: readonly Json[] = [
   },
 ]
 
+/**
+ * WebResize as the tether offers it, in place of the server's definition (mcp-texts.ts patchToolsListResult): automatic by
+ * default, fixed only to test a dimension.
+ */
+export const RESIZE_TOOL_DEF: Json = {
+  name: RESIZE_TOOL,
+  description: 'Size of your active tab\'s page. By default it is automatic: the page follows the tab the person sees, as a browser window\'s page follows the window, and keeps its last size while the tab is out of sight. Give width and height to fix the page at that size, only to test a dimension (a layout at a given width, for example); give mode "auto" to give the size back to the tab when you are done. When the person takes the tab, a fixed size ends and the tab is automatic again. Returns the size measured in the page and the mode.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      width: { type: 'integer', minimum: RESIZE_MIN, maximum: RESIZE_MAX, description: `Width in pixels to fix, ${RESIZE_MIN} to ${RESIZE_MAX} (with height).` },
+      height: { type: 'integer', minimum: RESIZE_MIN, maximum: RESIZE_MAX, description: `Height in pixels to fix, ${RESIZE_MIN} to ${RESIZE_MAX} (with width).` },
+      mode: { type: 'string', enum: ['auto'], description: '"auto": the page follows the tab again (give no width or height with it).' },
+    },
+  },
+}
+
 /** The `tools/call` of one of these tools, or undefined. */
 export function resourceCallOf(message: unknown): { id: string | number; name: string; args: Json } | undefined {
   if (!isObject(message) || message.method !== 'tools/call' || (typeof message.id !== 'string' && typeof message.id !== 'number')) return undefined
   const params = isObject(message.params) ? message.params : {}
   const name = params.name
-  if (name !== CLOSED_TABS_TOOL && name !== DELETE_TAB_TOOL) return undefined
+  if (name !== CLOSED_TABS_TOOL && name !== DELETE_TAB_TOOL && name !== RESIZE_TOOL) return undefined
   return { id: message.id, name, args: isObject(params.arguments) ? params.arguments : {} }
 }
 
 /** The gatekeeper's request for a call; a string is the tool's own refusal (bad arguments). */
 export function gateRequestOf(name: string, args: Json): Json | string {
   if (name === CLOSED_TABS_TOOL) return { op: 'closed' }
+  if (name === RESIZE_TOOL) return resizeRequestOf(args)
   const tab = args.tab, closed = args.closed
   if (tab !== undefined && typeof tab !== 'string') return '"tab" must be a tab id such as "t2"'
   if (closed !== undefined && typeof closed !== 'string') return '"closed" must be an id from WebClosedTabs'
   if (tab !== undefined && closed !== undefined) return 'give "tab" or "closed", not both'
   return { op: 'delete', ...(typeof tab === 'string' ? { tab } : {}), ...(typeof closed === 'string' ? { closed } : {}) }
+}
+
+/** WebResize's request: a size fixes, mode "auto" gives the size back to the tab; a string is the refusal. */
+function resizeRequestOf(args: Json): Json | string {
+  const { width, height, mode } = args
+  const side = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= RESIZE_MIN && n <= RESIZE_MAX
+  if (mode !== undefined) {
+    if (mode !== 'auto') return 'mode can only be "auto"; to fix a size give width and height'
+    if (width !== undefined || height !== undefined) return 'give mode "auto" or width and height, not both'
+    return { op: 'resize', mode: 'auto' }
+  }
+  if (!side(width) || !side(height)) return `give width and height, integers from ${RESIZE_MIN} to ${RESIZE_MAX}, or mode "auto"`
+  return { op: 'resize', width, height }
 }
 
 /** The tool's text for the gatekeeper's answer. */
@@ -65,6 +102,7 @@ export function resultOf(name: string, answer: unknown): { text: string; isError
     const closed = list.map(c => ({ id: c.id, title: c.title, url: c.url, closedAt: typeof c.closedAt === 'number' ? new Date(c.closedAt).toISOString() : undefined, by: c.by }))
     return { text: JSON.stringify({ count: closed.length, closed }), isError: false }
   }
+  if (name === RESIZE_TOOL) return { text: JSON.stringify({ mode: a.mode, width: a.width, height: a.height }), isError: false }
   return { text: 'Deleted: the tab went to the person\'s reserve. You can no longer see it or open it again.', isError: false }
 }
 

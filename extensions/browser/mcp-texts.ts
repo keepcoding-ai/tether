@@ -7,11 +7,12 @@
 //     the person reopens them from the closed history), and what to do with a failed call (its id,
 //     WebDiagnose, `tether trace`, the debug mode);
 //   - `tools/list`: the one description that is wrong here (WebNavigate: "addresses inside the machine ... are refused"),
-//     and the tether's own tools of the tabs' lifecycle added at the end (agent-resources.ts: WebClosedTabs, WebDeleteTab;
-//     the transports answer their calls themselves).
+//     WebResize replaced in place by the tether's (automatic page size by default, agent-resources.ts RESIZE_TOOL_DEF), and the
+//     tether's own tools of the tabs' lifecycle added at the end (agent-resources.ts: WebClosedTabs, WebDeleteTab; the
+//     transports answer the calls of all three themselves).
 // Nothing else is touched. A message that is not JSON, or an answer in a shape that is not the expected, goes through as it came.
 
-import { RESOURCE_TOOLS } from './agent-resources.ts'
+import { RESIZE_TOOL, RESIZE_TOOL_DEF, RESOURCE_TOOLS } from './agent-resources.ts'
 import { LIFECYCLE_RULE } from '../../app/shared/resource-life.ts'
 
 /** The sentence of WebNavigate's description that is false in the tether (vendored server, TOOL_TEXTS.navigate). */
@@ -58,7 +59,10 @@ export function patchInitializeResult(result: unknown, o: McpTextsOptions): unkn
  */
 export function patchToolsListResult(result: unknown): unknown {
   if (!isObject(result) || !Array.isArray(result.tools)) return result
-  const tools = result.tools.map(t => (isObject(t) && typeof t.description === 'string' && t.description.includes(NAVIGATE_OLD) ? { ...t, description: t.description.replace(NAVIGATE_OLD, NAVIGATE_NEW) } : t))
+  const tools = result.tools.map(t => {
+    if (isObject(t) && t.name === RESIZE_TOOL) return { ...RESIZE_TOOL_DEF }
+    return isObject(t) && typeof t.description === 'string' && t.description.includes(NAVIGATE_OLD) ? { ...t, description: t.description.replace(NAVIGATE_OLD, NAVIGATE_NEW) } : t
+  })
   const names = new Set(tools.map(t => (isObject(t) ? t.name : undefined)))
   // A list that is paged: the tools go once, on the last page.
   if (result.nextCursor === undefined) for (const t of RESOURCE_TOOLS) if (!names.has(t.name)) tools.push({ ...t })
