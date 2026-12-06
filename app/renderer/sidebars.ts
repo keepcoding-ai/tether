@@ -98,6 +98,9 @@ export class SideBars {
   private readonly scrim: HTMLElement
   /** Each side's float sash: on the float pad's outer edge, in #pads (the float is over the side bar's own sash). */
   private readonly floatSash: Record<Side, HTMLElement>
+  /** The gear at the foot of each strip (kept across redraws) and the menu it opened, if any (one at a time). */
+  private readonly gears: Record<Side, HTMLButtonElement>
+  private gearMenu: { side: Side; el: HTMLElement; dispose: () => void } | undefined
   /** The wrappers shown on each side now (sticky, float): the only ones whose width a width pass writes. */
   private shownWrappers: Record<Side, { sticky?: HTMLElement; float?: HTMLElement }> = { left: {}, right: {} }
 
@@ -151,6 +154,7 @@ export class SideBars {
       this.closeFloats(SIDES.filter(s => !this.keepsFloat(s, t)))
     }, true)
     this.floatSash = { left: this.makeFloatSash('left'), right: this.makeFloatSash('right') }
+    this.gears = { left: this.makeGear('left'), right: this.makeGear('right') }
     for (const side of SIDES) this.wireSash(side)
     this.layer.addEventListener('focusin', ev => {
       const id = (ev.target as Element | null)?.closest?.<HTMLElement>('.pad')?.dataset.pad
@@ -430,7 +434,8 @@ export class SideBars {
       const strip = aside.querySelector<HTMLElement>(STRIP)!
       // The strip is redrawn; a button that had the keyboard (Enter, Space) keeps it.
       const focused = (strip.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.pad : undefined)
-      strip.replaceChildren(...here.map(p => this.iconButton(p, p.id === open?.id ? 'sticky' : p.id === float?.id ? 'float' : undefined)))
+      strip.replaceChildren(...here.map(p => this.iconButton(p, p.id === open?.id ? 'sticky' : p.id === float?.id ? 'float' : undefined)), this.gears[side])
+      if (this.gearMenu?.side === side) this.fillGearMenu(side, here)
       if (focused) strip.querySelector<HTMLElement>(`[data-pad="${CSS.escape(focused)}"]`)?.focus()
       for (const p of [open, float]) {
         if (!p) continue
@@ -539,6 +544,133 @@ export class SideBars {
     el.title = 'Arraste para mudar a largura · duplo clique: largura padrão'
     this.layer.append(el)
     return el
+  }
+
+  // ---------- the gear menu (M3): how each pad of a side opens ----------
+
+  private makeGear(side: Side): HTMLButtonElement {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'sb-gear'
+    b.title = 'Configurar pranchetas'
+    b.setAttribute('aria-label', 'Configurar pranchetas')
+    b.setAttribute('aria-haspopup', 'menu')
+    b.append(icon('gear-six'))
+    b.addEventListener('mousedown', ev => ev.preventDefault())
+    b.addEventListener('click', () => { if (this.gearMenu?.side === side) this.closeGearMenu(); else this.openGearMenu(side) })
+    return b
+  }
+
+  private openGearMenu(side: Side): void {
+    this.closeGearMenu()
+    // Read before any write: where the gear sits now places the menu beside it.
+    const r = this.gears[side].getBoundingClientRect()
+    const vw = window.innerWidth, vh = window.innerHeight
+    const el = document.createElement('div')
+    el.className = 'sb-gear-menu'
+    el.dataset.side = side
+    el.setAttribute('role', 'menu')
+    el.style.bottom = `${Math.max(4, vh - r.bottom)}px`
+    if (side === 'left') el.style.left = `${r.right + 6}px`
+    else el.style.right = `${vw - r.left + 6}px`
+    const down = (ev: PointerEvent): void => {
+      const t = ev.target as Node | null
+      if (t && (el.contains(t) || this.gears[side].contains(t))) return
+      this.closeGearMenu()
+    }
+    const key = (ev: KeyboardEvent): void => {
+      if (ev.key !== 'Escape') return
+      ev.preventDefault()
+      ev.stopPropagation()
+      this.closeGearMenu()
+    }
+    document.addEventListener('pointerdown', down, true)
+    document.addEventListener('keydown', key, true)
+    this.gearMenu = { side, el, dispose: () => { document.removeEventListener('pointerdown', down, true); document.removeEventListener('keydown', key, true); el.remove() } }
+    this.gears[side].classList.add('active')
+    this.gears[side].setAttribute('aria-expanded', 'true')
+    this.fillGearMenu(side, padsOn(this.host.pads(), this.state, side))
+    document.body.append(el)
+  }
+
+  private closeGearMenu(): void {
+    const m = this.gearMenu
+    if (!m) return
+    this.gearMenu = undefined
+    m.dispose()
+    this.gears[m.side].classList.remove('active')
+    this.gears[m.side].setAttribute('aria-expanded', 'false')
+  }
+
+  /** (Re)writes the open menu's rows from the state: called on open and by render() while it is open. */
+  private fillGearMenu(side: Side, here: readonly PadDescriptor[]): void {
+    const el = this.gearMenu!.el
+    const modes = here.map(p => padMode(this.state, p.id))
+    const all = modes.every(m => m === 'sticky') ? 'sticky' : modes.every(m => m === 'float') ? 'float' : undefined
+    const head = document.createElement('h4')
+    head.textContent = side === 'left' ? 'Pranchetas da esquerda' : 'Pranchetas da direita'
+    const row = (cls: string, ic: IconName | undefined, name: string): HTMLElement => {
+      const r = document.createElement('div')
+      r.className = `sgm-row ${cls}`
+      if (ic && ICON_NAMES.includes(ic)) r.append(icon(ic))
+      else r.append(document.createElement('span'))
+      const n = document.createElement('span')
+      n.className = 'sgm-name'
+      n.textContent = name
+      r.append(n)
+      return r
+    }
+    const seg = (lit: PadMode | undefined, set: (m: PadMode) => void): HTMLElement => {
+      const s = document.createElement('div')
+      s.className = 'sgm-seg'
+      for (const [m, label] of [['sticky', 'Fixa'], ['float', 'Flutua']] as const) {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.className = `sgm-${m}${lit === m ? ' sel' : ''}`
+        b.dataset.mode = m
+        b.textContent = label
+        b.setAttribute('role', 'menuitemradio')
+        b.setAttribute('aria-checked', String(lit === m))
+        b.addEventListener('click', () => set(m))
+        s.append(b)
+      }
+      return s
+    }
+    const allRow = row('sgm-all', 'squares-four', 'Todas')
+    allRow.append(seg(all, m => this.setSideModes(side, m)))
+    const rows = here.map(p => {
+      const r = row('sgm-pad', p.icon as IconName, p.title)
+      r.dataset.pad = p.id
+      r.append(seg(padMode(this.state, p.id), m => this.setMode(p.id, m)))
+      return r
+    })
+    const reset = row('sgm-reset', 'arrow-counter-clockwise', 'Restaurar padrão de fábrica')
+    reset.setAttribute('role', 'menuitem')
+    reset.tabIndex = 0
+    reset.addEventListener('click', () => this.factoryReset(side))
+    el.replaceChildren(head, allRow, ...rows, reset)
+  }
+
+  /** Every pad of a side in one mode ("Todas"). */
+  setSideModes(side: Side, mode: PadMode): void {
+    const pads = this.host.pads()
+    let next = this.state
+    for (const p of padsOn(pads, next, side)) next = setPadMode(next, pads, p.id, mode)
+    this.apply(next, undefined)
+  }
+
+  /** "Restaurar padrão de fábrica" of a side: every pad there sticky, their own widths gone, the side at the default width. */
+  factoryReset(side: Side): void {
+    const pads = this.host.pads()
+    const here = padsOn(pads, this.state, side)
+    let next = this.state
+    for (const p of here) next = setPadMode(next, pads, p.id, 'sticky')
+    const widths = { ...next.widths }
+    for (const p of here) delete widths[p.id]
+    const { widths: _w, ...rest } = next
+    next = Object.keys(widths).length ? { ...rest, widths } : rest
+    next = { ...next, [side]: { ...next[side], width: DEFAULT_SIDEBAR_WIDTH } }
+    this.apply(next, undefined)
   }
 
   /** `open`: the slot the pad is open in (sticky: accent blue; float: lilac, styles.css `.sb-icon.open-*`), none when closed. */
