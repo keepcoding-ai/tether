@@ -114,8 +114,19 @@ export interface ContextMenuItem {
    */
   slot?: string
   icon: string
+  /**
+   * A character (an emoji: 👍) drawn where the icon goes, for a row whose picture is a character and not one of the app's icons
+   * ('' as `icon`): in the menu before the label, and as the pin's icon, so the pin shows it alone (its text is a choice of the
+   * pin) and it keeps the label for the tooltip and the menu. Counts as the row's icon.
+   */
+  glyph?: string
   label: string
   run(): void
+  /**
+   * The row takes no mark: it is never hidden, starred nor pinned, so it is a row of the menu only (a destructive act kept out of
+   * the bar: "Apagar"), and its id may name a live object ('<action>:<object>'). The marks of its group still hold.
+   */
+  dynamic?: boolean
   danger?: boolean
   disabled?: boolean
   checked?: boolean

@@ -5,7 +5,7 @@
 import { pinMenuRows, type Customization, type Pin, type PinInput, type PinMode } from '../shared/actions/index.ts'
 import { icon, type IconName } from './icons.ts'
 import { applyMark, applyPin } from './menu-state.ts'
-import { hasPinIcon } from './pin-button.ts'
+import { glyphMark, hasPinIcon } from './pin-button.ts'
 
 export interface PinMenuItem {
   id: string
@@ -33,6 +33,8 @@ export interface PinMenuTarget {
   id: string
   pin: Pick<Pin, 'mode' | 'text' | 'side'>
   icon?: string
+  /** The character the action is drawn by when it has no icon (ext-api.ts ContextMenuItem.glyph): it counts as an icon. */
+  glyph?: string
   /** What the level of the surface lets the person change. */
   customization: Customization
   /** The app's pins for the surface (shared/actions/preset.ts), when it has them. */
@@ -40,22 +42,23 @@ export interface PinMenuTarget {
 }
 
 /** A mode's sample: the pin in miniature, in the mode's colors (its icon, or "Aa" for an action without one). */
-function sample(mode: PinMode, name: string | undefined): HTMLElement {
+function sample(mode: PinMode, name: string | undefined, glyph?: string): HTMLElement {
   const s = document.createElement('span')
   s.className = `pin pin-${mode} pin-sample`
   s.setAttribute('aria-hidden', 'true')
   if (hasPinIcon(name)) s.append(icon(name as IconName))
+  else if (glyph) s.append(glyphMark(glyph, 'pin-glyph'))
   else s.textContent = 'Aa'
   return s
 }
 
 /** The pin's menu as entries; empty when the level offers nothing (`fixo`). */
 export function pinMenuEntries(t: PinMenuTarget): PinMenuEntry[] {
-  const withIcon = hasPinIcon(t.icon)
+  const withIcon = hasPinIcon(t.icon) || !!t.glyph
   return pinMenuRows(t.customization, t.pin, withIcon).map((r): PinMenuEntry => {
     if (r === 'sep') return 'sep'
     switch (r.kind) {
-      case 'mode': return { id: r.id, icon: '', label: r.label, checked: r.checked, lead: sample(r.mode, t.icon), run: () => { void applyPin(t.surface, t.id, { mode: r.mode }, t.preset) } }
+      case 'mode': return { id: r.id, icon: '', label: r.label, checked: r.checked, lead: sample(r.mode, t.icon, t.glyph), run: () => { void applyPin(t.surface, t.id, { mode: r.mode }, t.preset) } }
       case 'text': return { id: r.id, icon: 'text-aa', label: r.label, checked: r.checked, disabled: r.disabled, run: () => { void applyPin(t.surface, t.id, { text: !t.pin.text }, t.preset) } }
       case 'side': return { id: r.id, icon: r.side === 'left' ? 'arrow-line-left' : 'arrow-line-right', label: r.label, checked: r.checked, run: () => { void applyPin(t.surface, t.id, { side: r.side }, t.preset) } }
       case 'unpin': return { id: r.id, icon: 'push-pin', label: r.label, run: () => { void applyMark(t.surface, t.id, 'pin', t.preset) } }

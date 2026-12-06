@@ -23,6 +23,8 @@ export interface TreeItem {
   dynamic?: boolean
   label: string
   icon?: string
+  /** A character drawn as the row's icon (ext-api.ts ContextMenuItem.glyph): it counts as an icon for the pin (text is a choice). */
+  glyph?: string
   /**
    * The id the row's marks live under when it is one face of a swap pair (see the header); its own `id` still runs it.
    * The copy of the base in core-ui (workspace/atrium packages/core-ui/src/lib/menu-tree.ts) has no `slot` yet.
@@ -113,6 +115,9 @@ const SEP = 'sep' as const
 const isSep = (e: unknown): e is typeof SEP => e === SEP
 const isHeading = (e: unknown): e is { heading: string } => typeof e === 'object' && e !== null && 'heading' in e
 
+/** What a row shows as its icon for the pin: its icon, or its glyph when the picture is a character ('' as `icon`). */
+const iconOf = (item: TreeItem): string | undefined => item.icon || item.glyph
+
 /** The input read as actions and groups, the body's layout (one block per stretch between separators) and the close rows. */
 function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], closeKind: (item: I) => CloseKind) {
   const actions: TreeAction<I>[] = []
@@ -160,14 +165,14 @@ function read<I extends TreeItem>(entries: readonly TreeEntry<I>[], closeKind: (
         const child = c as I
         if (child.children) continue
         const id = own(child.id)
-        actions.push({ id: id ?? anonId(), label: child.label, icon: child.icon, group: gid, dynamic: id === undefined || child.dynamic === true, item: child, part, ...(inner ? { heading: inner } : {}) })
+        actions.push({ id: id ?? anonId(), label: child.label, icon: iconOf(child), group: gid, dynamic: id === undefined || child.dynamic === true, item: child, part, ...(inner ? { heading: inner } : {}) })
       }
       continue
     }
     const kind = closeKind(item)
     const id = own(item.slot ?? item.id)
     actions.push({
-      id: id ?? anonId(), label: item.label, icon: item.icon, dynamic: id === undefined || item.dynamic === true, item, part: 0,
+      id: id ?? anonId(), label: item.label, icon: iconOf(item), dynamic: id === undefined || item.dynamic === true, item, part: 0,
       ...(heading ? { heading } : {}), ...(kind === 'close' ? { close: true } : kind === 'last' ? { closeLast: true } : {}),
     })
     if (kind === undefined) layout[layout.length - 1]!.push(actions[actions.length - 1]!.id)

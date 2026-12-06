@@ -3,7 +3,7 @@
 // extension's ipc and the marks) and the remote web client's (remote/web/src/host.ts: the same view over the relay, reading
 // only). The names of the members follow the app's own (`ui.links.follow`, `ui.panes.peek`...), so the app's host is a
 // pass-through and the view behaves as it always did.
-import type { ContextMenuEntry, PaneEmblem } from '../../../app/renderer/ext-api.ts'
+import type { ContextMenuEntry, ContextMenuRow, ContextMenuSurface, PaneEmblem } from '../../../app/renderer/ext-api.ts'
 import type { DialogAnswer, DialogSpec } from '../../../app/shared/dialog.ts'
 import type { LinkTarget } from '../../../app/shared/links.ts'
 import type { LinkElementOptions } from '../../../app/renderer/link-element.ts'
@@ -112,8 +112,18 @@ export interface ChannelHost {
    * not (the remote web client): the view then draws its own anchor, with `follow` and `linkMenu`.
    */
   linkElement?(target: LinkTarget, opts: LinkElementOptions): HTMLAnchorElement
-  /** A floating context menu at page coordinates. */
-  menu(x: number, y: number, entries: ContextMenuEntry[]): void
+  /**
+   * A floating context menu at page coordinates. `opener` is the button that opened it (it gets the focus back); `surface` is the
+   * menu's own surface in the app's menu system (its marks, its strip of pins, submenus): a host with none (the remote web client's
+   * flat menu) ignores both and draws the rows in the line.
+   */
+  menu(x: number, y: number, entries: ContextMenuEntry[], opener?: HTMLElement, surface?: ContextMenuSurface): void
+  /**
+   * The app's action bar (app/renderer/action-bar.ts) for a surface of the view's own: the strip of pins of a menu taken to a
+   * header, with the "⋯" that opens the same menu. Absent where the app is not (the remote web client has no hover bar): the
+   * view then draws none, and its menu is flat.
+   */
+  actionBar?(o: HostBarOptions): HostBar
   ask(spec: DialogSpec): Promise<DialogAnswer>
   /** Runs a command of the app by its id. */
   run(command: string, args?: unknown): Promise<unknown>
@@ -140,6 +150,28 @@ export interface ChannelFrame {
   title(): string | undefined
   setTitle(title: string): void
   showMenu(x: number, y: number, opener?: HTMLElement): void
+}
+
+/** What the view asks of a bar of the host (the app's `createActionBar`, in the words the view needs). */
+export interface HostBarOptions {
+  /** The surface the person's marks are kept under, and the plain name the quick-actions screen lists it by. */
+  surface: { id: string; label: string }
+  /** The aria-label of the toolbar, and the title of its "⋯". */
+  label: string
+  moreLabel: string
+  /** The menu's rows (the bar shows their pins); read again on every `refresh()`. */
+  entries(): ContextMenuEntry[]
+  /** Opens a menu under `opener`: the whole menu (the "⋯"), or the `rows` of a pinned group. */
+  openMenu(x: number, y: number, opener: HTMLElement, rows?: ContextMenuRow[]): void
+  /** The bar was drawn again (its buttons are new). */
+  onRefresh?(): void
+}
+
+export interface HostBar {
+  readonly element: HTMLElement
+  /** The rows changed: draws the bar again from `entries()`. */
+  refresh(): void
+  dispose(): void
 }
 
 /** The tab the view is the content of, as much as the view uses of it (dockview's panel api satisfies it). */

@@ -144,7 +144,7 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   const button = (p: TreeStripPin<ContextMenuItem>): HTMLButtonElement => {
     const item = p.item
     const b = pinButton({
-      label: item.label, icon: item.icon, mode: p.mode, text: p.text, isGroup: p.isGroup,
+      label: item.label, icon: item.icon, ...(item.glyph ? { glyph: item.glyph } : {}), mode: p.mode, text: p.text, isGroup: p.isGroup,
       ...(item.danger ? { danger: true } : {}), ...(item.disabled ? { disabled: true } : {}),
       ...(item.checked !== undefined ? { checked: item.checked } : {}), ...(item.hint ? { hint: item.hint } : {}),
       ...(item.tip ? { tip: item.tip } : {}),
@@ -152,7 +152,7 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
       if (p.isGroup) o.openMenu(...at(btn), btn, o.groupRows?.(p.id) ?? [...(item.children ?? [])])
       else item.run()
     }, 'ab-act', (btn, x, y) => {
-      openPinMenu(x, y, btn, { surface, id: p.id, pin: p, ...(item.icon !== undefined ? { icon: item.icon } : {}), customization: can, preset })
+      openPinMenu(x, y, btn, { surface, id: p.id, pin: p, ...(item.icon !== undefined ? { icon: item.icon } : {}), ...(item.glyph ? { glyph: item.glyph } : {}), customization: can, preset })
     })
     b.dataset.id = p.id
     b.dataset.side = p.side

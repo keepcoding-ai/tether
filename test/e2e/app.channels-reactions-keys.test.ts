@@ -292,13 +292,17 @@ test('channel pane: reactions by keyboard (arrows, 1-5, R, picker, menu key, pal
     await key('ArrowUp'); await onMsg(s2)
     await key('ContextMenu')
     await menu.waitFor({ state: 'visible' })
-    const labels = (await menu.locator('li[role^="menuitem"]').allTextContents()).map(t => t.replace(/\s+/g, ' ').trim())
-    assert.deepEqual(labels.slice(0, 5), ['👀 Vi', '👍 Concordo', '✅ Feito', '❌ Discordo', '❓ Dúvida'])
-    assert.ok(labels.some(t => t.startsWith('🙂 Outro emoji…') && t.endsWith('R')), `the menu names the picker's key: ${JSON.stringify(labels)}`)
-    assert.ok(labels.some(t => t.includes('Copiar texto')) && labels.some(t => t.includes('Copiar referência')))
+    const labels = (await menu.locator(':scope > li[role^="menuitem"]').allTextContents()).map(t => t.replace(/\s+/g, ' ').trim())
+    assert.ok(labels[0]!.startsWith('Reagir'), `"Reagir ›" opens the menu: ${JSON.stringify(labels)}`)
+    assert.ok(labels.some(t => t.includes('Copiar texto')) && labels.some(t => t.startsWith('Copiar link')))
     assert.equal((await where()).menu, true, 'the focus is in the menu')
+    await menu.locator(':scope > li.sub', { hasText: 'Reagir' }).click()
+    const reacts = (await menu.locator(':scope > li.sub > ul.submenu > li[role^="menuitem"]').allTextContents()).map(t => t.replace(/\s+/g, ' ').trim())
+    assert.deepEqual(reacts.slice(0, 5), ['👀Vi', '👍Concordo', '✅Feito', '❌Discordo', '❓Dúvida'])
+    assert.ok(reacts.some(t => t.startsWith('Outro emoji…') && t.endsWith('R')), `the menu names the picker's key: ${JSON.stringify(reacts)}`)
     assert.equal(await menu.locator('li[aria-checked="true"]').count(), 1, 'the menu marks what is given')
-    await key('Escape')
+    // Esc closes the open submenu first, then the menu.
+    for (let i = 0; i < 3 && await menu.count() > 0; i++) await key('Escape')
     await menu.waitFor({ state: 'detached' })
     await onMsg(s2)
     await key('Shift+F10')
@@ -309,6 +313,8 @@ test('channel pane: reactions by keyboard (arrows, 1-5, R, picker, menu key, pal
     // A row of the menu reacts: walk to "Dúvida" with the arrows, Enter.
     await key('ContextMenu')
     await menu.waitFor({ state: 'visible' })
+    await tabTo('"Reagir ›"', w => w.menu && w.text.startsWith('Reagir'), 'ArrowDown')
+    await key('ArrowRight') // opens the submenu with the five reactions
     await tabTo('Dúvida', w => w.menu && w.text.includes('Dúvida'), 'ArrowDown')
     await key('Enter')
     await pillIs(s2, '❓', 1, true)
@@ -416,7 +422,8 @@ test('channel pane: reactions by keyboard (arrows, 1-5, R, picker, menu key, pal
     assert.equal((await view())!.picker.open, false)
     await key('ContextMenu')
     await menu.waitFor({ state: 'visible' })
-    assert.deepEqual((await menu.locator('li[role^="menuitem"]').allTextContents()).map(t => t.replace(/\s.*$/, '')), ['Copiar', 'Copiar'])
+    // Nothing but the copies (the menu's own "Ações rápidas…" aside): no reaction, no reply, no pin.
+    assert.deepEqual((await menu.locator(':scope > li[role^="menuitem"]').allTextContents()).map(t => t.replace(/\s.*$/, '')).filter(t => t !== 'Ações'), ['Copiar', 'Copiar', 'Copiar'])
     await key('Escape')
     assert.equal(await ch.store.lastSeq(id), rxBefore, 'nothing was written')
 

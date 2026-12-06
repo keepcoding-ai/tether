@@ -8,6 +8,8 @@ import { icon, ICON_NAMES, type IconName } from './icons.ts'
 export interface PinView {
   label: string
   icon?: string
+  /** A character drawn as the icon (an emoji), for an action whose picture is not one of the app's icons. */
+  glyph?: string
   mode: PinMode
   text: boolean
   /** A pinned group: a caret beside it, and the click opens its submenu. */
@@ -22,6 +24,15 @@ export interface PinView {
 }
 
 export { pinTip }
+
+/** The character of a row drawn as its icon (a pin's, a menu row's): in the colors of the theme, with the emoji font. */
+export function glyphMark(glyph: string, className: string): HTMLSpanElement {
+  const g = document.createElement('span')
+  g.className = className
+  g.setAttribute('aria-hidden', 'true')
+  g.textContent = glyph
+  return g
+}
 
 /** Whether the app draws this icon: a pin whose icon it does not have is always its text. */
 export function hasPinIcon(name: string | undefined): boolean {
@@ -43,8 +54,10 @@ export function pinButton(p: PinView, onClick: (button: HTMLButtonElement) => vo
   if (p.checked !== undefined) b.setAttribute('aria-pressed', String(!!p.checked))
   if (p.isGroup) b.setAttribute('aria-haspopup', 'menu')
   const known = hasPinIcon(p.icon)
+  const glyph = !known && p.glyph !== undefined && p.glyph !== ''
   if (known) b.append(icon(p.icon as IconName))
-  const text = p.text || !known
+  else if (glyph) b.append(glyphMark(p.glyph!, 'pin-glyph'))
+  const text = p.text || !(known || glyph)
   b.dataset.text = String(text)
   if (text) { const t = document.createElement('span'); t.className = 'pin-text'; t.textContent = p.label.replace(/…$/, ''); b.append(t) }
   if (p.isGroup) b.append(icon('caret-down', 'pin-caret'))

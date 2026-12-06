@@ -241,7 +241,7 @@ export const READERS_TEXT = { you: 'Você' } as const
 /** Editing and deleting the person's own speech (the pane's menu, the box's edit bar). */
 /** Pinning speeches (the strip over the conversation and the speech's menu). */
 export const PIN_TEXT = {
-  pin: 'Fixar',
+  pin: 'Fixar mensagem',
   unpin: 'Desafixar',
   strip: (n: number): string => `${n} ${n === 1 ? 'fixada' : 'fixadas'}`,
   stripAria: (n: number, open: boolean): string => `${n} ${n === 1 ? 'fala fixada' : 'falas fixadas'}. ${open ? 'Recolher a lista' : 'Mostrar a lista'}`,
@@ -604,6 +604,8 @@ export const READ_TEXT = {
   newDivider: 'Novas mensagens',
   jumpEnd: 'Ir ao fim da conversa',
   copyMarkdown: 'Copiar como markdown',
+  /** The speech's address (`canal#12`) on the clipboard: the row's hint shows it. */
+  copyLink: 'Copiar link',
   copiedMarkdown: 'Fala copiada como markdown',
 } as const
 

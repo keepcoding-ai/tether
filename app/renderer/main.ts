@@ -57,7 +57,7 @@ import { dynamicRowId, withExtRowIds } from './menu-row-ids.ts'
 import { groupId } from '../shared/actions/types.ts'
 import { stateFor, type Customization, type LevelInput, type Pin, type ResolvedMenuState } from '../shared/actions/schema.ts'
 import { presetPins } from '../shared/actions/preset.ts'
-import { pinButton } from './pin-button.ts'
+import { glyphMark, pinButton } from './pin-button.ts'
 import type { Mark } from '../shared/actions/mutate.ts'
 import { applyMark, applyMovePin, getMenuState, onMenuStateChange } from './menu-state.ts'
 import { attachPinDrag } from './pin-drag.ts'
@@ -4044,7 +4044,7 @@ async function sendSetProfile(slot: SlotState, profileId: string | null, name: s
  * `data`: extra `data-*` attributes of the row (the ≡ menu's `data-command`, `data-submenu`). `radio`: a checked row that is a radio.
  */
 /** `dynamic`: a row of a list of live objects (menu-row-ids.ts dynamicRowId); it takes no mark (hide, star, pin). */
-interface MenuItem { id?: string; slot?: string; sameAs?: CoreRowId; dynamic?: boolean; inert?: boolean; icon: IconName; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; radio?: boolean; data?: Readonly<Record<string, string>>; pin?: MenuPin; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
+interface MenuItem { id?: string; slot?: string; sameAs?: CoreRowId; dynamic?: boolean; inert?: boolean; icon: IconName; glyph?: string; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; radio?: boolean; data?: Readonly<Record<string, string>>; pin?: MenuPin; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
 /** A thin line between groups of items. */
 const SEP = 'sep' as const
 /** A line naming what the items under it act on (a pad's title over its items); not an item. */
@@ -4331,10 +4331,10 @@ function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem
   for (const pin of pins) {
     const { item } = pin
     const b = pinButton({
-      label: item.label, icon: item.icon, mode: pin.mode, text: pin.text, isGroup: pin.isGroup,
+      label: item.label, icon: item.icon, ...(item.glyph ? { glyph: item.glyph } : {}), mode: pin.mode, text: pin.text, isGroup: pin.isGroup,
       ...(item.danger ? { danger: true } : {}), ...(item.disabled ? { disabled: true } : {}),
     }, b => { if (pin.isGroup) openGroup(pin, b.getBoundingClientRect()); else run(item) }, '', edit && ((_b, x, y) => {
-      const target = { surface: edit.surface, id: pin.id, pin, icon: item.icon, customization: edit.customization, ...(edit.preset ? { preset: edit.preset } : {}) }
+      const target = { surface: edit.surface, id: pin.id, pin, icon: item.icon, ...(item.glyph ? { glyph: item.glyph } : {}), customization: edit.customization, ...(edit.preset ? { preset: edit.preset } : {}) }
       edit.close()
       openPinMenu(x, y, edit.opener, target)
     }))
@@ -4537,7 +4537,8 @@ function fromExtMenu(rows: readonly ContextMenuRow[], ext?: string): MenuEntry[]
     if ('heading' in e) return { heading: String(e.heading) }
     const { children, hint, agent, ...item } = e
     const trail = hint ? Object.assign(document.createElement('kbd'), { textContent: hint }) : undefined
-    const lead = agent !== undefined ? leadOf(agent, findPanel(agent)?.api.title ?? agent) : {}
+    // A row drawn by a character (glyph) shows it between its icon (none) and its label; the pin draws it as its icon.
+    const lead = agent !== undefined ? leadOf(agent, findPanel(agent)?.api.title ?? agent) : item.glyph ? { lead: glyphMark(item.glyph, 'ctx-glyph') } : {}
     return { ...item, icon: item.icon as IconName, ...(trail ? { trail } : {}), ...lead, ...(Array.isArray(children) ? { children: fromExtMenu(children) } : {}) }
   })
 }

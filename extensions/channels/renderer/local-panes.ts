@@ -10,6 +10,7 @@ import { POLL_COMMAND_ID, REACT_COMMAND, createChannelViews, type ChannelView, t
 import { channelTabMarks } from './channel-tab-rules.ts'
 import { channelEmbeds, type EmbeddedChannel, type EmbedOptions } from './embed.ts'
 import { createBusyBoard } from './busy-board.ts'
+import { createActionBar } from '../../../app/renderer/action-bar.ts'
 import type { ChannelHost } from './host.ts'
 import type { Marks } from './marks.ts'
 import { readNotifyLevel, writeNotifyLevel } from './notify-rules.ts'
@@ -61,7 +62,12 @@ export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => 
     resolvePath: candidate => ui.links.resolvePath(candidate),
     linkMenu: (x, y, target) => { ui.links.showMenu(x, y, target) },
     linkElement: (target, opts) => ui.links.element(target, opts),
-    menu: (x, y, entries) => ui.menus.context(x, y, entries),
+    menu: (x, y, entries, opener, surface) => ui.menus.context(x, y, entries, opener, surface),
+    // The speech's hover bar is the core's action bar: its pins are the person's (and the preset the rows declare) on the surface.
+    actionBar: o => createActionBar({
+      entries: o.entries, label: o.label, moreLabel: o.moreLabel, surface: o.surface, openMenu: o.openMenu,
+      ...(o.onRefresh ? { onRefresh: o.onRefresh } : {}),
+    }),
     ask: spec => ui.dialogs.ask(spec),
     run: (command, args) => ui.commands.run(command, args),
     peek: paneId => ui.panes.peek(paneId),

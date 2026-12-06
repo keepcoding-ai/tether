@@ -1104,6 +1104,9 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pin.pin-risk, :is(#ctx-menu, #app-menu) .ctx-pins .pin.pin-risk, .pin.pin-risk:hover:not(:disabled), :is(#ctx-menu, #app-menu) .ctx-pins .pin.pin-risk:hover:not(:disabled) { background: var(--err); color: #fff; }
 .pin.pin-primary:hover:not(:disabled), .pin.pin-accent:hover:not(:disabled), .pin.pin-risk:hover:not(:disabled) { filter: brightness(1.1); }
 :is(#ctx-menu, #app-menu) .ctx-pins .pin.pin-risk .ph { color: inherit; }
+/* A pin or a menu row drawn by a character, an emoji (ext-api.ts ContextMenuItem.glyph; pin-button.ts glyphMark). */
+.pin-glyph, :is(#ctx-menu, #app-menu) .ctx-glyph { flex: none; font: 14px/1 var(--emoji, "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif); }
+:is(#ctx-menu, #app-menu) .ctx-glyph { width: 15px; text-align: center; }
 /* The pin's menu (pin-menu.ts): each mode row leads with the pin in miniature, in that mode's colors. */
 :is(#ctx-menu, #app-menu) .pin-sample { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 18px; border-radius: 4px; font-size: 10px; }
 :is(#ctx-menu, #app-menu) .pin-sample .ph { width: 12px; height: 12px; color: inherit; }

@@ -10,7 +10,8 @@
 //     local-panes.ts, the remote web client has its own.
 import type { ContextMenuEntry, ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import type { ChannelFrame, ChannelHost, ChannelTabApi, HostDisposable } from './host.ts'
+import type { ChannelFrame, ChannelHost, ChannelTabApi, HostBar, HostDisposable } from './host.ts'
+import { SPEECH_SURFACE_ID, SPEECH_SURFACE_LABEL, speechRows, speechSurface, type SpeechMenuInput } from './speech-menu.ts'
 import { detectUrlLinks, linkTargetOfUrl, type LinkTarget } from '../../../app/shared/links.ts'
 import { cachedPathResolver, candidateOnDisk, MAX_PATHS_PER_SPEECH, pathCandidates, pathTarget } from './speech-paths.ts'
 import { linkDisguise, linkTip, markdownNodes, markdownPlain } from './speech-markdown.ts'
@@ -344,8 +345,12 @@ export function createChannelViews(host: ChannelHost) {
     private earlyPolls: PollEvent[] = []
     /** The countdowns of the open polls: one timer for the pane, only while a poll is open. */
     private pollTimer: ReturnType<typeof setInterval> | undefined
-    /** The hover bar: one for the pane, moved onto the message under the mouse. */
+    /** The hover bar's place: one for the pane, moved onto the message under the mouse. */
     private readonly hb = el('div', 'ch-hb')
+    /** The app's action bar on the speech surface (in `hb`): one for the pane, drawn again when the speech under it changes. Absent in a host with no bar. */
+    private speechBar: HostBar | undefined
+    /** What the bar was last drawn for (the speech, what the person gave, the pin, the amend): the same again draws nothing. */
+    private barSig = ''
     private readonly toastEl = el('div', 'ch-toast')
     private toastTimer: ReturnType<typeof setTimeout> | undefined
     /** The lowest `seq` the pages asked cover: the cursor of the older page when a whole page is reactions (no line to read it from). */
@@ -701,6 +706,7 @@ export function createChannelViews(host: ChannelHost) {
       this.ro?.disconnect()
       this.contentRo?.disconnect()
       this.find.dispose()
+      this.speechBar?.dispose()
       this.overlays?.disconnect()
       for (const s of this.subs) s.dispose()
       this.memberListeners.clear()
@@ -993,6 +999,7 @@ export function createChannelViews(host: ChannelHost) {
       for (const s of now) if (!was.has(s)) changed.add(s)
       this.paintPins()
       if (changed.size > 0 && this.loaded) this.patchSpeeches(changed)
+      this.syncBar()
     }
 
     private async refreshPins(): Promise<void> {
@@ -2133,7 +2140,7 @@ export function createChannelViews(host: ChannelHost) {
       // The narrow composition has no hover bar: this "⋯" is always there and opens the same menu (the menu key does too).
       const more = this.actionBtn('ch-msg-more', 'Reagir e mais ações da fala', 'dots-three', () => {
         const b = more.getBoundingClientRect()
-        this.openMsgMenu(r.seq, b.left, b.bottom)
+        this.openMsgMenu(r.seq, b.left, b.bottom, { opener: more })
       })
       more.tabIndex = -1
       more.setAttribute('aria-haspopup', 'menu')
@@ -2334,52 +2341,40 @@ export function createChannelViews(host: ChannelHost) {
       this.toastTimer = setTimeout(() => { this.toastEl.hidden = true }, kind === 'ok' ? COPIED_MS : TOAST_MS)
     }
 
-    // The hover bar: the five agreed reactions and the "⋯" that opens the speech's menu. One bar moves onto the message under the mouse.
+    // The hover bar: the app's action bar on the speech surface (its pins are the five reactions, "Responder" and "Copiar link" until the
+    // person pins others), with the "⋯" that opens the speech's menu. One bar moves onto the message under the mouse and is drawn
+    // again only when what it shows changed, so no speech carries a bar of its own.
     private buildHoverBar(): void {
-      this.hb.setAttribute('role', 'toolbar')
-      this.hb.setAttribute('aria-label', 'Reagir a esta fala')
-      for (const f of FIVE) {
-        const b = el('button', 'ch-hb-b', f.emoji)
-        b.type = 'button'
-        b.dataset.key = reactionKey(f.emoji)
-        b.title = `${f.label} (${f.sense})`
-        b.setAttribute('aria-label', `Reagir com ${f.label}`)
-        b.addEventListener('click', ev => { ev.stopPropagation(); this.reactTo(Number(this.hb.dataset.seq), f.emoji) })
-        this.hb.append(b)
-      }
-      this.hb.append(el('span', 'ch-hb-sep'))
-      const face = this.actionBtn('ch-hb-b ch-hb-face', 'Outro emoji…', 'smiley', () => this.openPicker(Number(this.hb.dataset.seq)))
-      face.setAttribute('aria-haspopup', 'dialog')
-      // One click each, no menu: answer this speech here, or copy its address to cite it anywhere.
-      const reply = this.actionBtn('ch-hb-b ch-hb-reply', REF_TEXT.reply, 'arrow-u-up-left', () => this.replyTo(Number(this.hb.dataset.seq)))
-      const ref = this.actionBtn('ch-hb-b ch-hb-ref', REF_TEXT.copyRef, 'link', () => this.copyRef(Number(this.hb.dataset.seq)))
-      const more = this.actionBtn('ch-hb-b ch-hb-more', 'Mais ações da fala', 'dots-three', () => {
-        const r = more.getBoundingClientRect()
-        this.openMsgMenu(Number(this.hb.dataset.seq), r.left, r.bottom)
+      this.speechBar = host.actionBar?.({
+        surface: { id: SPEECH_SURFACE_ID, label: SPEECH_SURFACE_LABEL },
+        label: 'Reagir a esta fala',
+        moreLabel: 'Mais ações da fala',
+        entries: () => this.speechEntries(Number(this.hb.dataset.seq)),
+        openMenu: (x, y, opener, rows) => this.openMsgMenu(Number(this.hb.dataset.seq), x, y, { opener, rows }),
+        // The keys do all of this from the speech itself (1-5, R, the menu key): the bar's buttons are for the pointer, not Tab stops.
+        onRefresh: () => { if (this.speechBar) for (const b of this.speechBar.element.querySelectorAll<HTMLElement>('button')) b.tabIndex = -1 },
       })
-      more.setAttribute('aria-haspopup', 'menu')
-      this.hb.append(face, el('span', 'ch-hb-sep'), ...(replies ? [reply] : []), ref, more)
-      // The keys do all of this from the speech itself (1-5, R, the menu key): the bar's buttons are for the pointer, not Tab stops.
-      for (const b of this.hb.querySelectorAll<HTMLElement>('button')) b.tabIndex = -1
+      if (this.speechBar) this.hb.append(this.speechBar.element)
     }
 
     private showBar(msg: HTMLElement): void {
-      if (this.inert()) { this.hb.remove(); return }
-      if (this.hb.parentElement !== msg) msg.append(this.hb)
+      if (this.inert() || !this.speechBar) { this.hb.remove(); return }
       this.hb.dataset.seq = msg.dataset.seq ?? ''
-      this.syncBar()
+      // Drawn for the speech before it moves there: the bar is still in place, so what it measures is not dirty.
+      this.syncBar(true)
+      if (this.hb.parentElement !== msg) msg.append(this.hb)
     }
 
-    /** The reactions the person already gave on the message the bar is on are marked. */
-    private syncBar(): void {
-      if (!this.hb.isConnected) return
+    /** The bar is drawn again when the speech under it, or what the person gave on it, or its pin or its amend, is not what it was drawn for. */
+    private syncBar(entering = false): void {
+      // A bar nobody sees is drawn when it comes back (showBar), against what it was last drawn for.
+      if (!this.speechBar || (!entering && !this.hb.isConnected)) return
       const seq = Number(this.hb.dataset.seq)
-      const mine = minesOf(this.tallies.get(seq), this.pendingOf(seq))
-      for (const b of this.hb.querySelectorAll<HTMLElement>('.ch-hb-b[data-key]')) {
-        const on = mine.has(b.dataset.key!)
-        b.classList.toggle('on', on)
-        b.setAttribute('aria-pressed', String(on))
-      }
+      const input = this.speechInput(seq)
+      const sig = input ? `${seq}|${[...input.mine].join(',')}|${input.pinned}|${input.answered}|${input.own}|${input.canPin}` : ''
+      if (sig === this.barSig) return
+      this.barSig = sig
+      this.speechBar.refresh()
     }
 
     private copy(text: string): void { void navigator.clipboard?.writeText(text).catch(() => {}) }
@@ -2486,42 +2481,55 @@ export function createChannelViews(host: ChannelHost) {
       if (this.wantSeq !== undefined && this.loaded && this.visible()) void this.revealSeq(this.wantSeq)
     }
 
-    /** The menu of a speech (right click, or the bar's "⋯"): the reactions with their meaning, then copy. A closed channel keeps only copy. */
-    private openMsgMenu(seq: number, x: number, y: number): void {
+    /** What the speech's menu needs to know of the speech, or nothing when the pane does not hold it. */
+    private speechInput(seq: number): SpeechMenuInput | undefined {
       const line = this.timeline.lines.find(l => l.seq === seq)
-      if (!line) return
-      const rows: ContextMenuRow[] = []
-      this.menuReturn = { seq, until: Date.now() + JOIN_FOCUS_MS }
-      if (!this.inert()) {
-        const mine = minesOf(this.tallies.get(seq), this.pendingOf(seq))
-        const who = line.from.id === USER || line.from.role === 'moderator' ? 'você' : line.from.name
-        rows.push({ heading: `Reagir à fala de ${who}` })
-        // The key of the picker is written beside "Outro emoji…"; the digits 1-5 react from the speech itself (the picker lists them too).
-        for (const f of FIVE) rows.push({ id: `channels.react:${reactionKey(f.emoji)}`, icon: '', label: `${f.emoji}  ${f.label}`, checked: mine.has(reactionKey(f.emoji)), run: () => this.reactTo(seq, f.emoji) })
-        rows.push({ id: 'channels.react-other', icon: '', label: '🙂  Outro emoji…', hint: this.reactKeyLabel(), run: () => this.openPicker(seq) })
-        rows.push('sep')
-        // The narrow composition has no hover bar: its "Responder" is here too.
-        if (replies) rows.push({ id: 'channels.reply', icon: 'arrow-u-up-left', label: REF_TEXT.reply, run: () => this.replyTo(seq) })
-        // Pin it to the top of the channel (her gesture of the app, any speech): the strip and this speech change, nothing else.
-        if (tabs && line.kind === 'message' && line.deletedAt === undefined) {
-          const pinned = this.pins.some(p => p.seq === seq)
-          rows.push({ id: pinned ? 'channels.unpin' : 'channels.pin', icon: '', label: pinned ? PIN_TEXT.unpin : PIN_TEXT.pin, run: () => { void this.pinSpeech(seq, !pinned) } })
-        }
-        // Her own speech (the app's gesture): edit it while nobody answered, else "Corrigir" (the text comes back as a new speech
-        // that answers it); delete it (asked first).
-        if (tabs && line.kind === 'message' && line.from.id === USER && line.deletedAt === undefined) {
-          rows.push('sep')
-          rows.push(spokeAfter(this.timeline.lines, seq)
-            ? { id: 'channels.fix', icon: 'pencil-simple', label: AMEND_TEXT.fix, run: () => this.fixSpeech(seq, line.body, false) }
-            : { id: 'channels.edit', icon: 'pencil-simple', label: AMEND_TEXT.edit, run: () => this.editSpeech(seq) })
-          rows.push({ id: 'channels.remove-speech', icon: 'trash', label: AMEND_TEXT.remove, run: () => { void this.removeSpeech(seq) } })
-          rows.push('sep')
-        }
+      if (!line) return undefined
+      const live = line.kind === 'message' && line.deletedAt === undefined
+      return {
+        who: line.from.id === USER || line.from.role === 'moderator' ? 'você' : line.from.name,
+        mine: minesOf(this.tallies.get(seq), this.pendingOf(seq)),
+        reactKey: this.reactKeyLabel(),
+        ref: this.refOf(seq),
+        canReact: !this.inert(),
+        canReply: replies,
+        canPin: tabs && live,
+        pinned: this.pins.some(p => p.seq === seq),
+        own: tabs && live && line.from.id === USER,
+        answered: spokeAfter(this.timeline.lines, seq),
+        nested: host.actionBar !== undefined,
       }
-      rows.push({ id: 'channels.copy-text', icon: 'clipboard-text', label: 'Copiar texto', run: () => this.copy(line.body) })
-      rows.push({ id: 'channels.copy-markdown', icon: 'clipboard-text', label: READ_TEXT.copyMarkdown, run: () => this.copyMarkdown(line) })
-      rows.push({ id: 'channels.copy-ref', icon: 'clipboard-text', label: REF_TEXT.copyRef, hint: this.refOf(seq), run: () => this.copyRef(seq) })
-      host.menu(x, y, rows as ContextMenuEntry[])
+    }
+
+    /** The rows of a speech's menu (the surface of the bar and of the right button): what `speechRows` says, with what each does here. */
+    private speechEntries(seq: number): ContextMenuEntry[] {
+      const input = this.speechInput(seq)
+      const line = this.timeline.lines.find(l => l.seq === seq)
+      if (!input || !line) return []
+      return speechRows(input, {
+        react: emoji => this.reactTo(seq, emoji),
+        reactOther: () => this.openPicker(seq),
+        reply: () => this.replyTo(seq),
+        copyLink: () => this.copyRef(seq),
+        pin: on => { void this.pinSpeech(seq, on) },
+        copyText: () => this.copy(line.body),
+        copyMarkdown: () => this.copyMarkdown(line),
+        edit: () => this.editSpeech(seq),
+        fix: () => this.fixSpeech(seq, line.body, false),
+        remove: () => { void this.removeSpeech(seq) },
+      }) as ContextMenuEntry[]
+    }
+
+    /**
+     * The menu of a speech (right click, the menu key, or the bar's "⋯"): the speech surface of the app's menu system. The right
+     * button and the key keep the strip of pins on top; the "⋯" of the bar (`opener`) opens it without, the bar being the strip,
+     * and a pinned group of the bar opens its own `rows`. A closed channel keeps only the copies.
+     */
+    private openMsgMenu(seq: number, x: number, y: number, from?: { opener: HTMLElement; rows?: ContextMenuRow[] }): void {
+      const rows = from?.rows ?? this.speechEntries(seq)
+      if (rows.length === 0) return
+      this.menuReturn = { seq, until: Date.now() + JOIN_FOCUS_MS }
+      host.menu(x, y, rows as ContextMenuEntry[], from?.opener, speechSurface(from === undefined))
     }
 
     /** The menu of a pill: put or take back the person's own, and who reacted. */
