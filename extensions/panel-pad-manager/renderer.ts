@@ -8,7 +8,6 @@ import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { padManager } from '../frame-pads/manager-slot.ts'
 import { manifest } from './manifest.ts'
 import { PanelPadManager, type ManagerHost } from './panel.ts'
-import { showToast, toastSnapshot } from './toast.ts'
 
 export { manifest }
 
@@ -37,7 +36,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     close: (keys, what) => {
       const snap = ui.pads.panelFrames.close(keys)
       const n = snap.entries.length
-      if (n) showToast({ text: what === 'one' ? 'Quadro fechado' : n === 1 ? '1 quadro vazio limpo' : `${n} quadros vazios limpos`, ms: TOAST_MS })
+      if (n) ui.toast.show({ text: what === 'one' ? 'Quadro fechado' : n === 1 ? '1 quadro vazio limpo' : `${n} quadros vazios limpos`, ms: TOAST_MS })
     },
   } satisfies Omit<ManagerHost, 'exit'>
 
@@ -52,7 +51,6 @@ export function activate(ui: TetherUi): IDisposable[] {
   ui.test.expose('panelPadManagerOn', () => padManager.isOn())
   ui.test.expose('panelPadManagerSelect', (key: string) => { for (const p of panels) p.select(key) })
   ui.test.expose('panelFramesTree', () => ui.pads.panelFrames.tree())
-  ui.test.expose('panelFramesToast', () => toastSnapshot())
 
   const refresh = (): void => { for (const p of panels) p.refresh() }
   return [
@@ -72,12 +70,12 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.panes.onDidChangeActive(refresh),
     ui.panes.onDidChangeMarks(refresh),
     ui.pads.panelFrames.onDidLoose((key, cause) => {
-      if (cause === 'lost') { showToast({ text: 'O quadro da prancheta ficou solto', ms: TOAST_MS, action: { label: 'Ver', run: () => show('all', key) } }); return }
+      if (cause === 'lost') { ui.toast.show({ text: 'O quadro da prancheta ficou solto', ms: TOAST_MS, action: { label: 'Ver', run: () => show('all', key) } }); return }
       // The person closed the panel: its guides go with it; "Desfazer" brings back only the frame, under the closed owner.
       const n = ui.pads.panelFrames.tree().loose.find(r => r.key === key)?.tabs ?? 0
       const snap = ui.pads.panelFrames.close([key])
       if (!snap.entries.length) return
-      showToast({ text: n === 1 ? '1 guia da prancheta fechada' : `${n} guias da prancheta fechadas`, ms: TOAST_MS, action: { label: 'Desfazer', run: () => ui.pads.panelFrames.restore(snap) } })
+      ui.toast.show({ text: n === 1 ? '1 guia da prancheta fechada' : `${n} guias da prancheta fechadas`, ms: TOAST_MS, action: { label: 'Desfazer', run: () => ui.pads.panelFrames.restore(snap) } })
     }),
   ]
 }

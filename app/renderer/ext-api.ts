@@ -1024,6 +1024,13 @@ export interface TetherUi {
     scheduleSave(): void
   }
   dialogs: { ask(spec: DialogSpec): Promise<DialogAnswer> }
+  /**
+   * The one way to tell the person about a passing event ("1 guia fechada · Desfazer"): a notice floating at the bottom-center
+   * of the window, with the text, at most one action, a ×, and it goes away on its own (`ms`, 8000 by default). It never pushes
+   * the layout and never takes focus; one at a time (a new notice replaces the one on screen). Passing event notices use
+   * `ui.toast`; never an in-layout status line. `dismiss()` takes this notice away (a no-op once it is gone or replaced).
+   */
+  toast: { show(spec: { text: string; ms?: number; action?: { label: string; run(): void } }): { dismiss(): void } }
   theme: {
     scheme(): ColorScheme
     /** Every theme application (the first one included). */

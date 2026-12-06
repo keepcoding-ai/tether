@@ -39,7 +39,7 @@ type Hooks = {
   openNote(path: string): Promise<void>
   panelPadManager(): Manager[]
   panelFramesTree(): Tree
-  panelFramesToast(): { text: string; action?: string } | undefined
+  uiToast(): { text: string; action?: string } | undefined
   openPanelPadManager(filter?: string, key?: string): void
   panelPadManagerOn(): boolean
   layout(): LayoutJSON
@@ -269,16 +269,16 @@ test("panel pad manager: the pad's guides grouped by owner; focus, close, move b
     const n3 = await noteInPad(page, note3)
     // The person closes B by its ×: its frame goes along, with "Desfazer".
     await closePane(page, b)
-    await page.waitForFunction(() => window.__tether.panelFramesToast()?.text === '1 guia da prancheta fechada', undefined, { timeout: 5_000 })
-    assert.equal((await page.evaluate(() => window.__tether.panelFramesToast()))?.action, 'Desfazer')
+    await page.waitForFunction(() => window.__tether.uiToast()?.text === '1 guia da prancheta fechada', undefined, { timeout: 5_000 })
+    assert.equal((await page.evaluate(() => window.__tether.uiToast()))?.action, 'Desfazer')
     assert.equal((await page.evaluate(() => window.__tether.panelFramesTree())).loose.length, 0, "B's frame closed with it")
     assert.ok(!(await page.evaluate(k => k in (window.__tether.layout().sidebars?.pads ?? {}), key(b))), "B's frame left the layout")
     await page.screenshot({ path: join(shots, '6-guias-fechadas-toast.png') })
     // Desfazer: only the frame comes back, under the closed owner; B stays closed and nothing new is told.
-    await page.click('.pf-toast .pf-toast-action')
+    await page.click('.core-toast .core-toast-action')
     await page.waitForFunction(() => window.__tether.panelFramesTree().loose.length === 1, undefined, { timeout: 5_000 })
     await sleep(400)
-    assert.equal(await page.evaluate(() => window.__tether.panelFramesToast()), undefined, 'the undo tells nothing new')
+    assert.equal(await page.evaluate(() => window.__tether.uiToast()), undefined, 'the undo tells nothing new')
     assert.equal((await page.evaluate(() => window.__tether.panelFramesTree())).loose.length, 1, 'the undo is not closed again')
     assert.ok(!(await page.evaluate(() => window.__tether.panelIds())).includes(b), 'B stays closed')
     await page.evaluate(id => window.__tether.activatePanel(id), a)
@@ -320,8 +320,8 @@ test("panel pad manager: the pad's guides grouped by owner; focus, close, move b
     await page.evaluate(id => window.tether.request({ t: 'forget', slotId: id }), b)
     await page.waitForFunction(id => !window.__tether.panelIds().includes(id), b)
     await page.waitForFunction(() => window.__tether.panelFramesTree().loose.length === 1, undefined, { timeout: 5_000 })
-    await page.waitForFunction(() => window.__tether.panelFramesToast()?.text === 'O quadro da prancheta ficou solto', undefined, { timeout: 5_000 })
-    assert.equal((await page.evaluate(() => window.__tether.panelFramesToast()))?.action, 'Ver')
+    await page.waitForFunction(() => window.__tether.uiToast()?.text === 'O quadro da prancheta ficou solto', undefined, { timeout: 5_000 })
+    assert.equal((await page.evaluate(() => window.__tether.uiToast()))?.action, 'Ver')
     await page.screenshot({ path: join(shots, '6-queda-sozinha-solto.png') })
     await page.evaluate(() => window.__tether.openPanelPadManager('loose'))
     await page.waitForSelector(card(n3))

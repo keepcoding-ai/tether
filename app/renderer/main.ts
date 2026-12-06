@@ -75,6 +75,7 @@ import { BRAND } from '../shared/brand.ts'
 import { StatusRegistry, statusViewsOf } from './status-rules.ts'
 import { StatusBar } from './status-bar.ts'
 import { setupBell } from './bell.ts'
+import { showToast, toastSnapshot } from './toast.ts'
 import { openMoveDialog } from './move-dialog.ts'
 import { openSessionsDialog, refreshSessionsDialog } from './sessions-dialog.ts'
 import { buildTree, DRAWER_SCOPE, type FrameViewJSON, type MoveMode, type MoveOp, type ScopeModel } from './move-rules.ts'
@@ -6132,6 +6133,8 @@ declare global {
     __tether: {
       /** What each extension exposes (TetherUi.test.expose); a name no core hook has is also set flat here. */
       ext: Record<string, Record<string, unknown>>
+      /** The core notice on screen (TetherUi.toast) and its action's label. */
+      uiToast(): { text: string; action?: string } | undefined
       /** The status registry (e2e declares and registers a test icon through it). */
       status: StatusRegistry
       /** The layout as it would be saved (v3: desks → frames → panes, the side bars). */
@@ -6344,6 +6347,8 @@ const testLost = new Map<string, number>()
 function setupTestHooks(): void {
   window.__tether = {
     ext: extTestHooks,
+    /** The core notice on screen (toast.ts) and its action's label. */
+    uiToast: () => toastSnapshot(),
     freeze: () => ({ reasons: surfaceHosts.freezes.reasons(), pictures: surfaceHosts.pictures(), timings: surfaceHosts.freezeTimings() }),
     status: statusRegistry,
     layout: () => layoutJSON(),
@@ -6977,6 +6982,7 @@ function activateRendererExtensions(): void {
       },
       layout: { scheduleSave: () => scheduleSave() },
       dialogs: { ask: spec => askDialog(spec) },
+      toast: { show: spec => showToast(spec) },
       theme: {
         scheme: () => theme.scheme,
         onChange: listener => { themeListeners.add(listener); return add(toDisposable(() => { themeListeners.delete(listener) })) },

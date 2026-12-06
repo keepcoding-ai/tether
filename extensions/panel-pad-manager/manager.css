@@ -71,11 +71,3 @@
 .pad-frames .tab-act[data-action="frames-manager"] { position: relative; }
 .pf-empty { margin: 16px 12px; color: var(--fg-dim); line-height: 1.5; }
 
-/* The toast. */
-.pf-toast { position: fixed; z-index: 1000; left: 50%; bottom: 36px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: min(560px, calc(100vw - 32px)); padding: 8px 8px 8px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-3); color: var(--fg); font: 13px var(--ui); box-shadow: var(--shadow); }
-.pf-toast > span { min-width: 0; }
-.pf-toast-action { border: 0; background: none; color: var(--accent); font: 600 13px var(--ui); cursor: pointer; padding: 4px 6px; border-radius: 4px; }
-.pf-toast-action:hover { background: var(--bg-hover); }
-.pf-toast-close { border: 0; background: none; color: var(--fg-dim); font: 16px var(--ui); cursor: pointer; width: 24px; height: 24px; border-radius: 4px; }
-.pf-toast-close:hover { background: var(--bg-hover); color: var(--fg); }
-

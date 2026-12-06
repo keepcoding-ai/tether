@@ -90,7 +90,7 @@ export function labelComparisons(src: string): { line: number; what: string }[] 
 const isToastArgument = (n: ts.Node): boolean => {
   let p = n.parent
   while (ts.isConditionalExpression(p) || ts.isParenthesizedExpression(p)) p = p.parent
-  return ts.isCallExpression(p) && /^showToast$/.test(p.expression.getText())
+  return ts.isCallExpression(p) && /^(showToast|ui\.toast\.show)$/.test(p.expression.getText())
 }
 
 /** Literals of a menu row without an id: `label` with `run` or `children`, and no `id` (not even through a spread). */
