@@ -6,7 +6,7 @@ import type { Disposable, PickSpec, TetherUi } from '../../../app/renderer/ext-a
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { CHANNEL_PANE_PREFIX, CMD, channelIdOfPane } from '../manifest.ts'
 import {
-  NAME_PICK, PICK, agentLabel, channelPick, closeDialog, createRow, failedDialog, findChannel, joinItems, joinResultDialog, memberItems, muteDialog, openGroupFolds, pickFolds, removeDialog, reopenDialog,
+  NAME_PICK, PICK, RENAME_NAME_PICK, renameRow, agentLabel, channelPick, closeDialog, createRow, failedDialog, findChannel, joinItems, joinResultDialog, memberItems, muteDialog, openGroupFolds, pickFolds, removeDialog, reopenDialog,
   type JoinOutcome, type MemberText,
   type AgentChoice, type ChannelScope, type MemberGesture,
 } from './texts.ts'
@@ -302,18 +302,30 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     await dir.refresh().catch(() => {})
   }
 
+  // ---------- rename ----------
+
+  async function rename(arg: ChannelArg): Promise<void> {
+    const ch = await channelFor(arg, 'open', PICK.rename, 'Renomear canal')
+    if (!ch) return
+    const text = RENAME_NAME_PICK(ch.name)
+    const name = arg.name ?? await ui.pick.list<string>({ title: text.title, placeholder: text.placeholder, emptyText: text.empty, items: [], create: renameRow })
+    if (name === undefined) return
+    await act('Renomear canal', 'rename', { channel: ch.id, name })
+    await dir.refresh().catch(() => {})
+  }
+
   const handlers: Array<[string, (arg: ChannelArg) => Promise<void>]> = [
     [CMD.open, open], [CMD.create, create],
     [CMD.join, a => gesture('join', a)], [CMD.remove, a => gesture('remove', a)],
     [CMD.mute, a => gesture('mute', a)], [CMD.unmute, a => gesture('unmute', a)],
-    [CMD.close, close], [CMD.reopen, reopen],
+    [CMD.close, close], [CMD.reopen, reopen], [CMD.rename, rename],
   ]
   // Run inside a channel's pane, a command without `channel` acts on that channel (no "which channel?" step).
   const activeChannel = (): string | undefined => {
     const id = ui.panes.activeId()
     return id !== undefined && id.startsWith(CHANNEL_PANE_PREFIX) ? channelIdOfPane(id) : undefined
   }
-  const ASKS_CHANNEL = new Set<string>([CMD.join, CMD.remove, CMD.mute, CMD.unmute, CMD.close, CMD.reopen])
+  const ASKS_CHANNEL = new Set<string>([CMD.join, CMD.remove, CMD.mute, CMD.unmute, CMD.close, CMD.reopen, CMD.rename])
   const disposables: Disposable[] = handlers.map(([id, fn]) =>
     ui.commands.registerCommand(id, (_source, raw) => {
       const arg = argOf(raw)

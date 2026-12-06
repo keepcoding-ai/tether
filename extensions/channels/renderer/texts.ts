@@ -24,6 +24,7 @@ export const PICK = {
   unmute: { title: 'Devolver a voz em que canal?', placeholder: 'Buscar canal', empty: 'Não há canais abertos.' },
   close: { title: 'Encerrar que canal?', placeholder: 'Buscar canal', empty: 'Não há canais abertos para encerrar.' },
   reopen: { title: 'Reabrir que canal?', placeholder: 'Buscar canal', empty: 'Não há canais encerrados para reabrir.' },
+  rename: { title: 'Renomear que canal?', placeholder: 'Buscar canal', empty: 'Não há canais abertos para renomear.' },
   agentJoin: (channel: string, noAgents = false) => ({
     title: `Chamar para #${channel}`, placeholder: 'Buscar agente',
     empty: noAgents ? 'Não há guia de agente aberta. Abra um agente numa mesa e ele aparece aqui.' : 'Nenhum agente fora do canal.',
@@ -328,6 +329,19 @@ export const NAME_PICK = { title: 'Criar canal', placeholder: 'Nome do canal (ex
  * The row "Criar #nome". The name goes as typed (trimmed, one leading `#` dropped): the daemon is the one that judges it, so the
  * rule's words show under the row while the text is not a name, and a refusal still comes back in a dialog.
  */
+/** The picker that asks the new name of a channel. */
+export const RENAME_NAME_PICK = (channel: string) => ({ title: `Novo nome de #${channel}`, placeholder: 'Novo nome (ex.: conferencia)', empty: 'Digite o novo nome do canal.' })
+
+/** The row "Renomear para #nome" the typed text makes. */
+export function renameRow(query: string): PickItem<string> | undefined {
+  const name = query.trim().replace(/^#/, '')
+  if (name === '') return undefined
+  return {
+    value: name, label: `Renomear para #${name}`, icon: ICON.channel,
+    ...(isRoomName(name) ? {} : { detail: 'Só letras minúsculas, números e hífen (1 a 40)' }),
+  }
+}
+
 export function createRow(query: string): PickItem<string> | undefined {
   const name = query.trim().replace(/^#/, '')
   if (name === '') return undefined

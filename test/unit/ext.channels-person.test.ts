@@ -38,7 +38,7 @@ function bench() {
     create: rec('create', { ok: true, channel: ch }), join: rec('join', { ok: true, channel: ch, already: false }),
     remove: rec('remove', { ok: true, channel: ch }), mute: rec('mute', { ok: true, channel: ch, changed: true }),
     unmute: rec('unmute', { ok: true, channel: ch, changed: true }), close: rec('close', { ok: true, channel: ch }),
-    reopen: rec('reopen', { ok: true, channel: ch }), pollClose: rec('pollClose', { ok: true, result: {}, line: { at: 't' } }),
+    reopen: rec('reopen', { ok: true, channel: ch }), rename: rec('rename', { ok: true, channel: ch, changed: true, was: 'antes' }), pollClose: rec('pollClose', { ok: true, result: {}, line: { at: 't' } }),
   }
   const handlers = new Map<string, Handler>()
   const api = { requests: { handle: (name: string, fn: Handler) => { handlers.set(name, fn); return { dispose: () => {} } } } }
@@ -99,6 +99,16 @@ describe('channels requests: the person talks from afar', () => {
     b.done()
   })
 
+  test('rename is the own gesture of the app: the person in the app (as the moderator), nobody else, not even the device (no pair of EXT_WRITES)', async () => {
+    const b = bench()
+    await b.handlers.get('rename')!({ channel: 'c1', name: 'novo' }, { client: 'app' })
+    assert.deepEqual(b.calls, [{ verb: 'rename', who: USER, args: ['c1', 'novo'] }])
+    for (const client of ['remote', 'cli', 'test']) await assert.rejects(b.handlers.get('rename')!({ channel: 'c1', name: 'novo' }, { client }), code('not-moderator'), client)
+    assert.equal(b.calls.length, 1)
+    assert.equal(Object.values(EXT_WRITES).some((p) => p.ext === 'channels' && (p.name as string) === 'rename'), false)
+    b.done()
+  })
+
   test('cli and any other client are refused at the talking and the managing requests', async () => {
     const b = bench()
     for (const client of ['cli', 'test', 'portal'])
@@ -119,7 +129,7 @@ describe('channels requests: the person talks from afar', () => {
   test('every request the file registers is either talking or managing or a read: none escapes the lists', () => {
     const b = bench()
     // `star` is the person's too (gate `person`); its pair of EXT_WRITES is the remote operation `channels.star`.
-    const known = new Set<string>([...PERSON, ...MANAGE, 'star', 'list', 'members', 'history', 'asks', 'marks'])
+    const known = new Set<string>([...PERSON, ...MANAGE, 'star', 'rename', 'list', 'members', 'history', 'asks', 'marks'])
     assert.deepEqual([...b.handlers.keys()].filter((n) => !known.has(n)), [])
     b.done()
   })

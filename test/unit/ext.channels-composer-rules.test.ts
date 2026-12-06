@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { completeSlash, escLayer, filterSlash, lastOtherSpeech, parseSlashLine, slashArg, slashTrigger, type SlashId } from '../../extensions/channels/renderer/composer-rules.ts'
 
-const ALL = new Set<SlashId>(['join', 'remove', 'mute', 'unmute', 'close', 'poll'])
+const ALL = new Set<SlashId>(['join', 'remove', 'mute', 'unmute', 'close', 'rename', 'poll'])
 const L = (seq: number, id: string, role: string, kind = 'message') => ({ seq, kind, from: { id, role } })
 
 test('Esc peels one layer: the list, then the reply, then the field', () => {
@@ -32,11 +32,18 @@ test('the list opens only for the first word of a text that starts with "/"', ()
 })
 
 test('the list filters as one types, accent-blind, prefix first; a command the box cannot run is not offered', () => {
-  assert.deepEqual(filterSlash('', ALL).map(c => c.name), ['entrar', 'tirar', 'silenciar', 'reativar', 'fechar', 'enquete'])
-  assert.deepEqual(filterSlash('en', ALL).map(c => c.name), ['entrar', 'enquete', 'silenciar'])
-  assert.deepEqual(filterSlash('ar', ALL).map(c => c.name), ['entrar', 'tirar', 'silenciar', 'reativar', 'fechar'])
+  assert.deepEqual(filterSlash('', ALL).map(c => c.name), ['entrar', 'tirar', 'silenciar', 'reativar', 'fechar', 'renomear', 'enquete'])
+  assert.deepEqual(filterSlash('en', ALL).map(c => c.name), ['entrar', 'enquete', 'silenciar', 'renomear'])
+  assert.deepEqual(filterSlash('ar', ALL).map(c => c.name), ['entrar', 'tirar', 'silenciar', 'reativar', 'fechar', 'renomear'])
   assert.deepEqual(filterSlash('xyz', ALL), [])
   assert.deepEqual(filterSlash('', new Set<SlashId>(['poll'])).map(c => c.id), ['poll'])
+})
+
+test('/renomear takes the rest of the line as the new name; only offered when the box can run it', () => {
+  assert.deepEqual(parseSlashLine('/renomear obra-nova', ALL), { kind: 'command', id: 'rename', arg: 'obra-nova' })
+  assert.deepEqual(parseSlashLine('/Renomear', ALL), { kind: 'command', id: 'rename', arg: '' })
+  assert.deepEqual(parseSlashLine('/renomear x', new Set<SlashId>(['join'])), { kind: 'none' })
+  assert.deepEqual(filterSlash('renom', ALL).map(c => c.id), ['rename'])
 })
 
 test('a line is a command with its argument, a literal "//", or a plain speech', () => {

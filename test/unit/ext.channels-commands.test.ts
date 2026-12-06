@@ -7,7 +7,7 @@ import { argOf } from '../../extensions/channels/renderer/commands.ts'
 import type { ChannelSummary, MemberInfo } from '../../extensions/channels/daemon/requests.ts'
 import type { MembersAnswer } from '../../extensions/channels/renderer/view-model.ts'
 import {
-  CHANNEL_MENU_ROW_ID, MEMBER_MENU_ROW_ID, agentNameMenu, channelDetail, channelItem, channelMenu, channelPick, closeDialog, createRow, failedDialog, findChannel, inScope, joinItems, joinResultDialog, memberItems, memberMenu, muteDialog, openGroupFolds, pickFolds, PICK, refusedDialog, removeDialog, reopenDialog,
+  CHANNEL_MENU_ROW_ID, MEMBER_MENU_ROW_ID, agentNameMenu, channelDetail, channelItem, channelMenu, channelPick, closeDialog, createRow, failedDialog, findChannel, inScope, joinItems, joinResultDialog, memberItems, memberMenu, muteDialog, openGroupFolds, pickFolds, PICK, refusedDialog, removeDialog, reopenDialog, renameRow, RENAME_NAME_PICK,
   type AgentChoice,
 } from '../../extensions/channels/renderer/texts.ts'
 
@@ -54,11 +54,20 @@ test('joinResultDialog: tells who came in and who did not, each refusal in plain
   assert.equal(none.message, 'Não entrou: bia (O canal está encerrado); caio (O canal está encerrado).')
 })
 
-test('manifest: the eight commands, category Canais, ids never change', () => {
+test('manifest: the nine commands, category Canais, ids never change', () => {
   const cmds = manifest.contributes!.commands!
-  assert.deepEqual(cmds.map(c => c.command), ['channels.open', 'channels.create', 'channels.join', 'channels.remove', 'channels.mute', 'channels.unmute', 'channels.close', 'channels.reopen'])
+  assert.deepEqual(cmds.map(c => c.command), ['channels.open', 'channels.create', 'channels.join', 'channels.remove', 'channels.mute', 'channels.unmute', 'channels.close', 'channels.reopen', 'channels.rename'])
   assert.deepEqual(Object.values(CMD).sort(), cmds.map(c => c.command).sort())
   assert.ok(cmds.every(c => c.category === 'Canais' && c.icon !== '' && c.title !== ''))
+  assert.equal(cmds.find(c => c.command === CMD.rename)!.title, 'Renomear canal')
+})
+
+test('rename: the picker row of the new name says what it does and warns of a bad name', () => {
+  assert.equal(renameRow('   '), undefined)
+  assert.deepEqual([renameRow('#nova')!.value, renameRow('#nova')!.label, renameRow('nova')!.detail], ['nova', 'Renomear para #nova', undefined])
+  assert.ok(renameRow('Nova Sala')!.detail)
+  assert.equal(RENAME_NAME_PICK('obra').title, 'Novo nome de #obra')
+  assert.equal(failedDialog('Renomear canal', 'name-taken').message, 'Já há um canal aberto com esse nome.')
 })
 
 test('argOf: a text is the channel; an object keeps only the texts it knows', () => {

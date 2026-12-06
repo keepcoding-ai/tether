@@ -359,6 +359,15 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
       return { channel: summaryOf(done(await c.close(USER, ch.id, afar)).channel) }
     }],
 
+    // Rename: the person's own gesture of the app (not in the reach of the device: no pair in EXT_WRITES); the fan-out decides who
+    // may (the moderator, a closed channel refuses) and answers `name-taken` / `bad-name` as it does to an owner agent.
+    ['rename', async (c, a, ctx) => {
+      if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, renomeia o canal')
+      const ch = channelOf(c, a)
+      const r = done(await c.rename(USER, ch.id, text(a, 'name')))
+      return { channel: summaryOf(r.channel), changed: r.changed, was: r.was }
+    }],
+
     ['reopen', async (c, a, ctx) => {
       const afar = manager(ctx)
       const ch = channelOf(c, a)

@@ -30,7 +30,7 @@ export function lastOtherSpeech<L extends PickLine>(lines: readonly L[]): L | un
 // ---------- "/" commands ----------
 
 /** The commands the box knows; `poll` is the box's own form, the others are the channel commands of the app (commands.ts). */
-export type SlashId = 'join' | 'remove' | 'mute' | 'unmute' | 'close' | 'poll'
+export type SlashId = 'join' | 'remove' | 'mute' | 'unmute' | 'close' | 'rename' | 'poll'
 
 export interface SlashCommand { id: SlashId; name: string; hint: string }
 
@@ -41,6 +41,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { id: 'mute', name: 'silenciar', hint: 'calar agente' },
   { id: 'unmute', name: 'reativar', hint: 'devolver a voz' },
   { id: 'close', name: 'fechar', hint: 'encerrar canal' },
+  { id: 'rename', name: 'renomear', hint: 'renomear canal' },
   { id: 'poll', name: 'enquete', hint: 'abrir enquete' },
 ]
 

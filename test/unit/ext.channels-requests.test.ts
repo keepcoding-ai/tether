@@ -181,6 +181,23 @@ describe('channels moderator requests (H4)', () => {
     assert.ok(events.some((e) => e.name === 'channel' && e.payload.channel.id === id && e.payload.channel.closed === undefined))
   })
 
+  test('rename: the person renames an open channel; the same name changes nothing; taken, bad, closed and unknown answer with their codes', async () => {
+    const r = await ask(app, 'rename', { channel: id, name: 'obra-nova' })
+    assert.equal(r.changed, true)
+    assert.equal(r.channel.name, 'obra-nova')
+    assert.equal(ch.store.get(id)!.name, 'obra-nova')
+    assert.equal((await ask(app, 'rename', { channel: id, name: 'obra-nova' })).changed, false)
+    const other = (await ask(app, 'create', { name: 'ocupado' })).channel.id
+    await assert.rejects(ask(app, 'rename', { channel: other, name: 'obra-nova' }), rejectsWith('name-taken'))
+    await assert.rejects(ask(app, 'rename', { channel: other, name: 'Nome Ruim!' }), rejectsWith('bad-name'))
+    await assert.rejects(ask(app, 'rename', { channel: other }), rejectsWith('bad-request'))
+    await assert.rejects(ask(app, 'rename', { channel: 'ghost', name: 'x' }), rejectsWith('unknown-channel'))
+    await ask(app, 'close', { channel: other })
+    await assert.rejects(ask(app, 'rename', { channel: other, name: 'fechado' }), rejectsWith('closed'))
+    await assert.rejects(ask(cli, 'rename', { channel: id, name: 'intruso' }), rejectsWith('not-moderator'))
+    assert.equal(ch.store.get(id)!.name, 'obra-nova')
+  })
+
   test('seen writes with a delay and one timer for every channel', async () => {
     const other = (await ask(app, 'create', { name: 'segundo' })).channel.id
     const indexSeen = async (cid: string): Promise<number> => JSON.parse(await fsIo.readText(join(home, 'channels', 'index.json'))).channels[cid].seenByUser
@@ -209,7 +226,7 @@ describe('channels moderator requests (H4)', () => {
     try {
       for (const [name, args] of [
         ['say', { channel: id, text: 'x' }], ['create', { name: 'x' }], ['join', { channel: id, agent: a }], ['remove', { channel: id, agent: a }],
-        ['mute', { channel: id, agent: a }], ['unmute', { channel: id, agent: a }], ['close', { channel: id }], ['reopen', { channel: id }],
+        ['rename', { channel: id, name: 'x' }], ['mute', { channel: id, agent: a }], ['unmute', { channel: id, agent: a }], ['close', { channel: id }], ['reopen', { channel: id }],
         ['seen', { channel: id, seq: 1 }],
       ] as const) {
         await assert.rejects(ask(cli, name, args), rejectsWith('not-moderator'), `cli ${name}`)
