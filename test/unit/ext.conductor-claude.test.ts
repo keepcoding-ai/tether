@@ -123,6 +123,10 @@ describe('conductor-claude: the screens of the sonda', () => {
     assert.deepEqual(readClaudeScreen(named), { kind: 'idle', boxText: '' }, 'an empty box under a titled rule is an empty box, not unknown')
     const draft = named.map((r) => (r === '❯\u00a0' ? '❯ /compact keep it' : r))
     assert.deepEqual(readClaudeScreen(draft), { kind: 'idle', boxText: '/compact keep it' })
+    // The prompt mark is followed by a NO-BREAK SPACE (U+00A0) on the real screen, not a space: the placeholder and a typed line.
+    const nbsp = (row: string): string[] => named.map((r) => (r === '❯\u00a0' ? row : r))
+    assert.deepEqual(readClaudeScreen(nbsp('❯\u00a0Try "how do I log an error?"')), { kind: 'idle', boxText: '' }, 'the placeholder after an NBSP is an empty box')
+    assert.deepEqual(readClaudeScreen(nbsp('❯\u00a0/compact keep it')), { kind: 'idle', boxText: '/compact keep it' }, "the NBSP is the mark, not the text")
     const prose = [...HEAD337, '──── a line of prose with dashes', '❯ hi', R100, FOOT]
     assert.equal(readClaudeScreen(prose).kind, 'unknown', 'a row that only starts with dashes is not a titled rule')
   })
