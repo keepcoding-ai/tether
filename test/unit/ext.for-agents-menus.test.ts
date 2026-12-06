@@ -112,7 +112,7 @@ describe('the tab menu (section 3)', () => {
   })
   test('(4) the agent\'s own pane that also owns another: the owner\'s section, then the pane\'s own rows', () => {
     assert.deepEqual(labels(paneMenu(facts(base), 'K')), [
-      '# É dono de 1 guia em kai-aware', 'Pausar Kai em tudo [icon]', '---', '# O que é de Kai', 'kai-aware › codex · conferência (guia)',
+      '# É dono de 1 guia em kai-aware', 'Pausar Kai em tudo [icon]', '---', '# O que é de Kai', 'codex · conferência · kai-aware (guia)',
       '---', '# Dada a Kai, que roda nela (comanda a si mesmo)', 'Pausar Kai em si mesmo', 'O que Kai pode em si…', 'Tirar de Kai (volta para a mesa)',
     ])
   })
@@ -169,7 +169,7 @@ describe('the tab menu (section 3)', () => {
       '# É dono de 2 mesas (kai-aware, migração) e de 1 guia em geral',
       'Pausar Atrium em tudo [icon]',
       '---', '# O que é de Atrium',
-      'kai-aware (mesa)', 'migração (mesa)', 'geral › notas (guia)',
+      'kai-aware (mesa)', 'migração (mesa)', 'notas · geral (guia)',
       '---', 'Dar esta guia a um agente…', 'Dar esta guia ao próprio agente…',
     ])
   })

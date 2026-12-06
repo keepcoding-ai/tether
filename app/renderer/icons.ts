@@ -53,8 +53,8 @@ import chalkboardSimpleFill from '@phosphor-icons/core/assets/fill/chalkboard-si
 import filesFill from '@phosphor-icons/core/assets/fill/files-fill.svg'
 import folderOpen from '@phosphor-icons/core/assets/regular/folder-open.svg'
 import target from '@phosphor-icons/core/assets/regular/target.svg'
-import pushPin from '@phosphor-icons/core/assets/regular/push-pin.svg'
-import pushPinFill from '@phosphor-icons/core/assets/fill/push-pin-fill.svg'
+import pinTop from '@phosphor-icons/core/assets/regular/align-top-simple.svg'
+import pinTopFill from '@phosphor-icons/core/assets/fill/align-top-simple-fill.svg'
 import filesIcon from '@phosphor-icons/core/assets/regular/files.svg'
 import ghost from '@phosphor-icons/core/assets/regular/ghost.svg'
 import hand from '@phosphor-icons/core/assets/regular/hand.svg'
@@ -211,8 +211,8 @@ const SVG = {
   'file-plus': filePlusIcon,
   'folder-plus': folderPlusIcon,
   target,
-  'push-pin': pushPin,
-  'push-pin-fill': pushPinFill,
+  'pin-top': pinTop,
+  'pin-top-fill': pinTopFill,
   files: filesIcon,
   ghost,
   hand,

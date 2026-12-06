@@ -45,7 +45,7 @@ test("in a pad bar's rows (core, view, dock), the dock row is no preset pin: the
 })
 
 test("in a frames pad's bar, the dock row inside the pad's group is no preset pin either", () => {
-  const group = { id: 'group:pad:x', label: 'Prancheta', icon: 'push-pin', pin: 'icon' as const, children: [{ id: 'pad.toggle', label: 'Fechar', icon: 'x' }, 'sep', padDockRow('float', () => {})] }
+  const group = { id: 'group:pad:x', label: 'Prancheta', icon: 'pin-top', pin: 'icon' as const, children: [{ id: 'pad.toggle', label: 'Fechar', icon: 'x' }, 'sep', padDockRow('float', () => {})] }
   const rows = [{ id: 'pane.details', label: 'Detalhes', icon: 'rows', pin: 'icon' as const }, 'sep', group]
   assert.deepEqual(presetPins(rows).map(p => p.id), ['pane.details', 'group:pad:x'])
 })

@@ -121,8 +121,8 @@ export function speechRows(i: SpeechMenuInput, a: SpeechActs): ContextMenuRow[] 
   // Its two faces are one slot, so a mark of "Fixar mensagem" holds for "Desafixar".
   if (i.canReact && i.canPin) {
     second.push(i.pinned
-      ? { id: SPEECH_ID.unpin, slot: SPEECH_ID.pin, icon: 'push-pin', label: PIN_TEXT.unpin, run: () => a.pin(false) }
-      : { id: SPEECH_ID.pin, slot: SPEECH_ID.pin, icon: 'push-pin', label: PIN_TEXT.pin, run: () => a.pin(true) })
+      ? { id: SPEECH_ID.unpin, slot: SPEECH_ID.pin, icon: 'pin-top', label: PIN_TEXT.unpin, run: () => a.pin(false) }
+      : { id: SPEECH_ID.pin, slot: SPEECH_ID.pin, icon: 'pin-top', label: PIN_TEXT.pin, run: () => a.pin(true) })
   }
   second.push({ id: SPEECH_ID.copyText, icon: 'clipboard-text', label: 'Copiar texto', run: () => a.copyText() })
   second.push({ id: SPEECH_ID.copyMarkdown, icon: 'clipboard-text', label: READ_TEXT.copyMarkdown, run: () => a.copyMarkdown() })

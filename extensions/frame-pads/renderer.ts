@@ -26,7 +26,7 @@ function withManager(ui: TetherUi, view: PadView): PadView {
     const base = own?.() ?? []
     if (!padManager.provider()) return base
     return [...base, padManager.isOn()
-      ? { id: 'frame-pads.back', icon: 'push-pin', label: BACK_LABEL, run: () => padManager.hide() }
+      ? { id: 'frame-pads.back', icon: 'pin-top', label: BACK_LABEL, run: () => padManager.hide() }
       : { id: 'panel-pad.manager', icon: 'squares-four', label: MANAGER_LABEL, run: () => { void ui.commands.run(MANAGER_COMMAND) } }]
   }
   // The pinned switch: one per tab strip of the pad's frames (a split adds a strip; the observer catches it).

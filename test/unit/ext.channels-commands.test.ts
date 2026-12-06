@@ -172,8 +172,8 @@ test('joinItems: the active desk first, the other desks, the drawer, the stopped
     agent('s4', 'parado', 'desk-1', false), agent('s5', 'gaveta', undefined),
   ], new Set(['s3']), 'desk-1')
   assert.deepEqual(items.map(i => [i.value, i.label, i.group]), [
-    ['s2', 'claude · bancada', 'Nesta mesa · obra'], ['s1', 'claude · conferente', 'Mesa · geral'],
-    ['s5', 'claude · gaveta', 'Gaveta e blocos'], ['s4', 'claude · parado', 'Parados'],
+    ['s2', 'bancada · claude', 'Nesta mesa · obra'], ['s1', 'conferente · claude', 'Mesa · geral'],
+    ['s5', 'gaveta · claude', 'Gaveta e blocos'], ['s4', 'parado · claude', 'Parados'],
   ])
   assert.equal(items[0]!.letter, 'B')
   assert.equal('detail' in items[0]!, false, 'nothing to say: no detail')

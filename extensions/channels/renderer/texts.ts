@@ -136,7 +136,7 @@ export interface AgentChoice {
 }
 
 export function agentLabel(a: Pick<AgentChoice, 'kind' | 'name'>): string {
-  return `${a.kind} · ${a.name}`
+  return `${a.name} · ${a.kind}`
 }
 
 /** What the join's list knows besides the agents: who the daemon says was taken out, and the desks (order and sleep). */
@@ -267,7 +267,7 @@ export const PIN_TEXT = {
   pin: 'Fixar mensagem',
   unpin: 'Desafixar',
   btnAria: (n: number): string => `${n} ${n === 1 ? 'fala fixada' : 'falas fixadas'}: abrir a lista`,
-  boxTitle: '📌 Fixadas',
+  boxTitle: 'Fixadas',
   count: (n: number, max: number): string => `${n} de ${max}`,
   search: 'Pesquisar nas fixadas',
   searchHint: 'Texto ou autor',
@@ -336,10 +336,10 @@ export function removeSpeechDialog(seq: number, snippet: string): DialogSpec {
 
 export function unpinAllDialog(n: number): DialogSpec {
   return {
-    situation: 'channels.unpin-all', tone: 'danger', icon: 'push-pin',
+    situation: 'channels.unpin-all', tone: 'danger', icon: 'pin-top',
     title: 'Desafixar todas as falas?',
     message: n === 1 ? 'A fala fixada deixa de ficar à mão no cabeçalho do canal.' : `As ${n} falas fixadas deixam de ficar à mão no cabeçalho do canal.`,
-    choices: [{ id: 'unpin-all', icon: 'push-pin', label: 'Desafixar todas', consequence: 'As falas continuam na conversa; só a fixação sai, para todos que leem o canal.', tone: 'destructive' }],
+    choices: [{ id: 'unpin-all', icon: 'pin-top', label: 'Desafixar todas', consequence: 'As falas continuam na conversa; só a fixação sai, para todos que leem o canal.', tone: 'destructive' }],
     cancelLabel: 'Cancelar',
   }
 }
@@ -650,7 +650,7 @@ export const READ_TEXT = {
 /** The words of the search of a channel (Ctrl+F or the header's lupa): find-bar.ts draws them, find-rules.ts words the counter. */
 export const FIND_TEXT = {
   label: 'Buscar na conversa',
-  placeholder: 'Buscar na conversa · de:Nome · hoje · 7d · 📌',
+  placeholder: 'Buscar na conversa · de:Nome · hoje · 7d · fixadas',
   close: 'Sair da busca',
   headBtn: 'Buscar na conversa (Ctrl+F)',
   none: 'Nenhuma mensagem',

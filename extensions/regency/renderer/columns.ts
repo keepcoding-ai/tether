@@ -301,8 +301,8 @@ function decisionCard(item: WaitingItem): HTMLElement {
   const who = el('span', 'rg-w2')
   // The agent that asked wears its mark (a letter in its hue, or its emblem); the name stays as text. The person has none.
   if (d.askedBy && d.askedBy !== 'user') who.append(markOf(identityOf({ kind: '', name: d.askedByName || '?', seed: d.askedBy })))
-  who.append(`${item.label} · ${d.askedByName}`)
-  who.title = `${item.label} · perguntada por ${d.askedByName}`
+  who.append(`${d.askedByName} · ${item.label}`)
+  who.title = `${d.askedByName} perguntou · ${item.label}`
   const ans = el('div', 'rg-dec-ans')
   if (d.options) {
     d.options.forEach((text, i) => {
@@ -339,7 +339,7 @@ function reviewCard(item: WaitingItem): HTMLElement {
   name.title = item.label
   const who = el('span', 'rg-w2')
   if (item.ownerId && item.ownerName) who.append(markOf(identityOf({ kind: '', name: item.ownerName, seed: item.ownerId })))
-  who.append(item.ownerName ? `Conferir · ${item.ownerName}` : 'Conferir')
+  who.append(item.ownerName ? `${item.ownerName} · conferir` : 'Conferir')
   const ok = el('button', 'rg-dec-opt rg-accept', 'Aceitar')
   ok.type = 'button'
   ok.dataset.action = 'ef-accept'

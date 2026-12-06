@@ -1371,7 +1371,7 @@ export class ExplorerView implements PadView {
     pin.title = pinLabel(f)
     pin.setAttribute('aria-label', pinLabel(f))
     pin.setAttribute('aria-pressed', String(f.pinned))
-    pin.append(icon(f.pinned ? 'push-pin-fill' : 'push-pin'))
+    pin.append(icon(f.pinned ? 'pin-top-fill' : 'pin-top'))
     pin.addEventListener('click', ev => { ev.stopPropagation(); this.ui.workspace.togglePin(f.path) })
     dom.append(pin)
   }
