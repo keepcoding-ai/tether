@@ -1879,7 +1879,7 @@ export function createChannelViews(host: ChannelHost) {
       this.moreBtn = more
       this.bar.setAttribute('role', 'toolbar')
       this.bar.setAttribute('aria-label', 'Ações do canal')
-      this.bar.append(this.joinBtn, this.reopenBtn, pins, find, members, end, more)
+      this.bar.append(this.joinBtn, this.reopenBtn, pins, members, end, find, more)
       this.paintBar()
     }
 
