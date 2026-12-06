@@ -31,7 +31,7 @@ import { applyAppearance, loadTerminalFonts, TerminalAddons, terminalFontsLoaded
 import { focusIfStillActive, followActive, type ActivePanelApi } from './focus-follow.ts'
 import { startProbe } from '../../src/core/perf-probe.ts'
 import { perfKey } from './perf-collector.ts'
-import { DEFAULT_SCROLL_BAR_WIDTH, gridFor, measuringCell, type Cell, type TermBox } from './term-grid.ts'
+import { DEFAULT_SCROLL_BAR_WIDTH, gridFor, measuringCell, type Cell, type Grid, type TermBox } from './term-grid.ts'
 import { effectiveStatus, KIND_LABEL, NO_PROFILE_LABEL, panelTitle, STATUS_LABEL, UNSAFE_LABEL, UNSAFE_TOOLTIP } from './slot-text.ts'
 
 export { effectiveStatus, KIND_LABEL, panelTitle, STATUS_LABEL, UNSAFE_LABEL, UNSAFE_TOOLTIP } from './slot-text.ts'
@@ -959,6 +959,17 @@ export class TerminalPanel implements IContentRenderer {
       scrollbar: term.options.scrollback === 0 ? 0 : (term.options.overviewRuler?.width || DEFAULT_SCROLL_BAR_WIDTH),
     }
     return gridFor(box, pick.cell)
+  }
+
+  /**
+   * The grid this terminal shows in view, measured now: a new tab born in its group gets the same box and the same cell, so
+   * its pty can be born at this grid (`create` with cols/rows). Undefined when it is out of view or has not measured yet.
+   * Reads layout: call it on a gesture, before any write.
+   */
+  viewGrid(): Grid | undefined {
+    const term = this.term
+    if (!term || !this.inView || !this.measured || !this.termHost.isConnected || this.termHost.clientHeight === 0) return undefined
+    return this.measure(term)
   }
 
   private applyFit(): void {

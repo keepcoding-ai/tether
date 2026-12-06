@@ -46,3 +46,38 @@ describe('tetherd: attach without a size', () => {
     await second.see(slotId, /s2=120x30/)
   })
 })
+
+// `create` with cols/rows: the window measured the grid the pane will show, and the PTY is born at it (a program writing
+// from the first instant never writes at the default 120×30). Without both as positive numbers: the default.
+describe('tetherd: create with a size', () => {
+  const home = benchHome('tether-create-size-')
+  const pipe = uniquePipe(home)
+  let daemon: Daemon
+  let rec: Recorder
+  let cwd: string
+
+  before(async () => {
+    cwd = join(home, 'work')
+    mkdirSync(cwd)
+    daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0, log: () => {} })
+    rec = await Recorder.connect(pipe)
+  })
+  after(async () => {
+    rec?.close()
+    await daemon?.close(); await removeHome(home)
+  })
+
+  test('the PTY is born at the asked grid', async () => {
+    const slotId = (await rec.client.request({ t: 'create', kind: 'shell', cwd, start: true, cols: 133, rows: 41 })).slot!.slotId
+    const bare = await rec.client.request({ t: 'attach', slotId })
+    assert.deepEqual([bare.cols, bare.rows], [133, 41], 'the slot has the asked size before any attach sized it')
+    rec.client.input(slotId, sizeCmd('c1'))
+    await rec.see(slotId, /c1=133x41/)
+  })
+
+  test('without a valid grid the slot has the default 120×30', async () => {
+    const slotId = (await rec.client.request({ t: 'create', kind: 'shell', cwd, start: false, cols: 133 } as never)).slot!.slotId
+    const bare = await rec.client.request({ t: 'attach', slotId })
+    assert.deepEqual([bare.cols, bare.rows], [120, 30], 'cols without rows is not a grid')
+  })
+})

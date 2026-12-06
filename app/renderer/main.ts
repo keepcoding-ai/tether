@@ -160,6 +160,7 @@ import { cardHoldsKeys, commandAim, lentNotice, paneKindLabel, paneLentNotice, p
 import { installPerfCollector, perfData } from './perf-collector.ts'
 import { extendProbe } from '../../src/core/perf-probe.ts'
 import { effectiveStatus, KIND_LABEL, STATUS_LABEL, TerminalPanel, panelTitle, type PanelAction, type PanelHost, type SlotError } from './panel.ts'
+import type { Grid } from './term-grid.ts'
 import { defaultOf, ProfileManager } from './profiles.ts'
 import { chordOn, contributeKeybindings, formatKeys, keybindingEntries, keyTable, KeyTable, PANE_SHORTCUTS, setKeyTable, shortcutHint, TERMINAL_INPUTS, terminalInputOf, type Keybinding } from './shortcuts.ts'
 import { associateLinksFailedSituation, associateLinksSituation, closedTabSituation, linksAssociatedSituation, missingTabSituation } from './situations.ts'
@@ -1036,6 +1037,22 @@ window.tether.onFlushLayout(async () => { if (saveTimer) { clearTimeout(saveTime
 function addPanel(slot: SlotState, target?: Target, reference?: string, into?: 'drawer'): IDockviewPanel {
   slots.set(slot.slotId, slot)
   return addPaneOptions(slotPanelOptions(slot), target, reference, into)
+}
+
+/**
+ * The grid a new terminal will show when it is born as a tab beside `reference`: same group, so the same box and the same
+ * cell, measured on the group's terminal in view. `create` carries it and the pty is born at it. Undefined for any other
+ * place (a split, the drawer, an empty pane, no terminal in view there): the pane's first fit sizes the pty, as before.
+ */
+function gridBeside(reference: string | undefined, target?: Target): Grid | undefined {
+  if (!reference || (target && (target.level !== 'pane' || target.placement !== 'within'))) return undefined
+  const active = findPanel(reference)?.group.activePanel
+  return active ? panels.get(active.id)?.viewGrid() : undefined
+}
+
+/** `create`'s cols/rows for a measured grid (nothing without one). */
+function gridFields(grid: Grid | undefined): { cols?: number; rows?: number } {
+  return grid ? { cols: grid.cols, rows: grid.rows } : {}
 }
 
 /** The dockview options of a slot's pane. */
@@ -3119,7 +3136,7 @@ async function moveToFolder(slotId: string): Promise<void> {
   if (!slot || !panel) return
   const folder = await window.tether.pickFolder()
   if (!folder) return
-  const reply = await window.tether.request({ t: 'create', kind: slot.kind, cwd: folder, start: true, ...profileOf(slot) })
+  const reply = await window.tether.request({ t: 'create', kind: slot.kind, cwd: folder, start: true, ...profileOf(slot), ...gridFields(gridBeside(slotId)) })
   if (reply.t === 'error' || !reply.slot) {
     startErrors.set(slotId, { code: reply.t === 'error' ? reply.code : 'bad-request', message: reply.t === 'error' ? reply.message : 'o daemon não devolveu o slot' })
     renderSlot(slotId)
@@ -4911,9 +4928,9 @@ function createBlankDesk(side: 'before' | 'after', relativeTo?: string, opts?: {
  * what an extension's item resolves into (a note file prepared or picked). `undefined` when nothing is to be added (a file dialog cancelled, a note
  * already open and now focused); `{ error }` with the message to show in the chooser.
  */
-async function resolveChoice(choice: Choice, cwd: string, destination?: ChooserDestination, name?: string, ext?: SlotCreateExt, deskId?: string): Promise<{ options: AddPanelOptions; after?: () => Promise<void> } | { error: string } | undefined> {
+async function resolveChoice(choice: Choice, cwd: string, destination?: ChooserDestination, name?: string, ext?: SlotCreateExt, deskId?: string, grid?: Grid): Promise<{ options: AddPanelOptions; after?: () => Promise<void> } | { error: string } | undefined> {
   if (choice.profile) {
-    const reply = await window.tether.request({ t: 'create', kind: choice.profile.agent, cwd, start: true, profileId: choice.profile.id, ...(name ? { name } : {}), ...(ext ? { ext } : {}) })
+    const reply = await window.tether.request({ t: 'create', kind: choice.profile.agent, cwd, start: true, profileId: choice.profile.id, ...(name ? { name } : {}), ...(ext ? { ext } : {}), ...gridFields(grid) })
     if (reply.t === 'error' || !reply.slot) return { error: reply.t === 'error' ? reply.message : 'o daemon não devolveu o slot' }
     await noteHabit(deskId, cwd, choice.profile.id)
     recentProfiles = rememberProfile(recentProfiles, choice.profile.id)
@@ -5447,7 +5464,7 @@ async function openNewDialog(opts: NewPanelOptions = {}): Promise<void> {
         closeNewDialog()
         return undefined
       }
-      const r = await resolveChoice(choice, cwd, destination, undefined, undefined, reference ? desks.deskOf(reference) : desks.activeDeskId)
+      const r = await resolveChoice(choice, cwd, destination, undefined, undefined, reference ? desks.deskOf(reference) : desks.activeDeskId, gridBeside(reference, where))
       if (!r) return undefined // a file dialog cancelled (the chooser stays), or a note already open (now focused)
       if ('error' in r) return r.error
       closeNewDialog()
@@ -5483,7 +5500,7 @@ async function openNewDialog(opts: NewPanelOptions = {}): Promise<void> {
 async function duplicatePanel(slotId: string, target: Target): Promise<void> {
   const slot = slots.get(slotId)
   if (!slot || !findPanel(slotId)) return
-  const reply = await window.tether.request(duplicateRequest(slot, profiles))
+  const reply = await window.tether.request({ ...duplicateRequest(slot, profiles), ...gridFields(gridBeside(slotId, target)) })
   if (reply.t === 'error' || !reply.slot) {
     void openNewDialog({ kind: slot.kind, profileId: slot.profileId, cwd: slot.cwd, reference: slotId, target })
     return
