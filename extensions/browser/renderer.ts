@@ -1837,6 +1837,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       else void newTab(url)
     }),
     ui.systemDesks.setEmptyState(DESK_ID, drawEmptyDesk),
+    ui.systemDesks.setNewTab(DESK_ID, () => { void newTab() }),
     browserEmbeds.publish({
       newTab: ({ url, deskId }) => newTabOnDesk(url, deskId),
       newTabFor: (slotId, { deskId }) => newTabForAgent(slotId, deskId),
