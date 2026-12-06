@@ -38,6 +38,7 @@ function bench() {
     create: rec('create', { ok: true, channel: ch }), join: rec('join', { ok: true, channel: ch, already: false }),
     remove: rec('remove', { ok: true, channel: ch }), mute: rec('mute', { ok: true, channel: ch, changed: true }),
     unmute: rec('unmute', { ok: true, channel: ch, changed: true }), close: rec('close', { ok: true, channel: ch }),
+    amend: rec('amend', { ok: true, changed: true, line: { seq: 11 }, target: { seq: 7 } }),
     reopen: rec('reopen', { ok: true, channel: ch }), rename: rec('rename', { ok: true, channel: ch, changed: true, was: 'antes' }), pollClose: rec('pollClose', { ok: true, result: {}, line: { at: 't' } }),
   }
   const handlers = new Map<string, Handler>()
@@ -109,6 +110,21 @@ describe('channels requests: the person talks from afar', () => {
     b.done()
   })
 
+  test('edit and delete are the own gesture of the app: the person (as the moderator) on her own speech, nobody else, not even the device (no pair of EXT_WRITES)', async () => {
+    const b = bench()
+    await b.handlers.get('edit')!({ channel: 'c1', seq: 7, text: 'novo' }, { client: 'app' })
+    await b.handlers.get('delete')!({ channel: 'c1', seq: 7 }, { client: 'app' })
+    assert.deepEqual(b.calls, [
+      { verb: 'amend', who: USER, args: ['c1', { seq: 7, body: 'novo' }] },
+      { verb: 'amend', who: USER, args: ['c1', { seq: 7, remove: true }] },
+    ])
+    for (const name of ['edit', 'delete'])
+      for (const client of ['remote', 'cli', 'test']) await assert.rejects(b.handlers.get(name)!({ channel: 'c1', seq: 7, text: 'x' }, { client }), code('not-moderator'), `${name} ${client}`)
+    assert.equal(b.calls.length, 2)
+    assert.equal(Object.values(EXT_WRITES).some((p) => p.ext === 'channels' && ((p.name as string) === 'edit' || (p.name as string) === 'delete')), false)
+    b.done()
+  })
+
   test('cli and any other client are refused at the talking and the managing requests', async () => {
     const b = bench()
     for (const client of ['cli', 'test', 'portal'])
@@ -129,7 +145,7 @@ describe('channels requests: the person talks from afar', () => {
   test('every request the file registers is either talking or managing or a read: none escapes the lists', () => {
     const b = bench()
     // `star` is the person's too (gate `person`); its pair of EXT_WRITES is the remote operation `channels.star`.
-    const known = new Set<string>([...PERSON, ...MANAGE, 'star', 'rename', 'list', 'members', 'history', 'asks', 'marks'])
+    const known = new Set<string>([...PERSON, ...MANAGE, 'star', 'rename', 'edit', 'delete', 'list', 'members', 'history', 'asks', 'marks'])
     assert.deepEqual([...b.handlers.keys()].filter((n) => !known.has(n)), [])
     b.done()
   })

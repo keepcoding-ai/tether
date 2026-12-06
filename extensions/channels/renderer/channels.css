@@ -81,6 +81,15 @@
   border-left: 3px solid hsl(var(--oh, 0) var(--mark-solid-s) var(--mark-solid-l)); border-radius: 3px 8px 8px 3px; }
 .ch-msg.continued { margin-top: -6px; }
 .ch-msg.mod { border-left-color: var(--fg-dim); background: var(--bg-2); }
+/* A speech the person deleted: the same place and colour, no menu, no bar; only the words "mensagem apagada". An edited one says "(editada)". */
+.ch-gone { position: relative; display: flex; flex-direction: column; gap: 3px; padding: 6px 10px 7px 10px; min-width: 0; flex: none;
+  border-left: 3px solid hsl(var(--oh, 0) var(--mark-solid-s) var(--mark-solid-l)); border-radius: 3px 8px 8px 3px; }
+.ch-gone.continued { margin-top: -6px; }
+.ch-gone.mod { border-left-color: var(--fg-dim); background: var(--bg-2); }
+.ch-gone:focus { outline: none; }
+.ch-gone-text { color: var(--fg-dim); font-style: italic; }
+.ch-gone.ch-flash { animation: ch-flash 1.8s ease-out; }
+.ch-edited { display: block; margin-top: 2px; font-size: .846em; color: var(--fg-dim); }
 .ch-msg > p { margin: 0; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ch-msg a.ch-link { color: var(--accent); text-decoration: underline; cursor: pointer; }
 .ch-who { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }

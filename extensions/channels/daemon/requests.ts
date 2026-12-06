@@ -90,7 +90,7 @@ export const openView = (p: OpenPoll): PollOpenView => {
 }
 
 /** A line the pane never draws as a row of the conversation: a reaction, a vote and a poll's close (the card shows them). */
-const apart = (l: Line): boolean => l.kind === 'reaction' || l.kind === 'vote' || (l.kind === 'notice' && l.event?.type === 'poll-close')
+const apart = (l: Line): boolean => l.kind === 'reaction' || l.kind === 'vote' || (l.kind === 'notice' && (l.event?.type === 'poll-close' || l.event?.type === 'edit' || l.event?.type === 'delete'))
 
 /**
  * The sum of the reactions of the messages of a page. A reaction to a message sits within REACTION_WINDOW lines after it, so the page
@@ -366,6 +366,27 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
       const ch = channelOf(c, a)
       const r = done(await c.rename(USER, ch.id, text(a, 'name')))
       return { channel: summaryOf(r.channel), changed: r.changed, was: r.was }
+    }],
+
+    // Edit and delete the person's OWN speech: her gesture of the app (not in the reach of the device: no pair in EXT_WRITES). The fan-out
+    // decides (`not-own`, `answered`, `deleted`, `closed`, `too-old`...); the answer is the speech as it reads now.
+    ['edit', async (c, a, ctx) => {
+      if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, edita a própria fala')
+      const ch = channelOf(c, a)
+      const seq = int(a, 'seq')
+      if (seq === undefined) throw refuse('bad-request', 'o argumento seq é um inteiro')
+      if (typeof a.text !== 'string') throw refuse('bad-request', 'o argumento text é um texto')
+      const r = done(await c.amend(USER, ch.id, { seq, body: a.text }))
+      return { changed: r.changed, ...(r.line ? { seq: r.line.seq } : {}) }
+    }],
+
+    ['delete', async (c, a, ctx) => {
+      if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, apaga a própria fala')
+      const ch = channelOf(c, a)
+      const seq = int(a, 'seq')
+      if (seq === undefined) throw refuse('bad-request', 'o argumento seq é um inteiro')
+      const r = done(await c.amend(USER, ch.id, { seq, remove: true }))
+      return { changed: r.changed, ...(r.line ? { seq: r.line.seq } : {}) }
     }],
 
     ['reopen', async (c, a, ctx) => {

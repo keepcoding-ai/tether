@@ -198,6 +198,68 @@ describe('channels moderator requests (H4)', () => {
     assert.equal(ch.store.get(id)!.name, 'obra-nova')
   })
 
+  test('edit and delete: the person changes her OWN speech (the record only grows), the agents get a notice, the pane reads it folded; not-own, answered, deleted, closed and the others answer with their codes', async () => {
+    const said = (await ask(app, 'say', { channel: id, text: 'primeira' })).line.seq
+    const edited = await ask(app, 'edit', { channel: id, seq: said, text: 'primeira, corrigida' })
+    assert.equal(edited.changed, true)
+    // The record kept its line and appended the notice: the file has both, the read folds the first.
+    const raw = readLines<any>(join(home, 'channels', id, '000001.jsonl'))
+    assert.equal(raw.find((l) => l.seq === said).body, 'primeira')
+    const note = raw.find((l) => l.seq === edited.seq)
+    assert.deepEqual([note.kind, note.event.type, note.amend], ['notice', 'edit', { seq: said, body: 'primeira, corrigida' }])
+    const page = await ask(app, 'history', { channel: id })
+    const line = page.lines.find((l: any) => l.seq === said)
+    assert.equal(line.body, 'primeira, corrigida')
+    assert.equal(typeof line.editedAt, 'string')
+    assert.equal(page.lines.some((l: any) => l.event?.type === 'edit' || l.event?.type === 'delete'), false, 'the notice is no row of the pane')
+    // The members hear it, in the notice path, and the pane's `line` event carries it (it changes just that speech).
+    await waitUntil(() => notes(a).some((n) => n.params!.content.endsWith(`editou a fala #${said}`)), 10_000, 'the edit notice at a')
+    await waitUntil(() => events.some((e) => e.name === 'line' && e.payload.line.amend?.seq === said), 5_000, 'the line event of the edit')
+    const before = ch.store.knownLast(id)
+    assert.equal((await ask(app, 'edit', { channel: id, seq: said, text: 'primeira, corrigida' })).changed, false, 'the same text writes nothing')
+    assert.equal(ch.store.knownLast(id), before)
+    assert.equal((await ask(app, 'edit', { channel: id, seq: said, text: 'terceira versão' })).changed, true)
+    assert.equal((await ask(app, 'history', { channel: id })).lines.find((l: any) => l.seq === said).body, 'terceira versão', 'the latest edit wins')
+    await assert.rejects(ask(app, 'edit', { channel: id, seq: said, text: '   ' }), rejectsWith('bad-request'))
+    await assert.rejects(ask(app, 'edit', { channel: id, seq: said }), rejectsWith('bad-request'))
+    await assert.rejects(ask(app, 'edit', { channel: id, text: 'x' }), rejectsWith('bad-request'))
+    await assert.rejects(ask(app, 'edit', { channel: id, seq: 99999, text: 'x' }), rejectsWith('unknown-line'))
+    await assert.rejects(ask(app, 'edit', { channel: id, seq: edited.seq, text: 'x' }), rejectsWith('not-a-message'))
+
+    // Another member speaks: the edit is refused (`answered`) and the pane offers "Corrigir"; the deletion still goes.
+    const theirs = await ch.say(a, id, { body: 'resposta do agente' })
+    assert.ok(theirs.ok)
+    await assert.rejects(ask(app, 'edit', { channel: id, seq: said, text: 'tarde demais' }), rejectsWith('answered'))
+    assert.equal((await ask(app, 'history', { channel: id })).lines.find((l: any) => l.seq === said).body, 'terceira versão')
+    // What is not hers is not hers to change.
+    await assert.rejects(ask(app, 'edit', { channel: id, seq: theirs.line.seq, text: 'minha' }), rejectsWith('not-own'))
+    await assert.rejects(ask(app, 'delete', { channel: id, seq: theirs.line.seq }), rejectsWith('not-own'))
+    // The deletion leaves a tombstone: no body, `deletedAt`, no files; the agents hear it; a second one and an edit say `deleted`.
+    const gone = await ask(app, 'delete', { channel: id, seq: said })
+    assert.equal(gone.changed, true)
+    const tomb = (await ask(app, 'history', { channel: id })).lines.find((l: any) => l.seq === said)
+    assert.equal(tomb.body, '')
+    assert.equal(typeof tomb.deletedAt, 'string')
+    assert.equal(readLines<any>(join(home, 'channels', id, '000001.jsonl')).find((l) => l.seq === said).body, 'primeira', 'the record still has what was said')
+    await waitUntil(() => notes(a).some((n) => n.params!.content.endsWith(`apagou a fala #${said}`)), 10_000, 'the delete notice at a')
+    await assert.rejects(ask(app, 'delete', { channel: id, seq: said }), rejectsWith('deleted'))
+    await assert.rejects(ask(app, 'edit', { channel: id, seq: said, text: 'de volta' }), rejectsWith('deleted'))
+    // The agent reads the channel: the tombstone and the notice.
+    const hist = await ch.store.history(id, undefined, 50)
+    assert.equal(hist.find((l) => l.seq === said)!.deletedAt !== undefined, true)
+    // Only the app: the cli and the device are refused; a closed channel refuses.
+    for (const client of [cli]) {
+      await assert.rejects(ask(client, 'edit', { channel: id, seq: said, text: 'x' }), rejectsWith('not-moderator'))
+      await assert.rejects(ask(client, 'delete', { channel: id, seq: said }), rejectsWith('not-moderator'))
+    }
+    const second = (await ask(app, 'say', { channel: id, text: 'última' })).line.seq
+    await ask(app, 'close', { channel: id })
+    await assert.rejects(ask(app, 'edit', { channel: id, seq: second, text: 'fechado' }), rejectsWith('closed'))
+    await assert.rejects(ask(app, 'delete', { channel: id, seq: second }), rejectsWith('closed'))
+    await ask(app, 'reopen', { channel: id })
+    await assert.rejects(ask(app, 'delete', { channel: 'ghost', seq: second }), rejectsWith('unknown-channel'))
+  })
+
   test('seen writes with a delay and one timer for every channel', async () => {
     const other = (await ask(app, 'create', { name: 'segundo' })).channel.id
     const indexSeen = async (cid: string): Promise<number> => JSON.parse(await fsIo.readText(join(home, 'channels', 'index.json'))).channels[cid].seenByUser
@@ -226,7 +288,7 @@ describe('channels moderator requests (H4)', () => {
     try {
       for (const [name, args] of [
         ['say', { channel: id, text: 'x' }], ['create', { name: 'x' }], ['join', { channel: id, agent: a }], ['remove', { channel: id, agent: a }],
-        ['rename', { channel: id, name: 'x' }], ['mute', { channel: id, agent: a }], ['unmute', { channel: id, agent: a }], ['close', { channel: id }], ['reopen', { channel: id }],
+        ['rename', { channel: id, name: 'x' }], ['edit', { channel: id, seq: 1, text: 'x' }], ['delete', { channel: id, seq: 1 }], ['mute', { channel: id, agent: a }], ['unmute', { channel: id, agent: a }], ['close', { channel: id }], ['reopen', { channel: id }],
         ['seen', { channel: id, seq: 1 }],
       ] as const) {
         await assert.rejects(ask(cli, name, args), rejectsWith('not-moderator'), `cli ${name}`)

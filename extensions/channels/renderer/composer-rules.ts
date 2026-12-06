@@ -4,10 +4,10 @@ import { plain } from './mentions.ts'
 
 // ---------- Esc in layers ----------
 
-/** What Esc does in the field: close the open list, else give up answering (the text stays), else leave the field. */
-export type EscLayer = 'list' | 'reply' | 'blur'
+/** What Esc does in the field: close the open list, else give up editing a speech (the box gets its draft back), else give up answering (the text stays), else leave the field. */
+export type EscLayer = 'list' | 'edit' | 'reply' | 'blur'
 
-export const escLayer = (s: { listOpen: boolean; replying: boolean }): EscLayer => (s.listOpen ? 'list' : s.replying ? 'reply' : 'blur')
+export const escLayer = (s: { listOpen: boolean; replying: boolean; editing?: boolean }): EscLayer => (s.listOpen ? 'list' : s.editing ? 'edit' : s.replying ? 'reply' : 'blur')
 
 // ---------- Ctrl+↑: answer the last speech of another member ----------
 

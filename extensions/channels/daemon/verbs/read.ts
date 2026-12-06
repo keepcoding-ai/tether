@@ -106,9 +106,12 @@ export const readVerb: VerbDef = {
       const head = l.kind === 'notice' ? '·' : `${l.from.name}${marks.length ? ` (${marks.join(', ')})` : ''}${l.to?.length ? ` → ${l.to.join(', ')}` : ''}${answers}:`
       const tallies = l.kind === 'message' ? sums.get(l.seq) : undefined
       // A speech's files: the same block the agents got (`anexos:` and one absolute path per line), under the speech's line.
+      // The person's own speech after she edited or deleted it (the record folds her notices over it): the read says so.
+      if (l.deletedAt !== undefined) return `${l.seq} ${head} [mensagem apagada]`
       const [first = '', ...rest] = withFiles(l.body, l.files).split('\n')
       const text = l.files?.length && l.body.trim() === '' ? ['', first, ...rest] : [first, ...rest]
       text[0] = `${l.seq} ${head}${text[0] ? ` ${text[0]}` : ''}${tallies?.length ? `  [${pills(tallies)}]` : ''}`
+      if (l.editedAt !== undefined) text[text.length - 1] += ' (editada)'
       return text.join('\n')
     }
     const rows = shown.map(row)

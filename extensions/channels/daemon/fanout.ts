@@ -37,7 +37,7 @@ import { DisposableStore, toDisposable, type IDisposable } from '../../../app/sh
 import type { DeliveryMessage, DeliveryReceipt, TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../src/daemon/protocol.ts'
 import {
-  allVoted, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeskChannel, isMember, joinRefusal, joinsByDesk, mayClosePoll, mayModerate,
+  allVoted, AMEND_WINDOW, amendRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeskChannel, isMember, joinRefusal, joinsByDesk, mayClosePoll, mayModerate,
   nextPollDeadline, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
   POLL_TIMEOUT_DEFAULT_MS, POLL_TIMEOUT_MAX_MS, POLL_TIMEOUT_MIN_MS, POLL_VOTE_CHANGES, pollOpenRefusal, pollOptions, pollResult, pollResultText, reactionKey,
   reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
@@ -48,7 +48,7 @@ import { withFiles, type FileRefusal } from '../attachments.ts'
 import { storeFiles, type FileSource } from './files.ts'
 import { TAIL_LINES, type ChannelStore, type NewLine, type StoreError } from './store.ts'
 import {
-  clockText, closedLine, createdLine, createdNotice, DESK_JOINER, deskClosedLine, deskCreatedLine, deskRenamedLine, deskReopenedLine, forgottenLine,
+  clockText, closedLine, createdLine, createdNotice, deletedLine, DESK_JOINER, deskClosedLine, deskCreatedLine, deskRenamedLine, deskReopenedLine, editedLine, forgottenLine,
   AFAR_MARK, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine,
   removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
 } from './notices.ts'
@@ -66,11 +66,19 @@ export type Refusal =
   | StoreError
   | 'closed' | 'not-member' | 'muted' | 'not-owner' | 'removed' | 'desk' | 'not-closed'
   | 'unknown-agent' | 'bad-request'
-  | 'unknown-line' | 'not-a-message' | 'too-old' | 'bad-reaction' | 'limit' | 'slow-down'
+  | 'unknown-line' | 'not-a-message' | 'too-old' | 'not-own' | 'answered' | 'deleted' | 'bad-reaction' | 'limit' | 'slow-down'
   | 'too-long' | 'vote-first' | 'nobody-called' | 'poll-closed' | 'not-called' | 'bad-option' | 'not-author'
   | FileRefusal
 
 export type Outcome<T> = ({ ok: true } & T) | { ok: false; error: Refusal }
+
+export interface AmendInput {
+  seq: number
+  /** The whole new text of an edit. */
+  body?: string
+  /** Delete the speech (a tombstone) instead of editing it. */
+  remove?: boolean
+}
 
 export interface PollInput {
   question: string
@@ -157,6 +165,14 @@ export interface Channels {
    * (put) or was not there (take away).
    */
   react(who: Who, id: ChannelId, input: ReactInput): Promise<Outcome<{ changed: boolean; reaction: Reaction; line?: Line }>>
+  /**
+   * The person edits (`body`) or deletes (`remove`) one of her own speeches: a notice appended to the record (`amend`, the record is
+   * never rewritten; reads fold it, store.ts) that every member but her gets as a notice, and the `line` event so a pane changes
+   * just that speech. An edit is refused with `answered` once another member spoke after the speech; either one with `not-own`
+   * (only the person's own message, only her), `deleted`, `closed`, `too-old` (out of AMEND_WINDOW), `unknown-line`, `not-a-message`.
+   * `changed: false` (no line) when the new text is the one it has.
+   */
+  amend(who: Who, id: ChannelId, input: AmendInput): Promise<Outcome<{ changed: boolean; line?: Line; target: Line }>>
   /**
    * Opens a poll: a line of its own (`kind: 'poll'`) and the poll in the channel's index, the event `poll`, and ONE request to
    * each agent called (no line event, no notice). `deaf`: the called that do not hear now and why (asked when they run again,
@@ -1030,6 +1046,37 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         })
         api.events.emit('reaction', { channelId: id, room: ch.name, line } satisfies ReactionEvent)
         return { ok: true as const, changed: true, reaction, line }
+      })
+    },
+
+    amend(who, id, input) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        if (ch.closed) return fail('closed')
+        if (!Number.isInteger(input.seq) || input.seq < 1) return fail('unknown-line')
+        const last = await store.lastSeq(id)
+        if (input.seq > last) return fail('unknown-line')
+        if (input.seq <= last - AMEND_WINDOW) return fail('too-old')
+        // The speech (as the reads fold it: its latest text, deleted or not) and every line after it.
+        const lines = await store.since(id, input.seq - 1, AMEND_WINDOW + 1)
+        const target = lines[0]
+        if (!target || target.seq !== input.seq) return fail('unknown-line')
+        if (target.kind !== 'message') return fail('not-a-message')
+        const op = input.remove === true ? 'delete' as const : 'edit' as const
+        const refusal = amendRefusal(op, who, ch, target, lines)
+        if (refusal) return fail(refusal)
+        if (op === 'edit') {
+          if (typeof input.body !== 'string' || (input.body.trim() === '' && !target.files?.length)) return fail('bad-request')
+          if (input.body === target.body) return { ok: true as const, changed: false, target }
+        }
+        const by = nameOf(who)
+        const line = await append(ch, {
+          kind: 'notice', from: { ...SYSTEM_FROM }, body: op === 'edit' ? editedLine(by, input.seq) : deletedLine(by, input.seq),
+          event: { type: op, by: who }, amend: { seq: input.seq, ...(op === 'edit' ? { body: input.body! } : {}) },
+        })
+        await fanout(ch, line, undefined)
+        return { ok: true as const, changed: true, line, target }
       })
     },
 

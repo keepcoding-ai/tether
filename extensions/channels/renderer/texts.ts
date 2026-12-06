@@ -234,6 +234,49 @@ export function muteDialog(t: MemberText): DialogSpec {
 export interface CloseText { channel: string; members: number }
 
 /** "Encerrar": nobody speaks any more, the history stays readable and can be reopened (P6). */
+/** Editing and deleting the person's own speech (the pane's menu, the box's edit bar). */
+export const AMEND_TEXT = {
+  edit: 'Editar',
+  /** The speech is answered already: the text goes back to the box as a new speech that answers it. */
+  fix: 'Corrigir',
+  remove: 'Apagar',
+  /** The box's line while it edits a speech, and its x. */
+  editing: (seq: number): string => `editando #${seq}`,
+  cancelEdit: 'Desistir de editar (Esc)',
+  editingAria: (seq: number): string => `Editando a fala ${seq}. Enter salva, Esc desiste.`,
+  edited: '(editada)',
+  gone: 'mensagem apagada',
+  /** The box is off (nobody hears): the editing waits for someone to hear, as the speaking does. */
+  editOff: 'Ninguém ouve ainda: chame um agente ao canal para editar a fala.',
+  answered: 'Alguém já respondeu a esta fala: ela não se edita mais. A caixa trouxe o texto como uma nova fala que responde a ela.',
+  failed: (why: string): string => `Não consegui mudar a fala: ${why}`,
+} as const
+
+/** Why the daemon refused to change a speech, in plain words (its code; any other error says its own message). */
+export function amendWhy(code: string | undefined, message: string): string {
+  switch (code) {
+    case 'answered': return 'outra pessoa ou agente já falou depois dela'
+    case 'deleted': return 'a fala já foi apagada'
+    case 'closed': return 'o canal está encerrado'
+    case 'too-old': return 'a fala é antiga demais (só as últimas 500 linhas do canal mudam)'
+    case 'not-own': return 'só a sua fala, pelo app, pode ser mudada'
+    case 'unknown-line': case 'not-a-message': return 'a fala não está mais no canal'
+    case 'bad-request': return 'o texto não pode ficar vazio'
+    default: return message
+  }
+}
+
+/** Deleting a speech asks first: the text goes from the channel (the members are told), only a tombstone stays. */
+export function removeSpeechDialog(seq: number, snippet: string): DialogSpec {
+  return {
+    situation: 'channels.remove-speech', tone: 'danger', icon: 'trash',
+    title: 'Apagar esta fala?',
+    message: `${snippet !== '' ? `“${snippet}” ` : ''}some do canal e fica só a marca “mensagem apagada”. Os agentes do canal recebem um aviso.`,
+    choices: [{ id: 'remove', icon: 'trash', label: 'Apagar fala', consequence: `A fala ${seq} deixa de ter texto, de verdade, para todos que leem o canal.`, tone: 'destructive' }],
+    cancelLabel: 'Cancelar',
+  }
+}
+
 export function closeDialog(t: CloseText): DialogSpec {
   return {
     situation: 'channels.close', tone: 'danger', icon: ICON.close,

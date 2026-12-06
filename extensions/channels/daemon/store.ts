@@ -10,13 +10,17 @@
 // each channel's open polls with their current votes (at most POLLS_OPEN_PER_CHANNEL x members) and where the last
 // POLLS_CLOSED_KEPT results are: the lines of a poll are in the record like any other, the index is what is open now.
 //
+// The record is append-only: the person's edit or deletion of her own speech is a notice appended like any line (rules.ts `amend`),
+// and every read folds those notices over the speeches it returns (`foldAmends`), reading as far past the page as a notice of one of
+// its speeches can sit (AMEND_WINDOW) and only when the page holds a speech of the person. The files never change.
+//
 // A line keeps on disk the name its author had when it was said; every read gives it the name the author has now while it is
 // a member of the channel (Member.name, which follows the pane's tab: `renameMember`). One who left keeps the name written.
 import { randomInt } from 'node:crypto'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { FILES_DIR } from '../attachments.ts'
 import {
-  endsOwnership, isRoomName, POLLS_CLOSED_KEPT, type AgentId, type Channel, type ChannelId, type ChannelOwner, type Line, type Member, type NameBy, type OpenPoll, type Who,
+  AMEND_WINDOW, endsOwnership, foldAmends, isRoomName, POLLS_CLOSED_KEPT, type AgentId, type Channel, type ChannelId, type ChannelOwner, type Line, type Member, type NameBy, type OpenPoll, type Who,
   USER, deskChannelId,
 } from '../rules.ts'
 
@@ -350,6 +354,17 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     return ended
   }
 
+  /**
+   * The page with the person's edits and deletions folded in: what follows the page (up to AMEND_WINDOW lines, from `more`) is read
+   * only when the page holds a speech of hers and the record goes on past it. `last`: the channel's last seq when known.
+   */
+  async function folded(page: Line[], last: number | undefined, more: (lo: number, hi: number) => Promise<Line[]>): Promise<Line[]> {
+    if (!page.some((l) => l.kind === 'message' && l.from.id === USER)) return page
+    const end = page[page.length - 1]!.seq
+    const after = last !== undefined && end >= last ? [] : await more(end + 1, last === undefined ? end + AMEND_WINDOW : Math.min(last, end + AMEND_WINDOW))
+    return foldAmends(page, after)
+  }
+
   /** The lines with the name each author has now while it is a member (see the header); a line already right is the same object. */
   function named(id: ChannelId, lines: Line[]): Line[] {
     const ch = channels.get(id)
@@ -647,7 +662,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
         await warm(id)
         const last = colds.get(id)!.seq
         const hi = before === undefined ? last : Math.min(before - 1, last)
-        return named(id, await slice(id, Math.max(1, hi - limit + 1), hi))
+        return named(id, await folded(await slice(id, Math.max(1, hi - limit + 1), hi), last, (a, b) => slice(id, a, b)))
       })
     },
 
@@ -656,14 +671,14 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
         await warm(id)
         const last = colds.get(id)!.seq
         const lo = Math.max(1, since + 1)
-        return named(id, await slice(id, lo, Math.min(last, lo + limit - 1)))
+        return named(id, await folded(await slice(id, lo, Math.min(last, lo + limit - 1)), last, (a, b) => slice(id, a, b)))
       })
     },
 
     peekTail(id, count) {
       return lane(id, async () => {
         const cold = colds.get(id)
-        if (cold) return { last: cold.seq, lines: named(id, await peekRange(id, Math.max(1, cold.seq - count + 1), cold.seq)) }
+        if (cold) return { last: cold.seq, lines: named(id, await folded(await peekRange(id, Math.max(1, cold.seq - count + 1), cold.seq), cold.seq, (a, b) => peekRange(id, a, b))) }
         // Never read before: the newest files first until the window is covered. The newest one also says the last seq and
         // whether it ends torn, which the store keeps (`colds`, one entry per channel) so the next read knows without disk.
         const nums = await fileNumbers(id)
@@ -679,12 +694,12 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
         }
         const seq = last ?? 0
         colds.set(id, { seq, needsNewline })
-        return { last: seq, lines: named(id, lines.filter((l) => l.seq > seq - count)) }
+        return { last: seq, lines: named(id, await folded(lines.filter((l) => l.seq > seq - count), seq, (a, b) => peekRange(id, a, b))) }
       })
     },
 
     peek(id, lo, hi) {
-      return lane(id, async () => named(id, await peekRange(id, lo, hi)))
+      return lane(id, async () => named(id, await folded(await peekRange(id, lo, hi), colds.get(id)?.seq, (a, b) => peekRange(id, a, b))))
     },
 
     knownLast: (id) => colds.get(id)?.seq,

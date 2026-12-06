@@ -91,7 +91,7 @@ export interface Member {
 /** A role in a channel. The envelope carries 'member' for an owner who speaks (deliveryRoleOf). */
 export type ChannelRole = 'owner' | 'member' | 'moderator'
 
-export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'rename' | 'owner-ended' | 'owner-changed' | 'poll-close'
+export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'rename' | 'owner-ended' | 'owner-changed' | 'poll-close' | 'edit' | 'delete'
 
 /** One line of a channel's record (<home>/channels/<channelId>/NNNNNN.jsonl, 500 lines per file). */
 export interface Line {
@@ -120,6 +120,16 @@ export interface Line {
   vote?: PollVote
   /** Only on a poll's close notice (`event.type: 'poll-close'`): the result. */
   result?: PollResult
+  /**
+   * Only on the notice of the person's edit or deletion of her own speech (`event.type: 'edit' | 'delete'`): the speech it is
+   * about and, for an edit, the whole new text. The record is never rewritten: a read folds these notices over the speeches
+   * (`foldAmends`), so the speech comes back with the new body (`editedAt`) or with no body (`deletedAt`).
+   */
+  amend?: { seq: number; body?: string }
+  /** Only on a speech of the person read after an edit: when it was last edited (the fold of its `edit` notices). */
+  editedAt?: string
+  /** Only on a speech of the person read after its deletion: when it was deleted. Its `body` is '' and its files are gone from the read. */
+  deletedAt?: string
   /** Only on a message: its files, copied into the channel's folder (attachments.ts); `body` may then be ''. */
   files?: LineFile[]
   /**
@@ -387,6 +397,64 @@ export function nextPollDeadline(channels: Iterable<Channel>): number | undefine
     if (Number.isFinite(t) && (at === undefined || t < at)) at = t
   }
   return at
+}
+
+// ---- editing and deleting one's own speech ------------------------------------------------------
+
+/**
+ * An edit or a deletion is a notice appended to the record (never a rewrite), and it can only target a speech among the last
+ * AMEND_WINDOW lines of the channel (`too-old` otherwise): so, like a reaction, it always sits within that many lines after the
+ * speech, and a read that holds the speech finds it by reading that much past its end.
+ */
+export const AMEND_WINDOW = 500
+
+/** What an edit or a deletion notice says about a speech, or undefined when the line is not one. */
+export function amendOf(l: Line): { seq: number; type: 'edit' | 'delete'; body?: string } | undefined {
+  if (l.kind !== 'notice' || !l.amend || (l.event?.type !== 'edit' && l.event?.type !== 'delete')) return undefined
+  return { seq: l.amend.seq, type: l.event.type, ...(l.amend.body !== undefined ? { body: l.amend.body } : {}) }
+}
+
+/** Whether another member spoke after `seq` (a message or a poll that is neither the person's nor the tether's own line). */
+export function spokeAfter(lines: readonly Line[], seq: number): boolean {
+  return lines.some((l) => l.seq > seq && (l.kind === 'message' || l.kind === 'poll') && l.from.id !== USER && l.from.role !== 'system')
+}
+
+/** Why the person may not edit (`edit`) or delete the speech `target`, or undefined when she may. `after`: the lines that follow it. */
+export function amendRefusal(op: 'edit' | 'delete', who: Who, ch: Channel, target: Line, after: readonly Line[]): 'closed' | 'not-own' | 'deleted' | 'answered' | undefined {
+  if (ch.closed) return 'closed'
+  if (!isModerator(who) || target.from.id !== USER || target.kind !== 'message') return 'not-own'
+  if (target.deletedAt !== undefined) return 'deleted'
+  if (op === 'edit' && spokeAfter(after, target.seq)) return 'answered'
+  return undefined
+}
+
+/**
+ * The speeches among `lines` with the edits and deletions of `lines` and `after` (the lines that follow, ascending) folded in: an
+ * edit gives the speech its new `body` and `editedAt`; a deletion takes the body and the files and puts `deletedAt`; whatever comes
+ * after a deletion is ignored. Only the person's own messages are touched. A line nothing touched is the same object.
+ */
+export function foldAmends(lines: readonly Line[], after: readonly Line[] = []): Line[] {
+  const mine = new Map<number, number>()
+  lines.forEach((l, i) => { if (l.kind === 'message' && l.from.id === USER) mine.set(l.seq, i) })
+  if (mine.size === 0) return lines as Line[]
+  let out: Line[] | undefined
+  for (const group of [lines, after]) {
+    for (const n of group) {
+      const m = amendOf(n)
+      const i = m ? mine.get(m.seq) : undefined
+      if (!m || i === undefined) continue
+      const cur = (out ?? lines)[i]!
+      if (cur.deletedAt !== undefined || n.seq <= cur.seq) continue
+      // A line already folded (a pane folds what it holds again at every notice): what it has is as new as this notice, or newer.
+      if (m.type === 'edit' && cur.editedAt !== undefined && (cur.editedAt > n.at || (cur.editedAt === n.at && cur.body === m.body))) continue
+      out ??= lines.slice()
+      if (m.type === 'delete') {
+        const { files: _files, ...rest } = cur
+        out[i] = { ...rest, body: '', deletedAt: n.at }
+      } else if (m.body !== undefined) out[i] = { ...cur, body: m.body, editedAt: n.at }
+    }
+  }
+  return out ?? (lines as Line[])
 }
 
 // ---- reactions ----------------------------------------------------------------------------------

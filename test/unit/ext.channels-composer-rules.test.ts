@@ -6,7 +6,10 @@ import { completeSlash, escLayer, filterSlash, lastOtherSpeech, parseSlashLine, 
 const ALL = new Set<SlashId>(['join', 'remove', 'mute', 'unmute', 'close', 'rename', 'poll'])
 const L = (seq: number, id: string, role: string, kind = 'message') => ({ seq, kind, from: { id, role } })
 
-test('Esc peels one layer: the list, then the reply, then the field', () => {
+test('Esc peels one layer: the list, then the edit, then the reply, then the field', () => {
+  assert.equal(escLayer({ listOpen: true, replying: true, editing: true }), 'list')
+  assert.equal(escLayer({ listOpen: false, replying: true, editing: true }), 'edit')
+  assert.equal(escLayer({ listOpen: false, replying: false, editing: true }), 'edit')
   assert.equal(escLayer({ listOpen: true, replying: true }), 'list')
   assert.equal(escLayer({ listOpen: true, replying: false }), 'list')
   assert.equal(escLayer({ listOpen: false, replying: true }), 'reply')

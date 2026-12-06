@@ -11,7 +11,7 @@ import { createHistoryWalker } from './own-history.ts'
 import { addresseesOf, applyPick, filterChannelOptions, filterMentionOptions, HASH_TEXT, listTrigger, mentionToken, type ChannelChoice, type ListTrigger, type MentionOption } from './mentions.ts'
 import { createPollForm, type PollFormSnapshot } from './poll-form.ts'
 import { pollCommand, type PollArgs, type PollMember } from './poll-form-rules.ts'
-import { MENTION_TEXT } from './texts.ts'
+import { AMEND_TEXT, amendWhy, MENTION_TEXT } from './texts.ts'
 import type { FileSource } from '../attachments.ts'
 import { CLIP_TITLE, createAttachBox, type AttachDeps, type AttachSnapshot } from './attach-box.ts'
 import { dropRef, insertRefs } from './file-refs.ts'
@@ -37,6 +37,12 @@ export interface ComposerOptions {
   history?(): readonly string[]
   /** A speech went out (its text): the host remembers it for `history`. */
   sent?(text: string): void
+  /**
+   * Editing the person's own speech (the box's edit mode): `save` asks the daemon's `edit` (rejects with its error); a refusal with
+   * the code `answered` (somebody spoke meanwhile) leaves the edit and calls `answered`, which brings the text back as a new speech
+   * that answers the old one ("Corrigir"). Absent: no edit mode.
+   */
+  edit?: { save(seq: number, text: string): Promise<void>; answered(seq: number, text: string): void }
   /** The speech Ctrl+↑ answers: the newest of another member (not hers, not a notice). Absent or undefined: the key does nothing. */
   lastOther?(): ReplyDraft | undefined
   /**
@@ -67,6 +73,8 @@ export interface ComposerSnapshot {
   attach: AttachSnapshot & { clip: boolean }
   /** The speech the box answers ("respondendo a"): its number and the line as drawn; null when it answers none. */
   reply: { seq: number; text: string; snippet: string } | null
+  /** The speech the box edits ("editando #12"): its number and the line as drawn; null when it edits none. */
+  edit: { seq: number; text: string } | null
 }
 
 /** The field's placeholder while the speech has a file: the text is optional then. */
@@ -109,9 +117,18 @@ export interface Composer {
   drop(dt: DataTransfer): 'added' | 'off' | 'no-file'
   /**
    * The box answers a speech: "respondendo a <autor> · <trecho>" over the field, with an x (and Esc) to give up, and the focus in
-   * the field; the next speech sent goes as its reply. False while the box is off (nobody hears).
+   * the field; the next speech sent goes as its reply. False while the box is off (nobody hears). `text`: the field holds it
+   * (a correction of the person's own speech); without it the field stays as it is.
    */
-  reply(draft: ReplyDraft): boolean
+  reply(draft: ReplyDraft, text?: string): boolean
+  /**
+   * The box edits the person's own speech `seq`: the bar "editando #seq" over the field, the field holds its text, Enter saves
+   * (it asks `edit.save`), Esc (or the x) gives up. The text and the answer the box had come back when it ends. False while the
+   * box is off (nobody hears) or has no edit mode.
+   */
+  edit(seq: number, text: string): boolean
+  /** Gives up editing (the box gets back what it had). */
+  cancelEdit(): void
   /** Gives up answering (the draft in the field stays). */
   cancelReply(): void
   /** What the box holds to keep across a restart: the text and the speech answered (files are not part of it). */
@@ -262,7 +279,18 @@ export function createComposer(opts: ComposerOptions): Composer {
   replyX.setAttribute('aria-label', REF_TEXT.cancelReply)
   replyX.append(glyph('x'))
   replyBar.append(glyph('arrow-u-up-left'), replyWho, replySnip, replyX)
-  element.append(...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, head, field, note, error, row, list)
+  // "editando #12": over the head while the box edits a speech of the person's own; the x (and Esc in the field) gives up.
+  const editBar = el('div', 'ch-reply ch-editbar')
+  editBar.hidden = true
+  editBar.setAttribute('role', 'status')
+  const editWho = el('span', 'ch-reply-who')
+  const editX = el('button', 'ch-reply-x')
+  editX.type = 'button'
+  editX.title = AMEND_TEXT.cancelEdit
+  editX.setAttribute('aria-label', AMEND_TEXT.cancelEdit)
+  editX.append(glyph('x'))
+  editBar.append(glyph('pencil-simple'), editWho, editX)
+  element.append(...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, field, note, error, row, list)
 
   let names: readonly string[] = []
   let marks: ReadonlyMap<string, string> = new Map()
@@ -276,6 +304,33 @@ export function createComposer(opts: ComposerOptions): Composer {
   let enabled = true
   /** The speech the box answers, until it is sent or given up. */
   let replying: ReplyDraft | undefined
+  /** The speech of her own the box edits, with what the box held before (its text and the answer), until it is saved or given up. */
+  let editing: { seq: number; kept: BoxDraft } | undefined
+
+  const paintEdit = (): void => {
+    editBar.hidden = editing === undefined
+    editWho.textContent = editing ? AMEND_TEXT.editing(editing.seq) : ''
+    editBar.title = editing ? AMEND_TEXT.editingAria(editing.seq) : ''
+    head.hidden = editing !== undefined || !enabled
+    element.classList.toggle('editing', editing !== undefined)
+    pollBtn.disabled = !enabled || editing !== undefined
+    clipBtn.disabled = !enabled || editing !== undefined
+    // "Enter envia" becomes "Enter salva": the button says what it does while the box edits.
+    sendBtn.lastChild!.textContent = editing ? 'Salvar' : 'Enviar'
+  }
+  /** Ends the edit: the box gets back its text and the speech it answered. Nothing is told (the caller does). */
+  const leaveEdit = (): void => {
+    const e = editing
+    if (!e) return
+    editing = undefined
+    field.value = e.kept.text
+    field.setSelectionRange(e.kept.text.length, e.kept.text.length)
+    replying = e.kept.reply
+    paintReply()
+    paintEdit()
+    error.hidden = true
+    close()
+  }
 
   const paintReply = (): void => {
     replyBar.hidden = replying === undefined
@@ -292,6 +347,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     return true
   }
   const cancelReply = (): void => { if (dropReply()) opts.changed?.() }
+  const cancelEdit = (): void => { if (editing) { leaveEdit(); opts.changed?.() } }
 
   const paintEnabled = (): void => {
     field.disabled = !enabled
@@ -300,11 +356,11 @@ export function createComposer(opts: ComposerOptions): Composer {
     pollBtn.disabled = !enabled
     clipBtn.disabled = !enabled
     if (!enabled) { form.hide(); dropReply() }
+    paintEdit()
     field.placeholder = !enabled ? SAY_PLACEHOLDER.off : box && box.count() > 0 ? SAY_PLACEHOLDER_FILES : SAY_PLACEHOLDER.on
     field.setAttribute('aria-label', enabled ? SAY_LABEL.on : SAY_LABEL.off)
     note.textContent = enabled ? '' : SAY_OFF_NOTE
     sendBtn.title = enabled ? '' : 'Ninguém ouve ainda'
-    head.hidden = !enabled
     element.classList.toggle('off', !enabled)
   }
 
@@ -318,7 +374,34 @@ export function createComposer(opts: ComposerOptions): Composer {
   /** The chips changed: the placeholder says the text is optional while there is a file. */
   function paintFiles(): void { if (enabled) paintEnabled() }
 
+  /** Enter while editing: the new text is asked of the daemon; `answered` turns the edit into a correction, any other refusal stays in the box. */
+  const saveEdit = async (): Promise<void> => {
+    const e = editing
+    if (!e || !opts.edit || busy || !enabled) return
+    const text = field.value.trim()
+    busy = true
+    sendBtn.disabled = true
+    error.hidden = true
+    try {
+      await opts.edit.save(e.seq, text)
+      if (editing === e) { leaveEdit(); opts.changed?.() }
+    } catch (err) {
+      if ((err as { code?: string }).code === 'answered' && editing === e) {
+        leaveEdit()
+        opts.edit.answered(e.seq, text)
+        opts.changed?.()
+      } else {
+        error.textContent = AMEND_TEXT.failed(amendWhy((err as { code?: string }).code, (err as Error).message))
+        error.hidden = false
+      }
+    }
+    busy = false
+    paintEnabled()
+    if (enabled) field.focus()
+  }
+
   const submit = async (): Promise<void> => {
+    if (editing) { await saveEdit(); return }
     let text = field.value.trim()
     const files = box?.sources() ?? []
     if ((text === '' && files.length === 0) || busy || !enabled) return
@@ -373,7 +456,7 @@ export function createComposer(opts: ComposerOptions): Composer {
 
   /** ↑/↓ in the field walk the person's own sent speeches (the mention list, when open, has the arrows before this). */
   const walkHistory = (ev: KeyboardEvent): void => {
-    if (!opts.history || ev.isComposing || ev.shiftKey || ev.ctrlKey || ev.altKey || ev.metaKey || !enabled) return
+    if (!opts.history || ev.isComposing || ev.shiftKey || ev.ctrlKey || ev.altKey || ev.metaKey || !enabled || editing) return
     const { value, selectionStart: s, selectionEnd: e } = field
     const next = ev.key === 'ArrowUp' ? walker.up(opts.history(), value, s, e) : walker.down(value, s, e)
     if (next === undefined) return
@@ -386,7 +469,7 @@ export function createComposer(opts: ComposerOptions): Composer {
 
   /** Ctrl+↑: the box answers the newest speech of another member (the path of "Responder"). */
   const answerLast = (ev: KeyboardEvent): void => {
-    if (ev.isComposing || ev.shiftKey || ev.altKey || ev.metaKey || !enabled) return
+    if (ev.isComposing || ev.shiftKey || ev.altKey || ev.metaKey || !enabled || editing) return
     const d = opts.lastOther?.()
     if (!d) return
     ev.preventDefault()
@@ -498,8 +581,8 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (ev.key === 'Escape' && !ev.isComposing) {
       // Layered: the open list, then the reply (the text stays), then the field gives up the focus.
       ev.preventDefault(); ev.stopPropagation()
-      const layer = escLayer({ listOpen: isOpen(), replying: replying !== undefined })
-      if (layer === 'list') { dismissedAt = trigger?.start ?? -1; close() } else if (layer === 'reply') cancelReply(); else field.blur()
+      const layer = escLayer({ listOpen: isOpen(), replying: replying !== undefined, editing: editing !== undefined })
+      if (layer === 'list') { dismissedAt = trigger?.start ?? -1; close() } else if (layer === 'edit') cancelEdit(); else if (layer === 'reply') cancelReply(); else field.blur()
       return
     }
     if (ev.key === 'ArrowUp' && ev.ctrlKey) { answerLast(ev); return }
@@ -523,6 +606,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (id) runSlash(id, slashArg(field.value))
   }
   replyX.addEventListener('click', () => { cancelReply(); if (enabled) field.focus() })
+  editX.addEventListener('click', () => { cancelEdit(); if (enabled) field.focus() })
   field.addEventListener('input', () => { error.hidden = true; walker.edited(field.value); refresh(); opts.changed?.() })
   field.addEventListener('keyup', ev => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) refresh() })
   field.addEventListener('click', refresh)
@@ -560,19 +644,46 @@ export function createComposer(opts: ComposerOptions): Composer {
       poll: form.snapshot(),
       attach: { ...(box?.snapshot() ?? { chips: [], notes: [], room: '' }), clip: box !== undefined },
       reply: replying ? { seq: replying.seq, text: replyBar.textContent ?? '', snippet: replying.snippet } : null,
+      edit: editing ? { seq: editing.seq, text: editBar.textContent ?? '' } : null,
     }),
-    reply(draft) {
+    reply(draft, text) {
       if (!enabled) return false
+      // A speech answered while one is edited: the edit ends first (the answer is the box's, the edit was a visit).
+      if (editing) leaveEdit()
       replying = draft
       paintReply()
+      if (text !== undefined) {
+        walker.reset()
+        field.value = text
+        field.setSelectionRange(text.length, text.length)
+      }
       error.hidden = true
       field.focus()
       opts.changed?.()
       return true
     },
     cancelReply,
-    draft: () => ({ text: field.value, ...(replying ? { reply: replying } : {}) }),
+    edit(seq, text) {
+      if (!enabled || !opts.edit) return false
+      // The box keeps what it had (its draft) while it edits: the text and the answer come back with the edit's end, and never
+      // go to the draft store as the edit's text.
+      const kept: BoxDraft = editing ? editing.kept : { text: field.value, ...(replying ? { reply: replying } : {}) }
+      walker.reset()
+      replying = undefined
+      paintReply()
+      editing = { seq, kept }
+      field.value = text
+      field.setSelectionRange(text.length, text.length)
+      paintEdit()
+      error.hidden = true
+      close()
+      field.focus()
+      return true
+    },
+    cancelEdit,
+    draft: () => (editing ? editing.kept : { text: field.value, ...(replying ? { reply: replying } : {}) }),
     restore(d) {
+      if (editing) { editing = undefined; paintEdit() }
       walker.reset()
       field.value = d.text
       field.setSelectionRange(d.text.length, d.text.length)

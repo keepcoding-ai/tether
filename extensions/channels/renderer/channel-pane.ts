@@ -16,12 +16,12 @@ import { cachedPathResolver, candidateOnDisk, MAX_PATHS_PER_SPEECH, pathCandidat
 import { linkDisguise, linkTip, markdownNodes, markdownPlain } from './speech-markdown.ts'
 import { channelUrl } from '../../../app/shared/tether-url.ts'
 import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent } from '../daemon/fanout.ts'
-import { reactionKey, USER, type Line, type PollMissingWhy } from '../rules.ts'
+import { amendOf, reactionKey, spokeAfter, USER, type Line, type PollMissingWhy } from '../rules.ts'
 import {
   applyPoll, cardAria, cardOf, closePollDialog, isNoOption, POLL_REASON_MAX, pollRefusalText, countdown, voteAnnounce,
   type PollCard, type PollOpenView, type PollState,
 } from './polls.ts'
-import { ICON, READ_TEXT, STAR_TEXT, disguisedLinkDialog, refusedDialog } from './texts.ts'
+import { AMEND_TEXT, amendWhy, ICON, READ_TEXT, STAR_TEXT, disguisedLinkDialog, refusedDialog, removeSpeechDialog } from './texts.ts'
 import {
   announceText, applyReaction, emojiKeyHint, FIVE, minesOf, msgAria, otherEmoji, pillAria, pillsOf, pillsSummary, pillTitle, pushRecent, readRecents, refusalText, seesNextText, splitPills, whoText,
   type Pending, type Pill, type Tallies,
@@ -47,11 +47,11 @@ import { channelChoices, channelSpans, HASH_TEXT, mentionSpans } from './mention
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { createFindBar } from './find-bar.ts'
 import { firstUnreadSeq, isFarUp, jumpPill, speechAsMarkdown } from './reading-rules.ts'
-import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, speechRef, speechRefSpans, type Quote } from './speech-refs.ts'
+import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, type Quote } from './speech-refs.ts'
 import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry } from './texts.ts'
 import type { EmbeddedChannel, EmbedOptions } from './embed.ts'
 import {
-  agentLinkOf, applyLine, applyPage, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
+  agentLinkOf, applyLine, applyPage, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
   MODERATOR_ARIA, muteBar, olderCursor, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
 } from './view-model.ts'
 
@@ -392,6 +392,8 @@ export function createChannelViews(host: ChannelHost) {
       },
       channels: () => channelChoices(openChannels(), this.channelId),
       changed: () => this.draftSaver?.schedule(),
+      // Editing her own speech is the app's gesture alone (the daemon refuses it from any other client).
+      ...(tabs ? { edit: { save: (seq: number, text: string) => this.saveEdit(seq, text), answered: (seq: number, text: string) => this.fixSpeech(seq, text, true) } } : {}),
       history: () => readHistory(localStorageOrUndefined(), this.channelId),
       sent: text => rememberSent(localStorageOrUndefined(), this.channelId, text),
       lastOther: () => {
@@ -701,7 +703,7 @@ export function createChannelViews(host: ChannelHost) {
         // The end is seen only as far as nothing of the tether covers it (the docked quick view, a modal): view-model.ts seenUpTo.
         const seen = marks.of(this.channelId).seen
         const rows: { seq: number; shown: boolean }[] = []
-        for (const row of this.msgs.querySelectorAll<HTMLElement>('.ch-msg[data-seq], .ch-sys[data-seq]')) {
+        for (const row of this.msgs.querySelectorAll<HTMLElement>('.ch-msg[data-seq], .ch-gone[data-seq], .ch-sys[data-seq]')) {
           const seq = Number(row.dataset.seq)
           if (!(seq > seen)) continue
           const shown = this.rowShownAt(row)
@@ -744,6 +746,8 @@ export function createChannelViews(host: ChannelHost) {
           const r = applyLine(this.timeline, line)
           if (r.added) this.timeline = r.timeline
         }
+        // An edit or a deletion heard meanwhile changes the speech the page brought (the page may predate it).
+        this.timeline = foldedTimeline(this.timeline)
         // The reactions heard meanwhile go over the page's sums (a repeat changes nothing).
         const earlyReactions = this.earlyReactions
         this.earlyReactions = []
@@ -858,12 +862,44 @@ export function createChannelViews(host: ChannelHost) {
       this.timeline = r.timeline
       for (const q of this.quiet) if (q <= this.timeline.last) this.quiet.delete(q)
       if (r.gap) { void this.catchUp(); return }
+      // The person's edit or deletion of a speech: that speech changes where it is (and the replies that quote it); no news, no repaint.
+      const amended = amendOf(ev.line)
+      if (amended) { this.heardAmend(amended.seq); return }
       if (!this.stick) this.unread++
       this.paintMsgs()
       if (this.stick) this.scrollEnd()
       this.paintNewBar()
       this.scheduleMembers()
       this.checkSeen()
+    }
+
+    /** An edit or deletion notice was heard (and held as a line): the speeches it is about, and their replies, are drawn again, only them. */
+    private heardAmend(seq: number): void {
+      const before = this.timeline
+      this.timeline = foldedTimeline(before)
+      if (this.timeline !== before) {
+        const hit = new Set<number>([seq])
+        for (const l of this.timeline.lines) if (l.replyTo === seq) hit.add(l.seq)
+        this.patchSpeeches(hit)
+      }
+      this.checkSeen()
+    }
+
+    /** Draws again just these speeches where they are (the rest of the conversation, its scroll and its focus stay as they were). */
+    private patchSpeeches(seqs: ReadonlySet<number>): void {
+      let touched = false
+      for (const r of this.rows()) {
+        if (r.kind !== 'say' || !seqs.has(r.seq)) continue
+        const old = this.msgs.querySelector<HTMLElement>(`:scope > .ch-msg[data-seq="${r.seq}"], :scope > .ch-gone[data-seq="${r.seq}"]`)
+        if (!old) continue
+        const had = old === document.activeElement || old.contains(document.activeElement)
+        const fresh = this.rowEl(r)
+        old.replaceWith(fresh)
+        this.contentRo?.observe(fresh)
+        if (had) fresh.focus({ preventScroll: true })
+        touched = true
+      }
+      if (touched) this.find.repainted()
     }
 
     onChannel(): void { if (this.loaded) void this.refreshMembers() }
@@ -1846,7 +1882,8 @@ export function createChannelViews(host: ChannelHost) {
         return e
       }
       if (r.kind === 'poll') return this.pollRowEl(r)
-      const e = el('div', `ch-msg${r.mine ? ' mod' : ''}${r.continued ? ' continued' : ''}${r.to.some(t => t.you) ? ' to-me' : ''}`)
+      // A speech she deleted is a tombstone: no menu, no bar, no reactions (it is not a `.ch-msg`), only who and when, and the words.
+      const e = el('div', `${r.deleted ? 'ch-gone' : 'ch-msg'}${r.mine ? ' mod' : ''}${r.continued ? ' continued' : ''}${r.to.some(t => t.you) && !r.deleted ? ' to-me' : ''}`)
       e.dataset.seq = String(r.seq)
       hueStyle(e, r.hue)
       if (!r.continued) {
@@ -1868,8 +1905,19 @@ export function createChannelViews(host: ChannelHost) {
         who.append(...em, this.agentName(r.authorId, 'ch-author', r.name), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), dest, el('time', '', r.time))
         e.append(who)
       } else e.title = r.time
+      if (r.deleted) {
+        e.append(el('div', 'ch-gone-text', AMEND_TEXT.gone))
+        e.tabIndex = -1
+        e.setAttribute('aria-label', `${r.name}, ${r.time}: ${AMEND_TEXT.gone}`)
+        return e
+      }
       if (r.quote) e.append(this.quoteEl(r.quote))
-      if (r.body.trim() !== '' || !r.files?.length) e.append(this.speech(r.body, r.files?.length ?? 0))
+      const mark = r.edited ? el('span', 'ch-edited', AMEND_TEXT.edited) : undefined
+      if (r.body.trim() !== '' || !r.files?.length) {
+        const sp = this.speech(r.body, r.files?.length ?? 0)
+        if (mark) sp.append(mark)
+        e.append(sp)
+      } else if (mark) e.append(mark)
       // The speech's files: thumbnails for the images, cards for the rest (A2).
       if (r.files?.length) e.append(fileViews.block(r.files))
       // The speech is a stop of its own for the arrows (the log stays the one Tab stop) and reads as a whole: author, time, text, reactions.
@@ -2156,6 +2204,42 @@ export function createChannelViews(host: ChannelHost) {
       this.toast(REF_TEXT.copied(ref), 'ok')
     }
 
+    /** The box edits her own speech `seq` ("editando #12"): Enter saves, Esc gives up. */
+    private editSpeech(seq: number): void {
+      const line = this.timeline.lines.find(l => l.seq === seq)
+      if (!line || !tabs || this.inert()) return
+      if (!this.composerSlot.contains(this.composer.element) || !this.composer.edit(seq, line.body)) this.toast(AMEND_TEXT.editOff)
+    }
+
+    /** The box's Enter while it edits: the daemon's `edit`; its refusal travels up (the box says it, or turns into "Corrigir" on `answered`). */
+    private async saveEdit(seq: number, text: string): Promise<void> {
+      await this.ask('edit', { seq, text })
+    }
+
+    /**
+     * "Corrigir": somebody spoke after her speech, so it is not edited; the box takes its text as a new speech that answers it.
+     * `told`: the refusal came from the daemon (the pane's menu did not know yet), so it says why.
+     */
+    private fixSpeech(seq: number, text: string, told: boolean): void {
+      const line = this.timeline.lines.find(l => l.seq === seq)
+      if (!line || !tabs || this.inert()) return
+      if (!this.composerSlot.contains(this.composer.element) || !this.composer.reply(replyDraft(line), text)) { this.toast(REF_TEXT.replyOff); return }
+      if (told) this.toast(AMEND_TEXT.answered)
+    }
+
+    /** Deletes her own speech after asking: only a tombstone stays, and the agents of the channel are told. */
+    private async removeSpeech(seq: number): Promise<void> {
+      const line = this.timeline.lines.find(l => l.seq === seq)
+      if (!line || !tabs || this.inert()) return
+      const a = await host.ask(removeSpeechDialog(seq, snippetOf(line.body, line.files?.length ?? 0))).catch(() => undefined)
+      if (a?.choice !== 'remove' || this.disposed) return
+      try {
+        await this.ask('delete', { seq })
+      } catch (e) {
+        this.toast(AMEND_TEXT.failed(amendWhy((e as { code?: string }).code, (e as Error).message)))
+      }
+    }
+
     /** The box answers speech `seq`: "respondendo a" over the field, the focus in it; the next speech goes as its reply. */
     replyTo(seq: number): void {
       const line = this.timeline.lines.find(l => l.seq === seq)
@@ -2180,7 +2264,7 @@ export function createChannelViews(host: ChannelHost) {
         if (this.disposed) return
         if (olderCursor(this.timeline, this.floor) === before) break
       }
-      const row = this.msgs.querySelector<HTMLElement>(`.ch-msg[data-seq="${seq}"], .ch-prow[data-seq="${seq}"]`)
+      const row = this.msgs.querySelector<HTMLElement>(`.ch-msg[data-seq="${seq}"], .ch-prow[data-seq="${seq}"], .ch-gone[data-seq="${seq}"]`)
       if (!row) { this.toast(REF_TEXT.notFound(seq)); return }
       row.scrollIntoView({ block: 'center' })
       row.classList.add('ch-flash')
@@ -2210,6 +2294,16 @@ export function createChannelViews(host: ChannelHost) {
         rows.push('sep')
         // The narrow composition has no hover bar: its "Responder" is here too.
         if (replies) rows.push({ id: 'channels.reply', icon: 'arrow-u-up-left', label: REF_TEXT.reply, run: () => this.replyTo(seq) })
+        // Her own speech (the app's gesture): edit it while nobody answered, else "Corrigir" (the text comes back as a new speech
+        // that answers it); delete it (asked first).
+        if (tabs && line.kind === 'message' && line.from.id === USER && line.deletedAt === undefined) {
+          rows.push('sep')
+          rows.push(spokeAfter(this.timeline.lines, seq)
+            ? { id: 'channels.fix', icon: 'pencil-simple', label: AMEND_TEXT.fix, run: () => this.fixSpeech(seq, line.body, false) }
+            : { id: 'channels.edit', icon: 'pencil-simple', label: AMEND_TEXT.edit, run: () => this.editSpeech(seq) })
+          rows.push({ id: 'channels.remove-speech', icon: 'trash', label: AMEND_TEXT.remove, run: () => { void this.removeSpeech(seq) } })
+          rows.push('sep')
+        }
       }
       rows.push({ id: 'channels.copy-text', icon: 'clipboard-text', label: 'Copiar texto', run: () => this.copy(line.body) })
       rows.push({ id: 'channels.copy-markdown', icon: 'clipboard-text', label: READ_TEXT.copyMarkdown, run: () => this.copyMarkdown(line) })

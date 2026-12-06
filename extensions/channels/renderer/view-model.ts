@@ -6,7 +6,7 @@ import { agentHue } from '../../../app/shared/agent-color.ts'
 import { tabUrl } from '../../../app/shared/tether-url.ts'
 import type { PaneEmblem } from '../../../app/renderer/ext-api.ts'
 import { fileRef, kindOf, KIND_LABEL, sizeLabel, type FileKind } from '../attachments.ts'
-import type { Line, LineEventType, LineFile } from '../rules.ts'
+import { amendOf, foldAmends, type Line, type LineEventType, type LineFile } from '../rules.ts'
 import type { ChannelSummary, MemberInfo, MessageReactions, PollState } from '../daemon/requests.ts'
 import { groupChannels, type GroupId } from './channel-groups.ts'
 import { quoteOf, type Quote } from './speech-refs.ts'
@@ -28,12 +28,24 @@ export interface Timeline { lines: readonly Line[]; more: boolean; last: number 
 
 export const emptyTimeline = (): Timeline => ({ lines: [], more: false, last: 0 })
 
-/** Merges lines into an ascending list without repeats (a `seq` already held keeps the held one). */
+/** Whether `a` was edited or deleted later than `b` (the edit notices are no row: a page is how a pane that missed one learns of it). */
+const amendedLater = (a: Line, b: Line): boolean => (a.deletedAt !== undefined && b.deletedAt === undefined) || (a.deletedAt === undefined && b.deletedAt === undefined && (a.editedAt ?? '') > (b.editedAt ?? ''))
+
+/** Merges lines into an ascending list without repeats (a `seq` already held keeps the held one, unless the incoming one was edited or deleted after it). */
 function mergeLines(held: readonly Line[], incoming: readonly Line[]): Line[] {
   const bySeq = new Map<number, Line>()
   for (const l of incoming) bySeq.set(l.seq, l)
-  for (const l of held) bySeq.set(l.seq, l)
+  for (const l of held) { const had = bySeq.get(l.seq); if (!had || !amendedLater(had, l)) bySeq.set(l.seq, l) }
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq)
+}
+
+/**
+ * The held lines with the edits and deletions among them folded in (a notice just heard, or heard before the page came): the
+ * speeches change, the notices stay as lines (they hold the numbers) and are no row. The same timeline when nothing changes.
+ */
+export function foldedTimeline(t: Timeline): Timeline {
+  const lines = foldAmends(t.lines)
+  return lines === t.lines ? t : { ...t, lines }
 }
 
 /** The first page (the newest) replaces what is held; an older page (`before`) goes on top. */
@@ -154,6 +166,10 @@ export interface SayRow {
   files?: ViewFile[]
   /** Said from a device ("de longe"). */
   afar?: true
+  /** The person edited it ("(editada)"). */
+  edited?: true
+  /** The person deleted it: only the tombstone is drawn ("mensagem apagada"), `body` is ''. */
+  deleted?: true
   /** The id of the author ('user' for the person). */
   authorId: string
   /** The same author, to the same people, right after: no header. */
@@ -256,6 +272,8 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
     return q.held && !q.mine ? { ...q, hue: agentHue(q.authorId) } : q
   }
   for (const l of lines) {
+    // The person's edit or deletion of a speech: it changed that speech (a read folds it) and is no row of its own.
+    if (amendOf(l)) continue
     const day = dayKey(new Date(l.at))
     if (day !== lastDay && !day.includes('NaN')) { rows.push({ kind: 'day', key: day, label: dayLabel(l.at, now) }); lastDay = day; prev = undefined }
     if (l.kind === 'notice') {
@@ -300,6 +318,8 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
       ...(l.replyTo !== undefined ? { replyTo: l.replyTo, quote: quote(l.replyTo) } : {}),
       ...(l.files?.length ? { files: l.files.map((f, i) => viewFile(f, i + 1)) } : {}),
       ...(l.afar ? { afar: true as const } : {}),
+      ...(l.editedAt !== undefined ? { edited: true as const } : {}),
+      ...(l.deletedAt !== undefined ? { deleted: true as const } : {}),
       authorId: mine ? 'user' : l.from.id,
       continued: prev !== undefined && prev.afar === (l.afar ? true : undefined) && prev.authorId === (mine ? 'user' : l.from.id) && prev.to.map(t => t.name).join('\u0000') === toKey,
     }
