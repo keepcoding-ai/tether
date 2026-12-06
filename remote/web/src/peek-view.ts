@@ -8,7 +8,9 @@
 //   - the TV: the centre, only seeing; the arrows scroll the history, Back closes.
 // The terminal's script (term.js: xterm.js) is loaded when the first peek opens. The flow (frames, acknowledgement, keys) is
 // peek.ts's; this file only draws and hands the keys over.
+import { identityMark, identityOf, type IdentityInput } from '../../../app/renderer/agent-identity.ts'
 import { icon, type IconName } from '../../../app/renderer/icons.ts'
+import { PANE_STATE_TEXT, type PaneState } from '../../../app/shared/pane-state.ts'
 import { DEFAULT_APPEARANCE, terminalTheme } from '../../../app/shared/terminal-theme.ts'
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
 import type { Peeker, PeekRun, PeekSink, PeekSource } from './peek.ts'
@@ -29,7 +31,15 @@ function loadTerm(): Promise<TermModule> {
 }
 
 /** What the screen says of the pane it peeks at (the house's tree). */
-export interface PeekFacts { name: string; desk: string; color: string; /** An agent runs in the pane: it has a last answer to read. */ agent: boolean }
+export interface PeekFacts {
+  name: string; desk: string; color: string
+  /** An agent runs in the pane: it has a last answer to read. */
+  agent: boolean
+  /** The agent's identity (engine, emblem or letter in its hue): the head draws it in place of the generic glyph. */
+  identity?: IdentityInput
+  /** The pane's state, said as everywhere (app/shared/pane-state.ts): the head shows it while the person looks. */
+  state?: PaneState
+}
 
 export interface PeekViewDeps {
   peeker: Peeker
@@ -447,11 +457,13 @@ export class PeekView {
   private paintTitle(f: PeekFacts): void {
     const name = el('b', 'rr-peek-n', f.name)
     const where = el('small', 'rr-peek-w')
+    const state = f.state ? el('span', `rr-peek-st ${f.state}`, PANE_STATE_TEXT[f.state]) : undefined
     const swatch = el('span', 'rr-swatch')
     swatch.style.setProperty('--rr-desk', `var(--x-${f.color}, var(--accent))`)
     where.append(swatch, `Mesa ${f.desk}`)
-    this.title.replaceChildren(glyph('terminal-window'), el('span', 'rr-peek-tt'))
-    this.title.lastElementChild!.append(name, where)
+    // An agent: its identity (engine seal on its emblem or letter) in the glyph's place; the name stays the head's own.
+    this.title.replaceChildren(f.identity ? identityMark(identityOf(f.identity), { compact: true }) : glyph('terminal-window'), el('span', 'rr-peek-tt'))
+    this.title.lastElementChild!.append(name, where, ...(state ? [state] : []))
     this.element.setAttribute('aria-label', `Terminal de ${f.name}`)
   }
 

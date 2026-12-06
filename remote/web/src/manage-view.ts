@@ -15,7 +15,10 @@ import { RegencyToast } from '../../../extensions/regency/renderer/toast.ts'
 import { inUseRefusal, systemModelOf, type SystemAuthorInput, type SystemModel, type SystemProcInput } from '../../../extensions/regency/system-rules.ts'
 import type { RemoteProc, RemoteUse } from '../../../src/remote/projection.ts'
 import type { OpName } from '../../../src/remote/scopes.ts'
-import type { RemoteHouse } from './host.ts'
+import { emblemOf, identityInputOf, paneFactsOf, type RemoteHouse } from './host.ts'
+import { hueOf } from '../../../app/renderer/agent-hue.ts'
+import { letterOf } from '../../../app/renderer/agent-identity-rules.ts'
+import { paneStateOf } from '../../../app/shared/pane-state.ts'
 import type { ActOptions, ActOutcome, Manager } from './manage.ts'
 import {
   agentChoices, ALREADY, closeDeskQuestion, closedMenu, closePaneQuestion, deskMenu, deskNameCheck, forgetClosedQuestion, forgetInUseQuestion,
@@ -295,7 +298,17 @@ export class ManageUi {
       const at = this.paneAt(id)
       return at ? { desk: at.desk.name, folder: agents.find(a => a.id === id)?.folderLabel } : undefined
     }
-    return pick(this.d.tier(), title, agentChoices(agents, k => engineOf(k).label, where), {
+    const facts = paneFactsOf(this.input())
+    const desks = new Map(this.input().desks.desks.flatMap(d => d.panes.map(p => [p.id, d.asleep] as const)))
+    const rows = agentChoices(agents, k => engineOf(k).label, where).map(c => {
+      const a = agents.find(x => x.id === c.value)
+      const v = facts.get(c.value)
+      return {
+        ...c, engine: a?.kind, emblem: emblemOf(a), letter: letterOf(a?.name ?? c.label), hue: hueOf(c.value),
+        ...(v ? { state: paneStateOf({ ...v, deskAsleep: desks.get(c.value) === true }).state } : {}),
+      }
+    })
+    return pick(this.d.tier(), title, rows, {
       note: 'Dar poder a um agente pode pedir a biometria deste aparelho.', empty: 'Nenhum agente na casa',
     })
   }
@@ -488,7 +501,7 @@ export class ManageUi {
     return {
       model: () => this.systemModel(),
       procsActive: () => this.d.manager.caps.procs,
-      identity: paneId => { const a = this.agentOf(paneId); return a ? { kind: a.kind, name: a.name, seed: a.id } : undefined },
+      identity: paneId => { const a = this.agentOf(paneId); return a ? identityInputOf(a) : undefined },
       proc: (act, name, opts) => this.proc(act, name, opts?.force !== undefined ? { force: opts.force } : undefined) as ReturnType<SystemViewHost['proc']>,
       // "Espiar o registro" (RR6 6.4): the button, a click on the head and the menu open the record, live and read only.
       peekLog: name => {

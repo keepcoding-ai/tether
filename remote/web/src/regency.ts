@@ -13,10 +13,11 @@ import { formatAgo } from '../../../app/renderer/sessions-rules.ts'
 import { createChannelViews } from '../../../extensions/channels/renderer/channel-pane.ts'
 import { regencyModelOf, type Target, type TreeDeskRow, type TreePaneRow } from '../../../extensions/regency/model.ts'
 import { glyph as paneGlyph, paneStateOf } from '../../../extensions/regency/renderer/columns.ts'
+import { paneStateOf as paneStateOfFacts } from '../../../app/shared/pane-state.ts'
 import { layoutParams, tierOf, type RegencyLayout, type Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
 import { RegencyPane } from '../../../extensions/regency/renderer/pane.ts'
 import { keysStrip, mountSpatialFocus } from './focus.ts'
-import { RemoteHouse, emblemOf, remoteChannelHost, remoteRegencyHost, sealSays, type RemoteSource } from './host.ts'
+import { RemoteHouse, bindHouseHues, identityInputOf, remoteChannelHost, remoteRegencyHost, sealSays, type RemoteSource } from './host.ts'
 import { remoteFiles } from './files.ts'
 import type { Manager } from './manage.ts'
 import { ManageUi } from './manage-view.ts'
@@ -257,7 +258,7 @@ class QuickCard {
     const name = agent?.name ?? pane.title
     this.element.setAttribute('aria-label', `Guia ${name}`)
     const title = el('span', 'rr-card-t')
-    if (agent) title.append(identityView({ kind: agent.kind, name: agent.name, seed: agent.id, emblem: emblemOf(agent) }))
+    if (agent) title.append(identityView(identityInputOf(agent)))
     else title.append(paneGlyph(pane.icon, pane.type), el('span', 'rr-card-n', pane.title))
     const x = el('button', 'rr-ib')
     x.type = 'button'
@@ -438,7 +439,13 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
     const at = paneAt(id)
     if (!at) return undefined
     const agent = session?.house.input().agents.find(a => a.id === id)
-    return { name: agent?.name ?? at.pane.title, desk: at.desk.name, color: at.desk.color, agent: agent !== undefined }
+    return {
+      name: agent?.name ?? at.pane.title, desk: at.desk.name, color: at.desk.color, agent: agent !== undefined,
+      ...(agent ? {
+        identity: identityInputOf(agent),
+        state: paneStateOfFacts({ attention: at.pane.attention, busy: at.pane.busy, asleep: at.pane.asleep, exited: at.pane.exited, deskAsleep: at.desk.asleep }).state,
+      } : {}),
+    }
   }
   const coarse = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
   const peekView = o.peek && o.manage ? new PeekView({
@@ -662,6 +669,7 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
     off.hidden = true
     stage.hidden = false
     const house = new RemoteHouse(source)
+    bindHouseHues(house)
     let pane: RegencyPane | undefined
     const card: QuickCard = new QuickCard(house, {
       place: () => pane?.element.querySelector<HTMLElement>(':scope > .rg-center') ?? stage,

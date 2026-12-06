@@ -12,7 +12,7 @@ import type { MemberInfo, PollState } from '../../../extensions/channels/daemon/
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
 import type { OpName } from '../../../src/remote/scopes.ts'
 import { agentChoicesOf, channelAfarOf, doneText, failedAfar, joinedText, questionOf, STAR_KEPT_TEXT, STAR_WAIT_MS, starRefusal } from './channel-afar-rules.ts'
-import type { RemoteHouse } from './host.ts'
+import { emblemOf, paneFactsOf, wearHues, type RemoteHouse } from './host.ts'
 import type { ActOutcome, Manager } from './manage.ts'
 import { PROVING, refusalWords } from './manage-rules.ts'
 import { ask, pickList, pickMany } from './sheet.ts'
@@ -122,6 +122,7 @@ export class ChannelAfar implements ChannelAfarHost {
 
   // ---------------------------------------------------------------- the facts of the house
 
+  private emblemOf(id: string) { return emblemOf(this.d.house.input().agents.find(a => a.id === id)) }
   private summary(id: string) { return this.d.house.input().channels.find(c => c.id === id) }
   private nameOf(id: string): string { return this.summary(id)?.name ?? id }
   private agentName(id: string): string { return this.d.house.input().agents.find(a => a.id === id)?.name ?? id }
@@ -141,11 +142,12 @@ export class ChannelAfar implements ChannelAfarHost {
   private async join(channel: string): Promise<void> {
     const inside = new Set((await this.members(channel)).map(m => m.id))
     const name = this.nameOf(channel)
-    const agents = agentChoicesOf(this.d.house.input())
+    const input = this.d.house.input()
+    const agents = agentChoicesOf(input)
     const text = PICK.agentJoin(name, agents.length === 0)
     const chosen = await pickMany<string>(this.d.tier(), {
       title: text.title, placeholder: text.placeholder, emptyText: text.empty, confirmLabel: 'Chamar', confirmHint: 'chama',
-      items: joinItems(agents, inside, undefined, undefined, { desks: this.desks() }),
+      items: wearHues(joinItems(agents, inside, undefined, id => this.emblemOf(id), { desks: this.desks(), panes: paneFactsOf(input) })),
     })
     if (!chosen || chosen.length === 0) return
     const outcomes: JoinOutcome[] = []
@@ -168,7 +170,7 @@ export class ChannelAfar implements ChannelAfarHost {
     const ownerId = ch?.owner.kind === 'agent' ? ch.owner.id : undefined
     const text = kind === 'remove' ? PICK.agentRemove(name) : kind === 'mute' ? PICK.agentMute(name) : PICK.agentUnmute(name)
     const id = agent ?? await pickList<string>(this.d.tier(), {
-      title: text.title, placeholder: text.placeholder, emptyText: text.empty, items: memberItems(members, ownerId, kind),
+      title: text.title, placeholder: text.placeholder, emptyText: text.empty, items: wearHues(memberItems(members, ownerId, kind, id => this.emblemOf(id), id => this.d.house.input().agents.find(a => a.id === id)?.kind)),
     })
     if (id === undefined) return
     const member = members.find(m => m.id === id)?.name ?? this.agentName(id)

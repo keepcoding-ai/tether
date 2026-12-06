@@ -6,6 +6,7 @@
 // Projection rule: an ALLOW LIST, as in src/remote/projection.ts. Every field is copied by name from what the app holds;
 // no object is ever spread, so a field added later to a desk, a pane, a channel or an agent (an env, args, a profile, a
 // path) cannot be published. Text is capped. The device's own screen state (folds, filter, search) is not published.
+import { chosenHue } from '../../app/shared/agent-color.ts'
 import type { ChannelSummary } from '../channels/daemon/requests.ts'
 import type { AgentRef, ChannelMarksInput, ClosedInput, OwnerRef, RegencyInput } from './model.ts'
 import { remoteInputOf, type RemoteState } from './remote-input.ts'
@@ -135,6 +136,8 @@ function agent(a: AgentRef): AgentRef {
   if (folderLabel !== undefined) out.folderLabel = folderLabel
   const e = a?.emblem
   if (e && typeof e === 'object') out.emblem = { name: str(e.name, NAME_MAX), color: str(e.color, 32), icon: str(e.icon, 32) }
+  const hue = chosenHue(a?.hue)
+  if (hue !== undefined) out.hue = hue
   return out
 }
 
