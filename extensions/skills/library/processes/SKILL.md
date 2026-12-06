@@ -11,6 +11,10 @@ Argumentos desta chamada: `$ARGUMENTS`
 
 O tether guarda processos de fundo para você e para os outros agentes da máquina. Cada processo tem um nome, uma receita (comando, pasta, ambiente, portas), um log em disco e um histórico de quem iniciou, parou ou reiniciou, quando e por quê. O processo continua rodando quando o seu painel fecha e quando o tetherd reinicia.
 
+## Fechar ou apagar
+
+Você cuida do ciclo de vida do que sobe. Parar (`proc stop`) é fechar: o processo fica no quadro, parado, com receita, histórico e logs, para você ou a pessoa subirem de novo. Use quando alguém vai voltar a ele. Apagar (`proc rm`, só de um parado) é para o que ninguém precisa mais: ele sai da vista de todos os agentes e vai para a reserva da pessoa, que pode restaurar. Parado ou apagado, ele some sozinho depois da retenção que a pessoa configurou (`resources.retentionDays`, 30 dias por padrão); um parado que alguém ainda usa (uso declarado ou pedido de espera em vigor) não some.
+
 ## Como chamar o tether
 
 Tudo passa pela CLI do tether, em qualquer shell: `node "$TETHER_CLI" proc …` (no PowerShell, `node "$env:TETHER_CLI" proc …`). O seu painel vem de `TETHER_SLOT_ID`: o tether sabe quem você é e grava isso em cada evento.
@@ -27,6 +31,7 @@ Tudo passa pela CLI do tether, em qualquer shell: `node "$TETHER_CLI" proc …` 
 | depender dele por um tempo | `proc use <nome> 30m "para quê"` (padrão 15m, até 60m; declarar de novo renova) |
 | terminou de depender | `proc release <nome>` |
 | parar ou reiniciar | `proc stop <nome> --reason "…"`, `proc restart <nome> --reason "…"` |
+| não precisa mais | `proc rm <nome>` (parado: sai do quadro para a reserva da pessoa) |
 | entender uma falha | `proc history <nome>` e `proc logs <nome> [--tail N] [--since HH:MM]` |
 | detalhes | `proc info <nome>` |
 

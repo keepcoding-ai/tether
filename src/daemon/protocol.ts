@@ -237,7 +237,8 @@ export type ErrorCode =
   | 'proc-waiting'      // stop/restart/forget refused (or a wait taken over): someone asked to wait (message: who, why, the way out)
   | 'proc-in-use'       // stop/restart/forget refused: others declared a use (message = the board: who, until when, what for, options)
   | 'port-busy'         // proc-start refused: a declared port listens already, or another live process declares it (message: who)
-  | 'proc-exists'       // proc-start with a recipe from the remote portal for a name that has a process already (RR5 B-3)
+  | 'proc-exists'       // proc-start with a recipe from the remote portal for a name that has a process already (RR5 B-3); proc-restore over a name on the board
+  | 'app-only'          // a request only the person's app makes (the reserve of agent resources)
   | 'with-user'         // stop/restart/forget from the remote portal refused: the person is typing in that slot (RR6 B-4)
   | 'too-many'          // a creation from afar over its ceiling (RR5 M-2, afar-caps.ts): per device or house, hourly or live
   | 'door-unavailable'  // the agent door is not live in this process (a satellite), or the owning extension left
@@ -431,7 +432,16 @@ export type Request =
   | { t: 'proc-adopt'; id: number; name: string; pid: number; recipe: ProcRecipe; by?: ProcBy; note?: ProcNoteInput }
   /** Update the ficha of a process: purpose, owner, needs to add/renew and needs to drop (by `who`). Reply: `proc`. */
   | { t: 'proc-note'; id: number; name: string; note: ProcNoteInput; by?: ProcBy }
+  /** `proc rm`: stopped only; the process goes to the person's reserve (out of every agent's sight), purged after the retention. */
   | { t: 'proc-forget'; id: number; name: string; by?: ProcBy; waitMs?: number; force?: string; override?: boolean }
+  /** The lifecycle in numbers (app/shared/resource-life.ts): running, stopped, reserved. The app only. Reply: `resources`. */
+  | { t: 'proc-resources'; id: number }
+  /** The person's reserve: the processes agents deleted. The app only. Reply: `procs`. */
+  | { t: 'proc-reserved'; id: number }
+  /** The person takes a process back from the reserve (stopped, on the board again). The app only. Reply: `proc`. */
+  | { t: 'proc-restore'; id: number; name: string }
+  /** "Esvaziar agora": the reserve (all, or `names`) goes for good. The app only. Reply: `names` (what went). */
+  | { t: 'proc-empty'; id: number; names?: string[] }
   /** Ask the others to wait: stop/restart/forget by anyone but the caller is refused (`proc-waiting`) until `until` (ISO) or `proc-unwait`. Reply: `proc`. */
   | { t: 'proc-wait'; id: number; name: string; reason: string; until?: string; by?: ProcBy }
   | { t: 'proc-unwait'; id: number; name: string; by?: ProcBy }
@@ -518,6 +528,10 @@ export type Reply =
       memory?: { freeMB: number; totalMB: number }
       /** proc-forget: something worth telling the caller (an adopted process was left running). */
       note?: string
+      /** proc-resources. */
+      resources?: { active: number; closed: number; reserved: number }
+      /** proc-empty: the processes that went for good. */
+      names?: string[]
       /** proc-release: whether the caller had a use. */
       released?: boolean
       /** proc-host: null when no host answers. */

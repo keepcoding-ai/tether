@@ -16,6 +16,8 @@ import { LEGACY_REVISIONS } from '../../src/daemon/ronda-channel.ts'
 import { ControlRefusal, isGated, type ComputerControl, type ComputerState, type ControlActor, type InputProbe, type RefusalReason } from './control.ts'
 import { ExecutorError, type ExecutorHost } from './executor-host.ts'
 import { briefArgs, briefText, LOG_PAGE_MAX, THUMB_SIDE, type ComputerJournal } from './journal.ts'
+import { type ComputerSessions, SESSION_IDLE_MS, sessionView } from './sessions.ts'
+import { LIFECYCLE_RULE } from '../../app/shared/resource-life.ts'
 import type { ActAction, DisplaysResult, ElementNode, Guard, Mark, Modifier, MouseButton, Rect, ScreenshotArgs, WindowInfo } from './executor-protocol.ts'
 import { captureSize, GeometryError, imageToScreen, type Point, type ShotGeometry } from './geometry.ts'
 
@@ -159,6 +161,9 @@ const WAIT_POLL_MS = 500
 
 /** What ComputerControl does. */
 export const CONTROL_ACTIONS = ['status', 'pause', 'resume'] as const
+export const SESSION_ACTIONS = ['status', 'close', 'delete'] as const
+/** The tools that read the agent's own record or session: they never start (nor keep alive) a session. */
+const SESSIONLESS = new Set(['ComputerSession', 'ComputerLog'])
 
 export const TOOLS: readonly Json[] = [
   {
@@ -330,7 +335,20 @@ export const TOOLS: readonly Json[] = [
         limit: { type: 'integer', minimum: 1, maximum: LOG_PAGE_MAX, description: 'Entries to return. Default 50.' },
         shot: { type: 'string', description: 'The name of one of your thumbnails (from an entry\'s `shots`): returns it as an image.' },
         export: { type: 'boolean', description: 'Write the session as an HTML page and return its path.' },
+        session: { type: 'string', description: 'Only the entries of this session of yours (an id from ComputerSession).' },
       },
+    },
+  },
+  {
+    name: 'ComputerSession',
+    description: `Your sessions of computer use: a session is one run of your actions; it starts with your first action and closes when you close it, when your run ends, or after ${SESSION_IDLE_MS / 60_000} minutes without an action. \`status\` lists your sessions (the active one first is \`current\`); \`close\` ends a session (your active one by default) and keeps it, with its log, where you can see it (ComputerLog with \`session\`); \`delete\` throws a session away (active or closed): it leaves your sight and its log entries leave ComputerLog, kept only in the person's reserve. When you finish a task on the computer, close the session if you or the person will look at what was done, or delete it if nobody needs it. ${LIFECYCLE_RULE}`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: SESSION_ACTIONS },
+        session: { type: 'string', description: 'A session id of yours (from status). Default: your active session.' },
+      },
+      required: ['action'],
     },
   },
   {
@@ -352,6 +370,7 @@ export const INSTRUCTIONS = [
   'Start with ComputerScreenshot; x and y of every other tool are pixels of the latest screenshot image of yours (or of the capture named by `shot`).',
   'Take a new screenshot after acting to see the result. Use ComputerZoom to read small text, and ComputerBatch to chain several actions in one call.',
   'To work without the mouse: ComputerWindows finds windows, ComputerOpen starts programs, ComputerElements reads what a window offers (with ids), ComputerAct presses, fills and selects by id, ComputerClipboard moves text, and ComputerWait can wait for an element to appear.',
+  'Your actions form sessions (ComputerSession): when you finish a task, close the session if you or the person will look back at it, or delete it if nobody needs it.',
 ].join(' ')
 
 // ---- the server ------------------------------------------------------------------------------------------------------
@@ -368,6 +387,8 @@ export interface ComputerMcpOptions {
   control?: ComputerControl
   /** The record of each call (absent: nothing is recorded). */
   journal?: ComputerJournal
+  /** The sessions of the lifecycle (absent: no sessions, every line without one). */
+  sessions?: ComputerSessions
 }
 
 export class ComputerMcp {
@@ -430,14 +451,16 @@ export class ComputerMcp {
 
   /** The call's line in the journal and the slot's last action in the control. */
   private note(slotId: string, tool: string, args: Json, result: ToolResult, start: number, refused: RefusalReason | undefined, thumbs: string[]): void {
-    const { control, journal } = this.o
+    const { control, journal, sessions } = this.o
     if (!control && !journal) return
     const at = this.now()
     const ms = Math.max(0, Math.round(at - start))
     const text = result.content.find(c => c.type === 'text')?.text
     const summary = briefText(typeof text === 'string' ? text : '')
     const ok = !result.isError
-    journal?.record(slotId, { at, tool, args: briefArgs(args) as Json, ok, result: summary, ms, control: control?.control ?? 'agent', ...(refused ? { refused } : {}) }, thumbs)
+    // An action belongs to the agent's active session (a new one after a pause of the idle window); reading the record does not.
+    const session = sessions && !SESSIONLESS.has(tool) ? sessions.touch(slotId, control?.name(slotId)) : undefined
+    journal?.record(slotId, { at, tool, args: briefArgs(args) as Json, ok, result: summary, ms, control: control?.control ?? 'agent', ...(refused ? { refused } : {}), ...(session ? { session } : {}) }, thumbs)
     control?.noteAction({ slotId, tool, at, ms, ok, ...(refused ? { refused } : {}), summary })
   }
 
@@ -525,6 +548,7 @@ export class ComputerMcp {
       case 'ComputerWait': return this.wait(slotId, a)
       case 'ComputerControl': return this.controlTool(slotId, a)
       case 'ComputerLog': return this.logTool(slotId, a)
+      case 'ComputerSession': return this.sessionTool(slotId, a)
       case 'ComputerElements': return this.elements(slotId, a)
       case 'ComputerAct': {
         const id = elementIdOf(a)
@@ -587,12 +611,34 @@ export class ComputerMcp {
     return { data: { action, ...(changed !== undefined ? { changed } : {}), ...controlView(slotId, control.state()) } }
   }
 
+  /** ComputerSession: the agent's sessions, and closing or deleting one of its own. */
+  private async sessionTool(slotId: string, a: Json): Promise<Outcome> {
+    const sessions = this.o.sessions
+    if (!sessions) throw new ToolInputError('the sessions of computer use are not available here')
+    const action = str(a, 'action')!
+    if (!(SESSION_ACTIONS as readonly string[]).includes(action)) throw new ToolInputError(`"action" must be one of ${SESSION_ACTIONS.join(', ')}`)
+    const id = str(a, 'session', true)
+    if (action === 'status') {
+      const list = sessions.visibleOf(slotId)
+      const current = sessions.current(slotId)
+      return { data: { current: current ?? null, sessions: list.map(sessionView) } }
+    }
+    if (action === 'close') {
+      const s = sessions.close(slotId, id)
+      if (!s) throw new ToolInputError(id ? `no active session "${id}" of yours to close (ComputerSession status lists them)` : 'you have no active session: it closes by itself after a pause, or it is closed already')
+      return { data: { closed: s.id, kept: 'you still see it: ComputerSession status, ComputerLog with session' } }
+    }
+    const s = sessions.delete(slotId, id)
+    if (!s) throw new ToolInputError(id ? `no session "${id}" of yours to delete (ComputerSession status lists them)` : 'you have no active session to delete: give its id (ComputerSession status)')
+    return { data: { deleted: s.id, note: 'it went to the person\'s reserve: you can no longer see it or its log entries' } }
+  }
+
   /** ComputerLog: the slot's own record (a page, one thumbnail, or the HTML export). */
   private async logTool(slotId: string, a: Json): Promise<Outcome> {
     const journal = this.o.journal
     if (!journal) throw new ToolInputError('the record of computer use is not available here')
     if (a.export === true) {
-      const r = await journal.exportSession(slotId, this.o.control?.name(slotId))
+      const r = await journal.exportSession(slotId, this.o.control?.name(slotId), undefined, this.o.sessions?.hiddenOf(slotId))
       return { data: { exported: true, path: r.path, entries: r.entries, shots: r.shots } }
     }
     const shot = str(a, 'shot', true)
@@ -602,7 +648,12 @@ export class ComputerMcp {
       return { data: { shot }, image: { base64, mime: 'image/jpeg' } }
     }
     const offset = opt(a, 'offset', { min: 0 }), limit = opt(a, 'limit', { min: 1, max: LOG_PAGE_MAX })
-    const page = await journal.read(slotId, { offset, limit })
+    const sessions = this.o.sessions
+    const session = str(a, 'session', true)
+    // The agent's deleted sessions are out of its sight: their lines too.
+    if (session !== undefined && sessions && sessions.get(session)?.slotId !== slotId) throw new ToolInputError(`no session "${session}" of yours (ComputerSession status lists them)`)
+    if (session !== undefined && sessions?.get(session)?.state === 'deleted') throw new ToolInputError(`no session "${session}" of yours (ComputerSession status lists them)`)
+    const page = await journal.read(slotId, { offset, limit, ...(sessions ? { hide: sessions.hiddenOf(slotId) } : {}), ...(session !== undefined ? { session } : {}) })
     return { data: { total: page.total, ...(page.next !== undefined ? { next: page.next } : {}), entries: page.entries.map(e => ({ time: new Date(e.at).toISOString(), ...e })) } }
   }
 

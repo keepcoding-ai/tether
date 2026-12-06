@@ -53,8 +53,10 @@ export const PROC_USAGE = `uso: tether proc <comando>
                                       se o processo sair antes, mostra o fim do log
   stop <nome> [--reason "…"]          para (Ctrl+C, espera, depois a árvore)
   restart <nome> [--reason "…"]       para e inicia de novo com a receita guardada
-  rm <nome>                           esquece um processo parado (ficha, histórico e logs); um adotado
-                                      sai do quadro e segue rodando, intocado
+  rm <nome>                           apaga um processo parado de que ninguém precisa mais: sai do quadro
+                                      para a reserva da pessoa (só ela vê e restaura); um adotado segue
+                                      rodando, intocado. Parado e apagado somem sozinhos após a retenção
+                                      (resources.retentionDays, padrão 30 dias)
         stop, restart e rm de processo em uso por outros: recusa (saída 3) com o quadro;
         --wait [tempo] espera a liberação (padrão 60s, até 5m); --force "motivo" faz mesmo assim
   use <nome> [tempo] "para quê"       declara que você depende do processo (padrão 15m, até 60m);
@@ -442,7 +444,7 @@ export async function cmdProc(argv: string[], io: ProcIo): Promise<number> {
       }
       case 'rm': {
         const left = (await client.request({ t: 'proc-forget', name, by: who, ...guard })).note
-        io.out(left ? `${left}\n` : `${name} esquecido (ficha, histórico e logs apagados)\n`)
+        io.out(left ? `${left}\n` : `${name} apagado: saiu do quadro para a reserva da pessoa (ficha, histórico e logs ficam com ela até a retenção acabar)\n`)
         return 0
       }
       case 'use': {

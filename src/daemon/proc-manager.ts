@@ -67,6 +67,7 @@ import {
 import { flatText, formatInterval, parseInterval, RondaError } from './ronda.ts'
 import type { DaemonMessage } from './protocol.ts'
 import { killTree } from './pty.ts'
+import { ExpiryQueue, PURGE_EVERY_MS, RETENTION_DEFAULT_DAYS, retentionMsOf, type ResourceCounts } from '../../app/shared/resource-life.ts'
 
 /** How long a lost host connection is retried (without launching) before its processes count as lost with it. */
 export const HOST_RECONNECT_MS = 3_000
@@ -118,6 +119,12 @@ export interface ProcManagerOptions {
   onData?: (name: string, data: string) => void
   /** Does a `remote` connection watch this process' output now? (tetherd's connections decide; the state's `afar`). */
   watchedFromAfar?: (name: string) => boolean
+  /** The shared retention of agent resources now, in ms (`resources.retentionDays`); default 30 days. */
+  retentionMs?: () => number
+  /** The clock of the lifecycle (tests move it); default Date.now. */
+  now?: () => number
+  /** How often expired processes are purged after the one at init (default PURGE_EVERY_MS; 0: never on a timer). */
+  purgeEveryMs?: number
 }
 
 interface Entry {
@@ -165,6 +172,14 @@ export class ProcManager {
   private readonly protectedPids: (() => number[]) | undefined
   private readonly watchedFromAfar: ((name: string) => boolean) | undefined
   private readonly afarCaps: AfarCaps
+  private readonly retentionMs: () => number
+  private readonly now: () => number
+  private readonly purgeEveryMs: number
+  private purgeTimer: NodeJS.Timeout | undefined
+  /** `proc rm`: the person's reserve, out of every agent's sight (the lifecycle of app/shared/resource-life.ts). */
+  private readonly reserved = new Map<string, Entry>()
+  /** Stopped and reserved processes by the time they entered that state: what the purge looks at, oldest first. */
+  private readonly expiry = new ExpiryQueue<string>()
   /** Names whose output tetherd is attached to in the host (a new host connection attaches them again). */
   private readonly watched = new Set<string>()
   private readonly entries = new Map<string, Entry>()
@@ -194,12 +209,20 @@ export class ProcManager {
     this.protectedPids = opts.protectedPids
     this.watchedFromAfar = opts.watchedFromAfar
     this.afarCaps = opts.afarCaps ?? new AfarCaps()
+    this.retentionMs = opts.retentionMs ?? (() => retentionMsOf(RETENTION_DEFAULT_DAYS))
+    this.now = opts.now ?? Date.now
+    this.purgeEveryMs = opts.purgeEveryMs ?? PURGE_EVERY_MS
   }
 
   /** Loads the cards; with any, only TRIES the host (never launches it) and reconciles. */
   async init(): Promise<void> {
     for (const { card, events, uses } of await this.files.loadAll()) {
       const e = newEntry(card, events)
+      if (card.deletedAt !== undefined) {
+        this.reserved.set(card.name, e)
+        this.expiry.set(card.name, stamp(card.deletedAt))
+        continue
+      }
       e.uses = uses
       this.entries.set(card.name, e)
       // Uses of panels that no longer exist end now; the ones that ran out while tetherd was down expire at their time.
@@ -211,13 +234,22 @@ export class ProcManager {
     const external = [...this.entries.values()].filter(isExternalLive)
     await Promise.all(external.map(async (e) => { e.adopt = await this.files.readAdopt(e.card.name) }))
     for (const e of external) await this.checkExternal(e, true)
-    if (!this.entries.size) return
-    const host = await this.retryConnect(1_000)
-    await this.reconcile(host ? (await host.request({ t: 'list' })).runs ?? [] : [], host !== undefined)
+    if (this.entries.size) {
+      const host = await this.retryConnect(1_000)
+      await this.reconcile(host ? (await host.request({ t: 'list' })).runs ?? [] : [], host !== undefined)
+    }
+    // What stopped is closed since its last event (reconcile may have just ended some): the purge's queue, then a purge now.
+    for (const e of this.entries.values()) if (!isLive(e) && !this.expiry.has(e.card.name)) this.expiry.set(e.card.name, closedClock(e))
+    await this.purgeExpired()
+    if (this.purgeEveryMs > 0 && !this.closing) {
+      this.purgeTimer = setInterval(() => { void this.purgeExpired() }, this.purgeEveryMs)
+      this.purgeTimer.unref()
+    }
   }
 
   close(): void {
     this.closing = true
+    if (this.purgeTimer) clearInterval(this.purgeTimer)
     for (const e of this.entries.values()) {
       if (e.useTimer) clearTimeout(e.useTimer)
       for (const w of e.waiters) w()
@@ -345,6 +377,14 @@ export class ProcManager {
     const ficha = normalizeNoteInput(note)
     return this.locked(name, async () => {
       const author = this.author(by, client)
+      // A name in the reserve is free for a new registration: the reserved one goes for good first (no recipe: unknown).
+      if (recipe && this.reserved.has(name) && !this.entries.has(name)) {
+        this.reserved.delete(name)
+        this.expiry.delete(name)
+        this.files.removeAll(name)
+        await this.files.flush(name)
+        this.log(`proc ${name}: the reserved one purged by a new registration`)
+      }
       let e = this.entries.get(name)
       // RR5 B-3: from afar a recipe only registers a new name; it never replaces another's (whose `recipe-changed` would keep
       // both recipes, env values included, in a history every pipe client reads). Here, in the name's lock: no race.
@@ -451,7 +491,11 @@ export class ProcManager {
     })
   }
 
-  /** Returns a note when something is worth telling (an adopted process keeps running). */
+  /**
+   * `proc rm`: the process leaves every agent's sight into the person's reserve (its card is marked `deletedAt`; history and
+   * logs stay) until she restores it, empties the reserve, or the retention runs out. Returns a note when something is worth
+   * telling (an adopted process keeps running).
+   */
   forget(name: string, by?: ProcBy, client?: string, guard: GuardOptions = {}): Promise<string | undefined> {
     return this.locked(name, async () => {
       const e = this.require(name)
@@ -460,14 +504,97 @@ export class ProcManager {
       const author = this.author(by, client)
       this.waitGuard(e, 'forget', author, guard)
       await this.guard(e, 'forget', author, guard)
-      this.tellUsers(e, author, `${name} foi esquecido por ${authorText(author)}${guard.force ? `, motivo: ${quoted(guard.force)}` : ''}; seu uso acabou com ele`)
+      this.tellUsers(e, author, `${name} foi apagado por ${authorText(author)}${guard.force ? `, motivo: ${quoted(guard.force)}` : ''}; seu uso acabou com ele`)
       try { await this.host?.request({ t: 'forget', name }) } catch { /* the host may not know it */ }
       if (e.useTimer) clearTimeout(e.useTimer)
-      this.files.removeAll(name)
+      this.append(e, { kind: 'forgotten', by: author })
+      // Its uses end with it (a restore brings it back free).
+      if (e.uses.length) { e.uses = []; this.files.writeUses(name, []) }
+      const card: ProcCard = { ...e.card, deletedAt: new Date(this.now()).toISOString(), deletedBy: author }
+      this.files.writeCard(card)
+      e.card = card
       this.entries.delete(name)
-      this.log(`proc ${name}: forgotten`)
+      this.reserved.set(name, e)
+      this.expiry.set(name, this.now())
+      this.log(`proc ${name}: deleted (reserve)`)
       this.broadcast({ t: 'proc-removed', name })
       return left === undefined ? undefined : `${name} saiu do quadro; o processo externo (pid ${left}) segue rodando, intocado`
+    })
+  }
+
+  // ---- the lifecycle (app/shared/resource-life.ts): the person's reserve and the expiry ---------------------------------
+
+  /** Running, stopped (closed) and reserved processes. */
+  resources(): ResourceCounts {
+    let active = 0
+    for (const e of this.entries.values()) if (isLive(e)) active++
+    return { active, closed: this.entries.size - active, reserved: this.reserved.size }
+  }
+
+  /** The person's reserve, by name: what agents deleted with `proc rm`. Only the app asks (server.ts). */
+  reservedList(): ProcState[] {
+    return [...this.reserved.values()].sort((a, b) => a.card.name.localeCompare(b.card.name)).map((e) => this.state(e))
+  }
+
+  /** The person takes a process back from the reserve: on the board again, stopped (an adopted one as it was). */
+  restore(name: string): Promise<ProcState> {
+    return this.locked(name, async () => {
+      const e = this.reserved.get(name)
+      if (!e) throw new ProcError('unknown-proc', `não há processo ${name} na reserva`)
+      if (this.entries.has(name)) throw new ProcError('proc-exists', `já existe um processo ${name} no quadro`)
+      const { deletedAt: _d, deletedBy: _b, ...card } = e.card
+      this.files.writeCard(card)
+      e.card = card
+      this.reserved.delete(name)
+      this.entries.set(name, e)
+      this.append(e, { kind: 'restored', by: this.author(undefined, 'app') })
+      this.log(`proc ${name}: restored from the reserve`)
+      return this.state(e)
+    })
+  }
+
+  /** "Esvaziar agora": the reserve (all, or the names given) goes for good. Returns the names that went. */
+  async emptyReserved(names?: readonly string[]): Promise<string[]> {
+    const which = (names ?? [...this.reserved.keys()]).filter((n) => this.reserved.has(n))
+    const gone: string[] = []
+    for (const name of which) if (await this.purge(name, 'reserved')) gone.push(name)
+    return gone
+  }
+
+  /**
+   * The expired go for good: stopped or reserved for the retention, counted from when each entered that state. Costs the
+   * expired ones only (the queue). A stopped process someone still declares a use of, or asks to wait for, is not purged:
+   * its clock starts again now.
+   */
+  async purgeExpired(): Promise<string[]> {
+    const gone: string[] = []
+    for (const name of this.expiry.due(this.now() - this.retentionMs())) {
+      if (await this.purge(name, 'expired')) gone.push(name)
+    }
+    return gone
+  }
+
+  /** Removes one stopped or reserved process for good (card, history, uses, logs). False when it was not purged. */
+  private purge(name: string, why: 'expired' | 'reserved'): Promise<boolean> {
+    return this.locked(name, async () => {
+      const r = this.reserved.get(name)
+      if (r) {
+        this.reserved.delete(name)
+        this.expiry.delete(name)
+        this.files.removeAll(name)
+        this.log(`proc ${name}: purged from the reserve (${why})`)
+        return true
+      }
+      const e = this.entries.get(name)
+      if (why !== 'expired' || !e || isLive(e)) return false
+      if (liveUses(e.uses).length || activeWait(e.card)) { this.expiry.set(name, this.now()); return false }
+      if (e.useTimer) clearTimeout(e.useTimer)
+      this.entries.delete(name)
+      this.expiry.delete(name)
+      this.files.removeAll(name)
+      this.log(`proc ${name}: purged (stopped for the retention)`)
+      this.broadcast({ t: 'proc-removed', name })
+      return true
     })
   }
 
@@ -686,6 +813,11 @@ export class ProcManager {
     if (full.kind === 'ended' && full.memoryMB === undefined && e.memoryMB !== undefined) full.memoryMB = e.memoryMB
     this.files.appendEvent(e.card.name, full)
     e.events.push(full)
+    // The lifecycle: running is active; anything that happens to a stopped one is when it was last closed.
+    if (this.entries.get(e.card.name) === e) {
+      if (isLive(e)) this.expiry.delete(e.card.name)
+      else this.expiry.set(e.card.name, this.now())
+    }
     this.emit(e)
     if (full.kind === 'ended' && full.cause === 'own') {
       this.tellUsers(e, undefined, `${e.card.name} encerrou sozinho às ${clockTime(full.at ?? full.ts)}${typeof full.code === 'number' ? ` com código ${full.code}` : ''}; o tether não o sobe de novo sozinho. Veja: tether proc logs ${e.card.name}`)
@@ -1159,6 +1291,17 @@ export class ProcManager {
       this.log(`proc ${name}: run ${run} lost with its host`)
     }
   }
+}
+
+/** An ISO time as epoch ms (0 when unreadable: the oldest, first to expire). */
+function stamp(iso: string | undefined): number {
+  const t = iso ? Date.parse(iso) : NaN
+  return Number.isFinite(t) ? t : 0
+}
+
+/** When a stopped process was last closed: its last event, else its registration. */
+function closedClock(e: Entry): number {
+  return stamp(e.events.at(-1)?.ts ?? e.card.createdAt)
 }
 
 function newEntry(card: ProcCard, events: ProcEvent[]): Entry {

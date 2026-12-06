@@ -110,13 +110,19 @@ export interface ProcCard extends ProcNote {
   createdAt: string
   /** Registered by the remote portal ("Novo processo" from afar): counts against the live ceiling (src/daemon/afar-caps.ts). */
   fromAfar?: true
+  /**
+   * `proc rm` put it in the person's reserve (app/shared/resource-life.ts): out of every agent's sight (ls, info, start by
+   * name), kept with its history and logs until she restores it, empties the reserve or the retention runs out.
+   */
+  deletedAt?: string
+  deletedBy?: ProcAuthor
 }
 
 /** The recipe part of a card: what `recipe-changed` compares and records. */
 export type RecipeFields = Pick<ProcCard, 'command' | 'args' | 'cwd' | 'env' | 'ports' | 'stopGraceMs' | 'description' | 'info'>
 
 export type ProcEventKind =
-  | 'registered' | 'recipe-changed' | 'started' | 'adopted' | 'start-failed' | 'stop-requested' | 'restart-requested' | 'ended' | 'forgotten'
+  | 'registered' | 'recipe-changed' | 'started' | 'adopted' | 'start-failed' | 'stop-requested' | 'restart-requested' | 'ended' | 'forgotten' | 'restored'
   | 'use-declared' | 'use-released' | 'use-expired' | 'refused-in-use' | 'forced' | 'note-changed'
   | 'wait-set' | 'wait-cleared' | 'refused-wait' | 'forced-wait'
 /** `external`: an adopted process vanished (or is no longer the recorded one): its exit code is unknown. */

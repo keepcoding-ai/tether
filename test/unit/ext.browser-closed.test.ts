@@ -1,12 +1,13 @@
-// The closed history (extensions/browser/closed-history.ts): what enters (never an address with a credential), expiry by the
-// setting, the ceiling, the file read back, the groups by agent, and which tabs close when their agent ends.
+// The closed history (extensions/browser/closed-history.ts): what enters (never an address with a credential), the lifecycle
+// (closed, deleted into the person's reserve, restored, emptied, expired by the shared retention), the ceiling, the file read
+// back, the groups by agent, and which tabs close when their agent ends.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  CLOSED_HISTORY_MAX, type ClosedTab, closedEntryOf, closedGroups, keepMs, keepOf, parseClosed, pruneClosed, tabsToCloseOnEnd,
+  CLOSED_HISTORY_MAX, type ClosedTab, closedEntryOf, closedGroups, entryClock, parseClosed, pruneClosed, tabsToCloseOnEnd,
 } from '../../extensions/browser/closed-rules.ts'
 import { ClosedHistory } from '../../extensions/browser/closed-history.ts'
 
@@ -42,51 +43,44 @@ describe('browser closed history: what enters', () => {
 })
 
 describe('browser closed history: expiry and ceiling', () => {
-  test('the setting: 7 days by default, an unknown value reads as the default', () => {
-    assert.equal(keepOf(undefined), '7d')
-    assert.equal(keepOf('2d'), '7d')
-    assert.equal(keepOf('never'), 'never')
-    assert.deepEqual(['1d', '7d', '30d', 'never'].map(k => keepMs(keepOf(k))), [DAY, 7 * DAY, 30 * DAY, undefined])
+  test('older than the retention goes, counted from the entry\'s state; newest first', () => {
+    const items = [entry('old', NOW - 31 * DAY), entry('new', NOW - 1000), entry('mid', NOW - 2 * DAY), entry('del', NOW - 40 * DAY, { deletedAt: NOW - DAY })]
+    assert.deepEqual(pruneClosed(items, NOW, 30 * DAY).map(e => e.id), ['new', 'mid', 'del'], 'a deletion restarts the clock')
+    assert.deepEqual(pruneClosed(items, NOW, DAY).map(e => e.id), ['new'])
+    assert.equal(entryClock(entry('r', 1, { restoredAt: 5 })), 5)
   })
 
-  test('older than the setting goes; newest first', () => {
-    const items = [entry('old', NOW - 8 * DAY), entry('new', NOW - 1000), entry('mid', NOW - 2 * DAY)]
-    assert.deepEqual(pruneClosed(items, NOW, '7d').map(e => e.id), ['new', 'mid'])
-    assert.deepEqual(pruneClosed(items, NOW, '1d').map(e => e.id), ['new'])
-    assert.deepEqual(pruneClosed(items, NOW, '30d').map(e => e.id), ['new', 'mid', 'old'])
-  })
-
-  test('the ceiling drops the oldest, with "never" too', () => {
+  test('the ceiling drops the oldest, with no retention too', () => {
     const items = Array.from({ length: CLOSED_HISTORY_MAX + 20 }, (_, i) => entry(`t${i}`, NOW - i * 365 * DAY))
-    const kept = pruneClosed(items, NOW, 'never')
+    const kept = pruneClosed(items, NOW, undefined)
     assert.equal(kept.length, CLOSED_HISTORY_MAX)
     assert.equal(kept[0]!.id, 't0')
     assert.equal(kept.at(-1)!.id, `t${CLOSED_HISTORY_MAX - 1}`)
-    assert.equal(pruneClosed(items.slice(0, 5), NOW, 'never', 3).length, 3)
+    assert.equal(pruneClosed(items.slice(0, 5), NOW, undefined, 3).length, 3)
   })
 
   test('an entry is kept once', () => {
-    assert.deepEqual(pruneClosed([entry('a', NOW), entry('a', NOW - 1)], NOW, '7d').map(e => e.closedAt), [NOW])
+    assert.deepEqual(pruneClosed([entry('a', NOW), entry('a', NOW - 1)], NOW, 30 * DAY).map(e => e.closedAt), [NOW])
   })
 })
 
 describe('browser closed history: the file', () => {
-  test('read back: only well-formed entries; a credential written by hand is dropped again', () => {
-    const raw = { v: 1, items: [entry('ok', NOW), { ...entry('cred', NOW), url: 'https://x.test/?token=1' }, { id: 'x' }, null, { ...entry('by', NOW), by: 'hacker' }] }
+  test('read back: only well-formed entries; a credential written by hand is dropped again; the reserve mark survives', () => {
+    const raw = { v: 1, items: [entry('ok', NOW), { ...entry('cred', NOW), url: 'https://x.test/?token=1' }, { id: 'x' }, null, { ...entry('by', NOW), by: 'hacker' }, entry('d', NOW, { deletedAt: NOW + 1 })] }
     const out = parseClosed(raw)
-    assert.deepEqual(out.map(e => e.id), ['ok', 'by'])
+    assert.deepEqual(out.map(e => e.id), ['ok', 'by', 'd'])
     assert.equal(out[1]!.by, 'user')
+    assert.equal(out[2]!.deletedAt, NOW + 1)
     assert.deepEqual(parseClosed({ v: 2, items: [entry('a', NOW)] }), [])
     assert.deepEqual(parseClosed('junk'), [])
   })
 
-  test('the store: records, expires at read with the setting of now, reopens and clears', async () => {
+  test('the store: records, reopens and clears; reads never expire anything', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'tether-closed-'))
     try {
       const file = join(dir, 'browser', 'closed-tabs.json')
       let now = NOW
-      let keep: '1d' | '7d' = '7d'
-      const h = await ClosedHistory.open({ file, keep: () => keep, now: () => now })
+      const h = await ClosedHistory.open({ file, retentionMs: () => 30 * DAY, now: () => now })
       assert.equal(h.record(entry('a', NOW - 2 * DAY)), true)
       assert.equal(h.record(entry('b', NOW)), true)
       assert.equal(h.record(entry('b', NOW)), false, 'twice: once')
@@ -94,19 +88,17 @@ describe('browser closed history: the file', () => {
       assert.deepEqual(h.list().map(e => e.id), ['b', 'a'])
       await h.flush()
       if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600)
-      keep = '1d'
-      assert.deepEqual(h.list().map(e => e.id), ['b'], 'the setting changed: expired at the next read')
-      await h.flush()
-      assert.deepEqual(parseClosed(JSON.parse(readFileSync(file, 'utf8'))).map(e => e.id), ['b'], 'and written back')
+      now = NOW + 40 * DAY
+      assert.deepEqual(h.list().map(e => e.id), ['b', 'a'], 'a read does not expire: the purge does')
       now = NOW + 2 * DAY
-      const again = await ClosedHistory.open({ file, keep: () => '7d', now: () => now })
-      assert.deepEqual(again.list().map(e => e.id), ['b'], 'a new opening reads the file')
+      const again = await ClosedHistory.open({ file, retentionMs: () => 30 * DAY, now: () => now })
+      assert.deepEqual(again.list().map(e => e.id), ['b', 'a'], 'a new opening reads the file')
       again.remove('b')
-      assert.deepEqual(again.list(), [])
+      assert.deepEqual(again.list().map(e => e.id), ['a'])
       again.record(entry('c', now))
       again.clear()
       await again.flush()
-      assert.deepEqual((await ClosedHistory.open({ file, keep: () => '7d', now: () => now })).list(), [])
+      assert.deepEqual((await ClosedHistory.open({ file, retentionMs: () => 30 * DAY, now: () => now })).list(), [])
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
@@ -114,11 +106,83 @@ describe('browser closed history: the file', () => {
     const dir = mkdtempSync(join(tmpdir(), 'tether-closed-'))
     try {
       const file = join(dir, 'closed-tabs.json')
-      const first = await ClosedHistory.open({ file, keep: () => '30d', now: () => NOW })
-      first.record(entry('old', NOW - 10 * DAY))
+      const first = await ClosedHistory.open({ file, retentionMs: () => undefined, now: () => NOW })
+      first.record(entry('old', NOW - 31 * DAY))
+      first.record(entry('young', NOW - 29 * DAY))
       await first.flush()
-      await (await ClosedHistory.open({ file, keep: () => '7d', now: () => NOW })).flush()
-      assert.deepEqual(parseClosed(JSON.parse(readFileSync(file, 'utf8'))), [])
+      await (await ClosedHistory.open({ file, retentionMs: () => 30 * DAY, now: () => NOW })).flush()
+      assert.deepEqual(parseClosed(JSON.parse(readFileSync(file, 'utf8'))).map(e => e.id), ['young'])
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
+describe('browser closed history: the lifecycle (close, delete, restore, empty, expire)', () => {
+  const open = async (dir: string, now: () => number) => ClosedHistory.open({ file: join(dir, 'closed-tabs.json'), retentionMs: () => 30 * DAY, now })
+
+  test('close keeps the tab where its agent sees it; delete moves it to the reserve, out of the agent\'s sight', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tether-closed-'))
+    try {
+      const h = await open(dir, () => NOW)
+      h.record(entry('a1', NOW))
+      h.record(entry('a2', NOW - 1))
+      h.record(entry('b1', NOW, { ownerSlotId: 'b' }))
+      assert.deepEqual(h.closedOf('a').map(e => e.id), ['a1', 'a2'])
+      assert.deepEqual(h.counts(4), { active: 4, closed: 3, reserved: 0 })
+      assert.equal(h.delete('b1', 'a'), false, 'another agent\'s tab is not this agent\'s to delete')
+      assert.equal(h.delete('a1', 'a'), true)
+      assert.equal(h.delete('a1', 'a'), false, 'already in the reserve')
+      assert.deepEqual(h.closedOf('a').map(e => e.id), ['a2'])
+      assert.deepEqual(h.closed().map(e => e.id), ['b1', 'a2'])
+      assert.deepEqual(h.reserved().map(e => e.id), ['a1'])
+      assert.deepEqual(h.counts(), { active: 0, closed: 2, reserved: 1 })
+      h.clear()
+      assert.deepEqual(h.reserved().map(e => e.id), ['a1'], '"Limpar histórico" leaves the reserve alone')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  test('restore brings a reserved tab back to closed (its agent sees it again); empty-now removes the reserve for good', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tether-closed-'))
+    try {
+      let now = NOW
+      const h = await open(dir, () => now)
+      h.record(entry('a1', NOW)); h.record(entry('a2', NOW)); h.record(entry('a3', NOW))
+      for (const id of ['a1', 'a2', 'a3']) h.delete(id, 'a')
+      now = NOW + 5
+      assert.equal(h.restore('a1'), true)
+      assert.equal(h.restore('a1'), false, 'not in the reserve any more')
+      assert.equal(h.get('a1')!.restoredAt, NOW + 5)
+      assert.deepEqual(h.closedOf('a').map(e => e.id), ['a1'])
+      assert.equal(h.emptyReserved(['a2']), 1)
+      assert.deepEqual(h.reserved().map(e => e.id), ['a3'])
+      assert.equal(h.emptyReserved(), 1)
+      assert.deepEqual(h.counts(), { active: 0, closed: 1, reserved: 0 })
+      await h.flush()
+      assert.deepEqual((await open(dir, () => now)).list().map(e => e.id), ['a1'], 'on disk too')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  test('expiry at 30 days (injected clock): closed and reserved alike, each from when it entered its state', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tether-closed-'))
+    try {
+      let now = NOW
+      const h = await open(dir, () => now)
+      h.record(entry('closed', NOW))
+      h.record(entry('deleted', NOW))
+      h.record(entry('late', NOW))
+      now = NOW + 10 * DAY
+      h.delete('late', 'a')
+      now = NOW
+      h.delete('deleted', 'a')
+      now = NOW + 30 * DAY - 1
+      assert.equal(h.purge(), 0, 'a day short of nothing: nothing goes')
+      now = NOW + 30 * DAY
+      assert.equal(h.purge(), 2)
+      assert.deepEqual(h.list().map(e => e.id), ['late'], 'deleted 10 days later: 10 days more')
+      now = NOW + 40 * DAY
+      assert.equal(h.purge(), 1)
+      assert.deepEqual(h.list(), [])
+      await h.flush()
+      assert.deepEqual((await open(dir, () => now)).list(), [])
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 })

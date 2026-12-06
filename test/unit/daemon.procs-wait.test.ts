@@ -56,7 +56,7 @@ describe('wait: through tetherd', () => {
     const home = tempHome()
     homes.push(home)
     mkdirSync(procsDir(home), { recursive: true })
-    const card = (name: string): ProcCard => ({ v: 1, name, ...normalizeRecipe({ command: 'node', args: ['x.mjs'], cwd: home }), registeredBy: { kind: 'external', user: 'u' }, createdAt: '2026-12-05T10:00:00.000Z' })
+    const card = (name: string): ProcCard => ({ v: 1, name, ...normalizeRecipe({ command: 'node', args: ['x.mjs'], cwd: home }), registeredBy: { kind: 'external', user: 'u' }, createdAt: new Date().toISOString() })
     for (const n of ['web', 'api', 'db']) writeFileSync(procCardPath(home, n), JSON.stringify(card(n)))
     const daemon = await startDaemon({ home, pipe: uniquePipe(home), memoryIntervalMs: 0, connectProcHost: () => HostClient.open(uniquePipe(home)), procHostReconnectMs: 100 })
     daemons.push(daemon)
@@ -84,8 +84,9 @@ describe('wait: through tetherd', () => {
     const home = tempHome()
     homes.push(home)
     mkdirSync(procsDir(home), { recursive: true })
-    const card = (name: string): ProcCard => ({ v: 1, name, ...normalizeRecipe({ command: 'node', args: ['x.mjs'], cwd: home }), registeredBy: { kind: 'external', user: 'u' }, createdAt: '2026-12-05T10:00:00.000Z' })
-    const soon = new Date(Date.now() + 1500).toISOString()
+    const card = (name: string): ProcCard => ({ v: 1, name, ...normalizeRecipe({ command: 'node', args: ['x.mjs'], cwd: home }), registeredBy: { kind: 'external', user: 'u' }, createdAt: new Date().toISOString() })
+    // The wait must outlive tetherd's boot (about 2 s here, a second of it trying the absent host) and then run out.
+    const soon = new Date(Date.now() + 4000).toISOString()
     writeFileSync(procCardPath(home, 'api'), JSON.stringify({ ...card('api'), wait: { who: 'kai', reason: 'curto', until: soon, at: new Date().toISOString() } }))
     writeFileSync(procCardPath(home, 'db'), JSON.stringify(card('db')))
     writeFileSync(procCardPath(home, 'web'), JSON.stringify(card('web')))
@@ -104,7 +105,7 @@ describe('wait: through tetherd', () => {
 
     // expiry: refused while active, free once past
     await assert.rejects(rec.client.request({ t: 'proc-forget', name: 'api', by: ana }), /curto/)
-    await new Promise((res) => setTimeout(res, 1700))
+    await new Promise((res) => setTimeout(res, Math.max(0, Date.parse(soon) - Date.now()) + 200))
     await rec.client.request({ t: 'proc-forget', name: 'api', by: ana })
 
     // unwait by the asker

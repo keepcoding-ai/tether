@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import fs, { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
+import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { procAdoptPath, procCardPath, procEventsPath, procsDir } from '../../src/core/paths.ts'
 import { HostClient } from '../../src/procd/client.ts'
@@ -42,6 +43,8 @@ test('boot with 48 cards and long histories reads nothing synchronously and keep
   homes.push(home)
   const cwd = home
   mkdirSync(procsDir(home), { recursive: true })
+  // The cards carry fixed dates: a long retention keeps the stopped ones from expiring as the calendar moves on.
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ 'resources.retentionDays': 3650 }))
   const card = (name: string): ProcCard => ({ v: 1, name, ...normalizeRecipe({ command: 'node', args: ['x.mjs'], cwd }), registeredBy: { kind: 'external', user: 'u' }, createdAt: '2026-11-11T10:00:00.000Z' })
   const ts = (i: number): string => new Date(Date.parse('2026-11-11T10:00:00.000Z') + i * 1000).toISOString()
   let big = 0
@@ -84,8 +87,10 @@ test('boot with 48 cards and long histories reads nothing synchronously and keep
   assert.match(readFileSync(procEventsPath(home, 'proc-03'), 'utf8'), /use-declared/)
   await rec.client.request({ t: 'proc-release', name: 'proc-03', by: { as: 'kai', user: 'guga' } })
   assert.match(readFileSync(procEventsPath(home, 'proc-03'), 'utf8'), /use-released/)
+  // `proc rm` puts it in the person's reserve: off the board, its files kept (marked) until she empties it or it expires.
   await rec.client.request({ t: 'proc-forget', name: 'proc-04' })
-  assert.equal(existsSync(procCardPath(home, 'proc-04')), false)
-  assert.equal(existsSync(procEventsPath(home, 'proc-04')), false)
+  assert.match(readFileSync(procCardPath(home, 'proc-04'), 'utf8'), /"deletedAt"/)
+  assert.ok(existsSync(procEventsPath(home, 'proc-04')))
+  assert.ok(!(await rec.client.request({ t: 'proc-list' })).procs!.some((p) => p.name === 'proc-04'))
   rec.close()
 })

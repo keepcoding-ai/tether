@@ -15,6 +15,7 @@ import { activateExtensions, type ActivationResult } from '../shared/ext-activat
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../shared/ext-product.ts'
 import { chooseExtension, resolveExtensions, type ExtensionChoices } from '../shared/ext-state.ts'
 import { applyMigrations, stateOf, withState } from '../shared/ext-migrations.ts'
+import { migrateRetention } from '../shared/resource-life.ts'
 import { mainIpc, type MainIpcTransport } from '../shared/ext-ipc.ts'
 import { ConfigurationRegistry, isValidSetting, withSetting, type ExtensionsSettings, type SettingValue } from '../shared/vscode-configuration-registry.ts'
 import { DisposableStore, toDisposable } from '../shared/vscode-lifecycle.ts'
@@ -124,7 +125,11 @@ export class MainExtensionHost {
 
   /** The manifests' one-time moves of values the core kept (every extension of the index, enabled or not). */
   private migrate(): void {
-    const { file, moved } = applyMigrations(this.deps.readFile(), this.list.map(e => e.manifest))
+    const applied = applyMigrations(this.deps.readFile(), this.list.map(e => e.manifest))
+    // The browser's closed-tab expiry became the shared retention of every agent resource (app/shared/resource-life.ts).
+    const retention = migrateRetention(applied.file)
+    const file = retention.tree
+    const moved = retention.moved ? [...applied.moved, retention.moved] : applied.moved
     if (!moved.length) return
     this.deps.writeFile(file)
     this.deps.log(`extensões: configurações migradas: ${moved.join('; ')}`)

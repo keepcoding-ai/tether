@@ -268,6 +268,28 @@ test('browser gate: endpoint, keys, isolation between agents, and the conformanc
     // Only the resize fails, on purpose (rule 3): a hidden tab's viewport and full-page captures pass (E6b: the core keeps it drawing).
     assert.deepEqual(failed.map(f => f.name), ['resize (refused on purpose: the page size is the tether\'s)'], 'only the resize fails')
 
+    // ---- 3a. the tabs' lifecycle (agent-resources.ts): the agent's closed tabs, delete into the person's reserve ----
+    const resources = async (key: string | undefined, body: object, headers: Record<string, string> = {}): Promise<{ status: number; json?: any }> => {
+      const r = await fetch(`${base}/tether/resources`, { method: 'POST', headers: { 'content-type': 'application/json', ...(key ? { 'x-tether-key': key } : {}), ...headers }, body: JSON.stringify(body) })
+      return { status: r.status, ...(r.status === 200 ? { json: await r.json() } : {}) }
+    }
+    assert.equal((await resources(undefined, { op: 'closed' })).status, 401, 'no key')
+    assert.equal((await resources(KEY_A, { op: 'closed' }, { origin: 'http://evil.test' })).status, 403, 'Origin refused')
+    const closedA = (await resources(KEY_A, { op: 'closed' })).json
+    const pop = (closedA.closed as { id: string; url: string; by: string }[]).find(c => /pop\.html/.test(c.url))
+    assert.ok(pop, `A's popup closed with WebCloseTab is in A's closed tabs: ${JSON.stringify(closedA)}`)
+    assert.deepEqual((await resources(KEY_B, { op: 'closed' })).json.closed, [], 'B sees none of A\'s closed tabs')
+    assert.equal((await resources(KEY_B, { op: 'delete', closed: pop.id })).json.ok, false, 'B cannot delete A\'s closed tab')
+    assert.equal((await resources(KEY_A, { op: 'delete', closed: pop.id })).json.ok, true)
+    assert.ok(!((await resources(KEY_A, { op: 'closed' })).json.closed as { id: string }[]).some(c => c.id === pop.id), 'deleted: out of A\'s sight')
+    const twoId = (JSON.parse(await tool('WebTabs')) as { id: string; url: string }[]).find(t => /two\.html/.test(t.url))?.id
+    assert.ok(twoId, 'the agent knows its new tab by a handle')
+    assert.equal((await resources(KEY_B, { op: 'delete', tab: twoId })).json.ok, false, 'B has no tab by A\'s handle')
+    assert.equal((await resources(KEY_A, { op: 'delete', tab: twoId })).json.ok, true)
+    const afterDelete = await inBrowser(T, () => (globalThis as unknown as { __browserTabs: Tabs }).__browserTabs.registry.list())
+    assert.ok(!afterDelete.some(t => t.ownerSlotId === 'agent-a' && /two\.html/.test(t.url)), 'the open tab closed')
+    assert.ok(!((await resources(KEY_A, { op: 'closed' })).json.closed as { url: string }[]).some(c => /two\.html/.test(c.url)), 'and went to the reserve, not to A\'s closed tabs')
+
     // ---- 3b. E6, raw CDP as agent A: remappings, captures, dialogs, order, schemes ----
     const ra = await rawCdp(gate.port, KEY_A)
     const aTarget = ((await ra.call('Target.getTargets')).result.targetInfos as { targetId: string; url: string }[]).find(t => /a\.html/.test(t.url))
@@ -283,9 +305,11 @@ test('browser gate: endpoint, keys, isolation between agents, and the conformanc
     assert.deepEqual((await P('Page.bringToFront')).result, {}, 'bringToFront answered without effect')
     assert.match((await P('Storage.getCookies')).error?.message ?? '', /the Storage domain/, 'refusal names the domain')
     assert.match((await P('Network.getResponseBody', { requestId: '1' })).error?.message ?? '', /body/, 'getResponseBody refused')
-    for (const url of ['javascript:alert(1)', 'file:///C:/Windows/win.ini', 'chrome://gpu', 'devtools://devtools/bundled/inspector.html', 'view-source:http://x/', 'data:text/html,x']) {
+    for (const url of ['javascript:alert(1)', 'chrome://gpu', 'devtools://devtools/bundled/inspector.html', 'view-source:http://x/', 'data:text/html,x']) {
       assert.match((await P('Page.navigate', { url })).error?.message ?? '', /only http\(s\) and about:blank/, url)
     }
+    // A folder of this computer opens only in a new tab of its own (Target.createTarget), never by navigating a web tab.
+    assert.match((await P('Page.navigate', { url: 'file:///C:/Windows/win.ini' })).error?.message ?? '', /FILE_NEEDS_NEW_TAB/, 'file: refused in a web tab')
     // A dialog stays open, with no native box, until the agent answers it.
     ra.events.length = 0
     await P('Runtime.evaluate', { expression: `setTimeout(() => { window.__e6 = confirm('e6?') }, 10); 1` })

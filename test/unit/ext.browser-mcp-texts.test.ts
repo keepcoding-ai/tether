@@ -33,14 +33,16 @@ describe('browser: the texts the agent reads', () => {
     assert.match(on, /Tool not found/)
   })
 
-  test('instructions: the tabs the agent opens are its own to close; a tab left open is explained; closing is safe', () => {
+  test('instructions: the tabs the agent opens are its own to look after: close what will be revisited, delete what is not needed', () => {
     for (const evaluate of [false, true]) {
       const text = serverInstructions({ evaluate })
       assert.ok(text.includes(OWN_TABS), `evaluate ${evaluate}`)
     }
-    assert.match(OWN_TABS, /close each one with WebCloseTab when you finish/)
+    assert.match(OWN_TABS, /close it with WebCloseTab if you or the person will come back to it/)
+    assert.match(OWN_TABS, /delete it with WebDeleteTab if nobody needs it/)
     assert.match(OWN_TABS, /say why in the conversation/)
-    assert.match(OWN_TABS, /Closing is safe[^.]*history of closed tabs/)
+    assert.match(OWN_TABS, /reserve, where she can restore it/)
+    assert.match(OWN_TABS, /retention/)
   })
 
   test('initialize gets the instructions; any other shape comes back as given', () => {
@@ -61,6 +63,10 @@ describe('browser: the texts the agent reads', () => {
     assert.match(NAVIGATE_NEW, /localhost/)
     assert.deepEqual(out.tools[1], list.tools[1])
     assert.deepEqual(out.tools[0]!.inputSchema, { type: 'object' })
+    // The tether's own lifecycle tools join the list once, at the end (a paged list: on its last page only).
+    assert.deepEqual(out.tools.slice(2).map(t => t.name), ['WebClosedTabs', 'WebDeleteTab'])
+    assert.equal((patchToolsListResult(out) as typeof list).tools.length, 4, 'not twice')
+    assert.equal((patchToolsListResult({ tools: [], nextCursor: 'p2' }) as typeof list).tools.length, 0)
     assert.equal(patchToolsListResult(undefined), undefined)
     assert.deepEqual(patchToolsListResult({ tools: 'x' }), { tools: 'x' })
   })

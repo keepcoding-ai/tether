@@ -2,7 +2,7 @@
 // and why, a process that ends by itself (never restarted), recipe change, forget, and a tetherd restart that finds
 // the process still running in the host (closing tetherd never touches the host).
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { procCardPath } from '../../src/core/paths.ts'
@@ -126,12 +126,12 @@ describe('daemon: background processes through an in-process host', () => {
     assert.equal((await rec.client.request({ t: 'proc-info', name: 'web' })).proc!.attention, undefined)
   })
 
-  test('a command that does not exist: failed with the reason; forget removes the card', async () => {
+  test('a command that does not exist: failed with the reason; forget takes it off the list, its card kept in the reserve', async () => {
     const s = (await rec.client.request({ t: 'proc-start', name: 'ruim', recipe: { command: 'nao-existe-xyz', args: [], cwd: home } })).proc!
     assert.equal(s.status, 'failed')
     assert.match(s.error ?? '', /comando não encontrado: nao-existe-xyz/)
     await rec.client.request({ t: 'proc-forget', name: 'ruim' })
-    assert.equal(existsSync(procCardPath(home, 'ruim')), false)
+    assert.match(readFileSync(procCardPath(home, 'ruim'), 'utf8'), /"deletedAt"/)
     assert.ok(!(await rec.client.request({ t: 'proc-list' })).procs!.some((p) => p.name === 'ruim'))
   })
 

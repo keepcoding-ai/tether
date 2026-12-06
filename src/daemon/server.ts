@@ -69,6 +69,7 @@ import { osUser, ProcManager, type GuardOptions } from './proc-manager.ts'
 import { AfarCaps } from './afar-caps.ts'
 import { ownerName, ProcError, WAIT_MAX_MS, type ProcAuthor, type ProcBy } from './procs.ts'
 import { DoorHost } from './door/host.ts'
+import { retentionDaysIn, retentionMsOf } from '../../app/shared/resource-life.ts'
 import { typingOf } from './door/typing.ts'
 import { DoorError, type DoorSeams, type InputMark, type InputOrigin, type SlotCreateInput, type SlotPort } from './door/port.ts'
 
@@ -210,6 +211,9 @@ export interface DaemonOptions {
   connectProcHost?: (launch: boolean) => Promise<HostClient>
   /** How long a lost host connection is retried before its processes count as lost (default HOST_RECONNECT_MS). */
   procHostReconnectMs?: number
+  /** Tests: the clock of the processes' lifecycle (stopped and reserved expire by it) and how often the purge runs. */
+  procNow?: () => number
+  procPurgeEveryMs?: number
   /** Launch new panes in the terminal-pane host. Default: panelHostEnabled(settings), once the settings snapshot is loaded. */
   panelHost?: boolean
   /**
@@ -637,6 +641,10 @@ class DaemonImpl implements Daemon {
       onData: (name, data) => { for (const c of this.procWatchers.get(name) ?? []) this.send(c, { t: 'proc-data', name, data }) },
       watchedFromAfar: (name) => this.procWatchedFromAfar(name),
       afarCaps: this.afarCaps,
+      // The shared retention of agent resources, read from the settings snapshot at each purge.
+      retentionMs: () => retentionMsOf(retentionDaysIn(this.userSettings.get())),
+      ...(opts.procNow ? { now: opts.procNow } : {}),
+      ...(opts.procPurgeEveryMs !== undefined ? { purgeEveryMs: opts.procPurgeEveryMs } : {}),
     })
     this.door = opts.door ?? new DoorHost({ log: this.log })
     this.door.attach(this.slotPort())
@@ -715,6 +723,11 @@ class DaemonImpl implements Daemon {
   }
 
   /** Runs a process act, turning the model's refusals into replies. */
+  /** The person's app only (the reserve of agent resources): an agent's CLI or another client is refused. */
+  private appOnly(kind: string | undefined): void {
+    if (kind !== 'app') throw new RequestError('app-only', 'só o app da pessoa vê e mexe na reserva')
+  }
+
   private async procAct<T>(fn: () => Promise<T> | T): Promise<T> {
     try {
       return await fn()
@@ -2788,6 +2801,19 @@ class DaemonImpl implements Daemon {
       case 'proc-seen':
         await this.procAct(() => this.procs.seen(req.name))
         return { t: 'ok', id }
+      // The reserve is the person's: no agent sees or touches it (app/shared/resource-life.ts).
+      case 'proc-resources':
+        this.appOnly(client.kind)
+        return { t: 'ok', id, resources: this.procs.resources() }
+      case 'proc-reserved':
+        this.appOnly(client.kind)
+        return { t: 'ok', id, procs: this.procs.reservedList() }
+      case 'proc-restore':
+        this.appOnly(client.kind)
+        return { t: 'ok', id, proc: await this.procAct(() => this.procs.restore(String(req.name))) }
+      case 'proc-empty':
+        this.appOnly(client.kind)
+        return { t: 'ok', id, names: await this.procAct(() => this.procs.emptyReserved(Array.isArray(req.names) ? req.names.filter((n): n is string => typeof n === 'string') : undefined)) }
       case 'proc-attach': {
         // Watching before the host answers: output that follows the scrollback may arrive in the same read as the reply.
         const name = String(req.name)

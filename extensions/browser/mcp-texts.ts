@@ -6,8 +6,13 @@
 //     network works, why WebEvaluate / WebSavePdf answer "Tool not found", that the agent closes the tabs it opens (WebCloseTab;
 //     the person reopens them from the closed history), and what to do with a failed call (its id,
 //     WebDiagnose, `tether trace`, the debug mode);
-//   - `tools/list`: the one description that is wrong here (WebNavigate: "addresses inside the machine ... are refused").
+//   - `tools/list`: the one description that is wrong here (WebNavigate: "addresses inside the machine ... are refused"),
+//     and the tether's own tools of the tabs' lifecycle added at the end (agent-resources.ts: WebClosedTabs, WebDeleteTab;
+//     the transports answer their calls themselves).
 // Nothing else is touched. A message that is not JSON, or an answer in a shape that is not the expected, goes through as it came.
+
+import { RESOURCE_TOOLS } from './agent-resources.ts'
+import { LIFECYCLE_RULE } from '../../app/shared/resource-life.ts'
 
 /** The sentence of WebNavigate's description that is false in the tether (vendored server, TOOL_TEXTS.navigate). */
 export const NAVIGATE_OLD = 'Only public http(s) addresses are reachable; addresses inside the machine or its private network are refused.'
@@ -22,8 +27,8 @@ export interface McpTextsOptions {
 /** What to do when a call fails: keep its id, look with WebDiagnose and `tether trace`, ask for the debug mode. */
 export const FAILED_CALL = 'When a call fails, keep the call id that ends the first line of the error ("(call <id>, ..."), run WebDiagnose, and run `node "$TETHER_CLI" trace <id>` in your shell: it prints the whole timeline of that call from the logs. If that is not enough and the debug mode is off, ask the person to turn on "Modo de depuração" in the tether\'s Settings (Navegador > Depuração): it takes effect at once, with no restart, and the next failure is recorded step by step.'
 
-/** The tabs the agent opens are its own to close: closing is safe, the person opens them again from the closed history. */
-export const OWN_TABS = "The tabs you open are yours to look after: close each one with WebCloseTab when you finish what you opened it for. Leave a tab open for the person only when she needs it, and say why in the conversation. Closing is safe: she can open a closed tab again from the tether's history of closed tabs."
+/** The tabs the agent opens are its own to look after: close what someone will come back to, delete what nobody needs. */
+export const OWN_TABS = `The tabs you open are yours to look after: when you finish what you opened a tab for, close it with WebCloseTab if you or the person will come back to it (WebClosedTabs lists your closed tabs, and the person reopens them from the tether's history), or delete it with WebDeleteTab if nobody needs it any more. Leave a tab open for the person only when she needs it, and say why in the conversation. ${LIFECYCLE_RULE}`
 
 /** The server's `instructions`: whose browser this is, the local network, what is not offered and why, the tabs are the agent's to close, a failed call. */
 export function serverInstructions(o: McpTextsOptions): string {
@@ -47,13 +52,17 @@ export function patchInitializeResult(result: unknown, o: McpTextsOptions): unkn
   return { ...result, instructions: serverInstructions(o) }
 }
 
-/** The answer to `tools/list` with WebNavigate's description corrected; any tool without the old sentence is left alone. */
+/**
+ * The answer to `tools/list` with WebNavigate's description corrected (any tool without the old sentence is left alone) and the
+ * lifecycle tools of agent-resources.ts at the end (once: a server that already lists one of them keeps its own).
+ */
 export function patchToolsListResult(result: unknown): unknown {
   if (!isObject(result) || !Array.isArray(result.tools)) return result
-  return {
-    ...result,
-    tools: result.tools.map(t => (isObject(t) && typeof t.description === 'string' && t.description.includes(NAVIGATE_OLD) ? { ...t, description: t.description.replace(NAVIGATE_OLD, NAVIGATE_NEW) } : t)),
-  }
+  const tools = result.tools.map(t => (isObject(t) && typeof t.description === 'string' && t.description.includes(NAVIGATE_OLD) ? { ...t, description: t.description.replace(NAVIGATE_OLD, NAVIGATE_NEW) } : t))
+  const names = new Set(tools.map(t => (isObject(t) ? t.name : undefined)))
+  // A list that is paged: the tools go once, on the last page.
+  if (result.nextCursor === undefined) for (const t of RESOURCE_TOOLS) if (!names.has(t.name)) tools.push({ ...t })
+  return { ...result, tools }
 }
 
 /** Follows one connection: which request id asked what, so the answer can be recognized. */

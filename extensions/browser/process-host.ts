@@ -33,7 +33,8 @@ import { BrowserLife, type Need } from './lazy-life.ts'
 import { serveWake } from './wake.ts'
 import { DownloadStore } from './downloads.ts'
 import { CLOSED_HISTORY_FILE } from './closed-history.ts'
-import { keepOf, parseClosed, pruneClosed } from './closed-rules.ts'
+import { type ClosedTab, isReserved, parseClosed, pruneClosed } from './closed-rules.ts'
+import { readRetentionMs } from '../../src/core/resource-retention.ts'
 import { cookieEncryptionInForce } from './session.ts'
 import type { BrowserHello, HostWindowState } from './process-child.ts'
 
@@ -128,6 +129,12 @@ export function activateRemote(main: TetherMain, opts: { idleMs?: number; quitGr
 
   // ---- the extension's channels: registered now, handed over once the process is up ----
   const crashedInfo = (t: TabInfo, crashed: TabInfo['crashed']): TabInfo => ({ ...t, loading: false, ...(crashed ? { crashed } : {}) })
+  /** The closed history as its file holds it now, the expired left out (the process purges them when it runs). */
+  const closedFile = async (): Promise<ClosedTab[]> => {
+    let raw: unknown
+    try { raw = JSON.parse(await readFile(join(main.home, 'browser', CLOSED_HISTORY_FILE), 'utf8')) } catch { raw = undefined }
+    return pruneClosed(parseClosed(raw), Date.now(), readRetentionMs(main.home, main.userDir))
+  }
   const fallback: Record<string, Fallback> = {
     list: () => [...tabs.values()],
     get: tabId => (typeof tabId === 'string' ? tabs.get(tabId) ?? null : null),
@@ -144,15 +151,17 @@ export function activateRemote(main: TetherMain, opts: { idleMs?: number; quitGr
     // A photo from afar never starts the browser: without the process no tab is live (RR6, fio-spec 21).
     shot: () => ({ ok: false, why: 'not-shown' }),
     // The history is a file: readable without the process (never written here: the process owns that).
-    closedList: async () => {
-      let raw: unknown
-      try { raw = JSON.parse(await readFile(join(main.home, 'browser', CLOSED_HISTORY_FILE), 'utf8')) } catch { raw = undefined }
-      return pruneClosed(parseClosed(raw), Date.now(), keepOf(main.settings.get('closedHistory')))
+    closedList: async () => (await closedFile()).filter(it => !isReserved(it)),
+    reservedList: async () => (await closedFile()).filter(isReserved),
+    resourceCounts: async () => {
+      const all = await closedFile()
+      const reserved = all.filter(isReserved).length
+      return { active: tabs.size, closed: all.length - reserved, reserved }
     },
   }
   /** What the person's action needs the process for, whatever the tabs: a channel that works on state only the process has. */
   const needsProcess = (channel: string, args: unknown[]): boolean => {
-    if (channel === 'reopenClosed' || channel === 'clearClosed' || channel === 'logoutAll' || channel === 'showDownload') return true
+    if (channel === 'reopenClosed' || channel === 'clearClosed' || channel === 'restoreReserved' || channel === 'emptyReserved' || channel === 'logoutAll' || channel === 'showDownload') return true
     // These open a tab: the process starts on demand, like the neighbouring tab-opening channels.
     if (channel === 'openForPerson' || channel === 'openForAgent') return true
     if (channel === 'restore') {

@@ -11,6 +11,7 @@ import { DEFAULT_UI, DIM_LEVELS, FIXED_DESK_LABELS, TEXT_SCALE_MAX, TEXT_SCALE_M
 import { DEFAULT_OS_NOTIFY, OS_NOTIFY_LEVELS } from './os-notify.ts'
 import { DEFAULT_THEME, THEME_LABEL, THEME_SETTINGS } from './theme.ts'
 import { DEFAULT_SUSPEND, SUSPEND_ENABLED_KEY, SUSPEND_IDLE_KEY, SUSPEND_IDLE_MAX, SUSPEND_IDLE_MIN } from './suspend-settings.ts'
+import { RETENTION_DEFAULT_DAYS, RETENTION_KEY, RETENTION_MAX_DAYS, RETENTION_MIN_DAYS } from './resource-life.ts'
 
 export const CORE_SETTINGS: ConfigurationNode = {
   id: 'core',
@@ -70,6 +71,11 @@ export const CORE_SETTINGS: ConfigurationNode = {
     [SUSPEND_IDLE_KEY]: {
       type: 'number', default: DEFAULT_SUSPEND.idleMinutes, min: SUSPEND_IDLE_MIN, max: SUSPEND_IDLE_MAX, title: 'Suspender depois de (minutos)',
       description: 'Quanto tempo sem turno e sem uso antes de suspender a guia. Só vale com "Suspender guias ociosas" ligado.', section: 'Desempenho', order: 31,
+    },
+    [RETENTION_KEY]: {
+      type: 'integer', default: RETENTION_DEFAULT_DAYS, min: RETENTION_MIN_DAYS, max: RETENTION_MAX_DAYS, title: 'Guardar o que os agentes fecham ou apagam (dias)',
+      description: 'Guias do navegador, sessões de uso do computador e processos de fundo que os agentes fecharam, ou mandaram para a sua reserva ao apagar, somem sozinhos depois desses dias.',
+      section: 'Recursos dos agentes', order: 40,
     },
   },
 }
