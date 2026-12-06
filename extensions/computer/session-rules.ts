@@ -2,7 +2,7 @@
 // mold's record, the adapter over the sessions' lifecycle on the pipe (wire.ts: resources, sessions {reserved}, restore, empty,
 // release), and the rules of the replay (replay.ts): which screen each step shows, where the keys move, what the action list
 // keeps in view. Pure: the unit tests run these as they are.
-import type { PadCounts, ResourceAdapter, ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
+import type { PadCounts, PadRequest, RequestKind, ResourceAdapter, ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
 import type { ResourceCounts } from '../../app/shared/resource-life.ts'
 import { CLOSE_REASON_TEXT } from '../../app/shared/resource-lease.ts'
 import type { JournalEntry } from './journal.ts'
@@ -56,7 +56,7 @@ export function sessionRecord(s: ComputerSession, now: number): ResourceRecord {
   return {
     id: s.id, owner: s.slotId, state: s.state, title: sessionTitle(s.startedAt, now), sub: s.legacy ? `${durationText(s.lastAt - s.startedAt)} · ${LEGACY_MARK}` : durationText(s.lastAt - s.startedAt),
     at: s.state === 'deleted' ? (s.deletedAt ?? s.lastAt) : s.startedAt, badge: actionsText(s.actions),
-    sig: `${s.failures ?? 0}|${s.lastShot ?? ''}`,
+    sig: `${s.failures ?? 0}|${s.lastShot ?? ''}|${s.leaseUntil ?? ''}|${s.renewals?.length ?? 0}`,
     ...(s.state === 'closed' && s.closedBy ? { closedNote: CLOSED_BY[s.closedBy] } : {}),
   }
 }
@@ -133,3 +133,191 @@ export function scrollToShow(step: number, scrollTop: number, viewport: number, 
 
 /** The step's position line: '3 de 30'. */
 export const positionText = (step: number, count: number): string => (count <= 0 ? '0 de 0' : `${step + 1} de ${count}`)
+
+// ── The replay in plain words (M4 of the management pads) ─────────────────────────────────────────────────────────────────
+// A step of the replay is an item: one action, or a run of the same read-only action repeated ("12 capturas da tela"). Each
+// item says what the agent did in words, how it came out, and where it aimed on the image; the JSON of the log never shows.
+
+/** The tools whose consecutive runs merge into one item: they read, they change nothing on the screen. */
+const MERGING_TOOLS: ReadonlySet<string> = new Set([
+  'ComputerScreenshot', 'ComputerZoom', 'ComputerDisplays', 'ComputerCursor', 'ComputerMove', 'ComputerWait', 'ComputerElements', 'ComputerWindows',
+])
+
+/** A run of the same tool in the plural: '12 capturas da tela'. */
+const PLURAL: Record<string, string> = {
+  ComputerScreenshot: 'capturas da tela', ComputerZoom: 'ampliações da tela', ComputerDisplays: 'leituras das telas', ComputerCursor: 'leituras do cursor',
+  ComputerMove: 'movimentos do mouse', ComputerWait: 'esperas', ComputerElements: 'leituras dos elementos', ComputerWindows: 'listas de janelas',
+}
+
+type Args = Record<string, unknown>
+const strArg = (a: Args, k: string): string | undefined => (typeof a[k] === 'string' && a[k] !== '' ? a[k] as string : undefined)
+const numArg = (a: Args, k: string): number | undefined => (typeof a[k] === 'number' && Number.isFinite(a[k]) ? a[k] as number : undefined)
+/** A text of the arguments in quotes, short (the log already cut long ones as '… (N chars)'). */
+function quoted(t: string, max = 40): string {
+  const flat = t.replace(/… \(\d+ chars\)$/, '…').replace(/\s+/g, ' ')
+  return `"${flat.length > max ? `${flat.slice(0, max - 1)}…` : flat}"`
+}
+/** 'ctrl+shift+s' → 'Ctrl+Shift+S'. */
+const keysText = (keys: string): string => keys.split('+').map(k => (k.length <= 1 ? k.toUpperCase() : k.charAt(0).toUpperCase() + k.slice(1))).join('+')
+
+/** What one action did, in words: 'Clicou duas vezes', 'Digitou "olá"', 'Apertou Ctrl+S', 'Capturou a tela'. */
+export function actionWords(e: Pick<JournalEntry, 'tool' | 'args'>): string {
+  const a: Args = e.args && typeof e.args === 'object' ? e.args : {}
+  switch (e.tool) {
+    case 'ComputerScreenshot': return 'Capturou a tela'
+    case 'ComputerZoom': return 'Ampliou um trecho da tela'
+    case 'ComputerDisplays': return 'Leu as telas'
+    case 'ComputerCursor': return 'Leu a posição do cursor'
+    case 'ComputerClick': {
+      const times = numArg(a, 'times') ?? 1
+      const right = strArg(a, 'button') === 'right'
+      return `Clicou${times === 2 ? ' duas vezes' : times === 3 ? ' três vezes' : ''}${right ? ' com o botão direito' : ''}`
+    }
+    case 'ComputerMove': return 'Moveu o mouse'
+    case 'ComputerDrag': return 'Arrastou com o mouse'
+    case 'ComputerMouseDown': return 'Apertou o botão do mouse'
+    case 'ComputerMouseUp': return 'Soltou o botão do mouse'
+    case 'ComputerScroll': {
+      const dy = numArg(a, 'dy') ?? 0, dx = numArg(a, 'dx') ?? 0
+      return dy > 0 ? 'Rolou para baixo' : dy < 0 ? 'Rolou para cima' : dx !== 0 ? 'Rolou para o lado' : 'Rolou'
+    }
+    case 'ComputerType': { const t = strArg(a, 'text'); return t ? `Digitou ${quoted(t)}` : 'Digitou' }
+    case 'ComputerKey': { const k = strArg(a, 'keys'); return k ? `Apertou ${keysText(k)}` : 'Apertou uma tecla' }
+    case 'ComputerWait': {
+      const name = strArg(a, 'name'), s = numArg(a, 'seconds')
+      return name ? `Esperou por ${quoted(name)}` : s !== undefined ? `Esperou ${String(s).replace('.', ',')} s` : 'Esperou'
+    }
+    case 'ComputerElements': return 'Leu os elementos da janela'
+    case 'ComputerAct': {
+      const id = strArg(a, 'id') ?? (numArg(a, 'id') !== undefined ? `e${numArg(a, 'id')}` : undefined)
+      const verb = strArg(a, 'do') === 'set_value' ? 'Preencheu' : 'Acionou'
+      return id ? `${verb} o elemento ${id}` : `${verb} um elemento`
+    }
+    case 'ComputerWindows': return 'Listou as janelas'
+    case 'ComputerFocus': return 'Trouxe uma janela para a frente'
+    case 'ComputerOpen': { const t = strArg(a, 'target'); return t ? `Abriu ${quoted(t)}` : 'Abriu um programa' }
+    case 'ComputerClipboard': return strArg(a, 'mode') === 'write' ? 'Copiou para a área de transferência' : 'Leu a área de transferência'
+    case 'ComputerBatch': { const n = Array.isArray(a.actions) ? a.actions.length : 0; return n ? `Fez ${n} ações de uma vez` : 'Fez ações de uma vez' }
+    case 'ComputerControl': return 'Mexeu no controle do computador'
+    default: return e.tool.replace(/^Computer/, '') || 'Ação'
+  }
+}
+
+const REFUSED_WORDS: Record<string, string> = { paused: 'recusada: estava pausado', person: 'recusada: você estava usando', turn: 'recusada: outro agente estava usando' }
+const msText = (ms: number): string => (ms >= 1000 ? `${(ms / 1000).toFixed(1).replace('.', ',')} s` : `${Math.max(0, Math.round(ms))} ms`)
+
+/** The error of a failed action as a sentence: a batch's JSON gives its failed step's error; anything else, its first line. */
+export function errorWords(result: string): string {
+  const t = result.trim()
+  if (t.startsWith('{')) {
+    try {
+      const v = JSON.parse(t) as { failed?: { error?: unknown }; screenshotError?: unknown }
+      const m = typeof v.failed?.error === 'string' ? v.failed.error : typeof v.screenshotError === 'string' ? v.screenshotError : undefined
+      if (m) return m
+    } catch { /* a cut JSON: not shown */ }
+    return 'erro'
+  }
+  return t.split('\n')[0]!.slice(0, 160) || 'erro'
+}
+
+/** How an action came out: 'ok · 40 ms', 'recusada: estava pausado', 'falhou: janela sumiu'. Never the raw result. */
+export function resultWords(e: Pick<JournalEntry, 'ok' | 'refused' | 'result' | 'ms'>): string {
+  if (e.refused) return REFUSED_WORDS[e.refused] ?? 'recusada'
+  if (e.ok) return `ok · ${msText(e.ms)}`
+  return `falhou: ${errorWords(e.result ?? '')}`
+}
+
+export type ItemOutcome = 'ok' | 'failed' | 'refused'
+export const outcomeOf = (e: Pick<JournalEntry, 'ok' | 'refused'>): ItemOutcome => (e.refused ? 'refused' : e.ok ? 'ok' : 'failed')
+
+/** One step of the replay: entries `first`..`last` (oldest first), one action or a run of the same read-only one. */
+export interface ReplayItem { first: number; last: number }
+
+/** The replay's steps: consecutive successful runs of the same read-only tool merge; everything else is a step of its own. */
+export function replayItems(entries: readonly Pick<JournalEntry, 'tool' | 'ok' | 'refused'>[]): ReplayItem[] {
+  const out: ReplayItem[] = []
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i]!
+    const prev = out.at(-1)
+    const p = prev ? entries[prev.last]! : undefined
+    if (prev && p && p.tool === e.tool && MERGING_TOOLS.has(e.tool) && outcomeOf(p) === 'ok' && outcomeOf(e) === 'ok') prev.last = i
+    else out.push({ first: i, last: i })
+  }
+  return out
+}
+
+/** An item's words: the action's, or the run's count in the plural ('12 capturas da tela'). */
+export function itemWords(item: ReplayItem, entries: readonly Pick<JournalEntry, 'tool' | 'args'>[]): string {
+  const n = item.last - item.first + 1
+  const e = entries[item.last]!
+  return n > 1 ? `${n} ${PLURAL[e.tool] ?? 'ações iguais'}` : actionWords(e)
+}
+
+/**
+ * Where to mark the action on the image, in percent of the image: the step's point placed on the rectangle the frame's capture
+ * covers. Undefined: the action aimed nowhere, the capture has no rectangle, or the point lies outside it.
+ */
+export function markOf(point: JournalEntry['point'], frame: JournalEntry['frame']): { left: number; top: number } | undefined {
+  if (!point || !frame || !(frame.w > 0) || !(frame.h > 0)) return undefined
+  const left = ((point.x - frame.x) / frame.w) * 100, top = ((point.y - frame.y) / frame.h) * 100
+  if (!(left >= 0 && left <= 100 && top >= 0 && top <= 100)) return undefined
+  return { left: Math.round(left * 100) / 100, top: Math.round(top * 100) / 100 }
+}
+
+/** The speeds of "Tocando", and how long a step shows at each. */
+export const SPEEDS = [1, 2, 4] as const
+export type Speed = typeof SPEEDS[number]
+export const STEP_MS = 1200
+export const stepMsAt = (speed: Speed): number => STEP_MS / speed
+export const nextSpeed = (speed: Speed): Speed => SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]!
+export const speedText = (speed: Speed): string => `${speed}×`
+
+// ── The list: lease and the errors that stopped an agent ──────────────────────────────────────────────────────────────────
+
+/** An active session's lease in its row: the idle window by default, the asked deadline otherwise. */
+export function sessionLeaseText(s: Pick<ComputerSession, 'state' | 'leaseUntil' | 'renewals'>): string {
+  if (s.state !== 'active') return ''
+  if (s.leaseUntil === undefined) return 'devolve o controle após 5 min parado'
+  const d = new Date(s.leaseUntil)
+  const n = s.renewals?.length ?? 0
+  return `até ${pad2(d.getHours())}:${pad2(d.getMinutes())}${n > 1 ? ` · prorrogada ${n - 1}×` : ''}`
+}
+
+/** An agent whose last action failed and that did nothing since for this long is stopped on that error. */
+export const STOPPED_AFTER_MS = 60_000
+
+export const COMPUTER_REQUEST_KINDS: readonly RequestKind[] = [
+  { id: 'stopped', label: ['erro parado', 'erros parados'], title: 'Erros que pararam agentes', act: 'Ver', batch: 'Marcar como vistos' },
+]
+
+/** A request's id: the session it is about. */
+export const stoppedRequestId = (sessionId: string): string => `stop:${sessionId}`
+export const sessionOfRequest = (id: string): string | undefined => (id.startsWith('stop:') ? id.slice(5) : undefined)
+
+/**
+ * The errors that left an agent stopped: a session whose last action failed, and then nothing for STOPPED_AFTER_MS (still
+ * active), or that closed on it (the control went back, the lease ran out). One request per session, keyed by the error's
+ * words: the same error of several agents is one row in the queue. `seen`: the sessions the person already looked at.
+ */
+export function stoppedRequests(list: Iterable<ComputerSession>, now: number, seen: ReadonlySet<string>): PadRequest[] {
+  const out: PadRequest[] = []
+  for (const s of list) {
+    if (!s.lastError || seen.has(s.id) || s.state === 'deleted') continue
+    const stopped = s.state === 'active' ? now - s.lastAt >= STOPPED_AFTER_MS : s.closedBy === 'idle' || s.closedBy === 'expired'
+    if (!stopped) continue
+    const words = errorWords(s.lastError)
+    out.push({ id: stoppedRequestId(s.id), kind: 'stopped', owner: s.slotId, title: `"${words.length > 70 ? `${words.slice(0, 69)}…` : words}"`, sub: sessionTitle(s.startedAt, now), key: `err:${words.toLowerCase()}` })
+  }
+  return out
+}
+
+/** When the next active session turns stopped (the pad's one timer, while it shows); undefined: none will. */
+export function nextStopAt(list: Iterable<ComputerSession>, now: number, seen: ReadonlySet<string>): number | undefined {
+  let at: number | undefined
+  for (const s of list) {
+    if (s.state !== 'active' || !s.lastError || seen.has(s.id)) continue
+    const t = s.lastAt + STOPPED_AFTER_MS
+    if (t > now && (at === undefined || t < at)) at = t
+  }
+  return at
+}

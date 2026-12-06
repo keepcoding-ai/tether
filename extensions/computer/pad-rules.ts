@@ -125,3 +125,49 @@ export function entryView(e: JournalEntry, now: number): EntryView {
 export function padBadge(status: PadStatus): { attention: true; tooltip: string } | undefined {
   return status.mode === 'paused' ? { attention: true, tooltip: 'Uso do computador pausado' } : undefined
 }
+
+// ── "Agora": the bar's context, and the card only while an agent holds the mouse (modelo das pranchetas, item 8) ──────────
+
+/** The bar's context after the pad's name: '· knot-m7 usando', '· ninguém usando', '· pausado', '· você usando'. */
+export function barContext(state: ComputerState | null, receivedAt: number, now: number): string {
+  if (!state) return 'sem conexão'
+  if (state.control === 'paused') return 'pausado'
+  if (state.person.active) return 'você usando'
+  const v = frameView(state, receivedAt, now)
+  return v.show ? `${v.name} usando` : 'ninguém usando'
+}
+
+/** The live card: who holds the mouse, since when, doing what; undefined while no agent does. */
+export interface LiveCard { slotId: string; title: string; detail: string }
+
+/** 'há 2 min', 'agora há pouco'. */
+export function sinceText(since: number, now: number): string {
+  const min = Math.floor(Math.max(0, now - since) / 60_000)
+  if (min < 1) return 'há menos de 1 min'
+  if (min < 60) return `há ${min} min`
+  return `há ${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')} min`
+}
+
+/** What the agent is doing, in the gerund ('clicando', 'digitando'); '' when unknown. */
+const DOING: Record<string, string> = {
+  ComputerScreenshot: 'olhando a tela', ComputerZoom: 'olhando a tela de perto', ComputerClick: 'clicando', ComputerMove: 'movendo o mouse',
+  ComputerDrag: 'arrastando', ComputerMouseDown: 'segurando o botão', ComputerMouseUp: 'soltando o botão', ComputerScroll: 'rolando',
+  ComputerType: 'digitando', ComputerKey: 'apertando teclas', ComputerWait: 'esperando', ComputerElements: 'lendo a janela',
+  ComputerAct: 'agindo num elemento', ComputerWindows: 'procurando janelas', ComputerFocus: 'trazendo uma janela', ComputerOpen: 'abrindo um programa',
+  ComputerClipboard: 'usando a área de transferência', ComputerBatch: 'fazendo várias ações',
+}
+export const doingText = (tool: string | undefined): string => (tool ? DOING[tool] ?? '' : '')
+
+/**
+ * The card while an agent holds the turn: '<name> está usando o mouse e o teclado', and 'há 2 min · clicando · Ctrl+Alt+Esc
+ * para tudo'. `since`: when it started (its open session, else its turn); `tool`: its last action; `shortcut`: the global
+ * shortcut's label, if registered.
+ */
+export function liveCard(state: ComputerState | null, receivedAt: number, now: number, o: { since?: number; tool?: string; shortcut?: string | null }): LiveCard | undefined {
+  if (!state || state.control !== 'agent' || state.person.active) return undefined
+  const v = frameView(state, receivedAt, now)
+  if (!v.show) return undefined
+  const since = o.since ?? (state.turn ? state.turn.since + (receivedAt - state.now) : now)
+  const parts = [sinceText(since, now), doingText(o.tool), o.shortcut ? `${o.shortcut} para tudo` : ''].filter(Boolean)
+  return { slotId: v.slotId, title: `${v.name} está usando o mouse e o teclado`, detail: parts.join(' · ') }
+}

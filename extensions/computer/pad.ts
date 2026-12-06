@@ -1,5 +1,7 @@
-// The pad "Computador": on top, the control as the person sees it (with the agents, paused, she is using it), the global
-// shortcut's line and "Pausar" / "Retomar" on the pad's header; below, the agents' computer-use sessions on the resources mold
+// The pad "Computador": the control's state lives in the bar's context ("· ninguém usando", "· knot-m7 usando", "· pausado"),
+// with "Pausar" / "Retomar" on the pad's header; a card shows only while an agent holds the mouse (who, since when, doing what,
+// "Parar"); errors that left an agent stopped go to the requests strip (session-rules.ts stoppedRequests); below, the agents'
+// computer-use sessions on the resources mold
 // (app/renderer/resource-pad.ts): grouped by agent (its name goes to its pane), a row per session with its start, duration,
 // actions, failures in red, the last screen and "Exportar", "Liberar" per agent and the Lixeira (Restaurar, Esvaziar agora);
 // a session's detail is its replay (replay.ts). Rules in pad-rules.ts and session-rules.ts.
@@ -11,7 +13,8 @@
 //   - a re-read pushes each record through the mold's upsert, which leaves a record that shows the same alone;
 //   - a row's screen is asked only when the row is in view (ONE IntersectionObserver per pad, rooted at the list's scroller,
 //     no layout read of ours), once: the cache holds more screens than the list can have rows, so scrolling back asks nothing;
-//   - one timer for the pad's "using now" line, not one per agent.
+//   - one timer for the pad's "using now" card (its lapse, and its minutes while it shows), not one per agent; one timer for the
+//     next session that turns stopped on an error, armed only while a pad shows.
 import { createResourcePad, type ResourcePad, type ResourcePadTestView } from '../../app/renderer/resource-pad.ts'
 import type { ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
 import type { ContextMenuEntry, PadHost, PadView, TetherUi } from '../../app/renderer/ext-api.ts'
@@ -20,10 +23,14 @@ import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { ComputerLastAction, ComputerState, ComputerStatus } from './control.ts'
 import type { LogPage } from './journal.ts'
 import { PAD_ID } from './manifest.ts'
-import { exportedText, exportFailedText, PAD_EMPTY, PAD_EXPORT, PAD_EXPORTING, padBadge, padMenuRows, padStatus, type PadStatus, shortcutHint } from './pad-rules.ts'
+import { barContext, exportedText, exportFailedText, type LiveCard, liveCard, PAD_EMPTY, PAD_EXPORT, PAD_EXPORTING, padBadge, padMenuRows, padStatus, type PadStatus, shortcutHint } from './pad-rules.ts'
 import { openReplay, type ReplayHandle, type ReplayTestView } from './replay.ts'
 import type { ComputerSession } from './sessions.ts'
-import { type ComputerResourceService, computerAdapter, failuresText, SESSION_WORDS, sessionRecord, shotKey, startText } from './session-rules.ts'
+import type { PadRequest } from '../../app/renderer/resource-pad-rules.ts'
+import {
+  COMPUTER_REQUEST_KINDS, type ComputerResourceService, computerAdapter, failuresText, nextStopAt, SESSION_WORDS, sessionLeaseText, sessionOfRequest,
+  sessionRecord, shotKey, startText, stoppedRequests,
+} from './session-rules.ts'
 import {
   type ExportAnswer, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RELEASE, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME,
   REQUEST_SESSIONS, REQUEST_SHOT, REQUEST_STATUS, type ShotAnswer,
@@ -69,6 +76,12 @@ export interface PadTestView {
   label: string
   detail: string
   hint: string
+  /** The bar's context ('knot-m7 usando', 'ninguém usando'). */
+  context: string
+  /** The live card, while an agent holds the mouse. */
+  live: { title: string; detail: string } | null
+  /** The requests strip's text ('' when hidden). */
+  strip: string
   header: string[]
   /** The empty state ("Nenhum agente usou o computador ainda"). */
   empty: boolean
@@ -104,6 +117,13 @@ export class ComputerPads {
   private shotRequests = 0
   private shotKeys: string[] = []
   private readonly exporting = new Set<string>()
+  /** Each agent's last tool (event `action`): what the live card says it is doing. */
+  private readonly lastTool = new Map<string, string>()
+  /** The sessions whose stopping error the person already looked at (their request is gone). */
+  private readonly seen = new Set<string>()
+  private requests: PadRequest[] = []
+  private requestsSig = ''
+  private stopTimer: ReturnType<typeof setTimeout> | undefined
   /** The line under the pad's state about the last export (the running mark, then where it went or why it failed). */
   private exportLine = ''
   readonly adapter: ReturnType<typeof computerAdapter>
@@ -131,7 +151,7 @@ export class ComputerPads {
   register(): IDisposable[] {
     return [
       this.ui.pads.register({ id: PAD_ID, create: host => new Pad(host, this) }),
-      { dispose: () => { clearTimeout(this.reloadTimer); clearTimeout(this.statusTimer) } },
+      { dispose: () => { clearTimeout(this.reloadTimer); clearTimeout(this.statusTimer); clearTimeout(this.stopTimer) } },
     ]
   }
 
@@ -145,12 +165,13 @@ export class ComputerPads {
 
   /** The last action of each slot (request `status`): the agents' names. */
   noteLast(last: readonly ComputerLastAction[]): void {
-    for (const a of last) this.names.set(a.slotId, a.name)
+    for (const a of last) { this.names.set(a.slotId, a.name); if (!this.lastTool.has(a.slotId)) this.lastTool.set(a.slotId, a.tool) }
   }
 
   /** An agent acted (event `action`): its sessions are read again while a pad shows. */
   noteAction(a: ComputerLastAction): void {
     this.names.set(a.slotId, a.name)
+    if (this.lastTool.get(a.slotId) !== a.tool) { this.lastTool.set(a.slotId, a.tool); if (this.live()?.slotId === a.slotId) this.redraw() }
     if (!this.visible()) { this.stale = true; return }
     this.dirtySlots.add(a.slotId)
     this.scheduleReload()
@@ -165,6 +186,15 @@ export class ComputerPads {
   }
 
   status(): PadStatus { return padStatus(this.state, this.receivedAt, Date.now()) }
+  context(): string { return barContext(this.state, this.receivedAt, Date.now()) }
+  /** The live card now: the agent holding the turn, since its open session started (else its turn), doing its last tool. */
+  live(): LiveCard | undefined {
+    const slot = this.state?.turn?.slotId
+    let since: number | undefined
+    if (slot) for (const id of this.bySlot.get(slot) ?? []) { const s = this.sessions.get(id); if (s?.state === 'active') since = s.startedAt }
+    return liveCard(this.state, this.receivedAt, Date.now(), { ...(since !== undefined ? { since } : {}), ...(slot ? { tool: this.lastTool.get(slot) } : {}), shortcut: this.shortcut ?? null })
+  }
+  requestsNow(): readonly PadRequest[] { return this.requests }
   shortcutLine(): string { return shortcutHint(this.shortcut) }
   lastExport(): string { return this.exportLine }
   isLoaded(): boolean { return this.loaded }
@@ -207,6 +237,44 @@ export class ComputerPads {
   /** A pad came into view: the list is read when it never was or changed while hidden. */
   shown(): void {
     if (!this.loaded || this.stale) void this.reloadAll()
+    this.redraw()
+    this.feedRequests()
+  }
+
+  /** A pad hid: the timers that serve only what shows stop (a pad that shows again arms them). */
+  hidden(): void {
+    if (this.visible()) return
+    clearTimeout(this.stopTimer)
+    this.stopTimer = undefined
+  }
+
+  /** The person answered requests: "Ver" opens the session on its error, the batch marks them seen. */
+  answer(ids: readonly string[], batch: boolean): string | undefined {
+    const sessions = ids.map(sessionOfRequest).filter((x): x is string => x !== undefined)
+    for (const id of sessions) this.seen.add(id)
+    if (this.seen.size > 500) this.seen.delete(this.seen.values().next().value as string)
+    this.feedRequests()
+    return batch ? undefined : sessions[0]
+  }
+
+  /**
+   * The errors that stopped an agent, fed to every view's strip only when they change; one timer for the next active session
+   * that turns stopped, while a pad shows.
+   */
+  private feedRequests(): void {
+    const now = Date.now()
+    const list = stoppedRequests(this.sessions.values(), now, this.seen)
+    const sig = list.map(r => r.id).join('|')
+    if (sig !== this.requestsSig) {
+      this.requestsSig = sig
+      this.requests = list
+      for (const v of this.views) v.mold.setRequests(list)
+    }
+    clearTimeout(this.stopTimer)
+    this.stopTimer = undefined
+    if (!this.visible()) return
+    const at = nextStopAt(this.sessions.values(), now, this.seen)
+    if (at !== undefined) this.stopTimer = setTimeout(() => { this.stopTimer = undefined; this.feedRequests() }, at - now + 50)
   }
 
   add(p: Pad): void { this.views.add(p) }
@@ -270,7 +338,7 @@ export class ComputerPads {
     if (!pad) return undefined
     const s = this.status()
     return {
-      mode: s.mode, label: s.label, detail: s.detail, hint: this.shortcutLine(),
+      mode: s.mode, label: s.label, detail: s.detail, hint: this.shortcutLine(), context: this.context(),
       header: this.menu().filter((m): m is Exclude<ContextMenuEntry, 'sep'> => m !== 'sep' && !!m.pin).map(m => m.label),
       ...pad.testParts(reset),
       shots: this.shotStats(reset),
@@ -300,7 +368,11 @@ export class ComputerPads {
     for (const v of this.views) v.drawState(changed)
     clearTimeout(this.statusTimer)
     this.statusTimer = undefined
-    if (s.refreshAt !== null) this.statusTimer = setTimeout(() => this.redraw(), Math.max(0, s.refreshAt - Date.now()) + 50)
+    // The card's "há N min" moves once a minute, only while a pad shows it.
+    const now = Date.now()
+    let at = s.refreshAt
+    if (this.visible() && this.live()) at = Math.min(at ?? Infinity, now + 60_000)
+    if (at !== null) this.statusTimer = setTimeout(() => this.redraw(), Math.max(0, at - now) + 50)
   }
 
   private scheduleReload(): void {
@@ -328,6 +400,8 @@ export class ComputerPads {
       this.loaded = true
       const records = list.map(s => sessionRecord(s, now))
       for (const v of this.views) v.sync(records, ids)
+      this.feedRequests()
+      this.redraw()
     } finally {
       this.reloading = false
     }
@@ -350,6 +424,7 @@ export class ComputerPads {
         for (const id of had) this.drop(id)
         for (const v of this.views) v.syncSlot(records, had)
       }))
+      this.feedRequests()
     } finally {
       this.reloading = false
     }
@@ -387,7 +462,7 @@ function sessionRow(pads: ComputerPads, thumbs: ThumbLoader): { create(): HTMLEl
       const l1 = el('span', 'cu-sl1')
       l1.append(el('span', 'cu-start'), el('span', 'cu-dur'))
       const l2 = el('span', 'cu-sl2')
-      l2.append(el('span', 'cu-acts'), el('span', 'cu-fails'))
+      l2.append(el('span', 'cu-acts'), el('span', 'cu-fails'), el('span', 'cu-lease'))
       main.append(l1, l2)
       const exp = el('button', 'rpad-btn cu-sexport', 'Exportar')
       exp.type = 'button'
@@ -402,13 +477,16 @@ function sessionRow(pads: ComputerPads, thumbs: ThumbLoader): { create(): HTMLEl
       const [thumb, main] = box.children as unknown as HTMLElement[]
       const [l1, l2] = main!.children as unknown as HTMLElement[]
       const [start, dur] = l1!.children as unknown as HTMLElement[]
-      const [acts, fails] = l2!.children as unknown as HTMLElement[]
+      const [acts, fails, lease] = l2!.children as unknown as HTMLElement[]
       start!.textContent = startText(r.at, Date.now())
       dur!.textContent = r.sub ?? ''
       acts!.textContent = r.badge ?? ''
       const n = s?.failures ?? 0
       fails!.textContent = n > 0 ? failuresText(n) : ''
       fails!.hidden = n === 0
+      const leaseText = s ? sessionLeaseText(s) : ''
+      if (lease!.textContent !== leaseText) lease!.textContent = leaseText
+      lease!.hidden = leaseText === ''
       thumbs.bind(thumb!.firstElementChild as HTMLImageElement, s?.lastShot !== undefined ? { slotId: r.owner, name: s.lastShot } : undefined)
       thumb!.classList.toggle('is-none', s?.lastShot === undefined)
     },
@@ -468,11 +546,13 @@ class Pad implements PadView {
   private readonly host: PadHost
   private readonly pads: ComputerPads
   private readonly head = el('div', 'cu-head')
-  private readonly statusLine = el('div', 'cu-status')
-  private readonly stateName = el('span', 'cu-label')
-  private readonly detailEl = el('div', 'cu-detail')
-  private readonly hintEl = el('div', 'cu-hint')
+  private readonly liveEl = el('div', 'cu-live')
+  private readonly liveTitle = el('span', 'cu-live-title')
+  private readonly liveDetail = el('span', 'cu-live-detail')
   private readonly exportEl = el('div', 'cu-export-line')
+  private contextNow: string | undefined
+  /** The session the next replay opens on its failing action (a request's "Ver"). */
+  private openOnError: string | undefined
   private readonly emptyEl = el('div', 'cu-empty', PAD_EMPTY)
   private readonly thumbs: ThumbLoader
   private replay: { id: string; handle: ReplayHandle } | undefined
@@ -482,8 +562,15 @@ class Pad implements PadView {
     this.host = host
     this.pads = pads
     this.element.dataset.pad = PAD_ID
-    this.statusLine.append(el('span', 'cu-mark'), this.stateName)
-    this.head.append(this.statusLine, this.detailEl, this.hintEl, this.exportEl)
+    const text = el('div', 'cu-live-text')
+    text.append(this.liveTitle, this.liveDetail)
+    const stop = el('button', 'rpad-btn cu-live-stop', 'Parar')
+    stop.type = 'button'
+    stop.title = 'Pausa todos os agentes (o mesmo que Pausar)'
+    stop.addEventListener('click', () => { void pads.pause() })
+    this.liveEl.append(el('span', 'cu-live-dot'), text, stop)
+    this.liveEl.hidden = true
+    this.head.append(this.liveEl, this.exportEl)
     this.thumbs = new ThumbLoader(pads, () => this.mold.element.querySelector<HTMLElement>('.rpad-list > .rpad-scroller')!)
     this.mold = createResourcePad({
       adapter: pads.adapter, ownerLabel: o => pads.ownerLabel(o), words: SESSION_WORDS, initial: host.state, className: 'cu-rpad',
@@ -511,6 +598,11 @@ class Pad implements PadView {
       retentionDays: () => pads.retentionDays(),
       setCrumb: c => host.setCrumb?.(c),
       filterId: 'computer.pad-filter',
+      requestKinds: COMPUTER_REQUEST_KINDS,
+      onRequest: (ids, _kind, batch) => {
+        const open = pads.answer(ids, batch)
+        if (open && pads.session(open)) { this.openOnError = open; this.mold.openDetail(open) }
+      },
       onMode: m => { this.element.classList.toggle('is-inner', m !== 'list') },
     })
     this.element.append(this.head, this.emptyEl, this.mold.element)
@@ -519,20 +611,21 @@ class Pad implements PadView {
     this.exportChanged()
     const c = pads.countsNow()
     if (c) this.mold.setCounts(c)
+    if (pads.requestsNow().length) this.mold.setRequests(pads.requestsNow())
     this.drawEmpty()
     pads.shown()
   }
 
-  /** The state, its detail and the shortcut's line (texts only, set where they changed). */
+  /** The bar's context and the live card (texts only, set where they changed). */
   drawState(menuChanged: boolean): void {
-    const s = this.pads.status()
-    if (this.statusLine.dataset.mode !== s.mode) this.statusLine.dataset.mode = s.mode
-    const { label: name } = s
-    if (this.stateName.textContent !== name) this.stateName.textContent = name
-    if (this.detailEl.textContent !== s.detail) this.detailEl.textContent = s.detail
-    const hint = this.pads.shortcutLine()
-    if (this.hintEl.textContent !== hint) this.hintEl.textContent = hint
-    this.hintEl.hidden = hint === ''
+    const ctx = this.pads.context()
+    if (ctx !== this.contextNow) { this.contextNow = ctx; this.host.setContext(ctx) }
+    const card = this.pads.live()
+    this.liveEl.hidden = !card
+    if (card) {
+      if (this.liveTitle.textContent !== card.title) this.liveTitle.textContent = card.title
+      if (this.liveDetail.textContent !== card.detail) this.liveDetail.textContent = card.detail
+    }
     if (menuChanged) this.host.menuChanged()
   }
 
@@ -572,16 +665,18 @@ class Pad implements PadView {
       page: offset => this.pads.logPage(s.slotId, s.id, offset),
       cachedShot: name => this.pads.cachedShot(shotKey(s.slotId, name)),
       askShot: name => this.pads.askShot(s.slotId, name),
-      summary: { agent: this.pads.ownerLabel(s.slotId), actions: s.actions, failures: s.failures ?? 0, durationMs: s.lastAt - s.startedAt },
+      summary: { agent: this.pads.ownerLabel(s.slotId), actions: s.actions, failures: s.failures ?? 0, durationMs: s.lastAt - s.startedAt, lease: sessionLeaseText(s) || undefined },
+      startAt: this.openOnError === s.id ? 'last-failure' : 'first',
       exportSession: () => { void this.pads.exportSession(s.id) },
       exporting: this.pads.isExporting(s.id),
       keys: this.element,
     })
+    this.openOnError = undefined
     this.replay = { id: s.id, handle }
     return { dispose: () => { handle.dispose(); if (this.replay?.handle === handle) this.replay = undefined } }
   }
 
-  testParts(reset: boolean): Pick<PadTestView, 'empty' | 'exportLine' | 'view' | 'rows' | 'replay'> {
+  testParts(reset: boolean): Pick<PadTestView, 'empty' | 'exportLine' | 'view' | 'rows' | 'replay' | 'live' | 'strip'> {
     const text = (e: Element | null | undefined): string => e?.textContent ?? ''
     const rows = [...this.mold.element.querySelectorAll<HTMLElement>('.rpad-list .rpad-row')]
       .sort((a, b) => this.rowIndex(a) - this.rowIndex(b))
@@ -600,6 +695,8 @@ class Pad implements PadView {
       })
     return {
       empty: !this.emptyEl.hidden, exportLine: this.exportEl.hidden ? '' : text(this.exportEl), view: this.mold.testView(reset), rows,
+      live: this.liveEl.hidden ? null : { title: text(this.liveTitle), detail: text(this.liveDetail) },
+      strip: text(this.mold.element.querySelector('.rpad-strip:not([hidden])')),
       ...(this.replay ? { replay: this.replay.handle.testView() } : {}),
     }
   }
@@ -618,7 +715,9 @@ class Pad implements PadView {
     const was = this.visible
     this.visible = visible
     this.mold.setVisible(visible)
+    this.replay?.handle.setVisible(visible)
     if (visible && !was) this.pads.shown()
+    if (!visible && was) this.pads.hidden()
   }
 
   dispose(): void {

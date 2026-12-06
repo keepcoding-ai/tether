@@ -25,6 +25,8 @@ export const SESSION_IDLE_MS = LEASE_POLICY.computer.idleMs!
 /** The longest a session runs on the default lease. */
 export const SESSION_MAX_MS = LEASE_POLICY.computer.defaultMs!
 const SAVE_DELAY_MS = 2_000
+/** The last error kept on a session: one short line. */
+const ERROR_MAX = 160
 const SESSION_ID_RE = /^cs-[a-z0-9]{1,16}-[a-z0-9]{1,8}$/
 /** A thumbnail's file name (journal.ts names them `<epoch ms>-<n>.jpg`). */
 const SHOT_NAME_RE = /^\d+-\d+\.jpg$/
@@ -47,6 +49,8 @@ export interface ComputerSession {
   failures?: number
   /** The file name of its newest thumbnail (journal.ts), the screen the person's pad shows on its row. */
   lastShot?: string
+  /** The error of its last action when that action failed (a refusal is not one); gone with the next action that does not fail. */
+  lastError?: string
   state: SessionState
   closedAt?: number
   closedBy?: SessionEnd
@@ -117,6 +121,7 @@ export function parseSessions(raw: unknown): ComputerSession[] {
     const failures = num(o.failures)
     if (failures !== undefined && failures > 0) s.failures = Math.floor(failures)
     if (typeof o.lastShot === 'string' && SHOT_NAME_RE.test(o.lastShot)) s.lastShot = o.lastShot
+    if (typeof o.lastError === 'string' && o.lastError) s.lastError = o.lastError.slice(0, ERROR_MAX)
     for (const k of ['closedAt', 'deletedAt', 'restoredAt'] as const) { const n = num(o[k]); if (n !== undefined) s[k] = n }
     if (ENDS.includes(o.closedBy as SessionEnd)) s.closedBy = o.closedBy as SessionEnd
     const until = num(o.leaseUntil)
@@ -264,11 +269,15 @@ export class ComputerSessions {
   }
 
   /** What the action just recorded in session `id` came to: a failure counts, its thumbnail is the session's newest screen. */
-  noteResult(id: string, r: { failed: boolean; shot?: string }): void {
+  noteResult(id: string, r: { failed: boolean; shot?: string; error?: string }): void {
     const s = this.byId.get(id)
-    if (!s || (!r.failed && r.shot === undefined)) return
+    if (!s) return
+    const error = r.error !== undefined ? (r.error.slice(0, ERROR_MAX) || 'erro') : undefined
+    if (!r.failed && r.shot === undefined && s.lastError === error) return
     if (r.failed) s.failures = (s.failures ?? 0) + 1
     if (r.shot !== undefined) s.lastShot = r.shot
+    if (error !== undefined) s.lastError = error
+    else delete s.lastError
     this.save()
   }
 
