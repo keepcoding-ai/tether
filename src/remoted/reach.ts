@@ -30,7 +30,7 @@ export const PIPE_REACH = {
   // Peeking at a terminal (RR6 6.1, class `observe`): attach only with `observe` (REMOTE_OBSERVE_ARGS below), so a device
   // reads the pane and never sets its size; `resize` stays `never`. Typing from afar (RR6 6.2) is `input` below.
   'attach': 'observe', 'detach': 'observe',
-  'set-want': 'never', 'shutdown': 'never',
+  'set-want': 'never', 'set-slot-identity': 'never', 'shutdown': 'never',
   'profiles-list': 'never', 'profile-save': 'never', 'profile-delete': 'never', 'set-profile': 'never',
   'seen': 'never', 'unseen': 'never', 'desk-map': 'never', 'place-for-agent': 'never', 'habits': 'never', 'habit': 'never', 'habits-apply': 'never', 'agent-opened': 'never',
   // Tunnels (rule 4): a remote op never carries another type inside its body. An extension request that is exposed gets its

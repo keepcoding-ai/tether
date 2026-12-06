@@ -12,6 +12,9 @@ export interface PaneHint {
   cwd?: string
   profileName?: string
   unsafe?: boolean
+  /** The agent's emblem and chosen hue (SlotState), for the first paint before the daemon answers. */
+  emblem?: string
+  hue?: number
 }
 
 /** The hint the layout keeps in a pane's params (main.ts addPanel/updateHint), when there is one. */
@@ -74,11 +77,13 @@ export function hintOf(s: SlotState): PaneHint {
     cwd: s.cwd,
     ...(s.profileName ? { profileName: s.profileName } : {}),
     ...(s.unsafe ? { unsafe: true } : {}),
+    ...(s.emblem ? { emblem: s.emblem } : {}),
+    ...(s.hue !== undefined ? { hue: s.hue } : {}),
   }
 }
 
 export function sameHint(a: PaneHint | undefined, b: PaneHint): boolean {
-  return !!a && a.kind === b.kind && a.cwd === b.cwd && a.profileName === b.profileName && !!a.unsafe === !!b.unsafe
+  return !!a && a.kind === b.kind && a.cwd === b.cwd && a.profileName === b.profileName && !!a.unsafe === !!b.unsafe && a.emblem === b.emblem && a.hue === b.hue
 }
 
 /**

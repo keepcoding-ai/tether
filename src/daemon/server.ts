@@ -4,6 +4,7 @@
 import { withTabEnv } from '../core/tab-env.ts'
 import { parseSlotExt } from '../core/slot-ext.ts'
 import type { AgentNames } from '../core/agent-names.ts'
+import { chosenHue } from '../../app/shared/agent-color.ts'
 import { slotTitle } from '../../app/shared/agent-info.ts'
 import type { SlotEventKind } from './ext-api.ts'
 import { chmod, mkdir, readFile, stat as statAsync } from 'node:fs/promises'
@@ -75,6 +76,8 @@ import { DoorError, type DoorSeams, type InputMark, type InputOrigin, type SlotC
 
 /** The person's typing is written to the slot's meta at most this often. */
 const PERSON_INPUT_SAVE_MS = 60_000
+/** Longest emblem id a slot keeps (the app's ids are short: built-in names or `u-<time in base 36>`). */
+const EMBLEM_ID_MAX = 64
 
 export const DAEMON_VERSION = '0.3.8'
 
@@ -917,6 +920,9 @@ class DaemonImpl implements Daemon {
     if (slot.meta.paneRequest) s.paneRequest = slot.meta.paneRequest
     if (slot.meta.held) s.held = slot.meta.held
     if (slot.meta.want) s.want = slot.meta.want
+    if (typeof slot.meta.emblem === 'string' && slot.meta.emblem) s.emblem = slot.meta.emblem
+    const hue = chosenHue(slot.meta.hue)
+    if (hue !== undefined) s.hue = hue
     this.door.decorate(slot.meta, s)
     return s
   }
@@ -2649,6 +2655,8 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id }
       case 'rename-slot':
         return { t: 'ok', id, slot: await this.renameById(req.slotId, req.name) }
+      case 'set-slot-identity':
+        return { t: 'ok', id, slot: await this.setIdentityById(req.slotId, req.emblem, req.hue) }
       case 'shutdown': {
         this.log('shutdown requested')
         setImmediate(() => void this.close().then(() => this.onShutdown?.()))
@@ -2978,6 +2986,25 @@ class DaemonImpl implements Daemon {
     this.saveMeta(slot.meta)
     this.broadcastState(slot)
     await this.store.flush(slotMetaPath(this.home, slot.meta.slotId)) // barrier: renamed on disk before the reply
+    return this.stateOf(slot)
+  }
+
+  /** The emblem and hue the person chose for the agent: a field left out stays, `null` removes it. */
+  private async setIdentityById(slotId: unknown, emblem: unknown, hue: unknown): Promise<SlotState> {
+    const slot = this.slot(slotId)
+    if (emblem !== undefined && emblem !== null && !(typeof emblem === 'string' && emblem.length > 0 && emblem.length <= EMBLEM_ID_MAX)) throw new RequestError('bad-request', 'emblema inválido')
+    if (hue !== undefined && hue !== null && chosenHue(hue) === undefined) throw new RequestError('bad-request', 'cor inválida: inteiro de 0 a 359')
+    const meta = slot.meta
+    const before = `${meta.emblem}|${meta.hue}`
+    if (typeof emblem === 'string') meta.emblem = emblem
+    else if (emblem === null) delete meta.emblem
+    if (typeof hue === 'number') meta.hue = hue
+    else if (hue === null) delete meta.hue
+    if (`${meta.emblem}|${meta.hue}` !== before) {
+      this.saveMeta(meta)
+      this.broadcastState(slot)
+      await this.store.flush(slotMetaPath(this.home, meta.slotId)) // barrier: on disk before the reply
+    }
     return this.stateOf(slot)
   }
 

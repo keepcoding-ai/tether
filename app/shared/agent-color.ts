@@ -17,3 +17,13 @@ export function agentHue(slotId: string): number {
   for (let i = 0; i < slotId.length; i++) { h ^= slotId.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0 }
   return AGENT_HUE_FROM + (h % HUE_SPAN)
 }
+
+/** A hue the person chose for an agent (SlotMeta.hue), when `x` is one: an integer 0..359. Anything else: undefined. */
+export function chosenHue(x: unknown): number | undefined {
+  return typeof x === 'number' && Number.isInteger(x) && x >= 0 && x < 360 ? x : undefined
+}
+
+/** The hue an agent wears: the one the person chose, else the one derived from its slot id. */
+export function effectiveHue(slotId: string, chosen?: unknown): number {
+  return chosenHue(chosen) ?? agentHue(slotId)
+}

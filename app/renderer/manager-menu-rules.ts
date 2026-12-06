@@ -39,6 +39,8 @@ export const GO_PANE_LABEL = 'Ir até a guia'
 export const WAKE_DESK_LABEL = 'Despertar mesa'
 export const WAKE_PANE_LABEL = 'Despertar guia'
 export const EMBLEM_LABEL = 'Emblema…'
+/** The agent's colour ("Cor…"), right after its emblem. */
+export const HUE_LABEL = 'Cor…'
 /** The rename row of the pill ("Renomear") and of the tab ("Renomear…"). */
 export const RENAME_LABELS: readonly string[] = ['Renomear', 'Renomear…']
 const RENAME: RowRule = { ids: ['desk.rename', 'pane.rename'], label: /^Renomear…?$/ }
@@ -117,6 +119,8 @@ export interface ManagerPaneParts<E> {
     wake?: E
     /** "Emblema…", given when the pane has a tab to wear it. */
     emblem?: E
+    /** "Cor…", given when the pane is an agent's (a slot): right after "Emblema…". */
+    hue?: E
   }
 }
 
@@ -140,7 +144,8 @@ export function managerPaneEntries<E>(base: readonly E[], top: readonly E[], par
   // Where the tab menu puts it: before the menu's last group (tab-emblems.ts, showContextMenu).
   if (full.emblem !== undefined) {
     const last = rows.lastIndexOf(sep)
-    rows.splice(last < 0 ? rows.length : last, 0, ...(last < 0 ? [sep, full.emblem] : [full.emblem]))
+    const added = full.hue !== undefined ? [full.emblem, full.hue] : [full.emblem]
+    rows.splice(last < 0 ? rows.length : last, 0, ...(last < 0 ? [sep, ...added] : added))
   }
   return tidy([...rows, sep, ...parts.extra, sep, full.close, full.go], sep)
 }
@@ -182,6 +187,7 @@ const PANE_ROWS: readonly RowRule[] = [
   { ids: ['pane.rename'], label: /^Renomear/ },
   exact('pane.move', 'Mover…'),
   exact('tab.emblem', 'Emblema…'),
+  exact('tab.hue', 'Cor…'),
   { ids: ['pane.hibernate', 'tab.wake'], label: /^(Hibernar|Despertar) guia$/ },
   { ids: ['pane.mark-unread'], label: /^Marcar como / },
   { ids: [LINK_ID], label: /^Copiar link do painel$/ },
@@ -229,6 +235,7 @@ export function managerGroupedEntries<E>(
   if (groups.peek !== undefined && !known.includes(groups.peek)) known.push(groups.peek)
   if (full.wake !== undefined) known.push(full.wake)
   if (full.emblem !== undefined) known.push(full.emblem)
+  if (full.hue !== undefined) known.push(full.hue)
   for (const e of parts.extra) (groups.agent !== undefined ? agent : own).push(e)
   agent.sort((a, b) => rankOf(a, AGENT_ROWS, itemOf) - rankOf(b, AGENT_ROWS, itemOf))
   known.sort((a, b) => rankOf(a, PANE_ROWS, itemOf) - rankOf(b, PANE_ROWS, itemOf))

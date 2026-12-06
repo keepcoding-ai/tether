@@ -111,6 +111,8 @@ export interface PaneTabFacts {
   letter?: { letter: string; hue: number } | undefined
   /** The emblem the person gave an agent (an `owner` mark wears it). */
   emblemOf?: ((agent: string) => PaneEmblem | undefined) | undefined
+  /** The hue an agent wears (chosen, else automatic): an `owner` mark is drawn in it, and a new hue is a new plan. */
+  hueOf?: ((agent: string) => number) | undefined
 }
 
 // ---------- the plan ----------
@@ -124,7 +126,7 @@ export interface TabSeal { kind: '' | SlotAttention | 'routed' | 'busy'; tip: st
  */
 export type TabPlanMark =
   | Exclude<PaneTabMark, { kind: 'afar' | 'owner' }>
-  | (Extract<PaneTabMark, { kind: 'owner' }> & { emblem?: PaneEmblem })
+  | (Extract<PaneTabMark, { kind: 'owner' }> & { emblem?: PaneEmblem; hue?: number })
   | { kind: 'afar'; badge: AfarBadge }
   | { kind: 'lent'; tip: string }
 
@@ -159,7 +161,7 @@ export const MARK_ORDER: readonly TabPlanMark['kind'][] = ['unsafe', 'ronda', 'n
 export const DEFAULT_CLOSE_LABEL = 'Fechar'
 
 /** The marks to draw: one of each kind (the first), in the tab's order, without the ones that have nothing to show now. */
-export function planMarks(marks: readonly PaneTabMark[], facts: Pick<PaneTabFacts, 'lentTip' | 'emblemOf'>, now: number): TabPlanMark[] {
+export function planMarks(marks: readonly PaneTabMark[], facts: Pick<PaneTabFacts, 'lentTip' | 'emblemOf' | 'hueOf'>, now: number): TabPlanMark[] {
   const found = new Map<string, TabPlanMark>()
   if (facts.lentTip) found.set('lent', { kind: 'lent', tip: facts.lentTip })
   for (const m of marks) {
@@ -169,7 +171,8 @@ export function planMarks(marks: readonly PaneTabMark[], facts: Pick<PaneTabFact
       if (badge) found.set('afar', { kind: 'afar', badge })
     } else if (m.kind === 'owner') {
       const emblem = facts.emblemOf?.(m.agent)
-      found.set('owner', emblem ? { ...m, emblem } : m)
+      const hue = facts.hueOf?.(m.agent)
+      found.set('owner', emblem || hue !== undefined ? { ...m, ...(emblem ? { emblem } : {}), ...(hue !== undefined ? { hue } : {}) } : m)
     } else if (m.kind !== 'count' || m.count > 0) found.set(m.kind, m)
   }
   return MARK_ORDER.flatMap(k => found.get(k) ?? [])

@@ -711,14 +711,15 @@ export interface TetherUi {
     /** What the app knows of the slot behind a pane (see PaneSlotFacts); undefined for a pane with no slot. */
     slotFacts(paneId: string): PaneSlotFacts | undefined
     /**
-     * The emblem the PERSON put on the tab of a pane ("Emblema…"), as the tab shows it (an edited emblem under its new name;
-     * undefined for none, an unknown id or a hidden built-in). Not to be confused with `emblems`, the marks of extensions. It
-     * reads the pane's params, so it works for a pane of any desk, the drawer or a live frames pad, visible or not.
+     * The emblem the PERSON put on a pane or agent ("Emblema…"), as the tab shows it (an edited emblem under its new name;
+     * undefined for none, an unknown id or a hidden built-in). Not to be confused with `emblems`, the marks of extensions. An
+     * agent's emblem lives in its slot, so it answers for an agent with no tab too; a pane with no slot keeps it in its params.
+     * It works for a pane of any desk, the drawer or a live frames pad, visible or not.
      */
     personEmblem(paneId: string): PaneEmblem | undefined
     /**
-     * Opens the tab's own "Emblema…" popover (the same one the tab menu opens) for a pane, at page coordinates. The emblem belongs
-     * to the tab: a pane with no tab (an agent running with no pane) opens nothing.
+     * Opens the "Emblema…" popover (the same one the tab menu opens) for a pane or an agent, at page coordinates. An agent's
+     * emblem lives in its slot: an agent running with no pane opens it too; an unknown id opens nothing.
      */
     emblemMenu(paneId: string, x: number, y: number): void
     /**

@@ -4,7 +4,7 @@
 //     terminal seal's rules: it goes out when the pane is seen, unless it is sticky (it only goes out when its owner
 //     resolves it), several seals on a pane live together and with the terminal's own, and they go with their owner.
 
-import { agentHue } from '../shared/agent-color.ts'
+import { hueOf } from './agent-hue.ts'
 
 /** What a terminal's seal says (the slot's `attention`). */
 export type SlotAttention = 'done' | 'waiting'
@@ -173,7 +173,7 @@ export function attentionLines(terminal: SlotAttention | undefined, messages: re
 /** The mark of an attention the daemon sent to an agent owner instead of the person (`SlotState.attentionFor`). */
 export interface RoutedAttention {
   value: SlotAttention
-  /** The owner's hue (agentHue of its slot id): the mark is drawn in the owner's colour. */
+  /** The owner's hue (hueOf its slot id: chosen, else automatic): the mark is drawn in the owner's colour. */
   hue: number
   tooltip: string
 }
@@ -192,5 +192,5 @@ export function routedAttention(
   const r = s?.attentionFor
   if (!r || personLevel) return undefined
   const name = ownerName(r.slotId) || r.slotId
-  return { value: r.value, hue: agentHue(r.slotId), tooltip: r.value === 'waiting' ? `Esperando ${name}` : `Terminou, para ${name}` }
+  return { value: r.value, hue: hueOf(r.slotId), tooltip: r.value === 'waiting' ? `Esperando ${name}` : `Terminou, para ${name}` }
 }
