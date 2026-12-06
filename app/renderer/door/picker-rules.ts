@@ -4,10 +4,24 @@
 import type { PickItem, PickManySpec, PickSpec } from '../ext-api.ts'
 import { fuzzyMatch, highlightRuns } from '../fuzzy.ts'
 import { engineOf as pickEngine } from '../agent-ui.ts'
+import { PANE_STATE_TEXT, type PaneState } from '../../shared/pane-state.ts'
 
 /** True when some row names an engine: the list is of agents, so every row reserves the engine column and the emblem slot. */
 export function hasEngineColumn<T>(items: readonly PickItem<T>[], featured?: PickItem<T>): boolean {
   return featured?.engine !== undefined || items.some(i => i.engine !== undefined)
+}
+
+/** True when some row carries a state: every row then reserves the state's column at its right end. */
+export function hasStateColumn<T>(items: readonly PickItem<T>[], featured?: PickItem<T>): boolean {
+  return featured?.state !== undefined || items.some(i => i.state !== undefined)
+}
+
+/**
+ * How a row draws its state: the mark's class (`pk-state <state>`, a coloured dot), the moon icon in place of the dot for a
+ * sleeper, whether the whole row is dimmed, and the words (hint and aria-label): "espera você", "trabalhando", "livre", "hibernando".
+ */
+export function stateMark(state: PaneState): { className: string; icon?: 'moon'; dim: boolean; title: string } {
+  return { className: `pk-state ${state}`, ...(state === 'asleep' ? { icon: 'moon' as const } : {}), dim: state === 'asleep', title: PANE_STATE_TEXT[state] }
 }
 
 /** Rows moved by PageUp and PageDown. */
@@ -52,6 +66,13 @@ export function rankPicks<T>(featured: PickItem<T> | undefined, items: readonly 
   if (groupAt.size > 1) {
     const at = ranked.map((r, i) => ({ r, i }))
     at.sort((a, b) => groupAt.get(a.r.row.item.group)! - groupAt.get(b.r.row.item.group)! || a.i - b.i)
+    ranked.splice(0, ranked.length, ...at.map(x => x.r))
+  }
+  // Nothing typed: inside each group the awake rows come before the asleep ones (stable, so the list's order stays within each).
+  if (query.trim() === '' && ranked.some(r => r.row.item.state === 'asleep')) {
+    const at = ranked.map((r, i) => ({ r, i }))
+    const g = (r: { row: PickRow<T> }): number => groupAt.get(r.row.item.group) ?? 0
+    at.sort((a, b) => g(a.r) - g(b.r) || Number(a.r.row.item.state === 'asleep') - Number(b.r.row.item.state === 'asleep') || a.i - b.i)
     ranked.splice(0, ranked.length, ...at.map(x => x.r))
   }
   for (const r of ranked) rows.push(r.row)

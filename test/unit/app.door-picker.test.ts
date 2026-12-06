@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DoorHost } from '../../app/renderer/door/host.ts'
 import { engineOf, registerAgentUi } from '../../app/renderer/agent-ui.ts'
-import { confirmText, foldKey, groupHeading, hasEngineColumn, headingName, manyChosen, manyCount, manyFooter, manyOptions, moveLine, moveSelection, numberedRow, orderedItems, pickLines, rankPicks, reselect, reselectLine, runList, runMany, runSteps, spotOf, toggleMark, PICK_PAGE, type Ask, type AskContext, type PickAnswer, type PickHeading, type PickLine } from '../../app/renderer/door/picker-rules.ts'
+import { confirmText, foldKey, groupHeading, hasEngineColumn, hasStateColumn, stateMark, headingName, manyChosen, manyCount, manyFooter, manyOptions, moveLine, moveSelection, numberedRow, orderedItems, pickLines, rankPicks, reselect, reselectLine, runList, runMany, runSteps, spotOf, toggleMark, PICK_PAGE, type Ask, type AskContext, type PickAnswer, type PickHeading, type PickLine } from '../../app/renderer/door/picker-rules.ts'
 import type { PickItem, PickSpec } from '../../app/renderer/ext-api.ts'
 
 const it = (value: string, label = value, detail?: string): PickItem<string> => ({ value, label, ...(detail ? { detail } : {}) })
@@ -314,5 +314,24 @@ describe('K1.6: groups and the number keys', () => {
     assert.equal(numberedRow('2', 'k', 5), undefined, 'with text in the filter the key types')
     assert.equal(numberedRow('a', '', 5), undefined)
     assert.equal(numberedRow('9', '', 20), 8)
+  })
+
+  test('state: the awake rows come before the asleep ones inside each group while nothing is typed; a query ranks as before', () => {
+    const st = (v: string, state: PickItem<string>['state'], group: string): PickItem<string> => ({ value: v, label: v, state, group })
+    const items = [st('a-dorme', 'asleep', 'G1'), st('b-livre', 'idle', 'G1'), st('c-dorme', 'asleep', 'G2'), st('d-ocupado', 'busy', 'G2'), st('e-espera', 'waiting', 'G1')]
+    assert.deepEqual(rankPicks(undefined, items, '').map(r => r.item.value), ['b-livre', 'e-espera', 'a-dorme', 'd-ocupado', 'c-dorme'], 'groups keep their order; asleep last inside each')
+    assert.deepEqual(rankPicks(undefined, [st('x', 'asleep', 'G'), st('y', 'idle', 'G')].map(i => ({ ...i, group: undefined })), '').map(r => r.item.value), ['y', 'x'], 'also in a list with no groups')
+    assert.deepEqual(rankPicks(undefined, items, 'dorme').map(r => r.item.value), ['a-dorme', 'c-dorme'], 'with a query the ranking decides')
+  })
+
+  test('state: the mark carries the state class, the moon and the dim only for the sleeper, and the words as hint; the column is reserved by any row', () => {
+    assert.deepEqual(stateMark('busy'), { className: 'pk-state busy', dim: false, title: 'trabalhando' })
+    assert.deepEqual(stateMark('waiting'), { className: 'pk-state waiting', dim: false, title: 'espera você' })
+    assert.deepEqual(stateMark('idle'), { className: 'pk-state idle', dim: false, title: 'livre' })
+    assert.deepEqual(stateMark('asleep'), { className: 'pk-state asleep', icon: 'moon', dim: true, title: 'hibernando' })
+    const plain: PickItem<string> = { value: 'p', label: 'p' }
+    assert.equal(hasStateColumn([plain]), false)
+    assert.equal(hasStateColumn([plain, { ...plain, state: 'idle' }]), true)
+    assert.equal(hasStateColumn([plain], { ...plain, state: 'busy' }), true, 'the featured row counts')
   })
 })

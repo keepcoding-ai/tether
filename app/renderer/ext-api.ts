@@ -35,6 +35,7 @@ import type { TabMenuGroup } from './tab-menu-groups.ts'
 import type { ProfileOption } from './profile-options.ts'
 import type { AttentionHandle, AttentionRaise, Badge } from './seal-rules.ts'
 import type { Brand } from '../shared/brand.ts'
+import type { PaneState } from '../shared/pane-state.ts'
 import type { HueName } from '../shared/palette.ts'
 import type { StatusHandle, StatusItem } from './status-rules.ts'
 import type { SurfaceBinding } from './surface-host.ts'
@@ -547,6 +548,12 @@ export interface PickItem<T> {
    * matches that name. A list where some row has it reserves the column (and the emblem's slot) in every row.
    */
   engine?: string
+  /**
+   * The state of the agent the row stands for (app/shared/pane-state.ts). Drawn at the row's RIGHT end: a coloured dot, or the
+   * moon and a dimmed row for 'asleep', with the state's words as the hint. A list where some row has it reserves the column.
+   * With no query typed, the awake rows come before the asleep ones inside each group.
+   */
+  state?: PaneState
   icon?: string
   /** One character drawn in the row's icon place, in the row's hue (an agent's initial: "A", "K"); longer text is cut to its first character. Wins over `icon`. */
   letter?: string

@@ -9,7 +9,7 @@
 import type { PickItem, PickManySpec, PickSpec } from '../ext-api.ts'
 import { engineOf as pickEngine } from '../agent-ui.ts'
 import { normalizeHue } from './desk-seal-rules.ts'
-import { PICK_NUMBERED, confirmText, foldKey, hasEngineColumn, groupHeading, headingName, manyChosen, manyCount, manyFooter, moveLine, numberedRow, orderedItems, pickLines, rankPicks, reselectLine, runList, runMany, runSteps, spotOf, toggleMark, type Ask, type AskContext, type PickAnswer, type PickHeading, type PickLine, type PickRow, type PickSpot } from './picker-rules.ts'
+import { PICK_NUMBERED, confirmText, foldKey, hasEngineColumn, hasStateColumn, stateMark, groupHeading, headingName, manyChosen, manyCount, manyFooter, moveLine, numberedRow, orderedItems, pickLines, rankPicks, reselectLine, runList, runMany, runSteps, spotOf, toggleMark, type Ask, type AskContext, type PickAnswer, type PickHeading, type PickLine, type PickRow, type PickSpot } from './picker-rules.ts'
 
 /** The icon for a name the app has; undefined for one it does not (the row then draws without one). */
 type MakeIcon = (name: string) => SVGSVGElement | undefined
@@ -213,6 +213,7 @@ export class Picker {
         empty.hidden = true
         const numbered = input.value === '' && !many
         const agentList = hasEngineColumn(items, spec.featured)
+        const stateColumn = hasStateColumn(items, spec.featured)
         let headings = 0
         lines.forEach(line => {
           if (line.kind === 'group') {
@@ -267,6 +268,17 @@ export class Picker {
           else {
             li.append(ic, text)
             if (row.item.emblem && makeBadge) li.append(makeBadge(row.item.emblem))
+          }
+          // A list with states: the state at the right end, in a column of its own (the identity stays at the left).
+          if (stateColumn) {
+            const st = document.createElement('span')
+            if (row.item.state) {
+              const m = stateMark(row.item.state)
+              st.className = m.className; st.title = m.title; st.setAttribute('role', 'img'); st.setAttribute('aria-label', m.title)
+              if (m.icon) { const g = icons(m.icon); if (g) st.append(g) }
+              if (m.dim) li.classList.add('asleep')
+            } else { st.className = 'pk-state'; st.setAttribute('aria-hidden', 'true') }
+            li.append(st)
           }
           add(li)
           els.push(li)

@@ -3,6 +3,7 @@
 // membro, moderador, calado).
 import { agentHue } from '../../../app/shared/agent-color.ts'
 import type { DialogSpec } from '../../../app/shared/dialog.ts'
+import { paneStateOf, type PaneState, type PaneStateFacts } from '../../../app/shared/pane-state.ts'
 import type { PaneEmblem, PickItem, PickSpec } from '../../../app/renderer/ext-api.ts'
 import type { ChannelSummary, MemberInfo } from '../daemon/requests.ts'
 import { GROUP_IDS, GROUP_LABELS, channelGroupFolds, createGroupFolds, groupChannels, type GroupFolds, type GroupId } from './channel-groups.ts'
@@ -135,6 +136,8 @@ export interface JoinContext {
   removed?: ReadonlySet<string>
   /** The queue's desks in order; a sleeping one marks its agents "mesa dormindo". */
   desks?: readonly { id: string; asleep: boolean }[]
+  /** What the desks' tree says of each pane, by pane (= agent slot) id: attention, busy, asleep, exited. The sleep of a desk comes from `desks`. */
+  panes?: ReadonlyMap<string, Omit<PaneStateFacts, 'deskAsleep'>>
 }
 
 export const JOIN_GROUP = { drawer: 'Gaveta e blocos', noDesk: 'Sem mesa', stopped: 'Parados' } as const
@@ -172,9 +175,19 @@ export function joinItems(agents: readonly AgentChoice[], inside: ReadonlySet<st
     ...(a.placed === false && a.alive ? [JOIN_MARK.noDesk] : []),
     ...(!a.alive ? [JOIN_MARK.stopped] : []), ...(asleepDesk(a) ? [JOIN_MARK.asleep] : []),
   ]
+  // The state the picker shows at the row's right end: the pane's own facts and its desk's sleep. A stopped agent that is not asleep
+  // says "parado" in the detail instead; an agent no pane shows has no facts, so it says nothing.
+  const stateOf = (a: AgentChoice): PaneState | undefined => {
+    const facts = ctx.panes?.get(a.slotId)
+    if (!facts && !asleepDesk(a)) return undefined
+    const v = paneStateOf({ ...facts, deskAsleep: asleepDesk(a) })
+    return v.mark === 'ended' ? undefined : v.state
+  }
   const row = (a: AgentChoice): PickItem<string> => {
     const m = marks(a)
+    const state = stateOf(a)
     return {
+      ...(state ? { state } : {}),
       value: a.slotId, label: agentLabel(a), engine: a.kind, letter: a.name.charAt(0).toUpperCase() || '?', hue: agentHue(a.slotId),
       ...(m.length > 0 ? { detail: m.join(' · ') } : {}), group: groupOf(a), ...emblemField(a.slotId, emblemOf),
     }
