@@ -4,6 +4,7 @@
 import { agentTable } from './agent-ui.ts'
 import { svgNode } from './svg-node.ts'
 import { BRAND } from '../shared/brand.ts'
+import { PAD_DOCKED_SVG, PAD_FLOATING_SVG } from './pad-dock.ts'
 import arrowsClockwise from '@phosphor-icons/core/assets/regular/arrows-clockwise.svg'
 import squaresFour from '@phosphor-icons/core/assets/regular/squares-four.svg'
 import arrowsInLineVertical from '@phosphor-icons/core/assets/regular/arrows-in-line-vertical.svg'
@@ -345,6 +346,9 @@ const SVG = {
   'monitor-fill': monitorFill,
   // The product's monogram (brand/assets/app/mask.json, 24x24 currentColor): the Bridge's status icon wears it.
   'brand': BRAND.icon,
+  // A pad's dock action (pad-dock.ts): its icon shows the state, docked or floating, in Phosphor's regular frame.
+  'pad-docked': PAD_DOCKED_SVG,
+  'pad-floating': PAD_FLOATING_SVG,
 } as const
 
 export type IconName = keyof typeof SVG
