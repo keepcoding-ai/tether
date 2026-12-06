@@ -169,11 +169,11 @@ test('computer pad: sessions by agent, the replay, export, release and the Lixei
     v = await until('the replay at its first action', async () => { const x = await pad(); return x.view.mode === 'detail' && x.replay && !x.replay.loading && x.replay.frameLoaded && x.replay.listRows > 0 ? x : undefined })
     assert.equal(v.view.crumb, await win.textContent(`${PAD} .rpad-row[data-key="${inView}"] .rpad-title`), 'the trail names the session')
     let r = v.replay!
-    assert.deepEqual([r.count, r.step, r.position, r.frame, r.tool], [25, 0, '1 de 25', session.shots[0], 'Captura da tela'])
+    assert.deepEqual([r.count, r.step, r.position, r.frame, r.words], [25, 0, '1/25', session.shots[0], 'Capturou a tela'])
     assert.ok(r.listRows > 0 && r.listRows < 25, `the action list holds ${r.listRows} rows`)
     await win.locator(`${PAD} .cu-rp-next`).click()
     r = (await until('next', async () => { const x = await pad(); return x.replay?.step === 1 ? x : undefined })).replay!
-    assert.deepEqual([r.frame, r.from, r.tool, r.text], [session.shots[0], 'Tela da ação 1', 'Clique', 'feito 1'])
+    assert.deepEqual([r.frame, r.words, r.result], [session.shots[0], 'Clicou', 'ok · 41 ms'])
     await win.keyboard.press('ArrowRight')
     await until('→', async () => (await pad()).replay?.step === 2)
     await win.locator(`${PAD} .cu-rp-prev`).click()
@@ -182,14 +182,15 @@ test('computer pad: sessions by agent, the replay, export, release and the Lixei
     await until('←', async () => (await pad()).replay?.step === 0)
     await win.keyboard.press('End')
     r = (await until('End', async () => { const x = await pad(); return x.replay?.step === 24 && x.replay.frameLoaded && x.replay.current === 24 ? x : undefined })).replay!
-    assert.deepEqual([r.frame, r.from, r.current], [session.shots[2], '', 24])
+    assert.deepEqual([r.frame, r.current], [session.shots[2], 24])
     await win.locator(`${PAD} .cu-rp-row[data-step="23"]`).click()
     r = (await until('a click on the list', async () => { const x = await pad(); return x.replay?.step === 23 ? x : undefined })).replay!
-    assert.deepEqual([r.outcome, r.text, r.frame], ['failed', 'Falhou: janela sumiu', session.shots[1]])
-    // The scrubber (the timeline) jumps: the list follows, its row 5 comes into view.
-    await win.locator(`${PAD} .cu-rp-scrub`).fill('5')
-    r = (await until('a refusal, by the scrubber', async () => { const x = await pad(); return x.replay?.step === 5 && x.replay.current === 5 ? x : undefined })).replay!
-    assert.deepEqual([r.outcome, r.text], ['refused', 'Recusada: estava pausado'])
+    assert.deepEqual([r.outcome, r.result, r.frame], ['failed', 'falhou: janela sumiu', session.shots[1]])
+    // The progress bar jumps: the list follows, its row 5 comes into view.
+    const barBox = (await win.locator(`${PAD} .cu-rp-bar`).boundingBox())!
+    await win.locator(`${PAD} .cu-rp-bar`).click({ position: { x: barBox.width * (5.5 / 25), y: barBox.height / 2 } })
+    r = (await until('a refusal, by the progress bar', async () => { const x = await pad(); return x.replay?.step === 5 && x.replay.current === 5 ? x : undefined })).replay!
+    assert.deepEqual([r.outcome, r.result], ['refused', 'recusada: estava pausado'])
     if (stubbed) {
       await win.locator(`${PAD} .cu-rp-export`).click()
       v = await until('exported from the replay', async () => { const x = await pad(); return /^Sessão exportada/.test(x.exportLine) ? x : undefined })
@@ -221,7 +222,7 @@ test('computer pad: sessions by agent, the replay, export, release and the Lixei
     await earlier.hover()
     await earlier.locator('[data-act="view"]').click()
     v = await until('its replay', async () => { const x = await pad(); return x.replay && !x.replay.loading ? x : undefined })
-    assert.deepEqual([v.replay!.count, v.replay!.text], [3, 'velho 0'])
+    assert.deepEqual([v.replay!.count, v.replay!.words], [3, 'Clicou'])
     await win.keyboard.press('Escape')
     await until('back in the closed view again', async () => (await pad()).view.mode === 'closed')
     await win.keyboard.press('Escape')

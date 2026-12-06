@@ -17,6 +17,10 @@ export interface SeedSession {
   shotsAt?: readonly number[]
   /** How the session closed (default 'agent'). */
   closedBy?: string
+  /** Steps (0-based) of screen-changing actions with the record's own capture after them: a click at a point, its screen. */
+  autoAt?: readonly number[]
+  /** The error of its last action, when that action failed (an error that left the agent stopped). */
+  lastError?: string
 }
 
 export interface SeededSession extends SeedSession { id: string; shots: string[]; lastShot?: string }
@@ -37,10 +41,12 @@ export function seedSessions(home: string, list: readonly SeedSession[]): Seeded
     for (let i = 0; i < s.actions; i++) {
       const failed = s.failAt?.includes(i) ?? false
       const refused = s.refusedAt?.includes(i) ?? false
-      const shot = s.shotsAt?.includes(i) ? shotName() : undefined
+      const auto = s.autoAt?.includes(i) ?? false
+      const shot = s.shotsAt?.includes(i) || auto ? shotName() : undefined
       if (shot) shots.push(shot)
       mine.push(JSON.stringify({
-        at: s.startedAt + i * ACTION_GAP_MS, tool: shot ? 'ComputerScreenshot' : 'ComputerClick', args: shot ? {} : { x: i, y: 2 * i },
+        at: s.startedAt + i * ACTION_GAP_MS, tool: shot && !auto ? 'ComputerScreenshot' : 'ComputerClick', args: shot && !auto ? {} : { x: i, y: 2 * i },
+        ...(auto ? { point: { x: 200 + 150 * i, y: 300 + 60 * i }, frame: { x: 0, y: 0, w: 1920, h: 1080 }, auto: true } : {}),
         ok: !failed && !refused, result: failed ? 'janela sumiu' : refused ? 'pausado' : `feito ${i}`, ms: 40 + i, control: refused ? 'paused' : 'agent',
         ...(refused ? { refused: 'paused' } : {}), ...(shot ? { shots: [shot] } : {}), session: id,
       }))
@@ -52,7 +58,7 @@ export function seedSessions(home: string, list: readonly SeedSession[]): Seeded
     const failures = (s.failAt?.length ?? 0) + (s.refusedAt?.length ?? 0)
     return {
       id: s.id, slotId: s.slotId, name: s.name, startedAt: s.startedAt, lastAt, actions: s.actions, state: 'closed', closedAt: lastAt + 1000, closedBy: s.closedBy ?? 'agent',
-      ...(failures ? { failures } : {}), ...(s.lastShot ? { lastShot: s.lastShot } : {}),
+      ...(failures ? { failures } : {}), ...(s.lastShot ? { lastShot: s.lastShot } : {}), ...(s.lastError ? { lastError: s.lastError } : {}),
     }
   })
   mkdirSync(join(home, 'computer', 'log'), { recursive: true })
