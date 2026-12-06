@@ -2,7 +2,7 @@
 // tree "Tether" on the right, with "Fechadas" at its foot ("Sistema" is the pane's own: system-view.ts). Each paint replaces its host's children;
 // rows carry `data-target` (`<kind>:<id>`) and the pane handles the clicks and keys in one place (pane.ts).
 import { ICON_NAMES, icon, type IconName } from '../../../app/renderer/icons.ts'
-import { identityMark, identityOf, identityView, type IdentityInput } from '../../../app/renderer/agent-identity.ts'
+import { identityMark, identityOf, identityView, markOf, type IdentityInput } from '../../../app/renderer/agent-identity.ts'
 import type { MemberRow } from '../../channels/renderer/view-model.ts'
 import { formatAgo } from '../../../app/renderer/sessions-rules.ts'
 import { HUE_LABELS } from '../../../app/renderer/emblem-rules.ts'
@@ -360,16 +360,6 @@ function waitRow(item: WaitingItem, ctx: ColumnsContext, paneIcon: (id: string) 
   }
 }
 
-/** The person's initial of an owner, in a hue of its own (the same name, the same hue). */
-function ownerInitial(name: string, seed: string): HTMLElement {
-  const s = el('span', 'rg-ef-who', [...(name.trim() || '?')][0]!.toUpperCase())
-  let h = 0
-  for (const ch of seed || name) h = (h * 31 + ch.charCodeAt(0)) >>> 0
-  s.style.setProperty('--rg-ef-hue', String(h % 360))
-  s.title = name ? `dono: ${name}` : 'sem dono'
-  return s
-}
-
 /**
  * An effort's line, the same in "Frentes" and in "Favoritos" (which adds the status, `status`): the row carries
  * `data-target="effort:<id>"` (pane.ts has its gestures); the buttons open the effort's tab and put the star on its channel.
@@ -390,7 +380,10 @@ function effortLine(e: EffortRow, ctx: ColumnsContext, status = false): HTMLElem
     'Enter faz o mesmo que o clique · Espaço espia',
     ...(tab ? ['O botão ao lado abre a guia'] : []),
   ].join('\n')
-  r.append(ownerInitial(e.ownerName, e.owner), el('span', 'rg-t', e.title))
+  // The owner is drawn by the shared identity (its letter in the hue the person chose, or its emblem), no engine: an effort only knows its slot.
+  const own = markOf(identityOf({ kind: '', name: e.ownerName || '?', seed: e.owner }))
+  own.title = e.ownerName ? `dono: ${e.ownerName}` : 'sem dono'
+  r.append(own, el('span', 'rg-t', e.title))
   if (e.decisions > 0) {
     const q = el('span', 'rg-qm', '?')
     q.title = e.decisions === 1 ? '1 decisão sua' : `${e.decisions} decisões suas`
