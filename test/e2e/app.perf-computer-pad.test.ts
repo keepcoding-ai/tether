@@ -1,10 +1,13 @@
 // E2E bench of the pad "Computador" on the resources mold (extensions/computer/pad.ts), against the real app (hidden window,
 // private home and pipe, its own tetherd): 300 sessions of 30 actions (6 agents × 50, written into the home before the app
-// opens, each with two screens). The checks are COUNTS per gesture, independent of the machine:
-//   A. rows in the pad's DOM ≤ 2 × the rows its viewport shows, with every group open, at the top, the middle and the end;
-//   B. the screens asked of the daemon are those of rows in view only (not the overscan, not the rest of the list), each once:
-//      scrolling back to the top asks none again (the cache holds more screens than the list has rows);
-//   C. the replay of a session of 30 actions holds a window of its action list, and asks one screen per step shown.
+// opens, each with two screens). Seeded sessions are closed ones: the list shows only what is open (none), and the 300 live
+// in the closed view (the footer's "Fechados"), a virtual list of its own. The checks are COUNTS per gesture, independent
+// of the machine:
+//   A. the closed view: rows in its DOM ≤ 2 × the rows its viewport shows, at the top, the middle and the end, each with its
+//      "Ver" and ✕;
+//   B. the closed view asks the daemon for no screen (its rows carry none), however far it is scrolled;
+//   C. the replay of a session of 30 actions (its row's "Ver") holds a window of its action list, and asks one screen per
+//      step shown; Esc goes back to the closed view where it was.
 // Times (the pad's first fill, the gestures) are printed, never asserted.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -30,7 +33,7 @@ declare const window: {
 
 const pipe = `\\\\.\\pipe\\tether-perf-cupad-${process.pid}`
 const PAD = '[data-pad="computer.control"]'
-const SCROLLER = `${PAD} .rpad-list > .rpad-scroller`
+
 const AGENTS = 6, PER_AGENT = 50, ACTIONS = 30
 
 async function until<T>(what: string, fn: () => Promise<T | undefined | false>, ms = 20_000): Promise<T> {
@@ -67,79 +70,59 @@ test('perf: the Computador pad with 300 sessions keeps the DOM and the screens t
     const jpeg = await app.evaluate(({ nativeImage }) => nativeImage.createFromBitmap(Buffer.alloc(16 * 9 * 4, 180), { width: 16, height: 9 }).toJPEG(80).toString('base64'))
     writeShots(home, seeded, jpeg)
     const pad = async (reset = false): Promise<PadTestView> => (await win.evaluate(r => window.__tether.computerPad(r), reset))!
-    /** The screens' keys of the session rows that intersect the viewport now (read in the page, for the check only). */
-    const inViewKeys = (): Promise<string[]> => win.evaluate(sel => {
-      const s = document.querySelector<HTMLElement>(sel)!
-      const top = s.scrollTop, h = s.clientHeight
-      return [...s.querySelectorAll<HTMLElement>('.rpad-item')].filter(r => {
-        const y = Number(/translateY\((\d+)px\)/.exec(r.style.transform)?.[1] ?? -1e9)
-        return y + r.offsetHeight > top && y < top + h
-      }).map(r => r.querySelector<HTMLImageElement>('.cu-sthumb-img')?.dataset.key ?? '').filter(Boolean)
-    }, SCROLLER)
 
+    const CLOSED = `${PAD} .rpad-closed .rpad-scroller`
     let t0 = Date.now()
     await win.evaluate(() => window.__tether.computerPadOpen())
-    let v = await until('300 sessions, one row per agent', async () => {
-      const x = await pad()
-      return x && /^0 ativas · 300 encerradas · 0 na lixeira/.test(x.view.header) && x.view.rows === AGENTS ? x : undefined
-    })
-    console.log(`pad filled in ${Date.now() - t0} ms: ${v.view.header}`)
-    assert.equal(v.shots.requests, 0, 'collapsed: no screen asked')
+    let v = await until('300 sessions in the closed ones', async () => { const x = await pad(); return x && x.view.closed === AGENTS * PER_AGENT ? x : undefined })
+    console.log(`pad filled in ${Date.now() - t0} ms: "${v.view.header}", footer "${v.view.footer}"`)
+    assert.match(v.view.footer, /^Fechados 300 /)
+    assert.equal(v.view.closedRows, 0, 'the closed view draws nothing until it is opened')
+    assert.equal(v.shots.requests, 0, 'no screen asked for the list')
 
-    // ---- A and B. every group open: the DOM holds the rows in view, and only their screens are asked ----
+    // ---- A and B. the closed view: the DOM holds the rows in view, and asks no screen ----
+    await pad(true)
     t0 = Date.now()
-    for (let a = 0; a < AGENTS; a++) await win.evaluate(o => window.__tether.computerPadExpand(o), `bench-${a}`)
-    await until('every group open', async () => { const x = await pad(); return x.view.expanded.length === AGENTS && x.view.rows > AGENTS })
-    console.log(`groups opened in ${Date.now() - t0} ms`)
-    const total = AGENTS + AGENTS * PER_AGENT
-    const asked = new Set<string>()
-    let repeats = 0
-    const settle = async (where: string): Promise<PadTestView> => {
-      // The screens of the rows in view arrive (each row in view either has its screen or it is on the way).
-      await until(`${where}: the screens in view`, async () => {
-        const x = await pad()
-        const keys = await inViewKeys()
-        return keys.length > 0 && keys.every(k => x.rows.some(r => r.thumb === k && r.thumbLoaded))
-      })
-      await sleep(300)
-      return pad(true)
-    }
+    await win.locator(`${PAD} .rpad-foot-label`).click()
+    v = await until('the closed view', async () => { const x = await pad(); return x.view.mode === 'closed' && x.view.closedRows > 0 ? x : undefined })
+    console.log(`closed view open in ${Date.now() - t0} ms`)
+    const total = AGENTS * PER_AGENT
     const check = async (x: PadTestView, where: string): Promise<void> => {
-      const keys = new Set(await inViewKeys())
-      for (const k of x.shots.keys) { if (asked.has(k)) repeats++; asked.add(k) }
-      console.log(`${where}: ${x.view.rows} rows in the DOM, ${x.view.visible} visible, of ${total}; ${x.shots.requests} screens asked, ${keys.size} rows in view`)
-      assert.ok(x.view.visible > 0, `${where}: the viewport shows rows`)
-      assert.ok(x.view.rows <= 2 * x.view.visible, `${where}: ${x.view.rows} rows in the DOM for ${x.view.visible} visible`)
-      assert.ok(x.shots.requests <= x.view.visible, `${where}: ${x.shots.requests} screens asked for ${x.view.visible} visible rows`)
-      const outside = x.shots.keys.filter(k => !keys.has(k))
-      assert.deepEqual(outside, [], `${where}: screens asked for rows out of view`)
+      console.log(`${where}: ${x.view.closedRows} rows in the closed view's DOM, ${x.view.closedVisible} visible, of ${total}; ${x.shots.requests} screens asked`)
+      assert.ok(x.view.closedVisible > 0, `${where}: the viewport shows rows`)
+      assert.ok(x.view.closedRows <= 2 * x.view.closedVisible, `${where}: ${x.view.closedRows} rows in the DOM for ${x.view.closedVisible} visible`)
+      const dom = await win.locator(`${CLOSED} .rpad-row`).count()
+      assert.ok(dom <= 2 * x.view.closedVisible, `${where}: the document holds ${dom} rows`)
+      assert.equal(x.shots.requests, 0, `${where}: the closed view asks no screen`)
+      const acts = await win.evaluate(sel => [...document.querySelectorAll<HTMLElement>(`${sel} .rpad-row`)].map(r => [...r.querySelectorAll<HTMLElement>('button[data-act]')].map(b => b.dataset.act).join(',')), CLOSED)
+      assert.ok(acts.length > 0 && acts.every(a => a === 'view,remove'), `${where}: every closed row has Ver and ✕ (${JSON.stringify(acts.slice(0, 3))})`)
     }
-    v = await settle('top')
-    await check(v, 'top')
+    await sleep(300)
+    await check(await pad(), 'top')
     for (const where of ['middle', 'end'] as const) {
+      const before = v.view.closedScrollTop
       await win.evaluate(a => {
         const s = document.querySelector<HTMLElement>(a.sel)!
         s.scrollTop = a.where === 'end' ? s.scrollHeight : Math.round(s.scrollHeight / 2)
-      }, { sel: SCROLLER, where })
-      const before = v.view.scrollTop
-      await until(`scrolled to the ${where}`, async () => (await pad()).view.scrollTop > before)
-      v = await settle(where)
+      }, { sel: CLOSED, where })
+      v = await until(`scrolled to the ${where}`, async () => { const x = await pad(); return x.view.closedScrollTop > before && x.view.closedRows > 0 ? x : undefined })
+      await sleep(300)
+      v = await pad()
       await check(v, where)
-      const dom = await win.locator(`${PAD} .rpad-row`).count()
-      assert.ok(dom <= 2 * v.view.visible, `${where}: the document holds ${dom} rows`)
     }
-    await win.evaluate(sel => { document.querySelector<HTMLElement>(sel)!.scrollTop = 0 }, SCROLLER)
-    await until('back at the top', async () => (await pad()).view.scrollTop === 0)
-    v = await settle('top again')
-    console.log(`top again: ${v.shots.requests} screens asked`)
-    assert.equal(v.shots.requests, 0, 'back at the top: every screen comes from the cache')
-    assert.equal(repeats, 0, 'no screen asked twice')
 
-    // ---- C. the replay of one session ----
-    const row = v.rows.find(r => r.kind === 'item')!
+    // ---- C. the replay of one session, by its row's "Ver" ----
+    const scrolled = v.view.closedScrollTop
+    const key = await win.evaluate(sel => {
+      const s = document.querySelector<HTMLElement>(sel)!
+      return [...s.querySelectorAll<HTMLElement>('.rpad-row')].find(r => { const y = Number(/translateY\((-?\d+(?:\.\d+)?)px\)/.exec(r.style.transform)?.[1] ?? -1e9); return y >= s.scrollTop && y + 44 <= s.scrollTop + s.clientHeight })?.dataset.key ?? ''
+    }, CLOSED)
+    assert.ok(key, 'a closed row in view')
+    await pad(true)
     t0 = Date.now()
-    await win.locator(`${PAD} .rpad-row[data-key="${row.key}"] .cu-start`).click()
-    v = await until('the replay', async () => { const x = await pad(); return x.replay && !x.replay.loading && x.replay.frameLoaded && x.replay.listRows > 0 ? x : undefined })
+    await win.hover(`${CLOSED} .rpad-row[data-key="${key}"]`)
+    await win.locator(`${CLOSED} .rpad-row[data-key="${key}"] [data-act="view"]`).click()
+    v = await until('the replay', async () => { const x = await pad(); return x.view.mode === 'detail' && x.replay && !x.replay.loading && x.replay.frameLoaded && x.replay.listRows > 0 ? x : undefined })
     console.log(`replay of ${v.replay!.count} actions open in ${Date.now() - t0} ms, ${v.replay!.listRows} action rows in the DOM`)
     assert.equal(v.replay!.count, ACTIONS)
     assert.ok(v.replay!.listRows < ACTIONS, `the action list holds ${v.replay!.listRows} rows of ${ACTIONS}`)
@@ -149,7 +132,8 @@ test('perf: the Computador pad with 300 sessions keeps the DOM and the screens t
     console.log(`${ACTIONS - 1} steps: ${v.shots.requests} screens asked`)
     assert.ok(v.shots.requests <= 1, `stepping through asks a screen only when it changes (${v.shots.requests})`)
     await win.keyboard.press('Escape')
-    await until('back in the list', async () => (await pad()).view.mode === 'list')
+    v = await until('back in the closed view', async () => { const x = await pad(); return x.view.mode === 'closed' ? x : undefined })
+    assert.equal(v.view.closedScrollTop, scrolled, 'where it was')
   } finally {
     if (app) await killElectron(app, root).catch(() => {})
     for (const d of daemons) await killOwned(d, { tree: true })

@@ -25,7 +25,7 @@ type Box = { top: number; scrollHeight: number; clientHeight: number }
 declare const window: {
   __tether: {
     connection(): { connected: boolean; pid?: number } | undefined
-    processesPad(): { visible: boolean; view: string; groups: { rows: { name: string; people: string }[] }[]; ports: { port: number }[]; stats: { stats: { bound: number; created: number } } } | null
+    processesPad(): { visible: boolean; view: string; groups: { rows: { name: string; title: string }[] }[]; ports: { port: number }[]; stats: { stats: { bound: number; created: number } } } | null
     processesOpenPad(): void
     processesPadExpand(owner?: string): void
     runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>

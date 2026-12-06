@@ -1,15 +1,15 @@
 // E2E bench of the pad "Processos" on the resources mold (extensions/processes/pad.ts), against the real app built with
 // TETHER_TEST_EXTENSIONS=1 (hidden window, private home and pipe), a REAL tetherd and tether-procd: 2,000 stopped processes
 // of 20 agents written into the home before the app opens, and one real process (a running one, for the memory samples).
-// The checks are COUNTS per gesture, independent of the machine:
-//   A. rows in the pad's DOM ≤ 2 × the rows its viewport shows, with every group open, at the top, the middle and the end;
-//   B. one event on one process (`proc note` on a stopped one in view): one row rebound, none created, and the document's
-//      changes inside the list all fall in that row;
+// The list shows only what is open (the running one); the 2,000 stopped ones live in the closed view (the footer's
+// "Fechados"), a virtual list of its own. The checks are COUNTS per gesture, independent of the machine:
+//   A. the closed view: rows in its DOM ≤ 2 × the rows its viewport shows, at the top, the middle and the end, each with
+//      its own actions (Saída, Religar, ✕);
+//   B. one event on one stopped process in view (`proc note`): one row rebound, none created, and the document's changes
+//      inside the closed view all fall in that row;
 //   C. a memory sample of the running process changes only its memory cell: the mold hands that one row its new size (the
 //      record's `bytes`), the row's per-cell diff writes the memory text and nothing else in the document moves;
-//   D. the minute's clock writes only the time cells whose text changed, of rows in view, and rebinds no row;
-//   E. each row's action bar (the core's, pins customisable) lives with the row element: after scrolling the whole list the
-//      bars alive are no more than the rows the list holds (in view and its pool), never one per process.
+//   D. the minute's clock writes only the time cells whose text changed, of rows in view, and rebinds no row.
 // Times (the pad's first fill, the gestures) are printed, never asserted.
 // Run: TETHER_TEST_EXTENSIONS=1 node app/build.mjs && node --test test/e2e/app.perf-processes-pad.test.ts
 import { test } from 'node:test'
@@ -25,7 +25,7 @@ import { killElectron } from './electron.ts'
 import { cleanEnv, daemonMain, launchHidden, pidAlive, root, sleep } from './browser-kit.ts'
 
 type Stats = { renders: number; created: number; bound: number; moved: number; released: number }
-type View = { rows: number; visible: number; scrollTop: number; expanded: string[]; header: string; stats: Stats }
+type View = { mode: string; rows: number; visible: number; scrollTop: number; expanded: string[]; header: string; footer: string; closed: number; closedRows: number; closedVisible: number; closedScrollTop: number; stats: Stats }
 type PadSnap = { visible: boolean; groups: { id: string; rows: { name: string; memory: string; when: string; actions: string[] }[] }[]; clock: { ticks: number; written: number }; rowBars: number; stats: View }
 declare const window: {
   __tether: {
@@ -42,6 +42,7 @@ declare const MutationObserver: new (cb: (records: { target: unknown; type: stri
 const CLI = join(root, 'bin', 'tether.mjs')
 const PAD = '#pads div[data-pad="processes.list"]'
 const SCROLLER = `${PAD} .rpad-list .rpad-scroller`
+const CLOSED = `${PAD} .rpad-closed .rpad-scroller`
 const pipe = `\\\\.\\pipe\\tether-perf-procpad-${process.pid}`
 const AGENTS = 20, PER_AGENT = 100, TOTAL = AGENTS * PER_AGENT
 const LIVE_OWNER = 'bench-live'
@@ -109,7 +110,7 @@ test('perf: the Processos pad with 2,000 processes holds the rows in view, and o
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 900))
     const pad = async (reset = false): Promise<PadSnap> => (await win.evaluate(r => window.__tether.processesPad(r), reset))!
     /** Records the list's document changes until `stop()`: for each, the process of its row and whether it fell in a memory or a time cell. */
-    const watch = async (): Promise<void> => win.evaluate(sel => {
+    const watch = async (sel = SCROLLER): Promise<void> => win.evaluate(sel => {
       const w = window as unknown as { __benchMut?: { proc: string; cell: string }[]; __benchObs?: { disconnect(): void } }
       w.__benchMut = []
       const obs = new MutationObserver(records => {
@@ -122,18 +123,20 @@ test('perf: the Processos pad with 2,000 processes holds the rows in view, and o
       })
       obs.observe(document.querySelector(sel), { subtree: true, childList: true, characterData: true, attributes: true })
       w.__benchObs = obs
-    }, SCROLLER)
+    }, sel)
     const stop = async (): Promise<{ proc: string; cell: string }[]> => win.evaluate(() => {
       const w = window as unknown as { __benchMut?: { proc: string; cell: string }[]; __benchObs?: { disconnect(): void } }
       w.__benchObs?.disconnect()
       return w.__benchMut ?? []
     })
 
-    // ---- the first fill: 2,000 records, 20 folded groups ----
+    // ---- the first fill: 2,000 closed records behind the footer, an empty list ----
     let t0 = Date.now()
     await win.evaluate(() => window.__tether.processesOpenPad())
-    let v = await until('2,000 processes on the board', async () => { const x = await pad(); return /^0 rodando · 2\.000 parados|^0 rodando · 2000 parados/.test(x.stats.header) ? x : undefined }, 90_000)
-    console.log(`pad filled in ${Date.now() - t0} ms: ${v.stats.header}; ${v.stats.rows} rows in the DOM`)
+    let v = await until('2,000 processes in the closed ones', async () => { const x = await pad(); return x.stats.closed === TOTAL ? x : undefined }, 90_000)
+    console.log(`pad filled in ${Date.now() - t0} ms: "${v.stats.header}", footer "${v.stats.footer}"; ${v.stats.rows} rows in the list's DOM`)
+    assert.match(v.stats.footer, /^Fechados 2000 /)
+    assert.equal(v.stats.closedRows, 0, 'the closed view draws nothing until it is opened')
 
     // ---- C. the memory samples of the running process: only its memory cell changes ----
     await ok(['proc', 'start', 'live', '--owner', LIVE_OWNER, '--', 'node', join(work, 'grow.mjs')])
@@ -159,56 +162,6 @@ test('perf: the Processos pad with 2,000 processes holds the rows in view, and o
     assert.ok(v.stats.stats.bound <= memMuts.length, `a sample binds its own row only (${v.stats.stats.bound} binds for ${memMuts.length} samples)`)
     assert.equal(v.stats.stats.created, 0)
 
-    // ---- A. every group open: the DOM holds the rows in view ----
-    t0 = Date.now()
-    await win.evaluate(() => window.__tether.processesPadExpand())
-    v = await until('every group open', async () => { const x = await pad(); return x.stats.expanded.length >= AGENTS ? x : undefined })
-    console.log(`groups opened in ${Date.now() - t0} ms`)
-    const check = (x: PadSnap, where: string): void => {
-      console.log(`${where}: ${x.stats.rows} rows in the DOM, ${x.stats.visible} visible, of ${TOTAL + AGENTS + 2}`)
-      assert.ok(x.stats.visible > 0, `${where}: the viewport shows rows`)
-      assert.ok(x.stats.rows <= 2 * x.stats.visible, `${where}: ${x.stats.rows} rows in the DOM for ${x.stats.visible} visible`)
-    }
-    check(v, 'top')
-    for (const where of ['middle', 'end'] as const) {
-      const before = v.stats.scrollTop
-      t0 = Date.now()
-      await win.evaluate(a => {
-        const s = document.querySelector(a.sel) as { scrollTop: number; scrollHeight: number }
-        s.scrollTop = a.where === 'end' ? s.scrollHeight : Math.round(s.scrollHeight / 2)
-      }, { sel: SCROLLER, where })
-      v = await until(`scrolled to the ${where}`, async () => { const x = await pad(); return x.stats.scrollTop > before ? x : undefined })
-      console.log(`scroll to the ${where}: ${Date.now() - t0} ms`)
-      check(v, where)
-      const dom = await win.locator(`${PAD} .rpad-list .rpad-row`).count()
-      assert.ok(dom <= 2 * v.stats.visible, `${where}: the document holds ${dom} rows`)
-      const shown = v.groups.flatMap(g => g.rows)
-      assert.ok(shown.length > 0 && shown.every(r => r.actions.includes('Ver saída') && r.actions.includes('more')), `${where}: every row shows its action bar`)
-    }
-    // ---- E. the bars: one per row element the list holds (48 pooled at most), not one per process ----
-    console.log(`action bars alive after the scrolls: ${v.rowBars} (rows in the DOM ${v.stats.rows})`)
-    assert.ok(v.rowBars <= v.stats.rows + 48, `${v.rowBars} row bars alive for ${v.stats.rows} rows in the DOM`)
-
-    // ---- B. one event on one process in view: one row ----
-    await win.evaluate(sel => { (document.querySelector(sel) as { scrollTop: number }).scrollTop = 1_500 }, SCROLLER)
-    await until('scrolled near the top', async () => (await pad()).stats.scrollTop === 1_500)
-    await sleep(300)
-    const names = (await pad()).groups.flatMap(g => g.rows).map(r => r.name).filter(n => n !== 'live')
-    const target = names[Math.floor(names.length / 2)]!
-    await pad(true)
-    await watch()
-    t0 = Date.now()
-    await ok(['proc', 'note', target, '--purpose', 'mudou na bancada'])
-    await until('the note on the row', async () => (await win.locator(`${PAD} .pr-r[data-proc="${target}"] [data-role="purpose"]`).textContent()) === 'mudou na bancada')
-    await sleep(400)
-    muts = await stop()
-    v = await pad()
-    const rowsTouched = [...new Set(muts.filter(m => m.cell !== 'memory' && m.cell !== 'when').map(m => m.proc))]
-    console.log(`one note: ${Date.now() - t0} ms; rows bound ${v.stats.stats.bound}, created ${v.stats.stats.created}; rows changed in the document ${JSON.stringify(rowsTouched)}`)
-    assert.equal(v.stats.stats.bound, 1, 'one event, one row rebound')
-    assert.equal(v.stats.stats.created, 0, 'no row created')
-    assert.deepEqual(rowsTouched, [`r:${target}`], 'the document changed in that row only')
-
     // ---- D. the minute's clock a day later: time cells only, no rebind ----
     await pad(true)
     const clock0 = (await pad()).clock
@@ -227,6 +180,57 @@ test('perf: the Processos pad with 2,000 processes holds the rows in view, and o
     const again = (await pad()).clock.written - v.clock.written
     console.log(`the same minute again: ${again} cells written`)
     assert.equal(again, 0, 'the same text is not written again')
+
+    // ---- A. the closed view: the DOM holds the rows in view, each with its actions ----
+    t0 = Date.now()
+    await win.locator(`${PAD} .rpad-foot-label`).click()
+    v = await until('the closed view', async () => { const x = await pad(); return x.stats.mode === 'closed' && x.stats.closedRows > 0 ? x : undefined })
+    console.log(`closed view open in ${Date.now() - t0} ms`)
+    const check = async (x: PadSnap, where: string): Promise<void> => {
+      console.log(`${where}: ${x.stats.closedRows} rows in the closed view's DOM, ${x.stats.closedVisible} visible, of ${TOTAL}`)
+      assert.ok(x.stats.closedVisible > 0, `${where}: the viewport shows rows`)
+      assert.ok(x.stats.closedRows <= 2 * x.stats.closedVisible, `${where}: ${x.stats.closedRows} rows in the DOM for ${x.stats.closedVisible} visible`)
+      const dom = await win.locator(`${CLOSED} .rpad-row`).count()
+      assert.ok(dom <= 2 * x.stats.closedVisible, `${where}: the document holds ${dom} rows`)
+      const acts = await win.evaluate(sel => Array.from(document.querySelectorAll(`${sel} .rpad-row`)).map(r => Array.from((r as { querySelectorAll(s: string): ArrayLike<{ dataset: Record<string, string> }> }).querySelectorAll('button[data-act]')).map(b => b.dataset.act).join(',')), CLOSED)
+      assert.ok(acts.length > 0 && acts.every(a => a === 'output,start,remove'), `${where}: every closed row has Saída, Religar and ✕ (${JSON.stringify(acts.slice(0, 3))})`)
+    }
+    await check(v, 'top')
+    for (const where of ['middle', 'end'] as const) {
+      const before = v.stats.closedScrollTop
+      t0 = Date.now()
+      await win.evaluate(a => {
+        const s = document.querySelector(a.sel) as { scrollTop: number; scrollHeight: number }
+        s.scrollTop = a.where === 'end' ? s.scrollHeight : Math.round(s.scrollHeight / 2)
+      }, { sel: CLOSED, where })
+      v = await until(`scrolled to the ${where}`, async () => { const x = await pad(); return x.stats.closedScrollTop > before && x.stats.closedRows > 0 ? x : undefined })
+      console.log(`scroll to the ${where}: ${Date.now() - t0} ms`)
+      await check(v, where)
+    }
+
+    // ---- B. one event on one stopped process in view: one row ----
+    await win.evaluate(sel => { (document.querySelector(sel) as { scrollTop: number }).scrollTop = 1_500 }, CLOSED)
+    await until('scrolled near the top', async () => (await pad()).stats.closedScrollTop === 1_500)
+    await sleep(300)
+    const inView = await win.evaluate(sel => {
+      const s = document.querySelector(sel) as { scrollTop: number; clientHeight: number; querySelectorAll(q: string): ArrayLike<{ dataset: Record<string, string>; style: { transform: string } }> }
+      return Array.from(s.querySelectorAll('.rpad-row')).filter(r => { const y = Number(/translateY\((-?\d+(?:\.\d+)?)px\)/.exec(r.style.transform)?.[1] ?? -1e9); return y >= s.scrollTop && y + 44 <= s.scrollTop + s.clientHeight }).map(r => (r.dataset.key ?? '').slice(2))
+    }, CLOSED)
+    const target = inView[Math.floor(inView.length / 2)]!
+    assert.ok(target, 'a closed row in view')
+    await pad(true)
+    await watch(CLOSED)
+    t0 = Date.now()
+    await ok(['proc', 'note', target, '--purpose', 'mudou na bancada'])
+    await until('the note on the row', async () => ((await win.locator(`${CLOSED} .rpad-row[data-key="c:${target}"] .rpad-sub`).textContent()) ?? '').includes('mudou na bancada'))
+    await sleep(400)
+    muts = await stop()
+    v = await pad()
+    const rowsTouched = [...new Set(muts.map(m => m.proc))]
+    console.log(`one note: ${Date.now() - t0} ms; rows bound ${v.stats.stats.bound}, created ${v.stats.stats.created}; rows changed in the document ${JSON.stringify(rowsTouched)}`)
+    assert.equal(v.stats.stats.bound, 1, 'one event, one row rebound')
+    assert.equal(v.stats.stats.created, 0, 'no row created')
+    assert.deepEqual(rowsTouched, [`c:${target}`], 'the document changed in that row only')
   } finally {
     try {
       const h = await cli(['proc', 'host', '--json'])

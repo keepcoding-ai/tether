@@ -142,6 +142,9 @@ export interface ResourcePadTestView {
   footer: string
   closed: number
   closedRows: number
+  /** The closed view's rows its viewport can show, and its scroll (the closed list is virtual too). */
+  closedVisible: number
+  closedScrollTop: number
   /** The strip's line ('' while hidden) and the queue as drawn: per kind, its rows' titles and buttons. */
   strip: string
   requests: { kind: string; title: string; count: number; batch: string; rows: { title: string; sub: string; act: string; ids: string[] }[] }[]
@@ -1153,6 +1156,8 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
         footer: foot.hidden ? '' : `${CLOSED_TITLE} ${closed.length} · ${footFade.textContent ?? ''}`,
         closed: closed.length,
         closedRows: closedList.size,
+        closedVisible: closedList.shown(),
+        closedScrollTop: closedList.scrollTop,
         strip: strip.hidden ? '' : stripText.textContent ?? '',
         requests: requests.map(g => ({
           kind: g.kind.id, title: requestGroupTitle(g.kind), count: g.count, batch: g.kind.batch ?? '',
