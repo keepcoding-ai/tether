@@ -5973,6 +5973,8 @@ declare global {
       sidebars(): ReturnType<SideBars['snapshot']> | undefined
       toggleSideBar(side: 'left' | 'right'): void
       togglePad(id: string): void
+      /** Sets how a pad opens ('sticky' | 'float'); the menu that sets it comes later. */
+      setPadMode(id: string, mode: 'sticky' | 'float'): void
       /** Opens a file the way the explorer and the extensions do (TetherUi.openers.open): the core's file opening. */
       openFile(path: string): Promise<void>
       /** The live frames of the pads (F10b): which pad, which desk, its panes, shown or not. */
@@ -6181,6 +6183,7 @@ function setupTestHooks(): void {
     sidebars: () => sidebars?.snapshot(),
     toggleSideBar: side => sidebars?.toggleSide(side),
     togglePad: id => sidebars?.toggle(id),
+    setPadMode: (id, mode) => sidebars?.setMode(id, mode),
     openFile: path => openFile(fileOpenHost, path, { side: false, root: '' }),
     padFrames: () => [...framePads].map(p => ({ pad: p.padId, ...(p.deskId ? { desk: p.deskId } : {}), panes: p.desk.panels.map(x => x.id), shown: p.isVisible })),
     openSlotInPad: (slotId, padId) => {

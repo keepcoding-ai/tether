@@ -92,9 +92,21 @@ export interface SideBarState {
   open?: string
   /** The pad the side bar shows again when it is reopened without naming one (Ctrl+B). */
   last?: string
-  /** The pad area's width in CSS px (the strip not included), kept while closed. */
+  /**
+   * The pad area's width in CSS px (the strip not included), kept while closed: the width of a sticky pad that has none of
+   * its own yet (`SideBarsLayout.widths`), and the last one a sticky pad on this side was given.
+   */
   width: number
+  /** The float pad shown over this side now. Never saved: a float closes when the focus leaves it. */
+  float?: string
 }
+
+/**
+ * How a pad opens. 'sticky' (the default): it takes a column of the workbench and pushes the desks, one per side.
+ * 'float': drawn over everything on its side, the sticky included, one per side at the same time as the sticky; it closes
+ * when the focus leaves it (a pointer down outside it, Esc).
+ */
+export type PadMode = 'sticky' | 'float'
 
 export interface SideBarsLayout {
   left: SideBarState
@@ -116,6 +128,10 @@ export interface SideBarsLayout {
    * (see `padOwnerKey`). A scoped pad open on a side shows only for an owner listed here. Absent = none.
    */
   following?: string[]
+  /** Pad → mode, only for pads that float (sticky is the factory default and is not stored). Absent = none. */
+  modes?: Record<string, 'float'>
+  /** Pad → its own width in CSS px, in any mode, kept while closed and restored when it opens again. Absent = none. */
+  widths?: Record<string, number>
 }
 
 export const DEFAULT_SIDEBAR_WIDTH = 380
@@ -148,7 +164,13 @@ export function readSideBars(raw: unknown): SideBarsLayout {
   const meta = isObject(raw.meta) && Object.keys(raw.meta).length ? { meta: { ...raw.meta } } : {}
   const keys = Array.isArray(raw.following) ? [...new Set(raw.following.filter((k): k is string => typeof k === 'string' && k.includes('@')))] : []
   const following = keys.length ? { following: keys } : {}
-  return { left: readSide(raw.left), right: readSide(raw.right), placement, pads: isObject(raw.pads) ? { ...raw.pads } : {}, ...meta, ...following }
+  const modeMap: Record<string, 'float'> = {}
+  if (isObject(raw.modes)) for (const [id, m] of Object.entries(raw.modes)) if (m === 'float') modeMap[id] = 'float'
+  const widthMap: Record<string, number> = {}
+  if (isObject(raw.widths)) for (const [id, w] of Object.entries(raw.widths)) if (typeof w === 'number' && Number.isFinite(w)) widthMap[id] = clampWidth(w)
+  const modes = Object.keys(modeMap).length ? { modes: modeMap } : {}
+  const widths = Object.keys(widthMap).length ? { widths: widthMap } : {}
+  return { left: readSide(raw.left), right: readSide(raw.right), placement, pads: isObject(raw.pads) ? { ...raw.pads } : {}, ...meta, ...following, ...modes, ...widths }
 }
 
 /** A width the side bar can take on its own; the window's room is applied on screen (`fitWidth`). */
@@ -189,18 +211,74 @@ export function padsOn(pads: readonly PadDescriptor[], layout: Pick<SideBarsLayo
     .sort((a, b) => (a.p.order ?? 0) - (b.p.order ?? 0) || a.i - b.i).map(x => x.p)
 }
 
-/** The pad shown on a side: its `open` id when that pad is declared and lives on this side; else none (closed). */
+/** A pad's mode: 'float' when stored so, else the factory default 'sticky'. */
+export function padMode(layout: Pick<SideBarsLayout, 'modes'>, padId: string): PadMode {
+  return layout.modes?.[padId] === 'float' ? 'float' : 'sticky'
+}
+
+/** The sticky pad shown on a side: its `open` id when that pad is declared, lives on this side and is sticky; else none (closed). */
 export function openPadOn(pads: readonly PadDescriptor[], layout: SideBarsLayout, side: Side): PadDescriptor | undefined {
   const id = layout[side].open
   const pad = id ? pads.find(p => p.id === id) : undefined
-  return pad && sideOf(layout, pad) === side ? pad : undefined
+  return pad && sideOf(layout, pad) === side && padMode(layout, pad.id) === 'sticky' ? pad : undefined
+}
+
+/** The float pad shown over a side: its `float` id when that pad is declared, lives on this side and floats; else none. */
+export function floatPadOn(pads: readonly PadDescriptor[], layout: SideBarsLayout, side: Side): PadDescriptor | undefined {
+  const id = layout[side].float
+  const pad = id ? pads.find(p => p.id === id) : undefined
+  return pad && sideOf(layout, pad) === side && padMode(layout, pad.id) === 'float' ? pad : undefined
+}
+
+/** The width a pad opens at: its own, else its side's (the width every pad of a side shared before pads had their own). */
+export function padWidth(layout: SideBarsLayout, padId: string, side: Side): number {
+  return layout.widths?.[padId] ?? layout[side].width
+}
+
+/** Gives a pad its own width; a sticky pad's is also its side's, the width a sticky pad with none of its own opens at. */
+export function setPadWidth(layout: SideBarsLayout, side: Side, padId: string, width: number): SideBarsLayout {
+  const w = clampWidth(width)
+  const next = { ...layout, widths: { ...layout.widths, [padId]: w } }
+  return padMode(layout, padId) === 'sticky' ? withSide(next, side, { ...next[side], width: w }) : next
+}
+
+/** Closes a side's float (the same object when none is open there). */
+export function closeFloat(layout: SideBarsLayout, side: Side): SideBarsLayout {
+  return layout[side].float === undefined ? layout : withSide(layout, side, withoutFloat(layout[side]))
+}
+
+/**
+ * Sets how a pad opens. Only 'float' is stored (sticky is the default). A pad open in its old mode stays open in the new
+ * one: a sticky turned float leaves the column and floats over the side (in place of the side's float); a float turned
+ * sticky takes the column (and the side's float closes, as opening a sticky does).
+ */
+export function setPadMode(layout: SideBarsLayout, pads: readonly PadDescriptor[], padId: string, mode: PadMode): SideBarsLayout {
+  const pad = pads.find(p => p.id === padId)
+  if (!pad || padMode(layout, padId) === mode) return layout
+  const side = sideOf(layout, pad)
+  const modes = { ...layout.modes }
+  if (mode === 'float') modes[padId] = 'float'
+  else delete modes[padId]
+  const { modes: _m, ...rest } = layout
+  let next: SideBarsLayout = Object.keys(modes).length ? { ...rest, modes } : rest
+  let s = next[side]
+  const wasOpen = s.open === padId || s.float === padId
+  if (s.open === padId) s = closed(s)
+  if (s.float === padId) s = withoutFloat(s)
+  if (mode === 'float' && s.last === padId) { const { last: _l, ...r } = s; s = r }
+  if (wasOpen) s = mode === 'float' ? { ...s, float: padId } : opened(s, padId)
+  next = withSide(next, side, s)
+  return next
 }
 
 function withSide(layout: SideBarsLayout, side: Side, state: SideBarState): SideBarsLayout {
   return { ...layout, [side]: state }
 }
 
-function opened(state: SideBarState, id: string): SideBarState { return { ...state, open: id, last: id } }
+/** A sticky pad opens: it is the side's `open` and `last`, and the side's float closes. */
+function opened(state: SideBarState, id: string): SideBarState { return { ...withoutFloat(state), open: id, last: id } }
+function withoutFloat(state: SideBarState): SideBarState { const { float: _f, ...rest } = state; return rest }
+function floated(state: SideBarState, id: string): SideBarState { return { ...state, float: id } }
 function closed(state: SideBarState): SideBarState { const { open: _open, ...rest } = state; return rest }
 
 /** The icon click (VS Code's 'toggle' behaviour): the open pad closes its side bar; any other pad opens there, in its place. */
@@ -208,6 +286,7 @@ export function togglePad(layout: SideBarsLayout, pads: readonly PadDescriptor[]
   const pad = pads.find(p => p.id === padId)
   if (!pad) return layout
   const side = sideOf(layout, pad)
+  if (padMode(layout, padId) === 'float') return floatPadOn(pads, layout, side)?.id === padId ? closeFloat(layout, side) : withSide(layout, side, floated(layout[side], padId))
   return openPadOn(pads, layout, side)?.id === padId ? withSide(layout, side, closed(layout[side])) : withSide(layout, side, opened(layout[side], padId))
 }
 
@@ -216,7 +295,23 @@ export function openPad(layout: SideBarsLayout, pads: readonly PadDescriptor[], 
   const pad = pads.find(p => p.id === padId)
   if (!pad) return layout
   const side = sideOf(layout, pad)
+  if (padMode(layout, padId) === 'float') return floatPadOn(pads, layout, side)?.id === padId ? layout : withSide(layout, side, floated(layout[side], padId))
   return openPadOn(pads, layout, side)?.id === padId ? layout : withSide(layout, side, opened(layout[side], padId))
+}
+
+/**
+ * What Ctrl+B reopens on a side: the sticky pads of its strip (a side whose pads all float has none, and Ctrl+B toggles
+ * its float instead: the last one shown is not kept, so the first float on the strip).
+ */
+function stickyPadsOn(pads: readonly PadDescriptor[], layout: SideBarsLayout, side: Side): PadDescriptor[] {
+  return padsOn(pads, layout, side).filter(p => padMode(layout, p.id) === 'sticky')
+}
+
+/** Ctrl+B on a side whose pads all float: closes its float, or opens the first float pad of its strip. */
+function toggleFloatSide(layout: SideBarsLayout, pads: readonly PadDescriptor[], side: Side): SideBarsLayout {
+  if (floatPadOn(pads, layout, side)) return closeFloat(layout, side)
+  const first = padsOn(pads, layout, side)[0]
+  return first ? withSide(layout, side, floated(layout[side], first.id)) : layout
 }
 
 /**
@@ -225,7 +320,8 @@ export function openPad(layout: SideBarsLayout, pads: readonly PadDescriptor[], 
  */
 export function toggleSideBar(layout: SideBarsLayout, pads: readonly PadDescriptor[], side: Side): SideBarsLayout {
   if (openPadOn(pads, layout, side)) return withSide(layout, side, closed(layout[side]))
-  const here = padsOn(pads, layout, side)
+  const here = stickyPadsOn(pads, layout, side)
+  if (!here.length) return toggleFloatSide(layout, pads, side)
   const target = here.find(p => p.id === layout[side].last) ?? here[0]
   return target ? withSide(layout, side, opened(layout[side], target.id)) : layout
 }
@@ -246,8 +342,10 @@ export function movePad(layout: SideBarsLayout, pads: readonly PadDescriptor[], 
   else placement[pad.id] = target
   let old = layout[from]
   if (old.open === padId) old = closed(old)
+  if (old.float === padId) old = withoutFloat(old)
   if (old.last === padId) { const { last: _last, ...rest } = old; old = rest }
-  return { ...layout, placement, [from]: old, [target]: opened(layout[target], padId) }
+  const arrived = padMode(layout, padId) === 'float' ? floated(layout[target], padId) : opened(layout[target], padId)
+  return { ...layout, placement, [from]: old, [target]: arrived }
 }
 
 /** "Restaurar posição padrão": back to its default side (a no-op when it is there). */
@@ -338,6 +436,8 @@ function closeFor(layout: SideBarsLayout, pad: PadDescriptor, owners: PadOwners)
 export function togglePadFollowing(layout: SideBarsLayout, pads: readonly PadDescriptor[], padId: string, owners: PadOwners): SideBarsLayout {
   const pad = pads.find(p => p.id === padId)
   if (!pad) return layout
+  // A float follows no owner: it closes as soon as the focus leaves it.
+  if (padMode(layout, padId) === 'float') return togglePad(layout, pads, padId)
   return shownPadOn(pads, layout, sideOf(layout, pad), owners)?.id === padId ? closeFor(layout, pad, owners) : openFor(layout, pad, owners)
 }
 
@@ -345,6 +445,7 @@ export function togglePadFollowing(layout: SideBarsLayout, pads: readonly PadDes
 export function openPadFollowing(layout: SideBarsLayout, pads: readonly PadDescriptor[], padId: string, owners: PadOwners): SideBarsLayout {
   const pad = pads.find(p => p.id === padId)
   if (!pad) return layout
+  if (padMode(layout, padId) === 'float') return openPad(layout, pads, padId)
   return shownPadOn(pads, layout, sideOf(layout, pad), owners)?.id === padId ? layout : openFor(layout, pad, owners)
 }
 
@@ -352,7 +453,8 @@ export function openPadFollowing(layout: SideBarsLayout, pads: readonly PadDescr
 export function toggleSideBarFollowing(layout: SideBarsLayout, pads: readonly PadDescriptor[], side: Side, owners: PadOwners): SideBarsLayout {
   const shown = shownPadOn(pads, layout, side, owners)
   if (shown) return closeFor(layout, shown, owners)
-  const here = padsOn(pads, layout, side)
+  const here = stickyPadsOn(pads, layout, side)
+  if (!here.length) return toggleFloatSide(layout, pads, side)
   const target = here.find(p => p.id === layout[side].last) ?? here[0]
   return target ? openFor(layout, target, owners) : layout
 }
