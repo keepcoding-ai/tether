@@ -74,7 +74,7 @@ test('perf: the Computador pad with 300 sessions keeps the DOM and the screens t
     const CLOSED = `${PAD} .rpad-closed .rpad-scroller`
     let t0 = Date.now()
     await win.evaluate(() => window.__tether.computerPadOpen())
-    let v = await until('300 sessions in the closed ones', async () => { const x = await pad(); return x && x.view.closed === AGENTS * PER_AGENT ? x : undefined })
+    let v = await until('300 sessions in the closed ones', async () => { const x = await pad(); return x && x.view.closed === AGENTS * PER_AGENT && x.view.footer.startsWith('Fechados') ? x : undefined })
     console.log(`pad filled in ${Date.now() - t0} ms: "${v.view.header}", footer "${v.view.footer}"`)
     assert.match(v.view.footer, /^Fechados 300 /)
     assert.equal(v.view.closedRows, 0, 'the closed view draws nothing until it is opened')

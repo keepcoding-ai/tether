@@ -511,12 +511,15 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   function bindGroupRow(row: RowEl, g: Group): void {
     const open = isOpen(g)
     row.classList.toggle('is-open', open)
-    row.setAttribute('aria-expanded', String(open))
+    if (row.getAttribute('aria-expanded') !== String(open)) row.setAttribute('aria-expanded', String(open))
     row.classList.toggle('is-person', g.owner === opts.personOwner)
     const [, owner, n, summary, extra] = row.children as unknown as HTMLElement[]
-    owner!.textContent = g.name
-    n!.textContent = String(g.items.length)
-    summary!.textContent = opts.groupSummary?.(g.owner, g.items) ?? ''
+    // Write a cell only when its text changed: a sample touches only the cell that moved.
+    const nextN = String(g.items.length)
+    const nextSummary = opts.groupSummary?.(g.owner, g.items) ?? ''
+    if (owner!.textContent !== g.name) owner!.textContent = g.name
+    if (n!.textContent !== nextN) n!.textContent = nextN
+    if (summary!.textContent !== nextSummary) summary!.textContent = nextSummary
     if (opts.groupExtra) opts.groupExtra.bind(extra!, { owner: g.owner, active: g.items.length })
   }
   function createItemRow(): RowEl {
@@ -544,11 +547,15 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     const [main, state, acts] = (opts.icons ? [...row.children].slice(1) : row.children) as unknown as HTMLElement[]
     const [title, sub] = main!.children as unknown as HTMLElement[]
     const [badge, when] = state!.children as unknown as HTMLElement[]
-    title!.textContent = r.title
-    title!.title = r.title
-    sub!.textContent = r.sub ?? ''
-    badge!.textContent = r.badge ?? ''
-    when!.textContent = r.badge ? '' : shortTime(r.at, Date.now())
+    // Each cell is written only when its text changed (a write of equal text still queues a mutation).
+    const whenText = r.badge ? '' : shortTime(r.at, Date.now())
+    if (title!.textContent !== r.title) title!.textContent = r.title
+    if (title!.title !== r.title) title!.title = r.title
+    const subText = r.sub ?? ''
+    if (sub!.textContent !== subText) sub!.textContent = subText
+    const badgeText = r.badge ?? ''
+    if (badge!.textContent !== badgeText) badge!.textContent = badgeText
+    if (when!.textContent !== whenText) when!.textContent = whenText
     if (opts.itemExtra) opts.itemExtra.bind(acts!.firstElementChild as HTMLElement, r)
   }
 

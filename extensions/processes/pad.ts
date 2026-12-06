@@ -406,7 +406,8 @@ export class Pad implements PadView {
         bind: (box, g) => {
           const share = pads.groupShare(g.owner)
           const bar = box.firstElementChild as HTMLElement
-          bar.hidden = share <= 0
+          const hide = share <= 0
+          if (bar.hidden !== hide) bar.hidden = hide
           const w = `${Math.round(share * 100)}%`
           const fill = bar.firstElementChild as HTMLElement
           if (fill.style.width !== w) fill.style.width = w
@@ -414,7 +415,8 @@ export class Pad implements PadView {
           const row = box.parentElement
           row?.classList.toggle('is-agent', !!slot)
           const owner = row?.querySelector<HTMLElement>('.rpad-owner')
-          if (owner) owner.title = slot ? `Ir para o painel de ${pads.ownerLabel(g.owner)}` : ''
+          const title = slot ? `Ir para o painel de ${pads.ownerLabel(g.owner)}` : ''
+          if (owner && owner.title !== title) owner.title = title
         },
       },
       renderDetail: (r, body) => {
