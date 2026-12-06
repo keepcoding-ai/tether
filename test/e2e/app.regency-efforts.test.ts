@@ -48,10 +48,11 @@ type Hooks = {
   runCommand(id: string): Promise<string>
   openNote(path: string): Promise<void>
   notes(): { id: string }[]
+  uiToast(): { text: string; action?: string } | undefined
   movePaneToDesk(paneId: string, deskId: string): void
   ext: {
     efforts: { open(): void; openEffort(id: string): void; request(name: string, args?: unknown): Promise<any> }
-    regency: { model(): RegencyModel; layout(): { channelId?: string; effortFolds?: string[] } | undefined; toast(): { text: string } | undefined }
+    regency: { model(): RegencyModel; layout(): { channelId?: string; effortFolds?: string[] } | undefined }
   }
 }
 declare const window: { __tether: Hooks }
@@ -328,7 +329,7 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
     await regencyTab.click()
     await page.waitForSelector('.rg .rg-efforts:not([hidden])')
     const centre = async (): Promise<string | undefined> => (await page.evaluate(() => window.__tether.ext.regency.layout()))?.channelId
-    const toast = (): Promise<string | undefined> => page.evaluate(() => window.__tether.ext.regency.toast()?.text)
+    const toast = (): Promise<string | undefined> => page.evaluate(() => window.__tether.uiToast()?.text)
     const tabOf = async (id: string): Promise<boolean> => (await page.evaluate(() => window.__tether.panelIds())).includes(`effort:${id}`)
     const rowNamed = (title: string) => page.locator('.rg-efforts .rg-ef', { hasText: title })
     const says = (title: string, words: string): Promise<void> =>

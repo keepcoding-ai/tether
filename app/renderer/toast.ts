@@ -1,8 +1,8 @@
 // The tether's one way to tell the person about a passing event: a short notice at the bottom-center of the window, with at
-// most one action ("Desfazer", "Ver"), a ×, that goes away on its own. It is fixed (never pushes layout), takes no focus, and
+// most one action ("Desfazer", "Ver"), a ×, that goes away on its own (held while the pointer or focus is on it). It is fixed (never pushes layout), takes no focus, and
 // one at a time: a new notice takes the place of the one on screen. Extensions reach it through `TetherUi.ui.toast`
 // (ext-api.ts); styles in toast.css. It costs nothing at rest: no element, no timer until a notice is shown.
-let current: { el: HTMLElement; timer: ReturnType<typeof setTimeout> } | undefined
+let current: { el: HTMLElement; timer: ReturnType<typeof setTimeout> | undefined } | undefined
 
 export interface ToastSpec {
   text: string
@@ -53,7 +53,17 @@ export function showToast(spec: ToastSpec): ToastHandle {
   // Buttons never take focus from where the person is typing (a click on them leaves the focus alone).
   el.addEventListener('mousedown', e => e.preventDefault())
   document.body.append(el)
-  current = { el, timer: setTimeout(dismiss, spec.ms ?? 8000) }
+  // Held while the pointer is over it or the focus is inside it: the timer stops and starts afresh on leaving.
+  const ms = spec.ms ?? 8000
+  const entry: { el: HTMLElement; timer: ReturnType<typeof setTimeout> | undefined } = { el, timer: undefined }
+  const arm = (): void => { clearTimeout(entry.timer); entry.timer = setTimeout(dismiss, ms) }
+  const hold = (): void => { clearTimeout(entry.timer); entry.timer = undefined }
+  el.addEventListener('pointerenter', hold)
+  el.addEventListener('pointerleave', arm)
+  el.addEventListener('focusin', hold)
+  el.addEventListener('focusout', ev => { if (!el.contains(ev.relatedTarget as Node | null)) arm() })
+  current = entry
+  arm()
   return { dismiss }
 }
 

@@ -19,7 +19,9 @@ import { STATUS_ID as BRIDGE_STATUS } from '../web-bridge/manifest.ts'
 import { systemModelOf, type SystemInput, type SystemModel } from './system-rules.ts'
 import type { SystemViewHost } from './renderer/system-view.ts'
 import { createdText, planOf, runPlan, type CreateDraft, type CreateFixed, type CreateState } from './create-rules.ts'
-import { RegencyToast, type ToastAction } from './renderer/toast.ts'
+interface ToastAction { label: string; tip: string; run(): void }
+/** How long a notice stays when nobody is on it. */
+const TOAST_MS = 6_000
 import { createRunner, type CreateSeams } from './renderer/create-run.ts'
 import { CreateCard, type CreateRunEnd, type CreateViewHost } from './renderer/create-view.ts'
 import { NewProcessCard } from './renderer/new-process-view.ts'
@@ -555,13 +557,9 @@ export function activate(ui: TetherUi): Disposable[] {
   }
   let lastRun: { acts: string[]; ok: boolean; done: number; text?: string; made: object } | undefined
 
-  /** The brief notice of the Regency (one at a time), mounted on the live pane when it is said. */
-  const toast = new RegencyToast()
+  /** The brief notice: the core's one place for notices (bottom-center, held while hovered or focused). */
   const showToast = (text: string, action?: ToastAction): void => {
-    const pane = livePane()
-    if (!pane) return
-    if (toast.element.parentElement !== pane.element) pane.element.append(toast.element)
-    toast.show(text, action)
+    ui.toast.show({ text, ms: TOAST_MS, ...(action ? { action: { label: action.label, run: action.run } } : {}) })
   }
 
   const cardHost: CreateViewHost = {
@@ -826,8 +824,6 @@ export function activate(ui: TetherUi): Disposable[] {
   })
   /** The last plan run: its acts, how it ended and what it made. */
   ui.test.expose('lastRun', () => lastRun)
-  /** The brief notice shown now (its text and buttons), undefined when none. */
-  ui.test.expose('toast', () => toast.shown)
   /** "Sistema" as drawn: the column, the section, the red dots and the rows. */
   ui.test.expose('system', () => livePane()?.systemSnapshot())
   /** The four tiers as drawn: the tier, the tablet's step, side and panel, the TV's quick column. */
@@ -893,7 +889,6 @@ export function activate(ui: TetherUi): Disposable[] {
     }),
     { dispose: () => card.close(false) },
     { dispose: () => newProcCard.close(false) },
-    { dispose: () => toast.dispose() },
     ui.panes.register({
       ...REGENCY_LAYOUT, hasSlot: false, icon: 'tree-view',
       create: () => { const p = new RegencyPane(host); panes.add(p); schedule(); return p },

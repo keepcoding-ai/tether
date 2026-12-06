@@ -46,6 +46,7 @@ type Hooks = {
   runCommand(id: string): Promise<string>
   desks(): { id: string; name: string; panes: string[] }[]
   notes(): { id: string }[]
+  uiToast(): { text: string; action?: string } | undefined
   browserPanes(): { id: string; tabId?: string; owner?: string; control: string }[]
   ext: {
     regency: {
@@ -226,15 +227,15 @@ test('regency: "+ Novo" creates without leaving the Regency', { timeout: 480_000
     const termTitle = (await model()).tree.flatMap(d => d.panes).find(p => p.target.id === term)?.title ?? ''
     assert.match(termTitle, /^Terminal \d+$/, `the default name (${termTitle})`)
     const desk2Name = (await model()).tree.find(d => d.target.id === desk2)!.name
-    assert.deepEqual(await page.evaluate(() => (window.__tether.ext.regency as unknown as { toast(): unknown }).toast()), { text: `Terminal criado em ${desk2Name}`, actions: ['Espiar', '×'] })
-    assert.equal(await page.locator('.rg-toast').getAttribute('role'), 'status')
+    assert.deepEqual(await page.evaluate(() => window.__tether.uiToast()), { text: `Terminal criado em ${desk2Name}`, action: 'Espiar' })
+    assert.equal(await page.locator('.core-toast').getAttribute('role'), 'status')
     assert.equal((await page.evaluate(() => window.__tether.ext.regency.layout()))?.channelId, obra, 'the centre keeps its conversation')
     assert.equal(await page.locator('.rg-void:not([hidden])').count(), 0, 'no "Escolha uma conversa" in the centre')
     await page.screenshot({ path: join(SHOTS, 'r4-depois-de-criar.png') })
     await page.screenshot({ path: join(SHOTS, 'r6', 'depois-de-criar.png') })
-    await page.locator('.rg-toast .rg-toast-b').click()
+    await page.locator('.core-toast .core-toast-action').click()
     await until('"Espiar" opens the new tab\'s quick view', async () => page.locator('#peek[data-open="true"]').isVisible())
-    assert.equal(await page.locator('.rg-toast').isVisible(), false, 'the notice went with the click')
+    assert.equal(await page.locator('.core-toast').count(), 0, 'the notice went with the click')
     await page.click('#peek .peek-close')
     await page.waitForSelector('#peek', { state: 'hidden' })
 

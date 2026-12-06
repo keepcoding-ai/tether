@@ -975,7 +975,7 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     await page.waitForSelector('.rg-tree [data-key]', { state: 'visible', timeout: 10_000 })
   }
   const menuRow = (label: string): Promise<void> => page.locator('#ctx-menu .rr-mi', { hasText: label }).first().click({ timeout: 5_000 })
-  const notice = (): Promise<string> => page.evaluate(() => document.querySelector('.rg-toast:not([hidden]) .rg-toast-t')?.textContent ?? '')
+  const notice = (): Promise<string> => page.evaluate(() => document.querySelector('.core-toast > span')?.textContent ?? '')
 
   test('RR5 gerir 1. a 390: hibernar e despertar uma mesa pela gaveta (a pergunta do app quando um agente trabalha)', async () => {
     mkdirSync(rr5, { recursive: true })
