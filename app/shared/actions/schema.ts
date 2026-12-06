@@ -37,6 +37,8 @@ export const ALL_SURFACES = '*'
 export const MenuStateDoc = z.object({
   version: z.literal(1),
   menus: z.record(z.string(), MenuState).default({}), // key = surface id, or '*' for all of them
+  // Surfaces already started from other surfaces' marks (seedMenuSurface): an emptied surface is dropped from `menus`, so this keeps the seed from running again.
+  seeded: z.array(z.string()).optional(),
 })
 
 export const Customization = z.object({

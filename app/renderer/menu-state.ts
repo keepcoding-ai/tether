@@ -89,9 +89,10 @@ export const applyMoveStar = (surface: string, id: string, beforeId: string | nu
 export async function seedMenuSurface(target: string, ids: readonly string[], sourcePrefix: string): Promise<void> {
   await connectMenuState()
   const doc = normalizeMenus(ui.menus)
-  if (doc.menus?.[target]) return
-  const next = seedSurface(doc, target, Object.keys(doc.menus ?? {}).filter(k => k.startsWith(sourcePrefix)), ids)
-  if (next === doc) return
+  if (doc.menus?.[target] || doc.seeded?.includes(target)) return
+  // Seeded once: recorded even when there was nothing to take, so marks the person later removes stay removed.
+  const seeded = seedSurface(doc, target, Object.keys(doc.menus ?? {}).filter(k => k.startsWith(sourcePrefix)), ids)
+  const next = { ...seeded, seeded: [...(doc.seeded ?? []), target] }
   const nextUi = { ...ui, menus: next }
   api!.setUi(nextUi)
   receive(nextUi)
