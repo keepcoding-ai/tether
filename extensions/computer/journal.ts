@@ -199,14 +199,15 @@ export class ComputerJournal {
 
   /**
    * Writes the slot's whole record as one self-contained HTML page, `<home>/computer/export/<slotId>-<date>.html` (renderSessionHtml),
-   * with the thumbnails still on disk embedded; the folder keeps the EXPORT_KEEP newest of the slot. Throws when the slot id is
-   * not valid or the write fails.
+   * with the thumbnails still on disk embedded; the folder keeps the EXPORT_KEEP newest of the slot. `session`: only that
+   * session's lines (the person's pad exports one session). Throws when the slot id is not valid or the write fails.
    */
-  async exportSession(slotId: string, name: string = slotId, at: number = Date.now(), hide?: ReadonlySet<string>): Promise<ExportResult> {
+  async exportSession(slotId: string, name: string = slotId, at: number = Date.now(), hide?: ReadonlySet<string>, session?: string): Promise<ExportResult> {
     if (!SLOT_ID_RE.test(slotId)) throw new Error('slot inválido')
     const entries: JournalEntry[] = []
+    const filtered = (hide !== undefined && hide.size > 0) || session !== undefined
     for (const l of await this.lines(slotId)) {
-      if (hide && hide.size && !keepLine(l, hide, undefined)) continue
+      if (filtered && !keepLine(l, hide, session)) continue
       try { entries.push(JSON.parse(l) as JournalEntry) } catch { /* a torn line */ }
     }
     const shots = new Map<string, string>()

@@ -460,7 +460,9 @@ export class ComputerMcp {
     const ok = !result.isError
     // An action belongs to the agent's active session (a new one after a pause of the idle window); reading the record does not.
     const session = sessions && !SESSIONLESS.has(tool) ? sessions.touch(slotId, control?.name(slotId)) : undefined
-    journal?.record(slotId, { at, tool, args: briefArgs(args) as Json, ok, result: summary, ms, control: control?.control ?? 'agent', ...(refused ? { refused } : {}), ...(session ? { session } : {}) }, thumbs)
+    const entry = journal?.record(slotId, { at, tool, args: briefArgs(args) as Json, ok, result: summary, ms, control: control?.control ?? 'agent', ...(refused ? { refused } : {}), ...(session ? { session } : {}) }, thumbs)
+    const shot = entry?.shots?.at(-1)
+    if (session) sessions!.noteResult(session, { failed: !ok, ...(shot !== undefined ? { shot } : {}) })
     control?.noteAction({ slotId, tool, at, ms, ok, ...(refused ? { refused } : {}), summary })
   }
 

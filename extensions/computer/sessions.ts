@@ -21,6 +21,8 @@ import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 export const SESSION_IDLE_MS = 15 * 60_000
 const SAVE_DELAY_MS = 2_000
 const SESSION_ID_RE = /^cs-[a-z0-9]{1,16}-[a-z0-9]{1,8}$/
+/** A thumbnail's file name (journal.ts names them `<epoch ms>-<n>.jpg`). */
+const SHOT_NAME_RE = /^\d+-\d+\.jpg$/
 
 export type SessionState = 'active' | 'closed' | 'deleted'
 export type SessionEnd = 'agent' | 'idle' | 'ended'
@@ -34,6 +36,10 @@ export interface ComputerSession {
   /** The last action recorded in it. */
   lastAt: number
   actions: number
+  /** Its actions that failed or were refused (the person's pad counts them in red). */
+  failures?: number
+  /** The file name of its newest thumbnail (journal.ts), the screen the person's pad shows on its row. */
+  lastShot?: string
   state: SessionState
   closedAt?: number
   closedBy?: SessionEnd
@@ -67,6 +73,9 @@ export function parseSessions(raw: unknown): ComputerSession[] {
     const state = o.state === 'active' || o.state === 'closed' || o.state === 'deleted' ? o.state : 'closed'
     const s: ComputerSession = { id: o.id, slotId: o.slotId, startedAt, lastAt, actions: num(o.actions) ?? 0, state }
     if (typeof o.name === 'string') s.name = o.name.slice(0, 120)
+    const failures = num(o.failures)
+    if (failures !== undefined && failures > 0) s.failures = Math.floor(failures)
+    if (typeof o.lastShot === 'string' && SHOT_NAME_RE.test(o.lastShot)) s.lastShot = o.lastShot
     for (const k of ['closedAt', 'deletedAt', 'restoredAt'] as const) { const n = num(o[k]); if (n !== undefined) s[k] = n }
     if (o.closedBy === 'agent' || o.closedBy === 'idle' || o.closedBy === 'ended') s.closedBy = o.closedBy
     out.push(s)
@@ -148,6 +157,15 @@ export class ComputerSessions {
     return s.id
   }
 
+  /** What the action just recorded in session `id` came to: a failure counts, its thumbnail is the session's newest screen. */
+  noteResult(id: string, r: { failed: boolean; shot?: string }): void {
+    const s = this.byId.get(id)
+    if (!s || (!r.failed && r.shot === undefined)) return
+    if (r.failed) s.failures = (s.failures ?? 0) + 1
+    if (r.shot !== undefined) s.lastShot = r.shot
+    this.save()
+  }
+
   /** The slot's active session id now (an idle one is not). */
   current(slotId: string): string | undefined {
     const s = this.active.get(slotId)
@@ -163,6 +181,14 @@ export class ComputerSessions {
   visibleOf(slotId: string): ComputerSession[] {
     const now = this.now()
     return [...this.byId.values()].filter(s => s.slotId === slotId && s.state !== 'deleted').map(s => sessionAt(s, now, this.idleMs)).sort((a, b) => b.startedAt - a.startedAt)
+  }
+
+  /** What the person's pad lists: every slot's active and closed sessions (the reserve is asked apart). */
+  visible(): ComputerSession[] {
+    const now = this.now()
+    const out: ComputerSession[] = []
+    for (const s of this.byId.values()) if (s.state !== 'deleted') out.push(sessionAt(s, now, this.idleMs))
+    return out
   }
 
   /** The ids of the slot's deleted sessions: their lines are hidden from the agent. */
@@ -220,6 +246,27 @@ export class ComputerSessions {
     this.save()
     this.o.onChange?.()
     return true
+  }
+
+  /**
+   * "Liberar" of the person's pad: these closed sessions of `slotId` go to the reserve, as if the agent deleted them (an active
+   * one is the agent's, still in use, and another slot's is left alone). Returns how many went.
+   */
+  release(slotId: string, ids: readonly string[]): number {
+    const now = this.now()
+    let n = 0
+    for (const id of ids) {
+      const s = this.byId.get(id)
+      if (!s || s.slotId !== slotId || sessionAt(s, now, this.idleMs).state !== 'closed') continue
+      if (s.state === 'active') this.end(s, s.lastAt + this.idleMs, 'idle')
+      s.state = 'deleted'
+      s.deletedAt = now
+      delete s.restoredAt
+      this.expiry.set(s.id, sessionClock(s))
+      n++
+    }
+    if (n) { this.save(); this.o.onChange?.() }
+    return n
   }
 
   /** The agent's run ended: its active session closes. */

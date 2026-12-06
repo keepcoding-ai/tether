@@ -28,8 +28,8 @@ export { manifest } from './manifest.ts'
 
 // What the app (the renderer, which relays main) gets of the control, under ext 'computer': the events and requests named in
 // wire.ts (pure, shared with the renderer).
-import { EVENT_ACTION, EVENT_RESOURCES, EVENT_STATE, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME, REQUEST_SESSIONS, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
-export { EVENT_ACTION, EVENT_RESOURCES, EVENT_STATE, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME, REQUEST_SESSIONS, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
+import { EVENT_ACTION, EVENT_RESOURCES, EVENT_STATE, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RELEASE, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME, REQUEST_SESSIONS, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
+export { EVENT_ACTION, EVENT_RESOURCES, EVENT_STATE, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RELEASE, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME, REQUEST_SESSIONS, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
 
 const asRecord = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Record<string, unknown> : {})
 const slotIdArg = (a: Record<string, unknown>): string => {
@@ -56,12 +56,12 @@ export function wireControl(api: Pick<TetherDaemon, 'events' | 'requests' | 'slo
     }),
     api.requests.handle(REQUEST_LOG, args => {
       const a = asRecord(args)
-      return journal.read(slotIdArg(a), { offset: numArg(a.offset), limit: numArg(a.limit) })
+      return journal.read(slotIdArg(a), { offset: numArg(a.offset), limit: numArg(a.limit), ...(typeof a.session === 'string' ? { session: a.session } : {}) })
     }),
     api.requests.handle(REQUEST_EXPORT, args => {
       const a = asRecord(args)
       const id = slotIdArg(a)
-      return journal.exportSession(id, typeof a.name === 'string' && a.name ? a.name : control.name(id))
+      return journal.exportSession(id, typeof a.name === 'string' && a.name ? a.name : control.name(id), undefined, undefined, typeof a.session === 'string' ? a.session : undefined)
     }),
     api.requests.handle(REQUEST_SHOT, async args => {
       const a = asRecord(args)
@@ -78,7 +78,12 @@ export function wireSessions(api: Pick<TetherDaemon, 'events' | 'requests'>, ses
     api.requests.handle(REQUEST_SESSIONS, args => {
       const a = asRecord(args)
       if (a.reserved === true) return sessions.reserved()
-      return sessions.visibleOf(slotIdArg(a))
+      return a.slotId === undefined ? sessions.visible() : sessions.visibleOf(slotIdArg(a))
+    }),
+    api.requests.handle(REQUEST_RELEASE, args => {
+      const a = asRecord(args)
+      const ids = Array.isArray(a.ids) ? a.ids.filter((x): x is string => typeof x === 'string') : []
+      return { released: sessions.release(slotIdArg(a), ids) }
     }),
     api.requests.handle(REQUEST_RESTORE, args => {
       const a = asRecord(args)

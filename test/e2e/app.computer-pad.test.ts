@@ -1,23 +1,28 @@
-// The pad "Computador" (computer use, slice D2) against the real app (hidden window, private home and pipe, its own tetherd).
-// One inert "soul" agent, Sonda, whose computer-use log is written into the test home before the pad opens (nobody touches
-// the screen, the mouse or the keyboard: no tool call runs, the executor never starts):
-//   1. the pad lists Sonda's recent actions, newest first, a page of 20 with "Mostrar mais antigas", the thumbnail an entry
-//      names (request `shot`) drawn; the state "Com os agentes" and the global shortcut's line;
-//   2. "Mostrar mais antigas" brings the rest (the log's `next`);
-//   3. "Pausar" on the pad's header: the pad says "Pausado", the daemon is paused, "Retomar" is the header's action; "Retomar"
-//      brings the agents back;
-//   4. main's "pause" (what the frame's "Parar" and the shortcut send) pauses through the renderer;
-//   5. no frame window ever appears (no agent holds the turn): the frame is for the proof with a real agent.
+// The pad "Computador" on the resources mold (extensions/computer/pad.ts, replay.ts) against the real app (hidden window,
+// private home and pipe, its own tetherd). Two inert "soul" agents, Sonda and Outra, and the sessions of Sonda (40, each of 25
+// actions with three screens, a refusal and a failure) and of an agent no longer in the tether ("Antigo", 2 sessions) written
+// into the test home before the app opens (nobody touches the screen, the mouse or the keyboard: no tool call runs):
+//   1. on top, the state "Com os agentes", the global shortcut's line and "Pausar" on the header; below, the mold's counts and a
+//      group per agent; Sonda's name goes to Sonda's pane;
+//   2. Sonda's group open: a row per session with its start, duration, actions, failures and its last screen;
+//   3. a session in the middle of the list opens its replay: the first action and its screen, "›" and "‹", the arrow keys, End,
+//      a click on the action list, the caption of a failure; "Exportar sessão" from the replay; Esc goes back to the list
+//      with the scroll where it was;
+//   4. "Exportar" on a row;
+//   5. "Liberar" of Antigo's group: both to the Lixeira; "Restaurar" one; "Esvaziar agora" the other;
+//   6. "Pausar" and "Retomar" from the header, and main's "pause" (the frame's "Parar", the shortcut) through the renderer;
+//   7. no frame window ever appears (no agent holds the turn).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import type { PadTestView } from '../../extensions/computer/pad.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
+import { seedSessions, writeShots } from './computer-sessions-seed.ts'
 import { killElectron } from './electron.ts'
 import { cleanEnv, daemonMain, electronPath, FAKE_SOUL_CMD, mainPath, pidAlive, root, sleep } from './browser-kit.ts'
 
@@ -25,15 +30,19 @@ declare const window: {
   __tether: {
     connection(): { connected: boolean; pid?: number } | undefined
     slots(): SlotState[]
+    activeId(): string | undefined
     openSlot(id: string): Promise<void>
-    computerPad(): PadTestView | undefined
+    computerPad(reset?: boolean): PadTestView | undefined
     computerPadOpen(): void
+    computerPadExpand(owner: string): void
   }
   tether: { request(r: unknown): Promise<{ t: string; slot?: SlotState; result?: unknown }> }
 }
 
 const pipe = `\\\\.\\pipe\\tether-cupad-${process.pid}`
 const PAD = '[data-pad="computer.control"]'
+const SCROLLER = `${PAD} .rpad-list > .rpad-scroller`
+const ANTIGO = 'antigo-cu'
 
 async function until<T>(what: string, fn: () => Promise<T | undefined | false>, ms = 15_000): Promise<T> {
   const end = Date.now() + ms
@@ -62,7 +71,7 @@ async function launch(home: string): Promise<{ app: ElectronApplication; win: Pa
   return { app, win }
 }
 
-test('computer pad: the log by agent, a thumbnail, more, pause and resume', { timeout: 300_000 }, async () => {
+test('computer pad: sessions by agent, the replay, export, release and the Lixeira, pause and resume', { timeout: 300_000 }, async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-cupad-'))
@@ -70,57 +79,153 @@ test('computer pad: the log by agent, a thumbnail, more, pause and resume', { ti
   let app: ElectronApplication | undefined
   try {
     let win: Page
+    // A first run makes the two inert agents (their slot ids are the daemon's), then goes: the daemon reads the sessions
+    // written for them when it starts again.
+    ;({ app, win } = await launch(home))
+    const first = await claim((await win.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' })
+    daemons.push(first)
+    const ids: string[] = []
+    for (const name of ['Sonda', 'Outra']) {
+      ids.push(await win.evaluate(async a => {
+        const r = await window.tether.request({ t: 'create', kind: 'soul', cwd: a.home, name: a.name, start: true })
+        await window.__tether.openSlot(r.slot!.slotId)
+        return r.slot!.slotId
+      }, { home, name }))
+    }
+    const [sondaId, outraId] = ids as [string, string]
+    await until('both run', async () => (await win.evaluate(() => window.__tether.slots())).filter(s => s.status === 'running').length === 2, 20_000)
+    await killElectron(app, root)
+    app = undefined
+    await killOwned(first, { tree: true })
+    for (let i = 0; i < 20 && pidAlive(first.pid); i++) await sleep(500)
+
+    const HOUR = 3_600_000
+    const t0 = Date.now() - 2 * HOUR
+    const seeded = seedSessions(home, [
+      ...Array.from({ length: 40 }, (_, i) => ({ slotId: sondaId, name: 'Sonda', startedAt: t0 - i * HOUR, actions: 25, refusedAt: [5], failAt: [23], shotsAt: [0, 10, 24] })),
+      { slotId: ANTIGO, name: 'Antigo', startedAt: t0 - 3 * HOUR, actions: 3 },
+      { slotId: ANTIGO, name: 'Antigo', startedAt: t0 - 4 * HOUR, actions: 2 },
+    ])
     ;({ app, win } = await launch(home))
     daemons.push(await claim((await win.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
     const windows = (): Promise<number> => app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
-    const pad = async (): Promise<PadTestView> => (await win.evaluate(() => window.__tether.computerPad()))!
+    const pad = async (reset = false): Promise<PadTestView> => (await win.evaluate(r => window.__tether.computerPad(r), reset))!
     const status = async (): Promise<{ control: string }> => {
       const r = await win.evaluate(() => window.tether.request({ t: 'ext-request', ext: 'computer', name: 'status' }))
       return r.result as { control: string }
     }
+    const jpeg = await app.evaluate(({ nativeImage }) => nativeImage.createFromBitmap(Buffer.alloc(16 * 9 * 4, 200), { width: 16, height: 9 }).toJPEG(80).toString('base64'))
+    writeShots(home, seeded, jpeg)
+    // The person's "open" would launch the system's browser: main's shell answers "opened" without opening anything.
+    const stubbed = await app.evaluate(({ shell }) => {
+      try { Object.defineProperty(shell, 'openPath', { value: async () => '', configurable: true, writable: true }) } catch { return false }
+      return shell.openPath('x').then(r => r === '')
+    })
+    await until('both back', async () => (await win.evaluate(() => window.__tether.slots())).length === 2, 20_000)
+    await win.evaluate(id => window.__tether.openSlot(id), outraId)
+    await until('Outra is the active pane', async () => (await win.evaluate(() => window.__tether.activeId())) === outraId)
 
-    // An inert agent and its log: 25 entries, the newest one names a thumbnail.
-    const sonda = await win.evaluate(async a => {
-      const r = await window.tether.request({ t: 'create', kind: 'soul', cwd: a, name: 'Sonda', start: true })
-      await window.__tether.openSlot(r.slot!.slotId)
-      return r.slot!.slotId
-    }, home)
-    await until('Sonda runs', async () => (await win.evaluate(() => window.__tether.slots())).find(s => s.slotId === sonda)?.status === 'running', 20_000)
-    const jpeg = await app.evaluate(({ nativeImage }) => nativeImage.createFromBitmap(Buffer.alloc(8 * 8 * 4, 200), { width: 8, height: 8 }).toJPEG(80).toString('base64'))
-    const shotDir = join(home, 'computer', 'shots', sonda)
-    mkdirSync(shotDir, { recursive: true })
-    writeFileSync(join(shotDir, '1-1.jpg'), Buffer.from(jpeg, 'base64'))
-    const logDir = join(home, 'computer', 'log')
-    mkdirSync(logDir, { recursive: true })
-    const t0 = Date.now() - 60_000
-    const lines = Array.from({ length: 25 }, (_, i) => JSON.stringify({
-      at: t0 + i * 1000, tool: i % 2 ? 'ComputerClick' : 'ComputerType', args: i % 2 ? { x: i, y: 2 * i } : { text: `linha ${i}` },
-      ok: i !== 23, result: i === 23 ? 'janela sumiu' : `feito ${i}`, ms: 40 + i, control: 'agent',
-      ...(i === 24 ? { shots: ['1-1.jpg'] } : {}),
-    }))
-    writeFileSync(join(logDir, `${sonda}.jsonl`), `${lines.join('\n')}\n`)
-
-    // ---- 1. the pad: state, shortcut, the newest page, the thumbnail ----
+    // ---- 1. the state, the shortcut, the counts, a group per agent ----
     await win.evaluate(() => window.__tether.computerPadOpen())
-    let v = await until('the log in the pad', async () => { const x = await pad(); return x?.agents.length === 1 && x.agents[0]!.entries.length === 20 ? x : undefined }, 20_000)
+    let v = await until('the sessions in the pad', async () => { const x = await pad(); return x?.rows.length === 2 && x.mode === 'agent' && /^0 ativas · 42 encerradas · 0 na lixeira/.test(x.view.header) ? x : undefined }, 30_000)
     assert.equal(v.mode, 'agent')
     assert.equal(v.label, 'Com os agentes')
     assert.ok(v.hint !== '', 'the shortcut line')
-    console.log(`shortcut line: ${v.hint}`)
     assert.deepEqual(v.header, ['Pausar'])
-    const a = v.agents[0]!
-    assert.deepEqual([a.slotId, a.name, a.count, a.more], [sonda, 'Sonda', '25 ações', true])
-    assert.deepEqual([a.entries[0]!.tool, a.entries[0]!.text, a.entries[0]!.shots], ['Digitar', 'feito 24', 1])
-    assert.deepEqual([a.entries[1]!.outcome, a.entries[1]!.text], ['failed', 'Falhou: janela sumiu'])
-    await until('the thumbnail decoded', async () => (await pad()).agents[0]!.entries[0]!.shotsLoaded === 1)
+    assert.equal(v.empty, false)
+    const [antigo, sonda] = v.rows
+    assert.deepEqual([antigo!.owner, antigo!.name, antigo!.summary, antigo!.agentLink], [ANTIGO, 'Antigo', '2 encerradas', false])
+    assert.deepEqual([sonda!.owner, sonda!.name, sonda!.summary, sonda!.agentLink], [sondaId, 'Sonda', '40 encerradas', true])
+    await win.locator(`${PAD} .rpad-row[data-key="g:${sondaId}"] .rpad-owner`).click()
+    await until('Sonda\'s name goes to its pane', async () => (await win.evaluate(() => window.__tether.activeId())) === sondaId)
 
-    // ---- 2. older entries ----
-    await win.locator(`${PAD} .cu-more`).click()
-    v = await until('the rest of the log', async () => { const x = await pad(); return x.agents[0]!.entries.length === 25 ? x : undefined })
-    assert.equal(v.agents[0]!.more, false)
-    assert.equal(v.agents[0]!.entries[24]!.text, 'feito 0')
+    // ---- 2. Sonda's sessions ----
+    await win.locator(`${PAD} .rpad-row[data-key="g:${sondaId}"] .rpad-summary`).click()
+    v = await until('Sonda\'s group open', async () => { const x = await pad(); return x.rows.filter(r => r.kind === 'item').length > 3 ? x : undefined })
+    const firstRow = v.rows.find(r => r.kind === 'item')!
+    assert.equal(firstRow.id, seeded[0]!.id, 'newest first')
+    assert.deepEqual([firstRow.state, firstRow.duration, firstRow.actions, firstRow.failures], ['closed', '24 min', '25 ações', '2 falhas'])
+    assert.match(firstRow.start!, /^\d\d:\d\d$|^\d\d\/\d\d \d\d:\d\d$/)
+    assert.equal(firstRow.thumb, `${sondaId}/${seeded[0]!.lastShot}`)
+    await until('its last screen decoded', async () => (await pad()).rows.find(r => r.id === firstRow.id)?.thumbLoaded)
 
-    // ---- 3. pause and resume from the header ----
+    // ---- 3. the replay of a session in the middle of the list, and back ----
+    await win.evaluate(sel => { document.querySelector<HTMLElement>(sel)!.scrollTop = 600 }, SCROLLER)
+    await until('scrolled', async () => (await pad()).view.scrollTop === 600)
+    // The first session row fully below the scroll's top: the one the person would click.
+    const inView = await win.evaluate(sel => {
+      const s = document.querySelector<HTMLElement>(sel)!
+      const top = s.scrollTop
+      const rows = [...s.querySelectorAll<HTMLElement>('.rpad-item')].map(r => ({ key: r.dataset.key!, y: Number(/translateY\((\d+)px\)/.exec(r.style.transform)?.[1] ?? -1) }))
+      return rows.filter(r => r.y >= top).sort((a, b) => a.y - b.y)[0]!.key
+    }, SCROLLER)
+    assert.ok(inView.startsWith('r:'))
+    const openId = inView.slice(2)
+    const session = seeded.find(s => s.id === openId)!
+    await win.locator(`${PAD} .rpad-row[data-key="${inView}"] .cu-start`).click()
+    v = await until('the replay at its first action', async () => { const x = await pad(); return x.view.mode === 'detail' && x.replay && !x.replay.loading && x.replay.frameLoaded && x.replay.listRows > 0 ? x : undefined })
+    let r = v.replay!
+    assert.deepEqual([r.count, r.step, r.position, r.frame, r.tool], [25, 0, '1 de 25', session.shots[0], 'Captura da tela'])
+    assert.ok(r.listRows > 0 && r.listRows < 25, `the action list holds ${r.listRows} rows`)
+    await win.locator(`${PAD} .cu-rp-next`).click()
+    r = (await until('next', async () => { const x = await pad(); return x.replay?.step === 1 ? x : undefined })).replay!
+    assert.deepEqual([r.frame, r.from, r.tool, r.text], [session.shots[0], 'Tela da ação 1', 'Clique', 'feito 1'])
+    await win.keyboard.press('ArrowRight')
+    await until('→', async () => (await pad()).replay?.step === 2)
+    await win.locator(`${PAD} .cu-rp-prev`).click()
+    await until('prev', async () => (await pad()).replay?.step === 1)
+    await win.keyboard.press('ArrowLeft')
+    await until('←', async () => (await pad()).replay?.step === 0)
+    await win.keyboard.press('End')
+    r = (await until('End', async () => { const x = await pad(); return x.replay?.step === 24 && x.replay.frameLoaded && x.replay.current === 24 ? x : undefined })).replay!
+    assert.deepEqual([r.frame, r.from, r.current], [session.shots[2], '', 24])
+    await win.locator(`${PAD} .cu-rp-row[data-step="23"]`).click()
+    r = (await until('a click on the list', async () => { const x = await pad(); return x.replay?.step === 23 ? x : undefined })).replay!
+    assert.deepEqual([r.outcome, r.text, r.frame], ['failed', 'Falhou: janela sumiu', session.shots[1]])
+    // The scrubber (the timeline) jumps: the list follows, its row 5 comes into view.
+    await win.locator(`${PAD} .cu-rp-scrub`).fill('5')
+    r = (await until('a refusal, by the scrubber', async () => { const x = await pad(); return x.replay?.step === 5 && x.replay.current === 5 ? x : undefined })).replay!
+    assert.deepEqual([r.outcome, r.text], ['refused', 'Recusada: estava pausado'])
+    if (stubbed) {
+      await win.locator(`${PAD} .cu-rp-export`).click()
+      v = await until('exported from the replay', async () => { const x = await pad(); return /^Sessão exportada/.test(x.exportLine) ? x : undefined })
+      console.log(`export: ${v.exportLine}`)
+    } else console.log('shell.openPath could not be stubbed: the export is not clicked')
+    await win.keyboard.press('Escape')
+    v = await until('back in the list', async () => { const x = await pad(); return x.view.mode === 'list' ? x : undefined })
+    assert.equal(v.view.scrollTop, 600, 'the scroll where it was')
+    assert.ok(v.rows.some(x => x.key === inView), 'the row opened is in view')
+    assert.equal(v.replay, undefined)
+    assert.equal(await win.evaluate(sel => document.querySelector<HTMLElement>(sel)!.scrollTop, SCROLLER), 600)
+
+    // ---- 4. "Exportar" on a row ----
+    if (stubbed) {
+      // An export's file is named by the second: a second later, the row's export is a second file.
+      await sleep(1100)
+      await win.locator(`${PAD} .rpad-row[data-key="${inView}"] .cu-sexport`).click()
+      await until('exported from the row', async () => readdirSync(join(home, 'computer', 'export')).length === 2)
+      await until('its line', async () => /^Sessão exportada/.test((await pad()).exportLine))
+      assert.equal((await pad()).view.mode, 'list', 'the row\'s button does not open the replay')
+    }
+
+    // ---- 5. "Liberar", the Lixeira ----
+    await win.evaluate(sel => { document.querySelector<HTMLElement>(sel)!.scrollTop = 0 }, SCROLLER)
+    await until('top', async () => (await pad()).view.scrollTop === 0)
+    await win.locator(`${PAD} .rpad-row[data-key="g:${ANTIGO}"]`).hover()
+    await win.locator(`${PAD} .rpad-row[data-key="g:${ANTIGO}"] .rpad-release`).click()
+    v = await until('Antigo\'s sessions in the Lixeira', async () => { const x = await pad(); return /40 encerradas · 2 na lixeira/.test(x.view.header) && !x.rows.some(y => y.key === `g:${ANTIGO}`) ? x : undefined })
+    assert.equal(await win.locator(`${PAD} .rpad-trash-text`).textContent(), 'Lixeira · 2')
+    await win.locator(`${PAD} .rpad-trash-btn`).click()
+    await until('the Lixeira lists them', async () => (await pad()).view.trashRows === 2)
+    await win.locator(`${PAD} .rpad-trash .rpad-restore`).first().click()
+    await until('one restored', async () => /41 encerradas · 1 na lixeira/.test((await pad()).view.header))
+    await win.locator(`${PAD} .rpad-empty-now`).click()
+    await win.locator(`${PAD} .rpad-confirm .rpad-danger`).click()
+    await until('emptied', async () => /41 encerradas · 0 na lixeira/.test((await pad()).view.header))
+    await win.keyboard.press('Escape')
+    v = await until('back with Antigo\'s restored session', async () => { const x = await pad(); return x.view.mode === 'list' && x.rows.some(y => y.key === `g:${ANTIGO}` && y.summary === '1 encerrada') ? x : undefined })
+
+    // ---- 6. pause and resume from the header; main's "pause" ----
     await win.locator(`${PAD} .pad-head .ab-act[data-label="Pausar"]`).click()
     v = await until('paused', async () => { const x = await pad(); return x.mode === 'paused' ? x : undefined })
     assert.equal(v.label, 'Pausado')
@@ -129,15 +234,13 @@ test('computer pad: the log by agent, a thumbnail, more, pause and resume', { ti
     await win.locator(`${PAD} .pad-head .ab-act[data-label="Retomar"]`).click()
     await until('resumed', async () => (await pad()).mode === 'agent')
     assert.equal((await status()).control, 'agent')
-
-    // ---- 4. main's "pause" (the frame's button, the shortcut) goes through the renderer ----
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.webContents.send('ext:computer:pause') })
     await until('paused by main', async () => (await status()).control === 'paused')
     await until('the pad follows', async () => (await pad()).mode === 'paused')
     await win.locator(`${PAD} .pad-head .ab-act[data-label="Retomar"]`).click()
     await until('resumed again', async () => (await status()).control === 'agent')
 
-    // ---- 5. no frame without a turn ----
+    // ---- 7. no frame without a turn ----
     assert.equal(await windows(), 1, 'only the app window')
   } finally {
     if (app) await killElectron(app, root).catch(() => {})
