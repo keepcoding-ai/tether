@@ -11,6 +11,8 @@
 // shows `❯` alone or the dim placeholder `❯ Try "…"`. A real newline and a wrap look alike on the screen: a continuation row is a
 // wrap when its first word could not have fit on the row above, else a newline (a line whose first word could not have fit
 // either reads as a wrap: the screen cannot tell them apart).
+// A named session (`/rename`, or a title Claude gives it) shows the title on the box's top rule, `───…─── title ─` (06/12): only
+// the top rule takes that form; the bottom rule stays plain. The `❯` is followed by a NO-BREAK SPACE (U+00A0) on the real screen.
 // A text outside those markers is `unknown`: the conductor never guesses. No state, no I/O.
 import type { DetectedCard } from '../for-agents/conductor-api.ts'
 
@@ -29,6 +31,9 @@ export type Seen =
   | { kind: 'busy' | 'idle' | 'interrupted' | 'unknown'; boxText?: string }
 
 const RULE = /^\s*─{10,}\s*$/
+/** The box's top rule of a named session: the title rides near its right end (`─────… stacking-input ─`, 2.1.337, 06/12). */
+const TITLED_RULE = /^\s*─{10,} \S.* ─+\s*$/
+const isTopRule = (l: string): boolean => RULE.test(l) || TITLED_RULE.test(l)
 const OPTION = /^\s*(?:❯\s*)?(\d+)\.\s+(\S.*)$/
 const FOOTER = /esc to cancel|enter to (?:select|confirm)/i
 const BUSY = /esc to interrupt/i
@@ -118,14 +123,14 @@ function boxOf(rows: readonly string[], last: number): Box | undefined {
   for (let i = bottom - 1; i >= 1; i--) {
     const row = rows[i]!
     if (row.startsWith('❯')) {
-      if (RULE.test(rows[i - 1]!)) top = i - 1
+      if (isTopRule(rows[i - 1]!)) top = i - 1
       break
     }
     if (!row.startsWith('  ') && !isBlank(row)) break
   }
   if (top < 0) return undefined
   const width = rows[bottom]!.trim().length - 4
-  const lines = rows.slice(top + 1, bottom).map((r, i) => (i === 0 ? r.replace(/^❯ ?/, '') : r.slice(2)))
+  const lines = rows.slice(top + 1, bottom).map((r, i) => (i === 0 ? r.replace(/^❯[  ]?/, '') : r.slice(2)))
   let text = lines[0] ?? ''
   for (let i = 1; i < lines.length; i++) {
     const prev = lines[i - 1]!
