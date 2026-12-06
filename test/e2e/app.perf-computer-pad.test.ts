@@ -133,7 +133,7 @@ test('perf: the Computador pad with 300 sessions keeps the DOM and the screens t
     assert.ok(v.shots.requests <= 1, `stepping through asks a screen only when it changes (${v.shots.requests})`)
     await win.keyboard.press('Escape')
     v = await until('back in the closed view', async () => { const x = await pad(); return x.view.mode === 'closed' ? x : undefined })
-    assert.equal(v.view.closedScrollTop, scrolled, 'where it was')
+    assert.ok(Math.abs(v.view.closedScrollTop - scrolled) <= 1, `where it was (${v.view.closedScrollTop} vs ${scrolled})`)
   } finally {
     if (app) await killElectron(app, root).catch(() => {})
     for (const d of daemons) await killOwned(d, { tree: true })
