@@ -98,8 +98,17 @@ const dockPin = (page: Page): Promise<{ icon: string; title: string; last: boole
 async function dockFlow(page: Page, padId: string, label: string): Promise<void> {
   await page.evaluate(id => window.__tether.togglePad(id), padId)
   await page.waitForFunction(id => window.__tether.sidebars()!.right.open === id, padId)
+  // Not pinned by default: the bar has no dock pin until the person pins the row from the pad's menu.
+  assert.equal(await dockPin(page), undefined, `${label}: no dock pin by default`)
+  await page.click(`#sidebar-right .sb-icon[data-pad="${padId}"]`, { button: 'right' })
+  const dockRow = page.locator('#ctx-menu li[data-row-id="pad.dock"]')
+  await dockRow.waitFor({ state: 'visible' })
+  await dockRow.hover()
+  await dockRow.locator('.ctx-mark[data-mark="pin"]').click()
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(sel => !!(document as unknown as { querySelector(s: string): unknown }).querySelector(sel), `${SHOWN} .ab-act > .ph[data-icon^="pad-"]`)
   let pin = await dockPin(page)
-  assert.ok(pin, `${label}: the dock pin is in the bar`)
+  assert.ok(pin, `${label}: the dock pin is in the bar once pinned`)
   assert.equal(pin.icon, 'pad-docked', `${label}: docked face`)
   assert.match(pin.title, /^Fixo: clique para deixar flutuar/)
   assert.ok(pin.last, `${label}: the last pin, right before "⋯"`)
@@ -139,7 +148,7 @@ async function dockFlow(page: Page, padId: string, label: string): Promise<void>
   await page.evaluate(id => window.__tether.togglePad(id), padId)
 }
 
-test('dock pin: last pin of every pad bar, flips Fixa/Flutua, in step with the gear', { timeout: 300_000 }, async () => {
+test('dock pin: pinned from the menu, last pin of the pad bar, flips Fixa/Flutua, in step with the gear', { timeout: 300_000 }, async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(artifacts, { recursive: true })

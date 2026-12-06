@@ -220,7 +220,7 @@ test('frame pads on the model: one bar with the tabs, the pad group pinned, one 
     assert.ok(one.pin, 'the pad\'s own group is pinned by the app')
     assert.ok(one.pinLabel?.startsWith('Prancheta da mesa'), `the pinned group is named for the pad (${one.pinLabel})`)
     assert.ok(one.pinCaret && one.pinIcon, 'the pinned group shows the pad\'s icon and a caret')
-    assert.deepEqual(one.order, ['tab', 'tab', 'tab', 'tab', '+', DETAILS, PAD_GROUP, 'pad.dock', '⋯', 'X'], 'the order: tabs, "+", the pane\'s pins, the pad\'s group, the dock pin, "⋯", X')
+    assert.deepEqual(one.order, ['tab', 'tab', 'tab', 'tab', '+', DETAILS, PAD_GROUP, '⋯', 'X'], 'the order: tabs, "+", the pane\'s pins, the pad\'s group, "⋯", X')
 
     // ---- 3. the "⋯": the pane's menu, the pad's rows in one submenu; the pinned group opens the pad's rows ----
     await page.click(`${WRAPPER} .pad-head .ab-more`)
