@@ -3,6 +3,7 @@
 // replace and add rows, so the pill's and the tab's menus called as always stay exactly as they are.
 // Rows are told apart by id; the label is read only for a row without an id of its own (tab-menu-basics.ts isActionRow).
 import { LINK_ID, PEEK_ID, isActionRow, isCloseRow, type BasicItem } from './tab-menu-basics.ts'
+import { EMBLEM_LABEL, HUE_LABEL, IDENTITY_IDS, withIdentityBlock, type IdentityKind } from './identity-menu-rules.ts'
 
 /** The row behind an entry (its id and label), or undefined for a separator or a heading. Return the entry itself: the
  * mark of a derived id (menu-row-ids.ts) lives on it. */
@@ -38,15 +39,22 @@ export const GO_DESK_LABEL = 'Ir até a mesa'
 export const GO_PANE_LABEL = 'Ir até a guia'
 export const WAKE_DESK_LABEL = 'Despertar mesa'
 export const WAKE_PANE_LABEL = 'Despertar guia'
-export const EMBLEM_LABEL = 'Emblema…'
-/** The agent's colour ("Cor…"), right after its emblem. */
-export const HUE_LABEL = 'Cor…'
+/** The identity block's labels (identity-menu-rules.ts), kept here for the callers that read them from the manager's rules. */
+export { EMBLEM_LABEL, HUE_LABEL }
 /** The rename row of the pill ("Renomear") and of the tab ("Renomear…"). */
 export const RENAME_LABELS: readonly string[] = ['Renomear', 'Renomear…']
 const RENAME: RowRule = { ids: ['desk.rename', 'pane.rename'], label: /^Renomear…?$/ }
 /** "Acordar guia" goes right after the last of these the pane's menu has (the slot menu's name-and-process group). */
 export const WAKE_PANE_AFTER: readonly string[] = ['Renomear…', 'Trocar perfil…', 'Reiniciar agente']
 const WAKE_PANE_AFTER_RULE: RowRule = { ids: ['pane.rename', 'pane.switch-profile', 'pane.restart'], label: /^(Renomear…|Trocar perfil…|Reiniciar agente)$/ }
+
+const IDENTITY_RULES: Readonly<Record<IdentityKind, RowRule>> = {
+  rename: RENAME, emblem: exact(IDENTITY_IDS.emblem, EMBLEM_LABEL), hue: exact(IDENTITY_IDS.hue, HUE_LABEL),
+}
+/** Which row of the identity block the entry is, if any. */
+function identityKindOf<E>(e: E, itemOf: ItemOf<E>): IdentityKind | undefined {
+  return (Object.keys(IDENTITY_RULES) as IdentityKind[]).find(k => isRow(e, IDENTITY_RULES[k], itemOf))
+}
 
 /** Separators never lead, trail or come two in a row. */
 function tidy<E>(entries: readonly E[], sep: E): E[] {
@@ -141,13 +149,10 @@ export function managerPaneEntries<E>(base: readonly E[], top: readonly E[], par
     rows.forEach((e, i) => { if (isRow(e, WAKE_PANE_AFTER_RULE, itemOf)) at = i })
     rows.splice(at + 1, 0, full.wake)
   }
-  // Where the tab menu puts it: before the menu's last group (tab-emblems.ts, showContextMenu).
-  if (full.emblem !== undefined) {
-    const last = rows.lastIndexOf(sep)
-    const added = full.hue !== undefined ? [full.emblem, full.hue] : [full.emblem]
-    rows.splice(last < 0 ? rows.length : last, 0, ...(last < 0 ? [sep, ...added] : added))
-  }
-  return tidy([...rows, sep, ...parts.extra, sep, full.close, full.go], sep)
+  // The identity block, as the tab menu has it: right after the rename row, else a group before the menu's last one.
+  const block = [full.emblem, full.hue].filter((e): e is E => e !== undefined)
+  const withBlock = withIdentityBlock(rows, block, sep, e => identityKindOf(e, itemOf))
+  return tidy([...withBlock, sep, ...parts.extra, sep, full.close, full.go], sep)
 }
 
 // ---------------------------------------------------------------- the menu in blocks (`groups`)
@@ -184,10 +189,11 @@ export const AGENT_ROWS: readonly RowRule[] = [
 /** The tab block's order: these first, by rank; the pane type's own rows after them, as its menu has them. */
 const PANE_ROWS: readonly RowRule[] = [
   PEEK_ROW,
-  { ids: ['pane.rename'], label: /^Renomear/ },
+  // The identity block together (identity-menu-rules.ts): name, emblem, colour.
+  { ids: [IDENTITY_IDS.rename], label: /^Renomear/ },
+  exact(IDENTITY_IDS.emblem, EMBLEM_LABEL),
+  exact(IDENTITY_IDS.hue, HUE_LABEL),
   exact('pane.move', 'Mover…'),
-  exact('tab.emblem', 'Emblema…'),
-  exact('tab.hue', 'Cor…'),
   { ids: ['pane.hibernate', 'tab.wake'], label: /^(Hibernar|Despertar) guia$/ },
   { ids: ['pane.mark-unread'], label: /^Marcar como / },
   { ids: [LINK_ID], label: /^Copiar link do painel$/ },

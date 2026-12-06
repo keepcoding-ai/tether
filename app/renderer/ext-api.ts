@@ -206,6 +206,12 @@ export interface PeekNewSpec {
   onSize?: (size: QuickSize) => void
 }
 
+/** How `panes.identityMenu` builds its rows. */
+export interface IdentityMenuOptions {
+  rename?: () => void
+  at?: { x: number; y: number } | (() => { x: number; y: number })
+}
+
 /** Where an extension's rows go in a pane's menu: before its floor (the default) or as the menu's first group. */
 export interface TabMenuPlace { place?: 'top' }
 /**
@@ -727,8 +733,17 @@ export interface TetherUi {
     /**
      * Opens the "Emblema…" popover (the same one the tab menu opens) for a pane or an agent, at page coordinates. An agent's
      * emblem lives in its slot: an agent running with no pane opens it too; an unknown id opens nothing.
+     * @deprecated Use `identityMenu`, the whole identity block (rename, emblem, colour); this stays as a thin alias for now.
      */
     emblemMenu(paneId: string, x: number, y: number): void
+    /**
+     * The "Identidade" block of a pane or an agent, to put in a menu of the extension's: "Renomear…", "Emblema…" and, for an
+     * agent, "Cor…" (ids 'pane.rename', 'tab.emblem', 'tab.hue'), the same rows the tab's and the Regência's menus have. The
+     * emblem and the colour of an agent live in its slot, so an agent with no pane has them too. `rename`: what "Renomear…"
+     * does instead of the tab's field (a field in the extension's own row). `at`: where the popovers open (page coordinates,
+     * or a function read when the row runs); absent, by the focused element. Empty for an unknown id.
+     */
+    identityMenu(paneId: string, opts?: IdentityMenuOptions): ContextMenuEntry[]
     /**
      * Renames a pane without its tab's input, wherever it lives: a slot's pane through the daemon (its custom name; empty
      * removes it), a pane without a slot by its title. False when refused: unknown pane, a pane type with its own rename

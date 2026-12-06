@@ -66,7 +66,7 @@ import { attachPinDrag } from './pin-drag.ts'
 import { openPinMenu, setPinMenuHost } from './pin-menu.ts'
 import { menuCatalog, menuTree, stripBySide, type CloseKind, type RowMarks, type TreeStripPin } from './menu-tree.ts'
 import { noteSurface, openQuickActionsScreen } from './surface-catalog.ts'
-import { GROUP_SUBMENUS, groupedPaneMenu, groupedTabMenu, withSubmenuBeforeLast, type PaneMenuOps, type TabMenuGroup, type TabMenuOps } from './tab-menu-groups.ts'
+import { groupedPaneMenu, groupedTabMenu, withSubmenuBeforeLast, type PaneMenuOps, type TabMenuGroup, type TabMenuOps } from './tab-menu-groups.ts'
 import type { SearchTab } from './session-search-rules.ts'
 import { setupSessionSearch, type SessionSearch } from './session-search.ts'
 import { ICON_NAMES, icon, KIND_ICON, type IconName } from './icons.ts'
@@ -106,7 +106,7 @@ import { registerAgentUi } from './agent-ui.ts'
 import { registerProfileOption } from './profile-options.ts'
 import { ProcsStore } from './procs-store.ts'
 import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
-import { DESK_PLACE_LABEL, EMBLEM_LABEL, GO_DESK_LABEL, HUE_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries } from './manager-menu-rules.ts'
+import { DESK_PLACE_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries } from './manager-menu-rules.ts'
 import { DisabledPane, disabledTab, type DisabledPaneHost } from './disabled-pane.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
@@ -145,6 +145,7 @@ import type { DeskInfo } from './desks.ts'
 import { DoorHost, withDeskMenuGroup, withPaneMenuItems, withPaneMenuTop, type DeskSleep, type PaneMove } from './door/host.ts'
 import { ExtensionsPanel, extensionsTab, type ExtensionsHost } from './extensions-panel.ts'
 import { type EmblemHost, emblemOfPanel, initEmblems, openEmblemMenu, openHueMenu, slotIdentityChanged } from './tab-emblems.ts'
+import { IDENTITY_ICONS, IDENTITY_IDS, IDENTITY_LABELS, identityKinds, withIdentityBlock, type IdentityKind } from './identity-menu-rules.ts'
 import { chosenHueOf, emblemIdOf, emblemParam, planEmblemMigration } from './slot-identity-rules.ts'
 import { identityOf, markOf, rowSeals, slotRowInput } from './agent-identity.ts'
 import { tabListRowOf } from './agent-row-rules.ts'
@@ -2458,6 +2459,8 @@ function peekHost(): PeekHost {
     contextMenu: (x, y, specs, opener) => showContextMenu(x, y, menuEntriesOf(specs), opener),
     copyLink: copyPaneLink,
     emblemMenu: (slotId, x, y, back) => { if (findPanel(slotId) || slots.has(slotId)) openEmblemMenu(slotId, x, y, back) },
+    hueMenu: (slotId, x, y, back) => { if (slots.has(slotId)) openHueMenu(slotId, x, y, back) },
+    renameTab: slotId => { renamePaneGesture(slotId) },
     slot: id => slots.get(id),
     profileExtensions: profileExtensionsOf,
     createPanel: createPeekPanel,
@@ -4292,16 +4295,10 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   }
   if (emblemSection) {
     const id = emblemSection; emblemSection = undefined
-    const emblem: MenuItem = { id: 'tab.emblem', icon: 'tag', label: EMBLEM_LABEL, run: () => openEmblemMenu(id, x, y) }
-    // An agent (a slot) chooses its colour too, right after its emblem: both live in its slot.
-    const added: MenuItem[] = slots.has(id) ? [emblem, { id: 'tab.hue', icon: 'palette', label: HUE_LABEL, run: () => openHueMenu(id, x, y) }] : [emblem]
-    // The agent tab's menu has an "Ajustes ›" submenu: the emblem is one of its settings, after the profile.
-    const settings = items.findIndex(e => e !== SEP && 'children' in e && e.children && e.id === groupId(GROUP_SUBMENUS.settings.label))
-    const last = items.lastIndexOf(SEP)
-    if (settings >= 0) {
-      const row = items[settings] as MenuItem
-      items = items.map((e, i) => i === settings ? { ...row, children: [row.children![0]!, ...added, ...row.children!.slice(1)] } : e)
-    } else items = last < 0 ? [...items, SEP, ...added] : [...items.slice(0, last), ...added, ...items.slice(last)]
+    // The identity block (identity-menu-rules.ts): emblem and colour right after the menu's own rename row (the tab's field,
+    // or a pane type's own rename), else a group of their own before the menu's last one.
+    const block = identityRows(id, { at: () => ({ x, y }), only: ['emblem', 'hue'] })
+    items = withIdentityBlock<MenuEntry>(items, block, SEP, identityKindOfEntry)
   }
   // The pad's rows fold into one submenu of the root named for the pad (its heading dropped: the submenu's label says it).
   if (padSection) { const id = padSection; padSection = undefined; const sub = padSubmenu(id); if (sub) items = withSubmenuBeforeLast<MenuEntry>(items, sub, SEP, PANE_MENU_OPS.isLast) }
@@ -4597,6 +4594,44 @@ function typeMenuEntries(id: string): MenuEntry[] {
 const FOCUS_GUIDE_LABEL = 'Focar guia'
 const CLOSE_GUIDE_LABEL = 'Fechar guia'
 
+/** "Renomear…" anywhere: the tab's own field (brought forward when out of view), else the pane type's own rename. */
+function renamePaneGesture(id: string): void {
+  void startTabRename(id).then(opened => { if (!opened) liveTypeOf(paneTypes, id)?.rename?.(id) })
+}
+
+/**
+ * The "Identidade" block of a pane or an agent (identity-menu-rules.ts): "Renomear…" (`rename`, else the tab's field),
+ * "Emblema…" and, for an agent, "Cor…" (both through `set-slot-identity` for a slot). Popovers open at `at()`, read when
+ * the row runs. `only` keeps some of the rows. None for an unknown id.
+ */
+function identityRows(id: string, opts: { rename?: () => void; at?: () => { x: number; y: number }; only?: readonly IdentityKind[] } = {}): MenuItem[] {
+  const live = !!findPanel(id)
+  const isSlot = slots.has(id)
+  const at = opts.at ?? focusedPoint
+  const run: Record<IdentityKind, () => void> = {
+    rename: opts.rename ?? (() => renamePaneGesture(id)),
+    emblem: () => { const p = at(); openEmblemMenu(id, p.x, p.y) },
+    hue: () => { const p = at(); openHueMenu(id, p.x, p.y) },
+  }
+  return identityKinds({ canRename: live || isSlot, hasEmblem: live || isSlot, isSlot })
+    .filter(k => !opts.only || opts.only.includes(k))
+    .map((k): MenuItem => ({ id: IDENTITY_IDS[k], icon: IDENTITY_ICONS[k], label: IDENTITY_LABELS[k], run: run[k] }))
+}
+
+/** The manager's `goLast` emblem and colour rows, from the identity block. */
+function identityParts(id: string, at: () => { x: number; y: number }): { emblem?: MenuEntry; hue?: MenuEntry } {
+  const rows = identityRows(id, { at, only: ['emblem', 'hue'] })
+  const emblem = rows.find(r => r.id === IDENTITY_IDS.emblem)
+  const hue = rows.find(r => r.id === IDENTITY_IDS.hue)
+  return { ...(emblem ? { emblem } : {}), ...(hue ? { hue } : {}) }
+}
+
+/** Which row of the identity block a menu entry is, by id (or `sameAs`) or, for a row without one, its label. */
+function identityKindOfEntry(e: MenuEntry): IdentityKind | undefined {
+  if (e === SEP || 'heading' in e) return undefined
+  return (Object.keys(IDENTITY_IDS) as IdentityKind[]).find(k => isActionRow(e, IDENTITY_IDS[k], IDENTITY_LABELS[k]))
+}
+
 /**
  * The menu of a pane as its tab shows it, or as a view that lists panes apart from their tabs shows it (TabMenuOptions
  * 'manager'): the same menu after "Focar guia" and "Fechar guia", which are then its only primaries ("Fechar painel…"
@@ -4624,9 +4659,8 @@ function paneMenuEntries(id: string, opts: TabMenuOptions = {}, at: () => { x: n
     go: { ...focus, id: 'tab.go', label: GO_PANE_LABEL },
     close: { id: TAB_CLOSE_ID, icon: 'x' as const, label: CLOSE_GUIDE_LABEL, run: () => closeGuide(id) },
     ...(asleepPanes.has(id) && slots.has(id) ? { wake: { id: 'tab.wake', icon: 'sun' as const, label: WAKE_PANE_LABEL, run: () => { void startSlot(id).then(a => opts.onWake?.(a)) } } } : {}),
-    // The emblem belongs to the tab: only a pane with one (findPanel above) wears it, wherever its desk is.
-    emblem: { id: 'tab.emblem', icon: 'tag' as const, label: EMBLEM_LABEL, run: () => { const p = at(); openEmblemMenu(id, p.x, p.y) } },
-    ...(slots.has(id) ? { hue: { id: 'tab.hue', icon: 'palette' as const, label: HUE_LABEL, run: () => { const p = at(); openHueMenu(id, p.x, p.y) } } } : {}),
+    // The identity block's emblem and colour (identity-menu-rules.ts); its rename is the menu's own row (renameRow).
+    ...identityParts(id, at),
   } : undefined
   if (full && opts.groups) {
     const g = opts.groups
@@ -5633,7 +5667,7 @@ const commandHost: CommandHost = {
   splitEmpty: (target, origin) => splitEmpty(target, origin),
   newEmptyDesk: () => newEmptyDesk(),
   activePane: scope => { const id = scope === 'desk' ? currentDesk().activePanel?.id : commandPaneId(); return id && (slots.has(id) || liveTypeOf(paneTypes, id)) ? id : undefined },
-  renamePane: id => { void startTabRename(id).then(opened => { if (!opened) liveTypeOf(paneTypes, id)?.rename?.(id) }) },
+  renamePane: id => { renamePaneGesture(id) },
   switchProfile: id => { if (slots.has(id)) void switchProfile(id) },
   restartAgent: id => { if (slots.has(id)) void restartAgent(id) },
   asleepMenu: () => {
@@ -6836,6 +6870,10 @@ function activateRendererExtensions(): void {
         slotFacts: paneId => door.slotFacts(paneId),
         personEmblem: paneId => (findPanel(paneId) || slots.has(paneId) ? emblemOfPanel(paneId) : undefined),
         emblemMenu: (paneId, x, y) => { if (findPanel(paneId) || slots.has(paneId)) openEmblemMenu(paneId, x, y) },
+        identityMenu: (paneId, opts) => toExtEntries(identityRows(paneId, {
+          ...(opts?.rename ? { rename: opts.rename } : {}),
+          ...(opts?.at ? { at: typeof opts.at === 'function' ? opts.at : (p => () => p)(opts.at) } : {}),
+        })),
         rename: (paneId, name) => renamePaneTo(paneId, name),
         refreshTab: paneId => paneTabs.get(paneId)?.refresh(),
         startRename: paneId => startTabRename(paneId),

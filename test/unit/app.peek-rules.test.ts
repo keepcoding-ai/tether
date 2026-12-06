@@ -67,8 +67,10 @@ describe('a slot with a tab in the card', () => {
   })
   test('the "⋯" has "Ir para a guia" in place of the two ways of opening', () => {
     const plan = peekMenuPlan('Ctrl+Shift+O', false, true)
-    assert.deepEqual(plan.map(i => i.label), ['Ir para a guia', 'Emblema…', 'Copiar link do painel', 'Fechar'])
-    assert.deepEqual(plan.map(i => i.action), ['go-tab', 'emblem', 'copy-link', 'close'])
+    assert.deepEqual(plan.map(i => i.label), ['Ir para a guia', 'Renomear…', 'Emblema…', 'Cor…', 'Copiar link do painel', 'Fechar'])
+    assert.deepEqual(plan.map(i => i.action), ['go-tab', 'rename', 'emblem', 'hue', 'copy-link', 'close'])
+    // The identity block is a group of its own, between "Ir para a guia" and the link.
+    assert.deepEqual(plan.filter(i => i.sepBefore).map(i => i.action), ['rename', 'copy-link', 'close'])
     assert.equal(plan.some(i => i.submenu), false)
   })
   test('the tab says who is being peeked, with no buttons (the card covers them)', () => {
