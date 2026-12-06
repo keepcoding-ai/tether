@@ -15,7 +15,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
@@ -106,6 +106,11 @@ test('computer pad: sessions by agent, the replay, export, release and the Lixei
       { slotId: ANTIGO, name: 'Antigo', startedAt: t0 - 3 * HOUR, actions: 3 },
       { slotId: ANTIGO, name: 'Antigo', startedAt: t0 - 4 * HOUR, actions: 2 },
     ])
+    // Three actions of Sonda recorded before sessions existed (no `session`), older than its sessions: an earlier session.
+    const logFile = join(home, 'computer', 'log', `${sondaId}.jsonl`)
+    const old = t0 - 50 * HOUR
+    const legacy = [0, 1, 2].map(i => JSON.stringify({ at: old + i * 60_000, tool: 'ComputerClick', args: { x: i }, ok: i !== 1, result: i === 1 ? 'antes' : `velho ${i}`, ms: 5, control: 'agent' }))
+    writeFileSync(logFile, `${legacy.join('\n')}\n${readFileSync(logFile, 'utf8')}`)
     ;({ app, win } = await launch(home))
     daemons.push(await claim((await win.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
     const windows = (): Promise<number> => app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
@@ -127,7 +132,7 @@ test('computer pad: sessions by agent, the replay, export, release and the Lixei
 
     // ---- 1. the state, the shortcut, the counts, a group per agent ----
     await win.evaluate(() => window.__tether.computerPadOpen())
-    let v = await until('the sessions in the pad', async () => { const x = await pad(); return x?.rows.length === 2 && x.mode === 'agent' && /^0 ativas · 42 encerradas · 0 na lixeira/.test(x.view.header) ? x : undefined }, 30_000)
+    let v = await until('the sessions in the pad', async () => { const x = await pad(); return x?.rows.length === 2 && x.mode === 'agent' && /^0 ativas · 43 encerradas · 0 na lixeira/.test(x.view.header) ? x : undefined }, 30_000)
     assert.equal(v.mode, 'agent')
     assert.equal(v.label, 'Com os agentes')
     assert.ok(v.hint !== '', 'the shortcut line')
@@ -135,7 +140,7 @@ test('computer pad: sessions by agent, the replay, export, release and the Lixei
     assert.equal(v.empty, false)
     const [antigo, sonda] = v.rows
     assert.deepEqual([antigo!.owner, antigo!.name, antigo!.summary, antigo!.agentLink], [ANTIGO, 'Antigo', '2 encerradas', false])
-    assert.deepEqual([sonda!.owner, sonda!.name, sonda!.summary, sonda!.agentLink], [sondaId, 'Sonda', '40 encerradas', true])
+    assert.deepEqual([sonda!.owner, sonda!.name, sonda!.summary, sonda!.agentLink], [sondaId, 'Sonda', '41 encerradas', true])
     await win.locator(`${PAD} .rpad-row[data-key="g:${sondaId}"] .rpad-owner`).click()
     await until('Sonda\'s name goes to its pane', async () => (await win.evaluate(() => window.__tether.activeId())) === sondaId)
 
@@ -213,15 +218,30 @@ test('computer pad: sessions by agent, the replay, export, release and the Lixei
     await until('top', async () => (await pad()).view.scrollTop === 0)
     await win.locator(`${PAD} .rpad-row[data-key="g:${ANTIGO}"]`).hover()
     await win.locator(`${PAD} .rpad-row[data-key="g:${ANTIGO}"] .rpad-release`).click()
-    v = await until('Antigo\'s sessions in the Lixeira', async () => { const x = await pad(); return /40 encerradas · 2 na lixeira/.test(x.view.header) && !x.rows.some(y => y.key === `g:${ANTIGO}`) ? x : undefined })
+    v = await until('Antigo\'s sessions in the Lixeira', async () => { const x = await pad(); return /41 encerradas · 2 na lixeira/.test(x.view.header) && !x.rows.some(y => y.key === `g:${ANTIGO}`) ? x : undefined })
     assert.equal(await win.locator(`${PAD} .rpad-trash-text`).textContent(), 'Lixeira · 2')
     await win.locator(`${PAD} .rpad-trash-btn`).click()
     await until('the Lixeira lists them', async () => (await pad()).view.trashRows === 2)
     await win.locator(`${PAD} .rpad-trash .rpad-restore`).first().click()
-    await until('one restored', async () => /41 encerradas · 1 na lixeira/.test((await pad()).view.header))
+    await until('one restored', async () => /42 encerradas · 1 na lixeira/.test((await pad()).view.header))
     await win.locator(`${PAD} .rpad-empty-now`).click()
     await win.locator(`${PAD} .rpad-confirm .rpad-danger`).click()
-    await until('emptied', async () => /41 encerradas · 0 na lixeira/.test((await pad()).view.header))
+    await until('emptied', async () => /42 encerradas · 0 na lixeira/.test((await pad()).view.header))
+    await win.keyboard.press('Escape')
+    // ---- 5b. the earlier session (lines before sessions existed): listed, marked, its replay ----
+    await win.locator(`${PAD} .rpad-filter`).click()
+    await win.locator(`${PAD} .rpad-q`).fill('anterior')
+    v = await until('the earlier session alone', async () => { const x = await pad(); return x.rows.filter(y => y.kind === 'item').length === 1 ? x : undefined })
+    const earlier = v.rows.find(y => y.kind === 'item')!
+    assert.deepEqual([v.rows.find(y => y.kind === 'group')?.owner, earlier.duration, earlier.actions, earlier.failures], [sondaId, '2 min · anterior', '3 ações', '1 falha'])
+    await win.keyboard.press('Escape')
+    await win.locator(`${PAD} .rpad-row[data-key="${earlier.key}"] .cu-start`).click()
+    v = await until('its replay', async () => { const x = await pad(); return x.replay && !x.replay.loading ? x : undefined })
+    assert.deepEqual([v.replay!.count, v.replay!.text], [3, 'velho 0'])
+    await win.keyboard.press('Escape')
+    await until('back', async () => (await pad()).view.mode === 'list')
+    await win.locator(`${PAD} .rpad-filter`).click()
+    await win.locator(`${PAD} .rpad-q`).fill('')
     await win.keyboard.press('Escape')
     v = await until('back with Antigo\'s restored session', async () => { const x = await pad(); return x.view.mode === 'list' && x.rows.some(y => y.key === `g:${ANTIGO}` && y.summary === '1 encerrada') ? x : undefined })
 

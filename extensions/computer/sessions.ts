@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { ExpiryQueue, type ResourceCounts } from '../../app/shared/resource-life.ts'
 import { SLOT_ID_RE } from '../../src/core/store-model.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
+import type { LegacyRun, LineFilter, LineRange } from './journal.ts'
 
 export const SESSION_IDLE_MS = 15 * 60_000
 const SAVE_DELAY_MS = 2_000
@@ -45,6 +46,21 @@ export interface ComputerSession {
   closedBy?: SessionEnd
   deletedAt?: number
   restoredAt?: number
+  /**
+   * An earlier session: lines the journal wrote before sessions existed (no `session` in them), grouped by the idle window
+   * when the daemon first read them (ComputerSessions.adoptLegacy). Its lines are found by time (journal.ts LineFilter `range`).
+   */
+  legacy?: true
+}
+
+/** The span of an earlier session's lines. */
+export const rangeOf = (s: Pick<ComputerSession, 'startedAt' | 'lastAt'>): LineRange => ({ start: s.startedAt, end: s.lastAt })
+
+/** An earlier session's id: the same for the same run of the same slot, whenever it is derived. */
+export function legacyId(slotId: string, startedAt: number): string {
+  let h = 2166136261
+  for (let i = 0; i < slotId.length; i++) h = Math.imul(h ^ slotId.charCodeAt(i), 16777619)
+  return `cs-${startedAt.toString(36)}-l${(h >>> 0).toString(36).slice(0, 7)}`
 }
 
 export const sessionsFileOf = (home: string): string => join(home, 'computer', 'sessions.json')
@@ -78,6 +94,7 @@ export function parseSessions(raw: unknown): ComputerSession[] {
     if (typeof o.lastShot === 'string' && SHOT_NAME_RE.test(o.lastShot)) s.lastShot = o.lastShot
     for (const k of ['closedAt', 'deletedAt', 'restoredAt'] as const) { const n = num(o[k]); if (n !== undefined) s[k] = n }
     if (o.closedBy === 'agent' || o.closedBy === 'idle' || o.closedBy === 'ended') s.closedBy = o.closedBy
+    if (o.legacy === true) s.legacy = true
     out.push(s)
   }
   return out
@@ -96,8 +113,8 @@ export interface ComputerSessionsOptions {
   io: DaemonIo
   /** The shared retention now, in ms. */
   retentionMs(): number
-  /** The purged sessions' log lines and thumbnails leave the disk (journal.ts dropSessions). */
-  drop(slotId: string, ids: ReadonlySet<string>): Promise<void>
+  /** The purged sessions' log lines and thumbnails leave the disk (journal.ts dropSessions; `ranges`: the earlier sessions'). */
+  drop(slotId: string, ids: ReadonlySet<string>, ranges: readonly LineRange[]): Promise<void>
   log?(msg: string): void
   now?(): number
   idleMs?: number
@@ -117,6 +134,8 @@ export class ComputerSessions {
   private saveTimer: NodeJS.Timeout | undefined
   private writing: Promise<void> = Promise.resolve()
   private loaded = false
+  /** Whether the journal's session-less lines were read into earlier sessions once (the file remembers it). */
+  private legacyDone = false
 
   constructor(o: ComputerSessionsOptions) {
     this.o = o
@@ -130,6 +149,7 @@ export class ComputerSessions {
     this.loaded = true
     let raw: unknown
     try { raw = JSON.parse((await this.o.io.tryReadText(sessionsFileOf(this.o.home))) ?? 'null') } catch { raw = undefined }
+    if (raw && typeof raw === 'object' && (raw as { legacyDone?: unknown }).legacyDone === true) this.legacyDone = true
     for (const s of parseSessions(raw)) {
       if (this.byId.has(s.id)) continue
       // A session active when the last daemon went is closed: its agent's run went with it.
@@ -137,6 +157,53 @@ export class ComputerSessions {
       this.byId.set(cur.id, cur)
       this.expiry.set(cur.id, sessionClock(cur))
     }
+  }
+
+  /** Whether the journal's lines without a session still have to be read into earlier sessions (once per home). */
+  needsLegacyScan(): boolean { return !this.legacyDone }
+
+  /**
+   * The runs of session-less lines of a slot (journal.ts legacyRuns) become closed earlier sessions, closed at their last
+   * action (the retention counts from there, as for any closed session): kept, released, restored and expired like the rest.
+   * A run already known (same id) is left as it is.
+   */
+  adoptLegacy(slotId: string, runs: readonly LegacyRun[], name?: string): number {
+    if (!SLOT_ID_RE.test(slotId)) return 0
+    let n = 0
+    for (const r of runs) {
+      const id = legacyId(slotId, r.startedAt)
+      if (this.byId.has(id)) continue
+      const s: ComputerSession = {
+        id, slotId, startedAt: r.startedAt, lastAt: r.lastAt, actions: r.actions, state: 'closed', closedAt: r.lastAt, closedBy: 'ended', legacy: true,
+        ...(name ? { name: name.slice(0, 120) } : {}), ...(r.failures ? { failures: r.failures } : {}), ...(r.lastShot ? { lastShot: r.lastShot } : {}),
+      }
+      this.byId.set(id, s)
+      this.expiry.set(id, sessionClock(s))
+      n++
+    }
+    if (n) { this.save(); this.o.onChange?.() }
+    return n
+  }
+
+  /** The earlier sessions were read: not again (written with the file). */
+  markLegacyDone(): void {
+    if (this.legacyDone) return
+    this.legacyDone = true
+    this.save()
+  }
+
+  /** What the journal keeps of slot `slotId`'s log for its agent (its deleted sessions out), and for `session` when asked. */
+  agentFilter(slotId: string, session?: string): LineFilter {
+    const hide = this.hiddenOf(slotId)
+    const hideRanges: LineRange[] = []
+    for (const s of this.byId.values()) if (s.slotId === slotId && s.state === 'deleted' && s.legacy) hideRanges.push(rangeOf(s))
+    return { hide, ...(hideRanges.length ? { hideRanges } : {}), ...(session !== undefined ? this.sessionFilter(session) : {}) }
+  }
+
+  /** The journal's filter for one session's lines: by its id, or by time for an earlier session. */
+  sessionFilter(id: string): LineFilter {
+    const s = this.byId.get(id)
+    return s?.legacy ? { range: rangeOf(s) } : { session: id }
   }
 
   /** The agent of `slotId` acts: the id of its active session (a new one when it had none or it went idle). */
@@ -316,17 +383,18 @@ export class ComputerSessions {
 
   private async remove(list: readonly ComputerSession[]): Promise<string[]> {
     if (!list.length) return []
-    const bySlot = new Map<string, Set<string>>()
+    const bySlot = new Map<string, { ids: Set<string>; ranges: LineRange[] }>()
     for (const s of list) {
       this.byId.delete(s.id)
       this.expiry.delete(s.id)
-      let set = bySlot.get(s.slotId)
-      if (!set) bySlot.set(s.slotId, set = new Set())
-      set.add(s.id)
+      let slot = bySlot.get(s.slotId)
+      if (!slot) bySlot.set(s.slotId, slot = { ids: new Set(), ranges: [] })
+      if (s.legacy) slot.ranges.push(rangeOf(s))
+      else slot.ids.add(s.id)
     }
     this.save()
     this.o.onChange?.()
-    for (const [slotId, ids] of bySlot) await this.o.drop(slotId, ids).catch(e => this.o.log?.(`sessões do computer use: limpeza do registro falhou (${e instanceof Error ? e.message : String(e)})`))
+    for (const [slotId, { ids, ranges }] of bySlot) await this.o.drop(slotId, ids, ranges).catch(e => this.o.log?.(`sessões do computer use: limpeza do registro falhou (${e instanceof Error ? e.message : String(e)})`))
     return list.map(s => s.id)
   }
 
@@ -340,7 +408,7 @@ export class ComputerSessions {
     this.writing = this.writing.then(async () => {
       try {
         await this.o.io.mkdirp(join(this.o.home, 'computer'))
-        await this.o.io.writeTextAtomic(sessionsFileOf(this.o.home), `${JSON.stringify({ v: 1, items: [...this.byId.values()] })}\n`)
+        await this.o.io.writeTextAtomic(sessionsFileOf(this.o.home), `${JSON.stringify({ v: 1, ...(this.legacyDone ? { legacyDone: true } : {}), items: [...this.byId.values()] })}\n`)
       } catch (e) {
         this.o.log?.(`sessões do computer use não gravadas (${e instanceof Error ? e.message : String(e)})`)
       }

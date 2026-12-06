@@ -111,15 +111,38 @@ function parseLine(l: string): JournalEntry | undefined {
   try { const v = JSON.parse(l) as unknown; return v && typeof v === 'object' ? v as JournalEntry : undefined } catch { return undefined }
 }
 
-/** Whether a line stays in a filtered read: not of a hidden session, and of `session` when one is asked. */
-function keepLine(l: string, hide: ReadonlySet<string> | undefined, session: string | undefined): boolean {
-  // Cheap first: with no session asked, a line that names none of the hidden ids is kept without parsing.
-  if (session === undefined && hide && ![...hide].some(id => l.includes(id))) return true
+/** A span of time, both ends included (epoch ms of the lines' `at`). */
+export interface LineRange { start: number; end: number }
+
+/**
+ * What a filtered read keeps. `hide`: sessions whose lines are left out (the agent's deleted ones); `hideRanges`: the same for
+ * the lines written before sessions existed (no `session`), by time; `session`: only that session's lines; `range`: only the
+ * session-less lines in that span (an earlier session, sessions.ts `legacy`), the tools that never belong to a session left out.
+ */
+export interface LineFilter { hide?: ReadonlySet<string>; hideRanges?: readonly LineRange[]; session?: string; range?: LineRange }
+
+/** The tools that read the agent's own record or session: their lines never belong to a session (server.ts). */
+export const SESSIONLESS_TOOLS: ReadonlySet<string> = new Set(['ComputerSession', 'ComputerLog'])
+
+const inRange = (at: unknown, r: LineRange): boolean => typeof at === 'number' && at >= r.start && at <= r.end
+
+const isFiltering = (f: LineFilter): boolean =>
+  (f.hide !== undefined && f.hide.size > 0) || (f.hideRanges !== undefined && f.hideRanges.length > 0) || f.session !== undefined || f.range !== undefined
+
+/** Whether a line stays in a filtered read (LineFilter). */
+function keepLine(l: string, f: LineFilter): boolean {
+  // Cheap first: with no session nor span asked, a line that names none of the hidden ids is kept without parsing.
+  if (f.session === undefined && f.range === undefined && !f.hideRanges?.length && f.hide && ![...f.hide].some(id => l.includes(id))) return true
   const e = parseLine(l)
   const s = e && typeof e.session === 'string' ? e.session : undefined
-  if (session !== undefined && s !== session) return false
-  return !(s !== undefined && hide?.has(s))
+  if (f.range) return !!e && s === undefined && !SESSIONLESS_TOOLS.has(e.tool) && inRange(e.at, f.range)
+  if (f.session !== undefined) return s === f.session
+  if (s !== undefined) return !f.hide?.has(s)
+  return !(e && f.hideRanges?.some(r => inRange(e.at, r)))
 }
+
+/** A run of session-less lines of one slot (journal.ts legacyRuns): the earlier sessions, cut by the idle window. */
+export interface LegacyRun { startedAt: number; lastAt: number; actions: number; failures: number; lastShot?: string }
 
 export class ComputerJournal {
   private readonly o: ComputerJournalOptions
@@ -162,19 +185,19 @@ export class ComputerJournal {
   flush(): Promise<void> { return this.chain }
 
   /**
-   * A page of a slot's log, most recent first: `offset` lines skipped from the newest. `hide`: sessions whose lines are left
+   * A page of a slot's log, most recent first: `offset` lines skipped from the newest, the rest as LineFilter says. `hide`: sessions whose lines are left
    * out (the agent's deleted ones); `session`: only that session's lines.
    */
-  async read(slotId: string, opts: { offset?: number; limit?: number; hide?: ReadonlySet<string>; session?: string } = {}): Promise<LogPage> {
+  async read(slotId: string, opts: { offset?: number; limit?: number } & LineFilter = {}): Promise<LogPage> {
     if (!SLOT_ID_RE.test(slotId)) return { entries: [], total: 0 }
     await this.flush()
     const offset = Math.max(0, Math.floor(opts.offset ?? 0))
     const limit = Math.min(LOG_PAGE_MAX, Math.max(1, Math.floor(opts.limit ?? LOG_PAGE_DEFAULT)))
-    const filtered = (opts.hide !== undefined && opts.hide.size > 0) || opts.session !== undefined
+    const filtered = isFiltering(opts)
     const lines: string[] = []
     for (const f of [rotatedLogOf(this.o.home, slotId), logFileOf(this.o.home, slotId)]) {
       const text = await this.o.io.tryReadText(f).catch(() => undefined)
-      if (text) for (const l of text.split('\n')) if (l.trim() && (!filtered || keepLine(l, opts.hide, opts.session))) lines.push(l)
+      if (text) for (const l of text.split('\n')) if (l.trim() && (!filtered || keepLine(l, opts))) lines.push(l)
     }
     const total = lines.length
     const end = total - offset
@@ -198,16 +221,48 @@ export class ComputerJournal {
   }
 
   /**
-   * Writes the slot's whole record as one self-contained HTML page, `<home>/computer/export/<slotId>-<date>.html` (renderSessionHtml),
-   * with the thumbnails still on disk embedded; the folder keeps the EXPORT_KEEP newest of the slot. `session`: only that
-   * session's lines (the person's pad exports one session). Throws when the slot id is not valid or the write fails.
+   * The lines written before sessions existed (no `session`, the session tools' own left out), per slot, cut into runs by
+   * the idle window as sessions are (sessions.ts): what the person's pad shows as earlier sessions. Reads every slot's log
+   * once (the daemon asks it once, sessions.ts needsLegacyScan); a line with a session is told apart without parsing.
    */
-  async exportSession(slotId: string, name: string = slotId, at: number = Date.now(), hide?: ReadonlySet<string>, session?: string): Promise<ExportResult> {
+  async legacyRuns(idleMs: number): Promise<Map<string, LegacyRun[]>> {
+    const out = new Map<string, LegacyRun[]>()
+    const files = await this.o.io.readdir(logDirOf(this.o.home)).catch(() => [])
+    const slots = new Set<string>()
+    for (const f of files) {
+      const m = /^(.+?)(?:\.1)?\.jsonl$/.exec(f.name)
+      if (f.isFile && m && SLOT_ID_RE.test(m[1]!)) slots.add(m[1]!)
+    }
+    for (const slotId of slots) {
+      const runs: LegacyRun[] = []
+      let run: LegacyRun | undefined
+      for (const l of await this.lines(slotId)) {
+        if (l.includes('"session":')) continue
+        const e = parseLine(l)
+        if (!e || typeof e.at !== 'number' || SESSIONLESS_TOOLS.has(e.tool)) continue
+        if (!run || e.at - run.lastAt >= idleMs) { run = { startedAt: e.at, lastAt: e.at, actions: 0, failures: 0 }; runs.push(run) }
+        run.lastAt = Math.max(run.lastAt, e.at)
+        run.actions++
+        if (!e.ok) run.failures++
+        const shot = Array.isArray(e.shots) ? e.shots.filter(n => typeof n === 'string').at(-1) : undefined
+        if (shot !== undefined) run.lastShot = shot
+      }
+      if (runs.length) out.set(slotId, runs)
+    }
+    return out
+  }
+
+  /**
+   * Writes the slot's whole record as one self-contained HTML page, `<home>/computer/export/<slotId>-<date>.html` (renderSessionHtml),
+   * with the thumbnails still on disk embedded; the folder keeps the EXPORT_KEEP newest of the slot. `filter`: what is kept
+   * (LineFilter: the agent's sight, or one session the person's pad exports). Throws when the slot id is not valid or the write fails.
+   */
+  async exportSession(slotId: string, name: string = slotId, at: number = Date.now(), filter: LineFilter = {}): Promise<ExportResult> {
     if (!SLOT_ID_RE.test(slotId)) throw new Error('slot inválido')
     const entries: JournalEntry[] = []
-    const filtered = (hide !== undefined && hide.size > 0) || session !== undefined
+    const filtered = isFiltering(filter)
     for (const l of await this.lines(slotId)) {
-      if (filtered && !keepLine(l, hide, session)) continue
+      if (filtered && !keepLine(l, filter)) continue
       try { entries.push(JSON.parse(l) as JournalEntry) } catch { /* a torn line */ }
     }
     const shots = new Map<string, string>()
@@ -232,10 +287,11 @@ export class ComputerJournal {
 
   /**
    * The sessions `ids` of a slot leave the disk (purged: expired, or the person emptied her reserve): their lines are taken
-   * out of both log files and their thumbnails removed. Runs on the journal's chain, after what was recorded before it.
+   * out of both log files and their thumbnails removed; `ranges`: the earlier sessions among them, whose session-less lines
+   * go by time. Runs on the journal's chain, after what was recorded before it.
    */
-  dropSessions(slotId: string, ids: ReadonlySet<string>): Promise<void> {
-    if (!SLOT_ID_RE.test(slotId) || ids.size === 0) return Promise.resolve()
+  dropSessions(slotId: string, ids: ReadonlySet<string>, ranges: readonly LineRange[] = []): Promise<void> {
+    if (!SLOT_ID_RE.test(slotId) || (ids.size === 0 && ranges.length === 0)) return Promise.resolve()
     const done = this.chain.then(async () => {
       const shots: string[] = []
       for (const f of [rotatedLogOf(this.o.home, slotId), logFileOf(this.o.home, slotId)]) {
@@ -246,7 +302,7 @@ export class ComputerJournal {
         for (const l of text.split('\n')) {
           if (!l.trim()) continue
           const e = parseLine(l)
-          if (e && typeof e.session === 'string' && ids.has(e.session)) {
+          if (e && (typeof e.session === 'string' ? ids.has(e.session) : ranges.some(r => inRange(e.at, r)))) {
             dropped++
             for (const n of Array.isArray(e.shots) ? e.shots : []) if (typeof n === 'string') shots.push(n)
             continue

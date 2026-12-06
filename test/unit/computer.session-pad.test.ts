@@ -4,17 +4,17 @@
 // one session exports alone, and the replay's rules (the screen of each step, the keys, the list kept in view).
 import { after, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { sameRecord } from '../../app/renderer/resource-pad-rules.ts'
 import { DAY_MS } from '../../app/shared/resource-life.ts'
 import { ComputerControl } from '../../extensions/computer/control.ts'
-import { ComputerJournal } from '../../extensions/computer/journal.ts'
+import { ComputerJournal, logDirOf, logFileOf, rotatedLogOf } from '../../extensions/computer/journal.ts'
 import { ComputerMcp } from '../../extensions/computer/server.ts'
 import {
   actionsText, clampStep, type ComputerResourceService, computerAdapter, durationText, failuresText, frameName, framesOf, positionText,
   scrollToShow, SESSION_WORDS, sessionRecord, sessionTitle, shotKey, startText, stepForKey,
 } from '../../extensions/computer/session-rules.ts'
-import { type ComputerSession, ComputerSessions, parseSessions, SESSION_IDLE_MS } from '../../extensions/computer/sessions.ts'
+import { type ComputerSession, ComputerSessions, legacyId, parseSessions, SESSION_IDLE_MS } from '../../extensions/computer/sessions.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import { removeHome, tempHome } from './daemon.helpers.ts'
 import { checkResourceAdapter } from './resource-pad.contract.ts'
@@ -31,7 +31,7 @@ function rig() {
   const now = (): number => k.t
   const journal = new ComputerJournal({ home: h, io: fsIo })
   let changes = 0
-  const sessions = new ComputerSessions({ home: h, io: fsIo, now, retentionMs: () => 30 * DAY_MS, drop: (slot, ids) => journal.dropSessions(slot, ids), onChange: () => { changes++ } })
+  const sessions = new ComputerSessions({ home: h, io: fsIo, now, retentionMs: () => 30 * DAY_MS, drop: (slot, ids, ranges) => journal.dropSessions(slot, ids, ranges), onChange: () => { changes++ } })
   return { h, k, journal, sessions, changes: () => changes }
 }
 
@@ -128,10 +128,70 @@ describe('computer sessions: what the person\'s pad needs', () => {
     const s1 = closedOne(t), s2 = t.sessions.touch('a')!
     for (let i = 0; i < 3; i++) t.journal.record('a', { at: T0 + i, tool: 'ComputerClick', args: {}, ok: true, result: 'ok', ms: 1, control: 'agent', session: s1 })
     t.journal.record('a', { at: T0 + 9, tool: 'ComputerType', args: {}, ok: true, result: 'ok', ms: 1, control: 'agent', session: s2 })
-    const one = await t.journal.exportSession('a', 'Sonda', T0 + 100, undefined, s1)
+    const one = await t.journal.exportSession('a', 'Sonda', T0 + 100, { session: s1 })
     assert.equal(one.entries, 3)
     assert.equal((await t.journal.exportSession('a', 'Sonda', T0 + 200)).entries, 4, 'without a session: the whole record')
     assert.equal((await t.journal.read('a', { session: s2 })).entries.length, 1)
+  })
+})
+
+describe('computer sessions: the lines recorded before sessions existed', () => {
+  const line = (at: number, over: Record<string, unknown> = {}): string =>
+    JSON.stringify({ at, tool: 'ComputerClick', args: {}, ok: true, result: 'ok', ms: 1, control: 'agent', ...over })
+
+  test('grouped per agent by the idle cut into earlier sessions, with replay, export, Liberar, the reserve and expiry', async () => {
+    const t = rig()
+    const today = t.sessions.touch('b')! // a session of today: its line is not an earlier session's
+    mkdirSync(logDirOf(t.h), { recursive: true })
+    // The rotated file holds an older run; the current one two runs 20 min apart, a session tool's line and a line of a session.
+    writeFileSync(rotatedLogOf(t.h, 'a'), `${line(T0 - 60 * MIN)}\n${line(T0 - 59 * MIN)}\n`)
+    writeFileSync(logFileOf(t.h, 'a'), [
+      line(T0), line(T0 + MIN, { ok: false, result: 'janela sumiu' }), line(T0 + 2 * MIN, { tool: 'ComputerScreenshot', shots: ['1-1.jpg'] }),
+      line(T0 + 3 * MIN, { tool: 'ComputerLog' }), line(T0 + 4 * MIN, { session: today }), line(T0 + 22 * MIN),
+    ].join('\n') + '\n')
+    const runs = (await t.journal.legacyRuns(SESSION_IDLE_MS)).get('a')!
+    assert.deepEqual(runs.map(r => [r.startedAt - T0, r.lastAt - T0, r.actions, r.failures, r.lastShot]), [
+      [-60 * MIN, -59 * MIN, 2, 0, undefined], [0, 2 * MIN, 3, 1, '1-1.jpg'], [22 * MIN, 22 * MIN, 1, 0, undefined],
+    ])
+    assert.equal(t.sessions.adoptLegacy('a', runs, 'Sonda'), 3)
+    assert.equal(t.sessions.adoptLegacy('a', runs, 'Sonda'), 0, 'the same runs are the same ids')
+    const id = legacyId('a', T0)
+    const s = t.sessions.get(id)!
+    assert.deepEqual([s.state, s.legacy, s.actions, s.failures, s.lastShot, s.name, s.closedAt], ['closed', true, 3, 1, '1-1.jpg', 'Sonda', T0 + 2 * MIN])
+    assert.equal(sessionRecord(s, T0).sub, '2 min · anterior')
+    assert.deepEqual(t.sessions.counts(), { active: 1, closed: 3, reserved: 0 })
+    // The replay and the export read its lines by time: the session tool's line is not one of them.
+    const page = await t.journal.read('a', t.sessions.sessionFilter(id))
+    assert.deepEqual(page.entries.map(e => e.at - T0), [2 * MIN, MIN, 0])
+    assert.equal((await t.journal.exportSession('a', 'Sonda', T0 + 100, t.sessions.sessionFilter(id))).entries, 3)
+    // "Liberar": to the reserve, out of the agent's sight; restored, back in it.
+    assert.equal(t.sessions.release('a', [id]), 1)
+    const seen = await t.journal.read('a', t.sessions.agentFilter('a'))
+    assert.ok(!seen.entries.some(e => e.at >= T0 && e.at <= T0 + 2 * MIN), 'its lines left the agent\'s log')
+    assert.ok(seen.entries.some(e => e.at === T0 + 22 * MIN))
+    assert.equal(t.sessions.restore(id), true)
+    assert.equal((await t.journal.read('a', t.sessions.agentFilter('a'))).entries.filter(e => e.at >= T0 && e.at <= T0 + 2 * MIN).length, 3)
+    // Emptied from the reserve: its lines leave the file, the others stay.
+    t.sessions.release('a', [id])
+    assert.deepEqual(await t.sessions.emptyReserved(), [id])
+    await t.journal.flush()
+    const left = readFileSync(logFileOf(t.h, 'a'), 'utf8').trim().split('\n').map(l => (JSON.parse(l) as { at: number }).at - T0)
+    assert.deepEqual(left, [3 * MIN, 4 * MIN, 22 * MIN])
+    // Expiry: closed at its last action, gone with the retention like any closed session; its lines with it.
+    t.k.t = T0 - 59 * MIN + 30 * DAY_MS
+    assert.deepEqual(await t.sessions.purge(), [legacyId('a', T0 - 60 * MIN)])
+    await t.journal.flush()
+    assert.equal(existsSync(rotatedLogOf(t.h, 'a')), false, 'the rotated file held only its lines')
+  })
+
+  test('read once per home: the file remembers it', async () => {
+    const t = rig()
+    assert.equal(t.sessions.needsLegacyScan(), true)
+    t.sessions.markLegacyDone()
+    await t.sessions.flush()
+    const again = new ComputerSessions({ home: t.h, io: fsIo, now: () => t.k.t, retentionMs: () => 30 * DAY_MS, drop: async () => {} })
+    await again.load()
+    assert.equal(again.needsLegacyScan(), false)
   })
 })
 

@@ -33,6 +33,8 @@ export function durationText(ms: number): string {
 }
 
 export const actionsText = (n: number): string => (n === 1 ? '1 ação' : `${n} ações`)
+/** After the duration of an earlier session (lines recorded before sessions existed, sessions.ts legacy). */
+export const LEGACY_MARK = 'anterior'
 export const failuresText = (n: number): string => (n === 1 ? '1 falha' : `${n} falhas`)
 
 /** A session's name where the row is not (the replay's bar, the Lixeira): 'Sessão das 14:03' / 'Sessão de 05/12 14:03'. */
@@ -51,7 +53,7 @@ export const shotKey = (slotId: string, name: string): string => `${slotId}/${na
  */
 export function sessionRecord(s: ComputerSession, now: number): ResourceRecord {
   return {
-    id: s.id, owner: s.slotId, state: s.state, title: sessionTitle(s.startedAt, now), sub: durationText(s.lastAt - s.startedAt),
+    id: s.id, owner: s.slotId, state: s.state, title: sessionTitle(s.startedAt, now), sub: s.legacy ? `${durationText(s.lastAt - s.startedAt)} · ${LEGACY_MARK}` : durationText(s.lastAt - s.startedAt),
     at: s.state === 'deleted' ? (s.deletedAt ?? s.lastAt) : s.startedAt, badge: actionsText(s.actions),
     sig: `${s.failures ?? 0}|${s.lastShot ?? ''}`,
   }

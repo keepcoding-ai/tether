@@ -17,8 +17,8 @@ import { createComputerLaunchMiddleware, releaseSlot, sweepStale } from './agent
 import { ComputerControl } from './control.ts'
 import type { ExecutorHost } from './executor-host.ts'
 import { createExecutorHost } from './executor-launcher.ts'
-import { ComputerJournal } from './journal.ts'
-import { ComputerSessions } from './sessions.ts'
+import { ComputerJournal, type LineFilter } from './journal.ts'
+import { ComputerSessions, SESSION_IDLE_MS } from './sessions.ts'
 import { PURGE_EVERY_MS, RETENTION_KEY, retentionDaysOf, retentionMsOf } from '../../app/shared/resource-life.ts'
 import { computerOn, PROFILE_OPTION } from './rules.ts'
 import { parseSetServe } from './serve-toggle.ts'
@@ -39,7 +39,9 @@ const slotIdArg = (a: Record<string, unknown>): string => {
 const numArg = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 
 /** The pipe side of the control and the journal: the events and requests above. */
-export function wireControl(api: Pick<TetherDaemon, 'events' | 'requests' | 'slots'>, control: ComputerControl, journal: ComputerJournal): IDisposable[] {
+export function wireControl(api: Pick<TetherDaemon, 'events' | 'requests' | 'slots'>, control: ComputerControl, journal: ComputerJournal, sessions?: ComputerSessions): IDisposable[] {
+  // One session's lines: by its id, or by time for an earlier one (sessions.ts legacy).
+  const only = (a: Record<string, unknown>): LineFilter => (typeof a.session !== 'string' ? {} : sessions ? sessions.sessionFilter(a.session) : { session: a.session })
   return [
     control.onState(s => api.events.emit(EVENT_STATE, s)),
     control.onAction(a => api.events.emit(EVENT_ACTION, a)),
@@ -56,12 +58,12 @@ export function wireControl(api: Pick<TetherDaemon, 'events' | 'requests' | 'slo
     }),
     api.requests.handle(REQUEST_LOG, args => {
       const a = asRecord(args)
-      return journal.read(slotIdArg(a), { offset: numArg(a.offset), limit: numArg(a.limit), ...(typeof a.session === 'string' ? { session: a.session } : {}) })
+      return journal.read(slotIdArg(a), { offset: numArg(a.offset), limit: numArg(a.limit), ...only(a) })
     }),
     api.requests.handle(REQUEST_EXPORT, args => {
       const a = asRecord(args)
       const id = slotIdArg(a)
-      return journal.exportSession(id, typeof a.name === 'string' && a.name ? a.name : control.name(id), undefined, undefined, typeof a.session === 'string' ? a.session : undefined)
+      return journal.exportSession(id, typeof a.name === 'string' && a.name ? a.name : control.name(id), undefined, only(a))
     }),
     api.requests.handle(REQUEST_SHOT, async args => {
       const a = asRecord(args)
@@ -131,7 +133,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
   const sessions: ComputerSessions = new ComputerSessions({
     home: api.home, io: api.io, log,
     retentionMs: () => retentionOf(api),
-    drop: (slotId, ids) => journal.dropSessions(slotId, ids),
+    drop: (slotId, ids, ranges) => journal.dropSessions(slotId, ids, ranges),
     onChange: () => {
       if (countsQueued) return
       countsQueued = true
@@ -167,7 +169,14 @@ export function activate(api: TetherDaemon): IDisposable[] {
         e => log(`limpeza de chaves falhou: ${e instanceof Error ? e.message : String(e)}`),
       )
       // The sessions: read once, expired ones purged now and then on a coarse timer (the queue: only the expired cost).
-      void sessions.load().then(() => sessions.purge()).catch(e => log(`sessões: leitura falhou (${e instanceof Error ? e.message : String(e)})`))
+      // The lines written before sessions existed become earlier sessions, once per home (then they live as any other).
+      void sessions.load().then(async () => {
+        if (sessions.needsLegacyScan()) {
+          for (const [slotId, runs] of await journal.legacyRuns(SESSION_IDLE_MS)) sessions.adoptLegacy(slotId, runs, api.slots.get(slotId)?.name)
+          sessions.markLegacyDone()
+        }
+        return sessions.purge()
+      }).catch(e => log(`sessões: leitura falhou (${e instanceof Error ? e.message : String(e)})`))
       purgeTimer = setInterval(() => { void sessions.purge().catch(() => {}) }, PURGE_EVERY_MS)
       purgeTimer.unref()
       listening = http.listen()
@@ -177,7 +186,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
       )
     }),
     api.launch.use(middleware),
-    ...wireControl(api, control, journal),
+    ...wireControl(api, control, journal, sessions),
     ...wireSessions(api, sessions),
     api.onSlot(ev => {
       if (ev.kind !== 'exited' || ev.slot.kind === 'shell') return

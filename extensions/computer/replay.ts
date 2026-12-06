@@ -181,8 +181,9 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
   // ── A step ──
   function setEnabled(): void {
     const n = entries.length
-    prev.disabled = loading || step <= 0
-    next.disabled = loading || step >= n - 1
+    // Marked, never disabled: at an end the focused button would drop the focus, and the keys with it (go() clamps).
+    prev.setAttribute('aria-disabled', String(loading || step <= 0))
+    next.setAttribute('aria-disabled', String(loading || step >= n - 1))
     scrub.disabled = loading || n <= 1
   }
   function showFrame(): void {
