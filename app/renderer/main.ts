@@ -156,7 +156,7 @@ import { agentPaneChanges, agentPaneOf, loosePaneOf, rondaAnswerOf, rondaSetRequ
 import { AgentNamesView } from './agent-names.ts'
 import { profileViewsOf } from './profile-views.ts'
 import { trackedTab } from './tab-tracking.ts'
-import { PROBE } from './panel.ts'
+import { estimateGrid, groupHeaderHeight, PROBE } from './panel.ts'
 import { PeekCard, type PeekHost, type PeekPaneFacts, type PeekPaneOptions } from './peek.ts'
 import type { MenuSpec, PlaceHost } from './place-menu.ts'
 import { cardHoldsKeys, commandAim, lentNotice, paneKindLabel, paneLentNotice, paneOwns, paneRoute, PEEK_CLOSE_COMMAND, peekEscAction, peekHeader, peekKeeps, peekRoute, screenOwns, tabInView, type CardKeyboard, type TabPlace } from './peek-rules.ts'
@@ -1043,14 +1043,62 @@ function addPanel(slot: SlotState, target?: Target, reference?: string, into?: '
 }
 
 /**
- * The grid a new terminal will show when it is born as a tab beside `reference`: same group, so the same box and the same
- * cell, measured on the group's terminal in view. `create` carries it and the pty is born at it. Undefined for any other
- * place (a split, the drawer, an empty pane, no terminal in view there): the pane's first fit sizes the pty, as before.
+ * The grid a terminal born in the group of `panel` will show: the terminal in view there measures it (same box, same cell);
+ * without one (a note or an empty pane in front, the group out of view) it is estimated from the group's content area with the
+ * cell of the last measure in view. Undefined with neither: the pane's first fit sizes the pty, as before.
+ */
+function gridInGroup(panel: IDockviewPanel | undefined): Grid | undefined {
+  const front = panel?.group.activePanel ?? panel
+  if (!front) return undefined
+  return panels.get(front.id)?.viewGrid() ?? estimateGrid({ width: front.api.width, height: front.api.height })
+}
+
+/** The frame (dockview of one frame) a pane lives in, in a desk, the drawer or a pad. */
+function frameOfPane(id: string): ReturnType<Desk['frameOf']> {
+  return desks.frameOf(id) ?? drawer?.desk.frameOf(id) ?? framePadOf(id)?.desk.frameOf(id)
+}
+
+/**
+ * The grid a new terminal will show when it is born beside `reference` at `target`: a tab (same group: measured or estimated
+ * from it) or a split of the pane when its group is alone in a desk's frame: the frame then turns into cards (styles.css,
+ * `.frame-dock.split`: its inset goes, each group gets a gutter of --gap as padding and a 1px border) and dockview halves it.
+ * With siblings dockview redistributes them all and the share is not known before the pane exists. Undefined for any other place.
  */
 function gridBeside(reference: string | undefined, target?: Target): Grid | undefined {
-  if (!reference || (target && (target.level !== 'pane' || target.placement !== 'within'))) return undefined
-  const active = findPanel(reference)?.group.activePanel
-  return active ? panels.get(active.id)?.viewGrid() : undefined
+  if (!reference) return undefined
+  const ref = findPanel(reference)
+  if (!ref) return undefined
+  if (!target || (target.level === 'pane' && target.placement === 'within')) return gridInGroup(ref)
+  if (target.level !== 'pane') return undefined
+  const frame = frameOfPane(reference)
+  const header = groupHeaderHeight()
+  if (!frame || frame.dock.groups.length !== 1 || header === undefined || !frame.dockEl.closest('.desk-grid')) return undefined
+  const gap = parseFloat(window.getComputedStyle(frame.dockEl).getPropertyValue('--gap'))
+  const { width, height } = (ref.group.activePanel ?? ref).api
+  if (!(gap >= 0)) return undefined
+  // The dock gains its inset (gap / 2 on each side) and is halved; each half loses the gutter and the border (gap + 2) of its card.
+  return target.placement === 'left' || target.placement === 'right'
+    ? estimateGrid({ width: (width + gap) / 2 - gap - 2, height })
+    : estimateGrid({ width, height: (height + header + gap) / 2 - gap - 2 - header })
+}
+
+/**
+ * The grid of a pane that lands where a pane with no reference lands in `desk`: beside the active pane of its active frame, or,
+ * with no pane there, in the frame's whole area (its first group takes it all, under its tab strip).
+ */
+function gridOnDesk(desk: Desk | undefined): Grid | undefined {
+  if (!desk) return undefined
+  const active = desk.activePanel
+  if (active) return gridInGroup(active)
+  const dock = desk.activeFrame?.dock
+  const header = groupHeaderHeight()
+  return dock && header !== undefined ? estimateGrid({ width: dock.width, height: dock.height - header }) : undefined
+}
+
+/** Where a pane with no reference lands (the drawer while it is open, else the desk in view; not while a pad has the focus). */
+function gridOfNoReference(): Grid | undefined {
+  if (drawer.isOpen) return gridOnDesk(drawer.desk)
+  return padInFocus() ? undefined : gridOnDesk(desks.desk(desks.activeDeskId))
 }
 
 /** `create`'s cols/rows for a measured grid (nothing without one). */
@@ -2096,7 +2144,7 @@ async function quickShell(): Promise<void> {
     const cwd = quickCwd({ ...(paneCwd ? { paneCwd } : {}), ...(profile?.cwd ? { profileCwd: profile.cwd } : {}), habits: await habitsFor() })
     if (!drawer.isOpen || drawer.desk.panels.length > 0) return // closed or filled meanwhile
     if (!profile || !cwd) { void openNewDialog({ kind: 'shell' }); return }
-    const reply = await window.tether.request({ t: 'create', kind: 'shell', cwd, start: true, profileId: profile.id })
+    const reply = await window.tether.request({ t: 'create', kind: 'shell', cwd, start: true, profileId: profile.id, ...gridFields(gridOnDesk(drawer.desk)) })
     if (reply.t === 'error' || !reply.slot) { void openNewDialog({ kind: 'shell', cwd }); return }
     addPanel(reply.slot, undefined, undefined, 'drawer')
   } finally {
@@ -5026,7 +5074,7 @@ async function createSlotOn(spec: { deskId: string; kind: string; cwd: string; p
   const choice = choiceOf(profile.id, profiles)
   if (!choice) return { error: 'Esse perfil não existe mais.' }
   const name = spec.name?.trim()
-  const r = await resolveChoice(choice, spec.cwd, undefined, name || undefined, spec.ext, spec.deskId)
+  const r = await resolveChoice(choice, spec.cwd, undefined, name || undefined, spec.ext, spec.deskId, gridOnDesk(desks.desk(spec.deskId)))
   if (!r) return { error: 'o daemon não devolveu o slot' }
   if ('error' in r) return r
   return placeCreated(r, spec.deskId, spec.front)
@@ -5067,7 +5115,7 @@ const emptyHost: EmptyHost = {
   ...chooserHost,
   deskOf: panel => desks.deskOf(panel.id),
   fill: async (panel, choice, cwd, destination) => {
-    const r = await resolveChoice(choice, cwd, destination, undefined, undefined, desks.deskOf(panel.id))
+    const r = await resolveChoice(choice, cwd, destination, undefined, undefined, desks.deskOf(panel.id), gridInGroup(findPanel(panel.id)))
     if (!r) return undefined
     if ('error' in r) return r.error
     const old = findPanel(panel.id)
@@ -5500,7 +5548,7 @@ async function openNewDialog(opts: NewPanelOptions = {}): Promise<void> {
         closeNewDialog()
         return undefined
       }
-      const r = await resolveChoice(choice, cwd, destination, undefined, undefined, reference ? desks.deskOf(reference) : desks.activeDeskId, gridBeside(reference, where))
+      const r = await resolveChoice(choice, cwd, destination, undefined, undefined, reference ? desks.deskOf(reference) : desks.activeDeskId, reference ? gridBeside(reference, where) : gridOfNoReference())
       if (!r) return undefined // a file dialog cancelled (the chooser stays), or a note already open (now focused)
       if ('error' in r) return r.error
       closeNewDialog()
@@ -6305,6 +6353,8 @@ declare global {
       deskOf(slotId: string): string | undefined
       switchDesk(id: string): void
       createDesk(side: 'before' | 'after', relativeTo?: string): string
+      /** What an extension's `ui.create.slot` does: a pane of a profile born in a desk (not switched to). */
+      createSlotOn(spec: { deskId: string; kind: string; cwd: string; profileId?: string }): Promise<{ paneId: string } | { error: string }>
       renameDesk(id: string, name: string): void
       recolorDesk(id: string, color: string): void
       moveDesk(id: string, to: number): void
@@ -6551,6 +6601,7 @@ function setupTestHooks(): void {
     deskOf: slotId => desks.deskOf(slotId),
     switchDesk: id => desks.switchTo(id),
     createDesk: (side, relativeTo) => desks.create(side, relativeTo),
+    createSlotOn: spec => createSlotOn(spec),
     renameDesk: (id, name) => desks.rename(id, name),
     recolorDesk: (id, color) => desks.recolor(id, readDeskColor(color)),
     moveDesk: (id, to) => desks.move(id, to),
