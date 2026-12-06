@@ -21,7 +21,7 @@ import {
   applyPoll, cardAria, cardOf, closePollDialog, isNoOption, POLL_REASON_MAX, pollRefusalText, countdown, voteAnnounce,
   type PollCard, type PollOpenView, type PollState,
 } from './polls.ts'
-import { ICON, STAR_TEXT, disguisedLinkDialog, refusedDialog } from './texts.ts'
+import { ICON, READ_TEXT, STAR_TEXT, disguisedLinkDialog, refusedDialog } from './texts.ts'
 import {
   announceText, applyReaction, emojiKeyHint, FIVE, minesOf, msgAria, otherEmoji, pillAria, pillsOf, pillsSummary, pillTitle, pushRecent, readRecents, refusalText, seesNextText, splitPills, whoText,
   type Pending, type Pill, type Tallies,
@@ -45,6 +45,7 @@ import { agentHue } from '../../../app/shared/agent-color.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { channelChoices, channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
+import { firstUnreadSeq, isFarUp, jumpPill, speechAsMarkdown } from './reading-rules.ts'
 import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, speechRef, speechRefSpans, type Quote } from './speech-refs.ts'
 import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry } from './texts.ts'
 import type { EmbeddedChannel, EmbedOptions } from './embed.ts'
@@ -281,6 +282,10 @@ export function createChannelViews(host: ChannelHost) {
     private loaded = false
     private stick = true
     private unread = 0
+    /** Scrolled far above the end (reading-rules.ts isFarUp), as of the last scroll event. */
+    private farUp = false
+    /** The speech "Novas mensagens" is drawn before: set when the pane opens or returns into view, cleared when she speaks. */
+    private dividerAt: number | undefined
     private membersOpen = true
     private membersTouched = false
     private loadingOlder = false
@@ -733,6 +738,7 @@ export function createChannelViews(host: ChannelHost) {
         const code = (e as { code?: string }).code
         this.error = code === 'unknown-channel' ? 'Este canal não existe mais.' : `Não consegui ler o canal: ${(e as Error).message}`
       }
+      if (this.loaded) this.armDivider()
       this.paint()
       if (this.loaded && this.stick && this.pendingScroll === undefined) this.scrollEnd()
       this.checkSeen()
@@ -1293,6 +1299,7 @@ export function createChannelViews(host: ChannelHost) {
     private toEnd(): void {
       this.stick = true
       this.unread = 0
+      this.farUp = false
       this.scrollEnd()
       this.paintNewBar()
       this.checkSeen()
@@ -1341,6 +1348,7 @@ export function createChannelViews(host: ChannelHost) {
       const m = this.msgs
       this.lastTop = m.scrollTop
       this.stick = isNearBottom(m.scrollTop, m.clientHeight, m.scrollHeight)
+      this.farUp = !this.stick && isFarUp(m.scrollTop, m.clientHeight, m.scrollHeight)
       if (this.stick && this.unread > 0) this.unread = 0
       this.paintNewBar()
       this.checkSeen()
@@ -1359,6 +1367,7 @@ export function createChannelViews(host: ChannelHost) {
       const shown = vis && !this.wasVisible
       this.wasVisible = vis
       if (!vis) return
+      if (shown && this.loaded && this.armDivider()) this.paintMsgs()
       // First time it has a size (the tab was hidden, or the pane was just rebuilt): put it where the person left it.
       if (this.pendingScroll !== undefined) {
         // Not before there is something to scroll: a fresh pane waits for its first page.
@@ -1579,7 +1588,7 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /** "N novas para você" (the lines addressed to her, unseen) beats "N falas novas"; neither shows while reading the end. */
-    private barText(): { text: string; me: boolean; ask?: true } {
+    private barText(): { text: string; me: boolean; ask?: true; far?: true } {
       const m = marks.of(this.channelId)
       if (!this.stick && m.toMe > 0) return { text: forYouLabel(m.toMe), me: true }
       // A ❓/❌ of an agent on her speech asks her even at the end of the conversation (the speech may be far above).
@@ -1588,7 +1597,8 @@ export function createChannelViews(host: ChannelHost) {
       const owed = marks.owedOf(this.channelId).length
       if (asks + owed > 0) return { text: waitsLabel(asks, owed), me: true, ask: true }
       if (this.stick) return { text: '', me: false }
-      return { text: this.unread > 0 ? unreadLabel(this.unread) : '', me: false }
+      const jump = jumpPill(this.stick, this.unread, this.farUp)
+      return { text: jump.count > 0 ? unreadLabel(jump.count) : '', me: false, ...(jump.show && jump.count === 0 ? { far: true as const } : {}) }
     }
 
     /** Whether the speech `seq` is held and at least partly in view of the conversation. */
@@ -1611,10 +1621,13 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     private paintNewBar(): void {
-      const { text, me } = this.barText()
-      this.newBar.hidden = text === ''
+      const { text, me, far } = this.barText()
+      this.newBar.hidden = text === '' && !far
       this.newBar.classList.toggle('me', me)
-      this.newBar.replaceChildren(glyph('arrow-line-down'), document.createTextNode(text))
+      // The plain jump (unread speeches, or far above the end with none) is a pill at the bottom right; the calls to her stay centred.
+      this.newBar.classList.toggle('jump', !me)
+      if (far) this.newBar.setAttribute('aria-label', READ_TEXT.jumpEnd); else this.newBar.removeAttribute('aria-label')
+      this.newBar.replaceChildren(glyph('arrow-line-down'), ...(text === '' ? [] : [document.createTextNode(text)]))
     }
 
     private paintMuteBar(): void {
@@ -1653,12 +1666,15 @@ export function createChannelViews(host: ChannelHost) {
 
     private async say(text: string, to: string[], files?: FileSource[], reply?: number): Promise<void> {
       await this.ask('say', { text, ...(to.length > 0 ? { to } : {}), ...(files?.length ? { files } : {}), ...(reply !== undefined ? { reply } : {}) })
+      // She spoke: what was new is read.
+      if (this.dividerAt !== undefined) { this.dividerAt = undefined; this.paintMsgs() }
       this.toEnd()
     }
 
     private rows(): Row[] {
       return rowsOf(this.timeline.lines, {
         moderatorName: moderatorName(),
+        ...(this.dividerAt !== undefined ? { newFrom: this.dividerAt } : {}),
         ...(marks.of(this.channelId).firstToMe !== undefined ? { firstToMe: marks.of(this.channelId).firstToMe! } : {}),
         ...(this.answer ? { idByName: idByName(this.answer) } : {}),
         ...(this.answer?.channel.owner.kind === 'agent' ? { ownerId: this.answer.channel.owner.id } : {}),
@@ -1792,6 +1808,11 @@ export function createChannelViews(host: ChannelHost) {
 
     private rowEl(r: Row): HTMLElement {
       if (r.kind === 'day') return el('div', 'ch-day', r.label)
+      if (r.kind === 'new') {
+        const e = el('div', 'ch-day ch-newline', READ_TEXT.newDivider)
+        e.dataset.seq = String(r.seq)
+        return e
+      }
       if (r.kind === 'unseen') {
         const e = el('div', 'ch-day ch-unseen', r.label)
         e.dataset.seq = String(r.seq)
@@ -2087,6 +2108,23 @@ export function createChannelViews(host: ChannelHost) {
 
     private copy(text: string): void { void navigator.clipboard?.writeText(text).catch(() => {}) }
 
+    /** The speech as markdown (author, time, body) on the clipboard, and a notice of it. */
+    private copyMarkdown(line: Line): void {
+      host.writeClipboard(speechAsMarkdown(line, line.from.id === USER || line.from.role === 'moderator' ? 'Você' : line.from.name))
+      this.toast(READ_TEXT.copiedMarkdown, 'ok')
+    }
+
+    /**
+     * Where "Novas mensagens" goes: before the first speech she had not seen when the pane opened or came back into view. Asked once
+     * per return (never per message); with nothing unread the line goes. Answers whether the line moved (the pane then repaints).
+     */
+    private armDivider(): boolean {
+      const at = firstUnreadSeq(this.timeline.lines, marks.of(this.channelId).seen)
+      if (at === this.dividerAt) return false
+      this.dividerAt = at
+      return true
+    }
+
     /** The address of a speech of this channel (`<name>#<seq>`). */
     private refOf(seq: number): string { return speechRef(this.answer?.channel.name ?? this.channelId, seq) }
 
@@ -2154,6 +2192,7 @@ export function createChannelViews(host: ChannelHost) {
         if (replies) rows.push({ id: 'channels.reply', icon: 'arrow-u-up-left', label: REF_TEXT.reply, run: () => this.replyTo(seq) })
       }
       rows.push({ id: 'channels.copy-text', icon: 'clipboard-text', label: 'Copiar texto', run: () => this.copy(line.body) })
+      rows.push({ id: 'channels.copy-markdown', icon: 'clipboard-text', label: READ_TEXT.copyMarkdown, run: () => this.copyMarkdown(line) })
       rows.push({ id: 'channels.copy-ref', icon: 'clipboard-text', label: REF_TEXT.copyRef, hint: this.refOf(seq), run: () => this.copyRef(seq) })
       host.menu(x, y, rows as ContextMenuEntry[])
     }
@@ -2887,6 +2926,7 @@ export function createChannelViews(host: ChannelHost) {
         loaded: this.loaded, error: this.error, title: h?.title ?? '', sub: h?.sub ?? '', closed: h?.closed ?? false,
         rows: this.rows().map(r => r.kind === 'day' ? { kind: r.kind, text: r.label }
           : r.kind === 'unseen' ? { kind: r.kind, text: r.label }
+          : r.kind === 'new' ? { kind: r.kind, text: READ_TEXT.newDivider }
           : r.kind === 'notice' ? { kind: r.kind, text: r.text, glyph: r.glyph }
           : r.kind === 'poll' ? { kind: r.kind, text: r.question, name: r.name, role: r.role, crown: r.crown, mine: r.mine }
           : { kind: r.kind, text: r.body, name: r.name, role: r.role, crown: r.crown, mine: r.mine, to: r.to.map(t => t.name), continued: r.continued }),

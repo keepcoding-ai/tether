@@ -509,3 +509,11 @@ export const MENTION_TEXT = {
   muted: 'calado',
   deaf: 'não ouve agora',
 } as const
+
+/** The words of reading: the line above the first unread speech, the jump pill and the speech's copy as markdown. */
+export const READ_TEXT = {
+  newDivider: 'Novas mensagens',
+  jumpEnd: 'Ir ao fim da conversa',
+  copyMarkdown: 'Copiar como markdown',
+  copiedMarkdown: 'Fala copiada como markdown',
+} as const

@@ -580,3 +580,8 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-speech div.ch-md-table > table { border-collapse: collapse; font-size: .95em; }
 .ch-speech div.ch-md-table th, .ch-speech div.ch-md-table td { padding: 2px 8px; border: 1px solid var(--border); text-align: left; vertical-align: top; }
 .ch-speech div.ch-md-table th { font-weight: 600; background: var(--bg-2); }
+
+/* Reading: the jump pill sits at the bottom right (the calls to her stay centred); "Novas mensagens" is the day line in the accent. */
+.ch-newbar.jump { left: auto; right: 14px; transform: none; }
+.ch-newline { color: var(--accent); }
+.ch-newline::before, .ch-newline::after { border-color: color-mix(in srgb, var(--accent) 50%, transparent); }

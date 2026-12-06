@@ -180,7 +180,9 @@ export interface PollRow {
   /** Opened from a device ("de longe"). */
   afar?: true
 }
-export type Row = SayRow | PollRow | NoticeRow | DayRow | UnseenRow
+/** The line "Novas mensagens": drawn right before the first speech that was unread when the pane came into view (reading-rules.ts). */
+export interface NewRow { kind: 'new'; seq: number }
+export type Row = SayRow | PollRow | NoticeRow | DayRow | UnseenRow | NewRow
 
 const pad2 = (n: number): string => String(n).padStart(2, '0')
 
@@ -229,6 +231,8 @@ export function screenText(type: LineEventType | undefined, text: string): strin
 export interface RowsOptions {
   /** The `seq` of the first unseen line addressed to the person (marks.ts): the separator goes right before it. */
   firstToMe?: number
+  /** The `seq` of the first speech unread when the pane came into view (reading-rules.ts firstUnreadSeq): "Novas mensagens" goes right before it. */
+  newFrom?: number
   /** name → agent id of the members (to give a name in a `to` its hue). */
   idByName?: ReadonlyMap<string, string>
   /** The id of the channel's owner agent (draws the crown on its lines even if the line says member). */
@@ -258,6 +262,10 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
       rows.push({ kind: 'notice', seq: l.seq, at: l.at, time: timeOf(l.at), glyph: noticeGlyph(l.event?.type), text: nameYou(screenText(l.event?.type, l.body), moderator) })
       prev = undefined
       continue
+    }
+    if (opts.newFrom !== undefined && l.seq === opts.newFrom) {
+      rows.push({ kind: 'new', seq: l.seq })
+      prev = undefined
     }
     if (opts.firstToMe !== undefined && l.seq === opts.firstToMe) {
       rows.push({ kind: 'unseen', seq: l.seq, label: `novas para você · ${timeOf(l.at)}` })
