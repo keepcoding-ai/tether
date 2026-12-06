@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { canMove, fitRect, focusOnPress, hiddenBounds, isCoreDebuggerMethod, isPageSize, isRect, LOCKED_PREFERENCES, metricsOverride, parkedBounds, remoteShotAllowed, shieldVisible, surfacePreferences } from '../../app/main/surface-rules.ts'
+import { canMove, emulateBeforePlace, emulationFor, fitRect, focusOnPress, followedSize, hiddenBounds, isCoreDebuggerMethod, isPageSize, isRect, LOCKED_PREFERENCES, metricsOverride, pageSizeNow, parkedBounds, remoteShotAllowed, shieldVisible, surfaceFit, surfacePreferences } from '../../app/main/surface-rules.ts'
 
 const PAGE = { width: 1280, height: 800 }
 
@@ -110,4 +110,60 @@ test('page size, rect and debugger guards', () => {
   assert.ok(isCoreDebuggerMethod('Emulation.setFocusEmulationEnabled'))
   assert.ok(!isCoreDebuggerMethod('Page.captureScreenshot'))
   assert.deepEqual(metricsOverride(PAGE, 0.5), { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false, scale: 0.5 })
+})
+
+// The automatic page size: the visible tab defines the page (as a browser window does), hidden keeps the last visible size.
+test('followedSize: the rectangle in whole pixels, within the limit; no area → none', () => {
+  assert.deepEqual(followedSize({ x: 3, y: 4, width: 900.6, height: 640.4 }), { width: 901, height: 640 })
+  assert.deepEqual(followedSize({ x: 0, y: 0, width: 9000, height: 100 }), { width: 8192, height: 100 })
+  assert.equal(followedSize({ x: 0, y: 0, width: 0, height: 500 }), undefined)
+  assert.equal(followedSize({ x: 0, y: 0, width: 300, height: 0.4 }), undefined)
+})
+
+test('pageSizeNow: born size until first on screen, the rectangle while on screen, the last one when hidden again', () => {
+  const rect = { x: 10, y: 10, width: 900, height: 600 }
+  assert.deepEqual(pageSizeNow(true, PAGE, 'hidden', undefined), PAGE, 'new tab, never seen: 1280×800')
+  assert.deepEqual(pageSizeNow(true, PAGE, 'hidden', rect), PAGE, 'a rectangle while hidden changes nothing yet')
+  const shown = pageSizeNow(true, PAGE, 'shown', rect)
+  assert.deepEqual(shown, { width: 900, height: 600 }, 'shown: the tab\'s size')
+  const resized = pageSizeNow(true, shown, 'shown', { ...rect, width: 700 })
+  assert.deepEqual(resized, { width: 700, height: 600 }, 'follows each resize')
+  assert.deepEqual(pageSizeNow(true, resized, 'hidden', { ...rect, width: 1200 }), { width: 700, height: 600 }, 'hidden: the last visible size, never back to 1280×800')
+  assert.deepEqual(pageSizeNow(true, resized, 'parked', { ...rect, width: 650 }), { width: 650, height: 600 }, 'parked is on screen: it follows')
+  assert.deepEqual(pageSizeNow(true, resized, 'shown', { ...rect, width: 0 }), resized, 'an empty rectangle leaves the page as it was')
+})
+
+test('pageSizeNow: a fixed size never moves', () => {
+  const asked = { width: 1024, height: 768 }
+  assert.deepEqual(pageSizeNow(false, asked, 'shown', { x: 0, y: 0, width: 500, height: 400 }), asked)
+  assert.deepEqual(pageSizeNow(false, asked, 'hidden', undefined), asked)
+})
+
+test('surfaceFit: automatic is the rectangle at scale 1 (even when rounding would make the fit 0.999); fixed fits', () => {
+  const want = { x: 1.4, y: 2.6, width: 900.6, height: 600 }
+  assert.deepEqual(surfaceFit(want, { width: 901, height: 600 }, true), { rect: { x: 1, y: 3, width: 901, height: 600 }, scale: 1 })
+  assert.deepEqual(surfaceFit({ x: 100, y: 50, width: 1000, height: 400 }, PAGE, false), fitRect({ x: 100, y: 50, width: 1000, height: 400 }, PAGE))
+})
+
+test('emulationFor: automatic is the size in force at scale 1 and the screen\'s density, on screen and hidden', () => {
+  const size = { width: 900, height: 600 }
+  const want = { width: 900, height: 600, deviceScaleFactor: 0, mobile: false, scale: 1 }
+  assert.deepEqual(emulationFor(true, 'shown', size, 0.7), want, 'never the fit\'s scale')
+  assert.deepEqual(emulationFor(true, 'parked', size, 1), want)
+  assert.deepEqual(emulationFor(true, 'hidden', size, 1), want)
+  assert.equal(emulationFor(true, 'hidden', undefined, 1), undefined)
+})
+
+test('emulationFor: fixed keeps the page at its size, the fit\'s scale on screen and 1 when hidden', () => {
+  assert.deepEqual(emulationFor(false, 'shown', PAGE, 0.5), metricsOverride(PAGE, 0.5))
+  assert.deepEqual(emulationFor(false, 'parked', PAGE, 0.5), metricsOverride(PAGE, 0.5))
+  assert.deepEqual(emulationFor(false, 'hidden', PAGE, 0.5), metricsOverride(PAGE, 1))
+  assert.equal(emulationFor(false, 'shown', undefined, 1), undefined)
+})
+
+test('emulateBeforePlace: the page never sees the 1×1 view (auto) nor shows cropped (fixed)', () => {
+  assert.equal(emulateBeforePlace(true, true), true, 'auto → hidden: the size stays, then shrink')
+  assert.equal(emulateBeforePlace(true, false), true, 'auto → shown: the new size first, then the view grows to it')
+  assert.equal(emulateBeforePlace(false, true), false, 'fixed → hidden: shrink, then scale 1')
+  assert.equal(emulateBeforePlace(false, false), true, 'fixed → shown: fitted scale, then grow')
 })
