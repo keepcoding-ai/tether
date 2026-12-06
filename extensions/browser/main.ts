@@ -22,7 +22,7 @@ import { AGENT_TABS_FILE, AgentTabs } from './agent-tabs.ts'
 import { CLOSED_HISTORY_FILE, ClosedHistory } from './closed-history.ts'
 import { type ClosedBy, closedEntryOf } from './closed-rules.ts'
 import { PURGE_EVERY_MS } from '../../app/shared/resource-life.ts'
-import { askLease, LEASE_SWEEP_MS, LeaseClock, newLease, nudgeText } from '../../app/shared/resource-lease.ts'
+import { askLease, type Lease, LEASE_SWEEP_MS, LeaseClock, leaseShow, newLease, nudgeText, personLease } from '../../app/shared/resource-lease.ts'
 import { appendFile } from 'node:fs/promises'
 import { slotNoticesPath } from '../../src/core/paths.ts'
 import { noticeLine } from '../../src/daemon/notices.ts'
@@ -253,11 +253,13 @@ export function activateLocal(main: TetherMain): IDisposable[] {
   // The leases of the agents' tabs (app/shared/resource-lease.ts): born with the tab (the person's have none), moved by every
   // command of the agent on the tab, looked at by ONE sweep timer below (the heap: only what is due costs).
   const leases = new LeaseClock<string>()
+  /** A lease set (born, asked for, extended by the person): the pad's row hears its new shape (a use moves nothing here). */
+  const putLease = (tabId: string, l: Lease): void => { leases.set(tabId, l); ipc.send('lease', tabId, leaseShow(l)) }
   const controlSubs: IDisposable[] = [
     registry.watch({
       added: info => {
         control.added(info.tabId, registry.opener(info.tabId), info.ownerSlotId); shieldOf(info.tabId); personPage.added(info.tabId)
-        if (!isPersonOwned(info.ownerSlotId)) leases.set(info.tabId, newLease('tab', Date.now()))
+        if (!isPersonOwned(info.ownerSlotId)) putLease(info.tabId, newLease('tab', Date.now()))
       },
       closed: tabId => { leases.delete(tabId); personPage.closed(tabId); uploads.cancelTab(tabId, 'guia fechada'); control.closed(tabId); lastPulse.delete(tabId); notices.get(tabId)?.resolve(); notices.delete(tabId) },
     }),
@@ -376,7 +378,7 @@ export function activateLocal(main: TetherMain): IDisposable[] {
       if (!tabId || !tab || tab.ownerSlotId !== slotId || !cur) return { ok: false, why: handle ? `you have no open tab "${handle}" (WebTabs lists them)` : 'you have no active tab' }
       const a = askLease(cur, minutes * 60_000, reason, Date.now())
       if (!a.ok) return a
-      leases.set(tabId, a.lease)
+      putLease(tabId, a.lease)
       log(`prazo da guia ${tabId}: ${minutes} min (${a.lease.renewals.length}ª vez)`)
       return { ok: true, tab: agentTabs.view(slotId)?.handles[tabId] ?? tabId, until: new Date(a.lease.until!).toISOString(), reason: a.lease.reason!, renewals: a.lease.renewals.length }
     },
@@ -409,7 +411,7 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     for (const x of due.expire) {
       const tab = registry.get(x.key)
       if (!tab || isPersonOwned(tab.ownerSlotId)) continue
-      if (control.view(x.key).holder === 'user') { leases.set(x.key, newLease('tab', now)); continue }
+      if (control.view(x.key).holder === 'user') { putLease(x.key, newLease('tab', now)); continue }
       recordClose(x.key, 'expired'); agentTabs.forget(x.key); registry.close(x.key); control.closed(x.key)
       log(`guia ${x.key} fechada: prazo vencido`)
     }
@@ -459,6 +461,15 @@ export function activateLocal(main: TetherMain): IDisposable[] {
       agentTabs.forget(tabId); registry.close(tabId); control.closed(tabId)
     }),
     ipc.handle('closedList', async () => (await closedReady).closed()),
+    ipc.handle('leases', () => [...registry.list()].flatMap(t => { const l = leases.get(t.tabId); return l ? [[t.tabId, leaseShow(l)] as [string, ReturnType<typeof leaseShow>]] : [] })),
+    // The person extends an agent's tab lease or leaves it with no deadline (the pad's row "⋯"): no ceiling binds her.
+    ipc.handle('setLease', (tabId, op) => {
+      const cur = typeof tabId === 'string' ? leases.get(tabId) : undefined
+      if (!cur || (op !== 'extend' && op !== 'none')) return false
+      putLease(tabId as string, personLease(cur, op, Date.now()))
+      log(`prazo da guia ${tabId}: ${op === 'none' ? 'sem prazo' : 'prorrogado'} pela pessoa`)
+      return true
+    }),
     ipc.handle('reservedList', async () => (await closedReady).reserved()),
     ipc.handle('resourceCounts', async () => (await closedReady).counts(registry.list().length)),
     ipc.handle('restoreReserved', async id => {

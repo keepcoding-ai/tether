@@ -54,6 +54,12 @@
 .rpad-item { cursor: pointer; }
 .rpad-row.rpad-std { padding-left: 34px; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-radius: 9px; background-clip: padding-box; }
 .rpad-std:hover { background-color: var(--bg-hover); }
+/* A pad with `icons` (the Browser): the favicon or the letter before the two lines; the one she has in front is lit. */
+.rpad-row.rpad-std.rpad-with-fav { padding-left: 12px; }
+.rpad-fav { flex: none; width: 18px; height: 18px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; font-size: 11px; font-weight: 600; color: var(--fg-dim); background-color: var(--bg-hover); }
+.rpad-fav-img { width: 16px; height: 16px; object-fit: contain; }
+.rpad-std.is-current { background-color: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+.rpad-std.is-current .rpad-title { font-weight: 600; }
 .rpad-main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
 .rpad-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; line-height: 17px; }
 .rpad-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--fg-dim); }

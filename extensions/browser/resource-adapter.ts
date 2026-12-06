@@ -7,6 +7,7 @@ import type { ResourceCounts } from '../../app/shared/resource-life.ts'
 import { type ClosedTab, closedByText, entryClock, isReserved } from './closed-rules.ts'
 import { type LastAction, lastActionText, type PadTab, padWhere, shortAddress } from './pad-rules.ts'
 import { isPersonOwned } from './tab-rules.ts'
+import { askBadge } from './pad-requests.ts'
 
 /** The pad's words for the lifecycle: "3 abertas · 12 fechadas · 4 na lixeira". */
 export const BROWSER_WORDS = {
@@ -46,20 +47,29 @@ export function closedRecord(c: ClosedTab): ResourceRecord {
  * the agent is idle, on the person's own tabs, or else when the owner ended (the group's name says it). `where`: the desk the
  * tab lives on when it is not the Browser's ("github.com · Em Mesa 2").
  */
-export function openRecord(t: PadTab, i: { seenAt: number; ownerName: string; ended: boolean; action?: LastAction; now: number; where?: string }): ResourceRecord {
+export function openRecord(t: PadTab, i: {
+  seenAt: number; ownerName: string; ended: boolean; action?: LastAction; now: number; where?: string
+  /** The lease's words ("até 15:40 · prorrogada 1×", "sem prazo"); the person's own tabs have none. */
+  lease?: string
+  /** The page's favicon; the tab she has in front (`current`); a page dialog waiting for her on the tab. */
+  icon?: string; current?: boolean; dialog?: boolean
+}): ResourceRecord {
   const address = shortAddress(t.url)
   let badge = ''
-  if (t.asking) badge = 'pede ajuda'
+  const asked = askBadge({ ...(t.ask ? { ask: t.ask } : {}), ...(i.dialog ? { dialog: { message: '' } } : {}) })
+  if (asked) badge = asked
+  else if (t.asking) badge = 'pede ajuda'
   else if (isPersonOwned(t.ownerSlotId)) badge = ''
   else if (t.control === 'user') badge = 'com você'
   else if (!i.ended) {
     const s = lastActionText({ control: t.control, asking: false, expired: t.expired, ended: false, name: i.ownerName, url: t.url, ...(i.action ? { action: i.action } : {}), now: i.now })
     if (s !== 'sem ação agora') badge = s
   }
+  const sub = [address, i.lease, i.where ? padWhere(i.where) : ''].filter(Boolean).join(' · ')
   return {
     id: openRecordId(t.tabId), owner: t.ownerSlotId, state: 'active', title: t.title || address || 'Guia',
-    sub: i.where ? `${address} · ${padWhere(i.where)}` : address, at: i.seenAt,
-    ...(badge ? { badge } : {}),
+    sub, at: i.seenAt,
+    ...(badge ? { badge } : {}), ...(i.icon ? { icon: i.icon } : {}), ...(i.current ? { current: true } : {}),
   }
 }
 

@@ -18,6 +18,8 @@ export interface PadTab {
   control: Control
   /** A help request is open, or ran out and was not handed back. */
   asking: boolean
+  /** The open help request's kind and message (a login, or any other help). */
+  ask?: { kind: 'login' | 'other'; message: string }
   expired: boolean
   place?: string
 }

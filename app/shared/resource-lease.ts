@@ -259,3 +259,45 @@ export class LeaseClock<K> {
 
 /** What every agent's tools say about leases (tool descriptions, instructions). */
 export const LEASE_RULE = 'Everything you open in the tether is yours to look after and carries a lease: a tab closes after 30 min without use, a computer session gives the control back after 5 min idle (and runs 1 h at most), a process stops after 4 h even running. Say what each one is for, and close it as soon as you no longer need it. If you need it longer, ask for a lease with a reason (up to 8 h for a tab, 1 h for the computer, 24 h for a process) and renew it the same way; close to the deadline the tether reminds you, and a lease that runs out with no answer closes the resource ("prazo vencido").'
+
+// ---- the person's hand on a lease (the pad's row "⋯") ----
+
+/** "Prorrogar": the person adds this much to the deadline in force (or to now, past it). */
+export const PERSON_EXTEND_MS = 30 * MIN
+export const PERSON_EXTEND_REASON = 'você prorrogou'
+export const PERSON_NO_DEADLINE_REASON = 'você deixou sem prazo'
+export type PersonLeaseOp = 'extend' | 'none'
+
+/**
+ * The person extends a lease (30 min past the deadline in force, logged as a renewal; no ceiling binds her) or leaves it with
+ * no deadline at all ("sem prazo": it never closes by time; the agent still closes it when done).
+ */
+export function personLease(l: Lease, op: PersonLeaseOp, now: number): Lease {
+  const { idleMs: _idle, nudgedFor: _n, until: _u, ...rest } = l
+  if (op === 'none') return { ...rest, reason: PERSON_NO_DEADLINE_REASON }
+  const until = Math.max(deadlineOf(l) ?? now, now) + PERSON_EXTEND_MS
+  const renewals = [...l.renewals, { at: now, until, reason: PERSON_EXTEND_REASON }].slice(-LEASE_RENEWALS_MAX)
+  return { ...rest, until, reason: PERSON_EXTEND_REASON, renewals }
+}
+
+/** What a pad row needs of a lease (sent to the interface when the lease changes; a use only moves `lastUseAt`). */
+export interface LeaseShow { lastUseAt: number; idleMs?: number; until?: number; renewals: number }
+
+export function leaseShow(l: Lease): LeaseShow {
+  return { lastUseAt: l.lastUseAt, renewals: l.renewals.length, ...(l.idleMs !== undefined ? { idleMs: l.idleMs } : {}), ...(l.until !== undefined ? { until: l.until } : {}) }
+}
+
+/** Whether the lease has no deadline ("sem prazo"). */
+export const leaseOpenEnded = (s: LeaseShow): boolean => s.idleMs === undefined && s.until === undefined
+
+/**
+ * The row's words for a lease: "até 15:40", "até 16:10 · prorrogada 1×", "sem prazo". `usedAt`: the last use the interface saw
+ * (its activity events), which moves a sliding window past the `lastUseAt` it was sent with.
+ */
+export function leaseRowText(s: LeaseShow, usedAt?: number): string {
+  if (leaseOpenEnded(s)) return 'sem prazo'
+  const last = Math.max(s.lastUseAt, usedAt ?? 0)
+  const idleEnd = s.idleMs !== undefined ? last + s.idleMs : undefined
+  const d = idleEnd === undefined ? s.until! : s.until === undefined ? idleEnd : Math.min(idleEnd, s.until)
+  return `até ${hhmm(d)}${s.renewals > 0 ? ` · prorrogada ${s.renewals}×` : ''}`
+}

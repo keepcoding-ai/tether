@@ -37,7 +37,9 @@ import type { AttentionHandle, ContextMenuEntry, ContextMenuSurface, PadHost, Pa
 import { icon, type IconName } from '../../app/renderer/icons.ts'
 import { identityMark } from '../../app/renderer/agent-identity.ts'
 import { createResourcePad, type ResourcePad } from '../../app/renderer/resource-pad.ts'
-import type { ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
+import type { PadRequest, ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
+import { type LeaseShow, leaseOpenEnded, leaseRowText, type PersonLeaseOp } from '../../app/shared/resource-lease.ts'
+import { type AskingTab, BROWSER_REQUEST_KINDS, browserRequests, countAsk, groupSummaryText, type GroupAsks, noAsks, tabIdOfRequest } from './pad-requests.ts'
 import { RETENTION_KEY, retentionDaysOf, type ResourceCounts } from '../../app/shared/resource-life.ts'
 import { identityOf, type Identity } from '../../app/renderer/agent-identity-rules.ts'
 import { factsOf } from '../../app/renderer/surface-host.ts'
@@ -62,7 +64,7 @@ import {
 import { type ClosedTab, PAD_REOPEN } from './closed-rules.ts'
 import { padGroupActions, padRowAct, padRowActions } from './pad-row-actions.ts'
 import { BROWSER_WORDS, browserAdapter, closedRecord, openRecord, RecordSync, tabIdOfRecord } from './resource-adapter.ts'
-import { DESK_ID, DESK_TITLE, NEW_TAB_COMMAND_ID, PAD_ID, WEB_COMPONENT, WEB_PANE_PREFIX, WEB_TAB, manifest } from './manifest.ts'
+import { DESK_ID, DESK_TITLE, NEW_TAB_COMMAND_ID, PAD_ID, REOPEN_LAST_COMMAND_ID, REOPEN_LAST_LABEL, WEB_COMPONENT, WEB_PANE_PREFIX, WEB_TAB, manifest } from './manifest.ts'
 import { EMPTY_DESK_ADDRESS_HINT, EMPTY_DESK_ADDRESS_LABEL, EMPTY_DESK_NEW_TAB, EMPTY_DESK_SUBMIT, EMPTY_DESK_SUBTITLE, EMPTY_DESK_TITLE, submitFromEmptyDesk } from './empty-rules.ts'
 import { BAD_ADDRESS, EDIT_ADDRESS, EDIT_ADDRESS_HINT, NEW_TAB, PERSON_TITLE } from './rules.ts'
 import { BACK, CRASH_BROWSER, CRASH_GONE, CRASH_HUNG, CRASH_PAUSED, CRED_NOT_KEPT, debugOn, displayUrl, EMPTY_HELP, EMPTY_TITLE, FORWARD, LOADING, NOT_LOADED, OFF_ACTION, offHelpFor, ownerChip, ownerHue, PROFILE_ACTION, PROFILE_OPEN, SETTINGS_ENTRY, PROFILE_OPTION, PROFILE_OPTION_HINT, PROFILE_OPTION_LABEL, READ_ONLY_ADDRESS, RELOAD, REOPEN, serveModeOf, shortName, type ServeMode, TAB_FACTS, TAB_INFO_BUTTON, TAB_INFO_NONE, TAB_INFO_TITLE, type TabFactId } from './rules.ts'
@@ -194,7 +196,13 @@ export function activate(ui: TetherUi): IDisposable[] {
   const runTabAction = async (id: TabActionId, tabId: string): Promise<void> => {
     const note = (): string | undefined => panels.get(paneIdOf(tabId))?.askNote() || undefined
     if (id === 'take') void ipc.invoke('take', tabId)
-    else if (id === 'give-back') void ipc.invoke('giveBack', tabId, note())
+    else if (id === 'give-back') {
+      void ipc.invoke('giveBack', tabId, note())
+      // "Entrar uma vez": the login she made here serves the other agents that asked the same site (one partition).
+      const others = loginOnce.get(tabId)
+      loginOnce.delete(tabId)
+      for (const o of others ?? []) if (controls.get(o)?.ask?.kind === 'login') void ipc.invoke('giveBack', o)
+    }
     else if (id === 'decline') void ipc.invoke('decline', tabId, note())
     else if (id === 'pause') void ipc.invoke('pause', tabId)
     else if (id === 'resume') void ipc.invoke('resume', tabId)
@@ -228,6 +236,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     return [
       ...give,
       ...acts.filter(a => a.id !== 'close').map(entry),
+      ...leaseEntries(tabId),
       'sep',
       ...(owner && !isPersonOwned(owner) && agentOf(owner) ? [{ id: 'browser.see-agent', group: 'agent' as const, icon: 'globe-simple', label: padSeeAgent(agentName(owner)), run: () => seeAgent(owner) }] : []),
       { id: 'browser.copy-pane-link', sameAs: 'pane.copy-link', group: 'folder' as const, icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(paneId) },
@@ -239,6 +248,26 @@ export function activate(ui: TetherUi): IDisposable[] {
     ]
   }
   const showWebMenu = (paneId: string, x: number, y: number): void => { ui.menus.context(x, y, tabMenuEntries(paneId)) }
+  /** The leases of the agents' open tabs as main last sent them (a use moves the sliding window: the activity events say it). */
+  const leaseShows = new Map<string, LeaseShow>()
+  /** The person's hand on an agent tab's lease: 30 min more, or no deadline (the person's own tabs have no lease). */
+  const leaseEntries = (tabId: string): ContextMenuEntry[] => {
+    const s = leaseShows.get(tabId)
+    if (!s) return []
+    const set = (op: PersonLeaseOp): void => { void ipc.invoke('setLease', tabId, op).catch(() => {}) }
+    return [
+      { id: 'browser.lease-extend', group: 'agent', icon: 'clock', label: 'Prorrogar 30 min', run: () => set('extend') },
+      { id: 'browser.lease-none', group: 'agent', icon: 'hourglass', label: 'Deixar sem prazo', run: () => set('none'), ...(leaseOpenEnded(s) ? { disabled: true } : {}) },
+    ]
+  }
+  /** The newest closed tab of hers (Ctrl+Shift+T, the pad's "Reabrir a última sua"), if any. */
+  const lastOwnClosed = (): ClosedTab | undefined => closedList.find(c => isPersonOwned(c.ownerSlotId))
+  const reopenLastOwn = (): boolean => {
+    const c = lastOwnClosed()
+    if (!c) return false
+    void reopenClosed(c.id)
+    return true
+  }
 
   /**
    * "Entregar a um agente…" on her own tab: the agent picker (the core's list, the rows the tether uses to give a pane), then one
@@ -295,6 +324,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     })
     // "+": a tab of the person's own, pinned on the panel's header.
     entries.unshift({ id: 'browser.new-tab', icon: 'plus', label: NEW_TAB, pin: 'icon', run: () => { void newTab() } })
+    entries.push('sep', { id: 'browser.reopen-last', icon: 'arrow-counter-clockwise', label: REOPEN_LAST_LABEL, tip: 'Ctrl+Shift+T', run: () => { reopenLastOwn() }, ...(lastOwnClosed() ? {} : { disabled: true }) })
     // The empty state no longer carries these buttons: they live here.
     entries.push(
       'sep',
@@ -388,23 +418,72 @@ export function activate(ui: TetherUi): IDisposable[] {
   const shownClosed = (): ResourceRecord[] => (padFilter === undefined ? closedRecords : closedRecords.filter(r => r.owner === padFilter))
   /** The open tabs the pad knows (every pane, loaded or not): the header's active count. */
   const openTotal = (): number => { let n = 0; for (const p of panels.values()) if (p.saved) n++; return n }
+  /** What each agent's group says (its asks, what it does now) and what the tabs ask of her, from the last pass over the tabs. */
+  const summaries = new Map<string, string>()
+  let padRequests: PadRequest[] = []
+  let requestsSig = ''
+  /** The web pane she had in front last (her tab in view is lit in "Suas"). */
+  let frontWebPane: string | undefined
+  /** One pass over the open tabs: their records, the groups' summaries and the requests (every tab, whatever the filter). */
   const openRecords = (): ResourceRecord[] => {
     const now = Date.now()
     const out: ResourceRecord[] = []
     const live = new Set<string>()
+    const asking: AskingTab[] = []
+    const asks = new Map<string, GroupAsks>()
+    const doing = new Map<string, { at: number; text: string }>()
     for (const p of panels.values()) {
       const t = p.padTab()
       if (!t) continue
       live.add(t.tabId)
       let at = seenAt.get(t.tabId)
       if (at === undefined) seenAt.set(t.tabId, at = now)
-      if (padFilter !== undefined && t.ownerSlotId !== padFilter) continue
+      const dialog = isPersonOwned(t.ownerSlotId) ? undefined : pageDialogs.get(t.tabId)
+      const a: AskingTab = { tabId: t.tabId, ownerSlotId: t.ownerSlotId, title: t.title, url: t.url, ...(t.ask ? { ask: t.ask } : {}), ...(dialog ? { dialog: { message: dialog.message } } : {}) }
+      if (a.ask || a.dialog) {
+        asking.push(a)
+        let g = asks.get(t.ownerSlotId)
+        if (!g) asks.set(t.ownerSlotId, g = noAsks())
+        countAsk(g, a)
+      }
       const action = actions.get(t.tabId)
-      const where = t.place && t.place !== DESK_TITLE ? { where: t.place } : {}
-      out.push(openRecord(t, { seenAt: at, ownerName: agentName(t.ownerSlotId), ended: ownerEnded(t.ownerSlotId), ...(action ? { action } : {}), ...where, now }))
+      const rec = openRecord(t, {
+        seenAt: at, ownerName: agentName(t.ownerSlotId), ended: ownerEnded(t.ownerSlotId), ...(action ? { action } : {}), now,
+        ...(t.place && t.place !== DESK_TITLE ? { where: t.place } : {}),
+        ...(leaseShows.has(t.tabId) ? { lease: leaseRowText(leaseShows.get(t.tabId)!, action?.at) } : {}),
+        ...(p.favicon() ? { icon: p.favicon()! } : {}), ...(frontWebPane === paneIdOf(t.tabId) ? { current: true } : {}), ...(dialog ? { dialog: true } : {}),
+      })
+      if (action && rec.badge && !a.ask && !a.dialog) {
+        const d = doing.get(t.ownerSlotId)
+        if (!d || action.at > d.at) doing.set(t.ownerSlotId, { at: action.at, text: rec.badge })
+      }
+      if (padFilter !== undefined && t.ownerSlotId !== padFilter) continue
+      out.push(rec)
     }
     for (const id of seenAt.keys()) if (!live.has(id)) seenAt.delete(id)
+    summaries.clear()
+    for (const owner of new Set([...asks.keys(), ...doing.keys()])) {
+      const s = groupSummaryText(asks.get(owner) ?? noAsks(), doing.get(owner)?.text)
+      if (s) summaries.set(owner, s)
+    }
+    padRequests = browserRequests(asking)
+    requestsSig = padRequests.map(r => `${r.id}\u0000${r.title}\u0000${r.sub ?? ''}`).join('\u0001')
     return out
+  }
+  /** Several agents asked to log in to one site: she logs in on the first tab, and handing it back hands back the others. */
+  const loginOnce = new Map<string, string[]>()
+  /** The person answered requests in the queue: a login or a help goes to the tab; a batch of confirmations refuses them all. */
+  const onPadRequest = (ids: readonly string[], kind: string, batch: boolean): void => {
+    const tabIds = ids.map(tabIdOfRequest).filter((x): x is string => !!x && ui.panes.find(paneIdOf(x)) !== undefined)
+    if (tabIds.length === 0) return
+    if (kind === 'confirm' && batch) {
+      for (const id of tabIds) { const d = pageDialogs.get(id); if (d) { pageDialogs.delete(id); void ipc.invoke('pageDialogAnswer', d.id, false).catch(() => {}); panels.get(paneIdOf(id))?.paintPageDialog() } }
+      refreshPad()
+      return
+    }
+    if (kind === 'login' && !batch && tabIds.length > 1) loginOnce.set(tabIds[0]!, tabIds.slice(1))
+    // A batch opens every tab, the last one in front; a row opens its first.
+    for (const id of batch ? tabIds : tabIds.slice(0, 1)) ui.panes.reveal(paneIdOf(id))
   }
   /** The main's numbers of the lifecycle (closed, reserved), from its `resources` event; the active one is the pad's own. */
   let mainCounts: ResourceCounts | undefined
@@ -432,7 +511,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     const tabId = tabIdOfRecord(r.id)
     if (tabId && hit?.act === 'close') void runTabAction('close', tabId)
     else if (tabId && hit?.act === 'menu') { const b = hit.el.getBoundingClientRect(); ui.panes.showTabMenu(paneIdOf(tabId), b.left, b.bottom) }
-    else if (tabId) ui.panes.reveal(paneIdOf(tabId))
+    else if (tabId) { ui.panes.reveal(paneIdOf(tabId)); frontWebPane = paneIdOf(tabId); refreshPad() }
     else void reopenClosed(r.id)
     return true
   }
@@ -520,6 +599,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     private closedSeen = -1
     private labelsSeen = 0
     private openSeen = -1
+    private requestsSeen = ''
     private topSig = ''
     private filesSig = ''
     /** What the header last drew from menu(): it redraws only when a pin's face, name or enabled state changed. */
@@ -534,6 +614,10 @@ export function activate(ui: TetherUi): IDisposable[] {
         onGroupActivate: activateGroup,
         itemExtra: padRowActions,
         groupExtra: groupActions,
+        groupSummary: owner => summaries.get(owner) ?? '',
+        requestKinds: BROWSER_REQUEST_KINDS,
+        onRequest: onPadRequest,
+        icons: true,
         personOwner: PERSON_OWNER,
         // The Browser has no detail of its own: a row's gesture goes to the tab (onActivate).
         renderDetail: () => undefined,
@@ -567,6 +651,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.stale = false
       const open = openRecords()
       this.openSync.sync(open)
+      if (this.requestsSeen !== requestsSig) { this.requestsSeen = requestsSig; this.mold.setRequests(padRequests) }
       if (this.closedSeen !== closedVersion) {
         this.closedSeen = closedVersion
         this.closedSync.sync(shownClosed())
@@ -1236,6 +1321,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       return {
         tabId: s.tabId, ownerSlotId: s.ownerSlotId, title: this.info?.title || s.title, url: this.info?.url ?? s.url ?? '',
         control: isPersonOwned(s.ownerSlotId) ? 'user' : this.info ? (v?.control ?? 'agent') : v?.paused ? 'paused' : 'agent', asking: !!v?.ask, expired: !!v?.askExpired && v.holder === 'user',
+        ...(v?.ask ? { ask: { kind: v.ask.kind, message: v.ask.message } } : {}),
         ...(ui.panes.describe(this.paneId)?.place !== undefined ? { place: ui.panes.describe(this.paneId)!.place! } : {}),
       }
     }
@@ -1637,17 +1723,20 @@ export function activate(ui: TetherUi): IDisposable[] {
   const onPageDialog = (ask: PageDialogAsk): void => {
     pageDialogs.set(ask.tabId, ask)
     panels.get(paneIdOf(ask.tabId))?.paintPageDialog()
+    refreshPad()
   }
   const onPageDialogClosed = (id: string): void => {
     for (const [tabId, a] of pageDialogs) {
       if (a.id !== id) continue
       pageDialogs.delete(tabId)
       panels.get(paneIdOf(tabId))?.paintPageDialog()
+      refreshPad()
     }
   }
   void ipc.invoke('pageDialogOpen').then(list => { for (const a of list) onPageDialog(a) }).catch(() => {})
   void ipc.invoke('downloads').then(list => { downloadsList = list; refreshPad() }).catch(() => {})
   void ipc.invoke('closedList').then(setClosed).catch(() => {})
+  void ipc.invoke('leases').then(list => { for (const [id, s] of list) leaseShows.set(id, s); refreshPad() }).catch(() => {})
   void ipc.invoke('resourceCounts').then(setMainCounts).catch(() => {})
 
   void ipc.invoke('status').then(s => { persistentLogins = s.persistentLogins; refreshPad(); for (const p of panels.values()) p.paintFacts() })
@@ -1761,7 +1850,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       const r = pad.element.querySelector<HTMLElement>(`.rpad-row[data-key="${CSS.escape(key)}"]`)
       return key.startsWith('g:')
         ? { key, kind: 'group', owner: key.slice(2), name: text(r?.querySelector('.rpad-owner')), count: text(r?.querySelector('.rpad-n')), summary: text(r?.querySelector('.rpad-summary')), open: r?.classList.contains('is-open') ?? false, agentLink: r?.classList.contains('is-agent') ?? false, acts: acts(r) }
-        : { key, kind: 'item', id: key.slice(2), state: r?.dataset.state ?? '', title: text(r?.querySelector('.rpad-title')), sub: text(r?.querySelector('.rpad-sub')), badge: text(r?.querySelector('.rpad-badge')), acts: acts(r) }
+        : { key, kind: 'item', id: key.slice(2), state: r?.dataset.state ?? '', title: text(r?.querySelector('.rpad-title')), sub: text(r?.querySelector('.rpad-sub')), badge: text(r?.querySelector('.rpad-badge')), acts: acts(r), current: r?.classList.contains('is-current') ?? false, fav: r?.querySelector('.rpad-fav img') ? 'img' : text(r?.querySelector('.rpad-fav')) }
     })
     return {
       state: pad.element.querySelector('.br-pad-top [data-state="empty"]') ? 'empty' : 'list',
@@ -1800,6 +1889,13 @@ export function activate(ui: TetherUi): IDisposable[] {
       optionsOf: p => ({ id: p.id, component: WEB_COMPONENT, tabComponent: WEB_TAB, title: p.title ?? 'Guia', params: p.params ?? {} }),
       create: () => new Panel(), tab: tabSpec, has: id => panels.has(id),
       tabMenu: showWebMenu,
+      // Ctrl+Shift+T ("Reabrir o último painel fechado"): a tab of hers comes back from the closed history; an agent's leaves nothing.
+      closedEntry: id => {
+        const owner = panels.get(id)?.saved?.ownerSlotId
+        if (owner !== undefined && !isPersonOwned(owner)) return undefined
+        const tabId = id.slice(WEB_PANE_PREFIX.length)
+        return { key: `web:${tabId}`, reopen: () => { const c = closedList.find(x => x.id === tabId && isPersonOwned(x.ownerSlotId)); if (!c) return false; void reopenClosed(c.id); return true } }
+      },
       searchTextOf: id => panels.get(id)?.padTab()?.url || undefined,
       // The quick view lends the pane whole (the default): the page is a native surface placed by `.br-web-page`'s rectangle,
       // so it follows the pane into the card, and the modal card's freeze spares it (app/renderer/overlay-freeze.ts). An
@@ -1834,7 +1930,9 @@ export function activate(ui: TetherUi): IDisposable[] {
       setTimeout(refreshPad, PAD_ACTION_FRESH_MS + 100)
     }),
     // A move re-creates the pane (init above), but the desk a pane is in also changes with the desk coming and going.
-    ui.panes.onDidChangeActive(info => { activeWebPane = info && panels.has(info.id) ? info.id : undefined; refreshPad() }),
+    ui.panes.onDidChangeActive(info => { activeWebPane = info && panels.has(info.id) ? info.id : undefined; if (activeWebPane) frontWebPane = activeWebPane; refreshPad() }),
+    ipc.on('lease', (tabId, s) => { leaseShows.set(tabId, s); refreshPad() }),
+    ui.commands.registerCommand(REOPEN_LAST_COMMAND_ID, () => { reopenLastOwn() }),
     // Run with no argument (palette, chord): the tab of hers that comes to the front. With `{ url?, deskId? }`: on that desk, behind.
     ui.commands.registerCommand(NEW_TAB_COMMAND_ID, (_source, arg) => {
       const a = (arg && typeof arg === 'object' ? arg : {}) as { url?: unknown; deskId?: unknown }
@@ -1880,6 +1978,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       const id = paneIdOf(tabId)
       controls.delete(tabId)
       actions.delete(tabId)
+      leaseShows.delete(tabId)
+      loginOnce.delete(tabId)
       syncSeals({ tabId, control: 'agent', holder: 'agent', paused: false })
       arriving.delete(id)
       panels.get(id)?.closed()
