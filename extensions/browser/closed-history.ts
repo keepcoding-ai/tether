@@ -103,11 +103,17 @@ export class ClosedHistory {
    */
   release(ids: readonly string[], slotId: string): number {
     const want = new Set(ids)
-    if (!want.size) return 0
+    return want.size ? this.releaseWhere(it => want.has(it.id) && it.ownerSlotId === slotId) : 0
+  }
+
+  /** "Mandar as fechadas para a lixeira" (the pad's menu): every closed entry, of every owner, to the reserve; one write. */
+  releaseAll(): number { return this.releaseWhere(() => true) }
+
+  private releaseWhere(pick: (it: ClosedTab) => boolean): number {
     const at = this.now()
     let n = 0
     for (const it of this.items) {
-      if (!want.has(it.id) || isReserved(it) || it.ownerSlotId !== slotId) continue
+      if (isReserved(it) || !pick(it)) continue
       it.deletedAt = at
       delete it.restoredAt
       this.queue.set(it.id, entryClock(it))

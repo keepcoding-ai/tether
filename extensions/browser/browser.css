@@ -160,7 +160,16 @@
 .br-pad-top:empty { display: none; }
 .br-pad > .rpad { flex: 1; height: auto; min-height: 0; }
 .br-pad.is-empty .rpad-list > .rpad-empty { display: none; }
-.br-rpad .rpad-item[data-state="active"] .rpad-when { visibility: hidden; }
+.br-rpad .rpad-item[data-state="active"] .rpad-when { display: none; }
+/* The rows' own actions ("Reabrir"; "✕" "⋯"; the group's "⋯"), always in view: plain buttons, one listener per list. */
+.br-rpad-acts, .br-rpad-gacts { flex: none; display: inline-flex; align-items: center; gap: 2px; }
+.br-rpad-acts > [hidden], .br-rpad-gacts > [hidden] { display: none; }
+.br-rpad-icon { display: inline-flex; align-items: center; justify-content: center; width: 22px; padding: 0; border-color: transparent; background: none; color: var(--fg-dim); }
+.br-rpad-icon:hover:not(:disabled) { color: var(--fg); }
+.br-rpad-icon .ph { width: 14px; height: 14px; }
+/* A known agent's name goes to the agent. */
+.br-rpad .rpad-group.is-agent .rpad-owner { cursor: pointer; }
+.br-rpad .rpad-group.is-agent .rpad-owner:hover { text-decoration: underline; }
 .br-pad-filter { margin: 8px 8px 0; padding: 4px 8px; border-radius: 6px; background: var(--bg-2); font-size: 12px; font-weight: 600; }
 .br-pad-top > .br-empty-help { margin: 6px 16px 0; }
 .br-pad-btn { padding: 2px 8px; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--fg); font: inherit; font-size: 11.5px; cursor: pointer; }

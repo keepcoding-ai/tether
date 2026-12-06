@@ -91,6 +91,7 @@ describe('browser pad: the records', () => {
     assert.deepEqual(r, { id: 'open:t1', owner: 'a', state: 'active', title: 'Docs', sub: 'docs.test/a', at: NOW })
     assert.equal(tabIdOfRecord(r.id), 't1')
     assert.equal(tabIdOfRecord('t1'), undefined, 'a closed entry\'s id is not a tab\'s')
+    assert.equal(openRecord(tab(), { ...base, where: 'Mesa 2' }).sub, 'docs.test/a · Em Mesa 2', 'a tab off the Browser desk says where it lives')
     assert.equal(openRecord(tab({ asking: true, control: 'user' }), base).badge, 'pede ajuda')
     assert.equal(openRecord(tab({ control: 'user' }), base).badge, 'com você')
     assert.equal(openRecord(tab({ control: 'paused' }), base).badge, 'pausada')

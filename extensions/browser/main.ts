@@ -418,6 +418,12 @@ export function activateLocal(main: TetherMain): IDisposable[] {
       if (n) tellClosed(h)
       return n
     }),
+    ipc.handle('releaseAllClosed', async () => {
+      const h = await closedReady
+      const n = h.releaseAll()
+      if (n) tellClosed(h)
+      return n
+    }),
     ipc.handle('emptyReserved', async ids => {
       const h = await closedReady
       const n = h.emptyReserved(Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : undefined)

@@ -55,19 +55,20 @@ import {
 import type { DialogSpec } from '../../app/shared/dialog.ts'
 import {
   ACTION_FRESH_MS as PAD_ACTION_FRESH_MS, brakeableIds, buildPad, endedTabIds, withPersonAgent, type LastAction, logoutDialog, type MainAgentView, oldestAsking,
-  PAD_ENDED_MARK, PAD_NONE_OF_AGENT, type PadAgentInfo, padBadge, type PadGroup, type PadGroupMenuId, padGroupMenu,
+  PAD_ENDED_MARK, PAD_NONE_OF_AGENT, PAD_WITH_YOU, type PadAgentInfo, padBadge, type PadGroup, type PadGroupMenuId, padGroupMenu,
   padGroupMenuRowId, padMenu, type PadMenuId, type PadModel, padOnlyAgent, padSeeAgent, type PadTab,
   paneInBrowserDesk, pillBadgeCount, resolveAgent, shortAddress,
 } from './pad-rules.ts'
 import { type ClosedTab, PAD_REOPEN } from './closed-rules.ts'
+import { padGroupActions, padRowAct, padRowActions } from './pad-row-actions.ts'
 import { BROWSER_WORDS, browserAdapter, closedRecord, openRecord, RecordSync, tabIdOfRecord } from './resource-adapter.ts'
 import { DESK_ID, DESK_TITLE, NEW_TAB_COMMAND_ID, PAD_ID, WEB_COMPONENT, WEB_PANE_PREFIX, WEB_TAB, manifest } from './manifest.ts'
 import { EMPTY_DESK_ADDRESS_HINT, EMPTY_DESK_ADDRESS_LABEL, EMPTY_DESK_NEW_TAB, EMPTY_DESK_SUBMIT, EMPTY_DESK_SUBTITLE, EMPTY_DESK_TITLE, submitFromEmptyDesk } from './empty-rules.ts'
-import { BAD_ADDRESS, EDIT_ADDRESS, EDIT_ADDRESS_HINT, NEW_TAB, PERSON_NAME, PERSON_TITLE } from './rules.ts'
+import { BAD_ADDRESS, EDIT_ADDRESS, EDIT_ADDRESS_HINT, NEW_TAB, PERSON_TITLE } from './rules.ts'
 import { BACK, CRASH_BROWSER, CRASH_GONE, CRASH_HUNG, CRASH_PAUSED, CRED_NOT_KEPT, debugOn, displayUrl, EMPTY_HELP, EMPTY_TITLE, FORWARD, LOADING, NOT_LOADED, OFF_ACTION, offHelpFor, ownerChip, ownerHue, PROFILE_ACTION, PROFILE_OPEN, SETTINGS_ENTRY, PROFILE_OPTION, PROFILE_OPTION_HINT, PROFILE_OPTION_LABEL, READ_ONLY_ADDRESS, RELOAD, REOPEN, serveModeOf, shortName, type ServeMode, TAB_FACTS, TAB_INFO_BUTTON, TAB_INFO_NONE, TAB_INFO_TITLE, type TabFactId } from './rules.ts'
 import { browserEmbeds, type NewTabOutcome } from './renderer/embed.ts'
 import { ownerLabelOf, webTab } from './renderer/web-tab.ts'
-import { addressText, insertIndex, isPersonOwned, savedOf, savedTabOf, tabPlaceBesideOwner, type SavedTab, type TabGroup, type TabInfo } from './tab-rules.ts'
+import { addressText, insertIndex, isPersonOwned, PERSON_OWNER, savedOf, savedTabOf, tabPlaceBesideOwner, type SavedTab, type TabGroup, type TabInfo } from './tab-rules.ts'
 import { browserTabDesk } from '../../app/renderer/door/agent-birth-rules.ts'
 import { PAGE_DIALOG_CANCEL, PAGE_DIALOG_FIELD, PAGE_DIALOG_OK, type PageDialogAsk, pageDialogHead } from './page-rules.ts'
 import {
@@ -282,11 +283,12 @@ export function activate(ui: TetherUi): IDisposable[] {
     const run = (id: PadMenuId): void => {
       if (id === 'show-all') showAll()
       else if (id === 'close-ended') closeTabs(endedTabIds(buildPad(tabs, agentInfo)), 'cleanup')
+      else if (id === 'release-closed') void ipc.invoke('releaseAllClosed').catch(() => {})
       else if (id === 'pause-all') void ipc.invoke('pauseTabs', brakeableIds(tabs, agentInfo))
       else if (id === 'resume-all') void ipc.invoke('resumeTabs', tabs.filter(t => t.control === 'paused').map(t => t.tabId))
       else void confirmLogout()
     }
-    const entries = padMenu(buildPad(tabs, agentInfo), padFilter !== undefined).map((i): ContextMenuEntry => i === 'sep' ? i : {
+    const entries = padMenu(buildPad(tabs, agentInfo), padFilter !== undefined, closedList.length).map((i): ContextMenuEntry => i === 'sep' ? i : {
       id: `browser.${i.id}`, icon: i.icon, label: i.label, run: () => run(i.id),
       ...(i.slot ? { slot: `browser.${i.slot}` } : {}), ...(i.tip ? { tip: i.tip } : {}),
       ...(i.pin ? { pin: i.pin } : {}), ...(i.disabled ? { disabled: true } : {}), ...(i.danger ? { danger: true } : {}),
@@ -370,9 +372,9 @@ export function activate(ui: TetherUi): IDisposable[] {
   /** The owners' names the closed history kept (an agent may be gone when the person reads it). */
   const keptNames = new Map<string, string>()
   const ownerEnded = (slotId: string): boolean => { const a = agentInfo(slotId); return a ? !a.alive : slotsKnown }
-  /** A group's name: the agent's short name, "· encerrado" when it ended; "Você" for the person's own tabs. */
+  /** A group's name: the agent's short name, "· encerrado" when it ended; "Com você" for the person's own tabs (first). */
   const ownerLabel = (slotId: string): string => {
-    if (isPersonOwned(slotId)) return PERSON_NAME
+    if (isPersonOwned(slotId)) return PAD_WITH_YOU
     const name = shortName(ui.agents.get(slotId)?.name || slots.get(slotId)?.name || keptNames.get(slotId) || agentInfo(slotId)?.name || 'Agente')
     return ownerEnded(slotId) ? `${name} · ${PAD_ENDED_MARK}` : name
   }
@@ -398,7 +400,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       if (at === undefined) seenAt.set(t.tabId, at = now)
       if (padFilter !== undefined && t.ownerSlotId !== padFilter) continue
       const action = actions.get(t.tabId)
-      out.push(openRecord(t, { seenAt: at, ownerName: agentName(t.ownerSlotId), ended: ownerEnded(t.ownerSlotId), ...(action ? { action } : {}), now }))
+      const where = t.place && t.place !== DESK_TITLE ? { where: t.place } : {}
+      out.push(openRecord(t, { seenAt: at, ownerName: agentName(t.ownerSlotId), ended: ownerEnded(t.ownerSlotId), ...(action ? { action } : {}), ...where, now }))
     }
     for (const id of seenAt.keys()) if (!live.has(id)) seenAt.delete(id)
     return out
@@ -419,20 +422,41 @@ export function activate(ui: TetherUi): IDisposable[] {
     }
     show(20)
   }
-  /** A click (or Enter) on a row: an open tab is shown where it is (its desk), a closed one is opened again. */
-  const activateRecord = (r: ResourceRecord): boolean => {
+  /**
+   * A click (or Enter) on a row: its "✕" closes the tab (asking first when the agent is mid-task), its "⋯" opens the tab's menu
+   * (the right-click's); elsewhere an open tab is shown where it is (its desk), a closed one is opened again ("Reabrir" too).
+   * A menu's place is read in the click, before anything is written.
+   */
+  const activateRecord = (r: ResourceRecord, target: EventTarget | null): boolean => {
+    const hit = padRowAct(target)
     const tabId = tabIdOfRecord(r.id)
-    if (tabId) ui.panes.reveal(paneIdOf(tabId))
+    if (tabId && hit?.act === 'close') void runTabAction('close', tabId)
+    else if (tabId && hit?.act === 'menu') { const b = hit.el.getBoundingClientRect(); ui.panes.showTabMenu(paneIdOf(tabId), b.left, b.bottom) }
+    else if (tabId) ui.panes.reveal(paneIdOf(tabId))
     else void reopenClosed(r.id)
     return true
   }
+  /** An agent's group as the menus see it (its open tabs); none for the person's own or an agent with no open tab. */
+  const padGroupOf = (owner: string): PadGroup | undefined => (isPersonOwned(owner) ? undefined : buildPad(padTabs(), agentInfo).groups.find(x => x.slotId === owner))
+  /** A click on a group's header: its "⋯" opens the agent's menu, its name goes to the agent; elsewhere the group folds. */
+  const activateGroup = (owner: string, target: EventTarget | null): boolean => {
+    const hit = padRowAct(target)
+    if (hit?.act === 'group-menu') {
+      const g = padGroupOf(owner)
+      if (g) { const b = hit.el.getBoundingClientRect(); ui.menus.context(b.left, b.bottom, groupMenuEntries(g), hit.el) }
+      return true
+    }
+    if ((target as Element | null)?.closest?.('.rpad-owner') && !isPersonOwned(owner) && ui.agents.get(owner)) { ui.agents.focus(owner); return true }
+    return false
+  }
+  const groupActions = padGroupActions({ agentName, known: owner => ui.agents.get(owner) !== undefined })
   /** The right-click of a row: an open tab's own menu, a closed tab's "Reabrir", an agent group's menu. */
   const onPadContext = (ev: MouseEvent): void => {
     const key = (ev.target as Element).closest<HTMLElement>('.rpad-row')?.dataset.key
     if (!key) return
     if (key.startsWith('g:')) {
       const owner = key.slice(2)
-      const g = isPersonOwned(owner) ? undefined : buildPad(padTabs(), agentInfo).groups.find(x => x.slotId === owner)
+      const g = padGroupOf(owner)
       if (!g) return
       ev.preventDefault()
       ui.menus.context(ev.clientX, ev.clientY, groupMenuEntries(g))
@@ -507,6 +531,10 @@ export function activate(ui: TetherUi): IDisposable[] {
         adapter, ownerLabel, words: BROWSER_WORDS, initial: host.state, className: 'br-rpad',
         onStateChange: () => host.persist(),
         onActivate: activateRecord,
+        onGroupActivate: activateGroup,
+        itemExtra: padRowActions,
+        groupExtra: groupActions,
+        firstOwner: PERSON_OWNER,
         // The Browser has no detail of its own: a row's gesture goes to the tab (onActivate).
         renderDetail: () => undefined,
       })
@@ -1713,7 +1741,8 @@ export function activate(ui: TetherUi): IDisposable[] {
   })
   /**
    * The pad as the person sees it: the empty state or the filter's line, the mold's header and the rows it has in the DOM (in
-   * order: a group's name and summary, a record's state, title, address and badge), the icon's number and the downloads.
+   * order: a group's name and summary, a record's state, title, address and badge; each row's visible buttons, `acts`), the
+   * icon's number and the downloads.
    * `resetStats`: the mold's counts of rows created, bound and moved start again from zero after this read.
    */
   ui.test.expose('browserPad', (resetStats?: boolean) => {
@@ -1721,11 +1750,12 @@ export function activate(ui: TetherUi): IDisposable[] {
     if (!pad) return undefined
     const text = (e: Element | null | undefined): string => e?.textContent ?? ''
     const view = pad.mold.testView(resetStats)
+    const acts = (r: HTMLElement | null): string[] => [...(r?.querySelectorAll<HTMLElement>('[data-act]:not([hidden])') ?? [])].map(b => b.dataset.act ?? '')
     const rows = view.keys.map(key => {
       const r = pad.element.querySelector<HTMLElement>(`.rpad-row[data-key="${CSS.escape(key)}"]`)
       return key.startsWith('g:')
-        ? { key, kind: 'group', owner: key.slice(2), name: text(r?.querySelector('.rpad-owner')), summary: text(r?.querySelector('.rpad-summary')), open: r?.classList.contains('is-open') ?? false }
-        : { key, kind: 'item', id: key.slice(2), state: r?.dataset.state ?? '', title: text(r?.querySelector('.rpad-title')), sub: text(r?.querySelector('.rpad-sub')), badge: text(r?.querySelector('.rpad-badge')) }
+        ? { key, kind: 'group', owner: key.slice(2), name: text(r?.querySelector('.rpad-owner')), summary: text(r?.querySelector('.rpad-summary')), open: r?.classList.contains('is-open') ?? false, agentLink: r?.classList.contains('is-agent') ?? false, acts: acts(r) }
+        : { key, kind: 'item', id: key.slice(2), state: r?.dataset.state ?? '', title: text(r?.querySelector('.rpad-title')), sub: text(r?.querySelector('.rpad-sub')), badge: text(r?.querySelector('.rpad-badge')), acts: acts(r) }
     })
     return {
       state: pad.element.querySelector('.br-pad-top [data-state="empty"]') ? 'empty' : 'list',

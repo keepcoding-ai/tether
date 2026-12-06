@@ -5,7 +5,7 @@
 import type { PadCounts, ResourceAdapter, ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
 import type { ResourceCounts } from '../../app/shared/resource-life.ts'
 import { type ClosedTab, closedByText, entryClock, isReserved } from './closed-rules.ts'
-import { type LastAction, lastActionText, type PadTab, shortAddress } from './pad-rules.ts'
+import { type LastAction, lastActionText, type PadTab, padWhere, shortAddress } from './pad-rules.ts'
 import { isPersonOwned } from './tab-rules.ts'
 
 /** The pad's words for the lifecycle: "3 abertas · 12 fechadas · 4 na lixeira". */
@@ -43,9 +43,10 @@ export function closedRecord(c: ClosedTab): ResourceRecord {
  * An open tab as the mold shows it. `seenAt`: when the pad first knew the tab (its place among the open ones; a tab has no
  * time of its own). The badge is the one state word: a help request ("pede ajuda"), an agent's tab with the person ("com
  * você", an ended agent's too), the brake ("pausada"), or the agent's fresh action ("digitando em github.com"); nothing while
- * the agent is idle, on the person's own tabs, or else when the owner ended (the group's name says it).
+ * the agent is idle, on the person's own tabs, or else when the owner ended (the group's name says it). `where`: the desk the
+ * tab lives on when it is not the Browser's ("github.com · Em Mesa 2").
  */
-export function openRecord(t: PadTab, i: { seenAt: number; ownerName: string; ended: boolean; action?: LastAction; now: number }): ResourceRecord {
+export function openRecord(t: PadTab, i: { seenAt: number; ownerName: string; ended: boolean; action?: LastAction; now: number; where?: string }): ResourceRecord {
   const address = shortAddress(t.url)
   let badge = ''
   if (t.asking) badge = 'pede ajuda'
@@ -56,7 +57,8 @@ export function openRecord(t: PadTab, i: { seenAt: number; ownerName: string; en
     if (s !== 'sem ação agora') badge = s
   }
   return {
-    id: openRecordId(t.tabId), owner: t.ownerSlotId, state: 'active', title: t.title || address || 'Guia', sub: address, at: i.seenAt,
+    id: openRecordId(t.tabId), owner: t.ownerSlotId, state: 'active', title: t.title || address || 'Guia',
+    sub: i.where ? `${address} · ${padWhere(i.where)}` : address, at: i.seenAt,
     ...(badge ? { badge } : {}),
   }
 }

@@ -216,6 +216,15 @@ export const PAD_NONE_OF_AGENT = 'Este agente não tem guias abertas.'
 /** After an ended agent's name in its group ("Sonda · encerrado"). */
 export const PAD_ENDED_MARK = 'encerrado'
 export const PAD_CLOSE_ALL_ENDED = 'Fechar as guias de agentes encerrados'
+/** Every closed tab to the Lixeira (it comes back from there with "Restaurar" until it expires). */
+export const PAD_RELEASE_CLOSED = 'Mandar as guias fechadas para a lixeira'
+/** The group of the person's own tabs (owner PERSON_OWNER), first in the pad. */
+export const PAD_WITH_YOU = 'Com você'
+/** The names of the rows' "⋯": a tab's, an agent group's. */
+export const PAD_TAB_ACTIONS = 'Ações da guia'
+export const padAgentActions = (name: string): string => `Ações do ${name}`
+/** Where an open tab lives when it is not on the Browser desk ("Em Mesa 2"). */
+export const padWhere = (place: string): string => `Em ${place}`
 export const padOnlyAgent = (name: string): string => `Só as guias do ${name}`
 
 export const LOGOUT_SITUATION = 'browser-logout-all'
@@ -262,7 +271,7 @@ export const endedTabIds = (m: PadModel): string[] => m.groups.flatMap(g => (g.e
 
 // ---- the menus of the pad and of an agent's group ----
 
-export type PadMenuId = 'show-all' | 'pause-all' | 'resume-all' | 'close-ended' | 'logout-all'
+export type PadMenuId = 'show-all' | 'pause-all' | 'resume-all' | 'close-ended' | 'release-closed' | 'logout-all'
 /** `slot`: the swap pair a face belongs to (ContextMenuItem.slot, without the extension's prefix); `tip`: the pin's tooltip. */
 export interface PadMenuItem { id: PadMenuId; slot?: 'brake-all'; icon: string; label: string; tip?: string; pin?: MenuPin; disabled?: boolean; danger?: boolean }
 
@@ -273,13 +282,13 @@ export const PAD_PAUSE_TIP = 'Pausar todas as guias dos agentes'
 export const PAD_RESUME_TIP = 'Retomar todas as guias pausadas'
 
 /**
- * The panel's menu; `all` is the model of every tab (never the filtered one). The bar never gains or loses a pin with the
- * state: "Mostrar todas" stays, disabled with no filter; "Pausar" ↔ "Retomar" are one slot in one place. The face is
+ * The panel's menu; `all` is the model of every tab (never the filtered one), `closed` how many closed tabs there are (their
+ * "Mandar para a lixeira" waits for one). The bar never gains or loses a pin with the state: "Mostrar todas" stays, disabled with no filter; "Pausar" ↔ "Retomar" are one slot in one place. The face is
  * "Retomar" while any tab is paused (the brake is on; a tab the person holds is never paused, so "nothing left to brake"
  * can not be the sign), else "Pausar", disabled when there is nothing to brake. An agent still running beside a paused one
  * is paused from its own group's bar.
  */
-export function padMenu(all: PadModel, filtered: boolean): (PadMenuItem | 'sep')[] {
+export function padMenu(all: PadModel, filtered: boolean, closed = 0): (PadMenuItem | 'sep')[] {
   const showAll: PadMenuItem = { id: 'show-all', icon: 'list', label: PAD_SHOW_ALL, pin: 'primary', ...(filtered ? {} : { disabled: true }) }
   const brake: PadMenuItem = all.paused > 0
     ? { id: 'resume-all', slot: 'brake-all', icon: 'play', label: PAD_RESUME, tip: PAD_RESUME_TIP, pin: 'highlight' }
@@ -288,6 +297,7 @@ export function padMenu(all: PadModel, filtered: boolean): (PadMenuItem | 'sep')
   return [
     showAll, brake, 'sep',
     { id: 'close-ended', icon: 'x', label: PAD_CLOSE_ALL_ENDED, danger: true, ...(ended === 0 ? { disabled: true } : {}) },
+    { id: 'release-closed', icon: 'trash', label: PAD_RELEASE_CLOSED, ...(closed === 0 ? { disabled: true } : {}) },
     { id: 'logout-all', icon: 'shield-warning', label: `${PAD_LOGOUT_ALL}…`, danger: true },
   ]
 }

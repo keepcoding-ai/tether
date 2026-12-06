@@ -7,7 +7,7 @@
 //   3. an agent's connection to the gate (its key in <home>/browser/keys) sees none of her tabs: not in getTargets, no attach, no
 //      close; its own tab is all it sees;
 //   4. Ctrl+T in the Browser desk opens another tab of hers; the pad lists hers first ("Suas guias");
-//   5. her tab's × closes it with no dialog, and the closed history keeps it under "Você".
+//   5. her tab's × closes it with no dialog, and the closed history keeps it under "Com você" (her group, first in the pad).
 // Screenshots of the bar (the editable address, the pill, the line) go to BROWSER_PERSON_SHOTS (default test/e2e/artifacts).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -176,7 +176,7 @@ test('browser: the person opens, types and closes a tab of her own; no agent see
     a.close()
     assert.ok((await tabs()).some(t => t.tabId === mine.tabId), 'her tab is still open')
 
-    // ---- 4. Ctrl+T in the Browser desk: another tab of hers; the pad lists hers in her own group ("Você") ----
+    // ---- 4. Ctrl+T in the Browser desk: another tab of hers; the pad lists hers in her own group ("Com você"), first ----
     await win.keyboard.press('Control+T')
     const second = await until('Ctrl+T opened a tab of hers', async () => (await tabs()).find(t => t.ownerSlotId === 'person' && t.tabId !== mine.tabId))
     await until('its field in focus', async () => (await pane(second.tabId))?.addressField.editing)
@@ -184,17 +184,18 @@ test('browser: the person opens, types and closes a tab of her own; no agent see
     await win.evaluate(() => window.__tether.browserPadOpen())
     const mineGroup = async (): Promise<PadRow | undefined> => (await win.evaluate(() => window.__tether.browserPad()))?.rows.find(r => r.key === 'g:person')
     const group = await until('the pad with her group', async () => { const g = await mineGroup(); return g?.summary === '2 abertas' ? g : undefined })
-    assert.equal(group.name, 'Você')
+    assert.equal(group.name, 'Com você')
+    assert.equal((await win.evaluate(() => window.__tether.browserPad()))?.rows.find(r => r.kind === 'group')?.key, 'g:person', 'her group comes first')
     await win.evaluate(id => window.__tether.browserReveal(id), first.id)
     await sleep(300)
     await shot('pad')
 
-    // ---- 5. her tab's × closes it, no dialog; the closed history keeps "Você" ----
+    // ---- 5. her tab's × closes it, no dialog; the closed history keeps it in "Com você" ----
     await win.click(`.tether-tab[data-slot="${first.id}"] .close`)
     await until('her tab gone from main', async () => !(await tabs()).some(t => t.tabId === mine.tabId))
     assert.deepEqual(await dialogs(), [], 'closed with no question')
     const closedOwner = await until('the closed tab in her group', async () => { const g = await mineGroup(); return g?.summary === '1 aberta · 1 fechada' ? g : undefined })
-    assert.equal(closedOwner.name, 'Você')
+    assert.equal(closedOwner.name, 'Com você')
 
     // ---- 6. the Regency's feed: a tab on ANOTHER desk, hers or an agent's, with no desk switch ----
     const here = await win.evaluate(() => window.__tether.activeDesk())

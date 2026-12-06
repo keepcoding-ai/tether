@@ -3,15 +3,18 @@
 // "soul" slots) named Sonda and Beta, and a third owner nobody shows (its pane is gone: "encerrado"):
 //   1. the tabs by agent (a group each, collapsed, "2 abertas"; an ended owner "· encerrado"), the header's pinned actions
 //      ("Pausar" ↔ "Retomar", one slot), the counts; an open group shows each tab's title, address and ONE state word, the
-//      agent's fresh action included;
+//      agent's fresh action included; the actions are in view, not only on the right-click: each group's "⋯", each open
+//      tab's "✕" and "⋯", each closed tab's "Reabrir";
 //   2. "Ver guias do ‹agente›" in the agent pane's tab menu: the pad filtered to that agent, and "Mostrar todas";
-//   3. a taken tab says "com você" and the icon counts it; a click on a row goes where the tab is (its desk);
-//   4. "Pausar" / "Retomar" (all the tabs), and an agent group's own pause / resume (its right-click);
+//   3. a taken tab says "com você" and the icon counts it; a tab on another desk says "Em ‹mesa›"; a click on a row goes where
+//      the tab is (its desk); a click on the agent's name goes to the agent;
+//   4. "Pausar" / "Retomar" (all the tabs), and an agent group's own pause / resume (its "⋯", its right-click);
 //   5. the agent ends: its group says "encerrado", and the header's "Fechar as guias de agentes encerrados" closes only those
 //      tabs, which enter the closed history (the same groups, "1 fechada"); a click on a closed row reopens it with the person;
-//      "Liberar" sends a group's closed tabs to the Lixeira, "Restaurar" brings one back;
+//      "Liberar" sends a group's closed tabs to the Lixeira, "Restaurar" brings one back; the header's "Mandar as guias
+//      fechadas para a lixeira" sends them all (reversible);
 //   6. the app reopens: the open groups are kept; a restored tab not loaded yet can be paused and resumed (E12);
-//   7. "Fechar as guias do ‹agente›" of each group; the empty state.
+//   7. a row's "✕" closes its tab; "Fechar as guias do ‹agente›" of each group; the empty state.
 // E12: an agent that lives with its pane closed is not "encerrado" (the slot's life decides, not the open panes).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -31,7 +34,7 @@ import { killElectron } from './electron.ts'
 import { FAKE_SOUL_CMD as FAKE_SOUL, daemonMain, launchHidden, pidAlive, rawCdp, root, sleep, inBrowser } from './browser-kit.ts'
 
 type Act = { pin: string; label: string }
-type Row = { key: string; kind: string; owner?: string; name?: string; summary?: string; open?: boolean; id?: string; state?: string; title?: string; sub?: string; badge?: string }
+type Row = { key: string; kind: string; owner?: string; name?: string; summary?: string; open?: boolean; id?: string; state?: string; title?: string; sub?: string; badge?: string; agentLink?: boolean; acts?: string[] }
 type PadView = {
   state: string; emptyText: string; filter: string; header: string; trash: string; rows: Row[]
   view: { expanded: string[]; mode: string }
@@ -135,6 +138,12 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
       await win.waitForSelector('#ctx-menu')
       await win.click(`#ctx-menu li:has-text("${label}")`)
     }
+    /** A row of an agent group's menu, from its "⋯" in view. */
+    const groupMore = async (owner: string, label: string): Promise<void> => {
+      await row(`g:${owner}`).locator('[data-act="group-menu"]').click()
+      await win.waitForSelector('#ctx-menu')
+      await win.click(`#ctx-menu li:has-text("${label}")`)
+    }
     const shotsDir = process.env.TETHER_E2E_SHOTS
     const shot = async (name: string): Promise<void> => {
       if (!shotsDir) return
@@ -173,6 +182,9 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     assert.deepEqual(v.rows.map(r => [r.owner, r.name, r.summary, r.open]), [
       [GHOST, 'Agente · encerrado', '1 aberta', false], [beta, 'Beta', '1 aberta', false], [sonda, 'Sonda', '2 abertas', false],
     ], 'a group per agent, collapsed, by name; the ended owner says so')
+    assert.deepEqual(v.rows.map(r => [r.owner, r.agentLink, r.acts]), [
+      [GHOST, false, ['group-menu']], [beta, true, ['group-menu']], [sonda, true, ['group-menu']],
+    ], 'each group with open tabs has its "⋯" in view; the name of a known agent is a link')
     assert.equal(v.state, 'list')
     assert.deepEqual(await header(), [{ pin: 'primary', label: 'Mostrar todas' }, { pin: 'primary', label: 'Pausar' }, { pin: 'icon', label: 'Nova guia' }], 'there is something to brake: the header pins "Pausar" ("Mostrar todas" in place, disabled)')
     assert.equal(v.badge, null, 'nobody holds a tab: no number on the icon')
@@ -181,11 +193,15 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     const panelMenu = await win.locator('#ctx-menu li[role=menuitem]').allTextContents()
     assert.ok(panelMenu.some(t => t.includes('Sair de todas as contas')), `the panel menu: ${panelMenu.join(' | ')}`)
     assert.ok(panelMenu.some(t => t.includes('Fechar as guias de agentes encerrados')), 'the ended agents\u2019 close is in the panel menu')
+    assert.ok(panelMenu.some(t => t.includes('Mandar as guias fechadas para a lixeira')), 'the closed tabs\u2019 release is in the panel menu')
     await win.keyboard.press('Escape')
     await win.waitForSelector('#ctx-menu', { state: 'detached' })
     await openGroup(sonda)
     v = await until('Sonda open with its titles', async () => { const x = await pad(); return item(x, `open:${a1}`)?.title === 'Página a1' && item(x, `open:${a2}`) ? x : undefined })
-    assert.deepEqual([item(v, `open:${a1}`)!.state, item(v, `open:${a1}`)!.sub, item(v, `open:${a1}`)!.badge], ['active', `localhost:${port}/a1`, ''], 'an idle agent: no state word')
+    // Born beside its agent's pane (not on the Browser desk): the row says where.
+    const born = (await panes()).find(p => p.tabId === a1)!.place!
+    assert.deepEqual([item(v, `open:${a1}`)!.state, item(v, `open:${a1}`)!.sub, item(v, `open:${a1}`)!.badge], ['active', `localhost:${port}/a1 · Em ${born}`, ''], 'an idle agent: no state word')
+    assert.deepEqual(item(v, `open:${a1}`)!.acts, ['close', 'menu'], 'an open tab: its "✕" and "⋯" in view')
     assert.equal(group(v, sonda)!.open, true)
 
     // the agent's last action, in words (the gatekeeper's activity)
@@ -227,6 +243,8 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     await win.evaluate(([id, to]) => window.__tether.movePaneToDesk(id, to), [`web:${a1}`, d2] as const)
     await until('a1 moved', async () => (await panes()).find(p => p.tabId === a1)?.place !== undefined)
     assert.equal((await panes()).find(p => p.tabId === a1)!.owner, sonda, 'the owner follows the tab')
+    const place = (await panes()).find(p => p.tabId === a1)!.place!
+    await until('the row says where it lives', async () => item(await pad(), `open:${a1}`)?.sub === `localhost:${port}/a1 · Em ${place}`)
     await win.evaluate(d => window.__tether.switchDesk(d), d1)
     await row(`r:open:${a1}`).click()
     await until('a click on the row goes to its desk', async () => (await win.evaluate(() => window.__tether.activeDesk())) === d2)
@@ -236,6 +254,11 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     await openGroup(beta)
     await row(`r:open:${b1}`).click()
     await until("a click on b1 goes to its owner's desk", async () => (await win.evaluate(() => window.__tether.activeDesk())) === d1)
+    // A click on the agent's name goes to the agent (its pane is on d1); the group does not fold.
+    await win.evaluate(d => window.__tether.switchDesk(d), d2)
+    await row(`g:${sonda}`).locator('.rpad-owner').click()
+    await until("a click on Sonda's name goes to its pane's desk", async () => (await win.evaluate(() => window.__tether.activeDesk())) === d1)
+    assert.equal(group(await pad(), sonda)?.open, true, 'the name is not the fold')
 
     // ---- 4. pause all / resume all; the agent's own (its group's right-click) ----
     await headerClick('Pausar')
@@ -246,7 +269,7 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     await shot('2-guia-pausada')
     await headerClick('Retomar')
     await until('all resumed', async () => (await control(a2)) === 'agent' && (await control(b1)) === 'agent')
-    await groupMenu(beta, 'Pausar as guias do Beta')
+    await groupMore(beta, 'Pausar as guias do Beta')
     await until('Beta paused, Sonda not', async () => (await control(b1)) === 'paused' && (await control(a2)) === 'agent')
     await groupMenu(beta, 'Retomar as guias do Beta')
     await until('Beta resumed', async () => (await control(b1)) === 'agent')
@@ -272,8 +295,9 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     assert.equal(group(v, beta)!.summary, '1 fechada')
     assert.equal(item(v, b1)?.state, 'closed', "Beta's group was open: its closed tab is there")
     assert.match(item(v, b1)!.sub!, new RegExp(`^localhost:${port}/b1 · `))
-    // a click on a closed row reopens it, held by the person
-    await row(`r:${b1}`).click()
+    // a closed row's "Reabrir" (in view) reopens it, held by the person
+    assert.deepEqual(item(v, b1)!.acts, ['reopen'])
+    await row(`r:${b1}`).locator('[data-act="reopen"]').click()
     v = await until('b1 reopened', async () => { const x = await pad(); return x.header.startsWith('3 abertas · 1 fechada') ? x : undefined })
     const reopened = (await B(t => t.registry.list())).find(t => t.ownerSlotId === beta)!
     assert.ok(reopened, 'a new tab of the same owner')
@@ -289,6 +313,14 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     await until('restored', async () => (await pad()).header === '3 abertas · 1 fechada · 0 na lixeira')
     await win.keyboard.press('Escape')
     await until('back in the list', async () => (await pad()).view.mode === 'list')
+    // The header's "Mandar as guias fechadas para a lixeira": every closed tab, reversible
+    await headerMenu('Mandar as guias fechadas para a lixeira')
+    await until('all closed in the Lixeira', async () => (await pad()).header === '3 abertas · 0 fechadas · 1 na lixeira')
+    await win.locator(`${PAD} .rpad-trash-btn`).click()
+    await win.locator(`${PAD} .rpad-trash .rpad-restore`).first().click()
+    await until('restored again', async () => (await pad()).header === '3 abertas · 1 fechada · 0 na lixeira')
+    await win.keyboard.press('Escape')
+    await until('back in the list again', async () => (await pad()).view.mode === 'list')
 
     // ---- 6. the app reopens: the open groups are kept; an unloaded tab can be paused ----
     await sleep(1500) // the layout's debounced save
@@ -311,7 +343,10 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     await headerClick('Retomar')
     await until('resumed while not loaded', async () => (await control(a2)) === 'agent')
 
-    // ---- 7. close each group's tabs; the empty state ----
+    // ---- 7. a row's "✕"; close each group's tabs; the empty state ----
+    await openGroup(sonda)
+    await row(`r:open:${a1}`).locator('[data-act="close"]').click()
+    await until('a1 closed by its "✕"', async () => !(await B(t => t.registry.list())).some(t => t.tabId === a1))
     for (const owner of [sonda, beta]) await groupMenu(owner, `Fechar as guias do ${owner === sonda ? 'Sonda' : 'Beta'}`)
     // The empty state is drawn with the pad's sync, the mold's header at its next frame: both are waited for.
     v = await until('the empty state', async () => { const x = await pad(); return x.state === 'empty' && x.header.startsWith('0 abertas · 4 fechadas') ? x : undefined })

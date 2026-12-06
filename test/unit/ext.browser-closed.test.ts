@@ -185,6 +185,24 @@ describe('browser closed history: the lifecycle (close, delete, restore, empty, 
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
+  test('releaseAll (the pad\'s "Mandar as guias fechadas para a lixeira"): every closed entry of every owner, one write', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tether-closed-'))
+    try {
+      let now = NOW
+      const h = await open(dir, () => now)
+      h.record(entry('a1', NOW)); h.record(entry('a2', NOW - 1)); h.record(entry('b1', NOW, { ownerSlotId: 'b' }))
+      h.delete('a2', 'a')
+      now = NOW + 5
+      assert.equal(h.releaseAll(), 2, 'the one already in the reserve is not counted')
+      assert.deepEqual(h.closed(), [])
+      assert.equal(h.get('b1')!.deletedAt, NOW + 5)
+      assert.equal(h.releaseAll(), 0)
+      assert.equal(h.restore('b1'), true, 'reversible: each comes back from the Lixeira')
+      await h.flush()
+      assert.deepEqual((await open(dir, () => now)).reserved().map(e => e.id).sort(), ['a1', 'a2'], 'on disk too')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
   test('expiry at 30 days (injected clock): closed and reserved alike, each from when it entered its state', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'tether-closed-'))
     try {

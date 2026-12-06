@@ -215,11 +215,13 @@ describe('browser pad: the tabs of ended agents and the menus', () => {
     }
   })
 
-  test('panel menu: order, "Mostrar todas" always there (disabled with no filter), the close of ended agents, logout last and dangerous', () => {
-    const list = padMenu(model({ brakeable: 1, paused: 1 }), true)
-    assert.deepEqual(list.map(i => i === 'sep' ? 'sep' : i.id), ['show-all', 'resume-all', 'sep', 'close-ended', 'logout-all'])
+  test('panel menu: order, "Mostrar todas" always there (disabled with no filter), the close of ended agents, the closed to the Lixeira, logout last and dangerous', () => {
+    const list = padMenu(model({ brakeable: 1, paused: 1 }), true, 3)
+    assert.deepEqual(list.map(i => i === 'sep' ? 'sep' : i.id), ['show-all', 'resume-all', 'sep', 'close-ended', 'release-closed', 'logout-all'])
     const items = list.filter(i => i !== 'sep')
-    assert.deepEqual(items.map(i => [i.label, i.pin]), [['Mostrar todas', 'primary'], ['Retomar', 'highlight'], ['Fechar as guias de agentes encerrados', undefined], ['Sair de todas as contas…', undefined]])
+    assert.deepEqual(items.map(i => [i.label, i.pin]), [['Mostrar todas', 'primary'], ['Retomar', 'highlight'], ['Fechar as guias de agentes encerrados', undefined], ['Mandar as guias fechadas para a lixeira', undefined], ['Sair de todas as contas…', undefined]])
+    assert.deepEqual([items[3]!.danger, items[3]!.disabled], [undefined, undefined], 'closed tabs: the release is there, reversible (not dangerous)')
+    assert.equal(rows(m).find(i => i.id === 'release-closed')!.disabled, true, 'no closed tab: disabled, in place')
     assert.equal(items[0]!.disabled, undefined, 'a filter: "Mostrar todas" enabled')
     assert.deepEqual([items[2]!.danger, items[2]!.disabled], [true, undefined], 'an ended agent has tabs: the close is there')
     assert.equal(rows(buildPad([tab('a1', 'a')], agentOf)).find(i => i.id === 'close-ended')!.disabled, true, 'no ended agent: disabled, in place')
