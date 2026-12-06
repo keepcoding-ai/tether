@@ -9,6 +9,7 @@ import {
   compileText, counterLabel, enterTarget, exitPlan, findMatches, isEmptyQuery, keepRows, keepSelection, moveSelection, NO_FLAGS, parseQuery, EMPTY_QUERY,
   type ExitPlan, type FindFlags, type FindQuery, type Saved, type TextMatcher,
 } from './find-rules.ts'
+import { glyph } from './glyphs.ts'
 import { FIND_TEXT } from './texts.ts'
 import type { Row } from './view-model.ts'
 
@@ -139,8 +140,8 @@ export function createFindBar(d: FindBarDeps): FindBar {
   older.hidden = true
   const closeBtn = document.createElement('button')
   closeBtn.type = 'button'
-  closeBtn.className = 'ch-btn ch-find-close'
-  closeBtn.textContent = '×'
+  closeBtn.className = 'ch-find-close'
+  closeBtn.append(glyph('x'))
   closeBtn.title = FIND_TEXT.close
   closeBtn.setAttribute('aria-label', FIND_TEXT.close)
   root.append(field, count, status, older, closeBtn)
