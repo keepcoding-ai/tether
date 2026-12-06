@@ -672,7 +672,7 @@ function deskRow(d: TreeDeskRow, effort?: Pick<Summary, 'id' | 'title' | 'status
   )
   if (effort) r.append(effortDeskSeal(effort))
   if (d.owner) r.append(ownerSeal(d.owner, 'da mesa', d.ownerId))
-  const n = el('span', 'rg-n2', `${d.paneCount} guia${d.paneCount === 1 ? '' : 's'}${d.asleep ? ' · hibernando' : ''}`)
+  const n = el('span', 'rg-n2', `${d.paneCount} guia${d.paneCount === 1 ? '' : 's'}${d.asleep ? ` · ${PANE_STATE_TEXT.asleep}` : ''}`)
   // Only a desk of the queue sleeps; Browser and the drawer have the menu alone ("Ir até a mesa").
   const sleep: RowAct[] = d.kind !== 'queue' ? [] : d.asleep
     ? [{ action: 'row-wake', icon: 'sun', tip: `Despertar a mesa ${d.name}` }]

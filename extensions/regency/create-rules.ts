@@ -3,6 +3,7 @@
 // and out is JSON (the app's card runs the plan today; a remote interface runs the same list by requests), so there are no
 // classes, no functions inside the data and no `undefined` values: an absent field is an absent key.
 import type { DeskTree } from '../../app/renderer/ext-api.ts'
+import { PANE_STATE_TEXT } from '../../app/shared/pane-state.ts'
 import type { ChannelSummary } from '../channels/daemon/requests.ts'
 import { safeName, type RegencyInput } from './model.ts'
 import type { SlotExt } from '../../src/core/slot-ext.ts'
@@ -187,7 +188,7 @@ function deskProblem(deskId: string, ctx: CreateContext): string | undefined {
   if (ctx.desks === undefined) return undefined
   const desk = queueDesk(deskId, ctx)
   if (desk === undefined) return 'Essa mesa não existe mais.'
-  if (desk.asleep) return 'Essa mesa está hibernando: desperte-a antes de criar nela.'
+  if (desk.asleep) return `Essa mesa está ${PANE_STATE_TEXT.asleep}: desperte-a antes de criar nela.`
   return undefined
 }
 

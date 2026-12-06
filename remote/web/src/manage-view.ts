@@ -18,7 +18,7 @@ import type { OpName } from '../../../src/remote/scopes.ts'
 import { emblemOf, identityInputOf, paneFactsOf, type RemoteHouse } from './host.ts'
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { letterOf } from '../../../app/renderer/agent-identity-rules.ts'
-import { paneStateOf } from '../../../app/shared/pane-state.ts'
+import { PANE_STATE_TEXT, paneStateOf } from '../../../app/shared/pane-state.ts'
 import type { ActOptions, ActOutcome, Manager } from './manage.ts'
 import {
   agentChoices, ALREADY, closeDeskQuestion, closedMenu, closePaneQuestion, deskMenu, deskNameCheck, forgetClosedQuestion, forgetInUseQuestion,
@@ -200,7 +200,7 @@ export class ManageUi {
       case 'desk.hibernate': {
         const busy = desk.panes.filter(p => p.busy && !p.asleep && !p.exited).map(p => this.nameOf(p.id))
         if (busy.length > 0 && !(await ask(this.d.tier(), hibernateQuestion(`da mesa "${desk.name}"`, busy)))) return
-        await this.run(t, 'desks.hibernate', { deskId: desk.id }, `Mesa ${desk.name} hibernando.`)
+        await this.run(t, 'desks.hibernate', { deskId: desk.id }, `Mesa ${desk.name} ${PANE_STATE_TEXT.asleep}.`)
         return
       }
       case 'desk.wake': await this.run(t, 'desks.wake', { deskId: desk.id }, `Mesa ${desk.name} desperta.`); return
@@ -249,7 +249,7 @@ export class ManageUi {
       }
       case 'pane.hibernate': {
         if (pane.busy && !(await ask(this.d.tier(), hibernateQuestion(`da guia "${name}"`, [name])))) return
-        await this.run(t, 'panes.hibernate', where, `${name}: hibernando.`)
+        await this.run(t, 'panes.hibernate', where, `${name}: ${PANE_STATE_TEXT.asleep}.`)
         return
       }
       case 'pane.wake': await this.run(t, 'panes.wake', where, `${name}: desperta.`); return

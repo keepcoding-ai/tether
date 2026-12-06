@@ -5,6 +5,7 @@
 // (done, send again under the same actId, prove again, give up); and the ceilings of the portal, checked before anything
 // is sent. No DOM, no session: manage.ts holds the state, manage-view.ts draws.
 import { L } from '../../../extensions/for-agents/renderer/texts.ts'
+import { PANE_STATE_TEXT } from '../../../app/shared/pane-state.ts'
 import { forceReasonError, refusalText } from '../../../extensions/regency/system-rules.ts'
 import { DESK_COLORS, DESK_NAME_MAX, type DeskColor } from '../../../src/remote/app-acts.ts'
 import { RES_STATUS, sanitizeDeclaredName } from '../../../src/remote/index.ts'
@@ -395,7 +396,7 @@ export function refusalWords(code: string): string {
     case 'spawn-failed': return 'O agente não conseguiu subir.'
     case 'agent-unavailable': return 'Este motor não está disponível na máquina.'
     case 'bad-request': return 'A máquina não entendeu o pedido. Nada foi feito.'
-    case 'desk-asleep': return 'Essa mesa está hibernando: desperte-a antes de criar nela.'
+    case 'desk-asleep': return `Essa mesa está ${PANE_STATE_TEXT.asleep}: desperte-a antes de criar nela.`
     case 'unknown-folder': return 'Essa pasta não está mais na lista do tether.'
     case 'unknown-profile': return 'Esse perfil não existe mais na máquina.'
     case 'unknown-engine': return 'Esse motor não está disponível na máquina.'

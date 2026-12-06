@@ -2,6 +2,7 @@
 // keyboard shortcuts, layout persistence, the "closed slots" menu, and the start/resume flow of each
 // panel (auto-start of exited slots on launch, the unconfirmed choice, error actions).
 import { systemNewTabOf } from './system-new-tab-rules.ts'
+import { PANE_STATE_TEXT } from '../shared/pane-state.ts'
 import { type AddPanelOptions, type DockviewTheme, type GroupPanelPartInitParameters, type IDockviewPanel, type SerializedDockview } from 'dockview-core'
 import type { Event as DaemonEvent, Notice, Profile, SlotKind, SlotState } from '../../src/daemon/protocol.ts'
 import type { SlotExt as SlotCreateExt } from '../../src/core/slot-ext.ts'
@@ -4997,7 +4998,7 @@ function notifyCreateItems(): void {
 function createTargetRefusal(deskId: string): string | undefined {
   const d = desks.desks.find(x => x.id === deskId)
   if (!d) return desks.systemDesks.some(x => x.id === deskId) ? 'Uma mesa de sistema não recebe guias novas.' : 'Essa mesa não existe mais.'
-  if (d.asleep) return 'A mesa está hibernando: desperte-a antes de criar nela.'
+  if (d.asleep) return `A mesa está ${PANE_STATE_TEXT.asleep}: desperte-a antes de criar nela.`
   return undefined
 }
 

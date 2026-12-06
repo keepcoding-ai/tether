@@ -7,6 +7,7 @@
 // The pane asks everything of its `RegencyHost` and of the frame it is given in `init` (the tab it is the content of, or
 // the remote web client's own): it knows neither the app's `TetherUi` nor the dockview. Its tab is tab.ts.
 import { quickAbilities, type QuickFrame } from '../../../app/renderer/quick-card-rules.ts'
+import { PANE_STATE_TEXT } from '../../../app/shared/pane-state.ts'
 import type { IdentityInput } from '../../../app/renderer/agent-identity.ts'
 import { cardHow } from '../../../app/shared/card-gesture.ts'
 import type { ContextMenuEntry } from '../../../app/renderer/ext-api.ts'
@@ -166,13 +167,14 @@ const VIEWS: readonly { view: RegencyView; label: string; tip: string }[] = [
   { view: 'agent', label: 'Por agente', tip: 'Cada agente com o que ele usa; cada guia uma vez só' },
 ]
 
+const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 const FILTERS: Record<TreeFilter, { label: string; tip: string }> = {
   awake: { label: 'Acordadas', tip: 'Todas as guias, menos as hibernando' },
   all: { label: 'Todos', tip: 'Mostrar todas as guias' },
   waiting: { label: 'Esperam você', tip: 'Só as guias que esperam você' },
-  busy: { label: 'Trabalhando', tip: 'Só as guias que estão trabalhando' },
-  idle: { label: 'Livre', tip: 'Só as guias livres: nada pede você nem trabalha (as que terminaram e as encerradas também)' },
-  asleep: { label: 'Hibernando', tip: 'Só as guias e mesas hibernando' },
+  busy: { label: cap(PANE_STATE_TEXT.busy), tip: 'Só as guias que estão trabalhando' },
+  idle: { label: cap(PANE_STATE_TEXT.idle), tip: 'Só as guias livres: nada pede você nem trabalha (as que terminaram e as encerradas também)' },
+  asleep: { label: cap(PANE_STATE_TEXT.asleep), tip: 'Só as guias e mesas hibernando' },
 }
 
 /**
