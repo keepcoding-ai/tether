@@ -4,7 +4,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  DESK_PLACE_LABEL, EMBLEM_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL,
+  DESK_PLACE_LABEL, EMBLEM_LABEL, HUE_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL,
   AGENT_BLOCK, OWNER_BLOCK, PANE_BLOCK, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries,
 } from '../../app/renderer/manager-menu-rules.ts'
 import { withExtRowIds } from '../../app/renderer/menu-row-ids.ts'
@@ -75,7 +75,7 @@ const PANE = (): E[] => [
   row('pane.close', 'Fechar painel…'),
 ]
 const TOP = (): E[] => [row('tab.focus', 'Focar guia', { pin: 'primary' }), row('tab.close', 'Fechar guia', { pin: 'primary' })]
-const full = (more: Partial<{ wake: E; emblem: E }> = {}) => ({ go: row('tab.go', GO_PANE_LABEL, { pin: 'primary' }) as E, close: row('tab.close', 'Fechar guia') as E, ...more })
+const full = (more: Partial<{ wake: E; emblem: E; hue: E }> = {}) => ({ go: row('tab.go', GO_PANE_LABEL, { pin: 'primary' }) as E, close: row('tab.close', 'Fechar guia') as E, ...more })
 
 describe('managerPaneEntries', () => {
   test('nothing asked: "Focar guia", "Fechar guia", then the menu, exactly as before', () => {
@@ -100,11 +100,12 @@ describe('managerPaneEntries', () => {
     assert.equal(ls.filter(l => l === 'Fechar guia').length, 1)
   })
 
-  test('goLast: "Despertar guia" after the name-and-process group, "Emblema…" before the last group', () => {
-    const ls = labels(managerPaneEntries(PANE(), TOP(), { extra: [], goLast: full({ wake: row('tab.wake', WAKE_PANE_LABEL), emblem: row('tab.emblem', EMBLEM_LABEL) }) }, SEP, itemOf))
+  test('goLast: "Despertar guia" after the name-and-process group, the identity block (name, emblem, colour) together', () => {
+    const ls = labels(managerPaneEntries(PANE(), TOP(), { extra: [], goLast: full({ wake: row('tab.wake', WAKE_PANE_LABEL), emblem: row('tab.emblem', EMBLEM_LABEL), hue: row('tab.hue', HUE_LABEL) }) }, SEP, itemOf))
     assert.equal(ls[ls.indexOf('Reiniciar agente') + 1], WAKE_PANE_LABEL)
-    // The pane's own last group is "Fechar painel…": the emblem comes before its separator, as on the tab.
-    assert.deepEqual(ls.slice(ls.indexOf('Copiar link do painel'), ls.indexOf('Fechar painel…') + 1), ['Copiar link do painel', EMBLEM_LABEL, '—', 'Fechar painel…'])
+    // The identity block grows from the rename row, as on the tab (identity-menu-rules.ts withIdentityBlock).
+    assert.deepEqual(ls.slice(ls.indexOf('Renomear…'), ls.indexOf('Renomear…') + 3), ['Renomear…', EMBLEM_LABEL, HUE_LABEL])
+    assert.equal(ls.filter(l => l === EMBLEM_LABEL).length, 1)
     assert.equal(ls.at(-1), GO_PANE_LABEL)
   })
 
@@ -143,7 +144,7 @@ describe('managerGroupedEntries (the Regency\'s menu in blocks)', () => {
     const out = gText(managerGroupedEntries<G>(SLOT(), OWNED(), { extra: EXTRA(), goLast: fullG }, groupsOf({ agent: 'bancada', owner: 'conferente' }), 'sep', gItem))
     assert.deepEqual(out, [
       `# ${AGENT_BLOCK('bancada')}`, 'Falar com bancada', 'O que bancada tem', 'Chamar para um canal…', 'Dar uma mesa nova…', 'Trocar perfil…', 'Reiniciar agente', '—',
-      `# ${PANE_BLOCK}`, 'Espiar', 'Renomear…', 'Mover…', EMBLEM_LABEL, 'Hibernar guia', 'Marcar como não lido', 'Copiar link do painel', '—', 'Copiar pasta', 'Abrir pasta no Explorer', '—', 'Fechar guia', '—',
+      `# ${PANE_BLOCK}`, 'Espiar', 'Renomear…', EMBLEM_LABEL, 'Mover…', 'Hibernar guia', 'Marcar como não lido', 'Copiar link do painel', '—', 'Copiar pasta', 'Abrir pasta no Explorer', '—', 'Fechar guia', '—',
       `# ${OWNER_BLOCK('conferente')}`, 'Tomar', 'Pausar conferente nesta guia', 'Dar esta guia a outro agente…', '—',
       GO_PANE_LABEL,
     ])

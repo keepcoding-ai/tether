@@ -40,6 +40,7 @@ import { createActionBar } from './action-bar.ts'
 import { identityOf, markOf, rowSeals, type ProfileExtensionsOf } from './agent-identity.ts'
 import { sealsBesidesEmblems, stateSeals, type RowSeal } from './agent-row-rules.ts'
 import { emblemBadge, emblemOfPanel } from './tab-emblems.ts'
+import { IDENTITY_ICONS } from './identity-menu-rules.ts'
 import type { TabEmblem } from './ext-api.ts'
 import { emblemNode, type MakeIcon } from './door/tab-emblem-rules.ts'
 import type { TerminalPanel } from './panel.ts'
@@ -76,6 +77,10 @@ export interface PeekHost extends PlaceHost {
   copyLink(slotId: string): void
   /** The tab's "Emblema…" popover for the slot's tab at (x, y); nothing when the slot has no tab. */
   emblemMenu(slotId: string, x: number, y: number, back?: () => void): void
+  /** "Cor…" of the identity block: the agent's colour popover (tab-emblems.ts openHueMenu). */
+  hueMenu(slotId: string, x: number, y: number, back?: () => void): void
+  /** "Renomear…" of the identity block: the tab's own rename field, opened once the card is gone. */
+  renameTab(slotId: string): void
   slot(slotId: string): SlotState | undefined
   /** A profile's extensions by id (the computer-use seal of the agent's line). */
   profileExtensions?: ProfileExtensionsOf
@@ -1164,7 +1169,7 @@ export class PeekCard {
     const hint = this.host.closeHint()
     const slotId = cur.kind === 'slot' ? cur.slotId : undefined
     const plan: PeekMenuItem[] = cur.kind === 'screen' ? screenMenuPlan(hint) : peekMenuPlan(hint, this.host.slot(cur.slotId)?.status === 'exited', cur.lent)
-    const icons = { 'open-here': 'plus', 'open-other': 'arrow-square-out', 'go-tab': 'arrow-square-out', emblem: 'tag', 'copy-link': 'link', close: 'x' } as const
+    const icons = { 'open-here': 'plus', 'open-other': 'arrow-square-out', 'go-tab': 'arrow-square-out', rename: IDENTITY_ICONS.rename, emblem: IDENTITY_ICONS.emblem, hue: IDENTITY_ICONS.hue, 'copy-link': 'link', close: 'x' } as const
     const entries: MenuSpec[] = []
     const r = this.menuBtn.getBoundingClientRect()
     const pos = at ?? { x: r.right, y: r.bottom + 2 }
@@ -1172,6 +1177,8 @@ export class PeekCard {
       if (item.sepBefore) entries.push('sep')
       const run = (): void => {
         if (item.action === 'emblem') { if (slotId) this.host.emblemMenu(slotId, pos.x, pos.y, () => this.focusContent()); return }
+        if (item.action === 'hue') { if (slotId) this.host.hueMenu(slotId, pos.x, pos.y, () => this.focusContent()); return }
+        if (item.action === 'rename') { if (slotId) { this.dismiss(); this.host.renameTab(slotId) } return }
         if (item.action === 'open-here') { if (cur.kind === 'screen') this.openScreenHere(); else this.openHere() }
         else if (item.action === 'go-tab') this.goToTab()
         else if (item.action === 'copy-link') { if (slotId) this.host.copyLink(slotId) }

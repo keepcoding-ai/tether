@@ -11,6 +11,7 @@ import { slotTitle } from '../shared/agent-info.ts'
 import { escAction, type EscAction, type EscInput } from './drawer-rules.ts'
 import { PANE_STATE_TEXT, paneStateOf, stateShown, type PaneState } from '../shared/pane-state.ts'
 import { GO_PANE_LABEL } from './manager-menu-rules.ts'
+import { EMBLEM_LABEL, HUE_LABEL, RENAME_LABEL } from './identity-menu-rules.ts'
 import type { LendPlan, LendRefusal } from './pane-loan-rules.ts'
 import { sessionRows, type SessionSlot, type TurnState } from './sessions-rules.ts'
 
@@ -89,7 +90,7 @@ export function closeTip(hints: readonly string[]): string {
   return hints.length ? `Fechar (${hints.join(' ou ')})` : 'Fechar'
 }
 
-export type PeekMenuAction = 'open-here' | 'open-other' | 'go-tab' | 'emblem' | 'copy-link' | 'close'
+export type PeekMenuAction = 'open-here' | 'open-other' | 'go-tab' | 'rename' | 'emblem' | 'hue' | 'copy-link' | 'close'
 
 export interface PeekMenuItem {
   action: PeekMenuAction
@@ -104,25 +105,33 @@ export interface PeekMenuItem {
 /**
  * The "⋯" of the card: open here, open on another desk, copy the pane link, and close (with the chord when there is one).
  * Opening is off once the session ended. A slot with a tab (its terminal lent to the card) has "Ir para a guia" in place
- * of the two ways of opening.
+ * of the two ways of opening, and the identity block (name, emblem, colour) in a group of its own.
  */
 export function peekMenuPlan(hint: string, ended: boolean, hasTab = false): PeekMenuItem[] {
   const open: PeekMenuItem[] = hasTab
-    ? [{ action: 'go-tab', label: GO_TAB_LABEL }, { action: 'emblem', label: EMBLEM_LABEL }]
+    ? [{ action: 'go-tab', label: GO_TAB_LABEL }, ...PEEK_IDENTITY]
     : [
         { action: 'open-here', label: 'Abrir nesta mesa', disabled: ended },
         { action: 'open-other', label: 'Abrir em outra mesa', submenu: true, disabled: ended },
       ]
   return [
     ...open,
-    { action: 'copy-link', label: 'Copiar link do painel' },
+    { action: 'copy-link', label: 'Copiar link do painel', ...(hasTab ? { sepBefore: true } : {}) },
     { action: 'close', label: 'Fechar', sepBefore: true, ...(hint ? { trail: hint } : {}) },
   ]
 }
 
 export const GO_TAB_LABEL = 'Ir para a guia'
-/** The tab menu's own row: the emblem is the tab's, so the card offers it only for a slot that has a tab. */
-export const EMBLEM_LABEL = 'Emblema…'
+/**
+ * The identity block (identity-menu-rules.ts) as the card has it, a group of its own: offered only for a slot that has a
+ * tab (the rename is the tab's field, opened once the card is gone).
+ */
+const PEEK_IDENTITY: readonly PeekMenuItem[] = [
+  { action: 'rename', label: RENAME_LABEL, sepBefore: true },
+  { action: 'emblem', label: EMBLEM_LABEL },
+  { action: 'hue', label: HUE_LABEL },
+]
+export { EMBLEM_LABEL }
 
 /** The card's opening button, secondary (the main action is "Fechar"): "Abrir nesta mesa" (split with ▾ "Abrir em outra mesa") without a tab; "Ir para a guia" (alone) with one. */
 export interface PeekOpenButton {
