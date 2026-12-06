@@ -134,3 +134,4 @@ button.qv-size .ph { width: 15px; height: 15px; }
   button.peek-open .label, button.peek-close .label { display: none; }
   button.peek-back { max-width: 40%; }
 }
+.peek-id .arow-seals[hidden], .qv-head > .arow-seals[hidden] { display: none; }

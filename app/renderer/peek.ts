@@ -37,7 +37,8 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { groupId } from '../shared/actions/types.ts'
 import { icon, ICON_NAMES, KIND_ICON, type IconName } from './icons.ts'
 import { createActionBar } from './action-bar.ts'
-import { identityOf, markOf } from './agent-identity.ts'
+import { identityOf, markOf, rowSeals, type ProfileExtensionsOf } from './agent-identity.ts'
+import { sealsBesidesEmblems, stateSeals, type RowSeal } from './agent-row-rules.ts'
 import { emblemBadge, emblemOfPanel } from './tab-emblems.ts'
 import type { TabEmblem } from './ext-api.ts'
 import { emblemNode, type MakeIcon } from './door/tab-emblem-rules.ts'
@@ -76,6 +77,8 @@ export interface PeekHost extends PlaceHost {
   /** The tab's "Emblema…" popover for the slot's tab at (x, y); nothing when the slot has no tab. */
   emblemMenu(slotId: string, x: number, y: number, back?: () => void): void
   slot(slotId: string): SlotState | undefined
+  /** A profile's extensions by id (the computer-use seal of the agent's line). */
+  profileExtensions?: ProfileExtensionsOf
   /** A TerminalPanel for the slot, initialised and registered where the slot's output is routed. */
   createPanel(slotId: string): TerminalPanel
   /** Disposes the card's panel and unregisters it; `detach: false` when another view of the slot took over. */
@@ -189,6 +192,11 @@ export class PeekCard {
   /** The emblem the pane wears, or the agent's letter: the identity piece's mark, right after the engine's icon. */
   private readonly mark: HTMLElement
   private markKey = ''
+  /** The agent's state seals at the end of each header (agent-row-rules.ts stateSeals), and what each one draws now. */
+  private readonly sealBox = make('span', 'arow-seals')
+  private readonly qvSealBox = make('span', 'arow-seals')
+  private sealKey = ''
+  private qvSealKey = ''
   private readonly title: HTMLElement
   private readonly state: HTMLElement
   private readonly foot: HTMLElement
@@ -276,7 +284,7 @@ export class PeekCard {
     this.state = el('span', 'peek-state')
     // The state changes while the card is open (working, waiting, ended): a screen reader hears it, politely.
     this.state.setAttribute('aria-live', 'polite')
-    id.append(this.kind, this.mark, this.title, this.state)
+    id.append(this.kind, this.mark, this.title, this.state, this.sealBox)
     const acts = el('div', 'peek-acts')
     this.openBtn = el('button', 'peek-open')
     this.openBtn.type = 'button'
@@ -355,7 +363,7 @@ export class PeekCard {
     this.qvBand.hidden = true
     this.qvBand.setAttribute('role', 'status')
     this.qvBand.append(icon('moon'), this.qvBandText, this.qvWake)
-    this.qvHead.append(id, this.qvState, this.qvSize, this.qvClose, this.qvBand)
+    this.qvHead.append(id, this.qvState, this.qvSealBox, this.qvSize, this.qvClose, this.qvBand)
     // Moving the docked card by its header (quick-card-rules.ts dragAllowed): a press stays a click on what it pressed until it
     // travels a few px; then the header holds the pointer and the click that ends the drag is swallowed. A double click on the
     // header (not on a button) puts the card back in its place.
@@ -882,6 +890,7 @@ export class PeekCard {
       if (this.title.textContent !== s.title) this.title.textContent = s.title
       this.state.hidden = true
       this.state.replaceChildren()
+      this.paintSeals(this.sealBox, 'sealKey', [])
       this.card.setAttribute('aria-label', s.title)
       this.card.dataset.lent = 'false'
       this.paintOpenButton(screenOpenButton())
@@ -899,6 +908,7 @@ export class PeekCard {
     const h = s ? peekHeader(s, Date.now()) : { title: cur.slotId, state: 'ended' as const, text: 'encerrada' }
     if (this.title.textContent !== h.title) this.title.textContent = h.title
     this.paintMark(cur.slotId, kind, h.title)
+    this.paintSeals(this.sealBox, 'sealKey', s ? this.sealsOf(s) : [])
     this.state.hidden = false
     this.state.className = `peek-state ${h.state}`
     if (this.state.textContent !== h.text) { this.state.replaceChildren(Object.assign(document.createElement('span'), { className: 'dot' }), document.createTextNode(h.text)) }
@@ -910,6 +920,21 @@ export class PeekCard {
     this.moreBtn.disabled = h.state === 'ended'
     const foot = peekFoot(s?.kind, hints, h.state === 'ended')
     if (this.foot.textContent !== foot) this.foot.textContent = foot
+  }
+
+  /** The slot's seals besides the state the card already draws with its own dot and word. */
+  private sealsOf(slot: SlotState): RowSeal[] {
+    return stateSeals({ slot, profileExtensions: slot.profileId ? this.host.profileExtensions?.(slot.profileId) : undefined, state: false }, Date.now())
+  }
+
+  /** Redraws a header's seals only when what they say changed (the card repaints on every state change). */
+  private paintSeals(box: HTMLElement, field: 'sealKey' | 'qvSealKey', seals: readonly RowSeal[]): void {
+    const key = seals.map(x => `${x.kind}|${x.icon ?? ''}|${x.text ?? ''}|${x.tone}|${x.tip}`).join('
+')
+    box.hidden = seals.length === 0
+    if (key === this[field]) return
+    this[field] = key
+    box.replaceChildren(...rowSeals(seals).childNodes)
   }
 
   /** Redraws the mark only when the emblem, the name's initial or the slot changed (the card repaints on every state change). */
@@ -953,6 +978,8 @@ export class PeekCard {
     const desk = head.color ? `var(--x-${head.color}, var(--accent))` : ''
     if (this.qvWhere.style.getPropertyValue('--qv-desk') !== desk) { if (desk) this.qvWhere.style.setProperty('--qv-desk', desk); else this.qvWhere.style.removeProperty('--qv-desk') }
     this.paintEmblems(f.emblems)
+    const agentSlot = f.agent ? this.host.slot(v.paneId) : undefined
+    this.paintSeals(this.qvSealBox, 'qvSealKey', agentSlot ? sealsBesidesEmblems(this.sealsOf(agentSlot), f.emblems) : [])
     this.qvState.hidden = head.state === undefined
     if (head.state) {
       const cls = `peek-state ${head.state.tone}`
