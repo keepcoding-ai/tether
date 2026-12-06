@@ -77,7 +77,8 @@ export function eventText(e: ProcEvent): string {
     case 'start-failed': return `não subiu: ${e.message ?? '?'}`
     case 'stop-requested': return `pediu a parada (execução ${e.run})`
     case 'restart-requested': return `pediu o reinício (execução ${e.run})`
-    case 'forgotten': return 'esqueceu o processo'
+    case 'forgotten': return 'apagou o processo (foi para a reserva da pessoa)'
+    case 'restored': return 'trouxe o processo de volta da reserva'
     case 'ended': {
       const at = e.at ? ` às ${clockTime(e.at)}` : ''
       const code = typeof e.code === 'number' ? `, código ${e.code}` : ''

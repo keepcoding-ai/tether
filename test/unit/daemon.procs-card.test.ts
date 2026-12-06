@@ -49,7 +49,7 @@ describe('ficha: through tetherd', () => {
     const home = tempHome()
     homes.push(home)
     mkdirSync(procsDir(home), { recursive: true })
-    const card = (name: string, over: Partial<ProcCard> = {}): ProcCard => ({ v: 1, name, ...normalizeRecipe({ command: 'node', args: ['x.mjs'], cwd: home }), registeredBy: { kind: 'external', user: 'u' }, createdAt: '2026-12-05T10:00:00.000Z', ...over })
+    const card = (name: string, over: Partial<ProcCard> = {}): ProcCard => ({ v: 1, name, ...normalizeRecipe({ command: 'node', args: ['x.mjs'], cwd: home }), registeredBy: { kind: 'external', user: 'u' }, createdAt: new Date().toISOString(), ...over })
     writeFileSync(procCardPath(home, 'web'), JSON.stringify(card('web')))
     writeFileSync(procCardPath(home, 'api'), JSON.stringify(card('api', { owner: 'ana', purpose: 'api de teste' })))
     const daemon = await startDaemon({ home, pipe: uniquePipe(home), memoryIntervalMs: 0, connectProcHost: () => HostClient.open(uniquePipe(home)), procHostReconnectMs: 100 })
