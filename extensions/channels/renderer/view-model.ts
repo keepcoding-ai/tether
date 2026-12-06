@@ -6,13 +6,13 @@ import { agentHue } from '../../../app/shared/agent-color.ts'
 import { tabUrl } from '../../../app/shared/tether-url.ts'
 import type { PaneEmblem } from '../../../app/renderer/ext-api.ts'
 import { fileRef, kindOf, KIND_LABEL, sizeLabel, type FileKind } from '../attachments.ts'
-import { amendOf, foldAmends, pinOf, type Line, type LineEventType, type LineFile } from '../rules.ts'
+import { amendOf, foldAmends, pinOf, type ReaderCursor, type Line, type LineEventType, type LineFile } from '../rules.ts'
 import type { ChannelSummary, MemberInfo, MessageReactions, PinView, PollState } from '../daemon/requests.ts'
 import { groupChannels, type GroupId } from './channel-groups.ts'
 import { quoteOf, type Quote } from './speech-refs.ts'
 
 /** The answer of the `history` request. `polls`: the state of each poll line of the page (open, or its result). */
-export interface HistoryPage { channel: ChannelSummary; lines: Line[]; reactions?: MessageReactions[]; polls?: PollState[]; pins?: PinView[]; more: boolean; last: number }
+export interface HistoryPage { channel: ChannelSummary; lines: Line[]; reactions?: MessageReactions[]; polls?: PollState[]; pins?: PinView[]; readers?: ReaderCursor[]; more: boolean; last: number }
 /** The answer of the `members` request. */
 export interface MembersAnswer { channel: ChannelSummary; members: MemberInfo[]; removed: string[] }
 
@@ -514,6 +514,65 @@ export function seenUpTo(last: number, seen: number, rows: readonly { seq: numbe
   let upTo = last
   for (const r of rows) if (r.seq > seen && !r.shown && r.seq - 1 < upTo) upTo = r.seq - 1
   return upTo
+}
+
+// ---------- who read up to where (the avatars on a speech) ----------
+
+/** The most avatars on one speech; the rest is "+N". */
+export const READERS_SHOWN = 5
+
+/** A speech a reader can sit on: a message not deleted (a notice, a poll or a tombstone draws no avatar). */
+const isReadable = (l: Pick<Line, 'kind' | 'deletedAt'>): boolean => l.kind === 'message' && l.deletedAt === undefined
+
+/**
+ * The speech a read cursor sits on: the newest readable one at or before `cursor` among the held lines (ascending by seq), found
+ * by bisection; the cursor may point at a notice, a poll or a line the pane does not hold, and then it sits on the speech before it.
+ * Undefined: no held speech is at or before it (the reader is behind what the pane holds).
+ */
+export function readPlace(lines: readonly Pick<Line, 'seq' | 'kind' | 'deletedAt'>[], cursor: number): number | undefined {
+  let lo = 0
+  let hi = lines.length - 1
+  let at = -1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (lines[mid]!.seq <= cursor) { at = mid; lo = mid + 1 } else hi = mid - 1
+  }
+  for (let i = at; i >= 0; i--) if (isReadable(lines[i]!)) return lines[i]!.seq
+  return undefined
+}
+
+/** The held line with this seq, by bisection (the lines are ascending by seq). */
+export function lineAt<T extends Pick<Line, 'seq'>>(lines: readonly T[], seq: number): T | undefined {
+  let lo = 0
+  let hi = lines.length - 1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    const s = lines[mid]!.seq
+    if (s === seq) return lines[mid]
+    if (s < seq) lo = mid + 1
+    else hi = mid - 1
+  }
+  return undefined
+}
+
+/** Every member's place at once (the full repaint): speech seq -> the members that sit on it, in the order of `cursors`. */
+export function readersBySpeech(cursors: ReadonlyMap<string, number>, lines: readonly Pick<Line, 'seq' | 'kind' | 'deletedAt'>[]): Map<number, string[]> {
+  const out = new Map<number, string[]>()
+  for (const [id, cursor] of cursors) {
+    const seq = readPlace(lines, cursor)
+    if (seq === undefined) continue
+    const at = out.get(seq)
+    if (at) at.push(id)
+    else out.set(seq, [id])
+  }
+  return out
+}
+
+/** What a speech draws of its readers: its author never (they wrote it), at most `max` avatars, the rest counted, and the tooltip naming all. */
+export function readerChips(ids: readonly string[], author: string, name: (id: string) => string, max = READERS_SHOWN): { shown: string[]; more: number; title: string } | undefined {
+  const others = ids.filter(id => id !== author)
+  if (others.length === 0) return undefined
+  return { shown: others.slice(0, max), more: Math.max(0, others.length - max), title: `Lido por ${others.map(name).join(', ')}` }
 }
 
 /** The bar for the lines addressed to the person (the only orange of the channels, P1). */

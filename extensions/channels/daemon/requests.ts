@@ -14,7 +14,7 @@ import { DoorError } from '../../../src/daemon/door/port.ts'
 import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
-import { pinViewOf, REACTION_WINDOW, sumReactions, USER, type Channel, type PinView, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
+import { pinViewOf, readersOf, REACTION_WINDOW, sumReactions, USER, type Channel, type PinView, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
 import { refusalText, type FileRefusal } from '../attachments.ts'
 import type { Channels, Outcome } from './fanout.ts'
 import { onlyRemoteUploads, parseSources } from './files.ts'
@@ -223,7 +223,7 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
       return { channel: summaryOf(ch), members, removed: ch.removed ?? [] }
     }],
 
-    ['history', async (c, a) => {
+    ['history', async (c, a, ctx) => {
       const ch = channelOf(c, a)
       const before = int(a, 'before')
       const limit = Math.min(Math.max(int(a, 'limit') ?? PAGE, 1), PAGE)
@@ -238,6 +238,8 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
         channel: summaryOf(ch), lines, reactions: reactionsOf(page, after, lines), polls: await pollsOf(c, ch, lines, [...page, ...after]), pins: await pinsOf(c, ch),
         more: page.length > 0 && page[0]!.seq > 1, last: await c.store.lastSeq(ch.id),
         members: pageMembersOf(c, ch), moderator: { name: c.nameOf(USER) },
+        // Who read up to where: for the app's pane only (a device never draws it); one small entry per member.
+        ...(ctx.client === 'app' ? { readers: readersOf(ch) } : {}),
       }
     }],
 

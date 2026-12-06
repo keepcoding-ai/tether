@@ -22,6 +22,12 @@
 // All of it is lost on a tetherd restart (the record and the core's queue stay on disk): at worst one return notice is missed.
 // The ride (reactions to a member's own lines, carried by a message it gets anyway) keeps its cursor on disk, in the member's
 // `reactionsSeen` in the index: it is read from the channel's tail, never alone delivered, and never repeated after a restart.
+// The read cursor (who read up to which speech, drawn as a small avatar on it): `readUpTo` of each member in the index, ONE number per
+// member per channel, raised from what the core already tells us: a delivery of the line's own text that reached the pane (inside,
+// or typed and submitted, at once or when the queue let it go: `onDidDeliver`), or a `channels read` (the verb). A merged notice has
+// no text and moves nothing. A raise is announced to the app panes by the event `read` ({ channelId, reads: [{ member, seq }] }),
+// batched in ONE timer for the whole tether, and the index is written by ANOTHER single, slower timer: never a write or an event
+// per message, never a timer per member. (The event `seen` is the person's own, and the remote relay wakes on it: not reused.)
 // Polls: the open ones and their current votes live in the index (store.ts), the deadline is an absolute time, and ONE timer
 // for the whole tether points at the nearest deadline of every channel (`arm`), re-pointed when a poll opens or closes; on
 // start it rings at once for what passed while the tether was down. Two deliveries only, never a vote:
@@ -155,6 +161,11 @@ export { AFAR_MARK }
 
 export interface Channels {
   readonly store: ChannelStore
+  /**
+   * `agent` read the channel up to `seq` (a `channels read` ended there): its cursor rises when it is a member and it was behind.
+   * Memory now; the event `read` after READ_EVENT_MS and the index after READ_FLUSH_MS, both batched for every channel.
+   */
+  noteRead(id: ChannelId, agent: AgentId, seq: number): void
   /** A common channel. An agent creator joins as its member and owner; the person creates a channel she owns. */
   create(who: Who, input: { name: string; title?: string } & FromAfar): Promise<Outcome<{ channel: Channel; line: Line }>>
   /** A line from a member (role `member`, the owner too) or the moderator (`who: 'user'`). Delivered to every member but the speaker. */
@@ -310,6 +321,11 @@ export interface ChannelEvent { channel: Channel }
 export interface LineEvent { channelId: ChannelId; room: string; line: Line }
 /** Event `reaction`: a reaction line appended (kind 'reaction'); a pane that draws `line` events never sees it as a line. */
 export interface ReactionEvent { channelId: ChannelId; room: string; line: Line }
+/** Event `read`: read cursors that rose in a channel, batched (only the cursors that moved, each at its newest value). */
+export interface ReadEvent { channelId: ChannelId; reads: Array<{ member: AgentId; seq: number }> }
+/** How long a raised cursor waits before the event goes (one timer for every channel), and before the index is written. */
+export const READ_EVENT_MS = 400
+export const READ_FLUSH_MS = 5000
 /**
  * Event `poll`: a line of a poll appended (open, vote, close), never a `line` event (isPollLine). `poll` is the open poll after
  * it (absent once closed).
@@ -318,6 +334,9 @@ export interface PollEvent { channelId: ChannelId; room: string; line: Line; pol
 
 interface Waiting extends Tally {
   receipt: string
+  channel: ChannelId
+  /** The seq whose own text this waiting delivery carries: the cursor goes there when the core lets it go. Absent: a merged notice (no text). */
+  reads?: number
   /** Reactions rode on the waiting delivery: the member's cursor before them, so a merge carries them again. */
   rideFrom?: number
 }
@@ -336,7 +355,7 @@ interface TurnWatch {
 
 const keyOf = (agent: AgentId, id: ChannelId): string => `${agent} ${id}`
 
-export function createChannels(api: ChannelsApi, store: ChannelStore, clock: PollClock = PROCESS_CLOCK): Channels {
+export function createChannels(api: ChannelsApi, store: ChannelStore, clock: PollClock = PROCESS_CLOCK, readClock: PollClock = PROCESS_CLOCK): Channels {
   const own = new DisposableStore()
   /** When this tetherd opened the record: a deadline before it passed while the tether was down. */
   const bootAt = clock.now()
@@ -417,10 +436,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   /** Whether the receipt still waits in the core's queue (it may have gone out while the answer came back). */
   const stillWaits = (r: DeliveryReceipt): boolean => r.state === 'queued' && api.delivery.pending(r.slotId).some((p) => p.id === r.id)
 
-  function track(agent: AgentId, id: ChannelId, r: DeliveryReceipt, t: Tally & { rideFrom?: number }): void {
+  function track(agent: AgentId, id: ChannelId, r: DeliveryReceipt, t: Tally & { rideFrom?: number }, reads?: number): void {
     const key = keyOf(agent, id)
     if (!stillWaits(r)) return
-    pending.set(key, { ...t, receipt: r.id })
+    pending.set(key, { ...t, receipt: r.id, channel: id, ...(reads !== undefined ? { reads } : {}) })
     byReceipt.set(r.id, key)
   }
   function untrack(key: string): Waiting | undefined {
@@ -495,7 +514,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       const got = tail || w.rideFrom !== undefined ? await ride(agent, msg, from, tail ?? tailOnce(ch.id, line.seq)) : undefined
       const r = await send(agent, msg)
       if (!r) return 'away'
-      const { rideFrom: _was, ...tally } = w
+      const { rideFrom: _was, reads: _text, channel: _ch, receipt: _r, ...tally } = w
       track(agent, ch.id, r, got?.text ? { ...tally, rideFrom: from } : tally)
       if (got && r.state !== 'dropped') await rode(agent, ch, got)
       return receiptState(r)
@@ -504,10 +523,13 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     const got = tail ? await ride(agent, msg, cursor, tail) : undefined
     const r = await send(agent, msg)
     if (!r) return 'away'
-    track(agent, ch.id, r, got?.text ? { ...tallyOf(line), rideFrom: cursor } : tallyOf(line))
+    track(agent, ch.id, r, got?.text ? { ...tallyOf(line), rideFrom: cursor } : tallyOf(line), line.seq)
+    if (reachedPane(r)) noteRead(ch.id, agent, line.seq)
     if (got && r.state !== 'dropped') await rode(agent, ch, got)
     return receiptState(r)
   }
+  /** The delivery's text is in the member's pane: inside, or typed and submitted (not left unsent in the box). */
+  const reachedPane = (r: DeliveryReceipt): boolean => (r.state === 'inside' || r.state === 'typed') && r.unsent !== true
   const receiptState = (r: DeliveryReceipt): LineReceipt => (r.state === 'dropped' ? 'away' : r.state)
 
   /** A notice of the tether to the agent it is about; not merged (it is about that agent), nothing when it does not run. */
@@ -548,6 +570,30 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
 
   const isAgent = (id: AgentId): boolean => { const s = slotOf(id); return s !== undefined && s.kind !== 'shell' }
 
+  // ---- the read cursor (see the header): batched, one timer per kind for the whole tether ----
+  /** The cursors that rose since the last event, per channel (bounded by the members of the channels touched in READ_EVENT_MS). */
+  const raised = new Map<ChannelId, Map<AgentId, number>>()
+  let readEventTimer: unknown
+  let readFlushTimer: unknown
+  function emitReads(): void {
+    readEventTimer = undefined
+    for (const [channelId, per] of raised) api.events.emit('read', { channelId, reads: [...per].map(([member, seq]) => ({ member, seq })) } satisfies ReadEvent)
+    raised.clear()
+  }
+  function noteRead(id: ChannelId, agent: AgentId, seq: number): void {
+    if (disposed || !store.markRead(id, agent, seq)) return
+    const at = store.get(id)?.members[agent]?.readUpTo
+    if (at === undefined) return
+    let per = raised.get(id)
+    if (!per) raised.set(id, (per = new Map()))
+    per.set(agent, at)
+    readEventTimer ??= readClock.set(emitReads, READ_EVENT_MS)
+    readFlushTimer ??= readClock.set(() => {
+      readFlushTimer = undefined
+      store.flush().catch((e: unknown) => api.log(`canais: índice (leituras): ${(e as Error).message}`))
+    }, READ_FLUSH_MS)
+  }
+
   // ---- the done of a turn a line opened (2.6) ----
   /** Follows one state of a watched member: a start edge decides who opened the turn; its end clears a line's `done`. */
   function observe(s: SlotState, w: TurnWatch): void {
@@ -578,7 +624,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   }
   own.add(api.delivery.onDidDeliver((r) => {
     const key = byReceipt.get(r.id)
-    if (key !== undefined && pending.get(key)?.receipt === r.id) untrack(key)
+    const waited = key !== undefined && pending.get(key)?.receipt === r.id ? untrack(key) : undefined
+    // What waited in the queue and was let go with its own text has been read (a merged notice has no `reads`).
+    if (waited?.reads !== undefined && reachedPane(r)) noteRead(waited.channel, r.slotId, waited.reads)
     if (r.unsent || (r.state !== 'inside' && r.state !== 'typed')) return
     const s = slotOf(r.slotId)
     if (!s) return
@@ -969,6 +1017,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
 
   const channels: Channels = {
     store,
+    noteRead,
     nameOf,
     desk,
     linked,
@@ -1387,6 +1436,11 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
 
     dispose() {
       disposed = true
+      if (readEventTimer !== undefined) readClock.clear(readEventTimer)
+      // A cursor raised and not written yet is lost with the process (at most READ_FLUSH_MS of them; any other gesture writes the index with them).
+      if (readFlushTimer !== undefined) readClock.clear(readFlushTimer)
+      readEventTimer = readFlushTimer = undefined
+      raised.clear()
       if (clockTimer !== undefined) clock.clear(clockTimer)
       clockTimer = undefined
       clockAt = undefined

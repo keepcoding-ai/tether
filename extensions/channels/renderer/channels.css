@@ -620,3 +620,10 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-pins-who { flex: none; color: var(--fg-dim); }
 .ch-pins-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-pinmark { position: absolute; top: 4px; right: 34px; font: 11px var(--emoji, "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif); line-height: 1; opacity: .75; pointer-events: none; }
+
+/* Who read up to this speech: tiny avatars at the speech's foot (at most five and "+N"); a speech nobody else reached has none. No :has(), no animation. */
+.ch-readers { display: flex; align-items: center; justify-content: flex-end; gap: 2px; margin-top: 2px; min-height: 14px; cursor: default; }
+.ch-rd { display: inline-flex; flex: none; }
+.ch-rd .aid-letter, .ch-rd .ch-emblem, .ch-rd .ch-em { width: 14px; height: 14px; font-size: 8.5px; border-radius: 4px; }
+.ch-rd .ch-em svg.ph { width: 9px; height: 9px; }
+.ch-rd-more { font: 600 10px var(--ui); color: var(--fg-dim); padding-left: 2px; }

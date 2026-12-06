@@ -88,7 +88,20 @@ export interface Member {
   muted?: { since: string; by: Who }
   /** The seq of the newest line whose reactions already rode to it (reactionRide); absent: none yet. */
   reactionsSeen?: number
+  /**
+   * The seq of the newest line the member has READ: one delivered to its pane with its text (inside, or typed and submitted),
+   * or read with `channels read`. A merged notice carries no text, so it moves nothing. Only grows; absent: none yet. It is what
+   * the pane draws as a small avatar on that speech (see `readersOf`).
+   */
+  readUpTo?: number
 }
+
+/** Where a member's read cursor stands (the page's `readers` and the `read` event's `reads` are lists of these). */
+export interface ReaderCursor { id: AgentId; seq: number }
+
+/** The members that read something, in the order they joined: one entry per member, never per line. */
+export const readersOf = (ch: Pick<Channel, 'members'>): ReaderCursor[] =>
+  Object.entries(ch.members).flatMap(([id, m]) => (m.readUpTo !== undefined && m.readUpTo > 0 ? [{ id, seq: m.readUpTo }] : []))
 
 /** A role in a channel. The envelope carries 'member' for an owner who speaks (deliveryRoleOf). */
 export type ChannelRole = 'owner' | 'member' | 'moderator'

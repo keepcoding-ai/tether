@@ -34,7 +34,7 @@ async function bench(home: string) {
     slots: { get: () => undefined, onState: () => ({ dispose: () => {} }), userTypedAt: () => undefined, list: () => [], ...({} as object) },
     attention: spy('attention'),
     delivery: { onDidDeliver: () => ({ dispose: () => {} }), routeOf: () => 'away', hasTools: () => false, ...({} as object) },
-    events: { emit: (name: string, payload: unknown) => { events.push({ name, payload: JSON.parse(JSON.stringify(payload)) }) } },
+    events: { emit: (name: string, payload: unknown) => { if (name !== 'read') events.push({ name, payload: JSON.parse(JSON.stringify(payload)) }) } },
     settings: { get: () => undefined }, log: () => {},
   } as unknown as ChannelsApi
   const store = await openStore(fsIo, home)

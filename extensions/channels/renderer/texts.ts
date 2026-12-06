@@ -234,6 +234,9 @@ export function muteDialog(t: MemberText): DialogSpec {
 export interface CloseText { channel: string; members: number }
 
 /** "Encerrar": nobody speaks any more, the history stays readable and can be reopened (P6). */
+/** The avatars of who read up to a speech: the person herself is "Você" in the tooltip. */
+export const READERS_TEXT = { you: 'Você' } as const
+
 /** Editing and deleting the person's own speech (the pane's menu, the box's edit bar). */
 /** Pinning speeches (the strip over the conversation and the speech's menu). */
 export const PIN_TEXT = {

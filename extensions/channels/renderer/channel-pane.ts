@@ -15,13 +15,13 @@ import { detectUrlLinks, linkTargetOfUrl, type LinkTarget } from '../../../app/s
 import { cachedPathResolver, candidateOnDisk, MAX_PATHS_PER_SPEECH, pathCandidates, pathTarget } from './speech-paths.ts'
 import { linkDisguise, linkTip, markdownNodes, markdownPlain } from './speech-markdown.ts'
 import { channelUrl } from '../../../app/shared/tether-url.ts'
-import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent } from '../daemon/fanout.ts'
+import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent, ReadEvent } from '../daemon/fanout.ts'
 import { amendOf, foldPins, pinOf, pinViewOf, reactionKey, spokeAfter, USER, type Line, type PinView, type PollMissingWhy } from '../rules.ts'
 import {
   applyPoll, cardAria, cardOf, closePollDialog, isNoOption, POLL_REASON_MAX, pollRefusalText, countdown, voteAnnounce,
   type PollCard, type PollOpenView, type PollState,
 } from './polls.ts'
-import { AMEND_TEXT, amendWhy, ICON, PIN_TEXT, READ_TEXT, STAR_TEXT, disguisedLinkDialog, refusedDialog, removeSpeechDialog } from './texts.ts'
+import { AMEND_TEXT, amendWhy, ICON, PIN_TEXT, READ_TEXT, READERS_TEXT, STAR_TEXT, disguisedLinkDialog, refusedDialog, removeSpeechDialog } from './texts.ts'
 import {
   announceText, applyReaction, emojiKeyHint, FIVE, minesOf, msgAria, otherEmoji, pillAria, pillsOf, pillsSummary, pillTitle, pushRecent, readRecents, refusalText, seesNextText, splitPills, whoText,
   type Pending, type Pill, type Tallies,
@@ -52,7 +52,7 @@ import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_
 import type { EmbeddedChannel, EmbedOptions } from './embed.ts'
 import {
   agentLinkOf, applyLine, applyPage, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
-  MODERATOR_ARIA, muteBar, olderCursor, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
+  MODERATOR_ARIA, muteBar, lineAt, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
 } from './view-model.ts'
 
 /** This window's storage, or nothing when it is unavailable. */
@@ -316,6 +316,10 @@ export function createChannelViews(host: ChannelHost) {
     /** The strip of the pinned speeches over the conversation (hidden while there is none): "📌 N fixadas", and the list when it opens. */
     private readonly pinStrip = el('div', 'ch-pins')
     private pins: PinView[] = []
+    /** Who read up to where: each member's cursor, the speech each one sits on, and the members on each speech (the avatars). */
+    private readonly cursors = new Map<string, number>()
+    private readOf = new Map<string, number>()
+    private readAt = new Map<number, string[]>()
     private pinsOpen = false
     private readonly msgs = el('div', 'ch-msgs')
     private readonly newBar = el('button', 'ch-newbar')
@@ -719,7 +723,7 @@ export function createChannelViews(host: ChannelHost) {
         // A reaction newer than the last speech is no hole in the conversation: it is seen with the end only when its speech is in view.
         let upTo = seenUpTo(this.timeline.last, seen, rows)
         if (upTo === this.timeline.last) for (const a of asks) if (a.seq > upTo && this.onScreen(a.on)) upTo = a.seq
-        if (upTo > seen) marks.viewed(this.channelId, upTo)
+        if (upTo > seen) { marks.viewed(this.channelId, upTo); this.moveReader(USER, upTo) }
       }
       // Reading above the end: an ask whose speech is in view is seen too.
       for (const a of marks.asksOf(this.channelId)) if (this.onScreen(a.on)) marks.attended(this.channelId, a.seq)
@@ -744,6 +748,7 @@ export function createChannelViews(host: ChannelHost) {
         this.absorb(page)
         this.absorbPolls(page)
         this.setPins(page.pins ?? [])
+        this.absorbReaders(page)
         this.answer = members
         this.error = ''
         this.loaded = true
@@ -884,6 +889,84 @@ export function createChannelViews(host: ChannelHost) {
       this.paintNewBar()
       this.scheduleMembers()
       this.checkSeen()
+    }
+
+    // ---------- who read up to where ----------
+
+    /** The cursors a page of the history brings (the app only): they only grow, so an older page changes nothing. The person's is what her pane has seen. */
+    private absorbReaders(page: Pick<HistoryPage, 'readers' | 'channel'>): void {
+      for (const r of page.readers ?? []) if (r.seq > (this.cursors.get(r.id) ?? 0)) this.cursors.set(r.id, r.seq)
+      const mine = Math.max(page.channel.seenByUser, marks.of(this.channelId).seen)
+      if (mine > (this.cursors.get(USER) ?? 0)) this.cursors.set(USER, mine)
+    }
+
+    /** The event `read`: only the members whose cursor rose are heard, and only the speeches they left and reached are drawn again. */
+    onRead(ev: ReadEvent): void {
+      for (const r of ev.reads) this.moveReader(r.member, r.seq)
+    }
+
+    /** A member's cursor rose: its avatar leaves the speech it was on and lands on the one it reached (two rows, and none when it stays). */
+    private moveReader(member: string, cursor: number): void {
+      if (this.disposed || !(cursor > (this.cursors.get(member) ?? 0))) return
+      this.cursors.set(member, cursor)
+      const to = readPlace(this.timeline.lines, cursor)
+      const from = this.readOf.get(member)
+      if (to === from) return
+      if (from !== undefined) {
+        const rest = (this.readAt.get(from) ?? []).filter(id => id !== member)
+        if (rest.length > 0) this.readAt.set(from, rest)
+        else this.readAt.delete(from)
+      }
+      if (to !== undefined) {
+        this.readAt.set(to, [...(this.readAt.get(to) ?? []), member])
+        this.readOf.set(member, to)
+      } else this.readOf.delete(member)
+      if (from !== undefined) this.paintReaders(from)
+      if (to !== undefined) this.paintReaders(to)
+    }
+
+    /** Where every cursor sits among the held lines (a full repaint draws from this). */
+    private placeReaders(): void {
+      this.readAt = readersBySpeech(this.cursors, this.timeline.lines)
+      this.readOf = new Map()
+      for (const [seq, ids] of this.readAt) for (const id of ids) this.readOf.set(id, seq)
+    }
+
+    private readerName(id: string): string {
+      return id === USER ? READERS_TEXT.you : this.answer?.members.find(m => m.id === id)?.name ?? id
+    }
+
+    /** The row of tiny avatars under a speech (at most five and "+N"), or nothing: a speech nobody else reached takes no room. */
+    private readersEl(seq: number, authorId: string): HTMLElement | undefined {
+      const chips = readerChips(this.readAt.get(seq) ?? [], authorId, id => this.readerName(id))
+      if (!chips) return undefined
+      const box = el('div', 'ch-readers')
+      box.title = chips.title
+      box.setAttribute('role', 'img')
+      box.setAttribute('aria-label', chips.title)
+      for (const id of chips.shown) {
+        const cell = el('span', 'ch-rd')
+        if (id === USER) { const me = el('span', 'ch-em me'); me.append(glyph('user')); cell.append(me) } else {
+          const mark = markCell(identityOfAgent(id, this.readerName(id)))
+          mark.removeAttribute('title')
+          cell.append(mark)
+        }
+        box.append(cell)
+      }
+      if (chips.more > 0) box.append(el('span', 'ch-rd-more', `+${chips.more}`))
+      return box
+    }
+
+    /** Draws again the avatars of one speech in place: no other row is touched. */
+    private paintReaders(seq: number): void {
+      const e = this.msgs.querySelector<HTMLElement>(`:scope > .ch-msg[data-seq="${seq}"]`)
+      if (!e) return
+      const old = e.querySelector<HTMLElement>(':scope > .ch-readers')
+      const line = lineAt(this.timeline.lines, seq)
+      const next = line ? this.readersEl(seq, line.from.id) : undefined
+      if (old && next) old.replaceWith(next)
+      else if (old) old.remove()
+      else if (next) e.append(next)
     }
 
     // ---------- pinned speeches ----------
@@ -1415,6 +1498,7 @@ export function createChannelViews(host: ChannelHost) {
         this.absorb(page)
         this.absorbPolls(page)
         this.setPins(page.pins ?? [])
+        this.absorbReaders(page)
         this.quiet.clear()
         if (!this.stick) this.unread += this.timeline.lines.filter(l => l.seq > before).length
         this.paintMsgs()
@@ -1922,6 +2006,7 @@ export function createChannelViews(host: ChannelHost) {
         older.addEventListener('click', () => void this.loadOlder())
         m.append(older)
       }
+      this.placeReaders()
       const rows = this.rows()
       this.separatorAt = marks.of(this.channelId).firstToMe
       this.drewNoMembers = this.noMembers()
@@ -2023,6 +2108,8 @@ export function createChannelViews(host: ChannelHost) {
       e.append(more)
       const rx = this.rxEl(r.seq)
       if (rx) e.append(rx)
+      const rd = this.readersEl(r.seq, r.authorId)
+      if (rd) e.append(rd)
       this.nameMsg(e, r.seq)
       return e
     }
@@ -2161,7 +2248,7 @@ export function createChannelViews(host: ChannelHost) {
       const next = this.rxEl(seq)
       if (old && next) old.replaceWith(next)
       else if (old) old.remove()
-      else if (next) e.insertBefore(next, this.hb.parentElement === e ? this.hb : null)
+      else if (next) e.insertBefore(next, e.querySelector(':scope > .ch-readers') ?? (this.hb.parentElement === e ? this.hb : null))
       if (heldKey !== undefined) (next?.querySelector<HTMLElement>(`.ch-pill[data-key="${CSS.escape(heldKey)}"]`) ?? e).focus({ preventScroll: true })
       this.nameMsg(e, seq)
       this.syncBar()
@@ -3210,6 +3297,8 @@ export function createChannelViews(host: ChannelHost) {
     host.onEvent<ChannelEvent>('channel', ev => { for (const p of live) if (p.channelId === ev.channel.id) p.onChannel() }),
     host.onEvent<ReactionEvent>('reaction', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onReaction(ev) }),
     host.onEvent<PollEvent>('poll', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onPoll(ev) }),
+    // The read cursors that rose (the app's daemon half only: a device never gets this one).
+    host.onEvent<ReadEvent>('read', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onRead(ev) }),
     // Only a host with thin notices sends this one (the app's daemon half never does: it sends the four above).
     host.onEvent<{ channelId: string }>('stale', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onStale() }),
   ]

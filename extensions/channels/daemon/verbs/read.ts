@@ -2,7 +2,8 @@
 // Reaction lines are not shown as lines: each message carries the sum of its reactions (`[👍 Guga, codex · ❓ soul]`), and with
 // `since` a last line tells the new reactions to messages before the stretch. A poll shows in its own line with its state now
 // (open: the votes and who is still missing; closed: the result); votes are not lines (they take a number, like a reaction);
-// the close is the tether's line with the tally. Who owes a vote in the channel reads it at the end.
+// the close is the tether's line with the tally. Who owes a vote in the channel reads it at the end. The only state it moves is the
+// reader's own read cursor (a member reading up to `end`: the avatar on that speech in the person's pane); no one else's.
 import {
   closedByText, missingText, owedPolls, pollTally, REACTION_WINDOW, stillCalled, sumReactions, tallyText, votersText,
   type Channel, type Line, type PollResult, type PollTally, type ReactionTally,
@@ -78,6 +79,9 @@ export const readVerb: VerbDef = {
     const store = deps.channels.store
     const raw = since === undefined ? await store.history(ch.id, undefined, limit) : await store.since(ch.id, since, limit)
     const end = raw.at(-1)?.seq ?? since ?? 0
+    // A member that read lines is read up to the last one it got (a non-member is no reader here; the store says no).
+    const lastRead = raw.at(-1)?.seq
+    if (lastRead !== undefined) deps.channels.noteRead(ch.id, caller.slotId, lastRead)
     const more = since === undefined ? (raw[0]?.seq ?? 1) > 1 : end < (await store.lastSeq(ch.id))
     // A reaction to a message of the stretch can only sit within REACTION_WINDOW lines after it: read that much past the end.
     // A poll of the stretch finds its result there too, when it closed that near.

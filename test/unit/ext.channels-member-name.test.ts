@@ -53,7 +53,7 @@ describe('channels: a member follows its tab', () => {
         pending: () => [], cancel: () => false, routeOf: () => 'inside', hasTools: () => true,
       },
       attention: { seen: () => {} },
-      events: { emit: (name: string, payload: unknown) => { events.push({ name, payload: JSON.parse(JSON.stringify(payload)) }) } },
+      events: { emit: (name: string, payload: unknown) => { if (name !== 'read') events.push({ name, payload: JSON.parse(JSON.stringify(payload)) }) } },
       settings: { get: () => undefined }, log: () => {},
       verbs: { register: () => none, instructions: () => none },
       io: fsIo, home,
