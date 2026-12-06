@@ -15,6 +15,11 @@ export function rondaTooltip(r: NonNullable<SlotState['ronda']>, now = Date.now(
   return lines.join('\n')
 }
 
+/** The ronda's tooltip where a click does not turn it off (the tab's mark, a list's seal; the status bar's chip does). */
+export function rondaMarkTooltip(r: NonNullable<SlotState['ronda']>, now = Date.now()): string {
+  return rondaTooltip(r, now).replace(/\nClique para desligar\.$/, '')
+}
+
 /** The chip's short label: "Ronda 20m". */
 export function rondaLabel(r: NonNullable<SlotState['ronda']>): string {
   const ms = r.intervalMs
