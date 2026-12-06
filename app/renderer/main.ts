@@ -4365,19 +4365,19 @@ function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem
       label: item.label, icon: item.icon, ...(item.glyph ? { glyph: item.glyph } : {}), mode: pin.mode, text: pin.text, isGroup: pin.isGroup,
       ...(item.danger ? { danger: true } : {}), ...(item.disabled ? { disabled: true } : {}),
     }, b => { if (pin.isGroup) openGroup(pin, b.getBoundingClientRect()); else run(item) }, '', edit && ((_b, x, y) => {
-      const target = { surface: edit.surface, id: pin.id, pin, icon: item.icon, ...(item.glyph ? { glyph: item.glyph } : {}), customization: edit.customization, ...(edit.preset ? { preset: edit.preset } : {}) }
+      const target = { surface: edit.surface, id: pin.id, pin, sideField: 'menuSide' as const, icon: item.icon, ...(item.glyph ? { glyph: item.glyph } : {}), customization: edit.customization, ...(edit.preset ? { preset: edit.preset } : {}) }
       edit.close()
       openPinMenu(x, y, edit.opener, target)
     }))
     b.dataset.id = pin.id
-    b.dataset.side = pin.side
+    b.dataset.side = pin.menuSide
     // The elastic space between the sides sits before the first right pin: it is the drop target the bar's gap is.
     if (pin === sides.right[0]) bar.append(sp)
     bar.append(b)
   }
   // `bar` is still detached here, so ask the parent (not isConnected): a second append would move the spacer to the end.
   if (!sp.parentNode && pins.length > 0) bar.append(sp)
-  if (edit) attachPinDrag({ container: bar, enabled: () => edit.customization.reorder, gap: () => sp, drop: (id, beforeId, side) => { void applyMovePin(edit.surface, id, beforeId, side, edit.preset) } })
+  if (edit) attachPinDrag({ container: bar, enabled: () => edit.customization.reorder, gap: () => sp, drop: (id, beforeId, side) => { void applyMovePin(edit.surface, id, beforeId, side, edit.preset, 'menuSide') } })
   if (settings) {
     const gear = document.createElement('button'); gear.type = 'button'; gear.className = 'ctx-pins-gear'
     gear.title = 'Ações rápidas…'; gear.setAttribute('aria-label', 'Ações rápidas…')

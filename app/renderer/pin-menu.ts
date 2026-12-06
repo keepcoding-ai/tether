@@ -31,7 +31,9 @@ export function setPinMenuHost(h: PinMenuHost | undefined): void { host = h }
 export interface PinMenuTarget {
   surface: string
   id: string
-  pin: Pick<Pin, 'mode' | 'text' | 'side'>
+  pin: Pick<Pin, 'mode' | 'text' | 'side'> & Partial<Pick<Pin, 'menuSide'>>
+  /** The side the pin's menu changes: the bar's `side` (default) or the menu strip's `menuSide`. */
+  sideField?: 'side' | 'menuSide'
   icon?: string
   /** The character the action is drawn by when it has no icon (ext-api.ts ContextMenuItem.glyph): it counts as an icon. */
   glyph?: string
@@ -55,12 +57,12 @@ function sample(mode: PinMode, name: string | undefined, glyph?: string): HTMLEl
 /** The pin's menu as entries; empty when the level offers nothing (`fixo`). */
 export function pinMenuEntries(t: PinMenuTarget): PinMenuEntry[] {
   const withIcon = hasPinIcon(t.icon) || !!t.glyph
-  return pinMenuRows(t.customization, t.pin, withIcon).map((r): PinMenuEntry => {
+  return pinMenuRows(t.customization, t.pin, withIcon, t.sideField).map((r): PinMenuEntry => {
     if (r === 'sep') return 'sep'
     switch (r.kind) {
       case 'mode': return { id: r.id, icon: '', label: r.label, checked: r.checked, lead: sample(r.mode, t.icon, t.glyph), run: () => { void applyPin(t.surface, t.id, { mode: r.mode }, t.preset) } }
       case 'text': return { id: r.id, icon: 'text-aa', label: r.label, checked: r.checked, disabled: r.disabled, run: () => { void applyPin(t.surface, t.id, { text: !t.pin.text }, t.preset) } }
-      case 'side': return { id: r.id, icon: r.side === 'left' ? 'arrow-line-left' : 'arrow-line-right', label: r.label, checked: r.checked, run: () => { void applyPin(t.surface, t.id, { side: r.side }, t.preset) } }
+      case 'side': return { id: r.id, icon: r.side === 'left' ? 'arrow-line-left' : 'arrow-line-right', label: r.label, checked: r.checked, run: () => { void applyPin(t.surface, t.id, { [t.sideField ?? 'side']: r.side }, t.preset) } }
       case 'unpin': return { id: r.id, icon: 'push-pin', label: r.label, run: () => { void applyMark(t.surface, t.id, 'pin', t.preset) } }
     }
   })

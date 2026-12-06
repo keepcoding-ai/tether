@@ -12,7 +12,8 @@ export const PinSide = z.enum(['left', 'right'])
 /** One pinned action. Only what differs from the defaults needs to be written. */
 export const Pin = z.object({
   id: ActionId,
-  side: PinSide.default('right'), // pins fall on the right; the left is deliberate
+  side: PinSide.default('right'), // in the action bar pins fall on the right; the left is deliberate
+  menuSide: PinSide.default('left'), // in the menu's strip they fall on the left: its own value, so the bar's default does not decide it
   mode: PinMode.default('none'),
   text: z.boolean().default(false), // ignored when the action has no icon: it is always text
 })
@@ -101,7 +102,7 @@ export interface ResolvedMenuState {
 
 /** A pin with its defaults filled in. */
 export function fullPin(p: PinInput): Pin {
-  return { id: p.id, side: p.side ?? 'right', mode: p.mode ?? 'none', text: p.text ?? false }
+  return { id: p.id, side: p.side ?? 'right', menuSide: p.menuSide ?? 'left', mode: p.mode ?? 'none', text: p.text ?? false }
 }
 
 /**

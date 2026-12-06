@@ -16,9 +16,9 @@ test('preset: highlight is primary with text, primary a text, icon the icon alon
     { id: 'd', label: 'D' },
   ]
   assert.deepEqual(presetPins(rows), [
-    { id: 'c', side: 'right', mode: 'primary', text: true },
-    { id: 'b', side: 'right', mode: 'none', text: true },
-    { id: 'a', side: 'right', mode: 'none', text: false },
+    { id: 'c', side: 'right', menuSide: 'left', mode: 'primary', text: true },
+    { id: 'b', side: 'right', menuSide: 'left', mode: 'none', text: true },
+    { id: 'a', side: 'right', menuSide: 'left', mode: 'none', text: false },
   ])
 })
 

@@ -63,7 +63,7 @@ test('resolve: no marks, the body follows the layout; one-item group is a loose 
 test('resolve: the 8 combinations of the three marks on one action', () => {
   const id = 'tab.rename'
   for (const hide of [false, true]) for (const star of [false, true]) for (const pin of [false, true]) {
-    const r = run({ hidden: hide ? [id] : [], starred: star ? [id] : [], pins: pin ? [{ id, side: 'right', mode: 'none', text: false }] : [] })
+    const r = run({ hidden: hide ? [id] : [], starred: star ? [id] : [], pins: pin ? [{ id, side: 'right', menuSide: 'left', mode: 'none', text: false }] : [] })
     const expected = { strip: pin, starred: star, body: !star && !hide, hidden: !star && hide }
     assert.deepEqual(where(r, id), expected, `hide=${hide} star=${star} pin=${pin}`)
     assert.equal(r.hiddenCount, expected.hidden ? 1 : 0)
@@ -74,7 +74,7 @@ test('resolve: a dynamic row ignores hide, star and pin on its own id, in all 8 
   const id = 'tab.wake:p1'
   const withDynamic: Action[] = [...actions, { id, label: 'bancada', dynamic: true }, { id: 'tab.wake:p2', label: 'obra', dynamic: true, group: DORMIR }]
   for (const hide of [false, true]) for (const star of [false, true]) for (const pin of [false, true]) {
-    const r = resolve(withDynamic, groups, st({ hidden: hide ? [id] : [], starred: star ? [id] : [], pins: pin ? [{ id, side: 'right', mode: 'none', text: false }] : [] }), { layout })
+    const r = resolve(withDynamic, groups, st({ hidden: hide ? [id] : [], starred: star ? [id] : [], pins: pin ? [{ id, side: 'right', menuSide: 'left', mode: 'none', text: false }] : [] }), { layout })
     assert.deepEqual(where(r, id), { strip: false, starred: false, body: true, hidden: false }, `hide=${hide} star=${star} pin=${pin}`)
     assert.equal(r.hiddenCount, 0)
   }
@@ -108,7 +108,7 @@ test('resolve: a starred group keeps even its hidden actions out of hidden', () 
 })
 
 test('resolve: a pinned group is a group pin with its actions, and stays in the body', () => {
-  const r = run({ pins: [{ id: NOVO, side: 'left', mode: 'primary', text: false }] })
+  const r = run({ pins: [{ id: NOVO, side: 'left', menuSide: 'left', mode: 'primary', text: false }] })
   assert.equal(r.strip.length, 1)
   const p = r.strip[0]!
   assert.equal(p.isGroup, true)
@@ -119,17 +119,17 @@ test('resolve: a pinned group is a group pin with its actions, and stays in the 
 })
 
 test('resolve: a group pin with one item (or none) is not available', () => {
-  const pins = [SOLO, VAZIO].map(id => ({ id, side: 'right' as const, mode: 'none' as const, text: false }))
+  const pins = [SOLO, VAZIO].map(id => ({ id, side: 'right' as const, menuSide: 'left' as const, mode: 'none' as const, text: false }))
   assert.deepEqual(run({ pins }).strip, [])
 })
 
 test('resolve: text is forced on a pin without icon', () => {
-  const r = run({ pins: [{ id: 'tab.peek', side: 'right', mode: 'none', text: false }, { id: 'tab.rename', side: 'right', mode: 'none', text: false }] })
+  const r = run({ pins: [{ id: 'tab.peek', side: 'right', menuSide: 'left', mode: 'none', text: false }, { id: 'tab.rename', side: 'right', menuSide: 'left', mode: 'none', text: false }] })
   assert.deepEqual(r.strip.map(p => [p.id, p.text, p.hasIcon]), [['tab.peek', true, false], ['tab.rename', false, true]])
 })
 
 test('resolve: a pinned toggle keeps its on state and a pinned disabled action keeps its place in the strip', () => {
-  const pins = (['tab.rename', 'tab.peek', 'new.note'] as const).map(id => ({ id, side: 'right' as const, mode: 'none' as const, text: false }))
+  const pins = (['tab.rename', 'tab.peek', 'new.note'] as const).map(id => ({ id, side: 'right' as const, menuSide: 'left' as const, mode: 'none' as const, text: false }))
   const marked = actions.map(a => (a.id === 'tab.rename' ? { ...a, checked: true } : a.id === 'tab.peek' ? { ...a, disabled: true } : a))
   const r = resolve(marked, groups, st({ pins }), { layout })
   assert.deepEqual(r.strip.map(p => p.id), ['tab.rename', 'tab.peek', 'new.note'], 'the disabled pin stays at its position')
@@ -162,12 +162,12 @@ test('resolve: Fechar is last of the close block even with shuffled input and it
 })
 
 test('resolve: close rows can be pinned', () => {
-  const r = run({ pins: [{ id: 'tab.close', side: 'right', mode: 'risk', text: false }] })
+  const r = run({ pins: [{ id: 'tab.close', side: 'right', menuSide: 'left', mode: 'risk', text: false }] })
   assert.deepEqual(r.strip.map(p => p.id), ['tab.close'])
 })
 
 test('resolve: withStrip false gives the same tree without the strip', () => {
-  const s = { pins: [{ id: 'tab.rename', side: 'right' as const, mode: 'none' as const, text: false }], starred: ['tab.peek'] }
+  const s = { pins: [{ id: 'tab.rename', side: 'right' as const, menuSide: 'left' as const, mode: 'none' as const, text: false }], starred: ['tab.peek'] }
   const a = run(s)
   const b = run(s, { withStrip: false })
   assert.equal(a.strip.length, 1)
@@ -186,7 +186,7 @@ test('resolve: an action listed loose leaves its group', () => {
 })
 
 test('resolve: customization decides only what may change; pins already written are still shown', () => {
-  const pins = [{ id: 'tab.rename', side: 'right' as const, mode: 'none' as const, text: false }]
+  const pins = [{ id: 'tab.rename', side: 'right' as const, menuSide: 'left' as const, mode: 'none' as const, text: false }]
   const fixo = run({ pins }, { customization: LEVELS.fixo })
   assert.equal(fixo.strip.length, 1)
   assert.deepEqual(fixo.can, { hide: false, star: false, pin: false, pinStyle: false, reorder: false, editor: false })
@@ -202,8 +202,8 @@ test("stateFor: '*' holds for every surface, a named list replaces it, an absent
       tab: { starred: [], hidden: ['h2'] },
     },
   }
-  assert.deepEqual(stateFor(doc, 'tab'), { pins: [{ id: 'a', side: 'right', mode: 'none', text: false }], starred: [], hidden: ['h2'] })
-  assert.deepEqual(stateFor(doc, 'other'), { pins: [{ id: 'a', side: 'right', mode: 'none', text: false }], starred: ['s'], hidden: ['h'] })
+  assert.deepEqual(stateFor(doc, 'tab'), { pins: [{ id: 'a', side: 'right', menuSide: 'left', mode: 'none', text: false }], starred: [], hidden: ['h2'] })
+  assert.deepEqual(stateFor(doc, 'other'), { pins: [{ id: 'a', side: 'right', menuSide: 'left', mode: 'none', text: false }], starred: ['s'], hidden: ['h'] })
   assert.deepEqual(stateFor({ version: 1 }, 'tab'), { pins: [], starred: [], hidden: [] })
 })
 
@@ -213,7 +213,7 @@ test('schema: refuses an action pinned, starred or hidden twice; fills the defau
   assert.equal(MenuStateDoc.safeParse({ version: 1, menus: { tab: { hidden: ['a', 'a'] } } }).success, false)
   assert.equal(MenuStateDoc.safeParse({ version: 2 }).success, false)
   const doc = MenuStateDoc.parse({ version: 1, menus: { tab: { pins: [{ id: 'a' }] } } })
-  assert.deepEqual(doc.menus.tab?.pins, [{ id: 'a', side: 'right', mode: 'none', text: false }])
+  assert.deepEqual(doc.menus.tab?.pins, [{ id: 'a', side: 'right', menuSide: 'left', mode: 'none', text: false }])
   assert.equal(doc.menus.tab?.starred, undefined) // absent lists stay absent: they inherit '*'
   assert.deepEqual(MenuStateDoc.parse({ version: 1 }).menus, {})
 })
@@ -260,13 +260,41 @@ test('movePin and moveStar: reorder, change side, and ignore what is not there',
 
 test('barLayout: splits by side, in strip order', () => {
   const r = run({ pins: [
-    { id: 'tab.rename', side: 'left', mode: 'none', text: false },
-    { id: 'tab.peek', side: 'right', mode: 'none', text: false },
-    { id: NOVO, side: 'left', mode: 'none', text: false },
+    { id: 'tab.rename', side: 'left', menuSide: 'left', mode: 'none', text: false },
+    { id: 'tab.peek', side: 'right', menuSide: 'left', mode: 'none', text: false },
+    { id: NOVO, side: 'left', menuSide: 'left', mode: 'none', text: false },
   ] })
   const { left, right } = barLayout(r.strip)
   assert.deepEqual(left.map(p => p.id), ['tab.rename', NOVO])
   assert.deepEqual(right.map(p => p.id), ['tab.peek'])
+})
+
+test('menuSide: the same stored pin falls on the right in the bar and on the left in the menu strip', () => {
+  const doc: MenuStateDocInput = { version: 1, menus: { tab: { pins: [{ id: 'tab.rename' }] } } }
+  const [p] = stateFor(doc, 'tab').pins
+  assert.equal(p?.side, 'right')
+  assert.equal(p?.menuSide, 'left')
+  assert.deepEqual(barLayout(stateFor(doc, 'tab').pins).right.map(x => x.id), ['tab.rename'])
+})
+
+test('menuSide: stored only when it is right; side only when it is left; neither touches the other', () => {
+  const d1 = setPin({ version: 1, menus: { tab: { pins: [{ id: 'a' }] } } }, 'tab', 'a', { menuSide: 'right' })
+  assert.deepEqual(d1.menus?.tab?.pins, [{ id: 'a', menuSide: 'right' }])
+  const d2 = setPin(d1, 'tab', 'a', { side: 'left' })
+  assert.deepEqual(d2.menus?.tab?.pins, [{ id: 'a', side: 'left', menuSide: 'right' }])
+  const d3 = setPin(d2, 'tab', 'a', { menuSide: 'left' })
+  assert.deepEqual(d3.menus?.tab?.pins, [{ id: 'a', side: 'left' }])
+  assert.deepEqual(setPin(d3, 'tab', 'a', { side: 'right' }).menus?.tab?.pins, [{ id: 'a' }])
+})
+
+test('movePin with field menuSide: the strip drag changes menuSide and the order, never the side of the bar', () => {
+  const doc: MenuStateDocInput = { version: 1, menus: { tab: { pins: [{ id: 'a', side: 'left' }, { id: 'b' }, { id: 'c' }] } } }
+  const strip = movePin(doc, 'tab', 'a', 'c', 'right', undefined, 'menuSide')
+  assert.deepEqual(strip.menus?.tab?.pins, [{ id: 'b' }, { id: 'a', side: 'left', menuSide: 'right' }, { id: 'c' }])
+  const bar = movePin(doc, 'tab', 'b', null, 'left')
+  assert.deepEqual(bar.menus?.tab?.pins, [{ id: 'a', side: 'left' }, { id: 'c' }, { id: 'b', side: 'left' }])
+  // Back to the left in the strip: the field is dropped from the document.
+  assert.deepEqual(movePin(strip, 'tab', 'a', null, 'left', undefined, 'menuSide').menus?.tab?.pins, [{ id: 'b' }, { id: 'c' }, { id: 'a', side: 'left' }])
 })
 
 test('collapseOrder: texts go first, then whole pins, by mode and from the end within a mode', () => {

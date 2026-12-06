@@ -332,26 +332,28 @@ test('without slot, the tree and the preset are what they were (snapshot of a ma
     'sep',
     { id: 'tab.close', label: 'Fechar', icon: 'x' },
   ]
-  const doc: MenuStateDocInput = { version: 1, menus: { tab: { pins: [{ id: 'group:Dormir', mode: 'risk' }, { id: 'tab.rename', text: true, side: 'left' }], starred: ['new.note'], hidden: ['tab.peek'] } } }
+  const doc: MenuStateDocInput = { version: 1, menus: { tab: { pins: [{ id: 'group:Dormir', mode: 'risk' }, { id: 'tab.rename', text: true, side: 'left', menuSide: 'right' }], starred: ['new.note'], hidden: ['tab.peek'] } } }
   const t = menuTree(menu2, stateFor(doc, 'tab'), ops2)
   const nest = (rows: readonly TreeEntry<Item>[]): unknown[] => rows.map(e => (e === 'sep' ? '---' : 'heading' in e ? `# ${e.heading}` : e.children ? [e.label, nest(e.children)] : e.label))
   const marks: unknown[] = []
   const walk = (rows: readonly TreeEntry<Item>[]): void => { for (const e of rows) if (e !== 'sep' && !('heading' in e)) { const m = t.marksOf(e); marks.push([e.label, m?.id ?? null, m?.marks ?? null]); if (e.children) walk(e.children) } }
   walk(t.rows)
-  const now = { preset: presetPins(menu2), strip: t.strip.map(p => [p.id, p.item.label, p.isGroup, p.text, p.hasIcon, p.mode, p.side]), rows: nest(t.rows), marks }
+  const now = { preset: presetPins(menu2), strip: t.strip.map(p => [p.id, p.item.label, p.isGroup, p.text, p.hasIcon, p.mode, p.side, p.menuSide]), rows: nest(t.rows), marks }
   // Captured from develop before the swap pair existed.
   assert.deepEqual(now, SNAPSHOT)
 })
 
-const SNAPSHOT = {"preset":[{"id":"tab.rename","side":"right","mode":"primary","text":true},{"id":"new.browser","side":"right","mode":"none","text":true},{"id":"tab.peek","side":"right","mode":"none","text":false}],"strip":[["group:Dormir","Dormir",true,true,false,"risk","right"],["tab.rename","Renomear",false,true,true,"none","left"]],"rows":["Nota","---","# Guia","Renomear","---","# Web","Navegador",["Dormir",["Hibernar","Suspender"]],"---",["Ocultos 1",["# Guia","Espiar"]],"Ações rápidas…","---","Fechar"],"marks":[["Nota","new.note",["hide","pin","star"]],["Renomear","tab.rename",["hide","pin","star"]],["Navegador","new.browser",["hide","pin","star"]],["Dormir","group:Dormir",["hide","pin","star"]],["Hibernar","sleep.hibernate",["hide","pin","star"]],["Suspender","sleep.suspend",["hide","pin","star"]],["Ocultos 1",null,null],["Espiar","tab.peek",["hide","pin","star"]],["Ações rápidas…",null,null],["Fechar","tab.close",["pin"]]]}
+const SNAPSHOT = {"preset":[{"id":"tab.rename","side":"right","menuSide":"left","mode":"primary","text":true},{"id":"new.browser","side":"right","menuSide":"left","mode":"none","text":true},{"id":"tab.peek","side":"right","menuSide":"left","mode":"none","text":false}],"strip":[["group:Dormir","Dormir",true,true,false,"risk","right","left"],["tab.rename","Renomear",false,true,true,"none","left","right"]],"rows":["Nota","---","# Guia","Renomear","---","# Web","Navegador",["Dormir",["Hibernar","Suspender"]],"---",["Ocultos 1",["# Guia","Espiar"]],"Ações rápidas…","---","Fechar"],"marks":[["Nota","new.note",["hide","pin","star"]],["Renomear","tab.rename",["hide","pin","star"]],["Navegador","new.browser",["hide","pin","star"]],["Dormir","group:Dormir",["hide","pin","star"]],["Hibernar","sleep.hibernate",["hide","pin","star"]],["Suspender","sleep.suspend",["hide","pin","star"]],["Ocultos 1",null,null],["Espiar","tab.peek",["hide","pin","star"]],["Ações rápidas…",null,null],["Fechar","tab.close",["pin"]]]}
 
-test('the strip splits by the side of each pin and keeps the order inside each side', () => {
-  const t = of({ version: 1, menus: { tab: { pins: [{ id: 'tab.rename', side: 'right' }, { id: 'group:Dormir', side: 'left' }, { id: 'tab.peek', side: 'right' }, { id: 'tab.close', side: 'left' }] } } })
+test('the strip splits by the menuSide of each pin (not the side of the bar) and keeps the order inside each side', () => {
+  const t = of({ version: 1, menus: { tab: { pins: [{ id: 'tab.rename', menuSide: 'right' }, { id: 'group:Dormir' }, { id: 'tab.peek', menuSide: 'right', side: 'left' }, { id: 'tab.close', side: 'right' }] } } })
   const { left, right } = stripBySide(t.strip)
   assert.deepEqual(left.map(p => p.id), ['group:Dormir', 'tab.close'])
   assert.deepEqual(right.map(p => p.id), ['tab.rename', 'tab.peek'])
+  // The same stored pins, the bar's view: side defaults right, menuSide defaults left.
+  assert.deepEqual(t.strip.map(p => [p.id, p.side, p.menuSide]), [['tab.rename', 'right', 'right'], ['group:Dormir', 'right', 'left'], ['tab.peek', 'left', 'right'], ['tab.close', 'right', 'left']])
   // With no right pin the strip is the one it was.
-  const onlyLeft = of({ version: 1, menus: { tab: { pins: [{ id: 'tab.rename', side: 'left' }, { id: 'tab.peek', side: 'left' }] } } })
+  const onlyLeft = of({ version: 1, menus: { tab: { pins: [{ id: 'tab.rename' }, { id: 'tab.peek', side: 'right' }] } } })
   const s = stripBySide(onlyLeft.strip)
   assert.deepEqual(s.right, [])
   assert.deepEqual(s.left.map(p => p.id), onlyLeft.strip.map(p => p.id))

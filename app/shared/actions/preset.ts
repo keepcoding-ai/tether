@@ -64,5 +64,5 @@ export function presetPins(rows: readonly unknown[]): Pin[] {
     }
   }
   visit(rows)
-  return ORDER.flatMap(level => found.filter(f => f.pin === level).map(f => ({ id: f.id, side: 'right' as const, ...PRESET_LOOK[level] })))
+  return ORDER.flatMap(level => found.filter(f => f.pin === level).map(f => ({ id: f.id, side: 'right' as const, menuSide: 'left' as const, ...PRESET_LOOK[level] })))
 }

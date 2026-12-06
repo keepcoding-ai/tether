@@ -85,14 +85,17 @@ export interface TreeStripPin<I> {
   text: boolean
   hasIcon: boolean
   mode: PinMode
+  /** The side in the action bar. */
   side: PinSide
+  /** The side in the menu's strip: its own value, left by default. */
+  menuSide: PinSide
 }
 
-/** The strip split by the side each pin has: the order inside each side is the one the strip had. Nothing is read or watched. */
+/** The menu strip split by the side each pin has there (`menuSide`; the bar's `side` is not read): the order inside each side is the one the strip had. Nothing is read or watched. */
 export function stripBySide<I>(pins: readonly TreeStripPin<I>[]): { left: TreeStripPin<I>[]; right: TreeStripPin<I>[] } {
   const left: TreeStripPin<I>[] = []
   const right: TreeStripPin<I>[] = []
-  for (const p of pins) (p.side === 'left' ? left : right).push(p)
+  for (const p of pins) (p.menuSide === 'right' ? right : left).push(p)
   return { left, right }
 }
 
@@ -283,6 +286,7 @@ export function menuTree<I extends TreeItem>(entries: readonly TreeEntry<I>[], w
     hasIcon: p.hasIcon,
     mode: p.row.kind === 'action' ? faceMode(p.row.action.item, p.mode) : p.mode,
     side: p.side,
+    menuSide: p.menuSide,
   }))
   return { strip, rows, marksOf: item => marks.get(item), customization }
 }

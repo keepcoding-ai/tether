@@ -24,7 +24,8 @@ export type PinMenuRow =
  * without the pin's style (`marcar`); with it the modes, "Mostrar texto" (disabled for an action without an icon: it is
  * always text), the sides, and "Desafixar" always last.
  */
-export function pinMenuRows(c: Customization, pin: Pick<Pin, 'mode' | 'text' | 'side'>, hasIcon: boolean): PinMenuRow[] {
+export function pinMenuRows(c: Customization, pin: Pick<Pin, 'mode' | 'text' | 'side'> & Partial<Pick<Pin, 'menuSide'>>, hasIcon: boolean, field: 'side' | 'menuSide' = 'side'): PinMenuRow[] {
+  const at = field === 'menuSide' ? (pin.menuSide ?? 'left') : pin.side
   if (!c.marks.pin) return []
   const unpin: PinMenuRow = { id: 'pin.unpin', kind: 'unpin', label: 'Desafixar' }
   if (!c.pinStyle) return [unpin]
@@ -33,8 +34,8 @@ export function pinMenuRows(c: Customization, pin: Pick<Pin, 'mode' | 'text' | '
     'sep',
     { id: 'pin.text', kind: 'text', label: 'Mostrar texto', checked: hasIcon ? pin.text : true, disabled: !hasIcon },
     'sep',
-    { id: 'pin.side.left', kind: 'side', side: 'left', label: 'À esquerda', checked: pin.side === 'left' },
-    { id: 'pin.side.right', kind: 'side', side: 'right', label: 'À direita', checked: pin.side === 'right' },
+    { id: 'pin.side.left', kind: 'side', side: 'left', label: 'À esquerda', checked: at === 'left' },
+    { id: 'pin.side.right', kind: 'side', side: 'right', label: 'À direita', checked: at === 'right' },
     'sep',
     unpin,
   ]

@@ -32,6 +32,16 @@ const bar: PinSpot[] = [
 ]
 const gap = { left: 100, right: 200 }
 
+test('pin menu: the side rows read and act on the field asked (side for the bar, menuSide for the menu strip)', () => {
+  const pin = { mode: 'none' as const, text: false, side: 'right' as const, menuSide: 'left' as const }
+  const checked = (rows: PinMenuRow[]): string[] => rows.flatMap(r => (r !== 'sep' && r.kind === 'side' && r.checked ? [r.id] : []))
+  assert.deepEqual(checked(pinMenuRows(customizationOf('completo'), pin, true)), ['pin.side.right'])
+  assert.deepEqual(checked(pinMenuRows(customizationOf('completo'), pin, true, 'menuSide')), ['pin.side.left'])
+  // A pin without menuSide (an older caller) reads left in the strip.
+  const { menuSide: _m, ...old } = pin
+  assert.deepEqual(checked(pinMenuRows(customizationOf('completo'), old, true, 'menuSide')), ['pin.side.left'])
+})
+
 test('drop on a bar: beside the pin under the pointer, on its side', () => {
   assert.deepEqual(pinDropAt(bar, 'R2', 5, gap), { beforeId: 'L1', side: 'left', mark: { id: 'L1', edge: 'before' } })
   assert.deepEqual(pinDropAt(bar, 'R2', 15, gap), { beforeId: 'L2', side: 'left', mark: { id: 'L1', edge: 'after' } })

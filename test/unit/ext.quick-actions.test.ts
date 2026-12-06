@@ -175,7 +175,7 @@ test('screenColumns: pins with their look in order; quick rows as written, witho
 })
 
 test('screenColumns: the preset counts while the person wrote no pins', () => {
-  const c: SurfaceCatalog = { ...catalog(), preset: [{ id: 'tab.rename', side: 'right', mode: 'primary', text: true }] }
+  const c: SurfaceCatalog = { ...catalog(), preset: [{ id: 'tab.rename', side: 'right', menuSide: 'left', mode: 'primary', text: true }] }
   assert.deepEqual(screenColumns(c, empty).strip.map(p => [p.id, p.mode, p.text]), [['tab.rename', 'primary', true]])
   assert.equal(screenRows(c, empty).find(r => r.id === 'tab.rename')!.marks.pin.on, true)
 })

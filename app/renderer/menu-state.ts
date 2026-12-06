@@ -105,7 +105,7 @@ async function write(mutate: (doc: MenuStateDocInput) => MenuStateDocInput): Pro
 /** `preset`: the app's pins for the surface (shared/actions/preset.ts), when it has one. */
 export const applyMark = (surface: string, id: string, mark: Mark, preset?: readonly PinInput[]): Promise<void> => write(d => setMark(d, surface, id, mark, preset))
 export const applyPin = (surface: string, id: string, patch: PinPatch, preset?: readonly PinInput[]): Promise<void> => write(d => setPin(d, surface, id, patch, preset))
-export const applyMovePin = (surface: string, id: string, beforeId: string | null, side?: PinSide, preset?: readonly PinInput[]): Promise<void> => write(d => movePin(d, surface, id, beforeId, side, preset))
+export const applyMovePin = (surface: string, id: string, beforeId: string | null, side?: PinSide, preset?: readonly PinInput[], field?: 'side' | 'menuSide'): Promise<void> => write(d => movePin(d, surface, id, beforeId, side, preset, field))
 export const applyMoveStar = (surface: string, id: string, beforeId: string | null): Promise<void> => write(d => moveStar(d, surface, id, beforeId))
 
 /** Starts `target` from the marks of the `sources` surfaces on the given action ids when it has none (shared/actions/mutate.ts seedSurface); writes nothing when there is nothing to seed. */

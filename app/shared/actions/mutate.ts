@@ -9,12 +9,13 @@
 import { ALL_SURFACES, fullPin, stateFor, type MenuStateDocInput, type MenuStateInput, type Pin, type PinInput, type PinSide } from './schema.ts'
 
 export type Mark = 'hide' | 'star' | 'pin'
-export type PinPatch = Partial<Pick<Pin, 'side' | 'mode' | 'text'>>
+export type PinPatch = Partial<Pick<Pin, 'side' | 'menuSide' | 'mode' | 'text'>>
 
 /** A pin as it is written: only the fields that differ from the defaults. */
 export function minimalPin(p: PinInput): PinInput {
   const out: PinInput = { id: p.id }
   if (p.side !== undefined && p.side !== 'right') out.side = p.side
+  if (p.menuSide !== undefined && p.menuSide !== 'left') out.menuSide = p.menuSide
   if (p.mode !== undefined && p.mode !== 'none') out.mode = p.mode
   if (p.text === true) out.text = true
   return out
@@ -84,9 +85,12 @@ export function setPin(doc: MenuStateDocInput, surface: string, id: string, patc
   return writeList(doc, surface, 'pins', pins, preset)
 }
 
-/** Moves a pin before another (to the end when null), optionally to a side. A pin that is not there changes nothing. */
-export function movePin(doc: MenuStateDocInput, surface: string, id: string, beforeId: string | null, side?: PinSide, preset?: readonly PinInput[]): MenuStateDocInput {
-  const pins = moveIn(stateFor(doc, surface, preset).pins, p => p.id, id, beforeId, side ? p => ({ ...p, side }) : undefined)
+/**
+ * Moves a pin before another (to the end when null), optionally to a side: the bar's `side`, or the menu strip's `menuSide`
+ * when `field` says so (the order is one list for both). A pin that is not there changes nothing.
+ */
+export function movePin(doc: MenuStateDocInput, surface: string, id: string, beforeId: string | null, side?: PinSide, preset?: readonly PinInput[], field: 'side' | 'menuSide' = 'side'): MenuStateDocInput {
+  const pins = moveIn(stateFor(doc, surface, preset).pins, p => p.id, id, beforeId, side ? p => ({ ...p, [field]: side }) : undefined)
   return pins ? writeList(doc, surface, 'pins', pins, preset) : doc
 }
 
