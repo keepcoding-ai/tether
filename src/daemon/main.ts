@@ -10,6 +10,7 @@ import { perf } from '../core/perf.ts'
 import { pidExists } from '../core/liveness.ts'
 import { AppendBatch } from '../exec/append-batch.ts'
 import { createExecutor } from '../exec/executor.ts'
+import { ContextService } from './context-service.ts'
 import { loadOpTable } from '../exec/inline.ts'
 import { PerfLog } from '../exec/perf-log.ts'
 import { tetherHome } from '../core/paths.ts'
@@ -96,12 +97,14 @@ async function main(): Promise<void> {
   await userSettings.fresh() // the profiles load after the activation: reading them consults the agent registry the extensions fill
   // One agent door, shared: the extensions get its services, the daemon attaches its slot port to it (only the pipe's owner gets this far).
   const door = new DoorHost({ log })
-  const extHost = new DaemonExtensionHost({ home, log, ...choicesIn(userSettings.get()), profileStore, settings: userSettings, executor, door })
+  // The context service: its reads run on the executor's own `context` lane; the extensions and the daemon share it.
+  const context = new ContextService({ exec: executor, home, log })
+  const extHost = new DaemonExtensionHost({ home, log, ...choicesIn(userSettings.get()), profileStore, settings: userSettings, executor, door, context })
   extHost.activate()
 
   let daemon: Daemon
   try {
-    daemon = await startDaemon({ home, pipe, log, backgroundBoot: true, executor, profileStore, userSettings, onShutdown: () => exit('shutdown request'), transformPlan: extHost.transformPlan, onSlot: extHost.emitSlot, extFailed: extHost.failed, agentNames: extHost.names, door })
+    daemon = await startDaemon({ home, pipe, log, backgroundBoot: true, executor, profileStore, userSettings, onShutdown: () => exit('shutdown request'), transformPlan: extHost.transformPlan, onSlot: extHost.emitSlot, extFailed: extHost.failed, agentNames: extHost.names, door, context })
   } catch (e) {
     const err = e as NodeJS.ErrnoException
     if (err.code === 'EADDRINUSE' || err.code === 'EACCES') {
