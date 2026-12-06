@@ -1,13 +1,13 @@
 // The closed history (extensions/browser/closed-history.ts): what enters (never an address with a credential), the lifecycle
 // (closed, deleted into the person's reserve, restored, emptied, expired by the shared retention), the ceiling, the file read
-// back, the groups by agent, and which tabs close when their agent ends.
+// back, the person's "Liberar" (closed to the reserve, one write), and which tabs close when their agent ends.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  CLOSED_HISTORY_MAX, type ClosedTab, closedEntryOf, closedGroups, entryClock, parseClosed, pruneClosed, tabsToCloseOnEnd,
+  CLOSED_HISTORY_MAX, type ClosedTab, closedEntryOf, entryClock, parseClosed, pruneClosed, tabsToCloseOnEnd,
 } from '../../extensions/browser/closed-rules.ts'
 import { ClosedHistory } from '../../extensions/browser/closed-history.ts'
 
@@ -96,9 +96,9 @@ describe('browser closed history: the file', () => {
       again.remove('b')
       assert.deepEqual(again.list().map(e => e.id), ['a'])
       again.record(entry('c', now))
-      again.clear()
+      again.remove('a')
       await again.flush()
-      assert.deepEqual((await ClosedHistory.open({ file, retentionMs: () => 30 * DAY, now: () => now })).list(), [])
+      assert.deepEqual((await ClosedHistory.open({ file, retentionMs: () => 30 * DAY, now: () => now })).list().map(e => e.id), ['c'])
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
@@ -135,8 +135,6 @@ describe('browser closed history: the lifecycle (close, delete, restore, empty, 
       assert.deepEqual(h.closed().map(e => e.id), ['b1', 'a2'])
       assert.deepEqual(h.reserved().map(e => e.id), ['a1'])
       assert.deepEqual(h.counts(), { active: 0, closed: 2, reserved: 1 })
-      h.clear()
-      assert.deepEqual(h.reserved().map(e => e.id), ['a1'], '"Limpar histórico" leaves the reserve alone')
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
@@ -158,6 +156,50 @@ describe('browser closed history: the lifecycle (close, delete, restore, empty, 
       assert.deepEqual(h.counts(), { active: 0, closed: 1, reserved: 0 })
       await h.flush()
       assert.deepEqual((await open(dir, () => now)).list().map(e => e.id), ['a1'], 'on disk too')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  test('release (the person\'s "Liberar"): that owner\'s closed entries go to the reserve in one write; the rest stay', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tether-closed-'))
+    try {
+      let now = NOW
+      const h = await open(dir, () => now)
+      h.record(entry('a1', NOW)); h.record(entry('a2', NOW - 1)); h.record(entry('a3', NOW - 2)); h.record(entry('b1', NOW, { ownerSlotId: 'b' }))
+      h.delete('a3', 'a')
+      now = NOW + 7
+      h.restore('a3')
+      now = NOW + 9
+      assert.equal(h.release(['a1', 'a3', 'b1', 'nope'], 'a'), 2, 'the ids of another owner or unknown are left alone')
+      assert.deepEqual(h.reserved().map(e => e.id).sort(), ['a1', 'a3'])
+      assert.equal(h.get('a1')!.deletedAt, NOW + 9)
+      assert.equal(h.get('a3')!.restoredAt, undefined, 'a restored entry released again starts its reserve clock')
+      assert.deepEqual(h.closedOf('a').map(e => e.id), ['a2'], 'out of the agent\'s sight, as its own delete would')
+      assert.deepEqual(h.closed().map(e => e.id).sort(), ['a2', 'b1'])
+      assert.equal(h.release(['a1'], 'a'), 0, 'already in the reserve')
+      assert.equal(h.release([], 'a'), 0)
+      await h.flush()
+      assert.deepEqual((await open(dir, () => now)).reserved().map(e => e.id).sort(), ['a1', 'a3'], 'on disk too')
+      now = NOW + 30 * DAY + 5
+      assert.equal(h.purge(), 2)
+      assert.deepEqual(h.list().map(e => e.id).sort(), ['a1', 'a3'], 'released entries expire from the release, not from the close')
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  test('releaseAll (the pad\'s "Mandar as guias fechadas para a lixeira"): every closed entry of every owner, one write', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tether-closed-'))
+    try {
+      let now = NOW
+      const h = await open(dir, () => now)
+      h.record(entry('a1', NOW)); h.record(entry('a2', NOW - 1)); h.record(entry('b1', NOW, { ownerSlotId: 'b' }))
+      h.delete('a2', 'a')
+      now = NOW + 5
+      assert.equal(h.releaseAll(), 2, 'the one already in the reserve is not counted')
+      assert.deepEqual(h.closed(), [])
+      assert.equal(h.get('b1')!.deletedAt, NOW + 5)
+      assert.equal(h.releaseAll(), 0)
+      assert.equal(h.restore('b1'), true, 'reversible: each comes back from the Lixeira')
+      await h.flush()
+      assert.deepEqual((await open(dir, () => now)).reserved().map(e => e.id).sort(), ['a1', 'a2'], 'on disk too')
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
@@ -184,13 +226,6 @@ describe('browser closed history: the lifecycle (close, delete, restore, empty, 
       await h.flush()
       assert.deepEqual((await open(dir, () => now)).list(), [])
     } finally { rmSync(dir, { recursive: true, force: true }) }
-  })
-})
-
-describe('browser closed history: by agent', () => {
-  test('owners in the order of their newest entry, each newest first', () => {
-    const g = closedGroups([entry('a1', NOW - 5), entry('b1', NOW - 1, { ownerSlotId: 'b', ownerName: 'Beta' }), entry('a2', NOW)])
-    assert.deepEqual(g.map(x => [x.slotId, x.name, x.items.map(i => i.id)]), [['a', 'Sonda', ['a2', 'a1']], ['b', 'Beta', ['b1']]])
   })
 })
 

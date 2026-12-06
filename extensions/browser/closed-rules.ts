@@ -1,4 +1,4 @@
-// The history of closed tabs ("Fechadas" in the pad Guias): every agent's tab that closes (by its agent, by the person, by the
+// The history of closed tabs (the closed records of the pad Browser): every agent's tab that closes (by its agent, by the person, by the
 // clean-up of an ended agent's tabs, or because its agent ended) is kept with its owner, title, address, when and by whom, so
 // the person (and the agent, WebClosedTabs) can open the address again. Closing is safe because of it. An agent may also
 // DELETE a tab (WebDeleteTab, the lifecycle of app/shared/resource-life.ts): the entry stays in the person's reserve
@@ -87,19 +87,6 @@ export function parseClosed(raw: unknown): ClosedTab[] {
   return out
 }
 
-export interface ClosedGroup { slotId: string; name: string; items: ClosedTab[] }
-
-/** The list by owner, owners in the order of their newest entry, each owner's entries newest first. */
-export function closedGroups(items: readonly ClosedTab[]): ClosedGroup[] {
-  const groups = new Map<string, ClosedGroup>()
-  for (const it of [...items].sort((a, b) => b.closedAt - a.closedAt)) {
-    const g = groups.get(it.ownerSlotId)
-    if (g) g.items.push(it)
-    else groups.set(it.ownerSlotId, { slotId: it.ownerSlotId, name: it.ownerName, items: [it] })
-  }
-  return [...groups.values()]
-}
-
 /**
  * The tabs of an agent that ended that close with it: every one but those with the person (she took it, a help request is open,
  * or one ran out and she still holds it). Those stay with her.
@@ -116,8 +103,6 @@ export function tabsToCloseOnEnd<T extends { tabId: string; ownerSlotId: string 
 
 // ---- the texts ----
 
-export const PAD_CLOSED = 'Fechadas'
 export const PAD_REOPEN = 'Reabrir'
-export const PAD_CLEAR_CLOSED = 'Limpar histórico'
 const BY_TEXT: Record<ClosedBy, string> = { agent: 'fechada pelo agente', user: 'fechada por você', cleanup: 'fechada na limpeza', ended: 'agente encerrado' }
 export const closedByText = (by: ClosedBy): string => BY_TEXT[by]

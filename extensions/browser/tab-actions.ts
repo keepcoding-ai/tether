@@ -1,5 +1,5 @@
 // The actions on one tab (pure): the single definition the tab menu (right-click, the strip's "⋯"), the tab's × and each row
-// of the pad "Guias" read, so the same action has the same name, icon and rule everywhere. The renderer runs them through one
+// of the pad "Browser" read, so the same action has the same name, icon and rule everywhere. The renderer runs them through one
 // function (renderer.ts `runTabAction`). Who has the tab decides what is offered: the person takes a tab the agent holds and
 // hands back one she holds; the brake (pause/resume) is a separate bit and works on a tab not loaded yet (E12); "Recarregar
 // limpo" only on a tab she holds. Closing a tab the agent is using asks first, in the app's own dialog. While a help request is

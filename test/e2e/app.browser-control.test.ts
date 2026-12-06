@@ -526,7 +526,7 @@ test('browser accounts and help requests: logout of all accounts, tray, pill and
 
     await show(a)
     await win.click('.sb-icon[data-pad="browser.tabs"]')
-    if (!(await win.locator('[data-pad="browser.tabs"] .br-pad-list').isVisible())) await win.click('.sb-icon[data-pad="browser.tabs"]')
+    if (!(await win.locator('[data-pad="browser.tabs"] .rpad').isVisible())) await win.click('.sb-icon[data-pad="browser.tabs"]')
     await until('the icon leads to the oldest request', async () => (await front()) === c && await away())
 
     // handing the oldest back moves the way to the next

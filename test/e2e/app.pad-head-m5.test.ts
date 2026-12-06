@@ -5,7 +5,7 @@
 //      for-agents daemon side, as app.for-agents-inventory does.
 //   B. Processos: the view and the sort leave the content for two pinned groups (a caret, the choices in a menu, the current
 //      one marked); the sort group stays in place, disabled, in the ports view; free memory stays in the content.
-//      Guias: "Pausar" ↔ "Retomar" are one slot in one place (the tooltip says the reach); "Pausar" with nothing to pause and
+//      Browser: "Pausar" ↔ "Retomar" are one slot in one place (the tooltip says the reach); "Pausar" with nothing to pause and
 //      "Mostrar todas" with no filter stay in place, disabled. Computador: "Pausar" ↔ "Retomar" in one place.
 //   "In place": the same pins in the same order, the slot's right edge and everything after it where they were (the bar packs
 //   to the end, so only what comes before a face whose text changes moves with it).
@@ -46,7 +46,7 @@ type Hooks = {
   processesOpenPad(): void
   processesPad(): { view: string; sort: string; sysmem: string; groups: { id: string; rows: { name: string }[] }[] } | null
   browserPadOpen(): void
-  browserPad(): { filter: string; groups: { slotId: string }[] } | undefined
+  browserPad(): { filter: string } | undefined
   computerPadOpen(): void
   computerPad(): { mode: string } | undefined
 }
@@ -257,7 +257,7 @@ function serve(): Promise<{ server: Server; base: string }> {
   return new Promise(r => server.listen(0, 'localhost', () => r({ server, base: `http://localhost:${(server.address() as AddressInfo).port}` })))
 }
 
-test('M5 B: Processos (two pinned groups), Guias and Computador (Pausar ↔ Retomar in one place)', { timeout: 420_000 }, async () => {
+test('M5 B: Processos (two pinned groups), Browser and Computador (Pausar ↔ Retomar in one place)', { timeout: 420_000 }, async () => {
   build()
   const site = await serve()
   const home = mkdtempSync(join(tmpdir(), 'tether-pad-m5-'))
@@ -314,14 +314,14 @@ test('M5 B: Processos (two pinned groups), Guias and Computador (Pausar ↔ Reto
     await until('sorted by name', async () => (await page.evaluate(() => window.__tether.processesPad()))?.sort === 'name')
     samePlace(procsSpot, await spotOf(page, PR), VIEW, 'processes, after the sort')
 
-    // ---- Guias ----
+    // ---- Browser ----
     const BR = shownPad(BROWSER)
     await page.evaluate(() => window.__tether.browserPadOpen())
     await page.waitForSelector(`${BR} .pad-head`)
     await sleep(300)
     const bh = await headOf(page, BR)
     console.log(JSON.stringify({ browser: bh }))
-    assertCoreHead(bh, 'Guias', [SHOW_ALL, BRAKE, 'browser.new-tab'], 'browser')
+    assertCoreHead(bh, 'Browser', [SHOW_ALL, BRAKE, 'browser.new-tab'], 'browser')
     const empty = await spotOf(page, BR)
     assert.equal(empty.label[BRAKE], 'Pausar', 'the same name as the Computador')
     assert.equal(empty.disabled[BRAKE], true, 'nothing to pause: "Pausar" disabled in place')
@@ -354,7 +354,7 @@ test('M5 B: Processos (two pinned groups), Guias and Computador (Pausar ↔ Reto
     samePlace(paused, await spotOf(page, BR), BRAKE, 'browser, resumed')
 
     // A filter: "Mostrar todas" comes alive in place, and clears it.
-    await page.locator(`${BR} [data-agent="${sonda}"] .ab-more`).first().click()
+    await page.locator(`${BR} .rpad-row[data-key="g:${sonda}"]`).click({ button: 'right' })
     await page.click('#ctx-menu li:has-text("Ver guias do Sonda")')
     await until('the pad filtered', async () => (await page.evaluate(() => window.__tether.browserPad()))?.filter ? true : undefined)
     await page.waitForFunction(s => document.querySelector(s) && !document.querySelector(s)!.disabled, pin(BR, SHOW_ALL))

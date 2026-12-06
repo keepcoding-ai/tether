@@ -22,7 +22,7 @@ export const manifest: ExtensionManifest = {
       optionsOf: p => ({ id: p.id, component: PROCESS_COMPONENT, tabComponent: PROCESS_TAB, title: p.title ?? p.id.slice(PROCESS_PANE_PREFIX.length), params: p.params ?? {} }),
     }],
     commands: [{ command: OPEN_COMMAND, title: 'Processos: abrir a prancheta', category: 'Processos', icon: 'pulse' }],
-    // Below the explorer (order 10) and the browser's "Guias" (order 20) on the left bar.
+    // Below the explorer (order 10) and the browser's "Browser" pad (order 20) on the left bar.
     pads: [{ id: PAD_ID, title: 'Processos', icon: 'pulse', defaultSide: 'left', scope: 'global', order: 30 }],
   },
 }

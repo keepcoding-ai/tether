@@ -1,4 +1,4 @@
-// The browser extension's renderer side (E2): the pad "Guias" (still its empty state, design §5.3) and the `web` pane, the
+// The browser extension's renderer side (E2): the pad "Browser" (the tabs' resources, design §5.3) and the `web` pane, the
 // frame of one tab: a thin bar with the tab's real title and address (from main, never from the page), its state, and the
 // area its surface is tied to (`ui.surfaces.attach`). A new tab enters the Browser desk as a tab behind the others, never
 // the active one (§5.2), next to its owner's other tabs. After a restart the panes come back from layout.json without loading
@@ -24,17 +24,21 @@
 // is a native view: nothing in the interface can draw over it), with the agent's message, an optional note for the agent, and
 // "Não consigo ajudar" / "Pronto, devolver"; the pane gets a frame in the attention colour. Collapsed (per request), the card
 // disappears and the owner pill ("▾ ver pedido" / "▴") brings it back.
-// E11: the pad "Guias" (pad-rules.ts): every tab by agent, the ones with the person on top, a click goes to where the tab is (its
-// desk), the controls (pause / resume / close, all or one agent's, the ended agents'), the number on the icon, and "Ver guias do
-// ‹agente›" in the agent pane's tab menu.
-// The tab is the core's: renderer/web-tab.ts says what it shows (the favicon, the owner, the activity); its menu
-// and each row of the pad offer the same per-tab actions (tab-actions.ts), run by `runTabAction`.
+// E11, R3: the pad "Browser" wears the agent-resources mold (app/renderer/resource-pad.ts, resource-adapter.ts): every tab by
+// agent, open ones first, then the closed history, the reserve in its Lixeira; a click goes to where an open tab is (its desk) or
+// reopens a closed one, a right-click gives the tab's (or the agent group's) menu; the header's menu keeps the controls (pause /
+// resume all, the ended agents' tabs, logins), the number on the icon, and "Ver guias do ‹agente›" in the agent pane's tab menu.
+// The tab is the core's: renderer/web-tab.ts says what it shows (the favicon, the owner, the activity); its menu (also the
+// right-click of an open tab's row in the pad) offers the per-tab actions (tab-actions.ts), run by `runTabAction`.
 import type { GroupPanelPartInitParameters, IContentRenderer, IDockviewPanel } from 'dockview-core'
 import { type ActionBar, createActionBar } from '../../app/renderer/action-bar.ts'
 import type { Target } from '../../app/renderer/create.ts'
 import type { AttentionHandle, ContextMenuEntry, ContextMenuSurface, PadHost, PadView, SurfaceBinding, TetherUi } from '../../app/renderer/ext-api.ts'
 import { icon, type IconName } from '../../app/renderer/icons.ts'
 import { identityMark } from '../../app/renderer/agent-identity.ts'
+import { createResourcePad, type ResourcePad } from '../../app/renderer/resource-pad.ts'
+import type { ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
+import type { ResourceCounts } from '../../app/shared/resource-life.ts'
 import { identityOf, type Identity } from '../../app/renderer/agent-identity-rules.ts'
 import { factsOf } from '../../app/renderer/surface-host.ts'
 import { hostVisible } from '../../app/shared/surface-panel-rules.ts'
@@ -50,19 +54,21 @@ import {
 } from './files-rules.ts'
 import type { DialogSpec } from '../../app/shared/dialog.ts'
 import {
-  ACTION_FRESH_MS as PAD_ACTION_FRESH_MS, type ActionKind, brakeableIds, buildPad, CLOSED_SECTION_KEY, withPersonAgent, groupHead, hostOf, isEnded, type LastAction, logoutDialog, type MainAgentView, oldestAsking,
-  PAD_ACTIVE, PAD_CLOSE_ALL_ENDED, PAD_ENDED, PAD_NONE_OF_AGENT, PAD_WITH_YOU, type PadAgentInfo, padBadge, type PadGroup, type PadGroupMenuId, padGroupMenu,
-  padGroupMenuRowId, padMenu, type PadMenuId, type PadModel, padOnlyAgent, padSections, type PadSectionId, padSeeAgent, type PadTab, type PadViewState, padViewStateOf, padWhere,
-  paneInBrowserDesk, pillBadgeCount, resolveAgent, rowStateText, shortAddress, toggleCollapsed,
+  ACTION_FRESH_MS as PAD_ACTION_FRESH_MS, brakeableIds, buildPad, endedTabIds, withPersonAgent, type LastAction, logoutDialog, type MainAgentView, oldestAsking,
+  PAD_ENDED_MARK, PAD_NONE_OF_AGENT, PAD_WITH_YOU, type PadAgentInfo, padBadge, type PadGroup, type PadGroupMenuId, padGroupMenu,
+  padGroupMenuRowId, padMenu, type PadMenuId, type PadModel, padOnlyAgent, padSeeAgent, type PadTab,
+  paneInBrowserDesk, pillBadgeCount, resolveAgent, shortAddress,
 } from './pad-rules.ts'
-import { type ClosedTab, closedByText, closedGroups, PAD_CLEAR_CLOSED, PAD_CLOSED, PAD_REOPEN } from './closed-rules.ts'
+import { type ClosedTab, PAD_REOPEN } from './closed-rules.ts'
+import { padGroupActions, padRowAct, padRowActions } from './pad-row-actions.ts'
+import { BROWSER_WORDS, browserAdapter, closedRecord, openRecord, RecordSync, tabIdOfRecord } from './resource-adapter.ts'
 import { DESK_ID, DESK_TITLE, NEW_TAB_COMMAND_ID, PAD_ID, WEB_COMPONENT, WEB_PANE_PREFIX, WEB_TAB, manifest } from './manifest.ts'
 import { EMPTY_DESK_ADDRESS_HINT, EMPTY_DESK_ADDRESS_LABEL, EMPTY_DESK_NEW_TAB, EMPTY_DESK_SUBMIT, EMPTY_DESK_SUBTITLE, EMPTY_DESK_TITLE, submitFromEmptyDesk } from './empty-rules.ts'
-import { BAD_ADDRESS, EDIT_ADDRESS, EDIT_ADDRESS_HINT, NEW_TAB, PAD_MINE, PERSON_NAME, PERSON_TITLE } from './rules.ts'
+import { BAD_ADDRESS, EDIT_ADDRESS, EDIT_ADDRESS_HINT, NEW_TAB, PERSON_TITLE } from './rules.ts'
 import { BACK, CRASH_BROWSER, CRASH_GONE, CRASH_HUNG, CRASH_PAUSED, CRED_NOT_KEPT, debugOn, displayUrl, EMPTY_HELP, EMPTY_TITLE, FORWARD, LOADING, NOT_LOADED, OFF_ACTION, offHelpFor, ownerChip, ownerHue, PROFILE_ACTION, PROFILE_OPEN, SETTINGS_ENTRY, PROFILE_OPTION, PROFILE_OPTION_HINT, PROFILE_OPTION_LABEL, READ_ONLY_ADDRESS, RELOAD, REOPEN, serveModeOf, shortName, type ServeMode, TAB_FACTS, TAB_INFO_BUTTON, TAB_INFO_NONE, TAB_INFO_TITLE, type TabFactId } from './rules.ts'
 import { browserEmbeds, type NewTabOutcome } from './renderer/embed.ts'
 import { ownerLabelOf, webTab } from './renderer/web-tab.ts'
-import { addressText, insertIndex, isPersonOwned, savedOf, savedTabOf, tabPlaceBesideOwner, type SavedTab, type TabGroup, type TabInfo } from './tab-rules.ts'
+import { addressText, insertIndex, isPersonOwned, PERSON_OWNER, savedOf, savedTabOf, tabPlaceBesideOwner, type SavedTab, type TabGroup, type TabInfo } from './tab-rules.ts'
 import { browserTabDesk } from '../../app/renderer/door/agent-birth-rules.ts'
 import { PAGE_DIALOG_CANCEL, PAGE_DIALOG_FIELD, PAGE_DIALOG_OK, type PageDialogAsk, pageDialogHead } from './page-rules.ts'
 import {
@@ -80,24 +86,12 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
 }
 
 const paneIdOf = (tabId: string): string => `${WEB_PANE_PREFIX}${tabId}`
-/** Dresses a chip with its owner's colour (the hue only; the theme gives saturation and lightness) and its name. */
-function dressChip(chip: HTMLElement, slotId: string | undefined, agent: { name: string; alive: boolean } | undefined): void {
-  const c = ownerChip(agent)
-  chip.textContent = slotId ? c.text : ''
-  chip.dataset.ended = c.ended ? 'true' : 'false'
-  chip.dataset.person = isPersonOwned(slotId) ? 'true' : 'false'
-  chip.style.setProperty('--br-hue', String(slotId ? ownerHue(slotId) : 0))
-  chip.title = isPersonOwned(slotId) ? PERSON_TITLE : agent ? (c.ended ? c.text : `Agente: ${agent.name}`) : ''
-}
 /** How long the tab's dot stays lit after the agent's last command. */
 const ACTIVE_MS = 1500
 /** The plain names of the browser's bars, by their menu (the quick-actions screen lists the surfaces by these). */
 const BAR_NAMES: Readonly<Record<string, string>> = {
   nav: 'Navegador: navegação',
   bar: 'Navegador: ações',
-  'pad-tab': 'Navegador: ações da guia',
-  'pad-ended': 'Navegador: agentes encerrados',
-  'pad-closed': 'Navegador: guias fechadas',
 }
 /** The menu of an action bar's "⋮" (and of its pinned groups): the bar's surface, without the strip, the rows' pins as the preset. */
 const barMenu = (menu: string): ContextMenuSurface => ({ menu, label: BAR_NAMES[menu] ?? 'Navegador: ações', strip: false, preset: true })
@@ -131,13 +125,13 @@ export function activate(ui: TetherUi): IDisposable[] {
   let persistentLogins = true
 
   /**
-   * The pad's empty state: the classic centered block (icon in a box, title, one line), shorter when "Fechadas" follow it. Mode `off` keeps its message and the one button that turns the browser on;
-   * `perProfile` adds the hint and a button that opens the profiles; `all` shows neither.
+   * The pad's empty state while no tab is open: the classic centered block (icon in a box, title, one line), above the list of
+   * closed tabs when there are any. Mode `off` keeps its message and the one button that turns the browser on; `perProfile`
+   * adds the hint and a button that opens the profiles; `all` shows neither.
    */
-  const drawEmpty = (root: HTMLElement, withClosed: boolean): void => {
+  const drawEmpty = (root: HTMLElement): void => {
     const box = el('div', 'br-empty')
     box.dataset.state = 'empty'
-    if (withClosed) box.dataset.withClosed = ''
     const art = el('div', 'br-empty-art')
     art.append(icon('globe-simple'))
     box.append(art, el('h3', 'br-empty-title', EMPTY_TITLE), el('p', 'br-empty-help', EMPTY_HELP))
@@ -156,7 +150,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     root.replaceChildren(box)
   }
 
-  // ---- E11: the pad's list ----
+  // ---- E11: the pad's tabs ----
   /** The agent whose tabs the pad shows alone ("Ver guias do ‹agente›"); undefined: all. */
   let padFilter: string | undefined
   /** The agents' last action per tab, from the gatekeeper's activity events. */
@@ -287,12 +281,14 @@ export function activate(ui: TetherUi): IDisposable[] {
   const padMenuEntries = (): ContextMenuEntry[] => {
     const tabs = padTabs()
     const run = (id: PadMenuId): void => {
-      if (id === 'show-all') { padFilter = undefined; refreshPad() }
+      if (id === 'show-all') showAll()
+      else if (id === 'close-ended') closeTabs(endedTabIds(buildPad(tabs, agentInfo)), 'cleanup')
+      else if (id === 'release-closed') void ipc.invoke('releaseAllClosed').catch(() => {})
       else if (id === 'pause-all') void ipc.invoke('pauseTabs', brakeableIds(tabs, agentInfo))
       else if (id === 'resume-all') void ipc.invoke('resumeTabs', tabs.filter(t => t.control === 'paused').map(t => t.tabId))
       else void confirmLogout()
     }
-    const entries = padMenu(buildPad(tabs, agentInfo), padFilter !== undefined).map((i): ContextMenuEntry => i === 'sep' ? i : {
+    const entries = padMenu(buildPad(tabs, agentInfo), padFilter !== undefined, closedList.length).map((i): ContextMenuEntry => i === 'sep' ? i : {
       id: `browser.${i.id}`, icon: i.icon, label: i.label, run: () => run(i.id),
       ...(i.slot ? { slot: `browser.${i.slot}` } : {}), ...(i.tip ? { tip: i.tip } : {}),
       ...(i.pin ? { pin: i.pin } : {}), ...(i.disabled ? { disabled: true } : {}), ...(i.danger ? { danger: true } : {}),
@@ -323,176 +319,20 @@ export function activate(ui: TetherUi): IDisposable[] {
     })
   }
 
-  /** The action bars drawn in each pad root: the pad redraws by replacing children, so the bars (each with a ResizeObserver) are let go first. */
-  const barsOf = new WeakMap<HTMLElement, ActionBar[]>()
-  const disposeBars = (root: HTMLElement): void => { for (const b of barsOf.get(root) ?? []) b.dispose(); barsOf.delete(root) }
-  /**
-   * The "⋮" of a tab's bar: the menu the tab's own context menu shows (the type's rows and the core's), without the strip of
-   * pins; a pane with no menu of its own yet keeps the bar's rows.
-   */
-  const wholeTabMenu = (paneId: string, entries: () => ContextMenuEntry[]): ContextMenuEntry[] => {
-    const all = ui.panes.tabMenuEntries(paneId)
-    return all.length > 0 ? all : entries()
-  }
-  /** An action bar drawn in `root`, let go at the root's next redraw. `paneId`: the bar belongs to that tab, so its "⋮" opens the tab's whole menu. */
-  const barIn = (root: HTMLElement, label: string, menu: string, entries: () => ContextMenuEntry[], paneId?: string): HTMLElement => {
-    const b = createActionBar({ entries, label, surface: { id: `ext:browser:${menu}`, label: BAR_NAMES[menu] ?? 'Navegador: ações' }, openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? (paneId ? wholeTabMenu(paneId, entries) : entries()), opener, barMenu(menu)) })
-    const bars = barsOf.get(root) ?? []
-    barsOf.set(root, bars)
-    bars.push(b)
-    return b.element
-  }
-
-  // ---- collapsing groups: kept in the pad's own state (layout.json), shared by its views ----
-  let viewState: PadViewState = { collapsed: [], closedCollapsed: [] }
-  let viewStateSeeded = false
-  const toggleGroup = (key: string, closed = false): void => {
-    viewState = closed
-      ? { ...viewState, closedCollapsed: toggleCollapsed(viewState.closedCollapsed, key) }
-      : { ...viewState, collapsed: toggleCollapsed(viewState.collapsed, key) }
-    for (const p of pads) p.persist()
-    refreshPad()
-  }
-  /**
-   * A group's header that folds: the caret and the header's free area toggle it; its own buttons (the chip, the action bar) keep
-   * their clicks.
-   */
-  const foldable = (head: HTMLElement, collapsed: boolean, name: string, toggle: () => void): HTMLElement => {
-    const caret = el('button', 'br-pad-caret')
-    caret.type = 'button'
-    caret.dataset.action = 'toggle-group'
-    caret.append(icon(collapsed ? 'caret-right' : 'caret-down'))
-    caret.setAttribute('aria-expanded', String(!collapsed))
-    const label = collapsed ? `Expandir ${name}` : `Recolher ${name}`
-    caret.title = label
-    caret.setAttribute('aria-label', label)
-    caret.addEventListener('click', ev => { ev.stopPropagation(); toggle() })
-    head.dataset.fold = 'true'
-    head.addEventListener('click', ev => { if (!(ev.target as HTMLElement).closest('button, .action-bar')) toggle() })
-    return caret
-  }
-
-  const drawList = (root: HTMLElement, model: PadModel): void => {
-    const now = Date.now()
-    const bar = (label: string, menu: string, entries: () => ContextMenuEntry[], paneId?: string): HTMLElement => barIn(root, label, menu, entries, paneId)
-    const list = el('div', 'br-pad-list')
-    list.dataset.state = 'list'
-    if (padFilter !== undefined) {
-      const f = el('div', 'br-pad-filter', padOnlyAgent(agentName(padFilter)))
-      f.dataset.role = 'filter'
-      list.append(f)
-      if (model.total === 0) list.append(el('p', 'br-empty-help', PAD_NONE_OF_AGENT))
-    }
-
-    const row = (tab: PadTab, section: PadSectionId): HTMLElement => {
-      const owner = agentInfo(tab.ownerSlotId)
-      const name = shortName(owner?.name)
-      const control = controls.get(tab.tabId)?.control ?? tab.control
-      const paneId = paneIdOf(tab.tabId)
-      const r = el('div', 'br-pad-row')
-      r.dataset.tab = tab.tabId
-      r.dataset.control = control
-      const open = el('button', 'br-pad-open')
-      open.type = 'button'
-      open.dataset.action = 'open-tab'
-      const where = el('span', 'br-pad-addrline')
-      where.append(el('span', 'br-pad-addr', shortAddress(tab.url)))
-      if (tab.place && tab.place !== DESK_TITLE) { const w = el('span', 'br-pad-place', padWhere(tab.place)); w.dataset.role = 'place'; where.append(w) }
-      open.append(el('span', 'br-pad-title', tab.title || shortAddress(tab.url) || 'Guia'), where)
-      const foot = el('div', 'br-pad-foot')
-      const text = el('span', 'br-pad-foot-text')
-      const state = rowStateText(section, { control, asking: tab.asking, expired: tab.expired, ended: isEnded(owner), name, url: tab.url, ...(actions.get(tab.tabId) ? { action: actions.get(tab.tabId)! } : {}), now })
-      if (state) { const s = el('span', 'br-pad-state', state); s.dataset.role = 'state'; text.append(s) }
-      else r.dataset.bare = 'true' // no state phrase: the bar shares the address line instead of taking a third one
-      foot.append(text, bar('Ações da guia', 'pad-tab', () => tabMenuEntries(paneId), paneId))
-      r.append(open, foot)
-      // The whole row reveals the tab (the bar's buttons stop their own clicks); right-click opens the tab's menu.
-      r.addEventListener('click', () => ui.panes.reveal(paneId))
-      r.addEventListener('contextmenu', ev => { ev.preventDefault(); ui.panes.showTabMenu(paneId, ev.clientX, ev.clientY) })
-      return r
-    }
-
-    const sections = padSections(model)
-    const title = (text: string): HTMLElement => el('h4', 'br-pad-head', text)
-    const group = (g: PadGroup, section: PadSectionId): HTMLElement => {
-      const folded = groupHead(g, viewState.collapsed.includes(g.slotId))
-      const box = el('div', 'br-pad-group')
-      box.dataset.agent = g.slotId
-      box.dataset.ended = g.ended ? 'true' : 'false'
-      box.dataset.collapsed = String(folded.collapsed)
-      const head = el('div', 'br-pad-ghead')
-      const caret = foldable(head, folded.collapsed, `as guias do ${g.name}`, () => toggleGroup(g.slotId))
-      const chip = el('button', 'br-web-owner br-pad-agent')
-      chip.type = 'button'
-      chip.dataset.action = 'focus-agent'
-      dressChip(chip, g.slotId, agentInfo(g.slotId) ?? { name: g.name, alive: false })
-      // The ended section already says it: the chip is the short name alone.
-      if (g.ended || !chip.textContent) chip.textContent = g.name
-      // The group's agent: [engine icon] [emblem or letter] before its name.
-      const pair = ownerIdentity(g.slotId)
-      if (pair) chip.prepend(identityMark({ ...pair, name: g.name }))
-      chip.addEventListener('click', () => { ui.agents.focus(g.slotId) })
-      const count = el('span', 'br-pad-count', String(g.tabs.length))
-      count.dataset.role = 'count'
-      head.append(caret, chip, count)
-      if (folded.attention) {
-        const attn = el('span', 'br-pad-attn')
-        attn.dataset.role = 'attention'
-        const tip = `${g.asking} ${g.asking === 1 ? 'guia pede' : 'guias pedem'} sua ajuda`
-        attn.title = tip
-        attn.setAttribute('aria-label', tip)
-        head.append(attn)
-      }
-      head.append(bar(`Ações do ${g.name}`, 'pad-agent', () => groupMenuEntries(g)))
-      box.append(head, ...(folded.collapsed ? [] : g.tabs.map(t => row(t, section))))
-      return box
-    }
-    // Her own tabs first: what she opened herself, no agent behind.
-    if (sections.mine.length > 0) {
-      const sec = el('section', 'br-pad-section')
-      sec.dataset.section = 'mine'
-      sec.append(title(`${PAD_MINE} (${sections.mine.length})`), ...sections.mine.map(t => row(t, 'mine')))
-      list.append(sec)
-    }
-    if (sections.withPerson.length > 0) {
-      const sec = el('section', 'br-pad-section')
-      sec.dataset.section = 'user'
-      sec.append(title(`${PAD_WITH_YOU} (${sections.withPerson.length})`), ...sections.withPerson.map(t => row(t, 'user')))
-      list.append(sec)
-    }
-    if (sections.active.length > 0) {
-      const sec = el('section', 'br-pad-section')
-      sec.dataset.section = 'active'
-      sec.append(title(PAD_ACTIVE), ...sections.active.map(g => group(g, 'active')))
-      list.append(sec)
-    }
-    if (sections.ended.length > 0) {
-      const sec = el('section', 'br-pad-section')
-      sec.dataset.section = 'ended'
-      const head = el('div', 'br-pad-sechead')
-      const closeAll = (): ContextMenuEntry[] => [{ id: 'browser.close-all-ended', icon: 'x', label: PAD_CLOSE_ALL_ENDED, danger: true, pin: 'primary', run: () => closeTabs(sections.endedIds, 'cleanup') }]
-      head.append(title(`${PAD_ENDED} (${sections.endedIds.length})`), bar('Ações das guias de agentes encerrados', 'pad-ended', closeAll))
-      sec.append(head, ...sections.ended.map(g => group(g, 'ended')))
-      list.append(sec)
-    }
-    root.replaceChildren(list)
-  }
+  // ---- the pad "Browser": the agent-resources mold (app/renderer/resource-pad.ts) over the tabs' lifecycle ----
+  // The open tabs are `active` records, the closed history `closed` ones, the reserve the mold's Lixeira (resource-adapter.ts).
+  // Cost: the mold holds only the rows in view, and a change reaches it as one record (it leaves a record that shows the same
+  // alone). The closed records are rebuilt only when the history changes (or the agent filter), the open ones (a few dozen) at
+  // each refresh; a hidden pad gets nothing and catches up once when it shows. Clicks and right-clicks are delegated: one
+  // listener per pad, none per row.
 
   // ---- E13: "Baixados" (design §4.3, §12a): by agent, name, size, when, and "Mostrar na pasta" ----
   let downloadsList: DownloadEntry[] = []
-  /** The one text button left in the pad: a downloaded file's "Mostrar na pasta". */
-  const showButton = (text: string, onClick: () => void): HTMLButtonElement => {
-    const b = el('button', 'br-pad-btn', text)
-    b.type = 'button'
-    b.dataset.action = 'show-in-folder'
-    b.addEventListener('click', () => onClick())
-    return b
-  }
-  const drawDownloads = (root: HTMLElement): void => {
+  const drawDownloads = (host: HTMLElement): void => {
     const shown = padFilter === undefined ? downloadsList : downloadsList.filter(d => d.slotId === padFilter)
-    if (shown.length === 0) return
+    if (shown.length === 0) { host.replaceChildren(); return }
     const now = Date.now()
-    const sec = el('section', 'br-pad-section br-pad-downloads')
+    const sec = el('section', 'br-pad-downloads')
     sec.dataset.section = 'downloads'
     sec.append(el('h4', 'br-pad-head', `${PAD_DOWNLOADS} (${shown.length})`))
     for (const g of downloadGroups(shown)) {
@@ -500,21 +340,78 @@ export function activate(ui: TetherUi): IDisposable[] {
       group.dataset.agent = g.slotId
       group.append(el('div', 'br-pad-dagent', agentName(g.slotId)))
       for (const f of g.files) {
-        const r = el('div', 'br-pad-row br-pad-drow')
+        const r = el('div', 'br-pad-drow')
         r.dataset.name = f.name
         const text = el('span', 'br-pad-dtext')
         text.append(el('span', 'br-pad-title', f.name), el('span', 'br-pad-addr', `${formatBytes(f.bytes)} · ${whenText(f.at, now)}`))
-        r.append(text, showButton(PAD_SHOW_IN_FOLDER, () => { void ipc.invoke('showDownload', f.slotId, f.name).catch(() => {}) }))
+        const show = el('button', 'br-pad-btn', PAD_SHOW_IN_FOLDER)
+        show.type = 'button'
+        show.dataset.action = 'show-in-folder'
+        show.addEventListener('click', () => { void ipc.invoke('showDownload', f.slotId, f.name).catch(() => {}) })
+        r.append(text, show)
         group.append(r)
       }
       sec.append(group)
     }
-    const host = root.querySelector('.br-pad-list') ?? root
-    host.append(sec)
+    host.replaceChildren(sec)
   }
-  // ---- "Fechadas": the closed history by agent, each with "Reabrir", and "Limpar histórico" ----
+  const downloadsSignature = (): string => {
+    const now = Date.now()
+    return JSON.stringify([padFilter, downloadsList.map(d => [d.slotId, d.name, d.bytes, whenText(d.at, now)])])
+  }
+
+  // ---- the records ----
   let closedList: ClosedTab[] = []
-  const closedOwnerName = (slotId: string, kept: string): string => isPersonOwned(slotId) ? PERSON_NAME : shortName(ui.agents.get(slotId)?.name || slots.get(slotId)?.name || ((n) => n !== slotId ? n : kept || n)(ui.agents.nameOf(slotId)))
+  let closedRecords: ResourceRecord[] = []
+  /** Bumped when the closed records change (the history, the filter): a pad pushes them again only then. */
+  let closedVersion = 0
+  /** Bumped when an agent's name or life changes: a pad relabels its groups only then. */
+  let labelsVersion = 0
+  /** When the pad first knew each open tab: its place among the open ones (a tab has no time of its own). */
+  const seenAt = new Map<string, number>()
+  /** The owners' names the closed history kept (an agent may be gone when the person reads it). */
+  const keptNames = new Map<string, string>()
+  const ownerEnded = (slotId: string): boolean => { const a = agentInfo(slotId); return a ? !a.alive : slotsKnown }
+  /** A group's name: the agent's short name, "· encerrado" when it ended; "Com você" for the person's own tabs (first). */
+  const ownerLabel = (slotId: string): string => {
+    if (isPersonOwned(slotId)) return PAD_WITH_YOU
+    const name = shortName(ui.agents.get(slotId)?.name || slots.get(slotId)?.name || keptNames.get(slotId) || agentInfo(slotId)?.name || 'Agente')
+    return ownerEnded(slotId) ? `${name} · ${PAD_ENDED_MARK}` : name
+  }
+  const setClosed = (list: ClosedTab[]): void => {
+    closedList = list
+    for (const c of list) if (c.ownerName) keptNames.set(c.ownerSlotId, c.ownerName)
+    closedRecords = list.map(closedRecord)
+    closedVersion++
+    refreshPad()
+  }
+  const shownClosed = (): ResourceRecord[] => (padFilter === undefined ? closedRecords : closedRecords.filter(r => r.owner === padFilter))
+  /** The open tabs the pad knows (every pane, loaded or not): the header's active count. */
+  const openTotal = (): number => { let n = 0; for (const p of panels.values()) if (p.saved) n++; return n }
+  const openRecords = (): ResourceRecord[] => {
+    const now = Date.now()
+    const out: ResourceRecord[] = []
+    const live = new Set<string>()
+    for (const p of panels.values()) {
+      const t = p.padTab()
+      if (!t) continue
+      live.add(t.tabId)
+      let at = seenAt.get(t.tabId)
+      if (at === undefined) seenAt.set(t.tabId, at = now)
+      if (padFilter !== undefined && t.ownerSlotId !== padFilter) continue
+      const action = actions.get(t.tabId)
+      const where = t.place && t.place !== DESK_TITLE ? { where: t.place } : {}
+      out.push(openRecord(t, { seenAt: at, ownerName: agentName(t.ownerSlotId), ended: ownerEnded(t.ownerSlotId), ...(action ? { action } : {}), ...where, now }))
+    }
+    for (const id of seenAt.keys()) if (!live.has(id)) seenAt.delete(id)
+    return out
+  }
+  /** The main's numbers of the lifecycle (closed, reserved), from its `resources` event; the active one is the pad's own. */
+  let mainCounts: ResourceCounts | undefined
+  const setMainCounts = (c: ResourceCounts): void => { mainCounts = c; for (const p of pads) p.setCounts(c) }
+  const adapter = browserAdapter(ipc.proxy(), openTotal)
+
+  // ---- the gestures ----
   const reopenClosed = async (id: string): Promise<void> => {
     const info = await ipc.invoke('reopenClosed', id).catch(() => null)
     if (!info) return
@@ -525,75 +422,54 @@ export function activate(ui: TetherUi): IDisposable[] {
     }
     show(20)
   }
-  const drawClosed = (root: HTMLElement): void => {
-    const shown = padFilter === undefined ? closedList : closedList.filter(c => c.ownerSlotId === padFilter)
-    if (shown.length === 0) return
-    const now = Date.now()
-    const sectionFolded = viewState.closedCollapsed.includes(CLOSED_SECTION_KEY)
-    const sec = el('section', 'br-pad-section br-pad-closed')
-    sec.dataset.section = 'closed'
-    sec.dataset.collapsed = String(sectionFolded)
-    const head = el('div', 'br-pad-sechead')
-    const clear = (): ContextMenuEntry[] => [{ id: 'browser.clear-closed', icon: 'trash', label: PAD_CLEAR_CLOSED, danger: true, pin: 'icon', run: () => { void ipc.invoke('clearClosed').catch(() => {}) } }]
-    head.append(
-      foldable(head, sectionFolded, 'as guias fechadas', () => toggleGroup(CLOSED_SECTION_KEY, true)),
-      el('h4', 'br-pad-head', `${PAD_CLOSED} (${shown.length})`),
-      barIn(root, 'Ações das guias fechadas', 'pad-closed', clear),
-    )
-    sec.append(head)
-    if (!sectionFolded) {
-      for (const g of closedGroups(shown)) {
-        const folded = viewState.closedCollapsed.includes(g.slotId)
-        const name = closedOwnerName(g.slotId, g.name)
-        const box = el('div', 'br-pad-group')
-        box.dataset.agent = g.slotId
-        box.dataset.collapsed = String(folded)
-        const ghead = el('div', 'br-pad-ghead')
-        const who = el('span', 'br-pad-dagent', name)
-        const count = el('span', 'br-pad-count', String(g.items.length))
-        count.dataset.role = 'count'
-        ghead.append(foldable(ghead, folded, `as guias fechadas do ${name}`, () => toggleGroup(g.slotId, true)), who, count)
-        box.append(ghead)
-        if (!folded) {
-          for (const c of g.items) {
-            const r = el('div', 'br-pad-row br-pad-drow br-pad-crow')
-            r.dataset.closed = c.id
-            const text = el('span', 'br-pad-dtext')
-            text.append(el('span', 'br-pad-title', c.title || shortAddress(c.url) || 'Guia'), el('span', 'br-pad-addr', `${shortAddress(c.url)} · ${closedByText(c.by)} · ${whenText(c.closedAt, now)}`))
-            text.title = addressText(c.url)
-            const b = el('button', 'br-pad-btn', PAD_REOPEN)
-            b.type = 'button'
-            b.dataset.action = 'reopen-closed'
-            b.addEventListener('click', () => { void reopenClosed(c.id) })
-            r.append(text, b)
-            box.append(r)
-          }
-        }
-        sec.append(box)
-      }
+  /**
+   * A click (or Enter) on a row: its "✕" closes the tab (asking first when the agent is mid-task), its "⋯" opens the tab's menu
+   * (the right-click's); elsewhere an open tab is shown where it is (its desk), a closed one is opened again ("Reabrir" too).
+   * A menu's place is read in the click, before anything is written.
+   */
+  const activateRecord = (r: ResourceRecord, target: EventTarget | null): boolean => {
+    const hit = padRowAct(target)
+    const tabId = tabIdOfRecord(r.id)
+    if (tabId && hit?.act === 'close') void runTabAction('close', tabId)
+    else if (tabId && hit?.act === 'menu') { const b = hit.el.getBoundingClientRect(); ui.panes.showTabMenu(paneIdOf(tabId), b.left, b.bottom) }
+    else if (tabId) ui.panes.reveal(paneIdOf(tabId))
+    else void reopenClosed(r.id)
+    return true
+  }
+  /** An agent's group as the menus see it (its open tabs); none for the person's own or an agent with no open tab. */
+  const padGroupOf = (owner: string): PadGroup | undefined => (isPersonOwned(owner) ? undefined : buildPad(padTabs(), agentInfo).groups.find(x => x.slotId === owner))
+  /** A click on a group's header: its "⋯" opens the agent's menu, its name goes to the agent; elsewhere the group folds. */
+  const activateGroup = (owner: string, target: EventTarget | null): boolean => {
+    const hit = padRowAct(target)
+    if (hit?.act === 'group-menu') {
+      const g = padGroupOf(owner)
+      if (g) { const b = hit.el.getBoundingClientRect(); ui.menus.context(b.left, b.bottom, groupMenuEntries(g), hit.el) }
+      return true
     }
-    const host = root.querySelector('.br-pad-list') ?? root
-    host.append(sec)
+    if ((target as Element | null)?.closest?.('.rpad-owner') && !isPersonOwned(owner) && ui.agents.get(owner)) { ui.agents.focus(owner); return true }
+    return false
   }
-  const drawPad = (root: HTMLElement): void => {
-    disposeBars(root)
-    const all = padModel()
-    if (all.total === 0) drawEmpty(root, (padFilter === undefined ? closedList : closedList.filter(c => c.ownerSlotId === padFilter)).length > 0)
-    else drawList(root, padFilter === undefined ? all : padModel(padFilter))
-    drawClosed(root)
-    drawDownloads(root)
+  const groupActions = padGroupActions({ agentName, known: owner => ui.agents.get(owner) !== undefined })
+  /** The right-click of a row: an open tab's own menu, a closed tab's "Reabrir", an agent group's menu. */
+  const onPadContext = (ev: MouseEvent): void => {
+    const key = (ev.target as Element).closest<HTMLElement>('.rpad-row')?.dataset.key
+    if (!key) return
+    if (key.startsWith('g:')) {
+      const owner = key.slice(2)
+      const g = padGroupOf(owner)
+      if (!g) return
+      ev.preventDefault()
+      ui.menus.context(ev.clientX, ev.clientY, groupMenuEntries(g))
+    } else if (key.startsWith('r:')) {
+      ev.preventDefault()
+      const id = key.slice(2)
+      const tabId = tabIdOfRecord(id)
+      if (tabId) ui.panes.showTabMenu(paneIdOf(tabId), ev.clientX, ev.clientY)
+      else ui.menus.context(ev.clientX, ev.clientY, [{ id: 'browser.reopen-closed', icon: 'arrow-counter-clockwise', label: PAD_REOPEN, run: () => { void reopenClosed(id) } }])
+    }
   }
+
   const pads = new Set<Pad>()
-  /** A signature of everything the list writes, so a redraw only follows a real change. */
-  const padSignature = (): string => {
-    const now = Date.now()
-    const tabs = padTabs()
-    return JSON.stringify([
-      padFilter, serveMode(), persistentLogins, downloadsList.map(d => [d.slotId, d.name, d.bytes, whenText(d.at, now)]), viewState,
-      closedList.map(c => [c.id, c.title, c.ownerSlotId, closedOwnerName(c.ownerSlotId, c.ownerName), whenText(c.closedAt, now)]),
-      tabs.map(t => [t.tabId, actionState(t.tabId), t.ownerSlotId, t.title, shortAddress(t.url), t.control, t.asking, t.expired, t.place, agentInfo(t.ownerSlotId), (() => { const a = actions.get(t.tabId); return a && now - a.at <= PAD_ACTION_FRESH_MS ? [a.kind, hostOf(t.url)] : 0 })()]),
-    ])
-  }
   let lastBadge: ReturnType<typeof padBadge>
   let refreshQueued = false
   /** The pad's views and the icon's number follow what changed (coalesced: many events arrive together). */
@@ -605,53 +481,140 @@ export function activate(ui: TetherUi): IDisposable[] {
       const badge = padBadge(padModel())
       lastBadge = badge
       ui.pads.setBadge(PAD_ID, badge)
-      const sig = padSignature()
-      if (sig !== drawnSignature) {
-        drawnSignature = sig
-        for (const p of pads) p.redraw()
-      }
+      for (const p of pads) p.refresh()
     }, 0)
   }
-  let drawnSignature = ''
+  const relabelPads = (): void => { labelsVersion++; refreshPad() }
   /** Set while the extension itself opens the pad ("Ver guias do ‹agente›"): that opening is not a click on the icon. */
   let ownOpen = false
-  /** "Ver guias do ‹agente›": the pad opens with that agent's tabs alone. */
-  function seeAgent(slotId: string): void { padFilter = slotId; ownOpen = true; setTimeout(() => { ownOpen = false }, 300); ui.pads.open(PAD_ID); refreshPad() }
+  /** "Ver guias do ‹agente›": the pad opens with that agent's tabs alone, its group open. */
+  function seeAgent(slotId: string): void {
+    padFilter = slotId
+    closedVersion++
+    ownOpen = true
+    setTimeout(() => { ownOpen = false }, 300)
+    ui.pads.open(PAD_ID)
+    for (const p of pads) p.expand(slotId)
+    refreshPad()
+  }
+  function showAll(): void {
+    padFilter = undefined
+    closedVersion++
+    refreshPad()
+  }
 
   class Pad implements PadView {
     readonly element = el('div', 'br-pad')
+    /** Above the list: the empty state, or the agent filter's line. */
+    private readonly top = el('div', 'br-pad-top')
+    private readonly downloads = el('div', 'br-pad-files')
+    readonly mold: ResourcePad
+    private readonly openSync: RecordSync
+    private readonly closedSync: RecordSync
     private readonly sub: IDisposable
     private readonly host: PadHost
-    constructor(host: PadHost) {
-      this.host = host
-      if (!viewStateSeeded) { viewState = padViewStateOf(host.state); viewStateSeeded = true }
-      this.element.dataset.pad = PAD_ID
-      drawPad(this.element)
-      // The first draw of the header is the core's own, right after the view is created.
-      this.headSig = headSignature()
-      this.sub = ui.settings.onChange('serveToAgents', () => this.redraw())
-      pads.add(this)
-    }
+    private visible = true
+    private stale = true
+    private closedSeen = -1
+    /** How many closed records the list holds now (set when they are pushed). */
+    private closedShown = 0
+    private labelsSeen = 0
+    private openSeen = -1
+    private topSig = ''
+    private filesSig = ''
     /** What the header last drew from menu(): it redraws only when a pin's face, name or enabled state changed. */
     private headSig: string
-    /** The header shows the pinned items of menu(), which follow the same state as the list. */
-    redraw(): void {
-      drawPad(this.element)
+    constructor(host: PadHost) {
+      this.host = host
+      this.element.dataset.pad = PAD_ID
+      this.mold = createResourcePad({
+        adapter, ownerLabel, words: BROWSER_WORDS, initial: host.state, className: 'br-rpad',
+        onStateChange: () => host.persist(),
+        onActivate: activateRecord,
+        onGroupActivate: activateGroup,
+        itemExtra: padRowActions,
+        groupExtra: groupActions,
+        firstOwner: PERSON_OWNER,
+        // The Browser has no detail of its own: a row's gesture goes to the tab (onActivate).
+        renderDetail: () => undefined,
+      })
+      this.openSync = new RecordSync(this.mold)
+      this.closedSync = new RecordSync(this.mold)
+      this.element.append(this.top, this.mold.element, this.downloads)
+      this.element.addEventListener('contextmenu', onPadContext)
+      this.sync()
+      // The first draw of the header is the core's own, right after the view is created.
+      this.headSig = headSignature()
+      this.sub = ui.settings.onChange('serveToAgents', () => { this.topSig = ''; this.refresh() })
+      pads.add(this)
+    }
+    refresh(): void {
+      if (!this.visible) { this.stale = true; return }
+      this.sync()
       const sig = headSignature()
       if (sig === this.headSig) return
       this.headSig = sig
       this.host.menuChanged()
     }
+    private sync(): void {
+      this.stale = false
+      const open = openRecords()
+      this.openSync.sync(open)
+      if (this.closedSeen !== closedVersion) {
+        this.closedSeen = closedVersion
+        const closed = shownClosed()
+        this.closedShown = closed.length
+        this.closedSync.sync(closed)
+      }
+      if (this.labelsSeen !== labelsVersion) {
+        this.labelsSeen = labelsVersion
+        const owners = new Set<string>()
+        for (const r of open) owners.add(r.owner)
+        for (const c of closedList) owners.add(c.ownerSlotId)
+        for (const o of owners) this.mold.relabel(o)
+      }
+      const total = openTotal()
+      if (mainCounts && total !== this.openSeen) { this.openSeen = total; this.mold.setCounts({ ...mainCounts, active: total }) }
+      this.drawTop(open.length, total)
+      const files = downloadsSignature()
+      if (files !== this.filesSig) { this.filesSig = files; drawDownloads(this.downloads) }
+    }
+    /** The empty state while no tab is open (and no filter is on), or the filter's line; the mold's own empty line yields to them. */
+    private drawTop(shownOpen: number, total: number): void {
+      const filtered = padFilter !== undefined
+      const nothing = shownOpen === 0 && this.closedShown === 0
+      const sig = filtered ? `f:${padFilter}:${agentName(padFilter)}:${shownOpen}` : total === 0 ? `e:${serveMode()}` : ''
+      this.element.classList.toggle('is-empty', nothing && !filtered)
+      if (sig === this.topSig) return
+      this.topSig = sig
+      if (filtered) {
+        const f = el('div', 'br-pad-filter', padOnlyAgent(agentName(padFilter)))
+        f.dataset.role = 'filter'
+        this.top.replaceChildren(f, ...(shownOpen === 0 ? [el('p', 'br-empty-help', PAD_NONE_OF_AGENT)] : []))
+      } else if (total === 0) drawEmpty(this.top)
+      else this.top.replaceChildren()
+    }
+    setCounts(c: ResourceCounts): void { this.openSeen = openTotal(); this.mold.setCounts({ ...c, active: this.openSeen }) }
+    expand(owner: string): void { this.mold.expand(owner) }
     menu(): ContextMenuEntry[] { return padMenuEntries() }
-    /** The collapsed groups, kept in layout.json (they survive reopening the pad and the app). */
-    serialize(): PadViewState { return viewState }
-    persist(): void { this.host.persist() }
+    /** The open groups, the sort and the filter (layout.json: they survive reopening the pad and the app). */
+    serialize(): unknown { return this.mold.serialize() }
+    setVisible(visible: boolean): void {
+      this.visible = visible
+      this.mold.setVisible(visible)
+      if (visible && this.stale) this.refresh()
+    }
     focus(): void {
       // The icon was clicked (or the pad opened from the keyboard) with a help request pending: straight to the tab that asks.
       if (!ownOpen && goToOldestAsk()) return
-      this.element.querySelector<HTMLElement>('button')?.focus()
+      this.mold.focus()
     }
-    dispose(): void { this.sub.dispose(); disposeBars(this.element); pads.delete(this) }
+    dispose(): void {
+      this.sub.dispose()
+      this.element.removeEventListener('contextmenu', onPadContext)
+      this.mold.dispose()
+      pads.delete(this)
+    }
   }
 
   /** The live `web` panes by pane id. */
@@ -1622,7 +1585,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     for (const a of list) slots.set(a.slotId, a)
     slotsKnown = true
     for (const p of panels.values()) p.repaintOwner()
-    refreshTabs(); refreshPad()
+    refreshTabs(); relabelPads()
   }).catch(() => {})
   void ipc.invoke('controls').then(list => { for (const v of list) onControl(v) }).catch(() => {})
 
@@ -1678,9 +1641,10 @@ export function activate(ui: TetherUi): IDisposable[] {
   }
   void ipc.invoke('pageDialogOpen').then(list => { for (const a of list) onPageDialog(a) }).catch(() => {})
   void ipc.invoke('downloads').then(list => { downloadsList = list; refreshPad() }).catch(() => {})
-  void ipc.invoke('closedList').then(list => { closedList = list; refreshPad() }).catch(() => {})
+  void ipc.invoke('closedList').then(setClosed).catch(() => {})
+  void ipc.invoke('resourceCounts').then(setMainCounts).catch(() => {})
 
-  void ipc.invoke('status').then(s => { persistentLogins = s.persistentLogins; for (const p of pads) p.redraw(); for (const p of panels.values()) p.paintFacts() })
+  void ipc.invoke('status').then(s => { persistentLogins = s.persistentLogins; refreshPad(); for (const p of panels.values()) p.paintFacts() })
   ui.test.expose('browserPanes', () => [...panels].map(([id, p]) => {
     const q = <T extends HTMLElement = HTMLElement>(sel: string): T | null => p.element.querySelector<T>(sel)
     const owner = q('.br-web-owner')
@@ -1775,37 +1739,34 @@ export function activate(ui: TetherUi): IDisposable[] {
     if (note) note.value = text
     return !!note
   })
-  ui.test.expose('browserPad', () => {
+  /**
+   * The pad as the person sees it: the empty state or the filter's line, the mold's header and the rows it has in the DOM (in
+   * order: a group's name and summary, a record's state, title, address and badge; each row's visible buttons, `acts`), the
+   * icon's number and the downloads.
+   * `resetStats`: the mold's counts of rows created, bound and moved start again from zero after this read.
+   */
+  ui.test.expose('browserPad', (resetStats?: boolean) => {
     const pad = [...pads].find(p => p.element.isConnected)
     if (!pad) return undefined
     const text = (e: Element | null | undefined): string => e?.textContent ?? ''
-    const rowOf = (r: Element) => ({
-      tabId: (r as HTMLElement).dataset.tab ?? '', title: text(r.querySelector('.br-pad-title')), address: text(r.querySelector('.br-pad-addr')),
-      control: (r as HTMLElement).dataset.control ?? '', state: text(r.querySelector('[data-role="state"]')), place: text(r.querySelector('[data-role="place"]')),
-      actions: [...r.querySelectorAll<HTMLButtonElement>('.br-pad-foot .ab-act[data-label]')].map(b => ({ pin: b.dataset.pin ?? '', label: b.dataset.label ?? '' })),
+    const view = pad.mold.testView(resetStats)
+    const acts = (r: HTMLElement | null): string[] => [...(r?.querySelectorAll<HTMLElement>('[data-act]:not([hidden])') ?? [])].map(b => b.dataset.act ?? '')
+    const rows = view.keys.map(key => {
+      const r = pad.element.querySelector<HTMLElement>(`.rpad-row[data-key="${CSS.escape(key)}"]`)
+      return key.startsWith('g:')
+        ? { key, kind: 'group', owner: key.slice(2), name: text(r?.querySelector('.rpad-owner')), summary: text(r?.querySelector('.rpad-summary')), open: r?.classList.contains('is-open') ?? false, agentLink: r?.classList.contains('is-agent') ?? false, acts: acts(r) }
+        : { key, kind: 'item', id: key.slice(2), state: r?.dataset.state ?? '', title: text(r?.querySelector('.rpad-title')), sub: text(r?.querySelector('.rpad-sub')), badge: text(r?.querySelector('.rpad-badge')), acts: acts(r) }
     })
-    const groupOf = (g: HTMLElement) => ({
-      slotId: g.dataset.agent ?? '', ended: g.dataset.ended === 'true', chip: text(g.querySelector('.br-pad-agent')), count: text(g.querySelector('[data-role="count"]')),
-      actions: [...g.querySelectorAll<HTMLButtonElement>('.br-pad-ghead .ab-act[data-label]')].map(b => ({ pin: b.dataset.pin ?? '', label: b.dataset.label ?? '' })),
-      rows: [...g.querySelectorAll('.br-pad-row')].map(rowOf),
-    })
-    const section = (id: string) => pad.element.querySelector<HTMLElement>(`[data-section="${id}"]`)
     return {
-      state: (pad.element.firstElementChild as HTMLElement | null)?.dataset.state ?? '',
-      emptyText: text(pad.element.querySelector('.br-empty-help')),
+      state: pad.element.querySelector('.br-pad-top [data-state="empty"]') ? 'empty' : 'list',
+      emptyText: text(pad.element.querySelector('.br-pad-top .br-empty-help')),
       offShown: !!pad.element.querySelector('[data-role="off"]'),
       filter: text(pad.element.querySelector('[data-role="filter"]')),
-      noneOfAgent: !!pad.element.querySelector('.br-pad-list > .br-empty-help'),
-      mine: [...pad.element.querySelectorAll('[data-section="mine"] .br-pad-row')].map(rowOf),
-      mineHead: text(section('mine')?.querySelector('.br-pad-head')),
-      withPerson: [...pad.element.querySelectorAll('[data-section="user"] .br-pad-row')].map(rowOf),
-      withPersonHead: text(section('user')?.querySelector('.br-pad-head')),
-      sections: [...pad.element.querySelectorAll<HTMLElement>('.br-pad-section')].map(s => s.dataset.section ?? ''),
-      activeHead: text(section('active')?.querySelector('.br-pad-head')),
-      endedHead: text(section('ended')?.querySelector('.br-pad-head')),
-      endedActions: [...(section('ended')?.querySelectorAll<HTMLButtonElement>('.br-pad-sechead .ab-act[data-label]') ?? [])].map(b => ({ pin: b.dataset.pin ?? '', label: b.dataset.label ?? '' })),
-      groups: [...pad.element.querySelectorAll<HTMLElement>('.br-pad-group')].map(groupOf),
-      buttonsInContent: [...pad.element.querySelectorAll<HTMLButtonElement>('button.br-pad-btn')].map(b => b.dataset.action ?? ''),
+      noneOfAgent: !!pad.element.querySelector('.br-pad-top > .br-empty-help'),
+      header: view.header,
+      trash: text(pad.element.querySelector('.rpad-trash-text')),
+      view,
+      rows,
       badge: lastBadge ?? null,
       downloads: [...pad.element.querySelectorAll<HTMLElement>('[data-section="downloads"] .br-pad-dgroup')].map(g => ({
         slotId: g.dataset.agent ?? '', agent: text(g.querySelector('.br-pad-dagent')),
@@ -1813,6 +1774,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       })),
     }
   })
+  /** Opens an agent's group in the pad, as a click on its header would. */
+  ui.test.expose('browserPadExpand', (owner: string) => { for (const p of pads) p.expand(owner) })
   /** Clicks "Mostrar na pasta" on a downloaded file of the pad, the way the person would. */
   ui.test.expose('browserShowDownload', (name: string) => {
     const pad = [...pads].find(p => p.element.isConnected)
@@ -1888,8 +1851,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       return [{ id: 'browser.see-agent', icon: 'globe-simple', label: padSeeAgent(agentName(slotId)), run: () => seeAgent(slotId), group: 'agent' }]
     }),
     // The agent's name or life changed (it exited): every chip is dressed again.
-    ipc.on('agent', a => { slots.set(a.slotId, a); for (const p of panels.values()) p.repaintOwner(); refreshTabs(); refreshPad() }),
-    ui.agents.onDidChange(() => { for (const p of panels.values()) p.repaintOwner(); refreshTabs(); refreshPad() }),
+    ipc.on('agent', a => { slots.set(a.slotId, a); for (const p of panels.values()) p.repaintOwner(); refreshTabs(); relabelPads() }),
+    ui.agents.onDidChange(() => { for (const p of panels.values()) p.repaintOwner(); refreshTabs(); relabelPads() }),
     ui.settings.onChange('debug', () => { for (const p of panels.values()) p.paintFacts() }),
     ipc.on('localNetworkCancelled', withdraw),
     ipc.on('uploadAsk', enqueueUpload),
@@ -1904,7 +1867,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       panels.get(paneIdOf(tabId))?.startEdit()
     }),
     ipc.on('downloads', list => { downloadsList = list; refreshPad() }),
-    ipc.on('closedHistory', list => { closedList = list; refreshPad() }),
+    ipc.on('closedHistory', setClosed),
+    ipc.on('resources', setMainCounts),
     ipc.on('closed', tabId => {
       const id = paneIdOf(tabId)
       controls.delete(tabId)

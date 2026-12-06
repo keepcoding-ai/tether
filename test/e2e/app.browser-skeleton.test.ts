@@ -1,6 +1,6 @@
 // E2E of the browser extension's skeleton (Tether Browser E1), shells only (hidden window, private home/pipe, real tetherd,
 // CLAUDE* stripped), the product build (no test extensions): the pill "Navegador" sits beside the Drawer's, toggles to the
-// empty desk and back; the pad "Guias" is on the left bar and opens with the empty state, plus the line that leads to the
+// empty desk and back; the pad "Browser" is on the left bar and opens with the empty state, plus the line that leads to the
 // setting while `browser.serveToAgents` is off (its default).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -46,7 +46,7 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
   return { app, page }
 }
 
-test('browser skeleton: pill, empty desk and the pad Guias with its empty state', { timeout: 300_000 }, async () => {
+test('browser skeleton: pill, empty desk and the pad Browser with its empty state', { timeout: 300_000 }, async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '' } })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-brsk-'))
@@ -70,7 +70,7 @@ test('browser skeleton: pill, empty desk and the pad Guias with its empty state'
     await page.click(`#desk-switch .seg.sys[data-system="${DESK}"]`)
     assert.equal(await page.evaluate(() => window.__tether.activeDesk()), DESK)
 
-    // The pad Guias on the left bar: opens with the empty state, and the line to the setting (serveToAgents is perProfile by default).
+    // The pad Browser on the left bar: opens with the empty state, and the line to the setting (serveToAgents is perProfile by default).
     await page.click(`#sidebar-left .sb-icon[data-pad="${PAD}"]`)
     await page.waitForSelector('.br-pad [data-state="empty"]', { state: 'visible' })
     const text = await page.evaluate(() => document.querySelector('.br-pad [data-state="empty"]')!.textContent)
