@@ -1984,9 +1984,8 @@ export function createChannelViews(host: ChannelHost) {
       } else {
         const stack = el('span', 'ch-fold-stack')
         for (const k of f.marks) {
-          const em = el('span', `ch-em${k.crown ? ' crown' : ''}`)
+          const em = engineCell(identityOfAgent(k.id, k.name), k.crown)
           hueStyle(em, k.hue)
-          em.append(glyph(k.crown ? 'crown-simple' : 'robot'))
           stack.append(em)
         }
         kids.push(stack, el('span', 'ch-fold-count', f.label))

@@ -1,32 +1,15 @@
 // The profile option of the computer use extension, shared by the daemon (who reads it at every launch) and the renderer
 // (who shows it in the profile editor). Pure.
+import { COMPUTER_EXT_ID, computerOn, EMBLEM_TOOLTIP, PROFILE_OPTION, profileServes } from '../../app/shared/computer-option.ts'
 import { EXT_ID } from './manifest.ts'
 
-/** The key inside `profile.extensions.computer`: true = the agents launched with this profile get `tether-computer`. */
-export const PROFILE_OPTION = 'serve'
+// The rule itself lives in app/shared (the core draws the agent rows' seal from it); the extension re-exports it.
+export { computerOn, EMBLEM_TOOLTIP, PROFILE_OPTION, profileServes }
+if (COMPUTER_EXT_ID !== EXT_ID) throw new Error('computer-option.ts and manifest.ts disagree on the extension id')
+
 export const PROFILE_OPTION_LABEL = 'Uso do computador'
 
 export const CREATE_OPTION_HINT = 'O agente vê a tela e usa o mouse e o teclado'
-export const EMBLEM_TOOLTIP = 'Uso do computador ligado'
-
-const own = (v: Record<string, unknown> | undefined): unknown => {
-  const opts = v?.[EXT_ID]
-  return typeof opts === 'object' && opts !== null ? (opts as Record<string, unknown>)[PROFILE_OPTION] : undefined
-}
-
-/** The profile's option: `profile.extensions.computer.serve === true`. */
-export function profileServes(extensions: Record<string, unknown> | undefined): boolean {
-  return own(extensions) === true
-}
-
-/**
- * Whether a slot gets computer use: the slot's own `ext.computer.serve` (a boolean) wins, a `false` too; without it, the
- * profile's option. The daemon (serveFor) and the tab emblem use this same rule.
- */
-export function computerOn(slotExt: Record<string, unknown> | undefined, profileExtensions: Record<string, unknown> | undefined): boolean {
-  const mine = own(slotExt)
-  return typeof mine === 'boolean' ? mine : profileServes(profileExtensions)
-}
 
 /** The agent panes whose tab carries the emblem: placed, alive or not, and `computerOn` by the slot or its profile. */
 export function emblemPanes(
