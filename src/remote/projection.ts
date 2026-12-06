@@ -1034,7 +1034,7 @@ export interface InUseRefused { error: 'proc-in-use'; uses: RemoteUse[] }
 export const PROCS_LIST_MAX = 128
 const PROC_EVENTS_MAX = 20
 const PROC_EVENT_KINDS = [
-  'registered', 'recipe-changed', 'adopted', 'started', 'start-failed', 'stop-requested', 'restart-requested', 'ended', 'forgotten',
+  'registered', 'recipe-changed', 'adopted', 'started', 'start-failed', 'stop-requested', 'restart-requested', 'ended', 'forgotten', 'restored',
   'use-declared', 'use-released', 'use-expired', 'refused-in-use', 'forced',
 ] as const
 const SLOT_STATUS = ['running', 'queued', 'starting', 'exited', 'unconfirmed', 'error'] as const

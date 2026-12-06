@@ -1,0 +1,481 @@
+// The pad "Processos" on the agent-resources mold (app/renderer/resource-pad.ts): the machine's free memory on top; the header
+// of the mold with the lifecycle's counts and the memory the running processes use, sort (name, memory) and filter behind its
+// one icon, "Portas" a toggle of the pad's header; "Pedem atenção" first, as its own group (only unseen notices: P2), then
+// the processes by agent (who looks after it, else who started it), running first; a row per process (pad-row.ts) with its
+// actions in view; the detail inside the pad is the process' card and output (process-view.ts) with "← voltar" and Esc;
+// "Liberar" per agent and the Lixeira (Restaurar, Esvaziar agora). "Portas" lists who listens where; a process' name there
+// goes to its row.
+//
+// What it costs (mind: a tela leve do tether):
+//   - one process event builds that process' record only, O(1), and the mold redraws its row only if it shows something new
+//     and is in view; the badge, the header's numbers and "N rodando" follow from counts kept per event, never a scan;
+//   - no redraw on a clock: once a minute, while a pad shows its list, the time cell of the rows in the DOM is written where
+//     its text changed (rows in view and the overscan, never the list); the machine's memory every 15 s writes one line;
+//   - an agent renamed redraws the rows whose chips name it (an index by slot), nothing else;
+//   - hidden, a pad's mold only keeps the model.
+import { createResourcePad, ROW_HEIGHT, type ResourcePad, type ResourcePadTestView } from '../../app/renderer/resource-pad.ts'
+import type { ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
+import type { ContextMenuEntry, Disposable, PadHost, PadView, TetherUi } from '../../app/renderer/ext-api.ts'
+import { RETENTION_KEY, retentionDaysOf } from '../../app/shared/resource-life.ts'
+import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
+import type { PortRow } from '../../src/daemon/ports.ts'
+import type { ProcAuthor, ProcState } from '../../src/daemon/procs.ts'
+import { button, type CardParts, el } from './card-parts.ts'
+import { PAD_ID } from './manifest.ts'
+import { padRowAction } from './pad-row-actions.ts'
+import { PROC_ROW, procRow } from './pad-row.ts'
+import {
+  ATTENTION, ATTENTION_LABEL, NOBODY, NOBODY_LABEL, ownerSlot, PROC_SORTS, PROC_WORDS, procRecord, processesAdapter, type RowState, YOU, YOU_LABEL,
+} from './pad-records.ts'
+import { EMPTY_TEXT, isLive, portRowView, procBadge, type RowAction, systemMemoryText, whenLine } from './proc-rules.ts'
+
+const MINUTE = 60_000
+const SYS_MEMORY_EVERY_MS = 15_000
+/** A burst of removals (a "Liberar", an expiry) asks tetherd for the reserve's count once. */
+const RESERVE_DELAY_MS = 300
+const MB = 1_048_576
+
+export type View = 'procs' | 'ports'
+
+/** What the pads ask of the extension: the acts on a process (renderer.ts) and the detail's view. */
+export interface PadActs {
+  act(name: string, a: RowAction): void
+  /** The row's "⋯" under its button. */
+  menu(name: string, opener: HTMLElement): void
+  forget(name: string): void
+  cancelForget(name: string): void
+  /** The process' card and output inside `host` (the detail); `timeline`: open its timeline. */
+  detail(name: string, host: HTMLElement, timeline: boolean): Disposable
+}
+
+interface Mine { live: boolean; mb: number; attention: boolean; slots: string[] }
+
+const authorSlots = (p: ProcState): string[] => {
+  const out = new Set<string>()
+  const add = (by: ProcAuthor | undefined): void => { if (by?.slotId) out.add(by.slotId) }
+  add(p.startedBy); add(p.stoppedBy); add(p.card.registeredBy)
+  for (const u of p.uses ?? []) add(u.by)
+  return [...out]
+}
+
+/** The pads' shared state: the records, the counts kept per event, the ports and the machine's memory. */
+export class ProcessPads {
+  readonly ui: TetherUi
+  readonly parts: CardParts
+  private readonly acts: PadActs
+  private readonly views = new Set<Pad>()
+  private readonly rows = new Map<string, RowState>()
+  private readonly records = new Map<string, ResourceRecord>()
+  private readonly mine = new Map<string, Mine>()
+  /** Processes whose row names a slot (a chip): an agent renamed redraws these only. */
+  private readonly bySlot = new Map<string, Set<string>>()
+  private readonly slotNames = new Map<string, string | undefined>()
+  /** The pane behind an owner key, to name its group and go to it. */
+  private readonly ownerSlots = new Map<string, string>()
+  private live = 0
+  private memMB = 0
+  private attention = 0
+  private reserved = 0
+  private reserveTimer: ReturnType<typeof setTimeout> | undefined
+  private retention: number
+  private clock: ReturnType<typeof setInterval> | undefined
+  private memClock: ReturnType<typeof setInterval> | undefined
+  sysMem: { freeMB: number; totalMB: number } | undefined
+  ports: PortRow[] | undefined
+  portsError: string | undefined
+  private portsVersion = 0
+  readonly adapter: ReturnType<typeof processesAdapter>
+  /** The detail's timeline opens with it once (the "⋯"'s "Histórico"). */
+  timelineNext = false
+  readonly clockStats = { ticks: 0, written: 0 }
+  private readonly onTouch: (name: string) => void
+
+  constructor(ui: TetherUi, parts: CardParts, acts: PadActs, onTouch: (name: string) => void) {
+    this.ui = ui
+    this.parts = parts
+    this.acts = acts
+    this.onTouch = onTouch
+    this.retention = retentionDaysOf(ui.settings.get<number>(RETENTION_KEY))
+    const ok = <T>(r: { t: string; message?: string }, v: T): T => { if (r.t === 'error') throw new Error(r.message ?? 'erro'); return v }
+    this.adapter = processesAdapter({
+      resources: async () => { const r = await ui.procs.resources(); return ok(r, r.t === 'ok' && r.resources ? r.resources : { active: 0, closed: 0, reserved: 0 }) },
+      reserved: async () => { const r = await ui.procs.reserved(); return ok(r, r.t === 'ok' ? r.procs ?? [] : []) },
+      restore: async name => (await ui.procs.restore(name)).t === 'ok',
+      empty: async names => { const r = await ui.procs.empty(names); return ok(r, r.t === 'ok' ? r.names ?? [] : []) },
+      forget: async name => (await ui.procs.forget(name)).t === 'ok',
+      get: name => ui.procs.get(name),
+    }, () => this.memMB * MB)
+  }
+
+  register(): IDisposable[] {
+    this.reload()
+    return [
+      this.ui.pads.register({ id: PAD_ID, create: host => new Pad(host, this) }),
+      this.ui.procs.onDidChange(e => { if (e.names) this.apply(e.names); else this.reload() }),
+      this.ui.agents.onDidChange(pane => this.agentChanged(pane.slotId)),
+      this.ui.settings.onChange(RETENTION_KEY, v => { this.retention = retentionDaysOf(v); for (const v2 of this.views) v2.tick(Date.now(), true) }),
+      { dispose: () => { clearTimeout(this.reserveTimer); if (this.clock) clearInterval(this.clock); if (this.memClock) clearInterval(this.memClock) } },
+    ]
+  }
+
+  // ---- the model ----
+
+  rowOf(name: string): RowState {
+    let r = this.rows.get(name)
+    if (!r) this.rows.set(name, r = {})
+    return r
+  }
+  row(name: string): RowState | undefined { return this.rows.get(name) }
+  /** The person's own state of a row changed (an act in flight, a refusal, the confirmation): its row and card follow. */
+  touch(name: string): void {
+    this.apply([name])
+    this.onTouch(name)
+  }
+
+  retentionDays(): number { return this.retention }
+  agentName(slotId: string): string | undefined { return this.ui.agents.get(slotId)?.name }
+
+  ownerLabel(owner: string): string {
+    if (owner === ATTENTION) return ATTENTION_LABEL
+    if (owner === YOU) return YOU_LABEL
+    if (owner === NOBODY) return NOBODY_LABEL
+    const slot = this.ownerSlots.get(owner)
+    return slot && this.ui.agents.get(slot) ? this.ui.agents.nameOf(slot) : owner
+  }
+  ownerPane(owner: string): string | undefined {
+    const slot = this.ownerSlots.get(owner)
+    return slot && this.ui.agents.get(slot) ? slot : undefined
+  }
+
+  allRecords(): ResourceRecord[] { return [...this.records.values()] }
+  attentionCount(): number { return this.attention }
+  isEmpty(): boolean { return this.records.size === 0 }
+
+  /** The whole board again (the first load, a new connection to tetherd). */
+  private reload(): void {
+    const seen = new Set<string>()
+    const list = this.ui.procs.list()
+    for (const p of list) seen.add(p.name)
+    const gone = [...this.records.keys()].filter(n => !seen.has(n))
+    this.apply(list.map(p => p.name).concat(gone))
+    this.askReserved()
+  }
+
+  /** These processes changed or went: their records, the counts, and each pad's mold. */
+  private apply(names: readonly string[]): void {
+    const now = Date.now()
+    const before = { live: this.live, attention: this.attention, memMB: this.memMB, total: this.records.size }
+    let removed = false
+    const owners = new Set<string>()
+    for (const name of names) {
+      const p = this.ui.procs.get(name)
+      this.forgetMine(name)
+      if (!p) {
+        if (this.records.delete(name)) { removed = true; for (const v of this.views) v.mold.remove(name) }
+        this.rows.delete(name)
+        continue
+      }
+      const m: Mine = { live: isLive(p), mb: isLive(p) ? p.memoryMB ?? 0 : 0, attention: !isLive(p) && !!p.attention, slots: authorSlots(p) }
+      this.mine.set(name, m)
+      if (m.live) this.live++
+      if (m.attention) this.attention++
+      this.memMB += m.mb
+      for (const s of m.slots) {
+        let set = this.bySlot.get(s)
+        if (!set) { this.bySlot.set(s, set = new Set()); this.slotNames.set(s, this.agentName(s)) }
+        set.add(name)
+      }
+      const r = procRecord(p, this.rows.get(name), s => this.agentName(s), now)
+      const slot = ownerSlot(p)
+      if (slot && this.ownerSlots.get(r.owner) !== slot) { this.ownerSlots.set(r.owner, slot); owners.add(r.owner) }
+      this.records.set(name, r)
+      for (const v of this.views) v.mold.upsert(r)
+    }
+    for (const o of owners) for (const v of this.views) v.mold.relabel(o)
+    if (before.attention !== this.attention) {
+      this.ui.pads.setBadge(PAD_ID, procBadge(this.attention))
+      if (before.attention === 0 && this.attention > 0) for (const v of this.views) v.mold.expand(ATTENTION)
+    }
+    if (before.live !== this.live || before.memMB !== this.memMB || before.total !== this.records.size) this.pushCounts()
+    for (const v of this.views) v.drawEmpty()
+    if (removed) this.askReserved()
+  }
+
+  private forgetMine(name: string): void {
+    const m = this.mine.get(name)
+    if (!m) return
+    this.mine.delete(name)
+    if (m.live) this.live--
+    if (m.attention) this.attention--
+    this.memMB -= m.mb
+    for (const s of m.slots) this.bySlot.get(s)?.delete(name)
+  }
+
+  private agentChanged(slotId: string): void {
+    const name = this.agentName(slotId)
+    if (!this.bySlot.has(slotId) || this.slotNames.get(slotId) === name) return
+    this.slotNames.set(slotId, name)
+    this.apply([...this.bySlot.get(slotId)!])
+    for (const [owner, slot] of this.ownerSlots) if (slot === slotId) for (const v of this.views) v.mold.relabel(owner)
+  }
+
+  /** The header's numbers, from the counts kept per event (the reserve's from tetherd's last answer). */
+  private pushCounts(): void {
+    const c = { active: this.live, closed: this.records.size - this.live, reserved: this.reserved, ...(this.memMB > 0 ? { bytes: this.memMB * MB } : {}) }
+    for (const v of this.views) { v.mold.setCounts(c); v.syncContext() }
+  }
+  liveCount(): number { return this.live }
+
+  private askReserved(): void {
+    if (this.reserveTimer !== undefined) return
+    this.reserveTimer = setTimeout(() => {
+      this.reserveTimer = undefined
+      void this.adapter.counts().then(c => { this.reserved = c.reserved; this.pushCounts() }, () => {})
+    }, RESERVE_DELAY_MS)
+  }
+
+  // ---- the views ----
+
+  add(p: Pad): void { this.views.add(p); p.mold.setRecords(this.allRecords()); this.pushCounts(); if (this.attention > 0) p.mold.expand(ATTENTION) }
+  remove(p: Pad): void { this.views.delete(p); this.syncClocks() }
+
+  /** The minute's clock and the machine's memory, only while a pad shows. */
+  syncClocks(): void {
+    const shown = [...this.views].some(v => v.visible)
+    if (shown && !this.clock) this.clock = setInterval(() => this.tick(), MINUTE)
+    if (!shown && this.clock) { clearInterval(this.clock); this.clock = undefined }
+    if (shown && !this.memClock) { void this.loadSysMem(); this.memClock = setInterval(() => { void this.loadSysMem() }, SYS_MEMORY_EVERY_MS) }
+    if (!shown && this.memClock) { clearInterval(this.memClock); this.memClock = undefined }
+  }
+  tick(now = Date.now()): number {
+    this.clockStats.ticks++
+    let n = 0
+    for (const v of this.views) if (v.visible) n += v.tick(now)
+    this.clockStats.written += n
+    return n
+  }
+  private async loadSysMem(): Promise<void> {
+    const r = await this.ui.procs.memory()
+    if (r.t === 'ok' && r.memory) { this.sysMem = r.memory; for (const v of this.views) v.drawSysMem() }
+  }
+  async loadPorts(): Promise<void> {
+    const r = await this.ui.procs.ports()
+    if (r.t === 'error') { this.portsError = r.message; this.ports = undefined } else { this.portsError = undefined; this.ports = r.ports ?? [] }
+    this.portsVersion++
+    for (const v of this.views) v.drawPorts(this.portsVersion)
+  }
+  portsAt(): number { return this.portsVersion }
+
+  act(name: string, a: RowAction): void { this.acts.act(name, a) }
+  menu(name: string, opener: HTMLElement): void { this.acts.menu(name, opener) }
+  forget(name: string): void { this.acts.forget(name) }
+  cancelForget(name: string): void { this.acts.cancelForget(name) }
+  detail(name: string, host: HTMLElement, timeline: boolean): Disposable { return this.acts.detail(name, host, timeline) }
+
+  /** The pad on screen (the E2E's view). */
+  shown(): Pad | undefined { return [...this.views].find(v => v.element.isConnected) ?? [...this.views][0] }
+  /** Every group open in every pad (the E2E's gesture, as a click on each header). */
+  expandAll(owner?: string): void {
+    const owners = owner ? [owner] : [...new Set(this.allRecords().map(r => r.owner))]
+    for (const v of this.views) for (const o of owners) v.mold.expand(o)
+  }
+}
+
+export class Pad implements PadView {
+  readonly element = el('div', 'pr-pad')
+  visible = false
+  view: View
+  readonly mold: ResourcePad
+  private readonly host: PadHost
+  private readonly pads: ProcessPads
+  private readonly info = el('div', 'pr-info')
+  private readonly sys = el('span', 'pr-sysmem')
+  private readonly portsView = el('div', 'pr-ports-view')
+  private readonly portsBody = el('div', 'pr-ports-body')
+  private portsScroll = 0
+  private portsDrawn = -1
+  private detailName: string | undefined
+
+  constructor(host: PadHost, pads: ProcessPads) {
+    this.host = host
+    this.pads = pads
+    const state = (host.state && typeof host.state === 'object' ? host.state : {}) as { view?: unknown; sort?: unknown }
+    this.view = state.view === 'ports' ? 'ports' : 'procs'
+    this.element.dataset.pad = PAD_ID
+    this.sys.dataset.role = 'sysmem'
+    this.info.append(this.sys)
+    const bar = el('div', 'pr-ports-bar')
+    bar.append(button('pr-btn', 'Atualizar', () => { void pads.loadPorts() }))
+    this.portsView.append(bar, this.portsBody)
+    this.portsView.addEventListener('scroll', () => { this.portsScroll = this.portsView.scrollTop }, { passive: true })
+    this.mold = createResourcePad({
+      adapter: pads.adapter, ownerLabel: o => pads.ownerLabel(o), words: PROC_WORDS, sorts: PROC_SORTS, className: 'pr-rpad',
+      // An old board's sort ('memory') is the mold's 'size'.
+      initial: { ...state, sort: state.sort === 'memory' ? 'size' : state.sort },
+      rowHeight: PROC_ROW, groupHeight: ROW_HEIGHT, overscan: 2, firstOwner: ATTENTION, emptyText: EMPTY_TEXT,
+      canRelease: owner => owner !== ATTENTION,
+      onStateChange: () => host.persist(),
+      row: procRow({ proc: n => pads.ui.procs.get(n), row: n => pads.row(n), parts: pads.parts, retentionDays: () => pads.retentionDays(), agentName: s => pads.agentName(s) }),
+      onActivate: (r, target) => this.activate(r.id, target),
+      onGroupActivate: (owner, target) => {
+        const slot = pads.ownerPane(owner)
+        if (!slot || !(target as Element | null)?.closest?.('.rpad-owner')) return false
+        pads.ui.agents.focus(slot)
+        return true
+      },
+      groupExtra: {
+        create: () => el('span', 'pr-gx'),
+        bind: (box, g) => {
+          const slot = pads.ownerPane(g.owner)
+          const row = box.parentElement
+          row?.classList.toggle('is-agent', !!slot)
+          row?.classList.toggle('is-attention', g.owner === ATTENTION)
+          const owner = row?.querySelector<HTMLElement>('.rpad-owner')
+          if (owner) owner.title = slot ? `Ir para o painel de ${pads.ownerLabel(g.owner)}` : ''
+        },
+      },
+      renderDetail: (r, body) => {
+        this.detailName = r.id
+        const timeline = pads.timelineNext
+        pads.timelineNext = false
+        const d = pads.detail(r.id, body, timeline)
+        return { dispose: () => { d.dispose(); if (this.detailName === r.id) this.detailName = undefined } }
+      },
+    })
+    this.element.append(this.info, this.mold.element, this.portsView)
+    pads.add(this)
+    this.applyView()
+    this.drawSysMem()
+    this.drawEmpty()
+    if (this.view === 'ports') void pads.loadPorts()
+  }
+
+  private activate(name: string, target: EventTarget | null): boolean {
+    const hit = padRowAction(target)
+    if (!hit) return false
+    if (hit.el.getAttribute('aria-disabled') === 'true') return true
+    switch (hit.action) {
+      case 'output': this.mold.openDetail(name); return true
+      case 'more': this.pads.menu(name, hit.el); return true
+      case 'forget-yes': this.pads.forget(name); return true
+      case 'forget-no': this.pads.cancelForget(name); return true
+      default: this.pads.act(name, hit.action); return true
+    }
+  }
+
+  /** The detail of a process (its card and output inside the pad), from the list. */
+  openDetail(name: string, timeline = false): void {
+    if (this.view !== 'procs') this.setView('procs')
+    this.pads.timelineNext = timeline
+    this.mold.openDetail(name)
+    this.pads.timelineNext = false
+  }
+  detailOf(): string | undefined { return this.detailName }
+
+  /** The header's context: how many are running ("3 rodando"), nothing at zero. */
+  syncContext(): void {
+    const n = this.pads.liveCount()
+    this.host.setContext(n ? `${n} rodando` : undefined)
+  }
+
+  /** The header's context set by hand (the E2E of the header's room). */
+  setContextText(text: string | undefined): void { this.host.setContext(text) }
+
+  drawSysMem(): void {
+    const m = this.pads.sysMem
+    const text = m ? systemMemoryText(m) : ''
+    if (this.sys.textContent !== text) this.sys.textContent = text
+    if (m) this.sys.dataset.freeMb = String(m.freeMB)
+  }
+
+  drawEmpty(): void {
+    this.element.classList.toggle('is-empty', this.pads.isEmpty())
+  }
+
+  /** The time cells of the rows in the DOM, written where the text changed; how many were written. */
+  tick(now: number, force = false): number {
+    if (!force && (this.view !== 'procs' || this.mold.detailId() !== undefined)) return 0
+    let n = 0
+    const days = this.pads.retentionDays()
+    for (const box of this.mold.element.querySelectorAll<HTMLElement>('.rpad-list .pr-r')) {
+      const p = this.pads.ui.procs.get(box.dataset.proc ?? '')
+      const cell = box.querySelector<HTMLElement>('.pr-when')
+      if (!p || !cell) continue
+      const text = whenLine(p, now, days)
+      if (cell.textContent !== text) { cell.textContent = text; n++ }
+    }
+    return n
+  }
+
+  menu(): ContextMenuEntry[] {
+    const ports = this.view === 'ports'
+    return [{
+      id: 'processes.ports', icon: 'plugs-connected', label: 'Portas', tip: ports ? 'Voltar aos processos' : 'Ver quem ouve em cada porta', pin: 'primary', checked: ports,
+      run: () => this.setView(ports ? 'procs' : 'ports'),
+    }]
+  }
+
+  setView(v: View): void {
+    if (this.view === v) return
+    this.view = v
+    this.applyView()
+    this.host.persist()
+    this.host.menuChanged()
+    if (v === 'ports') void this.pads.loadPorts()
+  }
+
+  private applyView(): void {
+    const ports = this.view === 'ports'
+    this.element.dataset.view = this.view
+    this.mold.setVisible(this.visible && !ports)
+    // Hidden, a scroller forgets where it was: the position goes back from what it last said.
+    if (ports) this.portsView.scrollTop = this.portsScroll
+  }
+
+  /** From the ports view to a process' row. */
+  reveal(name: string): void {
+    this.setView('procs')
+    this.mold.reveal(name)
+  }
+
+  drawPorts(version: number): void {
+    if (version === this.portsDrawn) return
+    this.portsDrawn = version
+    const body = this.portsBody
+    const { ports, portsError } = this.pads
+    if (portsError) { body.replaceChildren(el('div', 'pr-err', portsError)); return }
+    if (!ports) { body.replaceChildren(el('p', 'pr-empty', 'Lendo as portas…')); return }
+    if (!ports.length) { body.replaceChildren(el('p', 'pr-empty', 'Nenhuma porta ouvindo nem declarada.')); return }
+    const table = el('div', 'pr-ports')
+    for (const row of ports.map(portRowView)) {
+      const line = el('div', 'pr-port-row')
+      line.dataset.port = String(row.port)
+      line.dataset.listening = String(row.listening)
+      const port = el('span', 'pr-port-num', String(row.port))
+      const who = row.proc ? button('pr-chip link', row.who, () => this.reveal(row.proc!)) : el('span', row.listening ? 'pr-who' : 'pr-who free', row.who)
+      who.dataset.role = 'who'
+      line.append(port, who)
+      if (row.declared) line.append(el('span', 'pr-declared', row.declared))
+      table.append(line)
+    }
+    body.replaceChildren(table)
+  }
+
+  serialize(): unknown { return { ...this.mold.serialize(), view: this.view } }
+  focus(): void { if (this.view === 'ports') this.portsView.querySelector<HTMLElement>('button')?.focus({ preventScroll: true }); else this.mold.focus() }
+
+  setVisible(visible: boolean): void {
+    this.visible = visible
+    this.mold.setVisible(visible && this.view === 'procs')
+    if (visible && this.view === 'ports') this.portsView.scrollTop = this.portsScroll
+    this.pads.syncClocks()
+    if (visible) this.tick(Date.now())
+  }
+
+  testView(reset: boolean): ResourcePadTestView { return this.mold.testView(reset) }
+
+  dispose(): void {
+    this.mold.dispose()
+    this.pads.remove(this)
+  }
+}

@@ -1116,6 +1116,14 @@ export interface TetherUi {
     ports(): Promise<Reply>
     /** Free and total memory of the machine tetherd runs on (`reply.memory`). */
     memory(): Promise<Reply>
+    /** The lifecycle in numbers (`reply.resources`: running, stopped, in the person's reserve). */
+    resources(): Promise<Reply>
+    /** The person's reserve: the processes agents deleted (`reply.procs`, env names only). */
+    reserved(): Promise<Reply>
+    /** One process back from the reserve (stopped, on the board again). */
+    restore(name: string): Promise<Reply>
+    /** "Esvaziar agora": the reserve (all, or `names`) goes for good (`reply.names`: what went). */
+    empty(names?: readonly string[]): Promise<Reply>
     attach(name: string, onData: (data: string) => void): Promise<ProcAttachment>
   }
   /** The profile editor. */

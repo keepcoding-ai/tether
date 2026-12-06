@@ -1,0 +1,140 @@
+// The pad "Processos" on the agent-resources mold (app/renderer/resource-pad.ts): who a process belongs to (the group it falls
+// in), the record the mold shows for it, and the adapter over tetherd's lifecycle of processes (R1: proc-resources,
+// proc-reserved, proc-restore, proc-empty; "Liberar" is `proc rm` of an agent's stopped processes, which sends each to the
+// reserve). A running process is an `active` record, a stopped one `closed`, one in the reserve `deleted`. "Pedem atenção"
+// is a group of its own, first: a process with an unseen notice belongs to it until someone looks. No DOM: the unit tests run
+// these as they are.
+import type { PadCounts, ResourceAdapter, ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
+import type { ResourceCounts } from '../../app/shared/resource-life.ts'
+import type { ProcAuthor, ProcState } from '../../src/daemon/procs.ts'
+import { activeWait } from '../../src/daemon/proc-texts.ts'
+import { asksAttention, canFreeMemory, commandLine, isLive, memoryOf } from './proc-rules.ts'
+
+/** The pad's words for the lifecycle: "3 rodando · 12 parados · 4 na lixeira". */
+export const PROC_WORDS = {
+  active: ['rodando', 'rodando'],
+  closed: ['parado', 'parados'],
+  reserved: ['na lixeira', 'na lixeira'],
+} as const satisfies { active: readonly [string, string]; closed: readonly [string, string]; reserved: readonly [string, string] }
+
+/** The sorts the pad's filter offers: by name (the default, as the board always was) and the heaviest first. */
+export const PROC_SORTS = [{ id: 'name', label: 'Nome' }, { id: 'size', label: 'Memória' }] as const
+
+/** The group keys that are not an agent's name (names never start with "!"). */
+export const ATTENTION = '!attention'
+export const YOU = '!you'
+export const NOBODY = '!nobody'
+export const ATTENTION_LABEL = 'Pedem atenção'
+export const YOU_LABEL = 'Você'
+export const NOBODY_LABEL = 'Sem dono'
+
+const MB = 1_048_576
+
+/** Whom an author counts as: the person, or the agent (shell, outside label) by the name tetherd records (procs.ts ownerName). */
+export function authorKey(by: ProcAuthor | undefined): string {
+  if (!by) return NOBODY
+  if (by.kind === 'app') return YOU
+  return by.label ?? by.name ?? by.slotId ?? by.user ?? NOBODY
+}
+
+/** The agent a process belongs to: the one that looks after it (the ficha's `owner`), else who started it last, else who registered it. */
+export function ownerKey(p: Pick<ProcState, 'card' | 'startedBy'>): string {
+  return p.card.owner || authorKey(p.startedBy ?? p.card.registeredBy)
+}
+
+/** The group a process falls in: "Pedem atenção" while its notice is unseen, else its agent's. */
+export const groupOwner = (p: ProcState): string => (asksAttention(p) ? ATTENTION : ownerKey(p))
+
+/** The pane behind an owner key, when the key came from an author with a slot (to name the group by the pane and go to it). */
+export function ownerSlot(p: Pick<ProcState, 'card' | 'startedBy'>): string | undefined {
+  const by = p.startedBy ?? p.card.registeredBy
+  return by?.slotId && authorKey(by) === ownerKey(p) ? by.slotId : undefined
+}
+
+/** When the record last changed state (ms): the start while it runs, the end once it is down, else when it was registered. */
+export function procAt(p: Pick<ProcState, 'status' | 'startedAt' | 'exit' | 'card'>): number {
+  const iso = isLive(p) ? p.startedAt : p.exit?.at ?? p.startedAt
+  const at = Date.parse(iso ?? p.card.createdAt)
+  return Number.isFinite(at) ? at : 0
+}
+
+/** What the filter's text also finds: the declared ports (":5173 :5174"). */
+const portsBadge = (p: Pick<ProcState, 'card'>): string => p.card.ports.map(n => `:${n}`).join(' ')
+
+const authorSig = (by: ProcAuthor | undefined, name: (slotId: string) => string | undefined): string =>
+  by ? `${by.kind}/${by.slotId ?? ''}/${by.name ?? ''}/${by.label ?? by.user ?? ''}/${by.slotId ? name(by.slotId) ?? '' : ''}` : ''
+
+/** What a row shows of the person's own acts on it: an act in flight, a refusal, the wait for uses, the forget confirmation. */
+export interface RowState { busy?: boolean; error?: string; waitingUntil?: number; confirmForget?: boolean }
+
+/**
+ * What else the row shows, as one string: the mold redraws the row only when it changes. The memory is the record's `bytes`
+ * (its own cell), and the time is left out: the row's clock writes it (pad.ts), not a redraw. `name`: an agent's pane name
+ * now, for the chips.
+ */
+export function procSig(p: ProcState, row: RowState | undefined, name: (slotId: string) => string | undefined, now: number): string {
+  const wait = activeWait(p.card, now)
+  return [
+    p.status, p.attention ? 'a' : '', p.afar ? 'f' : '', p.external ? 'x' : '', p.run ?? '', p.exit?.code ?? '', p.exit?.cause ?? '', p.error ?? '',
+    p.card.description ?? '', p.card.owner ?? '', (p.card.needs ?? []).map(n => `${n.who}:${n.what}`).join(','),
+    wait ? `${wait.who}:${wait.reason}:${wait.until ?? ''}` : '', canFreeMemory(p, now) ? 'm' : '',
+    (p.ports ?? []).map(x => `${x.port}${x.listening ? '+' : ''}`).join(','),
+    authorSig(p.startedBy, name), authorSig(p.stoppedBy, name), p.reason ?? '',
+    (p.uses ?? []).map(u => `${authorSig(u.by, name)}:${u.until}:${u.purpose}`).join(','),
+    row?.busy ? 'b' : '', row?.error ?? '', row?.waitingUntil ?? '', row?.confirmForget ? 'c' : '',
+  ].join('\u0001')
+}
+
+/** A process as the mold shows it. */
+export function procRecord(p: ProcState, row: RowState | undefined, name: (slotId: string) => string | undefined, now: number): ResourceRecord {
+  const mb = memoryOf(p)
+  const badge = portsBadge(p)
+  return {
+    id: p.name, owner: groupOwner(p), state: isLive(p) ? 'active' : 'closed', title: p.name,
+    sub: p.card.purpose || commandLine(p.card), at: procAt(p), sig: procSig(p, row, name, now),
+    ...(mb !== undefined ? { bytes: mb * MB } : {}), ...(badge ? { badge } : {}),
+  }
+}
+
+/** A process in the reserve, as the Lixeira lists it: its agent's group, when it was deleted. */
+export function reservedRecord(p: ProcState): ResourceRecord {
+  const at = Date.parse(p.card.deletedAt ?? '')
+  return { id: p.name, owner: ownerKey(p), state: 'deleted', title: p.name, sub: p.card.purpose || commandLine(p.card), at: Number.isFinite(at) ? at : procAt(p) }
+}
+
+/** What the adapter needs: tetherd's requests (TetherUi.procs, answered as values) and the board as the renderer holds it. */
+export interface ProcResourceService {
+  resources(): Promise<ResourceCounts>
+  reserved(): Promise<ProcState[]>
+  restore(name: string): Promise<boolean>
+  empty(names?: readonly string[]): Promise<string[]>
+  /** `proc rm` as the person (to the reserve): false when tetherd refused (running, in use, someone asked to wait). */
+  forget(name: string): Promise<boolean>
+  get(name: string): ProcState | undefined
+}
+
+/** The mold's adapter. `bytes`: the memory the running processes use now (the header's size; none at zero). */
+export function processesAdapter(svc: ProcResourceService, bytes?: () => number): ResourceAdapter {
+  return {
+    async counts(): Promise<PadCounts> {
+      const c = await svc.resources()
+      const b = bytes?.()
+      return b ? { ...c, bytes: b } : c
+    },
+    async reserved() {
+      return (await svc.reserved()).map(reservedRecord).sort((a, b) => b.at - a.at)
+    },
+    restore: name => svc.restore(name),
+    emptyReserved: async ids => (await svc.empty(ids)).length,
+    /** One `proc rm` per stopped process still in that agent's group, one after another (each answers on its own). */
+    async release(owner, ids) {
+      let n = 0
+      for (const id of ids) {
+        const p = svc.get(id)
+        if (!p || isLive(p) || groupOwner(p) !== owner) continue
+        if (await svc.forget(id)) n++
+      }
+      return n
+    },
+  }
+}

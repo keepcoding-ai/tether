@@ -29,9 +29,11 @@
 .rpad-spacer { position: relative; width: 100%; }
 .rpad-row { position: absolute; top: 0; left: 0; right: 0; height: var(--rpad-row, 28px); contain: strict; display: flex; align-items: center; gap: 6px; padding: 0 8px; box-sizing: border-box; cursor: default; }
 .rpad-row:hover { background: var(--bg-hover); }
+.rpad-row.is-flash { box-shadow: inset 2px 0 0 var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .rpad-empty { flex: none; margin: 16px 10px; color: var(--fg-dim); line-height: 1.5; }
 
 .rpad-group { cursor: pointer; font-weight: 600; font-size: 12.5px; }
+.rpad-row.rpad-group { height: var(--rpad-group, var(--rpad-row, 28px)); }
 .rpad-caret { flex: none; display: inline-flex; width: 14px; color: var(--fg-dim); }
 .rpad-caret .ph { width: 12px; height: 12px; }
 .rpad-group.is-open .rpad-caret .ph { transform: rotate(90deg); }

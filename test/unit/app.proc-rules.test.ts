@@ -1,11 +1,12 @@
-// The Processes pad's pure rules (extensions/processes/proc-rules.ts): groups and their order, the summary, the row's
-// texts, the actions and "⋯" items per state, the badge, the board of the in-use dialog, the ports view, the timeline.
+// The Processes pad's pure rules (extensions/processes/proc-rules.ts): what asks for attention, the row's texts (the expiry
+// of one stopped long ago), the actions and "⋯" items per state, the badge, the board of the in-use dialog, the ports view,
+// the timeline.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ProcCard, ProcEvent, ProcState, UseView } from '../../src/daemon/procs.ts'
 import {
-  chipOf, commandLine, endedAtText, EMPTY_TEXT, fichaView, groupOf, inUseDialog, memoryText, menuActions, othersUses, portRowView, portViews, procBadge, procGroups,
-  rowActions, runSeparator, summaryText, timelineItem, untilText, whenText,
+  asksAttention, chipOf, commandLine, endedAtText, EMPTY_TEXT, expiryText, fichaView, FORGET_CONFIRM, inUseDialog, markOf, memoryText, menuActions, othersUses,
+  portRowView, portViews, procBadge, rowActions, runSeparator, timelineItem, untilText, whenLine, whenText,
 } from '../../extensions/processes/proc-rules.ts'
 import { clockTime } from '../../src/daemon/proc-texts.ts'
 import { procAfarBadge } from '../../extensions/processes/proc-afar.ts'
@@ -24,38 +25,15 @@ test('afar: `{}` wears "visto de longe" (the record\'s word), absent wears nothi
   assert.match(b.tip, /^O registro deste processo está sendo lido de longe/)
 })
 
-test('groups: attention is an UNSEEN notice, not a state; seen, the ended process is just stopped', () => {
-  assert.equal(groupOf(proc('a', { status: 'exited', attention: true })), 'attention')
-  assert.equal(groupOf(proc('a', { status: 'host-lost', attention: true })), 'attention')
-  assert.equal(groupOf(proc('a', { status: 'exited' })), 'stopped')
-  assert.equal(groupOf(proc('a', { status: 'failed' })), 'stopped')
-  assert.equal(groupOf(proc('a', { status: 'stopped' })), 'stopped')
-  assert.equal(groupOf(proc('a', { status: 'stopping' })), 'running')
-  const g = procGroups([proc('web'), proc('b', { status: 'stopped' }), proc('dota', { status: 'exited', attention: true }), proc('old', { status: 'exited' }), proc('api')])
-  assert.deepEqual(g.map(x => [x.id, x.title, x.procs.map(p => p.name)]), [
-    ['attention', 'Pedem atenção', ['dota']],
-    ['running', 'Rodando', ['api', 'web']],
-    ['stopped', 'Parados', ['b', 'old']],
-  ])
-  // the board opens with the unseen notice still in "Pedem atenção"; seeing it (tetherd clears `attention`) moves it
-  const open = [proc('dota', { status: 'exited', attention: true })]
-  assert.deepEqual(procGroups(open).map(x => x.id), ['attention'])
-  assert.deepEqual(procGroups(open.map(p => ({ ...p, attention: undefined }))).map(x => x.id), ['stopped'])
-  assert.deepEqual(procGroups([proc('a')]).map(x => x.id), ['running'])
-  assert.deepEqual(procGroups([]), [])
+test('attention is an UNSEEN notice, not a state; seen, the ended process is just stopped', () => {
+  assert.equal(asksAttention(proc('a', { status: 'exited', attention: true })), true)
+  assert.equal(asksAttention(proc('a', { status: 'host-lost', attention: true })), true)
+  for (const status of ['exited', 'failed', 'stopped'] as const) assert.equal(asksAttention(proc('a', { status })), false, status)
+  assert.equal(asksAttention(proc('a', { status: 'running', attention: true })), false, 'a live process never asks')
+  assert.deepEqual([markOf(proc('a')), markOf(proc('a', { status: 'stopping' })), markOf(proc('a', { status: 'exited', attention: true })), markOf(proc('a', { status: 'stopped' }))], ['live', 'live', 'warn', 'idle'])
   assert.match(EMPTY_TEXT, /^Nenhum processo\./)
-})
-
-test('summary: only the parts that are not zero; memory of live ones, in MB or GB with a comma', () => {
-  const list = [
-    ...['a', 'b', 'c', 'd', 'e'].map(n => proc(n, { memoryMB: 240 })),
-    proc('x', { status: 'exited', attention: true, memoryMB: 999 }),
-    proc('s1', { status: 'stopped' }), proc('s2', { status: 'stopped' }),
-  ]
-  assert.equal(summaryText(list), '5 rodando · 1 pede atenção · 2 parados · ~1,2 GB')
-  assert.equal(summaryText([proc('a', { memoryMB: 310 })]), '1 rodando · ~310 MB')
-  assert.equal(summaryText([proc('a', { status: 'exited', attention: true }), proc('b', { status: 'host-lost', attention: true }), proc('c', { status: 'stopped' })]), '2 pedem atenção · 1 parado')
-  assert.equal(summaryText([]), '')
+  assert.match(FORGET_CONFIRM, /lixeira/, 'forgetting says where the process goes')
+  assert.doesNotMatch(FORGET_CONFIRM, /apaga/, 'forgetting erases nothing now: history and logs stay in the reserve')
   assert.equal(memoryText(1024), '1,0 GB')
 })
 
@@ -91,17 +69,17 @@ test('actions: live → watch, restart, stop; ended → watch, start; the "⋯" 
   assert.deepEqual(rowActions({ status: 'running' }), ['output', 'restart', 'stop'])
   assert.deepEqual(rowActions({ status: 'stopping' }), ['output'])
   for (const status of ['stopped', 'exited', 'host-lost', 'failed'] as const) assert.deepEqual(rowActions({ status }), ['output', 'start'])
-  assert.deepEqual(menuActions(proc('a')), ['copy-command', 'history', 'hold'])
+  assert.deepEqual(menuActions(proc('a')), ['copy-command', 'history', 'pane', 'hold'])
   const held: UseView = { by: { kind: 'app' }, until: '2026-11-11T14:20:00.000Z', purpose: 'segurado pela pessoa' }
-  assert.deepEqual(menuActions(proc('a', { uses: [held] })), ['copy-command', 'history', 'release'])
-  assert.deepEqual(menuActions(proc('a', { status: 'stopped' })), ['copy-command', 'history', 'forget'])
+  assert.deepEqual(menuActions(proc('a', { uses: [held] })), ['copy-command', 'history', 'pane', 'release'])
+  assert.deepEqual(menuActions(proc('a', { status: 'stopped' })), ['copy-command', 'history', 'pane', 'forget'])
   assert.equal(commandLine({ command: 'node', args: ['dir com espaco/s.mjs', '3000', 'a"b'] }), 'node "dir com espaco/s.mjs" 3000 "a\\"b"')
 })
 
 test('badge: only what asks for attention counts; nothing when none', () => {
-  assert.equal(procBadge([proc('a'), proc('b', { status: 'exited' })]), undefined)
-  assert.deepEqual(procBadge([proc('b', { status: 'exited', attention: true }), proc('c', { status: 'host-lost', attention: true })]), { count: 2, attention: true, tooltip: '2 processos pedem atenção' })
-  assert.equal(procBadge([proc('b', { status: 'exited', attention: true })])!.tooltip, '1 processo pede atenção')
+  assert.equal(procBadge(0), undefined)
+  assert.deepEqual(procBadge(2), { count: 2, attention: true, tooltip: '2 processos pedem atenção' })
+  assert.equal(procBadge(1)!.tooltip, '1 processo pede atenção')
 })
 
 test('in-use dialog: the board says who, until when, what for; waiting is the default, now is destructive', () => {
@@ -147,16 +125,21 @@ test('date: the clock time today, "ontem" yesterday, "há N dias" before (calend
   assert.equal(whenText(ended('exited', at(4, 8, 0), 0), now), `encerrou sozinho ${clockTime(at(4, 8, 0)).slice(0, 5)} (0)`)
 })
 
-test('groups by age: down for more than 7 days goes to "Antigos"; attention wins; recent stays "Parados"', () => {
+test('stopped long ago: the row says when it expires (the retention counted from the end); recent, live, in use or waited for: nothing', () => {
   const ago = (days: number): string => new Date(NOW - days * 86_400_000).toISOString()
-  const down = (name: string, days: number, extra: Partial<ProcState> = {}): ProcState => proc(name, { status: 'stopped', exit: { at: ago(days), cause: 'own' }, ...extra })
-  assert.equal(groupOf(down('a', 8), NOW), 'old')
-  assert.equal(groupOf(down('a', 6), NOW), 'stopped')
-  assert.equal(groupOf(down('a', 8, { attention: true }), NOW), 'attention')
-  const groups = procGroups([down('a', 8), down('b', 6), down('c', 9, { attention: true }), proc('d')], NOW)
-  assert.deepEqual(groups.map(g => [g.id, g.title, g.procs.map(p => p.name)]), [
-    ['attention', 'Pedem atenção', ['c']], ['running', 'Rodando', ['d']], ['stopped', 'Parados', ['b']], ['old', 'Antigos', ['a']],
-  ])
+  const down = (name: string, days: number, extra: Partial<ProcState> = {}): ProcState => proc(name, { status: 'stopped', exit: { at: ago(days), cause: 'requested' }, ...extra })
+  assert.equal(expiryText(down('a', 6), NOW, 30), '', 'down 6 days: not old yet')
+  assert.equal(expiryText(down('a', 18), NOW, 30), 'expira em 12 dias')
+  assert.equal(expiryText(down('a', 29), NOW, 30), 'expira amanhã')
+  assert.equal(expiryText(down('a', 31), NOW, 30), 'expira hoje')
+  assert.equal(expiryText(down('a', 18), NOW, 60), 'expira em 42 dias', 'the retention the person set')
+  assert.equal(expiryText(proc('a', { exit: { at: ago(18), cause: 'requested' } }), NOW, 30), '', 'a live one never expires')
+  const use: UseView = { by: { kind: 'agent', name: 'kai' }, until: new Date(NOW + 60_000).toISOString(), purpose: 'e2e' }
+  assert.equal(expiryText(down('a', 18, { uses: [use] }), NOW, 30), '', 'someone uses it: tetherd keeps it')
+  const waited = card('a', { wait: { who: 'kai', reason: 'e2e', at: ago(18) } })
+  assert.equal(expiryText(down('a', 18, { card: waited }), NOW, 30), '', 'someone asked to wait: tetherd keeps it')
+  assert.match(whenLine(down('a', 18), NOW, 30), /^parado há 18 dias · expira em 12 dias$/)
+  assert.equal(whenLine(down('a', 2), NOW, 30), whenText(down('a', 2), NOW))
 })
 
 test('ficha: the row shows what it is for, who looks after it and the pending needs, compact; none, nothing', () => {

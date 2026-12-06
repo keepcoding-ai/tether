@@ -28,12 +28,15 @@ export interface ResourceRecord {
   sig?: string
 }
 
-export type ResourceSort = 'recent' | 'name'
+/** 'size': the heaviest first (a record's `bytes`: the space on disk, a process' memory). */
+export type ResourceSort = 'recent' | 'name' | 'size'
 export type ResourceShow = 'all' | 'active' | 'closed'
 /** What the one filter icon of the header sets. */
 export interface ResourceView { sort: ResourceSort; show: ResourceShow; text: string }
 export const DEFAULT_VIEW: ResourceView = { sort: 'recent', show: 'all', text: '' }
-export const viewIsDefault = (v: ResourceView): boolean => v.sort === 'recent' && v.show === 'all' && v.text.trim() === ''
+/** The sorts the filter icon offers, the first one the default (a pad may offer others: Processos sorts by name or memory). */
+export const DEFAULT_SORTS: readonly { id: ResourceSort; label: string }[] = [{ id: 'recent', label: 'Mais recentes' }, { id: 'name', label: 'Nome' }]
+export const viewIsDefault = (v: ResourceView, defaultSort: ResourceSort = 'recent'): boolean => v.sort === defaultSort && v.show === 'all' && v.text.trim() === ''
 /** Text or a state filter on: groups show only what matches. */
 export const isFiltering = (v: ResourceView): boolean => v.show !== 'all' || v.text.trim() !== ''
 
@@ -107,9 +110,9 @@ const idOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
  * records compare equal only when they are the same id with the same keys, so a binary search finds a record's place.
  */
 export function compareRecords(sort: ResourceSort): (a: ResourceRecord, b: ResourceRecord) => number {
-  return sort === 'name'
-    ? (a, b) => stateRank(a.state) - stateRank(b.state) || collator.compare(a.title, b.title) || b.at - a.at || idOrder(a.id, b.id)
-    : (a, b) => stateRank(a.state) - stateRank(b.state) || b.at - a.at || collator.compare(a.title, b.title) || idOrder(a.id, b.id)
+  if (sort === 'name') return (a, b) => stateRank(a.state) - stateRank(b.state) || collator.compare(a.title, b.title) || b.at - a.at || idOrder(a.id, b.id)
+  if (sort === 'size') return (a, b) => stateRank(a.state) - stateRank(b.state) || (b.bytes ?? -1) - (a.bytes ?? -1) || collator.compare(a.title, b.title) || b.at - a.at || idOrder(a.id, b.id)
+  return (a, b) => stateRank(a.state) - stateRank(b.state) || b.at - a.at || collator.compare(a.title, b.title) || idOrder(a.id, b.id)
 }
 
 /** What orders the groups: the agent's name and whether it has anything active. */
@@ -180,9 +183,6 @@ export function windowOf(scrollTop: number, viewport: number, rowHeight: number,
   return { start: Math.max(0, first - overscan), end: Math.min(count, last + overscan) }
 }
 
-/** The rows a viewport shows at most (a row cut at each edge included). */
-export const visibleRows = (viewport: number, rowHeight: number): number => (rowHeight > 0 && viewport > 0 ? Math.ceil(viewport / rowHeight) + 1 : 0)
-
 /** A scroll position the list can have: within 0 and the last full screen. */
 export function clampScroll(scrollTop: number, viewport: number, rowHeight: number, count: number): number {
   const max = Math.max(0, count * rowHeight - viewport)
@@ -206,6 +206,69 @@ export function locate(prefix: readonly number[], row: number): { group: number;
     else hi = mid - 1
   }
   return { group: lo, item: row - prefix[lo]! - 1 }
+}
+
+/**
+ * Where the rows of a virtual list sit, by arithmetic: the space they take, the top of row `i`, the row at a height. A list
+ * whose rows all have one height is uniform; the mold's list may give a group's header its own height (a pad with tall rows).
+ */
+export interface RowLayout {
+  total(count: number): number
+  top(i: number): number
+  /** The row that covers `px` (clamped to the rows there are). */
+  at(px: number, count: number): number
+}
+
+export function uniformLayout(rowHeight: number): RowLayout {
+  return {
+    total: count => Math.max(0, count) * rowHeight,
+    top: i => i * rowHeight,
+    at: (px, count) => Math.min(Math.max(0, count - 1), Math.max(0, Math.floor(px / rowHeight))),
+  }
+}
+
+/**
+ * Groups of rows, each a header of `groupHeight` and its items of `rowHeight`; `prefix()` is the rows before each group
+ * (prefixOf), read at each call. The top of a group is arithmetic over the prefix; the row at a height is a binary search over
+ * the groups, then arithmetic inside one.
+ */
+export function groupedLayout(prefix: () => readonly number[], groupHeight: number, rowHeight: number): RowLayout {
+  const groupTop = (pre: readonly number[], g: number): number => g * groupHeight + (pre[g]! - g) * rowHeight
+  return {
+    total() { const pre = prefix(), n = pre.length - 1; return n * groupHeight + (pre[n]! - n) * rowHeight },
+    top(i) {
+      const pre = prefix(), at = locate(pre, i), base = groupTop(pre, at.group)
+      return at.item < 0 ? base : base + groupHeight + at.item * rowHeight
+    },
+    at(px, count) {
+      const pre = prefix(), n = pre.length - 1
+      if (n <= 0 || count <= 0) return 0
+      let lo = 0, hi = n - 1
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >>> 1
+        if (groupTop(pre, mid) <= px) lo = mid
+        else hi = mid - 1
+      }
+      const inside = px - groupTop(pre, lo) - groupHeight
+      const items = pre[lo + 1]! - pre[lo]! - 1
+      const row = inside < 0 || items <= 0 ? pre[lo]! : pre[lo]! + 1 + Math.min(items - 1, Math.floor(inside / rowHeight))
+      return Math.min(count - 1, Math.max(0, row))
+    },
+  }
+}
+
+/** The rows to have in the DOM for a layout: the ones the viewport covers, plus the overscan on each side. */
+export function windowIn(layout: RowLayout, scrollTop: number, viewport: number, count: number, overscan: number): Span {
+  if (count <= 0 || viewport <= 0) return { start: 0, end: 0 }
+  const top = Math.min(Math.max(0, layout.total(count) - viewport), Math.max(0, Number.isFinite(scrollTop) ? scrollTop : 0))
+  const first = layout.at(top, count), last = layout.at(top + viewport, count)
+  return { start: Math.max(0, first - overscan), end: Math.min(count, last + 1 + overscan) }
+}
+
+/** How many rows the viewport shows now (a row cut at each edge included). */
+export function shownRows(layout: RowLayout, scrollTop: number, viewport: number, count: number): number {
+  if (count <= 0 || viewport <= 0) return 0
+  return layout.at(scrollTop + viewport, count) - layout.at(scrollTop, count) + 1
 }
 
 // ── The adapter ─────────────────────────────────────────────────────────────────────────────────────────────────────────

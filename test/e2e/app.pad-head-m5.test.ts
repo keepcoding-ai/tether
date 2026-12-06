@@ -241,8 +241,7 @@ test('M5 A: "O que o agente pode" on the core header, owner and desk as context,
 })
 
 const PROCESSES = 'processes.list'
-const VIEW = 'group:processes.view'
-const SORT = 'group:processes.sort'
+const PORTS = 'processes.ports'
 const BROWSER = 'browser.tabs'
 const BRAKE = 'browser.brake-all'
 const SHOW_ALL = 'browser.show-all'
@@ -257,7 +256,7 @@ function serve(): Promise<{ server: Server; base: string }> {
   return new Promise(r => server.listen(0, 'localhost', () => r({ server, base: `http://localhost:${(server.address() as AddressInfo).port}` })))
 }
 
-test('M5 B: Processos (two pinned groups), Browser and Computador (Pausar ↔ Retomar in one place)', { timeout: 420_000 }, async () => {
+test('M5 B: Processos (the "Portas" toggle; the sort in the mold filter), Browser and Computador (Pausar ↔ Retomar in one place)', { timeout: 420_000 }, async () => {
   build()
   const site = await serve()
   const home = mkdtempSync(join(tmpdir(), 'tether-pad-m5-'))
@@ -273,46 +272,26 @@ test('M5 B: Processos (two pinned groups), Browser and Computador (Pausar ↔ Re
     // ---- Processos ----
     const PR = shownPad(PROCESSES)
     await page.evaluate(() => window.__tether.processesOpenPad())
-    await page.waitForSelector(`${PR} .pr-pad-in`)
+    await page.waitForSelector(`${PR} .pr-pad`)
     await sleep(300)
     const ph = await headOf(page, PR)
     console.log(JSON.stringify({ processes: ph }))
-    assertCoreHead(ph, 'Processos', [VIEW, SORT], 'processes')
-    assert.equal(await page.locator(`${PR} .pad-body .pr-chipbtn, ${PR} .pad-body [data-role="sort"]`).count(), 0, 'no view or sort buttons in the content')
+    assertCoreHead(ph, 'Processos', [PORTS], 'processes')
+    assert.equal(await page.locator(`${PR} .pad-body .pr-chipbtn, ${PR} .pad-body [data-role="sort"]`).count(), 0, 'no view or sort buttons of its own in the content')
+    assert.equal(await page.locator(`${PR} .pad-body .rpad-filter`).count(), 1, 'the sort lives behind the one filter icon of the mold')
     assert.equal(await page.locator(`${PR} .pad-body [data-role="sysmem"]`).count(), 1, 'free memory stays in the content')
-    assert.equal(await page.getAttribute(pin(PR, VIEW), 'aria-haspopup'), 'menu', 'the view group opens its choices')
-    assert.equal(await page.locator(`${pin(PR, VIEW)} .pin-caret`).count(), 1, 'the view group has a caret')
-    assert.equal(await page.locator(`${pin(PR, SORT)} .pin-caret`).count(), 1, 'the sort group has a caret')
-    assert.equal(await page.getAttribute(pin(PR, VIEW), 'aria-label'), 'Processos', 'the view group says the current view')
+    assert.equal(await page.getAttribute(pin(PR, PORTS), 'aria-pressed'), 'false', '"Portas" is a toggle, off')
     const procsSpot = await spotOf(page, PR)
-    assert.equal(procsSpot.disabled[SORT], false)
-
-    /** Opens a group pin and returns its rows (id, checked) as the menu draws them. */
-    const groupRows = async (id: string): Promise<{ id: string; checked: string | null }[]> => {
-      await page.click(pin(PR, id))
-      await page.waitForSelector('#ctx-menu li[data-row-id]')
-      const rows = await page.locator('#ctx-menu > li[data-row-id]').evaluateAll(els => els.map(e => ({ id: (e as HTMLElement).dataset.rowId!, checked: e.getAttribute('aria-checked') })))
-      return rows.filter(r => r.id.startsWith('processes.'))
-    }
-    assert.deepEqual(await groupRows(VIEW), [{ id: 'processes.view-procs', checked: 'true' }, { id: 'processes.view-ports', checked: 'false' }], 'the view choices, the current one marked')
-    await page.click('#ctx-menu li[data-row-id="processes.view-ports"]')
+    // one click to the ports, one click back
+    await page.click(pin(PR, PORTS))
     await until('the ports view', async () => (await page.evaluate(() => window.__tether.processesPad()))?.view === 'ports')
-    await page.waitForFunction(s => document.querySelector(s)?.getAttribute('aria-label') === 'Portas', pin(PR, VIEW))
+    await page.waitForFunction(s => document.querySelector(s)?.getAttribute('aria-pressed') === 'true', pin(PR, PORTS))
     const portsSpot = await spotOf(page, PR)
     console.log(JSON.stringify({ procsSpot, portsSpot }))
-    samePlace(procsSpot, portsSpot, SORT, 'processes, the ports view')
-    assert.equal(portsSpot.disabled[SORT], true, 'the ports view: the sort group stays in place, disabled')
-    assert.deepEqual(await groupRows(VIEW), [{ id: 'processes.view-procs', checked: 'false' }, { id: 'processes.view-ports', checked: 'true' }])
-    await page.click('#ctx-menu li[data-row-id="processes.view-procs"]')
+    samePlace(procsSpot, portsSpot, PORTS, 'processes, the ports view')
+    await page.click(pin(PR, PORTS))
     await until('back to the processes view', async () => (await page.evaluate(() => window.__tether.processesPad()))?.view === 'procs')
-
-    assert.deepEqual(await groupRows(SORT), [{ id: 'processes.sort-name', checked: 'true' }, { id: 'processes.sort-memory', checked: 'false' }], 'the sort choices, the current one marked')
-    await page.click('#ctx-menu li[data-row-id="processes.sort-memory"]')
-    await until('sorted by memory', async () => (await page.evaluate(() => window.__tether.processesPad()))?.sort === 'memory')
-    assert.deepEqual(await groupRows(SORT), [{ id: 'processes.sort-name', checked: 'false' }, { id: 'processes.sort-memory', checked: 'true' }])
-    await page.click('#ctx-menu li[data-row-id="processes.sort-name"]')
-    await until('sorted by name', async () => (await page.evaluate(() => window.__tether.processesPad()))?.sort === 'name')
-    samePlace(procsSpot, await spotOf(page, PR), VIEW, 'processes, after the sort')
+    await page.waitForFunction(s => document.querySelector(s)?.getAttribute('aria-pressed') === 'false', pin(PR, PORTS))
 
     // ---- Browser ----
     const BR = shownPad(BROWSER)

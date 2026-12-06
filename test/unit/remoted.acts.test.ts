@@ -160,7 +160,7 @@ describe('the management acts through a real House', () => {
       case 'ronda-get': case 'ronda-set': return { ronda: slot().ronda, rondaOutcome: 'created' }
       case 'ronda-off': return { ronda: null, rondaOutcome: 'off' }
       case 'proc-list': return { procs: [proc(), proc({ name: 'api' })] }
-      case 'proc-info': return { proc: proc(), events: [{ kind: 'recipe-changed', ts: ISO, by: author, before: { env: { API_KEY: MARKER } }, after: { env: { API_KEY: MARKER } } }, { kind: 'use-declared', ts: ISO, by: author, until: LATER, purpose: 'testes' }] }
+      case 'proc-info': return { proc: proc(), events: [{ kind: 'recipe-changed', ts: ISO, by: author, before: { env: { API_KEY: MARKER } }, after: { env: { API_KEY: MARKER } } }, { kind: 'use-declared', ts: ISO, by: author, until: LATER, purpose: 'testes' }, { kind: 'restored', ts: ISO, by: author }] }
       case 'proc-release': return { proc: proc(), released: true }
       default: return { proc: proc() }
     }
@@ -193,7 +193,7 @@ describe('the management acts through a real House', () => {
     assert.deepEqual(list.procs[0]!.envNames, ['API_KEY'])
     assert.deepEqual(list.procs[0]!.uses, [{ by: { kind: 'agent', name: 'conferente', agent: 'claude' }, until: LATER, purpose: 'rodando os testes' }])
     const info = got[6]!.body as { events: Record<string, unknown>[] }
-    assert.deepEqual(info.events.map((e) => e.kind), ['recipe-changed', 'use-declared'])
+    assert.deepEqual(info.events.map((e) => e.kind), ['recipe-changed', 'use-declared', 'restored'], 'a process back from the reserve says so from afar')
     // The nudge is an agent's text and goes (cleaned); nothing else of the canary does: no env value, arg, folder, session, user.
     const strip = (v: unknown) => JSON.stringify(v).replaceAll(`olha ${MARKER}`, '')
     assert.equal(strip([stopped, ...got]).includes(MARKER), false, strip([stopped, ...got]))

@@ -6,8 +6,9 @@
 // ResourceAdapter.
 //
 // What it costs (mind: a tela leve do tether):
-//   - the DOM holds the rows in view plus a small overscan, never the list: rows have one fixed height, so the window is
-//     arithmetic over the groups' sizes (resource-pad-rules.ts windowOf, prefixOf, locate), with no row measured;
+//   - the DOM holds the rows in view plus a small overscan, never the list: rows have fixed heights (a record's row, a group's
+//     header), so the window is arithmetic over the groups' sizes (resource-pad-rules.ts groupedLayout, windowIn, prefixOf,
+//     locate), with no row measured;
 //   - a change redraws its own row, found by key: a record that keeps its place only marks its row dirty; one that moves
 //     changes the groups' sorted arrays by binary search (no scan of the list, no serialization of it), and the rows in view
 //     slide by a transform;
@@ -17,16 +18,19 @@
 //     ResizeObserver's entry. Clicks are delegated (one listener per list, none per row).
 import { icon } from './icons.ts'
 import {
-  BACK, CANCEL, compareGroups, compareRecords, DEFAULT_WORDS, EMPTY_CONFIRM, EMPTY_NOW, emptyQuestion, findSorted, groupSummary,
+  BACK, CANCEL, compareGroups, compareRecords, DEFAULT_SORTS, DEFAULT_WORDS, EMPTY_CONFIRM, EMPTY_NOW, emptyQuestion, findSorted, groupSummary,
   headerText, insertSorted, isFiltering, LIST_EMPTY, LIST_NO_MATCH, locate, matchesView, type PadCounts, prefixOf, RELEASE, RELEASE_TITLE,
   releasableIds, removeSorted, type ResourceAdapter, type ResourceRecord, type ResourceShow, type ResourceSort, type ResourceView,
-  type ResourceWords, RESTORE, sameRecord, shortTime, TRASH_EMPTY, TRASH_LABEL, trashButtonText, viewIsDefault, visibleRows, windowOf,
+  type ResourceWords, RESTORE, groupedLayout, type RowLayout, sameRecord, shortTime, shownRows, TRASH_EMPTY, TRASH_LABEL, trashButtonText,
+  uniformLayout, viewIsDefault, windowIn,
 } from './resource-pad-rules.ts'
 
 export const ROW_HEIGHT = 28
 export const OVERSCAN = 6
 /** Detached rows kept for reuse, per kind. */
 const POOL_MAX = 48
+/** How long a revealed row stays lit. */
+const FLASH_MS = 1200
 
 export interface ResourcePadOptions {
   adapter: ResourceAdapter
@@ -49,8 +53,14 @@ export interface ResourcePadOptions {
   groupExtra?: { create(): HTMLElement; bind(content: HTMLElement, group: { owner: string; active: number; closed: number }): void }
   /** The pad's own gesture on a group's header (`target`: what was clicked): true when handled; otherwise the group folds. */
   onGroupActivate?(owner: string, target: EventTarget | null): boolean
-  /** The owner whose group always comes first (the Browser's "Com você"). */
+  /** The owner whose group always comes first (the Browser's "Com você", the Processos' "Pedem atenção"). */
   firstOwner?: string
+  /** Whether a group offers "Liberar" (default: any group with closed records). */
+  canRelease?(owner: string): boolean
+  /** The sorts the filter icon offers, the first one the default (default: most recent, name). */
+  sorts?: readonly { id: ResourceSort; label: string }[]
+  /** What the list says when there is nothing at all (default: LIST_EMPTY). */
+  emptyText?: string
   /** The pad's words for each state ('aberta/abertas'...). */
   words?: Partial<ResourceWords>
   /** The pad's own row content (default: a state dot, title, address, badge and time). Called only for new or changed rows. */
@@ -62,6 +72,8 @@ export interface ResourcePadOptions {
   /** Extra class on the root (the pad's own styles). */
   className?: string
   rowHeight?: number
+  /** A group's header, when it is not as tall as a record's row (Processos: rows of five lines, headers of one). */
+  groupHeight?: number
   overscan?: number
 }
 
@@ -96,6 +108,8 @@ export interface ResourcePad {
   relabel(owner: string): void
   /** Opens an agent's group (the Browser's "Ver guias do ‹agente›"); nothing when it is open already. */
   expand(owner: string): void
+  /** Brings a record's row into view (its group opened, the list back from the detail or the Lixeira), focused and lit a moment. */
+  reveal(id: string): void
   openDetail(id: string): void
   /** The record the detail shows, if open. */
   detailId(): string | undefined
@@ -110,7 +124,7 @@ export interface ResourcePad {
 }
 
 type RowKind = 'group' | 'item' | 'trash'
-type RowEl = HTMLElement & { _i?: number; _kind?: RowKind; _key?: string }
+type RowEl = HTMLElement & { _i?: number; _top?: number; _kind?: RowKind; _key?: string }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
@@ -139,14 +153,14 @@ class VirtualRows {
   private height = -1
   readonly scroller: HTMLElement
   private readonly src: VirtualSource
-  readonly rowHeight: number
+  readonly layout: RowLayout
   readonly overscan: number
   readonly stats: ResourcePadStats
 
-  constructor(scroller: HTMLElement, src: VirtualSource, rowHeight: number, overscan: number, stats: ResourcePadStats) {
+  constructor(scroller: HTMLElement, src: VirtualSource, layout: RowLayout, overscan: number, stats: ResourcePadStats) {
     this.scroller = scroller
     this.src = src
-    this.rowHeight = rowHeight
+    this.layout = layout
     this.overscan = overscan
     this.stats = stats
     this.spacer = el('div', 'rpad-spacer')
@@ -154,6 +168,8 @@ class VirtualRows {
   }
 
   markDirty(key: string): void { if (this.mounted.has(key)) this.dirty.add(key) }
+  /** The rows the viewport shows now. */
+  shown(): number { return shownRows(this.layout, this.scrollTop, this.viewport, this.src.count()) }
   markAllDirty(): void { this.allDirty = true }
   get size(): number { return this.mounted.size }
   keys(): string[] { return [...this.mounted.values()].sort((a, b) => (a._i ?? 0) - (b._i ?? 0)).map(r => r._key!) }
@@ -162,7 +178,7 @@ class VirtualRows {
   /** Moves the scroll (a write); the window follows from the value given, nothing is read back. */
   setScrollTop(top: number): void {
     const count = this.src.count()
-    const max = Math.max(0, count * this.rowHeight - this.viewport)
+    const max = Math.max(0, this.layout.total(count) - this.viewport)
     this.scrollTop = Math.min(max, Math.max(0, top))
     this.scroller.scrollTop = this.scrollTop
   }
@@ -170,15 +186,16 @@ class VirtualRows {
   render(): void {
     this.stats.renders++
     const count = this.src.count()
-    const h = count * this.rowHeight
+    const h = this.layout.total(count)
     if (h !== this.height) { this.height = h; this.spacer.style.height = `${h}px` }
-    const span = windowOf(this.scrollTop, this.viewport, this.rowHeight, count, this.overscan)
+    const span = windowIn(this.layout, this.scrollTop, this.viewport, count, this.overscan)
     const want = new Map<string, number>()
     for (let i = span.start; i < span.end; i++) want.set(this.src.keyAt(i), i)
     for (const [key, row] of this.mounted) {
       if (want.has(key)) continue
       this.mounted.delete(key)
       row.remove()
+      row.classList.remove('is-flash')
       this.stats.released++
       const kind = row._kind!
       let p = this.pool.get(kind)
@@ -202,9 +219,11 @@ class VirtualRows {
         this.src.bind(row, i)
         this.stats.bound++
       }
-      if (row._i !== i) {
+      const top = this.layout.top(i)
+      if (row._i !== i || row._top !== top) {
         row._i = i
-        row.style.transform = `translateY(${i * this.rowHeight}px)`
+        row._top = top
+        row.style.transform = `translateY(${top}px)`
         this.stats.moved++
       }
     }
@@ -222,6 +241,8 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   const rowHeight = opts.rowHeight ?? ROW_HEIGHT
   const overscan = opts.overscan ?? OVERSCAN
   const initial = (opts.initial && typeof opts.initial === 'object' ? opts.initial : {}) as { expanded?: unknown; sort?: unknown; show?: unknown }
+  const sorts = opts.sorts?.length ? opts.sorts : DEFAULT_SORTS
+  const defaultSort = sorts[0]!.id
   const stats: ResourcePadStats = { renders: 0, created: 0, bound: 0, moved: 0, released: 0 }
 
   // ── Model ──
@@ -229,7 +250,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   const groups = new Map<string, Group>()
   const expanded = new Set<string>(Array.isArray(initial.expanded) ? initial.expanded.filter((x): x is string => typeof x === 'string') : [])
   let view: ResourceView = {
-    sort: initial.sort === 'name' ? 'name' : 'recent',
+    sort: sorts.find(s => s.id === initial.sort)?.id ?? defaultSort,
     show: initial.show === 'active' || initial.show === 'closed' ? initial.show : 'all',
     text: '',
   }
@@ -252,11 +273,15 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   let detailOf: string | undefined
   let detailHandle: { dispose(): void } | void
   let confirming = false
+  let flashKey: string | undefined
+  let flashTimer: ReturnType<typeof setTimeout> | undefined
 
   // ── DOM ──
   const root = el('div', `rpad${opts.className ? ` ${opts.className}` : ''}`)
   root.dataset.mode = 'list'
+  const groupHeight = opts.groupHeight ?? rowHeight
   root.style.setProperty('--rpad-row', `${rowHeight}px`)
+  root.style.setProperty('--rpad-group', `${groupHeight}px`)
   const listSection = el('div', 'rpad-list')
   const head = el('div', 'rpad-head')
   const countsEl = el('span', 'rpad-counts')
@@ -382,7 +407,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     owner!.textContent = g.name
     summary!.textContent = groupSummary(g.active, g.closed, words)
     if (opts.groupExtra) opts.groupExtra.bind(extra!, { owner: g.owner, active: g.active, closed: g.closed })
-    ;(row.lastElementChild as HTMLButtonElement).hidden = g.closed === 0
+    ;(row.lastElementChild as HTMLButtonElement).hidden = g.closed === 0 || opts.canRelease?.(g.owner) === false
   }
   function createItemRow(): RowEl {
     const row = el('div', 'rpad-row rpad-item') as RowEl
@@ -394,7 +419,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     return row
   }
   function bindItemRow(row: RowEl, r: ResourceRecord): void {
-    row.dataset.state = r.state
+    if (row.dataset.state !== r.state) row.dataset.state = r.state
     if (opts.row) { opts.row.bind(row.firstElementChild as HTMLElement, r); return }
     const [, title, sub, badge, when, extra] = row.children as unknown as HTMLElement[]
     title!.textContent = r.title
@@ -419,7 +444,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       else bindItemRow(row, g.shown[at.item]!)
     },
   }
-  const rowsList = new VirtualRows(scroller, listSource, rowHeight, overscan, stats)
+  const rowsList = new VirtualRows(scroller, listSource, groupedLayout(() => prefix, groupHeight, rowHeight), overscan, stats)
 
   const trashSource: VirtualSource = {
     count: () => trash.length,
@@ -443,7 +468,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       ;(restore as HTMLButtonElement).disabled = false
     },
   }
-  const trashList = new VirtualRows(trashScroller, trashSource, rowHeight, overscan, stats)
+  const trashList = new VirtualRows(trashScroller, trashSource, uniformLayout(rowHeight), overscan, stats)
 
   // ── Frame ──
   function schedule(): void {
@@ -459,7 +484,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       if (countsEl.textContent !== text) countsEl.textContent = text
       const t = trashButtonText(counts.reserved)
       if (trashText.textContent !== t) trashText.textContent = t
-      filterBtn.classList.toggle('is-on', !viewIsDefault(view))
+      filterBtn.classList.toggle('is-on', !viewIsDefault(view, defaultSort))
     }
     if (mode === 'list' && listDirty) {
       listDirty = false
@@ -467,7 +492,17 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       rowsList.render()
       const none = order.length === 0
       if (emptyEl.hidden !== !none) emptyEl.hidden = !none
-      if (none) emptyEl.textContent = groups.size > 0 ? LIST_NO_MATCH : LIST_EMPTY
+      if (none) emptyEl.textContent = groups.size > 0 ? LIST_NO_MATCH : opts.emptyText ?? LIST_EMPTY
+      if (flashKey) {
+        const row = rowsList.rowOf(flashKey)
+        flashKey = undefined
+        if (row) {
+          row.classList.add('is-flash')
+          row.focus({ preventScroll: true })
+          clearTimeout(flashTimer)
+          flashTimer = setTimeout(() => { row.classList.remove('is-flash') }, FLASH_MS)
+        }
+      }
     }
     if (mode === 'trash' && trashDirty) {
       trashDirty = false
@@ -682,8 +717,11 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   }
   function fillPop(): void {
     if (!pop) return
+    // A choice redrawn under the keyboard keeps it (else the focus falls to the body and Esc no longer reaches the pad).
+    const had = document.activeElement
+    const kept = had instanceof HTMLElement && had.classList.contains('rpad-opt') && pop.contains(had)
+      ? `${had.closest('.rpad-pop-group')?.getAttribute('aria-label') ?? ''}${had.textContent ?? ''}` : undefined
     const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
-    const sorts: [ResourceSort, string][] = [['recent', 'Mais recentes'], ['name', 'Nome']]
     const shows: [ResourceShow, string][] = [['all', 'Tudo'], ['active', cap(words.active[1])], ['closed', cap(words.closed[1])]]
     const group = (title: string, rows: HTMLButtonElement[]): HTMLDivElement => {
       const g = el('div', 'rpad-pop-group')
@@ -694,9 +732,14 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     }
     pop.replaceChildren(
       popInput!,
-      group('Ordenar', sorts.map(([s, label]) => radio(label, view.sort === s, () => setView({ ...view, sort: s })))),
+      group('Ordenar', sorts.map(({ id, label }) => radio(label, view.sort === id, () => setView({ ...view, sort: id })))),
       group('Mostrar', shows.map(([s, label]) => radio(label, view.show === s, () => setView({ ...view, show: s })))),
     )
+    if (kept !== undefined) {
+      for (const b of pop.querySelectorAll<HTMLElement>('.rpad-opt')) {
+        if (`${b.closest('.rpad-pop-group')?.getAttribute('aria-label') ?? ''}${b.textContent ?? ''}` === kept) { b.focus({ preventScroll: true }); break }
+      }
+    }
   }
   function openPop(): void {
     if (!pop) {
@@ -823,6 +866,22 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     refreshCounts,
     relabel,
     expand(owner) { if (!expanded.has(owner)) toggleGroup(owner) },
+    reveal(id) {
+      const r = records.get(id)
+      if (!r) return
+      if (mode !== 'list') back()
+      if (!expanded.has(r.owner) && view.text.trim() === '') toggleGroup(r.owner)
+      if (filtering() && !matchesView(r, view)) setView({ ...view, show: 'all', text: '' })
+      rebuild()
+      const g = groups.get(r.owner)!
+      const at = order.indexOf(g)
+      const i = at < 0 ? -1 : findSorted(g.shown, r, cmp)
+      if (i < 0) return
+      const row = prefix[at]! + 1 + i
+      rowsList.setScrollTop(rowsList.layout.top(row) - Math.max(0, (rowsList.viewport - rowHeight) / 2))
+      flashKey = `r:${id}`
+      changed()
+    },
     openDetail,
     detailId: () => detailOf,
     openTrash,
@@ -835,6 +894,9 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       if (visible === v) return
       visible = v
       if (!v) { if (frame) { cancelAnimationFrame(frame); frame = 0 } closePop(); return }
+      // A scroller that was out of the layout forgets its position: it goes back to the one the list kept (a write only).
+      if (mode === 'list') rowsList.setScrollTop(rowsList.scrollTop)
+      else if (mode === 'trash') trashList.setScrollTop(trashList.scrollTop)
       listDirty = true
       if (mode === 'trash') trashDirty = true
       headerDirty = true
@@ -845,7 +907,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       const out: ResourcePadTestView = {
         mode,
         rows: rowsList.size,
-        visible: visibleRows(rowsList.viewport, rowHeight),
+        visible: rowsList.shown(),
         viewport: rowsList.viewport,
         scrollTop: rowsList.scrollTop,
         keys: rowsList.keys(),
@@ -862,6 +924,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       disposed = true
       if (frame) cancelAnimationFrame(frame)
       frame = 0
+      clearTimeout(flashTimer)
       closePop()
       resize.disconnect()
       scroller.removeEventListener('scroll', onScroll)
