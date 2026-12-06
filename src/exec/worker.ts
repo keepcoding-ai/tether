@@ -1,4 +1,4 @@
-// Executor worker: one per lane (`io`, `work`), same code. Runs each request from the coordinator against the
+// Executor worker: one per lane (`io`, `work`, `context`), same code. Runs each request from the coordinator against the
 // closed table and posts the reply: synchronous operations in arrival order, asynchronous ones (process creation) as they
 // settle, so slow children overlap. Exempt area of the sync ratchet.
 import { parentPort, workerData } from 'node:worker_threads'
