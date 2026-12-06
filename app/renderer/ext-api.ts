@@ -1195,7 +1195,7 @@ export interface TetherUi {
      * time an empty frame is drawn and returns its element. Released with the extension.
      */
     setEmptyState(id: string, draw: () => HTMLElement): IDisposable
-    /** What the "+" of this desk's tab strip and Ctrl+Shift+T do here, in place of the generic empty pane (a desk that takes only its own panes). Released with the extension. */
+    /** What the "+" of this desk's tab strip and Ctrl+N do here, in place of the generic empty pane (a desk that takes only its own panes). Released with the extension. */
     setNewTab(id: string, run: () => void): IDisposable
     /** Is it the visible desk now. */
     isActive(id: string): boolean

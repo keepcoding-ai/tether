@@ -888,7 +888,7 @@ function padCoreItems(id: string): (MenuItem | typeof SEP)[] {
   return items
 }
 
-/** "Ctrl+Shift+T" as <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>. */
+/** "Ctrl+N (pane.new-tab)" as <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>. */
 function kbdHtml(hint: string): string {
   return hint.split('+').map(k => `<kbd>${k}</kbd>`).join('+')
 }
@@ -4735,7 +4735,7 @@ function newTabBeside(reference: string): IDockviewPanel | undefined {
   return addEmptyPanel({ level: 'pane', placement: 'within' }, reference, paneCwdOf(reference), 'add')
 }
 
-/** Ctrl+Shift+T: a new empty tab in the active group; with no pane at all, simply the first pane (still a request: Esc closes it). */
+/** Ctrl+N (pane.new-tab): a new empty tab in the active group; with no pane at all, simply the first pane (still a request: Esc closes it). */
 function newTab(): void {
   const own = systemNewTabOf(desks.activeDeskId, systemDeskNewTab)
   if (own) { own(); return }
