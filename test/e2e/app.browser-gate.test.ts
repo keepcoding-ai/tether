@@ -31,6 +31,7 @@ type Tabs = {
   eval(tabId: string, code: string): Promise<unknown>
   registry: { list(): { tabId: string; ownerSlotId: string; url: string }[] }
   gate(): Promise<{ port: number; instance: string; connections: { slotId: string }[] } | null>
+  control: { take(tabId: string): void; giveBack(tabId: string): Promise<void> }
 }
 
 const pipe = `\\\\.\\pipe\\tether-brgate-${process.pid}`
@@ -219,6 +220,18 @@ test('browser gate: endpoint, keys, isolation between agents, and the conformanc
     await step('screenshot (viewport)', async () => (await tool('WebScreenshot')).slice(0, 80))
     await step('screenshot (element)', async () => (await tool('WebScreenshot', { ref: r.btn })).slice(0, 80))
     await step('screenshot (fullPage)', async () => (await tool('WebScreenshot', { fullPage: true })).slice(0, 80))
+    // The page follows the screen's density (deviceScaleFactor 0 in the automatic size): the agent's picture is still in CSS px,
+    // the same px as WebClick's x and y, so a point read off the picture lands on the element.
+    await step('screenshot is in viewport px at the screen\'s density; a click at a point of it lands', async () => {
+      const shot = JSON.parse(await tool('WebScreenshot')) as { width: number; height: number }
+      const page = await host('({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio, b: (() => { const r = document.getElementById("btn").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })() })')
+      console.log(`agent picture ${shot.width}x${shot.height}, page ${page.w}x${page.h} at dpr ${page.dpr}`)
+      if (shot.width !== page.w || shot.height !== page.h) throw new Error(`picture ${shot.width}x${shot.height} vs page ${page.w}x${page.h} (dpr ${page.dpr})`)
+      const before = (await host('window.__clicks')).length
+      await tool('WebClick', { x: Math.round(page.b.x), y: Math.round(page.b.y) })
+      const after = await host('window.__clicks')
+      if (after.length !== before + 1) throw new Error(`click at (${page.b.x}, ${page.b.y}) missed the button: ${JSON.stringify(after)}`)
+    })
     await step('read page', async () => { const t = await tool('WebRead'); if (!/AGENT-A-CONTENT/.test(t)) throw new Error(t.slice(0, 100)) })
     await step('find buttons', () => tool('WebFind', { role: 'button' }))
     await step('links', () => tool('WebLinks'))
@@ -256,7 +269,7 @@ test('browser gate: endpoint, keys, isolation between agents, and the conformanc
       if (!list.some(t => t.ownerSlotId === 'agent-a' && /two\.html/.test(t.url))) throw new Error(JSON.stringify(list))
     })
     await step('snapshot of the new tab', async () => { const t = await tool('WebSnapshot'); if (!/PAGE-TWO/.test(t)) throw new Error(t.slice(0, 100)) })
-    await step('resize (refused on purpose: the page size is the tether\'s)', () => tool('WebResize', { width: 480, height: 320 }), true)
+    await step('resize by the sealed server alone (refused on purpose: the tether answers WebResize in its transports)', () => tool('WebResize', { width: 480, height: 320 }), true)
     await step('evaluate', async () => { const t = await tool('WebEvaluate', { expression: '6*7' }).catch(() => tool('WebEvaluate', { code: '6*7' })); if (!/42/.test(t)) throw new Error(t) })
     await step('B\'s tab untouched (host truth)', async () => {
       const n = await inBrowser(T, async (_e, tab) => (globalThis as unknown as { __browserTabs: Tabs }).__browserTabs.eval(tab, 'window.__bClicks'), bTab)
@@ -266,7 +279,7 @@ test('browser gate: endpoint, keys, isolation between agents, and the conformanc
     const failed = steps.filter(s => !s.ok)
     console.log(`battery: ${steps.length - failed.length}/${steps.length} steps ok; failed: ${failed.map(f => f.name).join(' | ')}`)
     // Only the resize fails, on purpose (rule 3): a hidden tab's viewport and full-page captures pass (E6b: the core keeps it drawing).
-    assert.deepEqual(failed.map(f => f.name), ['resize (refused on purpose: the page size is the tether\'s)'], 'only the resize fails')
+    assert.deepEqual(failed.map(f => f.name), ['resize by the sealed server alone (refused on purpose: the tether answers WebResize in its transports)'], 'only the resize fails')
 
     // ---- 3a. the tabs' lifecycle (agent-resources.ts): the agent's closed tabs, delete into the person's reserve ----
     const resources = async (key: string | undefined, body: object, headers: Record<string, string> = {}): Promise<{ status: number; json?: any }> => {
@@ -282,6 +295,21 @@ test('browser gate: endpoint, keys, isolation between agents, and the conformanc
     assert.equal((await resources(KEY_B, { op: 'delete', closed: pop.id })).json.ok, false, 'B cannot delete A\'s closed tab')
     assert.equal((await resources(KEY_A, { op: 'delete', closed: pop.id })).json.ok, true)
     assert.ok(!((await resources(KEY_A, { op: 'closed' })).json.closed as { id: string }[]).some(c => c.id === pop.id), 'deleted: out of A\'s sight')
+    // WebResize as the transports send it (agent-resources.ts): fixed on the agent's active tab, 'auto' gives it back, the
+    // person's "Assumir" drops the fixed size and refuses the agent's while she holds the tab.
+    const twoTab = (await inBrowser(T, () => (globalThis as unknown as { __browserTabs: Tabs }).__browserTabs.registry.list())).find(t => t.ownerSlotId === 'agent-a' && /two\.html/.test(t.url))!.tabId
+    const twoSize = async (): Promise<number[]> => (await inBrowser(T, async (_e, tab) => (globalThis as unknown as { __browserTabs: Tabs }).__browserTabs.eval(tab, '[innerWidth, innerHeight]'), twoTab)) as number[]
+    const born = await twoSize()
+    assert.deepEqual((await resources(KEY_A, { op: 'resize', width: 800, height: 600 })).json, { ok: true, mode: 'fixed', width: 800, height: 600 }, 'fixed: the size measured in the page')
+    assert.deepEqual(await twoSize(), [800, 600])
+    assert.equal((await resources(KEY_A, { op: 'resize', width: 50, height: 600 })).json.ok, false, 'out of range')
+    assert.deepEqual((await resources(KEY_A, { op: 'resize', mode: 'auto' })).json, { ok: true, mode: 'auto', width: born[0], height: born[1] }, 'auto: back to the size the tab had')
+    assert.equal((await resources(KEY_A, { op: 'resize', width: 800, height: 600 })).json.ok, true)
+    await inBrowser(T, (_e, tab) => (globalThis as unknown as { __browserTabs: Tabs }).__browserTabs.control.take(tab), twoTab)
+    for (let i = 0; i < 20 && JSON.stringify(await twoSize()) !== JSON.stringify(born); i++) await sleep(150)
+    assert.deepEqual(await twoSize(), born, '"Assumir": the fixed size falls, the tab is automatic again')
+    assert.match((await resources(KEY_A, { op: 'resize', width: 800, height: 600 })).json.why ?? '', /person/, 'refused while she holds the tab')
+    await inBrowser(T, (_e, tab) => (globalThis as unknown as { __browserTabs: Tabs }).__browserTabs.control.giveBack(tab), twoTab)
     const twoId = (JSON.parse(await tool('WebTabs')) as { id: string; url: string }[]).find(t => /two\.html/.test(t.url))?.id
     assert.ok(twoId, 'the agent knows its new tab by a handle')
     assert.equal((await resources(KEY_B, { op: 'delete', tab: twoId })).json.ok, false, 'B has no tab by A\'s handle')

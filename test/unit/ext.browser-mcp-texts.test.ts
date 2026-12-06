@@ -71,6 +71,18 @@ describe('browser: the texts the agent reads', () => {
     assert.deepEqual(patchToolsListResult({ tools: 'x' }), { tools: 'x' })
   })
 
+  test('tools/list: the server\'s WebResize is replaced in place by the tether\'s (automatic by default, mode "auto")', () => {
+    const list = { tools: [
+      { name: 'WebResize', description: 'Change the size of the browser window (the viewport).', inputSchema: { type: 'object', required: ['width', 'height'] } },
+      { name: 'WebRead', description: 'Read the page.' },
+    ] }
+    const out = patchToolsListResult(list) as { tools: { name: string; description: string; inputSchema: { required?: string[]; properties?: Record<string, unknown> } }[] }
+    assert.deepEqual(out.tools.map(t => t.name), ['WebResize', 'WebRead', 'WebClosedTabs', 'WebDeleteTab'])
+    assert.match(out.tools[0]!.description, /follows the tab the person sees/)
+    assert.equal(out.tools[0]!.inputSchema.required, undefined)
+    assert.ok(out.tools[0]!.inputSchema.properties?.mode)
+  })
+
   test('the rewriter recognizes answers by request id and passes everything else untouched', () => {
     const rw = new McpRewriter({ evaluate: false })
     rw.fromClient(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }))

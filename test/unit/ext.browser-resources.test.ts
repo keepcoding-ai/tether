@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import {
-  answerResourceCall, CLOSED_TABS_TOOL, DELETE_TAB_TOOL, gateRequestOf, RESOURCE_TOOLS, resourceCallOf, resultOf,
+  answerResourceCall, CLOSED_TABS_TOOL, DELETE_TAB_TOOL, gateRequestOf, RESIZE_TOOL, RESIZE_TOOL_DEF, RESOURCE_TOOLS, resourceCallOf, resultOf,
 } from '../../extensions/browser/agent-resources.ts'
 
 const KEY = 'abcdefghABCDEFGH01234567_-xyz'
@@ -69,5 +69,42 @@ describe('browser lifecycle tools: over loopback, with the agent\'s key', () => 
       const down = await answerResourceCall(resourceCallOf(call(CLOSED_TABS_TOOL))!, { readText: async () => undefined, endpointFile: 'e', keyFile: 'k' })
       assert.equal((down.result as { isError?: boolean }).isError, true, 'no endpoint: the browser is not running')
     } finally { server.close() }
+  })
+})
+
+// WebResize in the tether: the visible tab defines the page size (automatic); the agent fixes one only to test a dimension,
+// and `mode: "auto"` gives it back to the tab. Answered by the transports like the lifecycle tools (the sealed server refuses it).
+describe('browser WebResize: fixed on request, automatic again with mode "auto"', () => {
+  test('its calls are the tether\'s own', () => {
+    assert.deepEqual(resourceCallOf(call(RESIZE_TOOL, { width: 1024, height: 768 })), { id: 7, name: RESIZE_TOOL, args: { width: 1024, height: 768 } })
+    assert.deepEqual(resourceCallOf(call(RESIZE_TOOL, { mode: 'auto' })), { id: 7, name: RESIZE_TOOL, args: { mode: 'auto' } })
+  })
+
+  test('the gatekeeper\'s request: a size fixes, mode auto releases; anything else is refused before it is asked', () => {
+    assert.deepEqual(gateRequestOf(RESIZE_TOOL, { width: 1024, height: 768 }), { op: 'resize', width: 1024, height: 768 })
+    assert.deepEqual(gateRequestOf(RESIZE_TOOL, { mode: 'auto' }), { op: 'resize', mode: 'auto' })
+    for (const bad of [{}, { width: 1024 }, { width: 99, height: 500 }, { width: 500, height: 4001 }, { width: 500.5, height: 500 }, { mode: 'auto', width: 800, height: 600 }, { mode: 'fixed', width: 800, height: 600 }, { width: '800', height: 600 }]) {
+      assert.equal(typeof gateRequestOf(RESIZE_TOOL, bad), 'string', `refused: ${JSON.stringify(bad)}`)
+    }
+  })
+
+  test('what the agent reads: the size measured in the page and the mode', () => {
+    const fixed = resultOf(RESIZE_TOOL, { ok: true, mode: 'fixed', width: 1024, height: 768 })
+    assert.deepEqual({ ...fixed, text: JSON.parse(fixed.text) }, { isError: false, text: { mode: 'fixed', width: 1024, height: 768 } })
+    assert.deepEqual(JSON.parse(resultOf(RESIZE_TOOL, { ok: true, mode: 'auto', width: 900, height: 600 }).text), { mode: 'auto', width: 900, height: 600 })
+    assert.deepEqual(resultOf(RESIZE_TOOL, { ok: false, why: 'the person has this tab now' }), { text: 'the person has this tab now', isError: true })
+  })
+
+  test('the definition: automatic by default, fixing is for testing a dimension, mode "auto" gives it back', () => {
+    const t = RESIZE_TOOL_DEF
+    assert.equal(t.name, RESIZE_TOOL)
+    assert.match(String(t.description), /follows the tab the person sees/)
+    assert.match(String(t.description), /test/)
+    const schema = t.inputSchema as { properties: Record<string, { enum?: string[]; minimum?: number; maximum?: number }>; required?: string[] }
+    assert.deepEqual(schema.properties.mode!.enum, ['auto'])
+    assert.equal(schema.properties.width!.minimum, 100)
+    assert.equal(schema.properties.height!.maximum, 4000)
+    assert.equal(schema.required, undefined, 'no field is required: a size, or mode "auto"')
+    assert.ok(!RESOURCE_TOOLS.some(r => r.name === RESIZE_TOOL), 'it replaces the server\'s WebResize, it is not added')
   })
 })
