@@ -58,6 +58,8 @@ export interface TabStripHost {
 export interface PadBarHost {
   /** The pad's own rows as one group named for it (its icon, its title), which the app pins; none while the pad has no row. */
   group(): ContextMenuItem | undefined
+  /** Calls `changed` when the pad's mode flips (its dock row, inside the group, shows another face); returns the dispose. */
+  onModeChange?(changed: () => void): () => void
   /** The X: closes the pad. */
   close(): void
 }
@@ -190,6 +192,8 @@ export class TabStripActions implements IHeaderActionsRenderer {
     }
     this.element.append(this.bar.element)
     const pad = host.pad
+    // The pad's dock row is one of its group's pins: a flip of its mode draws the bar again (when in view, else when next seen).
+    if (pad?.onModeChange) this.disposers.push(pad.onModeChange(() => this.bar.changed()))
     if (pad) {
       const close = document.createElement('button')
       close.className = 'ib pad-close'; close.type = 'button'; close.title = PAD_CLOSE_LABEL; close.setAttribute('aria-label', PAD_CLOSE_LABEL)

@@ -556,6 +556,8 @@ body.sb-resizing #pads, body.sb-resizing #dock { pointer-events: none; }
 .ab-act[aria-pressed="true"] { background: var(--bg-hover); color: var(--fg); }
 .ab-act.pin-none[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 .ab-act.pin-none[aria-pressed="true"]:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); }
+/* A pad's dock pin (pad-dock.ts) while the pad is docked: the icon in the accent color; floating, the plain one. */
+.ab-act > .ph[data-icon="pad-docked"] { color: var(--accent); }
 .ab-act.ab-compact { padding: 0; }
 .ab-act.ab-compact .pin-text { display: none; }
 .ab-act .pin-caret { width: 10px; height: 10px; margin-left: -2px; }

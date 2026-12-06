@@ -13,6 +13,7 @@ import type { ContextMenuEntry, ContextMenuRow, PadType, PadView } from './ext-a
 import { countLabel, type Badge } from './seal-rules.ts'
 
 import { padContextText } from './pad-head-rules.ts'
+import { padDockRow, type PadDockRow } from './pad-dock.ts'
 import { createBlankView } from './blank-view.ts'
 import { icon, ICON_NAMES, type IconName } from './icons.ts'
 import { createActionBar, type ActionBar } from './action-bar.ts'
@@ -266,8 +267,27 @@ export class SideBars {
   /** A pad's mode (sticky by default). */
   modeOf(padId: string): PadMode { return padMode(this.state, padId) }
 
-  /** Sets how a pad opens (the menu that sets it comes later; the e2e sets it through the hook). */
+  /** Sets how a pad opens: the gear's Fixa / Flutua, the pad's dock row (dockItem) and the e2e's hook. */
   setMode(padId: string, mode: PadMode): void { this.apply(setPadMode(this.state, this.host.pads(), padId, mode), undefined) }
+
+  /** The pad's dock row (pad-dock.ts): the last row of its menu, pinned by the app; it flips the mode the gear sets. */
+  dockItem(padId: string): PadDockRow { return padDockRow(this.modeOf(padId), mode => this.setMode(padId, mode)) }
+
+  /** Who hears a pad's mode change (a bar that shows its dock row out of the core's header: a frames pad's tab strip). */
+  private readonly modeListeners = new Set<(padId: string) => void>()
+
+  /** Calls `listener` with the pad's id whenever a pad's mode changes; returns the dispose. */
+  onModeChange(listener: (padId: string) => void): () => void {
+    this.modeListeners.add(listener)
+    return () => { this.modeListeners.delete(listener) }
+  }
+
+  /** A pad's mode changed: the bars that show its dock row draw it again (now if in view, else when next seen). */
+  private modeChanged(padId: string): void {
+    for (const m of this.views.values()) if (m.padId === padId) m.bar.changed()
+    this.noTarget.get(padId)?.bar.changed()
+    for (const l of [...this.modeListeners]) l(padId)
+  }
 
   private anyFloat(): boolean { return this.state.left.float !== undefined || this.state.right.float !== undefined }
 
@@ -406,9 +426,12 @@ export class SideBars {
     }
     if (next === this.state) return
     const hadFocus = this.layer.contains(document.activeElement)
+    const before = this.state.modes
     this.state = next
+    const flipped = before === next.modes ? [] : [...new Set([...Object.keys(before ?? {}), ...Object.keys(next.modes ?? {})])].filter(id => (before?.[id] === 'float') !== (next.modes?.[id] === 'float'))
     if (focus && this.isOpen(focus)) this.touch(focus)
     this.render()
+    for (const id of flipped) this.modeChanged(id)
     this.host.onChange()
     if (focus && this.isOpen(focus)) requestAnimationFrame(() => this.focus(focus))
     else if (hadFocus && !this.layer.contains(document.activeElement)) this.host.onFocusLost()
@@ -744,7 +767,8 @@ export class SideBars {
     // The header's "⋯" lives in the action bar, after the view's pinned menu items; it opens the same complete menu.
     // The bar is the strip of the pad's menu: the core's rows and the view's, on the pad's surface.
     const bar = createActionBar({
-      entries: () => [...this.host.padMenuItems(pad.id), 'sep', ...(viewOf?.()?.menu?.() ?? [])],
+      // The dock row last: the last pin of the bar, right before the rule of "⋯" and X.
+      entries: () => [...this.host.padMenuItems(pad.id), 'sep', ...(viewOf?.()?.menu?.() ?? []), 'sep', this.dockItem(pad.id)],
       label: 'Ações da prancheta',
       surface: { id: `pad:${pad.id}`, label: `Prancheta: ${pad.title}` },
       openMenu: (x, y, opener, rows) => this.host.onPadMenu(pad.id, x, y, opener, { strip: false, ...(rows ? { rows } : {}) }),

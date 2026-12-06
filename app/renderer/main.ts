@@ -717,6 +717,7 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => 
         // A pad's frame: its tab strip is the pad's bar (the pad's own group pinned, the X that closes the pad).
         ...(scope instanceof FramesPad ? { pad: {
           group: () => { const sub = padSubmenu(scope.padId); return sub ? toExtEntries([sub]).find((e): e is ContextMenuItem => e !== 'sep') : undefined },
+          onModeChange: changed => sidebars ? sidebars.onModeChange(id => { if (id === scope.padId) changed() }) : () => {},
           close: () => { sidebars?.toggle(scope.padId, false) },
         } } : {}),
       }),
@@ -863,6 +864,8 @@ function padMenuEntries(id: string): MenuEntry[] {
   // The pad's own items (the explorer's "Seguir" and "Revelar" toggles) come after the core's.
   const own = sidebars?.shownView(id)?.menu?.() ?? []
   if (own.length) items.push(SEP, ...fromExtMenu(own, padRegistry.get(id)?.extension))
+  // Fixar ao lado / Deixar flutuar last, as in the pad's bar (pad-dock.ts): the app pins it there.
+  if (sidebars) items.push(SEP, sidebars.dockItem(id))
   return items
 }
 

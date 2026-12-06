@@ -62,6 +62,8 @@ export interface ActionBarOptions {
 export interface ActionBar {
   readonly element: HTMLElement
   refresh(): void
+  /** The rows changed: refreshes now when the bar is in view, else marks it stale and refreshes when it is next seen. */
+  changed(): void
   /** Fits the pins to the room again (a header that sets `room` calls it when the room changed). */
   fit(): void
   dispose(): void
@@ -290,5 +292,5 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   refresh()
   barStats.live++
   let disposed = false
-  return { element: bar, refresh, fit: () => { if (stale) catchUp(); else fit() }, dispose: () => { if (!disposed) { disposed = true; barStats.live-- } stale = false; owed = false; unwait(catchUp); ro?.disconnect(); if (frame) cancelAnimationFrame(frame); undrag(); unfollow() } }
+  return { element: bar, refresh, changed: onChange, fit: () => { if (stale) catchUp(); else fit() }, dispose: () => { if (!disposed) { disposed = true; barStats.live-- } stale = false; owed = false; unwait(catchUp); ro?.disconnect(); if (frame) cancelAnimationFrame(frame); undrag(); unfollow() } }
 }
