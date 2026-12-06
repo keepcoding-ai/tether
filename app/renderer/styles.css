@@ -534,6 +534,22 @@ body.sb-resizing #pads, body.sb-resizing #dock { pointer-events: none; }
 /* The "⋯" and the X are the pad's own pair, the same in every pad: a thin rule parts them from the view's pins. */
 .pad-head .pad-more { position: relative; margin-left: 7px; }
 .pad-head .pad-more::before { content: ""; position: absolute; left: -5px; top: 4px; bottom: 4px; width: 1px; background: var(--border); }
+/* A pad that holds panes (frame-pads) shows their tabs in its bar. While it has a tab, the bar is its frame's tab strip
+   (tab-strip.ts, the pad mode: `.pad-head.pad-tabs` on dockview's header), first row of the frame's own card: the pad's
+   card is then only a box around it (`.tabs-hosted`, set by sidebars.ts). The tabs stand where the name would be, on the
+   strip's own tone (the active tab opens into the content); at the end, the pins, the "⋯" and the X of every pad.
+   Short of room (pad-tabs-rules.ts): (1) the tabs shrink to their least width, sharing what the pins leave (the list is
+   the only part of the row that shrinks); (2, 3) the pins drop their text, then leave; (4) inactive tabs leave to the
+   "+N"; (5) the "+" leaves; (6) the active tab (`.tab-alone`) shrinks to its own least. The widths here are the rule's. */
+.pad.tabs-hosted > .pad-card { inset: 0; border: 0; border-radius: 0; background: none; overflow: visible; }
+.pad-head.pad-tabs { align-items: stretch; gap: 0; padding: 0; background: var(--group-tabs); }
+.dv-theme-tether .pad-tabs .dv-tabs-container > .dv-tab { flex: 0 1 auto; min-width: 84px; overflow: hidden; }
+.dv-theme-tether .pad-tabs .dv-tabs-container > .dv-tab.tab-alone { min-width: 44px; }
+.pad-tabs .tether-tab { min-width: 0; }
+.pad-tabs .tab-more { font-variant-numeric: tabular-nums; }
+.pad-tabs .tab-actions { border-left: 0; gap: 2px; }
+.pad-tabs .tab-act.pad-more { width: 24px; }
+.tab-act.add[hidden] { display: none; }
 /* The action bar (action-bar.ts): the strip of pins of a surface in a header — left pins, elastic space, right pins, "⋮".
    With no left pin it packs at the end of its header; with one it takes the header's room so the space can push. */
 .action-bar { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; flex: 0 1 auto; margin-left: auto; justify-content: flex-end; }

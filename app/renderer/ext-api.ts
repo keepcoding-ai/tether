@@ -292,7 +292,8 @@ export interface PadHost {
   menuItems(): ContextMenuEntry[]
   /**
    * A pad declared `absorbsHeader`: true while the view shows the pad's menu itself (in its own "⋯", with `menuItems`),
-   * false (the default) to have the core float the pad's "⋯" in the top-right corner.
+   * false (the default) to have the core float the pad's "⋯" in the top-right corner. A pad that holds panes (`frames`):
+   * true while its frame's tab strip is the pad's bar (it has a tab), false to have the core draw the bar with the pad's name.
    */
   setMenuHosted(hosted: boolean): void
   /** The dim text after the pad's name in its header ('3 rodando'); empty or undefined clears it. A desk's or panel's pad shows it before the desk's or panel's name. The same text twice touches nothing. */

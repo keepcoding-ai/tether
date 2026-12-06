@@ -3,7 +3,8 @@
 //      its first row: 32 px tall, the tab strip's tone (--pad-head-bg), a rule under it;
 //   2. the header's order: title → … → action bar (pins, then the "⋯" as its last button) → close; "⋯" and close 24x24
 //      with a 15 px glyph, a thin rule before the "⋯";
-//   3. a pad with no panel in focus (frame-pads.panel, which absorbs its header) keeps its own line: no card of the core.
+//   3. a pad that holds panes with no tab to show (frame-pads.panel with no panel in focus) has the same header, with its
+//      name: the core's card, and its line under the header.
 // Screenshot of the open pads in <atrium>/.tmp/tether-pad-head.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -127,17 +128,16 @@ test('pad head: inside the card, 32 px, title → pins → ⋯ → close', { tim
     ;({ app, page } = await launch(home))
     daemons.push(await claim((await page.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
 
-    // ---- 3 first (fresh home, no panel in focus): the per-panel pad's line, with no core card ----
+    // ---- 3 first (fresh home, no panel in focus): the per-panel pad has no tab to show, so the core's header with its name ----
     await page.click(`.sb-icon[data-pad="${PANEL_PAD}"]`)
     await page.waitForSelector('#pads .pad-no-target.shown .blank-view')
+    await checkHead(page, PANEL_PAD)
     const nt = await page.evaluate(() => {
       const w = document.querySelector('#pads .pad-no-target.shown')!
-      const body = w.querySelector('.pad-body')!
-      return { card: !!w.querySelector('.pad-card'), padTop: getComputedStyle(body).paddingTop, gap: getComputedStyle(document.documentElement).getPropertyValue('--gap').trim() }
+      return { title: (w.querySelector('.pad-head > .pad-title') as unknown as { textContent: string } | null)?.textContent ?? null, lineInCard: !!w.querySelector('.pad-card > .pad-body .blank-view') }
     })
     console.log(JSON.stringify({ noTarget: nt }))
-    assert.equal(nt.card, false, 'no-target (absorbed): no core card')
-    assert.equal(nt.padTop, nt.gap, 'no-target: its line still sits one --gap down')
+    assert.deepEqual(nt, { title: 'Prancheta do painel', lineInCard: true }, 'no-target: the name of the pad in the header, its line in the card')
 
     // ---- 1 and 2: Contexto (right) and Processos (left) ----
     await page.click(`.sb-icon[data-pad="${CONTEXT}"]`)
