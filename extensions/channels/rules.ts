@@ -486,14 +486,14 @@ export function pinOf(l: Line): { seq: number; type: 'pin' | 'unpin' } | undefin
 }
 
 /** A pinned speech as the strip draws it: its seq, who said it and its first line (the speech as the reads fold it). */
-export interface PinView { seq: number; author: string; text: string }
+export interface PinView { seq: number; author: string; text: string; /** When the speech was said (ISO), for the box's day sections. */ at: string }
 
 const PIN_TEXT_MAX = 120
 
 /** The strip's row of a speech: its first line (or its first file's name), cut short. */
 export function pinViewOf(l: Line): PinView {
   const first = (l.body.split(/\r?\n/).find((s) => s.trim() !== '') ?? (l.files?.length ? l.files[0]!.name : '')).trim()
-  return { seq: l.seq, author: l.from.name, text: first.length > PIN_TEXT_MAX ? `${first.slice(0, PIN_TEXT_MAX - 1)}…` : first }
+  return { seq: l.seq, author: l.from.name, text: first.length > PIN_TEXT_MAX ? `${first.slice(0, PIN_TEXT_MAX - 1)}…` : first, at: l.at }
 }
 
 /**

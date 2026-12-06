@@ -17,12 +17,12 @@ import { cachedPathResolver, candidateOnDisk, MAX_PATHS_PER_SPEECH, pathCandidat
 import { linkDisguise, linkTip, markdownNodes, markdownPlain } from './speech-markdown.ts'
 import { channelUrl } from '../../../app/shared/tether-url.ts'
 import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent, ReadEvent } from '../daemon/fanout.ts'
-import { amendOf, foldPins, pinOf, pinViewOf, reactionKey, spokeAfter, USER, type Line, type PinView, type PollMissingWhy } from '../rules.ts'
+import { amendOf, foldPins, pinOf, pinViewOf, PINS_MAX, reactionKey, spokeAfter, USER, type Line, type PinView, type PollMissingWhy } from '../rules.ts'
 import {
   applyPoll, cardAria, cardOf, closePollDialog, isNoOption, POLL_REASON_MAX, pollRefusalText, countdown, voteAnnounce,
   type PollCard, type PollOpenView, type PollState,
 } from './polls.ts'
-import { AMEND_TEXT, amendWhy, ICON, PIN_TEXT, READ_TEXT, READERS_TEXT, STAR_TEXT, disguisedLinkDialog, refusedDialog, removeSpeechDialog } from './texts.ts'
+import { AMEND_TEXT, amendWhy, ICON, PIN_TEXT, READ_TEXT, READERS_TEXT, STAR_TEXT, disguisedLinkDialog, refusedDialog, removeSpeechDialog, unpinAllDialog } from './texts.ts'
 import {
   announceText, applyReaction, emojiKeyHint, FIVE, minesOf, msgAria, otherEmoji, pillAria, pillsOf, pillsSummary, pillTitle, pushRecent, readRecents, refusalText, seesNextText, splitPills, whoText,
   type Pending, type Pill, type Tallies,
@@ -48,6 +48,7 @@ import type { ChannelSummary } from '../daemon/requests.ts'
 import { channelChoices, channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { createFindBar } from './find-bar.ts'
+import { filterPins, groupByDay, hueOfName, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, jumpPill, speechAsMarkdown } from './reading-rules.ts'
 import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, type Quote } from './speech-refs.ts'
 import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry } from './texts.ts'
@@ -315,14 +316,15 @@ export function createChannelViews(host: ChannelHost) {
     private readonly bar = el('div', 'ch-bar')
     private readonly body = el('div', 'ch-body')
     private readonly conv = el('div', 'ch-conv')
-    /** The strip of the pinned speeches over the conversation (hidden while there is none): "📌 N fixadas", and the list when it opens. */
-    private readonly pinStrip = el('div', 'ch-pins')
     private pins: PinView[] = []
+    /** The header's "📌 N" button (away while there is no pin) and the floating box of the pinned speeches it opens (one at a time). */
+    private pinsBtn: HTMLButtonElement | undefined
+    private pinsCount: HTMLElement | undefined
+    private pinBox: { box: HTMLElement; list: HTMLElement; count: HTMLElement; field: HTMLElement; input: HTMLInputElement; off: () => void } | undefined
     /** Who read up to where: each member's cursor, the speech each one sits on, and the members on each speech (the avatars). */
     private readonly cursors = new Map<string, number>()
     private readOf = new Map<string, number>()
     private readAt = new Map<number, string[]>()
-    private pinsOpen = false
     private readonly msgs = el('div', 'ch-msgs')
     private readonly newBar = el('button', 'ch-newbar')
     private readonly muteBox = el('div', 'ch-mutebar')
@@ -552,8 +554,7 @@ export function createChannelViews(host: ChannelHost) {
       // The "novas" bar floats over the end of the conversation only (not over the speaking box under it): the two share a positioned box.
       const wrap = el('div', 'ch-msgs-wrap')
       wrap.append(this.msgs, this.newBar)
-      this.pinStrip.hidden = true
-      this.conv.append(this.pinStrip, wrap, this.toastEl, this.announceEl, this.muteBox, this.foot)
+      this.conv.append(wrap, this.toastEl, this.announceEl, this.muteBox, this.foot)
       this.buildHoverBar()
       this.msgs.addEventListener('mouseover', ev => {
         const m = ev.target instanceof Element ? ev.target.closest<HTMLElement>('.ch-msg') : null
@@ -703,6 +704,7 @@ export function createChannelViews(host: ChannelHost) {
       this.viewer.close(false)
       this.stopPollTimer()
       this.closePicker(false)
+      this.closePinBox(false)
       this.ro?.disconnect()
       this.contentRo?.disconnect()
       this.find.dispose()
@@ -1019,31 +1021,184 @@ export function createChannelViews(host: ChannelHost) {
       else void this.refreshPins()
     }
 
-    /** The strip: a line "📌 N fixadas" that opens the list (author and first line of each; a click goes to the speech). */
+    /** The header's button follows the set (hidden with none, the badge says how many); an open box is redrawn, the conversation is not. */
     private paintPins(): void {
       const n = this.pins.length
-      this.pinStrip.hidden = n === 0
-      this.pinStrip.replaceChildren()
-      if (n === 0) { this.pinsOpen = false; return }
-      const head = el('button', 'ch-pins-head')
-      head.type = 'button'
-      head.setAttribute('aria-expanded', String(this.pinsOpen))
-      head.setAttribute('aria-label', PIN_TEXT.stripAria(n, this.pinsOpen))
-      head.append(el('span', 'ch-pins-ico', '📌'), el('span', 'ch-pins-n', PIN_TEXT.strip(n)), glyph(this.pinsOpen ? 'caret-up' : 'caret-down'))
-      head.addEventListener('click', () => { this.pinsOpen = !this.pinsOpen; this.paintPins() })
-      this.pinStrip.append(head)
-      if (!this.pinsOpen) return
-      const list = el('div', 'ch-pins-list')
-      for (const p of this.pins) {
-        const b = el('button', 'ch-pins-item')
-        b.type = 'button'
-        b.dataset.seq = String(p.seq)
-        b.title = PIN_TEXT.goTo(p.author)
-        b.append(el('span', 'ch-pins-who', p.author), el('span', 'ch-pins-text', p.text === '' ? PIN_TEXT.noText : p.text))
-        b.addEventListener('click', () => { void this.revealSeq(p.seq) })
-        list.append(b)
+      if (this.pinsBtn) {
+        this.pinsBtn.hidden = n === 0
+        this.pinsBtn.setAttribute('aria-label', PIN_TEXT.btnAria(n))
+        this.pinsBtn.title = PIN_TEXT.btnAria(n)
       }
-      this.pinStrip.append(list)
+      if (this.pinsCount) this.pinsCount.textContent = String(n)
+      if (n === 0) { this.closePinBox(true); return }
+      if (this.pinBox) this.paintPinBox()
+    }
+
+    private togglePinBox(): void {
+      if (this.pinBox) this.closePinBox(true)
+      else this.openPinBox()
+    }
+
+    /** Opens the box under the header's button: floating over the conversation (it keeps its height), closed by Esc, a press outside or its x. */
+    private openPinBox(): void {
+      if (this.pinBox || this.disposed || this.pins.length === 0 || !this.pinsBtn) return
+      this.closePicker(false)
+      const box = el('div', 'ch-pinbox')
+      box.setAttribute('role', 'dialog')
+      box.setAttribute('aria-label', PIN_TEXT.boxTitle)
+      // Open, it freezes the native pages (app/renderer/overlay-freeze.ts FREEZES_ATTR): over the docked card it would sit under one.
+      box.dataset.freezes = ''
+      const head = el('div', 'ch-pb-head')
+      const count = el('small', '', '')
+      const search = el('button', 'ch-pb-ib')
+      search.type = 'button'
+      search.title = PIN_TEXT.search
+      search.setAttribute('aria-label', PIN_TEXT.search)
+      search.append(glyph('magnifying-glass'))
+      const close = el('button', 'ch-pb-ib')
+      close.type = 'button'
+      close.title = PIN_TEXT.close
+      close.setAttribute('aria-label', PIN_TEXT.close)
+      close.append(glyph('x'))
+      head.append(el('span', 'ch-pb-title', PIN_TEXT.boxTitle), count, el('span', 'ch-pb-sp'), search, close)
+      const field = el('div', 'ch-pb-field')
+      field.hidden = true
+      const input = el('input', 'ch-pb-in')
+      input.type = 'text'
+      input.autocomplete = 'off'
+      input.spellcheck = false
+      input.placeholder = PIN_TEXT.searchHint
+      input.setAttribute('aria-label', PIN_TEXT.search)
+      field.append(input)
+      const list = el('div', 'ch-pb-list')
+      const foot = el('div', 'ch-pb-foot')
+      const all = el('button', 'ch-pb-all', PIN_TEXT.unpinAll)
+      all.type = 'button'
+      foot.append(el('span', '', PIN_TEXT.hint), all)
+      box.append(head, field, list, foot)
+
+      const showField = (): void => { field.hidden = false; search.setAttribute('aria-expanded', 'true'); input.focus() }
+      search.addEventListener('click', () => { if (field.hidden) showField(); else this.hidePinField() })
+      close.addEventListener('click', () => this.closePinBox(true))
+      all.addEventListener('click', () => { void this.unpinAll() })
+      input.addEventListener('input', () => this.paintPinBox())
+      box.addEventListener('keydown', ev => {
+        const k = ev.key
+        if (k === 'Escape') {
+          ev.preventDefault(); ev.stopPropagation()
+          if (!field.hidden) this.hidePinField(); else this.closePinBox(true)
+          return
+        }
+        if (ev.ctrlKey || ev.altKey || ev.metaKey) return
+        const rows = [...list.querySelectorAll<HTMLElement>('.ch-pb-go')]
+        if (k === 'ArrowDown' || k === 'ArrowUp') {
+          ev.preventDefault()
+          const at = rows.indexOf(ev.target as HTMLElement)
+          rows[moveRow(at, rows.length, k === 'ArrowDown' ? 1 : -1)]?.focus()
+          return
+        }
+        // Typing with the box focused opens the filter field (the character lands in it).
+        if (field.hidden && k.length === 1 && k !== ' ' && !(ev.target instanceof HTMLInputElement)) showField()
+      })
+      const onDown = (ev: Event): void => {
+        if (!(ev.target instanceof Node) || box.contains(ev.target) || this.pinsBtn?.contains(ev.target)) return
+        this.closePinBox(false)
+      }
+      document.addEventListener('pointerdown', onDown, true)
+      // Where it sits is read once, before it is drawn: under the button, right-aligned with it, never taller than what is left of the pane.
+      const pr = this.element.getBoundingClientRect()
+      const br = this.pinsBtn.getBoundingClientRect()
+      const top = Math.max(0, br.bottom - pr.top + 4)
+      box.style.top = `${top}px`
+      box.style.right = `${Math.max(6, pr.right - br.right - 4)}px`
+      box.style.maxHeight = `${Math.max(120, pr.height - top - 10)}px`
+      this.element.append(box)
+      this.pinsBtn.setAttribute('aria-expanded', 'true')
+      this.pinsBtn.classList.add('on')
+      this.pinBox = { box, list, count, field, input, off: () => document.removeEventListener('pointerdown', onDown, true) }
+      this.paintPinBox()
+      list.querySelector<HTMLElement>('.ch-pb-go')?.focus()
+    }
+
+    /** Closes the filter field (and clears it); the focus goes to the list. */
+    private hidePinField(): void {
+      const p = this.pinBox
+      if (!p) return
+      p.input.value = ''
+      p.field.hidden = true
+      p.box.querySelector('.ch-pb-head [aria-expanded]')?.setAttribute('aria-expanded', 'false')
+      this.paintPinBox()
+      p.list.querySelector<HTMLElement>('.ch-pb-go')?.focus()
+    }
+
+    /** Closes the box; `back`: the focus returns to the header's button. */
+    private closePinBox(back: boolean): void {
+      const p = this.pinBox
+      if (!p) return
+      this.pinBox = undefined
+      p.off()
+      const had = p.box.contains(document.activeElement)
+      p.box.remove()
+      this.pinsBtn?.setAttribute('aria-expanded', 'false')
+      this.pinsBtn?.classList.remove('on')
+      if ((back || had) && this.pinsBtn && !this.pinsBtn.hidden) this.pinsBtn.focus({ preventScroll: true })
+    }
+
+    /** The box's count and list as the set and the filter say now; the row that held the focus keeps it. */
+    private paintPinBox(): void {
+      const p = this.pinBox
+      if (!p) return
+      p.count.textContent = PIN_TEXT.count(this.pins.length, PINS_MAX)
+      const heldSeq = (document.activeElement as HTMLElement | null)?.closest?.('.ch-pb-item')?.getAttribute('data-seq') ?? undefined
+      const shown = filterPins(this.pins, p.input.value)
+      p.list.replaceChildren()
+      if (shown.length === 0) p.list.append(el('div', 'ch-pb-empty', PIN_TEXT.none))
+      for (const day of groupByDay(shown, new Date())) {
+        if (day.label !== '') p.list.append(el('div', 'ch-pb-sec', day.label))
+        for (const pin of day.pins) p.list.append(this.pinRow(pin, day.label))
+      }
+      if (heldSeq !== undefined) {
+        const again = p.list.querySelector<HTMLElement>(`.ch-pb-item[data-seq="${heldSeq}"] .ch-pb-go`)
+        if (again) again.focus({ preventScroll: true })
+        else if (p.box.contains(document.activeElement) === false) p.list.querySelector<HTMLElement>('.ch-pb-go')?.focus({ preventScroll: true })
+      }
+    }
+
+    private pinRow(pin: PinView, day: string): HTMLElement {
+      const row = el('div', 'ch-pb-item')
+      row.dataset.seq = String(pin.seq)
+      const go = el('button', 'ch-pb-go')
+      go.type = 'button'
+      go.title = PIN_TEXT.goTo(pin.author)
+      const av = el('span', 'ch-pb-av', initialOf(pin.author))
+      av.style.setProperty('--oh', String(hueOfName(pin.author)))
+      const tx = el('span', 'ch-pb-tx')
+      const l1 = el('span', 'ch-pb-l1')
+      const time = timeLabel(pin.at)
+      l1.append(el('b', '', pin.author), el('i', '', day === 'Ontem' || day === 'Hoje' || day === '' ? time : `${day} ${time}`))
+      tx.append(l1, el('span', 'ch-pb-l2', pin.text === '' ? PIN_TEXT.noText : pin.text))
+      go.append(av, tx)
+      go.addEventListener('click', () => { this.closePinBox(false); void this.revealSeq(pin.seq) })
+      const x = el('button', 'ch-pb-x')
+      x.type = 'button'
+      x.title = PIN_TEXT.unpin
+      x.setAttribute('aria-label', `${PIN_TEXT.unpin}: ${pin.author}`)
+      x.append(glyph('x'))
+      x.addEventListener('click', ev => { ev.stopPropagation(); void this.pinSpeech(pin.seq, false) })
+      row.append(go, x)
+      return row
+    }
+
+    /** "Desafixar todas…": after the confirmation, every pin is taken off (each one is the usual unpin; the box follows the answers). */
+    private async unpinAll(): Promise<void> {
+      const n = this.pins.length
+      if (n === 0 || this.inert()) return
+      const a = await host.ask(unpinAllDialog(n)).catch(() => undefined)
+      if (a?.choice !== 'unpin-all' || this.disposed) return
+      for (const seq of this.pins.map(p => p.seq)) {
+        if (this.disposed) return
+        await this.pinSpeech(seq, false)
+      }
     }
 
     /** The person pins or unpins a speech (her gesture of the app): the answer is the strip as it is now. */
@@ -1685,6 +1840,18 @@ export function createChannelViews(host: ChannelHost) {
       members.append(glyph('users'))
       members.addEventListener('click', () => this.toggleMembers())
       this.membersBtn = members
+      const pins = el('button', 'ch-act ch-pins-btn')
+      pins.type = 'button'
+      pins.hidden = this.pins.length === 0
+      pins.setAttribute('aria-haspopup', 'dialog')
+      pins.setAttribute('aria-expanded', 'false')
+      pins.setAttribute('aria-label', PIN_TEXT.btnAria(this.pins.length))
+      pins.title = PIN_TEXT.btnAria(this.pins.length)
+      const pinsCount = el('span', 'ch-pins-badge', String(this.pins.length))
+      pins.append(glyph('push-pin'), pinsCount)
+      pins.addEventListener('click', ev => { ev.stopPropagation(); this.togglePinBox() })
+      this.pinsBtn = pins
+      this.pinsCount = pinsCount
       const end = this.actionBtn('ch-act ch-end', PANE_TEXT.toEnd, 'arrow-line-down', () => this.toEnd())
       this.endBtn = end
       // The same menu as the tab's (right click): the bar shows what is frequent, the "⋯" opens the whole list.
@@ -1695,7 +1862,7 @@ export function createChannelViews(host: ChannelHost) {
       this.moreBtn = more
       this.bar.setAttribute('role', 'toolbar')
       this.bar.setAttribute('aria-label', 'Ações do canal')
-      this.bar.append(this.joinBtn, this.reopenBtn, members, end, more)
+      this.bar.append(this.joinBtn, this.reopenBtn, pins, members, end, more)
       this.paintBar()
     }
 

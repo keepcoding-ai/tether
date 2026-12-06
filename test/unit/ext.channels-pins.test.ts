@@ -61,7 +61,7 @@ describe('pinRefusal: what the person may pin', () => {
 
 describe('pinViewOf: the strip row', () => {
   test('author and the first non-empty line, cut short; a speech of files only says the file', () => {
-    assert.deepEqual(pinViewOf(theirs(3, '\n  primeira  \nsegunda')), { seq: 3, author: 'claude', text: 'primeira' })
+    assert.deepEqual(pinViewOf(theirs(3, '\n  primeira  \nsegunda')), { seq: 3, author: 'claude', text: 'primeira', at: at(3) })
     assert.equal(pinViewOf(theirs(3, 'x'.repeat(300))).text.length, 120)
     assert.equal(pinViewOf(mine(4, '', { files: [{ name: 'a.png', path: '/x/a.png', size: 3, type: 'image/png' }] as never })).text, 'a.png')
   })

@@ -243,8 +243,15 @@ export const READERS_TEXT = { you: 'Você' } as const
 export const PIN_TEXT = {
   pin: 'Fixar mensagem',
   unpin: 'Desafixar',
-  strip: (n: number): string => `${n} ${n === 1 ? 'fixada' : 'fixadas'}`,
-  stripAria: (n: number, open: boolean): string => `${n} ${n === 1 ? 'fala fixada' : 'falas fixadas'}. ${open ? 'Recolher a lista' : 'Mostrar a lista'}`,
+  btnAria: (n: number): string => `${n} ${n === 1 ? 'fala fixada' : 'falas fixadas'}: abrir a lista`,
+  boxTitle: '📌 Fixadas',
+  count: (n: number, max: number): string => `${n} de ${max}`,
+  search: 'Pesquisar nas fixadas',
+  searchHint: 'Texto ou autor',
+  close: 'Fechar',
+  none: 'Nenhuma fixada com isso.',
+  hint: 'Clique leva à mensagem',
+  unpinAll: 'Desafixar todas…',
   mark: 'Fixada',
   goTo: (author: string): string => `Ir à fala fixada de ${author}`,
   noText: '(anexo)',
@@ -300,6 +307,16 @@ export function removeSpeechDialog(seq: number, snippet: string): DialogSpec {
     title: 'Apagar esta fala?',
     message: `${snippet !== '' ? `“${snippet}” ` : ''}some do canal e fica só a marca “mensagem apagada”. Os agentes do canal recebem um aviso.`,
     choices: [{ id: 'remove', icon: 'trash', label: 'Apagar fala', consequence: `A fala ${seq} deixa de ter texto, de verdade, para todos que leem o canal.`, tone: 'destructive' }],
+    cancelLabel: 'Cancelar',
+  }
+}
+
+export function unpinAllDialog(n: number): DialogSpec {
+  return {
+    situation: 'channels.unpin-all', tone: 'danger', icon: 'push-pin',
+    title: 'Desafixar todas as falas?',
+    message: n === 1 ? 'A fala fixada deixa de ficar à mão no cabeçalho do canal.' : `As ${n} falas fixadas deixam de ficar à mão no cabeçalho do canal.`,
+    choices: [{ id: 'unpin-all', icon: 'push-pin', label: 'Desafixar todas', consequence: 'As falas continuam na conversa; só a fixação sai, para todos que leem o canal.', tone: 'destructive' }],
     cancelLabel: 'Cancelar',
   }
 }

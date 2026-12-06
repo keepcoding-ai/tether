@@ -605,17 +605,37 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-msg.ch-find-cur { background: color-mix(in srgb, var(--x-alert) 22%, transparent); outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* The strip of the pinned speeches over the conversation, and the pin on the speech. */
-.ch-pins { flex: none; border-bottom: 1px solid var(--border); background: var(--bg-2); }
-.ch-pins[hidden] { display: none; }
-.ch-pins-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 10px; border: 0; background: transparent; color: var(--fg-dim); font: 12px var(--ui); cursor: pointer; text-align: left; }
-.ch-pins-head:hover { color: var(--fg); }
-.ch-pins-head .ph { margin-left: auto; }
-.ch-pins-ico { font: 12px var(--emoji, "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif); line-height: 1; }
-.ch-pins-list { display: flex; flex-direction: column; max-height: 30%; min-height: 0; overflow-y: auto; padding-bottom: 4px; }
-.ch-pins-item { display: flex; gap: 8px; align-items: baseline; min-width: 0; padding: 3px 10px 3px 28px; border: 0; background: transparent; color: var(--fg); font: 12px var(--ui); text-align: left; cursor: pointer; }
-.ch-pins-item:hover { background: var(--bg-3); }
-.ch-pins-who { flex: none; color: var(--fg-dim); }
-.ch-pins-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-pins-btn { position: relative; width: auto; padding: 0 6px; }
+.ch-pins-badge { min-width: 14px; padding: 0 4px; border-radius: 7px; background: var(--accent); color: var(--accent-fg, #fff); font: 600 10px/14px var(--ui); text-align: center; }
+.ch-pinbox { position: absolute; z-index: 7; width: 340px; max-width: calc(100% - 12px); display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-3); box-shadow: var(--shadow); overflow: hidden; }
+.ch-pane.narrow .ch-pinbox { left: 6px; width: auto; }
+.ch-pb-head { display: flex; align-items: center; gap: 6px; padding: 8px 8px 6px 12px; font: 600 12.5px var(--ui); color: var(--fg); }
+.ch-pb-head small { font: 11px var(--ui); color: var(--fg-dim); }
+.ch-pb-sp { flex: 1; }
+.ch-pb-ib, .ch-pb-x { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
+.ch-pb-ib:hover, .ch-pb-x:hover { background: var(--bg-hover); color: var(--fg); }
+.ch-pb-ib svg.ph, .ch-pb-x svg.ph { width: 14px; height: 14px; }
+.ch-pb-field { padding: 0 10px 6px; }
+.ch-pb-field[hidden] { display: none; }
+.ch-pb-in { width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-2); color: var(--fg); font: 12px var(--ui); }
+.ch-pb-in:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+.ch-pb-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-bottom: 4px; }
+.ch-pb-sec { padding: 6px 12px 2px; font: 600 10.5px var(--ui); letter-spacing: .04em; text-transform: uppercase; color: var(--fg-dim); }
+.ch-pb-empty { padding: 12px; font: 12px var(--ui); color: var(--fg-dim); }
+.ch-pb-item { display: flex; align-items: flex-start; }
+.ch-pb-item:hover, .ch-pb-item:focus-within { background: var(--bg-hover); }
+.ch-pb-go { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: flex-start; padding: 6px 4px 6px 12px; border: 0; background: none; color: var(--fg); font: 12px var(--ui); text-align: left; cursor: pointer; }
+.ch-pb-av { flex: none; width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: hsl(var(--oh, 210) 35% 32%); color: #fff; font: 600 11px var(--ui); }
+.ch-pb-tx { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ch-pb-l1 { display: flex; gap: 6px; align-items: baseline; }
+.ch-pb-l1 b { font-weight: 600; }
+.ch-pb-l1 i { font-style: normal; font-size: 10.5px; color: var(--fg-dim); }
+.ch-pb-l2 { color: var(--fg-dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.ch-pb-x { margin: 6px 6px 0 0; visibility: hidden; }
+.ch-pb-item:hover .ch-pb-x, .ch-pb-item:focus-within .ch-pb-x { visibility: visible; }
+.ch-pb-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--border); font: 11px var(--ui); color: var(--fg-dim); }
+.ch-pb-all { border: 0; background: none; padding: 0; color: var(--accent); font: 11px var(--ui); cursor: pointer; }
+.ch-pb-all:hover { text-decoration: underline; }
 .ch-pinmark { position: absolute; top: 4px; right: 34px; font: 11px var(--emoji, "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif); line-height: 1; opacity: .75; pointer-events: none; }
 
 /* Who read up to this speech: tiny avatars at the speech's foot (at most five and "+N"); a speech nobody else reached has none. No :has(), no animation. */
