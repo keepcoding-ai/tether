@@ -6,8 +6,8 @@
 //   PERF_DESKS [6]          desks; the first one is in view, the others are hidden
 //   PERF_PER_DESK [4]       shells per desk (24 in all)
 //   PERF_FLOOD_KBPS [20]    output of each writer, KB/s (fixtures/perf/flood.mjs)
-//   PERF_HIDDEN_WRITERS [all] how many of the shells out of view write; the rest stay quiet
-//   PERF_VISIBLE_WRITERS [1] how many shells in view write
+//   PERF_HIDDEN_WRITERS [all] how many of the shells out of view write; the rest stay quiet (a desk's shells are tabs: one in view)
+//   PERF_VISIBLE_WRITERS [1] 1 = the shell in view writes, 0 = it stays quiet
 //   PERF_WARMUP_S [10]  PERF_SECONDS [60]  PERF_SAMPLE_S [2]   settling, measured window, CPU sampling period
 //   PERF_RUNS [3]           whole runs, each on a fresh app and home
 //   PERF_SETTINGS [{}]      JSON merged into the home's settings.json (e.g. {"performance":{"hiddenPanes":false}})
@@ -29,7 +29,7 @@ import { stopPtyd } from '../e2e/ptyd-driver.ts'
 
 declare const window: {
   tether: { notice(n: unknown): void }
-  __tether: { connection(): { pid?: number } | undefined; panelIds(): string[]; text(id: string): string; desks(): { id: string; panes: string[] }[]; switchDesk(id: string): void; slots(): { slotId: string; status: string }[] }
+  __tether: { connection(): { pid?: number } | undefined; panelIds(): string[]; activeId(): string | undefined; text(id: string): string; desks(): { id: string; panes: string[] }[]; switchDesk(id: string): void; slots(): { slotId: string; status: string }[] }
   requestAnimationFrame(cb: () => void): number
   performance: { memory?: { usedJSHeapSize: number; totalJSHeapSize: number } }
 }
@@ -117,9 +117,14 @@ async function oneRun(run: number): Promise<RunResult> {
     await sleep(3000)
 
     // ---- writers: busy shells, in and out of view ----
-    const writers = [...shellsByDesk[0]!.slice(0, CFG.visibleWriters), ...shellsByDesk.slice(1).flat().slice(0, CFG.hiddenWriters)]
+    // the shells of a desk are tabs of one group: only the active one of the active desk is in view
+    const inView = (await page.evaluate(() => window.__tether.activeId()))!
+    assert.ok(all.includes(inView), 'a shell is in view')
+    const writers = [...(CFG.visibleWriters > 0 ? [inView] : []), ...all.filter(id => id !== inView).slice(0, CFG.hiddenWriters)]
     for (const id of writers) await page.evaluate(([id, cmd]) => window.tether.notice({ t: 'input', slotId: id, data: cmd }), [id, `node "${join(home, 'flood.mjs')}" ${CFG.kbps}\r`] as const)
     await sleep(CFG.warmupS * 1000)
+    if (process.env.PERF_DEBUG) console.log('DESKS', JSON.stringify(await page.evaluate(() => ({ active: (window.__tether as any).activeDesk?.(), desks: window.__tether.desks() }))), JSON.stringify(shellsByDesk), JSON.stringify(Object.keys((await page.evaluate(() => window.__tether.slots()))[0]!)))
+    if (process.env.PERF_DEBUG) for (const id of writers.slice(0, 3)) console.log('WRITER', id, JSON.stringify((await page.evaluate(id => window.__tether.text(id), id)).slice(-200)), JSON.stringify(await page.evaluate(id => window.__tether.slots().find(s => s.slotId === id), id)))
 
     // ---- measured window ----
     const byType = new Map<string, { cpu: number[]; ws: number[] }>()
@@ -149,14 +154,14 @@ async function oneRun(run: number): Promise<RunResult> {
       desks: window.__tether.desks().length,
     }))
     // proof the writers wrote: the last numbered line of the first writer in view
-    const lastLine = await page.evaluate(id => { const m = window.__tether.text(id).match(/line (\d+) the agent/g); return m ? Number(/line (\d+)/.exec(m[m.length - 1]!)![1]) : 0 }, shellsByDesk[0]![0]!)
-    if (process.env.PERF_DEBUG) console.log("TEXT:", JSON.stringify((await page.evaluate(id => window.__tether.text(id), shellsByDesk[0]![0]!)).slice(-400)))
+    const lastLine = await page.evaluate(id => { const m = window.__tether.text(id).match(/line (\d+) the agent/g); return m ? Number(/line (\d+)/.exec(m[m.length - 1]!)![1]) : 0 }, inView)
+    if (process.env.PERF_DEBUG) console.log("TEXT:", JSON.stringify((await page.evaluate(id => window.__tether.text(id), inView)).slice(-400)))
     const cpu: Record<string, number> = {}; const ws: Record<string, number> = {}
     for (const [t, b] of byType) { cpu[t] = round(mean(b.cpu)); ws[t] = round(mean(b.ws)) }
     return {
       run, cpu, cpuTotal: round(mean(totals.cpu)), workingSetMB: ws, workingSetTotalMB: round(mean(totals.ws)), rendererHeapMB: round(page2.heap / 1048576),
       fps: round(fps), samples, visibleWriterLines: lastLine,
-      census: { shells: all.length, desks: page2.desks, hiddenShells: all.length - shellsByDesk[0]!.length, xterms: page2.xterms, canvases: page2.canvases },
+      census: { shells: all.length, desks: page2.desks, hiddenShells: all.length - 1, xterms: page2.xterms, canvases: page2.canvases },
     }
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))
