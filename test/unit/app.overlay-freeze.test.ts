@@ -107,3 +107,11 @@ describe('the freeze with the peek card', () => {
     assert.equal(r.freezes(desk), false)
   })
 })
+
+test('a float pad shown or hidden (class floating/shown on a .pad) is relevant; other classes on it are not', () => {
+  const pad = (cls: string): any => ({ ...el({ cls, selectors: ['.pad'] }) })
+  assert.equal(isRelevant(attr(pad('pad floating shown'), 'class', 'pad floating')), true, 'the float pad opens over the page')
+  assert.equal(isRelevant(attr(pad('pad floating'), 'class', 'pad floating shown')), true, 'and closes')
+  assert.equal(isRelevant(attr(pad('pad shown'), 'class', 'pad')), false, 'a sticky pad shown takes no room over a surface')
+  assert.equal(isRelevant(attr(pad('pad floating shown tabs-hosted'), 'class', 'pad floating shown')), false, 'an unrelated class')
+})
