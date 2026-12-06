@@ -58,9 +58,12 @@ export interface SurfaceState {
   rect: Rect | undefined
   /** Where the view is when shown: the page fitted and centred in `rect` (equal to `rect` without a page size). */
   effective: Rect | undefined
-  /** Page px → view px. Under a fixed page size, CDP input coordinates in page px must be multiplied by it. */
+  /** Page px → view px. Under a fixed page size, CDP input coordinates in page px must be multiplied by it (always 1 when automatic). */
   scale: number
+  /** The page size in force: fixed, the owner's; automatic, the rectangle's while on screen and the last one while hidden. */
   pageSize: Size | undefined
+  /** The page follows the rectangle it is shown in (SurfaceOptions.autoSize, setPageSize('auto')). */
+  autoSize: boolean
   shield: boolean
   destroyed: boolean
 }
@@ -86,8 +89,8 @@ export interface Surface {
   setRect(rect: Rect): Promise<SurfaceState>
   /** hidden ↔ shown ↔ parked, without recreating the view (shown needs a rect; parked only from shown). Showing raises it. */
   setVisibility(visibility: Visibility): Promise<SurfaceState>
-  /** Fixed page size (emulated) or null for none. */
-  setPageSize(size: Size | null): Promise<SurfaceState>
+  /** Fixed page size (emulated), 'auto' for the page to follow the rectangle again (SurfaceOptions.autoSize), or null for none. */
+  setPageSize(size: Size | 'auto' | null): Promise<SurfaceState>
   /** Clears and re-sends the page-size override (re-sending the same one is ignored): after a clipped screenshot, or when a debugger client of the owner leaves. */
   reapplyEmulation(): Promise<void>
   /** Puts the surface (and its shield) above every other surface. */
@@ -112,8 +115,13 @@ export interface Surface {
 export interface SurfaceOptions {
   /** Owner's preferences: partition or session, and a few harmless switches; Node, sandbox, isolation, preload are locked (app/main/surface-rules.ts). */
   webPreferences?: Record<string, unknown>
-  /** Fixed page size, emulated through the debugger (the page always sees it, whatever the rectangle). */
+  /** Fixed page size, emulated through the debugger (the page always sees it, whatever the rectangle). With `autoSize`, the size before the surface is first on screen. */
   pageSize?: Size
+  /**
+   * The page follows the rectangle, as a browser window's page follows the window: on screen it is the rectangle at scale 1;
+   * out of sight it keeps the last size it had on screen (`pageSize` until the first time). `setPageSize` with a size fixes it.
+   */
+  autoSize?: boolean
 }
 
 /** The extension's surfaces: only its own are reachable. */

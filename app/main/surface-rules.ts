@@ -1,4 +1,5 @@
-// The pure rules of the native surfaces (app/main/surfaces.ts): fitting a fixed-size page into a rectangle, where a hidden or
+// The pure rules of the native surfaces (app/main/surfaces.ts): the page's size (fixed, or following the rectangle it is shown
+// in), fitting a fixed-size page into a rectangle, the override in force, where a hidden or
 // parked view sits, which visibility moves are allowed, which web preferences an owner may set, and which debugger methods
 // the core keeps to itself. No Electron import: unit-tested on their own (test/unit/app.surface-rules.test.ts).
 
@@ -54,6 +55,57 @@ export function fitRect(want: Rect, page: Size | undefined): Fit {
   const width = Math.round(page.width * scale)
   const height = Math.round(page.height * scale)
   return { rect: { x: Math.round(want.x + (want.width - width) / 2), y: Math.round(want.y + (want.height - height) / 2), width, height }, scale }
+}
+
+/**
+ * The page size a rectangle gives in the automatic mode (the shown page is the rectangle, as a browser window's page is the
+ * window): its whole-pixel size within the limits. Undefined for a rectangle with no area, which leaves the page as it was.
+ */
+export function followedSize(rect: Rect): Size | undefined {
+  const width = Math.round(rect.width), height = Math.round(rect.height)
+  if (width < 1 || height < 1) return undefined
+  return { width: Math.min(width, MAX_PAGE_SIDE), height: Math.min(height, MAX_PAGE_SIDE) }
+}
+
+/**
+ * The page size in force. Fixed: the owner's, whatever happens. Automatic: a surface on screen (shown or parked) with a
+ * rectangle takes the rectangle's size; a hidden one keeps the last size it had on screen (or the one it was born with), so a
+ * page out of sight never shrinks to the 1×1 view nor jumps back to a default.
+ */
+export function pageSizeNow(auto: boolean, page: Size | undefined, visibility: Visibility, rect: Rect | undefined): Size | undefined {
+  if (!auto || visibility === 'hidden' || !rect) return page
+  return followedSize(rect) ?? page
+}
+
+/**
+ * The view for a rectangle: automatic, the rectangle itself at scale 1 (the page is laid out at the view's size, nothing is
+ * scaled); fixed, the page fitted in it (fitRect).
+ */
+export function surfaceFit(want: Rect, page: Size | undefined, auto: boolean): Fit {
+  return auto ? fitRect(want, undefined) : fitRect(want, page)
+}
+
+/**
+ * The device metrics override in force for a state, or undefined for none.
+ *   Fixed: the page at its size, drawn at the fit's scale on screen and at 1 while hidden (the 1×1 view captures the whole page).
+ *   Automatic: the page size in force (pageSizeNow) at scale 1 and at the screen's own density (deviceScaleFactor 0 keeps it),
+ *   on screen and hidden alike. Always on: the page never depends on the view's native size, which reaches it later than a
+ *   debugger command (E2E app.surfaces-auto: with the override cleared right after the view grew back from hidden, the page
+ *   saw a 2×2 viewport for a frame).
+ */
+export function emulationFor(auto: boolean, visibility: Visibility, page: Size | undefined, fitScale: number): Record<string, unknown> | undefined {
+  if (!page) return undefined
+  if (!auto) return metricsOverride(page, visibility === 'hidden' ? 1 : fitScale)
+  return { width: page.width, height: page.height, deviceScaleFactor: 0, mobile: false, scale: 1 }
+}
+
+/**
+ * Whether a move applies the override before placing the view, so the page never shows cropped: automatic, always (the
+ * override takes the new size, then the view follows); fixed, the view shrinks before the scale goes back to 1 and grows
+ * after it took the fitted one.
+ */
+export function emulateBeforePlace(auto: boolean, toHidden: boolean): boolean {
+  return auto || !toHidden
 }
 
 /** The hidden view: 1×1 px in the bottom-right corner of the window's content area. */

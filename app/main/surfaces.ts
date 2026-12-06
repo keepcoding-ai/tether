@@ -6,6 +6,8 @@
 // Recipes proven on the bench (design §12b):
 //   - a fixed page size is `Emulation.setDeviceMetricsOverride` with `scale`, the view being the page fitted and centred in the
 //     asked rectangle, s = min(1, fit) (zoom factor, device scale factor and page scale factor all fail);
+//   - an automatic page size (`autoSize`) is the rectangle itself: the override follows the rectangle at scale 1 and the
+//     screen's density while on screen, and keeps the last size it had on screen while out of sight;
 //   - hidden = 1×1 px in the window's corner with the override and emulated focus kept on (the page paints, answers CDP and
 //     takes input even with the window covered or never shown);
 //   - parked = full size with a single pixel inside the window (the freeze moves it back without a resize: no empty frame);
@@ -17,7 +19,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { RemoteSurfaceBridge } from './surface-bridge.ts'
 import type { ExtSurfaces, Surface, SurfaceOptions, SurfaceShieldInput, SurfaceState } from './ext-api.ts'
-import { canMove, fitRect, focusOnPress, hiddenBounds, isCoreDebuggerMethod, isPageSize, isRect, metricsOverride, parkedBounds, type Rect, shieldVisible, type Size, surfacePreferences, type Visibility } from './surface-rules.ts'
+import { canMove, emulateBeforePlace, emulationFor, focusOnPress, hiddenBounds, isCoreDebuggerMethod, isPageSize, isRect, pageSizeNow, parkedBounds, type Rect, shieldVisible, type Size, surfaceFit, surfacePreferences, type Visibility } from './surface-rules.ts'
 import { type IDisposable, toDisposable } from '../shared/vscode-lifecycle.ts'
 
 /** The channel the shield's preload (app/preload/surface-shield.ts) sends on. */
@@ -94,9 +96,12 @@ interface SurfaceRecord {
   shield: Shield | undefined
   visibility: Visibility
   rect: Rect | undefined
+  /** The page size in force (automatic: the last size on screen, or the one it was born with). */
   pageSize: Size | undefined
-  /** The scale the override was last sent with (undefined: no override in force). */
-  applied: number | undefined
+  /** The page follows the rectangle it is shown in (surface-rules.ts pageSizeNow). */
+  auto: boolean
+  /** The override last sent, as JSON (undefined: no override in force). */
+  applied: string | undefined
   shieldOn: boolean
   destroyed: boolean
   /** Async operations of one surface run in order (the debugger commands must not interleave). */
@@ -156,6 +161,7 @@ export class SurfaceManager {
     const prefs = surfacePreferences(options.webPreferences)
     if (!prefs.ok) throw new Error(`superfície: ${prefs.reason}`)
     if (options.pageSize !== undefined && !isPageSize(options.pageSize)) throw new Error('superfície: pageSize inválido')
+    if (options.autoSize !== undefined && typeof options.autoSize !== 'boolean') throw new Error('superfície: autoSize inválido')
     const win = this.stageNow()
     if (!win || win.destroyed()) throw new Error('superfície: não há janela')
     this.watchWindow(win)
@@ -166,7 +172,7 @@ export class SurfaceManager {
     const r: SurfaceRecord = {
       id: randomUUID(), owner, win, view, shield: undefined, visibility: 'hidden', rect: undefined,
       pageSize: options.pageSize ? { width: options.pageSize.width, height: options.pageSize.height } : undefined,
-      applied: undefined, shieldOn: false, destroyed: false, chain: Promise.resolve(),
+      auto: options.autoSize === true, applied: undefined, shieldOn: false, destroyed: false, chain: Promise.resolve(),
       messages: new Listeners(), detach: new Listeners(), shieldInput: new Listeners(), destroyedL: new Listeners(),
       handle: undefined as unknown as Surface,
     }
@@ -221,6 +227,7 @@ export class SurfaceManager {
       setRect: rect => run(async () => {
         if (!isRect(rect)) throw new Error('superfície: retângulo inválido')
         r.rect = { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+        r.pageSize = pageSizeNow(r.auto, r.pageSize, r.visibility, r.rect)
         await this.emulate(r, false)
         this.place(r)
         return this.stateOf(r)
@@ -230,18 +237,26 @@ export class SurfaceManager {
         const move = canMove(r.visibility, visibility, r.rect !== undefined)
         if (!move.ok) throw new Error(`superfície: ${move.reason}`)
         const raise = visibility === 'shown' && r.visibility !== 'shown'
-        const hiding = visibility === 'hidden'
         r.visibility = visibility
-        // Shrink before the scale goes back to 1, grow after it took the fitted one: the view never shows the page cropped.
-        if (hiding) this.place(r)
+        r.pageSize = pageSizeNow(r.auto, r.pageSize, r.visibility, r.rect)
+        // The page never sees the 1×1 view nor shows cropped (surface-rules.ts emulateBeforePlace).
+        const first = emulateBeforePlace(r.auto, visibility === 'hidden')
+        if (!first) this.place(r)
         await this.emulate(r, false)
         if (raise) this.raise(r)
-        if (!hiding) this.place(r)
+        if (first) this.place(r)
         return this.stateOf(r)
       }),
       setPageSize: size => run(async () => {
-        if (size !== null && !isPageSize(size)) throw new Error('superfície: pageSize inválido')
-        r.pageSize = size ? { width: size.width, height: size.height } : undefined
+        if (size !== null && size !== 'auto' && !isPageSize(size)) throw new Error('superfície: pageSize inválido')
+        if (size === 'auto') {
+          // Back to automatic: on screen it takes the rectangle now; hidden it keeps the size it has until it shows.
+          r.auto = true
+          r.pageSize = pageSizeNow(true, r.pageSize, r.visibility, r.rect)
+        } else {
+          r.auto = false
+          r.pageSize = size ? { width: size.width, height: size.height } : undefined
+        }
         await this.emulate(r, true)
         this.place(r)
         return this.stateOf(r)
@@ -273,45 +288,35 @@ export class SurfaceManager {
   }
 
   private fit(r: SurfaceRecord): { rect: Rect; scale: number } | undefined {
-    return r.rect ? fitRect(r.rect, r.pageSize) : undefined
-  }
-
-  /**
-   * The scale the page is drawn at: the fit while shown or parked (parked keeps the shown size, so the move back is a shift);
-   * 1 while hidden (the 1×1 view of the bench, whose capture then gives the whole page at full size).
-   */
-  private drawScale(r: SurfaceRecord): number {
-    return r.visibility === 'hidden' ? 1 : this.fit(r)?.scale ?? 1
+    return r.rect ? surfaceFit(r.rect, r.pageSize, r.auto) : undefined
   }
 
   private stateOf(r: SurfaceRecord): SurfaceState {
     const fit = this.fit(r)
     return {
       id: r.id, visibility: r.visibility, rect: r.rect ? { ...r.rect } : undefined, effective: fit?.rect,
-      scale: fit?.scale ?? 1, pageSize: r.pageSize ? { ...r.pageSize } : undefined, shield: r.shieldOn, destroyed: r.destroyed,
+      scale: fit?.scale ?? 1, pageSize: r.pageSize ? { ...r.pageSize } : undefined, autoSize: r.auto, shield: r.shieldOn, destroyed: r.destroyed,
     }
   }
 
   /**
-   * Keeps the override in force at the current scale (the shown one; 1 before any rectangle). Chromium ignores an override equal
-   * to the one in force, so `force` clears it first (after a clipped screenshot reset it, or an owner's client left).
+   * Keeps in force the override the state asks for (surface-rules.ts emulationFor: fixed, the page at its size and the shown
+   * scale, 1 while hidden; automatic, the size in force at scale 1). Chromium ignores an override equal to the one in force, so `force`
+   * clears it first (after a clipped screenshot reset it, or an owner's client left).
    */
   private async emulate(r: SurfaceRecord, force: boolean): Promise<void> {
     const dbg = r.view.webContents.debugger
     if (!dbg.isAttached()) return
-    if (!r.pageSize) {
-      if (r.applied !== undefined) await dbg.sendCommand('Emulation.clearDeviceMetricsOverride')
-      r.applied = undefined
-      return
-    }
-    const scale = this.drawScale(r)
-    if (!force && r.applied === scale) return
-    if (force) {
+    const params = emulationFor(r.auto, r.visibility, r.pageSize, this.fit(r)?.scale ?? 1)
+    const key = params ? JSON.stringify(params) : undefined
+    if (!force && r.applied === key) return
+    if (force || (!params && r.applied !== undefined)) {
       await dbg.sendCommand('Emulation.clearDeviceMetricsOverride')
       await dbg.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
     }
-    await dbg.sendCommand('Emulation.setDeviceMetricsOverride', metricsOverride(r.pageSize, scale))
-    r.applied = scale
+    r.applied = undefined
+    if (params) await dbg.sendCommand('Emulation.setDeviceMetricsOverride', params)
+    r.applied = key
   }
 
   /** The view's bounds for its state; the shield follows (visible only over a shown surface). */
