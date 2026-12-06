@@ -17,8 +17,9 @@ export function launcherViolations(files: { name: string; text: string }[]): str
     const imports = /import\s*\{[^}]*\b_electron\b[^}]*\}\s*from\s*'playwright-core'/.test(text)
     const viaPoint = /from\s*'\.\/(electron|browser-kit)\.ts'/.test(text)
     if (imports && !viaPoint) bad.push(`${name}: launches with _electron but never imports ./electron.ts`)
-    // Electron as plain Node (the browser MCP server, the preview renderer) is not the app: no preferences to read.
-    const notTheApp = /ELECTRON_RUN_AS_NODE/.test(text) || /preview-main\.cjs/.test(text)
+    // Electron as plain Node (the browser MCP server, the preview renderer), or a bare Electron script of the E2E's own (the
+    // embedded window's measure, fixtures/embed-client), is not the app: no preferences to read.
+    const notTheApp = /ELECTRON_RUN_AS_NODE/.test(text) || /preview-main\.cjs/.test(text) || /'embed-client'/.test(text)
     for (const line of text.split('\n')) {
       if (/\bspawn(?:Sync)?\(\s*electronPath\b/.test(line) && !notTheApp && !/guardAppEnv\(/.test(line)) bad.push(`${name}: spawns the app without guardAppEnv`)
     }
