@@ -78,8 +78,8 @@ describe('tether CLI', () => {
   })
 
   test('patrol and ronda reach the same command: same usage error, never "comando desconhecido"', () => {
-    const a = tether(env, 'patrol', '5m', 'extra')
-    const b = tether(env, 'ronda', '5m', 'extra')
+    const a = tether({ ...env, TETHER_SLOT_ID: 'slot-test' }, 'patrol', '5m', 'extra')
+    const b = tether({ ...env, TETHER_SLOT_ID: 'slot-test' }, 'ronda', '5m', 'extra')
     assert.equal(a.status, 2)
     assert.equal(b.status, a.status)
     assert.equal(b.stderr, a.stderr)
