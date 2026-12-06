@@ -123,7 +123,7 @@ test('channels: an agent with no guia joins a channel (picker "Sem mesa", name p
     assert.equal(await page.locator(`.tether-tab[data-slot="${n}"]`).count(), 0, 'n has no guia')
     const pane = page.locator(`.ch-pane[data-channel="${hz}"]`)
     const picker = page.locator('dialog.picker[open]')
-    const menuRows = async (): Promise<string[]> => (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim()).filter(t => t !== '')
+    const menuRows = async (): Promise<string[]> => (await page.locator('#ctx-menu li:not(.ctx-strip):not([data-row-id="menu.quick-actions"])').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim()).filter(t => t !== '')
     await page.evaluate(id => window.__tether.ext.channels.run('channels.open', { channel: id }), hz)
     await pane.waitFor()
     await pane.locator('.ch-members').waitFor()

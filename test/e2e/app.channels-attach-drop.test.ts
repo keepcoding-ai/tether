@@ -175,7 +175,7 @@ test('channel pane: image viewer and dropping files (viewer, arrows, keyboard, d
       ;(dialog as unknown as { showOpenDialog: (...a: unknown[]) => Promise<unknown> }).showOpenDialog = async () => ({ canceled: false, filePaths: ps })
     }, paths)
     const row = (seq: number): ReturnType<Page['locator']> => pane.locator(`.ch-msg[data-seq="${seq}"]`)
-    const menuRows = (): Promise<string[]> => page.evaluate(() => [...document.querySelectorAll('#ctx-menu > li')].map(li => (li.textContent ?? '').trim()))
+    const menuRows = (): Promise<string[]> => page.evaluate(() => [...document.querySelectorAll('#ctx-menu > li:not(.ctx-strip):not(.sep):not([data-row-id="menu.quick-actions"])')].map(li => (li.textContent ?? '').trim()))
     const active = (): Promise<{ cls: string; name: string }> => page.evaluate(() => {
       const e = document.activeElement as HTMLElement | null
       return { cls: e?.className ?? '', name: e?.dataset?.name ?? '' }
