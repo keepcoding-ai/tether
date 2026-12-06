@@ -1,0 +1,186 @@
+// E2E print test of a terminal OUT OF VIEW: what a program writes while its pane is hidden lands in the buffer as it would
+// in a pane always in view. The program (fixtures/live-footer.cjs) writes like Claude Code: paragraphs wrapped at the
+// terminal's width and a live footer erased and drawn again in place with cursor-up/erase-line on every tick. If the
+// xterm and the pty ever disagree on the width while it writes, the erase misses lines and copies of the footer pile up in
+// the scrollback (with cut and stitched lines): the defect seen on 06/12, after the window was reloaded with Claude Code
+// working in a hidden tab.
+//   1. reload with the program writing in a hidden tab: the new pane mounts out of view and cannot measure (display:none);
+//      it must not impose a size on the pty (xterm's default 80×24 did, through the attach), and once shown the buffer has
+//      no footer copy and every paragraph once, in order;
+//   2. a pane on a hidden desk while the window shrinks: it measures its grid with the cell of the renderer it has in
+//      view (WebGL), not with the DOM renderer xterm falls back to out of view, so it gets the columns a pane in view gets.
+//      (Its buffer is printed, not asserted: see the note in the test.)
+// Isolation: private TETHER_HOME (OS temp) and TETHER_PIPE; every kill by identity; hidden windows.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+import { SCROLLBACK_RANGE } from '../../app/shared/terminal-theme.ts'
+import { claim, killOwned, type Owned } from '../kill.ts'
+import { killElectron } from './electron.ts'
+import { stopPtyd } from './ptyd-driver.ts'
+
+type Size = { cols: number; rows: number }
+declare const window: {
+  tether: { notice(n: unknown): void }
+  __tether: {
+    connection(): { pid?: number } | undefined
+    panelIds(): string[]
+    activate(id: string): void
+    text(id: string): string
+    termSize(id: string): Size | undefined
+    termMounted(id: string): boolean
+    desks(): { id: string; panes: string[] }[]
+    switchDesk(id: string): void
+  }
+}
+declare const document: { querySelectorAll(s: string): { length: number } }
+
+const require = createRequire(import.meta.url)
+const root = resolve(import.meta.dirname, '..', '..')
+const electronPath = require('electron') as string
+const mainPath = join(root, 'app', 'dist', 'main.cjs')
+const daemonMain = join(root, 'src', 'daemon', 'main.ts')
+const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
+const MS_PER_TICK = 40
+
+interface Session { app: ElectronApplication; page: Page; home: string; daemons: Owned[] }
+
+async function open(tag: string): Promise<Session> {
+  const home = mkdtempSync(join(tmpdir(), `tether-${tag}-`))
+  copyFileSync(join(import.meta.dirname, 'fixtures', 'live-footer.cjs'), join(home, 'live-footer.cjs'))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ terminal: { scrollback: SCROLLBACK_RANGE.max } }))
+  const env: Record<string, string> = {}
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('ELECTRON_') && !k.toUpperCase().startsWith('CLAUDE')) env[k] = v
+  env.TETHER_PIPE = `\\\\.\\pipe\\tether-${tag}-${process.pid}`
+  env.TETHER_HOME = home
+  env.TETHER_E2E_HIDDEN = '1'
+  env.TETHER_E2E_SCALE = '1.25' // the DOM renderer's cell differs most from WebGL's at a fractional scale
+  const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(20_000)
+  page.on('pageerror', e => console.error(`renderer error: ${e.message}`))
+  await page.waitForSelector('#conn.on', { timeout: 30_000 })
+  const s: Session = { app, page, home, daemons: [] }
+  s.daemons.push(await claim((await page.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
+  return s
+}
+
+async function close(s: Session): Promise<void> {
+  await killElectron(s.app, root).catch(e => console.error(String(e)))
+  await stopPtyd(s.home).catch(e => console.error(String(e)))
+  for (const d of s.daemons) await killOwned(d, { tree: true })
+  for (let i = 0; i < 5; i++) { try { rmSync(s.home, { recursive: true, force: true }); break } catch { await sleep(300) } }
+}
+
+/** A shell made as the person makes it ("+ Novo painel"), so the layout keeps it across a reload. */
+async function shell(s: Session): Promise<string> {
+  const before = await s.page.evaluate(() => window.__tether.panelIds())
+  await s.page.click('#btn-new')
+  await s.page.waitForSelector('#dlg-new[open]')
+  await s.page.fill('#dlg-new .ch-path-input', s.home)
+  await s.page.click('#dlg-new .ch-item[data-id="powershell"]')
+  await s.page.click('#dlg-new .btn.primary.go')
+  await s.page.waitForFunction(() => document.querySelectorAll('#dlg-new[open]').length === 0)
+  await s.page.waitForFunction(before => window.__tether.panelIds().some(id => !before.includes(id)), before)
+  const id = (await s.page.evaluate(() => window.__tether.panelIds())).find(id => !before.includes(id))!
+  await s.page.waitForSelector(`.panel[data-slot-id="${id}"] .xterm-helper-textarea`, { state: 'attached' })
+  return id
+}
+
+const size = (s: Session, id: string): Promise<Size | undefined> => s.page.evaluate(id => window.__tether.termSize(id), id)
+
+/** Starts the program in the pane: `ticks` ticks, a paragraph every 5; returns its log file (start, resize, done lines). */
+async function runProgram(s: Session, id: string, ticks: number): Promise<string> {
+  const log = join(s.home, `footer-${id}.log`)
+  await s.page.evaluate(([id, cmd]) => window.tether.notice({ t: 'input', slotId: id, data: cmd }), [id, `cls; node "${join(s.home, 'live-footer.cjs')}" ${ticks} ${MS_PER_TICK} "${log}"\r`] as const)
+  const deadline = Date.now() + 15_000
+  while (!existsSync(log) && Date.now() < deadline) await sleep(100)
+  assert.ok(existsSync(log), 'the program started')
+  return log
+}
+
+/** The sizes the program was given: its start size, then every resize, as `colsxrows`. */
+function sizesSeen(log: string): string[] {
+  return readFileSync(log, 'utf8').split('\n').map(l => /^\d+ (?:start|resize) (\d+x\d+)$/.exec(l)?.[1]).filter((x): x is string => !!x)
+}
+
+/** The buffer has no footer left behind and every paragraph once, in order (its END marker), up to the program's DONE. */
+function assertPrinted(text: string, paragraphs: number, what: string): void {
+  const footers = text.split('\n').filter(l => l.includes('FOOTER'))
+  assert.equal(footers.length, 0, `${what}: ${footers.length} footer line(s) left in the buffer, e.g. ${JSON.stringify(footers.slice(0, 3))}`)
+  const ends = text.match(/END\d{4}/g) ?? []
+  const want = Array.from({ length: paragraphs }, (_, i) => `END${String(i + 1).padStart(4, '0')}`)
+  assert.deepEqual(ends, want, `${what}: every paragraph once, in order`)
+  assert.equal(text.split('DONE').length, 2, `${what}: DONE once`)
+}
+
+test('print: a reload with a program writing in a hidden tab leaves its buffer as if it had been in view', { timeout: 240_000 }, async () => {
+  const s = await open('print-reload')
+  try {
+    const a = await shell(s)
+    const b = await shell(s) // the active tab now; a is behind it
+    await s.page.evaluate(id => window.__tether.activate(id), a)
+    await sleep(1500)
+    const measured = await size(s, a)
+    assert.ok(measured && measured.cols > 100, `the pane measured its grid in view (${JSON.stringify(measured)})`)
+    const ticks = 500 // 20 s: it writes through the reload and the hidden time, and ends after the tab is shown
+    const log = await runProgram(s, a, ticks)
+    await sleep(1500)
+    await s.page.evaluate(id => window.__tether.activate(id), b)
+    await sleep(2500) // hidden (reported after HIDE_DELAY_MS) and the layout saved
+    await s.page.reload()
+    await s.page.waitForSelector('#conn.on', { timeout: 30_000 })
+    await s.page.waitForFunction(id => window.__tether.panelIds().includes(id) && window.__tether.termMounted(id), a, { timeout: 30_000 })
+    await sleep(5000) // the program keeps writing into the hidden tab of the new window
+    const hidden = await size(s, a)
+    await s.page.evaluate(id => window.__tether.activate(id), a)
+    await s.page.waitForFunction(id => window.__tether.text(id).includes('DONE'), a, { timeout: 40_000 })
+    await sleep(800)
+    const seen = sizesSeen(log)
+    const text = await s.page.evaluate(id => window.__tether.text(id), a)
+    console.log(`measured ${measured.cols}x${measured.rows}; xterm out of view after the reload ${hidden?.cols}x${hidden?.rows}; sizes the program saw: ${seen.join(' → ')}; footer lines left: ${text.split('\n').filter(l => l.includes('FOOTER')).length}`)
+    const want = `${measured.cols}x${measured.rows}`
+    assert.deepEqual(seen.filter(x => x !== want), [], `the program only ever saw the measured size ${want} (no size imposed by a pane that had not measured)`)
+    assertPrinted(text, ticks / 5, 'after the reload')
+  } finally { await close(s) }
+})
+
+test('print: a pane on a hidden desk measures with the cell it has in view when the window shrinks', { timeout: 240_000 }, async () => {
+  const s = await open('print-desk')
+  try {
+    const a = await shell(s)
+    await s.page.keyboard.press('Control+Shift+N')
+    await s.page.waitForFunction(() => window.__tether.desks().length === 2)
+    const b = await shell(s)
+    const desks = await s.page.evaluate(() => window.__tether.desks())
+    const deskA = desks.find(d => d.panes.includes(a))!.id
+    const deskB = desks.find(d => d.panes.includes(b))!.id
+    await s.page.evaluate(id => window.__tether.switchDesk(id), deskA)
+    await sleep(1500)
+    const ticks = 400
+    const log = await runProgram(s, a, ticks)
+    await sleep(1000)
+    await s.page.evaluate(id => window.__tether.switchDesk(id), deskB)
+    await sleep(1500) // desk A out of view: its terminal released WebGL (DOM renderer now)
+    await s.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]!; const [x, y] = w.getSize(); w.setSize(x! - 200, y!) })
+    await sleep(1500)
+    const hiddenA = await size(s, a)
+    const shownB = await size(s, b)
+    await s.page.evaluate(id => window.__tether.switchDesk(id), deskA)
+    await s.page.waitForFunction(id => window.__tether.text(id).includes('DONE'), a, { timeout: 40_000 })
+    await sleep(800)
+    const shownA = await size(s, a)
+    const seen = sizesSeen(log)
+    console.log(`after the shrink: hidden pane ${hiddenA?.cols}x${hiddenA?.rows}, pane in view ${shownB?.cols}x${shownB?.rows}, hidden pane once shown ${shownA?.cols}x${shownA?.rows}; sizes the program saw: ${seen.join(' → ')}`)
+    assert.deepEqual(hiddenA, shownB, 'out of view, the pane measured the grid a pane in view of the same width has')
+    assert.deepEqual(shownA, shownB, 'back in view, the size stays')
+    // Not asserted: the buffer here. A pane out of view receives no output (hiddenPanes) yet its xterm resizes at once, so
+    // what the program wrote at the old width before it saw the resize lands after the reflow: a footer copy can stay.
+    const text = await s.page.evaluate(id => window.__tether.text(id), a)
+    console.log(`footer lines left after a resize out of view (informational): ${text.split('\n').filter(l => l.includes('FOOTER')).length}`)
+  } finally { await close(s) }
+})

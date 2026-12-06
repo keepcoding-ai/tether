@@ -294,6 +294,9 @@ export type Request =
    * Subscribe to the slot's output. Reply carries the scrollback; then `data` events stream. A `direct` client attaching a
    * hosted pane gets neither (no `scrollback` field): it reads the pane from the host.
    *
+   * `cols`/`rows` resize the PTY to the attaching view; without them the PTY keeps its size (a view that has not measured
+   * yet must not impose xterm's 80×24 default). The reply always carries the PTY's `cols`/`rows` after the attach.
+   *
    * `observe: true` (RR6 6.1): watch without being the one who is looking. The connection gets the scrollback and the
    * live `data` like an attached one, plus a `resized` event whenever the PTY changes size, but it NEVER resizes the PTY
    * (`cols`/`rows` are not needed and are ignored; a `resize` from a connection that only observes the slot is refused),
@@ -536,7 +539,7 @@ export type Reply =
       released?: boolean
       /** proc-host: null when no host answers. */
       host?: { pid: number; version: string; startedAt: string; live: number } | null
-      /** attach with `observe`: the PTY's size now (what the observer draws at; it never sets it). */
+      /** attach: the PTY's size now (an observer draws at it and never sets it; an attach without cols/rows leaves it as it is). */
       cols?: number
       rows?: number
       /** read-screen. */
