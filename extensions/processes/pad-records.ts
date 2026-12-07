@@ -10,7 +10,7 @@ import type { ProcAuthor, ProcState } from '../../src/daemon/procs.ts'
 import { activeWait, statusText } from '../../src/daemon/proc-texts.ts'
 import { CLOSE_REASON_TEXT } from '../../app/shared/resource-lease.ts'
 import { leaseLine, portsLine } from './pad-problems.ts'
-import { canFreeMemory, endedNeeded, isLive, isNeeded, leaseExpired, markOf, memoryLabel, memoryOf, memoryText, waitingText, whenText } from './proc-rules.ts'
+import { canFreeMemory, endedLine, endedNeeded, isLive, isNeeded, leaseExpired, memoryLabel, memoryOf, memoryText, rowMarkOf, type RowMark, waitingText, whenText } from './proc-rules.ts'
 
 /** The pad's words for the lifecycle: "3 rodando · 12 parados · 4 reservados"; a record is a "processo". */
 export const PROC_WORDS = {
@@ -136,7 +136,7 @@ export function detailOf(p: ProcState, row: RowState | undefined, now: number, p
   if (row?.error) return row.error
   if (row?.waitingUntil) return waitingText(row.waitingUntil)
   if (p.status === 'failed' && p.error) return p.error
-  return [problem ? `⚠ ${problem}` : '', portsLine(p), isLive(p) ? leaseLine(p) : whenText(p, now), p.card.purpose ?? ''].filter(Boolean).join(' · ')
+  return [problem ? `⚠ ${problem}` : '', portsLine(p), isLive(p) ? leaseLine(p) : p.status === 'exited' || p.status === 'host-lost' ? endedLine(p, now) : whenText(p, now), p.card.purpose ?? ''].filter(Boolean).join(' · ')
 }
 
 /**
@@ -144,7 +144,7 @@ export function detailOf(p: ProcState, row: RowState | undefined, now: number, p
  * with the one it replaces, so the answer must belong to the record and never to the process' state now. Kept by the record's identity
  * (the mold stores the object it is handed), built with it, gone with it.
  */
-export interface RowFacts { status: ProcState['status']; inUse: boolean; abandoned: boolean; mark: 'live' | 'warn' | 'idle'; memory: string }
+export interface RowFacts { status: ProcState['status']; inUse: boolean; abandoned: boolean; mark: RowMark; memory: string }
 const facts = new WeakMap<ResourceRecord, RowFacts>()
 export const factsOf = (r: ResourceRecord): RowFacts | undefined => facts.get(r)
 
@@ -159,7 +159,7 @@ export function procRecord(p: ProcState, row: RowState | undefined, name: (slotI
     ...(mb !== undefined ? { bytes: mb * MB } : {}), ...(badge ? { badge } : {}), ...(isLive(p) ? {} : { closedNote: stopNote(p, name) }), ...(keep ? { keep: true } : {}),
   }
   facts.set(rec, {
-    status: p.status, inUse: isNeeded(p), abandoned: !isLive(p) || leaseExpired(p, now), mark: problem ? 'warn' : markOf(p), memory: memoryLabel(p) ?? '',
+    status: p.status, inUse: isNeeded(p), abandoned: !isLive(p) || leaseExpired(p, now), mark: rowMarkOf(p, !!problem), memory: memoryLabel(p) ?? '',
   })
   return rec
 }

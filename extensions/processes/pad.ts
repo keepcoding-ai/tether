@@ -15,6 +15,7 @@
 import { identityOf, ownerMarkOf, type Identity } from '../../app/renderer/agent-identity.ts'
 import { icon } from '../../app/renderer/icons.ts'
 import { createResourcePad, type ResourcePad, type ResourcePadTestView } from '../../app/renderer/resource-pad.ts'
+import { createRowPins, type RowPins } from '../../app/renderer/resource-pad-pins.ts'
 import type { ResourceRecord, RowAction as BarAction } from '../../app/renderer/resource-pad-rules.ts'
 import type { ContextMenuEntry, Disposable, PadHost, PadView, TetherUi } from '../../app/renderer/ext-api.ts'
 import { RETENTION_KEY, retentionDaysOf } from '../../app/shared/resource-life.ts'
@@ -25,7 +26,7 @@ import type { ProcProblem } from '../../src/daemon/proc-problems.ts'
 import { asksYou, contextLine, groupLine, isOpenProblem, problemBadge, problemCrumb, problemRequests, PROBLEM_REQUEST_KINDS } from './pad-problems.ts'
 import { button, type CardParts, el } from './card-parts.ts'
 import { PAD_ID } from './manifest.ts'
-import type { BarId } from './pad-row-actions.ts'
+import { ALL_BAR_ACTIONS, type BarId } from './pad-row-actions.ts'
 import { processManage } from './pad-row.ts'
 import {
   ATTENTION, ATTENTION_LABEL, groupOwner, NOBODY, NOBODY_LABEL, ownerSlot, PROC_SORTS, PROC_WORDS, procRecord, processesAdapter, type RowState, YOU, YOU_LABEL,
@@ -367,6 +368,8 @@ export class Pad implements PadView {
   visible = false
   view: View
   readonly mold: ResourcePad
+  /** The person's pins on the row bar (the quick-actions setting). */
+  private readonly rowPins: RowPins
   private readonly host: PadHost
   private readonly pads: ProcessPads
   private readonly info = el('div', 'pr-info')
@@ -389,15 +392,18 @@ export class Pad implements PadView {
     bar.append(button('pr-btn', 'Atualizar', () => { void pads.loadPorts() }))
     this.portsView.append(bar, this.portsBody)
     this.portsView.addEventListener('scroll', () => { this.portsScroll = this.portsView.scrollTop }, { passive: true })
+    this.rowPins = createRowPins('processes', 'Processos: linha', () => this.mold.restyleRows())
+    this.rowPins.note(ALL_BAR_ACTIONS)
     this.mold = createResourcePad({
       adapter: pads.adapter, ownerLabel: o => pads.ownerLabel(o), ownerMark: ownerMarkOf(o => pads.ownerIdentity(o)), words: PROC_WORDS, sorts: PROC_SORTS, className: 'pr-rpad',
       // An old board's sort ('memory') is the mold's 'size'.
       initial: { ...state, sort: state.sort === 'memory' ? 'size' : state.sort },
       overscan: 6, personOwner: YOU, emptyText: EMPTY_TEXT, emptyOpenText: EMPTY_OPEN_TEXT,
       onStateChange: () => host.persist(),
-      manage: processManage({
-        act: (n, id: BarId) => { pads.act(n, id) }, more: (n, opener, more) => { pads.moreMenu(n, opener, more) },
-      }),
+      manage: {
+        ...processManage({ act: (n, id: BarId) => { pads.act(n, id) }, more: (n, opener, more) => { pads.moreMenu(n, opener, more) } }),
+        pinned: () => this.rowPins.pinned(),
+      },
       onMenuChange: () => host.menuChanged(),
       onGroupActivate: (owner, target) => {
         // "N encerrados ›" opens Fechados (not filtered by owner: the closed view lists every owner, newest first).
@@ -555,6 +561,7 @@ export class Pad implements PadView {
   testView(reset: boolean): ResourcePadTestView { return this.mold.testView(reset) }
 
   dispose(): void {
+    this.rowPins.dispose()
     this.mold.dispose()
     this.pads.remove(this)
   }

@@ -38,6 +38,7 @@ import { icon, type IconName } from '../../app/renderer/icons.ts'
 import { identityMark, ownerMarkOf } from '../../app/renderer/agent-identity.ts'
 import { engineOf } from '../../app/renderer/agent-ui.ts'
 import { createResourcePad, type ResourcePad } from '../../app/renderer/resource-pad.ts'
+import { createRowPins, type RowPins } from '../../app/renderer/resource-pad-pins.ts'
 import type { PadRequest, ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
 import { type LeaseShow, leaseOpenEnded, leaseRowText, type PersonLeaseOp } from '../../app/shared/resource-lease.ts'
 import { type AskingTab, BROWSER_REQUEST_KINDS, browserRequests, countAsk, groupSummaryText, type GroupAsks, noAsks, tabIdOfRequest } from './pad-requests.ts'
@@ -611,6 +612,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     private readonly top = el('div', 'br-pad-top')
     private readonly downloads = el('div', 'br-pad-files')
     readonly mold: ResourcePad
+    /** The person's pins on the row bar (the quick-actions setting). */
+    private readonly rowPins: RowPins
     private readonly openSync: RecordSync
     private readonly closedSync: RecordSync
     private readonly sub: IDisposable
@@ -628,6 +631,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     constructor(host: PadHost) {
       this.host = host
       this.element.dataset.pad = PAD_ID
+      this.rowPins = createRowPins('browser', 'Navegador: linha', () => this.mold.restyleRows())
+      this.rowPins.note(BROWSER_ROW_ACTIONS)
       this.mold = createResourcePad({
         adapter, ownerLabel, ownerMark: ownerMarkOf(ownerIdentity), words: BROWSER_WORDS, initial: host.state, className: 'br-rpad',
         onStateChange: () => host.persist(),
@@ -645,6 +650,7 @@ export function activate(ui: TetherUi): IDisposable[] {
           ...BROWSER_USE,
           layout: 'standard',
           actions: () => BROWSER_ROW_ACTIONS,
+          pinned: () => this.rowPins.pinned(),
           onAction: (r, id) => { const tabId = tabIdOfRecord(r.id); if (tabId && id === PEEK_ID) peekTab(tabId) },
           // What did not fit in the bar goes to the tab's own menu (take, pause, give, move…), under the ⋯. Read in the click, before any write.
           onMore: (r, el) => { const tabId = tabIdOfRecord(r.id); if (tabId) { const b = el.getBoundingClientRect(); ui.panes.showTabMenu(paneIdOf(tabId), b.left, b.bottom) } },
@@ -730,6 +736,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.mold.focus()
     }
     dispose(): void {
+      this.rowPins.dispose()
       this.sub.dispose()
       this.element.removeEventListener('contextmenu', onPadContext)
       this.mold.dispose()

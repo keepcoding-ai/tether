@@ -134,6 +134,8 @@ export interface ResourcePadOptions {
   firstOwner?: string
   /** A closed row's own actions, before its ✕; their clicks call onClosedAction. */
   closedActions?(record: ResourceRecord): readonly ClosedAction[]
+  /** What the pad says a closed row was, in place of the record's `sub` (the Computador adds the duration); undefined: `sub`. */
+  closedDetail?(record: ResourceRecord): string | undefined
   onClosedAction?(record: ResourceRecord, action: string): void
   /** How many days a closed record stays (the footer's "somem em N dias"; default the lifecycle's retention). */
   retentionDays?(): number
@@ -219,6 +221,8 @@ export interface ResourcePad {
   refreshCounts(): Promise<void>
   /** What agents ask of the person now (the whole list each time): the strip and the queue follow. */
   setRequests(list: readonly PadRequest[]): void
+  /** The person's pins changed (`manage.pinned`): the rows in view take the new bar at the next frame. */
+  restyleRows(): void
   /** The agent's name changed. */
   relabel(owner: string): void
   /** What a group's header says changed (its summary, the pad's own extra): the header is redrawn at the next frame. */
@@ -791,7 +795,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       const [title, sub] = main!.children as unknown as HTMLElement[]
       title!.textContent = r.title
       title!.title = r.title
-      sub!.textContent = closedDetail(r, opts.ownerLabel(r.owner), Date.now())
+      sub!.textContent = closedDetail(r, opts.ownerLabel(r.owner), Date.now(), opts.closedDetail?.(r))
       const list = opts.closedActions?.(r) ?? []
       const sig = list.map(a => `${a.id}\u0000${a.label}`).join('\u0001')
       if (row._acts !== sig) {
@@ -817,8 +821,11 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     }
     if (mode === 'list' && listDirty) {
       listDirty = false
+      const held = scroller.contains(document.activeElement) && document.activeElement !== scroller
       rebuild()
       rowsList.render()
+      // The row that held the keyboard may be gone (closed, forgotten, scrolled out): the list keeps it.
+      if (held && !scroller.contains(document.activeElement)) scroller.focus({ preventScroll: true })
       const none = order.length === 0
       if (emptyEl.hidden !== !none) emptyEl.hidden = !none
       if (none) writeEmpty()
@@ -835,7 +842,10 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     }
     if (mode === 'closed' && closedDirty) {
       closedDirty = false
+      const held = closedSection.contains(document.activeElement)
       closedList.render()
+      // The row that held the focus may be gone (reopened, deleted): the section keeps the keyboard, so Esc still goes back.
+      if (held && !closedSection.contains(document.activeElement)) focusInner(closedSection, closedBar.back)
       if (closedEmpty.hidden !== closed.length > 0) closedEmpty.hidden = closed.length > 0
       // A disabled button with the focus drops it to the body (and Esc no longer reaches the pad): the section takes it first.
       if (closed.length === 0 && document.activeElement === closedClear) focusInner(closedSection, closedBar.back)
@@ -872,7 +882,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     }
     const ctx = contextText(active, words)
     if (ctx !== contextNow) { contextNow = ctx; opts.setContext?.(ctx || undefined) }
-    const menuCount = canClose() ? abShown : 0
+    const menuCount = canClose() && mode === 'list' ? abShown : 0
     if (menuCount !== menuCountNow) { menuCountNow = menuCount; opts.onMenuChange?.() }
   }
 
@@ -943,6 +953,9 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     mode = next
     root.dataset.mode = next
     if (was === 'list') opts.onMode?.(next)
+    // "Limpar N" belongs to the list: the pad bar drops it in every inner view (it would sit over the trail).
+    chromeDirty = true
+    schedule()
   }
   function focusInner(section: HTMLElement, back: HTMLButtonElement): void {
     ;(opts.setCrumb ? section : back).focus({ preventScroll: true })
@@ -1354,6 +1367,10 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     requestsDirty = true
     schedule()
   }
+  function restyleRows(): void {
+    rowsList.markAllDirty()
+    changed()
+  }
   function relabel(owner: string): void {
     // Closed rows carry the owner's name too: the ones in view take it at the next frame.
     closedList.markAllDirty()
@@ -1396,6 +1413,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       flashKey = `r:${id}`
       changed()
     },
+    restyleRows,
     openDetail,
     detailId: () => detailOf,
     openClosed: () => openClosed(),
@@ -1404,7 +1422,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     menuEntries: () => [{
       id: opts.filterId ?? 'resource-pad.filter', icon: 'funnel', label: FILTER_LABEL, checked: !viewIsDefault(view, defaultSort),
       run: () => openPop(),
-    }, ...(canClose() && abShown > 0 ? [{
+    }, ...(canClose() && mode === 'list' && abShown > 0 ? [{
       id: 'resource-pad.clean', icon: 'broom', label: cleanLabel(abShown), danger: true, pin: 'highlight' as const,
       tip: 'Fecha os abandonados de todos os agentes (terminaram, caíram ou o prazo venceu), dentro do filtro; nada em uso ou livre',
       run: () => { void cleanAll() },

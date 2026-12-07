@@ -4,8 +4,12 @@
 //   - in use (running and another agent declared it needs it) asks before it stops, "Manter" leaves it running; abandoned (ended
 //     with someone who needed it) is what "Limpar N" takes, never the running one nor the one in use;
 //   - "Limpar N" on the agent's header, no question: the ended ones go (to the reserve) and the footer says "Desfazer", which
-//     brings them back; a free one stops with no question and waits in Fechados.
-// TETHER_PAD_SHOTS=<dir> saves list.png (a row hovered), group-hover.png, confirm.png, undo.png and closed.png there.
+//     brings them back; a free one stops with no question and waits in Fechados;
+//   - the person's pins (the row surface's setting) decide which icons show, the red one always; the red icon is red; an ended
+//     process reads "terminou (0) às HH:MM" with a grey dot, a crashed one "caiu (N) às HH:MM" with a red dot, never the ⚠;
+//   - the pad bar's "Limpar N" is only in the list; ↺ in Fechados keeps the focus in the pad, so Esc goes back.
+// TETHER_PAD_SHOTS=<dir> saves processes-list.png (a row hovered), processes-group-hover.png, processes-confirm.png, processes-undo.png
+// and processes-closed.png there.
 // Run: TETHER_TEST_EXTENSIONS=1 node app/build.mjs && node --test test/e2e/app.processes-pad-manage.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -18,7 +22,7 @@ import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { cleanEnv, daemonMain, launchHidden, pidAlive, root, sleep } from './browser-kit.ts'
 
-type Row = { name: string; status: string; use: string; detail: string; memory: string; actions: string[]; tips: string[] }
+type Row = { name: string; status: string; use: string; dot: string; detail: string; memory: string; actions: string[]; tips: string[] }
 type PadSnap = { visible: boolean; mode: string; footer: string; undo: string; groups: { id: string; rows: Row[] }[] }
 declare const window: {
   __tether: {
@@ -28,8 +32,10 @@ declare const window: {
     processesPadExpand(owner?: string): void
     runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
   }
+  tether: { getUi(): Promise<Record<string, unknown>>; setUi(ui: Record<string, unknown>): void }
 }
-declare const document: { querySelector(s: string): { getBoundingClientRect(): { width: number }; closest(s: string): { dataset: Record<string, string> } | null } | null; getElementById(id: string): { style: { setProperty(k: string, v: string): void } } | null }
+declare const getComputedStyle: (e: never) => { color: string }
+declare const document: { activeElement: { closest(s: string): unknown } | null; querySelector(s: string): { getBoundingClientRect(): { width: number }; closest(s: string): { dataset: Record<string, string> } | null } | null; getElementById(id: string): { style: { setProperty(k: string, v: string): void } } | null }
 
 const CLI = join(root, 'bin', 'tether.mjs')
 const PAD_SECTION = '#pads section[data-pad="processes.list"]'
@@ -41,6 +47,8 @@ const WIDTH = 330
 const STAY = `console.log('pronto ' + process.pid); setInterval(() => {}, 1 << 30)`
 /** Ends by itself, with a code, after a moment. */
 const QUICK = `console.log('some'); setTimeout(() => process.exit(3), 2500)`
+/** Finishes by itself with code 0. */
+const DONE = `console.log('fim'); setTimeout(() => process.exit(0), 2500)`
 
 async function until<T>(what: string, fn: () => Promise<T | undefined | false>, ms = 30_000): Promise<T> {
   const end = Date.now() + ms
@@ -60,6 +68,7 @@ test('processes pad on the management: the bar by state, in use asks, "Limpar N"
   const work = mkdtempSync(join(tmpdir(), 'tether-procs-manage-work-'))
   writeFileSync(join(work, 'stay.mjs'), STAY)
   writeFileSync(join(work, 'quick.mjs'), QUICK)
+  writeFileSync(join(work, 'done.mjs'), DONE)
   const daemons: Owned[] = []
   const seen = new Set<number>()
   let app: ElectronApplication | undefined
@@ -89,7 +98,7 @@ test('processes pad on the management: the bar by state, in use asks, "Limpar N"
       if (!shotsDir) return
       mkdirSync(shotsDir, { recursive: true })
       await sleep(400)
-      await win.locator(PAD_SECTION).screenshot({ path: join(shotsDir, `${name}.png`) })
+      await win.locator(PAD_SECTION).screenshot({ path: join(shotsDir, `processes-${name}.png`) })
     }
 
     assert.equal(await win.evaluate(() => window.__tether.runCommand('processes.open')), 'ran')
@@ -126,6 +135,9 @@ test('processes pad on the management: the bar by state, in use asks, "Limpar N"
       assert.equal(r.use, 'abandoned', r.name)
       assert.deepEqual(r.actions, ['resource.close', 'start', 'output', 'more'], 'ended: ✕ Fechar, ↻ Religar, ▤ Ver saída')
       assert.deepEqual(r.tips.slice(0, 3), ['Fechar', 'Religar', 'Ver saída'])
+      // It fell with code 3: a red dot (never the ⚠, which is for a real request) and "caiu (3) às HH:MM".
+      assert.equal(r.dot, 'crash', `${r.name}: red dot`)
+      assert.match(r.detail, /^caiu \(3\) às \d\d:\d\d/, r.detail)
     }
     const web = (await rowOf('web'))!
     assert.equal(web.use, 'use', 'running and needed: in use')
@@ -135,9 +147,28 @@ test('processes pad on the management: the bar by state, in use asks, "Limpar N"
     assert.equal(a.use, 'free')
     assert.match(a.detail, /^:45101 · .+ · preview do quadro$/, 'the detail: ports · lease · purpose')
 
-    // ---- list.png: a row hovered, its bar in the value's place ----
-    await win.locator(ROW('svc-a')).hover()
-    await win.locator(`${ROW('svc-a')} .rpad-rbar`).waitFor({ state: 'visible' })
+    // ---- the person's pins: only the pinned icons stay out of the ⋯, the red one always ----
+    const setPins = (menus: Record<string, unknown>): Promise<void> => win.evaluate(async m => { const t = window.tether; t.setUi({ ...(await t.getUi()), menus: m }) }, menus)
+    await setPins({ version: 1, menus: { 'ext:processes:row': { pins: [{ id: 'output' }] } } })
+    await until('only Ver saída is pinned', async () => { const r = await rowOf('gone-a'); return r && r.actions.join() === 'resource.close,output,more' ? r : undefined })
+    await setPins({ version: 1, menus: { 'ext:processes:row': { pins: [] } } })
+    await until('nothing pinned: the red one alone', async () => { const r = await rowOf('gone-a'); return r && r.actions.join() === 'resource.close,more' ? r : undefined })
+    await setPins({ version: 1, menus: {} })
+    await until('no setting: every action shows', async () => { const r = await rowOf('gone-a'); return r && r.actions.join() === 'resource.close,start,output,more' ? r : undefined })
+
+    // ---- one that finished with 0: a grey dot and "terminou (0) às HH:MM" ----
+    await ok(['proc', 'start', 'done-0', '--as', 'kai', '--need', 'bia:build', '--', 'node', join(work, 'done.mjs')])
+    for (const p of await ls()) if (p.pid) seen.add(p.pid)
+    const done = await until('done-0 ended', async () => { const r = await rowOf('done-0'); return r && r.status === 'exited' ? r : undefined })
+    assert.equal(done.dot, 'ended', 'grey dot')
+    assert.match(done.detail, /^terminou \(0\) às \d\d:\d\d/, done.detail)
+
+    // ---- processes-list.png: a row hovered, its bar in the value's place; the red icon is red ----
+    await win.locator(ROW('gone-a')).hover()
+    await win.locator(`${ROW('gone-a')} .rpad-rbar`).waitFor({ state: 'visible' })
+    const tone = (sel: string): Promise<number[]> => win.evaluate(s => (getComputedStyle(document.querySelector(s) as never).color.match(/[\d.]+/g) ?? []).map(Number).slice(0, 3), sel)
+    const [rr = 0, rg = 0, rb = 0] = await tone(`${ROW('gone-a')} button[data-ract="resource.close"]`)
+    assert.ok(rr > rg + 40 && rr > rb + 40, `the red slot icon is red (rgb ${rr},${rg},${rb})`)
     await shot('list')
 
     // ---- group-hover.png: the header of kai's group, "Limpar 2" ----
@@ -145,7 +176,7 @@ test('processes pad on the management: the bar by state, in use asks, "Limpar N"
     await head.hover()
     const clean = head.locator('.rpad-gclean')
     await clean.waitFor({ state: 'visible' })
-    assert.equal((await clean.textContent())?.trim(), 'Limpar 2', 'the two abandoned ones, not the running ones')
+    assert.equal((await clean.textContent())?.trim(), 'Limpar 3', 'the three abandoned ones, not the running ones')
     await shot('group-hover')
 
     // ---- confirm.png: closing the one in use asks; "Manter" leaves it running ----
@@ -168,7 +199,7 @@ test('processes pad on the management: the bar by state, in use asks, "Limpar N"
     const after = await ls()
     assert.deepEqual(after.filter(p => p.status === 'running').map(p => p.name).sort(), ['svc-a', 'svc-b', 'web'], 'a clean never touches what runs')
     const undo = await until('the undo line', async () => (await pad()).undo || undefined)
-    assert.match(undo, /Limpos 2|Limpar|2/, undo)
+    assert.match(undo, /Limpos 3/, undo)
     await shot('undo')
     await win.locator(`${PAD} .rpad-undo-btn`).click()
     await until('both are back', async () => { const n = (await ls()).map(p => p.name); return n.includes('gone-a') && n.includes('gone-b') && (await rowOf('gone-a')) ? n : undefined })
@@ -177,10 +208,24 @@ test('processes pad on the management: the bar by state, in use asks, "Limpar N"
     await win.locator(ROW('svc-b')).hover()
     await win.locator(`${ROW('svc-b')} button[data-ract="resource.close"]`).click()
     await until('svc-b stopped, in Fechados', async () => (await ls()).find(p => p.name === 'svc-b')?.status === 'stopped' && !(await rowOf('svc-b')) && (await pad()).footer.startsWith('Fechados 1 '))
+    // The pad bar's "Limpar N" is the list's: it shows there, and goes in Fechados (where it sat over the trail).
+    const BAR_CLEAN = win.locator('#pads .pad[data-pad="processes.list"] .ab-act', { hasText: /^Limpar \d+$/ })
+    await until('the bar invites to clean in the list', async () => (await BAR_CLEAN.count()) === 1)
     await win.locator(`${PAD} .rpad-foot-label`).click()
     await until('the closed view', async () => (await pad()).mode === 'closed')
-    await win.locator(`${PAD} .rpad-closed .rpad-row[data-key="c:svc-b"]`).waitFor()
+    const closedRow = win.locator(`${PAD} .rpad-closed .rpad-row[data-key="c:svc-b"]`)
+    await closedRow.waitFor()
+    await until('the bar has no "Limpar N" in Fechados', async () => (await BAR_CLEAN.count()) === 0)
     await shot('closed')
+
+    // ---- ↺ Reabrir in Fechados: the row goes, the focus stays in the pad, Esc goes back ----
+    await closedRow.hover()
+    await closedRow.locator('button[data-act="reopen"]').click()
+    await until('svc-b runs again and its closed row is gone', async () => (await ls()).find(p => p.name === 'svc-b')?.status === 'running' && (await closedRow.count()) === 0)
+    await until('the focus is still inside Fechados', async () => win.evaluate(() => document.activeElement?.closest('.rpad-closed') != null))
+    await win.keyboard.press('Escape')
+    await until('Esc went back to the list', async () => (await pad()).mode === 'list')
+    await until('the bar invites to clean again', async () => (await BAR_CLEAN.count()) === 1)
   } finally {
     try {
       const h = await cli(['proc', 'host', '--json'])

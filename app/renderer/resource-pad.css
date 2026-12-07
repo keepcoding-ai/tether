@@ -122,7 +122,7 @@
 .rpad-anat .rpad-sub { flex-shrink: 2; }
 .rpad-anat .rpad-state { font-size: 12px; color: var(--fg-dim); white-space: nowrap; }
 .rpad-rbar { display: inline-flex; align-items: center; gap: 1px; }
-.rpad-ract.is-red:hover { color: var(--err); }
+.rpad-ract.is-red, .rpad-ract.is-red:hover { color: var(--err); }
 .rpad.is-narrow .rpad-ract[data-slot="state"], .rpad.is-narrow .rpad-ract[data-slot="own"] { display: none; }
 
 /* An agent's header: "Limpar N" on hover, the only action with text (it carries the number). */

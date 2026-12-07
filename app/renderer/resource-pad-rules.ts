@@ -114,9 +114,9 @@ export const daysText = (days: number): string => (days === 1 ? '1 dia' : `${day
 export const fadeText = (days: number): string => `somem em ${daysText(days)}`
 /** The closed view's top line. */
 export const closedLead = (days: number): string => `Fechados pelo agente, por prazo vencido ou por você. Somem sozinhos em ${daysText(days)}.`
-/** A closed row's second line: who owned it, what it was, who closed it and why, when ('knot-m7 · 12 min · prazo vencido · 14:02'). */
-export function closedDetail(r: ResourceRecord, ownerName: string, now: number): string {
-  return [ownerName, r.sub, r.closedNote || 'fechado', shortTime(r.at, now)].filter(Boolean).join(' · ')
+/** A closed row's second line (`own`: what the pad says it was, in place of the record's `sub`): who owned it, what it was, who closed it and why, when ('knot-m7 · 12 min · prazo vencido · 14:02'). */
+export function closedDetail(r: ResourceRecord, ownerName: string, now: number, own?: string): string {
+  return [ownerName, own ?? r.sub, r.closedNote || 'fechado', shortTime(r.at, now)].filter(Boolean).join(' · ')
 }
 /** The order of the closed view: the newest first, the id last (a total order: binary search finds a record). */
 export const compareClosed = (a: ResourceRecord, b: ResourceRecord): number => b.at - a.at || idOrder(a.id, b.id)
