@@ -871,6 +871,8 @@ body.no-tab-close .tether-tab .close { display: none; }
 .dv-groupview:is(.board-collapsed, .board-rail) > .dv-content-container { display: none; }
 .board-peek { flex: 0 1 auto; min-width: 0; align-self: center; margin: 0 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11.5px; color: var(--fg-dim); }
 .board-peek[hidden] { display: none; }
+/* The rule between the strip's other pins and the board's pair (collapse, maximize), the "⋯" right after it. */
+.board-sep { flex: none; align-self: center; width: 1px; height: 16px; margin: 0 4px; background: var(--border); }
 .dv-groupview.board-collapsed > .dv-tabs-and-actions-container { cursor: pointer; }
 /* A pane of a collapsed board asks for attention: the strip is underlined in the colour of the "+N" dot. */
 .dv-tabs-and-actions-container.board-attention { box-shadow: inset 0 -2px 0 var(--x-alert); }

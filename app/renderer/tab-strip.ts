@@ -92,6 +92,8 @@ export interface PadBarHost {
 export const PAD_CLOSE_LABEL = 'Fechar a prancheta'
 /** The id of the "+" as a row of the "⋯", while it is out of a pad's bar. */
 const ADD_TAB_ID = 'pane.new-tab'
+/** A group's element: the public type hides it, the group class carries it (the board classes live there). */
+const groupElement = (g: unknown): HTMLElement | undefined => (g as { element?: HTMLElement } | undefined)?.element
 /** The side margin of the "+", the "+N" and the moon (styles.css .tab-more, .tab-act.add). */
 const BUTTON_MARGIN = 2
 
@@ -173,6 +175,8 @@ export class TabStripActions implements IHeaderActionsRenderer {
   // ---- the board (host.board) ----
   private readonly boardCollapse: HTMLButtonElement | undefined
   private readonly boardMax: HTMLButtonElement | undefined
+  /** The thin rule between the strip's other pins and the board's pair (only where the pair exists). */
+  private readonly boardSep: HTMLElement | undefined
   /** The short line of a collapsed board. */
   private readonly peekLine: HTMLElement | undefined
   private readonly peekText = document.createTextNode('')
@@ -208,6 +212,9 @@ export class TabStripActions implements IHeaderActionsRenderer {
       }
       this.boardCollapse = pin('board-collapse')
       this.boardMax = pin('board-maximize')
+      this.boardSep = document.createElement('span')
+      this.boardSep.className = 'board-sep'
+      this.boardSep.setAttribute('aria-hidden', 'true')
       this.peekLine = document.createElement('span')
       this.peekLine.className = 'board-peek'
       this.peekLine.hidden = true
@@ -221,7 +228,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
       // In a pad the "⋯" is the pad's too: the same pair, rule before it included, as every pad's bar (styles.css .pad-more).
       moreClass: host.pad ? 'tab-act pad-more' : 'tab-act',
       actions: { 'note.open-preview-side': 'md-preview-side', 'pane.details': 'status-bar' },
-      ...(this.boardCollapse && this.boardMax ? { beforeMore: [this.boardCollapse, this.boardMax] } : {}),
+      ...(this.boardCollapse && this.boardMax && this.boardSep ? { beforeMore: [this.boardSep, this.boardCollapse, this.boardMax] } : {}),
       openMenu: (x, y, opener, rows) => {
         const id = this.activeId()
         if (!id) return
@@ -285,7 +292,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
     this.dockId = params.containerApi.id
     strips.add(this)
     if (this.host.board) {
-      this.disposers.push(onBoardChange(params.group.element, () => { this.paintBoard(); this.measure() }))
+      this.disposers.push(onBoardChange(groupElement(params.group)!, () => { this.paintBoard(); this.measure() }))
       this.paintBoard()
     }
     const g = params.api
@@ -322,11 +329,11 @@ export class TabStripActions implements IHeaderActionsRenderer {
     const onButton = (t: EventTarget | null): boolean => t instanceof Element && !!t.closest('button, .tab-actions, .tab-more')
     const click = (ev: MouseEvent): void => {
       if (ev.defaultPrevented || ev.button !== 0 || onButton(ev.target)) return
-      if (boardViewOf(this.group?.element).collapsed) this.boardAct('expand')
+      if (boardViewOf(groupElement(this.group)).collapsed) this.boardAct('expand')
     }
     const dblclick = (ev: MouseEvent): void => {
       if (ev.defaultPrevented || onButton(ev.target) || (ev.target instanceof Element && ev.target.closest('.dv-tab'))) return
-      if (boardViewOf(this.group?.element).rail) return
+      if (boardViewOf(groupElement(this.group)).rail) return
       ev.preventDefault()
       this.boardAct('toggle-maximize')
     }
@@ -338,7 +345,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
   /** The board's rows of the "⋯": collapse or expand (not while maximized), maximize or restore. None without a board. */
   private boardRows(): ContextMenuRow[] {
     if (!this.host.board) return []
-    const v = boardViewOf(this.group?.element)
+    const v = boardViewOf(groupElement(this.group))
     const rows: ContextMenuRow[] = []
     if (!v.maximized) rows.push({ id: 'frame.toggle-collapse', icon: v.collapsed ? 'caret-down' : 'caret-up', label: v.collapsed ? BOARD_EXPAND_LABEL : BOARD_COLLAPSE_LABEL, run: () => this.boardAct('toggle-collapse') })
     rows.push({ id: 'frame.toggle-maximize', icon: v.maximized ? 'corners-in' : 'corners-out', label: v.maximized ? BOARD_RESTORE_LABEL : BOARD_MAXIMIZE_LABEL, run: () => this.boardAct('toggle-maximize') })
@@ -355,7 +362,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
     const col = this.boardCollapse
     const max = this.boardMax
     if (!col || !max) return
-    const v = boardViewOf(this.group?.element)
+    const v = boardViewOf(groupElement(this.group))
     const key = `${v.collapsed}|${v.maximized}`
     if (key === this.boardKey) return
     this.boardKey = key
@@ -464,7 +471,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
       this.plusOut = !plan.plus
       // The "+N" shows for the first time: this pass counted a guess of its width; the next one reads it.
       if (guessed && !this.more.hidden) this.schedule()
-    } else if (this.host.board && boardViewOf(this.group?.element).collapsed) {
+    } else if (this.host.board && boardViewOf(groupElement(this.group)).collapsed) {
       // A collapsed board: its active tab alone, the others in the "+N"; nothing to measure.
       vis = active && order.includes(active) ? [active] : order.slice(0, 1)
       apply(vis, vis[0])
@@ -513,7 +520,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
   /** A collapsed board: the line of what its panes ask, and the underline while one asks for attention. */
   private paintBoardStrip(head: HTMLElement, order: readonly string[]): void {
     if (!this.host.board || !this.peekLine) return
-    const collapsed = boardViewOf(this.group?.element).collapsed
+    const collapsed = boardViewOf(groupElement(this.group)).collapsed
     const attention = collapsed && order.some(id => this.host.describe(id).attention)
     if (head.classList.contains('board-attention') !== attention) head.classList.toggle('board-attention', attention)
     const text = collapsed ? this.host.board.peek(order) ?? '' : ''
