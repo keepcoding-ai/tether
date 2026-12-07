@@ -14,6 +14,18 @@ export interface MemoryAdapter extends ResourceAdapter {
 export function memoryAdapter(list: readonly ResourceRecord[], now: () => number = Date.now): MemoryAdapter {
   const records = new Map(list.map(r => [r.id, { ...r }]))
   const calls: string[] = []
+  const move = (owner: string, ids: readonly string[], from: ResourceRecord['state'], to: ResourceRecord['state']): number => {
+    let n = 0
+    for (const id of ids) {
+      const r = records.get(id)
+      if (!r || r.owner !== owner || r.state !== from) continue
+      const next: ResourceRecord = { ...r, state: to, at: now() }
+      records.set(id, next)
+      a.onChange?.(next)
+      n++
+    }
+    return n
+  }
   const a: MemoryAdapter = {
     records,
     calls,
@@ -51,6 +63,14 @@ export function memoryAdapter(list: readonly ResourceRecord[], now: () => number
         n++
       }
       return n
+    },
+    async close(owner, ids) {
+      calls.push(`close ${owner} ${ids.length}`)
+      return move(owner, ids, 'active', 'closed')
+    },
+    async reopen(owner, ids) {
+      calls.push(`reopen ${owner} ${ids.length}`)
+      return move(owner, ids, 'closed', 'active')
     },
     async release(owner, ids) {
       calls.push(`release ${owner} ${ids.length}`)

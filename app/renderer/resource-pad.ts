@@ -12,6 +12,21 @@
 //   - "Buscar e filtrar…" (sort and words) lives in the pad's "⋯" (menuEntries), the open count in the bar's context.
 // Rules and texts in resource-pad-rules.ts; the pad's own API behind a ResourceAdapter.
 //
+// Management (the one close/clean of every pad; study "pranchetas de gestão"). A pad turns it on with `manage` and an adapter
+// that has `close` (and `reopen`, for Desfazer and the Fechados' ↺):
+//   - the abandoned predicate: `manage.abandoned(record)` is true when it ended, crashed or its lease ran out; `manage.inUse`
+//     when an agent uses it now. In use wins: nothing in use or free is ever cleaned, in any scope (rules: useOf, plan*);
+//   - the actions per state: `manage.actions(record)` returns the record's RowActions for the state it is in, each with its
+//     slot (red, state, own); the mold orders them, keeps at most three icons and puts the rest in the ⋯ (rules: rowBar).
+//     `manage.pinned()` hands the person's pins (the existing quick-actions setting): the red one always shows, the others
+//     only if pinned. CLOSE_ACTION is the mold's own red "Fechar" (confirm when in use, Desfazer); any other id goes to
+//     `manage.onAction`, the ⋯ to `manage.onMore` with what did not fit;
+//   - scopes: Fechar on a row; "Limpar N" on an agent's header (its abandoned, no question) and `groupMenuEntries(owner)`
+//     ("Fechar tudo") for the pad's group ⋯; "Limpar N" in `menuEntries()` (pinned in the pad bar; `onMenuChange` tells the
+//     pad to call host.menuChanged), over the filter, asking past 20 records or 3 agents;
+//   - one confirm (resource-pad-confirm.ts, `confirm()` for the pad's other questions) and one undo line in the footer;
+//   - the layout: `manage.layout` 'standard' (16 px mark, 40 px) or 'thumb' (48×32, 48 px, `manage.mark` draws the picture).
+//
 // What it costs (mind: a tela leve do tether):
 //   - the DOM holds the rows in view plus a small overscan, never the list: rows have fixed heights (a record's row, a group's
 //     header), so the window is arithmetic over the groups' sizes (resource-pad-rules.ts groupedLayout, windowIn, prefixOf,
@@ -35,6 +50,13 @@ import {
   uniformLayout, viewIsDefault, windowIn,
 } from './resource-pad-rules.ts'
 import { RETENTION_DEFAULT_DAYS } from '../shared/resource-life.ts'
+import {
+  CLEAR_CLOSED, CLOSE_ACTION, CLOSE_ALL, cleanLabel, confirmClearClosed, confirmFor, createUndoSlot, isAbandoned, isNarrow, planGeneralClean, planItem,
+  planOwnerClean, planOwnerClose, REOPEN_ONE, rowBar, rowPitch, UNDO, undoText, useOf, type ConfirmSpec, type RowAction, type RowLayoutKind,
+  type ScopePlan, type UseRules,
+} from './resource-pad-rules.ts'
+import { createPadConfirm } from './resource-pad-confirm.ts'
+import { bindRowBar, createRowBar, MORE_ACT } from './resource-pad-bar.ts'
 
 /** A row: 36 px of two lines plus 8 px between rows (a transparent border of 4 px above and below). */
 export const ROW_HEIGHT = 44
@@ -46,6 +68,26 @@ export const BACK = '← voltar'
 const POOL_MAX = 48
 /** How long a revealed row stays lit. */
 const FLASH_MS = 1200
+
+export { CLOSE_ACTION }
+
+/** What a pad declares to use the management (see the header). */
+export interface ResourceManage extends UseRules {
+  /** The row's layout (default 'standard'); the row height follows it unless `rowHeight` is given. */
+  layout?: RowLayoutKind
+  /** The record's actions in its state, each with its slot. */
+  actions?(record: ResourceRecord): readonly RowAction[]
+  /** The ids the person pinned out of the ⋯ (the quick-actions setting); undefined: every declared action may show. */
+  pinned?(): readonly string[] | undefined
+  /** A bar icon other than CLOSE_ACTION was clicked. */
+  onAction?(record: ResourceRecord, id: string, el: HTMLElement): void
+  /** The ⋯ was clicked: `more` is what did not fit in the bar (the pad adds the rest of its menu). */
+  onMore?(record: ResourceRecord, el: HTMLElement, more: readonly RowAction[]): void
+  /** The mark (a 'thumb' row's picture, a pad's own icon); default: the favicon with `icons`, else the state's dot. */
+  mark?: { create(): HTMLElement; bind(el: HTMLElement, record: ResourceRecord): void }
+  /** The value at the row's end (memory, duration, a badge); default: the badge, else the time. */
+  value?(record: ResourceRecord): string
+}
 
 /** A closed row's own action (the Browser's "Reabrir", the Computador's "Ver", the Processos' "Saída"). */
 export interface ClosedAction { id: string; label: string }
@@ -129,6 +171,10 @@ export interface ResourcePadOptions {
   /** A group's header, when it is not GROUP_HEIGHT (Processos: rows of five lines). */
   groupHeight?: number
   overscan?: number
+  /** The close/clean management (see the header). */
+  manage?: ResourceManage
+  /** What `menuEntries()` gives changed (the "Limpar N" count): the pad calls its host's menuChanged. */
+  onMenuChange?(): void
 }
 
 export interface ResourcePadStats { renders: number; created: number; bound: number; moved: number; released: number }
@@ -188,8 +234,24 @@ export interface ResourcePad {
   openRequests(): void
   /** From an inner view back to the list, where it was. */
   back(): void
-  /** "Buscar e filtrar…" for the pad's menu. */
+  /** "Buscar e filtrar…" for the pad's menu, and "Limpar N" (the general clean) when the management is on and there is any. */
   menuEntries(): ContextMenuEntry[]
+  /** An agent's group ⋯ rows the mold owns: "Fechar tudo". */
+  groupMenuEntries(owner: string): ContextMenuEntry[]
+  /** Fechar one record (asks when in use). */
+  closeItem(id: string): Promise<void>
+  /** "Limpar N" of one agent: its abandoned, no question. */
+  cleanOwner(owner: string): Promise<void>
+  /** "Fechar tudo" of one agent (asks when something is in use). */
+  closeAll(owner: string): Promise<void>
+  /** "Limpar N" of all: the abandoned that pass the filter (asks past 20 records or 3 agents). */
+  cleanAll(): Promise<void>
+  /** The one confirm, for the pad's other questions; true when the person chose the act. */
+  confirm(spec: ConfirmSpec): Promise<boolean>
+  /** Runs the undo line's undo, if one shows. */
+  undo(): Promise<void>
+  /** The undo line's text, if one shows. */
+  undoText(): string | undefined
   focus(): void
   setVisible(visible: boolean): void
   serialize(): { expanded: string[]; folded: string[]; sort: ResourceSort }
@@ -322,11 +384,12 @@ class VirtualRows {
 }
 
 /** One owner's open records. */
-interface Group { owner: string; name: string; items: ResourceRecord[]; shown: ResourceRecord[] }
+interface Group { owner: string; name: string; items: ResourceRecord[]; shown: ResourceRecord[]; /** Abandoned among items (management). */ ab: number }
 
 export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   const words: ResourceWords = { ...DEFAULT_WORDS, ...opts.words }
-  const rowHeight = opts.rowHeight ?? ROW_HEIGHT
+  const manage = opts.manage
+  const rowHeight = opts.rowHeight ?? (manage ? rowPitch(manage.layout ?? 'standard') : ROW_HEIGHT)
   const groupHeight = opts.groupHeight ?? GROUP_HEIGHT
   const overscan = opts.overscan ?? OVERSCAN
   const initial = (opts.initial && typeof opts.initial === 'object' ? opts.initial : {}) as { expanded?: unknown; folded?: unknown; sort?: unknown }
@@ -336,6 +399,8 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   const stats: ResourcePadStats = { renders: 0, created: 0, bound: 0, moved: 0, released: 0 }
   const retention = (): number => opts.retentionDays?.() ?? RETENTION_DEFAULT_DAYS
   const listed = (r: ResourceRecord): boolean => opts.listed?.(r) ?? r.state === 'active'
+  const canClose = (): boolean => !!manage && typeof opts.adapter.close === 'function'
+  const abandonedOf = (r: ResourceRecord): boolean => !!manage && isAbandoned(r, manage)
 
   // ── Model ──
   const records = new Map<string, ResourceRecord>()
@@ -355,6 +420,10 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   let structureDirty = true
   let counts: PadCounts = { active: 0, closed: 0, reserved: 0 }
   let requests: RequestGroup[] = []
+  /** Abandoned records the list shows (the filter applied): the general "Limpar N". */
+  let abShown = 0
+  let menuCountNow = 0
+  let narrow = false
 
   // ── View state ──
   let mode: PadMode = 'list'
@@ -426,7 +495,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   const closedBar = innerBar(CLOSED_TITLE)
   const closedHead = el('div', 'rpad-closed-head')
   const closedLeadEl = el('span', 'rpad-closed-lead')
-  const closedClear = btn('rpad-btn rpad-clear', CLEAR)
+  const closedClear = btn('rpad-btn rpad-clear', CLEAR_CLOSED)
   closedClear.title = CLEAR_TITLE
   closedHead.append(closedLeadEl, closedClear)
   const closedScroller = el('div', 'rpad-scroller')
@@ -443,7 +512,19 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
 
   const note = el('div', 'rpad-note')
   note.hidden = true
-  root.append(listSection, detailSection, closedSection, requestsSection, note)
+  // The undo line: one, under every view, for the last operation of any scope.
+  const undoLine = el('div', 'rpad-undo')
+  undoLine.hidden = true
+  const undoTextEl = el('span', 'rpad-undo-text')
+  const undoBtn = btn('rpad-btn rpad-undo-btn', UNDO)
+  undoLine.append(undoTextEl, undoBtn)
+  root.append(listSection, detailSection, closedSection, requestsSection, undoLine, note)
+  const confirmBox = createPadConfirm(root)
+  const undoSlot = createUndoSlot(text => {
+    if (text !== undefined && undoTextEl.textContent !== text) undoTextEl.textContent = text
+    undoLine.hidden = text === undefined
+  })
+  undoBtn.addEventListener('click', () => { void takeUndo() })
 
   // ── Groups ──
   const opensByDefault = (owner: string): boolean => owner === opts.personOwner || asking.has(owner)
@@ -455,7 +536,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   function groupOf(owner: string): Group {
     let g = groups.get(owner)
     if (!g) {
-      g = { owner, name: nameOf(owner), items: [], shown: [] }
+      g = { owner, name: nameOf(owner), items: [], shown: [], ab: 0 }
       g.shown = g.items
       groups.set(owner, g)
     }
@@ -471,7 +552,9 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     }
     const g = groupOf(r.owner)
     insertSorted(g.items, r, cmp)
-    if (g.shown !== g.items && matchesView(r, view)) insertSorted(g.shown, r, cmp)
+    const shown = g.shown === g.items || matchesView(r, view)
+    if (g.shown !== g.items && shown) insertSorted(g.shown, r, cmp)
+    tally(g, r, 1, shown)
     active++
     chromeDirty = true
     rowsList.markDirty(`g:${g.owner}`)
@@ -483,15 +566,28 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     }
     const g = groups.get(r.owner)
     if (!g || removeSorted(g.items, r, cmp) < 0) return
-    if (g.shown !== g.items) removeSorted(g.shown, r, cmp)
+    const shown = g.shown === g.items || removeSorted(g.shown, r, cmp) >= 0
+    tally(g, r, -1, shown)
     active--
     chromeDirty = true
     if (g.items.length === 0) groups.delete(g.owner)
     else rowsList.markDirty(`g:${g.owner}`)
   }
+  /** The abandoned counts follow each record in and out (no scan): the header's and the bar's "Limpar N". */
+  function tally(g: Group, r: ResourceRecord, sign: 1 | -1, shown: boolean): void {
+    if (!abandonedOf(r)) return
+    g.ab += sign
+    if (shown) abShown += sign
+    chromeDirty = true
+  }
   function refilter(): void {
     const on = isFiltering(view)
-    for (const g of groups.values()) g.shown = on ? g.items.filter(r => matchesView(r, view)) : g.items
+    abShown = 0
+    for (const g of groups.values()) {
+      g.shown = on ? g.items.filter(r => matchesView(r, view)) : g.items
+      if (manage) for (const r of g.shown) if (abandonedOf(r)) abShown++
+    }
+    chromeDirty = true
   }
   function rebuild(): void {
     if (!structureDirty) return
@@ -512,6 +608,13 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     caret.append(icon('caret-right'))
     row.append(caret, el('span', 'rpad-mark'), el('span', 'rpad-owner'), el('span', 'rpad-n'), el('span', 'rpad-summary'))
     if (opts.groupExtra) row.append(opts.groupExtra.create())
+    if (canClose()) {
+      const clean = btn('rpad-btn rpad-gclean', '')
+      clean.dataset.mact = 'clean-owner'
+      clean.title = 'Fecha os abandonados deste agente (terminaram, caíram ou o prazo venceu); nada em uso ou livre'
+      clean.hidden = true
+      row.append(clean)
+    }
     return row
   }
   function bindGroupRow(row: RowEl, g: Group): void {
@@ -535,12 +638,19 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     if (n!.textContent !== nextN) n!.textContent = nextN
     if (summary!.textContent !== nextSummary) summary!.textContent = nextSummary
     if (opts.groupExtra) opts.groupExtra.bind(extra!, { owner: g.owner, active: g.items.length })
+    if (canClose()) {
+      const clean = row.lastElementChild as HTMLButtonElement
+      const label = g.ab > 0 ? cleanLabel(g.ab) : ''
+      if (clean.textContent !== label) clean.textContent = label
+      if (clean.hidden !== (g.ab === 0)) clean.hidden = g.ab === 0
+    }
   }
   function createItemRow(): RowEl {
     const row = el('div', 'rpad-row rpad-item') as RowEl
     row.setAttribute('role', 'listitem')
     row.tabIndex = -1
     if (opts.row) { row.append(opts.row.create()); return row }
+    if (manage) return createAnatRow(row)
     row.classList.add('rpad-std')
     if (opts.icons) { row.classList.add('rpad-with-fav'); row.append(el('span', 'rpad-fav')) }
     const main = el('div', 'rpad-main')
@@ -555,6 +665,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   function bindItemRow(row: RowEl, r: ResourceRecord): void {
     if (row.dataset.state !== r.state) row.dataset.state = r.state
     if (opts.row) { opts.row.bind(row.firstElementChild as HTMLElement, r); return }
+    if (manage) { bindAnatRow(row, r, manage); return }
     const current = r.current === true
     if (row.classList.contains('is-current') !== current) row.classList.toggle('is-current', current)
     if (opts.icons) bindFav(row.firstElementChild as HTMLElement, row, r)
@@ -571,6 +682,45 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     if (badge!.textContent !== badgeText) badge!.textContent = badgeText
     if (when!.textContent !== whenText) when!.textContent = whenText
     if (opts.itemExtra) opts.itemExtra.bind(acts!.firstElementChild as HTMLElement, r)
+  }
+
+  /**
+   * The management's row: mark, title over detail, value, and the action bar that takes the value's place on hover (the same
+   * classes as the standard row, so the hover rules are one). The detail cuts first, then the title; the mark and the bar never.
+   */
+  function createAnatRow(row: RowEl): RowEl {
+    const layout = manage!.layout ?? 'standard'
+    row.classList.add('rpad-std', 'rpad-anat', `rpad-${layout}`)
+    const mark = manage!.mark ? manage!.mark.create() : opts.icons ? el('span', 'rpad-fav') : el('span', 'rpad-dot')
+    mark.classList.add('rpad-amark')
+    const main = el('div', 'rpad-main')
+    main.append(el('span', 'rpad-title'), el('span', 'rpad-sub'))
+    const value = el('span', 'rpad-state')
+    value.append(el('span', 'rpad-badge'))
+    const acts = el('span', 'rpad-acts')
+    acts.append(createRowBar())
+    if (opts.itemExtra) acts.append(opts.itemExtra.create())
+    row.append(mark, main, value, acts)
+    return row
+  }
+  function bindAnatRow(row: RowEl, r: ResourceRecord, m: ResourceManage): void {
+    const [mark, main, value, acts] = row.children as unknown as HTMLElement[]
+    const use = useOf(r, m)
+    if (row.dataset.use !== use) row.dataset.use = use
+    const current = r.current === true
+    if (row.classList.contains('is-current') !== current) row.classList.toggle('is-current', current)
+    if (m.mark) m.mark.bind(mark!, r)
+    else if (opts.icons) bindFav(mark!, row, r)
+    const [title, sub] = main!.children as unknown as HTMLElement[]
+    if (title!.textContent !== r.title) title!.textContent = r.title
+    if (title!.title !== r.title) title!.title = r.title
+    const subText = r.sub ?? ''
+    if (sub!.textContent !== subText) sub!.textContent = subText
+    const valueText = m.value?.(r) ?? r.badge ?? shortTime(r.at, Date.now())
+    const v = value!.firstElementChild as HTMLElement
+    if (v.textContent !== valueText) v.textContent = valueText
+    bindRowBar(acts!.firstElementChild as HTMLElement, rowBar(m.actions?.(r) ?? [], { pinned: m.pinned?.() }))
+    if (opts.itemExtra) opts.itemExtra.bind(acts!.children[1] as HTMLElement, r)
   }
 
   /** The row's picture, written only when it changed (a pooled row keeps the last one it showed); a broken one falls to the letter. */
@@ -617,12 +767,21 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       main.append(el('span', 'rpad-title'), el('span', 'rpad-sub'))
       const acts = el('span', 'rpad-acts')
       const own = el('span', 'rpad-own-acts')
+      if (opts.adapter.reopen) {
+        const re = btn('rpad-icon rpad-reopen', '')
+        re.dataset.act = 'reopen'
+        re.title = REOPEN_ONE
+        re.setAttribute('aria-label', REOPEN_ONE)
+        re.append(icon('arrow-counter-clockwise'))
+        acts.append(re)
+      }
       const x = btn('rpad-icon rpad-remove', '')
       x.dataset.act = 'remove'
       x.title = REMOVE_ONE
       x.setAttribute('aria-label', REMOVE_ONE)
       x.append(icon('x'))
-      acts.append(own, x)
+      acts.prepend(own)
+      acts.append(x)
       row.append(main, acts)
       return row
     },
@@ -713,6 +872,8 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     }
     const ctx = contextText(active, words)
     if (ctx !== contextNow) { contextNow = ctx; opts.setContext?.(ctx || undefined) }
+    const menuCount = canClose() ? abShown : 0
+    if (menuCount !== menuCountNow) { menuCountNow = menuCount; opts.onMenuChange?.() }
   }
 
   function drawRequests(): void {
@@ -751,6 +912,10 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   const resize = new ResizeObserver(entries => {
     for (const e of entries) {
       const h = e.contentRect.height
+      if (e.target === scroller && e.contentRect.width > 0 && isNarrow(e.contentRect.width) !== narrow) {
+        narrow = !narrow
+        root.classList.toggle('is-narrow', narrow)
+      }
       if (h <= 0) continue
       if (e.target === scroller && h !== rowsList.viewport) { rowsList.viewport = h; changed() }
       if (e.target === closedScroller && h !== closedList.viewport) { closedList.viewport = h; closedDirty = true; schedule() }
@@ -842,15 +1007,25 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   }
   function hush(): void { if (!note.hidden) { note.hidden = true; note.textContent = '' } }
 
-  /** ✕ on a closed row, or "Limpar" (all of them): the adapter's release per owner; what went leaves the mold now. */
-  async function dropClosed(items: readonly ResourceRecord[], from: HTMLButtonElement | undefined): Promise<void> {
+  /**
+   * ✕ on a closed row ("Apagar", with Desfazer: the adapter's restore), or "Limpar fechados" (all of them, after the confirm,
+   * for good: release and then the reserve emptied of those ids; no Desfazer). What went leaves the mold now.
+   */
+  async function dropClosed(items: readonly ResourceRecord[], from: HTMLButtonElement | undefined, forGood = false): Promise<void> {
     hush()
     if (items.length === 0) return
+    undoSlot.clear()
+    if (forGood && !(await confirmBox.ask(confirmClearClosed(items.length, words)))) return
     if (from) from.disabled = true
     try {
       for (const [owner, ids] of idsByOwner(items)) {
         await opts.adapter.release(owner, ids)
         for (const id of ids) remove(id)
+      }
+      if (forGood) await opts.adapter.emptyReserved(items.map(r => r.id))
+      else {
+        const ids = items.map(r => r.id)
+        undoSlot.offer(items.length === 1 ? `Apagado: ${items[0]!.title}` : `Apagados ${items.length}`, async () => { for (const id of ids) await opts.adapter.restore(id) })
       }
     } catch (e) {
       say(e)
@@ -859,6 +1034,77 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       // The button that held the focus may be gone with its row: the section keeps the keyboard, so Esc still works.
       if (mode === 'closed' && (!document.activeElement || !closedSection.contains(document.activeElement))) focusInner(closedSection, closedBar.back)
     }
+  }
+
+  // ── Management: the three scopes ──
+  /** The listed records in reach (no scan unless a gesture asks). */
+  function listedRecords(): ResourceRecord[] {
+    const out: ResourceRecord[] = []
+    for (const g of groups.values()) out.push(...g.items)
+    return out
+  }
+  /** Runs a plan: the next operation clears the undo line; the confirm when the plan asks; the adapter per owner; Desfazer reopens. */
+  async function runPlan(plan: ScopePlan, title?: string): Promise<void> {
+    const close = opts.adapter.close
+    if (!manage || !close || plan.ids.length === 0) return
+    undoSlot.clear()
+    if (plan.ask && !(await confirmBox.ask(confirmFor(plan, opts.ownerLabel, words, title)))) return
+    hush()
+    try {
+      for (const [owner, ids] of plan.byOwner) await close(owner, ids)
+    } catch (e) {
+      say(e)
+      return
+    }
+    const reopen = opts.adapter.reopen
+    if (reopen) undoSlot.offer(undoText(plan, opts.ownerLabel, words, title), async () => { for (const [owner, ids] of plan.byOwner) await reopen(owner, ids) })
+  }
+  async function closeItem(id: string): Promise<void> {
+    const r = records.get(id)
+    if (!r || !manage || !listed(r)) return
+    await runPlan(planItem(r, manage), r.title)
+  }
+  async function cleanOwner(owner: string): Promise<void> {
+    const g = groups.get(owner)
+    if (!g || !manage) return
+    await runPlan(planOwnerClean(g.items, owner, manage))
+  }
+  async function closeAll(owner: string): Promise<void> {
+    const g = groups.get(owner)
+    if (!g || !manage) return
+    await runPlan(planOwnerClose(g.items, owner, manage))
+  }
+  async function cleanAll(): Promise<void> {
+    if (!manage) return
+    await runPlan(planGeneralClean(listedRecords(), manage, r => matchesView(r, view)))
+  }
+  async function reopenClosed(r: ResourceRecord): Promise<void> {
+    const reopen = opts.adapter.reopen, close = opts.adapter.close
+    if (!reopen) return
+    undoSlot.clear()
+    hush()
+    try {
+      await reopen(r.owner, [r.id])
+    } catch (e) {
+      say(e)
+      return
+    }
+    if (close) undoSlot.offer(`Reaberto: ${r.title}`, async () => { await close(r.owner, [r.id]) })
+  }
+  async function takeUndo(): Promise<void> {
+    hush()
+    try {
+      await undoSlot.take()
+    } catch (e) {
+      say(e)
+    }
+  }
+  /** A bar icon: the mold's "Fechar", the ⋯ (with what did not fit, narrow included), or the pad's own. */
+  function rowAct(r: ResourceRecord, id: string, b: HTMLElement): void {
+    if (!manage) return
+    if (id === MORE_ACT) manage.onMore?.(r, b, rowBar(manage.actions?.(r) ?? [], { pinned: manage.pinned?.(), narrow }).more)
+    else if (id === CLOSE_ACTION.id && canClose()) void closeItem(r.id)
+    else manage.onAction?.(r, id, b)
   }
 
   // ── Gestures ──
@@ -886,7 +1132,16 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   }
   scroller.addEventListener('click', e => {
     const row = (e.target as Element).closest('.rpad-row') as RowEl | null
-    if (row) activate(row, e.target)
+    if (!row) return
+    const key = row._key ?? ''
+    const ract = (e.target as Element).closest<HTMLElement>('button[data-ract]')
+    if (ract && key.startsWith('r:')) {
+      const r = records.get(key.slice(2))
+      if (r) rowAct(r, ract.dataset.ract!, ract)
+      return
+    }
+    if ((e.target as Element).closest('button[data-mact="clean-owner"]') && key.startsWith('g:')) { void cleanOwner(key.slice(2)); return }
+    activate(row, e.target)
   })
   scroller.addEventListener('keydown', e => {
     if (e.key !== 'Enter' && e.key !== ' ') return
@@ -901,6 +1156,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     const r = row?._key ? records.get(row._key.slice(2)) : undefined
     if (!b || !r) return
     if (b.dataset.act === 'remove') void dropClosed([r], b)
+    else if (b.dataset.act === 'reopen') void reopenClosed(r)
     else {
       // The act may take the row out of this view (reopened, started again): the keys stay with the view, so Esc still works.
       closedSection.focus({ preventScroll: true })
@@ -926,8 +1182,8 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     e.preventDefault()
     openClosed()
   })
-  footClear.addEventListener('click', () => { void dropClosed([...closed], footClear) })
-  closedClear.addEventListener('click', () => { void dropClosed([...closed], closedClear) })
+  footClear.addEventListener('click', () => { void dropClosed([...closed], footClear, true) })
+  closedClear.addEventListener('click', () => { void dropClosed([...closed], closedClear, true) })
   detailBar.back.addEventListener('click', back)
   closedBar.back.addEventListener('click', back)
   requestsBar.back.addEventListener('click', back)
@@ -1014,7 +1270,9 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       if (r.state === 'deleted') continue
       records.set(r.id, r)
       if (!listed(r)) { closed.push(r); continue }
-      groupOf(r.owner).items.push(r)
+      const g = groupOf(r.owner)
+      g.items.push(r)
+      if (abandonedOf(r)) g.ab++
       active++
     }
     for (const g of groups.values()) g.items.sort(cmp)
@@ -1037,6 +1295,9 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       const g = groups.get(r.owner)!
       const i = findSorted(g.items, old, cmp)
       if (i >= 0) g.items[i] = r
+      const shown = matchesView(r, view)
+      tally(g, old, -1, shown)
+      tally(g, r, 1, shown)
       if (g.shown !== g.items) { const j = findSorted(g.shown, old, cmp); if (j >= 0) g.shown[j] = r }
       rowsList.markDirty(`r:${r.id}`)
       rowsList.markDirty(`g:${r.owner}`)
@@ -1143,7 +1404,21 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     menuEntries: () => [{
       id: opts.filterId ?? 'resource-pad.filter', icon: 'funnel', label: FILTER_LABEL, checked: !viewIsDefault(view, defaultSort),
       run: () => openPop(),
-    }],
+    }, ...(canClose() && abShown > 0 ? [{
+      id: 'resource-pad.clean', icon: 'broom', label: cleanLabel(abShown), danger: true, pin: 'highlight' as const,
+      tip: 'Fecha os abandonados de todos os agentes (terminaram, caíram ou o prazo venceu), dentro do filtro; nada em uso ou livre',
+      run: () => { void cleanAll() },
+    }] : [])],
+    groupMenuEntries: owner => (canClose() && groups.has(owner)
+      ? [{ id: 'resource-pad.close-all', icon: 'x', label: CLOSE_ALL, danger: true, dynamic: true, run: () => { void closeAll(owner) } }]
+      : []),
+    closeItem,
+    cleanOwner,
+    closeAll,
+    cleanAll,
+    confirm: spec => confirmBox.ask(spec),
+    undo: takeUndo,
+    undoText: () => undoSlot.text(),
     focus() {
       const target = mode === 'detail' ? (opts.setCrumb ? detailSection : detailBar.back)
         : mode === 'closed' ? (opts.setCrumb ? closedSection : closedBar.back)
@@ -1198,6 +1473,8 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       frame = 0
       clearTimeout(flashTimer)
       closePop()
+      confirmBox.dismiss()
+      undoSlot.dispose()
       resize.disconnect()
       scroller.removeEventListener('scroll', onScroll)
       closedScroller.removeEventListener('scroll', onClosedScroll)
