@@ -903,7 +903,7 @@ export function activate(ui: TetherUi): Disposable[] {
         const mode = (pane?.state ?? lastLayout ?? DEFAULT_LAYOUT).mode
         ui.menus.context(x, y, [
           { id: 'regency.toggle-mode', icon: mode === 'immersion' ? 'columns' : 'arrows-out-simple', label: modeActionLabel(mode), run: () => { livePane()?.toggleMode() } },
-          { id: 'regency.fixed', icon: 'pin-top', label: 'A Regência é uma guia fixa', disabled: true, run: () => {} },
+          { id: 'regency.fixed', icon: 'push-pin', label: 'A Regência é uma guia fixa', disabled: true, run: () => {} },
         ])
       },
     }),

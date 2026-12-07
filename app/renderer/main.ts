@@ -1715,7 +1715,7 @@ function noSuspendMenuEntry(slotId: string): MenuEntry[] {
   if (!s || s.kind === 'shell') return []
   const on = suspended.isNoSuspend(slotId)
   // One id in both states: a mark on the row stays when the state turns (the label says which way it goes).
-  return [{ id: 'pane.no-suspend', icon: 'pin-top', label: on ? ALLOW_SUSPEND_LABEL : NO_SUSPEND_LABEL, checked: on, run: () => setNoSuspend(slotId, !on) }]
+  return [{ id: 'pane.no-suspend', icon: 'lock-simple', label: on ? ALLOW_SUSPEND_LABEL : NO_SUSPEND_LABEL, checked: on, run: () => setNoSuspend(slotId, !on) }]
 }
 
 /** "Hibernar guia": a live pane that is not restarting or stopping, nor already on its way to sleep. */
@@ -4494,7 +4494,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
 /** How a mark looks on a row: its icon off and on (filled), and what clicking it does. */
 const MARK_LOOK: Record<Mark, { off: IconName; on: IconName; set: string; unset: string }> = {
   hide: { off: 'eye-slash', on: 'eye-slash-fill', set: 'Ocultar do menu', unset: 'Mostrar no menu' },
-  pin: { off: 'pin-top', on: 'pin-top-fill', set: 'Pôr na faixa de ícones', unset: 'Tirar da faixa de ícones' },
+  pin: { off: 'push-pin', on: 'push-pin-fill', set: 'Pôr na faixa de ícones', unset: 'Tirar da faixa de ícones' },
   star: { off: 'star', on: 'star-fill', set: 'Pôr nas linhas do topo', unset: 'Tirar das linhas do topo' },
 }
 
@@ -4514,7 +4514,7 @@ function menuStrip(pins: readonly TreeStripPin<MenuItem>[], run: (item: MenuItem
   const bar = document.createElement('div'); bar.className = 'ctx-pins'
   if (pins.length === 0) {
     const hint = document.createElement('span'); hint.className = 'ctx-pins-hint'
-    hint.append('Fixe ações com', ...rowIcon('pin-top'))
+    hint.append('Fixe ações com', ...rowIcon('push-pin'))
     bar.append(hint)
   }
   const sides = stripBySide(pins)

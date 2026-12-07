@@ -336,10 +336,10 @@ export function removeSpeechDialog(seq: number, snippet: string): DialogSpec {
 
 export function unpinAllDialog(n: number): DialogSpec {
   return {
-    situation: 'channels.unpin-all', tone: 'danger', icon: 'pin-top',
+    situation: 'channels.unpin-all', tone: 'danger', icon: 'push-pin',
     title: 'Desafixar todas as falas?',
     message: n === 1 ? 'A fala fixada deixa de ficar à mão no cabeçalho do canal.' : `As ${n} falas fixadas deixam de ficar à mão no cabeçalho do canal.`,
-    choices: [{ id: 'unpin-all', icon: 'pin-top', label: 'Desafixar todas', consequence: 'As falas continuam na conversa; só a fixação sai, para todos que leem o canal.', tone: 'destructive' }],
+    choices: [{ id: 'unpin-all', icon: 'push-pin', label: 'Desafixar todas', consequence: 'As falas continuam na conversa; só a fixação sai, para todos que leem o canal.', tone: 'destructive' }],
     cancelLabel: 'Cancelar',
   }
 }

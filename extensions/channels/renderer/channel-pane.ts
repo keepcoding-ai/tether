@@ -1858,7 +1858,7 @@ export function createChannelViews(host: ChannelHost) {
       pins.setAttribute('aria-label', PIN_TEXT.btnAria(this.pins.length))
       pins.title = PIN_TEXT.btnAria(this.pins.length)
       const pinsCount = el('span', 'ch-pins-badge', String(this.pins.length))
-      pins.append(glyph('pin-top'), pinsCount)
+      pins.append(glyph('push-pin'), pinsCount)
       pins.addEventListener('click', ev => { ev.stopPropagation(); this.togglePinBox() })
       this.pinsBtn = pins
       this.pinsCount = pinsCount
@@ -2316,7 +2316,7 @@ export function createChannelViews(host: ChannelHost) {
       } else e.title = r.time
       if (!r.deleted && this.pins.some(p => p.seq === r.seq)) {
         const m = el('span', 'ch-pinmark')
-        m.append(glyph('pin-top'))
+        m.append(glyph('push-pin'))
         m.title = PIN_TEXT.mark
         m.setAttribute('role', 'img')
         m.setAttribute('aria-label', PIN_TEXT.mark)

@@ -388,7 +388,7 @@ export class NewProcessCard {
     const recent = await this.host.recentFolders().catch(() => [] as string[])
     const seen = new Set(projects.map(p => p.path.toLowerCase()))
     const rows: PickItem<string>[] = [
-      ...projects.map(p => ({ value: p.path, label: p.name, detail: p.path, icon: p.pinned ? 'pin-top' : 'folder', group: 'Projetos' })),
+      ...projects.map(p => ({ value: p.path, label: p.name, detail: p.path, icon: p.pinned ? 'push-pin' : 'folder', group: 'Projetos' })),
       ...recent.filter(r => !seen.has(r.toLowerCase())).map(r => ({ value: r, label: r.split(/[\\/]/).filter(Boolean).pop() ?? r, detail: r, icon: 'clock-counter-clockwise', group: 'Recentes' })),
       { value: PICK, label: 'Escolher pasta…', icon: 'folder-open', detail: 'Abre o seletor de pastas do sistema', group: 'Outra' },
     ]

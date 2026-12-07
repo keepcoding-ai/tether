@@ -63,7 +63,7 @@ export function pinMenuEntries(t: PinMenuTarget): PinMenuEntry[] {
       case 'mode': return { id: r.id, icon: '', label: r.label, checked: r.checked, lead: sample(r.mode, t.icon, t.glyph), run: () => { void applyPin(t.surface, t.id, { mode: r.mode }, t.preset) } }
       case 'text': return { id: r.id, icon: 'text-aa', label: r.label, checked: r.checked, disabled: r.disabled, run: () => { void applyPin(t.surface, t.id, { text: !t.pin.text }, t.preset) } }
       case 'side': return { id: r.id, icon: r.side === 'left' ? 'arrow-line-left' : 'arrow-line-right', label: r.label, checked: r.checked, run: () => { void applyPin(t.surface, t.id, { [t.sideField ?? 'side']: r.side }, t.preset) } }
-      case 'unpin': return { id: r.id, icon: 'pin-top', label: r.label, run: () => { void applyMark(t.surface, t.id, 'pin', t.preset) } }
+      case 'unpin': return { id: r.id, icon: 'push-pin', label: r.label, run: () => { void applyMark(t.surface, t.id, 'pin', t.preset) } }
     }
   })
 }
