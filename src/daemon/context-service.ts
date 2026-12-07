@@ -14,6 +14,8 @@ export const STALE_MS = 1_000
 export const MIN_INTERVAL_MS = 1_000
 export const BUDGET_BYTES = 4 * 1024 * 1024
 export const MAX_QUEUE = 4_096
+/** P9: how long a query of one slot waits for the refresh of stale data before it answers with the cache. */
+export const FRESH_WAIT_MS = 1_500
 
 /** What the extensions see as `api.context`: memory only, synchronous. */
 export interface ContextQuery {
@@ -21,9 +23,12 @@ export interface ContextQuery {
   get(slotId: string): ContextGauge | undefined
   /** Several or all gauges. `slots` narrows, `since` keeps entries with a higher `rev`, `limit` caps. Slots never read are queued (cold batch). */
   list(filter?: ContextListFilter): { rev: number; items: ContextGauge[] }
+  /** P9: one slot, waiting up to `waitMs` for the refresh when its data is older than STALE_MS; the cache when the wait runs out. Never used for a batch. */
+  fresh(slotId: string, waitMs?: number): Promise<ContextGauge | undefined>
 }
 
-export interface ContextListFilter { slots?: readonly string[]; since?: number; limit?: number }
+/** `after`: a page starts past this slot id (the order is the service's, stable while the slot lives). */
+export interface ContextListFilter { slots?: readonly string[]; since?: number; limit?: number; after?: string }
 
 /** Why a read was queued, in priority order: a direct query passes an event, an event passes a cold batch. */
 export type ContextReason = 'query' | 'event' | 'cold'
@@ -95,6 +100,8 @@ export class ContextService implements ContextQuery, IDisposable {
   private pumpSoon = false
   private disposed = false
   private rev = 0
+  /** Queries of one slot waiting for its read to finish (P9); each holds its own timer, none exists at rest. */
+  private readonly waiters = new Map<string, Set<() => void>>()
   private readonly s: ContextStats = { slices: 0, reads: 0, coalesced: 0, dropped: 0, maxSliceBytes: 0, queued: 0 }
 
   constructor(opts: ContextServiceOptions) {
@@ -124,16 +131,42 @@ export class ContextService implements ContextQuery, IDisposable {
     const limit = filter.limit ?? Infinity
     const since = filter.since ?? -1
     const items: ContextGauge[] = []
-    const pick = (e: Entry | undefined): boolean => {
+    let skipping = filter.after !== undefined
+    const pick = (e: Entry | undefined, id: string): boolean => {
+      if (skipping) { if (id === filter.after) skipping = false; return true }
       if (!e) return true
       if (!e.gauge && e.readAt === undefined) this.request(e, 'cold')
       const g = e.gauge ?? this.placeholder(e)
       if (g.rev > since) items.push(g)
       return items.length < limit
     }
-    if (filter.slots) { for (const id of filter.slots) if (!pick(this.entries.get(id))) break }
-    else for (const e of this.entries.values()) if (!pick(e)) break
+    if (filter.slots) { for (const id of filter.slots) if (!pick(this.entries.get(id), id)) break }
+    else for (const [id, e] of this.entries) if (!pick(e, id)) break
     return { rev: this.rev, items }
+  }
+
+  fresh(slotId: string, waitMs: number = FRESH_WAIT_MS): Promise<ContextGauge | undefined> {
+    const e = this.entries.get(slotId)
+    if (!e) return Promise.resolve(undefined)
+    const current = (): ContextGauge | undefined => { const x = this.entries.get(slotId); return x ? x.gauge ?? this.placeholder(x) : undefined }
+    if (e.readAt !== undefined && this.now() - e.readAt <= this.o.staleMs) return Promise.resolve(current())
+    this.request(e, 'query')
+    if (!e.running && e.queued === undefined) return Promise.resolve(current()) // refused by the ceiling: nothing to wait for
+    return new Promise((resolve) => {
+      let set = this.waiters.get(slotId)
+      if (!set) { set = new Set(); this.waiters.set(slotId, set) }
+      const done = (): void => { clearTimeout(timer); set!.delete(done); if (set!.size === 0 && this.waiters.get(slotId) === set) this.waiters.delete(slotId); resolve(current()) }
+      const timer = setTimeout(done, waitMs)
+      timer.unref()
+      set.add(done)
+    })
+  }
+
+  private wake(slotId: string): void {
+    const set = this.waiters.get(slotId)
+    if (!set) return
+    this.waiters.delete(slotId)
+    for (const done of [...set]) done()
   }
 
   stats(): ContextStats { return { ...this.s, queued: this.queuedCount } }
@@ -162,7 +195,7 @@ export class ContextService implements ContextQuery, IDisposable {
   /** The daemon's slot lifecycle: a launch or a binding refreshes, a removal forgets entry and cursor. */
   noteSlot(kind: SlotEventKind, state: SlotState): void {
     if (this.disposed) return
-    if (kind === 'removed') { this.entries.delete(state.slotId); return }
+    if (kind === 'removed') { this.entries.delete(state.slotId); this.wake(state.slotId); return }
     if (kind !== 'spawned' && kind !== 'bound') return
     this.noteState(state)
     const e = this.entries.get(state.slotId)
@@ -176,6 +209,7 @@ export class ContextService implements ContextQuery, IDisposable {
     this.entries.clear()
     for (const q of this.queues) q.length = 0
     this.queuedCount = 0
+    for (const id of [...this.waiters.keys()]) this.wake(id)
   }
 
   // ---------- the queue ----------
@@ -273,6 +307,7 @@ export class ContextService implements ContextQuery, IDisposable {
         e.continuing = true
         this.request(e, reason) // the next slice, at the tail of its queue
       }
+      if (!e.continuing) this.wake(e.slotId)
       if (!e.continuing && e.again !== undefined) { const again = e.again; e.again = undefined; this.request(e, again) }
     }
     this.pump()
@@ -280,4 +315,4 @@ export class ContextService implements ContextQuery, IDisposable {
 }
 
 /** The `api.context` of a host without a live service (satellites, bare tests): nothing is known. */
-export const INERT_CONTEXT: ContextQuery = { get: () => undefined, list: () => ({ rev: 0, items: [] }) }
+export const INERT_CONTEXT: ContextQuery = { get: () => undefined, list: () => ({ rev: 0, items: [] }), fresh: async () => undefined }

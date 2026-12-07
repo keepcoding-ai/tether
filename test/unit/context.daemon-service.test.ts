@@ -199,4 +199,45 @@ describe('context service', () => {
     assert.equal(lane.calls[1]?.slotId, 'b')
     assert.match(logs.join('\n'), /read of a failed: boom/)
   })
+  test('P9: fresh() of stale data waits for the refresh; fresh data does not wait; the wait runs out with the cache', async () => {
+    let now = 1_000_000
+    const { lane, svc } = make({ now: () => now })
+    known(svc, 'a')
+    const first = svc.fresh('a', 5_000)
+    await flush()
+    assert.equal(lane.of('a').length, 1, 'a stale query asks one read')
+    lane.answer()
+    const g = await first
+    assert.equal(g?.usedTokens, 1000, 'the answer is the refreshed gauge')
+    assert.equal((await svc.fresh('a', 5_000))?.rev, g?.rev)
+    await flush()
+    assert.equal(lane.of('a').length, 1, 'fresh data: no read, no wait')
+    now += 2_000
+    const t0 = Date.now()
+    const late = await svc.fresh('a', 50)
+    assert.ok(Date.now() - t0 >= 40, 'waited')
+    assert.equal(late?.rev, g?.rev, 'ran out: the cache')
+    assert.equal(lane.of('a').length, 2)
+    assert.equal(await svc.fresh('nobody'), undefined)
+    const pending = svc.fresh('a', 5_000)
+    svc.noteSlot('removed', st('a'))
+    assert.equal(await pending, undefined, 'a removal wakes the waiter')
+    svc.dispose()
+  })
+
+  test('list pages with `after`: the order is stable and the pages cover every slot once', async () => {
+    const { lane, svc } = make()
+    lane.auto = true
+    for (let i = 0; i < 7; i++) known(svc, `s${i}`)
+    const seen: string[] = []
+    let after: string | undefined
+    for (;;) {
+      const page = svc.list({ limit: 3, ...(after ? { after } : {}) }).items
+      seen.push(...page.map((g) => g.slotId))
+      if (page.length < 3) break
+      after = page[page.length - 1]!.slotId
+    }
+    assert.deepEqual(seen, ['s0', 's1', 's2', 's3', 's4', 's5', 's6'])
+    svc.dispose()
+  })
 })
