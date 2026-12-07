@@ -68,8 +68,8 @@ async function ensureSubmitted(ctx: ConductorContext, text: string): Promise<num
   let enterAt = Date.now()
   for (;;) {
     await sleep(SUBMIT_POLL_MS)
-    const { screen, history } = await ctx.screen()
-    const draft = composerDraft(screen)
+    const { screen, history, ghost } = await ctx.screen()
+    const draft = composerDraft(screen, ghost)
     const stuck = draft !== undefined && alnum(draft).startsWith(head)
     if (!stuck && (readCodexScreen(screen).kind === 'busy' || echoedAbove(screen, history, echo))) return retries
     if (stuck && Date.now() - enterAt >= SUBMIT_CHECK_MS) {

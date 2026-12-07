@@ -136,10 +136,10 @@ const PLACEHOLDER = /^Ask Codex to do anything$/i
 
 /**
  * What sits in the composer, unsent: the first row after `›` of the composer (the last `›` row among the last rows), or undefined for
- * the placeholder, no composer, or a card. A text typed and not submitted stays there (C3: a long line's Enter, 300 ms after the text,
+ * the placeholder (or any faint suggestion), no composer, or a card. A text typed and not submitted stays there (C3: a long line's Enter, 300 ms after the text,
  * was not taken; a second Enter was).
  */
-export function composerDraft(screen: readonly string[]): string | undefined {
+export function composerDraft(screen: readonly string[], ghost?: readonly boolean[]): string | undefined {
   const rows = screen.map((l) => l.replace(/\s+$/, ''))
   let last = rows.length - 1
   while (last >= 0 && isBlank(rows[last]!)) last--
@@ -149,6 +149,8 @@ export function composerDraft(screen: readonly string[]): string | undefined {
     if (isBlank(rows[i]!)) continue
     seen++
     if (!COMPOSER.test(rows[i]!)) continue
+    // A faint or gray row is a suggestion of the composer, not text typed (`ScreenText.ghost`).
+    if (ghost?.[i] === true) return undefined
     const text = rows[i]!.replace(/^\s*›\s*/, '').trim()
     return text === '' || PLACEHOLDER.test(text) ? undefined : text
   }
