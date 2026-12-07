@@ -21,6 +21,7 @@ import { KILL_WAIT_CAP_MS, MIN_AGENT_AGE_MS, type ErrorCode, type SlotKind, type
 import { SESSION_STATES, SESSION_STATE_LABEL, type SessionStateId } from '../daemon/sessions-vocab.ts'
 import { VIEW_IDS, type SessionsQuery, type ViewId } from '../daemon/sessions-query.ts'
 import { parseArgs, UsageError } from './args.ts'
+import { cmdContext } from './context.ts'
 import { attach } from './attach.ts'
 import { localTime, relativeTime, shortId, statusLabel, table, truncate, truncateStart } from './format.ts'
 import { ownSlotOf, restartDaemon, selfShutdownMessage } from '../daemon/restart.ts'
@@ -41,6 +42,7 @@ import { connectWithCause, context, lastActivity, resolveSlot, SlotNotFound, sta
 export const USAGE = `uso: tether <comando> [opções]
 
   ls [--json] [--summary]             lista os slots (--json: estado bruto; --summary: contagem por estado)
+  context <slot>|--all [--json]       contexto das guias de agente (% usado da janela, compactações, idade)
   show <slot>                         vínculo e histórico de eventos do slot
   new <claude|soul|hands|shell> [--profile p] [--name n] [--cwd p] [--desk d] [--here] [-- args do agente]
                                       cria um slot e abre o agente nele (--profile: perfil de
@@ -144,6 +146,7 @@ export async function main(argv: string[]): Promise<number> {
         return exitCodeFor(results)
       }
       case 'ls': return await cmdLs(rest)
+      case 'context': return await cmdContext(rest, { out, connect: () => tryConnect(context()) })
       case 'link': out(`${ownTabUrl()}
 `); return 0
       case 'focus': await openTetherUrl(focusLink(parseFocusArgs(rest))); return 0
