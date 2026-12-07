@@ -24,7 +24,8 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 const asConduct = (e: unknown): e is ConductError => e instanceof ConductError
 
 async function seeScreen(ctx: ConductorContext): Promise<Seen> {
-  return readClaudeScreen((await ctx.screen()).screen)
+  const t = await ctx.screen()
+  return readClaudeScreen(t.screen, t.ghost)
 }
 
 const hasCard = (s: Seen): s is Extract<Seen, { card: unknown }> => s.kind === 'permission' || s.kind === 'question' || s.kind === 'dialog'
@@ -92,7 +93,7 @@ interface Look { seen: Seen; width: number }
 
 async function look(ctx: ConductorContext): Promise<Look> {
   const s = await ctx.screen()
-  return { seen: readClaudeScreen(s.screen), width: Math.max(10, s.cols - 4) }
+  return { seen: readClaudeScreen(s.screen, s.ghost), width: Math.max(10, s.cols - 4) }
 }
 
 /** Polls the screen until `done` holds or `ms` pass; the last look either way. */

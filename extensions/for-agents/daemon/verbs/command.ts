@@ -54,7 +54,8 @@ function isClaudePane(paneId: string, deps: VerbDeps): boolean {
 async function boxTextOf(deps: VerbDeps, owner: string, paneId: string): Promise<string | undefined> {
   try {
     const target = targetOf(deps, paneId)
-    return readClaudeScreen((await buildContext(deps as ContextDeps, owner, target).screen()).screen).boxText
+    const t = await buildContext(deps as ContextDeps, owner, target).screen()
+    return readClaudeScreen(t.screen, t.ghost).boxText
   } catch { return undefined }
 }
 

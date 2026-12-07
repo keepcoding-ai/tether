@@ -32,6 +32,8 @@ export interface ScreenText {
   rows: number
   /** The offset read up to: the next read's `since`. */
   end: number
+  /** Parallel to `screen`: the line is an input box row whose text is all faint or gray (a suggestion, not typed text). */
+  ghost?: boolean[]
 }
 
 export interface DetectedCard { title: string; text: string; options: { id: string; label: string }[] }

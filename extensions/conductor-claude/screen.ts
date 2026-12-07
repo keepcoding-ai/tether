@@ -113,7 +113,7 @@ function cardOf(rows: readonly string[], footer: number): Seen | undefined {
 interface Box { top: number; text: string }
 
 /** The prompt box near the bottom: its top rule and its text; undefined when the rows there are not a box. */
-function boxOf(rows: readonly string[], last: number): Box | undefined {
+function boxOf(rows: readonly string[], last: number, ghost?: readonly boolean[]): Box | undefined {
   // The bottom rule is the lowest rule near the end (under it: the footer, a hint, a suggestion list).
   let bottom = -1
   for (let i = last; i >= Math.max(0, last - 8); i--) if (RULE.test(rows[i]!)) { bottom = i; break }
@@ -145,11 +145,18 @@ function boxOf(rows: readonly string[], last: number): Box | undefined {
     }
   }
   if (lines.length === 1 && PLACEHOLDER.test(text)) text = ''
+  // A suggestion Claude shows faint after the mark is not typed: every row of the box is ghost.
+  if (ghost && ghost.length > 0) {
+    let all = true
+    for (let i = top + 1; i < bottom; i++) if (!isBlank(rows[i]!) && ghost[i] !== true) { all = false; break }
+    if (all && text !== '') text = ''
+  }
   return { top, text }
 }
 
-/** What the screen shows now. `screen` is `ScreenText.screen`: the rows of the terminal as the person sees them. */
-export function readClaudeScreen(screen: readonly string[]): Seen {
+/** What the screen shows now. `screen` is `ScreenText.screen`: the rows of the terminal as the person sees them; `ghost` is `ScreenText.ghost`, which
+ * marks the box rows whose text is faint or gray (a suggestion, not a draft: the box then reads as empty). */
+export function readClaudeScreen(screen: readonly string[], ghost?: readonly boolean[]): Seen {
   const rows = screen.map((l) => l.replace(/\s+$/, ''))
   let last = rows.length - 1
   while (last >= 0 && isBlank(rows[last]!)) last--
@@ -162,7 +169,7 @@ export function readClaudeScreen(screen: readonly string[]): Seen {
   }
 
   // The prompt box: a `❯` row (and its continuation rows) between two full-width rules, near the bottom.
-  const box = boxOf(rows, last)
+  const box = boxOf(rows, last, ghost)
   const tail = rows.slice(Math.max(0, last - 5), last + 1)
   if (tail.some((l) => BUSY.test(l))) return box ? { kind: 'busy', boxText: box.text } : { kind: 'busy' }
   if (!box) return { kind: 'unknown' }
