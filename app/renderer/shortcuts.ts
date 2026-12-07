@@ -122,6 +122,11 @@ export function parseKey(text: string): Chord | undefined {
   return chord
 }
 
+/** Plain Esc (no modifier) belongs to the agent in the terminal: it is never a shortcut, alone or as a key of a chord. */
+export function holdsPlainEscape(keys: readonly Chord[]): boolean {
+  return keys.some(c => c.code === 'Escape' && !c.mod && !c.ctrl && !c.alt && !c.shift && !c.meta)
+}
+
 /** A key sequence of the format ("ctrl+k ctrl+s"): one or two keys separated by spaces. Undefined when any key is unreadable. */
 export function parseKeys(text: string): Chord[] | undefined {
   const parts = text.trim().split(/\s+/).filter(Boolean)
@@ -324,7 +329,7 @@ export function resolvedDefaults(mac = IS_MAC): Keybinding[] {
       return concrete(c, mac)
     })
     return { keys, command: e.command, where: e.where ? [...e.where] : defaultWhere(keys[0]!), source: 'default' as const }
-  })
+  }).filter(b => !holdsPlainEscape(b.keys)) // an extension's plain Esc is ignored like the file's
 }
 
 export type Resolution =

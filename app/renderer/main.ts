@@ -13,6 +13,7 @@ import { DEFAULT_APPEARANCE, terminalFontOptions, type TerminalAppearance } from
 import { normalizeTheme, type ThemeState } from '../shared/theme.ts'
 import { appCommands, unreadLabel, GROUP, type CommandHost } from './app-commands.ts'
 import { installBuilderGuard, isBuilder, onBuilderChange, setBuilder } from './builder-mode.ts'
+import { BuilderPill, type PillBoard } from './builder-pill.ts'
 import { commandFromContribution, CommandRegistry, type CommandContext } from './commands.ts'
 import { DUPLICATE_LABEL, duplicateRequest, EMPTY_SUFFIX, NEW_FRAME_LABEL, NEW_PANEL_LABEL, PLACEMENT_LABEL, SPLIT_EMPTY_LABEL, type Direction, type Target } from './create.ts'
 import { terminalKeyOwner } from './key-capture.ts'
@@ -28,7 +29,8 @@ import { Chooser, type ChooserHost, type ChooserSnapshot, type ChooserState } fr
 import { CommandPalette, type PaletteModeProvider } from './palette.ts'
 import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-open.ts'
 import type { PaletteMode } from './palette-rules.ts'
-import { beginPaneDrag, type Desk, deskHolding, type DeskHost, placeStats, transferFrame, transferPanel } from './desk.ts'
+import { beginPaneDrag, boardAct, type BoardAct, type Desk, deskHolding, type DeskHost, placeStats, transferFrame, transferPanel } from './desk.ts'
+import { boardStats } from './boards.ts'
 import { DeskSet } from './desk-set.ts'
 import { personBirth, rememberedDesk } from './person-desk-rules.ts'
 import { mergeFolders, mergeProfiles, suggestFolder, suggestNoteDestination, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
@@ -731,7 +733,10 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => 
           group: () => { const sub = padSubmenu(scope.padId); return sub ? toExtEntries([sub]).find((e): e is ContextMenuItem => e !== 'sep') : undefined },
           onModeChange: changed => sidebars ? sidebars.onModeChange(id => { if (id === scope.padId) changed() }) : () => {},
           close: () => { sidebars?.toggle(scope.padId, false) },
-        } } : {}),
+        } } : {
+          // A desk's or the drawer's strip: the board's pins (collapse, maximize; boards.ts).
+          board: { act: (dockId, groupId, act) => { boardAct(dockId, groupId, act) }, peek: boardPeek },
+        }),
       }),
       createWatermarkComponent: () => {
         // A system desk whose extension drew its own empty state shows that instead of the generic text.
@@ -744,7 +749,7 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => 
       },
     }),
     // Only changes the person can make are saved: a hint or title the app updates is not one (isPersonChange).
-    onLayoutChange: reasons => { if (isPersonChange(reasons)) scheduleSave() },
+    onLayoutChange: reasons => { if (isPersonChange(reasons)) scheduleSave(); builderPill?.schedule() },
     onPanelsChange: () => {
       refreshSessions(); renderStrip(); recomputeProjects()
       // A pad is never empty: its one frame shows the blank view ("Abrir algo aqui") when its last tab leaves.
@@ -828,6 +833,7 @@ function setupDock(): void {
       focusActivePane(); notifyActivePane(); notifySystemDeskActive(); scheduleKeyboardTab()
       // A quick view docked on the desk that left the screen closes (peek.ts checkDock), once the switch has laid out.
       requestAnimationFrame(() => peekCard?.checkDock())
+      builderPill?.schedule()
     },
     paneOptions: panel => paneTypes.optionsOf(panel),
   }, DOCK_THEME)
@@ -2154,6 +2160,24 @@ async function quickShell(): Promise<void> {
 }
 
 /** Something up that owns Esc: a dialog, a menu, an editor field. */
+/** Acts on the board of a pane's group (the palette's frame commands), in the desk or drawer that holds it. */
+function actOnBoardOf(paneId: string, act: BoardAct): void {
+  const frame = deskHolding(paneId)?.frameOf(paneId)
+  const panel = frame?.dock.getPanel(paneId)
+  if (frame && panel) boardAct(frame.dock.id, panel.group.id, act)
+}
+
+/** The short line of a collapsed board: what its panes ask for (waiting, done, messages), each once, at most two. */
+function boardPeek(ids: readonly string[]): string | undefined {
+  const lines: string[] = []
+  for (const id of ids) {
+    const s = slots.get(id)
+    for (const l of attentionLines(s?.attention, seals.messages(id), s?.attentionHeld)) if (!lines.includes(l)) lines.push(l)
+    if (lines.length >= 2) break
+  }
+  return lines.length ? lines.slice(0, 2).join(' · ') : undefined
+}
+
 function escBlocked(): boolean {
   return dialogOpen() || manager.open || themeDialog.open
     || document.querySelector('dialog[open], #ctx-menu, #desk-colors, input.desk-rename') !== null
@@ -4605,7 +4629,6 @@ const PEEK_LABEL = 'Espiar'
 const CLOSE_PANEL_LABEL = 'Fechar painel…'
 /** The pins of the actions every pane menu has, for the menus pane types draw themselves: action id, its label, the pin. */
 const COMMON_PINS: readonly { id: string; label: string; pin: MenuPin }[] = [
-  { id: 'pane.move', label: MOVE_LABEL, pin: 'icon' },
   { id: LINK_ID, label: LINK_LABEL, pin: 'icon' },
   { id: 'pane.close', label: CLOSE_PANEL_LABEL, pin: 'primary' },
   { id: TAB_CLOSE_ID, label: CLOSE_LABEL, pin: 'primary' },
@@ -4836,7 +4859,7 @@ function slotMenuRows(slot: SlotState) {
     ] as MenuEntry[],
     // The same gesture as Alt+click on the tab (the hint names it): every key has a menu row. With the navigation row "Mover…".
     peek: { id: PEEK_ID, icon: 'eye', label: PEEK_LABEL, trail: Object.assign(document.createElement('kbd'), { textContent: peekKey(IS_MAC) }), run: () => peek(slotId) } as MenuEntry,
-    move: { id: 'pane.move', icon: 'arrow-square-out', label: MOVE_LABEL, pin: 'icon', run: () => { void openMove(slotId) } } as MenuEntry,
+    move: { id: 'pane.move', icon: 'arrow-square-out', label: MOVE_LABEL, run: () => { void openMove(slotId) } } as MenuEntry,
     close: { id: 'pane.close', icon: 'x', label: CLOSE_PANEL_LABEL, pin: 'primary', run: () => { void closePanel(slotId) } } as MenuEntry,
   }
 }
@@ -4939,7 +4962,7 @@ function emptyMenuEntries(id: string): MenuEntry[] {
     { id: 'pane.split-empty.pane.right', icon: 'plus', label: `${SPLIT_EMPTY_LABEL} ${PLACEMENT_LABEL.right} ${EMPTY_SUFFIX}`, run: () => { void splitEmpty({ level: 'pane', placement: 'right' }, 'layout', id) } },
     { id: 'pane.split-empty.pane.below', icon: 'plus', label: `${SPLIT_EMPTY_LABEL} ${PLACEMENT_LABEL.below} ${EMPTY_SUFFIX}`, run: () => { void splitEmpty({ level: 'pane', placement: 'below' }, 'layout', id) } },
     SEP,
-    { id: 'pane.move', icon: 'arrow-square-out', label: MOVE_LABEL, pin: 'icon', run: () => { void openMove(id) } },
+    { id: 'pane.move', icon: 'arrow-square-out', label: MOVE_LABEL, run: () => { void openMove(id) } },
     SEP,
     { id: TAB_CLOSE_ID, icon: 'x', label: 'Fechar', run: () => { const p = findPanel(id); if (p) removeAnyPanel(p) } },
   ]
@@ -5610,6 +5633,14 @@ async function duplicateActive(target: Target): Promise<void> {
 function setupBuilder(): void {
   onBuilderChange(on => {
     topBar?.refresh()
+    builderPill?.dispose()
+    builderPill = on ? new BuilderPill({
+      parent: $('dock'),
+      read: readPillBoards,
+      toggle: i => { const t = boardPillTargets[i]; if (t) t.desk.boards.setCollapsed(t.frameId, t.groupId, !t.desk.boards.isCollapsed(t.frameId, t.groupId)) },
+      leaveInto: i => { const t = boardPillTargets[i]; if (!t) { leaveBuilder(); return } t.panel?.api.setActive(); leaveBuilderInto(t.el) },
+      done: () => leaveBuilder(),
+    }) : undefined
     const active = document.activeElement
     if (on && active instanceof HTMLElement && active.closest('.frame')) active.blur()
   })
@@ -5645,6 +5676,40 @@ function setupTopBar(): void {
   topBar.element.classList.add('tb-bar')
   const left = document.querySelector('#toolbar .tb-left')!
   left.insertBefore(topBar.element, left.firstChild)
+}
+
+/** The builder's pill (builder-pill.ts), only while the mode is on. */
+let builderPill: BuilderPill | undefined
+/** The boards of the pill's last read, in its blocks' order. */
+let boardPillTargets: { desk: Desk; frameId: string; groupId: string; el: HTMLElement; panel: IDockviewPanel | undefined }[] = []
+
+/** One read pass over the visible desk's boards for the pill: each group as seen (clipped by its frame's card). */
+function readPillBoards(): { desk: { x: number; y: number; width: number; height: number }; boards: PillBoard[] } | undefined {
+  const desk = desks.active
+  const d = desk.element.getBoundingClientRect()
+  boardPillTargets = []
+  if (d.width < 2 || d.height < 2) return undefined
+  const boards: PillBoard[] = []
+  const activeFrame = desk.activeFrame
+  for (const frame of desk.frames.values()) {
+    const card = frame.dockEl.getBoundingClientRect()
+    for (const group of frame.dock.groups) {
+      const r = group.element.getBoundingClientRect()
+      const x = Math.max(r.x, card.x), y = Math.max(r.y, card.y)
+      const width = Math.min(r.right, card.right) - x, height = Math.min(r.bottom, card.bottom) - y
+      if (width <= 2 || height <= 2) continue
+      const c = group.element.classList
+      boardPillTargets.push({ desk, frameId: frame.id, groupId: group.id, el: group.element, panel: group.activePanel })
+      boards.push({
+        rect: { x, y, width, height },
+        collapsed: c.contains('board-collapsed') || c.contains('board-rail'),
+        active: frame === activeFrame && frame.dock.activeGroup === group,
+        attention: group.element.querySelector(':scope > .dv-tabs-and-actions-container.board-attention') !== null,
+        title: group.activePanel?.title ?? 'Quadro',
+      })
+    }
+  }
+  return { desk: { x: d.x, y: d.y, width: d.width, height: d.height }, boards }
 }
 
 /** Leaves the builder mode; the keyboard goes back to the current place's active pane. */
@@ -5735,6 +5800,7 @@ const commandHost: CommandHost = {
   copyFolder: id => { const f = liveTypeOf(paneTypes, id)?.folderOf?.(id); if (f) window.tether.writeClipboard(f); else if (slots.has(id)) copyFolder(id) },
   openFolder: id => { const f = liveTypeOf(paneTypes, id)?.folderOf?.(id); if (f) void window.tether.openPath(f); else if (slots.has(id)) openFolder(id) },
   movePane: id => { void openMove(id) },
+  toggleBoard: (id, what) => { actOnBoardOf(id, what === 'collapse' ? 'toggle-collapse' : 'toggle-maximize') },
   closePane: id => { void closePanel(id) },
   createDesk: side => { createBlankDesk(side) },
   cycleDesk: step => desks.switchTo(cycleDesk(desks.desks.filter(d => !d.asleep || d.id === desks.activeDeskId), desks.isSystem(desks.activeDeskId) ? desks.returnDeskId : desks.activeDeskId, step)),
@@ -6382,6 +6448,9 @@ declare global {
       commands(): { id: string; title: string; hint: string; available: boolean }[]
       /** Runs a command by id, as the CLI will (`tether run <id>`). */
       runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
+      /** Passes over a desk's boards and their constraint writes since the start (boards.ts boardStats). */
+      boardStats(): { passes: number; writes: number }
+      builderPill(): { draws: number } | undefined
       /** TetherUi `panes.peek`, and the card's state: open, the slot it shows, whether its terminal is the routed one. */
       peek(slotId: string): void
       peekState(): {
@@ -6621,6 +6690,8 @@ function setupTestHooks(): void {
     moveFrameFromDrawer,
     commands: () => { const ctx = commandContext(); return commands.all().map(c => ({ id: c.id, title: c.title, hint: commands.hint(c), available: commands.isAvailable(c, ctx) })) },
     runCommand: id => commands.run(id, 'cli'),
+    boardStats: () => ({ ...boardStats }),
+    builderPill: () => builderPill ? { draws: builderPill.draws } : undefined,
     peek: slotId => peek(slotId),
     peekState: () => {
       const slotId = peekCard?.slotId

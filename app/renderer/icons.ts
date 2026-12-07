@@ -23,6 +23,8 @@ import handGrabbing from '@phosphor-icons/core/assets/regular/hand-grabbing.svg'
 import arrowSquareOut from '@phosphor-icons/core/assets/regular/arrow-square-out.svg'
 import caretDown from '@phosphor-icons/core/assets/regular/caret-down.svg'
 import caretUp from '@phosphor-icons/core/assets/regular/caret-up.svg'
+import cornersOut from '@phosphor-icons/core/assets/regular/corners-out.svg'
+import cornersIn from '@phosphor-icons/core/assets/regular/corners-in.svg'
 import circleFill from '@phosphor-icons/core/assets/fill/circle-fill.svg'
 import circle from '@phosphor-icons/core/assets/regular/circle.svg'
 import radioButtonFill from '@phosphor-icons/core/assets/fill/radio-button-fill.svg'
@@ -201,6 +203,8 @@ const SVG = {
   'arrow-square-out': arrowSquareOut,
   'caret-down': caretDown,
   'caret-up': caretUp,
+  'corners-out': cornersOut,
+  'corners-in': cornersIn,
   'circle-fill': circleFill,
   'circle': circle,
   'radio-button-fill': radioButtonFill,

@@ -11,9 +11,15 @@ import type { Direction, Target } from './create.ts'
 import { DEFAULT_DESK_HUE } from './desks.ts'
 import { deskDropZone, DOCKVIEW_USED_EVENT, draggedPanes, dropPlacements, type DeskDropZone, type PanePlacement } from './frame-drop-rules.ts'
 import { icon } from './icons.ts'
+import { Boards, type BoardsHost } from './boards.ts'
+import { readCollapsedBoards } from './board-rules.ts'
 import { type DeskLayout, emptyDesk, FRAME_COMPONENT, frameInsertion, isLayoutV1, nextFrameId, panelIdsOf } from './layout.ts'
 
 type Side = 'left' | 'right' | 'top' | 'bottom'
+/** The desk grid's component (dockview-core keeps it private): what the boards use, and its maximize event. */
+type GridComponent = ReturnType<BoardsHost['grid']> & { onDidMaximizedChange(cb: () => void): unknown }
+/** The desk grid's JSON with the maximized view dockview may write. */
+type FrameGridJSON = ReturnType<GridviewApi['toJSON']>['grid'] & { maximizedNode?: unknown }
 const SIDES: readonly Side[] = ['left', 'right', 'top', 'bottom']
 const SIDE_DIRECTION: Record<Side, Direction> = { left: 'left', right: 'right', top: 'above', bottom: 'below' }
 
@@ -119,6 +125,29 @@ export function beginPaneDrag(panelId: string, ev: DragEvent): boolean {
   return false
 }
 
+/** What a board can do: collapse and maximize (never in a pad: its one frame is its whole place). */
+export type BoardAct = 'collapse' | 'expand' | 'toggle-collapse' | 'maximize' | 'restore' | 'toggle-maximize'
+
+/**
+ * Acts on the board of group `groupId` in the frame whose dockview is `dockId` (a strip knows both). Found by a walk of
+ * the live desks' frames, on a gesture only. False when there is no such board, or it lives in a pad.
+ */
+export function boardAct(dockId: string, groupId: string, act: BoardAct): boolean {
+  const at = frameOfView(dockId)
+  if (!at || at.desk.host.singleFrame) return false
+  const b = at.desk.boards
+  const id = at.frame.id
+  switch (act) {
+    case 'collapse': b.setCollapsed(id, groupId, true); break
+    case 'expand': b.setCollapsed(id, groupId, false); break
+    case 'toggle-collapse': b.setCollapsed(id, groupId, !b.isCollapsed(id, groupId)); break
+    case 'maximize': b.setMaximized(id, groupId, true); break
+    case 'restore': b.setMaximized(id, groupId, false); break
+    case 'toggle-maximize': b.setMaximized(id, groupId, !b.isMaximized(id, groupId)); break
+  }
+  return true
+}
+
 function frameOfView(viewId: string): { desk: Desk; frame: Frame } | undefined {
   for (const desk of liveDesks) {
     for (const frame of desk.frames.values()) if ((frame.dock as DockviewApi | undefined)?.id === viewId) return { desk, frame }
@@ -165,6 +194,9 @@ export class Desk {
   private set activeFrameId(id: string | undefined) { this.focusedFrameId = id; this.paintFocus() }
   /** Views to load into frames created by `fromJSON` (looked up by frame id as each frame initializes). */
   private pendingViews: Record<string, SerializedDockview> = {}
+  /** The boards (each group's card) collapsed or maximized (boards.ts). */
+  readonly boards: Boards
+  private boardsQueued = false
 
   constructor(container: HTMLElement, host: DeskHost, theme: DockviewTheme) {
     this.container = container
@@ -188,6 +220,15 @@ export class Desk {
     })
     this.grid.onDidActivePanelChange(p => { if (p) this.activeFrameId = p.id; host.onActivePanelChange?.() })
     this.grid.onDidLayoutChange(e => host.onLayoutChange(e.reasons))
+    const gridComponent = (this.grid as unknown as { component: GridComponent }).component
+    this.boards = new Boards({
+      frames: () => this.frames.values(),
+      grid: () => gridComponent,
+      changed: () => host.onLayoutChange(),
+    })
+    gridComponent.onDidMaximizedChange(() => this.boards.syncMaximized())
+    this.grid.onDidAddPanel(() => this.boardsChanged())
+    this.grid.onDidRemovePanel(() => this.boardsChanged())
     liveDesks.add(this)
     placesChanged()
     if (!host.singleFrame) for (const side of SIDES) container.append(this.plusButton('desk', side, undefined))
@@ -221,6 +262,9 @@ export class Desk {
     const paintSplit = (): void => { frame.dockEl.classList.toggle('split', frame.dock.groups.length > 1) }
     frame.dock.onDidAddGroup(paintSplit)
     frame.dock.onDidRemoveGroup(paintSplit)
+    frame.dock.onDidAddGroup(() => this.boardsChanged())
+    frame.dock.onDidRemoveGroup(() => this.boardsChanged())
+    frame.dock.onDidMaximizedGroupChange(() => this.boards.syncMaximized())
     frame.dock.onDidLayoutChange(paintSplit)
     frame.dock.onDidLayoutChange(e => this.host.onLayoutChange(e.reasons))
     placesChanged()
@@ -465,6 +509,8 @@ export class Desk {
   }
 
   get frameIds(): string[] { return this.grid.panels.map(p => p.id) }
+  /** The desk's own element (`.desk`): the builder's pill measures the boards against it. */
+  get element(): HTMLElement { return this.container }
 
   /** Marks the focused frame's element: `.focused` (the Foco de Mesa, the F6 signals hang on it) or `.kbd-focused` (a pad's or the drawer's, neutral), per the host's focusKind. */
   paintFocus(): void {
@@ -620,13 +666,31 @@ export class Desk {
     return panel
   }
 
+  /** A grid's structure changed: the boards are placed again once dockview is done (one pass however many events). */
+  private boardsChanged(): void {
+    if (this.boardsQueued) return
+    this.boardsQueued = true
+    queueMicrotask(() => { this.boardsQueued = false; this.boards.structureChanged() })
+  }
+
   // ---------- persistence ----------
 
+  /**
+   * The desk as saved. A maximized board is never written (dockview's `maximizedNode`; the sizes it writes are the whole
+   * layout's); the collapsed boards are (`collapsed`), with the sizes the grids have now.
+   */
   toJSON(): DeskLayout {
     const views: Record<string, SerializedDockview> = {}
-    for (const id of this.frameIds) { const f = this.frames.get(id); if (f) views[id] = f.dock.toJSON() }
-    const grid = this.grid.toJSON().grid
-    return { ...this.meta, frames: { grid, views }, ...(this.activeFrame ? { activeFrame: this.activeFrame.id } : {}) }
+    for (const id of this.frameIds) {
+      const f = this.frames.get(id)
+      if (!f) continue
+      const view = f.dock.toJSON()
+      const { maximizedNode: _m, ...inner } = view.grid as typeof view.grid & { maximizedNode?: unknown }
+      views[id] = { ...view, grid: inner }
+    }
+    const { maximizedNode: _max, ...grid } = this.grid.toJSON().grid as FrameGridJSON
+    const collapsed = this.boards.collapsedKeys()
+    return { ...this.meta, frames: { grid, views }, ...(this.activeFrame ? { activeFrame: this.activeFrame.id } : {}), ...(collapsed ? { collapsed } : {}) }
   }
 
   /** Disposes every frame (and their panes: each terminal detaches) and removes the desk's element. */
@@ -665,6 +729,7 @@ export class Desk {
     if (this.frames.size === 0) this.fromEmpty()
     if (this.host.singleFrame) this.mergeFrames()
     this.activeFrameId = desk.activeFrame && this.frames.has(desk.activeFrame) ? desk.activeFrame : this.frameIds[0]
+    this.boards.restore(this.host.singleFrame ? [] : readCollapsedBoards(desk.collapsed))
   }
 
   /** A desk with one empty frame. */

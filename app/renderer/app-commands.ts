@@ -54,6 +54,8 @@ export interface CommandHost {
   copyLink(id: string): void
   copyFolder(id: string): void
   openFolder(id: string): void
+  /** The board (the card of the pane's group): collapsed to its strip or opened; alone on the desk or the desk back. */
+  toggleBoard(id: string, what: 'collapse' | 'maximize'): void
   movePane(id: string): void
   closePane(id: string): void
   createDesk(side: 'before' | 'after'): void
@@ -190,6 +192,9 @@ export function appCommands(host: CommandHost): Command[] {
     { id: 'pane.copy-link', title: 'Copiar link do painel', group: GROUP.pane, icon: 'link', ...pane, run: withPane(id => host.copyLink(id)) },
     { id: 'pane.copy-folder', title: 'Copiar pasta do painel', group: GROUP.pane, icon: 'copy', ...pane, run: withPane(id => host.copyFolder(id)) },
     { id: 'pane.open-folder', title: 'Abrir pasta do painel no Explorer', group: GROUP.pane, icon: 'folder-open', ...pane, run: withPane(id => host.openFolder(id)) },
+    // ----- frame (the board of the active pane's group; no key of their own and never Esc, which is the agent's: the pin, a double click on the strip, the menu or the palette restore a maximized one) -----
+    { id: 'frame.toggle-collapse', title: 'Recolher ou expandir o quadro', group: GROUP.frame, icon: 'caret-up', ...pane, run: withDeskPane(id => host.toggleBoard(id, 'collapse')) },
+    { id: 'frame.toggle-maximize', title: 'Maximizar o quadro ou restaurar a mesa', group: GROUP.frame, icon: 'corners-out', ...pane, run: withDeskPane(id => host.toggleBoard(id, 'maximize')) },
     { id: 'pane.move', title: 'Mover painel…', group: GROUP.pane, icon: 'arrow-square-out', ...pane, run: withDeskPane(id => host.movePane(id)) },
     { id: 'pane.close', title: 'Fechar painel…', group: GROUP.pane, icon: 'x', ...pane, run: withDeskPane(id => host.closePane(id)) },
     // (the note commands come from the note extension: extensions/note/manifest.ts)

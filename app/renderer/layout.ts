@@ -38,6 +38,11 @@ export interface DeskLayout {
   activeFrame?: string
   /** v3: the saved state of this desk's per-desk pads (pad id → what its view serialized). */
   pads?: Record<string, unknown>
+  /**
+   * Additive (no version bump): the collapsed boards, `<frame>/<group>` (board-rules.ts boardKey). Absent = none; read with
+   * tolerance (readCollapsedBoards). A maximized board is never saved.
+   */
+  collapsed?: string[]
 }
 
 /** The drawer's content: the frames of a desk, without the identity (the drawer is one, shared by all desks). */

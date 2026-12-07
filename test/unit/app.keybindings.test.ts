@@ -7,7 +7,7 @@ import { ChordDispatcher, scopeOf, type DispatchEvent } from '../../app/renderer
 import { formatKeybindingsFile, mergeKeybindings, overridesFor, parseKeybindingsFile, prefixIssue, stripJsonComments } from '../../app/renderer/keybindings-rules.ts'
 import { appCommands, type CommandHost } from '../../app/renderer/app-commands.ts'
 import { withKeybindingsScreenKeybindings } from './keybindings-screen-extension.ts'
-import { formatKeys, KeyTable, PREFIX_COMMAND, resolvedDefaults, type Keybinding, type Where } from '../../app/renderer/shortcuts.ts'
+import { formatKeys, holdsPlainEscape, KeyTable, PREFIX_COMMAND, resolvedDefaults, type Keybinding, type Where } from '../../app/renderer/shortcuts.ts'
 
 const known = new Set(appCommands(new Proxy({}, { get: () => () => {} }) as CommandHost).map(c => c.id))
 const ev = (code: string, m: { ctrl?: boolean; shift?: boolean; alt?: boolean; meta?: boolean } = {}, key = ''): DispatchEvent =>
@@ -100,6 +100,36 @@ describe('keybindings.json', () => {
     const again = mergeKeybindings(parsed.entries, known, false).bindings
     assert.deepEqual(overridesFor(again, false), entries)
     assert.match(text, /^\/\/ Atalhos do Tether/)
+  })
+
+  test('plain Esc is never a shortcut: an entry with it (alone or in a chord) is skipped with a warning; Esc with a modifier and a -id stay', () => {
+    const parsed = parseKeybindingsFile(JSON.stringify([
+      { key: 'escape', command: 'frame.toggle-maximize' },
+      { key: 'ctrl+k esc', command: 'frame.toggle-collapse' },
+      { key: 'shift+escape', command: 'frame.toggle-maximize' },
+      { key: 'escape', command: '-frame.toggle-maximize' },
+    ]))
+    assert.ok(parsed.ok)
+    assert.deepEqual(parsed.entries, [{ key: 'shift+escape', command: 'frame.toggle-maximize' }, { key: 'escape', command: '-frame.toggle-maximize' }])
+    assert.equal(parsed.warnings.length, 2)
+    assert.match(parsed.warnings[0]!, /entrada 1 \(frame.toggle-maximize\): Esc sem modificador nunca é atalho/)
+    assert.match(parsed.warnings[1]!, /entrada 2 \(frame.toggle-collapse\)/)
+    const merged = mergeKeybindings(parsed.entries, known, false).bindings
+    assert.ok(!merged.some(b => holdsPlainEscape(b.keys)), 'nothing in the table is plain Esc')
+    assert.ok(merged.some(b => b.command === 'frame.toggle-maximize' && formatKeys(b.keys) === 'shift+escape'))
+    assert.ok(!resolvedDefaults(false).some(b => holdsPlainEscape(b.keys)), 'no default either')
+  })
+
+  test('the board commands are known, with no key of their own: a user entry binds them', () => {
+    for (const id of ['frame.toggle-collapse', 'frame.toggle-maximize']) {
+      assert.ok(known.has(id), id)
+      assert.ok(!resolvedDefaults(false).some(b => b.command === id), `${id} has no default key`)
+    }
+    const parsed = parseKeybindingsFile('[{ "key": "ctrl+alt+m", "command": "frame.toggle-maximize" }]')
+    assert.ok(parsed.ok)
+    const { bindings, warnings } = mergeKeybindings(parsed.entries, known, false)
+    assert.deepEqual([...parsed.warnings, ...warnings], [])
+    assert.ok(bindings.some(b => b.command === 'frame.toggle-maximize' && formatKeys(b.keys) === 'ctrl+alt+m'))
   })
 
   test('prefix issues: a single key that opens chords; a chord whose first key is a single binding', () => {

@@ -723,6 +723,28 @@ body:not([data-builder="true"]) .edge-plus { display: none; }
 .edge-plus.desk[data-side="right"] { right: calc(var(--gap) / 2 - 6px + var(--desk-ext-r, 0px)); }
 .edge-plus.desk[data-side="top"] { top: calc(var(--gap) / 2 - 6px); }
 .edge-plus.desk[data-side="bottom"] { bottom: calc(var(--gap) / 2 - 6px); }
+/* The builder's pill (builder-pill.ts): mounted only in the mode, in the desk's top right corner, under the strip of the
+   board there (its pins and "⋯" stay reachable) and clear of the "+" at the edges' middles. */
+.builder-pill {
+  position: absolute; z-index: 45; top: calc(var(--gap) + var(--dv-tabs-and-actions-container-height, 32px) + 6px); right: calc(var(--gap) + 6px);
+  display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 8px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg-2); color: var(--fg); box-shadow: var(--shadow); font-size: 12px;
+}
+.builder-pill .bp-map { position: relative; flex: none; }
+.builder-pill .bp-block {
+  position: absolute; box-sizing: border-box; border: 1px solid var(--bg-2); border-radius: 2px;
+  background: color-mix(in srgb, var(--fg) 22%, transparent); cursor: pointer;
+}
+.builder-pill .bp-block:hover { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.builder-pill .bp-block.collapsed { background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.builder-pill .bp-block.active { background: var(--accent); }
+.builder-pill .bp-block.attention { box-shadow: inset 0 -2px 0 var(--x-alert); }
+.builder-pill .bp-head { font-weight: 600; }
+.builder-pill .bp-count { color: var(--fg-dim); font-size: 11px; white-space: nowrap; }
+.builder-pill .bp-done {
+  font: inherit; padding: 3px 10px; border: 1px solid var(--accent); border-radius: 6px; background: none; color: var(--accent); cursor: pointer;
+}
+.builder-pill .bp-done:hover { background: var(--accent); color: var(--on-accent); }
 /* No doubt about the mode: a faint grid on every desk (the desks, the drawer, a pad), dashed accent cards. */
 body[data-builder="true"] .desk {
   background-image:
@@ -863,6 +885,33 @@ body.no-tab-close .tether-tab .close { display: none; }
 .tab-more.busy:not(.attention)::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 4px; border-radius: 50%; background: var(--ok); opacity: .7; }
 .tab-more .more-dot, .menu .attn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--x-alert); flex: none; }
 .menu .attn-dot { margin-left: auto; }
+
+/* --- boards collapsed, rails and the maximized board (boards.ts sets the classes on the group's element, and
+   `.board-short` on the frame whose only group cannot give its height away). Classes, never a :has(): the state is
+   known by the code that changes it. A collapsed board shows its strip only: its content is not displayed, so its panes
+   are out of view as a hidden tab's. --- */
+.dv-groupview:is(.board-collapsed, .board-rail) > .dv-content-container { display: none; }
+.board-peek { flex: 0 1 auto; min-width: 0; align-self: center; margin: 0 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11.5px; color: var(--fg-dim); }
+.board-peek[hidden] { display: none; }
+/* The rule between the strip's other pins and the board's pair (collapse, maximize), the "⋯" right after it. */
+.board-sep { flex: none; align-self: center; width: 1px; height: 16px; margin: 0 4px; background: var(--border); }
+.dv-groupview.board-collapsed > .dv-tabs-and-actions-container { cursor: pointer; }
+/* A pane of a collapsed board asks for attention: the strip is underlined in the colour of the "+N" dot. */
+.dv-tabs-and-actions-container.board-attention { box-shadow: inset 0 -2px 0 var(--x-alert); }
+/* Collapsed and stuck (it cannot give its height away): only the strip of the card is drawn, the rest is the desk. */
+.dv-groupview.board-stuck { height: calc(var(--dv-tabs-and-actions-container-height, 32px) + 2px) !important; }
+.frame.board-short > .frame-dock { bottom: auto; height: calc(var(--dv-tabs-and-actions-container-height, 32px) + 2px); }
+/* A rail: the board on its side, the active tab standing up, nothing else; a click opens it (tab-strip.ts). */
+/* max-width: a frame's dockview keeps its least width (100) inside the narrow card; the rail is drawn in the card's 36 px. */
+.dv-groupview.board-rail { cursor: pointer; max-width: 36px; }
+.dv-groupview.board-rail > .dv-tabs-and-actions-container { height: 100%; flex-direction: column; align-items: center; padding: 6px 0; box-sizing: border-box; }
+.dv-groupview.board-rail > .dv-tabs-and-actions-container > :not(.dv-tabs-container, .dv-scrollable) { display: none; }
+.dv-groupview.board-rail .dv-tabs-container { flex-direction: column; overflow: hidden; }
+.dv-theme-tether .dv-groupview.board-rail .dv-tabs-container > .dv-tab { writing-mode: vertical-rl; background: none; min-width: 0; max-height: 100%; }
+.dv-groupview.board-rail .tether-tab { min-width: 0; padding: 8px 0; gap: 8px; }
+.dv-groupview.board-rail .tether-tab .text { --tab-title-max: 220px; max-width: none; max-height: var(--tab-title-max); }
+.dv-groupview.board-rail .tether-tab .close { display: none; }
+.dv-groupview.board-rail:hover { outline: 1px solid var(--accent); outline-offset: -1px; }
 :is(#ctx-menu, #app-menu) li.hd { padding: 6px 10px 6px; font-size: 11px; font-weight: 600; color: var(--fg-dim); cursor: default; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :is(#ctx-menu, #app-menu) li.hd:hover { background: none; }
 :is(#ctx-menu, #app-menu) li.sep { height: 1px; padding: 0; margin: 4px 2px; background: var(--border); cursor: default; }
