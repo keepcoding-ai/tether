@@ -153,6 +153,10 @@ test('channel pane: the thinking strip is an overlay (no layout change) that fad
 
     // ---- 1. on / off: nothing moves ----
     const off0 = await measure()
+    // The fade is 250ms of opacity; after saying so the test reads the end states with the transition off, so it does not depend on the window
+    // producing frames (a hidden window may paint none, and a transition does not advance without frames).
+    assert.match(await strip.evaluate(e => getComputedStyle(e).transition), /opacity 0.25s/, 'the fade is 250ms')
+    await strip.evaluate(e => { e.style.transition = 'none' })
     await expectOpacity(0, 'the strip is invisible when off')
     assert.equal(await strip.evaluate(e => getComputedStyle(e).position), 'absolute')
     await setOn(true)
