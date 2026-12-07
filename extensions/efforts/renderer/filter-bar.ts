@@ -143,7 +143,7 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
   newBtn.type = 'button'
   newBtn.append(glyph('plus'), document.createTextNode('Nova etiqueta'))
   pop.append(search, list, newBtn)
-  const iconBtn = (cls: string, icon: 'pin-top' | 'pin-top-fill' | 'pencil-simple', title: string): HTMLButtonElement => {
+  const iconBtn = (cls: string, icon: 'push-pin' | 'push-pin-fill' | 'pencil-simple', title: string): HTMLButtonElement => {
     const b = el('button', `ef-pop-ib ${cls}`)
     b.type = 'button'
     b.title = title
@@ -173,7 +173,7 @@ export function createFilterBar(change: (next: Filter) => void, actions?: LabelA
       row.append(pick, k)
       if (actions) {
         const pinned = l.pinned === true
-        const pin = iconBtn(`pin${pinned ? ' on' : ''}`, pinned ? 'pin-top-fill' : 'pin-top', pinned ? 'Desafixar da barra' : 'Fixar na barra')
+        const pin = iconBtn(`pin${pinned ? ' on' : ''}`, pinned ? 'push-pin-fill' : 'push-pin', pinned ? 'Desafixar da barra' : 'Fixar na barra')
         pin.setAttribute('aria-pressed', String(pinned))
         pin.addEventListener('click', () => { actions.pin(l.id, !pinned) })
         const edit = iconBtn('edit', 'pencil-simple', `Editar ${l.text}`)

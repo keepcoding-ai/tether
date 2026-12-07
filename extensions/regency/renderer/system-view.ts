@@ -426,11 +426,11 @@ export class SystemView {
     if (r.can.agentHere) list.push({ id: 'agent-here', icon: 'robot', tip: `Agente aqui…: um agente novo em ${r.name}` })
     if (r.can.terminalHere) list.push({ id: 'terminal-here', icon: 'terminal-window', tip: `Terminal aqui…: um terminal novo em ${r.name}` })
     list.push(r.pinned
-      ? { id: 'unpin', icon: 'pin-top-fill', tip: `Soltar ${r.name} dos projetos fixados` }
-      : { id: 'pin', icon: 'pin-top', tip: `Fixar ${r.name} nos projetos` })
+      ? { id: 'unpin', icon: 'push-pin-fill', tip: `Soltar ${r.name} dos projetos fixados` }
+      : { id: 'pin', icon: 'push-pin', tip: `Fixar ${r.name} nos projetos` })
     const acts = el('span', 'rg-sr-a')
     for (const a of list) acts.append(button(a, `${key}:${a.id}`))
-    h.append(glyph(r.pinned ? 'pin-top-fill' : 'folder', r.pinned ? 'Projeto fixado' : 'Projeto'), main, acts)
+    h.append(glyph(r.pinned ? 'push-pin-fill' : 'folder', r.pinned ? 'Projeto fixado' : 'Projeto'), main, acts)
   }
 
   private settingsHead(h: HTMLElement, key: string, r: SettingsItem): void {

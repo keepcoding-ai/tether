@@ -81,7 +81,7 @@ function createMark(kind: TabPlanMark['kind']): MarkView {
       return view(el, () => {})
     }
     case 'ronda': return tipped(sign('ronda-mark', 'timer'))
-    case 'no-suspend': return fixed(sign('pin-mark', 'pin-top'), NO_SUSPEND_TIP)
+    case 'no-suspend': return fixed(sign('pin-mark', 'lock-simple'), NO_SUSPEND_TIP)
     case 'lent': return tipped(sign('peek-mark', 'eye'))
     case 'unread': return tipped(sign('tab-unread'))
     case 'saving': return fixed(sign('tab-saving'), SAVING_TIP)
@@ -128,7 +128,7 @@ export class PaneTab implements ITabRenderer {
   private readonly text = sign('text')
   private readonly seal = sign('attn')
   private readonly dot = sign('dot')
-  private readonly pin = sign('tab-fixed', 'pin-top')
+  private readonly pin = sign('tab-fixed', 'push-pin')
   private readonly closeButton = document.createElement('button')
   private readonly marks = new Map<string, MarkView>()
   /** The favicon, made by the first view that has one, and the address that did not load. */

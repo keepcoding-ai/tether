@@ -231,7 +231,7 @@ export function activate(ui: TetherUi): Disposable[] {
       // A control of it that already has the keyboard keeps it.
       focus: () => { if (live && !live.element.contains(document.activeElement)) live.element.focus({ preventScroll: true }) },
       tabMenu: (_id, x, y) => {
-        if (effortEmbeds.docked()) ui.menus.context(x, y, [{ id: 'efforts.workbench-pinned', icon: 'pin-top', label: 'A Bancada é uma guia fixa da Regência', disabled: true, run: () => {} }])
+        if (effortEmbeds.docked()) ui.menus.context(x, y, [{ id: 'efforts.workbench-pinned', icon: 'push-pin', label: 'A Bancada é uma guia fixa da Regência', disabled: true, run: () => {} }])
       },
     }),
     ui.panes.register({

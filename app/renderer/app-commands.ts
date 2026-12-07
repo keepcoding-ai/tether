@@ -180,8 +180,8 @@ export function appCommands(host: CommandHost): Command[] {
     { id: 'pane.asleep', title: 'Guias hibernadas…', group: GROUP.pane, icon: 'moon', run: () => host.asleepMenu() },
     { id: 'pane.suspend', title: 'Suspender guia', group: GROUP.pane, icon: 'leaf', when: ctx => ctx.pane && ctx.noSuspend !== true, run: withPane(id => host.suspendPane(id)) },
     // One command per label of the pair (agent panes only: `ctx.noSuspend` is absent for a shell).
-    { id: 'pane.no-suspend', title: NO_SUSPEND_LABEL, group: GROUP.pane, icon: 'pin-top', when: ctx => ctx.pane && ctx.noSuspend === false, run: withPane(id => host.toggleNoSuspend(id)) },
-    { id: 'pane.allow-suspend', title: ALLOW_SUSPEND_LABEL, group: GROUP.pane, icon: 'pin-top', when: ctx => ctx.pane && ctx.noSuspend === true, run: withPane(id => host.toggleNoSuspend(id)) },
+    { id: 'pane.no-suspend', title: NO_SUSPEND_LABEL, group: GROUP.pane, icon: 'lock-simple', when: ctx => ctx.pane && ctx.noSuspend === false, run: withPane(id => host.toggleNoSuspend(id)) },
+    { id: 'pane.allow-suspend', title: ALLOW_SUSPEND_LABEL, group: GROUP.pane, icon: 'lock-simple', when: ctx => ctx.pane && ctx.noSuspend === true, run: withPane(id => host.toggleNoSuspend(id)) },
     { id: 'pane.hibernate', title: 'Hibernar guia', group: GROUP.pane, icon: 'moon', ...pane, run: withPane(id => host.hibernatePane(id)) },
     // One command per label of the pair: the palette lists the one that applies to the active slot's pane.
     { id: 'pane.mark-unread', title: UNREAD_LABEL, group: GROUP.pane, icon: 'bell', when: ctx => ctx.pane && ctx.unread === false, run: withPane(id => host.toggleUnread(id)) },

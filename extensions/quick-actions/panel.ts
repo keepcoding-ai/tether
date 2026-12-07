@@ -22,7 +22,7 @@ import { filterRows, listedSurfaces, screenColumns, screenRows, type ColumnPin, 
 const MARK_LOOK: Record<Mark, { off: IconName; on: IconName; set: string; unset: string }> = {
   hide: { off: 'eye-slash', on: 'eye-slash-fill', set: 'Ocultar do menu', unset: 'Mostrar no menu' },
   star: { off: 'star', on: 'star-fill', set: 'Pôr nas linhas do topo', unset: 'Tirar das linhas do topo' },
-  pin: { off: 'pin-top', on: 'pin-top-fill', set: 'Pôr na faixa de ícones', unset: 'Tirar da faixa de ícones' },
+  pin: { off: 'push-pin', on: 'push-pin-fill', set: 'Pôr na faixa de ícones', unset: 'Tirar da faixa de ícones' },
 }
 const MARKS: readonly Mark[] = ['hide', 'star', 'pin']
 
@@ -194,7 +194,7 @@ export class QuickActionsPanel implements IContentRenderer {
     const left = this.pins.filter(p => p.side === 'left').map(button)
     const right = this.pins.filter(p => p.side === 'right').map(button)
     this.stripEl.replaceChildren(...left, this.gap, ...right)
-    if (this.pins.length === 0) this.stripEl.append(this.hint('Fixe ações com', 'pin-top'))
+    if (this.pins.length === 0) this.stripEl.append(this.hint('Fixe ações com', 'push-pin'))
   }
 
   /** The quick rows drag to another place; where they land is written by menu-state.ts applyMoveStar. */
