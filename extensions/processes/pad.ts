@@ -1,22 +1,22 @@
 // The pad "Processos" on the agent-resources mold (app/renderer/resource-pad.ts): the machine's free memory on top; the header
 // of the mold with the lifecycle's counts and the memory the running processes use, sort (name, memory) and filter behind its
-// one icon, "Portas" a toggle of the pad's header; "Pedem atenção" first, as its own group (only unseen notices: P2), then
-// the processes by agent (who looks after it, else who started it), running first; a row per process (pad-row.ts) with its
-// actions in view; the detail inside the pad is the process' card and output (process-view.ts) with "← voltar" and Esc;
-// "Liberar" per agent and the Lixeira (Restaurar, Esvaziar agora). "Portas" lists who listens where; a process' name there
-// goes to its row.
+// one icon, "Portas" a toggle of the pad's header; the processes by agent (who looks after it, else who started it); a row per
+// process on the mold's management (pad-row.ts: the state's dot, the name over ports · lease · purpose, the memory, and on hover
+// ⏹ Parar or ✕ Fechar, ↻ Religar, ▤ Ver saída; the rest in the "⋯"), "Limpar N" per agent and in the pad's menu, the mold's one
+// confirm and its undo line; the detail inside the pad is the process' card and output (process-view.ts) with "← voltar" and Esc.
+// "Portas" lists who listens where; a process' name there goes to its row.
 //
 // What it costs (mind: a tela leve do tether):
 //   - one process event builds that process' record only, O(1), and the mold redraws its row only if it shows something new
 //     and is in view; the badge, the header's numbers and "N rodando" follow from counts kept per event, never a scan;
-//   - no redraw on a clock: once a minute, while a pad shows its list, the time cell of the rows in the DOM is written where
-//     its text changed (rows in view and the overscan, never the list); the machine's memory every 15 s writes one line;
+//   - no redraw on a clock: the machine's memory every 15 s, while a pad shows, writes one line;
 //   - an agent renamed redraws the rows whose chips name it (an index by slot), nothing else;
 //   - hidden, a pad's mold only keeps the model.
 import { identityOf, ownerMarkOf, type Identity } from '../../app/renderer/agent-identity.ts'
-import { createResourcePad, ROW_HEIGHT, type ResourcePad, type ResourcePadTestView } from '../../app/renderer/resource-pad.ts'
-import type { ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
-import type { ContextMenuEntry, ContextMenuRow, Disposable, PadHost, PadView, TetherUi } from '../../app/renderer/ext-api.ts'
+import { icon } from '../../app/renderer/icons.ts'
+import { createResourcePad, type ResourcePad, type ResourcePadTestView } from '../../app/renderer/resource-pad.ts'
+import type { ResourceRecord, RowAction as BarAction } from '../../app/renderer/resource-pad-rules.ts'
+import type { ContextMenuEntry, Disposable, PadHost, PadView, TetherUi } from '../../app/renderer/ext-api.ts'
 import { RETENTION_KEY, retentionDaysOf } from '../../app/shared/resource-life.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { PortRow } from '../../src/daemon/ports.ts'
@@ -25,14 +25,13 @@ import type { ProcProblem } from '../../src/daemon/proc-problems.ts'
 import { asksYou, contextLine, groupLine, isOpenProblem, problemBadge, problemCrumb, problemRequests, PROBLEM_REQUEST_KINDS } from './pad-problems.ts'
 import { button, type CardParts, el } from './card-parts.ts'
 import { PAD_ID } from './manifest.ts'
-import { padRowAction } from './pad-row-actions.ts'
-import { PROC_ROW, procRow } from './pad-row.ts'
+import type { BarId } from './pad-row-actions.ts'
+import { processManage } from './pad-row.ts'
 import {
   ATTENTION, ATTENTION_LABEL, groupOwner, NOBODY, NOBODY_LABEL, ownerSlot, PROC_SORTS, PROC_WORDS, procRecord, processesAdapter, type RowState, YOU, YOU_LABEL,
 } from './pad-records.ts'
-import { EMPTY_OPEN_TEXT, EMPTY_TEXT, endedNeeded, isLive, portRowView, procBadge, type RowAction, systemMemoryText, whenLine } from './proc-rules.ts'
+import { EMPTY_OPEN_TEXT, EMPTY_TEXT, endedNeeded, isLive, portRowView, procBadge, FORCE_REASON, type RowAction, systemMemoryText } from './proc-rules.ts'
 
-const MINUTE = 60_000
 const SYS_MEMORY_EVERY_MS = 15_000
 /** A burst of removals (a "Liberar", an expiry) asks tetherd for the reserve's count once. */
 const RESERVE_DELAY_MS = 300
@@ -43,11 +42,8 @@ export type View = 'procs' | 'ports'
 /** What the pads ask of the extension: the acts on a process (renderer.ts) and the detail's view. */
 export interface PadActs {
   act(name: string, a: RowAction): void
-  /** The rows of a row's action bar (its pinned actions, then its menu's), and that menu opened under a button. */
-  rowEntries(name: string): ContextMenuEntry[]
-  rowMenu(x: number, y: number, opener: HTMLElement, rows: ContextMenuRow[] | undefined, name: string): void
-  forget(name: string): void
-  cancelForget(name: string): void
+  /** The row's "⋯" under its button: what did not fit in the bar, then the process' menu. */
+  moreMenu(name: string, opener: HTMLElement, more: readonly BarAction[]): void
   /** The process' card and output inside `host` (the detail); `timeline`: open its timeline. */
   detail(name: string, host: HTMLElement, timeline: boolean): Disposable
 }
@@ -94,7 +90,6 @@ export class ProcessPads {
   private reserved = 0
   private reserveTimer: ReturnType<typeof setTimeout> | undefined
   private retention: number
-  private clock: ReturnType<typeof setInterval> | undefined
   private memClock: ReturnType<typeof setInterval> | undefined
   sysMem: { freeMB: number; totalMB: number } | undefined
   ports: PortRow[] | undefined
@@ -103,7 +98,6 @@ export class ProcessPads {
   readonly adapter: ReturnType<typeof processesAdapter>
   /** The detail's timeline opens with it once (the "⋯"'s "Histórico"). */
   timelineNext = false
-  readonly clockStats = { ticks: 0, written: 0 }
   private readonly onTouch: (name: string) => void
 
   constructor(ui: TetherUi, parts: CardParts, acts: PadActs, onTouch: (name: string) => void) {
@@ -126,6 +120,12 @@ export class ProcessPads {
       restore: async name => (await ui.procs.restore(name)).t === 'ok',
       empty: async names => { const r = await ui.procs.empty(names); return ok(r, r.t === 'ok' ? r.names ?? [] : []) },
       forget: async name => (await ui.procs.forget(name)).t === 'ok',
+      // The pad's close asked first when another agent uses it: going ahead is the person's decision, as the dialog's "Parar agora".
+      stop: async name => {
+        const r = await ui.procs.stop(name, {})
+        return (r.t === 'error' && r.code === 'proc-in-use' ? await ui.procs.stop(name, { force: FORCE_REASON }) : r).t === 'ok'
+      },
+      start: async name => (await ui.procs.start(name)).t === 'ok',
       get: name => ui.procs.get(name),
     }, () => this.memMB * MB)
   }
@@ -136,8 +136,8 @@ export class ProcessPads {
       this.ui.pads.register({ id: PAD_ID, create: host => new Pad(host, this) }),
       this.ui.procs.onDidChange(e => { if (e.problems) this.applyProblems(); else if (e.names) this.apply(e.names); else this.reload() }),
       this.ui.agents.onDidChange(pane => this.agentChanged(pane.slotId)),
-      this.ui.settings.onChange(RETENTION_KEY, v => { this.retention = retentionDaysOf(v); for (const v2 of this.views) v2.tick(Date.now(), true) }),
-      { dispose: () => { clearTimeout(this.reserveTimer); if (this.clock) clearInterval(this.clock); if (this.memClock) clearInterval(this.memClock) } },
+      this.ui.settings.onChange(RETENTION_KEY, v => { this.retention = retentionDaysOf(v) }),
+      { dispose: () => { clearTimeout(this.reserveTimer); if (this.memClock) clearInterval(this.memClock) } },
     ]
   }
 
@@ -328,20 +328,11 @@ export class ProcessPads {
   add(p: Pad): void { this.views.add(p); p.mold.setRecords(this.allRecords()); this.pushCounts(); if (this.requests.length) p.mold.setRequests(this.requests) }
   remove(p: Pad): void { this.views.delete(p); this.syncClocks() }
 
-  /** The minute's clock and the machine's memory, only while a pad shows. */
+  /** The machine's memory, only while a pad shows. */
   syncClocks(): void {
     const shown = [...this.views].some(v => v.visible)
-    if (shown && !this.clock) this.clock = setInterval(() => this.tick(), MINUTE)
-    if (!shown && this.clock) { clearInterval(this.clock); this.clock = undefined }
     if (shown && !this.memClock) { void this.loadSysMem(); this.memClock = setInterval(() => { void this.loadSysMem() }, SYS_MEMORY_EVERY_MS) }
     if (!shown && this.memClock) { clearInterval(this.memClock); this.memClock = undefined }
-  }
-  tick(now = Date.now()): number {
-    this.clockStats.ticks++
-    let n = 0
-    for (const v of this.views) if (v.visible) n += v.tick(now)
-    this.clockStats.written += n
-    return n
   }
   private async loadSysMem(): Promise<void> {
     const r = await this.ui.procs.memory()
@@ -356,10 +347,7 @@ export class ProcessPads {
   portsAt(): number { return this.portsVersion }
 
   act(name: string, a: RowAction): void { this.acts.act(name, a) }
-  rowEntries(name: string): ContextMenuEntry[] { return this.acts.rowEntries(name) }
-  rowMenu(x: number, y: number, opener: HTMLElement, rows: ContextMenuRow[] | undefined, name: string): void { this.acts.rowMenu(x, y, opener, rows, name) }
-  forget(name: string): void { this.acts.forget(name) }
-  cancelForget(name: string): void { this.acts.cancelForget(name) }
+  moreMenu(name: string, opener: HTMLElement, more: readonly BarAction[]): void { this.acts.moreMenu(name, opener, more) }
   detail(name: string, host: HTMLElement, timeline: boolean): Disposable { return this.acts.detail(name, host, timeline) }
 
   /** The pad on screen (the E2E's view). */
@@ -371,8 +359,8 @@ export class ProcessPads {
   }
 }
 
-/** A stopped process' own actions in the closed view: its card and output, and starting it again. */
-const CLOSED_ACTIONS = [{ id: 'output', label: 'Saída' }, { id: 'start', label: 'Religar' }] as const
+/** A closed process' own action in Fechados: its card and output (the mold's ↺ starts it again, its ✕ sends it to the reserve). */
+const CLOSED_ACTIONS = [{ id: 'output', label: 'Saída' }] as const
 
 export class Pad implements PadView {
   readonly element = el('div', 'pr-pad')
@@ -405,14 +393,22 @@ export class Pad implements PadView {
       adapter: pads.adapter, ownerLabel: o => pads.ownerLabel(o), ownerMark: ownerMarkOf(o => pads.ownerIdentity(o)), words: PROC_WORDS, sorts: PROC_SORTS, className: 'pr-rpad',
       // An old board's sort ('memory') is the mold's 'size'.
       initial: { ...state, sort: state.sort === 'memory' ? 'size' : state.sort },
-      rowHeight: PROC_ROW, groupHeight: ROW_HEIGHT, overscan: 6, personOwner: YOU, emptyText: EMPTY_TEXT, emptyOpenText: EMPTY_OPEN_TEXT,
+      overscan: 6, personOwner: YOU, emptyText: EMPTY_TEXT, emptyOpenText: EMPTY_OPEN_TEXT,
       onStateChange: () => host.persist(),
-      row: procRow({ proc: n => pads.ui.procs.get(n), row: n => pads.row(n), parts: pads.parts, retentionDays: () => pads.retentionDays(), agentName: s => pads.agentName(s), problem: n => pads.problemBadgeOf(n),
-        bar: { entries: n => pads.rowEntries(n), openMenu: (x, y, opener, rows, n) => { pads.rowMenu(x, y, opener, rows, n) } } }),
-      onActivate: (r, target) => this.activate(r.id, target),
+      manage: processManage({
+        act: (n, id: BarId) => { pads.act(n, id) }, more: (n, opener, more) => { pads.moreMenu(n, opener, more) },
+      }),
+      onMenuChange: () => host.menuChanged(),
       onGroupActivate: (owner, target) => {
         // "N encerrados ›" opens Fechados (not filtered by owner: the closed view lists every owner, newest first).
         if ((target as Element | null)?.closest?.('.pr-gend')) { this.mold.openClosed(); return true }
+        // The group's "⋯": the mold's "Fechar tudo" of this agent.
+        const more = (target as Element | null)?.closest?.<HTMLElement>('.pr-gmore')
+        if (more) {
+          const at = more.getBoundingClientRect()
+          pads.ui.menus.context(at.left, at.bottom, this.mold.groupMenuEntries(owner), more, { menu: 'group', label: 'Processos: grupo', strip: false, preset: true })
+          return true
+        }
         const slot = pads.ownerPane(owner)
         if (!slot || !(target as Element | null)?.closest?.('.rpad-owner')) return false
         pads.ui.agents.focus(slot)
@@ -420,7 +416,9 @@ export class Pad implements PadView {
       },
       groupSummary: owner => pads.groupSummary(owner),
       groupExtra: {
-        create: () => { const x = el('span', 'pr-gx'); const b = el('button', 'pr-gend'); b.type = 'button'; b.dataset.role = 'ended'; b.hidden = true; x.append(b); return x },
+        create: () => { const x = el('span', 'pr-gx'); const b = el('button', 'pr-gend'); b.type = 'button'; b.dataset.role = 'ended'; b.hidden = true
+          const more = el('button', 'pr-gmore'); more.type = 'button'; more.title = 'Mais ações do grupo'; more.setAttribute('aria-label', 'Mais ações do grupo'); more.append(icon('dots-three'))
+          x.append(b, more); return x },
         bind: (box, g) => {
           const link = box.firstElementChild as HTMLButtonElement
           const n = pads.groupEnded(g.owner)
@@ -448,7 +446,7 @@ export class Pad implements PadView {
       onRequest: ids => { const p = pads.problemById(ids[0] ?? ''); if (p?.procs[0]) this.openDetail(p.procs[0]) },
       crumbTitle: r => { const p = pads.problemOf(r.id); return p && isOpenProblem(p) ? `${r.title} · ${problemCrumb(p)}` : r.title },
       closedActions: () => CLOSED_ACTIONS,
-      onClosedAction: (r, act) => { if (act === 'start') pads.act(r.id, 'start'); else this.openDetail(r.id) },
+      onClosedAction: r => { this.openDetail(r.id) },
       retentionDays: () => pads.retentionDays(),
       setCrumb: c => host.setCrumb?.(c),
       filterId: 'processes.pad-filter',
@@ -460,16 +458,6 @@ export class Pad implements PadView {
     this.drawSysMem()
     this.drawEmpty()
     if (this.view === 'ports') void pads.loadPorts()
-  }
-
-  private activate(name: string, target: EventTarget | null): boolean {
-    // The action bar's buttons handle their own clicks; a click elsewhere on the bar is not the row's.
-    if ((target as Element | null)?.closest?.('.action-bar')) return true
-    const hit = padRowAction(target)
-    if (!hit) return false
-    if (hit.action === 'forget-yes') this.pads.forget(name)
-    else this.pads.cancelForget(name)
-    return true
   }
 
   /** The detail of a process (its card and output inside the pad), from the list. */
@@ -498,21 +486,6 @@ export class Pad implements PadView {
 
   drawEmpty(): void {
     this.element.classList.toggle('is-empty', this.pads.isEmpty())
-  }
-
-  /** The time cells of the rows in the DOM, written where the text changed; how many were written. */
-  tick(now: number, force = false): number {
-    if (!force && (this.view !== 'procs' || this.mold.detailId() !== undefined)) return 0
-    let n = 0
-    const days = this.pads.retentionDays()
-    for (const box of this.mold.element.querySelectorAll<HTMLElement>('.rpad-list .pr-r')) {
-      const p = this.pads.ui.procs.get(box.dataset.proc ?? '')
-      const cell = box.querySelector<HTMLElement>('.pr-when')
-      if (!p || !cell || isLive(p)) continue
-      const text = whenLine(p, now, days)
-      if (cell.textContent !== text) { cell.textContent = text; n++ }
-    }
-    return n
   }
 
   menu(): ContextMenuEntry[] {
@@ -577,7 +550,6 @@ export class Pad implements PadView {
     this.mold.setVisible(visible && this.view === 'procs')
     if (visible && this.view === 'ports') this.portsView.scrollTop = this.portsScroll
     this.pads.syncClocks()
-    if (visible) this.tick(Date.now())
   }
 
   testView(reset: boolean): ResourcePadTestView { return this.mold.testView(reset) }

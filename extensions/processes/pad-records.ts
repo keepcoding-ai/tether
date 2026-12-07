@@ -9,14 +9,16 @@ import type { ResourceCounts } from '../../app/shared/resource-life.ts'
 import type { ProcAuthor, ProcState } from '../../src/daemon/procs.ts'
 import { activeWait, statusText } from '../../src/daemon/proc-texts.ts'
 import { CLOSE_REASON_TEXT } from '../../app/shared/resource-lease.ts'
-import { canFreeMemory, commandLine, endedNeeded, isLive, memoryOf, memoryText } from './proc-rules.ts'
+import { leaseLine, portsLine } from './pad-problems.ts'
+import { canFreeMemory, endedNeeded, isLive, isNeeded, leaseExpired, markOf, memoryLabel, memoryOf, memoryText, waitingText, whenText } from './proc-rules.ts'
 
-/** The pad's words for the lifecycle: "3 rodando · 12 parados · 4 na lixeira". */
+/** The pad's words for the lifecycle: "3 rodando · 12 parados · 4 reservados"; a record is a "processo". */
 export const PROC_WORDS = {
   active: ['rodando', 'rodando'],
   closed: ['parado', 'parados'],
-  reserved: ['na lixeira', 'na lixeira'],
-} as const satisfies { active: readonly [string, string]; closed: readonly [string, string]; reserved: readonly [string, string] }
+  reserved: ['reservado', 'reservados'],
+  item: ['processo', 'processos'],
+} as const satisfies { active: readonly [string, string]; closed: readonly [string, string]; reserved: readonly [string, string]; item: readonly [string, string] }
 
 /** The sorts the pad's filter offers: by name (the default, as the board always was) and the heaviest first. */
 export const PROC_SORTS = [{ id: 'name', label: 'Nome' }, { id: 'size', label: 'Memória' }] as const
@@ -68,8 +70,8 @@ const portsBadge = (p: Pick<ProcState, 'card'>): string => p.card.ports.map(n =>
 const authorSig = (by: ProcAuthor | undefined, name: (slotId: string) => string | undefined): string =>
   by ? `${by.kind}/${by.slotId ?? ''}/${by.name ?? ''}/${by.label ?? by.user ?? ''}/${by.slotId ? name(by.slotId) ?? '' : ''}` : ''
 
-/** What a row shows of the person's own acts on it: an act in flight, a refusal, the wait for uses, the forget confirmation. */
-export interface RowState { busy?: boolean; error?: string; waitingUntil?: number; confirmForget?: boolean }
+/** What a row shows of the person's own acts on it: an act in flight, a refusal, the wait for uses. */
+export interface RowState { busy?: boolean; error?: string; waitingUntil?: number }
 
 /**
  * What else the row shows, as one string: the mold redraws the row only when it changes. The memory is the record's `bytes`
@@ -80,12 +82,12 @@ export function procSig(p: ProcState, row: RowState | undefined, name: (slotId: 
   const wait = activeWait(p.card, now)
   return [
     p.status, p.attention ? 'a' : '', p.afar ? 'f' : '', p.external ? 'x' : '', p.run ?? '', p.exit?.code ?? '', p.exit?.cause ?? '', p.error ?? '',
-    p.card.description ?? '', p.card.owner ?? '', (p.card.needs ?? []).map(n => `${n.who}:${n.what}`).join(','),
+    p.exit?.at ?? '', p.card.description ?? '', p.card.purpose ?? '', p.card.owner ?? '', (p.card.needs ?? []).map(n => `${n.who}:${n.what}`).join(','),
     wait ? `${wait.who}:${wait.reason}:${wait.until ?? ''}` : '', canFreeMemory(p, now) ? 'm' : '',
     (p.ports ?? []).map(x => `${x.port}${x.listening ? '+' : ''}`).join(','),
     authorSig(p.startedBy, name), authorSig(p.stoppedBy, name), p.reason ?? '',
     (p.uses ?? []).map(u => `${authorSig(u.by, name)}:${u.until}:${u.purpose}`).join(','),
-    row?.busy ? 'b' : '', row?.error ?? '', row?.waitingUntil ?? '', row?.confirmForget ? 'c' : '',
+    row?.busy ? 'b' : '', row?.error ?? '', row?.waitingUntil ?? '',
   ].join('\u0001')
 }
 
@@ -126,21 +128,46 @@ function closedSub(p: ProcState): string {
   return t.length > 22 ? `${t.slice(0, 21)}…` : t
 }
 
+/**
+ * The row's second line (the model's detail): ports · lease · purpose while it runs; a refusal, the wait for uses or why it failed
+ * take its place; a stopped one says how it went down instead of the lease; an open problem leads.
+ */
+export function detailOf(p: ProcState, row: RowState | undefined, now: number, problem = ''): string {
+  if (row?.error) return row.error
+  if (row?.waitingUntil) return waitingText(row.waitingUntil)
+  if (p.status === 'failed' && p.error) return p.error
+  return [problem ? `⚠ ${problem}` : '', portsLine(p), isLive(p) ? leaseLine(p) : whenText(p, now), p.card.purpose ?? ''].filter(Boolean).join(' · ')
+}
+
+/**
+ * What the management reads of a record (pad-row.ts): the mold counts a group's abandoned as records come and go, comparing a record
+ * with the one it replaces, so the answer must belong to the record and never to the process' state now. Kept by the record's identity
+ * (the mold stores the object it is handed), built with it, gone with it.
+ */
+export interface RowFacts { status: ProcState['status']; inUse: boolean; abandoned: boolean; mark: 'live' | 'warn' | 'idle'; memory: string }
+const facts = new WeakMap<ResourceRecord, RowFacts>()
+export const factsOf = (r: ResourceRecord): RowFacts | undefined => facts.get(r)
+
 /** A process as the mold shows it. */
 export function procRecord(p: ProcState, row: RowState | undefined, name: (slotId: string) => string | undefined, now: number, problem = ''): ResourceRecord {
   const mb = memoryOf(p)
   const badge = portsBadge(p)
-  return {
+  const keep = !isLive(p) && (endedNeeded(p) || !!problem)
+  const rec: ResourceRecord = {
     id: p.name, owner: groupOwner(p), state: isLive(p) ? 'active' : 'closed', title: p.name,
-    sub: isLive(p) ? p.card.purpose || commandLine(p.card) : closedSub(p), at: procAt(p), sig: `${procSig(p, row, name, now)}${problem}${p.lease?.until ?? ''}:${p.lease?.reason ?? ''}`,
-    ...(mb !== undefined ? { bytes: mb * MB } : {}), ...(badge ? { badge } : {}), ...(isLive(p) ? {} : { closedNote: stopNote(p, name) }), ...(!isLive(p) && (endedNeeded(p) || problem) ? { keep: true } : {}),
+    sub: isLive(p) || keep ? detailOf(p, row, now, problem) : closedSub(p), at: procAt(p), sig: `${procSig(p, row, name, now)}${problem}${p.lease?.until ?? ''}:${p.lease?.reason ?? ''}`,
+    ...(mb !== undefined ? { bytes: mb * MB } : {}), ...(badge ? { badge } : {}), ...(isLive(p) ? {} : { closedNote: stopNote(p, name) }), ...(keep ? { keep: true } : {}),
   }
+  facts.set(rec, {
+    status: p.status, inUse: isNeeded(p), abandoned: !isLive(p) || leaseExpired(p, now), mark: problem ? 'warn' : markOf(p), memory: memoryLabel(p) ?? '',
+  })
+  return rec
 }
 
-/** A process in the reserve, as the Lixeira lists it: its agent's group, when it was deleted. */
+/** A process in the reserve, as the pad lists it: its agent's group, when it was deleted. */
 export function reservedRecord(p: ProcState): ResourceRecord {
   const at = Date.parse(p.card.deletedAt ?? '')
-  return { id: p.name, owner: ownerKey(p), state: 'deleted', title: p.name, sub: p.card.purpose || commandLine(p.card), at: Number.isFinite(at) ? at : procAt(p) }
+  return { id: p.name, owner: ownerKey(p), state: 'deleted', title: p.name, sub: p.card.purpose ?? '', at: Number.isFinite(at) ? at : procAt(p) }
 }
 
 /** What the adapter needs: tetherd's requests (TetherUi.procs, answered as values) and the board as the renderer holds it. */
@@ -151,6 +178,10 @@ export interface ProcResourceService {
   empty(names?: readonly string[]): Promise<string[]>
   /** `proc rm` as the person (to the reserve): false when tetherd refused (running, in use, someone asked to wait). */
   forget(name: string): Promise<boolean>
+  /** `proc stop` as the person: false when tetherd refused. The pad's close asked first, so a use of others does not stop it. */
+  stop(name: string): Promise<boolean>
+  /** `proc start` as the person: false when tetherd refused. */
+  start(name: string): Promise<boolean>
   get(name: string): ProcState | undefined
 }
 
@@ -166,6 +197,26 @@ export function processesAdapter(svc: ProcResourceService, bytes?: () => number)
       return (await svc.reserved()).map(reservedRecord).sort((a, b) => b.at - a.at)
     },
     restore: name => svc.restore(name),
+    /** "Fechar": a running process stops; one that already ended goes to the reserve (the same as Apagar in Fechados). */
+    async close(owner, ids) {
+      let n = 0
+      for (const id of ids) {
+        const p = svc.get(id)
+        if (!p || groupOwner(p) !== owner) continue
+        if (isLive(p) ? await svc.stop(id) : await svc.forget(id)) n++
+      }
+      return n
+    },
+    /** "Desfazer" and ↺: a stopped process starts again; one that went to the reserve comes back from it. */
+    async reopen(owner, ids) {
+      let n = 0
+      for (const id of ids) {
+        const p = svc.get(id)
+        if (p && groupOwner(p) !== owner) continue
+        if (p ? !isLive(p) && await svc.start(id) : await svc.restore(id)) n++
+      }
+      return n
+    },
     emptyReserved: async ids => (await svc.empty(ids)).length,
     /** One `proc rm` per stopped process still in that agent's group, one after another (each answers on its own). */
     async release(owner, ids) {

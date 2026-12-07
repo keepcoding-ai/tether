@@ -35,7 +35,7 @@ import { killElectron } from './electron.ts'
 import { cleanEnv, daemonMain, launchHidden, pidAlive, root, sleep } from './browser-kit.ts'
 import { EMPTY_TEXT } from '../../extensions/processes/proc-rules.ts'
 
-type Row = { name: string; status: string; title: string; when: string; facts: string; error: string; waiting: string; actions: string[]; confirm: string }
+type Row = { name: string; status: string; title: string; use: string; detail: string; memory: string; error: string; waiting: string; actions: string[]; tips: string[] }
 type PadSnap = {
   visible: boolean; view: string; mode: string; detail: string | null; footer: string; empty: string; badge: { count: number } | null; ficha: string
   groups: { id: string; title: string; summary: string; rows: Row[] }[]
@@ -147,12 +147,19 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     }
     const groupOf = async (name: string): Promise<string | undefined> => { await rowOf(name); return (await pad()).groups.find(g => g.rows.some(r => r.name === name))?.id }
     const statusOf = async (name: string): Promise<string | undefined> => (await rowOf(name))?.status
-    const ROW = (name: string): string => `${PAD} .pr-r[data-proc="${name}"]`
+    const ROW = (name: string): string => `${PAD} .rpad-row[data-key="r:${name}"]`
+    /** The row's icons (the mold's bar: 'stop' is its red close, 'start' is Religar) or its "⋯" ('more'); Reiniciar is in the "⋯". */
+    const ICON: Record<string, string> = { output: 'output', stop: 'resource.close', start: 'start', more: 'more' }
     const click = async (name: string, action: string): Promise<void> => {
       await until(`${name}'s row in view`, async () => !!(await rowOf(name)))
       // The row's actions show on hover, in the same row (modelo das pranchetas).
       await win.locator(ROW(name)).hover()
-      await win.locator(`${ROW(name)} button[data-action="${action}"]`).click()
+      if (action === 'restart') {
+        await win.locator(`${ROW(name)} button[data-ract="more"]`).click()
+        await win.locator('#ctx-menu li[data-row-id="processes.restart"]').click()
+        return
+      }
+      await win.locator(`${ROW(name)} button[data-ract="${ICON[action]}"]`).click()
     }
     /** The row's "⋯", then one of its rows. */
     const menuRow = async (name: string, id: string): Promise<void> => {
@@ -186,10 +193,12 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     await ok(['proc', 'start', 'web', '--port', String(webPort), '--desc', 'servidor de teste', '--as', 'kai', '--purpose', 'servidor de teste do quadro', '--need', 'ana:e2e do checkout', '--', 'node', fixture, String(webPort)])
     await track('web')
     await until('web running, in kai\'s group', async () => (await statusOf('web')) === 'running' && (await groupOf('web')) === 'kai')
-    const web = await until('web shows its port', async () => { const r = await rowOf('web'); return r?.facts.startsWith(`:${webPort}`) ? r : undefined })
-    assert.equal(web.when, '', 'a running row shows no end time')
+    const web = await until('web shows its port', async () => { const r = await rowOf('web'); return r?.detail.startsWith(`:${webPort}`) ? r : undefined })
+    assert.match(web.detail, /^:\d+ · até \d\d:\d\d · servidor de teste do quadro$/, 'the detail: ports · lease · purpose')
+    assert.equal(web.use, 'use', 'web is needed by ana: in use, so a clean never touches it')
     assert.equal(web.title, 'servidor de teste')
-    assert.deepEqual(web.actions, ['Ver saída', 'Reiniciar', 'Parar', 'more'])
+    assert.deepEqual(web.actions, ['resource.close', 'output', 'more'], 'the red close, the output, the ⋯')
+    assert.deepEqual(web.tips.slice(0, 2), ['Parar', 'Ver saída'])
     // the ficha (the detail): who looks after it, what it is for and who still needs it
     await click('web', 'output')
     await until('the ficha of web', async () => { const p = await pad(); return p.mode === 'detail' && p.ficha.includes('Quem precisa') })
@@ -214,9 +223,10 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     await workerClosed.waitFor()
     assert.match((await workerClosed.locator('.rpad-sub').textContent()) ?? '', /você fechou/, 'who stopped it')
     await workerClosed.hover()
-    await workerClosed.locator('[data-act="start"]').click()
+    await workerClosed.locator('[data-act="reopen"]').click()
     await until('worker started again', async () => (await proc('worker'))?.status === 'running')
-    await win.keyboard.press('Escape')
+    // The reopened row left the DOM with the focus (the mold gives it no new one): the trail's ‹ goes back, Esc needs focus in the pad.
+    await win.locator(`${PAD_SECTION} .pad-head .pad-crumb-back`).click()
     await until('back in the list', async () => (await pad()).mode === 'list')
     await until('worker back on the board', async () => !!(await rowOf('worker')))
     await until('worker running again', async () => (await statusOf('worker')) === 'running')

@@ -14,42 +14,24 @@
 .pr-sysmem { font-size: 12px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 .pr-empty { margin: 16px 8px; color: var(--fg-dim); line-height: 1.5; }
 
-/* A row: two lines (PROC_ROW in pad-row.ts): the dot, the name over the ports and lease, the memory or the problem's badge
-   on the right; the actions take the right side's place on hover or focus. */
-.pr-rpad .rpad-item { align-items: stretch; padding: 0 8px 0 12px; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-radius: 9px; background-clip: padding-box; cursor: pointer; }
-.pr-rpad .rpad-item:hover { background-color: var(--bg-hover); }
+/* The row is the mold's (app/renderer/resource-pad.css: mark, name over detail, value, the bar on hover); here only the state's
+   dot and the group's header. */
 .pr-rpad .rpad-group.is-agent .rpad-owner { cursor: pointer; }
 .pr-rpad .rpad-group.is-agent .rpad-owner:hover { color: var(--accent); text-decoration: underline; }
-.pr-gx { flex: none; display: inline-flex; align-items: center; margin-left: auto; padding-right: 4px; }
-.pr-rpad .rpad-group .rpad-summary { flex: none; }  /* the group's name gives way first: the numbers and "N encerrados ›" stay whole */
+.pr-gx { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding-right: 4px; }
+/* At a real pad width (330 px) the header holds the name, its count, the summary, "N encerrados ›" and, on hover, ⋯ and "Limpar N": the
+   summary (the mold's, cut with an ellipsis) gives way first, then the name keeps at least four letters; nothing moves or hides
+   under the pointer, so the link and the actions stay where she aimed. */
+.pr-rpad .rpad-group .rpad-owner { min-width: 4ch; }
+.pr-rpad .rpad-group .rpad-gclean { flex: none; }
 .pr-gend { all: unset; cursor: pointer; font-size: 11px; color: var(--fg-dim); white-space: nowrap; }
 .pr-gend:hover, .pr-gend:focus-visible { color: var(--accent); text-decoration: underline; }
 .pr-gend[hidden] { display: none; }
-.pr-r { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
-.pr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
-.pr-main > div { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; white-space: nowrap; }
-.pr-r .pr-l1 { color: var(--fg); font-size: 12.5px; height: 17px; }
-.pr-r .pr-l2 { color: var(--fg-dim); font-size: 12px; height: 16px; }
-.pr-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pr-r .pr-l2 .pr-when { flex: 0 1 auto; text-align: left; }
-.pr-r[data-status="exited"] .pr-when, .pr-r[data-status="host-lost"] .pr-when, .pr-r[data-status="failed"] .pr-when { color: var(--warn); }
-.pr-right { flex: none; display: inline-flex; align-items: center; font-size: 12px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
-.pr-badge { padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 16px; color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); }
-.pr-hov { flex: none; display: none; align-items: center; }
-.rpad-item:hover .pr-hov, .rpad-item:focus-within .pr-hov, .pr-r.is-confirm .pr-hov { display: inline-flex; }
-.rpad-item:hover .pr-right, .rpad-item:focus-within .pr-right, .pr-r.is-confirm .pr-right { display: none; }
-.pr-acts { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 4px; }
-/* The row's action bar (app/renderer/action-bar.ts): on the right, in the row; pins of 20 px. */
-.pr-acts .action-bar { justify-content: flex-end; }
-.pr-acts .ab-act { height: 20px; min-width: 20px; }
-.pr-acts .rpad-btn { height: 18px; padding: 0 7px; font-size: 11px; line-height: 16px; }
-.pr-acts .pr-danger { color: var(--err); }
-.pr-confirm-box { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
-.pr-confirm-box .pr-confirm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pr-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pr-status[data-role="error"], .pr-status[data-role="failed"] { color: var(--err); }
-.pr-status[data-role="waiting"] { color: var(--warn); }
-
+.pr-gmore { all: unset; cursor: pointer; display: none; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 4px; color: var(--fg-dim); }
+.pr-gmore svg { width: 14px; height: 14px; }
+.pr-gmore:hover, .pr-gmore:focus-visible { color: var(--fg); background: var(--bg-hover-2); }
+.rpad-group:hover .pr-gmore, .rpad-group:focus-within .pr-gmore { display: inline-flex; }
+.pr-rpad .rpad-amark.pr-mark { width: 16px; height: 16px; }
 .pr-l1, .pr-card-l1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .pr-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .pr-afar { flex: none; padding: 0 6px; border-radius: 999px; font-size: 10.5px; line-height: 15px; white-space: nowrap; color: var(--fg-dim); border: 1px solid var(--border); }

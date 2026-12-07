@@ -22,7 +22,7 @@ import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { cleanEnv, daemonMain, launchHidden, pidAlive, root, sleep } from './browser-kit.ts'
 
-type Row = { name: string; status: string; when: string; facts: string; memory: string; problem: string; dot: string }
+type Row = { name: string; status: string; detail: string; memory: string; problem: string; dot: string }
 type Problem = { id: string; state: string; stateText: string; title: string; sides: string[]; options: { id: string; label: string; recommended: boolean; checked: boolean }[]; timeline: string[] }
 type PadSnap = {
   visible: boolean; mode: string; detail: string | null; strip: string; crumb: string | null; ficha: string; footer: string; badge: { count: number } | null
@@ -110,7 +110,7 @@ test('Processos M5: groups by owner, port conflict as a request, the problem det
     await ok(['proc', 'stop', 'late'])
     await ok(['proc', 'start', 'hold', '--port', String(port), '--', 'node', join(work, 'listen.cjs'), String(port)])
     await ok(['proc', 'start', 'kai-web', '--as', 'kai', '--', 'node', join(work, 'stay.cjs')])
-    await until('hold listening', async () => (await rowOf('hold'))?.facts.includes(`:${port}`) && (await ls()).find(p => p.name === 'hold')?.status === 'running')
+    await until('hold listening', async () => (await rowOf('hold'))?.detail.includes(`:${port}`) && (await ls()).find(p => p.name === 'hold')?.status === 'running')
     const refused = await cli(['proc', 'start', 'late'])
     assert.notEqual(refused.code, 0, 'the port is taken: tetherd refuses the start')
     assert.match(refused.stderr + refused.stdout, /ocupada|declarada/)
@@ -132,8 +132,8 @@ test('Processos M5: groups by owner, port conflict as a request, the problem det
     assert.match(shell.summary, /^1 rodando/)
     assert.deepEqual(shell.rows.map(r => r.name).sort(), ['hold', 'late'])
     const hold = (await rowOf('hold'))!
-    assert.ok(hold.facts.startsWith(`:${port} · `), hold.facts)
-    assert.match(hold.facts, / · até \d\d:\d\d$/)
+    assert.ok(hold.detail.startsWith(`:${port} · `), hold.detail)
+    assert.match(hold.detail, / · até \d\d:\d\d$/)
     assert.equal(hold.dot, 'live')
     await shot('list')
 
@@ -193,7 +193,7 @@ test('Processos M5: groups by owner, port conflict as a request, the problem det
     // ---- a process' detail: the ficha ----
     await win.keyboard.press('Escape')
     await until('back in the list', async () => (await pad()).mode === 'list')
-    await win.locator(`${PAD} .pr-r[data-proc="kai-web"] .pr-name`).click()
+    await win.locator(`${PAD} .rpad-row[data-key="r:kai-web"] .rpad-title`).click()
     const ficha = await until('the ficha', async () => { const p = await pad(); return p.mode === 'detail' && p.ficha ? p.ficha : undefined })
     assert.match(ficha, /^Dono kai Prazo até \d\d:\d\d/)
     assert.match(ficha, /Quem precisa ninguém declarou/)

@@ -17,8 +17,6 @@ export const OLD_AFTER_MS = 7 * DAY
 export const EMPTY_TEXT = 'Nenhum processo. Quando um agente iniciar um pelo Tether, ele aparece aqui.'
 /** The list when nothing runs but stopped ones wait in Fechados (the footer). */
 export const EMPTY_OPEN_TEXT = 'Nenhum processo aberto agora. Os parados estão em Fechados, no rodapé.'
-/** "Esquecer" is a delete into the person's reserve (the Lixeira): history and logs stay until it expires or she empties it. */
-export const FORGET_CONFIRM = 'Esquecer manda para a lixeira (dá para restaurar até expirar).'
 export const NO_OUTPUT = (name: string): string => `sem saída em memória; use \`tether proc logs ${name}\``
 export const FORGOTTEN = 'processo esquecido'
 export const HOLD_DURATION = '15m'
@@ -199,21 +197,30 @@ export function rowActions(p: Pick<ProcState, 'status'>): RowAction[] {
   return isLive(p) ? ['output', 'restart', 'stop'] : ['output', 'start']
 }
 
-export type MenuAction = 'copy-command' | 'history' | 'pane' | 'hold' | 'release' | 'forget'
+export type MenuAction = 'copy-command' | 'history' | 'pane' | 'hold' | 'release'
 export const MENU_LABELS: Record<MenuAction, string> = {
-  'copy-command': 'Copiar comando', history: 'Histórico', pane: 'Abrir em guia', hold: 'Segurar por 15 min', release: 'Soltar', forget: 'Esquecer',
+  'copy-command': 'Copiar comando', history: 'Histórico', pane: 'Abrir em guia', hold: 'Segurar por 15 min', release: 'Soltar',
 }
 
 /** The person holds it (a use declared from the app). */
 export const heldByPerson = (p: Pick<ProcState, 'uses'>): boolean => (p.uses ?? []).some(u => u.by.kind === 'app')
 
-/** The "⋯" items: copy the command, the history, the output as a tab, hold (or let go of) the person's use, forget (only stopped). */
+/** The "⋯" items: copy the command, the history, the output as a tab, hold (or let go of) the person's use. */
 export function menuActions(p: ProcState): MenuAction[] {
   return [
     'copy-command', 'history', 'pane',
     ...(isLive(p) ? [heldByPerson(p) ? 'release' as const : 'hold' as const] : heldByPerson(p) ? ['release' as const] : []),
-    ...(isLive(p) ? [] : ['forget' as const]),
   ]
+}
+
+/** Another agent uses it now (a use) or declared it needs it (the card's `needs`): closing it asks, cleaning never touches it. */
+export const isNeeded = (p: Pick<ProcState, 'status' | 'card' | 'uses'>): boolean =>
+  isLive(p) && ((p.card.needs?.length ?? 0) > 0 || othersUses(p).length > 0)
+
+/** The run's lease ran out (tetherd stops it on its own soon): the pad counts it among the abandoned. */
+export const leaseExpired = (p: Pick<ProcState, 'status' | 'lease'>, now: number): boolean => {
+  const until = p.lease?.until ? Date.parse(p.lease.until) : NaN
+  return isLive(p) && Number.isFinite(until) && until < now
 }
 
 /** The command line, each argument with a space or a quote quoted. */

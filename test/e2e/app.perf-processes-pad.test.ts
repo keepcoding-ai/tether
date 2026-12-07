@@ -4,12 +4,12 @@
 // The list shows only what is open (the running one); the 2,000 stopped ones live in the closed view (the footer's
 // "Fechados"), a virtual list of its own. The checks are COUNTS per gesture, independent of the machine:
 //   A. the closed view: rows in its DOM ≤ 2 × the rows its viewport shows, at the top, the middle and the end, each with
-//      its own actions (Saída, Religar, ✕);
+//      its own actions (Saída, ↺, ✕);
 //   B. one event on one stopped process in view (`proc note`): one row rebound, none created, and the document's changes
 //      inside the closed view all fall in that row;
-//   C. a memory sample of the running process changes only its memory cell: the mold hands that one row its new size (the
-//      record's `bytes`), the row's per-cell diff writes the memory text and nothing else in the document moves;
-//   D. the minute's clock writes only the time cells whose text changed, of rows in view, and rebinds no row.
+//   C. a memory sample of the running process changes only its value cell: the mold hands that one row its new size (the
+//      record's `bytes`), the row's per-cell diff writes the memory text and nothing else in the document moves (the row has no
+//      clock: its second line is written when its record changes, not by the minute).
 // Times (the pad's first fill, the gestures) are printed, never asserted.
 // Run: TETHER_TEST_EXTENSIONS=1 node app/build.mjs && node --test test/e2e/app.perf-processes-pad.test.ts
 import { test } from 'node:test'
@@ -26,14 +26,13 @@ import { cleanEnv, daemonMain, launchHidden, pidAlive, root, sleep } from './bro
 
 type Stats = { renders: number; created: number; bound: number; moved: number; released: number }
 type View = { mode: string; rows: number; visible: number; scrollTop: number; expanded: string[]; header: string; footer: string; closed: number; closedRows: number; closedVisible: number; closedScrollTop: number; stats: Stats }
-type PadSnap = { visible: boolean; groups: { id: string; rows: { name: string; memory: string; when: string; actions: string[] }[] }[]; clock: { ticks: number; written: number }; rowBars: number; stats: View }
+type PadSnap = { visible: boolean; groups: { id: string; rows: { name: string; memory: string; detail: string; actions: string[] }[] }[]; rowBars: number; stats: View }
 declare const window: {
   __tether: {
     connection(): { connected: boolean; pid?: number } | undefined
     processesPad(reset?: boolean): PadSnap | null
     processesOpenPad(): void
     processesPadExpand(owner?: string): void
-    processesPadTick(aheadMs?: number): void
   }
 }
 declare const document: { querySelector(s: string): unknown; querySelectorAll(s: string): ArrayLike<unknown> }
@@ -109,7 +108,7 @@ test('perf: the Processos pad with 2,000 processes holds the rows in view, and o
     daemons.push(await claim((await win.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 900))
     const pad = async (reset = false): Promise<PadSnap> => (await win.evaluate(r => window.__tether.processesPad(r), reset))!
-    /** Records the list's document changes until `stop()`: for each, the process of its row and whether it fell in a memory or a time cell. */
+    /** Records the list's document changes until `stop()`: for each, the process of its row and whether it fell in a memory cell. */
     const watch = async (sel = SCROLLER): Promise<void> => win.evaluate(sel => {
       const w = window as unknown as { __benchMut?: { proc: string; cell: string }[]; __benchObs?: { disconnect(): void } }
       w.__benchMut = []
@@ -117,7 +116,7 @@ test('perf: the Processos pad with 2,000 processes holds the rows in view, and o
         for (const r of records) {
           const t = r.target as { nodeType: number; parentElement: { closest(s: string): { dataset: Record<string, string> } | null } | null; closest?(s: string): { dataset: Record<string, string> } | null }
           const elx = t.nodeType === 1 ? t as unknown as { closest(s: string): { dataset: Record<string, string> } | null } : t.parentElement
-          const cell = elx?.closest('[data-role="memory"], .rpad-group .rpad-summary') ? 'memory' : elx?.closest('[data-role="when"]') ? 'when' : 'other'
+          const cell = elx?.closest('.rpad-state, .rpad-group .rpad-summary') ? 'memory' : 'other'
           w.__benchMut!.push({ proc: elx?.closest('.rpad-row')?.dataset.key ?? '(list)', cell })
         }
       })
@@ -162,25 +161,6 @@ test('perf: the Processos pad with 2,000 processes holds the rows in view, and o
     assert.ok(v.stats.stats.bound <= memMuts.length, `a sample binds its own row only (${v.stats.stats.bound} binds for ${memMuts.length} samples)`)
     assert.equal(v.stats.stats.created, 0)
 
-    // ---- D. the minute's clock a day later: time cells only, no rebind ----
-    await pad(true)
-    const clock0 = (await pad()).clock
-    await watch()
-    t0 = Date.now()
-    await win.evaluate(() => window.__tether.processesPadTick(86_400_000))
-    muts = await stop()
-    v = await pad()
-    const written = v.clock.written - clock0.written
-    const notTime = muts.filter(m => m.cell !== 'when')
-    console.log(`clock a day later: ${Date.now() - t0} ms; ${written} time cells written of ${v.stats.rows} rows in the DOM; rows bound ${v.stats.stats.bound}`)
-    assert.ok(written >= 0 && written <= v.stats.rows, `the clock writes the time cells of rows in the DOM only (${written})`)
-    assert.deepEqual(notTime, [], 'the clock touches the time cells only')
-    assert.equal(v.stats.stats.bound, 0, 'the clock rebinds no row')
-    await win.evaluate(() => window.__tether.processesPadTick(86_400_000))
-    const again = (await pad()).clock.written - v.clock.written
-    console.log(`the same minute again: ${again} cells written`)
-    assert.equal(again, 0, 'the same text is not written again')
-
     // ---- A. the closed view: the DOM holds the rows in view, each with its actions ----
     t0 = Date.now()
     await win.locator(`${PAD} .rpad-foot-label`).click()
@@ -193,7 +173,7 @@ test('perf: the Processos pad with 2,000 processes holds the rows in view, and o
       const dom = await win.locator(`${CLOSED} .rpad-row`).count()
       assert.ok(dom <= 2 * x.stats.closedVisible, `${where}: the document holds ${dom} rows`)
       const acts = await win.evaluate(sel => Array.from(document.querySelectorAll(`${sel} .rpad-row`)).map(r => Array.from((r as { querySelectorAll(s: string): ArrayLike<{ dataset: Record<string, string> }> }).querySelectorAll('button[data-act]')).map(b => b.dataset.act).join(',')), CLOSED)
-      assert.ok(acts.length > 0 && acts.every(a => a === 'output,start,remove'), `${where}: every closed row has Saída, Religar and ✕ (${JSON.stringify(acts.slice(0, 3))})`)
+      assert.ok(acts.length > 0 && acts.every(a => a === 'output,reopen,remove'), `${where}: every closed row has Saída, ↺ and ✕ (${JSON.stringify(acts.slice(0, 3))})`)
     }
     await check(v, 'top')
     for (const where of ['middle', 'end'] as const) {

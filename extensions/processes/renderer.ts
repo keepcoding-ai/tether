@@ -1,22 +1,23 @@
 // The processes extension's renderer side: the pad "Processos" (pad.ts, on the agent-resources mold) and the `process` pane.
 // The pad lists tetherd's background processes by agent, with "Pedem atenção" (unseen notices) first; a row shows the state
 // and time, ports as links, memory, who started it and who uses it, the ficha, and its actions in view (watch, restart, stop,
-// start) and the "⋯" (copy the command, the history, the output as a tab, hold or let go, forget into the Lixeira); its icon
+// start) and the "⋯" (restart, copy the command, the history, the output as a tab, hold or let go); its icon
 // counts only what asks for attention, cleared when the person opens the process. "Portas" shows who listens where. Looking
 // never acts: opening, hovering, switching views, the "⋯", the detail and the output pane change no process; every effect
 // comes from a labelled button. A stop or restart that others' uses refuse asks in the core's dialog (waiting is the
-// default, going ahead is destructive); forgetting confirms on the row (or the card) itself.
+// default, going ahead is destructive); closing one another agent needs asks in the mold's one confirm.
 // A process seen up close (process-view.ts) is the pad's detail and the `process` pane: its card, its output live and read
 // only, and its timeline. Data lives in the core (TetherUi.procs).
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import type { ContextMenuEntry, Disposable, TetherUi } from '../../app/renderer/ext-api.ts'
 import { createActionBar } from '../../app/renderer/action-bar.ts'
+import type { RowAction as BarAction } from '../../app/renderer/resource-pad-rules.ts'
 import { openLink } from '../../app/renderer/link-open.ts'
 import type { Reply } from '../../src/daemon/protocol.ts'
 import type { ProcState } from '../../src/daemon/procs.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import {
-  ACTION_LABELS, commandLine, fichaView, FORCE_REASON, FORGET_CONFIRM, FORGOTTEN, HOLD_DURATION, HOLD_PURPOSE, inUseDialog, markOf, MENU_LABELS, menuActions,
+  ACTION_LABELS, commandLine, fichaView, FORCE_REASON, FORGOTTEN, HOLD_DURATION, HOLD_PURPOSE, inUseDialog, isLive, markOf, MENU_LABELS, menuActions,
   othersUses, rowActions, type MenuAction, type RowAction, WAIT_MS, waitingText, whenText,
 } from './proc-rules.ts'
 import { button, cardParts, el } from './card-parts.ts'
@@ -24,7 +25,6 @@ import { ATTENTION, ownerKey, YOU_LABEL } from './pad-records.ts'
 import { fichaRows } from './pad-problems.ts'
 import { fichaGrid, problemView } from './pad-problem-view.ts'
 import { ProcessPads } from './pad.ts'
-import { rowBarStats } from './pad-row-actions.ts'
 import { ProcessView, type ProcessSnapshot } from './process-view.ts'
 import { processTab } from './tab.ts'
 import { createProcessActs, processEmbeds } from './embed.ts'
@@ -47,12 +47,10 @@ export function activate(ui: TetherUi): IDisposable[] {
   const parts = cardParts({ agent: s => ui.agents.get(s), emblem: s => ui.panes.personEmblem(s), focusAgent: s => { ui.agents.focus(s) }, openUrl: url => openLink({ kind: 'external', url }) })
   const pads: ProcessPads = new ProcessPads(ui, parts, {
     act: (name, a) => { void runAction(name, a) },
-    rowEntries: name => rowEntries(name),
-    rowMenu: (x, y, opener, rows, name) => {
-      ui.menus.context(x, y, rows ?? rowEntries(name), opener, { menu: 'row', label: 'Processos: linha', strip: false, preset: true })
+    moreMenu: (name, opener, more) => {
+      const at = opener.getBoundingClientRect()
+      ui.menus.context(at.left, at.bottom, moreEntries(name, more), opener, { menu: 'row', label: 'Processos: linha', strip: false, preset: true })
     },
-    forget: name => { void forget(name) },
-    cancelForget: name => { pads.rowOf(name).confirmForget = false; pads.touch(name) },
     detail: (name, host, timeline) => {
       // Looking at the process is the look that clears the notice: the row leaves "Pedem atenção" for its agent's group.
       if (ui.procs.get(name)?.attention) void ui.procs.seen(name)
@@ -125,23 +123,11 @@ export function activate(ui: TetherUi): IDisposable[] {
       case 'pane': openOutput(name, false); return
       case 'hold': showError(name, await ui.procs.use(name, HOLD_DURATION, HOLD_PURPOSE)); return
       case 'release': showError(name, await ui.procs.release(name)); return
-      case 'forget': pads.rowOf(name).confirmForget = true; pads.touch(name); return
     }
   }
 
-  /** "Esquecer": the process goes to the Lixeira (tetherd's `proc rm` as the person); the reserve gives it back until it expires. */
-  async function forget(name: string): Promise<void> {
-    const row = pads.rowOf(name)
-    row.confirmForget = false
-    row.busy = true
-    pads.touch(name)
-    try {
-      showError(name, await ui.procs.forget(name))
-    } finally { row.busy = false; if (ui.procs.get(name)) pads.touch(name) }
-  }
-
   const MENU_ICONS: Record<MenuAction, string> = {
-    'copy-command': 'copy', history: 'clock-counter-clockwise', pane: 'arrow-square-out', hold: 'push-pin', release: 'push-pin-fill', forget: 'trash',
+    'copy-command': 'copy', history: 'clock-counter-clockwise', pane: 'arrow-square-out', hold: 'push-pin', release: 'push-pin-fill',
   }
   /** The "⋯" rows of a process: a tab offers no "Histórico" (its own timeline button) nor "Abrir em guia" (it is the tab). */
   const menuEntries = (p: ProcState, where: 'row' | Where): ContextMenuEntry[] => menuActions(p)
@@ -151,7 +137,6 @@ export function activate(ui: TetherUi): IDisposable[] {
       id: `processes.${a === 'release' ? 'hold' : a}`,
       icon: MENU_ICONS[a],
       label: MENU_LABELS[a],
-      ...(a === 'forget' ? { danger: true } : {}),
       run: () => { void runMenu(p.name, a, where) },
     }))
 
@@ -159,17 +144,18 @@ export function activate(ui: TetherUi): IDisposable[] {
   const CARD_SURFACE = 'ext:processes:card'
   const ACTION_ICONS: Record<RowAction, string> = { output: 'terminal-window', restart: 'arrow-clockwise', stop: 'stop-circle', start: 'play' }
 
-  /** A row's labelled actions as its bar's rows (pinned as texts; stop in danger), then the "⋯" rows; busy: not pressable. */
-  function rowEntries(name: string): ContextMenuEntry[] {
+  /** The row's "⋯": what the bar had no room for (narrow, or the person's pins), Reiniciar of a running one, then the menu's rows. */
+  function moreEntries(name: string, more: readonly BarAction[]): ContextMenuEntry[] {
     const p = ui.procs.get(name)
     if (!p) return []
     const busy = !!pads.row(name)?.busy
-    const acts: ContextMenuEntry[] = rowActions(p).map(a => ({
-      id: `processes.${a}`, icon: ACTION_ICONS[a], label: ACTION_LABELS[a], pin: 'primary' as const,
-      ...(a === 'stop' ? { danger: true } : {}), ...(busy ? { disabled: true } : {}),
-      run: () => { void runAction(name, a) },
+    const own: ContextMenuEntry[] = more.filter(a => a.id === 'output' || a.id === 'start').map(a => ({
+      id: `processes.${a.id}`, icon: a.icon, label: a.tip, ...(busy ? { disabled: true } : {}), run: () => { void runAction(name, a.id as RowAction) },
     }))
-    return [...acts, 'sep', ...menuEntries(p, 'row')]
+    const restart: ContextMenuEntry[] = isLive(p) && p.status === 'running'
+      ? [{ id: 'processes.restart', icon: ACTION_ICONS.restart, label: ACTION_LABELS.restart, ...(busy ? { disabled: true } : {}), run: () => { void runAction(name, 'restart') } }]
+      : []
+    return [...own, ...restart, ...(own.length || restart.length ? ['sep' as const] : []), ...menuEntries(p, 'row')]
   }
 
   /** The card's labelled actions as the bar's rows (pinned as texts; stop in danger), then the menu's rows. */
@@ -188,13 +174,6 @@ export function activate(ui: TetherUi): IDisposable[] {
   /** The card's action bar, or its forget confirmation; what it returns is disposed at the card's next paint. */
   function cardActions(p: ProcState, where: Where, sink: Disposable[]): HTMLElement {
     const box = el('div', 'pr-actions')
-    if (pads.row(p.name)?.confirmForget) {
-      box.dataset.role = 'confirm'
-      box.append(el('span', 'pr-confirm', FORGET_CONFIRM),
-        button('pr-btn danger', MENU_LABELS.forget, () => { void forget(p.name) }),
-        button('pr-btn', 'Cancelar', () => { pads.rowOf(p.name).confirmForget = false; pads.touch(p.name) }))
-      return box
-    }
     const bar = createActionBar({
       entries: () => barEntries(p, where),
       label: `Ações de ${p.name}`,
@@ -360,23 +339,25 @@ export function activate(ui: TetherUi): IDisposable[] {
         })
         continue
       }
-      const box = r.querySelector<HTMLElement>('.pr-r')
-      if (!box) continue
-      const status = box.querySelector<HTMLElement>('.pr-status')
+      if (!key.startsWith('r:')) continue
+      const name = key.slice(2)
+      const p = ui.procs.get(name)
+      const state = pads.row(name)
+      const detail = text(r.querySelector('.rpad-sub'))
       if (!groups.length) {
         // Scrolled past its group's header: the rows in view still belong to it (the header is just out of the DOM).
-        const owner = ownerOf.get(box.dataset.proc ?? '') ?? ''
+        const owner = ownerOf.get(name) ?? ''
         groups.push({ id: owner === ATTENTION ? 'attention' : owner, owner, title: '', summary: '', collapsed: false, count: counts.get(owner) ?? 0, agentLink: false, rows: [] })
       }
       groups.at(-1)!.rows.push({
-        name: box.dataset.proc ?? '', status: box.dataset.status ?? '', title: box.title, state: r.dataset.state ?? '',
-        memory: text(box.querySelector('[data-role="memory"]')), problem: text(box.querySelector('[data-role="problem"]')), dot: box.querySelector<HTMLElement>('.pr-mark')?.dataset.mark ?? '', suggest: text(box.querySelector('[data-role="free-memory"]')),
-        when: text(box.querySelector('[data-role="when"]')), facts: text(box.querySelector('[data-role="facts"]')), people: text(box.querySelector('[data-role="people"]')),
-        purpose: text(box.querySelector('[data-role="purpose"]')), ficha: text(box.querySelector('[data-role="ficha"]')),
-        error: status?.dataset.role === 'error' ? text(status) : '', waiting: status?.dataset.role === 'waiting' ? text(status) : '',
-        failed: status?.dataset.role === 'failed' ? text(status) : '',
-        actions: box.querySelector<HTMLElement>('.pr-acts > .action-bar')?.hidden ? [] : [...box.querySelectorAll<HTMLButtonElement>('.pr-acts > .action-bar > button')].filter(b => !b.hidden).map(b => (b.dataset.action === 'more' ? 'more' : b.dataset.label ?? b.textContent ?? '')),
-        confirm: box.querySelector<HTMLElement>('[data-role="confirm"]')?.hidden === false ? text(box.querySelector('[data-role="confirm"] .pr-confirm')) : '',
+        name, status: p?.status ?? '', title: p?.card.description ?? p?.card.purpose ?? '', state: r.dataset.state ?? '', use: r.dataset.use ?? '',
+        memory: text(r.querySelector('.rpad-state .rpad-badge')), dot: r.querySelector<HTMLElement>('.rpad-amark')?.dataset.mark ?? '',
+        // The second line: ports · lease · purpose (a stopped one: how it went down); the open problem leads it ('⚠ porta').
+        detail, problem: detail.startsWith('⚠ ') ? detail.slice(2).split(' · ')[0]! : '',
+        error: state?.error ?? '', waiting: state?.waitingUntil ? detail : '', failed: p?.status === 'failed' && p.error ? detail : '',
+        // The icons in view (the mold's close is 'resource.close'), their tips, and the ⋯ last.
+        actions: [...r.querySelectorAll<HTMLButtonElement>('.rpad-rbar > button')].map(b => b.dataset.ract ?? ''),
+        tips: [...r.querySelectorAll<HTMLButtonElement>('.rpad-rbar > button')].map(b => b.title),
       })
     }
     const sys = root.querySelector<HTMLElement>('[data-role="sysmem"]')
@@ -407,13 +388,12 @@ export function activate(ui: TetherUi): IDisposable[] {
       ficha: [...root.querySelectorAll('[data-role="ficha-grid"] > span')].map(e => text(e)).join(' '),
       groups,
       ports: [...root.querySelectorAll<HTMLElement>('.pr-port-row')].map(r => ({ port: Number(r.dataset.port), listening: r.dataset.listening === 'true', who: text(r.querySelector('[data-role="who"]')), declared: text(r.querySelector('.pr-declared')) })),
-      clock: { ...pads.clockStats },
-      rowBars: rowBarStats.live,
+      rowBars: root.querySelectorAll('.rpad-list .rpad-rbar').length,
+      undo: pad.mold.undoText() ?? '',
       stats: view,
     }
   })
   ui.test.expose('processesPadExpand', (owner?: string) => { pads.expandAll(owner) })
-  ui.test.expose('processesPadTick', (aheadMs = 0) => pads.tick(Date.now() + aheadMs))
   ui.test.expose('processesSetContext', (t?: string) => { pads.shown()?.setContextText(t) })
   ui.test.expose('processesOpenPad', () => { ui.pads.open(PAD_ID) })
   ui.test.expose('processesMenuRun', (name: string, action: MenuAction) => { void runMenu(name, action, 'row') })
