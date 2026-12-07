@@ -28,7 +28,9 @@ import { Chooser, type ChooserHost, type ChooserSnapshot, type ChooserState } fr
 import { CommandPalette, type PaletteModeProvider } from './palette.ts'
 import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-open.ts'
 import type { PaletteMode } from './palette-rules.ts'
-import { beginPaneDrag, type Desk, deskHolding, type DeskHost, placeStats, transferFrame, transferPanel } from './desk.ts'
+import { beginPaneDrag, boardAct, type BoardAct, type Desk, deskHolding, type DeskHost, placeStats, transferFrame, transferPanel } from './desk.ts'
+import { boardEscape } from './board-rules.ts'
+import { boardStats } from './boards.ts'
 import { DeskSet } from './desk-set.ts'
 import { personBirth, rememberedDesk } from './person-desk-rules.ts'
 import { mergeFolders, mergeProfiles, suggestFolder, suggestNoteDestination, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
@@ -731,7 +733,10 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => 
           group: () => { const sub = padSubmenu(scope.padId); return sub ? toExtEntries([sub]).find((e): e is ContextMenuItem => e !== 'sep') : undefined },
           onModeChange: changed => sidebars ? sidebars.onModeChange(id => { if (id === scope.padId) changed() }) : () => {},
           close: () => { sidebars?.toggle(scope.padId, false) },
-        } } : {}),
+        } } : {
+          // A desk's or the drawer's strip: the board's pins (collapse, maximize; boards.ts).
+          board: { act: (dockId, groupId, act) => { boardAct(dockId, groupId, act) }, peek: boardPeek },
+        }),
       }),
       createWatermarkComponent: () => {
         // A system desk whose extension drew its own empty state shows that instead of the generic text.
@@ -2154,6 +2159,34 @@ async function quickShell(): Promise<void> {
 }
 
 /** Something up that owns Esc: a dialog, a menu, an editor field. */
+/** Acts on the board of a pane's group (the palette's frame commands), in the desk or drawer that holds it. */
+function actOnBoardOf(paneId: string, act: BoardAct): void {
+  const frame = deskHolding(paneId)?.frameOf(paneId)
+  const panel = frame?.dock.getPanel(paneId)
+  if (frame && panel) boardAct(frame.dock.id, panel.group.id, act)
+}
+
+/** The short line of a collapsed board: what its panes ask for (waiting, done, messages), each once, at most two. */
+function boardPeek(ids: readonly string[]): string | undefined {
+  const lines: string[] = []
+  for (const id of ids) {
+    const s = slots.get(id)
+    for (const l of attentionLines(s?.attention, seals.messages(id), s?.attentionHeld)) if (!lines.includes(l)) lines.push(l)
+    if (lines.length >= 2) break
+  }
+  return lines.length ? lines.slice(0, 2).join(' · ') : undefined
+}
+
+/** Esc outside a terminal (nothing else took it) restores the desk whose board is maximized: the visible one. */
+function boardEscapeOutside(ev: KeyboardEvent): void {
+  if (ev.key !== 'Escape') return
+  const desk = currentDesk()
+  const inTerminal = !!(ev.target as Element | null)?.closest?.('.xterm')
+  if (!boardEscape({ maximized: desk.boards.hasMaximized, defaultPrevented: ev.defaultPrevented, inTerminal, modifiers: ev.ctrlKey || ev.altKey || ev.shiftKey || ev.metaKey, blocked: escBlocked() })) return
+  ev.preventDefault()
+  desk.boards.exitMaximized()
+}
+
 function escBlocked(): boolean {
   return dialogOpen() || manager.open || themeDialog.open
     || document.querySelector('dialog[open], #ctx-menu, #desk-colors, input.desk-rename') !== null
@@ -5734,6 +5767,7 @@ const commandHost: CommandHost = {
   copyFolder: id => { const f = liveTypeOf(paneTypes, id)?.folderOf?.(id); if (f) window.tether.writeClipboard(f); else if (slots.has(id)) copyFolder(id) },
   openFolder: id => { const f = liveTypeOf(paneTypes, id)?.folderOf?.(id); if (f) void window.tether.openPath(f); else if (slots.has(id)) openFolder(id) },
   movePane: id => { void openMove(id) },
+  toggleBoard: (id, what) => { actOnBoardOf(id, what === 'collapse' ? 'toggle-collapse' : 'toggle-maximize') },
   closePane: id => { void closePanel(id) },
   createDesk: side => { createBlankDesk(side) },
   cycleDesk: step => desks.switchTo(cycleDesk(desks.desks.filter(d => !d.asleep || d.id === desks.activeDeskId), desks.isSystem(desks.activeDeskId) ? desks.returnDeskId : desks.activeDeskId, step)),
@@ -6199,6 +6233,8 @@ function setupUi(): void {
     if (ev.key !== 'Escape' || ev.defaultPrevented || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.metaKey) return
     if (builderEscape()) ev.preventDefault()
   })
+  // After the drawer, the card and the builder: Esc restores the desk of a maximized board.
+  document.addEventListener('keydown', boardEscapeOutside)
   // A pending prefix does not survive a click or the window losing the focus.
   document.addEventListener('mousedown', () => { if (dispatcher.waiting) { dispatcher.cancel(); pill.hide() } }, true)
   window.addEventListener('blur', () => { dispatcher.cancel(); pill.hide() })
@@ -6381,6 +6417,8 @@ declare global {
       commands(): { id: string; title: string; hint: string; available: boolean }[]
       /** Runs a command by id, as the CLI will (`tether run <id>`). */
       runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
+      /** Passes over a desk's boards and their constraint writes since the start (boards.ts boardStats). */
+      boardStats(): { passes: number; writes: number }
       /** TetherUi `panes.peek`, and the card's state: open, the slot it shows, whether its terminal is the routed one. */
       peek(slotId: string): void
       peekState(): {
@@ -6620,6 +6658,7 @@ function setupTestHooks(): void {
     moveFrameFromDrawer,
     commands: () => { const ctx = commandContext(); return commands.all().map(c => ({ id: c.id, title: c.title, hint: commands.hint(c), available: commands.isAvailable(c, ctx) })) },
     runCommand: id => commands.run(id, 'cli'),
+    boardStats: () => ({ ...boardStats }),
     peek: slotId => peek(slotId),
     peekState: () => {
       const slotId = peekCard?.slotId

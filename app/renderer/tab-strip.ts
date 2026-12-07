@@ -15,6 +15,12 @@
 // the X that closes the pad. There the room is shared by another rule (pad-tabs-rules.ts): the tabs shrink, the pins give
 // way, and only then tabs leave to the "+N", from the end to the start; one read of the widths and one write per pass,
 // and no pass at all while the pad is out of view.
+//
+// The board's pins (`TabStripHost.board`, a desk's or the drawer's strips, never a pad's): collapse and maximize stand right
+// before the "⋯" (boards.ts does the work; desk.ts boardAct). A collapsed board's strip shows only the active tab, the
+// rest in the "+N", a short line of what asks for attention, and its whole end; a click on it opens the board, and its
+// strip is underlined when a pane in it asks for attention. A double click on the strip's empty space maximizes the board
+// (or restores the desk).
 import type { IDockviewGroupPanel, IDockviewPanel, IGroupHeaderProps, IHeaderActionsRenderer } from 'dockview-core'
 import { barStats, createActionBar, type ActionBar } from './action-bar.ts'
 import type { ContextMenuEntry, ContextMenuItem, ContextMenuRow } from './ext-api.ts'
@@ -23,6 +29,8 @@ import { detailsLabel, detailsOpen } from './pane-details.ts'
 import { shortcutHint } from './shortcuts.ts'
 import { PAD_TAB_MIN, padPinsRoom, padTabsPlan, type PadTabsPlan } from './pad-tabs-rules.ts'
 import { aloneTab, fitTabs, hiddenTabs, pickIndex, touchTab } from './tab-strip-rules.ts'
+import { boardViewOf, onBoardChange } from './boards.ts'
+import type { BoardAct } from './desk.ts'
 
 /** One hidden tab as the "+N" lists it. */
 export interface HiddenTab { id: string; icon: IconName; label: string; attention: boolean; busy?: boolean }
@@ -52,7 +60,23 @@ export interface TabStripHost {
   previewSide(id: string): void
   /** The strip is the bar of a pad that holds panes: see the head of this file. */
   pad?: PadBarHost
+  /** The board's pins (collapse, maximize): a desk's or the drawer's strip; never with `pad`. */
+  board?: BoardHost
 }
+
+/** What the board's pins act through. */
+export interface BoardHost {
+  /** Acts on the board of group `groupId` of the dockview `dockId` (desk.ts boardAct). */
+  act(dockId: string, groupId: string, act: BoardAct): void
+  /** The short line a collapsed board shows of what its panes ask (none: only the tab). */
+  peek(ids: readonly string[]): string | undefined
+}
+
+/** The titles of the board's pins. */
+export const BOARD_COLLAPSE_LABEL = 'Recolher quadro'
+export const BOARD_EXPAND_LABEL = 'Expandir quadro'
+export const BOARD_MAXIMIZE_LABEL = 'Maximizar quadro'
+export const BOARD_RESTORE_LABEL = 'Restaurar a mesa'
 
 /** What a pad gives the strip that is its bar. */
 export interface PadBarHost {
@@ -146,6 +170,15 @@ export class TabStripActions implements IHeaderActionsRenderer {
   private padPlan: PadTabsPlan | undefined
   /** Counts the bar's redraws (new buttons: the pins must be fitted again). */
   private barGen = 0
+  // ---- the board (host.board) ----
+  private readonly boardCollapse: HTMLButtonElement | undefined
+  private readonly boardMax: HTMLButtonElement | undefined
+  /** The short line of a collapsed board. */
+  private readonly peekLine: HTMLElement | undefined
+  private readonly peekText = document.createTextNode('')
+  /** What the pins last showed. */
+  private boardKey = ''
+  private dockId = ''
 
   private readonly host: TabStripHost
 
@@ -166,6 +199,20 @@ export class TabStripActions implements IHeaderActionsRenderer {
     this.sleep.className = 'tab-more tab-sleep'; this.sleep.dataset.action = 'asleep'; this.sleep.hidden = true
     this.sleep.type = 'button'; this.sleep.setAttribute('aria-haspopup', 'menu'); this.sleep.setAttribute('aria-expanded', 'false')
     this.sleep.append(icon('moon'), this.sleepCount)
+    if (host.board) {
+      const pin = (action: string): HTMLButtonElement => {
+        const b = document.createElement('button')
+        b.type = 'button'; b.className = 'ab-act tab-act board-pin'; b.dataset.action = action
+        b.addEventListener('click', ev => { ev.stopPropagation(); this.boardAct(action === 'board-collapse' ? 'toggle-collapse' : 'toggle-maximize') })
+        return b
+      }
+      this.boardCollapse = pin('board-collapse')
+      this.boardMax = pin('board-maximize')
+      this.peekLine = document.createElement('span')
+      this.peekLine.className = 'board-peek'
+      this.peekLine.hidden = true
+      this.peekLine.append(this.peekText)
+    }
     this.bar = createActionBar({
       entries: () => this.barEntries(),
       label: 'Ações do painel',
@@ -174,9 +221,14 @@ export class TabStripActions implements IHeaderActionsRenderer {
       // In a pad the "⋯" is the pad's too: the same pair, rule before it included, as every pad's bar (styles.css .pad-more).
       moreClass: host.pad ? 'tab-act pad-more' : 'tab-act',
       actions: { 'note.open-preview-side': 'md-preview-side', 'pane.details': 'status-bar' },
+      ...(this.boardCollapse && this.boardMax ? { beforeMore: [this.boardCollapse, this.boardMax] } : {}),
       openMenu: (x, y, opener, rows) => {
         const id = this.activeId()
-        if (id) this.host.paneMenu(id, x, y, opener, rows, !rows && this.plusOut ? [{ id: ADD_TAB_ID, icon: 'plus', label: ADD_TAB_LABEL, hint: shortcutHint('pane.new-tab'), run: () => this.host.addTab(id) }] : undefined)
+        if (!id) return
+        // The board's two rows lead the whole menu (the same acts as the pins); then the "+" that left a pad's bar.
+        const lead: ContextMenuRow[] = rows ? [] : this.boardRows()
+        if (!rows && this.plusOut) lead.push({ id: ADD_TAB_ID, icon: 'plus', label: ADD_TAB_LABEL, hint: shortcutHint('pane.new-tab'), run: () => this.host.addTab(id) })
+        this.host.paneMenu(id, x, y, opener, rows, lead.length ? lead : undefined)
       },
       ...(host.pad ? {
         room: () => this.pinsRoom,
@@ -230,7 +282,12 @@ export class TabStripActions implements IHeaderActionsRenderer {
 
   init(params: IGroupHeaderProps): void {
     this.group = params.group
+    this.dockId = params.containerApi.id
     strips.add(this)
+    if (this.host.board) {
+      this.disposers.push(onBoardChange(params.group.element, () => { this.paintBoard(); this.measure() }))
+      this.paintBoard()
+    }
     const g = params.api
     const active = (): void => {
       const p = this.group?.activePanel
@@ -254,9 +311,61 @@ export class TabStripActions implements IHeaderActionsRenderer {
       if (!head) return
       mo.observe(head, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-attention', 'data-mark', 'data-slot', 'data-glyph'] })
       ro.observe(head)
+      if (this.host.board) this.watchBoardGestures(head)
       this.measure()
     })
     this.disposers.push(() => mo.disconnect(), () => ro.disconnect())
+  }
+
+  /** The board's gestures on the strip: a click opens a collapsed board; a double click on the empty space maximizes or restores. */
+  private watchBoardGestures(head: HTMLElement): void {
+    const onButton = (t: EventTarget | null): boolean => t instanceof Element && !!t.closest('button, .tab-actions, .tab-more')
+    const click = (ev: MouseEvent): void => {
+      if (ev.defaultPrevented || ev.button !== 0 || onButton(ev.target)) return
+      if (boardViewOf(this.group?.element).collapsed) this.boardAct('expand')
+    }
+    const dblclick = (ev: MouseEvent): void => {
+      if (ev.defaultPrevented || onButton(ev.target) || (ev.target instanceof Element && ev.target.closest('.dv-tab'))) return
+      if (boardViewOf(this.group?.element).rail) return
+      ev.preventDefault()
+      this.boardAct('toggle-maximize')
+    }
+    head.addEventListener('click', click)
+    head.addEventListener('dblclick', dblclick)
+    this.disposers.push(() => { head.removeEventListener('click', click); head.removeEventListener('dblclick', dblclick) })
+  }
+
+  /** The board's rows of the "⋯": collapse or expand (not while maximized), maximize or restore. None without a board. */
+  private boardRows(): ContextMenuRow[] {
+    if (!this.host.board) return []
+    const v = boardViewOf(this.group?.element)
+    const rows: ContextMenuRow[] = []
+    if (!v.maximized) rows.push({ id: 'frame.toggle-collapse', icon: v.collapsed ? 'caret-down' : 'caret-up', label: v.collapsed ? BOARD_EXPAND_LABEL : BOARD_COLLAPSE_LABEL, run: () => this.boardAct('toggle-collapse') })
+    rows.push({ id: 'frame.toggle-maximize', icon: v.maximized ? 'corners-in' : 'corners-out', label: v.maximized ? BOARD_RESTORE_LABEL : BOARD_MAXIMIZE_LABEL, ...(v.maximized ? { hint: 'Esc' } : {}), run: () => this.boardAct('toggle-maximize') })
+    return rows
+  }
+
+  private boardAct(act: BoardAct): void {
+    const g = this.group
+    if (g && this.host.board) this.host.board.act(this.dockId, g.id, act)
+  }
+
+  /** The two pins as the board is: collapse or expand (hidden while maximized), maximize or restore. Writes only what changed. */
+  private paintBoard(): void {
+    const col = this.boardCollapse
+    const max = this.boardMax
+    if (!col || !max) return
+    const v = boardViewOf(this.group?.element)
+    const key = `${v.collapsed}|${v.maximized}`
+    if (key === this.boardKey) return
+    this.boardKey = key
+    const colLabel = v.collapsed ? BOARD_EXPAND_LABEL : BOARD_COLLAPSE_LABEL
+    col.replaceChildren(icon(v.collapsed ? 'caret-down' : 'caret-up'))
+    col.title = colLabel; col.setAttribute('aria-label', colLabel)
+    col.hidden = v.maximized
+    const maxLabel = v.maximized ? BOARD_RESTORE_LABEL : BOARD_MAXIMIZE_LABEL
+    max.replaceChildren(icon(v.maximized ? 'corners-in' : 'corners-out'))
+    max.title = v.maximized ? `${maxLabel} (Esc)` : maxLabel; max.setAttribute('aria-label', maxLabel)
   }
 
   /** The hidden tabs (for tests and the "+N"). */
@@ -284,7 +393,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
 
   /** Whether a mutation record is this strip's own doing: inside its buttons, or the placing of "+N" and "+". */
   private ownMutation(r: MutationRecord): boolean {
-    const own = (n: Node): boolean => this.more.contains(n) || this.sleep.contains(n) || this.add.contains(n) || this.element.contains(n)
+    const own = (n: Node): boolean => this.more.contains(n) || this.sleep.contains(n) || this.add.contains(n) || this.element.contains(n) || !!this.peekLine?.contains(n)
     if (own(r.target)) return true
     if (r.type !== 'childList') return false
     for (const n of r.addedNodes) if (!own(n)) return false
@@ -319,6 +428,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
     // dockview may wrap the tab list in a scroller (.dv-scrollable): the "+N" goes after the wrapper, never inside it.
     const row = list.parentElement?.classList.contains('dv-scrollable') ? list.parentElement : list
     if (this.more.previousElementSibling !== row || this.sleep.previousElementSibling !== this.more || this.add.previousElementSibling !== this.sleep) row.after(this.more, this.sleep, this.add)
+    if (this.peekLine && this.peekLine.previousElementSibling !== this.add) this.add.after(this.peekLine)
     const els = this.tabs(head)
     // Hibernated tabs leave the strip for the moon (the active one always shows); the rest share the room.
     const active = this.activeId()
@@ -354,11 +464,16 @@ export class TabStripActions implements IHeaderActionsRenderer {
       this.plusOut = !plan.plus
       // The "+N" shows for the first time: this pass counted a guess of its width; the next one reads it.
       if (guessed && !this.more.hidden) this.schedule()
+    } else if (this.host.board && boardViewOf(this.group?.element).collapsed) {
+      // A collapsed board: its active tab alone, the others in the "+N"; nothing to measure.
+      vis = active && order.includes(active) ? [active] : order.slice(0, 1)
+      apply(vis, vis[0])
     } else {
       const fits = (vis: readonly string[]): boolean => { apply(vis); return list.scrollWidth <= list.clientWidth + 1 }
       vis = fitTabs(order, this.activeId(), this.used, fits)
       apply(vis)
     }
+    this.paintBoardStrip(head, order)
     if (hadFocus && !this.more.hidden && document.activeElement !== this.more) this.more.focus({ preventScroll: true })
     this.hidden = hiddenTabs(order, vis)
     this.paintMore()
@@ -393,6 +508,17 @@ export class TabStripActions implements IHeaderActionsRenderer {
     this.padKey = key
     this.padPlan = padTabsPlan(order, active, room - moon - fixed - pins, w)
     return this.padPlan
+  }
+
+  /** A collapsed board: the line of what its panes ask, and the underline while one asks for attention. */
+  private paintBoardStrip(head: HTMLElement, order: readonly string[]): void {
+    if (!this.host.board || !this.peekLine) return
+    const collapsed = boardViewOf(this.group?.element).collapsed
+    const attention = collapsed && order.some(id => this.host.describe(id).attention)
+    if (head.classList.contains('board-attention') !== attention) head.classList.toggle('board-attention', attention)
+    const text = collapsed ? this.host.board.peek(order) ?? '' : ''
+    if (this.peekText.data !== text) this.peekText.data = text
+    if (this.peekLine.hidden !== !text) this.peekLine.hidden = !text
   }
 
   private paintMore(): void {

@@ -56,6 +56,8 @@ export interface ActionBarOptions {
   room?(): number
   /** The rows a pinned group opens, read when it is clicked, for a group whose rows change with no redraw of the bar. Undefined: the rows the bar last read. */
   groupRows?(id: string): ContextMenuRow[] | undefined
+  /** Buttons of the host that stand right before the "⋮", after the pins, and never give way (the board's pins of a tab strip). */
+  beforeMore?: readonly HTMLElement[]
   /** The bar was drawn again (its buttons are new): a header that sets `room` shares the room again. */
   onRefresh?(): void
 }
@@ -237,7 +239,7 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     // New buttons show whole: the marks of the last fit no longer hold (fit() sets them again when the bar is seen).
     bar.classList.remove('ab-tight')
     bar.classList.toggle('ab-spent', pins.length === 0)
-    bar.replaceChildren(...left.map(p => buttons.get(p.id)!), sp, ...right.map(p => buttons.get(p.id)!), ...(o.moreButton ? [] : [more]))
+    bar.replaceChildren(...left.map(p => buttons.get(p.id)!), sp, ...right.map(p => buttons.get(p.id)!), ...(o.beforeMore ?? []), ...(o.moreButton ? [] : [more]))
     const t3 = performance.now()
     fit()
     barStats.fitMs += performance.now() - t3
