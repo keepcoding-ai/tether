@@ -5,8 +5,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ProcCard, ProcEvent, ProcState, UseView } from '../../src/daemon/procs.ts'
 import {
-  asksAttention, chipOf, commandLine, endedAtText, EMPTY_TEXT, expiryText, fichaView, inUseDialog, markOf, memoryText, menuActions, othersUses,
-  portRowView, portViews, procBadge, rowActions, runSeparator, timelineItem, untilText, whenLine, whenText,
+  asksAttention, chipOf, commandLine, endedAtText, endedLine, EMPTY_TEXT, expiryText, fichaView, inUseDialog, markOf, memoryText, menuActions, othersUses,
+  portRowView, portViews, procBadge, rowActions, rowMarkOf, runSeparator, timelineItem, untilText, whenLine, whenText,
 } from '../../extensions/processes/proc-rules.ts'
 import { clockTime } from '../../src/daemon/proc-texts.ts'
 import { procAfarBadge } from '../../extensions/processes/proc-afar.ts'
@@ -33,6 +33,19 @@ test('attention is an UNSEEN notice, not a state; seen, the ended process is jus
   assert.deepEqual([markOf(proc('a')), markOf(proc('a', { status: 'stopping' })), markOf(proc('a', { status: 'exited', attention: true })), markOf(proc('a', { status: 'stopped' }))], ['live', 'live', 'warn', 'idle'])
   assert.match(EMPTY_TEXT, /^Nenhum processo\./)
   assert.equal(memoryText(1024), '1,0 GB')
+})
+
+test('the row dot: grey when it finished, red when it fell, the ⚠ only for an open problem; the line says how and when', () => {
+  const at = new Date(2026, 10, 11, 9, 5).toISOString()
+  const now = new Date(2026, 10, 11, 12, 0).getTime()
+  const done = proc('a', { status: 'exited', attention: true, exit: { code: 0, at, cause: 'own' } })
+  const fell = proc('a', { status: 'exited', attention: true, exit: { code: 2, at, cause: 'own' } })
+  assert.deepEqual([rowMarkOf(done, false), rowMarkOf(fell, false), rowMarkOf(proc('a', { status: 'host-lost' }), false), rowMarkOf(proc('a', { status: 'stopped' }), false), rowMarkOf(proc('a'), false)], ['ended', 'crash', 'crash', 'idle', 'live'])
+  assert.equal(rowMarkOf(done, true), 'warn', 'a real request')
+  assert.equal(endedLine(done, now), 'terminou (0) às 09:05')
+  assert.equal(endedLine(fell, now), 'caiu (2) às 09:05')
+  assert.equal(endedLine(proc('a', { status: 'host-lost' }), now), 'caiu (host)')
+  assert.equal(endedLine({ ...fell, exit: { code: 2, at: new Date(2026, 10, 10, 9, 5).toISOString(), cause: 'own' } }, now), 'caiu (2) ontem 09:05')
 })
 
 test('row texts: time since it runs, how it ended with time and code, ports as links only while they listen', () => {

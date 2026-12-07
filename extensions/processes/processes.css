@@ -40,6 +40,8 @@
 .pr-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; }
 .pr-mark[data-mark="live"]::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
 .pr-mark[data-mark="idle"]::before { content: ''; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--fg-dim); }
+.pr-mark[data-mark="ended"]::before, .pr-mark[data-mark="crash"]::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--fg-dim); }
+.pr-mark[data-mark="crash"]::before { background: var(--err); }
 .pr-mark[data-mark="warn"] { color: var(--warn); }
 .pr-mark svg { width: 13px; height: 13px; }
 .pr-sep { opacity: .6; }

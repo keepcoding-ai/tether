@@ -268,7 +268,8 @@ test('computer pad M7c: the common mold (row bar, scopes, close at the daemon, c
     await until('the Fechados', async () => { const x = await pad(); return x.view.mode === 'closed' && x.view.closedRows >= 1 })
     const notes = await win.evaluate(sel => [...document.querySelectorAll<HTMLElement>(`${sel} .rpad-closed .rpad-row .rpad-sub`)].map(e => e.textContent ?? ''), PAD)
     assert.ok(notes.some(n => /fechou ao terminar/.test(n)), `the one its agent closed: ${notes.join(' | ')}`)
-    await snap('closed')
+    assert.ok(notes.every(n => /(< 1|\d+) min/.test(n)), `every closed row keeps the session's duration: ${notes.join(' | ')}`)
+    await snap('computer-closed')
     await win.keyboard.press('Escape')
   } finally {
     if (app) await killElectron(app, root).catch(() => {})

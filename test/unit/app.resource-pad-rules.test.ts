@@ -137,6 +137,7 @@ test('closed: footer and lead texts with the retention, who closed and why, newe
   assert.equal(closedDetail(r, 'knot-m7', now), 'knot-m7 · prazo vencido · 14:02')
   assert.equal(closedDetail({ ...r, closedNote: undefined }, 'knot-m7', now), 'knot-m7 · fechado · 14:02', 'no reason known: "fechado"')
   assert.equal(closedDetail({ ...r, sub: '12 min' }, 'knot-m7', now), 'knot-m7 · 12 min · prazo vencido · 14:02', 'what it was, from the record')
+  assert.equal(closedDetail({ ...r, sub: '12 min' }, 'knot-m7', now, '5 ações · 1 min'), 'knot-m7 · 5 ações · 1 min · prazo vencido · 14:02', 'what the pad says it was takes the record\'s place')
   const list = [rec('a', 'closed', 1, 'a', 'x'), rec('b', 'closed', 9, 'b', 'y'), rec('c', 'closed', 9, 'c', 'x')]
   assert.deepEqual([...list].sort(compareClosed).map(x => x.id), ['b', 'c', 'a'], 'newest first, the id breaks the tie')
   assert.deepEqual([...idsByOwner(list)], [['x', ['a', 'c']], ['y', ['b']]])

@@ -18,6 +18,9 @@ const LIVE: readonly BarAction[] = [STOP, OUTPUT]
 const GOING: readonly BarAction[] = [OUTPUT]
 const ENDED: readonly BarAction[] = [CLOSE_ACTION, START, OUTPUT]
 
+/** Every icon the bar may show, for the quick-actions screen. */
+export const ALL_BAR_ACTIONS: readonly BarAction[] = [...new Set([...LIVE, ...ENDED])]
+
 /** The row's icons in its state (shared arrays: the mold only reads them). */
 export function barActions(p: Pick<ProcState, 'status'>): readonly BarAction[] {
   if (p.status === 'stopping') return GOING

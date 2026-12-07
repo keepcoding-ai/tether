@@ -21,6 +21,7 @@
 //     next session that turns stopped on an error, armed only while a pad shows.
 import { identityOf, ownerMarkOf, type Identity } from '../../app/renderer/agent-identity.ts'
 import { createResourcePad, type ResourcePad, type ResourcePadTestView } from '../../app/renderer/resource-pad.ts'
+import { createRowPins, type RowPins } from '../../app/renderer/resource-pad-pins.ts'
 import { icon } from '../../app/renderer/icons.ts'
 import type { ResourceRecord, RowAction } from '../../app/renderer/resource-pad-rules.ts'
 import type { ContextMenuEntry, PadHost, PadView, TetherUi } from '../../app/renderer/ext-api.ts'
@@ -601,6 +602,8 @@ class Pad implements PadView {
   readonly element = el('div', 'cu-pad')
   visible = true
   readonly mold: ResourcePad
+  /** The person's pins on the row bar (the quick-actions setting). */
+  private readonly rowPins: RowPins
   private readonly host: PadHost
   private readonly pads: ComputerPads
   private readonly head = el('div', 'cu-head')
@@ -630,6 +633,8 @@ class Pad implements PadView {
     this.liveEl.hidden = true
     this.head.append(this.liveEl, this.exportEl)
     this.thumbs = new ThumbLoader(pads, () => this.mold.element.querySelector<HTMLElement>('.rpad-list > .rpad-scroller')!)
+    this.rowPins = createRowPins('computer', 'Computador: linha', () => this.mold.restyleRows())
+    this.rowPins.note([...sessionActions({ state: 'active' }), ...sessionActions({ state: 'closed' })])
     this.mold = createResourcePad({
       adapter: pads.adapter, ownerLabel: o => pads.ownerLabel(o), ownerMark: ownerMarkOf(o => pads.ownerIdentity(o)), words: SESSION_WORDS, initial: host.state, className: 'cu-rpad',
       onStateChange: () => host.persist(),
@@ -639,6 +644,7 @@ class Pad implements PadView {
         inUse: r => r.state === 'active' && pads.holder() === r.owner,
         abandoned: r => r.state === 'closed' && r.keep === true,
         actions: sessionActions,
+        pinned: () => this.rowPins.pinned(),
         mark: sessionMark(pads, this.thumbs),
         onAction: (r, id) => { if (id === REPLAY_ACTION.id) this.mold.openDetail(r.id) },
         onMore: (r, button, more) => this.rowMenu(r, button, more),
@@ -671,6 +677,7 @@ class Pad implements PadView {
       },
       renderDetail: (r, body) => this.openReplay(r, body),
       closedActions: () => CLOSED_ACTIONS,
+      closedDetail: r => [r.sub, r.badge].filter(Boolean).join(' · ') || undefined,
       onClosedAction: r => this.mold.openDetail(r.id),
       retentionDays: () => pads.retentionDays(),
       setCrumb: c => host.setCrumb?.(c),
@@ -808,6 +815,7 @@ class Pad implements PadView {
   }
 
   dispose(): void {
+    this.rowPins.dispose()
     this.thumbs.dispose()
     this.mold.dispose()
     this.pads.remove(this)

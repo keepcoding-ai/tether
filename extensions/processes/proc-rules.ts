@@ -123,6 +123,26 @@ export function markOf(p: ProcState): 'live' | 'warn' | 'idle' {
   return isLive(p) ? 'live' : p.attention ? 'warn' : 'idle'
 }
 
+/**
+ * The pad row's dot: 'warn' (the ⚠) only for an open problem, which is a request; an end by itself is a grey dot when it finished
+ * (code 0) and a red one when it fell (a failure code, the host went down, it never started); a stopped one keeps the hollow dot.
+ */
+export type RowMark = 'live' | 'warn' | 'idle' | 'ended' | 'crash'
+export function rowMarkOf(p: ProcState, problem: boolean): RowMark {
+  if (problem) return 'warn'
+  if (isLive(p)) return 'live'
+  if (p.status === 'exited') return p.exit?.code === 0 ? 'ended' : 'crash'
+  return p.status === 'host-lost' || p.status === 'failed' ? 'crash' : 'idle'
+}
+
+/** "terminou (0) às 13:41" or "caiu (1) às 13:41" ("ontem 13:41", "há 3 dias" when older): the line of a process that ended by itself. */
+export function endedLine(p: ProcState, now = Date.now()): string {
+  const ok = p.status === 'exited' && p.exit?.code === 0
+  const code = p.status === 'host-lost' ? 'host' : typeof p.exit?.code === 'number' ? String(p.exit.code) : '?'
+  const at = p.exit?.at ? endedAtText(p.exit.at, now) : ''
+  return `${ok ? 'terminou' : 'caiu'} (${code})${at ? ` ${/^[0-9]/.test(at) ? 'às ' : ''}${at}` : ''}`
+}
+
 /** When a stopped process went down (ms), if it says. */
 const downAt = (p: Pick<ProcState, 'exit'>): number => (p.exit?.at ? Date.parse(p.exit.at) : NaN)
 

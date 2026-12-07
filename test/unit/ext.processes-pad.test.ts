@@ -167,6 +167,16 @@ describe('processes pad: the row to the management', () => {
     assert.match(detailOf(p, undefined, now, 'porta'), /^⚠ porta · :5173/)
     assert.equal(detailOf(p, { error: 'recusou' }, now), 'recusou')
   })
+  test('an ended one is grey (finished) or red (fell) and says "terminou (0) às HH:MM" / "caiu (N) às HH:MM"; the ⚠ is for a problem', () => {
+    const at = new Date(2026, 11, 6, 9, 5).toISOString()
+    const local = Date.parse(new Date(2026, 11, 6, 12, 0).toISOString())
+    const done = procRecord(proc('d', { status: 'exited', exit: { code: 0, at, cause: 'own' } }), undefined, noNames, local)
+    const fell = procRecord(proc('f', { status: 'exited', exit: { code: 3, at, cause: 'own' } }), undefined, noNames, local)
+    assert.deepEqual([factsOf(done)?.mark, factsOf(fell)?.mark], ['ended', 'crash'])
+    assert.equal(procRecord(proc('p', { status: 'exited', exit: { code: 0, at, cause: 'own' } }), undefined, noNames, local, 'porta').sub, '⚠ porta · terminou (0) às 09:05')
+    assert.equal(factsOf(procRecord(proc('p', { status: 'exited', exit: { code: 0, at, cause: 'own' } }), undefined, noNames, local, 'porta'))?.mark, 'warn')
+    assert.equal(detailOf(proc('f', { status: 'exited', exit: { code: 3, at, cause: 'own' } }), undefined, local), 'caiu (3) às 09:05')
+  })
   test('in use is running and needed; abandoned is ended, crashed or a lease that ran out', () => {
     const needed = proc('n', { card: card('n', { needs: [{ who: 'ana', what: 'e2e', at: '2026-12-06T10:00:00.000Z' }] }) })
     assert.equal(isNeeded(needed), true)
