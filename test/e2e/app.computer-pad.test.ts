@@ -148,7 +148,7 @@ test('computer pad: sessions by agent, the replay, export, release and the Lixei
     assert.equal(await win.textContent(`${PAD} .pad-head .pad-crumb-item`), 'Fechados')
     const firstKey = await win.evaluate(sel => [...document.querySelectorAll<HTMLElement>(`${sel} .rpad-closed .rpad-row`)].sort((x, y) => Number(/translateY\((\d+)px\)/.exec(x.style.transform)?.[1]) - Number(/translateY\((\d+)px\)/.exec(y.style.transform)?.[1]))[0]!.dataset.key, PAD)
     assert.equal(firstKey, `c:${seeded[0]!.id}`, 'newest first')
-    assert.match((await win.textContent(`${PAD} .rpad-row[data-key="${firstKey}"] .rpad-sub`)) ?? '', /^Sonda · 24 min · .+ · /, 'whose, how long, why, when')
+    assert.match((await win.textContent(`${PAD} .rpad-row[data-key="${firstKey}"] .rpad-sub`)) ?? '', /^Sonda · 25 ações · 2 falhas · fechou ao terminar · /, 'whose, what it did, why, when')
 
     // ---- 3. the replay of a session in the middle of the closed view, and back ----
     await win.evaluate(sel => { document.querySelector<HTMLElement>(sel)!.scrollTop = 600 }, CLOSED)
@@ -221,7 +221,7 @@ test('computer pad: sessions by agent, the replay, export, release and the Lixei
     await antigoRow.locator('.rpad-remove').click()
     await until('one of Antigo\'s sessions out', async () => (await pad()).view.closed === 42)
     const earlier = await findRow('anterior')
-    assert.match((await earlier.locator('.rpad-sub').textContent()) ?? '', /^Sonda · 2 min · anterior · /)
+    assert.match((await earlier.locator('.rpad-sub').textContent()) ?? '', /^Sonda · 3 ações · 1 falha · anterior · /)
     await earlier.hover()
     await earlier.locator('[data-act="view"]').click()
     v = await until('its replay', async () => { const x = await pad(); return x.replay && !x.replay.loading ? x : undefined })

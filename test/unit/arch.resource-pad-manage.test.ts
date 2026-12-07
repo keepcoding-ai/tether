@@ -23,7 +23,6 @@ const KNOWN: Record<string, readonly string[]> = {
   'extensions/browser/pad-rules.ts': ['word:lixeira'],
   'extensions/browser/resource-adapter.ts': ['word:lixeira'],
   'extensions/browser/tab-actions.ts': ['builder:CLOSE_TAB_SITUATION', 'builder:closeNeedsConfirm', 'builder:closeTabDialog'],
-  'extensions/computer/session-rules.ts': ['word:lixeira'],
   'extensions/processes/pad-records.ts': ['word:lixeira'],
   'extensions/processes/pad-row-actions.ts': ['class:confirm-box'],
   'extensions/processes/proc-rules.ts': ['builder:FORGET_CONFIRM', 'word:esquecer', 'word:lixeira'],

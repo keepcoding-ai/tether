@@ -2,9 +2,13 @@
 // with "Pausar" / "Retomar" on the pad's header; a card shows only while an agent holds the mouse (who, since when, doing what,
 // "Parar"); errors that left an agent stopped go to the requests strip (session-rules.ts stoppedRequests); below, the agents'
 // computer-use sessions on the resources mold
-// (app/renderer/resource-pad.ts): grouped by agent (its name goes to its pane), a row per session with its start, duration,
-// actions, failures in red, the last screen and "Exportar", "Liberar" per agent and the Lixeira (Restaurar, Esvaziar agora);
-// a session's detail is its replay (replay.ts). Rules in pad-rules.ts and session-rules.ts.
+// (app/renderer/resource-pad.ts, with its management): grouped by agent (its name goes to its pane), a row per session on the
+// 'thumb' layout (its last screen as the mark; the start above 'actions · failures · what it is doing'; the duration at the
+// end). On hover the row's bar has the red action (⏹ Parar on a live session, ✕ Fechar on one that ended) and ▶ the replay;
+// "Exportar sessão" is in the row's ⋯. A live session is in use while its agent holds the mouse (closing it asks); one that
+// ended by itself (the control went back, its lease ran out, its agent left) stays on the list as abandoned until it is closed
+// or cleaned ("Limpar N"). The close and the reopen reach the daemon (REQUEST_CLOSE, REQUEST_REOPEN: the person's end of a
+// session, sessions.ts). A session's detail is its replay (replay.ts). Rules in pad-rules.ts and session-rules.ts.
 //
 // What it costs (mind: a tela leve do tether):
 //   - the sessions are read when a pad shows (request `sessions`); an agent's action re-reads that agent's sessions only, a
@@ -17,24 +21,26 @@
 //     next session that turns stopped on an error, armed only while a pad shows.
 import { identityOf, ownerMarkOf, type Identity } from '../../app/renderer/agent-identity.ts'
 import { createResourcePad, type ResourcePad, type ResourcePadTestView } from '../../app/renderer/resource-pad.ts'
-import type { ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
+import { icon } from '../../app/renderer/icons.ts'
+import type { ResourceRecord, RowAction } from '../../app/renderer/resource-pad-rules.ts'
 import type { ContextMenuEntry, PadHost, PadView, TetherUi } from '../../app/renderer/ext-api.ts'
 import { RETENTION_KEY, retentionDaysOf, type ResourceCounts } from '../../app/shared/resource-life.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { ComputerLastAction, ComputerState, ComputerStatus } from './control.ts'
 import type { LogPage } from './journal.ts'
 import { PAD_ID } from './manifest.ts'
-import { barContext, exportedText, exportFailedText, type LiveCard, liveCard, PAD_EMPTY, PAD_EXPORT, PAD_EXPORTING, padBadge, padMenuRows, padStatus, type PadStatus, shortcutHint } from './pad-rules.ts'
+import { frameView } from './frame-rules.ts'
+import { barContext, doingText, exportedText, exportFailedText, type LiveCard, liveCard, PAD_EMPTY, PAD_EXPORT, PAD_EXPORTING, padBadge, padMenuRows, padStatus, type PadStatus, shortcutHint } from './pad-rules.ts'
 import { openReplay, type ReplayHandle, type ReplayTestView } from './replay.ts'
 import type { ComputerSession } from './sessions.ts'
 import type { PadRequest } from '../../app/renderer/resource-pad-rules.ts'
 import {
   COMPUTER_REQUEST_KINDS, type ComputerResourceService, computerAdapter, failuresText, nextStopAt, SESSION_WORDS, sessionLeaseText, sessionOfRequest,
-  readSeen, SEEN_KEY, SEEN_MAX, sessionCrumb, sessionRecord, shotKey, startText, stoppedRequests,
+  readSeen, REPLAY_ACTION, SEEN_KEY, SEEN_MAX, sessionActions, sessionCrumb, sessionListed, sessionRecord, shotKey, stoppedRequests,
 } from './session-rules.ts'
 import {
-  type ExportAnswer, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RELEASE, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME,
-  REQUEST_SESSIONS, REQUEST_SHOT, REQUEST_STATUS, type ShotAnswer,
+  type ExportAnswer, REQUEST_CLOSE, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RELEASE, REQUEST_REOPEN, REQUEST_RESOURCES, REQUEST_RESTORE,
+  REQUEST_RESUME, REQUEST_SESSIONS, REQUEST_SHOT, REQUEST_STATUS, type ShotAnswer,
 } from './wire.ts'
 
 /**
@@ -47,8 +53,6 @@ const saveSeen = (seen: ReadonlySet<string>): void => { try { localStorage.setIt
 export const SHOT_CACHE_MAX = 160
 /** Actions arrive in bursts: what they touch is read again together, this long after the first. */
 const RELOAD_DELAY_MS = 400
-/** The row of a session holds its screen: taller than the mold's default. */
-const SESSION_ROW = 44
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
@@ -73,6 +77,9 @@ export interface PadTestRow {
   failures?: string
   thumb?: string
   thumbLoaded?: boolean
+  /** The row's bar (the ids of its icons, in order) and whether it is in use / abandoned / free. */
+  bar?: string
+  use?: string
 }
 
 export interface PadTestView {
@@ -91,6 +98,8 @@ export interface PadTestView {
   empty: boolean
   exportLine: string
   view: ResourcePadTestView
+  /** The undo line's text ('' when none shows). */
+  undo: string
   rows: PadTestRow[]
   /** Screens asked of the daemon since the last reset: how many and which. */
   shots: { requests: number; keys: string[] }
@@ -109,6 +118,10 @@ export class ComputerPads {
   /** The sessions as last read (active and closed of every agent), and each agent's ids among them. */
   private readonly sessions = new Map<string, ComputerSession>()
   private readonly bySlot = new Map<string, Set<string>>()
+  /** Each agent's active session (one at a time): the row whose 'in use' follows the agent's turn, found without a scan. */
+  private readonly activeBySlot = new Map<string, string>()
+  /** The agent that held the mouse when the rows were last redrawn for it. */
+  private heldBy: string | undefined
   /** The sessions running now (state 'active'), kept per put and drop: the icon's neutral number, never a scan. */
   private running = 0
   private readonly names = new Map<string, string>()
@@ -150,6 +163,8 @@ export class ComputerPads {
       restore: async id => (await req<{ restored: boolean }>(REQUEST_RESTORE, { id })).restored,
       empty: async ids => (await req<{ emptied: string[] }>(REQUEST_EMPTY, ids ? { ids: [...ids] } : {})).emptied,
       release: async (slotId, ids) => (await req<{ released: number }>(REQUEST_RELEASE, { slotId, ids: [...ids] })).released,
+      close: async (slotId, ids) => (await req<{ closed: number }>(REQUEST_CLOSE, { slotId, ids: [...ids] })).closed,
+      reopen: async (slotId, ids) => (await req<{ reopened: number }>(REQUEST_REOPEN, { slotId, ids: [...ids] })).reopened,
     }
     this.adapter = computerAdapter(svc)
   }
@@ -189,6 +204,37 @@ export class ComputerPads {
     for (const v of this.views) v.mold.setCounts(c)
     this.stale = true
     if (this.visible()) this.scheduleReload()
+  }
+
+  /** The agent that holds the mouse now (its turn is live and the person is not using it), if any. */
+  holder(): string | undefined {
+    const st = this.state
+    if (!st || st.person.active) return undefined
+    const v = frameView(st, this.receivedAt, Date.now())
+    return v.show ? v.slotId : undefined
+  }
+
+  /** A session as the mold's record, with what the pad knows of it: whether its agent holds the mouse and what it is doing. */
+  record(s: ComputerSession, now: number): ResourceRecord {
+    return sessionRecord(s, now, { using: s.state === 'active' && this.holder() === s.slotId, doing: doingText(this.lastTool.get(s.slotId)) })
+  }
+
+  /** The turn moved to another agent (or ended): the rows of the two agents' active sessions follow, nobody else's. */
+  private refreshUse(): void {
+    const now = this.holder()
+    if (now === this.heldBy) return
+    const before = this.heldBy
+    this.heldBy = now
+    const t = Date.now()
+    for (const slot of new Set([before, now])) {
+      const s = slot ? this.sessions.get(this.activeBySlot.get(slot) ?? '') : undefined
+      if (s) { const r = this.record(s, t); for (const v of this.views) v.mold.upsert(r) }
+    }
+  }
+
+  /** A menu of the pad's rows at a point (a row's ⋯, a group's ⋯). */
+  menuAt(x: number, y: number, rows: readonly ContextMenuEntry[], opener: HTMLElement): void {
+    this.ui.menus.context(x, y, rows, opener, { menu: 'row', label: 'Computador: sessão', strip: false, preset: true })
   }
 
   status(): PadStatus { return padStatus(this.state, this.receivedAt, Date.now()) }
@@ -378,6 +424,7 @@ export class ComputerPads {
     const changed = !this.lastStatus || this.lastStatus.canResume !== s.canResume || this.lastStatus.canPause !== s.canPause
     this.lastStatus = s
     this.ui.pads.setBadge(PAD_ID, padBadge(s, this.requests.length, this.running))
+    this.refreshUse()
     for (const v of this.views) v.drawState(changed)
     clearTimeout(this.statusTimer)
     this.statusTimer = undefined
@@ -411,7 +458,7 @@ export class ComputerPads {
       for (const s of list) { ids.add(s.id); this.put(s) }
       for (const id of [...this.sessions.keys()]) if (!ids.has(id)) this.drop(id)
       this.loaded = true
-      const records = list.map(s => sessionRecord(s, now))
+      const records = list.map(s => this.record(s, now))
       for (const v of this.views) v.sync(records, ids)
       this.feedRequests()
       this.redraw()
@@ -433,7 +480,7 @@ export class ComputerPads {
         const had = new Set(this.bySlot.get(slotId) ?? [])
         const now = Date.now()
         const records: ResourceRecord[] = []
-        for (const s of list) { had.delete(s.id); this.put(s); records.push(sessionRecord(s, now)) }
+        for (const s of list) { had.delete(s.id); this.put(s); records.push(this.record(s, now)) }
         for (const id of had) this.drop(id)
         for (const v of this.views) v.syncSlot(records, had)
       }))
@@ -446,7 +493,7 @@ export class ComputerPads {
 
   private put(s: ComputerSession): void {
     if (this.sessions.get(s.id)?.state === 'active') this.running--
-    if (s.state === 'active') this.running++
+    if (s.state === 'active') { this.running++; this.activeBySlot.set(s.slotId, s.id) } else if (this.activeBySlot.get(s.slotId) === s.id) this.activeBySlot.delete(s.slotId)
     this.sessions.set(s.id, s)
     let set = this.bySlot.get(s.slotId)
     if (!set) this.bySlot.set(s.slotId, set = new Set())
@@ -459,55 +506,49 @@ export class ComputerPads {
     if (!s) return
     this.sessions.delete(id)
     if (s.state === 'active') this.running--
+    if (this.activeBySlot.get(s.slotId) === id) this.activeBySlot.delete(s.slotId)
     const set = this.bySlot.get(s.slotId)
     set?.delete(id)
     if (set && set.size === 0) this.bySlot.delete(s.slotId)
   }
 }
 
-/** The row of a session: its last screen, start and duration, actions and failures, "Exportar". */
-function sessionRow(pads: ComputerPads, thumbs: ThumbLoader): { create(): HTMLElement; bind(content: HTMLElement, r: ResourceRecord): void } {
+/**
+ * The row's mark: the session's last screen, 48×32 (the mold's 'thumb' layout). Binding it also draws the detail line, because
+ * the mold writes it as plain text and the failures are red: the text is the same, so the mold leaves it as drawn.
+ */
+function sessionMark(pads: ComputerPads, thumbs: ThumbLoader): { create(): HTMLElement; bind(el: HTMLElement, r: ResourceRecord): void } {
   return {
     create(): HTMLElement {
-      const box = el('span', 'cu-srow')
-      const thumb = el('span', 'cu-sthumb')
+      const box = el('span', 'cu-sthumb')
       const img = el('img', 'cu-sthumb-img')
       img.alt = ''
       img.decoding = 'async'
-      thumb.append(img)
-      const main = el('span', 'cu-smain')
-      const l1 = el('span', 'cu-sl1')
-      l1.append(el('span', 'cu-start'), el('span', 'cu-dur'))
-      const l2 = el('span', 'cu-sl2')
-      l2.append(el('span', 'cu-acts'), el('span', 'cu-fails'), el('span', 'cu-lease'))
-      main.append(l1, l2)
-      const exp = el('button', 'rpad-btn cu-sexport', 'Exportar')
-      exp.type = 'button'
-      exp.dataset.act = 'export'
-      exp.title = PAD_EXPORT
-      exp.setAttribute('aria-label', PAD_EXPORT)
-      box.append(thumb, main, exp)
+      box.append(img)
       return box
     },
     bind(box: HTMLElement, r: ResourceRecord): void {
       const s = pads.session(r.id)
-      const [thumb, main] = box.children as unknown as HTMLElement[]
-      const [l1, l2] = main!.children as unknown as HTMLElement[]
-      const [start, dur] = l1!.children as unknown as HTMLElement[]
-      const [acts, fails, lease] = l2!.children as unknown as HTMLElement[]
-      start!.textContent = startText(r.at, Date.now())
-      dur!.textContent = r.sub ?? ''
-      acts!.textContent = r.badge ?? ''
-      const n = s?.failures ?? 0
-      fails!.textContent = n > 0 ? failuresText(n) : ''
-      fails!.hidden = n === 0
-      const leaseText = s ? sessionLeaseText(s) : ''
-      if (lease!.textContent !== leaseText) lease!.textContent = leaseText
-      lease!.hidden = leaseText === ''
-      thumbs.bind(thumb!.firstElementChild as HTMLImageElement, s?.lastShot !== undefined ? { slotId: r.owner, name: s.lastShot } : undefined)
-      thumb!.classList.toggle('is-none', s?.lastShot === undefined)
+      thumbs.bind(box.firstElementChild as HTMLImageElement, s?.lastShot !== undefined ? { slotId: r.owner, name: s.lastShot } : undefined)
+      box.classList.toggle('is-none', s?.lastShot === undefined)
+      const sub = box.nextElementSibling?.lastElementChild as HTMLElement | undefined
+      if (sub) paintDetail(sub, r.sub ?? '', s?.failures ?? 0)
     },
   }
+}
+
+/** The detail line ('8 ações · 2 falhas · clicando') as spans: the actions, the failures in red; drawn again only when it changed. */
+function paintDetail(sub: HTMLElement, text: string, failures: number): void {
+  const sig = `${failures}|${text}`
+  if (sub.dataset.detail === sig) return
+  sub.dataset.detail = sig
+  const fail = failures > 0 ? failuresText(failures) : undefined
+  const nodes: Node[] = []
+  text.split(' · ').filter(Boolean).forEach((p, i) => {
+    if (i > 0) nodes.push(document.createTextNode(' · '))
+    nodes.push(el('span', i === 0 ? 'cu-acts' : p === fail ? 'cu-fails' : 'cu-part', p))
+  })
+  sub.replaceChildren(...nodes)
 }
 
 /**
@@ -591,16 +632,35 @@ class Pad implements PadView {
     this.thumbs = new ThumbLoader(pads, () => this.mold.element.querySelector<HTMLElement>('.rpad-list > .rpad-scroller')!)
     this.mold = createResourcePad({
       adapter: pads.adapter, ownerLabel: o => pads.ownerLabel(o), ownerMark: ownerMarkOf(o => pads.ownerIdentity(o)), words: SESSION_WORDS, initial: host.state, className: 'cu-rpad',
-      rowHeight: SESSION_ROW,
       onStateChange: () => host.persist(),
-      row: sessionRow(pads, this.thumbs),
-      onActivate: (r, target) => {
-        if ((target as Element | null)?.closest?.('[data-act="export"]')) { void pads.exportSession(r.id); return true }
-        return false
+      listed: sessionListed,
+      manage: {
+        layout: 'thumb',
+        inUse: r => r.state === 'active' && pads.holder() === r.owner,
+        abandoned: r => r.state === 'closed' && r.keep === true,
+        actions: sessionActions,
+        mark: sessionMark(pads, this.thumbs),
+        onAction: (r, id) => { if (id === REPLAY_ACTION.id) this.mold.openDetail(r.id) },
+        onMore: (r, button, more) => this.rowMenu(r, button, more),
       },
-      onGroupActivate: (owner, target) => !!(target as Element | null)?.closest?.('.rpad-owner') && pads.focusAgent(owner),
+      onMenuChange: () => host.menuChanged(),
+      onGroupActivate: (owner, target) => {
+        const t = target as Element | null
+        const more = t?.closest?.('.cu-gmore') as HTMLElement | null | undefined
+        if (more) { const b = more.getBoundingClientRect(); pads.menuAt(b.left, b.bottom, this.mold.groupMenuEntries(owner), more); return true }
+        return !!t?.closest?.('.rpad-owner') && pads.focusAgent(owner)
+      },
       groupExtra: {
-        create: () => el('span', 'cu-gx'),
+        create: () => {
+          const box = el('span', 'cu-gx')
+          const more = el('button', 'rpad-icon cu-gmore')
+          more.type = 'button'
+          more.title = 'Mais ações do agente'
+          more.setAttribute('aria-label', 'Mais ações do agente')
+          more.append(icon('dots-three'))
+          box.append(more)
+          return box
+        },
         bind: (box, g) => {
           const known = pads.knownAgent(g.owner)
           const row = box.parentElement
@@ -694,7 +754,15 @@ class Pad implements PadView {
     return { dispose: () => { handle.dispose(); if (this.replay?.handle === handle) this.replay = undefined } }
   }
 
-  testParts(reset: boolean): Pick<PadTestView, 'empty' | 'exportLine' | 'view' | 'rows' | 'replay' | 'live' | 'strip'> {
+  /** The row's ⋯: what did not fit in the bar (the replay, narrow) and "Exportar sessão". */
+  private rowMenu(r: ResourceRecord, button: HTMLElement, more: readonly RowAction[]): void {
+    const rows: ContextMenuEntry[] = more.map(a => ({ id: a.id, icon: a.icon, label: a.tip, run: () => { if (a.id === REPLAY_ACTION.id) this.mold.openDetail(r.id) } }))
+    rows.push({ id: 'computer.export', icon: 'arrow-line-down', label: PAD_EXPORT, disabled: this.pads.isExporting(r.id), run: () => { void this.pads.exportSession(r.id) } })
+    const b = button.getBoundingClientRect()
+    this.pads.menuAt(b.left, b.bottom, rows, button)
+  }
+
+  testParts(reset: boolean): Pick<PadTestView, 'empty' | 'exportLine' | 'view' | 'undo' | 'rows' | 'replay' | 'live' | 'strip'> {
     const text = (e: Element | null | undefined): string => e?.textContent ?? ''
     const rows = [...this.mold.element.querySelectorAll<HTMLElement>('.rpad-list .rpad-row')]
       .sort((a, b) => this.rowIndex(a) - this.rowIndex(b))
@@ -706,13 +774,14 @@ class Pad implements PadView {
         const img = r.querySelector<HTMLImageElement>('.cu-sthumb-img')
         const fails = r.querySelector<HTMLElement>('.cu-fails')
         return {
-          key, kind: 'item', id: key.slice(2), state: r.dataset.state ?? '', start: text(r.querySelector('.cu-start')), duration: text(r.querySelector('.cu-dur')),
-          actions: text(r.querySelector('.cu-acts')), failures: fails && !fails.hidden ? text(fails) : '', thumb: img?.dataset.key ?? '',
+          key, kind: 'item', id: key.slice(2), state: r.dataset.state ?? '', start: text(r.querySelector('.rpad-title')), duration: text(r.querySelector('.rpad-badge')),
+          actions: text(r.querySelector('.cu-acts')), failures: text(fails), thumb: img?.dataset.key ?? '', use: r.dataset.use ?? '',
+          bar: [...r.querySelectorAll<HTMLElement>('[data-ract]')].map(b => b.dataset.ract).join(','),
           thumbLoaded: !!img && !!img.getAttribute('src') && img.complete && img.naturalWidth > 0,
         }
       })
     return {
-      empty: !this.emptyEl.hidden, exportLine: this.exportEl.hidden ? '' : text(this.exportEl), view: this.mold.testView(reset), rows,
+      empty: !this.emptyEl.hidden, exportLine: this.exportEl.hidden ? '' : text(this.exportEl), view: this.mold.testView(reset), undo: this.mold.undoText() ?? '', rows,
       live: this.liveEl.hidden ? null : { title: text(this.liveTitle), detail: text(this.liveDetail) },
       strip: text(this.mold.element.querySelector('.rpad-strip:not([hidden])')),
       ...(this.replay ? { replay: this.replay.handle.testView() } : {}),

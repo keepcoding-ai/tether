@@ -20,6 +20,9 @@ import { askLease, deadlineOf, LEASE_POLICY, LEASE_RENEWALS_MAX, leaseReason, le
 import { SLOT_ID_RE } from '../../src/core/store-model.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import type { LegacyRun, LineFilter, LineRange } from './journal.ts'
+import { ABANDONED_ENDS } from './session-rules.ts'
+
+const PRIOR_MAX = 200
 
 export const SESSION_IDLE_MS = LEASE_POLICY.computer.idleMs!
 /** The longest a session runs on the default lease. */
@@ -174,6 +177,8 @@ export class ComputerSessions {
   private readonly expiry = new ExpiryQueue<string>()
   /** Per active session, the deadline its owner was nudged about (one nudge per deadline). */
   private readonly nudged = new Map<string, number>()
+  /** How the sessions the person closed ended before, for `reopen`: the last few, in memory only. */
+  private readonly prior = new Map<string, SessionEnd | undefined>()
   private seq = 0
   private saveTimer: NodeJS.Timeout | undefined
   private writing: Promise<void> = Promise.resolve()
@@ -414,6 +419,54 @@ export class ComputerSessions {
       s.deletedAt = now
       delete s.restoredAt
       this.expiry.set(s.id, sessionClock(s))
+      n++
+    }
+    if (n) { this.save(); this.o.onChange?.() }
+    return n
+  }
+
+  /**
+   * "Fechar" of the person's pad (the same `end` the agent's `ComputerSession close` ends in, by 'user'): these sessions of
+   * `slotId` are closed by the person. An active one ends now (its agent starts another with its next action); one that ended by
+   * itself (the control went back, its lease ran out, its agent left: still on the pad's list) leaves the list for the Fechados.
+   * One already closed by the person, another slot's or one in the reserve is left alone. Returns how many closed and whether one
+   * of them was active (the daemon then takes the turn back from the agent).
+   */
+  closeByPerson(slotId: string, ids: readonly string[]): { closed: number; live: boolean } {
+    const now = this.now()
+    let closed = 0, live = false
+    for (const id of ids) {
+      const s = this.byId.get(id)
+      if (!s || s.slotId !== slotId || s.state === 'deleted') continue
+      if (s.state === 'active') {
+        this.prior.set(id, undefined)
+        this.end(s, now, 'user')
+        live = true
+      } else if (s.closedBy !== 'user') {
+        this.prior.set(id, s.closedBy)
+        s.closedBy = 'user'
+        this.o.onChange?.()
+      } else continue
+      closed++
+    }
+    while (this.prior.size > PRIOR_MAX) this.prior.delete(this.prior.keys().next().value as string)
+    if (closed) this.save()
+    return { closed, live }
+  }
+
+  /**
+   * "Reabrir" and Desfazer of the pad: these closed sessions of `slotId` are on its list again, as they were before the person
+   * closed them (one stopped while active, or closed by its agent, comes back as ended). One that is on the list already (it
+   * ended by itself, ABANDONED_ENDS) is left alone. Returns how many came back.
+   */
+  reopen(slotId: string, ids: readonly string[]): number {
+    let n = 0
+    for (const id of ids) {
+      const s = this.byId.get(id)
+      if (!s || s.slotId !== slotId || s.state !== 'closed' || (s.closedBy && ABANDONED_ENDS.has(s.closedBy))) continue
+      const before = this.prior.get(id)
+      this.prior.delete(id)
+      s.closedBy = before && ABANDONED_ENDS.has(before) ? before : 'ended'
       n++
     }
     if (n) { this.save(); this.o.onChange?.() }

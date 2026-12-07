@@ -233,6 +233,11 @@ export class ComputerControl {
     if (this.held?.slotId === slotId) { this.held = undefined; this.changed() }
   }
 
+  /** The person stopped the slot's session: its turn, if it held one, goes back now (its last action stays). */
+  yieldTurn(slotId: string): void {
+    if (this.held?.slotId === slotId) { this.held = undefined; this.changed() }
+  }
+
   state(): ComputerState {
     const t = this.now()
     const h = this.live(t)

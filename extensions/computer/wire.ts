@@ -13,7 +13,9 @@
 //   requests `resources` → ResourceCounts; `sessions` { slotId?, reserved? } → ComputerSession[] (one slot's visible ones,
 //           every slot's without `slotId`, or the reserve); `restore` { id } → { restored: boolean }; `empty` { ids? } →
 //           { emptied: string[] } (for good); `release` { slotId, ids } → { released: number } (the person's "Liberar": those
-//           closed sessions of the slot to the reserve).
+//           closed sessions of the slot to the reserve); `close` { slotId, ids } → { closed: number } (the person's "Fechar" and
+//           "Limpar": those sessions closed by her, an active one stopped and the turn back); `reopen` { slotId, ids } → { reopened:
+//           number } ("Reabrir", Desfazer: back on the pad's list).
 
 export const EVENT_STATE = 'state'
 export const EVENT_ACTION = 'action'
@@ -30,6 +32,8 @@ export const REQUEST_SESSIONS = 'sessions'
 export const REQUEST_RESTORE = 'restore'
 export const REQUEST_EMPTY = 'empty'
 export const REQUEST_RELEASE = 'release'
+export const REQUEST_CLOSE = 'close'
+export const REQUEST_REOPEN = 'reopen'
 
 /** The answer of `shot`. */
 export interface ShotAnswer { mime: 'image/jpeg'; base64: string }

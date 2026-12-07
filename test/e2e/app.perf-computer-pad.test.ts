@@ -95,7 +95,7 @@ test('perf: the Computador pad with 300 sessions keeps the DOM and the screens t
       assert.ok(dom <= 2 * x.view.closedVisible, `${where}: the document holds ${dom} rows`)
       assert.equal(x.shots.requests, 0, `${where}: the closed view asks no screen`)
       const acts = await win.evaluate(sel => [...document.querySelectorAll<HTMLElement>(`${sel} .rpad-row`)].map(r => [...r.querySelectorAll<HTMLElement>('button[data-act]')].map(b => b.dataset.act).join(',')), CLOSED)
-      assert.ok(acts.length > 0 && acts.every(a => a === 'view,remove'), `${where}: every closed row has Ver and ✕ (${JSON.stringify(acts.slice(0, 3))})`)
+      assert.ok(acts.length > 0 && acts.every(a => a === 'view,reopen,remove'), `${where}: every closed row has Ver, ↺ and ✕ (${JSON.stringify(acts.slice(0, 3))})`)
     }
     await sleep(300)
     await check(await pad(), 'top')
