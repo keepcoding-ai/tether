@@ -448,6 +448,8 @@ export function createComposer(opts: ComposerOptions): Composer {
     pick.value = names.includes(was) ? was : ''
   }
   paintPick()
+  // The compact box starts with nothing to send: the round button is off from the first frame, not only after the first size read.
+  if (compact) paintEnabled()
 
   /** The chips changed: the placeholder says the text is optional while there is a file. */
   function paintFiles(): void { if (enabled) paintEnabled() }

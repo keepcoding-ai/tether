@@ -334,6 +334,18 @@ export function createChannelViews(host: ChannelHost) {
     /** "Fulano está pensando…": one line over the box, text and animated dots (css), changed only when its words change. */
     private readonly thinkEl = el('div', 'ch-thinking')
     private thinkText = ''
+    /** The mouse is close to the line (it fades out so the last message can be read); changed only when that changes. */
+    private thinkNear = false
+    /** One listener for the pane: the line is over the foot of the messages, so it goes away while the mouse comes within 48px of it. */
+    private readonly onThinkMove = (ev: MouseEvent): void => {
+      if (!this.thinkEl.classList.contains('on')) return
+      const r = this.thinkEl.getBoundingClientRect()
+      const near = ev.clientY > r.top - 48 && ev.clientY < r.bottom + 8
+      if (near === this.thinkNear) return
+      this.thinkNear = near
+      this.thinkEl.classList.toggle('near', near)
+    }
+    private readonly onThinkLeave = (): void => { if (this.thinkNear) { this.thinkNear = false; this.thinkEl.classList.remove('near') } }
     /** Members whose line came in their current turn: they stop being waited for until their next turn. */
     private spoke = new Set<string>()
     /** The sum of the reactions of each message held (apart from the timeline: a reaction is no line of the conversation). */
@@ -552,8 +564,9 @@ export function createChannelViews(host: ChannelHost) {
       this.newBar.type = 'button'
       this.newBar.addEventListener('click', () => this.onBar())
       this.composerSlot.dataset.slot = 'composer'
-      this.thinkEl.hidden = true
       this.thinkEl.setAttribute('aria-hidden', 'true')
+      this.element.addEventListener('mousemove', this.onThinkMove)
+      this.element.addEventListener('mouseleave', this.onThinkLeave)
       this.foot.append(this.thinkEl, this.composerSlot)
       this.announceEl.setAttribute('role', 'status')
       this.announceEl.setAttribute('aria-live', 'polite')
@@ -700,6 +713,8 @@ export function createChannelViews(host: ChannelHost) {
 
     dispose(): void {
       this.disposed = true
+      this.element.removeEventListener('mousemove', this.onThinkMove)
+      this.element.removeEventListener('mouseleave', this.onThinkLeave)
       window.removeEventListener('focus', this.onWatch)
       window.removeEventListener('beforeunload', this.onUnload)
       this.draftSaver?.flush()
@@ -2073,8 +2088,9 @@ export function createChannelViews(host: ChannelHost) {
         : ''
       if (text === this.thinkText) return
       this.thinkText = text
-      this.thinkEl.hidden = text === ''
-      this.thinkEl.replaceChildren(...(text === '' ? [] : [el('span', 'ch-thinking-text', text.replace(/…$/, '')), el('span', 'ch-thinking-dots', '…')]))
+      // Never `hidden`: the line has no height in the layout, so it only fades. Going away it keeps its words until it is gone.
+      this.thinkEl.classList.toggle('on', text !== '')
+      if (text !== '') this.thinkEl.replaceChildren(el('span', 'ch-thinking-text', text.replace(/…$/, '')), el('span', 'ch-thinking-dots', '…'))
     }
 
     private paintFoot(): void {
