@@ -119,7 +119,7 @@
 .ch-newbar[hidden], .ch-members[hidden], .ch-mutebar[hidden] { display: none; }
 .ch-mutebar { display: flex; align-items: center; gap: 7px; padding: 5px 14px; border-top: 1px solid var(--border); background: var(--bg-2); font-size: 11.5px; color: var(--fg-dim); }
 .ch-mutebar svg.ph { width: 13px; height: 13px; }
-.ch-foot { flex: none; }
+.ch-foot { flex: none; position: relative; }
 .ch-composer-slot:empty { display: none; }
 .ch-say { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--frame-bg); }
 .ch-say-to { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--fg-dim); }
@@ -656,12 +656,15 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-rd .ch-em svg.ph { width: 9px; height: 9px; }
 .ch-rd-more { font: 600 10px var(--ui); color: var(--fg-dim); padding-left: 2px; }
 
-/* "Fulano está pensando…": one quiet line over the box; the dots breathe only while it shows. */
-.ch-thinking { padding: 3px 14px; font-size: 11.5px; color: var(--fg-dim); }
-.ch-thinking[hidden] { display: none; }
+/* "Fulano está pensando…": a strip laid over the foot of the messages, just above the box. It has no height in the layout (the chat never moves),
+   fades in and out, lets clicks through, and goes away while the mouse is near it. The dots breathe only while it shows. */
+.ch-thinking { position: absolute; left: 0; right: 0; bottom: 100%; padding: 14px 14px 3px; font-size: 11.5px; color: var(--fg-dim); background: linear-gradient(transparent, var(--frame-bg) 55%); opacity: 0; transition: opacity .25s; pointer-events: none; }
+.ch-thinking.on { opacity: 1; }
+.ch-thinking.on.near { opacity: 0; }
+.ch-thinking:not(.on) .ch-thinking-dots { animation: none; }
 .ch-thinking-dots { display: inline-block; animation: ch-think 1.4s ease-in-out infinite; }
 @keyframes ch-think { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .ch-thinking-dots { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ch-thinking-dots { animation: none; } .ch-thinking { transition: none; } }
 
 /* The app's box (composer `compact`): one line that grows with its text, a "+" menu at the left, a round send button at the right. The remote keeps the row of buttons. */
 .ch-say.mn { gap: 6px; }

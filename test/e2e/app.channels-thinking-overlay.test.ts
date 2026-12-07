@@ -130,7 +130,22 @@ test('channel pane: the thinking strip is an overlay (no layout change) that fad
       const last = [...m.querySelectorAll('.ch-msg')].pop() as HTMLElement
       return { lastTop: last.getBoundingClientRect().top, scrollTop: m.scrollTop, scrollHeight: m.scrollHeight, footH: (p.querySelector('.ch-foot') as HTMLElement).getBoundingClientRect().height, msgsH: m.getBoundingClientRect().height }
     })
+    // A screenshot of the hidden window hangs while the dots keep animating: the shots freeze them first.
+    const still = (): Promise<void> => strip.evaluate(e => { e.querySelectorAll<HTMLElement>('.ch-thinking-dots').forEach(d => { d.style.animation = 'none' }) })
+    // The hidden window paints in bursts: a shot that times out is asked again.
+    const shot = async (name: string): Promise<void> => {
+      for (let i = 0; ; i++) {
+        try { await page.screenshot({ path: join(SHOTS, name), clip: (await pane.boundingBox())!, timeout: 8000 }); return } catch (e) { if (i >= 2) throw e; await settle(300) }
+      }
+    }
     const opacity = (): Promise<number> => strip.evaluate(e => Number(getComputedStyle(e).opacity))
+    // The fade is a CSS transition: it is read until it reaches the value (frames come slowly in the hidden window).
+    const expectOpacity = async (want: number, why: string): Promise<void> => {
+      const end = Date.now() + 5000
+      let got = await opacity()
+      while (got !== want && Date.now() < end) { await settle(100); got = await opacity() }
+      assert.equal(got, want, why)
+    }
     const setOn = (on: boolean): Promise<void> => strip.evaluate((e, on) => {
       if (on) e.replaceChildren(Object.assign(document.createElement('span'), { className: 'ch-thinking-text', textContent: 'conferente está pensando' }), Object.assign(document.createElement('span'), { className: 'ch-thinking-dots', textContent: '…' }))
       e.classList.toggle('on', on)
@@ -138,14 +153,15 @@ test('channel pane: the thinking strip is an overlay (no layout change) that fad
 
     // ---- 1. on / off: nothing moves ----
     const off0 = await measure()
-    assert.equal(await opacity(), 0, 'the strip is invisible when off')
+    await expectOpacity(0, 'the strip is invisible when off')
     assert.equal(await strip.evaluate(e => getComputedStyle(e).position), 'absolute')
     await setOn(true)
     await settle()
     const on1 = await measure()
-    assert.equal(await opacity(), 1, 'the strip shows')
+    await expectOpacity(1, 'the strip shows')
     assert.deepEqual(on1, off0, 'the last message, the scroll and the foot did not move when the strip came')
-    await pane.screenshot({ path: join(SHOTS, '1-ligado.png') })
+    await still()
+    await shot('1-ligado.png')
 
     // ---- 2. clicks go through; the strip is just above the box ----
     const sb = (await strip.boundingBox())!
@@ -154,28 +170,30 @@ test('channel pane: the thinking strip is an overlay (no layout change) that fad
     assert.equal(await page.evaluate(([x, y]) => (document.elementFromPoint(x!, y!) as HTMLElement | null)?.closest('.ch-thinking') === null, [sb.x + sb.width / 2, sb.y + sb.height / 2] as const), true, 'clicks pass through')
 
     // ---- 3. the mouse near it: it goes away; far or out of the pane: it comes back ----
+    await page.evaluate(() => { (window as unknown as { __mm: number }).__mm = 0; document.addEventListener('mousemove', () => { (window as unknown as { __mm: number }).__mm++ }, true) })
     await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2 - 30)
     await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2 - 28)
     await settle()
-    assert.equal(await opacity(), 0, 'near the mouse it fades out')
+    await expectOpacity(0, 'near the mouse it fades out')
     assert.deepEqual(await measure(), off0, 'nothing moved while it faded')
-    await pane.screenshot({ path: join(SHOTS, '2-mouse-perto.png') })
+    await still()
+    await shot('2-mouse-perto.png')
     const pb = (await pane.boundingBox())!
     await page.mouse.move(sb.x + sb.width / 2, pb.y + 20)
     await settle()
-    assert.equal(await opacity(), 1, 'far from the mouse it is back')
+    await expectOpacity(1, 'far from the mouse it is back')
     await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2 - 20)
     await settle()
-    assert.equal(await opacity(), 0)
+    await expectOpacity(0, 'opacity')
     await pane.dispatchEvent('mouseleave')
     await settle()
-    assert.equal(await opacity(), 1, 'leaving the pane brings it back')
+    await expectOpacity(1, 'leaving the pane brings it back')
 
     // ---- off again: still nothing moved ----
     await setOn(false)
     await settle()
     assert.deepEqual(await measure(), off0, 'nor when it goes')
-    assert.equal(await opacity(), 0)
+    await expectOpacity(0, 'opacity')
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})
