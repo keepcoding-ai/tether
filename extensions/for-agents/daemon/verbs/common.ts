@@ -12,7 +12,7 @@ import type { OwnershipStore } from '../ownership.ts'
 import type { PendingCommands } from './command.ts'
 import type { SleepBridge } from './hibernate.ts'
 
-export type VerbApi = Pick<TetherDaemon, 'slots' | 'desks' | 'delivery' | 'attention' | 'objects' | 'agents' | 'profiles' | 'io' | 'home' | 'log' | 'events' | 'requests'>
+export type VerbApi = Pick<TetherDaemon, 'slots' | 'desks' | 'delivery' | 'attention' | 'objects' | 'agents' | 'profiles' | 'io' | 'home' | 'log' | 'events' | 'requests' | 'context'>
 
 export interface VerbDeps {
   api: VerbApi

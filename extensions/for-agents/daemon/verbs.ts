@@ -31,6 +31,7 @@ import { moveVerb } from './verbs/move.ts'
 import { openVerb } from './verbs/open.ts'
 import { readScreenVerb } from './verbs/read-screen.ts'
 import { computerVerb } from './verbs/computer.ts'
+import { contextVerb } from './verbs/context.ts'
 import { restartVerb } from './verbs/restart.ts'
 import { revokeVerb } from './verbs/revoke.ts'
 import { sendVerb } from './verbs/send.ts'
@@ -43,7 +44,7 @@ export interface VerbsWiring { store: OwnershipStore; gate: WriteGate }
 /** The contract's table 3.1, in order; computer after restart; hibernate, suspend, wake and move after it. */
 export const AGENT_VERBS: readonly VerbDef[] = [
   listVerb, openVerb, sendVerb, interruptVerb, readScreenVerb, lastAnswerVerb, answerVerb, commandVerb,
-  typeVerb, keysVerb, closeVerb, restartVerb, computerVerb, hibernateVerb, suspendVerb, wakeVerb, moveVerb, giveVerb, revokeVerb,
+  typeVerb, keysVerb, closeVerb, restartVerb, computerVerb, hibernateVerb, suspendVerb, wakeVerb, moveVerb, giveVerb, revokeVerb, contextVerb,
 ]
 
 export const INSTRUCTIONS = [
@@ -51,6 +52,7 @@ export const INSTRUCTIONS = [
   '`agents list` shows what is yours and what you may do with each pane; run it to find your way again after compacting.',
   '`agents hibernate` puts one of your panes, or a desk of yours (`desk`), to sleep as the person does (the processes stop and do not start with the tether); `agents wake` brings them back; `agents list` marks what sleeps with `asleep`.',
   '`agents suspend` stops one of your panes to save resources but, unlike hibernate, the pane comes back on its own when anything uses it (a send, a read, the person); hibernate only returns with `agents wake`. `agents list` marks it `suspended`. A pane the person marked "Não suspender" shows `noSuspend` in `agents list` and `agents suspend` refuses it with `no-suspend` (only the person lifts the mark; hibernate is still allowed).',
+  '`agents context` tells how full the context window of your own pane (or of a pane of yours) is: `usedPercent` is used over the whole window; when `discrepancy` is set, go by the larger of it and `engineReported`.',
   '`agents move` takes one of your panes to another desk of yours; it restarts and wakes nothing.',
   'What happens in your panes reaches you as <channel source="tether" origin="for-agents" ...>. The person sees everything and may take any pane back at any time; an act on a pane she holds answers `with-user`.',
 ].join('\n')

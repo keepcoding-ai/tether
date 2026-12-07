@@ -210,7 +210,7 @@ describe('for-agents: the verbs of the owner (X3)', () => {
   }
 
   test('the table: every verb of 3.1 is registered with both exits, an English description and a Portuguese help', () => {
-    const names = ['list', 'open', 'send', 'interrupt', 'read-screen', 'last-answer', 'answer', 'command', 'type', 'keys', 'close', 'restart', 'computer', 'hibernate', 'suspend', 'wake', 'move', 'give', 'revoke']
+    const names = ['list', 'open', 'send', 'interrupt', 'read-screen', 'last-answer', 'answer', 'command', 'type', 'keys', 'close', 'restart', 'computer', 'hibernate', 'suspend', 'wake', 'move', 'give', 'revoke', 'context']
     assert.deepEqual(AGENT_VERBS.map((v) => v.name), names)
     for (const exit of ['mcp', 'cli'] as const) {
       const listed = door.verbs.list(exit).filter((v) => v.verb.ns === 'agents').map((v) => v.verb.name)
@@ -308,6 +308,10 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     assert.equal(codeOf(await call(K, 'send', { guia: p1, text: 'x' })), 'not-commanded')
     assert.equal(codeOf(await call(K, 'read-screen', { guia: p1 })), 'not-mine')
     assert.equal(codeOf(await call(K, 'last-answer', { guia: p1 })), 'not-mine')
+    assert.equal(codeOf(await call(K, 'context', { guia: p1 })), 'not-mine')
+    assert.equal(codeOf(await call(A, 'context', { guia: 'nao-existe' })), 'not-mine')
+    assert.equal(codeOf(await call(A, 'context')), 'unsupported', 'its own pane, a soul: not read before M4')
+    assert.equal(codeOf(await call(A, 'context', { guia: p3 })), 'not-mine')
     assert.equal(codeOf(await call(A, 'read-screen', { guia: p3 })), 'not-mine')
   })
 
