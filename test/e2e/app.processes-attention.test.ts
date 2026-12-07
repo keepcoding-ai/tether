@@ -35,7 +35,6 @@ declare const window: {
 const CLI = join(root, 'bin', 'tether.mjs')
 const PAD = '#pads div[data-pad="processes.list"]'
 const pipe = `\\\\.\\pipe\\tether-procs-attention-${process.pid}`
-const DAY = 86_400_000
 
 /** Stays up until stopped. */
 const STAY = `console.log('pronto ' + process.pid); setInterval(() => {}, 1 << 30)`
@@ -103,33 +102,19 @@ test('processes pad: attention is an unseen notice, old ends show a relative dat
     await until('quick ended by itself', async () => { const p = JSON.parse(await ok(['proc', 'ls', '--json'])) as { name: string; status: string; pid?: number }[]; return p.find(x => x.name === 'quick')?.status === 'exited' })
     for (const p of JSON.parse(await ok(['proc', 'ls', '--json'])) as { pid?: number }[]) if (p.pid) seen.add(p.pid)
 
-    // ---- the board opens with the unseen notice still on the list, in its owner's group, and keeps it ----
+    // ---- the board opens: what ended by itself is closed (Fechados), not on the open list, and the badge ignores it ----
     await win.evaluate(() => window.__tether.processesOpenPad())
     await until('pad shown', async () => (await pad()).visible)
-    const owner = await until('quick still on the list', async () => groupOf('quick'))
-    assert.equal(owner, await groupOf('stay'), "in its owner's group, with the other process of the same owner")
+    await until('stay is listed', async () => (await groupOf('stay')) !== undefined)
+    assert.equal(await groupOf('quick'), undefined, 'an ended process is not on the open list')
     assert.ok(!(await pad()).groups.some(g => g.id === 'attention'), 'no "Pedem atenção" group')
-    await sleep(1500)
-    assert.equal(await groupOf('quick'), owner, 'showing the pad must not clear the notice')
-    assert.equal((await pad()).badge?.count, 1)
-    assert.match((await rowOf('quick'))!.when, /^encerrou sozinho \d\d:\d\d \(3\)$/)
-
-    // ---- not today: a relative date (the renderer's clock 3 days ahead) ----
-    await win.evaluate(d => { const real = window.Date.now; window.Date.now = () => real.call(window.Date) + d }, 3 * DAY)
-    await reshow()
-    assert.equal((await rowOf('quick'))!.when, 'encerrou sozinho há 3 dias (3)')
-    assert.equal(await groupOf('quick'), owner)
-
-    // ---- "Ver saída" is the look: the row moves to the closed ones, the badge clears ----
-    // The row's actions show on hover, in the same row (modelo das pranchetas).
-    await win.locator(`${PAD} .pr-r[data-proc="quick"]`).hover()
-    await win.locator(`${PAD} .pr-r[data-proc="quick"] button[data-action="output"]`).click()
-    await until('the detail of quick', async () => (await pad()).mode === 'detail')
-    await until('badge cleared', async () => (await pad()).badge === null)
+    await until('one closed', async () => (await pad()).footer.startsWith('Fechados 1 '))
+    assert.equal((await pad()).badge, null, 'the badge counts requests only, never an end')
+    assert.match((await win.locator(`${PAD} .pr-gend`).first().textContent()) ?? '', /^1 encerrado ›$/)
+    await win.locator(`${PAD} .pr-gend`).first().click()
+    await until('the closed view', async () => (await pad()).mode === 'closed')
     await win.keyboard.press('Escape')
     await until('back in the list', async () => (await pad()).mode === 'list')
-    await until('moved to the closed ones', async () => (await groupOf('quick')) === undefined && (await pad()).footer.startsWith('Fechados 1 '))
-    assert.ok(!(await pad()).groups.some(g => g.id === 'attention'), 'nothing unseen: no "Pedem atenção"')
 
     // ---- who stopped it and why: the closed view's rows ----
     await ok(['proc', 'stop', 'stay', '--reason', 'liberar a porta para o teste', '--as', 'kai'])
@@ -141,7 +126,7 @@ test('processes pad: attention is an unseen notice, old ends show a relative dat
     assert.match(stay, /parado por .*kai/)
     assert.match(stay, /motivo: liberar a porta para o teste/)
     const quick = (await closedSub('quick')) ?? ''
-    assert.ok(quick.includes('caiu e o agente não religou'), `how it ended (${quick})`)
+    assert.ok(quick.includes('caiu (3)'), `how it ended (${quick})`)
     assert.doesNotMatch(quick, /parado por/, 'a process that ended by itself has no one who stopped it')
     await win.locator(`${PAD} .rpad-closed`).focus()
     await win.keyboard.press('Escape')

@@ -9,7 +9,7 @@ import type { ResourceCounts } from '../../app/shared/resource-life.ts'
 import type { ProcAuthor, ProcState } from '../../src/daemon/procs.ts'
 import { activeWait, statusText } from '../../src/daemon/proc-texts.ts'
 import { CLOSE_REASON_TEXT } from '../../app/shared/resource-lease.ts'
-import { canFreeMemory, commandLine, isLive, memoryOf } from './proc-rules.ts'
+import { canFreeMemory, commandLine, endedNeeded, isLive, memoryOf, memoryText } from './proc-rules.ts'
 
 /** The pad's words for the lifecycle: "3 rodando · 12 parados · 4 na lixeira". */
 export const PROC_WORDS = {
@@ -103,13 +103,28 @@ export function stopNote(p: ProcState, name: (slotId: string) => string | undefi
     const mine = !!by.slotId && by.slotId === p.startedBy?.slotId
     const who = by.kind === 'external' ? by.label ?? by.user ?? 'externo' : (by.slotId ? name(by.slotId) : undefined) ?? by.name ?? by.slotId ?? 'painel'
     base = by.kind === 'app' ? CLOSE_REASON_TEXT.user : mine ? CLOSE_REASON_TEXT.done : `parado por ${who}`
-  } else if (p.status === 'exited') base = p.exit?.code === 0 ? CLOSE_REASON_TEXT.done : CLOSE_REASON_TEXT.crashed
-  else if (p.status === 'host-lost') base = CLOSE_REASON_TEXT.crashed
+  } else if (p.status === 'exited') base = endedNote(p, p.exit?.code === 0 ? 'terminou' : 'caiu', typeof p.exit?.code === 'number' ? String(p.exit.code) : '?')
+  else if (p.status === 'host-lost') base = endedNote(p, 'caiu', 'host')
   else base = statusText(p)
   return p.reason ? `${base} · motivo: ${p.reason}` : base
 }
 
+/** An end by itself: "terminou (0)" or "caiu (1)", and what it used ("· usou 310 MB"): the closed line adds when it ended. */
+function endedNote(p: ProcState, verb: 'terminou' | 'caiu', code: string): string {
+  const mb = memoryOf(p)
+  return `${verb} (${code})${mb !== undefined ? ` · usou ${memoryText(mb)}` : ''}`
+}
+
 const TETHER_REASONS: ReadonlySet<string> = new Set([CLOSE_REASON_TEXT.expired, CLOSE_REASON_TEXT.gone])
+
+/**
+ * What a closed process says of itself in Fechados: its purpose, short (never the command line). The closed line is one line cut at
+ * the end, and the reason, the memory and the time after this part are what that view is for.
+ */
+function closedSub(p: ProcState): string {
+  const t = p.card.purpose ?? ''
+  return t.length > 22 ? `${t.slice(0, 21)}…` : t
+}
 
 /** A process as the mold shows it. */
 export function procRecord(p: ProcState, row: RowState | undefined, name: (slotId: string) => string | undefined, now: number, problem = ''): ResourceRecord {
@@ -117,8 +132,8 @@ export function procRecord(p: ProcState, row: RowState | undefined, name: (slotI
   const badge = portsBadge(p)
   return {
     id: p.name, owner: groupOwner(p), state: isLive(p) ? 'active' : 'closed', title: p.name,
-    sub: p.card.purpose || commandLine(p.card), at: procAt(p), sig: `${procSig(p, row, name, now)}${problem}${p.lease?.until ?? ''}:${p.lease?.reason ?? ''}`,
-    ...(mb !== undefined ? { bytes: mb * MB } : {}), ...(badge ? { badge } : {}), ...(isLive(p) ? {} : { closedNote: stopNote(p, name) }), ...(!isLive(p) && (p.attention || problem) ? { keep: true } : {}),
+    sub: isLive(p) ? p.card.purpose || commandLine(p.card) : closedSub(p), at: procAt(p), sig: `${procSig(p, row, name, now)}${problem}${p.lease?.until ?? ''}:${p.lease?.reason ?? ''}`,
+    ...(mb !== undefined ? { bytes: mb * MB } : {}), ...(badge ? { badge } : {}), ...(isLive(p) ? {} : { closedNote: stopNote(p, name) }), ...(!isLive(p) && (endedNeeded(p) || problem) ? { keep: true } : {}),
   }
 }
 

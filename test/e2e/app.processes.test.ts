@@ -227,34 +227,23 @@ test('processes pad and output pane: empty, live list, acts, attention, looking 
     await click('worker', 'stop')
     await until('worker stopped', async () => (await proc('worker'))?.status === 'stopped' && !(await rowOf('worker')))
 
-    // ---- killed from outside, with the pad hidden: on the list in its owner's group, the badge counts 1, seeing clears it ----
+    // ---- killed from outside, with the pad hidden: it is closed at once (Fechados), never on the list, the badge ignores it ----
     await win.evaluate(() => window.__tether.togglePad('processes.list'))
     await until('pad hidden', async () => !(await pad()).visible)
     assert.equal(await killOwned(await claim(crash.pid!, { what: 'crash fixture' }), { tree: true }), 'killed')
-    await until('the badge counts the notice', async () => (await pad()).badge?.count === 1)
-    assert.equal((await proc('crash'))!.attention, true)
+    await until('crash ended', async () => (await proc('crash'))?.status !== 'running')
     await win.evaluate(() => window.__tether.processesOpenPad())
-    // the board opens with the notice still unseen, the row still on the list: showing the pad clears nothing
-    const crashed = await until('crash still on the list', async () => rowOf('crash'))
-    assert.match(crashed.when, /^encerrou sozinho \d\d:\d\d \(\d+\)$/)
-    assert.deepEqual(crashed.actions, ['Ver saída', 'Iniciar', 'more'])
-    await sleep(800)
+    await until('pad shown', async () => (await pad()).visible)
+    await until('crash is closed', async () => (await groupOf('crash')) === undefined && (await pad()).footer.startsWith('Fechados 2 '))
     v = await pad()
-    assert.equal(v.badge?.count, 1)
+    assert.equal(v.badge, null, 'an end is not a request')
     assert.ok(!v.groups.some(g => g.id === 'attention'), 'no "Pedem atenção" pile')
-    assert.ok(await groupOf('crash'), 'crash stays in its owner’s group')
-    assert.equal((await proc('crash'))!.attention, true)
-    assert.equal(v.footer, 'Fechados 1 · somem em 30 dias', 'worker is closed; crash waits for a look on the board')
-    // opening it is the look: the detail (card and output) inside the pad; the notice clears and the row goes to its agent
-    await click('crash', 'output')
-    await until('the detail of crash', async () => { const p = await pad(); return p.mode === 'detail' && p.detail === 'crash' })
-    assert.match((await detail())!.card, /^crash/)
-    await until('badge cleared by seeing it', async () => (await pad()).badge === null)
-    await until('attention cleared in tetherd', async () => !(await proc('crash'))!.attention)
-    await back()
-    await until('crash left the board for the closed ones', async () => (await groupOf('crash')) === undefined && (await pad()).footer.startsWith('Fechados 2 '))
-    v = await pad()
-    assert.ok(!v.groups.some(g => g.id === 'attention'), 'no notice left: no "Pedem atenção"')
+    // Fechados says why: it ended by itself with a code
+    await win.locator(`${PAD} .rpad-foot-label`).click()
+    const note = await until('crash in Fechados', async () => { const t = await win.locator(`${PAD} .rpad-closed .rpad-row[data-key="c:crash"] .rpad-sub`).textContent().catch(() => null); return t || undefined })
+    assert.match(note, /caiu \(\d+\)|terminou \(0\)/)
+    await win.keyboard.press('Escape')
+    await until('back in the list', async () => (await pad()).mode === 'list')
 
     // ---- looking never acts ----
     const snapshot = async (): Promise<string> => JSON.stringify(await Promise.all(['web', 'worker', 'crash'].map(async n => {

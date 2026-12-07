@@ -25,7 +25,7 @@ import { cleanEnv, daemonMain, launchHidden, pidAlive, root, sleep } from './bro
 type Row = { name: string; status: string; when: string; facts: string; memory: string; problem: string; dot: string }
 type Problem = { id: string; state: string; stateText: string; title: string; sides: string[]; options: { id: string; label: string; recommended: boolean; checked: boolean }[]; timeline: string[] }
 type PadSnap = {
-  visible: boolean; mode: string; detail: string | null; strip: string; crumb: string | null; ficha: string
+  visible: boolean; mode: string; detail: string | null; strip: string; crumb: string | null; ficha: string; footer: string; badge: { count: number } | null
   groups: { id: string; owner: string; title: string; summary: string; rows: Row[] }[]; problem: Problem | null
 }
 declare const window: {
@@ -128,7 +128,7 @@ test('Processos M5: groups by owner, port conflict as a request, the problem det
     assert.equal(snap.groups.length, 2)
     const kai = snap.groups.find(g => g.title === 'kai')!
     const shell = snap.groups.find(g => g.title !== 'kai')!
-    assert.match(kai.summary, /^1 rodando · \d+ MB$/)
+    assert.match(kai.summary, /^1 rodando · \d+ MB( · \d+%)?$/)
     assert.match(shell.summary, /^1 rodando/)
     assert.deepEqual(shell.rows.map(r => r.name).sort(), ['hold', 'late'])
     const hold = (await rowOf('hold'))!
@@ -136,6 +136,30 @@ test('Processos M5: groups by owner, port conflict as a request, the problem det
     assert.match(hold.facts, / · até \d\d:\d\d$/)
     assert.equal(hold.dot, 'live')
     await shot('list')
+
+    // ---- a process that ends by itself is closed: not on the list, in Fechados with why and how much; the badge ignores it ----
+    await ok(['proc', 'start', 'quick', '--', 'node', '-e', 'setTimeout(() => process.exit(2), 300)'])
+    await until('quick is down', async () => (await ls()).find(p => p.name === 'quick')?.status === 'exited')
+    await until('quick is closed', async () => (await pad()).footer.startsWith('Fechados 1 '))
+    assert.equal(await rowOf('quick'), undefined, 'an ended process is not on the open list')
+    assert.equal((await pad()).badge?.count, 1, 'the badge counts the one request (the port), never the end')
+    const wide = win.locator(PAD)
+    const narrow = async (name: string): Promise<void> => {
+      if (!shotsDir) return
+      mkdirSync(shotsDir, { recursive: true })
+      await wide.evaluate(e => { (e as HTMLElement).style.width = '330px'; (e as HTMLElement).style.maxWidth = '330px' })
+      await sleep(600)
+      writeFileSync(join(shotsDir, `${name}.png`), await wide.screenshot())
+      await wide.evaluate(e => { (e as HTMLElement).style.width = ''; (e as HTMLElement).style.maxWidth = '' })
+    }
+    await narrow('list-330')
+    await win.locator(`${PAD} .pr-gend`).first().click()
+    await until('the closed view', async () => (await pad()).mode === 'closed')
+    const quickLine = await until('quick in Fechados', async () => { const t = await win.locator(`${PAD} .rpad-closed .rpad-row[data-key="c:quick"] .rpad-sub`).textContent().catch(() => null); return t || undefined })
+    assert.match(quickLine, /caiu \(2\)/)
+    await narrow('closed-330')
+    await win.keyboard.press('Escape')
+    await until('back in the list', async () => (await pad()).mode === 'list')
 
     // ---- the queue's "Resolver" opens the problem ----
     await win.locator(`${PAD} .rpad-strip`).click()
