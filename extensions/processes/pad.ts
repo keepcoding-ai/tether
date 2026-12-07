@@ -30,7 +30,7 @@ import { PROC_ROW, procRow } from './pad-row.ts'
 import {
   ATTENTION, ATTENTION_LABEL, groupOwner, NOBODY, NOBODY_LABEL, ownerSlot, PROC_SORTS, PROC_WORDS, procRecord, processesAdapter, type RowState, YOU, YOU_LABEL,
 } from './pad-records.ts'
-import { EMPTY_OPEN_TEXT, EMPTY_TEXT, isLive, portRowView, procBadge, type RowAction, systemMemoryText, whenLine } from './proc-rules.ts'
+import { EMPTY_OPEN_TEXT, EMPTY_TEXT, endedNeeded, isLive, portRowView, procBadge, type RowAction, systemMemoryText, whenLine } from './proc-rules.ts'
 
 const MINUTE = 60_000
 const SYS_MEMORY_EVERY_MS = 15_000
@@ -52,7 +52,7 @@ export interface PadActs {
   detail(name: string, host: HTMLElement, timeline: boolean): Disposable
 }
 
-interface Mine { live: boolean; mb: number; attention: boolean; slots: string[]; owner: string }
+interface Mine { live: boolean; mb: number; needed: boolean; slots: string[]; owner: string }
 
 const authorSlots = (p: ProcState): string[] => {
   const out = new Set<string>()
@@ -81,6 +81,8 @@ export class ProcessPads {
   /** Per owner (a group): its running processes and their memory, kept per event (the group's summary and bar). */
   private readonly ownerLive = new Map<string, number>()
   private readonly ownerMB = new Map<string, number>()
+  /** Per group: how many ended (closed) processes it holds, for its "N encerrados ›" link. */
+  private readonly ownerEnded = new Map<string, number>()
   /** The problems tetherd found, by the process that carries each (src/daemon/proc-problems.ts), and the person's pick. */
   private problems: readonly ProcProblem[] = []
   private readonly problemOn = new Map<string, ProcProblem>()
@@ -194,7 +196,9 @@ export class ProcessPads {
     return r.t === 'error' ? r.message : undefined
   }
 
-  groupSummary(owner: string): string { return groupLine(this.ownerLive.get(owner) ?? 0, this.ownerMB.get(owner) ?? 0) }
+  groupSummary(owner: string): string { return groupLine(this.ownerLive.get(owner) ?? 0, this.ownerMB.get(owner) ?? 0, this.groupShare(owner)) }
+  /** How many processes of a group ended (are closed). */
+  groupEnded(owner: string): number { return this.ownerEnded.get(owner) ?? 0 }
   /** A group's share of the memory the running processes use (its bar), 0..1. */
   groupShare(owner: string): number { return this.memMB > 0 ? Math.min(1, (this.ownerMB.get(owner) ?? 0) / this.memMB) : 0 }
 
@@ -217,7 +221,8 @@ export class ProcessPads {
   }
 
   allRecords(): ResourceRecord[] { return [...this.records.values()] }
-  attentionCount(): number { return this.attention }
+  /** What the icon's badge counts: the requests (open problems asking her, ended processes someone needed), never a plain end. */
+  attentionCount(): number { return this.attention + this.asking }
   isEmpty(): boolean { return this.records.size === 0 }
 
   /** The whole board again (the first load, a new connection to tetherd). */
@@ -246,11 +251,11 @@ export class ProcessPads {
         this.rows.delete(name)
         continue
       }
-      const m: Mine = { live: isLive(p), mb: isLive(p) ? p.memoryMB ?? 0 : 0, attention: !isLive(p) && !!p.attention, slots: authorSlots(p), owner: groupOwner(p) }
+      const m: Mine = { live: isLive(p), mb: isLive(p) ? p.memoryMB ?? 0 : 0, needed: endedNeeded(p), slots: authorSlots(p), owner: groupOwner(p) }
       this.mine.set(name, m)
       this.ownerCount(m, 1, groups)
       if (m.live) this.live++
-      if (m.attention) this.attention++
+      if (m.needed) this.attention++
       this.memMB += m.mb
       for (const s of m.slots) {
         let set = this.bySlot.get(s)
@@ -273,7 +278,11 @@ export class ProcessPads {
 
   /** A process' share in its owner's numbers, added (1) or taken (-1); the groups whose numbers moved are collected. */
   private ownerCount(m: Mine, sign: 1 | -1, groups: Set<string>): void {
-    if (!m.live) return
+    if (!m.live) {
+      this.ownerEnded.set(m.owner, (this.ownerEnded.get(m.owner) ?? 0) + sign)
+      groups.add(m.owner)
+      return
+    }
     this.ownerLive.set(m.owner, (this.ownerLive.get(m.owner) ?? 0) + sign)
     this.ownerMB.set(m.owner, (this.ownerMB.get(m.owner) ?? 0) + sign * m.mb)
     groups.add(m.owner)
@@ -285,7 +294,7 @@ export class ProcessPads {
     this.mine.delete(name)
     this.ownerCount(m, -1, groups)
     if (m.live) this.live--
-    if (m.attention) this.attention--
+    if (m.needed) this.attention--
     this.memMB -= m.mb
     for (const s of m.slots) this.bySlot.get(s)?.delete(name)
   }
@@ -402,6 +411,8 @@ export class Pad implements PadView {
         bar: { entries: n => pads.rowEntries(n), openMenu: (x, y, opener, rows, n) => { pads.rowMenu(x, y, opener, rows, n) } } }),
       onActivate: (r, target) => this.activate(r.id, target),
       onGroupActivate: (owner, target) => {
+        // "N encerrados ›" opens Fechados (not filtered by owner: the closed view lists every owner, newest first).
+        if ((target as Element | null)?.closest?.('.pr-gend')) { this.mold.openClosed(); return true }
         const slot = pads.ownerPane(owner)
         if (!slot || !(target as Element | null)?.closest?.('.rpad-owner')) return false
         pads.ui.agents.focus(slot)
@@ -409,15 +420,13 @@ export class Pad implements PadView {
       },
       groupSummary: owner => pads.groupSummary(owner),
       groupExtra: {
-        create: () => { const x = el('span', 'pr-gx'); const bar = el('span', 'pr-gbar'); bar.append(el('i', '')); x.append(bar); return x },
+        create: () => { const x = el('span', 'pr-gx'); const b = el('button', 'pr-gend'); b.type = 'button'; b.dataset.role = 'ended'; b.hidden = true; x.append(b); return x },
         bind: (box, g) => {
-          const share = pads.groupShare(g.owner)
-          const bar = box.firstElementChild as HTMLElement
-          const hide = share <= 0
-          if (bar.hidden !== hide) bar.hidden = hide
-          const w = `${Math.round(share * 100)}%`
-          const fill = bar.firstElementChild as HTMLElement
-          if (fill.style.width !== w) fill.style.width = w
+          const link = box.firstElementChild as HTMLButtonElement
+          const n = pads.groupEnded(g.owner)
+          const text = n > 0 ? `${n} ${n === 1 ? 'encerrado' : 'encerrados'} ›` : ''
+          if (link.textContent !== text) link.textContent = text
+          if (link.hidden !== (n <= 0)) link.hidden = n <= 0
           const slot = pads.ownerPane(g.owner)
           const row = box.parentElement
           row?.classList.toggle('is-agent', !!slot)

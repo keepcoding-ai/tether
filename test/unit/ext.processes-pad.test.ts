@@ -45,7 +45,7 @@ describe('processes pad: the record', () => {
     assert.deepEqual([r.id, r.state, r.title, r.sub, r.badge, r.bytes], ['web', 'active', 'web', 'prévia', ':5173', 300 * 1_048_576])
     assert.equal(r.at, Date.parse('2026-12-06T11:00:00.000Z'))
     const down = procRecord(proc('job', { status: 'stopped', lastMemoryMB: 40, exit: { at: '2026-12-06T11:30:00.000Z', cause: 'requested' } }), undefined, noNames, NOW)
-    assert.deepEqual([down.state, down.sub, down.bytes], ['closed', 'node server.mjs', 40 * 1_048_576])
+    assert.deepEqual([down.state, down.sub, down.bytes], ['closed', '', 40 * 1_048_576])
     assert.equal(down.at, procAt(proc('job', { status: 'stopped', exit: { at: '2026-12-06T11:30:00.000Z', cause: 'requested' } })))
   })
   test('a memory sample changes the size only; the clock changes nothing; a use, a refusal or a renamed agent change the row', () => {

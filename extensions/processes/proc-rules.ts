@@ -34,6 +34,12 @@ export const isLive = (p: Pick<ProcState, 'status'>): boolean => p.status === 'r
  */
 export const asksAttention = (p: Pick<ProcState, 'status' | 'attention'>): boolean => !isLive(p) && !!p.attention
 
+/**
+ * An ended process (by itself, with an error, or with the host) that another agent declared it needs (the card's `needs`): the
+ * one case where an end is a request to the person instead of a plain closed process. A stop on purpose never is.
+ */
+export const endedNeeded = (p: Pick<ProcState, 'status' | 'card'>): boolean => (p.status === 'exited' || p.status === 'failed' || p.status === 'host-lost') && !!p.card.needs?.length
+
 /** What the process uses in memory: the live sample while it runs, the last sample of its run once it ended. */
 export function memoryOf(p: Pick<ProcState, 'status' | 'memoryMB' | 'lastMemoryMB'>): number | undefined {
   return isLive(p) ? p.memoryMB : p.lastMemoryMB

@@ -66,10 +66,12 @@ export function leaseFicha(p: Pick<ProcState, 'status' | 'lease'>): string {
 /** The ports on a row: ':9810 :9811' (the declared ones). */
 export const portsLine = (p: Pick<ProcState, 'card'>): string => p.card.ports.map(n => `:${n}`).join(' ')
 
-/** A group's summary after its number: '2 rodando · 410 MB'; nothing when nothing of it runs. */
-export function groupLine(live: number, mb: number): string {
+/** A group's summary after its number: '2 rodando · 410 MB · 52%' (its share of what all use); nothing when nothing of it runs. */
+export function groupLine(live: number, mb: number, share = 0): string {
   if (live <= 0) return ''
-  return mb > 0 ? `${live} rodando · ${mbText(mb)}` : `${live} rodando`
+  if (mb <= 0) return `${live} rodando`
+  const pct = share > 0 ? ` · ${Math.max(1, Math.round(share * 100))}%` : ''
+  return `${live} rodando · ${mbText(mb)}${pct}`
 }
 
 /** The bar's context: '4 rodando · 2,2 GB'; nothing at zero. */

@@ -21,8 +21,10 @@
 .pr-rpad .rpad-group.is-agent .rpad-owner { cursor: pointer; }
 .pr-rpad .rpad-group.is-agent .rpad-owner:hover { color: var(--accent); text-decoration: underline; }
 .pr-gx { flex: none; display: inline-flex; align-items: center; margin-left: auto; padding-right: 4px; }
-.pr-gbar { display: inline-block; width: 56px; height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; }
-.pr-gbar > i { display: block; height: 100%; background: var(--accent); }
+.pr-rpad .rpad-group .rpad-summary { flex: none; }  /* the group's name gives way first: the numbers and "N encerrados ›" stay whole */
+.pr-gend { all: unset; cursor: pointer; font-size: 11px; color: var(--fg-dim); white-space: nowrap; }
+.pr-gend:hover, .pr-gend:focus-visible { color: var(--accent); text-decoration: underline; }
+.pr-gend[hidden] { display: none; }
 .pr-r { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
 .pr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
 .pr-main > div { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; white-space: nowrap; }
