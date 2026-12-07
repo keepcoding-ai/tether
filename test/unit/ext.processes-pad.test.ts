@@ -5,9 +5,11 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ProcCard, ProcState } from '../../src/daemon/procs.ts'
 import {
-  ATTENTION, groupOwner, NOBODY, ownerKey, ownerSlot, procAt, procRecord, processesAdapter, type ProcResourceService, reservedRecord, YOU,
+  ATTENTION, detailOf, factsOf, groupOwner, NOBODY, ownerKey, ownerSlot, procAt, procRecord, processesAdapter, type ProcResourceService, reservedRecord, YOU,
 } from '../../extensions/processes/pad-records.ts'
-import { sameRecord } from '../../app/renderer/resource-pad-rules.ts'
+import { CLOSE_ACTION, sameRecord } from '../../app/renderer/resource-pad-rules.ts'
+import { barActions } from '../../extensions/processes/pad-row-actions.ts'
+import { isNeeded, leaseExpired } from '../../extensions/processes/proc-rules.ts'
 import { checkResourceAdapter } from './resource-pad.contract.ts'
 
 const NOW = Date.parse('2026-12-06T12:00:00.000Z')
@@ -42,7 +44,7 @@ describe('processes pad: owners and groups', () => {
 describe('processes pad: the record', () => {
   test('running is active, stopped closed; the memory is the record\'s size; the time is when it last changed state', () => {
     const r = procRecord(proc('web', { memoryMB: 300, card: card('web', { ports: [5173], purpose: 'prévia' }) }), undefined, noNames, NOW)
-    assert.deepEqual([r.id, r.state, r.title, r.sub, r.badge, r.bytes], ['web', 'active', 'web', 'prévia', ':5173', 300 * 1_048_576])
+    assert.deepEqual([r.id, r.state, r.title, r.sub, r.badge, r.bytes], ['web', 'active', 'web', ':5173 · sem prazo · prévia', ':5173', 300 * 1_048_576])
     assert.equal(r.at, Date.parse('2026-12-06T11:00:00.000Z'))
     const down = procRecord(proc('job', { status: 'stopped', lastMemoryMB: 40, exit: { at: '2026-12-06T11:30:00.000Z', cause: 'requested' } }), undefined, noNames, NOW)
     assert.deepEqual([down.state, down.sub, down.bytes], ['closed', '', 40 * 1_048_576])
@@ -66,7 +68,7 @@ describe('processes pad: the record', () => {
 })
 
 /** tetherd's lifecycle of processes as the proc manager answers it, in memory. */
-function world(): { svc: ProcResourceService; forgotten: string[] } {
+function world(): { svc: ProcResourceService; forgotten: string[]; stopped: string[] } {
   const board = new Map<string, ProcState>()
   const reserve = new Map<string, ProcState>()
   const mine = card('x', { owner: 'a' })
@@ -77,6 +79,7 @@ function world(): { svc: ProcResourceService; forgotten: string[] } {
   reserve.set('d1', proc('d1', { status: 'stopped', card: { ...mine, name: 'd1', deletedAt: '2026-12-06T10:00:00.000Z' } }))
   reserve.set('d2', proc('d2', { status: 'stopped', card: { ...mine, name: 'd2', deletedAt: '2026-12-06T09:00:00.000Z' } }))
   const forgotten: string[] = []
+  const stopped: string[] = []
   const svc: ProcResourceService = {
     async resources() {
       let active = 0
@@ -105,9 +108,22 @@ function world(): { svc: ProcResourceService; forgotten: string[] } {
       reserve.set(name, { ...p, card: { ...p.card, deletedAt: new Date(NOW).toISOString() } })
       return true
     },
+    async stop(name) {
+      const p = board.get(name)
+      if (!p || p.status !== 'running') return false
+      stopped.push(name)
+      board.set(name, { ...p, status: 'stopped' })
+      return true
+    },
+    async start(name) {
+      const p = board.get(name)
+      if (!p || p.status === 'running') return false
+      board.set(name, { ...p, status: 'running' })
+      return true
+    },
     get: name => board.get(name),
   }
-  return { svc, forgotten }
+  return { svc, forgotten, stopped }
 }
 
 describe('processes pad: the adapter', () => {
@@ -123,5 +139,54 @@ describe('processes pad: the adapter', () => {
     assert.equal(await a.release('a', ['x1', 'c1', 'nope']), 1)
     assert.equal(await a.release('b', ['c2']), 0)
     assert.deepEqual(forgotten, ['c1'])
+  })
+  test('"Fechar": a running process stops, one that ended goes to the reserve, the mold passes only its own ids; one gone are not touched', async () => {
+    const { svc, forgotten, stopped } = world()
+    const a = processesAdapter(svc)
+    assert.equal(await a.close!('a', ['x1', 'c1', 'nope']), 2)
+    assert.deepEqual(stopped, ['x1'])
+    assert.deepEqual(forgotten, ['c1'])
+    assert.equal(await a.close!('b', ['c2']), 0)
+  })
+  test('"Desfazer": a stopped process starts again, one sent to the reserve comes back from it', async () => {
+    const { svc } = world()
+    const a = processesAdapter(svc)
+    await a.close!('a', ['x1', 'c1'])
+    assert.equal(svc.get('x1')?.status, 'stopped')
+    assert.equal(await a.reopen!('a', ['x1', 'c1']), 2)
+    assert.equal(svc.get('x1')?.status, 'running')
+    assert.equal(svc.get('c1')?.status, 'stopped', 'restored, not started: it had ended')
+  })
+})
+
+describe('processes pad: the row to the management', () => {
+  const now = Date.parse('2026-12-06T12:00:00.000Z')
+  test('detail: ports · lease · purpose; the open problem leads, a refusal takes the place', () => {
+    const p = proc('web', { card: card('web', { ports: [5173], purpose: 'preview' }), lease: { until: '2026-12-06T18:00:00.000Z', reason: 'fim do M5', renewals: 0 } as ProcState['lease'] })
+    assert.match(detailOf(p, undefined, now), /^:5173 · até \d\d:\d\d · "fim do M5" · preview$/)
+    assert.match(detailOf(p, undefined, now, 'porta'), /^⚠ porta · :5173/)
+    assert.equal(detailOf(p, { error: 'recusou' }, now), 'recusou')
+  })
+  test('in use is running and needed; abandoned is ended, crashed or a lease that ran out', () => {
+    const needed = proc('n', { card: card('n', { needs: [{ who: 'ana', what: 'e2e', at: '2026-12-06T10:00:00.000Z' }] }) })
+    assert.equal(isNeeded(needed), true)
+    assert.equal(isNeeded({ ...needed, status: 'exited' }), false, 'ended: nobody uses it')
+    assert.equal(isNeeded(proc('f')), false)
+    assert.equal(leaseExpired(proc('l', { lease: { until: '2026-12-06T11:00:00.000Z', renewals: 0 } as ProcState['lease'] }), now), true)
+    assert.equal(leaseExpired(proc('l', { lease: { until: '2026-12-06T13:00:00.000Z', renewals: 0 } as ProcState['lease'] }), now), false)
+  })
+  test('the management reads the facts of the record itself: an older record keeps its answer when the process moves on', () => {
+    const needs = [{ who: 'ana', what: 'e2e', at: '2026-12-06T10:00:00.000Z' }]
+    const run = proc('n', { card: card('n', { needs }) })
+    const before = procRecord(run, undefined, noNames, now)
+    const after = procRecord({ ...run, status: 'exited', exit: { at: '2026-12-06T11:50:00.000Z', cause: 'own', code: 1 } }, undefined, noNames, now)
+    assert.deepEqual([factsOf(before)?.inUse, factsOf(before)?.abandoned], [true, false], 'running and needed: in use')
+    assert.deepEqual([factsOf(after)?.inUse, factsOf(after)?.abandoned], [false, true], 'ended: abandoned, nobody uses it')
+    assert.equal(after.keep, true, 'ended and needed: it stays on the list')
+  })
+  test('the bar: running ⏹ Parar + ▤; ended ✕ Fechar + ↻ Religar + ▤', () => {
+    assert.deepEqual(barActions({ status: 'running' }).map(a => `${a.slot}:${a.tip}`), ['red:Parar', 'own:Ver saída'])
+    assert.deepEqual(barActions({ status: 'exited' }).map(a => `${a.slot}:${a.tip}`), ['red:Fechar', 'state:Religar', 'own:Ver saída'])
+    assert.equal(barActions({ status: 'running' })[0]!.id, CLOSE_ACTION.id, 'the red one is the close of the mold')
   })
 })

@@ -49,7 +49,7 @@ async function until<T>(what: string, fn: () => Promise<T | undefined | false>, 
   throw new Error(`timed out: ${what}${last ? ` (${(last as Error).message})` : ''}`)
 }
 
-test('processes pad: down for more than 7 days says when it expires, "Liberar" sends the stopped ones to the Lixeira', { timeout: 300_000 }, async () => {
+test('processes pad: down for more than 7 days says when it expires, "Limpar fechados" clears the stopped ones', { timeout: 300_000 }, async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-procs-old-'))
@@ -114,7 +114,9 @@ test('processes pad: down for more than 7 days says when it expires, "Liberar" s
     await row('old-a').locator('.rpad-remove').click()
     await until('old-a forgotten', async () => !(await names()).includes('old-a'))
     await until('one closed', async () => (await row('old-a').count()) === 0 && (await row('old-b').count()) === 1)
+    // "Limpar fechados" asks once (the mold's confirm), then every closed one goes for good.
     await win.locator(`${PAD} .rpad-closed .rpad-clear`).click()
+    await win.locator(`${PAD} .rpad-confirm .rpad-confirm-act`).click()
     await until('only the running one', async () => (await names()).join() === 'live')
     await win.keyboard.press('Escape')
     await until('back in the list', async () => (await pad()).mode === 'list')

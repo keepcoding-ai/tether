@@ -20,9 +20,6 @@ const MOLD_DIR = 'app/renderer'
 
 /** What a pad still has of its own close/confirm, file → findings. Shrinks as each pad adopts the mold; never grows. */
 const KNOWN: Record<string, readonly string[]> = {
-  'extensions/processes/pad-records.ts': ['word:lixeira'],
-  'extensions/processes/pad-row-actions.ts': ['class:confirm-box'],
-  'extensions/processes/proc-rules.ts': ['builder:FORGET_CONFIRM', 'word:esquecer', 'word:lixeira'],
 }
 
 const WORD = /esquecer|lixeira/gi

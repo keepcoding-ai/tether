@@ -124,13 +124,13 @@ test('processes pad: the list stays where it was on a redraw, in Processos and i
      *  while it holds the focus, modelo das pranchetas), then Tab to the button. */
     const focusOutput = (name: string): Promise<void> => win.evaluate(n => {
       type F = { focus(o: object): void; closest(s: string): F | null; querySelector(s: string): F | null }
-      const box = document.querySelector(`#pads div[data-pad="processes.list"] .pr-r[data-proc="${n}"]`) as unknown as F
-      box.closest('.rpad-row')!.focus({ preventScroll: true })
-      box.querySelector('button[data-action="output"]')!.focus({ preventScroll: true })
+      const box = document.querySelector(`#pads div[data-pad="processes.list"] .rpad-row[data-key="r:${n}"]`) as unknown as F
+      box.focus({ preventScroll: true })
+      box.querySelector('button[data-ract="output"]')!.focus({ preventScroll: true })
     }, name)
     const focused = (): Promise<string> => win.evaluate(() => {
       const a = document.activeElement
-      return `${a?.closest?.('.pr-r')?.dataset.proc ?? ''}/${a?.dataset?.action ?? ''}`
+      return `${(a?.closest?.('.rpad-row')?.dataset.key ?? '').slice(2)}/${a?.dataset?.ract ?? ''}`
     })
 
     assert.equal(await win.evaluate(() => window.__tether.runCommand('processes.open')), 'ran')

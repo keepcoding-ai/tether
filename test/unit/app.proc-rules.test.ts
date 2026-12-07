@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ProcCard, ProcEvent, ProcState, UseView } from '../../src/daemon/procs.ts'
 import {
-  asksAttention, chipOf, commandLine, endedAtText, EMPTY_TEXT, expiryText, fichaView, FORGET_CONFIRM, inUseDialog, markOf, memoryText, menuActions, othersUses,
+  asksAttention, chipOf, commandLine, endedAtText, EMPTY_TEXT, expiryText, fichaView, inUseDialog, markOf, memoryText, menuActions, othersUses,
   portRowView, portViews, procBadge, rowActions, runSeparator, timelineItem, untilText, whenLine, whenText,
 } from '../../extensions/processes/proc-rules.ts'
 import { clockTime } from '../../src/daemon/proc-texts.ts'
@@ -32,8 +32,6 @@ test('attention is an UNSEEN notice, not a state; seen, the ended process is jus
   assert.equal(asksAttention(proc('a', { status: 'running', attention: true })), false, 'a live process never asks')
   assert.deepEqual([markOf(proc('a')), markOf(proc('a', { status: 'stopping' })), markOf(proc('a', { status: 'exited', attention: true })), markOf(proc('a', { status: 'stopped' }))], ['live', 'live', 'warn', 'idle'])
   assert.match(EMPTY_TEXT, /^Nenhum processo\./)
-  assert.match(FORGET_CONFIRM, /lixeira/, 'forgetting says where the process goes')
-  assert.doesNotMatch(FORGET_CONFIRM, /apaga/, 'forgetting erases nothing now: history and logs stay in the reserve')
   assert.equal(memoryText(1024), '1,0 GB')
 })
 
@@ -65,14 +63,14 @@ test('chips: the pane\'s current name when it exists (focusable), else the portr
   assert.equal(untilText({ by, until, purpose: 'e2e' }), `até ${clockTime(until).slice(0, 5)}`)
 })
 
-test('actions: live → watch, restart, stop; ended → watch, start; the "⋯" holds or lets go and forgets only a stopped one', () => {
+test('actions: live → watch, restart, stop; ended → watch, start; the "⋯" holds or lets go (closing is not an item of it)', () => {
   assert.deepEqual(rowActions({ status: 'running' }), ['output', 'restart', 'stop'])
   assert.deepEqual(rowActions({ status: 'stopping' }), ['output'])
   for (const status of ['stopped', 'exited', 'host-lost', 'failed'] as const) assert.deepEqual(rowActions({ status }), ['output', 'start'])
   assert.deepEqual(menuActions(proc('a')), ['copy-command', 'history', 'pane', 'hold'])
   const held: UseView = { by: { kind: 'app' }, until: '2026-11-11T14:20:00.000Z', purpose: 'segurado pela pessoa' }
   assert.deepEqual(menuActions(proc('a', { uses: [held] })), ['copy-command', 'history', 'pane', 'release'])
-  assert.deepEqual(menuActions(proc('a', { status: 'stopped' })), ['copy-command', 'history', 'pane', 'forget'])
+  assert.deepEqual(menuActions(proc('a', { status: 'stopped' })), ['copy-command', 'history', 'pane'])
   assert.equal(commandLine({ command: 'node', args: ['dir com espaco/s.mjs', '3000', 'a"b'] }), 'node "dir com espaco/s.mjs" 3000 "a\\"b"')
 })
 
