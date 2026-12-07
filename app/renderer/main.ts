@@ -4605,7 +4605,6 @@ const PEEK_LABEL = 'Espiar'
 const CLOSE_PANEL_LABEL = 'Fechar painel…'
 /** The pins of the actions every pane menu has, for the menus pane types draw themselves: action id, its label, the pin. */
 const COMMON_PINS: readonly { id: string; label: string; pin: MenuPin }[] = [
-  { id: 'pane.move', label: MOVE_LABEL, pin: 'icon' },
   { id: LINK_ID, label: LINK_LABEL, pin: 'icon' },
   { id: 'pane.close', label: CLOSE_PANEL_LABEL, pin: 'primary' },
   { id: TAB_CLOSE_ID, label: CLOSE_LABEL, pin: 'primary' },
@@ -4836,7 +4835,7 @@ function slotMenuRows(slot: SlotState) {
     ] as MenuEntry[],
     // The same gesture as Alt+click on the tab (the hint names it): every key has a menu row. With the navigation row "Mover…".
     peek: { id: PEEK_ID, icon: 'eye', label: PEEK_LABEL, trail: Object.assign(document.createElement('kbd'), { textContent: peekKey(IS_MAC) }), run: () => peek(slotId) } as MenuEntry,
-    move: { id: 'pane.move', icon: 'arrow-square-out', label: MOVE_LABEL, pin: 'icon', run: () => { void openMove(slotId) } } as MenuEntry,
+    move: { id: 'pane.move', icon: 'arrow-square-out', label: MOVE_LABEL, run: () => { void openMove(slotId) } } as MenuEntry,
     close: { id: 'pane.close', icon: 'x', label: CLOSE_PANEL_LABEL, pin: 'primary', run: () => { void closePanel(slotId) } } as MenuEntry,
   }
 }
@@ -4939,7 +4938,7 @@ function emptyMenuEntries(id: string): MenuEntry[] {
     { id: 'pane.split-empty.pane.right', icon: 'plus', label: `${SPLIT_EMPTY_LABEL} ${PLACEMENT_LABEL.right} ${EMPTY_SUFFIX}`, run: () => { void splitEmpty({ level: 'pane', placement: 'right' }, 'layout', id) } },
     { id: 'pane.split-empty.pane.below', icon: 'plus', label: `${SPLIT_EMPTY_LABEL} ${PLACEMENT_LABEL.below} ${EMPTY_SUFFIX}`, run: () => { void splitEmpty({ level: 'pane', placement: 'below' }, 'layout', id) } },
     SEP,
-    { id: 'pane.move', icon: 'arrow-square-out', label: MOVE_LABEL, pin: 'icon', run: () => { void openMove(id) } },
+    { id: 'pane.move', icon: 'arrow-square-out', label: MOVE_LABEL, run: () => { void openMove(id) } },
     SEP,
     { id: TAB_CLOSE_ID, icon: 'x', label: 'Fechar', run: () => { const p = findPanel(id); if (p) removeAnyPanel(p) } },
   ]
