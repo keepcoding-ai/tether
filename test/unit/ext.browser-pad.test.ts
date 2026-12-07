@@ -54,9 +54,9 @@ describe('browser pad: the model', () => {
   })
 
   test('the icon: nothing with nobody holding a tab; a plain count for a take; the flag when an agent asks', () => {
-    assert.equal(padBadge(buildPad([tab('a1', 'a')], agentOf)), undefined)
-    assert.deepEqual(padBadge(buildPad([tab('a1', 'a', { control: 'user' })], agentOf)), { count: 1, attention: false, tooltip: '1 guia está com você' })
-    assert.deepEqual(padBadge(m), { count: 2, attention: true, tooltip: '1 guia pede sua ajuda' })
+    assert.equal(padBadge(buildPad([], agentOf)), undefined)
+    assert.deepEqual(padBadge(buildPad([tab('a1', 'a', { control: 'user' })], agentOf)), { count: 1, attention: false, tooltip: '1 guia aberta dos agentes' })
+    assert.deepEqual(padBadge(m), { count: 1, attention: true, tooltip: '1 guia pede sua ajuda' })
   })
 })
 
@@ -275,13 +275,13 @@ describe('browser pad: the person\'s own tabs', () => {
     assert.equal(m.total, 5)
     assert.equal(m.attention, 1, 'her own tabs light nothing')
     assert.equal(m.endedTabs, 1)
-    assert.equal(padBadge(m)?.count, 1)
+    assert.equal(padBadge(m)?.count, 2, 'only live agents open tabs count')
     assert.deepEqual(endedTabIds(m), ['t2'], 'the close of ended agents never takes hers')
     // Only her tabs: a list (not the empty state), nothing to brake, no badge.
     const only = buildPad([tab('m1', P, { control: 'user' })], of)
     assert.equal(only.total, 1)
     assert.equal(only.brakeable, 0)
-    assert.equal(padBadge(only), undefined)
+    assert.equal(padBadge(only), undefined, 'her own tabs are no agent tab')
     const brake = padMenu(only, false).find(i => i !== 'sep' && i.slot === 'brake-all') as { id: string; disabled?: boolean }
     assert.deepEqual([brake.id, brake.disabled], ['pause-all', true])
   })

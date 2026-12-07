@@ -187,7 +187,7 @@ export class ProcessPads {
     this.requests = problemRequests(this.problems, n => this.records.get(n)?.owner ?? NOBODY)
     const sig = this.requests.map(r => `${r.id}\u0000${r.title}\u0000${r.owner}`).join('\u0001')
     if (sig !== this.requestsSig) { this.requestsSig = sig; for (const v of this.views) v.mold.setRequests(this.requests) }
-    if (changedBadge) this.ui.pads.setBadge(PAD_ID, procBadge(this.attention + this.asking))
+    if (changedBadge) this.ui.pads.setBadge(PAD_ID, procBadge(this.attention + this.asking, this.live))
   }
 
   /** The person answers a problem from its detail: Aplicar (the picked option) or Adiar 1 h. */
@@ -270,7 +270,7 @@ export class ProcessPads {
     }
     for (const o of owners) for (const v of this.views) v.mold.relabel(o)
     for (const g of groups) for (const v of this.views) v.mold.refreshGroup(g)
-    if (before.attention !== this.attention) this.ui.pads.setBadge(PAD_ID, procBadge(this.attention + this.asking))
+    if (before.attention !== this.attention || before.live !== this.live) this.ui.pads.setBadge(PAD_ID, procBadge(this.attention + this.asking, this.live))
     if (before.live !== this.live || before.memMB !== this.memMB || before.total !== this.records.size) this.pushCounts()
     for (const v of this.views) v.drawEmpty()
     if (removed) this.askReserved()
