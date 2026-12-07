@@ -39,6 +39,7 @@ import { isPortalCredential } from './handshake.ts'
 import { SessionsIndex } from './sessions-index.ts'
 import { ContextService } from './context-service.ts'
 import { runQuery } from './sessions-query.ts'
+import { withAge } from '../context/view.ts'
 import { LAST_ANSWER_REQUEST } from '../remote/peek.ts'
 import { PIPE_REACH, remoteMayAct, remoteMayObserve, remoteMayRequest, remoteMaySend } from '../remoted/reach.ts'
 import {
@@ -74,6 +75,9 @@ import { DoorHost } from './door/host.ts'
 import { retentionDaysIn, retentionMsOf } from '../../app/shared/resource-life.ts'
 import { typingOf } from './door/typing.ts'
 import { DoorError, type DoorSeams, type InputMark, type InputOrigin, type SlotCreateInput, type SlotPort } from './door/port.ts'
+
+/** The largest page of a `context` batch. */
+const CONTEXT_PAGE_MAX = 500
 
 /** The person's typing is written to the slot's meta at most this often. */
 const PERSON_INPUT_SAVE_MS = 60_000
@@ -2557,6 +2561,19 @@ class DaemonImpl implements Daemon {
         return { t: 'ok', id, summary: this.sessions.summary() }
       case 'sessions-query':
         return { t: 'ok', id, sessions: runQuery({ index: this.sessions, slot: (s) => this.sessionStates.get(s), slots: () => this.sessionStates.values() }, req.query ?? {}, Date.now()) }
+      case 'context': {
+        const now = Date.now()
+        if (typeof req.slot === 'string' && req.all !== true) {
+          const g = await this.context.fresh(req.slot)
+          return { t: 'ok', id, context: g ? withAge(g, now) : null }
+        }
+        if (req.all !== true) throw new RequestError('bad-request', 'context pede slot ou all')
+        const limit = typeof req.limit === 'number' && Number.isInteger(req.limit) && req.limit > 0 ? Math.min(req.limit, CONTEXT_PAGE_MAX) : CONTEXT_PAGE_MAX
+        const slots = Array.isArray(req.slots) ? req.slots.filter((s): s is string => typeof s === 'string') : undefined
+        const r = this.context.list({ limit, ...(slots ? { slots } : {}), ...(typeof req.since === 'number' ? { since: req.since } : {}), ...(typeof req.cursor === 'string' ? { after: req.cursor } : {}) })
+        const items = r.items.map((g) => withAge(g, now))
+        return { t: 'ok', id, contexts: { rev: r.rev, items, ...(items.length === limit ? { next: items[items.length - 1]!.slotId } : {}) } }
+      }
       case 'perf':
         return { t: 'ok', id, perf: perf.snapshot(typeof req.since === 'number' ? req.since : 0) }
       case 'debug-block': {
