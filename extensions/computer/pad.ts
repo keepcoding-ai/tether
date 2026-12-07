@@ -32,7 +32,8 @@ import type { LogPage } from './journal.ts'
 import { PAD_ID } from './manifest.ts'
 import { frameView } from './frame-rules.ts'
 import { barContext, doingText, exportedText, exportFailedText, type LiveCard, liveCard, PAD_EMPTY, PAD_EXPORT, PAD_EXPORTING, padBadge, padMenuRows, padStatus, type PadStatus, shortcutHint } from './pad-rules.ts'
-import { openReplay, type ReplayHandle, type ReplayTestView } from './replay.ts'
+import { openReplay, type ReplayDeps, type ReplayHandle, type ReplayTestView } from './replay.ts'
+import { openReplayCard, registerReplayPane } from './replay-pane.ts'
 import type { ComputerSession } from './sessions.ts'
 import type { PadRequest } from '../../app/renderer/resource-pad-rules.ts'
 import {
@@ -173,8 +174,34 @@ export class ComputerPads {
   register(): IDisposable[] {
     return [
       this.ui.pads.register({ id: PAD_ID, create: host => new Pad(host, this) }),
+      registerReplayPane(this.ui, {
+        deps: (id, keys) => this.replayDeps(id, keys),
+        returned: (id, step) => { for (const v of this.views) v.showStep(id, step) },
+        title: id => { const s = this.sessions.get(id); return s ? `Replay: ${this.ownerLabel(s.slotId)}` : 'Replay' },
+      }),
       { dispose: () => { clearTimeout(this.reloadTimer); clearTimeout(this.statusTimer); clearTimeout(this.stopTimer) } },
     ]
+  }
+
+  /** The player's data for a session (the pad's replay and the quick view's: one player, two places). */
+  replayDeps(id: string, keys: HTMLElement): ReplayDeps | undefined {
+    const s = this.sessions.get(id)
+    if (!s) return undefined
+    return {
+      page: offset => this.logPage(s.slotId, s.id, offset),
+      cachedShot: name => this.cachedShot(shotKey(s.slotId, name)),
+      askShot: name => this.askShot(s.slotId, name),
+      summary: { agent: this.ownerLabel(s.slotId), actions: s.actions, failures: s.failures ?? 0, durationMs: s.lastAt - s.startedAt, lease: sessionLeaseText(s) || undefined },
+      exportSession: () => { void this.exportSession(s.id) },
+      exporting: this.isExporting(s.id),
+      keys,
+    }
+  }
+
+  /** "Expandir": the session's replay large in the quick view, on the step the pad is on. */
+  expandReplay(id: string, step: number): void {
+    const s = this.sessions.get(id)
+    if (s) openReplayCard(this.ui, id, `Replay: ${this.ownerLabel(s.slotId)}`, step)
   }
 
   setShortcut(label: string | null): void { this.shortcut = label; this.redraw() }
@@ -745,16 +772,12 @@ class Pad implements PadView {
 
   private openReplay(r: ResourceRecord, body: HTMLElement): { dispose(): void } | void {
     const s = this.pads.session(r.id)
-    if (!s) return
+    const base = s && this.pads.replayDeps(s.id, this.element)
+    if (!s || !base) return
     const handle = openReplay(body, {
-      page: offset => this.pads.logPage(s.slotId, s.id, offset),
-      cachedShot: name => this.pads.cachedShot(shotKey(s.slotId, name)),
-      askShot: name => this.pads.askShot(s.slotId, name),
-      summary: { agent: this.pads.ownerLabel(s.slotId), actions: s.actions, failures: s.failures ?? 0, durationMs: s.lastAt - s.startedAt, lease: sessionLeaseText(s) || undefined },
+      ...base,
       startAt: this.openOnError === s.id ? 'last-failure' : 'first',
-      exportSession: () => { void this.pads.exportSession(s.id) },
-      exporting: this.pads.isExporting(s.id),
-      keys: this.element,
+      onExpand: step => this.pads.expandReplay(s.id, step),
     })
     this.openOnError = undefined
     this.replay = { id: s.id, handle }
@@ -804,6 +827,11 @@ class Pad implements PadView {
   serialize(): unknown { return this.mold.serialize() }
 
   focus(): void { this.mold.focus() }
+
+  /** The quick view closed on : this pad's player of that session goes there. */
+  showStep(id: string, step: number): void {
+    if (this.replay?.id === id) this.replay.handle.setStep(step)
+  }
 
   setVisible(visible: boolean): void {
     const was = this.visible
