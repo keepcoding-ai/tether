@@ -14,6 +14,7 @@
 // steps (resource-pad-rules.ts windowOf), its height from the ResizeObserver's entry, its scrollTop read inside its own scroll
 // event; the progress bar's width is read only inside a click on it. The listeners on the pad's element (the keys) and the
 // observer leave with dispose().
+import { icon } from '../../app/renderer/icons.ts'
 import { windowOf } from '../../app/renderer/resource-pad-rules.ts'
 import type { JournalEntry, LogPage } from './journal.ts'
 import { whenText } from './pad-rules.ts'
@@ -34,6 +35,23 @@ export const REPLAY_PLAY = 'Tocar (espaço)'
 export const REPLAY_PAUSE = 'Pausar (espaço)'
 export const REPLAY_SPEED = 'Velocidade'
 export const REPLAY_EXPORT = 'Exportar sessão'
+export const REPLAY_EXPAND = 'Expandir'
+export const REPLAY_GRIP = 'Arraste para mudar a altura do player'
+/** The player's screen height (px): the person's choice is kept across opens; min and default. */
+export const REPLAY_HEIGHT_KEY = 'tether.computer.replayHeight'
+export const REPLAY_HEIGHT_MIN = 160
+export const REPLAY_HEIGHT_DEFAULT = 200
+/** The action list always keeps at least this much room below the player. */
+export const REPLAY_LIST_MIN = 120
+/** `h` held between the minimum and `max` (a max under the minimum gives the minimum). */
+export const clampReplayHeight = (h: number, max: number): number => Math.round(Math.max(REPLAY_HEIGHT_MIN, Math.min(h, max)))
+/** The stored choice, or the default. */
+export function loadReplayHeight(): number {
+  try {
+    const n = Number(localStorage.getItem(REPLAY_HEIGHT_KEY))
+    return Number.isFinite(n) && n >= REPLAY_HEIGHT_MIN ? Math.round(n) : REPLAY_HEIGHT_DEFAULT
+  } catch { return REPLAY_HEIGHT_DEFAULT }
+}
 export const MODE_CAROUSEL = 'Carrossel'
 export const MODE_PLAYING = 'Tocando'
 export const replayFailed = (message: string): string => `Não foi possível ler a sessão: ${message}`
@@ -56,6 +74,14 @@ export interface ReplayDeps {
   keys: HTMLElement
   /** The entry to open on (a request about an error opens on the failing action): the step that holds it. Default: the first. */
   startAt?: 'first' | 'last-failure'
+  /** The step to open on (the quick view opens where the pad was); wins over `startAt`. */
+  startStep?: number
+  /** Large (the quick view): the screen fills the card, no list, no grip, no expand. */
+  large?: boolean
+  /** "Expandir": the pad hands the session and the step on screen to the quick view. Absent: no button. */
+  onExpand?(step: number): void
+  /** Esc in the large replay. */
+  onEscape?(): void
 }
 
 export interface ReplayTestView {
@@ -66,6 +92,11 @@ export interface ReplayTestView {
   step: number
   position: string
   mode: 'carousel' | 'playing'
+  /** The player screen's height (px) and whether the pad's grip / expand button are there. */
+  stageHeight: number
+  grip: boolean
+  expand: boolean
+  large: boolean
   /** The side arrows over the image show. */
   arrows: boolean
   speed: string
@@ -87,6 +118,10 @@ export interface ReplayHandle {
   setExporting(on: boolean): void
   /** The pad hid (or came back): playing stops when it hides. */
   setVisible(visible: boolean): void
+  /** The step on screen. */
+  step(): number
+  /** Goes to a step (back to Carrossel); before the log is read it is the step the replay opens on. */
+  setStep(step: number): void
   testView(): ReplayTestView
   dispose(): void
 }
@@ -119,9 +154,12 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
   let playing = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let speed: Speed = 1
+  let stageH = loadReplayHeight()
+  let wantStep = deps.startStep
 
   // ── DOM ──
-  const root = el('div', 'cu-replay')
+  const root = el('div', deps.large ? 'cu-replay is-large' : 'cu-replay')
+  if (!deps.large) root.style.setProperty('--cu-rp-h', `${stageH}px`)
   const player = el('div', 'cu-rp-player')
   player.dataset.mode = 'carousel'
   const stage = el('div', 'cu-rp-stage')
@@ -129,6 +167,7 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
   const img = el('img', 'cu-rp-frame')
   img.alt = 'Tela depois desta ação'
   img.decoding = 'async'
+  img.addEventListener('load', () => { if (img.naturalHeight > 0) pic.style.setProperty('--cu-rp-ar', String(img.naturalWidth / img.naturalHeight)) })
   const mark = el('span', 'cu-rp-mark')
   mark.hidden = true
   pic.append(img, mark)
@@ -155,8 +194,18 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
   const exp = button('cu-rp-export', '⤓', REPLAY_EXPORT)
   // Marked busy, never disabled: a disabled button drops the focus, and the keys (Esc, the arrows) with it.
   exp.setAttribute('aria-disabled', String(deps.exporting))
-  ctl.append(play, bar, pos, speedBtn, exp)
+  const expand = button('cu-rp-expand', '', REPLAY_EXPAND)
+  expand.append(icon('arrows-out'))
+  ctl.append(play, bar, pos, speedBtn)
+  if (deps.onExpand && !deps.large) ctl.append(expand)
+  ctl.append(exp)
   player.append(stage, cap, ctl)
+  // The grip on the player's bottom edge (the pad only): the height is the person's, kept for the next open.
+  const grip = el('div', 'cu-rp-grip')
+  grip.title = REPLAY_GRIP
+  grip.setAttribute('role', 'separator')
+  grip.setAttribute('aria-orientation', 'horizontal')
+  if (!deps.large) player.append(grip)
   const sumLine = el('div', 'cu-rp-sum')
   const s = deps.summary
   sumLine.append(el('span', 'cu-rp-agent', s.agent), el('span', 'cu-rp-nums', `${actionsText(s.actions)} · ${durationText(s.durationMs)}`))
@@ -172,6 +221,34 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
   root.append(player, sumLine, list)
   host.append(root)
   setEnabled()
+
+  // ── The grip: reads once at the press (before any write of the drag), then only writes ──
+  let drag: { y: number; h: number; max: number } | undefined
+  function setHeight(h: number): void {
+    stageH = h
+    root.style.setProperty('--cu-rp-h', `${h}px`)
+  }
+  grip.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    // The room the list has now is what the stage may still take, down to REPLAY_LIST_MIN.
+    drag = { y: e.clientY, h: stageH, max: stageH + list.clientHeight - REPLAY_LIST_MIN }
+    grip.setPointerCapture(e.pointerId)
+    grip.classList.add('is-dragging')
+  })
+  grip.addEventListener('pointermove', e => {
+    if (!drag) return
+    const h = clampReplayHeight(drag.h + e.clientY - drag.y, drag.max)
+    if (h !== stageH) setHeight(h)
+  })
+  const endDrag = (): void => {
+    if (!drag) return
+    drag = undefined
+    grip.classList.remove('is-dragging')
+    try { localStorage.setItem(REPLAY_HEIGHT_KEY, String(stageH)) } catch { /* storage off: the height lives until the replay closes */ }
+  }
+  grip.addEventListener('pointerup', endDrag)
+  grip.addEventListener('pointercancel', endDrag)
 
   // ── The step list: a fixed-height window over the steps ──
   const mounted = new Map<number, ListRow>()
@@ -337,11 +414,13 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
     if (w > 0) stepTo(Math.floor((e.offsetX / w) * items.length))
   })
   exp.addEventListener('click', () => deps.exportSession())
+  expand.addEventListener('click', () => { setPlaying(false); deps.onExpand?.(step) })
   list.addEventListener('click', e => {
     const row = (e.target as Element).closest('.cu-rp-row') as ListRow | null
     if (row?._step !== undefined) stepTo(row._step)
   })
   const onKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && deps.onEscape) { e.preventDefault(); e.stopPropagation(); deps.onEscape(); return }
     if (e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return
     const t = e.target as Element | null
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || (t as HTMLElement).isContentEditable)) return
@@ -391,7 +470,8 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
       return
     }
     let first = 0
-    if (deps.startAt === 'last-failure') {
+    if (wantStep !== undefined) first = clampStep(wantStep, items.length)
+    else if (deps.startAt === 'last-failure') {
       for (let i = items.length - 1; i >= 0; i--) if (outcomeOf(entries[items[i]!.last]!) === 'failed') { first = i; break }
     }
     go(first)
@@ -400,11 +480,17 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
   return {
     setExporting(on) { exp.setAttribute('aria-disabled', String(on)) },
     setVisible(visible) { if (!visible) setPlaying(false) },
+    step: () => step,
+    setStep(to) {
+      if (loading) { wantStep = to; return }
+      stepTo(to)
+    },
     testView() {
       const it = items[step]
       const e = it ? entries[it.last] : undefined
       return {
         loading, count: items.length, entries: entries.length, step, position: pos.textContent ?? '', mode: playing ? 'playing' : 'carousel',
+        stageHeight: stageH, grip: grip.isConnected, expand: expand.isConnected, large: !!deps.large,
         arrows: !prev.hidden && prev.isConnected && getComputedStyle(prev).display !== 'none', speed: speedBtn.textContent ?? '',
         frame: shownFrame ?? '', frameLoaded: !pic.hidden && img.complete && img.naturalWidth > 0,
         words: capWords.textContent ?? '', result: capResult.textContent ?? '', time: capTime.textContent ?? '', outcome: e ? (cap.dataset.outcome ?? '') : '',

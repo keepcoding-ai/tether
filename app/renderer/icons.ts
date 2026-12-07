@@ -6,6 +6,7 @@ import { svgNode } from './svg-node.ts'
 import { BRAND } from '../shared/brand.ts'
 import { PAD_DOCKED_SVG, PAD_FLOATING_SVG } from './pad-dock.ts'
 import arrowsClockwise from '@phosphor-icons/core/assets/regular/arrows-clockwise.svg'
+import arrowsOut from '@phosphor-icons/core/assets/regular/arrows-out.svg'
 import squaresFour from '@phosphor-icons/core/assets/regular/squares-four.svg'
 import arrowsInLineVertical from '@phosphor-icons/core/assets/regular/arrows-in-line-vertical.svg'
 import arrowsOutSimple from '@phosphor-icons/core/assets/regular/arrows-out-simple.svg'
@@ -181,6 +182,7 @@ import type { SlotKind } from '../../src/daemon/protocol.ts'
 const SVG = {
   'app-window': appWindow,
   'arrows-clockwise': arrowsClockwise,
+  'arrows-out': arrowsOut,
   'squares-four': squaresFour,
   'arrows-in-line-vertical': arrowsInLineVertical,
   'arrows-out-simple': arrowsOutSimple,
