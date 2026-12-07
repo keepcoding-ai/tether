@@ -443,7 +443,7 @@ export class KeybindingsPanel implements IContentRenderer {
       <div class="msg warn conf" hidden></div>
       <div class="msg info term" hidden></div>
       <div class="where"><span>Onde vale:</span><span class="sc">${WHERE_ALL.map(w => `<button type="button" data-w="${w}" aria-pressed="${where.includes(w)}" class="${w === 'terminal' ? 'pass' : ''}">${WHERE_LABEL[w]}</button>`).join('')}</span><span class="where-note"></span></div>
-      <div class="acts"><span class="hint"><span><kbd>Enter</kbd> confirma</span><span><kbd>Esc</kbd> cancela</span><span><kbd>Backspace</kbd> apaga</span></span><span class="sp"></span><button type="button" class="btn cancel" data-x="c">Cancelar</button><button type="button" class="btn primary" data-x="ok" disabled>Atribuir</button></div>
+      <div class="acts"><span class="hint"><span><kbd>Enter</kbd> confirma</span><span><kbd>Esc</kbd> cancela (Esc puro nunca vira atalho: é do agente)</span><span><kbd>Backspace</kbd> apaga</span></span><span class="sp"></span><button type="button" class="btn cancel" data-x="c">Cancelar</button><button type="button" class="btn primary" data-x="ok" disabled>Atribuir</button></div>
     </div>`
     v.querySelector('h3 .i')!.replaceWith(icon('keyboard'))
     const cap = v.querySelector<HTMLElement>('.cap')!, conf = v.querySelector<HTMLElement>('.conf')!, term = v.querySelector<HTMLElement>('.term')!

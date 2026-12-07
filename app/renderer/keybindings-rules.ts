@@ -6,7 +6,7 @@
 // are removed (a trailing comma is an error, as in a plain JSON file). `-command` removes a default binding, as in
 // VS Code. A syntax error means NOTHING of the file applies (the defaults stay, the screen shows the error); an
 // entry with an unknown command or an unreadable key is skipped alone, with a warning.
-import { defaultWhere, formatKeys, parseKeys, resolvedDefaults, sameKeys, WHERE_ALL, type Chord, type Keybinding, type Where } from './shortcuts.ts'
+import { defaultWhere, formatKeys, holdsPlainEscape, parseKeys, resolvedDefaults, sameKeys, WHERE_ALL, type Chord, type Keybinding, type Where } from './shortcuts.ts'
 
 /** A command as the shortcuts screen lists it. */
 export interface KbCommandInfo { id: string; title: string; group?: string; danger?: boolean; displayChord?: Chord }
@@ -77,6 +77,7 @@ export function parseKeybindingsFile(text: string): ParsedFile {
     const entry: KeybindingEntry = { command: command.trim() }
     if (key !== undefined) {
       if (typeof key !== 'string' || !parseKeys(key)) { warnings.push(`entrada ${n} (${entry.command}): tecla "${String(key)}" ilegível; ignorada`); return }
+      if (!entry.command.startsWith('-') && holdsPlainEscape(parseKeys(key)!)) { warnings.push(`entrada ${n} (${entry.command}): Esc sem modificador nunca é atalho (é do agente no terminal); ignorada`); return }
       entry.key = key.trim().toLowerCase()
     } else if (!entry.command.startsWith('-')) { warnings.push(`entrada ${n} (${entry.command}): sem "key"; ignorada`); return }
     if (where !== undefined) {
