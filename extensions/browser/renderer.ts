@@ -25,7 +25,7 @@
 // "Não consigo ajudar" / "Pronto, devolver"; the pane gets a frame in the attention colour. Collapsed (per request), the card
 // disappears and the owner pill ("▾ ver pedido" / "▴") brings it back.
 // E11, R3: the pad "Browser" wears the agent-resources mold (app/renderer/resource-pad.ts, resource-adapter.ts): every tab by
-// agent, open ones first, then the closed history, the reserve in its Lixeira; a click goes to where an open tab is (its desk) or
+// agent, open ones first, then the closed history, the reserve; a click goes to where an open tab is (its desk) or
 // reopens a closed one, a right-click gives the tab's (or the agent group's) menu; the header's menu keeps the controls (pause /
 // resume all, the ended agents' tabs, logins), the number on the icon, and "Ver guias do ‹agente›" in the agent pane's tab menu.
 // The tab is the core's: renderer/web-tab.ts says what it shows (the favicon, the owner, the activity); its menu (also the
@@ -57,14 +57,16 @@ import {
 } from './files-rules.ts'
 import type { DialogSpec } from '../../app/shared/dialog.ts'
 import {
-  ACTION_FRESH_MS as PAD_ACTION_FRESH_MS, brakeableIds, buildPad, endedTabIds, withPersonAgent, type LastAction, logoutDialog, type MainAgentView, oldestAsking,
+  ACTION_FRESH_MS as PAD_ACTION_FRESH_MS, brakeableIds, buildPad, withPersonAgent, type LastAction, logoutDialog, type MainAgentView, oldestAsking,
   PAD_ENDED_MARK, PAD_NONE_OF_AGENT, PAD_WITH_YOU, type PadAgentInfo, padBadge, type PadGroup, type PadGroupMenuId, padGroupMenu,
   padGroupMenuRowId, padMenu, type PadMenuId, type PadModel, padOnlyAgent, padSeeAgent, type PadTab,
   paneInBrowserDesk, pillBadgeCount, resolveAgent, shortAddress,
 } from './pad-rules.ts'
 import { type ClosedTab, PAD_REOPEN } from './closed-rules.ts'
-import { padGroupActions, padRowAct, padRowActions } from './pad-row-actions.ts'
-import { BROWSER_WORDS, browserAdapter, closedRecord, openRecord, RecordSync, tabIdOfRecord } from './resource-adapter.ts'
+import { padGroupActions, padRowAct } from './pad-row-actions.ts'
+import {
+  BROWSER_ROW_ACTIONS, BROWSER_USE, BROWSER_WORDS, browserAdapter, closedRecord, leaseDeadline, openRecord, openRecordId, PEEK_ID, RecordSync, tabIdOfRecord,
+} from './resource-adapter.ts'
 import { DESK_ID, DESK_TITLE, NEW_TAB_COMMAND_ID, PAD_ID, REOPEN_LAST_COMMAND_ID, REOPEN_LAST_LABEL, WEB_COMPONENT, WEB_PANE_PREFIX, WEB_TAB, manifest } from './manifest.ts'
 import { EMPTY_DESK_ADDRESS_HINT, EMPTY_DESK_ADDRESS_LABEL, EMPTY_DESK_NEW_TAB, EMPTY_DESK_SUBMIT, EMPTY_DESK_SUBTITLE, EMPTY_DESK_TITLE, submitFromEmptyDesk } from './empty-rules.ts'
 import { BAD_ADDRESS, EDIT_ADDRESS, EDIT_ADDRESS_HINT, NEW_TAB, PERSON_TITLE } from './rules.ts'
@@ -75,7 +77,7 @@ import { addressText, insertIndex, isPersonOwned, PERSON_OWNER, savedOf, savedTa
 import { browserTabDesk } from '../../app/renderer/door/agent-birth-rules.ts'
 import { PAGE_DIALOG_CANCEL, PAGE_DIALOG_FIELD, PAGE_DIALOG_OK, type PageDialogAsk, pageDialogHead } from './page-rules.ts'
 import {
-  canGive, CLOSE_TAB, closeNeedsConfirm, closeTabDialog, giveFailedDialog, GIVE_PICK, GIVE_TAB, GIVE_TAB_ICON, giveItems, giveTabDialog, type TabAction, type TabActionId,
+  agentUsing, canGive, CLOSE_TAB, giveFailedDialog, GIVE_PICK, GIVE_TAB, GIVE_TAB_ICON, giveItems, giveTabDialog, type TabAction, type TabActionId,
   TAB_ACTION_MENU_ID, type TabActionState, tabActions,
 } from './tab-actions.ts'
 
@@ -170,13 +172,16 @@ export function activate(ui: TetherUi): IDisposable[] {
    * Closes tabs: the live ones in main, and every pane (one back from layout.json has no tab in main yet: its saved address goes
    * with the close, for the closed history). `by` 'cleanup': the ended agents' "Fechar todas".
    */
-  const closeTabs = (tabIds: readonly string[], by: 'user' | 'cleanup' = 'user'): void => {
+  const closeTabsNow = (tabIds: readonly string[], by: 'user' | 'cleanup' = 'user'): Promise<number> => {
+    const jobs: Promise<unknown>[] = []
     for (const id of tabIds) {
       const saved = panels.get(paneIdOf(id))?.saved
-      void ipc.invoke('close', id, by, saved)
+      jobs.push(Promise.resolve(ipc.invoke('close', id, by, saved)).catch(() => {}))
       if (ui.panes.find(paneIdOf(id))) ui.panes.close(paneIdOf(id))
     }
+    return Promise.all(jobs).then(() => tabIds.length)
   }
+  const closeTabs = (tabIds: readonly string[], by: 'user' | 'cleanup' = 'user'): void => { void closeTabsNow(tabIds, by) }
 
   /** What a tab's actions depend on (tab-actions.ts), from main's control view, the pane and the agent's life. */
   const actionState = (tabId: string): TabActionState => {
@@ -208,14 +213,27 @@ export function activate(ui: TetherUi): IDisposable[] {
     else if (id === 'pause') void ipc.invoke('pause', tabId)
     else if (id === 'resume') void ipc.invoke('resume', tabId)
     else if (id === 'clean-reload') void ipc.invoke('cleanReload', tabId)
-    else {
-      if (closeNeedsConfirm(actionState(tabId))) {
-        const p = panels.get(paneIdOf(tabId))
-        const a = await ui.dialogs.ask(closeTabDialog(ownerName(tabId), p?.padTab()?.title || shortAddress(p?.padTab()?.url ?? ''))).catch(() => undefined)
-        if (a?.choice !== 'close') return
-      }
-      closeTabs([tabId])
-    }
+    else await closeFromElsewhere(tabId)
+  }
+  /** An agent acts on the tab now: it holds it (unpaused, alive, loaded) and its last action is fresh (the pad's "em uso"). */
+  const usingNow = (tabId: string): boolean => {
+    const a = actions.get(tabId)
+    return !!a && Date.now() - a.at <= PAD_ACTION_FRESH_MS && !isPersonOwned(panels.get(paneIdOf(tabId))?.saved?.ownerSlotId) && agentUsing(actionState(tabId))
+  }
+  /**
+   * Closes a tab from the tab's own bar or menu. While an agent acts on it the question is the pad's mold (one confirm for every
+   * close): the pad opens, without taking her to a pending request, and the mold asks in its box and offers Desfazer.
+   */
+  const closeFromElsewhere = async (tabId: string): Promise<void> => {
+    if (!usingNow(tabId)) { closeTabs([tabId]); return }
+    ownOpen = true
+    setTimeout(() => { ownOpen = false }, 300)
+    ui.pads.open(PAD_ID)
+    let pad: Pad | undefined
+    for (let i = 0; i < 20 && !(pad = [...pads].find(p => p.element.isConnected)); i++) await new Promise(r => setTimeout(r, 50))
+    if (!pad) { closeTabs([tabId]); return }
+    pad.syncNow()
+    await pad.mold.closeItem(openRecordId(tabId))
   }
   /**
    * The tab's menu: who has it, the brake, the clean reload; the link and the address; where it lives; close (the core's order).
@@ -312,13 +330,11 @@ export function activate(ui: TetherUi): IDisposable[] {
     const tabs = padTabs()
     const run = (id: PadMenuId): void => {
       if (id === 'show-all') showAll()
-      else if (id === 'close-ended') closeTabs(endedTabIds(buildPad(tabs, agentInfo)), 'cleanup')
-      else if (id === 'release-closed') void ipc.invoke('releaseAllClosed').catch(() => {})
       else if (id === 'pause-all') void ipc.invoke('pauseTabs', brakeableIds(tabs, agentInfo))
       else if (id === 'resume-all') void ipc.invoke('resumeTabs', tabs.filter(t => t.control === 'paused').map(t => t.tabId))
       else void confirmLogout()
     }
-    const entries = padMenu(buildPad(tabs, agentInfo), padFilter !== undefined, closedList.length).map((i): ContextMenuEntry => i === 'sep' ? i : {
+    const entries = padMenu(buildPad(tabs, agentInfo), padFilter !== undefined).map((i): ContextMenuEntry => i === 'sep' ? i : {
       id: `browser.${i.id}`, icon: i.icon, label: i.label, run: () => run(i.id),
       ...(i.slot ? { slot: `browser.${i.slot}` } : {}), ...(i.tip ? { tip: i.tip } : {}),
       ...(i.pin ? { pin: i.pin } : {}), ...(i.disabled ? { disabled: true } : {}), ...(i.danger ? { danger: true } : {}),
@@ -345,13 +361,16 @@ export function activate(ui: TetherUi): IDisposable[] {
       else if (id === 'see-agent') seeAgent(g.slotId)
       else closeTabs(own())
     }
-    return padGroupMenu(g).map((i): ContextMenuEntry => i === 'sep' ? i : {
+    const own_ = padGroupMenu(g).map((i): ContextMenuEntry => i === 'sep' ? i : {
       id: padGroupMenuRowId(i.id), icon: i.icon, label: i.label, run: () => run(i.id), ...(i.pin ? { pin: i.pin } : {}), ...(i.danger ? { danger: true } : {}),
     })
+    // "Fechar tudo" is the mold's (it asks when an agent is using one of them, and offers Desfazer).
+    const mold = [...pads].find(p => p.element.isConnected)?.mold.groupMenuEntries(g.slotId) ?? []
+    return mold.length ? [...own_, 'sep', ...mold] : own_
   }
 
   // ---- the pad "Browser": the agent-resources mold (app/renderer/resource-pad.ts) over the tabs' lifecycle ----
-  // The open tabs are `active` records, the closed history `closed` ones, the reserve the mold's Lixeira (resource-adapter.ts).
+  // The open tabs are `active` records, the closed history `closed` ones, the reserve the deleted ones (resource-adapter.ts).
   // Cost: the mold holds only the rows in view, and a change reaches it as one record (it leaves a record that shows the same
   // alone). The closed records are rebuilt only when the history changes (or the agent filter), the open ones (a few dozen) at
   // each refresh; a hidden pad gets nothing and catches up once when it shows. Clicks and right-clicks are delegated: one
@@ -451,7 +470,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       const rec = openRecord(t, {
         seenAt: at, ownerName: agentName(t.ownerSlotId), ended: ownerEnded(t.ownerSlotId), ...(action ? { action } : {}), now,
         ...(t.place && t.place !== DESK_TITLE ? { where: t.place } : {}),
-        ...(leaseShows.has(t.tabId) ? { lease: leaseRowText(leaseShows.get(t.tabId)!, action?.at) } : {}),
+        ...(leaseShows.has(t.tabId) ? { lease: leaseRowText(leaseShows.get(t.tabId)!, action?.at), ...(leaseDeadline(leaseShows.get(t.tabId)!, action?.at) !== undefined && leaseDeadline(leaseShows.get(t.tabId)!, action?.at)! < now ? { leaseExpired: true } : {}) } : {}),
+        loaded: p.loaded(),
         ...(p.favicon() ? { icon: p.favicon()! } : {}), ...(frontWebPane === paneIdOf(t.tabId) ? { current: true } : {}), ...(dialog ? { dialog: true } : {}),
       })
       if (action && rec.badge && !a.ask && !a.dialog) {
@@ -489,31 +509,33 @@ export function activate(ui: TetherUi): IDisposable[] {
   /** The main's numbers of the lifecycle (closed, reserved), from its `resources` event; the active one is the pad's own. */
   let mainCounts: ResourceCounts | undefined
   const setMainCounts = (c: ResourceCounts): void => { mainCounts = c; for (const p of pads) p.setCounts(c) }
-  const adapter = browserAdapter(ipc.proxy(), openTotal)
+  const adapter = browserAdapter(ipc.proxy(), openTotal, {
+    closeTabs: tabIds => closeTabsNow(tabIds),
+    reopen: closedId => reopenClosed(closedId),
+  })
 
   // ---- the gestures ----
-  const reopenClosed = async (id: string): Promise<void> => {
+  const reopenClosed = async (id: string): Promise<string | undefined> => {
     const info = await ipc.invoke('reopenClosed', id).catch(() => null)
-    if (!info) return
+    if (!info) return undefined
     // The tab event opened its pane (or will, at once): it is shown, with the person holding it.
     const show = (tries: number): void => {
       if (ui.panes.find(paneIdOf(info.tabId))) ui.panes.reveal(paneIdOf(info.tabId))
       else if (tries > 0) setTimeout(() => show(tries - 1), 50)
     }
     show(20)
+    return info.tabId
   }
+  /** An open tab shown where it lives (its desk), in front, the row lit: the click on its row and the bar's 👁 Espiar. */
+  const peekTab = (tabId: string): void => { ui.panes.reveal(paneIdOf(tabId)); frontWebPane = paneIdOf(tabId); refreshPad() }
   /**
-   * A click (or Enter) on a row: its "✕" closes the tab (asking first when the agent is mid-task), its "⋯" opens the tab's menu
-   * (the right-click's); elsewhere an open tab is shown where it is (its desk), a closed one is opened again ("Reabrir" too).
-   * A menu's place is read in the click, before anything is written.
+   * A click (or Enter) on an open tab's row shows it where it is. The row's bar (✕ Fechar, 👁 Espiar, ⋯ the tab's menu) is the
+   * mold's (`manage` below): its ✕ asks first when an agent acts on the tab, and Desfazer brings it back.
    */
-  const activateRecord = (r: ResourceRecord, target: EventTarget | null): boolean => {
-    const hit = padRowAct(target)
+  const activateRecord = (r: ResourceRecord): boolean => {
     const tabId = tabIdOfRecord(r.id)
-    if (tabId && hit?.act === 'close') void runTabAction('close', tabId)
-    else if (tabId && hit?.act === 'menu') { const b = hit.el.getBoundingClientRect(); ui.panes.showTabMenu(paneIdOf(tabId), b.left, b.bottom) }
-    else if (tabId) { ui.panes.reveal(paneIdOf(tabId)); frontWebPane = paneIdOf(tabId); refreshPad() }
-    else void reopenClosed(r.id)
+    if (!tabId) return false
+    peekTab(tabId)
     return true
   }
   /** An agent's group as the menus see it (its open tabs); none for the person's own or an agent with no open tab. */
@@ -549,8 +571,6 @@ export function activate(ui: TetherUi): IDisposable[] {
     }
   }
 
-  /** A closed tab's own action in the closed view. */
-  const CLOSED_ACTIONS = [{ id: 'reopen', label: PAD_REOPEN }] as const
   const pads = new Set<Pad>()
   let lastBadge: ReturnType<typeof padBadge>
   let refreshQueued = false
@@ -613,7 +633,6 @@ export function activate(ui: TetherUi): IDisposable[] {
         onStateChange: () => host.persist(),
         onActivate: activateRecord,
         onGroupActivate: activateGroup,
-        itemExtra: padRowActions,
         groupExtra: groupActions,
         groupSummary: owner => summaries.get(owner) ?? '',
         requestKinds: BROWSER_REQUEST_KINDS,
@@ -622,8 +641,15 @@ export function activate(ui: TetherUi): IDisposable[] {
         personOwner: PERSON_OWNER,
         // The Browser has no detail of its own: a row's gesture goes to the tab (onActivate).
         renderDetail: () => undefined,
-        closedActions: () => CLOSED_ACTIONS,
-        onClosedAction: r => { void reopenClosed(r.id) },
+        manage: {
+          ...BROWSER_USE,
+          layout: 'standard',
+          actions: () => BROWSER_ROW_ACTIONS,
+          onAction: (r, id) => { const tabId = tabIdOfRecord(r.id); if (tabId && id === PEEK_ID) peekTab(tabId) },
+          // What did not fit in the bar goes to the tab's own menu (take, pause, give, move…), under the ⋯. Read in the click, before any write.
+          onMore: (r, el) => { const tabId = tabIdOfRecord(r.id); if (tabId) { const b = el.getBoundingClientRect(); ui.panes.showTabMenu(paneIdOf(tabId), b.left, b.bottom) } },
+        },
+        onMenuChange: () => host.menuChanged(),
         retentionDays: () => retentionDaysOf(ui.settings.get<number>(RETENTION_KEY)),
         setCrumb: c => host.setCrumb?.(c),
         setContext: t => host.setContext(t),
@@ -640,6 +666,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.sub = ui.settings.onChange('serveToAgents', () => { this.topSig = ''; this.refresh() })
       pads.add(this)
     }
+    /** The mold's records now, hidden or not (a close asked from the tab's bar needs the row's current use). */
+    syncNow(): void { this.sync() }
     refresh(): void {
       if (!this.visible) { this.stale = true; return }
       this.sync()
@@ -1846,12 +1874,12 @@ export function activate(ui: TetherUi): IDisposable[] {
     if (!pad) return undefined
     const text = (e: Element | null | undefined): string => e?.textContent ?? ''
     const view = pad.mold.testView(resetStats)
-    const acts = (r: HTMLElement | null): string[] => [...(r?.querySelectorAll<HTMLElement>('[data-act]:not([hidden])') ?? [])].map(b => b.dataset.act ?? '')
+    const acts = (r: HTMLElement | null): string[] => [...(r?.querySelectorAll<HTMLElement>('[data-act]:not([hidden]), [data-ract]') ?? [])].map(b => b.dataset.act ?? b.dataset.ract ?? '')
     const rows = view.keys.map(key => {
       const r = pad.element.querySelector<HTMLElement>(`.rpad-row[data-key="${CSS.escape(key)}"]`)
       return key.startsWith('g:')
         ? { key, kind: 'group', owner: key.slice(2), name: text(r?.querySelector('.rpad-owner')), count: text(r?.querySelector('.rpad-n')), summary: text(r?.querySelector('.rpad-summary')), open: r?.classList.contains('is-open') ?? false, agentLink: r?.classList.contains('is-agent') ?? false, acts: acts(r) }
-        : { key, kind: 'item', id: key.slice(2), state: r?.dataset.state ?? '', title: text(r?.querySelector('.rpad-title')), sub: text(r?.querySelector('.rpad-sub')), badge: text(r?.querySelector('.rpad-badge')), acts: acts(r), current: r?.classList.contains('is-current') ?? false, fav: r?.querySelector('.rpad-fav img') ? 'img' : text(r?.querySelector('.rpad-fav')) }
+        : { key, kind: 'item', id: key.slice(2), state: r?.dataset.state ?? '', title: text(r?.querySelector('.rpad-title')), sub: text(r?.querySelector('.rpad-sub')), badge: text(r?.querySelector('.rpad-badge')), acts: acts(r), use: r?.dataset.use ?? '', current: r?.classList.contains('is-current') ?? false, fav: r?.querySelector('.rpad-fav img') ? 'img' : text(r?.querySelector('.rpad-fav')) }
     })
     return {
       state: pad.element.querySelector('.br-pad-top [data-state="empty"]') ? 'empty' : 'list',

@@ -3,18 +3,21 @@
 // "soul" slots) named Sonda and Beta, and a third owner nobody shows (its pane is gone: "encerrado"):
 //   1. the tabs by agent (a group each, collapsed, its number of open tabs; an ended owner "· encerrado"), the header's pinned actions
 //      ("Pausar" ↔ "Retomar", one slot), the counts; an open group shows each tab's title, address and ONE state word, the
-//      agent's fresh action included; the actions are in the row, not only on the right-click: each group's "⋯", each open
-//      tab's "✕" and "⋯";
+//      agent's fresh action in the detail; the actions are in the row, not only on the right-click: each group's "⋯", each open
+//      tab's bar (✕ Fechar, 👁 Espiar, ⋯) on the mold's;
 //   2. "Ver guias do ‹agente›" in the agent pane's tab menu: the pad filtered to that agent, and "Mostrar todas";
 //   3. a taken tab says "com você" and the icon counts it; a tab on another desk says "Em ‹mesa›"; a click on a row goes where
 //      the tab is (its desk); a click on the agent's name goes to the agent;
 //   4. "Pausar" / "Retomar" (all the tabs), and an agent group's own pause / resume (its "⋯", its right-click);
-//   5. the agent ends: its group says "encerrado", and the header's "Fechar as guias de agentes encerrados" closes only those
-//      tabs, which leave the list for the footer "Fechados 2"; in the closed view a row's "Reabrir" reopens it with the person;
-//      the header's "Mandar as guias fechadas para a lixeira" sends them all (the footer hides);
+//   5. the agent ends: its group says "encerrado", and the header's "Limpar N" (the mold's) closes only those tabs, which leave the
+//      list for the footer "Fechados 2"; in the closed view a row's ↺ reopens it with the person; the footer's "Limpar" asks and
+//      erases them all for good (the footer hides);
 //   6. the app reopens: the open groups are kept; a restored tab not loaded yet can be paused and resumed (E12);
-//   7. a row's "✕" closes its tab; "Fechar as guias do ‹agente›" of each group; the empty state; a closed row's ✕ takes that
-//      one tab out of the closed view.
+//   7. a row's "✕" closes its tab; "Fechar tudo" of each group; the empty state; a closed row's ✕ takes that one tab out of the
+//      closed view;
+//   8. an agent acts on a tab (the row is "em uso"): its ✕ asks (the mold's box, saying what the agent loses), "Manter" keeps it,
+//      the act closes it and "Desfazer" brings it back. TETHER_PAD_SHOTS=<dir> saves group-hover.png, confirm.png and undo.png
+//      at the pad's real width (330 px).
 // E12: an agent that lives with its pane closed is not "encerrado" (the slot's life decides, not the open panes).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -30,11 +33,12 @@ import { EMPTY_HELP } from '../../extensions/browser/rules.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { revealCtxItem } from './ctx-menu-helpers.ts'
+import { padShot } from './pad-shots.ts'
 import { killElectron } from './electron.ts'
 import { FAKE_SOUL_CMD as FAKE_SOUL, daemonMain, launchHidden, pidAlive, rawCdp, root, sleep, inBrowser } from './browser-kit.ts'
 
 type Act = { pin: string; label: string }
-type Row = { key: string; kind: string; owner?: string; name?: string; count?: string; summary?: string; open?: boolean; id?: string; state?: string; title?: string; sub?: string; badge?: string; agentLink?: boolean; acts?: string[] }
+type Row = { key: string; kind: string; owner?: string; name?: string; count?: string; summary?: string; open?: boolean; id?: string; state?: string; title?: string; sub?: string; badge?: string; use?: string; agentLink?: boolean; acts?: string[] }
 type PadView = {
   state: string; emptyText: string; filter: string; header: string; footer: string; rows: Row[]
   view: { expanded: string[]; mode: string; closed: number; closedRows: number }
@@ -189,22 +193,23 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
       [GHOST, false, ['group-menu']], [beta, true, ['group-menu']], [sonda, true, ['group-menu']],
     ], 'each group with open tabs has its "⋯" in view; the name of a known agent is a link')
     assert.equal(v.state, 'list')
-    assert.deepEqual(await header(), [{ pin: 'primary', label: 'Mostrar todas' }, { pin: 'primary', label: 'Pausar' }, { pin: 'icon', label: 'Nova guia' }], 'there is something to brake: the header pins "Pausar" ("Mostrar todas" in place, disabled)')
-    assert.equal(v.badge, null, 'nobody holds a tab: no number on the icon')
+    assert.deepEqual(await header(), [{ pin: 'highlight', label: 'Limpar 1' }, { pin: 'primary', label: 'Mostrar todas' }, { pin: 'primary', label: 'Pausar' }, { pin: 'icon', label: 'Nova guia' }], 'the abandoned tab of the owner nobody shows: the mold’s "Limpar 1"; there is something to brake: "Pausar" ("Mostrar todas" in place, disabled)')
+    assert.deepEqual([v.badge?.count, v.badge?.attention], [3, false], 'the icon counts the open tabs of the live agents (the one rule of the rail), neutral: nobody asks')
     await win.locator(`${PAD} .pad-head .ab-more`).click()
     await win.waitForSelector('#ctx-menu')
     const panelMenu = await win.locator('#ctx-menu li[role=menuitem]').allTextContents()
     assert.ok(panelMenu.some(t => t.includes('Sair de todas as contas')), `the panel menu: ${panelMenu.join(' | ')}`)
-    assert.ok(panelMenu.some(t => t.includes('Fechar as guias de agentes encerrados')), 'the ended agents\u2019 close is in the panel menu')
-    assert.ok(panelMenu.some(t => t.includes('Mandar as guias fechadas para a lixeira')), 'the closed tabs\u2019 release is in the panel menu')
+    assert.ok(!panelMenu.some(t => /lixeira|Fechar as guias de agentes encerrados/.test(t)), 'the close and the clean are the mold\u2019s: no trash, no "agentes encerrados" item')
     await win.keyboard.press('Escape')
     await win.waitForSelector('#ctx-menu', { state: 'detached' })
     await openGroup(sonda)
     v = await until('Sonda open with its titles', async () => { const x = await pad(); return item(x, `open:${a1}`)?.title === 'Página a1' && item(x, `open:${a2}`) ? x : undefined })
     // Born beside its agent's pane (not on the Browser desk): the row says where.
     const born = (await panes()).find(p => p.tabId === a1)!.place!
-    assert.deepEqual([item(v, `open:${a1}`)!.state, noLease(item(v, `open:${a1}`)!.sub), item(v, `open:${a1}`)!.badge], ['active', `localhost:${port}/a1 · Em ${born}`, ''], 'an idle agent: no state word')
-    assert.deepEqual(item(v, `open:${a1}`)!.acts, ['close', 'menu'], 'an open tab: its "✕" and "⋯" in view')
+    assert.deepEqual([item(v, `open:${a1}`)!.state, noLease(item(v, `open:${a1}`)!.sub)], ['active', `localhost:${port} · Em ${born}`], 'an idle agent: the domain and where, no state word')
+    assert.match(item(v, `open:${a1}`)!.badge ?? '', /^[0-9]{2}:[0-9]{2}$/, 'the value is the time, with no request')
+    assert.equal(item(v, `open:${a1}`)!.use, 'free', 'idle: free (the mark dims)')
+    assert.deepEqual(item(v, `open:${a1}`)!.acts, ['resource.close', 'browser.peek', 'more'], 'an open tab: the mold\u2019s bar, ✕ Fechar, 👁 Espiar, ⋯')
     assert.equal(group(v, sonda)!.open, true)
 
     // the agent's last action, in words (the gatekeeper's activity)
@@ -217,8 +222,8 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     const t1 = targets.find(t => t.url.endsWith('/a1'))!
     const sid = (await spy.call('Target.attachToTarget', { targetId: t1.targetId, flatten: true })).result.sessionId as string
     await spy.call('Input.insertText', { text: 'x' }, sid)
-    await until('"digitando em localhost"', async () => item(await pad(), `open:${a1}`)?.badge === `digitando em localhost:${port}`)
-    await until('the word goes stale', async () => item(await pad(), `open:${a1}`)?.badge === '', 12_000)
+    await until('"digitando em localhost" in the detail, the row in use', async () => { const r = item(await pad(), `open:${a1}`); return r?.sub?.includes(`digitando em localhost:${port}`) && r.use === 'use' })
+    await until('the word goes stale, the row is free again', async () => { const r = item(await pad(), `open:${a1}`); return r?.sub?.includes('digitando') === false && r.use === 'free' }, 12_000)
     spy.close(); spy = undefined
 
     // ---- 2. "Ver guias do ‹agente›" in the agent pane's tab menu ----
@@ -237,17 +242,17 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     // ---- 3. taken: "com você", counted; a click on a row goes where the tab is ----
     await win.evaluate(id => window.__tether.browserClick(id, 'bar'), a1) // "Assumir"
     await until('taken', async () => (await control(a1)) === 'user')
-    await until('the row says "com você"', async () => item(await pad(), `open:${a1}`)?.badge === 'com você')
+    await until('the row says "com você"', async () => item(await pad(), `open:${a1}`)?.sub?.includes(' · com você') === true)
     await shot('1-com-voce')
-    await until('the icon counts it', async () => (await pad()).badge?.count === 1)
+    await until('the icon counts it', async () => (await pad()).badge?.count === 3)
     assert.equal((await pad()).badge!.attention, false, 'a take is not a help request')
-    assert.equal(await win.locator(`.sb-icon${PAD} .sb-badge`).textContent(), '1')
+    assert.equal(await win.locator(`.sb-icon${PAD} .sb-badge`).textContent(), '3')
     const d2 = await win.evaluate(d => window.__tether.createDesk('after', d), d1)
     await win.evaluate(([id, to]) => window.__tether.movePaneToDesk(id, to), [`web:${a1}`, d2] as const)
     await until('a1 moved', async () => (await panes()).find(p => p.tabId === a1)?.place !== undefined)
     assert.equal((await panes()).find(p => p.tabId === a1)!.owner, sonda, 'the owner follows the tab')
     const place = (await panes()).find(p => p.tabId === a1)!.place!
-    await until('the row says where it lives', async () => noLease(item(await pad(), `open:${a1}`)?.sub) === `localhost:${port}/a1 · Em ${place}`)
+    await until('the row says where it lives', async () => noLease(item(await pad(), `open:${a1}`)?.sub) === `localhost:${port} · com você · Em ${place}`)
     await win.evaluate(d => window.__tether.switchDesk(d), d1)
     await row(`r:open:${a1}`).click()
     await until('a click on the row goes to its desk', async () => (await win.evaluate(() => window.__tether.activeDesk())) === d2)
@@ -266,8 +271,8 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     // ---- 4. pause all / resume all; the agent's own (its group's right-click) ----
     await headerClick('Pausar')
     await until('all paused but the held one', async () => (await control(a2)) === 'paused' && (await control(b1)) === 'paused' && (await control(a1)) === 'user')
-    v = await until('rows say pausada', async () => { const x = await pad(); return item(x, `open:${a2}`)?.badge === 'pausada' && item(x, `open:${b1}`)?.badge === 'pausada' ? x : undefined })
-    assert.equal(item(v, `open:${a1}`)!.badge, 'com você', 'pausing does not take the tab from her hands')
+    v = await until('rows say pausada', async () => { const x = await pad(); return item(x, `open:${a2}`)?.sub?.includes(' · pausada') && item(x, `open:${b1}`)?.sub?.includes(' · pausada') ? x : undefined })
+    assert.ok(item(v, `open:${a1}`)!.sub?.includes(' · com você'), 'pausing does not take the tab from her hands')
     await until('the header offers "Retomar" highlighted', async () => (await header()).some(a => a.label === 'Retomar' && a.pin === 'highlight'))
     await shot('2-guia-pausada')
     await headerClick('Retomar')
@@ -290,8 +295,11 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     void win.evaluate(id => window.tether.request({ t: 'stop', slotId: id }), beta)
     await until('Beta ended', async () => group(await pad(), beta)?.name === 'Beta · encerrado', 50_000)
     await shot('3-agente-encerrado')
+    await row(`g:${beta}`).hover()
+    await padShot(app!, win, process.env.TETHER_PAD_SHOTS, PAD, 'group-hover')
     // An ended agent's tabs close with it (closed-rules tabsToCloseOnEnd): b1 may already be closed; g1 (an owner nobody shows) is not.
-    await headerMenu('Fechar as guias de agentes encerrados')
+    // "Limpar N": the mold's, pinned in the pad bar, with the number of abandoned tabs (the ended agents' that she does not hold).
+    await win.locator(`${PAD} .pad-head .ab-act[data-label^="Limpar "]`).click()
     v = await until('only Sonda has open tabs', async () => { const x = await pad(); return x.header === '2 abertas' && x.view.closed === 2 ? x : undefined })
     assert.deepEqual((await B(t => t.registry.list())).map(t => t.tabId).sort(), [a1, a2].sort(), 'main closed the tabs too')
     assert.ok(!group(v, GHOST) && !group(v, beta), 'agents with no open tab have no group in the list')
@@ -302,7 +310,7 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     const b1Row = win.locator(`${PAD} .rpad-closed .rpad-row`, { hasText: 'Página b1' })
     assert.match((await b1Row.locator('.rpad-sub').textContent()) ?? '', /^Beta · /)
     await b1Row.hover()
-    await b1Row.locator('[data-act="reopen"]').click()
+    await b1Row.locator('[data-act="reopen"]').click() // ↺
     v = await until('b1 reopened', async () => { const x = await pad(); return x.header === '3 abertas' && x.view.closed === 1 ? x : undefined })
     const reopened = (await B(t => t.registry.list())).find(t => t.ownerSlotId === beta)!
     assert.ok(reopened, 'a new tab of the same owner')
@@ -310,8 +318,9 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     await win.locator(`${PAD} .rpad-closed`).focus()
     await win.keyboard.press('Escape')
     await until('back in the list', async () => (await pad()).view.mode === 'list')
-    // The header's "Mandar as guias fechadas para a lixeira": every closed tab; the footer hides
-    await headerMenu('Mandar as guias fechadas para a lixeira')
+    // The footer's "Limpar": it asks (it does not come back), then every closed tab goes for good; the footer hides
+    await win.locator(`${PAD} .rpad-foot .rpad-clear`).click()
+    await win.locator(`${PAD} .rpad-confirm .rpad-confirm-act`).click()
     await until('nothing closed left', async () => { const x = await pad(); return x.view.closed === 0 && x.footer === '' })
 
     // ---- 6. the app reopens: the open groups are kept; an unloaded tab can be paused ----
@@ -337,10 +346,10 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
 
     // ---- 7. a row's "✕"; close each group's tabs; the empty state ----
     await openGroup(sonda)
-    await row(`r:open:${a1}`).hover()   // a row's buttons show on hover
-    await row(`r:open:${a1}`).locator('[data-act="close"]').click()
+    await row(`r:open:${a1}`).hover()   // a row's bar shows on hover
+    await row(`r:open:${a1}`).locator('[data-ract="resource.close"]').click()
     await until('a1 closed by its "✕"', async () => !(await B(t => t.registry.list())).some(t => t.tabId === a1))
-    for (const owner of [sonda, beta]) await groupMenu(owner, `Fechar as guias do ${owner === sonda ? 'Sonda' : 'Beta'}`)
+    for (const owner of [sonda, beta]) await groupMenu(owner, 'Fechar tudo')
     // The empty state is drawn with the pad's sync, the mold's footer at its next frame: both are waited for.
     v = await until('the empty state', async () => { const x = await pad(); return x.state === 'empty' && x.view.closed === 3 ? x : undefined })
     assert.equal(v.emptyText, EMPTY_HELP)
@@ -353,6 +362,44 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     await firstClosed.hover()
     await firstClosed.locator('.rpad-remove').click()
     await until('one taken out', async () => (await pad()).view.closed === 2)
+    await win.locator(`${PAD} .rpad-closed`).focus()
+    await win.keyboard.press('Escape')
+    await until('back in the list', async () => (await pad()).view.mode === 'list')
+
+    // ---- 8. an agent acts on a tab: its ✕ asks, Manter keeps it, the act closes it, Desfazer brings it back ----
+    const u1 = await mk(sonda, '/u1')
+    await until('the new tab’s row', async () => group(await pad(), sonda))
+    await openGroup(sonda)
+    const gate2 = (await B(t => t.gate()))!
+    spy = await rawCdp(gate2.port, KEY)
+    const bs2 = (await spy.call('Target.attachToBrowserTarget')).result.sessionId as string
+    const targets2 = (await spy.call('Target.getTargets', {}, bs2)).result.targetInfos as { targetId: string; url: string }[]
+    const sid2 = (await spy.call('Target.attachToTarget', { targetId: targets2.find(t => t.url.endsWith('/u1'))!.targetId, flatten: true })).result.sessionId as string
+    const act = async (): Promise<void> => { await spy!.call('Input.insertText', { text: 'x' }, sid2) }
+    const u1Row = row(`r:open:${u1}`)
+    await act()
+    await until('the row is in use', async () => item(await pad(), `open:${u1}`)?.use === 'use')
+    await u1Row.hover()
+    await u1Row.locator('[data-ract="resource.close"]').click()
+    const box = win.locator(`${PAD} .rpad-confirm-box`)
+    await box.waitFor()
+    assert.match((await box.textContent()) ?? '', /Sonda.*usando[^]*Sonda perde o que estava fazendo/, 'it says what the agent loses')
+    await padShot(app!, win, process.env.TETHER_PAD_SHOTS, PAD, 'confirm')
+    await box.locator('.rpad-confirm-keep-btn').click()
+    await box.waitFor({ state: 'detached' })
+    assert.ok((await B(t => t.registry.list())).some(t => t.tabId === u1), 'Manter: the tab stays open')
+    await act()
+    await until('in use again', async () => item(await pad(), `open:${u1}`)?.use === 'use')
+    await u1Row.hover()
+    await u1Row.locator('[data-ract="resource.close"]').click()
+    await win.locator(`${PAD} .rpad-confirm .rpad-confirm-act`).click()
+    await until('u1 closed by the confirm', async () => !(await B(t => t.registry.list())).some(t => t.tabId === u1))
+    const undo = win.locator(`${PAD} .rpad-undo`)
+    await undo.waitFor()
+    assert.match((await undo.locator('.rpad-undo-text').textContent()) ?? '', /^Fechado: Página u1/)
+    await padShot(app!, win, process.env.TETHER_PAD_SHOTS, PAD, 'undo')
+    await undo.locator('.rpad-undo-btn').click()
+    await until('Desfazer brings it back', async () => (await B(t => t.registry.list())).some(t => t.ownerSlotId === sonda && t.tabId !== u1))
   } finally {
     spy?.close()
     if (app) await killElectron(app, root).catch(() => {})

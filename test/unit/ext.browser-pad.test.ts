@@ -4,7 +4,7 @@ import { pillMark } from '../../app/renderer/seal-rules.ts'
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ACTION_FRESH_MS, actionKindOf, buildPad, isEnded, lastActionText, logoutDialog, oldestAsking, padBadge, pillBadgeCount, paneInBrowserDesk, padMenu, padGroupMenu, padGroupMenuRowId, PAD_CLOSE_ALL_ENDED, PAD_ENDED_MARK, endedTabIds, padOnlyAgent, type PadModel, type PadGroup, resolveAgent, shortAddress, type PadAgentInfo, type PadTab,
+  ACTION_FRESH_MS, actionKindOf, buildPad, isEnded, lastActionText, logoutDialog, oldestAsking, padBadge, pillBadgeCount, paneInBrowserDesk, padMenu, padGroupMenu, padGroupMenuRowId, PAD_ENDED_MARK, endedTabIds, padOnlyAgent, type PadModel, type PadGroup, resolveAgent, shortAddress, type PadAgentInfo, type PadTab,
   brakeableIds, PERSON_AGENT, withPersonAgent,
 } from '../../extensions/browser/pad-rules.ts'
 import { DESK_ID, DESK_TITLE } from '../../extensions/browser/manifest.ts'
@@ -192,7 +192,7 @@ describe('browser pad: the tabs of ended agents and the menus', () => {
     assert.deepEqual(m.withPerson.map(t => t.tabId), ['a2', 'b1', 'b2'])
     assert.deepEqual(endedTabIds(m), ['c1', 'c2'])
     assert.deepEqual(endedTabIds(buildPad([tab('c1', 'c', { control: 'user' })], agentOf)), [], 'a tab she holds stays with her')
-    assert.equal(PAD_CLOSE_ALL_ENDED, 'Fechar as guias de agentes encerrados'); assert.equal(PAD_ENDED_MARK, 'encerrado')
+    assert.equal(PAD_ENDED_MARK, 'encerrado')
     assert.equal(padOnlyAgent('Sonda'), 'Só as guias do Sonda')
   })
 
@@ -215,16 +215,12 @@ describe('browser pad: the tabs of ended agents and the menus', () => {
     }
   })
 
-  test('panel menu: order, "Mostrar todas" always there (disabled with no filter), the close of ended agents, the closed to the Lixeira, logout last and dangerous', () => {
-    const list = padMenu(model({ brakeable: 1, paused: 1 }), true, 3)
-    assert.deepEqual(list.map(i => i === 'sep' ? 'sep' : i.id), ['show-all', 'resume-all', 'sep', 'close-ended', 'release-closed', 'logout-all'])
+  test('panel menu: order, "Mostrar todas" always there (disabled with no filter), logout last and dangerous; the close and the clean are the mold own', () => {
+    const list = padMenu(model({ brakeable: 1, paused: 1 }), true)
+    assert.deepEqual(list.map(i => i === 'sep' ? 'sep' : i.id), ['show-all', 'resume-all', 'sep', 'logout-all'])
     const items = list.filter(i => i !== 'sep')
-    assert.deepEqual(items.map(i => [i.label, i.pin]), [['Mostrar todas', 'primary'], ['Retomar', 'highlight'], ['Fechar as guias de agentes encerrados', undefined], ['Mandar as guias fechadas para a lixeira', undefined], ['Sair de todas as contas…', undefined]])
-    assert.deepEqual([items[3]!.danger, items[3]!.disabled], [undefined, undefined], 'closed tabs: the release is there, reversible (not dangerous)')
-    assert.equal(rows(m).find(i => i.id === 'release-closed')!.disabled, true, 'no closed tab: disabled, in place')
+    assert.deepEqual(items.map(i => [i.label, i.pin]), [['Mostrar todas', 'primary'], ['Retomar', 'highlight'], ['Sair de todas as contas…', undefined]])
     assert.equal(items[0]!.disabled, undefined, 'a filter: "Mostrar todas" enabled')
-    assert.deepEqual([items[2]!.danger, items[2]!.disabled], [true, undefined], 'an ended agent has tabs: the close is there')
-    assert.equal(rows(buildPad([tab('a1', 'a')], agentOf)).find(i => i.id === 'close-ended')!.disabled, true, 'no ended agent: disabled, in place')
     assert.equal(items.at(-1)!.danger, true)
     const plain = rows(m, false)
     assert.deepEqual([plain[0]!.id, plain[0]!.disabled], ['show-all', true], 'no filter: "Mostrar todas" in place, disabled')
@@ -233,19 +229,17 @@ describe('browser pad: the tabs of ended agents and the menus', () => {
   const grp = (over: Partial<PadGroup>): PadGroup => ({ slotId: 'a', name: 'Sonda', ended: false, tabs: [], total: 2, paused: 0, asking: 0, ...over })
   test('the agent header rows have stable ids; the brake keeps one id in both states', () => {
     assert.equal(padGroupMenuRowId('pause-agent'), padGroupMenuRowId('resume-agent'))
-    assert.equal(padGroupMenuRowId('close-agent'), 'browser.close-agent')
     assert.equal(padGroupMenuRowId('see-agent'), 'browser.see-agent')
   })
   const gids = (g: PadGroup) => padGroupMenu(g).map(i => i === 'sep' ? 'sep' : i.id)
   test('agent menu: brake follows the group; an ended agent has none', () => {
-    assert.deepEqual(gids(grp({})), ['pause-agent', 'see-agent', 'sep', 'close-agent'])
-    assert.deepEqual(gids(grp({ paused: 1 })), ['pause-agent', 'see-agent', 'sep', 'close-agent'])
-    assert.deepEqual(gids(grp({ paused: 2 })), ['resume-agent', 'see-agent', 'sep', 'close-agent'])
+    assert.deepEqual(gids(grp({})), ['pause-agent', 'see-agent'])
+    assert.deepEqual(gids(grp({ paused: 1 })), ['pause-agent', 'see-agent'])
+    assert.deepEqual(gids(grp({ paused: 2 })), ['resume-agent', 'see-agent'])
     const brake = padGroupMenu(grp({})).find(i => i !== 'sep' && i.id === 'pause-agent')
     assert.equal((brake as { pin: string }).pin, 'icon')
     const ended = padGroupMenu(grp({ ended: true, paused: 2 }))
-    assert.deepEqual(ended.map(i => i === 'sep' ? 'sep' : i.id), ['close-agent', 'see-agent'])
-    assert.deepEqual([(ended[0] as { pin: string }).pin, (ended[0] as { danger: boolean }).danger], ['icon', true])
+    assert.deepEqual(ended.map(i => i === 'sep' ? 'sep' : i.id), ['see-agent'], 'nobody answers there: no brake; "Fechar tudo" is the mold own')
   })
 })
 

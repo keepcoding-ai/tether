@@ -2,7 +2,8 @@
 // of the pad "Browser" read, so the same action has the same name, icon and rule everywhere. The renderer runs them through one
 // function (renderer.ts `runTabAction`). Who has the tab decides what is offered: the person takes a tab the agent holds and
 // hands back one she holds; the brake (pause/resume) is a separate bit and works on a tab not loaded yet (E12); "Recarregar
-// limpo" only on a tab she holds. Closing a tab the agent is using asks first, in the app's own dialog. While a help request is
+// limpo" only on a tab she holds. Closing a tab the agent is using asks first, in the pad's mold (renderer.ts `closeFromElsewhere`; the
+// question is the mold's, never built here). While a help request is
 // open the hand-back reads "Pronto, devolver" and "Não consigo ajudar" (decline) follows it; after the request ran out the
 // hand-back reads "Devolver mesmo assim".
 import type { DialogSpec } from '../../app/shared/dialog.ts'
@@ -47,15 +48,11 @@ export const TAB_ACTION_MENU_ID: Record<TabActionId, string> = {
 }
 
 export const CLOSE_TAB = 'Fechar guia'
-export const CLOSE_TAB_SITUATION = 'browser.close-tab'
 
 /** The agent is using the tab now: it holds it, unpaused, alive, and main has the tab. */
 export function agentUsing(s: TabActionState): boolean {
   return !s.own && s.loaded && s.holder === 'agent' && !s.paused && s.agentAlive
 }
-
-/** Closing asks first only while the agent is using the tab (the label then ends in "…", as every action that asks). */
-export const closeNeedsConfirm = agentUsing
 
 /** The tab's actions in order: who has it, the brake, the clean reload, close (always last). */
 export function tabActions(s: TabActionState, agent: string): TabAction[] {
@@ -72,7 +69,7 @@ export function tabActions(s: TabActionState, agent: string): TabAction[] {
   // Held by the person, the brake stays in the menu only (the bar keeps the hand back and ×).
   if (s.agentAlive) add(s.paused ? 'resume' : 'pause', s.paused ? t.resume : t.pause, false, s.holder === 'user' ? undefined : 'icon')
   if (s.holder === 'user' && s.loaded) add('clean-reload', t.cleanReload)
-  add('close', closeNeedsConfirm(s) ? `${CLOSE_TAB}…` : CLOSE_TAB, true, 'icon')
+  add('close', CLOSE_TAB, true, 'icon')
   return out
 }
 
@@ -144,23 +141,5 @@ export function giveFailedDialog(agent: string, outcome: string): DialogSpec {
     title: `A guia não foi entregue a ${agent}`,
     message: `${why} Nada mudou: a guia continua sua.`,
     choices: [{ id: 'ok', icon: 'check', label: 'Entendi', consequence: 'A guia continua com você.', tone: 'safe' }],
-  }
-}
-
-/** The question before closing a tab the agent is using. */
-export function closeTabDialog(agent: string, title: string): DialogSpec {
-  return {
-    situation: CLOSE_TAB_SITUATION,
-    tone: 'warn',
-    icon: 'globe-simple',
-    title: `Fechar a guia que o ${agent} está usando?`,
-    message: `O ${agent} perde esta página no meio do que está fazendo.`,
-    context: { icon: 'globe-simple', name: title || 'Guia', lines: [] },
-    choices: [
-      { id: 'cancel', icon: 'globe-simple', label: 'Manter aberta', consequence: `Nada muda: o ${agent} continua usando a guia.`, tone: 'safe' },
-      { id: 'close', icon: 'x', label: CLOSE_TAB, consequence: 'A guia fecha e a página some para o agente.', tone: 'destructive' },
-    ],
-    defaultChoice: 'cancel',
-    escChoice: 'cancel',
   }
 }

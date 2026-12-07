@@ -1,16 +1,12 @@
-// The Browser pad's actions in view on its rows, through the mold's itemExtra and groupExtra (app/renderer/resource-pad.ts):
-// "Reabrir" on a closed tab, "✕" and "⋯" on an open one, "⋯" on an agent's group. They are plain buttons with no listener of
-// their own: the mold's one click listener per list hands the clicked button to the pad (onActivate / onGroupActivate), which
-// reads its `data-act`. A row's "⋯" opens that row's menu through the base (ui.panes.showTabMenu, ui.menus.context); an action
-// bar per row would put a ResizeObserver on each row in view of a virtual list that rebinds rows as it scrolls.
+// The Browser pad's own action on a group's header, through the mold's groupExtra (app/renderer/resource-pad.ts): the agent's "⋯"
+// (brake, see, and the mold's "Fechar tudo"). The rows' bar (✕ fechar, 👁 espiar, ⋯) is the mold's own (manage.actions in renderer.ts).
+// The button has no listener of its own: the mold's one click listener per list hands it to the pad (onGroupActivate), which reads
+// its `data-act`; the menu opens through ui.menus.context.
 import { icon, type IconName } from '../../app/renderer/icons.ts'
-import type { ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
-import { PAD_REOPEN } from './closed-rules.ts'
-import { padAgentActions, PAD_TAB_ACTIONS } from './pad-rules.ts'
-import { CLOSE_TAB } from './tab-actions.ts'
+import { padAgentActions } from './pad-rules.ts'
 import { isPersonOwned } from './tab-rules.ts'
 
-export type PadRowAct = 'reopen' | 'close' | 'menu' | 'group-menu'
+export type PadRowAct = 'group-menu'
 
 /** The row button a click landed on (its action and the element, for a menu under it), if any. */
 export function padRowAct(target: EventTarget | null): { act: PadRowAct; el: HTMLElement } | undefined {
@@ -27,25 +23,8 @@ function rowButton(act: PadRowAct, label: string, glyph?: IconName): HTMLButtonE
   return b
 }
 
-/** A record row's actions: "Reabrir" on a closed tab; "✕" and "⋯" (the tab's menu) on an open one. */
-export const padRowActions = {
-  create(): HTMLElement {
-    const box = document.createElement('span')
-    box.className = 'br-rpad-acts'
-    box.append(rowButton('reopen', PAD_REOPEN), rowButton('close', CLOSE_TAB, 'x'), rowButton('menu', PAD_TAB_ACTIONS, 'dots-three'))
-    return box
-  },
-  bind(box: HTMLElement, r: ResourceRecord): void {
-    const open = r.state === 'active'
-    const [reopen, close, tabMenu] = box.children as unknown as HTMLButtonElement[]
-    reopen!.hidden = open
-    close!.hidden = !open
-    tabMenu!.hidden = !open
-  },
-}
-
 /**
- * A group header's actions: an agent's "⋯" (brake, see, close) while it has open tabs. `known`: the agent is in the tether
+ * A group header's actions: an agent's "⋯" (brake, see, "Fechar tudo") while it has open tabs. `known`: the agent is in the tether
  * (its pane can be focused), so its name is a link to it (the header wears `is-agent`).
  */
 export function padGroupActions(o: { agentName(owner: string): string; known(owner: string): boolean }): {

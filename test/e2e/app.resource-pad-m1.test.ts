@@ -143,7 +143,7 @@ test('M1 mold in the three pads: no strip at zero, the closed footer, the closed
       assert.deepEqual(around, [], `${pad.title}: the closed view takes the whole pad (nothing of the pad's own shows around it)`)
       await win.hover(`${P} .rpad-closed .rpad-row >> nth=0`)
       assert.ok(await win.locator(`${P} .rpad-closed .rpad-row >> nth=0 >> .rpad-remove`).isVisible(), `${pad.title}: ✕ on hover`)
-      assert.ok(await win.locator(`${P} .rpad-closed .rpad-row >> nth=0 >> .rpad-closed-act >> nth=0`).isVisible(), `${pad.title}: the pad's own action on hover`)
+      assert.ok(await win.locator(`${P} .rpad-closed .rpad-row >> nth=0 >> :is(.rpad-closed-act, .rpad-reopen) >> nth=0`).isVisible(), `${pad.title}: the pad's own action on hover`)
       await shot(`${pad.id}-closed`)
       await win.locator(`${P} .rpad-closed`).focus()
       await win.keyboard.press('Escape')

@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { tabFacts, tabView, type TabViewInput } from '../../extensions/browser/bar-rules.ts'
 import { POPUPS_REFUSED, SHARED_LOGINS } from '../../extensions/browser/rules.ts'
-import { closeNeedsConfirm, tabActions } from '../../extensions/browser/tab-actions.ts'
+import { agentUsing, tabActions } from '../../extensions/browser/tab-actions.ts'
 
 const ask = { id: 'a1', message: 'Faça login no Sandbox nesta guia.' }
 const at = (over: Partial<TabViewInput> = {}): TabViewInput => ({
@@ -142,7 +142,7 @@ describe('browser bar: the person\'s own tab', () => {
     assert.equal(v.ask, undefined)
   })
   test('closing her tab never asks', () => {
-    assert.equal(closeNeedsConfirm({ holder: 'agent', paused: false, loaded: true, agentAlive: true, own: true }), false)
+    assert.equal(agentUsing({ holder: 'agent', paused: false, loaded: true, agentAlive: true, own: true }), false)
     assert.deepEqual(tabActions({ holder: 'user', paused: false, loaded: true, agentAlive: true, own: true }, 'Você').map(a => a.id), ['close'])
   })
 })

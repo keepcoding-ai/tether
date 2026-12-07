@@ -126,6 +126,8 @@ test('perf: the Browser pad with 500 closed and 40 open tabs keeps the DOM to th
       assert.ok(x.view.rows <= 2 * x.view.visible, `${where}: ${x.view.rows} rows in the DOM for ${x.view.visible} visible`)
     }
     check(v, 'top')
+    // The rows are 48 px now and the pad measures itself with its first frames: let it settle before the scroll is set.
+    await sleep(500)
     await scrollTo('middle')
     v = await until('scrolled to the middle', async () => { const x = await pad(); return x.view.scrollTop > 0 ? x : undefined })
     check(v, 'middle')
@@ -145,7 +147,7 @@ test('perf: the Browser pad with 500 closed and 40 open tabs keeps the DOM to th
     t0 = Date.now()
     // The take main applies on "Assumir" (an owner nobody shows has no live agent to take it from on the bar).
     await B((t, id) => t.control.take(id), taken)
-    v = await until('the row says "com você"', async () => { const x = await pad(); return x.rows.some(r => r.id === `open:${taken}` && r.badge === 'com você') ? x : undefined })
+    v = await until('the row says "com você"', async () => { const x = await pad(); return x.rows.some(r => r.id === `open:${taken}` && r.sub?.includes(' · com você')) ? x : undefined })
     console.log(`take: ${Date.now() - t0} ms, stats ${JSON.stringify(v.view.stats)}`)
     await sleep(300)
     const takeStats = (await pad()).view.stats

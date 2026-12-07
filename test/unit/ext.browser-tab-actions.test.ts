@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  CLOSE_TAB, CLOSE_TAB_SITUATION, TAB_ACTION_ICON, TAB_ACTION_MENU_ID, agentUsing, closeNeedsConfirm, closeTabDialog, tabActions, type TabActionState,
+  CLOSE_TAB, TAB_ACTION_ICON, TAB_ACTION_MENU_ID, agentUsing, tabActions, type TabActionState,
 } from '../../extensions/browser/tab-actions.ts'
 
 const st = (over: Partial<TabActionState> = {}): TabActionState => ({ holder: 'agent', paused: false, loaded: true, agentAlive: true, ...over })
@@ -24,10 +24,10 @@ describe('browser tab actions: the menu row ids', () => {
 })
 
 describe('browser tab actions: what each state offers', () => {
-  test('the agent has it: take, pause, close (close asks)', () => {
+  test('the agent has it: take, pause, close (the mold of the pad asks, when the agent acts on it)', () => {
     assert.deepEqual(ids(st()), ['take', 'pause', 'close'])
     const acts = tabActions(st(), 'Sonda')
-    assert.deepEqual(acts.map(a => a.label), ['Assumir', 'Pausar', `${CLOSE_TAB}…`])
+    assert.deepEqual(acts.map(a => a.label), ['Assumir', 'Pausar', CLOSE_TAB])
   })
 
   test('a help request open: "Pronto, devolver", then "Não consigo ajudar"; after it ran out: "Devolver mesmo assim"', () => {
@@ -47,13 +47,13 @@ describe('browser tab actions: what each state offers', () => {
   test('paused: resume instead of pause; close does not ask (the agent is not using it)', () => {
     assert.deepEqual(ids(st({ paused: true })), ['take', 'resume', 'close'])
     assert.equal(tabActions(st({ paused: true }), 'Sonda').find(a => a.id === 'resume')!.label, 'Retomar')
-    assert.equal(closeNeedsConfirm(st({ paused: true })), false)
+    assert.equal(agentUsing(st({ paused: true })), false)
   })
 
   test('a tab not loaded yet: only the brake and close (nothing to take)', () => {
     assert.deepEqual(ids(st({ loaded: false })), ['pause', 'close'])
     assert.deepEqual(ids(st({ loaded: false, paused: true })), ['resume', 'close'])
-    assert.equal(closeNeedsConfirm(st({ loaded: false })), false)
+    assert.equal(agentUsing(st({ loaded: false })), false)
   })
 
   test('the agent ended: closing does not ask', () => {
@@ -74,19 +74,6 @@ describe('browser tab actions: what each state offers', () => {
     // icons.ts imports SVG files (the bundler's job): its table is read as text.
     const table = readFileSync(join(import.meta.dirname, '..', '..', 'app', 'renderer', 'icons.ts'), 'utf8')
     for (const name of Object.values(TAB_ACTION_ICON)) assert.ok(table.includes(`'${name}':`) || new RegExp(`^\\s+${name},$`, 'm').test(table), name)
-  })
-})
-
-describe('browser tab actions: the question before closing', () => {
-  const d = closeTabDialog('Sonda', 'Página A')
-  test('the app\'s dialog: keeping it open is the default and Esc; closing is the destructive choice', () => {
-    assert.equal(d.situation, CLOSE_TAB_SITUATION)
-    assert.equal(d.defaultChoice, 'cancel')
-    assert.equal(d.escChoice, 'cancel')
-    assert.deepEqual(d.choices.map(c => [c.id, c.tone]), [['cancel', 'safe'], ['close', 'destructive']])
-    assert.match(d.title, /Sonda/)
-    assert.equal(d.context?.name, 'Página A')
-    assert.equal(closeTabDialog('Sonda', '').context?.name, 'Guia')
   })
 })
 
