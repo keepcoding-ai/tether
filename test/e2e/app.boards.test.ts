@@ -4,8 +4,10 @@
 //      and the row takes the room, in one pass (boardStats); the pin opens it back to its size;
 //   2. B alone in its column, collapsed, is a rail (its tab standing up) and A takes the width; A collapsed too: no rail
 //      (never every column), both draw only their strip; a click on the rail opens B at its old width;
-//   3. maximize: the board alone on the desk; the restore pin, Esc and a double click on the strip's empty space bring the
-//      desk back with every size as it was, the collapsed board included; a maximized board is never saved;
+//   3. maximize: the board alone on the desk; the restore pin and a double click on the strip's empty space bring the desk
+//      back (Esc never does: it is the agent's) with every size as it was, the collapsed board included; a maximized board is never saved;
+//   3b. both board commands are in the palette; the person's keybindings.json gives frame.toggle-maximize a key
+//      (Ctrl+Alt+M maximizes and restores) and its plain "escape" for frame.toggle-collapse is ignored (Esc is the agent's);
 //   4. a collapsed board is saved (`collapsed` in the desk's layout) and comes back collapsed after a reload;
 //   5. the "⋯" leads with the board's two rows; a frame split in two groups collapses a group inside it.
 // BOARDS_SHOTS=<folder> writes a screenshot of each step there.
@@ -25,6 +27,8 @@ type Hooks = {
   connection(): { connected: boolean; pid?: number } | undefined
   layout(): { desks: { collapsed?: string[]; frames: { grid: Record<string, unknown>; views: Record<string, { grid: Record<string, unknown> }> } }[]; activeDesk: string }
   boardStats(): { passes: number; writes: number }
+  keyTable(): { keys: string; command: string; where: string[]; source: string }[]
+  palette(): { open: boolean; shown: string[]; input: string }
 }
 declare const window: { __tether: Hooks }
 interface Rect { x: number; y: number; width: number; height: number }
@@ -89,6 +93,8 @@ test('boards: collapse, rail, maximize and restore, saved collapsed, never maxim
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-boards-'))
   writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['browser'] } }))
+  // The person's shortcuts: a key for maximizing, and a plain Esc for collapsing that must be ignored.
+  writeFileSync(join(home, 'keybindings.json'), JSON.stringify([{ key: 'ctrl+alt+m', command: 'frame.toggle-maximize' }, { key: 'escape', command: 'frame.toggle-collapse' }]))
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
@@ -169,7 +175,7 @@ test('boards: collapse, rail, maximize and restore, saved collapsed, never maxim
     const desk = saved.desks.find(d => d.collapsed)
     assert.ok(desk && desk.collapsed!.length === 1, `one collapsed board saved (${JSON.stringify(saved.desks.map(d => d.collapsed))})`)
 
-    // 3. Maximize the left board; the desk comes back as it was (the collapsed board too) by the pin, Esc and a double click.
+    // 3. Maximize the left board; the desk comes back as it was (the collapsed board too) by the pin and a double click; Esc leaves it alone.
     const before = await boards(page)
     await page.click(nth(0, '[data-action="board-maximize"]'))
     await settle()
@@ -184,19 +190,35 @@ test('boards: collapse, rail, maximize and restore, saved collapsed, never maxim
     await page.click(nth(0, '[data-action="board-maximize"]'))
     await settle()
     assert.deepEqual((await boards(page)).map(x => x.rect), before.map(x => x.rect), 'the restore pin brings every size back')
-    // Esc (outside a terminal: the empty pane's chooser is not one).
-    await page.click(nth(0, '[data-action="board-maximize"]'))
-    await settle()
-    await page.locator('body').press('Escape')
-    await settle()
-    assert.deepEqual((await boards(page)).map(x => x.rect), before.map(x => x.rect), 'Esc brings the desk back')
-    // A double click on the strip's empty space maximizes, and again restores.
+    // A double click on the strip's empty space maximizes; Esc (outside a terminal too) leaves it maximized; a double
+    // click again restores.
     const voidAt = await page.evaluate(() => { const r = document.querySelector('.dv-groupview .dv-void-container')!.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
     await page.mouse.dblclick(voidAt.x, voidAt.y)
     await settle()
     assert.equal((await boards(page)).length, 1, 'a double click on the empty space maximizes')
+    await page.locator('body').press('Escape')
+    await settle()
+    assert.equal((await boards(page)).length, 1, 'Esc never restores the desk (it belongs to the agent)')
     const voidMax = await page.evaluate(() => { const r = document.querySelector('.dv-groupview.board-max .dv-void-container')!.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
     await page.mouse.dblclick(voidMax.x, voidMax.y)
+    await settle()
+    assert.deepEqual((await boards(page)).map(x => x.rect), before.map(x => x.rect), 'and again restores')
+
+    // 3b. The palette lists both; the person's key maximizes and restores; her plain Esc binds nothing.
+    const table = await page.evaluate(() => window.__tether.keyTable())
+    assert.ok(table.some(b => b.command === 'frame.toggle-maximize' && b.keys === 'ctrl+alt+m' && b.source === 'user'), 'her key is in the table')
+    assert.ok(!table.some(b => b.keys === 'escape'), `no plain Esc in the table (${JSON.stringify(table.filter(b => b.keys.includes('escape')))})`)
+    await run(page, 'palette.show')
+    await page.waitForFunction(() => window.__tether.palette().open)
+    await page.keyboard.type('quadro')
+    await page.waitForFunction(() => { const s = window.__tether.palette().shown; return s.includes('frame.toggle-collapse') && s.includes('frame.toggle-maximize') })
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !window.__tether.palette().open)
+    await page.click(nth(0, '.dv-tab'))
+    await page.keyboard.press('Control+Alt+KeyM')
+    await settle()
+    assert.equal((await boards(page)).length, 1, 'Ctrl+Alt+M (her key) maximizes')
+    await page.keyboard.press('Control+Alt+KeyM')
     await settle()
     assert.deepEqual((await boards(page)).map(x => x.rect), before.map(x => x.rect), 'and again restores')
 

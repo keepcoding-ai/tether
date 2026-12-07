@@ -341,7 +341,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
     const v = boardViewOf(this.group?.element)
     const rows: ContextMenuRow[] = []
     if (!v.maximized) rows.push({ id: 'frame.toggle-collapse', icon: v.collapsed ? 'caret-down' : 'caret-up', label: v.collapsed ? BOARD_EXPAND_LABEL : BOARD_COLLAPSE_LABEL, run: () => this.boardAct('toggle-collapse') })
-    rows.push({ id: 'frame.toggle-maximize', icon: v.maximized ? 'corners-in' : 'corners-out', label: v.maximized ? BOARD_RESTORE_LABEL : BOARD_MAXIMIZE_LABEL, ...(v.maximized ? { hint: 'Esc' } : {}), run: () => this.boardAct('toggle-maximize') })
+    rows.push({ id: 'frame.toggle-maximize', icon: v.maximized ? 'corners-in' : 'corners-out', label: v.maximized ? BOARD_RESTORE_LABEL : BOARD_MAXIMIZE_LABEL, run: () => this.boardAct('toggle-maximize') })
     return rows
   }
 
@@ -365,7 +365,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
     col.hidden = v.maximized
     const maxLabel = v.maximized ? BOARD_RESTORE_LABEL : BOARD_MAXIMIZE_LABEL
     max.replaceChildren(icon(v.maximized ? 'corners-in' : 'corners-out'))
-    max.title = v.maximized ? `${maxLabel} (Esc)` : maxLabel; max.setAttribute('aria-label', maxLabel)
+    max.title = maxLabel; max.setAttribute('aria-label', maxLabel)
   }
 
   /** The hidden tabs (for tests and the "+N"). */

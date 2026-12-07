@@ -29,7 +29,6 @@ import { CommandPalette, type PaletteModeProvider } from './palette.ts'
 import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-open.ts'
 import type { PaletteMode } from './palette-rules.ts'
 import { beginPaneDrag, boardAct, type BoardAct, type Desk, deskHolding, type DeskHost, placeStats, transferFrame, transferPanel } from './desk.ts'
-import { boardEscape } from './board-rules.ts'
 import { boardStats } from './boards.ts'
 import { DeskSet } from './desk-set.ts'
 import { personBirth, rememberedDesk } from './person-desk-rules.ts'
@@ -2175,16 +2174,6 @@ function boardPeek(ids: readonly string[]): string | undefined {
     if (lines.length >= 2) break
   }
   return lines.length ? lines.slice(0, 2).join(' · ') : undefined
-}
-
-/** Esc outside a terminal (nothing else took it) restores the desk whose board is maximized: the visible one. */
-function boardEscapeOutside(ev: KeyboardEvent): void {
-  if (ev.key !== 'Escape') return
-  const desk = currentDesk()
-  const inTerminal = !!(ev.target as Element | null)?.closest?.('.xterm')
-  if (!boardEscape({ maximized: desk.boards.hasMaximized, defaultPrevented: ev.defaultPrevented, inTerminal, modifiers: ev.ctrlKey || ev.altKey || ev.shiftKey || ev.metaKey, blocked: escBlocked() })) return
-  ev.preventDefault()
-  desk.boards.exitMaximized()
 }
 
 function escBlocked(): boolean {
@@ -6233,8 +6222,6 @@ function setupUi(): void {
     if (ev.key !== 'Escape' || ev.defaultPrevented || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.metaKey) return
     if (builderEscape()) ev.preventDefault()
   })
-  // After the drawer, the card and the builder: Esc restores the desk of a maximized board.
-  document.addEventListener('keydown', boardEscapeOutside)
   // A pending prefix does not survive a click or the window losing the focus.
   document.addEventListener('mousedown', () => { if (dispatcher.waiting) { dispatcher.cancel(); pill.hide() } }, true)
   window.addEventListener('blur', () => { dispatcher.cancel(); pill.hide() })

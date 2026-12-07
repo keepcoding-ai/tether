@@ -2,7 +2,7 @@
 // away, a column all collapsed becomes a rail, never every column of a row, and a board alone keeps its size ("stuck").
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { BOARD_RAIL_SIZE, BOARD_STRIP_SIZE, boardChanges, boardEscape, boardKey, boardLeaves, boardPlan, frameOfBoardKey, readCollapsedBoards, reopenSize, type BoardNode } from '../../app/renderer/board-rules.ts'
+import { BOARD_RAIL_SIZE, BOARD_STRIP_SIZE, boardChanges, boardKey, boardLeaves, boardPlan, frameOfBoardKey, readCollapsedBoards, reopenSize, type BoardNode } from '../../app/renderer/board-rules.ts'
 
 const leaf = (id: string): BoardNode => ({ leaf: id })
 const col = (...ids: string[]): BoardNode => ({ orientation: 'VERTICAL', children: ids.map(leaf) })
@@ -84,14 +84,4 @@ test('reopening: the size before collapsing, else an even share of the parent', 
   assert.equal(reopenSize(20, 900, 2), 450, 'a size no bigger than the strip is no size to go back to')
   assert.equal(reopenSize(1200, 900, 2), 450, 'nor one the parent no longer has')
   assert.equal(reopenSize(undefined, 50, 4), BOARD_STRIP_SIZE)
-})
-
-test('Esc leaves the maximized board only outside a terminal and when nothing else took it', () => {
-  const base = { maximized: true, defaultPrevented: false, inTerminal: false, modifiers: false, blocked: false }
-  assert.equal(boardEscape(base), true)
-  assert.equal(boardEscape({ ...base, maximized: false }), false)
-  assert.equal(boardEscape({ ...base, inTerminal: true }), false, 'an agent\'s Esc is its own')
-  assert.equal(boardEscape({ ...base, defaultPrevented: true }), false)
-  assert.equal(boardEscape({ ...base, modifiers: true }), false)
-  assert.equal(boardEscape({ ...base, blocked: true }), false, 'a menu, a popup or a dialog open takes it first')
 })

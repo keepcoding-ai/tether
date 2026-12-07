@@ -112,8 +112,3 @@ export function reopenSize(before: number | undefined, parent: number, siblings:
   if (before !== undefined && before > BOARD_STRIP_SIZE && before < parent) return before
   return Math.max(BOARD_STRIP_SIZE, Math.floor(parent / Math.max(1, siblings)))
 }
-
-/** Escape leaves the maximized board only outside a terminal (an agent's Esc is never taken) and when nothing else took it. */
-export function boardEscape(e: { maximized: boolean; defaultPrevented: boolean; inTerminal: boolean; modifiers: boolean; blocked: boolean }): boolean {
-  return e.maximized && !e.defaultPrevented && !e.inTerminal && !e.modifiers && !e.blocked
-}

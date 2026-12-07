@@ -192,7 +192,7 @@ export function appCommands(host: CommandHost): Command[] {
     { id: 'pane.copy-link', title: 'Copiar link do painel', group: GROUP.pane, icon: 'link', ...pane, run: withPane(id => host.copyLink(id)) },
     { id: 'pane.copy-folder', title: 'Copiar pasta do painel', group: GROUP.pane, icon: 'copy', ...pane, run: withPane(id => host.copyFolder(id)) },
     { id: 'pane.open-folder', title: 'Abrir pasta do painel no Explorer', group: GROUP.pane, icon: 'folder-open', ...pane, run: withPane(id => host.openFolder(id)) },
-    // ----- frame (the board of the active pane's group; no key of their own: Esc restores a maximized one) -----
+    // ----- frame (the board of the active pane's group; no key of their own and never Esc, which is the agent's: the pin, a double click on the strip, the menu or the palette restore a maximized one) -----
     { id: 'frame.toggle-collapse', title: 'Recolher ou expandir o quadro', group: GROUP.frame, icon: 'caret-up', ...pane, run: withDeskPane(id => host.toggleBoard(id, 'collapse')) },
     { id: 'frame.toggle-maximize', title: 'Maximizar o quadro ou restaurar a mesa', group: GROUP.frame, icon: 'corners-out', ...pane, run: withDeskPane(id => host.toggleBoard(id, 'maximize')) },
     { id: 'pane.move', title: 'Mover painel…', group: GROUP.pane, icon: 'arrow-square-out', ...pane, run: withDeskPane(id => host.movePane(id)) },
