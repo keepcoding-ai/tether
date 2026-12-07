@@ -28,6 +28,11 @@ export interface ComposerOptions {
   attach?: AttachDeps
   /** The clip sits beside "Enquete" instead of at the start of the row. */
   clipNearPoll?: boolean
+  /**
+   * The app's box: one line that grows with its text (to `FIELD_MAX`), the clip, the emoji and the poll inside a "+" menu at the left,
+   * the send button round at the right. Absent (the remote): the row of visible buttons.
+   */
+  compact?: boolean
   /** The open channels the "#" list offers, read when the list opens (the current one is marked). */
   channels?(): readonly ChannelChoice[]
   /** The text or the speech answered changed (typing, a pick, a send, giving up): the host keeps the draft. */
@@ -83,6 +88,10 @@ export const SAY_PLACEHOLDER_FILES = 'Escreva para o canal… (opcional com anex
 export const SAY_PLACEHOLDER = { on: 'Escreva para o canal…', off: 'Escreva para o canal… ninguém ouve ainda' } as const
 /** The field's accessible name, and what is announced when it goes off (a disabled field cannot take the focus to say it itself). */
 export const SAY_LABEL = { on: 'Mensagem para o canal', off: 'Mensagem para o canal, desligada: ninguém ouve ainda' } as const
+/** The compact field's height: one line, and the most it grows to before it scrolls inside. */
+export const FIELD_MIN = 32
+export const FIELD_MAX = 200
+export const FIELD_HINT = 'Enter envia · Shift+Enter quebra linha'
 export const SAY_OFF_NOTE = 'A caixa de fala está desligada: ninguém ouve ainda. Chame um agente para falar.'
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -107,6 +116,8 @@ export interface Composer {
   /** How many members hear the channel: with none the box is off (its draft is kept), with one or more it is on. */
   setAudience(n: number): void
   snapshot(): ComposerSnapshot
+  /** Lets go of the field's size observer. */
+  dispose(): void
   focus(): void
   /** Puts the member as the recipient ("para …") and focuses the field; a name nobody in the box answers to is ignored. */
   address(name: string): void
@@ -198,11 +209,12 @@ function caretSpot(field: HTMLTextAreaElement, index: number): { left: number; t
 }
 
 export function createComposer(opts: ComposerOptions): Composer {
-  const element = el('div', 'ch-say')
+  const compact = opts.compact === true
+  const element = el('div', compact ? 'ch-say mn' : 'ch-say')
   const head = el('div', 'ch-say-to')
   const pick = createSelect({ label: 'Destinatário', className: 'ch-dsel', rows: [], value: '' })
   const field = el('textarea', 'ch-field')
-  field.rows = 2
+  field.rows = compact ? 1 : 2
   field.placeholder = SAY_PLACEHOLDER.on
   field.setAttribute('aria-label', SAY_LABEL.on)
   // Always there (a live region must exist before its text changes); empty while the box is on. Visually hidden: the placeholder says it to the eyes.
@@ -217,7 +229,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   hint.append(kbd('Enter'), ' envia · ', kbd('Shift'), '+', kbd('Enter'), ' nova linha · ', kbd('\\'), '+', kbd('Enter'), ' nova linha')
   const sendBtn = el('button', 'ch-send')
   sendBtn.type = 'button'
-  sendBtn.append(glyph('paper-plane-tilt'), document.createTextNode('Enviar'))
+  if (compact) { sendBtn.classList.add('round'); sendBtn.setAttribute('aria-label', 'Enviar'); sendBtn.append(glyph('arrow-up')) } else sendBtn.append(glyph('paper-plane-tilt'), document.createTextNode('Enviar'))
   head.append('para ', pick.element)
   // The poll: a button next to "Enviar" and the form pinned above the whole box. The box and its draft are not touched by it.
   const pollBtn = el('button', 'ch-pollbtn')
@@ -247,7 +259,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     cite(refs) {
       if (!enabled) return
       const next = insertRefs(field.value, field.selectionStart, field.selectionEnd, refs)
-      field.value = next.text
+      setText(next.text)
       field.focus()
       field.setSelectionRange(next.caret, next.caret)
       error.hidden = true
@@ -256,14 +268,44 @@ export function createComposer(opts: ComposerOptions): Composer {
     dropped(n) {
       const next = dropRef(field.value, n, field.selectionStart)
       if (next.text === field.value) return
-      field.value = next.text
+      setText(next.text)
       field.setSelectionRange(next.caret, next.caret)
       opts.changed?.()
     },
   }) : undefined
   // A host whose box is a phone's first (the remote) puts the clip beside "Enquete", where the thumb reaches both.
   const clipNearPoll = opts.clipNearPoll === true
-  row.append(...(box && !clipNearPoll ? [clipBtn] : []), emojiBtn, hint, el('span', 'ch-say-sp'), ...(box && clipNearPoll ? [clipBtn] : []), ...(opts.poll ? [pollBtn] : []), sendBtn)
+  // The app's box: the "+" menu (the same buttons, so the handlers and the classes stay), the field and the round send button on one line.
+  const more = el('div', 'ch-say-more')
+  const plusBtn = el('button', 'ch-act ch-plus')
+  plusBtn.type = 'button'
+  plusBtn.title = 'Anexar, emoji, enquete'
+  plusBtn.setAttribute('aria-label', 'Mais')
+  plusBtn.setAttribute('aria-haspopup', 'true')
+  plusBtn.setAttribute('aria-expanded', 'false')
+  plusBtn.append(glyph('plus'))
+  const menu = el('div', 'ch-say-menu')
+  menu.setAttribute('role', 'group')
+  menu.hidden = true
+  const inline = el('div', 'ch-say-in')
+  const setMenu = (open: boolean): void => { menu.hidden = !open; plusBtn.setAttribute('aria-expanded', String(open)) }
+  let sizeRo: ResizeObserver | undefined
+  if (compact) {
+    for (const [b, label] of [[clipBtn, 'Anexar arquivo'], [emojiBtn, 'Emoji'], [pollBtn, '']] as const) {
+      if ((b === clipBtn && !box) || (b === pollBtn && !opts.poll)) continue
+      if (label !== '') b.append(el('span', 'ch-say-menu-t', label))
+      menu.append(b)
+    }
+    more.append(plusBtn, menu)
+    plusBtn.addEventListener('click', () => setMenu(menu.hidden))
+    // Closes when the focus leaves the menu (a click elsewhere, Tab) or an item is used; Esc on the menu gives it up.
+    more.addEventListener('focusout', ev => { if (!(ev.relatedTarget instanceof Node && more.contains(ev.relatedTarget))) setMenu(false) })
+    more.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !menu.hidden) { ev.preventDefault(); ev.stopPropagation(); setMenu(false); plusBtn.focus() } })
+    menu.addEventListener('click', () => setMenu(false))
+    inline.append(more, field, sendBtn)
+    field.title = FIELD_HINT
+  }
+  if (!compact) row.append(...(box && !clipNearPoll ? [clipBtn] : []), emojiBtn, hint, el('span', 'ch-say-sp'), ...(box && clipNearPoll ? [clipBtn] : []), ...(opts.poll ? [pollBtn] : []), sendBtn)
   // The "@" list floats over the box, anchored on the caret; the field keeps the focus and points at the active row.
   const listId = `ch-mention-${++composerSeq}`
   const list = el('ul', 'ch-mention-list')
@@ -297,7 +339,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   editX.setAttribute('aria-label', AMEND_TEXT.cancelEdit)
   editX.append(glyph('x'))
   editBar.append(glyph('pencil-simple'), editWho, editX)
-  element.append(...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, field, note, error, row, list)
+  element.append(...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, ...(compact ? [inline] : [field]), note, error, ...(compact ? [] : [row]), list)
 
   let names: readonly string[] = []
   let marks: ReadonlyMap<string, string> = new Map()
@@ -325,14 +367,16 @@ export function createComposer(opts: ComposerOptions): Composer {
     emojiBtn.disabled = !enabled
     if (!enabled) emojiPicker?.close()
     // "Enter envia" becomes "Enter salva": the button says what it does while the box edits.
-    sendBtn.lastChild!.textContent = editing ? 'Salvar' : 'Enviar'
+    if (compact) sendBtn.setAttribute('aria-label', editing ? 'Salvar' : 'Enviar'); else sendBtn.lastChild!.textContent = editing ? 'Salvar' : 'Enviar'
+    plusBtn.disabled = !enabled
+    if (!enabled) setMenu(false)
   }
   /** Ends the edit: the box gets back its text and the speech it answered. Nothing is told (the caller does). */
   const leaveEdit = (): void => {
     const e = editing
     if (!e) return
     editing = undefined
-    field.value = e.kept.text
+    setText(e.kept.text)
     field.setSelectionRange(e.kept.text.length, e.kept.text.length)
     replying = e.kept.reply
     paintReply()
@@ -358,10 +402,35 @@ export function createComposer(opts: ComposerOptions): Composer {
   const cancelReply = (): void => { if (dropReply()) opts.changed?.() }
   const cancelEdit = (): void => { if (editing) { leaveEdit(); opts.changed?.() } }
 
+  /** The compact box's send button stays off while there is nothing to send (no text, no file). */
+  const emptySend = (): boolean => compact && !editing && field.value.trim() === '' && !(box && box.count() > 0)
+  /** The compact field's height: one line, then the content's, up to FIELD_MAX, then it scrolls inside. */
+  function grow(): void {
+    if (!compact) return
+    field.style.height = `${FIELD_MIN}px`
+    const h = field.scrollHeight
+    if (h === 0) return // hidden: the width observer repeats this when the box shows
+    field.style.height = `${Math.min(h, FIELD_MAX)}px`
+    field.style.overflowY = h > FIELD_MAX ? 'auto' : 'hidden'
+    if (!busy) sendBtn.disabled = !enabled || emptySend()
+  }
+  /** Every write of the field's text goes through here: the height follows it. */
+  function setText(v: string): void { field.value = v; grow() }
+  if (compact && typeof ResizeObserver !== 'undefined') {
+    let lastW = -1
+    sizeRo = new ResizeObserver(entries => {
+      const w = entries[entries.length - 1]!.contentRect.width
+      if (w === lastW) return
+      lastW = w
+      if (w > 0) grow()
+    })
+    sizeRo.observe(field)
+  }
+
   const paintEnabled = (): void => {
     field.disabled = !enabled
     pick.disabled = !enabled
-    sendBtn.disabled = !enabled || busy
+    sendBtn.disabled = !enabled || busy || emptySend()
     pollBtn.disabled = !enabled
     clipBtn.disabled = !enabled
     if (!enabled) { form.hide(); dropReply() }
@@ -421,7 +490,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     else if (line.kind === 'command' && files.length === 0) { runSlash(line.id, line.arg); return }
     // `/enquete` is the command of the poll form, not a speech: the command is consumed, a question after it goes into the form.
     const asked = opts.poll && files.length === 0 ? pollCommand(text) : undefined
-    if (asked) { field.value = ''; error.hidden = true; close(); form.show(asked.question); return }
+    if (asked) { setText(''); error.hidden = true; close(); form.show(asked.question); return }
     busy = true
     sendBtn.disabled = true
     error.hidden = true
@@ -431,7 +500,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       await opts.send(text, addresseesOf(pick.value, text, names), files.length ? files : undefined, answering?.seq)
       if (text !== '') opts.sent?.(text)
       walker.reset()
-      field.value = ''
+      setText('')
       pick.value = ''
       box?.sent()
       if (replying === answering) dropReply()
@@ -454,7 +523,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   /** Runs a "/" command: the field is emptied (the draft with it), `poll` opens the form with the argument as its question. */
   const runSlash = (id: SlashId, arg: string): void => {
     walker.reset()
-    field.value = ''
+    setText('')
     error.hidden = true
     close()
     opts.changed?.()
@@ -470,7 +539,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     const next = ev.key === 'ArrowUp' ? walker.up(opts.history(), value, s, e) : walker.down(value, s, e)
     if (next === undefined) return
     ev.preventDefault()
-    field.value = next
+    setText(next)
     field.setSelectionRange(next.length, next.length)
     error.hidden = true
     opts.changed?.()
@@ -514,7 +583,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (!o || !trigger) return
     if (trigger.mark === '/') {
       const next = completeSlash(field.value, o.token)
-      field.value = next.text
+      setText(next.text)
       field.setSelectionRange(next.caret, next.caret)
       close()
       dismissedAt = -1
@@ -524,7 +593,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       return
     }
     const next = applyPick(field.value, trigger, field.selectionStart, o.token, trigger.mark)
-    field.value = next.text
+    setText(next.text)
     field.setSelectionRange(next.caret, next.caret)
     close()
     dismissedAt = -1
@@ -616,7 +685,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   }
   replyX.addEventListener('click', () => { cancelReply(); if (enabled) field.focus() })
   editX.addEventListener('click', () => { cancelEdit(); if (enabled) field.focus() })
-  field.addEventListener('input', () => { error.hidden = true; walker.edited(field.value); refresh(); opts.changed?.() })
+  field.addEventListener('input', () => { grow(); error.hidden = true; walker.edited(field.value); refresh(); opts.changed?.() })
   field.addEventListener('keyup', ev => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) refresh() })
   field.addEventListener('click', refresh)
   field.addEventListener('blur', () => { close() })
@@ -631,6 +700,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     emojiPicker = openEmojiPicker(element, emoji => {
       const a = field.selectionStart, b = field.selectionEnd
       field.setRangeText(emoji, a, b, 'end')
+      grow()
       error.hidden = true
       walker.edited(field.value)
       opts.changed?.()
@@ -652,6 +722,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       enabled = next
       paintEnabled()
     },
+    dispose() { sizeRo?.disconnect() },
     snapshot: () => ({
       text: field.value, picked: pick.value, options: pick.options.map(o => o.value), error: error.hidden ? '' : error.textContent ?? '', busy,
       enabled, placeholder: field.placeholder, label: field.getAttribute('aria-label') ?? '', note: note.textContent ?? '',
@@ -674,7 +745,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       paintReply()
       if (text !== undefined) {
         walker.reset()
-        field.value = text
+        setText(text)
         field.setSelectionRange(text.length, text.length)
       }
       error.hidden = true
@@ -692,7 +763,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       replying = undefined
       paintReply()
       editing = { seq, kept }
-      field.value = text
+      setText(text)
       field.setSelectionRange(text.length, text.length)
       paintEdit()
       error.hidden = true
@@ -705,7 +776,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     restore(d) {
       if (editing) { editing = undefined; paintEdit() }
       walker.reset()
-      field.value = d.text
+      setText(d.text)
       field.setSelectionRange(d.text.length, d.text.length)
       replying = d.reply
       paintReply()

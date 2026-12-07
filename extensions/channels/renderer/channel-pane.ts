@@ -416,6 +416,8 @@ export function createChannelViews(host: ChannelHost) {
       send: (text, to, files, reply) => this.say(text, to, files, reply),
       ...(attaches ? { attach } : {}),
       ...(!tabs && attaches ? { clipNearPoll: true } : {}),
+      // The app's own box (not the remote's) keeps its extras in a "+" menu and grows with its text.
+      ...(tabs ? { compact: true } : {}),
       poll: {
         members: () => (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name, muted: m.muted, path: m.path })),
         open: async args => { await this.ask('poll', { ...args }) },
@@ -711,6 +713,7 @@ export function createChannelViews(host: ChannelHost) {
       this.closePinBox(false)
       this.ro?.disconnect()
       this.contentRo?.disconnect()
+      this.composer.dispose()
       this.find.dispose()
       this.speechBar?.dispose()
       this.overlays?.disconnect()

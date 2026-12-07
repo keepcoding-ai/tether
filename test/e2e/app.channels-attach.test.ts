@@ -203,6 +203,7 @@ test('channel pane: attaching files (paste a print, the clip, ✕, refusals, ten
     // ---- 2. the clip: the picker (spied), two chips, ✕ takes one out ----
     console.log('step 2: the clip')
     await spyPicker([join(src, 'contrato-v3.pdf'), join(src, 'pagamentos-api.ts')])
+    await pane.locator('.ch-plus').click() // the extras live in the "+" menu
     await pane.locator('.ch-clip').click()
     v = await waitView('two chips', x => x.composer!.attach.chips.length === 2)
     assert.deepEqual(v.composer!.attach.chips.map(c => [c.name, c.label]), [['contrato-v3.pdf', 'PDF · 14 bytes'], ['pagamentos-api.ts', 'Código · 19 bytes']])
@@ -227,6 +228,7 @@ test('channel pane: attaching files (paste a print, the clip, ✕, refusals, ten
     // ---- 3. refusals: a secret's name and a file too large; the plain one goes in ----
     console.log('step 3: refusals')
     await spyPicker([join(src, '.env'), big, join(src, 'notas.txt')])
+    await pane.locator('.ch-plus').click() // the extras live in the "+" menu
     await pane.locator('.ch-clip').click()
     v = await waitView('refusals shown', x => x.composer!.attach.notes.length === 2)
     assert.deepEqual(v.composer!.attach.chips.map(c => [c.name, c.bad]), [['notas.txt', false], ['.env', true]])
@@ -245,6 +247,7 @@ test('channel pane: attaching files (paste a print, the clip, ✕, refusals, ten
     // ---- 4. eleven files: ten go in ----
     console.log('step 4: ten of eleven')
     await spyPicker(eleven)
+    await pane.locator('.ch-plus').click() // the extras live in the "+" menu
     await pane.locator('.ch-clip').click()
     v = await waitView('ten chips', x => x.composer!.attach.chips.length === 10)
     assert.deepEqual(v.composer!.attach.notes, ['Entraram 10 de 11 arquivos. O limite é 10 por fala. Envie estes e anexe o resto na fala seguinte.'])

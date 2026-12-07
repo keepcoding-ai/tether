@@ -225,6 +225,7 @@ test('channel pane: image viewer and dropping files (viewer, arrows, keyboard, d
     // ---- the conversation: two images and a PDF, sent through the clip ----
     console.log('step 0: two images in the conversation')
     await spyPicker([join(src, 'grafico.png'), join(src, 'outro.png'), join(src, 'contrato-v3.pdf')])
+    await pane.locator('.ch-plus').click() // the extras live in the "+" menu
     await pane.locator('.ch-clip').click()
     await waitView('three chips', x => x.composer!.attach.chips.length === 3)
     await field.fill('Nic, veja os gráficos e compare com o contrato.')
