@@ -7,7 +7,7 @@
 //   3. the requests strip counts the asks ("⚠ 2 pedidos · 2 logins"); the queue merges the same site into ONE row "Entrar uma vez";
 //   4. a tab of hers closed: the footer's closed view shows it with "Reabrir", which brings it back; closed again, Ctrl+Shift+T
 //      brings it back too.
-// TETHER_PAD_SHOTS=<dir> saves list.png, queue.png and closed.png there.
+// TETHER_PAD_SHOTS=<dir> saves list.png (one row hovered), queue.png and closed.png there, at the pad's real width (330 px).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -21,6 +21,7 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
+import { padShot } from './pad-shots.ts'
 import { FAKE_SOUL_CMD as FAKE_SOUL, daemonMain, inBrowser, launchHidden, root, sleep } from './browser-kit.ts'
 
 type Row = { key: string; kind: string; owner?: string; name?: string; summary?: string; open?: boolean; id?: string; title?: string; sub?: string; badge?: string; current?: boolean; fav?: string }
@@ -135,7 +136,7 @@ test('Guias: Suas first, agents grouped (asking first), strip and merged login, 
     const v1 = await pad()
     const alfaRow = v1.rows.find(r => r.id === `open:${a1}`)!
     assert.equal(alfaRow.badge, 'login')
-    assert.match(alfaRow.sub ?? '', /^localhost:\d+\/login · até \d\d:\d\d/, `host and lease below (${alfaRow.sub})`)
+    assert.match(alfaRow.sub ?? '', /^localhost:\d+ · até \d\d:\d\d/, `domain and lease below (${alfaRow.sub})`)
     assert.ok(alfaRow.fav, 'a favicon or a letter leads the row')
     const mineRow = v1.rows.find(r => r.id === `open:${mine1}`)!
     assert.doesNotMatch(mineRow.sub ?? '', /até/, 'her own tabs have no lease')
@@ -146,7 +147,8 @@ test('Guias: Suas first, agents grouped (asking first), strip and merged login, 
     await win.evaluate(() => window.__tether.browserPadOpen())
     await until('her tab lit', async () => (await pad()).rows.find(r => r.id === `open:${mine1}`)?.current)
     assert.equal((await pad()).rows.find(r => r.id === `open:${mine2}`)?.current, false)
-    await shot('list')
+    await win.locator(`${PAD} .rpad-row[data-key="r:open:${a1}"]`).hover()
+    await padShot(app, win, shotsDir, PAD, 'list')
 
     // ---- 3: the strip and the queue: the same site is one row "Entrar uma vez" ----
     assert.equal((await pad()).view.strip, '⚠ 2 pedidos · 2 logins')
@@ -159,7 +161,7 @@ test('Guias: Suas first, agents grouped (asking first), strip and merged login, 
     assert.equal(q[0]!.rows[0]!.act, 'Entrar uma vez')
     assert.equal(q[0]!.rows[0]!.ids.length, 2)
     assert.equal(await win.locator(`${PAD} .rpad-qrow .rpad-qact`).first().textContent(), 'Entrar uma vez')
-    await shot('queue')
+    await padShot(app, win, shotsDir, PAD, 'queue')
     await win.locator(`${PAD} .rpad-requests`).focus()
     await win.keyboard.press('Escape')
     await until('back to the list', async () => (await pad()).view.mode === 'list')
@@ -167,12 +169,12 @@ test('Guias: Suas first, agents grouped (asking first), strip and merged login, 
     // ---- 4: a tab of hers closed comes back with "Reabrir", and with Ctrl+Shift+T ----
     const row = win.locator(`${PAD} .rpad-row[data-key="r:open:${mine2}"]`)
     await row.hover()
-    await row.locator('[data-act="close"]').click()
+    await row.locator('[data-ract="resource.close"]').click()
     await until('her tab closed', async () => !(await win.evaluate(() => window.__tether.browserPanes())).some(p => p.id.endsWith('minha-2') || false) && (await pad()).view.footer !== '')
     await win.locator(`${PAD} .rpad-foot-label`).click()
     const closedRow = win.locator(`${PAD} .rpad-closed .rpad-row`).filter({ hasText: 'minha-2' })
     await until('the closed row', async () => (await closedRow.count()) === 1)
-    await shot('closed')
+    await padShot(app, win, shotsDir, PAD, 'closed')
     await closedRow.hover()
     await closedRow.locator('button[data-act="reopen"]').click()
     const reopened = await until('Reabrir brings it back', async () => {
@@ -186,7 +188,7 @@ test('Guias: Suas first, agents grouped (asking first), strip and merged login, 
     await until('back in the list', async () => (await pad()).view.mode === 'list' && (await pad()).rows.some(r => r.id === `open:${reopened.tabId}`))
     const row2 = win.locator(`${PAD} .rpad-row[data-key="r:open:${reopened.tabId}"]`)
     await row2.hover()
-    await row2.locator('[data-act="close"]').click()
+    await row2.locator('[data-ract="resource.close"]').click()
     await until('closed again', async () => !((await B(t => t.registry.list())) as { tabId: string }[]).some(x => x.tabId === reopened.tabId))
     await until('in the closed history', async () => (await pad()).view.footer !== '')
     await win.locator(`${PAD} .rpad-scroller`).first().focus()

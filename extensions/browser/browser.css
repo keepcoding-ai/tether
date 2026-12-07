@@ -162,10 +162,9 @@
 /* An inner view of the mold (closed, requests) takes the whole pad. */
 .br-pad.is-inner > .br-pad-top, .br-pad.is-inner > .br-pad-files { display: none; }
 .br-pad.is-empty .rpad-list > .rpad-empty { display: none; }
-.br-rpad .rpad-item[data-state="active"] .rpad-when { display: none; }
-/* The rows' own actions ("Reabrir"; "✕" "⋯"; the group's "⋯"), always in view: plain buttons, one listener per list. */
-.br-rpad-acts, .br-rpad-gacts { flex: none; display: inline-flex; align-items: center; gap: 2px; }
-.br-rpad-acts > [hidden], .br-rpad-gacts > [hidden] { display: none; }
+/* The group's own "⋯", always in view: a plain button, one listener per list (the rows' bar is the mold's). */
+.br-rpad-gacts { flex: none; display: inline-flex; align-items: center; gap: 2px; }
+.br-rpad-gacts > [hidden] { display: none; }
 .br-rpad-icon { display: inline-flex; align-items: center; justify-content: center; width: 22px; padding: 0; border-color: transparent; background: none; color: var(--fg-dim); }
 .br-rpad-icon:hover:not(:disabled) { color: var(--fg); }
 .br-rpad-icon .ph { width: 14px; height: 14px; }

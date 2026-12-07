@@ -58,10 +58,10 @@ describe('the row and its lease', () => {
     assert.equal(deadlineOf(none), undefined)
     assert.equal(leaseRowText(leaseShow(none)), 'sem prazo')
   })
-  test('openRecord: host and lease below, login badge, favicon and the current tab', () => {
+  test('openRecord: domain and lease below, login badge, favicon and the current tab', () => {
     const tab: PadTab = { tabId: 'x', ownerSlotId: 'a1', title: 'Sign in to GitHub', url: 'https://github.com/login', control: 'user', asking: true, expired: false, ask: { kind: 'login', message: 'm' } }
     const r = openRecord(tab, { seenAt: 1, ownerName: 'knot', ended: false, now: t0, lease: 'até 15:40', icon: 'data:image/png;base64,AA', current: true })
-    assert.equal(r.sub, 'github.com/login · até 15:40')
+    assert.equal(r.sub, 'github.com · até 15:40')
     assert.equal(r.badge, 'login')
     assert.equal(r.icon, 'data:image/png;base64,AA')
     assert.equal(r.current, true)
