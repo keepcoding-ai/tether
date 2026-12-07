@@ -112,3 +112,25 @@ export function reopenSize(before: number | undefined, parent: number, siblings:
   if (before !== undefined && before > BOARD_STRIP_SIZE && before < parent) return before
   return Math.max(BOARD_STRIP_SIZE, Math.floor(parent / Math.max(1, siblings)))
 }
+
+/** A rect in pixels. */
+export interface BoardRect { x: number; y: number; width: number; height: number }
+
+/**
+ * The builder's mini-map: each board's rect as seen (relative to the desk) scaled into a `box` of the pill, rounded to
+ * whole pixels and never thinner than 2 px (a collapsed board stays a visible bar, a rail a visible column).
+ */
+export function pillMap(desk: BoardRect, boards: readonly BoardRect[], box: { width: number; height: number }): BoardRect[] {
+  const sx = desk.width > 0 ? box.width / desk.width : 0
+  const sy = desk.height > 0 ? box.height / desk.height : 0
+  return boards.map(r => {
+    const x = Math.round((r.x - desk.x) * sx), y = Math.round((r.y - desk.y) * sy)
+    return { x, y, width: Math.max(2, Math.round((r.x + r.width - desk.x) * sx) - x), height: Math.max(2, Math.round((r.y + r.height - desk.y) * sy) - y) }
+  })
+}
+
+/** The pill's count: "3 quadros · 1 recolhido"; with none collapsed only the boards. */
+export function pillCount(boards: number, collapsed: number): string {
+  const b = `${boards} ${boards === 1 ? 'quadro' : 'quadros'}`
+  return collapsed ? `${b} · ${collapsed} ${collapsed === 1 ? 'recolhido' : 'recolhidos'}` : b
+}

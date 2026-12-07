@@ -509,6 +509,8 @@ export class Desk {
   }
 
   get frameIds(): string[] { return this.grid.panels.map(p => p.id) }
+  /** The desk's own element (`.desk`): the builder's pill measures the boards against it. */
+  get element(): HTMLElement { return this.container }
 
   /** Marks the focused frame's element: `.focused` (the Foco de Mesa, the F6 signals hang on it) or `.kbd-focused` (a pad's or the drawer's, neutral), per the host's focusKind. */
   paintFocus(): void {

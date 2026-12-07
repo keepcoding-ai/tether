@@ -9,7 +9,10 @@
 //   3b. both board commands are in the palette; the person's keybindings.json gives frame.toggle-maximize a key
 //      (Ctrl+Alt+M maximizes and restores) and its plain "escape" for frame.toggle-collapse is ignored (Esc is the agent's);
 //   4. a collapsed board is saved (`collapsed` in the desk's layout) and comes back collapsed after a reload;
-//   5. the "⋯" leads with the board's two rows; a frame split in two groups collapses a group inside it.
+//   5. the "⋯" leads with the board's two rows; a frame split in two groups collapses a group inside it; a thin rule
+//      stands before the board's pair of pins;
+//   6. the builder's pill exists only in "Montar a mesa": a block per board, the count, a click collapses or expands, a
+//      double click leaves the mode, "Concluir" leaves.
 // BOARDS_SHOTS=<folder> writes a screenshot of each step there.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -29,6 +32,7 @@ type Hooks = {
   boardStats(): { passes: number; writes: number }
   keyTable(): { keys: string; command: string; where: string[]; source: string }[]
   palette(): { open: boolean; shown: string[]; input: string }
+  builderPill(): { draws: number } | undefined
 }
 declare const window: { __tether: Hooks }
 interface Rect { x: number; y: number; width: number; height: number }
@@ -257,6 +261,50 @@ test('boards: collapse, rail, maximize and restore, saved collapsed, never maxim
     console.log('reloaded', JSON.stringify(back.map(x => [x.rect, x.cls])), keys)
     assert.equal(back.filter(x => x.cls.includes('board-collapsed') || x.cls.includes('board-rail')).length, keys.length, 'collapsed again after a reload')
     await shot(page, '6-reloaded')
+
+    // The separator: a thin rule right before the board's pair, the "⋯" after it.
+    const tail = await page.locator('.dv-groupview:not(.board-rail) .tab-actions .action-bar').first().evaluate(bar =>
+      Array.from(bar.children).slice(-4).map(e => e.className.split(' ').find(c => c.startsWith('board-')) ?? e.className))
+    console.log('strip tail', JSON.stringify(tail))
+    assert.deepEqual(tail.slice(0, 3), ['board-sep', 'board-pin', 'board-pin'], 'rule, collapse, maximize')
+    if (SHOTS) await page.locator('.dv-groupview:not(.board-rail) .dv-tabs-and-actions-container').first().screenshot({ path: join(SHOTS, '7-separator.png') })
+
+    // 6. The builder's pill: only in the mode; a click on a block collapses or expands that board; a double click leaves
+    //    the mode with that board in focus; "Concluir" leaves; out of the mode it does not exist.
+    assert.equal(await page.locator('.builder-pill').count(), 0, 'no pill out of the mode')
+    assert.equal(await page.evaluate(() => window.__tether.builderPill()), undefined)
+    await run(page, 'desk.builder')
+    await page.waitForSelector('.builder-pill .bp-block')
+    await settle()
+    const seen = await boards(page)
+    const blocks = page.locator('.builder-pill .bp-block')
+    assert.equal(await blocks.count(), seen.length, 'one block per board as seen')
+    const collapsedNow = seen.filter(x => x.cls.includes('board-collapsed') || x.cls.includes('board-rail')).length
+    assert.equal(await page.locator('.builder-pill .bp-count').innerText(), `${seen.length} quadros${collapsedNow ? ` · ${collapsedNow} ${collapsedNow === 1 ? 'recolhido' : 'recolhidos'}` : ''}`)
+    await shot(page, '8-pill')
+    if (SHOTS) await page.locator('.builder-pill').screenshot({ path: join(SHOTS, '8-pill-close.png') })
+    // A click on an open board's block collapses it (after the double-click wait), and again expands it.
+    const openAt = seen.findIndex(x => !x.cls.includes('board-collapsed') && !x.cls.includes('board-rail'))
+    await blocks.nth(openAt).click()
+    await page.waitForFunction(n => (document as unknown as { querySelectorAll(s: string): ArrayLike<HTMLElement> }).querySelectorAll('#dock .desk .dv-groupview.board-collapsed, #dock .desk .dv-groupview.board-rail').length === n, collapsedNow + 1)
+    await settle()
+    assert.match(await page.locator('.builder-pill .bp-count').innerText(), new RegExp(`· ${collapsedNow + 1} recolhido`), 'the count follows')
+    await shot(page, '9-pill-collapsed')
+    await page.locator('.builder-pill .bp-block').nth(openAt).click()
+    await page.waitForFunction(n => (document as unknown as { querySelectorAll(s: string): ArrayLike<HTMLElement> }).querySelectorAll('#dock .desk .dv-groupview.board-collapsed, #dock .desk .dv-groupview.board-rail').length === n, collapsedNow)
+    await settle()
+    // A double click leaves the mode with that board in focus, and collapses nothing.
+    await page.locator('.builder-pill .bp-block').nth(openAt).dblclick()
+    await page.waitForFunction(() => !(document as unknown as { body: HTMLElement }).body.dataset.builder)
+    await sleep(400)
+    assert.equal(await page.locator('.builder-pill').count(), 0, 'the pill leaves with the mode')
+    assert.equal(await page.evaluate(() => window.__tether.builderPill()), undefined)
+    assert.equal(await page.locator('#dock .desk .dv-groupview.board-collapsed, #dock .desk .dv-groupview.board-rail').count(), collapsedNow, 'the double click collapsed nothing')
+    // "Concluir" leaves too.
+    await run(page, 'desk.builder')
+    await page.click('.builder-pill .bp-done')
+    await page.waitForFunction(() => !(document as unknown as { body: HTMLElement }).body.dataset.builder)
+    assert.equal(await page.locator('.builder-pill').count(), 0)
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))
     for (const d of daemons) await killOwned(d, { tree: true })

@@ -13,6 +13,7 @@ import { DEFAULT_APPEARANCE, terminalFontOptions, type TerminalAppearance } from
 import { normalizeTheme, type ThemeState } from '../shared/theme.ts'
 import { appCommands, unreadLabel, GROUP, type CommandHost } from './app-commands.ts'
 import { installBuilderGuard, isBuilder, onBuilderChange, setBuilder } from './builder-mode.ts'
+import { BuilderPill, type PillBoard } from './builder-pill.ts'
 import { commandFromContribution, CommandRegistry, type CommandContext } from './commands.ts'
 import { DUPLICATE_LABEL, duplicateRequest, EMPTY_SUFFIX, NEW_FRAME_LABEL, NEW_PANEL_LABEL, PLACEMENT_LABEL, SPLIT_EMPTY_LABEL, type Direction, type Target } from './create.ts'
 import { terminalKeyOwner } from './key-capture.ts'
@@ -748,7 +749,7 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => 
       },
     }),
     // Only changes the person can make are saved: a hint or title the app updates is not one (isPersonChange).
-    onLayoutChange: reasons => { if (isPersonChange(reasons)) scheduleSave() },
+    onLayoutChange: reasons => { if (isPersonChange(reasons)) scheduleSave(); builderPill?.schedule() },
     onPanelsChange: () => {
       refreshSessions(); renderStrip(); recomputeProjects()
       // A pad is never empty: its one frame shows the blank view ("Abrir algo aqui") when its last tab leaves.
@@ -832,6 +833,7 @@ function setupDock(): void {
       focusActivePane(); notifyActivePane(); notifySystemDeskActive(); scheduleKeyboardTab()
       // A quick view docked on the desk that left the screen closes (peek.ts checkDock), once the switch has laid out.
       requestAnimationFrame(() => peekCard?.checkDock())
+      builderPill?.schedule()
     },
     paneOptions: panel => paneTypes.optionsOf(panel),
   }, DOCK_THEME)
@@ -5631,6 +5633,14 @@ async function duplicateActive(target: Target): Promise<void> {
 function setupBuilder(): void {
   onBuilderChange(on => {
     topBar?.refresh()
+    builderPill?.dispose()
+    builderPill = on ? new BuilderPill({
+      parent: $('dock'),
+      read: readPillBoards,
+      toggle: i => { const t = boardPillTargets[i]; if (t) t.desk.boards.setCollapsed(t.frameId, t.groupId, !t.desk.boards.isCollapsed(t.frameId, t.groupId)) },
+      leaveInto: i => { const t = boardPillTargets[i]; if (!t) { leaveBuilder(); return } t.panel?.api.setActive(); leaveBuilderInto(t.el) },
+      done: () => leaveBuilder(),
+    }) : undefined
     const active = document.activeElement
     if (on && active instanceof HTMLElement && active.closest('.frame')) active.blur()
   })
@@ -5666,6 +5676,40 @@ function setupTopBar(): void {
   topBar.element.classList.add('tb-bar')
   const left = document.querySelector('#toolbar .tb-left')!
   left.insertBefore(topBar.element, left.firstChild)
+}
+
+/** The builder's pill (builder-pill.ts), only while the mode is on. */
+let builderPill: BuilderPill | undefined
+/** The boards of the pill's last read, in its blocks' order. */
+let boardPillTargets: { desk: Desk; frameId: string; groupId: string; el: HTMLElement; panel: IDockviewPanel | undefined }[] = []
+
+/** One read pass over the visible desk's boards for the pill: each group as seen (clipped by its frame's card). */
+function readPillBoards(): { desk: { x: number; y: number; width: number; height: number }; boards: PillBoard[] } | undefined {
+  const desk = desks.active
+  const d = desk.element.getBoundingClientRect()
+  boardPillTargets = []
+  if (d.width < 2 || d.height < 2) return undefined
+  const boards: PillBoard[] = []
+  const activeFrame = desk.activeFrame
+  for (const frame of desk.frames.values()) {
+    const card = frame.dockEl.getBoundingClientRect()
+    for (const group of frame.dock.groups) {
+      const r = group.element.getBoundingClientRect()
+      const x = Math.max(r.x, card.x), y = Math.max(r.y, card.y)
+      const width = Math.min(r.right, card.right) - x, height = Math.min(r.bottom, card.bottom) - y
+      if (width <= 2 || height <= 2) continue
+      const c = group.element.classList
+      boardPillTargets.push({ desk, frameId: frame.id, groupId: group.id, el: group.element, panel: group.activePanel })
+      boards.push({
+        rect: { x, y, width, height },
+        collapsed: c.contains('board-collapsed') || c.contains('board-rail'),
+        active: frame === activeFrame && frame.dock.activeGroup === group,
+        attention: group.element.querySelector(':scope > .dv-tabs-and-actions-container.board-attention') !== null,
+        title: group.activePanel?.title ?? 'Quadro',
+      })
+    }
+  }
+  return { desk: { x: d.x, y: d.y, width: d.width, height: d.height }, boards }
 }
 
 /** Leaves the builder mode; the keyboard goes back to the current place's active pane. */
@@ -6406,6 +6450,7 @@ declare global {
       runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
       /** Passes over a desk's boards and their constraint writes since the start (boards.ts boardStats). */
       boardStats(): { passes: number; writes: number }
+      builderPill(): { draws: number } | undefined
       /** TetherUi `panes.peek`, and the card's state: open, the slot it shows, whether its terminal is the routed one. */
       peek(slotId: string): void
       peekState(): {
@@ -6646,6 +6691,7 @@ function setupTestHooks(): void {
     commands: () => { const ctx = commandContext(); return commands.all().map(c => ({ id: c.id, title: c.title, hint: commands.hint(c), available: commands.isAvailable(c, ctx) })) },
     runCommand: id => commands.run(id, 'cli'),
     boardStats: () => ({ ...boardStats }),
+    builderPill: () => builderPill ? { draws: builderPill.draws } : undefined,
     peek: slotId => peek(slotId),
     peekState: () => {
       const slotId = peekCard?.slotId

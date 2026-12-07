@@ -2,7 +2,7 @@
 // away, a column all collapsed becomes a rail, never every column of a row, and a board alone keeps its size ("stuck").
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { BOARD_RAIL_SIZE, BOARD_STRIP_SIZE, boardChanges, boardKey, boardLeaves, boardPlan, frameOfBoardKey, readCollapsedBoards, reopenSize, type BoardNode } from '../../app/renderer/board-rules.ts'
+import { BOARD_RAIL_SIZE, BOARD_STRIP_SIZE, boardChanges, boardKey, boardLeaves, boardPlan, frameOfBoardKey, pillCount, pillMap, readCollapsedBoards, reopenSize, type BoardNode } from '../../app/renderer/board-rules.ts'
 
 const leaf = (id: string): BoardNode => ({ leaf: id })
 const col = (...ids: string[]): BoardNode => ({ orientation: 'VERTICAL', children: ids.map(leaf) })
@@ -84,4 +84,26 @@ test('reopening: the size before collapsing, else an even share of the parent', 
   assert.equal(reopenSize(20, 900, 2), 450, 'a size no bigger than the strip is no size to go back to')
   assert.equal(reopenSize(1200, 900, 2), 450, 'nor one the parent no longer has')
   assert.equal(reopenSize(undefined, 50, 4), BOARD_STRIP_SIZE)
+})
+
+test('the builder pill maps each board as seen into its box, never thinner than 2 px', () => {
+  const desk = { x: 100, y: 50, width: 1000, height: 600 }
+  const map = pillMap(desk, [
+    { x: 100, y: 50, width: 500, height: 600 }, // the left column
+    { x: 600, y: 50, width: 500, height: 558 }, // the right one, open
+    { x: 600, y: 608, width: 500, height: 42 }, // under it, collapsed to its strip
+    { x: 1080, y: 50, width: 4, height: 600 }, // a sliver
+  ], { width: 100, height: 60 })
+  assert.deepEqual(map[0], { x: 0, y: 0, width: 50, height: 60 })
+  assert.deepEqual(map[1], { x: 50, y: 0, width: 50, height: 56 })
+  assert.deepEqual(map[2], { x: 50, y: 56, width: 50, height: 4 })
+  assert.equal(map[3]!.width, 2)
+  assert.deepEqual(pillMap({ x: 0, y: 0, width: 0, height: 0 }, [{ x: 0, y: 0, width: 10, height: 10 }], { width: 100, height: 60 })[0], { x: 0, y: 0, width: 2, height: 2 })
+})
+
+test('the builder pill counts boards and collapsed ones in Portuguese', () => {
+  assert.equal(pillCount(1, 0), '1 quadro')
+  assert.equal(pillCount(3, 0), '3 quadros')
+  assert.equal(pillCount(3, 1), '3 quadros · 1 recolhido')
+  assert.equal(pillCount(4, 2), '4 quadros · 2 recolhidos')
 })
