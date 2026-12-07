@@ -76,7 +76,7 @@ test('actions: live → watch, restart, stop; ended → watch, start; the "⋯" 
   assert.equal(commandLine({ command: 'node', args: ['dir com espaco/s.mjs', '3000', 'a"b'] }), 'node "dir com espaco/s.mjs" 3000 "a\\"b"')
 })
 
-test('badge: only what asks for attention counts; nothing when none', () => {
+test('badge: requests in attention, else the running ones; nothing when none', () => {
   assert.equal(procBadge(0), undefined)
   assert.deepEqual(procBadge(2), { count: 2, attention: true, tooltip: '2 processos pedem atenção' })
   assert.equal(procBadge(1)!.tooltip, '1 processo pede atenção')

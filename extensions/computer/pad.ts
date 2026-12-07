@@ -109,6 +109,8 @@ export class ComputerPads {
   /** The sessions as last read (active and closed of every agent), and each agent's ids among them. */
   private readonly sessions = new Map<string, ComputerSession>()
   private readonly bySlot = new Map<string, Set<string>>()
+  /** The sessions running now (state 'active'), kept per put and drop: the icon's neutral number, never a scan. */
+  private running = 0
   private readonly names = new Map<string, string>()
   private loaded = false
   private stale = true
@@ -375,7 +377,7 @@ export class ComputerPads {
     // The header shows one face of the pause slot: it redraws only when that face or its enabled state changes.
     const changed = !this.lastStatus || this.lastStatus.canResume !== s.canResume || this.lastStatus.canPause !== s.canPause
     this.lastStatus = s
-    this.ui.pads.setBadge(PAD_ID, padBadge(s))
+    this.ui.pads.setBadge(PAD_ID, padBadge(s, this.requests.length, this.running))
     for (const v of this.views) v.drawState(changed)
     clearTimeout(this.statusTimer)
     this.statusTimer = undefined
@@ -436,12 +438,15 @@ export class ComputerPads {
         for (const v of this.views) v.syncSlot(records, had)
       }))
       this.feedRequests()
+      this.redraw()
     } finally {
       this.reloading = false
     }
   }
 
   private put(s: ComputerSession): void {
+    if (this.sessions.get(s.id)?.state === 'active') this.running--
+    if (s.state === 'active') this.running++
     this.sessions.set(s.id, s)
     let set = this.bySlot.get(s.slotId)
     if (!set) this.bySlot.set(s.slotId, set = new Set())
@@ -453,6 +458,7 @@ export class ComputerPads {
     const s = this.sessions.get(id)
     if (!s) return
     this.sessions.delete(id)
+    if (s.state === 'active') this.running--
     const set = this.bySlot.get(s.slotId)
     set?.delete(id)
     if (set && set.size === 0) this.bySlot.delete(s.slotId)

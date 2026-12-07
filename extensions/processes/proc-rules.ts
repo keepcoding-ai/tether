@@ -3,6 +3,7 @@
 // counts), the board of the in-use dialog, the ports view and the timeline. The pad's records and groups are in
 // pad-records.ts. The phrases tether already says in the CLI come from
 // src/daemon/proc-texts.ts (status, author, events, uses, a port's owner): one source for the CLI and the app.
+import { railBadge, type RailBadge } from '../../app/shared/rail-badge.ts'
 import type { DialogSpec } from '../../app/shared/dialog.ts'
 import type { PortRow } from '../../src/daemon/ports.ts'
 import type { ProcAuthor, ProcCard, ProcEvent, ProcState, UseView } from '../../src/daemon/procs.ts'
@@ -84,10 +85,12 @@ export function memoryText(mb: number): string {
   return `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
 }
 
-/** The icon's badge: how many ask for attention (ended by themselves or with the host, and nobody looked yet). */
-export function procBadge(count: number): { count: number; attention: true; tooltip: string } | undefined {
-  if (!count) return undefined
-  return { count, attention: true, tooltip: count === 1 ? '1 processo pede atenção' : `${count} processos pedem atenção` }
+/** The icon's badge: the requests (open problems asking her, ended processes someone needed) in the attention tone, else the processes running, neutral. Ended ones never count. */
+export function procBadge(attention: number, running = 0): RailBadge | undefined {
+  return railBadge(attention, running, {
+    asking: n => (n === 1 ? '1 processo pede atenção' : `${n} processos pedem atenção`),
+    active: n => (n === 1 ? '1 processo rodando' : `${n} processos rodando`),
+  })
 }
 
 const hhmm = (iso: string): string => clockTime(iso).slice(0, 5)

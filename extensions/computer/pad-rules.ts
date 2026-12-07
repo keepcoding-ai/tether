@@ -2,6 +2,7 @@
 // header's actions, the shortcut's line, and how one action of the log (journal.ts) reads in the replay and the export. The
 // sessions on the mold have their own rules (session-rules.ts). Pure; times are epoch ms and the daemon's are corrected by
 // the snapshot's `now` (frame-rules.ts).
+import { railBadge, type RailBadge } from '../../app/shared/rail-badge.ts'
 import type { ComputerState } from './control.ts'
 import { frameView } from './frame-rules.ts'
 import type { JournalEntry } from './journal.ts'
@@ -121,9 +122,17 @@ export function entryView(e: JournalEntry, now: number): EntryView {
   }
 }
 
-/** The pad icon's badge: attention while paused (the agents wait for the person). */
-export function padBadge(status: PadStatus): { attention: true; tooltip: string } | undefined {
-  return status.mode === 'paused' ? { attention: true, tooltip: 'Uso do computador pausado' } : undefined
+/**
+ * The pad icon's badge: the requests (agents stopped by an error, and the pause: the agents wait for the person) in the
+ * attention tone, else the sessions running now, neutral. Closed and deleted sessions never count.
+ */
+export function padBadge(status: PadStatus, requests = 0, running = 0): RailBadge | undefined {
+  const paused = status.mode === 'paused' ? 1 : 0
+  const b = railBadge(requests + paused, running, {
+    asking: n => (paused && n === 1 ? 'Uso do computador pausado' : `${n} ${n === 1 ? 'pedido' : 'pedidos'} do uso do computador`),
+    active: n => `${n} ${n === 1 ? 'sessão' : 'sessões'} em uso agora`,
+  })
+  return b
 }
 
 // ── "Agora": the bar's context, and the card only while an agent holds the mouse (modelo das pranchetas, item 8) ──────────

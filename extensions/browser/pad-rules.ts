@@ -4,6 +4,7 @@
 // who has each tab) and only draws the answer.
 import type { DialogSpec } from '../../app/shared/dialog.ts'
 import { PANE_MARK_TEXT } from '../../app/shared/pane-state.ts'
+import { railBadge, type RailBadge } from '../../app/shared/rail-badge.ts'
 import type { MenuPin } from '../../app/renderer/ext-api.ts'
 import { controlTexts, type Control } from './control-rules.ts'
 import { PERSON_NAME, shortName } from './rules.ts'
@@ -199,12 +200,13 @@ export function oldestAsking(order: readonly { tabId: string; at: number }[]): s
 
 // ---- the icon's badge ----
 
-export function padBadge(m: PadModel): { count: number; attention: boolean; tooltip: string } | undefined {
-  if (m.attention === 0) return undefined
-  const tooltip = m.asking > 0
-    ? `${m.asking} ${m.asking === 1 ? 'guia pede' : 'guias pedem'} sua ajuda`
-    : `${m.attention} ${m.attention === 1 ? 'guia está' : 'guias estão'} com você`
-  return { count: m.attention, attention: m.asking > 0, tooltip }
+export function padBadge(m: PadModel): RailBadge | undefined {
+  // Requests: the tabs asking for help. Active: the open tabs of agents that live (an ended agent's tabs never count).
+  const open = m.groups.reduce((n, g) => n + (g.ended ? 0 : g.total), 0)
+  return railBadge(m.asking, open, {
+    asking: n => `${n} ${n === 1 ? 'guia pede' : 'guias pedem'} sua ajuda`,
+    active: n => `${n} ${n === 1 ? 'guia aberta' : 'guias abertas'} dos agentes`,
+  })
 }
 
 // ---- the pad's texts (design §5.3, §12a) ----
