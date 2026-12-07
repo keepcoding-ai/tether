@@ -2,7 +2,8 @@
 // sessions of an inert agent "Sonda" written into the test home before the app opens (no tool call runs, nobody touches the
 // screen): one closed on an error (the control went back after a failed click), one of 8 actions: three captures of the
 // agent in a row, then five clicks each with the record's own capture after it (its point on the screen), the third failed.
-//   1. the list: the bar's context "ninguém usando", no live card, the requests strip with the error that stopped Sonda;
+//   1. the list: the bar's context "ninguém usando", no live card, the requests strip with the error that stopped Sonda, and
+//      that session (the control went back) still on the list as abandoned: ✕ and ▶ in its bar, the first one in the Fechados;
 //   2. the session's replay by "Ver" in the closed view: the trail names it, Carrossel with the side arrows, the three captures
 //      as one step ("3 capturas da tela"); → and › step, the click's point is marked on the image, the failed one in red;
 //   3. ▶ plays (Tocando): the arrows hide, the steps advance by themselves at 4×, it ends back in Carrossel; ❚❚ pauses;
@@ -117,16 +118,20 @@ test('computer pad M4: "Agora" in the bar, the stopped error as a request, the r
 
     // ---- 1. the list: the bar's context, no card, the stopped error in the strip ----
     await win.evaluate(() => window.__tether.computerPadOpen())
-    let v = await until('the list with its strip', async () => { const x = await pad(); return x?.view.closed === 2 && x.strip !== '' && x.context === 'ninguém usando' ? x : undefined }, 30_000)
+    let v = await until('the list with its strip', async () => { const x = await pad(); return x?.view.closed === 1 && x.strip !== '' && x.context === 'ninguém usando' ? x : undefined }, 30_000)
     assert.equal(v.context, 'ninguém usando')
     assert.match((await win.textContent(`${PAD} .pad-head .pad-context`)) ?? '', /ninguém usando/, 'in the bar')
     assert.equal(v.live, null, 'no card while no agent holds the mouse')
     assert.match(v.strip, /1 pedido · 1 erro parado/)
+    const ended = v.rows.filter(r => r.kind === 'item')
+    assert.deepEqual(ended.map(r => [r.use, r.bar]), [['abandoned', 'resource.close,computer.replay,more']], 'the one that ended by itself: abandoned, ✕ and ▶')
+    assert.equal(ended[0]!.actions, '2 ações')
+    assert.equal(ended[0]!.failures, '1 falha')
     await shot('list')
 
     // ---- 2. the replay by "Ver": Carrossel ----
     await win.locator(`${PAD} .rpad-foot-label`).click()
-    await until('the closed view', async () => (await pad()).view.closedRows === 2)
+    await until('the closed view', async () => (await pad()).view.closedRows === 1)
     const key = `c:${seeded[0]!.id}`
     await win.hover(`${PAD} .rpad-row[data-key="${key}"]`)
     await win.locator(`${PAD} .rpad-row[data-key="${key}"] [data-act="view"]`).click()

@@ -1,19 +1,20 @@
 // The pad "Computador" on the agent-resources mold (app/renderer/resource-pad.ts): a computer-use session (sessions.ts) as the
 // mold's record, the adapter over the sessions' lifecycle on the pipe (wire.ts: resources, sessions {reserved}, restore, empty,
-// release), and the rules of the replay (replay.ts): which screen each step shows, where the keys move, what the action list
+// release, close, reopen), and the rules of the replay (replay.ts): which screen each step shows, where the keys move, what the action list
 // keeps in view. Pure: the unit tests run these as they are.
-import type { PadCounts, PadRequest, RequestKind, ResourceAdapter, ResourceRecord } from '../../app/renderer/resource-pad-rules.ts'
+import { CLOSE_ACTION, type PadCounts, type PadRequest, type RequestKind, type ResourceAdapter, type ResourceRecord, type RowAction } from '../../app/renderer/resource-pad-rules.ts'
 import type { ResourceCounts } from '../../app/shared/resource-life.ts'
 import { CLOSE_REASON_TEXT } from '../../app/shared/resource-lease.ts'
 import type { JournalEntry } from './journal.ts'
 import type { ComputerSession } from './sessions.ts'
 
-/** The header's words: "1 ativa · 12 encerradas · 3 na lixeira". */
+/** The header's words: "1 ativa · 12 encerradas · 3 na reserva"; `item` is what the confirm and the undo line call one. */
 export const SESSION_WORDS = {
   active: ['ativa', 'ativas'],
   closed: ['encerrada', 'encerradas'],
-  reserved: ['na lixeira', 'na lixeira'],
-} as const satisfies { active: readonly [string, string]; closed: readonly [string, string]; reserved: readonly [string, string] }
+  reserved: ['na reserva', 'na reserva'],
+  item: ['sessão', 'sessões'],
+} as const satisfies { active: readonly [string, string]; closed: readonly [string, string]; reserved: readonly [string, string]; item: readonly [string, string] }
 
 const pad2 = (n: number): string => String(n).padStart(2, '0')
 const sameDay = (a: Date, b: Date): boolean => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
@@ -38,7 +39,7 @@ export const actionsText = (n: number): string => (n === 1 ? '1 ação' : `${n} 
 export const LEGACY_MARK = 'anterior'
 export const failuresText = (n: number): string => (n === 1 ? '1 falha' : `${n} falhas`)
 
-/** A session's name where the row is not (the replay's bar, the Lixeira): 'Sessão das 14:03' / 'Sessão de 05/12 14:03'. */
+/** A session's name where the row is not (the replay's bar, the reserve): 'Sessão das 14:03' / 'Sessão de 05/12 14:03'. */
 export function sessionTitle(startedAt: number, now: number): string {
   const t = startText(startedAt, now)
   return t.length <= 5 ? `Sessão das ${t}` : `Sessão de ${t}`
@@ -48,18 +49,49 @@ export function sessionTitle(startedAt: number, now: number): string {
 export const shotKey = (slotId: string, name: string): string => `${slotId}/${name}`
 
 /**
- * A session as the mold's record: its group is its agent, its time is its start (a session never jumps in its group while the
- * agent acts), the duration and the count of actions are the shown texts, and what else the row shows (the failures, the
- * last screen) goes in `sig`, so the row is redrawn only when one of them changes.
+ * How a session ended when nobody closed it: the control went back after its idle window, its lease ran out, or its agent left.
+ * Such a session stays on the pad's list as abandoned until the person (or "Limpar") closes it; one its agent closed or she
+ * closed goes to the Fechados.
  */
-export function sessionRecord(s: ComputerSession, now: number): ResourceRecord {
+export const ABANDONED_ENDS: ReadonlySet<string> = new Set(['idle', 'expired', 'ended'])
+
+/** What the pad knows besides the session itself: whether it holds the mouse now, and what its agent is doing (a gerund). */
+export interface SessionNow { using?: boolean; doing?: string }
+
+/** The detail line of a row, 'actions · failures · what it is doing' (an earlier session says so after them). */
+export function sessionDetail(s: ComputerSession, doing: string): string {
+  const n = s.failures ?? 0
+  return [actionsText(s.actions), n > 0 ? failuresText(n) : '', s.legacy ? LEGACY_MARK : '', doing].filter(Boolean).join(' · ')
+}
+
+/**
+ * A session as the mold's record: its group is its agent, its time is its start (a session never jumps in its group while the
+ * agent acts), the detail line is 'actions · failures · what it is doing', the value is the duration, and what else the row
+ * shows (the last screen, whether it holds the mouse) goes in `sig`, so the row is redrawn only when one of them changes. One
+ * that ended by itself (ABANDONED_ENDS; not an earlier session, which is history) is `keep`: it stays on the list, abandoned, saying why it ended.
+ */
+export function sessionRecord(s: ComputerSession, now: number, o: SessionNow = {}): ResourceRecord {
+  const kept = s.state === 'closed' && !s.legacy && s.closedBy !== undefined && ABANDONED_ENDS.has(s.closedBy)
+  const note = s.state === 'closed' && s.closedBy ? CLOSED_BY[s.closedBy] : undefined
+  const doing = s.state === 'active' ? (o.doing ?? '') : kept && note ? note : ''
   return {
-    id: s.id, owner: s.slotId, state: s.state, title: sessionTitle(s.startedAt, now), sub: s.legacy ? `${durationText(s.lastAt - s.startedAt)} · ${LEGACY_MARK}` : durationText(s.lastAt - s.startedAt),
-    at: s.state === 'deleted' ? (s.deletedAt ?? s.lastAt) : s.startedAt, badge: actionsText(s.actions),
-    sig: `${s.failures ?? 0}|${s.lastShot ?? ''}|${s.leaseUntil ?? ''}|${s.renewals?.length ?? 0}`,
-    ...(s.state === 'closed' && s.closedBy ? { closedNote: CLOSED_BY[s.closedBy] } : {}),
+    id: s.id, owner: s.slotId, state: s.state, title: sessionTitle(s.startedAt, now), sub: sessionDetail(s, doing),
+    at: s.state === 'deleted' ? (s.deletedAt ?? s.lastAt) : s.startedAt, badge: durationText(s.lastAt - s.startedAt),
+    sig: `${s.failures ?? 0}|${s.lastShot ?? ''}|${o.using ? 'use' : ''}`,
+    ...(note ? { closedNote: note } : {}),
+    ...(kept ? { keep: true } : {}),
   }
 }
+
+/** On the pad's list: the active ones and the ones that ended by themselves (the rest are in the Fechados). */
+export const sessionListed = (r: Pick<ResourceRecord, 'state' | 'keep'>): boolean => r.state === 'active' || r.keep === true
+
+/** The red action of a row: "Parar" (⏹) on a live session, "Fechar" (✕) on one that ended. The mold's own close runs both. */
+export const STOP_ACTION: RowAction = { ...CLOSE_ACTION, icon: 'stop', tip: 'Parar' }
+/** The own action: the replay. */
+export const REPLAY_ACTION: RowAction = { id: 'computer.replay', slot: 'own', icon: 'play', tip: 'Reproduzir' }
+/** The row's actions in its state: red then own (the export is in the ⋯). */
+export const sessionActions = (r: Pick<ResourceRecord, 'state'>): readonly RowAction[] => [r.state === 'active' ? STOP_ACTION : CLOSE_ACTION, REPLAY_ACTION]
 
 /** Who closed a session and why, for its row in the closed view. */
 /** The reasons of the closed view (CLOSE_REASON_TEXT): idle past the window and past the hour are both the lease running out. */
@@ -74,6 +106,10 @@ export interface ComputerResourceService {
   restore(id: string): Promise<boolean>
   empty(ids?: readonly string[]): Promise<string[]>
   release(slotId: string, ids: readonly string[]): Promise<number>
+  /** "Fechar": the person closes these sessions of the slot (an active one stops and the control goes back). */
+  close(slotId: string, ids: readonly string[]): Promise<number>
+  /** "Reabrir", Desfazer: these closed sessions are on the list again. */
+  reopen(slotId: string, ids: readonly string[]): Promise<number>
 }
 
 /** The mold's adapter over the sessions' lifecycle. */
@@ -87,6 +123,8 @@ export function computerAdapter(svc: ComputerResourceService, now: () => number 
     restore: id => svc.restore(id),
     emptyReserved: async ids => (await svc.empty(ids)).length,
     release: (owner, ids) => svc.release(owner, ids),
+    close: (owner, ids) => svc.close(owner, ids),
+    reopen: (owner, ids) => svc.reopen(owner, ids),
   }
 }
 

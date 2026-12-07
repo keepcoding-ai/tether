@@ -31,8 +31,8 @@ export { manifest } from './manifest.ts'
 
 // What the app (the renderer, which relays main) gets of the control, under ext 'computer': the events and requests named in
 // wire.ts (pure, shared with the renderer).
-import { EVENT_ACTION, EVENT_RESOURCES, EVENT_STATE, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RELEASE, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME, REQUEST_SESSIONS, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
-export { EVENT_ACTION, EVENT_RESOURCES, EVENT_STATE, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RELEASE, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME, REQUEST_SESSIONS, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
+import { EVENT_ACTION, EVENT_RESOURCES, EVENT_STATE, REQUEST_CLOSE, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RELEASE, REQUEST_REOPEN, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME, REQUEST_SESSIONS, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
+export { EVENT_ACTION, EVENT_RESOURCES, EVENT_STATE, REQUEST_CLOSE, REQUEST_EMPTY, REQUEST_EXPORT, REQUEST_LOG, REQUEST_PAUSE, REQUEST_RELEASE, REQUEST_REOPEN, REQUEST_RESOURCES, REQUEST_RESTORE, REQUEST_RESUME, REQUEST_SESSIONS, REQUEST_SET_SERVE, REQUEST_SHOT, REQUEST_STATUS } from './wire.ts'
 
 const asRecord = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Record<string, unknown> : {})
 const slotIdArg = (a: Record<string, unknown>): string => {
@@ -77,7 +77,8 @@ export function wireControl(api: Pick<TetherDaemon, 'events' | 'requests' | 'slo
 }
 
 /** The pipe side of the sessions' lifecycle (sessions.ts): the person's counts, lists, restore and empty-now. */
-export function wireSessions(api: Pick<TetherDaemon, 'events' | 'requests'>, sessions: ComputerSessions): IDisposable[] {
+export function wireSessions(api: Pick<TetherDaemon, 'events' | 'requests'>, sessions: ComputerSessions, control?: ComputerControl): IDisposable[] {
+  const idsOf = (a: Record<string, unknown>): string[] => (Array.isArray(a.ids) ? a.ids.filter((x): x is string => typeof x === 'string') : [])
   return [
     api.requests.handle(REQUEST_RESOURCES, () => sessions.counts()),
     api.requests.handle(REQUEST_SESSIONS, args => {
@@ -89,6 +90,17 @@ export function wireSessions(api: Pick<TetherDaemon, 'events' | 'requests'>, ses
       const a = asRecord(args)
       const ids = Array.isArray(a.ids) ? a.ids.filter((x): x is string => typeof x === 'string') : []
       return { released: sessions.release(slotIdArg(a), ids) }
+    }),
+    api.requests.handle(REQUEST_CLOSE, args => {
+      const a = asRecord(args)
+      const slotId = slotIdArg(a)
+      const r = sessions.closeByPerson(slotId, idsOf(a))
+      if (r.live) control?.yieldTurn(slotId)
+      return { closed: r.closed }
+    }),
+    api.requests.handle(REQUEST_REOPEN, args => {
+      const a = asRecord(args)
+      return { reopened: sessions.reopen(slotIdArg(a), idsOf(a)) }
     }),
     api.requests.handle(REQUEST_RESTORE, args => {
       const a = asRecord(args)
@@ -202,7 +214,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
     }),
     api.launch.use(middleware),
     ...wireControl(api, control, journal, sessions),
-    ...wireSessions(api, sessions),
+    ...wireSessions(api, sessions, control),
     api.onSlot(ev => {
       if (ev.kind !== 'exited' || ev.slot.kind === 'shell') return
       const id = ev.slot.slotId

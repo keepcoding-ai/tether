@@ -12,7 +12,7 @@ import { ComputerJournal, logDirOf, logFileOf, rotatedLogOf } from '../../extens
 import { ComputerMcp } from '../../extensions/computer/server.ts'
 import {
   actionsText, clampStep, type ComputerResourceService, computerAdapter, durationText, failuresText, frameName, framesOf, positionText,
-  scrollToShow, SESSION_WORDS, sessionRecord, sessionTitle, shotKey, startText, stepForKey,
+  scrollToShow, SESSION_WORDS, sessionActions, sessionListed, sessionRecord, sessionTitle, shotKey, startText, stepForKey,
 } from '../../extensions/computer/session-rules.ts'
 import { type ComputerSession, ComputerSessions, legacyId, parseSessions, SESSION_IDLE_MS } from '../../extensions/computer/sessions.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
@@ -24,6 +24,7 @@ after(async () => { for (const h of homes) await removeHome(h) })
 const home = (): string => { const h = tempHome(); homes.push(h); return h }
 const T0 = 1_800_000_000_000
 const MIN = 60_000
+const HOUR = 60 * MIN
 
 function rig() {
   const h = home()
@@ -64,6 +65,8 @@ describe('computer pad adapter: the mold\'s contract', () => {
         restore: async id => t.sessions.restore(toReal(id)),
         empty: async ids => (await t.sessions.emptyReserved(ids?.map(toReal))).map(toAlias),
         release: async (slot, ids) => t.sessions.release(slot, ids.map(toReal)),
+        close: async (slot, ids) => t.sessions.closeByPerson(slot, ids.map(toReal)).closed,
+        reopen: async (slot, ids) => t.sessions.reopen(slot, ids.map(toReal)),
       }
       return computerAdapter(svc, () => t.k.t)
     })
@@ -158,7 +161,7 @@ describe('computer sessions: the lines recorded before sessions existed', () => 
     const id = legacyId('a', T0)
     const s = t.sessions.get(id)!
     assert.deepEqual([s.state, s.legacy, s.actions, s.failures, s.lastShot, s.name, s.closedAt], ['closed', true, 3, 1, '1-1.jpg', 'Sonda', T0 + 2 * MIN])
-    assert.equal(sessionRecord(s, T0).sub, '2 min · anterior')
+    assert.deepEqual([sessionRecord(s, T0).sub, sessionRecord(s, T0).badge, sessionRecord(s, T0).keep], ['3 ações · 1 falha · anterior', '2 min', undefined], 'history, not abandoned')
     assert.deepEqual(t.sessions.counts(), { active: 1, closed: 3, reserved: 0 })
     // The replay and the export read its lines by time: the session tool's line is not one of them.
     const page = await t.journal.read('a', t.sessions.sessionFilter(id))
@@ -201,7 +204,7 @@ describe('computer pad: a session as the mold\'s record', () => {
 
   test('its group, time, texts; the row redraws only when what it shows changes', () => {
     const r = sessionRecord(base, now)
-    assert.deepEqual([r.owner, r.state, r.title, r.sub, r.badge, r.at], ['a', 'closed', 'Sessão das 14:03', '12 min', '30 ações', base.startedAt])
+    assert.deepEqual([r.owner, r.state, r.title, r.sub, r.badge, r.at], ['a', 'closed', 'Sessão das 14:03', '30 ações', '12 min', base.startedAt])
     // A new action that changes nothing shown (the same minute) keeps the record.
     assert.ok(sameRecord(r, sessionRecord({ ...base, lastAt: base.lastAt + 10_000 }, now)))
     assert.ok(!sameRecord(r, sessionRecord({ ...base, failures: 1 }, now)), 'a failure shows')
@@ -250,5 +253,56 @@ describe('computer pad: the replay\'s rules', () => {
     assert.equal(scrollToShow(1, 48, 120, 24), 24, 'above: its top')
     assert.equal(scrollToShow(8, 48, 120, 24), 8 * 24 + 24 - 120, 'below: its bottom at the edge')
     assert.equal(scrollToShow(8, 0, 0, 24), 0, 'no viewport yet: nothing moves')
+  })
+})
+
+describe('computer pad: the management (close, reopen, abandoned, in use)', () => {
+  test('the person closes: an active session stops and the turn goes back; one that ended by itself leaves the list', () => {
+    const t = rig()
+    const idle = closedOne(t, 'b')
+    t.sessions.get(idle)!.closedBy = 'idle'
+    const mine = closedOne(t, 'b')
+    const live = t.sessions.touch('a')!
+    const before = t.changes()
+    assert.deepEqual(t.sessions.closeByPerson('a', [live, idle, 'cs-nope-1']), { closed: 1, live: true }, 'the other agent\'s one is left alone')
+    assert.ok(t.changes() > before, 'the counts are told')
+    assert.deepEqual([t.sessions.get(live)!.state, t.sessions.get(live)!.closedBy], ['closed', 'user'])
+    assert.equal(t.sessions.current('a'), undefined, 'its next action starts another session')
+    assert.deepEqual(t.sessions.closeByPerson('b', [idle, mine]), { closed: 2, live: false }, 'one that ended by itself and one its agent closed: both hers now')
+    assert.deepEqual(t.sessions.closeByPerson('b', [idle]), { closed: 0, live: false }, 'already closed by her')
+    assert.equal(t.sessions.get(idle)!.closedBy, 'user')
+  })
+
+  test('reopen puts it back as it was: stopped while active or closed by its agent: ended; ended by itself: as it ended', () => {
+    const t = rig()
+    const idle = closedOne(t, 'a')
+    t.sessions.get(idle)!.closedBy = 'expired'
+    const agent = closedOne(t, 'a')
+    const live = t.sessions.touch('a')!
+    t.sessions.closeByPerson('a', [live, idle, agent])
+    assert.equal(t.sessions.reopen('a', [live, idle, agent, 'cs-nope-1']), 3)
+    assert.deepEqual([live, idle, agent].map(id => t.sessions.get(id)!.closedBy), ['ended', 'expired', 'ended'])
+    assert.equal(t.sessions.reopen('a', [live]), 0, 'already on the list')
+    const reserved = closedOne(t, 'a')
+    t.sessions.delete('a', reserved)
+    assert.equal(t.sessions.reopen('a', [reserved]), 0, 'the reserve is the restore\'s')
+  })
+
+  test('a session that ended by itself is kept on the list and says why; the others are in the Fechados', () => {
+    const base: ComputerSession = { id: 'cs-a-1', slotId: 'a', startedAt: T0, lastAt: T0 + 4 * MIN, actions: 8, failures: 2, state: 'closed' }
+    const rec = (o: Partial<ComputerSession>, now: { using?: boolean; doing?: string } = {}) => sessionRecord({ ...base, ...o }, T0 + HOUR, now)
+    assert.deepEqual([rec({ closedBy: 'idle' }).keep, rec({ closedBy: 'expired' }).keep, rec({ closedBy: 'ended' }).keep], [true, true, true])
+    assert.deepEqual([rec({ closedBy: 'agent' }).keep, rec({ closedBy: 'user' }).keep, rec({ closedBy: 'ended', legacy: true }).keep], [undefined, undefined, undefined])
+    assert.equal(rec({ closedBy: 'idle' }).sub, '8 ações · 2 falhas · prazo vencido')
+    assert.equal(rec({ closedBy: 'agent' }).sub, '8 ações · 2 falhas', 'in the Fechados the reason is the closed note')
+    assert.equal(rec({ state: 'active' }, { doing: 'clicando' }).sub, '8 ações · 2 falhas · clicando')
+    assert.deepEqual([sessionListed(rec({ state: 'active' })), sessionListed(rec({ closedBy: 'idle' })), sessionListed(rec({ closedBy: 'agent' }))], [true, true, false])
+    assert.ok(!sameRecord(rec({ state: 'active' }), rec({ state: 'active' }, { using: true })), 'holding the mouse redraws the row')
+  })
+
+  test('the bar: ⏹ Parar on a live session, ✕ Fechar on one that ended, ▶ the replay; both red ones are the mold\'s close', () => {
+    const live = sessionActions({ state: 'active' }), ended = sessionActions({ state: 'closed' })
+    assert.deepEqual(live.map(a => [a.id, a.slot, a.icon, a.tip]), [['resource.close', 'red', 'stop', 'Parar'], ['computer.replay', 'own', 'play', 'Reproduzir']])
+    assert.deepEqual(ended.map(a => [a.id, a.slot, a.icon, a.tip]), [['resource.close', 'red', 'x', 'Fechar'], ['computer.replay', 'own', 'play', 'Reproduzir']])
   })
 })
