@@ -97,6 +97,13 @@ describe('a tela como texto: o que o leitor faz', () => {
     assert.deepEqual(rows.screen, ['a'.repeat(10), 'a'.repeat(10), 'a'.repeat(5) + 'b'.repeat(5), 'fim', '', ''])
   })
 
+  test('ghost: a linha cujo texto depois da marca está todo apagado ou cinza; texto normal ou misto não', async () => {
+    const raw = ['❯ \x1b[2msugestão apagada\x1b[22m', '❯ \x1b[90msugestão cinza\x1b[39m', '❯ \x1b[38;2;136;136;136msugestão rgb\x1b[39m', '❯ digitado', '❯ \x1b[2mapagado\x1b[22m misto', 'outra'].join('\r\n')
+    const t = await createScreenReaders({ joinWrapped: false }).read('s', rawRead(raw, 40, 8).fetch)
+    assert.deepEqual(t.ghost?.slice(0, 6), [true, true, true, false, false, false])
+    assert.equal(t.screen[0], '❯ sugestão apagada')
+  })
+
   test('o espaço no fim de uma linha quebrada não se perde na junção', async () => {
     const raw = 'abcd efgh ijkl'
     const t = await createScreenReaders().read('s', rawRead(raw, 5, 4).fetch)

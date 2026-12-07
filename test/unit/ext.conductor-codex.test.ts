@@ -89,6 +89,14 @@ describe('conductor-codex: the screens of the sonda', () => {
     assert.equal(composerDraft([...HEAD, ...composer('um rascunho')]), 'um rascunho')
   })
 
+  test('composerDraft: a suggestion shown faint is no draft; the same text in the normal style is', () => {
+    const rows = [...HEAD, ...composer('Summarize recent commits')]
+    const at = rows.findIndex((r) => r.startsWith('›'))
+    assert.equal(composerDraft(rows, rows.map((_, i) => i === at)), undefined)
+    assert.equal(composerDraft(rows, rows.map(() => false)), 'Summarize recent commits')
+    assert.equal(composerDraft(rows), 'Summarize recent commits')
+  })
+
   test('a draft in the box is not a card and not a turn; an old card in the scrollback above an idle screen is not a card', () => {
     assert.equal(readCodexScreen([...HEAD, ...composer('um rascunho')]).kind, 'idle')
     assert.equal(readCodexScreen([...PERMISSION, ...IDLE]).kind, 'idle')

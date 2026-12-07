@@ -131,6 +131,18 @@ describe('conductor-claude: the screens of the sonda', () => {
     assert.equal(readClaudeScreen(prose).kind, 'unknown', 'a row that only starts with dashes is not a titled rule')
   })
 
+  test('boxText: a suggestion shown faint after the mark is an empty box; a typed draft is the text', () => {
+    const rows = box337('❯ pode rodar; só origem no H2b')
+    const at = rows.findIndex((r) => r.startsWith('❯'))
+    const faint = rows.map((_, i) => i === at)
+    assert.deepEqual(readClaudeScreen(rows, faint), { kind: 'idle', boxText: '' }, 'a faint suggestion is not a draft')
+    assert.deepEqual(readClaudeScreen(rows, rows.map(() => false)), { kind: 'idle', boxText: 'pode rodar; só origem no H2b' }, 'the same text in the normal style is a draft')
+    assert.deepEqual(readClaudeScreen(rows), { kind: 'idle', boxText: 'pode rodar; só origem no H2b' }, 'no style information: the text counts, as before')
+    const two = box337('❯ Use the Bash tool to run exactly this command and then report the full output back to me word by', '  word please thanks a lot')
+    assert.deepEqual(readClaudeScreen(two, two.map((_, i) => i === at || i === at + 1)), { kind: 'idle', boxText: '' }, 'a faint suggestion of two rows is empty too')
+    assert.equal(readClaudeScreen(two, two.map((_, i) => i === at)).boxText, LONG, 'only one faint row of two: it is a draft')
+  })
+
   test('an old card in the scrollback above an idle screen is not a card', () => {
     const rows = ['  Do you want to proceed?', '  ❯ 1. Yes', '    2. No', ' Esc to cancel · Tab to amend', ...IDLE]
     assert.equal(readClaudeScreen(rows).kind, 'idle')
