@@ -6049,6 +6049,10 @@ declare global {
       commandPane(): string | undefined
       slots(): SlotState[]
       text(slotId: string): string
+      /** Both xterm buffers as text lines (normal with its scrollback, alternate) and which one is active. */
+      buffers(slotId: string): { active: string; normal: string[]; alt: string[] } | undefined
+      /** What the WebGL renderer believes it painted (its render model, row by row) next to the buffer's viewport rows; scrolls first by `scroll` lines. */
+      painted(slotId: string, scroll?: number): { renderer: string; model: string[]; view: string[]; ydisp: number } | undefined
       connection(): ConnectionState | undefined
       activate(slotId: string): void
       /** Opens a panel for a slot the daemon already has (as the "closed slots" menu does). */
@@ -6266,6 +6270,25 @@ function setupTestHooks(): void {
       const lines: string[] = []
       for (let i = 0; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) ?? '')
       return lines.join('\n').replace(/\n+$/, '')
+    },
+    buffers: slotId => {
+      const t = panels.get(slotId)?.terminal()
+      if (!t) return undefined
+      const lines = (buf: typeof t.buffer.normal): string[] => { const out: string[] = []; for (let i = 0; i < buf.length; i++) out.push(buf.getLine(i)?.translateToString(true) ?? ''); return out }
+      return { active: t.buffer.active.type, normal: lines(t.buffer.normal), alt: lines(t.buffer.alternate) }
+    },
+    painted: (slotId, scroll) => {
+      const t = panels.get(slotId)?.terminal()
+      if (!t) return undefined
+      if (scroll) t.scrollLines(scroll)
+      const r = (t as unknown as { _core: { _renderService: { _renderer: { value?: { _model?: { cells: Uint32Array } } } } } })._core._renderService._renderer.value
+      const cells = r?._model?.cells
+      const model: string[] = []
+      if (cells) for (let y = 0; y < t.rows; y++) { let line = ''; for (let x = 0; x < t.cols; x++) { const c = cells[(y * t.cols + x) * 4]! & 0x1fffff; line += c > 32 ? String.fromCodePoint(c) : ' ' } model.push(line.trimEnd()) }
+      const buf = t.buffer.active
+      const view: string[] = []
+      for (let y = 0; y < t.rows; y++) view.push(buf.getLine(buf.viewportY + y)?.translateToString(true).trimEnd() ?? '')
+      return { renderer: cells ? 'webgl' : 'dom', model, view, ydisp: buf.viewportY }
     },
     connection: () => connection,
     activate: slotId => findPanel(slotId)?.api.setActive(),
