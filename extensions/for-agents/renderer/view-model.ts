@@ -47,6 +47,8 @@ export interface SealMark {
   tooltip: string
   /** The words where the seal is not clickable (the "+N" menu): the owner only, without the click. Absent: `tooltip`. */
   menuTooltip?: string
+  /** The owner's slot id: the pill draws its emblem (DeskSeal.agent). */
+  agent?: string
   variant: 'solid' | 'struck'
   /** The owner a click goes to ("Ir para Atrium"); absent when the owner ended. */
   focus?: OwnerId
@@ -119,10 +121,10 @@ export function computeView(input: ViewInput, clock: (iso: string) => string = c
     const o = input.deskOwner.get(desk.id)
     if (!o) continue
     if (o.ended) {
-      seals.set(desk.id, { icon: engine(o.owner), hue: hueOf(o.owner), label: o.ended.name, variant: 'struck', tooltip: `${o.ended.name} encerrou: as guias voltaram para você` })
+      seals.set(desk.id, { icon: engine(o.owner), hue: hueOf(o.owner), label: o.ended.name, variant: 'struck', agent: o.owner, tooltip: `${o.ended.name} encerrou: as guias voltaram para você` })
     } else {
       const n = name(o.owner)
-      seals.set(desk.id, { icon: engine(o.owner), hue: hueOf(o.owner), label: n, variant: 'solid', tooltip: `Dono: ${n} · clique: ir para ${n}`, menuTooltip: `Dono: ${n}`, focus: o.owner })
+      seals.set(desk.id, { icon: engine(o.owner), hue: hueOf(o.owner), label: n, variant: 'solid', agent: o.owner, tooltip: `Dono: ${n} · clique: ir para ${n}`, menuTooltip: `Dono: ${n}`, focus: o.owner })
     }
   }
 

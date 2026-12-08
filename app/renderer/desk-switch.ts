@@ -25,6 +25,7 @@ import { fitCapsule, measureKey, overflowDesks, overflowRows, paintKey, pickFrom
 import { ICON_NAMES, icon, type IconName } from './icons.ts'
 import { pillMark, type Badge } from './seal-rules.ts'
 import { deskSeals, type PlacedSeal } from './door/desk-seal-rules.ts'
+import { OwnerCard, ownerEmblem, ownerKey, type DeskOwner } from './desk-owner.ts'
 import { clampDragX, dragTargetIndex, fullIndexAfterDrop, passedThreshold } from './desk-drag-rules.ts'
 
 /**
@@ -58,6 +59,8 @@ export interface DeskSwitchHost {
   sleepMenu(entries: { id: string; name: string }[], x: number, y: number, wake: (id: string) => void, opener: HTMLElement): void
   /** Hint shown in a segment's tooltip ("Ctrl+1"). */
   hint(position: number): string
+  /** The agent a seal stands for (DeskSeal.agent), as the app knows it now; `name` is the seal's label. */
+  owner(slotId: string, name: string | undefined): DeskOwner
   /** A fixed pill (a system desk's or a pinned pane's): goes there, also when already there. */
   goToPill(id: string): void
   /** The capsule's own options menu (the "⋯" at its end). */
@@ -98,6 +101,7 @@ export class DeskSwitch {
   private desks: readonly DeskInfo[] = []
   private active = ''
   private mark: (deskId: string) => DeskMark = () => ''
+  private readonly card = new OwnerCard()
   private attention = (deskId: string): DeskAttention => markAttention(this.mark(deskId))
   private visible: string[] = []
   private lastUsed: LastUsed = {}
@@ -314,13 +318,22 @@ export class DeskSwitch {
   /** Repaints the visible segments when what they show changed; true when it wrote. */
   private paintSegs(views: readonly SegView[]): boolean {
     const hints = views.map((_, i) => i < 9 ? this.host.hint(i + 1) : '')
-    const pKey = `${paintKey(this.visible, views, hints)}|${deskSeals.signature}`
+    const owners = this.visible.flatMap(id => deskSeals.of(id).flatMap(({ seal }) => seal.agent ? [ownerKey(this.host.owner(seal.agent, seal.label))] : []))
+    const pKey = `${paintKey(this.visible, views, hints)}|${deskSeals.signature}|${owners.join()}`
     if (pKey === this.pKey && this.segs.childElementCount === this.visible.length) return false
     this.pKey = pKey
     const shown = new Set(this.visible)
-    const focused = this.segs.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.desk : undefined
+    const active = this.segs.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined
+    const focused = active?.dataset.desk
+    const focusedOwner = active?.dataset.ownerOf
+    const open = this.card.desk
+    this.card.hide()
     this.segs.replaceChildren(...this.awake.flatMap((d, i) => shown.has(d.id) ? [this.segment(d, i, false, views[i]!, hints[i]!)] : []))
     if (focused) this.segs.querySelector<HTMLElement>(`.seg[data-desk="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true })
+    // The repaint replaced the emblem that had the focus or the open card: both follow the desk (focusing opens the card).
+    const emblem = (desk: string): HTMLElement | null => this.segs.querySelector<HTMLElement>(`[data-owner-of="${CSS.escape(desk)}"]`)
+    if (focusedOwner) emblem(focusedOwner)?.focus({ preventScroll: true })
+    if (open && open !== this.card.desk) emblem(open)?.dispatchEvent(new MouseEvent('mouseenter'))
     return true
   }
 
@@ -377,7 +390,8 @@ export class DeskSwitch {
     const name = document.createElement('span'); name.className = 'seg-name'; name.textContent = d.name
     seg.append(name)
     const seals = deskSeals.of(d.id)
-    for (const p of seals) seg.append(this.sealGlyph(p, d.id, measuring))
+    const state = v.done + v.waiting > 0 ? undefined : v.busy ? 'busy' as const : 'idle' as const
+    for (const p of seals) seg.append(p.seal.agent ? this.ownerGlyph(p, d, state, measuring) : this.sealGlyph(p, d.id, measuring))
     const att = v
     const total = att.done + att.waiting
     if (total > 0) {
@@ -385,7 +399,7 @@ export class DeskSwitch {
       badge.className = `cnt desk-badge ${att.waiting > 0 ? 'waiting' : 'done'}`
       badge.textContent = String(total)
       seg.append(badge)
-    } else if (v.busy) {
+    } else if (v.busy && !seals.some(p => p.seal.agent)) { // the owner's emblem carries this dot on its corner
       const dot = document.createElement('span')
       dot.className = 'busy-dot'
       dot.setAttribute('aria-label', 'em andamento')
@@ -415,7 +429,7 @@ export class DeskSwitch {
     seg.addEventListener('pointermove', ev => this.pressMove(ev))
     seg.addEventListener('pointerup', ev => this.pressEnd(ev, true))
     seg.addEventListener('pointercancel', ev => this.pressEnd(ev, false))
-    seg.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); this.host.menu(d.id, ev.clientX, ev.clientY) })
+    seg.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); this.card.hide(); this.host.menu(d.id, ev.clientX, ev.clientY) })
     return seg
   }
 
@@ -424,8 +438,7 @@ export class DeskSwitch {
    * the pill's own). Not a count, never orange. 'struck' draws it dashed and struck through. With `onActivate` a click on the seal
    * is the extension's (the handler in force at the click), not the pill's: it neither shows the desk nor starts a drag.
    */
-  private sealGlyph({ ext, seal }: PlacedSeal, deskId: string, measuring: boolean): HTMLElement {
-    const el = sealNode(seal)
+  private sealGlyph({ ext, seal }: PlacedSeal, deskId: string, measuring: boolean, el: HTMLElement = sealNode(seal)): HTMLElement {
     if (seal.onActivate) el.classList.add('act')
     el.dataset.ext = ext
     el.setAttribute('aria-hidden', 'true')
@@ -439,6 +452,44 @@ export class DeskSwitch {
         try { now?.() } catch (err) { console.error('desks.setSeal onActivate', err) }
       })
     }
+    return el
+  }
+
+  /**
+   * The seal of an agent that owns the desk: its emblem alone (desk-owner.ts), the same click as any seal, focusable, with
+   * the identity card on hover and focus. The right click is the pill's.
+   */
+  private ownerGlyph(placed: PlacedSeal, d: DeskInfo, state: 'busy' | 'idle' | undefined, measuring: boolean): HTMLElement {
+    const { seal } = placed
+    const owner = this.host.owner(seal.agent!, seal.label)
+    const el = document.createElement('span')
+    el.className = `desk-seal agent${seal.variant === 'struck' ? ' struck' : ''}`
+    el.append(...ownerEmblem(owner, state))
+    this.sealGlyph(placed, d.id, measuring, el)
+    if (measuring) return el
+    el.title = '' // no native tooltip, the pill's included
+    el.removeAttribute('aria-hidden')
+    el.setAttribute('role', 'button')
+    el.setAttribute('aria-label', seal.tooltip)
+    el.tabIndex = 0
+    el.dataset.ownerOf = d.id
+    const show = (): void => {
+      if (this.dragging) return
+      this.card.show(d.id, el, this.host.owner(seal.agent!, seal.label), { desk: d.name, hint: seal.onActivate ? `Clique para ir para ${owner.identity.name}` : seal.tooltip })
+    }
+    const hide = (): void => this.card.hide()
+    el.addEventListener('mouseenter', show)
+    el.addEventListener('focus', show)
+    el.addEventListener('mouseleave', hide)
+    el.addEventListener('blur', hide)
+    el.addEventListener('click', hide)
+    el.addEventListener('keydown', ev => {
+      if (ev.key === 'Escape') { hide(); return }
+      if (ev.key !== 'Enter' && ev.key !== ' ') return
+      ev.preventDefault()
+      ev.stopPropagation() // not the tablist's Enter
+      el.click()
+    })
     return el
   }
 
