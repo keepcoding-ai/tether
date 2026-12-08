@@ -136,6 +136,14 @@ const afarMark = (afar: boolean): string => (afar ? AFAR_MARK : '')
 export const removedNotice = (room: string, by: string, afar = false): string => `você foi tirado de #${room} por ${by}${afarMark(afar)}`
 export const mutedNotice = (room: string, by: string, afar = false): string => `você foi calado em #${room} por ${by}${afarMark(afar)}: continua ouvindo`
 export const unmutedNotice = (room: string, afar = false): string => `você pode falar de novo em #${room}${afarMark(afar)}`
+/** To the one the person deafened, once, at that moment: nothing of the conversation comes until she calls it back. */
+export const deafenedNotice = (room: string, afar = false): string =>
+  `você está fora da conversa de #${room} até ser chamado de volta${afarMark(afar)}: não recebe nem lê o que for dito, e não fala`
+/** The gap a deafening left, `HH:MM a HH:MM` (local); the delivery's `gap` attribute carries the same text. */
+export const gapText = (since: string | Date, until: string | Date): string => `${hourOf(since)} a ${hourOf(until)}`
+/** To the one called back: the gap, and never a word of what was said in it. */
+export const undeafenedNotice = (room: string, gap: string, afar = false): string =>
+  `você voltou à conversa de #${room}${afarMark(afar)}; você esteve fora de ${gap}, e o que foi dito nesse intervalo não é seu`
 
 // ---- what was missed (the merge of 2.4 and the return of 2.5) -----------------------------------
 

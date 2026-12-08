@@ -38,7 +38,7 @@ export const sayVerb: VerbDef = {
     const reply = optInt(args, 'reply')
     // Who may speak comes first, so a stranger learns `not-member` and not something about the members.
     const refusal = sayRefusal(caller.slotId, ch)
-    if (refusal) refuse(refusal, refusal === 'closed' ? 'o canal está encerrado' : refusal === 'muted' ? 'você está calado neste canal' : 'o agente não está no canal')
+    if (refusal) settle({ ok: false, error: refusal })
     const to = refs?.length ? addressees(deps, ch, refs) : undefined
     // The same check and copy as the person's: the daemon's, never the caller's word. A relative path is the agent's own folder's.
     if (paths.length > ATTACH_MAX_PER_SAY) refuse('too-many', refusalText('too-many', '', { accepted: 0, tried: paths.length }).rest)

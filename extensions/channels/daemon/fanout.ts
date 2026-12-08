@@ -43,7 +43,7 @@ import { DisposableStore, toDisposable, type IDisposable } from '../../../app/sh
 import type { DeliveryMessage, DeliveryReceipt, TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../src/daemon/protocol.ts'
 import {
-  allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeskChannel, isMember, joinRefusal, joinsByDesk, mayClosePoll, mayModerate,
+  allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
   nextPollDeadline, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
   POLL_TIMEOUT_DEFAULT_MS, POLL_TIMEOUT_MAX_MS, POLL_TIMEOUT_MIN_MS, POLL_VOTE_CHANGES, pollOpenRefusal, pollOptions, pollResult, pollResultText, reactionKey,
   reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
@@ -57,6 +57,7 @@ import {
   clockText, closedLine, createdLine, createdNotice, deletedLine, DESK_JOINER, pinnedLine, unpinnedLine, deskClosedLine, deskCreatedLine, deskRenamedLine, deskReopenedLine, editedLine, forgottenLine,
   AFAR_MARK, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine,
   removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
+  deafenedNotice, gapText, undeafenedNotice,
 } from './notices.ts'
 
 /** What the fan-out uses of the daemon API (`desks` tells a sleeping desk from a stopped process; without it, "parado"). */
@@ -73,7 +74,7 @@ export type LineReceipt = 'inside' | 'typed' | 'queued' | 'away'
 
 export type Refusal =
   | StoreError
-  | 'closed' | 'not-member' | 'muted' | 'not-owner' | 'removed' | 'desk' | 'not-closed'
+  | 'closed' | 'not-member' | 'muted' | 'not-owner' | 'removed' | 'desk' | 'not-closed' | 'deafened' | 'not-moderator'
   | 'unknown-agent' | 'bad-request'
   | 'unknown-line' | 'not-a-message' | 'too-old' | 'not-own' | 'answered' | 'deleted' | 'already-pinned' | 'not-pinned' | 'too-many-pins' | 'bad-reaction' | 'limit' | 'slow-down'
   | 'too-long' | 'vote-first' | 'nobody-called' | 'poll-closed' | 'not-called' | 'bad-option' | 'not-author'
@@ -216,6 +217,17 @@ export interface Channels {
   /** `changed: false` (and no line) when it was muted already. */
   mute(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   unmute(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
+  /**
+   * The person puts a member out of the conversation (only `USER`, v1): its window closes, what waited in the queue for it in the
+   * channel is taken out, a poll it held may close without it, and it gets one notice. No line in the record: the `channel`
+   * event carries the mark. `muted` is left as it is. `changed: false` when it already was.
+   */
+  deafen(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean }>>
+  /**
+   * The person calls it back: a new window from the next line, one notice with the gap (`gap`, never what was said in it), then
+   * the results of its polls that closed meanwhile and the requests of the open polls that call it. `changed: false` when it was not out.
+   */
+  undeafen(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; gap?: string }>>
   close(who: Who, id: ChannelId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; line: Line }>>
   reopen(who: Who, id: ChannelId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; line: Line }>>
   /**
@@ -552,6 +564,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
 
   /** A notice of the tether to the agent it is about; not merged (it is about that agent), nothing when it does not run. */
   async function tell(agent: AgentId, ch: Channel, body: string, line: Line): Promise<void> {
+    // Out of the conversation: nothing of the channel reaches it, not even a notice about itself (deafen and undeafen send their own).
+    if (isDeafened(ch, agent)) return
     if (isAway(agent)) { remember(agent, ch.id, line); return }
     await send(agent, noticeOf(ch, body, line.seq))
   }
@@ -728,14 +742,18 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     for (const receipt of Object.values(p.asked ?? {})) api.delivery.cancel(receipt)
     // The author who closed it has the result in the verb's answer: a delivery would only open one more turn.
     // Only to an author that hears the channel now: the votes came while it was there, or they are not its to see.
-    if (p.author.id !== USER && how.closer?.id !== p.author.id && hears(ch, p.author.id) && await sees(ch, p.author.id, p.seq)) {
-      await send(p.author.id, {
-        kind: 'notice', room: ch.name, from: { ...SYSTEM_FROM }, body: line.body, ref: `${ch.name}#${line.seq}`,
-        poll: { poll: `${ch.name}#${p.seq}`, closedBy: result.by, tally: tallyText(result.tally) },
-      })
+    // A deafened author gets it when it hears again (`undeafen`), kept in its `deafened.results`.
+    if (p.author.id !== USER && how.closer?.id !== p.author.id) {
+      if (isDeafened(ch, p.author.id)) await store.holdResult(ch.id, p.author.id, line.seq)
+      else if (hears(ch, p.author.id) && await sees(ch, p.author.id, p.seq)) await send(p.author.id, resultNotice(ch, line, result))
     }
     return { line, result }
   }
+  /** The result notice of a closed poll as its author gets it: the close line's text, the poll's parts as attributes. */
+  const resultNotice = (ch: Channel, line: Line, result: PollResult): DeliveryMessage => ({
+    kind: 'notice', room: ch.name, from: { ...SYSTEM_FROM }, body: line.body, ref: `${ch.name}#${line.seq}`,
+    poll: { poll: `${ch.name}#${result.poll}`, closedBy: result.by, tally: tallyText(result.tally) },
+  })
   /** The open polls of `ch` all of whose still called voted close (one called left). Inside the lane. */
   async function settlePolls(ch: Channel): Promise<void> {
     let closed = false
@@ -1031,6 +1049,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (ch.closed) return fail('closed')
         if (typeof input.body !== 'string' || input.body.trim() === '') return fail('bad-request')
         if (!isMember(ch, input.to)) return fail('not-member')
+        if (isDeafened(ch, input.to)) return fail('deafened')
         const line = await append(ch, { kind: 'message', from: { id: 'tether', name: 'tether', role: 'system' }, body: input.body, to: [nameOf(input.to)] })
         const receipt = await deliverLine(input.to, ch, line)
         return { ok: true as const, line, receipt }
@@ -1205,8 +1224,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const timeout = input.timeoutMs ?? POLL_TIMEOUT_DEFAULT_MS
         if (!Number.isFinite(timeout) || timeout < POLL_TIMEOUT_MIN_MS || timeout > POLL_TIMEOUT_MAX_MS) return fail('bad-request')
         if (input.to?.some((w) => w !== USER && !isMember(ch, w))) return fail('bad-request')
-        // The author is never called; by default every agent member but the author, the person only when named.
-        const called = [...new Set(input.to?.length ? input.to : Object.keys(ch.members))].filter((w) => w !== who || w === USER)
+        // One out of the conversation is never called: naming it is refused, and the default leaves it out.
+        if (input.to?.some((w) => isDeafened(ch, w))) return fail('deafened')
+        // The author is never called; by default every agent member that hears but the author, the person only when named.
+        const called = [...new Set(input.to?.length ? input.to : Object.keys(ch.members).filter((m) => hears(ch, m)))].filter((w) => w !== who || w === USER)
         if (called.length === 0) return fail('nobody-called')
         recent.push(now)
         const spec = { ...kind, question, to: called.map(personOf), closesAt: new Date(now + timeout).toISOString() }
@@ -1226,6 +1247,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
         if (ch.closed) return fail('closed')
+        // Out of the conversation: it votes on nothing (and learns nothing of the poll asked about).
+        if (isDeafened(ch, who)) return fail('deafened')
         const p = ch.polls?.[String(input.poll)]
         if (!p) return notOpen(id, input.poll, who)
         // A poll the voter does not see is, to it, no poll at all (never `not-called`, which would say one is open there).
@@ -1255,6 +1278,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
+        if (isDeafened(ch, who)) return fail('deafened')
         const p = ch.polls?.[String(seq)]
         if (!p) return notOpen(id, seq, who)
         if (!(await sees(ch, who, p.seq))) return fail('unknown-poll')
@@ -1311,7 +1335,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        if (!mayModerate(who, ch)) return fail('not-owner')
+        const may = moderateRefusal(who, ch)
+        if (may) return fail(may)
         const name = nameOf(agent)
         const done = await store.remove(id, agent)
         if (!done.ok) return done
@@ -1332,7 +1357,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        if (!mayModerate(who, ch)) return fail('not-owner')
+        const may = moderateRefusal(who, ch)
+        if (may) return fail(may)
         const done = await store.mute(id, agent, who)
         if (!done.ok) return done
         if (!done.changed) return { ok: true as const, channel: ch, changed: false }
@@ -1348,7 +1374,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        if (!mayModerate(who, ch)) return fail('not-owner')
+        const may = moderateRefusal(who, ch)
+        if (may) return fail(may)
         const done = await store.unmute(id, agent)
         if (!done.ok) return done
         if (!done.changed) return { ok: true as const, channel: ch, changed: false }
@@ -1356,6 +1383,50 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         emitChannel(ch)
         await tell(agent, ch, unmutedNotice(ch.name, opts?.fromAfar === true), line)
         return { ok: true as const, channel: ch, changed: true, line }
+      })
+    },
+
+    deafen(who, id, agent, opts) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        const refusal = deafenRefusal(who, ch, agent)
+        if (refusal) return fail(refusal)
+        const done = await store.deafen(id, agent, who)
+        if (!done.ok) return done
+        if (!done.changed) return { ok: true as const, channel: ch, changed: false }
+        // What waited in the queue for it here goes: the line (or merged notice) and the requests of the open polls. A request
+        // taken out leaves `asked`, so it is asked again if the poll is still open when it hears.
+        cancelWaiting(agent, id)
+        const unasked = openPolls(ch).filter((p) => { const r = p.asked?.[agent]; return r !== undefined && api.delivery.cancel(r) }).map((p) => p.seq)
+        if (unasked.length) await store.unask(id, agent, unasked)
+        emitChannel(ch)
+        // A poll that waited only for it closes now.
+        await settlePolls(ch)
+        if (!isAway(agent)) await send(agent, noticeOf(ch, deafenedNotice(ch.name, opts?.fromAfar === true)))
+        return { ok: true as const, channel: ch, changed: true }
+      })
+    },
+
+    undeafen(who, id, agent, opts) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        const refusal = deafenRefusal(who, ch, agent)
+        if (refusal) return fail(refusal)
+        const done = await store.undeafen(id, agent)
+        if (!done.ok) return done
+        if (!done.changed || !done.was) return { ok: true as const, channel: ch, changed: false }
+        emitChannel(ch)
+        const gap = gapText(done.was.since, new Date())
+        // First the gap (the next delivery it gets says it), then what it is owed: its polls' results, the open polls' requests.
+        if (!isAway(agent)) await send(agent, { ...noticeOf(ch, undeafenedNotice(ch.name, gap, opts?.fromAfar === true)), gap })
+        for (const seq of done.was.results ?? []) {
+          const [l] = await store.peek(id, seq, seq)
+          if (l?.seq === seq && l.result) await send(agent, resultNotice(ch, l, l.result))
+        }
+        for (const p of openPolls(ch)) await ask(ch, p, [agent])
+        return { ok: true as const, channel: ch, changed: true, gap }
       })
     },
 

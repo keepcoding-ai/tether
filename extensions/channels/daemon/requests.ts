@@ -55,6 +55,8 @@ export interface MemberInfo {
   id: string
   name: string
   muted: boolean
+  /** Out of the conversation (the person deafened it): it hears nothing until she calls it back. Absent: it hears. */
+  deafened?: boolean
   since: string
   by: string
   alive: boolean
@@ -142,12 +144,12 @@ async function pollsOf(c: Channels, ch: Channel, lines: readonly Line[], near: r
   return out
 }
 
-/** A member as a page carries it: the id, the name and whether it is muted (the `members` request has the rest). */
-export interface PageMember { id: string; name: string; muted?: true }
+/** A member as a page carries it: the id, the name, whether it is muted and whether it is out of the conversation (the `members` request has the rest). */
+export interface PageMember { id: string; name: string; muted?: true; deafened?: true }
 
 /** The members of a channel now, in the order they joined, with the names the channel shows. */
 export function pageMembersOf(c: Pick<Channels, 'nameOf'>, ch: Channel): PageMember[] {
-  return Object.entries(ch.members).map(([id, m]) => ({ id, name: c.nameOf(id), ...(m.muted !== undefined ? { muted: true as const } : {}) }))
+  return Object.entries(ch.members).map(([id, m]) => ({ id, name: c.nameOf(id), ...(m.muted !== undefined ? { muted: true as const } : {}), ...(m.deafened !== undefined ? { deafened: true as const } : {}) }))
 }
 
 const refuse =(code: string, message: string): DoorError => new DoorError(code as ErrorCode, message)
@@ -224,7 +226,7 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
         const alive = slot !== undefined && slotIsLive(slot)
         const d = alive ? undefined : api.desks?.deskOf(id)
         const asleep = d !== undefined && (d.asleep === true || d.panes.some((p) => p.id === id && p.asleep === true))
-        return { id, name: c.nameOf(id), muted: m.muted !== undefined, since: m.since, by: m.by, alive, path: alive ? api.delivery.routeOf(id) : 'away', ...(asleep ? { asleep: true as const } : {}) }
+        return { id, name: c.nameOf(id), muted: m.muted !== undefined, ...(m.deafened !== undefined ? { deafened: true } : {}), since: m.since, by: m.by, alive, path: alive ? api.delivery.routeOf(id) : 'away', ...(asleep ? { asleep: true as const } : {}) }
       })
       return { channel: summaryOf(ch), members, removed: ch.removed ?? [] }
     }],
@@ -379,6 +381,22 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
       const afar = manager(ctx)
       const ch = channelOf(c, a)
       return { channel: summaryOf(done(await c.close(USER, ch.id, afar)).channel) }
+    }],
+
+    // Deafen and undeafen: the person's own gestures of the app (v1: from afar only the badge, so no pair in EXT_WRITES). No
+    // agent verb: an agent never deafens, the owner included, and the deafened one never brings itself back.
+    ['deafen', async (c, a, ctx) => {
+      if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, tira um agente da conversa')
+      const ch = channelOf(c, a)
+      const r = done(await c.deafen(USER, ch.id, agentOf(a)))
+      return { channel: summaryOf(r.channel), already: !r.changed }
+    }],
+
+    ['undeafen', async (c, a, ctx) => {
+      if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, chama um agente de volta à conversa')
+      const ch = channelOf(c, a)
+      const r = done(await c.undeafen(USER, ch.id, agentOf(a)))
+      return { channel: summaryOf(r.channel), already: !r.changed, ...(r.gap !== undefined ? { gap: r.gap } : {}) }
     }],
 
     // Rename: the person's own gesture of the app (not in the reach of the device: no pair in EXT_WRITES); the fan-out decides who
