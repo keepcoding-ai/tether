@@ -39,6 +39,9 @@ describe('talkArgs: the managing bodies, checked before the pipe', () => {
     }
     assert.deepEqual(talkArgs('channels.close', { channel: 'c_1' }), { channel: 'c_1', args: { channel: 'c_1' } })
     assert.deepEqual(talkArgs('channels.reopen', { channel: 'c_1' }), { channel: 'c_1', args: { channel: 'c_1' } })
+    assert.deepEqual(talkArgs('channels.rename', { channel: 'c_1', name: '#novo ' }), { channel: 'c_1', args: { channel: 'c_1', name: 'novo' } })
+    for (const name of ['', '  ', 3, undefined]) assert.equal(talkArgs('channels.rename', { channel: 'c_1', name }), 'bad-request', String(name))
+    assert.equal(talkArgs('channels.rename', { channel: 'c_1', name: 'x'.repeat(60) }), 'too-long')
     assert.deepEqual(talkArgs('channels.poll-close', { channel: 'c_1', poll: 4 }), { channel: 'c_1', args: { channel: 'c_1', poll: 4 } })
     for (const poll of [0, -1, 1.5, '4', undefined]) assert.equal(talkArgs('channels.poll-close', { channel: 'c_1', poll }), 'bad-request', String(poll))
     assert.equal(talkArgs('channels.close', { channel: 'c 1' }), 'bad-request')
@@ -64,6 +67,7 @@ const ANSWERS: Record<string, (args: Record<string, unknown>) => unknown> = {
   unmute: () => ({ channel: summary, already: false }),
   close: () => ({ channel: summary }),
   reopen: () => ({ channel: summary }),
+  rename: () => ({ channel: summary, changed: true, was: 'antes', extra: MARKER }),
   star: (a) => ({ starred: a.on, channel: summary, extra: MARKER }),
   'poll-close': () => ({ result: { poll: 4, by: 'author', closer: { id: 'user', name: 'usuário' }, tally: [{ option: 1, text: 'ok', voters: [] }], missing: [], note: MARKER }, closedAt: ISO }),
 }
@@ -101,18 +105,20 @@ describe('managing a channel through a real House', () => {
       body: { state: { seq: 4, result: { poll: 4, by: 'author', closer: { id: 'user', name: 'usuário' }, tally: [{ option: 1, text: 'ok', voters: [] }], missing: [] }, closedAt: ISO } },
     })
     assert.deepEqual(await send(OP['channels.reopen'], { channel: 'c_9' }), { status: RES_STATUS.ok, body: {} })
+    assert.deepEqual(await send(OP['channels.rename'], { channel: 'c_9', name: 'novo' }), { status: RES_STATUS.ok, body: { changed: true } })
     assert.deepEqual(calls.map((c) => [c.name, c.args]), [
       ['create', { name: 'obra' }], ['join', { channel: 'c_9', agent: 'a1' }], ['mute', { channel: 'c_9', agent: 'a1' }],
       ['unmute', { channel: 'c_9', agent: 'a1' }], ['remove', { channel: 'c_9', agent: 'a1' }], ['poll-close', { channel: 'c_9', poll: 4 }],
-      ['reopen', { channel: 'c_9' }],
+      ['reopen', { channel: 'c_9' }], ['rename', { channel: 'c_9', name: 'novo' }],
     ])
     const lines = bench.audits().slice(from)
     assert.deepEqual(lines.map((l) => [l.act, l.result, l.target, l.deviceId]), [
       ['channels.create', 'ok', undefined, deviceId()], ['channels.join', 'ok', 'c_9', deviceId()], ['channels.mute', 'ok', 'c_9', deviceId()],
       ['channels.unmute', 'ok', 'c_9', deviceId()], ['channels.remove', 'ok', 'c_9', deviceId()], ['channels.poll-close', 'ok', 'c_9', deviceId()],
-      ['channels.reopen', 'ok', 'c_9', deviceId()],
+      ['channels.reopen', 'ok', 'c_9', deviceId()], ['channels.rename', 'ok', 'c_9', deviceId()],
     ])
     assert.equal(JSON.stringify(lines).includes('obra'), false, 'the audit never carries the new name')
+    assert.equal(JSON.stringify(lines).includes('novo'), false, 'nor the name of a rename')
   })
 
   test('closing a channel needs a proof of this very act, before the pipe', async () => {

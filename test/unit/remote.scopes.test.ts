@@ -171,7 +171,7 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
     assert.deepEqual(Object.keys(EXT_READS).sort(), ['channels.file', 'channels.marks', 'channels.page', 'create.options', 'peek.agent.last-answer', 'peek.browser.shot', 'regency.tree'])
     assert.deepEqual(Object.keys(EXT_WRITES).filter(n => n.startsWith('channels.')).sort(), [
       'channels.close', 'channels.create', 'channels.join', 'channels.mute', 'channels.poll', 'channels.poll-close', 'channels.react',
-      'channels.remove', 'channels.reopen', 'channels.say', 'channels.seen', 'channels.star', 'channels.unmute', 'channels.vote',
+      'channels.remove', 'channels.rename', 'channels.reopen', 'channels.say', 'channels.seen', 'channels.star', 'channels.unmute', 'channels.vote',
     ])
     // RR5 5.1: the rest are the gestures the app does, all of them the one pair `regency/act`, and (RR5 5.3) the agent and the
     // terminal tetherd creates alone, the pair `regency/create`.
@@ -219,6 +219,7 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
       'channels.say': 0x0202, 'channels.react': 0x0203, 'channels.vote': 0x0204, 'channels.poll': 0x0205, 'channels.seen': 0x0206,
       'channels.create': 0x020a, 'channels.join': 0x020b, 'channels.remove': 0x020c, 'channels.mute': 0x020d, 'channels.unmute': 0x020e,
       'channels.close': 0x020f, 'channels.reopen': 0x0210, 'channels.poll-close': 0x0211, 'channels.star': 0x0212,
+      'channels.rename': 0x0213,
     })
   })
 
@@ -245,13 +246,13 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
       'peek.browser.shot': { ext: 'regency', name: 'shot' },
     })
     // The writes of the same extensions (the person's speech and gestures, the app's publish): none is a read pair.
-    const writes = ['say', 'seen', 'react', 'vote', 'poll', 'poll-close', 'create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'star', 'tree.publish']
+    const writes = ['say', 'seen', 'react', 'vote', 'poll', 'poll-close', 'create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'rename', 'star', 'tree.publish']
     const named = new Set<string>(Object.values(EXT_READS).map(p => p.name))
     for (const w of writes) assert.equal(named.has(w), false, `${w} writes: never a read pair`)
   })
 
   test("the write pairs are the person's speech, her managing a channel and the Regency's writes; never leave nor publish", () => {
-    const channels = ['say', 'react', 'vote', 'poll', 'seen', 'create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'poll-close', 'star']
+    const channels = ['say', 'react', 'vote', 'poll', 'seen', 'create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'poll-close', 'star', 'rename']
     assert.deepEqual(Object.fromEntries(Object.entries(EXT_WRITES).filter(([n]) => n.startsWith('channels.'))),
       Object.fromEntries(channels.map(n => [`channels.${n}`, { ext: 'channels', name: n }])))
     const named = new Set<string>(Object.values(EXT_WRITES).map(p => `${p.ext} ${p.name}`))
