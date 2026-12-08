@@ -33,6 +33,9 @@ import { startProbe } from '../../src/core/perf-probe.ts'
 import { perfKey } from './perf-collector.ts'
 import { DEFAULT_SCROLL_BAR_WIDTH, gridFor, measuringCell, type Cell, type Grid, type TermBox } from './term-grid.ts'
 import { PANE_SHOWN_OSC } from '../shared/pane-shown.ts'
+
+/** The full reset the main puts before a whole ring (panel-route.ts, onLinkReset). */
+const TERMINAL_RESET = '\x1bc'
 import { effectiveStatus, KIND_LABEL, NO_PROFILE_LABEL, panelTitle, STATUS_LABEL, UNSAFE_LABEL, UNSAFE_TOOLTIP } from './slot-text.ts'
 
 export { effectiveStatus, KIND_LABEL, panelTitle, STATUS_LABEL, UNSAFE_LABEL, UNSAFE_TOOLTIP } from './slot-text.ts'
@@ -266,6 +269,8 @@ export interface PanelHost {
 const FIRST_OUTPUT_GRACE_MS = 1500
 /** How long a pane shown waits for PANE_SHOWN_MARK before it fits anyway (the mark lost: a reconnect, a reload mid-way). */
 const SHOWN_MARK_WAIT_MS = 1000
+/** Gap between the redraw's two sizes: Node emits `resize` only when the size it reads changed, so it must read the smaller one. */
+const REDRAW_GAP_MS = 150
 /** The loading skeleton's fade-out (matches the CSS transition). */
 const LOADING_FADE_MS = 160
 
@@ -408,6 +413,10 @@ export class TerminalPanel implements IContentRenderer {
   private viewCell: Cell | undefined
   /** The next fit sends its size to the pty even if `lastSize` says it did not change (a terminal given back by the peek card). */
   private forceResize = false
+  /** The screen was rebuilt from the host ring (an attach, a reset): the program is asked to redraw once, in view and measured. */
+  private rebuilt = false
+  /** The pty is one row short for a redraw: when it runs, the measured size goes back (or `lastSize`, out of view). */
+  private redrawTimer: ReturnType<typeof setTimeout> | undefined
   private fitTimer: ReturnType<typeof setTimeout> | undefined
   /**
    * Reported out of view since its last fit: the pane keeps its grid (no xterm resize, no pty resize) and, once shown, fits
@@ -888,6 +897,7 @@ export class TerminalPanel implements IContentRenderer {
     const term = this.term
     if (!this.attached || !term) return
     term.write(data)
+    if (data.startsWith(TERMINAL_RESET)) { this.rebuilt = true; this.scheduleFit() }
     if (!this.ready && data.length > 0) this.markReady()
   }
 
@@ -1040,10 +1050,33 @@ export class TerminalPanel implements IContentRenderer {
     if (grid.cols !== term.cols || grid.rows !== term.rows) term.resize(grid.cols, grid.rows)
     if (!this.attached) return // attach() in flight: it schedules a fit when done
     const { cols, rows } = term
+    if (this.rebuilt) {
+      // The ring keeps only its tail, so the rebuilt screen may miss what the program drew once (a footer): a size with
+      // one row less, then the real one, makes the pty signal it (the same size signals nothing) and it redraws.
+      this.rebuilt = false
+      this.lastSize = { cols, rows }
+      void window.tether.request({ t: 'resize', slotId: this.slotId, cols, rows: rows > 1 ? rows - 1 : rows + 1 })
+      if (this.redrawTimer) clearTimeout(this.redrawTimer) // rebuilt again within a gap: one gap, from now
+      this.redrawTimer = setTimeout(() => this.endRedraw(), REDRAW_GAP_MS)
+      return
+    }
+    if (this.redrawTimer && cols === this.lastSize.cols && rows === this.lastSize.rows) return // the gap runs; endRedraw restores
     if (!this.forceResize && cols === this.lastSize.cols && rows === this.lastSize.rows) return
     this.forceResize = false
     this.lastSize = { cols, rows }
     void window.tether.request({ t: 'resize', slotId: this.slotId, cols, rows })
+  }
+
+  /** The redraw's gap ended (or the pane goes): the pty takes the size measured now, or the last one sent out of view. */
+  private endRedraw(): void {
+    if (!this.redrawTimer) return
+    clearTimeout(this.redrawTimer)
+    this.redrawTimer = undefined
+    this.forceResize = true
+    if (!this.disposed) this.applyFit()
+    if (!this.forceResize || !this.slotId) return // applyFit sent the measured size
+    this.forceResize = false
+    void window.tether.request({ t: 'resize', slotId: this.slotId, ...this.lastSize })
   }
 
   /** Whether the terminal is lent to the peek card right now. */
@@ -1113,7 +1146,7 @@ export class TerminalPanel implements IContentRenderer {
       }
       // In view, the ring is the whole screen up to now: nothing missed is still to come (a mark sent before the attach was dropped).
       if (this.inView) this.shownMark()
-      if (reply.scrollback) { term.write(reply.scrollback); this.markReady() }
+      if (reply.scrollback) { term.write(reply.scrollback); this.rebuilt = true; this.markReady() }
       else {
         // An empty scrollback: wait for the first output; a running process that stays silent shows its terminal anyway.
         this.graceTimer = setTimeout(() => {
@@ -1154,6 +1187,7 @@ export class TerminalPanel implements IContentRenderer {
     this.observer?.disconnect()
     this.visibility?.dispose()
     if (this.fitTimer) clearTimeout(this.fitTimer)
+    this.endRedraw() // never leaves the pty one row short
     if (this.shownTimer) clearTimeout(this.shownTimer)
     if (this.graceTimer) clearTimeout(this.graceTimer)
     if (this.fadeTimer) clearTimeout(this.fadeTimer)
