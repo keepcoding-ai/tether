@@ -162,12 +162,16 @@ g.ResizeObserver = class {
   observe(): void {}
   disconnect(): void {}
 }
-g.__tabStripRig = { icon: () => new El('svg') }
+g.__tabStripRig = { icon: () => new El('svg'), bar: () => ({ element: Object.assign(new El('div'), { querySelector: () => null }), refresh() {}, changed() {}, fit() {}, dispose() {} }) }
 
 registerHooks({
-  resolve: (specifier, context, next) => (specifier === './icons.ts' && context.parentURL?.endsWith('/app/renderer/tab-strip.ts')
-    ? { url: 'data:text/javascript,export const icon = globalThis.__tabStripRig.icon', shortCircuit: true }
-    : next(specifier, context)),
+  resolve: (specifier, context, next) => {
+    if (!context.parentURL?.endsWith('/app/renderer/tab-strip.ts')) return next(specifier, context)
+    // The strip's own logic is under test, not the icons nor the action bar (which needs a real window).
+    if (specifier === './icons.ts') return { url: 'data:text/javascript,export const icon = globalThis.__tabStripRig.icon', shortCircuit: true }
+    if (specifier === './action-bar.ts') return { url: 'data:text/javascript,export const barStats = { tabFits: 0 }; export const createActionBar = () => globalThis.__tabStripRig.bar()', shortCircuit: true }
+    return next(specifier, context)
+  },
 })
 interface Strip { element: El; init(params: unknown): void; hiddenIds(): readonly string[]; dispose(): void }
 // Not a literal: the strip imports the icons, which the root typecheck does not have.
