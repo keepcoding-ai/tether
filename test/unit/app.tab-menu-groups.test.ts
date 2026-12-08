@@ -139,14 +139,13 @@ describe('groupedPaneMenu', () => {
   // The floor the core appends to every type's rows: the peek before it, then the link and the close.
   const floor: E[] = [row('tab.peek', 'Espiar'), SEP, row('pane.copy-link', 'Copiar link do painel'), row('tab.close', 'Fechar')]
 
-  test('a type\'s rows with no group stay in the root, in their order, before the identity rows; never in a submenu named for the type', () => {
+  test('a type\'s rows with no group go under the identity rows, in their order; never loose on top nor in a submenu named for the type', () => {
     const rows: E[] = [head('Dono: X · 1 membro'), row('channels.join', 'Chamar agente…'), row('channels.mute', 'Calar agente…'), SEP,
       row('channels.move', 'Mover do canal'), row('pane.move', 'Mover…'), SEP, row('channels.close', 'Encerrar canal…', { danger: true }), SEP, ...floor]
     const out = groupedPaneMenu({ top: [], rows, providers: [] }, paneOps)
     assert.deepEqual(show(out), [
       '# Dono: X · 1 membro',
-      'Chamar agente…', 'Calar agente…', '—', 'Mover do canal', '—',
-      'Espiar', 'Mover…', '—',
+      'Espiar', 'Mover…', 'Chamar agente…', 'Calar agente…', 'Mover do canal', '—',
       'Copiar link do painel', '—',
       'Encerrar canal…', 'Fechar',
     ])
@@ -154,7 +153,7 @@ describe('groupedPaneMenu', () => {
 
   test('the identity rows come in their order (rename, peek, move) wherever the type put them', () => {
     const rows: E[] = [row('pane.move', 'Mover…'), row('x.a', 'A'), row('pane.rename', 'Renomear…'), ...floor]
-    assert.deepEqual(show(groupedPaneMenu({ top: [], rows, providers: [] }, paneOps)).slice(0, 5), ['A', '—', 'Renomear…', 'Espiar', 'Mover…'])
+    assert.deepEqual(show(groupedPaneMenu({ top: [], rows, providers: [] }, paneOps)).slice(0, 5), ['Renomear…', 'Espiar', 'Mover…', 'A', '—'])
   })
 
   test('a type\'s row with a group goes to that group\'s submenu; the link joins "Pasta e link" unless it asks for another group', () => {
@@ -162,16 +161,23 @@ describe('groupedPaneMenu', () => {
     const out = groupedPaneMenu({ top: [item('Dar para agente…')], rows, providers: [{ name: 'Regência', rows: [item('Falar com X', 'agent'), item('Ver guias de X', 'agent')] }] }, paneOps)
     assert.deepEqual(show(out), [
       'Dar para agente…', '—',
-      'Minimapa', '—',
-      'Espiar', '—',
-      'Agente[Falar com X, Ver guias de X]', 'Novo[Nova nota, Novo painel…]', 'Pasta e link[Abrir pasta da nota, —, Copiar link do painel]', '—',
+      'Agente[Falar com X, Ver guias de X]', '—',
+      'Espiar', 'Minimapa', '—',
+      'Novo[Nova nota, Novo painel…]', 'Pasta e link[Abrir pasta da nota, —, Copiar link do painel]', '—',
       'Fechar',
     ])
   })
 
   test('a group with one item shows it in the line; an empty one is gone', () => {
     const rows: E[] = [item('Minimapa'), ...floor]
-    assert.deepEqual(show(groupedPaneMenu({ top: [], rows, providers: [] }, paneOps)), ['Minimapa', '—', 'Espiar', '—', 'Copiar link do painel', '—', 'Fechar'])
+    assert.deepEqual(show(groupedPaneMenu({ top: [], rows, providers: [] }, paneOps)), ['Espiar', 'Minimapa', '—', 'Copiar link do painel', '—', 'Fechar'])
+  })
+
+  test('"Agente" comes first, as in the agent tab: one item in the line at its place, the headings over it', () => {
+    const rows: E[] = [head('Dono: X · 2 membros'), item('Chamar agente…', 'agent'), row('channels.to-end', 'Ir para o fim'), item('Abrir enquete…', 'new'), ...floor]
+    assert.deepEqual(show(groupedPaneMenu({ top: [], rows, providers: [] }, paneOps)), [
+      '# Dono: X · 2 membros', 'Chamar agente…', '—', 'Espiar', 'Ir para o fim', '—', 'Abrir enquete…', 'Copiar link do painel', '—', 'Fechar',
+    ])
   })
 
   test('a link row that asks for a group goes there', () => {
@@ -181,13 +187,13 @@ describe('groupedPaneMenu', () => {
     assert.deepEqual(show(out), ['Ajustes[Copiar link do painel, Outra]', '—', 'Fechar'])
   })
 
-  test('a type\'s row that is a submenu already stays in the root with its rows', () => {
+  test('a type\'s row that is a submenu already stays in the root with its rows, under the identity rows', () => {
     const own: Item = { label: 'Codificação', children: [item('UTF-8'), item('Latin-1')] }
-    assert.deepEqual(show(groupedPaneMenu({ top: [], rows: [item('A'), own, ...floor], providers: [] }, paneOps)).slice(0, 2), ['A', 'Codificação[UTF-8, Latin-1]'])
+    assert.deepEqual(show(groupedPaneMenu({ top: [], rows: [item('A'), own, ...floor], providers: [] }, paneOps)).slice(0, 3), ['Espiar', 'A', 'Codificação[UTF-8, Latin-1]'])
   })
   test('the type\'s leading headings go over the first block below them, with no separator under them and none before them', () => {
     const rows: E[] = [head('Dono: X · 0 membros'), head('encerrado'), SEP, row('channels.toEnd', 'Ir para o fim'), SEP, ...floor]
-    assert.deepEqual(show(groupedPaneMenu({ top: [], rows, providers: [] }, paneOps)), ['# Dono: X · 0 membros', '# encerrado', 'Ir para o fim', '—', 'Espiar', '—', 'Copiar link do painel', '—', 'Fechar'])
+    assert.deepEqual(show(groupedPaneMenu({ top: [], rows, providers: [] }, paneOps)), ['# Dono: X · 0 membros', '# encerrado', 'Espiar', 'Ir para o fim', '—', 'Copiar link do painel', '—', 'Fechar'])
     // No row of its own: the headings go over the identity rows.
     assert.deepEqual(show(groupedPaneMenu({ top: [], rows: [head('Só título'), ...floor], providers: [] }, paneOps)), ['# Só título', 'Espiar', '—', 'Copiar link do painel', '—', 'Fechar'])
   })

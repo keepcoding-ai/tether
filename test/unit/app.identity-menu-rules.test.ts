@@ -44,6 +44,13 @@ describe('withIdentityBlock', () => {
       ['Recarregar', '—', EMBLEM_LABEL, '—', 'Fechar'])
     assert.deepEqual(text(withIdentityBlock<E>([row('x', 'Recarregar')], [EM], SEP, kindOf)), ['Recarregar', '—', EMBLEM_LABEL])
   })
+  test('no rename row but a `before` row (the tab menu\'s peek): the block heads the identity rows there', () => {
+    const rows: E[] = [row('x', 'Entregar'), SEP, row('tab.peek', 'Espiar'), row('pane.move', 'Mover…'), SEP, row('pane.close', 'Fechar')]
+    const peek = (e: E): boolean => e !== SEP && e.id === 'tab.peek'
+    assert.deepEqual(text(withIdentityBlock<E>(rows, [EM], SEP, kindOf, peek)), ['Entregar', '—', EMBLEM_LABEL, 'Espiar', 'Mover…', '—', 'Fechar'])
+    // No such row: as before, a group of its own before the last group.
+    assert.deepEqual(text(withIdentityBlock<E>([row('x', 'Recarregar'), SEP, row('pane.close', 'Fechar')], [EM], SEP, kindOf, peek)), ['Recarregar', '—', EMBLEM_LABEL, '—', 'Fechar'])
+  })
   test('rows of the block already in the menu leave their old place: never doubled', () => {
     const out = withIdentityBlock<E>([R, SEP, EM, SEP, row('pane.close', 'Fechar')], [EM, HU], SEP, kindOf)
     assert.deepEqual(text(out), [RENAME_LABEL, EMBLEM_LABEL, HUE_LABEL, '—', 'Fechar'])

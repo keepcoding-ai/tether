@@ -4370,9 +4370,10 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   if (emblemSection) {
     const id = emblemSection; emblemSection = undefined
     // The identity block (identity-menu-rules.ts): emblem and colour right after the menu's own rename row (the tab's field,
-    // or a pane type's own rename), else a group of their own before the menu's last one.
+    // or a pane type's own rename), else heading the identity rows (before the peek), else a group of their own before the
+    // menu's last one.
     const block = identityRows(id, { at: () => ({ x, y }), only: ['emblem', 'hue'] })
-    items = withIdentityBlock<MenuEntry>(items, block, SEP, identityKindOfEntry)
+    items = withIdentityBlock<MenuEntry>(items, block, SEP, identityKindOfEntry, e => PANE_MENU_OPS.identityOf(e) === 'peek')
   }
   // The pad's rows fold into one submenu of the root named for the pad (its heading dropped: the submenu's label says it).
   if (padSection) { const id = padSection; padSection = undefined; const sub = padSubmenu(id); if (sub) items = withSubmenuBeforeLast<MenuEntry>(items, sub, SEP, PANE_MENU_OPS.isLast) }
@@ -4817,6 +4818,16 @@ function idOfEntry(e: MenuEntry): string | undefined {
 /** An entry's row as it is (its id, its label, the mark of a derived id), or none for a separator or a heading. */
 function itemOfEntry(e: MenuEntry): MenuItem | undefined {
   return e === SEP || 'heading' in e ? undefined : e
+}
+
+/**
+ * The rows `showTabMenu` shows, as data: the pane's menu with the identity block's emblem and colour in, as the tab's menu
+ * draws them (an extension's bar "⋯" that shows these rows gets the same layout). A manager's menu has its own.
+ */
+function tabMenuData(id: string, opts?: TabMenuOptions): MenuEntry[] {
+  const rows = paneMenuEntries(id, opts)
+  if (opts?.from === 'manager' || rows.length === 0) return rows
+  return withIdentityBlock<MenuEntry>(rows, identityRows(id, { only: ['emblem', 'hue'] }), SEP, identityKindOfEntry, e => PANE_MENU_OPS.identityOf(e) === 'peek')
 }
 
 /** The menu of `paneMenuEntries` at page coordinates; it does not activate the pane (the view that asked keeps its state). */
@@ -6975,7 +6986,7 @@ function activateRendererExtensions(): void {
           else if (opts?.from) showPaneMenu(paneId, x, y, opener, opts)
           else showTabMenu(paneId, x, y, opener)
         },
-        tabMenuEntries: (paneId, opts) => paneMenuEntries(paneId, opts).flatMap((e): ContextMenuEntry[] => e === SEP ? ['sep'] : 'heading' in e ? [] : [e]),
+        tabMenuEntries: (paneId, opts) => tabMenuData(paneId, opts).flatMap((e): ContextMenuEntry[] => e === SEP ? ['sep'] : 'heading' in e ? [] : [e]),
         newPanelDialog: (reference, opts) => { void openNewDialog({ reference, ...(opts?.cwd ? { cwd: opts.cwd } : {}) }) },
         newPanelLabel: NEW_PANEL_LABEL,
         move: paneId => { void openMove(paneId) },
