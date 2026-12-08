@@ -162,7 +162,7 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     await authorA.click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     assert.deepEqual(await menuRows(), [
-      nameA, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameA}`, 'Calar', 'Tirar do canal',
+      nameA, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameA}`, 'Tornar dono', 'Calar', 'Ensurdecer', 'Tirar do canal',
     ])
     await page.screenshot({ path: join(SHOTS, 'e3-menu-nome.png') })
     await page.keyboard.press('Escape')
