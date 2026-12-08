@@ -224,7 +224,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     // The channel's heading is the menu's first line (the strip of pins above it is the core's, read as an empty row).
     const readRoot = await ctxRows(page, '#ctx-menu > li:not(.ctx-strip)')
     assert.match(readRoot.find(t => t !== '—') ?? '',/^# Dono: .+ · \d+ membros?/, `channel root: ${readRoot.join(' | ')}`)
-    assert.deepEqual(shape.root, ['Chamar agente…', 'Membros', 'Ir para o fim', 'Pôr nos favoritos', 'Notificar: tudo', 'Notificar: só o que é para mim', 'Notificar: nada', 'Abrir enquete…', 'Renomear canal…', 'Espiar', 'Mover…', 'Agente', 'Pasta e link', 'Encerrar canal…', 'Fechar painel'], `more menu: ${JSON.stringify(shape)}`)
+    assert.deepEqual(shape.root, ['Chamar agente…', 'Membros', 'Ir para o fim', 'Pôr nos favoritos', 'Notificar: tudo', 'Notificar: só o que é para mim', 'Notificar: nada', 'Abrir enquete…', 'Renomear canal…', 'Dar canal…', 'Espiar', 'Mover…', 'Agente', 'Pasta e link', 'Encerrar canal…', 'Fechar painel'], `more menu: ${JSON.stringify(shape)}`)
     assert.deepEqual(shape.subs, { Agente: ['Calar agente…', 'Tirar agente…'], 'Pasta e link': ['Copiar link do painel', 'Copiar link do canal'] })
     const moreLabels = JSON.stringify(shape)
     await page.keyboard.press('Escape')
@@ -257,7 +257,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await page.waitForSelector('#ctx-menu li')
     const memberLabels = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.trim()).filter(t => t !== '' && t !== 'Ações rápidas…' && !t.startsWith('Fixe ações'))
     // The way to the guia (with its hints) comes first, as in the menu of the name anywhere (app.channels-pane-peek.test.ts).
-    assert.deepEqual(memberLabels.map(t => t.replace(/\s+/g, ' ')), [nameA, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameA}`, 'Calar', 'Tirar do canal'])
+    assert.deepEqual(memberLabels.map(t => t.replace(/\s+/g, ' ')), [nameA, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameA}`, 'Tornar dono', 'Calar', 'Tirar do canal'])
     await page.screenshot({ path: join(SHOTS, 'g3-menu.png') })
     // Calar acts at once: no dialog.
     await page.locator('#ctx-menu li', { hasText: /^Calar$/ }).click()
