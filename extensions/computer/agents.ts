@@ -21,7 +21,7 @@ import { SLOT_ID_RE } from '../../src/core/store-model.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { McpBackend, McpSlotRoutes } from '../../src/daemon/mcp-http.ts'
-import { ensurePrivateDirAsync } from '../browser/private-dir-core.ts'
+import { ensurePrivateDirAsync } from '../../src/core/private-dir-core.ts'
 import { MCP_SERVER_NAME } from './server.ts'
 
 /** The env var of the agent's CLI that carries the slot's key to the HTTP server's bearer. */

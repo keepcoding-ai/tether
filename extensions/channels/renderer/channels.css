@@ -613,7 +613,8 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-find-close:focus-visible, .ch-find-step:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-find-older { font-size: 11.5px; }
 .ch-msg.ch-find-sel { background: color-mix(in srgb, var(--accent) 24%, transparent); outline: 1.5px solid var(--accent); outline-offset: -1px; }
-::highlight(ch-find) { background-color: color-mix(in srgb, var(--x-alert) 40%, transparent); color: inherit; }
+/* Scoped to the speeches (the ranges live in the text inside .ch-msg): only the core styles the tab. */
+.ch-msg ::highlight(ch-find) { background-color: color-mix(in srgb, var(--x-alert) 40%, transparent); color: inherit; }
 
 /* The strip of the pinned speeches over the conversation, and the pin on the speech. */
 .ch-pins-btn { position: relative; width: auto; padding: 0 6px; }

@@ -21,7 +21,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { brandExecutable } from './exe-identity.mjs'
 import { BRAND } from './shared/brand.ts'
 import { COOKIE_RUNTIME_FLAG, cookieRuntimeDir, hashTree, parseManifest, RUNTIME_EXE, RUNTIME_FUSE, RUNTIME_MANIFEST, runtimeExe, runtimeReusable, SOURCE_EXE, sha256File } from './shared/cookie-runtime.ts'
-import { ensurePrivateDir } from '../extensions/browser/private-dir.ts'
+import { ensurePrivateDir } from '../src/core/private-dir.ts'
 import { tetherHome } from '../src/core/paths.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))

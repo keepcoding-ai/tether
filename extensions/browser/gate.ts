@@ -58,7 +58,7 @@ import {
   autoAttachParams, BROWSER_ALLOWED, captureTooLarge, childDisposal, cropRect, dragCarriesFiles, fromBrowser, GateError, type GateSession, hiddenCapture,
   inputScale, keyOf, loopbackHost, navigable, noTarget, PAGE_ALLOWED, refusal, refusalReason, scaleInput, scrubEvent, SessionTable, WRITE_CEILING,
 } from './gate-rules.ts'
-import { ensurePrivateDir } from './private-dir.ts'
+import { ensurePrivateDir } from '../../src/core/private-dir.ts'
 import type { FirstTicket } from './tabs.ts'
 import type { TabInfo } from './tab-rules.ts'
 import { checkAsk, type Control, handoffKeepsScript, heldError } from './control-rules.ts'

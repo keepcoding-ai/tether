@@ -21,7 +21,7 @@ import {
   othersUses, rowActions, type MenuAction, type RowAction, WAIT_MS, waitingText, whenText,
 } from './proc-rules.ts'
 import { button, cardParts, el } from './card-parts.ts'
-import { ATTENTION, ownerKey, YOU_LABEL } from './pad-records.ts'
+import { ATTENTION, ownerKey, YOU } from './pad-records.ts'
 import { fichaRows } from './pad-problems.ts'
 import { fichaGrid, problemView } from './pad-problem-view.ts'
 import { ProcessPads } from './pad.ts'
@@ -213,9 +213,10 @@ export function activate(ui: TetherUi): IDisposable[] {
       // The model's detail: the problem it carries (if any), then the ficha; the output follows (process-view.ts).
       const problem = pads.problemOf(p.name)
       if (problem) lines.push(problemView(problem, { picked: pads.picked, answer: (id, act) => pads.answer(id, act), who: (slotId, said) => (slotId && ui.agents.get(slotId) ? ui.agents.nameOf(slotId) : said) }))
-      const owner = pads.ownerLabel(ownerKey(p))
+      const key = ownerKey(p)
+      const owner = key === YOU ? 'você' : pads.ownerLabel(key)
       const port = problem?.kind === 'port' && problem.state !== 'resolved' ? Number(problem.id.slice(5)) : undefined
-      lines.push(fichaGrid(fichaRows(p, owner === YOU_LABEL ? 'você' : owner, port)))
+      lines.push(fichaGrid(fichaRows(p, owner, port)))
       const r = pads.row(p.name)
       if (r?.waitingUntil) lines.push(el('div', 'pr-wait', waitingText(r.waitingUntil)))
       if (r?.error) lines.push(el('div', 'pr-err', r.error))
