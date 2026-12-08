@@ -6,7 +6,7 @@
 import type { DialogAnswer, DialogSpec } from '../../../app/shared/dialog.ts'
 import { CMD } from '../../../extensions/channels/manifest.ts'
 import {
-  closeDialog, joinItems, joinResultDialog, memberItems, muteDialog, PICK, refusedDialog, removeDialog, reopenDialog, STAR_TEXT, type JoinOutcome, type MemberGesture,
+  closeDialog, joinItems, joinResultDialog, memberItems, muteDialog, PICK, refusedDialog, removeDialog, reopenDialog, RENAME_NAME_PICK, STAR_TEXT, type JoinOutcome, type MemberGesture,
 } from '../../../extensions/channels/renderer/texts.ts'
 import type { MemberInfo, PollState } from '../../../extensions/channels/daemon/requests.ts'
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
@@ -15,7 +15,8 @@ import { agentChoicesOf, channelAfarOf, doneText, failedAfar, joinedText, questi
 import { emblemOf, paneFactsOf, wearHues, type RemoteHouse } from './host.ts'
 import type { ActOutcome, Manager } from './manage.ts'
 import { PROVING, refusalWords } from './manage-rules.ts'
-import { ask, pickList, pickMany } from './sheet.ts'
+import { isRoomName } from '../../../extensions/channels/rules.ts'
+import { ask, nameForm, pickList, pickMany } from './sheet.ts'
 
 export interface ChannelAfarDeps {
   house: RemoteHouse
@@ -116,6 +117,7 @@ export class ChannelAfar implements ChannelAfarHost {
       case CMD.remove: await this.member('remove', channel, agent); break
       case CMD.close: await this.close(channel); break
       case CMD.reopen: await this.reopen(channel); break
+      case CMD.rename: await this.rename(channel, str(args.name)); break
     }
     return undefined
   }
@@ -205,6 +207,21 @@ export class ChannelAfar implements ChannelAfarHost {
     const r = await this.act('channels.reopen', { channel })
     if (!r.ok) { await this.failed('Reabrir canal', r.code); return }
     this.d.say(doneText('reopen', name))
+  }
+
+  /** "Renomear canal": the new name (asked when the command brought none), then the act; tetherd answers `name-taken`, `bad-name`, `closed`. */
+  private async rename(channel: string, given: string | undefined): Promise<void> {
+    const was = this.nameOf(channel)
+    const text = RENAME_NAME_PICK(was)
+    const name = given?.trim().replace(/^#/, '') ?? await nameForm(this.d.tier(), {
+      title: text.title, label: 'Novo nome', placeholder: text.placeholder, submit: 'Renomear',
+      check: n => (isRoomName(n) ? undefined : 'Só letras minúsculas, números e hífen (1 a 40).'),
+    })
+    if (name === undefined || name === '') return
+    const r = await this.act('channels.rename', { channel, name })
+    if (!r.ok) { await this.failed('Renomear canal', r.code); return }
+    // The house says if it changed; the same name changes nothing and the app says nothing.
+    if (r.body.changed !== false) this.d.say(doneText('rename', was, name))
   }
 
   // ---------------------------------------------------------------- the way of an act

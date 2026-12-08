@@ -83,12 +83,14 @@ export function joinedText(names: readonly string[], channel: string): string | 
 }
 
 /** The brief notice after a gesture on a member or the channel, in the web's toast (the app shows the line in the channel). */
-export function doneText(kind: 'mute' | 'unmute' | 'remove' | 'close' | 'reopen', channel: string, member?: string): string {
+export function doneText(kind: 'mute' | 'unmute' | 'remove' | 'close' | 'reopen' | 'rename', channel: string, member?: string): string {
   switch (kind) {
     case 'mute': return `${member ?? 'O agente'} calado em #${channel}.`
     case 'unmute': return `${member ?? 'O agente'} tem a voz de volta em #${channel}.`
     case 'remove': return `${member ?? 'O agente'} saiu de #${channel}.`
     case 'close': return `#${channel} encerrado.`
     case 'reopen': return `#${channel} reaberto.`
+    // `member` is the new name here: "#antigo agora é #novo."
+    case 'rename': return `#${channel} agora é #${member ?? channel}.`
   }
 }

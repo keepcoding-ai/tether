@@ -454,7 +454,7 @@ export function createChannelViews(host: ChannelHost) {
         return l ? replyDraft(l) : undefined
       },
       slash: {
-        ids: () => (this.inert() || !manages() ? new Set<SlashId>() : new Set<SlashId>(['join', 'remove', 'mute', 'unmute', ...(tabs || host.manageAfar?.()?.close === true ? ['close' as const] : []), ...(tabs ? ['rename' as const] : [])])),
+        ids: () => (this.inert() || !manages() ? new Set<SlashId>() : new Set<SlashId>(['join', 'remove', 'mute', 'unmute', ...(tabs || host.manageAfar?.()?.close === true ? ['close' as const] : []), ...(tabs || host.manageAfar?.() ? ['rename' as const] : [])])),
         // The command acts on this channel; the argument is the agent (join, remove, mute, unmute). Confirmations are the commands' own.
         run: (id, arg) => { void host.run(CMD[id], { channel: this.channelId, ...(arg !== '' && id === 'rename' ? { name: arg } : arg !== '' && id !== 'close' ? { agent: arg } : {}) }) },
       },
