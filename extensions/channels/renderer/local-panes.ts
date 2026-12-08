@@ -69,6 +69,7 @@ export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => 
     // The speech's hover bar is the core's action bar: its pins are the person's (and the preset the rows declare) on the surface.
     actionBar: o => createActionBar({
       entries: o.entries, label: o.label, moreLabel: o.moreLabel, surface: o.surface, openMenu: o.openMenu,
+      ...(o.moreClass ? { moreClass: o.moreClass } : {}),
       ...(o.onRefresh ? { onRefresh: o.onRefresh } : {}),
     }),
     ask: spec => ui.dialogs.ask(spec),

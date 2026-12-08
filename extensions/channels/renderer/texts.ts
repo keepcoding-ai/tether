@@ -491,6 +491,8 @@ export const PANE_TEXT = {
   nameTipNoDesk: 'Sem mesa. Clique ou botão direito: espiar',
   /** The "⋯" of a member's row. */
   memberMore: (member: string): string => `Mais ações de ${member}`,
+  memberBar: (member: string): string => `Ações de ${member}`,
+  undoFailed: (member: string): string => `Não foi possível chamar ${member} de volta.`,
 } as const
 
 /** What ties an agent to open channels, for the Sessões menu ("membro de 2 canais"). */
@@ -500,7 +502,7 @@ export const memberOfText = (n: number): string => (n === 1 ? 'membro de 1 canal
 export type MemberMenuEntry =
   | { heading: string }
   | 'sep'
-  | { id: 'mute' | 'unmute' | 'remove' | 'talk' | 'go' | 'peek' | 'identity' | 'copy'; icon: string; label: string; hint?: string; danger?: boolean }
+  | { id: 'mute' | 'unmute' | 'remove' | 'talk' | 'go' | 'peek' | 'identity' | 'copy'; icon: string; label: string; hint?: string; danger?: boolean; /** The app's preset for the member bar: the row is pinned as an icon until the person says otherwise. */ pin?: 'icon' }
 
 const goRows = (noDesk = false): MemberMenuEntry[] => noDesk
   ? [{ id: 'peek', icon: 'eye', label: PANE_TEXT.peekTab, hint: PANE_TEXT.goHint }, { id: 'identity', icon: 'tag', label: '' }]
@@ -534,10 +536,19 @@ export function memberMenu(m: MemberMenuInput): MemberMenuEntry[] {
     'sep',
     { id: 'talk', icon: ICON.channel, label: PANE_TEXT.talkTo(m.name) },
     m.muted
-      ? { id: 'unmute', icon: ICON.unmute, label: PANE_TEXT.unmute }
-      : { id: 'mute', icon: ICON.mute, label: PANE_TEXT.mute },
-    { id: 'remove', icon: ICON.remove, label: PANE_TEXT.remove, danger: true },
+      ? { id: 'unmute', icon: ICON.unmute, label: PANE_TEXT.unmute, pin: 'icon' }
+      : { id: 'mute', icon: ICON.mute, label: PANE_TEXT.mute, pin: 'icon' },
+    { id: 'remove', icon: ICON.remove, label: PANE_TEXT.remove, danger: true, pin: 'icon' },
   ]
+}
+
+/**
+ * The rows the member's action bar may show (the bar is the menu's strip of pins): only acts, no way to the pane, no identity block.
+ * Taking the owner out keeps its dialog (it tells that he gives up the channel), so the bar never offers it for him.
+ */
+export function memberBarEntries(m: MemberMenuInput): MemberMenuEntry[] {
+  return memberMenu(m).filter((e): e is Exclude<MemberMenuEntry, 'sep' | { heading: string }> =>
+    e !== 'sep' && !('heading' in e) && (e.id === 'talk' || e.id === 'mute' || e.id === 'unmute' || (e.id === 'remove' && !m.owner)))
 }
 
 /** The stable menu-row id of each row of the member's menu; mute and unmute are one toggle, so one id in both states. */

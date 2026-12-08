@@ -683,3 +683,16 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-say.mn .ch-send.round { flex: none; width: 32px; height: 32px; padding: 0; justify-content: center; border-radius: 50%; }
 .ch-say.mn .ch-send.round svg.ph { width: 16px; height: 16px; }
 .ch-say.mn .ch-send.round:disabled { opacity: 1; background: var(--bg-3); color: var(--fg-dim); }
+
+/* The member's action bar (the app's, on the member surface) sits at the end of the first line. The wide list shows it always; the narrow
+   (compact) list shows the pins on hover and focus of the row, and always on a touch; the "⋯" is always there. */
+.ch-mbar { flex: none; display: inline-flex; margin-left: auto; }
+.ch-mbar .ch-mmore { margin-left: 0; order: 0; }
+.ch-mbar > .action-bar { flex: none; margin-left: 0; overflow: visible; }
+.ch-pane.narrow .ch-mrow:not(:hover):not(:focus-within) .ch-mbar .ab-act:not(.ch-mmore) { display: none; }
+@media (hover: none), (pointer: coarse) {
+  .ch-pane.narrow .ch-mrow:not(:hover):not(:focus-within) .ch-mbar .ab-act:not(.ch-mmore) { display: inline-flex; }
+}
+/* "calado": a warning chip in the theme's own warning colour, legible in both themes, and shown whether or not Calar is pinned. */
+.ch-role.ch-muted-chip { border-style: solid; border-color: color-mix(in srgb, var(--warn) 65%, var(--border)); background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); font-weight: 600; }
+.ch-role.ch-muted-chip svg.ph { color: var(--warn); width: 11px; height: 11px; }

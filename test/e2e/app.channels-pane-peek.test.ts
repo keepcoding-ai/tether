@@ -162,7 +162,7 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     await authorA.click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     assert.deepEqual(await menuRows(), [
-      nameA, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Emblema…', `Falar com ${nameA}`, 'Calar', 'Tirar do canal',
+      nameA, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameA}`, 'Calar', 'Tirar do canal',
     ])
     await page.screenshot({ path: join(SHOTS, 'e3-menu-nome.png') })
     await page.keyboard.press('Escape')
@@ -170,7 +170,7 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     // The member's row opens the very same menu from its name.
     await pane(hz).locator(`.ch-mrow[data-member="${a}"] button.ch-agent`).click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
-    assert.deepEqual((await menuRows()).slice(0, 4), [nameA, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Emblema…'])
+    assert.deepEqual((await menuRows()).slice(0, 4), [nameA, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…'])
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
 
@@ -220,7 +220,7 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     const oldB = pane(hz).locator('.ch-msg:not(.mod) .ch-who button.ch-agent', { hasText: nameB }).first()
     await oldB.click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
-    assert.deepEqual(await menuRows(), [nameB, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Emblema…', 'Copiar link'])
+    assert.deepEqual(await menuRows(), [nameB, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…', 'Emblema…', 'Cor…', 'Copiar link'])
     await page.keyboard.press('Escape')
 
     // ---- 6. "Emblema…" in the name's menu is the tab's own popover: the pick shows on the tab and on the member's row ----
