@@ -1,6 +1,8 @@
 // The moderator's requests (contract 5.2) over the extension seam of the pipe (N1): the channel's pane asks, the daemon answers.
 // A thin shell over the fan-out (fanout.ts): every refusal of the rules comes back as the request's error with the same code
-// as the verbs (`not-owner`, `closed`, `unknown-channel`...). Reading (`list`, `members`, `history`) is open to every client;
+// as the verbs (`not-owner`, `closed`, `unknown-channel`...). The list of channels and of members is open to every client; what
+// was said (`history`, `pins`, `asks`, `marks`) is the person's, who sees every line, from the `app` or from afar (`remote`): an
+// agent reads only through `channels read`, which keeps to what it sees (rules.ts `visibleTo`);
 // the speech (say, react, vote, poll, seen) is the person's, from the `app` or from afar (`remote`); managing the channel (create,
 // join, remove, mute, unmute, close, reopen, close a poll) too, since RR5, and from afar its system line carries the mark.
 // The star (`star`) is the person's alone: no agent verb has it.
@@ -191,6 +193,10 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
   const person = (ctx: ExtRequestContext): void => {
     if (ctx.client !== 'app' && ctx.client !== 'remote') throw refuse('not-moderator', 'só a pessoa (no app ou de longe) fala e age como moderadora')
   }
+  // `reader`: what was said, whole. Only the person sees every line; a `cli` or `test` client may be an agent's shell.
+  const reader = (ctx: ExtRequestContext): void => {
+    if (ctx.client !== 'app' && ctx.client !== 'remote') throw refuse('not-moderator', 'só a pessoa (no app ou de longe) lê o canal inteiro; um agente lê pelo channels read')
+  }
   const manager = (ctx: ExtRequestContext): { fromAfar?: true } => {
     if (ctx.client !== 'app' && ctx.client !== 'remote') throw refuse('not-moderator', 'só a pessoa (no app ou de longe) gere o canal')
     return ctx.client === 'remote' ? { fromAfar: true } : {}
@@ -224,6 +230,7 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
     }],
 
     ['history', async (c, a, ctx) => {
+      reader(ctx)
       const ch = channelOf(c, a)
       const before = int(a, 'before')
       const limit = Math.min(Math.max(int(a, 'limit') ?? PAGE, 1), PAGE)
@@ -424,7 +431,7 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
     }],
 
     // The strip: the pinned speeches now (the channel's pins, oldest pin first), for a pane that opens or hears a pin.
-    ['pins', async (c, a) => ({ pins: await pinsOf(c, channelOf(c, a)) })],
+    ['pins', async (c, a, ctx) => { reader(ctx); return { pins: await pinsOf(c, channelOf(c, a)) } }],
 
     ['reopen', async (c, a, ctx) => {
       const afar = manager(ctx)
@@ -434,14 +441,16 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
 
     // The reactions that ask the person (❓/❌ of an agent on her speeches) and she has not seen: the tail of the channel, one read.
     // The open polls that call her and wait for her vote (the index holds only the open ones): no "seen" mark clears them, only her vote or the close.
-    ['asks', async (c, a) => {
+    ['asks', async (c, a, ctx) => {
+      reader(ctx)
       const { asks, polls } = await pendingOf(c.store, channelOf(c, a))
       return { asks, polls }
     }],
 
     // The marks of every open channel (what a remote device shows without the app): the app's rule, from the record (daemon/marks.ts),
     // with the person's name (the one the lines' `to` name her by).
-    ['marks', async (c) => {
+    ['marks', async (c, _a, ctx) => {
+      reader(ctx)
       const name = c.nameOf(USER)
       return { channels: await allMarks(c.store, name), moderator: { name } }
     }],
