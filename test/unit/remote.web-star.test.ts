@@ -3,12 +3,24 @@
 // app closed), and a refusal is said in words, never the code.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { fakeHouse } from '../../remote/web/bench/page/fake.ts'
-import { ChannelAfar } from '../../remote/web/src/channel-afar.ts'
+import { register } from 'node:module'
+
 import { STAR_KEPT_TEXT, starRefusal } from '../../remote/web/src/channel-afar-rules.ts'
-import { RemoteHouse, SourceRefused, remoteChannelHost, remoteRegencyHost, type RemoteSource, type TreeAnswer } from '../../remote/web/src/host.ts'
+import type { RemoteSource, TreeAnswer } from '../../remote/web/src/host.ts'
 import type { ActOutcome, Manager } from '../../remote/web/src/manage.ts'
 import { capsOf } from '../../remote/web/src/manage-rules.ts'
+
+// The renderer's icons.ts (reached through sheet.ts -> agent-identity.ts) imports .svg files, which the bundler turns into
+// strings and node cannot load; this hook does the same for the test, so the modules below are imported after it.
+register('data:text/javascript,' + encodeURIComponent(`
+import { readFileSync } from 'node:fs'
+export async function load(url, context, next) {
+  if (url.endsWith('.svg')) return { format: 'module', shortCircuit: true, source: 'export default ' + JSON.stringify(readFileSync(new URL(url), 'utf8'))}
+  return next(url, context)
+}`))
+const { fakeHouse } = await import('../../remote/web/bench/page/fake.ts')
+const { ChannelAfar } = await import('../../remote/web/src/channel-afar.ts')
+const { RemoteHouse, SourceRefused, remoteChannelHost, remoteRegencyHost } = await import('../../remote/web/src/host.ts')
 
 const tick = (ms = 0): Promise<void> => new Promise(done => setTimeout(done, ms))
 const settle = async (): Promise<void> => { for (let i = 0; i < 5; i++) await tick() }
