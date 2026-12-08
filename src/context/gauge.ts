@@ -267,8 +267,6 @@ export interface ContextCursor {
   sessionId?: string
   /** codex: bytes of the slot's events file consumed looking for `start` lines (`offset` follows the rollout). */
   eventsOffset?: number
-  /** codex: epoch ms of the last lookup that did not find the session's rollout (looked up again after a while). */
-  rolloutMissAt?: number
   /** codex: the last usage of the rollout. */
   usage?: CodexUsageSnap
   /** soul/hands: the last `context-state` and `context` of the session. */
