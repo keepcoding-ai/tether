@@ -43,7 +43,7 @@ import { DisposableStore, toDisposable, type IDisposable } from '../../../app/sh
 import type { DeliveryMessage, DeliveryReceipt, TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../src/daemon/protocol.ts'
 import {
-  allVoted, AMEND_WINDOW, amendRefusal, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeskChannel, isMember, joinRefusal, joinsByDesk, mayClosePoll, mayModerate,
+  allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeskChannel, isMember, joinRefusal, joinsByDesk, mayClosePoll, mayModerate,
   nextPollDeadline, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
   POLL_TIMEOUT_DEFAULT_MS, POLL_TIMEOUT_MAX_MS, POLL_TIMEOUT_MIN_MS, POLL_VOTE_CHANGES, pollOpenRefusal, pollOptions, pollResult, pollResultText, reactionKey,
   reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
@@ -459,6 +459,21 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     const s = slotOf(agent)
     return !s || !slotIsLive(s)
   }
+  /**
+   * Whether `who` sees the line `seq` of the channel (rules.ts `visibleTo`): the person always; an agent in its open window
+   * from memory, else by its closed windows (audience.json, read only then). A line it does not see is, to it, no line at all.
+   */
+  async function sees(ch: Channel, who: Who, seq: number): Promise<boolean> {
+    if (who === USER || visibleTo(who, seq, ch)) return true
+    return visibleTo(who, seq, ch, (await store.audience(ch.id))[who] ?? [])
+  }
+  /** Whether a line goes to `agent` now: it hears the channel and, a derived line (an edit, a pin), it sees the line it is about. */
+  async function reaches(ch: Channel, agent: AgentId, line: Line): Promise<boolean> {
+    if (!hears(ch, agent)) return false
+    const target = targetOf(line)
+    return target === undefined || sees(ch, agent, target)
+  }
+
   function remember(agent: AgentId, id: ChannelId, line: Line): void {
     let per = missed.get(agent)
     if (!per) missed.set(agent, (per = new Map()))
@@ -547,6 +562,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       if (agent === except) return
       const text = personal?.get(agent)
       if (text !== undefined) { await tell(agent, ch, text, line); return }
+      // Only who hears gets it, and a derived line only who sees its target: a merged or a return notice never counts the rest.
+      if (!(await reaches(ch, agent, line))) return
       out[agent] = await deliverLine(agent, ch, line, tail)
     }))
     return out
@@ -684,7 +701,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     if (Date.parse(p.closesAt) <= clock.now()) return
     const asked: Record<AgentId, string> = {}
     await Promise.all(agents.map(async (agent) => {
-      if (!owesRequest(ch, p, agent) || isAway(agent)) return
+      if (!owesRequest(ch, p, agent) || isAway(agent) || !hears(ch, agent)) return
       const r = await send(agent, requestOf(ch, p, agent), p.closesAt)
       if (r && r.state !== 'dropped') asked[agent] = r.id
     }))
@@ -707,7 +724,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     pollEvent(ch, line)
     for (const receipt of Object.values(p.asked ?? {})) api.delivery.cancel(receipt)
     // The author who closed it has the result in the verb's answer: a delivery would only open one more turn.
-    if (p.author.id !== USER && how.closer?.id !== p.author.id) {
+    // Only to an author that hears the channel now: the votes came while it was there, or they are not its to see.
+    if (p.author.id !== USER && how.closer?.id !== p.author.id && hears(ch, p.author.id) && await sees(ch, p.author.id, p.seq)) {
       await send(p.author.id, {
         kind: 'notice', room: ch.name, from: { ...SYSTEM_FROM }, body: line.body, ref: `${ch.name}#${line.seq}`,
         poll: { poll: `${ch.name}#${p.seq}`, closedBy: result.by, tally: tallyText(result.tally) },
@@ -728,8 +746,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     if (open.length) arm()
   }
   /** Why the seq is not an open poll: a poll that closed, or no poll at all. Inside the lane. */
-  async function notOpen(id: ChannelId, seq: number): Promise<{ ok: false; error: Refusal }> {
+  async function notOpen(id: ChannelId, seq: number, who: Who = USER): Promise<{ ok: false; error: Refusal }> {
     if (!Number.isInteger(seq) || seq < 1 || seq > await store.lastSeq(id)) return fail('unknown-poll')
+    const ch = store.get(id)
+    if (ch && !(await sees(ch, who, seq))) return fail('unknown-poll')
     const [l] = await store.since(id, seq - 1, 1)
     return fail(l?.seq === seq && l.kind === 'poll' ? 'poll-closed' : 'unknown-poll')
   }
@@ -1044,6 +1064,11 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (typeof input.body !== 'string' || (input.body.trim() === '' && sources.length === 0)) return fail('bad-request')
         const refusal = sayRefusal(who, ch)
         if (refusal) return fail(refusal)
+        // An agent answers only a line it sees: one it does not, like one that does not exist, is `unknown-line`.
+        if (who !== USER && input.replyTo !== undefined) {
+          const r = input.replyTo
+          if (!Number.isInteger(r) || r < 1 || r > await store.lastSeq(id) || !(await sees(ch, who, r))) return fail('unknown-line')
+        }
         // The files are checked again here (never trusting the screen) and copied before the line: a line never names a missing file.
         const stored = sources.length ? await storeFiles(store.filesDir(ch.id), sources, undefined, { fromAfar: input.fromAfar === true }) : undefined
         if (stored && !stored.ok) return { ok: false as const, error: stored.error, file: stored.file }
@@ -1071,7 +1096,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!reaction) return fail('bad-reaction')
         const muted = reactRefusal(who, ch, reaction)
         if (muted) return fail(muted)
-        if (!Number.isInteger(input.seq) || input.seq < 1) return fail('unknown-line')
+        // A line the reactor does not see answers as one that does not exist, before anything else is said of it.
+        if (!Number.isInteger(input.seq) || input.seq < 1 || !(await sees(ch, who, input.seq))) return fail('unknown-line')
         const last = await store.lastSeq(id)
         if (input.seq > last) return fail('unknown-line')
         if (input.seq <= last - REACTION_WINDOW) return fail('too-old')
@@ -1110,7 +1136,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
         if (ch.closed) return fail('closed')
-        if (!Number.isInteger(input.seq) || input.seq < 1) return fail('unknown-line')
+        if (!Number.isInteger(input.seq) || input.seq < 1 || !(await sees(ch, who, input.seq))) return fail('unknown-line')
         const last = await store.lastSeq(id)
         if (input.seq > last) return fail('unknown-line')
         if (input.seq <= last - AMEND_WINDOW) return fail('too-old')
@@ -1141,7 +1167,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        if (!Number.isInteger(seq) || seq < 1 || seq > await store.lastSeq(id)) return fail('unknown-line')
+        if (!Number.isInteger(seq) || seq < 1 || seq > await store.lastSeq(id) || !(await sees(ch, who, seq))) return fail('unknown-line')
         const [target] = await store.peek(id, seq, seq)
         if (!target || target.seq !== seq) return fail('unknown-line')
         const refusal = pinRefusal(on ? 'pin' : 'unpin', who, ch, target)
@@ -1198,7 +1224,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!ch) return fail('unknown-channel')
         if (ch.closed) return fail('closed')
         const p = ch.polls?.[String(input.poll)]
-        if (!p) return notOpen(id, input.poll)
+        if (!p) return notOpen(id, input.poll, who)
+        // A poll the voter does not see is, to it, no poll at all (never `not-called`, which would say one is open there).
+        if (!(await sees(ch, who, p.seq))) return fail('unknown-poll')
         if (!isCalled(ch, p, who)) return fail('not-called')
         const option = parseVoteOption(p.options, input.vote)
         if (option === undefined) return fail('bad-option')
@@ -1225,7 +1253,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
         const p = ch.polls?.[String(seq)]
-        if (!p) return notOpen(id, seq)
+        if (!p) return notOpen(id, seq, who)
+        if (!(await sees(ch, who, p.seq))) return fail('unknown-poll')
         if (!mayClosePoll(who, p)) return fail('not-author')
         const closed = await closePoll(ch, p, { by: 'author', closer: personOf(who) }, opts)
         arm()
@@ -1415,7 +1444,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       missed.delete(agent)
       await Promise.all([...per].map(([id, t]) => lane(id, async () => {
         const ch = store.get(id)
-        if (!ch || !Object.hasOwn(ch.members, agent)) return
+        if (!ch || !hears(ch, agent)) return
         // What still waited from before it stopped joins the same notice.
         const w = untrack(keyOf(agent, id))
         const cancelled = w !== undefined && api.delivery.cancel(w.receipt)
