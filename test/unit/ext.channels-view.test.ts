@@ -215,6 +215,14 @@ test('fold (G7): the narrow strip says how many, who is muted and who does not h
   assert.equal(foldOf(answer({ members: [member('a', 'x', { muted: true }), member('b', 'y', { muted: true })] })).muted, 2)
 })
 
+test('fold and header (canais-surdo step 5): the calados count the deafened and those out of the reserved conversation too', () => {
+  const a = answer({ members: [member('a', 'x', { muted: true }), member('b', 'y', { deafened: true }), member('c', 'z', { outside: true }), member('d', 'w')] })
+  assert.equal(foldOf(a).muted, 3)
+  assert.equal(headerOf(a).mutedCount, 3)
+  const rows = memberRows(a)
+  assert.deepEqual(rows.map(r => [r.id, r.deafened, r.outside]), [['a', false, false], ['b', true, false], ['c', false, true], ['d', false, false]])
+})
+
 test('scroll: near the bottom only inside the slack', () => {
   assert.equal(isNearBottom(900, 100, 1000), true)
   assert.equal(isNearBottom(880, 100, 1000), true)
