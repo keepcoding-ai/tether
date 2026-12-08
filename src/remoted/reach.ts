@@ -140,6 +140,7 @@ export const EXT_WRITES = {
   'channels.close': { ext: 'channels', name: 'close' },
   'channels.reopen': { ext: 'channels', name: 'reopen' },
   'channels.rename': { ext: 'channels', name: 'rename' },
+  'channels.give': { ext: 'channels', name: 'give' },
   'channels.poll-close': { ext: 'channels', name: 'poll-close' },
   'channels.star': { ext: 'channels', name: 'star' },
   // The gestures only the app knows (RR5 5.1): ONE request of the Regency, `act`, whose args are the act of the op, built

@@ -36,12 +36,12 @@ const ROOM_NAME_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/
 export type SpeechOp = 'channels.say' | 'channels.react' | 'channels.vote' | 'channels.poll' | 'channels.seen'
 /** The person managing a channel (RR5, fio-spec 18). */
 export type ChannelManageOp =
-  | 'channels.create' | 'channels.join' | 'channels.remove' | 'channels.mute' | 'channels.unmute' | 'channels.close' | 'channels.reopen' | 'channels.rename'
+  | 'channels.create' | 'channels.join' | 'channels.remove' | 'channels.mute' | 'channels.unmute' | 'channels.close' | 'channels.reopen' | 'channels.rename' | 'channels.give'
   | 'channels.poll-close'
 /** The ops of this module: every write of a channel that reaches tetherd as one pair of EXT_WRITES. */
 export type TalkOp = SpeechOp | ChannelManageOp | 'channels.star'
 export const CHANNEL_MANAGE_OPS: readonly ChannelManageOp[] = [
-  'channels.create', 'channels.join', 'channels.remove', 'channels.mute', 'channels.unmute', 'channels.close', 'channels.reopen', 'channels.rename', 'channels.poll-close',
+  'channels.create', 'channels.join', 'channels.remove', 'channels.mute', 'channels.unmute', 'channels.close', 'channels.reopen', 'channels.rename', 'channels.give', 'channels.poll-close',
 ]
 
 /** Why a body is refused before the pipe: its shape (`bad-request`) or a field over its ceiling (`too-long`). */
@@ -151,6 +151,12 @@ export function talkArgs(op: TalkOp, b: Record<string, unknown>): TalkArgs | Tal
         if (typeof b.name !== 'string' || b.name.trim() === '') refuse()
         if ((b.name as string).length > ROOM_NAME_MAX + 8) refuse('too-long')
         return { channel, args: { channel, name: (b.name as string).trim().replace(/^#/, '') } }
+      }
+      case 'channels.give': {
+        // An agent by its id, or `user` (the person takes the channel back); tetherd judges it (`unknown-agent`, `desk`, `not-owner`, `closed`).
+        const to = b.to
+        if (typeof to !== 'string' || (to !== 'user' && !AGENT_RE.test(to))) refuse()
+        return { channel, args: { channel, to } }
       }
       case 'channels.poll-close':
         return { channel, args: { channel, poll: seqOf(b.poll) } }

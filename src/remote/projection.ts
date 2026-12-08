@@ -1227,6 +1227,7 @@ export const RESULTS = {
   'channels.close': channelActed,
   'channels.reopen': channelActed,
   'channels.rename': channelRenamed,
+  'channels.give': channelRenamed,
   'channels.poll-close': pollClosedState,
   'channels.star': channelStarred,
   'regency.tree': regencyTree,

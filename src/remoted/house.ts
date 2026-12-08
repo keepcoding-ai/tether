@@ -1128,6 +1128,7 @@ export class House {
       case 'channels.close':
       case 'channels.reopen':
       case 'channels.rename':
+      case 'channels.give':
       case 'channels.poll-close':
       case 'channels.star':
         return this.#extWrite(s, line.name, req, body)
