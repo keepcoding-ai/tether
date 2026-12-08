@@ -23,7 +23,7 @@ function field(value: string, max = HEADER_FIELD_MAX): string {
 /**
  * `[tether · <origin> · #<room> · de <from> (<role>) · <id>]`; the room part is left out when there is none; a delivery with
  * reactions riding ends with ` · reações às suas falas: <reactions>`; a poll's request with ` · enquete · fecha <closes> ·
- * opções: <options>`, its result with ` · enquete <ref> · resultado: <tally>`.
+ * opções: <options>`, its result with ` · enquete <ref> · resultado: <tally>`; a gap in what it heard with ` · fora <gap>`.
  */
 export function terminalHeader(msg: DeliveryMessage, origin: string, id: string): string {
   const room = msg.room ? field(msg.room) : ''
@@ -35,6 +35,8 @@ export function terminalHeader(msg: DeliveryMessage, origin: string, id: string)
     (msg.ref && field(msg.ref)) || field(id),
   ]
   if (msg.fromAfar === true) parts.splice(parts.length - 1, 0, 'de longe')
+  const gap = msg.gap ? field(msg.gap) : ''
+  if (gap) parts.push(`fora ${gap}`)
   const reactions = msg.reactions ? field(msg.reactions, REACTIONS_MAX) : ''
   if (reactions) parts.push(`reações às suas falas: ${reactions}`)
   const p = msg.poll

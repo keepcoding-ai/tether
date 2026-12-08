@@ -211,6 +211,12 @@ export interface DeliveryMessage {
    * `closes`, `closed_by`, `tally`; typed, parts of the header.
    */
   poll?: DeliveryPoll
+  /**
+   * A gap in what the addressee heard of the room (`10:42 a 11:05`, local hours): it was out of the conversation then and gets
+   * nothing of it. Written by the extension from its record, never by who wrote the body: the `gap` attribute inside, `fora
+   * <gap>` in the header when typed.
+   */
+  gap?: string
 }
 
 export interface DeliveryPoll {
