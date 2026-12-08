@@ -27,7 +27,7 @@ import { randomInt } from 'node:crypto'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { FILES_DIR } from '../attachments.ts'
 import {
-  addSpan, AMEND_WINDOW, endsOwnership, foldAmends, isRoomName, POLLS_CLOSED_KEPT, type AgentId, type Channel, type ChannelId, type ChannelOwner, type Line, type Member, type NameBy, type OpenPoll, type Span, type Who,
+  addSpan, AMEND_WINDOW, endsOwnership, foldAmends, isRoomName, lineVisibleTo, POLLS_CLOSED_KEPT, windowsOf, type AgentId, type Channel, type ChannelId, type ChannelOwner, type Line, type Member, type NameBy, type OpenPoll, type Span, type Viewer, type Who,
   USER, deskChannelId,
 } from '../rules.ts'
 
@@ -44,6 +44,13 @@ export const PAGE = 200
 export type StoreError = 'unknown-channel' | 'name-taken' | 'bad-name' | 'exists' | 'not-member' | 'unknown-poll'
 export type Failure = { ok: false; error: StoreError }
 export type Done<T> = ({ ok: true } & T) | Failure
+
+/**
+ * A page of the lines one viewer sees (`ChannelStore.page`). `start`..`end` is the stretch the page covers, gaps and lines it
+ * does not see included: `end` is what the next page forward passes as `since`, `start` what the next one back passes as
+ * `before`. `more`: the viewer sees lines past the page in its direction. `lines` is empty only when nothing is left there.
+ */
+export interface Page { lines: Line[]; start: number; end: number; more: boolean; last: number }
 
 /** A line to append: the store gives it `seq` and, unless given, `at`. */
 export type NewLine = Omit<Line, 'seq' | 'at'> & { at?: string }
@@ -140,6 +147,14 @@ export interface ChannelStore {
   history(id: ChannelId, before?: number, limit?: number): Promise<Line[]>
   /** Up to `limit` lines with seq > `since`, ascending (`channels read --since`). */
   since(id: ChannelId, since: number, limit?: number): Promise<Line[]>
+  /**
+   * The read of one viewer (rules.ts `Viewer`): the person (`'all'`) gets what `history`/`since` give; an agent only the lines
+   * it sees (`lineVisibleTo`: its windows, a derived line following its target). `at.since`: up to `limit` lines after it,
+   * ascending; else up to `limit` lines before `at.before` (the latest when absent). An agent's read walks its windows
+   * (`windowsOf`) and reads only the files under them: a gap costs nothing, and a page is never empty while it has `more`.
+   * `history`, `since`, `peek` and `peekTail` are the whole record: the person's reads and the daemon's own, never an agent's.
+   */
+  page(id: ChannelId, viewer: Viewer, at: { since?: number; before?: number }, limit?: number): Promise<Page>
   /**
    * The last `count` lines of the channel and its last seq, for a reader that is not the app (the marks a remote device
    * reads, daemon/marks.ts): from the tail when it is in memory and covers them, else from the files they live in, each file
@@ -799,6 +814,87 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
         const last = colds.get(id)!.seq
         const lo = Math.max(1, since + 1)
         return named(id, await folded(await slice(id, lo, Math.min(last, lo + limit - 1)), last, (a, b) => slice(id, a, b)))
+      })
+    },
+
+    page(id, viewer, at, limit = PAGE) {
+      return lane(id, async () => {
+        // An agent's read fills no tail before it knows it sees something (`list --all` over channels it was never in).
+        if (viewer === 'all') await warm(id)
+        const last = viewer === 'all' ? colds.get(id)!.seq : await lastOf(id)
+        // An agent's ranges come from the tail when it is in memory, else from the files under them only (`peekRange`): its read
+        // never fills the tail with lines of a gap.
+        const get = viewer === 'all' ? slice : peekRange
+        const fold = async (lo: number, hi: number): Promise<Line[]> => folded(await get(id, lo, hi), last, (a, b) => get(id, a, b))
+        if (viewer === 'all') {
+          if (at.since !== undefined) {
+            const lo = Math.max(1, at.since + 1)
+            const hi = Math.min(last, lo + limit - 1)
+            const lines = named(id, await fold(lo, hi))
+            return { lines, start: lo, end: Math.max(at.since, hi), more: hi < last, last }
+          }
+          const hi = at.before === undefined ? last : Math.min(at.before - 1, last)
+          const lo = Math.max(1, hi - limit + 1)
+          const lines = named(id, await fold(lo, hi))
+          return { lines, start: lo, end: hi, more: lo > 1, last }
+        }
+        const ch = channels.get(id)
+        const closed = (await readAudience(id))[viewer] ?? []
+        const wins = ch ? windowsOf(viewer, ch, closed, last) : closed.filter((s) => s[0] <= last)
+        const sees = (l: Line): boolean => (ch ? lineVisibleTo(viewer, l, ch, closed) : lineVisibleTo(viewer, l, { members: {} }, closed))
+        // Ranges of the windows, CHUNK seqs at a time, until the page has a line or the windows end in that direction. A chunk
+        // never reads a seq of a gap; the lines of a window it does not see (a derived line on a line outside) are dropped.
+        const chunk = Math.max(limit, 64)
+        const out: Line[] = []
+        if (at.since !== undefined) {
+          let from = Math.max(1, at.since + 1)
+          let end = at.since
+          let wi = 0
+          while (out.length === 0) {
+            let want = chunk
+            const ranges: Array<[number, number]> = []
+            for (; wi < wins.length && want > 0; ) {
+              const w = wins[wi]!
+              if (w[1] < from) { wi++; continue }
+              const a = Math.max(w[0], from)
+              const b = Math.min(w[1], a + want - 1)
+              ranges.push([a, b])
+              want -= b - a + 1
+              from = b + 1
+              if (b === w[1]) wi++
+            }
+            if (ranges.length === 0) break
+            for (const [a, b] of ranges) for (const l of await fold(a, b)) if (sees(l)) out.push(l)
+            end = ranges[ranges.length - 1]![1]
+          }
+          if (out.length > limit) { out.length = limit; end = out[limit - 1]!.seq }
+          return { lines: named(id, out), start: Math.max(1, at.since + 1), end, more: wins.some((w) => w[1] > end), last }
+        }
+        let top = at.before === undefined ? last : Math.min(at.before - 1, last)
+        let start = top + 1
+        let wi = wins.length - 1
+        while (out.length === 0) {
+          let want = chunk
+          const ranges: Array<[number, number]> = []
+          for (; wi >= 0 && want > 0; ) {
+            const w = wins[wi]!
+            if (w[0] > top) { wi--; continue }
+            const b = Math.min(w[1], top)
+            const a = Math.max(w[0], b - want + 1)
+            ranges.unshift([a, b])
+            want -= b - a + 1
+            top = a - 1
+            if (a === w[0]) wi--
+          }
+          if (ranges.length === 0) break
+          const got: Line[] = []
+          for (const [a, b] of ranges) for (const l of await fold(a, b)) if (sees(l)) got.push(l)
+          out.unshift(...got)
+          start = ranges[0]![0]
+        }
+        if (out.length > limit) { out.splice(0, out.length - limit); start = out[0]!.seq }
+        const end = at.before === undefined ? last : Math.min(at.before - 1, last)
+        return { lines: named(id, out), start, end, more: wins.some((w) => w[0] < start), last }
       })
     },
 

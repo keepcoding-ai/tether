@@ -866,6 +866,15 @@ export function lineVisibleTo(viewer: Viewer, l: Line, ch: Pick<Channel, 'member
   return visibleTo(viewer, targetOf(l) ?? l.seq, ch, closed)
 }
 
+/**
+ * The seqs an agent sees among 1..last, as spans (ascending, disjoint): its closed windows and, while it hears, [from, last]
+ * merged in. What a read walks to skip the gaps without reading them. Empty: it sees nothing.
+ */
+export function windowsOf(agent: AgentId, ch: Pick<Channel, 'members'>, closed: readonly Span[], last: number): Span[] {
+  const spans = closed.filter((s) => s[0] <= last).map((s): Span => [s[0], Math.min(s[1], last)])
+  return hears(ch, agent) ? addSpan(spans, ch.members[agent]!.from ?? 1, last, Infinity) : spans
+}
+
 /** Why `who` may not speak in the channel, or undefined when it may. The moderator speaks in every open channel; a muted member hears only. */
 export function sayRefusal(who: Who, ch: Channel): 'closed' | 'not-member' | 'muted' | undefined {
   if (ch.closed) return 'closed'
