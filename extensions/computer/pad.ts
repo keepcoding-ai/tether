@@ -22,7 +22,7 @@
 import { identityOf, ownerMarkOf, type Identity } from '../../app/renderer/agent-identity.ts'
 import { createResourcePad, type ResourcePad, type ResourcePadTestView } from '../../app/renderer/resource-pad.ts'
 import { createRowPins, type RowPins } from '../../app/renderer/resource-pad-pins.ts'
-import { icon } from '../../app/renderer/icons.ts'
+import { groupMoreButton } from '../../app/renderer/resource-pad-bar.ts'
 import type { ResourceRecord, RowAction } from '../../app/renderer/resource-pad-rules.ts'
 import type { ContextMenuEntry, PadHost, PadView, TetherUi } from '../../app/renderer/ext-api.ts'
 import { RETENTION_KEY, retentionDaysOf, type ResourceCounts } from '../../app/shared/resource-life.ts'
@@ -730,12 +730,7 @@ class Pad implements PadView {
       groupExtra: {
         create: () => {
           const box = el('span', 'cu-gx')
-          const more = el('button', 'rpad-icon cu-gmore')
-          more.type = 'button'
-          more.title = 'Mais ações do agente'
-          more.setAttribute('aria-label', 'Mais ações do agente')
-          more.append(icon('dots-three'))
-          box.append(more)
+          box.append(groupMoreButton('rpad-icon cu-gmore', 'Mais ações do agente'))
           return box
         },
         bind: (box, g) => {
