@@ -267,6 +267,14 @@ export function activate(ui: TetherUi): IDisposable[] {
       ...acts.filter(a => a.id === 'close').map(entry),
     ]
   }
+  /**
+   * The "⋯" of a tab's bar: the menu the tab's own context menu shows (the type's rows and the core's, in the same groups);
+   * a pane with no menu of its own yet keeps the bar's rows.
+   */
+  const wholeTabMenu = (paneId: string, entries: () => ContextMenuEntry[]): ContextMenuEntry[] => {
+    const all = ui.panes.tabMenuEntries(paneId)
+    return all.length > 0 ? all : entries()
+  }
   const showWebMenu = (paneId: string, x: number, y: number): void => { ui.menus.context(x, y, tabMenuEntries(paneId)) }
   /** The leases of the agents' open tabs as main last sent them (a use moves the sliding window: the activity events say it). */
   const leaseShows = new Map<string, LeaseShow>()

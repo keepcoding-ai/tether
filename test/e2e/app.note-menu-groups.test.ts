@@ -69,7 +69,11 @@ test('app note: the tab menu opens in groups (Novo, Pasta e link, Ajustes)', asy
     const root1 = await ctxRows(page)
     console.log('note tab root:', JSON.stringify(root1))
     for (const sub of ['Novo', 'Pasta e link', 'Ajustes']) assert.ok(root1.includes(sub), `"${sub}" is a submenu of the root: ${root1.join(' | ')}`)
-    for (const label of ['Salvar nota como…', 'Abrir prévia', 'Abrir prévia ao lado', 'Renomear…', 'Fechar nota']) assert.ok(root1.includes(label), `"${label}" stays at the root`)
+    for (const label of ['Renomear…', 'Fechar nota']) assert.ok(root1.includes(label), `"${label}" stays at the root`)
+    // No loose type rows on top: the first row is the identity block's, as in the agent tab.
+    assert.equal(root1.find(r => r !== '—' && r !== ''), 'Renomear…', `the note's root starts at the identity block: ${root1.join(' | ')}`)
+    for (const label of ['Salvar nota como…', 'Abrir prévia', 'Abrir prévia ao lado']) assert.ok(!root1.includes(label), `"${label}" is in a submenu`)
+    await (await revealCtxItem(page, 'Salvar nota como…')).waitFor()
     assert.ok(!root1.includes('Minimapa neste editor'), 'the minimap row is not at the root')
     assert.ok(!root1.includes('Copiar link do painel') && !root1.includes('Nova nota'), 'folder and new rows are not at the root')
     await (await revealCtxItem(page, 'Minimapa neste editor')).waitFor()

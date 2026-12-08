@@ -655,11 +655,11 @@ export const CHANNEL_MENU_ROW_ID: Record<ChannelMenuId, string> = {
 export type ChannelMenuEntry =
   | { heading: string }
   | 'sep'
-  | { id: ChannelMenuId; icon: string; label: string; danger?: boolean; checked?: boolean; disabled?: boolean; group?: 'agent' | 'folder' }
+  | { id: ChannelMenuId; icon: string; label: string; danger?: boolean; checked?: boolean; disabled?: boolean; group?: 'agent' | 'new' | 'folder' | 'settings' }
 
-/** The core's own row each of the channel's rows stands for: the core then adds no copy of it ("Copiar link do painel", "Mover…", the close). */
-export const CHANNEL_MENU_SAME_AS: Partial<Record<ChannelMenuId, 'pane.copy-link' | 'pane.move' | 'pane.close'>> = {
-  link: 'pane.copy-link', move: 'pane.move', closePane: 'pane.close',
+/** The core's own row each of the channel's rows stands for: the core then adds no copy of it ("Copiar link do painel", "Mover…", the close) and its rename leads the identity block. */
+export const CHANNEL_MENU_SAME_AS: Partial<Record<ChannelMenuId, 'pane.copy-link' | 'pane.move' | 'pane.rename' | 'pane.close'>> = {
+  link: 'pane.copy-link', move: 'pane.move', rename: 'pane.rename', closePane: 'pane.close',
 }
 
 /**
@@ -692,13 +692,13 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
   const kind = desk ? `canal da mesa · segue a mesa: encerra e reabre com o dono dela${closed ? ' · encerrado' : ''}` : closed ? 'encerrado' : undefined
   const nobody = count === 0
   const rows: ChannelMenuEntry[] = [{ heading: info }, ...(kind !== undefined ? [{ heading: kind }] : [])]
-  if (!closed) rows.push({ id: 'join', icon: ICON.join, label: PANE_TEXT.joinMenu })
+  if (!closed) rows.push({ id: 'join', icon: ICON.join, label: PANE_TEXT.joinMenu, group: 'agent' })
   if (count > 0) rows.push({ id: 'members', icon: 'sidebar-simple', label: PANE_TEXT.members, checked: view.membersOpen })
   rows.push({ id: 'toEnd', icon: 'arrow-line-down', label: PANE_TEXT.toEnd })
-  if (view.star) rows.push(view.star.on ? { id: 'star', icon: 'star-fill', label: STAR_TEXT.take } : { id: 'star', icon: 'star', label: STAR_TEXT.put })
+  if (view.star) rows.push(view.star.on ? { id: 'star', icon: 'star-fill', label: STAR_TEXT.take, group: 'settings' } : { id: 'star', icon: 'star', label: STAR_TEXT.put, group: 'settings' })
   // The desktop notification of this channel (window-local): three rows, the current one checked. Only where the host can notify.
   if (view.notify) {
-    const pick = (id: 'notifyAll' | 'notifyMine' | 'notifyOff', level: NotifyLevel): ChannelMenuEntry => ({ id, icon: 'bell', label: NOTIFY_LABEL[level], checked: view.notify === level })
+    const pick = (id: 'notifyAll' | 'notifyMine' | 'notifyOff', level: NotifyLevel): ChannelMenuEntry => ({ id, icon: 'bell', label: NOTIFY_LABEL[level], checked: view.notify === level, group: 'settings' })
     rows.push(pick('notifyAll', 'all'), pick('notifyMine', 'mine'), pick('notifyOff', 'off'))
   }
   if (!closed) {
@@ -706,14 +706,14 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
     if (muted > 0) rows.push({ id: 'unmute', icon: ICON.unmute, label: 'Devolver a voz…', group: 'agent' })
     rows.push({ id: 'remove', icon: ICON.remove, label: 'Tirar agente…', group: 'agent', ...(nobody ? { disabled: true } : {}) })
     // What has a key has a menu: the poll form also opens by the box's button and by `/enquete`.
-    rows.push({ id: 'poll', icon: 'plus', label: 'Abrir enquete…', ...(nobody ? { disabled: true } : {}) })
+    rows.push({ id: 'poll', icon: 'plus', label: 'Abrir enquete…', group: 'new', ...(nobody ? { disabled: true } : {}) })
   }
   rows.push('sep',
     { id: 'link', icon: 'link', label: 'Copiar link do painel', group: 'folder' },
     { id: 'channelLink', icon: 'link', label: 'Copiar link do canal', group: 'folder' },
     { id: 'move', icon: 'arrow-square-out', label: 'Mover…' },
     ...(closed ? [] : [{ id: 'rename' as const, icon: 'pencil-simple', label: MENU.rename }]),
-    ...(closed || desk ? [] : [{ id: 'give' as const, icon: 'crown-simple', label: MENU.give }]),
+    ...(closed || desk ? [] : [{ id: 'give' as const, icon: 'crown-simple', label: MENU.give, group: 'agent' as const }]),
     { id: 'closePane', icon: 'x', label: 'Fechar painel' })
   if (!desk) rows.push('sep', closed ? { id: 'reopen', icon: ICON.reopen, label: MENU.reopen } : { id: 'close', icon: ICON.close, label: MENU.close, danger: true })
   return rows

@@ -217,15 +217,20 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     // The "⋯" opens the tab's menu: the same rows, with "Ir para o fim" (the narrow bar keeps its own icon too).
     await pane(hz).locator('.ch-bar .ch-more').click()
     await page.waitForSelector('#ctx-menu li')
-    // The tab's menu in groups: the channel's own rows at the root, the agent rows in "Agente", the links in "Pasta e link"; the core
+    // The tab's menu in the agent tab's groups: "Agente" first, the identity rows with the channel's state rows under them, then
+    // "Novo" (one row: in the line), "Pasta e link", "Ajustes"; the core
     // adds no second link and no second close. (The strip, the "Emblema…" and "Ações rápidas…" rows are the core's, not asserted here.)
     assert.ok(!(await ctxRows(page)).includes('Dar esta guia a um agente…'))
     const shape = await menuShape(page)
     // The channel's heading is the menu's first line (the strip of pins above it is the core's, read as an empty row).
     const readRoot = await ctxRows(page, '#ctx-menu > li:not(.ctx-strip)')
     assert.match(readRoot.find(t => t !== '—') ?? '',/^# Dono: .+ · \d+ membros?/, `channel root: ${readRoot.join(' | ')}`)
-    assert.deepEqual(shape.root, ['Chamar agente…', 'Membros', 'Ir para o fim', 'Pôr nos favoritos', 'Notificar: tudo', 'Notificar: só o que é para mim', 'Notificar: nada', 'Abrir enquete…', 'Renomear canal…', 'Dar canal…', 'Espiar', 'Mover…', 'Agente', 'Pasta e link', 'Encerrar canal…', 'Fechar painel'], `more menu: ${JSON.stringify(shape)}`)
-    assert.deepEqual(shape.subs, { Agente: ['Calar agente…', 'Tirar agente…'], 'Pasta e link': ['Copiar link do painel', 'Copiar link do canal'] })
+    assert.deepEqual(shape.root, ['Agente', 'Renomear canal…', 'Espiar', 'Mover…', 'Membros', 'Ir para o fim', 'Abrir enquete…', 'Pasta e link', 'Ajustes', 'Encerrar canal…', 'Fechar painel'], `more menu: ${JSON.stringify(shape)}`)
+    assert.deepEqual(shape.subs, {
+      Agente: ['Chamar agente…', 'Calar agente…', 'Tirar agente…', 'Dar canal…'],
+      'Pasta e link': ['Copiar link do painel', 'Copiar link do canal'],
+      Ajustes: ['Pôr nos favoritos', 'Notificar: tudo', 'Notificar: só o que é para mim', 'Notificar: nada'],
+    })
     const moreLabels = JSON.stringify(shape)
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
@@ -272,8 +277,8 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await pane(hz).locator('.ch-bar .ch-more').click()
     await page.waitForSelector('#ctx-menu li')
     const muted = await menuShape(page)
-    assert.deepEqual(muted.root.slice(0, 8), ['Chamar agente…', 'Membros', 'Ir para o fim', 'Pôr nos favoritos', 'Notificar: tudo', 'Notificar: só o que é para mim', 'Notificar: nada', 'Abrir enquete…'])
-    assert.deepEqual(muted.subs.Agente, ['Calar agente…', 'Devolver a voz…', 'Tirar agente…'])
+    assert.deepEqual(muted.root.slice(0, 7), ['Agente', 'Renomear canal…', 'Espiar', 'Mover…', 'Membros', 'Ir para o fim', 'Abrir enquete…'])
+    assert.deepEqual(muted.subs.Agente, ['Chamar agente…', 'Calar agente…', 'Devolver a voz…', 'Tirar agente…', 'Dar canal…'])
     await page.screenshot({ path: join(SHOTS, 'g4-menu.png') })
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
@@ -303,8 +308,8 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await page.locator('.tether-tab[data-pane-type="channel"]', { hasText: '#horizontes' }).first().click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     const labels = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.trim())
-    assert.ok(labels.includes('Chamar agente…') && labels.includes('Encerrar canal…'), `tab menu: ${labels.join(' | ')}`)
-    await page.locator('#ctx-menu li', { hasText: 'Chamar agente…' }).click()
+    assert.ok(labels.includes('Agente') && labels.includes('Encerrar canal…'), `tab menu: ${labels.join(' | ')}`)
+    await clickCtxItem(page, 'Chamar agente…')
     await picker.waitFor()
     assert.equal(await pickTitle(), 'Chamar para #horizontes')
     await page.keyboard.press('Escape')
