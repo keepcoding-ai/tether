@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { estimate, readSkills, readText, statFile, MAX_READ_BYTES, type Inventory, type InventoryFile, type InventoryMcpServer, type InventoryMemoryFile } from './inventory.ts'
 import type { UsageTotals, UsageTurn } from './live.ts'
+import type { ContextCursor } from './gauge.ts'
 
 export function codexHome(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
   const v = env.CODEX_HOME
@@ -228,6 +229,105 @@ export class CodexRolloutReader {
 
 function blankInfo(): CodexSessionInfo {
   return { sessionId: '', cwd: '', cliVersion: '', model: '', effort: '', windowSize: undefined, usedTokens: undefined, at: 0, rateLimitPct: undefined }
+}
+
+// ---------- the context service's scan (pure: bytes in, cursor out; the reads are in src/exec/ops-context.ts) ----------
+
+const START = Buffer.from('"start"')
+/** A rollout line opens with `{"timestamp":…,"ordinal":…,"type":…`: the first `type` within this many bytes is the line's own. */
+const HEAD = 200
+const TYPE_RE = /"type":"([a-z_]+)"/
+const PAYLOAD_TYPE_RE = /"payload":\{"type":"([a-z_]+)"/
+const TS_RE = /"timestamp":"([^"]+)"/
+const iso = (v: string | undefined): string | undefined => (v && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : undefined)
+
+/**
+ * The session of the last `start` line in `data[0, end)` of a slot's events file (complete lines), or undefined when the
+ * bytes hold none. Only lines carrying `"start"` are parsed.
+ */
+export function lastStartSession(data: Buffer, end: number): string | undefined {
+  let found: string | undefined
+  let at = 0
+  while (at < end) {
+    const hit = data.indexOf(START, at)
+    if (hit < 0 || hit >= end) break
+    const start = data.lastIndexOf(10, hit) + 1
+    let stop = data.indexOf(10, hit)
+    if (stop < 0 || stop > end) stop = end
+    at = stop + 1
+    try {
+      const o = JSON.parse(data.toString('utf8', start, stop))
+      if (isObj(o) && o.kind === 'start' && typeof o.sessionId === 'string' && o.sessionId) found = o.sessionId
+    } catch { /* not a line */ }
+  }
+  return found
+}
+
+/**
+ * The head of a rollout line (its first bytes) is enough for a `compacted` item, whose line may be larger than a whole slice
+ * (it carries the replacement history): counted without parsing. Returns the line's type.
+ */
+export function noteCodexLineHead(head: string, cur: ContextCursor): string | undefined {
+  const type = TYPE_RE.exec(head.slice(0, HEAD))?.[1]
+  if (type === 'compacted') {
+    const c: ContextCursor['compactions'] = { count: cur.compactions.count + 1 }
+    const lastAt = iso(TS_RE.exec(head)?.[1])
+    if (lastAt) c.lastAt = lastAt
+    if (cur.usage?.usedTokens) c.lastPreTokens = cur.usage.usedTokens
+    cur.compactions = c
+    cur.awaitingPost = true
+  }
+  return type
+}
+
+/**
+ * Applies the complete lines of `data[0, end)` of a rollout to the cursor: model (turn_context, thread_settings_applied),
+ * window (task_started, token_count), usage of the last request (token_count) and compactions (`compacted` items, with the
+ * usage before as pre tokens and the first after as post tokens). Response items, the bulk of a rollout, are never parsed.
+ */
+export function scanCodexRolloutLines(data: Buffer, end: number, cur: ContextCursor): void {
+  let start = 0
+  while (start < end) {
+    let stop = data.indexOf(10, start)
+    if (stop < 0 || stop > end) stop = end
+    const head = data.toString('utf8', start, Math.min(stop, start + HEAD))
+    const type = noteCodexLineHead(head, cur)
+    let sub: string | undefined
+    if (type === 'event_msg') {
+      sub = PAYLOAD_TYPE_RE.exec(head)?.[1]
+      if (sub !== 'token_count' && sub !== 'task_started' && sub !== 'thread_settings_applied') sub = undefined
+    }
+    if (type === 'turn_context' || sub) {
+      let o: any
+      try { o = JSON.parse(data.toString('utf8', start, stop)) } catch { o = undefined }
+      const p = isObj(o?.payload) ? o.payload : undefined
+      if (p) applyCodexPayload(type!, p, o.timestamp, cur)
+    }
+    start = stop + 1
+  }
+}
+
+function applyCodexPayload(type: string, p: Record<string, any>, timestamp: unknown, cur: ContextCursor): void {
+  if (type === 'turn_context') { const m = str(p.model); if (m) cur.model = m; return }
+  if (p.type === 'thread_settings_applied') { const m = isObj(p.thread_settings) ? str(p.thread_settings.model) : ''; if (m) cur.model = m; return }
+  const usage = { ...(cur.usage ?? {}) }
+  if (p.type === 'task_started') {
+    if (num(p.model_context_window)) { usage.windowTokens = p.model_context_window; cur.usage = usage }
+    return
+  }
+  // token_count
+  const info = isObj(p.info) ? p.info : undefined
+  if (!info) return
+  if (num(info.model_context_window)) usage.windowTokens = info.model_context_window
+  const last = isObj(info.last_token_usage) ? info.last_token_usage : undefined
+  if (last) {
+    const used = num(last.total_tokens) || num(last.input_tokens) + num(last.output_tokens)
+    usage.usedTokens = used
+    const at = iso(typeof timestamp === 'string' ? timestamp : undefined)
+    if (at) usage.at = at
+    if (cur.awaitingPost && used) { cur.compactions = { ...cur.compactions, lastPostTokens: used }; cur.awaitingPost = false }
+  }
+  cur.usage = usage
 }
 
 // ---------- inventory ----------

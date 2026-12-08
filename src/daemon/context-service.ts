@@ -86,7 +86,7 @@ interface Entry {
   sessionId: string | undefined
 }
 
-const SOURCE: Record<string, ContextSource> = { claude: 'statusline' }
+const SOURCE: Record<string, ContextSource> = { claude: 'statusline', codex: 'rollout', soul: 'events:context-state', hands: 'events:context-state' }
 
 export class ContextService implements ContextQuery, IDisposable {
   private readonly o: Required<Omit<ContextServiceOptions, 'onRead' | 'log' | 'now'>> & Pick<ContextServiceOptions, 'onRead'>
