@@ -338,6 +338,8 @@ export interface MemberRow {
   role: 'dono' | ''
   crown: boolean
   muted: boolean
+  /** The person deafened it: it hears nothing and speaks nothing (deaf implies muted, and the row says only "surdo"). */
+  deafened: boolean
   route: MemberInfo['path']
   /** What the member does right now with what is said: how a line reaches it. */
   state: string
@@ -384,7 +386,7 @@ export function memberRows(answer: MembersAnswer, emblemOf?: EmblemReader, noDes
     const hint = m.path === 'wait' && noDesk ? NO_DESK_WAIT_HINT : route.hint
     return {
       id: m.id, name: m.name, hue: hueOf(m.id), role: m.id === ownerId ? 'dono' : '', crown: m.id === ownerId,
-      muted: m.muted, route: m.path, state: route.state, tone: route.tone, ...(hint !== undefined ? { hint } : {}),
+      muted: m.muted, deafened: m.deafened === true, route: m.path, state: route.state, tone: route.tone, ...(hint !== undefined ? { hint } : {}),
       fromDesk: m.by === 'desk', ...(emblem ? { emblem } : {}), noDesk,
     }
   })
@@ -392,8 +394,8 @@ export function memberRows(answer: MembersAnswer, emblemOf?: EmblemReader, noDes
 }
 
 /** The whole sentence of a member's row for a screen reader: who, the role, "calado" when muted, how it hears ("claude · conferente, membro, calado, ouvindo"). */
-export function memberAria(m: Pick<MemberRow, 'name' | 'role' | 'muted' | 'state'>): string {
-  return [m.name, ...(m.role ? [m.role] : []), ...(m.muted ? ['calado'] : []), m.state].join(', ')
+export function memberAria(m: Pick<MemberRow, 'name' | 'role' | 'muted' | 'state'> & { deafened?: boolean }): string {
+  return [m.name, ...(m.role ? [m.role] : []), ...(m.deafened ? ['surdo'] : m.muted ? ['calado'] : []), m.state].join(', ')
 }
 
 /** The person's own row in the list. */

@@ -52,7 +52,7 @@ import type { ExitPlan } from './find-rules.ts'
 import { filterPins, groupByDay, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, jumpPill, speechAsMarkdown } from './reading-rules.ts'
 import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, type Quote } from './speech-refs.ts'
-import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, memberBarEntries, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry } from './texts.ts'
+import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, memberBarEntries, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry, type MemberMenuInput } from './texts.ts'
 import type { EmbeddedChannel, EmbedOptions } from './embed.ts'
 import {
   agentLinkOf, applyLine, applyPage, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
@@ -3249,6 +3249,16 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /** A gesture on a member (the commands ask the consequence in their dialog). Taking someone out may leave the list empty: the focus then goes to the accent. */
+    /** The person's gesture on one agent: deafen and undeafen go straight to the daemon (the app's own requests, no dialog). */
+    private deafenAct(act: 'deafen' | 'undeafen', agent: string): void {
+      void this.ask(act, { agent }).catch(() => this.toast(PANE_TEXT.deafenFailed))
+    }
+
+    /** What the member's menu and bar need to know of a row; the remote has no bar and cannot deafen. */
+    private menuInput(m: MemberRow): MemberMenuInput {
+      return { name: m.name, owner: m.crown, muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk, deafened: m.deafened, canDeafen: host.actionBar !== undefined }
+    }
+
     private memberAct(act: 'mute' | 'unmute' | 'remove', agent: string): void {
       if (act === 'remove') this.joinFocusUntil = Date.now() + JOIN_FOCUS_MS
       const owner = this.answer?.channel.owner.kind === 'agent' && this.answer.channel.owner.id === agent
@@ -3325,7 +3335,7 @@ export function createChannelViews(host: ChannelHost) {
     private openMemberMenu(m: MemberRow, x: number, y: number, act = 'more'): void {
       this.markReturn(m.id, act)
       this.side.querySelector(`.ch-mrow[data-member="${CSS.escape(m.id)}"] .ch-mmore`)?.setAttribute('aria-expanded', 'true')
-      this.showAgentMenu(m.id, memberMenu({ name: m.name, owner: m.crown, muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk }), x, y, m, act !== 'more')
+      this.showAgentMenu(m.id, memberMenu(this.menuInput(m)), x, y, m, act !== 'more')
     }
 
     /**
@@ -3334,7 +3344,7 @@ export function createChannelViews(host: ChannelHost) {
      */
     private openNameMenu(id: string, name: string, x: number, y: number): void {
       const m = this.isClosed() || !this.answer ? undefined : memberRows(this.answer, undefined, noDesk).find(r => r.id === id)
-      this.showAgentMenu(id, m ? memberMenu({ name: m.name, owner: m.crown, muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk }) : agentNameMenu(name, noDesk(id)), x, y, m)
+      this.showAgentMenu(id, m ? memberMenu(this.menuInput(m)) : agentNameMenu(name, noDesk(id)), x, y, m)
     }
 
     private showAgentMenu(id: string, entries: MemberMenuEntry[], x: number, y: number, m?: MemberRow, strip = true): void {
@@ -3345,6 +3355,8 @@ export function createChannelViews(host: ChannelHost) {
         ...(m ? {
           mute: () => this.memberAct('mute', id),
           unmute: () => this.memberAct('unmute', id),
+          deafen: () => this.deafenAct('deafen', id),
+          undeafen: () => this.deafenAct('undeafen', id),
           remove: () => this.memberAct('remove', id),
           talk: () => this.composer.address(m.name),
         } : {}),
@@ -3371,7 +3383,7 @@ export function createChannelViews(host: ChannelHost) {
      */
     private memberBarOf(m: MemberRow): { holder: HTMLElement } | undefined {
       if (!host.actionBar) return undefined
-      const sig = `${m.name}|${m.crown}|${m.muted}|${m.fromDesk}|${m.noDesk}`
+      const sig = `${m.name}|${m.crown}|${m.muted}|${m.deafened}|${m.fromDesk}|${m.noDesk}`
       const held = this.memberBars.get(m.id)
       if (held) {
         held.m = m
@@ -3384,6 +3396,7 @@ export function createChannelViews(host: ChannelHost) {
         const cur = (): MemberRow => rec.m
         if (id === 'talk') return () => this.composer.address(cur().name)
         if (id === 'remove') return () => { this.markReturn(cur().id, 'remove'); this.memberAct('remove', cur().id) }
+        if (id === 'deafen') return () => { this.markReturn(cur().id, 'deafen'); this.deafenAct(cur().deafened ? 'undeafen' : 'deafen', cur().id) }
         return () => { this.markReturn(cur().id, 'mute'); this.memberAct(cur().muted ? 'unmute' : 'mute', cur().id) }
       }
       const bar = host.actionBar({
@@ -3391,7 +3404,7 @@ export function createChannelViews(host: ChannelHost) {
         label: PANE_TEXT.memberBar(m.name),
         moreLabel: PANE_TEXT.memberMore(m.name),
         moreClass: 'ch-mmore',
-        entries: () => memberBarEntries({ name: rec.m.name, owner: rec.m.crown, muted: rec.m.muted, fromDesk: rec.m.fromDesk, noDesk: rec.m.noDesk }).map(e => {
+        entries: () => memberBarEntries(this.menuInput(rec.m)).map(e => {
           const row = e as Exclude<MemberMenuEntry, 'sep' | { heading: string }>
           return { id: MEMBER_MENU_ROW_ID[row.id], icon: row.icon, label: row.label, tip: PANE_TEXT.on(row.label, rec.m.name), run: runOf(row.id), ...(row.danger ? { danger: true } : {}), ...(row.pin ? { pin: row.pin } : {}) }
         }),
@@ -3403,7 +3416,7 @@ export function createChannelViews(host: ChannelHost) {
           for (const b of holder.querySelectorAll<HTMLElement>('button.ab-act')) {
             const act = b.classList.contains('ab-more') ? 'more' : MEMBER_ACT_OF_ROW[b.dataset.id ?? ''] ?? ''
             if (act === '') continue
-            b.dataset.act = act === 'mute' && rec.m.muted ? 'unmute' : act
+            b.dataset.act = act === 'mute' && rec.m.muted ? 'unmute' : act === 'deafen' && rec.m.deafened ? 'undeafen' : act
             if (act !== 'more') b.setAttribute('aria-label', PANE_TEXT.on(b.dataset.label ?? '', rec.m.name))
           }
       }
@@ -3449,7 +3462,11 @@ export function createChannelViews(host: ChannelHost) {
         // The narrow row is one line: the role, the muted mark and the state as a dot ride on it (the second line is away there).
         const nrole = el('span', 'ch-nrole')
         if (m.role) nrole.append(el('span', 'ch-role', m.role))
-        if (m.muted) {
+        if (m.deafened) {
+          const deaf = el('span', 'ch-role mute ch-muted-chip ch-deaf-chip')
+          deaf.append(glyph('ear-slash'), 'surdo')
+          nrole.append(deaf)
+        } else if (m.muted) {
           const mute = el('span', 'ch-role mute ch-muted-chip')
           mute.append(glyph('speaker-slash'), 'calado')
           nrole.append(mute)
@@ -3513,7 +3530,11 @@ export function createChannelViews(host: ChannelHost) {
         }
         const l2 = el('div', 'ch-l2')
         if (m.role) l2.append(el('span', 'ch-role', m.role))
-        if (m.muted) {
+        if (m.deafened) {
+          const deaf = el('span', 'ch-role mute ch-muted-chip ch-deaf-chip')
+          deaf.append(glyph('ear-slash'), 'surdo')
+          l2.append(deaf)
+        } else if (m.muted) {
           const mute = el('span', 'ch-role mute ch-muted-chip')
           mute.append(glyph('speaker-slash'), 'calado')
           l2.append(mute)

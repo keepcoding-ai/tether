@@ -13,7 +13,7 @@ import { membersCount, type EmblemReader, type MembersAnswer } from './view-mode
 
 /** The picker's icon for a channel row, and the icons of the menus (names of app/renderer/icons.ts: the core's table). */
 export const ICON = {
-  channel: 'chats-circle', join: 'user-plus', remove: 'user-minus', mute: 'speaker-slash', unmute: 'speaker-high',
+  channel: 'chats-circle', join: 'user-plus', remove: 'user-minus', mute: 'speaker-slash', unmute: 'speaker-high', deafen: 'ear-slash', undeafen: 'ear',
   close: 'prohibit', reopen: 'arrow-counter-clockwise', closed: 'lock',
 } as const
 
@@ -476,6 +476,10 @@ export const PANE_TEXT = {
   noMembersHelp: 'Chame um agente para a conversa começar. Você lê tudo e pode falar a qualquer momento.',
   mute: 'Calar',
   unmute: 'Devolver a voz',
+  /** The person takes one agent out of the conversation without taking it out of the channel: it hears nothing until called back. */
+  deafen: 'Ensurdecer',
+  undeafen: 'Fazer ouvir de novo',
+  deafenFailed: 'Não foi possível mudar se o agente ouve',
   remove: 'Tirar do canal',
   /** Title of a member's action: "Calar Nome". */
   on: (verb: string, member: string): string => `${verb} ${member}`,
@@ -502,7 +506,7 @@ export const memberOfText = (n: number): string => (n === 1 ? 'membro de 1 canal
 export type MemberMenuEntry =
   | { heading: string }
   | 'sep'
-  | { id: 'mute' | 'unmute' | 'remove' | 'talk' | 'go' | 'peek' | 'identity' | 'copy'; icon: string; label: string; hint?: string; danger?: boolean; /** The app's preset for the member bar: the row is pinned as an icon until the person says otherwise. */ pin?: 'icon' }
+  | { id: 'mute' | 'unmute' | 'deafen' | 'undeafen' | 'remove' | 'talk' | 'go' | 'peek' | 'identity' | 'copy'; icon: string; label: string; hint?: string; danger?: boolean; /** The app's preset for the member bar: the row is pinned as an icon until the person says otherwise. */ pin?: 'icon' }
 
 const goRows = (noDesk = false): MemberMenuEntry[] => noDesk
   ? [{ id: 'peek', icon: 'eye', label: PANE_TEXT.peekTab, hint: PANE_TEXT.goHint }, { id: 'identity', icon: 'tag', label: '' }]
@@ -522,14 +526,14 @@ export function agentNameMenu(name: string, noDesk = false): MemberMenuEntry[] {
 }
 
 /** `noDesk`: the agent has no pane (a live session outside any desk): the way to it is the peek card alone. */
-export interface MemberMenuInput { name: string; owner: boolean; muted: boolean; fromDesk: boolean; noDesk?: boolean }
+export interface MemberMenuInput { name: string; owner: boolean; muted: boolean; fromDesk: boolean; noDesk?: boolean; /** The person deafened it (deaf implies muted: the row says only "surdo"). */ deafened?: boolean; /** The host can deafen (the app, not the remote): the menu offers the row. */ canDeafen?: boolean }
 
 /**
  * The member's menu (plan 2.6), also the menu of the agent's name wherever it shows: who it is, the way to its pane (go, peek), then
  * talk to, mute or give the voice back, take out. The owner has the same rows: taking him out is allowed and the dialog tells what follows.
  */
 export function memberMenu(m: MemberMenuInput): MemberMenuEntry[] {
-  const info = [m.name, ...(m.owner ? ['dono'] : []), ...(m.muted ? ['calado'] : []), ...(m.fromDesk ? ['da mesa'] : [])].join(' · ')
+  const info = [m.name, ...(m.owner ? ['dono'] : []), ...(m.deafened ? ['surdo'] : m.muted ? ['calado'] : []), ...(m.fromDesk ? ['da mesa'] : [])].join(' · ')
   return [
     { heading: info },
     ...goRows(m.noDesk === true),
@@ -538,6 +542,9 @@ export function memberMenu(m: MemberMenuInput): MemberMenuEntry[] {
     m.muted
       ? { id: 'unmute', icon: ICON.unmute, label: PANE_TEXT.unmute, pin: 'icon' }
       : { id: 'mute', icon: ICON.mute, label: PANE_TEXT.mute, pin: 'icon' },
+    ...(m.canDeafen ? [m.deafened
+      ? { id: 'undeafen' as const, icon: ICON.undeafen, label: PANE_TEXT.undeafen }
+      : { id: 'deafen' as const, icon: ICON.deafen, label: PANE_TEXT.deafen }] : []),
     { id: 'remove', icon: ICON.remove, label: PANE_TEXT.remove, danger: true, pin: 'icon' },
   ]
 }
@@ -548,12 +555,12 @@ export function memberMenu(m: MemberMenuInput): MemberMenuEntry[] {
  */
 export function memberBarEntries(m: MemberMenuInput): MemberMenuEntry[] {
   return memberMenu(m).filter((e): e is Exclude<MemberMenuEntry, 'sep' | { heading: string }> =>
-    e !== 'sep' && !('heading' in e) && (e.id === 'talk' || e.id === 'mute' || e.id === 'unmute' || (e.id === 'remove' && !m.owner)))
+    e !== 'sep' && !('heading' in e) && (e.id === 'talk' || e.id === 'mute' || e.id === 'unmute' || e.id === 'deafen' || e.id === 'undeafen' || (e.id === 'remove' && !m.owner)))
 }
 
 /** The stable menu-row id of each row of the member's menu; mute and unmute are one toggle, so one id in both states. */
 export const MEMBER_MENU_ROW_ID: Record<Exclude<MemberMenuEntry, 'sep' | { heading: string }>['id'], string> = {
-  talk: 'channels.talk', mute: 'channels.mute', unmute: 'channels.mute', remove: 'channels.remove',
+  talk: 'channels.talk', mute: 'channels.mute', unmute: 'channels.mute', deafen: 'channels.deafen', undeafen: 'channels.deafen', remove: 'channels.remove',
   go: 'channels.go-tab', peek: 'channels.peek-tab', identity: 'channels.identity', copy: 'channels.copy-pane-link',
 }
 

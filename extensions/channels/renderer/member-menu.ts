@@ -17,5 +17,5 @@ export function memberSurface(strip: boolean): ContextMenuSurface {
 
 /** The stable row ids the bar's buttons carry (`data-id`), mapped to the `data-act` the pane and its tests know them by. */
 export const MEMBER_ACT_OF_ROW: Readonly<Record<string, string>> = {
-  'channels.mute': 'mute', 'channels.remove': 'remove', 'channels.talk': 'talk',
+  'channels.mute': 'mute', 'channels.deafen': 'deafen', 'channels.remove': 'remove', 'channels.talk': 'talk',
 }
