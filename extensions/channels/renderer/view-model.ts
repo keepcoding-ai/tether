@@ -166,6 +166,8 @@ export interface SayRow {
   files?: ViewFile[]
   /** Said from a device ("de longe"). */
   afar?: true
+  /** Said in a reserved conversation: only the person and some agents heard it (a discreet mark). */
+  reserved?: true
   /** The person edited it ("(editada)"). */
   edited?: true
   /** The person deleted it: only the tombstone is drawn ("mensagem apagada"), `body` is ''. */
@@ -318,6 +320,7 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
       ...(l.replyTo !== undefined ? { replyTo: l.replyTo, quote: quote(l.replyTo) } : {}),
       ...(l.files?.length ? { files: l.files.map((f, i) => viewFile(f, i + 1)) } : {}),
       ...(l.afar ? { afar: true as const } : {}),
+      ...(l.reserved ? { reserved: true as const } : {}),
       ...(l.editedAt !== undefined ? { edited: true as const } : {}),
       ...(l.deletedAt !== undefined ? { deleted: true as const } : {}),
       authorId: mine ? 'user' : l.from.id,
@@ -340,6 +343,8 @@ export interface MemberRow {
   muted: boolean
   /** The person deafened it: it hears nothing and speaks nothing (deaf implies muted, and the row says only "surdo"). */
   deafened: boolean
+  /** Left out of the reserved conversation that lasts: it hears nothing until it ends (the row says "surdo", the title why). */
+  outside: boolean
   route: MemberInfo['path']
   /** What the member does right now with what is said: how a line reaches it. */
   state: string
@@ -386,7 +391,7 @@ export function memberRows(answer: MembersAnswer, emblemOf?: EmblemReader, noDes
     const hint = m.path === 'wait' && noDesk ? NO_DESK_WAIT_HINT : route.hint
     return {
       id: m.id, name: m.name, hue: hueOf(m.id), role: m.id === ownerId ? 'dono' : '', crown: m.id === ownerId,
-      muted: m.muted, deafened: m.deafened === true, route: m.path, state: route.state, tone: route.tone, ...(hint !== undefined ? { hint } : {}),
+      muted: m.muted, deafened: m.deafened === true, outside: m.outside === true, route: m.path, state: route.state, tone: route.tone, ...(hint !== undefined ? { hint } : {}),
       fromDesk: m.by === 'desk', ...(emblem ? { emblem } : {}), noDesk,
     }
   })
@@ -427,11 +432,14 @@ export interface Header {
 export function headerOf(answer: MembersAnswer): Header {
   const c = answer.channel
   const owner = c.owner.kind === 'agent' ? { name: c.owner.name, hue: hueOf(c.owner.id) } : { name: 'Você' }
-  const mutedCount = answer.members.filter(m => m.muted).length
+  const mutedCount = answer.members.filter(silent).length
   const parts = [membersCount(answer.members.length), `dono: ${owner.name}`]
   if (c.closed) parts.push('encerrado')
   return { title: `#${c.name}`, sub: parts.join(' · '), closed: c.closed !== undefined, ownerName: owner.name, ...(c.owner.kind === 'agent' ? { ownerId: c.owner.id } : {}), ...('hue' in owner ? { ownerHue: owner.hue } : {}), mutedCount }
 }
+
+/** A member that does not speak now: muted, deafened, or out of the reserved conversation (the "calados" count). */
+export const silent = (m: Pick<MemberInfo, 'muted' | 'deafened' | 'outside'>): boolean => m.muted || m.deafened === true || m.outside === true
 
 /** How many emblems the folded strip of the narrow composition stacks (the rest is in the count). */
 export const FOLD_MARKS = 4
@@ -453,7 +461,7 @@ export function foldOf(answer: MembersAnswer): Fold {
   const rows = memberRows(answer)
   return {
     count: rows.length,
-    muted: rows.filter(r => r.muted).length,
+    muted: rows.filter(r => r.muted || r.deafened || r.outside).length,
     waiting: rows.filter(r => r.tone === 'wait').length,
     marks: rows.slice(0, FOLD_MARKS).map(r => ({ id: r.id, name: r.name, hue: r.hue, crown: r.crown })),
     label: membersCount(rows.length),

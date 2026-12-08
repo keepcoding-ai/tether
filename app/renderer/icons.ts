@@ -46,6 +46,7 @@ import speakerSlash from '@phosphor-icons/core/assets/regular/speaker-slash.svg'
 import speakerHigh from '@phosphor-icons/core/assets/regular/speaker-high.svg'
 import ear from '@phosphor-icons/core/assets/regular/ear.svg'
 import earSlash from '@phosphor-icons/core/assets/regular/ear-slash.svg'
+import lockKey from '@phosphor-icons/core/assets/regular/lock-key.svg'
 import lock from '@phosphor-icons/core/assets/regular/lock.svg'
 import prohibit from '@phosphor-icons/core/assets/regular/prohibit.svg'
 import globeSimple from '@phosphor-icons/core/assets/regular/globe-simple.svg'
@@ -313,6 +314,7 @@ const SVG = {
   'speaker-high': speakerHigh,
   ear,
   'ear-slash': earSlash,
+  'lock-key': lockKey,
   lock,
   prohibit,
   'globe-simple': globeSimple,

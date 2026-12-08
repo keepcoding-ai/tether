@@ -9,7 +9,7 @@ import type { ChannelSummary, MemberInfo } from '../daemon/requests.ts'
 import { GROUP_IDS, GROUP_LABELS, channelGroupFolds, createGroupFolds, groupChannels, type GroupFolds, type GroupId } from './channel-groups.ts'
 import { isRoomName } from '../rules.ts'
 import { NOTIFY_LABEL, type NotifyLevel } from './notify-rules.ts'
-import { membersCount, type EmblemReader, type MembersAnswer } from './view-model.ts'
+import { membersCount, silent, type EmblemReader, type MembersAnswer } from './view-model.ts'
 
 /** The picker's icon for a channel row, and the icons of the menus (names of app/renderer/icons.ts: the core's table). */
 export const ICON = {
@@ -263,6 +263,30 @@ export const READERS_TEXT = { you: 'Você' } as const
 
 /** Editing and deleting the person's own speech (the pane's menu, the box's edit bar). */
 /** Pinning speeches (the strip over the conversation and the speech's menu). */
+/** The reserved conversation (canais-surdo, step 5): the bar's button, the choice of who hears, the band while it lasts. */
+export const RESERVE_TEXT = {
+  btn: 'Conversa reservada',
+  btnTip: 'Conversar só com parte da sala, sem tirar ninguém',
+  title: 'Conversa reservada',
+  lead: 'Só você e quem você marcar ouvem. Os outros continuam no canal, mas não recebem nem leem nada do que for dito até você encerrar.',
+  pick: 'Quem ouve além de você',
+  deafened: 'surdo',
+  start: 'Iniciar',
+  cancel: 'Cancelar',
+  failed: 'Não foi possível iniciar a conversa reservada',
+  endFailed: 'Não foi possível encerrar a conversa reservada',
+  end: 'Encerrar',
+  endTip: 'Encerrar a conversa reservada: todos voltam a ouvir dali em diante',
+  /** The band while it lasts: "Conversa reservada: só você e bravo ouvem". */
+  band: (heard: readonly string[]): string => `Conversa reservada: só você${heard.length ? ` e ${heard.join(', ')}` : ''} ${heard.length ? 'ouvem' : 'ouve'}`,
+  /** Decision 6: an agent that commands the desk of one who hears may read its screen. */
+  alert: (pairs: ReadonlyArray<{ commander: string; member: string }>): string =>
+    `Atenção: ${pairs.map(p => `${p.commander} comanda a mesa de ${p.member} e pode ler a tela dele`).join('; ')}.`,
+  mark: 'reservada',
+  markTip: 'Dita na conversa reservada: só você e quem ouvia receberam',
+  audienceChanged: 'Quem ouve o canal mudou desde que a tela mostrou. Confira a faixa e mande de novo.',
+} as const
+
 export const PIN_TEXT = {
   pin: 'Fixar mensagem',
   unpin: 'Desafixar',
@@ -480,6 +504,8 @@ export const PANE_TEXT = {
   deafen: 'Ensurdecer',
   undeafen: 'Fazer ouvir de novo',
   deafenFailed: 'Não foi possível mudar se o agente ouve',
+  /** The row's chip of one left out of the reserved conversation: "surdo", and why in its title. */
+  outsideTip: 'fora da conversa reservada até ela terminar',
   remove: 'Tirar do canal',
   /** Title of a member's action: "Calar Nome". */
   on: (verb: string, member: string): string => `${verb} ${member}`,
@@ -607,7 +633,7 @@ export const STAR_TEXT = {
 export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined, view: ChannelMenuView = { membersOpen: false }): ChannelMenuEntry[] {
   const members = answer?.members ?? []
   const count = answer ? members.length : c.members
-  const muted = members.filter(m => m.muted).length
+  const muted = members.filter(silent).length
   const closed = c.closed !== undefined
   const desk = c.desk !== undefined
   const info = [`Dono: ${ownerName(c)}`, membersCount(count), ...(muted > 0 ? [muted === 1 ? '1 calado' : `${muted} calados`] : [])].join(' · ')

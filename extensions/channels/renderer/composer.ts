@@ -10,7 +10,7 @@ import { createHistoryWalker } from './own-history.ts'
 import { addresseesOf, applyPick, filterChannelOptions, filterMentionOptions, HASH_TEXT, listTrigger, mentionToken, type ChannelChoice, type ListTrigger, type MentionOption } from './mentions.ts'
 import { createPollForm, type PollFormSnapshot } from './poll-form.ts'
 import { pollCommand, type PollArgs, type PollMember } from './poll-form-rules.ts'
-import { AMEND_TEXT, amendWhy, MENTION_TEXT } from './texts.ts'
+import { AMEND_TEXT, amendWhy, MENTION_TEXT, RESERVE_TEXT } from './texts.ts'
 import type { FileSource } from '../attachments.ts'
 import { CLIP_TITLE, createAttachBox, type AttachDeps, type AttachSnapshot } from './attach-box.ts'
 import { dropRef, insertRefs } from './file-refs.ts'
@@ -115,6 +115,11 @@ export interface Composer {
   setIdentities(list: readonly (Identity | undefined)[]): void
   /** How many members hear the channel: with none the box is off (its draft is kept), with one or more it is on. */
   setAudience(n: number): void
+  /**
+   * A reserved conversation lasts: a band over the box says who hears, with "Encerrar" (`end`). Undefined takes it away. The
+   * same text twice touches nothing.
+   */
+  setReserved(band: { text: string; end: () => void } | undefined): void
   snapshot(): ComposerSnapshot
   /** Lets go of the field's size observer. */
   dispose(): void
@@ -339,7 +344,18 @@ export function createComposer(opts: ComposerOptions): Composer {
   editX.setAttribute('aria-label', AMEND_TEXT.cancelEdit)
   editX.append(glyph('x'))
   editBar.append(glyph('pencil-simple'), editWho, editX)
-  element.append(...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, ...(compact ? [inline] : [field]), note, error, ...(compact ? [] : [row]), list)
+  // The reserved conversation's band: over everything of the box, hidden while none lasts.
+  const reservedBand = el('div', 'ch-say-reserved')
+  reservedBand.hidden = true
+  reservedBand.setAttribute('role', 'status')
+  const reservedText = el('span', 'ch-say-reserved-t')
+  const reservedEnd = el('button', 'ch-say-reserved-end', RESERVE_TEXT.end)
+  reservedEnd.type = 'button'
+  reservedEnd.title = RESERVE_TEXT.endTip
+  reservedBand.append(glyph('lock-key'), reservedText, reservedEnd)
+  let reservedRun: (() => void) | undefined
+  reservedEnd.addEventListener('click', () => reservedRun?.())
+  element.append(reservedBand, ...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, ...(compact ? [inline] : [field]), note, error, ...(compact ? [] : [row]), list)
 
   let names: readonly string[] = []
   let marks: ReadonlyMap<string, string> = new Map()
@@ -723,6 +739,14 @@ export function createComposer(opts: ComposerOptions): Composer {
       if (next === enabled) return
       enabled = next
       paintEnabled()
+    },
+    setReserved(band) {
+      reservedRun = band?.end
+      const text = band?.text ?? ''
+      if (reservedBand.hidden === (band === undefined) && reservedText.textContent === text) return
+      reservedBand.hidden = band === undefined
+      reservedText.textContent = text
+      element.classList.toggle('reserved', band !== undefined)
     },
     dispose() { sizeRo?.disconnect() },
     snapshot: () => ({
