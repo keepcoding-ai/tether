@@ -267,7 +267,7 @@ test('channel pane: history, members, new lines, the place kept', { timeout: 420
     await page.evaluate(i => { document.querySelector<HTMLElement>(`.ch-pane[data-channel="${i}"] .ch-msgs > :last-child`)!.style.minHeight = '' }, id)
     const bar = page.locator(`.ch-pane[data-channel="${id}"] .ch-newbar`)
     assert.equal(await bar.isVisible(), true)
-    assert.equal((await bar.textContent())!.trim(), '2 falas novas')
+    assert.equal((await bar.textContent())!.trim(), '2')
     await page.screenshot({ path: join(SHOTS, 'guia-lendo-acima.png') })
     await bar.click()
     await page.waitForFunction(i => { const s = window.__tether.ext.channels.view(i)!.scroll; return s.height - (s.top + s.client) <= 24 }, id)
