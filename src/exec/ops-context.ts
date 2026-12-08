@@ -3,8 +3,10 @@
 // in the reply. A new engine registers its reader in `readers`.
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { join } from 'node:path'
-import { claudeGauge, type ContextCompactions, type ContextCursor, type ContextGauge, type ContextReadReply } from '../context/gauge.ts'
+import { claudeGauge, codexGauge, soulGauge, type ContextCompactions, type ContextCursor, type ContextGauge, type ContextReadReply, type SoulStateSnap, type SoulTurnSnap } from '../context/gauge.ts'
 import type { LiveSummary } from '../context/live.ts'
+import { codexHome, findCodexRollout, lastStartSession, noteCodexLineHead, scanCodexRolloutLines } from '../context/codex.ts'
+import { slotEventsPath } from '../core/paths.ts'
 
 /** The least a slice reads from the transcript, whatever the summary took of the budget. */
 const MIN_SLICE = 64 * 1024
@@ -66,55 +68,193 @@ export function scanClaudeLines(data: Buffer, end: number, cur: ContextCursor): 
   }
 }
 
+/** Where a followed file is: bytes consumed (always at a line boundary) and whether a line longer than a slice is being skipped. */
+interface Follow { offset: number; skipping?: boolean }
+
+interface SliceHandler {
+  /** The file shrank or was replaced: forget what was read of it (the position is set back to 0 by the reader). */
+  reset(): void
+  /** The complete lines of `buf[0, end)`. */
+  lines(buf: Buffer, end: number): void
+  /** The first bytes of a line longer than a whole slice, before it is skipped. */
+  head?(head: string): void
+}
+
+/**
+ * One bounded slice of a followed file: at most `want` bytes from `pos.offset`; the complete lines go to the handler and the
+ * position moves to the last line boundary. A line longer than the slice shows only its head and is skipped to its end; a last
+ * line still being written is read whole next time. `done` false: the file has more past this slice.
+ */
+function readSlice(path: string, pos: Follow, want: number, h: SliceHandler): { bytes: number; done: boolean } {
+  let fd: number
+  try { fd = openSync(path, 'r') } catch { return { bytes: 0, done: true } } // not written yet: nothing to scan
+  try {
+    const size = fstatSync(fd).size
+    if (size < pos.offset) { h.reset(); pos.offset = 0; pos.skipping = false } // truncated or replaced
+    const left = size - pos.offset
+    const len = Math.min(want, left)
+    if (len <= 0) return { bytes: 0, done: true }
+    const capped = len < left
+    const buf = Buffer.allocUnsafe(len)
+    const n = readSync(fd, buf, 0, len, pos.offset)
+    let from = 0
+    if (pos.skipping) {
+      const nl = buf.indexOf(NL)
+      if (nl < 0 || nl >= n) from = n
+      else { from = nl + 1; pos.skipping = false }
+    }
+    const lastNl = n > 0 ? buf.lastIndexOf(NL, n - 1) : -1
+    let consumed = from
+    if (lastNl >= from) { h.lines(buf.subarray(from), lastNl - from); consumed = lastNl + 1 }
+    if (consumed === 0 && capped && n > 0) {
+      // No line ends in a full slice: a line longer than the slice. Its head is all a reader may need of it.
+      h.head?.(buf.toString('utf8', 0, Math.min(n, 512)))
+      consumed = n
+      pos.skipping = true
+    }
+    pos.offset += consumed
+    return { bytes: n, done: !capped || n === 0 }
+  } finally {
+    closeSync(fd)
+  }
+}
+
 /** One slice of Claude: the summary (whole, it is small), then at most the rest of the budget of the transcript, from the cursor. */
 function readClaude(slotId: string, home: string, cursor: ContextCursor | null, budgetBytes: number): ContextReadReply {
   const { summary, bytes: summaryBytes } = readSummary(home, slotId)
   const path = summary?.transcript_path || undefined
-  let cur: ContextCursor = cursor && cursor.engine === 'claude' && cursor.path === path ? { ...cursor } : fresh('claude', path)
+  const cur: ContextCursor = cursor && cursor.engine === 'claude' && cursor.path === path ? { ...cursor } : fresh('claude', path)
   let bytes = summaryBytes
   let done = true
   if (path) {
-    let fd: number | undefined
-    try { fd = openSync(path, 'r') } catch { /* not written yet: nothing to scan */ }
-    if (fd !== undefined) {
-      try {
-        const size = fstatSync(fd).size
-        if (size < cur.offset) cur = fresh('claude', path) // truncated or replaced
-        const left = size - cur.offset
-        const want = Math.min(Math.max(MIN_SLICE, budgetBytes - summaryBytes), left)
-        const capped = want < left
-        if (want > 0) {
-          const buf = Buffer.allocUnsafe(want)
-          const n = readSync(fd, buf, 0, want, cur.offset)
-          bytes += n
-          let from = 0
-          if (cur.skipping) {
-            const nl = buf.indexOf(NL)
-            if (nl < 0 || nl >= n) from = n
-            else { from = nl + 1; cur.skipping = false }
-          }
-          const lastNl = buf.lastIndexOf(NL, n - 1)
-          if (lastNl >= from) {
-            scanClaudeLines(buf.subarray(from), lastNl - from, cur)
-            cur.offset += lastNl + 1
-          } else if (capped) {
-            // No line ends in a full slice: a line longer than the slice (or more of one being skipped). Never a marker.
-            cur.offset += n
-            cur.skipping = true
-          } // else: the file ends inside a line still being written; it is read whole next time
-          done = !capped || n === 0
-        }
-      } finally {
-        closeSync(fd)
-      }
-    }
+    const r = readSlice(path, cur, Math.max(MIN_SLICE, budgetBytes - summaryBytes), {
+      reset: () => { Object.assign(cur, fresh('claude', path)); delete cur.awaitingPost; delete cur.model },
+      lines: (buf, end) => scanClaudeLines(buf, end, cur),
+    })
+    bytes += r.bytes
+    done = r.done
   }
   const gauge: ContextGauge = claudeGauge(slotId, summary, cur.compactions, cur.model)
   return { gauge, cursor: cur, done, bytes }
 }
 
+const validSlot = (slotId: string): boolean => !!slotId && !/[\\/]|\.\./.test(slotId)
+
+/**
+ * One slice of Codex. The session is the last `start` of the slot's events file (followed from `eventsOffset`); its rollout is
+ * looked up once per session (the path travels in the cursor) and followed from `offset`. A new session starts the scan over.
+ */
+function readCodex(slotId: string, home: string, cursor: ContextCursor | null, budgetBytes: number): ContextReadReply {
+  let cur: ContextCursor = cursor && cursor.engine === 'codex' ? { ...cursor } : fresh('codex')
+  let bytes = 0
+  let done = true
+  if (validSlot(slotId)) {
+    const events: Follow = { offset: cur.eventsOffset ?? 0 }
+    let session: string | undefined
+    const ev = readSlice(slotEventsPath(home, slotId), events, budgetBytes, {
+      reset: () => { session = undefined; cur = { ...fresh('codex') } },
+      lines: (buf, end) => { const s = lastStartSession(buf, end); if (s) session = s },
+    })
+    bytes += ev.bytes
+    if (session !== undefined && session !== cur.sessionId) cur = { ...fresh('codex'), sessionId: session }
+    cur.eventsOffset = events.offset
+    done = ev.done
+    if (done && cur.sessionId && !cur.path) {
+      const path = findCodexRollout(cur.sessionId, codexHome())
+      if (path) cur.path = path
+    }
+    if (done && cur.path) {
+      const keep = { sessionId: cur.sessionId, eventsOffset: cur.eventsOffset, path: cur.path }
+      const r = readSlice(cur.path, cur, Math.max(MIN_SLICE, budgetBytes - bytes), {
+        reset: () => { for (const k of Object.keys(cur)) delete (cur as unknown as Record<string, unknown>)[k]; Object.assign(cur, fresh('codex', keep.path), keep) },
+        lines: (buf, end) => scanCodexRolloutLines(buf, end, cur),
+        head: (head) => { noteCodexLineHead(head, cur) },
+      })
+      bytes += r.bytes
+      done = r.done
+    }
+  }
+  return { gauge: codexGauge(slotId, cur.usage, cur.compactions, cur.model, cur.sessionId), cursor: cur, done, bytes }
+}
+
+const KIND = Buffer.from('"kind":"')
+const SOUL_KINDS = new Set(['start', 'context', 'context-state'])
+const LEVELS = new Set(['normal', 'warning', 'error'])
+const isObj = (v: unknown): v is Record<string, any> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const fin = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined)
+
+/**
+ * Applies the complete lines of a soul/hands events file to the cursor: a `start` of another session forgets the state; the
+ * last `context-state` and the last `context` of the session are kept, reduced to the numbers the gauge uses. Only lines of
+ * those three kinds are parsed (the kind is found by a byte search, it sits at the head of every line).
+ */
+export function scanSoulLines(data: Buffer, end: number, cur: ContextCursor): void {
+  let start = 0
+  while (start < end) {
+    let stop = data.indexOf(NL, start)
+    if (stop < 0 || stop > end) stop = end
+    const k = data.indexOf(KIND, start)
+    const line = [start, stop] as const
+    start = stop + 1
+    if (k < 0 || k >= line[1]) continue
+    const q = data.indexOf(34, k + KIND.length)
+    if (q < 0 || q >= line[1]) continue
+    const kind = data.toString('utf8', k + KIND.length, q)
+    if (!SOUL_KINDS.has(kind)) continue
+    let o: any
+    try { o = JSON.parse(data.toString('utf8', line[0], line[1])) } catch { continue }
+    if (!isObj(o) || o.kind !== kind || typeof o.sessionId !== 'string') continue
+    if (kind === 'start') {
+      if (o.sessionId !== cur.sessionId) { cur.sessionId = o.sessionId; delete cur.state; delete cur.turn }
+      continue
+    }
+    if (cur.sessionId !== undefined && o.sessionId !== cur.sessionId) continue
+    const ts = iso(o.ts)
+    if (kind === 'context-state') {
+      const st: SoulStateSnap = { sessionId: o.sessionId }
+      if (ts) st.ts = ts
+      const used = fin(o.usedTokens); if (used !== undefined) st.usedTokens = used
+      const win = fin(o.windowTokens); if (win !== undefined) st.windowTokens = win
+      const left = fin(o.percentLeft); if (left !== undefined) st.percentLeft = left
+      if (typeof o.level === 'string' && LEVELS.has(o.level)) st.level = o.level as SoulStateSnap['level']
+      if (typeof o.autoCompact === 'boolean') st.autoCompact = o.autoCompact
+      const buffer = fin(o.autoCompactBufferTokens); if (buffer !== undefined) st.bufferTokens = buffer
+      if (o.compacting === true) st.compacting = true
+      if (isObj(o.compactions)) {
+        const c: ContextCompactions = { count: Math.floor(fin(o.compactions.count) ?? 0) }
+        const lastAt = iso(o.compactions.lastAt); if (lastAt) c.lastAt = lastAt
+        if (o.compactions.sinceStart === true) c.sinceStart = true
+        st.compactions = c
+      }
+      cur.state = st
+    } else if (isObj(o.context)) {
+      const c = o.context
+      const t: SoulTurnSnap = { sessionId: o.sessionId }
+      if (ts) t.ts = ts
+      if (typeof c.model === 'string' && c.model) t.model = c.model
+      const total = fin(c.totalTokens); if (total !== undefined) t.totalTokens = total
+      const max = fin(c.maxTokens); if (max) t.maxTokens = max
+      const pct = fin(c.percentage); if (pct !== undefined) t.percentage = pct
+      const thr = fin(c.autoCompactThreshold); if (thr) t.autoCompactThreshold = thr
+      cur.turn = t
+    }
+  }
+}
+
+/** One slice of a soul or hands slot: its events file (<home>/slots/<id>.jsonl), followed from the cursor. */
+const readSoulEvents = (engine: 'soul' | 'hands') => (slotId: string, home: string, cursor: ContextCursor | null, budgetBytes: number): ContextReadReply => {
+  if (!validSlot(slotId)) return { gauge: soulGauge(slotId, engine, undefined, undefined), cursor: fresh(engine), done: true, bytes: 0 }
+  const path = slotEventsPath(home, slotId)
+  const cur: ContextCursor = cursor && cursor.engine === engine && cursor.path === path ? { ...cursor } : fresh(engine, path)
+  const r = readSlice(path, cur, budgetBytes, {
+    reset: () => { delete cur.sessionId; delete cur.state; delete cur.turn },
+    lines: (buf, end) => scanSoulLines(buf, end, cur),
+  })
+  return { gauge: soulGauge(slotId, engine, cur.state, cur.turn), cursor: cur, done: r.done, bytes: r.bytes }
+}
+
 type Reader = (slotId: string, home: string, cursor: ContextCursor | null, budgetBytes: number) => ContextReadReply
-const readers: Record<string, Reader> = { claude: readClaude }
+const readers: Record<string, Reader> = { claude: readClaude, codex: readCodex, soul: readSoulEvents('soul'), hands: readSoulEvents('hands') }
 
 export const contextOps = {
   contextRead: (engine: string, slotId: string, home: string, cursor: ContextCursor | null, budgetBytes: number): ContextReadReply => {

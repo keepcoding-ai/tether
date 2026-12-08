@@ -7,8 +7,8 @@
 // apart, untranslated, in `engineReported`.
 import type { LiveSummary } from './live.ts'
 
-/** Engines the context service reads in this build. M1: Claude only; codex, soul and hands come in M4. */
-export const CONTEXT_ENGINES = ['claude'] as const
+/** Engines the context service reads in this build (M1: Claude; M4: codex, soul and hands). */
+export const CONTEXT_ENGINES = ['claude', 'codex', 'soul', 'hands'] as const
 export type ContextEngine = (typeof CONTEXT_ENGINES)[number]
 export const isContextEngine = (kind: string): kind is ContextEngine => (CONTEXT_ENGINES as readonly string[]).includes(kind)
 
@@ -102,6 +102,150 @@ export function claudeGauge(slotId: string, summary: LiveSummary | undefined, co
   return g
 }
 
+// ---------- codex ----------
+
+/** Tokens Codex treats as always present; its footer takes them off both sides (codex-rs protocol.rs, percent_of_context_window_remaining). */
+export const CODEX_BASELINE_TOKENS = 12_000
+
+/** The percent left as the Codex footer shows it (integer), so the difference with the ruler can be explained. */
+export function codexLeftPercent(usedTokens: number, windowTokens: number): number {
+  if (windowTokens <= CODEX_BASELINE_TOKENS) return 0
+  const effective = windowTokens - CODEX_BASELINE_TOKENS
+  const used = Math.max(0, usedTokens - CODEX_BASELINE_TOKENS)
+  return Math.round(Math.min(100, Math.max(0, (Math.max(0, effective - used) / effective) * 100)))
+}
+
+/** What the rollout told of the window on its last `token_count` (and `task_started`). */
+export interface CodexUsageSnap {
+  /** last_token_usage.total_tokens: what occupies the window now. */
+  usedTokens?: number
+  /** model_context_window. */
+  windowTokens?: number
+  /** ISO time of the last usage line. */
+  at?: string
+}
+
+/**
+ * Codex: the last usage of the session's rollout. `usedTokens` is the raw total of the last request (no baseline);
+ * `engineReported.leftPercent` is the footer's figure. No auto-compact threshold (it lives in config.toml and in the model's
+ * defaults, not in the rollout). `compactions` counts the rollout's `compacted` items over the whole session.
+ */
+export function codexGauge(slotId: string, usage: CodexUsageSnap | undefined, compactions: ContextCompactions | undefined, model: string | undefined, sessionId: string | undefined): ContextGauge {
+  const g: ContextGauge = { slotId, engine: 'codex', freshness: 'unknown', source: 'rollout', rev: 0 }
+  if (model) g.model = model
+  if (sessionId) g.sessionId = sessionId
+  if (compactions && compactions.count > 0) g.compactions = compactions
+  if (!usage || (usage.usedTokens === undefined && !usage.at)) return g
+  const usedTokens = pos(usage.usedTokens)
+  const windowTokens = pos(usage.windowTokens) || undefined
+  const r = ruler(usedTokens, windowTokens)
+  g.freshness = 'last-response'
+  if (usedTokens !== undefined) g.usedTokens = usedTokens
+  if (windowTokens !== undefined) g.windowTokens = windowTokens
+  if (r) {
+    g.usedPercent = r.usedPercent
+    g.leftPercent = r.leftPercent
+    const left = codexLeftPercent(usedTokens!, windowTokens!)
+    g.engineReported = { leftPercent: left }
+    if (Math.abs(100 - left - r.usedPercent) > DISCREPANCY_POINTS) g.discrepancy = true
+  }
+  if (usage.at) g.measuredAt = usage.at
+  return g
+}
+
+// ---------- soul and hands ----------
+
+/** The last `kind:"context-state"` line of the session (soul-cli M3), reduced. The token fields are absent from old servers. */
+export interface SoulStateSnap {
+  ts?: string
+  sessionId?: string
+  usedTokens?: number
+  windowTokens?: number
+  percentLeft?: number
+  level?: 'normal' | 'warning' | 'error'
+  autoCompact?: boolean
+  bufferTokens?: number
+  compacting?: boolean
+  compactions?: ContextCompactions
+}
+
+/** The last `kind:"context"` line of the session (end of turn, open, after /compact), reduced to the few numbers the gauge uses. */
+export interface SoulTurnSnap {
+  ts?: string
+  sessionId?: string
+  model?: string
+  totalTokens?: number
+  maxTokens?: number
+  /** Used percent, as the engine reports it. */
+  percentage?: number
+  autoCompactThreshold?: number
+}
+
+function autoCompactOf(enabled: boolean, thresholdTokens: number | undefined, windowTokens: number | undefined, usedPercent: number | undefined): NonNullable<ContextGauge['autoCompact']> {
+  const a: NonNullable<ContextGauge['autoCompact']> = { enabled }
+  if (thresholdTokens !== undefined && thresholdTokens > 0) {
+    a.thresholdTokens = thresholdTokens
+    if (windowTokens) {
+      a.thresholdPercent = round1((thresholdTokens / windowTokens) * 100)
+      if (usedPercent !== undefined) a.untilPercent = Math.max(0, round1(a.thresholdPercent - usedPercent))
+    }
+  }
+  return a
+}
+
+/**
+ * soul and hands (one shape, two engines): the last `context-state` of the session when there is one (`live`), else the last
+ * `context` (`last-turn`). Without tokens in the state (old server), the window comes from the last `context` and the used
+ * tokens from the engine's percent left, as Claude falls back on its own figure. `untilPercent` = threshold - used, in points.
+ */
+export function soulGauge(slotId: string, engine: string, state: SoulStateSnap | undefined, turn: SoulTurnSnap | undefined): ContextGauge {
+  const g: ContextGauge = { slotId, engine, freshness: 'unknown', source: 'events:context-state', rev: 0 }
+  if (turn?.model) g.model = turn.model
+  if (state) {
+    const windowTokens = pos(state.windowTokens) || pos(turn?.maxTokens) || undefined
+    const left = pos(state.percentLeft)
+    const usedTokens = pos(state.usedTokens) ?? (windowTokens !== undefined && left !== undefined ? Math.round((windowTokens * (100 - left)) / 100) : undefined)
+    const r = ruler(usedTokens, windowTokens)
+    g.freshness = 'live'
+    if (usedTokens !== undefined) g.usedTokens = usedTokens
+    if (windowTokens !== undefined) g.windowTokens = windowTokens
+    if (r) { g.usedPercent = r.usedPercent; g.leftPercent = r.leftPercent }
+    if (left !== undefined) {
+      g.engineReported = { leftPercent: left }
+      if (r && Math.abs(100 - left - r.usedPercent) > DISCREPANCY_POINTS) g.discrepancy = true
+    }
+    if (state.autoCompact !== undefined) {
+      const buffer = pos(state.bufferTokens)
+      const threshold = windowTokens !== undefined && buffer !== undefined && buffer < windowTokens ? windowTokens - buffer : undefined
+      g.autoCompact = autoCompactOf(state.autoCompact, threshold, windowTokens, r?.usedPercent)
+    }
+    if (state.level) g.level = state.level
+    if (state.compactions) g.compactions = state.compactions
+    if (state.compacting) g.compacting = true
+    if (state.sessionId) g.sessionId = state.sessionId
+    if (state.ts) g.measuredAt = state.ts
+    return g
+  }
+  if (!turn) return g
+  g.source = 'events:context'
+  g.freshness = 'last-turn'
+  const windowTokens = pos(turn.maxTokens) || undefined
+  const usedTokens = pos(turn.totalTokens)
+  const r = ruler(usedTokens, windowTokens)
+  if (usedTokens !== undefined) g.usedTokens = usedTokens
+  if (windowTokens !== undefined) g.windowTokens = windowTokens
+  if (r) { g.usedPercent = r.usedPercent; g.leftPercent = r.leftPercent }
+  const pct = pos(turn.percentage)
+  if (pct !== undefined) {
+    g.engineReported = { usedPercent: pct }
+    if (r && Math.abs(pct - r.usedPercent) > DISCREPANCY_POINTS) g.discrepancy = true
+  }
+  if (turn.autoCompactThreshold !== undefined) g.autoCompact = autoCompactOf(true, turn.autoCompactThreshold, windowTokens, r?.usedPercent)
+  if (turn.sessionId) g.sessionId = turn.sessionId
+  if (turn.ts) g.measuredAt = turn.ts
+  return g
+}
+
 /**
  * What one engine's read carries from slice to slice and from event to event, kept by the service in memory (a few hundred
  * bytes per slot) and sent back with the next `contextRead`: the worker keeps no state, a respawned worker loses nothing.
@@ -119,6 +263,15 @@ export interface ContextCursor {
   awaitingPost?: boolean
   /** The last model seen in the transcript (fallback when the summary has none). */
   model?: string
+  /** codex, soul, hands: the session whose lines count (the last `start` of the slot's events file). */
+  sessionId?: string
+  /** codex: bytes of the slot's events file consumed looking for `start` lines (`offset` follows the rollout). */
+  eventsOffset?: number
+  /** codex: the last usage of the rollout. */
+  usage?: CodexUsageSnap
+  /** soul/hands: the last `context-state` and `context` of the session. */
+  state?: SoulStateSnap
+  turn?: SoulTurnSnap
 }
 
 export interface ContextReadReply {
