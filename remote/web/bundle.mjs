@@ -43,9 +43,21 @@ const XTERM_PATCHES = [
 ]
 const XTERM_MODULE = /node_modules[\\/]@xterm[\\/]xterm[\\/]lib[\\/]xterm\.mjs$/
 
+// The terminal's script reaches sheet.ts only for `openSheet` (peek-link-view); sheet.ts's pickers draw agents through
+// agent-identity.ts, which pulls the app's icon set. The terminal never calls them, so there they are an empty stub.
+const IDENTITY_STUB = `const no = () => { throw new Error('agent-identity is not part of the terminal script') }
+export const identityMark = no, identityOf = no, letterSquare = no
+`
+const IDENTITY_MODULE = resolve(root, 'app', 'renderer', 'agent-identity.ts')
+
 const xtermLite = {
   name: 'xterm-lite',
   setup(b) {
+    b.onResolve({ filter: /agent-identity\.ts$/ }, (args) => {
+      if (!args.path.startsWith('.') || resolve(args.resolveDir, args.path) !== IDENTITY_MODULE) return undefined
+      return { path: 'agent-identity-stub', namespace: 'stub' }
+    })
+    b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: IDENTITY_STUB, loader: 'js' }))
     b.onLoad({ filter: XTERM_MODULE }, async (args) => {
       let text = await readFile(args.path, 'utf8')
       for (const p of XTERM_PATCHES) {
