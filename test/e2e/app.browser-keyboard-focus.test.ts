@@ -183,6 +183,7 @@ test('browser: a click on a field of the page gives it the keyboard, the field i
     // The app's window on top, inside the screen; its handle.
     const appHwnd = await app.evaluate(({ BrowserWindow }) => {
       const w = BrowserWindow.getAllWindows().find(x => !x.isDestroyed() && x.isVisible()) ?? BrowserWindow.getAllWindows()[0]
+      if (!w) throw new Error('the app has no window')
       w.setBounds({ x: 40, y: 40, width: 1100, height: 700 })
       w.show()
       w.setAlwaysOnTop(true, 'screen-saver')
