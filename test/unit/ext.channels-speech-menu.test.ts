@@ -18,7 +18,7 @@ const input = (over: Partial<SpeechMenuInput> = {}): SpeechMenuInput => ({
 const calls: string[] = []
 const acts: SpeechActs = {
   react: e => calls.push(`react ${e}`), reactOther: () => calls.push('other'), reply: () => calls.push('reply'), copyLink: () => calls.push('link'),
-  pin: on => calls.push(`pin ${on}`), copyText: () => calls.push('text'), copyMarkdown: () => calls.push('md'), edit: () => calls.push('edit'), fix: () => calls.push('fix'), remove: () => calls.push('remove'),
+  pin: on => calls.push(`pin ${on}`), copyText: () => calls.push('text'), copyMarkdown: () => calls.push('md'), edit: () => calls.push('edit'), fix: () => calls.push('fix'), remove: () => calls.push('remove'), share: id => calls.push(`share ${id}`),
 }
 const rows = (over: Partial<SpeechMenuInput> = {}): ContextMenuRow[] => speechRows(input(over), acts)
 const items = (list: readonly ContextMenuRow[]): ContextMenuItem[] => list.filter((r): r is ContextMenuItem => r !== 'sep' && !('heading' in r))
@@ -157,4 +157,18 @@ test('"Outro emoji…" wears the smiley icon, a name the core icon registry know
   assert.equal(other.icon, 'smiley')
   const registry = readFileSync(new URL('../../app/renderer/icons.ts', import.meta.url), 'utf8')
   assert.match(registry, /^\s+smiley,$/m)
+})
+
+test('Compartilhar com…: a submenu of the members in the app menu, each row shares with that member, never pinned', () => {
+  const list = rows({ shareWith: [{ id: 'B', name: 'bravo' }, { id: 'C', name: 'charlie' }] })
+  const group = items(list).find(i => i.id === SPEECH_ID.shareGroup)
+  assert.ok(group, 'the group is there')
+  const members = items(group.children ?? [])
+  assert.deepEqual(members.map(m => m.label), ['bravo', 'charlie'])
+  assert.ok(members.every(m => m.dynamic === true && m.pin === undefined))
+  calls.length = 0
+  members[1]!.run()
+  assert.deepEqual(calls, ['share C'])
+  assert.equal(items(rows({ shareWith: [] })).some(i => i.id === SPEECH_ID.shareGroup), false, 'no member: no group')
+  assert.equal(items(rows({ shareWith: [{ id: 'B', name: 'bravo' }], nested: false })).some(i => i.id === SPEECH_ID.shareGroup), false, 'a host without submenus: none')
 })

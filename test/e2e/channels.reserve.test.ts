@@ -2,7 +2,8 @@
 // fake `claude` agents (test/fixtures/channels/agent-live.cjs, the rig of channels.deafen.test.ts) and one `app` client as the
 // person. She reserves the conversation with B; A (the owner) and C are left out and told nothing. A secret phrase said by her
 // and by B reaches B (marked `reserved`) and never A nor C: not their screen, stream, inbox or read; their say is refused
-// `reserved`. At the end, the next delivery each one gets carries the gap and no word of what was said.
+// `reserved`. At the end, the next delivery each one gets carries the gap and no word of what was said. Then the person shares her
+// secret speech with C (step 6): C gets it marked `shared_by`, reads it and the reactions on it, and the neighbor stays `unknown-line`.
 // Run alone: node --test --test-concurrency=1 test/e2e/channels.reserve.test.ts
 // Never touches the person's tether: home and pipe are the test's, every process is killed by pid + identity (test/kill.ts).
 import { test, after } from 'node:test'
@@ -297,4 +298,28 @@ test('channels reserve: the secret reaches only who hears, marked reserved; who 
   assert.ok((await rig.mcp(C, 'say', { canal: 'sala', text: 'voltei' })).ok)
   const person = await rig.ask('history', { channel: CH })
   assert.ok(person.lines.some((l: { body: string; reserved?: boolean }) => l.body.includes(SECRET) && l.reserved === true), 'the person sees every line, marked')
+
+  // ---- share (step 6): the person shares her secret speech with C; C reads only it and its reactions, the neighbor stays unknown ----
+  const shared = person.lines.find((l: { body: string }) => l.body === `${SECRET} da pessoa`) as { seq: number }
+  const neighbor = person.lines.find((l: { body: string }) => l.body === `${SECRET} do ouvinte`) as { seq: number }
+  assert.ok(shared && neighbor, 'both secret speeches are in the record')
+  assert.ok((await rig.mcp(B, 'react', { canal: 'sala', seq: shared.seq, reaction: 'agree' })).ok)
+  assert.ok((await rig.mcp(B, 'react', { canal: 'sala', seq: neighbor.seq, reaction: 'seen' })).ok)
+  await assert.rejects(rig.ask('share', { channel: CH, agent: C, from: shared.seq }, rig.client), (e: unknown) => e instanceof DaemonError && (e.code as string) === 'not-moderator')
+  const share = await rig.ask('share', { channel: CH, agent: C, from: shared.seq })
+  assert.equal(share.delivered, 1)
+  const gotShared = await rig.waitFor('C gets the shared speech', () => rig.notes(C).find((n) => n.content.startsWith(`${SECRET} da pessoa`)))
+  assert.ok(gotShared.meta.shared_by, 'the delivery says who shared it')
+  assert.ok(!rig.notes(C).some((n) => n.content.includes(`${SECRET} do ouvinte`)), 'the neighbor is never delivered')
+  const readC = await rig.cli(C, 'read', 'sala', '--since', '0', '--limit', '200')
+  assert.ok(readC.ok, JSON.stringify(readC))
+  const textC = JSON.stringify(readC.data)
+  assert.ok(textC.includes(`${SECRET} da pessoa`), 'C reads the shared speech')
+  const lineC = (readC.data.lines as Array<{ seq: number; reactions?: unknown }>).find((l) => l.seq === shared.seq)
+  assert.ok(lineC && JSON.stringify(lineC.reactions ?? '').includes(NAME_B), `and the reaction on it: ${JSON.stringify(lineC)}`)
+  assert.ok(!textC.includes(`${SECRET} do ouvinte`), 'never the neighbor')
+  const onNeighbor = await rig.mcp(C, 'react', { canal: 'sala', seq: neighbor.seq, reaction: 'seen' })
+  assert.equal(onNeighbor.code, 'unknown-line', JSON.stringify(onNeighbor))
+  const record = await rig.ask('history', { channel: CH })
+  assert.ok(record.lines.some((l: { seq: number; event?: { type: string } }) => l.seq === share.seq && l.event?.type === 'share'), 'one line in the channel says it')
 })
