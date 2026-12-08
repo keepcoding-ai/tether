@@ -150,7 +150,7 @@ import { ExtensionsPanel, extensionsTab, type ExtensionsHost } from './extension
 import { type EmblemHost, emblemOfPanel, initEmblems, openEmblemMenu, openHueMenu, slotIdentityChanged } from './tab-emblems.ts'
 import { IDENTITY_ICONS, IDENTITY_IDS, IDENTITY_LABELS, identityKinds, withIdentityBlock, type IdentityKind } from './identity-menu-rules.ts'
 import { chosenHueOf, emblemIdOf, emblemParam, planEmblemMigration } from './slot-identity-rules.ts'
-import { identityOf, markOf, rowSeals, slotRowInput } from './agent-identity.ts'
+import { agentRowOf, identityOf, markOf, rowSeals, slotRowInput } from './agent-identity.ts'
 import { tabListAttention, tabListRowOf } from './agent-row-rules.ts'
 import { letterOf } from './agent-identity-rules.ts'
 import { extensionRows } from './extensions-list.ts'
@@ -792,6 +792,11 @@ function setupDock(): void {
     sleepMenu: (entries, x, y, wake, opener) => showContextMenu(x, y, [{ heading: 'Mesas hibernadas' }, ...entries.map(e => ({ id: dynamicRowId('desk.wake', e.id), dynamic: true, icon: 'sun' as const, label: `Despertar ${e.name}`, run: () => wake(e.id) }))], opener),
     overflowMenu: (entries, x, y, pick, opener) => showContextMenu(x, y, entries.map(e => ({ id: dynamicRowId('desk.go', e.id), dynamic: true, icon: 'cards' as const, label: e.attention > 0 ? `${e.name} (${e.attention})` : e.name, ...overflowSealsTrail(e.seals), run: () => pick(e.id) })), opener),
     hint: position => shortcutHint(`desk.go.${position}`),
+    owner: (slotId, name) => {
+      const s = slots.get(slotId)
+      const row = s ? slotRowInput(s, profileExtensionsOf, { ...(name ? { name } : {}), asleep: asleepPanes.has(slotId) }) : undefined
+      return { identity: row ? agentRowOf(row, Date.now()).identity : identityOf({ kind: 'shell', name: name ?? slotId, seed: slotId, emblem: emblemOfPanel(slotId) }), row }
+    },
     move: (id, to) => desks.move(id, to),
     goToPill: id => {
       const target = fixedPills().find(t => t.id === id)
