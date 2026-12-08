@@ -80,7 +80,7 @@ interface Mounted {
 const STRIP = '.sb-strip'
 
 /** Where a pointer down or an Esc does not take the focus from a float pad: menus, lists and dialogs it may have opened. */
-const FLOAT_KEEPS = '[role="menu"], [role="listbox"], dialog[open], .peek, .quick-menu'
+const FLOAT_KEEPS = '[role="menu"], [role="listbox"], dialog[open], .peek, .quick-menu, .sb-gear-menu'
 /** Esc belongs to what is being typed in or run (terminal, editor, inputs, open dialogs): pads take it only from their chrome. */
 const ESC_OWNERS = 'input, textarea, select, [contenteditable="true"], .xterm, .monaco-editor, .md-editor, dialog[open], [role="dialog"]:not([hidden])'
 
@@ -607,7 +607,7 @@ export class SideBars {
     b.className = 'sb-gear'
     b.title = 'Configurar pranchetas'
     b.setAttribute('aria-label', 'Configurar pranchetas')
-    b.setAttribute('aria-haspopup', 'menu')
+    b.setAttribute('aria-haspopup', 'dialog')
     b.append(icon('gear-six'))
     b.addEventListener('mousedown', ev => ev.preventDefault())
     b.addEventListener('click', () => { if (this.gearMenu?.side === side) this.closeGearMenu(); else this.openGearMenu(side) })
@@ -622,7 +622,9 @@ export class SideBars {
     const el = document.createElement('div')
     el.className = 'sb-gear-menu'
     el.dataset.side = side
-    el.setAttribute('role', 'menu')
+    // A settings popover (each pad's Fixa/Flutua radios and a reset), not an action menu: role dialog, like the other popovers.
+    el.setAttribute('role', 'dialog')
+    el.setAttribute('aria-label', 'Configurar pranchetas')
     el.style.bottom = `${Math.max(4, vh - r.bottom)}px`
     if (side === 'left') el.style.left = `${r.right + 6}px`
     else el.style.right = `${vw - r.left + 6}px`
@@ -676,13 +678,15 @@ export class SideBars {
     const seg = (lit: PadMode | undefined, set: (m: PadMode) => void): HTMLElement => {
       const s = document.createElement('div')
       s.className = 'sgm-seg'
+      s.setAttribute('role', 'radiogroup')
+      s.setAttribute('aria-label', 'Modo')
       for (const [m, label] of [['sticky', 'Fixa'], ['float', 'Flutua']] as const) {
         const b = document.createElement('button')
         b.type = 'button'
         b.className = `sgm-${m}${lit === m ? ' sel' : ''}`
         b.dataset.mode = m
         b.textContent = label
-        b.setAttribute('role', 'menuitemradio')
+        b.setAttribute('role', 'radio')
         b.setAttribute('aria-checked', String(lit === m))
         b.addEventListener('click', () => set(m))
         s.append(b)
@@ -698,7 +702,7 @@ export class SideBars {
       return r
     })
     const reset = row('sgm-reset', 'arrow-counter-clockwise', 'Restaurar padrão de fábrica')
-    reset.setAttribute('role', 'menuitem')
+    reset.setAttribute('role', 'button')
     reset.tabIndex = 0
     reset.addEventListener('click', () => this.factoryReset(side))
     el.replaceChildren(head, allRow, ...rows, reset)
