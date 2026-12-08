@@ -78,5 +78,6 @@ describe('"Chamar agente…" from afar', () => {
     assert.equal(doneText('unmute', 'obra', 'conferente'), 'conferente tem a voz de volta em #obra.')
     assert.equal(doneText('close', 'obra'), '#obra encerrado.')
     assert.equal(doneText('rename', 'obra', 'canteiro'), '#obra agora é #canteiro.')
+    assert.equal(doneText('give', 'obra', 'conferente'), '#obra agora é de conferente.')
   })
 })

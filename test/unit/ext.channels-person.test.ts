@@ -10,7 +10,7 @@ import { EXT_WRITES, REMOTE_EXT_PAIRS } from '../../src/remoted/reach.ts'
 
 type Handler = (args: unknown, ctx: unknown) => Promise<unknown>
 const PERSON = ['say', 'react', 'vote', 'poll', 'seen'] as const
-const MANAGE = ['create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'rename', 'poll-close'] as const
+const MANAGE = ['create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'rename', 'give', 'poll-close'] as const
 const code = (c: string) => (e: unknown): boolean => (e as { code?: string }).code === c
 
 const ARGS: Record<string, unknown> = {
@@ -20,7 +20,7 @@ const ARGS: Record<string, unknown> = {
   poll: { channel: 'c1', question: 'vamos?', options: ['sim', 'não'] },
   seen: { channel: 'c1', seq: 4 },
   create: { name: 'x' }, join: { channel: 'c1', agent: 'a1' }, remove: { channel: 'c1', agent: 'a1' }, mute: { channel: 'c1', agent: 'a1' },
-  unmute: { channel: 'c1', agent: 'a1' }, close: { channel: 'c1' }, reopen: { channel: 'c1' }, rename: { channel: 'c1', name: 'novo' }, 'poll-close': { channel: 'c1', poll: 2 },
+  unmute: { channel: 'c1', agent: 'a1' }, close: { channel: 'c1' }, reopen: { channel: 'c1' }, rename: { channel: 'c1', name: 'novo' }, give: { channel: 'c1', to: 'a1' }, 'poll-close': { channel: 'c1', poll: 2 },
 }
 
 function bench() {
@@ -39,7 +39,7 @@ function bench() {
     remove: rec('remove', { ok: true, channel: ch }), mute: rec('mute', { ok: true, channel: ch, changed: true }),
     unmute: rec('unmute', { ok: true, channel: ch, changed: true }), close: rec('close', { ok: true, channel: ch }),
     amend: rec('amend', { ok: true, changed: true, line: { seq: 11 }, target: { seq: 7 } }),
-    reopen: rec('reopen', { ok: true, channel: ch }), rename: rec('rename', { ok: true, channel: ch, changed: true, was: 'antes' }), pollClose: rec('pollClose', { ok: true, result: {}, line: { at: 't' } }),
+    reopen: rec('reopen', { ok: true, channel: ch }), rename: rec('rename', { ok: true, channel: ch, changed: true, was: 'antes' }), give: rec('give', { ok: true, channel: ch, changed: true }), pollClose: rec('pollClose', { ok: true, result: {}, line: { at: 't' } }),
   }
   const handlers = new Map<string, Handler>()
   const api = { requests: { handle: (name: string, fn: Handler) => { handlers.set(name, fn); return { dispose: () => {} } } } }
@@ -98,6 +98,14 @@ describe('channels requests: the person talks from afar', () => {
       assert.deepEqual(strip(remote.args), strip(app.args).map((a) => (a && typeof a === 'object' && Object.keys(a).length === 0 ? undefined : a)), remote.verb)
     }
     b.done()
+  })
+
+  test('give is the gesture of the person, in the app or from afar; nobody else', async () => {
+    const b = bench()
+    await b.handlers.get('give')!({ channel: 'c1', to: 'a1' }, { client: 'app' })
+    await b.handlers.get('give')!({ channel: 'c1', to: 'user' }, { client: 'remote' })
+    assert.deepEqual(b.calls, [{ verb: 'give', who: USER, args: ['c1', 'a1', {}] }, { verb: 'give', who: USER, args: ['c1', 'user', { fromAfar: true }] }])
+    for (const client of ['cli', 'test']) await assert.rejects(b.handlers.get('give')!({ channel: 'c1', to: 'a1' }, { client }), code('not-moderator'), client)
   })
 
   test('rename is the gesture of the person, in the app or from afar (a pair of EXT_WRITES); nobody else', async () => {

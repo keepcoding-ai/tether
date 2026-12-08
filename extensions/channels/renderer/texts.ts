@@ -27,6 +27,8 @@ export const PICK = {
   close: { title: 'Encerrar que canal?', placeholder: 'Buscar canal', empty: 'Não há canais abertos para encerrar.' },
   reopen: { title: 'Reabrir que canal?', placeholder: 'Buscar canal', empty: 'Não há canais encerrados para reabrir.' },
   rename: { title: 'Renomear que canal?', placeholder: 'Buscar canal', empty: 'Não há canais abertos para renomear.' },
+  give: { title: 'Dar que canal?', placeholder: 'Buscar canal', empty: 'Não há canais abertos para dar.' },
+  agentGive: (channel: string) => ({ title: `Dar #${channel} a quem?`, placeholder: 'Buscar agente', empty: 'Não há guia de agente aberta. Abra um agente numa mesa e ele aparece aqui.' }),
   agentJoin: (channel: string, noAgents = false) => ({
     title: `Chamar para #${channel}`, placeholder: 'Buscar agente',
     empty: noAgents ? 'Não há guia de agente aberta. Abra um agente numa mesa e ele aparece aqui.' : 'Nenhum agente fora do canal.',
@@ -206,6 +208,20 @@ export function joinItems(agents: readonly AgentChoice[], inside: ReadonlySet<st
   const down = out.filter(stopped).map((a, i) => ({ a, i }))
   const byDesk = (x: { a: AgentChoice; i: number }, y: { a: AgentChoice; i: number }): number => rank(x.a) - rank(y.a) || x.i - y.i
   return [...live.sort(byDesk), ...down.sort(byDesk)].map(x => row(x.a))
+}
+
+/** The person's own row in the give list: taking the channel back. The value is `user`, as the daemon reads it. */
+export const GIVE_SELF = 'user'
+
+/**
+ * The give's list: "Você" first (the person takes the channel back; not offered when it is hers already), then every agent pane
+ * but the owner, the ones already in the channel marked "no canal" (any other joins in the same act).
+ */
+export function giveItems(agents: readonly AgentChoice[], members: ReadonlySet<string>, ownerId: string | undefined, deskId: string | undefined, emblemOf?: EmblemReader, ctx: JoinContext = {}): PickItem<string>[] {
+  const rows = joinItems(agents, new Set(ownerId === undefined ? [] : [ownerId]), deskId, emblemOf, ctx)
+    .map(r => (members.has(r.value) ? { ...r, detail: [...(r.detail ? [r.detail] : []), 'no canal'].join(' · ') } : r))
+  const self: PickItem<string> = { value: GIVE_SELF, label: 'Você', letter: 'V', hue: hueOf(GIVE_SELF), detail: 'a pessoa retoma o canal' }
+  return ownerId === undefined ? rows : [self, ...rows]
 }
 
 /** Which of the members a gesture offers. */
@@ -478,6 +494,8 @@ export const PANE_TEXT = {
   mute: 'Calar',
   unmute: 'Devolver a voz',
   remove: 'Tirar do canal',
+  /** The member's menu row that gives the channel to him. */
+  makeOwner: 'Tornar dono',
   /** Title of a member's action: "Calar Nome". */
   on: (verb: string, member: string): string => `${verb} ${member}`,
   talkTo: (member: string): string => `Falar com ${member}`,
@@ -503,7 +521,7 @@ export const memberOfText = (n: number): string => (n === 1 ? 'membro de 1 canal
 export type MemberMenuEntry =
   | { heading: string }
   | 'sep'
-  | { id: 'mute' | 'unmute' | 'remove' | 'talk' | 'go' | 'peek' | 'identity' | 'copy'; icon: string; label: string; hint?: string; danger?: boolean; /** The app's preset for the member bar: the row is pinned as an icon until the person says otherwise. */ pin?: 'icon' }
+  | { id: 'mute' | 'unmute' | 'remove' | 'give' | 'talk' | 'go' | 'peek' | 'identity' | 'copy'; icon: string; label: string; hint?: string; danger?: boolean; /** The app's preset for the member bar: the row is pinned as an icon until the person says otherwise. */ pin?: 'icon' }
 
 const goRows = (noDesk = false): MemberMenuEntry[] => noDesk
   ? [{ id: 'peek', icon: 'eye', label: PANE_TEXT.peekTab, hint: PANE_TEXT.goHint }, { id: 'identity', icon: 'tag', label: '' }]
@@ -523,7 +541,7 @@ export function agentNameMenu(name: string, noDesk = false): MemberMenuEntry[] {
 }
 
 /** `noDesk`: the agent has no pane (a live session outside any desk): the way to it is the peek card alone. */
-export interface MemberMenuInput { name: string; owner: boolean; muted: boolean; fromDesk: boolean; noDesk?: boolean }
+export interface MemberMenuInput { name: string; owner: boolean; muted: boolean; fromDesk: boolean; noDesk?: boolean; /** The channel can be given (open, not a desk's) and this member is not its owner already. */ give?: boolean }
 
 /**
  * The member's menu (plan 2.6), also the menu of the agent's name wherever it shows: who it is, the way to its pane (go, peek), then
@@ -536,6 +554,7 @@ export function memberMenu(m: MemberMenuInput): MemberMenuEntry[] {
     ...goRows(m.noDesk === true),
     'sep',
     { id: 'talk', icon: ICON.channel, label: PANE_TEXT.talkTo(m.name) },
+    ...(m.give === true && !m.owner ? [{ id: 'give' as const, icon: 'crown-simple', label: PANE_TEXT.makeOwner }] : []),
     m.muted
       ? { id: 'unmute', icon: ICON.unmute, label: PANE_TEXT.unmute, pin: 'icon' }
       : { id: 'mute', icon: ICON.mute, label: PANE_TEXT.mute, pin: 'icon' },
@@ -554,17 +573,17 @@ export function memberBarEntries(m: MemberMenuInput): MemberMenuEntry[] {
 
 /** The stable menu-row id of each row of the member's menu; mute and unmute are one toggle, so one id in both states. */
 export const MEMBER_MENU_ROW_ID: Record<Exclude<MemberMenuEntry, 'sep' | { heading: string }>['id'], string> = {
-  talk: 'channels.talk', mute: 'channels.mute', unmute: 'channels.mute', remove: 'channels.remove',
+  talk: 'channels.talk', give: 'channels.give-member', mute: 'channels.mute', unmute: 'channels.mute', remove: 'channels.remove',
   go: 'channels.go-tab', peek: 'channels.peek-tab', identity: 'channels.identity', copy: 'channels.copy-pane-link',
 }
 
-export type ChannelMenuId = 'join' | 'members' | 'toEnd' | 'star' | 'notifyAll' | 'notifyMine' | 'notifyOff' | 'mute' | 'unmute' | 'remove' | 'poll' | 'link' | 'channelLink' | 'move' | 'rename' | 'closePane' | 'close' | 'reopen'
+export type ChannelMenuId = 'join' | 'members' | 'toEnd' | 'star' | 'notifyAll' | 'notifyMine' | 'notifyOff' | 'mute' | 'unmute' | 'remove' | 'poll' | 'link' | 'channelLink' | 'move' | 'rename' | 'give' | 'closePane' | 'close' | 'reopen'
 
 /** The stable menu-row id of each row of the channel's menu (a row that runs a command of the extension has its id). */
 export const CHANNEL_MENU_ROW_ID: Record<ChannelMenuId, string> = {
   join: 'channels.join', members: 'channels.members', toEnd: 'channels.to-end', star: 'channels.star', notifyAll: 'channels.notify-all', notifyMine: 'channels.notify-mine', notifyOff: 'channels.notify-off', mute: 'channels.mute',
   unmute: 'channels.unmute', remove: 'channels.remove', poll: 'channels.poll', link: 'channels.copy-pane-link',
-  channelLink: 'channels.copy-channel-link', move: 'channels.move', rename: 'channels.rename', closePane: 'channels.close-pane', close: 'channels.close', reopen: 'channels.reopen',
+  channelLink: 'channels.copy-channel-link', move: 'channels.move', rename: 'channels.rename', give: 'channels.give', closePane: 'channels.close-pane', close: 'channels.close', reopen: 'channels.reopen',
 }
 
 /** A row of the channel's menu: an act the pane runs (`id`), a line of information, or a separator. */
@@ -629,6 +648,7 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
     { id: 'channelLink', icon: 'link', label: 'Copiar link do canal', group: 'folder' },
     { id: 'move', icon: 'arrow-square-out', label: 'Mover…' },
     ...(closed ? [] : [{ id: 'rename' as const, icon: 'pencil-simple', label: MENU.rename }]),
+    ...(closed || desk ? [] : [{ id: 'give' as const, icon: 'crown-simple', label: MENU.give }]),
     { id: 'closePane', icon: 'x', label: 'Fechar painel' })
   if (!desk) rows.push('sep', closed ? { id: 'reopen', icon: ICON.reopen, label: MENU.reopen } : { id: 'close', icon: ICON.close, label: MENU.close, danger: true })
   return rows
@@ -641,6 +661,7 @@ export const MENU = {
   close: 'Encerrar canal…',
   reopen: 'Reabrir canal',
   rename: 'Renomear canal…',
+  give: 'Dar canal…',
 } as const
 
 /** The words of the "@" list in the speaking box. */

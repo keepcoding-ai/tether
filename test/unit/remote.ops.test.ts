@@ -57,6 +57,7 @@ describe('remote operations registry', () => {
       [0x0211, 'channels.poll-close', 'channels', 'unlocked', true, true],
       [0x0212, 'channels.star', 'channels', 'unlocked', true, true],
       [0x0213, 'channels.rename', 'channels', 'unlocked', true, true],
+      [0x0214, 'channels.give', 'channels', 'unlocked', true, true],
       [0x0300, 'regency.tree', 'regency:read', 'unlocked', false, false],
       [0x0400, 'agents.stop', 'manage:agents', 'unlocked', true, true],
       [0x0401, 'agents.start', 'manage:agents', 'unlocked', true, true],
@@ -143,7 +144,7 @@ describe('remote operations registry', () => {
   test('only lines triggered by the person are gestures; the one exception to E-8 is declared on its line', () => {
     assert.deepEqual(OPS.filter(l => l.gesture).map(l => l.name), [
       'uv.assert', 'uv.register', 'device.revoke-self', 'session.lock', 'attention.push-on', 'attention.push-off', 'channels.say', 'channels.react', 'channels.vote', 'channels.poll', 'channels.upload-cancel',
-      'channels.create', 'channels.join', 'channels.remove', 'channels.mute', 'channels.unmute', 'channels.close', 'channels.reopen', 'channels.poll-close', 'channels.star', 'channels.rename',
+      'channels.create', 'channels.join', 'channels.remove', 'channels.mute', 'channels.unmute', 'channels.close', 'channels.reopen', 'channels.poll-close', 'channels.star', 'channels.rename', 'channels.give',
       'agents.stop', 'agents.start', 'agents.restart', 'agents.rename', 'agents.forget', 'ronda.set', 'ronda.off',
       'procs.start', 'procs.stop', 'procs.stop-force', 'procs.restart', 'procs.restart-force', 'procs.use', 'procs.release', 'procs.forget', 'procs.forget-force', 'procs.new',
       'desks.hibernate', 'desks.wake', 'desks.create', 'desks.rename', 'desks.color', 'desks.close',

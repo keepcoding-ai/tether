@@ -27,6 +27,7 @@ export const CMD = {
   close: 'channels.close',
   reopen: 'channels.reopen',
   rename: 'channels.rename',
+  give: 'channels.give',
 } as const
 
 /** The top bar icon (`contributes.status`), never renamed. */
@@ -52,6 +53,7 @@ export const manifest: ExtensionManifest = {
       { command: CMD.close, title: 'Encerrar canal…', category: CATEGORY, icon: 'prohibit' },
       { command: CMD.reopen, title: 'Reabrir canal…', category: CATEGORY, icon: 'arrow-counter-clockwise' },
       { command: CMD.rename, title: 'Renomear canal', category: CATEGORY, icon: 'pencil-simple' },
+      { command: CMD.give, title: 'Dar canal…', category: CATEGORY, icon: 'crown-simple' },
     ],
     status: [{ id: STATUS_ID, icon: 'chats-circle', order: 60 }],
     paneTypes: [{

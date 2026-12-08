@@ -2166,7 +2166,7 @@ export function createChannelViews(host: ChannelHost) {
         star: () => { if (star) void this.starChannel(!star.on) },
         notifyAll: () => host.notify?.set(channel, 'all'), notifyMine: () => host.notify?.set(channel, 'mine'), notifyOff: () => host.notify?.set(channel, 'off'),
         poll: () => this.openPollForm(),
-        mute: ask(CMD.mute), unmute: ask(CMD.unmute), remove: ask(CMD.remove), close: ask(CMD.close), reopen: ask(CMD.reopen), rename: ask(CMD.rename),
+        mute: ask(CMD.mute), unmute: ask(CMD.unmute), remove: ask(CMD.remove), close: ask(CMD.close), reopen: ask(CMD.reopen), rename: ask(CMD.rename), give: ask(CMD.give),
         link: () => host.copyLink(paneId),
         channelLink: () => host.writeClipboard(channelUrl(channel)),
         move: () => host.movePane(paneId),
@@ -2182,7 +2182,7 @@ export function createChannelViews(host: ChannelHost) {
       // From afar there is no tab (no channel link to open one) and closing the channel is there only when the host says so.
       const omit = (id: ChannelMenuId): boolean => EMBED_OMITS.has(id) || (id === 'members' && this.membersHost !== undefined)
         || (!tabs && id === 'channelLink') || (!tabs && id === 'close' && host.manageAfar?.()?.close !== true)
-        || (!tabs && id === 'rename' && !host.manageAfar?.())
+        || (!tabs && (id === 'rename' || id === 'give') && !host.manageAfar?.())
       return entries.flatMap((e): ContextMenuRow[] => {
         if (e === 'sep' || 'heading' in e) return [rowOf(e)]
         if (omit(e.id)) return []
@@ -3322,11 +3322,16 @@ export function createChannelViews(host: ChannelHost) {
       if (this.noMembers()) this.joinBtn?.focus()
     }
 
+    /** The channel can be given: open and not a desk's (the desk's owner is the desk's). */
+    private mayGive(): boolean {
+      return !this.isClosed() && this.answer?.channel.desk === undefined
+    }
+
     /** The member's menu (plan 2.6) at page coordinates; `act` is the stop it was opened from (where the focus comes back to). */
     private openMemberMenu(m: MemberRow, x: number, y: number, act = 'more'): void {
       this.markReturn(m.id, act)
       this.side.querySelector(`.ch-mrow[data-member="${CSS.escape(m.id)}"] .ch-mmore`)?.setAttribute('aria-expanded', 'true')
-      this.showAgentMenu(m.id, memberMenu({ name: m.name, owner: m.crown, muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk }), x, y, m, act !== 'more')
+      this.showAgentMenu(m.id, memberMenu({ name: m.name, owner: m.crown, muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk, give: this.mayGive() }), x, y, m, act !== 'more')
     }
 
     /**
@@ -3335,7 +3340,7 @@ export function createChannelViews(host: ChannelHost) {
      */
     private openNameMenu(id: string, name: string, x: number, y: number): void {
       const m = this.isClosed() || !this.answer ? undefined : memberRows(this.answer, undefined, noDesk).find(r => r.id === id)
-      this.showAgentMenu(id, m ? memberMenu({ name: m.name, owner: m.crown, muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk }) : agentNameMenu(name, noDesk(id)), x, y, m)
+      this.showAgentMenu(id, m ? memberMenu({ name: m.name, owner: m.crown, muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk, give: this.mayGive() }) : agentNameMenu(name, noDesk(id)), x, y, m)
     }
 
     private showAgentMenu(id: string, entries: MemberMenuEntry[], x: number, y: number, m?: MemberRow, strip = true): void {
@@ -3347,6 +3352,7 @@ export function createChannelViews(host: ChannelHost) {
           mute: () => this.memberAct('mute', id),
           unmute: () => this.memberAct('unmute', id),
           remove: () => this.memberAct('remove', id),
+          give: () => { void host.run(CMD.give, { channel: this.channelId, agent: id }) },
           talk: () => this.composer.address(m.name),
         } : {}),
       }

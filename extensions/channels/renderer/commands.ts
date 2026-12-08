@@ -7,7 +7,7 @@ import type { ChannelSummary } from '../daemon/requests.ts'
 import { CHANNEL_PANE_PREFIX, CMD, channelIdOfPane } from '../manifest.ts'
 import { paneStateOf, type PaneStateFacts } from '../../../app/shared/pane-state.ts'
 import {
-  NAME_PICK, PICK, RENAME_NAME_PICK, renameRow, agentLabel, channelPick, closeDialog, createRow, failedDialog, findChannel, joinItems, joinResultDialog, memberItems, muteDialog, openGroupFolds, pickFolds, removeDialog, reopenDialog,
+  NAME_PICK, PICK, GIVE_SELF, giveItems, RENAME_NAME_PICK, renameRow, agentLabel, channelPick, closeDialog, createRow, failedDialog, findChannel, joinItems, joinResultDialog, memberItems, muteDialog, openGroupFolds, pickFolds, removeDialog, reopenDialog,
   type JoinOutcome, type MemberText,
   type AgentChoice, type ChannelScope, type MemberGesture,
 } from './texts.ts'
@@ -316,6 +316,31 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     await dir.refresh().catch(() => {})
   }
 
+  // ---------- give ----------
+
+  async function give(arg: ChannelArg): Promise<void> {
+    const ch = await channelFor(arg, 'common-open', PICK.give, 'Dar canal', activeChannel())
+    if (!ch) return
+    let to = arg.agent !== undefined ? (arg.agent === GIVE_SELF ? GIVE_SELF : agentId(arg.agent)) : undefined
+    if (to === undefined) {
+      const text = PICK.agentGive(ch.name)
+      to = await ui.pick.list<string>({
+        title: text.title, placeholder: text.placeholder, emptyText: text.empty,
+        items: async () => {
+          const a = await membersOf(ch.id)
+          const desks = ui.desks.list().map(d => ({ id: d.id, asleep: d.asleep }))
+          const panes = new Map<string, PaneStateFacts>()
+          for (const d of ui.desks.tree().desks) for (const p of d.panes) panes.set(p.id, { attention: p.attention, busy: p.busy, asleep: p.asleep, exited: p.exited })
+          const ownerId = a.channel.owner.kind === 'agent' ? a.channel.owner.id : undefined
+          return giveItems(agents(), new Set(a.members.map(m => m.id)), ownerId, ui.desks.activeId(), id => ui.panes.personEmblem(id), { desks, panes })
+        },
+      })
+    }
+    if (to === undefined) return
+    await act('Dar canal', 'give', { channel: ch.id, to })
+    await dir.refresh().catch(() => {})
+  }
+
   // ---------- rename ----------
 
   async function rename(arg: ChannelArg): Promise<void> {
@@ -333,7 +358,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     [CMD.open, open], [CMD.create, create],
     [CMD.join, a => gesture('join', a)], [CMD.remove, a => gesture('remove', a)],
     [CMD.mute, a => gesture('mute', a)], [CMD.unmute, a => gesture('unmute', a)],
-    [CMD.close, close], [CMD.reopen, reopen], [CMD.rename, rename],
+    [CMD.close, close], [CMD.reopen, reopen], [CMD.rename, rename], [CMD.give, give],
   ]
   // Run inside a channel's pane, a command without `channel` acts on that channel (no "which channel?" step).
   const activeChannel = (): string | undefined => {

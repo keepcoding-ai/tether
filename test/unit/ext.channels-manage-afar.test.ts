@@ -69,6 +69,7 @@ describe('channels: the person manages from afar, and the system line says so', 
     await ask('close', { channel: id }, 'remote'); await marked('close')
     await ask('reopen', { channel: id }, 'remote'); await marked('reopen')
     await ask('rename', { channel: id, name: 'longe-novo' }, 'remote'); await marked('rename')
+    await ask('give', { channel: id, to: 'A' }, 'remote'); await marked('give')
     // What the agents got of a marked line is its text, the mark with it.
     assert.ok(delivered.some((m) => m.kind === 'notice' && m.body.includes(AFAR_MARK)))
   })
