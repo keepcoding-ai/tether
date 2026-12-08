@@ -104,6 +104,20 @@ export interface ChannelStore {
   /** Takes `agent` out of `removed` (the pane left the desk). */
   clearRemoved(id: ChannelId, agent: AgentId): Promise<Done<{ channel: Channel; changed: boolean }>>
   mute(id: ChannelId, agent: AgentId, by: Who): Promise<Done<{ channel: Channel; changed: boolean }>>
+  /**
+   * The person puts `agent` out of the conversation: its open window [from, last] joins its spans in audience.json first, then
+   * `deafened` is written. `muted` is left as it is. `changed: false` and nothing written when it already was.
+   */
+  deafen(id: ChannelId, agent: AgentId, by: Who): Promise<Done<{ channel: Channel; changed: boolean }>>
+  /**
+   * `agent` hears again: a new window opens after the last line (`from`), `deafened` goes. `was`: the deafening that ended (its
+   * `since` and the results it held), absent when it was not deafened (`changed: false`, nothing written).
+   */
+  undeafen(id: ChannelId, agent: AgentId): Promise<Done<{ channel: Channel; changed: boolean; was?: NonNullable<Member['deafened']> }>>
+  /** The close line `line` of a poll of `agent`, kept in its `deafened.results` until it hears; nothing when it is not deafened. */
+  holdResult(id: ChannelId, agent: AgentId, line: number): Promise<Done<{ channel: Channel }>>
+  /** Takes `agent` out of the `asked` of the open polls `seqs` (its request was cancelled in the queue): it is asked again later. */
+  unask(id: ChannelId, agent: AgentId, seqs: readonly number[]): Promise<Done<{ channel: Channel }>>
   unmute(id: ChannelId, agent: AgentId): Promise<Done<{ channel: Channel; changed: boolean }>>
   close(id: ChannelId, by: Who): Promise<Done<{ channel: Channel; changed: boolean }>>
   /** `name-taken` when another open channel has the name meanwhile. */
@@ -603,6 +617,64 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       m.muted = { since: stamp(), by }
       await persist()
       return { ok: true, channel: ch, changed: true }
+    },
+
+    async deafen(id, agent, by) {
+      const ch = need(id)
+      if (!ch) return failure('unknown-channel')
+      const m = Object.hasOwn(ch.members, agent) ? ch.members[agent] : undefined
+      if (!m) return failure('not-member')
+      if (m.deafened) return { ok: true, channel: ch, changed: false }
+      // The window closes before the mark: closeWindow writes nothing for a deafened member (its window is already closed).
+      await closeWindow(id, agent, m)
+      if (!Object.hasOwn(ch.members, agent) || ch.members[agent] !== m) return failure('not-member')
+      if (m.deafened) return { ok: true, channel: ch, changed: false }
+      m.deafened = { since: stamp(), by }
+      await persist()
+      return { ok: true, channel: ch, changed: true }
+    },
+
+    async undeafen(id, agent) {
+      const ch = need(id)
+      if (!ch) return failure('unknown-channel')
+      if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
+      if (!ch.members[agent]!.deafened) return { ok: true, channel: ch, changed: false }
+      // What was said while it was out stays out: its new window opens after the last line.
+      const from = (await lane(id, () => lastOf(id))) + 1
+      const m = Object.hasOwn(ch.members, agent) ? ch.members[agent] : undefined
+      if (!m) return failure('not-member')
+      const was = m.deafened
+      if (!was) return { ok: true, channel: ch, changed: false }
+      delete m.deafened
+      m.from = from
+      await persist()
+      return { ok: true, channel: ch, changed: true, was }
+    },
+
+    async holdResult(id, agent, line) {
+      const ch = need(id)
+      if (!ch) return failure('unknown-channel')
+      const d = Object.hasOwn(ch.members, agent) ? ch.members[agent]!.deafened : undefined
+      if (!d) return { ok: true, channel: ch }
+      d.results = [...(d.results ?? []).filter((s) => s !== line), line]
+      await persist()
+      return { ok: true, channel: ch }
+    },
+
+    async unask(id, agent, seqs) {
+      const ch = need(id)
+      if (!ch) return failure('unknown-channel')
+      let changed = false
+      for (const seq of seqs) {
+        const poll = ch.polls?.[String(seq)]
+        if (!poll?.asked || !Object.hasOwn(poll.asked, agent)) continue
+        const { [agent]: _gone, ...rest } = poll.asked
+        if (Object.keys(rest).length) poll.asked = rest
+        else delete poll.asked
+        changed = true
+      }
+      if (changed) await persist()
+      return { ok: true, channel: ch }
     },
 
     async unmute(id, agent) {

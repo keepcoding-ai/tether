@@ -100,8 +100,12 @@ export interface Member {
    * it was removed) are not here but in `<home>/channels/<id>/audience.json` (the store's `audience`).
    */
   from?: number
-  /** Deafened by the person: still a member, hears nothing now (`hears`). Its open window is closed while this lasts. */
-  deafened?: { since: string; by: Who }
+  /**
+   * Deafened by the person: still a member, hears nothing now (`hears`). Its open window is closed while this lasts; it does
+   * not speak, react, vote, open or close a poll, nor command the channel (`deafened`). `results`: the close lines (seq) of
+   * its own polls that closed meanwhile, delivered when it hears again.
+   */
+  deafened?: { since: string; by: Who; results?: number[] }
 }
 
 /** Where a member's read cursor stands (the page's `readers` and the `read` event's `reads` are lists of these). */
@@ -213,9 +217,9 @@ export interface PollVote { poll: number; option: number; reason?: string }
 export type PollClosedBy = 'all-voted' | 'timeout' | 'author' | 'channel-closed'
 /**
  * Why one called has no vote: it did not answer, its process does not run, its desk sleeps, the person has its pane (the
- * request waited in the queue), or it is no longer in the channel.
+ * request waited in the queue), it is no longer in the channel, or the person put it out of the conversation (deafened).
  */
-export type PollMissingWhy = 'no-answer' | 'stopped' | 'asleep' | 'with-user' | 'left'
+export type PollMissingWhy = 'no-answer' | 'stopped' | 'asleep' | 'with-user' | 'left' | 'deafened'
 
 export interface PollTally { option: number; text: string; voters: Array<PollPerson & { reason?: string }> }
 
@@ -317,14 +321,17 @@ export function parseVoteOption(options: readonly string[], vote: unknown): numb
   return i >= 0 ? i + 1 : undefined
 }
 
-/** Whether `p` calls `who`: named in `to`, and still in the channel (the person always is). The author is never called. */
+/**
+ * Whether `p` calls `who`: named in `to`, and still in the channel hearing it (the person always is). The author is never
+ * called; a deafened member is not called while it lasts (it does not hold `allVoted`), and is called again when it hears.
+ */
 export function isCalled(ch: Channel, p: OpenPoll, who: Who): boolean {
   // An agent author is never called; the person who opens a poll may include herself ("incluir você") and then votes by the card.
   if ((who === p.author.id && who !== USER) || !p.to.some((t) => t.id === who)) return false
-  return who === USER || isMember(ch, who)
+  return who === USER || hears(ch, who)
 }
 
-/** Those `p` still calls: who left the channel no longer counts. */
+/** Those `p` still calls: who left the channel, or is deafened, does not count. */
 export function stillCalled(ch: Channel, p: OpenPoll): PollPerson[] {
   return p.to.filter((t) => isCalled(ch, p, t.id))
 }
@@ -344,7 +351,7 @@ export function owedPolls(ch: Channel, who: Who): OpenPoll[] {
  * speaks (a member not muted). Who owes a vote in the channel votes first. `opensLastHour`: how many `who` opened there in the
  * last hour.
  */
-export function pollOpenRefusal(who: Who, ch: Channel, opensLastHour: number): 'closed' | 'not-member' | 'muted' | 'vote-first' | 'limit' | 'slow-down' | undefined {
+export function pollOpenRefusal(who: Who, ch: Channel, opensLastHour: number): 'closed' | 'not-member' | 'deafened' | 'muted' | 'vote-first' | 'limit' | 'slow-down' | undefined {
   const say = sayRefusal(who, ch)
   if (say) return say
   if (owedPolls(ch, who).length) return 'vote-first'
@@ -380,7 +387,7 @@ export function votersText(tally: readonly PollTally[]): string {
 }
 
 export const MISSING_TEXT: Record<PollMissingWhy, string> = {
-  'no-answer': 'não respondeu', stopped: 'parado', asleep: 'mesa hibernando', 'with-user': 'com a pessoa', left: 'saiu do canal',
+  'no-answer': 'não respondeu', stopped: 'parado', asleep: 'mesa hibernando', 'with-user': 'com a pessoa', left: 'saiu do canal', deafened: 'fora da conversa',
 }
 
 /** `sem resposta 2: bancada (parado), nic (não respondeu)`, '' when nobody is missing. */
@@ -400,11 +407,11 @@ export function closedByText(r: Pick<PollResult, 'by' | 'closer' | 'away'>): str
 
 /**
  * The result of `p` closing now. `whyOf` says why one called has no vote (the caller knows who runs); who left the channel is
- * `left` without asking.
+ * `left`, and who is deafened `deafened`, without asking.
  */
 export function pollResult(ch: Channel, p: OpenPoll, how: Pick<PollResult, 'by' | 'closer' | 'away'>, whyOf: (id: Who) => PollMissingWhy): PollResult {
   const missing = p.to.filter((t) => t.id !== p.author.id && !Object.hasOwn(p.votes, t.id))
-    .map((t) => ({ id: t.id, name: t.name, why: isCalled(ch, p, t.id) ? whyOf(t.id) : 'left' as const }))
+    .map((t) => ({ id: t.id, name: t.name, why: isCalled(ch, p, t.id) ? whyOf(t.id) : isDeafened(ch, t.id) ? 'deafened' as const : 'left' as const }))
   return { poll: p.seq, by: how.by, ...(how.closer ? { closer: how.closer } : {}), ...(how.away ? { away: true as const } : {}), tally: pollTally(p), missing }
 }
 
@@ -586,11 +593,12 @@ export function parseReaction(text: unknown): Reaction | undefined {
   return sense ? { emoji: sense.emoji, name: sense.name } : { emoji: t }
 }
 
-/** Why `who` may not react in the channel, or undefined when it may. The person reacts in every open channel; a muted member only with the five. */
-export function reactRefusal(who: Who, ch: Channel, reaction?: Reaction): 'closed' | 'not-member' | 'muted' | undefined {
+/** Why `who` may not react in the channel, or undefined when it may. The person reacts in every open channel; a deafened member never; a muted member only with the five. */
+export function reactRefusal(who: Who, ch: Channel, reaction?: Reaction): 'closed' | 'not-member' | 'deafened' | 'muted' | undefined {
   if (ch.closed) return 'closed'
   if (isModerator(who)) return undefined
   if (!isMember(ch, who)) return 'not-member'
+  if (isDeafened(ch, who)) return 'deafened'
   if (reaction && reaction.name === undefined && isMuted(ch, who)) return 'muted'
   return undefined
 }
@@ -728,6 +736,11 @@ export function isMuted(ch: Channel, id: AgentId): boolean {
   return isMember(ch, id) && ch.members[id]!.muted !== undefined
 }
 
+/** A member the person put out of the conversation (`Member.deafened`): it hears nothing, says nothing, commands nothing. */
+export function isDeafened(ch: Pick<Channel, 'members'>, id: Who): boolean {
+  return id !== USER && Object.hasOwn(ch.members, id) && ch.members[id]!.deafened !== undefined
+}
+
 export function isDeskChannel(ch: Channel): boolean {
   return ch.desk !== undefined
 }
@@ -761,9 +774,26 @@ export function endsOwnership(ch: Channel, id: AgentId): boolean {
   return agentOwnerOf(ch) === id
 }
 
-/** Who may join another agent, remove, mute, unmute and close: the owner and the moderator. Says nothing about open or closed. */
+/** Who may join another agent, remove, mute, unmute and close: the owner (while it hears) and the moderator. Says nothing about open or closed. */
 export function mayModerate(who: Who, ch: Channel): boolean {
-  return isModerator(who) || agentOwnerOf(ch) === who
+  return moderateRefusal(who, ch) === undefined
+}
+
+/** Why `who` may not command the channel: not its owner, or an owner the person deafened (it commands again when it hears). */
+export function moderateRefusal(who: Who, ch: Channel): 'not-owner' | 'deafened' | undefined {
+  if (isModerator(who)) return undefined
+  if (agentOwnerOf(ch) !== who) return 'not-owner'
+  return isDeafened(ch, who) ? 'deafened' : undefined
+}
+
+/**
+ * Why `who` may not deafen or bring back `agent`, or undefined when it may: only the person (v1), on a member of an open
+ * channel. Never an agent, the owner and the deafened one included.
+ */
+export function deafenRefusal(who: Who, ch: Channel, agent: AgentId): 'closed' | 'not-moderator' | 'not-member' | undefined {
+  if (!isModerator(who)) return 'not-moderator'
+  if (ch.closed) return 'closed'
+  return isMember(ch, agent) ? undefined : 'not-member'
 }
 
 /** Every channel, open or closed, is readable by every agent, member or not, and by the person. */
@@ -876,10 +906,11 @@ export function windowsOf(agent: AgentId, ch: Pick<Channel, 'members'>, closed: 
 }
 
 /** Why `who` may not speak in the channel, or undefined when it may. The moderator speaks in every open channel; a muted member hears only. */
-export function sayRefusal(who: Who, ch: Channel): 'closed' | 'not-member' | 'muted' | undefined {
+export function sayRefusal(who: Who, ch: Channel): 'closed' | 'not-member' | 'deafened' | 'muted' | undefined {
   if (ch.closed) return 'closed'
   if (isModerator(who)) return undefined
   if (!isMember(ch, who)) return 'not-member'
+  if (isDeafened(ch, who)) return 'deafened'
   if (isMuted(ch, who)) return 'muted'
   return undefined
 }
@@ -892,11 +923,11 @@ export function maySay(who: Who, ch: Channel): boolean {
  * Why `who` may not join `agent` (itself when absent) to the channel, or undefined when it may. An agent joins itself to any
  * open channel it was not removed from; joining another, a removed one included, takes the owner or the moderator.
  */
-export function joinRefusal(who: Who, ch: Channel, agent?: AgentId): 'closed' | 'not-owner' | 'removed' | undefined {
+export function joinRefusal(who: Who, ch: Channel, agent?: AgentId): 'closed' | 'not-owner' | 'deafened' | 'removed' | undefined {
   if (ch.closed) return 'closed'
   const self = agent === undefined || agent === who
   if (self && !isModerator(who)) return isRemoved(ch, who) ? 'removed' : undefined
-  return mayModerate(who, ch) ? undefined : 'not-owner'
+  return moderateRefusal(who, ch)
 }
 
 /** The desk brings this pane of its desk into the desk channel: not already a member and not removed from it. */
@@ -905,10 +936,10 @@ export function joinsByDesk(ch: Channel, id: AgentId): boolean {
 }
 
 /** Why `who` may not close the channel, or undefined when it may. A desk channel is never closed by hand ('desk'): it follows its desk. */
-export function closeRefusal(who: Who, ch: Channel): 'desk' | 'closed' | 'not-owner' | undefined {
+export function closeRefusal(who: Who, ch: Channel): 'desk' | 'closed' | 'not-owner' | 'deafened' | undefined {
   if (isDeskChannel(ch)) return 'desk'
   if (ch.closed) return 'closed'
-  return mayModerate(who, ch) ? undefined : 'not-owner'
+  return moderateRefusal(who, ch)
 }
 
 /**
@@ -916,19 +947,19 @@ export function closeRefusal(who: Who, ch: Channel): 'desk' | 'closed' | 'not-ow
  * closed) or the moderator. A desk channel is never reopened by hand ('desk', the moderator included): it reopens with its
  * desk getting an owner again.
  */
-export function reopenRefusal(who: Who, ch: Channel): 'desk' | 'not-closed' | 'not-owner' | undefined {
+export function reopenRefusal(who: Who, ch: Channel): 'desk' | 'not-closed' | 'not-owner' | 'deafened' | undefined {
   if (isDeskChannel(ch)) return 'desk'
   if (!ch.closed) return 'not-closed'
-  return mayModerate(who, ch) ? undefined : 'not-owner'
+  return moderateRefusal(who, ch)
 }
 
 /**
  * Why `who` may not rename the channel, or undefined when it may: the owner or the moderator, on an open channel. A desk
  * channel is renamed too (its name is not its desk's; the title follows the desk).
  */
-export function renameRefusal(who: Who, ch: Channel): 'closed' | 'not-owner' | undefined {
+export function renameRefusal(who: Who, ch: Channel): 'closed' | 'not-owner' | 'deafened' | undefined {
   if (ch.closed) return 'closed'
-  return mayModerate(who, ch) ? undefined : 'not-owner'
+  return moderateRefusal(who, ch)
 }
 
 /** The role of `who` in the channel: the moderator (the person), the owner, a member, or none. */
