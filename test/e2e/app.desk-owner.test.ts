@@ -123,8 +123,8 @@ test('desk owner: the emblem alone, the state badge, the card on hover and focus
     await emblem.click({ button: 'right' })
     await page.locator('#ctx-menu li').first().waitFor()
   } finally {
-    if (app) await killElectron(app)
+    if (app) await killElectron(app, root).catch(() => {})
     await daemon.close()
-    removeHome(home)
+    await removeHome(home)
   }
 })
