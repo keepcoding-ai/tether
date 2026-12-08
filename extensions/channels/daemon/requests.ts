@@ -16,7 +16,8 @@ import { DoorError } from '../../../src/daemon/door/port.ts'
 import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
-import { pinViewOf, readersOf, REACTION_WINDOW, sumReactions, USER, type Channel, type PinView, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
+import { deskOwnerFeed, type DeskOwnerFeed } from '../../for-agents/desk-owners.ts'
+import { isOutOfReserve, pinViewOf, readersOf, REACTION_WINDOW, sumReactions, USER, type Channel, type PinView, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
 import { refusalText, type FileRefusal } from '../attachments.ts'
 import { TO_PERSON, type Channels, type Outcome } from './fanout.ts'
 import { onlyRemoteUploads, parseSources } from './files.ts'
@@ -49,6 +50,10 @@ export interface ChannelSummary {
   linked?: true
   /** The person's star (a favourite). Absent: none. */
   starred?: true
+  /** A reserved conversation lasts: since when and who hears it besides the person (agent ids). Absent: none. */
+  reserved?: { since: string; heard: string[] }
+  /** `Channel.audRev` (0 when absent): the person's speech in a reserved conversation carries it back. Absent: 0. */
+  audRev?: number
 }
 
 export interface MemberInfo {
@@ -57,6 +62,13 @@ export interface MemberInfo {
   muted: boolean
   /** Out of the conversation (the person deafened it): it hears nothing until she calls it back. Absent: it hears. */
   deafened?: boolean
+  /** Left out of the reserved conversation that lasts (and not deafened on its own): it hears again when it ends. */
+  outside?: true
+  /**
+   * The agent that commands the desk this member's pane is in (for-agents), when it is another agent: it may read this pane's
+   * screen, so what this member hears in a reserved conversation may reach it (decision 6, the alert of the reserve).
+   */
+  commander?: { id: string; name: string }
   since: string
   by: string
   alive: boolean
@@ -72,6 +84,8 @@ export function summaryOf(ch: Channel): ChannelSummary {
     id: ch.id, name: ch.name, title: ch.title, ...(ch.desk !== undefined ? { desk: ch.desk } : {}),
     owner: ch.owner, ...(ch.ownerEnded ? { ownerEnded: ch.ownerEnded } : {}), ...(ch.closed ? { closed: ch.closed } : {}),
     ...(ch.starred === true ? { starred: true as const } : {}),
+    ...(ch.reserved ? { reserved: { since: ch.reserved.since, heard: [...ch.reserved.heard] } } : {}),
+    ...(ch.audRev ? { audRev: ch.audRev } : {}),
     members: Object.keys(ch.members).length, seenByUser: ch.seenByUser, createdAt: ch.createdAt,
   }
 }
@@ -145,11 +159,11 @@ async function pollsOf(c: Channels, ch: Channel, lines: readonly Line[], near: r
 }
 
 /** A member as a page carries it: the id, the name, whether it is muted and whether it is out of the conversation (the `members` request has the rest). */
-export interface PageMember { id: string; name: string; muted?: true; deafened?: true }
+export interface PageMember { id: string; name: string; muted?: true; deafened?: true; outside?: true }
 
 /** The members of a channel now, in the order they joined, with the names the channel shows. */
 export function pageMembersOf(c: Pick<Channels, 'nameOf'>, ch: Channel): PageMember[] {
-  return Object.entries(ch.members).map(([id, m]) => ({ id, name: c.nameOf(id), ...(m.muted !== undefined ? { muted: true as const } : {}), ...(m.deafened !== undefined ? { deafened: true as const } : {}) }))
+  return Object.entries(ch.members).map(([id, m]) => ({ id, name: c.nameOf(id), ...(m.muted !== undefined ? { muted: true as const } : {}), ...(m.deafened !== undefined ? { deafened: true as const } : {}), ...(isOutOfReserve(ch, id) ? { outside: true as const } : {}) }))
 }
 
 const refuse =(code: string, message: string): DoorError => new DoorError(code as ErrorCode, message)
@@ -179,7 +193,9 @@ const names = (a: Record<string, unknown>, key: string): string[] | undefined =>
 }
 
 /** Registers the requests; they wait for `ready` (the record opens once tetherd owns its pipe). */
-export function registerChannelRequests(api: RequestsApi, ready: Promise<Channels>, delayMs = SEEN_DELAY_MS, afarCaps = new AfarCaps()): IDisposable[] {
+export function registerChannelRequests(
+  api: RequestsApi, ready: Promise<Channels>, delayMs = SEEN_DELAY_MS, afarCaps = new AfarCaps(), deskOwners: Pick<DeskOwnerFeed, 'get'> = deskOwnerFeed,
+): IDisposable[] {
   /** The channels made from afar that still exist, for the live ceiling of `afarCaps` (memory: at most that ceiling of ids). */
   const afarMade = new AfarMade()
   let timer: NodeJS.Timeout | undefined
@@ -226,7 +242,11 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
         const alive = slot !== undefined && slotIsLive(slot)
         const d = alive ? undefined : api.desks?.deskOf(id)
         const asleep = d !== undefined && (d.asleep === true || d.panes.some((p) => p.id === id && p.asleep === true))
-        return { id, name: c.nameOf(id), muted: m.muted !== undefined, ...(m.deafened !== undefined ? { deafened: true } : {}), since: m.since, by: m.by, alive, path: alive ? api.delivery.routeOf(id) : 'away', ...(asleep ? { asleep: true as const } : {}) }
+        // Who commands the desk of its pane (one map read and one feed read per member: no scan).
+        const home = api.desks?.deskOf(id)
+        const fact = home ? deskOwners.get(home.id) : undefined
+        const commander = fact && !fact.ended && fact.owner !== id ? { id: fact.owner, name: c.nameOf(fact.owner) } : undefined
+        return { id, name: c.nameOf(id), muted: m.muted !== undefined, ...(m.deafened !== undefined ? { deafened: true } : {}), ...(isOutOfReserve(ch, id) ? { outside: true as const } : {}), ...(commander ? { commander } : {}), since: m.since, by: m.by, alive, path: alive ? api.delivery.routeOf(id) : 'away', ...(asleep ? { asleep: true as const } : {}) }
       })
       return { channel: summaryOf(ch), members, removed: ch.removed ?? [] }
     }],
@@ -316,7 +336,8 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
       if (ctx.client === 'remote' && files.length > 0 && !(await onlyRemoteUploads(c.store.filesDir(ch.id), files)))
         throw refuse('bad-request', 'de longe, só vão arquivos enviados para este canal')
       const body = text(a, 'text', files.length > 0)
-      const r = await c.say(USER, ch.id, { body, ...(to ? { to } : {}), ...(reply !== undefined ? { replyTo: reply } : {}), ...(files.length ? { files } : {}), ...(ctx.client === 'remote' ? { fromAfar: true } : {}) })
+      const audRev = int(a, 'audRev')
+      const r = await c.say(USER, ch.id, { body, ...(audRev !== undefined ? { audRev } : {}), ...(to ? { to } : {}), ...(reply !== undefined ? { replyTo: reply } : {}), ...(files.length ? { files } : {}), ...(ctx.client === 'remote' ? { fromAfar: true } : {}) })
       if (!r.ok && r.file !== undefined) throw refuse(r.error, (({ lead, rest }) => `${lead} ${rest}`)(refusalText(r.error as FileRefusal, r.file)))
       const said = done(r)
       return { line: said.line, receipts: said.receipts }
@@ -397,6 +418,22 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
       const ch = channelOf(c, a)
       const r = done(await c.undeafen(USER, ch.id, agentOf(a)))
       return { channel: summaryOf(r.channel), already: !r.changed, ...(r.gap !== undefined ? { gap: r.gap } : {}) }
+    }],
+
+    // The reserved conversation: the person's own gestures of the app (v1: from afar only the badge, so no pair in EXT_WRITES).
+    ['reserve', async (c, a, ctx) => {
+      if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, começa uma conversa reservada')
+      const ch = channelOf(c, a)
+      const heard = names(a, 'heard') ?? []
+      const r = done(await c.reserve(USER, ch.id, heard))
+      return { channel: summaryOf(r.channel), out: r.out }
+    }],
+
+    ['unreserve', async (c, a, ctx) => {
+      if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, encerra a conversa reservada')
+      const ch = channelOf(c, a)
+      const r = done(await c.unreserve(USER, ch.id))
+      return { channel: summaryOf(r.channel), already: !r.changed }
     }],
 
     // Rename: the person's own gesture of the app (not in the reach of the device: no pair in EXT_WRITES); the fan-out decides who

@@ -128,6 +128,8 @@ export const readVerb: VerbDef = {
       text[0] = `${l.seq} ${head}${text[0] ? ` ${text[0]}` : ''}${tallies?.length ? `  [${pills(tallies)}]` : ''}`
       if (l.editedAt !== undefined) text[text.length - 1] += ' (editada)'
       if (l.kind === 'message' && ch.pins?.includes(l.seq)) text[text.length - 1] += ' (fixada)'
+      // Said in a reserved conversation: only the person and some agents heard it (the delivery's `reserved`).
+      if (l.kind === 'message' && l.reserved === true) text[text.length - 1] += ' (reservada)'
       return text.join('\n')
     }
     const rows = shown.map(row)

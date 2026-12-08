@@ -76,6 +76,18 @@ export interface Channel {
   polls?: Record<string, OpenPoll>
   /** The last POLLS_CLOSED_KEPT polls closed and the seq of each one's result line (read finds a result without a scan). */
   pollsClosed?: Array<{ poll: number; line: number }>
+  /**
+   * A reserved conversation (the person's gesture, `reserve`): only she and the agents in `heard` hear the channel while it
+   * lasts. The others keep their seat but their window is closed (`hears`), and one who joins meanwhile hears nothing until
+   * it ends. It has no deadline: the person ends it, or closing the channel does.
+   */
+  reserved?: { since: string; by: Who; heard: AgentId[] }
+  /**
+   * Rises at every change of who hears the channel (reserve, its end, deafen, a hearer joining or leaving). The person's speech in
+   * a reserved conversation carries the value her screen showed, and the daemon refuses it (`audience-changed`) when it moved.
+   * Absent: 0.
+   */
+  audRev?: number
 }
 
 export interface Member {
@@ -106,6 +118,11 @@ export interface Member {
    * its own polls that closed meanwhile, delivered when it hears again.
    */
   deafened?: { since: string; by: Who; results?: number[] }
+  /**
+   * The gap a reserved conversation left in what it heard (it was out of it): `since` and `until` (ISO). It rides on the next
+   * delivery it gets from the channel (`gap`), then goes. Absent: none owed.
+   */
+  gap?: { since: string; until: string }
 }
 
 /** Where a member's read cursor stands (the page's `readers` and the `read` event's `reads` are lists of these). */
@@ -118,7 +135,7 @@ export const readersOf = (ch: Pick<Channel, 'members'>): ReaderCursor[] =>
 /** A role in a channel. The envelope carries 'member' for an owner who speaks (deliveryRoleOf). */
 export type ChannelRole = 'owner' | 'member' | 'moderator'
 
-export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'rename' | 'owner-ended' | 'owner-changed' | 'poll-close' | 'edit' | 'delete' | 'pin' | 'unpin'
+export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'rename' | 'owner-ended' | 'owner-changed' | 'poll-close' | 'edit' | 'delete' | 'pin' | 'unpin' | 'reserve' | 'unreserve'
 
 /** One line of a channel's record (<home>/channels/<channelId>/NNNNNN.jsonl, 500 lines per file). */
 export interface Line {
@@ -167,6 +184,8 @@ export interface Line {
    * tether, never from a body.
    */
   afar?: true
+  /** Said while a reserved conversation lasted: only the person and its `heard` hear it. Written by the tether, never from a body. */
+  reserved?: true
 }
 
 /** One file of a speech, as the line keeps it: the name shown, its absolute path in the channel's folder, its size and type. */
@@ -219,7 +238,7 @@ export type PollClosedBy = 'all-voted' | 'timeout' | 'author' | 'channel-closed'
  * Why one called has no vote: it did not answer, its process does not run, its desk sleeps, the person has its pane (the
  * request waited in the queue), it is no longer in the channel, or the person put it out of the conversation (deafened).
  */
-export type PollMissingWhy = 'no-answer' | 'stopped' | 'asleep' | 'with-user' | 'left' | 'deafened'
+export type PollMissingWhy = 'no-answer' | 'stopped' | 'asleep' | 'with-user' | 'left' | 'deafened' | 'reserved'
 
 export interface PollTally { option: number; text: string; voters: Array<PollPerson & { reason?: string }> }
 
@@ -351,7 +370,7 @@ export function owedPolls(ch: Channel, who: Who): OpenPoll[] {
  * speaks (a member not muted). Who owes a vote in the channel votes first. `opensLastHour`: how many `who` opened there in the
  * last hour.
  */
-export function pollOpenRefusal(who: Who, ch: Channel, opensLastHour: number): 'closed' | 'not-member' | 'deafened' | 'muted' | 'vote-first' | 'limit' | 'slow-down' | undefined {
+export function pollOpenRefusal(who: Who, ch: Channel, opensLastHour: number): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'muted' | 'vote-first' | 'limit' | 'slow-down' | undefined {
   const say = sayRefusal(who, ch)
   if (say) return say
   if (owedPolls(ch, who).length) return 'vote-first'
@@ -387,7 +406,7 @@ export function votersText(tally: readonly PollTally[]): string {
 }
 
 export const MISSING_TEXT: Record<PollMissingWhy, string> = {
-  'no-answer': 'não respondeu', stopped: 'parado', asleep: 'mesa hibernando', 'with-user': 'com a pessoa', left: 'saiu do canal', deafened: 'fora da conversa',
+  'no-answer': 'não respondeu', stopped: 'parado', asleep: 'mesa hibernando', 'with-user': 'com a pessoa', left: 'saiu do canal', deafened: 'fora da conversa', reserved: 'fora da conversa reservada',
 }
 
 /** `sem resposta 2: bancada (parado), nic (não respondeu)`, '' when nobody is missing. */
@@ -411,7 +430,7 @@ export function closedByText(r: Pick<PollResult, 'by' | 'closer' | 'away'>): str
  */
 export function pollResult(ch: Channel, p: OpenPoll, how: Pick<PollResult, 'by' | 'closer' | 'away'>, whyOf: (id: Who) => PollMissingWhy): PollResult {
   const missing = p.to.filter((t) => t.id !== p.author.id && !Object.hasOwn(p.votes, t.id))
-    .map((t) => ({ id: t.id, name: t.name, why: isCalled(ch, p, t.id) ? whyOf(t.id) : isDeafened(ch, t.id) ? 'deafened' as const : 'left' as const }))
+    .map((t) => ({ id: t.id, name: t.name, why: isCalled(ch, p, t.id) ? whyOf(t.id) : outOf(ch, t.id) ?? 'left' as const }))
   return { poll: p.seq, by: how.by, ...(how.closer ? { closer: how.closer } : {}), ...(how.away ? { away: true as const } : {}), tally: pollTally(p), missing }
 }
 
@@ -594,11 +613,12 @@ export function parseReaction(text: unknown): Reaction | undefined {
 }
 
 /** Why `who` may not react in the channel, or undefined when it may. The person reacts in every open channel; a deafened member never; a muted member only with the five. */
-export function reactRefusal(who: Who, ch: Channel, reaction?: Reaction): 'closed' | 'not-member' | 'deafened' | 'muted' | undefined {
+export function reactRefusal(who: Who, ch: Channel, reaction?: Reaction): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'muted' | undefined {
   if (ch.closed) return 'closed'
   if (isModerator(who)) return undefined
   if (!isMember(ch, who)) return 'not-member'
-  if (isDeafened(ch, who)) return 'deafened'
+  const out = outOf(ch, who)
+  if (out) return out
   if (reaction && reaction.name === undefined && isMuted(ch, who)) return 'muted'
   return undefined
 }
@@ -741,6 +761,20 @@ export function isDeafened(ch: Pick<Channel, 'members'>, id: Who): boolean {
   return id !== USER && Object.hasOwn(ch.members, id) && ch.members[id]!.deafened !== undefined
 }
 
+/** A member left out of the reserved conversation that lasts (`Channel.reserved`), and not deafened on its own. */
+export function isOutOfReserve(ch: Pick<Channel, 'members' | 'reserved'>, id: Who): boolean {
+  return ch.reserved !== undefined && id !== USER && Object.hasOwn(ch.members, id) && ch.members[id]!.deafened === undefined && !ch.reserved.heard.includes(id)
+}
+
+/**
+ * Why a member does not hear now, as a refusal: deafened by the person, or left out of the reserved conversation. Either way it
+ * speaks, reacts, votes and commands nothing. Undefined: it hears (or it is not a member).
+ */
+export function outOf(ch: Pick<Channel, 'members' | 'reserved'>, id: Who): 'deafened' | 'reserved' | undefined {
+  if (isDeafened(ch, id)) return 'deafened'
+  return isOutOfReserve(ch, id) ? 'reserved' : undefined
+}
+
 export function isDeskChannel(ch: Channel): boolean {
   return ch.desk !== undefined
 }
@@ -779,11 +813,22 @@ export function mayModerate(who: Who, ch: Channel): boolean {
   return moderateRefusal(who, ch) === undefined
 }
 
-/** Why `who` may not command the channel: not its owner, or an owner the person deafened (it commands again when it hears). */
-export function moderateRefusal(who: Who, ch: Channel): 'not-owner' | 'deafened' | undefined {
+/** Why `who` may not command the channel: not its owner, or an owner that does not hear now (it commands again when it hears). */
+export function moderateRefusal(who: Who, ch: Channel): 'not-owner' | 'deafened' | 'reserved' | undefined {
   if (isModerator(who)) return undefined
   if (agentOwnerOf(ch) !== who) return 'not-owner'
-  return isDeafened(ch, who) ? 'deafened' : undefined
+  return outOf(ch, who)
+}
+
+/**
+ * Why `who` may not start a reserved conversation with `heard`, or undefined when it may: only the person, on an open channel
+ * not already reserved, with members only (none is fine: she alone).
+ */
+export function reserveRefusal(who: Who, ch: Channel, heard: readonly AgentId[]): 'not-moderator' | 'closed' | 'already-reserved' | 'not-member' | undefined {
+  if (!isModerator(who)) return 'not-moderator'
+  if (ch.closed) return 'closed'
+  if (ch.reserved) return 'already-reserved'
+  return heard.every((a) => isMember(ch, a)) ? undefined : 'not-member'
 }
 
 /**
@@ -818,9 +863,12 @@ export type Span = readonly [lo: number, hi: number]
 /** Closed windows kept per member: past this, the oldest ones are dropped (the member then sees less, never more). */
 export const SPANS_MAX = 128
 
-/** Whether `agent` hears the channel now: a member that is not deafened. Its open window runs from `Member.from` while it hears. */
-export function hears(ch: Pick<Channel, 'members'>, agent: AgentId): boolean {
-  return agent !== USER && Object.hasOwn(ch.members, agent) && ch.members[agent]!.deafened === undefined
+/**
+ * Whether `agent` hears the channel now: a member that is not deafened and, while a reserved conversation lasts, one of its
+ * `heard`. Its open window runs from `Member.from` while it hears.
+ */
+export function hears(ch: Pick<Channel, 'members' | 'reserved'>, agent: AgentId): boolean {
+  return agent !== USER && Object.hasOwn(ch.members, agent) && ch.members[agent]!.deafened === undefined && (ch.reserved === undefined || ch.reserved.heard.includes(agent))
 }
 
 /**
@@ -866,7 +914,7 @@ export function inSpans(spans: readonly Span[], seq: number): boolean {
  * (`closed`, its spans from the store's `audience`) and, while it hears (`hears`), every seq from its `Member.from` on (absent:
  * from 1). One who is not a member sees only its closed windows; one who never was, nothing.
  */
-export function visibleTo(viewer: Viewer, seq: number, ch: Pick<Channel, 'members'>, closed: readonly Span[] = []): boolean {
+export function visibleTo(viewer: Viewer, seq: number, ch: Pick<Channel, 'members' | 'reserved'>, closed: readonly Span[] = []): boolean {
   if (viewer === 'all') return true
   if (hears(ch, viewer) && seq >= (ch.members[viewer]!.from ?? 1)) return true
   return inSpans(closed, seq)
@@ -892,7 +940,7 @@ export function targetOf(l: Line): number | undefined {
  * a line the viewer does not see is never shown to it (and one on a line it sees is, whenever it was made); any other line, its
  * own seq.
  */
-export function lineVisibleTo(viewer: Viewer, l: Line, ch: Pick<Channel, 'members'>, closed: readonly Span[] = []): boolean {
+export function lineVisibleTo(viewer: Viewer, l: Line, ch: Pick<Channel, 'members' | 'reserved'>, closed: readonly Span[] = []): boolean {
   return visibleTo(viewer, targetOf(l) ?? l.seq, ch, closed)
 }
 
@@ -900,17 +948,18 @@ export function lineVisibleTo(viewer: Viewer, l: Line, ch: Pick<Channel, 'member
  * The seqs an agent sees among 1..last, as spans (ascending, disjoint): its closed windows and, while it hears, [from, last]
  * merged in. What a read walks to skip the gaps without reading them. Empty: it sees nothing.
  */
-export function windowsOf(agent: AgentId, ch: Pick<Channel, 'members'>, closed: readonly Span[], last: number): Span[] {
+export function windowsOf(agent: AgentId, ch: Pick<Channel, 'members' | 'reserved'>, closed: readonly Span[], last: number): Span[] {
   const spans = closed.filter((s) => s[0] <= last).map((s): Span => [s[0], Math.min(s[1], last)])
   return hears(ch, agent) ? addSpan(spans, ch.members[agent]!.from ?? 1, last, Infinity) : spans
 }
 
 /** Why `who` may not speak in the channel, or undefined when it may. The moderator speaks in every open channel; a muted member hears only. */
-export function sayRefusal(who: Who, ch: Channel): 'closed' | 'not-member' | 'deafened' | 'muted' | undefined {
+export function sayRefusal(who: Who, ch: Channel): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'muted' | undefined {
   if (ch.closed) return 'closed'
   if (isModerator(who)) return undefined
   if (!isMember(ch, who)) return 'not-member'
-  if (isDeafened(ch, who)) return 'deafened'
+  const out = outOf(ch, who)
+  if (out) return out
   if (isMuted(ch, who)) return 'muted'
   return undefined
 }
@@ -923,7 +972,7 @@ export function maySay(who: Who, ch: Channel): boolean {
  * Why `who` may not join `agent` (itself when absent) to the channel, or undefined when it may. An agent joins itself to any
  * open channel it was not removed from; joining another, a removed one included, takes the owner or the moderator.
  */
-export function joinRefusal(who: Who, ch: Channel, agent?: AgentId): 'closed' | 'not-owner' | 'deafened' | 'removed' | undefined {
+export function joinRefusal(who: Who, ch: Channel, agent?: AgentId): 'closed' | 'not-owner' | 'deafened' | 'reserved' | 'removed' | undefined {
   if (ch.closed) return 'closed'
   const self = agent === undefined || agent === who
   if (self && !isModerator(who)) return isRemoved(ch, who) ? 'removed' : undefined
@@ -936,7 +985,7 @@ export function joinsByDesk(ch: Channel, id: AgentId): boolean {
 }
 
 /** Why `who` may not close the channel, or undefined when it may. A desk channel is never closed by hand ('desk'): it follows its desk. */
-export function closeRefusal(who: Who, ch: Channel): 'desk' | 'closed' | 'not-owner' | 'deafened' | undefined {
+export function closeRefusal(who: Who, ch: Channel): 'desk' | 'closed' | 'not-owner' | 'deafened' | 'reserved' | undefined {
   if (isDeskChannel(ch)) return 'desk'
   if (ch.closed) return 'closed'
   return moderateRefusal(who, ch)
@@ -947,7 +996,7 @@ export function closeRefusal(who: Who, ch: Channel): 'desk' | 'closed' | 'not-ow
  * closed) or the moderator. A desk channel is never reopened by hand ('desk', the moderator included): it reopens with its
  * desk getting an owner again.
  */
-export function reopenRefusal(who: Who, ch: Channel): 'desk' | 'not-closed' | 'not-owner' | 'deafened' | undefined {
+export function reopenRefusal(who: Who, ch: Channel): 'desk' | 'not-closed' | 'not-owner' | 'deafened' | 'reserved' | undefined {
   if (isDeskChannel(ch)) return 'desk'
   if (!ch.closed) return 'not-closed'
   return moderateRefusal(who, ch)
@@ -957,7 +1006,7 @@ export function reopenRefusal(who: Who, ch: Channel): 'desk' | 'not-closed' | 'n
  * Why `who` may not rename the channel, or undefined when it may: the owner or the moderator, on an open channel. A desk
  * channel is renamed too (its name is not its desk's; the title follows the desk).
  */
-export function renameRefusal(who: Who, ch: Channel): 'closed' | 'not-owner' | 'deafened' | undefined {
+export function renameRefusal(who: Who, ch: Channel): 'closed' | 'not-owner' | 'deafened' | 'reserved' | undefined {
   if (ch.closed) return 'closed'
   return moderateRefusal(who, ch)
 }
