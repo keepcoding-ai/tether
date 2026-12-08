@@ -3,6 +3,13 @@
 //
 //   <home>/channels/index.json           { version: 1, channels }   atomic, rewritten only when the structure changes
 //   <home>/channels/<channelId>/000001.jsonl   lines 1..500; 000002.jsonl lines 501..1000, and so on
+//   <home>/channels/<channelId>/audience.json  { version: 1, members: { <agent>: [[lo, hi], ...] } }   the closed windows
+//
+// Who sees which lines (rules.ts `visibleTo`): a member's open window starts at `Member.from` (written when it joins: the line
+// after the last one; absent on members from before, meaning since the seq 1). When it leaves, is removed or is forgotten, the
+// window [from, last] is added to its spans in audience.json (rules.ts `addSpan`, at most SPANS_MAX per member) before the index
+// lets it go, so a crash between the two leaves the window counted twice, never lost. audience.json is read only on demand (the
+// `audience` read, a window closing), never by `append`, and kept for at most TAIL_CHANNELS channels, like the tails.
 //
 // Memory is bounded by the number of channels, never by the number of lines: the index (small), the reverse index agent ->
 // channels, one `{ seq, needsNewline }` per channel that was touched, and the tail (the last TAIL_LINES lines) of at most
@@ -20,7 +27,7 @@ import { randomInt } from 'node:crypto'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { FILES_DIR } from '../attachments.ts'
 import {
-  AMEND_WINDOW, endsOwnership, foldAmends, isRoomName, POLLS_CLOSED_KEPT, type AgentId, type Channel, type ChannelId, type ChannelOwner, type Line, type Member, type NameBy, type OpenPoll, type Who,
+  addSpan, AMEND_WINDOW, endsOwnership, foldAmends, isRoomName, POLLS_CLOSED_KEPT, type AgentId, type Channel, type ChannelId, type ChannelOwner, type Line, type Member, type NameBy, type OpenPoll, type Span, type Who,
   USER, deskChannelId,
 } from '../rules.ts'
 
@@ -145,6 +152,11 @@ export interface ChannelStore {
   knownLast(id: ChannelId): number | undefined
   /** Channels whose tail is in memory, least recently used first. */
   cachedChannels(): ChannelId[]
+  /**
+   * The closed windows of the channel's agents, one or not a member any more (audience.json; `{}` when none): with
+   * `Member.from`, what rules.ts `visibleTo` needs. Read once and kept like a tail. Never written in place: a window closing replaces the object.
+   */
+  audience(id: ChannelId): Promise<Readonly<Record<AgentId, readonly Span[]>>>
   /** The channel's folder of files (attachments): `<home>/channels/<id>/files`, made when the first file comes. */
   filesDir(id: ChannelId): string
 }
@@ -159,6 +171,13 @@ interface Cold {
   /** The newest file does not end with a newline (a torn write): the next append starts one. */
   needsNewline: boolean
 }
+
+interface AudienceFile {
+  version: number
+  members: Record<AgentId, Span[]>
+}
+const AUDIENCE_VERSION = 1
+const AUDIENCE_FILE = 'audience.json'
 
 const fileName = (n: number): string => `${String(n).padStart(6, '0')}.jsonl`
 const FILE_RE = /^(\d{6})\.jsonl$/
@@ -344,6 +363,80 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     return range(id, lo, hi)
   }
 
+  /** The last seq, without filling the tail: from memory, else from the newest file that has a line. Inside the lane. */
+  async function lastOf(id: ChannelId): Promise<number> {
+    const have = colds.get(id)
+    if (have) return have.seq
+    const nums = await fileNumbers(id)
+    let seq = 0
+    let needsNewline = false
+    for (let i = nums.length - 1; i >= 0; i--) {
+      const body = (await io.tryReadText(`${dirOf(id)}/${fileName(nums[i]!)}`)) ?? ''
+      if (i === nums.length - 1) needsNewline = body.length > 0 && !body.endsWith('\n')
+      const lines = parseLines(body)
+      if (lines.length) { seq = lines[lines.length - 1]!.seq; break }
+    }
+    colds.set(id, { seq, needsNewline })
+    return seq
+  }
+
+  // ---- the audience (closed windows) ----
+  /** Map order is the use order, as `tails`; at most `tailChannels`. */
+  const audiences = new Map<ChannelId, Record<AgentId, Span[]>>()
+  const keepAudience = (id: ChannelId, members: Record<AgentId, Span[]>): void => {
+    audiences.delete(id)
+    audiences.set(id, members)
+    while (audiences.size > tailChannels) audiences.delete(audiences.keys().next().value as ChannelId)
+  }
+
+  /** The channel's closed windows: from memory, or audience.json read once. Inside the lane. */
+  async function readAudience(id: ChannelId): Promise<Record<AgentId, Span[]>> {
+    const have = audiences.get(id)
+    if (have) {
+      keepAudience(id, have)
+      return have
+    }
+    const path = `${dirOf(id)}/${AUDIENCE_FILE}`
+    const text = await io.tryReadText(path)
+    let members: Record<AgentId, Span[]> = {}
+    if (text !== undefined) {
+      let parsed: AudienceFile | undefined
+      try {
+        const v = JSON.parse(text) as AudienceFile
+        if (v && v.version === AUDIENCE_VERSION && v.members && typeof v.members === 'object') parsed = v
+      } catch {
+        // handled below
+      }
+      if (parsed) members = parsed.members
+      else {
+        // Kept beside, never overwritten: the windows in it are lost to the reads (they see less, never more) but not to disk.
+        const aside = `${path}.unreadable-${now().getTime()}`
+        log(`${id}/${AUDIENCE_FILE} unreadable; kept as ${aside}`)
+        await io.rename(path, aside)
+      }
+    }
+    keepAudience(id, members)
+    return members
+  }
+
+  /**
+   * Closes `agent`'s open window: [from, last] joins its spans in audience.json, written before the caller lets the member go.
+   * Nothing is written when the window is empty (no line since it joined) or when it does not hear (deafened: already closed).
+   */
+  function closeWindow(id: ChannelId, agent: AgentId, m: Member): Promise<void> {
+    if (m.deafened !== undefined) return Promise.resolve()
+    return lane(id, async () => {
+      const lo = m.from ?? 1
+      const last = await lastOf(id)
+      if (last < lo) return
+      const members = await readAudience(id)
+      const next = { ...members, [agent]: addSpan(members[agent] ?? [], lo, last) }
+      const file: AudienceFile = { version: AUDIENCE_VERSION, members: next }
+      await io.writeTextAtomic(`${dirOf(id)}/${AUDIENCE_FILE}`, JSON.stringify(file))
+      keepAudience(id, next)
+    })
+  }
+
   // ---- structure ----
   const need = (id: ChannelId): Channel | undefined => channels.get(id)
   const failure = (error: StoreError): Failure => ({ ok: false, error })
@@ -412,7 +505,10 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       const ch = need(id)
       if (!ch) return failure('unknown-channel')
       if (Object.hasOwn(ch.members, agent)) return { ok: true, channel: ch, already: true }
-      ch.members[agent] = { since: stamp(), by, name }
+      // Its window opens after the last line: what was said before it came is not its to see (rules.ts `visibleTo`).
+      const from = (await lane(id, () => lastOf(id))) + 1
+      if (Object.hasOwn(ch.members, agent)) return { ok: true, channel: ch, already: true }
+      ch.members[agent] = { since: stamp(), by, name, from }
       indexAdd(agent, id)
       if (ch.removed?.includes(agent)) {
         ch.removed = ch.removed.filter((a) => a !== agent)
@@ -426,6 +522,8 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       const ch = need(id)
       if (!ch) return failure('unknown-channel')
       if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
+      await closeWindow(id, agent, ch.members[agent]!)
+      if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
       const endedOwner = drop(ch, agent, 'left')
       await persist()
       return { ok: true, channel: ch, endedOwner }
@@ -434,6 +532,8 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     async remove(id, agent) {
       const ch = need(id)
       if (!ch) return failure('unknown-channel')
+      if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
+      await closeWindow(id, agent, ch.members[agent]!)
       if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
       const endedOwner = drop(ch, agent, 'removed')
       ch.removed = [...(ch.removed ?? []).filter((a) => a !== agent), agent]
@@ -445,7 +545,9 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       const out: Array<{ channel: Channel; endedOwner: boolean }> = []
       for (const id of [...(byAgent.get(agent) ?? [])]) {
         const ch = channels.get(id)
-        if (ch && Object.hasOwn(ch.members, agent)) out.push({ channel: ch, endedOwner: drop(ch, agent, 'forgotten') })
+        if (!ch || !Object.hasOwn(ch.members, agent)) continue
+        await closeWindow(id, agent, ch.members[agent]!)
+        if (Object.hasOwn(ch.members, agent)) out.push({ channel: ch, endedOwner: drop(ch, agent, 'forgotten') })
       }
       if (out.length) await persist()
       return out
@@ -728,6 +830,8 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     },
 
     knownLast: (id) => colds.get(id)?.seq,
+
+    audience: (id) => lane(id, () => readAudience(id)),
 
     cachedChannels: () => [...tails.keys()],
     filesDir: (id) => `${dirOf(id)}/${FILES_DIR}`,
