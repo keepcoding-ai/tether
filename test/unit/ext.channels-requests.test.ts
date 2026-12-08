@@ -274,7 +274,7 @@ describe('channels moderator requests (H4)', () => {
     assert.ok(theirs.ok)
     // Pins an agent's speech and her own; the answer is the strip (first line of each, oldest pin first).
     const pinned = await ask(app, 'pin', { channel: made, seq: theirs.line.seq })
-    assert.deepEqual(pinned.pins, [{ seq: theirs.line.seq, author: 'dentro-a', text: 'fala do agente', at: theirs.line.at }])
+    assert.deepEqual(pinned.pins, [{ seq: theirs.line.seq, author: 'dentro-a', authorId: theirs.line.from.id, text: 'fala do agente', at: theirs.line.at }])
     const second = await ask(app, 'pin', { channel: made, seq: mine })
     assert.deepEqual(second.pins.map((p: any) => [p.seq, p.text]), [[theirs.line.seq, 'fala do agente'], [mine, 'primeira linha']])
     // The record kept both notices and rewrote nothing; the pin is no row of the pane; the strip is in the page and in `pins`.
