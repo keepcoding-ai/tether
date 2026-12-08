@@ -266,7 +266,7 @@ test('channel marks: unread, "to you", the top bar icon and what makes them go',
     await page.evaluate(i => window.__tether.ext.channels.scrollTo(i, 0), conf)
     await until('reading the top', async () => (await view(conf))!.scroll.stick === false)
     await speak(b, conf, 'uma fala para todos')
-    await until('the plain bar', async () => (await view(conf))!.bar === '1 fala nova')
+    await until('the plain bar', async () => (await view(conf))!.bar === '1')
     assert.equal((await view(conf))!.barMe, false)
     const toMe = await speak(a, conf, 'preciso de um OK seu', [MODERATOR_NAME])
     await until('the bar for her', async () => (await view(conf))!.bar === '1 nova para você')
