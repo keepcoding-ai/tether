@@ -204,9 +204,11 @@ const FAMILIES: { name: string; file: RegExp; has: RegExp }[] = [
 function neutralise(url: string, css: string, off: (family: string) => boolean): { css: string; rules: number } {
   let rules = 0
   const out = css.replace(/[^{}]*\{/g, head => {
-    if (!head.includes(':has(')) return head
-    const family = FAMILIES.find(f => f.file.test(url) && f.has.test(head))
-    if (!family) throw new Error(`a :has() rule of no family in ${url}: ${head.trim().slice(0, 160)}`)
+    // A comment before the rule comes in the same piece: it does not count (it may speak of `:has()`).
+    const selector = head.replace(/\/\*[\s\S]*?\*\//g, '')
+    if (!selector.includes(':has(')) return head
+    const family = FAMILIES.find(f => f.file.test(url) && f.has.test(selector))
+    if (!family) throw new Error(`a :has() rule of no family in ${url}: ${selector.trim().slice(0, 160)}`)
     if (!off(family.name)) return head
     rules++
     return head.replaceAll(':has(', ':is(')
