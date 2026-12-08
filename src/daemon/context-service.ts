@@ -148,7 +148,7 @@ export class ContextService implements ContextQuery, IDisposable {
       const g = e.gauge ?? this.placeholder(e)
       const shown = g.rev > since
       if (shown && items.length >= limit) { more = true; return false }
-      if (!e.gauge && e.readAt === undefined) this.request(e, 'cold')
+      if (!e.gauge && e.readAt === undefined && !e.running && e.queued === undefined) this.request(e, 'cold') // one read per cold slot: a batch during it adds none
       if (shown) items.push(g)
       last = pos
       return true
