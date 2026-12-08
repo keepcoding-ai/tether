@@ -755,6 +755,8 @@ function channelMade(s: WriteSource): ChannelMade {
 const channelAlready = (s: WriteSource): ChannelAlready => ({ already: rec(s.answer).already === true })
 const channelStarred = (s: WriteSource): ChannelStarred => ({ starred: rec(s.answer).starred === true })
 const channelActed = (_: WriteSource): Record<string, never> => ({})
+/** A rename: whether the name changed (the same name changes nothing). The old name stays in the person's own list. */
+const channelRenamed = (s: WriteSource): { changed: boolean } => ({ changed: rec(s.answer).changed !== false })
 function pollClosedState(s: WriteSource): PollClosedState {
   const a = rec(s.answer)
   const result = a.result ? pollOutcome(a.result) : undefined
@@ -1224,6 +1226,7 @@ export const RESULTS = {
   'channels.unmute': channelAlready,
   'channels.close': channelActed,
   'channels.reopen': channelActed,
+  'channels.rename': channelRenamed,
   'channels.poll-close': pollClosedState,
   'channels.star': channelStarred,
   'regency.tree': regencyTree,

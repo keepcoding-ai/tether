@@ -462,3 +462,39 @@ export function deskForm(tier: Tier, o: { title: string; submit: string; name?: 
     return input ?? group.querySelector<HTMLElement>('[tabindex="0"]') ?? go
   })
 }
+
+/**
+ * A single name (the new name of a channel): a text field, the submit, the cancel. `check` says why a name is refused before
+ * anything goes (the app's rule, read again by tetherd); the answer is the name as typed, trimmed.
+ */
+export function nameForm(tier: Tier, o: { title: string; label: string; placeholder: string; submit: string; check(name: string): string | undefined }): Promise<string | undefined> {
+  return openSheet<string>(tier, o.title, (body, done) => {
+    const label = el('label', 'rr-ask-f', o.label)
+    const input = el('input', 'rr-ask-in')
+    input.type = 'text'
+    input.placeholder = o.placeholder
+    input.autocomplete = 'off'
+    input.spellcheck = false
+    input.dataset.field = 'name'
+    label.append(input)
+    const err = el('p', 'rr-ask-err')
+    err.setAttribute('role', 'alert')
+    err.hidden = true
+    const go = button('rr-ask-c', o.submit, 'neutral')
+    go.dataset.choice = 'submit'
+    const submit = (): void => {
+      const name = input.value.trim().replace(/^#/, '')
+      const why = o.check(name)
+      if (why) { err.textContent = why; err.hidden = false; input.focus(); return }
+      done(name)
+    }
+    go.addEventListener('click', submit)
+    input.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); submit() } })
+    const cancel = button('rr-ask-x', 'Cancelar')
+    cancel.addEventListener('click', () => done(undefined))
+    const row = el('div', 'rr-ask-cs')
+    row.append(go)
+    body.append(label, err, row, cancel)
+    return input
+  })
+}

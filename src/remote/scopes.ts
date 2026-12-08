@@ -79,6 +79,7 @@ export const OP_CODES = {
   'channels.poll-close': 0x0211,
   // The person's star on a channel: a preference of hers, with no effect on the members.
   'channels.star': 0x0212,
+  'channels.rename': 0x0213,
   'regency.tree': 0x0300,
   // Management (RR5 5.2, fio-spec 16): direct acts on tetherd, each one pipe message of its own.
   'agents.stop': 0x0400,
@@ -229,6 +230,7 @@ export const OP_TABLE = {
   'channels.unmute': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'agent'], pipe: ['ext-request'] },
   'channels.close': { scope: 'manage:destructive', presence: 'per-act', mutates: true, gesture: true, body: ['channel'], pipe: ['ext-request'] },
   'channels.reopen': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel'], pipe: ['ext-request'] },
+  'channels.rename': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'name'], pipe: ['ext-request'] },
   'channels.poll-close': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'poll'], pipe: ['ext-request'] },
   // The person's star, put or taken by its final state (`on`), so a repeat changes nothing: no line, no notice to the
   // members. Her own touch, so a gesture (unlike `seen`): it counts against the gestures' rate, with no proof per act.
