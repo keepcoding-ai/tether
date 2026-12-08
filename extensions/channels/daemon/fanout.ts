@@ -43,10 +43,10 @@ import { DisposableStore, toDisposable, type IDisposable } from '../../../app/sh
 import type { DeliveryMessage, DeliveryReceipt, TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../src/daemon/protocol.ts'
 import {
-  allVoted, AMEND_WINDOW, amendRefusal, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeskChannel, isMember, joinRefusal, joinsByDesk, mayClosePoll, mayModerate,
+  agentOwnerOf, allVoted, AMEND_WINDOW, amendRefusal, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeskChannel, isMember, joinRefusal, joinsByDesk, mayClosePoll, mayModerate,
   nextPollDeadline, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
   POLL_TIMEOUT_DEFAULT_MS, POLL_TIMEOUT_MAX_MS, POLL_TIMEOUT_MIN_MS, POLL_VOTE_CHANGES, pollOpenRefusal, pollOptions, pollResult, pollResultText, reactionKey,
-  reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
+  giveRefusal, reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
   type AgentId, type Channel, type ChannelId, type Line, type LineEventType, type OpenPoll, type PollClosedBy, type PollMissingWhy, type PollPerson,
   type PollResult, type Reaction, type ReactionRide, type Who,
 } from '../rules.ts'
@@ -226,6 +226,12 @@ export interface Channels {
    * name. `was` is the name it had.
    */
   rename(who: Who, id: ChannelId, name: string, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; was: string; line?: Line }>>
+  /**
+   * The owner or the person gives an open channel (not a desk's) to `to`: an agent (it joins in the same act when not a member,
+   * out of `removed`; the old owner stays a member) or `USER` (the person takes it back). One `owner-changed` line to every
+   * member but the one who did it. `changed: false` (no line) when `to` owns it already.
+   */
+  give(who: Who, id: ChannelId, to: Who, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   /** The pane was forgotten: it leaves every channel (the reverse index). Wired to `onSlot('removed')`. */
   forgotten(agent: AgentId, name?: string): Promise<void>
   /** The process runs again: one notice per channel with what it missed. Wired to `onSlot('spawned')`. */
@@ -1384,6 +1390,30 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         emitChannel(ch)
         await fanout(ch, line, who === USER ? undefined : who)
         return { ok: true as const, channel: ch, changed: true, was, line }
+      })
+    },
+
+    give(who, id, to, opts) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        const refusal = giveRefusal(who, ch, to)
+        if (refusal) return fail(refusal)
+        if (to !== USER && !isAgent(to)) return fail('unknown-agent')
+        if (agentOwnerOf(ch) === (to === USER ? undefined : to)) return { ok: true as const, channel: ch, changed: false }
+        await store.setOwner(id, to === USER ? { kind: 'user' } : { kind: 'agent', id: to, name: nameOf(to) })
+        let joinedNew = false
+        if (to !== USER) {
+          const joined = await store.join(id, to, nameOf(to), who === to ? 'self' : who === USER ? 'user' : who)
+          if (!joined.ok) return joined
+          joinedNew = !joined.already
+          if (joinedNew) forgetMissed(to, id)
+        }
+        const line = await notice(ch, ownerChangedLine(ch.name, nameOf(to)), 'owner-changed', to === USER ? undefined : to, who, opts)
+        emitChannel(ch)
+        const extra = joinedNew ? new Map([[to, linkedJoinNotice(ch, to, who)]]) : undefined
+        await fanout(ch, line, who === USER ? undefined : who, extra)
+        return { ok: true as const, channel: ch, changed: true, line }
       })
     },
 

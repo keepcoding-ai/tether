@@ -383,6 +383,15 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
       return { channel: summaryOf(r.channel), changed: r.changed, was: r.was }
     }],
 
+    // Give: the person gives the channel to an agent (it joins in the same act) or takes it back (`agent: 'user'`); the fan-out decides.
+    ['give', async (c, a, ctx) => {
+      const afar = manager(ctx)
+      const ch = channelOf(c, a)
+      const to = text(a, 'to')
+      const r = done(await c.give(USER, ch.id, to === USER ? USER : to, afar))
+      return { channel: summaryOf(r.channel), changed: r.changed }
+    }],
+
     // Edit and delete the person's OWN speech: her gesture of the app (not in the reach of the device: no pair in EXT_WRITES). The fan-out
     // decides (`not-own`, `answered`, `deleted`, `closed`, `too-old`...); the answer is the speech as it reads now.
     ['edit', async (c, a, ctx) => {

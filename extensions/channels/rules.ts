@@ -819,6 +819,17 @@ export function renameRefusal(who: Who, ch: Channel): 'closed' | 'not-owner' | u
   return mayModerate(who, ch) ? undefined : 'not-owner'
 }
 
+/**
+ * Why `who` may not give the channel to `to` (an agent, or `USER`: the person takes it back), or undefined when it may: the owner
+ * or the moderator, on an open channel. A desk channel is never given by hand ('desk'): it follows its desk's owner. `to` is
+ * judged by the fan-out (does the agent exist); a gift to the one who owns it already changes nothing there.
+ */
+export function giveRefusal(who: Who, ch: Channel, _to?: AgentId): 'desk' | 'closed' | 'not-owner' | undefined {
+  if (isDeskChannel(ch)) return 'desk'
+  if (ch.closed) return 'closed'
+  return mayModerate(who, ch) ? undefined : 'not-owner'
+}
+
 /** The role of `who` in the channel: the moderator (the person), the owner, a member, or none. */
 export function roleIn(who: Who, ch: Channel): ChannelRole | undefined {
   if (isModerator(who)) return 'moderator'
