@@ -44,6 +44,7 @@ const R100 = '─'.repeat(100)
 const HEAD337 = [' ▐▛███▛█   Claude Code v2.1.337', '▝▜██████▀  Opus 5.5 with low effort · Claude Ultra', ' ▝▝   ▝▝   ~\\work\\bench', '', '']
 const FOOT = '  ⏵⏵ auto mode on (shift+tab to cycle)                                ctrl+y to paste deleted text'
 const box337 = (...inner: string[]): string[] => [...HEAD337, R100, ...inner, R100, FOOT]
+const R57 = '─'.repeat(57)
 const LONG = 'Use the Bash tool to run exactly this command and then report the full output back to me word by word please thanks a lot'
 
 describe('conductor-claude: the screens of the sonda', () => {
@@ -129,6 +130,25 @@ describe('conductor-claude: the screens of the sonda', () => {
     assert.deepEqual(readClaudeScreen(nbsp('❯\u00a0/compact keep it')), { kind: 'idle', boxText: '/compact keep it' }, "the NBSP is the mark, not the text")
     const prose = [...HEAD337, '──── a line of prose with dashes', '❯ hi', R100, FOOT]
     assert.equal(readClaudeScreen(prose).kind, 'unknown', 'a row that only starts with dashes is not a titled rule')
+  })
+
+  test('boxText at 57 columns: a long path ending a row is not a word split hard (Claude Code 2.1.339, the not-echoed of 08/12)', () => {
+    // Captured headless (node-pty + the vendored xterm, rows unjoined as the conductor reads them) from Claude Code 2.1.339 at
+    // 57 columns, the box 53 wide, after a bracketed paste of the line. Claude wraps like wrap-ansi with `hard`: a word longer
+    // than the row is split where it stands (x1) or moved down first when that saves a break (x5); a word that fits moves down.
+    const at57 = (...box: string[]): string[] => [...HEAD337, R57, ...box, R57, '  ⏵⏵ auto mode on (shift+tab to cycle)']
+    const x1 = '/compact Also retain the information in C:/atrium/mind/effort/on/tether-desempenho-da-telaa/acordar.md. Keep the milestones and the decisions.'
+    const split = at57(
+      '❯\u00a0/compact Also retain the information in C:/atrium/min  ',
+      '  d/effort/on/tether-desempenho-da-telaa/acordar.md.     ',
+      '  Keep the milestones and the decisions.')
+    assert.deepEqual(readClaudeScreen(split), { kind: 'idle', boxText: x1 }, 'the row under the split path is not full: "Keep" moved down and took a space')
+    const x5 = '/compact Also retain the information in C:/atrium/mind/effort/on/tether-desempenho-da-telaaaaaa/acordar.md. Keep the milestones and the decisions.'
+    const moved = at57(
+      '❯\u00a0/compact Also retain the information in',
+      '  C:/atrium/mind/effort/on/tether-desempenho-da-telaaaa  ',
+      '  aa/acordar.md. Keep the milestones and the decisions.')
+    assert.deepEqual(readClaudeScreen(moved), { kind: 'idle', boxText: x5 }, 'the long path moved down whole took a space; its hard split (a full row) is glued')
   })
 
   test('boxText: a suggestion shown faint after the mark is an empty box; a typed draft is the text', () => {
@@ -283,6 +303,25 @@ describe('conductor-claude: the acts', () => {
     const line = '/compact Also retain the information in C:/atrium/.tmp/context-stacking-input.md (live test of the box fix)'
     assert.deepEqual(await submitLine(sim.ctx, line, FAST), { submitted: true })
     assert.deepEqual(sim.writes, [`${PS}${line}${PE}`, '\r'])
+  })
+
+  test('submitLine at 57 columns: a compact line with a long path is echoed and goes (was `not-echoed` with the box clean)', async () => {
+    // The box after the paste is the capture of Claude Code 2.1.339 at 57 columns (see the boxText test of the same day).
+    const line = '/compact Also retain the information in C:/atrium/mind/effort/on/tether-desempenho-da-telaa/acordar.md. Keep the milestones and the decisions.'
+    const rows = ['❯\u00a0/compact Also retain the information in C:/atrium/min  ', '  d/effort/on/tether-desempenho-da-telaa/acordar.md.     ', '  Keep the milestones and the decisions.']
+    let box: string[] = ['❯\u00a0']
+    const writes: string[] = []
+    const { ctx } = fakeCtx([IDLE])
+    ctx.screen = async (): Promise<ScreenText> => ({ screen: [...HEAD337, R57, ...box, R57, '  ⏵⏵ auto mode on (shift+tab to cycle)'], history: [], cols: 57, rows: 30, end: 0 })
+    ctx.write = async (chunks) => {
+      for (const { data } of chunks) {
+        writes.push(data)
+        if (data === `${PS}${line}${PE}`) box = rows
+        else if (data === '\r' || data.startsWith(CLR)) box = ['❯\u00a0']
+      }
+    }
+    assert.deepEqual(await submitLine(ctx, line, FAST), { submitted: true })
+    assert.deepEqual(writes, [`${PS}${line}${PE}`, '\r'])
   })
 
   test('submit: a leftover of the tether in the box is cleared first, one row per Ctrl+E Ctrl+U; never Ctrl+C or Esc', async () => {
