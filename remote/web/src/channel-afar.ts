@@ -6,7 +6,7 @@
 import type { DialogAnswer, DialogSpec } from '../../../app/shared/dialog.ts'
 import { CMD } from '../../../extensions/channels/manifest.ts'
 import {
-  closeDialog, joinItems, joinResultDialog, memberItems, muteDialog, PICK, refusedDialog, removeDialog, reopenDialog, RENAME_NAME_PICK, STAR_TEXT, type JoinOutcome, type MemberGesture,
+  closeDialog, GIVE_SELF, giveItems, joinItems, joinResultDialog, memberItems, muteDialog, PICK, refusedDialog, removeDialog, reopenDialog, RENAME_NAME_PICK, STAR_TEXT, type JoinOutcome, type MemberGesture,
 } from '../../../extensions/channels/renderer/texts.ts'
 import type { MemberInfo, PollState } from '../../../extensions/channels/daemon/requests.ts'
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
@@ -118,6 +118,7 @@ export class ChannelAfar implements ChannelAfarHost {
       case CMD.close: await this.close(channel); break
       case CMD.reopen: await this.reopen(channel); break
       case CMD.rename: await this.rename(channel, str(args.name)); break
+      case CMD.give: await this.give(channel, agent); break
     }
     return undefined
   }
@@ -207,6 +208,27 @@ export class ChannelAfar implements ChannelAfarHost {
     const r = await this.act('channels.reopen', { channel })
     if (!r.ok) { await this.failed('Reabrir canal', r.code); return }
     this.d.say(doneText('reopen', name))
+  }
+
+  /** "Dar canal": the agent (asked when the command named none; "Você" takes it back), then the act; tetherd answers `desk`, `not-owner`, `closed`, `unknown-agent`. */
+  private async give(channel: string, given: string | undefined): Promise<void> {
+    const name = this.nameOf(channel)
+    const to = given ?? await (async () => {
+      const members = new Set((await this.members(channel)).map(m => m.id))
+      const ch = this.summary(channel)
+      const ownerId = ch?.owner.kind === 'agent' ? ch.owner.id : undefined
+      const input = this.d.house.input()
+      const agents = agentChoicesOf(input)
+      const text = PICK.agentGive(name)
+      return pickList<string>(this.d.tier(), {
+        title: text.title, placeholder: text.placeholder, emptyText: text.empty,
+        items: wearHues(giveItems(agents, members, ownerId, undefined, id => this.emblemOf(id), { desks: this.desks(), panes: paneFactsOf(input) })),
+      })
+    })()
+    if (to === undefined) return
+    const r = await this.act('channels.give', { channel, to })
+    if (!r.ok) { await this.failed('Dar canal', r.code); return }
+    if (r.body.changed !== false) this.d.say(doneText('give', name, to === GIVE_SELF ? 'você' : this.agentName(to)))
   }
 
   /** "Renomear canal": the new name (asked when the command brought none), then the act; tetherd answers `name-taken`, `bad-name`, `closed`. */
