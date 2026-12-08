@@ -21,14 +21,18 @@ export const FRESH_WAIT_MS = 1_500
 export interface ContextQuery {
   /** The slot's gauge (an `unknown` one before the first read), undefined for a slot that is not an agent the service reads. Data older than STALE_MS asks for a refresh; the answer is the cache, now. */
   get(slotId: string): ContextGauge | undefined
-  /** Several or all gauges. `slots` narrows, `since` keeps entries with a higher `rev`, `limit` caps. Slots never read are queued (cold batch). */
-  list(filter?: ContextListFilter): { rev: number; items: ContextGauge[] }
+  /** Several or all gauges. `slots` narrows, `since` keeps entries with a higher `rev`, `limit` caps; `next`, present only when more follow, is the `after` of the next page. Slots never read are queued (cold batch). */
+  list(filter?: ContextListFilter): ContextPage
   /** P9: one slot, waiting up to `waitMs` for the refresh when its data is older than STALE_MS; the cache when the wait runs out. Never used for a batch. */
   fresh(slotId: string, waitMs?: number): Promise<ContextGauge | undefined>
 }
 
-/** `after`: a page starts past this slot id (the order is the service's, stable while the slot lives). */
+/**
+ * `after`: the `next` of the previous page, an opaque cursor; the page starts past it. The order is the order slots were first
+ * seen (with `slots`, the caller's order), so a cursor survives the removal of the slot it points at.
+ */
 export interface ContextListFilter { slots?: readonly string[]; since?: number; limit?: number; after?: string }
+export interface ContextPage { rev: number; items: ContextGauge[]; next?: string }
 
 /** Why a read was queued, in priority order: a direct query passes an event, an event passes a cold batch. */
 export type ContextReason = 'query' | 'event' | 'cold'
@@ -67,6 +71,8 @@ export interface ContextStats {
 
 interface Entry {
   slotId: string
+  /** Order of first sight: the pagination cursor. */
+  seq: number
   engine: string
   gauge: ContextGauge | undefined
   cursor: ContextCursor | null
@@ -100,6 +106,7 @@ export class ContextService implements ContextQuery, IDisposable {
   private pumpSoon = false
   private disposed = false
   private rev = 0
+  private seq = 0
   /** Queries of one slot waiting for its read to finish (P9); each holds its own timer, none exists at rest. */
   private readonly waiters = new Map<string, Set<() => void>>()
   private readonly s: ContextStats = { slices: 0, reads: 0, coalesced: 0, dropped: 0, maxSliceBytes: 0, queued: 0 }
@@ -127,22 +134,28 @@ export class ContextService implements ContextQuery, IDisposable {
     return e.gauge ?? this.placeholder(e)
   }
 
-  list(filter: ContextListFilter = {}): { rev: number; items: ContextGauge[] } {
+  list(filter: ContextListFilter = {}): ContextPage {
     const limit = filter.limit ?? Infinity
     const since = filter.since ?? -1
+    const after = filter.after === undefined ? -1 : Number(filter.after)
     const items: ContextGauge[] = []
-    let skipping = filter.after !== undefined
-    const pick = (e: Entry | undefined, id: string): boolean => {
-      if (skipping) { if (id === filter.after) skipping = false; return true }
-      if (!e) return true
-      if (!e.gauge && e.readAt === undefined) this.request(e, 'cold')
+    let last = after
+    let more = false
+    // `pos` is the cursor: the entry's seq, or its index in `slots`. The scan stops at the first entry that would not fit the
+    // page (it only tells that a next page exists) and so queues no cold read past the page.
+    const pick = (e: Entry | undefined, pos: number): boolean => {
+      if (pos <= after || !e) return true
       const g = e.gauge ?? this.placeholder(e)
-      if (g.rev > since) items.push(g)
-      return items.length < limit
+      const shown = g.rev > since
+      if (shown && items.length >= limit) { more = true; return false }
+      if (!e.gauge && e.readAt === undefined) this.request(e, 'cold')
+      if (shown) items.push(g)
+      last = pos
+      return true
     }
-    if (filter.slots) { for (const id of filter.slots) if (!pick(this.entries.get(id), id)) break }
-    else for (const [id, e] of this.entries) if (!pick(e, id)) break
-    return { rev: this.rev, items }
+    if (filter.slots) { for (let i = 0; i < filter.slots.length; i++) if (!pick(this.entries.get(filter.slots[i]!), i)) break }
+    else for (const e of this.entries.values()) if (!pick(e, e.seq)) break
+    return { rev: this.rev, items, ...(more ? { next: String(last) } : {}) }
   }
 
   fresh(slotId: string, waitMs: number = FRESH_WAIT_MS): Promise<ContextGauge | undefined> {
@@ -181,7 +194,7 @@ export class ContextService implements ContextQuery, IDisposable {
     const sessionId = state.binding?.sessionId
     let e = this.entries.get(state.slotId)
     if (!e || e.engine !== state.kind) {
-      e = { slotId: state.slotId, engine: state.kind, gauge: undefined, cursor: null, readAt: undefined, startedAt: undefined, queued: undefined, running: false, again: undefined, continuing: false, busy, sessionId }
+      e = { slotId: state.slotId, seq: this.seq++, engine: state.kind, gauge: undefined, cursor: null, readAt: undefined, startedAt: undefined, queued: undefined, running: false, again: undefined, continuing: false, busy, sessionId }
       this.entries.set(state.slotId, e)
       return
     }

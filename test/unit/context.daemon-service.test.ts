@@ -225,17 +225,17 @@ describe('context service', () => {
     svc.dispose()
   })
 
-  test('list pages with `after`: the order is stable and the pages cover every slot once', async () => {
+  test('list pages with `after` = the previous `next`: the order is stable and the pages cover every slot once', async () => {
     const { lane, svc } = make()
     lane.auto = true
     for (let i = 0; i < 7; i++) known(svc, `s${i}`)
     const seen: string[] = []
     let after: string | undefined
     for (;;) {
-      const page = svc.list({ limit: 3, ...(after ? { after } : {}) }).items
-      seen.push(...page.map((g) => g.slotId))
-      if (page.length < 3) break
-      after = page[page.length - 1]!.slotId
+      const page = svc.list({ limit: 3, ...(after ? { after } : {}) })
+      seen.push(...page.items.map((g) => g.slotId))
+      if (!page.next) break
+      after = page.next
     }
     assert.deepEqual(seen, ['s0', 's1', 's2', 's3', 's4', 's5', 's6'])
     svc.dispose()
