@@ -327,10 +327,10 @@ test('channel commands: picker, two steps, confirmations and menus', { timeout: 
     await ask('channels.reopen').locator('button.choice[data-choice="reopen"]').click()
     await waitUntil(() => ch.store.get(conf)!.closed === undefined, 10_000, 'conferencia reopened')
     // Rename (parity with the device's `channels.rename`): the name given, the channel gets it; the title stays. Then back, so the rest reads as before.
-    const title = ch.store.get(conf)!.title
+    const titleBefore = ch.store.get(conf)!.title
     await run('channels.rename', { channel: conf, name: 'sala-nova' })
     await waitUntil(() => ch.store.get(conf)!.name === 'sala-nova', 10_000, 'conferencia renamed')
-    assert.equal(ch.store.get(conf)!.title, title, 'the title stays')
+    assert.equal(ch.store.get(conf)!.title, titleBefore, 'the title stays')
     await run('channels.rename', { channel: conf, name: 'conferencia' })
     await waitUntil(() => ch.store.get(conf)!.name === 'conferencia', 10_000, 'conferencia named back')
     // Without an argument "Reabrir" lists the closed ones (the desk's never).
