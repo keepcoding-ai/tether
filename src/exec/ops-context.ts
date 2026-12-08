@@ -3,7 +3,10 @@
 // in the reply. A new engine registers its reader in `readers`.
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { join } from 'node:path'
-import { claudeGauge, codexGauge, soulGauge, type ContextCompactions, type ContextCursor, type ContextGauge, type ContextReadReply, type SoulStateSnap, type SoulTurnSnap } from '../context/gauge.ts'
+import { claudeGauge, codexGauge, soulGauge, type ContextCompactions, type ContextCursor, type ContextExtras, type ContextGauge, type ContextReadReply, type SoulStateSnap, type SoulTurnSnap } from '../context/gauge.ts'
+import { compositionOf, type ContextComposition } from '../context/composition.ts'
+import { parseSoulContext } from '../context/soul.ts'
+import { parseHandsContext } from '../context/hands.ts'
 import type { LiveSummary } from '../context/live.ts'
 import { codexHome, findCodexRollout, lastStartSession, noteCodexLineHead, scanCodexRolloutLines } from '../context/codex.ts'
 import { slotEventsPath } from '../core/paths.ts'
@@ -74,8 +77,8 @@ interface Follow { offset: number; skipping?: boolean }
 interface SliceHandler {
   /** The file shrank or was replaced: forget what was read of it (the position is set back to 0 by the reader). */
   reset(): void
-  /** The complete lines of `buf[0, end)`. */
-  lines(buf: Buffer, end: number): void
+  /** The complete lines of `buf[0, end)`; `base` is the file offset of `buf[0]`. */
+  lines(buf: Buffer, end: number, base: number): void
   /** The first bytes of a line longer than a whole slice, before it is skipped. */
   head?(head: string): void
 }
@@ -105,7 +108,7 @@ function readSlice(path: string, pos: Follow, want: number, h: SliceHandler): { 
     }
     const lastNl = n > 0 ? buf.lastIndexOf(NL, n - 1) : -1
     let consumed = from
-    if (lastNl >= from) { h.lines(buf.subarray(from), lastNl - from); consumed = lastNl + 1 }
+    if (lastNl >= from) { h.lines(buf.subarray(from), lastNl - from, pos.offset + from); consumed = lastNl + 1 }
     if (consumed === 0 && capped && n > 0) {
       // No line ends in a full slice: a line longer than the slice. Its head is all a reader may need of it.
       h.head?.(buf.toString('utf8', 0, Math.min(n, 512)))
@@ -135,7 +138,7 @@ function readClaude(slotId: string, home: string, cursor: ContextCursor | null, 
     done = r.done
   }
   const gauge: ContextGauge = claudeGauge(slotId, summary, cur.compactions, cur.model)
-  return { gauge, cursor: cur, done, bytes }
+  return { gauge, cursor: cur, done, bytes, ...extrasReply(claudeExtras(summary)) }
 }
 
 const validSlot = (slotId: string): boolean => !!slotId && !/[\\/]|\.\./.test(slotId)
@@ -174,7 +177,7 @@ function readCodex(slotId: string, home: string, cursor: ContextCursor | null, b
       done = r.done
     }
   }
-  return { gauge: codexGauge(slotId, cur.usage, cur.compactions, cur.model, cur.sessionId), cursor: cur, done, bytes }
+  return { gauge: codexGauge(slotId, cur.usage, cur.compactions, cur.model, cur.sessionId), cursor: cur, done, bytes, ...extrasReply(cur.effort ? { effort: cur.effort } : {}) }
 }
 
 const KIND = Buffer.from('"kind":"')
@@ -188,7 +191,7 @@ const fin = (v: unknown): number | undefined => (typeof v === 'number' && Number
  * last `context-state` and the last `context` of the session are kept, reduced to the numbers the gauge uses. Only lines of
  * those three kinds are parsed (the kind is found by a byte search, it sits at the head of every line).
  */
-export function scanSoulLines(data: Buffer, end: number, cur: ContextCursor): void {
+export function scanSoulLines(data: Buffer, end: number, cur: ContextCursor, base?: number): void {
   let start = 0
   while (start < end) {
     let stop = data.indexOf(NL, start)
@@ -205,7 +208,7 @@ export function scanSoulLines(data: Buffer, end: number, cur: ContextCursor): vo
     try { o = JSON.parse(data.toString('utf8', line[0], line[1])) } catch { continue }
     if (!isObj(o) || o.kind !== kind || typeof o.sessionId !== 'string') continue
     if (kind === 'start') {
-      if (o.sessionId !== cur.sessionId) { cur.sessionId = o.sessionId; delete cur.state; delete cur.turn }
+      if (o.sessionId !== cur.sessionId) { cur.sessionId = o.sessionId; delete cur.state; delete cur.turn; delete cur.turnLine }
       continue
     }
     if (cur.sessionId !== undefined && o.sessionId !== cur.sessionId) continue
@@ -236,7 +239,9 @@ export function scanSoulLines(data: Buffer, end: number, cur: ContextCursor): vo
       const max = fin(c.maxTokens); if (max) t.maxTokens = max
       const pct = fin(c.percentage); if (pct !== undefined) t.percentage = pct
       const thr = fin(c.autoCompactThreshold); if (thr) t.autoCompactThreshold = thr
+      if (typeof c.credits === 'number' && Number.isFinite(c.credits)) t.credits = c.credits
       cur.turn = t
+      if (base !== undefined) cur.turnLine = { offset: base + line[0], length: line[1] - line[0] }
     }
   }
 }
@@ -247,14 +252,58 @@ const readSoulEvents = (engine: 'soul' | 'hands') => (slotId: string, home: stri
   const path = slotEventsPath(home, slotId)
   const cur: ContextCursor = cursor && cursor.engine === engine && cursor.path === path ? { ...cursor } : fresh(engine, path)
   const r = readSlice(path, cur, budgetBytes, {
-    reset: () => { delete cur.sessionId; delete cur.state; delete cur.turn },
-    lines: (buf, end) => scanSoulLines(buf, end, cur),
+    reset: () => { delete cur.sessionId; delete cur.state; delete cur.turn; delete cur.turnLine },
+    lines: (buf, end, base) => scanSoulLines(buf, end, cur, base),
   })
-  return { gauge: soulGauge(slotId, engine, cur.state, cur.turn), cursor: cur, done: r.done, bytes: r.bytes }
+  return { gauge: soulGauge(slotId, engine, cur.state, cur.turn), cursor: cur, done: r.done, bytes: r.bytes, ...extrasReply(cur.turn?.credits !== undefined ? { credits: cur.turn.credits } : {}) }
 }
 
 type Reader = (slotId: string, home: string, cursor: ContextCursor | null, budgetBytes: number) => ContextReadReply
 const readers: Record<string, Reader> = { claude: readClaude, codex: readCodex, soul: readSoulEvents('soul'), hands: readSoulEvents('hands') }
+
+const extrasReply = (x: ContextExtras): { extras?: ContextExtras } => (Object.keys(x).length ? { extras: x } : {})
+
+/** Claude's pad extras: the statusline's display name, effort, session cost and the long-context flag. */
+function claudeExtras(s: LiveSummary | undefined): ContextExtras {
+  const x: ContextExtras = {}
+  if (!s) return x
+  const name = typeof s.model?.display_name === 'string' ? s.model.display_name : ''
+  if (name) x.modelName = name
+  const effort = typeof s.effort?.level === 'string' ? s.effort.level : ''
+  if (effort) x.effort = effort
+  const cost = s.cost?.total_cost_usd
+  if (typeof cost === 'number' && Number.isFinite(cost) && cost >= 0) x.costUsd = cost
+  if (s.exceeds_200k_tokens === true) x.exceeds200k = true
+  return x
+}
+
+/** The longest `context` line a composition read accepts (a pathological line is refused, not read). */
+export const MAX_COMPOSITION_LINE = 4 * 1024 * 1024
+
+/**
+ * The composition of a soul or hands slot: exactly the bytes of its last `context` line (the position the read left in the
+ * cursor), parsed and reduced. undefined when the line moved (file replaced), is not a `context` line or is too long.
+ */
+function readComposition(engine: string, slotId: string, home: string, line: { offset: number; length: number }): ContextComposition | undefined {
+  if ((engine !== 'soul' && engine !== 'hands') || !validSlot(slotId)) return undefined
+  if (!(line.length > 0 && line.length <= MAX_COMPOSITION_LINE && line.offset >= 0)) return undefined
+  let fd: number
+  try { fd = openSync(slotEventsPath(home, slotId), 'r') } catch { return undefined }
+  let text: string
+  try {
+    const buf = Buffer.allocUnsafe(line.length)
+    const n = readSync(fd, buf, 0, line.length, line.offset)
+    text = buf.toString('utf8', 0, n)
+  } finally {
+    closeSync(fd)
+  }
+  let o: any
+  try { o = JSON.parse(text) } catch { return undefined }
+  if (!isObj(o) || o.kind !== 'context' || typeof o.sessionId !== 'string') return undefined
+  const at = typeof o.ts === 'string' && Number.isFinite(Date.parse(o.ts)) ? Date.parse(o.ts) : 0
+  const c = engine === 'soul' ? parseSoulContext(o.context, o.sessionId, at) : parseHandsContext(o.context, o.sessionId, at)
+  return c ? compositionOf(c) : undefined
+}
 
 export const contextOps = {
   contextRead: (engine: string, slotId: string, home: string, cursor: ContextCursor | null, budgetBytes: number): ContextReadReply => {
@@ -262,4 +311,6 @@ export const contextOps = {
     if (!read) throw Object.assign(new Error(`context: engine without reader: ${engine}`), { code: 'unsupported' })
     return read(slotId, home, cursor, budgetBytes)
   },
+  contextComposition: (engine: string, slotId: string, home: string, line: { offset: number; length: number }): ContextComposition | null =>
+    readComposition(engine, slotId, home, line) ?? null,
 }

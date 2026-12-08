@@ -13,6 +13,8 @@ import type { ProcBy, ProcEvent, ProcNoteInput, ProcRecipe, ProcState } from './
 import type { PortRow } from './ports.ts'
 import type { SessionsSummary } from './sessions-index.ts'
 import type { ContextAnswer } from '../context/view.ts'
+import type { ContextExtras } from '../context/gauge.ts'
+import type { ContextComposition } from '../context/composition.ts'
 import type { QueryResult as SessionsQueryResult, SessionsQuery } from './sessions-query.ts'
 
 export type { PerfSnapshot, Probe, Profile, ProfileInput, PauseBatch, Ronda, ProcBy, ProcEvent, ProcRecipe, ProcState, PortRow, SlotWant }
@@ -286,8 +288,10 @@ export type Request =
    * The context of agent slots (context-service.ts), from memory. `slot` (a slot id): one gauge, waiting up to 1,5 s for the
    * refresh of stale data (P9); reply `context` (null for a slot that is not an agent the service reads). `all`: a batch that
    * never waits; `slots` narrows, `since` keeps entries with a higher `rev`, `limit`/`cursor` page; reply `contexts`.
+   * `composition` (with `slot`, asked only by the "Contexto" pad): the reply also carries `extras` and, for soul/hands, the
+   * `composition` the agent measured; neither is ever part of the tool's answer.
    */
-  | { t: 'context'; id: number; slot?: string; all?: boolean; slots?: string[]; since?: number; limit?: number; cursor?: string }
+  | { t: 'context'; id: number; slot?: string; all?: boolean; slots?: string[]; since?: number; limit?: number; cursor?: string; composition?: boolean }
   /** Performance ruler snapshot (pull only): loop-delay samples and incidents newer than `since` (wall-clock ms). Reply: `perf`. */
   | { t: 'perf'; id: number; since?: number }
   /** Test only (needs TETHER_TEST_BLOCK=1 in the daemon env): replies ok, then blocks the event loop for `ms` (max 30000). */
@@ -532,6 +536,9 @@ export type Reply =
       context?: ContextAnswer | null
       /** context of a batch: `next` is the cursor of the next page, absent on the last. */
       contexts?: { rev: number; items: ContextAnswer[]; next?: string }
+      /** context of one slot with `composition`: the pad's extras and the measured composition (soul/hands). */
+      extras?: ContextExtras
+      composition?: ContextComposition
       /** perf. */
       perf?: PerfSnapshot
       slot?: SlotState

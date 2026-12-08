@@ -11,7 +11,7 @@ export const manifest: ExtensionManifest = {
   version: '0.1.0',
   displayName: 'Contexto',
   description: 'Mostra o uso da janela de contexto do agente em foco, o peso fixo (skills, agentes, MCP, memória) e a curva por turno.',
-  hosts: ['renderer', 'main'],
+  hosts: ['renderer', 'main', 'daemon'],
   contributes: {
     commands: [{ command: OPEN_COMMAND, title: 'Contexto: abrir a prancheta', category: 'Contexto', icon: 'gauge' }],
     // 'global': one view for the window; it follows the focused panel itself (TetherUi.panes.onDidChangeActive).

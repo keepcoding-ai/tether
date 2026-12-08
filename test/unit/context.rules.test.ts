@@ -3,9 +3,10 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   categoryLabel, compositionSegments, curveGeometry, diffSections, estimateNote, fmtPct, fmtTokens, inventoryForWire, mcpByServer, nextSort, nextTarget, readersToDrop,
-  sameTarget, sectionSigs, sortRows, topConsumers, usageLevel,
+  headView, sameTarget, sectionSigs, sortRows, topConsumers, usageLevel, type PadState,
 } from '../../extensions/context/rules.ts'
-import type { InventoryView, SnapshotReply, TurnRow } from '../../extensions/context/ipc.ts'
+import type { InventoryView, TurnRow } from '../../extensions/context/ipc.ts'
+import type { ContextAnswer } from '../../extensions/context/wire.ts'
 
 const inv = (over: Partial<InventoryView> = {}): InventoryView => ({ key: 'k1', memory: [], skills: [], agents: [], commands: 0, mcpServers: [], hooks: [], plugins: 0, ...over })
 
@@ -105,29 +106,35 @@ describe('curve', () => {
   })
 })
 
-describe('snapshot diff', () => {
-  const reply = (over: Partial<Extract<SnapshotReply, { supported: true }>> = {}): Extract<SnapshotReply, { supported: true }> => ({
-    supported: true, agent: 'claude', canMeasure: true,
-    live: { model: 'M', modelId: 'm', effort: 'high', usedPct: 10, windowSize: 1000, usedTokens: 100, costUsd: 1, exceeds200k: false, sessionId: 's', at: 1 },
-    transcript: { rev: 'r1', turns: [], jumps: [], firstTurn: 1, totals: { turns: 0, input: 0, cacheRead: 0, cacheCreate: 0, output: 0 }, cacheHit: 0.5, cold: false },
-    inventory: inv(),
-    ...over,
+describe('what changed', () => {
+  const gauge: ContextAnswer = { slotId: 's', engine: 'claude', model: 'm', usedTokens: 100, windowTokens: 1000, usedPercent: 10, leftPercent: 90, freshness: 'last-response', source: 'statusline', rev: 3 }
+  const state = (over: Partial<PadState> = {}): PadState => ({
+    agent: 'claude', head: headView(gauge, { modelName: 'M', effort: 'high', costUsd: 1 }), measured: undefined, canMeasure: true, transcriptRev: 'r1', inventoryKey: 'k1', ...over,
   })
-  const held = { inventoryKey: 'k1', transcriptRev: 'r1' }
-  test('first snapshot paints everything', () => {
-    assert.deepEqual(diffSections(undefined, sectionSigs(reply(), held)), ['head', 'compose', 'fixed', 'curve'])
+  test('first answer paints everything', () => {
+    assert.deepEqual(diffSections(undefined, sectionSigs(state())), ['head', 'compose', 'fixed', 'curve'])
   })
-  test('an identical snapshot, even with "same" payloads, repaints nothing', () => {
-    const a = sectionSigs(reply(), held)
-    const b = sectionSigs(reply({ transcript: 'same', inventory: 'same', live: { ...reply().live!, at: 99 } }), held)
+  test('an identical state repaints nothing (the gauge\'s age and rev are not drawn)', () => {
+    const a = sectionSigs(state())
+    const b = sectionSigs(state({ head: headView({ ...gauge, rev: 9, ageSeconds: 40 }, { modelName: 'M', effort: 'high', costUsd: 1 }) }))
     assert.deepEqual(diffSections(a, b), [])
   })
   test('only the changed sections', () => {
-    const a = sectionSigs(reply(), held)
-    assert.deepEqual(diffSections(a, sectionSigs(reply({ live: { ...reply().live!, usedPct: 11 } }), held)), ['head'])
-    assert.deepEqual(diffSections(a, sectionSigs(reply({ inventory: inv({ key: 'k2' }) }), held)), ['compose', 'fixed'])
-    const t2 = { ...(reply().transcript as object), rev: 'r2' } as never
-    assert.deepEqual(diffSections(a, sectionSigs(reply({ transcript: t2 }), held)), ['head', 'curve'])
+    const a = sectionSigs(state())
+    assert.deepEqual(diffSections(a, sectionSigs(state({ head: headView({ ...gauge, usedPercent: 11 }, undefined) }))), ['head'])
+    assert.deepEqual(diffSections(a, sectionSigs(state({ inventoryKey: 'k2' }))), ['compose', 'fixed'])
+    assert.deepEqual(diffSections(a, sectionSigs(state({ transcriptRev: 'r2' }))), ['head', 'curve'])
+  })
+})
+
+describe('the header from the gauge', () => {
+  test('usedPct is the gauge\'s usedPercent; the engine\'s number apart; extras for name, effort and spend', () => {
+    const v = headView({ slotId: 's', engine: 'codex', model: 'gpt', usedTokens: 58_171, windowTokens: 258_400, usedPercent: 22.5, leftPercent: 77.5, engineReported: { leftPercent: 81 }, freshness: 'last-response', source: 'rollout', rev: 1 }, { effort: 'high' })
+    assert.deepEqual(v, { model: 'gpt', effort: 'high', usedPct: 22.5, usedTokens: 58_171, windowSize: 258_400, exceeds200k: false, enginePct: 19, discrepancy: false })
+  })
+  test('no data yet: no header', () => {
+    assert.equal(headView(undefined, undefined), undefined)
+    assert.equal(headView({ slotId: 's', engine: 'soul', freshness: 'unknown', source: 'events:context-state', rev: 0 }, undefined), undefined)
   })
 })
 

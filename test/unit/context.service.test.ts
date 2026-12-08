@@ -44,13 +44,12 @@ function setup(opts: { kind?: string; now?: () => number } = {}) {
 }
 
 describe('ContextService', () => {
-  test('snapshot: live summary, turns and totals, inventory; nothing the statusline had besides the numbers', async () => {
+  test('snapshot: turns and totals, inventory; no header (it comes from tetherd); nothing the statusline had', async () => {
     const { svc } = setup()
     const r = await svc.snapshot({ slotId: 's1', cwd: dir })
     assert.ok(r.supported)
-    assert.equal(r.live?.model, 'Claude X')
-    assert.equal(r.live?.usedTokens, 1020)
-    assert.equal(r.live?.costUsd, 0.5)
+    assert.equal('live' in r, false, 'main translates no header')
+    assert.equal('measured' in r, false)
     assert.ok(r.transcript && r.transcript !== 'same')
     assert.equal(r.transcript.turns.length, 2)
     assert.equal(r.transcript.totals.turns, 2)
@@ -127,7 +126,8 @@ describe('ContextService', () => {
 
   test('measure passes the session model and folder, and reports a failure in the person\'s words', async () => {
     const { svc, measured } = setup()
-    const r = await svc.measure({ slotId: 's1', cwd: dir, force: true })
+    assert.match((await svc.measure({ slotId: 's1', cwd: dir, model: 'x y; rm' }) as { message: string }).message, /Ainda não sei o modelo/, 'a model that is not an id is refused')
+    const r = await svc.measure({ slotId: 's1', cwd: dir, force: true, model: 'claude-x' })
     assert.deepEqual(r, { supported: true, ok: false, message: 'não deu' })
     assert.equal(measured[0]?.model, 'claude-x')
     assert.equal(measured[0]?.cwd, dir)

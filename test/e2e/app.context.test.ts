@@ -1,14 +1,17 @@
 // The pad "Contexto" (extensions/context) against the real app, a REAL tetherd and a REAL Claude (--model haiku):
 //   1. a Claude panel answers a short prompt; 2. `context.open` opens the pad on the right bar;
-//   3. the header shows model, usage % and cost from the statusline file <home>/context/<slotId>.json;
+//   3. the header shows model, usage % and cost from tetherd's context service (the statusline file
+//      <home>/context/<slotId>.json read on the context lane), with the same usedPercent the `context` request (the tool) answers;
 //   4. "Medir" runs /context and the categories show with "medido pelo /context"; 5. focusing a plain terminal says
 //   the pad does not apply; 6. with the pad hidden nobody asks for snapshots (counted on the main's ipc handler for 6 s).
+//   Main opens no file for the header: with the agent idle and the pad visible, main gets no snapshot in 5 s; a new usage in
+//   the statusline reaches the header through tetherd and asks main for the curve once.
 // Captures (light and dark) go to .tmp/context-e2e/. Windows stay hidden. No Claude is killed before 11 s of life.
 // Run: node --test --test-concurrency=1 test/e2e/app.context.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, type ElectronApplication } from 'playwright-core'
@@ -169,6 +172,14 @@ test('context pad: statusline header, /context measure, plain terminal, no polli
     assert.match(head, /\d+(,\d+)?\s?%/)
     assert.match(head, /sessão .*\d/)
     await page.screenshot({ path: join(shots, 'context-header.png') })
+    // The pad and the tool (the `context` request of one slot) show the same usedPercent.
+    const tool = await DaemonClient.connect({ home, pipe, client: 'test', spawn: false })
+    try {
+      const { context: g } = await tool.request({ t: 'context', slot: id1! })
+      assert.ok(g && typeof g.usedPercent === 'number', 'the service reads the Claude pane')
+      const shown = g.usedPercent < 10 ? g.usedPercent.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) : Math.round(g.usedPercent).toLocaleString('pt-BR')
+      assert.ok(head.includes(`(${shown}%)`), `the pad shows the tool's ${g.usedPercent}%: ${head}`)
+    } finally { tool.close() }
 
     // ---- 4. Medir ----
     const setTheme = async (scheme: 'light' | 'dark'): Promise<void> => {
@@ -194,9 +205,21 @@ test('context pad: statusline header, /context measure, plain terminal, no polli
     await page.screenshot({ path: join(shots, 'context-measured-light.png') })
     await page.locator(PAD).screenshot({ path: join(shots, 'context-pad-light.png') })
 
-    // ---- visible pad polls ----
+    // ---- visible pad, idle agent: the header comes from tetherd, main is not asked ----
+    await sleep(2_500) // the last answer of Medir settles
     const c0 = await calls(); await sleep(5_000); const c1 = await calls()
-    assert.ok(c1 - c0 >= 1, `visible pad polls (${c1 - c0} calls in 5 s)`)
+    console.log(`idle agent, pad visible: ${c1 - c0} snapshot calls to main in 5 s`)
+    assert.equal(c1 - c0, 0, `an idle agent asks main for nothing (${c1 - c0} snapshot calls in 5 s)`)
+    // A new usage in the statusline: the header follows through tetherd and main is asked for the curve once.
+    const s2 = JSON.parse(readFileSync(file, 'utf8')) as { context_window?: { context_window_size?: number; current_usage?: Record<string, number> } }
+    const win = s2.context_window?.context_window_size ?? 200_000
+    s2.context_window = { ...s2.context_window, context_window_size: win, current_usage: { input_tokens: Math.round(win * 0.4321), cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }
+    writeFileSync(file, JSON.stringify(s2))
+    await until('header with the new usage', async () => /\(43%\)/.test(await page.locator(`${PAD} .cx-head`).innerText()), 10_000)
+    await sleep(2_500)
+    const c2 = await calls()
+    console.log(`new usage: ${c2 - c1} snapshot calls to main`)
+    assert.ok(c2 - c1 >= 1 && c2 - c1 <= 2, `a changed gauge asks main for the curve once (${c2 - c1})`)
 
     // ---- 5. a plain terminal ----
     await newPanel('powershell')

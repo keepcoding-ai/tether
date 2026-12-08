@@ -4,7 +4,7 @@
 // read in the loop for a query, one read per slot per event, N triggers are one read, no slice over the budget. A positive
 // control (`debug-block`) proves the monitor sees a block. Times are printed; the delay is compared with a fixed tolerance.
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { after, before, test } from 'node:test'
@@ -219,9 +219,14 @@ test(`the batch over the pipe with ${N} slots: cold answers unknown at once and 
     assert.equal(r.svc.stats().queued, 0)
     assert.equal(r.ops.length, ops0, 'no disk read by the daemon for a batch')
 
-    // since: only what changed.
+    // since: only what changed. A read that finds the same numbers keeps the rev, so the three turns write new usage first.
     assert.deepEqual((await batch({ since: hot.rev })).items, [])
-    for (const i of [7, 42, 199]) endTurn(r.svc, id(i))
+    for (const i of [7, 42, 199]) {
+      const s = JSON.parse(readFileSync(join(home, 'context', `${id(i)}.json`), 'utf8')) as { context_window: { current_usage: { input_tokens: number } } }
+      s.context_window.current_usage.input_tokens += 1_000
+      writeFileSync(join(home, 'context', `${id(i)}.json`), JSON.stringify(s))
+      endTurn(r.svc, id(i))
+    }
     await waitUntil(() => r.reads.length >= slices0 + 3, 10_000, 'three ends of turn read')
     await sleep(50)
     const changed = await batch({ since: hot.rev })

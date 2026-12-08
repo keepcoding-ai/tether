@@ -307,9 +307,18 @@ export function scanCodexRolloutLines(data: Buffer, end: number, cur: ContextCur
   }
 }
 
+/** Model and reasoning effort of a turn_context or of the settings of thread_settings_applied (the reader's `settings`). */
+function applyCodexSettings(p: Record<string, any>, cur: ContextCursor): void {
+  const m = str(p.model)
+  if (m) cur.model = m
+  const cm = isObj(p.collaboration_mode) && isObj(p.collaboration_mode.settings) ? p.collaboration_mode.settings : undefined
+  const effort = str(p.effort) || str(p.reasoning_effort) || str(cm?.reasoning_effort) || str(p.model_reasoning_effort)
+  if (effort) cur.effort = effort
+}
+
 function applyCodexPayload(type: string, p: Record<string, any>, timestamp: unknown, cur: ContextCursor): void {
-  if (type === 'turn_context') { const m = str(p.model); if (m) cur.model = m; return }
-  if (p.type === 'thread_settings_applied') { const m = isObj(p.thread_settings) ? str(p.thread_settings.model) : ''; if (m) cur.model = m; return }
+  if (type === 'turn_context') { applyCodexSettings(p, cur); return }
+  if (p.type === 'thread_settings_applied') { applyCodexSettings(isObj(p.thread_settings) ? p.thread_settings : {}, cur); return }
   const usage = { ...(cur.usage ?? {}) }
   if (p.type === 'task_started') {
     if (num(p.model_context_window)) { usage.windowTokens = p.model_context_window; cur.usage = usage }

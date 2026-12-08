@@ -9,8 +9,6 @@ import { dirname, join } from 'node:path'
 import { SoulEventsReader } from '../../src/context/soul.ts'
 import { slotEventsPath } from '../../src/core/paths.ts'
 import { ContextService } from '../../extensions/context/service.ts'
-import { soulProvider } from '../../extensions/context/providers.ts'
-import { measuredInventory, sectionSigs } from '../../extensions/context/rules.ts'
 
 const FIXTURE = join(import.meta.dirname, '..', 'fixtures', 'soul', 'slot.events.jsonl')
 const line = (o: object): string => JSON.stringify({ v: 1, slotId: 's1', agent: 'soul', cwd: '/proj', ...o }) + '\n'
@@ -104,7 +102,7 @@ describe('SoulEventsReader', () => {
 })
 
 describe('the board for a soul pane', () => {
-  test('snapshot: header from the last turn (credits, no cost), measured composition, empty disk inventory; no Medir', async () => {
+  test('snapshot: the curve of the session, empty disk inventory; no header nor composition (tetherd\'s), no Medir', async () => {
     const home = join(dir, 'home')
     const events = slotEventsPath(home, 's1')
     mkdirSync(dirname(events), { recursive: true })
@@ -117,43 +115,19 @@ describe('the board for a soul pane', () => {
     assert.ok(r.supported)
     assert.equal(r.agent, 'soul')
     assert.equal(r.canMeasure, false)
-    assert.equal(r.live?.model, 'claude-test')
-    assert.equal(r.live?.effort, '')
-    assert.equal(r.live?.usedPct, 12)
-    assert.equal(r.live?.windowSize, 200000)
-    assert.equal(r.live?.usedTokens, 24000)
-    assert.equal(r.live?.costUsd, undefined)
-    assert.equal(r.live?.credits, 42)
+    assert.equal('live' in r, false, 'main translates no header')
     assert.ok(r.transcript && r.transcript !== 'same')
     assert.deepEqual(r.transcript.turns.map(t => t[1]), [20000, 24000])
     assert.ok(r.inventory && r.inventory !== 'same')
     assert.equal(r.inventory.memory.length, 0)
-    assert.deepEqual(r.measured?.categories.map(c => [c.name, c.tokens]), [['System prompt', 3000], ['Messages', 6900], ['Free space', 176000]])
-    assert.equal(r.measured?.maxTokens, 200000)
+    assert.equal('measured' in r, false, 'the composition comes from tetherd (context.pad-head.test.ts)')
 
     appendFileSync(events, ctxLine('sess-a', 30000))
     const again = await svc.snapshot({ slotId: 's1', cwd, rev: r.transcript.rev, invKey: r.inventory.key })
     assert.ok(again.supported && again.transcript !== 'same' && again.inventory === 'same')
-    assert.notEqual(sectionSigs(again, { inventoryKey: r.inventory.key, transcriptRev: '' }).compose, sectionSigs(r, { inventoryKey: '', transcriptRev: '' }).compose)
+    assert.deepEqual(again.transcript?.turns.map(t => t[1]), [20000, 24000, 30000])
     const m = await svc.measure({ slotId: 's1', cwd })
     assert.ok(m.supported && !m.ok)
     svc.dispose()
-  })
-
-  test('deferred categories weigh nothing; measured lists become the fixed weight view', () => {
-    // The first turn of sess-a carries the full lists.
-    const f = join(dir, 'first.jsonl')
-    writeFileSync(f, readFileSync(FIXTURE, 'utf8').split('\n').slice(0, 4).join('\n') + '\n')
-    const r = new SoulEventsReader(f)
-    r.poll()
-    const s = soulProvider({ home: dir }).session('s1')
-    const mv = s.measured!(r)!
-    assert.deepEqual(mv.categories.find(c => c.name.startsWith('MCP tools')), { name: 'MCP tools (adiado)', tokens: 0, percent: undefined, approx: false })
-    const inv = measuredInventory(mv)
-    assert.deepEqual(inv.memory, [{ path: '/proj/CLAUDE.md', kind: 'Project', tokens: 1500 }])
-    assert.deepEqual(inv.skills, [{ name: 'git-commit', scope: 'user', promptTokens: 600, bodyTokens: 0 }])
-    assert.deepEqual(inv.agents.map(a => a.name), ['Cast'])
-    assert.deepEqual(inv.mcpServers, [{ name: 'tether-browser', transport: '' }])
-    assert.equal(s.live(undefined), undefined)
   })
 })

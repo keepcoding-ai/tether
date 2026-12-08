@@ -1,14 +1,18 @@
 // The context extension's renderer side: the pad "Contexto" (right bar). It follows the focused panel and, while it is
-// visible AND the window has the focus, pulls one snapshot every 2 s (and at once on a panel switch); hidden or blurred,
-// it does nothing (no timer runs). Each of its four sections (header, composition, fixed weight, curve) carries a
-// signature and is repainted only when that changes; the tables are rebuilt only when their data or sort changes.
+// visible AND the window has the focus, asks every 2 s (and at once on a panel switch); hidden or blurred, it does nothing
+// (no timer runs). The header and the measured composition come from tetherd's context service (daemon.ts: the gauge the tool
+// answers, from memory; unchanged data is answered `same`). The curve and the folder's inventory come from Electron main
+// (`snapshot`), asked only when tetherd's gauge changed (its `rev`) or nothing is held yet: an idle agent costs main nothing.
+// Each of its four sections (header, composition, fixed weight, curve) carries a signature and is repainted only when that
+// changes; the tables are rebuilt only when their data or sort changes.
 import type { Disposable, PadView, TetherUi } from '../../app/renderer/ext-api.ts'
 import { icon } from '../../app/renderer/icons.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { ContextCategory, ContextReport } from '../../src/context/context-report.ts'
-import type { ContextChannels, InventoryView, LiveView, MeasuredView, MeasureReply, SnapshotReply, TranscriptView } from './ipc.ts'
+import type { ContextChannels, InventoryView, MeasuredView, MeasureReply, SnapshotReply, TranscriptView } from './ipc.ts'
+import { HEAD_REQUEST, type ContextAnswer, type ContextExtras, type HeadReply, type HeadRequest } from './wire.ts'
 import {
-  agentLabel, baseName, categoryLabel, compositionSegments, curveGeometry, diffSections, estimateNote, estimatedCategories, fmtPct, measuredInventory, fmtTokens, fmtUsd, mcpByServer, memoryTitle, nextSort,
+  agentLabel, baseName, categoryLabel, compositionSegments, curveGeometry, diffSections, estimateNote, estimatedCategories, fmtPct, headView, measuredInventory, fmtTokens, fmtUsd, mcpByServer, memoryTitle, nextSort,
   nextTarget, sameTarget, sectionSigs, skillSortValue, sortRows, topConsumers, turnLabel, usageLevel, type Section, type SortState, type Target,
 } from './rules.ts'
 import { manifest, OPEN_COMMAND, PAD_ID } from './manifest.ts'
@@ -69,12 +73,17 @@ export function activate(ui: TetherUi): IDisposable[] {
     private timer: ReturnType<typeof setInterval> | undefined
     private busy = false
     private epoch = 0
-    // What the last snapshots delivered (reset when the target changes).
-    private live: LiveView | undefined
+    // What the last answers delivered (reset when the target changes): the gauge, extras and composition from tetherd, the
+    // curve and inventory from main.
+    private gauge: ContextAnswer | undefined
+    private extras: ContextExtras | undefined
+    /** main answered at least once for this target (the curve and inventory are held). */
+    private snapped = false
     private transcript: TranscriptView | undefined
     private inventory: InventoryView | undefined
     private measured: MeasuredView | undefined
     private canMeasure = true
+    private agent = ''
     private sigs: Record<Section, string> | undefined
     private measures = new Map<string, Measure>()
     private sorts: Record<TableName, SortState> = {
@@ -104,7 +113,8 @@ export function activate(ui: TetherUi): IDisposable[] {
 
     targetChanged(): void {
       this.epoch++
-      this.live = undefined; this.transcript = undefined; this.inventory = undefined; this.measured = undefined; this.sigs = undefined; this.cursor = undefined; this.canMeasure = true
+      this.gauge = undefined; this.extras = undefined; this.snapped = false; this.agent = ''
+      this.transcript = undefined; this.inventory = undefined; this.measured = undefined; this.sigs = undefined; this.cursor = undefined; this.canMeasure = true
       this.showTarget()
       this.syncTimer()
     }
@@ -129,11 +139,21 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.busy = true
       const epoch = this.epoch
       try {
-        const r = await ipc.invoke('snapshot', {
-          slotId: t.slotId, cwd: t.cwd,
-          ...(this.transcript ? { rev: this.transcript.rev } : {}), ...(this.inventory ? { invKey: this.inventory.key } : {}),
-        })
-        if (epoch === this.epoch) this.apply(r)
+        const ask: HeadRequest = { slotId: t.slotId, ...(this.gauge ? { rev: this.gauge.rev } : {}) }
+        const h = await ui.daemon.request<HeadReply>(HEAD_REQUEST, ask)
+        if (epoch !== this.epoch) return
+        if (!h.supported) { this.say('O tether ainda não lê o contexto deste agente.'); return }
+        const changed = h.same !== true
+        if (h.same !== true) { this.gauge = h.context; this.extras = h.extras; this.measured = h.composition }
+        if (changed || !this.snapped) {
+          const r = await ipc.invoke('snapshot', {
+            slotId: t.slotId, cwd: t.cwd,
+            ...(this.transcript ? { rev: this.transcript.rev } : {}), ...(this.inventory ? { invKey: this.inventory.key } : {}),
+          })
+          if (epoch !== this.epoch) return
+          if (!this.applySnapshot(r)) return
+        }
+        this.repaint()
       } catch {
         if (epoch === this.epoch) this.say('Não consegui ler o contexto agora. Vou tentar de novo.')
       } finally {
@@ -155,24 +175,27 @@ export function activate(ui: TetherUi): IDisposable[] {
         this.say(target.why === 'shell' ? 'Este painel é um terminal comum: não há contexto de agente para mostrar.' : `O contexto só é inspecionado para agentes Claude, Codex, Soul e hands (este painel é ${target.agent}).`)
         return
       }
-      this.say(this.live || this.transcript ? undefined : 'Lendo o contexto do agente…')
+      this.say(this.gauge || this.transcript ? undefined : 'Lendo o contexto do agente…')
     }
 
-    private apply(r: SnapshotReply): void {
+    /** main's curve and inventory; false when main does not inspect this agent (the message is shown). */
+    private applySnapshot(r: SnapshotReply): boolean {
       if (!r.supported) {
         this.say(r.reason === 'not-claude' ? 'O contexto só é inspecionado para agentes Claude, Codex, Soul e hands.' : 'Não encontrei este agente para ler o contexto.')
-        return
+        return false
       }
-      const heldRev = this.transcript?.rev ?? ''
-      const heldInv = this.inventory?.key ?? ''
-      this.live = r.live
+      this.snapped = true
+      this.agent = r.agent
       this.canMeasure = r.canMeasure
-      this.measured = r.measured
       if (r.transcript && r.transcript !== 'same') this.transcript = r.transcript
       else if (!r.transcript) this.transcript = undefined
       if (r.inventory && r.inventory !== 'same') this.inventory = r.inventory
       else if (!r.inventory) this.inventory = undefined
-      const sigs = sectionSigs(r, { inventoryKey: heldInv, transcriptRev: heldRev })
+      return true
+    }
+
+    private repaint(): void {
+      const sigs = sectionSigs({ agent: this.agent, head: headView(this.gauge, this.extras), measured: this.measured, canMeasure: this.canMeasure, transcriptRev: this.transcript?.rev ?? '', inventoryKey: this.inventory?.key ?? '' })
       const changed = diffSections(this.sigs, sigs)
       this.sigs = sigs
       this.say(undefined)
@@ -190,7 +213,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
     private paintHead(): void {
       const root = this.sec.head
-      const l = this.live
+      const l = headView(this.gauge, this.extras)
       const tr = this.transcript
       const kids: Node[] = []
       if (!l) {
@@ -219,6 +242,7 @@ export function activate(ui: TetherUi): IDisposable[] {
         if (l.costUsd !== undefined) line.append(el('span', 'cx-dim', `sessão ${fmtUsd(l.costUsd)}`))
         else if (l.credits !== undefined) line.append(el('span', 'cx-dim', `créditos ${fmtTokens(l.credits)}`))
         kids.push(line)
+        if (l.discrepancy && l.enginePct !== undefined) kids.push(el('div', 'cx-dim', `O ${agentLabel(target?.kind === 'agent' ? target.agent : undefined)} mostra ${fmtPct(l.enginePct)}; a régua do tether (usado sobre a janela inteira) mostra ${l.usedPct !== undefined ? fmtPct(l.usedPct) : '–'}.`))
         if (l.exceeds200k) kids.push(el('div', 'cx-warn', 'Passou de 200k tokens: a sessão está na faixa de contexto longo.'))
       }
       if (tr && tr.cacheHit !== undefined) {
@@ -250,7 +274,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
       let cats: readonly ContextCategory[] | undefined
       let note = ''
-      let max = this.live?.windowSize
+      let max = this.gauge?.windowTokens
       if (this.measured) {
         cats = this.measured.categories
         max = this.measured.maxTokens ?? max
@@ -298,7 +322,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       while (this.measures.size > 8) this.measures.delete(this.measures.keys().next().value as string)
       this.paintCompose()
       let r: MeasureReply
-      try { r = await ipc.invoke('measure', { slotId: t.slotId, cwd: t.cwd, force }) } catch { r = { supported: true, ok: false, message: 'A medição falhou antes de começar.' } }
+      try { r = await ipc.invoke('measure', { slotId: t.slotId, cwd: t.cwd, force, ...(this.gauge?.model ? { model: this.gauge.model } : {}) }) } catch { r = { supported: true, ok: false, message: 'A medição falhou antes de começar.' } }
       let next: Measure
       if (!r.supported) next = { state: 'error', message: 'Este agente não pode ser medido.' }
       else if (!r.ok) next = { state: 'error', message: r.message }

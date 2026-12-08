@@ -1,4 +1,5 @@
-// The context extension's main side: the service behind `ext:context:snapshot` and `ext:context:measure`. The window's
+// The context extension's main side: the service behind `ext:context:snapshot` (curve, inventory) and `ext:context:measure`;
+// the header and the measured composition come from tetherd (daemon.ts). The window's
 // arguments are validated here (they come from the renderer); the agent kind comes from the daemon's slot states that
 // main already follows (TetherMain.agents), never from the renderer.
 import type { TetherMain } from '../../app/main/ext-api.ts'
@@ -22,7 +23,8 @@ export function activate(main: TetherMain): IDisposable[] {
     }),
     ipc.handle('measure', req => {
       const r = (req ?? {}) as unknown as Record<string, unknown>
-      return service.measure({ slotId: str(r.slotId), cwd: str(r.cwd), force: r.force === true })
+      const model = str(r.model)
+      return service.measure({ slotId: str(r.slotId), cwd: str(r.cwd), force: r.force === true, ...(model ? { model } : {}) })
     }),
     { dispose: () => service.dispose() },
   ]

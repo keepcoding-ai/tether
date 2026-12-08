@@ -2,7 +2,8 @@
 // ordering, the chart's geometry, the stacked composition, what changed between two snapshots, and the policy that drops
 // idle transcript readers. No Electron, no DOM, no clock of its own.
 import type { ContextCategory } from '../../src/context/context-report.ts'
-import type { InventoryView, JumpView, MeasuredView, SnapshotReply, TurnRow, SkillView } from './ipc.ts'
+import type { InventoryView, JumpView, MeasuredView, TurnRow, SkillView } from './ipc.ts'
+import type { ContextAnswer, ContextExtras } from './wire.ts'
 
 // ---------- formatting (pt-BR) ----------
 
@@ -187,15 +188,61 @@ export function turnLabel(turns: readonly TurnRow[], index: number, firstTurnNum
 export type Section = 'head' | 'compose' | 'fixed' | 'curve'
 const SECTIONS: readonly Section[] = ['head', 'compose', 'fixed', 'curve']
 
+/**
+ * The header as the pad draws it, from tetherd's gauge (the same one the tool answers) and the pad's extras. `usedPct` is the
+ * gauge's `usedPercent`, the tether's ruler; the engine's own number shows apart only when it diverges. undefined: no data yet.
+ */
+export interface HeadView {
+  model: string
+  effort: string
+  usedPct: number | undefined
+  usedTokens: number | undefined
+  windowSize: number | undefined
+  costUsd?: number
+  credits?: number
+  exceeds200k: boolean
+  /** The engine's own used percent, when it reports one. */
+  enginePct?: number
+  /** The ruler and the engine differ by more than 5 points (the gauge's `discrepancy`). */
+  discrepancy: boolean
+}
+
+export function headView(g: ContextAnswer | undefined, x: ContextExtras | undefined): HeadView | undefined {
+  if (!g || g.freshness === 'unknown') return undefined
+  const er = g.engineReported
+  const enginePct = er?.usedPercent ?? (er?.leftPercent !== undefined ? Math.round((100 - er.leftPercent) * 10) / 10 : undefined)
+  return {
+    model: x?.modelName || g.model || 'modelo desconhecido',
+    effort: x?.effort ?? '',
+    usedPct: g.usedPercent,
+    usedTokens: g.usedTokens,
+    windowSize: g.windowTokens,
+    ...(x?.costUsd !== undefined ? { costUsd: x.costUsd } : {}),
+    ...(x?.credits !== undefined ? { credits: x.credits } : {}),
+    exceeds200k: x?.exceeds200k === true,
+    ...(enginePct !== undefined ? { enginePct } : {}),
+    discrepancy: g.discrepancy === true,
+  }
+}
+
+/** What the pad holds of its target: the header (tetherd), the measured composition (tetherd), the curve and inventory (main). */
+export interface PadState {
+  agent: string
+  head: HeadView | undefined
+  measured: MeasuredView | undefined
+  canMeasure: boolean
+  transcriptRev: string
+  inventoryKey: string
+}
+
 /** Cheap content signatures per section; the renderer repaints only the sections whose signature differs. */
-export function sectionSigs(r: Extract<SnapshotReply, { supported: true }>, held: { inventoryKey: string; transcriptRev: string }): Record<Section, string> {
-  const l = r.live
-  const head = l ? [r.agent, l.modelId, l.effort, l.usedPct, l.windowSize, l.usedTokens, l.costUsd, l.credits, l.exceeds200k].join('|') : '-'
-  const t = r.transcript
-  const tr = t === 'same' ? held.transcriptRev : t?.rev ?? '-'
-  const inv = r.inventory === 'same' ? held.inventoryKey : r.inventory?.key ?? '-'
-  const m = r.measured ? `${r.measured.at}|${r.measured.categories.map(c => c.tokens).join(',')}` : ''
-  return { head: `${head}#${tr}`, compose: `${inv}|${l?.windowSize ?? ''}|${r.canMeasure ? 1 : 0}|${m}`, fixed: `${inv}|${m}`, curve: tr }
+export function sectionSigs(p: PadState): Record<Section, string> {
+  const h = p.head
+  const head = h ? [p.agent, h.model, h.effort, h.usedPct, h.windowSize, h.usedTokens, h.costUsd, h.credits, h.exceeds200k, h.enginePct, h.discrepancy].join('|') : '-'
+  const tr = p.transcriptRev || '-'
+  const inv = p.inventoryKey || '-'
+  const m = p.measured ? `${p.measured.at}|${p.measured.categories.map(c => c.tokens).join(',')}` : ''
+  return { head: `${head}#${tr}`, compose: `${inv}|${h?.windowSize ?? ''}|${p.canMeasure ? 1 : 0}|${m}`, fixed: `${inv}|${m}`, curve: tr }
 }
 
 /** Sections whose signature changed since `prev` (all of them for the first snapshot). */
