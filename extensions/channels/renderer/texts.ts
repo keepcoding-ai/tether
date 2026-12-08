@@ -74,9 +74,10 @@ export function channelItem(c: ChannelSummary): PickItem<string> {
  * The first step: the desk's own channel on top (featured, outside the groups) when the scope keeps it and it is open, then
  * the groups (Conversas, Mesas, Efforts, Encerrados), each in the rule's order (channel-groups.ts).
  */
-export function channelPick(list: readonly ChannelSummary[], scope: ChannelScope, deskId: string | undefined): { featured?: PickItem<string>; items: PickItem<string>[] } {
+export function channelPick(list: readonly ChannelSummary[], scope: ChannelScope, deskId: string | undefined, active?: string): { featured?: PickItem<string>; items: PickItem<string>[] } {
   const kept = inScope(list, scope)
-  const here = deskId === undefined ? undefined : kept.find(c => c.desk === deskId && !c.closed)
+  // The channel of the active pane, when asked, leads; else the desk's own channel.
+  const here = (active === undefined ? undefined : kept.find(c => c.id === active)) ?? (deskId === undefined ? undefined : kept.find(c => c.desk === deskId && !c.closed))
   const rest = kept.filter(c => c !== here)
   const items = groupChannels(rest).flatMap(g => g.rows.map(c => ({ ...channelItem(c), group: g.label })))
   return { ...(here ? { featured: channelItem(here) } : {}), items }
