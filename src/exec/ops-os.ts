@@ -365,27 +365,66 @@ export interface KeyAclSystem {
 
 const SID = /^S-1-\d+(-\d+)+$/
 
+function sidOrThrow(sid: string): string {
+  if (!SID.test(sid)) throw new Error('não consegui ler o SID do usuário atual')
+  return sid
+}
+
+async function pinnedReadBack(path: string, sid: string, sys: KeyAclSystem, what: string): Promise<void> {
+  const sddl = await sys.sddl(path)
+  if (!sddl) throw new Error(`não consegui ler de volta a ACL ${what}`)
+  const problem = keyDaclProblem(sddl, sid)
+  if (problem) throw new Error(`${what}: ${problem}`)
+}
+
 /**
- * Windows half of restrictKeyFile, on `sys`. The file is a NEW empty one (prepareKeyFile's `wx`). The first icacls makes the DACL
- * protected (`/inheritance:r` drops what the folder gave) with only the user, granted by name, and SYSTEM; the token's SID is read
- * (whoami) at the same time, so the two children overlap instead of adding up. The second icacls sets that SID as owner (the
- * owner keeps WRITE_DAC whatever the DACL says, so an account that swapped the file keeps nothing; icacls does not take
- * `/setowner` with `/grant`). Then the DACL is read back from the system and pinned to the SID (keyDaclProblem): protected,
- * the user's SID present, nothing besides it, SYSTEM and Administrators. A name that resolved to another account, a group
- * written in between (Everyone, Authenticated Users, Users) or a missing SID refuses. Throws, saying what is wrong, otherwise.
+ * Windows half of restrictKeyDir, on `sys`: the staging folder of the key files (pipe-key.ts keyStagingDir), private BEFORE any
+ * file is born in it, so a file created there inherits only the user, SYSTEM and Administrators and is never, not for an
+ * instant, open to another account (an account that opens a handle while access is open keeps it after any later restriction).
+ *
+ * - `created` (this process made the folder just now): the first icacls makes the DACL protected (`/inheritance:r`) with the
+ *   user, granted by name, and SYSTEM, inherited by files and subfolders; the token's SID is read (whoami) at the same time.
+ *   The second icacls sets that SID as owner (icacls does not take `/setowner` with `/grant`). Then the read-back, pinned to
+ *   the SID (keyDaclProblem). Three children in a row.
+ * - Found there (an earlier start, or someone else): never repaired. Its DACL is read beside the whoami and must already be
+ *   exact (protected, the SID present, nothing besides it, SYSTEM and Administrators), else it refuses; then the SID is set as
+ *   owner (the owner keeps WRITE_DAC whatever the DACL says; icacls /save does not show the owner, so it is set, not read).
+ *   Two children in a row.
+ *
+ * Throws, saying what is wrong, when the folder is not private.
+ */
+export async function restrictKeyDirWin(dir: string, created: boolean, sys: KeyAclSystem): Promise<null> {
+  if (created) {
+    const account = sys.account()
+    const [sid] = await Promise.all([
+      sys.sid(),
+      sys.icacls([dir, '/inheritance:r', '/grant:r', `${account}:(OI)(CI)(F)`, '*S-1-5-18:(OI)(CI)(F)', '/q']),
+    ])
+    sidOrThrow(sid)
+    await sys.icacls([dir, '/setowner', `*${sid}`, '/q'])
+    await pinnedReadBack(dir, sid, sys, 'da pasta das chaves')
+    return null
+  }
+  const [sid, sddl] = await Promise.all([sys.sid(), sys.sddl(dir)])
+  sidOrThrow(sid)
+  if (!sddl) throw new Error('não consegui ler a ACL da pasta das chaves')
+  const problem = keyDaclProblem(sddl, sid)
+  if (problem) throw new Error(`a pasta das chaves já existia e não é só sua (${problem}): recusei usá-la. Apague ${dir} e suba de novo`)
+  await sys.icacls([dir, '/setowner', `*${sid}`, '/q'])
+  return null
+}
+
+/**
+ * Windows half of restrictKeyFile, on `sys`: a NEW empty file born inside the private staging folder, so its entries are the
+ * folder's (the user, SYSTEM), marked inherited. `/inheritance:d` turns them into explicit entries of the file and protects
+ * its DACL, so the rename to the key's path carries them as they are (a later change of the destination folder's ACL does not
+ * reach a protected DACL); the whoami runs beside it. Then the read-back, pinned to the SID: a file born with anything else
+ * (the folder swapped between its check and the file's birth) refuses. Two children in a row.
  */
 export async function restrictKeyFileWin(path: string, sys: KeyAclSystem): Promise<null> {
-  const account = sys.account()
-  const [sid] = await Promise.all([
-    sys.sid(),
-    sys.icacls([path, '/inheritance:r', '/grant:r', `${account}:(F)`, '*S-1-5-18:(F)', '/q']),
-  ])
-  if (!SID.test(sid)) throw new Error('não consegui ler o SID do usuário atual')
-  await sys.icacls([path, '/setowner', `*${sid}`, '/q'])
-  const sddl = await sys.sddl(path)
-  if (!sddl) throw new Error('não consegui ler de volta a ACL do arquivo')
-  const problem = keyDaclProblem(sddl, sid)
-  if (problem) throw new Error(problem)
+  const [sid] = await Promise.all([sys.sid(), sys.icacls([path, '/inheritance:d', '/q'])])
+  sidOrThrow(sid)
+  await pinnedReadBack(path, sid, sys, 'do arquivo da chave')
   return null
 }
 
@@ -397,8 +436,23 @@ const realKeyAclSystem: KeyAclSystem = {
 }
 
 /**
- * A key file readable by its user only: Windows, restrictKeyFileWin (whoami beside the first icacls, the owner, a read-back
- * pinned to the SID); elsewhere mode 0600, checked. Throws, saying what is wrong, when the file does not end up private.
+ * The staging folder of the key files, private: Windows, restrictKeyDirWin; elsewhere mode 0700 and owned by this user, checked
+ * (a folder found there owned by someone else refuses). Throws, saying what is wrong, when the folder is not private.
+ */
+async function restrictKeyDir(dir: string, created: boolean): Promise<null> {
+  if (process.platform !== 'win32') {
+    const before = await stat(dir)
+    if (typeof process.getuid === 'function' && before.uid !== process.getuid()) throw new Error(`a pasta das chaves ${dir} é de outro usuário: recusei usá-la`)
+    if (created) await chmod(dir, 0o700)
+    if (((await stat(dir)).mode & 0o077) !== 0) throw new Error(`a pasta das chaves ${dir} está aberta a outros usuários: recusei usá-la`)
+    return null
+  }
+  return restrictKeyDirWin(dir, created, realKeyAclSystem)
+}
+
+/**
+ * A key file (born in the private staging folder) readable by its user only, with its own entries: Windows, restrictKeyFileWin;
+ * elsewhere mode 0600, checked. Throws, saying what is wrong, when the file does not end up private.
  */
 async function restrictKeyFile(path: string): Promise<null> {
   if (process.platform !== 'win32') {
@@ -453,6 +507,7 @@ export const osOps = {
   procPlan,
   identifyProcess,
   listeningOwner,
+  restrictKeyDir,
   restrictKeyFile,
   isPrivateFolder,
 }
