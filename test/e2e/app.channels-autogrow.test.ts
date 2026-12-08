@@ -2,7 +2,7 @@
 // on the same pipe, hidden window.
 //   1. the field starts at one line (32px) and the send button is round (↑) and off while the field is empty;
 //   2. Shift+Enter breaks the line and sends nothing; the field grows with its lines up to 200px, then scrolls inside;
-//   3. the extras (clip, emoji, poll) are in the "+" menu, shut at first, opened by the "+", shut again by Esc;
+//   3. the "+" (files) and emoji are in the row, the poll in the bar below;
 //   4. Enter sends: the speech reaches the channel, the field is emptied and goes back to one line, the button is off again;
 //   5. the title of the field says the keys; the recipient is a small pill above the field.
 // Run alone: node --test test/e2e/app.channels-autogrow.test.ts   (one E2E at a time: the build is remade)
@@ -60,7 +60,7 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   return { app, page }
 }
 
-test('channel pane: the box grows with its text, Enter sends, the extras are in the "+" menu', { timeout: 480_000 }, async () => {
+test('channel pane: the box grows with its text, Enter sends, the "+", emoji and poll are one click away', { timeout: 480_000 }, async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(SHOTS, { recursive: true })
@@ -122,7 +122,6 @@ test('channel pane: the box grows with its text, Enter sends, the extras are in 
     const pane = page.locator(`.ch-pane[data-channel="${id}"]`)
     const field = pane.locator('.ch-field')
     const send = pane.locator('.ch-send')
-    const menu = pane.locator('.ch-say-menu')
     const height = async (): Promise<number> => (await field.boundingBox())!.height
     await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [id, 'obra'] as const)
     await page.waitForFunction(i => window.__tether.ext.channels.view(i)?.composer?.enabled === true, id)
@@ -158,14 +157,11 @@ test('channel pane: the box grows with its text, Enter sends, the extras are in 
     assert.equal(Math.round(await height()), 32, 'emptied by hand: back to one line')
     assert.equal(await send.isDisabled(), true)
 
-    // ---- 3. the "+" menu ----
-    assert.equal(await menu.isHidden(), true, 'the menu is shut at first')
-    await pane.locator('.ch-plus').click()
-    await menu.waitFor({ state: 'visible' })
-    assert.ok(await menu.locator('.ch-emoji-btn').isVisible() && await menu.locator('.ch-pollbtn').isVisible() && await menu.locator('.ch-clip').isVisible(), 'clip, emoji and poll inside')
-    await pane.screenshot({ path: join(SHOTS, '4-menu-mais.png') })
-    await page.keyboard.press('Escape')
-    await menu.waitFor({ state: 'hidden' })
+    // ---- 3. the "+" opens the picker; emoji in the row; poll in the bar ----
+    assert.equal(await pane.locator('.ch-say-menu').count(), 0, 'no menu')
+    assert.ok(await pane.locator('.ch-say-in .ch-plus').isVisible() && await pane.locator('.ch-say-in .ch-emoji-btn').isVisible(), '+ and emoji in the row')
+    assert.ok(await pane.locator('.ch-say-bar .ch-pollbtn').isVisible(), 'poll in the bar')
+    await pane.screenshot({ path: join(SHOTS, '4-barra.png') })
 
     // ---- 4. Enter sends; the field goes back to one line ----
     await field.click()

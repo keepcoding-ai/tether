@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { registerAgentUi } from '../../app/renderer/agent-ui.ts'
 import { bindChosenHue } from '../../app/renderer/agent-hue.ts'
-import { agentRowOf, sealsBesidesEmblems, STATE_SEAL_ORDER, stateSeals, tabListRowOf, tabSeals, TAB_SEAL_ORDER, type AgentSlotFacts } from '../../app/renderer/agent-row-rules.ts'
+import { agentRowOf, sealsBesidesEmblems, tabListAttention, STATE_SEAL_ORDER, stateSeals, tabListRowOf, tabSeals, TAB_SEAL_ORDER, type AgentSlotFacts } from '../../app/renderer/agent-row-rules.ts'
 import { rondaMarkTooltip } from '../../app/renderer/ronda-rules.ts'
 import { UNSAFE_TOOLTIP } from '../../app/renderer/slot-text.ts'
 import { EMBLEM_TOOLTIP } from '../../extensions/computer/rules.ts'
@@ -97,4 +97,15 @@ test('a card that draws the computer emblem does not draw the monitor seal twice
   assert.deepEqual(seals.map(x => x.kind), ['computer'])
   assert.deepEqual(sealsBesidesEmblems(seals, [{ tooltip: EMBLEM_TOOLTIP }]), [])
   assert.deepEqual(sealsBesidesEmblems(seals, [{ tooltip: 'outro' }]).map(x => x.kind), ['computer'])
+})
+
+test('the "+N" row keeps the orange dot unless its own state seal already says "espera você"', () => {
+  const row = (o: Partial<AgentSlotFacts>) => tabListRowOf({ slot: slot(o) }, 'hidden', NOW)
+  // "terminou" is a dim seal: the pane counted in the "+N" dot (done), so its row shows the dot too.
+  assert.equal(tabListAttention(row({ attention: 'done' }), true), true)
+  // An extension's seal raises the pane's attention with no say in the slot: the row is "livre" and needs the dot.
+  assert.equal(tabListAttention(row({}), true), true)
+  // The alert seal is the indicator already (no double mark).
+  assert.equal(tabListAttention(row({ attention: 'waiting' }), true), false)
+  assert.equal(tabListAttention(row({}), false), false)
 })

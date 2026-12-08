@@ -141,22 +141,22 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     return all.find(a => a.slotId === ref)?.slotId ?? all.find(a => a.name === ref || agentLabel(a) === ref)?.slotId ?? ref
   }
 
-  const channelSpec = (list: readonly ChannelSummary[], scope: ChannelScope, text: { title: string; placeholder: string; empty: string }): PickSpec<string> => {
-    const p = channelPick(list, scope, ui.desks.activeId())
+  const channelSpec = (list: readonly ChannelSummary[], scope: ChannelScope, text: { title: string; placeholder: string; empty: string }, active?: string): PickSpec<string> => {
+    const p = channelPick(list, scope, ui.desks.activeId(), active)
     // "Reabrir" lists only Encerrados: the group starts open there and the choice is not kept (a guard of its own, per opening).
     const folds = pickFolds(scope === 'closed' ? openGroupFolds() : undefined)
     return { title: text.title, placeholder: text.placeholder, emptyText: text.empty, ...(p.featured ? { featured: p.featured } : {}), items: p.items, folds }
   }
 
   /** The channel of the argument, or the person's pick; undefined when she closed the picker (or the channel is not there). */
-  async function channelFor(arg: ChannelArg, scope: ChannelScope, text: { title: string; placeholder: string; empty: string }, what: string): Promise<ChannelSummary | undefined> {
+  async function channelFor(arg: ChannelArg, scope: ChannelScope, text: { title: string; placeholder: string; empty: string }, what: string, active?: string): Promise<ChannelSummary | undefined> {
     const list = await dir.refresh().catch(() => dir.list())
     if (arg.channel !== undefined) {
       const found = findChannel(list, arg.channel)
       if (!found) await ui.dialogs.ask(failedDialog(what, 'unknown-channel')).catch(() => undefined)
       return found
     }
-    const id = await ui.pick.list(channelSpec(list, scope, text))
+    const id = await ui.pick.list(channelSpec(list, scope, text, active))
     return id === undefined ? undefined : list.find(c => c.id === id)
   }
 
@@ -319,7 +319,8 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
   // ---------- rename ----------
 
   async function rename(arg: ChannelArg): Promise<void> {
-    const ch = await channelFor(arg, 'open', PICK.rename, 'Renomear canal')
+    // From the palette, inside a channel's pane: the list opens with that channel featured (one Enter more); the pane's own menu names it.
+    const ch = await channelFor(arg, 'open', PICK.rename, 'Renomear canal', activeChannel())
     if (!ch) return
     const text = RENAME_NAME_PICK(ch.name)
     const name = arg.name ?? await ui.pick.list<string>({ title: text.title, placeholder: text.placeholder, emptyText: text.empty, items: [], create: renameRow })
@@ -339,7 +340,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     const id = ui.panes.activeId()
     return id !== undefined && id.startsWith(CHANNEL_PANE_PREFIX) ? channelIdOfPane(id) : undefined
   }
-  const ASKS_CHANNEL = new Set<string>([CMD.join, CMD.remove, CMD.mute, CMD.unmute, CMD.close, CMD.reopen, CMD.rename])
+  const ASKS_CHANNEL = new Set<string>([CMD.join, CMD.remove, CMD.mute, CMD.unmute, CMD.close, CMD.reopen])
   const disposables: Disposable[] = handlers.map(([id, fn]) =>
     ui.commands.registerCommand(id, (_source, raw) => {
       const arg = argOf(raw)

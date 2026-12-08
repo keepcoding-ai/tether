@@ -74,9 +74,10 @@ export function channelItem(c: ChannelSummary): PickItem<string> {
  * The first step: the desk's own channel on top (featured, outside the groups) when the scope keeps it and it is open, then
  * the groups (Conversas, Mesas, Efforts, Encerrados), each in the rule's order (channel-groups.ts).
  */
-export function channelPick(list: readonly ChannelSummary[], scope: ChannelScope, deskId: string | undefined): { featured?: PickItem<string>; items: PickItem<string>[] } {
+export function channelPick(list: readonly ChannelSummary[], scope: ChannelScope, deskId: string | undefined, active?: string): { featured?: PickItem<string>; items: PickItem<string>[] } {
   const kept = inScope(list, scope)
-  const here = deskId === undefined ? undefined : kept.find(c => c.desk === deskId && !c.closed)
+  // The channel of the active pane, when asked, leads; else the desk's own channel.
+  const here = (active === undefined ? undefined : kept.find(c => c.id === active)) ?? (deskId === undefined ? undefined : kept.find(c => c.desk === deskId && !c.closed))
   const rest = kept.filter(c => c !== here)
   const items = groupChannels(rest).flatMap(g => g.rows.map(c => ({ ...channelItem(c), group: g.label })))
   return { ...(here ? { featured: channelItem(here) } : {}), items }
@@ -557,13 +558,13 @@ export const MEMBER_MENU_ROW_ID: Record<Exclude<MemberMenuEntry, 'sep' | { headi
   go: 'channels.go-tab', peek: 'channels.peek-tab', identity: 'channels.identity', copy: 'channels.copy-pane-link',
 }
 
-export type ChannelMenuId = 'join' | 'members' | 'toEnd' | 'star' | 'notifyAll' | 'notifyMine' | 'notifyOff' | 'mute' | 'unmute' | 'remove' | 'poll' | 'link' | 'channelLink' | 'move' | 'closePane' | 'close' | 'reopen'
+export type ChannelMenuId = 'join' | 'members' | 'toEnd' | 'star' | 'notifyAll' | 'notifyMine' | 'notifyOff' | 'mute' | 'unmute' | 'remove' | 'poll' | 'link' | 'channelLink' | 'move' | 'rename' | 'closePane' | 'close' | 'reopen'
 
 /** The stable menu-row id of each row of the channel's menu (a row that runs a command of the extension has its id). */
 export const CHANNEL_MENU_ROW_ID: Record<ChannelMenuId, string> = {
   join: 'channels.join', members: 'channels.members', toEnd: 'channels.to-end', star: 'channels.star', notifyAll: 'channels.notify-all', notifyMine: 'channels.notify-mine', notifyOff: 'channels.notify-off', mute: 'channels.mute',
   unmute: 'channels.unmute', remove: 'channels.remove', poll: 'channels.poll', link: 'channels.copy-pane-link',
-  channelLink: 'channels.copy-channel-link', move: 'channels.move', closePane: 'channels.close-pane', close: 'channels.close', reopen: 'channels.reopen',
+  channelLink: 'channels.copy-channel-link', move: 'channels.move', rename: 'channels.rename', closePane: 'channels.close-pane', close: 'channels.close', reopen: 'channels.reopen',
 }
 
 /** A row of the channel's menu: an act the pane runs (`id`), a line of information, or a separator. */
@@ -627,6 +628,7 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
     { id: 'link', icon: 'link', label: 'Copiar link do painel', group: 'folder' },
     { id: 'channelLink', icon: 'link', label: 'Copiar link do canal', group: 'folder' },
     { id: 'move', icon: 'arrow-square-out', label: 'Mover…' },
+    ...(closed ? [] : [{ id: 'rename' as const, icon: 'pencil-simple', label: MENU.rename }]),
     { id: 'closePane', icon: 'x', label: 'Fechar painel' })
   if (!desk) rows.push('sep', closed ? { id: 'reopen', icon: ICON.reopen, label: MENU.reopen } : { id: 'close', icon: ICON.close, label: MENU.close, danger: true })
   return rows
@@ -638,6 +640,7 @@ export const MENU = {
   openAny: 'Abrir canal…',
   close: 'Encerrar canal…',
   reopen: 'Reabrir canal',
+  rename: 'Renomear canal…',
 } as const
 
 /** The words of the "@" list in the speaking box. */

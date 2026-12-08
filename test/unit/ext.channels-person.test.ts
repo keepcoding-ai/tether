@@ -10,7 +10,7 @@ import { EXT_WRITES, REMOTE_EXT_PAIRS } from '../../src/remoted/reach.ts'
 
 type Handler = (args: unknown, ctx: unknown) => Promise<unknown>
 const PERSON = ['say', 'react', 'vote', 'poll', 'seen'] as const
-const MANAGE = ['create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'poll-close'] as const
+const MANAGE = ['create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'rename', 'poll-close'] as const
 const code = (c: string) => (e: unknown): boolean => (e as { code?: string }).code === c
 
 const ARGS: Record<string, unknown> = {
@@ -20,7 +20,7 @@ const ARGS: Record<string, unknown> = {
   poll: { channel: 'c1', question: 'vamos?', options: ['sim', 'não'] },
   seen: { channel: 'c1', seq: 4 },
   create: { name: 'x' }, join: { channel: 'c1', agent: 'a1' }, remove: { channel: 'c1', agent: 'a1' }, mute: { channel: 'c1', agent: 'a1' },
-  unmute: { channel: 'c1', agent: 'a1' }, close: { channel: 'c1' }, reopen: { channel: 'c1' }, 'poll-close': { channel: 'c1', poll: 2 },
+  unmute: { channel: 'c1', agent: 'a1' }, close: { channel: 'c1' }, reopen: { channel: 'c1' }, rename: { channel: 'c1', name: 'novo' }, 'poll-close': { channel: 'c1', poll: 2 },
 }
 
 function bench() {
@@ -100,13 +100,15 @@ describe('channels requests: the person talks from afar', () => {
     b.done()
   })
 
-  test('rename is the own gesture of the app: the person in the app (as the moderator), nobody else, not even the device (no pair of EXT_WRITES)', async () => {
+  test('rename is the gesture of the person, in the app or from afar (a pair of EXT_WRITES); nobody else', async () => {
     const b = bench()
     await b.handlers.get('rename')!({ channel: 'c1', name: 'novo' }, { client: 'app' })
-    assert.deepEqual(b.calls, [{ verb: 'rename', who: USER, args: ['c1', 'novo'] }])
-    for (const client of ['remote', 'cli', 'test']) await assert.rejects(b.handlers.get('rename')!({ channel: 'c1', name: 'novo' }, { client }), code('not-moderator'), client)
-    assert.equal(b.calls.length, 1)
-    assert.equal(Object.values(EXT_WRITES).some((p) => p.ext === 'channels' && (p.name as string) === 'rename'), false)
+    assert.deepEqual(b.calls, [{ verb: 'rename', who: USER, args: ['c1', 'novo', {}] }])
+    await b.handlers.get('rename')!({ channel: 'c1', name: 'novo' }, { client: 'remote' })
+    assert.deepEqual(b.calls[1], { verb: 'rename', who: USER, args: ['c1', 'novo', { fromAfar: true }] })
+    for (const client of ['cli', 'test']) await assert.rejects(b.handlers.get('rename')!({ channel: 'c1', name: 'novo' }, { client }), code('not-moderator'), client)
+    assert.equal(b.calls.length, 2)
+    assert.equal(Object.values(EXT_WRITES).some((p) => p.ext === 'channels' && (p.name as string) === 'rename'), true)
     b.done()
   })
 
@@ -145,7 +147,7 @@ describe('channels requests: the person talks from afar', () => {
   test('every request the file registers is either talking or managing or a read: none escapes the lists', () => {
     const b = bench()
     // `star` is the person's too (gate `person`); its pair of EXT_WRITES is the remote operation `channels.star`.
-    const known = new Set<string>([...PERSON, ...MANAGE, 'star', 'rename', 'edit', 'delete', 'pin', 'unpin', 'pins', 'list', 'members', 'history', 'asks', 'marks'])
+    const known = new Set<string>([...PERSON, ...MANAGE, 'star', 'edit', 'delete', 'pin', 'unpin', 'pins', 'list', 'members', 'history', 'asks', 'marks'])
     assert.deepEqual([...b.handlers.keys()].filter((n) => !known.has(n)), [])
     b.done()
   })

@@ -29,8 +29,7 @@ export interface ComposerOptions {
   /** The clip sits beside "Enquete" instead of at the start of the row. */
   clipNearPoll?: boolean
   /**
-   * The app's box: one line that grows with its text (to `FIELD_MAX`), the clip, the emoji and the poll inside a "+" menu at the left,
-   * the send button round at the right. Absent (the remote): the row of visible buttons.
+   * The app's box: one line that grows with its text (to `FIELD_MAX`), the "+" (files) at the left, the emoji and the round send button at the right, the poll in a bar below. Absent (the remote): the row of visible buttons.
    */
   compact?: boolean
   /** The open channels the "#" list offers, read when the list opens (the current one is marked). */
@@ -305,34 +304,16 @@ export function createComposer(opts: ComposerOptions): Composer {
   }) : undefined
   // A host whose box is a phone's first (the remote) puts the clip beside "Enquete", where the thumb reaches both.
   const clipNearPoll = opts.clipNearPoll === true
-  // The app's box: the "+" menu (the same buttons, so the handlers and the classes stay), the field and the round send button on one line.
-  const more = el('div', 'ch-say-more')
-  const plusBtn = el('button', 'ch-act ch-plus')
-  plusBtn.type = 'button'
-  plusBtn.title = 'Anexar, emoji, enquete'
-  plusBtn.setAttribute('aria-label', 'Mais')
-  plusBtn.setAttribute('aria-haspopup', 'true')
-  plusBtn.setAttribute('aria-expanded', 'false')
-  plusBtn.append(glyph('plus'))
-  const menu = el('div', 'ch-say-menu')
-  menu.setAttribute('role', 'group')
-  menu.hidden = true
+  // The app's box: "+" (the clip itself: it opens the file picker), the field, the emoji and the round send button on one line; "Enquete" in a bar below.
   const inline = el('div', 'ch-say-in')
-  const setMenu = (open: boolean): void => { menu.hidden = !open; plusBtn.setAttribute('aria-expanded', String(open)) }
+  const bar = el('div', 'ch-say-bar')
   let sizeRo: ResizeObserver | undefined
   if (compact) {
-    for (const [b, label] of [[clipBtn, 'Anexar arquivo'], [emojiBtn, 'Emoji'], [pollBtn, '']] as const) {
-      if ((b === clipBtn && !box) || (b === pollBtn && !opts.poll)) continue
-      if (label !== '') b.append(el('span', 'ch-say-menu-t', label))
-      menu.append(b)
-    }
-    more.append(plusBtn, menu)
-    plusBtn.addEventListener('click', () => setMenu(menu.hidden))
-    // Closes when the focus leaves the menu (a click elsewhere, Tab) or an item is used; Esc on the menu gives it up.
-    more.addEventListener('focusout', ev => { if (!(ev.relatedTarget instanceof Node && more.contains(ev.relatedTarget))) setMenu(false) })
-    more.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !menu.hidden) { ev.preventDefault(); ev.stopPropagation(); setMenu(false); plusBtn.focus() } })
-    menu.addEventListener('click', () => setMenu(false))
-    inline.append(more, field, sendBtn)
+    clipBtn.classList.add('ch-plus')
+    clipBtn.replaceChildren(glyph('plus'))
+    emojiBtn.classList.add('ch-emoji-in')
+    inline.append(...(box ? [clipBtn] : []), field, emojiBtn, sendBtn)
+    if (opts.poll) bar.append(pollBtn)
     field.title = FIELD_HINT
   }
   if (!compact) row.append(...(box && !clipNearPoll ? [clipBtn] : []), emojiBtn, hint, el('span', 'ch-say-sp'), ...(box && clipNearPoll ? [clipBtn] : []), ...(opts.poll ? [pollBtn] : []), sendBtn)
@@ -369,7 +350,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   editX.setAttribute('aria-label', AMEND_TEXT.cancelEdit)
   editX.append(glyph('x'))
   editBar.append(glyph('pencil-simple'), editWho, editX)
-  element.append(...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, ...(compact ? [inline] : [field]), note, error, ...(compact ? [] : [row]), list)
+  element.append(...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, ...(compact ? [inline, ...(opts.poll ? [bar] : [])] : [field]), note, error, ...(compact ? [] : [row]), list)
 
   let names: readonly string[] = []
   let marks: ReadonlyMap<string, string> = new Map()
@@ -398,8 +379,6 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (!enabled) emojiPicker?.close()
     // "Enter envia" becomes "Enter salva": the button says what it does while the box edits.
     if (compact) sendBtn.setAttribute('aria-label', editing ? 'Salvar' : 'Enviar'); else sendBtn.lastChild!.textContent = editing ? 'Salvar' : 'Enviar'
-    plusBtn.disabled = !enabled
-    if (!enabled) setMenu(false)
   }
   /** Ends the edit: the box gets back its text and the speech it answered. Nothing is told (the caller does). */
   const leaveEdit = (): void => {

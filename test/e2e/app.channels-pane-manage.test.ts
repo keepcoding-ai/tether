@@ -224,7 +224,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     // The channel's heading is the menu's first line (the strip of pins above it is the core's, read as an empty row).
     const readRoot = await ctxRows(page, '#ctx-menu > li:not(.ctx-strip)')
     assert.match(readRoot.find(t => t !== '—') ?? '',/^# Dono: .+ · \d+ membros?/, `channel root: ${readRoot.join(' | ')}`)
-    assert.deepEqual(shape.root, ['Chamar agente…', 'Membros', 'Ir para o fim', 'Pôr nos favoritos', 'Notificar: tudo', 'Notificar: só o que é para mim', 'Notificar: nada', 'Abrir enquete…', 'Espiar', 'Mover…', 'Agente', 'Pasta e link', 'Encerrar canal…', 'Fechar painel'], `more menu: ${JSON.stringify(shape)}`)
+    assert.deepEqual(shape.root, ['Chamar agente…', 'Membros', 'Ir para o fim', 'Pôr nos favoritos', 'Notificar: tudo', 'Notificar: só o que é para mim', 'Notificar: nada', 'Abrir enquete…', 'Renomear canal…', 'Espiar', 'Mover…', 'Agente', 'Pasta e link', 'Encerrar canal…', 'Fechar painel'], `more menu: ${JSON.stringify(shape)}`)
     assert.deepEqual(shape.subs, { Agente: ['Calar agente…', 'Tirar agente…'], 'Pasta e link': ['Copiar link do painel', 'Copiar link do canal'] })
     const moreLabels = JSON.stringify(shape)
     await page.keyboard.press('Escape')

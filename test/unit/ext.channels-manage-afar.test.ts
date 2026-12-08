@@ -45,7 +45,7 @@ describe('channels: the person manages from afar, and the system line says so', 
   })
   after(async () => { await removeHome(home) })
 
-  test('create, join, mute, unmute, remove, close, reopen and a poll closed: each line marked, the text says it once', async () => {
+  test('create, join, mute, unmute, remove, close, reopen, rename and a poll closed: each line marked, the text says it once', async () => {
     const made = await ask('create', { name: 'longe' }, 'remote')
     const id = made.channel.id as string
     const marked = async (what: string): Promise<Line> => {
@@ -68,6 +68,7 @@ describe('channels: the person manages from afar, and the system line says so', 
     assert.match(pc.body.split('\n')[0]!, /encerrada por .+ \(de longe\)\.$/, 'the first sentence names who and says from afar')
     await ask('close', { channel: id }, 'remote'); await marked('close')
     await ask('reopen', { channel: id }, 'remote'); await marked('reopen')
+    await ask('rename', { channel: id, name: 'longe-novo' }, 'remote'); await marked('rename')
     // What the agents got of a marked line is its text, the mark with it.
     assert.ok(delivered.some((m) => m.kind === 'notice' && m.body.includes(AFAR_MARK)))
   })

@@ -140,3 +140,11 @@ export function sealsBesidesEmblems(seals: readonly RowSeal[], emblems: readonly
   const said = new Set(emblems.map(e => e.tooltip))
   return seals.filter(s => !said.has(s.tip))
 }
+
+/**
+ * Whether a "+N" row wears the attention dot. The "+N" counts a pane when it asks the person for anything (a turn done, an
+ * extension's seal), so its row must show it too; the only case that needs no dot is the row's own alert state seal ("espera você").
+ */
+export function tabListAttention(row: AgentRowModel, attention: boolean): boolean {
+  return attention && !row.seals.some(s => s.kind === 'state' && s.state === 'waiting')
+}
