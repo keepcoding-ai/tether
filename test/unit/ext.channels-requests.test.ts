@@ -39,6 +39,7 @@ describe('channels moderator requests (H4)', () => {
   const own = new DisposableStore()
   const logs: string[] = []
   const events: Array<{ ext: string; name: string; payload: any }> = []
+  const cliEvents: Array<{ ext: string; name: string; payload: any }> = []
 
   const chanLog = (slotId: string): string => join(home, `chan-${slotId}.log`)
   const notes = (slotId: string): Note[] => readLines<Note>(chanLog(slotId)).filter((l) => l.method === 'notifications/claude/channel')
@@ -75,6 +76,7 @@ describe('channels moderator requests (H4)', () => {
     app = await DaemonClient.open(daemon.pipe, 'app')
     cli = await DaemonClient.open(daemon.pipe, 'cli')
     app.on('ext-event', (e) => events.push(e as any))
+    cli.on('ext-event', (e) => cliEvents.push(e as any))
     doorApi = door.apiFor('channels', own)
     own.add(doorApi.delivery.enable())
     const api: ChannelsApi = { slots: doorApi.slots, attention: doorApi.attention, delivery: doorApi.delivery, events: doorApi.events, settings: { get: () => undefined }, log: (m) => logs.push(m) }
@@ -129,6 +131,10 @@ describe('channels moderator requests (H4)', () => {
       assert.equal(n.params!.meta.to, 'dentro-b')
     }
     await assert.rejects(ask(app, 'say', { channel: id, text: '' }), rejectsWith('bad-request'))
+    // What was said is the person's: the app hears the line, a cli connection on the same pipe hears no channel event at all.
+    await waitUntil(() => events.some((e) => e.ext === 'channels' && e.name === 'line' && e.payload?.line?.body === 'bom dia'), 10_000, 'the line at the app')
+    await cli.request({ t: 'list' }) // a round trip on the cli pipe: anything broadcast before it has reached the cli
+    assert.deepEqual(cliEvents.filter((e) => e.ext === 'channels').map((e) => e.name), [], 'a cli client gets no channel event (no line, no channel, no read)')
   })
 
   test('list, members and history (paged by before and limit, capped at PAGE)', async () => {

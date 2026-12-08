@@ -373,12 +373,16 @@ export interface DoorRequests {
   handle<A = unknown>(name: string, handler: ExtRequestHandler<A>): IDisposable
 }
 
+/** Who an extension event goes to: `person` = the app and the remote portal only. */
+export interface DoorEmitOptions { to?: 'person' }
+
 export interface DoorEvents {
   /**
    * Sends `{ t: 'ext-event', ext, name, payload }` to every client of the pipe, `ext` set by the core. Fire-and-forget: a
-   * no-op in a satellite and after the extension was disposed. `payload`: any JSON.
+   * no-op in a satellite and after the extension was disposed. `payload`: any JSON. `opts.to: 'person'`: only the clients the
+   * person uses (`app` and `remote`), never a `cli` or `test` connection (what was said in a channel is hers, not every pipe's).
    */
-  emit(name: string, payload?: unknown): void
+  emit(name: string, payload?: unknown, opts?: DoorEmitOptions): void
 }
 
 /** What one daemon extension gets of the door (spread into TetherDaemon). */

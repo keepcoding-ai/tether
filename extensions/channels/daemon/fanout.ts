@@ -60,6 +60,9 @@ import {
 } from './notices.ts'
 
 /** What the fan-out uses of the daemon API (`desks` tells a sleeping desk from a stopped process; without it, "parado"). */
+/** The channels' events go only to the person's clients (app, remote): what was said is hers, never every pipe's (a cli, a test). */
+export const TO_PERSON = { to: 'person' } as const
+
 export type ChannelsApi = Pick<TetherDaemon, 'slots' | 'delivery' | 'attention' | 'events' | 'settings' | 'log'> & Partial<Pick<TetherDaemon, 'desks'>>
 
 /** The moderator's name setting. */
@@ -571,10 +574,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
 
   async function append(ch: Channel, line: NewLine): Promise<Line> {
     const written = await store.append(ch.id, line)
-    api.events.emit('line', { channelId: ch.id, room: ch.name, line: written } satisfies LineEvent)
+    api.events.emit('line', { channelId: ch.id, room: ch.name, line: written } satisfies LineEvent, TO_PERSON)
     return written
   }
-  const emitChannel = (ch: Channel): void => { api.events.emit('channel', { channel: ch } satisfies ChannelEvent) }
+  const emitChannel = (ch: Channel): void => { api.events.emit('channel', { channel: ch } satisfies ChannelEvent, TO_PERSON) }
   /** The text of a system line of the person's management from a device: the first sentence says it was from afar. */
   const afarText = (body: string): string => body.replace(/^([^\n]*?)(\.?)(\n|$)/, `$1${AFAR_MARK}$2$3`)
   const notice = (ch: Channel, body: string, type: LineEventType, who?: AgentId, by?: Who, afar?: FromAfar): Promise<Line> =>
@@ -594,7 +597,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   let readFlushTimer: unknown
   function emitReads(): void {
     readEventTimer = undefined
-    for (const [channelId, per] of raised) api.events.emit('read', { channelId, reads: [...per].map(([member, seq]) => ({ member, seq })) } satisfies ReadEvent)
+    for (const [channelId, per] of raised) api.events.emit('read', { channelId, reads: [...per].map(([member, seq]) => ({ member, seq })) } satisfies ReadEvent, TO_PERSON)
     raised.clear()
   }
   function noteRead(id: ChannelId, agent: AgentId, seq: number): void {
@@ -671,7 +674,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
 
   const personOf = (who: Who): PollPerson => ({ id: who, name: nameOf(who) })
   const pollEvent = (ch: Channel, line: Line, poll?: OpenPoll): void => {
-    api.events.emit('poll', { channelId: ch.id, room: ch.name, line, ...(poll ? { poll } : {}) } satisfies PollEvent)
+    api.events.emit('poll', { channelId: ch.id, room: ch.name, line, ...(poll ? { poll } : {}) } satisfies PollEvent, TO_PERSON)
   }
   /** The pane is on a sleeping desk (or sleeps itself). */
   const asleep = (agent: AgentId): boolean => {
@@ -1126,7 +1129,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
           kind: 'reaction', from: { id: who, name: nameOf(who), role: roleIn(who, ch)! }, body: '',
           react: { seq: input.seq, emoji: reaction.emoji, op },
         })
-        api.events.emit('reaction', { channelId: id, room: ch.name, line } satisfies ReactionEvent)
+        api.events.emit('reaction', { channelId: id, room: ch.name, line } satisfies ReactionEvent, TO_PERSON)
         return { ok: true as const, changed: true, reaction, line }
       })
     },

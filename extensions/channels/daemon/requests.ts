@@ -18,7 +18,7 @@ import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import { pinViewOf, readersOf, REACTION_WINDOW, sumReactions, USER, type Channel, type PinView, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
 import { refusalText, type FileRefusal } from '../attachments.ts'
-import type { Channels, Outcome } from './fanout.ts'
+import { TO_PERSON, type Channels, type Outcome } from './fanout.ts'
 import { onlyRemoteUploads, parseSources } from './files.ts'
 import { allMarks, pendingOf } from './marks.ts'
 import { PAGE } from './store.ts'
@@ -464,7 +464,7 @@ export function registerChannelRequests(api: RequestsApi, ready: Promise<Channel
       const was = ch.seenByUser
       c.store.markSeen(ch.id, seq)
       // Only a "seen" that moved the mark changes what a remote device shows; the marks memo keys on it, so the next read is fresh.
-      if (ch.seenByUser > was) api.events?.emit('seen', { channelId: ch.id, seenByUser: ch.seenByUser } satisfies SeenEvent)
+      if (ch.seenByUser > was) api.events?.emit('seen', { channelId: ch.id, seenByUser: ch.seenByUser } satisfies SeenEvent, TO_PERSON)
       if (!timer) {
         timer = setTimeout(() => {
           timer = undefined
