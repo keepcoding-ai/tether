@@ -7,7 +7,9 @@
 //           `export` { slotId, name?, session? } → ExportAnswer: writes the slot's record (one session's with `session`) as one
 //           HTML page (journal.ts exportSession);
 //           `setServe` { slotId, on } → { on }: writes the slot's own `ext.computer.serve` (the person's switch of the tab menu; holds from the next start);
-//           `shot` { slotId, name } → { mime: 'image/jpeg', base64 } | null: a thumbnail named in a log entry's `shots`.
+//           `shot` { slotId, name } → { mime: 'image/jpeg', base64 } | null: a thumbnail named in a log entry's `shots`;
+//           with `original: true` → { mime: 'image/png', base64, path } | null: that capture at its native size (journal.ts
+//           original), null when it was not kept or the caps removed it. A session's step is an entry of its `log`.
 // The lifecycle of the sessions (sessions.ts, app/shared/resource-life.ts), for the person's interface:
 //   event   `resources` ResourceCounts: active, closed and reserved sessions, when they change;
 //   requests `resources` → ResourceCounts; `sessions` { slotId?, reserved? } → ComputerSession[] (one slot's visible ones,
@@ -36,7 +38,7 @@ export const REQUEST_CLOSE = 'close'
 export const REQUEST_REOPEN = 'reopen'
 
 /** The answer of `shot`. */
-export interface ShotAnswer { mime: 'image/jpeg'; base64: string }
+export interface ShotAnswer { mime: 'image/jpeg' | 'image/png'; base64: string; /** The original's file (with `original`). */ path?: string }
 
 /** The answer of `export`: where the page was written. */
 export interface ExportAnswer { path: string; entries: number; shots: number }
