@@ -124,7 +124,7 @@ export const AFAR_MARK = ' (de longe)'
 
 /** `afar`: the person put the agent in from a device (RR5 B-1): the agent's own notice says so, as the channel's line does. */
 export function joinedNotice(room: string, by: string | undefined, members: readonly string[], path: 'inside' | 'terminal' | 'wait', tools = false, name?: string, afar = false): string {
-  let text = `você entrou em #${room}${name ? ` como ${asName(name)}` : ''}${by ? ` (por ${by}${afar ? ', de longe' : ''})` : ''} · members: ${namesOf(members, 12) || 'só você'}`
+  let text = `você entrou em #${room}${name ? ` como ${asName(name)}` : ''}${by ? ` (por ${by}${afar ? ', de longe' : ''})` : ''} · members: ${namesOf(members, 12) || 'só você'} · você vê a conversa a partir de agora`
   if (path === 'inside') text += ` · para responder no canal chame a ferramenta ${claudeToolName('say')} (se ela não estiver carregada, carregue-a antes pela busca de ferramentas); o texto do seu turno não vai ao canal`
   else text += ` · ${cliHint(room, tools)}; o texto do seu turno não vai ao canal`
   if (path === 'wait') text += ' · agora esta guia não ouve as falas: elas esperam até ela poder ouvir, juntadas num aviso só'
