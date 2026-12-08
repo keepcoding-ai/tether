@@ -305,6 +305,8 @@ test('channel commands: picker, two steps, confirmations and menus', { timeout: 
     await page.waitForSelector('#ctx-menu li')
     assert.ok(!(await menuLabels()).some(l => l.startsWith('Encerrar canal') || l.startsWith('Reabrir canal')), 'the desk channel is never closed by hand')
     await closeMenu()
+    // The strip hides the tab used longest ago when the tabs do not fit; opening the channel brings its tab back (and makes it the freshest).
+    await run('channels.open', { channel: conf })
     await chanTab(conf).click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     assert.ok((await menuLabels()).includes('Encerrar canal…'))
@@ -313,6 +315,8 @@ test('channel commands: picker, two steps, confirmations and menus', { timeout: 
     assert.match(await ask('channels.close').innerText(), /fica só para leitura/)
     await ask('channels.close').locator('button.choice[data-choice="close"]').click()
     await waitUntil(() => ch.store.get(conf)!.closed !== undefined, 10_000, 'conferencia closed')
+    // The strip hides the tab used longest ago when the tabs do not fit; opening the channel brings its tab back (and makes it the freshest).
+    await run('channels.open', { channel: conf })
     await chanTab(conf).click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     assert.ok((await menuLabels()).includes('Reabrir canal'))
