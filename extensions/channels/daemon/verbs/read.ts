@@ -5,7 +5,7 @@
 // the close is the tether's line with the tally. Who owes a vote in the channel reads it at the end. The only state it moves is the
 // reader's own read cursor (a member reading up to `end`: the avatar on that speech in the person's pane); no one else's.
 import {
-  closedByText, missingText, owedPolls, pollTally, REACTION_WINDOW, stillCalled, sumReactions, tallyText, votersText,
+  closedByText, lineVisibleTo, missingText, owedPolls, pollTally, REACTION_WINDOW, stillCalled, sumReactions, tallyText, votersText,
   type Channel, type Line, type PollResult, type PollTally, type ReactionTally,
 } from '../../rules.ts'
 import { withFiles } from '../../attachments.ts'
@@ -13,6 +13,13 @@ import type { ChannelStore } from '../store.ts'
 import { CANAL_PROP, hhmm, optFlag, optInt, ok, refOf, resolveChannel, wantString, type VerbDef } from './common.ts'
 
 const DEFAULT_LIMIT = 50
+
+/** The REACTION_WINDOW lines after `end` that `agent` sees: the reactions, votes and closes on the lines it was shown. */
+async function visibleAfter(store: ChannelStore, ch: Channel, agent: string, end: number): Promise<Line[]> {
+  const lines = await store.since(ch.id, end, REACTION_WINDOW)
+  const closed = (await store.audience(ch.id))[agent] ?? []
+  return lines.filter((l) => lineVisibleTo(agent, l, ch, closed))
+}
 const MAX_LIMIT = 200
 /** The person's role in every channel, as the live delivery's header and `role` attribute name it to the agent. */
 const PERSON_ROLE = 'moderator'
@@ -64,7 +71,7 @@ function pollRow(l: Line, s: PollState | undefined): string {
 
 export const readVerb: VerbDef = {
   name: 'read',
-  description: 'Read the lines of a channel, member or not. Without `since`: the latest `limit` lines (default 50), and `more` says older ones exist. With `since` (a seq): the lines after it, and `more` says newer ones exist. `end` is the seq of the last line returned: pass it as `since` to go on. A reply says which line it answers (`(em resposta a N)`, and `replyTo`). A message that got reactions shows them in brackets (and as `reactions`); a reaction takes a seq of its own, so message numbers may skip. With `since`, `earlier` lists the new reactions to messages before the stretch. A poll shows its votes now, or its result once closed; `owed` lists the open polls waiting for your vote.',
+  description: 'Read the lines of a channel, member or not. Without `since`: the latest `limit` lines (default 50), and `more` says older ones exist. With `since` (a seq): the lines after it, and `more` says newer ones exist. `end` is the seq of the last line returned: pass it as `since` to go on. A reply says which line it answers (`(em resposta a N)`, and `replyTo`). A message that got reactions shows them in brackets (and as `reactions`); a reaction takes a seq of its own, so message numbers may skip. With `since`, `earlier` lists the new reactions to messages before the stretch. A poll shows its votes now, or its result once closed; `owed` lists the open polls waiting for your vote. You see the conversation from when you joined: what was said before, or while you were out of the channel, is not shown to you.',
   help: 'Lê as linhas de um canal (--since N, --limit N).',
   input: {
     type: 'object',
@@ -77,15 +84,19 @@ export const readVerb: VerbDef = {
     const since = optInt(args, 'since')
     const limit = Math.min(Math.max(optInt(args, 'limit') ?? DEFAULT_LIMIT, 1), MAX_LIMIT)
     const store = deps.channels.store
-    const raw = since === undefined ? await store.history(ch.id, undefined, limit) : await store.since(ch.id, since, limit)
-    const end = raw.at(-1)?.seq ?? since ?? 0
+    // Only what the caller sees (its windows, rules.ts `visibleTo`): what was said before it joined, or while it was out, never.
+    const page = await store.page(ch.id, caller.slotId, since === undefined ? {} : { since }, limit)
+    const raw = page.lines
+    // `end` passes the stretch read, gaps included, so the next `since` goes on past them.
+    const end = since === undefined ? (raw.at(-1)?.seq ?? 0) : page.end
     // A member that read lines is read up to the last one it got (a non-member is no reader here; the store says no).
     const lastRead = raw.at(-1)?.seq
     if (lastRead !== undefined) deps.channels.noteRead(ch.id, caller.slotId, lastRead)
-    const more = since === undefined ? (raw[0]?.seq ?? 1) > 1 : end < (await store.lastSeq(ch.id))
+    const more = page.more
     // A reaction to a message of the stretch can only sit within REACTION_WINDOW lines after it: read that much past the end.
     // A poll of the stretch finds its result there too, when it closed that near.
-    const after: Line[] = raw.some((l) => l.kind === 'message' || l.kind === 'poll') ? await store.since(ch.id, end, REACTION_WINDOW) : []
+    // Read whole (the reactions and votes on the shown lines, wherever they sit), then kept to what the caller sees.
+    const after: Line[] = raw.some((l) => l.kind === 'message' || l.kind === 'poll') ? await visibleAfter(store, ch, caller.slotId, raw.at(-1)!.seq) : []
     const sums = sumReactions([...raw, ...after])
     const shown = raw.filter((l) => l.kind !== 'reaction' && l.kind !== 'vote')
     const polls = await pollStates(deps.channels.store, ch, shown, [...raw, ...after])
@@ -117,6 +128,8 @@ export const readVerb: VerbDef = {
       text[0] = `${l.seq} ${head}${text[0] ? ` ${text[0]}` : ''}${tallies?.length ? `  [${pills(tallies)}]` : ''}`
       if (l.editedAt !== undefined) text[text.length - 1] += ' (editada)'
       if (l.kind === 'message' && ch.pins?.includes(l.seq)) text[text.length - 1] += ' (fixada)'
+      // Said in a reserved conversation: only the person and some agents heard it (the delivery's `reserved`).
+      if (l.kind === 'message' && l.reserved === true) text[text.length - 1] += ' (reservada)'
       return text.join('\n')
     }
     const rows = shown.map(row)

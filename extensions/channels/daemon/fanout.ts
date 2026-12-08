@@ -43,7 +43,7 @@ import { DisposableStore, toDisposable, type IDisposable } from '../../../app/sh
 import type { DeliveryMessage, DeliveryReceipt, TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../src/daemon/protocol.ts'
 import {
-  agentOwnerOf, allVoted, AMEND_WINDOW, amendRefusal, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeskChannel, isMember, joinRefusal, joinsByDesk, mayClosePoll, mayModerate,
+  agentOwnerOf, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
   nextPollDeadline, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
   POLL_TIMEOUT_DEFAULT_MS, POLL_TIMEOUT_MAX_MS, POLL_TIMEOUT_MIN_MS, POLL_VOTE_CHANGES, pollOpenRefusal, pollOptions, pollResult, pollResultText, reactionKey,
   giveRefusal, reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
@@ -57,9 +57,13 @@ import {
   clockText, closedLine, createdLine, createdNotice, deletedLine, DESK_JOINER, pinnedLine, unpinnedLine, deskClosedLine, deskCreatedLine, deskRenamedLine, deskReopenedLine, editedLine, forgottenLine,
   AFAR_MARK, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine,
   removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
+  deafenedNotice, gapText, undeafenedNotice, reservedLine, unreservedLine, sharedLine, sharedMoreNotice,
 } from './notices.ts'
 
 /** What the fan-out uses of the daemon API (`desks` tells a sleeping desk from a stopped process; without it, "parado"). */
+/** The channels' events go only to the person's clients (app, remote): what was said is hers, never every pipe's (a cli, a test). */
+export const TO_PERSON = { to: 'person' } as const
+
 export type ChannelsApi = Pick<TetherDaemon, 'slots' | 'delivery' | 'attention' | 'events' | 'settings' | 'log'> & Partial<Pick<TetherDaemon, 'desks'>>
 
 /** The moderator's name setting. */
@@ -70,7 +74,7 @@ export type LineReceipt = 'inside' | 'typed' | 'queued' | 'away'
 
 export type Refusal =
   | StoreError
-  | 'closed' | 'not-member' | 'muted' | 'not-owner' | 'removed' | 'desk' | 'not-closed'
+  | 'closed' | 'not-member' | 'muted' | 'not-owner' | 'removed' | 'desk' | 'not-closed' | 'deafened' | 'not-moderator' | 'reserved' | 'already-reserved' | 'audience-changed'
   | 'unknown-agent' | 'bad-request'
   | 'unknown-line' | 'not-a-message' | 'too-old' | 'not-own' | 'answered' | 'deleted' | 'already-pinned' | 'not-pinned' | 'too-many-pins' | 'bad-reaction' | 'limit' | 'slow-down'
   | 'too-long' | 'vote-first' | 'nobody-called' | 'poll-closed' | 'not-called' | 'bad-option' | 'not-author'
@@ -141,6 +145,11 @@ export interface SayInput {
   files?: readonly FileSource[]
   /** The speech came from a device (the pipe's client is `remote`): the line is marked, the agents' delivery too, and the copies of its files. */
   fromAfar?: boolean
+  /**
+   * The person's speech in a reserved conversation: the `Channel.audRev` her screen showed. Refused (`audience-changed`) when who
+   * hears changed since, so she never says to more (or other) agents than the screen showed. Absent: not checked.
+   */
+  audRev?: number
 }
 
 export interface ReactInput {
@@ -213,6 +222,35 @@ export interface Channels {
   /** `changed: false` (and no line) when it was muted already. */
   mute(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   unmute(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
+  /**
+   * The person puts a member out of the conversation (only `USER`, v1): its window closes, what waited in the queue for it in the
+   * channel is taken out, a poll it held may close without it, and it gets one notice. No line in the record: the `channel`
+   * event carries the mark. `muted` is left as it is. `changed: false` when it already was.
+   */
+  deafen(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean }>>
+  /**
+   * The person calls it back: a new window from the next line, one notice with the gap (`gap`, never what was said in it), then
+   * the results of its polls that closed meanwhile and the requests of the open polls that call it. `changed: false` when it was not out.
+   */
+  undeafen(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; gap?: string }>>
+  /**
+   * The person starts a reserved conversation (only `USER`, v1): only she and `heard` hear the channel until it ends. The windows of
+   * who is left out close, one line in the record that only who hears sees, and NOTHING delivered (the others learn it when they
+   * try to speak, by the refusal `reserved`). Requests of open polls waiting for who is out are taken out of the queue.
+   */
+  reserve(who: Who, id: ChannelId, heard: readonly AgentId[]): Promise<Outcome<{ channel: Channel; line: Line; out: AgentId[] }>>
+  /**
+   * The person ends it: who was out only because of it hears again from the next line, which says it ended; nothing delivered
+   * now, the gap rides on the next delivery each one gets. `changed: false` (no line) when none lasted.
+   */
+  unreserve(who: Who, id: ChannelId): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
+  /**
+   * The person shares the lines `lo..hi` with `agent` (only `USER`, v1): they join its windows (it reads them, and the reactions,
+   * votes and amends on them), ONE line in the channel says so, and the speeches among them are delivered to it marked
+   * `sharedBy`. One that does not hear now (deafened, out of a reserved conversation) or does not run gets them when it hears and
+   * runs again, the gap riding on the first. `delivered`: how many went now.
+   */
+  share(who: Who, id: ChannelId, agent: AgentId, lo: number, hi: number): Promise<Outcome<{ channel: Channel; line: Line; delivered: number }>>
   close(who: Who, id: ChannelId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; line: Line }>>
   reopen(who: Who, id: ChannelId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; line: Line }>>
   /**
@@ -425,6 +463,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     if (line.to?.length) msg.to = line.to
     if (line.replyTo !== undefined) msg.inReplyTo = `${ch.name}#${line.replyTo}`
     if (line.afar) msg.fromAfar = true
+    if (line.reserved) msg.reserved = true
     return msg
   }
   const noticeOf = (ch: Channel, body: string, ref?: number): DeliveryMessage =>
@@ -465,6 +504,21 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     const s = slotOf(agent)
     return !s || !slotIsLive(s)
   }
+  /**
+   * Whether `who` sees the line `seq` of the channel (rules.ts `visibleTo`): the person always; an agent in its open window
+   * from memory, else by its closed windows (audience.json, read only then). A line it does not see is, to it, no line at all.
+   */
+  async function sees(ch: Channel, who: Who, seq: number): Promise<boolean> {
+    if (who === USER || visibleTo(who, seq, ch)) return true
+    return visibleTo(who, seq, ch, (await store.audience(ch.id))[who] ?? [])
+  }
+  /** Whether a line goes to `agent` now: it hears the channel and, a derived line (an edit, a pin), it sees the line it is about. */
+  async function reaches(ch: Channel, agent: AgentId, line: Line): Promise<boolean> {
+    if (!hears(ch, agent)) return false
+    const target = targetOf(line)
+    return target === undefined || sees(ch, agent, target)
+  }
+
   function remember(agent: AgentId, id: ChannelId, line: Line): void {
     let per = missed.get(agent)
     if (!per) missed.set(agent, (per = new Map()))
@@ -507,6 +561,72 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
    * One line to one member, with the rule of one waiting delivery per (member, channel). `tail` given (a message): the
    * reactions to the member's lines ride on it.
    */
+  /** The gap a reserved conversation left in what `agent` heard rides on `msg` (once: `gone` drops it after the core took it). */
+  function withGap(agent: AgentId, ch: Channel, msg: DeliveryMessage): (() => void) | undefined {
+    const g = Object.hasOwn(ch.members, agent) ? ch.members[agent]!.gap : undefined
+    if (!g) return undefined
+    msg.gap = gapText(g.since, g.until)
+    return () => store.clearGap(ch.id, agent)
+  }
+
+  /**
+   * Delivers what the person shared with `agent` and it was not told yet (`Member.shared`): only while it hears and runs, else it
+   * stays owed. The live speeches among the spans (amends folded), at most SHARE_DELIVER_MAX, each marked `sharedBy`; a notice
+   * says how many more it reads. The gap a reserved conversation left rides on the first. Returns how many went.
+   */
+  async function deliverShares(ch: Channel, agent: AgentId): Promise<number> {
+    const owed = Object.hasOwn(ch.members, agent) ? ch.members[agent]!.shared : undefined
+    if (!owed?.length || !hears(ch, agent) || isAway(agent)) return 0
+    const tail = (await store.peekTail(ch.id, TAIL_LINES)).lines
+    const speeches: Line[] = []
+    for (const [lo, hi] of owed) {
+      for (const l of foldAmends(await store.peek(ch.id, lo, hi), tail)) if (l.kind === 'message' && l.deletedAt === undefined) speeches.push(l)
+    }
+    store.clearShared(ch.id, agent)
+    await store.flush()
+    const by = moderatorName()
+    let sent = 0
+    for (const l of speeches.slice(0, SHARE_DELIVER_MAX)) {
+      const msg = envelopeOf(ch, l, api.delivery.routeOf(agent), api.delivery.hasTools(agent))
+      msg.sharedBy = by
+      const gone = withGap(agent, ch, msg)
+      const r = await send(agent, msg)
+      if (!r) break
+      if (gone && r.state !== 'dropped') { gone(); await store.flush() }
+      sent++
+    }
+    if (speeches.length > SHARE_DELIVER_MAX) await send(agent, noticeOf(ch, sharedMoreNotice(ch.name, speeches.length - SHARE_DELIVER_MAX)))
+    return sent
+  }
+
+  /**
+   * Delivers what `agent` was owed on return (`Member.owed`): only while it hears and runs, else it stays owed. The return notice
+   * with the gap first, then the results of its polls that closed while it was out (the gap riding on the first when there is no
+   * notice). Inside the lane. Returns how many went.
+   */
+  async function deliverOwed(ch: Channel, agent: AgentId): Promise<number> {
+    const owed = Object.hasOwn(ch.members, agent) ? ch.members[agent]!.owed : undefined
+    if (!owed || !hears(ch, agent) || isAway(agent)) return 0
+    store.clearOwed(ch.id, agent)
+    let sent = 0
+    const g = ch.members[agent]!.gap
+    if (owed.notice && g) {
+      const gap = gapText(g.since, g.until)
+      const body = owed.notice === 'undeafen' ? undeafenedNotice(ch.name, gap, false) : unreservedLine(ch.name, moderatorName())
+      if (await send(agent, { ...noticeOf(ch, body), gap })) { store.clearGap(ch.id, agent); sent++ }
+    }
+    for (const seq of owed.results ?? []) {
+      const [l] = await store.peek(ch.id, seq, seq)
+      if (l?.seq !== seq || !l.result) continue
+      const msg = resultNotice(ch, l, l.result)
+      const gone = withGap(agent, ch, msg)
+      const r = await send(agent, msg)
+      if (r) { gone?.(); sent++ }
+    }
+    await store.flush()
+    return sent
+  }
+
   async function deliverLine(agent: AgentId, ch: Channel, line: Line, tail?: () => Promise<Line[]>): Promise<LineReceipt> {
     if (isAway(agent)) { remember(agent, ch.id, line); return 'away' }
     const key = keyOf(agent, ch.id)
@@ -518,8 +638,11 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       // What rode on the cancelled delivery rides again, with what came since.
       const from = Math.min(w.rideFrom ?? cursor, cursor)
       const got = tail || w.rideFrom !== undefined ? await ride(agent, msg, from, tail ?? tailOnce(ch.id, line.seq)) : undefined
+      if (line.reserved) msg.reserved = true
+      const gone = withGap(agent, ch, msg)
       const r = await send(agent, msg)
       if (!r) return 'away'
+      if (gone && r.state !== 'dropped') { gone(); await store.flush() }
       const { rideFrom: _was, reads: _text, channel: _ch, receipt: _r, ...tally } = w
       track(agent, ch.id, r, got?.text ? { ...tally, rideFrom: from } : tally)
       if (got && r.state !== 'dropped') await rode(agent, ch, got)
@@ -527,8 +650,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     }
     const msg = envelopeOf(ch, line, api.delivery.routeOf(agent), api.delivery.hasTools(agent))
     const got = tail ? await ride(agent, msg, cursor, tail) : undefined
+    const gone = withGap(agent, ch, msg)
     const r = await send(agent, msg)
     if (!r) return 'away'
+    if (gone && r.state !== 'dropped') { gone(); await store.flush() }
     track(agent, ch.id, r, got?.text ? { ...tallyOf(line), rideFrom: cursor } : tallyOf(line), line.seq)
     if (reachedPane(r)) noteRead(ch.id, agent, line.seq)
     if (got && r.state !== 'dropped') await rode(agent, ch, got)
@@ -540,6 +665,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
 
   /** A notice of the tether to the agent it is about; not merged (it is about that agent), nothing when it does not run. */
   async function tell(agent: AgentId, ch: Channel, body: string, line: Line): Promise<void> {
+    // Out of the conversation (deafened, or out of a reserved one): nothing of the channel reaches it, not even a notice about
+    // itself (deafen and undeafen send their own; one who joins during a reservation learns it at its end, by the gap).
+    if (isMember(ch, agent) && !hears(ch, agent)) return
     if (isAway(agent)) { remember(agent, ch.id, line); return }
     await send(agent, noticeOf(ch, body, line.seq))
   }
@@ -553,6 +681,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       if (agent === except) return
       const text = personal?.get(agent)
       if (text !== undefined) { await tell(agent, ch, text, line); return }
+      // Only who hears gets it, and a derived line only who sees its target: a merged or a return notice never counts the rest.
+      if (!(await reaches(ch, agent, line))) return
       out[agent] = await deliverLine(agent, ch, line, tail)
     }))
     return out
@@ -560,10 +690,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
 
   async function append(ch: Channel, line: NewLine): Promise<Line> {
     const written = await store.append(ch.id, line)
-    api.events.emit('line', { channelId: ch.id, room: ch.name, line: written } satisfies LineEvent)
+    api.events.emit('line', { channelId: ch.id, room: ch.name, line: written } satisfies LineEvent, TO_PERSON)
     return written
   }
-  const emitChannel = (ch: Channel): void => { api.events.emit('channel', { channel: ch } satisfies ChannelEvent) }
+  const emitChannel = (ch: Channel): void => { api.events.emit('channel', { channel: ch } satisfies ChannelEvent, TO_PERSON) }
   /** The text of a system line of the person's management from a device: the first sentence says it was from afar. */
   const afarText = (body: string): string => body.replace(/^([^\n]*?)(\.?)(\n|$)/, `$1${AFAR_MARK}$2$3`)
   const notice = (ch: Channel, body: string, type: LineEventType, who?: AgentId, by?: Who, afar?: FromAfar): Promise<Line> =>
@@ -583,7 +713,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   let readFlushTimer: unknown
   function emitReads(): void {
     readEventTimer = undefined
-    for (const [channelId, per] of raised) api.events.emit('read', { channelId, reads: [...per].map(([member, seq]) => ({ member, seq })) } satisfies ReadEvent)
+    for (const [channelId, per] of raised) api.events.emit('read', { channelId, reads: [...per].map(([member, seq]) => ({ member, seq })) } satisfies ReadEvent, TO_PERSON)
     raised.clear()
   }
   function noteRead(id: ChannelId, agent: AgentId, seq: number): void {
@@ -660,7 +790,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
 
   const personOf = (who: Who): PollPerson => ({ id: who, name: nameOf(who) })
   const pollEvent = (ch: Channel, line: Line, poll?: OpenPoll): void => {
-    api.events.emit('poll', { channelId: ch.id, room: ch.name, line, ...(poll ? { poll } : {}) } satisfies PollEvent)
+    api.events.emit('poll', { channelId: ch.id, room: ch.name, line, ...(poll ? { poll } : {}) } satisfies PollEvent, TO_PERSON)
   }
   /** The pane is on a sleeping desk (or sleeps itself). */
   const asleep = (agent: AgentId): boolean => {
@@ -690,7 +820,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     if (Date.parse(p.closesAt) <= clock.now()) return
     const asked: Record<AgentId, string> = {}
     await Promise.all(agents.map(async (agent) => {
-      if (!owesRequest(ch, p, agent) || isAway(agent)) return
+      if (!owesRequest(ch, p, agent) || isAway(agent) || !hears(ch, agent)) return
       const r = await send(agent, requestOf(ch, p, agent), p.closesAt)
       if (r && r.state !== 'dropped') asked[agent] = r.id
     }))
@@ -713,14 +843,21 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     pollEvent(ch, line)
     for (const receipt of Object.values(p.asked ?? {})) api.delivery.cancel(receipt)
     // The author who closed it has the result in the verb's answer: a delivery would only open one more turn.
+    // Only to an author that hears the channel now: the votes came while it was there, or they are not its to see.
+    // A deafened author gets it when it hears again (`undeafen`), kept in its `deafened.results`.
     if (p.author.id !== USER && how.closer?.id !== p.author.id) {
-      await send(p.author.id, {
-        kind: 'notice', room: ch.name, from: { ...SYSTEM_FROM }, body: line.body, ref: `${ch.name}#${line.seq}`,
-        poll: { poll: `${ch.name}#${p.seq}`, closedBy: result.by, tally: tallyText(result.tally) },
-      })
+      if (isDeafened(ch, p.author.id)) await store.holdResult(ch.id, p.author.id, line.seq)
+      // Out of a reserved conversation: held the same way, delivered when the reservation ends.
+      else if (isMember(ch, p.author.id) && !hears(ch, p.author.id)) await store.holdResult(ch.id, p.author.id, line.seq)
+      else if (hears(ch, p.author.id) && await sees(ch, p.author.id, p.seq)) await send(p.author.id, resultNotice(ch, line, result))
     }
     return { line, result }
   }
+  /** The result notice of a closed poll as its author gets it: the close line's text, the poll's parts as attributes. */
+  const resultNotice = (ch: Channel, line: Line, result: PollResult): DeliveryMessage => ({
+    kind: 'notice', room: ch.name, from: { ...SYSTEM_FROM }, body: line.body, ref: `${ch.name}#${line.seq}`,
+    poll: { poll: `${ch.name}#${result.poll}`, closedBy: result.by, tally: tallyText(result.tally) },
+  })
   /** The open polls of `ch` all of whose still called voted close (one called left). Inside the lane. */
   async function settlePolls(ch: Channel): Promise<void> {
     let closed = false
@@ -734,8 +871,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     if (open.length) arm()
   }
   /** Why the seq is not an open poll: a poll that closed, or no poll at all. Inside the lane. */
-  async function notOpen(id: ChannelId, seq: number): Promise<{ ok: false; error: Refusal }> {
+  async function notOpen(id: ChannelId, seq: number, who: Who = USER): Promise<{ ok: false; error: Refusal }> {
     if (!Number.isInteger(seq) || seq < 1 || seq > await store.lastSeq(id)) return fail('unknown-poll')
+    const ch = store.get(id)
+    if (ch && !(await sees(ch, who, seq))) return fail('unknown-poll')
     const [l] = await store.since(id, seq - 1, 1)
     return fail(l?.seq === seq && l.kind === 'poll' ? 'poll-closed' : 'unknown-poll')
   }
@@ -1014,6 +1153,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (ch.closed) return fail('closed')
         if (typeof input.body !== 'string' || input.body.trim() === '') return fail('bad-request')
         if (!isMember(ch, input.to)) return fail('not-member')
+        const out = outOf(ch, input.to)
+        if (out) return fail(out)
         const line = await append(ch, { kind: 'message', from: { id: 'tether', name: 'tether', role: 'system' }, body: input.body, to: [nameOf(input.to)] })
         const receipt = await deliverLine(input.to, ch, line)
         return { ok: true as const, line, receipt }
@@ -1050,6 +1191,13 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (typeof input.body !== 'string' || (input.body.trim() === '' && sources.length === 0)) return fail('bad-request')
         const refusal = sayRefusal(who, ch)
         if (refusal) return fail(refusal)
+        // The person said it to the audience her screen showed: if who hears changed since, she sees the new one first.
+        if (who === USER && input.audRev !== undefined && input.audRev !== (ch.audRev ?? 0)) return fail('audience-changed')
+        // An agent answers only a line it sees: one it does not, like one that does not exist, is `unknown-line`.
+        if (who !== USER && input.replyTo !== undefined) {
+          const r = input.replyTo
+          if (!Number.isInteger(r) || r < 1 || r > await store.lastSeq(id) || !(await sees(ch, who, r))) return fail('unknown-line')
+        }
         // The files are checked again here (never trusting the screen) and copied before the line: a line never names a missing file.
         const stored = sources.length ? await storeFiles(store.filesDir(ch.id), sources, undefined, { fromAfar: input.fromAfar === true }) : undefined
         if (stored && !stored.ok) return { ok: false as const, error: stored.error, file: stored.file }
@@ -1060,6 +1208,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
           kind: 'message', from: { id: who, name: nameOf(who), role }, body: input.body,
           ...(input.to?.length ? { to: [...input.to] } : {}), ...(input.replyTo !== undefined ? { replyTo: input.replyTo } : {}),
           ...(input.fromAfar === true ? { afar: true as const } : {}),
+          ...(ch.reserved ? { reserved: true as const } : {}),
         })
         const receipts = await fanout(ch, line, who === USER ? undefined : who)
         return { ok: true as const, line, receipts }
@@ -1077,7 +1226,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!reaction) return fail('bad-reaction')
         const muted = reactRefusal(who, ch, reaction)
         if (muted) return fail(muted)
-        if (!Number.isInteger(input.seq) || input.seq < 1) return fail('unknown-line')
+        // A line the reactor does not see answers as one that does not exist, before anything else is said of it.
+        if (!Number.isInteger(input.seq) || input.seq < 1 || !(await sees(ch, who, input.seq))) return fail('unknown-line')
         const last = await store.lastSeq(id)
         if (input.seq > last) return fail('unknown-line')
         if (input.seq <= last - REACTION_WINDOW) return fail('too-old')
@@ -1106,7 +1256,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
           kind: 'reaction', from: { id: who, name: nameOf(who), role: roleIn(who, ch)! }, body: '',
           react: { seq: input.seq, emoji: reaction.emoji, op },
         })
-        api.events.emit('reaction', { channelId: id, room: ch.name, line } satisfies ReactionEvent)
+        api.events.emit('reaction', { channelId: id, room: ch.name, line } satisfies ReactionEvent, TO_PERSON)
         return { ok: true as const, changed: true, reaction, line }
       })
     },
@@ -1116,7 +1266,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
         if (ch.closed) return fail('closed')
-        if (!Number.isInteger(input.seq) || input.seq < 1) return fail('unknown-line')
+        if (!Number.isInteger(input.seq) || input.seq < 1 || !(await sees(ch, who, input.seq))) return fail('unknown-line')
         const last = await store.lastSeq(id)
         if (input.seq > last) return fail('unknown-line')
         if (input.seq <= last - AMEND_WINDOW) return fail('too-old')
@@ -1147,7 +1297,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        if (!Number.isInteger(seq) || seq < 1 || seq > await store.lastSeq(id)) return fail('unknown-line')
+        if (!Number.isInteger(seq) || seq < 1 || seq > await store.lastSeq(id) || !(await sees(ch, who, seq))) return fail('unknown-line')
         const [target] = await store.peek(id, seq, seq)
         if (!target || target.seq !== seq) return fail('unknown-line')
         const refusal = pinRefusal(on ? 'pin' : 'unpin', who, ch, target)
@@ -1182,8 +1332,11 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const timeout = input.timeoutMs ?? POLL_TIMEOUT_DEFAULT_MS
         if (!Number.isFinite(timeout) || timeout < POLL_TIMEOUT_MIN_MS || timeout > POLL_TIMEOUT_MAX_MS) return fail('bad-request')
         if (input.to?.some((w) => w !== USER && !isMember(ch, w))) return fail('bad-request')
-        // The author is never called; by default every agent member but the author, the person only when named.
-        const called = [...new Set(input.to?.length ? input.to : Object.keys(ch.members))].filter((w) => w !== who || w === USER)
+        // One out of the conversation is never called: naming it is refused, and the default leaves it out.
+        const outCalled = input.to?.map((w) => outOf(ch, w)).find((o) => o !== undefined)
+        if (outCalled) return fail(outCalled)
+        // The author is never called; by default every agent member that hears but the author, the person only when named.
+        const called = [...new Set(input.to?.length ? input.to : Object.keys(ch.members).filter((m) => hears(ch, m)))].filter((w) => w !== who || w === USER)
         if (called.length === 0) return fail('nobody-called')
         recent.push(now)
         const spec = { ...kind, question, to: called.map(personOf), closesAt: new Date(now + timeout).toISOString() }
@@ -1203,8 +1356,13 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
         if (ch.closed) return fail('closed')
+        // Out of the conversation: it votes on nothing (and learns nothing of the poll asked about).
+        const out = outOf(ch, who)
+        if (out) return fail(out)
         const p = ch.polls?.[String(input.poll)]
-        if (!p) return notOpen(id, input.poll)
+        if (!p) return notOpen(id, input.poll, who)
+        // A poll the voter does not see is, to it, no poll at all (never `not-called`, which would say one is open there).
+        if (!(await sees(ch, who, p.seq))) return fail('unknown-poll')
         if (!isCalled(ch, p, who)) return fail('not-called')
         const option = parseVoteOption(p.options, input.vote)
         if (option === undefined) return fail('bad-option')
@@ -1230,8 +1388,11 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
+        const out = outOf(ch, who)
+        if (out) return fail(out)
         const p = ch.polls?.[String(seq)]
-        if (!p) return notOpen(id, seq)
+        if (!p) return notOpen(id, seq, who)
+        if (!(await sees(ch, who, p.seq))) return fail('unknown-poll')
         if (!mayClosePoll(who, p)) return fail('not-author')
         const closed = await closePoll(ch, p, { by: 'author', closer: personOf(who) }, opts)
         arm()
@@ -1285,7 +1446,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        if (!mayModerate(who, ch)) return fail('not-owner')
+        const may = moderateRefusal(who, ch)
+        if (may) return fail(may)
         const name = nameOf(agent)
         const done = await store.remove(id, agent)
         if (!done.ok) return done
@@ -1306,7 +1468,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        if (!mayModerate(who, ch)) return fail('not-owner')
+        const may = moderateRefusal(who, ch)
+        if (may) return fail(may)
         const done = await store.mute(id, agent, who)
         if (!done.ok) return done
         if (!done.changed) return { ok: true as const, channel: ch, changed: false }
@@ -1322,7 +1485,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        if (!mayModerate(who, ch)) return fail('not-owner')
+        const may = moderateRefusal(who, ch)
+        if (may) return fail(may)
         const done = await store.unmute(id, agent)
         if (!done.ok) return done
         if (!done.changed) return { ok: true as const, channel: ch, changed: false }
@@ -1330,6 +1494,120 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         emitChannel(ch)
         await tell(agent, ch, unmutedNotice(ch.name, opts?.fromAfar === true), line)
         return { ok: true as const, channel: ch, changed: true, line }
+      })
+    },
+
+    deafen(who, id, agent, opts) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        const refusal = deafenRefusal(who, ch, agent)
+        if (refusal) return fail(refusal)
+        const done = await store.deafen(id, agent, who)
+        if (!done.ok) return done
+        if (!done.changed) return { ok: true as const, channel: ch, changed: false }
+        // What waited in the queue for it here goes: the line (or merged notice) and the requests of the open polls. A request
+        // taken out leaves `asked`, so it is asked again if the poll is still open when it hears.
+        cancelWaiting(agent, id)
+        const unasked = openPolls(ch).filter((p) => { const r = p.asked?.[agent]; return r !== undefined && api.delivery.cancel(r) }).map((p) => p.seq)
+        if (unasked.length) await store.unask(id, agent, unasked)
+        emitChannel(ch)
+        // A poll that waited only for it closes now.
+        await settlePolls(ch)
+        if (!isAway(agent)) await send(agent, noticeOf(ch, deafenedNotice(ch.name, opts?.fromAfar === true)))
+        return { ok: true as const, channel: ch, changed: true }
+      })
+    },
+
+    undeafen(who, id, agent, opts) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        const refusal = deafenRefusal(who, ch, agent)
+        if (refusal) return fail(refusal)
+        const done = await store.undeafen(id, agent)
+        if (!done.ok) return done
+        if (!done.changed || !done.was) return { ok: true as const, channel: ch, changed: false }
+        emitChannel(ch)
+        const gap = gapText(done.was.since, new Date())
+        // First the gap (the next delivery it gets says it), then what it is owed: its polls' results, the open polls' requests.
+        if (isAway(agent)) {
+          // Its pane is stopped: the notice and the results it held wait in what it is owed, until it runs again (`spawned`).
+          await store.owe(id, agent, { notice: 'undeafen', results: done.was.results ?? [], gap: { since: done.was.since, until: new Date().toISOString() } })
+        } else {
+          await send(agent, { ...noticeOf(ch, undeafenedNotice(ch.name, gap, opts?.fromAfar === true)), gap })
+          for (const seq of done.was.results ?? []) {
+            const [l] = await store.peek(id, seq, seq)
+            if (l?.seq === seq && l.result) await send(agent, resultNotice(ch, l, l.result))
+          }
+        }
+        for (const p of openPolls(ch)) await ask(ch, p, [agent])
+        await deliverShares(ch, agent)
+        return { ok: true as const, channel: ch, changed: true, gap }
+      })
+    },
+
+    reserve(who, id, heard) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        const wanted = [...new Set(heard)]
+        const refusal = reserveRefusal(who, ch, wanted)
+        if (refusal) return fail(refusal)
+        const done = await store.reserve(id, wanted, who)
+        if (!done.ok) return done
+        // Requests of open polls that waited in the queue for who is out go (it is asked again when it hears).
+        for (const agent of done.out) {
+          const unasked = openPolls(ch).filter((p) => { const r = p.asked?.[agent]; return r !== undefined && api.delivery.cancel(r) }).map((p) => p.seq)
+          if (unasked.length) await store.unask(id, agent, unasked)
+        }
+        // After the windows closed: only who hears sees the line. Nothing is delivered (decision 5: no notice going in).
+        const line = await append(ch, {
+          kind: 'notice', from: { ...SYSTEM_FROM }, body: reservedLine(ch.name, moderatorName(), ch.reserved!.heard.map(nameOf)),
+          event: { type: 'reserve', by: who }, reserved: true,
+        })
+        emitChannel(ch)
+        // A poll that waited only for who is out closes now (as when one is deafened).
+        await settlePolls(ch)
+        return { ok: true as const, channel: ch, line, out: done.out }
+      })
+    },
+
+    unreserve(who, id) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        if (who !== USER) return fail('not-moderator')
+        const done = await store.unreserve(id)
+        if (!done.ok) return done
+        if (!done.changed) return { ok: true as const, channel: ch, changed: false }
+        // Every member sees this line (the windows reopened at it); nothing is delivered now: the gap rides on the next delivery.
+        const line = await notice(ch, unreservedLine(ch.name, moderatorName()), 'unreserve', undefined, who)
+        emitChannel(ch)
+        for (const p of openPolls(ch)) await ask(ch, p, done.back)
+        // One whose pane is stopped gets its return notice when it runs again; the others get what they are owed (the results
+        // of their polls) now, and what was shared with them meanwhile, the gap riding on the first.
+        for (const agent of done.back) if (isAway(agent)) await store.owe(id, agent, { notice: 'unreserve' })
+        for (const agent of done.back) { await deliverOwed(ch, agent); await deliverShares(ch, agent) }
+        return { ok: true as const, channel: ch, changed: true, line }
+      })
+    },
+
+    share(who, id, agent, lo, hi) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        const refusal = shareRefusal(who, ch, agent, lo, hi, await store.lastSeq(id))
+        if (refusal) return fail(refusal)
+        const done = await store.share(id, agent, lo, hi)
+        if (!done.ok) return done
+        const line = await append(ch, {
+          kind: 'notice', from: { ...SYSTEM_FROM }, body: sharedLine(moderatorName(), nameOf(agent), lo, hi),
+          event: { type: 'share', who: agent, by: who }, ...(ch.reserved ? { reserved: true as const } : {}),
+        })
+        emitChannel(ch)
+        const delivered = await deliverShares(ch, agent)
+        return { ok: true as const, channel: ch, line, delivered }
       })
     },
 
@@ -1346,6 +1624,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const line = await notice(ch, closedLine(ch.name, nameOf(who)), 'close', undefined, who, opts)
         emitChannel(ch)
         await fanout(ch, line, who === USER ? undefined : who)
+        // Closing ended a reserved conversation: what was shared meanwhile with who was out goes now.
+        for (const agent of done.back ?? []) if (isAway(agent)) await store.owe(id, agent, { notice: 'unreserve' })
+        for (const agent of done.back ?? []) { await deliverOwed(ch, agent); await deliverShares(ch, agent) }
         return { ok: true as const, channel: ch, line }
       })
     },
@@ -1437,6 +1718,12 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     },
 
     async spawned(agent) {
+      // What it was owed on return (the notice with the gap, the results of its polls) goes first.
+      await Promise.all(store.channelsOf(agent).filter((c) => c.members[agent]?.owed)
+        .map((c) => lane(c.id, async () => { await deliverOwed(c, agent) })))
+      // What the person shared with it while it did not run goes now.
+      await Promise.all(store.channelsOf(agent).filter((c) => c.members[agent]?.shared?.length)
+        .map((c) => lane(c.id, async () => { await deliverShares(c, agent) })))
       // A poll still open that never reached it: the request now, with the time that is left.
       await Promise.all(store.channelsOf(agent).filter((c) => openPolls(c).some((p) => owesRequest(c, p, agent)))
         .map((c) => lane(c.id, async () => { for (const p of openPolls(c)) await ask(c, p, [agent]) })))
@@ -1445,7 +1732,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       missed.delete(agent)
       await Promise.all([...per].map(([id, t]) => lane(id, async () => {
         const ch = store.get(id)
-        if (!ch || !Object.hasOwn(ch.members, agent)) return
+        if (!ch || !hears(ch, agent)) return
         // What still waited from before it stopped joins the same notice.
         const w = untrack(keyOf(agent, id))
         const cancelled = w !== undefined && api.delivery.cancel(w.receipt)

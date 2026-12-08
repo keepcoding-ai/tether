@@ -696,3 +696,24 @@ button.ch-opt:hover { background: var(--bg-hover); }
 /* "calado": a warning chip in the theme's own warning colour, legible in both themes, and shown whether or not Calar is pinned. */
 .ch-role.ch-muted-chip { border-style: solid; border-color: color-mix(in srgb, var(--warn) 65%, var(--border)); background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); font-weight: 600; }
 .ch-role.ch-muted-chip svg.ph { color: var(--warn); width: 11px; height: 11px; }
+
+/* The reserved conversation (canais-surdo, step 5): the band in the header and over the box, the choice of who hears, the mark of a speech. */
+.ch-reserve-band { flex: 1 0 100%; order: 9; display: flex; align-items: center; gap: 7px; padding: 4px 8px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 6px; background: color-mix(in srgb, var(--accent) 9%, transparent); font-size: 12px; }
+.ch-reserve-band[hidden], .ch-say-reserved[hidden], .ch-rb-alert[hidden] { display: none; }
+.ch-reserve-band-t, .ch-say-reserved-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-reserve-alert { display: inline-flex; color: var(--warn); }
+.ch-reserve-alert svg.ph { color: var(--warn); }
+.ch-reserve-end, .ch-say-reserved-end, .ch-rb-start, .ch-rb-cancel { flex: none; padding: 2px 10px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-3); color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; }
+.ch-rb-start { border-color: var(--accent); background: var(--accent); color: var(--accent-fg, #fff); }
+.ch-say-reserved { display: flex; align-items: center; gap: 7px; padding: 3px 8px; margin-bottom: 4px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 9%, transparent); font-size: 11.5px; color: var(--fg-dim); }
+.ch-reservebox { position: absolute; z-index: 7; top: 44px; right: 10px; width: 320px; max-width: calc(100% - 20px); max-height: calc(100% - 60px); display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-3); box-shadow: var(--shadow); overflow: auto; }
+.ch-rb-title { font-weight: 600; }
+.ch-rb-lead { margin: 0; font-size: 12px; color: var(--fg-dim); }
+.ch-rb-pick { font-size: 11.5px; color: var(--fg-dim); }
+.ch-rb-list { display: flex; flex-direction: column; gap: 2px; }
+.ch-rb-row { display: flex; align-items: center; gap: 7px; padding: 3px 4px; border-radius: 5px; cursor: pointer; }
+.ch-rb-row:hover { background: var(--bg-2); }
+.ch-rb-alert { padding: 4px 8px; border-left: 3px solid var(--warn); background: color-mix(in srgb, var(--warn) 7%, transparent); font-size: 11.5px; }
+.ch-rb-foot { display: flex; justify-content: flex-end; gap: 6px; }
+.ch-msg.reserved { box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 40%, transparent); }
+.ch-reserved-mark svg.ph { width: 11px; height: 11px; }

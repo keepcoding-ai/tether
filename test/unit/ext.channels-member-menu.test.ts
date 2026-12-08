@@ -29,3 +29,21 @@ test('the surface is the extension\'s one `member` surface, with or without the 
   assert.equal(memberSurface(false).strip, false)
   assert.equal(memberSurface(true).preset, true)
 })
+
+test('Ensurdecer is a row of the menu, available to pin but not pinned by default, and it toggles under one id', () => {
+  const on = { ...input, canDeafen: true }
+  // The bar's default is unchanged: only Calar and Tirar are pinned icons; the new row has no pin.
+  const entries = memberBarEntries(on)
+  assert.deepEqual(idsOf(entries), ['channels.talk', 'channels.mute', 'channels.deafen', 'channels.remove'])
+  assert.deepEqual(entries.flatMap(e => (e === 'sep' || 'heading' in e ? [] : [[e.id, e.pin]])), [['talk', undefined], ['mute', 'icon'], ['deafen', undefined], ['remove', 'icon']])
+  const back = memberBarEntries({ ...on, deafened: true })
+  assert.deepEqual(idsOf(back), ['channels.talk', 'channels.mute', 'channels.deafen', 'channels.remove'])
+  assert.ok(back.some(e => e !== 'sep' && !('heading' in e) && e.id === 'undeafen'))
+  // The owner may be deafened (only Tirar is kept out of his bar); a host that cannot deafen (the remote) has no row.
+  assert.ok(idsOf(memberBarEntries({ ...on, owner: true })).includes('channels.deafen'))
+  assert.ok(!idsOf(memberBarEntries(input)).includes('channels.deafen'))
+  // Deaf implies muted: the heading says only "surdo".
+  const head = (m: Parameters<typeof memberMenu>[0]): string => (memberMenu(m)[0] as { heading: string }).heading
+  assert.equal(head({ ...on, muted: true, deafened: true }), 'Ana · surdo')
+  assert.equal(head({ ...on, muted: true }), 'Ana · calado')
+})

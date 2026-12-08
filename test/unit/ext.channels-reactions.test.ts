@@ -158,7 +158,8 @@ describe('reactions: the fan-out and the verbs over the real store', () => {
 
   test('refusals, each with its code: bad-reaction, unknown-line, not-a-message, not-member', async () => {
     const msg = (await ch.store.history(id)).find((l) => l.kind === 'message')!.seq
-    const notice = (await ch.store.history(id)).find((l) => l.kind === 'notice')!.seq
+    // A notice B sees (one from after it joined: the channel's first one, before it came, is no line to B at all).
+    const notice = (await ch.store.history(id)).findLast((l) => l.kind === 'notice')!.seq
     const reaction = (await ch.store.history(id)).find((l) => l.kind === 'reaction')!.seq
     assert.equal(codeOf(await react('B', msg, 'ok')), 'bad-reaction')
     assert.equal(codeOf(await react('B', 9999, 'done')), 'unknown-line')

@@ -3,6 +3,13 @@
 //
 //   <home>/channels/index.json           { version: 1, channels }   atomic, rewritten only when the structure changes
 //   <home>/channels/<channelId>/000001.jsonl   lines 1..500; 000002.jsonl lines 501..1000, and so on
+//   <home>/channels/<channelId>/audience.json  { version: 1, members: { <agent>: [[lo, hi], ...] } }   the closed windows
+//
+// Who sees which lines (rules.ts `visibleTo`): a member's open window starts at `Member.from` (written when it joins: the line
+// after the last one; absent on members from before, meaning since the seq 1). When it leaves, is removed or is forgotten, the
+// window [from, last] is added to its spans in audience.json (rules.ts `addSpan`, at most SPANS_MAX per member) before the index
+// lets it go, so a crash between the two leaves the window counted twice, never lost. audience.json is read only on demand (the
+// `audience` read, a window closing), never by `append`, and kept for at most TAIL_CHANNELS channels, like the tails.
 //
 // Memory is bounded by the number of channels, never by the number of lines: the index (small), the reverse index agent ->
 // channels, one `{ seq, needsNewline }` per channel that was touched, and the tail (the last TAIL_LINES lines) of at most
@@ -20,7 +27,7 @@ import { randomInt } from 'node:crypto'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { FILES_DIR } from '../attachments.ts'
 import {
-  AMEND_WINDOW, endsOwnership, foldAmends, isRoomName, POLLS_CLOSED_KEPT, type AgentId, type Channel, type ChannelId, type ChannelOwner, type Line, type Member, type NameBy, type OpenPoll, type Who,
+  addSpan, AMEND_WINDOW, endsOwnership, foldAmends, hears, isOutOfReserve, isRoomName, lineVisibleTo, POLLS_CLOSED_KEPT, windowsOf, type AgentId, type Channel, type ChannelId, type ChannelOwner, type Line, type Member, type NameBy, type OpenPoll, type Span, type Viewer, type Who,
   USER, deskChannelId,
 } from '../rules.ts'
 
@@ -37,6 +44,13 @@ export const PAGE = 200
 export type StoreError = 'unknown-channel' | 'name-taken' | 'bad-name' | 'exists' | 'not-member' | 'unknown-poll'
 export type Failure = { ok: false; error: StoreError }
 export type Done<T> = ({ ok: true } & T) | Failure
+
+/**
+ * A page of the lines one viewer sees (`ChannelStore.page`). `start`..`end` is the stretch the page covers, gaps and lines it
+ * does not see included: `end` is what the next page forward passes as `since`, `start` what the next one back passes as
+ * `before`. `more`: the viewer sees lines past the page in its direction. `lines` is empty only when nothing is left there.
+ */
+export interface Page { lines: Line[]; start: number; end: number; more: boolean; last: number }
 
 /** A line to append: the store gives it `seq` and, unless given, `at`. */
 export type NewLine = Omit<Line, 'seq' | 'at'> & { at?: string }
@@ -90,8 +104,51 @@ export interface ChannelStore {
   /** Takes `agent` out of `removed` (the pane left the desk). */
   clearRemoved(id: ChannelId, agent: AgentId): Promise<Done<{ channel: Channel; changed: boolean }>>
   mute(id: ChannelId, agent: AgentId, by: Who): Promise<Done<{ channel: Channel; changed: boolean }>>
+  /**
+   * The person puts `agent` out of the conversation: its open window [from, last] joins its spans in audience.json first, then
+   * `deafened` is written. `muted` is left as it is. `changed: false` and nothing written when it already was.
+   */
+  deafen(id: ChannelId, agent: AgentId, by: Who): Promise<Done<{ channel: Channel; changed: boolean }>>
+  /**
+   * `agent` hears again: a new window opens after the last line (`from`), `deafened` goes. `was`: the deafening that ended (its
+   * `since` and the results it held), absent when it was not deafened (`changed: false`, nothing written).
+   */
+  undeafen(id: ChannelId, agent: AgentId): Promise<Done<{ channel: Channel; changed: boolean; was?: NonNullable<Member['deafened']> }>>
+  /** The close line `line` of a poll of `agent`, kept in its `deafened.results` until it hears; nothing when it is not deafened. */
+  holdResult(id: ChannelId, agent: AgentId, line: number): Promise<Done<{ channel: Channel }>>
+  /** Takes `agent` out of the `asked` of the open polls `seqs` (its request was cancelled in the queue): it is asked again later. */
+  unask(id: ChannelId, agent: AgentId, seqs: readonly number[]): Promise<Done<{ channel: Channel }>>
   unmute(id: ChannelId, agent: AgentId): Promise<Done<{ channel: Channel; changed: boolean }>>
-  close(id: ChannelId, by: Who): Promise<Done<{ channel: Channel; changed: boolean }>>
+  /**
+   * The person starts a reserved conversation with `heard` (the members that keep hearing). The open window [from, last] of every
+   * member left out (and not deafened: its window is already closed) joins its spans in ONE write of audience.json, then
+   * `reserved` and `audRev` go into ONE index write. `out`: the members left out.
+   */
+  reserve(id: ChannelId, heard: readonly AgentId[], by: Who): Promise<Done<{ channel: Channel; out: AgentId[] }>>
+  /**
+   * The reserved conversation ends: every member that was out only because of it (not deafened on its own) hears again from the
+   * line after the last one (`from`), and owes the gap (`Member.gap`) to its next delivery. ONE index write. `back`: those.
+   * `changed: false` (nothing written) when none lasted.
+   */
+  unreserve(id: ChannelId): Promise<Done<{ channel: Channel; changed: boolean; back: AgentId[] }>>
+  /** The gap owed by `agent` rode on a delivery: it goes from memory; `flush` writes it. */
+  clearGap(id: ChannelId, agent: AgentId): void
+  /**
+   * The person shares the lines lo..hi with `agent`: the window joins its spans in audience.json (merged, at most SPANS_MAX)
+   * first, then the stretch is owed to it (`Member.shared`) in the index, until the fan-out delivers it (`clearShared`).
+   */
+  share(id: ChannelId, agent: AgentId, lo: number, hi: number): Promise<Done<{ channel: Channel }>>
+  /** What was shared with `agent` was delivered: it goes from memory; `flush` writes it. */
+  clearShared(id: ChannelId, agent: AgentId): void
+  /**
+   * `agent` is owed a return it could not get now (its pane stopped, or it is out of a reservation): `gap` (when given) is set
+   * as `Member.gap`, `notice` and `results` join `Member.owed`. One index write.
+   */
+  owe(id: ChannelId, agent: AgentId, o: { notice?: 'undeafen' | 'unreserve'; results?: readonly number[]; gap?: { since: string; until: string } }): Promise<Done<{ channel: Channel }>>
+  /** What `agent` was owed was delivered: it goes from memory; `flush` writes it. */
+  clearOwed(id: ChannelId, agent: AgentId): void
+  /** Closing ends a reserved conversation that lasts (as `unreserve`, in the same index write); `back` as `unreserve`'s. */
+  close(id: ChannelId, by: Who): Promise<Done<{ channel: Channel; changed: boolean; back?: AgentId[] }>>
   /** `name-taken` when another open channel has the name meanwhile. */
   reopen(id: ChannelId): Promise<Done<{ channel: Channel; changed: boolean }>>
   /** The person's star: written (or removed) at once; `changed: false` and nothing written when it is already so. Closed channels too. */
@@ -134,6 +191,14 @@ export interface ChannelStore {
   /** Up to `limit` lines with seq > `since`, ascending (`channels read --since`). */
   since(id: ChannelId, since: number, limit?: number): Promise<Line[]>
   /**
+   * The read of one viewer (rules.ts `Viewer`): the person (`'all'`) gets what `history`/`since` give; an agent only the lines
+   * it sees (`lineVisibleTo`: its windows, a derived line following its target). `at.since`: up to `limit` lines after it,
+   * ascending; else up to `limit` lines before `at.before` (the latest when absent). An agent's read walks its windows
+   * (`windowsOf`) and reads only the files under them: a gap costs nothing, and a page is never empty while it has `more`.
+   * `history`, `since`, `peek` and `peekTail` are the whole record: the person's reads and the daemon's own, never an agent's.
+   */
+  page(id: ChannelId, viewer: Viewer, at: { since?: number; before?: number }, limit?: number): Promise<Page>
+  /**
    * The last `count` lines of the channel and its last seq, for a reader that is not the app (the marks a remote device
    * reads, daemon/marks.ts): from the tail when it is in memory and covers them, else from the files they live in, each file
    * read once. The tail cache is neither filled nor reordered, so such a reader never pushes out the tails the app uses.
@@ -145,6 +210,11 @@ export interface ChannelStore {
   knownLast(id: ChannelId): number | undefined
   /** Channels whose tail is in memory, least recently used first. */
   cachedChannels(): ChannelId[]
+  /**
+   * The closed windows of the channel's agents, one or not a member any more (audience.json; `{}` when none): with
+   * `Member.from`, what rules.ts `visibleTo` needs. Read once and kept like a tail. Never written in place: a window closing replaces the object.
+   */
+  audience(id: ChannelId): Promise<Readonly<Record<AgentId, readonly Span[]>>>
   /** The channel's folder of files (attachments): `<home>/channels/<id>/files`, made when the first file comes. */
   filesDir(id: ChannelId): string
 }
@@ -159,6 +229,13 @@ interface Cold {
   /** The newest file does not end with a newline (a torn write): the next append starts one. */
   needsNewline: boolean
 }
+
+interface AudienceFile {
+  version: number
+  members: Record<AgentId, Span[]>
+}
+const AUDIENCE_VERSION = 1
+const AUDIENCE_FILE = 'audience.json'
 
 const fileName = (n: number): string => `${String(n).padStart(6, '0')}.jsonl`
 const FILE_RE = /^(\d{6})\.jsonl$/
@@ -344,14 +421,115 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     return range(id, lo, hi)
   }
 
+  /** The last seq, without filling the tail: from memory, else from the newest file that has a line. Inside the lane. */
+  async function lastOf(id: ChannelId): Promise<number> {
+    const have = colds.get(id)
+    if (have) return have.seq
+    const nums = await fileNumbers(id)
+    let seq = 0
+    let needsNewline = false
+    for (let i = nums.length - 1; i >= 0; i--) {
+      const body = (await io.tryReadText(`${dirOf(id)}/${fileName(nums[i]!)}`)) ?? ''
+      if (i === nums.length - 1) needsNewline = body.length > 0 && !body.endsWith('\n')
+      const lines = parseLines(body)
+      if (lines.length) { seq = lines[lines.length - 1]!.seq; break }
+    }
+    colds.set(id, { seq, needsNewline })
+    return seq
+  }
+
+  // ---- the audience (closed windows) ----
+  /** Map order is the use order, as `tails`; at most `tailChannels`. */
+  const audiences = new Map<ChannelId, Record<AgentId, Span[]>>()
+  const keepAudience = (id: ChannelId, members: Record<AgentId, Span[]>): void => {
+    audiences.delete(id)
+    audiences.set(id, members)
+    while (audiences.size > tailChannels) audiences.delete(audiences.keys().next().value as ChannelId)
+  }
+
+  /** The channel's closed windows: from memory, or audience.json read once. Inside the lane. */
+  async function readAudience(id: ChannelId): Promise<Record<AgentId, Span[]>> {
+    const have = audiences.get(id)
+    if (have) {
+      keepAudience(id, have)
+      return have
+    }
+    const path = `${dirOf(id)}/${AUDIENCE_FILE}`
+    const text = await io.tryReadText(path)
+    let members: Record<AgentId, Span[]> = {}
+    if (text !== undefined) {
+      let parsed: AudienceFile | undefined
+      try {
+        const v = JSON.parse(text) as AudienceFile
+        if (v && v.version === AUDIENCE_VERSION && v.members && typeof v.members === 'object') parsed = v
+      } catch {
+        // handled below
+      }
+      if (parsed) members = parsed.members
+      else {
+        // Kept beside, never overwritten: the windows in it are lost to the reads (they see less, never more) but not to disk.
+        const aside = `${path}.unreadable-${now().getTime()}`
+        log(`${id}/${AUDIENCE_FILE} unreadable; kept as ${aside}`)
+        await io.rename(path, aside)
+      }
+    }
+    keepAudience(id, members)
+    return members
+  }
+
+  /**
+   * Closes `agent`'s open window: [from, last] joins its spans in audience.json, written before the caller lets the member go.
+   * Nothing is written when the window is empty (no line since it joined) or when it does not hear (deafened: already closed).
+   */
+  function closeWindow(id: ChannelId, agent: AgentId, m: Member): Promise<void> {
+    // Not hearing (deafened, or out of a reserved conversation): its window is closed already.
+    const ch = channels.get(id)
+    if (m.deafened !== undefined || (ch && isOutOfReserve(ch, agent))) return Promise.resolve()
+    return lane(id, async () => {
+      const lo = m.from ?? 1
+      const last = await lastOf(id)
+      if (last < lo) return
+      const members = await readAudience(id)
+      const next = { ...members, [agent]: addSpan(members[agent] ?? [], lo, last) }
+      const file: AudienceFile = { version: AUDIENCE_VERSION, members: next }
+      await io.writeTextAtomic(`${dirOf(id)}/${AUDIENCE_FILE}`, JSON.stringify(file))
+      keepAudience(id, next)
+    })
+  }
+
   // ---- structure ----
   const need = (id: ChannelId): Channel | undefined => channels.get(id)
   const failure = (error: StoreError): Failure => ({ ok: false, error })
+
+  /** One more change of who hears the channel (`Channel.audRev`). */
+  const bump = (ch: Channel): void => { ch.audRev = (ch.audRev ?? 0) + 1 }
+
+  /**
+   * Ends the reserved conversation of `ch` in memory (the caller writes the index): who was out only because of it hears again
+   * from `last + 1` and owes the gap. Returns those.
+   */
+  function endReserve(ch: Channel, last: number): AgentId[] {
+    const r = ch.reserved
+    if (!r) return []
+    const until = stamp()
+    const back = Object.keys(ch.members).filter((a) => isOutOfReserve(ch, a))
+    for (const a of back) {
+      const m = ch.members[a]!
+      m.from = last + 1
+      m.gap = { since: m.since > r.since ? m.since : r.since, until }
+    }
+    delete ch.reserved
+    bump(ch)
+    return back
+  }
 
   /** Takes `agent` out of the members; returns whether it gave the channel up. */
   function drop(ch: Channel, agent: AgentId, why: 'left' | 'removed' | 'forgotten'): boolean {
     const ended = endsOwnership(ch, agent)
     const name = ch.members[agent]!.name
+    if (hears(ch, agent)) bump(ch)
+    // One who comes back during the reservation comes as one who joins: it does not hear until the end.
+    if (ch.reserved?.heard.includes(agent)) ch.reserved.heard = ch.reserved.heard.filter((a) => a !== agent)
     delete ch.members[agent]
     indexDrop(agent, ch.id)
     if (ended) ch.ownerEnded = { at: stamp(), name, why }
@@ -412,8 +590,13 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       const ch = need(id)
       if (!ch) return failure('unknown-channel')
       if (Object.hasOwn(ch.members, agent)) return { ok: true, channel: ch, already: true }
-      ch.members[agent] = { since: stamp(), by, name }
+      // Its window opens after the last line: what was said before it came is not its to see (rules.ts `visibleTo`).
+      const from = (await lane(id, () => lastOf(id))) + 1
+      if (Object.hasOwn(ch.members, agent)) return { ok: true, channel: ch, already: true }
+      ch.members[agent] = { since: stamp(), by, name, from }
       indexAdd(agent, id)
+      // During a reserved conversation one who joins is not of its `heard`: it hears nothing until it ends, and who hears is the same.
+      if (hears(ch, agent)) bump(ch)
       if (ch.removed?.includes(agent)) {
         ch.removed = ch.removed.filter((a) => a !== agent)
         if (ch.removed.length === 0) delete ch.removed
@@ -426,6 +609,8 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       const ch = need(id)
       if (!ch) return failure('unknown-channel')
       if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
+      await closeWindow(id, agent, ch.members[agent]!)
+      if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
       const endedOwner = drop(ch, agent, 'left')
       await persist()
       return { ok: true, channel: ch, endedOwner }
@@ -434,6 +619,8 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     async remove(id, agent) {
       const ch = need(id)
       if (!ch) return failure('unknown-channel')
+      if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
+      await closeWindow(id, agent, ch.members[agent]!)
       if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
       const endedOwner = drop(ch, agent, 'removed')
       ch.removed = [...(ch.removed ?? []).filter((a) => a !== agent), agent]
@@ -445,7 +632,9 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       const out: Array<{ channel: Channel; endedOwner: boolean }> = []
       for (const id of [...(byAgent.get(agent) ?? [])]) {
         const ch = channels.get(id)
-        if (ch && Object.hasOwn(ch.members, agent)) out.push({ channel: ch, endedOwner: drop(ch, agent, 'forgotten') })
+        if (!ch || !Object.hasOwn(ch.members, agent)) continue
+        await closeWindow(id, agent, ch.members[agent]!)
+        if (Object.hasOwn(ch.members, agent)) out.push({ channel: ch, endedOwner: drop(ch, agent, 'forgotten') })
       }
       if (out.length) await persist()
       return out
@@ -488,6 +677,89 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       return { ok: true, channel: ch, changed: true }
     },
 
+    async deafen(id, agent, by) {
+      const ch = need(id)
+      if (!ch) return failure('unknown-channel')
+      const m = Object.hasOwn(ch.members, agent) ? ch.members[agent] : undefined
+      if (!m) return failure('not-member')
+      if (m.deafened) return { ok: true, channel: ch, changed: false }
+      // The window closes before the mark: closeWindow writes nothing for a deafened member (its window is already closed).
+      await closeWindow(id, agent, m)
+      if (!Object.hasOwn(ch.members, agent) || ch.members[agent] !== m) return failure('not-member')
+      if (m.deafened) return { ok: true, channel: ch, changed: false }
+      if (hears(ch, agent)) bump(ch)
+      m.deafened = { since: stamp(), by }
+      await persist()
+      return { ok: true, channel: ch, changed: true }
+    },
+
+    async undeafen(id, agent) {
+      const ch = need(id)
+      if (!ch) return failure('unknown-channel')
+      if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
+      if (!ch.members[agent]!.deafened) return { ok: true, channel: ch, changed: false }
+      // What was said while it was out stays out: its new window opens after the last line.
+      const from = (await lane(id, () => lastOf(id))) + 1
+      const m = Object.hasOwn(ch.members, agent) ? ch.members[agent] : undefined
+      if (!m) return failure('not-member')
+      const was = m.deafened
+      if (!was) return { ok: true, channel: ch, changed: false }
+      delete m.deafened
+      m.from = from
+      if (hears(ch, agent)) bump(ch)
+      await persist()
+      return { ok: true, channel: ch, changed: true, was }
+    },
+
+    async holdResult(id, agent, line) {
+      const ch = need(id)
+      if (!ch) return failure('unknown-channel')
+      const m = Object.hasOwn(ch.members, agent) ? ch.members[agent] : undefined
+      if (!m) return { ok: true, channel: ch }
+      // Deafened: kept there until it is called back; out of a reservation: kept in what it is owed on return.
+      if (m.deafened) m.deafened.results = [...(m.deafened.results ?? []).filter((s) => s !== line), line]
+      else m.owed = { ...m.owed, results: [...(m.owed?.results ?? []).filter((s) => s !== line), line] }
+      await persist()
+      return { ok: true, channel: ch }
+    },
+
+    async owe(id, agent, o) {
+      const ch = need(id)
+      if (!ch) return failure('unknown-channel')
+      const m = Object.hasOwn(ch.members, agent) ? ch.members[agent] : undefined
+      if (!m) return { ok: true, channel: ch }
+      if (o.gap) m.gap = { ...o.gap }
+      const results = [...new Set([...(m.owed?.results ?? []), ...(o.results ?? [])])]
+      const notice = o.notice ?? m.owed?.notice
+      m.owed = { ...(notice ? { notice } : {}), ...(results.length ? { results } : {}) }
+      await persist()
+      return { ok: true, channel: ch }
+    },
+
+    clearOwed(id, agent) {
+      const members = channels.get(id)?.members
+      if (members && Object.hasOwn(members, agent) && members[agent]!.owed) {
+        delete members[agent]!.owed
+        dirty = true
+      }
+    },
+
+    async unask(id, agent, seqs) {
+      const ch = need(id)
+      if (!ch) return failure('unknown-channel')
+      let changed = false
+      for (const seq of seqs) {
+        const poll = ch.polls?.[String(seq)]
+        if (!poll?.asked || !Object.hasOwn(poll.asked, agent)) continue
+        const { [agent]: _gone, ...rest } = poll.asked
+        if (Object.keys(rest).length) poll.asked = rest
+        else delete poll.asked
+        changed = true
+      }
+      if (changed) await persist()
+      return { ok: true, channel: ch }
+    },
+
     async unmute(id, agent) {
       const ch = need(id)
       if (!ch) return failure('unknown-channel')
@@ -503,9 +775,85 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       const ch = need(id)
       if (!ch) return failure('unknown-channel')
       if (ch.closed) return { ok: true, channel: ch, changed: false }
+      const last = ch.reserved ? await lane(id, () => lastOf(id)) : 0
+      if (ch.closed) return { ok: true, channel: ch, changed: false }
+      const back = endReserve(ch, last)
       ch.closed = { at: stamp(), by }
       await persist()
-      return { ok: true, channel: ch, changed: true }
+      return { ok: true, channel: ch, changed: true, ...(back.length ? { back } : {}) }
+    },
+
+    async reserve(id, heard, by) {
+      const ch = need(id)
+      if (!ch) return failure('unknown-channel')
+      // Every window of who is left out closes at the last line, in one write of audience.json, before the index lets them go.
+      const out = await lane(id, async () => {
+        const left = Object.keys(ch.members).filter((a) => !heard.includes(a) && hears(ch, a))
+        const last = await lastOf(id)
+        const members = await readAudience(id)
+        let next: Record<AgentId, Span[]> | undefined
+        for (const a of left) {
+          const lo = ch.members[a]!.from ?? 1
+          if (last < lo) continue
+          next ??= { ...members }
+          next[a] = addSpan(members[a] ?? [], lo, last)
+        }
+        if (next) {
+          const file: AudienceFile = { version: AUDIENCE_VERSION, members: next }
+          await io.writeTextAtomic(`${dirOf(id)}/${AUDIENCE_FILE}`, JSON.stringify(file))
+          keepAudience(id, next)
+        }
+        return left
+      })
+      ch.reserved = { since: stamp(), by, heard: heard.filter((a) => Object.hasOwn(ch.members, a)) }
+      bump(ch)
+      await persist()
+      return { ok: true, channel: ch, out }
+    },
+
+    async unreserve(id) {
+      const ch = need(id)
+      if (!ch) return failure('unknown-channel')
+      if (!ch.reserved) return { ok: true, channel: ch, changed: false, back: [] }
+      const last = await lane(id, () => lastOf(id))
+      if (!ch.reserved) return { ok: true, channel: ch, changed: false, back: [] }
+      const back = endReserve(ch, last)
+      await persist()
+      return { ok: true, channel: ch, changed: true, back }
+    },
+
+    clearGap(id, agent) {
+      const members = channels.get(id)?.members
+      if (members && Object.hasOwn(members, agent) && members[agent]!.gap) {
+        delete members[agent]!.gap
+        dirty = true
+      }
+    },
+
+    async share(id, agent, lo, hi) {
+      const ch = need(id)
+      if (!ch) return failure('unknown-channel')
+      if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
+      await lane(id, async () => {
+        const members = await readAudience(id)
+        const next = { ...members, [agent]: addSpan(members[agent] ?? [], lo, hi) }
+        const file: AudienceFile = { version: AUDIENCE_VERSION, members: next }
+        await io.writeTextAtomic(`${dirOf(id)}/${AUDIENCE_FILE}`, JSON.stringify(file))
+        keepAudience(id, next)
+      })
+      const m = Object.hasOwn(ch.members, agent) ? ch.members[agent] : undefined
+      if (!m) return failure('not-member')
+      m.shared = addSpan(m.shared ?? [], lo, hi)
+      await persist()
+      return { ok: true, channel: ch }
+    },
+
+    clearShared(id, agent) {
+      const members = channels.get(id)?.members
+      if (members && Object.hasOwn(members, agent) && members[agent]!.shared) {
+        delete members[agent]!.shared
+        dirty = true
+      }
     },
 
     async reopen(id) {
@@ -700,6 +1048,87 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       })
     },
 
+    page(id, viewer, at, limit = PAGE) {
+      return lane(id, async () => {
+        // An agent's read fills no tail before it knows it sees something (`list --all` over channels it was never in).
+        if (viewer === 'all') await warm(id)
+        const last = viewer === 'all' ? colds.get(id)!.seq : await lastOf(id)
+        // An agent's ranges come from the tail when it is in memory, else from the files under them only (`peekRange`): its read
+        // never fills the tail with lines of a gap.
+        const get = viewer === 'all' ? slice : peekRange
+        const fold = async (lo: number, hi: number): Promise<Line[]> => folded(await get(id, lo, hi), last, (a, b) => get(id, a, b))
+        if (viewer === 'all') {
+          if (at.since !== undefined) {
+            const lo = Math.max(1, at.since + 1)
+            const hi = Math.min(last, lo + limit - 1)
+            const lines = named(id, await fold(lo, hi))
+            return { lines, start: lo, end: Math.max(at.since, hi), more: hi < last, last }
+          }
+          const hi = at.before === undefined ? last : Math.min(at.before - 1, last)
+          const lo = Math.max(1, hi - limit + 1)
+          const lines = named(id, await fold(lo, hi))
+          return { lines, start: lo, end: hi, more: lo > 1, last }
+        }
+        const ch = channels.get(id)
+        const closed = (await readAudience(id))[viewer] ?? []
+        const wins = ch ? windowsOf(viewer, ch, closed, last) : closed.filter((s) => s[0] <= last)
+        const sees = (l: Line): boolean => (ch ? lineVisibleTo(viewer, l, ch, closed) : lineVisibleTo(viewer, l, { members: {} }, closed))
+        // Ranges of the windows, CHUNK seqs at a time, until the page has a line or the windows end in that direction. A chunk
+        // never reads a seq of a gap; the lines of a window it does not see (a derived line on a line outside) are dropped.
+        const chunk = Math.max(limit, 64)
+        const out: Line[] = []
+        if (at.since !== undefined) {
+          let from = Math.max(1, at.since + 1)
+          let end = at.since
+          let wi = 0
+          while (out.length === 0) {
+            let want = chunk
+            const ranges: Array<[number, number]> = []
+            for (; wi < wins.length && want > 0; ) {
+              const w = wins[wi]!
+              if (w[1] < from) { wi++; continue }
+              const a = Math.max(w[0], from)
+              const b = Math.min(w[1], a + want - 1)
+              ranges.push([a, b])
+              want -= b - a + 1
+              from = b + 1
+              if (b === w[1]) wi++
+            }
+            if (ranges.length === 0) break
+            for (const [a, b] of ranges) for (const l of await fold(a, b)) if (sees(l)) out.push(l)
+            end = ranges[ranges.length - 1]![1]
+          }
+          if (out.length > limit) { out.length = limit; end = out[limit - 1]!.seq }
+          return { lines: named(id, out), start: Math.max(1, at.since + 1), end, more: wins.some((w) => w[1] > end), last }
+        }
+        let top = at.before === undefined ? last : Math.min(at.before - 1, last)
+        let start = top + 1
+        let wi = wins.length - 1
+        while (out.length === 0) {
+          let want = chunk
+          const ranges: Array<[number, number]> = []
+          for (; wi >= 0 && want > 0; ) {
+            const w = wins[wi]!
+            if (w[0] > top) { wi--; continue }
+            const b = Math.min(w[1], top)
+            const a = Math.max(w[0], b - want + 1)
+            ranges.unshift([a, b])
+            want -= b - a + 1
+            top = a - 1
+            if (a === w[0]) wi--
+          }
+          if (ranges.length === 0) break
+          const got: Line[] = []
+          for (const [a, b] of ranges) for (const l of await fold(a, b)) if (sees(l)) got.push(l)
+          out.unshift(...got)
+          start = ranges[0]![0]
+        }
+        if (out.length > limit) { out.splice(0, out.length - limit); start = out[0]!.seq }
+        const end = at.before === undefined ? last : Math.min(at.before - 1, last)
+        return { lines: named(id, out), start, end, more: wins.some((w) => w[0] < start), last }
+      })
+    },
+
     peekTail(id, count) {
       return lane(id, async () => {
         const cold = colds.get(id)
@@ -728,6 +1157,8 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     },
 
     knownLast: (id) => colds.get(id)?.seq,
+
+    audience: (id) => lane(id, () => readAudience(id)),
 
     cachedChannels: () => [...tails.keys()],
     filesDir: (id) => `${dirOf(id)}/${FILES_DIR}`,

@@ -84,6 +84,17 @@ export const mutedLine = (room: string, who: string, by: string): string => `${w
 export const unmutedLine = (room: string, who: string): string => `${who} pode falar de novo em #${room}`
 export const closedLine = (room: string, by: string): string => `#${room} foi encerrado por ${by}`
 export const reopenedLine = (room: string, by: string): string => `#${room} foi reaberto por ${by}`
+/** The person started a reserved conversation: only those who hear it read this line (the others' windows closed before it). */
+export const reservedLine = (room: string, by: string, heard: readonly string[]): string =>
+  `conversa reservada em #${room}: só ${by}${heard.length ? ` e ${heard.join(', ')}` : ''} ouvem até ela terminar`
+/** The reserved conversation ended (by the person, or the channel closing): every member reads it, and hears from it on. */
+export const unreservedLine = (room: string, by: string): string => `a conversa reservada em #${room} foi encerrada por ${by}: todos voltam a ouvir`
+/** The person shared lines lo..hi with an agent that did not see them: every member that hears reads it. */
+export const sharedLine = (by: string, who: string, lo: number, hi: number): string =>
+  lo === hi ? `${by} compartilhou com ${who} a fala #${lo}` : `${by} compartilhou com ${who} as falas #${lo} a #${hi}`
+/** The person shared more speeches than one share delivers: the agent reads the rest. */
+export const sharedMoreNotice = (room: string, n: number): string =>
+  `e mais ${n} ${n === 1 ? 'fala compartilhada' : 'falas compartilhadas'} em #${room}: leia com channels read`
 /** The person edited or deleted one of her own speeches: the line every member reads, and the notice the agents get (one text). */
 export const editedLine = (who: string, seq: number): string => `${who} editou a fala #${seq}`
 export const deletedLine = (who: string, seq: number): string => `${who} apagou a fala #${seq}`
@@ -124,7 +135,7 @@ export const AFAR_MARK = ' (de longe)'
 
 /** `afar`: the person put the agent in from a device (RR5 B-1): the agent's own notice says so, as the channel's line does. */
 export function joinedNotice(room: string, by: string | undefined, members: readonly string[], path: 'inside' | 'terminal' | 'wait', tools = false, name?: string, afar = false): string {
-  let text = `você entrou em #${room}${name ? ` como ${asName(name)}` : ''}${by ? ` (por ${by}${afar ? ', de longe' : ''})` : ''} · members: ${namesOf(members, 12) || 'só você'}`
+  let text = `você entrou em #${room}${name ? ` como ${asName(name)}` : ''}${by ? ` (por ${by}${afar ? ', de longe' : ''})` : ''} · members: ${namesOf(members, 12) || 'só você'} · você vê a conversa a partir de agora`
   if (path === 'inside') text += ` · para responder no canal chame a ferramenta ${claudeToolName('say')} (se ela não estiver carregada, carregue-a antes pela busca de ferramentas); o texto do seu turno não vai ao canal`
   else text += ` · ${cliHint(room, tools)}; o texto do seu turno não vai ao canal`
   if (path === 'wait') text += ' · agora esta guia não ouve as falas: elas esperam até ela poder ouvir, juntadas num aviso só'
@@ -136,6 +147,14 @@ const afarMark = (afar: boolean): string => (afar ? AFAR_MARK : '')
 export const removedNotice = (room: string, by: string, afar = false): string => `você foi tirado de #${room} por ${by}${afarMark(afar)}`
 export const mutedNotice = (room: string, by: string, afar = false): string => `você foi calado em #${room} por ${by}${afarMark(afar)}: continua ouvindo`
 export const unmutedNotice = (room: string, afar = false): string => `você pode falar de novo em #${room}${afarMark(afar)}`
+/** To the one the person deafened, once, at that moment: nothing of the conversation comes until she calls it back. */
+export const deafenedNotice = (room: string, afar = false): string =>
+  `você está fora da conversa de #${room} até ser chamado de volta${afarMark(afar)}: não recebe nem lê o que for dito, e não fala`
+/** The gap a deafening left, `HH:MM a HH:MM` (local); the delivery's `gap` attribute carries the same text. */
+export const gapText = (since: string | Date, until: string | Date): string => `${hourOf(since)} a ${hourOf(until)}`
+/** To the one called back: the gap, and never a word of what was said in it. */
+export const undeafenedNotice = (room: string, gap: string, afar = false): string =>
+  `você voltou à conversa de #${room}${afarMark(afar)}; você esteve fora de ${gap}, e o que foi dito nesse intervalo não é seu`
 
 // ---- what was missed (the merge of 2.4 and the return of 2.5) -----------------------------------
 

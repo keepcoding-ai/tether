@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import { openStore, type ChannelStore } from '../../extensions/channels/daemon/store.ts'
-import { agentOwnerOf, isMember, isMuted, isRemoved, ownerOf, USER, type Channel } from '../../extensions/channels/rules.ts'
+import { agentOwnerOf, isMember, isMuted, isRemoved, ownerOf, USER, visibleTo, type Channel } from '../../extensions/channels/rules.ts'
 
 const homes: string[] = []
 after(async () => {
@@ -503,5 +503,119 @@ describe('lines, files and the tail', () => {
     await store.append('c_1', { ...say(1), body: 'a\nb\r\nc' })
     assert.equal((await linesIn(home, 'c_1', '000001.jsonl')).length, 1)
     assert.equal((await openStore(fsIo, home, options).then((s) => s.history('c_1')))[0]!.body, 'a\nb\r\nc')
+  })
+})
+
+describe('the audience: open window in the index, closed windows in audience.json', () => {
+  async function audienceFile(home: string, id: string): Promise<unknown> {
+    const text = await fsIo.tryReadText(join(home, 'channels', id, 'audience.json'))
+    return text === undefined ? undefined : JSON.parse(text)
+  }
+
+  test('join writes `from`, the line after the last one; the creating owner has none (since the seq 1)', async () => {
+    const home = await newHome()
+    const store = await openStore(fsIo, home, options)
+    const ch = await agentChannel(store)
+    assert.equal(ch.members[A]!.from, undefined)
+    const joined = await store.join(ch.id, B, 'b', 'user')
+    assert.ok(joined.ok)
+    assert.equal(ch.members[B]!.from, 1, 'no line yet')
+    await fill(store, ch.id, 3)
+    await store.join(ch.id, C, 'c', 'user')
+    assert.equal(ch.members[C]!.from, 4)
+    assert.equal((await indexOf(home)).channels[ch.id]!.members[C]!.from, 4, 'on disk')
+    assert.equal((await indexOf(home)).version, 1)
+    assert.equal(visibleTo(C, 3, ch), false)
+    assert.equal(visibleTo(C, 4, ch), true)
+    assert.equal(visibleTo(A, 1, ch), true)
+  })
+
+  test('two joins at once of the same agent: one joins, the other finds it there', async () => {
+    const store = await openStore(fsIo, await newHome(), options)
+    const ch = await agentChannel(store)
+    await fill(store, ch.id, 2)
+    const [x, y] = await Promise.all([store.join(ch.id, B, 'b', 'user'), store.join(ch.id, B, 'b', 'user')])
+    assert.ok(x.ok && y.ok)
+    assert.deepEqual([x.already, y.already], [false, true])
+    assert.equal(ch.members[B]!.from, 3)
+  })
+
+  test('leaving closes the window into audience.json before the index lets go; coming back opens a new one and keeps the old', async () => {
+    const home = await newHome()
+    const store = await openStore(fsIo, home, options)
+    const ch = await agentChannel(store)
+    await fill(store, ch.id, 2)
+    await store.join(ch.id, B, 'b', 'user') // from 3
+    await fill(store, ch.id, 3) // 3..5
+    assert.ok((await store.leave(ch.id, B)).ok)
+    assert.deepEqual(await audienceFile(home, ch.id), { version: 1, members: { [B]: [[3, 5]] } })
+    assert.deepEqual(await store.audience(ch.id), { [B]: [[3, 5]] })
+    await fill(store, ch.id, 2) // 6..7, B out
+    await store.join(ch.id, B, 'b', 'user') // from 8
+    assert.equal(ch.members[B]!.from, 8)
+    await fill(store, ch.id, 1) // 8
+    assert.ok((await store.remove(ch.id, B)).ok)
+    assert.deepEqual(await store.audience(ch.id), { [B]: [[3, 5], [8, 8]] })
+    const closed = (await store.audience(ch.id))[B]
+    assert.deepEqual([1, 3, 5, 6, 7, 8, 9].map((s) => visibleTo(B, s, ch, closed)), [false, true, true, false, false, true, false])
+    // A store opened again reads them back from disk.
+    const again = await openStore(fsIo, home, options)
+    assert.deepEqual(await again.audience(ch.id), { [B]: [[3, 5], [8, 8]] })
+  })
+
+  test('a forgotten pane closes its window in every channel; one with no line since it joined writes nothing', async () => {
+    const home = await newHome()
+    const store = await openStore(fsIo, home, options)
+    const one = await agentChannel(store, 'um')
+    const two = await agentChannel(store, 'dois')
+    await store.join(one.id, B, 'b', 'user')
+    await store.join(two.id, B, 'b', 'user')
+    await fill(store, one.id, 2)
+    const out = await store.forget(B)
+    assert.equal(out.length, 2)
+    assert.deepEqual(await store.audience(one.id), { [B]: [[1, 2]] })
+    assert.deepEqual(await store.audience(two.id), {})
+    assert.equal(await audienceFile(home, two.id), undefined)
+    assert.deepEqual(await fsIo.readdir(join(home, 'channels')).then((e) => e.map((x) => x.name).includes(two.id)), false, 'no folder made for a channel with no line')
+  })
+
+  test('an index from before `from` loads as it is, is not rewritten, and its members see since the seq 1', async () => {
+    const home = await newHome()
+    const old = {
+      version: 1,
+      channels: {
+        c_old: {
+          id: 'c_old', name: 'velho', title: 'velho', owner: { kind: 'user' }, createdAt: '2026-11-01T00:00:00.000Z', createdBy: USER, seenByUser: 0,
+          members: { [B]: { since: '2026-11-01T00:00:00.000Z', by: 'user', name: 'b' } },
+        },
+      },
+    }
+    const bytes = JSON.stringify(old)
+    await fsIo.writeTextAtomic(join(home, 'channels', 'index.json'), bytes)
+    const store = await openStore(fsIo, home, options)
+    await store.append('c_old', say(1))
+    await store.history('c_old')
+    await store.audience('c_old')
+    const ch = store.get('c_old')!
+    assert.equal(ch.members[B]!.from, undefined)
+    assert.equal(visibleTo(B, 1, ch), true)
+    assert.equal(await fsIo.readText(join(home, 'channels', 'index.json')), bytes, 'untouched')
+  })
+
+  test('append never reads audience.json', async () => {
+    const home = await newHome()
+    const read: string[] = []
+    const io: DaemonIo = { ...fsIo, tryReadText: (p) => (read.push(p), fsIo.tryReadText(p)), readText: (p) => (read.push(p), fsIo.readText(p)) }
+    const first = await openStore(io, home, options)
+    const ch = await agentChannel(first)
+    await first.join(ch.id, B, 'b', 'user')
+    await fill(first, ch.id, 2)
+    await first.leave(ch.id, B)
+    // A fresh store (nothing in memory) and the one that already holds the audience: neither append reads it.
+    read.length = 0
+    assert.equal((await first.append(ch.id, say(3))).seq, 3)
+    const fresh = await openStore(io, home, options)
+    assert.equal((await fresh.append(ch.id, say(4))).seq, 4)
+    assert.deepEqual(read.filter((p) => p.endsWith('audience.json')), [])
   })
 })

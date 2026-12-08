@@ -720,7 +720,7 @@ class DaemonImpl implements Daemon {
         if (slot.attention.hook(kind)) this.broadcastState(slot)
       },
       broadcastState: (slotId) => this.broadcastState(this.slot(slotId)),
-      broadcast: (event) => this.broadcast(event),
+      broadcast: (event, kinds) => this.broadcast(event, kinds),
       paused: (slotId) => this.pauseHolds(slotId),
     }
   }
@@ -2408,9 +2408,9 @@ class DaemonImpl implements Daemon {
    * Events go only to clients that completed the hello: a connection that did not is nobody's. And never with a value of an
    * environment variable (env-names.ts).
    */
-  private broadcast(msg: DaemonMessage): void {
+  private broadcast(msg: DaemonMessage, kinds?: readonly string[]): void {
     const out = forBroadcast(msg)
-    for (const c of this.clients) if (c.greeted) this.send(c, out)
+    for (const c of this.clients) if (c.greeted && (!kinds || (c.kind !== undefined && kinds.includes(c.kind)))) this.send(c, out)
   }
 
   private broadcastState(slot: Slot): void {

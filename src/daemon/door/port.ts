@@ -72,8 +72,8 @@ export interface SlotPort {
   signal(slotId: string, kind: 'waiting' | 'done'): void
   /** Sends the slot's state to every client (and to the `stateChanged` hook). */
   broadcastState(slotId: string): void
-  /** An event to every client (the door's `desks` and `object`). */
-  broadcast(event: Event): void
+  /** An event to every client (the door's `desks` and `object`); with `kinds`, only to the clients whose hello said one of them. */
+  broadcast(event: Event, kinds?: readonly string[]): void
   /**
    * The slot is held by a polite pause: no delivery reaches it until the pause lets go (then `DoorSeams.pauseReleased`). Asked
    * at every delivery, so it is cheap (no scan of the slots, no disk). Absent: never paused.

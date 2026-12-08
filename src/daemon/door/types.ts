@@ -211,6 +211,22 @@ export interface DeliveryMessage {
    * `closes`, `closed_by`, `tally`; typed, parts of the header.
    */
   poll?: DeliveryPoll
+  /**
+   * A gap in what the addressee heard of the room (`10:42 a 11:05`, local hours): it was out of the conversation then and gets
+   * nothing of it. Written by the extension from its record, never by who wrote the body: the `gap` attribute inside, `fora
+   * <gap>` in the header when typed.
+   */
+  gap?: string
+  /**
+   * Said in a reserved conversation of the room: only the person and some agents hear it. Written by the extension from its record,
+   * never by who wrote the body: the `reserved` attribute inside, `reservada` in the header when typed.
+   */
+  reserved?: boolean
+  /**
+   * A line the person shared with this agent (it was outside its windows): her name. Written by the extension, never by who wrote
+   * the body: the `shared_by` attribute inside, `compartilhada por <name>` in the header when typed.
+   */
+  sharedBy?: string
 }
 
 export interface DeliveryPoll {
@@ -373,12 +389,16 @@ export interface DoorRequests {
   handle<A = unknown>(name: string, handler: ExtRequestHandler<A>): IDisposable
 }
 
+/** Who an extension event goes to: `person` = the app and the remote portal only. */
+export interface DoorEmitOptions { to?: 'person' }
+
 export interface DoorEvents {
   /**
    * Sends `{ t: 'ext-event', ext, name, payload }` to every client of the pipe, `ext` set by the core. Fire-and-forget: a
-   * no-op in a satellite and after the extension was disposed. `payload`: any JSON.
+   * no-op in a satellite and after the extension was disposed. `payload`: any JSON. `opts.to: 'person'`: only the clients the
+   * person uses (`app` and `remote`), never a `cli` or `test` connection (what was said in a channel is hers, not every pipe's).
    */
-  emit(name: string, payload?: unknown): void
+  emit(name: string, payload?: unknown, opts?: DoorEmitOptions): void
 }
 
 /** What one daemon extension gets of the door (spread into TetherDaemon). */

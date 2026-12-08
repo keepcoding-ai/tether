@@ -41,6 +41,9 @@ export const SPEECH_ID = {
   edit: 'channels.edit',
   fix: 'channels.fix',
   remove: 'channels.remove-speech',
+  /** The group "Compartilhar com…" and one row per member (by its id: `dynamic`, no mark takes a member). */
+  shareGroup: 'group:Compartilhar com…',
+  share: (agent: string): string => `channels.share:${agent}`,
 } as const
 
 /** What the pane knows of the speech the menu is about. */
@@ -66,6 +69,8 @@ export interface SpeechMenuInput {
   answered: boolean
   /** The host draws submenus (the app's menu does; the remote web client's does not): reactions go in "Reagir ›", else in the line. */
   nested: boolean
+  /** The agent members she may share the speech with (the app's view, a live speech). Absent or empty: no "Compartilhar com…". */
+  shareWith?: ReadonlyArray<{ id: string; name: string }>
 }
 
 /** What each row does. */
@@ -80,6 +85,8 @@ export interface SpeechActs {
   edit(): void
   fix(): void
   remove(): void
+  /** Share the speech with this member. */
+  share(agent: string): void
 }
 
 const heading = (who: string): ContextMenuRow => ({ heading: `Reagir à fala de ${who}` })
@@ -123,6 +130,13 @@ export function speechRows(i: SpeechMenuInput, a: SpeechActs): ContextMenuRow[] 
     second.push(i.pinned
       ? { id: SPEECH_ID.unpin, slot: SPEECH_ID.pin, icon: 'push-pin', label: PIN_TEXT.unpin, run: () => a.pin(false) }
       : { id: SPEECH_ID.pin, slot: SPEECH_ID.pin, icon: 'push-pin', label: PIN_TEXT.pin, run: () => a.pin(true) })
+  }
+  // Share it with a member that did not see it (her gesture of the app): a submenu of the members; the app's menu only.
+  if (i.canReact && i.canPin && i.nested && i.shareWith?.length) {
+    second.push({
+      id: SPEECH_ID.shareGroup, icon: 'tray-arrow-up', label: 'Compartilhar com…', run: () => {},
+      children: [{ heading: 'Compartilhar a fala com' }, ...i.shareWith.map((m): ContextMenuRow => ({ id: SPEECH_ID.share(m.id), icon: '', label: m.name, dynamic: true, run: () => a.share(m.id) }))],
+    })
   }
   second.push({ id: SPEECH_ID.copyText, icon: 'clipboard-text', label: 'Copiar texto', run: () => a.copyText() })
   second.push({ id: SPEECH_ID.copyMarkdown, icon: 'clipboard-text', label: READ_TEXT.copyMarkdown, run: () => a.copyMarkdown() })

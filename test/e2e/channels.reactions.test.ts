@@ -247,7 +247,8 @@ test('channels reactions: react, read, take away, restart tetherd and read again
   // Refusals, each with its code, on both exits.
   assert.equal((await rig.cli(B, 'react', 'horizontes', String(SEQ), 'ok')).code, 'bad-reaction')
   assert.equal((await rig.mcp(B, 'react', { canal: 'horizontes', seq: 9999, reaction: 'done' })).code, 'unknown-line')
-  assert.equal((await rig.mcp(B, 'react', { canal: 'horizontes', seq: 1, reaction: 'done' })).code, 'not-a-message', 'line 1 is the notice of the channel being born')
+  assert.equal((await rig.mcp(A, 'react', { canal: 'horizontes', seq: 1, reaction: 'done' })).code, 'not-a-message', 'line 1 is the notice of the channel being born')
+  assert.equal((await rig.mcp(B, 'react', { canal: 'horizontes', seq: 1, reaction: 'done' })).code, 'unknown-line', 'B joined after it: to B it is no line at all')
 
   // Read, on both exits: the reaction is on the line, reaction lines are not lines.
   const read = await rig.cli(B, 'read', 'horizontes')

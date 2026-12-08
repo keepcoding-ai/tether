@@ -1,10 +1,13 @@
 // Extension requests and events (N1, daemon half): the pipe's `ext-request` reaches the handler the extension registered
-// under that name, and `events.emit` goes to every client as `ext-event`. The core sets `ext` (an extension's API only
+// under that name, and `events.emit` goes to every client as `ext-event` (or, with `to: 'person'`, only to the app and remote). The core sets `ext` (an extension's API only
 // ever acts under its own id), so two extensions may use the same name. Registering always works, satellites included:
 // only tetherd gets requests from a pipe, and only tetherd has clients to emit to.
 import { toDisposable, type DisposableStore, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { DoorError, type DoorReplyBody, type DoorRequestContext, type SlotPort } from './port.ts'
 import type { DoorEvents, DoorRequests, ExtRequestHandler } from './types.ts'
+
+/** The clients the person uses: the app and the remote portal (a `remote` hello without the portal credential is a `cli`). */
+const PERSON_CLIENTS: readonly string[] = ['app', 'remote']
 
 export class ExtRequestService {
   /** ext → name → handler. Grows with what the extensions register, not with clients or calls. */
@@ -52,11 +55,13 @@ export class ExtRequestService {
   /** The `events` part of extension `ext`'s DoorApi: silent once `own` is disposed (the extension left). */
   eventsFor(ext: string, own: DisposableStore): DoorEvents {
     return {
-      emit: (name, payload) => {
+      emit: (name, payload, opts) => {
         if (typeof name !== 'string' || !name) throw new Error(`evento de extensão sem nome (${ext})`)
         const port = this.port()
         if (!port || own.isDisposed) return
-        port.broadcast(payload === undefined ? { t: 'ext-event', ext, name } : { t: 'ext-event', ext, name, payload })
+        const event = payload === undefined ? { t: 'ext-event' as const, ext, name } : { t: 'ext-event' as const, ext, name, payload }
+        if (opts?.to === 'person') port.broadcast(event, PERSON_CLIENTS)
+        else port.broadcast(event)
       },
     }
   }

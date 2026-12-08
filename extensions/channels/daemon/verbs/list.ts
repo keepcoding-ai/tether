@@ -14,7 +14,8 @@ export const listVerb: VerbDef = {
     const store = deps.channels.store
     const pool = all ? store.channels() : store.channelsOf(caller.slotId)
     const rows = await Promise.all(pool.filter((ch) => closed || !ch.closed).map(async (ch) => {
-      const last = (await store.history(ch.id, undefined, 1))[0]
+      // The last line the caller sees, never one said where it does not hear (a channel it was never in: none, nothing read).
+      const last = (await store.page(ch.id, caller.slotId, {}, 1)).lines[0]
       const mine = ch.members[caller.slotId]
       return {
         id: ch.id, name: ch.name, title: ch.title,

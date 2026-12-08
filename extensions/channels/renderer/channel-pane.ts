@@ -23,7 +23,7 @@ import {
   applyPoll, cardAria, cardOf, closePollDialog, isNoOption, POLL_REASON_MAX, pollRefusalText, countdown, voteAnnounce,
   type PollCard, type PollOpenView, type PollState,
 } from './polls.ts'
-import { AMEND_TEXT, amendWhy, FIND_TEXT, ICON, PIN_TEXT, READ_TEXT, READERS_TEXT, STAR_TEXT, disguisedLinkDialog, refusedDialog, removeSpeechDialog, unpinAllDialog } from './texts.ts'
+import { AMEND_TEXT, amendWhy, FIND_TEXT, ICON, PIN_TEXT, READ_TEXT, RESERVE_TEXT, READERS_TEXT, SHARE_TEXT, STAR_TEXT, disguisedLinkDialog, refusedDialog, removeSpeechDialog, unpinAllDialog } from './texts.ts'
 import {
   announceText, applyReaction, emojiKeyHint, FIVE, minesOf, msgAria, otherEmoji, pillAria, pillsOf, pillsSummary, pillTitle, pushRecent, readRecents, refusalText, seesNextText, splitPills, whoText,
   type Pending, type Pill, type Tallies,
@@ -52,7 +52,7 @@ import type { ExitPlan } from './find-rules.ts'
 import { filterPins, groupByDay, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, jumpPill, speechAsMarkdown } from './reading-rules.ts'
 import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, type Quote } from './speech-refs.ts'
-import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, memberBarEntries, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry } from './texts.ts'
+import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, memberBarEntries, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry, type MemberMenuInput } from './texts.ts'
 import type { EmbeddedChannel, EmbedOptions } from './embed.ts'
 import {
   agentLinkOf, applyLine, applyPage, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
@@ -324,6 +324,12 @@ export function createChannelViews(host: ChannelHost) {
     private pins: PinView[] = []
     /** The header's "📌 N" button (away while there is no pin) and the floating box of the pinned speeches it opens (one at a time). */
     private pinsBtn: HTMLButtonElement | undefined
+    /** The bar's "Conversa reservada": only in the app (the gesture is the app's), on an open channel with members and none lasting. */
+    private reserveBtn: HTMLButtonElement | undefined
+    /** The band of the reserved conversation in the header (hidden while none lasts); the box has its own (composer). */
+    private readonly band = el('div', 'ch-reserve-band')
+    /** The choice of who hears, while open: its box and how to let go of its listener. */
+    private reserveBox: { box: HTMLElement; off: () => void } | undefined
     private pinsCount: HTMLElement | undefined
     private pinBox: { box: HTMLElement; list: HTMLElement; count: HTMLElement; field: HTMLElement; input: HTMLInputElement; off: () => void } | undefined
     /** Who read up to where: each member's cursor, the speech each one sits on, and the members on each speech (the avatars). */
@@ -663,7 +669,9 @@ export function createChannelViews(host: ChannelHost) {
       // The peek card's layer stays in the page: its opening and closing are attribute changes.
       const peekLayer = document.getElementById('peek')
       if (peekLayer) this.overlays.observe(peekLayer, { attributes: true, attributeFilter: ['data-open', 'data-mode', 'hidden'] })
-      this.head.append(this.titleBox, this.bar)
+      this.band.hidden = true
+      this.band.setAttribute('role', 'status')
+      this.head.append(this.titleBox, this.bar, this.band)
       // The pane's own bar: the quick view's card shows only the body, under its own header (peek.css [data-pane-bar]).
       this.head.dataset.paneBar = ''
       this.element.append(this.head, this.body)
@@ -721,6 +729,7 @@ export function createChannelViews(host: ChannelHost) {
 
     dispose(): void {
       this.disposed = true
+      this.closeReserveBox(false)
       this.element.removeEventListener('mousemove', this.onThinkMove)
       this.element.removeEventListener('mouseleave', this.onThinkLeave)
       window.removeEventListener('focus', this.onWatch)
@@ -1904,7 +1913,11 @@ export function createChannelViews(host: ChannelHost) {
       this.moreBtn = more
       this.bar.setAttribute('role', 'toolbar')
       this.bar.setAttribute('aria-label', 'Ações do canal')
-      this.bar.append(this.joinBtn, this.reopenBtn, pins, members, end, find, more)
+      this.reserveBtn = this.actionBtn('ch-act ch-reserve-btn', RESERVE_TEXT.btn, 'lock-key', () => this.toggleReserveBox())
+      this.reserveBtn.title = RESERVE_TEXT.btnTip
+      this.reserveBtn.setAttribute('aria-haspopup', 'dialog')
+      this.reserveBtn.setAttribute('aria-expanded', 'false')
+      this.bar.append(this.joinBtn, this.reopenBtn, this.reserveBtn, pins, members, end, find, more)
       this.paintBar()
     }
 
@@ -1944,13 +1957,141 @@ export function createChannelViews(host: ChannelHost) {
       if (this.reopenBtn) { this.reopenBtn.hidden = s.primary !== 'reopen'; this.reopenBtn.classList.toggle('labeled', s.labeled) }
       if (this.endBtn) this.endBtn.hidden = !s.toEnd
       if (this.moreBtn) this.moreBtn.hidden = !manages()
+      if (this.reserveBtn) this.reserveBtn.hidden = !this.mayReserve()
       // The accent changes face when the channel closes or reopens: the focus follows it (the button that held it just went away).
       if (held && held === this.joinBtn && this.joinBtn.hidden && this.reopenBtn && !this.reopenBtn.hidden) this.reopenBtn.focus()
       else if (held && held === this.reopenBtn && this.reopenBtn.hidden && this.joinBtn && !this.joinBtn.hidden) this.joinBtn.focus()
     }
 
+    /** The person may start a reserved conversation here: the app's view (it can deafen), an open channel with members, none lasting. */
+    private mayReserve(): boolean {
+      const a = this.answer
+      return a !== undefined && manages() && host.actionBar !== undefined && a.channel.closed === undefined && a.channel.reserved === undefined && a.members.length > 0
+    }
+
+    /** The names of who hears the reserved conversation (besides her), in the members' order. */
+    private heardNames(): string[] {
+      const heard = this.answer?.channel.reserved?.heard ?? []
+      return (this.answer?.members ?? []).filter(m => heard.includes(m.id)).map(m => m.name)
+    }
+
+    /**
+     * Decision 6: among `heard`, who has its desk commanded by an agent that does not hear: that agent may read its screen.
+     * The members' answer carries each one's commander (one map read per member in the daemon): nothing is asked here.
+     */
+    private screenReaders(heard: readonly string[]): Array<{ commander: string; member: string }> {
+      return (this.answer?.members ?? []).flatMap(m => (heard.includes(m.id) && m.commander && !heard.includes(m.commander.id) ? [{ commander: m.commander.name, member: m.name }] : []))
+    }
+
+    /** The header's band while a reserved conversation lasts: who hears, the alert of decision 6, and "Encerrar". */
+    private paintBand(): void {
+      const r = this.answer?.channel.reserved
+      const on = r !== undefined && this.answer?.channel.closed === undefined
+      this.band.hidden = !on
+      this.element.classList.toggle('reserved', on)
+      if (!on) { this.band.replaceChildren(); return }
+      const readers = this.screenReaders(r.heard)
+      const kids: Array<Node | string> = [glyph('lock-key'), el('span', 'ch-reserve-band-t', RESERVE_TEXT.band(this.heardNames()))]
+      if (readers.length) {
+        const warn = el('span', 'ch-reserve-alert')
+        warn.title = RESERVE_TEXT.alert(readers)
+        warn.setAttribute('aria-label', RESERVE_TEXT.alert(readers))
+        warn.append(glyph('warning'))
+        kids.push(warn)
+      }
+      const end = el('button', 'ch-reserve-end', RESERVE_TEXT.end)
+      end.type = 'button'
+      end.title = RESERVE_TEXT.endTip
+      end.addEventListener('click', () => this.endReserve())
+      kids.push(end)
+      this.band.replaceChildren(...kids)
+    }
+
+    private endReserve(): void {
+      void this.ask('unreserve').then(() => this.refreshMembers(), () => this.toast(RESERVE_TEXT.endFailed))
+    }
+
+    private toggleReserveBox(): void {
+      if (this.reserveBox) this.closeReserveBox(true)
+      else this.openReserveBox()
+    }
+
+    /**
+     * The choice of who hears: a box under the header (like the pins'), each member a checkbox, none ticked (she alone by default),
+     * the alert of decision 6 as the ticks change, and "Iniciar". Esc, a press outside or "Cancelar" close it.
+     */
+    private openReserveBox(): void {
+      if (this.reserveBox || this.disposed || !this.answer || !this.mayReserve()) return
+      const box = el('div', 'ch-reservebox')
+      box.setAttribute('role', 'dialog')
+      box.setAttribute('aria-label', RESERVE_TEXT.title)
+      box.dataset.freezes = ''
+      const list = el('div', 'ch-rb-list')
+      list.setAttribute('role', 'group')
+      list.setAttribute('aria-label', RESERVE_TEXT.pick)
+      for (const m of this.answer.members) {
+        const row = el('label', 'ch-rb-row')
+        const tick = el('input', 'ch-rb-tick')
+        tick.type = 'checkbox'
+        tick.value = m.id
+        // One the person deafened does not hear even if ticked (it stays deafened): the row says so and cannot be ticked.
+        tick.disabled = m.deafened === true
+        row.append(tick, el('span', 'ch-rb-name', m.name), ...(m.deafened ? [el('span', 'ch-role mute', RESERVE_TEXT.deafened)] : []))
+        list.append(row)
+      }
+      const alert = el('div', 'ch-rb-alert')
+      alert.setAttribute('role', 'alert')
+      alert.hidden = true
+      const ticked = (): string[] => [...list.querySelectorAll<HTMLInputElement>('input.ch-rb-tick:checked')].map(t => t.value)
+      const paintAlert = (): void => {
+        const readers = this.screenReaders(ticked())
+        alert.hidden = readers.length === 0
+        alert.textContent = readers.length ? RESERVE_TEXT.alert(readers) : ''
+      }
+      list.addEventListener('change', paintAlert)
+      const start = el('button', 'ch-rb-start', RESERVE_TEXT.start)
+      start.type = 'button'
+      const cancel = el('button', 'ch-rb-cancel', RESERVE_TEXT.cancel)
+      cancel.type = 'button'
+      const foot = el('div', 'ch-rb-foot')
+      foot.append(cancel, start)
+      box.append(el('div', 'ch-rb-title', RESERVE_TEXT.title), el('p', 'ch-rb-lead', RESERVE_TEXT.lead), el('div', 'ch-rb-pick', RESERVE_TEXT.pick), list, alert, foot)
+      cancel.addEventListener('click', () => this.closeReserveBox(true))
+      start.addEventListener('click', () => {
+        const heard = ticked()
+        this.closeReserveBox(false)
+        void this.ask('reserve', { heard }).then(() => this.refreshMembers(), () => this.toast(RESERVE_TEXT.failed))
+      })
+      box.addEventListener('keydown', ev => {
+        if (ev.key !== 'Escape') return
+        ev.preventDefault(); ev.stopPropagation()
+        this.closeReserveBox(true)
+      })
+      const onDown = (ev: Event): void => {
+        if (!(ev.target instanceof Node) || box.contains(ev.target) || this.reserveBtn?.contains(ev.target)) return
+        this.closeReserveBox(false)
+      }
+      document.addEventListener('pointerdown', onDown, true)
+      this.reserveBox = { box, off: () => document.removeEventListener('pointerdown', onDown, true) }
+      this.reserveBtn?.setAttribute('aria-expanded', 'true')
+      this.body.append(box)
+      ;(list.querySelector<HTMLInputElement>('input.ch-rb-tick:not(:disabled)') ?? start).focus()
+    }
+
+    /** Closes the choice; `back`: the focus returns to the bar's button. */
+    private closeReserveBox(back: boolean): void {
+      const r = this.reserveBox
+      if (!r) return
+      this.reserveBox = undefined
+      r.off()
+      r.box.remove()
+      this.reserveBtn?.setAttribute('aria-expanded', 'false')
+      if (back) this.reserveBtn?.focus()
+    }
+
     private paintHead(): void {
       this.paintBar()
+      this.paintBand()
       this.titleBox.replaceChildren()
       if (!this.answer) { this.titleBox.append(glyph('chats-circle'), el('span', 'ch-name-title', this.frame?.title() ?? '')); return }
       const h = headerOf(this.answer)
@@ -2123,17 +2264,30 @@ export function createChannelViews(host: ChannelHost) {
         return
       }
       if (!this.answer) return
-      this.composer.setMembers(this.answer.members.map(m => m.name))
+      // While a reserved conversation lasts the box addresses only who hears it (the others get nothing anyway).
+      const reserved = this.answer.channel.reserved
+      const talkable = reserved ? this.answer.members.filter(m => reserved.heard.includes(m.id)) : this.answer.members
+      this.composer.setReserved(reserved && this.answer.channel.closed === undefined ? { text: RESERVE_TEXT.band(this.heardNames()), end: () => this.endReserve() } : undefined)
+      this.composer.setMembers(talkable.map(m => m.name))
       this.composer.setMarks(new Map(memberRows(this.answer, undefined, noDesk).flatMap((m): Array<[string, string]> =>
         m.muted ? [[m.name, MENTION_TEXT.muted]] : m.tone === 'wait' ? [[m.name, MENTION_TEXT.deaf]] : [])))
       // The "@" list draws the pair of every member (also homonyms: the pair is what tells them apart).
-      this.composer.setIdentities(this.answer.members.map(m => identityOfAgent(m.id, m.name)))
+      this.composer.setIdentities(talkable.map(m => identityOfAgent(m.id, m.name)))
       this.composer.setAudience(this.answer.members.length)
       if (this.composerSlot.firstChild !== this.composer.element) this.composerSlot.replaceChildren(this.composer.element)
     }
 
     private async say(text: string, to: string[], files?: FileSource[], reply?: number): Promise<void> {
-      await this.ask('say', { text, ...(to.length > 0 ? { to } : {}), ...(files?.length ? { files } : {}), ...(reply !== undefined ? { reply } : {}) })
+      // In a reserved conversation the speech carries the audience the screen shows: the daemon refuses it when that changed.
+      const c = this.answer?.channel
+      const audRev = c?.reserved ? c.audRev ?? 0 : undefined
+      try {
+        await this.ask('say', { text, ...(audRev !== undefined ? { audRev } : {}), ...(to.length > 0 ? { to } : {}), ...(files?.length ? { files } : {}), ...(reply !== undefined ? { reply } : {}) })
+      } catch (e) {
+        if ((e as { code?: string }).code !== 'audience-changed') throw e
+        void this.refreshMembers()
+        throw new Error(RESERVE_TEXT.audienceChanged)
+      }
       // She spoke: what was new is read.
       if (this.dividerAt !== undefined) { this.dividerAt = undefined; this.paintMsgs() }
       this.toEnd()
@@ -2322,7 +2476,7 @@ export function createChannelViews(host: ChannelHost) {
       }
       if (r.kind === 'poll') return this.pollRowEl(r)
       // A speech she deleted is a tombstone: no menu, no bar, no reactions (it is not a `.ch-msg`), only who and when, and the words.
-      const e = el('div', `${r.deleted ? 'ch-gone' : 'ch-msg'}${r.mine ? ' mod' : ''}${r.continued ? ' continued' : ''}${r.to.some(t => t.you) && !r.deleted ? ' to-me' : ''}`)
+      const e = el('div', `${r.deleted ? 'ch-gone' : 'ch-msg'}${r.mine ? ' mod' : ''}${r.continued ? ' continued' : ''}${r.to.some(t => t.you) && !r.deleted ? ' to-me' : ''}${r.reserved ? ' reserved' : ''}`)
       e.dataset.seq = String(r.seq)
       hueStyle(e, r.hue)
       if (!r.continued) {
@@ -2341,7 +2495,9 @@ export function createChannelViews(host: ChannelHost) {
             dest.append(n)
           })
         }
-        who.append(...em, this.agentName(r.authorId, 'ch-author', r.name), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), dest, el('time', '', r.time))
+        const mark = r.reserved ? el('span', 'ch-role mute ch-reserved-mark') : undefined
+        if (mark) { mark.title = RESERVE_TEXT.markTip; mark.append(glyph('lock-key'), RESERVE_TEXT.mark) }
+        who.append(...em, this.agentName(r.authorId, 'ch-author', r.name), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(mark ? [mark] : []), dest, el('time', '', r.time))
         e.append(who)
       } else e.title = r.time
       if (!r.deleted && this.pins.some(p => p.seq === r.seq)) {
@@ -2728,6 +2884,7 @@ export function createChannelViews(host: ChannelHost) {
         own: tabs && live && line.from.id === USER,
         answered: spokeAfter(this.timeline.lines, seq),
         nested: host.actionBar !== undefined,
+        ...(tabs && live ? { shareWith: (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name })) } : {}),
       }
     }
 
@@ -2747,6 +2904,7 @@ export function createChannelViews(host: ChannelHost) {
         edit: () => this.editSpeech(seq),
         fix: () => this.fixSpeech(seq, line.body, false),
         remove: () => { void this.removeSpeech(seq) },
+        share: agent => { void this.ask('share', { agent, from: seq, to: seq }).catch(() => this.toast(SHARE_TEXT.failed)) },
       }) as ContextMenuEntry[]
     }
 
@@ -3250,6 +3408,16 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /** A gesture on a member (the commands ask the consequence in their dialog). Taking someone out may leave the list empty: the focus then goes to the accent. */
+    /** The person's gesture on one agent: deafen and undeafen go straight to the daemon (the app's own requests, no dialog). */
+    private deafenAct(act: 'deafen' | 'undeafen', agent: string): void {
+      void this.ask(act, { agent }).catch(() => this.toast(PANE_TEXT.deafenFailed))
+    }
+
+    /** What the member's menu and bar need to know of a row; the remote has no bar and cannot deafen. */
+    private menuInput(m: MemberRow): MemberMenuInput {
+      return { name: m.name, owner: m.crown, muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk, deafened: m.deafened, canDeafen: host.actionBar !== undefined, give: this.mayGive() }
+    }
+
     private memberAct(act: 'mute' | 'unmute' | 'remove', agent: string): void {
       if (act === 'remove') this.joinFocusUntil = Date.now() + JOIN_FOCUS_MS
       const owner = this.answer?.channel.owner.kind === 'agent' && this.answer.channel.owner.id === agent
@@ -3331,7 +3499,7 @@ export function createChannelViews(host: ChannelHost) {
     private openMemberMenu(m: MemberRow, x: number, y: number, act = 'more'): void {
       this.markReturn(m.id, act)
       this.side.querySelector(`.ch-mrow[data-member="${CSS.escape(m.id)}"] .ch-mmore`)?.setAttribute('aria-expanded', 'true')
-      this.showAgentMenu(m.id, memberMenu({ name: m.name, owner: m.crown, muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk, give: this.mayGive() }), x, y, m, act !== 'more')
+      this.showAgentMenu(m.id, memberMenu(this.menuInput(m)), x, y, m, act !== 'more')
     }
 
     /**
@@ -3340,7 +3508,7 @@ export function createChannelViews(host: ChannelHost) {
      */
     private openNameMenu(id: string, name: string, x: number, y: number): void {
       const m = this.isClosed() || !this.answer ? undefined : memberRows(this.answer, undefined, noDesk).find(r => r.id === id)
-      this.showAgentMenu(id, m ? memberMenu({ name: m.name, owner: m.crown, muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk, give: this.mayGive() }) : agentNameMenu(name, noDesk(id)), x, y, m)
+      this.showAgentMenu(id, m ? memberMenu(this.menuInput(m)) : agentNameMenu(name, noDesk(id)), x, y, m)
     }
 
     private showAgentMenu(id: string, entries: MemberMenuEntry[], x: number, y: number, m?: MemberRow, strip = true): void {
@@ -3351,6 +3519,8 @@ export function createChannelViews(host: ChannelHost) {
         ...(m ? {
           mute: () => this.memberAct('mute', id),
           unmute: () => this.memberAct('unmute', id),
+          deafen: () => this.deafenAct('deafen', id),
+          undeafen: () => this.deafenAct('undeafen', id),
           remove: () => this.memberAct('remove', id),
           give: () => { void host.run(CMD.give, { channel: this.channelId, agent: id }) },
           talk: () => this.composer.address(m.name),
@@ -3378,7 +3548,7 @@ export function createChannelViews(host: ChannelHost) {
      */
     private memberBarOf(m: MemberRow): { holder: HTMLElement } | undefined {
       if (!host.actionBar) return undefined
-      const sig = `${m.name}|${m.crown}|${m.muted}|${m.fromDesk}|${m.noDesk}`
+      const sig = `${m.name}|${m.crown}|${m.muted}|${m.deafened}|${m.fromDesk}|${m.noDesk}`
       const held = this.memberBars.get(m.id)
       if (held) {
         held.m = m
@@ -3391,6 +3561,7 @@ export function createChannelViews(host: ChannelHost) {
         const cur = (): MemberRow => rec.m
         if (id === 'talk') return () => this.composer.address(cur().name)
         if (id === 'remove') return () => { this.markReturn(cur().id, 'remove'); this.memberAct('remove', cur().id) }
+        if (id === 'deafen') return () => { this.markReturn(cur().id, 'deafen'); this.deafenAct(cur().deafened ? 'undeafen' : 'deafen', cur().id) }
         return () => { this.markReturn(cur().id, 'mute'); this.memberAct(cur().muted ? 'unmute' : 'mute', cur().id) }
       }
       const bar = host.actionBar({
@@ -3398,7 +3569,7 @@ export function createChannelViews(host: ChannelHost) {
         label: PANE_TEXT.memberBar(m.name),
         moreLabel: PANE_TEXT.memberMore(m.name),
         moreClass: 'ch-mmore',
-        entries: () => memberBarEntries({ name: rec.m.name, owner: rec.m.crown, muted: rec.m.muted, fromDesk: rec.m.fromDesk, noDesk: rec.m.noDesk }).map(e => {
+        entries: () => memberBarEntries(this.menuInput(rec.m)).map(e => {
           const row = e as Exclude<MemberMenuEntry, 'sep' | { heading: string }>
           return { id: MEMBER_MENU_ROW_ID[row.id], icon: row.icon, label: row.label, tip: PANE_TEXT.on(row.label, rec.m.name), run: runOf(row.id), ...(row.danger ? { danger: true } : {}), ...(row.pin ? { pin: row.pin } : {}) }
         }),
@@ -3410,7 +3581,7 @@ export function createChannelViews(host: ChannelHost) {
           for (const b of holder.querySelectorAll<HTMLElement>('button.ab-act')) {
             const act = b.classList.contains('ab-more') ? 'more' : MEMBER_ACT_OF_ROW[b.dataset.id ?? ''] ?? ''
             if (act === '') continue
-            b.dataset.act = act === 'mute' && rec.m.muted ? 'unmute' : act
+            b.dataset.act = act === 'mute' && rec.m.muted ? 'unmute' : act === 'deafen' && rec.m.deafened ? 'undeafen' : act
             if (act !== 'more') b.setAttribute('aria-label', PANE_TEXT.on(b.dataset.label ?? '', rec.m.name))
           }
       }
@@ -3456,7 +3627,12 @@ export function createChannelViews(host: ChannelHost) {
         // The narrow row is one line: the role, the muted mark and the state as a dot ride on it (the second line is away there).
         const nrole = el('span', 'ch-nrole')
         if (m.role) nrole.append(el('span', 'ch-role', m.role))
-        if (m.muted) {
+        if (m.deafened || m.outside) {
+          const deaf = el('span', 'ch-role mute ch-muted-chip ch-deaf-chip')
+          if (m.outside && !m.deafened) deaf.title = PANE_TEXT.outsideTip
+          deaf.append(glyph('ear-slash'), 'surdo')
+          nrole.append(deaf)
+        } else if (m.muted) {
           const mute = el('span', 'ch-role mute ch-muted-chip')
           mute.append(glyph('speaker-slash'), 'calado')
           nrole.append(mute)
@@ -3520,7 +3696,12 @@ export function createChannelViews(host: ChannelHost) {
         }
         const l2 = el('div', 'ch-l2')
         if (m.role) l2.append(el('span', 'ch-role', m.role))
-        if (m.muted) {
+        if (m.deafened || m.outside) {
+          const deaf = el('span', 'ch-role mute ch-muted-chip ch-deaf-chip')
+          if (m.outside && !m.deafened) deaf.title = PANE_TEXT.outsideTip
+          deaf.append(glyph('ear-slash'), 'surdo')
+          l2.append(deaf)
+        } else if (m.muted) {
           const mute = el('span', 'ch-role mute ch-muted-chip')
           mute.append(glyph('speaker-slash'), 'calado')
           l2.append(mute)
