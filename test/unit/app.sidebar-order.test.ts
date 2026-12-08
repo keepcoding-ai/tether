@@ -2,7 +2,7 @@
 // saved per side as a list of pad ids; pads not listed come last in default order; ids of pads that are gone are ignored.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { emptySideBars, padsOn, readSideBars, reorderPad, resetOrder, type PadDescriptor } from '../../app/renderer/sidebar-rules.ts'
+import { dropIndex, emptySideBars, padsOn, readSideBars, reorderPad, resetOrder, type PadDescriptor } from '../../app/renderer/sidebar-rules.ts'
 
 const pad = (id: string, order?: number): PadDescriptor => ({ id, title: id, icon: 'folder', defaultSide: 'left', scope: 'global', ...(order !== undefined ? { order } : {}) })
 const A = pad('a.one', 1), B = pad('b.two', 2), C = pad('c.three', 3), D = pad('d.four', 4)
@@ -57,5 +57,17 @@ describe('order of the strip', () => {
     assert.deepEqual(readSideBars(JSON.parse(JSON.stringify(l))).order, l.order)
     assert.equal(readSideBars({ order: { left: [] } }).order, undefined)
     assert.equal(readSideBars({}).order, undefined)
+  })
+})
+
+describe('drop index', () => {
+  test('counts the other icons whose midpoint is above the pointer', () => {
+    const mids = [22, 66, 110]
+    assert.equal(dropIndex(mids, 0), 0)
+    assert.equal(dropIndex(mids, 22), 0)
+    assert.equal(dropIndex(mids, 23), 1)
+    assert.equal(dropIndex(mids, 100), 2)
+    assert.equal(dropIndex(mids, 500), 3)
+    assert.equal(dropIndex([], 10), 0)
   })
 })

@@ -230,6 +230,13 @@ export function reorderPad(layout: SideBarsLayout, pads: readonly PadDescriptor[
   return { ...layout, order: { ...layout.order, [side]: ids } }
 }
 
+/** Where a dragged icon lands: how many of the other icons' midpoints (screen y, in strip order) are above the pointer. */
+export function dropIndex(otherMidpoints: readonly number[], y: number): number {
+  let n = 0
+  for (const m of otherMidpoints) if (m < y) n++
+  return n
+}
+
 /** Drops a side's saved order ("Restaurar ordem padrão"). */
 export function resetOrder(layout: SideBarsLayout, side: Side): SideBarsLayout {
   if (!layout.order?.[side]) return layout
