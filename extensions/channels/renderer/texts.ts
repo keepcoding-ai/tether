@@ -264,6 +264,11 @@ export const READERS_TEXT = { you: 'Você' } as const
 /** Editing and deleting the person's own speech (the pane's menu, the box's edit bar). */
 /** Pinning speeches (the strip over the conversation and the speech's menu). */
 /** The reserved conversation (canais-surdo, step 5): the bar's button, the choice of who hears, the band while it lasts. */
+/** "Compartilhar com…" of a speech's menu. */
+export const SHARE_TEXT = {
+  failed: 'Não foi possível compartilhar a fala',
+} as const
+
 export const RESERVE_TEXT = {
   btn: 'Conversa reservada',
   btnTip: 'Conversar só com parte da sala, sem tirar ninguém',

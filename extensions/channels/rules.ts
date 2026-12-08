@@ -123,6 +123,12 @@ export interface Member {
    * delivery it gets from the channel (`gap`), then goes. Absent: none owed.
    */
   gap?: { since: string; until: string }
+  /**
+   * Stretches of lines (seq spans) the person shared with it that were not delivered yet: it did not hear (deafened, out of a
+   * reserved conversation) or did not run when she shared. Delivered (`shared_by`) when it hears and runs again, then gone. The
+   * windows themselves are already in audience.json: this only says what it is still owed to be told. Absent: none.
+   */
+  shared?: Span[]
 }
 
 /** Where a member's read cursor stands (the page's `readers` and the `read` event's `reads` are lists of these). */
@@ -135,7 +141,7 @@ export const readersOf = (ch: Pick<Channel, 'members'>): ReaderCursor[] =>
 /** A role in a channel. The envelope carries 'member' for an owner who speaks (deliveryRoleOf). */
 export type ChannelRole = 'owner' | 'member' | 'moderator'
 
-export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'rename' | 'owner-ended' | 'owner-changed' | 'poll-close' | 'edit' | 'delete' | 'pin' | 'unpin' | 'reserve' | 'unreserve'
+export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'rename' | 'owner-ended' | 'owner-changed' | 'poll-close' | 'edit' | 'delete' | 'pin' | 'unpin' | 'reserve' | 'unreserve' | 'share'
 
 /** One line of a channel's record (<home>/channels/<channelId>/NNNNNN.jsonl, 500 lines per file). */
 export interface Line {
@@ -840,6 +846,19 @@ export function deafenRefusal(who: Who, ch: Channel, agent: AgentId): 'closed' |
   if (ch.closed) return 'closed'
   return isMember(ch, agent) ? undefined : 'not-member'
 }
+
+/**
+ * Why `who` may not share the lines `lo..hi` with `agent`, or undefined when it may: only the person (v1), with a member of an
+ * open channel, a stretch of lines that exist (`last`: the channel's newest seq).
+ */
+export function shareRefusal(who: Who, ch: Channel, agent: AgentId, lo: number, hi: number, last: number): 'closed' | 'not-moderator' | 'not-member' | 'unknown-line' | undefined {
+  const refusal = deafenRefusal(who, ch, agent)
+  if (refusal) return refusal
+  return Number.isInteger(lo) && Number.isInteger(hi) && lo >= 1 && lo <= hi && hi <= last ? undefined : 'unknown-line'
+}
+
+/** At most this many shared speeches are delivered by one share; the rest the agent reads (`channels read`), its window is open. */
+export const SHARE_DELIVER_MAX = 50
 
 /** Every channel, open or closed, is readable by every agent, member or not, and by the person. */
 export function mayRead(_who: Who, _ch: Channel): boolean {

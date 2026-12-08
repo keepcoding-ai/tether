@@ -23,7 +23,7 @@ import {
   applyPoll, cardAria, cardOf, closePollDialog, isNoOption, POLL_REASON_MAX, pollRefusalText, countdown, voteAnnounce,
   type PollCard, type PollOpenView, type PollState,
 } from './polls.ts'
-import { AMEND_TEXT, amendWhy, FIND_TEXT, ICON, PIN_TEXT, READ_TEXT, RESERVE_TEXT, READERS_TEXT, STAR_TEXT, disguisedLinkDialog, refusedDialog, removeSpeechDialog, unpinAllDialog } from './texts.ts'
+import { AMEND_TEXT, amendWhy, FIND_TEXT, ICON, PIN_TEXT, READ_TEXT, RESERVE_TEXT, READERS_TEXT, SHARE_TEXT, STAR_TEXT, disguisedLinkDialog, refusedDialog, removeSpeechDialog, unpinAllDialog } from './texts.ts'
 import {
   announceText, applyReaction, emojiKeyHint, FIVE, minesOf, msgAria, otherEmoji, pillAria, pillsOf, pillsSummary, pillTitle, pushRecent, readRecents, refusalText, seesNextText, splitPills, whoText,
   type Pending, type Pill, type Tallies,
@@ -2883,6 +2883,7 @@ export function createChannelViews(host: ChannelHost) {
         own: tabs && live && line.from.id === USER,
         answered: spokeAfter(this.timeline.lines, seq),
         nested: host.actionBar !== undefined,
+        ...(tabs && live ? { shareWith: (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name })) } : {}),
       }
     }
 
@@ -2902,6 +2903,7 @@ export function createChannelViews(host: ChannelHost) {
         edit: () => this.editSpeech(seq),
         fix: () => this.fixSpeech(seq, line.body, false),
         remove: () => { void this.removeSpeech(seq) },
+        share: agent => { void this.ask('share', { agent, from: seq, to: seq }).catch(() => this.toast(SHARE_TEXT.failed)) },
       }) as ContextMenuEntry[]
     }
 

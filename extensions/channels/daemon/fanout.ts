@@ -43,7 +43,7 @@ import { DisposableStore, toDisposable, type IDisposable } from '../../../app/sh
 import type { DeliveryMessage, DeliveryReceipt, TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../src/daemon/protocol.ts'
 import {
-  allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, reserveRefusal, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
+  allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
   nextPollDeadline, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
   POLL_TIMEOUT_DEFAULT_MS, POLL_TIMEOUT_MAX_MS, POLL_TIMEOUT_MIN_MS, POLL_VOTE_CHANGES, pollOpenRefusal, pollOptions, pollResult, pollResultText, reactionKey,
   reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
@@ -57,7 +57,7 @@ import {
   clockText, closedLine, createdLine, createdNotice, deletedLine, DESK_JOINER, pinnedLine, unpinnedLine, deskClosedLine, deskCreatedLine, deskRenamedLine, deskReopenedLine, editedLine, forgottenLine,
   AFAR_MARK, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine,
   removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
-  deafenedNotice, gapText, undeafenedNotice, reservedLine, unreservedLine,
+  deafenedNotice, gapText, undeafenedNotice, reservedLine, unreservedLine, sharedLine, sharedMoreNotice,
 } from './notices.ts'
 
 /** What the fan-out uses of the daemon API (`desks` tells a sleeping desk from a stopped process; without it, "parado"). */
@@ -244,6 +244,13 @@ export interface Channels {
    * now, the gap rides on the next delivery each one gets. `changed: false` (no line) when none lasted.
    */
   unreserve(who: Who, id: ChannelId): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
+  /**
+   * The person shares the lines `lo..hi` with `agent` (only `USER`, v1): they join its windows (it reads them, and the reactions,
+   * votes and amends on them), ONE line in the channel says so, and the speeches among them are delivered to it marked
+   * `sharedBy`. One that does not hear now (deafened, out of a reserved conversation) or does not run gets them when it hears and
+   * runs again, the gap riding on the first. `delivered`: how many went now.
+   */
+  share(who: Who, id: ChannelId, agent: AgentId, lo: number, hi: number): Promise<Outcome<{ channel: Channel; line: Line; delivered: number }>>
   close(who: Who, id: ChannelId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; line: Line }>>
   reopen(who: Who, id: ChannelId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; line: Line }>>
   /**
@@ -554,6 +561,36 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     if (!g) return undefined
     msg.gap = gapText(g.since, g.until)
     return () => store.clearGap(ch.id, agent)
+  }
+
+  /**
+   * Delivers what the person shared with `agent` and it was not told yet (`Member.shared`): only while it hears and runs, else it
+   * stays owed. The live speeches among the spans (amends folded), at most SHARE_DELIVER_MAX, each marked `sharedBy`; a notice
+   * says how many more it reads. The gap a reserved conversation left rides on the first. Returns how many went.
+   */
+  async function deliverShares(ch: Channel, agent: AgentId): Promise<number> {
+    const owed = Object.hasOwn(ch.members, agent) ? ch.members[agent]!.shared : undefined
+    if (!owed?.length || !hears(ch, agent) || isAway(agent)) return 0
+    const tail = (await store.peekTail(ch.id, TAIL_LINES)).lines
+    const speeches: Line[] = []
+    for (const [lo, hi] of owed) {
+      for (const l of foldAmends(await store.peek(ch.id, lo, hi), tail)) if (l.kind === 'message' && l.deletedAt === undefined) speeches.push(l)
+    }
+    store.clearShared(ch.id, agent)
+    await store.flush()
+    const by = moderatorName()
+    let sent = 0
+    for (const l of speeches.slice(0, SHARE_DELIVER_MAX)) {
+      const msg = envelopeOf(ch, l, api.delivery.routeOf(agent), api.delivery.hasTools(agent))
+      msg.sharedBy = by
+      const gone = withGap(agent, ch, msg)
+      const r = await send(agent, msg)
+      if (!r) break
+      if (gone && r.state !== 'dropped') { gone(); await store.flush() }
+      sent++
+    }
+    if (speeches.length > SHARE_DELIVER_MAX) await send(agent, noticeOf(ch, sharedMoreNotice(ch.name, speeches.length - SHARE_DELIVER_MAX)))
+    return sent
   }
 
   async function deliverLine(agent: AgentId, ch: Channel, line: Line, tail?: () => Promise<Line[]>): Promise<LineReceipt> {
@@ -1464,6 +1501,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
           if (l?.seq === seq && l.result) await send(agent, resultNotice(ch, l, l.result))
         }
         for (const p of openPolls(ch)) await ask(ch, p, [agent])
+        await deliverShares(ch, agent)
         return { ok: true as const, channel: ch, changed: true, gap }
       })
     },
@@ -1506,7 +1544,27 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const line = await notice(ch, unreservedLine(ch.name, moderatorName()), 'unreserve', undefined, who)
         emitChannel(ch)
         for (const p of openPolls(ch)) await ask(ch, p, done.back)
+        // What was shared with them meanwhile goes now, the gap riding on the first.
+        for (const agent of done.back) await deliverShares(ch, agent)
         return { ok: true as const, channel: ch, changed: true, line }
+      })
+    },
+
+    share(who, id, agent, lo, hi) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        const refusal = shareRefusal(who, ch, agent, lo, hi, await store.lastSeq(id))
+        if (refusal) return fail(refusal)
+        const done = await store.share(id, agent, lo, hi)
+        if (!done.ok) return done
+        const line = await append(ch, {
+          kind: 'notice', from: { ...SYSTEM_FROM }, body: sharedLine(moderatorName(), nameOf(agent), lo, hi),
+          event: { type: 'share', who: agent, by: who }, ...(ch.reserved ? { reserved: true as const } : {}),
+        })
+        emitChannel(ch)
+        const delivered = await deliverShares(ch, agent)
+        return { ok: true as const, channel: ch, line, delivered }
       })
     },
 
@@ -1523,6 +1581,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const line = await notice(ch, closedLine(ch.name, nameOf(who)), 'close', undefined, who, opts)
         emitChannel(ch)
         await fanout(ch, line, who === USER ? undefined : who)
+        // Closing ended a reserved conversation: what was shared meanwhile with who was out goes now.
+        for (const agent of done.back ?? []) await deliverShares(ch, agent)
         return { ok: true as const, channel: ch, line }
       })
     },
@@ -1590,6 +1650,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     },
 
     async spawned(agent) {
+      // What the person shared with it while it did not run goes now.
+      await Promise.all(store.channelsOf(agent).filter((c) => c.members[agent]?.shared?.length)
+        .map((c) => lane(c.id, async () => { await deliverShares(c, agent) })))
       // A poll still open that never reached it: the request now, with the time that is left.
       await Promise.all(store.channelsOf(agent).filter((c) => openPolls(c).some((p) => owesRequest(c, p, agent)))
         .map((c) => lane(c.id, async () => { for (const p of openPolls(c)) await ask(c, p, [agent]) })))

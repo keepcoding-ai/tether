@@ -222,6 +222,11 @@ export interface DeliveryMessage {
    * never by who wrote the body: the `reserved` attribute inside, `reservada` in the header when typed.
    */
   reserved?: boolean
+  /**
+   * A line the person shared with this agent (it was outside its windows): her name. Written by the extension, never by who wrote
+   * the body: the `shared_by` attribute inside, `compartilhada por <name>` in the header when typed.
+   */
+  sharedBy?: string
 }
 
 export interface DeliveryPoll {

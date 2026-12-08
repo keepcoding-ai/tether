@@ -436,6 +436,18 @@ export function registerChannelRequests(
       return { channel: summaryOf(r.channel), already: !r.changed }
     }],
 
+    // Share: the person's own gesture of the app (v1: not from afar, so no pair in EXT_WRITES). `from`..`to` are seqs (one speech:
+    // the same seq twice).
+    ['share', async (c, a, ctx) => {
+      if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, compartilha falas com um agente')
+      const ch = channelOf(c, a)
+      const from = int(a, 'from')
+      if (from === undefined) throw refuse('bad-request', 'o argumento from é o seq da primeira fala')
+      const to = int(a, 'to') ?? from
+      const r = done(await c.share(USER, ch.id, agentOf(a), from, to))
+      return { channel: summaryOf(r.channel), seq: r.line.seq, delivered: r.delivered }
+    }],
+
     // Rename: the person's own gesture of the app (not in the reach of the device: no pair in EXT_WRITES); the fan-out decides who
     // may (the moderator, a closed channel refuses) and answers `name-taken` / `bad-name` as it does to an owner agent.
     ['rename', async (c, a, ctx) => {

@@ -99,7 +99,7 @@ export function checkMessage(raw: unknown): DeliveryMessage {
     || !from || !isStr(from.name) || !isStr(from.id) || !from.id || !isStr(from.role) || !ROLES.has(from.role as DeliveryRole)
     || (m.room !== undefined && !isStr(m.room)) || (m.inReplyTo !== undefined && !isStr(m.inReplyTo))
     || (m.ref !== undefined && !isStr(m.ref)) || (m.reactions !== undefined && !isStr(m.reactions)) || (m.to !== undefined && !(Array.isArray(m.to) && m.to.every(isStr)))
-    || (m.poll !== undefined && !isPoll(m.poll)) || (m.gap !== undefined && !isStr(m.gap)) || (m.reserved !== undefined && typeof m.reserved !== 'boolean')) {
+    || (m.poll !== undefined && !isPoll(m.poll)) || (m.gap !== undefined && !isStr(m.gap)) || (m.reserved !== undefined && typeof m.reserved !== 'boolean') || (m.sharedBy !== undefined && !isStr(m.sharedBy))) {
     throw new DoorError('bad-request', 'delivery.deliver: mensagem inválida (kind, from {name, id, role} e body são obrigatórios)')
   }
   const poll = m.poll
@@ -118,6 +118,7 @@ export function checkMessage(raw: unknown): DeliveryMessage {
     ...(poll ? { poll } : {}),
     ...(m.gap ? { gap: m.gap } : {}),
     ...(m.reserved === true ? { reserved: true } : {}),
+    ...(m.sharedBy ? { sharedBy: m.sharedBy } : {}),
   }
 }
 

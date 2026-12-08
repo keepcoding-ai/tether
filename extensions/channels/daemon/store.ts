@@ -133,6 +133,13 @@ export interface ChannelStore {
   unreserve(id: ChannelId): Promise<Done<{ channel: Channel; changed: boolean; back: AgentId[] }>>
   /** The gap owed by `agent` rode on a delivery: it goes from memory; `flush` writes it. */
   clearGap(id: ChannelId, agent: AgentId): void
+  /**
+   * The person shares the lines lo..hi with `agent`: the window joins its spans in audience.json (merged, at most SPANS_MAX)
+   * first, then the stretch is owed to it (`Member.shared`) in the index, until the fan-out delivers it (`clearShared`).
+   */
+  share(id: ChannelId, agent: AgentId, lo: number, hi: number): Promise<Done<{ channel: Channel }>>
+  /** What was shared with `agent` was delivered: it goes from memory; `flush` writes it. */
+  clearShared(id: ChannelId, agent: AgentId): void
   /** Closing ends a reserved conversation that lasts (as `unreserve`, in the same index write); `back` as `unreserve`'s. */
   close(id: ChannelId, by: Who): Promise<Done<{ channel: Channel; changed: boolean; back?: AgentId[] }>>
   /** `name-taken` when another open channel has the name meanwhile. */
@@ -789,6 +796,32 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       const members = channels.get(id)?.members
       if (members && Object.hasOwn(members, agent) && members[agent]!.gap) {
         delete members[agent]!.gap
+        dirty = true
+      }
+    },
+
+    async share(id, agent, lo, hi) {
+      const ch = need(id)
+      if (!ch) return failure('unknown-channel')
+      if (!Object.hasOwn(ch.members, agent)) return failure('not-member')
+      await lane(id, async () => {
+        const members = await readAudience(id)
+        const next = { ...members, [agent]: addSpan(members[agent] ?? [], lo, hi) }
+        const file: AudienceFile = { version: AUDIENCE_VERSION, members: next }
+        await io.writeTextAtomic(`${dirOf(id)}/${AUDIENCE_FILE}`, JSON.stringify(file))
+        keepAudience(id, next)
+      })
+      const m = Object.hasOwn(ch.members, agent) ? ch.members[agent] : undefined
+      if (!m) return failure('not-member')
+      m.shared = addSpan(m.shared ?? [], lo, hi)
+      await persist()
+      return { ok: true, channel: ch }
+    },
+
+    clearShared(id, agent) {
+      const members = channels.get(id)?.members
+      if (members && Object.hasOwn(members, agent) && members[agent]!.shared) {
+        delete members[agent]!.shared
         dirty = true
       }
     },
