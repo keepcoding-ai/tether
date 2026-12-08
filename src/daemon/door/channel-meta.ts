@@ -52,7 +52,7 @@ export function toNames(msg: DeliveryMessage, sep = ','): string | undefined {
 
 /**
  * The meta of one delivery (contract 4.5): kind, origin, room, from, from_id, role, id, reply_to (and, when the message has
- * them, to, ref, reactions, from_afar, the poll's parts and gap). `origin` is the extension
+ * them, to, ref, reactions, from_afar, the poll's parts, gap and reserved). `origin` is the extension
  * that delivers, set by the core and written after nothing the message carries, so the message never chooses it.
  */
 export function deliveryMeta(msg: DeliveryMessage, origin: string, id: string): Record<string, string> {
@@ -73,6 +73,7 @@ export function deliveryMeta(msg: DeliveryMessage, origin: string, id: string): 
   if (msg.fromAfar === true) meta.from_afar = 'true'
   const gap = msg.gap ? oneLine(msg.gap) : ''
   if (gap) meta.gap = gap
+  if (msg.reserved === true) meta.reserved = 'true'
   if (msg.poll) {
     const p = msg.poll
     const fields: Array<[string, string | undefined, number]> = [

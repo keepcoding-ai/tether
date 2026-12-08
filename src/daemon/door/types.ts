@@ -217,6 +217,11 @@ export interface DeliveryMessage {
    * <gap>` in the header when typed.
    */
   gap?: string
+  /**
+   * Said in a reserved conversation of the room: only the person and some agents hear it. Written by the extension from its record,
+   * never by who wrote the body: the `reserved` attribute inside, `reservada` in the header when typed.
+   */
+  reserved?: boolean
 }
 
 export interface DeliveryPoll {
