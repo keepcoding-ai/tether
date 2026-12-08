@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { claudeConductor, sendPlan, submitLine, SUBMIT_TIMING, type Submitted } from '../../extensions/conductor-claude/conductor.ts'
 import { manifest } from '../../extensions/conductor-claude/daemon.ts'
-import { readClaudeScreen } from '../../extensions/conductor-claude/screen.ts'
+import { readClaudeScreen, sameLine } from '../../extensions/conductor-claude/screen.ts'
 import type { ConductorContext, ScreenText } from '../../extensions/for-agents/conductor-api.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 
@@ -149,6 +149,10 @@ describe('conductor-claude: the screens of the sonda', () => {
       '  C:/atrium/mind/effort/on/tether-desempenho-da-telaaaa  ',
       '  aa/acordar.md. Keep the milestones and the decisions.')
     assert.deepEqual(readClaudeScreen(moved), { kind: 'idle', boxText: x5 }, 'the long path moved down whole took a space; its hard split (a full row) is glued')
+    // A full row whose last word ends at the edge, then a long word, reads as a split: the echo forgives that space, and only it.
+    assert.equal(sameLine('see C:/a/very/long/pathC:/b', 'see C:/a/very/long/path C:/b'), true)
+    assert.equal(sameLine('see C:/a\nC:/b', 'see C:/a C:/b'), false, 'a newline is not a wrap')
+    assert.equal(sameLine(undefined, 'x'), false)
   })
 
   test('boxText: a suggestion shown faint after the mark is an empty box; a typed draft is the text', () => {

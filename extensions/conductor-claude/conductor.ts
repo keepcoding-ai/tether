@@ -7,7 +7,7 @@
 import { slotAnswerPath } from '../../src/core/paths.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
-import { hasAll, readClaudeScreen, TRUST_DIALOG, type ParsedOption, type Seen } from './screen.ts'
+import { hasAll, readClaudeScreen, sameLine, TRUST_DIALOG, type ParsedOption, type Seen } from './screen.ts'
 
 export const CLAUDE_CONDUCTOR_ID = 'claude'
 
@@ -150,9 +150,9 @@ export async function submitLine(ctx: ConductorContext, line: string, t: SubmitT
       const now = (await look(ctx)).seen.boxText
       return unsent(now === undefined ? 'unreadable' : 'not-cleared', now !== '')
     }
-    // 2-3. The line as a bracketed paste, until the box shows exactly it.
+    // 2-3. The line as a bracketed paste, until the box shows it (`sameLine`: a wrap the screen cannot tell from a split).
     await ctx.write([{ data: `${PASTE_START}${line}${PASTE_END}` }])
-    const echo = await until(ctx, t, t.echoMs, (l) => l.seen.boxText === line)
+    const echo = await until(ctx, t, t.echoMs, (l) => sameLine(l.seen.boxText, line))
     if (!echo.ok) {
       // The paste may still be on its way (a frozen agent): clear presses queued behind it erase it whenever it lands.
       await ctx.write([{ data: CLEAR_ROW.repeat(rowsOf(line, echo.last.width) + 1) }])
@@ -163,13 +163,13 @@ export async function submitLine(ctx: ConductorContext, line: string, t: SubmitT
     let newline = false
     for (let n = 0; n < t.enters; n++) {
       await ctx.write([{ data: '\r' }])
-      const r = await until(ctx, t, t.enterMs, (l) => 'card' in l.seen || (l.seen.boxText !== undefined && l.seen.boxText !== line))
+      const r = await until(ctx, t, t.enterMs, (l) => 'card' in l.seen || (l.seen.boxText !== undefined && !sameLine(l.seen.boxText, line)))
       if (!r.ok) {
         if (r.last.seen.boxText === undefined) return unsent('unreadable', true)
         continue
       }
       const box = r.last.seen.boxText
-      if (box !== undefined && box.includes(line) && box.includes('\n')) { newline = true; break }
+      if (box !== undefined && box.includes('\n') && box.replace(/\s/g, '').includes(line.replace(/\s/g, ''))) { newline = true; break }
       return { submitted: true }
     }
     if (!newline) return unsent('not-taken', true)
