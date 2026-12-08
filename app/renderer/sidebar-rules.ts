@@ -130,6 +130,8 @@ export interface SideBarsLayout {
   modes?: Record<string, 'float'>
   /** Pad → its own width in CSS px, in any mode, kept while closed and restored when it opens again. Absent = none. */
   widths?: Record<string, number>
+  /** Side → the pad ids in the order the person dragged the strip into. Pads not listed come after, in default order. Absent = default. */
+  order?: Partial<Record<Side, string[]>>
 }
 
 export const DEFAULT_SIDEBAR_WIDTH = 380
@@ -168,7 +170,13 @@ export function readSideBars(raw: unknown): SideBarsLayout {
   if (isObject(raw.widths)) for (const [id, w] of Object.entries(raw.widths)) if (typeof w === 'number' && Number.isFinite(w)) widthMap[id] = clampWidth(w)
   const modes = Object.keys(modeMap).length ? { modes: modeMap } : {}
   const widths = Object.keys(widthMap).length ? { widths: widthMap } : {}
-  return { left: readSide(raw.left), right: readSide(raw.right), placement, pads: isObject(raw.pads) ? { ...raw.pads } : {}, ...meta, ...following, ...modes, ...widths }
+  const orderMap: Partial<Record<Side, string[]>> = {}
+  if (isObject(raw.order)) for (const s of SIDES) {
+    const ids = raw.order[s]
+    if (Array.isArray(ids)) { const list = [...new Set(ids.filter((i): i is string => typeof i === 'string' && !!i))]; if (list.length) orderMap[s] = list }
+  }
+  const order = Object.keys(orderMap).length ? { order: orderMap } : {}
+  return { left: readSide(raw.left), right: readSide(raw.right), placement, pads: isObject(raw.pads) ? { ...raw.pads } : {}, ...meta, ...following, ...modes, ...widths, ...order }
 }
 
 /** A width the side bar can take on its own; the window's room is applied on screen (`fitWidth`). */
@@ -204,9 +212,30 @@ export function sideOf(layout: Pick<SideBarsLayout, 'placement'>, pad: PadDescri
 }
 
 /** The pads of one side, in strip order. */
-export function padsOn(pads: readonly PadDescriptor[], layout: Pick<SideBarsLayout, 'placement'>, side: Side): PadDescriptor[] {
+export function padsOn(pads: readonly PadDescriptor[], layout: Pick<SideBarsLayout, 'placement'> & Pick<Partial<SideBarsLayout>, 'order'>, side: Side): PadDescriptor[] {
+  const saved = new Map((layout.order?.[side] ?? []).map((id, i) => [id, i]))
+  // Listed pads first, by the saved list; the others after, in the default order (pad.order, then registration).
   return pads.map((p, i) => ({ p, i })).filter(x => sideOf(layout, x.p) === side)
-    .sort((a, b) => (a.p.order ?? 0) - (b.p.order ?? 0) || a.i - b.i).map(x => x.p)
+    .sort((a, b) => (saved.get(a.p.id) ?? Infinity) - (saved.get(b.p.id) ?? Infinity) || (a.p.order ?? 0) - (b.p.order ?? 0) || a.i - b.i).map(x => x.p)
+}
+
+/** The strip of `side` with `padId` moved to `index` (its position among the strip's pads once it is taken out), saved as the side's order. */
+export function reorderPad(layout: SideBarsLayout, pads: readonly PadDescriptor[], side: Side, padId: string, index: number): SideBarsLayout {
+  const ids = padsOn(pads, layout, side).map(p => p.id)
+  const from = ids.indexOf(padId)
+  if (from < 0) return layout
+  ids.splice(from, 1)
+  ids.splice(Math.max(0, Math.min(ids.length, index)), 0, padId)
+  if (padsOn(pads, layout, side).every((p, i) => p.id === ids[i])) return layout
+  return { ...layout, order: { ...layout.order, [side]: ids } }
+}
+
+/** Drops a side's saved order ("Restaurar ordem padrão"). */
+export function resetOrder(layout: SideBarsLayout, side: Side): SideBarsLayout {
+  if (!layout.order?.[side]) return layout
+  const { [side]: _gone, ...rest } = layout.order
+  const { order: _o, ...others } = layout
+  return Object.keys(rest).length ? { ...others, order: rest } : others
 }
 
 /** A pad's mode: 'float' when stored so, else the factory default 'sticky'. */
