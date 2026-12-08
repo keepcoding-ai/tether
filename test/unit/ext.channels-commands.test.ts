@@ -350,7 +350,7 @@ test('channelMenu: open channel, with a muted member, desk channel and closed ch
   // Open, loose, nobody muted: no "Devolver a voz…"; "Encerrar canal…" last.
   const open = ans(CONF, [member('a', false), member('b', false)])
   assert.deepEqual(ids(channelMenu(CONF, open)),
-    ['# Dono: Você · 2 membros', 'join', 'members', 'toEnd', 'mute', 'remove', 'poll', '-', 'link', 'channelLink', 'move', 'closePane', '-', 'close'])
+    ['# Dono: Você · 2 membros', 'join', 'members', 'toEnd', 'mute', 'remove', 'poll', '-', 'link', 'channelLink', 'move', 'rename', 'closePane', '-', 'close'])
   const close = channelMenu(CONF, open).at(-1) as { label: string; danger?: boolean }
   assert.deepEqual([close.label, close.danger], ['Encerrar canal…', true])
 
@@ -364,6 +364,7 @@ test('channelMenu: open channel, with a muted member, desk channel and closed ch
 
   // The desk's channel: no "Encerrar" and no "Reabrir"; the second line says it follows the desk.
   const desk = channelMenu(OBRA, ans(OBRA, [member('a', false)]))
+  assert.ok(ids(desk).includes('rename'), 'a desk channel is renamed too')
   assert.equal((desk[0] as { heading: string }).heading, 'Dono: Atrium · 1 membro')
   assert.match((desk[1] as { heading: string }).heading, /^canal da mesa · segue a mesa/)
   assert.ok(!ids(desk).includes('close') && !ids(desk).includes('reopen'))

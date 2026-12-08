@@ -2166,7 +2166,7 @@ export function createChannelViews(host: ChannelHost) {
         star: () => { if (star) void this.starChannel(!star.on) },
         notifyAll: () => host.notify?.set(channel, 'all'), notifyMine: () => host.notify?.set(channel, 'mine'), notifyOff: () => host.notify?.set(channel, 'off'),
         poll: () => this.openPollForm(),
-        mute: ask(CMD.mute), unmute: ask(CMD.unmute), remove: ask(CMD.remove), close: ask(CMD.close), reopen: ask(CMD.reopen),
+        mute: ask(CMD.mute), unmute: ask(CMD.unmute), remove: ask(CMD.remove), close: ask(CMD.close), reopen: ask(CMD.reopen), rename: ask(CMD.rename),
         link: () => host.copyLink(paneId),
         channelLink: () => host.writeClipboard(channelUrl(channel)),
         move: () => host.movePane(paneId),
@@ -2182,6 +2182,7 @@ export function createChannelViews(host: ChannelHost) {
       // From afar there is no tab (no channel link to open one) and closing the channel is there only when the host says so.
       const omit = (id: ChannelMenuId): boolean => EMBED_OMITS.has(id) || (id === 'members' && this.membersHost !== undefined)
         || (!tabs && id === 'channelLink') || (!tabs && id === 'close' && host.manageAfar?.()?.close !== true)
+        || (!tabs && id === 'rename' && !host.manageAfar?.())
       return entries.flatMap((e): ContextMenuRow[] => {
         if (e === 'sep' || 'heading' in e) return [rowOf(e)]
         if (omit(e.id)) return []
