@@ -10,7 +10,9 @@
 // columns; the text is `cols - 4` wide (the rule is `cols` wide), word-wrapped, a word longer than that split hard. An empty box
 // shows `❯` alone or the dim placeholder `❯ Try "…"`. A real newline and a wrap look alike on the screen: a continuation row is a
 // wrap when its first word could not have fit on the row above, else a newline (a line whose first word could not have fit
-// either reads as a wrap: the screen cannot tell them apart).
+// either reads as a wrap: the screen cannot tell them apart). The wrap is wrap-ansi's `hard` (2.1.339 at 57 columns, 08/12): a
+// word longer than the row is split where it stands, or moved down first when that saves a break; so a split row is full, and
+// a full row whose last word ends at the edge followed by a long word stays ambiguous (`sameLine` forgives that space).
 // A named session (`/rename`, or a title Claude gives it) shows the title on the box's top rule, `───…─── title ─` (06/12): only
 // the top rule takes that form; the bottom rule stays plain. The `❯` is followed by a NO-BREAK SPACE (U+00A0) on the real screen.
 // A text outside those markers is `unknown`: the conductor never guesses. No state, no I/O.
@@ -138,8 +140,9 @@ function boxOf(rows: readonly string[], last: number, ghost?: readonly boolean[]
     const head = /^\S*/.exec(line)![0]
     const tail = /\S*$/.exec(prev)![0]
     if (head !== '' && prev.length + 1 + head.length > width) {
-      // A wrap: one word split hard (its two pieces could not fit one row) is glued; a word that moved down took a space.
-      text += tail.length + head.length > width ? line : ` ${line}`
+      // A wrap: one word split hard is glued; a word that moved down took a space. A split fills its row to the last column
+      // and its two pieces could not fit one row; a row cut short ended at a space, whatever its last word's length.
+      text += prev.length >= width && tail.length + head.length > width ? line : ` ${line}`
     } else {
       text += `\n${line}`
     }
@@ -177,6 +180,15 @@ export function readClaudeScreen(screen: readonly string[], ghost?: readonly boo
   while (above >= 0 && isBlank(rows[above]!)) above--
   if (above >= 0 && INTERRUPTED.test(rows[above]!)) return { kind: 'interrupted', boxText: box.text }
   return { kind: 'idle', boxText: box.text }
+}
+
+/**
+ * Whether the box shows `line` (one line, no newline): equal, or equal but for the spaces, since a full row ending a word
+ * followed by a word longer than the row reads as one word split hard. A box with a newline in it never shows a line.
+ */
+export function sameLine(box: string | undefined, line: string): boolean {
+  if (box === undefined || box.includes('\n')) return false
+  return box === line || box.replace(/ /g, '') === line.replace(/ /g, '')
 }
 
 /** Whether every fragment is on the screen, compared without whitespace (the rule of the core's channel confirmation). */
