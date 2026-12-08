@@ -1,9 +1,11 @@
-// The context extension's service (Electron main side): what `snapshot` and `measure` answer. It holds no timer per agent
+// The context extension's service (Electron main side): what `snapshot` (the curve and the folder's inventory) and `measure`
+// answer. The header and the measured composition are not read here: they come from tetherd's context service
+// (extensions/context/daemon.ts, proposta.md P10), so main opens no file for them. It holds no timer per agent
 // and does no work while nobody asks: a transcript reader is created on the first snapshot of a slot, polled only inside
 // a snapshot call (it reads the bytes appended since), and dropped after READER_TTL_MS without a request or beyond
 // MAX_READERS (one shared sweep timer, alive only while there are readers). The inventory is read once per folder and
 // re-validated by the files' stat, so a call without changes costs a few stats. Secrets: only the inventory view's
-// names, sizes and estimates and the live summary's numbers leave this file (the statusline's other fields do not).
+// names, sizes and estimates and the turns' numbers leave this file.
 // What differs per agent kind (where the session's usage lives, how it is read, what the fixed weight is) comes from a
 // provider (providers.ts); a kind without a provider is answered 'not-claude' (kept on the wire: "no context for it").
 import { isAbsolute } from 'node:path'
@@ -12,8 +14,8 @@ import { stat } from 'node:fs/promises'
 import { cacheHitRatio, detectContextJumps } from '../../src/context/live.ts'
 import { inventoryKey, type Inventory } from '../../src/context/inventory.ts'
 import { ContextMeter, type MeasureInput, type MeasureResult } from '../../src/context/measure.ts'
-import { claudeProvider, codexProvider, handsProvider, soulProvider, liveView, type ContextProvider, type ReaderLike } from './providers.ts'
-import type { InventoryView, JumpView, MeasureReply, SnapshotReply, SnapshotRequest, TranscriptView, TurnRow } from './ipc.ts'
+import { claudeProvider, codexProvider, handsProvider, soulProvider, type ContextProvider, type ReaderLike } from './providers.ts'
+import type { InventoryView, JumpView, MeasureReply, MeasureRequest, SnapshotReply, SnapshotRequest, TranscriptView, TurnRow } from './ipc.ts'
 import { inventoryForWire, MAX_READERS, MAX_TURNS_SENT, READER_TTL_MS, readersToDrop } from './rules.ts'
 
 /** The inventory is trusted unchanged for this long without even a stat; then its files are re-statted. */
@@ -22,9 +24,10 @@ const INVENTORY_TRUST_MS = 5_000
 const INVENTORY_RESCAN_MS = 60_000
 const MAX_INVENTORIES = 8
 const SWEEP_MS = 30_000
+/** A model id as the pad may pass it to "Medir" (it becomes a command-line argument of `claude`). */
+const MODEL_ID = /^[\w.:\-\[\]]{1,100}$/
 
 export type { ReaderLike }
-export { liveView }
 
 export interface ServiceDeps {
   home: string
@@ -83,17 +86,15 @@ export class ContextService {
     } catch {
       inventory = undefined
     }
-    const reader = session.path ? this.readers.get(req.slotId)?.reader : undefined
     this.sweep(req.slotId)
-    const measured = session.measured?.(reader)
-    return { supported: true, agent: kind, canMeasure: provider.canMeasure, live: session.live(reader), transcript, inventory, ...(measured ? { measured } : {}) }
+    return { supported: true, agent: kind, canMeasure: provider.canMeasure, transcript, inventory }
   }
 
-  async measure(req: { slotId: string; cwd: string; force?: boolean }): Promise<MeasureReply> {
+  async measure(req: MeasureRequest): Promise<MeasureReply> {
     const gate = this.gate(req.slotId, req.cwd)
     if ('supported' in gate) return gate
     if (!gate.provider.canMeasure) return { supported: true, ok: false, message: 'Medir não está disponível para este agente.' }
-    const model = gate.provider.session(req.slotId).live(this.readers.get(req.slotId)?.reader)?.modelId || this.lastModel(req.slotId)
+    const model = (req.model && MODEL_ID.test(req.model) ? req.model : '') || this.lastModel(req.slotId)
     if (!model) return { supported: true, ok: false, message: 'Ainda não sei o modelo desta sessão: espere a primeira resposta do agente e meça de novo.' }
     let key: string
     try {

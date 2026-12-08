@@ -116,7 +116,7 @@ describe('Codex inventory', () => {
 })
 
 describe('the board for a Codex pane', () => {
-  test('snapshot: header from the rollout (no cost), curve per request, cache of the last turn, AGENTS.md list; no Medir', async () => {
+  test('snapshot: curve per request, cache of the last turn, AGENTS.md list; no header (tetherd\'s), no Medir', async () => {
     const { home } = codexHomeWithRollout()
     const cwd = join(dir, 'proj')
     mkdirSync(join(cwd, '.git'), { recursive: true })
@@ -131,12 +131,7 @@ describe('the board for a Codex pane', () => {
     assert.ok(r.supported)
     assert.equal(r.agent, 'codex')
     assert.equal(r.canMeasure, false)
-    assert.equal(r.live?.model, 'gpt-test')
-    assert.equal(r.live?.effort, 'high')
-    assert.equal(r.live?.windowSize, 258400)
-    assert.equal(r.live?.usedTokens, 25500)
-    assert.ok(Math.abs((r.live?.usedPct ?? 0) - (25500 / 258400) * 100) < 1e-9)
-    assert.equal(r.live?.costUsd, undefined)
+    assert.equal('live' in r, false, 'main translates no header')
     assert.ok(r.transcript && r.transcript !== 'same')
     assert.deepEqual(r.transcript.turns.map(t => t[1]), [21170, 25000])
     assert.equal(r.transcript.cacheHit, 21000 / 25000)

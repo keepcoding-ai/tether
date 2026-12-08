@@ -1,26 +1,11 @@
-// The context extension's channels between its renderer and main sides (the bus `ext:context:<channel>`). Payloads are
+// The context extension's channels between its renderer and main sides (the bus `ext:context:<channel>`): the curve, the
+// folder's inventory and "Medir". The header and the measured composition come from tetherd (wire.ts, daemon.ts). Payloads are
 // small and carry no secret: the inventory view holds names, sizes and token estimates only (hook commands arrive
 // already redacted by src/context/inventory.ts).
 import type { ContextReport } from '../../src/context/context-report.ts'
+import type { ContextComposition } from '../../src/context/composition.ts'
 
 export type { ContextReport }
-
-export interface LiveView {
-  model: string
-  modelId: string
-  effort: string
-  /** 0..100 as the statusline printed it; undefined before the first API response. */
-  usedPct: number | undefined
-  windowSize: number | undefined
-  usedTokens: number | undefined
-  costUsd: number | undefined
-  /** Credits the session spent (soul only), shown where Claude shows its cost. */
-  credits?: number
-  exceeds200k: boolean
-  sessionId: string
-  /** Epoch ms of the statusline write. */
-  at: number
-}
 
 /** One turn, compact: [ts, ctxTokens, cacheRead, cacheCreate, input, output, sidechain(0|1)]. */
 export type TurnRow = readonly [number, number, number, number, number, number, number]
@@ -59,17 +44,9 @@ export interface InventoryView {
   plugins: number
 }
 
-/** A composition measured by the agent itself (soul: one per finished turn), not estimated from the disk. */
-export interface MeasuredView {
-  categories: { name: string; tokens: number; percent: number | undefined; approx: boolean }[]
-  maxTokens: number | undefined
-  memoryFiles: MemoryView[]
-  skills: { name: string; source: string; tokens: number }[]
-  agents: { name: string; source: string; tokens: number }[]
-  mcpTools: { server: string; name: string; tokens: number }[]
-  /** Epoch ms of the measured turn. */
-  at: number
-}
+/** A composition measured by the agent itself (soul, hands: one per finished turn), not estimated from the disk. It comes from
+ * tetherd (extensions/context/daemon.ts), never from main. */
+export type MeasuredView = ContextComposition
 
 export type SnapshotReply =
   | { supported: false; reason: 'not-claude' | 'unknown-slot' }
@@ -79,11 +56,8 @@ export type SnapshotReply =
       agent: string
       /** The board offers "Medir" (only Claude has /context). */
       canMeasure: boolean
-      live: LiveView | undefined
       transcript: TranscriptView | 'same' | undefined
       inventory: InventoryView | 'same' | undefined
-      /** Present when the agent reports its own composition (soul): the board draws it instead of the disk estimate. */
-      measured?: MeasuredView
     }
 
 export type MeasureReply =
@@ -99,9 +73,12 @@ export interface SnapshotRequest {
   invKey?: string
 }
 
+/** `model`: the session's model id as the pad knows it from tetherd's gauge (main falls back on its transcript reader). */
+export interface MeasureRequest { slotId: string; cwd: string; force?: boolean; model?: string }
+
 export interface ContextChannels {
   invoke: {
     snapshot(req: SnapshotRequest): Promise<SnapshotReply>
-    measure(req: { slotId: string; cwd: string; force?: boolean }): Promise<MeasureReply>
+    measure(req: MeasureRequest): Promise<MeasureReply>
   }
 }
