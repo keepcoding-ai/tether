@@ -18,6 +18,7 @@ type Hooks = {
   panelIds(): string[]
   frameOf(slotId: string): string | undefined
   activeId(): string | undefined
+  activate(slotId: string): void
   empties(): Empty[]
   runCommand(id: string): Promise<string>
   connection(): { connected: boolean; pid?: number } | undefined
@@ -116,6 +117,9 @@ test('a tab dropped on a blank frame replaces it: on its content and on its tab 
     await page.waitForFunction(n => window.__tether.empties().filter(e => e.blank).length === n + 1, base)
     await page.waitForSelector(`${BLANK_GROUP} .blank-message`)
     await settled(page, `${BLANK_GROUP} .dv-content-container`)
+    // The halved frame cannot fit both long tabs and its pins: the one used longest ago (a) goes to the "+N". Using it brings it back.
+    await page.evaluate(i => window.__tether.activate(i), a)
+    await page.locator(`${tab(a)}:not(.tab-hidden)`).waitFor()
     await drag(page, await point(page, tab(a)), await point(page, `${BLANK_GROUP} .blank-message`))
     await page.waitForFunction(a => window.__tether.frameOf(a) === 'frame-2', a)
     await page.waitForFunction(n => window.__tether.empties().filter(e => e.blank).length === n, base)
