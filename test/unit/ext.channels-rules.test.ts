@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  agentOwnerOf, bornRoomOf, closeRefusal, deliveryRoleOf, deskChannelId, deskRoomName, endsOwnership, isDeskChannel, isMember, isModerator, isMuted, isPlainDeskRoomName, isRemoved, isRoomName, joinRefusal,
+  agentOwnerOf, bornRoomOf, closeRefusal, deliveryRoleOf, deskChannelId, deskRoomName, endsOwnership, giveRefusal, isDeskChannel, isMember, isModerator, isMuted, isPlainDeskRoomName, isRemoved, isRoomName, joinRefusal,
   joinsByDesk, mayModerate, mayRead, maySay, ownerOf, reopenRefusal, roleIn, sayRefusal, slugOf, USER, type Channel, type Member,
 } from '../../extensions/channels/rules.ts'
 
@@ -167,6 +167,17 @@ describe('channels: joining, closing and reopening', () => {
     assert.equal(reopenRefusal(USER, closedDesk), 'desk')
     assert.equal(reopenRefusal('a1', closedDesk), 'desk')
     assert.equal(reopenRefusal(USER, desk), 'desk', 'open or closed, a desk channel follows its desk')
+  })
+
+  test('give: the owner or the moderator on an open channel; not a member, not a closed one, never a desk channel', () => {
+    assert.equal(giveRefusal('a1', live, 'b2'), undefined)
+    assert.equal(giveRefusal(USER, live, 'b2'), undefined)
+    assert.equal(giveRefusal(USER, live, USER), undefined)
+    assert.equal(giveRefusal('b2', live, 'b2'), 'not-owner')
+    assert.equal(giveRefusal('d4', live, 'd4'), 'not-owner')
+    assert.equal(giveRefusal(USER, closed, 'b2'), 'closed')
+    assert.equal(giveRefusal(USER, desk, 'b2'), 'desk')
+    assert.equal(giveRefusal('a1', desk, 'b2'), 'desk')
   })
 
   test('the desk channel: marked by `desk`, id desk_<deskId>; the desk brings in its panes, except the removed', () => {

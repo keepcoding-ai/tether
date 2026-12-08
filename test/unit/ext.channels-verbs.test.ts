@@ -116,7 +116,7 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
     B = await running('fora-bravo')
     C = await running('fora-bravo')
     D = await running('fora-delta')
-    const names = ['list', 'create', 'members', 'read', 'close', 'reopen', 'join', 'leave', 'remove', 'mute', 'unmute', 'say', 'react', 'poll', 'vote', 'poll-close', 'rename']
+    const names = ['list', 'create', 'members', 'read', 'close', 'reopen', 'join', 'leave', 'remove', 'mute', 'unmute', 'say', 'react', 'poll', 'vote', 'poll-close', 'rename', 'give']
     assert.deepEqual(CHANNEL_VERBS.map((v) => v.name), names)
     for (const exit of ['mcp', 'cli'] as const) {
       assert.deepEqual(door.verbs.list(exit).filter((v) => v.verb.ns === 'channels').map((v) => v.verb.name), names, exit)
@@ -327,6 +327,46 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
 
     assert.equal((await call(A, 'close', { canal: id })).isError, undefined)
     assert.equal(codeOf(await call(A, 'rename', { canal: id, name: 'quarto' })), 'closed')
+  })
+
+  test('give: the owner gives to a member or to an outsider (it joins), the person takes it back, one line, same owner changes nothing; refusals; on disk', async () => {
+    const id = data(await call(A, 'create', { name: 'doacao', members: [B] })).channel.id
+    const lastSeq = async (): Promise<number> => data(await call(A, 'read', { canal: id })).lines.at(-1).seq
+    assert.equal(codeOf(await call(B, 'give', { canal: id, to: B })), 'not-owner')
+    assert.equal(codeOf(await call(A, 'give', { canal: id, to: 'ninguem-aqui' })), 'unknown-agent')
+    const same = await call(A, 'give', { canal: id, to: A })
+    assert.equal(data(same).changed, false)
+    const before = await lastSeq()
+    const r = await cli(A, 'give', { canal: 'doacao', to: B })
+    assert.equal(r.isError, undefined, r.text)
+    assert.equal(data(r).changed, true)
+    assert.equal(ch.store.get(id)!.owner.kind === 'agent' && ch.store.get(id)!.owner.id, B)
+    assert.ok(await lastSeq() > before, 'one owner-changed line')
+    assert.deepEqual(data(await call(A, 'read', { canal: id })).lines.at(-1).event, { type: 'owner-changed', who: B, by: A })
+    assert.equal(codeOf(await call(A, 'give', { canal: id, to: C })), 'not-owner', 'the old owner is a plain member now')
+    // The new owner gives to an outsider: it joins in the same act.
+    assert.equal(ch.store.get(id)!.members[C], undefined)
+    assert.equal((await call(B, 'give', { canal: id, to: C })).isError, undefined)
+    assert.ok(ch.store.get(id)!.members[C], 'joined')
+    // The person takes it back, then gives to one who had given it up: ownerEnded cleared.
+    const back = await ch.give(USER, id, USER)
+    assert.ok(back.ok && back.changed)
+    assert.equal((await ch.give(USER, id, USER)).ok && true, true)
+    assert.equal(ch.store.get(id)!.owner.kind, 'user')
+    await ch.store.setOwner(id, { kind: 'agent', id: A, name: 'fora-dona' })
+    await ch.leave(A, id)
+    assert.ok(ch.store.get(id)!.ownerEnded, 'gave it up by leaving')
+    const again = await ch.give(USER, id, A)
+    assert.ok(again.ok && again.changed)
+    assert.equal(ch.store.get(id)!.ownerEnded, undefined)
+    assert.equal((await openStore(fsIo, home)).get(id)!.owner.kind, 'agent')
+    assert.equal((await call(A, 'close', { canal: id })).isError, undefined)
+    assert.equal(codeOf(await call(A, 'give', { canal: id, to: B })), 'closed')
+    // A desk channel is never given by hand.
+    const made = await ch.store.create({ name: 'mesa-y', owner: { kind: 'agent', id: A, name: 'fora-dona' }, createdBy: A, desk: 'dy' })
+    assert.ok(made.ok)
+    await ch.store.join(made.channel.id, A, 'fora-dona', 'desk')
+    assert.equal(codeOf(await call(A, 'give', { canal: made.channel.id, to: B })), 'desk')
   })
 
   test('proven: false runs and leaves marked; the CLI exit gives the same as the MCP exit', async () => {
