@@ -140,6 +140,13 @@ export interface ChannelStore {
   share(id: ChannelId, agent: AgentId, lo: number, hi: number): Promise<Done<{ channel: Channel }>>
   /** What was shared with `agent` was delivered: it goes from memory; `flush` writes it. */
   clearShared(id: ChannelId, agent: AgentId): void
+  /**
+   * `agent` is owed a return it could not get now (its pane stopped, or it is out of a reservation): `gap` (when given) is set
+   * as `Member.gap`, `notice` and `results` join `Member.owed`. One index write.
+   */
+  owe(id: ChannelId, agent: AgentId, o: { notice?: 'undeafen' | 'unreserve'; results?: readonly number[]; gap?: { since: string; until: string } }): Promise<Done<{ channel: Channel }>>
+  /** What `agent` was owed was delivered: it goes from memory; `flush` writes it. */
+  clearOwed(id: ChannelId, agent: AgentId): void
   /** Closing ends a reserved conversation that lasts (as `unreserve`, in the same index write); `back` as `unreserve`'s. */
   close(id: ChannelId, by: Who): Promise<Done<{ channel: Channel; changed: boolean; back?: AgentId[] }>>
   /** `name-taken` when another open channel has the name meanwhile. */
@@ -707,11 +714,34 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     async holdResult(id, agent, line) {
       const ch = need(id)
       if (!ch) return failure('unknown-channel')
-      const d = Object.hasOwn(ch.members, agent) ? ch.members[agent]!.deafened : undefined
-      if (!d) return { ok: true, channel: ch }
-      d.results = [...(d.results ?? []).filter((s) => s !== line), line]
+      const m = Object.hasOwn(ch.members, agent) ? ch.members[agent] : undefined
+      if (!m) return { ok: true, channel: ch }
+      // Deafened: kept there until it is called back; out of a reservation: kept in what it is owed on return.
+      if (m.deafened) m.deafened.results = [...(m.deafened.results ?? []).filter((s) => s !== line), line]
+      else m.owed = { ...m.owed, results: [...(m.owed?.results ?? []).filter((s) => s !== line), line] }
       await persist()
       return { ok: true, channel: ch }
+    },
+
+    async owe(id, agent, o) {
+      const ch = need(id)
+      if (!ch) return failure('unknown-channel')
+      const m = Object.hasOwn(ch.members, agent) ? ch.members[agent] : undefined
+      if (!m) return { ok: true, channel: ch }
+      if (o.gap) m.gap = { ...o.gap }
+      const results = [...new Set([...(m.owed?.results ?? []), ...(o.results ?? [])])]
+      const notice = o.notice ?? m.owed?.notice
+      m.owed = { ...(notice ? { notice } : {}), ...(results.length ? { results } : {}) }
+      await persist()
+      return { ok: true, channel: ch }
+    },
+
+    clearOwed(id, agent) {
+      const members = channels.get(id)?.members
+      if (members && Object.hasOwn(members, agent) && members[agent]!.owed) {
+        delete members[agent]!.owed
+        dirty = true
+      }
     },
 
     async unask(id, agent, seqs) {

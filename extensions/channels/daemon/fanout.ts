@@ -593,6 +593,34 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     return sent
   }
 
+  /**
+   * Delivers what `agent` was owed on return (`Member.owed`): only while it hears and runs, else it stays owed. The return notice
+   * with the gap first, then the results of its polls that closed while it was out (the gap riding on the first when there is no
+   * notice). Inside the lane. Returns how many went.
+   */
+  async function deliverOwed(ch: Channel, agent: AgentId): Promise<number> {
+    const owed = Object.hasOwn(ch.members, agent) ? ch.members[agent]!.owed : undefined
+    if (!owed || !hears(ch, agent) || isAway(agent)) return 0
+    store.clearOwed(ch.id, agent)
+    let sent = 0
+    const g = ch.members[agent]!.gap
+    if (owed.notice && g) {
+      const gap = gapText(g.since, g.until)
+      const body = owed.notice === 'undeafen' ? undeafenedNotice(ch.name, gap, false) : unreservedLine(ch.name, moderatorName())
+      if (await send(agent, { ...noticeOf(ch, body), gap })) { store.clearGap(ch.id, agent); sent++ }
+    }
+    for (const seq of owed.results ?? []) {
+      const [l] = await store.peek(ch.id, seq, seq)
+      if (l?.seq !== seq || !l.result) continue
+      const msg = resultNotice(ch, l, l.result)
+      const gone = withGap(agent, ch, msg)
+      const r = await send(agent, msg)
+      if (r) { gone?.(); sent++ }
+    }
+    await store.flush()
+    return sent
+  }
+
   async function deliverLine(agent: AgentId, ch: Channel, line: Line, tail?: () => Promise<Line[]>): Promise<LineReceipt> {
     if (isAway(agent)) { remember(agent, ch.id, line); return 'away' }
     const key = keyOf(agent, ch.id)
@@ -813,6 +841,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     // A deafened author gets it when it hears again (`undeafen`), kept in its `deafened.results`.
     if (p.author.id !== USER && how.closer?.id !== p.author.id) {
       if (isDeafened(ch, p.author.id)) await store.holdResult(ch.id, p.author.id, line.seq)
+      // Out of a reserved conversation: held the same way, delivered when the reservation ends.
+      else if (isMember(ch, p.author.id) && !hears(ch, p.author.id)) await store.holdResult(ch.id, p.author.id, line.seq)
       else if (hears(ch, p.author.id) && await sees(ch, p.author.id, p.seq)) await send(p.author.id, resultNotice(ch, line, result))
     }
     return { line, result }
@@ -1495,10 +1525,15 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         emitChannel(ch)
         const gap = gapText(done.was.since, new Date())
         // First the gap (the next delivery it gets says it), then what it is owed: its polls' results, the open polls' requests.
-        if (!isAway(agent)) await send(agent, { ...noticeOf(ch, undeafenedNotice(ch.name, gap, opts?.fromAfar === true)), gap })
-        for (const seq of done.was.results ?? []) {
-          const [l] = await store.peek(id, seq, seq)
-          if (l?.seq === seq && l.result) await send(agent, resultNotice(ch, l, l.result))
+        if (isAway(agent)) {
+          // Its pane is stopped: the notice and the results it held wait in what it is owed, until it runs again (`spawned`).
+          await store.owe(id, agent, { notice: 'undeafen', results: done.was.results ?? [], gap: { since: done.was.since, until: new Date().toISOString() } })
+        } else {
+          await send(agent, { ...noticeOf(ch, undeafenedNotice(ch.name, gap, opts?.fromAfar === true)), gap })
+          for (const seq of done.was.results ?? []) {
+            const [l] = await store.peek(id, seq, seq)
+            if (l?.seq === seq && l.result) await send(agent, resultNotice(ch, l, l.result))
+          }
         }
         for (const p of openPolls(ch)) await ask(ch, p, [agent])
         await deliverShares(ch, agent)
@@ -1544,8 +1579,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const line = await notice(ch, unreservedLine(ch.name, moderatorName()), 'unreserve', undefined, who)
         emitChannel(ch)
         for (const p of openPolls(ch)) await ask(ch, p, done.back)
-        // What was shared with them meanwhile goes now, the gap riding on the first.
-        for (const agent of done.back) await deliverShares(ch, agent)
+        // One whose pane is stopped gets its return notice when it runs again; the others get what they are owed (the results
+        // of their polls) now, and what was shared with them meanwhile, the gap riding on the first.
+        for (const agent of done.back) if (isAway(agent)) await store.owe(id, agent, { notice: 'unreserve' })
+        for (const agent of done.back) { await deliverOwed(ch, agent); await deliverShares(ch, agent) }
         return { ok: true as const, channel: ch, changed: true, line }
       })
     },
@@ -1582,7 +1619,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         emitChannel(ch)
         await fanout(ch, line, who === USER ? undefined : who)
         // Closing ended a reserved conversation: what was shared meanwhile with who was out goes now.
-        for (const agent of done.back ?? []) await deliverShares(ch, agent)
+        for (const agent of done.back ?? []) if (isAway(agent)) await store.owe(id, agent, { notice: 'unreserve' })
+        for (const agent of done.back ?? []) { await deliverOwed(ch, agent); await deliverShares(ch, agent) }
         return { ok: true as const, channel: ch, line }
       })
     },
@@ -1650,6 +1688,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     },
 
     async spawned(agent) {
+      // What it was owed on return (the notice with the gap, the results of its polls) goes first.
+      await Promise.all(store.channelsOf(agent).filter((c) => c.members[agent]?.owed)
+        .map((c) => lane(c.id, async () => { await deliverOwed(c, agent) })))
       // What the person shared with it while it did not run goes now.
       await Promise.all(store.channelsOf(agent).filter((c) => c.members[agent]?.shared?.length)
         .map((c) => lane(c.id, async () => { await deliverShares(c, agent) })))

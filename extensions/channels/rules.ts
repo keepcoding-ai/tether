@@ -129,6 +129,13 @@ export interface Member {
    * windows themselves are already in audience.json: this only says what it is still owed to be told. Absent: none.
    */
   shared?: Span[]
+  /**
+   * What it is owed on return and could not get when it was due because its pane did not run (undeafened, the reserved
+   * conversation ended) or it was out (the result of a poll of its own that closed while it was out of a reserved conversation).
+   * `notice`: the return notice, riding the gap in `gap`; `results`: the close lines (seq) of its polls. Delivered when it hears
+   * and runs (`spawned`, or the end of the reservation), then gone. Absent: none.
+   */
+  owed?: { notice?: 'undeafen' | 'unreserve'; results?: number[] }
 }
 
 /** Where a member's read cursor stands (the page's `readers` and the `read` event's `reads` are lists of these). */
