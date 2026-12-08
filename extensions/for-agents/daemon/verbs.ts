@@ -19,6 +19,7 @@ import type { OwnershipStore } from './ownership.ts'
 import { answerVerb } from './verbs/answer.ts'
 import { closeVerb } from './verbs/close.ts'
 import { commandVerb, PendingCommands } from './verbs/command.ts'
+import { compactVerb } from './verbs/compact.ts'
 import { failOf, type VerbApi, type VerbDef, type VerbDeps } from './verbs/common.ts'
 import { giveVerb } from './verbs/give.ts'
 import { hibernateVerb, SleepBridge } from './verbs/hibernate.ts'
@@ -41,10 +42,10 @@ import { wakeVerb } from './verbs/wake.ts'
 /** What the verbs need of the extension's wiring (the `store` and `gate` of `wire`). */
 export interface VerbsWiring { store: OwnershipStore; gate: WriteGate }
 
-/** The contract's table 3.1, in order; computer after restart; hibernate, suspend, wake and move after it. */
+/** The contract's table 3.1, in order; computer after restart; hibernate, suspend, wake and move after it; compact after context. */
 export const AGENT_VERBS: readonly VerbDef[] = [
   listVerb, openVerb, sendVerb, interruptVerb, readScreenVerb, lastAnswerVerb, answerVerb, commandVerb,
-  typeVerb, keysVerb, closeVerb, restartVerb, computerVerb, hibernateVerb, suspendVerb, wakeVerb, moveVerb, giveVerb, revokeVerb, contextVerb,
+  typeVerb, keysVerb, closeVerb, restartVerb, computerVerb, hibernateVerb, suspendVerb, wakeVerb, moveVerb, giveVerb, revokeVerb, contextVerb, compactVerb,
 ]
 
 export const INSTRUCTIONS = [
@@ -53,6 +54,7 @@ export const INSTRUCTIONS = [
   '`agents hibernate` puts one of your panes, or a desk of yours (`desk`), to sleep as the person does (the processes stop and do not start with the tether); `agents wake` brings them back; `agents list` marks what sleeps with `asleep`.',
   '`agents suspend` stops one of your panes to save resources but, unlike hibernate, the pane comes back on its own when anything uses it (a send, a read, the person); hibernate only returns with `agents wake`. `agents list` marks it `suspended`. A pane the person marked "Não suspender" shows `noSuspend` in `agents list` and `agents suspend` refuses it with `no-suspend` (only the person lifts the mark; hibernate is still allowed).',
   '`agents context` tells how full the context window of your own pane (or of a pane of yours) is: `usedPercent` is used over the whole window; when `discrepancy` is set, go by the larger of it and `engineReported`.',
+  '`agents compact` compacts the conversation of your own pane (no `guia`; deferred to the end of your turn, and `agents context` shows `pendingCompact: true` until then) or of a pane you command, with the engine\'s own command; `file` names a file the summary must retain and `instructions` what else to keep (codex compacts only bare: `unsupported-instructions`). Measure with `agents context` first.',
   '`agents move` takes one of your panes to another desk of yours; it restarts and wakes nothing.',
   'What happens in your panes reaches you as <channel source="tether" origin="for-agents" ...>. The person sees everything and may take any pane back at any time; an act on a pane she holds answers `with-user`.',
 ].join('\n')
