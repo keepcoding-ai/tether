@@ -12,7 +12,10 @@
 // time, the one on screen (the pad's cache answers a capture seen before), playing included; one timer while playing, none in
 // Carrossel, and it stops when the pad hides (setVisible) or the replay closes; the step list is a fixed-height window over the
 // steps (resource-pad-rules.ts windowOf), its height from the ResizeObserver's entry, its scrollTop read inside its own scroll
-// event; the progress bar's width is read only inside a click on it. The listeners on the pad's element (the keys) and the
+// event; the progress bar's width is read only inside a click on it. The picture is the step's thumbnail while it is shown
+// small; shown large (the quick view, or wider than session-rules.ts REPLAY_ORIGINAL_ABOVE device pixels by the stage's
+// ResizeObserver entry) the step's original is asked, decoded off screen and swapped in (the thumbnail stays until then; a
+// missing original keeps it, silently). The listeners on the pad's element (the keys) and the
 // observer leave with dispose().
 import { icon } from '../../app/renderer/icons.ts'
 import { windowOf } from '../../app/renderer/resource-pad-rules.ts'
@@ -20,7 +23,7 @@ import type { JournalEntry, LogPage } from './journal.ts'
 import { whenText } from './pad-rules.ts'
 import {
   actionsText, clampStep, durationText, failuresText, frameName, framesOf, itemWords, markOf, nextSpeed, outcomeOf, type ReplayItem,
-  replayItems, resultWords, scrollToShow, type Speed, speedText, stepForKey, stepMsAt,
+  replayItems, resultWords, scrollToShow, type Speed, speedText, stepForKey, stepMsAt, wantsOriginal,
 } from './session-rules.ts'
 
 export const REPLAY_ROW = 32
@@ -65,6 +68,10 @@ export interface ReplayDeps {
   cachedShot(name: string): string | undefined
   /** Asks one capture (deduplicated and cached by the pad). */
   askShot(name: string): Promise<string | undefined>
+  /** The native-size original of a capture already known to the pad: its URL, null (none: never kept or removed), undefined (not asked yet). */
+  cachedOriginal?(name: string): string | null | undefined
+  /** Asks one capture's original (deduplicated and cached by the pad); undefined when there is none. */
+  askOriginal?(name: string): Promise<string | undefined>
   /** The agent's name and the session's numbers, for the line under the player. */
   summary: { agent: string; actions: number; failures: number; durationMs: number; lease?: string }
   /** "Exportar sessão" of this session. */
@@ -102,6 +109,8 @@ export interface ReplayTestView {
   speed: string
   frame: string
   frameLoaded: boolean
+  /** Which picture of the step is on screen: its thumbnail, its original, or none. */
+  src: 'thumb' | 'original' | ''
   words: string
   result: string
   time: string
@@ -156,6 +165,9 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
   let speed: Speed = 1
   let stageH = loadReplayHeight()
   let wantStep = deps.startStep
+  let shownSrc: 'thumb' | 'original' | '' = ''
+  let stageBox: { w: number; h: number } | undefined
+  let ratio: number | undefined
 
   // ── DOM ──
   const root = el('div', deps.large ? 'cu-replay is-large' : 'cu-replay')
@@ -167,7 +179,11 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
   const img = el('img', 'cu-rp-frame')
   img.alt = 'Tela depois desta ação'
   img.decoding = 'async'
-  img.addEventListener('load', () => { if (img.naturalHeight > 0) pic.style.setProperty('--cu-rp-ar', String(img.naturalWidth / img.naturalHeight)) })
+  img.addEventListener('load', () => {
+    if (img.naturalHeight <= 0) return
+    const ar = img.naturalWidth / img.naturalHeight
+    if (ar !== ratio) { ratio = ar; pic.style.setProperty('--cu-rp-ar', String(ar)) }
+  })
   const mark = el('span', 'cu-rp-mark')
   mark.hidden = true
   pic.append(img, mark)
@@ -287,11 +303,14 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
   list.addEventListener('scroll', onScroll, { passive: true })
   const resize = new ResizeObserver(es => {
     for (const e of es) {
-      const h = e.contentRect.height
-      if (h > 0 && h !== listViewport) { listViewport = h; schedule() }
+      const { width: w, height: h } = e.contentRect
+      if (e.target === stage) {
+        if (w > 0 && h > 0 && (w !== stageBox?.w || h !== stageBox?.h)) { stageBox = { w, h }; upgrade() }
+      } else if (h > 0 && h !== listViewport) { listViewport = h; schedule() }
     }
   })
   resize.observe(list)
+  resize.observe(stage)
 
   // ── A step ──
   function setEnabled(): void {
@@ -309,22 +328,30 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
       if (name === undefined) {
         pic.hidden = true
         img.removeAttribute('src')
+        shownSrc = ''
         noFrame.textContent = REPLAY_NO_FRAME
         noFrame.hidden = false
       } else {
-        const url = deps.cachedShot(name)
-        if (url) { img.src = url; pic.hidden = false; noFrame.hidden = true; stage.classList.remove('is-loading') } else {
+        const original = wants() ? deps.cachedOriginal?.(name) : undefined
+        const url = original || deps.cachedShot(name)
+        if (url) {
+          img.src = url
+          shownSrc = original ? 'original' : 'thumb'
+          pic.hidden = false; noFrame.hidden = true; stage.classList.remove('is-loading')
+        } else {
           // The screen before stays (dimmed) until this one arrives: no blank between two steps.
           stage.classList.add('is-loading')
           void deps.askShot(name).then(u => {
-            if (disposed || shownFrame !== name) return
+            if (disposed || shownFrame !== name || shownSrc === 'original') return
             stage.classList.remove('is-loading')
             if (!u) { pic.hidden = true; noFrame.textContent = REPLAY_NO_FRAME; noFrame.hidden = false; return }
             img.src = u
+            shownSrc = 'thumb'
             pic.hidden = false
             noFrame.hidden = true
           })
         }
+        upgrade()
       }
     }
     // The point: the step's own aim, on the rectangle the shown capture covers.
@@ -337,6 +364,30 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
       mark.style.top = `${m.top}%`
       mark.classList.toggle('is-failed', outcomeOf(e!) !== 'ok')
     }
+  }
+  /** Whether the picture is shown large enough for the original (devicePixelRatio is a plain read, no layout). */
+  function wants(): boolean { return wantsOriginal(stageBox, ratio, window.devicePixelRatio || 1, !!deps.large) }
+  /**
+   * The step's original in place of its thumbnail, when it is shown large: asked once, decoded off screen, then swapped in
+   * (no blank, no flash); none (an older record, removed by the caps) keeps the thumbnail. Only the step on screen is asked.
+   */
+  function upgrade(): void {
+    const name = shownFrame
+    if (name === undefined || shownSrc === 'original' || !deps.askOriginal || !wants()) return
+    const known = deps.cachedOriginal?.(name)
+    if (known === null) return
+    const swap = (u: string): void => {
+      if (disposed || shownFrame !== name || shownSrc === 'original') return
+      img.src = u
+      shownSrc = 'original'
+      pic.hidden = false; noFrame.hidden = true; stage.classList.remove('is-loading')
+    }
+    void (known !== undefined ? Promise.resolve<string | undefined>(known) : deps.askOriginal(name)).then(u => {
+      if (!u || disposed || shownFrame !== name) return
+      const pre = new Image()
+      pre.src = u
+      pre.decode().then(() => swap(u), () => { /* not decodable: the thumbnail stays */ })
+    })
   }
   function go(to: number): void {
     if (loading || items.length === 0) return
@@ -492,7 +543,7 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
         loading, count: items.length, entries: entries.length, step, position: pos.textContent ?? '', mode: playing ? 'playing' : 'carousel',
         stageHeight: stageH, grip: grip.isConnected, expand: expand.isConnected, large: !!deps.large,
         arrows: !prev.hidden && prev.isConnected && getComputedStyle(prev).display !== 'none', speed: speedBtn.textContent ?? '',
-        frame: shownFrame ?? '', frameLoaded: !pic.hidden && img.complete && img.naturalWidth > 0,
+        frame: shownFrame ?? '', frameLoaded: !pic.hidden && img.complete && img.naturalWidth > 0, src: pic.hidden ? '' : shownSrc,
         words: capWords.textContent ?? '', result: capResult.textContent ?? '', time: capTime.textContent ?? '', outcome: e ? (cap.dataset.outcome ?? '') : '',
         mark: mark.hidden ? null : { left: parseFloat(mark.style.left), top: parseFloat(mark.style.top), failed: mark.classList.contains('is-failed') },
         progress: parseFloat(fill.style.width) || 0,

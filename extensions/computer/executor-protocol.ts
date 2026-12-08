@@ -67,6 +67,8 @@ export interface ScreenshotArgs {
   data?: boolean
   /** Also return `thumb`: a small JPEG (longest side this many pixels) of the delivered image, marks included. */
   thumb?: number
+  /** Also return `original`: a PNG of the capture at its native size (srcWidth × srcHeight), before scaling and marks. */
+  original?: boolean
 }
 
 /** The executor's answer to `screenshot`. */
@@ -89,6 +91,8 @@ export interface ScreenshotResult {
   base64: string | null
   /** Base64 of the small JPEG asked with `thumb` (null or absent otherwise). */
   thumb?: string | null
+  /** Base64 of the native-size PNG asked with `original` (null or absent otherwise). Never sent to the agent. */
+  original?: string | null
 }
 
 /**

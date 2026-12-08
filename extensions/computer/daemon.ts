@@ -70,7 +70,12 @@ export function wireControl(api: Pick<TetherDaemon, 'events' | 'requests' | 'slo
     }),
     api.requests.handle(REQUEST_SHOT, async args => {
       const a = asRecord(args)
-      const base64 = await journal.shot(slotIdArg(a), typeof a.name === 'string' ? a.name : '')
+      const name = typeof a.name === 'string' ? a.name : ''
+      if (a.original === true) {
+        const o = await journal.original(slotIdArg(a), name)
+        return o === undefined ? null : { mime: 'image/png', base64: o.base64, path: o.path }
+      }
+      const base64 = await journal.shot(slotIdArg(a), name)
       return base64 === undefined ? null : { mime: 'image/jpeg', base64 }
     }),
   ]

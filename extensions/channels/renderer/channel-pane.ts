@@ -11,6 +11,7 @@
 import type { ContextMenuEntry, ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { ChannelFrame, ChannelHost, ChannelTabApi, HostBar, HostDisposable } from './host.ts'
+import { MEMBER_ACT_OF_ROW, MEMBER_SURFACE_ID, MEMBER_SURFACE_LABEL, memberSurface } from './member-menu.ts'
 import { SPEECH_SURFACE_ID, SPEECH_SURFACE_LABEL, speechRows, speechSurface, type SpeechMenuInput } from './speech-menu.ts'
 import { detectUrlLinks, linkTargetOfUrl, type LinkTarget } from '../../../app/shared/links.ts'
 import { cachedPathResolver, candidateOnDisk, MAX_PATHS_PER_SPEECH, pathCandidates, pathTarget } from './speech-paths.ts'
@@ -51,7 +52,7 @@ import type { ExitPlan } from './find-rules.ts'
 import { filterPins, groupByDay, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, jumpPill, speechAsMarkdown } from './reading-rules.ts'
 import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, type Quote } from './speech-refs.ts'
-import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry } from './texts.ts'
+import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, memberBarEntries, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry } from './texts.ts'
 import type { EmbeddedChannel, EmbedOptions } from './embed.ts'
 import {
   agentLinkOf, applyLine, applyPage, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
@@ -76,6 +77,8 @@ const JOIN_FOCUS_MS = 60_000
 
 /** How long the short notice of a refused reaction stays. */
 const TOAST_MS = 6000
+/** How long "Desfazer" stays after a member is taken out. */
+const UNDO_MS = 5000
 /** The most older pages fetched to reach a speech named by an address or a quote (PAGE_SIZE lines each). */
 const REVEAL_PAGES_MAX = 40
 /** Reaction lines heard before the first page came (more than this are dropped: the page brings the sums). */
@@ -365,6 +368,11 @@ export function createChannelViews(host: ChannelHost) {
     private readonly hb = el('div', 'ch-hb')
     /** The app's action bar on the speech surface (in `hb`): one for the pane, drawn again when the speech under it changes. Absent in a host with no bar. */
     private speechBar: HostBar | undefined
+    /**
+     * The members' action bars (the member surface: Calar and Tirar pinned until the person says otherwise), one per member, kept across
+     * redraws of the list: a bar is rebuilt only when what its rows depend on changed (`sig`), and the holder is what moves into each new row.
+     */
+    private readonly memberBars = new Map<string, { holder: HTMLElement; bar: HostBar; m: MemberRow; sig: string }>()
     /** What the bar was last drawn for (the speech, what the person gave, the pin, the amend): the same again draws nothing. */
     private barSig = ''
     /** The lowest `seq` the pages asked cover: the cursor of the older page when a whole page is reactions (no line to read it from). */
@@ -731,6 +739,8 @@ export function createChannelViews(host: ChannelHost) {
       this.composer.dispose()
       this.find.dispose()
       this.speechBar?.dispose()
+      for (const b of this.memberBars.values()) b.bar.dispose()
+      this.memberBars.clear()
       this.overlays?.disconnect()
       for (const s of this.subs) s.dispose()
       this.memberListeners.clear()
@@ -3241,7 +3251,27 @@ export function createChannelViews(host: ChannelHost) {
     /** A gesture on a member (the commands ask the consequence in their dialog). Taking someone out may leave the list empty: the focus then goes to the accent. */
     private memberAct(act: 'mute' | 'unmute' | 'remove', agent: string): void {
       if (act === 'remove') this.joinFocusUntil = Date.now() + JOIN_FOCUS_MS
-      void host.run(CMD[act], { channel: this.channelId, agent })
+      const owner = this.answer?.channel.owner.kind === 'agent' && this.answer.channel.owner.id === agent
+      // Taking the owner out keeps the command's dialog (it tells that he gives up the channel); every other gesture acts at once.
+      if (act === 'remove' && owner) { void host.run(CMD.remove, { channel: this.channelId, agent }); return }
+      if (act === 'remove') { void this.removeMember(agent); return }
+      void host.run(CMD[act], { channel: this.channelId, agent, confirmed: true })
+    }
+
+    /** Takes a member out at once and offers to put it back ("Desfazer" calls it again, as the daemon's own `join`). */
+    private async removeMember(agent: string): Promise<void> {
+      const name = this.answer?.members.find(x => x.id === agent)?.name ?? agent
+      try {
+        await this.ask('remove', { agent })
+      } catch (e) {
+        void host.ask(failedDialog('Tirar agente', (e as { code?: string }).code ?? 'unknown', e instanceof Error ? e.message : undefined)).catch(() => undefined)
+        return
+      }
+      if (this.disposed) return
+      host.toast?.({
+        text: `${name} saiu de #${this.answer?.channel.name ?? this.channelId}`, ms: UNDO_MS,
+        action: { label: 'Desfazer', run: () => { void this.ask('join', { agent }).catch(() => this.toast(PANE_TEXT.undoFailed(name))) } },
+      })
     }
 
     // ---------- the focus around a member's gestures (G9) ----------
@@ -3295,7 +3325,7 @@ export function createChannelViews(host: ChannelHost) {
     private openMemberMenu(m: MemberRow, x: number, y: number, act = 'more'): void {
       this.markReturn(m.id, act)
       this.side.querySelector(`.ch-mrow[data-member="${CSS.escape(m.id)}"] .ch-mmore`)?.setAttribute('aria-expanded', 'true')
-      this.showAgentMenu(m.id, memberMenu({ name: m.name, owner: m.crown, muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk }), x, y, m)
+      this.showAgentMenu(m.id, memberMenu({ name: m.name, owner: m.crown, muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk }), x, y, m, act !== 'more')
     }
 
     /**
@@ -3307,7 +3337,7 @@ export function createChannelViews(host: ChannelHost) {
       this.showAgentMenu(id, m ? memberMenu({ name: m.name, owner: m.crown, muted: m.muted, fromDesk: m.fromDesk, noDesk: m.noDesk }) : agentNameMenu(name, noDesk(id)), x, y, m)
     }
 
-    private showAgentMenu(id: string, entries: MemberMenuEntry[], x: number, y: number, m?: MemberRow): void {
+    private showAgentMenu(id: string, entries: MemberMenuEntry[], x: number, y: number, m?: MemberRow, strip = true): void {
       const run: Record<string, () => void> = {
         go: () => (noDesk(id) ? host.peek(id) : host.follow(linkTargetOfUrl(agentLinkOf(id) ?? ''))),
         peek: () => host.peek(id),
@@ -3328,9 +3358,61 @@ export function createChannelViews(host: ChannelHost) {
       const rows: ContextMenuRow[] = kept.flatMap((e): ContextMenuRow[] =>
         e === 'sep' || 'heading' in e ? [e]
           : e.id === 'identity' ? identity()
-            : [{ id: MEMBER_MENU_ROW_ID[e.id], icon: e.icon, label: e.label, run: run[e.id]!, ...(e.hint ? { hint: e.hint } : {}), ...(e.danger ? { danger: true } : {}) }])
+            : [{ id: MEMBER_MENU_ROW_ID[e.id], icon: e.icon, label: e.label, run: run[e.id]!, ...(e.hint ? { hint: e.hint } : {}), ...(e.danger ? { danger: true } : {}), ...(e.pin ? { pin: e.pin } : {}) }])
       // The menu takes headings (the core's `fromExtMenu`); only its declared parameter type leaves them out.
-      host.menu(x, y, rows as ContextMenuEntry[])
+      // A member's menu is the member surface (its pins are the bar's); the name of someone who left has no marks.
+      host.menu(x, y, rows as ContextMenuEntry[], undefined, m && host.actionBar ? memberSurface(strip) : undefined)
+    }
+
+    /**
+     * The action bar of a member's row, kept across redraws (its holder moves into the new row). Absent where the host has no bar.
+     * It is drawn again only when what its rows depend on changed; the pins themselves follow the person's marks by the core's own
+     * per-surface notice (a bar out of view only marks itself old).
+     */
+    private memberBarOf(m: MemberRow): { holder: HTMLElement } | undefined {
+      if (!host.actionBar) return undefined
+      const sig = `${m.name}|${m.crown}|${m.muted}|${m.fromDesk}|${m.noDesk}`
+      const held = this.memberBars.get(m.id)
+      if (held) {
+        held.m = m
+        if (held.sig !== sig) { held.sig = sig; held.bar.refresh() }
+        return held
+      }
+      const holder = el('span', 'ch-mbar')
+      const rec = { holder, m, sig, bar: undefined as unknown as HostBar }
+      const runOf = (id: string): (() => void) => {
+        const cur = (): MemberRow => rec.m
+        if (id === 'talk') return () => this.composer.address(cur().name)
+        if (id === 'remove') return () => { this.markReturn(cur().id, 'remove'); this.memberAct('remove', cur().id) }
+        return () => { this.markReturn(cur().id, 'mute'); this.memberAct(cur().muted ? 'unmute' : 'mute', cur().id) }
+      }
+      const bar = host.actionBar({
+        surface: { id: MEMBER_SURFACE_ID, label: MEMBER_SURFACE_LABEL },
+        label: PANE_TEXT.memberBar(m.name),
+        moreLabel: PANE_TEXT.memberMore(m.name),
+        moreClass: 'ch-mmore',
+        entries: () => memberBarEntries({ name: rec.m.name, owner: rec.m.crown, muted: rec.m.muted, fromDesk: rec.m.fromDesk, noDesk: rec.m.noDesk }).map(e => {
+          const row = e as Exclude<MemberMenuEntry, 'sep' | { heading: string }>
+          return { id: MEMBER_MENU_ROW_ID[row.id], icon: row.icon, label: row.label, tip: PANE_TEXT.on(row.label, rec.m.name), run: runOf(row.id), ...(row.danger ? { danger: true } : {}), ...(row.pin ? { pin: row.pin } : {}) }
+        }),
+        openMenu: (x, y, _opener, rows) => { void rows; this.openMemberMenu(rec.m, x, y, 'more') },
+        // The stops the pane and its tests know a member's buttons by: `data-act`, and the name of the member on each (an icon has no text).
+        onRefresh: () => stamp(),
+      })
+      function stamp(): void {
+          for (const b of holder.querySelectorAll<HTMLElement>('button.ab-act')) {
+            const act = b.classList.contains('ab-more') ? 'more' : MEMBER_ACT_OF_ROW[b.dataset.id ?? ''] ?? ''
+            if (act === '') continue
+            b.dataset.act = act === 'mute' && rec.m.muted ? 'unmute' : act
+            if (act !== 'more') b.setAttribute('aria-label', PANE_TEXT.on(b.dataset.label ?? '', rec.m.name))
+          }
+      }
+      if (!bar) return undefined
+      rec.bar = bar
+      holder.append(bar.element)
+      stamp()
+      this.memberBars.set(m.id, rec)
+      return rec
     }
 
     private paintMembers(): void {
@@ -3343,6 +3425,7 @@ export function createChannelViews(host: ChannelHost) {
       if (!this.answer) return
       // The emblems are read at each redraw (no observer): a change shows when the list is drawn again.
       const rows = memberRows(this.answer, id => host.personEmblem(id), noDesk)
+      for (const [id, b] of this.memberBars) if (!rows.some(r => r.id === id)) { b.bar.dispose(); this.memberBars.delete(id) }
       const sec = el('div', 'ch-sec')
       sec.append(el('span', '', `Membros · ${rows.length}`))
       // The list proper: the heading above it is not one of its items.
@@ -3367,7 +3450,7 @@ export function createChannelViews(host: ChannelHost) {
         const nrole = el('span', 'ch-nrole')
         if (m.role) nrole.append(el('span', 'ch-role', m.role))
         if (m.muted) {
-          const mute = el('span', 'ch-role mute')
+          const mute = el('span', 'ch-role mute ch-muted-chip')
           mute.append(glyph('speaker-slash'), 'calado')
           nrole.append(mute)
         }
@@ -3385,9 +3468,12 @@ export function createChannelViews(host: ChannelHost) {
           l1.append(warn)
         }
         if (!this.inert() && manages()) {
-          // The owner's row has only the "⋯"; the others show Calar and Tirar on hover and focus, and the "⋯" always.
-          // The command asks the consequence in its dialog (calar, tirar) before it acts.
-          if (!m.crown) {
+          // The member's action bar (the app's, on the member surface): Calar and Tirar are pinned until the person pins or unpins others
+          // (global: the marks are the person's, not the room's), and its "⋯" opens the rest. Both gestures act at once; Tirar offers "Desfazer".
+          // A host with no bar (the remote) keeps the two icons and the "⋯" of its own.
+          const bar = this.memberBarOf(m)
+          if (bar) l1.append(bar.holder)
+          if (!bar && !m.crown) {
             const acts = el('span', 'ch-macts')
             const toggle = m.muted
               ? this.actionBtn('ch-act ch-mact', PANE_TEXT.on(PANE_TEXT.unmute, m.name), 'speaker-high', () => { this.markReturn(m.id, 'unmute'); this.memberAct('unmute', m.id) })
@@ -3398,14 +3484,16 @@ export function createChannelViews(host: ChannelHost) {
             acts.append(toggle, out)
             l1.append(acts)
           }
-          const more = this.actionBtn('ch-act ch-mact ch-mmore', PANE_TEXT.memberMore(m.name), 'dots-three', () => {
-            const r = more.getBoundingClientRect()
+          const more = bar ? undefined : this.actionBtn('ch-act ch-mact ch-mmore', PANE_TEXT.memberMore(m.name), 'dots-three', () => {
+            const r = more!.getBoundingClientRect()
             this.openMemberMenu(m, r.left, r.bottom)
           })
-          more.dataset.act = 'more'
-          more.setAttribute('aria-haspopup', 'menu')
-          more.setAttribute('aria-expanded', 'false')
-          l1.append(more)
+          if (more) {
+            more.dataset.act = 'more'
+            more.setAttribute('aria-haspopup', 'menu')
+            more.setAttribute('aria-expanded', 'false')
+            l1.append(more)
+          }
           row.addEventListener('contextmenu', ev => {
             ev.preventDefault()
             // The keyboard's own menu key already opened it (below): its `contextmenu` event is the same gesture.
@@ -3417,7 +3505,8 @@ export function createChannelViews(host: ChannelHost) {
             if (!(ev.key === 'ContextMenu' || (ev.key === 'F10' && ev.shiftKey))) return
             ev.preventDefault()
             this.keyMenuAt = performance.now()
-            const at = ev.target instanceof HTMLElement && ev.target.getClientRects().length > 0 ? ev.target : more
+            const fallback = more ?? row.querySelector<HTMLElement>('.ch-mmore') ?? row
+            const at = ev.target instanceof HTMLElement && ev.target.getClientRects().length > 0 ? ev.target : fallback
             const r = at.getBoundingClientRect()
             this.openMemberMenu(m, r.left, r.bottom, this.actOf(at))
           })
@@ -3425,7 +3514,7 @@ export function createChannelViews(host: ChannelHost) {
         const l2 = el('div', 'ch-l2')
         if (m.role) l2.append(el('span', 'ch-role', m.role))
         if (m.muted) {
-          const mute = el('span', 'ch-role mute')
+          const mute = el('span', 'ch-role mute ch-muted-chip')
           mute.append(glyph('speaker-slash'), 'calado')
           l2.append(mute)
         }

@@ -74,7 +74,7 @@ export interface ChannelHost {
    */
   manageAfar?(): { close: boolean } | undefined
   /** A passing notice (the core's `ui.toast`). Absent in the remote, which has no such surface: the notice is silent there. */
-  toast?(spec: { text: string; ms?: number }): void
+  toast?(spec: { text: string; ms?: number; action?: { label: string; run(): void } }): void
   /** A request to the channels' daemon half (`history`, `members`, `say`...). */
   request<T>(name: string, args?: Record<string, unknown>): Promise<T>
   /** The daemon half's events (`line`, `channel`, `reaction`, `poll`). */
@@ -165,6 +165,8 @@ export interface HostBarOptions {
   /** The aria-label of the toolbar, and the title of its "⋯". */
   label: string
   moreLabel: string
+  /** Extra class of the bar's "⋯" (the member row keeps `ch-mmore`, the stop its focus returns to). */
+  moreClass?: string
   /** The menu's rows (the bar shows their pins); read again on every `refresh()`. */
   entries(): ContextMenuEntry[]
   /** Opens a menu under `opener`: the whole menu (the "⋯"), or the `rows` of a pinned group. */

@@ -243,27 +243,26 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await page.waitForFunction(id => (document.querySelector(`.ch-pane[data-channel="${id}"]`)?.clientWidth ?? 0) >= 560, hz)
     await pane(hz).locator('.ch-members').waitFor()
     const row = pane(hz).locator(`.ch-mrow[data-member="${a}"]`)
-    // G3: the "⋯" is on the row all the time (no hover needed); Calar and Tirar come with the hover.
+    // The row's action bar: Calar and Tirar are pinned by default and the "⋯" is there; in the wide list they show without hover.
     await page.mouse.move(2, 2)
     assert.equal(await row.locator('.ch-mmore').isVisible(), true)
     assert.equal(await row.locator('.ch-mmore').getAttribute('aria-haspopup'), 'menu')
-    assert.equal(await row.locator('.ch-macts').evaluate(e => getComputedStyle(e).opacity), '0')
+    assert.equal(await row.locator('[data-act="mute"]').isVisible(), true)
+    assert.equal(await row.locator('[data-act="remove"]').isVisible(), true)
     assert.deepEqual((await view(hz))!.members.find(m => m.name === nameA)!.acts, ['mute', 'remove', 'more'])
     await row.hover()
-    assert.equal(await row.locator('.ch-macts').evaluate(e => getComputedStyle(e).opacity), '1')
     await pane(hz).screenshot({ path: join(SHOTS, 'g3-linha.png') })
     // The menu of the member from the "⋯": who it is, then the rows of plan 2.6; Calar goes through its dialog.
     await row.locator('.ch-mmore').click()
     await page.waitForSelector('#ctx-menu li')
     const memberLabels = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.trim()).filter(t => t !== '' && t !== 'Ações rápidas…' && !t.startsWith('Fixe ações'))
     // The way to the guia (with its hints) comes first, as in the menu of the name anywhere (app.channels-pane-peek.test.ts).
-    assert.deepEqual(memberLabels.map(t => t.replace(/\s+/g, ' ')), [nameA, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Emblema…', `Falar com ${nameA}`, 'Calar', 'Tirar do canal'])
+    assert.deepEqual(memberLabels.map(t => t.replace(/\s+/g, ' ')), [nameA, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameA}`, 'Calar', 'Tirar do canal'])
     await page.screenshot({ path: join(SHOTS, 'g3-menu.png') })
+    // Calar acts at once: no dialog.
     await page.locator('#ctx-menu li', { hasText: /^Calar$/ }).click()
-    await ask('channels.mute').waitFor()
-    await ask('channels.mute').locator('button.choice[data-choice="mute"]').click()
     await waitUntil(() => members(hz)[a]?.muted !== undefined, 10_000, 'a muted')
-    const unmute = row.locator('.ch-mact[data-act="unmute"]')
+    const unmute = row.locator('[data-act="unmute"]')
     await unmute.waitFor()
     assert.equal(await unmute.getAttribute('title'), `Devolver a voz ${nameA}`)
     // The mute shows in the line of the conversation and in the chip of the row.
@@ -286,10 +285,14 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     assert.equal((await view(hz))!.composer?.picked, nameA)
     assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'TEXTAREA')
     await row.hover()
-    await row.locator('.ch-mact[data-act="remove"]').click()
-    await ask('channels.remove').waitFor()
-    await ask('channels.remove').locator('button.choice[data-choice="remove"]').click()
+    // Tirar acts at once too (no dialog) and the notice offers "Desfazer", which calls the member back.
+    await row.locator('[data-act="remove"]').click()
     await waitUntil(() => !(a in members(hz)), 10_000, 'a removed')
+    await page.waitForSelector('.core-toast .core-toast-action')
+    await page.locator('.core-toast .core-toast-action', { hasText: 'Desfazer' }).click()
+    await waitUntil(() => a in members(hz), 10_000, 'a back')
+    await row.locator('[data-act="remove"]').click()
+    await waitUntil(() => !(a in members(hz)), 10_000, 'a removed again')
     await pane(hz).locator('.ch-nobody').waitFor()
     // Back to nobody: the box goes off again (the whole way back).
     await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.composer?.enabled === false, hz)
@@ -392,7 +395,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await pane(of).locator(`.ch-mrow[data-member="${s}"]`).waitFor()
     const v8 = (await view(of))!
     const owner = v8.members.find(m => m.role === 'dono')!
-    assert.deepEqual(owner.acts, ['more'], 'the owner has only the "⋯"')
+    assert.deepEqual(owner.acts, ['mute', 'more'], 'the owner has Calar but no Tirar in the bar (taking him out keeps its dialog, in the menu)')
     const deaf = v8.members.find(m => m.name.endsWith('surdo'))!
     assert.equal(deaf.state, 'não ouve agora · falas em espera')
     assert.equal(deaf.tone, 'wait')
@@ -451,7 +454,10 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     // One line per member, one action ("⋯"); the member that does not hear carries its mark on the row.
     const deafRow = pane(of).locator(`.ch-mrow[data-member="${s}"]`)
     assert.ok((await deafRow.boundingBox())!.height < 36, 'one-line row')
-    assert.equal(await deafRow.locator('.ch-macts').isVisible(), false)
+    await page.mouse.move(2, 2)
+    assert.equal(await deafRow.locator('.ch-mbar [data-id="channels.mute"]').isVisible(), false, 'compact list: the pins wait for hover or focus')
+    await deafRow.hover()
+    assert.equal(await deafRow.locator('.ch-mbar [data-id="channels.mute"]').isVisible(), true, 'compact list: the pins show on hover')
     assert.equal(await deafRow.locator('.ch-mmore').isVisible(), true)
     assert.equal(await deafRow.locator('.ch-dot').getAttribute('data-tone'), 'wait')
     assert.equal(await deafRow.locator('.ch-dot').getAttribute('title'), deaf.hint)

@@ -3,7 +3,9 @@
 //   1. a grip on the player's bottom edge resizes the screen's height (min 160 px, the action list keeps its room), and the choice
 //      is stored and comes back on the next open;
 //   2. "Expandir" opens the same replay large in the quick view (time bar, ▶, ‹ ›, the step's caption), on the step the pad was
-//      on; Esc closes the card and the pad's player is on the same step (the step the card ended on, when it was moved).
+//      on; Esc closes the card and the pad's player is on the same step (the step the card ended on, when it was moved);
+//   3. the picture: the pad's small player shows the thumbnail; the card swaps in the capture's native original (journal.ts,
+//      `<stem>.png` beside the thumbnail) when there is one, and keeps the thumbnail when there is none.
 // Shots at the pad's real width (330 px) go to TETHER_PAD_SHOTS (nothing without it).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -75,6 +77,27 @@ test('computer replay: the player resizes by its grip (kept), and expands to the
       return nativeImage.createFromBitmap(buf, { width: w, height: h }).toJPEG(80).toString('base64')
     })
     writeShots(home, seeded, jpeg)
+    // The native originals (1280x720 PNG) of the first two captures; the last one has none (an older record, or removed by the caps).
+    const png = await app.evaluate(({ nativeImage }) => {
+      const w = 1280, h = 720, buf = Buffer.alloc(w * h * 4)
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const o = (y * w + x) * 4, v = ((x >> 3) + (y >> 3)) % 2 ? 236 : 40
+        buf[o] = v; buf[o + 1] = v; buf[o + 2] = 200; buf[o + 3] = 255
+      }
+      return nativeImage.createFromBitmap(buf, { width: w, height: h }).toPNG().toString('base64')
+    })
+    const shotNames = seeded[0]!.shots
+    assert.equal(shotNames.length, 3)
+    for (const n of shotNames.slice(0, 2)) writeFileSync(join(home, 'computer', 'shots', 'expand-0', n.replace(/\.jpg$/, '.png')), Buffer.from(png, 'base64'))
+    // The quick view's card as the window paints it (capturePage: a locator screenshot waits on fonts a hidden window never settles).
+    const peekShot = async (name: string): Promise<void> => {
+      if (!SHOTS) return
+      mkdirSync(SHOTS, { recursive: true })
+      const rect = await win.locator('#peek[data-open="true"] .cu-replay.is-large').evaluate(e => { const r = e.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) } })
+      const b64 = await app!.evaluate(async ({ BrowserWindow }, r) => (await BrowserWindow.getAllWindows()[0]!.webContents.capturePage(r)).toPNG().toString('base64'), rect)
+      writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(b64, 'base64'))
+    }
+    const cardImg = async (): Promise<{ src: string; natural: number }> => win.locator('#peek[data-open="true"] .cu-rp-frame').evaluate(e => ({ src: (e as HTMLImageElement).src.slice(0, 22), natural: (e as HTMLImageElement).naturalWidth }))
     const pad = async (): Promise<PadTestView> => (await win.evaluate(() => window.__tether.computerPad()))!
     const large = async (): Promise<ReplayTestView | null> => win.evaluate(() => window.__tether.computerReplayLarge())
     const stored = async (): Promise<string | null> => win.evaluate(k => localStorage.getItem(k), HEIGHT_KEY)
@@ -100,6 +123,9 @@ test('computer replay: the player resizes by its grip (kept), and expands to the
 
     // ---- 1. the grip ----
     let r = await openReplay()
+    const dpr = await win.evaluate(() => devicePixelRatio)
+    const stageW = await win.locator(`${PAD} .cu-rp-stage`).evaluate(e => (e as HTMLElement).clientWidth)
+    if (stageW * dpr <= 520) assert.equal(r.src, 'thumb', `the pad's small player (${stageW} css px at ${dpr}x) shows the thumbnail`)
     assert.equal(r.grip, true, 'the pad\'s player has a grip')
     assert.equal(r.expand, true, 'and an expand button')
     assert.equal(r.stageHeight, 200, 'the default height')
@@ -161,7 +187,13 @@ test('computer replay: the player resizes by its grip (kept), and expands to the
     assert.equal(await win.locator(`${card} .cu-rp-grip, ${card} .cu-rp-expand`).count(), 0, 'no grip and no expand in the card')
     const stagePx = await win.locator(`${card} .cu-rp-stage`).evaluate(e => (e as HTMLElement).getBoundingClientRect().height)
     assert.ok(stagePx > 300, `the screen is large in the card (${stagePx} px)`)
-    if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); writeFileSync(join(SHOTS, 'replay-quickview.png'), await win.locator('#peek').screenshot()) }
+    // ---- 3. the card shows the native original of the step's capture ----
+    assert.equal(lg.frame, shotNames[0], 'step 3 shows the first capture')
+    await until('the original swapped in', async () => (await large())?.src === 'original')
+    const shown = await cardImg()
+    assert.equal(shown.src, 'data:image/png;base64,', 'the quick view\'s image is the PNG original')
+    assert.equal(shown.natural, 1280, 'at its native size')
+    await peekShot('replay-quickview')
     await win.keyboard.press('Escape')
     await until('the card closed', async () => (await win.locator('#peek[data-open="true"]').count()) === 0)
     assert.equal((await pad()).replay!.step, 3, 'Esc: the pad is on the same step')
@@ -173,6 +205,20 @@ test('computer replay: the player resizes by its grip (kept), and expands to the
     await until('the card holds the keyboard', async () => win.evaluate(() => !!document.activeElement?.closest('.cu-replay-pane')))
     await win.keyboard.press('ArrowRight')
     await until('step 4 in the card', async () => (await large())?.step === 4)
+    // No original: the card keeps the thumbnail, silently.
+    await win.keyboard.press('End')
+    const last = await until('the last step', async () => { const x = await large(); return x && x.step === ACTIONS - 1 && x.frameLoaded ? x : undefined })
+    assert.equal(last.frame, shotNames[2], 'the last capture, which has no original')
+    await sleep(500)
+    assert.equal((await large())!.src, 'thumb', 'the thumbnail stays')
+    const kept2 = await cardImg()
+    assert.deepEqual([kept2.src, kept2.natural], ['data:image/jpeg;base64', 320], 'the quick view\'s image is the JPEG thumbnail')
+    await peekShot('replay-quickview-thumb')
+    // Back to a capture with an original: it comes from the pad's cache, at once.
+    await win.keyboard.press('Home')
+    await until('the original again', async () => { const x = await large(); return x?.step === 0 && x.src === 'original' ? x : undefined })
+    for (let i = 0; i < 4; i++) await win.keyboard.press('ArrowRight')
+    await until('step 4 in the card again', async () => (await large())?.step === 4)
     await win.locator('#peek[data-open="true"] .peek-close:visible').first().click()
     await until('the card closed again', async () => (await win.locator('#peek[data-open="true"]').count()) === 0)
     assert.equal((await pad()).replay!.step, 4, 'the pad goes to where the card ended')

@@ -53,6 +53,10 @@ const loadSeen = (): string[] => { try { return readSeen(localStorage.getItem(SE
 const saveSeen = (seen: ReadonlySet<string>): void => { try { localStorage.setItem(SEEN_KEY, JSON.stringify([...seen])) } catch { /* storage unavailable: seen lives for the session */ } }
 
 export const SHOT_CACHE_MAX = 160
+/** Originals kept in memory (a native PNG is ~1 MB): the few around the step on screen. */
+export const ORIGINAL_CACHE_MAX = 6
+/** Captures known to have no original (older records, removed by the caps), so they are not asked again. */
+const NO_ORIGINAL_MAX = 512
 /** Actions arrive in bursts: what they touch is read again together, this long after the first. */
 const RELOAD_DELAY_MS = 400
 
@@ -104,7 +108,7 @@ export interface PadTestView {
   undo: string
   rows: PadTestRow[]
   /** Screens asked of the daemon since the last reset: how many and which. */
-  shots: { requests: number; keys: string[] }
+  shots: { requests: number; keys: string[]; originals: number }
   replay?: ReplayTestView
 }
 
@@ -136,6 +140,10 @@ export class ComputerPads {
   private readonly shots = new Map<string, string>()
   private readonly shotAsks = new Map<string, Promise<string | undefined>>()
   private shotRequests = 0
+  private readonly originals = new Map<string, string>()
+  private readonly noOriginal = new Set<string>()
+  private readonly originalAsks = new Map<string, Promise<string | undefined>>()
+  private originalRequests = 0
   private shotKeys: string[] = []
   private readonly exporting = new Set<string>()
   /** Each agent's last tool (event `action`): what the live card says it is doing. */
@@ -191,6 +199,8 @@ export class ComputerPads {
       page: offset => this.logPage(s.slotId, s.id, offset),
       cachedShot: name => this.cachedShot(shotKey(s.slotId, name)),
       askShot: name => this.askShot(s.slotId, name),
+      cachedOriginal: name => this.cachedOriginal(shotKey(s.slotId, name)),
+      askOriginal: name => this.askOriginal(s.slotId, name),
       summary: { agent: this.ownerLabel(s.slotId), actions: s.actions, failures: s.failures ?? 0, durationMs: s.lastAt - s.startedAt, lease: sessionLeaseText(s) || undefined },
       exportSession: () => { void this.exportSession(s.id) },
       exporting: this.isExporting(s.id),
@@ -375,6 +385,40 @@ export class ComputerPads {
     return url
   }
 
+  /** A capture's original in memory: its URL, null (known to have none), undefined (not asked). */
+  cachedOriginal(key: string): string | null | undefined {
+    if (this.noOriginal.has(key)) return null
+    const url = this.originals.get(key)
+    if (url !== undefined) { this.originals.delete(key); this.originals.set(key, url) }
+    return url
+  }
+
+  /** One capture's original (request `shot` with `original`), asked once at a time, then kept among the few newest. */
+  askOriginal(slotId: string, name: string): Promise<string | undefined> {
+    const key = shotKey(slotId, name)
+    const hit = this.cachedOriginal(key)
+    if (hit !== undefined) return Promise.resolve(hit ?? undefined)
+    const pending = this.originalAsks.get(key)
+    if (pending) return pending
+    this.originalRequests++
+    const ask = this.ui.daemon.request<ShotAnswer | null>(REQUEST_SHOT, { slotId, name, original: true }).then(
+      r => {
+        if (!r || typeof r.base64 !== 'string') {
+          this.noOriginal.add(key)
+          if (this.noOriginal.size > NO_ORIGINAL_MAX) this.noOriginal.delete(this.noOriginal.values().next().value as string)
+          return undefined
+        }
+        const url = `data:${r.mime};base64,${r.base64}`
+        this.originals.set(key, url)
+        while (this.originals.size > ORIGINAL_CACHE_MAX) this.originals.delete(this.originals.keys().next().value as string)
+        return url
+      },
+      () => undefined,
+    ).finally(() => { this.originalAsks.delete(key) })
+    this.originalAsks.set(key, ask)
+    return ask
+  }
+
   /** One screen of a slot (request `shot`), asked once however many rows or replays want it, then cached. */
   askShot(slotId: string, name: string): Promise<string | undefined> {
     const key = shotKey(slotId, name)
@@ -398,9 +442,9 @@ export class ComputerPads {
     return ask
   }
 
-  shotStats(reset: boolean): { requests: number; keys: string[] } {
-    const out = { requests: this.shotRequests, keys: [...this.shotKeys] }
-    if (reset) { this.shotRequests = 0; this.shotKeys = [] }
+  shotStats(reset: boolean): { requests: number; keys: string[]; originals: number } {
+    const out = { requests: this.shotRequests, keys: [...this.shotKeys], originals: this.originalRequests }
+    if (reset) { this.shotRequests = 0; this.shotKeys = []; this.originalRequests = 0 }
     return out
   }
 
