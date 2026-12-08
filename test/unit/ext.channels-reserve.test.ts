@@ -9,6 +9,8 @@ import type { DeliveryMessage } from '../../src/daemon/ext-api.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import { createChannels, type Channels, type ChannelsApi } from '../../extensions/channels/daemon/fanout.ts'
 import { openStore } from '../../extensions/channels/daemon/store.ts'
+import { readVerb } from '../../extensions/channels/daemon/verbs/read.ts'
+import type { VerbCaller } from '../../src/daemon/door/types.ts'
 import { hears, outOf, reserveRefusal, sayRefusal, USER, visibleTo, type Channel } from '../../extensions/channels/rules.ts'
 import { removeHome, tempHome } from './daemon.basics.ts'
 
@@ -172,5 +174,114 @@ describe('reserve: the fan-out over the real store', () => {
     const ended = await ch.say(USER, sala, { body: 'três', audRev: now })
     assert.equal(ended.ok ? 'ok' : ended.error, 'audience-changed', 'the screen thought it reserved and it is not')
     assert.ok(rev() >= 0)
+  })
+})
+
+describe('reserve: what is owed on return (stopped pane, poll author out) and the read', () => {
+  let home: string
+  let ch: Channels
+  const sent: Array<{ to: string; msg: DeliveryMessage }> = []
+  const slot = (id: string, name: string) => ({ slotId: id, kind: 'claude', status: 'running', name, cwd: '/x' })
+  const SLOTS: Record<string, ReturnType<typeof slot>> = { A: slot('A', 'alfa'), B: slot('B', 'bravo') }
+  const to = (who: string) => sent.filter((s) => s.to === who)
+  let obra: string
+
+  before(async () => {
+    home = tempHome()
+    const none = { dispose: () => {} }
+    const api = {
+      slots: { get: (s: string) => SLOTS[s], list: () => Object.values(SLOTS), onState: () => none, userTypedAt: () => undefined },
+      delivery: {
+        onDidDeliver: () => none,
+        deliver: async (slotId: string, msg: DeliveryMessage) => { sent.push({ to: slotId, msg }); return { id: `r${sent.length}`, slotId, state: 'inside', at: '' } },
+        pending: () => [], cancel: () => false, routeOf: () => 'inside', hasTools: () => true,
+      },
+      attention: { seen: () => {} },
+      events: { emit: () => {} },
+      settings: { get: () => undefined }, log: () => {},
+    } as unknown as ChannelsApi
+    ch = createChannels(api, await openStore(fsIo, home))
+    const made = await ch.create('A', { name: 'obra' })
+    assert.ok(made.ok)
+    obra = made.channel.id
+    assert.ok((await ch.join('B', obra)).ok)
+  })
+  after(async () => { ch?.dispose(); await removeHome(home) })
+
+  const member = (id: string) => ch.store.get(obra)!.members[id]!
+  /** The author A opens a poll for B, the person reserves with only B, B votes: the poll closes while A is out. */
+  async function closedWhileOut(): Promise<number> {
+    const p = await ch.poll('A', obra, { question: 'Topa?', to: ['B'] })
+    assert.ok(p.ok)
+    assert.ok((await ch.reserve(USER, obra, ['B'])).ok)
+    const mark = to('A').length
+    const v = await ch.vote('B', obra, { poll: p.line.seq, vote: 1 })
+    assert.ok(v.ok && v.closed)
+    assert.equal(to('A').length, mark, 'nothing reaches the author while it is out')
+    assert.deepEqual(member('A').owed?.results, [v.closed.line.seq], 'its result is held')
+    return p.line.seq
+  }
+
+  test('a poll author out of the reservation gets its result when it ends, with the gap', async () => {
+    const seq = await closedWhileOut()
+    const mark = to('A').length
+    assert.ok((await ch.unreserve(USER, obra)).ok)
+    const got = to('A').slice(mark)
+    assert.equal(got.length, 1)
+    assert.equal(got[0]!.msg.poll?.poll, `obra#${seq}`)
+    assert.match(got[0]!.msg.gap ?? '', /^\d\d:\d\d a \d\d:\d\d$/, 'the gap rides on it')
+    assert.equal(member('A').owed, undefined, 'owed once')
+    assert.equal(member('A').gap, undefined)
+  })
+
+  test('a pane stopped at the end of the reservation gets the notice with the gap and its kept result when it runs again', async () => {
+    const seq = await closedWhileOut()
+    SLOTS.A!.status = 'stopped'
+    const mark = to('A').length
+    assert.ok((await ch.unreserve(USER, obra)).ok)
+    assert.equal(to('A').length, mark, 'a stopped pane gets nothing now')
+    assert.equal(member('A').owed?.notice, 'unreserve')
+    SLOTS.A!.status = 'running'
+    await ch.spawned('A')
+    const got = to('A').slice(mark)
+    assert.equal(got.length, 2)
+    assert.match(got[0]!.msg.body, /conversa reservada .* encerrada/)
+    assert.match(got[0]!.msg.gap ?? '', /^\d\d:\d\d a \d\d:\d\d$/)
+    assert.equal(got[1]!.msg.poll?.poll, `obra#${seq}`)
+    assert.equal(member('A').owed, undefined)
+    assert.equal(member('A').gap, undefined)
+  })
+
+  test('a pane stopped when it is undeafened gets the return notice with the gap and its kept result when it runs again', async () => {
+    const p = await ch.poll('A', obra, { question: 'Fecha?', to: ['B'] })
+    assert.ok(p.ok)
+    assert.ok((await ch.deafen(USER, obra, 'A')).ok)
+    const v = await ch.vote('B', obra, { poll: p.line.seq, vote: 1 })
+    assert.ok(v.ok && v.closed)
+    assert.deepEqual(member('A').deafened?.results, [v.closed.line.seq])
+    SLOTS.A!.status = 'stopped'
+    const mark = to('A').length
+    assert.ok((await ch.undeafen(USER, obra, 'A')).ok)
+    assert.equal(to('A').length, mark)
+    SLOTS.A!.status = 'running'
+    await ch.spawned('A')
+    const got = to('A').slice(mark)
+    assert.equal(got.length, 2)
+    assert.match(got[0]!.msg.body, /você esteve fora de \d\d:\d\d a \d\d:\d\d/)
+    assert.match(got[0]!.msg.gap ?? '', /^\d\d:\d\d a \d\d:\d\d$/)
+    assert.equal(got[1]!.msg.poll?.poll, `obra#${p.line.seq}`)
+    assert.equal(member('A').owed, undefined)
+  })
+
+  test('the read text marks the speech said in a reserved conversation "(reservada)", and only that one', async () => {
+    assert.ok((await ch.reserve(USER, obra, ['B'])).ok)
+    assert.ok((await ch.say(USER, obra, { body: 'só entre nós' })).ok)
+    assert.ok((await ch.unreserve(USER, obra)).ok)
+    assert.ok((await ch.say(USER, obra, { body: 'para todos' })).ok)
+    const caller = { slotId: 'B', state: SLOTS.B, via: 'mcp', proven: true } as unknown as VerbCaller
+    const r = await readVerb.run({ api: {}, channels: ch } as never, caller, { canal: 'obra' })
+    const rows = r.text.split('\n')
+    assert.match(rows.find((l) => l.includes('só entre nós')) ?? '', /\(reservada\)$/)
+    assert.doesNotMatch(rows.find((l) => l.includes('para todos')) ?? '', /reservada/)
   })
 })
