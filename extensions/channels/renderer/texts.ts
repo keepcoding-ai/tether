@@ -213,15 +213,42 @@ export function joinItems(agents: readonly AgentChoice[], inside: ReadonlySet<st
 /** The person's own row in the give list: taking the channel back. The value is `user`, as the daemon reads it. */
 export const GIVE_SELF = 'user'
 
+/** The give's two groups: who is in the channel (open) and everyone else (folded until the person opens it). */
+export const GIVE_GROUP = { members: 'No canal', others: 'Outros agentes' } as const
+const GIVE_FOLDS_KEY = 'tether.channels.giveFolds'
+type FoldStore = { getItem(k: string): string | null; setItem(k: string, v: string): void }
+
 /**
- * The give's list: "Você" first (the person takes the channel back; not offered when it is hers already), then every agent pane
- * but the owner, the ones already in the channel marked "no canal" (any other joins in the same act).
+ * The give picker's own fold guard, apart from the channel list's: only "Outros agentes" folds, and starts folded; the choice is
+ * kept (`open` or `closed`). Never throws; without a storage the choice lives in memory.
+ */
+export function giveFolds(storage: () => FoldStore | undefined = () => { try { return globalThis.localStorage } catch { return undefined } }): NonNullable<PickSpec<string>['folds']> {
+  const read = (): boolean => { try { return storage()?.getItem(GIVE_FOLDS_KEY) !== 'open' } catch { return true } }
+  let closed: boolean | undefined
+  return {
+    closed: label => label === GIVE_GROUP.others && (closed ??= read()),
+    set: (label, value) => {
+      if (label !== GIVE_GROUP.others) return
+      closed = value
+      try { storage()?.setItem(GIVE_FOLDS_KEY, value ? 'closed' : 'open') } catch { /* memory only */ }
+    },
+  }
+}
+
+/**
+ * The give's list: "Você" first (the person takes the channel back; not offered when it is hers already), then the members
+ * ("No canal", open) and every other agent pane ("Outros agentes", folded; the desk is said in the row). The owner is not offered.
  */
 export function giveItems(agents: readonly AgentChoice[], members: ReadonlySet<string>, ownerId: string | undefined, deskId: string | undefined, emblemOf?: EmblemReader, ctx: JoinContext = {}): PickItem<string>[] {
   const rows = joinItems(agents, new Set(ownerId === undefined ? [] : [ownerId]), deskId, emblemOf, ctx)
-    .map(r => (members.has(r.value) ? { ...r, detail: [...(r.detail ? [r.detail] : []), 'no canal'].join(' · ') } : r))
+  const inside = rows.filter(r => members.has(r.value)).map(r => ({ ...r, group: GIVE_GROUP.members }))
+  const outside = rows.filter(r => !members.has(r.value)).map(r => {
+    const where = r.group && r.group !== JOIN_GROUP.stopped ? r.group : undefined
+    const detail = [...(where ? [where] : []), ...(r.detail ? [r.detail] : [])].join(' · ')
+    return { ...r, group: GIVE_GROUP.others, ...(detail ? { detail } : {}) }
+  })
   const self: PickItem<string> = { value: GIVE_SELF, label: 'Você', letter: 'V', hue: hueOf(GIVE_SELF), detail: 'a pessoa retoma o canal' }
-  return ownerId === undefined ? rows : [self, ...rows]
+  return [...(ownerId === undefined ? [] : [self]), ...inside, ...outside]
 }
 
 /** Which of the members a gesture offers. */

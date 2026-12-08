@@ -7,7 +7,7 @@ import type { ChannelSummary } from '../daemon/requests.ts'
 import { CHANNEL_PANE_PREFIX, CMD, channelIdOfPane } from '../manifest.ts'
 import { paneStateOf, type PaneStateFacts } from '../../../app/shared/pane-state.ts'
 import {
-  NAME_PICK, PICK, GIVE_SELF, giveItems, RENAME_NAME_PICK, renameRow, agentLabel, channelPick, closeDialog, createRow, failedDialog, findChannel, joinItems, joinResultDialog, memberItems, muteDialog, openGroupFolds, pickFolds, removeDialog, reopenDialog,
+  NAME_PICK, PICK, GIVE_SELF, giveFolds, giveItems, RENAME_NAME_PICK, renameRow, agentLabel, channelPick, closeDialog, createRow, failedDialog, findChannel, joinItems, joinResultDialog, memberItems, muteDialog, openGroupFolds, pickFolds, removeDialog, reopenDialog,
   type JoinOutcome, type MemberText,
   type AgentChoice, type ChannelScope, type MemberGesture,
 } from './texts.ts'
@@ -325,7 +325,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     if (to === undefined) {
       const text = PICK.agentGive(ch.name)
       to = await ui.pick.list<string>({
-        title: text.title, placeholder: text.placeholder, emptyText: text.empty,
+        title: text.title, placeholder: text.placeholder, emptyText: text.empty, folds: giveFolds(),
         items: async () => {
           const a = await membersOf(ch.id)
           const desks = ui.desks.list().map(d => ({ id: d.id, asleep: d.asleep }))

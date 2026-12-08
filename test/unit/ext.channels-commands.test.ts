@@ -7,7 +7,7 @@ import { argOf } from '../../extensions/channels/renderer/commands.ts'
 import type { ChannelSummary, MemberInfo } from '../../extensions/channels/daemon/requests.ts'
 import type { MembersAnswer } from '../../extensions/channels/renderer/view-model.ts'
 import {
-  CHANNEL_MENU_ROW_ID, MEMBER_MENU_ROW_ID, agentNameMenu, channelDetail, channelItem, channelMenu, channelPick, closeDialog, createRow, failedDialog, findChannel, inScope, joinItems, joinResultDialog, memberItems, memberMenu, muteDialog, openGroupFolds, pickFolds, PICK, refusedDialog, removeDialog, reopenDialog, renameRow, RENAME_NAME_PICK,
+  CHANNEL_MENU_ROW_ID, MEMBER_MENU_ROW_ID, agentNameMenu, channelDetail, channelItem, channelMenu, channelPick, closeDialog, createRow, failedDialog, findChannel, giveFolds, giveItems, inScope, joinItems, joinResultDialog, memberItems, memberMenu, muteDialog, openGroupFolds, pickFolds, PICK, refusedDialog, removeDialog, reopenDialog, renameRow, RENAME_NAME_PICK,
   type AgentChoice,
 } from '../../extensions/channels/renderer/texts.ts'
 
@@ -403,4 +403,32 @@ test('failedDialog: a refusal in plain words, an unknown code still says somethi
   assert.match(failedDialog('Chamar agente', 'removed').message!, /foi tirado do canal/)
   assert.match(failedDialog('Chamar agente', 'weird').message!, /\(weird\)/)
   assert.equal(failedDialog('x', 'closed').choices[0]!.id, 'ok')
+})
+
+test('giveItems: Você, then "No canal" (members, no owner), then "Outros agentes" with the desk in the row', () => {
+  const agents = [
+    agent('s1', 'dono', 'desk-1'), agent('s2', 'membro', 'desk-2'), agent('s3', 'fora', 'desk-1'), agent('s4', 'parado', 'desk-2', false),
+  ]
+  const items = giveItems(agents, new Set(['s1', 's2']), 's1', 'desk-1')
+  assert.deepEqual(items.map(i => [i.value, i.group, i.detail]), [
+    ['user', undefined, 'a pessoa retoma o canal'],
+    ['s2', 'No canal', undefined],
+    ['s3', 'Outros agentes', 'Nesta mesa · obra'],
+    ['s4', 'Outros agentes', 'parado'],
+  ])
+  assert.equal(giveItems(agents, new Set(['s1']), undefined, 'desk-1')[0]!.value, 's1', 'no owner agent: no Você row, members lead')
+})
+
+test('giveFolds: only "Outros agentes" folds, starts folded, and the choice is kept', () => {
+  const mem = new Map<string, string>()
+  const store = () => ({ getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v) } })
+  const f = giveFolds(store)
+  assert.equal(f.closed('No canal'), false)
+  assert.equal(f.closed('Outros agentes'), true)
+  f.set('No canal', true)
+  assert.equal(f.closed('No canal'), false)
+  f.set('Outros agentes', false)
+  assert.equal(giveFolds(store).closed('Outros agentes'), false, 'kept')
+  f.set('Outros agentes', true)
+  assert.equal(giveFolds(store).closed('Outros agentes'), true)
 })
