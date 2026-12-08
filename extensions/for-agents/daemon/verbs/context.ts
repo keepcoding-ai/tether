@@ -1,6 +1,7 @@
 // `agents context`: the context of an agent's pane from tetherd's context service (proposta.md §2, porta a). Without `guia`, the
 // caller's own pane; with it, a pane the caller commands or only sees (the rule of `agents last-answer`, P1). One pane waits for
-// the refresh of stale data up to 1,5 s (P9); the loop only awaits, the read runs on the context lane.
+// the refresh of stale data up to 1,5 s (P9); the loop only awaits, the read runs on the context lane. `pendingCompact` comes
+// from the queue of deferred commands (PendingCommands), the one place that knows a compaction is waiting.
 import { contextLine, withAge } from '../../../../src/context/view.ts'
 import { GUIA_PROP, ok, paneName, poolOf, refuse, relation, resolveIn, type VerbDef } from './common.ts'
 
@@ -21,6 +22,9 @@ export const contextVerb: VerbDef = {
     const g = await deps.api.context.fresh(paneId)
     if (!g) refuse('unsupported', `${paneName(deps, paneId)} não tem um agente cujo contexto o tether lê`)
     const answer = withAge(g, Date.now())
+    // A compaction asked and not yet typed (de si, waiting for the end of the turn, or in the pane's queue) lives in the
+    // extension's queue, not in the service: it is added here, so the caller does not ask for it twice.
+    if (deps.pending?.has(paneId, 'compact')) return ok(`${contextLine(answer)}; compactação pendente, roda no fim do turno`, { ...answer, pendingCompact: true })
     return ok(contextLine(answer), { ...answer })
   },
 }
