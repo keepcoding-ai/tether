@@ -151,7 +151,7 @@ import { type EmblemHost, emblemOfPanel, initEmblems, openEmblemMenu, openHueMen
 import { IDENTITY_ICONS, IDENTITY_IDS, IDENTITY_LABELS, identityKinds, withIdentityBlock, type IdentityKind } from './identity-menu-rules.ts'
 import { chosenHueOf, emblemIdOf, emblemParam, planEmblemMigration } from './slot-identity-rules.ts'
 import { identityOf, markOf, rowSeals, slotRowInput } from './agent-identity.ts'
-import { tabListRowOf } from './agent-row-rules.ts'
+import { tabListAttention, tabListRowOf } from './agent-row-rules.ts'
 import { letterOf } from './agent-identity-rules.ts'
 import { extensionRows } from './extensions-list.ts'
 import { agentPaneChanges, agentPaneOf, loosePaneOf, rondaAnswerOf, rondaSetRequest, type AgentPane } from './agent-panes.ts'
@@ -4293,7 +4293,7 @@ function tabListParts(panelId: string, name: string, list: 'hidden' | 'asleep'):
   if (!s) return {}
   const row = tabListRowOf(slotRowInput(s, profileExtensionsOf, { name, asleep: asleepPanes.has(panelId) }), list, Date.now())
   const seals = rowSeals(row.seals)
-  return { lead: markOf(row.identity), ...(row.seals.length ? { trail: seals } : {}), ...(list === 'hidden' && row.seals.some(x => x.kind === 'state') ? { attention: false } : {}) }
+  return { lead: markOf(row.identity), ...(row.seals.length ? { trail: seals } : {}), ...(list === 'hidden' ? { attention: tabListAttention(row, !!paneAttention(panelId)) } : {}) }
 }
 
 /** A "+N" row's seals beside the desk's name, drawn as the pill draws them (desk-switch.ts sealNode), each named by its tooltip. */
