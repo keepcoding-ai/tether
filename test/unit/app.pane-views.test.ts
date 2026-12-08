@@ -10,6 +10,12 @@ import type { LeaveResult, LeaveView } from '../../app/renderer/pane-leave.ts'
 import { cardKey, createPaneViews, type PaneViewsDeps } from '../../app/renderer/pane-views.ts'
 import { captureWork, readPending, restoreWork, workOf, type Pending, type PendingItem } from '../../app/renderer/pane-work.ts'
 import type { PeekView } from '../../app/renderer/peek.ts'
+import { inFixedPlace, SystemDeskRegistry } from '../../app/renderer/system-desk-rules.ts'
+import { DESK_ID as BROWSER_DESK, manifest as browser } from '../../extensions/browser/manifest.ts'
+import { WORKBENCH_PANE_ID } from '../../extensions/efforts/manifest.ts'
+import { effortTab, workbenchTab } from '../../extensions/efforts/renderer/tabs.ts'
+import { DESK_ID as REGENCY_DESK, manifest as regency, REGENCY_PANE_ID } from '../../extensions/regency/manifest.ts'
+import { regencyTab } from '../../extensions/regency/renderer/tab.ts'
 import { House, loadCard, type PaneType as HouseType } from './support/peek-rig.ts'
 import { Draft, loadShells, Rig, SECRET, type Panel, type Place } from './support/pane-views-rig.ts'
 
@@ -585,6 +591,35 @@ describe('pinned', () => {
       assert.equal((await done(r.close(['out0']))).ok, true)
       assert.equal((await done(r.move('out1', { actor: 'app' }))).ok, true)
     }
+  })
+
+  test('the real Regency and Workbench: their own tabs, and the desks the real manifests declare', () => {
+    const declared = new SystemDeskRegistry()
+    const undeclare = [regency, browser].map(m => declared.declare({ ...m.contributes!.systemDesks![0]!, extension: m.id }))
+    // Only where the panel is comes from the test; main.ts will answer it.
+    const r = rigOf({ atHome: p => inFixedPlace(declared.all(), { id: p.id, systemDesk: 'desk' in p.place && declared.get(p.place.desk) ? p.place.desk : undefined }) })
+    let docked = true
+    const create = (): Draft => new Draft()
+    r.types.set('regency', { work: 'content', create, tab: regencyTab() })
+    r.types.set('workbench', { work: 'content', create, tab: workbenchTab({ docked: () => docked, onDidChangeDock: () => ({ dispose() {} }), close: fail }) })
+    r.types.set('effort', { work: 'content', create, tab: effortTab({ close: fail }) })
+    const places: Place[] = [{ desk: REGENCY_DESK }, { desk: 'desk-1' }, { desk: BROWSER_DESK }, { drawer: true }, { pad: 'p' }, { deskPad: REGENCY_DESK }]
+    const row = (component: string, id: string): boolean[] => places.map(place => {
+      r.open(id, { component, place })
+      const pinned = r.views.isPinned(id)
+      r.remove(id)
+      return pinned
+    })
+    const no = places.map(() => false)
+    const onlyHome = [true, ...no.slice(1)]
+    assert.deepEqual([row('regency', REGENCY_PANE_ID), row('workbench', WORKBENCH_PANE_ID)], [onlyHome, onlyHome])
+    // Fixed by its tab but with another id, and at home but not fixed by its tab.
+    assert.deepEqual([row('regency', 'regency:other'), row('effort', 'effort:1'), row('effort', WORKBENCH_PANE_ID)], [no, no, no])
+    docked = false
+    assert.deepEqual([row('regency', REGENCY_PANE_ID), row('workbench', WORKBENCH_PANE_ID)], [onlyHome, no])
+    docked = true
+    for (const d of undeclare) d.dispose()
+    assert.deepEqual([row('regency', REGENCY_PANE_ID), row('workbench', WORKBENCH_PANE_ID)], [no, no])
   })
 
   test('undocked it is not, read on every call; "Não suspender" never is', () => {
