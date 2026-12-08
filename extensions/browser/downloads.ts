@@ -11,7 +11,7 @@ import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, isAbsolute, join } from 'node:path'
 import type { DownloadItem } from 'electron'
 import { type DownloadEntry, downloadOver, safeDownloadName, uniqueName, zoneIdentifier } from './files-rules.ts'
-import { ensurePrivateDir } from './private-dir.ts'
+import { ensurePrivateDir } from '../../src/core/private-dir.ts'
 import { isId, isPersonOwned, PERSON_OWNER } from './tab-rules.ts'
 
 /** A download's progress, as the agent hears it (`Browser.downloadWillBegin` / `Browser.downloadProgress`). */

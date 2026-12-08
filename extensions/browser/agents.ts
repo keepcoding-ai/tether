@@ -28,7 +28,7 @@ import { SLOT_ID_RE } from '../../src/core/store-model.ts'
 import type { McpBackend, McpSlotRoutes } from '../../src/daemon/mcp-http.ts'
 import { slotOfKeyFile, validKeyShape } from './gate-rules.ts'
 import { McpRewriter } from './mcp-texts.ts'
-import { ensurePrivateDirAsync } from './private-dir-core.ts'
+import { ensurePrivateDirAsync } from '../../src/core/private-dir-core.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 

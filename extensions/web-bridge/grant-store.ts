@@ -8,7 +8,7 @@
 // exact origin) and drops the rest.
 import { join } from 'node:path'
 import { SLOT_ID_RE } from '../../src/core/store-model.ts'
-import { ensurePrivateDirAsync } from '../browser/private-dir-core.ts'
+import { ensurePrivateDirAsync } from '../../src/core/private-dir-core.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 

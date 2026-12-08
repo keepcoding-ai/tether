@@ -9,7 +9,7 @@ import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSy
 import { connect } from 'node:net'
 import { join } from 'node:path'
 import { afterEach, describe, test } from 'node:test'
-import { keyDaclProblem } from '../../extensions/browser/private-dir-core.ts'
+import { keyDaclProblem } from '../../src/core/private-dir-core.ts'
 import { setAgentExecutor } from '../../src/agents/agent-exec.ts'
 import { fillKeyFile, hostKeyPath, KeyNotPrivateError, pipeKeyPath } from '../../src/daemon/pipe-key.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
