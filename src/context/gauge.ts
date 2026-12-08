@@ -179,6 +179,8 @@ export interface SoulTurnSnap {
   /** Used percent, as the engine reports it. */
   percentage?: number
   autoCompactThreshold?: number
+  /** Credits the session spent, as the engine reports them. */
+  credits?: number
 }
 
 function autoCompactOf(enabled: boolean, thresholdTokens: number | undefined, windowTokens: number | undefined, usedPercent: number | undefined): NonNullable<ContextGauge['autoCompact']> {
@@ -272,6 +274,23 @@ export interface ContextCursor {
   /** soul/hands: the last `context-state` and `context` of the session. */
   state?: SoulStateSnap
   turn?: SoulTurnSnap
+  /** soul/hands: where the last `context` line of the session sits in the events file, for its composition (contextComposition). */
+  turnLine?: { offset: number; length: number }
+  /** codex: the reasoning effort of the session's last settings. */
+  effort?: string
+}
+
+/**
+ * What only the "Contexto" pad shows beside the gauge, never in the tool's answer: the engine's own labels and spend. Claude:
+ * from the statusline summary; codex: the effort of the rollout; soul/hands: the credits of the last `context` line.
+ */
+export interface ContextExtras {
+  /** The engine's display name of the model (Claude), when it differs from the id. */
+  modelName?: string
+  effort?: string
+  costUsd?: number
+  credits?: number
+  exceeds200k?: boolean
 }
 
 export interface ContextReadReply {
@@ -282,4 +301,6 @@ export interface ContextReadReply {
   done: boolean
   /** Bytes read from disk by this call (summary included). */
   bytes: number
+  /** The pad's extras as of this slice (published with the gauge). */
+  extras?: ContextExtras
 }

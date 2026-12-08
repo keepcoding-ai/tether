@@ -7,6 +7,7 @@ import type { ProcRow } from '../daemon/memory.ts'
 import type { Listener } from '../daemon/ports.ts'
 import type { ProcPlan } from '../procd/protocol.ts'
 import type { ContextCursor, ContextReadReply } from '../context/gauge.ts'
+import type { ContextComposition } from '../context/composition.ts'
 
 /**
  * `io`: short, ordered operations (state, log, config), strictly FIFO. `work`: long ones (hashing, scans, agent launches), no
@@ -71,6 +72,8 @@ export interface OpTypes {
   gitRun: { args: [cwd: string, args: string[]]; value: { code: number | null; out: string } }
   /** One slice of a slot's context read: the cursor travels in and out (the worker keeps no state); `done` false = call again. */
   contextRead: { args: [engine: string, slotId: string, home: string, cursor: ContextCursor | null, budgetBytes: number]; value: ContextReadReply }
+  /** The composition a soul/hands slot measured: the bytes of its last `context` line, at the place the read left in the cursor. */
+  contextComposition: { args: [engine: string, slotId: string, home: string, line: { offset: number; length: number }]; value: ContextComposition | null }
 }
 
 export type OpName = keyof OpTypes
@@ -116,6 +119,7 @@ export const OP_META = {
   isPrivateFolder: { lane: 'work', idempotent: true },
   gitRun: { lane: 'work', idempotent: true },
   contextRead: { lane: 'context', idempotent: true },
+  contextComposition: { lane: 'context', idempotent: true },
 } as const satisfies Record<OpName, { lane: Lane; idempotent: boolean }>
 
 export interface ExecRequest { id: number; op: string; args: unknown[] }

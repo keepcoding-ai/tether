@@ -666,7 +666,7 @@ class DaemonImpl implements Daemon {
     })
     this.door = opts.door ?? new DoorHost({ log: this.log })
     this.ownContext = opts.context === undefined
-    this.context = opts.context ?? new ContextService({ exec: this.executor, home: opts.home, log: this.log })
+    this.context = opts.context ?? new ContextService({ exec: this.executor, home: opts.home, log: this.log, compose: (...a) => this.executor.run('contextComposition', a) })
     this.door.attach(this.slotPort())
   }
 
@@ -2565,7 +2565,10 @@ class DaemonImpl implements Daemon {
         const now = Date.now()
         if (typeof req.slot === 'string' && req.all !== true) {
           const g = await this.context.fresh(req.slot)
-          return { t: 'ok', id, context: g ? withAge(g, now) : null }
+          if (!g || req.composition !== true) return { t: 'ok', id, context: g ? withAge(g, now) : null }
+          const extras = this.context.extras(req.slot)
+          const composition = await this.context.composition(req.slot)
+          return { t: 'ok', id, context: withAge(g, Date.now()), ...(extras ? { extras } : {}), ...(composition ? { composition } : {}) }
         }
         if (req.all !== true) throw new RequestError('bad-request', 'context pede slot ou all')
         const limit = typeof req.limit === 'number' && Number.isInteger(req.limit) && req.limit > 0 ? Math.min(req.limit, CONTEXT_PAGE_MAX) : CONTEXT_PAGE_MAX

@@ -24,7 +24,7 @@ export const lazyNames = {
   ext: ['writeTextAtomicDir'],
   hands: ['resolveHands', 'handsLaunch'],
   git: ['gitRun'],
-  context: ['contextRead'],
+  context: ['contextRead', 'contextComposition'],
   os: ['killTree', 'sampleProcessTable', 'listListeners', 'startTime', 'startTimeInfo', 'stopStartTimeHelper', 'ensurePrivateDir', 'procPlan', 'identifyProcess', 'listeningOwner', 'restrictKeyFile', 'isPrivateFolder'],
 } as const
 

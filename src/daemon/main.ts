@@ -98,7 +98,7 @@ async function main(): Promise<void> {
   // One agent door, shared: the extensions get its services, the daemon attaches its slot port to it (only the pipe's owner gets this far).
   const door = new DoorHost({ log })
   // The context service: its reads run on the executor's own `context` lane; the extensions and the daemon share it.
-  const context = new ContextService({ exec: executor, home, log })
+  const context = new ContextService({ exec: executor, home, log, compose: (...a) => executor.run('contextComposition', a) })
   const extHost = new DaemonExtensionHost({ home, log, ...choicesIn(userSettings.get()), profileStore, settings: userSettings, executor, door, context })
   extHost.activate()
 
