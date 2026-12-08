@@ -109,14 +109,16 @@ interface Measure { ms: number; p50: number; p99: number; max: number; queries: 
 const ms = (h: ReturnType<typeof monitorEventLoopDelay>, p?: number): number => Math.round(((p === undefined ? h.max : h.percentile(p)) / 1e6) * 10) / 10
 
 /**
- * The workload, the same with and without the service: the end of a turn in every slot (what the hooks bring), a batch query
- * and a few direct ones every 5 ms, a `list` on the pipe every 25 ms. Runs until `until()` and at least `minMs`.
+ * The workload, the same with and without the service: the end of a turn in every slot (what the hooks bring) or, with `cold`,
+ * a first batch on the pipe that finds no data at all (a tetherd just restarted); then a batch query and a few direct ones every
+ * 5 ms, a `list` on the pipe every 25 ms. Runs until `until()` and at least `minMs`.
  */
-async function workload(r: Run, until: () => boolean, minMs: number, block?: number): Promise<Measure> {
+async function workload(r: Run, until: () => boolean, minMs: number, block?: number, kick: 'events' | 'cold' = 'events'): Promise<Measure> {
   const lag = monitorEventLoopDelay({ resolution: 1 })
   lag.enable()
   const t0 = performance.now()
-  for (let i = 0; i < N; i++) endTurn(r.svc, id(i))
+  if (kick === 'events') for (let i = 0; i < N; i++) endTurn(r.svc, id(i))
+  else await r.rec.client.request({ t: 'context', all: true }) // after a restart: the first batch finds every slot without data
   let queries = 0
   let pipeLists = 0
   let tick = 0
@@ -156,6 +158,94 @@ test(`200 slots, batch queries and the first read of a ${BIG_MB} MB transcript: 
     if (withSvc.p99 <= without.p99 + P99_TOLERANCE_MS && withSvc.max <= without.max + MAX_TOLERANCE_MS) return
   }
   assert.fail(`the service weighed on the loop in every attempt: ${results.join('; ')}`)
+})
+
+test(`after a restart, the first batch of ${N} cold slots: the loop's delay is the daemon's without the service (retried)`, async () => {
+  const results: string[] = []
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const w = await boot(true, 600_000)
+    const allDone = (): boolean => new Set(w.reads.filter((e) => e.done).map((e) => e.slotId)).size >= N
+    const withSvc = await workload(w, allDone, 2_000, undefined, 'cold')
+    const slices = w.reads.length
+    await shut(w)
+    const b = await boot(false)
+    const without = await workload(b, () => true, withSvc.ms, undefined, 'cold')
+    await shut(b)
+    const line = `attempt ${attempt + 1}: cold batch with service ${fmt(withSvc)} (${slices} slices); without ${fmt(without)}`
+    console.log(line)
+    results.push(line)
+    if (withSvc.p99 <= without.p99 + P99_TOLERANCE_MS && withSvc.max <= without.max + MAX_TOLERANCE_MS) return
+  }
+  assert.fail(`the cold batch weighed on the loop in every attempt: ${results.join('; ')}`)
+})
+
+test(`the batch over the pipe with ${N} slots: cold answers unknown at once and queues one read per slot; after the drain it has the numbers; hot reads nothing; since and pages`, async () => {
+  const r = await boot(true, 600_000)
+  const batch = async (extra: { since?: number; limit?: number; cursor?: string } = {}) => (await r.rec.client.request({ t: 'context', all: true, ...extra })).contexts!
+  const doneSlots = (): number => new Set(r.reads.filter((e) => e.done).map((e) => e.slotId)).size
+  try {
+    await sleep(200)
+    assert.equal(r.reads.length, 0, 'after the boot the slots are only references: no read')
+
+    // Cold: every slot comes back unknown at once; each is queued once, however many batches arrive during the drain.
+    const t0 = performance.now()
+    const cold = await batch()
+    const coldMs = performance.now() - t0
+    assert.equal(cold.items.length, N)
+    assert.equal(cold.items.filter((g) => g.freshness === 'unknown').length, N, 'nothing read yet: all unknown')
+    assert.equal(cold.next, undefined)
+    const queued = r.svc.stats().queued + (r.reads.length > 0 ? 1 : 0)
+    assert.ok(queued <= N, `at most one read queued per slot (${queued})`)
+    for (let k = 0; k < 5; k++) await batch()
+    await waitUntil(() => doneSlots() >= N, 120_000, 'the cold reads drained')
+    await sleep(100)
+    const per = new Map<string, number>()
+    for (const e of r.reads) if (e.done) per.set(e.slotId, (per.get(e.slotId) ?? 0) + 1)
+    for (let i = 0; i < N; i++) assert.equal(per.get(id(i)), 1, `slot ${id(i)}: one read for the cold batch`)
+    assert.ok(r.reads.every((e) => e.reason === 'cold'), 'every read was a cold one')
+
+    // Hot: the numbers are there; no slice, nothing queued, no disk read by the daemon.
+    const slices0 = r.reads.length
+    const ops0 = r.ops.length
+    const t1 = performance.now()
+    const hot = await batch()
+    for (let k = 0; k < 49; k++) await batch()
+    const hotMs = (performance.now() - t1) / 50
+    assert.equal(hot.items.length, N)
+    assert.equal(hot.items.filter((g) => g.freshness === 'unknown').length, 0, 'the second batch has every number')
+    assert.ok(hot.items.every((g) => typeof g.usedPercent === 'number'))
+    await sleep(100)
+    assert.equal(r.reads.length, slices0, 'a hot batch queues no read')
+    assert.equal(r.svc.stats().queued, 0)
+    assert.equal(r.ops.length, ops0, 'no disk read by the daemon for a batch')
+
+    // since: only what changed.
+    assert.deepEqual((await batch({ since: hot.rev })).items, [])
+    for (const i of [7, 42, 199]) endTurn(r.svc, id(i))
+    await waitUntil(() => r.reads.length >= slices0 + 3, 10_000, 'three ends of turn read')
+    await sleep(50)
+    const changed = await batch({ since: hot.rev })
+    assert.deepEqual(changed.items.map((g) => g.slotId), [id(7), id(42), id(199)])
+    assert.ok(changed.rev > hot.rev)
+    assert.deepEqual((await batch({ since: changed.rev })).items, [])
+
+    // Pages of 7: every slot once, in order, and the last page says it is the last.
+    const seen: string[] = []
+    let cursor: string | undefined
+    let pages = 0
+    for (;;) {
+      const p = await batch({ limit: 7, ...(cursor ? { cursor } : {}) })
+      pages++
+      seen.push(...p.items.map((g) => g.slotId))
+      if (!p.next) break
+      cursor = p.next
+    }
+    assert.equal(pages, Math.ceil(N / 7))
+    assert.deepEqual(seen, Array.from({ length: N }, (_, i) => id(i)))
+    console.log(`batch of ${N}: cold ${coldMs.toFixed(1)} ms (all unknown, ${slices0} slices to drain), hot ${hotMs.toFixed(2)} ms per batch, 0 slices, 0 daemon disk reads; ${pages} pages of 7`)
+  } finally {
+    await shut(r)
+  }
 })
 
 test('counts: zero work at rest, one read per slot per event, N triggers are one read, no slice over the budget, a hot batch reads nothing', async () => {

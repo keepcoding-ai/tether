@@ -225,19 +225,41 @@ describe('context service', () => {
     svc.dispose()
   })
 
-  test('list pages with `after`: the order is stable and the pages cover every slot once', async () => {
+  test('list pages with `after` = the previous `next`: the order is stable and the pages cover every slot once', async () => {
     const { lane, svc } = make()
     lane.auto = true
     for (let i = 0; i < 7; i++) known(svc, `s${i}`)
     const seen: string[] = []
     let after: string | undefined
     for (;;) {
-      const page = svc.list({ limit: 3, ...(after ? { after } : {}) }).items
-      seen.push(...page.map((g) => g.slotId))
-      if (page.length < 3) break
-      after = page[page.length - 1]!.slotId
+      const page = svc.list({ limit: 3, ...(after ? { after } : {}) })
+      seen.push(...page.items.map((g) => g.slotId))
+      if (!page.next) break
+      after = page.next
     }
     assert.deepEqual(seen, ['s0', 's1', 's2', 's3', 's4', 's5', 's6'])
+    svc.dispose()
+  })
+
+  test('list pages by its own `next`: a page that ends the list has none; the slot under the cursor leaving does not lose the rest', async () => {
+    const { lane, svc } = make()
+    lane.auto = true
+    for (let i = 0; i < 6; i++) known(svc, `s${i}`)
+    const p1 = svc.list({ limit: 3 })
+    assert.deepEqual(p1.items.map((g) => g.slotId), ['s0', 's1', 's2'])
+    assert.ok(p1.next, 'more after the first page')
+    svc.noteSlot('removed', st('s2')) // the cursor's slot goes away between two pages
+    const p2 = svc.list({ limit: 3, after: p1.next })
+    assert.deepEqual(p2.items.map((g) => g.slotId), ['s3', 's4', 's5'])
+    assert.equal(p2.next, undefined, 'the page that reaches the end says so')
+    // `since` hides entries: the page still ends where the list ends, and the cursor still moves past what was hidden.
+    await flush()
+    const rev = svc.list().rev
+    endTurn(svc, 's4')
+    await flush()
+    const changed = svc.list({ since: rev, limit: 1 })
+    assert.deepEqual(changed.items.map((g) => g.slotId), ['s4'])
+    assert.equal(changed.next, undefined)
     svc.dispose()
   })
 })

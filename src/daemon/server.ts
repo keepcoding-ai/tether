@@ -2572,7 +2572,7 @@ class DaemonImpl implements Daemon {
         const slots = Array.isArray(req.slots) ? req.slots.filter((s): s is string => typeof s === 'string') : undefined
         const r = this.context.list({ limit, ...(slots ? { slots } : {}), ...(typeof req.since === 'number' ? { since: req.since } : {}), ...(typeof req.cursor === 'string' ? { after: req.cursor } : {}) })
         const items = r.items.map((g) => withAge(g, now))
-        return { t: 'ok', id, contexts: { rev: r.rev, items, ...(items.length === limit ? { next: items[items.length - 1]!.slotId } : {}) } }
+        return { t: 'ok', id, contexts: { rev: r.rev, items, ...(r.next !== undefined ? { next: r.next } : {}) } }
       }
       case 'perf':
         return { t: 'ok', id, perf: perf.snapshot(typeof req.since === 'number' ? req.since : 0) }

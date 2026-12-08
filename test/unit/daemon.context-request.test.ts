@@ -76,7 +76,7 @@ describe('the context request', () => {
     assert.deepEqual((await c.client.request({ t: 'context', all: true, since: all.rev })).contexts!.items, [])
     const p1 = (await c.client.request({ t: 'context', all: true, limit: 2 })).contexts!
     assert.equal(p1.items.length, 2)
-    assert.equal(p1.next, p1.items[1]!.slotId)
+    assert.equal(typeof p1.next, 'string', 'an opaque cursor while more follow')
     const p2 = (await c.client.request({ t: 'context', all: true, limit: 2, cursor: p1.next })).contexts!
     const p3 = (await c.client.request({ t: 'context', all: true, limit: 2, cursor: p2.next })).contexts!
     assert.equal(p3.next, undefined)
