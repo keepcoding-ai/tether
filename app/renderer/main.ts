@@ -860,6 +860,7 @@ function setupDock(): void {
     hint: id => commands.hint(id),
     onChange: () => scheduleSave(),
     onPadMenu: (id, x, y, opener, opts) => showPadMenu(id, x, y, opener, opts),
+    onStripMenu: (_side, x, y, a) => showContextMenu(x, y, [{ icon: 'arrow-counter-clockwise', label: 'Restaurar ordem padrão', disabled: !a.canResetOrder, run: a.resetOrder }]),
     padMenuItems: id => padCoreItems(id).map((e): ContextMenuEntry => e === SEP ? 'sep' : e),
     onFocusLost: () => { const a = currentDesk().activePanel; if (a) focusPane(a.id) },
   })

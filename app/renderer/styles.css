@@ -414,7 +414,7 @@ dialog.ask.pause-dlg[data-empty="true"][data-tier] .pd-detail { width: 100%; }
 #workbench { position: relative; flex: 1; min-height: 0; display: flex; --sb-left-w: 380px; --sb-right-w: 380px; --sb-left-strip: 0px; --sb-right-strip: 0px; }
 .sidebar { position: relative; z-index: 2; display: flex; flex: none; pointer-events: none; }
 .sidebar[hidden] { display: none; }
-.sb-strip { pointer-events: auto; display: flex; flex-direction: column; align-items: stretch; width: 44px; padding: 4px 0; background: var(--desk-bg); }
+.sb-strip { position: relative; pointer-events: auto; display: flex; flex-direction: column; align-items: stretch; width: 44px; padding: 4px 0; background: var(--desk-bg); }
 .sb-slot { width: 0; }
 /* Narrow workbench (sidebars.ts, NARROW_BELOW): the strips stay, the open pad is a drawer over the desks on its own side. */
 #pads-scrim { position: absolute; inset: 0; z-index: 1; background: color-mix(in srgb, #000 28%, transparent); }
@@ -449,6 +449,13 @@ body.sb-resizing #pads, body.sb-resizing #dock { pointer-events: none; }
 .sb-icon.open-float::before { background: var(--float-accent); }
 .sidebar[data-side="left"] .sb-icon::before { left: 0; }
 /* The gear at the foot of a strip and its menu (sidebars.ts openGearMenu): how each pad of that side opens. */
+/* Reordering the strip (sidebar-reorder.ts): the dragged icon follows the pointer, the others shift to open the gap, a thin
+   accent line marks the landing place. Classes set by the gesture; the transitions exist only while it lasts. */
+.sb-icon { touch-action: none; }
+.sb-reordering { user-select: none; }
+.sb-reordering .sb-icon:not(.sb-dragging) { transition: transform var(--motion-fast) ease-out; }
+.sb-icon.sb-dragging { z-index: 2; background: var(--bg-hover); color: var(--fg); box-shadow: var(--shadow); cursor: grabbing; }
+.sb-drop-line { position: absolute; left: 6px; right: 6px; height: 2px; margin-top: -1px; border-radius: 1px; background: var(--accent); pointer-events: none; }
 .sb-gear { margin-top: auto; display: flex; align-items: center; justify-content: center; height: 44px; border: 0; background: none; color: var(--fg-dim); cursor: pointer; }
 .sb-gear .ph { width: 22px; height: 22px; }
 .sb-gear:hover, .sb-gear.active { background: var(--bg-hover); color: var(--fg); }

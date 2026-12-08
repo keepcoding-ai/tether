@@ -16,9 +16,10 @@ import { padContextText } from './pad-head-rules.ts'
 import { padDockRow, type PadDockRow } from './pad-dock.ts'
 import { createBlankView } from './blank-view.ts'
 import { icon, ICON_NAMES, type IconName } from './icons.ts'
+import { beginStripDrag, type StripDrag } from './sidebar-reorder.ts'
 import { createActionBar, type ActionBar } from './action-bar.ts'
 import {
-  DEFAULT_SIDEBAR_WIDTH, emptySideBars, fitWidth, clampWidth, closeFloat, floatPadOn, MIN_SIDEBAR_WIDTH, padMode, padWidth, setPadMode, setPadWidth, type PadMode, isMoved, isNarrowWorkbench, keepOneOpen, movePad, openPad, padsOn, padToggleCommand, panelIdsOfPad, panelPadKey, restorePad, SIDES, sideOf,
+  DEFAULT_SIDEBAR_WIDTH, emptySideBars, fitWidth, clampWidth, closeFloat, floatPadOn, MIN_SIDEBAR_WIDTH, padMode, padWidth, setPadMode, setPadWidth, type PadMode, isMoved, isNarrowWorkbench, keepOneOpen, movePad, openPad, padsOn, padToggleCommand, panelIdsOfPad, panelPadKey, reorderPad, resetOrder, restorePad, SIDES, sideOf,
   otherSide, togglePad, toggleSideBar, shownPadOn, togglePadFollowing, openPadFollowing, toggleSideBarFollowing, type PadOwners, type PadDescriptor, type Side, type SideBarsLayout,
 } from './sidebar-rules.ts'
 
@@ -45,6 +46,8 @@ export interface SideBarsHost {
   onPadMenu(padId: string, x: number, y: number, opener: HTMLElement, opts?: PadMenuOptions): void
   /** The core's items of a pad's menu (PadHost.menuItems). */
   padMenuItems(padId: string): ContextMenuEntry[]
+  /** Right-click on a strip's empty space: the strip's own menu ("Restaurar ordem padrão"). */
+  onStripMenu?(side: Side, x: number, y: number, actions: { canResetOrder: boolean; resetOrder(): void }): void
   /** A pad that held the keyboard was hidden: give it back to the desks. */
   onFocusLost(): void
 }
@@ -109,6 +112,9 @@ export class SideBars {
   private readonly floatSash: Record<Side, HTMLElement>
   /** The gear at the foot of each strip (kept across redraws) and the menu it opened, if any (one at a time). */
   private readonly gears: Record<Side, HTMLButtonElement>
+  /** The icon drag in progress, if any (sidebar-reorder.ts), and the click it must swallow when it ends. */
+  private stripDrag: (StripDrag & { side: Side }) | undefined
+  private swallowClick = false
   private gearMenu: { side: Side; el: HTMLElement; dispose: () => void } | undefined
   /** The wrappers shown on each side now (sticky, float): the only ones whose width a width pass writes. */
   private shownWrappers: Record<Side, { sticky?: HTMLElement; float?: HTMLElement }> = { left: {}, right: {} }
@@ -181,6 +187,12 @@ export class SideBars {
     })
     observer.observe(workbench)
     for (const s of SIDES) observer.observe(this.strip(s))
+    // The strip's own menu, from its empty space (an icon opens its pad's menu, the gear has none).
+    for (const s of SIDES) this.strip(s).addEventListener('contextmenu', ev => {
+      if ((ev.target as Element).closest('.sb-icon, .sb-gear') || !this.host.onStripMenu) return
+      ev.preventDefault()
+      this.host.onStripMenu(s, ev.clientX, ev.clientY, { canResetOrder: !!this.state.order?.[s], resetOrder: () => this.resetOrder(s) })
+    })
   }
 
   /** Sizes last seen by the ResizeObserver (undefined until it first reports); a strip hidden with its side reports 0. */
@@ -197,6 +209,7 @@ export class SideBars {
 
   /** Replaces everything with a file's side bars and its desks' pad states; views are created for the saved states. */
   load(layout: SideBarsLayout, desks: readonly { id: string; pads?: Record<string, unknown> }[]): void {
+    this.stripDrag?.cancel()
     for (const m of this.views.values()) this.disposeView(m)
     this.views.clear()
     for (const t of this.noTarget.values()) this.dropWrapper(t)
@@ -257,6 +270,12 @@ export class SideBars {
     const after = shownPadOn(this.host.pads(), next, side, o)?.id
     this.apply(next, after && after !== before ? after : undefined)
   }
+  /** Moves a pad's icon to `index` of its strip (its place among the other icons) and saves. */
+  reorder(padId: string, index: number): void {
+    const side = this.padSide(this.state, padId)
+    if (side) this.apply(reorderPad(this.state, this.host.pads(), side, padId, index), undefined)
+  }
+  resetOrder(side: Side): void { this.apply(resetOrder(this.state, side), undefined) }
   move(padId: string): void { this.apply(movePad(this.state, this.host.pads(), padId), padId) }
   restore(padId: string): void { this.apply(restorePad(this.state, this.host.pads(), padId), padId) }
 
@@ -465,7 +484,9 @@ export class SideBars {
       const strip = aside.querySelector<HTMLElement>(STRIP)!
       // The strip is redrawn; a button that had the keyboard (Enter, Space) keeps it.
       const focused = (strip.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.pad : undefined)
-      strip.replaceChildren(...here.map(p => this.iconButton(p, p.id === open?.id ? 'sticky' : p.id === float?.id ? 'float' : undefined)), this.gears[side])
+      // The strip being dragged is not redrawn under the pointer: it is, once the drag ends (StripDrag.stale).
+      if (this.stripDrag?.active && this.stripDrag.side === side) this.stripDrag.stale = true
+      else strip.replaceChildren(...here.map(p => this.iconButton(p, p.id === open?.id ? 'sticky' : p.id === float?.id ? 'float' : undefined)), this.gears[side])
       if (this.gearMenu?.side === side) this.fillGearMenu(side, here)
       if (focused) strip.querySelector<HTMLElement>(`[data-pad="${CSS.escape(focused)}"]`)?.focus()
       for (const p of [open, float]) {
@@ -714,7 +735,7 @@ export class SideBars {
     b.dataset.pad = pad.id
     b.setAttribute('aria-pressed', String(open))
     const hint = this.host.hint(padToggleCommand(pad.id))
-    b.title = `${this.padTitle(pad.id)}${hint ? ` (${hint})` : ''}: ${open ? 'fechar' : 'abrir'} · clique direito: mover`
+    b.title = `${this.padTitle(pad.id)}${hint ? ` (${hint})` : ''}: ${open ? 'fechar' : 'abrir'} · clique direito: mover · arraste ou Alt+↑/↓: reordenar`
     b.setAttribute('aria-label', pad.title)
     // Closed: the regular (outline) weight; open: the fill weight, when the icon has one (Phosphor's `<name>-fill`).
     const fill = `${pad.icon}-fill` as IconName
@@ -729,9 +750,40 @@ export class SideBars {
       if (badge.count) b.setAttribute('aria-label', `${pad.title}, ${badge.count}`)
     }
     b.addEventListener('mousedown', ev => ev.preventDefault()) // the keyboard moves only into the pad that opens
-    b.addEventListener('click', () => this.toggle(pad.id))
+    b.addEventListener('click', () => { if (this.swallowClick) { this.swallowClick = false; return } this.toggle(pad.id) })
+    b.addEventListener('pointerdown', ev => this.startDrag(ev, pad.id, b))
+    b.addEventListener('keydown', ev => {
+      if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey || (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown')) return
+      ev.preventDefault()
+      const side = this.padSide(this.state, pad.id)
+      if (!side) return
+      const at = padsOn(this.host.pads(), this.state, side).findIndex(p => p.id === pad.id)
+      this.reorder(pad.id, at + (ev.key === 'ArrowUp' ? -1 : 1))
+    })
     b.addEventListener('contextmenu', ev => { ev.preventDefault(); this.host.onPadMenu(pad.id, ev.clientX, ev.clientY, b, { icon: true }) })
     return b
+  }
+
+  private startDrag(ev: PointerEvent, padId: string, button: HTMLElement): void {
+    if (ev.button !== 0 || !ev.isPrimary || this.stripDrag) return
+    const side = this.padSide(this.state, padId)
+    if (!side) return
+    const strip = this.strip(side)
+    const drag = beginStripDrag(ev, {
+      strip, button,
+      buttons: () => [...strip.querySelectorAll<HTMLElement>('.sb-icon')],
+      drop: index => this.reorder(padId, index),
+      end: d => {
+        this.stripDrag = undefined
+        if (d.active) {
+          // The click that follows the release is not a toggle; if none follows (released elsewhere), the flag goes at once.
+          this.swallowClick = true
+          setTimeout(() => { this.swallowClick = false }, 0)
+          if (d.stale) this.render()
+        }
+      },
+    })
+    this.stripDrag = Object.assign(drag, { side })
   }
 
   private viewKey(padId: string, deskId: string | undefined, panelId?: string): string {
