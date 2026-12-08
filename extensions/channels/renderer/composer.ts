@@ -6,7 +6,7 @@ import type { Identity } from '../../../app/renderer/agent-identity-rules.ts'
 import { createSelect } from '../../../app/renderer/select-button.ts'
 import { glyph } from './glyphs.ts'
 import { openEmojiPicker, type EmojiPicker } from './emoji-picker.ts'
-import { createHistoryWalker } from './own-history.ts'
+import { createHistoryWalker, type CaretPlace } from './own-history.ts'
 import { addresseesOf, applyPick, filterChannelOptions, filterMentionOptions, HASH_TEXT, listTrigger, mentionToken, type ChannelChoice, type ListTrigger, type MentionOption } from './mentions.ts'
 import { createPollForm, type PollFormSnapshot } from './poll-form.ts'
 import { pollCommand, type PollArgs, type PollMember } from './poll-form-rules.ts'
@@ -206,6 +206,36 @@ function caretSpot(field: HTMLTextAreaElement, index: number): { left: number; t
   const spot = { left: field.offsetLeft + marker.offsetLeft - field.scrollLeft, top: field.offsetTop + marker.offsetTop - field.scrollTop }
   mirror.remove()
   return spot
+}
+
+/**
+ * Where the caret sits among the VISUAL lines of the field: a hidden copy of the text (same font, padding, white-space and the width the text
+ * really has, scrollbar out) with a marker at the start, at the caret and at the end; the markers' tops say the line. One layout read, only on ↑/↓.
+ */
+function caretPlace(field: HTMLTextAreaElement): CaretPlace {
+  const { value, selectionStart: s, selectionEnd: e } = field
+  const collapsed = s === e
+  if (value === '') return { collapsed, first: true, last: true }
+  const cs = getComputedStyle(field)
+  const mirror = document.createElement('div')
+  for (const p of ['padding', 'font', 'letterSpacing', 'lineHeight', 'wordBreak', 'tabSize', 'textTransform'] as const) mirror.style[p] = cs[p]
+  mirror.style.boxSizing = 'border-box'
+  mirror.style.border = '0'
+  mirror.style.width = `${field.clientWidth}px`
+  mirror.style.whiteSpace = 'pre-wrap'
+  mirror.style.overflowWrap = 'break-word'
+  mirror.style.position = 'absolute'
+  mirror.style.visibility = 'hidden'
+  mirror.style.top = '0'
+  mirror.style.left = '-9999px'
+  const mark = (): HTMLElement => document.createElement('span')
+  const head = mark(), at = mark(), tail = mark()
+  mirror.append(head, document.createTextNode(value.slice(0, s)), at, document.createTextNode(value.slice(s)), tail)
+  document.body.append(mirror)
+  const top = head.offsetTop, here = at.offsetTop, bottom = tail.offsetTop
+  mirror.remove()
+  // Same line: the markers' tops are equal; a pixel of slack keeps rounding from reading one line as two.
+  return { collapsed, first: here - top < 2, last: bottom - here < 2 }
 }
 
 export function createComposer(opts: ComposerOptions): Composer {
@@ -537,8 +567,10 @@ export function createComposer(opts: ComposerOptions): Composer {
   /** ↑/↓ in the field walk the person's own sent speeches (the mention list, when open, has the arrows before this). */
   const walkHistory = (ev: KeyboardEvent): void => {
     if (!opts.history || ev.isComposing || ev.shiftKey || ev.ctrlKey || ev.altKey || ev.metaKey || !enabled || editing) return
-    const { value, selectionStart: s, selectionEnd: e } = field
-    const next = ev.key === 'ArrowUp' ? walker.up(opts.history(), value, s, e) : walker.down(value, s, e)
+    // The arrows are the walker's only when it can use them: nothing measured (no layout read) otherwise.
+    if (ev.key === 'ArrowDown' ? !walker.walking : opts.history().length === 0) return
+    const place = caretPlace(field)
+    const next = ev.key === 'ArrowUp' ? walker.up(opts.history(), field.value, place) : walker.down(field.value, place)
     if (next === undefined) return
     ev.preventDefault()
     setText(next)

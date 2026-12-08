@@ -40,18 +40,24 @@ export function rememberSent(storage: HistoryStorage | undefined, channelId: str
   try { storage?.setItem(historyKey(channelId), JSON.stringify(pushHistory(readHistory(storage, channelId), text))) } catch { /* storage unavailable or full */ }
 }
 
-/** Whether the caret sits on the first line of the text (no selection, no line break before it). */
-export const caretOnFirstLine = (text: string, start: number, end: number): boolean => start === end && !text.slice(0, start).includes('\n')
-/** Whether the caret sits on the last line of the text (no selection, no line break after it). */
-export const caretOnLastLine = (text: string, start: number, end: number): boolean => start === end && !text.slice(end).includes('\n')
+/** Where the caret is in the field, as the person sees it: `first`/`last` are the VISUAL lines (a long paragraph that only wraps by width has several), not the `
+` breaks. */
+export interface CaretPlace {
+  /** No selection: with a selection the arrows belong to the field. */
+  readonly collapsed: boolean
+  /** The caret is on the first visual line of the text. */
+  readonly first: boolean
+  /** The caret is on the last visual line of the text. */
+  readonly last: boolean
+}
 
 export interface HistoryWalker {
   /** Whether a walk is going on (a recalled speech is in the field). */
   readonly walking: boolean
-  /** ↑: the previous own speech to put in the field, or undefined when the key is not the walker's (not at the first line, nothing sent) or it is at the oldest. */
-  up(entries: readonly string[], current: string, caretStart: number, caretEnd: number): string | undefined
-  /** ↓: the next newer speech, or the text the field held before the walk past the newest; undefined when no walk goes on or the caret is not on the last line. */
-  down(current: string, caretStart: number, caretEnd: number): string | undefined
+  /** ↑: the previous own speech to put in the field, or undefined when the key is not the walker's (not at the first visual line, nothing sent) or it is at the oldest. */
+  up(entries: readonly string[], current: string, caret: CaretPlace): string | undefined
+  /** ↓: the next newer speech, or the text the field held before the walk past the newest; undefined when no walk goes on or the caret is not on the last visual line. */
+  down(current: string, caret: CaretPlace): string | undefined
   /** The field's text changed by the person's hand: when it is no longer the recalled speech, the walk ends (it is a draft now). */
   edited(current: string): void
   /** Ends the walk (a send, a restored draft). */
@@ -67,20 +73,20 @@ export function createHistoryWalker(): HistoryWalker {
   const show = (i: number): string => { at = i; shown = list[i] as string; return shown }
   return {
     get walking() { return walking },
-    up(entries, current, start, end) {
+    up(entries, current, caret) {
       if (walking) {
-        if (!caretOnFirstLine(current, start, end)) return undefined
+        if (!(caret.collapsed && caret.first)) return undefined
         return at > 0 ? show(at - 1) : undefined
       }
       if (entries.length === 0) return undefined
-      if (current !== '' && !caretOnFirstLine(current, start, end)) return undefined
+      if (current !== '' && !(caret.collapsed && caret.first)) return undefined
       list = entries
       stash = current
       walking = true
       return show(list.length - 1)
     },
-    down(current, start, end) {
-      if (!walking || !caretOnLastLine(current, start, end)) return undefined
+    down(current, caret) {
+      if (!walking || !(caret.collapsed && caret.last)) return undefined
       if (at < list.length - 1) return show(at + 1)
       walking = false
       at = -1
