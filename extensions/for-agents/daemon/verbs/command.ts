@@ -4,6 +4,7 @@
 // there too (`{ deferred: true }`); the pending ones show in `list`. A command is always typed raw (decision F1).
 import { toDisposable, type IDisposable } from '../../../../app/shared/vscode-lifecycle.ts'
 import { slotIsLive } from '../../../../app/shared/agent-info.ts'
+import type { VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import type { ScreenRead } from '../../../../src/daemon/protocol.ts'
 import type { DeliveryClaim } from '../../../../src/daemon/door/types.ts'
 import { CLAUDE_CONDUCTOR_ID } from '../../../conductor-claude/conductor.ts'
@@ -95,6 +96,9 @@ export class PendingCommands {
   bind(deps: VerbDeps): void { this.deps = deps }
 
   count(paneId: string): number { return this.byPane.get(paneId)?.length ?? 0 }
+
+  /** A command of this name waits on the pane (for example a `compact` not yet typed: `pendingCompact` of `agents context`). */
+  has(paneId: string, name: string): boolean { return this.byPane.get(paneId)?.some((w) => w.name === name) ?? false }
 
   /** What waits on the pane and what held it at the last look (for `list`). */
   held(paneId: string): { name: string; since: string; heldBy?: string }[] {
@@ -240,24 +244,32 @@ export const commandVerb: VerbDef = {
     const extra = optString(args, 'args')
     const wantsReturn = args.return !== false
     const guia = optString(args, 'guia') ?? caller.slotId
-    const { paneId, eff, target } = commanded(deps, caller, guia, 'command')
-    conductorFor(target, 'command')
-    if (paneId === caller.slotId) {
-      if (eff.via !== 'self') refuse('not-commanded', 'a sua própria guia não foi dada a você ("de si")')
-      deps.pending.add(paneId, caller.slotId, name, extra, wantsReturn)
-      touch(deps, paneId, caller.slotId, 'command')
-      if (wantsReturn) return ok(`Comando ${name} adiado para o fim do seu turno; o resultado volta como aviso.`, { deferred: true, return: true })
-      return ok(`Comando ${name} adiado para o fim do seu turno.`, { deferred: true })
-    }
-    await awakeTarget(deps, paneId, 'command')
-    if (wantsReturn) {
-      deps.pending.add(paneId, caller.slotId, name, extra, true)
-      return ok(`Comando ${name} na fila da guia; vai quando o turno dela acabar e a pessoa estiver quieta, e o resultado volta como aviso.`, { deferred: true, return: true })
-    }
-    const r = await runCommand(deps, caller.slotId, paneId, name, extra)
-    touch(deps, paneId, caller.slotId, 'command')
-    const notRun = settle(deps, paneId, name, r, isClaudePane(paneId, deps))
-    if (notRun) return ok(`${notRun[0]!.toUpperCase()}${notRun.slice(1)}.`, { sent: false, unsent: r.unsent!.reason })
-    return ok(`Comando ${name} enviado.`, { sent: true })
+    return issueCommand(deps, caller, commanded(deps, caller, guia, 'command'), name, extra, wantsReturn)
   },
+}
+
+/**
+ * Issues a command on a pane already resolved by `commanded` (the shared body of `agents command` and `agents compact`): on the
+ * caller's own pane it is deferred to the end of its turn; on a pane it commands it is queued (with `return`) or typed at once.
+ */
+export async function issueCommand(deps: VerbDeps, caller: VerbCaller, resolved: ReturnType<typeof commanded>, name: string, extra: string | undefined, wantsReturn: boolean): Promise<VerbResult> {
+  const { paneId, eff, target } = resolved
+  conductorFor(target, 'command')
+  if (paneId === caller.slotId) {
+    if (eff.via !== 'self') refuse('not-commanded', 'a sua própria guia não foi dada a você ("de si")')
+    deps.pending.add(paneId, caller.slotId, name, extra, wantsReturn)
+    touch(deps, paneId, caller.slotId, 'command')
+    if (wantsReturn) return ok(`Comando ${name} adiado para o fim do seu turno; o resultado volta como aviso.`, { deferred: true, return: true })
+    return ok(`Comando ${name} adiado para o fim do seu turno.`, { deferred: true })
+  }
+  await awakeTarget(deps, paneId, 'command')
+  if (wantsReturn) {
+    deps.pending.add(paneId, caller.slotId, name, extra, true)
+    return ok(`Comando ${name} na fila da guia; vai quando o turno dela acabar e a pessoa estiver quieta, e o resultado volta como aviso.`, { deferred: true, return: true })
+  }
+  const r = await runCommand(deps, caller.slotId, paneId, name, extra)
+  touch(deps, paneId, caller.slotId, 'command')
+  const notRun = settle(deps, paneId, name, r, isClaudePane(paneId, deps))
+  if (notRun) return ok(`${notRun[0]!.toUpperCase()}${notRun.slice(1)}.`, { sent: false, unsent: r.unsent!.reason })
+  return ok(`Comando ${name} enviado.`, { sent: true })
 }
