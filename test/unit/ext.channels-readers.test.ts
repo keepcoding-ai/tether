@@ -257,7 +257,8 @@ describe('readers: the daemon', () => {
     assert.deepEqual(forApp.readers, readersOf(ch.store.get(obra)!))
     assert.ok(forApp.readers.some((r: { id: string }) => r.id === 'B'))
     assert.equal((await history({ channel: obra }, { client: 'remote' })).readers, undefined)
-    assert.equal((await history({ channel: obra }, { client: 'cli' })).readers, undefined)
+    // A `cli` client may be an agent's shell: the whole record is not its to read.
+    await assert.rejects(history({ channel: obra }, { client: 'cli' }), /lê o canal inteiro/)
     for (const d of reg) d.dispose()
 
     const feeds = new ReadFeeds()

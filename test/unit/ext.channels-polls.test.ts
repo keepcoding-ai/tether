@@ -220,7 +220,7 @@ describe('polls: the fan-out, the clock and the verbs over the real store', () =
     assert.deepEqual(ch.store.get(obra)!.polls![String(seq)]!.votes.B!.option, 1, 'the last vote counts')
     assert.equal(ch.store.get(obra)!.polls![String(seq)]!.changes?.B, 1)
     assert.equal(codeOf(await run(voteVerb, 'A', { canal: 'obra', poll: seq, vote: 1 })), 'not-called', 'the author does not vote')
-    assert.equal(codeOf(await run(voteVerb, 'Z', { canal: 'obra', poll: seq, vote: 1 })), 'not-called')
+    assert.equal(codeOf(await run(voteVerb, 'Z', { canal: 'obra', poll: seq, vote: 1 })), 'unknown-poll', 'a stranger never saw the poll: to it, no poll is there')
     assert.equal(codeOf(await run(voteVerb, 'C', { canal: 'obra', poll: seq, vote: 3 })), 'bad-option')
     assert.equal(codeOf(await run(voteVerb, 'C', { canal: 'obra', poll: seq, vote: 1, reason: 'x'.repeat(141) })), 'too-long')
     assert.equal(codeOf(await run(voteVerb, 'C', { canal: 'obra', poll: 1, vote: 1 })), 'unknown-poll', 'a line that is not a poll')
@@ -248,7 +248,7 @@ describe('polls: the fan-out, the clock and the verbs over the real store', () =
   })
 
   test('read: the poll in its line with the result, votes are not lines, the close is the tether\'s line', async () => {
-    const r = await run(readVerb, 'Z', { canal: 'obra' })
+    const r = await run(readVerb, 'B', { canal: 'obra' })
     const rows = r.text.split('\n')
     const pollRow = rows.find((x) => x.includes('[enquete'))!
     assert.match(pollRow, /^\d+ alfa → bravo, charlie, mudo: \[enquete · fechada · todos votaram\] Posso subir a ata\?  \[ok 2: bravo, mudo · não ok 1: charlie \("sem os riscos"\)\]$/)
@@ -283,7 +283,7 @@ describe('polls: the fan-out, the clock and the verbs over the real store', () =
     const owed = await run(readVerb, 'A', { canal: 'sala' })
     assert.match(owed.text.split('\n').at(-1)!, new RegExp(`^enquetes esperando seu voto: ${seq} \\(fecha \\d\\d:\\d\\d; 1 terça, 2 quarta\\)$`))
     assert.ok((await run(voteVerb, 'A', { canal: 'sala', poll: seq, vote: 'quarta' })).data)
-    const open = await run(readVerb, 'Z', { canal: 'sala' })
+    const open = await run(readVerb, 'B', { canal: 'sala' })
     assert.match(open.text, new RegExp(`${seq} charlie → bravo, alfa, parado: \\[enquete · aberta · fecha \\d\\d:\\d\\d · 1 terça, 2 quarta\\] Revisão terça ou quarta\\?  \\[quarta 1: alfa · faltam: bravo, parado\\]`))
     assert.equal(timers.size, 1)
     await advance(59_000)
@@ -298,7 +298,7 @@ describe('polls: the fan-out, the clock and the verbs over the real store', () =
     assert.equal(closeLine.body, `Enquete sala#${seq} fechou: o prazo venceu.\nquarta 1: alfa · sem resposta 2: bravo (não respondeu), parado (parado)`)
     assert.deepEqual(iron(), { ...before, delivered: before.delivered + 1 }, 'the close is delivered to its author alone')
     assert.equal(timers.size, 0)
-    const read = await run(readVerb, 'Z', { canal: 'sala' })
+    const read = await run(readVerb, 'B', { canal: 'sala' })
     assert.match(read.text, /\[enquete · fechada · o prazo venceu\] Revisão terça ou quarta\?  \[quarta 1: alfa · sem resposta 2: bravo \(não respondeu\), parado \(parado\)\]/)
   })
 

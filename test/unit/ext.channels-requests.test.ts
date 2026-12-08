@@ -334,10 +334,11 @@ describe('channels moderator requests (H4)', () => {
     assert.equal(await indexSeen(other), 1)
   })
 
-  test('a cli client reads, but every gesture and speech is not-moderator; so is the test client', async () => {
+  test('a cli client lists, but reads no line, and every gesture and speech is not-moderator; so is the test client', async () => {
     assert.equal((await ask(cli, 'list')).channels.length, 2)
     assert.ok((await ask(cli, 'members', { channel: id })).members)
-    assert.ok((await ask(cli, 'history', { channel: id })).lines)
+    // What was said is the person's: a cli client (an agent's shell may be one) reads it only through `channels read`.
+    for (const name of ['history', 'pins', 'asks', 'marks']) await assert.rejects(ask(cli, name, { channel: id }), rejectsWith('not-moderator'), `cli ${name}`)
     const probe = await DaemonClient.open(daemon.pipe, 'test')
     try {
       for (const [name, args] of [
