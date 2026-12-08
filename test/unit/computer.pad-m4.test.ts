@@ -63,7 +63,7 @@ describe('computer pad M4: the capture after each screen-changing action', () =>
     const r = await t.mcp.call('a1', 'ComputerClick', { x: 100, y: 200 })
     assert.equal(r.isError, undefined)
     assert.equal(t.shots.length, 1, 'one capture')
-    assert.deepEqual(t.shots[0], { max: AUTO_SHOT_SIDE, quality: 50, data: false, thumb: AUTO_SHOT_SIDE })
+    assert.deepEqual(t.shots[0], { max: AUTO_SHOT_SIDE, quality: 50, data: false, thumb: AUTO_SHOT_SIDE, original: true }, 'small for the record, its native original beside it')
     assert.ok(t.slept.includes(AUTO_SETTLE_MS), 'the screen gets time to paint')
     assert.ok(!r.content.some(c => c.type === 'image'), 'the agent gets no image')
     const page = await t.journal.read('a1')

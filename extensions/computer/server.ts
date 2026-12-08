@@ -18,7 +18,7 @@ import type { McpBackend, McpTransport } from '../../src/daemon/mcp-http.ts'
 import { LEGACY_REVISIONS } from '../../src/daemon/ronda-channel.ts'
 import { ControlRefusal, isGated, type ComputerControl, type ComputerState, type ControlActor, type InputProbe, type RefusalReason } from './control.ts'
 import { ExecutorError, type ExecutorHost } from './executor-host.ts'
-import { briefArgs, briefText, LOG_PAGE_MAX, SESSIONLESS_TOOLS, THUMB_SIDE, type ComputerJournal } from './journal.ts'
+import { briefArgs, briefText, LOG_PAGE_MAX, SESSIONLESS_TOOLS, THUMB_SIDE, type Capture, type ComputerJournal } from './journal.ts'
 import { type ComputerSessions, SESSION_IDLE_MS, SESSION_MAX_MS, sessionView } from './sessions.ts'
 import { LIFECYCLE_RULE } from '../../app/shared/resource-life.ts'
 import { LEASE_RULE, parseSpan, spanText } from '../../app/shared/resource-lease.ts'
@@ -59,7 +59,7 @@ export interface ToolResult { content: Json[]; isError?: boolean }
 
 interface Image { base64: string; mime: string }
 /** What one action produced: data for the text part, an image when it captured, the thumbnails for the journal and what they cover. */
-interface Outcome { data: Json; image?: Image; thumbs?: string[]; rect?: Rect }
+interface Outcome { data: Json; image?: Image; thumbs?: Capture[]; rect?: Rect }
 /** Where a call aimed (screen pixels), what its last capture covers, and whether that capture was the record's own. */
 interface CallMarks { point?: Point; rect?: Rect; auto?: true }
 
@@ -443,7 +443,7 @@ export class ComputerMcp {
   /** `tools/call`. Never rejects: every failure is a tool error the model reads. */
   async call(slotId: string, name: string, args: Json): Promise<ToolResult> {
     const start = this.now()
-    const thumbs: string[] = []
+    const thumbs: Capture[] = []
     const marks: CallMarks = {}
     let refused: RefusalReason | undefined
     let result: ToolResult
@@ -469,7 +469,7 @@ export class ComputerMcp {
   }
 
   /** The call's line in the journal and the slot's last action in the control. */
-  private note(slotId: string, tool: string, args: Json, result: ToolResult, start: number, refused: RefusalReason | undefined, thumbs: string[], marks: CallMarks = {}): void {
+  private note(slotId: string, tool: string, args: Json, result: ToolResult, start: number, refused: RefusalReason | undefined, thumbs: Capture[], marks: CallMarks = {}): void {
     const { control, journal, sessions } = this.o
     if (!control && !journal) return
     const at = this.now()
@@ -494,21 +494,22 @@ export class ComputerMcp {
    * after AUTO_SETTLE_MS for the screen to paint. It does not move the slot's space (the agent's coordinates stay on its own
    * last screenshot). A failure leaves the line without a screen.
    */
-  private async autoShot(thumbs: string[], marks: CallMarks): Promise<void> {
+  private async autoShot(thumbs: Capture[], marks: CallMarks): Promise<void> {
     try {
       const ex = this.ex()
       await this.sleep(AUTO_SETTLE_MS)
-      const r = await ex.screenshot({ max: AUTO_SHOT_SIDE, quality: 50, data: false, thumb: AUTO_SHOT_SIDE })
-      if (!r.thumb) return
-      thumbs.push(r.thumb)
+      const r = await ex.screenshot({ max: AUTO_SHOT_SIDE, quality: 50, data: false, thumb: AUTO_SHOT_SIDE, original: true })
+      const c = captureOf(r)
+      if (!c) return
+      thumbs.push(c)
       marks.rect = { x: r.origin.x, y: r.origin.y, w: r.srcWidth, h: r.srcHeight }
       marks.auto = true
     } catch { /* the line goes without a screen */ }
   }
 
-  /** The screenshot arguments with a thumbnail asked when there is a journal to keep it. */
+  /** The screenshot arguments with a thumbnail and the native original asked when there is a journal to keep them. */
   private shotArgs(args: ScreenshotArgs): ScreenshotArgs {
-    return this.o.journal ? { ...args, thumb: THUMB_SIDE } : args
+    return this.o.journal ? { ...args, thumb: THUMB_SIDE, original: true } : args
   }
 
   // ---- actions ----
@@ -721,7 +722,7 @@ export class ComputerMcp {
     const r = await this.ex().screenshot(this.shotArgs(args))
     this.remember(slotId, r.shotId, args.hwnd)
     return {
-      ...(r.thumb ? { thumbs: [r.thumb], rect: { x: r.origin.x, y: r.origin.y, w: r.srcWidth, h: r.srcHeight } } : {}),
+      ...(r.thumb ? { thumbs: [captureOf(r)!], rect: { x: r.origin.x, y: r.origin.y, w: r.srcWidth, h: r.srcHeight } } : {}),
       data: {
         shotId: r.shotId, width: r.width, height: r.height, captured: r.source,
         ...(args.monitor !== undefined ? { display: args.monitor } : {}), ...(args.hwnd !== undefined ? { window: args.hwnd } : {}),
@@ -740,7 +741,7 @@ export class ComputerMcp {
     const r = await this.ex().screenshot(this.shotArgs({ region: rect, ...(hwnd !== undefined ? { hwnd } : {}) }))
     this.rememberWindow(r.shotId, hwnd)
     return {
-      ...(r.thumb ? { thumbs: [r.thumb], rect: { x: r.origin.x, y: r.origin.y, w: r.srcWidth, h: r.srcHeight } } : {}),
+      ...(r.thumb ? { thumbs: [captureOf(r)!], rect: { x: r.origin.x, y: r.origin.y, w: r.srcWidth, h: r.srcHeight } } : {}),
       data: { shotId: r.shotId, width: r.width, height: r.height, captured: r.source, screenRect: { x: r.origin.x, y: r.origin.y, w: r.srcWidth, h: r.srcHeight }, note: `to act on this image, pass shot "${r.shotId}"` },
       ...(r.base64 ? { image: { base64: r.base64, mime: r.mime } } : {}),
     }
@@ -818,7 +819,7 @@ export class ComputerMcp {
     let image: Image | undefined
     let imageError: string | undefined
     let shotId: string | undefined
-    let thumb: string | undefined
+    let thumb: Capture | undefined
     if (withImage) {
       const marks: Mark[] = []
       for (const e of flat) {
@@ -829,7 +830,7 @@ export class ComputerMcp {
         const shot = await this.ex().screenshot(this.shotArgs({ hwnd: r.hwnd, marks }))
         this.remember(slotId, shot.shotId, r.hwnd)
         shotId = shot.shotId
-        if (shot.thumb) thumb = shot.thumb
+        thumb = captureOf(shot)
         if (shot.base64) image = { base64: shot.base64, mime: shot.mime }
       } catch (e) { imageError = messageOf(e) }
     }
@@ -868,7 +869,7 @@ export class ComputerMcp {
     return { data: { screen: { x: c.x, y: c.y }, ...(inside && shotId ? { inShot: { shot: shotId, ...inside } } : {}) } }
   }
 
-  private async batch(slotId: string, a: Json, thumbs: string[], marks: CallMarks = {}): Promise<{ result: ToolResult; refused?: RefusalReason }> {
+  private async batch(slotId: string, a: Json, thumbs: Capture[], marks: CallMarks = {}): Promise<{ result: ToolResult; refused?: RefusalReason }> {
     const list = a.actions
     if (!Array.isArray(list) || list.length === 0) throw new ToolInputError('"actions" must be a non-empty list')
     if (list.length > 100) throw new ToolInputError('"actions" holds at most 100 items')
@@ -1090,9 +1091,14 @@ function errorResult(e: unknown): ToolResult {
 }
 
 /** The tool result of an outcome; its thumbnails go to `thumbs` (for the journal), what they cover to `marks`. */
-function collect(out: Outcome, thumbs: string[], marks?: CallMarks): ToolResult {
+function collect(out: Outcome, thumbs: Capture[], marks?: CallMarks): ToolResult {
   if (out.thumbs) { thumbs.push(...out.thumbs); if (marks) marks.rect = out.rect }
   return resultOf(out)
+}
+
+/** A screenshot's capture for the journal: its thumbnail and its native original (never part of what the agent receives). */
+function captureOf(r: { thumb?: string | null; original?: string | null }): Capture | undefined {
+  return r.thumb ? { thumb: r.thumb, ...(r.original ? { original: r.original } : {}) } : undefined
 }
 
 /** Whether a call changed the screen (a batch: when one of its actions does). */

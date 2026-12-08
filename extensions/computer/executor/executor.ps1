@@ -423,6 +423,9 @@ public static class Exec {
         g.DrawImage(bmp, new Rectangle(0, 0, nw, nh), 0, 0, bw, bh, GraphicsUnit.Pixel);
       }
     } else scale = 1.0;
+    // The native capture as PNG, for the daemon's record (the docs and the large replay); before the marks, which may be drawn on it.
+    string original = null;
+    if (Bool(a, "original", false)) { using (MemoryStream oms = new MemoryStream()) { bmp.Save(oms, ImageFormat.Png); original = Convert.ToBase64String(oms.ToArray()); } }
     // The guard keeps the pixels as delivered, before the marks (a mark is not on the screen).
     int refId = KeepRef(Has(a, "hwnd") ? Hwnd(a, "hwnd").ToInt64() : 0, ox, oy, bw, bh, outp);
     DrawMarks(outp, ListOf(a, "marks"), ox, oy, bw, bh);
@@ -459,7 +462,7 @@ public static class Exec {
     return D("format", format, "mime", mime, "width", ow, "height", oh, "srcWidth", bw, "srcHeight", bh, "scale", Math.Round(scale, 5),
              "origin", D("x", ox, "y", oy), "source", source, "pwOk", pwOk, "ref", refId,
              "bytes", bytes.Length, "captureMs", Math.Round(capMs, 1), "totalMs", Math.Round(totalMs, 1),
-             "base64", wantData ? Convert.ToBase64String(bytes) : null, "thumb", thumb);
+             "base64", wantData ? Convert.ToBase64String(bytes) : null, "thumb", thumb, "original", original);
   }
 
   // ---------- marks (set-of-marks) and the stale-image guard ----------

@@ -371,3 +371,19 @@ export const SEEN_MAX = 500
 export function readSeen(raw: string | null | undefined): string[] {
   try { const v: unknown = JSON.parse(raw ?? '[]'); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(-SEEN_MAX) : [] } catch { return [] }
 }
+
+/** Shown wider than this (device pixels), the replay swaps a thumbnail (journal.ts THUMB_SIDE, 480) for its original. */
+export const REPLAY_ORIGINAL_ABOVE = 520
+
+/**
+ * Whether the replay shows a step's original instead of its thumbnail: always in the large replay (the quick view); else when
+ * the picture is shown wider than REPLAY_ORIGINAL_ABOVE device pixels. `box`: the stage's size in CSS pixels (the
+ * ResizeObserver's entry); `ratio`: the picture's width over its height (unknown: the box's width counts); `dpr`: the
+ * window's devicePixelRatio.
+ */
+export function wantsOriginal(box: { w: number; h: number } | undefined, ratio: number | undefined, dpr: number, large: boolean): boolean {
+  if (large) return true
+  if (!box || box.w <= 0) return false
+  const shown = ratio && ratio > 0 && box.h > 0 ? Math.min(box.w, box.h * ratio) : box.w
+  return shown * (dpr > 0 ? dpr : 1) > REPLAY_ORIGINAL_ABOVE
+}
