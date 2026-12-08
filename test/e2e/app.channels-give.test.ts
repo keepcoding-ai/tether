@@ -102,8 +102,9 @@ test('give by the tab menu and the palette changes the owner', { timeout: 420_00
     }
     const a = await running('conferente')
     const b = await running('bancada')
+    const c = await running('forasteiro')
     
-    const nameA = ch.nameOf(a), nameB = ch.nameOf(b)
+    const nameA = ch.nameOf(a), nameB = ch.nameOf(b), nameC = ch.nameOf(c)
 
     const made = await ch.create(USER, { name: 'conferencia', title: 'Conferência' })
     assert.ok(made.ok)
@@ -118,7 +119,7 @@ test('give by the tab menu and the palette changes the owner', { timeout: 420_00
     let page: Page
     ;({ app, page } = await launch(home, pipe))
     await page.waitForFunction(() => typeof window.__tether.ext?.channels?.run === 'function')
-    for (const id of [a, b]) await page.waitForFunction(p => window.__tether.panelIds().includes(p), id)
+    for (const id of [a, b, c]) await page.waitForFunction(p => window.__tether.panelIds().includes(p), id)
     await page.evaluate(p => window.__tether.activate(p), a)
     const picker = page.locator('dialog.picker[open]')
     const labels = async () => (await page.locator('dialog.picker li.pk-item .pk-label').allInnerTexts()).map(t => t.trim())
@@ -135,6 +136,19 @@ test('give by the tab menu and the palette changes the owner', { timeout: 420_00
     const shown = await labels()
     assert.ok(shown.includes('Você') && shown.some(t => t.startsWith(nameB)), `the person and the agents: ${JSON.stringify(shown)}`)
     assert.ok(!shown.some(t => t.startsWith(nameA)), 'the owner is not offered')
+    // The members lead in "No canal"; the others wait folded in "Outros agentes" (the outsider is not on the list yet).
+    assert.deepEqual(await page.locator('dialog.picker li[data-group] .pk-group-label').allTextContents(), ['No canal', 'Outros agentes'])
+    assert.equal(await page.locator('dialog.picker li[data-group="Outros agentes"]').getAttribute('aria-expanded'), 'false')
+    assert.ok(!shown.some(t => t.startsWith(nameC)), `the outsider is folded: ${JSON.stringify(shown)}`)
+    await page.locator('dialog.picker li[data-group="Outros agentes"]').click()
+    await page.waitForFunction(n => [...document.querySelectorAll('dialog.picker li.pk-item .pk-label')].some(e => e.textContent?.trim().startsWith(n)), nameC)
+    await page.locator('dialog.picker li[data-group="Outros agentes"]').click()
+    await page.waitForFunction(n => ![...document.querySelectorAll('dialog.picker li.pk-item .pk-label')].some(e => e.textContent?.trim().startsWith(n)), nameC)
+    // Typing searches everyone, folded ones included.
+    await page.keyboard.type(nameC)
+    await page.waitForFunction(n => [...document.querySelectorAll('dialog.picker li.pk-item .pk-label')].some(e => e.textContent?.trim().startsWith(n)), nameC)
+    await page.keyboard.press('Control+A')
+    await page.keyboard.press('Backspace')
     await page.locator('dialog.picker li.pk-item', { hasText: nameB }).first().click()
     await waitUntil(() => ownerNow() === b, 10_000, 'given to the second agent')
     await page.waitForFunction(n => document.querySelector('.ch-oname')?.textContent?.includes(n), nameB)
