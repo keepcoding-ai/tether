@@ -26,6 +26,8 @@ export interface AppLogOptions {
 }
 
 export function createAppLog(path: string, ex: Executor, opts: AppLogOptions = {}): AppLog {
+  // A write to a closed stderr/stdout fails asynchronously as an 'error' event; without a listener it is an uncaught exception.
+  for (const s of [process.stderr, process.stdout]) s?.on?.('error', () => { /* EPIPE: nobody is reading */ })
   const pid = opts.pid ?? process.pid
   const batch = new AppendBatch(ex, path, { emergency: opts.emergency })
   let early: string[] | undefined = [] // lines written before the rotation check finished
@@ -57,7 +59,8 @@ export function createAppLog(path: string, ex: Executor, opts: AppLogOptions = {
     written += text.length
     if (early) early.push(text)
     else { batch.write(text); if (written > LOG_MAX_BYTES) rotate() }
-    console.error(`tether: ${line}`)
+    // stderr can be a closed pipe (EPIPE) when the app was started from a terminal that is gone; the file has the line.
+    try { console.error(`tether: ${line}`) } catch { /* evidence, not a dependency */ }
   }) as AppLog
   log.flush = async () => { await ready; await batch.flush() }
   log.emergencySync = () => {
