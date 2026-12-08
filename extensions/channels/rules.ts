@@ -94,6 +94,14 @@ export interface Member {
    * the pane draws as a small avatar on that speech (see `readersOf`).
    */
   readUpTo?: number
+  /**
+   * The first seq of the member's open window (see `visibleTo`): the line after the last one when it joined. Absent: since the
+   * seq 1, which is what every member written before this field had, so nobody loses anything. The windows it closed (it left,
+   * it was removed) are not here but in `<home>/channels/<id>/audience.json` (the store's `audience`).
+   */
+  from?: number
+  /** Deafened by the person: still a member, hears nothing now (`hears`). Its open window is closed while this lasts. */
+  deafened?: { since: string; by: Who }
 }
 
 /** Where a member's read cursor stands (the page's `readers` and the `read` event's `reads` are lists of these). */
@@ -761,6 +769,101 @@ export function mayModerate(who: Who, ch: Channel): boolean {
 /** Every channel, open or closed, is readable by every agent, member or not, and by the person. */
 export function mayRead(_who: Who, _ch: Channel): boolean {
   return true
+}
+
+// ---- audience: who sees which lines ------------------------------------------------------------
+
+/**
+ * Who reads: the person (`'all'`, she sees every line of every channel) or an agent's pane. Every read and every delivery says
+ * whom it is for, and an agent sees only the lines of its windows.
+ */
+export type Viewer = 'all' | AgentId
+
+/**
+ * A closed window of a member: the seqs lo..hi (both included) it heard. Kept as a pair, `[lo, hi]`, in audience.json. The spans
+ * of one member are always ascending, disjoint and never touching (`addSpan` merges `[1,4]` and `[5,9]` into `[1,9]`).
+ */
+export type Span = readonly [lo: number, hi: number]
+
+/** Closed windows kept per member: past this, the oldest ones are dropped (the member then sees less, never more). */
+export const SPANS_MAX = 128
+
+/** Whether `agent` hears the channel now: a member that is not deafened. Its open window runs from `Member.from` while it hears. */
+export function hears(ch: Pick<Channel, 'members'>, agent: AgentId): boolean {
+  return agent !== USER && Object.hasOwn(ch.members, agent) && ch.members[agent]!.deafened === undefined
+}
+
+/**
+ * `spans` (as `addSpan` keeps them) with the window lo..hi added: merged with every span it overlaps or touches, at most `max`
+ * spans, the oldest dropped first. An empty window (hi < lo) changes nothing. Pure: `spans` is never written.
+ */
+export function addSpan(spans: readonly Span[], lo: number, hi: number, max = SPANS_MAX): Span[] {
+  if (hi < lo) return spans.length > max ? spans.slice(spans.length - max) : spans.slice()
+  const out: Span[] = []
+  let a = lo
+  let b = hi
+  let placed = false
+  for (const s of spans) {
+    if (s[1] < a - 1) out.push(s)
+    else if (s[0] > b + 1) {
+      if (!placed) { out.push([a, b]); placed = true }
+      out.push(s)
+    } else {
+      a = Math.min(a, s[0])
+      b = Math.max(b, s[1])
+    }
+  }
+  if (!placed) out.push([a, b])
+  return out.length > max ? out.slice(out.length - max) : out
+}
+
+/** Whether `seq` falls in one of `spans` (ascending, disjoint): a binary search, so a page of lines costs lines x log(spans). */
+export function inSpans(spans: readonly Span[], seq: number): boolean {
+  let lo = 0
+  let hi = spans.length - 1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    const s = spans[mid]!
+    if (seq < s[0]) hi = mid - 1
+    else if (seq > s[1]) lo = mid + 1
+    else return true
+  }
+  return false
+}
+
+/**
+ * Whether `viewer` sees the line `seq` of the channel. The person sees all. An agent sees the seqs of its closed windows
+ * (`closed`, its spans from the store's `audience`) and, while it hears (`hears`), every seq from its `Member.from` on (absent:
+ * from 1). One who is not a member sees only its closed windows; one who never was, nothing.
+ */
+export function visibleTo(viewer: Viewer, seq: number, ch: Pick<Channel, 'members'>, closed: readonly Span[] = []): boolean {
+  if (viewer === 'all') return true
+  if (hears(ch, viewer) && seq >= (ch.members[viewer]!.from ?? 1)) return true
+  return inSpans(closed, seq)
+}
+
+/**
+ * The line a derived line is about, or undefined when the line stands on its own: a reaction (the speech it is on), a vote and
+ * a poll's close (the poll), an edit or a deletion (the speech), a pin or an unpin (the speech).
+ */
+export function targetOf(l: Line): number | undefined {
+  if (l.kind === 'reaction') return l.react?.seq
+  if (l.kind === 'vote') return l.vote?.poll
+  if (l.kind !== 'notice') return undefined
+  const type = l.event?.type
+  if (type === 'poll-close') return l.result?.poll
+  if (type === 'edit' || type === 'delete') return l.amend?.seq
+  if (type === 'pin' || type === 'unpin') return l.pin?.seq
+  return undefined
+}
+
+/**
+ * Whether `viewer` sees the line `l`: a derived line (`targetOf`) follows its target, so a reaction, a vote, an edit or a pin on
+ * a line the viewer does not see is never shown to it (and one on a line it sees is, whenever it was made); any other line, its
+ * own seq.
+ */
+export function lineVisibleTo(viewer: Viewer, l: Line, ch: Pick<Channel, 'members'>, closed: readonly Span[] = []): boolean {
+  return visibleTo(viewer, targetOf(l) ?? l.seq, ch, closed)
 }
 
 /** Why `who` may not speak in the channel, or undefined when it may. The moderator speaks in every open channel; a muted member hears only. */
