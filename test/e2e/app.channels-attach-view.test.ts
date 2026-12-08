@@ -193,7 +193,6 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
     // ---- 1. the clip: two images, a PDF and a code file; the images' chips have their thumbnail ----
     console.log('step 1: the clip')
     await spyPicker([join(src, 'grafico.png'), join(src, 'outro.png'), join(src, 'contrato-v3.pdf'), join(src, 'pagamentos-api.ts')])
-    await pane.locator('.ch-plus').click() // the extras live in the "+" menu
     await pane.locator('.ch-clip').click()
     const v = await waitView('four chips', x => x.composer!.attach.chips.length === 4)
     assert.deepEqual(v.composer!.attach.chips.map(c => [c.name, c.thumb]), [['grafico.png', true], ['outro.png', true], ['contrato-v3.pdf', false], ['pagamentos-api.ts', false]])
