@@ -19,7 +19,7 @@ export interface MembersAnswer { channel: ChannelSummary; members: MemberInfo[];
 /** The moderator's default display name in a line's `to` (setting `extensions.channels.moderatorName`). */
 export const DEFAULT_MODERATOR_NAME = 'usuário'
 /** How far from the bottom (px) the pane still counts as "reading the end". */
-export const BOTTOM_SLACK_PX = 24
+export const BOTTOM_SLACK_PX = 80
 
 // ---------- the timeline held by one pane ----------
 
