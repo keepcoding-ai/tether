@@ -127,6 +127,9 @@ interface Run extends HostRun {
   finish: (code: number) => Promise<void>
   finished?: boolean
   attached: Set<Socket>
+  /** The size the pty has now (spawn, then every resize): the `attach` reply carries it, so an adopter learns it. */
+  cols: number
+  rows: number
   /** Resolves with the exit once the process ended and run.json says so. */
   ended: Promise<RunExit>
   stopping?: Promise<RunExit>
@@ -457,7 +460,7 @@ export class ProcHost {
         if (no) { no.buf = ''; no.lagged = false }
         const epoch = r.spawnedAt
         const sb = req.from !== undefined && req.epoch === epoch ? r.scrollback.since(req.from) : { data: r.scrollback.text(), off: r.scrollback.end }
-        return { t: 'ok', id, scrollback: sb.data, off: sb.off, epoch }
+        return { t: 'ok', id, scrollback: sb.data, off: sb.off, epoch, cols: r.cols, rows: r.rows }
       }
       case 'release': {
         const r = this.run(req.name)
@@ -469,9 +472,13 @@ export class ProcHost {
       case 'detach':
         this.run(req.name).attached.delete(socket)
         return { t: 'ok', id }
-      case 'resize':
-        this.run(req.name).pty.resize(req.cols, req.rows)
+      case 'resize': {
+        const r = this.run(req.name)
+        r.pty.resize(req.cols, req.rows)
+        r.cols = req.cols
+        r.rows = req.rows
         return { t: 'ok', id }
+      }
       case 'forget': {
         const r = this.runs.get(req.name)
         if (r && !r.exit) throw new HostError('already-running', `${req.name} ainda está rodando`)
@@ -506,11 +513,13 @@ export class ProcHost {
     let identity: Promise<string> | undefined
     const scrollback = new Scrollback(this.scrollbackChars)
     let pty: PtyHandle
+    const cols = req.cols > 0 ? req.cols : 120
+    const rows = req.rows > 0 ? req.rows : 30
     const finish = (code: number): Promise<void> => this.onRunExit(req.name, home, () => run, identity, log, code, resolveEnded)
     try {
       pty = spawnPty(req.plan, {
-        cols: req.cols > 0 ? req.cols : 120,
-        rows: req.rows > 0 ? req.rows : 30,
+        cols,
+        rows,
         onData: (data) => {
           scrollback.push(data)
           log?.push(data)
@@ -533,7 +542,7 @@ export class ProcHost {
     this.setPriority(pid, PRIORITY_BELOW_NORMAL)
     identity = this.persist ? processStartTime(pid).then((t) => t ?? spawnedAt) : Promise.resolve(spawnedAt)
     const startedAt = await identity
-    run = { name: req.name, run: req.run, pid, startedAt, spawnedAt, pty, scrollback, log, finish, attached: new Set(), ended }
+    run = { name: req.name, run: req.run, pid, startedAt, spawnedAt, pty, scrollback, log, finish, attached: new Set(), ended, cols, rows }
     if (pty.exit) run.exit = { code: pty.exit.exitCode, at: new Date().toISOString() }
     this.runs.set(req.name, run)
     if (!run.exit) this.writeRun(home, run)
