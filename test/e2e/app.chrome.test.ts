@@ -1066,6 +1066,13 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
     await page.waitForFunction(id => window.__tether.activeDesk() === id, order[1]!)
     await sleep(300)
 
+    // The pick swaps the picked desk into the slot of the least recently used visible one; with pills of equal width that
+    // moves nobody. Use the first visible desk (not the active one), so the LRU victim is a later slot and the others slide.
+    const firstVisible = await probe<string>(page, `return document.querySelector('#desk-switch .seg[data-desk]').dataset.desk`)
+    await page.locator(`#desk-switch .seg[data-desk="${firstVisible}"]`).click()
+    await page.waitForFunction(id => window.__tether.activeDesk() === id, firstVisible)
+    await sleep(300)
+
     // The "+N": Down opens, Home/End/arrows, Esc returns; Enter picks and the FLIP runs (not under reduced motion).
     const more = '#desk-switch .desk-more'
     await probe(page, `window.__flip = 0; const o = Element.prototype.animate; Element.prototype.animate = function (k, opt) { if (Array.isArray(k) && k.some(f => f.transform && f.transform !== 'none')) window.__flip++; return o.call(this, k, opt) }`)
@@ -1108,6 +1115,12 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
     await sleep(500)
     assert.equal(await probe(page, `return window.__flip`), 0, 'no FLIP under prefers-reduced-motion')
     await page.emulateMedia({ reducedMotion: null })
+    // Back to the first desk (the only one with a pane; #btn-new is hidden on an empty desk), so the picks above do not
+    // leak into the next sections.
+    const homeDesk = (await page.evaluate(() => window.__tether.desks()))[0]!.id
+    await page.evaluate(id => window.__tether.switchDesk(id), homeDesk)
+    await page.waitForFunction(id => window.__tether.activeDesk() === id, homeDesk)
+    await sleep(300)
     // The ring is visible on a focused capsule tab.
     await page.locator('#desk-switch .seg.on').focus()
     await press(page, 'ArrowRight')
