@@ -46,7 +46,7 @@ test('stop right after the spawn: the Claude lives until it is 12 s old and has 
   const slotId = slot!.slotId
   // The harness attaches, starts and drives the TUI (a fresh folder asks for trust; the SessionStart hook
   // reports only after it): the proof below is read from the daemon's state, not from the screen.
-  const ready = openSlot(suite.client, slotId, { log: logFile('stop-guard'), startupTimeout: 40_000 }).catch((e: Error) => { t.diagnostic(`harness: ${e.message.split('\n')[0]}`); return undefined })
+  const ready = openSlot(suite.client, slotId, { log: logFile('stop-guard'), startupTimeout: 40_000 }).catch((e: Error) => { t.diagnostic(`harness: ${e.message.slice(0, 2_500)}`); return undefined })
   const spawnDeadline = Date.now() + 20_000
   while (!states.some(s => s.slotId === slotId && s.pid) && Date.now() < spawnDeadline) await sleep(20)
   const started = states.find(s => s.slotId === slotId && s.pid)
@@ -67,7 +67,7 @@ test('stop right after the spawn: the Claude lives until it is 12 s old and has 
   term?.dispose()
 
   assert.ok(elapsed >= MIN_AGENT_AGE_MS - 500, `killed only after the minimum age (${elapsed} ms)`)
-  assert.equal(stopped.slot!.status, 'exited', 'the run reported its session: exited, not unconfirmed')
+  assert.equal(stopped.slot!.status, 'exited', `the run reported its session: exited, not unconfirmed (${stopped.slot!.whyUnconfirmed ?? 'no reason'})`)
   assert.equal(stopped.slot!.pid, undefined)
   assert.equal(stopped.slot!.stopping, undefined)
   assert.match(stopped.slot!.binding?.sessionId ?? '', UUID, 'binding carries the reported session')
