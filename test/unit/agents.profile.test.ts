@@ -98,7 +98,7 @@ describe('soul', () => {
     return plan.args.slice(3)
   }
   withEnv({ [ENV_SOUL_CMD]: 'node D:/fake/bin/soul', SOUL_X: undefined })
-  const slot: SlotMeta = { v: 1, slotId: 'soul-1', agent: 'soul', cwd: 'D:\\agentes\\serpente', args: ['-P', 'guga@codr.studio'], createdAt: '2026-10-29T00:00:00.000Z' }
+  const slot: SlotMeta = { v: 1, slotId: 'soul-1', agent: 'soul', cwd: 'C:\\agents\\soul\\serpente', args: ['-P', 'guga@codr.studio'], createdAt: '2026-10-29T00:00:00.000Z' }
   const binding: Binding = {
     slotId: 'soul-1', agent: 'soul', sessionId: 'sess-1234', cwd: 'D:\\outra\\pasta', since: '2026-10-29T00:00:00.000Z', confirmed: true, ended: false,
     resume: { cwd: 'D:\\outra\\pasta', args: ['-r', 'sess-1234', '-g', '-P', 'guga@codr.studio'], env: { SOUL_X: '1' } },
