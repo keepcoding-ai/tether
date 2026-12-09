@@ -32,9 +32,9 @@ import { killElectron } from './electron.ts'
 
 type Hooks = {
   panelIds(): string[]
-  ext: { channels: { run(id: string, arg?: unknown): void; wearEmblem(paneId: string, emblemId: string | undefined): void } }
+  ext: { channels: { run(id: string, arg?: unknown): void } }
 }
-declare const window: { __tether: Hooks; innerWidth: number }
+declare const window: { __tether: Hooks; innerWidth: number; tether: { request(req: { t: 'set-slot-identity'; slotId: string; emblem: string | null }): Promise<{ t: string }> } }
 
 const require = createRequire(import.meta.url)
 const root = resolve(import.meta.dirname, '..', '..')
@@ -120,7 +120,8 @@ test('engine icon: the agent lists show it in a fixed column, the members and th
     const allSame = (xs: number[], what: string): void => { assert.ok(xs.length > 0 && xs.every(x => x >= 0), `${what}: every row has it (${xs.join(', ')})`); assert.equal(new Set(xs).size, 1, `${what}: the same x in every row (${xs.join(', ')})`) }
 
     // ---- 1. "Dar esta guia a um agente…" on the tab of leida (claude) ----
-    await page.evaluate(p => window.__tether.ext.channels.wearEmblem(p, 'b-deploy'), kaiSoul) // an emblem on one row only
+    // An agent's emblem lives in its slot (set-slot-identity), not in its tab's params.
+    assert.equal(await page.evaluate(p => window.tether.request({ t: 'set-slot-identity', slotId: p, emblem: 'b-deploy' }).then(x => x.t), kaiSoul), 'ok') // an emblem on one row only
     await page.waitForTimeout(300) // the picker reads the emblem when it opens: its chip is what is asserted below
     await page.locator(`.tether-tab[data-slot="${leidaClaude}"]`).click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
