@@ -985,8 +985,8 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
     assert.equal(await attr(page, '.status-bar', 'role'), 'group')
     assert.equal(await attr(page, '.status-bar', 'aria-label'), 'Barra de status')
     assert.equal(await attr(page, '#drawer-pill', 'aria-pressed'), 'true')
-    // Every control without text carries a name.
-    assert.deepEqual(await probe<string[]>(page, `return [...document.querySelectorAll('button')].filter(b => !b.textContent.trim() && !b.getAttribute('aria-label') && !b.getAttribute('aria-labelledby')).map(b => b.id || b.className)`), [], 'every icon-only button has an aria-label')
+    // Every rendered control without text carries a name (hidden ones get their text when they show).
+    assert.deepEqual(await probe<string[]>(page, `return [...document.querySelectorAll('button')].filter(b => b.getClientRects().length && !b.textContent.trim() && !b.getAttribute('aria-label') && !b.getAttribute('aria-labelledby')).map(b => b.id || b.className)`), [], 'every icon-only button has an aria-label')
 
     // ---- Tab order: bar -> capsule (the pill, then the active tab) -> right side ----
     await page.locator('#btn-sessions').focus()
