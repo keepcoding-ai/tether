@@ -7,7 +7,7 @@
 import { slotAnswerPath } from '../../src/core/paths.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
-import { echoGap, hasAll, readClaudeScreen, sameLine, shapeOf, TRUST_DIALOG, type ParsedOption, type Seen } from './screen.ts'
+import { echoGap, hasAll, readClaudeText, sameLine, shapeOf, TRUST_DIALOG, type ParsedOption, type Seen } from './screen.ts'
 
 export const CLAUDE_CONDUCTOR_ID = 'claude'
 
@@ -24,8 +24,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 const asConduct = (e: unknown): e is ConductError => e instanceof ConductError
 
 async function seeScreen(ctx: ConductorContext): Promise<Seen> {
-  const t = await ctx.screen()
-  return readClaudeScreen(t.screen, t.ghost, t.cols)
+  return readClaudeText(await ctx.screen())
 }
 
 const hasCard = (s: Seen): s is Extract<Seen, { card: unknown }> => s.kind === 'permission' || s.kind === 'question' || s.kind === 'dialog'
@@ -93,7 +92,9 @@ interface Look { seen: Seen; width: number; rows: readonly string[]; cols: numbe
 
 async function look(ctx: ConductorContext): Promise<Look> {
   const s = await ctx.screen()
-  return { seen: readClaudeScreen(s.screen, s.ghost, s.cols), width: Math.max(10, s.cols - 4), rows: s.screen, cols: s.cols, ghosts: s.ghost ? s.ghost.filter((g) => g === true).length : 0 }
+  const rows = s.rowText ?? s.screen
+  const ghost = s.rowText ? s.rowGhost : s.ghost
+  return { seen: readClaudeText(s), width: Math.max(10, s.cols - 4), rows, cols: s.cols, ghosts: ghost ? ghost.filter((g) => g === true).length : 0 }
 }
 
 /** Polls the screen until `done` holds or `ms` pass; the last look either way. */
@@ -245,7 +246,8 @@ export const claudeConductor: Conductor = {
     while (Date.now() < deadline) {
       const slot: SlotState | undefined = ctx.slot()
       if (!slot || slot.status === 'exited' || slot.status === 'error') return
-      const screen = (await ctx.screen()).screen
+      const read = await ctx.screen()
+      const screen = read.screen
       if (!answered && hasAll(screen, TRUST_DIALOG)) {
         try {
           await ctx.keys(['down', 'enter'], { gapMs: TRUST_GAP_MS })
@@ -256,7 +258,7 @@ export const claudeConductor: Conductor = {
           if (!(asConduct(e) && e.code === 'not-commanded')) throw e
         }
       } else {
-        const seen = readClaudeScreen(screen)
+        const seen = readClaudeText(read)
         if (seen.kind === 'idle' || seen.kind === 'busy') return
       }
       await sleep(BOOT_POLL_MS)

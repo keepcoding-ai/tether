@@ -8,7 +8,7 @@ import type { VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import type { ScreenRead } from '../../../../src/daemon/protocol.ts'
 import type { DeliveryClaim } from '../../../../src/daemon/door/types.ts'
 import { CLAUDE_CONDUCTOR_ID } from '../../../conductor-claude/conductor.ts'
-import { readClaudeScreen, shapeOf } from '../../../conductor-claude/screen.ts'
+import { readClaudeText, shapeOf } from '../../../conductor-claude/screen.ts'
 import type { Proven } from '../../conductor-api.ts'
 import { createScreenReaders, historyString, screenString } from '../../screen/index.ts'
 import { conductorFor } from './common.ts'
@@ -64,9 +64,11 @@ async function boxTextOf(deps: VerbDeps, owner: string, paneId: string, why?: { 
   try {
     const target = targetOf(deps, paneId)
     const t = await buildContext(deps as ContextDeps, owner, target).screen()
-    const text = readClaudeScreen(t.screen, t.ghost, t.cols).boxText
+    const text = readClaudeText(t).boxText
     // What a log line may say about the draft (never its text): its length, the ghost cells flagged on the screen, the outline.
-    if (why && text) why.note = `rascunho de ${text.length} caractere(s) na caixa; ${t.ghost?.filter((g) => g).length ?? 0} linha(s) ghost; ${shapeOf(t.screen.map((l) => l.replace(/\s+$/, '')), t.cols)}`
+    const rows = t.rowText ?? t.screen
+    const ghost = t.rowText ? t.rowGhost : t.ghost
+    if (why && text) why.note = `rascunho de ${text.length} caractere(s) na caixa; ${ghost?.filter((g) => g).length ?? 0} linha(s) ghost; ${shapeOf(rows.map((l) => l.replace(/\s+$/, '')), t.cols)}`
     return text
   } catch { return undefined }
 }
