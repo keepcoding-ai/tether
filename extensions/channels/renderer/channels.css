@@ -72,7 +72,7 @@
 .ch-pane.narrow .ch-name-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ch-pane.narrow .ch-role.ch-closed-chip { display: inline-flex; }
 .ch-pane.narrow .ch-bar { flex: none; }
-.ch-msgs { font-size: calc(13px * var(--ch-text-scale, 1)); flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
+.ch-msgs { overflow-anchor: none; font-size: calc(13px * var(--ch-text-scale, 1)); flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
 
 .ch-day { display: flex; align-items: center; gap: 10px; font-size: .846em; font-weight: 600; color: var(--fg-dim); }
 .ch-day::before, .ch-day::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
@@ -728,3 +728,8 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-rb-foot { display: flex; justify-content: flex-end; gap: 6px; }
 .ch-msg.reserved { box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 40%, transparent); }
 .ch-reserved-mark svg.ph { width: 11px; height: 11px; }
+
+/* The jump to the end: a round grey button over the end of the conversation (above the box), the count in orange on its corner. */
+.ch-newbar.jump, .ch-pane.narrow .ch-newbar.jump { left: auto; right: 14px; bottom: 10px; transform: none; width: 34px; max-width: 34px; height: 34px; min-height: 34px; padding: 0; justify-content: center; border-radius: 50%; background: var(--bg-3); color: var(--fg-dim); border: 1px solid var(--border); }
+.ch-newbar.jump:hover { color: var(--fg); }
+.ch-newbar-n { position: absolute; top: -7px; right: -7px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; display: inline-grid; place-items: center; font: 700 11px/1 var(--ui); background: var(--x-alert); color: var(--x-alert-foreground, var(--bg)); }

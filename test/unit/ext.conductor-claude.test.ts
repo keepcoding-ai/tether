@@ -389,7 +389,7 @@ describe('conductor-claude: the acts', () => {
 
   test('a `❯` glued to the end of the top or bottom rule is not a prompt: the box still reads empty (real a8cafadb, 50x29)', () => {
     for (const name of ['claude-titled-rule-arrow-50x29.json',
-      'claude-rule-arrow-variants-50x29.json']) { // secret-guard:allow fixture file name
+      'claude-rule-arrow-variants-50x29.json']) {
       const shots = JSON.parse(readFileSync(new URL(`../fixtures/screen/${name}`, import.meta.url), 'utf8')) as { label: string; screen: string[]; ghost: boolean[] }[]
       for (const s of shots) assert.equal(readClaudeScreen(s.screen, s.ghost).boxText, '', `${name} ${s.label}`)
     }

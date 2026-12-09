@@ -5,7 +5,7 @@ import { timeOf } from './view-model.ts'
 
 type Speaker = Pick<Line, 'kind' | 'seq' | 'from'>
 
-const isMine = (l: Pick<Line, 'from'>): boolean => l.from.id === 'user' || l.from.role === 'moderator'
+export const isMine = (l: Pick<Line, 'from'>): boolean => l.from.id === 'user' || l.from.role === 'moderator'
 
 /**
  * The speech the "Novas mensagens" line goes before: the first speech (a say or a poll, not a notice, not hers) newer than `seen`,
@@ -29,6 +29,14 @@ export function jumpPill(stick: boolean, unread: number, far: boolean): { show: 
   if (stick) return { show: false, count: 0 }
   if (unread > 0) return { show: true, count: unread }
   return { show: far, count: 0 }
+}
+
+/** The number on the jump button's corner: the count itself up to 99, then "99+". */
+export const unreadBadge = (n: number): string => (n > 99 ? '99+' : String(n))
+
+/** The jump click glides when less than FAR_VIEWS screens lie below the view, and goes straight when more do. */
+export function jumpBehavior(scrollTop: number, clientHeight: number, scrollHeight: number): 'smooth' | 'auto' {
+  return isFarUp(scrollTop, clientHeight, scrollHeight) ? 'auto' : 'smooth'
 }
 
 /** A speech as markdown to paste elsewhere: "**author** · 14:03", a blank line, then the body as it was written. */
