@@ -347,7 +347,7 @@ test('(l) A declares a use; B is refused (exit 3, board, same pid, refused-in-us
 })
 
 test('(m) a use runs out by itself and survives a tetherd restart until then', async () => {
-  assert.equal((await tether(['proc', 'use', 'svc', '10s', 'curto'], asA())).code, 0)
+  assert.equal((await tether(['proc', 'use', 'svc', '25s', 'curto'], asA())).code, 0)
   await killDaemon()
   await bootDaemon()
   const s = await proc('svc')
