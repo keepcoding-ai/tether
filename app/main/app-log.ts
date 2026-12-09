@@ -17,12 +17,16 @@ export type AppLog = ((line: string) => void) & {
   flush(): Promise<void>
   /** Appends what is still in memory with the injected synchronous writer. Fatal-exit paths only. */
   emergencySync(): void
+  /** The console pipe is gone: stops the stderr echo and records one line in the file. */
+  closeConsole(why: string): void
 }
 
 export interface AppLogOptions {
   pid?: number
   /** Synchronous append, used only by `emergencySync`. */
   emergency?: (path: string, text: string) => void
+  /** Where the stderr echo goes (default console.error). A throw (EPIPE) closes the echo; the file keeps going. */
+  consoleError?: (line: string) => void
 }
 
 export function createAppLog(path: string, ex: Executor, opts: AppLogOptions = {}): AppLog {
@@ -52,13 +56,25 @@ export function createAppLog(path: string, ex: Executor, opts: AppLogOptions = {
     for (const l of lines) batch.write(l)
     if (written > LOG_MAX_BYTES) rotate()
   })()
+  const echo = opts.consoleError ?? ((l: string) => console.error(l))
+  let consoleOpen = true
+  const closeConsole = (why: string): void => {
+    if (!consoleOpen) return
+    consoleOpen = false
+    const text = `${new Date().toISOString()} [${pid}] stderr fechado (${why}): as linhas seguem só no arquivo ${path}; próximo passo: nada, o log em arquivo continua\n`
+    if (early) early.push(text)
+    else batch.write(text)
+  }
   const log = ((line: string): void => {
     const text = `${new Date().toISOString()} [${pid}] ${line}\n`
     written += text.length
     if (early) early.push(text)
     else { batch.write(text); if (written > LOG_MAX_BYTES) rotate() }
-    console.error(`tether: ${line}`)
+    if (consoleOpen) {
+      try { echo(`tether: ${line}`) } catch (err) { closeConsole(err instanceof Error ? err.message : String(err)) }
+    }
   }) as AppLog
+  log.closeConsole = closeConsole
   log.flush = async () => { await ready; await batch.flush() }
   log.emergencySync = () => {
     if (early) {
@@ -69,4 +85,18 @@ export function createAppLog(path: string, ex: Executor, opts: AppLogOptions = {
     batch.emergencySync()
   }
   return log
+}
+
+/**
+ * An 'error' listener on stdout/stderr: a pipe whose reader left (EPIPE) must not become an uncaught exception (Electron's
+ * "A JavaScript error occurred in the main process" dialog). EPIPE is swallowed and recorded once in the file; any other
+ * error is rethrown, as it was before the listener existed.
+ */
+export function installStdioGuard(log: AppLog, streams: NodeJS.WriteStream[] = [process.stdout, process.stderr]): void {
+  for (const stream of streams) {
+    stream.on('error', (err: NodeJS.ErrnoException) => {
+      if (err?.code !== 'EPIPE') throw err
+      log.closeConsole(`EPIPE, ${stream === process.stdout ? 'fd 1' : 'fd 2'}`)
+    })
+  }
 }

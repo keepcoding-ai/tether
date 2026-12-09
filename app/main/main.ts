@@ -13,7 +13,7 @@ import type { OpTable } from '../../src/exec/table.ts'
 import { setMainExecutor } from './main-executor.ts'
 import { setAgentExecutor } from '../../src/agents/agent-exec.ts'
 import { loadLayoutFile } from './layout-file.ts'
-import { createAppLog } from './app-log.ts'
+import { createAppLog, installStdioGuard } from './app-log.ts'
 import { startCrashReports } from './crash-report.ts'
 import { handOffToCookieRuntime } from './cookie-runtime-main.ts'
 import { scheduleShortcutHeal } from './shortcut-heal-main.ts'
@@ -124,7 +124,7 @@ const replacedPid = relaunchedFrom(process.argv)
 const mainExec = new Executor({
   workerPath: join(__dirname, 'exec-worker.cjs'),
   tableUrl: pathToFileURL(join(__dirname, 'exec-table.cjs')).href,
-  log: msg => console.error(`tether: ${msg}`),
+  log: msg => { try { console.error(`tether: ${msg}`) } catch { /* stderr closed (EPIPE): the executor's line is not worth a crash */ } },
 })
 setMainExecutor(mainExec)
 // The adapters and spawnDetachedNode (tetherd, procd, ptyd) run their ops through agentExecutor(): without this they fall back to an
@@ -134,6 +134,7 @@ const appLog = createAppLog(join(home, 'tether-app.log'), mainExec, {
   // The fatal-exit writer only: loaded when needed, synchronously (the table bundle is CJS).
   emergency: (path, text) => (require(join(__dirname, 'exec-table.cjs')) as { table: OpTable }).table.appendText(path, text),
 })
+installStdioGuard(appLog)
 process.on('exit', () => appLog.emergencySync())
 appLog(`executor: ${mainExec.mode}`)
 appLog(`start: ppid ${process.ppid}, exec ${process.execPath}, cwd ${process.cwd()}, args ${JSON.stringify(process.argv.slice(1))}${replacedPid ? `, replaces pid ${replacedPid} (Reiniciar o app)` : ''}`)
