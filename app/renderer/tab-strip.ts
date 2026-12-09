@@ -594,7 +594,8 @@ export class TabStripActions implements IHeaderActionsRenderer {
     place(head.querySelector(':scope > .dv-void-container'), plan.space)
     place(head.querySelector(':scope > .dv-right-actions-container'), plan.actions)
     // A tab placed before and not now (it fell asleep, it left): its area goes, so it never holds a track.
-    for (const el of this.accPlaced) if (!placed.includes(el)) el.style.removeProperty('grid-area')
+    const now = new Set(placed)
+    for (const el of this.accPlaced) if (!now.has(el)) el.style.removeProperty('grid-area')
     this.accPlaced = placed
     const count = panesCount(order.length)
     if (this.accCountText.data !== count) this.accCountText.data = count
