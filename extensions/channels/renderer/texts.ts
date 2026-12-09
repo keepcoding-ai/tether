@@ -316,6 +316,13 @@ export const SHARE_TEXT = {
 export const RESERVE_TEXT = {
   btn: 'Conversa reservada',
   btnTip: 'Conversar só com parte da sala, sem tirar ninguém',
+  /** The disabled lock: the cause, and the next step. */
+  why: {
+    loading: 'Conversa reservada: o canal ainda está carregando. Aguarde um instante.',
+    closed: 'Conversa reservada indisponível: o canal está encerrado. Reabra o canal para iniciar uma.',
+    reserved: 'Já há uma conversa reservada neste canal. Encerre-a, em "Encerrar" na faixa do cabeçalho, para iniciar outra.',
+    noMembers: 'Conversa reservada indisponível: não há ninguém no canal para ouvir. Junte um agente para iniciar uma.',
+  },
   title: 'Conversa reservada',
   lead: 'Só você e quem você marcar ouvem. Os outros continuam no canal, mas não recebem nem leem nada do que for dito até você encerrar.',
   pick: 'Quem ouve além de você',
