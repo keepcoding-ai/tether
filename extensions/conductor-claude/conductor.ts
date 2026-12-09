@@ -7,7 +7,7 @@
 import { slotAnswerPath } from '../../src/core/paths.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
-import { hasAll, readClaudeScreen, sameLine, TRUST_DIALOG, type ParsedOption, type Seen } from './screen.ts'
+import { hasAll, readClaudeScreen, sameLine, shapeOf, TRUST_DIALOG, type ParsedOption, type Seen } from './screen.ts'
 
 export const CLAUDE_CONDUCTOR_ID = 'claude'
 
@@ -89,11 +89,11 @@ export interface SubmitTiming {
 
 export const SUBMIT_TIMING: SubmitTiming = { pollMs: 50, echoMs: 3000, enterMs: 1000, clearStepMs: 500, enters: 3, redos: 2, sleep }
 
-interface Look { seen: Seen; width: number }
+interface Look { seen: Seen; width: number; rows: readonly string[]; cols: number; ghosts: number }
 
 async function look(ctx: ConductorContext): Promise<Look> {
   const s = await ctx.screen()
-  return { seen: readClaudeScreen(s.screen, s.ghost, s.cols), width: Math.max(10, s.cols - 4) }
+  return { seen: readClaudeScreen(s.screen, s.ghost, s.cols), width: Math.max(10, s.cols - 4), rows: s.screen, cols: s.cols, ghosts: s.ghost ? s.ghost.filter((g) => g === true).length : 0 }
 }
 
 /** Polls the screen until `done` holds or `ms` pass; the last look either way. */
@@ -138,9 +138,14 @@ const hasBoxOrCard = (l: Look): boolean => l.seen.boxText !== undefined || 'card
  * and redoes from the paste (up to `redos` times). `submitted` only when the box was seen to let the line go.
  */
 export async function submitLine(ctx: ConductorContext, line: string, t: SubmitTiming = SUBMIT_TIMING): Promise<SubmitResult> {
-  const unsent = (reason: UnsentReason, dirty: boolean, seen?: Seen): SubmitResult => {
+  const unsent = (reason: UnsentReason, dirty: boolean, seen?: Seen, echoed?: Look): SubmitResult => {
     // An unreadable box says which check failed and the screen's outline (no text), so the log alone allows the diagnosis.
-    const why = reason === 'unreadable' && seen?.unreadable ? `: ${seen.unreadable.code}; ${seen.unreadable.shape}` : ''
+    let why = reason === 'unreadable' && seen?.unreadable ? `: ${seen.unreadable.code}; ${seen.unreadable.shape}` : ''
+    // A paste that never showed: what the box held after it (a length, never the text), the ghost rows and the screen's outline.
+    if (reason === 'not-echoed' && echoed) {
+      const held = echoed.seen.boxText === undefined ? 'caixa ilegível' : `caixa com ${echoed.seen.boxText.length} caractere(s) depois da colagem`
+      why = `: ${held}, esperados ${line.length}; ${echoed.ghosts} linha(s) ghost; ${shapeOf(echoed.rows, echoed.cols)}`
+    }
     ctx.log(`submit: não enviado (${reason}${why}${dirty ? ', caixa suja' : ''})${why ? ' — próximo passo: read_screen desta guia' : ''}`)
     return { submitted: false, reason, dirty }
   }
@@ -160,7 +165,7 @@ export async function submitLine(ctx: ConductorContext, line: string, t: SubmitT
       // The paste may still be on its way (a frozen agent): clear presses queued behind it erase it whenever it lands.
       await ctx.write([{ data: CLEAR_ROW.repeat(rowsOf(line, echo.last.width) + 1) }])
       const after = await until(ctx, t, t.clearStepMs, (l) => l.seen.boxText === '')
-      return unsent('not-echoed', !after.ok)
+      return unsent('not-echoed', !after.ok, echo.last.seen, echo.last)
     }
     // 4. Enter, until the box no longer holds the line; the line plus a newline means the Enter went into the paste.
     let newline = false
