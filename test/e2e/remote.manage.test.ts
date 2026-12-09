@@ -165,7 +165,7 @@ describe('remote manage end to end (RR5.2): slots, ronda and processes from afar
 
   async function up(): Promise<void> {
     door = new DoorHost({ log: (m) => logs.push(m) })
-    extHost = new DaemonExtensionHost({ home, log: (m) => logs.push(m), door, disabled: OFF })
+    extHost = new DaemonExtensionHost({ home, log: (m) => logs.push(m), door, enabled: ['regency'], disabled: OFF }) // the Regency has no product level: off until turned on, and "+ Novo" is its pair
     extHost.activate()
     daemon = await startDaemon({
       home, pipe, memoryIntervalMs: 0, door, log: (m) => logs.push(m), panelHost: false, minAgentAgeMs: 1_000,

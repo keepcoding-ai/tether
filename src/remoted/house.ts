@@ -1229,6 +1229,13 @@ export class House {
       if (!(e instanceof ReadError)) throw e
       if (e.why === 'limit') return { status: RES_STATUS.limit, bytes: emptyBody() }
       if (e.why === 'refused' && e.code === 'unknown-channel') return { status: RES_STATUS.notFound, bytes: emptyBody() }
+      // tetherd has no handler for the pair: the extension is off (an extension with no product level, as the Regency, is off until
+      // the person turns it on). The device is told so, and the log names the pair and the way out.
+      if (e.why === 'refused' && e.code === 'unknown-request') {
+        const pair = EXT_READS[op as ExtReadOp]
+        this.#d.log(`read ${op}: a extensão ${pair?.ext ?? '?'} está desligada neste tether e não responde ao pedido ${pair?.name ?? op}; ligue-a em Configurações > Extensões e tente de novo`)
+        return { status: RES_STATUS.failed, bytes: errorBody('extension-off') }
+      }
       if (e.why !== 'refused' || e.code !== 'bad-request') this.#d.log(`read ${op}: ${e.message}`)
       return { status: RES_STATUS.failed, bytes: errorBody('failed') }
     }
