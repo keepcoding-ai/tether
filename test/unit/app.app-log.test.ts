@@ -70,7 +70,7 @@ describe('app log', () => {
     const text = readFileSync(path, 'utf8')
     assert.match(text, / \[7\] one\n/)
     assert.match(text, / \[7\] two\n/)
-    assert.match(text, /stderr fechado \(EPIPE\)/)
+    assert.match(text, /stderr fechado \(.*EPIPE/)
     assert.equal(calls, 1, 'after the first EPIPE the console is not written again')
   })
 
@@ -79,7 +79,7 @@ describe('app log', () => {
     const written: string[] = []
     const log = createAppLog(path, ex, { pid: 8, consoleError: m => { written.push(m) } })
     const stream = new EventEmitter()
-    installStdioGuard(log, [stream as unknown as NodeJS.WriteStream], path)
+    installStdioGuard(log, [stream as unknown as NodeJS.WriteStream])
     assert.doesNotThrow(() => { stream.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })); stream.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })) })
     log('after')
     await log.flush()
