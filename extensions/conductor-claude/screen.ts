@@ -16,7 +16,7 @@
 // A named session (`/rename`, or a title Claude gives it) shows the title on the box's top rule, `───…─── title ─` (06/12): only
 // the top rule takes that form; the bottom rule stays plain. The `❯` is followed by a NO-BREAK SPACE (U+00A0) on the real screen.
 // A text outside those markers is `unknown`: the conductor never guesses. No state, no I/O.
-import type { DetectedCard } from '../for-agents/conductor-api.ts'
+import type { DetectedCard, ScreenText } from '../for-agents/conductor-api.ts'
 
 export type Role = 'yes' | 'always' | 'no'
 
@@ -227,6 +227,15 @@ export function readClaudeScreen(screen: readonly string[], ghost?: readonly boo
   while (above >= 0 && isBlank(rows[above]!)) above--
   if (above >= 0 && INTERRUPTED.test(rows[above]!)) return { kind: 'interrupted', boxText: box.text, ...(box.cut !== undefined ? { boxCut: box.cut } : {}) }
   return { kind: 'idle', boxText: box.text, ...(box.cut !== undefined ? { boxCut: box.cut } : {}) }
+}
+
+/**
+ * What a read screen shows: the reading goes by the rows (`rowText`), not by the wrapped rows joined. Claude lays its rows out
+ * and fills them to the last column, so the terminal marks the row after a full one as wrapped: joined, the top rule sticks to
+ * the `❯` row and the bottom one to the footer, and no box is found (2.1.341 at 47 columns, `no-rule`, 09/12).
+ */
+export function readClaudeText(t: Pick<ScreenText, 'screen' | 'ghost' | 'rowText' | 'rowGhost' | 'cols'>): Seen {
+  return t.rowText ? readClaudeScreen(t.rowText, t.rowGhost, t.cols) : readClaudeScreen(t.screen, t.ghost, t.cols)
 }
 
 /**

@@ -38,6 +38,13 @@ export interface ScreenText {
    * faint or gray, i.e. a suggestion the agent shows, not text typed. Style is read only for those lines, on demand.
    */
   ghost?: boolean[]
+  /**
+   * The screen one line per row, as the person sees it, when `screen` joined wrapped rows (else `screen` is already that), and
+   * its `ghost`. A program that lays its own rows out and fills them to the last column (Claude's box) gets the next row marked
+   * wrapped by the terminal: joined, its rules stick to the rows under them.
+   */
+  rowText?: string[]
+  rowGhost?: boolean[]
 }
 
 /** The first column of a box row's text: the mark and the space after it (the rows below are indented two columns too). */
@@ -98,7 +105,10 @@ export function readText(term: XtermTerminal, end: number, joinWrapped = true): 
   const buf = term.buffer.active
   const ghost: boolean[] = []
   const screen = linesOf(buf, buf.baseY, buf.baseY + term.rows, joinWrapped, term.cols, ghost)
-  return { screen, ghost, history: linesOf(buf, 0, buf.baseY, joinWrapped), cols: term.cols, rows: term.rows, end }
+  const text: ScreenText = { screen, ghost, history: linesOf(buf, 0, buf.baseY, joinWrapped), cols: term.cols, rows: term.rows, end }
+  if (!joinWrapped) return text
+  const rowGhost: boolean[] = []
+  return { ...text, rowText: linesOf(buf, buf.baseY, buf.baseY + term.rows, false, term.cols, rowGhost), rowGhost }
 }
 
 /** The screen as the probes recorded it: lines joined by a line feed, the trailing whitespace of the whole cut. */

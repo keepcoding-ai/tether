@@ -7,6 +7,7 @@ import { claudeConductor, sendPlan, submitLine, SUBMIT_TIMING, type Submitted } 
 import { manifest } from '../../extensions/conductor-claude/daemon.ts'
 import { echoGap, readClaudeScreen, sameLine } from '../../extensions/conductor-claude/screen.ts'
 import type { ConductorContext, ScreenText } from '../../extensions/for-agents/conductor-api.ts'
+import { createScreenReaders } from '../../extensions/for-agents/screen/index.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 
 const RULE = '─'.repeat(112)
@@ -407,6 +408,44 @@ describe('conductor-claude: the acts', () => {
     }
     assert.deepEqual(await submitLine(ctx, line, FAST), { submitted: true })
     assert.deepEqual(writes, [`${PS}${line}${PE}`, '\r'])
+  })
+
+  test('submitLine at 47 columns through the real reader: a full row Claude pads to the last column wraps the next one (isWrapped), and the rule glued to the `❯` row is still the top of the box (was `no-rule`, sonda 2.1.341 of 09/12)', async () => {
+    // Capture of Claude Code 2.1.341 at 47x30, one line per screen row with the isWrapped flag of each (the box text ciphered).
+    // Claude fills its rows to the last column, so the row after a full one (the top rule, the `❯` row, the bottom rule) is
+    // marked wrapped; the joined reading glued `─…─❯ …` and `─…─  ⏵⏵ …` and the box was not found.
+    const shots = JSON.parse(readFileSync(new URL('../fixtures/screen/claude-wrapped-rule-47x30.json', import.meta.url), 'utf8')) as { label: string; cols: number; rows: number; line: string; screen: string[]; wrapped: boolean[] }[]
+    // The bytes that rebuild the rows and their flags: a row the next one continues is padded to the last column, no line feed.
+    const bytesOf = (rows: readonly string[], wrapped: readonly boolean[], cols: number): string =>
+      rows.map((r, j) => (j === rows.length - 1 ? r : wrapped[j + 1] ? r + ' '.repeat(Math.max(0, cols - [...r].length)) : `${r}\r\n`)).join('')
+    // The screen as the conductor gets it: the readers of the context (screen/readers.ts, default options), fed those bytes.
+    const read = async (rows: readonly string[], wrapped: readonly boolean[], cols: number, h: number): Promise<ScreenText> => {
+      const data = bytesOf(rows, wrapped, cols)
+      return createScreenReaders().read('p1', () => ({ data, cols, rows: h, start: 0, end: data.length, reset: false }))
+    }
+    for (const shot of shots) {
+      const prompt = shot.screen.findIndex((r) => r.startsWith('❯'))
+      const bottom = shot.screen.findIndex((r, j) => j > prompt && r.startsWith('─'))
+      assert.ok(shot.wrapped[prompt] && shot.wrapped[bottom + 1], `${shot.label}: the \`❯\` row and the footer are wrapped rows`)
+      const keep = (j: number): boolean => j <= prompt || j >= bottom
+      const full = await read(shot.screen, shot.wrapped, shot.cols, shot.rows)
+      const empty = await read(shot.screen.flatMap((r, j) => (j === prompt ? ['❯\u00a0'] : keep(j) ? [r] : [])), shot.wrapped.filter((_, j) => keep(j)), shot.cols, shot.rows)
+      let shown = empty
+      const writes: string[] = []
+      const logs: string[] = []
+      const { ctx } = fakeCtx([IDLE])
+      ctx.log = (m) => { logs.push(m) }
+      ctx.screen = async (): Promise<ScreenText> => shown
+      ctx.write = async (chunks) => {
+        for (const { data } of chunks) {
+          writes.push(data)
+          if (data === `${PS}${shot.line}${PE}`) shown = full
+          else if (data === '\r' || data.startsWith(CLR)) shown = empty
+        }
+      }
+      assert.deepEqual(await submitLine(ctx, shot.line, FAST), { submitted: true }, `${shot.label}\n${logs.join('\n')}`)
+      assert.deepEqual(writes, [`${PS}${shot.line}${PE}`, '\r'], shot.label)
+    }
   })
 
   test('the box above a list of background agents is found: the list under it pushes the bottom rule past the last 8 rows (was `unreadable`)', () => {

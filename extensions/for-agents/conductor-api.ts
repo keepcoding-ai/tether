@@ -34,6 +34,9 @@ export interface ScreenText {
   end: number
   /** Parallel to `screen`: the line is an input box row whose text is all faint or gray (a suggestion, not typed text). */
   ghost?: boolean[]
+  /** The screen one line per row when `screen` joined wrapped rows, and its `ghost` (screen/text.ts). */
+  rowText?: string[]
+  rowGhost?: boolean[]
 }
 
 export interface DetectedCard { title: string; text: string; options: { id: string; label: string }[] }
