@@ -2,7 +2,9 @@
 // agents, the real app on the same pipe, hidden window. The icons that are always there never leave their place:
 //   a. a pin appearing and going (the dynamic one, at the left) moves neither the add ("Juntar agente") nor the lock;
 //   b. the lock changing state (can start a reserved conversation -> cannot) is still there, disabled, saying why, and moves nothing;
-//   c. a closed channel keeps the lock (disabled, "encerrado") and the right edge of the add's place and the members' button.
+//   c. a closed channel keeps the lock (disabled, "encerrado") and the right edge of the add's place and the members' button;
+//   d. the order on screen, left to right by getBoundingClientRect, is [dynamic] lock add members [others] menu, on one row, flush
+//      right, with and without a pin, in a wide pane and in a narrow one.
 // Run alone: node --test --test-concurrency=1 test/e2e/app.channel-bar-fixed.test.ts   (the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -136,14 +138,63 @@ test('channel bar: the fixed icons keep their place while pins, the lock and the
     const base = await places()
     for (const k of Object.keys(base) as Array<keyof Places>) assert.ok(Number.isFinite(base[k]), `${k} has no place in the bar at the start (is its button drawn?)`)
 
-    // a. a pin appears, then goes.
+    // d. The order the person sees: every drawn button of the bar (a held place counts: it has a box), sorted by its left edge.
+    // Two buttons at the same x, a button on another row or a bar that does not end at the head's right edge are reported as such.
+    type Seen = { names: string[]; rows: number[]; overlaps: string[]; barRightGap: number; narrow: boolean }
+    const seen = async (): Promise<Seen> => pane.evaluate(root => {
+      const head = root.querySelector<HTMLElement>('.ch-head')!
+      const bar = head.querySelector<HTMLElement>('.ch-bar')!
+      const name = (e: HTMLElement): string => e.classList.contains('ch-pins-btn') ? 'pins' : e.classList.contains('ch-reserve-btn') ? 'lock'
+        : e.classList.contains('ch-primary') ? 'add' : e.hasAttribute('aria-controls') ? 'members' : e.classList.contains('ch-end') ? 'end'
+        : e.classList.contains('ch-find-btn') ? 'find' : e.classList.contains('ch-more') ? 'menu' : `?${e.className}`
+      const boxes = [...bar.children].filter((e): e is HTMLElement => e instanceof HTMLElement && !e.hidden && e.getClientRects().length > 0)
+        .map(e => ({ n: name(e), r: e.getBoundingClientRect() })).sort((p, q) => p.r.left - q.r.left)
+      const overlaps: string[] = []
+      for (let i = 1; i < boxes.length; i++) if (boxes[i]!.r.left < boxes[i - 1]!.r.right - 0.5) overlaps.push(`${boxes[i - 1]!.n}|${boxes[i]!.n}`)
+      const pad = parseFloat(getComputedStyle(head).paddingRight) || 0
+      return {
+        names: boxes.map(b => b.n), rows: boxes.map(b => Math.round(b.r.top)), overlaps,
+        barRightGap: Math.round(head.getBoundingClientRect().right - pad - bar.getBoundingClientRect().right),
+        narrow: root.classList.contains('narrow'),
+      }
+    })
+    const FIXED = ['lock', 'add', 'members', 'end', 'find', 'menu']
+    const inOrder = async (pin: boolean, mode: 'wide' | 'narrow'): Promise<void> => {
+      const s = await seen()
+      const where = `${mode} pane, ${pin ? 'with' : 'without'} a pin`
+      assert.equal(s.narrow, mode === 'narrow', `${where}: the pane is ${s.narrow ? 'narrow' : 'wide'}; resize the window so the case runs where it says`)
+      assert.deepEqual(s.names, pin ? ['pins', ...FIXED] : FIXED, `${where}: the bar reads ${s.names.join(' ')} left to right; it must be [dynamic] lock add members [others] menu (channel-pane.ts buildBar, channels.css .ch-bar)`)
+      assert.deepEqual(s.overlaps, [], `${where}: buttons overlap (${s.overlaps.join(', ')}); each place needs its own box`)
+      assert.ok(Math.max(...s.rows) - Math.min(...s.rows) <= 2, `${where}: the bar broke into rows (tops ${s.rows.join(',')}); its buttons stay on one line`)
+      assert.ok(Math.abs(s.barRightGap) <= 1, `${where}: the bar ends ${s.barRightGap}px before the head's right edge; the fixed icons stay flush right`)
+    }
+    const resize = async (w: number, narrow: boolean): Promise<void> => {
+      await app!.evaluate(({ BrowserWindow }, w) => { BrowserWindow.getAllWindows()[0]!.setSize(w, 760) }, w)
+      const ok = await pane.evaluate((root, narrow) => new Promise<boolean>(done => {
+        const t0 = performance.now()
+        const tick = (): void => { if (root.classList.contains('narrow') === narrow) done(true); else if (performance.now() - t0 > 5000) done(false); else requestAnimationFrame(tick) }
+        tick()
+      }), narrow)
+      const width = await pane.evaluate(root => Math.round(root.getBoundingClientRect().width))
+      assert.ok(ok, `window ${w}px: the channel pane is ${width}px and ${narrow ? 'not narrow' : 'still narrow'} (NARROW_PX 560 in channel-pane.ts); pick a window width that lands the pane on the other side`)
+    }
+    await inOrder(false, 'wide')
+
+    // a. a pin appears, then goes (with d checked in a wide and a narrow pane).
     const said = await ch.say(USER, hz, { body: 'fala para fixar' })
     assert.ok(said.ok)
     assert.ok((await ch.pin(USER, hz, said.line.seq, true)).ok)
     await pinsBtn.waitFor({ state: 'visible' })
     same(base, await places(), ['lock', 'addRight', 'members'], 'a pin appeared')
+    await inOrder(true, 'wide')
+    await resize(900, true)
+    await inOrder(true, 'narrow')
+    const narrowPlaces = await places()
     assert.ok((await ch.pin(USER, hz, said.line.seq, false)).ok)
     await pinsBtn.waitFor({ state: 'hidden' })
+    same(narrowPlaces, await places(), ['lock', 'addRight', 'members'], 'the pin went in a narrow pane')
+    await inOrder(false, 'narrow')
+    await resize(1900, false)
     same(base, await places(), ['lock', 'addRight', 'members'], 'the pin went')
 
     // b. the lock goes from "can" to "cannot" (a reserved conversation starts): still there, disabled, with the reason.
