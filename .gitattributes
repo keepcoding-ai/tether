@@ -12,3 +12,5 @@ extensions/web-bridge/vendor/extension/dist/** -text
 extensions/web-bridge/vendor/extension/brand/** -text
 # The vendored xterm-headless package is hashed over its bytes: never converted.
 extensions/for-agents/vendor/** -text
+# Raw pty bytes replayed by a test (ConPTY's CRLF included): never converted.
+test/fixtures/claude-busy-midstream/*.txt -text
