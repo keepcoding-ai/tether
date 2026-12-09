@@ -17,6 +17,8 @@ export interface PresetRow {
   slot?: string
   label?: string
   pin?: PresetPin
+  /** Where the pin stands among the surface's pins, when the surface orders them itself (smaller first, before the pins with none). */
+  pinAt?: number
   children?: readonly unknown[]
 }
 
@@ -46,7 +48,7 @@ function idOf(r: PresetRow): string | undefined {
  * with an 'icon' face would move between the texts and the icons).
  */
 export function presetPins(rows: readonly unknown[]): Pin[] {
-  const found: { id: string; pin: PresetPin }[] = []
+  const found: { id: string; pin: PresetPin; at?: number }[] = []
   const seen = new Set<string>()
   let highlighted = false
   const visit = (list: readonly unknown[]): void => {
@@ -58,11 +60,14 @@ export function presetPins(rows: readonly unknown[]): Pin[] {
         const slot = r.slot !== undefined && !r.children
         const pin = r.pin === 'highlight' && (highlighted || slot) ? 'primary' : r.pin
         if (pin === 'highlight') highlighted = true
-        found.push({ id, pin })
+        found.push({ id, pin, ...(r.pinAt !== undefined ? { at: r.pinAt } : {}) })
       }
       if (r.children) visit(r.children)
     }
   }
   visit(rows)
-  return ORDER.flatMap(level => found.filter(f => f.pin === level).map(f => ({ id: f.id, side: 'right' as const, menuSide: 'left' as const, ...PRESET_LOOK[level] })))
+  const byLevel = ORDER.flatMap(level => found.filter(f => f.pin === level))
+  // A surface that gives `pinAt` orders those pins itself (stable: the others keep the level order after them).
+  const ordered = byLevel.some(f => f.at !== undefined) ? byLevel.map((f, i) => ({ f, i })).sort((a, b) => (a.f.at ?? Infinity) - (b.f.at ?? Infinity) || a.i - b.i).map(x => x.f) : byLevel
+  return ordered.map(f => ({ id: f.id, side: 'right' as const, menuSide: 'left' as const, ...PRESET_LOOK[f.pin] }))
 }

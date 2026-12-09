@@ -135,6 +135,8 @@ export interface ContextMenuItem {
   /** With `checked`: one choice among its siblings (a view, an order), drawn as a radio row. */
   radio?: boolean
   pin?: MenuPin
+  /** Where the row's default pin stands among the surface's pins (smaller first), when the surface orders them itself (a channel's box: Emoji, then Enquete). */
+  pinAt?: number
   /** The gesture that does the same, written on the right of the row ("Ctrl+clique"). */
   hint?: string
   /**

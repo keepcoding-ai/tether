@@ -60,3 +60,20 @@ test('menu-tree strip carries the look of each pin (mode and side) for the one d
   const tree = menuTree<I>(rows, stateFor(empty, 'bar', presetPins(rows)), ops)
   assert.deepEqual(tree.strip.map(p => [p.id, p.mode, p.side, p.text, p.hasIcon]), [['a', 'primary', 'right', true, true], ['b', 'none', 'right', true, false]], 'no icon: always text')
 })
+
+test('preset: pinAt orders a surface\'s own pins (Emoji icon before Enquete text); rows without pinAt keep the level order', () => {
+  const rows = [
+    { id: 'emoji', label: 'Emoji', pin: 'icon' as const, pinAt: 1 },
+    { id: 'poll', label: 'Enquete', pin: 'primary' as const, pinAt: 2 },
+  ]
+  assert.deepEqual(presetPins(rows).map(p => [p.id, p.text]), [['emoji', false], ['poll', true]])
+})
+
+test('preset: the note bar default order is unchanged (text first, then icons, as its rows are declared)', () => {
+  const rows = [
+    { id: 'note.strip-toc', label: 'Sumário', pin: 'icon' as const },
+    { id: 'note.strip-language', label: 'Linguagem', pin: 'primary' as const },
+    { id: 'note.strip-prefs', label: 'Preferências', pin: 'icon' as const },
+  ]
+  assert.deepEqual(presetPins(rows).map(p => p.id), ['note.strip-language', 'note.strip-toc', 'note.strip-prefs'])
+})
