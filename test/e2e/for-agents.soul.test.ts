@@ -24,6 +24,7 @@ import { HostClient } from '../../src/procd/client.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { Screen } from './harness.ts'
 import { pidAlive } from './daemon-driver.ts'
+import { compactedShown } from './soul-screen-kit.ts'
 
 const MAIN = resolve(import.meta.dirname, '../../src/daemon/main.ts')
 const SOUL_BIN = process.env.C2_SOUL_BIN ?? 'C:/atrium/workspace/soul-cli/bin/soul'
@@ -406,7 +407,7 @@ test('C2: the Soul conductor, driven by the verbs of an owner (open, send, turns
   note(`8. command compact: ${JSON.stringify(cmd.data)}`)
   const compacted = await rig.waitFor('compacted', async () => {
     const v = await rig.verb('read-screen', pane)
-    return /Compacted|Summarized/.test(String(v.data.text ?? '')) && v.data.state === 'idle' ? v : undefined
+    return compactedShown(String(v.data.text ?? '')) && v.data.state === 'idle' ? v : undefined
   }, 150_000)
   evidence('8-command-compact.txt', `${JSON.stringify(cmd.data)}\n---\n${compacted.data.text}\n`)
   const la4 = await rig.verb('last-answer', pane)

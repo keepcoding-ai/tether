@@ -24,6 +24,7 @@ import { HostClient } from '../../src/procd/client.ts'
 import { claim, killOwned } from '../kill.ts'
 import { Screen } from './harness.ts'
 import { pidAlive } from './daemon-driver.ts'
+import { entryNoticeShown } from './soul-screen-kit.ts'
 
 const MAIN = resolve(import.meta.dirname, '../../src/daemon/main.ts')
 const AGENT = resolve(import.meta.dirname, '../fixtures/channels/agent-live.cjs')
@@ -345,7 +346,7 @@ test('E4s: a real Soul in a channel by the terminal: entry notice, two turns ans
     // ---- 1. the entry notice arrives by the terminal and the Soul reads it ----
     await rig.waitFor('the entry notice on the Soul screen', async () => {
       await handleCard()
-      return rig.screenOf(pane).replace(/\s+/g, '').includes('vocêentrouem#' + CHANNEL)
+      return entryNoticeShown(rig.screenOf(pane), CHANNEL)
     }, 90_000)
     note('1. entry notice on the screen')
     await sleep(2000)
