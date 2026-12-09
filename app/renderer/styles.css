@@ -1919,6 +1919,9 @@ body.dim-unfocused .frame .dv-groupview::after { opacity: var(--dim-veil); }
 body.dim-unfocused .frame:focus-within .dv-groupview.dv-active-group::after { opacity: 0; }
 body.dim-unfocused:not(.frame-focus) .frame:is(.kbd-focused, .drawer-focused) .dv-groupview.dv-active-group::after { opacity: 0; }
 body.dim-unfocused:not(.frame-focus, .frame-marked) .frame.focused .dv-groupview.dv-active-group::after { opacity: 0; }
+/* A float pad sits over the desks and goes away on a pointer down outside it: while open it is what the person is
+   looking at, so it never wears the veil, whichever frame holds the keyboard. */
+body.dim-unfocused .pad.floating .frame .dv-groupview::after { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .frame .dv-groupview::after { transition: none; } }
 @media (prefers-reduced-motion: reduce) { .frame::after { transition: none; } }
 
