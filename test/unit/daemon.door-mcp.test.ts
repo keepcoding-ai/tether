@@ -13,6 +13,7 @@ import '../../src/agents/load.ts'
 import { agentRegistry, channelArgsOf, type AgentContribution } from '../../src/agents/registry.ts'
 import type { AgentAdapter, LaunchPlan } from '../../src/agents/types.ts'
 import type { SlotMeta } from '../../src/core/event.ts'
+import { handsChannelPlan } from '../../extensions/hands/daemon.ts'
 import { soulChannelPlan } from '../../extensions/soul/daemon.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { DoorMcp, DOOR_INSTRUCTIONS, toolNameOf } from '../../src/daemon/door/mcp.ts'
@@ -344,6 +345,33 @@ describe('agent door MCP server (D5)', () => {
     on.dispose()
     assert.equal(soulChannelPlan(soulPlan(), []), undefined)
     assert.deepEqual(soulChannelPlan(soulPlan(), ['a', 'b'])!.args.slice(-2), ['--channels', 'a,b'])
+  })
+
+  test('hands: always remote (-H), yet the delivery on offers the door over --mcp-config and appends `--channels tether`', async () => {
+    const { mcp, verbs } = make()
+    const hands = agentRegistry.get('hands')!
+    assert.equal(hands.mcp?.http, true)
+    assert.equal(hands.channel, undefined, 'no ronda for hands')
+    assert.equal(hands.channelPlan, handsChannelPlan)
+    const handsPlan = (): LaunchPlan => ({ command: 'node', args: ['hands.mjs', '-H', 'https://x', '-a', 'atendente'], cwd: '.', env: { PATH: 'x' } })
+    const hctx = (slotId: string): LaunchContext => ctxOf(slotId, { agent: hands, channel: undefined, rondaOffered: false })
+    const own = new DisposableStore()
+    own.add(verbs.register('ext', verb('tool')))
+    const tools = await mcp.prepare(handsPlan(), hctx('h0'))
+    assert.equal(tools.offered, true, 'a remote hands still takes the door')
+    assert.equal(tools.channel, false, 'the tools alone take no channel')
+    assert.ok(!tools.plan.args.includes('--channels'))
+    own.dispose()
+    const on = mcp.enableDelivery()
+    const out = await mcp.prepare(handsPlan(), hctx('h1'))
+    assert.equal(out.offered, true)
+    assert.equal(out.channel, true)
+    const file = out.plan.args[out.plan.args.indexOf('--mcp-config') + 1]!
+    assert.deepEqual(out.plan.args, ['hands.mjs', '-H', 'https://x', '-a', 'atendente', '--mcp-config', file, '--channels', DOOR_MCP_SERVER])
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).mcpServers[DOOR_MCP_SERVER].type, 'http')
+    on.dispose()
+    assert.equal(handsChannelPlan(handsPlan(), []), undefined)
+    assert.deepEqual(handsChannelPlan(handsPlan(), ['a', 'b'])!.args.slice(-2), ['--channels', 'a,b'])
   })
 
   test('wakes: soul only when its launch took --channels tether (the declared capability proves nothing); codex never; claude by the stream', async () => {

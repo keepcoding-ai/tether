@@ -1,7 +1,7 @@
 // The hands adapter (src/agents/hands.ts, exec/ops-hands.ts): how `hands` is found (TETHER_HANDS_CMD, ~/bin/hands on
 // Windows; never anything of the soul's), the launch plan with and without a resume (the report in HANDS_SESSION_EVENTS /
 // HANDS_SLOT_ID, the node renamed tether-hands), the args and env a profile must not carry, the extension's contribution
-// (no default, no -g, no MCP, skills through HANDS_SHARED_FOLDERS), its doctor checks and its context reader.
+// (no default, no -g, the door MCP and channel, skills through HANDS_SHARED_FOLDERS), its doctor checks and its context reader.
 import { test, describe, after, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -19,7 +19,7 @@ import { HandsEventsReader } from '../../src/context/hands.ts'
 import { createExecutor } from '../../src/exec/executor.ts'
 import '../../extensions/index.daemon.ts'
 import { DEFAULT_ENTER_DELAY_MS, defaultTyping, typingOf } from '../../src/daemon/door/typing.ts'
-import { handsAgent } from '../../extensions/hands/daemon.ts'
+import { handsAgent, handsChannelPlan } from '../../extensions/hands/daemon.ts'
 import { handsProvider } from '../../extensions/context/providers.ts'
 import { CONTEXT_AGENTS, agentLabel, memoryTitle } from '../../extensions/context/rules.ts'
 import { tempDirs } from './tmp.helpers.ts'
@@ -175,13 +175,15 @@ describe('handsAdapter.plan', () => {
 })
 
 describe('the hands extension', () => {
-  test('contribution: not a default profile, no args, TETHER_HANDS_ARGS, no MCP and no channel (the hands has no --mcp-config)', () => {
+  test('contribution: not a default profile, no args, TETHER_HANDS_ARGS, the door HTTP MCP and its channelPlan, no ronda channel', () => {
     assert.equal(handsAgent.adapter, handsAdapter)
     assert.deepEqual(handsAgent.defaultProfiles(process.env, process.platform), [{ id: 'hands', name: 'hands', agent: 'hands', args: [] }])
     assert.equal(handsAgent.envArgsVar, 'TETHER_HANDS_ARGS')
     assert.deepEqual(handsAgent.attention, { idle: true, bel: true })
-    assert.equal(handsAgent.mcp, undefined)
+    assert.equal(handsAgent.mcp?.http, true)
+    assert.equal(typeof handsAgent.mcp?.inject, 'function')
     assert.equal(handsAgent.channel, undefined)
+    assert.equal(handsAgent.channelPlan, handsChannelPlan)
     assert.equal(handsAgent.skills, handsSkills)
   })
 
