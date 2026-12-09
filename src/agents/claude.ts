@@ -47,6 +47,8 @@ export function hookSettings(hookPath: string = defaultHookPath(), statusLinePat
       matcher: '*',
       hooks: [{ type: 'command', command: `{ test -e "$TETHER_HOME/slots/$TETHER_SLOT_ID.pause-request.json" || test -e "$TETHER_HOME/slots/$TETHER_SLOT_ID.notices.jsonl"; } && node "${script}" PostToolUse || true` }],
     },
+    // A background subagent stopped by TaskStop gets no SubagentStop: this removes its marker (claude-hook.mjs backgroundStep).
+    { matcher: 'TaskStop', hooks: [{ type: 'command', command: `node "${script}" SubagentKill` }] },
   ]
   // Stop / Notification feed the attention badge (turn finished / waiting for the user); UserPromptSubmit marks the turn start.
   const settings: Record<string, unknown> = {

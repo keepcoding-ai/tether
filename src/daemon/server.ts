@@ -382,6 +382,8 @@ interface Slot {
   /** A subagent-marker refresh in flight; names that change meanwhile wait in `bgCarry` for the next pass. */
   bgRunning?: true
   bgCarry?: Set<string>
+  /** The markers counted in `attention.background` at the last refresh: the subagent id and the marker's mtime (ms). */
+  bgLive?: { id: string; seenAt: number }[]
   /**
    * The launch before its spawn (folder check, fresh config, plan, ronda file): it holds the slot's 'starting' seat. A stop
    * clears it (and releases its waiters) and the launch ends without spawning.
@@ -931,7 +933,10 @@ class DaemonImpl implements Daemon {
     if (slot.attention.turn === 'busy') {
       s.turn = 'busy'
       if (slot.attention.busySince) s.busySince = slot.attention.busySince
-      if (slot.attention.background > 0) s.background = slot.attention.background
+      if (slot.attention.background > 0) {
+        s.background = slot.attention.background
+        if (slot.bgLive?.length) s.backgroundAgents = slot.bgLive.map((a) => ({ id: a.id, seenAt: new Date(a.seenAt).toISOString() }))
+      }
       if (slot.attention.delegating) s.delegating = true
     }
     else {
@@ -3217,9 +3222,13 @@ class DaemonImpl implements Daemon {
           if (isAlive(slot)) {
             const since = slot.spawnedAt ? Date.parse(slot.spawnedAt) : 0
             const now = Date.now()
-            let n = 0
-            for (const m of markers.values()) if (m >= since - 1000 && now - m < BG_MAX_AGE_MS) n++
-            if (slot.attention.setBackground(n, now)) {
+            const live: { id: string; seenAt: number }[] = []
+            const prefix = `${slotId}.bg.`
+            for (const [name, m] of markers) if (m >= since - 1000 && now - m < BG_MAX_AGE_MS) live.push({ id: name.slice(prefix.length), seenAt: m })
+            const n = live.length
+            const named = live.map((a) => a.id).join() !== (slot.bgLive ?? []).map((a) => a.id).join()
+            slot.bgLive = live
+            if (slot.attention.setBackground(n, now) || (named && n > 0)) {
               this.broadcastState(slot)
               if (n === 0) this.pauseBackgroundEnded(slotId)
             }

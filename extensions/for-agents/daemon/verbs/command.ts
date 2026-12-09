@@ -48,6 +48,12 @@ export async function runCommand(deps: VerbDeps, owner: string, paneId: string, 
   return c.command!(buildContext(deps as ContextDeps, owner, target), name, args)
 }
 
+/** The subagents hold, in words that say who the tether thinks runs, where it read that and when it was seen. */
+function backgroundHold(paneId: string, agents: { id: string; seenAt: string }[] | undefined): string {
+  if (!agents?.length) return 'subagentes em background'
+  return `subagentes em background: ${agents.map((a) => `${a.id}, pelo marcador slots/${paneId}.bg.${a.id} do hook SubagentStart, visto ${a.seenAt}`).join('; ')}`
+}
+
 /** The command goes to a Claude pane: only there is the box read, and its text judged, before typing. */
 function isClaudePane(paneId: string, deps: VerbDeps): boolean {
   try { return conductorFor(targetOf(deps, paneId), 'command').id === CLAUDE_CONDUCTOR_ID } catch { return false }
@@ -149,7 +155,7 @@ export class PendingCommands {
         const busy = slot.turn === 'busy' && !(delegating && next.owner === paneId)
         // On a Claude pane the tether's own leftover in the box does not hold (the conductor clears it); a draft of the person does.
         const claude = isClaudePane(paneId, deps)
-        next.heldBy = busy ? (delegating ? 'subagentes em background' : 'turno busy')
+        next.heldBy = busy ? (delegating ? backgroundHold(paneId, slot.backgroundAgents) : 'turno busy')
           : deps.gate.check(paneId, next.owner) !== undefined ? 'pessoa na guia'
             : !deps.api.delivery.quiet(paneId, claude ? { ignoreDirty: true } : undefined) ? 'avisos do tether na caixa' : undefined
         const draft: { note?: string } = {}

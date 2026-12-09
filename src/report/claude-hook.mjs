@@ -170,16 +170,19 @@ export function noticesStep(home, slotId, hookName, payload) {
  * Background work: SubagentStart leaves a marker <home>/slots/<slot>.bg.<agentId>, SubagentStop removes it, SessionStart
  * removes them all (a new or resumed session owns none). tetherd counts the markers: while any is there, a Stop does not
  * mean "stopped", the agent is waiting for its subagents. Foreground subagents pass through too; they end before the turn does.
+ * A subagent stopped by the TaskStop tool dies without its SubagentStop: the PostToolUse of that tool comes here as
+ * `SubagentKill` and removes the marker named by `tool_input.task_id` (a shell task's id matches no marker).
  * Returns true when the hook was one of these.
  * @param {string} home @param {string} slotId @param {string} hookName @param {Payload} payload @returns {boolean} */
 export function backgroundStep(home, slotId, hookName, payload) {
-  if (hookName !== 'SubagentStart' && hookName !== 'SubagentStop' && hookName !== 'SessionStart') return false
+  if (hookName !== 'SubagentStart' && hookName !== 'SubagentStop' && hookName !== 'SubagentKill' && hookName !== 'SessionStart') return false
   const dir = join(home, 'slots')
   if (hookName === 'SessionStart') {
     try { for (const n of readdirSync(dir)) if (n.startsWith(`${slotId}.bg.`)) { try { unlinkSync(join(dir, n)) } catch { /* gone */ } } } catch { /* no dir */ }
     return false // SessionStart still reports the session
   }
-  const id = (str(payload.agent_id) ?? '').replace(/[^A-Za-z0-9_-]/g, '')
+  const input = hookName === 'SubagentKill' && payload.tool_input && typeof payload.tool_input === 'object' ? /** @type {Record<string, unknown>} */ (payload.tool_input) : undefined
+  const id = (str(hookName === 'SubagentKill' ? input?.task_id : payload.agent_id) ?? '').replace(/[^A-Za-z0-9_-]/g, '')
   if (!id) return true
   const path = join(dir, `${slotId}.bg.${id}`)
   if (hookName === 'SubagentStart') { mkdirSync(dir, { recursive: true }); writeFileSync(path, '') }
