@@ -165,6 +165,11 @@ async function until<T>(what: string, fn: () => Promise<T | undefined | false>, 
   throw new Error(`timed out: ${what}${last ? ` (${(last as Error).message})` : ''}`)
 }
 
+/** The folder's names without the Windows alternate data stream entries (`name:Zone.Identifier`). */
+function listDownloads(folder: string): string[] {
+  return readdirSync(folder).filter(n => !n.includes(':Zone.Identifier'))
+}
+
 test('browser files: downloads by agent with "Baixados", the ceiling, the upload consent naming the frame, take cancels', { timeout: 420_000 }, async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
@@ -243,11 +248,13 @@ test('browser files: downloads by agent with "Baixados", the ceiling, the upload
       tree = (await tool('WebSnapshot')).text
       assert.equal((await tool('WebClick', { ref: refOf(tree, `link "${link}"`) })).isError, false)
       await until(`${file} saved`, async () => existsSync(join(folder, file)), 10_000).catch(() => {
-        throw new Error(`${file} not saved; the folder has ${JSON.stringify(readdirSync(folder))}`)
+        throw new Error(`${file} not saved; the folder has ${JSON.stringify(listDownloads(folder))}`)
       })
-      assert.match(readFileSync(join(folder, file) + ':Zone.Identifier', 'utf8'), /ZoneId=3/)
+      // The Mark of the Web is written after the file lands: wait for it instead of reading too early.
+      const mark = await until(`${file} Zone.Identifier written`, async () => { try { return readFileSync(join(folder, file) + ':Zone.Identifier', 'utf8') || false } catch { return false } }, 10_000)
+      assert.match(mark, /ZoneId=3/)
     }
-    const names = readdirSync(folder)
+    const names = listDownloads(folder)
     assert.ok(names.every(n => !/[\u202a-\u202e\u2066-\u2069\u200e\u200f]/.test(n)), JSON.stringify(names))
     assert.ok(names.every(n => !/\.(exe|url)$/i.test(n)), JSON.stringify(names))
 
@@ -259,7 +266,8 @@ test('browser files: downloads by agent with "Baixados", the ceiling, the upload
       return /download cancelado: acima de 50 MB/.test(log)
     })
     await sleep(500)
-    assert.deepEqual(readdirSync(folder).sort(), ['atalho.download', 'fatura_fdp.exe.download', 'report-1.txt', 'report.txt'], 'nothing of the big download is left')
+    await until('no partial download left', async () => !readdirSync(folder).some(n => /\.(crdownload|part)$/i.test(n)), 10_000)
+    assert.deepEqual(listDownloads(folder).sort(), ['atalho.download', 'fatura_fdp.exe.download', 'report-1.txt', 'report.txt'], 'nothing of the big download is left')
 
     // ---- 3. upload into the frame of another origin ----
     const dialogText = (): Promise<string | undefined> => win.evaluate(() => document.querySelector('dialog[data-dialog="browser-upload"]')?.textContent ?? undefined)
