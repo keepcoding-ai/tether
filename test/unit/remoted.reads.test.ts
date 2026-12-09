@@ -285,9 +285,10 @@ describe('the three reads through a real House', () => {
     bench.house.upsertDevice(structuredClone(d))
   }
   const allScopes: string[] = []
+  const logs: string[] = []
 
   before(async () => {
-    bench = await startHouseBench({ reads, noticeGapsMs: { channels: 0, regency: 0 } })
+    bench = await startHouseBench({ reads, noticeGapsMs: { channels: 0, regency: 0 }, log: (m) => logs.push(m) })
     allScopes.push(...bench.registry.get(deviceId())!.scopes)
     s = await bench.connect()
   })
@@ -375,6 +376,19 @@ describe('the three reads through a real House', () => {
     answer = async () => ({ input: { desks: { desks: big } }, live: true })
     const r = await s.request(OP_CODES['regency.tree'])
     assert.deepEqual(r, { status: RES_STATUS.failed, body: { error: 'too-large' } }, `a body over ${READ_BODY_MAX} bytes is refused, never cut`)
+    answer = async (op) => ANSWERS[op]
+  })
+
+  test('an extension that is off: the device is told so (`extension-off`), not a bare `failed`; the log says which pair, why and what to do', async () => {
+    logs.length = 0
+    answer = async () => { throw new ReadError('refused', 'unknown-request') }
+    const r = await s.request(OP_CODES['create.options'])
+    assert.deepEqual(r, { status: RES_STATUS.failed, body: { error: 'extension-off' } })
+    const line = logs.find((l) => l.includes('create.options'))
+    assert.ok(line, `no log line for the read: ${JSON.stringify(logs)}`)
+    assert.match(line, /regency/, 'names the extension that did not answer')
+    assert.match(line, /desligad/, 'says the cause: the extension is off')
+    assert.match(line, /Configura/i, 'says the next step')
     answer = async (op) => ANSWERS[op]
   })
 
