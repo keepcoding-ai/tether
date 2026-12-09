@@ -318,21 +318,15 @@ export function createComposer(opts: ComposerOptions): Composer {
   }) : undefined
   // A host whose box is a phone's first (the remote) puts the clip beside "Enquete", where the thumb reaches both.
   const clipNearPoll = opts.clipNearPoll === true
-  // The app's box: "+" (the clip itself: it opens the file picker), the field, the emoji and the round send button on one line; "Enquete" in a bar below.
+  // The app's box: "+" (the clip itself: it opens the file picker; with the menu there is none), the field, the emoji and the round send button on one line; "Enquete" in a bar below.
   const inline = el('div', 'ch-say-in')
   const bar = el('div', 'ch-say-bar')
   let sizeRo: ResizeObserver | undefined
   // The app's menu: the "+" opens it, the "para" row carries its pins (the menu's strip). Built after the state it reads (below).
   const menued = compact && opts.menu !== undefined
-  const plusBtn = el('button', 'ch-act ch-plus ch-plus-menu')
-  plusBtn.type = 'button'
-  plusBtn.title = COMPOSE_TEXT.plus
-  plusBtn.setAttribute('aria-label', COMPOSE_TEXT.plus)
-  plusBtn.setAttribute('aria-haspopup', 'menu')
-  plusBtn.append(glyph('plus'))
   let pinBar: HostBar | undefined
   if (menued) {
-    inline.append(plusBtn, field, sendBtn)
+    inline.append(field, sendBtn)
     field.title = FIELD_HINT
   } else if (compact) {
     clipBtn.classList.add('ch-plus')
@@ -415,7 +409,6 @@ export function createComposer(opts: ComposerOptions): Composer {
     pollBtn.disabled = !enabled || editing !== undefined
     clipBtn.disabled = !enabled || editing !== undefined
     emojiBtn.disabled = !enabled
-    plusBtn.disabled = !enabled
     if (!enabled) emojiPicker?.close()
     // The pins say what the box can do now: drawn again only when that changed.
     const sig = `${enabled}|${editing !== undefined}`
@@ -776,19 +769,12 @@ export function createComposer(opts: ComposerOptions): Composer {
       moreLabel: COMPOSE_TEXT.plus,
       entries: () => menuRows() as ReturnType<HostBarOptions['entries']>,
       openMenu,
-      moreButton: plusBtn,
       actions: COMPOSE_ACTION,
     })
     pinSig = `${enabled}|${editing !== undefined}`
     pinBar.element.classList.add('ch-say-pins')
     head.classList.add('with-pins')
     head.append(pinBar.element)
-    plusBtn.addEventListener('click', ev => {
-      ev.stopPropagation()
-      if (!enabled) return
-      const r = plusBtn.getBoundingClientRect()
-      openMenu(r.left, r.bottom + 4, plusBtn)
-    })
   }
 
   const api: Composer = {
