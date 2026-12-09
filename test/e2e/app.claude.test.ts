@@ -26,6 +26,7 @@ import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { panelHostOn, ptydEnv, stopPtyd } from './ptyd-driver.ts'
 import { aliveProcs, CLAUDE_DIALECT, processTree, type Proc } from './harness.ts'
+import { showsDevChannels } from './startup-dialogs.ts'
 
 // Browser-side globals used inside page.evaluate callbacks (this tsconfig has no DOM lib).
 type Hooks = {
@@ -148,6 +149,18 @@ async function focusPanel(page: Page, id: string): Promise<void> {
 /** Waits for Claude's TUI in the panel: accepts the trust dialog with the keyboard when it shows up, then the idle prompt.
  *  Returns when the prompt first appeared (for the 11 s rule). */
 async function awaitClaude(page: Page, id: string): Promise<number> {
+  const acceptChannels = async (): Promise<void> => {
+    // "WARNING: Loading development channels": option 1 is preselected, Enter accepts (the daemon may have answered already).
+    while (showsDevChannels(await hooks.text(page, id))) {
+      await focusPanel(page, id)
+      await waitPanel(page, id, () => true, { quietMs: 500, what: 'development channels dialog to settle' })
+      if (!showsDevChannels(await hooks.text(page, id))) break
+      await page.keyboard.press('Enter')
+      await waitPanel(page, id, t => !showsDevChannels(t), { timeout: 5_000, what: 'development channels dialog gone' }).catch(() => {})
+    }
+  }
+  await waitPanel(page, id, t => TRUST.test(t) || showsDevChannels(t) || hasPrompt(t), { timeout: 90_000, what: 'trust dialog or input prompt' })
+  await acceptChannels()
   await waitPanel(page, id, t => TRUST.test(t) || hasPrompt(t), { timeout: 90_000, what: 'trust dialog or input prompt' })
   let readyAt = Date.now()
   if (TRUST.test(await hooks.text(page, id))) {
@@ -163,6 +176,8 @@ async function awaitClaude(page: Page, id: string): Promise<number> {
       if (attempt === 3) throw new Error(`trust dialog keeps resetting its selection\n--- panel ---\n${t}`)
     }
     await page.keyboard.press('Enter')
+    await waitPanel(page, id, t => !TRUST.test(t) && (showsDevChannels(t) || hasPrompt(t)), { timeout: 90_000, what: 'input prompt after trust' })
+    await acceptChannels()
     await waitPanel(page, id, t => !TRUST.test(t) && hasPrompt(t), { timeout: 90_000, what: 'input prompt after trust' })
     readyAt = Date.now()
   }
