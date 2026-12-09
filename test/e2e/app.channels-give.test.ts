@@ -129,7 +129,7 @@ test('give by the tab menu and the palette changes the owner', { timeout: 420_00
     await page.waitForFunction(p => window.__tether.panelIds().includes(p), `channel:${conf}`)
     await page.locator('.tether-tab[data-pane-type="channel"]', { hasText: '#conferencia' }).first().click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
-    await page.locator('#ctx-menu li', { hasText: 'Dar canal…' }).click()
+    await (await revealCtxItem(page, 'Dar canal…')).click()
     await picker.waitFor()
     assert.equal(await page.locator('dialog.picker .pk-title').innerText(), 'Dar #conferencia a quem?')
     await page.locator('dialog.picker li.pk-item').first().waitFor()
@@ -173,7 +173,7 @@ test('give by the tab menu and the palette changes the owner', { timeout: 420_00
     await page.waitForFunction(p => window.__tether.panelIds().includes(p), 'channel:desk_desk-1')
     await page.locator('.tether-tab[data-pane-type="channel"]', { hasText: '#obra' }).first().click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
-    assert.equal(await page.locator('#ctx-menu li', { hasText: 'Dar canal…' }).count(), 0)
+    assert.equal(await page.locator('#ctx-menu li[data-row-id="channels.give"]').count(), 0)
     await page.keyboard.press('Escape')
   } finally {
     contribution.channels = savedChannels
