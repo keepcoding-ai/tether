@@ -59,7 +59,7 @@ import {
 import { killTree, spawnPty, type PtyExit, type PtyHandle } from './pty.ts'
 import { Scrollback } from './scrollback.ts'
 import { HostClient } from '../procd/client.ts'
-import { PanelHost, type PanelCallbacks } from './panel-host.ts'
+import { PanelHost, type PanelCallbacks, type PtySize } from './panel-host.ts'
 import { PTYD_TARGET, ptydKeyHome, ptydPipePath } from '../ptyd/paths.ts'
 import { UserSettings } from '../core/user-settings.ts'
 import { treeValueAt } from '../../app/shared/settings-file.ts'
@@ -196,6 +196,8 @@ export interface DaemonOptions {
   afarBurstGapMs?: number
   /** How often a running Claude slot's title is polled from its transcript (tests shorten it). */
   titlePollMs?: number
+  /** Overrides the slots' scrollback size in characters (tests: a ring that overflows in seconds). */
+  scrollbackChars?: number
   /** Overrides MIN_AGENT_AGE_MS (tests); 0 disables the young-agent guard. */
   minAgentAgeMs?: number
   /** Overrides KILL_WAIT_CAP_MS (tests). */
@@ -353,6 +355,10 @@ interface Slot {
   /** Whether the CURRENT process was launched with --dangerously-skip-permissions (set at spawn). */
   runUnsafe?: boolean
   scrollback: Scrollback
+  /** The pty's real size is not known (adopted from a host that does not report it): `cols`/`rows` are a guess, so nothing resizes the pty on its own until a client sizes it. */
+  sizeUnknown?: true
+  /** `scrollback.end` when the pty was last asked to repaint (any resize): the repaint is in the ring while `scrollback.start` has not passed it. */
+  repaintAskedAt?: number
   /** Finished / waiting for the user (see attention.ts); `attentionTimer` runs the idle heuristic. */
   attention: AttentionState
   /** Working set of the process tree in MB, from the last memory sample (live slots only). */
@@ -520,6 +526,7 @@ class DaemonImpl implements Daemon {
   private readonly killWaitCapMs: number
   private readonly pauseResumeReadyMs: number
   private readonly titlePollMs: number | undefined
+  private readonly scrollbackChars: number | undefined
   private readonly memoryIntervalMs: number
   private readonly rondaAllowSeconds: boolean
   private readonly rondaRetryMs: number
@@ -591,6 +598,7 @@ class DaemonImpl implements Daemon {
     this.killWaitCapMs = opts.killWaitCapMs ?? KILL_WAIT_CAP_MS
     this.pauseResumeReadyMs = opts.pauseResumeReadyMs ?? PAUSE_RESUME_READY_MS
     this.titlePollMs = opts.titlePollMs
+    this.scrollbackChars = opts.scrollbackChars
     this.memoryIntervalMs = opts.memoryIntervalMs ?? MEMORY_INTERVAL_MS
     this.rondaAllowSeconds = opts.rondaAllowSeconds ?? process.env[ENV_RONDA_TEST_SECONDS] === '1'
     this.rondaRetryMs = opts.rondaRetryMs ?? RONDA_RETRY_MS
@@ -693,6 +701,9 @@ class DaemonImpl implements Daemon {
         const slot = this.slot(slotId)
         const sb = slot.scrollback
         const r = since === undefined ? { data: sb.text(), reset: false } : sb.since(since)
+        // A reader born from the whole ring when its front already fell off may miss the last full paint (Claude rewrites
+        // only the cells that change): ask for one, unless the last one asked is still in the ring. The next read has it.
+        if ((since === undefined || r.reset) && sb.start > 0 && !(slot.repaintAskedAt !== undefined && slot.repaintAskedAt >= sb.start)) this.repaint(slot)
         return { data: r.data, cols: slot.cols, rows: slot.rows, start: sb.start, end: sb.end, reset: r.reset }
       },
       stateOf: (slotId) => {
@@ -1253,10 +1264,9 @@ class DaemonImpl implements Daemon {
           if (slot.pty !== undefined && mine !== undefined && slot.pty !== mine) return
           this.paneExit(slot, exit)
         },
-        onReset: (text) => {
-          if (early) { early = []; ring = text; return }
-          slot.scrollback.clear()
-          slot.scrollback.push(text)
+        onReset: (text, size) => {
+          if (early) { early = []; ring = text; return } // the adoption that follows takes the size and repaints
+          this.ringReset(slot, text, size)
         },
       })
       if (!adopted) {
@@ -1273,6 +1283,9 @@ class DaemonImpl implements Daemon {
       if (ended) return // its exit already came through onExit
       slot.pty = mine
       slot.ptyHosted = true
+      // The ring may start after the last full paint: take the pty's size and ask for a repaint at it. A host that does
+      // not report the size leaves the slot's guess, and nothing is resized.
+      if (adopted.size) { this.takeSize(slot, adopted.size); this.repaint(slot) } else slot.sizeUnknown = true
       this.flushInput(slot)
       slot.spawnedAt = adopted.spawnedAt
       slot.status = 'running'
@@ -1392,7 +1405,7 @@ class DaemonImpl implements Daemon {
       meta,
       status: unavailable ? 'error' : 'exited',
       ...(unavailable ? { error: unavailable } : {}),
-      scrollback: new Scrollback(),
+      scrollback: new Scrollback(this.scrollbackChars),
       attention: new AttentionState(attentionOptions(meta.agent)),
       attached: new Set(),
       observers: new Set(),
@@ -1881,6 +1894,8 @@ class DaemonImpl implements Daemon {
     }
     slot.spawnedAt = new Date().toISOString()
     slot.runUnsafe = isUnsafe(plan.args)
+    slot.sizeUnknown = undefined // a pty spawned here has the slot's size
+    slot.repaintAskedAt = undefined
     const hosted = this.panelHostOn
     let ended = false
     let mine: PtyHandle | undefined
@@ -1914,10 +1929,7 @@ class DaemonImpl implements Daemon {
           rows,
           ...callbacks,
           // The host's ring no longer continues what the slot has: start the scrollback over from it.
-          onReset: (text) => {
-            slot.scrollback.clear()
-            slot.scrollback.push(text)
-          },
+          onReset: (text, size) => this.ringReset(slot, text, size),
         })
         slot.pty = mine
         slot.ptyHosted = true
@@ -3048,6 +3060,34 @@ class DaemonImpl implements Daemon {
     return this.stateOf(slot)
   }
 
+  /** The size the host reports for the slot's pty becomes the slot's; observers hear of a change. */
+  private takeSize(slot: Slot, size: PtySize): void {
+    const changed = slot.cols !== size.cols || slot.rows !== size.rows
+    slot.cols = size.cols
+    slot.rows = size.rows
+    slot.sizeUnknown = undefined
+    if (changed) for (const c of slot.observers) this.send(c, { t: 'resized', slotId: slot.meta.slotId, cols: slot.cols, rows: slot.rows })
+  }
+
+  /** The host's ring no longer continues the slot's scrollback: restart it from the ring, which may start after the last full paint. */
+  private ringReset(slot: Slot, text: string, size: PtySize | undefined): void {
+    slot.scrollback.clear()
+    slot.scrollback.push(text)
+    if (size) this.takeSize(slot, size)
+    this.repaint(slot)
+  }
+
+  /**
+   * Asks the pty to paint its whole screen again: a resize to the size it already has, which the child does not hear of.
+   * Only ConPTY (Windows) repaints on a same-size resize; elsewhere it is a no-op and no round trip is needed.
+   */
+  private repaint(slot: Slot): void {
+    const pty = slot.pty
+    if (!pty || pty.exit || slot.sizeUnknown) return
+    slot.repaintAskedAt = slot.scrollback.end
+    pty.resize(slot.cols, slot.rows)
+  }
+
   /** A profile the memory does not know is looked up again on disk before the request fails (the CLI may have just written it). */
   private async requireProfile(profileId: unknown): Promise<Profile> {
     const byId = (list: Profile[]): Profile | undefined => (typeof profileId === 'string' ? list.find((x) => x.id === profileId) : undefined)
@@ -3061,7 +3101,8 @@ class DaemonImpl implements Daemon {
     const before = { cols: slot.cols, rows: slot.rows }
     slot.cols = Math.floor(cols)
     slot.rows = Math.floor(rows)
-    slot.pty?.resize(slot.cols, slot.rows)
+    slot.sizeUnknown = undefined
+    if (slot.pty) { slot.repaintAskedAt = slot.scrollback.end; slot.pty.resize(slot.cols, slot.rows) }
     // The observers learn the size the pane has now (only on a change: a repeated resize says nothing new).
     if (slot.observers.size > 0 && (slot.cols !== before.cols || slot.rows !== before.rows)) {
       for (const c of slot.observers) this.send(c, { t: 'resized', slotId: slot.meta.slotId, cols: slot.cols, rows: slot.rows })

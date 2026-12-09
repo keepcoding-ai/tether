@@ -54,7 +54,7 @@ export type HostRequest =
   /** Ctrl+C, wait up to graceMs, then killTree; the reply comes once the process ended. */
   | { t: 'stop'; id: number; name: string; graceMs: number }
   | { t: 'list'; id: number }
-  /** With `from` and a matching `epoch` the reply carries only what is missing after `from`; otherwise the whole ring. */
+  /** With `from` and a matching `epoch` the reply carries only what is missing after `from`; otherwise the whole ring. The reply also carries the pty's cols/rows (absent from a host older than this field). */
   | { t: 'attach'; id: number; name: string; from?: number; epoch?: string }
   /** Releases the ConPTY WITHOUT killing the process tree; the run then ends with an `exit` event. */
   | { t: 'release'; id: number; name: string }
@@ -85,7 +85,7 @@ export interface HostHello {
 }
 
 export type HostReply =
-  | { t: 'ok'; id: number; hello?: HostHello; auth?: { nonce: string; proof: string }; pid?: number; startedAt?: string; exit?: RunExit; runs?: HostRun[]; scrollback?: string; off?: number; epoch?: string }
+  | { t: 'ok'; id: number; hello?: HostHello; auth?: { nonce: string; proof: string }; pid?: number; startedAt?: string; exit?: RunExit; runs?: HostRun[]; scrollback?: string; off?: number; epoch?: string; cols?: number; rows?: number }
   | { t: 'error'; id: number; code: HostErrorCode; message: string }
 
 export type HostEvent =
