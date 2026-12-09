@@ -4254,7 +4254,7 @@ async function sendSetProfile(slot: SlotState, profileId: string | null, name: s
  * `data`: extra `data-*` attributes of the row (the ≡ menu's `data-command`, `data-submenu`). `radio`: a checked row that is a radio.
  */
 /** `dynamic`: a row of a list of live objects (menu-row-ids.ts dynamicRowId); it takes no mark (hide, star, pin). */
-interface MenuItem { id?: string; slot?: string; sameAs?: CoreRowId; dynamic?: boolean; inert?: boolean; icon: IconName; glyph?: string; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; radio?: boolean; data?: Readonly<Record<string, string>>; pin?: MenuPin; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
+interface MenuItem { id?: string; slot?: string; sameAs?: CoreRowId; dynamic?: boolean; inert?: boolean; icon: IconName; glyph?: string; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; radio?: boolean; data?: Readonly<Record<string, string>>; pin?: MenuPin; pinAt?: number; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
 /** A thin line between groups of items. */
 const SEP = 'sep' as const
 /** A line naming what the items under it act on (a pad's title over its items); not an item. */

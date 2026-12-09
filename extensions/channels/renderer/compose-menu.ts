@@ -70,7 +70,7 @@ export function composeRows(i: ComposeMenuInput, a: ComposeActs): ContextMenuRow
     rows.push({ id: COMPOSE_ID.attach, icon: 'paperclip', label: COMPOSE_TEXT.attach, tip: i.attach, hint: 'Ctrl+V', ...(off || i.editing ? { disabled: true } : {}), run: () => a.attach() })
   }
   rows.push({ heading: COMPOSE_TEXT.talkHeading })
-  rows.push({ id: COMPOSE_ID.emoji, icon: 'smiley', label: COMPOSE_TEXT.emoji, pin: 'icon', ...(off ? { disabled: true } : {}), run: () => a.emoji() })
-  if (i.poll) rows.push({ id: COMPOSE_ID.poll, icon: 'chart-bar', label: COMPOSE_TEXT.poll, tip: COMPOSE_TEXT.pollTip, pin: 'primary', ...(off || i.editing ? { disabled: true } : {}), run: () => a.poll() })
+  rows.push({ id: COMPOSE_ID.emoji, icon: 'smiley', label: COMPOSE_TEXT.emoji, pin: 'icon', pinAt: 1, ...(off ? { disabled: true } : {}), run: () => a.emoji() })
+  if (i.poll) rows.push({ id: COMPOSE_ID.poll, icon: 'chart-bar', label: COMPOSE_TEXT.poll, tip: COMPOSE_TEXT.pollTip, pin: 'primary', pinAt: 2, ...(off || i.editing ? { disabled: true } : {}), run: () => a.poll() })
   return rows
 }

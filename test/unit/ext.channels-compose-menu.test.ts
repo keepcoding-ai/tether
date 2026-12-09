@@ -1,4 +1,4 @@
-// The "+" menu of the channel's box (extensions/channels/renderer/compose-menu.ts): what the "+" offered before (the file picker)
+// The menu (the bar's own "⋯") of the channel's box (extensions/channels/renderer/compose-menu.ts): what the "+" offered before (the file picker)
 // stays, in "Anexar"; "Conversa" holds Emoji and Enquete, pinned by default (Emoji as an icon, Enquete with its text) so they stand
 // on the "para" row; the surface is the extension's own `compose` surface.
 import { test } from 'node:test'
@@ -21,9 +21,9 @@ test('the menu has Anexar (the file the "+" picked before) and Conversa (Emoji, 
   assert.equal(attach.tip, CLIP_TITLE, 'the paste and drop hint of the old clip stays on the row')
 })
 
-test('Emoji and Enquete are pinned by default: Emoji as an icon, Enquete with its text, on the right', () => {
+test('Emoji and Enquete are pinned by default: Emoji as an icon, Enquete with its text, on the right, Emoji first', () => {
   const pins = presetPins(composeRows(on, acts))
-  assert.deepEqual(pins.map(p => [p.id, p.text, p.side]), [[COMPOSE_ID.poll, true, 'right'], [COMPOSE_ID.emoji, false, 'right']])
+  assert.deepEqual(pins.map(p => [p.id, p.text, p.side]), [[COMPOSE_ID.emoji, false, 'right'], [COMPOSE_ID.poll, true, 'right']])
   assert.equal(items(composeRows(on, acts)).find(r => r.id === COMPOSE_ID.attach)!.pin, undefined, 'files stay in the menu only')
 })
 

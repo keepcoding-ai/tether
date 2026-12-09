@@ -32,6 +32,8 @@ export interface TreeItem {
   slot?: string
   /** The app's pin for the row (preset.ts); for a slot face, also the face's own default mode (see `faceMode`). */
   pin?: PresetPin
+  /** The place of the default pin among the surface's pins (preset.ts). */
+  pinAt?: number
   /** A submenu row: its children are the members of a group (one level; a submenu inside is dropped, as the drawer does). */
   children?: readonly TreeEntry<TreeItem>[]
 }
