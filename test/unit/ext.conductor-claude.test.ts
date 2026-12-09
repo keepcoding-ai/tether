@@ -409,6 +409,17 @@ describe('conductor-claude: the acts', () => {
     assert.equal(f.box(), '')
   })
 
+  test('submit: not-echoed logs the cause as lengths, ghost rows and shape, never the box text', async () => {
+    const rule = '─'.repeat(50)
+    const logs: string[] = []
+    const f = fakeCtx([IDLE])
+    f.ctx.log = (m) => { logs.push(m) }
+    f.ctx.screen = async (): Promise<ScreenText> => ({ screen: [rule, '❯ sugestao-escondida', rule], ghost: [false, true, false], history: [], cols: 50, rows: 3, end: 0 })
+    assert.deepEqual(await submitLine(f.ctx, 'abcdefgh', FAST), { submitted: false, reason: 'not-echoed', dirty: false })
+    assert.deepEqual(logs, ['submit: não enviado (not-echoed: caixa com 0 caractere(s) depois da colagem, esperados 8; 1 linha(s) ghost; 50x3; rules@[0,2]; prompt@[1]; tail=RPR) — próximo passo: read_screen desta guia'])
+    assert.doesNotMatch(logs.join(), /sugestao/)
+  })
+
   test('submit: the box never shows the line -> unsent, no Enter, blind clears queued behind the paste', async () => {
     const f = boxSim({ echo: false })
     assert.deepEqual(await submitLine(f.ctx, '/compact', FAST), { submitted: false, reason: 'not-echoed', dirty: false })
