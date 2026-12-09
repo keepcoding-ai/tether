@@ -144,15 +144,20 @@ test('channel pane: the box\'s menu behind the "+", Emoji and Enquete pinned on 
       assert.ok(b.x > pickBox.x + pickBox.width, `${name} pin right of the recipient`)
       assert.ok(Math.abs((b.y + b.height / 2) - (pickBox.y + pickBox.height / 2)) < 4, `${name} pin on the "para" line`)
     }
+    const emojiX = (await emojiPin.boundingBox())!.x
+    assert.ok(emojiX < (await pollPin.boundingBox())!.x, 'order: Emoji, then Enquete')
     const right = Math.max(...await Promise.all([emojiPin, pollPin].map(async p => { const b = (await p.boundingBox())!; return b.x + b.width })))
-    assert.ok(headBox.x + headBox.width - right < 8, `pins at the row's right (${headBox.x + headBox.width - right}px)`)
+    const moreBox = (await pins.locator('.ab-more').boundingBox())!
+    assert.ok(moreBox.x - right < 8 && headBox.x + headBox.width - (moreBox.x + moreBox.width) < 8, `pins then the more button at the row's right (${moreBox.x - right}px)`)
 
     // ---- 2. no loose "Enquete" line under the box; the box is "+", field, send ----
     assert.equal(await pane.locator('.ch-say-bar').count(), 0, 'no bar under the box')
     assert.equal(await pane.locator('.ch-pollbtn').count(), 0, 'no loose Enquete button')
     assert.equal(await pane.locator('.ch-say-in .ch-emoji-btn').count(), 0, 'the emoji left the box')
-    const plus = pane.locator('.ch-say-in .ch-plus')
-    assert.ok(await plus.isVisible(), '"+" in the box')
+    assert.equal(await pane.locator('.ch-plus').count(), 0, 'no loose "+"')
+    const plus = pins.locator('.ab-more')
+    assert.ok(await plus.isVisible(), 'the bar\'s own "more" button, after the pins')
+    assert.ok((await plus.boundingBox())!.x > (await pollPin.boundingBox())!.x, '"more" after the pins')
     assert.equal(await plus.getAttribute('aria-haspopup'), 'menu')
     await pane.locator('.ch-say').screenshot({ path: join(SHOTS, '1-caixa.png') })
 
@@ -164,6 +169,10 @@ test('channel pane: the box\'s menu behind the "+", Emoji and Enquete pinned on 
     for (const want of ['# Anexar', 'channels.compose.attach', '# Conversa', 'channels.compose.emoji', 'channels.compose.poll']) assert.ok(rows.includes(want), `menu has ${want} (${rows.join(', ')})`)
     assert.ok(rows.indexOf('# Anexar') < rows.indexOf('channels.compose.attach') && rows.indexOf('# Conversa') < rows.indexOf('channels.compose.emoji'), `sections in order (${rows.join(', ')})`)
     assert.equal(await page.locator('#ctx-menu li[data-row-id="channels.compose.attach"]').innerText().then(t => t.includes('Arquivo ou imagem')), true)
+    for (const rid of ['channels.compose.attach', 'channels.compose.emoji', 'channels.compose.poll']) {
+      for (const m of ['hide', 'pin', 'star']) assert.equal(await page.locator(`#ctx-menu li[data-row-id="${rid}"] > .ctx-slot button[data-mark="${m}"]`).count(), 1, `${rid} has ${m}`)
+    }
+    assert.equal(await page.locator('#ctx-menu li[data-row-id="channels.compose.attach"] > .ctx-slot button[data-mark="pin"]').getAttribute('aria-pressed'), 'false', 'Anexar is not pinned by default')
     await page.screenshot({ path: join(SHOTS, '2-menu.png') })
     // The menu's Enquete opens the form.
     await page.locator('#ctx-menu li[data-row-id="channels.compose.poll"]').click()
@@ -203,6 +212,25 @@ test('channel pane: the box\'s menu behind the "+", Emoji and Enquete pinned on 
     await plus.click()
     assert.ok((await menuRows()).includes('channels.compose.poll'), 'Enquete still in the menu')
     await page.keyboard.press('Escape')
+
+    // ---- 7. the pins are the person's for every chat: another channel shows the same row ----
+    const made2 = await ch.create(USER, { name: 'obra2', title: 'Obra 2' })
+    assert.ok(made2.ok)
+    const id2 = made2.channel.id
+    assert.ok((await ch.join(USER, id2, a)).ok)
+    await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [id2, 'obra2'] as const)
+    await page.waitForFunction(i => window.__tether.ext.channels.view(i)?.composer?.enabled === true, id2)
+    const pins2 = page.locator(`.ch-pane[data-channel="${id2}"] .ch-say-to .ch-say-pins`)
+    await pins2.locator('[data-action="ch-emoji"]').waitFor({ state: 'visible' })
+    assert.equal(await pins2.locator('[data-action="ch-poll"]').count(), 0, 'Enquete unpinned in the other channel too')
+    await pins2.locator('.ab-more').click()
+    await page.locator('#ctx-menu li[data-row-id="channels.compose.poll"]').hover()
+    await page.locator('#ctx-menu li[data-row-id="channels.compose.poll"] button[data-mark="pin"]').click()
+    await pins2.locator('[data-action="ch-poll"]').waitFor({ state: 'visible' })
+    await page.keyboard.press('Escape')
+    await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [id, 'obra'] as const)
+    await pollPin.waitFor({ state: 'visible' })
+    assert.ok((await emojiPin.boundingBox())!.x < (await pollPin.boundingBox())!.x, 'pinned again from the other channel: Emoji still before Enquete')
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})

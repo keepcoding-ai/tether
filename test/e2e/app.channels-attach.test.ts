@@ -161,7 +161,7 @@ test('channel pane: attaching files (paste a print, the clip, ✕, refusals, ten
     let v = await waitView('pane with the box', x => x.loaded && x.composer?.enabled === true)
     assert.equal(v.composer!.attach.clip, true, 'the clip is in the box')
     assert.deepEqual([v.composer!.attach.chips, v.composer!.attach.room], [[], ''])
-    await pane.locator('.ch-say-in .ch-plus').click()
+    await pane.locator('.ch-say-to .ab-more').click()
     assert.match(await page.locator('#ctx-menu li[data-row-id="channels.compose.attach"]').innerText(), /Arquivo ou imagem[\s\S]*Ctrl\+V/, 'the "+" menu offers the file, with the paste beside')
     await page.keyboard.press('Escape')
     await pane.locator('.ch-say').screenshot({ path: join(SHOTS, '1-caixa-com-clipe.png') })
@@ -206,7 +206,7 @@ test('channel pane: attaching files (paste a print, the clip, ✕, refusals, ten
     console.log('step 2: the clip')
     await spyPicker([join(src, 'contrato-v3.pdf'), join(src, 'pagamentos-api.ts')])
     // The file picker is behind the box's "+" menu (compose-menu.ts).
-    { await pane.locator('.ch-say-in .ch-plus').click(); await page.locator('#ctx-menu li[data-row-id="channels.compose.attach"]').click() }
+    { await pane.locator('.ch-say-to .ab-more').click(); await page.locator('#ctx-menu li[data-row-id="channels.compose.attach"]').click() }
     v = await waitView('two chips', x => x.composer!.attach.chips.length === 2)
     assert.deepEqual(v.composer!.attach.chips.map(c => [c.name, c.label]), [['contrato-v3.pdf', 'PDF · 14 bytes'], ['pagamentos-api.ts', 'Código · 19 bytes']])
     assert.equal(v.composer!.attach.room, 'Todos os membros do canal poderão ler estes arquivos. · 2 de 10')
@@ -231,7 +231,7 @@ test('channel pane: attaching files (paste a print, the clip, ✕, refusals, ten
     console.log('step 3: refusals')
     await spyPicker([join(src, '.env'), big, join(src, 'notas.txt')])
     // The file picker is behind the box's "+" menu (compose-menu.ts).
-    { await pane.locator('.ch-say-in .ch-plus').click(); await page.locator('#ctx-menu li[data-row-id="channels.compose.attach"]').click() }
+    { await pane.locator('.ch-say-to .ab-more').click(); await page.locator('#ctx-menu li[data-row-id="channels.compose.attach"]').click() }
     v = await waitView('refusals shown', x => x.composer!.attach.notes.length === 2)
     assert.deepEqual(v.composer!.attach.chips.map(c => [c.name, c.bad]), [['notas.txt', false], ['.env', true]])
     assert.equal(v.composer!.attach.chips[1]!.label, 'Recusado: parece conter segredos')
@@ -250,7 +250,7 @@ test('channel pane: attaching files (paste a print, the clip, ✕, refusals, ten
     console.log('step 4: ten of eleven')
     await spyPicker(eleven)
     // The file picker is behind the box's "+" menu (compose-menu.ts).
-    { await pane.locator('.ch-say-in .ch-plus').click(); await page.locator('#ctx-menu li[data-row-id="channels.compose.attach"]').click() }
+    { await pane.locator('.ch-say-to .ab-more').click(); await page.locator('#ctx-menu li[data-row-id="channels.compose.attach"]').click() }
     v = await waitView('ten chips', x => x.composer!.attach.chips.length === 10)
     assert.deepEqual(v.composer!.attach.notes, ['Entraram 10 de 11 arquivos. O limite é 10 por fala. Envie estes e anexe o resto na fala seguinte.'])
     assert.deepEqual(v.composer!.attach.chips.map(c => c.name), eleven.slice(0, 10).map(p => p.split(/[\\/]/).pop()))

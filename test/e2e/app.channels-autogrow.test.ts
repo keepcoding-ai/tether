@@ -158,7 +158,7 @@ test('channel pane: the box grows with its text, Enter sends, the "+", emoji and
     assert.equal(await send.isDisabled(), true)
 
     // ---- 3. the "+" in the row; emoji and poll pinned on the "para" row ----
-    assert.ok(await pane.locator('.ch-say-in .ch-plus').isVisible(), '+ in the row')
+    assert.ok(await pane.locator('.ch-say-to .ab-more').isVisible(), '+ in the row')
     assert.ok(await pane.locator('.ch-say-to [data-action="ch-emoji"]').isVisible() && await pane.locator('.ch-say-to [data-action="ch-poll"]').isVisible(), 'emoji and poll on the "para" row')
     await pane.screenshot({ path: join(SHOTS, '4-barra.png') })
 

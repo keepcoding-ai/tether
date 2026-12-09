@@ -194,7 +194,7 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
     console.log('step 1: the clip')
     await spyPicker([join(src, 'grafico.png'), join(src, 'outro.png'), join(src, 'contrato-v3.pdf'), join(src, 'pagamentos-api.ts')])
     // The file picker is behind the box's "+" menu (compose-menu.ts).
-    { await pane.locator('.ch-say-in .ch-plus').click(); await page.locator('#ctx-menu li[data-row-id="channels.compose.attach"]').click() }
+    { await pane.locator('.ch-say-to .ab-more').click(); await page.locator('#ctx-menu li[data-row-id="channels.compose.attach"]').click() }
     const v = await waitView('four chips', x => x.composer!.attach.chips.length === 4)
     assert.deepEqual(v.composer!.attach.chips.map(c => [c.name, c.thumb]), [['grafico.png', true], ['outro.png', true], ['contrato-v3.pdf', false], ['pagamentos-api.ts', false]])
     assert.equal(await pane.locator('.ch-fchip[data-name="grafico.png"] img').count(), 1, 'the chip of an image chosen by the clip shows its thumbnail')
