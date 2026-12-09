@@ -2123,3 +2123,5 @@ dialog.ask.emb-dlg { width: min(860px, 96vw); max-width: 96vw; height: min(600px
 /* The agent's seals at the end of a tab-list row ("+N", the moon; main.ts tabListParts): the menu's icon colour does not reach them. */
 #ctx-menu li > .arow-seals { margin-left: auto; padding-left: 16px; }
 #ctx-menu li .arow-seal .ph { width: 13px; height: 13px; color: inherit; }
+.ss-item.ended .ss-title { opacity: .55; }
+.ss-item.ended .ss-place { font-style: italic; user-select: text; }
