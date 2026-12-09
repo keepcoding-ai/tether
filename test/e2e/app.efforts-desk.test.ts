@@ -182,7 +182,8 @@ test('efforts desk: the name, the rule line, the seal on the Regency tree, "mesa
     await page.screenshot({ path: join(SHOTS, 'selo-na-regencia.png') })
     await request('set', { effort: eid, status: 'doing' })
     await until('the seal follows the status', async () => /Andando/.test(await seal.innerText()))
-    await seal.click()
+    // A plain click on an effort chooses its channel in the centre (the effort has one here); Alt peeks it: the seal opens the effort.
+    await seal.click({ modifiers: ['Alt'] })
     await page.locator('.ef-ep-title').waitFor({ state: 'visible' })
 
     // ---- 3. the desk is gone ----
