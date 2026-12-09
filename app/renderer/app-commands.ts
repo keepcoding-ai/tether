@@ -11,6 +11,7 @@ import type { DimLevel } from '../shared/ui-settings.ts'
 import type { Level } from './shortcuts.ts'
 import { ALLOW_SUSPEND_LABEL, NO_SUSPEND_LABEL } from './suspend.ts'
 import type { PaletteMode } from './palette-rules.ts'
+import { GROUP_VIEW_CHOICES, type GroupView } from './group-view-rules.ts'
 
 /** The unread mark's two labels (the tab menu and the palette); the pair follows `SlotState.attentionHeld`. */
 export const UNREAD_LABEL = 'Marcar como não lido'
@@ -56,6 +57,8 @@ export interface CommandHost {
   openFolder(id: string): void
   /** The board (the card of the pane's group): collapsed to its strip or opened; alone on the desk or the desk back. */
   toggleBoard(id: string, what: 'collapse' | 'maximize'): void
+  /** "Mostrar painéis como": the pane's group as tabs or as an accordion (group-views.ts). */
+  setGroupView(id: string, view: GroupView): void
   movePane(id: string): void
   closePane(id: string): void
   createDesk(side: 'before' | 'after'): void
@@ -195,6 +198,7 @@ export function appCommands(host: CommandHost): Command[] {
     // ----- frame (the board of the active pane's group; no key of their own and never Esc, which is the agent's: the pin, a double click on the strip, the menu or the palette restore a maximized one) -----
     { id: 'frame.toggle-collapse', title: 'Recolher ou expandir o quadro', group: GROUP.frame, icon: 'caret-up', ...pane, run: withDeskPane(id => host.toggleBoard(id, 'collapse')) },
     { id: 'frame.toggle-maximize', title: 'Maximizar o quadro ou restaurar a mesa', group: GROUP.frame, icon: 'corners-out', ...pane, run: withDeskPane(id => host.toggleBoard(id, 'maximize')) },
+    ...GROUP_VIEW_CHOICES.map(c => ({ id: c.id, title: c.title, group: GROUP.frame, icon: c.view === 'tabs' ? 'tabs' : c.view === 'vertical' ? 'rows' : 'columns', ...pane, run: withDeskPane(id => host.setGroupView(id, c.view)) })),
     { id: 'pane.move', title: 'Mover painel…', group: GROUP.pane, icon: 'arrow-square-out', ...pane, run: withDeskPane(id => host.movePane(id)) },
     { id: 'pane.close', title: 'Fechar painel…', group: GROUP.pane, icon: 'x', ...pane, run: withDeskPane(id => host.closePane(id)) },
     // (the note commands come from the note extension: extensions/note/manifest.ts)

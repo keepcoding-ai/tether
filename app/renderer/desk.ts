@@ -13,6 +13,8 @@ import { deskDropZone, DOCKVIEW_USED_EVENT, draggedPanes, dropPlacements, type D
 import { icon } from './icons.ts'
 import { Boards, type BoardsHost } from './boards.ts'
 import { readCollapsedBoards } from './board-rules.ts'
+import { GroupViews } from './group-views.ts'
+import { readGroupViews, type GroupView } from './group-view-rules.ts'
 import { type DeskLayout, emptyDesk, FRAME_COMPONENT, frameInsertion, isLayoutV1, nextFrameId, panelIdsOf } from './layout.ts'
 
 type Side = 'left' | 'right' | 'top' | 'bottom'
@@ -148,6 +150,17 @@ export function boardAct(dockId: string, groupId: string, act: BoardAct): boolea
   return true
 }
 
+/**
+ * The view of group `groupId` in the frame whose dockview is `dockId` (a strip knows both): tabs or an accordion
+ * (group-views.ts). Found by a walk of the live desks' frames, on a gesture only. `view` undefined only reads it.
+ */
+export function groupView(dockId: string, groupId: string, view?: GroupView): GroupView | undefined {
+  const at = frameOfView(dockId)
+  if (!at) return undefined
+  if (view !== undefined) at.desk.groupViews.set(at.frame.id, groupId, view)
+  return at.desk.groupViews.viewOf(at.frame.id, groupId)
+}
+
 function frameOfView(viewId: string): { desk: Desk; frame: Frame } | undefined {
   for (const desk of liveDesks) {
     for (const frame of desk.frames.values()) if ((frame.dock as DockviewApi | undefined)?.id === viewId) return { desk, frame }
@@ -197,6 +210,8 @@ export class Desk {
   /** The boards (each group's card) collapsed or maximized (boards.ts). */
   readonly boards: Boards
   private boardsQueued = false
+  /** How each group shows its panes: tabs or an accordion (group-views.ts). */
+  readonly groupViews: GroupViews
 
   constructor(container: HTMLElement, host: DeskHost, theme: DockviewTheme) {
     this.container = container
@@ -226,6 +241,7 @@ export class Desk {
       grid: () => gridComponent,
       changed: () => host.onLayoutChange(),
     })
+    this.groupViews = new GroupViews({ frames: () => this.frames.values(), changed: () => host.onLayoutChange() })
     gridComponent.onDidMaximizedChange(() => this.boards.syncMaximized())
     this.grid.onDidAddPanel(() => this.boardsChanged())
     this.grid.onDidRemovePanel(() => this.boardsChanged())
@@ -670,7 +686,7 @@ export class Desk {
   private boardsChanged(): void {
     if (this.boardsQueued) return
     this.boardsQueued = true
-    queueMicrotask(() => { this.boardsQueued = false; this.boards.structureChanged() })
+    queueMicrotask(() => { this.boardsQueued = false; this.boards.structureChanged(); this.groupViews.structureChanged() })
   }
 
   // ---------- persistence ----------
@@ -690,7 +706,8 @@ export class Desk {
     }
     const { maximizedNode: _max, ...grid } = this.grid.toJSON().grid as FrameGridJSON
     const collapsed = this.boards.collapsedKeys()
-    return { ...this.meta, frames: { grid, views }, ...(this.activeFrame ? { activeFrame: this.activeFrame.id } : {}), ...(collapsed ? { collapsed } : {}) }
+    const groupViews = this.groupViews.saved()
+    return { ...this.meta, frames: { grid, views }, ...(this.activeFrame ? { activeFrame: this.activeFrame.id } : {}), ...(collapsed ? { collapsed } : {}), ...(groupViews ? { groupViews } : {}) }
   }
 
   /** Disposes every frame (and their panes: each terminal detaches) and removes the desk's element. */
@@ -730,6 +747,7 @@ export class Desk {
     if (this.host.singleFrame) this.mergeFrames()
     this.activeFrameId = desk.activeFrame && this.frames.has(desk.activeFrame) ? desk.activeFrame : this.frameIds[0]
     this.boards.restore(this.host.singleFrame ? [] : readCollapsedBoards(desk.collapsed))
+    this.groupViews.restore(readGroupViews(desk.groupViews))
   }
 
   /** A desk with one empty frame. */

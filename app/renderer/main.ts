@@ -29,7 +29,7 @@ import { Chooser, type ChooserHost, type ChooserSnapshot, type ChooserState } fr
 import { CommandPalette, type PaletteModeProvider } from './palette.ts'
 import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-open.ts'
 import type { PaletteMode } from './palette-rules.ts'
-import { beginPaneDrag, boardAct, type BoardAct, type Desk, deskHolding, type DeskHost, placeStats, transferFrame, transferPanel } from './desk.ts'
+import { beginPaneDrag, boardAct, type BoardAct, type Desk, deskHolding, type DeskHost, groupView, placeStats, transferFrame, transferPanel } from './desk.ts'
 import { boardStats } from './boards.ts'
 import { DeskSet } from './desk-set.ts'
 import { personBirth, rememberedDesk } from './person-desk-rules.ts'
@@ -735,7 +735,7 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => 
           close: () => { sidebars?.toggle(scope.padId, false) },
         } } : {
           // A desk's or the drawer's strip: the board's pins (collapse, maximize; boards.ts).
-          board: { act: (dockId, groupId, act) => { boardAct(dockId, groupId, act) }, peek: boardPeek },
+          board: { act: (dockId, groupId, act) => { boardAct(dockId, groupId, act) }, peek: boardPeek, view: (dockId, groupId, view) => groupView(dockId, groupId, view) },
         }),
       }),
       createWatermarkComponent: () => {
@@ -5818,6 +5818,11 @@ const commandHost: CommandHost = {
   openFolder: id => { const f = liveTypeOf(paneTypes, id)?.folderOf?.(id); if (f) void window.tether.openPath(f); else if (slots.has(id)) openFolder(id) },
   movePane: id => { void openMove(id) },
   toggleBoard: (id, what) => { actOnBoardOf(id, what === 'collapse' ? 'toggle-collapse' : 'toggle-maximize') },
+  setGroupView: (id, view) => {
+    const frame = deskHolding(id)?.frameOf(id)
+    const panel = frame?.dock.getPanel(id)
+    if (frame && panel) groupView(frame.dock.id, panel.group.id, view)
+  },
   closePane: id => { void closePanel(id) },
   createDesk: side => { createBlankDesk(side) },
   cycleDesk: step => desks.switchTo(cycleDesk(desks.desks.filter(d => !d.asleep || d.id === desks.activeDeskId), desks.isSystem(desks.activeDeskId) ? desks.returnDeskId : desks.activeDeskId, step)),
