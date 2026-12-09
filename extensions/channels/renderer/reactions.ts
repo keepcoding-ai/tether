@@ -1,6 +1,7 @@
 // What the pane shows of the reactions, as pure functions (no DOM, no daemon): the pills of a message, the sum kept when a
 // reaction line is heard, the person's gesture shown before the daemon answers, and the words of the refusals. A reaction is a
 // signal, not a speech: nothing here touches the timeline's lines, the unread count or the "seen" mark.
+import { compareNames } from './names.ts'
 import { ASK_EMOJIS, parseReaction, reactionKey, REACTION_SENSES, REACTIONS_PER_LINE, REACTIONS_PER_MEMBER, USER, type Line, type ReactionTally } from '../rules.ts'
 
 /** The five agreed reactions as the person reads them (the agent writes the `name`). */
@@ -45,7 +46,7 @@ export type Pending = ReadonlyMap<string, 'add' | 'remove'>
 
 const isMe = (id: string): boolean => id === USER
 
-/** The pills of a message: the tallies in the order they came, with the person's pending gesture laid over them. */
+/** The pills of a message: most reactions first (ties alphabetical by key), with the person's pending gesture laid over them. */
 export function pillsOf(tallies: readonly ReactionTally[] | undefined, pending?: Pending): Pill[] {
   const pills: Pill[] = (tallies ?? []).map((t) => ({
     emoji: t.emoji, ...(t.name ? { name: t.name } : {}), count: t.by.length, by: t.by.map((b) => ({ id: b.id, name: b.name })),
@@ -66,7 +67,9 @@ export function pillsOf(tallies: readonly ReactionTally[] | undefined, pending?:
       else pills[at] = { ...pills[at]!, count: rest.length, by: rest, mine: false, pending: true }
     }
   }
-  return pills
+  // One order for every render: most reactions first; ties alphabetical by key (the agreed name when the emoji has one, else the character), then first use.
+  const keyOf = (p: Pill): string => p.name ?? p.emoji
+  return pills.sort((a, b) => b.count - a.count || compareNames(keyOf(a), keyOf(b)))
 }
 
 /** "Você e codex · conferência" / "Você, A e B": the person first. */

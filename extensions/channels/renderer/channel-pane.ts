@@ -47,6 +47,7 @@ import { isPeekModifier } from '../../../app/renderer/link-open.ts'
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { channelChoices, channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
+import { compareNamed, compareNames } from './names.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { createFindBar } from './find-bar.ts'
 import type { ExitPlan } from './find-rules.ts'
@@ -2006,7 +2007,7 @@ export function createChannelViews(host: ChannelHost) {
     /** The names of who hears the reserved conversation (besides her), in the members' order. */
     private heardNames(): string[] {
       const heard = this.answer?.channel.reserved?.heard ?? []
-      return (this.answer?.members ?? []).filter(m => heard.includes(m.id)).map(m => m.name)
+      return (this.answer?.members ?? []).filter(m => heard.includes(m.id)).map(m => m.name).sort(compareNames)
     }
 
     /**
@@ -2924,7 +2925,7 @@ export function createChannelViews(host: ChannelHost) {
         own: tabs && live && line.from.id === USER,
         answered: spokeAfter(this.timeline.lines, seq),
         nested: host.actionBar !== undefined,
-        ...(tabs && live ? { shareWith: (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name })) } : {}),
+        ...(tabs && live ? { shareWith: (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name })).sort(compareNamed) } : {}),
       }
     }
 

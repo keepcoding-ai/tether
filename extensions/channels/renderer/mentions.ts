@@ -5,6 +5,7 @@
 // `@name` a link to the agent on every surface.
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { groupChannels } from './channel-groups.ts'
+import { compareNames } from './names.ts'
 import { MENTION_PATTERN as MENTION, resolveMention, segmentsOf } from '../../../app/shared/linkify.ts'
 
 export { resolveMention, segmentsOf }
@@ -59,10 +60,10 @@ export const EVERYONE = 'todos'
 /** One row of the list. `all` is the "todos" row. */
 export interface MentionOption { name: string; all: boolean }
 
-/** "todos" first, then the members; kept when the term is found anywhere in the name. An empty term keeps all. */
+/** "todos" first, then the members alphabetically; kept when the term is found anywhere in the name. An empty term keeps all. */
 export function filterMentionOptions(term: string, names: readonly string[]): MentionOption[] {
   const t = plain(term)
-  return [{ name: EVERYONE, all: true }, ...names.map(name => ({ name, all: false }))].filter(o => plain(o.name).includes(t))
+  return [{ name: EVERYONE, all: true }, ...[...names].sort(compareNames).map(name => ({ name, all: false }))].filter(o => plain(o.name).includes(t))
 }
 
 /**

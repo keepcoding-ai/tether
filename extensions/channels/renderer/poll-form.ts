@@ -2,6 +2,7 @@
 // the deadline, the warning of who does not hear now. Enter opens, Esc cancels and gives the focus back to the box. The limits are
 // checked here (poll-form-rules.ts); the tether's refusals come back as a warning in the form and nothing typed is lost.
 import { glyph } from './glyphs.ts'
+import { compareNamed } from './names.ts'
 import {
   DEADLINES, deafOf, deafText, deadlineMs, emptyDraft, footText, POLL_OPTIONS_MAX, POLL_OPTIONS_MIN, refusalText, validateDraft,
   type DeadlineId, type PollArgs, type PollDraft, type PollMember,
@@ -226,7 +227,7 @@ export function createPollForm(opts: PollFormOptions): PollForm {
       return b
     }
     chips.replaceChildren(
-      ...members.map(m => mk(m.id, m.name, draft.called.includes(m.id), false)),
+      ...[...members].sort(compareNamed).map(m => mk(m.id, m.name, draft.called.includes(m.id), false)),
       mk('you', 'incluir você', draft.includeYou, true),
     )
   }

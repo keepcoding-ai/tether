@@ -8,6 +8,7 @@ import type { PaneEmblem, PickItem, PickSpec } from '../../../app/renderer/ext-a
 import type { ChannelSummary, MemberInfo } from '../daemon/requests.ts'
 import { GROUP_IDS, GROUP_LABELS, channelGroupFolds, createGroupFolds, groupChannels, type GroupFolds, type GroupId } from './channel-groups.ts'
 import { isRoomName } from '../rules.ts'
+import { compareNamed } from './names.ts'
 import { NOTIFY_LABEL, type NotifyLevel } from './notify-rules.ts'
 import { membersCount, silent, type EmblemReader, type MembersAnswer } from './view-model.ts'
 
@@ -204,10 +205,9 @@ export function joinItems(agents: readonly AgentChoice[], inside: ReadonlySet<st
       ...(m.length > 0 ? { detail: m.join(' · ') } : {}), group: groupOf(a), ...emblemField(a.slotId, emblemOf),
     }
   }
-  const live = out.filter(a => !stopped(a)).map((a, i) => ({ a, i }))
-  const down = out.filter(stopped).map((a, i) => ({ a, i }))
-  const byDesk = (x: { a: AgentChoice; i: number }, y: { a: AgentChoice; i: number }): number => rank(x.a) - rank(y.a) || x.i - y.i
-  return [...live.sort(byDesk), ...down.sort(byDesk)].map(x => row(x.a))
+  // Groups keep their fixed order (the desk's rank); inside each group the rows are alphabetical (stable by pane id).
+  const byDesk = (x: AgentChoice, y: AgentChoice): number => rank(x) - rank(y) || compareNamed({ name: agentLabel(x), id: x.slotId }, { name: agentLabel(y), id: y.slotId })
+  return [...out.filter(a => !stopped(a)).sort(byDesk), ...out.filter(stopped).sort(byDesk)].map(row)
 }
 
 /** The person's own row in the give list: taking the channel back. The value is `user`, as the daemon reads it. */
@@ -257,7 +257,7 @@ export type MemberGesture = 'remove' | 'mute' | 'unmute'
 /** The second step of remove, mute and unmute: the owner first, as the pane lists them; muted ones only for "devolver a voz". */
 export function memberItems(members: readonly MemberInfo[], ownerId: string | undefined, gesture: MemberGesture, emblemOf?: EmblemReader, kindOf?: KindReader, stateOf?: StateReader): PickItem<string>[] {
   const kept = members.filter(m => (gesture === 'unmute' ? m.muted : gesture === 'mute' ? !m.muted : true))
-  const ordered = [...kept.filter(m => m.id === ownerId), ...kept.filter(m => m.id !== ownerId)]
+  const ordered = [...kept].sort(compareNamed)
   return ordered.map(m => ({
     ...stateField(m.id, stateOf),
     value: m.id, label: m.name, letter: m.name.charAt(0).toUpperCase() || '?', hue: hueOf(m.id),
