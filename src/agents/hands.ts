@@ -8,8 +8,9 @@
 // The resume is the binding's recipe, verbatim (-r <id> and the flags that find the session: -H, -a, --config-dir, -S, -w).
 // The sessions live on the server: sessionExists is 'unknown' and the title is whatever the rename events put in the binding.
 // The skills: one shared folder in HANDS_SHARED_FOLDERS; over -H the client lends them to the agent as the `shared-skills` MCP.
-// Not here, because the hands (0.1.188) does not take them: `--mcp-config` ("unknown option"), `-g`, and the polite pause
-// (its request is read only by an in-process engine; the hands is always remote).
+// Not here, because the hands does not take them: `-g`, and the polite pause (its request is read only by an in-process
+// engine; the hands is always remote). `--mcp-config` and `--channels` (next to --host) it takes since soul-cli develop
+// (hands-host-parity); the contribution (extensions/hands/daemon.ts) turns them on for the agent door, like soul's.
 //
 // Finding the executable (resolveHandsCommand, in exec/ops-hands.ts):
 //   1. TETHER_HANDS_CMD: a full command line ("node D:/x/bin/hands"), for a build that is not installed yet.
