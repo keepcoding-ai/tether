@@ -178,7 +178,8 @@ export interface ExecOps {
   clipboard: { args: { mode?: 'read' | 'write' | 'save' | 'restore' | 'clear'; text?: string }; result: { text?: string | null; hasText?: boolean; formats?: string[]; written?: number } }
   focus: { args: { window: number }; result: { foreground: boolean; returned: boolean; attached: boolean } }
   hit: { args: { x: number; y: number }; result: { window: number; title: string } }
-  close: { args: { window: number }; result: { posted: boolean } }
+  /** macOS presses the window's close button; `reason` says why nothing was pressed (a window without one). */
+  close: { args: { window: number }; result: { posted: boolean; reason?: string } }
 }
 
 export type ExecOp = keyof ExecOps

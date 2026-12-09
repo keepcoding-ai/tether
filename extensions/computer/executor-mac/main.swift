@@ -10,7 +10,8 @@
 //
 // Permissions (TCC), checked and reported, never worked around:
 //  - Screen Recording for `screenshot` (and window titles in `windows`);
-//  - Accessibility for every op that injects input (CGEvent posting is silently dropped without it) and for the input tap
+//  - Accessibility for every op that injects input (CGEvent posting is silently dropped without it), for the element ops
+//    (elements, find, act, focus, close) and for the input tap
 //    that tells the person's physical input apart from ours (`input`).
 // The process macOS asks about is the app that runs the tether (the responsible process), not this binary.
 //
@@ -58,7 +59,7 @@ func rc(_ x: Int, _ y: Int, _ w: Int, _ h: Int) -> J { ["x": x, "y": y, "w": w, 
 func rc(_ r: CGRect) -> J { rc(Int(r.minX.rounded()), Int(r.minY.rounded()), Int(r.width.rounded()), Int(r.height.rounded())) }
 
 // ---------- main-thread and async bridges ----------
-func onMain<T>(_ f: () -> T) -> T { Thread.isMainThread ? f() : DispatchQueue.main.sync(execute: f) }
+func onMain<T>(_ f: () throws -> T) rethrows -> T { Thread.isMainThread ? try f() : try DispatchQueue.main.sync(execute: f) }
 
 final class Box<T>: @unchecked Sendable { var v: T?; var e: Error? }
 
@@ -846,10 +847,639 @@ func key(_ a: J) throws -> J {
   return ["keys": keys.count, "repeat": repeatN, "hold": dec(hold, 3), "foreground": fg]
 }
 
-// ---------- loop ----------
-/** The ops of executor.ps1 that come in the next milestone. */
-let notYet: Set<String> = ["focus", "open", "clipboard", "close", "elements", "find", "act", "hit"]
+// ---------- accessibility (AXUIElement: the UI Automation of macOS) ----------
+// Every element op speaks the vocabulary of executor.ps1: `role` is a UI Automation control type name (Button, Edit, MenuItem,
+// CheckBox, ListItem, TabItem, Text...), `patterns` are UIA pattern names (Invoke, Value, Toggle, SelectionItem,
+// ExpandCollapse, ScrollItem...), `toggle`/`expanded` use the UIA state names. The raw AX role (and subrole) goes in `class`.
+// Ids are "eN", stable per element for the life of the executor (an AXUIElement is CFEqual to itself across reads).
 
+/** The window id (CGWindowID) behind an AX window: the private call every window manager uses; 0 when unknown. */
+let axGetWindow: (@convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError)? = {
+  guard let s = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow") else { return nil }
+  return unsafeBitCast(s, to: (@convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError).self)
+}()
+func windowIdOf(_ el: AXUIElement) -> CGWindowID {
+  var id: CGWindowID = 0
+  if let f = axGetWindow, f(el, &id) == .success { return id }
+  return 0
+}
+
+let GONE = "the element is gone (the window changed): run elements again"
+
+func axAttr(_ el: AXUIElement, _ name: String) -> AnyObject? {
+  var v: CFTypeRef?
+  return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
+}
+func axSettable(_ el: AXUIElement, _ name: String) -> Bool {
+  var b: DarwinBoolean = false
+  return AXUIElementIsAttributeSettable(el, name as CFString, &b) == .success && b.boolValue
+}
+func axActions(_ el: AXUIElement) -> [String] {
+  var names: CFArray?
+  return AXUIElementCopyActionNames(el, &names) == .success ? (names as? [String] ?? []) : []
+}
+func axSet(_ el: AXUIElement, _ name: String, _ v: AnyObject) throws {
+  let r = AXUIElementSetAttributeValue(el, name as CFString, v)
+  if r == .invalidUIElement { throw Fail(GONE) }
+  if r != .success { throw Fail("could not set \(name) (AXError \(r.rawValue))") }
+}
+func axDo(_ el: AXUIElement, _ action: String) throws {
+  let r = AXUIElementPerformAction(el, action as CFString)
+  if r == .invalidUIElement { throw Fail(GONE) }
+  if r != .success { throw Fail("\(action) failed (AXError \(r.rawValue))") }
+}
+
+/** Many attributes in one round trip to the app; the ones the element lacks are left out. */
+func axFetch(_ el: AXUIElement, _ names: [String]) throws -> [String: AnyObject] {
+  var out: CFArray?
+  let r = AXUIElementCopyMultipleAttributeValues(el, names as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &out)
+  if r == .invalidUIElement { throw Fail(GONE) }
+  if r == .cannotComplete { throw Fail("the app does not answer accessibility requests (busy, hung or a modal dialog open)") }
+  guard r == .success, let arr = out as? [AnyObject] else { return [:] }
+  var d: [String: AnyObject] = [:]
+  for (i, v) in arr.enumerated() where i < names.count {
+    if v is NSNull { continue }
+    if CFGetTypeID(v) == AXValueGetTypeID() && AXValueGetType(v as! AXValue) == .axError { continue }
+    d[names[i]] = v
+  }
+  return d
+}
+
+func axString(_ v: AnyObject?) -> String? {
+  guard let v = v else { return nil }
+  if let s = v as? String { return s }
+  if let a = v as? NSAttributedString { return a.string }
+  if let n = v as? NSNumber { return isBool(n) ? (n.boolValue ? "1" : "0") : n.stringValue }
+  if let u = v as? URL { return u.absoluteString }
+  return nil
+}
+func axRect(_ pos: AnyObject?, _ size: AnyObject?) -> CGRect? {
+  guard let pos = pos, let size = size, CFGetTypeID(pos) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+  var p = CGPoint.zero, s = CGSize.zero
+  guard AXValueGetValue(pos as! AXValue, .cgPoint, &p), AXValueGetValue(size as! AXValue, .cgSize, &s) else { return nil }
+  return CGRect(origin: p, size: s)
+}
+func axFrame(_ el: AXUIElement) -> CGRect? { axRect(axAttr(el, kAXPositionAttribute), axAttr(el, kAXSizeAttribute)) }
+
+/** AX role (and subrole) -> the UI Automation control type name executor.ps1 reports. */
+func uiaRole(_ role: String, _ sub: String) -> String {
+  switch sub {
+  case "AXTabButton": return "TabItem"
+  case "AXOutlineRow": return "TreeItem"
+  case "AXSearchField", "AXSecureTextField": return "Edit"
+  case "AXDialog", "AXSystemDialog", "AXFloatingWindow", "AXStandardWindow": if role == "AXWindow" { return "Window" }
+  default: break
+  }
+  switch role {
+  case "AXWindow", "AXSheet", "AXDrawer": return "Window"
+  case "AXButton", "AXMenuButton", "AXColorWell", "AXDisclosureTriangle": return "Button"
+  case "AXPopUpButton", "AXComboBox": return "ComboBox"
+  case "AXCheckBox": return "CheckBox"
+  case "AXRadioButton": return "RadioButton"
+  case "AXTextField", "AXSecureTextField", "AXTextArea", "AXDateField", "AXTimeField": return "Edit"
+  case "AXStaticText", "AXHeading", "AXListMarker": return "Text"
+  case "AXImage": return "Image"
+  case "AXLink": return "Hyperlink"
+  case "AXList": return "List"
+  case "AXRow", "AXDockItem": return "ListItem"
+  case "AXCell": return "DataItem"
+  case "AXTable", "AXGrid": return "Table"
+  case "AXOutline", "AXBrowser": return "Tree"
+  case "AXColumn": return "Header"
+  case "AXMenuBar": return "MenuBar"
+  case "AXMenuBarItem", "AXMenuItem": return "MenuItem"
+  case "AXMenu": return "Menu"
+  case "AXToolbar": return "ToolBar"
+  case "AXTabGroup": return "Tab"
+  case "AXGroup", "AXRadioGroup", "AXGenericElement", "AXSplitGroup": return "Group"
+  case "AXScrollArea", "AXLayoutArea", "AXMatte", "AXRuler": return "Pane"
+  case "AXScrollBar": return "ScrollBar"
+  case "AXSlider": return "Slider"
+  case "AXIncrementor", "AXStepper": return "Spinner"
+  case "AXProgressIndicator", "AXBusyIndicator", "AXLevelIndicator", "AXRelevanceIndicator": return "ProgressBar"
+  case "AXSplitter": return "Separator"
+  case "AXValueIndicator", "AXGrowArea": return "Thumb"
+  case "AXWebArea": return "Document"
+  case "AXHelpTag": return "ToolTip"
+  default: return "Custom"
+  }
+}
+/** The role names `find` accepts: the UIA control types (any case), or a raw AX role ("AXTextArea"). */
+let uiaRoles: [String] = ["AppBar", "Button", "Calendar", "CheckBox", "ComboBox", "Custom", "DataGrid", "DataItem", "Document", "Edit", "Group",
+  "Header", "HeaderItem", "Hyperlink", "Image", "List", "ListItem", "Menu", "MenuBar", "MenuItem", "Pane", "ProgressBar", "RadioButton",
+  "ScrollBar", "SemanticZoom", "Separator", "Slider", "Spinner", "SplitButton", "StatusBar", "Tab", "TabItem", "Table", "Text", "Thumb",
+  "TitleBar", "ToolBar", "ToolTip", "Tree", "TreeItem", "Window"]
+func roleArg(_ role: String) throws -> (uia: String?, ax: String?) {
+  let r = role.trimmingCharacters(in: .whitespaces)
+  if r.hasPrefix("AX") { return (nil, r) }
+  if let u = uiaRoles.first(where: { $0.lowercased() == r.lowercased() }) { return (u, nil) }
+  throw Fail("unknown role '\(r)' (Button, Edit, MenuItem, CheckBox, ListItem, TabItem, Text, ... or a raw AX role like AXTextArea)")
+}
+
+// The element cache: id <-> element, bounded (a long-lived executor must not keep every element it ever saw).
+final class AXKey: Hashable {
+  let el: AXUIElement
+  init(_ e: AXUIElement) { el = e }
+  func hash(into h: inout Hasher) { h.combine(CFHash(el)) }
+  static func == (a: AXKey, b: AXKey) -> Bool { CFEqual(a.el, b.el) }
+}
+enum AXIds {
+  static let lock = NSLock()
+  nonisolated(unsafe) static var byId: [String: AXUIElement] = [:]
+  nonisolated(unsafe) static var idOf: [AXKey: String] = [:]
+  nonisolated(unsafe) static var next = 1
+  static func id(_ el: AXUIElement) -> String {
+    lock.lock(); defer { lock.unlock() }
+    let k = AXKey(el)
+    if let id = idOf[k] { return id }
+    let id = "e\(next)"
+    next += 1
+    idOf[k] = id
+    byId[id] = el
+    return id
+  }
+  static func el(_ id: String) -> AXUIElement? { lock.lock(); defer { lock.unlock() }; return byId[id] }
+  static func trim() { lock.lock(); if byId.count > 20000 { byId.removeAll(); idOf.removeAll() }; lock.unlock() }
+}
+
+/** Runs an AX walk on its own thread with a deadline: a hung app or a modal dialog must not hang the request loop. */
+func onWorker<T>(_ timeoutMs: Int, _ f: @escaping () throws -> T) throws -> T {
+  let sem = DispatchSemaphore(value: 0)
+  let box = Box<T>()
+  let t = Thread { do { box.v = try f() } catch { box.e = error }; sem.signal() }
+  t.stackSize = 8 << 20
+  t.start()
+  if sem.wait(timeout: .now() + .milliseconds(max(1, timeoutMs))) == .timedOut {
+    throw Fail("operation exceeded \(timeoutMs) ms (target app hung or modal dialog open)")
+  }
+  if let e = box.e { throw e }
+  guard let v = box.v else { throw Fail("no result") }
+  return v
+}
+
+/**
+ * Chromium and Electron build their accessibility tree only for a client that asks: AXManualAccessibility (Electron, and
+ * Chromium) or AXEnhancedUserInterface (Chrome and its kin) on the application element. Once per process; true when it was
+ * turned on just now (the tree may still be a bare shell for a moment).
+ */
+var axOnPids = Set<pid_t>()
+let axOnLock = NSLock()
+func chromiumLike(_ pid: pid_t) -> Bool {
+  guard let url = onMain({ NSRunningApplication(processIdentifier: pid)?.bundleURL }) else { return false }
+  let fw = (try? FileManager.default.contentsOfDirectory(atPath: url.appendingPathComponent("Contents/Frameworks").path)) ?? []
+  return fw.contains { n in ["Electron", "Chrom", "Edge", "Brave", "Vivaldi", "Opera"].contains { n.contains($0) } }
+}
+func enableTree(_ pid: pid_t) -> Bool {
+  axOnLock.lock()
+  let fresh = axOnPids.insert(pid).inserted
+  axOnLock.unlock()
+  if !fresh { return false }
+  let app = AXUIElementCreateApplication(pid)
+  let manual = AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success
+  if chromiumLike(pid) {
+    if !manual { _ = AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) }
+    return true
+  }
+  return false
+}
+
+/** The AX window of a window id, with its entry in the window list. */
+func axWindow(_ id: CGWindowID) throws -> (AXUIElement, Win) {
+  guard let w = windowList(all: true).first(where: { $0.id == id }) else { throw Fail("invalid window \(id): no such window") }
+  let app = AXUIElementCreateApplication(pid_t(w.pid))
+  let wins = axAttr(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+  if let el = wins.first(where: { windowIdOf($0) == id }) { return (el, w) }
+  if let el = wins.first(where: { axFrame($0).map { $0.equalTo(w.bounds) } ?? false }) { return (el, w) }
+  throw Fail("window \(id) (\(w.owner)) has no accessibility element (not a standard window, or on another Space)")
+}
+
+/** The window an op names, or the focused window of the frontmost app. */
+func targetWindow(_ a: J) throws -> (AXUIElement, CGWindowID, pid_t) {
+  if has(a, "window") {
+    let id = try windowArg(a, "window")
+    let (el, w) = try axWindow(id)
+    return (el, id, pid_t(w.pid))
+  }
+  let pid = pid_t(frontPid())
+  if pid == 0 { throw Fail("no foreground window") }
+  let app = AXUIElementCreateApplication(pid)
+  if let v = axAttr(app, kAXFocusedWindowAttribute), CFGetTypeID(v) == AXUIElementGetTypeID() {
+    let el = v as! AXUIElement
+    return (el, windowIdOf(el), pid)
+  }
+  let fg = foreground()["window"] as? Int ?? 0
+  if fg == 0 { throw Fail("no foreground window") }
+  let (el, _) = try axWindow(CGWindowID(fg))
+  return (el, CGWindowID(fg), pid)
+}
+
+let NODE_ATTRS: [String] = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
+  kAXPositionAttribute, kAXSizeAttribute, kAXEnabledAttribute, kAXFocusedAttribute, kAXIdentifierAttribute, kAXSelectedAttribute,
+  kAXExpandedAttribute, "AXDisclosing", kAXChildrenAttribute, kAXTitleUIElementAttribute]
+
+struct Walk { var count = 0; var cut = 0; let maxDepth: Int; let maxNodes: Int }
+
+/** One element as executor.ps1 reports it (UIA vocabulary), and its AX children for the walk. */
+func describe(_ el: AXUIElement, clip: CGRect, screen: CGRect) throws -> (J, [AXUIElement], CGRect, String, String) {
+  let f = try axFetch(el, NODE_ATTRS)
+  let role = f[kAXRoleAttribute] as? String ?? "AXUnknown", subrole = f[kAXSubroleAttribute] as? String ?? ""
+  let uia = uiaRole(role, subrole)
+  var d: J = ["id": AXIds.id(el), "role": uia]
+  // Name: the title, else the description, else the text of a static text, else the title of the element that labels it.
+  var name = (f[kAXTitleAttribute] as? String) ?? ""
+  if name.isEmpty { name = (f[kAXDescriptionAttribute] as? String) ?? "" }
+  if name.isEmpty && role == "AXStaticText" { name = axString(f[kAXValueAttribute]) ?? "" }
+  if name.isEmpty, let t = f[kAXTitleUIElementAttribute], CFGetTypeID(t) == AXUIElementGetTypeID() {
+    let lab = t as! AXUIElement
+    name = (axAttr(lab, kAXTitleAttribute) as? String) ?? axString(axAttr(lab, kAXValueAttribute)) ?? ""
+  }
+  d["name"] = name
+  d["automationId"] = (f[kAXIdentifierAttribute] as? String) ?? ""
+  d["class"] = subrole.isEmpty ? role : "\(role)/\(subrole)"
+  let frame = axRect(f[kAXPositionAttribute], f[kAXSizeAttribute])
+  if let r = frame { d["rect"] = rc(r) }
+  let enabled = (f[kAXEnabledAttribute] as? NSNumber)?.boolValue ?? true
+  d["enabled"] = enabled
+  var offscreen = true
+  if let r = frame, r.width > 0, r.height > 0 { offscreen = !r.intersects(clip) || !r.intersects(screen) }
+  d["offscreen"] = offscreen
+  if (f[kAXFocusedAttribute] as? NSNumber)?.boolValue == true { d["focused"] = true }
+  // Patterns, from the element's actions and settable attributes.
+  let acts = axActions(el)
+  let value = f[kAXValueAttribute]
+  let numeric = (value as? NSNumber).map { !isBool($0) } ?? false
+  var pats: [String] = []
+  let isToggle = role == "AXCheckBox"
+  let isSelItem = role == "AXRadioButton" || ((role == "AXRow" || role == "AXCell") && f[kAXSelectedAttribute] != nil)
+  let isExpand = role == "AXDisclosureTriangle" || role == "AXPopUpButton" || role == "AXComboBox" || f["AXDisclosing"] != nil || f[kAXExpandedAttribute] != nil
+  if acts.contains(kAXPressAction as String) && !isToggle && role != "AXRadioButton" && role != "AXDisclosureTriangle" { pats.append("Invoke") }
+  let valueSettable = axSettable(el, kAXValueAttribute)
+  if valueSettable && !numeric && !isToggle && role != "AXRadioButton" && role != "AXDisclosureTriangle" { pats.append("Value") }
+  if isToggle { pats.append("Toggle") }
+  if isExpand { pats.append("ExpandCollapse") }
+  if isSelItem { pats.append("SelectionItem") }
+  if role == "AXScrollArea" { pats.append("Scroll") }
+  if acts.contains("AXScrollToVisible") { pats.append("ScrollItem") }
+  if numeric && ["AXSlider", "AXScrollBar", "AXIncrementor", "AXProgressIndicator", "AXLevelIndicator", "AXValueIndicator"].contains(role) { pats.append("RangeValue") }
+  if role == "AXTextArea" || role == "AXTextField" || role == "AXWebArea" { pats.append("Text") }
+  if uia == "Window" { pats.append("Window") }
+  d["patterns"] = pats
+  let password = role == "AXSecureTextField" || subrole == "AXSecureTextField"
+  if password { d["password"] = true }
+  else if pats.contains("Value") || pats.contains("RangeValue") || uia == "Edit" { if let s = axString(value) { d["value"] = s } }
+  if isToggle { let n = (value as? NSNumber)?.intValue ?? 0; d["toggle"] = n == 1 ? "On" : n == 2 ? "Indeterminate" : "Off" }
+  if isSelItem {
+    if let s = f[kAXSelectedAttribute] as? NSNumber { d["selected"] = s.boolValue }
+    else if role == "AXRadioButton" { d["selected"] = ((value as? NSNumber)?.intValue ?? 0) == 1 }
+  }
+  if isExpand {
+    var open: Bool? = (f["AXDisclosing"] as? NSNumber)?.boolValue ?? (f[kAXExpandedAttribute] as? NSNumber)?.boolValue
+    if open == nil && role == "AXDisclosureTriangle" { open = ((value as? NSNumber)?.intValue ?? 0) == 1 }
+    d["expanded"] = (open ?? false) ? "Expanded" : "Collapsed"
+  }
+  // What the children are clipped by: scroll areas and windows cut what lies outside them.
+  var inner = clip
+  if let r = frame, role == "AXScrollArea" || uia == "Window" { inner = clip.intersection(r) }
+  let kids = f[kAXChildrenAttribute] as? [AXUIElement] ?? []
+  return (d, kids, inner, role, uia)
+}
+
+func node(_ el: AXUIElement, _ depth: Int, _ w: inout Walk, clip: CGRect, screen: CGRect) throws -> J {
+  w.count += 1
+  var (d, kids, inner, _, _) = try describe(el, clip: clip, screen: screen)
+  if depth < w.maxDepth {
+    var out: [J] = []
+    for k in kids {
+      if w.count >= w.maxNodes { w.cut += 1; break }
+      do { out.append(try node(k, depth + 1, &w, clip: inner, screen: screen)) }
+      catch let e as Fail where e.msg == GONE { continue }   // a child that vanished mid-walk is skipped, not fatal
+    }
+    if !out.isEmpty { d["children"] = out }
+  } else if !kids.isEmpty { d["hasMore"] = true }
+  return d
+}
+
+func elements(_ a: J) throws -> J {
+  let maxDepth = int(a, "maxDepth", 5), maxNodes = int(a, "maxNodes", 400)
+  try needAccessibility()
+  AXIds.trim()
+  let root: AXUIElement
+  var win: CGWindowID = 0
+  var fresh = false
+  if has(a, "id") {
+    guard let e = AXIds.el(str(a, "id") ?? "") else { throw Fail("unknown id") }
+    root = e
+  } else {
+    let (el, id, pid) = try targetWindow(a)
+    root = el; win = id
+    fresh = enableTree(pid)
+  }
+  let screen = virtualRect(monitors())
+  let clip = axFrame(root) ?? screen
+  return try onWorker(int(a, "timeoutMs", 10000)) {
+    var w = Walk(maxDepth: maxDepth, maxNodes: maxNodes)
+    var tree = try node(root, 0, &w, clip: clip, screen: screen)
+    // A Chromium window answers the first query with a bare shell while its tree is being built: ask once more.
+    if fresh && w.count <= 6 {
+      usleep(800_000)
+      w = Walk(maxDepth: maxDepth, maxNodes: maxNodes)
+      tree = try node(root, 0, &w, clip: clip, screen: screen)
+    }
+    return ["root": tree, "window": Int(win), "count": w.count, "truncated": w.cut > 0] as J
+  }
+}
+
+/** The first element of a window (or the foreground one) whose name contains `name` and/or has the role `role`, in tree order. */
+func find(_ a: J) throws -> J {
+  let name = str(a, "name")?.lowercased(), role = try str(a, "role").map(roleArg)
+  if name == nil && role == nil { throw Fail("find needs a name or a role") }
+  try needAccessibility()
+  let (root, win, pid) = try targetWindow(a)
+  _ = enableTree(pid)
+  let screen = virtualRect(monitors())
+  let clip0 = axFrame(root) ?? screen
+  return try onWorker(int(a, "timeoutMs", 8000)) {
+    var checked = 0
+    // Depth first in document order (what a person reads top to bottom), bounded.
+    var stack: [(AXUIElement, CGRect)] = []
+    let (_, rootKids, rootClip, _, _) = try describe(root, clip: clip0, screen: screen)
+    for k in rootKids.reversed() { stack.append((k, rootClip)) }
+    while let (el, clip) = stack.popLast() {
+      if checked >= 20000 { break }
+      guard let (d, kids, inner, axRole, uia) = try? describe(el, clip: clip, screen: screen) else { continue }
+      checked += 1
+      var match = true
+      if let r = role { match = r.uia != nil ? uia == r.uia : axRole == r.ax }
+      if match, let n = name { match = ((d["name"] as? String) ?? "").lowercased().contains(n) }
+      if match {
+        var e = d
+        if !kids.isEmpty { e["hasMore"] = true }
+        return ["found": true, "window": Int(win), "checked": checked, "element": e] as J
+      }
+      for k in kids.reversed() { stack.append((k, inner)) }
+    }
+    return ["found": false, "window": Int(win), "checked": checked] as J
+  }
+}
+
+func act(_ a: J) throws -> J {
+  let id = str(a, "id") ?? ""
+  guard let el = AXIds.el(id) else { throw Fail("unknown id '\(id)': run elements first") }
+  let action = (str(a, "action") ?? "invoke").lowercased(), val = str(a, "value") ?? ""
+  try needAccessibility()
+  let state: Any = try onWorker(int(a, "timeoutMs", 4000)) { () throws -> Any in
+    let role = axAttr(el, kAXRoleAttribute) as? String ?? ""
+    if role.isEmpty && axAttr(el, kAXSubroleAttribute) == nil && axFrame(el) == nil { throw Fail(GONE) }
+    let acts = axActions(el)
+    func need(_ ok: Bool, _ what: String) throws { if !ok { throw Fail("this element does not support '\(what)' (see its actions in elements)") } }
+    switch action {
+    case "invoke":
+      try need(acts.contains(kAXPressAction as String), "invoke")
+      try axDo(el, kAXPressAction)
+      return NSNull()
+    case "set":
+      try need(axAttr(el, kAXValueAttribute) != nil || axSettable(el, kAXValueAttribute), "set_value")
+      if !axSettable(el, kAXValueAttribute) { throw Fail("this element is read-only") }
+      let cur = axAttr(el, kAXValueAttribute)
+      if let n = cur as? NSNumber, !isBool(n) {
+        guard let x = Double(val.trimmingCharacters(in: .whitespaces)) else { throw Fail("this element takes a number") }
+        try axSet(el, kAXValueAttribute, NSNumber(value: x))
+      } else { try axSet(el, kAXValueAttribute, val as CFString) }
+      let password = role == "AXSecureTextField" || (axAttr(el, kAXSubroleAttribute) as? String) == "AXSecureTextField"
+      return password ? NSNull() : (axString(axAttr(el, kAXValueAttribute)) as Any? ?? NSNull())
+    case "toggle":
+      try need(role == "AXCheckBox" && acts.contains(kAXPressAction as String), "toggle")
+      try axDo(el, kAXPressAction)
+      usleep(30_000)
+      let n = (axAttr(el, kAXValueAttribute) as? NSNumber)?.intValue ?? 0
+      return n == 1 ? "On" : n == 2 ? "Indeterminate" : "Off"
+    case "select":
+      if role == "AXRadioButton" { try need(acts.contains(kAXPressAction as String), "select"); try axDo(el, kAXPressAction) }
+      else { try need(axSettable(el, kAXSelectedAttribute), "select"); try axSet(el, kAXSelectedAttribute, kCFBooleanTrue) }
+      usleep(30_000)
+      let sel = (axAttr(el, kAXSelectedAttribute) as? NSNumber)?.boolValue ?? (((axAttr(el, kAXValueAttribute) as? NSNumber)?.intValue ?? 0) == 1)
+      return sel ? "selected" : "not selected"
+    case "expand", "collapse":
+      let want = action == "expand"
+      if axSettable(el, "AXDisclosing") { try axSet(el, "AXDisclosing", want as CFBoolean) }
+      else if axSettable(el, kAXExpandedAttribute) { try axSet(el, kAXExpandedAttribute, want as CFBoolean) }
+      else if role == "AXDisclosureTriangle" {
+        let open = ((axAttr(el, kAXValueAttribute) as? NSNumber)?.intValue ?? 0) == 1
+        if open != want { try axDo(el, kAXPressAction) }
+      } else if want && (role == "AXPopUpButton" || role == "AXComboBox" || acts.contains(kAXShowMenuAction as String)) {
+        try axDo(el, acts.contains(kAXShowMenuAction as String) ? kAXShowMenuAction : kAXPressAction)
+      } else if !want, let menu = (axAttr(el, kAXChildrenAttribute) as? [AXUIElement])?.first(where: { (axAttr($0, kAXRoleAttribute) as? String) == "AXMenu" }) {
+        try axDo(menu, kAXCancelAction)
+      } else { try need(false, action) }
+      usleep(60_000)
+      let open = (axAttr(el, "AXDisclosing") as? NSNumber)?.boolValue ?? (axAttr(el, kAXExpandedAttribute) as? NSNumber)?.boolValue
+        ?? (role == "AXDisclosureTriangle" ? ((axAttr(el, kAXValueAttribute) as? NSNumber)?.intValue ?? 0) == 1 : want)
+      return open ? "Expanded" : "Collapsed"
+    case "scroll_into_view":
+      try need(acts.contains("AXScrollToVisible"), "scroll_into_view")
+      try axDo(el, "AXScrollToVisible")
+      return NSNull()
+    case "focus":
+      // As UIA SetFocus: the element's window comes to the front with the element focused.
+      if let w = axAttr(el, kAXWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID() {
+        var pid: pid_t = 0
+        AXUIElementGetPid(el, &pid)
+        _ = AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        _ = AXUIElementPerformAction(w as! AXUIElement, kAXRaiseAction as CFString)
+      }
+      if role == "AXWindow" { try axDo(el, kAXRaiseAction) } else { try axSet(el, kAXFocusedAttribute, kCFBooleanTrue) }
+      return NSNull()
+    default:
+      throw Fail("unknown action: \(action)")
+    }
+  }
+  usleep(60_000)
+  return ["action": action, "state": state]
+}
+
+/** Brings a window to the front: un-minimizes it, makes its app frontmost and raises it. */
+func focusWindow(_ a: J) throws -> J {
+  let id = try windowArg(a, "window")
+  try needAccessibility()
+  let (el, w) = try axWindow(id)
+  if (axAttr(el, kAXMinimizedAttribute) as? NSNumber)?.boolValue == true { try? axSet(el, kAXMinimizedAttribute, kCFBooleanFalse) }
+  let pid = pid_t(w.pid)
+  let app = AXUIElementCreateApplication(pid)
+  let front = AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success
+  let activated = onMain { NSRunningApplication(processIdentifier: pid)?.activate(options: []) ?? false }
+  _ = AXUIElementPerformAction(el, kAXRaiseAction as CFString)
+  _ = AXUIElementSetAttributeValue(el, kAXMainAttribute as CFString, kCFBooleanTrue)
+  var fg = false
+  for _ in 0..<12 {
+    if (foreground()["window"] as? Int ?? 0) == Int(id) { fg = true; break }
+    pause(50)
+  }
+  return ["foreground": fg, "returned": front || activated, "attached": false]
+}
+
+/** Presses the window's close button, as a person would (the app may still ask to save: a sheet appears on the window). */
+func closeWindow(_ a: J) throws -> J {
+  let id = try windowArg(a, "window")
+  try needAccessibility()
+  let (el, _) = try axWindow(id)
+  guard let b = axAttr(el, kAXCloseButtonAttribute), CFGetTypeID(b) == AXUIElementGetTypeID() else {
+    return ["posted": false, "reason": "the window has no close button"]
+  }
+  return ["posted": AXUIElementPerformAction(b as! AXUIElement, kAXPressAction as CFString) == .success]
+}
+
+func hit(_ a: J) -> J {
+  let id = windowAt(int(a, "x", 0), int(a, "y", 0))
+  let title = id == 0 ? "" : (windowList(all: false).first { $0.id == id }?.title ?? "")
+  return ["window": Int(id), "title": title]
+}
+
+// ---------- clipboard (NSPasteboard, on the main thread) ----------
+var savedClip: [[NSPasteboard.PasteboardType: Data]]? = nil
+
+func clipboard(_ a: J) throws -> J {
+  let mode = str(a, "mode") ?? "read", text = str(a, "text") ?? ""
+  return try onMain { () throws -> J in
+    let pb = NSPasteboard.general
+    switch mode {
+    case "read":
+      let t = pb.string(forType: .string)
+      return ["text": t as Any? ?? NSNull(), "hasText": t != nil, "formats": (pb.types ?? []).map { $0.rawValue }]
+    case "write":
+      pb.clearContents()
+      if !pb.setString(text, forType: .string) { throw Fail("could not write the clipboard") }
+      return ["written": text.utf16.count]
+    case "save":
+      var items: [[NSPasteboard.PasteboardType: Data]] = []
+      var copied = 0
+      for it in pb.pasteboardItems ?? [] {
+        var d: [NSPasteboard.PasteboardType: Data] = [:]
+        for ty in it.types { if let data = it.data(forType: ty) { d[ty] = data; copied += 1 } }
+        items.append(d)
+      }
+      savedClip = items
+      return ["formats": (pb.types ?? []).map { $0.rawValue }, "copied": copied]
+    case "restore":
+      guard let items = savedClip else { throw Fail("nothing saved") }
+      pb.clearContents()
+      if !items.isEmpty {
+        let objs: [NSPasteboardItem] = items.map { d in let it = NSPasteboardItem(); for (ty, data) in d { it.setData(data, forType: ty) }; return it }
+        pb.writeObjects(objs)
+      }
+      return ["restored": items.reduce(0) { $0 + $1.count }]
+    case "clear":
+      pb.clearContents()
+      return ["cleared": true]
+    default:
+      throw Fail("unknown clipboard mode: \(mode)")
+    }
+  }
+}
+
+// ---------- open (NSWorkspace, like the Run box) ----------
+/** Words of an args string, honoring double and single quotes. */
+func argWords(_ s: String) -> [String] {
+  var out: [String] = [], cur = "", q: Character? = nil, any = false
+  for ch in s {
+    if let qq = q { if ch == qq { q = nil } else { cur.append(ch) }; continue }
+    if ch == "\"" || ch == "'" { q = ch; any = true; continue }
+    if ch == " " || ch == "\t" { if any || !cur.isEmpty { out.append(cur); cur = ""; any = false }; continue }
+    cur.append(ch)
+  }
+  if any || !cur.isEmpty { out.append(cur) }
+  return out
+}
+func expandPath(_ p: String) -> String { (p as NSString).expandingTildeInPath }
+func appByName(_ name: String) -> URL? {
+  let n = name.hasSuffix(".app") ? name : name + ".app"
+  let fm = FileManager.default
+  let home = fm.homeDirectoryForCurrentUser.path
+  for dir in ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities", "\(home)/Applications",
+              "/System/Library/CoreServices", "/System/Library/CoreServices/Applications"] {
+    let p = "\(dir)/\(n)"
+    if fm.fileExists(atPath: p) { return URL(fileURLWithPath: p) }
+  }
+  return nil
+}
+func inPath(_ name: String) -> String? {
+  if name.contains("/") { return FileManager.default.isExecutableFile(atPath: name) ? name : nil }
+  for dir in (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":") {
+    let p = "\(dir)/\(name)"
+    var isDir: ObjCBool = false
+    if FileManager.default.fileExists(atPath: p, isDirectory: &isDir), !isDir.boolValue, FileManager.default.isExecutableFile(atPath: p) { return p }
+  }
+  return nil
+}
+
+/**
+ * Opens what `target` names, as the Run box of Windows does: an address (scheme://, mailto:), a file or folder (its default
+ * app), an app (a .app path, a bundle id or an app name like "TextEdit"), or a program in PATH. For an app, `args` that are all
+ * existing paths or addresses are opened WITH that app (like "notepad file.txt"); other args are its launch arguments.
+ * `cwd` applies to a PATH program; `verb` has no macOS meaning and is ignored. Reports the process and the windows that appeared.
+ */
+func open(_ a: J) throws -> J {
+  let target = (str(a, "target") ?? "").trimmingCharacters(in: .whitespaces)
+  if target.isEmpty { throw Fail("open: target is required") }
+  let args = str(a, "args").map(argWords) ?? []
+  let waitMs = min(15000, max(0, int(a, "waitMs", 3000)))
+  let before = Set(windowList(all: false).map { $0.id })
+  let cfg = NSWorkspace.OpenConfiguration()
+  cfg.activates = true
+  var app: NSRunningApplication? = nil
+  var proc: Process? = nil
+  let fm = FileManager.default
+  let path = expandPath(target)
+  let isURL = target.range(of: "^[a-zA-Z][a-zA-Z0-9+.-]*:", options: .regularExpression) != nil && !fm.fileExists(atPath: path)
+  var appURL: URL? = nil
+  if isURL {
+    guard let u = URL(string: target) else { throw Fail("open: not a valid address: \(target)") }
+    app = try waitFor("opening \(target)") { done in NSWorkspace.shared.open(u, configuration: cfg) { r, e in done(r, e) } }
+  } else if fm.fileExists(atPath: path) {
+    if path.hasSuffix(".app") { appURL = URL(fileURLWithPath: path) }
+    else { app = try waitFor("opening \(target)") { done in NSWorkspace.shared.open(URL(fileURLWithPath: path), configuration: cfg) { r, e in done(r, e) } } }
+  } else if let u = onMain({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: target) }) ?? appByName(target) {
+    appURL = u
+  } else if let exe = inPath(target) {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: exe)
+    p.arguments = args
+    if let cwd = str(a, "cwd") { p.currentDirectoryURL = URL(fileURLWithPath: expandPath(cwd)) }
+    p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+    do { try p.run() } catch { throw Fail("open: could not start \(exe): \(error.localizedDescription)") }
+    proc = p
+  } else {
+    throw Fail("open: nothing named '\(target)' (an app, a file, an address, a bundle id or a program in PATH)")
+  }
+  if let au = appURL {
+    let docs = args.compactMap { w -> URL? in
+      if fm.fileExists(atPath: expandPath(w)) { return URL(fileURLWithPath: expandPath(w)) }
+      if w.range(of: "^[a-zA-Z][a-zA-Z0-9+.-]*://", options: .regularExpression) != nil { return URL(string: w) }
+      return nil
+    }
+    if !args.isEmpty && docs.count == args.count {
+      app = try waitFor("opening with \(au.lastPathComponent)") { done in NSWorkspace.shared.open(docs, withApplicationAt: au, configuration: cfg) { r, e in done(r, e) } }
+    } else {
+      cfg.arguments = args
+      app = try waitFor("opening \(au.lastPathComponent)") { done in NSWorkspace.shared.openApplication(at: au, configuration: cfg) { r, e in done(r, e) } }
+    }
+  }
+  var fresh: [J] = []
+  let t = DispatchTime.now()
+  while waitMs > 0 {
+    pause(150)
+    fresh = (windows([:])["windows"] as? [J] ?? []).filter { w in !before.contains(CGWindowID(w["window"] as? Int ?? 0)) }
+    if !fresh.isEmpty || msSince(t) >= Double(waitMs) { break }
+  }
+  if let p = proc {
+    let exited = !p.isRunning
+    return ["started": true, "pid": Int(p.processIdentifier), "process": p.executableURL?.lastPathComponent ?? NSNull(), "exited": exited,
+            "exitCode": exited ? Int(p.terminationStatus) : NSNull(), "windows": fresh]
+  }
+  let info: (Int, String?, Bool) = onMain { (Int(app?.processIdentifier ?? 0), app?.localizedName, app?.isTerminated ?? false) }
+  return ["started": true, "pid": info.0 > 0 ? info.0 : NSNull(), "process": info.1 ?? NSNull(), "exited": info.2, "exitCode": NSNull(), "windows": fresh]
+}
+
+// ---------- loop ----------
 func dispatch(_ op: String, _ a: J, _ quit: inout Bool) throws -> Any {
   switch op {
   case "ping":
@@ -868,9 +1498,16 @@ func dispatch(_ op: String, _ a: J, _ quit: inout Bool) throws -> Any {
   case "type": return try typeText(a)
   case "key": return try key(a)
   case "windows": return windows(a)
+  case "elements": return try elements(a)
+  case "find": return try find(a)
+  case "open": return try open(a)
+  case "act": return try act(a)
+  case "clipboard": return try clipboard(a)
+  case "focus": return try focusWindow(a)
+  case "hit": return hit(a)
+  case "close": return try closeWindow(a)
   case "quit": quit = true; return ["bye": true]
   default:
-    if notYet.contains(op) { throw Fail("not yet on macOS: \(op)") }
     throw Fail("unknown op: \(op)")
   }
 }
