@@ -292,7 +292,7 @@ test('app + tetherd + Claude: two panels answer, survive a window kill (same PID
     await untilUptime(readyAt)
     await killElectron(app, root)
     app = undefined
-    assert.equal(await killOwned(daemons[0]!), 'killed', 'tetherd killed by identity')
+    assert.equal(await killOwned(daemons[0]!, { keepPtyd: true }), 'killed', 'tetherd killed by identity')
     await waitUntil(() => !pidAlive(daemonPid), 10_000, 'tetherd to die')
     // The PTYs go with the daemon; the agents die once their console is gone (a real reboot kills them anyway).
     const hosted = panelHostOn(home)
