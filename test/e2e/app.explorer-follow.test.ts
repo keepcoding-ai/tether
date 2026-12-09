@@ -21,6 +21,7 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { parseSettings } from '../../app/shared/settings-file.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
+import { clickCtxItem } from './ctx-menu-helpers.ts'
 
 type Row = { root: string; path: string; name: string; level: number; kind: string; expanded: boolean; selected: boolean }
 type Snapshot = { mode: 'empty' | 'roots'; roots: { path: string; name: string; current: boolean }[]; rows: Row[] }
@@ -165,11 +166,12 @@ test('explorer 2: seguir o agente ativo; revelar no explorador; revelar automát
 
     // ---- 1. follow (on by default): an agent moves the current project; a terminal and a note do not ----
     assert.deepEqual(await headerToggles(page), ['true', 'false'], 'header toggles: follow on, auto-reveal off by default')
-    assert.deepEqual((await padMenu(page)).slice(-3), [
+    assert.deepEqual((await padMenu(page)).slice(-4), [
       { label: 'Revelar no explorador', checked: null },
       { label: 'Atualizar', checked: null },
+      { label: 'Deixar flutuar', checked: null },
       { label: 'Ações rápidas…', checked: null },
-    ], 'the pad menu: the actions that are not pinned, then the core quick-actions line (the pinned ones live in the header)')
+    ], 'the pad menu: the actions that are not pinned, then the dock row (pad-dock.ts), then the core quick-actions line (the pinned ones live in the header)')
     await page.keyboard.press('Escape')
     await page.evaluate(id => window.__tether.activate(id), agentB)
     await waitCurrent(page, 'beta', 'focusing the agent of B makes B current')
@@ -209,7 +211,8 @@ test('explorer 2: seguir o agente ativo; revelar no explorador; revelar automát
     await page.click('.pad.shown .xp-row[data-path$="top.md"]')
     await waitRow(page, topmd, r => r.selected, 'top.md selected by a click')
     await page.locator('.dv-tab:has-text("x.md")').first().click({ button: 'right' })
-    await page.click('#ctx-menu li:has-text("Revelar no explorador")')
+    // The entry lives in the "Pasta e link" submenu, whose header's text also holds it: click the row itself.
+    await clickCtxItem(page, 'Revelar no explorador')
     await waitRow(page, xmd, r => r.selected, 'the tab menu reveals x.md again')
 
     // ---- 4. auto-reveal: off selects nothing; on selects the focused note's file ----
