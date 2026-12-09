@@ -10,8 +10,9 @@
 //     local-panes.ts, the remote web client has its own.
 import type { ContextMenuEntry, ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import type { ChannelFrame, ChannelHost, ChannelTabApi, HostBar, HostDisposable } from './host.ts'
+import type { ChannelFrame, ChannelHost, ChannelTabApi, HostBar, HostBarOptions, HostDisposable } from './host.ts'
 import { MEMBER_ACT_OF_ROW, MEMBER_SURFACE_ID, MEMBER_SURFACE_LABEL, memberSurface } from './member-menu.ts'
+import { composeSurface } from './compose-menu.ts'
 import { SPEECH_SURFACE_ID, SPEECH_SURFACE_LABEL, speechRows, speechSurface, type SpeechMenuInput } from './speech-menu.ts'
 import { detectUrlLinks, linkTargetOfUrl, type LinkTarget } from '../../../app/shared/links.ts'
 import { cachedPathResolver, candidateOnDisk, MAX_PATHS_PER_SPEECH, pathCandidates, pathTarget } from './speech-paths.ts'
@@ -444,6 +445,8 @@ export function createChannelViews(host: ChannelHost) {
       ...(!tabs && attaches ? { clipNearPoll: true } : {}),
       // The app's own box (not the remote's) keeps its extras in a "+" menu and grows with its text.
       ...(tabs ? { compact: true } : {}),
+      // Its "+" opens the box's menu (files, emoji, poll) and the menu's pins stand on the "para" row: the app's action bar and menu.
+      ...(tabs && host.actionBar ? { menu: { bar: (o: HostBarOptions) => host.actionBar!(o), open: (x: number, y: number, rows: ContextMenuRow[], opener: HTMLElement) => host.menu(x, y, rows as ContextMenuEntry[], opener, composeSurface(false)) } } : {}),
       poll: {
         members: () => (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name, muted: m.muted, path: m.path })),
         open: async args => { await this.ask('poll', { ...args }) },

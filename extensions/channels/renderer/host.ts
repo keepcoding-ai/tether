@@ -173,6 +173,10 @@ export interface HostBarOptions {
   openMenu(x: number, y: number, opener: HTMLElement, rows?: ContextMenuRow[]): void
   /** The bar was drawn again (its buttons are new). */
   onRefresh?(): void
+  /** The menu button the view already has (the box's "+"): the bar builds no "⋯" and leaves it where it is, with its own handlers. */
+  moreButton?: HTMLElement
+  /** The `data-action` of a pin, by its row id (the hook the view's styles and tests know it by). */
+  actions?: Readonly<Record<string, string>>
 }
 
 export interface HostBar {

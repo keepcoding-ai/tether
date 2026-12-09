@@ -71,6 +71,8 @@ export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => 
       entries: o.entries, label: o.label, moreLabel: o.moreLabel, surface: o.surface, openMenu: o.openMenu,
       ...(o.moreClass ? { moreClass: o.moreClass } : {}),
       ...(o.onRefresh ? { onRefresh: o.onRefresh } : {}),
+      ...(o.moreButton ? { moreButton: o.moreButton } : {}),
+      ...(o.actions ? { actions: o.actions } : {}),
     }),
     ask: spec => ui.dialogs.ask(spec),
     run: (command, args) => ui.commands.run(command, args),

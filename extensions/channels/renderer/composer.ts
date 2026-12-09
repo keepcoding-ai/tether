@@ -17,6 +17,9 @@ import { dropRef, insertRefs } from './file-refs.ts'
 import { backslashBreak } from './break-rules.ts'
 import { REF_TEXT, type ReplyDraft } from './speech-refs.ts'
 import type { BoxDraft } from './draft-store.ts'
+import type { ContextMenuRow } from '../../../app/renderer/ext-api.ts'
+import type { HostBar, HostBarOptions } from './host.ts'
+import { COMPOSE_ACTION, COMPOSE_SURFACE_ID, COMPOSE_SURFACE_LABEL, COMPOSE_TEXT, composeRows } from './compose-menu.ts'
 import { SLASH_COMMANDS, completeSlash, escLayer, filterSlash, parseSlashLine, SLASH_TEXT, slashArg, slashTrigger, type SlashId } from './composer-rules.ts'
 
 export interface ComposerOptions {
@@ -32,6 +35,12 @@ export interface ComposerOptions {
    * The app's box: one line that grows with its text (to `FIELD_MAX`), the "+" (files) at the left, the emoji and the round send button at the right, the poll in a bar below. Absent (the remote): the row of visible buttons.
    */
   compact?: boolean
+  /**
+   * The app's menu for the compact box (compose-menu.ts): the "+" opens it (files, emoji, poll) and its pins stand on the "para" row,
+   * Emoji and Enquete by default. `bar` is the host's action bar, `open` its menu on the box's surface without the strip. Absent: the
+   * "+" is the clip, the emoji sits in the box and "Enquete" in a bar below.
+   */
+  menu?: { bar(o: HostBarOptions): HostBar; open(x: number, y: number, rows: ContextMenuRow[], opener: HTMLElement): void }
   /** The open channels the "#" list offers, read when the list opens (the current one is marked). */
   channels?(): readonly ChannelChoice[]
   /** The text or the speech answered changed (typing, a pick, a send, giving up): the host keeps the draft. */
@@ -313,7 +322,19 @@ export function createComposer(opts: ComposerOptions): Composer {
   const inline = el('div', 'ch-say-in')
   const bar = el('div', 'ch-say-bar')
   let sizeRo: ResizeObserver | undefined
-  if (compact) {
+  // The app's menu: the "+" opens it, the "para" row carries its pins (the menu's strip). Built after the state it reads (below).
+  const menued = compact && opts.menu !== undefined
+  const plusBtn = el('button', 'ch-act ch-plus ch-plus-menu')
+  plusBtn.type = 'button'
+  plusBtn.title = COMPOSE_TEXT.plus
+  plusBtn.setAttribute('aria-label', COMPOSE_TEXT.plus)
+  plusBtn.setAttribute('aria-haspopup', 'menu')
+  plusBtn.append(glyph('plus'))
+  let pinBar: HostBar | undefined
+  if (menued) {
+    inline.append(plusBtn, field, sendBtn)
+    field.title = FIELD_HINT
+  } else if (compact) {
     clipBtn.classList.add('ch-plus')
     clipBtn.replaceChildren(glyph('plus'))
     emojiBtn.classList.add('ch-emoji-in')
@@ -366,7 +387,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   reservedBand.append(glyph('lock-key'), reservedText, reservedEnd)
   let reservedRun: (() => void) | undefined
   reservedEnd.addEventListener('click', () => reservedRun?.())
-  element.append(reservedBand, ...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, ...(compact ? [inline, ...(opts.poll ? [bar] : [])] : [field]), note, error, ...(compact ? [] : [row]), list)
+  element.append(reservedBand, ...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, ...(compact ? [inline, ...(opts.poll && !menued ? [bar] : [])] : [field]), note, error, ...(compact ? [] : [row]), list)
 
   let names: readonly string[] = []
   let marks: ReadonlyMap<string, string> = new Map()
@@ -378,6 +399,8 @@ export function createComposer(opts: ComposerOptions): Composer {
   let dismissedAt = -1
   let busy = false
   let enabled = true
+  /** What the pins on the "para" row were drawn for (enabled, editing). */
+  let pinSig = ''
   /** The speech the box answers, until it is sent or given up. */
   let replying: ReplyDraft | undefined
   /** The speech of her own the box edits, with what the box held before (its text and the answer), until it is saved or given up. */
@@ -392,7 +415,11 @@ export function createComposer(opts: ComposerOptions): Composer {
     pollBtn.disabled = !enabled || editing !== undefined
     clipBtn.disabled = !enabled || editing !== undefined
     emojiBtn.disabled = !enabled
+    plusBtn.disabled = !enabled
     if (!enabled) emojiPicker?.close()
+    // The pins say what the box can do now: drawn again only when that changed.
+    const sig = `${enabled}|${editing !== undefined}`
+    if (pinBar && sig !== pinSig) { pinSig = sig; pinBar.refresh() }
     // "Enter envia" becomes "Enter salva": the button says what it does while the box edits.
     if (compact) sendBtn.setAttribute('aria-label', editing ? 'Salvar' : 'Enviar'); else sendBtn.lastChild!.textContent = editing ? 'Salvar' : 'Enviar'
   }
@@ -723,7 +750,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   // Ctrl+V of a print or of copied files: chips, and the focus stays in the field. Plain text pastes as always.
   field.addEventListener('paste', ev => { if (enabled && box?.paste(ev)) ev.preventDefault() })
   pollBtn.addEventListener('click', () => form.show())
-  emojiBtn.addEventListener('click', () => {
+  const toggleEmoji = (): void => {
     if (!enabled) return
     if (emojiPicker?.isOpen) { emojiPicker.close(); return }
     emojiPicker = openEmojiPicker(element, emoji => {
@@ -734,7 +761,35 @@ export function createComposer(opts: ComposerOptions): Composer {
       walker.edited(field.value)
       opts.changed?.()
     }, () => { emojiPicker = undefined; if (enabled) field.focus() })
-  })
+  }
+  emojiBtn.addEventListener('click', toggleEmoji)
+  if (menued) {
+    const menuRows = (): ContextMenuRow[] => composeRows({ attach: box ? CLIP_TITLE : undefined, poll: opts.poll !== undefined, enabled, editing: editing !== undefined }, {
+      attach: () => { if (enabled && box && !editing) void box.pick().finally(() => field.focus()) },
+      emoji: toggleEmoji,
+      poll: () => { if (enabled && !editing) form.show() },
+    })
+    const openMenu = (x: number, y: number, opener: HTMLElement, rows?: ContextMenuRow[]): void => opts.menu!.open(x, y, rows ?? menuRows(), opener)
+    pinBar = opts.menu!.bar({
+      surface: { id: COMPOSE_SURFACE_ID, label: COMPOSE_SURFACE_LABEL },
+      label: COMPOSE_TEXT.bar,
+      moreLabel: COMPOSE_TEXT.plus,
+      entries: () => menuRows() as ReturnType<HostBarOptions['entries']>,
+      openMenu,
+      moreButton: plusBtn,
+      actions: COMPOSE_ACTION,
+    })
+    pinSig = `${enabled}|${editing !== undefined}`
+    pinBar.element.classList.add('ch-say-pins')
+    head.classList.add('with-pins')
+    head.append(pinBar.element)
+    plusBtn.addEventListener('click', ev => {
+      ev.stopPropagation()
+      if (!enabled) return
+      const r = plusBtn.getBoundingClientRect()
+      openMenu(r.left, r.bottom + 4, plusBtn)
+    })
+  }
 
   const api: Composer = {
     element,
@@ -759,7 +814,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       reservedText.textContent = text
       element.classList.toggle('reserved', band !== undefined)
     },
-    dispose() { sizeRo?.disconnect() },
+    dispose() { sizeRo?.disconnect(); pinBar?.dispose() },
     snapshot: () => ({
       text: field.value, picked: pick.value, options: pick.options.map(o => o.value), error: error.hidden ? '' : error.textContent ?? '', busy,
       enabled, placeholder: field.placeholder, label: field.getAttribute('aria-label') ?? '', note: note.textContent ?? '',
