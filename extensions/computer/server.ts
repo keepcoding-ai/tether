@@ -86,13 +86,27 @@ function str(a: Json, k: string, optional = false): string | undefined {
   return v
 }
 
-const WINDOW_HINT = 'use ComputerWindows to list the windows and find the hwnd'
+/** What the executor runs on: the one part of a display answer that belongs to the system (names stay neutral). */
+const EXECUTOR_PLATFORM = 'win32'
+
+const WINDOW_HINT = 'use ComputerWindows to list the windows and read their ids'
+
+/**
+ * The one place that takes the old name of the window argument. Journals and replays written before `hwnd` became `window` carry
+ * it, and an agent resuming from one may still send it. `window` wins when both are there.
+ */
+function withLegacyWindow(a: Json): Json {
+  // legacy alias: remove after journals migrate
+  if (a.hwnd === undefined) return a
+  const { hwnd, ...rest } = a
+  return rest.window === undefined ? { ...rest, window: hwnd } : rest
+}
 
 /** A window handle: a positive whole number. Anything else (0, negatives, text) never reaches the executor. */
-function hwndOf(a: Json, k = 'window'): number | undefined {
+function windowOf(a: Json, k = 'window'): number | undefined {
   const v = a[k]
   if (v === undefined || v === null) return undefined
-  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v <= 0) throw new ToolInputError(`"${k}" must be the handle (hwnd) of a window, a positive whole number (got ${JSON.stringify(v)}); ${WINDOW_HINT}. Leave "${k}" out to use the window in the foreground.`)
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v <= 0) throw new ToolInputError(`"${k}" must be the id of a window, a positive whole number (got ${JSON.stringify(v)}); ${WINDOW_HINT}. Leave "${k}" out to use the window in the foreground.`)
   return v
 }
 
@@ -141,7 +155,7 @@ const REGION_SCHEMA = {
 
 const SCREENSHOT_PROPS = {
   display: { type: 'integer', description: 'Capture only this monitor (its index from ComputerDisplays).' },
-  window: { type: 'integer', description: 'Capture only this window, by its handle (hwnd, from ComputerWindows), even when covered by others. Not minimized.' },
+  window: { type: 'integer', description: 'Capture only this window, by its id (as it came in ComputerWindows), even when covered by others. Not minimized.' },
   region: { ...REGION_SCHEMA, description: 'Capture only this rectangle, given in the current image space (the latest screenshot, or `shot`). With `window`, it cuts the window capture.' },
   ...SHOT_PROP,
 }
@@ -182,7 +196,7 @@ const SESSIONLESS = SESSIONLESS_TOOLS
 export const TOOLS: readonly Json[] = [
   {
     name: 'ComputerScreenshot',
-    description: 'Capture the screen of this Windows computer and return the image. Default: the whole screen (all monitors). Optionally one monitor (`display`), one window (`window`, its hwnd), or a `region`. The image may be scaled down; the text part gives its shotId, width and height. From now on, x and y of the other Computer tools are pixels of THIS image, until the next screenshot.',
+    description: 'Capture the screen of this Windows computer and return the image. Default: the whole screen (all monitors). Optionally one monitor (`display`), one window (`window`, its id), or a `region`. The image may be scaled down; the text part gives its shotId, width and height. From now on, x and y of the other Computer tools are pixels of THIS image, until the next screenshot.',
     inputSchema: { type: 'object', properties: SCREENSHOT_PROPS },
   },
   {
@@ -247,14 +261,14 @@ export const TOOLS: readonly Json[] = [
   },
   {
     name: 'ComputerKey',
-    description: 'Press a key or a combination, e.g. "enter", "ctrl+c", "alt+tab", "win+r", "ctrl+shift+esc", "f5", "pagedown". Keys go to the window in the foreground: the result names it (`foreground`), and `window` (hwnd) brings that window forward first and refuses to press if another one is still in front, so a shortcut like "alt+f4" never hits the wrong window. `repeat` presses it again; `hold` keeps it down for some seconds; `down` or `up` only presses or only releases (to hold a modifier across other actions).',
+    description: 'Press a key or a combination, e.g. "enter", "ctrl+c", "alt+tab", "win+r", "ctrl+shift+esc", "f5", "pagedown". Keys go to the window in the foreground: the result names it (`foreground`), and `window` (its id) brings that window forward first and refuses to press if another one is still in front, so a shortcut like "alt+f4" never hits the wrong window. `repeat` presses it again; `hold` keeps it down for some seconds; `down` or `up` only presses or only releases (to hold a modifier across other actions).',
     inputSchema: {
       type: 'object',
       properties: {
         keys: { type: 'string', description: 'Key names joined by "+": letters, digits, f1-f24, enter, tab, esc, space, backspace, delete, home, end, pageup, pagedown, left, up, right, down, ctrl, shift, alt, win, and punctuation.' },
         repeat: { type: 'integer', minimum: 1, maximum: 200 }, hold: { type: 'number', minimum: 0, maximum: 30, description: 'Seconds.' },
         down: { type: 'boolean' }, up: { type: 'boolean' },
-        window: { type: 'integer', description: 'hwnd (from ComputerWindows) of the window that must receive the keys: it is focused first, and nothing is pressed if it is not in front. Default: whatever is in front.' },
+        window: { type: 'integer', description: 'id of the window (as it came in ComputerWindows) that must receive the keys: it is focused first, and nothing is pressed if it is not in front. Default: whatever is in front.' },
       },
       required: ['keys'],
     },
@@ -268,18 +282,18 @@ export const TOOLS: readonly Json[] = [
         seconds: { type: 'number', minimum: 0, maximum: MAX_WAIT_S, description: 'A plain wait of this many seconds.' },
         name: { type: 'string', description: 'Wait for an element whose name contains this text.' },
         role: { type: 'string', description: 'Wait for an element of this UI Automation role (Button, Edit, CheckBox, ComboBox, ListItem, MenuItem, TabItem, Text, Window, Hyperlink...).' },
-        window: { type: 'integer', description: 'hwnd of the window to look in (from ComputerWindows). Default: the window in the foreground.' },
+        window: { type: 'integer', description: 'id of the window to look in (as it came in ComputerWindows). Default: the window in the foreground.' },
         timeout: { type: 'number', minimum: 0, maximum: MAX_WAIT_S, description: `Seconds to wait for the element before failing. Default 30, up to ${MAX_WAIT_S}.` },
       },
     },
   },
   {
     name: 'ComputerElements',
-    description: 'Read the UI Automation tree of a window (`window`, its hwnd) or of the window in the foreground: the buttons, fields, menus, lists and text an app exposes, WITHOUT the mouse. Each element has a stable `id` (like "e12"), name, role, `rect` (pixels of the latest screenshot image of this agent, or of the one this call takes with `withImage`), `screen` (the same rectangle in screen pixels), its `actions` (for ComputerAct), and its value or state. Use it to find what to act on or click; `parent` and `depth` give the hierarchy. With `withImage`, it also takes a screenshot of that window with numbered boxes drawn over the actionable elements: the number on a box is the element id (box 12 = "e12"). Apps built on Chromium or Electron (Chrome, Edge, VS Code, Slack...) fill their tree only for a while after the first read: if it is thin, call again.',
+    description: 'Read the UI Automation tree of a window (`window`, its id) or of the window in the foreground: the buttons, fields, menus, lists and text an app exposes, WITHOUT the mouse. Each element has a stable `id` (like "e12"), name, role, `rect` (pixels of the latest screenshot image of this agent, or of the one this call takes with `withImage`), `screen` (the same rectangle in screen pixels), its `actions` (for ComputerAct), and its value or state. Use it to find what to act on or click; `parent` and `depth` give the hierarchy. With `withImage`, it also takes a screenshot of that window with numbered boxes drawn over the actionable elements: the number on a box is the element id (box 12 = "e12"). Apps built on Chromium or Electron (Chrome, Edge, VS Code, Slack...) fill their tree only for a while after the first read: if it is thin, call again.',
     inputSchema: {
       type: 'object',
       properties: {
-        window: { type: 'integer', description: 'hwnd of the window (from ComputerWindows). Default: the window in the foreground.' },
+        window: { type: 'integer', description: 'id of the window (as it came in ComputerWindows). Default: the window in the foreground.' },
         depth: { type: 'integer', minimum: 0, maximum: 12, description: 'How many levels below the window to read. Default 4.' },
         maxElements: { type: 'integer', minimum: 1, maximum: MAX_ELEMENTS, description: `Stop after walking this many elements (the result says if it was cut). Default 300, up to ${MAX_ELEMENTS}.` },
         all: { type: 'boolean', description: 'Also list elements that are off screen, nameless or inert (by default only the ones with a name, a value or an action, on screen).' },
@@ -302,13 +316,13 @@ export const TOOLS: readonly Json[] = [
   },
   {
     name: 'ComputerWindows',
-    description: 'List the open windows: hwnd, title, process name and pid, rectangle (screen pixels), whether it is minimized and whether it is the one in the foreground. Use `title` to filter by part of the title (any case); `all` also lists hidden and untitled ones. The hwnd is what `window` of the other tools takes.',
+    description: 'List the open windows: id, title, process name and pid, rectangle (screen pixels), whether it is minimized and whether it is the one in the foreground. Use `title` to filter by part of the title (any case); `all` also lists hidden and untitled ones. The id is what `window` of the other tools takes.',
     inputSchema: { type: 'object', properties: { title: { type: 'string', description: 'Only windows whose title contains this text.' }, all: { type: 'boolean', description: 'Include hidden, cloaked and untitled windows.' } } },
   },
   {
     name: 'ComputerFocus',
-    description: 'Bring a window to the front and give it the keyboard focus (restoring it first when minimized). `window` is its hwnd from ComputerWindows.',
-    inputSchema: { type: 'object', properties: { window: { type: 'integer', description: 'hwnd of the window.' } }, required: ['window'] },
+    description: 'Bring a window to the front and give it the keyboard focus (restoring it first when minimized). `window` is its id, as it came in ComputerWindows.',
+    inputSchema: { type: 'object', properties: { window: { type: 'integer', description: 'id of the window, as it came in ComputerWindows.' } }, required: ['window'] },
   },
   {
     name: 'ComputerOpen',
@@ -516,7 +530,8 @@ export class ComputerMcp {
 
   private ex(): ComputerExecutor { return this.o.executor() }
 
-  private async run(slotId: string, name: string, a: Json, marks: CallMarks = {}): Promise<Outcome> {
+  private async run(slotId: string, name: string, args: Json, marks: CallMarks = {}): Promise<Outcome> {
+    const a = withLegacyWindow(args)
     switch (name) {
       case 'ComputerScreenshot': return this.screenshot(slotId, a)
       case 'ComputerZoom': return this.zoom(slotId, a)
@@ -584,9 +599,9 @@ export class ComputerMcp {
         const down = a.down === true, up = a.up === true
         if (down && up) throw new ToolInputError('"down" and "up" are exclusive')
         const timeoutMs = 30_000 + (repeat ?? 1) * ((hold ?? 0) * 1000 + 50)
-        const hwnd = hwndOf(a)
-        if (hwnd !== undefined) await this.ex().call('focus', { hwnd })
-        const r = await this.ex().call('key', { keys, ...(repeat ? { repeat } : {}), ...(hold ? { hold } : {}), ...(down ? { down } : {}), ...(up ? { up } : {}), ...(hwnd !== undefined ? { expect: hwnd } : {}) }, { timeoutMs })
+        const window = windowOf(a)
+        if (window !== undefined) await this.ex().call('focus', { window })
+        const r = await this.ex().call('key', { keys, ...(repeat ? { repeat } : {}), ...(hold ? { hold } : {}), ...(down ? { down } : {}), ...(up ? { up } : {}), ...(window !== undefined ? { expect: window } : {}) }, { timeoutMs })
         return { data: { pressed: keys, ...(down ? { held: true } : {}), ...(up ? { released: true } : {}), ...(r.foreground ? { foreground: r.foreground } : {}) } }
       }
       case 'ComputerWait': return this.wait(slotId, a)
@@ -609,10 +624,10 @@ export class ComputerMcp {
         return { data: { count: r.count, windows: r.windows.map(w => windowBrief(w, a.all === true)) } }
       }
       case 'ComputerFocus': {
-        const hwnd = hwndOf(a)
-        if (hwnd === undefined) throw new ToolInputError(`"window" is required: the hwnd of the window to bring forward; ${WINDOW_HINT}`)
-        const r = await this.ex().call('focus', { hwnd })
-        return { data: { window: hwnd, foreground: r.foreground, ...(r.foreground ? {} : { note: 'Windows kept another window in front (it protects the foreground); try again, or click the window' }) } }
+        const window = windowOf(a)
+        if (window === undefined) throw new ToolInputError(`"window" is required: the id of the window to bring forward; ${WINDOW_HINT}`)
+        const r = await this.ex().call('focus', { window })
+        return { data: { window, foreground: r.foreground, ...(r.foreground ? {} : { note: 'Windows kept another window in front (it protects the foreground); try again, or click the window' }) } }
       }
       case 'ComputerOpen': {
         const target = str(a, 'target')!.trim()
@@ -711,21 +726,21 @@ export class ComputerMcp {
   private async screenshot(slotId: string, a: Json): Promise<Outcome> {
     const args: ScreenshotArgs = {}
     const display = opt(a, 'display', { min: 0 })
-    const win = hwndOf(a)
+    const win = windowOf(a)
     if (display !== undefined && win !== undefined) throw new ToolInputError('give "display" or "window", not both')
     if (display !== undefined) args.monitor = display
-    if (win !== undefined) args.hwnd = win
+    if (win !== undefined) args.window = win
     if (a.region !== undefined && a.region !== null) {
       if (display !== undefined) throw new ToolInputError('give "display" or "region", not both')
       args.region = this.regionToScreen(await this.space(slotId, str(a, 'shot', true)), region(a.region))
     }
     const r = await this.ex().screenshot(this.shotArgs(args))
-    this.remember(slotId, r.shotId, args.hwnd)
+    this.remember(slotId, r.shotId, args.window)
     return {
       ...(r.thumb ? { thumbs: [captureOf(r)!], rect: { x: r.origin.x, y: r.origin.y, w: r.srcWidth, h: r.srcHeight } } : {}),
       data: {
         shotId: r.shotId, width: r.width, height: r.height, captured: r.source,
-        ...(args.monitor !== undefined ? { display: args.monitor } : {}), ...(args.hwnd !== undefined ? { window: args.hwnd } : {}),
+        ...(args.monitor !== undefined ? { display: args.monitor } : {}), ...(args.window !== undefined ? { window: args.window } : {}),
         screenRect: { x: r.origin.x, y: r.origin.y, w: r.srcWidth, h: r.srcHeight },
         ...(r.source.startsWith('window') && !r.pwOk ? { note: 'the window did not paint itself for the capture: the image may be blank or stale' } : {}),
       },
@@ -737,9 +752,9 @@ export class ComputerMcp {
     const shot = str(a, 'shot', true)
     const space = await this.space(slotId, shot)
     const rect = this.regionToScreen(space, region(a.region))
-    const hwnd = space.shotId ? this.shotWindow.get(space.shotId) : undefined
-    const r = await this.ex().screenshot(this.shotArgs({ region: rect, ...(hwnd !== undefined ? { hwnd } : {}) }))
-    this.rememberWindow(r.shotId, hwnd)
+    const window = space.shotId ? this.shotWindow.get(space.shotId) : undefined
+    const r = await this.ex().screenshot(this.shotArgs({ region: rect, ...(window !== undefined ? { window } : {}) }))
+    this.rememberWindow(r.shotId, window)
     return {
       ...(r.thumb ? { thumbs: [captureOf(r)!], rect: { x: r.origin.x, y: r.origin.y, w: r.srcWidth, h: r.srcHeight } } : {}),
       data: { shotId: r.shotId, width: r.width, height: r.height, captured: r.source, screenRect: { x: r.origin.x, y: r.origin.y, w: r.srcWidth, h: r.srcHeight }, note: `to act on this image, pass shot "${r.shotId}"` },
@@ -756,6 +771,7 @@ export class ComputerMcp {
     })
     return {
       data: {
+        platform: EXECUTOR_PLATFORM,
         monitors: d.monitors.map(m => ({ index: m.index, primary: m.primary, x: m.x, y: m.y, w: m.w, h: m.h, dpi: m.dpi, scale: m.scale })),
         virtual: d.virtual,
         defaultSpace: { width: g.width, height: g.height, monitors: d.monitors.map(m => ({ index: m.index, ...toDefault(m) })) },
@@ -791,30 +807,30 @@ export class ComputerMcp {
       await this.sleep(Math.round(s * 1000))
       return { data: { waited: s } }
     }
-    const hwnd = hwndOf(a)
+    const window = windowOf(a)
     const timeout = opt(a, 'timeout', { min: 0, max: MAX_WAIT_S }) ?? 30
     const start = this.now(), deadline = start + timeout * 1000
     for (;;) {
-      const r = await this.ex().call('find', { ...(hwnd !== undefined ? { hwnd } : {}), ...(name ? { name } : {}), ...(role ? { role } : {}) })
+      const r = await this.ex().call('find', { ...(window !== undefined ? { window } : {}), ...(name ? { name } : {}), ...(role ? { role } : {}) })
       if (r.found && r.element) {
         const g = (await this.space(slotId, undefined)).g
-        return { data: { found: true, waited: Math.round(this.now() - start) / 1000, window: r.hwnd, element: elementBrief(r.element, g) } }
+        return { data: { found: true, waited: Math.round(this.now() - start) / 1000, window: r.window, element: elementBrief(r.element, g) } }
       }
       const left = deadline - this.now()
       if (left <= 0) {
-        throw new Error(`timed out after ${timeout}s waiting for an element${name ? ` named "${name}"` : ''}${role ? ` with role ${role}` : ''} in ${hwnd !== undefined ? `window ${hwnd}` : 'the foreground window'}`)
+        throw new Error(`timed out after ${timeout}s waiting for an element${name ? ` named "${name}"` : ''}${role ? ` with role ${role}` : ''} in ${window !== undefined ? `window ${window}` : 'the foreground window'}`)
       }
       await this.sleep(Math.min(WAIT_POLL_MS, left))
     }
   }
 
   private async elements(slotId: string, a: Json): Promise<Outcome> {
-    const hwnd = hwndOf(a)
+    const window = windowOf(a)
     const depth = opt(a, 'depth', { min: 0, max: 12 }) ?? 4
     const maxElements = opt(a, 'maxElements', { min: 1, max: MAX_ELEMENTS }) ?? 300
     if (!Number.isInteger(depth) || !Number.isInteger(maxElements)) throw new ToolInputError('"depth" and "maxElements" must be whole numbers')
     const all = a.all === true, withImage = a.withImage === true
-    const r = await this.ex().call('elements', { ...(hwnd !== undefined ? { hwnd } : {}), maxDepth: depth, maxNodes: maxElements }, { timeoutMs: 30_000 })
+    const r = await this.ex().call('elements', { ...(window !== undefined ? { window } : {}), maxDepth: depth, maxNodes: maxElements }, { timeoutMs: 30_000 })
     const flat = flatten(r.root).filter(e => all || worth(e.node))
     let image: Image | undefined
     let imageError: string | undefined
@@ -827,8 +843,8 @@ export class ComputerMcp {
         if (marks.length < MAX_MARKS && rc && rc.w > 0 && rc.h > 0 && !e.node.offscreen && actionsOf(e.node).some(x => x !== 'focus')) marks.push({ n: Number(e.node.id.slice(1)), ...rc })
       }
       try {
-        const shot = await this.ex().screenshot(this.shotArgs({ hwnd: r.hwnd, marks }))
-        this.remember(slotId, shot.shotId, r.hwnd)
+        const shot = await this.ex().screenshot(this.shotArgs({ window: r.window, marks }))
+        this.remember(slotId, shot.shotId, r.window)
         shotId = shot.shotId
         thumb = captureOf(shot)
         if (shot.base64) image = { base64: shot.base64, mime: shot.mime }
@@ -851,7 +867,7 @@ export class ComputerMcp {
     })
     return {
       data: {
-        window: r.hwnd, ...(shotId ? { shotId } : {}), space: { width: g.width, height: g.height }, walked: r.count, ...(r.truncated ? { truncated: true, note: 'cut at maxElements: raise it, or read a smaller window part' } : {}),
+        window: r.window, ...(shotId ? { shotId } : {}), space: { width: g.width, height: g.height }, walked: r.count, ...(r.truncated ? { truncated: true, note: 'cut at maxElements: raise it, or read a smaller window part' } : {}),
         ...(imageError ? { imageError } : {}),
         ...(r.count <= 3 ? { hint: 'the tree is very thin: the app may build it only after being asked (Chromium and Electron apps do); call ComputerElements again in a moment' } : {}),
         elements,
@@ -966,16 +982,16 @@ export class ComputerMcp {
     return value
   }
 
-  private remember(slotId: string, shotId: string, hwnd: number | undefined): void {
+  private remember(slotId: string, shotId: string, window: number | undefined): void {
     this.last.delete(slotId)
     this.last.set(slotId, shotId)
     while (this.last.size > this.slotCap) this.last.delete(this.last.keys().next().value as string)
-    this.rememberWindow(shotId, hwnd)
+    this.rememberWindow(shotId, window)
   }
 
-  private rememberWindow(shotId: string, hwnd: number | undefined): void {
-    if (hwnd === undefined) return
-    this.shotWindow.set(shotId, hwnd)
+  private rememberWindow(shotId: string, window: number | undefined): void {
+    if (window === undefined) return
+    this.shotWindow.set(shotId, window)
     while (this.shotWindow.size > SHOT_META_CAP) this.shotWindow.delete(this.shotWindow.keys().next().value as string)
   }
 
@@ -1053,7 +1069,7 @@ function elementBrief(n: ElementNode, g: ShotGeometry): Json {
 
 function windowBrief(w: WindowInfo, all: boolean): Json {
   return {
-    hwnd: w.hwnd, title: w.title, process: w.process, pid: w.pid, rect: w.rect,
+    window: w.window, title: w.title, process: w.process, pid: w.pid, rect: w.rect,
     ...(w.minimized ? { minimized: true } : {}), ...(w.foreground ? { foreground: true } : {}),
     ...(all ? { class: w.class, visible: w.visible, ...(w.cloaked ? { cloaked: true } : {}) } : {}),
   }
@@ -1075,7 +1091,7 @@ export function controlView(slotId: string, s: ComputerState): Json {
 
 function messageOf(e: unknown): string {
   if (e instanceof ExecutorError) {
-    if (e.code === 'failed' && e.message.includes('invalid hwnd')) return `${e.message} (that window does not exist: ${WINDOW_HINT})`
+    if (e.code === 'failed' && e.message.includes('invalid window')) return `${e.message} (that window does not exist: ${WINDOW_HINT})`
     const hint = e.code === 'unavailable' ? ' (computer use is not available right now on this machine)'
       : e.code === 'timeout' ? ' (try again; take a screenshot to see the state)'
       : e.code === 'crashed' ? ' (it restarts by itself at the next call)'

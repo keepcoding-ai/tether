@@ -271,10 +271,10 @@ describe('computer executor host (fake executor)', () => {
 
   test('screenshot fills the defaults, remembers the geometry under a shotId and toScreen uses it', async () => {
     const { h } = host()
-    const s = await h.screenshot({ hwnd: 77 })
+    const s = await h.screenshot({ window: 77 })
     assert.match(s.shotId, /^s\d+$/)
     const echoed = (s as unknown as { echoed: Record<string, unknown> }).echoed
-    assert.deepEqual(echoed, { hwnd: 77, max: 1568, maxPixels: 1_150_000, format: 'jpeg', quality: 80 })
+    assert.deepEqual(echoed, { window: 77, max: 1568, maxPixels: 1_150_000, format: 'jpeg', quality: 80 })
     assert.deepEqual(h.toScreen(s.shotId, 0, 0), { x: -1920, y: 0 })
     assert.deepEqual(h.toScreen(s.shotId, 715, 402), { x: -1920 + 960, y: 540 })
     const t = await h.screenshot({ format: 'png', max: 800 })
@@ -343,7 +343,7 @@ describe('computer executor (real executor.ps1, no screen and no input)', { skip
       await assert.rejects(send(h, 'click', { x: 10_000_000, y: 0 }), /outside the virtual screen/)
       await assert.rejects(send(h, 'key', { keys: 'ctrl+nopekey' }), /unknown key: nopekey/)
       await assert.rejects(send(h, 'click', { x: 0, y: 0, button: 'sixth' }), /unknown button/)
-      await assert.rejects(send(h, 'screenshot', { hwnd: 1 }), /invalid hwnd/)
+      await assert.rejects(send(h, 'screenshot', { window: 1 }), /invalid window/)
       await assert.rejects(send(h, 'screenshot', { region: { x: 10_000_000, y: 0, w: 5, h: 5 } }), /outside the virtual screen/)
       await assert.rejects(send(h, 'nosuchop'), /unknown op/)
       // Not an equality check: the person may move the mouse during the run.

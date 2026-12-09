@@ -33,7 +33,7 @@ class FakeExecutor implements ComputerExecutor {
     this.calls.push({ op, args })
     this.onCall?.()
     if (this.fail[op]) throw this.fail[op]
-    if (op === 'find' && this.findMisses > 0) { this.findMisses--; return { found: false, hwnd: 7, checked: 3 } }
+    if (op === 'find' && this.findMisses > 0) { this.findMisses--; return { found: false, window: 7, checked: 3 } }
     if (op in this.answer) return this.answer[op]
     if (op === 'displays') return DISPLAYS
     if (op === 'cursor') return { x: 1920, y: 1080 }
@@ -54,7 +54,7 @@ class FakeExecutor implements ComputerExecutor {
     const shotId = this.reg.add(this.withRefs ? { ...g, ref } : g)
     return {
       format: 'jpeg', mime: 'image/jpeg', width: g.width, height: g.height, srcWidth: g.srcWidth, srcHeight: g.srcHeight, scale: k, origin: g.origin,
-      source: args.hwnd !== undefined ? 'window' : args.region ? 'region' : args.monitor !== undefined ? 'monitor' : 'screen', pwOk: true, ref, bytes: 4, captureMs: 1, totalMs: 1, base64: 'QUJD', shotId,
+      source: args.window !== undefined ? 'window' : args.region ? 'region' : args.monitor !== undefined ? 'monitor' : 'screen', pwOk: true, ref, bytes: 4, captureMs: 1, totalMs: 1, base64: 'QUJD', shotId,
     }
   }
 
@@ -97,11 +97,11 @@ describe('tether-computer: the tools', () => {
     assert.equal(t.mcp.lastShotOf('a1'), 's1')
   })
 
-  test('screenshot of a display or a window goes to the executor as monitor / hwnd', async () => {
+  test('screenshot of a display or a window goes to the executor as monitor / window', async () => {
     const t = setup()
     await t.mcp.call('a1', 'ComputerScreenshot', { display: 0 })
     await t.mcp.call('a1', 'ComputerScreenshot', { window: 4242 })
-    assert.deepEqual(t.ex.shots, [{ monitor: 0 }, { hwnd: 4242 }])
+    assert.deepEqual(t.ex.shots, [{ monitor: 0 }, { window: 4242 }])
     const both = await t.mcp.call('a1', 'ComputerScreenshot', { display: 0, window: 1 })
     assert.equal(both.isError, true)
   })
@@ -153,6 +153,28 @@ describe('tether-computer: the tools', () => {
     assert.equal(t.mcp.lastShotOf('a1'), 's1')
   })
 
+  test('displays: names the system the executor runs on, in a field of its own', async () => {
+    const t = setup()
+    const info = textOf(await t.mcp.call('a1', 'ComputerDisplays', {})) as { platform: string }
+    assert.equal(info.platform, 'win32')
+  })
+
+  test('legacy alias: a request with `hwnd` does the same as one with `window`', async () => {
+    const t = setup()
+    await t.mcp.call('a1', 'ComputerScreenshot', { window: 4242 })
+    await t.mcp.call('a1', 'ComputerScreenshot', { hwnd: 4242 })
+    assert.deepEqual(t.ex.shots, [{ window: 4242 }, { window: 4242 }])
+    await t.mcp.call('a1', 'ComputerFocus', { window: 8 })
+    await t.mcp.call('a1', 'ComputerFocus', { hwnd: 8 })
+    assert.deepEqual(t.ex.of('focus'), [{ window: 8 }, { window: 8 }])
+    // `window` wins when both come; the old name never reaches the executor.
+    await t.mcp.call('a1', 'ComputerFocus', { window: 9, hwnd: 8 })
+    assert.deepEqual(t.ex.of('focus').at(-1), { window: 9 })
+    // The same through a batch.
+    await t.mcp.call('a1', 'ComputerBatch', { actions: [{ action: 'focus', hwnd: 5 }] })
+    assert.deepEqual(t.ex.of('focus').at(-1), { window: 5 })
+  })
+
   test('displays: the monitors and the default space', async () => {
     const t = setup()
     const info = textOf(await t.mcp.call('a1', 'ComputerDisplays', {})) as { defaultSpace: { width: number; height: number; monitors: unknown[] } }
@@ -169,28 +191,28 @@ describe('tether-computer: the tools', () => {
 
   test('key with window focuses it first, asks the executor to expect it, and returns the foreground window', async () => {
     const t = setup()
-    t.ex.answer.key = { keys: 2, repeat: 1, hold: 0, foreground: { hwnd: 4242, title: 'Untitled - Notepad' } }
+    t.ex.answer.key = { keys: 2, repeat: 1, hold: 0, foreground: { window: 4242, title: 'Untitled - Notepad' } }
     const r = textOf(await t.mcp.call('a1', 'ComputerKey', { keys: 'alt+f4', window: 4242 }))
     assert.deepEqual(t.ex.calls.map(c => c.op), ['focus', 'key'])
-    assert.deepEqual(t.ex.of('focus'), [{ hwnd: 4242 }])
+    assert.deepEqual(t.ex.of('focus'), [{ window: 4242 }])
     assert.deepEqual(t.ex.of('key'), [{ keys: 'alt+f4', expect: 4242 }])
-    assert.deepEqual(r, { pressed: 'alt+f4', foreground: { hwnd: 4242, title: 'Untitled - Notepad' } })
+    assert.deepEqual(r, { pressed: 'alt+f4', foreground: { window: 4242, title: 'Untitled - Notepad' } })
   })
 
   test('key without window reports what was in front and does not focus or expect anything', async () => {
     const t = setup()
-    t.ex.answer.key = { keys: 1, foreground: { hwnd: 7, title: 'Other' } }
+    t.ex.answer.key = { keys: 1, foreground: { window: 7, title: 'Other' } }
     const r = textOf(await t.mcp.call('a1', 'ComputerKey', { keys: 'enter' }))
     assert.deepEqual(t.ex.of('key'), [{ keys: 'enter' }])
-    assert.deepEqual(r, { pressed: 'enter', foreground: { hwnd: 7, title: 'Other' } })
+    assert.deepEqual(r, { pressed: 'enter', foreground: { window: 7, title: 'Other' } })
   })
 
   test('key refused because another window is in front is a tool error that says which one', async () => {
     const t = setup()
-    t.ex.fail.key = new ExecutorError('failed', 'refused: foreground window is not the expected one (in front: hwnd 9 "Chat")')
+    t.ex.fail.key = new ExecutorError('failed', 'refused: foreground window is not the expected one (in front: window 9 "Chat")')
     const res = await t.mcp.call('a1', 'ComputerKey', { keys: 'alt+f4', window: 4242 })
     assert.equal(res.isError, true)
-    assert.match(JSON.stringify(res), /in front: hwnd 9/)
+    assert.match(JSON.stringify(res), /in front: window 9/)
     assert.equal((await t.mcp.call('a1', 'ComputerKey', { keys: 'a', window: -1 })).isError, true)
   })
 
@@ -291,7 +313,7 @@ const TREE = {
       el('e6', 'Locked', 'Button', ['Invoke'], { x: 300, y: 150, w: 80, h: 30 }, { enabled: false }),
     ],
   }),
-  hwnd: 7, count: 6, truncated: false,
+  window: 7, count: 6, truncated: false,
 }
 
 describe('tether-computer: elements, act and the windows (M6)', () => {
@@ -300,7 +322,7 @@ describe('tether-computer: elements, act and the windows (M6)', () => {
     t.ex.answer.elements = TREE
     const r = await t.mcp.call('a1', 'ComputerElements', { window: 7, depth: 3, maxElements: 50 })
     assert.equal(r.isError, undefined, JSON.stringify(r))
-    assert.deepEqual(t.ex.of('elements'), [{ hwnd: 7, maxDepth: 3, maxNodes: 50 }])
+    assert.deepEqual(t.ex.of('elements'), [{ window: 7, maxDepth: 3, maxNodes: 50 }])
     const info = textOf(r) as { window: number; space: { width: number }; elements: Array<Record<string, unknown>> }
     assert.equal(info.window, 7)
     assert.equal(info.space.width, 1430)
@@ -323,7 +345,7 @@ describe('tether-computer: elements, act and the windows (M6)', () => {
     t.ex.answer.elements = TREE
     const r = await t.mcp.call('a1', 'ComputerElements', { withImage: true })
     assert.equal(r.isError, undefined, JSON.stringify(r))
-    assert.deepEqual(t.ex.shots, [{ hwnd: 7, marks: [{ n: 2, x: 200, y: 150, w: 80, h: 30 }, { n: 4, x: 200, y: 250, w: 300, h: 30 }] }])
+    assert.deepEqual(t.ex.shots, [{ window: 7, marks: [{ n: 2, x: 200, y: 150, w: 80, h: 30 }, { n: 4, x: 200, y: 250, w: 300, h: 30 }] }])
     assert.equal(r.content[0]!.type, 'image')
     const info = textOf(r) as { shotId: string; elements: Array<{ id: string; rect?: unknown }> }
     assert.equal(info.shotId, 's1')
@@ -333,7 +355,7 @@ describe('tether-computer: elements, act and the windows (M6)', () => {
 
   test('elements: a thin tree carries the hint for Chromium and Electron apps; a capture failure keeps the tree', async () => {
     const t = setup()
-    t.ex.answer.elements = { root: el('e1', 'Slack', 'Window', ['Window'], { x: 0, y: 0, w: 100, h: 100 }), hwnd: 9, count: 1, truncated: false }
+    t.ex.answer.elements = { root: el('e1', 'Slack', 'Window', ['Window'], { x: 0, y: 0, w: 100, h: 100 }), window: 9, count: 1, truncated: false }
     t.ex.fail.screenshot = new ExecutorError('failed', 'screenshot: window is minimized: restore it first (op focus)')
     const info = textOf(await t.mcp.call('a1', 'ComputerElements', { window: 9, withImage: true })) as { hint?: string; imageError?: string; elements: unknown[] }
     assert.match(String(info.hint), /again/)
@@ -357,16 +379,16 @@ describe('tether-computer: elements, act and the windows (M6)', () => {
 
   test('windows, focus, open and clipboard', async () => {
     const t = setup()
-    const win = { hwnd: 7, title: 'Notes', class: 'Notepad', pid: 44, process: 'notepad', rect: { x: 1, y: 2, w: 3, h: 4 }, frame: null, visible: true, minimized: false, cloaked: false, foreground: true, z: 1 }
-    t.ex.answer.windows = { windows: [win, { ...win, hwnd: 8, title: 'Other', minimized: true, foreground: false }], count: 2 }
+    const win = { window: 7, title: 'Notes', class: 'Notepad', pid: 44, process: 'notepad', rect: { x: 1, y: 2, w: 3, h: 4 }, frame: null, visible: true, minimized: false, cloaked: false, foreground: true, z: 1 }
+    t.ex.answer.windows = { windows: [win, { ...win, window: 8, title: 'Other', minimized: true, foreground: false }], count: 2 }
     const list = textOf(await t.mcp.call('a1', 'ComputerWindows', { title: 'no' })) as { count: number; windows: Array<Record<string, unknown>> }
     assert.deepEqual(t.ex.of('windows'), [{ title: 'no' }])
-    assert.deepEqual(list.windows[0], { hwnd: 7, title: 'Notes', process: 'notepad', pid: 44, rect: { x: 1, y: 2, w: 3, h: 4 }, foreground: true })
+    assert.deepEqual(list.windows[0], { window: 7, title: 'Notes', process: 'notepad', pid: 44, rect: { x: 1, y: 2, w: 3, h: 4 }, foreground: true })
     assert.equal(list.windows[1]!.minimized, true)
 
     t.ex.answer.focus = { foreground: true, returned: true, attached: false }
     assert.deepEqual(textOf(await t.mcp.call('a1', 'ComputerFocus', { window: 8 })), { window: 8, foreground: true })
-    assert.deepEqual(t.ex.of('focus'), [{ hwnd: 8 }])
+    assert.deepEqual(t.ex.of('focus'), [{ window: 8 }])
     assert.equal((await t.mcp.call('a1', 'ComputerFocus', {})).isError, true)
     assert.equal((await t.mcp.call('a1', 'ComputerFocus', { window: 0 })).isError, true)
 
@@ -394,9 +416,9 @@ describe('tether-computer: elements, act and the windows (M6)', () => {
     const slept: number[] = []
     const mcp = new ComputerMcp({ executor: () => ex, now: () => clock, sleep: async ms => { slept.push(ms); clock += ms } })
     ex.findMisses = 2
-    ex.answer.find = { found: true, hwnd: 7, checked: 9, element: el('e8', 'Done', 'Button', ['Invoke'], { x: 200, y: 150, w: 80, h: 30 }) }
+    ex.answer.find = { found: true, window: 7, checked: 9, element: el('e8', 'Done', 'Button', ['Invoke'], { x: 200, y: 150, w: 80, h: 30 }) }
     const ok = textOf(await mcp.call('a1', 'ComputerWait', { name: 'done', role: 'Button', window: 7 })) as { found: boolean; waited: number; element: { id: string; actions: string[] } }
-    assert.deepEqual(ex.of('find'), [{ hwnd: 7, name: 'done', role: 'Button' }, { hwnd: 7, name: 'done', role: 'Button' }, { hwnd: 7, name: 'done', role: 'Button' }])
+    assert.deepEqual(ex.of('find'), [{ window: 7, name: 'done', role: 'Button' }, { window: 7, name: 'done', role: 'Button' }, { window: 7, name: 'done', role: 'Button' }])
     assert.deepEqual(slept, [500, 500])
     assert.deepEqual([ok.found, ok.waited, ok.element.id, ok.element.actions], [true, 1, 'e8', ['invoke', 'focus']])
 
@@ -421,7 +443,7 @@ describe('tether-computer: elements, act and the windows (M6)', () => {
     assert.equal(t.ex.calls.length, 0)
     assert.equal(t.ex.shots.length, 0)
     // a window that does not exist: the executor says so and the message points to ComputerWindows too
-    t.ex.fail.screenshot = new ExecutorError('failed', 'screenshot: invalid hwnd')
+    t.ex.fail.screenshot = new ExecutorError('failed', 'screenshot: invalid window')
     const gone = await t.mcp.call('a1', 'ComputerScreenshot', { window: 123456 })
     assert.match(String(gone.content[0]!.text), /does not exist.*ComputerWindows/)
   })
@@ -431,7 +453,7 @@ describe('tether-computer: elements, act and the windows (M6)', () => {
     t.ex.answer.act = { action: 'invoke', state: null }
     t.ex.answer.focus = { foreground: true, returned: true, attached: false }
     t.ex.answer.open = { started: true, pid: 5, process: 'calc', exited: false, exitCode: null, windows: [] }
-    t.ex.answer.find = { found: true, hwnd: 3, checked: 1, element: el('e9', 'OK', 'Button', ['Invoke'], { x: 1, y: 1, w: 10, h: 10 }) }
+    t.ex.answer.find = { found: true, window: 3, checked: 1, element: el('e9', 'OK', 'Button', ['Invoke'], { x: 1, y: 1, w: 10, h: 10 }) }
     // In a batch item "action" names the tool; ComputerAct's own argument is `do` and ComputerClipboard's is `mode`.
     const r = await t.mcp.call('a1', 'ComputerBatch', {
       actions: [
