@@ -1,0 +1,205 @@
+[
+ {
+  "label": "boot",
+  "cols": 49,
+  "rows": 14,
+  "screen": [
+   "",
+   "           Claude Code v2.1.340",
+   " ▐▛███▛█   Sonnet 5.5 with low effort",
+   "▝▜██████▀  Claude Ultra",
+   " ▝▝   ▝▝   C:\\atrium\\.tmp",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "─────────────────────────────────────────────────",
+   "❯ Try \"fix typecheck errors\"",
+   "─────────────────────────────────────────────────",
+   "  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 a…"
+  ],
+  "ghost": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   true,
+   false,
+   false
+  ],
+  "seen": {
+   "kind": "idle",
+   "boxText": ""
+  }
+ },
+ {
+  "label": "L1",
+  "cols": 49,
+  "rows": 14,
+  "screen": [
+   "",
+   "           Claude Code v2.1.340",
+   " ▐▛███▛█   Sonnet 5.5 with low effort",
+   "▝▜██████▀  Claude Ultra",
+   " ▝▝   ▝▝   C:\\atrium\\.tmp",
+   "",
+   "",
+   "",
+   "─── ↑ 1 more ────────────────────────────────────",
+   "  C:/atrium/.tmp/context-tether-god.md. Read",
+   "  mind/effort/on/mesa-tether/wake.md in full on  ",
+   "  waking.",
+   "─────────────────────────────────────────────────",
+   "  ⏵⏵ auto mode on (shift+tab to cycle)"
+  ],
+  "ghost": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "seen": {
+   "kind": "unknown"
+  }
+ },
+ {
+  "label": "cleared",
+  "cols": 49,
+  "rows": 14,
+  "screen": [
+   "",
+   "           Claude Code v2.1.340",
+   " ▐▛███▛█   Sonnet 5.5 with low effort",
+   "▝▜██████▀  Claude Ultra",
+   " ▝▝   ▝▝   C:\\atrium\\.tmp",
+   "",
+   "",
+   "",
+   "                                                 ",
+   "                   ctrl+y to paste deleted text",
+   "─────────────────────────────────────────────────",
+   "❯ Try \"fix typecheck errors\"",
+   "─────────────────────────────────────────────────",
+   "  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 a…"
+  ],
+  "ghost": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   true,
+   false,
+   false
+  ],
+  "seen": {
+   "kind": "idle",
+   "boxText": ""
+  }
+ },
+ {
+  "label": "L2",
+  "cols": 49,
+  "rows": 14,
+  "screen": [
+   "",
+   "           Claude Code v2.1.340",
+   " ▐▛███▛█   Sonnet 5.5 with low effort",
+   "▝▜██████▀  Claude Ultra",
+   " ▝▝   ▝▝   C:\\atrium\\.tmp",
+   "",
+   "",
+   "                   ctrl+y to paste deleted text",
+   "─── ↑ 3 more ────────────────────────────────────",
+   "  mind/effort/on/mesa-tether/wake.md in full     ",
+   "  and follow WAKE; reply to Guga in #tether      ",
+   "  with channels_say, in Portuguese.",
+   "─────────────────────────────────────────────────",
+   "  ⏵⏵ auto mode on (shift+tab to cycle)"
+  ],
+  "ghost": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "seen": {
+   "kind": "unknown"
+  }
+ },
+ {
+  "label": "bare",
+  "cols": 49,
+  "rows": 14,
+  "screen": [
+   "",
+   "           Claude Code v2.1.340",
+   " ▐▛███▛█   Sonnet 5.5 with low effort",
+   "▝▜██████▀  Claude Ultra",
+   " ▝▝   ▝▝   C:\\atrium\\.tmp",
+   "",
+   "  ❯ /compact           Free up context by",
+   "                       summarizing the convers…",
+   "    /autocompact       Set how full the context  ",
+   "                       gets before auto-summar…  ",
+   "─────────────────────────────────────────────────",
+   "❯ /compact",
+   "─────────────────────────────────────────────────",
+   "  ⏵⏵ auto mode on (shift+tab to cycle)"
+  ],
+  "ghost": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ],
+  "seen": {
+   "kind": "idle",
+   "boxText": "/compact"
+  }
+ }
+]

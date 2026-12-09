@@ -118,7 +118,7 @@ async function clearBox(ctx: ConductorContext, t: SubmitTiming, first: Look): Pr
   let box = first.seen.boxText
   if (box === undefined) return false
   if (box === '') return true
-  const max = 2 * rowsOf(box, first.width) + 1
+  const max = 2 * (rowsOf(box, first.width) + (first.seen.boxCut ?? 0)) + 1
   for (let i = 0; i < max; i++) {
     await ctx.write([{ data: CLEAR_ROW }])
     const before = box
@@ -152,7 +152,7 @@ export async function submitLine(ctx: ConductorContext, line: string, t: SubmitT
     }
     // 2-3. The line as a bracketed paste, until the box shows it (`sameLine`: a wrap the screen cannot tell from a split).
     await ctx.write([{ data: `${PASTE_START}${line}${PASTE_END}` }])
-    const echo = await until(ctx, t, t.echoMs, (l) => sameLine(l.seen.boxText, line))
+    const echo = await until(ctx, t, t.echoMs, (l) => sameLine(l.seen.boxText, line, l.seen.boxCut))
     if (!echo.ok) {
       // The paste may still be on its way (a frozen agent): clear presses queued behind it erase it whenever it lands.
       await ctx.write([{ data: CLEAR_ROW.repeat(rowsOf(line, echo.last.width) + 1) }])
@@ -163,7 +163,7 @@ export async function submitLine(ctx: ConductorContext, line: string, t: SubmitT
     let newline = false
     for (let n = 0; n < t.enters; n++) {
       await ctx.write([{ data: '\r' }])
-      const r = await until(ctx, t, t.enterMs, (l) => 'card' in l.seen || (l.seen.boxText !== undefined && !sameLine(l.seen.boxText, line)))
+      const r = await until(ctx, t, t.enterMs, (l) => 'card' in l.seen || (l.seen.boxText !== undefined && !sameLine(l.seen.boxText, line, l.seen.boxCut)))
       if (!r.ok) {
         if (r.last.seen.boxText === undefined) return unsent('unreadable', true)
         continue
