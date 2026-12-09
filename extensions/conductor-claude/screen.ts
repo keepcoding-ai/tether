@@ -49,9 +49,9 @@ export type UnreadableCode =
   /** A top rule found, but a row under it (before any rule) is neither indented nor blank. */
   | 'row-not-indented'
 
-const RULE = /^\s*─{10,}\s*$/
+const RULE = /^\s*─{10,}❯?\s*$/  // a `❯` glued at the end of a rule (50x29 live screen, 09/12) is not a prompt
 /** The box's top rule of a named session: the title rides near its right end (`─────… stacking-input ─`, 2.1.337, 06/12). */
-const TITLED_RULE = /^\s*─{10,} \S.* ─+\s*$/
+const TITLED_RULE = /^\s*─{10,} \S.* ─+❯?\s*$/
 const isTopRule = (l: string): boolean => RULE.test(l) || TITLED_RULE.test(l)
 const OPTION = /^\s*(?:❯\s*)?(\d+)\.\s+(\S.*)$/
 const FOOTER = /esc to cancel|enter to (?:select|confirm)/i

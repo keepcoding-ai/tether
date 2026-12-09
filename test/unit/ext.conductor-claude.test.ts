@@ -387,6 +387,14 @@ describe('conductor-claude: the acts', () => {
     }
   })
 
+  test('a `❯` glued to the end of the top or bottom rule is not a prompt: the box still reads empty (real a8cafadb, 50x29)', () => {
+    for (const name of ['claude-titled-rule-arrow-50x29.json',
+      'claude-rule-arrow-variants-50x29.json']) { // secret-guard:allow fixture file name
+      const shots = JSON.parse(readFileSync(new URL(`../fixtures/screen/${name}`, import.meta.url), 'utf8')) as { label: string; screen: string[]; ghost: boolean[] }[]
+      for (const s of shots) assert.equal(readClaudeScreen(s.screen, s.ghost).boxText, '', `${name} ${s.label}`)
+    }
+  })
+
   test('the box of a real atrium-god screen (shells and agents under it, 50x31) reads empty (was `unknown`, /compact `unreadable`)', () => {
     // The tether's read-screen of a live pane, text only (no cell attributes), the trailing spaces cut: the rules show 30 wide.
     // Under the box come the model line, the footer and the list of shells and agents, so the bottom rule is past the last 8 rows.
