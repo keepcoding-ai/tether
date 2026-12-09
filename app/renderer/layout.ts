@@ -43,6 +43,11 @@ export interface DeskLayout {
    * tolerance (readCollapsedBoards). A maximized board is never saved.
    */
   collapsed?: string[]
+  /**
+   * Additive (no version bump): the groups shown as an accordion, `<frame>/<group>` → `vertical` | `horizontal`
+   * (group-view-rules.ts). Absent = every group shows tabs; read with tolerance (readGroupViews).
+   */
+  groupViews?: Record<string, 'vertical' | 'horizontal'>
 }
 
 /** The drawer's content: the frames of a desk, without the identity (the drawer is one, shared by all desks). */

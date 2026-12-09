@@ -46,6 +46,7 @@ const NOT_A_MENU_OR_BAR: Readonly<Record<string, string>> = {
   'app/renderer/resource-pad-bar.ts': 'resources pad mold: the "…" at the end of a virtual-list row action bar (the pad opens that row menu through ui.menus.context with what did not fit; a createActionBar per row would put a ResizeObserver on each row in view), and groupMoreButton, the same "…" on a group header that the pads hand to groupExtra',
   'extensions/browser/pad-row-actions.ts': 'Browser pad: the "…" at the end of a virtual-list row (opens the row\'s menu through ui.panes.showTabMenu / ui.menus.context; a bar per row would put a ResizeObserver on each row in view)',
   'extensions/search/renderer/widget.ts':'the "…" of the search box toggles the details of the search: no menu',
+  'app/renderer/pane-tab.ts': 'an accordion bar\'s own "…" (one per tab, shown on hover only in an accordion): opens the pane\'s menu through host.showMenu, the same as the right-click; a bar per tab would put a ResizeObserver on every tab',
 }
 
 /**

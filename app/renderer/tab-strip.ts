@@ -31,6 +31,8 @@ import { PAD_TAB_MIN, padPinsRoom, padTabsPlan, type PadTabsPlan } from './pad-t
 import { aloneTab, fitTabs, hiddenTabs, pickIndex, touchTab } from './tab-strip-rules.ts'
 import { boardViewOf, onBoardChange } from './boards.ts'
 import type { BoardAct } from './desk.ts'
+import { groupViewOf, onGroupViewChange, setTabsDirection } from './group-views.ts'
+import { accordionPlan, GROUP_VIEW_CHOICES, GROUP_VIEW_LABEL, panesCount, type GroupView } from './group-view-rules.ts'
 
 /** One hidden tab as the "+N" lists it. */
 export interface HiddenTab { id: string; icon: IconName; label: string; attention: boolean; busy?: boolean }
@@ -70,6 +72,8 @@ export interface BoardHost {
   act(dockId: string, groupId: string, act: BoardAct): void
   /** The short line a collapsed board shows of what its panes ask (none: only the tab). */
   peek(ids: readonly string[]): string | undefined
+  /** How group `groupId` of dockview `dockId` shows its panes; `view` sets it first (desk.ts groupView). */
+  view(dockId: string, groupId: string, view?: GroupView): GroupView | undefined
 }
 
 /** The titles of the board's pins. */
@@ -183,6 +187,14 @@ export class TabStripActions implements IHeaderActionsRenderer {
   /** What the pins last showed. */
   private boardKey = ''
   private dockId = ''
+  // ---- the accordion (group-views.ts) ----
+  /** The count on a vertical accordion's bar ("6 painéis"); hidden by styles.css in the other views. */
+  private readonly accCount: HTMLElement
+  private readonly accCountText = document.createTextNode('')
+  /** What the last accordion pass wrote ('' while the group shows tabs). */
+  private accKey = ''
+  /** The elements the last pass placed, to clear when the group goes back to tabs. */
+  private accPlaced: HTMLElement[] = []
 
   private readonly host: TabStripHost
 
@@ -220,6 +232,9 @@ export class TabStripActions implements IHeaderActionsRenderer {
       this.peekLine.hidden = true
       this.peekLine.append(this.peekText)
     }
+    this.accCount = document.createElement('span')
+    this.accCount.className = 'acc-count'
+    this.accCount.append(this.accCountText)
     this.bar = createActionBar({
       entries: () => this.barEntries(),
       label: 'Ações do painel',
@@ -233,7 +248,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
         const id = this.activeId()
         if (!id) return
         // The board's two rows lead the whole menu (the same acts as the pins); then the "+" that left a pad's bar.
-        const lead: ContextMenuRow[] = rows ? [] : this.boardRows()
+        const lead: ContextMenuRow[] = rows ? [] : [...this.boardRows(), ...this.viewRows()]
         if (!rows && this.plusOut) lead.push({ id: ADD_TAB_ID, icon: 'plus', label: ADD_TAB_LABEL, hint: shortcutHint('pane.new-tab'), run: () => this.host.addTab(id) })
         this.host.paneMenu(id, x, y, opener, rows, lead.length ? lead : undefined)
       },
@@ -294,6 +309,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
     if (this.host.board) {
       this.disposers.push(onBoardChange(groupElement(params.group)!, () => { this.paintBoard(); this.measure() }))
       this.paintBoard()
+      this.disposers.push(onGroupViewChange(groupElement(params.group)!, () => this.measure()))
     }
     const g = params.api
     const active = (): void => {
@@ -310,7 +326,9 @@ export class TabStripActions implements IHeaderActionsRenderer {
     // observed (not `class`), so hiding a tab does not trigger a new pass. The strip's own buttons live inside
     // the observed header: what measuring writes there is dropped (here and by `takeRecords` in measure), or
     // every pass would schedule the next one.
-    const mo = new MutationObserver(records => { if (records.some(r => !this.ownMutation(r))) this.schedule() })
+    // An accordion measures nothing: its pass is only writes, so it runs at once (a bar moved stands in its new place in
+    // the same frame) instead of waiting for the next one.
+    const mo = new MutationObserver(records => { if (records.some(r => !this.ownMutation(r))) { if (this.accKey) this.measure(); else this.schedule() } })
     this.observer = mo
     const ro = new ResizeObserver(() => this.schedule())
     queueMicrotask(() => {
@@ -350,6 +368,19 @@ export class TabStripActions implements IHeaderActionsRenderer {
     if (!v.maximized) rows.push({ id: 'frame.toggle-collapse', icon: v.collapsed ? 'caret-down' : 'caret-up', label: v.collapsed ? BOARD_EXPAND_LABEL : BOARD_COLLAPSE_LABEL, run: () => this.boardAct('toggle-collapse') })
     rows.push({ id: 'frame.toggle-maximize', icon: v.maximized ? 'corners-in' : 'corners-out', label: v.maximized ? BOARD_RESTORE_LABEL : BOARD_MAXIMIZE_LABEL, run: () => this.boardAct('toggle-maximize') })
     return rows
+  }
+
+  /** "Mostrar painéis como": tabs, a vertical or a horizontal accordion, the group's own choice (a desk's or the drawer's strip only). */
+  private viewRows(): ContextMenuRow[] {
+    const g = this.group
+    const board = this.host.board
+    if (!g || !board) return []
+    const now = groupViewOf(groupElement(g))
+    const children: ContextMenuEntry[] = GROUP_VIEW_CHOICES.map(c => ({
+      id: c.id, icon: c.view === 'tabs' ? 'tabs' : c.view === 'vertical' ? 'rows' : 'columns', label: c.label,
+      checked: now === c.view, radio: true, run: () => { board.view(this.dockId, g.id, c.view) },
+    }))
+    return [{ id: 'group.view', icon: 'rows', label: GROUP_VIEW_LABEL, run: () => {}, children }]
   }
 
   private boardAct(act: BoardAct): void {
@@ -400,7 +431,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
 
   /** Whether a mutation record is this strip's own doing: inside its buttons, or the placing of "+N" and "+". */
   private ownMutation(r: MutationRecord): boolean {
-    const own = (n: Node): boolean => this.more.contains(n) || this.sleep.contains(n) || this.add.contains(n) || this.element.contains(n) || !!this.peekLine?.contains(n)
+    const own = (n: Node): boolean => this.more.contains(n) || this.sleep.contains(n) || this.add.contains(n) || this.element.contains(n) || !!this.peekLine?.contains(n) || this.accCount.contains(n)
     if (own(r.target)) return true
     if (r.type !== 'childList') return false
     for (const n of r.addedNodes) if (!own(n)) return false
@@ -436,6 +467,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
     const row = list.parentElement?.classList.contains('dv-scrollable') ? list.parentElement : list
     if (this.more.previousElementSibling !== row || this.sleep.previousElementSibling !== this.more || this.add.previousElementSibling !== this.sleep) row.after(this.more, this.sleep, this.add)
     if (this.peekLine && this.peekLine.previousElementSibling !== this.add) this.add.after(this.peekLine)
+    if (this.host.board && this.accCount.previousElementSibling !== (this.peekLine ?? this.add)) (this.peekLine ?? this.add).after(this.accCount)
     const els = this.tabs(head)
     // Hibernated tabs leave the strip for the moon (the active one always shows); the rest share the room.
     const active = this.activeId()
@@ -460,7 +492,12 @@ export class TabStripActions implements IHeaderActionsRenderer {
     // keyboard user sitting on it would be thrown to <body> by any re-measure. Put it back when it is still there.
     const hadFocus = document.activeElement === this.more
     let vis: readonly string[]
-    if (pad) {
+    const view = this.host.board && !boardViewOf(groupElement(this.group)).collapsed ? groupViewOf(groupElement(this.group)) : 'tabs'
+    if (view !== 'tabs') {
+      // An accordion: every pane awake has its bar, in the group's order; nothing to measure, no "+N".
+      vis = order
+      apply(vis, '')
+    } else if (pad) {
       const guessed = this.more.hidden
       const plan = this.planPad(head, order, active)
       // Out of view: what the strip showed stays until the pad is seen again.
@@ -481,6 +518,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
       apply(vis)
     }
     this.paintBoardStrip(head, order)
+    this.paintAccordion(head, els, order, active, view)
     if (hadFocus && !this.more.hidden && document.activeElement !== this.more) this.more.focus({ preventScroll: true })
     this.hidden = hiddenTabs(order, vis)
     this.paintMore()
@@ -515,6 +553,51 @@ export class TabStripActions implements IHeaderActionsRenderer {
     this.padKey = key
     this.padPlan = padTabsPlan(order, active, room - moon - fixed - pins, w)
     return this.padPlan
+  }
+
+  /**
+   * An accordion's grid (group-view-rules.ts): the template on the group's element and an area on each tab, the content,
+   * the count, the moon, the "+", dockview's empty space and the buttons. Written only when the view, the panes shown or the
+   * open one changed; back to tabs, every area written is cleared. No reading of the layout.
+   */
+  private paintAccordion(head: HTMLElement, els: ReadonlyMap<string, HTMLElement>, order: readonly string[], active: string | undefined, view: GroupView): void {
+    const groupEl = groupElement(this.group)
+    if (!groupEl) return
+    setTabsDirection(this.group, view === 'vertical' ? 'vertical' : 'horizontal')
+    if (view === 'tabs') {
+      if (this.accKey === '') return
+      this.accKey = ''
+      for (const el of this.accPlaced) el.style.removeProperty('grid-area')
+      this.accPlaced = []
+      groupEl.style.removeProperty('grid-template-rows')
+      groupEl.style.removeProperty('grid-template-columns')
+      return
+    }
+    const key = `${view}|${active ?? ''}|${order.join(' ')}`
+    if (key === this.accKey) return
+    this.accKey = key
+    const plan = accordionPlan(view, order, active)
+    if (groupEl.style.gridTemplateRows !== plan.rows) groupEl.style.gridTemplateRows = plan.rows
+    if (groupEl.style.gridTemplateColumns !== plan.columns) groupEl.style.gridTemplateColumns = plan.columns
+    const placed: HTMLElement[] = []
+    const place = (el: Element | null | undefined, at: string | undefined): void => {
+      if (!(el instanceof HTMLElement)) return
+      placed.push(el)
+      if (at === undefined) { el.style.removeProperty('grid-area'); return }
+      if (el.style.gridArea !== at) el.style.gridArea = at
+    }
+    for (const id of order) place(els.get(id), plan.tabs.get(id))
+    place(groupEl.querySelector(':scope > .dv-content-container'), plan.content)
+    place(this.accCount, plan.count)
+    place(this.sleep, plan.moon)
+    place(this.add, plan.add)
+    place(head.querySelector(':scope > .dv-void-container'), plan.space)
+    place(head.querySelector(':scope > .dv-right-actions-container'), plan.actions)
+    // A tab placed before and not now (it fell asleep, it left): its area goes, so it never holds a track.
+    for (const el of this.accPlaced) if (!placed.includes(el)) el.style.removeProperty('grid-area')
+    this.accPlaced = placed
+    const count = panesCount(order.length)
+    if (this.accCountText.data !== count) this.accCountText.data = count
   }
 
   /** A collapsed board: the line of what its panes ask, and the underline while one asks for attention. */

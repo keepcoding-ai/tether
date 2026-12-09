@@ -919,6 +919,41 @@ body.no-tab-close .tether-tab .close { display: none; }
 .dv-groupview.board-rail .tether-tab .text { --tab-title-max: 220px; max-width: none; max-height: var(--tab-title-max); }
 .dv-groupview.board-rail .tether-tab .close { display: none; }
 .dv-groupview.board-rail:hover { outline: 1px solid var(--accent); outline-offset: -1px; }
+/* --- an accordion (group-view-rules.ts): group-views.ts puts `gv-vertical` or `gv-horizontal` on the group's element and
+   tab-strip.ts writes the grid's template and every area. The bars are the group's own tabs, the one PaneTab each, so they
+   look as tabs do (tab.css, the `.tether-tab` rules); here only their place, their size and the "⋯" on hover. The header
+   and the tab list let their children into the group's grid (`display: contents`). A collapsed board or a rail shows its
+   strip of tabs, as always. Classes, never a :has(). --- */
+.dv-groupview:is(.gv-vertical, .gv-horizontal):not(.board-collapsed, .board-rail) {
+  display: grid;
+  background: linear-gradient(var(--dv-tabs-and-actions-container-background-color), var(--dv-tabs-and-actions-container-background-color)) left top / 100% var(--dv-tabs-and-actions-container-height, 32px) no-repeat;
+}
+.dv-groupview:is(.gv-vertical, .gv-horizontal):not(.board-collapsed, .board-rail) > .dv-tabs-and-actions-container,
+.dv-groupview:is(.gv-vertical, .gv-horizontal):not(.board-collapsed, .board-rail) > .dv-tabs-and-actions-container > .dv-scrollable,
+.dv-groupview:is(.gv-vertical, .gv-horizontal):not(.board-collapsed, .board-rail) > .dv-tabs-and-actions-container .dv-tabs-container { display: contents; }
+.dv-groupview:is(.gv-vertical, .gv-horizontal):not(.board-collapsed, .board-rail) > .dv-tabs-and-actions-container > :is(.dv-pre-actions-container, .dv-left-actions-container, .tab-more:not(.tab-sleep), .board-peek),
+.dv-groupview:is(.gv-vertical, .gv-horizontal):not(.board-collapsed, .board-rail) > .dv-tabs-and-actions-container .dv-scrollbar { display: none; }
+.dv-groupview:is(.gv-vertical, .gv-horizontal):not(.board-collapsed, .board-rail) > .dv-tabs-and-actions-container > :is(.tab-sleep, .tab-act.add, .acc-count) { align-self: center; }
+.dv-groupview:is(.gv-vertical, .gv-horizontal):not(.board-collapsed, .board-rail) > .dv-content-container { min-width: 0; min-height: 0; }
+.dv-groupview:is(.gv-vertical, .gv-horizontal):not(.board-collapsed, .board-rail) .dv-tabs-container > .dv-tab { overflow: hidden; font-size: 12px; }
+.acc-count { display: none; }
+.dv-groupview.gv-vertical:not(.board-collapsed, .board-rail) .acc-count { display: inline; padding: 0 6px 0 10px; font-size: 12px; color: var(--fg-dim); white-space: nowrap; }
+/* Vertical: bars 24 px tall, the open one marked on its left edge. dockview writes a vertical tab list sideways: not here. */
+.dv-groupview.gv-vertical:not(.board-collapsed, .board-rail) .dv-tabs-container { writing-mode: horizontal-tb; }
+.dv-theme-tether .dv-groupview.gv-vertical:not(.board-collapsed, .board-rail) .dv-tabs-container > .dv-tab { min-width: 0; height: 24px; box-shadow: inset 0 1px 0 var(--border); }
+.dv-groupview.gv-vertical:not(.board-collapsed, .board-rail) .dv-tabs-container > .dv-tab.dv-active-tab { background-position: left top; background-size: 2px 100%; }
+.dv-groupview.gv-vertical:not(.board-collapsed, .board-rail) .tether-tab { min-width: 0; height: 24px; gap: 5px; padding: 0 6px 0 10px; }
+.dv-groupview.gv-vertical:not(.board-collapsed, .board-rail) .tether-tab .text { max-width: none; }
+/* Horizontal: the closed bars are 24 px columns, the pane standing up; the open pane's tab heads its column. */
+.dv-theme-tether .dv-groupview.gv-horizontal:not(.board-collapsed, .board-rail) .dv-tabs-container > .dv-tab:not(.dv-active-tab) { writing-mode: vertical-rl; min-width: 0; width: 24px; box-shadow: inset 1px 0 0 var(--border); }
+.dv-groupview.gv-horizontal:not(.board-collapsed, .board-rail) .dv-tab:not(.dv-active-tab) .tether-tab { min-width: 0; padding: 8px 0; gap: 6px; }
+.dv-groupview.gv-horizontal:not(.board-collapsed, .board-rail) .dv-tab:not(.dv-active-tab) .tether-tab .text { --tab-title-max: 220px; max-width: none; max-height: var(--tab-title-max); }
+/* The bar's "⋯" (pane-tab.ts): only on an accordion, on hover or on the open bar. */
+.tether-tab .tab-menu { display: none; }
+.dv-groupview:is(.gv-vertical, .gv-horizontal):not(.board-collapsed, .board-rail) .tether-tab .tab-menu { display: inline-flex; flex: none; padding: 1px; border: 0; border-radius: 3px; background: none; color: var(--fg-dim); line-height: 0; visibility: hidden; }
+.dv-groupview:is(.gv-vertical, .gv-horizontal):not(.board-collapsed, .board-rail) .tether-tab .tab-menu .ph { width: 13px; height: 13px; }
+.dv-groupview:is(.gv-vertical, .gv-horizontal):not(.board-collapsed, .board-rail) .tether-tab .tab-menu:hover { background: var(--bg-hover-2); color: var(--fg); }
+.dv-groupview:is(.gv-vertical, .gv-horizontal):not(.board-collapsed, .board-rail) :is(.dv-active-tab .tether-tab, .tether-tab:hover) .tab-menu, .dv-groupview:is(.gv-vertical, .gv-horizontal):not(.board-collapsed, .board-rail) .tether-tab .tab-menu:focus-visible { visibility: inherit; }
 :is(#ctx-menu, #app-menu) li.hd { padding: 6px 10px 6px; font-size: 11px; font-weight: 600; color: var(--fg-dim); cursor: default; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :is(#ctx-menu, #app-menu) li.hd:hover { background: none; }
 :is(#ctx-menu, #app-menu) li.sep { height: 1px; padding: 0; margin: 4px 2px; background: var(--border); cursor: default; }
