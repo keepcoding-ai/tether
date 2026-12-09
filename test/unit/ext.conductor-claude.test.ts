@@ -310,6 +310,25 @@ describe('conductor-claude: the acts', () => {
     assert.deepEqual(sim.writes, [`${PS}${line}${PE}`, '\r'])
   })
 
+  test('an unreadable box says why: the failed check and the outline of the screen, with no text in it', async () => {
+    const rule = '─'.repeat(50)
+    const screen = ['segredo do usuario', '', rule, '  sem a marca de prompt', '', rule, '  ⏵⏵ auto mode on']
+    const seen = readClaudeScreen(screen, undefined, 50)
+    assert.equal(seen.boxText, undefined)
+    assert.deepEqual(seen.unreadable, { code: 'rule-without-prompt', shape: '50x7; rules@[2,5]; prompt@[]; tail=o_RI_RI' })
+    assert.doesNotMatch(JSON.stringify(seen.unreadable), /segredo|prompt de|auto mode/)
+    assert.equal(readClaudeScreen(['hello'], undefined, 50).unreadable?.code, 'no-rule')
+    assert.equal(readClaudeScreen(['❯ x', 'y'], undefined, 50).unreadable?.code, 'prompt-without-top-rule')
+    assert.equal(readClaudeScreen([rule, '❯ x', 'fora', rule], undefined, 50).unreadable?.code, 'row-not-indented')
+    assert.equal(readClaudeScreen(['', ''], undefined, 50).unreadable?.code, 'blank-screen')
+    assert.equal(readClaudeScreen([rule, '❯', rule], undefined, 50).unreadable, undefined)
+    // The log line of the submit carries it; the reason of the result stays `unreadable`.
+    const { ctx, logs } = (() => { const f = fakeCtx([IDLE]); const logs: string[] = []; f.ctx.log = (m) => { logs.push(m) }; return { ctx: f.ctx, logs } })()
+    ctx.screen = async (): Promise<ScreenText> => ({ screen, history: [], cols: 50, rows: 7, end: 0 })
+    assert.deepEqual(await submitLine(ctx, 'oi', FAST), { submitted: false, reason: 'unreadable', dirty: false })
+    assert.deepEqual(logs, ['submit: não enviado (unreadable: rule-without-prompt; 50x7; rules@[2,5]; prompt@[]; tail=o_RI_RI) — próximo passo: read_screen desta guia'])
+  })
+
   test('submitLine at 57 columns: a compact line with a long path is echoed and goes (was `not-echoed` with the box clean)', async () => {
     // The box after the paste is the capture of Claude Code 2.1.339 at 57 columns (see the boxText test of the same day).
     const line = '/compact Also retain the information in C:/atrium/mind/effort/on/tether-desempenho-da-telaa/acordar.md. Keep the milestones and the decisions.'
