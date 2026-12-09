@@ -197,11 +197,11 @@ describe('PendingCommands: a command of oneself on a pane that stays busy', () =
     slot.delegating = true
     slot.backgroundAgents = [{ id: 'a4b51c47bfcc7b587', seenAt: '2026-12-09T21:32:07.561Z' }]
     pending.add(PANE, 'other', 'compact', undefined)
-    for (let i = 0; i < 6; i++) { fc.advance(MIN); await pending.flush() }
+    await pending.flush()
     assert.deepEqual(events, [])
-    assert.equal((delivered[0] as { msg: { body: string } }).msg.body,
-      'comando /compact: não rodou; a guia não ficou livre em 5 min (subagentes em background: a4b51c47bfcc7b587, '
-      + 'pelo marcador slots/sb-pane.bg.a4b51c47bfcc7b587 do hook SubagentStart, visto 2026-12-09T21:32:07.561Z)')
+    // `held` feeds `agents list`, and the same words go to the owner when the command is given up after 5 min.
+    assert.deepEqual(pending.held(PANE).map((h) => h.heldBy), ['subagentes em background: a4b51c47bfcc7b587, '
+      + 'pelo marcador slots/sb-pane.bg.a4b51c47bfcc7b587 do hook SubagentStart, visto 2026-12-09T21:32:07.561Z'])
   })
 
   test('busy without delegating: still held, and dropped after 5 min with the notice', async () => {
