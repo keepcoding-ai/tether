@@ -1,6 +1,7 @@
 // The Claude conductor (C1), unit: the screens of the sonda of 21/11 (Claude Code 2.1.330) through `detect`, and the acts against a fake
 // context that records what is written (the gate's side is the daemon's, proven in the E2E). No process, no daemon, no LLM.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { claudeConductor, sendPlan, submitLine, SUBMIT_TIMING, type Submitted } from '../../extensions/conductor-claude/conductor.ts'
 import { manifest } from '../../extensions/conductor-claude/daemon.ts'
@@ -322,6 +323,28 @@ describe('conductor-claude: the acts', () => {
         writes.push(data)
         if (data === `${PS}${line}${PE}`) box = rows
         else if (data === '\r' || data.startsWith(CLR)) box = ['❯\u00a0']
+      }
+    }
+    assert.deepEqual(await submitLine(ctx, line, FAST), { submitted: true })
+    assert.deepEqual(writes, [`${PS}${line}${PE}`, '\r'])
+  })
+
+  test('submitLine in a short pane: a cut box (`↑ N more`, no `❯` row) shows the line by its tail, and the Enter goes (was `not-echoed`)', async () => {
+    // Capture of Claude Code 2.1.340 at 49x14: the boot screen (empty box) and the box after the paste (its tail only).
+    const shots = JSON.parse(readFileSync(new URL('../fixtures/screen/claude-box-cut-49x14.json', import.meta.url), 'utf8')) as { label: string; cols: number; rows: number; screen: string[]; ghost: boolean[] }[]
+    const boot = shots.find((x) => x.label === 'boot')!
+    const cut = shots.find((x) => x.label === 'L1')!
+    assert.deepEqual(readClaudeScreen(cut.screen, cut.ghost).kind, 'idle')
+    const line = '/compact Also retain the information in C:/atrium/.tmp/context-tether-god.md. Read mind/effort/on/mesa-tether/wake.md in full on waking.'
+    let shown = boot
+    const writes: string[] = []
+    const { ctx } = fakeCtx([IDLE])
+    ctx.screen = async (): Promise<ScreenText> => ({ screen: shown.screen, history: [], cols: shown.cols, rows: shown.rows, end: 0, ghost: shown.ghost } as ScreenText)
+    ctx.write = async (chunks) => {
+      for (const { data } of chunks) {
+        writes.push(data)
+        if (data.startsWith(PS)) shown = cut
+        else if (data === '\r') shown = boot
       }
     }
     assert.deepEqual(await submitLine(ctx, line, FAST), { submitted: true })

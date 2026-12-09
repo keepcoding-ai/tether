@@ -29,8 +29,8 @@ export interface ParsedOption {
 }
 
 export type Seen =
-  | { kind: 'permission' | 'question' | 'dialog'; card: DetectedCard; options: ParsedOption[]; boxText?: undefined }
-  | { kind: 'busy' | 'idle' | 'interrupted' | 'unknown'; boxText?: string }
+  | { kind: 'permission' | 'question' | 'dialog'; card: DetectedCard; options: ParsedOption[]; boxText?: undefined; boxCut?: undefined }
+  | { kind: 'busy' | 'idle' | 'interrupted' | 'unknown'; boxText?: string; boxCut?: number }
 
 const RULE = /^\s*─{10,}\s*$/
 /** The box's top rule of a named session: the title rides near its right end (`─────… stacking-input ─`, 2.1.337, 06/12). */
@@ -112,7 +112,9 @@ function cardOf(rows: readonly string[], footer: number): Seen | undefined {
   return { kind, card: { title, text: lines.join('\n'), options: shown }, options }
 }
 
-interface Box { top: number; text: string }
+/** `cut`: the rows hidden above a box a short pane scrolled (its top rule reads `↑ N more`); `text` is then only the tail. */
+interface Box { top: number; text: string; cut?: number }
+const CUT_RULE = /^\s*─+ ↑ (\d+) more ─+\s*$/
 
 /** The prompt box near the bottom: its top rule and its text; undefined when the rows there are not a box. */
 function boxOf(rows: readonly string[], last: number, ghost?: readonly boolean[]): Box | undefined {
@@ -129,6 +131,15 @@ function boxOf(rows: readonly string[], last: number, ghost?: readonly boolean[]
       break
     }
     if (!row.startsWith('  ') && !isBlank(row)) break
+  }
+  // A short pane shows only the tail of a tall box: no `❯` row, and the top rule says how many rows are above.
+  let cut: number | undefined
+  if (top < 0) {
+    for (let i = bottom - 1; i >= 0; i--) {
+      const m = CUT_RULE.exec(rows[i]!)
+      if (m) { top = i; cut = Number(m[1]); break }
+      if (!rows[i]!.startsWith('  ') && !isBlank(rows[i]!)) break
+    }
   }
   if (top < 0) return undefined
   const width = rows[bottom]!.trim().length - 4
@@ -147,14 +158,14 @@ function boxOf(rows: readonly string[], last: number, ghost?: readonly boolean[]
       text += `\n${line}`
     }
   }
-  if (lines.length === 1 && PLACEHOLDER.test(text)) text = ''
+  if (lines.length === 1 && cut === undefined && PLACEHOLDER.test(text)) text = ''
   // A suggestion Claude shows faint after the mark is not typed: every row of the box is ghost.
   if (ghost && ghost.length > 0) {
     let all = true
     for (let i = top + 1; i < bottom; i++) if (!isBlank(rows[i]!) && ghost[i] !== true) { all = false; break }
     if (all && text !== '') text = ''
   }
-  return { top, text }
+  return cut === undefined ? { top, text } : { top, text, cut }
 }
 
 /** What the screen shows now. `screen` is `ScreenText.screen`: the rows of the terminal as the person sees them; `ghost` is `ScreenText.ghost`, which
@@ -174,19 +185,24 @@ export function readClaudeScreen(screen: readonly string[], ghost?: readonly boo
   // The prompt box: a `❯` row (and its continuation rows) between two full-width rules, near the bottom.
   const box = boxOf(rows, last, ghost)
   const tail = rows.slice(Math.max(0, last - 5), last + 1)
-  if (tail.some((l) => BUSY.test(l))) return box ? { kind: 'busy', boxText: box.text } : { kind: 'busy' }
+  if (tail.some((l) => BUSY.test(l))) return box ? { kind: 'busy', boxText: box.text, ...(box.cut !== undefined ? { boxCut: box.cut } : {}) } : { kind: 'busy' }
   if (!box) return { kind: 'unknown' }
   let above = box.top - 1
   while (above >= 0 && isBlank(rows[above]!)) above--
-  if (above >= 0 && INTERRUPTED.test(rows[above]!)) return { kind: 'interrupted', boxText: box.text }
-  return { kind: 'idle', boxText: box.text }
+  if (above >= 0 && INTERRUPTED.test(rows[above]!)) return { kind: 'interrupted', boxText: box.text, ...(box.cut !== undefined ? { boxCut: box.cut } : {}) }
+  return { kind: 'idle', boxText: box.text, ...(box.cut !== undefined ? { boxCut: box.cut } : {}) }
 }
 
 /**
  * Whether the box shows `line` (one line, no newline): equal, or equal but for the spaces, since a full row ending a word
  * followed by a word longer than the row reads as one word split hard. A box with a newline in it never shows a line.
  */
-export function sameLine(box: string | undefined, line: string): boolean {
+export function sameLine(box: string | undefined, line: string, cut?: number): boolean {
+  // A cut box shows only its tail: it shows the line when the tail, without whitespace, is the end of the line.
+  if (cut !== undefined) {
+    const seen = box?.replace(/\s/g, '') ?? ''
+    return seen !== '' && line.replace(/\s/g, '').endsWith(seen)
+  }
   if (box === undefined || box.includes('\n')) return false
   return box === line || box.replace(/ /g, '') === line.replace(/ /g, '')
 }
