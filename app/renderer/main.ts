@@ -70,7 +70,8 @@ import { openPinMenu, setPinMenuHost } from './pin-menu.ts'
 import { menuCatalog, menuTree, stripBySide, type CloseKind, type RowMarks, type TreeStripPin } from './menu-tree.ts'
 import { noteSurface, openQuickActionsScreen } from './surface-catalog.ts'
 import { groupedPaneMenu, groupedTabMenu, withSubmenuBeforeLast, type PaneMenuOps, type TabMenuGroup, type TabMenuOps } from './tab-menu-groups.ts'
-import type { SearchTab } from './session-search-rules.ts'
+import { endedLabel, type SearchTab } from './session-search-rules.ts'
+import { sessionStateOf } from '../../src/daemon/sessions-vocab.ts'
 import { setupSessionSearch, type SessionSearch } from './session-search.ts'
 import { ICON_NAMES, icon, KIND_ICON, type IconName } from './icons.ts'
 import { bindChosenHue, hueOf } from './agent-hue.ts'
@@ -1944,8 +1945,20 @@ function findPanel(slotId: string): IDockviewPanel | undefined {
  * slot's as its tab shows it) and the extra text its type offers (a browser's URL, a note's or preview's file).
  */
 function searchableTabs(): SearchTab[] {
-  const saved = savedFrameTabs().map(p => ({ id: p.id, title: p.title, extra: p.url ?? p.file }))
-  return [...liveSearchableTabs(), ...saved]
+  const savedPanes = savedFrameTabs()
+  const saved = savedPanes.map(p => ({ id: p.id, title: p.title, extra: p.url ?? p.file }))
+  const live = liveSearchableTabs()
+  return [...live, ...saved, ...endedSearchableTabs(new Set([...live, ...saved].map(t => t.id)))]
+}
+
+/** Ended sessions with no open pane (not in a desk, the drawer, a pad or a saved frame): listed by the search, never opened. */
+function endedSearchableTabs(open: ReadonlySet<string>): SearchTab[] {
+  const out: SearchTab[] = []
+  for (const s of slots.values()) {
+    if (open.has(s.slotId) || sessionStateOf(s) !== 'ended') continue
+    out.push({ id: s.slotId, title: endedLabel(s, agentNames.lastSeen(s.slotId)), ended: true, listOnly: true })
+  }
+  return out
 }
 
 /** The panes kept in pad frames whose view was never mounted (only the saved layout knows them). */
@@ -1983,7 +1996,7 @@ function liveSearchableTabs(): SearchTab[] {
     const type = liveTypeOf(paneTypes, p.id)
     let extra: string | undefined
     try { extra = type?.searchTextOf?.(p.id) ?? type?.fileOf?.(p.id) } catch (err) { console.error('searchTextOf', err) }
-    return { id: p.id, title: slot ? panelTitle(slot) : (p.title ?? ''), extra }
+    return { id: p.id, title: slot ? panelTitle(slot) : (p.title ?? ''), extra, ...(slot && sessionStateOf(slot) === 'ended' ? { ended: true as const } : {}) }
   })
 }
 

@@ -3,7 +3,7 @@
 // every kind and place under it, Enter or a click jumps to one. The ranking is session-search-rules.ts; main.ts feeds
 // the tabs, snapshotted when the box gains focus (keystrokes filter the snapshot), and does the jump.
 import { highlightRuns } from './fuzzy.ts'
-import { moveSelection, searchTabs, type SearchHit, type SearchTab } from './session-search-rules.ts'
+import { activationOf, moveSelection, searchTabs, type SearchHit, type SearchTab } from './session-search-rules.ts'
 
 export interface SessionSearchHost {
   /** Every tab (desks, drawer, pads), in the desks' order. */
@@ -63,7 +63,9 @@ export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): 
       }
       const place = document.createElement('span')
       place.className = 'ss-place'
-      place.textContent = host.placeOf(h.id) ?? ''
+      const where = host.placeOf(h.id)
+      place.textContent = h.ended ? (where ? `${where} · encerrada` : 'encerrada') : where ?? ''
+      if (h.ended) row.classList.add('ended')
       row.append(title, place)
       // mousedown, not click: the input's blur would close the list before the click lands.
       row.addEventListener('mousedown', e => { e.preventDefault(); go(i) })
@@ -105,6 +107,12 @@ export function setupSessionSearch(wrap: HTMLElement, host: SessionSearchHost): 
   const go = (i: number): void => {
     const h = hits[i]
     if (!h) return
+    // An ended session with no pane is only listed: the row shows its id (to copy, to ask for it) and nothing else happens.
+    if (activationOf(h) === 'show-id') {
+      const place = rows[i]?.querySelector<HTMLElement>('.ss-place')
+      if (place) { place.textContent = `encerrada · ${h.id}`; rows[i]!.title = `Sessão encerrada: ${h.id}` }
+      return
+    }
     clear()
     input.blur()
     host.jump(h.id)
