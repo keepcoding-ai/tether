@@ -13,6 +13,7 @@ import { createServer, type Server, type Socket } from 'node:net'
 import { isAbsolute, join } from 'node:path'
 import { AttentionState, IDLE_MS, attentionOptions, parseAttentionReport, parseSoulReports, type SoulReport } from './attention.ts'
 import { memoryChanged, sampleProcessTable, systemMemory, treeBytes } from './memory.ts'
+import { ageDeadline, describeAge } from './stop-guard.ts'
 import '../agents/load.ts'
 import { agentChoices, agentRegistry, isAgentName } from '../agents/registry.ts'
 import { shellAdapter } from '../agents/shell.ts'
@@ -339,6 +340,8 @@ interface Slot {
   launching?: Promise<void>
   /** ISO time of the last spawn; a start event at/after it confirms the agent is up. */
   spawnedAt?: string
+  /** Epoch ms at which this run's process was seen to exist (pid known): the young-agent guard counts age from here. */
+  aliveSince?: number
   readyTimer?: NodeJS.Timeout
   /** The choice the queued start was asked with (status 'queued' only). */
   queuedChoice?: 'resume' | 'new'
@@ -1893,6 +1896,7 @@ class DaemonImpl implements Daemon {
       this.saveMeta(meta)
     }
     slot.spawnedAt = new Date().toISOString()
+    slot.aliveSince = undefined
     slot.runUnsafe = isUnsafe(plan.args)
     slot.sizeUnknown = undefined // a pty spawned here has the slot's size
     slot.repaintAskedAt = undefined
@@ -1950,10 +1954,13 @@ class DaemonImpl implements Daemon {
     }
     const spawned = mine
     const what = `${meta.agent}${hosted ? ', host' : ''}${resume ? ', resume ' + resume.sessionId : ''}`
-    if (spawned.pid !== undefined) this.log(`slot ${meta.slotId}: spawned pid ${spawned.pid} (${what})`)
-    else {
+    if (spawned.pid !== undefined) {
+      slot.aliveSince = Date.now()
+      this.log(`slot ${meta.slotId}: spawned pid ${spawned.pid} (${what})`)
+    } else {
       // Windows in process: the pid arrives once ConPTY created the process; clients hear it in a fresh state.
       void spawned.pidReady.then((pid) => {
+        if (pid !== undefined && slot.pty === spawned) slot.aliveSince = Date.now()
         this.log(pid !== undefined ? `slot ${meta.slotId}: spawned pid ${pid} (${what})` : `slot ${meta.slotId}: ended before its process existed (${what})`)
         if (pid !== undefined && slot.pty === spawned && !spawned.exit) this.broadcastState(slot)
       })
@@ -2152,19 +2159,19 @@ class DaemonImpl implements Daemon {
    */
   private async awaitKillable(slot: Slot, pty: PtyHandle, onWait?: () => void): Promise<void> {
     if (!this.guardsAge(slot)) return
-    const ageDeadline = (slot.spawnedAt ? Date.parse(slot.spawnedAt) : 0) + this.minAgentAgeMs
+    const deadline = () => ageDeadline(slot, this.minAgentAgeMs) // re-read: the pid may arrive (Windows) while it waits
     const cap = Date.now() + this.killWaitCapMs
     let waiting = false
     while (slot.pty === pty && !pty.exit) {
       const now = Date.now()
-      if (now >= ageDeadline && this.reportedThisRun(slot)) return
+      if (now >= deadline() && this.reportedThisRun(slot)) return
       if (now >= cap) {
         this.log(`slot ${slot.meta.slotId}: pid ${pty.pid ?? '?'} still not safe to kill after ${this.killWaitCapMs} ms; killing anyway`)
         return
       }
       if (!waiting) {
         waiting = true
-        this.log(`slot ${slot.meta.slotId}: pid ${pty.pid ?? '?'} is too young to kill (${now - (ageDeadline - this.minAgentAgeMs)} ms, ${slot.status}); waiting`)
+        this.log(`slot ${slot.meta.slotId}: pid ${pty.pid ?? '?'} is too young to kill (${describeAge(slot, this.minAgentAgeMs, now)}, ${slot.status}); waiting`)
         onWait?.()
       }
       await new Promise((r) => setTimeout(r, 250))
