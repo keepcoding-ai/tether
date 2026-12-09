@@ -13,3 +13,6 @@ test/e2e/artifacts/
 
 .tmp/
 test-results/
+
+# The macOS computer use executor is built from executor-mac/main.swift (npm run computer:mac:build, or on first use in dev).
+extensions/computer/executor-mac/build/

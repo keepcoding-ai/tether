@@ -25,6 +25,7 @@
     "browser:vendor": "node extensions/browser/vendor.mjs",
     "for-agents:vendor": "node extensions/for-agents/vendor.mjs",
     "app:build": "node app/build.mjs",
+    "computer:mac:build": "node extensions/computer/executor-mac/build.ts",
     "app:install": "node app/install.mjs install",
     "app:uninstall": "node app/install.mjs uninstall",
     "dist": "node app/build.mjs && electron-builder --win --x64 --config electron-builder.yml",
