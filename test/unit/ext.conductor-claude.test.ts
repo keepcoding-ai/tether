@@ -358,6 +358,16 @@ describe('conductor-claude: the acts', () => {
     assert.deepEqual(readClaudeScreen(shot!.screen, shot!.ghost), { kind: 'idle', boxText: '' })
   })
 
+  test('a box cut at the bottom of a short pane (no bottom rule, no footer) is found and reads empty (was `unreadable`)', () => {
+    // Capture of Claude Code 2.1.340 at 50x7 and 50x6 with --dangerously-skip-permissions: the screen ends on the `❯` row,
+    // under the top rule; Claude draws neither the bottom rule nor the footer. The `❯` row is a faint suggestion, the dim
+    // placeholder `Try "…"`, or empty: none of it is typed text.
+    for (const name of ['claude-short-pane-50x7.json', 'claude-short-pane-50x6.json']) {
+      const shots = JSON.parse(readFileSync(new URL(`../fixtures/screen/${name}`, import.meta.url), 'utf8')) as { label: string; screen: string[]; ghost: boolean[] }[]
+      for (const s of shots) assert.deepEqual(readClaudeScreen(s.screen, s.ghost), { kind: 'idle', boxText: '' }, `${name} ${s.label}`)
+    }
+  })
+
   test('submit: a leftover of the tether in the box is cleared first, one row per Ctrl+E Ctrl+U; never Ctrl+C or Esc', async () => {
     const f = boxSim({ box: 'old\nleftover' })
     assert.deepEqual(await submitLine(f.ctx, '/compact', FAST), { submitted: true })
