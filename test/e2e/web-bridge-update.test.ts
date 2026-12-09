@@ -70,6 +70,9 @@ function findChromium(): string | undefined {
   const candidates = [process.env.CHROME_PATH, chromium.executablePath(), 'C:/atrium/.tmp/atrium-browser-e7a/golden/browsers/chromium-1243/chrome-win64/chrome.exe']
   return candidates.find((c): c is string => !!c && existsSync(c))
 }
+/** Environment gate: without a Chromium that allows --load-extension the test is skipped before the app or tetherd start. */
+const skipNoChromium: string | false = findChromium() ? false : 'Chromium com --load-extension ausente: defina CHROME_PATH ou instale o Chromium do Playwright para rodar este teste'
+
 
 /** The guide's step 1, done the way chrome://extensions does it: an unpacked extension survives a reload only in developer mode. */
 async function developerModeOn(context: BrowserContext): Promise<void> {
@@ -111,9 +114,8 @@ function olderVendor(dir: string): BuildInfo {
   return info
 }
 
-test('an installed older build is updated in place at tetherd start, the daemon is restarted, and the extension reconnects before and after its reload', { timeout: 240_000 }, async () => {
-  const chromePath = findChromium()
-  assert.ok(chromePath, 'a Chromium that allows --load-extension: CHROME_PATH, the Playwright one, or the golden copy of the bridge tests')
+test('an installed older build is updated in place at tetherd start, the daemon is restarted, and the extension reconnects before and after its reload', { timeout: 240_000, skip: skipNoChromium }, async () => {
+  const chromePath = findChromium()!
   const home = mkdtempSync(join(tmpdir(), 'tether-wb-update-'))
   const oldVendor = mkdtempSync(join(tmpdir(), 'tether-wb-oldvendor-'))
   const profile = mkdtempSync(join(tmpdir(), 'tether-wb-update-profile-'))
