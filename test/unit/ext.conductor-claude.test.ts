@@ -351,6 +351,13 @@ describe('conductor-claude: the acts', () => {
     assert.deepEqual(writes, [`${PS}${line}${PE}`, '\r'])
   })
 
+  test('the box above a list of background agents is found: the list under it pushes the bottom rule past the last 8 rows (was `unreadable`)', () => {
+    // Capture of Claude Code 2.1.340 at 120x30: 8 background subagents and 9 shells; under the box the footer, a blank row,
+    // `● main`, five agent rows and `↓ 3 more`; the box shows a faint suggestion (ghost), which is not typed text.
+    const [shot] = JSON.parse(readFileSync(new URL('../fixtures/screen/claude-bg-tasks-120x30.json', import.meta.url), 'utf8')) as { cols: number; rows: number; screen: string[]; ghost: boolean[] }[]
+    assert.deepEqual(readClaudeScreen(shot!.screen, shot!.ghost), { kind: 'idle', boxText: '' })
+  })
+
   test('submit: a leftover of the tether in the box is cleared first, one row per Ctrl+E Ctrl+U; never Ctrl+C or Esc', async () => {
     const f = boxSim({ box: 'old\nleftover' })
     assert.deepEqual(await submitLine(f.ctx, '/compact', FAST), { submitted: true })
