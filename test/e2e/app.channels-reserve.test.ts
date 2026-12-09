@@ -1,10 +1,10 @@
 // E2E of the reserved conversation in the channel pane (canais-surdo, step 5): a tetherd in this process on a private home and
 // pipe, two fake `claude` agents (test/fixtures/channels/agent.cjs, no LLM), the real app on the same pipe, hidden window.
 //   1. the bar has "Conversa reservada"; it opens the choice of who hears, nobody ticked;
-//   2. ticking one agent and "Iniciar" starts it: the band in the header and over the box say who hears, the button goes, and
+//   2. ticking one agent and "Iniciar" starts it: the band in the header and over the box say who hears, the lock stays but is disabled, and
 //      the one left out wears "surdo";
 //   3. a speech said meanwhile wears the discreet mark "reservada";
-//   4. "Encerrar" ends it: both bands go and the button comes back.
+//   4. "Encerrar" ends it: both bands go and the lock is enabled again.
 // Run alone: node --test --test-concurrency=1 test/e2e/app.channels-reserve.test.ts   (the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -133,7 +133,7 @@ test('channel pane: start a reserved conversation, its bands and mark, and end i
     assert.match(await band.innerText(), /Conversa reservada: só você e conferente ouvem/)
     const sayBand = pane.locator('.ch-say-reserved')
     await sayBand.waitFor({ state: 'visible' })
-    await btn.waitFor({ state: 'hidden' })
+    await pane.locator('.ch-head .ch-reserve-btn:disabled').waitFor({ state: 'visible' })
     await box.waitFor({ state: 'detached' })
     const rowB = pane.locator(`.ch-mrow[data-member="${b}"]`)
     await rowB.locator('.ch-deaf-chip').first().waitFor({ state: 'attached' })
@@ -154,7 +154,7 @@ test('channel pane: start a reserved conversation, its bands and mark, and end i
     await waitUntil(() => ch.store.get(hz)!.reserved === undefined, 10_000, 'ended')
     await band.waitFor({ state: 'hidden' })
     await sayBand.waitFor({ state: 'hidden' })
-    await btn.waitFor({ state: 'visible' })
+    await pane.locator('.ch-head .ch-reserve-btn:enabled').waitFor({ state: 'visible' })
     await rowB.locator('.ch-deaf-chip').first().waitFor({ state: 'detached' })
   } finally {
     contribution.channels = savedChannels

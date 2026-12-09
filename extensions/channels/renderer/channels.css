@@ -16,6 +16,9 @@
 .ch-act.ch-primary { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-weight: 600; margin-right: 4px; }
 .ch-act.ch-primary:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--accent); }
 .ch-act.ch-primary.labeled { padding: 0 9px 0 7px; }
+/* The add's place (join and reopen): one width per mode, labeled or not, so what sits beside it keeps its place. */
+.ch-act.ch-primary { box-sizing: border-box; width: 128px; overflow: hidden; }
+.ch-pane.narrow .ch-act.ch-primary { width: 28px; }
 .ch-primary .ch-lbl { display: none; white-space: nowrap; }
 .ch-primary.labeled .ch-lbl { display: inline; }
 .ch-pane button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -199,6 +202,10 @@ button.ch-agent:hover { background: color-mix(in srgb, currentColor 14%, transpa
 button.ch-agent:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-dest button.ch-agent { font-weight: 500; }
 .ch-act[hidden] { display: none; }
+.ch-act:disabled { opacity: .4; cursor: default; }
+.ch-act:disabled:hover { background: none; color: var(--fg-dim); }
+/* A fixed place held with nothing to show (members with nobody listed): it keeps its width so the icons beside it stay put. */
+.ch-act.ch-held { visibility: hidden; }
 .ch-sec { display: flex; align-items: center; justify-content: space-between; }
 .ch-macts { margin-left: auto; display: inline-flex; align-items: center; gap: 1px; opacity: 0; }
 .ch-l1 .ch-emblem + .ch-macts { margin-left: 4px; }

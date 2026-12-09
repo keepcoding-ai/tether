@@ -1927,7 +1927,9 @@ export function createChannelViews(host: ChannelHost) {
       this.reserveBtn.title = RESERVE_TEXT.btnTip
       this.reserveBtn.setAttribute('aria-haspopup', 'dialog')
       this.reserveBtn.setAttribute('aria-expanded', 'false')
-      this.bar.append(this.joinBtn, this.reopenBtn, this.reserveBtn, pins, members, end, find, more)
+      // Fixed places, left to right: the dynamic one (pins) first, then the lock, the add (join and reopen share one place: never both
+      // drawn), the members, the others, the menu. The bar is right-anchored: what appears or goes at the left never moves what is right of it.
+      this.bar.append(pins, this.reserveBtn, this.joinBtn, this.reopenBtn, members, end, find, more)
       this.paintBar()
     }
 
@@ -1956,7 +1958,8 @@ export function createChannelViews(host: ChannelHost) {
       const primary: PaneSnapshot['actions']['primary'] = !known || !manages() ? 'none'
         : !this.isClosed() ? 'join'
         : this.answer!.channel.desk === undefined ? 'reopen' : 'none'
-      const labeled = primary === 'reopen' || (primary === 'join' && !this.isNarrow() && !this.noMembers())
+      // The add's place has one width per mode (CSS), the same for join and reopen, so the lock beside it never moves when the channel closes.
+      const labeled = !this.isNarrow() && (primary === 'reopen' || (primary === 'join' && !this.noMembers()))
       return { primary, labeled, more: true, toEnd: true }
     }
 
@@ -1967,10 +1970,31 @@ export function createChannelViews(host: ChannelHost) {
       if (this.reopenBtn) { this.reopenBtn.hidden = s.primary !== 'reopen'; this.reopenBtn.classList.toggle('labeled', s.labeled) }
       if (this.endBtn) this.endBtn.hidden = !s.toEnd
       if (this.moreBtn) this.moreBtn.hidden = !manages()
-      if (this.reserveBtn) this.reserveBtn.hidden = !this.mayReserve()
+      if (this.reserveBtn) this.paintReserveBtn()
       // The accent changes face when the channel closes or reopens: the focus follows it (the button that held it just went away).
       if (held && held === this.joinBtn && this.joinBtn.hidden && this.reopenBtn && !this.reopenBtn.hidden) this.reopenBtn.focus()
       else if (held && held === this.reopenBtn && this.reopenBtn.hidden && this.joinBtn && !this.joinBtn.hidden) this.joinBtn.focus()
+    }
+
+    /** The lock is always in the bar where the bar has actions; when she cannot start one it is disabled and its title says why and what to do. */
+    private paintReserveBtn(): void {
+      const b = this.reserveBtn
+      if (!b) return
+      b.hidden = !(manages() && host.actionBar !== undefined)
+      const why = this.reserveWhy()
+      b.disabled = why !== undefined
+      b.title = why === undefined ? RESERVE_TEXT.btnTip : RESERVE_TEXT.why[why]
+      if (why !== undefined && this.reserveBox) this.closeReserveBox(false)
+    }
+
+    /** Why the lock is disabled (one cause, the first that holds), or undefined when she may start a reserved conversation. */
+    private reserveWhy(): keyof typeof RESERVE_TEXT.why | undefined {
+      const a = this.answer
+      if (a === undefined) return 'loading'
+      if (a.channel.closed !== undefined) return 'closed'
+      if (a.channel.reserved !== undefined) return 'reserved'
+      if (a.members.length === 0) return 'noMembers'
+      return undefined
     }
 
     /** The person may start a reserved conversation here: the app's view (it can deafen), an open channel with members, none lasting. */
@@ -2138,7 +2162,13 @@ export function createChannelViews(host: ChannelHost) {
       // A column in another host leaves the conversation the whole width; showing it is that host's (no "Membros" button here).
       this.element.classList.toggle('members-off', !shown || this.membersHost !== undefined)
       if (this.membersBtn) {
-        this.membersBtn.hidden = this.nobodyListed() || this.membersHost !== undefined
+        // Nobody listed: the place is held, invisible and out of reach (focus, reader), so the icons at its left do not jump when somebody joins.
+        const held = this.nobodyListed() && this.membersHost === undefined
+        this.membersBtn.hidden = this.membersHost !== undefined
+        this.membersBtn.classList.toggle('ch-held', held)
+        this.membersBtn.inert = held
+        this.membersBtn.setAttribute('aria-hidden', String(held))
+        if (held) this.membersBtn.tabIndex = -1; else this.membersBtn.removeAttribute('tabindex')
         this.membersBtn.classList.toggle('on', shown)
         this.membersBtn.setAttribute('aria-pressed', String(shown))
       }
