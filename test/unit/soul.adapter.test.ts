@@ -27,7 +27,7 @@ const slot: SlotMeta = {
   v: 1,
   slotId: 'soul-1',
   agent: 'soul',
-  cwd: 'D:\\agentes\\serpente',
+  cwd: 'C:\\agents\\soul\\serpente',
   args: ['-g', '-P', 'guga@codr.studio', '--strategy', 'anthropic', '--model', 'cheap'],
   createdAt: '2026-10-29T00:00:00.000Z',
 }

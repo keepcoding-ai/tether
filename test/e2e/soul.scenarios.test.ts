@@ -7,7 +7,7 @@
 // resumes is checked by asking the model for the one word it answered before. Cheap model, one-word prompts,
 // sequential. Needs a soul that reports: TETHER_SOUL_CMD="node <soul-cli>/bin/soul" until it is installed.
 // Run: node --test test/e2e/soul.scenarios.test.ts   (E2E_LOG_DIR=<dir> keeps the PTY logs)
-import { test, before, after } from 'node:test'
+import { test as nodeTest, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -30,7 +30,11 @@ const logFile = (name: string) => (logDir ? join(logDir, `${name}-${Date.now()}.
 // ---------- the agent under test ----------
 
 /** The agent folder soul runs in (sessions are registered per folder: -c picks the last one opened here). */
-const work = resolve(process.env.E2E_SOUL_DIR ?? 'C:/agentes/serpente')
+const work = resolve(process.env.E2E_SOUL_DIR ?? 'C:/agents/soul/serpente')
+/** Without the agent folder the tests skip (not fail), before anything starts. */
+const SKIP = existsSync(work) ? false : `pasta do agente Soul ausente: ${work.replace(/\//g, '\\')} — crie-a para rodar estes testes`
+if (SKIP) console.log(`# SKIP: ${SKIP}`)
+const test = (name: string, fn: () => unknown): void => { nodeTest(name, { skip: SKIP }, fn as () => Promise<void>) }
 const PROFILE = 'guga@codr.studio'
 /** Slot args: global config, the profile, and the cheapest strategy/model. */
 const SLOT_ARGS = ['-g', '-P', PROFILE, '--strategy', 'anthropic', '--model', 'cheap']
@@ -51,11 +55,13 @@ const trees: Proc[][] = []
 const timings: Record<string, number> = {}
 
 before(async () => {
+  if (SKIP) return
   assert.ok(existsSync(work), `agent folder ${work}`)
   await suite.connect()
 })
 
 after(async () => {
+  if (SKIP) return
   try { await suite.shutdown() } finally {
     for (const t of terminals) t.dispose()
     const left = await aliveProcs(trees.flat())
