@@ -102,6 +102,9 @@ export interface ScreenshotResult {
  */
 export interface InputResult { hook: string; idleMs: number | null }
 
+/** The macOS permissions computer use needs: Screen Recording to capture, Accessibility to inject input and to tell the person's input apart. */
+export interface MacPermissions { screenRecording: boolean; accessibility: boolean }
+
 export interface DisplaysResult {
   monitors: Array<Rect & { index: number; primary: boolean; workArea: Rect; dpi: number; scale: number; logicalW: number; logicalH: number }>
   virtual: Rect
@@ -153,7 +156,8 @@ export interface ElementNode {
 
 /** The ops of the executor and their arguments (screen pixels everywhere). */
 export interface ExecOps {
-  ping: { args: Record<string, never>; result: { pong: true; protocol: number; pid: number; bootMs: number; dpi: string; hook: string } }
+  /** macOS adds `platform`, the two TCC permissions it needs and the app macOS attributes them to (`responsible`). */
+  ping: { args: Record<string, never>; result: { pong: true; protocol: number; pid: number; bootMs: number; dpi: string; hook: string; platform?: string; permissions?: MacPermissions; responsible?: string } }
   input: { args: Record<string, never>; result: InputResult }
   displays: { args: Record<string, never>; result: DisplaysResult }
   screenshot: { args: ScreenshotArgs; result: ScreenshotResult }

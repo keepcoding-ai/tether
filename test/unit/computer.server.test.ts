@@ -156,7 +156,7 @@ describe('tether-computer: the tools', () => {
   test('displays: names the system the executor runs on, in a field of its own', async () => {
     const t = setup()
     const info = textOf(await t.mcp.call('a1', 'ComputerDisplays', {})) as { platform: string }
-    assert.equal(info.platform, 'win32')
+    assert.equal(info.platform, process.platform)
   })
 
   test('legacy alias: a request with `hwnd` does the same as one with `window`', async () => {

@@ -1,12 +1,12 @@
 // The daemon's side of the computer use executor: ONE process for the whole daemon, shared by every agent.
-//   - starts at the first call (executor/executor.ps1 compiles for 1 to 2 s), closes after IDLE_MS with nothing to do (one timer, global);
+//   - starts at the first call (executor/executor.ps1 compiles for 1 to 2 s; on macOS the Swift executor may be compiled first), closes after IDLE_MS with nothing to do (one timer, global);
 //   - requests go through a FIFO queue and are sent one at a time: the executor is a single loop, so the cursor and the keyboard
 //     belong to one request at a time. The request timeout runs from the moment it is sent;
 //   - a timeout kills the process (it may be stuck on a modal dialog) and the next request starts a new one;
 //   - if the process dies, the pending requests fail with a clear error and the next request starts it again, up to
 //     MAX_FAILURES in a row (any answer resets the count); then calls fail fast until COOLDOWN_MS passes.
 // How the process is launched is injected (`launch`): see executor-launcher.ts for the PowerShell one. Nothing here runs at import time.
-import { access } from 'node:fs/promises'
+import { access, stat } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { DEFAULT_MAX_PIXELS, DEFAULT_MAX_SIDE, ShotRegistry, SHOT_CAP, type Point, type ShotGeometry } from './geometry.ts'
 import { encodeRequest, parseResponseLine, type ExecOp, type ExecOps, type ScreenshotArgs, type ScreenshotResult } from './executor-protocol.ts'
@@ -46,7 +46,7 @@ export interface ExecutorProcess {
 export type ExecutorLauncher = (script: string, handlers: ExecutorHandlers) => ExecutorProcess
 
 export interface ExecutorHostOptions {
-  /** The path of executor.ps1, resolved at every start (see resolveExecutorScript). */
+  /** What to launch (executor.ps1 on Windows, the Swift binary on macOS), resolved at every start (see resolveExecutorFor). */
   script: () => Promise<string>
   launch: ExecutorLauncher
   log?: (msg: string) => void
@@ -305,4 +305,52 @@ export async function resolveExecutorScript(opts: ResolveScriptOptions = {}): Pr
   tries.push(join(dir, 'executor', 'executor.ps1'))
   for (const p of tries) if (await exists(p)) return p
   throw new Error(`executor.ps1 not found (looked in: ${tries.join(', ')})`)
+}
+
+/** The macOS executor: its Swift source and the binary built from it, relative to this extension's folder. */
+export const MAC_EXECUTOR_SOURCE = join('executor-mac', 'main.swift')
+export const MAC_EXECUTOR_BINARY = join('executor-mac', 'build', 'tether-computer-executor')
+
+export interface ResolveMacOptions {
+  /** The folder of this extension. Default: where this module lives. */
+  dir?: string
+  /** The modification time of a file, or undefined when it is not there. */
+  mtime?: (path: string) => Promise<number | undefined>
+  /** Compiles `source` into `binary` (dev: the worktree has the source and swiftc). Without it, a missing binary is an error. */
+  build?: (source: string, binary: string) => Promise<void>
+}
+
+const mtimeOf = (p: string): Promise<number | undefined> => stat(p).then(s => s.mtimeMs, () => undefined)
+
+/**
+ * Finds the macOS executor binary: in app.asar.unpacked when the module sits inside app.asar (the packaged app ships it
+ * prebuilt), else beside this module (dev). In dev it is (re)built from main.swift when missing or older than the source.
+ * Read at call time, never at import time.
+ */
+export async function resolveMacExecutor(opts: ResolveMacOptions = {}): Promise<string> {
+  const dir = opts.dir ?? import.meta.dirname ?? '.'
+  const mtime = opts.mtime ?? mtimeOf
+  const asar = `app.asar${sep}`
+  const inAsar = dir.indexOf(asar)
+  if (inAsar >= 0) {
+    const packed = join(dir.slice(0, inAsar) + `app.asar.unpacked${sep}` + dir.slice(inAsar + asar.length), MAC_EXECUTOR_BINARY)
+    if (await mtime(packed) !== undefined) return packed
+  }
+  const binary = join(dir, MAC_EXECUTOR_BINARY), source = join(dir, MAC_EXECUTOR_SOURCE)
+  const [b, s] = await Promise.all([mtime(binary), mtime(source)])
+  if (b !== undefined && (s === undefined || b >= s)) return binary
+  if (s !== undefined && opts.build) {
+    await opts.build(source, binary)
+    return binary
+  }
+  throw new Error(b === undefined && s === undefined
+    ? `the macOS executor was not found (looked for ${binary})`
+    : `the macOS executor at ${binary} is ${b === undefined ? 'not built' : 'older than its source'}: run npm run computer:mac:build`)
+}
+
+/** What computer use launches on `platform`: executor.ps1 on Windows, the Swift binary on macOS; other systems are refused. */
+export function resolveExecutorFor(platform: NodeJS.Platform, opts: { dir?: string; build?: ResolveMacOptions['build'] } = {}): Promise<string> {
+  if (platform === 'win32') return resolveExecutorScript({ ...(opts.dir ? { dir: opts.dir } : {}) })
+  if (platform === 'darwin') return resolveMacExecutor(opts)
+  return Promise.reject(new Error(`computer use runs on Windows and macOS only (this system is ${platform})`))
 }

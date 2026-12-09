@@ -86,8 +86,11 @@ function str(a: Json, k: string, optional = false): string | undefined {
   return v
 }
 
-/** What the executor runs on: the one part of a display answer that belongs to the system (names stay neutral). */
-const EXECUTOR_PLATFORM = 'win32'
+/**
+ * What the executor runs on: the one part of a display answer that belongs to the system (names stay neutral). On macOS the
+ * screen units are points (see executor-mac/main.swift); the image contract the agent sees is the same.
+ */
+const EXECUTOR_PLATFORM: NodeJS.Platform = process.platform
 
 const WINDOW_HINT = 'use ComputerWindows to list the windows and read their ids'
 
