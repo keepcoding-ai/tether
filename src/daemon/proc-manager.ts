@@ -548,6 +548,8 @@ export class ProcManager {
       this.tellUsers(e, author, `${name} foi apagado por ${authorText(author)}${guard.force ? `, motivo: ${quoted(guard.force)}` : ''}; seu uso acabou com ele`)
       try { await this.host?.request({ t: 'forget', name }) } catch { /* the host may not know it */ }
       if (e.useTimer) clearTimeout(e.useTimer)
+      // An adopted process is no longer tracked once it leaves the board: its identity file goes (the process itself is untouched).
+      if (e.adopt) this.endExternal(e)
       this.append(e, { kind: 'forgotten', by: author })
       // Its uses end with it (a restore brings it back free).
       if (e.uses.length) { e.uses = []; this.files.writeUses(name, []) }
