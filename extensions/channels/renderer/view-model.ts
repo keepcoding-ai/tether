@@ -9,6 +9,7 @@ import { fileRef, kindOf, KIND_LABEL, sizeLabel, type FileKind } from '../attach
 import { amendOf, foldAmends, pinOf, type ReaderCursor, type Line, type LineEventType, type LineFile } from '../rules.ts'
 import type { ChannelSummary, MemberInfo, MessageReactions, PinView, PollState } from '../daemon/requests.ts'
 import { groupChannels, type GroupId } from './channel-groups.ts'
+import { compareNamed } from './names.ts'
 import { quoteOf, type Quote } from './speech-refs.ts'
 
 /** The answer of the `history` request. `polls`: the state of each poll line of the page (open, or its result). */
@@ -395,7 +396,7 @@ export function memberRows(answer: MembersAnswer, emblemOf?: EmblemReader, noDes
       fromDesk: m.by === 'desk', ...(emblem ? { emblem } : {}), noDesk,
     }
   })
-  return [...rows.filter(r => r.crown), ...rows.filter(r => !r.crown)]
+  return [...rows.filter(r => r.crown), ...rows.filter(r => !r.crown).sort(compareNamed)]
 }
 
 /** The whole sentence of a member's row for a screen reader: who, the role, "calado" when muted, how it hears ("claude · conferente, membro, calado, ouvindo"). */

@@ -3,6 +3,7 @@
 // order inside a group, and the one guard of which groups the person keeps folded. Pure: nothing runs at load, the storage is
 // touched only inside a call.
 import type { ChannelSummary } from '../daemon/requests.ts'
+import { compareNamed } from './names.ts'
 
 /** The groups, in the order they are drawn. `effort-done` is used only by the Regency (the lists built from a summary never fill it). */
 export const GROUP_IDS = ['star', 'talk', 'desk', 'effort', 'effort-done', 'closed'] as const
@@ -57,12 +58,9 @@ export interface ChannelGroup<T> {
   rows: T[]
 }
 
-// One collator for the whole app: accents and case do not tell names apart, and 2 comes before 10.
-const collator = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true })
-
 /** The order of one group: by the name shown, then by id so equal names keep a stable place. */
 export function compareFacts(a: GroupFacts, b: GroupFacts): number {
-  return collator.compare(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  return compareNamed(a, b)
 }
 
 /** The groups that have something, in the fixed order, each with its rows in order. */
