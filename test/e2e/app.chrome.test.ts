@@ -94,7 +94,14 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
 
 async function createShell(page: Page, cwd: string): Promise<void> {
   const before = await page.locator('.tether-tab').count()
-  await page.click('#btn-new')
+  // The toolbar re-plans on animation frames after a resize: let three pass. When the bar folds "Novo painel…" away on a
+  // narrow window (d58dbe54), the same command is in the ☰ menu.
+  await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => r())))))
+  if (await page.locator('#btn-new').isVisible()) await page.click('#btn-new')
+  else {
+    await page.click('#btn-menu')
+    await page.click('#app-menu li[data-command="pane.new"]')
+  }
   await page.waitForSelector('#dlg-new[open]')
   await page.fill('#dlg-new .ch-path-input', cwd)
   await page.click('#dlg-new .ch-item[data-id=\"powershell\"]')
@@ -1132,7 +1139,7 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
     for (let i = 0; i < 10; i++) await createShell(page, root)
     await page.waitForFunction(() => { const m = document.querySelector('.desk-layer:not(.inactive) .dv-tabs-and-actions-container .tab-more') as unknown as { hidden: boolean } | null; return !!m && !m.hidden })
     await sleep(400)
-    const tmore = '.desk-layer:not(.inactive) .dv-tabs-and-actions-container .tab-more'
+    const tmore = '.desk-layer:not(.inactive) .dv-tabs-and-actions-container .tab-more:not(.tab-sleep)'
     assert.equal(await attr(page, tmore, 'aria-haspopup'), 'menu')
     assert.equal(await attr(page, tmore, 'aria-expanded'), 'false')
     assert.match((await attr(page, tmore, 'aria-label')) ?? '', /abas? escondidas?/)
