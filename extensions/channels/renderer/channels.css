@@ -670,6 +670,9 @@ button.ch-opt:hover { background: var(--bg-hover); }
 /* The app's box (composer `compact`): one line that grows with its text, a "+" (files) at the left, the emoji and a round send button at the right, "Enquete" in a bar below. The remote keeps the row of buttons. */
 .ch-say.mn { gap: 6px; }
 .ch-say.mn .ch-say-to { gap: 6px; padding: 0 2px; }
+/* The pins of the box's menu (compose-menu.ts) on the "para" row, at its right: the row stays one line and the pins give way. */
+.ch-say.mn .ch-say-to.with-pins { flex-wrap: nowrap; }
+.ch-say.mn .ch-say-to > .ch-dsel { flex: none; }
 .ch-say.mn .ch-dsel { height: 22px; padding: 0 9px; border-radius: 999px; font-size: 12px; }
 .ch-say-in { display: flex; align-items: flex-end; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); }
 .ch-say-in:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }

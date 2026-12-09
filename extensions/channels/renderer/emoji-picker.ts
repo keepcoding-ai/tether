@@ -34,7 +34,7 @@ export function openEmojiPicker(host: HTMLElement, pick: (emoji: string, keep: b
     box.remove()
     closed()
   }
-  const onDown = (ev: Event): void => { if (ev.target instanceof Node && !box.contains(ev.target) && !(ev.target instanceof Element && ev.target.closest('.ch-emoji-btn'))) close() }
+  const onDown = (ev: Event): void => { if (ev.target instanceof Node && !box.contains(ev.target) && !(ev.target instanceof Element && ev.target.closest('.ch-emoji-btn, [data-action="ch-emoji"]'))) close() }
   const choose = (emoji: string, keep: boolean): void => {
     const next = pushRecent(recents, emoji)
     try { localStorage.setItem(RECENTS_KEY, JSON.stringify(next)) } catch { /* storage unavailable */ }
