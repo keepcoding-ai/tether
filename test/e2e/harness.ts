@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import type { LaunchPlan } from '../../src/agents/types.ts'
 import { watchPid, type PidWatch } from '../../src/daemon/pty.ts'
 import { identify, killOwned, type Owned } from '../kill.ts'
+import { DEV_CHANNELS_KEYS, showsDevChannels } from './startup-dialogs.ts'
 
 // ---------- Virtual screen (minimal VT100/xterm emulator, enough for ConPTY output) ----------
 
@@ -656,6 +657,19 @@ export async function awaitReady(t: Terminal): Promise<Terminal> {
   try {
     // the trust dialog's "❯ No, exit" is indented; Claude's input box has ❯ at column 0, soul's is framed ("│ ❯")
     const prompt = (s: string): boolean => { const lines = s.split('\n'); return lines.some((_, i) => t.dialect.isPrompt(lines, i)) }
+    // "WARNING: Loading development channels" (the channel flag) comes before or after the trust dialog; option 1 is
+    // preselected, so Enter accepts. Waited out until it is gone.
+    const acceptChannels = async (): Promise<void> => {
+      while (showsDevChannels(t.screen())) {
+        t.mark('dev-channels')
+        await t.quiet(500, timeout)
+        if (!showsDevChannels(t.screen())) break
+        t.write(DEV_CHANNELS_KEYS)
+        await t.waitFor(s => !showsDevChannels(s), { timeout: 5_000, what: 'development channels dialog gone' }).catch(() => {})
+      }
+    }
+    await t.waitFor(s => TRUST.test(s) || showsDevChannels(s) || prompt(s), { timeout, what: 'trust dialog or input prompt' })
+    await acceptChannels()
     await t.waitFor(s => TRUST.test(s) || prompt(s), { timeout, what: 'trust dialog or input prompt' })
     t.readyAt = Date.now()
     if (TRUST.test(t.screen())) {
@@ -672,6 +686,8 @@ export async function awaitReady(t: Terminal): Promise<Terminal> {
         if (attempt === 3) throw new Error(`trust dialog keeps resetting its selection\n--- screen ---\n${t.screen()}`)
       }
       t.write('\r')
+      await t.waitFor(s => !TRUST.test(s) && (showsDevChannels(s) || prompt(s)), { timeout, what: 'input prompt after trust' })
+      await acceptChannels()
       await t.waitFor(s => !TRUST.test(s) && prompt(s), { timeout, what: 'input prompt after trust' })
       t.readyAt = Date.now()
     }
