@@ -21,6 +21,7 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { parseSettings } from '../../app/shared/settings-file.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
+import { clickCtxItem } from './ctx-menu-helpers.ts'
 
 type Row = { root: string; path: string; name: string; level: number; kind: string; expanded: boolean; selected: boolean }
 type Snapshot = { mode: 'empty' | 'roots'; roots: { path: string; name: string; current: boolean }[]; rows: Row[] }
@@ -210,7 +211,8 @@ test('explorer 2: seguir o agente ativo; revelar no explorador; revelar automát
     await page.click('.pad.shown .xp-row[data-path$="top.md"]')
     await waitRow(page, topmd, r => r.selected, 'top.md selected by a click')
     await page.locator('.dv-tab:has-text("x.md")').first().click({ button: 'right' })
-    await page.click('#ctx-menu li:has-text("Revelar no explorador")')
+    // The entry lives in the "Pasta e link" submenu, whose header's text also holds it: click the row itself.
+    await clickCtxItem(page, 'Revelar no explorador')
     await waitRow(page, xmd, r => r.selected, 'the tab menu reveals x.md again')
 
     // ---- 4. auto-reveal: off selects nothing; on selects the focused note's file ----
