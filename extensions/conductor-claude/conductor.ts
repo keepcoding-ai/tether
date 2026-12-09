@@ -7,7 +7,7 @@
 import { slotAnswerPath } from '../../src/core/paths.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
-import { hasAll, readClaudeScreen, sameLine, shapeOf, TRUST_DIALOG, type ParsedOption, type Seen } from './screen.ts'
+import { echoGap, hasAll, readClaudeScreen, sameLine, shapeOf, TRUST_DIALOG, type ParsedOption, type Seen } from './screen.ts'
 
 export const CLAUDE_CONDUCTOR_ID = 'claude'
 
@@ -144,7 +144,8 @@ export async function submitLine(ctx: ConductorContext, line: string, t: SubmitT
     // A paste that never showed: what the box held after it (a length, never the text), the ghost rows and the screen's outline.
     if (reason === 'not-echoed' && echoed) {
       const held = echoed.seen.boxText === undefined ? 'caixa ilegível' : `caixa com ${echoed.seen.boxText.length} caractere(s) depois da colagem`
-      why = `: ${held}, esperados ${line.length}; ${echoed.ghosts} linha(s) ghost; ${shapeOf(echoed.rows, echoed.cols)}`
+      const gap = echoed.seen.boxText === undefined ? undefined : echoGap(echoed.seen.boxText, line, echoed.seen.boxCut)
+      why = `: ${held}, esperados ${line.length}${gap ? `; ${gap}` : ''}; ${echoed.ghosts} linha(s) ghost; ${shapeOf(echoed.rows, echoed.cols)}`
     }
     ctx.log(`submit: não enviado (${reason}${why}${dirty ? ', caixa suja' : ''})${why ? ' — próximo passo: read_screen desta guia' : ''}`)
     return { submitted: false, reason, dirty }
