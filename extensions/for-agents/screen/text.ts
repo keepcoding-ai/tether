@@ -42,7 +42,7 @@ export interface ScreenText {
 
 /** The first column of a box row's text: the mark and the space after it (the rows below are indented two columns too). */
 const TEXT_COL = 2
-const isBoxRow = (text: string): boolean => /^(?:[❯›]|  S)/.test(text)
+const isBoxRow = (text: string): boolean => /^(?:[❯›]|  \S)/.test(text)
 
 /** A gray the agents use for a suggestion: the bright-black of the palette, the gray ramp, or an RGB whose channels are near and mid. */
 function isGray(c: XtermCell): boolean {

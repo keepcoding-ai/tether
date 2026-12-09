@@ -116,33 +116,32 @@ function cardOf(rows: readonly string[], footer: number): Seen | undefined {
 interface Box { top: number; text: string; cut?: number }
 const CUT_RULE = /^\s*─+ ↑ (\d+) more ─+\s*$/
 
-/** The prompt box near the bottom: its top rule and its text; undefined when the rows there are not a box. */
+/** The prompt box: its top rule and its text; undefined when the rows are not a box. */
 function boxOf(rows: readonly string[], last: number, ghost?: readonly boolean[]): Box | undefined {
-  // The bottom rule is the lowest rule near the end (under it: the footer, a hint, a suggestion list).
-  let bottom = -1
-  for (let i = last; i >= Math.max(0, last - 8); i--) if (RULE.test(rows[i]!)) { bottom = i; break }
-  if (bottom < 1) return undefined
-  // The top rule: the nearest rule above whose next row is the `❯` row; every row between is that row or an indented one.
+  // The top rule: the lowest rule whose next row is the `❯` row. Under the box may come the footer and a long list (background
+  // agents, a suggestion list), so the anchor is the top, not the bottom.
   let top = -1
-  for (let i = bottom - 1; i >= 1; i--) {
-    const row = rows[i]!
-    if (row.startsWith('❯')) {
-      if (isTopRule(rows[i - 1]!)) top = i - 1
-      break
-    }
-    if (!row.startsWith('  ') && !isBlank(row)) break
-  }
-  // A short pane shows only the tail of a tall box: no `❯` row, and the top rule says how many rows are above.
   let cut: number | undefined
+  for (let i = last; i >= 1; i--) if (rows[i]!.startsWith('❯') && isTopRule(rows[i - 1]!)) { top = i - 1; break }
+  // A short pane shows only the tail of a tall box: no `❯` row, and the top rule says how many rows are above.
   if (top < 0) {
-    for (let i = bottom - 1; i >= 0; i--) {
+    for (let i = last; i >= 0; i--) {
       const m = CUT_RULE.exec(rows[i]!)
       if (m) { top = i; cut = Number(m[1]); break }
-      if (!rows[i]!.startsWith('  ') && !isBlank(rows[i]!)) break
     }
   }
   if (top < 0) return undefined
-  const width = rows[bottom]!.trim().length - 4
+  // The bottom rule: the first rule under the top; every row between is the `❯` row or an indented one. A short pane cuts the
+  // box at the bottom (no bottom rule, no footer): the screen ends inside the box, which then runs to the last row.
+  let bottom = -1
+  for (let i = top + 1; i <= last + 1; i++) {
+    if (i > last) { bottom = i; break }
+    const row = rows[i]!
+    if (RULE.test(row)) { bottom = i; break }
+    if (i === top + 1 && cut === undefined) continue
+    if (!row.startsWith('  ') && !isBlank(row)) return undefined
+  }
+  const width = (rows[bottom] ?? rows[top]!).trim().length - 4
   const lines = rows.slice(top + 1, bottom).map((r, i) => (i === 0 ? r.replace(/^❯[  ]?/, '') : r.slice(2)))
   let text = lines[0] ?? ''
   for (let i = 1; i < lines.length; i++) {

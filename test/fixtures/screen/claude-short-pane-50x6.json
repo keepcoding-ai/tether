@@ -1,0 +1,23 @@
+[
+ {
+  "label": "ghost-h6",
+  "cols": 50,
+  "rows": 6,
+  "screen": [
+   "",
+   "",
+   "✻ Cooked for 1s · done 2:59",
+   "",
+   "──────────────────────────────────────────────────",
+   "❯ sim, pode seguir com a opção 1"
+  ],
+  "ghost": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   true
+  ]
+ }
+]
