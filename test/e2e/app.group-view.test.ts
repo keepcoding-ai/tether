@@ -162,7 +162,11 @@ async function waitBars(page: Page, ids: readonly string[], axis: 'x' | 'y'): Pr
 
 async function reload(page: Page, want: string): Promise<void> {
   // The layout is saved a moment after the change.
-  await page.waitForFunction(w => JSON.stringify(window.__tether.layout().desks.map(d => d.groupViews ?? {})).includes(w) || w === 'tabs', want)
+  // Tabs are stored as an absent key: wait until no group records an accordion view.
+  await page.waitForFunction(w => {
+    const saved = JSON.stringify(window.__tether.layout().desks.map(d => d.groupViews ?? {}))
+    return w === 'tabs' ? !/vertical|horizontal/.test(saved) : saved.includes(w)
+  }, want)
   await sleep(1500)
   await page.reload()
   await page.waitForSelector('#conn.on', { timeout: 30_000 })
