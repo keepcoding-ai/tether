@@ -134,14 +134,12 @@ test('attention: a finished Claude turn badges its hidden desk, its tab and the 
     }
     await page.keyboard.press('Control+Shift+N')
     await page.waitForFunction(() => window.__tether.activeDesk() === 'desk-2')
-    for (let i = 1; ; i++) {
-      await page.evaluate(id => window.tether.notice({ t: 'input', slotId: id, data: '\r' }), id)
-      try { await waitPanel(page, id, t => busy(t) || !inputText(t).includes(prompt), { timeout: 4_000, what: 'prompt accepted' }); break } catch (e) { if (i === 3) throw e }
-    }
+    // One Enter, no resend: the hidden pane stops receiving output ~300 ms after leaving view, so acceptance is
+    // confirmed by the state tetherd reports ('done' below), never by the hidden pane's text.
+    await page.evaluate(id => window.tether.notice({ t: 'input', slotId: id, data: '\r' }), id)
 
     // ---- the turn ends while desk 1 is hidden: badge on desk 1, dot on the tab, amber tray ----
     await page.waitForFunction(id => window.__tether.slots().find(s => s.slotId === id)?.attention === 'done', id, { timeout: 120_000 })
-    assert.match(await text(page, id), /tamarindo/i)
     await page.waitForSelector('#desk-switch .seg[data-desk="desk-1"] .desk-badge.done')
     assert.equal(await page.locator('#desk-switch .seg[data-desk="desk-1"] .desk-badge').textContent(), '1')
     assert.equal(await page.locator('#desk-switch .seg[data-desk="desk-2"] .desk-badge').count(), 0)
@@ -158,6 +156,8 @@ test('attention: a finished Claude turn badges its hidden desk, its tab and the 
     await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w?.focus(); w?.webContents.focus() })
     await page.keyboard.press('Control+1')
     await page.waitForFunction(() => window.__tether.activeDesk() === 'desk-1')
+    // The pane is back in view: its buffer catches up; match the answer, not the typed prompt line.
+    await waitPanel(page, id, t => t.split('\n').some(l => /tamarindo/i.test(l) && !l.includes(prompt)), { timeout: 15_000, what: 'answer' })
     try {
       await page.waitForFunction(id => window.__tether.slots().find(s => s.slotId === id)?.attention === undefined, id, { timeout: 5_000 })
     } catch {
