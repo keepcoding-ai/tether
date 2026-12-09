@@ -20,6 +20,7 @@ import { HostClient } from '../../src/procd/client.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { Screen } from './harness.ts'
 import { pidAlive } from './daemon-driver.ts'
+import { codexMissing } from './codex-available.ts'
 
 const MAIN = resolve(import.meta.dirname, '../../src/daemon/main.ts')
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
@@ -190,7 +191,7 @@ after(async () => { for (const r of rigs) await r.teardown().catch(() => undefin
 const count = (text: string, re: RegExp): number => (text.match(re) ?? []).length
 
 
-test('C3: the Codex conductor, driven by the verbs of an owner (open, send, cards, compact, interrupt, last-answer, notices)', { timeout: 1_200_000 }, async () => {
+test('C3: the Codex conductor, driven by the verbs of an owner (open, send, cards, compact, interrupt, last-answer, notices)', { timeout: 1_200_000, skip: codexMissing() }, async () => {
   const rig = new Rig(); rigs.push(rig)
   await rig.connect()
   const client = rig.client
