@@ -156,13 +156,13 @@ test('channel bar: the fixed icons keep their place while pins, the lock and the
     await pane.locator('.ch-head .ch-reserve-btn:enabled').waitFor({ state: 'visible' })
     same(base, await places(), ['lock', 'addRight', 'members'], 'the lock came back to can')
 
-    // c. closed: the lock stays, disabled, saying "encerrado"; the add's place keeps its right edge, the members' button its place.
+    // c. closed: the lock stays, disabled, saying "encerrado", and every fixed icon keeps its place (join and reopen share one width).
     assert.ok((await ch.close(USER, hz)).ok)
     await pane.locator('.ch-head .ch-reopen').waitFor({ state: 'visible' })
     await pane.locator('.ch-head .ch-reserve-btn:disabled').waitFor({ state: 'visible' })
     const closedTip = (await lock.getAttribute('title')) ?? ''
     assert.match(closedTip, /encerrad/i, `the disabled lock's title must say the channel is closed and what to do (reopen it); got "${closedTip}"`)
-    same(base, await places(), ['addRight', 'members'], 'the channel closed (join became reopen)')
+    same(base, await places(), ['lock', 'addRight', 'members'], 'the channel closed (join became reopen: the add keeps one width)')
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})

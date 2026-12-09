@@ -1958,7 +1958,8 @@ export function createChannelViews(host: ChannelHost) {
       const primary: PaneSnapshot['actions']['primary'] = !known || !manages() ? 'none'
         : !this.isClosed() ? 'join'
         : this.answer!.channel.desk === undefined ? 'reopen' : 'none'
-      const labeled = primary === 'reopen' || (primary === 'join' && !this.isNarrow() && !this.noMembers())
+      // The add's place has one width per mode (CSS), the same for join and reopen, so the lock beside it never moves when the channel closes.
+      const labeled = !this.isNarrow() && (primary === 'reopen' || (primary === 'join' && !this.noMembers()))
       return { primary, labeled, more: true, toEnd: true }
     }
 
