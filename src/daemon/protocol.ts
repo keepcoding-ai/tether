@@ -119,6 +119,11 @@ export interface SlotState {
   /** Background subagents still running for this agent (Claude); present only when more than zero. They keep `turn` busy. */
   background?: number
   /**
+   * Who those subagents are, as the tether sees them: each marker `<slot>.bg.<id>` left by Claude's SubagentStart hook, by
+   * the subagent's id, with the marker's time (ISO). Present only with `background`.
+   */
+  backgroundAgents?: { id: string; seenAt: string }[]
+  /**
    * The agent's main turn is over and only background subagents keep `turn` busy (see `background`); present only then.
    * A command typed into the pane at this point runs normally, and the subagents survive it.
    */
