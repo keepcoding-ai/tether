@@ -368,6 +368,13 @@ describe('conductor-claude: the acts', () => {
     }
   })
 
+  test('the box of a real atrium-god screen (shells and agents under it, 50x31) reads empty (was `unknown`, /compact `unreadable`)', () => {
+    // The tether's read-screen of a live pane, text only (no cell attributes), the trailing spaces cut: the rules show 30 wide.
+    // Under the box come the model line, the footer and the list of shells and agents, so the bottom rule is past the last 8 rows.
+    const [shot] = JSON.parse(readFileSync(new URL('../fixtures/screen/claude-atrium-god-shells-50x31.json', import.meta.url), 'utf8')) as { screen: string[]; ghost: boolean[] }[]
+    assert.equal(readClaudeScreen(shot!.screen, shot!.ghost).boxText, '')
+  })
+
   test('submit: a leftover of the tether in the box is cleared first, one row per Ctrl+E Ctrl+U; never Ctrl+C or Esc', async () => {
     const f = boxSim({ box: 'old\nleftover' })
     assert.deepEqual(await submitLine(f.ctx, '/compact', FAST), { submitted: true })
