@@ -47,7 +47,9 @@ function fakeManager(channels = true): Fake {
   return { manager, acts, caps, result }
 }
 
-const afarOf = (house: RemoteHouse, f: Fake, said: string[], starWaitMs = 40): ChannelAfar =>
+type House = InstanceType<typeof RemoteHouse>
+type Afar = InstanceType<typeof ChannelAfar>
+const afarOf = (house: House, f: Fake, said: string[], starWaitMs = 40): Afar =>
   new ChannelAfar({ house, manager: f.manager, tier: () => 'desktop', say: t => said.push(t), starWaitMs })
 
 describe('the star is offered only to a device that may', () => {
