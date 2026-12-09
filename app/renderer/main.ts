@@ -28,6 +28,7 @@ import { createItemsOf } from './create-items.ts'
 import { Chooser, type ChooserHost, type ChooserSnapshot, type ChooserState } from './chooser.ts'
 import { CommandPalette, type PaletteModeProvider } from './palette.ts'
 import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-open.ts'
+import { SELF_PAD_NEXT, selfPadRefusal } from './self-pad-rules.ts'
 import type { PaletteMode } from './palette-rules.ts'
 import { beginPaneDrag, boardAct, type BoardAct, type Desk, deskHolding, type DeskHost, groupView, placeStats, transferFrame, transferPanel } from './desk.ts'
 import { boardStats } from './boards.ts'
@@ -768,6 +769,8 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => 
     focusKind: () => scope === 'drawer' ? 'drawer' : scope instanceof FramesPad ? (focusedPad === scope ? 'keyboard' : 'none') : 'foco',
     paneOptions: panel => paneTypes.optionsOf(panel),
     isBlankPane: id => empties.get(id)?.blank === true,
+    // A panel pad never takes its own panel in (it would leave every desk).
+    ...(scope instanceof FramesPad && scope.panelId !== undefined ? { refusePane: (id: string) => selfPadRefusal(id, scope) } : {}),
     // A tab dragged here from another frame: the focused frame is where it landed (a pad's, or the desks'), and the keyboard follows it.
     onPaneDropped: id => {
       if (scope instanceof FramesPad) setFocusedPad(scope)
@@ -2969,11 +2972,15 @@ function scopeOf(slotId: string): string | undefined {
   return pad ? padScope(pad.padId, pad.deskId ?? pad.panelId) : desks.deskOf(slotId)
 }
 
-/** The frames pads "Mover…" offers: the focusable panel's panel pad (none without one), the current desk's desk pad and the global pad. */
-function movePads(): { id: string; padId: string; name: string; icon: string; desk: Desk | undefined }[] {
+/**
+ * The frames pads "Mover…" offers: the focusable panel's panel pad (none without one, and none when the pane moved is that
+ * panel: a pad never takes its own panel), the current desk's desk pad and the global pad.
+ */
+function movePads(paneId?: string): { id: string; padId: string; name: string; icon: string; desk: Desk | undefined }[] {
   return padRegistry.all().filter(p => p.frames).flatMap(p => {
     const owner = padOwner(p)
     if (!owner) return []
+    if (paneId !== undefined && selfPadRefusal(paneId, { padId: p.id, panelId: owner.panelId, deskId: owner.deskId })) return []
     return [{ id: padScope(p.id, owner.deskId ?? owner.panelId), padId: p.id, name: p.title, icon: p.icon, desk: framePadFor(p.id, owner)?.desk }]
   })
 }
@@ -2984,7 +2991,7 @@ function moveTree(paneId?: string): ScopeModel[] {
     (d?.frameIds ?? []).flatMap(id => { const f = d!.frames.get(id); return f ? [{ id, view: f.dock.toJSON() as unknown as FrameViewJSON }] : [] })
   return buildTree({
     drawer: { frames: framesOf(drawer.desk) },
-    pads: (paneId && deskOnly(paneId) ? [] : movePads()).map(p => ({ id: p.id, name: p.name, icon: p.icon, frames: framesOf(p.desk) })),
+    pads: (paneId && deskOnly(paneId) ? [] : movePads(paneId)).map(p => ({ id: p.id, name: p.name, icon: p.icon, frames: framesOf(p.desk) })),
     desks: [...desks.desks, ...desks.systemDesks].map(d => ({ id: d.id, name: d.name, color: d.color, frames: framesOf(desks.desk(d.id)) })),
     currentDesk: desks.activeDeskId,
     titleOf: id => findPanel(id)?.api.title,
@@ -3051,6 +3058,9 @@ function applyMove(op: MoveOp): void {
   const source = scopeDesk(op.from)
   const target = scopeDesk(op.scope)
   if (!source || !target) throw new Error('A mesa de destino não existe mais.')
+  const entering = op.op === 'pane-beside' || op.op === 'pane-new-frame' ? [op.slotId] : source.frames.get(op.frameId)?.dock.panels.map(p => p.id) ?? []
+  const refused = target.refusal(entering)
+  if (refused) throw new Error(`${refused} ${SELF_PAD_NEXT.gesture}`)
   if (op.op === 'pane-beside' || op.op === 'pane-new-frame') {
     const panel = source.getPanel(op.slotId)
     const srcFrame = source.frameOf(op.slotId)
@@ -4103,6 +4113,12 @@ function rememberAgentBirth(slot: string, birth: LinkBirth): void {
 async function movePaneIntoPad(slotId: string, pad: FramesPad): Promise<boolean> {
   const from = scopeOf(slotId)
   if (!from) return false
+  const refused = pad.desk.refusal([slotId])
+  if (refused) {
+    console.error(`focus --pad: recusado. ${refused}`)
+    void askDialog(fileOpenFailedSituation(`${refused} ${SELF_PAD_NEXT.command}`))
+    return false
+  }
   const scope = padScope(pad.padId, pad.deskId ?? pad.panelId)
   const ref = pad.desk.activePanel
   const frame = ref ? pad.desk.frameOf(ref.id) : undefined
