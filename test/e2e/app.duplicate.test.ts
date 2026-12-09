@@ -362,7 +362,7 @@ test('new panel: "Novo painel…" chooses; "Duplicar painel" clones profile + fo
     const want = [
       '', '—',
       'Agente', '—',
-      'Renomear…', 'Espiar', 'Mover…', 'Reiniciar agente', 'Marcar como não lido', '—',
+      'Renomear…', 'Emblema…', 'Cor…', 'Espiar', 'Mover…', 'Reiniciar agente', 'Marcar como não lido', '—',
       'Novo', 'Dormir', 'Pasta e link', 'Ajustes', '—',
       'Ações rápidas…', '—',
       'Fechar painel…',
@@ -374,13 +374,13 @@ test('new panel: "Novo painel…" chooses; "Duplicar painel" clones profile + fo
     assert.deepEqual(await rootRows(), want)
     assert.deepEqual(await submenuRows('Novo'), ['Novo painel…', 'Duplicar painel à direita', 'Duplicar painel abaixo', 'Novo painel na borda do quadro…', 'Novo quadro…'])
     assert.deepEqual(await submenuRows('Pasta e link'), ['Copiar link do painel', 'Copiar pasta', 'Abrir pasta no Explorer'])
-    assert.deepEqual(await submenuRows('Ajustes'), ['Trocar perfil…', 'Emblema…', 'Mostrar barra de status'])
+    assert.deepEqual(await submenuRows('Ajustes'), ['Trocar perfil…', 'Mostrar barra de status'])
     // "⋯" at the strip's right end opens the same rows (one source); the bar already shows the pins, so its menu has no pin strip of its own.
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('#ctx-menu'))
     await page.locator(`.dv-groupview:has(.panel[data-slot-id="${id1}"]) .dv-right-actions-container [data-action="pane-menu"]`).click()
     await page.waitForSelector('#ctx-menu')
-    assert.deepEqual(await rootRows(), want.slice(2))
+    assert.deepEqual(await rootRows(), ['Recolher quadro', 'Maximizar quadro', 'Mostrar painéis como', '—', ...want.slice(2)])
     await clickCtxItem(page, 'Novo painel…')
     await page.locator('#dlg-new[open]').waitFor()
     assert.ok(await page.locator('#dlg-new .where').isVisible())
