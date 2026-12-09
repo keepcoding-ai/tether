@@ -2,7 +2,7 @@
 // on the same pipe, hidden window.
 //   1. the field starts at one line (32px) and the send button is round (↑) and off while the field is empty;
 //   2. Shift+Enter breaks the line and sends nothing; the field grows with its lines up to 200px, then scrolls inside;
-//   3. the "+" (files) and emoji are in the row, the poll in the bar below;
+//   3. the "+" (the box's menu) is in the row; emoji and poll are pinned on the "para" row (app.channels-compose-menu has the rest);
 //   4. Enter sends: the speech reaches the channel, the field is emptied and goes back to one line, the button is off again;
 //   5. the title of the field says the keys; the recipient is a small pill above the field.
 // Run alone: node --test test/e2e/app.channels-autogrow.test.ts   (one E2E at a time: the build is remade)
@@ -157,10 +157,9 @@ test('channel pane: the box grows with its text, Enter sends, the "+", emoji and
     assert.equal(Math.round(await height()), 32, 'emptied by hand: back to one line')
     assert.equal(await send.isDisabled(), true)
 
-    // ---- 3. the "+" opens the picker; emoji in the row; poll in the bar ----
-    assert.equal(await pane.locator('.ch-say-menu').count(), 0, 'no menu')
-    assert.ok(await pane.locator('.ch-say-in .ch-plus').isVisible() && await pane.locator('.ch-say-in .ch-emoji-btn').isVisible(), '+ and emoji in the row')
-    assert.ok(await pane.locator('.ch-say-bar .ch-pollbtn').isVisible(), 'poll in the bar')
+    // ---- 3. the "+" in the row; emoji and poll pinned on the "para" row ----
+    assert.ok(await pane.locator('.ch-say-in .ch-plus').isVisible(), '+ in the row')
+    assert.ok(await pane.locator('.ch-say-to [data-action="ch-emoji"]').isVisible() && await pane.locator('.ch-say-to [data-action="ch-poll"]').isVisible(), 'emoji and poll on the "para" row')
     await pane.screenshot({ path: join(SHOTS, '4-barra.png') })
 
     // ---- 4. Enter sends; the field goes back to one line ----

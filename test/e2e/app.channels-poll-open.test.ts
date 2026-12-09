@@ -160,7 +160,7 @@ test('channel pane: opening a poll from the screen (button, /enquete, palette, m
     // ---- 1. the button: defaults, the draft stays, validation, Enter opens, Esc cancels ----
     console.log('step 1')
     await field.fill('rascunho que não pode sumir')
-    await pane.locator('.ch-pollbtn').click()
+    await pane.locator('.ch-say-to [data-action="ch-poll"]').click()
     await form.waitFor({ state: 'visible' })
     v = (await view())!
     const f0 = v.composer!.poll
@@ -181,7 +181,7 @@ test('channel pane: opening a poll from the screen (button, /enquete, palette, m
     assert.match(await focused(), /ch-field/, 'Esc gives the focus back to the box')
     assert.equal(await field.inputValue(), 'rascunho que não pode sumir')
     // Open again and ask: Enter in the question.
-    await pane.locator('.ch-pollbtn').click()
+    await pane.locator('.ch-say-to [data-action="ch-poll"]').click()
     await form.locator('.ch-pf-q').fill('Posso fechar o seminário e subir a ata?')
     await page.keyboard.press('Enter')
     await form.waitFor({ state: 'hidden' })
@@ -301,7 +301,7 @@ test('channel pane: opening a poll from the screen (button, /enquete, palette, m
     // ---- 5. the narrow pane ----
     await pane.evaluate(e => { e.style.width = '340px'; e.style.maxWidth = '340px' })
     await page.waitForFunction(i => document.querySelector(`.ch-pane[data-channel="${i}"]`)?.classList.contains('narrow'), id)
-    await pane.locator('.ch-pollbtn').click()
+    await pane.locator('.ch-say-to [data-action="ch-poll"]').click()
     await form.waitFor({ state: 'visible' })
     await pane.screenshot({ path: join(SHOTS, 'estreita-formulario.png') })
     assert.ok(await form.evaluate(e => e.scrollWidth <= e.clientWidth + 1), 'the form has no sideways scroll in a narrow pane')
