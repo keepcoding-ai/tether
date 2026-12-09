@@ -8,7 +8,7 @@ import { Drawer } from '../../app/renderer/drawer.ts'
 import { DeskSet } from '../../app/renderer/desk-set.ts'
 import { GroupViews } from '../../app/renderer/group-views.ts'
 import { readGroupViews } from '../../app/renderer/group-view-rules.ts'
-import { emptyDesk, emptyDrawer, pruneDrawer, pruneLayoutV2, type DeskLayout, type DrawerLayout, type Layout } from '../../app/renderer/layout.ts'
+import { emptyDesk, emptyDrawer, pruneDrawer, pruneLayoutV2, readSystemDesks, type DeskLayout, type DrawerLayout, type Layout } from '../../app/renderer/layout.ts'
 
 /** A group element's classList, enough for GroupViews.paint. */
 function fakeGroup(id: string): { id: string; element: { classList: { contains(c: string): boolean; toggle(c: string, on: boolean): void } } } {
@@ -96,5 +96,8 @@ describe('a group in a system desk keeps its view in the saved file', () => {
     const out = set.toJSON().systemDesks['sys']
     assert.deepEqual(out?.groupViews, { 'frame-1/4': 'vertical' })
     assert.deepEqual(out?.collapsed, ['frame-1/4'])
+    const read = readSystemDesks(JSON.parse(JSON.stringify({ sys: out })))['sys']
+    assert.deepEqual(read?.groupViews, { 'frame-1/4': 'vertical' }, 'reading the file keeps it')
+    assert.deepEqual(read?.collapsed, ['frame-1/4'])
   })
 })

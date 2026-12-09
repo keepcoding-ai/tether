@@ -9,7 +9,7 @@
 import type { DockviewTheme } from 'dockview-core'
 import { Desk, type DeskHost } from './desk.ts'
 import { DEFAULT_DESK_HUE } from './desks.ts'
-import { type DrawerLayout, emptyDrawer } from './layout.ts'
+import { deskContent, type DrawerLayout, emptyDrawer } from './layout.ts'
 
 export interface DrawerHost {
   /** The host of the drawer's frames. */
@@ -70,15 +70,14 @@ export class Drawer {
   }
 
   toJSON(): DrawerLayout {
-    const { frames, activeFrame } = this.current.toJSON()
-    return { frames, ...(activeFrame ? { activeFrame } : {}) }
+    return deskContent(this.current.toJSON())
   }
 
   /** Replaces the content with a (pruned) layout; each frame restores loss-proof like a desk's (Desk.fromJSON). */
   load(layout: DrawerLayout): void {
     this.current.dispose()
     this.mountDesk()
-    this.current.fromJSON({ id: 'drawer', name: 'Gaveta', color: DEFAULT_DESK_HUE, frames: layout.frames, ...(layout.activeFrame ? { activeFrame: layout.activeFrame } : {}) })
+    this.current.fromJSON({ ...deskContent(layout), id: 'drawer', name: 'Gaveta', color: DEFAULT_DESK_HUE })
   }
 
   fromEmpty(): void { this.load(emptyDrawer()) }

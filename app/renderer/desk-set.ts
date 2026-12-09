@@ -10,7 +10,7 @@ import type { AddPanelOptions, DockviewTheme, IDockviewPanel } from 'dockview-co
 import type { Target } from './create.ts'
 import { Desk, deskHolding, type DeskHost, transferFrame, transferPanel } from './desk.ts'
 import { closeDesk, deskSeqOf, type DeskHue, type DeskInfo, insertDesk, moveDesk, nextDeskId, readDeskColor, recolorDesk, renameDesk, setDeskAsleep, touchMru } from './desks.ts'
-import { emptyDesk, isSystemDeskId, queueDesks, resolveActiveDesk, type DeskLayout, type Layout, type SystemDeskLayout } from './layout.ts'
+import { deskContent, emptyDesk, isSystemDeskId, queueDesks, resolveActiveDesk, type DeskLayout, type Layout, type SystemDeskLayout } from './layout.ts'
 
 export interface DeskSetHost {
   /** The host of one desk's frames (each desk gets its own, so a "+" knows its desk). */
@@ -144,8 +144,7 @@ export class DeskSet {
   undeclareSystem(id: string): SystemDeskLayout | undefined {
     const m = this.mounted.get(id)
     if (!this.system.has(id) || !m) return undefined
-    const { frames, activeFrame } = m.desk.toJSON()
-    const content: SystemDeskLayout = { frames, ...(activeFrame ? { activeFrame } : {}) }
+    const content: SystemDeskLayout = deskContent(m.desk.toJSON())
     if (this.activeId === id) this.switchTo(this.returnDeskId)
     this.system.delete(id)
     this.mounted.delete(id)
@@ -294,8 +293,7 @@ export class DeskSet {
     for (const id of this.system.keys()) {
       const m = this.mounted.get(id)
       if (!m) continue
-      const { frames, activeFrame } = m.desk.toJSON()
-      systemDesks[id] = { frames, ...(activeFrame ? { activeFrame } : {}) }
+      systemDesks[id] = deskContent(m.desk.toJSON())
     }
     return { desks, activeDesk: this.activeId, systemDesks, deskSeq: deskSeqOf(this.row, this.seq) }
   }

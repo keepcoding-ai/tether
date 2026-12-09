@@ -50,10 +50,26 @@ export interface DeskLayout {
   groupViews?: Record<string, 'vertical' | 'horizontal'>
 }
 
-/** The drawer's content: the frames of a desk, without the identity (the drawer is one, shared by all desks). */
+/**
+ * The drawer's content: the frames of a desk, without the identity (the drawer is one, shared by all desks), with the
+ * boards' state a desk saves (collapsed boards, group views), so a group in the drawer or in a system desk comes back as
+ * the person left it.
+ */
 export interface DrawerLayout {
   frames: DeskLayout['frames']
   activeFrame?: string
+  collapsed?: DeskLayout['collapsed']
+  groupViews?: DeskLayout['groupViews']
+}
+
+/** A desk's content without its identity: what the drawer and a system desk save (Drawer.toJSON, DeskSet.toJSON). */
+export function deskContent(desk: Pick<DeskLayout, 'frames' | 'activeFrame' | 'collapsed' | 'groupViews'>): DrawerLayout {
+  return {
+    frames: desk.frames,
+    ...(desk.activeFrame ? { activeFrame: desk.activeFrame } : {}),
+    ...(desk.collapsed ? { collapsed: desk.collapsed } : {}),
+    ...(desk.groupViews ? { groupViews: desk.groupViews } : {}),
+  }
 }
 
 export interface LayoutV2 {
@@ -193,7 +209,10 @@ export function readSystemDesks(raw: unknown, deskIds: ReadonlySet<string> = new
   for (const [id, value] of Object.entries(raw)) {
     if (!validSystemId(id) || deskIds.has(id) || !isDrawerLayout(value)) continue
     const pads = isObject((value as SystemDeskLayout).pads) ? { pads: (value as SystemDeskLayout).pads } : {}
-    out[id] = { frames: value.frames, ...(typeof value.activeFrame === 'string' ? { activeFrame: value.activeFrame } : {}), ...pads }
+    // The boards' state goes through as saved: Desk.fromJSON reads it with tolerance (readCollapsedBoards, readGroupViews).
+    const v = value as SystemDeskLayout
+    const boards = { ...(v.collapsed !== undefined ? { collapsed: v.collapsed } : {}), ...(v.groupViews !== undefined ? { groupViews: v.groupViews } : {}) }
+    out[id] = { frames: value.frames, ...(typeof value.activeFrame === 'string' ? { activeFrame: value.activeFrame } : {}), ...boards, ...pads }
   }
   return out
 }
@@ -374,8 +393,7 @@ export function pruneDesk(desk: DeskLayout, known: Set<string>): DeskLayout {
 
 /** The drawer restricted to `known` panel ids (an empty result is an empty drawer). */
 export function pruneDrawer(drawer: DrawerLayout, known: Set<string>): DrawerLayout {
-  const d = pruneDesk({ id: 'drawer', name: 'Gaveta', color: DEFAULT_DESK_HUE, frames: drawer.frames, activeFrame: drawer.activeFrame }, known)
-  return { frames: d.frames, ...(d.activeFrame ? { activeFrame: d.activeFrame } : {}) }
+  return deskContent(pruneDesk({ ...deskContent(drawer), id: 'drawer', name: 'Gaveta', color: DEFAULT_DESK_HUE }, known))
 }
 
 /** The panel ids of a set of frames' views. */
