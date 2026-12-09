@@ -4,6 +4,7 @@
 import type { IDisposable } from '../../shared/vscode-lifecycle.ts'
 import { toDisposable } from '../../shared/vscode-lifecycle.ts'
 import type { DaemonAsk } from './objects.ts'
+import { NO_DAEMON } from '../../shared/api.ts'
 
 /** The daemon's `ext-event` body (without the `t`). */
 export interface ExtEventBody { ext: string; name: string; payload?: unknown }
@@ -14,20 +15,88 @@ export class ExtRequestError extends Error {
   constructor(code: string, message: string) { super(message); this.code = code; this.name = 'ExtRequestError' }
 }
 
+/** Whether a request failed only because main has no connection to tetherd (yet, or again): tetherd may just be late. */
+export function isOffline(e: unknown): boolean {
+  return e !== null && typeof e === 'object' && (e as { message?: unknown }).message === NO_DAEMON
+}
+
+/** The first pause before a read that failed for lack of a connection is tried again; it doubles up to OFFLINE_RETRY_MAX_MS. */
+export const OFFLINE_RETRY_MIN_MS = 500
+export const OFFLINE_RETRY_MAX_MS = 10_000
+
+/**
+ * One reader's retry while tetherd is away (a pane's first read, a list read at start). Costs nothing while the reader is fine:
+ * a timer and a place in the connection's wait list exist only between a failure for lack of a connection and the next try.
+ */
+export interface OfflineRetry {
+  /**
+   * After a failed read: when `e` is the lack of a connection to tetherd, `again` runs later (a growing pause, 0.5 s doubling
+   * to 10 s, or at once when tetherd is connected again) and the answer is true. Any other failure answers false (no retry).
+   */
+  failed(e: unknown): boolean
+  /** The read succeeded: the pause starts over and nothing is pending. */
+  succeeded(): void
+  /** The reader went: nothing more runs. */
+  dispose(): void
+}
+
 /** One extension's way to its daemon half (the `daemon` block of the TetherUi). */
 export interface ExtDaemon {
   /** Asks the handler the extension's daemon half registered under `name`; resolves with its result (undefined when none). */
   request<T = unknown>(name: string, args?: unknown): Promise<T>
   /** Hears every `events.emit(name, payload)` of the extension's daemon half, across reconnections. */
   onEvent<T = unknown>(name: string, listener: (payload: T) => void): IDisposable
+  /**
+   * A retry for a read that may run before tetherd answers (at mount, at start): call `failed(e)` in the read's catch and
+   * `succeeded()` after it worked; `again` is the read. While main has no connection its `request` fails at once, so a reader
+   * without this keeps the first failure for good.
+   */
+  retrier(again: () => void): OfflineRetry
 }
 
 export class ExtRequests {
   /** ext → name → listeners. Grows with what the extensions listen to, not with events. */
   private readonly listeners = new Map<string, Map<string, Set<(payload: unknown) => void>>>()
   private readonly ask: DaemonAsk
+  /** The retries waiting for tetherd: run at once by `connected`. Holds only readers between a failure and their next try. */
+  private readonly waiting = new Set<() => void>()
 
   constructor(ask: DaemonAsk) { this.ask = ask }
+
+  /** tetherd answers again (the slot list was read on a new connection): every reader waiting for it tries now. */
+  connected(): void {
+    const now = [...this.waiting]
+    this.waiting.clear()
+    for (const fn of now) {
+      try { fn() } catch (err) { console.error('offline retry:', err) }
+    }
+  }
+
+  retrier(again: () => void): OfflineRetry {
+    let delay = OFFLINE_RETRY_MIN_MS
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let gone = false
+    const clear = (): void => {
+      if (timer !== undefined) { clearTimeout(timer); timer = undefined }
+      this.waiting.delete(fire)
+    }
+    const fire = (): void => {
+      clear()
+      if (!gone) again()
+    }
+    return {
+      failed: e => {
+        if (gone || !isOffline(e)) return false
+        clear()
+        timer = setTimeout(fire, delay)
+        delay = Math.min(delay * 2, OFFLINE_RETRY_MAX_MS)
+        this.waiting.add(fire)
+        return true
+      },
+      succeeded: () => { clear(); delay = OFFLINE_RETRY_MIN_MS },
+      dispose: () => { gone = true; clear() },
+    }
+  }
 
   apiFor(ext: string): ExtDaemon {
     return {
@@ -51,6 +120,7 @@ export class ExtRequests {
           if (this.listeners.get(ext)!.size === 0) this.listeners.delete(ext)
         })
       },
+      retrier: again => this.retrier(again),
     }
   }
 
