@@ -35,8 +35,9 @@ function fakeDesk(): { groupViews: GroupViews; toJSON(): DeskLayout; fromJSON(d:
 }
 
 /** A Drawer over a stand-in desk; `load` mounts a fresh stand-in, as the real one mounts a fresh Desk. */
-function drawerWith(desk: ReturnType<typeof fakeDesk>): Drawer & { current: ReturnType<typeof fakeDesk> } {
-  const d = Object.create(Drawer.prototype) as Drawer & { current: ReturnType<typeof fakeDesk>; mountDesk(): void }
+interface DrawerLike extends Pick<Drawer, 'toJSON' | 'load'> { current: ReturnType<typeof fakeDesk>; mountDesk(): void }
+function drawerWith(desk: ReturnType<typeof fakeDesk>): DrawerLike {
+  const d = Object.create(Drawer.prototype) as DrawerLike
   d.current = desk
   d.mountDesk = () => { d.current = fakeDesk() }
   return d
@@ -68,6 +69,17 @@ describe('a group in the drawer keeps its view across a restart', () => {
     assert.equal(after.current.groupViews.viewOf('frame-1', '4'), 'tabs')
   })
 
+  test('a desk with the same key (`frame-1/4`) in accordion does not reach the drawer\'s group', () => {
+    const llm = fakeDesk()
+    llm.groupViews.set('frame-1', '4', 'vertical')
+    const drawer = drawerWith(fakeDesk())
+    drawer.current.groupViews.set('frame-1', '4', 'vertical')
+    drawer.current.groupViews.set('frame-1', '4', 'tabs')
+    const after = restart(drawer)
+    assert.equal(after.current.groupViews.viewOf('frame-1', '4'), 'tabs')
+    assert.equal(llm.groupViews.viewOf('frame-1', '4'), 'vertical')
+  })
+
   test('the collapsed boards travel with it', () => {
     const drawer = drawerWith(fakeDesk())
     const after = restart(drawer)
@@ -88,11 +100,11 @@ describe('a group in a system desk keeps its view in the saved file', () => {
   test('DeskSet.toJSON writes groupViews and collapsed of a system desk', () => {
     const desk = fakeDesk()
     desk.groupViews.set('frame-1', '4', 'vertical')
-    const set = Object.assign(Object.create(DeskSet.prototype) as DeskSet, {
+    const set = Object.assign(Object.create(DeskSet.prototype) as object, {
       row: [], activeId: 'sys', seq: 1,
       system: new Map([['sys', { id: 'sys', name: 'Sistema' }]]),
       mounted: new Map([['sys', { desk }]]),
-    })
+    }) as unknown as Pick<DeskSet, 'toJSON'>
     const out = set.toJSON().systemDesks['sys']
     assert.deepEqual(out?.groupViews, { 'frame-1/4': 'vertical' })
     assert.deepEqual(out?.collapsed, ['frame-1/4'])
