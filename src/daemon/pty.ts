@@ -5,6 +5,7 @@
 import * as pty from 'node-pty'
 import { agentExecutor } from '../agents/agent-exec.ts'
 import type { LaunchPlan } from '../agents/types.ts'
+import { describeSpawnFailure } from './spawn-failure.ts'
 
 export interface PtyExit {
   exitCode: number
@@ -137,14 +138,19 @@ export function watchPid(p: pty.IPty): PidWatch {
 }
 
 export function spawnPty(plan: PtyPlan, opts: SpawnOptions): PtyHandle {
-  const p = pty.spawn(plan.command, plan.args, {
-    cols: opts.cols,
-    rows: opts.rows,
-    cwd: plan.cwd,
-    env: withUtf8Locale(plan.env),
-    useConpty: true,
-    name: 'xterm-256color',
-  })
+  let p: pty.IPty
+  try {
+    p = pty.spawn(plan.command, plan.args, {
+      cols: opts.cols,
+      rows: opts.rows,
+      cwd: plan.cwd,
+      env: withUtf8Locale(plan.env),
+      useConpty: true,
+      name: 'xterm-256color',
+    })
+  } catch (e) {
+    throw new Error(describeSpawnFailure(plan, e), { cause: e })
+  }
   const agent = (p as unknown as { _agent?: Record<string, any> })._agent
   const pidOf = watchPid(p)
   const known = pidOf.known
