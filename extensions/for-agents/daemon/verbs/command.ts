@@ -8,7 +8,7 @@ import type { VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import type { ScreenRead } from '../../../../src/daemon/protocol.ts'
 import type { DeliveryClaim } from '../../../../src/daemon/door/types.ts'
 import { CLAUDE_CONDUCTOR_ID } from '../../../conductor-claude/conductor.ts'
-import { readClaudeScreen } from '../../../conductor-claude/screen.ts'
+import { readClaudeScreen, shapeOf } from '../../../conductor-claude/screen.ts'
 import type { Proven } from '../../conductor-api.ts'
 import { createScreenReaders, historyString, screenString } from '../../screen/index.ts'
 import { conductorFor } from './common.ts'
@@ -28,6 +28,8 @@ interface Waiting {
   ret: boolean
   /** What held it at the last look, in words (said to the owner if it is given up). */
   heldBy?: string
+  /** The draft hold was already written to the log (once per hold, not once per poll). */
+  draftLogged?: boolean
 }
 
 /** A raw read as text, through a throwaway terminal (the incremental reader of the context ignores `since`). */
@@ -52,11 +54,14 @@ function isClaudePane(paneId: string, deps: VerbDeps): boolean {
 }
 
 /** The text in the pane's box now ('' = empty); undefined when it cannot be read (the conductor then judges by itself). */
-async function boxTextOf(deps: VerbDeps, owner: string, paneId: string): Promise<string | undefined> {
+async function boxTextOf(deps: VerbDeps, owner: string, paneId: string, why?: { note?: string }): Promise<string | undefined> {
   try {
     const target = targetOf(deps, paneId)
     const t = await buildContext(deps as ContextDeps, owner, target).screen()
-    return readClaudeScreen(t.screen, t.ghost).boxText
+    const text = readClaudeScreen(t.screen, t.ghost, t.cols).boxText
+    // What a log line may say about the draft (never its text): its length, the ghost cells flagged on the screen, the outline.
+    if (why && text) why.note = `rascunho de ${text.length} caractere(s) na caixa; ${t.ghost?.filter((g) => g).length ?? 0} linha(s) ghost; ${shapeOf(t.screen.map((l) => l.replace(/\s+$/, '')), t.cols)}`
+    return text
   } catch { return undefined }
 }
 
@@ -147,7 +152,11 @@ export class PendingCommands {
         next.heldBy = busy ? (delegating ? 'subagentes em background' : 'turno busy')
           : deps.gate.check(paneId, next.owner) !== undefined ? 'pessoa na guia'
             : !deps.api.delivery.quiet(paneId, claude ? { ignoreDirty: true } : undefined) ? 'avisos do tether na caixa' : undefined
-        if (next.heldBy === undefined && claude && !deps.api.delivery.boxDirty(paneId) && (await boxTextOf(deps, next.owner, paneId))) next.heldBy = 'rascunho na caixa'
+        const draft: { note?: string } = {}
+        if (next.heldBy === undefined && claude && !deps.api.delivery.boxDirty(paneId) && (await boxTextOf(deps, next.owner, paneId, draft))) {
+          next.heldBy = 'rascunho na caixa'
+          if (!next.draftLogged) { next.draftLogged = true; deps.api.log(`comando ${next.name} de ${paneId} retido: ${draft.note ?? 'rascunho na caixa'} — próximo passo: read_screen ${paneId}`) }
+        } else if (next.heldBy !== 'rascunho na caixa') next.draftLogged = false
         if (next.heldBy !== undefined) continue
         list.shift()
         if (next.ret) await this.fireWithReturn(deps, paneId, next, claude)

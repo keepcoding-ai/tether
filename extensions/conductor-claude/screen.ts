@@ -29,8 +29,25 @@ export interface ParsedOption {
 }
 
 export type Seen =
-  | { kind: 'permission' | 'question' | 'dialog'; card: DetectedCard; options: ParsedOption[]; boxText?: undefined; boxCut?: undefined }
-  | { kind: 'busy' | 'idle' | 'interrupted' | 'unknown'; boxText?: string; boxCut?: number }
+  | { kind: 'permission' | 'question' | 'dialog'; card: DetectedCard; options: ParsedOption[]; boxText?: undefined; boxCut?: undefined; unreadable?: undefined }
+  | { kind: 'busy' | 'idle' | 'interrupted' | 'unknown'; boxText?: string; boxCut?: number; unreadable?: Unreadable }
+
+/**
+ * Why no prompt box was read (`boxText` undefined): `code` is the check that failed, `shape` the screen's outline with no text in it
+ * (`50x29; rules@[18]; prompt@[19]; tail=…`: one char per row, R rule, P prompt, I indented, _ blank, o other). Safe to log.
+ */
+export interface Unreadable { code: UnreadableCode; shape: string }
+export type UnreadableCode =
+  /** Every row of the screen is blank. */
+  | 'blank-screen'
+  /** No rule on the screen at all. */
+  | 'no-rule'
+  /** A `❯` row, but no rule right above it. */
+  | 'prompt-without-top-rule'
+  /** Rules on the screen, but none with a `❯` row right under it (and none reading `↑ N more`). */
+  | 'rule-without-prompt'
+  /** A top rule found, but a row under it (before any rule) is neither indented nor blank. */
+  | 'row-not-indented'
 
 const RULE = /^\s*─{10,}\s*$/
 /** The box's top rule of a named session: the title rides near its right end (`─────… stacking-input ─`, 2.1.337, 06/12). */
@@ -116,8 +133,8 @@ function cardOf(rows: readonly string[], footer: number): Seen | undefined {
 interface Box { top: number; text: string; cut?: number }
 const CUT_RULE = /^\s*─+ ↑ (\d+) more ─+\s*$/
 
-/** The prompt box: its top rule and its text; undefined when the rows are not a box. */
-function boxOf(rows: readonly string[], last: number, ghost?: readonly boolean[]): Box | undefined {
+/** The prompt box: its top rule and its text; `{ fail }` (the check that failed) when the rows are not a box. */
+function boxOf(rows: readonly string[], last: number, ghost?: readonly boolean[]): Box | { fail: UnreadableCode } {
   // The top rule: the lowest rule whose next row is the `❯` row. Under the box may come the footer and a long list (background
   // agents, a suggestion list), so the anchor is the top, not the bottom.
   let top = -1
@@ -130,7 +147,11 @@ function boxOf(rows: readonly string[], last: number, ghost?: readonly boolean[]
       if (m) { top = i; cut = Number(m[1]); break }
     }
   }
-  if (top < 0) return undefined
+  if (top < 0) {
+    const anyRule = rows.some((r) => isTopRule(r))
+    const anyPrompt = rows.some((r) => r.startsWith('❯'))
+    return { fail: anyRule ? 'rule-without-prompt' : anyPrompt ? 'prompt-without-top-rule' : 'no-rule' }
+  }
   // The bottom rule: the first rule under the top; every row between is the `❯` row or an indented one. A short pane cuts the
   // box at the bottom (no bottom rule, no footer): the screen ends inside the box, which then runs to the last row.
   let bottom = -1
@@ -139,7 +160,7 @@ function boxOf(rows: readonly string[], last: number, ghost?: readonly boolean[]
     const row = rows[i]!
     if (RULE.test(row)) { bottom = i; break }
     if (i === top + 1 && cut === undefined) continue
-    if (!row.startsWith('  ') && !isBlank(row)) return undefined
+    if (!row.startsWith('  ') && !isBlank(row)) return { fail: 'row-not-indented' }
   }
   const width = (rows[bottom] ?? rows[top]!).trim().length - 4
   const lines = rows.slice(top + 1, bottom).map((r, i) => (i === 0 ? r.replace(/^❯[  ]?/, '') : r.slice(2)))
@@ -167,13 +188,20 @@ function boxOf(rows: readonly string[], last: number, ghost?: readonly boolean[]
   return cut === undefined ? { top, text } : { top, text, cut }
 }
 
+/** The outline of the screen for a log line: size, where the rules and `❯` rows are, and a char per row of the last 12. No text. */
+export function shapeOf(rows: readonly string[], cols?: number): string {
+  const at = (f: (r: string) => boolean): string => `[${rows.flatMap((r, i) => (f(r) ? [i] : [])).join(',')}]`
+  const cls = (r: string): string => isBlank(r) ? '_' : isTopRule(r) || CUT_RULE.test(r) ? 'R' : r.startsWith('❯') ? 'P' : r.startsWith('  ') ? 'I' : 'o'
+  return `${cols ?? '?'}x${rows.length}; rules@${at((r) => isTopRule(r) || CUT_RULE.test(r))}; prompt@${at((r) => r.startsWith('❯'))}; tail=${rows.slice(-12).map(cls).join('')}`
+}
+
 /** What the screen shows now. `screen` is `ScreenText.screen`: the rows of the terminal as the person sees them; `ghost` is `ScreenText.ghost`, which
  * marks the box rows whose text is faint or gray (a suggestion, not a draft: the box then reads as empty). */
-export function readClaudeScreen(screen: readonly string[], ghost?: readonly boolean[]): Seen {
+export function readClaudeScreen(screen: readonly string[], ghost?: readonly boolean[], cols?: number): Seen {
   const rows = screen.map((l) => l.replace(/\s+$/, ''))
   let last = rows.length - 1
   while (last >= 0 && isBlank(rows[last]!)) last--
-  if (last < 0) return { kind: 'unknown' }
+  if (last < 0) return { kind: 'unknown', unreadable: { code: 'blank-screen', shape: shapeOf(rows, cols) } }
 
   // A card has its footer on the last line of the screen.
   if (FOOTER.test(rows[last]!)) {
@@ -182,10 +210,12 @@ export function readClaudeScreen(screen: readonly string[], ghost?: readonly boo
   }
 
   // The prompt box: a `❯` row (and its continuation rows) between two full-width rules, near the bottom.
-  const box = boxOf(rows, last, ghost)
+  const found = boxOf(rows, last, ghost)
+  const box = 'fail' in found ? undefined : found
+  const unreadable = (): { unreadable: Unreadable } => ({ unreadable: { code: (found as { fail: UnreadableCode }).fail, shape: shapeOf(rows, cols) } })
   const tail = rows.slice(Math.max(0, last - 5), last + 1)
-  if (tail.some((l) => BUSY.test(l))) return box ? { kind: 'busy', boxText: box.text, ...(box.cut !== undefined ? { boxCut: box.cut } : {}) } : { kind: 'busy' }
-  if (!box) return { kind: 'unknown' }
+  if (tail.some((l) => BUSY.test(l))) return box ? { kind: 'busy', boxText: box.text, ...(box.cut !== undefined ? { boxCut: box.cut } : {}) } : { kind: 'busy', ...unreadable() }
+  if (!box) return { kind: 'unknown', ...unreadable() }
   let above = box.top - 1
   while (above >= 0 && isBlank(rows[above]!)) above--
   if (above >= 0 && INTERRUPTED.test(rows[above]!)) return { kind: 'interrupted', boxText: box.text, ...(box.cut !== undefined ? { boxCut: box.cut } : {}) }

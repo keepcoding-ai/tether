@@ -25,7 +25,7 @@ const asConduct = (e: unknown): e is ConductError => e instanceof ConductError
 
 async function seeScreen(ctx: ConductorContext): Promise<Seen> {
   const t = await ctx.screen()
-  return readClaudeScreen(t.screen, t.ghost)
+  return readClaudeScreen(t.screen, t.ghost, t.cols)
 }
 
 const hasCard = (s: Seen): s is Extract<Seen, { card: unknown }> => s.kind === 'permission' || s.kind === 'question' || s.kind === 'dialog'
@@ -93,7 +93,7 @@ interface Look { seen: Seen; width: number }
 
 async function look(ctx: ConductorContext): Promise<Look> {
   const s = await ctx.screen()
-  return { seen: readClaudeScreen(s.screen, s.ghost), width: Math.max(10, s.cols - 4) }
+  return { seen: readClaudeScreen(s.screen, s.ghost, s.cols), width: Math.max(10, s.cols - 4) }
 }
 
 /** Polls the screen until `done` holds or `ms` pass; the last look either way. */
@@ -138,17 +138,20 @@ const hasBoxOrCard = (l: Look): boolean => l.seen.boxText !== undefined || 'card
  * and redoes from the paste (up to `redos` times). `submitted` only when the box was seen to let the line go.
  */
 export async function submitLine(ctx: ConductorContext, line: string, t: SubmitTiming = SUBMIT_TIMING): Promise<SubmitResult> {
-  const unsent = (reason: UnsentReason, dirty: boolean): SubmitResult => {
-    ctx.log(`submit: não enviado (${reason}${dirty ? ', caixa suja' : ''})`)
+  const unsent = (reason: UnsentReason, dirty: boolean, seen?: Seen): SubmitResult => {
+    // An unreadable box says which check failed and the screen's outline (no text), so the log alone allows the diagnosis.
+    const why = reason === 'unreadable' && seen?.unreadable ? `: ${seen.unreadable.code}; ${seen.unreadable.shape}` : ''
+    ctx.log(`submit: não enviado (${reason}${why}${dirty ? ', caixa suja' : ''})${why ? ' — próximo passo: read_screen desta guia' : ''}`)
     return { submitted: false, reason, dirty }
   }
   for (let round = 0; ; round++) {
     // 1. An empty box (a card on the screen is not a box to type into).
     const start = await until(ctx, t, t.echoMs, hasBoxOrCard)
-    if (start.last.seen.boxText === undefined) return unsent('unreadable', round > 0)
+    if (start.last.seen.boxText === undefined) return unsent('unreadable', round > 0, start.last.seen)
     if (!(await clearBox(ctx, t, start.last))) {
-      const now = (await look(ctx)).seen.boxText
-      return unsent(now === undefined ? 'unreadable' : 'not-cleared', now !== '')
+      const again = (await look(ctx)).seen
+      const now = again.boxText
+      return unsent(now === undefined ? 'unreadable' : 'not-cleared', now !== '', again)
     }
     // 2-3. The line as a bracketed paste, until the box shows it (`sameLine`: a wrap the screen cannot tell from a split).
     await ctx.write([{ data: `${PASTE_START}${line}${PASTE_END}` }])
@@ -165,7 +168,7 @@ export async function submitLine(ctx: ConductorContext, line: string, t: SubmitT
       await ctx.write([{ data: '\r' }])
       const r = await until(ctx, t, t.enterMs, (l) => 'card' in l.seen || (l.seen.boxText !== undefined && !sameLine(l.seen.boxText, line, l.seen.boxCut)))
       if (!r.ok) {
-        if (r.last.seen.boxText === undefined) return unsent('unreadable', true)
+        if (r.last.seen.boxText === undefined) return unsent('unreadable', true, r.last.seen)
         continue
       }
       const box = r.last.seen.boxText
