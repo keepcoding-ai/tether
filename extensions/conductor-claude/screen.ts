@@ -165,17 +165,24 @@ function boxOf(rows: readonly string[], last: number, ghost?: readonly boolean[]
   const width = (rows[bottom] ?? rows[top]!).trim().length - 4
   const lines = rows.slice(top + 1, bottom).map((r, i) => (i === 0 ? r.replace(/^❯[  ]?/, '') : r.slice(2)))
   let text = lines[0] ?? ''
+  // The columns the row above took before its text: Claude wraps like wrap-ansi with `trim: false` and trims only when it
+  // draws, so the space after a full row opens the next row and takes one column there, unseen (2.1.341 at 47 columns, 09/12).
+  let lead = 0
   for (let i = 1; i < lines.length; i++) {
     const prev = lines[i - 1]!
     const line = lines[i]!
     const head = /^\S*/.exec(line)![0]
     const tail = /\S*$/.exec(prev)![0]
-    if (head !== '' && prev.length + 1 + head.length > width) {
+    const used = lead + prev.length
+    if (head !== '' && used + 1 + head.length > width) {
       // A wrap: one word split hard is glued; a word that moved down took a space. A split fills its row to the last column
       // and its two pieces could not fit one row; a row cut short ended at a space, whatever its last word's length.
-      text += prev.length >= width && tail.length + head.length > width ? line : ` ${line}`
+      const split = used >= width && tail.length + head.length > width
+      text += split ? line : ` ${line}`
+      lead = !split && used >= width ? 1 : 0
     } else {
       text += `\n${line}`
+      lead = 0
     }
   }
   if (lines.length === 1 && cut === undefined && PLACEHOLDER.test(text)) text = ''
@@ -234,6 +241,37 @@ export function sameLine(box: string | undefined, line: string, cut?: number): b
   }
   if (box === undefined || box.includes('\n')) return false
   return box === line || box.replace(/ /g, '') === line.replace(/ /g, '')
+}
+
+/** The class of a char for a log line: what kind it is, never the char itself. */
+function classOf(c: string | undefined): string {
+  if (c === undefined) return 'fim'
+  if (c === '\n') return 'quebra'
+  if (/\s/.test(c)) return 'espaço'
+  if (/[A-Za-z0-9]/.test(c)) return 'ascii'
+  if (/\p{L}/u.test(c)) return 'letra'
+  return (c.codePointAt(0) ?? 0) > 0x2e7f ? 'largo' : 'sinal'
+}
+
+/**
+ * Which check of `sameLine` failed, and where, safe to log: positions and char classes, never the text. Undefined when the box
+ * shows the line.
+ */
+export function echoGap(box: string | undefined, line: string, cut?: number): string | undefined {
+  if (sameLine(box, line, cut)) return undefined
+  if (box === undefined) return 'caixa ilegível'
+  if (cut !== undefined) return `caixa cortada (${cut} linha(s) acima): o fim visível não é o fim da linha`
+  const at = (xs: number[]): string => `@[${xs.slice(0, 5).join(',')}${xs.length > 5 ? ',…' : ''}]`
+  const breaks = [...box].flatMap((c, i) => (c === '\n' ? [i] : []))
+  if (breaks.length > 0) {
+    const forSpace = breaks.filter((i) => line[i] === ' ')
+    return `quebra de linha na caixa ${at(breaks)}${forSpace.length === breaks.length ? ' onde a linha tem espaço (dobra lida como quebra)' : ''}`
+  }
+  const first = [...box].findIndex((c, i) => c !== line[i])
+  const p = first < 0 ? box.length : first
+  if (box.length !== line.length) return `comprimento difere (${box.length} de ${line.length}): primeira diferença @${p} (${classOf(box[p])} por ${classOf(line[p])})`
+  const diffs = [...box].flatMap((c, i) => (c !== line[i] ? [i] : []))
+  return `conteúdo difere em ${diffs.length} posição(ões) ${at(diffs)}; a primeira: ${classOf(box[p])} por ${classOf(line[p])}`
 }
 
 /** Whether every fragment is on the screen, compared without whitespace (the rule of the core's channel confirmation). */

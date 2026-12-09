@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { claudeConductor, sendPlan, submitLine, SUBMIT_TIMING, type Submitted } from '../../extensions/conductor-claude/conductor.ts'
 import { manifest } from '../../extensions/conductor-claude/daemon.ts'
-import { readClaudeScreen, sameLine } from '../../extensions/conductor-claude/screen.ts'
+import { echoGap, readClaudeScreen, sameLine } from '../../extensions/conductor-claude/screen.ts'
 import type { ConductorContext, ScreenText } from '../../extensions/for-agents/conductor-api.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 
@@ -348,6 +348,45 @@ describe('conductor-claude: the acts', () => {
     assert.deepEqual(writes, [`${PS}${line}${PE}`, '\r'])
   })
 
+  test('submitLine at 47 columns: the space after a full row opens the next row unseen; the word that wrapped for it is not a newline (was `not-echoed` with 361 = 361, 662188b9 of 09/12)', async () => {
+    // Capture of Claude Code 2.1.341 at 47x30 (node-pty + the vendored xterm, one line per screen row): Claude wraps like
+    // wrap-ansi with `trim: false` and trims when it draws, so after the full 6th row the space takes a column of the 7th row
+    // (36 seen) and the next word, which the eye says fits, went down. The old reading put a newline there: 361 = 361, not same.
+    const [shot] = JSON.parse(readFileSync(new URL('../fixtures/screen/claude-lead-space-47x30.json', import.meta.url), 'utf8')) as { cols: number; rows: number; line: string; screen: string[]; ghost: boolean[] }[]
+    const line = shot!.line
+    assert.equal(line.length, 361)
+    const seen = readClaudeScreen(shot!.screen, shot!.ghost, shot!.cols)
+    assert.equal(seen.boxText, line, 'the box reads the pasted line, with no newline')
+    const prompt = shot!.screen.findIndex((r) => r.startsWith('❯'))
+    const bottom = shot!.screen.findIndex((r, j) => j > prompt && r.startsWith('─'))
+    const empty = shot!.screen.flatMap((r, j) => (j === prompt ? ['❯\u00a0'] : j > prompt && j < bottom ? [] : [r]))
+    let shown = empty
+    const writes: string[] = []
+    const logs: string[] = []
+    const { ctx } = fakeCtx([IDLE])
+    ctx.log = (m) => { logs.push(m) }
+    ctx.screen = async (): Promise<ScreenText> => ({ screen: shown, ghost: shown.map(() => false), history: [], cols: 47, rows: 30, end: 0 })
+    ctx.write = async (chunks) => {
+      for (const { data } of chunks) {
+        writes.push(data)
+        if (data === `${PS}${line}${PE}`) shown = shot!.screen
+        else if (data === '\r' || data.startsWith(CLR)) shown = empty
+      }
+    }
+    assert.deepEqual(await submitLine(ctx, line, FAST), { submitted: true }, logs.join('\n'))
+    assert.deepEqual(writes, [`${PS}${line}${PE}`, '\r'])
+  })
+
+  test('echoGap: the failed check of the echo and where, as positions and char classes, never the text', () => {
+    assert.equal(echoGap('abc def', 'abc def'), undefined)
+    assert.equal(echoGap(undefined, 'x'), 'caixa ilegível')
+    assert.equal(echoGap('abc\ndef', 'abc def'), 'quebra de linha na caixa @[3] onde a linha tem espaço (dobra lida como quebra)')
+    assert.equal(echoGap('abc', 'abc def'), 'comprimento difere (3 de 7): primeira diferença @3 (fim por espaço)')
+    assert.equal(echoGap('abç dxf', 'abc def'), 'conteúdo difere em 2 posição(ões) @[2,5]; a primeira: letra por ascii')
+    assert.equal(echoGap('xy', 'abc def', 2), 'caixa cortada (2 linha(s) acima): o fim visível não é o fim da linha')
+    for (const g of [echoGap('segredo\nx', 'segredo x'), echoGap('segredo', 'segredo y')]) assert.doesNotMatch(g!, /segredo/)
+  })
+
   test('submitLine in a short pane: a cut box (`↑ N more`, no `❯` row) shows the line by its tail, and the Enter goes (was `not-echoed`)', async () => {
     // Capture of Claude Code 2.1.340 at 49x14: the boot screen (empty box) and the box after the paste (its tail only).
     const shots = JSON.parse(readFileSync(new URL('../fixtures/screen/claude-box-cut-49x14.json', import.meta.url), 'utf8')) as { label: string; cols: number; rows: number; screen: string[]; ghost: boolean[] }[]
@@ -424,7 +463,7 @@ describe('conductor-claude: the acts', () => {
     f.ctx.log = (m) => { logs.push(m) }
     f.ctx.screen = async (): Promise<ScreenText> => ({ screen: [rule, '❯ sugestao-escondida', rule], ghost: [false, true, false], history: [], cols: 50, rows: 3, end: 0 })
     assert.deepEqual(await submitLine(f.ctx, 'abcdefgh', FAST), { submitted: false, reason: 'not-echoed', dirty: false })
-    assert.deepEqual(logs, ['submit: não enviado (not-echoed: caixa com 0 caractere(s) depois da colagem, esperados 8; 1 linha(s) ghost; 50x3; rules@[0,2]; prompt@[1]; tail=RPR) — próximo passo: read_screen desta guia'])
+    assert.deepEqual(logs, ['submit: não enviado (not-echoed: caixa com 0 caractere(s) depois da colagem, esperados 8; comprimento difere (0 de 8): primeira diferença @0 (fim por ascii); 1 linha(s) ghost; 50x3; rules@[0,2]; prompt@[1]; tail=RPR) — próximo passo: read_screen desta guia'])
     assert.doesNotMatch(logs.join(), /sugestao/)
   })
 
