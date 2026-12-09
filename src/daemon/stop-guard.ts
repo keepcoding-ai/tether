@@ -27,3 +27,30 @@ export function describeAge(c: AgeClock, minAgeMs: number, now: number): string 
   const { since, origin } = ageOrigin(c)
   return `${now - since} ms old, minimum ${minAgeMs} ms, clock from ${origin}`
 }
+
+/** What a kill still waits for: the minimum age, the agent's start report, or both. */
+export type Missing = 'age' | 'report'
+
+export interface KillCheck {
+  /** `release`: old enough and reported; `cap`: the wait ran out (kill anyway); `wait`: keep polling. */
+  verdict: 'release' | 'wait' | 'cap'
+  missing: Missing[]
+}
+
+/** The guard's decision at `now`: what is still missing and whether the cap forces the kill. */
+export function checkKill(c: AgeClock, o: { minAgeMs: number; now: number; reported: boolean; capAt: number }): KillCheck {
+  const missing: Missing[] = []
+  if (o.now < ageDeadline(c, o.minAgeMs)) missing.push('age')
+  if (!o.reported) missing.push('report')
+  if (missing.length === 0) return { verdict: 'release', missing }
+  return { verdict: o.now >= o.capAt ? 'cap' : 'wait', missing }
+}
+
+const MISSING_TEXT: Record<Missing, string> = { age: 'a idade mínima', report: 'o relatório de início da sessão' }
+
+/** Why a run ended `unconfirmed`, in words: what was missing, how old the process was, how long the stop waited. */
+export function describeUnconfirmed(c: AgeClock, o: { minAgeMs: number; now: number; missing: Missing[]; waitedMs?: number }): string {
+  const what = o.missing.length ? `faltava ${o.missing.map(m => MISSING_TEXT[m]).join(' e ')}` : 'nenhum relatório de início da sessão chegou'
+  const waited = o.waitedMs !== undefined ? `; o stop esperou ${o.waitedMs} ms e matou mesmo assim` : ''
+  return `${what} (${describeAge(c, o.minAgeMs, o.now)}${waited})`
+}

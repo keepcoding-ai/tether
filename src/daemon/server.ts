@@ -13,7 +13,7 @@ import { createServer, type Server, type Socket } from 'node:net'
 import { isAbsolute, join } from 'node:path'
 import { AttentionState, IDLE_MS, attentionOptions, parseAttentionReport, parseSoulReports, type SoulReport } from './attention.ts'
 import { memoryChanged, sampleProcessTable, systemMemory, treeBytes } from './memory.ts'
-import { ageDeadline, describeAge } from './stop-guard.ts'
+import { checkKill, describeAge, describeUnconfirmed, type Missing } from './stop-guard.ts'
 import '../agents/load.ts'
 import { agentChoices, agentRegistry, isAgentName } from '../agents/registry.ts'
 import { shellAdapter } from '../agents/shell.ts'
@@ -342,6 +342,10 @@ interface Slot {
   spawnedAt?: string
   /** Epoch ms at which this run's process was seen to exist (pid known): the young-agent guard counts age from here. */
   aliveSince?: number
+  /** What the last stop of this run still lacked when its wait ran out and it killed anyway (cleared at spawn). */
+  capKill?: { missing: Missing[]; waitedMs: number }
+  /** Why the run ended `unconfirmed`, in words (cleared at spawn); sent to clients in the state. */
+  whyUnconfirmed?: string
   readyTimer?: NodeJS.Timeout
   /** The choice the queued start was asked with (status 'queued' only). */
   queuedChoice?: 'resume' | 'new'
@@ -908,6 +912,7 @@ class DaemonImpl implements Daemon {
     if (slot.binding) s.binding = slot.binding
     if (slot.title) s.title = slot.title
     if (slot.error) s.error = slot.error
+    if (slot.status === 'unconfirmed' && slot.whyUnconfirmed) s.whyUnconfirmed = slot.whyUnconfirmed
     const profile = this.profileOf(slot.meta, profiles)
     if (profile.id) s.profileId = profile.id
     if (profile.name) s.profileName = profile.name
@@ -1897,6 +1902,8 @@ class DaemonImpl implements Daemon {
     }
     slot.spawnedAt = new Date().toISOString()
     slot.aliveSince = undefined
+    slot.capKill = undefined
+    slot.whyUnconfirmed = undefined
     slot.runUnsafe = isUnsafe(plan.args)
     slot.sizeUnknown = undefined // a pty spawned here has the slot's size
     slot.repaintAskedAt = undefined
@@ -2030,7 +2037,8 @@ class DaemonImpl implements Daemon {
     // A relaunch that began meanwhile owns the status now.
     if (slot.status === 'exited' && meta.agent !== 'shell' && !this.reportedThisRun(slot)) {
       slot.status = 'unconfirmed'
-      this.log(`slot ${meta.slotId}: no start event for this run; binding unconfirmed`)
+      slot.whyUnconfirmed = describeUnconfirmed(slot, { minAgeMs: this.minAgentAgeMs, now: Date.now(), missing: slot.capKill?.missing ?? [], waitedMs: slot.capKill?.waitedMs })
+      this.log(`slot ${meta.slotId}: no start event for this run; binding unconfirmed: ${slot.whyUnconfirmed}`)
     }
     // Crash-loop guard: a run that reported its session or lived long enough was healthy (measured at its exit, no timer).
     // The user left from inside the agent (`/exit`, logout): the same as ending it here, so it does not come back at boot.
@@ -2159,14 +2167,17 @@ class DaemonImpl implements Daemon {
    */
   private async awaitKillable(slot: Slot, pty: PtyHandle, onWait?: () => void): Promise<void> {
     if (!this.guardsAge(slot)) return
-    const deadline = () => ageDeadline(slot, this.minAgentAgeMs) // re-read: the pid may arrive (Windows) while it waits
-    const cap = Date.now() + this.killWaitCapMs
+    const t0 = Date.now()
+    const capAt = t0 + this.killWaitCapMs
     let waiting = false
     while (slot.pty === pty && !pty.exit) {
       const now = Date.now()
-      if (now >= deadline() && this.reportedThisRun(slot)) return
-      if (now >= cap) {
-        this.log(`slot ${slot.meta.slotId}: pid ${pty.pid ?? '?'} still not safe to kill after ${this.killWaitCapMs} ms; killing anyway`)
+      // re-read every turn: the pid may arrive (Windows) and the report may land while it waits
+      const check = checkKill(slot, { minAgeMs: this.minAgentAgeMs, now, reported: this.reportedThisRun(slot), capAt })
+      if (check.verdict === 'release') return
+      if (check.verdict === 'cap') {
+        slot.capKill = { missing: check.missing, waitedMs: now - t0 }
+        this.log(`slot ${slot.meta.slotId}: pid ${pty.pid ?? '?'} still not safe to kill after ${now - t0} ms (missing: ${check.missing.join(' + ')}; ${describeAge(slot, this.minAgentAgeMs, now)}, ${slot.status}); killing anyway`)
         return
       }
       if (!waiting) {

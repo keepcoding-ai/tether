@@ -94,6 +94,8 @@ export interface SlotState {
   canRestart?: boolean
   /** A stop is waiting for the agent to be old enough to kill (young Claudes are never killed; see MIN_AGENT_AGE_MS). */
   stopping?: boolean
+  /** Status `unconfirmed` only: what the run lacked (start report, age) and for how long, in words. */
+  whyUnconfirmed?: string
   /**
    * The agent finished its turn ('done') or waits for the user ('waiting'): Claude's Stop/Notification hooks,
    * a heuristic for soul (output quiet after the user's turn, or BEL) and shells (BEL). Cleared by typing into
