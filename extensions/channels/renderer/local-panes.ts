@@ -41,6 +41,7 @@ export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => 
   const filesIpc = ui.ipc<ChannelsIpc>()
   return {
     request: (name, args) => ui.daemon.request(name, args),
+    retrier: again => ui.daemon.retrier(again),
     onEvent: (name, listener) => ui.daemon.onEvent(name, listener),
     toast: spec => { ui.toast.show(spec) },
     marks,

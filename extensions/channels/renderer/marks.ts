@@ -74,6 +74,7 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
   let disposed = false
   let flushing = false
   let startTries = 0
+  const startRetry = ui.daemon.retrier(() => { if (!disposed) void sync() })
 
   const moderator = (): string => ui.settings.get<string>('moderatorName') ?? DEFAULT_MODERATOR_NAME
   const summaryOf = (channelId: string): ChannelSummary | undefined => deps.list().find(c => c.id === channelId)
@@ -155,9 +156,10 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
       do {
         again = false
         let list: readonly ChannelSummary[] = []
-        try { list = await deps.refresh(); startTries = 0 } catch {
-          // The daemon may not answer extension requests yet at start: tried again a few times.
-          if (startTries++ < START_RETRIES) setTimeout(() => { if (!disposed) void sync() }, START_RETRY_MS)
+        try { list = await deps.refresh(); startTries = 0; startRetry.succeeded() } catch (e) {
+          // tetherd not connected yet (or again): tried again by itself until it answers. Connected but not answering extension
+          // requests yet at start: tried again a few times.
+          if (!startRetry.failed(e) && startTries++ < START_RETRIES) setTimeout(() => { if (!disposed) void sync() }, START_RETRY_MS)
           break
         }
         if (disposed) return
@@ -208,7 +210,7 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
     ui.daemon.onEvent<ReactionEvent>('reaction', onReaction),
     ui.daemon.onEvent<PollEvent>('poll', onPoll),
     ui.daemon.onEvent('channel', syncSoon),
-    { dispose: () => { disposed = true; if (syncTimer) clearTimeout(syncTimer); for (const h of seals.values()) h.resolve(); seals.clear(); listeners.clear(); askListeners.clear() } },
+    { dispose: () => { disposed = true; startRetry.dispose(); if (syncTimer) clearTimeout(syncTimer); for (const h of seals.values()) h.resolve(); seals.clear(); listeners.clear(); askListeners.clear() } },
   ]
   void sync()
 

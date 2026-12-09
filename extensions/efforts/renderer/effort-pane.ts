@@ -4,6 +4,7 @@
 // what the person is typing in.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import type { OfflineRetry } from '../../../app/renderer/door/ext-requests.ts'
 import type { EffortsIpc } from '../ipc.ts'
 import { createActivity, type ActivitySnapshot } from './effort-activity.ts'
 import { createAttachments, type AttachmentsSnapshot, type AttachSystem } from './effort-attachments.ts'
@@ -68,6 +69,7 @@ export class EffortPane implements IContentRenderer {
   private reads = 0
   private frame = 0
   private disposed = false
+  private retry: OfflineRetry | undefined
   private mounted: { channelId: string; view: MountedChannel } | undefined
 
   private readonly main = el('div', 'ef-ep-main')
@@ -161,11 +163,14 @@ export class EffortPane implements IContentRenderer {
       }),
       this.host.onDidChangeWorld(() => { this.schedule() }),
     )
+    // The pane may open before tetherd answers (the app starting): its read is tried again by itself meanwhile.
+    this.retry = this.host.client.retrier?.(() => { if (!this.disposed) this.schedule() })
     void this.load()
   }
 
   dispose(): void {
     this.disposed = true
+    this.retry?.dispose()
     if (this.frame) cancelAnimationFrame(this.frame)
     for (const s of this.subs) s.dispose()
     this.checklist.dispose()
@@ -215,7 +220,9 @@ export class EffortPane implements IContentRenderer {
     try {
       this.read = await this.host.client.request<EffortRead>('read', { effort: this.effortId })
       this.error = undefined
+      this.retry?.succeeded()
     } catch (e) {
+      this.retry?.failed(e)
       const code = (e as { code?: string }).code
       this.error = code === 'no-effort' ? 'Esta frente não existe mais.' : ((e as Error).message || 'Não foi possível ler a frente.')
       if (code === 'no-effort') this.read = undefined

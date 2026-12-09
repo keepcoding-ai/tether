@@ -78,6 +78,7 @@ const probe = probeEnabled(process.env)
 import { isSyncNowUrl, linkBringsWindow, TETHER_SCHEME, tetherUrlInArgv } from '../shared/tether-url.ts'
 import { wireSyncRunner } from './sync-runner.ts'
 import type { LinkAssociation } from '../shared/api.ts'
+import { NO_DAEMON } from '../shared/api.ts'
 import { type Association, commandLineFor, describeCommand, readAssociatedCommand, removeAssociation, sameCommand } from './protocol-association.ts'
 
 const home = tetherHome()
@@ -474,7 +475,7 @@ async function syncPause(client: DaemonClient): Promise<void> {
 function updateTray(): void { tray?.update(slotStates.values(), trayNotices.list()) }
 
 async function request(body: RequestBody): Promise<Reply> {
-  if (!daemon) return { t: 'error', id: -1, code: 'bad-request', message: 'sem conexão com o tetherd' }
+  if (!daemon) return { t: 'error', id: -1, code: 'bad-request', message: NO_DAEMON }
   try {
     return await daemon.request(body)
   } catch (err) {

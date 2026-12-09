@@ -105,6 +105,12 @@ export interface PerfGet { main: PerfSnapshot; daemon: PerfSnapshot | null; daem
 
 export type RequestBody = Request extends infer R ? (R extends { id: number } ? Omit<R, 'id'> : never) : never
 
+/**
+ * The message of main's own reply while it has no connection to tetherd (it answers at once instead of waiting). A reader that
+ * gets it retries by itself (app/renderer/door/ext-requests.ts `retrier`): tetherd may only be late (an app or daemon restart).
+ */
+export const NO_DAEMON = 'sem conexão com o tetherd'
+
 export type ConnectionState = { connected: true; pipe: string; pid: number; version: string } | { connected: false; pipe: string; error: string }
 
 /** The launch profiles; `problem` when the file had to be repaired or had entries skipped (show it, the backup is kept). */

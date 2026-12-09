@@ -10,7 +10,7 @@
 //     local-panes.ts, the remote web client has its own.
 import type { ContextMenuEntry, ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import type { ChannelFrame, ChannelHost, ChannelTabApi, HostBar, HostBarOptions, HostDisposable } from './host.ts'
+import type { ChannelFrame, ChannelHost, ChannelTabApi, HostBar, HostBarOptions, HostDisposable, OfflineRetry } from './host.ts'
 import { MEMBER_ACT_OF_ROW, MEMBER_SURFACE_ID, MEMBER_SURFACE_LABEL, memberSurface } from './member-menu.ts'
 import { composeSurface } from './compose-menu.ts'
 import { SPEECH_SURFACE_ID, SPEECH_SURFACE_LABEL, speechRows, speechSurface, type SpeechMenuInput } from './speech-menu.ts'
@@ -313,6 +313,8 @@ export function createChannelViews(host: ChannelHost) {
     private pendingScroll: number | 'end' | undefined
     private membersTimer: ReturnType<typeof setTimeout> | undefined
     private disposed = false
+    /** The first read's retry while tetherd is away (made at the first failure; nothing for a view that read fine). */
+    private retry: OfflineRetry | undefined
     private ro: ResizeObserver | undefined
     private contentRo: ResizeObserver | undefined
     private readonly subs: IDisposable[] = []
@@ -732,6 +734,7 @@ export function createChannelViews(host: ChannelHost) {
 
     dispose(): void {
       this.disposed = true
+      this.retry?.dispose()
       this.closeReserveBox(false)
       this.element.removeEventListener('mousemove', this.onThinkMove)
       this.element.removeEventListener('mouseleave', this.onThinkLeave)
@@ -816,6 +819,7 @@ export function createChannelViews(host: ChannelHost) {
         this.answer = members
         this.error = ''
         this.loaded = true
+        this.retry?.succeeded()
         this.syncTitle()
         const early = this.early
         this.early = []
@@ -837,6 +841,9 @@ export function createChannelViews(host: ChannelHost) {
         for (const ev of earlyPolls) if (ev.line.seq > page.last) this.heardPoll(ev, false)
       } catch (e) {
         if (this.disposed) return
+        // tetherd not connected yet (the app starting) or again: read again by itself, the error goes when it answers.
+        if (!this.retry) this.retry = host.retrier?.(() => { if (!this.disposed && !this.loaded) void this.load() })
+        this.retry?.failed(e)
         const code = (e as { code?: string }).code
         this.error = code === 'unknown-channel' ? 'Este canal não existe mais.' : `Não consegui ler o canal: ${(e as Error).message}`
       }

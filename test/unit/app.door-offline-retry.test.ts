@@ -5,7 +5,8 @@
 // each reader must end loaded with no click, by a growing pause or at once when tetherd is connected again.
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, test, mock } from 'node:test'
-import type { Reply, RequestBody } from '../../src/daemon/protocol.ts'
+import type { Reply } from '../../src/daemon/protocol.ts'
+import type { RequestBody } from '../../app/shared/api.ts'
 import { ExtRequests } from '../../app/renderer/door/ext-requests.ts'
 import { EffortsClient } from '../../extensions/efforts/renderer/client.ts'
 import { createDirectory } from '../../extensions/channels/renderer/commands.ts'
