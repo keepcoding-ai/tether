@@ -58,4 +58,16 @@ describe('app log', () => {
     assert.match(readFileSync(path, 'utf8'), /before the exit\n$/)
     assert.equal(readFileSync(path, 'utf8').split('\n').length, 2, 'written once')
   })
+
+  test('console.error throwing EPIPE does not throw out of the log and the line still reaches the file', async () => {
+    const path = join(tmp.make(), 'tether-app.log')
+    const orig = console.error
+    console.error = () => { throw Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }) }
+    try {
+      const log = createAppLog(path, ex, { pid: 7 })
+      assert.doesNotThrow(() => { log('x') })
+      await log.flush()
+    } finally { console.error = orig }
+    assert.match(readFileSync(path, 'utf8'), / \[7\] x\n/)
+  })
 })
