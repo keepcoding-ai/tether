@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  OWNER_BLOCKS_REMOVE, batchActions, doneText, failureText, membersHeading, removeBatchDialog, selectedLabel, undoPlan, type BatchMember,
+  OWNER_BLOCKS_REMOVE, batchActions, clickGesture, keyGesture, openTip, zoneOf, doneText, failureText, membersHeading, removeBatchDialog, selectedLabel, undoPlan, type BatchMember,
 } from '../../extensions/channels/renderer/batch-rules.ts'
 
 const m = (id: string, o: Partial<BatchMember> = {}): BatchMember => ({ id, name: id.toUpperCase(), owner: false, muted: false, deafened: false, ...o })
@@ -95,4 +95,35 @@ test('a failure notice says which member, why and what to do', () => {
   assert.match(failureText('remove', [{ name: 'A', code: 'x' }], 0), /Retirar não foi feito/)
   assert.match(failureText('deafen', [{ name: 'A', code: 'x' }], 0, 'desfazer'), /Desfazer ensurdecer/)
   assert.match(failureText('mute', [1, 2, 3, 4, 5].map(n => ({ name: `N${n}`, code: 'x' })), 0), /E mais 2/)
+})
+
+// ---------- the three click areas of the row ----------
+
+test('zoneOf: the identity wins, then the bar, else the blank', () => {
+  assert.equal(zoneOf({ identity: true, bar: false }), 'identity')
+  assert.equal(zoneOf({ identity: false, bar: true }), 'bar')
+  assert.equal(zoneOf({ identity: false, bar: false }), 'blank')
+  assert.equal(zoneOf({ identity: true, bar: true }), 'identity')
+})
+
+test('the click: identity opens, blank ticks, the bar ticks nothing', () => {
+  assert.equal(clickGesture('identity', false), 'open')
+  assert.equal(clickGesture('blank', false), 'toggle')
+  assert.equal(clickGesture('bar', false), 'none')
+})
+
+test('"Você" never ticks (nor opens) by any zone', () => {
+  for (const z of ['identity', 'blank', 'bar'] as const) assert.equal(clickGesture(z, true), 'none')
+  for (const k of [' ', 'Enter']) assert.equal(keyGesture(k, true), 'none')
+})
+
+test('the keyboard on the row: Space ticks, Enter opens, other keys do nothing', () => {
+  assert.equal(keyGesture(' ', false), 'toggle')
+  assert.equal(keyGesture('Enter', false), 'open')
+  assert.equal(keyGesture('a', false), 'none')
+  assert.equal(keyGesture('Tab', false), 'none')
+})
+
+test('the tip of the identity names the agent', () => {
+  assert.equal(openTip('Kai'), 'Abrir Kai')
 })
