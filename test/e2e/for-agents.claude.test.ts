@@ -20,6 +20,7 @@ import { HostClient } from '../../src/procd/client.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { Screen } from './harness.ts'
 import { pidAlive } from './daemon-driver.ts'
+import { readClaudeTrust, trustedAbove } from './claude-trust.ts'
 
 const MAIN = resolve(import.meta.dirname, '../../src/daemon/main.ts')
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
@@ -235,10 +236,18 @@ test('C1: the Claude conductor, driven by the verbs of an owner (open, send, car
 --- the pane's screen ---
 ${rig.screens.get(pane)?.text() ?? '(none)'}`) })
   const trustLog = rig.daemonLog().split('\n').filter(l => l.includes('boot: diálogo de confiança respondido'))
-  assert.equal(trustLog.length, 1, 'the conductor answered the trust dialog once')
-  assert.ok(rig.firstDialog.get(pane), 'the trust dialog was on the screen')
-  note(`1. trust dialog answered once; the agent is at its prompt (read-screen state ${booted.data.state})`)
-  evidence('1-trust-dialog.txt', `${rig.firstDialog.get(pane)}\n--- daemon log ---\n${trustLog.map(l => l.replace(/^\S+ \[\d+\] /, '')).join('\n')}\n`)
+  // Claude inherits trust from the ancestors of a folder: where one is trusted (a `C:/` accepted once), the dialog never shows.
+  const trustedBy = trustedAbove(readClaudeTrust(), rig.bench)
+  if (trustedBy === undefined) {
+    assert.equal(trustLog.length, 1, 'the conductor answered the trust dialog once')
+    assert.ok(rig.firstDialog.get(pane), 'the trust dialog was on the screen')
+    note(`1. trust dialog answered once; the agent is at its prompt (read-screen state ${booted.data.state})`)
+  } else {
+    assert.equal(trustLog.length, 0, 'no dialog, no answer')
+    assert.ok(!rig.firstDialog.get(pane), 'the dialog did not show')
+    note(`1. no trust dialog: ${trustedBy} is already trusted by Claude; the agent is at its prompt (read-screen state ${booted.data.state})`)
+  }
+  evidence('1-trust-dialog.txt', `${rig.firstDialog.get(pane) ?? '(the dialog did not show)'}\n--- daemon log ---\n${trustLog.map(l => l.replace(/^\S+ \[\d+\] /, '')).join('\n')}\n`)
   evidence('1-prompt-screen.txt', `${booted.data.text ?? JSON.stringify(booted.data)}\n`)
 
   // Waits for the n-th notice of a kind for this pane at the owner; returns its text.
