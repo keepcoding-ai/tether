@@ -408,7 +408,12 @@ test('C2: the Soul conductor, driven by the verbs of an owner (open, send, turns
   const compacted = await rig.waitFor('compacted', async () => {
     const v = await rig.verb('read-screen', pane)
     return compactedShown(String(v.data.text ?? '')) && v.data.state === 'idle' ? v : undefined
-  }, 150_000)
+  }, 150_000).catch(async (e: Error) => {
+    // What the Soul drew (an `Error during compaction`, the command typed and nothing else, an empty box) and what the queue still holds.
+    const v = await rig.verb('read-screen', pane).catch(() => undefined)
+    const l = await rig.verb('list').catch(() => undefined)
+    throw new Error(`${e.message}\n--- the pane's screen (state ${String(v?.data.state)}) ---\n${String(v?.data.text ?? '(none)')}\n--- agents list ---\n${JSON.stringify(l?.data ?? null).slice(0, 1500)}`)
+  })
   evidence('8-command-compact.txt', `${JSON.stringify(cmd.data)}\n---\n${compacted.data.text}\n`)
   const la4 = await rig.verb('last-answer', pane)
   note(`9. after compact, last-answer: ${JSON.stringify({ ok: la4.ok, source: la4.data.source, stale: la4.data.stale })}`)
