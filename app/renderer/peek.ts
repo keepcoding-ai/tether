@@ -33,6 +33,10 @@
 //     `over` (peek-rules.ts dockedBox) and follows its size; `over` leaving the screen closes it. Esc closes only in the
 //     card's header and foot and on the row that opened it (quickEscCloses).
 // Another pane asked meanwhile takes its place (the one shown goes back to its tab first): one card at a time.
+//
+// Letting go always ends: each part goes once, and one that fails stops no other, nor what was asked (pane-shell.ts
+// letGoStep). What fails while it is being built or shown closes the card, and its error goes on to who asked. Whatever of
+// this runs may ask the card for something else: what was asked last is what stays (see `between`).
 import type { IContentRenderer } from 'dockview-core'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { icon, ICON_NAMES, KIND_ICON, type IconName } from './icons.ts'
@@ -47,7 +51,7 @@ import {
   quickEscCloses, screenFoot, screenMenuPlan, screenOpenButton, screenOpenPlan, type Box, type PaneCardFacts, type PeekMenuItem, type PeekOpenButton, type PeekTop, type QuickEscPlace,
 } from './peek-rules.ts'
 import { terminalLayout } from './core-pane-layouts.ts'
-import { lentNoticeElement, type OwnState, type ShellLoan } from './pane-shell.ts'
+import { lentNoticeElement, letGoStep, type OwnState, type ShellLoan } from './pane-shell.ts'
 import {
   NO_OFFSET, clampOffset, dragAllowed, dragStarted, escWord, quickBox, quickEscAction, shownSize, sizeButton, sizeOnShow, toggledSize,
   type Offset, type QuickAbilities, type QuickFrame, type QuickSize,
@@ -167,6 +171,11 @@ interface ScreenView { kind: 'screen'; screen: PeekScreen; wrap: HTMLElement; re
 /** A pane shown: `loan` while its content is here, `refusal` when it could not come; `holder` is what sits in the body; `note` a wake's refusal. */
 interface PaneView { kind: 'pane'; paneId: string; loan: ShellLoan | undefined; refusal: LendRefusal | undefined; holder: HTMLElement; note?: string | undefined }
 
+/** What a read answers, or `otherwise` when it fails: told to no one, as `views` is asked often and must always answer. */
+function readOr<T>(read: () => T, otherwise: T): T {
+  try { return read() } catch { return otherwise }
+}
+
 /** The icon of an emblem's name, when the app has it (an unknown name draws an empty chip, as on the tab). */
 const makeIcon: MakeIcon = name => ((ICON_NAMES as readonly string[]).includes(name) ? icon(name as IconName) : undefined)
 
@@ -263,6 +272,8 @@ export class PeekCard {
   private current: SlotView | ScreenView | PaneView | undefined
   /** The agent under a screen (one level), kept as it was: its terminal attached or still lent. */
   private under: SlotView | undefined
+  /** Closes the card for good while it is open between two contents, or closing (see `between`). */
+  private unfinished: (() => void) | undefined
   /** The element that had the keyboard when the card opened; it gets it back on close. */
   private returnTo: HTMLElement | undefined
   /** Docked: what the card sits over, and what follows its size. Undefined: modal. */
@@ -445,6 +456,8 @@ export class PeekCard {
    * and until the card starts letting it go, so its `dispose` and whatever it runs no longer find it. A pane that could not
    * come, or whose copy failed to build, has no view.
    *
+   * It never fails, and no failure takes a view out: a title that cannot be read is a fixed one, params that cannot, none.
+   *
    * A terminal of the card's own (a slot with no tab) is left out on purpose: its type has nothing to lose
    * (`work: { none }`), and no pane to close or move stands behind it.
    */
@@ -453,17 +466,18 @@ export class PeekCard {
   }
 
   private viewOf(v: SlotView | ScreenView | PaneView): PeekView | undefined {
-    if (v.kind === 'slot') return v.lent ? { kind: 'loan', id: v.slotId, typeId: terminalLayout.id, title: this.nameOf(v.slotId), content: v.panel } : undefined
+    if (v.kind === 'slot') return v.lent ? { kind: 'loan', id: v.slotId, typeId: terminalLayout.id, title: readOr(() => this.nameOf(v.slotId), 'Terminal'), content: v.panel } : undefined
+    const paramsOf = (own: OwnState): Record<string, unknown> => readOr(() => ({ ...own.getParameters() }), {})
     if (v.kind === 'screen') {
-      const { paneId: id, typeId, content, own } = v.screen
-      return v.released ? undefined : { kind: 'screen', id, typeId, title: own.title, content, params: { ...own.getParameters() } }
+      const { paneId: id, typeId, content, own, title } = v.screen
+      return v.released ? undefined : { kind: 'screen', id, typeId, title: readOr(() => own.title, title || 'Guia'), content, params: paramsOf(own) }
     }
     const content = v.loan?.content
     if (!v.loan || !content) return undefined
     const { id, typeId, own } = v.loan
     return own
-      ? { kind: 'copy', id, typeId, title: own.title, content, owner: v.paneId, params: { ...own.getParameters() } }
-      : { kind: 'loan', id, typeId, title: this.host.paneFacts(id)?.title ?? id, content }
+      ? { kind: 'copy', id, typeId, title: readOr(() => own.title, 'Guia'), content, owner: v.paneId, params: paramsOf(own) }
+      : { kind: 'loan', id, typeId, title: readOr(() => this.host.paneFacts(id)?.title ?? id, 'Guia'), content }
   }
 
   contains(node: Node | null): boolean { return !!node && this.root.contains(node) }
@@ -497,14 +511,17 @@ export class PeekCard {
       return
     }
     // A slot or a screen, or the card in the other mode: it closes first (the keyboard's way back is kept).
-    let from = opts.from
-    if (cur && (cur.kind !== 'pane' || this.dock?.over !== over)) from = this.reset(from)
+    let from = this.finish(opts.from)
+    if (cur && (cur.kind !== 'pane' || this.dock?.over !== over)) {
+      from = this.reset(from)
+      if (this.current) return
+    }
     const opening = !this.current
     if (opening) {
       this.rememberReturn(from)
       if (over) this.startDock(over, opts.quick)
     } else {
-      this.releaseAll(true)
+      if (!this.between(() => { this.releaseAll(true) })) return
       if (this.dock) this.dock.frame = opts.quick
     }
     if (over) {
@@ -521,20 +538,29 @@ export class PeekCard {
     this.body.replaceChildren(holder)
     const view: PaneView = { kind: 'pane', paneId, loan: undefined, refusal: undefined, holder }
     this.current = view
-    const got = this.host.lendPane(paneId, holder, () => this.paneLost(view))
-    if (typeof got === 'string') {
-      view.refusal = got
-      holder.append(reasonElement(paneRefusalText(got)))
-    } else {
-      view.loan = got
-      // A copy (`fresh`) leaves the tab as it was: no eye on it.
-      if (!got.fresh) this.host.onPaneLendChange(paneId, true)
+    try {
+      const got = this.host.lendPane(paneId, holder, () => this.paneLost(view))
+      if (typeof got === 'string') {
+        view.refusal = got
+        holder.append(reasonElement(paneRefusalText(got)))
+      } else if (this.current !== view) {
+        // The card closed, or shows something else, since it was asked: the loan came too late.
+        letGoStep('peek: giving a late loan back', () => { got.giveBack() })
+        return
+      } else {
+        view.loan = got
+        // A copy (`fresh`) leaves the tab as it was: no eye on it.
+        if (!got.fresh) letGoStep('peek: telling a pane was lent', () => { this.host.onPaneLendChange(paneId, true) })
+      }
+      this.placeDocked()
+      // `over` was not on screen: the card closed at once (the pane is back in its tab).
+      if (this.current !== view) return
+      // Modal, the keyboard must come in (the window behind is inert); docked, it stays where it is unless asked.
+      this.shown(!over || opts.focus !== false)
+    } catch (e) {
+      this.abandon(view)
+      throw e
     }
-    this.placeDocked()
-    // `over` was not on screen: the card closed at once (the pane is back in its tab).
-    if (this.current !== view) return
-    // Modal, the keyboard must come in (the window behind is inert); docked, it stays where it is unless asked.
-    this.shown(opening, !over || opts.focus !== false)
   }
 
   /** The docked card follows what it sits over; `over` gone from the screen (another desk shown) closes it. main.ts calls it after a desk switch. */
@@ -548,8 +574,43 @@ export class PeekCard {
   private reset(from: HTMLElement | undefined): HTMLElement | undefined {
     const back = this.returnTo
     const outside = !!from && !this.root.contains(from)
-    this.close({ restoreFocus: false })
+    if (this.root.dataset.open === 'true') this.close({ restoreFocus: false })
+    else this.abandon(this.current, false)
     return outside && from.isConnected ? from : back
+  }
+
+  /**
+   * Runs a step with the card open and nothing in it: the old content going, or the new one being built. Something else
+   * asked for meanwhile, by whatever the step runs, closes the card first (`finish`), so each opening has its own close.
+   * False then: the one asked last stays, and who called gives way.
+   */
+  private between(step: () => void, close = (): void => { this.shut(this.isModal, false) }): boolean {
+    this.unfinished = close
+    let stands = false
+    try { step() } finally {
+      stands = this.unfinished === close
+      if (stands) this.unfinished = undefined
+    }
+    return stands
+  }
+
+  /** Something is asked for: a card between two contents closes first. Hands back where the keyboard is to return. */
+  private finish(from: HTMLElement | undefined): HTMLElement | undefined {
+    const close = this.unfinished
+    if (!close) return from
+    const back = this.returnTo
+    this.unfinished = undefined
+    close()
+    return from ?? back
+  }
+
+  /** `view` is not to be shown (it failed, or gives way): the card closes, unless it shows something else. One never seen says nothing of it. */
+  private abandon(view?: SlotView | ScreenView | PaneView, restoreFocus = true): void {
+    if (this.current && this.current !== view) return
+    const modal = this.isModal
+    const seen = this.root.dataset.open === 'true'
+    const close = (): void => { this.shut(modal, restoreFocus, seen) }
+    if (this.between(() => { this.releaseAll(true) }, close)) close()
   }
 
   private activeOutside(): HTMLElement | undefined {
@@ -738,8 +799,8 @@ export class PeekCard {
   private paneLost(v: PaneView): void {
     if (this.current !== v) return
     v.loan = undefined
-    this.host.onPaneLendChange(v.paneId, false)
-    this.close()
+    letGoStep('peek: telling a pane is back', () => { this.host.onPaneLendChange(v.paneId, false) })
+    if (this.current === v) this.close()
   }
 
   /** "Ir até a guia": the content goes back to its tab first, then the tab comes forward with the keyboard. */
@@ -773,33 +834,80 @@ export class PeekCard {
    */
   open(slotId: string, lend?: TerminalPanel, from?: HTMLElement): void {
     // A pane in the card (docked or not) goes back to its tab first: a slot opens in the modal card of always.
-    if (this.current?.kind === 'pane' || this.dock) from = this.reset(from)
+    from = this.finish(from)
+    if (this.current?.kind === 'pane' || this.dock) {
+      from = this.reset(from)
+      if (this.current) return
+    }
     if (this.under?.slotId === slotId) { this.back(); return }
     if ((this.current?.kind === 'slot' && this.current.slotId === slotId) || lend?.isLent) { this.focusContent(); return }
-    const opening = !this.current
-    if (opening) this.rememberReturn(from)
-    this.releaseAll(true)
-    if (lend) {
-      const node = lend.lend(this.noticeFor(slotId), () => this.lost(lend))
-      this.current = { kind: 'slot', slotId, panel: lend, lent: true, el: node }
-      this.body.replaceChildren(node)
-      this.host.onLendChange(slotId, true)
-    } else {
-      const panel = this.host.createPanel(slotId)
-      this.current = { kind: 'slot', slotId, panel, lent: false, el: panel.element }
-      this.body.replaceChildren(panel.element)
+    const seen = this.current !== undefined
+    if (!seen) this.rememberReturn(from)
+    const close = (): void => { this.shut(true, false, seen) }
+    if (!this.between(() => { this.releaseAll(true) }, close)) return
+    let view: SlotView | undefined
+    try {
+      if (!this.between(() => { view = this.slotView(slotId, lend) }, close)) {
+        // Something else was asked while it was being built. The same slot there already: its output is not cut.
+        if (view) this.releaseSlot(view, this.slotId !== slotId)
+        return
+      }
+      this.current = view!
+      this.body.replaceChildren(view!.el)
+      if (lend) letGoStep('peek: telling a terminal was lent', () => { this.host.onLendChange(slotId, true) })
+      if (this.current === view) this.shown()
+    } catch (e) {
+      this.abandon(view)
+      throw e
     }
-    this.shown(opening)
+  }
+
+  /** The slot's terminal for the card: its tab's, borrowed, or one of the card's own. */
+  private slotView(slotId: string, lend: TerminalPanel | undefined): SlotView {
+    if (!lend) {
+      const panel = this.host.createPanel(slotId)
+      return { kind: 'slot', slotId, panel, lent: false, el: panel.element }
+    }
+    const notice = this.noticeFor(slotId)
+    try {
+      return { kind: 'slot', slotId, panel: lend, lent: true, el: lend.lend(notice, () => this.lost(lend)) }
+    } catch (e) {
+      // It was not lent before (`open`): what it began is undone.
+      if (lend.isLent) letGoStep('peek: terminal take back', () => { lend.takeBack() })
+      throw e
+    }
   }
 
   /**
    * Shows a system screen the host built. Over an agent it stacks one level (the agent stays under it, hidden at the same
-   * size); over a screen it replaces it (the agent under stays). The same screen again only gets the keyboard.
+   * size); over a screen it replaces it (the agent under stays). The same screen again only gets the keyboard. From here on
+   * the screen is the card's: one that is not shown (another instance of the same screen too) is disposed, once.
    */
   openScreen(screen: PeekScreen, from?: HTMLElement, over?: HTMLElement, quick?: { frame: QuickFrame; size?: QuickSize; onSize?: (size: QuickSize) => void }): void {
-    if (this.current?.kind === 'pane') from = this.reset(from)
+    const view: ScreenView = { kind: 'screen', screen, wrap: make('div', 'peek-screen'), released: false }
+    try {
+      this.showScreen(view, from, over, quick)
+    } catch (e) {
+      this.abandon(view)
+      throw e
+    } finally {
+      const cur = this.current
+      if (cur !== view && !(cur?.kind === 'screen' && cur.screen.content === screen.content)) this.releaseScreen(view)
+    }
+  }
+
+  private showScreen(view: ScreenView, from: HTMLElement | undefined, over: HTMLElement | undefined, quick: { frame: QuickFrame; size?: QuickSize; onSize?: (size: QuickSize) => void } | undefined): void {
+    const { screen, wrap } = view
+    from = this.finish(from)
+    if (this.current?.kind === 'pane') {
+      from = this.reset(from)
+      if (this.current) return
+    }
     // Docked (`over`, a screen the Regency asked for) or modal: a card in the other mode closes first.
-    if (this.current && this.dock?.over !== over) from = this.reset(from)
+    if (this.current && this.dock?.over !== over) {
+      from = this.reset(from)
+      if (this.current) return
+    }
     if (this.current?.kind === 'screen' && this.current.screen.paneId === screen.paneId) {
       if (quick?.size && this.sizable()) this.setSize(quick.size)
       if (!over) this.focusContent()
@@ -825,19 +933,20 @@ export class PeekCard {
     if (plan.under && this.current?.kind === 'slot') {
       this.under = this.current
       this.under.el.classList.add('peek-under')
-    } else if (plan.replace && this.current?.kind === 'screen') this.releaseScreen(this.current)
-    const wrap = document.createElement('div')
-    wrap.className = 'peek-screen'
+    } else if (plan.replace && this.current?.kind === 'screen') {
+      const old = this.current
+      this.releaseScreen(old)
+      if (this.current !== old) return
+    }
     wrap.dataset.screen = screen.typeId
     wrap.append(screen.element)
-    const view: ScreenView = { kind: 'screen', screen, wrap, released: false }
     this.current = view
     this.body.append(wrap)
-    if (!over) { this.shown(opening); return }
+    if (!over) { this.shown(); return }
     this.placeDocked()
     // `over` was not on screen: the card closed at once. Docked, the keyboard stays where it was (the row, the button).
     if (this.current !== view) return
-    this.shown(opening, false)
+    this.shown(false)
   }
 
   /** "← <agent>", or closing a screen over an agent: the screen goes, the agent under it is shown again as it was. */
@@ -847,6 +956,12 @@ export class PeekCard {
     if (cur?.kind !== 'screen' || !under) return
     this.under = undefined
     this.releaseScreen(cur)
+    // Something else was asked while the screen went: the agent goes too (the same one there already: its output is not cut).
+    if (this.current !== cur) {
+      under.el.remove()
+      this.releaseSlot(under, this.slotId !== under.slotId)
+      return
+    }
     under.el.classList.remove('peek-under')
     this.current = under
     this.render()
@@ -866,19 +981,26 @@ export class PeekCard {
   close(opts: { detach?: boolean; restoreFocus?: boolean } = {}): void {
     if (!this.current) return
     const modal = this.isModal
-    this.releaseAll(opts.detach !== false)
+    const shut = (): void => { this.shut(modal, opts.restoreFocus !== false) }
+    if (this.between(() => { this.releaseAll(opts.detach !== false) }, shut)) shut()
+  }
+
+  /** The card, with nothing left in it, leaves the screen. `tell`: the host hears it (it never heard of one that did not come to the screen). */
+  private shut(modal: boolean, restoreFocus: boolean, tell = true): void {
     this.body.replaceChildren()
     this.endDock()
     this.opener = undefined
     this.root.dataset.open = 'false'
     delete this.root.dataset.mode
     this.root.hidden = true
-    this.host.onOpenChange(false, modal)
+    if (tell) letGoStep('peek: telling the card closed', () => { this.host.onOpenChange(false, modal) })
+    // Opened again by who heard it: where the keyboard returns is the new one's.
+    if (this.current) return
     const back = this.returnTo
     this.returnTo = undefined
-    if (opts.restoreFocus === false) return
+    if (!restoreFocus) return
     if (back?.isConnected) back.focus()
-    if (!back?.isConnected || document.activeElement !== back) this.host.fallbackFocus()
+    if (!back?.isConnected || document.activeElement !== back) letGoStep('peek: fallback focus', () => { this.host.fallbackFocus() })
   }
 
   /**
@@ -1078,15 +1200,17 @@ export class PeekCard {
     this.returnTo = from?.isConnected ? from : active instanceof HTMLElement && active !== document.body && !this.root.contains(active) ? active : undefined
   }
 
-  private shown(opening: boolean, focus = true): void {
+  /** What the card has is painted, and the card comes to the screen if it is not there. */
+  private shown(focus = true): void {
+    const view = this.current
     this.render()
-    if (opening) {
+    if (this.root.dataset.open !== 'true') {
       this.root.hidden = false
       this.root.dataset.open = 'true'
       this.root.dataset.mode = this.isModal ? 'modal' : 'docked'
-      this.host.onOpenChange(true, this.isModal)
+      letGoStep('peek: telling the card opened', () => { this.host.onOpenChange(true, this.isModal) })
     }
-    if (focus) this.focusContent()
+    if (focus && this.current === view) this.focusContent()
   }
 
   /** What the tab shows in place of its terminal while the card has it (screen 6 of the preview). */
@@ -1106,11 +1230,12 @@ export class PeekCard {
     if (under) this.releaseSlot(under, detach)
   }
 
-  /** Its view ends before it leaves the page and is disposed, even when that fails. */
+  /** Its view ends before it leaves the page and is disposed, once, even when that fails. */
   private releaseScreen(v: ScreenView): void {
+    if (v.released) return
     v.released = true
     v.wrap.remove()
-    v.screen.dispose()
+    letGoStep('peek: screen dispose', () => { v.screen.dispose() })
   }
 
   /** Gives a pane's content back to its tab (with its size and visibility told again: pane-shell.ts), and empties the holder. */
@@ -1118,8 +1243,8 @@ export class PeekCard {
     const loan = v.loan
     v.loan = undefined
     if (loan) {
-      loan.giveBack()
-      if (!loan.fresh) this.host.onPaneLendChange(v.paneId, false)
+      letGoStep('peek: giving a pane back', () => { loan.giveBack() })
+      if (!loan.fresh) letGoStep('peek: telling a pane is back', () => { this.host.onPaneLendChange(v.paneId, false) })
     }
     v.holder.remove()
   }
@@ -1127,9 +1252,9 @@ export class PeekCard {
   /** Gives back a slot view: a lent terminal to its tab, the card's own terminal to the host (disposed). */
   private releaseSlot(v: SlotView, detach: boolean): void {
     v.el.classList.remove('peek-under')
-    if (!v.lent) { this.host.releasePanel(v.panel, detach); return }
-    v.panel.takeBack()
-    this.host.onLendChange(v.slotId, false)
+    if (!v.lent) { letGoStep('peek: terminal release', () => { this.host.releasePanel(v.panel, detach) }); return }
+    letGoStep('peek: terminal take back', () => { v.panel.takeBack() })
+    letGoStep('peek: telling a terminal is back', () => { this.host.onLendChange(v.slotId, false) })
   }
 
   /** The tab whose terminal the card holds was disposed (closed, moved, its desk hibernated): that view goes, nothing to give back. */
