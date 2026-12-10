@@ -47,10 +47,10 @@ export const PROFILE_DIALOG: readonly string[] = ['how do you want to enter?', '
 
 export const isBlank = (l: string): boolean => l.trim() === ''
 
-/** Whether every fragment is on the screen, compared without whitespace (the rule of the core's channel confirmation). */
+/** Whether every fragment is on the screen, compared without whitespace or case (the rule of the core's channel confirmation). */
 export function hasAll(screen: readonly string[], fragments: readonly string[]): boolean {
-  const flat = screen.join('').replace(/\s+/g, '')
-  return fragments.every((f) => flat.includes(f.replace(/\s+/g, '')))
+  const flat = screen.join('').replace(/\s+/g, '').toLowerCase()
+  return fragments.every((f) => flat.includes(f.replace(/\s+/g, '').toLowerCase()))
 }
 
 function roleOf(label: string): Role | undefined {

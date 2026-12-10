@@ -283,10 +283,10 @@ export function echoGap(box: string | undefined, line: string, cut?: number): st
   return `conteúdo difere em ${diffs.length} posição(ões) ${at(diffs)}; a primeira: ${classOf(box[p])} por ${classOf(line[p])}`
 }
 
-/** Whether every fragment is on the screen, compared without whitespace (the rule of the core's channel confirmation). */
+/** Whether every fragment is on the screen, compared without whitespace or case (the rule of the core's channel confirmation). */
 export function hasAll(screen: readonly string[], fragments: readonly string[]): boolean {
-  const flat = screen.join('').replace(/\s+/g, '')
-  return fragments.every((f) => flat.includes(f.replace(/\s+/g, '')))
+  const flat = screen.join('').replace(/\s+/g, '').toLowerCase()
+  return fragments.every((f) => flat.includes(f.replace(/\s+/g, '').toLowerCase()))
 }
 
 /** The trust-folder dialog of a folder Claude has not met. */
