@@ -2,7 +2,9 @@
 // collision, take back) and the contract every shipped manifest keeps (ids prefixed by the extension id).
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { SystemDeskRegistry, systemDeskProblems, type SystemDeskChange } from '../../app/renderer/system-desk-rules.ts'
+import { inFixedPlace, SystemDeskRegistry, systemDeskProblems, type SystemDeskChange } from '../../app/renderer/system-desk-rules.ts'
+import { WORKBENCH_PANE_ID } from '../../extensions/efforts/manifest.ts'
+import { DESK_ID as REGENCY_DESK, manifest as regency, REGENCY_PANE_ID } from '../../extensions/regency/manifest.ts'
 import { manifest as framePads } from '../../extensions/frame-pads/manifest.ts'
 import { manifest as explorer } from '../../extensions/explorer/manifest.ts'
 import { manifest as note } from '../../extensions/note/manifest.ts'
@@ -64,10 +66,39 @@ describe('SystemDeskRegistry', () => {
   })
 })
 
+describe('inFixedPlace', () => {
+  test('only on the declared desk that names it', () => {
+    const declared = [{ id: 'a.main', fixedPanes: ['x', 'y'] }, { id: 'b.main' }]
+    const at = (id: string, systemDesk: string | undefined): boolean => inFixedPlace(declared, { id, systemDesk })
+    assert.deepEqual([at('x', 'a.main'), at('y', 'a.main')], [true, true])
+    assert.deepEqual([at('z', 'a.main'), at('x', 'b.main'), at('x', 'c.main'), at('x', undefined)], [false, false, false, false])
+  })
+  test('two desks that name the same pane: each one fixes its own', () => {
+    const declared = [{ id: 'a.main', fixedPanes: ['x'] }, { id: 'b.main', fixedPanes: ['x'] }]
+    assert.deepEqual(['a.main', 'b.main', 'c.main'].map(systemDesk => inFixedPlace(declared, { id: 'x', systemDesk })), [true, true, false])
+  })
+  test('empty, or not a list of ids, fixes nothing, and the desk is still declared', () => {
+    for (const fixedPanes of [[], 'a:x', { x: true }, null, 3, [3, null, ['x']], undefined]) {
+      const reg = new SystemDeskRegistry()
+      reg.declare({ id: 'a.main', title: 'A', extension: 'a', fixedPanes: fixedPanes as never })
+      assert.equal(reg.all().length, 1)
+      assert.equal(inFixedPlace(reg.all(), { id: 'x', systemDesk: 'a.main' }), false)
+    }
+  })
+  test('it lasts as long as the declaration', () => {
+    const reg = new SystemDeskRegistry()
+    const desk = reg.declare({ ...regency.contributes!.systemDesks![0]!, extension: regency.id })
+    const fixed = (): boolean[] => [REGENCY_PANE_ID, WORKBENCH_PANE_ID].map(id => inFixedPlace(reg.all(), { id, systemDesk: REGENCY_DESK }))
+    assert.deepEqual(fixed(), [true, true])
+    desk.dispose()
+    assert.deepEqual(fixed(), [false, false])
+  })
+})
+
 describe('contracts', () => {
   test('every system desk a manifest declares is valid, prefixed by its extension, and unique across extensions', () => {
     const ids = new Set<string>()
-    for (const m of [framePads, explorer, note, webBridge, browser, probe]) for (const d of m.contributes?.systemDesks ?? []) {
+    for (const m of [framePads, explorer, note, webBridge, browser, regency, probe]) for (const d of m.contributes?.systemDesks ?? []) {
       assert.deepEqual(systemDeskProblems(m.id, d), [], `${m.id}: ${d.id}`)
       assert.ok(!ids.has(d.id), `${d.id} declared twice`)
       ids.add(d.id)

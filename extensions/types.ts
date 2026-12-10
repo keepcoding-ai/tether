@@ -189,6 +189,11 @@ export interface SystemDeskContribution {
   color?: string
   /** The desk's main pane: the pill also brings it forward, and is lit only while it is the active pane. Without one, the pill is lit while the desk is visible. */
   pane?: string
+  /**
+   * The ids of the panes that stay on this desk, this extension's or another's. One of them is pinned (it neither closes nor
+   * moves away) while it is on this desk, outside its pads, and its tab says it is fixed (`PaneTabView.fixed`).
+   */
+  fixedPanes?: readonly string[]
 }
 
 /**
