@@ -32,7 +32,7 @@ import { aloneTab, fitTabs, hiddenTabs, pickIndex, touchTab } from './tab-strip-
 import { boardViewOf, onBoardChange } from './boards.ts'
 import type { BoardAct } from './desk.ts'
 import { groupViewOf, onGroupViewChange, setTabsDirection } from './group-views.ts'
-import { accordionPlan, GROUP_VIEW_CHOICES, GROUP_VIEW_LABEL, panesCount, type GroupView } from './group-view-rules.ts'
+import { accordionPlan, GROUP_VIEW_CHOICES, GROUP_VIEW_LABEL, panesCount, stripView, viewOwner, type GroupView } from './group-view-rules.ts'
 
 /** One hidden tab as the "+N" lists it. */
 export interface HiddenTab { id: string; icon: IconName; label: string; attention: boolean; busy?: boolean }
@@ -90,6 +90,8 @@ export interface PadBarHost {
   onModeChange?(changed: () => void): () => void
   /** The X: closes the pad. */
   close(): void
+  /** How group `groupId` of the pad's dockview `dockId` shows its panes; `view` sets it first (desk.ts groupView). */
+  view?(dockId: string, groupId: string, view?: GroupView): GroupView | undefined
 }
 
 /** The title of the X of a pad's bar. */
@@ -309,8 +311,9 @@ export class TabStripActions implements IHeaderActionsRenderer {
     if (this.host.board) {
       this.disposers.push(onBoardChange(groupElement(params.group)!, () => { this.paintBoard(); this.measure() }))
       this.paintBoard()
-      this.disposers.push(onGroupViewChange(groupElement(params.group)!, () => this.measure()))
     }
+    // A pad takes the view too (an accordion), but not the board's pins: it neither collapses nor maximizes.
+    if (this.host.board || this.host.pad?.view) this.disposers.push(onGroupViewChange(groupElement(params.group)!, () => this.measure()))
     const g = params.api
     const active = (): void => {
       const p = this.group?.activePanel
@@ -373,12 +376,12 @@ export class TabStripActions implements IHeaderActionsRenderer {
   /** "Mostrar painéis como": tabs, a vertical or a horizontal accordion, the group's own choice (a desk's or the drawer's strip only). */
   private viewRows(): ContextMenuRow[] {
     const g = this.group
-    const board = this.host.board
-    if (!g || !board) return []
+    const owner = viewOwner(this.host)
+    if (!g || !owner) return []
     const now = groupViewOf(groupElement(g))
     const children: ContextMenuEntry[] = GROUP_VIEW_CHOICES.map(c => ({
       id: c.id, icon: c.view === 'tabs' ? 'tabs' : c.view === 'vertical' ? 'rows' : 'columns', label: c.label,
-      checked: now === c.view, radio: true, run: () => { board.view(this.dockId, g.id, c.view) },
+      checked: now === c.view, radio: true, run: () => { owner.view?.(this.dockId, g.id, c.view) },
     }))
     return [{ id: 'group.view', icon: 'rows', label: GROUP_VIEW_LABEL, run: () => {}, children }]
   }
@@ -467,7 +470,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
     const row = list.parentElement?.classList.contains('dv-scrollable') ? list.parentElement : list
     if (this.more.previousElementSibling !== row || this.sleep.previousElementSibling !== this.more || this.add.previousElementSibling !== this.sleep) row.after(this.more, this.sleep, this.add)
     if (this.peekLine && this.peekLine.previousElementSibling !== this.add) this.add.after(this.peekLine)
-    if (this.host.board && this.accCount.previousElementSibling !== (this.peekLine ?? this.add)) (this.peekLine ?? this.add).after(this.accCount)
+    if ((this.host.board || this.host.pad?.view) && this.accCount.previousElementSibling !== (this.peekLine ?? this.add)) (this.peekLine ?? this.add).after(this.accCount)
     const els = this.tabs(head)
     // Hibernated tabs leave the strip for the moon (the active one always shows); the rest share the room.
     const active = this.activeId()
@@ -492,11 +495,14 @@ export class TabStripActions implements IHeaderActionsRenderer {
     // keyboard user sitting on it would be thrown to <body> by any re-measure. Put it back when it is still there.
     const hadFocus = document.activeElement === this.more
     let vis: readonly string[]
-    const view = this.host.board && !boardViewOf(groupElement(this.group)).collapsed ? groupViewOf(groupElement(this.group)) : 'tabs'
+    const groupEl = groupElement(this.group)
+    const view = stripView(groupViewOf(groupEl), { board: !!this.host.board, pad: !!this.host.pad?.view }, !!this.host.board && boardViewOf(groupEl).collapsed)
     if (view !== 'tabs') {
       // An accordion: every pane awake has its bar, in the group's order; nothing to measure, no "+N".
       vis = order
       apply(vis, '')
+      // A pad's "+" stays in its bar (the accordion has room for it); never in the "⋯".
+      if (pad) { if (this.add.hidden) this.add.hidden = false; this.plusOut = false }
     } else if (pad) {
       const guessed = this.more.hidden
       const plan = this.planPad(head, order, active)
