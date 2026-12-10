@@ -11,7 +11,7 @@
 import type { ContextMenuEntry, ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { ChannelFrame, ChannelHost, ChannelTabApi, HostBar, HostBarOptions, HostDisposable, OfflineRetry } from './host.ts'
-import { ME_NOT_IN_BATCH, batchActions, doneText, failureText, membersHeading, removeBatchDialog, selectedLabel, undoPlan, type BatchAct, type BatchFailure, type BatchMember } from './batch-rules.ts'
+import { PICK_TIP, batchActions, clickGesture, doneText, keyGesture, openTip, zoneOf, failureText, membersHeading, removeBatchDialog, selectedLabel, undoPlan, type BatchAct, type BatchFailure, type BatchMember } from './batch-rules.ts'
 import { MEMBER_ACT_OF_ROW, MEMBER_SURFACE_ID, MEMBER_SURFACE_LABEL, memberSurface } from './member-menu.ts'
 import { composeSurface } from './compose-menu.ts'
 import { SPEECH_SURFACE_ID, SPEECH_SURFACE_LABEL, speechRows, speechSurface, type SpeechMenuInput } from './speech-menu.ts'
@@ -392,6 +392,8 @@ export function createChannelViews(host: ChannelHost) {
      */
     /** The selection mode of the members' list: who is ticked (ids), kept across redraws; a member that leaves drops out. */
     private batchMode = false
+    /** The notice of the last batch, drawn in the members' column (see showBatchNote). */
+    private batchNote: { el: HTMLElement; timer: ReturnType<typeof setTimeout> } | undefined
     private readonly batchSel = new Set<string>()
     private batchBusy = false
     private readonly memberBars = new Map<string, { holder: HTMLElement; bar: HostBar; m: MemberRow; sig: string }>()
@@ -753,6 +755,7 @@ export function createChannelViews(host: ChannelHost) {
 
     dispose(): void {
       this.disposed = true
+      this.clearBatchNote()
       this.retry?.dispose()
       this.closeReserveBox(false)
       this.element.removeEventListener('mousemove', this.onThinkMove)
@@ -3595,6 +3598,7 @@ export function createChannelViews(host: ChannelHost) {
     private focusMember(id: string, act: string): boolean {
       const row = this.side.querySelector<HTMLElement>(`.ch-mrow[data-member="${CSS.escape(id)}"]`)
       if (!row) return false
+      if (act === 'select') { row.focus(); return document.activeElement === row }
       const own = act === 'mute' || act === 'unmute' ? '[data-act="mute"], [data-act="unmute"]' : act === 'name' ? '.ch-link' : `[data-act="${act}"]`
       for (const sel of [own, '.ch-mmore', '.ch-link']) {
         const b = row.querySelector<HTMLElement>(sel)
@@ -3780,10 +3784,40 @@ export function createChannelViews(host: ChannelHost) {
       this.paintMembers()
       const undo = res.ok.length > 0 ? undoPlan(act, res.ok) : undefined
       const text = res.failed.length > 0 ? failureText(act, res.failed, res.ok.length) : doneText(act, res.ok.map(nameOf))
-      host.toast?.({
-        text, ms: res.failed.length > 0 ? BATCH_FAIL_MS : BATCH_UNDO_MS,
-        ...(undo ? { action: { label: 'Desfazer', run: () => { void this.undoBatch(act, undo, nameOf) } } } : {}),
-      })
+      const ms = res.failed.length > 0 ? BATCH_FAIL_MS : BATCH_UNDO_MS
+      const run = undo ? (): void => { void this.undoBatch(act, undo, nameOf) } : undefined
+      // The core's notice sits at the foot of the window, far from this column: the same notice, with "Desfazer", is drawn here too.
+      host.toast?.({ text, ms, ...(run ? { action: { label: 'Desfazer', run } } : {}) })
+      this.showBatchNote(text, ms, run)
+    }
+
+    /** The notice of a batch, drawn at the foot of the members' column (it survives the list's redraws until it goes or is dismissed). */
+    private showBatchNote(text: string, ms: number, undo?: () => void): void {
+      this.clearBatchNote()
+      const note = el('div', 'ch-batch-note')
+      note.setAttribute('role', 'status')
+      note.append(el('span', 'ch-batch-note-t', text))
+      if (undo) {
+        const b = el('button', 'ch-batch-note-act', 'Desfazer')
+        b.type = 'button'
+        b.addEventListener('click', () => { this.clearBatchNote(); undo() })
+        note.append(b)
+      }
+      const x = el('button', 'ch-batch-note-x', '×')
+      x.type = 'button'
+      x.title = 'Dispensar'
+      x.setAttribute('aria-label', 'Dispensar')
+      x.addEventListener('click', () => this.clearBatchNote())
+      note.append(x)
+      this.batchNote = { el: note, timer: setTimeout(() => this.clearBatchNote(), ms) }
+      this.side.append(note)
+    }
+
+    private clearBatchNote(): void {
+      if (!this.batchNote) return
+      clearTimeout(this.batchNote.timer)
+      this.batchNote.el.remove()
+      this.batchNote = undefined
     }
 
     private async undoBatch(act: BatchAct, plan: ReturnType<typeof undoPlan>, nameOf: (id: string) => string): Promise<void> {
@@ -3815,20 +3849,6 @@ export function createChannelViews(host: ChannelHost) {
       cancel.addEventListener('click', () => this.setBatchMode(false))
       bar.append(cancel)
       return bar
-    }
-
-    /** A checkbox of a row (`id` undefined: "Você", who never enters the batch). */
-    private batchBox(id: string | undefined, name: string): HTMLButtonElement {
-      const ck = el('button', 'ch-mck')
-      ck.type = 'button'
-      ck.dataset.act = 'select'
-      ck.setAttribute('role', 'checkbox')
-      ck.setAttribute('aria-label', `Selecionar ${name}`)
-      const on = id !== undefined && this.batchSel.has(id)
-      ck.setAttribute('aria-checked', String(on))
-      if (on) ck.append('✓')
-      if (id === undefined) { ck.disabled = true; ck.dataset.tip = ME_NOT_IN_BATCH; ck.title = ME_NOT_IN_BATCH }
-      return ck
     }
 
     private paintMembers(): void {
@@ -3871,19 +3891,41 @@ export function createChannelViews(host: ChannelHost) {
         const ident = identityOfAgent(m.id, m.name)
         const em = engineCell(ident, m.crown)
         if (selectable) {
-          // The box comes first: on hover it takes the engine icon's place; in the selection mode it replaces it.
-          l1.append(this.batchBox(m.id, m.name))
+          // Three areas (the identity, the blank, the bar): the identity and the bar act on their own; a click on the blank ticks the row.
           row.classList.toggle('sel', this.batchSel.has(m.id))
-          // Ctrl+click (or any click in the mode) ticks the row instead of what the click would do; the capture phase keeps the name's link out.
+          row.classList.add('ch-pick')
+          row.tabIndex = 0
+          row.dataset.act = 'select'
+          row.dataset.tip = PICK_TIP
           row.addEventListener('click', ev => {
-            if (!(this.batchMode || ev.ctrlKey || ev.metaKey)) return
-            ev.preventDefault(); ev.stopPropagation()
-            this.toggleBatch(m.id)
-          }, true)
+            const t = ev.target instanceof Element ? ev.target : undefined
+            const zone = zoneOf({ identity: t?.closest('.ch-ident') != null, bar: t?.closest('.ch-mbar, .ch-macts, .ch-mmore') != null })
+            if (clickGesture(zone, false) === 'toggle') this.toggleBatch(m.id)
+          })
+          row.addEventListener('keydown', ev => {
+            if (ev.target !== row || ev.ctrlKey || ev.metaKey || ev.altKey) return
+            const g = keyGesture(ev.key, false)
+            if (g === 'none') return
+            ev.preventDefault()
+            if (g === 'toggle') this.toggleBatch(m.id)
+            else row.querySelector<HTMLElement>('.ch-ident .ch-agent')?.click()
+          })
         }
         // The row's own right-click menu (open channel) is the name's menu too: it bubbles up from the name.
         const name = this.agentName(m.id, 'ch-oname ch-link', m.name, !this.isClosed())
-        l1.append(em, markCell(ident), name)
+        // Engine icon, emblem and name are one target: the click on any of them is the name's own click (one hover, one tip).
+        const idn = el('span', 'ch-ident')
+        idn.append(em, markCell(ident), name)
+        if (name instanceof HTMLButtonElement) {
+          idn.title = openTip(m.name)
+          name.title = openTip(m.name)
+          idn.classList.add('ch-ident-link')
+          idn.addEventListener('click', ev => {
+            if (ev.target instanceof Node && name.contains(ev.target)) return
+            name.dispatchEvent(new MouseEvent('click', { bubbles: false, altKey: ev.altKey, ctrlKey: ev.ctrlKey, shiftKey: ev.shiftKey, metaKey: ev.metaKey }))
+          })
+        }
+        l1.append(idn)
         // The narrow row is one line: the role, the muted mark and the state as a dot ride on it (the second line is away there).
         const nrole = el('span', 'ch-nrole')
         if (m.role) nrole.append(el('span', 'ch-role', m.role))
@@ -3977,7 +4019,6 @@ export function createChannelViews(host: ChannelHost) {
       me.setAttribute('role', 'listitem')
       me.setAttribute('aria-label', MODERATOR_ARIA)
       const l1 = el('div', 'ch-l1')
-      if (selectable) l1.append(this.batchBox(undefined, 'Você'))
       const em = el('span', 'ch-em me')
       em.append(glyph('user'))
       l1.append(em, el('span', 'ch-author', 'Você'))
@@ -3986,6 +4027,7 @@ export function createChannelViews(host: ChannelHost) {
       me.append(l1, l2)
       list.append(me)
       if (this.batchMode) side.append(this.batchBar())
+      if (this.batchNote) side.append(this.batchNote.el)
       if (held) this.returnFocus()
     }
 
