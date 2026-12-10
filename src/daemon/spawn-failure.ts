@@ -62,3 +62,16 @@ export function describeSpawnFailure(plan: SpawnFailureFacts, cause: unknown, de
   else next = `confira permissão e arquitetura de ${resolved}; rode-o num terminal para ver o erro do sistema`
   return `não foi possível abrir ${plan.command}: ${where}; erro do sistema: ${code ?? 'sem código'} (${raw.trim() || 'sem texto'}); próximo passo: ${next}`
 }
+
+/** What an error says, never empty: its message, else its name, else its text, with the message of its `cause` when it has one. */
+export function errorText(e: unknown): string {
+  const err = e as { message?: unknown; name?: unknown; cause?: unknown } | null
+  const own = typeof err?.message === 'string' && err.message.trim() ? err.message.trim() : typeof err?.name === 'string' && err.name !== 'Error' ? err.name : String(e)
+  const why = err?.cause instanceof Error && err.cause.message && !own.includes(err.cause.message) ? ` (causa: ${err.cause.message})` : ''
+  return own + why
+}
+
+/** The words of a launch plan that could not be made (before any process): the engine, what threw and the next step. */
+export function describePlanFailure(agent: string, cause: unknown): string {
+  return `não foi possível montar o plano de abertura de ${agent}: ${errorText(cause)}; próximo passo: confira a instalação do ${agent} e a configuração do perfil da guia, e o tetherd.log da pasta do tether para a pilha`
+}

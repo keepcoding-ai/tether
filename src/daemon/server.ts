@@ -58,6 +58,7 @@ import {
   type StopWhy,
 } from './protocol.ts'
 import { killTree, spawnPty, type PtyExit, type PtyHandle } from './pty.ts'
+import { describePlanFailure, errorText } from './spawn-failure.ts'
 import { Scrollback } from './scrollback.ts'
 import { HostClient } from '../procd/client.ts'
 import { PanelHost, type PanelCallbacks, type PtySize } from './panel-host.ts'
@@ -1786,7 +1787,7 @@ class DaemonImpl implements Daemon {
     } catch (e) {
       // launch fails the slot itself; anything else (a refused resume, an unexpected error) still must free the seat
       if (slot.preLaunch === pre && slot.status === 'starting' && !slot.pty && !slot.launching) {
-        const err = e instanceof RequestError ? e : new RequestError('spawn-failed', (e as Error).message)
+        const err = e instanceof RequestError ? e : new RequestError('spawn-failed', errorText(e))
         slot.preLaunch = undefined
         throw this.fail(slot, err.code, err.message)
       }
@@ -1817,7 +1818,7 @@ class DaemonImpl implements Daemon {
       try {
         this.resumeFor(slot, choice)
       } catch (e) {
-        const err = e instanceof RequestError ? e : new RequestError('spawn-failed', (e as Error).message)
+        const err = e instanceof RequestError ? e : new RequestError('spawn-failed', errorText(e))
         this.fail(slot, err.code, err.message)
         continue
       }
@@ -1868,7 +1869,7 @@ class DaemonImpl implements Daemon {
       plan = await this.planFor(slot, resume)
     } catch (e) {
       if (cancelled()) return
-      throw this.failLaunch(slot, pre, e instanceof RequestError ? e.code : 'spawn-failed', (e as Error).message)
+      throw this.failLaunch(slot, pre, e instanceof RequestError ? e.code : 'spawn-failed', e instanceof RequestError ? errorText(e) : describePlanFailure(meta.agent, e))
     }
     if (cancelled()) return
     // The ronda's channel, offered at every launch of an agent that takes one (a new key per run); its MCP file is on disk
@@ -1928,7 +1929,7 @@ class DaemonImpl implements Daemon {
       try {
         mine = spawnPty(plan, { cols: slot.cols, rows: slot.rows, onData: callbacks.onData, onExit: callbacks.onExit })
       } catch (e) {
-        throw this.fail(slot, 'spawn-failed', (e as Error).message)
+        throw this.fail(slot, 'spawn-failed', errorText(e))
       }
       slot.pty = mine
       slot.ptyHosted = undefined
@@ -1951,7 +1952,7 @@ class DaemonImpl implements Daemon {
         slot.ptyHosted = true
         if (!ended) this.flushInput(slot)
       } catch (e) {
-        const err = this.fail(slot, 'spawn-failed', `não foi possível abrir o terminal no anfitrião de terminais (tether-ptyd): ${(e as Error).message}`)
+        const err = this.fail(slot, 'spawn-failed', `não foi possível abrir o terminal no anfitrião de terminais (tether-ptyd): ${errorText(e)}`)
         this.pump() // the 'starting' seat it held is free again
         throw err
       } finally {
