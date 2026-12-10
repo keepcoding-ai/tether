@@ -3745,7 +3745,7 @@ export function createChannelViews(host: ChannelHost) {
 
     private toggleBatch(id: string): void {
       if (this.batchSel.has(id)) this.batchSel.delete(id); else this.batchSel.add(id)
-      this.batchMode = true
+      this.batchMode = this.batchSel.size > 0
       this.markReturn(id, 'select')
       this.paintMembers()
     }
@@ -3867,6 +3867,8 @@ export function createChannelViews(host: ChannelHost) {
       const selectable = !this.inert() && manages() && !this.isClosed() && rows.length > 0
       if (!selectable) { this.batchMode = false; this.batchSel.clear() }
       side.classList.toggle('ch-selmode', this.batchMode)
+      // With any member ticked every engine icon is a checkbox; with none, only the one under the pointer.
+      side.classList.toggle('ch-anysel', this.batchSel.size > 0)
       const sec = el('div', 'ch-sec')
       sec.append(el('span', '', membersHeading(rows.length)))
       if (selectable && !this.batchMode) {
@@ -3891,15 +3893,14 @@ export function createChannelViews(host: ChannelHost) {
         const ident = identityOfAgent(m.id, m.name)
         const em = engineCell(ident, m.crown)
         if (selectable) {
-          // Three areas (the identity, the blank, the bar): the identity and the bar act on their own; a click on the blank ticks the row.
+          // Areas: the engine icon is the checkbox (ticks), the identity opens, the bar acts alone; the blank does nothing.
           row.classList.toggle('sel', this.batchSel.has(m.id))
-          row.classList.add('ch-pick')
+          row.classList.add('ch-mpick')
           row.tabIndex = 0
           row.dataset.act = 'select'
-          row.dataset.tip = PICK_TIP
-          row.addEventListener('click', ev => {
+                    row.addEventListener('click', ev => {
             const t = ev.target instanceof Element ? ev.target : undefined
-            const zone = zoneOf({ identity: t?.closest('.ch-ident') != null, bar: t?.closest('.ch-mbar, .ch-macts, .ch-mmore') != null })
+            const zone = zoneOf({ cli: t?.closest('.ch-cli') != null, identity: t?.closest('.ch-ident') != null, bar: t?.closest('.ch-mbar, .ch-macts, .ch-mmore') != null })
             if (clickGesture(zone, false) === 'toggle') this.toggleBatch(m.id)
           })
           row.addEventListener('keydown', ev => {
@@ -3915,7 +3916,7 @@ export function createChannelViews(host: ChannelHost) {
         const name = this.agentName(m.id, 'ch-oname ch-link', m.name, !this.isClosed())
         // Engine icon, emblem and name are one target: the click on any of them is the name's own click (one hover, one tip).
         const idn = el('span', 'ch-ident')
-        idn.append(em, markCell(ident), name)
+        idn.append(markCell(ident), name)
         if (name instanceof HTMLButtonElement) {
           idn.title = openTip(m.name)
           name.title = openTip(m.name)
@@ -3925,6 +3926,18 @@ export function createChannelViews(host: ChannelHost) {
             name.dispatchEvent(new MouseEvent('click', { bubbles: false, altKey: ev.altKey, ctrlKey: ev.ctrlKey, shiftKey: ev.shiftKey, metaKey: ev.metaKey }))
           })
         }
+        if (selectable) {
+          const cli = el('span', 'ch-cli')
+          cli.setAttribute('role', 'checkbox')
+          cli.setAttribute('aria-checked', String(this.batchSel.has(m.id)))
+          cli.setAttribute('aria-label', `Marcar ${m.name}`)
+          cli.dataset.tip = PICK_TIP
+          const ck = el('span', 'ch-ck')
+          ck.setAttribute('aria-hidden', 'true')
+          ck.append(glyph('check'))
+          cli.append(em, ck)
+          l1.append(cli)
+        } else l1.append(em)
         l1.append(idn)
         // The narrow row is one line: the role, the muted mark and the state as a dot ride on it (the second line is away there).
         const nrole = el('span', 'ch-nrole')
