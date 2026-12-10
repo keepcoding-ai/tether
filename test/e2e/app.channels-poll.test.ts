@@ -293,7 +293,7 @@ test('channel pane: the poll card (history, live votes, her vote with reason, re
     // The button of the card opens the same menu.
     await card(p0).locator('.ch-pmore').click()
     await menu.waitFor({ state: 'visible' })
-    const l0b = (await menu.locator('li[role^="menuitem"]').allTextContents()).map(t => t.replace(/\s+/g, ' ').trim())
+    const l0b = (await menu.locator('li[role^="menuitem"]:not([data-row-id="menu.quick-actions"])').allTextContents()).map(t => t.replace(/\s+/g, ' ').trim())
     assert.deepEqual(l0b.map(t => t.replace(/\s.*$/, '')), ['Copiar', 'Copiar'], 'a closed card keeps only copy')
     await page.keyboard.press('Escape')
     await page.screenshot({ path: join(SHOTS, 'larga-encerrada-pelo-menu.png') })
@@ -316,7 +316,7 @@ test('channel pane: the poll card (history, live votes, her vote with reason, re
     assert.equal(await pane.locator('.ch-poll').count(), 4, 'the four cards stay, for reading')
     await card(p3).locator('.q').click({ button: 'right' })
     await menu.waitFor({ state: 'visible' })
-    assert.deepEqual((await menu.locator('li[role^="menuitem"]').allTextContents()).map(t => t.trim().replace(/\s.*$/, '')), ['Copiar', 'Copiar'])
+    assert.deepEqual((await menu.locator('li[role^="menuitem"]:not([data-row-id="menu.quick-actions"])').allTextContents()).map(t => t.trim().replace(/\s.*$/, '')), ['Copiar', 'Copiar'])
     await page.keyboard.press('Escape')
     const refused = await ch.vote(USER, id, { poll: p3, vote: 1 })
     assert.deepEqual([refused.ok, !refused.ok && refused.error], [false, 'closed'])

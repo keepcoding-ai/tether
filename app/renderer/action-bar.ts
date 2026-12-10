@@ -190,10 +190,11 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     const share = o.room?.()
     const gap = parseFloat(getComputedStyle(bar).columnGap) || 0
     let fixed = 0
-    if (more.parentElement === bar) { const s = getComputedStyle(more); fixed = (parseFloat(s.marginLeft) || 0) + (parseFloat(s.marginRight) || 0) }
+    // A child the page took out of the layout (the narrow chat draws no "⋮" there: display none) has no width, no gap and no margin.
+    if (more.parentElement === bar && more.getClientRects().length > 0) { const s = getComputedStyle(more); fixed = (parseFloat(s.marginLeft) || 0) + (parseFloat(s.marginRight) || 0) }
     const over = (): boolean => {
-      const shown = [...bar.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c !== sp && !c.hidden)
-      const need = shown.reduce((sum, c) => sum + c.getBoundingClientRect().width, 0) + gap * shown.length + fixed
+      const widths = [...bar.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c !== sp && !c.hidden).map(c => c.getBoundingClientRect().width).filter(w => w > 0)
+      const need = widths.reduce((sum, w) => sum + w, 0) + gap * widths.length + fixed
       return need > (share ?? bar.clientWidth) + 0.5
     }
     if (!over()) return
