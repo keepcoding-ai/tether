@@ -13,6 +13,7 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { HostClient } from '../../src/procd/client.ts'
 import { claim, killOwned } from '../kill.ts'
 import { openSlot, pidAlive } from './daemon-driver.ts'
+import { TASK, TASK_MARK } from './learn-task.ts'
 
 const MAIN = resolve(import.meta.dirname, '../../src/daemon/main.ts')
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -165,7 +166,6 @@ after(async () => { for (const r of rigs) await r.teardown().catch(() => undefin
 
 const ALL = ['list', 'create', 'read', 'set', 'note', 'ask', 'answer', 'close', 'reopen', 'owner', 'attach', 'activity', 'code-add', 'code'].map((v) => v.replace(/-/g, '_'))
 // Prova que um modelo barato (haiku) aprende a usar a skill tether:efforts sozinho, num trabalho de vários passos.
-const TASK = process.env.LEARN_TASK ?? 'Crie na pasta atual um roteiro de viagem de 3 dias: um arquivo dia-1.md, dia-2.md e dia-3.md, cada um com manhã, tarde e noite, e um indice.md que liste e ligue os três.'
 
 test('efforts LEARN: a fresh haiku, given only a multi-step task, opens an effort, notes, asks and closes by itself', { timeout: 900_000 }, async (t) => {
   const rig = new Rig(); rigs.push(rig)
@@ -175,7 +175,7 @@ test('efforts LEARN: a fresh haiku, given only a multi-step task, opens an effor
   const t0 = Date.now()
   await rig.type(A, TASK, 1_500)
   // First prove the words reached the agent (its transcript has them); only then wait for what it does.
-  await rig.waitFor('the task in the transcript', async () => ((await rig.raw(A)).includes('roteiro de 3 dias') ? true : undefined), 90_000)
+  await rig.waitFor('the task in the transcript', async () => ((await rig.raw(A)).includes(TASK_MARK) ? true : undefined), 90_000)
   await rig.waitFor('the agent to act or answer', async () => {
     const l = (await rig.ask('list', {})).efforts as Array<{ owner: string }>
     return l.some((e) => e.owner === A) || Rig.said(await rig.raw(A)).length > 0 ? true : undefined
