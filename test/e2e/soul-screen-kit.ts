@@ -15,3 +15,6 @@ export function entryNoticeShown(screen: string, room: string): boolean {
 
 /** The line of a finished compaction on a Soul screen: the engine's `Compacted (ctrl+o …)`, an old `Summarized`, or the Soul's `✻ Conversation compacted`. */
 export const compactedShown = (screen: string): boolean => /Compacted|Summarized|Conversation compacted/.test(screen)
+
+/** The refusal of `/compact` under `preserve-raw` on a short conversation: soul-sdk `ERROR_MESSAGE_FITS_PRESERVED_RAW` (src/services/compact/commandCall.ts). The product's right answer, not a failure. */
+export const nothingToCompactShown = (screen: string): boolean => /Nothing\s+to\s+compact/.test(screen.replace(/\s+/g, ' '))
