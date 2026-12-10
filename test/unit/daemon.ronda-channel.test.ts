@@ -10,7 +10,7 @@ import type { LaunchPlan } from '../../src/agents/types.ts'
 import { agentRegistry } from '../../src/agents/registry.ts'
 import '../../src/agents/load.ts'
 import { ENV_RONDA_MCP_KEY, RONDA_INSTRUCTIONS, RONDA_MCP_SERVER, RondaChannel, screenKey, showsConfirm } from '../../src/daemon/ronda-channel.ts'
-import { CHANNEL_DIALOG, CHANNEL_DIALOG_OTHER } from './ronda-dialog.fixture.ts'
+import { CHANNEL_DIALOG, CHANNEL_DIALOG_2_1_341, CHANNEL_DIALOG_OTHER } from './ronda-dialog.fixture.ts'
 import { removeHome, tempHome, waitUntil } from './daemon.helpers.ts'
 
 const SLOT = 'slot-a'
@@ -133,5 +133,14 @@ describe('ronda channel', () => {
     assert.equal(showsConfirm(CHANNEL_DIALOG.slice(0, CHANNEL_DIALOG.indexOf('Enter')), confirm), false)
     assert.equal(showsConfirm('I am using this for local development', confirm), false)
     assert.equal(screenKey('\u001b[1mWARNING:\u001b[1CLoading\u001b]0;t\u0007 x'), 'WARNING:Loadingx')
+  })
+
+  test('the start dialog of Claude Code 2.1.341 (footer in lower case) still matches; its "Exit" variant still does not', () => {
+    const confirm = agentRegistry.get('claude')!.channelConfirm!
+    assert.equal(showsConfirm(CHANNEL_DIALOG_2_1_341, confirm), true)
+    const other = CHANNEL_DIALOG_2_1_341
+      .replace('\u001b[12;3H❯\u001b[38;2;153;153;153m\u001b[1C1.', '\u001b[12;5H1.')
+      .replace('\u001b[13;5H2.', '\u001b[13;3H❯\u001b[1C2.')
+    assert.equal(showsConfirm(other, confirm), false)
   })
 })

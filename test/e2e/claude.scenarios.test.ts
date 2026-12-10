@@ -16,7 +16,7 @@ import { slotEventsPath } from '../../src/core/paths.ts'
 import { readEvents } from '../../src/core/store.ts'
 import { DaemonError } from '../../src/daemon/client.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
-import { openSlot, pidAlive, SuiteDaemon } from './daemon-driver.ts'
+import { attachSlot, openSlot, pidAlive, SuiteDaemon } from './daemon-driver.ts'
 import { aliveProcs, type Proc, type Terminal } from './harness.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -261,10 +261,11 @@ test('C8: /rename x → same id; title reaches the state within the poll window'
   await exitSlot(slot, term, id)
 }))
 
-test('C9: --fork-session on a bound slot → new id, source fork, context of the source', () => timed('C9', async () => {
-  const slot = await createSlot(work, ['--fork-session'])
-  bind(slot, S1, work)
-  await waitState(slot, s => s.binding?.sessionId === S1, 'hand binding picked up')
+// A fork is born from the slot's own args (`--resume <base> --fork-session`, what the app's "fork" does): the first open forks
+// the base once. A slot already bound resumes its own binding and drops the fork flag (src/agents/claude.ts withoutSessionChoice),
+// so the fork is not asked of a hand-bound slot.
+test('C9: --resume <id> --fork-session in a new slot → new id, source fork, context of the source', () => timed('C9', async () => {
+  const slot = await createSlot(work, ['--resume', S1, '--fork-session'])
   const { term, state } = await open(slot, { name: 'c9' })
   const fork = state.binding!.sessionId
   assert.notEqual(fork, S1)
@@ -308,12 +309,18 @@ test('C12: daemon shutdown with a running slot → new daemon on the same home r
   while ((await aliveProcs(tree)).length && Date.now() < deadline) await sleep(200)
   assert.deepEqual(await aliveProcs(tree), [], 'the daemon took the claude tree with it')
 
+  // The slot was meant to run when the daemon went down (want: 'run'), so the new daemon's boot relaunches it by itself,
+  // resuming its confirmed binding: the test attaches to that run instead of starting one.
+  const downAt = new Date().toISOString()
   await suite.connect()
   assert.notEqual(suite.pid, oldPid)
-  const s = await slotState(slot)
-  assert.equal(s.status, 'exited')
+  const s = await waitState(slot, x => x.status === 'running' && !!x.pid && (lastStart(slot)?.ts ?? '') >= downAt, 'relaunched at boot, with a start event of that run', 60_000)
   assert.equal(s.binding?.sessionId, id, 'binding survived the daemon')
-  const again = await open(slot, { name: 'c12-resume' })
+  assert.equal(lastStart(slot)!.source, 'resume')
+  const term2 = await attachSlot(suite.client, slot, { log: logFile('c12-resume') })
+  terminals.push(term2)
+  trees.push(await term2.tree())
+  const again = { term: term2, state: s }
   assert.equal(again.state.binding!.sessionId, id)
   await recalls(again.term, 'cereja')
   await exitSlot(slot, again.term, id)
