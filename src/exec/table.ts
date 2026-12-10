@@ -23,7 +23,7 @@ export const lazyNames = {
   ext: ['writeTextAtomicDir'],
   hands: ['resolveHands', 'handsLaunch'],
   git: ['gitRun'],
-  os: ['killTree', 'sampleProcessTable', 'listListeners', 'startTime', 'startTimeInfo', 'stopStartTimeHelper', 'ensurePrivateDir', 'procPlan', 'identifyProcess', 'listeningOwner', 'restrictKeyFile', 'isPrivateFolder'],
+  os: ['killTree', 'sampleProcessTable', 'listListeners', 'startTime', 'startTimeInfo', 'stopStartTimeHelper', 'ensurePrivateDir', 'procPlan', 'identifyProcess', 'listeningOwner', 'restrictKeyDir', 'restrictKeyFile', 'isPrivateFolder'],
 } as const
 
 const lazy: Record<string, (...a: unknown[]) => Promise<unknown>> = {}

@@ -723,7 +723,7 @@ class DaemonImpl implements Daemon {
     try {
       await this.boot(staged)
     } catch (e) {
-      await discardKeyFile(staged)
+      await discardKeyFile(staged, e) // throws, naming the file, only when it cannot be removed
       throw e
     }
   }
