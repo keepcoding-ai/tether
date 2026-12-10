@@ -184,7 +184,7 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
     })
     const opened = (): Promise<string[]> => app!.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened)
     const row = (seq: number): ReturnType<Page['locator']> => pane.locator(`.ch-msg[data-seq="${seq}"]`)
-    const menuRows = (): Promise<string[]> => page.evaluate(() => [...document.querySelectorAll('#ctx-menu > li')].map(li => (li.textContent ?? '').trim()))
+    const menuRows = (): Promise<string[]> => page.evaluate(() => [...document.querySelectorAll('#ctx-menu > li:not(.ctx-strip):not(.sep):not([data-row-id="menu.quick-actions"])')].map(li => (li.textContent ?? '').trim()))
 
     await openPane()
     await waitView('pane with the box', x => x.loaded && x.composer?.enabled === true)

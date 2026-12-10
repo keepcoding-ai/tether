@@ -196,9 +196,11 @@ test('channel pane: "@" in the speaking box opens the members list and addresses
     await list.waitFor({ state: 'hidden' })
     assert.equal((await view()).text, '@')
     assert.equal(await page.evaluate(() => window.escapes), before, 'Esc with the list open does not propagate')
-    // Another Esc, with no list, is the page's again.
+    // Another Esc, with no list and nothing to cancel, makes the field give up the focus (layered Esc); the page still never sees the key.
     await page.keyboard.press('Escape')
-    assert.equal(await page.evaluate(() => window.escapes), (before ?? 0) + 1)
+    assert.equal(await field.evaluate(el => document.activeElement === el), false, 'the second Esc takes the focus off the field')
+    assert.equal(await page.evaluate(() => window.escapes), before, 'the layered Esc never reaches the page')
+    await field.focus()
     // Typing on in the same mention does not reopen what was dismissed; a new "@" does.
     await page.keyboard.type('b')
     assert.equal(await list.isHidden(), true)

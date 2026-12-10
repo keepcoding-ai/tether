@@ -131,7 +131,7 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     const pane = (id: string) => page.locator(`.ch-pane[data-channel="${id}"]`)
     const isActiveTab = (id: string): Promise<boolean> =>
       page.evaluate(id => document.querySelector(`.tether-tab[data-slot="${id}"]`)?.closest('.dv-tab')?.classList.contains('dv-active-tab') === true, id)
-    const menuRows = async (): Promise<string[]> => (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim()).filter(t => t !== '')
+    const menuRows = async (): Promise<string[]> => (await page.locator('#ctx-menu li:not(.ctx-strip):not([data-row-id="menu.quick-actions"])').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim()).filter(t => t !== '')
 
     // b's guia goes to another desk; the channel stays where it is.
     const home1 = await page.evaluate(() => window.__tether.activeDesk())
