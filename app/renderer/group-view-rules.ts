@@ -42,6 +42,25 @@ export function readGroupViews(raw: unknown): Record<string, AccordionView> {
   return out
 }
 
+/**
+ * The view a strip lays out: the group's choice, where the strip has a board (a desk's or the drawer's) or a pad (a
+ * pad's frame); never in a strip with neither. Only a board collapses (a collapsed board shows its tabs); a pad never does.
+ */
+export function stripView(chosen: GroupView, has: { board: boolean; pad: boolean }, collapsed: boolean): GroupView {
+  if (!has.board && !has.pad) return 'tabs'
+  if (has.board && collapsed) return 'tabs'
+  return chosen
+}
+
+/** The host part that sets a group's view (a board's or a pad's). */
+export interface ViewSetter { view?(dockId: string, groupId: string, view?: GroupView): GroupView | undefined }
+
+/** Who sets the view of a strip's group: its board, else its pad; none for a strip with neither (or a pad that cannot). */
+export function viewOwner<B extends ViewSetter, P extends ViewSetter>(host: { board?: B; pad?: P }): ViewSetter | undefined {
+  if (host.board?.view) return host.board
+  return host.pad?.view ? host.pad : undefined
+}
+
 /** The count of the vertical accordion's bar. */
 export function panesCount(n: number): string { return n === 1 ? '1 painel' : `${n} painéis` }
 

@@ -735,6 +735,7 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => 
           group: () => { const sub = padSubmenu(scope.padId); return sub ? toExtEntries([sub]).find((e): e is ContextMenuItem => e !== 'sep') : undefined },
           onModeChange: changed => sidebars ? sidebars.onModeChange(id => { if (id === scope.padId) changed() }) : () => {},
           close: () => { sidebars?.toggle(scope.padId, false) },
+          view: (dockId, groupId, view) => groupView(dockId, groupId, view),
         } } : {
           // A desk's or the drawer's strip: the board's pins (collapse, maximize; boards.ts).
           board: { act: (dockId, groupId, act) => { boardAct(dockId, groupId, act) }, peek: boardPeek, view: (dockId, groupId, view) => groupView(dockId, groupId, view) },
