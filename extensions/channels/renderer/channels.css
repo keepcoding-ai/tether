@@ -100,7 +100,7 @@
 .ch-author { font-weight: 600; }
 /* A name takes its agent's hue only when it has one (`--oh` set inline): the person's own, and a name no agent owns, stay in --fg. */
 .ch-oname { font-weight: 600; color: var(--fg); }
-.ch-oname[style*="--oh"], [style*="--oh"] > .ch-who > .ch-author, [style*="--oh"] > .ch-l1 > .ch-oname { color: hsl(var(--oh) var(--mark-s) var(--mark-fg-l)); }
+.ch-oname[style*="--oh"], [style*="--oh"] > .ch-who > .ch-author, [style*="--oh"] > .ch-l1 > .ch-ident > .ch-oname { color: hsl(var(--oh) var(--mark-s) var(--mark-fg-l)); }
 .ch-dest { display: inline-flex; align-items: center; gap: 3px; font-size: .846em; color: var(--fg-dim); white-space: nowrap; min-width: 0; }
 .ch-dest svg.ph { width: 12px; height: 12px; }
 .ch-dest .ch-oname { font-weight: 500; }
@@ -737,18 +737,9 @@ button.ch-opt:hover { background: var(--bg-hover); }
 /* Batch actions on the members (selection mode). The mode is the class `ch-selmode` on the column, put by the pane. */
 .ch-sec-act { background: none; border: 0; padding: 2px 4px; border-radius: 4px; font: 12px var(--ui); text-transform: none; letter-spacing: 0; color: var(--fg-dim); cursor: pointer; }
 .ch-sec-act:hover { color: var(--fg); background: var(--bg-hover); }
-.ch-sec-act:focus-visible, .ch-mck:focus-visible, .ch-batch-act:focus-visible, .ch-batch-cancel:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ch-sec-act:focus-visible, .ch-batch-act:focus-visible, .ch-batch-cancel:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-l1 { position: relative; }
-.ch-mck { display: none; flex: none; width: 16px; height: 16px; padding: 0; margin-left: -1px; border: 1.5px solid var(--border); border-radius: 4px; background: transparent; color: #fff; font: 700 11px/1 var(--ui); cursor: pointer; place-items: center; }
-.ch-mrow:hover .ch-mck, .ch-mrow:focus-within .ch-mck { display: grid; position: absolute; left: 0; background: var(--bg-2); z-index: 2; }
-.ch-mrow:hover .ch-mck + *, .ch-mrow:focus-within .ch-mck + * { visibility: hidden; }
-.ch-selmode .ch-mck { display: grid; position: relative; background: transparent; }
-.ch-selmode .ch-mck + * { display: none; }
-.ch-mck[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
-.ch-mck:disabled { opacity: .35; cursor: not-allowed; }
 .ch-mrow.sel { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.ch-selmode .ch-mbar, .ch-selmode .ch-mmore, .ch-selmode .ch-macts { display: none; }
-.ch-selmode .ch-mrow { cursor: default; }
 .ch-batch { position: sticky; bottom: 0; margin: 6px 0 0; padding: 6px 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; background: var(--bg-hover); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 14px #0004; }
 .ch-batch-n { width: 100%; font-size: 12px; font-weight: 600; }
 .ch-batch-sp { flex: 1; }
@@ -760,6 +751,19 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-batch-act em { font-style: normal; opacity: .7; margin-left: 4px; }
 .ch-batch-cancel { background: none; border: 0; color: var(--fg-dim); font: 12px var(--ui); cursor: pointer; padding: 2px 4px; border-radius: 4px; }
 .ch-batch-cancel:hover { color: var(--fg); background: var(--bg-hover); }
-.ch-batch-act[data-tip]::after, .ch-mck[data-tip]::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 7px); left: 0; white-space: nowrap; background: #000; color: #fff; font: 12px/1 var(--ui); padding: 6px 8px; border-radius: 6px; opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 30; }
-.ch-batch-act[data-tip]:hover::after, .ch-mck[data-tip]:hover::after, .ch-mck[data-tip]:focus-visible::after, .ch-batch-act[data-tip]:focus-visible::after { opacity: 1; }
-.ch-mck[data-tip]::after { bottom: auto; top: calc(100% + 6px); left: 0; }
+.ch-batch-act[data-tip]::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 7px); left: 0; white-space: nowrap; background: #000; color: #fff; font: 12px/1 var(--ui); padding: 6px 8px; border-radius: 6px; opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 30; }
+.ch-batch-act[data-tip]:hover::after, .ch-batch-act[data-tip]:focus-visible::after { opacity: 1; }
+
+/* The three areas of a member's row: the identity (engine icon, emblem, name: one target, one hover), the blank (ticks the row) and the bar. */
+.ch-ident { display: inline-flex; align-items: center; gap: 7px; min-width: 0; flex: 0 1 auto; padding: 2px 6px 2px 3px; margin: -2px 0 -2px -3px; border-radius: 6px; }
+.ch-ident-link { cursor: pointer; }
+.ch-ident-link:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 22%, transparent); }
+.ch-ident .ch-emblem, .ch-ident .aid-letter { margin-left: 0; }
+.ch-mrow.ch-pick { cursor: pointer; position: relative; }
+.ch-mrow.ch-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ch-mrow.sel::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: 3px; border-radius: 2px; background: var(--accent); }
+.ch-batch-note { position: sticky; bottom: 0; margin: 6px 0 0; padding: 8px 6px 8px 10px; display: flex; align-items: center; gap: 8px; background: var(--bg-3); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 14px #0004; font: 12.5px var(--ui); color: var(--fg); z-index: 5; }
+.ch-batch-note-t { flex: 1; min-width: 0; }
+.ch-batch-note-act { border: 0; background: none; color: var(--accent); font: 600 12.5px var(--ui); cursor: pointer; padding: 4px 6px; border-radius: 4px; }
+.ch-batch-note-act:hover, .ch-batch-note-x:hover { background: var(--bg-hover); }
+.ch-batch-note-x { border: 0; background: none; color: var(--fg-dim); font: 16px var(--ui); cursor: pointer; width: 22px; height: 22px; border-radius: 4px; }
