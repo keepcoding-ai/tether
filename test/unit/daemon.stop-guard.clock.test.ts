@@ -47,7 +47,7 @@ describe('stop guard clock', () => {
     test('old but unreported: still waits, and says the report is what is missing', () => assert.deepEqual(at(20_000, false), { verdict: 'wait', missing: ['report'] }))
     test('reported but young: waits for the age only', () => assert.deepEqual(at(5_000, true), { verdict: 'wait', missing: ['age'] }))
     test('old and reported: released', () => assert.deepEqual(at(12_000, true), { verdict: 'release', missing: [] }))
-    test('the cap forces the kill and keeps what was missing', () => assert.deepEqual(at(30_000, false), { verdict: 'cap', missing: ['report'] }))
+    test('the cap forces the kill and keeps what was missing', () => assert.deepEqual(at(30_000, false), { verdict: 'cap', missing: ['report'], reason: 'hard-cap' }))
     test('a report that lands on the cap turn still releases (no false unconfirmed)', () => assert.equal(at(30_000, true).verdict, 'release'))
 
     test('the unconfirmed reason names what was missing, the process age and the wait', () => {

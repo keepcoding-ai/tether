@@ -41,8 +41,17 @@ export const PROTOCOL_VERSION = 2
  * A `stop` can therefore take that long to answer.
  */
 export const MIN_AGENT_AGE_MS = 12_000
-/** Longest a kill waits for a young agent before killing it anyway, so a shutdown can never hang. */
-export const KILL_WAIT_CAP_MS = 30_000
+/**
+ * HARD ceiling of the kill wait: however busy the screen looks, a stop never waits longer than this, so a
+ * shutdown can never hang. It replaces the old fixed 30 s wait: while the pane's screen keeps changing the
+ * agent is still doing something, so the wait goes on, up to this ceiling.
+ */
+export const KILL_WAIT_CAP_MS = 120_000
+/**
+ * How long the pane's screen may stay unchanged before the kill wait gives up (before the hard ceiling). Above
+ * MIN_AGENT_AGE_MS, so a quiet boot is not mistaken for a hung agent.
+ */
+export const KILL_STALL_MS = 15_000
 
 /** Slot kinds: any registered agent (claude, soul, an extension's), plus a plain shell (no session; "resume" = new shell in the same folder). */
 export type SlotKind = AgentName | 'shell'
