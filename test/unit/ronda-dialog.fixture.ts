@@ -6,3 +6,9 @@ export const CHANNEL_DIALOG = '\u001b[?9001h\u001b[?1004h\u001b[?25l\u001b[2J\u0
 export const CHANNEL_DIALOG_OTHER = CHANNEL_DIALOG
   .replace('\u001b[12;3H❯\u001b[38;2;153;153;153m\u001b[1C1.', '\u001b[12;5H1.')
   .replace('\u001b[13;5H2.', '\u001b[13;3H❯\u001b[1C2.')
+
+// The same dialog as Claude Code 2.1.341 draws it (screen of the e2e run of 2026-12-09, claude.scenarios C11): the footer went
+// lower case ("enter to confirm · esc to cancel") and both of the daemon's channels are listed.
+export const CHANNEL_DIALOG_2_1_341 = CHANNEL_DIALOG
+  .replace('Channels:\u001b[1Cserver:tether-ronda', 'Channels:\u001b[1Cserver:tether-ronda,\u001b[1Cserver:tether')
+  .replace('Enter\u001b[1Cto\u001b[1Cconfirm\u001b[1C·\u001b[1CEsc\u001b[1Cto\u001b[1Ccancel', 'enter\u001b[1Cto\u001b[1Cconfirm\u001b[1C·\u001b[1Cesc\u001b[1Cto\u001b[1Ccancel')
