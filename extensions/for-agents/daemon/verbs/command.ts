@@ -30,6 +30,8 @@ interface Waiting {
   heldBy?: string
   /** The draft hold was already written to the log (once per hold, not once per poll). */
   draftLogged?: boolean
+  /** The reason last written to the log (once per reason, not once per poll); undefined when it ran or none was written. */
+  holdLogged?: string
 }
 
 /** A raw read as text, through a throwaway terminal (the incremental reader of the context ignores `since`). */
@@ -165,7 +167,12 @@ export class PendingCommands {
           next.heldBy = 'rascunho na caixa'
           if (!next.draftLogged) { next.draftLogged = true; deps.api.log(`comando ${next.name} de ${paneId} retido: ${draft.note ?? 'rascunho na caixa'} — próximo passo: read_screen ${paneId}`) }
         } else if (next.heldBy !== 'rascunho na caixa') next.draftLogged = false
-        if (next.heldBy !== undefined) continue
+        if (next.heldBy !== undefined) {
+          // Any engine: the log says why a command waits, once per reason (the 'rascunho' line above already says it for a Claude box).
+          if (next.heldBy !== 'rascunho na caixa' && next.holdLogged !== next.heldBy) { next.holdLogged = next.heldBy; deps.api.log(`comando ${next.name} de ${paneId} retido: ${next.heldBy} — próximo passo: read_screen ${paneId}`) }
+          continue
+        }
+        if (next.holdLogged !== undefined) deps.api.log(`comando ${next.name} de ${paneId} liberado: vai ser digitado`)
         list.shift()
         if (next.ret) await this.fireWithReturn(deps, paneId, next, claude)
         else {
