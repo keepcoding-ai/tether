@@ -13,7 +13,7 @@ import { createServer, type Server, type Socket } from 'node:net'
 import { isAbsolute, join } from 'node:path'
 import { AttentionState, IDLE_MS, attentionOptions, parseAttentionReport, parseSoulReports, type SoulReport } from './attention.ts'
 import { memoryChanged, sampleProcessTable, systemMemory, treeBytes } from './memory.ts'
-import { checkKill, describeAge, describeUnconfirmed, type Missing } from './stop-guard.ts'
+import { checkKill, describeAge, describeCapReason, describeUnconfirmed, ScreenProgress, type Missing } from './stop-guard.ts'
 import '../agents/load.ts'
 import { agentChoices, agentRegistry, isAgentName } from '../agents/registry.ts'
 import { shellAdapter } from '../agents/shell.ts'
@@ -44,6 +44,7 @@ import { withAge } from '../context/view.ts'
 import { LAST_ANSWER_REQUEST } from '../remote/peek.ts'
 import { PIPE_REACH, remoteMayAct, remoteMayObserve, remoteMayRequest, remoteMaySend } from '../remoted/reach.ts'
 import {
+  KILL_STALL_MS,
   KILL_WAIT_CAP_MS,
   MIN_AGENT_AGE_MS,
   PROTOCOL_VERSION,
@@ -92,7 +93,7 @@ export const DAEMON_VERSION = '0.3.8'
 const READY_FALLBACK_MS = 15_000
 /** Period of the memory sample. One PowerShell process-table query for all slots costs ~0.9 s wall / ~0.9 s CPU on Windows (385 processes), so 60 s keeps it near 1.5 % of one core. */
 export const MEMORY_INTERVAL_MS = 60_000
-export { KILL_WAIT_CAP_MS, MIN_AGENT_AGE_MS }
+export { KILL_STALL_MS, KILL_WAIT_CAP_MS, MIN_AGENT_AGE_MS }
 /** Agent processes allowed in 'starting' at the same time (PRD RA8); the rest wait as 'queued'. */
 export const MAX_STARTING = 3
 /** Boot relaunches of a `want: 'run'` slot in a row that did not prove healthy before the boot stops relaunching it. */
@@ -2214,15 +2215,17 @@ class DaemonImpl implements Daemon {
     if (!this.guardsAge(slot)) return
     const t0 = Date.now()
     const capAt = t0 + this.killWaitCapMs
+    const progress = new ScreenProgress(t0)
     let waiting = false
     while (slot.pty === pty && !pty.exit) {
       const now = Date.now()
       // re-read every turn: the pid may arrive (Windows) and the report may land while it waits
-      const check = checkKill(slot, { minAgeMs: this.minAgentAgeMs, now, reported: this.reportedThisRun(slot), capAt })
+      progress.sample(now, slot.scrollback.end) // the screen's byte counter: moves whenever the pane paints
+      const check = checkKill(slot, { minAgeMs: this.minAgentAgeMs, now, reported: this.reportedThisRun(slot), capAt, lastChangeAt: progress.lastChangeAt, stallMs: KILL_STALL_MS })
       if (check.verdict === 'release') return
       if (check.verdict === 'cap') {
         slot.capKill = { missing: check.missing, waitedMs: now - t0 }
-        this.log(`slot ${slot.meta.slotId}: pid ${pty.pid ?? '?'} still not safe to kill after ${now - t0} ms (missing: ${check.missing.join(' + ')}; ${describeAge(slot, this.minAgentAgeMs, now)}, ${slot.status}); killing anyway`)
+        this.log(`slot ${slot.meta.slotId}: pid ${pty.pid ?? '?'} still not safe to kill (missing: ${check.missing.join(' + ')}; ${describeAge(slot, this.minAgentAgeMs, now)}, ${slot.status}); killing anyway: ${describeCapReason({ reason: check.reason!, waitedMs: now - t0, capMs: this.killWaitCapMs, stallMs: KILL_STALL_MS, now, lastChangeAt: progress.lastChangeAt })}`)
         return
       }
       if (!waiting) {
