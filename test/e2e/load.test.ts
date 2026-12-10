@@ -1,7 +1,9 @@
 // PRD §8 item 3, light load: 10 claude slots through one tetherd (own TETHER_HOME + pipe), 5 of them in the
 // same folder, all started at once (the daemon must never have more than MAX_STARTING in 'starting'), then a
 // few rounds of random session switches per slot (/clear, /rename, a one-word prompt), a per-slot word taught
-// last, the daemon killed by pid, a new daemon on the same home, every slot started again at once. Expected:
+// last, the daemon killed by pid together with its terminal-pane host (tether-ptyd, which otherwise keeps the agents alive
+// for the next daemon to adopt: what a reboot does), a new daemon on the same home, whose boot relaunches every slot at once
+// through the start queue (the slots were meant to run). Expected:
 // each slot's binding equals the id derived independently (the transcript file that holds the slot's word, and
 // the "claude --resume <id>" hint printed by /exit), no two slots share an id, every model recalls its word.
 // Haiku, one-word prompts. Run once: npm run test:e2e (or node --test test/e2e/load.test.ts).
@@ -16,7 +18,7 @@ import { readEvents } from '../../src/core/store.ts'
 import { MAX_STARTING } from '../../src/daemon/server.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { killOwned } from '../kill.ts'
-import { openSlot, pidAlive, SuiteDaemon } from './daemon-driver.ts'
+import { attachSlot, openSlot, pidAlive, SuiteDaemon } from './daemon-driver.ts'
 import { aliveProcs, type Proc, type Terminal } from './harness.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -36,9 +38,11 @@ const SEED = Number(process.env.LOAD_SEED ?? Date.now() % 100_000)
 // ---------- suite state ----------
 
 const root = mkdtempSync(join(tmpdir(), 'tether-load-'))
-const home = join(root, 'home')
+// The home sits directly in the temp dir under a `tether-` name: only such a home is a test home to test/kill.ts, so killing
+// the daemon (and the suite's shutdown) also ends its tether-ptyd and the agents it hosts.
+const home = mkdtempSync(join(tmpdir(), 'tether-load-home-'))
 const shared = join(root, 'shared')
-mkdirSync(home); mkdirSync(shared)
+mkdirSync(shared)
 const tag = randomBytes(4).toString('hex')
 const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\tether-load-${tag}` : join(home, 'd.sock')
 const suite = new SuiteDaemon(home, pipe)
@@ -76,7 +80,7 @@ after(async () => {
   try { await suite.shutdown() } finally {
     for (const s of slots) s.term?.dispose()
     const left = await aliveProcs(trees.flat())
-    for (let i = 0; i < 5; i++) { try { rmSync(root, { recursive: true, force: true }); break } catch { await sleep(300) } }
+    for (const dir of [root, home]) for (let i = 0; i < 5; i++) { try { rmSync(dir, { recursive: true, force: true }); break } catch { await sleep(300) } }
     timings.total = Date.now() - t0
     console.log(`# timings ms: ${JSON.stringify(timings)}`)
     console.log(`# max starting: ${JSON.stringify(maxStarting)}; queued states seen: ${JSON.stringify(queuedSeen)}`)
@@ -242,6 +246,7 @@ test('load: daemon killed by pid → new daemon, all slots resumed at once, zero
   for (const s of slots) await s.term!.ensureMinUptime() // never kill a Claude younger than 11 s (fullscreen canary)
   const treesBefore = await Promise.all(slots.map(s => s.term!.tree()))
   const oldPid = suite.pid
+  // killOwned ends the home's tether-ptyd too (test/kill.ts): with the host gone, no agent may outlive the daemon.
   assert.equal(await killOwned(suite.owned!), 'killed', 'daemon killed by identity (pid + creation time)')
   const gone = Date.now() + 15_000
   while (pidAlive(oldPid) && Date.now() < gone) await sleep(100)
@@ -254,14 +259,25 @@ test('load: daemon killed by pid → new daemon, all slots resumed at once, zero
   for (const s of slots) s.term!.dispose()
   suite.pid = 0
 
+  const startsBefore = slots.map(s => starts(s.id).length)
+  const logStart = suite.log().length // what follows is the new daemon's
   await suite.connect()
   assert.notEqual(suite.pid, oldPid)
+  watchStarting('resume')
+  // Every slot was meant to run (want 'run', confirmed binding): the new daemon's boot relaunches each one by itself, resuming
+  // its binding, through the start queue. The test attaches to those runs instead of starting them.
   for (const [i, s] of slots.entries()) {
-    const st = await slotState(s.id)
-    assert.equal(st.status, 'exited', `slot ${i} loaded as exited by the new daemon`)
+    const st = await waitState(s.id, x => x.status === 'running' && !!x.pid && starts(s.id).length > startsBefore[i]!, 'relaunched at boot, with a start event of that run', 240_000)
     assert.equal(st.binding?.sessionId, expected[i], `slot ${i} binding survived the daemon`)
+    s.term = await attachSlot(suite.client, s.id, { log: logFile(`resume-${i}`) })
+    trees.push(await s.term.tree())
   }
-  await openAll('resume')
+  const newLog = suite.log().slice(logStart).split('\n')
+  const relaunched = newLog.filter(l => l.includes('relaunching at boot (resume'))
+  assert.equal(relaunched.length, SLOTS, 'every slot relaunched at boot')
+  const queued = newLog.filter(l => /: queued \(\d+ waiting\)/.test(l))
+  assert.ok(queued.length >= SLOTS - MAX_STARTING, `the boot relaunch went through the queue (${queued.length} queued)`)
+  assert.ok(maxStarting.resume! <= MAX_STARTING, `resume: at most ${MAX_STARTING} slots in 'starting' at once (saw ${maxStarting.resume})`)
   const bound = await Promise.all(slots.map(s => slotState(s.id)))
   assert.deepEqual(bound.map(s => s.binding!.sessionId), expected, 'every slot resumed exactly its own session')
   assert.equal(new Set(expected).size, SLOTS, 'no two slots share an id')
