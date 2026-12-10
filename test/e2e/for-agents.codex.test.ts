@@ -341,7 +341,8 @@ test('C3: the Codex conductor, driven by the verbs of an owner (open, send, card
     const v = await rig.verb('read-screen', pane)
     return v.data.state === 'busy' ? v : undefined
   }, 60_000)
-  const refused = await rig.verb('command', pane, 'compact')
+  // `return` defaults to true, which QUEUES the command for the end of the turn (ok, deferred); only `return: false` types at once, and so refuses with `busy`.
+  const refused = await rig.verb('command', pane, 'compact', '--json={"return":false}')
   assert.equal(refused.ok, false, 'compact is refused while the agent works')
   assert.match(`${refused.err} ${JSON.stringify(refused.data)}`, /busy/)
   const screenBusy = await rig.verb('read-screen', pane)
