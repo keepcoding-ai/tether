@@ -46,7 +46,7 @@ export function ok(text: string, data: Record<string, unknown>, proven = true): 
 }
 
 export function fail(code: string, message: string, extra: Record<string, unknown> = {}): VerbResult {
-  return { text: `${code}: ${message}`, data: { error: code, ...extra }, isError: true }
+  return { text: `${code}: ${message}`, data: { error: code, ...(code === 'spawn-failed' ? { reason: message } : {}), ...extra }, isError: true }
 }
 
 /** Any error becomes the verb's error result: one with a `code` keeps it, anything else is a bug and answers `internal`. */

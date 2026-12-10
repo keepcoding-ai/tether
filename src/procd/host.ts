@@ -8,6 +8,7 @@ import { processStartTime } from '../core/liveness.ts'
 import { encode, guessId, LineParser } from '../daemon/ndjson.ts'
 import { clientProof, daemonProof, discardKeyFile, fillKeyFile, hostKeyPath, isNonce, newNonce, prepareKeyFile, sameProof, servePipeHome, unservePipeHome } from '../daemon/pipe-key.ts'
 import { killTree, spawnPty, type PtyHandle } from '../daemon/pty.ts'
+import { describeSpawnFailure, errorText } from '../daemon/spawn-failure.ts'
 import { Scrollback } from '../daemon/scrollback.ts'
 import { makePrioritySetter, prioritiesEnabled, PRIORITY_BELOW_NORMAL, type SetPriority } from './priority.ts'
 import {
@@ -529,14 +530,14 @@ export class ProcHost {
       })
     } catch (e) {
       log?.close()
-      throw new HostError('spawn-failed', (e as Error).message)
+      throw new HostError('spawn-failed', errorText(e))
     }
     // On Windows the pid arrives once ConPTY created the process (~500 ms): priority, identity and run.json wait for it.
     const pid = await pty.pidReady
     if (pid === undefined) {
       log?.close()
       pty.release()
-      throw new HostError('spawn-failed', `o processo de ${req.name} não chegou a existir (o console não conectou)`)
+      throw new HostError('spawn-failed', describeSpawnFailure(req.plan, new Error(`o processo de ${req.name} não chegou a existir (o console não conectou)`)))
     }
     // Below normal: what the host launches (and, on Windows, what that launches) yields to the interactive processes.
     this.setPriority(pid, PRIORITY_BELOW_NORMAL)
