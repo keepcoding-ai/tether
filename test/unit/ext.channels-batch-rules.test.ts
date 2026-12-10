@@ -99,21 +99,23 @@ test('a failure notice says which member, why and what to do', () => {
 
 // ---------- the three click areas of the row ----------
 
-test('zoneOf: the identity wins, then the bar, else the blank', () => {
-  assert.equal(zoneOf({ identity: true, bar: false }), 'identity')
-  assert.equal(zoneOf({ identity: false, bar: true }), 'bar')
-  assert.equal(zoneOf({ identity: false, bar: false }), 'blank')
-  assert.equal(zoneOf({ identity: true, bar: true }), 'identity')
+test('zoneOf: the icon wins, then the identity, then the bar, else the blank', () => {
+  assert.equal(zoneOf({ cli: true, identity: false, bar: false }), 'cli')
+  assert.equal(zoneOf({ cli: false, identity: true, bar: false }), 'identity')
+  assert.equal(zoneOf({ cli: false, identity: false, bar: true }), 'bar')
+  assert.equal(zoneOf({ cli: false, identity: false, bar: false }), 'blank')
+  assert.equal(zoneOf({ cli: true, identity: true, bar: true }), 'cli')
 })
 
-test('the click: identity opens, blank ticks, the bar ticks nothing', () => {
+test('the click: the icon ticks, the identity opens, the blank and the bar do nothing', () => {
+  assert.equal(clickGesture('cli', false), 'toggle')
   assert.equal(clickGesture('identity', false), 'open')
-  assert.equal(clickGesture('blank', false), 'toggle')
+  assert.equal(clickGesture('blank', false), 'none')
   assert.equal(clickGesture('bar', false), 'none')
 })
 
 test('"Você" never ticks (nor opens) by any zone', () => {
-  for (const z of ['identity', 'blank', 'bar'] as const) assert.equal(clickGesture(z, true), 'none')
+  for (const z of ['cli', 'identity', 'blank', 'bar'] as const) assert.equal(clickGesture(z, true), 'none')
   for (const k of [' ', 'Enter']) assert.equal(keyGesture(k, true), 'none')
 })
 

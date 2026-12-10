@@ -125,21 +125,20 @@ export function removeBatchDialog(names: readonly string[], channel: string): Di
 
 // ---------- the three click areas of a member's row ----------
 
-/** The row has three areas: the identity (engine icon, emblem and name, one target), the bar on the right, and the blank between them. */
-export type RowZone = 'identity' | 'blank' | 'bar'
+/** The row has four areas: the engine icon (the checkbox), the identity (emblem and name, one target), the bar on the right, and the blank. */
+export type RowZone = 'cli' | 'identity' | 'blank' | 'bar'
 /** What a gesture does: open the agent, tick the row for the batch, or nothing (a bar button does its own act, without ticking). */
 export type RowGesture = 'open' | 'toggle' | 'none'
 
-/** The zone a click fell in, from where it landed (the identity wins over the bar, which never holds it). */
-export function zoneOf(hit: { identity: boolean; bar: boolean }): RowZone {
-  return hit.identity ? 'identity' : hit.bar ? 'bar' : 'blank'
+/** The zone a click fell in, from where it landed (the icon and the identity are targets of their own; the bar never holds them). */
+export function zoneOf(hit: { cli: boolean; identity: boolean; bar: boolean }): RowZone {
+  return hit.cli ? 'cli' : hit.identity ? 'identity' : hit.bar ? 'bar' : 'blank'
 }
 
-/** The click: the identity opens, the blank ticks (never "Você"), the bar's buttons act alone. No modifier changes it. */
+/** The click: the icon ticks, the identity opens (never "Você"), the blank does nothing, the bar's buttons act alone. No modifier changes it. */
 export function clickGesture(zone: RowZone, me: boolean): RowGesture {
-  if (zone === 'identity') return me ? 'none' : 'open'
-  if (zone === 'bar') return 'none'
-  return me ? 'none' : 'toggle'
+  if (me) return 'none'
+  return zone === 'cli' ? 'toggle' : zone === 'identity' ? 'open' : 'none'
 }
 
 /** The keyboard on the row itself: Space ticks, Enter opens ("Você" has neither). */
