@@ -14,6 +14,7 @@ import { USER_QUIET_MS } from '../../src/daemon/door/user-presence.ts'
 import { HostClient } from '../../src/procd/client.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { pidAlive } from './daemon-driver.ts'
+import { codexMissing } from './codex-available.ts'
 
 const MAIN = resolve(import.meta.dirname, '../../src/daemon/main.ts')
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
@@ -145,7 +146,7 @@ class Rig {
 const rigs: Rig[] = []
 after(async () => { for (const r of rigs) await r.teardown().catch(() => undefined) })
 
-test('send with the owner envelope, by the terminal, starts the turn of an idle Codex with no Enter by hand', { timeout: 400_000 }, async () => {
+test('send with the owner envelope, by the terminal, starts the turn of an idle Codex with no Enter by hand', { timeout: 400_000, skip: codexMissing() }, async () => {
   const rig = new Rig(); rigs.push(rig)
   await rig.connect()
   const client = rig.client
