@@ -360,6 +360,10 @@ interface Slot {
   stopping?: true
   /** `spawnedAt` of the run tetherd asked to stop (stop, restart, teardown): its exit is not the user leaving from inside. */
   stopAskedOf?: string
+  /** The run this daemon adopted from the terminal-pane host at boot: its `spawnedAt` and when it was adopted (ms). */
+  adopted?: { spawnedAt: string; at: number }
+  /** A relaunch of the slot (boot, or after its adopted run ended) is between its checks and its start: a second one stands down. */
+  relaunching?: true
   /** Whether the CURRENT process was launched with --dangerously-skip-permissions (set at spawn). */
   runUnsafe?: boolean
   scrollback: Scrollback
@@ -1302,6 +1306,7 @@ class DaemonImpl implements Daemon {
       if (adopted.size) { this.takeSize(slot, adopted.size); this.repaint(slot) } else slot.sizeUnknown = true
       this.flushInput(slot)
       slot.spawnedAt = adopted.spawnedAt
+      slot.adopted = { spawnedAt: adopted.spawnedAt, at: Date.now() }
       slot.status = 'running'
       slot.error = undefined
       if (meta.endedAt || meta.want !== 'run') {
@@ -1512,38 +1517,69 @@ class DaemonImpl implements Daemon {
       try {
         await this.hydrate(slot) // the binding to resume comes from the events file
         if (this.closing || this.slotMap.get(m.slotId) !== slot || slot.meta.want !== 'run') continue
-        if (isAlive(slot) || slot.preLaunch || slot.launching || slot.startPending || slot.status !== 'exited') continue // up, or a client started it first
-        const { meta } = slot
-        let choice: 'resume' | undefined
-        if (meta.agent !== 'shell') {
-          if (!slot.binding) {
-            // No session to resume: not relaunched, and the status stays as is (a plain start opens a new session).
-            this.log(`slot ${meta.slotId}: meant to run, but it has no session to resume; not relaunched`)
-            continue
-          }
-          if (!slot.binding.confirmed) {
-            slot.status = 'unconfirmed'
-            this.log(`slot ${meta.slotId}: meant to run, but its binding is not confirmed; not relaunched (the user chooses)`)
-            this.broadcastState(slot)
-            continue
-          }
-          choice = 'resume'
-        }
-        const tries = meta.bootTries ?? 0
-        if (tries >= MAX_BOOT_TRIES) {
-          this.log(`slot ${meta.slotId}: relaunched ${tries} boots in a row without a healthy run; not relaunched (a manual start resets it)`)
-          continue
-        }
-        meta.bootTries = tries + 1
-        this.saveMeta(meta)
-        await this.store.flush(slotMetaPath(this.home, meta.slotId)) // the try is on disk before the launch (a crash in it counts)
-        if (this.closing || this.slotMap.get(m.slotId) !== slot) continue
-        this.log(`slot ${meta.slotId}: relaunching at boot (${choice ? 'resume ' + slot.binding!.sessionId : 'new shell'}, try ${meta.bootTries})`)
-        this.startSlot(slot, choice).catch((e: Error) => this.log(`slot ${meta.slotId}: boot relaunch failed: ${e.message}`))
+        await this.relaunch(slot, 'at boot')
       } catch (e) {
         this.log(`slot ${m.slotId}: boot relaunch failed: ${(e as Error).message}`)
       }
     }
+  }
+
+  /**
+   * Starts again, through the start queue, a slot meant to run that is exited (`why` names the occasion in the log): an
+   * agent only on a CONFIRMED binding (resumed), a shell anew; counted against MAX_BOOT_TRIES. Shared by the boot and by the
+   * exit of a run adopted at boot, so the two never launch the same slot twice (`relaunching`).
+   */
+  private async relaunch(slot: Slot, why: string): Promise<void> {
+    const { meta } = slot
+    if (slot.relaunching || isAlive(slot) || slot.preLaunch || slot.launching || slot.startPending || slot.status !== 'exited') return // up, or a client started it first
+    let choice: 'resume' | undefined
+    if (meta.agent !== 'shell') {
+      if (!slot.binding) {
+        // No session to resume: not relaunched, and the status stays as is (a plain start opens a new session).
+        this.log(`slot ${meta.slotId}: meant to run, but it has no session to resume; not relaunched`)
+        return
+      }
+      if (!slot.binding.confirmed) {
+        slot.status = 'unconfirmed'
+        this.log(`slot ${meta.slotId}: meant to run, but its binding is not confirmed; not relaunched (the user chooses)`)
+        this.broadcastState(slot)
+        return
+      }
+      choice = 'resume'
+    }
+    const tries = meta.bootTries ?? 0
+    if (tries >= MAX_BOOT_TRIES) {
+      this.log(`slot ${meta.slotId}: relaunched ${tries} boots in a row without a healthy run; not relaunched (a manual start resets it)`)
+      return
+    }
+    slot.relaunching = true
+    try {
+      meta.bootTries = tries + 1
+      this.saveMeta(meta)
+      await this.store.flush(slotMetaPath(this.home, meta.slotId)) // the try is on disk before the launch (a crash in it counts)
+      if (this.closing || this.slotMap.get(meta.slotId) !== slot || meta.want !== 'run') return
+      this.log(`slot ${meta.slotId}: relaunching ${why} (${choice ? 'resume ' + slot.binding!.sessionId : 'new shell'}, try ${meta.bootTries})`)
+      const session = choice ? `session ${slot.binding!.sessionId}` : 'a new shell'
+      this.startSlot(slot, choice).catch((e: Error) => this.log(`slot ${meta.slotId}: relaunch ${why} failed: ${e.message} (${session}, cwd ${meta.cwd}); it stays exited with want run: start it by hand, or the next boot tries again`))
+    } finally {
+      slot.relaunching = undefined
+    }
+  }
+
+  /**
+   * A run adopted at boot from the terminal-pane host ended before it proved healthy (within BOOT_HEALTHY_MS of the
+   * adoption): the host listed it alive, but it was already on its way out (killed meanwhile, or a crash). The boot's own
+   * relaunch had already passed it as up, so it is relaunched now, the same way. A stop asked by tetherd, the user leaving
+   * from inside (want 'ended') or any intent other than 'run' leave it exited.
+   */
+  private relaunchAdoptedExit(slot: Slot): void {
+    const { adopted } = slot
+    if (!adopted || adopted.spawnedAt !== slot.spawnedAt) return
+    slot.adopted = undefined
+    if (Date.now() - adopted.at >= BOOT_HEALTHY_MS) return
+    if (this.closing || slot.restarting || slot.stopAskedOf === slot.spawnedAt || slot.meta.want !== 'run' || this.unavailableError(slot.meta)) return
+    this.log(`slot ${slot.meta.slotId}: its run adopted from the terminal-pane host ended ${Date.now() - adopted.at} ms after the adoption, still meant to run`)
+    this.relaunch(slot, 'after its adopted run ended').catch((e: Error) => this.log(`slot ${slot.meta.slotId}: relaunch after its adopted run ended failed: ${e.message}; it stays exited with want run: start it by hand, or the next boot tries again`))
   }
 
   /** A start asked by a client or the door: an exited slot started by hand clears its crash-loop count first. */
@@ -2054,6 +2090,7 @@ class DaemonImpl implements Daemon {
     }
     if (meta.bootTries !== undefined && (this.reportedThisRun(slot) || (slot.spawnedAt !== undefined && Date.now() - Date.parse(slot.spawnedAt) >= BOOT_HEALTHY_MS))) this.clearBootTries(slot)
     this.broadcastState(slot)
+    this.relaunchAdoptedExit(slot)
     this.emitSlot('exited', slot)
     // The panel's agent left: its process uses end. A restart in place (restartSlot, set-profile) and tetherd
     // closing are not leaving.
