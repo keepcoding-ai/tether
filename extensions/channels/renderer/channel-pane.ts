@@ -11,6 +11,7 @@
 import type { ContextMenuEntry, ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { ChannelFrame, ChannelHost, ChannelTabApi, HostBar, HostBarOptions, HostDisposable, OfflineRetry } from './host.ts'
+import { ME_NOT_IN_BATCH, batchActions, doneText, failureText, membersHeading, removeBatchDialog, selectedLabel, undoPlan, type BatchAct, type BatchFailure, type BatchMember } from './batch-rules.ts'
 import { MEMBER_ACT_OF_ROW, MEMBER_SURFACE_ID, MEMBER_SURFACE_LABEL, memberSurface } from './member-menu.ts'
 import { composeSurface } from './compose-menu.ts'
 import { SPEECH_SURFACE_ID, SPEECH_SURFACE_LABEL, speechRows, speechSurface, type SpeechMenuInput } from './speech-menu.ts'
@@ -81,6 +82,9 @@ const JOIN_FOCUS_MS = 60_000
 const TOAST_MS = 6000
 /** How long "Desfazer" stays after a member is taken out. */
 const UNDO_MS = 5000
+/** How long "Desfazer" stays after a batch on the members (and the notice of a batch that failed in part). */
+const BATCH_UNDO_MS = 10_000
+const BATCH_FAIL_MS = 14_000
 /** The most older pages fetched to reach a speech named by an address or a quote (PAGE_SIZE lines each). */
 const REVEAL_PAGES_MAX = 40
 /** Reaction lines heard before the first page came (more than this are dropped: the page brings the sums). */
@@ -386,6 +390,10 @@ export function createChannelViews(host: ChannelHost) {
      * The members' action bars (the member surface: Calar and Tirar pinned until the person says otherwise), one per member, kept across
      * redraws of the list: a bar is rebuilt only when what its rows depend on changed (`sig`), and the holder is what moves into each new row.
      */
+    /** The selection mode of the members' list: who is ticked (ids), kept across redraws; a member that leaves drops out. */
+    private batchMode = false
+    private readonly batchSel = new Set<string>()
+    private batchBusy = false
     private readonly memberBars = new Map<string, { holder: HTMLElement; bar: HostBar; m: MemberRow; sig: string }>()
     /** What the bar was last drawn for (the speech, what the person gave, the pin, the amend): the same again draws nothing. */
     private barSig = ''
@@ -641,6 +649,7 @@ export function createChannelViews(host: ChannelHost) {
         if (ev.target === m) this.showBar(m)
       })
       this.side.id = `ch-members-${this.channelId}`
+      this.side.addEventListener('keydown', ev => { if (ev.key === 'Escape' && this.batchMode) { ev.preventDefault(); ev.stopPropagation(); this.setBatchMode(false) } })
       this.fold.type = 'button'
       this.fold.hidden = true
       this.fold.setAttribute('aria-controls', this.side.id)
@@ -3716,6 +3725,112 @@ export function createChannelViews(host: ChannelHost) {
       return rec
     }
 
+    // ---------- batch actions on the members (selection mode) ----------
+
+    private batchMembers(): BatchMember[] {
+      if (!this.answer) return []
+      return memberRows(this.answer, undefined, noDesk).filter(r => this.batchSel.has(r.id)).map(r => ({ id: r.id, name: r.name, owner: r.crown, muted: r.muted, deafened: r.deafened }))
+    }
+
+    private setBatchMode(on: boolean): void {
+      if (this.batchMode === on && (on || this.batchSel.size === 0)) return
+      this.batchMode = on
+      if (!on) this.batchSel.clear()
+      this.paintMembers()
+    }
+
+    private toggleBatch(id: string): void {
+      if (this.batchSel.has(id)) this.batchSel.delete(id); else this.batchSel.add(id)
+      this.batchMode = true
+      this.markReturn(id, 'select')
+      this.paintMembers()
+    }
+
+    /** One request per member, in order, each the per-member ask the menu uses (no new protocol); the failures are told one by one. */
+    private async runEach(act: BatchAct | 'join', ids: readonly string[], nameOf: (id: string) => string): Promise<{ ok: string[]; failed: BatchFailure[] }> {
+      const ok: string[] = []
+      const failed: BatchFailure[] = []
+      for (const agent of ids) {
+        try { await this.ask(act, { agent }); ok.push(agent) } catch (e) {
+          const err = e as { code?: string; message?: string }
+          failed.push({ name: nameOf(agent), code: err.code ?? 'unknown', ...(err.message ? { reason: err.message } : {}) })
+        }
+      }
+      return { ok, failed }
+    }
+
+    private async runBatch(act: BatchAct): Promise<void> {
+      if (this.batchBusy || this.disposed) return
+      const action = batchActions(this.batchMembers(), host.actionBar !== undefined).find(a => a.act === act)
+      if (!action || action.disabled) return
+      const names = new Map((this.answer?.members ?? []).map(m => [m.id, m.name]))
+      const nameOf = (id: string): string => names.get(id) ?? id
+      const channel = this.answer?.channel.name ?? this.channelId
+      if (act === 'remove') {
+        const a = await host.ask(removeBatchDialog(action.ids.map(nameOf), channel)).catch(() => undefined)
+        if (a?.choice !== 'remove') return
+        this.joinFocusUntil = Date.now() + JOIN_FOCUS_MS
+      }
+      this.batchBusy = true
+      let res: { ok: string[]; failed: BatchFailure[] }
+      try { res = await this.runEach(act, action.ids, nameOf) } finally { this.batchBusy = false }
+      if (this.disposed) return
+      this.batchSel.clear()
+      this.batchMode = false
+      this.paintMembers()
+      const undo = res.ok.length > 0 ? undoPlan(act, res.ok) : undefined
+      const text = res.failed.length > 0 ? failureText(act, res.failed, res.ok.length) : doneText(act, res.ok.map(nameOf))
+      host.toast?.({
+        text, ms: res.failed.length > 0 ? BATCH_FAIL_MS : BATCH_UNDO_MS,
+        ...(undo ? { action: { label: 'Desfazer', run: () => { void this.undoBatch(act, undo, nameOf) } } } : {}),
+      })
+    }
+
+    private async undoBatch(act: BatchAct, plan: ReturnType<typeof undoPlan>, nameOf: (id: string) => string): Promise<void> {
+      if (this.disposed) return
+      const back = await this.runEach(plan.kind === 'join' ? 'join' : plan.act, plan.ids, nameOf)
+      if (this.disposed) return
+      if (back.failed.length > 0) host.toast?.({ text: failureText(act, back.failed, back.ok.length, 'desfazer'), ms: BATCH_FAIL_MS })
+    }
+
+    /** The bar at the foot of the list while the selection mode is on: the count, the actions and "Cancelar". */
+    private batchBar(): HTMLElement {
+      const bar = el('div', 'ch-batch')
+      bar.setAttribute('role', 'toolbar')
+      bar.setAttribute('aria-label', 'Ações em lote')
+      const sel = this.batchMembers()
+      bar.append(el('div', 'ch-batch-n', selectedLabel(sel.length)))
+      for (const a of batchActions(sel, host.actionBar !== undefined)) {
+        const b = el('button', `ch-batch-act${a.danger ? ' danger' : ''}`, a.label)
+        b.type = 'button'
+        b.dataset.batch = a.act
+        if (a.count !== null) b.append(el('em', '', String(a.count)))
+        if (a.disabled) { b.setAttribute('aria-disabled', 'true'); b.dataset.tip = a.why ?? ''; b.title = a.why ?? '' }
+        b.addEventListener('click', () => { if (!a.disabled) void this.runBatch(a.act) })
+        bar.append(b)
+      }
+      bar.append(el('span', 'ch-batch-sp'))
+      const cancel = el('button', 'ch-batch-cancel', 'Cancelar')
+      cancel.type = 'button'
+      cancel.addEventListener('click', () => this.setBatchMode(false))
+      bar.append(cancel)
+      return bar
+    }
+
+    /** A checkbox of a row (`id` undefined: "Você", who never enters the batch). */
+    private batchBox(id: string | undefined, name: string): HTMLButtonElement {
+      const ck = el('button', 'ch-mck')
+      ck.type = 'button'
+      ck.dataset.act = 'select'
+      ck.setAttribute('role', 'checkbox')
+      ck.setAttribute('aria-label', `Selecionar ${name}`)
+      const on = id !== undefined && this.batchSel.has(id)
+      ck.setAttribute('aria-checked', String(on))
+      if (on) ck.append('✓')
+      if (id === undefined) { ck.disabled = true; ck.dataset.tip = ME_NOT_IN_BATCH; ck.title = ME_NOT_IN_BATCH }
+      return ck
+    }
+
     private paintMembers(): void {
       const side = this.side
       // The list is redrawn whole: a focus on one of its buttons is put back on the same one (or the next row if the member went away).
@@ -3727,8 +3842,19 @@ export function createChannelViews(host: ChannelHost) {
       // The emblems are read at each redraw (no observer): a change shows when the list is drawn again.
       const rows = memberRows(this.answer, id => host.personEmblem(id), noDesk)
       for (const [id, b] of this.memberBars) if (!rows.some(r => r.id === id)) { b.bar.dispose(); this.memberBars.delete(id) }
+      for (const id of this.batchSel) if (!rows.some(r => r.id === id)) this.batchSel.delete(id)
+      // The mode is a class the code puts (the styles read it from the column, not by a :has() of the document).
+      const selectable = !this.inert() && manages() && !this.isClosed() && rows.length > 0
+      if (!selectable) { this.batchMode = false; this.batchSel.clear() }
+      side.classList.toggle('ch-selmode', this.batchMode)
       const sec = el('div', 'ch-sec')
-      sec.append(el('span', '', `Membros · ${rows.length}`))
+      sec.append(el('span', '', membersHeading(rows.length)))
+      if (selectable && !this.batchMode) {
+        const enter = el('button', 'ch-sec-act', 'Selecionar')
+        enter.type = 'button'
+        enter.addEventListener('click', () => { this.batchMode = true; this.paintMembers() })
+        sec.append(enter)
+      }
       // The list proper: the heading above it is not one of its items.
       const list = el('div', 'ch-mlist')
       list.setAttribute('role', 'list')
@@ -3744,6 +3870,17 @@ export function createChannelViews(host: ChannelHost) {
         // [engine icon] [emblem or letter] name, the order of the tab.
         const ident = identityOfAgent(m.id, m.name)
         const em = engineCell(ident, m.crown)
+        if (selectable) {
+          // The box comes first: on hover it takes the engine icon's place; in the selection mode it replaces it.
+          l1.append(this.batchBox(m.id, m.name))
+          row.classList.toggle('sel', this.batchSel.has(m.id))
+          // Ctrl+click (or any click in the mode) ticks the row instead of what the click would do; the capture phase keeps the name's link out.
+          row.addEventListener('click', ev => {
+            if (!(this.batchMode || ev.ctrlKey || ev.metaKey)) return
+            ev.preventDefault(); ev.stopPropagation()
+            this.toggleBatch(m.id)
+          }, true)
+        }
         // The row's own right-click menu (open channel) is the name's menu too: it bubbles up from the name.
         const name = this.agentName(m.id, 'ch-oname ch-link', m.name, !this.isClosed())
         l1.append(em, markCell(ident), name)
@@ -3840,6 +3977,7 @@ export function createChannelViews(host: ChannelHost) {
       me.setAttribute('role', 'listitem')
       me.setAttribute('aria-label', MODERATOR_ARIA)
       const l1 = el('div', 'ch-l1')
+      if (selectable) l1.append(this.batchBox(undefined, 'Você'))
       const em = el('span', 'ch-em me')
       em.append(glyph('user'))
       l1.append(em, el('span', 'ch-author', 'Você'))
@@ -3847,6 +3985,7 @@ export function createChannelViews(host: ChannelHost) {
       l2.append(el('span', 'ch-state', 'lê tudo, fala em qualquer canal'))
       me.append(l1, l2)
       list.append(me)
+      if (this.batchMode) side.append(this.batchBar())
       if (held) this.returnFocus()
     }
 
