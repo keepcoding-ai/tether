@@ -454,3 +454,32 @@ async function deadPid(): Promise<number> {
   await new Promise((r) => child.once('exit', r))
   return pid
 }
+
+describe('lifecycle intent: a tetherd that stops during its boot relaunch leaves no agent behind', () => {
+  /** Slots running in the terminal-pane host, tetherd stopped (the agents die, the intent stays run, the host lives on), a new
+   *  tetherd boots and relaunches them through the queue, and is stopped before the relaunch settles. */
+  async function rebootThenClose(closeAfter: 'boot' | 'seats'): Promise<void> {
+    const b = bench()
+    await b.boot({ panelHost: true })
+    const rec = await Recorder.connect(b.daemon!.pipe)
+    const ids: string[] = []
+    for (let i = 0; i < MAX_STARTING + 2; i++) ids.push(await b.running(rec, `sess-13-${closeAfter}-${i}`))
+    rec.close()
+    const first = ids.map((id) => b.state(id).pid!)
+    await b.close()
+    await waitUntil(() => first.every((pid) => !pidAlive(pid)), 10_000, 'the first agents are gone')
+
+    await b.boot({ panelHost: true })
+    if (closeAfter === 'seats') {
+      for (let i = 0; i < MAX_STARTING; i++) await waitUntil(() => b.launches(ids[i]).length === 2, 10_000, `relaunch of ${ids[i]}`).catch((e: Error) => { throw new Error(`${e.message}\n${b.logs.join('\n')}`) })
+    }
+    await b.close()
+    await sleep(1_000) // a launch still in flight would land now
+    const relaunched = ids.flatMap((id) => b.launches(id).slice(1))
+    const alive = relaunched.filter((l) => pidAlive(l.pid))
+    assert.deepEqual(alive, [], 'every agent the boot relaunched is gone once tetherd is closed')
+  }
+
+  test('13. closed right after the boot', () => rebootThenClose('boot'))
+  test('14. closed with every seat taken and the rest queued', () => rebootThenClose('seats'))
+})
