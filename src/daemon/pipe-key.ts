@@ -1,6 +1,7 @@
 // The pipe's key: who may speak to tetherd. Each tetherd draws a fresh 256-bit key once it owns the pipe and writes it to
 // <home>/tetherd.key, readable only by the user who runs it (Windows: an explicit DACL with that user and SYSTEM, no
-// inheritance; elsewhere: mode 0600 in a 0700 home). When the file cannot be made private, the key goes in only if the
+// inheritance; elsewhere: mode 0600 in a 0700 home), born in the private <home>/.key-staging and renamed into place. When
+// the file cannot be made private, the key goes in only if the
 // folder is private already; otherwise tetherd refuses to start (prepareKeyFile). A client proves it read the file without sending it, by a
 // challenge-response over HMAC-SHA256, and tetherd proves the same to the client, so a program that took the pipe's name
 // first (the pipe namespace is global to the machine) cannot pass for it:
@@ -13,8 +14,8 @@
 // The two labels keep one side's answer from ever serving as the other's. The key is a secret: it never goes into a log
 // line, an error message, a reply or stdout; only its path does.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { open, readFile, rename, unlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { lstat, mkdir, open, readFile, rename, unlink, type FileHandle } from 'node:fs/promises'
+import { basename, join } from 'node:path'
 import { agentExecutor } from '../agents/agent-exec.ts'
 
 export const PIPE_KEY_FILE = 'tetherd.key'
@@ -109,16 +110,42 @@ export function readPipeKey(home: string): Promise<Buffer | undefined> {
 // CreateProcess runs on the calling thread, so tetherd's loop never does it (test/unit/arch.sync-ratchet.test.ts). tetherd
 // registers its worker executor; the hosts (tether-procd, tether-ptyd) use the inline fallback, as they do for killTree.
 
-/** Bench only: TETHER_TEST_KEY_ACL_FAIL=1 makes restricting the key file fail, to prove what happens then. */
+/** Bench only: TETHER_TEST_KEY_ACL_FAIL=1 makes making the staging folder private fail, to prove what happens then. */
 const ENV_TEST_ACL_FAIL = 'TETHER_TEST_KEY_ACL_FAIL'
 
+/** The folder, inside the home, where key files are born before the rename to their path (same volume, so the rename is atomic). */
+export const KEY_STAGING_DIR = '.key-staging'
+
+export function keyStagingDir(home: string): string {
+  return join(home, KEY_STAGING_DIR)
+}
+
 /**
- * The key file's DACL becomes the user and SYSTEM, no inheritance, the user as owner, read back and checked (an open home
- * gives the file nothing); 0600 elsewhere. Throws when the file does not end up private. Windows: whoami beside the first
- * icacls, the owner, and a read-back pinned to the SID (restrictKeyFileWin in src/exec/ops-os.ts).
+ * The staging folder, private before any file is born in it (restrictKeyDir in src/exec/ops-os.ts): one this process creates
+ * now is locked (the user and SYSTEM, inherited by files, no inheritance from the home, the user as owner) and read back; one
+ * found there is never repaired and is accepted only if its DACL is already exact. A link or a file at its name refuses.
+ */
+async function privateStagingDir(home: string): Promise<string> {
+  const dir = keyStagingDir(home)
+  let created = false
+  try {
+    await mkdir(dir, { mode: 0o700 })
+    created = true
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+    const st = await lstat(dir)
+    if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`${dir} não é uma pasta comum (link ou arquivo): recusei usá-la`)
+  }
+  if (process.env[ENV_TEST_ACL_FAIL] === '1') throw new Error(`falha simulada (${ENV_TEST_ACL_FAIL}=1)`)
+  await agentExecutor().run('restrictKeyDir', [dir, created])
+  return dir
+}
+
+/**
+ * The staged file's own entries, protected, read back pinned to the user (restrictKeyFile in src/exec/ops-os.ts); 0600 elsewhere.
+ * A file born with anything but the user, SYSTEM and Administrators refuses: whoever had access at its birth may hold a handle.
  */
 async function restrictKeyFile(path: string): Promise<void> {
-  if (process.env[ENV_TEST_ACL_FAIL] === '1') throw new Error(`falha simulada (${ENV_TEST_ACL_FAIL}=1)`)
   await agentExecutor().run('restrictKeyFile', [path])
 }
 
@@ -139,23 +166,28 @@ export class KeyNotPrivateError extends Error {
 }
 
 /**
- * Makes a key file ready for `path` (in `home`) and returns its staged path, `<path>.<pid>-<rand>.new`: a NEW file (`wx`, so
- * nothing planted is ever reused: a file another account left at the key's path, with its own entries and its own owner, is
- * replaced by the rename in fillKeyFile, never written into), restricted to the user and read back (restrictKeyFile). When
- * that fails, it is accepted only if the folder is private to the user already (the default home is); otherwise the staged
- * file is removed and KeyNotPrivateError says what to do. Runs before the process serves anything, so a refusal serves nothing.
- * The key's own path is not touched here: a process that then loses the pipe's race never removes the winner's key.
+ * Makes a key file ready for `path` (in `home`) and returns its staged path, `<home>/.key-staging/<name>.<pid>-<rand>.new`.
+ * The staging folder is private before the file is born (privateStagingDir), so the file never exists, not for an instant,
+ * with entries open to another account (one that opened a handle then would keep it through any later restriction, the write
+ * and the rename). The file is NEW (`wx`: nothing planted is ever reused; a file another account left at the key's path is
+ * replaced by the rename in fillKeyFile, never written into), held open by this process until the rename, given its own
+ * protected entries and read back (restrictKeyFile). When the folder or the file cannot be made private, the key is accepted
+ * only in a home private to the user already (the default home is), born there with the home's entries; otherwise
+ * KeyNotPrivateError says what to do. Runs before the process serves anything, so a refusal serves nothing. The key's own
+ * path is not touched here: a process that then loses the pipe's race never removes the winner's key.
  */
 export async function prepareKeyFile(home: string, path: string, log: (msg: string) => void): Promise<string> {
-  const staged = await createStaged(path)
+  let staged: string | undefined
   try {
+    const dir = await privateStagingDir(home)
+    staged = await createStaged(join(dir, basename(path)))
     await restrictKeyFile(staged)
     return staged
   } catch (e) {
     const why = (e as Error).message
-    // A restrict that failed half way may have left a DACL granting someone (a name that resolved to another account): that
-    // file is never used. In a private folder a NEW one is created (`wx`), which inherits the folder's owner-only entries.
-    await discardKeyFile(staged)
+    // A file that failed its check is never used (whoever had access at its birth may hold a handle); one that cannot be
+    // removed refuses and names the path left behind.
+    if (staged) await discardKeyFile(staged, e)
     if (!(await folderIsPrivate(home))) {
       throw new KeyNotPrivateError(`não consegui deixar ${path} legível só por você (${why}), e a pasta ${home} não é privada: `
         + 'recusei subir, porque outra conta da máquina poderia ler a chave. Corrija as permissões da pasta ou aponte TETHER_HOME para uma pasta só sua')
@@ -165,41 +197,69 @@ export async function prepareKeyFile(home: string, path: string, log: (msg: stri
   }
 }
 
-/** A NEW empty file beside `path` (`wx`: an existing one, planted or left, makes this throw and is never written into). */
-async function createStaged(path: string): Promise<string> {
-  const staged = `${path}.${process.pid}-${randomBytes(4).toString('hex')}.new`
-  const fh = await open(staged, 'wx', 0o600)
-  await fh.close()
+/** The staged files this process holds open (by staged path), from their birth until the rename or the discard. */
+const stagedHandles = new Map<string, FileHandle>()
+
+/**
+ * A NEW empty file at `<base>.<pid>-<rand>.new` (`wx`: an existing one, planted or left, makes this throw and is never written
+ * into), kept open: the key is written through this handle, never by reopening the path.
+ */
+async function createStaged(base: string): Promise<string> {
+  const staged = `${base}.${process.pid}-${randomBytes(4).toString('hex')}.new`
+  stagedHandles.set(staged, await open(staged, 'wx', 0o600))
   return staged
 }
 
-/** Removes a staged key file that will not be used (the process failed to serve); a missing one is fine. */
-export async function discardKeyFile(staged: string): Promise<void> {
-  await unlink(staged).catch(() => {})
+/**
+ * Removes a staged key file that will not be used (the process failed to serve); a missing one is fine. When it cannot be
+ * removed it throws KeyNotPrivateError naming the file left behind (with `cause`, the failure that led here).
+ */
+export async function discardKeyFile(staged: string, cause?: unknown): Promise<void> {
+  const fh = stagedHandles.get(staged)
+  stagedHandles.delete(staged)
+  await fh?.close().catch(() => {})
+  try {
+    await unlink(staged)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return
+    const before = cause === undefined ? '' : `${(cause as Error)?.message ?? String(cause)}; `
+    throw new KeyNotPrivateError(`${before}não consegui apagar o arquivo de chave descartado ${staged} (${(e as Error).message}): recusei subir. Apague-o à mão`)
+  }
 }
 
 /**
- * Draws a key into the file prepareKeyFile staged and puts it at `path`, replacing whatever was there (the old key, or a file
- * someone planted). Called once the process owns its pipe: one that lost the race never replaces the winner's. A client reads
- * either the whole old key or the whole new one, never half a file. Throws (and the caller stops serving) when the rename fails.
+ * Draws a key into the file prepareKeyFile staged (through the handle opened at its birth) and puts it at `path`, replacing
+ * whatever was there (the old key, or a file someone planted). The rename stays on the volume and carries the file with its
+ * own protected entries. Called once the process owns its pipe: one that lost the race never replaces the winner's. A client
+ * reads either the whole old key or the whole new one, never half a file. Throws (and the caller stops serving) when the write
+ * or the rename fails.
  */
 export async function fillKeyFile(path: string, staged: string): Promise<Buffer> {
   const key = randomBytes(32)
+  const fh = stagedHandles.get(staged)
+  if (!fh) {
+    const lost = new KeyNotPrivateError(`não consegui escrever a chave nova para ${path} (o arquivo preparado não está aberto por este processo): recusei servir`)
+    await discardKeyFile(staged, lost)
+    throw lost
+  }
   try {
-    await writeFile(staged, key.toString('hex'), { encoding: 'utf8', mode: 0o600 })
+    await fh.write(key.toString('hex'), 0, 'utf8')
   } catch (e) {
-    await discardKeyFile(staged)
+    await discardKeyFile(staged, e)
     throw new KeyNotPrivateError(`não consegui escrever a chave nova para ${path} (${(e as Error).message}): recusei servir`)
   }
   for (let attempt = 0; ; attempt++) {
     try {
       await rename(staged, path)
+      stagedHandles.delete(staged)
+      await fh.close().catch(() => {})
       return key
     } catch (e) {
       // Windows: a reader that opened the old key without delete sharing holds it for a moment.
       if (attempt >= 4 || !['EPERM', 'EBUSY', 'EACCES'].includes((e as NodeJS.ErrnoException).code ?? '')) {
-        await discardKeyFile(staged)
-        throw new KeyNotPrivateError(`não consegui pôr a chave nova em ${path} (${(e as Error).message}): recusei servir. Apague o arquivo e suba de novo`)
+        const failed = new KeyNotPrivateError(`não consegui pôr a chave nova em ${path} (${(e as Error).message}): recusei servir. Apague o arquivo e suba de novo`)
+        await discardKeyFile(staged, failed)
+        throw failed
       }
       await new Promise((r) => setTimeout(r, 50))
     }

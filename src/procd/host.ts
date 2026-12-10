@@ -203,7 +203,7 @@ export class ProcHost {
         this.server.listen(this.pipe, () => { this.server.off('error', reject); resolve() })
       })
     } catch (e) {
-      await discardKeyFile(staged)
+      await discardKeyFile(staged, e) // throws, naming the file, only when it cannot be removed
       throw e
     }
     try {
@@ -212,8 +212,8 @@ export class ProcHost {
       this.key = fillKeyFile(keyPath, staged)
       await this.key
     } catch (e) {
-      await discardKeyFile(staged)
       this.server.close()
+      await discardKeyFile(staged, e)
       throw e
     }
     servePipeHome(this.pipe, this.home)
