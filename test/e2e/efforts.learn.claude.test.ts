@@ -164,7 +164,8 @@ const rigs: Rig[] = []
 after(async () => { for (const r of rigs) await r.teardown().catch(() => undefined) })
 
 const ALL = ['list', 'create', 'read', 'set', 'note', 'ask', 'answer', 'close', 'reopen', 'owner', 'attach', 'activity', 'code-add', 'code'].map((v) => v.replace(/-/g, '_'))
-const TASK = process.env.LEARN_TASK ?? 'Prepare para mim um roteiro de 3 dias em Florianópolis; vai levar vários passos.'
+// Prova que um modelo barato (haiku) aprende a usar a skill tether:efforts sozinho, num trabalho de vários passos.
+const TASK = process.env.LEARN_TASK ?? 'Crie na pasta atual um roteiro de viagem de 3 dias: um arquivo dia-1.md, dia-2.md e dia-3.md, cada um com manhã, tarde e noite, e um indice.md que liste e ligue os três.'
 
 test('efforts LEARN: a fresh haiku, given only a multi-step task, opens an effort, notes, asks and closes by itself', { timeout: 900_000 }, async (t) => {
   const rig = new Rig(); rigs.push(rig)
