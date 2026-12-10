@@ -20,7 +20,7 @@ import { canonicalDir } from '../core/paths.ts'
 import { cleanEnv } from './claude.ts'
 import { McpNameCollisionError } from './mcp.ts'
 import type { AgentSkills } from './skills.ts'
-import { skillsPromptText } from './skills.ts'
+import { skillsFor, skillsPromptText } from './skills.ts'
 import { withColorSupport } from './termenv.ts'
 import { ENV_AGENT, ENV_HOME, ENV_SLOT, type AgentAdapter, type LaunchPlan, type LookupOptions, type PlanInput } from './types.ts'
 
@@ -345,7 +345,8 @@ export async function withCodexMcpOverrides(plan: LaunchPlan, configFile: string
  */
 export const codexSkills: AgentSkills = {
   inject(plan, bundle) {
-    if (!bundle.skills.length) return plan
-    return { ...plan, args: [...plan.args, '-c', `developer_instructions=${tomlString(skillsPromptText(bundle.skills))}`] }
+    const skills = skillsFor('codex', bundle.skills)
+    if (!skills.length) return plan
+    return { ...plan, args: [...plan.args, '-c', `developer_instructions=${tomlString(skillsPromptText(skills))}`] }
   },
 }

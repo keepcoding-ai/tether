@@ -2,6 +2,7 @@
 // Wraps node-pty 1.2 with the Windows workarounds the E2E harness proved (test/e2e/harness.ts).
 // Since node-pty 1.2.0-beta.11 (#763) the Windows pid is 0 right after spawn: ConPTY only creates the process once the
 // conout worker is ready (~500 ms later). The handle therefore reports the pid as something that arrives (`pidReady`).
+import { createRequire } from 'node:module'
 import * as pty from 'node-pty'
 import { agentExecutor } from '../agents/agent-exec.ts'
 import type { LaunchPlan } from '../agents/types.ts'
@@ -28,6 +29,42 @@ export interface PtyHandle {
   release(): void
   /** Bytes written to the conin pipe and not yet flushed by Node (socket writableLength); 0 when unavailable. */
   pendingInput(): number
+  /** Why ConPTY never created the process (node-pty's error, e.g. "error code: 206"); undefined otherwise. */
+  readonly failure?: Error
+}
+
+/** CreateProcessW takes at most this many characters of command line, terminating NUL included. */
+export const WINDOWS_CMDLINE_MAX = 32_767
+
+let quoteArgs: ((file: string, args: string[] | string) => string) | undefined
+/**
+ * The command line ConPTY gets for a plan, in characters: node-pty's own quoting on Windows (its argsToCommandLine),
+ * elsewhere the plain sum (no such limit there; reported for the logs).
+ */
+export function commandLineLength(plan: Pick<PtyPlan, 'command' | 'args'>, platform: NodeJS.Platform = process.platform): number {
+  if (platform === 'win32') {
+    try {
+      quoteArgs ??= (createRequire(import.meta.url)('node-pty/lib/windowsPtyAgent.js') as { argsToCommandLine: typeof quoteArgs }).argsToCommandLine
+      if (quoteArgs) return quoteArgs(plan.command, plan.args).length
+    } catch { /* fall back to the estimate */ }
+  }
+  const args = typeof plan.args === 'string' ? [plan.args] : plan.args
+  return plan.command.length + args.reduce((n, a) => n + a.length + 3, 0)
+}
+
+/**
+ * Refuses, before node-pty, a Windows command line CreateProcessW would refuse: ConPTY fails it only after the conout
+ * worker connected, and node-pty reports that as an exit with no process (no pid, no message on the caller's side).
+ */
+export function assertCommandLineFits(plan: Pick<PtyPlan, 'command' | 'args'>, platform: NodeJS.Platform = process.platform): void {
+  if (platform !== 'win32') return
+  const len = commandLineLength(plan, platform)
+  if (len < WINDOWS_CMDLINE_MAX) return
+  const args = typeof plan.args === 'string' ? [plan.args] : plan.args
+  let at = 0
+  for (let i = 1; i < args.length; i++) if (args[i]!.length > args[at]!.length) at = i
+  const big = args[at] ?? ''
+  throw new Error(`a linha de comando de ${plan.command} tem ${len} caracteres, acima do limite de ${WINDOWS_CMDLINE_MAX} do Windows; o maior argumento é o ${at + 1}º, com ${big.length} caracteres (${JSON.stringify(big.slice(0, 60))}…)`)
 }
 
 /**
@@ -138,6 +175,7 @@ export function watchPid(p: pty.IPty): PidWatch {
 }
 
 export function spawnPty(plan: PtyPlan, opts: SpawnOptions): PtyHandle {
+  assertCommandLineFits(plan)
   let p: pty.IPty
   try {
     p = pty.spawn(plan.command, plan.args, {
@@ -152,6 +190,9 @@ export function spawnPty(plan: PtyPlan, opts: SpawnOptions): PtyHandle {
     throw new Error(describeSpawnFailure(plan, e), { cause: e })
   }
   const agent = (p as unknown as { _agent?: Record<string, any> })._agent
+  // node-pty turns a ConPTY connect failure (CreateProcess refused) into an exit; its error is the only cause there is.
+  let failure: Error | undefined
+  try { agent?.onError?.((e: Error) => { failure ??= e }) } catch { /* not this node-pty */ }
   const pidOf = watchPid(p)
   const known = pidOf.known
   const pidReady = pidOf.ready
@@ -178,6 +219,7 @@ export function spawnPty(plan: PtyPlan, opts: SpawnOptions): PtyHandle {
   p.onData(opts.onData)
   return {
     get pid() { return known() },
+    get failure() { return failure },
     pidReady,
     exited,
     get exit() { return exit },

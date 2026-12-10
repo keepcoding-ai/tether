@@ -7,7 +7,7 @@ import { createServer, type Server, type Socket } from 'node:net'
 import { processStartTime } from '../core/liveness.ts'
 import { encode, guessId, LineParser } from '../daemon/ndjson.ts'
 import { clientProof, daemonProof, discardKeyFile, fillKeyFile, hostKeyPath, isNonce, newNonce, prepareKeyFile, sameProof, servePipeHome, unservePipeHome } from '../daemon/pipe-key.ts'
-import { killTree, spawnPty, type PtyHandle } from '../daemon/pty.ts'
+import { commandLineLength, killTree, spawnPty, type PtyHandle } from '../daemon/pty.ts'
 import { describeSpawnFailure, errorText } from '../daemon/spawn-failure.ts'
 import { Scrollback } from '../daemon/scrollback.ts'
 import { makePrioritySetter, prioritiesEnabled, PRIORITY_BELOW_NORMAL, type SetPriority } from './priority.ts'
@@ -386,6 +386,8 @@ export class ProcHost {
     } catch (e) {
       const err = e instanceof HostError ? e : new HostError('bad-request', (e as Error).message)
       reply = { t: 'error', id: req.id, code: err.code, message: err.message }
+      const r = req as { name?: unknown; run?: unknown }
+      this.log(`${String(req.t)}${typeof r.name === 'string' ? ` ${r.name}` : ''}${typeof r.run === 'number' ? ` run ${r.run}` : ''} refused (${err.code}): ${err.message}`)
     }
     this.send(socket, reply)
     if (out.closeAfterReply) socket.end()
@@ -503,6 +505,8 @@ export class ProcHost {
 
   private async spawn(req: Extract<HostRequest, { t: 'spawn' }>): Promise<HostRun> {
     if (typeof req.name !== 'string' || typeof req.run !== 'number' || !req.plan) throw new HostError('bad-request', 'spawn sem name/run/plan')
+    const nArgs = typeof req.plan.args === 'string' ? 1 : req.plan.args?.length ?? 0
+    this.log(`spawn ${req.name} run ${req.run} requested: ${req.plan.command}, ${nArgs} args, command line ${commandLineLength(req.plan)} chars, ${Object.keys(req.plan.env ?? {}).length} env vars, cwd ${req.plan.cwd}, ${req.cols}x${req.rows}`)
     const prev = this.runs.get(req.name)
     if (prev && !prev.exit) throw new HostError('already-running', `${req.name} já roda neste anfitrião (pid ${prev.pid})`)
     const home = req.home
@@ -537,7 +541,9 @@ export class ProcHost {
     if (pid === undefined) {
       log?.close()
       pty.release()
-      throw new HostError('spawn-failed', describeSpawnFailure(req.plan, new Error(`o processo de ${req.name} não chegou a existir (o console não conectou)`)))
+      // node-pty's own error (ConPTY refused the process, "error code: N") when there was one; it carries the OS code.
+      const why = pty.failure ? `ConPTY recusou: ${pty.failure.message}` : 'o console não conectou'
+      throw new HostError('spawn-failed', describeSpawnFailure(req.plan, new Error(`o processo de ${req.name} não chegou a existir (${why})`)))
     }
     // Below normal: what the host launches (and, on Windows, what that launches) yields to the interactive processes.
     this.setPriority(pid, PRIORITY_BELOW_NORMAL)
