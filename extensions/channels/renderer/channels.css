@@ -733,3 +733,33 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-newbar.jump, .ch-pane.narrow .ch-newbar.jump { left: auto; right: 14px; bottom: 10px; transform: none; width: 34px; max-width: 34px; height: 34px; min-height: 34px; padding: 0; justify-content: center; border-radius: 50%; background: var(--bg-3); color: var(--fg-dim); border: 1px solid var(--border); }
 .ch-newbar.jump:hover { color: var(--fg); }
 .ch-newbar-n { position: absolute; top: -7px; right: -7px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; display: inline-grid; place-items: center; font: 700 11px/1 var(--ui); background: var(--x-alert); color: var(--x-alert-foreground, var(--bg)); }
+
+/* Batch actions on the members (selection mode). The mode is the class `ch-selmode` on the column, put by the pane. */
+.ch-sec-act { background: none; border: 0; padding: 2px 4px; border-radius: 4px; font: 12px var(--ui); text-transform: none; letter-spacing: 0; color: var(--fg-dim); cursor: pointer; }
+.ch-sec-act:hover { color: var(--fg); background: var(--bg-hover); }
+.ch-sec-act:focus-visible, .ch-mck:focus-visible, .ch-batch-act:focus-visible, .ch-batch-cancel:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ch-l1 { position: relative; }
+.ch-mck { display: none; flex: none; width: 16px; height: 16px; padding: 0; margin-left: -1px; border: 1.5px solid var(--border); border-radius: 4px; background: transparent; color: #fff; font: 700 11px/1 var(--ui); cursor: pointer; place-items: center; }
+.ch-mrow:hover .ch-mck, .ch-mrow:focus-within .ch-mck { display: grid; position: absolute; left: 0; background: var(--bg-2); z-index: 2; }
+.ch-mrow:hover .ch-mck + *, .ch-mrow:focus-within .ch-mck + * { visibility: hidden; }
+.ch-selmode .ch-mck { display: grid; position: relative; background: transparent; }
+.ch-selmode .ch-mck + * { display: none; }
+.ch-mck[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.ch-mck:disabled { opacity: .35; cursor: not-allowed; }
+.ch-mrow.sel { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.ch-selmode .ch-mbar, .ch-selmode .ch-mmore, .ch-selmode .ch-macts { display: none; }
+.ch-selmode .ch-mrow { cursor: default; }
+.ch-batch { position: sticky; bottom: 0; margin: 6px 0 0; padding: 6px 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; background: var(--bg-hover); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 14px #0004; }
+.ch-batch-n { width: 100%; font-size: 12px; font-weight: 600; }
+.ch-batch-sp { flex: 1; }
+.ch-batch-act { position: relative; font: 12px/1 var(--ui); padding: 6px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg); cursor: pointer; }
+.ch-batch-act:hover:not([aria-disabled="true"]) { border-color: var(--accent); }
+.ch-batch-act[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.ch-batch-act.danger { color: var(--danger, #f06b6b); }
+.ch-batch-act.danger:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--danger, #f06b6b) 14%, transparent); border-color: var(--danger, #f06b6b); }
+.ch-batch-act em { font-style: normal; opacity: .7; margin-left: 4px; }
+.ch-batch-cancel { background: none; border: 0; color: var(--fg-dim); font: 12px var(--ui); cursor: pointer; padding: 2px 4px; border-radius: 4px; }
+.ch-batch-cancel:hover { color: var(--fg); background: var(--bg-hover); }
+.ch-batch-act[data-tip]::after, .ch-mck[data-tip]::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 7px); left: 0; white-space: nowrap; background: #000; color: #fff; font: 12px/1 var(--ui); padding: 6px 8px; border-radius: 6px; opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 30; }
+.ch-batch-act[data-tip]:hover::after, .ch-mck[data-tip]:hover::after, .ch-mck[data-tip]:focus-visible::after, .ch-batch-act[data-tip]:focus-visible::after { opacity: 1; }
+.ch-mck[data-tip]::after { bottom: auto; top: calc(100% + 6px); left: 0; }
