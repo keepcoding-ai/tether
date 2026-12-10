@@ -181,7 +181,7 @@ test('P1: panel host on, typing and echo skip tetherd: p99 < 30 ms across a 5 s 
   const scan = (): void => {
     for (const m of stripAnsi(output).matchAll(/M(\d{3})/g)) { const id = Number(m[1]); if (!arrivals.has(id)) arrivals.set(id, performance.now()) }
   }
-  link = new PanelLink({ pipe: ptydPipe, onData: (id, d) => { if (id === slotId) { output += d; scan() } } })
+  link = new PanelLink({ pipe: ptydPipe, home, onData: (id, d) => { if (id === slotId) { output += d; scan() } } })
   await link.start()
   assert.ok(link.connected, 'link to the host')
   output = (await link.attach(slotId)).scrollback
@@ -253,7 +253,7 @@ async function p7(extra: number): Promise<void> {
   const arrivals = new Map<number, number>()
   const floodSet = new Set(floods)
   link?.stop()
-  link = new PanelLink({ pipe: ptydPipe, onData: (id, d) => {
+  link = new PanelLink({ pipe: ptydPipe, home, onData: (id, d) => {
     if (id === slotId) { output += d; for (const m of stripAnsi(d).matchAll(/M(\d{3})/g)) { const k = Number(m[1]); if (!arrivals.has(k)) arrivals.set(k, performance.now()) } }
     else if (floodSet.has(id)) floodBytes += d.length
   } })
