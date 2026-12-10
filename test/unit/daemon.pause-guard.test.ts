@@ -129,6 +129,7 @@ describe('pause guard, extra-time answer and waking in the daemon', () => {
     const marker = join(slotsDir(b.home), `${id}.bg.sub1`)
     writeFileSync(marker, '')
     await waitUntil(() => (now(b, id)?.background ?? 0) > 0, 10_000, 'background agent seen')
+    assert.deepEqual(now(b, id)?.backgroundAgents?.map((a) => a.id), ['sub1'], 'the state names the subagent by its marker')
     const batch = (await b.rec.client.request({ t: 'pause-start', slotIds: [id] })).pause!
     report(b.home, id, { batchId: batch.id, kind: 'done', text: 'parei esperando o subagente' })
     await waitUntil(() => last(b, id)?.state === 'stopped', 5_000, 'stopped')

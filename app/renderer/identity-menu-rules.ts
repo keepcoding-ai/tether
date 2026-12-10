@@ -32,11 +32,12 @@ export function identityKinds(facts: IdentityFacts): IdentityKind[] {
 
 /**
  * `entries` with the block in: in place of the menu's rename row when it has one (the block grows from the name; a block
- * with no rename of its own keeps the menu's row and follows it), otherwise
+ * with no rename of its own keeps the menu's row and follows it), else right before the first row `before` names (a tab
+ * menu's peek: the block heads the identity rows, as with a name), otherwise
  * as a group of its own before the menu's last group (the close). Rows of the block already in `entries` (by `kindOf`) leave
  * their old place, so the block is never doubled.
  */
-export function withIdentityBlock<E>(entries: readonly E[], block: readonly E[], sep: E, kindOf: (e: E) => IdentityKind | undefined): E[] {
+export function withIdentityBlock<E>(entries: readonly E[], block: readonly E[], sep: E, kindOf: (e: E) => IdentityKind | undefined, before?: (e: E) => boolean): E[] {
   if (block.length === 0) return [...entries]
   const at = entries.findIndex(e => e !== sep && kindOf(e) === 'rename')
   if (at >= 0) {
@@ -49,6 +50,8 @@ export function withIdentityBlock<E>(entries: readonly E[], block: readonly E[],
     return tidy(out, sep)
   }
   const rest = entries.filter(e => e === sep || kindOf(e) === undefined)
+  const anchor = before ? rest.findIndex(e => e !== sep && before(e)) : -1
+  if (anchor >= 0) return tidy([...rest.slice(0, anchor), ...block, ...rest.slice(anchor)], sep)
   const last = rest.lastIndexOf(sep)
   return tidy(last < 0 ? [...rest, sep, ...block] : [...rest.slice(0, last), sep, ...block, ...rest.slice(last)], sep)
 }

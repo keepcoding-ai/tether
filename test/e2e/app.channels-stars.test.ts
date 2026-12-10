@@ -45,6 +45,7 @@ import { registerEffortVerbs } from '../../extensions/efforts/daemon/verbs.ts'
 import { EXT_ID } from '../../extensions/efforts/manifest.ts'
 import { STATUS_LABEL } from '../../extensions/efforts/rules.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
+import { revealCtxItem } from './ctx-menu-helpers.ts'
 import { killElectron } from './electron.ts'
 
 type Marks = { unread: number; toMe: number }
@@ -367,7 +368,7 @@ test('channel stars: Regency, popover, picker, menu, close and reload', { timeou
     const items = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.trim())
     assert.ok(items.includes('Tirar dos favoritos'), `the menu offers to take the star off: ${items.join(' | ')}`)
     assert.ok(!items.includes('Pôr nos favoritos'))
-    await page.locator('#ctx-menu li', { hasText: /^Tirar dos favoritos$/ }).click()
+    await (await revealCtxItem(page, 'Tirar dos favoritos')).click()
     await waitUntil(() => ch.store.get(c2)?.starred !== true, 10_000, 'the star of canal-2 is off')
     assert.equal(await ch.store.lastSeq(c2), seq2, 'the star wrote no line in the channel')
     await toRegency()

@@ -172,16 +172,17 @@ test('for-agents marks: the four pills, the seven tabs and the status bar line, 
     // ---- section 1: the four pills ----
     await pill(page, KAI_AWARE).locator('.desk-seal').waitFor()
     const seal = (desk: string) => pill(page, desk).locator('.desk-seal')
-    const sealOf = (desk: string) => seal(desk).evaluate(el => ({ cls: el.className, name: el.querySelector('.nm')?.textContent ?? '', hue: (el as HTMLElement).style.getPropertyValue('--seal-hue'), svg: el.querySelectorAll('svg').length, outline: getComputedStyle(el).outlineStyle, line: el.querySelector('.nm') ? getComputedStyle(el.querySelector('.nm')!).textDecorationLine : '' }))
+    // The owner's seal is its emblem or letter alone, named for a reader by the owner (app.desk-owner.test.ts has the rest).
+    const sealOf = (desk: string) => seal(desk).evaluate(el => ({ cls: el.className, name: el.getAttribute('aria-label') ?? '', letter: el.querySelector('.aid-letter')?.textContent ?? '', hue: el.querySelector<HTMLElement>('.aid-letter')?.style.getPropertyValue('--aid-hue') ?? '', outline: getComputedStyle(el).outlineStyle }))
     assert.equal(await seal(GERAL).count(), 0, 'geral: a common desk has no seal')
     const solid = await sealOf(KAI_AWARE)
-    assert.ok(!solid.cls.includes('struck') && solid.name === 'Atrium' && solid.hue === String(agentHue(owner)) && solid.svg === 1, `kai-aware: the solid seal with the name, in the hue of the owner (${JSON.stringify(solid)})`)
+    assert.ok(!solid.cls.includes('struck') && solid.name.startsWith('Dono: Atrium') && solid.letter === 'A' && solid.hue === String(agentHue(owner)), `kai-aware: the owner's letter, in its hue (${JSON.stringify(solid)})`)
     assert.match((await pill(page, KAI_AWARE).getAttribute('title')) ?? '', /Dono: Atrium/)
     const other = await sealOf(BANCADA)
-    assert.ok(other.name === 'Kai' && other.hue === String(agentHue(kai)), `bancada: the seal of the other owner (${JSON.stringify(other)})`)
+    assert.ok(other.name.startsWith('Dono: Kai') && other.hue === String(agentHue(kai)), `bancada: the seal of the other owner (${JSON.stringify(other)})`)
     await page.waitForFunction(d => !!document.querySelector(`#desk-switch .seg[data-desk="${d}"] .desk-seal.struck`), MIGRACAO)
     const struck = await sealOf(MIGRACAO)
-    assert.ok(struck.name === 'Atrium' && struck.outline === 'dashed' && struck.line === 'line-through', `migração: dashed and struck (${JSON.stringify(struck)})`)
+    assert.ok(struck.name.startsWith('Atrium encerrou') && struck.outline === 'dashed', `migração: dashed (${JSON.stringify(struck)})`)
     assert.equal(await count(BANCADA), '1', 'the orange count is the same with the seals on the pills')
     for (const d of [KAI_AWARE, GERAL, MIGRACAO]) assert.equal(await count(d), null, `no count appeared on ${d}`)
 

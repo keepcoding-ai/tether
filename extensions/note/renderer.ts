@@ -385,9 +385,10 @@ export function activate(ui: TetherUi): IDisposable[] {
 
   const openFolder = (path: string): void => { void ui.shell.openPath(noteDirOf(path)).then(r => { if (!r.ok) console.warn(`open folder: ${r.message}`) }) }
 
-  /** "Revelar no explorador" (the explorer extension's command, acting on the active pane's file); absent while that extension is off. */
-  const revealEntry = (): ContextMenuEntry[] => ui.commands.ids().includes('explorer.reveal')
-    ? [{ id: 'note.reveal', group: 'folder', icon: 'target', label: 'Revelar no explorador', run: () => { void ui.commands.run('explorer.reveal') } }]
+  /** "Revelar no explorador" (the explorer extension's command) for the menu's own file: a tab's menu may belong to a pane that
+   *  is not the active one (a right-click does not activate the tab); absent while that extension is off. */
+  const revealEntry = (path: string): ContextMenuEntry[] => ui.commands.ids().includes('explorer.reveal')
+    ? [{ id: 'note.reveal', group: 'folder', icon: 'target', label: 'Revelar no explorador', run: () => { void ui.commands.run('explorer.reveal', path) } }]
     : []
 
   /** The note's tab menu: new things next to it, the file (rename, save as, its folder), where it lives, close. */
@@ -405,12 +406,12 @@ export function activate(ui: TetherUi): IDisposable[] {
       ...(note.lineNumbersOverride !== undefined ? [{ id: 'note.reset-line-numbers', group: 'settings', icon: 'arrow-counter-clockwise', label: 'Números de linha: usar o padrão', run: () => note.setLineNumbersOverride(undefined) }] : []),
       ...(note.minimapOverride !== undefined ? [{ id: 'note.reset-minimap', group: 'settings', icon: 'arrow-counter-clockwise', label: 'Minimapa: usar o padrão', run: () => note.setMinimapOverride(undefined) }] : []),
       ...(note.wordWrapOverride !== undefined ? [{ id: 'note.reset-word-wrap', group: 'settings', icon: 'arrow-counter-clockwise', label: 'Quebra de linha: usar o padrão', run: () => note.setWordWrapOverride(undefined) }] : []),
-      { id: 'note.save-as', icon: 'floppy-disk', label: 'Salvar nota como…', run: () => { void saveNoteAs(id) } },
-      ...(isPreviewablePath(note.path) ? [{ id: 'note.open-preview', icon: 'eye', label: 'Abrir prévia', run: () => { openPreview({ side: false, reference: id }) } }, { id: 'note.open-preview-side', icon: 'square-split-horizontal', label: 'Abrir prévia ao lado', run: () => { openPreview({ side: true, reference: id }) } }] : []),
+      { id: 'note.save-as', group: 'folder', icon: 'floppy-disk', label: 'Salvar nota como…', run: () => { void saveNoteAs(id) } },
+      ...(isPreviewablePath(note.path) ? [{ id: 'note.open-preview', group: 'new', icon: 'eye', label: 'Abrir prévia', run: () => { openPreview({ side: false, reference: id }) } }, { id: 'note.open-preview-side', group: 'new', icon: 'square-split-horizontal', label: 'Abrir prévia ao lado', run: () => { openPreview({ side: true, reference: id }) } }] : []),
       { id: 'note.copy-link', group: 'folder', sameAs: 'pane.copy-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
       { id: 'note.copy-path', group: 'folder', icon: 'copy', label: 'Copiar caminho da nota', run: () => ui.shell.writeClipboard(note.path) },
       { id: 'note.open-folder', group: 'folder', icon: 'folder-open', label: 'Abrir pasta da nota no Explorer', run: () => openFolder(note.path) },
-      ...revealEntry(),
+      ...revealEntry(note.path),
       'sep',
       { id: 'note.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
       'sep',
@@ -429,7 +430,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       { id: 'note.copy-link', group: 'folder', sameAs: 'pane.copy-link', icon: 'link', label: 'Copiar link do painel', run: () => ui.panes.copyLink(id) },
       { id: 'note.preview-copy-path', group: 'folder', icon: 'copy', label: 'Copiar caminho do arquivo', run: () => ui.shell.writeClipboard(preview.path) },
       { id: 'note.preview-open-folder', group: 'folder', icon: 'folder-open', label: 'Abrir pasta do arquivo no Explorer', run: () => openFolder(preview.path) },
-      ...revealEntry(),
+      ...revealEntry(preview.path),
       'sep',
       { id: 'note.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => ui.panes.move(id) },
       'sep',

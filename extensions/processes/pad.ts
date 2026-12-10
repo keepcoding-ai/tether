@@ -13,7 +13,7 @@
 //   - an agent renamed redraws the rows whose chips name it (an index by slot), nothing else;
 //   - hidden, a pad's mold only keeps the model.
 import { identityOf, ownerMarkOf, type Identity } from '../../app/renderer/agent-identity.ts'
-import { icon } from '../../app/renderer/icons.ts'
+import { groupMoreButton } from '../../app/renderer/resource-pad-bar.ts'
 import { createResourcePad, type ResourcePad, type ResourcePadTestView } from '../../app/renderer/resource-pad.ts'
 import { createRowPins, type RowPins } from '../../app/renderer/resource-pad-pins.ts'
 import type { ResourceRecord, RowAction as BarAction } from '../../app/renderer/resource-pad-rules.ts'
@@ -423,7 +423,7 @@ export class Pad implements PadView {
       groupSummary: owner => pads.groupSummary(owner),
       groupExtra: {
         create: () => { const x = el('span', 'pr-gx'); const b = el('button', 'pr-gend'); b.type = 'button'; b.dataset.role = 'ended'; b.hidden = true
-          const more = el('button', 'pr-gmore'); more.type = 'button'; more.title = 'Mais ações do grupo'; more.setAttribute('aria-label', 'Mais ações do grupo'); more.append(icon('dots-three'))
+          const more = groupMoreButton('pr-gmore', 'Mais ações do grupo')
           x.append(b, more); return x },
         bind: (box, g) => {
           const link = box.firstElementChild as HTMLButtonElement

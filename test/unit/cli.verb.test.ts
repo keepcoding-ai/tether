@@ -57,6 +57,15 @@ describe('cli: tether <ns> <verbo>', () => {
     assert.deepEqual(calls[1]!.args, { slot: 'a', text: 't', n: 2 })
   })
 
+  test('a boolean is only turned off by --json (the e2e of `agents command` needs it: `return` defaults to true, which queues)', async () => {
+    const { calls, io } = rig()
+    assert.equal(await cmdVerb('agents', ['send', 'a', 't', '--loud'], io({ TETHER_SLOT_ID: 'me' })), 0)
+    assert.equal(calls[0]!.args.loud, true)
+    assert.equal(await cmdVerb('agents', ['send', 'a', 't', '--json={"loud":false}'], io({ TETHER_SLOT_ID: 'me' })), 0)
+    assert.equal(calls[1]!.args.loud, false)
+    await assert.rejects(cmdVerb('agents', ['send', 'a', 't', '--loud=false'], io({ TETHER_SLOT_ID: 'me' })), UsageError)
+  })
+
   test('a bare --json prints the structured data', async () => {
     const { io } = rig()
     const r = io({ TETHER_SLOT_ID: 'me' })

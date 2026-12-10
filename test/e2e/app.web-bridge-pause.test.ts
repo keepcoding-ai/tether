@@ -71,6 +71,9 @@ function findChromium(): string | undefined {
   const candidates = [process.env.CHROME_PATH, chromium.executablePath(), 'C:/atrium/.tmp/atrium-browser-e7a/golden/browsers/chromium-1243/chrome-win64/chrome.exe']
   return candidates.find((c): c is string => !!c && existsSync(c))
 }
+/** Environment gate: without a Chromium that allows --load-extension the test is skipped before the app or tetherd start. */
+const skipNoChromium: string | false = findChromium() ? false : 'Chromium com --load-extension ausente: defina CHROME_PATH ou instale o Chromium do Playwright para rodar este teste'
+
 
 /** The guide's step 1, done the way chrome://extensions does it. */
 async function developerModeOn(context: BrowserContext): Promise<void> {
@@ -142,9 +145,8 @@ async function shotWindowTop(app: ElectronApplication, name: string): Promise<vo
   writeFileSync(join(artifacts, `${name}.png`), Buffer.from(b64, 'base64'))
 }
 
-test('web-bridge: Pausar no popover pausa o daemon real — a extensão solta as abas e o agente recebe BRIDGE_PAUSED; Retomar devolve (F7 C4 × real)', { timeout: 300_000 }, async () => {
-  const chromePath = findChromium()
-  assert.ok(chromePath, 'a Chromium that allows --load-extension: CHROME_PATH, the Playwright one, or the golden copy of the bridge tests')
+test('web-bridge: Pausar no popover pausa o daemon real — a extensão solta as abas e o agente recebe BRIDGE_PAUSED; Retomar devolve (F7 C4 × real)', { timeout: 300_000, skip: skipNoChromium }, async () => {
+  const chromePath = findChromium()!
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(artifacts, { recursive: true })

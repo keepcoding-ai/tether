@@ -161,6 +161,7 @@ export class DoorHost {
     this.mapSender?.reconnected()
     for (const s of slots) { this.stamps.observe(s); this.afarChanged(s) }
     void this.objects.reload()
+    this.extRequests.connected() // the reads that failed while tetherd was away try now
     this.restored(slots)
   }
 

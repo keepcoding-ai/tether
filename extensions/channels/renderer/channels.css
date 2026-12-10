@@ -16,6 +16,9 @@
 .ch-act.ch-primary { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-weight: 600; margin-right: 4px; }
 .ch-act.ch-primary:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--accent); }
 .ch-act.ch-primary.labeled { padding: 0 9px 0 7px; }
+/* The add's place (join and reopen): one width per mode, labeled or not, so what sits beside it keeps its place. */
+.ch-act.ch-primary { box-sizing: border-box; width: 128px; overflow: hidden; }
+.ch-pane.narrow .ch-act.ch-primary { width: 28px; }
 .ch-primary .ch-lbl { display: none; white-space: nowrap; }
 .ch-primary.labeled .ch-lbl { display: inline; }
 .ch-pane button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -69,7 +72,7 @@
 .ch-pane.narrow .ch-name-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ch-pane.narrow .ch-role.ch-closed-chip { display: inline-flex; }
 .ch-pane.narrow .ch-bar { flex: none; }
-.ch-msgs { font-size: calc(13px * var(--ch-text-scale, 1)); flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
+.ch-msgs { overflow-anchor: none; font-size: calc(13px * var(--ch-text-scale, 1)); flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
 
 .ch-day { display: flex; align-items: center; gap: 10px; font-size: .846em; font-weight: 600; color: var(--fg-dim); }
 .ch-day::before, .ch-day::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
@@ -199,6 +202,10 @@ button.ch-agent:hover { background: color-mix(in srgb, currentColor 14%, transpa
 button.ch-agent:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-dest button.ch-agent { font-weight: 500; }
 .ch-act[hidden] { display: none; }
+.ch-act:disabled { opacity: .4; cursor: default; }
+.ch-act:disabled:hover { background: none; color: var(--fg-dim); }
+/* A fixed place held with nothing to show (members with nobody listed): it keeps its width so the icons beside it stay put. */
+.ch-act.ch-held { visibility: hidden; }
 .ch-sec { display: flex; align-items: center; justify-content: space-between; }
 .ch-macts { margin-left: auto; display: inline-flex; align-items: center; gap: 1px; opacity: 0; }
 .ch-l1 .ch-emblem + .ch-macts { margin-left: 4px; }
@@ -613,7 +620,8 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-find-close:focus-visible, .ch-find-step:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-find-older { font-size: 11.5px; }
 .ch-msg.ch-find-sel { background: color-mix(in srgb, var(--accent) 24%, transparent); outline: 1.5px solid var(--accent); outline-offset: -1px; }
-::highlight(ch-find) { background-color: color-mix(in srgb, var(--x-alert) 40%, transparent); color: inherit; }
+/* Scoped to the speeches (the ranges live in the text inside .ch-msg): only the core styles the tab. */
+.ch-msg ::highlight(ch-find) { background-color: color-mix(in srgb, var(--x-alert) 40%, transparent); color: inherit; }
 
 /* The strip of the pinned speeches over the conversation, and the pin on the speech. */
 .ch-pins-btn { position: relative; width: auto; padding: 0 6px; }
@@ -669,6 +677,9 @@ button.ch-opt:hover { background: var(--bg-hover); }
 /* The app's box (composer `compact`): one line that grows with its text, a "+" (files) at the left, the emoji and a round send button at the right, "Enquete" in a bar below. The remote keeps the row of buttons. */
 .ch-say.mn { gap: 6px; }
 .ch-say.mn .ch-say-to { gap: 6px; padding: 0 2px; }
+/* The pins of the box's menu (compose-menu.ts) on the "para" row, at its right: the row stays one line and the pins give way. */
+.ch-say.mn .ch-say-to.with-pins { flex-wrap: nowrap; }
+.ch-say.mn .ch-say-to > .ch-dsel { flex: none; }
 .ch-say.mn .ch-dsel { height: 22px; padding: 0 9px; border-radius: 999px; font-size: 12px; }
 .ch-say-in { display: flex; align-items: flex-end; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); }
 .ch-say-in:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -717,3 +728,8 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-rb-foot { display: flex; justify-content: flex-end; gap: 6px; }
 .ch-msg.reserved { box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 40%, transparent); }
 .ch-reserved-mark svg.ph { width: 11px; height: 11px; }
+
+/* The jump to the end: a round grey button over the end of the conversation (above the box), the count in orange on its corner. */
+.ch-newbar.jump, .ch-pane.narrow .ch-newbar.jump { left: auto; right: 14px; bottom: 10px; transform: none; width: 34px; max-width: 34px; height: 34px; min-height: 34px; padding: 0; justify-content: center; border-radius: 50%; background: var(--bg-3); color: var(--fg-dim); border: 1px solid var(--border); }
+.ch-newbar.jump:hover { color: var(--fg); }
+.ch-newbar-n { position: absolute; top: -7px; right: -7px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; display: inline-grid; place-items: center; font: 700 11px/1 var(--ui); background: var(--x-alert); color: var(--x-alert-foreground, var(--bg)); }

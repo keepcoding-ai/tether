@@ -274,9 +274,12 @@ globalThis.site = site`)
     await until('her file tab gone', async () => !(await tabs()).some(t => t.tabId === mine.tabId))
     await until('its folder revoked', async () => !(await files()).ids.includes(firstId))
     await win.evaluate(() => window.__tether.browserPadOpen())
-    const reopenBtn = `[data-closed="${mine.tabId}"] [data-action="reopen-closed"]`
-    await win.waitForSelector(reopenBtn)
-    await win.click(reopenBtn)
+    // The Browser pad (resource-pad mold): the closed tabs sit behind the footer; a closed row's ↺ reopens it.
+    const padSel = '#pads [data-pad="browser.tabs"]'
+    await win.locator(`${padSel} .rpad-foot-label`).click()
+    const closedRow = win.locator(`${padSel} .rpad-closed .rpad-row[data-key="c:${mine.tabId}"]`)
+    await closedRow.hover()
+    await closedRow.locator('.rpad-reopen').click()
     const back = await until('reopened by its path', async () => (await tabs()).find(t => t.kind === 'file' && t.url === pathToFileURL(second).href && t.tabId !== mine.tabId))
     await until('the page again', async () => (await inTab<string>(back.tabId, 'document.body ? document.body.innerText : ""')) === 'SECOND', 20_000)
     const backId = (await internal(back.tabId)).slice('tether-file://'.length).split('/')[0]

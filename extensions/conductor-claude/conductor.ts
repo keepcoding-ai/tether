@@ -7,7 +7,7 @@
 import { slotAnswerPath } from '../../src/core/paths.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
-import { hasAll, readClaudeScreen, TRUST_DIALOG, type ParsedOption, type Seen } from './screen.ts'
+import { echoGap, hasAll, readClaudeText, sameLine, shapeOf, TRUST_DIALOG, type ParsedOption, type Seen } from './screen.ts'
 
 export const CLAUDE_CONDUCTOR_ID = 'claude'
 
@@ -24,8 +24,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 const asConduct = (e: unknown): e is ConductError => e instanceof ConductError
 
 async function seeScreen(ctx: ConductorContext): Promise<Seen> {
-  const t = await ctx.screen()
-  return readClaudeScreen(t.screen, t.ghost)
+  return readClaudeText(await ctx.screen())
 }
 
 const hasCard = (s: Seen): s is Extract<Seen, { card: unknown }> => s.kind === 'permission' || s.kind === 'question' || s.kind === 'dialog'
@@ -89,11 +88,13 @@ export interface SubmitTiming {
 
 export const SUBMIT_TIMING: SubmitTiming = { pollMs: 50, echoMs: 3000, enterMs: 1000, clearStepMs: 500, enters: 3, redos: 2, sleep }
 
-interface Look { seen: Seen; width: number }
+interface Look { seen: Seen; width: number; rows: readonly string[]; cols: number; ghosts: number }
 
 async function look(ctx: ConductorContext): Promise<Look> {
   const s = await ctx.screen()
-  return { seen: readClaudeScreen(s.screen, s.ghost), width: Math.max(10, s.cols - 4) }
+  const rows = s.rowText ?? s.screen
+  const ghost = s.rowText ? s.rowGhost : s.ghost
+  return { seen: readClaudeText(s), width: Math.max(10, s.cols - 4), rows, cols: s.cols, ghosts: ghost ? ghost.filter((g) => g === true).length : 0 }
 }
 
 /** Polls the screen until `done` holds or `ms` pass; the last look either way. */
@@ -118,7 +119,7 @@ async function clearBox(ctx: ConductorContext, t: SubmitTiming, first: Look): Pr
   let box = first.seen.boxText
   if (box === undefined) return false
   if (box === '') return true
-  const max = 2 * rowsOf(box, first.width) + 1
+  const max = 2 * (rowsOf(box, first.width) + (first.seen.boxCut ?? 0)) + 1
   for (let i = 0; i < max; i++) {
     await ctx.write([{ data: CLEAR_ROW }])
     const before = box
@@ -138,38 +139,47 @@ const hasBoxOrCard = (l: Look): boolean => l.seen.boxText !== undefined || 'card
  * and redoes from the paste (up to `redos` times). `submitted` only when the box was seen to let the line go.
  */
 export async function submitLine(ctx: ConductorContext, line: string, t: SubmitTiming = SUBMIT_TIMING): Promise<SubmitResult> {
-  const unsent = (reason: UnsentReason, dirty: boolean): SubmitResult => {
-    ctx.log(`submit: não enviado (${reason}${dirty ? ', caixa suja' : ''})`)
+  const unsent = (reason: UnsentReason, dirty: boolean, seen?: Seen, echoed?: Look): SubmitResult => {
+    // An unreadable box says which check failed and the screen's outline (no text), so the log alone allows the diagnosis.
+    let why = reason === 'unreadable' && seen?.unreadable ? `: ${seen.unreadable.code}; ${seen.unreadable.shape}` : ''
+    // A paste that never showed: what the box held after it (a length, never the text), the ghost rows and the screen's outline.
+    if (reason === 'not-echoed' && echoed) {
+      const held = echoed.seen.boxText === undefined ? 'caixa ilegível' : `caixa com ${echoed.seen.boxText.length} caractere(s) depois da colagem`
+      const gap = echoed.seen.boxText === undefined ? undefined : echoGap(echoed.seen.boxText, line, echoed.seen.boxCut)
+      why = `: ${held}, esperados ${line.length}${gap ? `; ${gap}` : ''}; ${echoed.ghosts} linha(s) ghost; ${shapeOf(echoed.rows, echoed.cols)}`
+    }
+    ctx.log(`submit: não enviado (${reason}${why}${dirty ? ', caixa suja' : ''})${why ? ' — próximo passo: read_screen desta guia' : ''}`)
     return { submitted: false, reason, dirty }
   }
   for (let round = 0; ; round++) {
     // 1. An empty box (a card on the screen is not a box to type into).
     const start = await until(ctx, t, t.echoMs, hasBoxOrCard)
-    if (start.last.seen.boxText === undefined) return unsent('unreadable', round > 0)
+    if (start.last.seen.boxText === undefined) return unsent('unreadable', round > 0, start.last.seen)
     if (!(await clearBox(ctx, t, start.last))) {
-      const now = (await look(ctx)).seen.boxText
-      return unsent(now === undefined ? 'unreadable' : 'not-cleared', now !== '')
+      const again = (await look(ctx)).seen
+      const now = again.boxText
+      return unsent(now === undefined ? 'unreadable' : 'not-cleared', now !== '', again)
     }
-    // 2-3. The line as a bracketed paste, until the box shows exactly it.
+    // 2-3. The line as a bracketed paste, until the box shows it (`sameLine`: a wrap the screen cannot tell from a split).
     await ctx.write([{ data: `${PASTE_START}${line}${PASTE_END}` }])
-    const echo = await until(ctx, t, t.echoMs, (l) => l.seen.boxText === line)
+    const echo = await until(ctx, t, t.echoMs, (l) => sameLine(l.seen.boxText, line, l.seen.boxCut))
     if (!echo.ok) {
       // The paste may still be on its way (a frozen agent): clear presses queued behind it erase it whenever it lands.
       await ctx.write([{ data: CLEAR_ROW.repeat(rowsOf(line, echo.last.width) + 1) }])
       const after = await until(ctx, t, t.clearStepMs, (l) => l.seen.boxText === '')
-      return unsent('not-echoed', !after.ok)
+      return unsent('not-echoed', !after.ok, echo.last.seen, echo.last)
     }
     // 4. Enter, until the box no longer holds the line; the line plus a newline means the Enter went into the paste.
     let newline = false
     for (let n = 0; n < t.enters; n++) {
       await ctx.write([{ data: '\r' }])
-      const r = await until(ctx, t, t.enterMs, (l) => 'card' in l.seen || (l.seen.boxText !== undefined && l.seen.boxText !== line))
+      const r = await until(ctx, t, t.enterMs, (l) => 'card' in l.seen || (l.seen.boxText !== undefined && !sameLine(l.seen.boxText, line, l.seen.boxCut)))
       if (!r.ok) {
-        if (r.last.seen.boxText === undefined) return unsent('unreadable', true)
+        if (r.last.seen.boxText === undefined) return unsent('unreadable', true, r.last.seen)
         continue
       }
       const box = r.last.seen.boxText
-      if (box !== undefined && box.includes(line) && box.includes('\n')) { newline = true; break }
+      if (box !== undefined && box.includes('\n') && box.replace(/\s/g, '').includes(line.replace(/\s/g, ''))) { newline = true; break }
       return { submitted: true }
     }
     if (!newline) return unsent('not-taken', true)
@@ -236,7 +246,8 @@ export const claudeConductor: Conductor = {
     while (Date.now() < deadline) {
       const slot: SlotState | undefined = ctx.slot()
       if (!slot || slot.status === 'exited' || slot.status === 'error') return
-      const screen = (await ctx.screen()).screen
+      const read = await ctx.screen()
+      const screen = read.screen
       if (!answered && hasAll(screen, TRUST_DIALOG)) {
         try {
           await ctx.keys(['down', 'enter'], { gapMs: TRUST_GAP_MS })
@@ -247,7 +258,7 @@ export const claudeConductor: Conductor = {
           if (!(asConduct(e) && e.code === 'not-commanded')) throw e
         }
       } else {
-        const seen = readClaudeScreen(screen)
+        const seen = readClaudeText(read)
         if (seen.kind === 'idle' || seen.kind === 'busy') return
       }
       await sleep(BOOT_POLL_MS)

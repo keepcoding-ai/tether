@@ -1,6 +1,6 @@
 // The HTML previews' egress proxies (Temper T1, T2, T4 of 01/12): every preview session sends every TCP connection — fetch,
 // script, frame, the workers' WebSockets, WebRTC's TURN over TCP — through an EgressProxy of its own, the same code the
-// browser's tabs use (extensions/browser/egress/, a copy of the package's; extensions/browser/egress-session.ts wires it the
+// browser's tabs use (src/core/egress/, a copy of the package's; extensions/browser/egress-session.ts wires it the
 // same way). webRequest judges the name and tells the strip why; the proxy judges the address the name really resolves to, at
 // connection time:
 //   - the policy allows nothing local: no `allow` entry, so loopback, private, link-local, ULA… are refused whatever name
@@ -18,8 +18,8 @@
 // The same Egress also judges where an external link would take the system browser (`externalProblem`).
 import { app, net, type Session } from 'electron'
 import { lookup } from 'node:dns/promises'
-import { Egress, type EgressPolicy, type Verdict } from '../../extensions/browser/egress/egress.ts'
-import { EgressProxy } from '../../extensions/browser/egress/egress-proxy.ts'
+import { Egress, type EgressPolicy, type Verdict } from '../../src/core/egress/egress.ts'
+import { EgressProxy } from '../../src/core/egress/egress-proxy.ts'
 
 export type Resolve = (host: string) => Promise<string[]>
 

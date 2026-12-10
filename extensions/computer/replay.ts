@@ -340,6 +340,8 @@ export function openReplay(host: HTMLElement, deps: ReplayDeps): ReplayHandle {
           pic.hidden = false; noFrame.hidden = true; stage.classList.remove('is-loading')
         } else {
           // The screen before stays (dimmed) until this one arrives: no blank between two steps.
+          // Its 'original' state belongs to the previous frame and must not discard this thumbnail.
+          shownSrc = ''
           stage.classList.add('is-loading')
           void deps.askShot(name).then(u => {
             if (disposed || shownFrame !== name || shownSrc === 'original') return

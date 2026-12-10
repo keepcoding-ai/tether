@@ -4,7 +4,7 @@
 // private-dir.ts keeps the synchronous twin for the CLI, the installer and Electron main.
 import { mkdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { agentExecutor } from '../../src/agents/agent-exec.ts'
+import { agentExecutor } from '../agents/agent-exec.ts'
 
 /** Folders found right in this process (both the synchronous and the asynchronous check fill it). */
 export const done = new Set<string>()

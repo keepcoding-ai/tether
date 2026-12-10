@@ -94,6 +94,8 @@ export interface SlotState {
   canRestart?: boolean
   /** A stop is waiting for the agent to be old enough to kill (young Claudes are never killed; see MIN_AGENT_AGE_MS). */
   stopping?: boolean
+  /** Status `unconfirmed` only: what the run lacked (start report, age) and for how long, in words. */
+  whyUnconfirmed?: string
   /**
    * The agent finished its turn ('done') or waits for the user ('waiting'): Claude's Stop/Notification hooks,
    * a heuristic for soul (output quiet after the user's turn, or BEL) and shells (BEL). Cleared by typing into
@@ -118,6 +120,11 @@ export interface SlotState {
   idleSince?: string
   /** Background subagents still running for this agent (Claude); present only when more than zero. They keep `turn` busy. */
   background?: number
+  /**
+   * Who those subagents are, as the tether sees them: each marker `<slot>.bg.<id>` left by Claude's SubagentStart hook, by
+   * the subagent's id, with the marker's time (ISO). Present only with `background`.
+   */
+  backgroundAgents?: { id: string; seenAt: string }[]
   /**
    * The agent's main turn is over and only background subagents keep `turn` busy (see `background`); present only then.
    * A command typed into the pane at this point runs normally, and the subagents survive it.

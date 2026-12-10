@@ -82,4 +82,24 @@ describe('claude hook markers', () => {
     assert.deepEqual(readdirSync(dir).filter(n => n.startsWith('s1.bg.')), [])
     assert.equal(existsSync(join(dir, 's1.attention')), false)
   })
+
+  // A background subagent stopped by TaskStop dies without its SubagentStop: the marker stayed and kept the turn busy for
+  // 6 h, so `agents compact` from another pane was refused with "subagentes em background" (slot 662188b9, 2026-12-09).
+  test('TaskStop of a background subagent (PostToolUse -> SubagentKill) removes its marker and reports nothing else', () => {
+    const home = homes.make()
+    run(home, 'SubagentStart', { session_id: 'x', agent_id: 'a4b51c47bfcc7b587', hook_event_name: 'SubagentStart' })
+    run(home, 'SubagentStart', { session_id: 'x', agent_id: 'other', hook_event_name: 'SubagentStart' })
+    const dir = join(home, 'slots')
+    const r = run(home, 'SubagentKill', {
+      session_id: 'x', hook_event_name: 'PostToolUse', tool_name: 'TaskStop', tool_input: { task_id: 'a4b51c47bfcc7b587' },
+      tool_response: { message: 'Successfully stopped task: a4b51c47bfcc7b587' },
+    })
+    assert.equal(r.stdout, '')
+    assert.deepEqual(readdirSync(dir).filter(n => n.startsWith('s1.bg.')), ['s1.bg.other'], 'only the stopped one is gone')
+    assert.deepEqual(readdirSync(dir).filter(n => !n.startsWith('s1.bg.')), [], 'no attention, events or answer file')
+    // A TaskStop of something else (a shell task) or without an id touches no marker.
+    run(home, 'SubagentKill', { session_id: 'x', hook_event_name: 'PostToolUse', tool_name: 'TaskStop', tool_input: { task_id: 'bshell1' } })
+    run(home, 'SubagentKill', { session_id: 'x', hook_event_name: 'PostToolUse', tool_name: 'TaskStop', tool_input: {} })
+    assert.deepEqual(readdirSync(dir).filter(n => n.startsWith('s1.bg.')), ['s1.bg.other'])
+  })
 })

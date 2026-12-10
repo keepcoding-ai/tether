@@ -10,8 +10,9 @@
 //     local-panes.ts, the remote web client has its own.
 import type { ContextMenuEntry, ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import type { ChannelFrame, ChannelHost, ChannelTabApi, HostBar, HostDisposable } from './host.ts'
+import type { ChannelFrame, ChannelHost, ChannelTabApi, HostBar, HostBarOptions, HostDisposable, OfflineRetry } from './host.ts'
 import { MEMBER_ACT_OF_ROW, MEMBER_SURFACE_ID, MEMBER_SURFACE_LABEL, memberSurface } from './member-menu.ts'
+import { composeSurface } from './compose-menu.ts'
 import { SPEECH_SURFACE_ID, SPEECH_SURFACE_LABEL, speechRows, speechSurface, type SpeechMenuInput } from './speech-menu.ts'
 import { detectUrlLinks, linkTargetOfUrl, type LinkTarget } from '../../../app/shared/links.ts'
 import { cachedPathResolver, candidateOnDisk, MAX_PATHS_PER_SPEECH, pathCandidates, pathTarget } from './speech-paths.ts'
@@ -46,11 +47,12 @@ import { isPeekModifier } from '../../../app/renderer/link-open.ts'
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { channelChoices, channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
+import { compareNamed, compareNames } from './names.ts'
 import { FILE_REF_FLASH_MS, FILE_REF_TIP, refSpans } from './file-refs.ts'
 import { createFindBar } from './find-bar.ts'
 import type { ExitPlan } from './find-rules.ts'
 import { filterPins, groupByDay, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
-import { firstUnreadSeq, isFarUp, jumpPill, speechAsMarkdown } from './reading-rules.ts'
+import { firstUnreadSeq, isFarUp, isMine, jumpBehavior, jumpPill, speechAsMarkdown, unreadBadge } from './reading-rules.ts'
 import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, type Quote } from './speech-refs.ts'
 import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, memberBarEntries, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry, type MemberMenuInput } from './texts.ts'
 import type { EmbeddedChannel, EmbedOptions } from './embed.ts'
@@ -295,6 +297,10 @@ export function createChannelViews(host: ChannelHost) {
     private unread = 0
     /** Scrolled far above the end (reading-rules.ts isFarUp), as of the last scroll event. */
     private farUp = false
+    /** The speech the reader is on (the first one in view) and how far under the view's top it sits: height changes above it are paid back (anchorBack). */
+    private anchor: { el: HTMLElement; off: number } | undefined
+    /** A smooth jump to the end is gliding: the pane counts as at the end all along (a line that comes keeps following). */
+    private gliding = false
     /** The speech "Novas mensagens" is drawn before: set when the pane opens or returns into view, cleared when she speaks. */
     private dividerAt: number | undefined
     private membersOpen = true
@@ -312,6 +318,8 @@ export function createChannelViews(host: ChannelHost) {
     private pendingScroll: number | 'end' | undefined
     private membersTimer: ReturnType<typeof setTimeout> | undefined
     private disposed = false
+    /** The first read's retry while tetherd is away (made at the first failure; nothing for a view that read fine). */
+    private retry: OfflineRetry | undefined
     private ro: ResizeObserver | undefined
     private contentRo: ResizeObserver | undefined
     private readonly subs: IDisposable[] = []
@@ -444,6 +452,8 @@ export function createChannelViews(host: ChannelHost) {
       ...(!tabs && attaches ? { clipNearPoll: true } : {}),
       // The app's own box (not the remote's) keeps its extras in a "+" menu and grows with its text.
       ...(tabs ? { compact: true } : {}),
+      // Its "+" opens the box's menu (files, emoji, poll) and the menu's pins stand on the "para" row: the app's action bar and menu.
+      ...(tabs && host.actionBar ? { menu: { bar: (o: HostBarOptions) => host.actionBar!(o), open: (x: number, y: number, rows: ContextMenuRow[], opener: HTMLElement) => host.menu(x, y, rows as ContextMenuEntry[], opener, composeSurface(false)) } } : {}),
       poll: {
         members: () => (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name, muted: m.muted, path: m.path })),
         open: async args => { await this.ask('poll', { ...args }) },
@@ -690,6 +700,11 @@ export function createChannelViews(host: ChannelHost) {
       this.buildBar()
 
       this.msgs.addEventListener('scroll', () => this.onScroll())
+      // The person takes the glide over (wheel, touch) or it arrives: the end is no longer taken for granted.
+      const endGlide = (): void => { this.gliding = false }
+      this.msgs.addEventListener('wheel', endGlide, { passive: true })
+      this.msgs.addEventListener('touchstart', endGlide, { passive: true })
+      this.msgs.addEventListener('scrollend', endGlide)
       this.ro = new ResizeObserver(() => this.onResize())
       this.ro.observe(this.element)
       this.membersOpen = this.element.clientWidth === 0 || this.element.clientWidth >= NARROW_PX
@@ -729,6 +744,7 @@ export function createChannelViews(host: ChannelHost) {
 
     dispose(): void {
       this.disposed = true
+      this.retry?.dispose()
       this.closeReserveBox(false)
       this.element.removeEventListener('mousemove', this.onThinkMove)
       this.element.removeEventListener('mouseleave', this.onThinkLeave)
@@ -813,6 +829,7 @@ export function createChannelViews(host: ChannelHost) {
         this.answer = members
         this.error = ''
         this.loaded = true
+        this.retry?.succeeded()
         this.syncTitle()
         const early = this.early
         this.early = []
@@ -834,6 +851,9 @@ export function createChannelViews(host: ChannelHost) {
         for (const ev of earlyPolls) if (ev.line.seq > page.last) this.heardPoll(ev, false)
       } catch (e) {
         if (this.disposed) return
+        // tetherd not connected yet (the app starting) or again: read again by itself, the error goes when it answers.
+        if (!this.retry) this.retry = host.retrier?.(() => { if (!this.disposed && !this.loaded) void this.load() })
+        this.retry?.failed(e)
         const code = (e as { code?: string }).code
         this.error = code === 'unknown-channel' ? 'Este canal não existe mais.' : `Não consegui ler o canal: ${(e as Error).message}`
       }
@@ -946,6 +966,8 @@ export function createChannelViews(host: ChannelHost) {
       // The person's pin or unpin: only the strip and that speech change; it is no news either.
       const pin = pinOf(ev.line)
       if (pin) { this.heardPin(pin.seq, pin.type === 'pin'); return }
+      // Her own speech always takes her to the end and clears the count.
+      if ((ev.line.kind === 'message' || ev.line.kind === 'poll') && isMine(ev.line) && !this.find.isFiltering()) { this.stick = true; this.unread = 0; this.farUp = false; this.gliding = false }
       if (!this.stick) this.unread++
       this.paintMsgs()
       if (this.stick && !this.find.isFiltering()) this.scrollEnd()
@@ -1780,7 +1802,61 @@ export function createChannelViews(host: ChannelHost) {
         const v = this.msgs.getBoundingClientRect()
         if (r.top < v.top || r.bottom > v.bottom) { row.scrollIntoView({ block: 'center' }); return }
       }
-      this.toEnd()
+      this.jumpEnd()
+    }
+
+    /** The jump to the end: glides when less than two screens lie below, goes straight when more do; the count goes and it follows again. */
+    private jumpEnd(): void {
+      const m = this.msgs
+      const smooth = this.visible() && jumpBehavior(m.scrollTop, m.clientHeight, m.scrollHeight) === 'smooth'
+      this.stick = true
+      this.unread = 0
+      this.farUp = false
+      this.gliding = smooth
+      if (smooth) m.scrollTo({ top: m.scrollHeight, behavior: 'smooth' }); else this.scrollEnd()
+      this.paintNewBar()
+      this.checkSeen()
+    }
+
+
+    private isRow(e: Element): e is HTMLElement {
+      return e instanceof HTMLElement && e.dataset.seq !== undefined && (e.classList.contains('ch-msg') || e.classList.contains('ch-gone') || e.classList.contains('ch-prow'))
+    }
+
+    private anchorRow(seq: string): HTMLElement | undefined {
+      for (const k of Array.from(this.msgs.children)) if (this.isRow(k) && k.dataset.seq === seq) return k
+      return undefined
+    }
+
+    /** Index of the first child whose bottom is under the view's top (binary search: the rows are one column, in order). Reads only. */
+    private firstInView(viewTop: number): number {
+      const kids = this.msgs.children
+      let lo = 0
+      let hi = kids.length
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        if (kids[mid]!.getBoundingClientRect().bottom > viewTop) hi = mid; else lo = mid + 1
+      }
+      return lo
+    }
+
+    /** The first speech in view and its distance under the view's top; nothing at the end (it follows the end instead). */
+    private takeAnchor(): { el: HTMLElement; off: number } | undefined {
+      if (this.stick || !this.visible()) return undefined
+      const top = this.msgs.getBoundingClientRect().top
+      const kids = this.msgs.children
+      for (let i = this.firstInView(top); i < kids.length; i++) {
+        const k = kids[i]!
+        if (this.isRow(k)) return { el: k, off: k.getBoundingClientRect().top - top }
+      }
+      return undefined
+    }
+
+    /** Puts the view back so the anchor sits at the distance it had: what grew or shrank above it does not move what she reads. */
+    private anchorBack(a: { el: HTMLElement; off: number } | undefined): void {
+      if (!a || !a.el.isConnected || !this.visible()) return
+      const d = a.el.getBoundingClientRect().top - this.msgs.getBoundingClientRect().top - a.off
+      if (Math.abs(d) >= 0.5) this.msgs.scrollTop += d
     }
 
     private onScroll(): void {
@@ -1790,7 +1866,10 @@ export function createChannelViews(host: ChannelHost) {
       if (this.find.isFiltering()) { if (m.scrollTop <= TOP_SLACK_PX) void this.loadOlder(); return }
       this.lastTop = m.scrollTop
       this.stick = isNearBottom(m.scrollTop, m.clientHeight, m.scrollHeight)
+      // A glide to the end is under way: the pane is at the end until it arrives (or the person takes over).
+      if (this.gliding) { if (m.scrollHeight - m.scrollTop - m.clientHeight <= 1) this.gliding = false; else this.stick = true }
       this.farUp = !this.stick && isFarUp(m.scrollTop, m.clientHeight, m.scrollHeight)
+      this.anchor = this.takeAnchor()
       if (this.stick && this.unread > 0) this.unread = 0
       this.paintNewBar()
       this.checkSeen()
@@ -1917,7 +1996,9 @@ export function createChannelViews(host: ChannelHost) {
       this.reserveBtn.title = RESERVE_TEXT.btnTip
       this.reserveBtn.setAttribute('aria-haspopup', 'dialog')
       this.reserveBtn.setAttribute('aria-expanded', 'false')
-      this.bar.append(this.joinBtn, this.reopenBtn, this.reserveBtn, pins, members, end, find, more)
+      // Fixed places, left to right: the dynamic one (pins) first, then the lock, the add (join and reopen share one place: never both
+      // drawn), the members, the others, the menu. The bar is right-anchored: what appears or goes at the left never moves what is right of it.
+      this.bar.append(pins, this.reserveBtn, this.joinBtn, this.reopenBtn, members, end, find, more)
       this.paintBar()
     }
 
@@ -1946,7 +2027,8 @@ export function createChannelViews(host: ChannelHost) {
       const primary: PaneSnapshot['actions']['primary'] = !known || !manages() ? 'none'
         : !this.isClosed() ? 'join'
         : this.answer!.channel.desk === undefined ? 'reopen' : 'none'
-      const labeled = primary === 'reopen' || (primary === 'join' && !this.isNarrow() && !this.noMembers())
+      // The add's place has one width per mode (CSS), the same for join and reopen, so the lock beside it never moves when the channel closes.
+      const labeled = !this.isNarrow() && (primary === 'reopen' || (primary === 'join' && !this.noMembers()))
       return { primary, labeled, more: true, toEnd: true }
     }
 
@@ -1957,10 +2039,31 @@ export function createChannelViews(host: ChannelHost) {
       if (this.reopenBtn) { this.reopenBtn.hidden = s.primary !== 'reopen'; this.reopenBtn.classList.toggle('labeled', s.labeled) }
       if (this.endBtn) this.endBtn.hidden = !s.toEnd
       if (this.moreBtn) this.moreBtn.hidden = !manages()
-      if (this.reserveBtn) this.reserveBtn.hidden = !this.mayReserve()
+      if (this.reserveBtn) this.paintReserveBtn()
       // The accent changes face when the channel closes or reopens: the focus follows it (the button that held it just went away).
       if (held && held === this.joinBtn && this.joinBtn.hidden && this.reopenBtn && !this.reopenBtn.hidden) this.reopenBtn.focus()
       else if (held && held === this.reopenBtn && this.reopenBtn.hidden && this.joinBtn && !this.joinBtn.hidden) this.joinBtn.focus()
+    }
+
+    /** The lock is always in the bar where the bar has actions; when she cannot start one it is disabled and its title says why and what to do. */
+    private paintReserveBtn(): void {
+      const b = this.reserveBtn
+      if (!b) return
+      b.hidden = !(manages() && host.actionBar !== undefined)
+      const why = this.reserveWhy()
+      b.disabled = why !== undefined
+      b.title = why === undefined ? RESERVE_TEXT.btnTip : RESERVE_TEXT.why[why]
+      if (why !== undefined && this.reserveBox) this.closeReserveBox(false)
+    }
+
+    /** Why the lock is disabled (one cause, the first that holds), or undefined when she may start a reserved conversation. */
+    private reserveWhy(): keyof typeof RESERVE_TEXT.why | undefined {
+      const a = this.answer
+      if (a === undefined) return 'loading'
+      if (a.channel.closed !== undefined) return 'closed'
+      if (a.channel.reserved !== undefined) return 'reserved'
+      if (a.members.length === 0) return 'noMembers'
+      return undefined
     }
 
     /** The person may start a reserved conversation here: the app's view (it can deafen), an open channel with members, none lasting. */
@@ -1972,7 +2075,7 @@ export function createChannelViews(host: ChannelHost) {
     /** The names of who hears the reserved conversation (besides her), in the members' order. */
     private heardNames(): string[] {
       const heard = this.answer?.channel.reserved?.heard ?? []
-      return (this.answer?.members ?? []).filter(m => heard.includes(m.id)).map(m => m.name)
+      return (this.answer?.members ?? []).filter(m => heard.includes(m.id)).map(m => m.name).sort(compareNames)
     }
 
     /**
@@ -2128,7 +2231,13 @@ export function createChannelViews(host: ChannelHost) {
       // A column in another host leaves the conversation the whole width; showing it is that host's (no "Membros" button here).
       this.element.classList.toggle('members-off', !shown || this.membersHost !== undefined)
       if (this.membersBtn) {
-        this.membersBtn.hidden = this.nobodyListed() || this.membersHost !== undefined
+        // Nobody listed: the place is held, invisible and out of reach (focus, reader), so the icons at its left do not jump when somebody joins.
+        const held = this.nobodyListed() && this.membersHost === undefined
+        this.membersBtn.hidden = this.membersHost !== undefined
+        this.membersBtn.classList.toggle('ch-held', held)
+        this.membersBtn.inert = held
+        this.membersBtn.setAttribute('aria-hidden', String(held))
+        if (held) this.membersBtn.tabIndex = -1; else this.membersBtn.removeAttribute('tabindex')
         this.membersBtn.classList.toggle('on', shown)
         this.membersBtn.setAttribute('aria-pressed', String(shown))
       }
@@ -2177,7 +2286,7 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /** "N novas para você" (the lines addressed to her, unseen) beats "N falas novas"; neither shows while reading the end. */
-    private barText(): { text: string; me: boolean; ask?: true; far?: true } {
+    private barText(): { text: string; me: boolean; ask?: true; far?: true; count?: number } {
       const m = marks.of(this.channelId)
       if (!this.stick && m.toMe > 0) return { text: forYouLabel(m.toMe), me: true }
       // A ❓/❌ of an agent on her speech asks her even at the end of the conversation (the speech may be far above).
@@ -2187,7 +2296,7 @@ export function createChannelViews(host: ChannelHost) {
       if (asks + owed > 0) return { text: waitsLabel(asks, owed), me: true, ask: true }
       if (this.stick) return { text: '', me: false }
       const jump = jumpPill(this.stick, this.unread, this.farUp)
-      return { text: jump.count > 0 ? unreadLabel(jump.count) : '', me: false, ...(jump.show && jump.count === 0 ? { far: true as const } : {}) }
+      return { text: jump.count > 0 ? unreadLabel(jump.count) : '', me: false, count: jump.count, ...(jump.show && jump.count === 0 ? { far: true as const } : {}) }
     }
 
     /** Whether the speech `seq` is held and at least partly in view of the conversation. */
@@ -2210,13 +2319,15 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     private paintNewBar(): void {
-      const { text, me, far } = this.barText()
+      const { text, me, far, count } = this.barText()
       this.newBar.hidden = text === '' && !far
       this.newBar.classList.toggle('me', me)
       // The plain jump (unread speeches, or far above the end with none) is a pill at the bottom right; the calls to her stay centred.
       this.newBar.classList.toggle('jump', !me)
-      if (far) this.newBar.setAttribute('aria-label', READ_TEXT.jumpEnd); else this.newBar.removeAttribute('aria-label')
-      this.newBar.replaceChildren(glyph('arrow-line-down'), ...(text === '' ? [] : [document.createTextNode(text)]))
+      // The plain jump is a round grey button with an arrow; what came is the number on its corner ("99+" from a hundred).
+      if (!me) this.newBar.setAttribute('aria-label', count ? `${text}. ${READ_TEXT.jumpEnd}` : READ_TEXT.jumpEnd); else this.newBar.removeAttribute('aria-label')
+      const note = !me && count ? [el('span', 'ch-newbar-n', unreadBadge(count))] : []
+      this.newBar.replaceChildren(glyph('arrow-line-down'), ...(me && text !== '' ? [document.createTextNode(text)] : note))
     }
 
     private paintMuteBar(): void {
@@ -2359,12 +2470,22 @@ export function createChannelViews(host: ChannelHost) {
       const m = this.msgs
       // Emptying the box resets its scroll: while shown, what the person was reading is put back (the end is the caller's).
       const keepTop = this.visible() ? m.scrollTop : undefined
+      // Reading above: the speech she is on and its distance from the top, read now (before anything is written).
+      const reading = keepTop !== undefined && !this.stick ? this.takeAnchor() : undefined
       // A speech (or one of its pills) that holds the keyboard keeps it through the redraw: a new line must not throw the focus away.
       const held = document.activeElement instanceof HTMLElement && m.contains(document.activeElement) ? document.activeElement : undefined
       const heldSeq = held?.closest<HTMLElement>('.ch-msg')?.dataset.seq
       const heldKey = held?.classList.contains('ch-pill') ? held.dataset.key : undefined
       m.replaceChildren()
-      try { this.fillMsgs(m) } finally { if (keepTop !== undefined && this.visible()) m.scrollTop = keepTop }
+      try { this.fillMsgs(m) } finally {
+        if (keepTop !== undefined && this.visible()) {
+          m.scrollTop = keepTop
+          if (reading) {
+            const again = this.anchorRow(reading.el.dataset.seq ?? '')
+            if (again) { this.anchor = { el: again, off: reading.off }; this.anchorBack(this.anchor) }
+          }
+        }
+      }
       if (heldSeq !== undefined) {
         const msg = m.querySelector<HTMLElement>(`.ch-msg[data-seq="${heldSeq}"]`)
         const again = heldKey !== undefined ? msg?.querySelector<HTMLElement>(`.ch-pill[data-key="${CSS.escape(heldKey)}"]`) : undefined
@@ -2394,12 +2515,14 @@ export function createChannelViews(host: ChannelHost) {
 
     /**
      * While `stick` holds the pane stays at the end whenever the HEIGHT OF THE CONTENT changes (a repaint while hidden, fonts, a row
-     * that grows), not only when the pane itself is resized or shown. Reading above (`stick` false) is never touched.
+     * that grows), not only when the pane itself is resized or shown. Reading above (`stick` false) the speech she is on keeps its place.
      */
     private watchContent(): void {
       if (this.disposed) return
       this.contentRo ??= new ResizeObserver(() => {
-        if (this.disposed || !this.stick || this.pendingScroll !== undefined || !this.visible() || this.find.isFiltering()) return
+        if (this.disposed || this.pendingScroll !== undefined || !this.visible() || this.find.isFiltering()) return
+        // Reading above: whatever changed height over the speech she is on is paid back, so the speech stays where it was.
+        if (!this.stick) { this.anchorBack(this.anchor); return }
         const m = this.msgs
         if (m.scrollHeight - (m.scrollTop + m.clientHeight) > 1) m.scrollTop = m.scrollHeight
       })
@@ -2884,7 +3007,7 @@ export function createChannelViews(host: ChannelHost) {
         own: tabs && live && line.from.id === USER,
         answered: spokeAfter(this.timeline.lines, seq),
         nested: host.actionBar !== undefined,
-        ...(tabs && live ? { shareWith: (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name })) } : {}),
+        ...(tabs && live ? { shareWith: (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name })).sort(compareNamed) } : {}),
       }
     }
 

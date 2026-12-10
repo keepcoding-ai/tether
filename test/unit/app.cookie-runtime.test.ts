@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { COOKIE_RUNTIME_FLAG, cookieRuntimeDir, handoffArgs, hashTree, parseManifest, RUNTIME_MANIFEST, runtimeReusable, runtimeVerdict, wantsHandoff } from '../../app/shared/cookie-runtime.ts'
-import { isPrivateDir } from '../../extensions/browser/private-dir.ts'
+import { isPrivateDir } from '../../src/core/private-dir.ts'
 // @ts-expect-error app/install.mjs is plain JavaScript (no declaration file)
 import { prepareCookieRuntime } from '../../app/install.mjs'
 

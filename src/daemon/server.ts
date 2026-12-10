@@ -13,6 +13,7 @@ import { createServer, type Server, type Socket } from 'node:net'
 import { isAbsolute, join } from 'node:path'
 import { AttentionState, IDLE_MS, attentionOptions, parseAttentionReport, parseSoulReports, type SoulReport } from './attention.ts'
 import { memoryChanged, sampleProcessTable, systemMemory, treeBytes } from './memory.ts'
+import { checkKill, describeAge, describeUnconfirmed, type Missing } from './stop-guard.ts'
 import '../agents/load.ts'
 import { agentChoices, agentRegistry, isAgentName } from '../agents/registry.ts'
 import { shellAdapter } from '../agents/shell.ts'
@@ -56,10 +57,11 @@ import {
   type SlotStatus,
   type StopWhy,
 } from './protocol.ts'
-import { killTree, spawnPty, type PtyExit, type PtyHandle } from './pty.ts'
+import { commandLineLength, killTree, spawnPty, type PtyExit, type PtyHandle } from './pty.ts'
+import { describePlanFailure, errorText } from './spawn-failure.ts'
 import { Scrollback } from './scrollback.ts'
 import { HostClient } from '../procd/client.ts'
-import { PanelHost, type PanelCallbacks } from './panel-host.ts'
+import { PanelHost, type PanelCallbacks, type PtySize } from './panel-host.ts'
 import { PTYD_TARGET, ptydKeyHome, ptydPipePath } from '../ptyd/paths.ts'
 import { UserSettings } from '../core/user-settings.ts'
 import { treeValueAt } from '../../app/shared/settings-file.ts'
@@ -196,6 +198,8 @@ export interface DaemonOptions {
   afarBurstGapMs?: number
   /** How often a running Claude slot's title is polled from its transcript (tests shorten it). */
   titlePollMs?: number
+  /** Overrides the slots' scrollback size in characters (tests: a ring that overflows in seconds). */
+  scrollbackChars?: number
   /** Overrides MIN_AGENT_AGE_MS (tests); 0 disables the young-agent guard. */
   minAgentAgeMs?: number
   /** Overrides KILL_WAIT_CAP_MS (tests). */
@@ -337,6 +341,12 @@ interface Slot {
   launching?: Promise<void>
   /** ISO time of the last spawn; a start event at/after it confirms the agent is up. */
   spawnedAt?: string
+  /** Epoch ms at which this run's process was seen to exist (pid known): the young-agent guard counts age from here. */
+  aliveSince?: number
+  /** What the last stop of this run still lacked when its wait ran out and it killed anyway (cleared at spawn). */
+  capKill?: { missing: Missing[]; waitedMs: number }
+  /** Why the run ended `unconfirmed`, in words (cleared at spawn); sent to clients in the state. */
+  whyUnconfirmed?: string
   readyTimer?: NodeJS.Timeout
   /** The choice the queued start was asked with (status 'queued' only). */
   queuedChoice?: 'resume' | 'new'
@@ -350,9 +360,17 @@ interface Slot {
   stopping?: true
   /** `spawnedAt` of the run tetherd asked to stop (stop, restart, teardown): its exit is not the user leaving from inside. */
   stopAskedOf?: string
+  /** The run this daemon adopted from the terminal-pane host at boot: its `spawnedAt` and when it was adopted (ms). */
+  adopted?: { spawnedAt: string; at: number }
+  /** A relaunch of the slot (boot, or after its adopted run ended) is between its checks and its start: a second one stands down. */
+  relaunching?: true
   /** Whether the CURRENT process was launched with --dangerously-skip-permissions (set at spawn). */
   runUnsafe?: boolean
   scrollback: Scrollback
+  /** The pty's real size is not known (adopted from a host that does not report it): `cols`/`rows` are a guess, so nothing resizes the pty on its own until a client sizes it. */
+  sizeUnknown?: true
+  /** `scrollback.end` when the pty was last asked to repaint (any resize): the repaint is in the ring while `scrollback.start` has not passed it. */
+  repaintAskedAt?: number
   /** Finished / waiting for the user (see attention.ts); `attentionTimer` runs the idle heuristic. */
   attention: AttentionState
   /** Working set of the process tree in MB, from the last memory sample (live slots only). */
@@ -369,6 +387,8 @@ interface Slot {
   /** A subagent-marker refresh in flight; names that change meanwhile wait in `bgCarry` for the next pass. */
   bgRunning?: true
   bgCarry?: Set<string>
+  /** The markers counted in `attention.background` at the last refresh: the subagent id and the marker's mtime (ms). */
+  bgLive?: { id: string; seenAt: number }[]
   /**
    * The launch before its spawn (folder check, fresh config, plan, ronda file): it holds the slot's 'starting' seat. A stop
    * clears it (and releases its waiters) and the launch ends without spawning.
@@ -520,6 +540,7 @@ class DaemonImpl implements Daemon {
   private readonly killWaitCapMs: number
   private readonly pauseResumeReadyMs: number
   private readonly titlePollMs: number | undefined
+  private readonly scrollbackChars: number | undefined
   private readonly memoryIntervalMs: number
   private readonly rondaAllowSeconds: boolean
   private readonly rondaRetryMs: number
@@ -591,6 +612,7 @@ class DaemonImpl implements Daemon {
     this.killWaitCapMs = opts.killWaitCapMs ?? KILL_WAIT_CAP_MS
     this.pauseResumeReadyMs = opts.pauseResumeReadyMs ?? PAUSE_RESUME_READY_MS
     this.titlePollMs = opts.titlePollMs
+    this.scrollbackChars = opts.scrollbackChars
     this.memoryIntervalMs = opts.memoryIntervalMs ?? MEMORY_INTERVAL_MS
     this.rondaAllowSeconds = opts.rondaAllowSeconds ?? process.env[ENV_RONDA_TEST_SECONDS] === '1'
     this.rondaRetryMs = opts.rondaRetryMs ?? RONDA_RETRY_MS
@@ -693,6 +715,9 @@ class DaemonImpl implements Daemon {
         const slot = this.slot(slotId)
         const sb = slot.scrollback
         const r = since === undefined ? { data: sb.text(), reset: false } : sb.since(since)
+        // A reader born from the whole ring when its front already fell off may miss the last full paint (Claude rewrites
+        // only the cells that change): ask for one, unless the last one asked is still in the ring. The next read has it.
+        if ((since === undefined || r.reset) && sb.start > 0 && !(slot.repaintAskedAt !== undefined && slot.repaintAskedAt >= sb.start)) this.repaint(slot)
         return { data: r.data, cols: slot.cols, rows: slot.rows, start: sb.start, end: sb.end, reset: r.reset }
       },
       stateOf: (slotId) => {
@@ -894,6 +919,7 @@ class DaemonImpl implements Daemon {
     if (slot.binding) s.binding = slot.binding
     if (slot.title) s.title = slot.title
     if (slot.error) s.error = slot.error
+    if (slot.status === 'unconfirmed' && slot.whyUnconfirmed) s.whyUnconfirmed = slot.whyUnconfirmed
     const profile = this.profileOf(slot.meta, profiles)
     if (profile.id) s.profileId = profile.id
     if (profile.name) s.profileName = profile.name
@@ -912,7 +938,10 @@ class DaemonImpl implements Daemon {
     if (slot.attention.turn === 'busy') {
       s.turn = 'busy'
       if (slot.attention.busySince) s.busySince = slot.attention.busySince
-      if (slot.attention.background > 0) s.background = slot.attention.background
+      if (slot.attention.background > 0) {
+        s.background = slot.attention.background
+        if (slot.bgLive?.length) s.backgroundAgents = slot.bgLive.map((a) => ({ id: a.id, seenAt: new Date(a.seenAt).toISOString() }))
+      }
       if (slot.attention.delegating) s.delegating = true
     }
     else {
@@ -1253,10 +1282,9 @@ class DaemonImpl implements Daemon {
           if (slot.pty !== undefined && mine !== undefined && slot.pty !== mine) return
           this.paneExit(slot, exit)
         },
-        onReset: (text) => {
-          if (early) { early = []; ring = text; return }
-          slot.scrollback.clear()
-          slot.scrollback.push(text)
+        onReset: (text, size) => {
+          if (early) { early = []; ring = text; return } // the adoption that follows takes the size and repaints
+          this.ringReset(slot, text, size)
         },
       })
       if (!adopted) {
@@ -1273,8 +1301,12 @@ class DaemonImpl implements Daemon {
       if (ended) return // its exit already came through onExit
       slot.pty = mine
       slot.ptyHosted = true
+      // The ring may start after the last full paint: take the pty's size and ask for a repaint at it. A host that does
+      // not report the size leaves the slot's guess, and nothing is resized.
+      if (adopted.size) { this.takeSize(slot, adopted.size); this.repaint(slot) } else slot.sizeUnknown = true
       this.flushInput(slot)
       slot.spawnedAt = adopted.spawnedAt
+      slot.adopted = { spawnedAt: adopted.spawnedAt, at: Date.now() }
       slot.status = 'running'
       slot.error = undefined
       if (meta.endedAt || meta.want !== 'run') {
@@ -1392,7 +1424,7 @@ class DaemonImpl implements Daemon {
       meta,
       status: unavailable ? 'error' : 'exited',
       ...(unavailable ? { error: unavailable } : {}),
-      scrollback: new Scrollback(),
+      scrollback: new Scrollback(this.scrollbackChars),
       attention: new AttentionState(attentionOptions(meta.agent)),
       attached: new Set(),
       observers: new Set(),
@@ -1485,38 +1517,69 @@ class DaemonImpl implements Daemon {
       try {
         await this.hydrate(slot) // the binding to resume comes from the events file
         if (this.closing || this.slotMap.get(m.slotId) !== slot || slot.meta.want !== 'run') continue
-        if (isAlive(slot) || slot.preLaunch || slot.launching || slot.startPending || slot.status !== 'exited') continue // up, or a client started it first
-        const { meta } = slot
-        let choice: 'resume' | undefined
-        if (meta.agent !== 'shell') {
-          if (!slot.binding) {
-            // No session to resume: not relaunched, and the status stays as is (a plain start opens a new session).
-            this.log(`slot ${meta.slotId}: meant to run, but it has no session to resume; not relaunched`)
-            continue
-          }
-          if (!slot.binding.confirmed) {
-            slot.status = 'unconfirmed'
-            this.log(`slot ${meta.slotId}: meant to run, but its binding is not confirmed; not relaunched (the user chooses)`)
-            this.broadcastState(slot)
-            continue
-          }
-          choice = 'resume'
-        }
-        const tries = meta.bootTries ?? 0
-        if (tries >= MAX_BOOT_TRIES) {
-          this.log(`slot ${meta.slotId}: relaunched ${tries} boots in a row without a healthy run; not relaunched (a manual start resets it)`)
-          continue
-        }
-        meta.bootTries = tries + 1
-        this.saveMeta(meta)
-        await this.store.flush(slotMetaPath(this.home, meta.slotId)) // the try is on disk before the launch (a crash in it counts)
-        if (this.closing || this.slotMap.get(m.slotId) !== slot) continue
-        this.log(`slot ${meta.slotId}: relaunching at boot (${choice ? 'resume ' + slot.binding!.sessionId : 'new shell'}, try ${meta.bootTries})`)
-        this.startSlot(slot, choice).catch((e: Error) => this.log(`slot ${meta.slotId}: boot relaunch failed: ${e.message}`))
+        await this.relaunch(slot, 'at boot')
       } catch (e) {
         this.log(`slot ${m.slotId}: boot relaunch failed: ${(e as Error).message}`)
       }
     }
+  }
+
+  /**
+   * Starts again, through the start queue, a slot meant to run that is exited (`why` names the occasion in the log): an
+   * agent only on a CONFIRMED binding (resumed), a shell anew; counted against MAX_BOOT_TRIES. Shared by the boot and by the
+   * exit of a run adopted at boot, so the two never launch the same slot twice (`relaunching`).
+   */
+  private async relaunch(slot: Slot, why: string): Promise<void> {
+    const { meta } = slot
+    if (slot.relaunching || isAlive(slot) || slot.preLaunch || slot.launching || slot.startPending || slot.status !== 'exited') return // up, or a client started it first
+    let choice: 'resume' | undefined
+    if (meta.agent !== 'shell') {
+      if (!slot.binding) {
+        // No session to resume: not relaunched, and the status stays as is (a plain start opens a new session).
+        this.log(`slot ${meta.slotId}: meant to run, but it has no session to resume; not relaunched`)
+        return
+      }
+      if (!slot.binding.confirmed) {
+        slot.status = 'unconfirmed'
+        this.log(`slot ${meta.slotId}: meant to run, but its binding is not confirmed; not relaunched (the user chooses)`)
+        this.broadcastState(slot)
+        return
+      }
+      choice = 'resume'
+    }
+    const tries = meta.bootTries ?? 0
+    if (tries >= MAX_BOOT_TRIES) {
+      this.log(`slot ${meta.slotId}: relaunched ${tries} boots in a row without a healthy run; not relaunched (a manual start resets it)`)
+      return
+    }
+    slot.relaunching = true
+    try {
+      meta.bootTries = tries + 1
+      this.saveMeta(meta)
+      await this.store.flush(slotMetaPath(this.home, meta.slotId)) // the try is on disk before the launch (a crash in it counts)
+      if (this.closing || this.slotMap.get(meta.slotId) !== slot || meta.want !== 'run') return
+      this.log(`slot ${meta.slotId}: relaunching ${why} (${choice ? 'resume ' + slot.binding!.sessionId : 'new shell'}, try ${meta.bootTries})`)
+      const session = choice ? `session ${slot.binding!.sessionId}` : 'a new shell'
+      this.startSlot(slot, choice).catch((e: Error) => this.log(`slot ${meta.slotId}: relaunch ${why} failed: ${e.message} (${session}, cwd ${meta.cwd}); it stays exited with want run: start it by hand, or the next boot tries again`))
+    } finally {
+      slot.relaunching = undefined
+    }
+  }
+
+  /**
+   * A run adopted at boot from the terminal-pane host ended before it proved healthy (within BOOT_HEALTHY_MS of the
+   * adoption): the host listed it alive, but it was already on its way out (killed meanwhile, or a crash). The boot's own
+   * relaunch had already passed it as up, so it is relaunched now, the same way. A stop asked by tetherd, the user leaving
+   * from inside (want 'ended') or any intent other than 'run' leave it exited.
+   */
+  private relaunchAdoptedExit(slot: Slot): void {
+    const { adopted } = slot
+    if (!adopted || adopted.spawnedAt !== slot.spawnedAt) return
+    slot.adopted = undefined
+    if (Date.now() - adopted.at >= BOOT_HEALTHY_MS) return
+    if (this.closing || slot.restarting || slot.stopAskedOf === slot.spawnedAt || slot.meta.want !== 'run' || this.unavailableError(slot.meta)) return
+    this.log(`slot ${slot.meta.slotId}: its run adopted from the terminal-pane host ended ${Date.now() - adopted.at} ms after the adoption, still meant to run`)
+    this.relaunch(slot, 'after its adopted run ended').catch((e: Error) => this.log(`slot ${slot.meta.slotId}: relaunch after its adopted run ended failed: ${e.message}; it stays exited with want run: start it by hand, or the next boot tries again`))
   }
 
   /** A start asked by a client or the door: an exited slot started by hand clears its crash-loop count first. */
@@ -1760,7 +1823,7 @@ class DaemonImpl implements Daemon {
     } catch (e) {
       // launch fails the slot itself; anything else (a refused resume, an unexpected error) still must free the seat
       if (slot.preLaunch === pre && slot.status === 'starting' && !slot.pty && !slot.launching) {
-        const err = e instanceof RequestError ? e : new RequestError('spawn-failed', (e as Error).message)
+        const err = e instanceof RequestError ? e : new RequestError('spawn-failed', errorText(e))
         slot.preLaunch = undefined
         throw this.fail(slot, err.code, err.message)
       }
@@ -1791,7 +1854,7 @@ class DaemonImpl implements Daemon {
       try {
         this.resumeFor(slot, choice)
       } catch (e) {
-        const err = e instanceof RequestError ? e : new RequestError('spawn-failed', (e as Error).message)
+        const err = e instanceof RequestError ? e : new RequestError('spawn-failed', errorText(e))
         this.fail(slot, err.code, err.message)
         continue
       }
@@ -1842,7 +1905,7 @@ class DaemonImpl implements Daemon {
       plan = await this.planFor(slot, resume)
     } catch (e) {
       if (cancelled()) return
-      throw this.failLaunch(slot, pre, e instanceof RequestError ? e.code : 'spawn-failed', (e as Error).message)
+      throw this.failLaunch(slot, pre, e instanceof RequestError ? e.code : 'spawn-failed', e instanceof RequestError ? errorText(e) : describePlanFailure(meta.agent, e))
     }
     if (cancelled()) return
     // The ronda's channel, offered at every launch of an agent that takes one (a new key per run); its MCP file is on disk
@@ -1880,7 +1943,12 @@ class DaemonImpl implements Daemon {
       this.saveMeta(meta)
     }
     slot.spawnedAt = new Date().toISOString()
+    slot.aliveSince = undefined
+    slot.capKill = undefined
+    slot.whyUnconfirmed = undefined
     slot.runUnsafe = isUnsafe(plan.args)
+    slot.sizeUnknown = undefined // a pty spawned here has the slot's size
+    slot.repaintAskedAt = undefined
     const hosted = this.panelHostOn
     let ended = false
     let mine: PtyHandle | undefined
@@ -1897,7 +1965,7 @@ class DaemonImpl implements Daemon {
       try {
         mine = spawnPty(plan, { cols: slot.cols, rows: slot.rows, onData: callbacks.onData, onExit: callbacks.onExit })
       } catch (e) {
-        throw this.fail(slot, 'spawn-failed', (e as Error).message)
+        throw this.fail(slot, 'spawn-failed', errorText(e))
       }
       slot.pty = mine
       slot.ptyHosted = undefined
@@ -1908,22 +1976,21 @@ class DaemonImpl implements Daemon {
       let done!: () => void
       slot.launching = new Promise<void>((r) => { done = r })
       const { cols, rows } = slot
+      this.log(`slot ${meta.slotId}: asking tether-ptyd to spawn ${plan.command} (${plan.args.length} args, command line ${commandLineLength(plan)} chars, ${Object.keys(plan.env).length} env vars, cwd ${plan.cwd}, ${cols}x${rows})`)
       try {
         mine = await this.panels().spawn(meta.slotId, plan, {
           cols,
           rows,
           ...callbacks,
           // The host's ring no longer continues what the slot has: start the scrollback over from it.
-          onReset: (text) => {
-            slot.scrollback.clear()
-            slot.scrollback.push(text)
-          },
+          onReset: (text, size) => this.ringReset(slot, text, size),
         })
         slot.pty = mine
         slot.ptyHosted = true
         if (!ended) this.flushInput(slot)
       } catch (e) {
-        const err = this.fail(slot, 'spawn-failed', `não foi possível abrir o terminal no anfitrião de terminais (tether-ptyd): ${(e as Error).message}`)
+        this.log(`slot ${meta.slotId}: tether-ptyd refused the spawn: ${errorText(e)}`)
+        const err = this.fail(slot, 'spawn-failed', `não foi possível abrir o terminal no anfitrião de terminais (tether-ptyd): ${errorText(e)}`)
         this.pump() // the 'starting' seat it held is free again
         throw err
       } finally {
@@ -1938,10 +2005,13 @@ class DaemonImpl implements Daemon {
     }
     const spawned = mine
     const what = `${meta.agent}${hosted ? ', host' : ''}${resume ? ', resume ' + resume.sessionId : ''}`
-    if (spawned.pid !== undefined) this.log(`slot ${meta.slotId}: spawned pid ${spawned.pid} (${what})`)
-    else {
+    if (spawned.pid !== undefined) {
+      slot.aliveSince = Date.now()
+      this.log(`slot ${meta.slotId}: spawned pid ${spawned.pid} (${what})`)
+    } else {
       // Windows in process: the pid arrives once ConPTY created the process; clients hear it in a fresh state.
       void spawned.pidReady.then((pid) => {
+        if (pid !== undefined && slot.pty === spawned) slot.aliveSince = Date.now()
         this.log(pid !== undefined ? `slot ${meta.slotId}: spawned pid ${pid} (${what})` : `slot ${meta.slotId}: ended before its process existed (${what})`)
         if (pid !== undefined && slot.pty === spawned && !spawned.exit) this.broadcastState(slot)
       })
@@ -2011,7 +2081,8 @@ class DaemonImpl implements Daemon {
     // A relaunch that began meanwhile owns the status now.
     if (slot.status === 'exited' && meta.agent !== 'shell' && !this.reportedThisRun(slot)) {
       slot.status = 'unconfirmed'
-      this.log(`slot ${meta.slotId}: no start event for this run; binding unconfirmed`)
+      slot.whyUnconfirmed = describeUnconfirmed(slot, { minAgeMs: this.minAgentAgeMs, now: Date.now(), missing: slot.capKill?.missing ?? [], waitedMs: slot.capKill?.waitedMs })
+      this.log(`slot ${meta.slotId}: no start event for this run; binding unconfirmed: ${slot.whyUnconfirmed}`)
     }
     // Crash-loop guard: a run that reported its session or lived long enough was healthy (measured at its exit, no timer).
     // The user left from inside the agent (`/exit`, logout): the same as ending it here, so it does not come back at boot.
@@ -2021,6 +2092,7 @@ class DaemonImpl implements Daemon {
     }
     if (meta.bootTries !== undefined && (this.reportedThisRun(slot) || (slot.spawnedAt !== undefined && Date.now() - Date.parse(slot.spawnedAt) >= BOOT_HEALTHY_MS))) this.clearBootTries(slot)
     this.broadcastState(slot)
+    this.relaunchAdoptedExit(slot)
     this.emitSlot('exited', slot)
     // The panel's agent left: its process uses end. A restart in place (restartSlot, set-profile) and tetherd
     // closing are not leaving.
@@ -2140,19 +2212,22 @@ class DaemonImpl implements Daemon {
    */
   private async awaitKillable(slot: Slot, pty: PtyHandle, onWait?: () => void): Promise<void> {
     if (!this.guardsAge(slot)) return
-    const ageDeadline = (slot.spawnedAt ? Date.parse(slot.spawnedAt) : 0) + this.minAgentAgeMs
-    const cap = Date.now() + this.killWaitCapMs
+    const t0 = Date.now()
+    const capAt = t0 + this.killWaitCapMs
     let waiting = false
     while (slot.pty === pty && !pty.exit) {
       const now = Date.now()
-      if (now >= ageDeadline && this.reportedThisRun(slot)) return
-      if (now >= cap) {
-        this.log(`slot ${slot.meta.slotId}: pid ${pty.pid ?? '?'} still not safe to kill after ${this.killWaitCapMs} ms; killing anyway`)
+      // re-read every turn: the pid may arrive (Windows) and the report may land while it waits
+      const check = checkKill(slot, { minAgeMs: this.minAgentAgeMs, now, reported: this.reportedThisRun(slot), capAt })
+      if (check.verdict === 'release') return
+      if (check.verdict === 'cap') {
+        slot.capKill = { missing: check.missing, waitedMs: now - t0 }
+        this.log(`slot ${slot.meta.slotId}: pid ${pty.pid ?? '?'} still not safe to kill after ${now - t0} ms (missing: ${check.missing.join(' + ')}; ${describeAge(slot, this.minAgentAgeMs, now)}, ${slot.status}); killing anyway`)
         return
       }
       if (!waiting) {
         waiting = true
-        this.log(`slot ${slot.meta.slotId}: pid ${pty.pid ?? '?'} is too young to kill (${now - (ageDeadline - this.minAgentAgeMs)} ms, ${slot.status}); waiting`)
+        this.log(`slot ${slot.meta.slotId}: pid ${pty.pid ?? '?'} is too young to kill (${describeAge(slot, this.minAgentAgeMs, now)}, ${slot.status}); waiting`)
         onWait?.()
       }
       await new Promise((r) => setTimeout(r, 250))
@@ -3048,6 +3123,34 @@ class DaemonImpl implements Daemon {
     return this.stateOf(slot)
   }
 
+  /** The size the host reports for the slot's pty becomes the slot's; observers hear of a change. */
+  private takeSize(slot: Slot, size: PtySize): void {
+    const changed = slot.cols !== size.cols || slot.rows !== size.rows
+    slot.cols = size.cols
+    slot.rows = size.rows
+    slot.sizeUnknown = undefined
+    if (changed) for (const c of slot.observers) this.send(c, { t: 'resized', slotId: slot.meta.slotId, cols: slot.cols, rows: slot.rows })
+  }
+
+  /** The host's ring no longer continues the slot's scrollback: restart it from the ring, which may start after the last full paint. */
+  private ringReset(slot: Slot, text: string, size: PtySize | undefined): void {
+    slot.scrollback.clear()
+    slot.scrollback.push(text)
+    if (size) this.takeSize(slot, size)
+    this.repaint(slot)
+  }
+
+  /**
+   * Asks the pty to paint its whole screen again: a resize to the size it already has, which the child does not hear of.
+   * Only ConPTY (Windows) repaints on a same-size resize; elsewhere it is a no-op and no round trip is needed.
+   */
+  private repaint(slot: Slot): void {
+    const pty = slot.pty
+    if (!pty || pty.exit || slot.sizeUnknown) return
+    slot.repaintAskedAt = slot.scrollback.end
+    pty.resize(slot.cols, slot.rows)
+  }
+
   /** A profile the memory does not know is looked up again on disk before the request fails (the CLI may have just written it). */
   private async requireProfile(profileId: unknown): Promise<Profile> {
     const byId = (list: Profile[]): Profile | undefined => (typeof profileId === 'string' ? list.find((x) => x.id === profileId) : undefined)
@@ -3061,7 +3164,8 @@ class DaemonImpl implements Daemon {
     const before = { cols: slot.cols, rows: slot.rows }
     slot.cols = Math.floor(cols)
     slot.rows = Math.floor(rows)
-    slot.pty?.resize(slot.cols, slot.rows)
+    slot.sizeUnknown = undefined
+    if (slot.pty) { slot.repaintAskedAt = slot.scrollback.end; slot.pty.resize(slot.cols, slot.rows) }
     // The observers learn the size the pane has now (only on a change: a repeated resize says nothing new).
     if (slot.observers.size > 0 && (slot.cols !== before.cols || slot.rows !== before.rows)) {
       for (const c of slot.observers) this.send(c, { t: 'resized', slotId: slot.meta.slotId, cols: slot.cols, rows: slot.rows })
@@ -3158,9 +3262,13 @@ class DaemonImpl implements Daemon {
           if (isAlive(slot)) {
             const since = slot.spawnedAt ? Date.parse(slot.spawnedAt) : 0
             const now = Date.now()
-            let n = 0
-            for (const m of markers.values()) if (m >= since - 1000 && now - m < BG_MAX_AGE_MS) n++
-            if (slot.attention.setBackground(n, now)) {
+            const live: { id: string; seenAt: number }[] = []
+            const prefix = `${slotId}.bg.`
+            for (const [name, m] of markers) if (m >= since - 1000 && now - m < BG_MAX_AGE_MS) live.push({ id: name.slice(prefix.length), seenAt: m })
+            const n = live.length
+            const named = live.map((a) => a.id).join() !== (slot.bgLive ?? []).map((a) => a.id).join()
+            slot.bgLive = live
+            if (slot.attention.setBackground(n, now) || (named && n > 0)) {
               this.broadcastState(slot)
               if (n === 0) this.pauseBackgroundEnded(slotId)
             }

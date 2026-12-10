@@ -8,6 +8,7 @@ import type { PaneEmblem, PickItem, PickSpec } from '../../../app/renderer/ext-a
 import type { ChannelSummary, MemberInfo } from '../daemon/requests.ts'
 import { GROUP_IDS, GROUP_LABELS, channelGroupFolds, createGroupFolds, groupChannels, type GroupFolds, type GroupId } from './channel-groups.ts'
 import { isRoomName } from '../rules.ts'
+import { compareNamed } from './names.ts'
 import { NOTIFY_LABEL, type NotifyLevel } from './notify-rules.ts'
 import { membersCount, silent, type EmblemReader, type MembersAnswer } from './view-model.ts'
 
@@ -204,10 +205,9 @@ export function joinItems(agents: readonly AgentChoice[], inside: ReadonlySet<st
       ...(m.length > 0 ? { detail: m.join(' · ') } : {}), group: groupOf(a), ...emblemField(a.slotId, emblemOf),
     }
   }
-  const live = out.filter(a => !stopped(a)).map((a, i) => ({ a, i }))
-  const down = out.filter(stopped).map((a, i) => ({ a, i }))
-  const byDesk = (x: { a: AgentChoice; i: number }, y: { a: AgentChoice; i: number }): number => rank(x.a) - rank(y.a) || x.i - y.i
-  return [...live.sort(byDesk), ...down.sort(byDesk)].map(x => row(x.a))
+  // Groups keep their fixed order (the desk's rank); inside each group the rows are alphabetical (stable by pane id).
+  const byDesk = (x: AgentChoice, y: AgentChoice): number => rank(x) - rank(y) || compareNamed({ name: agentLabel(x), id: x.slotId }, { name: agentLabel(y), id: y.slotId })
+  return [...out.filter(a => !stopped(a)).sort(byDesk), ...out.filter(stopped).sort(byDesk)].map(row)
 }
 
 /** The person's own row in the give list: taking the channel back. The value is `user`, as the daemon reads it. */
@@ -257,7 +257,7 @@ export type MemberGesture = 'remove' | 'mute' | 'unmute'
 /** The second step of remove, mute and unmute: the owner first, as the pane lists them; muted ones only for "devolver a voz". */
 export function memberItems(members: readonly MemberInfo[], ownerId: string | undefined, gesture: MemberGesture, emblemOf?: EmblemReader, kindOf?: KindReader, stateOf?: StateReader): PickItem<string>[] {
   const kept = members.filter(m => (gesture === 'unmute' ? m.muted : gesture === 'mute' ? !m.muted : true))
-  const ordered = [...kept.filter(m => m.id === ownerId), ...kept.filter(m => m.id !== ownerId)]
+  const ordered = [...kept].sort(compareNamed)
   return ordered.map(m => ({
     ...stateField(m.id, stateOf),
     value: m.id, label: m.name, letter: m.name.charAt(0).toUpperCase() || '?', hue: hueOf(m.id),
@@ -316,6 +316,13 @@ export const SHARE_TEXT = {
 export const RESERVE_TEXT = {
   btn: 'Conversa reservada',
   btnTip: 'Conversar só com parte da sala, sem tirar ninguém',
+  /** The disabled lock: the cause, and the next step. */
+  why: {
+    loading: 'Conversa reservada: o canal ainda está carregando. Aguarde um instante.',
+    closed: 'Conversa reservada indisponível: o canal está encerrado. Reabra o canal para iniciar uma.',
+    reserved: 'Já há uma conversa reservada neste canal. Encerre-a, em "Encerrar" na faixa do cabeçalho, para iniciar outra.',
+    noMembers: 'Conversa reservada indisponível: não há ninguém no canal para ouvir. Junte um agente para iniciar uma.',
+  },
   title: 'Conversa reservada',
   lead: 'Só você e quem você marcar ouvem. Os outros continuam no canal, mas não recebem nem leem nada do que for dito até você encerrar.',
   pick: 'Quem ouve além de você',
@@ -655,11 +662,11 @@ export const CHANNEL_MENU_ROW_ID: Record<ChannelMenuId, string> = {
 export type ChannelMenuEntry =
   | { heading: string }
   | 'sep'
-  | { id: ChannelMenuId; icon: string; label: string; danger?: boolean; checked?: boolean; disabled?: boolean; group?: 'agent' | 'folder' }
+  | { id: ChannelMenuId; icon: string; label: string; danger?: boolean; checked?: boolean; disabled?: boolean; group?: 'agent' | 'new' | 'folder' | 'settings' }
 
-/** The core's own row each of the channel's rows stands for: the core then adds no copy of it ("Copiar link do painel", "Mover…", the close). */
-export const CHANNEL_MENU_SAME_AS: Partial<Record<ChannelMenuId, 'pane.copy-link' | 'pane.move' | 'pane.close'>> = {
-  link: 'pane.copy-link', move: 'pane.move', closePane: 'pane.close',
+/** The core's own row each of the channel's rows stands for: the core then adds no copy of it ("Copiar link do painel", "Mover…", the close) and its rename leads the identity block. */
+export const CHANNEL_MENU_SAME_AS: Partial<Record<ChannelMenuId, 'pane.copy-link' | 'pane.move' | 'pane.rename' | 'pane.close'>> = {
+  link: 'pane.copy-link', move: 'pane.move', rename: 'pane.rename', closePane: 'pane.close',
 }
 
 /**
@@ -692,13 +699,13 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
   const kind = desk ? `canal da mesa · segue a mesa: encerra e reabre com o dono dela${closed ? ' · encerrado' : ''}` : closed ? 'encerrado' : undefined
   const nobody = count === 0
   const rows: ChannelMenuEntry[] = [{ heading: info }, ...(kind !== undefined ? [{ heading: kind }] : [])]
-  if (!closed) rows.push({ id: 'join', icon: ICON.join, label: PANE_TEXT.joinMenu })
+  if (!closed) rows.push({ id: 'join', icon: ICON.join, label: PANE_TEXT.joinMenu, group: 'agent' })
   if (count > 0) rows.push({ id: 'members', icon: 'sidebar-simple', label: PANE_TEXT.members, checked: view.membersOpen })
   rows.push({ id: 'toEnd', icon: 'arrow-line-down', label: PANE_TEXT.toEnd })
-  if (view.star) rows.push(view.star.on ? { id: 'star', icon: 'star-fill', label: STAR_TEXT.take } : { id: 'star', icon: 'star', label: STAR_TEXT.put })
+  if (view.star) rows.push(view.star.on ? { id: 'star', icon: 'star-fill', label: STAR_TEXT.take, group: 'settings' } : { id: 'star', icon: 'star', label: STAR_TEXT.put, group: 'settings' })
   // The desktop notification of this channel (window-local): three rows, the current one checked. Only where the host can notify.
   if (view.notify) {
-    const pick = (id: 'notifyAll' | 'notifyMine' | 'notifyOff', level: NotifyLevel): ChannelMenuEntry => ({ id, icon: 'bell', label: NOTIFY_LABEL[level], checked: view.notify === level })
+    const pick = (id: 'notifyAll' | 'notifyMine' | 'notifyOff', level: NotifyLevel): ChannelMenuEntry => ({ id, icon: 'bell', label: NOTIFY_LABEL[level], checked: view.notify === level, group: 'settings' })
     rows.push(pick('notifyAll', 'all'), pick('notifyMine', 'mine'), pick('notifyOff', 'off'))
   }
   if (!closed) {
@@ -706,14 +713,14 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
     if (muted > 0) rows.push({ id: 'unmute', icon: ICON.unmute, label: 'Devolver a voz…', group: 'agent' })
     rows.push({ id: 'remove', icon: ICON.remove, label: 'Tirar agente…', group: 'agent', ...(nobody ? { disabled: true } : {}) })
     // What has a key has a menu: the poll form also opens by the box's button and by `/enquete`.
-    rows.push({ id: 'poll', icon: 'plus', label: 'Abrir enquete…', ...(nobody ? { disabled: true } : {}) })
+    rows.push({ id: 'poll', icon: 'plus', label: 'Abrir enquete…', group: 'new', ...(nobody ? { disabled: true } : {}) })
   }
   rows.push('sep',
     { id: 'link', icon: 'link', label: 'Copiar link do painel', group: 'folder' },
     { id: 'channelLink', icon: 'link', label: 'Copiar link do canal', group: 'folder' },
     { id: 'move', icon: 'arrow-square-out', label: 'Mover…' },
     ...(closed ? [] : [{ id: 'rename' as const, icon: 'pencil-simple', label: MENU.rename }]),
-    ...(closed || desk ? [] : [{ id: 'give' as const, icon: 'crown-simple', label: MENU.give }]),
+    ...(closed || desk ? [] : [{ id: 'give' as const, icon: 'crown-simple', label: MENU.give, group: 'agent' as const }]),
     { id: 'closePane', icon: 'x', label: 'Fechar painel' })
   if (!desk) rows.push('sep', closed ? { id: 'reopen', icon: ICON.reopen, label: MENU.reopen } : { id: 'close', icon: ICON.close, label: MENU.close, danger: true })
   return rows

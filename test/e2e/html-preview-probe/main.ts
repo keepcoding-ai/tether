@@ -20,8 +20,8 @@ import { guardHtmlPreviews, HtmlPreviews, registerPreviewScheme, type PreviewLoa
 import type { LocalFileDeps } from '../../../app/main/local-page/files.ts'
 import { MAX_OPEN_ANSWERS, MAX_WAITING_ANSWERS } from '../../../app/main/local-page/handler.ts'
 import { PREVIEW_PROXY_MAX_CONNECTIONS } from '../../../app/main/preview-egress.ts'
-import { Egress, type Verdict } from '../../../extensions/browser/egress/egress.ts'
-import { EgressProxy } from '../../../extensions/browser/egress/egress-proxy.ts'
+import { Egress, type Verdict } from '../../../src/core/egress/egress.ts'
+import { EgressProxy } from '../../../src/core/egress/egress-proxy.ts'
 import { Refused } from '../../../app/main/local-page/refusal.ts'
 import { localTls } from './local-tls.ts'
 

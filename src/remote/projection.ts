@@ -122,7 +122,9 @@ const MANAGE_ERROR_CODES_LIST = [
 export const MANAGE_ERROR_CODES = MANAGE_ERROR_CODES_LIST
 /** The error codes a body may carry; nothing else of a failure goes out. `too-large`: a read whose body passes READ_BODY_MAX. */
 export const ERROR_CODES = [
-  'unknown-op', 'bad-request', 'not-implemented', 'failed', 'refused', 'too-large', ...TALK_ERROR_CODES,
+  'unknown-op', 'bad-request', 'not-implemented', 'failed', 'refused', 'too-large',
+  // The extension that answers the read is off at tetherd (no handler for its pair): the device says which gesture needs it.
+  'extension-off', ...TALK_ERROR_CODES,
   // Web Push (step 4.4): the subscription's endpoint is not of a push service the portal posts to (M-11).
   'push-service',
   ...MANAGE_ERROR_CODES_LIST,

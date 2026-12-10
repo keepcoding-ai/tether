@@ -34,6 +34,20 @@ export function bindRowBar(el: HTMLElement, plan: BarPlan): void {
   box.replaceChildren(...out)
 }
 
+/**
+ * The "⋯" of a group header (an agent's menu), handed to the mold's groupExtra: the same glyph as the rows' "⋯", no listener of
+ * its own (the mold's one click listener per list hands the click to the pad's onGroupActivate, which finds it by `className`).
+ */
+export function groupMoreButton(className: string, tip: string): HTMLButtonElement {
+  const b = document.createElement('button')
+  b.type = 'button'
+  b.className = className
+  b.title = tip
+  b.setAttribute('aria-label', tip)
+  b.append(iconOf('dots-three'))
+  return b
+}
+
 function button(act: string, tip: string, glyph: string, slot: string): HTMLButtonElement {
   const b = document.createElement('button')
   b.type = 'button'

@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkDacl, currentUserSid, daclOf, ensurePrivateDir } from '../../extensions/browser/private-dir.ts'
+import { checkDacl, currentUserSid, daclOf, ensurePrivateDir } from '../../src/core/private-dir.ts'
 
 test('private dir: the SDDL check (pure)', () => {
   const me = 'S-1-5-21-1-2-3-1001'
@@ -46,7 +46,7 @@ test('private dir: <home>/browser and keys/ end protected, owner only, outside t
 })
 
 test('private dir: the async warm-up reaches the same state and the launch-time check then spawns nothing', async () => {
-  const { ensurePrivateDirAsync, resetPrivateDirMemory, warmPrivateDirs } = await import('../../extensions/browser/private-dir.ts')
+  const { ensurePrivateDirAsync, resetPrivateDirMemory, warmPrivateDirs } = await import('../../src/core/private-dir.ts')
   resetPrivateDirMemory()
   const home = mkdtempSync(join(tmpdir(), 'tether-warm-'))
   try {

@@ -11,7 +11,7 @@ import type { Target } from '../../../extensions/regency/model.ts'
 import type { Tier } from '../../../extensions/regency/renderer/layout-rules.ts'
 import type { RegencyPane } from '../../../extensions/regency/renderer/pane.ts'
 import type { SystemViewHost } from '../../../extensions/regency/renderer/system-view.ts'
-import { RegencyToast } from '../../../extensions/regency/renderer/toast.ts'
+import { showToast, toastSnapshot, type ToastHandle } from '../../../app/renderer/toast.ts'
 import { inUseRefusal, systemModelOf, type SystemAuthorInput, type SystemModel, type SystemProcInput } from '../../../extensions/regency/system-rules.ts'
 import type { RemoteProc, RemoteUse } from '../../../src/remote/projection.ts'
 import type { OpName } from '../../../src/remote/scopes.ts'
@@ -63,7 +63,7 @@ interface Doing { target: string; text: string }
 
 export class ManageUi {
   private readonly d: ManageUiDeps
-  private readonly toast = new RegencyToast()
+  private toast: ToastHandle | undefined
   /** The acts on their way, by the row's target (`desk:x`, `pane:y`): their row says "fazendo…" until the answer. */
   private readonly doing = new Map<string, Doing>()
   /** Why the last rename was refused (the pane only knows it was). */
@@ -84,7 +84,7 @@ export class ManageUi {
     watchFocus()
   }
 
-  dispose(): void { this.creator.dispose(); this.newProc.close(false); this.toast.dispose() }
+  dispose(): void { this.creator.dispose(); this.newProc.close(false); this.toast?.dismiss() }
 
   /** Whether any act shows: a device that may manage something, with the house's tree. */
   get active(): boolean {
@@ -343,13 +343,12 @@ export class ManageUi {
   say(text: string): void {
     const pane = this.d.pane()
     if (!pane) return
-    if (this.toast.element.parentElement !== pane.element) pane.element.append(this.toast.element)
-    this.toast.show(text)
+    this.toast = showToast({ text })
   }
 
   /** What a test reads: the notice and the rows on their way. */
   snapshot(): { notice: string | undefined; doing: string[] } {
-    return { notice: this.toast.shown?.text, doing: [...this.doing.keys()] }
+    return { notice: toastSnapshot()?.text, doing: [...this.doing.keys()] }
   }
 
   /** After each paint: the rows of the acts on their way say so (the pane drew them again without it). */

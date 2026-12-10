@@ -94,7 +94,14 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
 
 async function createShell(page: Page, cwd: string): Promise<void> {
   const before = await page.locator('.tether-tab').count()
-  await page.click('#btn-new')
+  // The toolbar re-plans on animation frames after a resize: let three pass. When the bar folds "Novo painel…" away on a
+  // narrow window (d58dbe54), the same command is in the ☰ menu.
+  await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => r())))))
+  if (await page.locator('#btn-new').isVisible()) await page.click('#btn-new')
+  else {
+    await page.click('#btn-menu')
+    await page.click('#app-menu li[data-command="pane.new"]')
+  }
   await page.waitForSelector('#dlg-new[open]')
   await page.fill('#dlg-new .ch-path-input', cwd)
   await page.click('#dlg-new .ch-item[data-id=\"powershell\"]')
@@ -985,8 +992,8 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
     assert.equal(await attr(page, '.status-bar', 'role'), 'group')
     assert.equal(await attr(page, '.status-bar', 'aria-label'), 'Barra de status')
     assert.equal(await attr(page, '#drawer-pill', 'aria-pressed'), 'true')
-    // Every control without text carries a name.
-    assert.deepEqual(await probe<string[]>(page, `return [...document.querySelectorAll('button')].filter(b => !b.textContent.trim() && !b.getAttribute('aria-label') && !b.getAttribute('aria-labelledby')).map(b => b.id || b.className)`), [], 'every icon-only button has an aria-label')
+    // Every rendered control without text carries a name (hidden ones get their text when they show).
+    assert.deepEqual(await probe<string[]>(page, `return [...document.querySelectorAll('button')].filter(b => b.getClientRects().length && !b.textContent.trim() && !b.getAttribute('aria-label') && !b.getAttribute('aria-labelledby')).map(b => b.id || b.className)`), [], 'every icon-only button has an aria-label')
 
     // ---- Tab order: bar -> capsule (the pill, then the active tab) -> right side ----
     await page.locator('#btn-sessions').focus()
@@ -995,13 +1002,16 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
     const statusIcons = await page.locator('#status-area button.status-btn').count()
     // The system desks' pills (the browser extension's "Browser") sit right after the Drawer's, each a Tab stop.
     const sysPills = await page.locator('#desk-switch .seg.sys').count()
-    for (let i = 0; i < 4 + sysPills + statusIcons; i++) { await press(page, 'Tab'); stops.push(await focusId(page)) }
+    for (let i = 0; i < 7 + sysPills + statusIcons; i++) { await press(page, 'Tab'); stops.push(await focusId(page)) }
     assert.equal(stops[0], '#btn-drawer')
     for (let i = 0; i < sysPills; i++) assert.equal(stops[1 + i], 'button.seg.gav.sys', `system pill ${i + 1} is a Tab stop: ${JSON.stringify(stops)}`)
     assert.match(stops[1 + sysPills]!, /^div\.seg\.on$/, `the active capsule tab is a Tab stop: ${JSON.stringify(stops)}`)
     assert.equal(stops[2 + sysPills], 'button.seg.desk-add', 'the capsule plus button (new desk) is the next stop')
-    for (let i = 0; i < statusIcons; i++) assert.equal(stops[3 + sysPills + i], 'button.ib.status-btn', `status icon ${i + 1} is a Tab stop: ${JSON.stringify(stops)}`)
-    assert.equal(stops[3 + sysPills + statusIcons], '#conn')
+    assert.equal(stops[3 + sysPills], 'button.seg.desk-options', 'the desk options button follows the plus')
+    assert.equal(stops[4 + sysPills], '#ss-open', 'the session search (magnifier) is next')
+    assert.equal(stops[5 + sysPills], '#btn-bell', 'the bell is next')
+    for (let i = 0; i < statusIcons; i++) assert.equal(stops[6 + sysPills + i], 'button.ib.status-btn', `status icon ${i + 1} is a Tab stop: ${JSON.stringify(stops)}`)
+    assert.equal(stops[6 + sysPills + statusIcons], '#conn')
 
     // ---- Theme menu: keys and focus return ----
     await page.locator('#btn-theme').focus()
@@ -1063,6 +1073,13 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
     await page.waitForFunction(id => window.__tether.activeDesk() === id, order[1]!)
     await sleep(300)
 
+    // The pick swaps the picked desk into the slot of the least recently used visible one; with pills of equal width that
+    // moves nobody. Use the first visible desk (not the active one), so the LRU victim is a later slot and the others slide.
+    const firstVisible = await probe<string>(page, `return document.querySelector('#desk-switch .seg[data-desk]').dataset.desk`)
+    await page.locator(`#desk-switch .seg[data-desk="${firstVisible}"]`).click()
+    await page.waitForFunction(id => window.__tether.activeDesk() === id, firstVisible)
+    await sleep(300)
+
     // The "+N": Down opens, Home/End/arrows, Esc returns; Enter picks and the FLIP runs (not under reduced motion).
     const more = '#desk-switch .desk-more'
     await probe(page, `window.__flip = 0; const o = Element.prototype.animate; Element.prototype.animate = function (k, opt) { if (Array.isArray(k) && k.some(f => f.transform && f.transform !== 'none')) window.__flip++; return o.call(this, k, opt) }`)
@@ -1105,6 +1122,12 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
     await sleep(500)
     assert.equal(await probe(page, `return window.__flip`), 0, 'no FLIP under prefers-reduced-motion')
     await page.emulateMedia({ reducedMotion: null })
+    // Back to the first desk (the only one with a pane; #btn-new is hidden on an empty desk), so the picks above do not
+    // leak into the next sections.
+    const homeDesk = (await page.evaluate(() => window.__tether.desks()))[0]!.id
+    await page.evaluate(id => window.__tether.switchDesk(id), homeDesk)
+    await page.waitForFunction(id => window.__tether.activeDesk() === id, homeDesk)
+    await sleep(300)
     // The ring is visible on a focused capsule tab.
     await page.locator('#desk-switch .seg.on').focus()
     await press(page, 'ArrowRight')
@@ -1116,7 +1139,7 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
     for (let i = 0; i < 10; i++) await createShell(page, root)
     await page.waitForFunction(() => { const m = document.querySelector('.desk-layer:not(.inactive) .dv-tabs-and-actions-container .tab-more') as unknown as { hidden: boolean } | null; return !!m && !m.hidden })
     await sleep(400)
-    const tmore = '.desk-layer:not(.inactive) .dv-tabs-and-actions-container .tab-more'
+    const tmore = '.desk-layer:not(.inactive) .dv-tabs-and-actions-container .tab-more:not(.tab-sleep)'
     assert.equal(await attr(page, tmore, 'aria-haspopup'), 'menu')
     assert.equal(await attr(page, tmore, 'aria-expanded'), 'false')
     assert.match((await attr(page, tmore, 'aria-label')) ?? '', /abas? escondidas?/)

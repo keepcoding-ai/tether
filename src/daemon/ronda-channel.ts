@@ -210,8 +210,12 @@ export function screenKey(text: string): string {
     .replace(/\s+/g, '')
 }
 
-/** Whether the screen shows exactly the dialog `confirm` describes (every fragment present). */
+/**
+ * Whether the screen shows exactly the dialog `confirm` describes (every fragment present). Letter case is ignored: the
+ * agent restyles its labels between versions (Claude Code 2.1.341 writes "enter to confirm" where 2.1.322 wrote
+ * "Enter to confirm"); the words and the selected option still decide.
+ */
 export function showsConfirm(screen: string, confirm: ChannelConfirm): boolean {
-  const key = screenKey(screen)
-  return confirm.screen.every(f => key.includes(screenKey(f)))
+  const key = screenKey(screen).toLowerCase()
+  return confirm.screen.every(f => key.includes(screenKey(f).toLowerCase()))
 }

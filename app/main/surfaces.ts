@@ -184,7 +184,9 @@ export class SurfaceManager {
     this.place(r)
     wc.on('destroyed', () => this.destroy(r))
     // The person's press on the page she holds gives it the keyboard (an embedded child window does not take it by itself).
-    wc.on('input-event', (_e, input) => { if (!r.destroyed && focusOnPress(input.type, r.visibility, r.shieldOn)) this.focusPage(r) })
+    // `before-mouse-event`, not `input-event`: the latter sees only the main frame's widget, so a press on a field inside a frame
+    // of another site (its own process and widget, as login forms often are) left the keyboard on the app's interface.
+    wc.on('before-mouse-event', (_e, input) => { if (!r.destroyed && focusOnPress(input.type, r.visibility, r.shieldOn)) this.focusPage(r) })
     try {
       // A debugger command sent before the first navigation may never answer: the page starts blank.
       await wc.loadURL('about:blank')

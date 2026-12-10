@@ -1,7 +1,7 @@
 // The toolbar's tab search (app/renderer/session-search-rules.ts), pure: matching, ranking, selection.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { moveSelection, searchTabs, type SearchTab } from '../../app/renderer/session-search-rules.ts'
+import { activationOf, endedLabel, moveSelection, searchTabs, SEARCH_LIMIT, type SearchTab } from '../../app/renderer/session-search-rules.ts'
 
 const S: SearchTab[] = [
   { id: 'a1b2c3', title: 'budget-management' },
@@ -75,5 +75,47 @@ describe('searchTabs: any kind of tab', () => {
   test('screens and empty tabs are found by title or id', () => {
     assert.equal(searchTabs('extens', T)[0]!.id, 'extensions')
     assert.equal(searchTabs('empty', T)[0]!.id, 'empty:7')
+  })
+})
+
+describe('ended sessions (listed only)', () => {
+  const live: SearchTab[] = Array.from({ length: 14 }, (_, i) => ({ id: `live${i}`, title: `projeto ${i}` }))
+  const gone: SearchTab = { id: 'zz9900', title: 'projeto antigo', ended: true, listOnly: true }
+
+  test('an ended row ranks below every live tab, even with a better score', () => {
+    const r = searchTabs('projeto antigo', [gone, { id: 'x1', title: 'a projeto b antigo' }])
+    assert.deepEqual(r.map(h => h.id), ['x1', 'zz9900'])
+  })
+  test('ended rows never push a live tab out of the limit', () => {
+    const r = searchTabs('projeto', [gone, ...live])
+    assert.equal(r.length, SEARCH_LIMIT)
+    assert.ok(r.every(h => h.id.startsWith('live')))
+  })
+  test('ended rows fill the room the live ones leave, matching by label and id prefix', () => {
+    const r = searchTabs('zz99', [gone, { id: 'live', title: 'zz99 viva' }])
+    assert.deepEqual(r.map(h => h.id), ['live', 'zz9900'])
+    assert.equal(searchTabs('antigo', [gone])[0]!.id, 'zz9900')
+  })
+  test('the hit carries the marks; a live tab carries none', () => {
+    const [a, b] = searchTabs('projeto', [{ id: 'op', title: 'projeto aberto', ended: true }, gone])
+    assert.equal(a!.ended, true)
+    assert.equal(a!.listOnly, undefined)
+    assert.equal(b!.listOnly, true)
+  })
+  test('an open pane of an ended slot keeps its place among the live ones', () => {
+    const r = searchTabs('projeto', [{ id: 'op', title: 'projeto aberto', ended: true }, { id: 'l2', title: 'projeto vivo' }])
+    assert.equal(r[0]!.id, 'op')
+  })
+  test('activation: a listed-only row shows the id and never jumps; others jump', () => {
+    const hits = searchTabs('projeto', [gone, { id: 'op', title: 'projeto aberto', ended: true }])
+    const byId = Object.fromEntries(hits.map(h => [h.id, h]))
+    assert.equal(activationOf(byId.zz9900!), 'show-id')
+    assert.equal(activationOf(byId.op!), 'jump')
+  })
+  test('endedLabel: name > title > last seen > folder', () => {
+    assert.equal(endedLabel({ name: 'N', title: 'T', cwd: '/a/pasta' }, 'L'), 'N')
+    assert.equal(endedLabel({ title: 'T', cwd: '/a/pasta' }, 'L'), 'T')
+    assert.equal(endedLabel({ cwd: '/a/pasta' }, 'L'), 'L')
+    assert.equal(endedLabel({ cwd: '/a/pasta' }, undefined), 'pasta')
   })
 })

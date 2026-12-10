@@ -4,7 +4,8 @@ import { after, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createAppLog, LOG_MAX_BYTES } from '../../app/main/app-log.ts'
+import { EventEmitter } from 'node:events'
+import { createAppLog, installStdioGuard, LOG_MAX_BYTES } from '../../app/main/app-log.ts'
 import { Executor } from '../../src/exec/executor.ts'
 import { tempDirs } from './tmp.helpers.ts'
 
@@ -57,5 +58,47 @@ describe('app log', () => {
     })
     assert.match(readFileSync(path, 'utf8'), /before the exit\n$/)
     assert.equal(readFileSync(path, 'utf8').split('\n').length, 2, 'written once')
+  })
+
+  test('console.error throwing EPIPE does not throw out of the log and the line still reaches the file', async () => {
+    const path = join(tmp.make(), 'tether-app.log')
+    const orig = console.error
+    console.error = () => { throw Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }) }
+    try {
+      const log = createAppLog(path, ex, { pid: 7 })
+      assert.doesNotThrow(() => { log('x') })
+      await log.flush()
+    } finally { console.error = orig }
+    assert.match(readFileSync(path, 'utf8'), / \[7\] x\n/)
+  })
+
+  test('a console whose write throws EPIPE does not throw and the line still reaches the file', async () => {
+    const path = join(tmp.make(), 'tether-app.log')
+    let calls = 0
+    const consoleError = (): void => { calls++; throw Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }) }
+    const log = createAppLog(path, ex, { pid: 7, consoleError })
+    assert.doesNotThrow(() => { log('one'); log('two') })
+    await log.flush()
+    const text = readFileSync(path, 'utf8')
+    assert.match(text, / \[7\] one\n/)
+    assert.match(text, / \[7\] two\n/)
+    assert.match(text, /stderr fechado \(.*EPIPE/)
+    assert.equal(calls, 1, 'after the first EPIPE the console is not written again')
+  })
+
+  test('installStdioGuard swallows EPIPE on the stream, logs once and stops console writes; other errors still surface', async () => {
+    const path = join(tmp.make(), 'tether-app.log')
+    const written: string[] = []
+    const log = createAppLog(path, ex, { pid: 8, consoleError: m => { written.push(m) } })
+    const stream = new EventEmitter()
+    installStdioGuard(log, [stream as unknown as NodeJS.WriteStream])
+    assert.doesNotThrow(() => { stream.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })); stream.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })) })
+    log('after')
+    await log.flush()
+    const text = readFileSync(path, 'utf8')
+    assert.equal(text.split('stderr fechado').length, 2, 'one line about the closed pipe')
+    assert.match(text, / after\n/)
+    assert.deepEqual(written, [])
+    assert.throws(() => stream.emit('error', Object.assign(new Error('boom'), { code: 'EIO' })), /boom/)
   })
 })

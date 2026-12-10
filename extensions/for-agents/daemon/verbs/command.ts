@@ -8,7 +8,7 @@ import type { VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import type { ScreenRead } from '../../../../src/daemon/protocol.ts'
 import type { DeliveryClaim } from '../../../../src/daemon/door/types.ts'
 import { CLAUDE_CONDUCTOR_ID } from '../../../conductor-claude/conductor.ts'
-import { readClaudeScreen } from '../../../conductor-claude/screen.ts'
+import { readClaudeText, shapeOf } from '../../../conductor-claude/screen.ts'
 import type { Proven } from '../../conductor-api.ts'
 import { createScreenReaders, historyString, screenString } from '../../screen/index.ts'
 import { conductorFor } from './common.ts'
@@ -28,6 +28,10 @@ interface Waiting {
   ret: boolean
   /** What held it at the last look, in words (said to the owner if it is given up). */
   heldBy?: string
+  /** The draft hold was already written to the log (once per hold, not once per poll). */
+  draftLogged?: boolean
+  /** The reason last written to the log (once per reason, not once per poll); undefined when it ran or none was written. */
+  holdLogged?: string
 }
 
 /** A raw read as text, through a throwaway terminal (the incremental reader of the context ignores `since`). */
@@ -46,17 +50,28 @@ export async function runCommand(deps: VerbDeps, owner: string, paneId: string, 
   return c.command!(buildContext(deps as ContextDeps, owner, target), name, args)
 }
 
+/** The subagents hold, in words that say who the tether thinks runs, where it read that and when it was seen. */
+function backgroundHold(paneId: string, agents: { id: string; seenAt: string }[] | undefined): string {
+  if (!agents?.length) return 'subagentes em background'
+  return `subagentes em background: ${agents.map((a) => `${a.id}, pelo marcador slots/${paneId}.bg.${a.id} do hook SubagentStart, visto ${a.seenAt}`).join('; ')}`
+}
+
 /** The command goes to a Claude pane: only there is the box read, and its text judged, before typing. */
 function isClaudePane(paneId: string, deps: VerbDeps): boolean {
   try { return conductorFor(targetOf(deps, paneId), 'command').id === CLAUDE_CONDUCTOR_ID } catch { return false }
 }
 
 /** The text in the pane's box now ('' = empty); undefined when it cannot be read (the conductor then judges by itself). */
-async function boxTextOf(deps: VerbDeps, owner: string, paneId: string): Promise<string | undefined> {
+async function boxTextOf(deps: VerbDeps, owner: string, paneId: string, why?: { note?: string }): Promise<string | undefined> {
   try {
     const target = targetOf(deps, paneId)
     const t = await buildContext(deps as ContextDeps, owner, target).screen()
-    return readClaudeScreen(t.screen, t.ghost).boxText
+    const text = readClaudeText(t).boxText
+    // What a log line may say about the draft (never its text): its length, the ghost cells flagged on the screen, the outline.
+    const rows = t.rowText ?? t.screen
+    const ghost = t.rowText ? t.rowGhost : t.ghost
+    if (why && text) why.note = `rascunho de ${text.length} caractere(s) na caixa; ${ghost?.filter((g) => g).length ?? 0} linha(s) ghost; ${shapeOf(rows.map((l) => l.replace(/\s+$/, '')), t.cols)}`
+    return text
   } catch { return undefined }
 }
 
@@ -144,11 +159,20 @@ export class PendingCommands {
         const busy = slot.turn === 'busy' && !(delegating && next.owner === paneId)
         // On a Claude pane the tether's own leftover in the box does not hold (the conductor clears it); a draft of the person does.
         const claude = isClaudePane(paneId, deps)
-        next.heldBy = busy ? (delegating ? 'subagentes em background' : 'turno busy')
+        next.heldBy = busy ? (delegating ? backgroundHold(paneId, slot.backgroundAgents) : 'turno busy')
           : deps.gate.check(paneId, next.owner) !== undefined ? 'pessoa na guia'
             : !deps.api.delivery.quiet(paneId, claude ? { ignoreDirty: true } : undefined) ? 'avisos do tether na caixa' : undefined
-        if (next.heldBy === undefined && claude && !deps.api.delivery.boxDirty(paneId) && (await boxTextOf(deps, next.owner, paneId))) next.heldBy = 'rascunho na caixa'
-        if (next.heldBy !== undefined) continue
+        const draft: { note?: string } = {}
+        if (next.heldBy === undefined && claude && !deps.api.delivery.boxDirty(paneId) && (await boxTextOf(deps, next.owner, paneId, draft))) {
+          next.heldBy = 'rascunho na caixa'
+          if (!next.draftLogged) { next.draftLogged = true; deps.api.log(`comando ${next.name} de ${paneId} retido: ${draft.note ?? 'rascunho na caixa'} — próximo passo: read_screen ${paneId}`) }
+        } else if (next.heldBy !== 'rascunho na caixa') next.draftLogged = false
+        if (next.heldBy !== undefined) {
+          // Any engine: the log says why a command waits, once per reason (the 'rascunho' line above already says it for a Claude box).
+          if (next.heldBy !== 'rascunho na caixa' && next.holdLogged !== next.heldBy) { next.holdLogged = next.heldBy; deps.api.log(`comando ${next.name} de ${paneId} retido: ${next.heldBy} — próximo passo: read_screen ${paneId}`) }
+          continue
+        }
+        if (next.holdLogged !== undefined) deps.api.log(`comando ${next.name} de ${paneId} liberado: vai ser digitado`)
         list.shift()
         if (next.ret) await this.fireWithReturn(deps, paneId, next, claude)
         else {

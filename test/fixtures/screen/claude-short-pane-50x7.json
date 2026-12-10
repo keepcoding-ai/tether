@@ -1,0 +1,71 @@
+[
+ {
+  "label": "ghost-suggestion",
+  "cols": 50,
+  "rows": 7,
+  "screen": [
+   "● Pronto. Posso seguir com a opção 1 (acordar     ",
+   "  primeiro)?                                      ",
+   "",
+   "✻ Cooked for 1s · done 2:59",
+   "",
+   "──────────────────────────────────────────────────",
+   "❯ sim, pode seguir com a opção 1"
+  ],
+  "ghost": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   true
+  ]
+ },
+ {
+  "label": "empty-after-turn",
+  "cols": 50,
+  "rows": 7,
+  "screen": [
+   "                                                  ",
+   "  Qual você quer, 1 ou 2?                         ",
+   "",
+   "✻ Churned for 5s · done 2:58",
+   "",
+   "──────────────────────────────────────────────────",
+   "❯ "
+  ],
+  "ghost": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   false
+  ]
+ },
+ {
+  "label": "boot-placeholder",
+  "cols": 50,
+  "rows": 7,
+  "screen": [
+   " ▐▛███▛█   Sonnet 5.5 with low effort",
+   "▝▜██████▀  Claude Ultra",
+   " ▝▝   ▝▝   C:\\atrium\\.tmp\\sonda-unreadable\\wo…    ",
+   "",
+   "",
+   "──────────────────────────────────────────────────",
+   "❯ Try \"write a test for <filepath>\""
+  ],
+  "ghost": [
+   false,
+   false,
+   false,
+   false,
+   false,
+   false,
+   true
+  ]
+ }
+]

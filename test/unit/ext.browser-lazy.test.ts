@@ -160,6 +160,35 @@ test('wake pipe: the answer comes once the process is up and its endpoint writte
   assert.notEqual(wakePipeOf(endpoint), wakePipeOf(join(home, 'other', 'endpoint.json')))
 })
 
+test('wake pipe: an app relaunched while the old one still holds the pipe takes it over once the old one leaves', async () => {
+  // "Reiniciar o app" starts the next instance before the old one exits: its listen meets the old pipe (EADDRINUSE). The agents'
+  // MCP commands, started before the relaunch, keep asking the same pipe; they must be answered once the old app is gone.
+  const home = mkdtempSync(join(tmpdir(), 'tether-wake-relaunch-'))
+  const endpoint = join(home, 'browser', 'endpoint.json')
+  mkdirSync(join(home, 'browser'), { recursive: true })
+  const { writeFileSync } = await import('node:fs')
+  writeFileSync(endpoint, JSON.stringify({ v: 1, port: 1, pid: process.pid, instance: 'x' }))
+  const logs: string[] = []
+  const old = serveWake(endpoint, async () => process.pid, { log: m => logs.push(`old: ${m}`), endpointWaitMs: 300, pollMs: 10 })
+  let next: ReturnType<typeof serveWake> | undefined
+  try {
+    await new Promise(r => setTimeout(r, 50))
+    assert.equal(await requestWake(endpoint, 2000), true, 'the old app answers')
+    const brought: number[] = []
+    next = serveWake(endpoint, async () => { brought.push(1); return process.pid }, { log: m => logs.push(`next: ${m}`), endpointWaitMs: 300, pollMs: 10 })
+    await new Promise(r => setTimeout(r, 100))
+    old.close()
+    let ok = false
+    const end = Date.now() + 5000
+    while (!ok && Date.now() < end) {
+      ok = await requestWake(endpoint, 1000)
+      if (!ok) await new Promise(r => setTimeout(r, 100))
+    }
+    assert.equal(ok, true, `the relaunched app answers the wake once the old one left (logs: ${logs.join(' | ')})`)
+    assert.ok(brought.length >= 1, 'the relaunched app brought the browser up')
+  } finally { old.close(); next?.close(); rmSync(home, { recursive: true, force: true }) }
+})
+
 // ---- process-host.ts against a stand-in process ----
 
 type Handler = (...args: unknown[]) => unknown

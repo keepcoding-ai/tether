@@ -221,7 +221,7 @@ test('joinItems: a live agent with no pane goes to "Sem mesa" after the drawer a
   ], new Set(), 'desk-1')
   assert.deepEqual(items.map(i => [i.value, i.group, i.detail]), [
     ['s2', 'Nesta mesa · obra', undefined], ['s5', 'Gaveta e blocos', undefined],
-    ['l1', 'Sem mesa', 'sem mesa'], ['l2', 'Sem mesa', 'sem mesa'], ['s4', 'Parados', 'parado'],
+    ['l2', 'Sem mesa', 'sem mesa'], ['l1', 'Sem mesa', 'sem mesa'], ['s4', 'Parados', 'parado'],
   ])
 })
 
@@ -259,9 +259,9 @@ test('agent rows carry the engine: the join list from the pane\'s kind, the memb
 test('agent rows carry the emblem the reader gives, and none when it gives none', () => {
   const deploy = { name: 'Deploy', color: 'teal', icon: 'rocket-launch' } as const
   const reader = (id: string) => (id === 's2' || id === 'a' ? deploy : undefined)
-  const join = joinItems([agent('s1', 'conferente', 'desk-1'), agent('s2', 'bancada', 'desk-1')], new Set(), 'desk-1', reader)
-  assert.equal('emblem' in join[0]!, false)
-  assert.deepEqual(join[1]!.emblem, deploy)
+  const join = joinItems([agent('s1', 'zelador', 'desk-1'), agent('s2', 'bancada', 'desk-1')], new Set(), 'desk-1', reader)
+  assert.deepEqual(join[0]!.emblem, deploy)
+  assert.equal('emblem' in join[1]!, false)
   assert.equal('emblem' in joinItems([agent('s2', 'bancada', 'desk-1')], new Set(), 'desk-1')[0]!, false, 'no reader: no emblem')
   const m = (id: string, name: string): MemberInfo => ({ id, name, muted: false, since: '', by: 'user', alive: true, path: 'inside' })
   const rows = memberItems([m('a', 'Atrium'), m('c', 'conferente')], 'a', 'remove', reader)

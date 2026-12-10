@@ -1,11 +1,13 @@
 // The Claude conductor (C1), unit: the screens of the sonda of 21/11 (Claude Code 2.1.330) through `detect`, and the acts against a fake
 // context that records what is written (the gate's side is the daemon's, proven in the E2E). No process, no daemon, no LLM.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { claudeConductor, sendPlan, submitLine, SUBMIT_TIMING, type Submitted } from '../../extensions/conductor-claude/conductor.ts'
 import { manifest } from '../../extensions/conductor-claude/daemon.ts'
-import { readClaudeScreen } from '../../extensions/conductor-claude/screen.ts'
+import { echoGap, readClaudeScreen, sameLine } from '../../extensions/conductor-claude/screen.ts'
 import type { ConductorContext, ScreenText } from '../../extensions/for-agents/conductor-api.ts'
+import { createScreenReaders } from '../../extensions/for-agents/screen/index.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 
 const RULE = '─'.repeat(112)
@@ -44,6 +46,7 @@ const R100 = '─'.repeat(100)
 const HEAD337 = [' ▐▛███▛█   Claude Code v2.1.337', '▝▜██████▀  Opus 5.5 with low effort · Claude Ultra', ' ▝▝   ▝▝   ~\\work\\bench', '', '']
 const FOOT = '  ⏵⏵ auto mode on (shift+tab to cycle)                                ctrl+y to paste deleted text'
 const box337 = (...inner: string[]): string[] => [...HEAD337, R100, ...inner, R100, FOOT]
+const R57 = '─'.repeat(57)
 const LONG = 'Use the Bash tool to run exactly this command and then report the full output back to me word by word please thanks a lot'
 
 describe('conductor-claude: the screens of the sonda', () => {
@@ -129,6 +132,29 @@ describe('conductor-claude: the screens of the sonda', () => {
     assert.deepEqual(readClaudeScreen(nbsp('❯\u00a0/compact keep it')), { kind: 'idle', boxText: '/compact keep it' }, "the NBSP is the mark, not the text")
     const prose = [...HEAD337, '──── a line of prose with dashes', '❯ hi', R100, FOOT]
     assert.equal(readClaudeScreen(prose).kind, 'unknown', 'a row that only starts with dashes is not a titled rule')
+  })
+
+  test('boxText at 57 columns: a long path ending a row is not a word split hard (Claude Code 2.1.339, the not-echoed of 08/12)', () => {
+    // Captured headless (node-pty + the vendored xterm, rows unjoined as the conductor reads them) from Claude Code 2.1.339 at
+    // 57 columns, the box 53 wide, after a bracketed paste of the line. Claude wraps like wrap-ansi with `hard`: a word longer
+    // than the row is split where it stands (x1) or moved down first when that saves a break (x5); a word that fits moves down.
+    const at57 = (...box: string[]): string[] => [...HEAD337, R57, ...box, R57, '  ⏵⏵ auto mode on (shift+tab to cycle)']
+    const x1 = '/compact Also retain the information in C:/atrium/mind/effort/on/tether-desempenho-da-telaa/acordar.md. Keep the milestones and the decisions.'
+    const split = at57(
+      '❯\u00a0/compact Also retain the information in C:/atrium/min  ',
+      '  d/effort/on/tether-desempenho-da-telaa/acordar.md.     ',
+      '  Keep the milestones and the decisions.')
+    assert.deepEqual(readClaudeScreen(split), { kind: 'idle', boxText: x1 }, 'the row under the split path is not full: "Keep" moved down and took a space')
+    const x5 = '/compact Also retain the information in C:/atrium/mind/effort/on/tether-desempenho-da-telaaaaaa/acordar.md. Keep the milestones and the decisions.'
+    const moved = at57(
+      '❯\u00a0/compact Also retain the information in',
+      '  C:/atrium/mind/effort/on/tether-desempenho-da-telaaaa  ',
+      '  aa/acordar.md. Keep the milestones and the decisions.')
+    assert.deepEqual(readClaudeScreen(moved), { kind: 'idle', boxText: x5 }, 'the long path moved down whole took a space; its hard split (a full row) is glued')
+    // A full row whose last word ends at the edge, then a long word, reads as a split: the echo forgives that space, and only it.
+    assert.equal(sameLine('see C:/a/very/long/pathC:/b', 'see C:/a/very/long/path C:/b'), true)
+    assert.equal(sameLine('see C:/a\nC:/b', 'see C:/a C:/b'), false, 'a newline is not a wrap')
+    assert.equal(sameLine(undefined, 'x'), false)
   })
 
   test('boxText: a suggestion shown faint after the mark is an empty box; a typed draft is the text', () => {
@@ -285,6 +311,175 @@ describe('conductor-claude: the acts', () => {
     assert.deepEqual(sim.writes, [`${PS}${line}${PE}`, '\r'])
   })
 
+  test('an unreadable box says why: the failed check and the outline of the screen, with no text in it', async () => {
+    const rule = '─'.repeat(50)
+    const screen = ['segredo do usuario', '', rule, '  sem a marca de prompt', '', rule, '  ⏵⏵ auto mode on']
+    const seen = readClaudeScreen(screen, undefined, 50)
+    assert.equal(seen.boxText, undefined)
+    assert.deepEqual(seen.unreadable, { code: 'rule-without-prompt', shape: '50x7; rules@[2,5]; prompt@[]; tail=o_RI_RI' })
+    assert.doesNotMatch(JSON.stringify(seen.unreadable), /segredo|prompt de|auto mode/)
+    assert.equal(readClaudeScreen(['hello'], undefined, 50).unreadable?.code, 'no-rule')
+    assert.equal(readClaudeScreen(['❯ x', 'y'], undefined, 50).unreadable?.code, 'prompt-without-top-rule')
+    assert.equal(readClaudeScreen([rule, '❯ x', 'fora', rule], undefined, 50).unreadable?.code, 'row-not-indented')
+    assert.equal(readClaudeScreen(['', ''], undefined, 50).unreadable?.code, 'blank-screen')
+    assert.equal(readClaudeScreen([rule, '❯', rule], undefined, 50).unreadable, undefined)
+    // The log line of the submit carries it; the reason of the result stays `unreadable`.
+    const { ctx, logs } = (() => { const f = fakeCtx([IDLE]); const logs: string[] = []; f.ctx.log = (m) => { logs.push(m) }; return { ctx: f.ctx, logs } })()
+    ctx.screen = async (): Promise<ScreenText> => ({ screen, history: [], cols: 50, rows: 7, end: 0 })
+    assert.deepEqual(await submitLine(ctx, 'oi', FAST), { submitted: false, reason: 'unreadable', dirty: false })
+    assert.deepEqual(logs, ['submit: não enviado (unreadable: rule-without-prompt; 50x7; rules@[2,5]; prompt@[]; tail=o_RI_RI) — próximo passo: read_screen desta guia'])
+  })
+
+  test('submitLine at 57 columns: a compact line with a long path is echoed and goes (was `not-echoed` with the box clean)', async () => {
+    // The box after the paste is the capture of Claude Code 2.1.339 at 57 columns (see the boxText test of the same day).
+    const line = '/compact Also retain the information in C:/atrium/mind/effort/on/tether-desempenho-da-telaa/acordar.md. Keep the milestones and the decisions.'
+    const rows = ['❯\u00a0/compact Also retain the information in C:/atrium/min  ', '  d/effort/on/tether-desempenho-da-telaa/acordar.md.     ', '  Keep the milestones and the decisions.']
+    let box: string[] = ['❯\u00a0']
+    const writes: string[] = []
+    const { ctx } = fakeCtx([IDLE])
+    ctx.screen = async (): Promise<ScreenText> => ({ screen: [...HEAD337, R57, ...box, R57, '  ⏵⏵ auto mode on (shift+tab to cycle)'], history: [], cols: 57, rows: 30, end: 0 })
+    ctx.write = async (chunks) => {
+      for (const { data } of chunks) {
+        writes.push(data)
+        if (data === `${PS}${line}${PE}`) box = rows
+        else if (data === '\r' || data.startsWith(CLR)) box = ['❯\u00a0']
+      }
+    }
+    assert.deepEqual(await submitLine(ctx, line, FAST), { submitted: true })
+    assert.deepEqual(writes, [`${PS}${line}${PE}`, '\r'])
+  })
+
+  test('submitLine at 47 columns: the space after a full row opens the next row unseen; the word that wrapped for it is not a newline (was `not-echoed` with 361 = 361, 662188b9 of 09/12)', async () => {
+    // Capture of Claude Code 2.1.341 at 47x30 (node-pty + the vendored xterm, one line per screen row): Claude wraps like
+    // wrap-ansi with `trim: false` and trims when it draws, so after the full 6th row the space takes a column of the 7th row
+    // (36 seen) and the next word, which the eye says fits, went down. The old reading put a newline there: 361 = 361, not same.
+    const [shot] = JSON.parse(readFileSync(new URL('../fixtures/screen/claude-lead-space-47x30.json', import.meta.url), 'utf8')) as { cols: number; rows: number; line: string; screen: string[]; ghost: boolean[] }[]
+    const line = shot!.line
+    assert.equal(line.length, 361)
+    const seen = readClaudeScreen(shot!.screen, shot!.ghost, shot!.cols)
+    assert.equal(seen.boxText, line, 'the box reads the pasted line, with no newline')
+    const prompt = shot!.screen.findIndex((r) => r.startsWith('❯'))
+    const bottom = shot!.screen.findIndex((r, j) => j > prompt && r.startsWith('─'))
+    const empty = shot!.screen.flatMap((r, j) => (j === prompt ? ['❯\u00a0'] : j > prompt && j < bottom ? [] : [r]))
+    let shown = empty
+    const writes: string[] = []
+    const logs: string[] = []
+    const { ctx } = fakeCtx([IDLE])
+    ctx.log = (m) => { logs.push(m) }
+    ctx.screen = async (): Promise<ScreenText> => ({ screen: shown, ghost: shown.map(() => false), history: [], cols: 47, rows: 30, end: 0 })
+    ctx.write = async (chunks) => {
+      for (const { data } of chunks) {
+        writes.push(data)
+        if (data === `${PS}${line}${PE}`) shown = shot!.screen
+        else if (data === '\r' || data.startsWith(CLR)) shown = empty
+      }
+    }
+    assert.deepEqual(await submitLine(ctx, line, FAST), { submitted: true }, logs.join('\n'))
+    assert.deepEqual(writes, [`${PS}${line}${PE}`, '\r'])
+  })
+
+  test('echoGap: the failed check of the echo and where, as positions and char classes, never the text', () => {
+    assert.equal(echoGap('abc def', 'abc def'), undefined)
+    assert.equal(echoGap(undefined, 'x'), 'caixa ilegível')
+    assert.equal(echoGap('abc\ndef', 'abc def'), 'quebra de linha na caixa @[3] onde a linha tem espaço (dobra lida como quebra)')
+    assert.equal(echoGap('abc', 'abc def'), 'comprimento difere (3 de 7): primeira diferença @3 (fim por espaço)')
+    assert.equal(echoGap('abç dxf', 'abc def'), 'conteúdo difere em 2 posição(ões) @[2,5]; a primeira: letra por ascii')
+    assert.equal(echoGap('xy', 'abc def', 2), 'caixa cortada (2 linha(s) acima): o fim visível não é o fim da linha')
+    for (const g of [echoGap('segredo\nx', 'segredo x'), echoGap('segredo', 'segredo y')]) assert.doesNotMatch(g!, /segredo/)
+  })
+
+  test('submitLine in a short pane: a cut box (`↑ N more`, no `❯` row) shows the line by its tail, and the Enter goes (was `not-echoed`)', async () => {
+    // Capture of Claude Code 2.1.340 at 49x14: the boot screen (empty box) and the box after the paste (its tail only).
+    const shots = JSON.parse(readFileSync(new URL('../fixtures/screen/claude-box-cut-49x14.json', import.meta.url), 'utf8')) as { label: string; cols: number; rows: number; screen: string[]; ghost: boolean[] }[]
+    const boot = shots.find((x) => x.label === 'boot')!
+    const cut = shots.find((x) => x.label === 'L1')!
+    assert.deepEqual(readClaudeScreen(cut.screen, cut.ghost).kind, 'idle')
+    const line = '/compact Also retain the information in C:/atrium/.tmp/context-tether-god.md. Read mind/effort/on/mesa-tether/wake.md in full on waking.'
+    let shown = boot
+    const writes: string[] = []
+    const { ctx } = fakeCtx([IDLE])
+    ctx.screen = async (): Promise<ScreenText> => ({ screen: shown.screen, history: [], cols: shown.cols, rows: shown.rows, end: 0, ghost: shown.ghost } as ScreenText)
+    ctx.write = async (chunks) => {
+      for (const { data } of chunks) {
+        writes.push(data)
+        if (data.startsWith(PS)) shown = cut
+        else if (data === '\r') shown = boot
+      }
+    }
+    assert.deepEqual(await submitLine(ctx, line, FAST), { submitted: true })
+    assert.deepEqual(writes, [`${PS}${line}${PE}`, '\r'])
+  })
+
+  test('submitLine at 47 columns through the real reader: a full row Claude pads to the last column wraps the next one (isWrapped), and the rule glued to the `❯` row is still the top of the box (was `no-rule`, sonda 2.1.341 of 09/12)', async () => {
+    // Capture of Claude Code 2.1.341 at 47x30, one line per screen row with the isWrapped flag of each (the box text ciphered).
+    // Claude fills its rows to the last column, so the row after a full one (the top rule, the `❯` row, the bottom rule) is
+    // marked wrapped; the joined reading glued `─…─❯ …` and `─…─  ⏵⏵ …` and the box was not found.
+    const shots = JSON.parse(readFileSync(new URL('../fixtures/screen/claude-wrapped-rule-47x30.json', import.meta.url), 'utf8')) as { label: string; cols: number; rows: number; line: string; screen: string[]; wrapped: boolean[] }[]
+    // The bytes that rebuild the rows and their flags: a row the next one continues is padded to the last column, no line feed.
+    const bytesOf = (rows: readonly string[], wrapped: readonly boolean[], cols: number): string =>
+      rows.map((r, j) => (j === rows.length - 1 ? r : wrapped[j + 1] ? r + ' '.repeat(Math.max(0, cols - [...r].length)) : `${r}\r\n`)).join('')
+    // The screen as the conductor gets it: the readers of the context (screen/readers.ts, default options), fed those bytes.
+    const read = async (rows: readonly string[], wrapped: readonly boolean[], cols: number, h: number): Promise<ScreenText> => {
+      const data = bytesOf(rows, wrapped, cols)
+      return createScreenReaders().read('p1', () => ({ data, cols, rows: h, start: 0, end: data.length, reset: false }))
+    }
+    for (const shot of shots) {
+      const prompt = shot.screen.findIndex((r) => r.startsWith('❯'))
+      const bottom = shot.screen.findIndex((r, j) => j > prompt && r.startsWith('─'))
+      assert.ok(shot.wrapped[prompt] && shot.wrapped[bottom + 1], `${shot.label}: the \`❯\` row and the footer are wrapped rows`)
+      const keep = (j: number): boolean => j <= prompt || j >= bottom
+      const full = await read(shot.screen, shot.wrapped, shot.cols, shot.rows)
+      const empty = await read(shot.screen.flatMap((r, j) => (j === prompt ? ['❯\u00a0'] : keep(j) ? [r] : [])), shot.wrapped.filter((_, j) => keep(j)), shot.cols, shot.rows)
+      let shown = empty
+      const writes: string[] = []
+      const logs: string[] = []
+      const { ctx } = fakeCtx([IDLE])
+      ctx.log = (m) => { logs.push(m) }
+      ctx.screen = async (): Promise<ScreenText> => shown
+      ctx.write = async (chunks) => {
+        for (const { data } of chunks) {
+          writes.push(data)
+          if (data === `${PS}${shot.line}${PE}`) shown = full
+          else if (data === '\r' || data.startsWith(CLR)) shown = empty
+        }
+      }
+      assert.deepEqual(await submitLine(ctx, shot.line, FAST), { submitted: true }, `${shot.label}\n${logs.join('\n')}`)
+      assert.deepEqual(writes, [`${PS}${shot.line}${PE}`, '\r'], shot.label)
+    }
+  })
+
+  test('the box above a list of background agents is found: the list under it pushes the bottom rule past the last 8 rows (was `unreadable`)', () => {
+    // Capture of Claude Code 2.1.340 at 120x30: 8 background subagents and 9 shells; under the box the footer, a blank row,
+    // `● main`, five agent rows and `↓ 3 more`; the box shows a faint suggestion (ghost), which is not typed text.
+    const [shot] = JSON.parse(readFileSync(new URL('../fixtures/screen/claude-bg-tasks-120x30.json', import.meta.url), 'utf8')) as { cols: number; rows: number; screen: string[]; ghost: boolean[] }[]
+    assert.deepEqual(readClaudeScreen(shot!.screen, shot!.ghost), { kind: 'idle', boxText: '' })
+  })
+
+  test('a box cut at the bottom of a short pane (no bottom rule, no footer) is found and reads empty (was `unreadable`)', () => {
+    // Capture of Claude Code 2.1.340 at 50x7 and 50x6 with --dangerously-skip-permissions: the screen ends on the `❯` row,
+    // under the top rule; Claude draws neither the bottom rule nor the footer. The `❯` row is a faint suggestion, the dim
+    // placeholder `Try "…"`, or empty: none of it is typed text.
+    for (const name of ['claude-short-pane-50x7.json', 'claude-short-pane-50x6.json']) {
+      const shots = JSON.parse(readFileSync(new URL(`../fixtures/screen/${name}`, import.meta.url), 'utf8')) as { label: string; screen: string[]; ghost: boolean[] }[]
+      for (const s of shots) assert.deepEqual(readClaudeScreen(s.screen, s.ghost), { kind: 'idle', boxText: '' }, `${name} ${s.label}`)
+    }
+  })
+
+  test('a `❯` glued to the end of the top or bottom rule is not a prompt: the box still reads empty (real a8cafadb, 50x29)', () => {
+    for (const name of ['claude-titled-rule-arrow-50x29.json',
+      'claude-rule-arrow-variants-50x29.json']) {
+      const shots = JSON.parse(readFileSync(new URL(`../fixtures/screen/${name}`, import.meta.url), 'utf8')) as { label: string; screen: string[]; ghost: boolean[] }[]
+      for (const s of shots) assert.equal(readClaudeScreen(s.screen, s.ghost).boxText, '', `${name} ${s.label}`)
+    }
+  })
+
+  test('the box of a real atrium-god screen (shells and agents under it, 50x31) reads empty (was `unknown`, /compact `unreadable`)', () => {
+    // The tether's read-screen of a live pane, text only (no cell attributes), the trailing spaces cut: the rules show 30 wide.
+    // Under the box come the model line, the footer and the list of shells and agents, so the bottom rule is past the last 8 rows.
+    const [shot] = JSON.parse(readFileSync(new URL('../fixtures/screen/claude-atrium-god-shells-50x31.json', import.meta.url), 'utf8')) as { screen: string[]; ghost: boolean[] }[]
+    assert.equal(readClaudeScreen(shot!.screen, shot!.ghost).boxText, '')
+  })
+
   test('submit: a leftover of the tether in the box is cleared first, one row per Ctrl+E Ctrl+U; never Ctrl+C or Esc', async () => {
     const f = boxSim({ box: 'old\nleftover' })
     assert.deepEqual(await submitLine(f.ctx, '/compact', FAST), { submitted: true })
@@ -298,6 +493,17 @@ describe('conductor-claude: the acts', () => {
     assert.deepEqual(await submitLine(f.ctx, line, FAST), { submitted: true })
     assert.deepEqual(f.writes, [`${PS}${line}${PE}`, '\r', CLR, CLR, `${PS}${line}${PE}`, '\r'])
     assert.equal(f.box(), '')
+  })
+
+  test('submit: not-echoed logs the cause as lengths, ghost rows and shape, never the box text', async () => {
+    const rule = '─'.repeat(50)
+    const logs: string[] = []
+    const f = fakeCtx([IDLE])
+    f.ctx.log = (m) => { logs.push(m) }
+    f.ctx.screen = async (): Promise<ScreenText> => ({ screen: [rule, '❯ sugestao-escondida', rule], ghost: [false, true, false], history: [], cols: 50, rows: 3, end: 0 })
+    assert.deepEqual(await submitLine(f.ctx, 'abcdefgh', FAST), { submitted: false, reason: 'not-echoed', dirty: false })
+    assert.deepEqual(logs, ['submit: não enviado (not-echoed: caixa com 0 caractere(s) depois da colagem, esperados 8; comprimento difere (0 de 8): primeira diferença @0 (fim por ascii); 1 linha(s) ghost; 50x3; rules@[0,2]; prompt@[1]; tail=RPR) — próximo passo: read_screen desta guia'])
+    assert.doesNotMatch(logs.join(), /sugestao/)
   })
 
   test('submit: the box never shows the line -> unsent, no Enter, blind clears queued behind the paste', async () => {

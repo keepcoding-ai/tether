@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { claudeSkills, parseFrontmatter, soulSkills, systemPromptSkills, SOUL_SHARED_FOLDERS_ENV } from '../../src/agents/skills.ts'
+import { claudeSkills, parseFrontmatter, soulSkills, systemPromptSkills, SKILLS_INLINE_MAX, SOUL_SHARED_FOLDERS_ENV } from '../../src/agents/skills.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
 import { createExecutor } from '../../src/exec/executor.ts'
 import { loadSkills, skillsVersion } from '../../src/exec/ops-agents.ts'
@@ -67,7 +67,11 @@ test('soul: a shared folder appended to SOUL_CLI_SHARED_FOLDERS, args untouched'
 test('fallback: the skills text with the agent system prompt flag', async () => {
   const out = await systemPromptSkills('--append-system-prompt').inject(plan(), bundleOf(mkdtempSync(join(tmpdir(), 'h-'))))
   assert.equal(out.args.at(-2), '--append-system-prompt')
-  assert.match(out.args.at(-1)!, /<skill name="todo">/)
+  // The whole library is above SKILLS_INLINE_MAX (a command line has 32767 characters on Windows): an index that points at each SKILL.md.
+  assert.match(out.args.at(-1)!, /- todo: [^\n]+\n  instruções: [^\n]+\/todo\/SKILL\.md/)
+  assert.ok(out.args.at(-1)!.length <= SKILLS_INLINE_MAX)
+  const small = await systemPromptSkills('--append-system-prompt').inject(plan(), { ...bundleOf(mkdtempSync(join(tmpdir(), 'h-'))), skills: [{ name: 'todo', description: 'd', dir: '.', text: '---\nname: todo\n---\nfaça\n' }] })
+  assert.match(small.args.at(-1)!, /<skill name="todo">\nfaça\n<\/skill>/)
 })
 
 test('middleware: shells and agents without skills are untouched', async () => {

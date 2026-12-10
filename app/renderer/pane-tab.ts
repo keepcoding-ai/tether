@@ -3,7 +3,8 @@
 // rules of `.tether-tab` in styles.css, door/door.css and peek.css.
 //
 // Order: `.kind` · the person's emblem or the agent's letter · `.text` · `.ext-emblems` (door/tab-emblem-rules.ts fills it) ·
-// `.attn` · the marks · the state's dot · the fixed tab's pin · the ×. Every write skips an unchanged value (see the rules).
+// `.attn` · the marks · the state's dot · the fixed tab's pin · the "⋯" · the ×. The "⋯" (the pane's menu) shows only on an
+// accordion's bar, on hover (styles.css `.gv-vertical`, `.gv-horizontal`): a tab has its menu on the right-click and the strip. Every write skips an unchanged value (see the rules).
 // Alt+click (the quick view) is main.ts's, one listener for every tab.
 import type { ITabRenderer, TabPartInitParameters } from 'dockview-core'
 import { createAfarMark } from './afar-mark.ts'
@@ -31,6 +32,8 @@ export interface PaneTabHost {
 }
 
 const SAVING_TIP = 'Gravando…'
+/** The title of an accordion bar's "⋯". */
+export const TAB_MENU_LABEL = 'Menu do painel'
 
 /** The accessible name of a state without a tooltip of its own. */
 const STATUS_NAME: Record<PaneTabStatus, string> = {
@@ -130,6 +133,7 @@ export class PaneTab implements ITabRenderer {
   private readonly dot = sign('dot')
   private readonly pin = sign('tab-fixed', 'push-pin')
   private readonly closeButton = document.createElement('button')
+  private readonly menuButton = document.createElement('button')
   private readonly marks = new Map<string, MarkView>()
   /** The favicon, made by the first view that has one, and the address that did not load. */
   private image: HTMLImageElement | undefined
@@ -153,6 +157,18 @@ export class PaneTab implements ITabRenderer {
     this.closeButton.addEventListener('pointerdown', ev => ev.stopPropagation())
     this.closeButton.addEventListener('click', ev => { ev.stopPropagation(); this.life.close(id => host.close(id)) })
     this.seal.addEventListener('click', () => { if (this.id !== undefined) host.activateSeals(this.id) })
+    this.menuButton.className = 'tab-menu'
+    this.menuButton.type = 'button'
+    this.menuButton.title = TAB_MENU_LABEL
+    this.menuButton.setAttribute('aria-label', TAB_MENU_LABEL)
+    this.menuButton.append(icon('dots-three'))
+    // Pressing the "⋯" neither activates nor drags the bar.
+    this.menuButton.addEventListener('pointerdown', ev => ev.stopPropagation())
+    this.menuButton.addEventListener('click', ev => {
+      ev.stopPropagation()
+      const r = this.menuButton.getBoundingClientRect()
+      if (this.id !== undefined) host.showMenu(this.id, r.left, r.bottom + 2)
+    })
     this.element.addEventListener('dblclick', ev => { if (this.startRename()) { ev.preventDefault(); ev.stopPropagation() } })
     this.life = new TabLife({ mount: pane => this.mount(pane), paint: plan => this.paint(plan) }, pane => host.factsOf(pane))
   }
@@ -293,6 +309,7 @@ export class PaneTab implements ITabRenderer {
   private paintEnd(plan: TabPlan): HTMLElement[] {
     const out: HTMLElement[] = []
     if (plan.fixed) { named(this.pin, plan.fixed.tip); out.push(this.pin) }
+    out.push(this.menuButton)
     if (plan.close) {
       setAttr(this.closeButton, 'title', plan.close.label)
       setAttr(this.closeButton, 'aria-label', plan.close.aria)

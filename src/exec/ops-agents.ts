@@ -176,14 +176,16 @@ function resolveCodexUncached(env: EnvMap, deps: CodexResolveDeps): CodexCommand
   const exists = deps.exists ?? existsSync
   const dirs = (env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean)
   if (platform === 'win32') {
+    // The npm shim wins wherever it sits on PATH, so the choice does not hang on the order of the user's PATH (a standalone
+    // `codex.exe` folder listed first used to win). The standalone exe stays as the fallback.
     for (const dir of dirs) {
       const script = join(dir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js')
       if (exists(join(dir, 'codex.cmd')) && exists(script)) {
         const node = join(dir, 'node.exe')
         return { command: exists(node) ? node : 'node', prefix: [script] }
       }
-      if (exists(join(dir, 'codex.exe'))) return { command: join(dir, 'codex.exe'), prefix: [] }
     }
+    for (const dir of dirs) if (exists(join(dir, 'codex.exe'))) return { command: join(dir, 'codex.exe'), prefix: [] }
     return { command: 'codex', prefix: [] }
   }
   for (const dir of dirs) if (isAbsolute(dir) && exists(join(dir, 'codex'))) return { command: join(dir, 'codex'), prefix: [] }

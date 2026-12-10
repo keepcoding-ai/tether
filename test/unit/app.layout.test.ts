@@ -436,7 +436,7 @@ describe('restore and reconnect never write layout.json (renderer source)', () =
   })
 
   test('layout changes reach scheduleSave only through isPersonChange', () => {
-    assert.match(src, /onLayoutChange: reasons => \{ if \(isPersonChange\(reasons\)\) scheduleSave\(\) \}/)
+    assert.match(src, /onLayoutChange: reasons => \{ if \(isPersonChange\(reasons\)\) scheduleSave\(\); builderPill\?\.schedule\(\) \}/)
   })
 })
 

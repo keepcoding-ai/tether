@@ -7,6 +7,8 @@ import type { ContextMenuEntry, ContextMenuRow, ContextMenuSurface, PaneEmblem }
 import type { DialogAnswer, DialogSpec } from '../../../app/shared/dialog.ts'
 import type { LinkTarget } from '../../../app/shared/links.ts'
 import type { LinkElementOptions } from '../../../app/renderer/link-element.ts'
+import type { OfflineRetry } from '../../../app/renderer/door/ext-requests.ts'
+export type { OfflineRetry }
 import type { ChannelSummary } from '../daemon/requests.ts'
 import type { FileLook, FileView } from '../ipc.ts'
 import type { ChannelMarks, PollOwed } from '../mark-board.ts'
@@ -77,6 +79,11 @@ export interface ChannelHost {
   toast?(spec: { text: string; ms?: number; action?: { label: string; run(): void } }): void
   /** A request to the channels' daemon half (`history`, `members`, `say`...). */
   request<T>(name: string, args?: Record<string, unknown>): Promise<T>
+  /**
+   * The core's retry while tetherd is away (`TetherUi.daemon.retrier`): the view's first read may come before tetherd answers
+   * (the app starting) and is tried again by itself. Absent (the remote): a failed read waits for the person's "Tentar de novo".
+   */
+  retrier?(again: () => void): OfflineRetry
   /** The daemon half's events (`line`, `channel`, `reaction`, `poll`). */
   onEvent<T>(name: string, listener: (ev: T) => void): HostDisposable
   readonly marks: ChannelHostMarks
@@ -173,6 +180,10 @@ export interface HostBarOptions {
   openMenu(x: number, y: number, opener: HTMLElement, rows?: ContextMenuRow[]): void
   /** The bar was drawn again (its buttons are new). */
   onRefresh?(): void
+  /** The menu button the view already has (the box's "+"): the bar builds no "⋯" and leaves it where it is, with its own handlers. */
+  moreButton?: HTMLElement
+  /** The `data-action` of a pin, by its row id (the hook the view's styles and tests know it by). */
+  actions?: Readonly<Record<string, string>>
 }
 
 export interface HostBar {

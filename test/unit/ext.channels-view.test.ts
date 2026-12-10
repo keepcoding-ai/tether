@@ -153,12 +153,12 @@ test('members: the owner first, the state of each, muted marked', () => {
   assert.equal(rows[2]!.state, 'não ouve agora · falas em espera')
   assert.match(rows[2]!.hint!, /^A guia deste agente está com você e ele não recebe falas por dentro\. As falas ficam na fila até a guia ser dada a um agente\.$/)
   assert.equal(rows[0]!.hint, undefined, 'only the route that does not hear carries a hint')
-  const away = memberRows(answer({ members: [member('b2', 'x', { path: 'away', alive: false }), member('t', 'term', { path: 'terminal' })] }))
+  const away = memberRows(answer({ members: [member('b2', 'a-away', { path: 'away', alive: false }), member('t', 'b-term', { path: 'terminal' })] }))
   assert.deepEqual(away.map(r => [r.state, r.tone]), [['parado', 'off'], ['ouve pelo terminal', 'on']])
 })
 
 test('members: a waiting member with no pane gets the no-desk hint; one that hears inside has none', () => {
-  const rows = memberRows(answer({ members: [member('l1', 'solto', { path: 'wait' }), member('l2', 'dentro', { path: 'inside' }), member('d1', 'guia', { path: 'wait' })] }), undefined, id => id.startsWith('l'))
+  const rows = memberRows(answer({ members: [member('l1', 'a-solto', { path: 'wait' }), member('l2', 'b-dentro', { path: 'inside' }), member('d1', 'c-guia', { path: 'wait' })] }), undefined, id => id.startsWith('l'))
   assert.deepEqual(rows.map(r => r.noDesk), [true, true, false])
   assert.equal(rows[0]!.hint, NO_DESK_WAIT_HINT)
   assert.equal(NO_DESK_WAIT_HINT, 'Este agente está sem mesa e não ouve por dentro: as falas ficam em espera e chegam juntas quando ele puder ouvir.')
@@ -216,7 +216,7 @@ test('fold (G7): the narrow strip says how many, who is muted and who does not h
 })
 
 test('fold and header (canais-surdo step 5): the calados count the deafened and those out of the reserved conversation too', () => {
-  const a = answer({ members: [member('a', 'x', { muted: true }), member('b', 'y', { deafened: true }), member('c', 'z', { outside: true }), member('d', 'w')] })
+  const a = answer({ members: [member('a', 'a', { muted: true }), member('b', 'b', { deafened: true }), member('c', 'c', { outside: true }), member('d', 'd')] })
   assert.equal(foldOf(a).muted, 3)
   assert.equal(headerOf(a).mutedCount, 3)
   const rows = memberRows(a)

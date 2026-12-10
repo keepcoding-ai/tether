@@ -10,11 +10,13 @@
 // columns; the text is `cols - 4` wide (the rule is `cols` wide), word-wrapped, a word longer than that split hard. An empty box
 // shows `❯` alone or the dim placeholder `❯ Try "…"`. A real newline and a wrap look alike on the screen: a continuation row is a
 // wrap when its first word could not have fit on the row above, else a newline (a line whose first word could not have fit
-// either reads as a wrap: the screen cannot tell them apart).
+// either reads as a wrap: the screen cannot tell them apart). The wrap is wrap-ansi's `hard` (2.1.339 at 57 columns, 08/12): a
+// word longer than the row is split where it stands, or moved down first when that saves a break; so a split row is full, and
+// a full row whose last word ends at the edge followed by a long word stays ambiguous (`sameLine` forgives that space).
 // A named session (`/rename`, or a title Claude gives it) shows the title on the box's top rule, `───…─── title ─` (06/12): only
 // the top rule takes that form; the bottom rule stays plain. The `❯` is followed by a NO-BREAK SPACE (U+00A0) on the real screen.
 // A text outside those markers is `unknown`: the conductor never guesses. No state, no I/O.
-import type { DetectedCard } from '../for-agents/conductor-api.ts'
+import type { DetectedCard, ScreenText } from '../for-agents/conductor-api.ts'
 
 export type Role = 'yes' | 'always' | 'no'
 
@@ -27,12 +29,29 @@ export interface ParsedOption {
 }
 
 export type Seen =
-  | { kind: 'permission' | 'question' | 'dialog'; card: DetectedCard; options: ParsedOption[]; boxText?: undefined }
-  | { kind: 'busy' | 'idle' | 'interrupted' | 'unknown'; boxText?: string }
+  | { kind: 'permission' | 'question' | 'dialog'; card: DetectedCard; options: ParsedOption[]; boxText?: undefined; boxCut?: undefined; unreadable?: undefined }
+  | { kind: 'busy' | 'idle' | 'interrupted' | 'unknown'; boxText?: string; boxCut?: number; unreadable?: Unreadable }
 
-const RULE = /^\s*─{10,}\s*$/
+/**
+ * Why no prompt box was read (`boxText` undefined): `code` is the check that failed, `shape` the screen's outline with no text in it
+ * (`50x29; rules@[18]; prompt@[19]; tail=…`: one char per row, R rule, P prompt, I indented, _ blank, o other). Safe to log.
+ */
+export interface Unreadable { code: UnreadableCode; shape: string }
+export type UnreadableCode =
+  /** Every row of the screen is blank. */
+  | 'blank-screen'
+  /** No rule on the screen at all. */
+  | 'no-rule'
+  /** A `❯` row, but no rule right above it. */
+  | 'prompt-without-top-rule'
+  /** Rules on the screen, but none with a `❯` row right under it (and none reading `↑ N more`). */
+  | 'rule-without-prompt'
+  /** A top rule found, but a row under it (before any rule) is neither indented nor blank. */
+  | 'row-not-indented'
+
+const RULE = /^\s*─{10,}❯?\s*$/  // a `❯` glued at the end of a rule (50x29 live screen, 09/12) is not a prompt
 /** The box's top rule of a named session: the title rides near its right end (`─────… stacking-input ─`, 2.1.337, 06/12). */
-const TITLED_RULE = /^\s*─{10,} \S.* ─+\s*$/
+const TITLED_RULE = /^\s*─{10,} \S.* ─+❯?\s*$/
 const isTopRule = (l: string): boolean => RULE.test(l) || TITLED_RULE.test(l)
 const OPTION = /^\s*(?:❯\s*)?(\d+)\.\s+(\S.*)$/
 const FOOTER = /esc to cancel|enter to (?:select|confirm)/i
@@ -110,57 +129,86 @@ function cardOf(rows: readonly string[], footer: number): Seen | undefined {
   return { kind, card: { title, text: lines.join('\n'), options: shown }, options }
 }
 
-interface Box { top: number; text: string }
+/** `cut`: the rows hidden above a box a short pane scrolled (its top rule reads `↑ N more`); `text` is then only the tail. */
+interface Box { top: number; text: string; cut?: number }
+const CUT_RULE = /^\s*─+ ↑ (\d+) more ─+\s*$/
 
-/** The prompt box near the bottom: its top rule and its text; undefined when the rows there are not a box. */
-function boxOf(rows: readonly string[], last: number, ghost?: readonly boolean[]): Box | undefined {
-  // The bottom rule is the lowest rule near the end (under it: the footer, a hint, a suggestion list).
-  let bottom = -1
-  for (let i = last; i >= Math.max(0, last - 8); i--) if (RULE.test(rows[i]!)) { bottom = i; break }
-  if (bottom < 1) return undefined
-  // The top rule: the nearest rule above whose next row is the `❯` row; every row between is that row or an indented one.
+/** The prompt box: its top rule and its text; `{ fail }` (the check that failed) when the rows are not a box. */
+function boxOf(rows: readonly string[], last: number, ghost?: readonly boolean[]): Box | { fail: UnreadableCode } {
+  // The top rule: the lowest rule whose next row is the `❯` row. Under the box may come the footer and a long list (background
+  // agents, a suggestion list), so the anchor is the top, not the bottom.
   let top = -1
-  for (let i = bottom - 1; i >= 1; i--) {
-    const row = rows[i]!
-    if (row.startsWith('❯')) {
-      if (isTopRule(rows[i - 1]!)) top = i - 1
-      break
+  let cut: number | undefined
+  for (let i = last; i >= 1; i--) if (rows[i]!.startsWith('❯') && isTopRule(rows[i - 1]!)) { top = i - 1; break }
+  // A short pane shows only the tail of a tall box: no `❯` row, and the top rule says how many rows are above.
+  if (top < 0) {
+    for (let i = last; i >= 0; i--) {
+      const m = CUT_RULE.exec(rows[i]!)
+      if (m) { top = i; cut = Number(m[1]); break }
     }
-    if (!row.startsWith('  ') && !isBlank(row)) break
   }
-  if (top < 0) return undefined
-  const width = rows[bottom]!.trim().length - 4
+  if (top < 0) {
+    const anyRule = rows.some((r) => isTopRule(r))
+    const anyPrompt = rows.some((r) => r.startsWith('❯'))
+    return { fail: anyRule ? 'rule-without-prompt' : anyPrompt ? 'prompt-without-top-rule' : 'no-rule' }
+  }
+  // The bottom rule: the first rule under the top; every row between is the `❯` row or an indented one. A short pane cuts the
+  // box at the bottom (no bottom rule, no footer): the screen ends inside the box, which then runs to the last row.
+  let bottom = -1
+  for (let i = top + 1; i <= last + 1; i++) {
+    if (i > last) { bottom = i; break }
+    const row = rows[i]!
+    if (RULE.test(row)) { bottom = i; break }
+    if (i === top + 1 && cut === undefined) continue
+    if (!row.startsWith('  ') && !isBlank(row)) return { fail: 'row-not-indented' }
+  }
+  const width = (rows[bottom] ?? rows[top]!).trim().length - 4
   const lines = rows.slice(top + 1, bottom).map((r, i) => (i === 0 ? r.replace(/^❯[  ]?/, '') : r.slice(2)))
   let text = lines[0] ?? ''
+  // The columns the row above took before its text: Claude wraps like wrap-ansi with `trim: false` and trims only when it
+  // draws, so the space after a full row opens the next row and takes one column there, unseen (2.1.341 at 47 columns, 09/12).
+  let lead = 0
   for (let i = 1; i < lines.length; i++) {
     const prev = lines[i - 1]!
     const line = lines[i]!
     const head = /^\S*/.exec(line)![0]
     const tail = /\S*$/.exec(prev)![0]
-    if (head !== '' && prev.length + 1 + head.length > width) {
-      // A wrap: one word split hard (its two pieces could not fit one row) is glued; a word that moved down took a space.
-      text += tail.length + head.length > width ? line : ` ${line}`
+    const used = lead + prev.length
+    if (head !== '' && used + 1 + head.length > width) {
+      // A wrap: one word split hard is glued; a word that moved down took a space. A split fills its row to the last column
+      // and its two pieces could not fit one row; a row cut short ended at a space, whatever its last word's length.
+      const split = used >= width && tail.length + head.length > width
+      text += split ? line : ` ${line}`
+      lead = !split && used >= width ? 1 : 0
     } else {
       text += `\n${line}`
+      lead = 0
     }
   }
-  if (lines.length === 1 && PLACEHOLDER.test(text)) text = ''
+  if (lines.length === 1 && cut === undefined && PLACEHOLDER.test(text)) text = ''
   // A suggestion Claude shows faint after the mark is not typed: every row of the box is ghost.
   if (ghost && ghost.length > 0) {
     let all = true
     for (let i = top + 1; i < bottom; i++) if (!isBlank(rows[i]!) && ghost[i] !== true) { all = false; break }
     if (all && text !== '') text = ''
   }
-  return { top, text }
+  return cut === undefined ? { top, text } : { top, text, cut }
+}
+
+/** The outline of the screen for a log line: size, where the rules and `❯` rows are, and a char per row of the last 12. No text. */
+export function shapeOf(rows: readonly string[], cols?: number): string {
+  const at = (f: (r: string) => boolean): string => `[${rows.flatMap((r, i) => (f(r) ? [i] : [])).join(',')}]`
+  const cls = (r: string): string => isBlank(r) ? '_' : isTopRule(r) || CUT_RULE.test(r) ? 'R' : r.startsWith('❯') ? 'P' : r.startsWith('  ') ? 'I' : 'o'
+  return `${cols ?? '?'}x${rows.length}; rules@${at((r) => isTopRule(r) || CUT_RULE.test(r))}; prompt@${at((r) => r.startsWith('❯'))}; tail=${rows.slice(-12).map(cls).join('')}`
 }
 
 /** What the screen shows now. `screen` is `ScreenText.screen`: the rows of the terminal as the person sees them; `ghost` is `ScreenText.ghost`, which
  * marks the box rows whose text is faint or gray (a suggestion, not a draft: the box then reads as empty). */
-export function readClaudeScreen(screen: readonly string[], ghost?: readonly boolean[]): Seen {
+export function readClaudeScreen(screen: readonly string[], ghost?: readonly boolean[], cols?: number): Seen {
   const rows = screen.map((l) => l.replace(/\s+$/, ''))
   let last = rows.length - 1
   while (last >= 0 && isBlank(rows[last]!)) last--
-  if (last < 0) return { kind: 'unknown' }
+  if (last < 0) return { kind: 'unknown', unreadable: { code: 'blank-screen', shape: shapeOf(rows, cols) } }
 
   // A card has its footer on the last line of the screen.
   if (FOOTER.test(rows[last]!)) {
@@ -169,20 +217,76 @@ export function readClaudeScreen(screen: readonly string[], ghost?: readonly boo
   }
 
   // The prompt box: a `❯` row (and its continuation rows) between two full-width rules, near the bottom.
-  const box = boxOf(rows, last, ghost)
+  const found = boxOf(rows, last, ghost)
+  const box = 'fail' in found ? undefined : found
+  const unreadable = (): { unreadable: Unreadable } => ({ unreadable: { code: (found as { fail: UnreadableCode }).fail, shape: shapeOf(rows, cols) } })
   const tail = rows.slice(Math.max(0, last - 5), last + 1)
-  if (tail.some((l) => BUSY.test(l))) return box ? { kind: 'busy', boxText: box.text } : { kind: 'busy' }
-  if (!box) return { kind: 'unknown' }
+  if (tail.some((l) => BUSY.test(l))) return box ? { kind: 'busy', boxText: box.text, ...(box.cut !== undefined ? { boxCut: box.cut } : {}) } : { kind: 'busy', ...unreadable() }
+  if (!box) return { kind: 'unknown', ...unreadable() }
   let above = box.top - 1
   while (above >= 0 && isBlank(rows[above]!)) above--
-  if (above >= 0 && INTERRUPTED.test(rows[above]!)) return { kind: 'interrupted', boxText: box.text }
-  return { kind: 'idle', boxText: box.text }
+  if (above >= 0 && INTERRUPTED.test(rows[above]!)) return { kind: 'interrupted', boxText: box.text, ...(box.cut !== undefined ? { boxCut: box.cut } : {}) }
+  return { kind: 'idle', boxText: box.text, ...(box.cut !== undefined ? { boxCut: box.cut } : {}) }
 }
 
-/** Whether every fragment is on the screen, compared without whitespace (the rule of the core's channel confirmation). */
+/**
+ * What a read screen shows: the reading goes by the rows (`rowText`), not by the wrapped rows joined. Claude lays its rows out
+ * and fills them to the last column, so the terminal marks the row after a full one as wrapped: joined, the top rule sticks to
+ * the `❯` row and the bottom one to the footer, and no box is found (2.1.341 at 47 columns, `no-rule`, 09/12).
+ */
+export function readClaudeText(t: Pick<ScreenText, 'screen' | 'ghost' | 'rowText' | 'rowGhost' | 'cols'>): Seen {
+  return t.rowText ? readClaudeScreen(t.rowText, t.rowGhost, t.cols) : readClaudeScreen(t.screen, t.ghost, t.cols)
+}
+
+/**
+ * Whether the box shows `line` (one line, no newline): equal, or equal but for the spaces, since a full row ending a word
+ * followed by a word longer than the row reads as one word split hard. A box with a newline in it never shows a line.
+ */
+export function sameLine(box: string | undefined, line: string, cut?: number): boolean {
+  // A cut box shows only its tail: it shows the line when the tail, without whitespace, is the end of the line.
+  if (cut !== undefined) {
+    const seen = box?.replace(/\s/g, '') ?? ''
+    return seen !== '' && line.replace(/\s/g, '').endsWith(seen)
+  }
+  if (box === undefined || box.includes('\n')) return false
+  return box === line || box.replace(/ /g, '') === line.replace(/ /g, '')
+}
+
+/** The class of a char for a log line: what kind it is, never the char itself. */
+function classOf(c: string | undefined): string {
+  if (c === undefined) return 'fim'
+  if (c === '\n') return 'quebra'
+  if (/\s/.test(c)) return 'espaço'
+  if (/[A-Za-z0-9]/.test(c)) return 'ascii'
+  if (/\p{L}/u.test(c)) return 'letra'
+  return (c.codePointAt(0) ?? 0) > 0x2e7f ? 'largo' : 'sinal'
+}
+
+/**
+ * Which check of `sameLine` failed, and where, safe to log: positions and char classes, never the text. Undefined when the box
+ * shows the line.
+ */
+export function echoGap(box: string | undefined, line: string, cut?: number): string | undefined {
+  if (sameLine(box, line, cut)) return undefined
+  if (box === undefined) return 'caixa ilegível'
+  if (cut !== undefined) return `caixa cortada (${cut} linha(s) acima): o fim visível não é o fim da linha`
+  const at = (xs: number[]): string => `@[${xs.slice(0, 5).join(',')}${xs.length > 5 ? ',…' : ''}]`
+  const breaks = [...box].flatMap((c, i) => (c === '\n' ? [i] : []))
+  if (breaks.length > 0) {
+    const forSpace = breaks.filter((i) => line[i] === ' ')
+    return `quebra de linha na caixa ${at(breaks)}${forSpace.length === breaks.length ? ' onde a linha tem espaço (dobra lida como quebra)' : ''}`
+  }
+  const first = [...box].findIndex((c, i) => c !== line[i])
+  const p = first < 0 ? box.length : first
+  if (box.length !== line.length) return `comprimento difere (${box.length} de ${line.length}): primeira diferença @${p} (${classOf(box[p])} por ${classOf(line[p])})`
+  const diffs = [...box].flatMap((c, i) => (c !== line[i] ? [i] : []))
+  return `conteúdo difere em ${diffs.length} posição(ões) ${at(diffs)}; a primeira: ${classOf(box[p])} por ${classOf(line[p])}`
+}
+
+/** Whether every fragment is on the screen, compared without whitespace or case (the rule of the core's channel confirmation). */
 export function hasAll(screen: readonly string[], fragments: readonly string[]): boolean {
-  const flat = screen.join('').replace(/\s+/g, '')
-  return fragments.every((f) => flat.includes(f.replace(/\s+/g, '')))
+  const flat = screen.join('').replace(/\s+/g, '').toLowerCase()
+  return fragments.every((f) => flat.includes(f.replace(/\s+/g, '').toLowerCase()))
 }
 
 /** The trust-folder dialog of a folder Claude has not met. */

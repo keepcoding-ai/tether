@@ -13,6 +13,8 @@ import { deskDropZone, DOCKVIEW_USED_EVENT, draggedPanes, dropPlacements, type D
 import { icon } from './icons.ts'
 import { Boards, type BoardsHost } from './boards.ts'
 import { readCollapsedBoards } from './board-rules.ts'
+import { GroupViews } from './group-views.ts'
+import { readGroupViews, type GroupView } from './group-view-rules.ts'
 import { type DeskLayout, emptyDesk, FRAME_COMPONENT, frameInsertion, isLayoutV1, nextFrameId, panelIdsOf } from './layout.ts'
 
 type Side = 'left' | 'right' | 'top' | 'bottom'
@@ -52,6 +54,11 @@ export interface DeskHost {
   onPaneDropped?(id: string): void
   /** The pane is the blank view ("Vazio"): a place kept for what comes next, which gives way to a tab that arrives in its group. */
   isBlankPane?(id: string): boolean
+  /**
+   * Why the pane may not come into this place (a panel pad refuses its own panel: self-pad-rules.ts); undefined when it may.
+   * Asked at every door: a drag over (no drop target shows), a drop, and `refusal` for the moves main.ts runs itself.
+   */
+  refusePane?(id: string): string | undefined
 }
 
 /**
@@ -148,6 +155,17 @@ export function boardAct(dockId: string, groupId: string, act: BoardAct): boolea
   return true
 }
 
+/**
+ * The view of group `groupId` in the frame whose dockview is `dockId` (a strip knows both): tabs or an accordion
+ * (group-views.ts). Found by a walk of the live desks' frames, on a gesture only. `view` undefined only reads it.
+ */
+export function groupView(dockId: string, groupId: string, view?: GroupView): GroupView | undefined {
+  const at = frameOfView(dockId)
+  if (!at) return undefined
+  if (view !== undefined) at.desk.groupViews.set(at.frame.id, groupId, view)
+  return at.desk.groupViews.viewOf(at.frame.id, groupId)
+}
+
 function frameOfView(viewId: string): { desk: Desk; frame: Frame } | undefined {
   for (const desk of liveDesks) {
     for (const frame of desk.frames.values()) if ((frame.dock as DockviewApi | undefined)?.id === viewId) return { desk, frame }
@@ -197,6 +215,8 @@ export class Desk {
   /** The boards (each group's card) collapsed or maximized (boards.ts). */
   readonly boards: Boards
   private boardsQueued = false
+  /** How each group shows its panes: tabs or an accordion (group-views.ts). */
+  readonly groupViews: GroupViews
 
   constructor(container: HTMLElement, host: DeskHost, theme: DockviewTheme) {
     this.container = container
@@ -226,6 +246,7 @@ export class Desk {
       grid: () => gridComponent,
       changed: () => host.onLayoutChange(),
     })
+    this.groupViews = new GroupViews({ frames: () => this.frames.values(), changed: () => host.onLayoutChange() })
     gridComponent.onDidMaximizedChange(() => this.boards.syncMaximized())
     this.grid.onDidAddPanel(() => this.boardsChanged())
     this.grid.onDidRemovePanel(() => this.boardsChanged())
@@ -281,7 +302,10 @@ export class Desk {
     frame.dock.onUnhandledDragOver(e => {
       const data = e.getData()
       const source = data ? frameOfView(data.viewId) : undefined
-      if (source && source.frame !== frame && this.host.paneOptions) e.accept()
+      if (!source || source.frame === frame || !this.host.paneOptions) return
+      // A place that refuses some pane (a panel pad, its own panel) shows no drop target for it.
+      if (this.host.refusePane && this.refusal(draggedPanes(data!.panelId, source.frame.dock.getGroup(data!.groupId)?.panels.map(p => p.id) ?? []))) return
+      e.accept()
     })
     frame.dock.onDidDrop(e => this.dropFromFrame(frame, e))
     // A tab moved into another group of this frame (dockview's own drop, on the content or on the tab bar).
@@ -332,12 +356,22 @@ export class Desk {
     if (blanks.length) arrived.api.setActive()
   }
 
+  /** Why one of `ids` may not come into this place (`DeskHost.refusePane`), for the first one refused; undefined when all may. */
+  refusal(ids: readonly string[]): string | undefined {
+    const refuse = this.host.refusePane
+    if (!refuse) return undefined
+    for (const id of ids) { const why = refuse(id); if (why) return why }
+    return undefined
+  }
+
   /**
    * Moves `ids` (panes of `source.frame`) into the frame `target()` gives, once the drag is over. `placements` says where
    * each lands (undefined: tabs of the frame's active group, or its first group when the frame is empty). `target` runs
    * when the move does, so a frame created for the drop (a desk edge) only exists if the move happens.
    */
   private movePanes(source: { desk: Desk; frame: Frame }, ids: readonly string[], target: () => Frame, placements?: readonly PanePlacement[], edge?: Direction): void {
+    const refused = this.refusal(ids)
+    if (refused) { console.error(`arrastar para ${this.meta.id}: recusado. ${refused}`); return }
     let done = false
     const run = (): void => {
       if (done) return
@@ -404,7 +438,8 @@ export class Desk {
   }
 
   private onPlaceDragOver(ev: DragEvent): void {
-    const zone = this.draggedFromFrame() ? this.zoneAt(ev) : undefined
+    const drag = this.draggedFromFrame()
+    const zone = drag && !this.refusal(drag.ids) ? this.zoneAt(ev) : undefined
     if (!zone) { this.hideDropHint(); return }
     // Claimed: every dockview drop target under the pointer sees the event as used and takes its overlay away.
     const marked = ev as unknown as Record<string, boolean>
@@ -416,7 +451,7 @@ export class Desk {
 
   private onPlaceDrop(ev: DragEvent): void {
     const drag = this.draggedFromFrame()
-    const zone = drag ? this.zoneAt(ev) : undefined
+    const zone = drag && !this.refusal(drag.ids) ? this.zoneAt(ev) : undefined
     this.hideDropHint()
     if (!drag || !zone) return
     ev.preventDefault()
@@ -670,7 +705,7 @@ export class Desk {
   private boardsChanged(): void {
     if (this.boardsQueued) return
     this.boardsQueued = true
-    queueMicrotask(() => { this.boardsQueued = false; this.boards.structureChanged() })
+    queueMicrotask(() => { this.boardsQueued = false; this.boards.structureChanged(); this.groupViews.structureChanged() })
   }
 
   // ---------- persistence ----------
@@ -690,7 +725,8 @@ export class Desk {
     }
     const { maximizedNode: _max, ...grid } = this.grid.toJSON().grid as FrameGridJSON
     const collapsed = this.boards.collapsedKeys()
-    return { ...this.meta, frames: { grid, views }, ...(this.activeFrame ? { activeFrame: this.activeFrame.id } : {}), ...(collapsed ? { collapsed } : {}) }
+    const groupViews = this.groupViews.saved()
+    return { ...this.meta, frames: { grid, views }, ...(this.activeFrame ? { activeFrame: this.activeFrame.id } : {}), ...(collapsed ? { collapsed } : {}), ...(groupViews ? { groupViews } : {}) }
   }
 
   /** Disposes every frame (and their panes: each terminal detaches) and removes the desk's element. */
@@ -730,6 +766,7 @@ export class Desk {
     if (this.host.singleFrame) this.mergeFrames()
     this.activeFrameId = desk.activeFrame && this.frames.has(desk.activeFrame) ? desk.activeFrame : this.frameIds[0]
     this.boards.restore(this.host.singleFrame ? [] : readCollapsedBoards(desk.collapsed))
+    this.groupViews.restore(readGroupViews(desk.groupViews))
   }
 
   /** A desk with one empty frame. */

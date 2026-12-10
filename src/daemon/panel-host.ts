@@ -35,9 +35,22 @@ export interface PanelCallbacks {
   /**
    * The ring no longer covers what this owner already has (a lag that outran it, or another run): `scrollback` is the
    * whole ring. The owner clears its own scrollback and restarts from it. Without this callback the ring goes to
-   * `onData` instead (the owner may then see some text twice).
+   * `onData` instead (the owner may then see some text twice). `size` is the pty's size the host reported (absent from a
+   * host that does not report it).
    */
-  onReset?(scrollback: string): void
+  onReset?(scrollback: string, size?: PtySize): void
+}
+
+/** A pty's grid, as the host reports it. */
+export interface PtySize {
+  cols: number
+  rows: number
+}
+
+/** The size an `attach` reply carries; undefined from a host that predates the field (or sent nonsense). */
+function sizeOf(a: { cols?: number; rows?: number }): PtySize | undefined {
+  const { cols, rows } = a
+  return Number.isInteger(cols) && Number.isInteger(rows) && cols! >= RESIZE_MIN && rows! >= RESIZE_MIN ? { cols: cols!, rows: rows! } : undefined
 }
 
 export interface PanelSpawnOptions extends PanelCallbacks {
@@ -55,6 +68,8 @@ export interface AdoptedPanel {
   epoch: string
   spawnedAt: string
   startedAt: string
+  /** The pty's size right now; undefined from a host that does not report it (the owner then keeps what it had). */
+  size?: PtySize
 }
 
 const RESIZE_MIN = 1
@@ -175,7 +190,7 @@ export class PanelHost {
     sub.lastOff = a.off ?? 0
     sub.resyncing = false
     if (sub.pendingExit) { const e = sub.pendingExit; sub.pendingExit = undefined; this.end(sub, e) }
-    return { handle: this.handle(sub), scrollback: a.scrollback ?? '', off: sub.lastOff, epoch: sub.epoch, spawnedAt: live.spawnedAt, startedAt: live.startedAt }
+    return { handle: this.handle(sub), scrollback: a.scrollback ?? '', off: sub.lastOff, epoch: sub.epoch, spawnedAt: live.spawnedAt, startedAt: live.startedAt, size: sizeOf(a) }
   }
 
   /**
@@ -274,7 +289,7 @@ export class PanelHost {
       const reset = a.epoch !== sub.epoch || text.length !== off - from
       sub.epoch = a.epoch ?? sub.epoch
       sub.lastOff = off
-      if (reset && sub.cb.onReset) sub.cb.onReset(text)
+      if (reset && sub.cb.onReset) sub.cb.onReset(text, sizeOf(a))
       else if (text) sub.cb.onData(text)
     } catch {
       return // the connection closed: onClose ends the pane

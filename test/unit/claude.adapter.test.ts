@@ -177,11 +177,22 @@ describe('claudeAdapter.plan', () => {
     const settings = JSON.parse(readFileSync(join(home, 'claude-settings.json'), 'utf8')) as {
       hooks: Record<string, { matcher?: string; hooks: { command: string }[] }[]>
     }
-    const group = settings.hooks.PostToolUse![0]!
+    const group = settings.hooks.PostToolUse!.find((g) => g.matcher === '*')!
     assert.equal(group.matcher, '*')
     const command = group.hooks[0]!.command
     assert.match(command, /^\{ test -e "\$TETHER_HOME\/slots\/\$TETHER_SLOT_ID\.pause-request\.json" \|\| test -e "\$TETHER_HOME\/slots\/\$TETHER_SLOT_ID\.notices\.jsonl"; \} && node ".*claude-hook\.mjs" PostToolUse \|\| true$/)
     assert.ok(!command.includes('\\'))
+  })
+
+  test('settings file: a TaskStop runs the reporter unguarded, so a killed background subagent loses its marker', async () => {
+    const home = homes.make()
+    await claudeAdapter.plan({ slot, home, extraArgs: [] })
+    const settings = JSON.parse(readFileSync(join(home, 'claude-settings.json'), 'utf8')) as {
+      hooks: Record<string, { matcher?: string; hooks: { command: string }[] }[]>
+    }
+    const group = settings.hooks.PostToolUse!.find((g) => g.matcher === 'TaskStop')
+    assert.ok(group, 'a PostToolUse group matches TaskStop')
+    assert.equal(group.hooks[0]!.command, `node "${HOOK.replace(/\\/g, '/')}" SubagentKill`)
   })
 
   test('settings file is written once and left alone afterwards', async () => {

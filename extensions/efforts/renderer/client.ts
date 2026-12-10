@@ -1,6 +1,7 @@
 // The screen's client of the efforts daemon: one cache of the summaries and the labels, kept live by the events (`effort`,
 // `labels`); the question of an open decision rides in the summary. The cache holds at most MAX_EFFORTS summaries. No timer here.
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import type { OfflineRetry } from '../../../app/renderer/door/ext-requests.ts'
 import type { Label, ScreenSummary } from '../rules.ts'
 import { CODE_BATCH, type CodeState } from './code-rules.ts'
 
@@ -8,6 +9,8 @@ import { CODE_BATCH, type CodeState } from './code-rules.ts'
 export interface EffortsDaemon {
   request<T = unknown>(name: string, args?: unknown): Promise<T>
   onEvent<T = unknown>(name: string, listener: (payload: T) => void): IDisposable
+  /** The core's retry while tetherd is away (`TetherUi.daemon.retrier`); absent, a failed read waits for the person's retry. */
+  retrier?(again: () => void): OfflineRetry
 }
 
 /** The most summaries kept (pages of 500 until then). */
@@ -33,6 +36,8 @@ export class EffortsClient {
   private loading: Promise<void> | undefined
   private done = false
   private failure: string | undefined
+  /** The read at start may come before tetherd answers: it is tried again by itself while the failure is the lack of a connection. */
+  private retry: OfflineRetry | undefined
   // What git said of the efforts in view (kept by id, small). An effort's event makes its entry stale: the old answer stays on
   // the card until the new one comes, so the sign does not blink.
   private readonly codeById = new Map<string, CodeState[]>()
@@ -88,6 +93,8 @@ export class EffortsClient {
   get(id: string): ScreenSummary | undefined { return this.byId.get(id) }
   labels(): readonly Label[] { return this.labelList }
   label(id: string): Label | undefined { return this.labelList.find(l => l.id === id) }
+  /** A retry of a read of this screen while tetherd is away (the core's `retrier`); undefined where the host has none. */
+  retrier(again: () => void): OfflineRetry | undefined { return this.daemon.retrier?.(again) }
   /** The person's own request (any act of the daemon by its name). */
   request<T = unknown>(name: string, args?: unknown): Promise<T> { return this.daemon.request<T>(name, args) }
 
@@ -103,6 +110,7 @@ export class EffortsClient {
       this.daemon.onEvent<{ id: string; summary?: ScreenSummary }>('effort', e => { this.apply(e) }),
       this.daemon.onEvent<{ labels: Label[] }>('labels', e => { this.labelList = e.labels; this.emit({ kind: 'labels' }) }),
     ]
+    this.retry = this.daemon.retrier?.(() => { void this.load() })
     void this.load()
   }
 
@@ -125,8 +133,10 @@ export class EffortsClient {
         for (const id of [...this.byId.keys()]) if (!fresh.has(id) && !this.touched.has(id)) this.byId.delete(id)
         this.failure = undefined
         this.done = true
+        this.retry?.succeeded()
       } catch (e) {
         this.failure = (e as Error).message || 'não foi possível ler as frentes'
+        this.retry?.failed(e)
       } finally {
         this.loading = undefined
       }
@@ -136,6 +146,8 @@ export class EffortsClient {
   }
 
   dispose(): void {
+    this.retry?.dispose()
+    this.retry = undefined
     for (const s of this.subs) s.dispose()
     this.subs = []
     this.listeners.clear()

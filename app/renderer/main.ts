@@ -28,8 +28,9 @@ import { createItemsOf } from './create-items.ts'
 import { Chooser, type ChooserHost, type ChooserSnapshot, type ChooserState } from './chooser.ts'
 import { CommandPalette, type PaletteModeProvider } from './palette.ts'
 import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-open.ts'
+import { SELF_PAD_NEXT, selfPadRefusal } from './self-pad-rules.ts'
 import type { PaletteMode } from './palette-rules.ts'
-import { beginPaneDrag, boardAct, type BoardAct, type Desk, deskHolding, type DeskHost, placeStats, transferFrame, transferPanel } from './desk.ts'
+import { beginPaneDrag, boardAct, type BoardAct, type Desk, deskHolding, type DeskHost, groupView, placeStats, transferFrame, transferPanel } from './desk.ts'
 import { boardStats } from './boards.ts'
 import { DeskSet } from './desk-set.ts'
 import { personBirth, rememberedDesk } from './person-desk-rules.ts'
@@ -70,7 +71,8 @@ import { openPinMenu, setPinMenuHost } from './pin-menu.ts'
 import { menuCatalog, menuTree, stripBySide, type CloseKind, type RowMarks, type TreeStripPin } from './menu-tree.ts'
 import { noteSurface, openQuickActionsScreen } from './surface-catalog.ts'
 import { groupedPaneMenu, groupedTabMenu, withSubmenuBeforeLast, type PaneMenuOps, type TabMenuGroup, type TabMenuOps } from './tab-menu-groups.ts'
-import type { SearchTab } from './session-search-rules.ts'
+import { endedLabel, type SearchTab } from './session-search-rules.ts'
+import { sessionStateOf } from '../../src/daemon/sessions-vocab.ts'
 import { setupSessionSearch, type SessionSearch } from './session-search.ts'
 import { ICON_NAMES, icon, KIND_ICON, type IconName } from './icons.ts'
 import { bindChosenHue, hueOf } from './agent-hue.ts'
@@ -150,7 +152,7 @@ import { ExtensionsPanel, extensionsTab, type ExtensionsHost } from './extension
 import { type EmblemHost, emblemOfPanel, initEmblems, openEmblemMenu, openHueMenu, slotIdentityChanged } from './tab-emblems.ts'
 import { IDENTITY_ICONS, IDENTITY_IDS, IDENTITY_LABELS, identityKinds, withIdentityBlock, type IdentityKind } from './identity-menu-rules.ts'
 import { chosenHueOf, emblemIdOf, emblemParam, planEmblemMigration } from './slot-identity-rules.ts'
-import { identityOf, markOf, rowSeals, slotRowInput } from './agent-identity.ts'
+import { agentRowOf, identityOf, markOf, rowSeals, slotRowInput } from './agent-identity.ts'
 import { tabListAttention, tabListRowOf } from './agent-row-rules.ts'
 import { letterOf } from './agent-identity-rules.ts'
 import { extensionRows } from './extensions-list.ts'
@@ -735,7 +737,7 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => 
           close: () => { sidebars?.toggle(scope.padId, false) },
         } } : {
           // A desk's or the drawer's strip: the board's pins (collapse, maximize; boards.ts).
-          board: { act: (dockId, groupId, act) => { boardAct(dockId, groupId, act) }, peek: boardPeek },
+          board: { act: (dockId, groupId, act) => { boardAct(dockId, groupId, act) }, peek: boardPeek, view: (dockId, groupId, view) => groupView(dockId, groupId, view) },
         }),
       }),
       createWatermarkComponent: () => {
@@ -767,6 +769,8 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => 
     focusKind: () => scope === 'drawer' ? 'drawer' : scope instanceof FramesPad ? (focusedPad === scope ? 'keyboard' : 'none') : 'foco',
     paneOptions: panel => paneTypes.optionsOf(panel),
     isBlankPane: id => empties.get(id)?.blank === true,
+    // A panel pad never takes its own panel in (it would leave every desk).
+    ...(scope instanceof FramesPad && scope.panelId !== undefined ? { refusePane: (id: string) => selfPadRefusal(id, scope) } : {}),
     // A tab dragged here from another frame: the focused frame is where it landed (a pad's, or the desks'), and the keyboard follows it.
     onPaneDropped: id => {
       if (scope instanceof FramesPad) setFocusedPad(scope)
@@ -792,6 +796,11 @@ function setupDock(): void {
     sleepMenu: (entries, x, y, wake, opener) => showContextMenu(x, y, [{ heading: 'Mesas hibernadas' }, ...entries.map(e => ({ id: dynamicRowId('desk.wake', e.id), dynamic: true, icon: 'sun' as const, label: `Despertar ${e.name}`, run: () => wake(e.id) }))], opener),
     overflowMenu: (entries, x, y, pick, opener) => showContextMenu(x, y, entries.map(e => ({ id: dynamicRowId('desk.go', e.id), dynamic: true, icon: 'cards' as const, label: e.attention > 0 ? `${e.name} (${e.attention})` : e.name, ...overflowSealsTrail(e.seals), run: () => pick(e.id) })), opener),
     hint: position => shortcutHint(`desk.go.${position}`),
+    owner: (slotId, name) => {
+      const s = slots.get(slotId)
+      const row = s ? slotRowInput(s, profileExtensionsOf, { ...(name ? { name } : {}), asleep: asleepPanes.has(slotId) }) : undefined
+      return { identity: row ? agentRowOf(row, Date.now()).identity : identityOf({ kind: 'shell', name: name ?? slotId, seed: slotId, emblem: emblemOfPanel(slotId) }), row }
+    },
     move: (id, to) => desks.move(id, to),
     goToPill: id => {
       const target = fixedPills().find(t => t.id === id)
@@ -1939,8 +1948,20 @@ function findPanel(slotId: string): IDockviewPanel | undefined {
  * slot's as its tab shows it) and the extra text its type offers (a browser's URL, a note's or preview's file).
  */
 function searchableTabs(): SearchTab[] {
-  const saved = savedFrameTabs().map(p => ({ id: p.id, title: p.title, extra: p.url ?? p.file }))
-  return [...liveSearchableTabs(), ...saved]
+  const savedPanes = savedFrameTabs()
+  const saved = savedPanes.map(p => ({ id: p.id, title: p.title, extra: p.url ?? p.file }))
+  const live = liveSearchableTabs()
+  return [...live, ...saved, ...endedSearchableTabs(new Set([...live, ...saved].map(t => t.id)))]
+}
+
+/** Ended sessions with no open pane (not in a desk, the drawer, a pad or a saved frame): listed by the search, never opened. */
+function endedSearchableTabs(open: ReadonlySet<string>): SearchTab[] {
+  const out: SearchTab[] = []
+  for (const s of slots.values()) {
+    if (open.has(s.slotId) || sessionStateOf(s) !== 'ended') continue
+    out.push({ id: s.slotId, title: endedLabel(s, agentNames.lastSeen(s.slotId)), ended: true, listOnly: true })
+  }
+  return out
 }
 
 /** The panes kept in pad frames whose view was never mounted (only the saved layout knows them). */
@@ -1978,7 +1999,7 @@ function liveSearchableTabs(): SearchTab[] {
     const type = liveTypeOf(paneTypes, p.id)
     let extra: string | undefined
     try { extra = type?.searchTextOf?.(p.id) ?? type?.fileOf?.(p.id) } catch (err) { console.error('searchTextOf', err) }
-    return { id: p.id, title: slot ? panelTitle(slot) : (p.title ?? ''), extra }
+    return { id: p.id, title: slot ? panelTitle(slot) : (p.title ?? ''), extra, ...(slot && sessionStateOf(slot) === 'ended' ? { ended: true as const } : {}) }
   })
 }
 
@@ -2951,11 +2972,15 @@ function scopeOf(slotId: string): string | undefined {
   return pad ? padScope(pad.padId, pad.deskId ?? pad.panelId) : desks.deskOf(slotId)
 }
 
-/** The frames pads "Mover…" offers: the focusable panel's panel pad (none without one), the current desk's desk pad and the global pad. */
-function movePads(): { id: string; padId: string; name: string; icon: string; desk: Desk | undefined }[] {
+/**
+ * The frames pads "Mover…" offers: the focusable panel's panel pad (none without one, and none when the pane moved is that
+ * panel: a pad never takes its own panel), the current desk's desk pad and the global pad.
+ */
+function movePads(paneId?: string): { id: string; padId: string; name: string; icon: string; desk: Desk | undefined }[] {
   return padRegistry.all().filter(p => p.frames).flatMap(p => {
     const owner = padOwner(p)
     if (!owner) return []
+    if (paneId !== undefined && selfPadRefusal(paneId, { padId: p.id, panelId: owner.panelId, deskId: owner.deskId })) return []
     return [{ id: padScope(p.id, owner.deskId ?? owner.panelId), padId: p.id, name: p.title, icon: p.icon, desk: framePadFor(p.id, owner)?.desk }]
   })
 }
@@ -2966,7 +2991,7 @@ function moveTree(paneId?: string): ScopeModel[] {
     (d?.frameIds ?? []).flatMap(id => { const f = d!.frames.get(id); return f ? [{ id, view: f.dock.toJSON() as unknown as FrameViewJSON }] : [] })
   return buildTree({
     drawer: { frames: framesOf(drawer.desk) },
-    pads: (paneId && deskOnly(paneId) ? [] : movePads()).map(p => ({ id: p.id, name: p.name, icon: p.icon, frames: framesOf(p.desk) })),
+    pads: (paneId && deskOnly(paneId) ? [] : movePads(paneId)).map(p => ({ id: p.id, name: p.name, icon: p.icon, frames: framesOf(p.desk) })),
     desks: [...desks.desks, ...desks.systemDesks].map(d => ({ id: d.id, name: d.name, color: d.color, frames: framesOf(desks.desk(d.id)) })),
     currentDesk: desks.activeDeskId,
     titleOf: id => findPanel(id)?.api.title,
@@ -3033,6 +3058,9 @@ function applyMove(op: MoveOp): void {
   const source = scopeDesk(op.from)
   const target = scopeDesk(op.scope)
   if (!source || !target) throw new Error('A mesa de destino não existe mais.')
+  const entering = op.op === 'pane-beside' || op.op === 'pane-new-frame' ? [op.slotId] : source.frames.get(op.frameId)?.dock.panels.map(p => p.id) ?? []
+  const refused = target.refusal(entering)
+  if (refused) throw new Error(`${refused} ${SELF_PAD_NEXT.gesture}`)
   if (op.op === 'pane-beside' || op.op === 'pane-new-frame') {
     const panel = source.getPanel(op.slotId)
     const srcFrame = source.frameOf(op.slotId)
@@ -4085,6 +4113,12 @@ function rememberAgentBirth(slot: string, birth: LinkBirth): void {
 async function movePaneIntoPad(slotId: string, pad: FramesPad): Promise<boolean> {
   const from = scopeOf(slotId)
   if (!from) return false
+  const refused = pad.desk.refusal([slotId])
+  if (refused) {
+    console.error(`focus --pad: recusado. ${refused}`)
+    void askDialog(fileOpenFailedSituation(`${refused} ${SELF_PAD_NEXT.command}`))
+    return false
+  }
   const scope = padScope(pad.padId, pad.deskId ?? pad.panelId)
   const ref = pad.desk.activePanel
   const frame = ref ? pad.desk.frameOf(ref.id) : undefined
@@ -4249,7 +4283,7 @@ async function sendSetProfile(slot: SlotState, profileId: string | null, name: s
  * `data`: extra `data-*` attributes of the row (the ≡ menu's `data-command`, `data-submenu`). `radio`: a checked row that is a radio.
  */
 /** `dynamic`: a row of a list of live objects (menu-row-ids.ts dynamicRowId); it takes no mark (hide, star, pin). */
-interface MenuItem { id?: string; slot?: string; sameAs?: CoreRowId; dynamic?: boolean; inert?: boolean; icon: IconName; glyph?: string; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; radio?: boolean; data?: Readonly<Record<string, string>>; pin?: MenuPin; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
+interface MenuItem { id?: string; slot?: string; sameAs?: CoreRowId; dynamic?: boolean; inert?: boolean; icon: IconName; glyph?: string; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; radio?: boolean; data?: Readonly<Record<string, string>>; pin?: MenuPin; pinAt?: number; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
 /** A thin line between groups of items. */
 const SEP = 'sep' as const
 /** A line naming what the items under it act on (a pad's title over its items); not an item. */
@@ -4370,9 +4404,10 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   if (emblemSection) {
     const id = emblemSection; emblemSection = undefined
     // The identity block (identity-menu-rules.ts): emblem and colour right after the menu's own rename row (the tab's field,
-    // or a pane type's own rename), else a group of their own before the menu's last one.
+    // or a pane type's own rename), else heading the identity rows (before the peek), else a group of their own before the
+    // menu's last one.
     const block = identityRows(id, { at: () => ({ x, y }), only: ['emblem', 'hue'] })
-    items = withIdentityBlock<MenuEntry>(items, block, SEP, identityKindOfEntry)
+    items = withIdentityBlock<MenuEntry>(items, block, SEP, identityKindOfEntry, e => PANE_MENU_OPS.identityOf(e) === 'peek')
   }
   // The pad's rows fold into one submenu of the root named for the pad (its heading dropped: the submenu's label says it).
   if (padSection) { const id = padSection; padSection = undefined; const sub = padSubmenu(id); if (sub) items = withSubmenuBeforeLast<MenuEntry>(items, sub, SEP, PANE_MENU_OPS.isLast) }
@@ -4817,6 +4852,16 @@ function idOfEntry(e: MenuEntry): string | undefined {
 /** An entry's row as it is (its id, its label, the mark of a derived id), or none for a separator or a heading. */
 function itemOfEntry(e: MenuEntry): MenuItem | undefined {
   return e === SEP || 'heading' in e ? undefined : e
+}
+
+/**
+ * The rows `showTabMenu` shows, as data: the pane's menu with the identity block's emblem and colour in, as the tab's menu
+ * draws them (an extension's bar "⋯" that shows these rows gets the same layout). A manager's menu has its own.
+ */
+function tabMenuData(id: string, opts?: TabMenuOptions): MenuEntry[] {
+  const rows = paneMenuEntries(id, opts)
+  if (opts?.from === 'manager' || rows.length === 0) return rows
+  return withIdentityBlock<MenuEntry>(rows, identityRows(id, { only: ['emblem', 'hue'] }), SEP, identityKindOfEntry, e => PANE_MENU_OPS.identityOf(e) === 'peek')
 }
 
 /** The menu of `paneMenuEntries` at page coordinates; it does not activate the pane (the view that asked keeps its state). */
@@ -5802,6 +5847,11 @@ const commandHost: CommandHost = {
   openFolder: id => { const f = liveTypeOf(paneTypes, id)?.folderOf?.(id); if (f) void window.tether.openPath(f); else if (slots.has(id)) openFolder(id) },
   movePane: id => { void openMove(id) },
   toggleBoard: (id, what) => { actOnBoardOf(id, what === 'collapse' ? 'toggle-collapse' : 'toggle-maximize') },
+  setGroupView: (id, view) => {
+    const frame = deskHolding(id)?.frameOf(id)
+    const panel = frame?.dock.getPanel(id)
+    if (frame && panel) groupView(frame.dock.id, panel.group.id, view)
+  },
   closePane: id => { void closePanel(id) },
   createDesk: side => { createBlankDesk(side) },
   cycleDesk: step => desks.switchTo(cycleDesk(desks.desks.filter(d => !d.asleep || d.id === desks.activeDeskId), desks.isSystem(desks.activeDeskId) ? desks.returnDeskId : desks.activeDeskId, step)),
@@ -6975,7 +7025,7 @@ function activateRendererExtensions(): void {
           else if (opts?.from) showPaneMenu(paneId, x, y, opener, opts)
           else showTabMenu(paneId, x, y, opener)
         },
-        tabMenuEntries: (paneId, opts) => paneMenuEntries(paneId, opts).flatMap((e): ContextMenuEntry[] => e === SEP ? ['sep'] : 'heading' in e ? [] : [e]),
+        tabMenuEntries: (paneId, opts) => tabMenuData(paneId, opts).flatMap((e): ContextMenuEntry[] => e === SEP ? ['sep'] : 'heading' in e ? [] : [e]),
         newPanelDialog: (reference, opts) => { void openNewDialog({ reference, ...(opts?.cwd ? { cwd: opts.cwd } : {}) }) },
         newPanelLabel: NEW_PANEL_LABEL,
         move: paneId => { void openMove(paneId) },

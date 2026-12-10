@@ -3,12 +3,17 @@
 // app closed), and a refusal is said in words, never the code.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { fakeHouse } from '../../remote/web/bench/page/fake.ts'
-import { ChannelAfar } from '../../remote/web/src/channel-afar.ts'
+import '../svg-hook.mjs'
+
 import { STAR_KEPT_TEXT, starRefusal } from '../../remote/web/src/channel-afar-rules.ts'
-import { RemoteHouse, SourceRefused, remoteChannelHost, remoteRegencyHost, type RemoteSource, type TreeAnswer } from '../../remote/web/src/host.ts'
+import type { RemoteSource, TreeAnswer } from '../../remote/web/src/host.ts'
 import type { ActOutcome, Manager } from '../../remote/web/src/manage.ts'
 import { capsOf } from '../../remote/web/src/manage-rules.ts'
+
+// The shared svg hook (test/svg-hook.mjs, imported above) lets the renderer's icons.ts load; the modules below are imported after it ran.
+const { fakeHouse } = await import('../../remote/web/bench/page/fake.ts')
+const { ChannelAfar } = await import('../../remote/web/src/channel-afar.ts')
+const { RemoteHouse, SourceRefused, remoteChannelHost, remoteRegencyHost } = await import('../../remote/web/src/host.ts')
 
 const tick = (ms = 0): Promise<void> => new Promise(done => setTimeout(done, ms))
 const settle = async (): Promise<void> => { for (let i = 0; i < 5; i++) await tick() }
@@ -42,7 +47,9 @@ function fakeManager(channels = true): Fake {
   return { manager, acts, caps, result }
 }
 
-const afarOf = (house: RemoteHouse, f: Fake, said: string[], starWaitMs = 40): ChannelAfar =>
+type House = InstanceType<typeof RemoteHouse>
+type Afar = InstanceType<typeof ChannelAfar>
+const afarOf = (house: House, f: Fake, said: string[], starWaitMs = 40): Afar =>
   new ChannelAfar({ house, manager: f.manager, tier: () => 'desktop', say: t => said.push(t), starWaitMs })
 
 describe('the star is offered only to a device that may', () => {

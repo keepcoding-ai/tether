@@ -93,9 +93,9 @@ test('door marks: a menu row with an unknown icon name draws without an icon and
     await page.waitForSelector('#ctx-menu li')
     const row = page.locator('#ctx-menu li', { hasText: 'Item da sonda (ícone que não existe)' })
     assert.equal(await row.count(), 1, `the row is in the menu (${(await menuLabels(page)).join(' | ')})`)
-    assert.equal(await row.locator('svg').count(), 0, 'no icon is drawn for a name the app does not have')
+    assert.equal(await row.locator(':scope > svg').count(), 0, 'no icon is drawn for a name the app does not have')
     const known = page.locator('#ctx-menu li', { hasText: /^Fechar/ }).first()
-    assert.ok(await known.locator('svg').count() > 0, 'the rows with a valid icon keep theirs')
+    assert.ok(await known.locator(':scope > svg').count() > 0, 'the rows with a valid icon keep theirs')
   })
 })
 
@@ -217,8 +217,8 @@ test('door marks: a hidden desk keeps its owner\'s seal in the "+N" menu, beside
     await page.waitForFunction(() => window.__tether.activeDesk() === 'desk-8')
     await page.evaluate(() => window.__tether.switchDesk('desk-1'))
     await page.waitForFunction(() => window.__tether.activeDesk() === 'desk-1')
-    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setContentSize(900, 700) })
-    await page.waitForFunction(() => document.documentElement.clientWidth <= 920)
+    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setContentSize(560, 700) })
+    await page.waitForFunction(() => document.documentElement.clientWidth <= 580)
     const more = page.locator('#desk-switch .desk-more')
     await more.waitFor({ state: 'visible' })
     const hidden = await page.evaluate(() => {
@@ -258,7 +258,7 @@ test('door marks: a hidden desk keeps its owner\'s seal in the "+N" menu, beside
     const strip = (await page.locator('#desk-switch').boundingBox())!
     const x0 = Math.max(0, Math.min(menu.x, strip.x) - 10)
     const y0 = Math.max(0, strip.y - 6)
-    const x1 = Math.min(900, Math.max(menu.x + menu.width, strip.x + strip.width) + 10)
+    const x1 = Math.min(560, Math.max(menu.x + menu.width, strip.x + strip.width) + 10)
     const shots = 'C:/atrium/.tmp/tether-agents/onda-3/mesa-regencia/capturas/r7'
     mkdirSync(shots, { recursive: true })
     await page.screenshot({ path: join(shots, 'faixa-mais-n-selo.png'), clip: { x: x0, y: y0, width: x1 - x0, height: menu.y + menu.height + 10 - y0 } })

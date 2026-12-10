@@ -135,6 +135,8 @@ export interface ContextMenuItem {
   /** With `checked`: one choice among its siblings (a view, an order), drawn as a radio row. */
   radio?: boolean
   pin?: MenuPin
+  /** Where the row's default pin stands among the surface's pins (smaller first), when the surface orders them itself (a channel's box: Emoji, then Enquete). */
+  pinAt?: number
   /** The gesture that does the same, written on the right of the row ("Ctrl+clique"). */
   hint?: string
   /**
@@ -470,6 +472,12 @@ export interface DeskSeal {
   menuTooltip?: string
   /** 'struck': dashed, dimmed and the label struck through (what it names has ended). Absent: 'solid'. */
   variant?: 'solid' | 'struck'
+  /**
+   * The slot id of the agent the seal stands for (the desk's owner). On the pill the seal is then that agent's emblem or
+   * letter alone, the desk's busy mark on its corner, with an identity card on hover and focus. The "+N" row keeps the
+   * glyph and label.
+   */
+  agent?: string
   /** A click on the seal (absent: the click is the pill's, which shows its desk). It does not show the desk nor start a drag. */
   onActivate?: () => void
 }

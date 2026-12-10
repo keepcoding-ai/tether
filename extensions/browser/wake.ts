@@ -75,7 +75,7 @@ export interface WakeServer { close(): void }
  * The app's side: `bring` has the browser up and returns its pid (undefined: it did not come up). The answer waits for the
  * endpoint of that pid too, so the tool the agent calls next finds the gatekeeper.
  */
-export function serveWake(endpointFile: string, bring: () => Promise<number | undefined>, o: { log(msg: string): void; endpointWaitMs?: number; pollMs?: number }): WakeServer {
+export function serveWake(endpointFile: string, bring: () => Promise<number | undefined>, o: { log(msg: string): void; endpointWaitMs?: number; pollMs?: number; retryMs?: number; retryMaxMs?: number }): WakeServer {
   const path = wakePipeOf(endpointFile)
   const waitEndpoint = async (pid: number): Promise<boolean> => {
     const end = Date.now() + (o.endpointWaitMs ?? ENDPOINT_WAIT_MS)
@@ -100,10 +100,29 @@ export function serveWake(endpointFile: string, bring: () => Promise<number | un
       })()
     })
   })
-  server.on('error', e => o.log(`porta de acordar o navegador não abriu (${(e as Error).message})`))
+  // "Reiniciar o app" starts the next instance before the old one exits, so the pipe may still be the old app's (EADDRINUSE).
+  // The agents' MCP commands keep asking this same pipe: listening is retried until the old app lets it go (one timer at a time,
+  // only while the pipe is taken).
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let delay = o.retryMs ?? 100
+  let told = false
+  const listen = (): void => { retry = undefined; if (!closed) server.listen(path) }
+  server.on('error', e => {
+    if (closed) return
+    if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE') {
+      if (!told) o.log(`porta de acordar o navegador ocupada (outra instância ainda saindo); tentando de novo (${(e as Error).message})`)
+      told = true
+      retry = setTimeout(listen, delay)
+      retry.unref?.()
+      delay = Math.min(delay * 2, o.retryMaxMs ?? 2000)
+      return
+    }
+    o.log(`porta de acordar o navegador não abriu (${(e as Error).message})`)
+  })
+  server.on('listening', () => { if (told) o.log('porta de acordar o navegador aberta') })
   // A socket file left by an app that died is removed first (a Windows pipe goes with its process).
-  void (process.platform === 'win32' ? Promise.resolve() : rm(path, { force: true }).catch(() => {})).then(() => { if (!closed) server.listen(path) })
-  return { close: () => { closed = true; server.close() } }
+  void (process.platform === 'win32' ? Promise.resolve() : rm(path, { force: true }).catch(() => {})).then(listen)
+  return { close: () => { closed = true; if (retry) clearTimeout(retry); server.close() } }
 }
 
 export interface ToolCallGate {

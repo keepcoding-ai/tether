@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import type { ChannelSummary } from '../../extensions/channels/daemon/requests.ts'
 import { applyMention, applyPick, channelChoices, channelSpans, filterChannelOptions, filterMentionOptions, listTrigger, mentionedNames, mentionSpans, mentionToken, mentionTrigger, plain } from '../../extensions/channels/renderer/mentions.ts'
 
-const NAMES = ['claude · conferente', 'soul · bancada', 'codex · conferência']
+const NAMES = ['claude · conferente', 'codex · conferência', 'soul · bancada']
 
 test('the trigger: @ at the start or after whitespace, with the term up to the caret', () => {
   assert.deepEqual(mentionTrigger('@', 1), { start: 0, term: '' })

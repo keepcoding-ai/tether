@@ -349,6 +349,40 @@ describe('lifecycle intent: the boot relaunches what is meant to run', () => {
     rec.close()
   })
 
+  test('8b. a pane adopted from the terminal-pane host that exits right after the adoption is relaunched like at boot; one the user left is not', async () => {
+    const b = bench()
+    await b.boot({ panelHost: true })
+    let rec = await Recorder.connect(b.daemon!.pipe)
+    const crashed = await b.running(rec, 'sess-8b')
+    const left = await b.running(rec, 'sess-8l')
+    const runs = new Map<string, NonNullable<ReturnType<typeof readRun>>>()
+    for (const id of [crashed, left]) {
+      const pid = b.state(id).pid!
+      await waitUntil(() => readRun(b.home, id)?.agentPid === pid, 10_000, `run file of ${id}`)
+      runs.set(id, readRun(b.home, id)!)
+    }
+    rec.close()
+    await b.daemon!.abandon() // a hard death: the hosted panes live on, still meant to run
+    b.daemon = undefined
+    const dead = await deadPid()
+    for (const [id, run] of runs) writeRun(b.home, id, { ...run, pid: dead, startedAt: '2000-01-01T00:00:00.000Z' })
+
+    await b.boot({ panelHost: true })
+    assert.ok(b.state(crashed).pid !== undefined && b.state(left).pid !== undefined, 'both adopted')
+    // A moment after the adoption both agents end: one on its own (no end event: a crash, a kill), one because the user left.
+    b.end(left, 'sess-8l', 'prompt_input_exit')
+    b.exitByItself(left)
+    b.exitByItself(crashed)
+    await waitUntil(() => b.launches(crashed).length === 2, 10_000, 'the adopted pane that died is relaunched')
+    assert.equal(b.launches(crashed)[1]!.resume, 'sess-8b', 'resumed the same session')
+    assert.ok(b.logs.some((l) => l.includes(`slot ${crashed}: relaunching after its adopted run ended (resume sess-8b`)), 'the relaunch is logged')
+    await waitUntil(() => b.state(left).want === 'ended', 10_000, 'the pane the user left is ended')
+    await noLaunchAlive(b, left, 1)
+    rec = await Recorder.connect(b.daemon!.pipe)
+    await rec.client.request({ t: 'stop', slotId: crashed }).catch(() => {})
+    rec.close()
+  })
+
   test(`9. queue: with ${MAX_STARTING + 2} slots meant to run, at most ${MAX_STARTING} are starting at once`, async () => {
     const b = bench()
     await b.boot()
@@ -454,3 +488,32 @@ async function deadPid(): Promise<number> {
   await new Promise((r) => child.once('exit', r))
   return pid
 }
+
+describe('lifecycle intent: a tetherd that stops during its boot relaunch leaves no agent behind', () => {
+  /** Slots running in the terminal-pane host, tetherd stopped (the agents die, the intent stays run, the host lives on), a new
+   *  tetherd boots and relaunches them through the queue, and is stopped before the relaunch settles. */
+  async function rebootThenClose(closeAfter: 'boot' | 'seats'): Promise<void> {
+    const b = bench()
+    await b.boot({ panelHost: true })
+    const rec = await Recorder.connect(b.daemon!.pipe)
+    const ids: string[] = []
+    for (let i = 0; i < MAX_STARTING + 2; i++) ids.push(await b.running(rec, `sess-13-${closeAfter}-${i}`))
+    rec.close()
+    const first = ids.map((id) => b.state(id).pid!)
+    await b.close()
+    await waitUntil(() => first.every((pid) => !pidAlive(pid)), 10_000, 'the first agents are gone')
+
+    await b.boot({ panelHost: true })
+    if (closeAfter === 'seats') {
+      for (let i = 0; i < MAX_STARTING; i++) await waitUntil(() => b.launches(ids[i]).length === 2, 10_000, `relaunch of ${ids[i]}`).catch((e: Error) => { throw new Error(`${e.message}\n${b.logs.join('\n')}`) })
+    }
+    await b.close()
+    await sleep(1_000) // a launch still in flight would land now
+    const relaunched = ids.flatMap((id) => b.launches(id).slice(1))
+    const alive = relaunched.filter((l) => pidAlive(l.pid))
+    assert.deepEqual(alive, [], 'every agent the boot relaunched is gone once tetherd is closed')
+  }
+
+  test('13. closed right after the boot', () => rebootThenClose('boot'))
+  test('14. closed with every seat taken and the rest queued', () => rebootThenClose('seats'))
+})

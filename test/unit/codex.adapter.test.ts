@@ -49,6 +49,16 @@ describe('codex launch plan', () => {
     }
   })
 
+  test('approval and sandbox are the person\'s: the plan adds none, and passes `-a on-request -s read-only` (Codex 0.169 flags) untouched', async () => {
+    const own = ['-a', 'on-request', '-s', 'read-only']
+    const bare = await codexAdapter.plan({ slot: slot(dir), home: dir, extraArgs: [] })
+    for (const flag of ['-a', '--ask-for-approval', '-s', '--sandbox', '--approve-for-me', '--dangerously-bypass-approvals-and-sandbox'])
+      assert.ok(!bare.args.includes(flag), `the tether does not decide ${flag}`)
+    assert.ok(!bare.args.some(x => /approval_policy|sandbox_mode/.test(x)), 'nor through -c')
+    const p = await codexAdapter.plan({ slot: slot(dir), home: dir, extraArgs: own })
+    assert.deepEqual(p.args.slice(-4), own)
+  })
+
   test('resume: `resume <id>` first', async () => {
     const p = await codexAdapter.plan({ slot: slot(dir), home: dir, extraArgs: [], resume: { slotId: 's1', agent: 'codex', sessionId: ID, cwd: dir, since: '', confirmed: true, ended: false } })
     const at = p.args.indexOf('resume')
@@ -60,6 +70,17 @@ describe('codex launch plan', () => {
     const files = new Set([join(bin, 'codex.cmd'), join(bin, 'node_modules', '@openai', 'codex', 'bin', 'codex.js'), join(bin, 'node.exe')])
     const r = resolveCodexCommand({ PATH: `C:\\a;${bin}` }, { platform: 'win32', exists: (p) => files.has(p) })
     assert.deepEqual(r, { command: join(bin, 'node.exe'), prefix: [join(bin, 'node_modules', '@openai', 'codex', 'bin', 'codex.js')] })
+  })
+
+  test('windows: the npm shim wins over a standalone codex.exe that comes first on PATH; the exe is the fallback', () => {
+    const bin = 'C:\\n'
+    const exeDir = 'C:\\OpenAI\\bin'
+    const shim = [join(bin, 'codex.cmd'), join(bin, 'node_modules', '@openai', 'codex', 'bin', 'codex.js'), join(bin, 'node.exe')]
+    const both = new Set([join(exeDir, 'codex.exe'), ...shim])
+    const r = resolveCodexCommand({ PATH: `${exeDir};${bin}` }, { platform: 'win32', exists: (p) => both.has(p) })
+    assert.deepEqual(r, { command: join(bin, 'node.exe'), prefix: [join(bin, 'node_modules', '@openai', 'codex', 'bin', 'codex.js')] })
+    const only = new Set([join(exeDir, 'codex.exe')])
+    assert.deepEqual(resolveCodexCommand({ PATH: `${exeDir};${bin}` }, { platform: 'win32', exists: (p) => only.has(p) }), { command: join(exeDir, 'codex.exe'), prefix: [] })
   })
 })
 

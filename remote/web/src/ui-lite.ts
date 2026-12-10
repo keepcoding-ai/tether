@@ -43,6 +43,9 @@ export function emblemBadge(e: PaneEmblem): HTMLElement {
   return el
 }
 
+/** The web has no per-tab emblems to look up: the agent wears its letter. */
+export function emblemOfPanel(_panelId: string): PaneEmblem | undefined { return undefined }
+
 let engines = false
 
 /** Registers the engines' descriptions (label and icon), once: the lists then name and draw each agent as the app does. */

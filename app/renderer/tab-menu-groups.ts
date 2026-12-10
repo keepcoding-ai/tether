@@ -165,11 +165,12 @@ export interface PaneMenuParts<E> {
 }
 
 /**
- * The menu of a pane that is not an agent's (note, channel, browser, previews…) in the groups of the agent tab's:
- * the top rows with the type's leading headings; the type's own rows with no group, in their order (never in a submenu
- * named for the type); the identity rows (rename, peek, move); the group submenus in GROUP_SUBMENUS order (the type's rows of
- * a group first, then each extension's), each extension's rows with no group in a submenu of its own; the close and danger
- * rows. A group with one item shows it in the line; a group with none is gone.
+ * The menu of a pane that is not an agent's (note, channel, browser, previews…) in the blocks of the agent tab's
+ * (groupedTabMenu): the top rows with the type's leading headings; "Agente ›"; the identity rows (rename, peek, move) and
+ * under them the type's own rows with no group, in their order (never in a submenu named for the type, never loose on top);
+ * "Novo ›", "Dormir ›", "Pasta e link ›", "Ajustes ›" (the type's rows of a group first, then each extension's), each
+ * extension's rows with no group in a submenu of its own; the close and danger rows. A group with one item shows it in the
+ * line, where its submenu would be; a group with none is gone.
  */
 export function groupedPaneMenu<E>(parts: PaneMenuParts<E>, ops: PaneMenuOps<E>): E[] {
   const rows = [...parts.rows]
@@ -194,14 +195,17 @@ export function groupedPaneMenu<E>(parts: PaneMenuParts<E>, ops: PaneMenuOps<E>)
   identity.sort((a, b) => IDENTITY_ORDER.indexOf(a.kind) - IDENTITY_ORDER.indexOf(b.kind))
 
   const per = parts.providers.map(p => ({ name: p.name, ...split(p.rows, ops) }))
-  const groups: E[] = (Object.keys(GROUP_SUBMENUS) as TabMenuGroup[]).flatMap(g => {
+  const submenu = (g: TabMenuGroup): E[] => {
     const { label, icon } = GROUP_SUBMENUS[g]
     return gather(joined(grouped.get(g) ?? [], per.map(p => p.grouped.get(g) ?? []), ops), label, icon, ops)
-  })
-  for (const p of per) groups.push(...gather(p.loose, p.name, EXTENSION_SUBMENU_ICON, ops))
-  for (const p of per) groups.push(...p.own)
+  }
+  const lower: E[] = LOWER_GROUPS.flatMap(submenu)
+  for (const p of per) lower.push(...gather(p.loose, p.name, EXTENSION_SUBMENU_ICON, ops))
+  for (const p of per) lower.push(...p.own)
 
-  const blocks = [tidy([...parts.top, ...headings], ops), tidy(own, ops), identity.map(i => i.e), groups, last]
+  // The type's rows with no group are pane state, as the agent tab's "Reiniciar agente": under the identity rows, one block.
+  const state = own.filter(e => !ops.isSep(e))
+  const blocks = [tidy([...parts.top, ...headings], ops), submenu('agent'), [...identity.map(i => i.e), ...state], lower, last]
   // A heading governs the row under it: a top block of headings alone goes over the next block, with no separator between,
   // or the menu would draw it over nothing (and the tree drops a heading with no row).
   if (blocks[0]!.length > 0 && items(blocks[0]!, ops).length === 0) {

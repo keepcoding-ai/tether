@@ -280,18 +280,13 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     assert.equal(w.region === 'members' && w.member === b && w.act === 'more', true, `focus back on the ⋯: ${JSON.stringify(w)}`)
     assert.equal(await pane(hz).locator(`${mrow(b)} .ch-mmore`).getAttribute('aria-expanded'), 'false')
 
-    // ---- 5. calar (asks), by keys; the focus stays on the row's button ----
+    // ---- 5. calar (acts at once, no dialog), by keys; the focus stays on the row's button ----
     console.log('step 5: calar')
     await tabTo('Calar B', x => x.region === 'members' && x.member === b && x.act === 'mute', 'Shift+Tab')
     assert.equal((await where()).label, `Calar ${nameB}`)
     await page.keyboard.press('Enter')
-    await ask('channels.mute').waitFor()
-    // The dialog takes the focus on its one choice: Enter confirms.
-    w = await where()
-    assert.deepEqual([w.region, w.choice], ['dialog', 'mute'])
-    await page.keyboard.press('Enter')
     await waitUntil(() => members(hz)[b]?.muted !== undefined, 10_000, 'b muted')
-    await ask('channels.mute').waitFor({ state: 'detached' })
+    assert.equal(await ask('channels.mute').count(), 0, 'Calar from the row asks nothing')
     await pane(hz).locator(`${mrow(b)} [data-act="unmute"]`).waitFor()
     await pane(hz).locator('.ch-sys', { hasText: /foi calado em #teclado/ }).first().waitFor()
     // The row was redrawn (a muted chip, the other icon): the focus is on the same stop, now "Devolver a voz".
@@ -311,17 +306,15 @@ test('channel pane: the whole management by keyboard, with the attributes of the
       return e?.dataset.act === 'mute' && e.closest<HTMLElement>('.ch-mrow')?.dataset.member === id
     }, [b])
 
-    // ---- 7. tirar (asks): the focus goes to the neighbour row ----
+    // ---- 7. tirar (acts at once, the notice offers "Desfazer"): the focus goes to the neighbour row ----
     console.log('step 7: tirar')
     await page.keyboard.press('Tab')
     w = await where()
     assert.deepEqual([w.member, w.act], [b, 'remove'])
     await page.keyboard.press('Enter')
-    await ask('channels.remove').waitFor()
-    assert.equal((await where()).choice, 'remove')
-    await page.keyboard.press('Enter')
     await waitUntil(() => !(b in members(hz)), 10_000, 'b removed')
-    await ask('channels.remove').waitFor({ state: 'detached' })
+    assert.equal(await ask('channels.remove').count(), 0, 'Tirar from the row asks nothing')
+    await page.locator('.core-toast .core-toast-action', { hasText: 'Desfazer' }).waitFor()
     await pane(hz).locator(mrow(b)).waitFor({ state: 'detached' })
     await page.waitForFunction(([id]) => {
       const e = document.activeElement as HTMLElement | null

@@ -138,7 +138,9 @@ test('browser: the person gives her tab to an agent; it reloads clean first, the
     const below = await ctxRows(win, '#ctx-menu > li:not(.ctx-strip)')
     assert.ok(below.length > 0 && !below.includes('') && below.at(-1) !== '—' && !below.some((t, i) => t === '—' && below[i + 1] === '—'), `her tab's root: ${root.join(' | ')}`)
     assert.equal(await win.locator('#ctx-menu > li').first().getAttribute('class'), 'ctx-strip', `her tab's root: ${root.join(' | ')}`)
-    assert.ok(root.includes('Entregar a um agente…'), `her tab's root: ${root.join(' | ')}`)
+    // In the agent group's place, as in the agent tab: the first row under the strip; the emblem heads the identity rows.
+    assert.equal(below.find(t => t !== '—'), 'Entregar a um agente…', `her tab's root: ${root.join(' | ')}`)
+    assert.deepEqual(below.slice(below.indexOf('Emblema…'), below.indexOf('Emblema…') + 3), ['Emblema…', 'Espiar', 'Mover…'], `her tab's root: ${root.join(' | ')}`)
     assert.ok(root.includes('Pasta e link'), `her tab's root: ${root.join(' | ')}`)
     assert.ok(!root.includes('Copiar endereço') && !root.includes('Copiar link do painel'), `link and address stay out of the root: ${root.join(' | ')}`)
     assert.equal(await (await revealCtxItem(win, 'Copiar endereço')).count(), 1, 'the address row is inside the "Pasta e link" submenu')

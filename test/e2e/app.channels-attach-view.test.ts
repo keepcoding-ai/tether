@@ -193,7 +193,8 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
     // ---- 1. the clip: two images, a PDF and a code file; the images' chips have their thumbnail ----
     console.log('step 1: the clip')
     await spyPicker([join(src, 'grafico.png'), join(src, 'outro.png'), join(src, 'contrato-v3.pdf'), join(src, 'pagamentos-api.ts')])
-    await pane.locator('.ch-clip').click()
+    // The file picker is behind the box's "+" menu (compose-menu.ts).
+    { await pane.locator('.ch-say-to .ab-more').click(); await page.locator('#ctx-menu li[data-row-id="channels.compose.attach"]').click() }
     const v = await waitView('four chips', x => x.composer!.attach.chips.length === 4)
     assert.deepEqual(v.composer!.attach.chips.map(c => [c.name, c.thumb]), [['grafico.png', true], ['outro.png', true], ['contrato-v3.pdf', false], ['pagamentos-api.ts', false]])
     assert.equal(await pane.locator('.ch-fchip[data-name="grafico.png"] img').count(), 1, 'the chip of an image chosen by the clip shows its thumbnail')
@@ -293,7 +294,7 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
     console.log('step 6: closed channel')
     assert.ok((await ch.close(USER, id)).ok)
     await waitView('closed: no box', x => x.composer === undefined)
-    assert.equal(await pane.locator('.ch-clip').count(), 0)
+    assert.equal(await pane.locator('.ch-plus').count(), 0)
     await row(mine.seq).locator('.ch-shot img').waitFor()
     await row(mine.seq).locator('.ch-fcard[data-name="pagamentos-api.ts"]').waitFor()
     await row(mine.seq).locator('.ch-fcard[data-name="contrato-v3.pdf"]').click()

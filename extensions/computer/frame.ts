@@ -83,8 +83,8 @@ export class FrameWindows implements IDisposable {
     const wc = w.webContents
     wc.setWindowOpenHandler(() => ({ action: 'deny' }))
     wc.on('will-navigate', e => e.preventDefault())
-    wc.on('page-title-updated', (e, title) => {
-      e.preventDefault()
+    w.on('page-title-updated', e => e.preventDefault())
+    wc.on('page-title-updated', (_e, title) => {
       const s = frameSignal(title)
       if (s === 'hover') w.setIgnoreMouseEvents(false)
       else if (s === 'leave') w.setIgnoreMouseEvents(true, { forward: true })

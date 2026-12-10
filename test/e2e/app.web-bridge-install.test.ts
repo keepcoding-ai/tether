@@ -78,11 +78,14 @@ function findChromium(): string | undefined {
   const candidates = [process.env.CHROME_PATH, chromium.executablePath(), 'C:/atrium/.tmp/atrium-browser-e7a/golden/browsers/chromium-1243/chrome-win64/chrome.exe']
   return candidates.find((c): c is string => !!c && existsSync(c))
 }
+/** Environment gate: without a Chromium that allows --load-extension the test is skipped before the app or tetherd start. */
+const skipNoChromium: string | false = findChromium() ? false : 'Chromium com --load-extension ausente: defina CHROME_PATH ou instale o Chromium do Playwright para rodar este teste'
+
 
 const guide = (page: Page): Promise<Guide> => page.evaluate(() => window.__tether.webBridge.guide())
 const clipboard = (app: ElectronApplication): Promise<string> => app.evaluate(({ clipboard }) => clipboard.readText())
 
-test('web-bridge: Instalar Tether Bridge… prepares the folder, opens the browser, guides, and closes when Chromium connects (F7 C1)', async () => {
+test('web-bridge: Instalar Tether Bridge… prepares the folder, opens the browser, guides, and closes when Chromium connects (F7 C1)', { skip: skipNoChromium }, async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(artifacts, { recursive: true })
@@ -161,8 +164,7 @@ test('web-bridge: Instalar Tether Bridge… prepares the folder, opens the brows
     }
 
     // 4. A real Chromium loads the installed folder: the extension connects, the guide closes by itself.
-    const chrome = findChromium()
-    assert.ok(chrome, 'a Chromium that allows --load-extension: CHROME_PATH, the Playwright one, or the golden copy of the bridge tests')
+    const chrome = findChromium()!
     const profile = mkdtempSync(join(tmpdir(), 'tether-web-bridge-profile-'))
     context = await chromium.launchPersistentContext(profile, {
       executablePath: chrome, headless: true, ignoreDefaultArgs: ['--disable-extensions'],

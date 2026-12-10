@@ -29,7 +29,7 @@ describe('PendingCommands: a command of oneself on a pane that stays busy', () =
   /** The claims and releases, in the order they happened, with the deliveries to the owner among them. */
   const order: string[] = []
   let proven = true
-  let slot: { turn?: 'busy' | 'idle'; delegating?: true; slotId: string; kind: string; status: string }
+  let slot: { turn?: 'busy' | 'idle'; delegating?: true; backgroundAgents?: { id: string; seenAt: string }[]; slotId: string; kind: string; status: string }
   let reg: { dispose(): void }
   let fc: ReturnType<typeof fakeClock>
   let pending: PendingCommands
@@ -191,6 +191,17 @@ describe('PendingCommands: a command of oneself on a pane that stays busy', () =
     await pending.flush()
     assert.deepEqual(events, [])
     assert.deepEqual(pending.held(PANE).map((h) => h.heldBy), ['subagentes em background'])
+  })
+
+  test('held by subagents: the refusal names who the tether thinks runs, the source and when it was seen', async () => {
+    slot.delegating = true
+    slot.backgroundAgents = [{ id: 'a4b51c47bfcc7b587', seenAt: '2026-12-09T21:32:07.561Z' }]
+    pending.add(PANE, 'other', 'compact', undefined)
+    await pending.flush()
+    assert.deepEqual(events, [])
+    // `held` feeds `agents list`, and the same words go to the owner when the command is given up after 5 min.
+    assert.deepEqual(pending.held(PANE).map((h) => h.heldBy), ['subagentes em background: a4b51c47bfcc7b587, '
+      + 'pelo marcador slots/sb-pane.bg.a4b51c47bfcc7b587 do hook SubagentStart, visto 2026-12-09T21:32:07.561Z'])
   })
 
   test('busy without delegating: still held, and dropped after 5 min with the notice', async () => {

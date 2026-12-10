@@ -3,7 +3,8 @@
 // failure never hides the other; the exit code is non-zero if either failed.
 import { spawnSync } from 'node:child_process'
 
-const common = ['--test', '--test-timeout=120000']
+// svg-hook.mjs lets node load the .svg imports of renderer modules; for a single file use `node --import ./test/svg-hook.mjs --test <file>`.
+const common = ['--import', './test/svg-hook.mjs', '--test', '--test-timeout=120000']
 const stages = [
   ['--test-concurrency=4', 'test/unit/**/!(*.timing).test.ts'],
   ['--test-concurrency=1', 'test/unit/**/*.timing.test.ts'],

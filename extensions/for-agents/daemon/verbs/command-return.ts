@@ -159,6 +159,8 @@ export function returnBody(command: string, result: ReturnResult): string | unde
     default: return undefined
   }
   const lines = [`comando ${command}: ${outcome}`]
+  // The Soul refuses /compact on a short conversation (soul-sdk ERROR_MESSAGE_FITS_PRESERVED_RAW): that is the right answer, not a refusal of the pane.
+  if (command === '/compact' && /Nothing\s+to\s+compact/.test((result.text ?? '').replace(/\s+/g, ' '))) lines.push('não precisa compactar: a conversa cabe no preserve-raw, nada foi resumido')
   if (result.markLost) lines.push('a marca se perdeu no redesenho; segue a tela inteira')
   const text = (result.text ?? '').trimEnd()
   lines.push(text ? `tela:\n${text}` : 'a tela não mostrou nada novo')

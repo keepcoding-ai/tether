@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DaemonClient } from '../../src/daemon/client.ts'
-import type { SlotState } from '../../src/daemon/protocol.ts'
+import { KILL_WAIT_CAP_MS, type SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, killTestPtyd, type Owned } from '../kill.ts'
 import { awaitReady, Terminal, type ExitInfo, type StartOptions, type Transport } from './harness.ts'
 
@@ -64,10 +64,11 @@ export interface OpenOptions extends StartOptions {
  *  A start refused by the daemon rejects with the DaemonError (slot left attached, nothing running). */
 export async function openSlot(client: DaemonClient, slotId: string, opts: OpenOptions = {}): Promise<Terminal> {
   const cols = opts.cols ?? 120, rows = opts.rows ?? 40
-  const attached = await client.request({ t: 'attach', slotId, cols, rows })
+  // The attach's scrollback is the PREVIOUS run's screen (the start clears the daemon's): seeded here, a killed run's input
+  // box would pass for the new run's prompt before the new run draws anything (its startup dialogs would go unanswered).
+  await client.request({ t: 'attach', slotId, cols, rows })
   const transport = new DaemonSlotTransport(client, slotId)
   const t = new Terminal(transport, opts)
-  if (attached.scrollback) t.screenBuf.write(attached.scrollback)
   try {
     const started = await client.request({ t: 'start', slotId, choice: opts.choice })
     transport.observe(started.slot!)
@@ -75,6 +76,18 @@ export async function openSlot(client: DaemonClient, slotId: string, opts: OpenO
     transport.dispose()
     throw e
   }
+  return awaitReady(t)
+}
+
+/** Attaches to a slot that is already running (e.g. relaunched by the daemon's boot) without starting it: its scrollback is
+ *  this run's screen. Returns the Terminal once the TUI is idle at its prompt. */
+export async function attachSlot(client: DaemonClient, slotId: string, opts: StartOptions = {}): Promise<Terminal> {
+  const cols = opts.cols ?? 120, rows = opts.rows ?? 40
+  const transport = new DaemonSlotTransport(client, slotId)
+  const t = new Terminal(transport, opts)
+  const attached = await client.request({ t: 'attach', slotId, cols, rows })
+  if (attached.scrollback) t.screenBuf.write(attached.scrollback)
+  transport.observe(attached.slot!)
   return awaitReady(t)
 }
 
@@ -98,7 +111,9 @@ export class SuiteDaemon {
   }
 
   /** Asks the daemon to exit and waits until its pid is gone (kills it by identity as a last resort). */
-  async shutdown(timeoutMs = 20_000): Promise<void> {
+  /** The default outlasts the daemon's own wait for a young agent that has not reported yet (KILL_WAIT_CAP_MS): a shutdown
+   *  that waits for one is the product working, not a hang. */
+  async shutdown(timeoutMs = KILL_WAIT_CAP_MS + 10_000): Promise<void> {
     if (!this.pid) return
     try { await this.client.request({ t: 'shutdown' }) } catch { /* already gone */ }
     const deadline = Date.now() + timeoutMs

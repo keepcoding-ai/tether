@@ -72,9 +72,14 @@ export function createDirectory(ui: TetherUi): Directory {
     if (timer) return
     timer = setTimeout(() => { timer = undefined; void refresh().catch(() => {}) }, REFRESH_DELAY_MS)
   }
-  // The first read may come before the daemon answers extension requests: it is tried again (a few times, then the next channel event does it).
+  // The first read may come before tetherd is connected (tried again by itself until it answers) or before it answers extension
+  // requests (tried again a few times, then the next channel event does it).
+  const retry = ui.daemon.retrier(() => first(START_RETRIES))
   const first = (left: number): void => {
-    void refresh().catch(() => { if (left > 0) startTimer = setTimeout(() => { startTimer = undefined; first(left - 1) }, START_RETRY_MS) })
+    void refresh().then(() => retry.succeeded(), (e: unknown) => {
+      if (retry.failed(e)) return
+      if (left > 0) startTimer = setTimeout(() => { startTimer = undefined; first(left - 1) }, START_RETRY_MS)
+    })
   }
   let startTimer: ReturnType<typeof setTimeout> | undefined
   first(START_RETRIES)
@@ -84,7 +89,7 @@ export function createDirectory(ui: TetherUi): Directory {
     memberIds: () => ids,
     disposables: [
       ui.daemon.onEvent('channel', soon),
-      { dispose: () => { if (timer) { clearTimeout(timer); timer = undefined } if (startTimer) { clearTimeout(startTimer); startTimer = undefined } } },
+      { dispose: () => { retry.dispose(); if (timer) { clearTimeout(timer); timer = undefined } if (startTimer) { clearTimeout(startTimer); startTimer = undefined } } },
     ],
   }
 }

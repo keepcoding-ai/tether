@@ -13,8 +13,8 @@
 // host:port; the proxy refuses anything without it (another process on the machine cannot use it as a door into loopback).
 import { app, type Session } from 'electron'
 import { lookup } from 'node:dns/promises'
-import { Egress } from './egress/egress.ts'
-import { EgressProxy } from './egress/egress-proxy.ts'
+import { Egress } from '../../src/core/egress/egress.ts'
+import { EgressProxy } from '../../src/core/egress/egress-proxy.ts'
 import { TAB_EGRESS_POLICY } from './local-network-rules.ts'
 import type { EgressGrants } from './net-filter.ts'
 
