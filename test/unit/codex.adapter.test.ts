@@ -61,6 +61,17 @@ describe('codex launch plan', () => {
     const r = resolveCodexCommand({ PATH: `C:\\a;${bin}` }, { platform: 'win32', exists: (p) => files.has(p) })
     assert.deepEqual(r, { command: join(bin, 'node.exe'), prefix: [join(bin, 'node_modules', '@openai', 'codex', 'bin', 'codex.js')] })
   })
+
+  test('windows: the npm shim wins over a standalone codex.exe that comes first on PATH; the exe is the fallback', () => {
+    const bin = 'C:\\n'
+    const exeDir = 'C:\\OpenAI\\bin'
+    const shim = [join(bin, 'codex.cmd'), join(bin, 'node_modules', '@openai', 'codex', 'bin', 'codex.js'), join(bin, 'node.exe')]
+    const both = new Set([join(exeDir, 'codex.exe'), ...shim])
+    const r = resolveCodexCommand({ PATH: `${exeDir};${bin}` }, { platform: 'win32', exists: (p) => both.has(p) })
+    assert.deepEqual(r, { command: join(bin, 'node.exe'), prefix: [join(bin, 'node_modules', '@openai', 'codex', 'bin', 'codex.js')] })
+    const only = new Set([join(exeDir, 'codex.exe')])
+    assert.deepEqual(resolveCodexCommand({ PATH: `${exeDir};${bin}` }, { platform: 'win32', exists: (p) => only.has(p) }), { command: join(exeDir, 'codex.exe'), prefix: [] })
+  })
 })
 
 describe('reading codex files', () => {
