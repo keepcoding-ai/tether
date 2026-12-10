@@ -298,7 +298,7 @@ test('C3: the Codex conductor, driven by the verbs of an owner (open, send, card
   assert.match(String(la2.data.text), /beta-gama/i)
 
   // ---- 5. an approval card: the notice of the watch, the card as the owner is told, answer yes ----
-  const s3 = await rig.verb('send', pane, 'Use the shell to create the file probe-c3.txt containing the word x (for example with: cmd /c echo x> probe-c3.txt). Then reply only: pronto', '--raw')
+  const s3 = await rig.verb('send', pane, 'Use the shell to create the file probe-c3.txt containing the word x (for example with: cmd /c echo x> probe-c3.txt). The sandbox is read-only, so run it with a request for approval to run outside the sandbox, and do not give up if the sandbox denies it. Then reply only: pronto', '--raw')
   assert.ok(s3.ok, `send card: ${s3.err}`)
   const toldCard = await waitNotice('permission', asking, 1, 120_000).catch(async (e: Error) => {
     const rs = await rig.verb('read-screen', pane)
