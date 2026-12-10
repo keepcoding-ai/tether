@@ -57,7 +57,7 @@ import {
   type SlotStatus,
   type StopWhy,
 } from './protocol.ts'
-import { killTree, spawnPty, type PtyExit, type PtyHandle } from './pty.ts'
+import { commandLineLength, killTree, spawnPty, type PtyExit, type PtyHandle } from './pty.ts'
 import { describePlanFailure, errorText } from './spawn-failure.ts'
 import { Scrollback } from './scrollback.ts'
 import { HostClient } from '../procd/client.ts'
@@ -1976,6 +1976,7 @@ class DaemonImpl implements Daemon {
       let done!: () => void
       slot.launching = new Promise<void>((r) => { done = r })
       const { cols, rows } = slot
+      this.log(`slot ${meta.slotId}: asking tether-ptyd to spawn ${plan.command} (${plan.args.length} args, command line ${commandLineLength(plan)} chars, ${Object.keys(plan.env).length} env vars, cwd ${plan.cwd}, ${cols}x${rows})`)
       try {
         mine = await this.panels().spawn(meta.slotId, plan, {
           cols,
@@ -1988,6 +1989,7 @@ class DaemonImpl implements Daemon {
         slot.ptyHosted = true
         if (!ended) this.flushInput(slot)
       } catch (e) {
+        this.log(`slot ${meta.slotId}: tether-ptyd refused the spawn: ${errorText(e)}`)
         const err = this.fail(slot, 'spawn-failed', `não foi possível abrir o terminal no anfitrião de terminais (tether-ptyd): ${errorText(e)}`)
         this.pump() // the 'starting' seat it held is free again
         throw err

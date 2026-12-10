@@ -69,6 +69,9 @@ class Rig {
 
   constructor() {
     mkdirSync(this.home); mkdirSync(this.work)
+    // The env var C3S_DISABLE_EXTENSIONS (a comma list, e.g. web-bridge) keeps those daemon extensions off in the private tetherd.
+    const off = (process.env.C3S_DISABLE_EXTENSIONS ?? '').split(',').map(s => s.trim()).filter(Boolean)
+    if (off.length) writeFileSync(join(this.home, 'settings.json'), JSON.stringify({ extensions: { disabled: off } }))
     const id = randomBytes(4).toString('hex')
     const BS = String.fromCharCode(92)
     const winPipe = (n: string): string => [BS, BS, '.', BS, 'pipe', BS, n].join('')
