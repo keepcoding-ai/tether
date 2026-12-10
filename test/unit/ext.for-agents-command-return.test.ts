@@ -170,6 +170,12 @@ describe('returnBody', () => {
     assert.match(returnBody('/x', { outcome: 'interfered', ...base }) ?? '', /a pessoa digitou na guia durante a espera; a vez é dela/)
     assert.match(returnBody('/x', { outcome: 'done', markLost: true, ...base }) ?? '', /a marca se perdeu no redesenho; segue a tela inteira\ntela:\nlinha/)
   })
+  test('/compact on a short Soul conversation says why: it needs no compaction', () => {
+    const body = returnBody('/compact', { outcome: 'done', text: 'Error: Nothing to compact: the whole conversation fits in the raw part preserve-raw keeps, so nothing was summarized.', elapsedMs: 1 }) ?? ''
+    assert.match(body, /não precisa compactar: a conversa cabe no preserve-raw/)
+    assert.doesNotMatch(returnBody('/compact', { outcome: 'done', text: 'Compacted', elapsedMs: 1 }) ?? '', /não precisa compactar/)
+    assert.doesNotMatch(returnBody('/x', { outcome: 'done', text: 'Nothing to compact', elapsedMs: 1 }) ?? '', /não precisa compactar/)
+  })
   test('nothing for turn and gone', () => {
     assert.equal(returnBody('/x', { outcome: 'turn', elapsedMs: 1 }), undefined)
     assert.equal(returnBody('/x', { outcome: 'gone', elapsedMs: 1 }), undefined)

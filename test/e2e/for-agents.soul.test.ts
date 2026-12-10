@@ -24,7 +24,7 @@ import { HostClient } from '../../src/procd/client.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { Screen } from './harness.ts'
 import { pidAlive } from './daemon-driver.ts'
-import { compactedShown } from './soul-screen-kit.ts'
+import { compactedShown, nothingToCompactShown } from './soul-screen-kit.ts'
 
 const MAIN = resolve(import.meta.dirname, '../../src/daemon/main.ts')
 const SOUL_BIN = process.env.C2_SOUL_BIN ?? 'C:/atrium/workspace/soul-cli/bin/soul'
@@ -274,8 +274,15 @@ test('C2: the Soul conductor, driven by the verbs of an owner (open, send, turns
   }, 60_000)
   note(`owner ${owner} owns desk cena; list: ${JSON.stringify(listed.data.desks)}`)
 
+  // Why pane 1 opens with `--compact compact`: the Soul engine's default strategy is `preserve-raw`, and its `/compact` REFUSES a conversation that
+  // fits the raw part it keeps ("Nothing to compact: the whole conversation fits in the raw part preserve-raw keeps"). Rule: soul-sdk
+  // src/services/compact/commandCall.ts (`realTokenCount(messages) <= landing.total` throws ERROR_MESSAGE_FITS_PRESERVED_RAW); the raw kept is
+  // 40k tokens by default (`PRESERVE_RAW_DEFAULT_TOKENS`, src/services/compact/strategy.ts; 150k on a large window), and `--compact preserve-raw:<n>`
+  // takes at least 4000 (soul-cli src/config/compactOption.ts), still more than the 3 short turns here. The strategy `compact` skips that branch and
+  // summarizes the whole conversation whatever its size, so step 8 gets something to summarize without paying for dozens of turns.
+  // The refusal itself is the product's right answer for a short conversation: step 10 proves it on the default strategy.
   // ---- 1. open: launchArgs (--model cheap --effort low) and boot (trust dialog, profile dialog) ----
-  const opened = await rig.verb('open', 'soul', rig.ser, '--profile', 'soul', '--model', 'cheap', '--effort', 'low', '--name', 'soul · bancada', '--json', '{"args":["--strategy","economy"]}')
+  const opened = await rig.verb('open', 'soul', rig.ser, '--profile', 'soul', '--model', 'cheap', '--effort', 'low', '--name', 'soul · bancada', '--json', '{"args":["--strategy","economy","--compact","compact"]}')
   assert.ok(opened.ok, `open: ${opened.err}`)
   launches++
   const pane = String(opened.data.pane)
@@ -434,6 +441,23 @@ test('C2: the Soul conductor, driven by the verbs of an owner (open, send, turns
   note(`10. open with -P: profile dialog on the screen: ${!noProfile}; trust dialog on the screen: ${rig.dialogs.has(`${pane2}:trust`)}; at the prompt: ${booted2.data.state}`)
   assert.ok(noProfile, 'with -P no profile dialog appears')
   evidence('10-open-with-P.txt', `${booted2.data.text ?? JSON.stringify(booted2.data)}\n`)
+
+  // ---- 11. a short conversation on the default strategy (preserve-raw): /compact answers "Nothing to compact", and that is right ----
+  const s5 = await rig.verb('send', pane2, 'Responda apenas com a palavra: delta-ok', '--raw')
+  assert.ok(s5.ok, `send (second pane): ${s5.err}`)
+  await rig.waitFor('the second pane answered', async () => {
+    const v = await rig.verb('last-answer', pane2)
+    return v.ok && /delta-ok/i.test(String(v.data.text ?? '')) ? v : undefined
+  }, 120_000)
+  await idleSeen(pane2)
+  const cmd2 = await rig.verb('command', pane2, 'compact')
+  assert.ok(cmd2.ok, `command (short conversation): ${cmd2.err}`)
+  const refused = await rig.waitFor('nothing to compact', async () => {
+    const v = await rig.verb('read-screen', pane2)
+    return nothingToCompactShown(String(v.data.text ?? '')) && v.data.state === 'idle' ? v : undefined
+  }, 90_000)
+  note(`11. short conversation, default preserve-raw: /compact says "Nothing to compact" (the product's answer, not a failure)`)
+  evidence('11-nothing-to-compact.txt', `${JSON.stringify(cmd2.data)}\n---\n${refused.data.text}\n`)
 
   // ---- evidence and end ----
   evidence('verbs-outcomes.jsonl', rig.outcomes().map(o => JSON.stringify({ argv: o.argv.filter(a => !a.startsWith('{')), status: o.status, data: o.status === 0 ? safeJson(o.stdout) : safeJson(o.stderr) })).join('\n') + '\n')
