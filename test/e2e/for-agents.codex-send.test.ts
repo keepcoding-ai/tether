@@ -86,13 +86,19 @@ class Rig {
   async states(): Promise<SlotState[]> { return (await this.client.request({ t: 'list' })).slots ?? [] }
   async state(slotId: string): Promise<SlotState | undefined> { return (await this.states()).find(s => s.slotId === slotId) }
   daemonLog(): string { const p = join(this.home, 'tetherd.log'); return existsSync(p) ? readFileSync(p, 'utf8') : '' }
+  ptydLog(): string { const p = join(this.home, 'tether-ptyd.log'); return existsSync(p) ? readFileSync(p, 'utf8') : '' }
+  /** The words of a refused verb: its error, the `reason` of a spawn-failed and the tails of both logs, which vanish with the temporary home. */
+  failure(v: Verb): string {
+    const reason = typeof v.data.reason === 'string' ? `\nreason: ${v.data.reason}` : ''
+    return `${v.err}${reason}\n--- tetherd.log (tail) ---\n${this.daemonLog().split('\n').slice(-25).join('\n')}\n--- tether-ptyd.log (tail) ---\n${this.ptydLog().split('\n').slice(-15).join('\n')}`
+  }
 
   async waitFor<T>(what: string, fn: () => Promise<T | undefined> | T | undefined, timeout = 90_000): Promise<T> {
     const deadline = Date.now() + timeout
     for (;;) {
       const v = await fn()
       if (v) return v
-      if (Date.now() > deadline) throw new Error(`timeout (${timeout} ms) waiting for ${what}\n--- daemon log (tail) ---\n${this.daemonLog().slice(-2500)}`)
+      if (Date.now() > deadline) throw new Error(`timeout (${timeout} ms) waiting for ${what}\n--- daemon log (tail) ---\n${this.daemonLog().slice(-2500)}\n--- ptyd log (tail) ---\n${this.ptydLog().slice(-1200)}`)
       await sleep(250)
     }
   }
@@ -165,7 +171,7 @@ test('send with the owner envelope, by the terminal, starts the turn of an idle 
   }, 60_000)
 
   const opened = await rig.verb('open', 'codex', rig.bench, '--model', 'gpt-5.6-luna', '--effort', 'low', '--name', 'codex-bancada', '--json', '{"args":["-a","on-request","-s","read-only"]}')
-  assert.ok(opened.ok, `open: ${opened.err}`)
+  assert.ok(opened.ok, `open: ${rig.failure(opened)}`)
   const pane = String(opened.data.pane)
   rig.seen.add((await rig.waitFor('the pane has a pid', async () => (await rig.state(pane))?.pid ? await rig.state(pane) : undefined))!.pid!)
   await rig.map([pane], [owner])
