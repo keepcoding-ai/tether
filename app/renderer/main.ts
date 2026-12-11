@@ -806,7 +806,7 @@ function setupDock(): void {
       const ask = paneDropOnDesk(pane, deskId, dialogOpen())
       if (ask) setTimeout(() => { void openMove(ask.slotId, undefined, ask.deskId) }, 0)
     },
-    // A desk's pill is a toggle, as the ⚡ is (system-pill-rules.ts pillClick); a pane's pill always goes.
+    // The Browser's pill is a toggle, as the ⚡ is (system-pill-rules.ts pillClick); the Regency's and a pane's always go.
     goToPill: id => {
       const target = fixedPills().find(t => t.id === id)
       if (!target) return

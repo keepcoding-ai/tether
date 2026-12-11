@@ -47,10 +47,11 @@ test('the active pane lights its own pill, never both; another tab of the desk l
   assert.equal(lit('regency.main', 'regency:main', 'note:1'), 'regency.main', 'a pad with the focus hides nothing')
 })
 
-test('a desk pill toggles (the Browser, the Regency), a pane pill always goes', () => {
+test('only the Browser pill toggles; the Regency pill and a pane pill always go', () => {
   assert.equal(pillClick(byId('browser.desk')), 'toggle')
-  assert.equal(pillClick(byId('regency.main')), 'toggle')
+  assert.equal(pillClick(byId('regency.main')), 'go', 'the Regency only switches desk, as before')
   assert.equal(pillClick(byId('efforts.workbench')), 'go')
+  assert.equal(pillClick({ kind: 'desk', id: 'drawer' }), 'toggle', 'the drawer, a desk with no main pane, the same as the Browser')
 })
 
 test('going: the same acts each time, a missing pane opens by its command', () => {

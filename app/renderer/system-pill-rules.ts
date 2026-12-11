@@ -59,9 +59,12 @@ export function isInFront(target: PillTarget, targets: readonly PillTarget[], no
   return litPill(targets, now) === target.id
 }
 
-/** What a click on a fixed pill does: a desk's pill toggles (goes, or comes back when lit); a pane's pill always goes. */
+/**
+ * What a click on a fixed pill does: the pill of a desk with no main pane (the Browser; the drawer's ⚡ too) toggles, goes or
+ * comes back when lit, as such a desk is never a place to come back to; every other pill (the Regency, a pane's) always goes.
+ */
 export function pillClick(target: PillTarget): 'toggle' | 'go' {
-  return target.kind === 'desk' ? 'toggle' : 'go'
+  return target.kind === 'desk' && target.pane === undefined ? 'toggle' : 'go'
 }
 
 export interface PillActs {

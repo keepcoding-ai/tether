@@ -139,6 +139,7 @@ describe('Ctrl+` and Ctrl+Shift+G go and come back', () => {
 describe('the Browser desk is the same toggle', () => {
   test('its pill toggles: there, and again back to the desk the person was on', () => {
     assert.equal(pillClick(BROWSER), 'toggle')
+    assert.equal(pillClick({ kind: 'desk', id: 'regency.main', pane: 'regency:main' }), 'go', 'the Regency pill only switches desk')
     const w = new Window()
     w.switchTo('d2')
     w.toggle('browser.desk')
