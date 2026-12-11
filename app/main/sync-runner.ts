@@ -35,6 +35,14 @@ export const SYNC_EXIT_ARGS: readonly string[] = ['sync', 'now', '--from-app']
 /** `tether sync connect <url>` from the app: the same guarded cycle as `now` (flush, hold, reload), started without sync.json. */
 export const connectArgs = (url: string): readonly string[] => ['sync', 'connect', url, '--from-app', '--json']
 export const DISCONNECT_ARGS: readonly string[] = ['sync', 'disconnect']
+/** The sync passphrase's operations (src/cli/sync.ts PASSPHRASE_OPS, copied: main must not import the CLI). */
+export const PASSPHRASE_OPS = ['set', 'unlock', 'change', 'forgot'] as const
+export type PassphraseOp = typeof PASSPHRASE_OPS[number]
+/** `tether sync passphrase <op>`: the secrets go on stdin as JSON, never in the arguments. */
+export const passphraseArgs = (op: PassphraseOp): readonly string[] => ['sync', 'passphrase', op, '--stdin', '--json', '--from-app']
+
+/** What a passphrase operation answered: its code and message (the CLI's, never a secret). */
+export interface PassphraseOutcome { ok: boolean; code?: string; message: string }
 
 interface Job { args: readonly string[]; requireConfig: boolean }
 const SYNC_JOB: Job = { args: SYNC_ARGS, requireConfig: true }
@@ -62,6 +70,8 @@ export interface SyncState {
 /** What the runner needs of a child process (node's ChildProcess fits). */
 export interface ChildLike {
   pid?: number | undefined
+  /** Present when the child was started with an input (passphrase operations). */
+  stdin?: { end(data: string): unknown; on(ev: 'error', fn: (err: Error) => void): unknown } | null
   stdout?: { on(ev: 'data', fn: (chunk: Buffer | string) => void): unknown } | null
   stderr?: { on(ev: 'data', fn: (chunk: Buffer | string) => void): unknown } | null
   once(ev: 'close', fn: (code: number | null) => void): unknown
@@ -78,8 +88,11 @@ export interface Clock {
 export interface SyncRunnerDeps {
   /** Does <home>/sync.json exist? Asynchronous; a rejection counts as no. */
   configExists(): Promise<boolean>
-  /** Starts `node <cli> ...args` with the app's home env. detached: stdio ignored, outside the app's tree. May throw (no node). */
-  spawnChild(args: readonly string[], detached: boolean): ChildLike
+  /**
+   * Starts `node <cli> ...args` with the app's home env. detached: stdio ignored, outside the app's tree. `input`: stdin is a
+   * pipe the runner writes once and closes (a secret goes there, never in args or env). May throw (no node).
+   */
+  spawnChild(args: readonly string[], detached: boolean, input?: boolean): ChildLike
   /** Kills a process tree by pid. Never rejects. */
   kill(pid: number): Promise<unknown>
   /** Asks the renderer to write its arrangement now; resolves when it did (or at once without a window). Bounded by the runner. */
@@ -186,6 +199,29 @@ export class SyncRunner {
     try { return await p } finally { this.settle(); this.emit() }
   }
 
+  /**
+   * `tether sync passphrase <op>` with the secrets on the child's stdin; no cycle runs meanwhile, the last cycle's result is
+   * left as it was (a wrong passphrase is not a failed sync). The caller runs a cycle after a success.
+   */
+  async passphrase(op: PassphraseOp, input: string): Promise<PassphraseOutcome> {
+    while (this.current) await this.current
+    const p = this.runChild(passphraseArgs(op), input).then(out => {
+      let doc: unknown
+      try { doc = JSON.parse(out.stdout.trim()) } catch { doc = undefined }
+      const d = doc && typeof doc === 'object' ? doc as { ok?: unknown; message?: unknown; error?: { code?: unknown; message?: unknown } } : undefined
+      let r: PassphraseOutcome
+      if (out.spawnError !== undefined) r = { ok: false, code: 'spawn', message: out.spawnError }
+      else if (out.timedOut) r = { ok: false, code: 'timeout', message: 'a operação da senha da sincronização não terminou a tempo; nada foi enviado' }
+      else if (d && d.ok === true && out.code === 0) r = { ok: true, message: typeof d.message === 'string' ? d.message : '' }
+      else if (d && d.error) r = { ok: false, code: String(d.error.code ?? 'error'), message: String(d.error.message ?? '') }
+      else r = { ok: false, code: 'child', message: (lastLine(out.stderr) || `o tether sync saiu com o código ${String(out.code)}`).replace(/^tether:\s*/, '') }
+      this.deps.log(`sync: senha (${op}): ${r.ok ? 'ok' : `falhou: ${r.code ?? 'error'}`}`)
+      return r
+    })
+    this.current = p.then(() => undefined, () => undefined)
+    try { return await p } finally { this.settle(); this.emit() }
+  }
+
   private start(reason: string, job: Job = SYNC_JOB): Promise<SyncResult | undefined> {
     const p = this.cycle(reason, job).catch((err: unknown) => {
       this.deps.log(`sync: ${reason}: erro interno: ${withoutUrls(err instanceof Error ? err.message : String(err))}`)
@@ -283,7 +319,7 @@ export class SyncRunner {
     return `sync: ${r.reason}: falhou em ${secs}: ${r.error?.code ?? 'error'}: ${withoutUrls(r.error?.message ?? '')}`
   }
 
-  private runChild(args: readonly string[]): Promise<ChildOutcome> {
+  private runChild(args: readonly string[], input?: string): Promise<ChildOutcome> {
     return new Promise(resolve => {
       let stdout = ''
       let stderr = ''
@@ -296,9 +332,13 @@ export class SyncRunner {
         resolve({ ...o, stdout, stderr })
       }
       let child: ChildLike
-      try { child = this.deps.spawnChild(args, false) } catch (err) {
+      try { child = this.deps.spawnChild(args, false, input !== undefined) } catch (err) {
         finish({ code: null, timedOut: false, spawnError: err instanceof Error ? err.message : String(err) })
         return
+      }
+      if (input !== undefined) {
+        child.stdin?.on('error', () => { /* the child went away early; its exit says so */ })
+        child.stdin?.end(input)
       }
       child.stdout?.on('data', c => { stdout += String(c) })
       child.stderr?.on('data', c => { stderr += String(c) })
@@ -466,14 +506,14 @@ export function rendererLayoutFlusher(
  */
 export function cliSpawner(o: { node: () => string | undefined; cli: string; cwd: string; env: NodeJS.ProcessEnv }): SyncRunnerDeps['spawnChild'] {
   let node: string | undefined
-  return (args, detached) => {
+  return (args, detached, input) => {
     node ??= o.node()
     if (!node) throw new Error('não encontrei o node (≥ 24) para rodar o tether sync: ele precisa estar no PATH, ou em TETHER_NODE')
     const env: NodeJS.ProcessEnv = {}
     for (const [k, v] of Object.entries(o.env)) if (v !== undefined && !k.startsWith('ELECTRON_')) env[k] = v
     return spawn(node, [o.cli, ...args], {
       cwd: o.cwd, env, windowsHide: true,
-      ...(detached ? { detached: true, stdio: 'ignore' as const } : { stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'] }),
+      ...(detached ? { detached: true, stdio: 'ignore' as const } : { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] as ['ignore' | 'pipe', 'pipe', 'pipe'] }),
     })
   }
 }

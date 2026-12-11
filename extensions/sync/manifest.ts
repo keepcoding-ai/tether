@@ -13,6 +13,7 @@ export const STATUS_ID = 'sync.status'
 export const CMD = {
   connect: 'sync.connect',
   now: 'sync.now',
+  passphrase: 'sync.passphrase',
 } as const
 
 export const CATEGORY = 'Sincronização'
@@ -29,6 +30,8 @@ export const manifest: ExtensionManifest = {
       // its `when` in code (TetherUi.commands.register), so the palette shows `connect` only without a link and `now` only with one.
       { command: CMD.connect, title: 'Conectar a um repositório…', category: CATEGORY, icon: 'link' },
       { command: CMD.now, title: 'Sincronizar agora', category: CATEGORY, icon: 'arrows-clockwise' },
+      // Create (first machine), type (a new machine), change, or make a new one when forgotten: by the repo's state.
+      { command: CMD.passphrase, title: 'Senha da sincronização…', category: CATEGORY, icon: 'lock-key' },
     ],
     status: [{ id: STATUS_ID, icon: 'arrows-clockwise', order: 55 }],
   },

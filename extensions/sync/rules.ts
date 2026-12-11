@@ -16,6 +16,10 @@ export interface SyncReportShape {
   unmappedPlaces?: string[]
   missingEnv?: Record<string, string[]>
   arrivedDesks?: string[]
+  /** The ring of the sync passphrase in the repo against this machine's (src/core/sync/keyring.ts KeyringStatus). */
+  keyring?: { state?: string; changed?: boolean; gained?: number; sent?: number; message?: string }
+  /** Sealed fields that stayed closed here. */
+  locked?: unknown[]
 }
 
 /** The last cycle (the runner's, else <home>/sync-last.json). */
@@ -114,7 +118,7 @@ export function headlineOf(r: SyncReportShape): string {
   return `${first}${arrivedText} · ${sentText}`
 }
 
-export interface DetailLine { kind: 'conflict' | 'place' | 'env' | 'behind'; text: string }
+export interface DetailLine { kind: 'conflict' | 'place' | 'env' | 'behind' | 'keyring'; text: string }
 
 /** What needs a look after a good cycle: conflicts (where the local version went), places without a folder, missing env. */
 export function detailsOf(r: SyncReportShape, v: Pick<SyncView, 'trashDir' | 'profileNames'>): DetailLine[] {
@@ -131,6 +135,16 @@ export function detailsOf(r: SyncReportShape, v: Pick<SyncView, 'trashDir' | 'pr
     if (names.length) out.push({ kind: 'env', text: `O perfil "${v.profileNames?.[id] ?? id}" precisa das variáveis de ambiente: ${names.join(', ')}.` })
   }
   if (r.behind) out.push({ kind: 'behind', text: 'O remoto continuou mudando durante o envio; sincronize de novo.' })
+  const k = r.keyring
+  if (k?.state === 'needs-passphrase') {
+    out.push({ kind: 'keyring', text: k.changed
+      ? 'A senha da sincronização foi trocada em outra máquina: digite a nova uma vez.'
+      : 'Este repositório tem senha da sincronização: digite-a uma vez para abrir endereço e título das abas.' })
+  } else if (k?.state === 'damaged' || k?.state === 'unavailable') {
+    out.push({ kind: 'keyring', text: `Senha da sincronização: ${k.message ?? 'indisponível agora'}` })
+  }
+  const locked = r.locked?.length ?? 0
+  if (locked && k?.state !== 'needs-passphrase') out.push({ kind: 'keyring', text: `${plural(locked, 'campo cifrado continua fechado', 'campos cifrados continuam fechados')} nesta máquina (aparece${locked === 1 ? '' : 'm'} como "cifrado").` })
   return out
 }
 
@@ -165,6 +179,117 @@ export function popoverOf(v: SyncView, now: number): PopoverModel {
 export const connectAvailable = (v: SyncView): boolean => !v.connected && !v.running
 /** "Sincronizar agora": only with a link (a request during a cycle merges into the next one). */
 export const nowAvailable = (v: SyncView): boolean => v.connected
+
+/** "Senha da sincronização…": with a link. */
+export const passphraseAvailable = (v: SyncView): boolean => v.connected
+
+// ---- the sync passphrase ----
+
+/** The CLI's (src/core/sync/keyring.ts MIN_PASSPHRASE; copied: the extension never imports the engine). */
+export const MIN_PASSPHRASE = 8
+export const PASSPHRASE_OPS = ['set', 'unlock', 'change', 'forgot'] as const
+export type PassphraseOp = typeof PASSPHRASE_OPS[number]
+export type KeyringState = 'none' | 'open' | 'needs-passphrase' | 'damaged' | 'unavailable'
+const KEYRING_STATES = new Set<string>(['none', 'open', 'needs-passphrase', 'damaged', 'unavailable'])
+
+/** What the renderer sends main: the operation and the secrets it needs (they go on to the CLI's stdin, nowhere else). */
+export interface PassphraseRequest { op: PassphraseOp; passphrase?: string; next?: string }
+
+/** The repo's passphrase as the last good cycle saw it; undefined before one (or from an older CLI). */
+export function keyringOf(v: SyncView): { state: KeyringState; changed: boolean } | undefined {
+  const k = v.last?.report?.keyring
+  return k && typeof k.state === 'string' && KEYRING_STATES.has(k.state) ? { state: k.state as KeyringState, changed: k.changed === true } : undefined
+}
+
+/** The operation the passphrase command opens on: create, type, change, or (a ring nobody here opens) make a new one. */
+export function passphraseFlowOf(v: SyncView): PassphraseOp {
+  const k = keyringOf(v)
+  if (k?.state === 'needs-passphrase') return 'unlock'
+  if (k?.state === 'open') return 'change'
+  if (k?.state === 'damaged') return 'forgot'
+  return 'set'
+}
+
+/** The popover's button for the passphrase, worded by what it will do. */
+export function passphraseButton(v: SyncView): string {
+  return { set: 'Criar senha…', unlock: 'Digitar a senha…', change: 'Trocar a senha…', forgot: 'Refazer a senha…' }[passphraseFlowOf(v)]
+}
+
+/** A new passphrase typed twice: undefined when it can go, else what is wrong (never the passphrase). */
+export function newPassphraseProblem(next: string, again: string): string | undefined {
+  if ([...next.normalize('NFC')].length < MIN_PASSPHRASE) return `A senha precisa ter pelo menos ${MIN_PASSPHRASE} caracteres.`
+  if (next !== again) return 'As duas senhas não são iguais.'
+  return undefined
+}
+
+/** The request as main checks it before it reaches the CLI: the stdin JSON, or why it was refused. */
+export function passphraseInput(req: unknown): { op: PassphraseOp; input: string } | { error: string } {
+  const r = req as Partial<Record<string, unknown>> | null
+  if (!r || typeof r !== 'object' || typeof r.op !== 'string' || !(PASSPHRASE_OPS as readonly string[]).includes(r.op)) return { error: 'pedido de senha inválido' }
+  const op = r.op as PassphraseOp
+  const needCurrent = op === 'unlock' || op === 'change'
+  const needNext = op !== 'unlock'
+  if (needCurrent && (typeof r.passphrase !== 'string' || r.passphrase === '')) return { error: 'digite a senha da sincronização' }
+  if (needNext && (typeof r.next !== 'string' || [...r.next.normalize('NFC')].length < MIN_PASSPHRASE)) return { error: `a senha precisa ter pelo menos ${MIN_PASSPHRASE} caracteres` }
+  return { op, input: JSON.stringify({ ...(needCurrent ? { passphrase: r.passphrase } : {}), ...(needNext ? { next: r.next } : {}) }) }
+}
+
+export type PassField = 'passphrase' | 'next' | 'again'
+
+/** One step of the passphrase wizard (extensions/sync/passphrase-form.ts draws it). */
+export interface PassFormSpec {
+  op: PassphraseOp
+  title: string
+  message: string
+  /** The line the person must not miss (amber). */
+  warning?: string
+  fields: { id: PassField; label: string }[]
+  submit: string
+  /** Side ways out: "Esqueci a senha", "Voltar". */
+  links: { id: 'forgot' | 'back'; label: string }[]
+  cancel: string
+}
+
+export function passFormOf(op: PassphraseOp, changed = false): PassFormSpec {
+  const twice = (first: string): PassFormSpec['fields'] => [{ id: 'next', label: `${first} (pelo menos ${MIN_PASSPHRASE} caracteres)` }, { id: 'again', label: 'Repita a senha' }]
+  switch (op) {
+    case 'set': return {
+      op, title: 'Crie a senha da sincronização',
+      message: 'Ela tranca, no repositório, a chave que cifra o endereço e o título das abas. Você digita esta senha uma vez em cada máquina nova; depois, tudo é automático.',
+      warning: 'Guarde esta senha: sem ela, endereço e título das abas não voltam numa máquina nova (o resto volta).',
+      fields: twice('Senha'), submit: 'Criar senha', links: [], cancel: 'Agora não',
+    }
+    case 'unlock': return {
+      op, title: 'Digite a senha da sincronização',
+      message: changed
+        ? 'A senha da sincronização foi trocada em outra máquina. Digite a senha nova uma vez; esta máquina não vai pedir de novo.'
+        : 'Este repositório tem uma senha da sincronização, criada em outra máquina. Digite-a uma vez para abrir aqui o endereço e o título das abas; depois, tudo é automático.',
+      warning: 'Sem a senha, tudo sincroniza do mesmo jeito; só endereço e título das abas ficam como "cifrado".',
+      fields: [{ id: 'passphrase', label: 'Senha da sincronização' }], submit: 'Abrir', links: [{ id: 'forgot', label: 'Esqueci a senha' }], cancel: 'Agora não',
+    }
+    case 'change': return {
+      op, title: 'Trocar a senha da sincronização',
+      message: 'As chaves continuam as mesmas: nada precisa ser cifrado de novo. Cada uma das suas outras máquinas pede a senha nova uma vez.',
+      fields: [{ id: 'passphrase', label: 'Senha atual' }, ...twice('Senha nova')], submit: 'Trocar senha', links: [{ id: 'forgot', label: 'Esqueci a senha atual' }], cancel: 'Cancelar',
+    }
+    case 'forgot': return {
+      op, title: 'Criar uma senha nova',
+      message: 'Sem a senha antiga, o que foi cifrado com ela continua ilegível nesta máquina: endereço e título dessas abas aparecem como "cifrado". Todo o resto já sincronizou.',
+      warning: 'Daqui em diante vale a senha nova. Numa máquina que ainda tenha a senha antiga aberta, digite a senha nova para devolver as chaves antigas ao repositório.',
+      fields: twice('Senha nova'), submit: 'Criar senha nova', links: [{ id: 'back', label: 'Voltar' }], cancel: 'Agora não',
+    }
+  }
+}
+
+/** The dialog after a passphrase operation went through: the CLI's own sentence. */
+export function passDoneDialog(op: PassphraseOp, message: string): DialogSpec {
+  return {
+    situation: 'sync.passphrase-done', tone: 'info', icon: 'lock-key',
+    title: { set: 'Senha criada', unlock: 'Senha certa', change: 'Senha trocada', forgot: 'Senha nova criada' }[op],
+    message: message || 'Pronto.',
+    choices: [{ id: 'ok', icon: 'check', label: 'Entendi', consequence: 'A sincronização segue sozinha daqui em diante.', tone: 'safe' }],
+  }
+}
 
 /** Does the text look like a git remote: a URL (https, http, ssh, git, file) or scp-like `user@host:path`. No spaces. */
 export function looksLikeGitUrl(text: string): boolean {

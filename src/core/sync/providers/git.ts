@@ -4,12 +4,13 @@
 // Every git call runs isolated from the person's git setup (ISOLATION below): what reaches the remote (credentials, proxy,
 // certificates, url rewrites, ssh) is inherited; what could stop or change a commit (hooks, signing, fsmonitor, global
 // ignores and attributes, merge policy, colour, a GIT_DIR left in the environment) is overridden. Before each commit of
-// local changes the tether's own pre-commit runs in this process (`guard`): it refuses a sealed field in clear.
+// local changes the tether's own pre-commit runs in this process (`guard`): it refuses a sealed field or a sync key in clear.
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { checkFiles, guardMessage, type GuardFinding } from '../seal.ts'
+import { guardFiles } from '../keyring.ts'
+import { guardMessage, type GuardFinding } from '../seal.ts'
 import {
   SyncError,
   type ConnectResult,
@@ -38,7 +39,7 @@ export interface GitProviderOpts {
   env?: NodeJS.ProcessEnv
   /**
    * The tether's pre-commit: looks at the files a commit of local changes would carry and returns what it refuses.
-   * Default: no sealed field in clear (seal.ts checkFiles). `null` turns it off.
+   * Default: no sealed field in clear and no sync key in clear (keyring.ts guardFiles). `null` turns it off.
    */
   guard?: ((files: { file: string; text: string }[]) => GuardFinding[]) | null
 }
@@ -140,7 +141,7 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
   const now = opts.now ?? Date.now
   const timeout = opts.timeoutMs ?? 60_000
   const remoteRef = `origin/${branch}`
-  const guard = opts.guard === undefined ? checkFiles : opts.guard
+  const guard = opts.guard === undefined ? guardFiles : opts.guard
   const isoDir = join(dir, ...ISOLATION_DIR)
   const hooksDir = join(isoDir, 'hooks')
   const emptyFile = join(isoDir, 'empty')

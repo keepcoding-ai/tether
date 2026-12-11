@@ -6,7 +6,7 @@ import { describe, test } from 'node:test'
 import {
   CHANGE_DEBOUNCE_MS, CHILD_TIMEOUT_MS, ECHO_MS, FLUSH_WAIT_MS, OPEN_WAIT_MS, PERIODIC_MS, SYNC_ARGS, SYNC_EXIT_ARGS,
   SyncRunner, rendererLayoutFlusher, withoutUrls, type ChildLike, type Clock, type SyncRunnerDeps,
-  DISCONNECT_ARGS, connectArgs, type SyncState,
+  DISCONNECT_ARGS, connectArgs, passphraseArgs, type SyncState,
 } from '../../app/main/sync-runner.ts'
 
 const tick = async (n = 10): Promise<void> => { for (let i = 0; i < n; i++) await new Promise<void>(r => setImmediate(r)) }
@@ -435,5 +435,37 @@ describe('sync runner: connect, disconnect and the change event', () => {
     await p
     assert.equal(await during, undefined)
     assert.equal(h.children.length, 1)
+  })
+})
+
+describe('sync runner: the passphrase', () => {
+  test('the secrets go on the child\'s stdin, never in its args; the outcome keeps its code; the last cycle is left as it was', async () => {
+    let stdin = ''
+    let piped: boolean | undefined
+    const children: FakeChild[] = []
+    const h = harness({}, () => ({
+      spawnChild: (args, detached, input) => {
+        piped = input
+        const c = new FakeChild(500 + children.length, args, detached) as FakeChild & { stdin: ChildLike['stdin'] }
+        c.stdin = { end: (d: string) => { stdin += d }, on: () => undefined }
+        children.push(c)
+        return c
+      },
+    }))
+    const input = JSON.stringify({ passphrase: 'segredo-da-pessoa' })
+    const p = h.runner.passphrase('unlock', input)
+    await tick()
+    const c = children.at(-1)!
+    assert.deepEqual(c.args, passphraseArgs('unlock'))
+    assert.ok(!c.args.join(' ').includes('segredo'))
+    assert.equal(piped, true)
+    assert.equal(stdin, input)
+    c.stdout.emit('data', JSON.stringify({ ok: false, op: 'unlock', error: { code: 'wrong-passphrase', message: 'a senha da sincronização não confere.' } }))
+    c.emit('close', 1)
+    assert.deepEqual(await p, { ok: false, code: 'wrong-passphrase', message: 'a senha da sincronização não confere.' })
+    assert.equal(h.runner.state().last, null)
+    assert.ok(h.logs.every(l => !l.includes('segredo')))
+    assert.ok(h.logs.some(l => l.includes('senha (unlock): falhou: wrong-passphrase')))
+    assert.deepEqual(h.lasts, [], 'no sync-last.json written for it')
   })
 })

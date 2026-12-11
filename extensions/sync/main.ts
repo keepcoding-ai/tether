@@ -10,8 +10,8 @@ import type { TetherMain } from '../../app/main/ext-api.ts'
 import { getSyncRunner, type SyncResult, type SyncState } from '../../app/main/sync-runner.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { toDisposable } from '../../app/shared/vscode-lifecycle.ts'
-import type { ActOutcome, SyncChannels } from './ipc.ts'
-import { EMPTY_VIEW, looksLikeGitUrl, maskUrl, noticeAction, profileNamesOf, type SyncLastView, type SyncView } from './rules.ts'
+import type { ActOutcome, PassphraseOutcome, SyncChannels } from './ipc.ts'
+import { EMPTY_VIEW, looksLikeGitUrl, maskUrl, noticeAction, passphraseInput, profileNamesOf, type PassphraseOp, type SyncLastView, type SyncView } from './rules.ts'
 
 export { manifest } from './manifest.ts'
 
@@ -21,6 +21,8 @@ export interface RunnerLike {
   run(reason: string): Promise<SyncResult | undefined>
   connect(url: string): Promise<SyncResult | undefined>
   disconnect(): Promise<{ ok: boolean; message: string }>
+  /** `tether sync passphrase <op> --stdin` with `input` (JSON) on stdin; no cycle. */
+  passphrase(op: PassphraseOp, input: string): Promise<{ ok: boolean; code?: string; message: string }>
   onDidChange(listener: (state: SyncState) => void): () => void
 }
 
@@ -41,7 +43,7 @@ const lastOf = (r: SyncResult | null): SyncLastView | null =>
   r ? { at: r.at, ok: r.ok, ...(r.error ? { error: r.error } : {}), report: r.report as SyncLastView['report'] } : null
 
 /** The parts of this side that do not need Electron (unit-tested in test/unit/ext.sync-main.test.ts). */
-export function createSyncMain(d: SyncMainDeps): { view(): Promise<SyncView>; now(): Promise<ActOutcome>; connect(url: unknown): Promise<ActOutcome>; disconnect(): Promise<ActOutcome>; dispose(): void } {
+export function createSyncMain(d: SyncMainDeps): { view(): Promise<SyncView>; now(): Promise<ActOutcome>; connect(url: unknown): Promise<ActOutcome>; disconnect(): Promise<ActOutcome>; passphrase(req: unknown): Promise<PassphraseOutcome>; dispose(): void } {
   let notice: { resolve(): void; update(message: string): void } | undefined
   let noticeText: string | undefined
 
@@ -127,6 +129,17 @@ export function createSyncMain(d: SyncMainDeps): { view(): Promise<SyncView>; no
       const res = await r.disconnect()
       return res.ok ? done() : { ok: false, message: maskUrl(res.message) }
     },
+    // The secrets go from the request to the CLI's stdin: never into a log, the view or an error message.
+    passphrase: async req => {
+      const r = attach()
+      if (!r) return { ok: false, message: NO_RUNNER }
+      const checked = passphraseInput(req)
+      if ('error' in checked) return { ok: false, code: 'input', message: checked.error }
+      const res = await r.passphrase(checked.op, checked.input)
+      if (!res.ok) return { ok: false, ...(res.code ? { code: res.code } : {}), message: maskUrl(res.message) }
+      await r.run('senha') // the ring reaches the remote, and what the keys that arrived open is applied
+      return { ok: true, view: await view(), message: res.message }
+    },
     dispose: () => { off?.(); off = undefined; notice?.resolve(); notice = undefined },
   }
 }
@@ -146,6 +159,7 @@ export function activate(main: TetherMain): IDisposable[] {
     ipc.handle('now', () => core.now()),
     ipc.handle('connect', url => core.connect(url)),
     ipc.handle('disconnect', () => core.disconnect()),
+    ipc.handle('passphrase', req => core.passphrase(req)),
     toDisposable(() => core.dispose()),
   ]
 }
