@@ -15,7 +15,7 @@ import type { SerializedDockview, SerializedGridviewComponent } from 'dockview-c
 import type { Direction } from './create.ts'
 import { isSlotlessPanelId } from '../shared/empty.ts'
 import { type DeskHue, DEFAULT_DESK_HUE, readDeskColor } from './desks.ts'
-import { emptySideBars, readSideBars, type SideBarsLayout } from './sidebar-rules.ts'
+import { emptySideBars, readSideBars, type PadArrangement, type SideBarsLayout } from './sidebar-rules.ts'
 import type { WorkspaceState } from './workspace.ts'
 
 export const LAYOUT_VERSION = 4
@@ -38,6 +38,11 @@ export interface DeskLayout {
   activeFrame?: string
   /** v3: the saved state of this desk's per-desk pads (pad id → what its view serialized). */
   pads?: Record<string, unknown>
+  /**
+   * Additive (no version bump): the desk's own side bars arrangement ("Arranjo próprio nesta mesa", sidebar-rules.ts
+   * PadArrangement). Absent = the desk follows the general one (`sidebars`); read with tolerance (readArrangement).
+   */
+  padArrangement?: PadArrangement
   /**
    * Additive (no version bump): the collapsed boards, `<frame>/<group>` (board-rules.ts boardKey). Absent = none; read with
    * tolerance (readCollapsedBoards). A maximized board is never saved.
@@ -96,6 +101,8 @@ export interface LayoutV3 extends Omit<LayoutV2, 'v'> {
  */
 export interface SystemDeskLayout extends DrawerLayout {
   pads?: Record<string, unknown>
+  /** Its own side bars arrangement, as a queue desk keeps it (DeskLayout.padArrangement). */
+  padArrangement?: PadArrangement
 }
 
 /** System desks by their stable id. Ids nobody declares in this run stay here untouched (an extension that is off keeps its data). */
@@ -212,7 +219,8 @@ export function readSystemDesks(raw: unknown, deskIds: ReadonlySet<string> = new
     // The boards' state goes through as saved: Desk.fromJSON reads it with tolerance (readCollapsedBoards, readGroupViews).
     const v = value as SystemDeskLayout
     const boards = { ...(v.collapsed !== undefined ? { collapsed: v.collapsed } : {}), ...(v.groupViews !== undefined ? { groupViews: v.groupViews } : {}) }
-    out[id] = { frames: value.frames, ...(typeof value.activeFrame === 'string' ? { activeFrame: value.activeFrame } : {}), ...boards, ...pads }
+    const arrangement = isObject(v.padArrangement) ? { padArrangement: v.padArrangement } : {}
+    out[id] = { frames: value.frames, ...(typeof value.activeFrame === 'string' ? { activeFrame: value.activeFrame } : {}), ...boards, ...pads, ...arrangement }
   }
   return out
 }

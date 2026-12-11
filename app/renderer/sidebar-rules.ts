@@ -492,3 +492,120 @@ export function toggleSideBarFollowing(layout: SideBarsLayout, pads: readonly Pa
   const target = here.find(p => p.id === layout[side].last) ?? here[0]
   return target ? openFor(layout, target, owners) : layout
 }
+
+// ---------- a desk's own arrangement ("Arranjo próprio nesta mesa") ----------
+//
+// The arrangement is how the side bars look: per side the open pad, the one Ctrl+B reopens and the width; each pad's side,
+// mode and width. By default every desk shows the general arrangement and what the person changes there changes the
+// general one. A desk switched to its own copies the general one at that moment and from then on keeps its own: changes on
+// it touch neither the general nor the other desks; switching it off drops the copy and the desk follows the general again.
+// The strip order and the pads' content stay of the window (`order`, `pads`, `meta`, `following`).
+//
+// The live layout always holds the arrangement of the desk shown (`shown`); the record of that desk (the general one, or its
+// own) is behind it until `settleArrangements` writes it back. Saved: the general one as layout.json's `sidebars`, a desk's
+// own in its desk entry (DeskLayout.padArrangement).
+
+/** What a desk may keep of its own: the side bars' look, without the float shown now (it never outlives the focus). */
+export interface PadArrangement {
+  left: SideBarState
+  right: SideBarState
+  placement: Record<string, Side>
+  modes?: Record<string, 'float'>
+  widths?: Record<string, number>
+}
+
+/** The general arrangement and the desks that keep their own (desk id → its arrangement). */
+export interface DeskArrangements {
+  general: PadArrangement
+  own: Readonly<Record<string, PadArrangement>>
+}
+
+/** The arrangement a layout shows. */
+export function arrangementOf(layout: SideBarsLayout): PadArrangement {
+  const side = (s: Side): SideBarState => withoutFloat(layout[s])
+  return { left: side('left'), right: side('right'), placement: layout.placement, ...(layout.modes ? { modes: layout.modes } : {}), ...(layout.widths ? { widths: layout.widths } : {}) }
+}
+
+/** `layout` showing `a`; the window's parts (order, pads, meta, following) stay. */
+export function withArrangement(layout: SideBarsLayout, a: PadArrangement): SideBarsLayout {
+  const { modes: _m, widths: _w, ...rest } = layout
+  return { ...rest, left: a.left, right: a.right, placement: a.placement, ...(a.modes ? { modes: a.modes } : {}), ...(a.widths ? { widths: a.widths } : {}) }
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (!isObject(a) || !isObject(b)) return false
+  const ka = Object.keys(a).filter(k => a[k] !== undefined)
+  const kb = Object.keys(b).filter(k => b[k] !== undefined)
+  return ka.length === kb.length && ka.every(k => sameValue(a[k], b[k]))
+}
+
+/** Two arrangements show the same (an absent map and an empty one are the same). */
+export function sameArrangement(a: PadArrangement, b: PadArrangement): boolean {
+  const norm = (x: PadArrangement) => ({ left: x.left, right: x.right, placement: x.placement, modes: x.modes ?? {}, widths: x.widths ?? {} })
+  return sameValue(norm(a), norm(b))
+}
+
+/** An arrangement as a file keeps it, read tolerantly; undefined when it is not one. */
+export function readArrangement(raw: unknown): PadArrangement | undefined {
+  return isObject(raw) ? arrangementOf(readSideBars(raw)) : undefined
+}
+
+/**
+ * The records as of now: the live layout's arrangement written back to the record of the desk shown. With no desk shown (none
+ * yet, or the one shown is gone) the layout belongs to nobody and the records stay.
+ */
+export function settleArrangements(arr: DeskArrangements, layout: SideBarsLayout, shown: string | undefined): DeskArrangements {
+  if (shown === undefined) return arr
+  if (arr.own[shown]) return { ...arr, own: { ...arr.own, [shown]: arrangementOf(layout) } }
+  return { ...arr, general: arrangementOf(layout) }
+}
+
+/** Whether `desk` keeps its own arrangement. */
+export function hasOwnArrangement(arr: DeskArrangements, desk: string | undefined): boolean {
+  return desk !== undefined && !!arr.own[desk]
+}
+
+/**
+ * Another desk comes to the screen: the arrangement of the one leaving is kept, the one of `to` (its own, else the
+ * general) is shown. The same layout object when nothing of the look changes, so nothing is drawn again.
+ */
+export function showDeskArrangement(arr: DeskArrangements, layout: SideBarsLayout, from: string | undefined, to: string): { arr: DeskArrangements; layout: SideBarsLayout } {
+  const settled = settleArrangements(arr, layout, from)
+  const next = settled.own[to] ?? settled.general
+  return { arr: settled, layout: sameArrangement(arrangementOf(layout), next) ? layout : withArrangement(layout, next) }
+}
+
+/**
+ * The switch "Arranjo próprio nesta mesa" on `desk` (the desk shown). On: the desk copies what it shows now (the general
+ * one) and keeps it apart. Off: its own is dropped and it shows the general one again.
+ */
+export function setOwnArrangement(arr: DeskArrangements, layout: SideBarsLayout, desk: string, on: boolean): { arr: DeskArrangements; layout: SideBarsLayout } {
+  if (on === hasOwnArrangement(arr, desk)) return { arr, layout }
+  const settled = settleArrangements(arr, layout, desk)
+  if (on) return { arr: { ...settled, own: { ...settled.own, [desk]: arrangementOf(layout) } }, layout }
+  const { [desk]: _dropped, ...own } = settled.own
+  return { arr: { ...settled, own }, layout: sameArrangement(arrangementOf(layout), settled.general) ? layout : withArrangement(layout, settled.general) }
+}
+
+/** The general side bars to save (layout.json `sidebars`): the live layout with the general arrangement. */
+export function generalSideBars(arr: DeskArrangements, layout: SideBarsLayout, shown: string | undefined): SideBarsLayout {
+  return withArrangement(layout, settleArrangements(arr, layout, shown).general)
+}
+
+/**
+ * The records and the live layout from a file: its `sidebars` is the general arrangement, each desk's own comes from its
+ * entry; the desk shown first (`shown`) shows its own when it has one.
+ */
+export function loadArrangements(sidebars: SideBarsLayout, own: Readonly<Record<string, PadArrangement>>, shown: string | undefined): { arr: DeskArrangements; layout: SideBarsLayout } {
+  const arr: DeskArrangements = { general: arrangementOf(sidebars), own: { ...own } }
+  const mine = shown !== undefined ? own[shown] : undefined
+  return { arr, layout: mine ? withArrangement(sidebars, mine) : sidebars }
+}
+
+/** The records without the desks that are gone (call after settling: the desk shown may be among them). */
+export function keepDeskArrangements(arr: DeskArrangements, alive: ReadonlySet<string>): DeskArrangements {
+  const ids = Object.keys(arr.own)
+  if (ids.every(id => alive.has(id))) return arr
+  return { ...arr, own: Object.fromEntries(Object.entries(arr.own).filter(([id]) => alive.has(id))) }
+}

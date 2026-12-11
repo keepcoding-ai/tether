@@ -839,6 +839,8 @@ function setupDock(): void {
     onDesksChange: () => { renderStrip(); sidebars?.syncDesks(desks.allDeskIds); scheduleSave() },
     onBeforeSwitch: () => { surfaceHosts.suspendAll() },
     onSwitch: id => {
+      // The desk's side bars arrangement (its own, else the general one) in the same pass, before anything else draws them.
+      sidebars?.syncDesk()
       schedulePlaceNote()
       if (desks.desks.find(d => d.id === id)?.asleep) wakeDesk(id)
       focusActivePane(); notifyActivePane(); notifySystemDeskActive(); scheduleKeyboardTab()
@@ -907,7 +909,7 @@ function showPadMenu(id: string, x: number, y: number, opener?: HTMLElement, opt
 function padIconEntries(id: string): MenuEntry[] {
   const core = padCoreItems(id)
   if (!core.length || !sidebars) return []
-  return [{ heading: sidebars.padTitle(id) ?? id }, ...core, SEP, sidebars.dockItem(id)]
+  return [{ heading: sidebars.padTitle(id) ?? id }, ...core, SEP, deskOwnEntry(sidebars), sidebars.dockItem(id)]
 }
 
 /** A pad's whole menu: its title as the heading, the core's items, then the view's own. */
@@ -919,8 +921,14 @@ function padMenuEntries(id: string): MenuEntry[] {
   const own = sidebars?.shownView(id)?.menu?.() ?? []
   if (own.length) items.push(SEP, ...fromExtMenu(own, padRegistry.get(id)?.extension))
   // Fixar ao lado / Deixar flutuar last, as in the pad's bar (pad-dock.ts): the app pins it there.
-  if (sidebars) items.push(SEP, sidebars.dockItem(id))
+  if (sidebars) items.push(SEP, deskOwnEntry(sidebars), sidebars.dockItem(id))
   return items
+}
+
+/** The switch "Arranjo próprio nesta mesa" (sidebars.ts deskOwnItem) as a row of the core's menus. */
+function deskOwnEntry(bars: SideBars): MenuItem {
+  const { children: _c, hint: _h, agent: _a, ...row } = bars.deskOwnItem()
+  return { ...row, icon: row.icon as IconName }
 }
 
 /** The core's items of a pad's menu: open or close it, move it to the other side bar, back to its default side. */
@@ -1021,10 +1029,10 @@ function notifyActivePane(): void {
 /** The file to write: every desk (with its per-desk pads), the drawer and the side bars as mounted now. */
 function layoutJSON(): Layout {
   const live = desks.toJSON()
-  const deskList = live.desks.map(d => { const pads = sidebars?.deskPads(d.id); return pads ? { ...d, pads } : d })
+  const deskList = live.desks.map(d => withDeskPads(d, d.id))
   // The system desks: the file's entries stay (an undeclared one keeps its data), the declared ones are replaced by what is mounted.
   let file: Layout = { ...layoutFile, systemDesks: layoutFile.systemDesks ?? {} }
-  for (const [id, content] of Object.entries(live.systemDesks)) { const pads = sidebars?.deskPads(id); file = withSystemDesk(file, id, pads ? { ...content, pads } : content) }
+  for (const [id, content] of Object.entries(live.systemDesks)) file = withSystemDesk(file, id, withDeskPads(content, id))
   const { asleepPanes: _asleep, deskSleptPanes: _deskSlept, suspendedPanes: _suspended, noSuspendPanes: _noSuspend, ...rest } = file
   const suspendedIds = suspended.toLayout()?.filter(id => slots.has(id))
   const noSuspendIds = suspended.noSuspendToLayout()?.filter(id => slots.has(id))
@@ -1036,9 +1044,16 @@ function layoutJSON(): Layout {
   return { ...out, sidebars: Object.keys(meta).length ? { ...bars, meta } : bars }
 }
 
-/** The desks whose per-desk pad states the side bars restore: the queue and the system desks. */
-function deskPadsOf(layout: Layout): { id: string; pads?: Record<string, unknown> }[] {
-  return [...layout.desks, ...Object.entries(layout.systemDesks ?? {}).map(([id, sd]) => ({ id, ...(sd.pads ? { pads: sd.pads } : {}) }))]
+/** A desk's entry with what the side bars keep of it: its per-desk pads' states and its own arrangement, when it has them. */
+function withDeskPads<D extends object>(entry: D, id: string): D {
+  const pads = sidebars?.deskPads(id)
+  const arrangement = sidebars?.deskArrangement(id)
+  return pads || arrangement ? { ...entry, ...(pads ? { pads } : {}), ...(arrangement ? { padArrangement: arrangement } : {}) } : entry
+}
+
+/** The desks whose per-desk pad states and own arrangements the side bars restore: the queue and the system desks. */
+function deskPadsOf(layout: Layout): { id: string; pads?: Record<string, unknown>; padArrangement?: unknown }[] {
+  return [...layout.desks, ...Object.entries(layout.systemDesks ?? {}).map(([id, sd]) => ({ id, ...(sd.pads ? { pads: sd.pads } : {}), ...(sd.padArrangement ? { padArrangement: sd.padArrangement } : {}) }))]
 }
 
 function scheduleSave(): void {
@@ -4285,7 +4300,7 @@ async function sendSetProfile(slot: SlotState, profileId: string | null, name: s
  * `data`: extra `data-*` attributes of the row (the ≡ menu's `data-command`, `data-submenu`). `radio`: a checked row that is a radio.
  */
 /** `dynamic`: a row of a list of live objects (menu-row-ids.ts dynamicRowId); it takes no mark (hide, star, pin). */
-interface MenuItem { control?: MenuControl; aside?: string; id?: string; slot?: string; sameAs?: CoreRowId; dynamic?: boolean; inert?: boolean; icon: IconName; glyph?: string; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; radio?: boolean; data?: Readonly<Record<string, string>>; pin?: MenuPin; pinAt?: number; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
+interface MenuItem { control?: MenuControl; aside?: string; switchNote?: { on: string; off: string }; id?: string; slot?: string; sameAs?: CoreRowId; dynamic?: boolean; inert?: boolean; icon: IconName; glyph?: string; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; radio?: boolean; data?: Readonly<Record<string, string>>; pin?: MenuPin; pinAt?: number; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
 /** A thin line between groups of items. */
 const SEP = 'sep' as const
 /** A line naming what the items under it act on (a pad's title over its items); not an item. */
@@ -4503,7 +4518,18 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
         const note = document.createElement('small'); note.className = 'ctx-aside'; note.textContent = item.aside
         text.append(note)
       }
-      const view = bindMenuControl(li, item.control, item.label)
+      let control = item.control
+      const sn = item.switchNote
+      if (sn && control.kind === 'switch') {
+        // The note says what the value in force means: it follows the switch while the menu stays open.
+        const note = document.createElement('small'); note.className = 'ctx-aside'
+        const sw = control
+        const paint = (): void => { note.textContent = sw.get() ? sn.on : sn.off }
+        control = { ...sw, set: (v: boolean) => { sw.set(v); paint() } }
+        paint()
+        text.append(note)
+      }
+      const view = bindMenuControl(li, control, item.label)
       controls.set(li, view)
       li.append(...rowIcon(item.icon), ...(item.lead ? [item.lead] : []), text, view.element)
       if (m) li.append(slotOf(item, m))
