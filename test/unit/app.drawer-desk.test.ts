@@ -192,7 +192,7 @@ describe('the drawer saved by the popup reads as the drawer desk, with nothing l
 
   test('saved back where it always lived, now with its desk pads and own arrangement; an older build still finds its frames', () => {
     const { layout } = migrateLayout(JSON.parse(JSON.stringify(oldFile())))!
-    const content = { ...drawerDesksOf(layout)[DRAWER_DESK_ID]!, pads: { 'frame-pads.desk': drawerWith(['p']) }, padArrangement: { left: { open: null }, right: { open: 'notes' } } }
+    const content = { ...drawerDesksOf(layout)[DRAWER_DESK_ID]!, pads: { 'frame-pads.desk': drawerWith(['p']) }, padArrangement: { left: { open: null }, right: { open: 'notes' } } as never }
     const out = withDrawerDesks(layout, { [DRAWER_DESK_ID]: content })
     assert.deepEqual(out.drawer?.frames, layout.drawer?.frames)
     const again = migrateLayout(JSON.parse(JSON.stringify(out)))!.layout
