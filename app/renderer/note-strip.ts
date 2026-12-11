@@ -7,9 +7,12 @@
 // The strip only draws: the panel tells it the file, the language, the modes and the counters, and it calls back on a
 // click. Every button gives the keyboard back to the editor after it acts.
 import { createActionBar, type ActionBar } from './action-bar.ts'
-import type { ContextMenuEntry, ContextMenuRow } from './ext-api.ts'
+import type { ContextMenuEntry, ContextMenuItem, ContextMenuRow } from './ext-api.ts'
 import { setIcon, type IconName } from './icons.ts'
 import { el } from './note-box.ts'
+import { controlValueText, stepControl, type MenuControl } from './menu-control.ts'
+import type { NotePrefsState } from './note-prefs-box.ts'
+import { NOTE_PREF_GROUP_TITLES, notePrefActs, notePrefsFor, notePrefWhere, type NotePrefDef, type NotePrefGroup, type NotePrefId } from '../shared/note-prefs.ts'
 import { fileIcon } from '../shared/quick-open.ts'
 import { languageName, NOTE_MODE_LABELS, noteDirOf, noteTitle, type ModeSwitcherPlace, type NoteMode } from '../shared/notes.ts'
 
@@ -26,7 +29,17 @@ export interface NoteStripHost {
   focusEditor(): void
   /** The "⋮" of the strip's action bar: `own` (the bar's rows) then the pane's menu, or the `rows` of a pinned group; on the bar's surface, without the strip of pins. */
   openBarMenu(x: number, y: number, opener: HTMLElement, own: ContextMenuEntry[], rows?: ContextMenuRow[]): void
+  /** The tab's preferences as the "Nesta guia" box reads them: the one source the menu's rows and their pins read too. */
+  prefsState(): NotePrefsState
+  /** A preference's row moved (in the menu, or its pin in the bar): this tab's own value of `id`. */
+  setPref(id: NotePrefId, value: boolean | string): void
 }
+
+/** The groups of the "Preferências ›" submenu, in the box's order. */
+const PREF_GROUPS: readonly NotePrefGroup[] = ['general', 'markdown', 'formatted', 'rich']
+
+/** The id of a preference's row in the note's menu: what its star and its pin are written under. */
+export const notePrefRowId = (id: NotePrefId): string => `note.pref.${id}`
 
 /** The surface of the strip's action bar (the extension's name for it). */
 export const NOTE_STRIP_SURFACE = 'ext:note:note-strip'
@@ -76,6 +89,8 @@ export class NoteStrip {
   private languageText = ''
   private languageId = ''
   private prefsDiffers = false
+  /** The preferences the bar last drew (values, file kind and mode): a change of any of them draws the bar again. */
+  private prefsKey = ''
   private readonly seg: HTMLElement
   private readonly modeButtons = new Map<NoteMode, HTMLButtonElement>()
   private counts: StripCounts = { line: 1, column: 1, selected: 0, words: undefined }
@@ -116,8 +131,57 @@ export class NoteStrip {
     const rows: ContextMenuEntry[] = []
     if (this.tocShown) rows.push({ id: 'note.strip-toc', icon: 'list-bullets', label: 'Sumário', checked: this.tocOn, pin: 'icon', run: () => { this.host.focusEditor(); this.host.toggleOutline() } })
     rows.push({ id: 'note.strip-language', icon: 'code', label: this.languageText || 'Linguagem deste arquivo', pin: 'primary', run: () => { this.host.focusEditor(); this.host.openLanguage() } })
-    rows.push({ id: 'note.strip-prefs', icon: 'sliders-horizontal', label: this.prefsDiffers ? 'Preferências desta guia (algumas diferem do geral)' : 'Preferências desta guia', pin: 'icon', run: () => { this.host.focusEditor(); this.host.togglePrefs() } })
+    // "Preferências ›": the box's groups with their headings, each preference a row with its control (menu-control.ts), and
+    // last the box itself. The box's row keeps its id: its pin in the bar is the same button as before.
+    const open: ContextMenuItem = {
+      id: 'note.strip-prefs', icon: 'sliders-horizontal', label: 'Abrir a caixa “Nesta guia”…',
+      tip: this.prefsDiffers ? 'Preferências desta guia (algumas diferem do geral)' : 'Preferências desta guia',
+      pin: 'icon', run: () => { this.host.focusEditor(); this.host.togglePrefs() },
+    }
+    rows.push('sep', { icon: 'sliders-horizontal', label: 'Preferências', run: () => {}, children: this.prefsKey ? [...this.prefRows(), 'sep', open] : [open] })
     return rows
+  }
+
+  /** The preferences this file takes, under their groups' headings, each with its control and its `run` (the pin's: flip, or next). */
+  private prefRows(): ContextMenuRow[] {
+    const state = this.host.prefsState()
+    const defs = notePrefsFor(state.file)
+    const out: ContextMenuRow[] = []
+    for (const group of PREF_GROUPS) {
+      const inGroup = defs.filter(d => d.group === group)
+      if (!inGroup.length) continue
+      out.push({ heading: NOTE_PREF_GROUP_TITLES[group] }, ...inGroup.map(d => this.prefRow(d, state)))
+    }
+    return out
+  }
+
+  private prefRow(def: NotePrefDef, state: NotePrefsState): ContextMenuItem {
+    const id = def.id
+    const control: MenuControl = def.kind === 'switch'
+      ? { kind: 'switch', get: () => this.host.prefsState().effective[id] === true, set: v => this.host.setPref(id, v) }
+      : { kind: 'choice', options: def.options, get: () => String(this.host.prefsState().effective[id]), set: v => this.host.setPref(id, v) }
+    const value = controlValueText(control)
+    return {
+      id: notePrefRowId(id), icon: def.icon, label: def.label, control,
+      // The pin in the bar: a switch looks pressed while on; its tooltip says the value (and, on a choice, that a click goes on).
+      ...(def.kind === 'switch' ? { checked: state.effective[id] === true } : {}),
+      tip: def.kind === 'switch' ? `${def.label}: ${value}` : `${def.label}: ${value} (clique para alternar)`,
+      ...(notePrefActs(id, state.file) ? {} : { aside: notePrefWhere(id) }),
+      run: () => { stepControl(control); this.host.focusEditor() },
+    }
+  }
+
+  /**
+   * The tab's preferences may have changed (a value, the general settings, the file's kind or mode) and whether it differs from
+   * the general ones (the box's button takes the accent colour, its width unchanged): the bar draws again only when one did.
+   */
+  refreshPrefs(differs: boolean): void {
+    const s = this.host.prefsState()
+    const key = JSON.stringify([s.effective, s.file.markdown, s.file.mode, differs])
+    if (key === this.prefsKey) return
+    this.prefsKey = key
+    this.prefsDiffers = differs
+    this.syncBar()
   }
 
   /** Draws the bar again and puts back what the pins do not carry: the outline's `data-on`, the accent of the preferences button, the language id. */
@@ -162,12 +226,6 @@ export class NoteStrip {
     this.syncBar()
   }
 
-  /** The tab differs from the general settings in some preference: the button takes the accent colour (its width does not change). */
-  setPrefsDiffer(differs: boolean): void {
-    if (this.prefsDiffers === differs) return
-    this.prefsDiffers = differs
-    this.syncBar()
-  }
 
   /** The modes the file offers, the one in force, and where the switcher goes. One mode: no switcher. */
   setModes(modes: readonly NoteMode[], current: NoteMode, place: ModeSwitcherPlace): void {
