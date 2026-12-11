@@ -27,6 +27,12 @@
 .br-web-state:empty { display: none; }
 .br-web-info { position: relative; flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--fg-dim); cursor: pointer; }
 .br-web-info svg { width: 14px; height: 14px; }
+.br-web-expand { flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--fg-dim); cursor: pointer; }
+.br-web-expand svg { width: 14px; height: 14px; }
+.br-web-expand:hover { background: var(--bg-hover); color: var(--fg); }
+.br-web-expand:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Inside the quick view's card the bar is the same bar and has nothing to expand. */
+.peek-pane .br-web-expand { display: none; }
 .br-web-info:hover { background: var(--bg-hover); color: var(--fg); }
 .br-web-info:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .br-web-info[data-flag="true"]::after { content: ""; position: absolute; top: 2px; right: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
