@@ -11,7 +11,7 @@ import { CommandRegistry, type CommandContext } from '../../app/renderer/command
 import { createDrawerPrefs } from '../../app/renderer/drawer-prefs.ts'
 import {
   ActiveDrawer, DEFAULT_DRAWER_COMMAND, drawerIdOf, drawerNumberOf, drawerOfCommand, drawerToggleCommand, isEmptyDrawer,
-  judgeDrawerKey, ownKeysOf, stripBolts, withDrawerKey, type BoltInput,
+  drawerKeyEdit, judgeDrawerKey, ownKeysOf, stripBolts, withDrawerKey, writeDrawerKeys, type BoltInput,
 } from '../../app/renderer/drawers-rules.ts'
 import { allPanelIds, DRAWER_DESK_ID, DRAWER_DESK_IDS, drawerDesksOf, emptyDesk, isDrawerDeskId, migrateLayout, pruneLayoutV2, withDrawerDesks, type DrawerLayout, type Layout } from '../../app/renderer/layout.ts'
 import { ReturnPlaces, toggleStep, type Place } from '../../app/renderer/return-place-rules.ts'
@@ -287,6 +287,31 @@ describe('a drawer\'s own key (the menu\'s "editar atalho")', () => {
     const table = withDrawerKey(defaults, defaults, 'drawer.toggle.3', keys)
     const users = table.filter(b => sameKeys(b.keys, keys)).map(b => b.command)
     assert.deepEqual(users, ['drawer.toggle.3'], 'the alias of Ctrl+` lost it')
+  })
+})
+
+describe('writing the own key fails out loud, never only in the console', () => {
+  test('the extension off: the menu\'s "Editar atalho" is disabled and says why', () => {
+    assert.deepEqual(drawerKeyEdit(true), { disabled: false })
+    const off = drawerKeyEdit(false)
+    assert.equal(off.disabled, true)
+    assert.match(off.hint!, /Atalhos de teclado está desligada/)
+    assert.match(off.hint!, /Ligue-a em Extensões/)
+  })
+
+  test('the extension off: the notice names the drawer, the cause and the next step', async () => {
+    assert.equal(await writeDrawerKeys('Gaveta 2', '[]', undefined),
+      'Não deu para gravar o atalho da Gaveta 2: a extensão Atalhos de teclado está desligada. Ligue-a em Extensões e tente de novo.')
+  })
+
+  test('a write that answers an error, or throws, is told with its message; a good one says nothing', async () => {
+    const refused = await writeDrawerKeys('Deploy', '[]', async () => ({ ok: false, message: 'EPERM' }))
+    assert.match(refused!, /^Não deu para gravar o atalho da Deploy: .*\(EPERM\)\. .*tente de novo\.$/)
+    const thrown = await writeDrawerKeys('Gaveta 3', '[]', async () => { throw new Error('canal fechado') })
+    assert.match(thrown!, /Gaveta 3: .*\(canal fechado\)/)
+    let written = ''
+    assert.equal(await writeDrawerKeys('Gaveta 1', '[x]', async t => { written = t; return { ok: true } }), undefined)
+    assert.equal(written, '[x]')
   })
 })
 
