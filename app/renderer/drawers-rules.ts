@@ -175,6 +175,11 @@ export function drawerKeyLabels(labels: readonly string[]): string[] {
   return [...new Set(labels.filter(Boolean))]
 }
 
+/** The chip of a popup's header: the first own key, else the default one (Ctrl+K N); empty (no chip) with none. */
+export function popupKeyLabel(own: readonly string[], fallback: string): string {
+  return own.find(Boolean) ?? fallback
+}
+
 /** The fixed icons of a drawer's row, in their fixed columns (the star, the pencil, the keyboard): the same on every row. */
 export const DRAWER_ROW_ICONS = ['star', 'rename', 'edit'] as const
 export type DrawerTrailPart = 'open' | 'key' | (typeof DRAWER_ROW_ICONS)[number]

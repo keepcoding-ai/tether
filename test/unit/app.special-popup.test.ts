@@ -58,12 +58,13 @@ class FakeDesk {
   toJSON(): unknown { return { frames: { grid: {}, views: {} }, activeFrame: 'frame-1' } }
 }
 
-interface Head { back: { textContent: string; title: string }; name: { textContent: string } }
+interface Head { back: { textContent: string; title: string }; name: { textContent: string }; key: { textContent: string; hidden: boolean } }
 
 /** The window: two queue desks, two drawers, the Browser and the Regency, one pane each; the popups with their header. */
 function windowSet() {
   const calls = { before: 0, switched: [] as string[] }
-  const host = { onBeforeSwitch: () => { calls.before++ }, onDesksChange: () => {}, onSwitch: (id: string) => { calls.switched.push(id) } }
+  const keys: Record<string, string> = {}
+  const host = { popupKey: (id: string) => keys[id] ?? '', onBeforeSwitch: () => { calls.before++ }, onDesksChange: () => {}, onSwitch: (id: string) => { calls.switched.push(id) } }
   const panes: Record<string, string[]> = { 'desk-1': ['a'], 'desk-2': ['b'], [DRAWER]: ['sh'], [DRAWER_2]: ['sh2'], [BROWSER]: ['web'], [REGENCY]: ['reg'] }
   const layers = new Map<string, Layer>()
   const deskOf = new Map<string, FakeDesk>()
@@ -72,7 +73,7 @@ function windowSet() {
   const mounted = new Map(Object.keys(panes).map(id => {
     const layer = new Layer(); const desk = new FakeDesk(panes[id]!)
     layers.set(id, layer); deskOf.set(id, desk)
-    const head: Head | undefined = opensAsPopup(id, drawerIds.has(id)) ? { back: { textContent: '', title: '' }, name: { textContent: '' } } : undefined
+    const head: Head | undefined = opensAsPopup(id, drawerIds.has(id)) ? { back: { textContent: '', title: '' }, name: { textContent: '' }, key: { textContent: '', hidden: false } } : undefined
     if (head) heads.set(id, head)
     return [id, { desk, layer, ...(head ? { head } : {}) }]
   }))
@@ -87,7 +88,7 @@ function windowSet() {
   }) as unknown as DeskSet
   ;(set as unknown as { paint(): void }).paint()
   for (const l of layers.values()) l.changes.length = 0
-  return { set, calls, layers, desks: deskOf, heads, panes }
+  return { set, keys, calls, layers, desks: deskOf, heads, panes }
 }
 
 /** What surface-host.ts factsOf reads off a native view's host element inside desk `id`'s layer (sized, attached, displayed). */
@@ -176,6 +177,12 @@ describe('opening a special desk does not switch desks', () => {
     assert.equal(head.back.title, 'Voltar para Tether (Esc)')
     w.set.rename('desk-2', 'Tether 2')
     assert.equal(head.back.textContent, '‹ Tether 2', 'a rename while it is open reaches the header')
+    assert.equal(head.key.textContent, '', 'no key at all: no chip')
+    assert.ok(head.key.hidden)
+    w.keys[BROWSER] = 'F3'
+    w.set.repaintHead()
+    assert.equal(head.key.textContent, 'F3', 'the key changed while it is open: the chip follows')
+    assert.ok(!head.key.hidden)
     assert.deepEqual(popupHeadText('Mesa 1', 'Gaveta 2'), { back: '‹ Mesa 1', backTitle: 'Voltar para Mesa 1 (Esc)', name: 'Gaveta 2', key: 'Esc' })
   })
 })

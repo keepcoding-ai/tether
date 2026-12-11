@@ -11,7 +11,7 @@ import { CommandRegistry, type CommandContext } from '../../app/renderer/command
 import { createDrawerPrefs } from '../../app/renderer/drawer-prefs.ts'
 import {
   ActiveDrawer, DEFAULT_DRAWER_COMMAND, drawerIdOf, drawerNumberOf, drawerOfCommand, drawerToggleCommand, isEmptyDrawer,
-  drawerKeyEdit, drawerKeyLabels, drawerTrailParts, DRAWER_ROW_ICONS, judgeDrawerKey, ownKeysOf, stripBolts, withDrawerKey, writeDrawerKeys, type BoltInput,
+  drawerKeyEdit, drawerKeyLabels, popupKeyLabel, drawerTrailParts, DRAWER_ROW_ICONS, judgeDrawerKey, ownKeysOf, stripBolts, withDrawerKey, writeDrawerKeys, type BoltInput,
 } from '../../app/renderer/drawers-rules.ts'
 import { allPanelIds, DRAWER_DESK_ID, DRAWER_DESK_IDS, drawerDesksOf, emptyDesk, isDrawerDeskId, migrateLayout, pruneLayoutV2, withDrawerDesks, type DrawerLayout, type Layout } from '../../app/renderer/layout.ts'
 import { ReturnPlaces, toggleStep, type Place } from '../../app/renderer/return-place-rules.ts'
@@ -424,5 +424,14 @@ describe('the special desks wear one neutral grey', () => {
       assert.ok(contrast(oklchLuminance(c.text), hexLuminance(deskBackground(scheme))) >= MIN_CONTRAST, `${scheme} text`)
     }
     assert.ok(specialDeskColors('dark').fill.l > specialDeskColors('light').fill.l)
+  })
+})
+
+describe('the popup header\'s key chip: the first own key, else the default, else none', () => {
+  test('own key F2, default Ctrl+K 2, none', () => {
+    assert.equal(popupKeyLabel(['F2', 'F4'], 'Ctrl+K 2'), 'F2')
+    assert.equal(popupKeyLabel([], 'Ctrl+K 2'), 'Ctrl+K 2')
+    assert.equal(popupKeyLabel([], ''), '', 'the Browser with no key: no chip')
+    assert.equal(popupKeyLabel(['F3'], ''), 'F3', 'the Browser with an own key')
   })
 })
