@@ -1,9 +1,15 @@
 // Git provider: the sync folder is a git repo whose `origin` is the remote. Credentials are the machine's own
 // git credentials (helper, ssh agent); we never prompt and never put a secret anywhere. Conflicts are resolved
 // per file with "the remote wins", after the local version is saved in the trash.
+// Every git call runs isolated from the person's git setup (ISOLATION below): what reaches the remote (credentials, proxy,
+// certificates, url rewrites, ssh) is inherited; what could stop or change a commit (hooks, signing, fsmonitor, global
+// ignores and attributes, merge policy, colour, a GIT_DIR left in the environment) is overridden. Before each commit of
+// local changes the tether's own pre-commit runs in this process (`guard`): it refuses a sealed field in clear.
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { checkFiles, guardMessage, type GuardFinding } from '../seal.ts'
 import {
   SyncError,
   type ConnectResult,
@@ -28,9 +34,97 @@ export interface GitProviderOpts {
   git?: string
   now?: () => number
   timeoutMs?: number
+  /** The environment git starts from (default process.env); the GIT_* variables outside KEPT_GIT_ENV are dropped. */
+  env?: NodeJS.ProcessEnv
+  /**
+   * The tether's pre-commit: looks at the files a commit of local changes would carry and returns what it refuses.
+   * Default: no sealed field in clear (seal.ts checkFiles). `null` turns it off.
+   */
+  guard?: ((files: { file: string; text: string }[]) => GuardFinding[]) | null
 }
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+
+/** Where the isolation lives inside the repo's .git (never committed): an empty hooks folder and an empty file. */
+const ISOLATION_DIR = ['.git', 'tether']
+
+/**
+ * The `-c` overrides every call carries (command-line config wins over system, global, includes and the repo's own).
+ * `<hooks>` and `<empty>` are tether's own empty hooks folder and empty file. Kept on purpose: credential.*, http.*,
+ * url.*.insteadOf, core.sshCommand, safe.directory, transfer.fsckObjects (how to reach and trust the remote). Aliases
+ * cannot shadow the built-in commands used here, so they need no override.
+ */
+export function isolationArgs(hooks: string, empty: string): string[] {
+  const pairs = [
+    `core.hooksPath=${hooks}`, // no foreign hook (husky, gitleaks, a global secret guard, git-lfs) runs
+    `core.excludesFile=${empty}`, // a global ignore must not silently drop entity files
+    `core.attributesFile=${empty}`, // no global attributes: no filter (lfs, clean/smudge), no eol conversion, no diff driver
+    'core.fsmonitor=false', // no fsmonitor hook or daemon
+    'core.autocrlf=false',
+    'core.safecrlf=false',
+    'core.quotepath=false',
+    'core.longpaths=true', // Windows: deep entity paths
+    'commit.gpgSign=false', // no signing: no gpg/ssh prompt, no missing key
+    'tag.gpgSign=false',
+    'push.gpgSign=false',
+    'merge.ff=true', // a global merge.ff=only would refuse the sync merge
+    'merge.verifySignatures=false', // a global true would refuse unsigned remote commits
+    'color.ui=false', // plain output to parse
+    'status.renames=false',
+    'user.name=tether',
+    'user.email=tether@localhost',
+    'user.useConfigOnly=false',
+  ]
+  return pairs.flatMap((p) => ['-c', p])
+}
+
+/** The GIT_* variables that still reach git: where the person's config lives and how to reach the remote. */
+export const KEPT_GIT_ENV: readonly string[] = [
+  'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM',
+  'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_SSH_VARIANT', 'GIT_ASKPASS', 'GIT_PROXY_COMMAND',
+  'GIT_SSL_NO_VERIFY', 'GIT_SSL_CAINFO', 'GIT_SSL_CAPATH', 'GIT_HTTP_PROXY_AUTHMETHOD', 'GIT_EXEC_PATH',
+]
+
+/** The environment of every git call: the person's, minus GIT_* that would point git elsewhere, plus tether's identity. */
+export function gitEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {}
+  for (const [k, v] of Object.entries(base)) {
+    if (/^GIT_/i.test(k) && !KEPT_GIT_ENV.includes(k.toUpperCase())) continue // GIT_DIR, GIT_INDEX_FILE, GIT_CONFIG_PARAMETERS, GIT_AUTHOR_*…
+    out[k] = v
+  }
+  return {
+    ...out,
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_OPTIONAL_LOCKS: '0',
+    GIT_PAGER: 'cat',
+    GIT_AUTHOR_NAME: 'tether',
+    GIT_AUTHOR_EMAIL: 'tether@localhost',
+    GIT_COMMITTER_NAME: 'tether',
+    GIT_COMMITTER_EMAIL: 'tether@localhost',
+    LC_ALL: 'C',
+    LANGUAGE: 'C',
+  }
+}
+
+/** The git subcommand of an argument list: the first word that is not an option nor the value of a `-c`. */
+export function subcommandOf(args: readonly string[]): string {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (a === '-c' || a === '-C') { i++; continue }
+    if (a.startsWith('-')) continue
+    return a
+  }
+  return '(sem subcomando)'
+}
+
+/** Most of git's error text kept for a message: masked, CRLF and blank lines out, bounded so a runaway output stays readable. */
+const CAUSE_MAX = 8000
+export function causeOf(stderr: string): string {
+  const lines = maskUrl(stderr).split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim() !== '')
+  let text = lines.join('\n')
+  if (text.length > CAUSE_MAX) text = `${text.slice(0, CAUSE_MAX)}\n… (${text.length - CAUSE_MAX} caracteres omitidos)`
+  return text
+}
 
 /** Hides `user:pass@` (and `token@`) embedded in a URL; safe to call on any text. */
 export function maskUrl(text: string): string {
@@ -46,8 +140,19 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
   const now = opts.now ?? Date.now
   const timeout = opts.timeoutMs ?? 60_000
   const remoteRef = `origin/${branch}`
-  const ident = ['-c', 'user.name=tether', '-c', 'user.email=tether@localhost', '-c', 'commit.gpgsign=false']
-  const base = ['-c', 'core.autocrlf=false', '-c', 'core.quotepath=false']
+  const guard = opts.guard === undefined ? checkFiles : opts.guard
+  const isoDir = join(dir, ...ISOLATION_DIR)
+  const hooksDir = join(isoDir, 'hooks')
+  const emptyFile = join(isoDir, 'empty')
+  const base = isolationArgs(hooksDir, emptyFile)
+  const env = gitEnv(opts.env ?? process.env)
+
+  /** The empty hooks folder and empty file the overrides point at (inside .git, so they exist only once the repo does). */
+  function ensureIsolation(): void {
+    if (!existsSync(join(dir, '.git'))) return
+    mkdirSync(hooksDir, { recursive: true })
+    if (!existsSync(emptyFile)) writeFileSync(emptyFile, '')
+  }
 
   function exec(args: string[]): Promise<RunResult> {
     return new Promise((resolve, reject) => {
@@ -60,7 +165,7 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
           encoding: 'buffer',
           windowsHide: true,
           maxBuffer: 256 * 1024 * 1024,
-          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', LANGUAGE: 'C' },
+          env,
         },
         (err, stdout, stderr) => {
           const errText = stderr.toString('utf8')
@@ -78,15 +183,28 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
   }
 
   function fail(args: string[], r: RunResult): SyncError {
-    const err = maskUrl(r.stderr).trim()
-    const short = err.split(/\r?\n/).filter(Boolean).slice(-3).join(' | ').slice(0, 400)
-    if (/authentication failed|permission denied|could not read (username|password)|access denied|invalid credentials|requested url returned error: 40[13]|repository not found|terminal prompts disabled/i.test(err)) {
-      return new SyncError('auth', `falha de autenticação no remoto: ${short}`)
+    const cause = causeOf(r.stderr)
+    const sub = subcommandOf(args)
+    const shown = cause ? `\n${cause}` : ` (código ${r.code}, sem mensagem do git)`
+    if (/authentication failed|permission denied|could not read (username|password)|access denied|invalid credentials|requested url returned error: 40[13]|repository not found|terminal prompts disabled/i.test(cause)) {
+      return new SyncError('auth', `falha de autenticação no remoto (git ${sub}):${shown}`)
     }
-    if (/could not resolve host|unable to access|connection (refused|timed out|reset)|network is unreachable|does not appear to be a git repository|could not read from remote|operation timed out|unable to connect|early eof/i.test(err)) {
-      return new SyncError('network', `remoto inalcançável: ${short}`)
+    if (/could not resolve host|unable to access|connection (refused|timed out|reset)|network is unreachable|does not appear to be a git repository|could not read from remote|operation timed out|unable to connect|early eof/i.test(cause)) {
+      return new SyncError('network', `remoto inalcançável (git ${sub}):${shown}`)
     }
-    return new SyncError('git', `git ${args[0] ?? ''} falhou: ${short || `código ${r.code}`}`)
+    return new SyncError('git', `git ${sub} falhou (código ${r.code}):${shown}`)
+  }
+
+  /** The tether's pre-commit: the files staged for a commit of local changes must pass the guard. */
+  async function preCommit(): Promise<void> {
+    if (!guard) return
+    const out = await git(['diff', '--cached', '--name-only', '--no-renames', '--no-ext-diff', '--no-textconv', '--diff-filter=ACMR', '-z'])
+    const files: { file: string; text: string }[] = []
+    for (const file of out.split('\0').filter(Boolean)) {
+      try { files.push({ file, text: await readFile(join(dir, ...file.split('/')), 'utf8') }) } catch { /* gone since add: nothing to check */ }
+    }
+    const findings = guard(files)
+    if (findings.length > 0) throw new SyncError('guard', guardMessage(findings))
   }
 
   /** Runs git, throws SyncError on a non-zero exit. */
@@ -117,9 +235,11 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
 
   /** Commits whatever is pending in the folder. Returns true when a commit was made. */
   async function commitPending(): Promise<boolean> {
+    ensureIsolation()
     await git(['add', '-A'])
     if ((await dirtyFiles()).length === 0) return false
-    await git([...ident, 'commit', '-q', '-m', `sync: ${machine}`])
+    await preCommit()
+    await git(['commit', '-q', '-m', `sync: ${machine}`])
     return true
   }
 
@@ -169,7 +289,7 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
 
   async function changedBetween(before: string, after: string): Promise<string[]> {
     if (before === after) return []
-    const out = await git(['diff', '--name-only', '--no-renames', '-z', before, after])
+    const out = await git(['diff', '--name-only', '--no-renames', '--no-ext-diff', '--no-textconv', '-z', before, after])
     return out.split('\0').filter(Boolean).sort()
   }
 
@@ -182,7 +302,8 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
 
     async connect(): Promise<ConnectResult> {
       mkdirSync(dir, { recursive: true })
-      if (!isRepo()) await git(['init', '-q', '-b', branch])
+      if (!isRepo()) await git(['init', '-q', '--template=', '-b', branch])
+      ensureIsolation()
       const cur = await exec(['remote', 'get-url', 'origin'])
       if (cur.code !== 0) await git(['remote', 'add', 'origin', url])
       else if (cur.stdout.toString('utf8').trim() !== url) await git(['remote', 'set-url', 'origin', url])
@@ -196,13 +317,13 @@ export function createGitProvider(opts: GitProviderOpts): SyncProvider {
       if (!(await hasRemoteRef())) return { changed: [], conflicts: [] }
       const before = await headOrEmpty()
       const merge = await exec([
-        ...ident, 'merge', '--no-edit', '--allow-unrelated-histories', '-m', `sync: ${machine} merge`, remoteRef,
+        'merge', '--no-edit', '--allow-unrelated-histories', '-m', `sync: ${machine} merge`, remoteRef,
       ])
       let conflicts: PullConflict[] = []
       if (merge.code !== 0) {
         if ((await unmerged()).size === 0) throw fail(['merge'], merge)
         conflicts = await resolveConflicts()
-        await git([...ident, 'commit', '-q', '--no-edit'])
+        await git(['commit', '-q', '--no-edit'])
       }
       const after = await headOrEmpty()
       return { changed: await changedBetween(before, after), conflicts }

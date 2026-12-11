@@ -50,7 +50,7 @@ export interface SyncProvider {
   disconnect(): Promise<void>
 }
 
-export type SyncErrorCode = 'git-missing' | 'auth' | 'network' | 'git'
+export type SyncErrorCode = 'git-missing' | 'auth' | 'network' | 'git' | 'guard'
 
 export class SyncError extends Error {
   readonly code: SyncErrorCode

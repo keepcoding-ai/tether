@@ -19,8 +19,10 @@ import { exportLayout, importLayout, type DeskIds, type LayoutCodecOpts, type La
 import { exportProfiles, importProfiles } from './codecs/profiles.ts'
 import { exportSettings, importSettings } from './codecs/settings.ts'
 import { exportSlots, importSlots } from './codecs/slots.ts'
+import { ensureRing, systemKeyStore, type KeyStore } from './keystore.ts'
 import { readPlaceMap, writePlaceMap, type PlaceMap } from './places.ts'
 import type { ConnectResult, ProviderStatus, PullConflict, SyncProvider } from './provider.ts'
+import { findClear, hasSealed, openEntity, sealEntity, SealUnavailable, SEALED_COLLECTIONS, type KeyRing, type LockedField } from './seal.ts'
 
 /** collection → id → value */
 export type SyncEntities = Record<string, Record<string, unknown>>
@@ -74,6 +76,8 @@ export interface SyncEngineDeps {
   provider: SyncProvider
   ports: SyncPorts
   opts?: SyncEngineOpts
+  /** Where the key of the sealed fields lives (default: the system's store for `home`, see keystore.ts). */
+  keys?: KeyStore
 }
 
 export interface Applied { profiles: boolean; layout: boolean; slots: boolean; settings: boolean; keybindings: boolean; habits: boolean }
@@ -91,6 +95,10 @@ export interface ExportReport {
   localPads: string[]
   /** Desks (local ids) with a habit folder that stayed on the machine because it is not an absolute path. */
   localHabits: string[]
+  /** Entities not written because a field had to go sealed and there was no key (they stay as the folder has them). */
+  held: string[]
+  /** What the person should know about the key (no key store, a weaker store); never the key. */
+  warnings: string[]
 }
 
 export interface ImportReport {
@@ -106,6 +114,8 @@ export interface ImportReport {
   /** Local ids of the desks that arrived / left. */
   arrivedDesks: string[]
   removedDesks: string[]
+  /** Sealed fields this machine could not open: `no-key` (sealed under a key it does not have) or `bad` (failed the check). */
+  locked: LockedField[]
 }
 
 export interface SyncReport extends ExportReport, ImportReport {
@@ -134,6 +144,8 @@ const LAYOUT_COLLECTIONS = ['desks', 'layout', 'slots', HABITS_COLLECTION] // th
 export const BEHIND_RETRIES = 3
 export const DESK_IDS_FILE = 'desk-ids.json'
 export const STATE_FILE = 'sync-state.json'
+/** The base entry of an entity held back for want of a key: never equal to a hash, so the next export tries again. */
+const HELD = 'held'
 
 type Obj = Record<string, unknown>
 const isObject = (x: unknown): x is Obj => typeof x === 'object' && x !== null && !Array.isArray(x)
@@ -253,6 +265,7 @@ const noneApplied = (): Applied => ({ profiles: false, layout: false, slots: fal
 
 export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
   const { dir, home, provider, ports } = deps
+  const keys = deps.keys ?? systemKeyStore(home)
   const opts: SyncEngineOpts = deps.opts ?? {}
   const store = createEntityStore(dir)
   const encode = (name: string): string => name.replaceAll(':', '%3A') // as the entity store names files
@@ -263,6 +276,39 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     writeDeskIds(home, proj.ids)
   }
 
+  // The key ring, read once per engine; created only when a field has to go sealed.
+  let ring: KeyRing | undefined
+  let ringRead = false
+  let ringError: string | undefined
+  const warnings = new Set<string>()
+  async function loadRing(): Promise<KeyRing | undefined> {
+    if (ringRead) return ring
+    ringRead = true
+    try { ring = await keys.load() } catch (e) { ringError = (e as Error).message }
+    const w = keys.warning(); if (w) warnings.add(w)
+    return ring
+  }
+  async function sealingRing(): Promise<KeyRing | undefined> {
+    await loadRing()
+    if (ring || ringError) return ring
+    try { ring = await ensureRing(keys) } catch (e) { ringError = (e as Error).message }
+    const w = keys.warning(); if (w) warnings.add(w)
+    return ring
+  }
+
+  /** The entity as it goes to the folder (sealed), or undefined when it needs a key this machine cannot get. */
+  async function sealed(collection: string, value: unknown, prev: unknown): Promise<unknown> {
+    if (!SEALED_COLLECTIONS.includes(collection)) return value
+    const r = findClear(collection, value).length > 0 ? await sealingRing() : undefined // nothing in clear: nothing to seal or compare
+    try { return sealEntity(collection, value, r, prev) } catch (e) {
+      if (!(e instanceof SealUnavailable)) throw e
+      warnings.add(`campos que vão cifrados ficaram nesta máquina: ${ringError ?? 'não há chave de sincronização'} (guardada em ${keys.where})`)
+      return undefined
+    }
+  }
+
+  const parse = (text: string | undefined): unknown => { if (text === undefined) return undefined; try { return JSON.parse(text) } catch { return undefined } }
+
   async function exportNow(): Promise<ExportReport> {
     const work = await ports.read()
     const state = readState(home)
@@ -270,17 +316,29 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     persistMaps(proj) // before the files: a uid minted for a desk must not be minted again
     const written: string[] = []
     const removed: string[] = []
+    const held: string[] = []
     const fresh = new Set<string>()
     for (const [collection, byId] of Object.entries(proj.entities)) {
       for (const [id, value] of Object.entries(byId)) {
         const key = `${collection}/${id}`
         fresh.add(key)
-        const text = serializeEntity(value)
         let onDisk: string | undefined
         try { onDisk = readFileSync(fileOf(collection, id), 'utf8') } catch { /* absent */ }
-        if (onDisk === text) continue
-        if (onDisk !== undefined && state.base[key] === sha(text)) continue // unchanged here since the last sync: the folder's version stands
-        store.set(collection, id, value)
+        if (onDisk !== undefined && state.base[key] === sha(serializeEntity(value))) {
+          // Unchanged here since the last sync: the folder's version stands. One written in clear (by an older tether, or
+          // brought by a pull) is sealed where it is, with its own content.
+          const disk = parse(onDisk)
+          if (findClear(collection, disk).length === 0) continue
+          const out = await sealed(collection, disk, disk)
+          if (out === undefined) continue
+          store.set(collection, id, out)
+          written.push(key)
+          continue
+        }
+        const out = await sealed(collection, value, parse(onDisk))
+        if (out === undefined) { held.push(key); continue }
+        if (onDisk === serializeEntity(out)) continue
+        store.set(collection, id, out)
         written.push(key)
       }
     }
@@ -289,28 +347,37 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
       if (fresh.has(key) || !proj.covered.has(collection) || !OWNED_COLLECTIONS.includes(collection)) continue
       if (store.delete(collection, key.slice(collection.length + 1))) removed.push(key)
     }
-    writeState(home, { ...state, base: baseOf(proj, state.base) })
-    return { written: written.sort(), removed: removed.sort(), skipped: proj.skipped, leaks: proj.leaks, localPads: proj.localPads, localHabits: proj.localHabits }
+    const base = baseOf(proj, state.base)
+    for (const key of held) base[key] = HELD
+    writeState(home, { ...state, base })
+    return { written: written.sort(), removed: removed.sort(), skipped: proj.skipped, leaks: proj.leaks, localPads: proj.localPads, localHabits: proj.localHabits, held: held.sort(), warnings: [...warnings] }
   }
 
-  function readFolder(): { entities: SyncEntities; skipped: string[] } {
+  /** The folder's entities, the sealed fields opened (or locked, see seal.ts openEntity). */
+  async function readFolder(): Promise<{ entities: SyncEntities; skipped: string[]; locked: LockedField[] }> {
     const entities: SyncEntities = {}
     const skipped: string[] = []
+    const locked: LockedField[] = []
     for (const collection of OWNED_COLLECTIONS) {
       const byId: Record<string, unknown> = {}
       for (const id of store.list(collection)) {
         let value: unknown
         try { value = store.get(collection, id) } catch { value = undefined } // a file name the store refuses
-        if (value === undefined) skipped.push(`${collection}/${id}`)
-        else byId[id] = value
+        if (value === undefined) { skipped.push(`${collection}/${id}`); continue }
+        if (hasSealed(collection, value)) {
+          const opened = openEntity(collection, id, value, await loadRing())
+          value = opened.value
+          locked.push(...opened.locked)
+        }
+        byId[id] = value
       }
       entities[collection] = byId
     }
-    return { entities, skipped }
+    return { entities, skipped, locked }
   }
 
   async function importNow(): Promise<ImportReport> {
-    const { entities, skipped: unreadable } = readFolder()
+    const { entities, skipped: unreadable, locked } = await readFolder()
     const work = await ports.read()
     const places = readPlaceMap(home)
     const ids = readDeskIds(home)
@@ -375,6 +442,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     const newBase = baseOf(proj, state.base)
     for (const id of keepLocal) newBase[`settings/${id}`] = baseBefore[`settings/${id}`]!
     for (const [uid, mode] of modes) if (mode === 'keep') newBase[`${HABITS_COLLECTION}/${uid}`] = baseBefore[`${HABITS_COLLECTION}/${uid}`]!
+    for (const [key, v] of Object.entries(baseBefore)) if (v === HELD && Object.hasOwn(newBase, key)) newBase[key] = HELD // still to be sent
     writeState(home, { base: newBase, needsImport: false })
 
     const skipped = [...unreadable, ...(hr?.skipped ?? []).map((id) => `${HABITS_COLLECTION}/${id}`), ...pr.skipped.map((id) => `profiles/${id}`), ...(lr?.skipped ?? []), ...sr.skipped.map((id) => `slots/${id}`)]
@@ -394,14 +462,15 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
       skipped: uniqSorted(skipped),
       arrivedDesks: lr?.arrived ?? [],
       removedDesks: lr?.removed ?? [],
+      locked,
     }
   }
 
   async function cycle(connecting: boolean): Promise<SyncReport> {
     const report: SyncReport = {
       pulled: [], conflicts: [], pushed: false, behind: false,
-      written: [], removed: [], skipped: [], leaks: [], localPads: [], localHabits: [],
-      applied: noneApplied(), pending: [], missingEnv: {}, unmappedPlaces: [], arrivedDesks: [], removedDesks: [],
+      written: [], removed: [], skipped: [], leaks: [], localPads: [], localHabits: [], held: [], warnings: [],
+      applied: noneApplied(), pending: [], missingEnv: {}, unmappedPlaces: [], arrivedDesks: [], removedDesks: [], locked: [],
     }
     if (connecting) report.connect = await provider.connect()
     Object.assign(report, await exportNow()) // before any import: the local desks must be in the folder first
@@ -421,6 +490,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
       report.skipped = uniqSorted([...report.skipped, ...im.skipped])
       report.arrivedDesks.push(...im.arrivedDesks)
       report.removedDesks.push(...im.removedDesks)
+      report.locked = im.locked
     }
 
     await pullAndImport()
@@ -431,6 +501,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     }
     report.pushed = push.pushed
     report.behind = !push.pushed && push.reason === 'behind'
+    report.warnings = [...warnings]
     return report
   }
 

@@ -1,0 +1,312 @@
+// Sealed fields: what a sync folder may hold only as ciphertext. The repo is a third party's server; ids, paths and the
+// shape of every entity stay readable (git diffs and merges them), but a value that carries what the person was looking at
+// (a browser tab's address and title) goes out as `enc:v1:<base64url>`: AES-256-GCM with a random nonce, the field's name
+// as the additional authenticated data, under the key that lives outside the repo (keystore.ts).
+//   blob = kid (4 bytes) | nonce (12) | tag (16) | ciphertext
+// A value this machine cannot open (no key with that kid, or a blob that fails the GCM check) does not break the entity:
+// the field is left out (the address) or shows LOCKED_NOTE (the titles), and the ciphertext rides along in the pane's
+// `sealed` marker, so the next export sends it back unchanged.
+// Pure: node:crypto only, no file, no process. The same rule backs the pre-commit guard (findClear / checkFiles).
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
+
+export const SEAL_PREFIX = 'enc:v1:'
+/** What a field this machine cannot open shows in its place. */
+export const LOCKED_NOTE = 'cifrado — esta máquina não tem a chave'
+/** The pane key that keeps the ciphertexts this machine could not open (never written to the folder). */
+export const SEALED_KEY = 'sealed'
+/** The dockview component of a browser tab pane (extensions/browser/manifest.ts WEB_COMPONENT). */
+export const BROWSER_COMPONENT = 'browser-web'
+
+export const KEY_BYTES = 32
+const KID_BYTES = 4
+const NONCE_BYTES = 12
+const TAG_BYTES = 16
+const KEY_TEXT_PREFIX = 'tsk1:'
+
+export interface SyncKey {
+  /** 8 hex chars, derived from the key (never the key itself). */
+  kid: string
+  bytes: Buffer
+}
+
+/** The keys this machine holds; the first one seals, any of them opens. */
+export interface KeyRing { keys: SyncKey[] }
+
+export class SealError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'SealError'
+  }
+}
+
+type Obj = Record<string, unknown>
+const isObject = (x: unknown): x is Obj => typeof x === 'object' && x !== null && !Array.isArray(x)
+
+export function keyId(bytes: Buffer): string {
+  return createHash('sha256').update('tether-sync-kid\0').update(bytes).digest().subarray(0, KID_BYTES).toString('hex')
+}
+
+export function newKey(): SyncKey {
+  const bytes = randomBytes(KEY_BYTES)
+  return { kid: keyId(bytes), bytes }
+}
+
+/** The key as text, for the pairing of machines and the recovery phrase: `tsk1:<base64url>:<kid>` (the kid is the checksum). */
+export function encodeKey(key: SyncKey): string {
+  return `${KEY_TEXT_PREFIX}${key.bytes.toString('base64url')}:${key.kid}`
+}
+
+/** The key back from its text. A text that is not a key throws a SealError that never repeats the text. */
+export function decodeKey(text: string): SyncKey {
+  const m = /^tsk1:([A-Za-z0-9_-]{43}):([0-9a-f]{8})$/.exec(text.trim())
+  if (!m) throw new SealError('isto não é uma chave de sincronização do tether (formato tsk1)')
+  const bytes = Buffer.from(m[1]!, 'base64url')
+  if (bytes.length !== KEY_BYTES || keyId(bytes) !== m[2]) throw new SealError('a chave de sincronização está incompleta ou foi digitada errado (a conferência não bate)')
+  return { kid: m[2]!, bytes }
+}
+
+export function isSealed(v: unknown): v is string {
+  return typeof v === 'string' && v.startsWith(SEAL_PREFIX)
+}
+
+export function sealText(plain: string, field: string, key: SyncKey): string {
+  const nonce = randomBytes(NONCE_BYTES)
+  const cipher = createCipheriv('aes-256-gcm', key.bytes, nonce)
+  cipher.setAAD(Buffer.from(field, 'utf8'))
+  const ct = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()])
+  const blob = Buffer.concat([Buffer.from(key.kid, 'hex'), nonce, cipher.getAuthTag(), ct])
+  return SEAL_PREFIX + blob.toString('base64url')
+}
+
+export type Opened = { ok: true; value: string } | { ok: false; reason: 'no-key' | 'bad' }
+
+/** Opens a sealed value. `no-key`: no key of the ring has its kid. `bad`: malformed, or the GCM check failed (tampered). */
+export function openText(text: string, field: string, ring: KeyRing | undefined): Opened {
+  if (!isSealed(text)) return { ok: false, reason: 'bad' }
+  const body = text.slice(SEAL_PREFIX.length)
+  if (!/^[A-Za-z0-9_-]*$/.test(body)) return { ok: false, reason: 'bad' }
+  const blob = Buffer.from(body, 'base64url')
+  if (blob.length < KID_BYTES + NONCE_BYTES + TAG_BYTES) return { ok: false, reason: 'bad' }
+  const kid = blob.subarray(0, KID_BYTES).toString('hex')
+  const key = ring?.keys.find((k) => k.kid === kid)
+  if (!key) return { ok: false, reason: 'no-key' }
+  const nonce = blob.subarray(KID_BYTES, KID_BYTES + NONCE_BYTES)
+  const tag = blob.subarray(KID_BYTES + NONCE_BYTES, KID_BYTES + NONCE_BYTES + TAG_BYTES)
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', key.bytes, nonce)
+    decipher.setAAD(Buffer.from(field, 'utf8'))
+    decipher.setAuthTag(tag)
+    const plain = Buffer.concat([decipher.update(blob.subarray(KID_BYTES + NONCE_BYTES + TAG_BYTES)), decipher.final()])
+    return { ok: true, value: plain.toString('utf8') }
+  } catch {
+    return { ok: false, reason: 'bad' }
+  }
+}
+
+// ---------- the rule: which fields are sealed ----------
+
+export interface SealedField {
+  /** The field's name; it is the AAD of its ciphertext. */
+  name: string
+  /** Where it sits inside the pane. */
+  at: readonly string[]
+  /** Without the key: `drop` leaves the field out, `note` shows LOCKED_NOTE. */
+  locked: 'drop' | 'note'
+}
+
+/** The collections whose entities may carry sealed fields. */
+export const SEALED_COLLECTIONS: readonly string[] = ['desks']
+
+/** The fields of a browser tab pane that travel sealed: its address and its title (twice: the saved tab and the pane's tab). */
+export const PANE_FIELDS: readonly SealedField[] = [
+  { name: 'browser.url', at: ['params', 'url'], locked: 'drop' },
+  { name: 'browser.title', at: ['params', 'title'], locked: 'note' },
+  { name: 'pane.title', at: ['title'], locked: 'note' },
+]
+
+/**
+ * A browser tab pane as dockview serializes it, at any depth of a desk (its frames, or a frames pad's): by its component,
+ * or by the saved tab in its params (`tabId` + `ownerSlotId`), so a pane serialized in an older shape is still caught.
+ */
+export function isBrowserPane(x: unknown): x is Obj {
+  if (!isObject(x) || typeof x.id !== 'string') return false
+  if (x.contentComponent === BROWSER_COMPONENT) return true
+  if (isObject(x.view) && isObject(x.view.content) && x.view.content.id === BROWSER_COMPONENT) return true
+  return isObject(x.params) && typeof x.params.tabId === 'string' && typeof x.params.ownerSlotId === 'string'
+}
+
+function getAt(o: Obj, at: readonly string[]): unknown {
+  let cur: unknown = o
+  for (const k of at) {
+    if (!isObject(cur) || !Object.hasOwn(cur, k)) return undefined
+    cur = cur[k]
+  }
+  return cur
+}
+
+function setAt(o: Obj, at: readonly string[], value: unknown): void {
+  let cur = o
+  for (const k of at.slice(0, -1)) {
+    if (!isObject(cur[k])) Object.defineProperty(cur, k, { value: {}, enumerable: true, writable: true, configurable: true })
+    cur = cur[k] as Obj
+  }
+  Object.defineProperty(cur, at[at.length - 1]!, { value, enumerable: true, writable: true, configurable: true })
+}
+
+function deleteAt(o: Obj, at: readonly string[]): void {
+  const parent = getAt(o, at.slice(0, -1))
+  if (isObject(parent)) delete parent[at[at.length - 1]!]
+}
+
+const escapeSeg = (s: string): string => s.replaceAll('~', '~0').replaceAll('/', '~1')
+
+/** Calls `visit` on every browser pane in `value` (in place), with the pane at the same place in `prev`, and its JSON path. */
+function walkPanes(value: unknown, prev: unknown, path: string, visit: (pane: Obj, prev: Obj | undefined, path: string) => void): void {
+  if (Array.isArray(value)) { value.forEach((v, i) => walkPanes(v, Array.isArray(prev) ? prev[i] : undefined, `${path}/${i}`, visit)); return }
+  if (!isObject(value)) return
+  if (isBrowserPane(value)) { visit(value, isObject(prev) ? prev : undefined, path); return }
+  for (const [k, v] of Object.entries(value)) walkPanes(v, isObject(prev) && Object.hasOwn(prev, k) ? prev[k] : undefined, `${path}/${escapeSeg(k)}`, visit)
+}
+
+function markerOf(pane: Obj): Obj | undefined {
+  const m = pane[SEALED_KEY]
+  return isObject(m) && isObject(m.fields) ? m.fields : undefined
+}
+
+/** True when the entity has a sealed field in clear (the export needs the key). */
+export function needsKey(collection: string, value: unknown): boolean {
+  return findClear(collection, value).length > 0
+}
+
+/** True when the entity carries a ciphertext (the import needs the key to open it). */
+export function hasSealed(collection: string, value: unknown): boolean {
+  if (!SEALED_COLLECTIONS.includes(collection)) return false
+  let found = false
+  walkPanes(value, undefined, '', (pane) => { if (PANE_FIELDS.some((f) => isSealed(getAt(pane, f.at)))) found = true })
+  return found
+}
+
+/** The JSON paths of the sealed fields that are in clear in `value` (a string that is not a ciphertext). */
+export function findClear(collection: string, value: unknown): string[] {
+  if (!SEALED_COLLECTIONS.includes(collection)) return []
+  const out: string[] = []
+  walkPanes(value, undefined, '', (pane, _prev, path) => {
+    const marker = markerOf(pane)
+    for (const f of PANE_FIELDS) {
+      const v = getAt(pane, f.at)
+      if (typeof v !== 'string' || isSealed(v)) continue
+      if (v === LOCKED_NOTE && isSealed(marker?.[f.name])) continue // stands for the ciphertext kept in the marker
+      out.push(`${path}/${f.at.map(escapeSeg).join('/')}`)
+    }
+  })
+  return out
+}
+
+/** No key to seal with: the entity cannot go out (it stays as the folder has it). */
+export class SealUnavailable extends Error {
+  constructor() {
+    super('sem chave para cifrar')
+    this.name = 'SealUnavailable'
+  }
+}
+
+/**
+ * The entity as it goes to the folder: every sealed field in clear becomes a ciphertext under the ring's first key. A value
+ * unchanged since `prev` (the folder's copy) keeps prev's ciphertext, so an export with nothing new rewrites nothing. A
+ * field this machine could not open goes back as the ciphertext it came with. Throws SealUnavailable when a field needs
+ * sealing and there is no ring. `value` is not mutated.
+ */
+export function sealEntity(collection: string, value: unknown, ring: KeyRing | undefined, prev?: unknown): unknown {
+  if (!SEALED_COLLECTIONS.includes(collection)) return value
+  const out = structuredClone(value)
+  walkPanes(out, prev, '', (pane, prevPane) => {
+    const marker = markerOf(pane)
+    for (const f of PANE_FIELDS) {
+      const cur = getAt(pane, f.at)
+      const kept = marker?.[f.name]
+      if (isSealed(kept) && (cur === undefined || cur === LOCKED_NOTE)) { setAt(pane, f.at, kept); continue }
+      if (typeof cur !== 'string' || isSealed(cur)) continue
+      if (!ring || ring.keys.length === 0) throw new SealUnavailable()
+      const before = prevPane ? getAt(prevPane, f.at) : undefined
+      if (isSealed(before)) {
+        const o = openText(before, f.name, ring)
+        if (o.ok && o.value === cur) { setAt(pane, f.at, before); continue }
+      }
+      setAt(pane, f.at, sealText(cur, f.name, ring.keys[0]!))
+    }
+    delete pane[SEALED_KEY]
+  })
+  return out
+}
+
+export interface LockedField {
+  /** `<collection>/<id>` plus the JSON path of the field. */
+  path: string
+  reason: 'no-key' | 'bad'
+}
+
+/**
+ * The entity as this machine works with it: every ciphertext it can open becomes the value. One it cannot open is left
+ * out (or shows LOCKED_NOTE) and is kept, as it came, in the pane's `sealed` marker. `value` is not mutated.
+ */
+export function openEntity(collection: string, id: string, value: unknown, ring: KeyRing | undefined): { value: unknown; locked: LockedField[] } {
+  if (!SEALED_COLLECTIONS.includes(collection)) return { value, locked: [] }
+  const locked: LockedField[] = []
+  const out = structuredClone(value)
+  walkPanes(out, undefined, '', (pane, _prev, path) => {
+    const marker: Obj = {}
+    for (const f of PANE_FIELDS) {
+      const cur = getAt(pane, f.at)
+      if (!isSealed(cur)) continue
+      const o = openText(cur, f.name, ring)
+      if (o.ok) { setAt(pane, f.at, o.value); continue }
+      marker[f.name] = cur
+      if (f.locked === 'drop') deleteAt(pane, f.at)
+      else setAt(pane, f.at, LOCKED_NOTE)
+      locked.push({ path: `${collection}/${id}${path}/${f.at.map(escapeSeg).join('/')}`, reason: o.reason })
+    }
+    if (Object.keys(marker).length > 0) pane[SEALED_KEY] = { note: LOCKED_NOTE, fields: marker }
+    else delete pane[SEALED_KEY]
+  })
+  return { value: out, locked }
+}
+
+// ---------- the guard: nothing sensitive in clear goes into a commit ----------
+
+export interface GuardFinding {
+  /** The file, relative to the sync folder ('/' separators). */
+  file: string
+  /** The JSON path of the field. */
+  field: string
+}
+
+/** The collection of a folder file (`desks/d1.json` → `desks`), as the entity store names it; undefined for any other file. */
+function collectionOf(file: string): string | undefined {
+  const i = file.lastIndexOf('/')
+  if (i <= 0 || !file.endsWith('.json')) return undefined
+  return file.slice(0, i).replaceAll('%3A', ':')
+}
+
+/** The sealed fields in clear in these folder files. A file that is not JSON, or not of a sealed collection, is not looked at. */
+export function checkFiles(files: Iterable<{ file: string; text: string }>): GuardFinding[] {
+  const out: GuardFinding[] = []
+  for (const { file, text } of files) {
+    const collection = collectionOf(file)
+    if (collection === undefined || !SEALED_COLLECTIONS.includes(collection)) continue
+    let value: unknown
+    try { value = JSON.parse(text) } catch { continue }
+    for (const field of findClear(collection, value)) out.push({ file, field })
+  }
+  return out
+}
+
+/** The guard's refusal: cause, where (file and field, never the value) and the next step. */
+export function guardMessage(findings: readonly GuardFinding[]): string {
+  const shown = findings.slice(0, 10).map((f) => `  - ${f.file} → ${f.field}`)
+  if (findings.length > shown.length) shown.push(`  - (mais ${findings.length - shown.length})`)
+  return [
+    `tether sync: commit recusado pelo pre-commit do tether: ${findings.length === 1 ? 'um campo sensível está' : `${findings.length} campos sensíveis estão`} em claro (deveriam ir cifrados, enc:v1:).`,
+    ...shown,
+    'Nada foi enviado ao remoto. Próximo passo: rode a sincronização de novo; se repetir, relate este erro com as linhas acima (elas não contêm o valor).',
+  ].join('\n')
+}
