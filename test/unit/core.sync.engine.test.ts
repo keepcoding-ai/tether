@@ -7,6 +7,8 @@ import { after, before, describe, test } from 'node:test'
 import type { SlotMeta } from '../../src/core/event.ts'
 import type { Profile } from '../../src/core/profile.ts'
 import { createSyncEngine, type ApplyPlan, type SyncEngine, type Working } from '../../src/core/sync/engine.ts'
+import { memoryKeyStore, type KeyStore } from '../../src/core/sync/keystore.ts'
+import { encodeKey, LOCKED_NOTE, newKey, type KeyRing } from '../../src/core/sync/seal.ts'
 import { readPlaceMap, writePlaceMap } from '../../src/core/sync/places.ts'
 import type { PullConflict, SyncProvider } from '../../src/core/sync/provider.ts'
 import { createGitProvider } from '../../src/core/sync/providers/git.ts'
@@ -147,7 +149,7 @@ function emptyWork(): Working {
   return { profiles: [], layout: { v: 4, desks: [], activeDesk: '' }, slots: [], settings: { theme: 'dark' }, keybindings: undefined }
 }
 
-function machine(name: string, makeProvider: (dir: string) => SyncProvider, work: Working = emptyWork()): Machine {
+function machine(name: string, makeProvider: (dir: string) => SyncProvider, work: Working = emptyWork(), keys?: KeyStore): Machine {
   const base = join(root, `${name}-${++seq}`)
   const m = {
     name,
@@ -165,6 +167,7 @@ function machine(name: string, makeProvider: (dir: string) => SyncProvider, work
     dir: m.dir,
     home: m.home,
     provider: m.provider,
+    ...(keys ? { keys } : {}),
     opts: { homedir: m.user, newUid: () => `${name}${++n}` },
     ports: {
       async read() { m.reads++; return structuredClone(m.work) },
@@ -540,5 +543,144 @@ describe('sync engine (git provider, bare remote)', () => {
     const files = new Map(names.map((n) => [n, execFileSync('git', ['--git-dir', bare, 'show', `main:${n}`], { encoding: 'utf8' })]))
     assert.ok(files.size >= 6)
     assertNoAbsolutePaths(files)
+  })
+})
+
+// ---- sealed fields ---------------------------------------------------------------------------------------------------
+
+const MAGIC = 'https://mail.example.test/login?token=magic-link-0123456789'
+const MAIL_TITLE = 'Entrar - Correio da pessoa'
+
+function browserTab(id: string, url = MAGIC, title = MAIL_TITLE): Record<string, unknown> {
+  return { id, contentComponent: 'browser-web', tabComponent: 'browser-web-tab', title, params: { tabId: `tab-${id}`, ownerSlotId: 's1', url, title } }
+}
+
+/** Machine A with one desk holding a terminal and a browser tab. */
+function seedTabs(m: Machine): void {
+  seedA(m)
+  m.work.layout = { v: 4, desks: [desk('desk-1', 'Mesa A', { s1: terminal('s1', at(m, 'work', 'proj')), w1: browserTab('w1') })], activeDesk: 'desk-1' }
+}
+
+const paneOf = (m: Machine, id: string): Record<string, any> => (m.work.layout.desks as any[])[0].frames.views.f1.panels[id]
+
+function keyForms(ring: KeyRing): string[] {
+  return ring.keys.flatMap((k) => [encodeKey(k), k.bytes.toString('hex'), k.bytes.toString('base64'), k.bytes.toString('base64url')])
+}
+
+/** A store whose load always fails (no DPAPI, a locked Keychain…). */
+const brokenStore = (): KeyStore => ({ where: 'teste', load: async () => { throw new Error('o cofre do sistema não respondeu') }, save: async () => { throw new Error('não') }, warning: () => undefined })
+
+describe('sync engine: sealed fields', () => {
+  test('(c, e) the tab address and titles reach the remote only sealed; a machine with the key gets them back; the key is nowhere in the folder or the report', async () => {
+    const remote = newRemote()
+    const ring: KeyRing = { keys: [newKey()] }
+    const a = machine('a', (d) => fakeProvider(d, remote), emptyWork(), memoryKeyStore(ring))
+    const b = machine('b', (d) => fakeProvider(d, remote), emptyWork(), memoryKeyStore(ring))
+    seedTabs(a)
+    const ra = await a.engine.connect()
+    const deskFile = remote.files.get('desks/a1.json')!
+    assert.ok(deskFile.includes('enc:v1:'))
+    for (const plain of ['magic-link', 'mail.example.test', 'Correio']) assert.ok(![...remote.files.values()].some((t) => t.includes(plain)), plain)
+    assert.ok(deskFile.includes('"tabId": "tab-w1"') || deskFile.includes('"tabId":"tab-w1"'), 'ids stay readable')
+    const rb = await b.engine.connect()
+    assert.equal(paneOf(b, 'w1').params.url, MAGIC)
+    assert.equal(paneOf(b, 'w1').params.title, MAIL_TITLE)
+    assert.equal(paneOf(b, 'w1').title, MAIL_TITLE)
+    assert.deepEqual(rb.locked, [])
+    for (const form of keyForms(ring)) {
+      for (const [path, text] of [...remote.files, ...scan(a.home), ...scan(b.home)]) assert.ok(!text.includes(form), `key in ${path}`)
+      assert.ok(!JSON.stringify(ra).includes(form) && !JSON.stringify(rb).includes(form), 'key in a report')
+    }
+    // nothing new: the ciphertext is reused, nothing is rewritten nor committed
+    const commits = remote.commits
+    const again = await a.engine.sync()
+    assert.deepEqual(again.written, [])
+    assert.equal(remote.commits, commits)
+    assert.equal(remote.files.get('desks/a1.json'), deskFile)
+  })
+
+  test('(c) a machine without the key: the desk arrives whole, the tab without address and with the note; its syncs send the ciphertext back unchanged', async () => {
+    const remote = newRemote()
+    const a = machine('a', (d) => fakeProvider(d, remote), emptyWork(), memoryKeyStore({ keys: [newKey()] }))
+    const c = machine('c', (d) => fakeProvider(d, remote), emptyWork(), memoryKeyStore())
+    seedTabs(a)
+    await a.engine.connect()
+    const deskFile = remote.files.get('desks/a1.json')!
+    const rc = await c.engine.connect()
+    assert.deepEqual(deskNames(c), ['Mesa A'])
+    assert.equal(paneOf(c, 's1').params.slotId, 's1')
+    assert.equal(paneOf(c, 'w1').params.url, undefined)
+    assert.equal(paneOf(c, 'w1').params.title, LOCKED_NOTE)
+    assert.equal(paneOf(c, 'w1').title, LOCKED_NOTE)
+    assert.deepEqual(rc.locked.map((l) => `${l.reason} ${l.path}`), [
+      'no-key desks/a1/frames/views/f1/panels/w1/params/url',
+      'no-key desks/a1/frames/views/f1/panels/w1/params/title',
+      'no-key desks/a1/frames/views/f1/panels/w1/title',
+    ])
+    c.work.settings = { theme: 'light' }
+    await c.engine.sync()
+    await c.engine.sync()
+    assert.equal(remote.files.get('desks/a1.json'), deskFile, 'the ciphertext went back byte for byte')
+    await a.engine.sync()
+    assert.equal(paneOf(a, 'w1').params.url, MAGIC)
+  })
+
+  test('(d) a tampered ciphertext in the remote: the field is locked as bad, the rest of the sync goes on', async () => {
+    const remote = newRemote()
+    const ring: KeyRing = { keys: [newKey()] }
+    const a = machine('a', (d) => fakeProvider(d, remote), emptyWork(), memoryKeyStore(ring))
+    seedTabs(a)
+    await a.engine.connect()
+    const doc = JSON.parse(remote.files.get('desks/a1.json')!)
+    const pane = doc.frames.views.f1.panels.w1
+    const blob = Buffer.from(pane.params.url.slice(7), 'base64url')
+    blob[blob.length - 1] = blob[blob.length - 1]! ^ 0x01
+    pane.params.url = `enc:v1:${blob.toString('base64url')}`
+    remote.files.set('desks/a1.json', JSON.stringify(doc, null, 2) + '\n')
+    remote.version++
+    const b = machine('b', (d) => fakeProvider(d, remote), emptyWork(), memoryKeyStore(ring))
+    const rb = await b.engine.connect()
+    assert.deepEqual(rb.locked, [{ path: 'desks/a1/frames/views/f1/panels/w1/params/url', reason: 'bad' }])
+    assert.equal(paneOf(b, 'w1').params.title, MAIL_TITLE)
+    assert.deepEqual(deskNames(b), ['Mesa A'])
+  })
+
+  test('no key store: the desk with a tab is held on the machine (nothing in clear goes out), the rest syncs, and it goes once a key is there', async () => {
+    const remote = newRemote()
+    const store = memoryKeyStore()
+    let broken = true
+    const keys: KeyStore = { where: 'teste', load: () => (broken ? brokenStore().load() : store.load()), save: (r) => store.save(r), warning: () => undefined }
+    const a = machine('a', (d) => fakeProvider(d, remote), emptyWork(), keys)
+    seedTabs(a)
+    const r = await a.engine.connect()
+    assert.deepEqual(r.held, ['desks/a1'])
+    assert.match(r.warnings.join('\n'), /ficaram nesta máquina: o cofre do sistema não respondeu/)
+    assert.equal(remote.files.has('desks/a1.json'), false)
+    assert.ok(remote.files.has('profiles/main.json') && remote.files.has('layout/order.json'))
+    assert.ok(![...remote.files.values()].some((t) => t.includes('magic-link')))
+    await a.engine.sync() // still broken: still held, never marked as sent
+    assert.equal(remote.files.has('desks/a1.json'), false)
+    broken = false
+    // a new run (the CLI runs one engine per sync) finds the store working again
+    const r2 = await createSyncEngine({ dir: a.dir, home: a.home, provider: a.provider, keys, opts: { homedir: a.user }, ports: { read: async () => structuredClone(a.work), apply: async () => undefined } }).sync()
+    assert.deepEqual(r2.held, [])
+    assert.ok(remote.files.get('desks/a1.json')!.includes('enc:v1:'))
+  })
+
+  test('an entity written in clear by an older tether is sealed in place on the next export', async () => {
+    const remote = newRemote()
+    const ring: KeyRing = { keys: [newKey()] }
+    const a = machine('a', (d) => fakeProvider(d, remote), emptyWork(), memoryKeyStore(ring))
+    seedTabs(a)
+    await a.engine.connect()
+    // what an older tether wrote: the same desk in clear, in the folder, with the base saying "unchanged here"
+    const file = join(a.dir, 'desks', 'a1.json')
+    const doc = JSON.parse(readFileSync(file, 'utf8'))
+    Object.assign(doc.frames.views.f1.panels.w1, browserTab('w1'))
+    writeFileSync(file, JSON.stringify(doc, null, 2) + '\n')
+    const r = await a.engine.exportAll()
+    assert.deepEqual(r.written, ['desks/a1'])
+    const text = readFileSync(file, 'utf8')
+    assert.ok(!text.includes('magic-link') && text.includes('enc:v1:'))
   })
 })
