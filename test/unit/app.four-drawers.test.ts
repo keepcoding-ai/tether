@@ -11,11 +11,13 @@ import { CommandRegistry, type CommandContext } from '../../app/renderer/command
 import { createDrawerPrefs } from '../../app/renderer/drawer-prefs.ts'
 import {
   ActiveDrawer, DEFAULT_DRAWER_COMMAND, drawerIdOf, drawerNumberOf, drawerOfCommand, drawerToggleCommand, isEmptyDrawer,
-  drawerKeyEdit, judgeDrawerKey, ownKeysOf, stripBolts, withDrawerKey, writeDrawerKeys, type BoltInput,
+  drawerKeyEdit, drawerKeyLabels, drawerTrailParts, DRAWER_ROW_ICONS, judgeDrawerKey, ownKeysOf, stripBolts, withDrawerKey, writeDrawerKeys, type BoltInput,
 } from '../../app/renderer/drawers-rules.ts'
 import { allPanelIds, DRAWER_DESK_ID, DRAWER_DESK_IDS, drawerDesksOf, emptyDesk, isDrawerDeskId, migrateLayout, pruneLayoutV2, withDrawerDesks, type DrawerLayout, type Layout } from '../../app/renderer/layout.ts'
 import { ReturnPlaces, toggleStep, type Place } from '../../app/renderer/return-place-rules.ts'
-import { formatKeys, KeyTable, resolvedDefaults, sameKeys } from '../../app/renderer/shortcuts.ts'
+import { BARE_KEY_MESSAGE, bareKeyIssue, formatKeys, KeyTable, resolvedDefaults, sameKeys } from '../../app/renderer/shortcuts.ts'
+import { deskTokens, deskTokensOf } from '../../app/renderer/desks.ts'
+import { contrast, deskBackground, hexLuminance, HUE_NAMES, MIN_CONTRAST, oklchLuminance, schemeVars, specialDeskColors } from '../../app/shared/palette.ts'
 import { isInFront, type PillTarget } from '../../app/renderer/system-pill-rules.ts'
 import { CORE_SETTINGS } from '../../app/shared/core-settings.ts'
 import { DRAWER_COUNT, DRAWER_DEFAULT_KEY, DRAWER_MODE_KEY, DRAWER_NAME_MAX, defaultDrawerPrefs, drawerNameKey, readDrawerPrefs } from '../../app/shared/drawer-settings.ts'
@@ -264,7 +266,7 @@ describe('a drawer\'s own key (the menu\'s "editar atalho")', () => {
   const ctrlAlt = (code: string): { ctrl: true; alt: true; code: string } => ({ ctrl: true, alt: true, code })
 
   test('a key without Ctrl or Alt is refused; Ctrl+K alone is the prefix; a key of another command is told', () => {
-    assert.deepEqual(judgeDrawerKey({ code: 'KeyG' }, defaults, 'drawer.toggle.2'), { kind: 'needs-modifier' })
+    assert.deepEqual(judgeDrawerKey({ code: 'KeyG' }, defaults, 'drawer.toggle.2'), { kind: 'needs-modifier', message: BARE_KEY_MESSAGE })
     assert.deepEqual(judgeDrawerKey({ ctrl: true, code: 'KeyK' }, defaults, 'drawer.toggle.2'), { kind: 'prefix' })
     const taken = judgeDrawerKey({ ctrl: true, code: 'Backquote' }, defaults, 'drawer.toggle.2')
     assert.equal(taken.kind, 'taken')
@@ -369,3 +371,58 @@ function fakeSettings(): Parameters<typeof createDrawerPrefs>[0] & { values: Rec
     onSettingsChanged: (l: (keys: string[]) => void) => { listeners.add(l); return () => { listeners.delete(l) } },
   } as never
 }
+
+describe('one rule for the drawer key and the Atalhos screen', () => {
+  const defaults = resolvedDefaults(false)
+
+  test('F2 is accepted by both; a bare letter is refused by both with the same message', () => {
+    assert.equal(judgeDrawerKey({ code: 'F2' }, [], 'drawer.toggle.1').kind, 'ok')
+    assert.equal(bareKeyIssue({ code: 'F2' }), undefined)
+    assert.equal(bareKeyIssue({ code: 'F24' }), undefined)
+    const v = judgeDrawerKey({ code: 'KeyG' }, defaults, 'drawer.toggle.1')
+    assert.equal(v.kind, 'needs-modifier')
+    if (v.kind === 'needs-modifier') assert.equal(v.message, BARE_KEY_MESSAGE)
+    assert.equal(bareKeyIssue({ code: 'KeyG' }), BARE_KEY_MESSAGE)
+    assert.equal(bareKeyIssue({ code: 'F25' }), BARE_KEY_MESSAGE)
+    assert.equal(bareKeyIssue({ shift: true, code: 'F2' }), undefined)
+  })
+
+  test('a drawer whose own key is also the first hint shows F1 once', () => {
+    assert.deepEqual(drawerKeyLabels(['F1', 'Ctrl+`', 'F1']), ['F1', 'Ctrl+`'])
+    assert.deepEqual(drawerKeyLabels(['', 'F1']), ['F1'])
+  })
+})
+
+describe('the drawers\' menu row: what varies first, the fixed icons after', () => {
+  test('keys and the "aberta" mark come before the icons, and every row has the same icons', () => {
+    const rows = [drawerTrailParts(false, 0), drawerTrailParts(true, 0), drawerTrailParts(false, 3), drawerTrailParts(true, 2)]
+    for (const parts of rows) {
+      const firstIcon = parts.findIndex(p => DRAWER_ROW_ICONS.includes(p as never))
+      assert.ok(parts.slice(0, firstIcon).every(p => p === 'open' || p === 'key'), 'variable parts first')
+      assert.deepEqual(parts.slice(firstIcon), [...DRAWER_ROW_ICONS], 'the icons close the row, in the same order')
+    }
+    assert.equal(new Set(rows.map(r => r.filter(p => DRAWER_ROW_ICONS.includes(p as never)).length)).size, 1)
+  })
+})
+
+describe('the special desks wear one neutral grey', () => {
+  test('the four drawers and the Browser resolve to the same token, which is not in the work desks\' palette', () => {
+    const tokens = [...DRAWER_DESK_IDS, 'browser'].map(() => deskTokensOf({ color: 'blue' }, true))
+    assert.equal(tokens.length, 5)
+    assert.equal(new Set(tokens.map(t => t.fill)).size, 1)
+    assert.equal(tokens[0]!.fill, 'var(--special-desk)')
+    assert.ok(!(HUE_NAMES as readonly string[]).includes('special-desk'))
+    assert.ok(!HUE_NAMES.some(h => tokens[0]!.fill === deskTokens(h).fill))
+    assert.notEqual(deskTokensOf({ color: 'blue' }, false).fill, tokens[0]!.fill)
+  })
+
+  test('the grey is generated for both schemes, inverted, and readable on the desk ground', () => {
+    assert.match(schemeVars('dark'), /--special-desk:oklch\(0\.74/)
+    assert.match(schemeVars('light'), /--special-desk:oklch\(0\.42/)
+    for (const scheme of ['dark', 'light'] as const) {
+      const c = specialDeskColors(scheme)
+      assert.ok(contrast(oklchLuminance(c.text), hexLuminance(deskBackground(scheme))) >= MIN_CONTRAST, `${scheme} text`)
+    }
+    assert.ok(specialDeskColors('dark').fill.l > specialDeskColors('light').fill.l)
+  })
+})

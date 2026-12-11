@@ -62,7 +62,7 @@ export const manifest: ExtensionManifest = {
         description: 'Quanto o agente espera para ler o conteúdo da página antes de desistir. Só vale com o modo de depuração ligado. 0 = sem prazo. "Redefinir" volta ao prazo normal.',
       },
     },
-    systemDesks: [{ id: DESK_ID, title: DESK_TITLE, toggleTitle: 'Abrir ou fechar o Navegador', icon: 'app-window', color: 'blue' }],
+    systemDesks: [{ id: DESK_ID, title: DESK_TITLE, toggleTitle: 'Abrir ou fechar o Navegador', icon: 'app-window' }],
     // Below the explorer (order 10) on the left bar.
     pads: [{ id: PAD_ID, title: 'Browser', icon: 'globe-simple', defaultSide: 'left', scope: 'global', order: 20 }],
   },

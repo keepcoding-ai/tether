@@ -6,7 +6,7 @@
 // desk is the one the strip shows next to the current one. Closing a desk goes to the desk used before it
 // (the MRU list), else to its neighbour.
 
-import { HUE_NAMES, type HueName } from '../shared/palette.ts'
+import { HUE_NAMES, SPECIAL_DESK_TOKEN, type HueName } from '../shared/palette.ts'
 
 /** `asleep`: the desk is hibernated — its agents were stopped, it leaves the capsule and waits in the moon menu. */
 export interface DeskInfo { id: string; name: string; color: DeskHue; asleep?: boolean }
@@ -76,6 +76,24 @@ export interface DeskTokens { fill: string; foreground: string; text: string }
 export function deskTokens(color: DeskHue): DeskTokens {
   const hue = readDeskColor(color)
   return { fill: `var(--x-${hue})`, foreground: `var(--x-${hue}-foreground)`, text: `var(--x-${hue}-text)` }
+}
+
+/** What a pane's desk colour says when the desk is special (peek-rules `color`): not a hue name, so it reads the grey. */
+export const SPECIAL_DESK_COLOR = 'special'
+
+/** The CSS value of a desk colour as the quick view paints it: the grey for a special desk, else the hue (accent when unknown). */
+export function deskColorVar(color: string): string {
+  return color === SPECIAL_DESK_COLOR ? 'var(--special-desk)' : `var(--x-${color}, var(--accent))`
+}
+
+/** The tokens of every special desk (a drawer, the Browser, any system desk): one neutral grey, outside the work desks' palette. */
+export function specialDeskTokens(): DeskTokens {
+  return { fill: `var(${SPECIAL_DESK_TOKEN})`, foreground: `var(${SPECIAL_DESK_TOKEN}-foreground)`, text: `var(${SPECIAL_DESK_TOKEN}-text)` }
+}
+
+/** The tokens a desk paints with: the grey for a special desk, its hue for a work desk. */
+export function deskTokensOf(desk: { color: DeskHue }, special: boolean): DeskTokens {
+  return special ? specialDeskTokens() : deskTokens(desk.color)
 }
 
 /** The N of a `desk-N` id; 0 for any other id. */

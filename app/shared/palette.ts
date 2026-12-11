@@ -120,12 +120,27 @@ export function hueColors(name: HueName, scheme: ColorScheme): HueColors {
   return { fill, foreground, text, deep, fillRatio, textRatio }
 }
 
+/**
+ * The one neutral grey of the special desks (the four drawers, the Browser): discreet, not work desks, so none of them takes
+ * a hue of the palette above. Inverted between the schemes: light grey on the dark ground, dark grey on the light one.
+ */
+export const SPECIAL_DESK_TOKEN = '--special-desk'
+
+export function specialDeskColors(scheme: ColorScheme): { fill: Oklch; foreground: string; text: Oklch } {
+  const light = scheme === 'light'
+  return light
+    ? { fill: { l: 0.42, c: 0, h: 0 }, foreground: FOREGROUND_LIGHT, text: { l: 0.42, c: 0, h: 0 } }
+    : { fill: { l: 0.74, c: 0, h: 0 }, foreground: FOREGROUND_DARK, text: { l: 0.80, c: 0, h: 0 } }
+}
+
 /** The custom properties of one scheme, as one declaration list. */
 export function schemeVars(scheme: ColorScheme): string {
+  const sp = specialDeskColors(scheme)
+  const special = `${SPECIAL_DESK_TOKEN}:${oklchCss(sp.fill)};${SPECIAL_DESK_TOKEN}-foreground:${sp.foreground};${SPECIAL_DESK_TOKEN}-text:${oklchCss(sp.text)};`
   return HUE_NAMES.map(name => {
     const c = hueColors(name, scheme)
     return `--x-${name}:${oklchCss(c.fill)};--x-${name}-foreground:${c.foreground};--x-${name}-text:${oklchCss(c.text)};`
-  }).join('')
+  }).join('') + special
 }
 
 /**

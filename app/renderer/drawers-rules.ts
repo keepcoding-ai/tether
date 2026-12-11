@@ -8,7 +8,7 @@
 import { isEmptyPanelId } from '../shared/empty.ts'
 import { DRAWER_COUNT, type DrawerMode } from '../shared/drawer-settings.ts'
 import { DRAWER_DESK_IDS } from './layout.ts'
-import { formatKeys, PREFIX_COMMAND, sameKeys, WHERE_ALL, type Chord, type Keybinding } from './shortcuts.ts'
+import { bareKeyIssue, formatKeys, PREFIX_COMMAND, sameKeys, WHERE_ALL, type Chord, type Keybinding } from './shortcuts.ts'
 
 /** The command that opens or closes drawer `n` (1…4): "Gaveta n: abrir/fechar", default key Ctrl+K n. */
 export const drawerToggleCommand = (n: number): string => `drawer.toggle.${n}`
@@ -95,7 +95,7 @@ export function stripBolts(input: BoltInput): DrawerBolt[] {
 export type KeyVerdict =
   | { kind: 'ok'; keys: Chord[] }
   /** A key without Ctrl or Alt would type in the terminal. */
-  | { kind: 'needs-modifier' }
+  | { kind: 'needs-modifier'; message: string }
   /** Ctrl+K alone: the prefix of the two-key chords. */
   | { kind: 'prefix' }
   /** Already the key of other commands: using it takes it from them. */
@@ -103,7 +103,8 @@ export type KeyVerdict =
 
 /** Judges a recorded chord for drawer command `command` against the table in force. */
 export function judgeDrawerKey(chord: Chord, table: readonly Keybinding[], command: string): KeyVerdict {
-  if (!chord.ctrl && !chord.alt && !chord.meta) return { kind: 'needs-modifier' }
+  const bare = bareKeyIssue(chord)
+  if (bare) return { kind: 'needs-modifier', message: bare }
   const keys = [chord]
   if (table.some(b => b.command === PREFIX_COMMAND && sameKeys(b.keys, keys))) return { kind: 'prefix' }
   const users = table.filter(b => b.command !== command && b.command !== PREFIX_COMMAND && sameKeys(b.keys, keys))
@@ -167,4 +168,18 @@ export async function writeDrawerKeys(drawerName: string, text: string, write: (
   } catch (err) {
     return drawerKeyFailureText(drawerName, { kind: 'error', message: err instanceof Error ? err.message : String(err) })
   }
+}
+
+/** The keys a drawer's row shows, in order, each once: the hint is the first binding, which can be the own key too. */
+export function drawerKeyLabels(labels: readonly string[]): string[] {
+  return [...new Set(labels.filter(Boolean))]
+}
+
+/** The fixed icons of a drawer's row, in their fixed columns (the star, the pencil, the keyboard): the same on every row. */
+export const DRAWER_ROW_ICONS = ['star', 'rename', 'edit'] as const
+export type DrawerTrailPart = 'open' | 'key' | (typeof DRAWER_ROW_ICONS)[number]
+
+/** The row's trail left to right: what varies first (the "aberta" mark, the keys), then the fixed icons, so icons align across rows. */
+export function drawerTrailParts(open: boolean, keyCount: number): DrawerTrailPart[] {
+  return [...(open ? ['open' as const] : []), ...Array.from({ length: keyCount }, () => 'key' as const), ...DRAWER_ROW_ICONS]
 }

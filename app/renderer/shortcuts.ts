@@ -46,6 +46,18 @@ export interface KeyLike { ctrlKey: boolean; shiftKey: boolean; altKey: boolean;
  */
 export interface Chord { mod?: boolean; ctrl?: boolean; alt?: boolean; shift?: boolean; meta?: boolean; code: string }
 
+/** What the person is told when a bare key is refused as a shortcut (the Atalhos screen and the drawers' menu say the same). */
+export const BARE_KEY_MESSAGE = 'Use Ctrl ou Alt junto: uma tecla solta escreveria no terminal.'
+
+/**
+ * The one rule for the first key of a recorded shortcut: with no Ctrl, Alt or Meta it would be typed into the terminal,
+ * except F1-F24, which write nothing there. Returns the message when refused, undefined when accepted.
+ */
+export function bareKeyIssue(c: Chord): string | undefined {
+  if (c.mod || c.ctrl || c.alt || c.meta) return undefined
+  return /^F([1-9]|1\d|2[0-4])$/.test(c.code) ? undefined : BARE_KEY_MESSAGE
+}
+
 /** The pseudo-command of the row "Ctrl+K (prefix)": its `where` says in which scopes the two-key chords open at all. */
 export const PREFIX_COMMAND = 'chord.prefix'
 
