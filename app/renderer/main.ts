@@ -30,7 +30,7 @@ import { CommandPalette, type PaletteModeProvider } from './palette.ts'
 import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-open.ts'
 import { SELF_PAD_NEXT, selfPadRefusal } from './self-pad-rules.ts'
 import type { PaletteMode } from './palette-rules.ts'
-import { beginPaneDrag, boardAct, type BoardAct, type Desk, deskHolding, type DeskHost, groupView, placeStats, transferFrame, transferPanel } from './desk.ts'
+import { beginPaneDrag, boardAct, type BoardAct, type Desk, deskHolding, type DeskHost, draggedPaneId, groupView, placeStats, transferFrame, transferPanel } from './desk.ts'
 import { boardStats } from './boards.ts'
 import { DeskSet } from './desk-set.ts'
 import { personBirth, rememberedDesk } from './person-desk-rules.ts'
@@ -82,6 +82,7 @@ import { StatusBar } from './status-bar.ts'
 import { setupBell } from './bell.ts'
 import { showToast, toastSnapshot } from './toast.ts'
 import { openMoveDialog } from './move-dialog.ts'
+import { paneDropOnDesk } from './desk-pane-drop-rules.ts'
 import { openSessionsDialog, refreshSessionsDialog } from './sessions-dialog.ts'
 import { buildTree, DRAWER_SCOPE, type FrameViewJSON, type MoveMode, type MoveOp, type ScopeModel } from './move-rules.ts'
 import { drawerOf, emptyLayout, isPersonChange, type Layout, migrateLayout, orphanedPanels, planRestore, withSystemDesk } from './layout.ts'
@@ -804,6 +805,12 @@ function setupDock(): void {
       return { identity: row ? agentRowOf(row, Date.now()).identity : identityOf({ kind: 'shell', name: name ?? slotId, seed: slotId, emblem: emblemOfPanel(slotId) }), row }
     },
     move: (id, to) => desks.move(id, to),
+    draggedPane: () => draggedPaneId(),
+    // A tab dropped on a desk: "Mover…" with that desk in focus, once the drag is over (dockview ends it after the drop).
+    dropPane: (pane, deskId) => {
+      const ask = paneDropOnDesk(pane, deskId, dialogOpen())
+      if (ask) setTimeout(() => { void openMove(ask.slotId, undefined, ask.deskId) }, 0)
+    },
     goToPill: id => {
       const target = fixedPills().find(t => t.id === id)
       if (target) { notePlace(); goToTarget(target) }
@@ -3016,7 +3023,7 @@ function moveTree(paneId?: string): ScopeModel[] {
 }
 
 /** "Mover…" for a pane (pane ⋯ menu, right-click, the ≡ menu for the active pane, the drawer's tabs). */
-async function openMove(slotId: string, mode?: MoveMode): Promise<void> {
+async function openMove(slotId: string, mode?: MoveMode, target?: string): Promise<void> {
   if (dialogOpen()) return
   const scope = scopeOf(slotId)
   const frame = scope ? scopeDesk(scope)?.frameOf(slotId) : undefined
@@ -3026,6 +3033,7 @@ async function openMove(slotId: string, mode?: MoveMode): Promise<void> {
     source: { slotId, title: findPanel(slotId)?.api.title ?? slotId, scope, frameId: frame.id },
     paneIcon: id => { const kind = slots.get(id)?.kind; return kind ? KIND_ICON[kind] ?? 'terminal-window' : (liveTypeOf(paneTypes, id)?.icon as IconName | undefined) ?? 'question' },
     ...(mode ? { mode } : {}),
+    ...(target ? { target } : {}),
   })
   if (op) await runMove(op, slotId)
 }

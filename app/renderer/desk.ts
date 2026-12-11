@@ -132,6 +132,13 @@ export function beginPaneDrag(panelId: string, ev: DragEvent): boolean {
   return false
 }
 
+/** The pane whose tab is being dragged (dockview's transfer, also set by `beginPaneDrag`), or undefined. */
+export function draggedPaneId(): string | undefined {
+  const transfer = LocalSelectionTransfer.getInstance<PanelTransfer>()
+  if (!transfer.hasData(PanelTransfer.prototype)) return undefined
+  return transfer.getData(PanelTransfer.prototype)?.[0]?.panelId ?? undefined
+}
+
 /** What a board can do: collapse and maximize (never in a pad: its one frame is its whole place). */
 export type BoardAct = 'collapse' | 'expand' | 'toggle-collapse' | 'maximize' | 'restore' | 'toggle-maximize'
 
