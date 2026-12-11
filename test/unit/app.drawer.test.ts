@@ -1,54 +1,21 @@
-// The drawer's rules (app/renderer/drawer-rules.ts), pure: open/closed state and the focus given back, the Esc
-// rule (who owns Esc inside the drawer), the folder of the default shell, the attention count; and its chords.
+// The drawer's rules (app/renderer/drawer-rules.ts), pure: the Esc rule a card over the window keeps (the peek card's), the
+// folder of the default shell, the attention count; and its chords. Going to the drawer and back is app.drawer-desk.test.ts.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CLOSED, closeDrawer, countAttention, DOUBLE_ESC_MS, escAction, focusAfterClose, openDrawer, toggleDrawer, type EscInput } from '../../app/renderer/drawer-rules.ts'
+import { countAttention, DOUBLE_ESC_MS, escAction, type EscInput } from '../../app/renderer/drawer-rules.ts'
 import { quickCwd } from '../../app/renderer/drawer-cwd-rules.ts'
 import { shortcutHint, shortcutOf } from '../../app/renderer/shortcuts.ts'
 
-describe('drawer state', () => {
-  test('opens remembering the pane in focus; the first memory stands while it is open', () => {
-    const open = openDrawer(CLOSED, 'pane-a')
-    assert.deepEqual(open, { open: true, returnTo: 'pane-a' })
-    assert.equal(openDrawer(open, 'pane-b'), open, 'opening twice changes nothing')
-  })
-
-  test('closes keeping the memory for the focus to go back', () => {
-    const closed = closeDrawer(openDrawer(CLOSED, 'pane-a'))
-    assert.deepEqual(closed, { open: false, returnTo: 'pane-a' })
-    assert.equal(closeDrawer(CLOSED), CLOSED)
-  })
-
-  test('toggle: closed → open → closed; a new opening remembers the new focus', () => {
-    const a = toggleDrawer(CLOSED, 'x')
-    assert.equal(a.open, true)
-    const b = toggleDrawer(a, 'ignored')
-    assert.equal(b.open, false)
-    assert.equal(toggleDrawer(b, 'y').returnTo, 'y')
-  })
-
-  test('opening with no pane in focus remembers nothing', () => {
-    assert.equal(openDrawer(CLOSED, undefined).returnTo, undefined)
-  })
-
-  test('the focus goes back to the remembered pane while it is on the desks, else to the fallback', () => {
-    const onDesks = (id: string): boolean => id === 'a'
-    assert.equal(focusAfterClose('a', onDesks, 'z'), 'a')
-    assert.equal(focusAfterClose('gone', onDesks, 'z'), 'z', 'closed or moved into the drawer meanwhile')
-    assert.equal(focusAfterClose(undefined, onDesks, 'z'), 'z')
-    assert.equal(focusAfterClose(undefined, onDesks, undefined), undefined)
-  })
-})
-
-describe('Esc inside the drawer', () => {
+// The drawer is a desk now (Esc there is the programs'); the rule is the one a card over the window keeps (the peek card's).
+describe('Esc inside a card over the window', () => {
   const base: EscInput = { open: true, blocked: false, focus: { in: 'chrome' }, now: 1000, lastEsc: undefined }
   const shell = (programOwnsScreen = false): EscInput['focus'] => ({ in: 'terminal', kind: 'shell', programOwnsScreen })
 
-  test('on the drawer chrome (header, empty drawer, buttons) one Esc closes', () => {
+  test('on the card chrome (header, buttons) one Esc closes', () => {
     assert.equal(escAction(base), 'close')
   })
 
-  test('closed drawer, or a dialog / menu / field up: not the drawer\'s', () => {
+  test('closed card, or a dialog / menu / field up: not the card\'s', () => {
     assert.equal(escAction({ ...base, open: false }), 'pass')
     assert.equal(escAction({ ...base, blocked: true }), 'pass')
     assert.equal(escAction({ ...base, blocked: true, focus: shell() }), 'pass')

@@ -5,9 +5,10 @@ import { resolveReturn, ReturnPlaces, type Destination, type Place, type PlaceWo
 import type { PillTarget } from '../../app/renderer/system-pill-rules.ts'
 
 const browser: PillTarget = { kind: 'desk', id: 'browser' }
+const gaveta: PillTarget = { kind: 'desk', id: 'drawer' }
 const regency: PillTarget = { kind: 'desk', id: 'regency', pane: 'R' }
 const bench: PillTarget = { kind: 'pane', id: 'bench', pane: 'W', command: 'x.open', title: 'W', icon: 'x' }
-const targets = [browser, regency, bench]
+const targets = [gaveta, browser, regency, bench]
 
 interface Setup {
   places: ReturnPlaces
@@ -16,13 +17,13 @@ interface Setup {
 }
 
 /** Desks as lists of panes, the active one first. */
-function setup(over: Record<string, string[]> = {}, opts: { asleep?: string[]; queue?: string[]; returnDesk?: string; drawer?: string[]; pads?: string[] } = {}): Setup {
-  const panes: Record<string, string[] | undefined> = { d1: ['a'], d2: ['b', 'b2'], d3: ['c'], browser: ['web'], regency: ['R', 'W', 'E'], ...over }
+function setup(over: Record<string, string[]> = {}, opts: { asleep?: string[]; queue?: string[]; returnDesk?: string; pads?: string[] } = {}): Setup {
+  const panes: Record<string, string[] | undefined> = { d1: ['a'], d2: ['b', 'b2'], d3: ['c'], browser: ['web'], regency: ['R', 'W', 'E'], drawer: ['sh'], ...over }
   const queue = opts.queue ?? ['d1', 'd2', 'd3']
   const world: PlaceWorld = {
-    queue: queue.map(id => ({ id, asleep: opts.asleep?.includes(id) })), system: ['browser', 'regency'], returnDesk: opts.returnDesk ?? 'd1',
+    queue: queue.map(id => ({ id, asleep: opts.asleep?.includes(id) })), system: ['browser', 'regency', 'drawer'], returnDesk: opts.returnDesk ?? 'd1',
     panes: d => panes[d] ?? [], active: d => panes[d]?.[0],
-    inDrawer: p => opts.drawer?.includes(p) ?? false, inPad: p => opts.pads?.includes(p) ?? false,
+    inPad: p => opts.pads?.includes(p) ?? false,
   }
   const places = new ReturnPlaces()
   return {
@@ -43,12 +44,12 @@ test('there and back: the desk and the pane', () => {
   assert.deepEqual(s.back(browser), at('d3', 'c'))
 })
 
-test('chained targets go back to the last real place; the browser is one', () => {
+test('chained targets go back to the last real place; the browser, a desk target, is not one', () => {
   const s = setup()
   s.go('d2', 'b'); s.go('regency', 'W'); s.go('regency', 'R')
   assert.deepEqual(s.back(regency), at('d2', 'b'))
   s.go('browser', 'web'); s.go('regency', 'W')
-  assert.deepEqual(s.back(bench), at('browser', 'web'))
+  assert.deepEqual(s.back(bench), at('d2', 'b'), 'from the Browser to the Workbench and back: the desk before the Browser')
   s.go('browser', 'web')
   assert.deepEqual(s.back(browser), at('d2', 'b'))
   s.go('regency', 'E'); s.go('regency', 'W')
@@ -94,24 +95,13 @@ test('the Workbench loose on a queue desk: back to the pane beside it, else anot
   assert.equal(setup({ d1: ['W'] }, { queue: ['d1'] }).back(bench), undefined)
 })
 
-test('the drawer reopens on its pane; without it only the desk comes back', () => {
-  const s = setup({}, { drawer: ['sh'] })
-  s.go('d2', 'sh', { deskPane: 'b2', drawer: true }); s.go('regency', 'W')
-  assert.deepEqual(s.back(bench), { desk: 'd2', in: 'drawer', pane: 'sh', deskPane: 'b2' })
-  const gone = setup()
-  gone.go('d2', 'sh', { deskPane: 'b2', drawer: true })
-  assert.deepEqual(gone.back(bench), at('d2', 'b2'))
-  const empty = setup()
-  empty.go('d2', undefined, { deskPane: 'b', drawer: true })
-  assert.deepEqual(empty.back(bench), at('d2', 'b'))
-})
-
-test('a drawer the person closed over a target is forgotten', () => {
-  const s = setup({}, { drawer: ['sh'] })
-  s.go('d2', 'b'); s.go('regency', 'R'); s.go('regency', 'sh', { deskPane: 'R', drawer: true })
-  assert.equal(s.back(regency)?.in, 'drawer')
-  s.places.forgetDrawer('regency'); s.go('regency', 'R')
-  assert.deepEqual(s.back(regency), at('d2', 'b'))
+test('the drawer is a desk target: being in it is never a place, so every toggle from it goes back past it', () => {
+  const s = setup()
+  s.go('d2', 'b2'); s.go('drawer', 'sh'); s.go('regency', 'W')
+  assert.deepEqual(s.back(bench), at('d2', 'b2'), 'Workbench opened from the drawer: back to the desk before the drawer')
+  assert.deepEqual(s.back(gaveta), at('d2', 'b2'))
+  s.go('drawer', 'sh'); s.go('browser', 'web')
+  assert.deepEqual(s.back(browser), at('d2', 'b2'), 'drawer → Browser → Browser again: the desk before both')
 })
 
 test('a pad\'s pane takes the focus back over the desk\'s own pane', () => {
