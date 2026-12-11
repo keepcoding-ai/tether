@@ -8,7 +8,7 @@
 import { icon, type IconName } from './icons.ts'
 import { deskTokens } from './desks.ts'
 import {
-  findFrame, findScope, groupsOf, matchRange, moveOpOf, plural, summaryOf, visibleRows, zoneAllowed, zoneLabel,
+  findFrame, findScope, focusedRows, groupsOf, matchRange, moveOpOf, plural, summaryOf, treeStart, visibleRows, zoneAllowed, zoneLabel,
   type Edge, type FrameModel, type MiniNode, type MoveMode, type MoveOp, type MoveSource, type Placement, type ScopeModel, type Zone,
 } from './move-rules.ts'
 
@@ -19,13 +19,12 @@ export interface MoveDialogInput {
   paneIcon(slotId: string): IconName
   /** Start in "O quadro inteiro". */
   mode?: MoveMode
+  /** The desk the pane was dropped on (the strip): the tree shows it alone, until "Ver todas as mesas". */
+  target?: string
 }
 
 const EDGE_ICON: Record<Edge, IconName> = { left: 'arrow-left', right: 'arrow-right', top: 'arrow-up', bottom: 'arrow-down' }
 const ZONE_ICON: Record<Zone, IconName> = { ...EDGE_ICON, tab: 'tabs' }
-/** Up to this many frames in all, the tree opens fully. */
-const OPEN_ALL_FRAMES = 12
-
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag)
   if (className) e.className = className
@@ -55,14 +54,17 @@ function highlighted(text: string, query: string): HTMLElement {
 export function openMoveDialog(input: MoveDialogInput): Promise<MoveOp | undefined> {
   const { scopes, source } = input
   return new Promise(resolve => {
+    const start = treeStart(scopes, source, input.target)
     const state = {
-      sel: { scope: source.scope, frameId: source.frameId as string | undefined },
+      sel: start.sel,
+      /** The one desk the tree shows (a drop on the strip); undefined = every destination. */
+      focus: start.focus,
       mode: (input.mode ?? 'pane') as MoveMode,
       zone: undefined as Zone | undefined,
       group: undefined as string | undefined,
       query: '',
       // Everything starts expanded while the tree is short; a long one opens only where the pane is and the current desk.
-      open: new Set<string>(scopes.reduce((n, s) => n + s.frames.length, 0) <= OPEN_ALL_FRAMES ? scopes.map(s => s.id) : [source.scope, ...scopes.filter(s => s.current).map(s => s.id)]),
+      open: new Set<string>(start.open),
     }
     let hover: { zone: Zone; group?: string } | undefined
 
@@ -134,7 +136,7 @@ export function openMoveDialog(input: MoveDialogInput): Promise<MoveOp | undefin
     const opNow = (): MoveOp | undefined => { const p = placement(); return p ? moveOpOf(scopes, state.mode, source, p) : undefined }
 
     function drawTree(): void {
-      const rows = visibleRows(scopes, state.query, state.open)
+      const rows = state.focus !== undefined ? focusedRows(scopes, state.focus) : visibleRows(scopes, state.query, state.open)
       tree.replaceChildren()
       if (rows.length === 0) { tree.append(el('div', 'mv-none', 'Nada encontrado')); return }
       rows.forEach((r, index) => {
@@ -172,6 +174,11 @@ export function openMoveDialog(input: MoveDialogInput): Promise<MoveOp | undefin
         const next = rows[index + 1]
         if (r.scope.kind !== 'desk' && next && next.scope.kind === 'desk') tree.append(el('div', 'mv-sep'))
       })
+      if (state.focus !== undefined) {
+        const all = el('button', 'mv-all'); all.type = 'button'; all.dataset.all = ''
+        all.append(icon('cards'), el('span', undefined, 'Ver todas as mesas'))
+        tree.append(all)
+      }
       tree.querySelector('.mv-row.sel')?.scrollIntoView({ block: 'nearest' })
     }
 
@@ -392,9 +399,12 @@ export function openMoveDialog(input: MoveDialogInput): Promise<MoveOp | undefin
     const confirm = (): void => { const op = opNow(); if (op) finish(op) }
 
     tree.addEventListener('click', ev => {
+      if ((ev.target as Element).closest('[data-all]')) { showAll(); return }
       const row = (ev.target as Element).closest<HTMLElement>('.mv-row')
       if (!row) return
       const scope = row.dataset.scope!
+      // The focused desk is shown always open: its chevron does not fold it.
+      if (state.focus !== undefined && (ev.target as Element).closest('[data-chev]')) return
       if ((ev.target as Element).closest('[data-chev]')) {
         if (state.open.has(scope)) state.open.delete(scope); else state.open.add(scope)
         drawTree()
@@ -403,7 +413,9 @@ export function openMoveDialog(input: MoveDialogInput): Promise<MoveOp | undefin
       if (row.dataset.frame) select(scope, row.dataset.frame)
       else { state.open.add(scope); select(scope, undefined) }
     })
-    q.addEventListener('input', () => { state.query = q.value; drawTree() })
+    // "Ver todas as mesas": the full tree as a menu opens it, the selection kept. Typing a search asks for it too.
+    const showAll = (): void => { state.focus = undefined; drawTree(); q.focus() }
+    q.addEventListener('input', () => { state.query = q.value; state.focus = undefined; drawTree() })
     dia.addEventListener('click', ev => {
       const z = (ev.target as Element).closest<HTMLElement>('[data-zone]')
       if (z) chooseZone(z)
@@ -463,6 +475,7 @@ export function openMoveDialog(input: MoveDialogInput): Promise<MoveOp | undefin
           if (inSearch && q.value) return // the caret moves in the search text
           ev.preventDefault()
           const { scope, frameId } = state.sel
+          if (state.focus !== undefined) { if (ev.key === 'ArrowRight') stepRow(1); else if (frameId) select(scope, undefined); return }
           if (ev.key === 'ArrowRight') {
             if (!frameId && !state.open.has(scope) && !state.query) { state.open.add(scope); drawTree() } else stepRow(1)
           } else if (frameId) select(scope, undefined)

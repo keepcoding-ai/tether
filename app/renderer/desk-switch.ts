@@ -67,6 +67,10 @@ export interface DeskSwitchHost {
   optionsMenu(x: number, y: number, opener: HTMLElement): void
   /** Moves a desk to `to`, an index in the FULL queue (hidden desks count). */
   move(id: string, to: number): void
+  /** The pane whose tab is being dragged (dockview's transfer), or undefined when the drag is no pane's. */
+  draggedPane?(): string | undefined
+  /** A pane's tab dropped on desk `deskId`'s segment (desk-pane-drop-rules.ts): opens "Mover…" with that desk in focus. */
+  dropPane?(slotId: string, deskId: string): void
 }
 
 /** Breathing room between the capsule and each side, px. */
@@ -109,6 +113,8 @@ export class DeskSwitch {
   private dragging: string | undefined
   private press: Press | undefined
   private swallowClick = false
+  /** The segment lit by a pane's tab dragged over it. */
+  private dropSeg: HTMLElement | undefined
   private frame = 0
   /** Keys of what the last passes left on screen (desk-switch-rules.ts): equal keys skip the reads and the writes. */
   private sKey: string | undefined
@@ -128,6 +134,11 @@ export class DeskSwitch {
     this.segs.setAttribute('role', 'tablist')
     this.segs.setAttribute('aria-label', 'Mesas')
     this.segs.addEventListener('keydown', ev => this.onSegKey(ev))
+    // A pane's tab dragged over a desk's segment: the segment lights up and takes the drop. Delegated on the row (the
+    // segments are rebuilt on every layout); a dragover only finds the segment and toggles one class, it reads no geometry.
+    this.segs.addEventListener('dragover', ev => this.onPaneDragOver(ev))
+    this.segs.addEventListener('dragleave', ev => { if (!this.dropSeg?.contains(ev.relatedTarget as Node | null)) this.lightDrop(undefined) })
+    this.segs.addEventListener('drop', ev => this.onPaneDrop(ev))
     this.more = document.createElement('button')
     this.more.type = 'button'
     this.more.className = 'seg desk-more'
@@ -375,6 +386,39 @@ export class DeskSwitch {
 
   private gap(): number {
     return parseFloat(getComputedStyle(this.element).columnGap) || 0
+  }
+
+  /** The desk segment under a drag event, when the drag is a pane's tab. */
+  private paneDropTarget(ev: DragEvent): { seg: HTMLElement; deskId: string; pane: string } | undefined {
+    const seg = (ev.target as Element | null)?.closest?.<HTMLElement>('.seg[data-desk]')
+    const deskId = seg?.dataset.desk
+    if (!seg || !deskId || !this.segs.contains(seg)) return undefined
+    const pane = this.host.draggedPane?.()
+    return pane ? { seg, deskId, pane } : undefined
+  }
+
+  private lightDrop(seg: HTMLElement | undefined): void {
+    if (seg === this.dropSeg) return
+    this.dropSeg?.classList.remove('pane-drop')
+    this.dropSeg = seg
+    seg?.classList.add('pane-drop')
+  }
+
+  private onPaneDragOver(ev: DragEvent): void {
+    const t = this.paneDropTarget(ev)
+    if (!t) { this.lightDrop(undefined); return }
+    ev.preventDefault() // accepts the drop
+    if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move'
+    this.lightDrop(t.seg)
+  }
+
+  private onPaneDrop(ev: DragEvent): void {
+    const t = this.paneDropTarget(ev)
+    this.lightDrop(undefined)
+    if (!t) return
+    ev.preventDefault()
+    ev.stopPropagation()
+    this.host.dropPane?.(t.pane, t.deskId)
   }
 
   private segment(d: DeskInfo, index: number, measuring: boolean, v: SegView, hint = ''): HTMLElement {

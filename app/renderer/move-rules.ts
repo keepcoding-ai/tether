@@ -156,6 +156,42 @@ export function matchRange(text: string, query: string): [number, number] | unde
   return start < 0 ? undefined : [start, end < 0 ? text.length : end]
 }
 
+// ---------- where the tree starts ----------
+
+/** Up to this many frames in all, the tree opens fully. */
+export const OPEN_ALL_FRAMES = 12
+
+/**
+ * How the dialog opens. `focus` is the one desk the tree shows (until "Ver todas as mesas"); `open` is what the full tree
+ * has expanded; `sel` the row selected.
+ */
+export interface TreeStart { sel: { scope: string; frameId: string | undefined }; open: string[]; focus: string | undefined }
+
+/**
+ * Opened from a menu: the source's frame selected, everything expanded while the tree is short, else the source's scope
+ * and the current desk. Opened by dropping a pane on a desk of the strip (`target`): that desk alone, expanded, its first
+ * frame selected (the desk itself when it has none); the full tree, when asked for, has it expanded too. A target that is
+ * not a desk of the tree opens the usual way.
+ */
+export function treeStart(scopes: readonly ScopeModel[], source: MoveSource, target?: string): TreeStart {
+  const open = scopes.reduce((n, s) => n + s.frames.length, 0) <= OPEN_ALL_FRAMES ? scopes.map(s => s.id) : [source.scope, ...scopes.filter(s => s.current).map(s => s.id)]
+  const desk = target === undefined ? undefined : scopes.find(s => s.id === target && s.kind === 'desk')
+  if (!desk) return { sel: { scope: source.scope, frameId: source.frameId }, open, focus: undefined }
+  return { sel: { scope: desk.id, frameId: desk.frames[0]?.id }, open: open.includes(desk.id) ? open : [...open, desk.id], focus: desk.id }
+}
+
+/** The scopes the tree lists: the focused desk alone, or all of them (the list as a menu opens it). */
+export function treeScopes(scopes: readonly ScopeModel[], focus: string | undefined): readonly ScopeModel[] {
+  if (focus === undefined) return scopes
+  const one = scopes.filter(s => s.id === focus)
+  return one.length > 0 ? one : scopes
+}
+
+/** The rows of the focused tree: the desk expanded with its frames, whatever `open` says (it is the full tree's). */
+export function focusedRows(scopes: readonly ScopeModel[], focus: string): TreeRow[] {
+  return visibleRows(treeScopes(scopes, focus), '', new Set([focus]))
+}
+
 // ---------- the zones ----------
 
 export function findScope(scopes: readonly ScopeModel[], id: string): ScopeModel | undefined {
