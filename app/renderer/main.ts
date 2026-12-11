@@ -46,7 +46,7 @@ import { DEFAULT_UI, DIM_LEVELS, stepTextScale, TEXT_SCALE_DEFAULT, type UiSetti
 import { cycleDesk, deskAt, neighbourDesk } from './desks.ts'
 import { askDialog, dialogOpen } from './dialog.ts'
 import { drawerView, type DrawerView } from './drawer.ts'
-import { ActiveDrawer, drawerKeyEdit, drawerKeyLabels, drawerTrailParts, DRAWER_ROW_ICONS, KEYS_EXTENSION_ID, writeDrawerKeys, drawerIdOf, drawerNumberOf, isEmptyDrawer, judgeDrawerKey, ownKeysOf, stripBolts, withDrawerKey, drawerToggleCommand } from './drawers-rules.ts'
+import { ActiveDrawer, drawerKeyEdit, drawerKeyLabels, drawerTrailParts, DRAWER_ROW_ICONS, KEYS_EXTENSION_ID, writeDrawerKeys, drawerIdOf, drawerNumberOf, isEmptyDrawer, judgeDrawerKey, ownKeysOf, popupKeyLabel, stripBolts, withDrawerKey, drawerToggleCommand } from './drawers-rules.ts'
 import { createDrawerPrefs, type DrawerPrefsStore } from './drawer-prefs.ts'
 import { DRAWER_MODE_LABELS, DRAWER_MODES, DRAWER_NAME_MAX, type DrawerMode } from '../shared/drawer-settings.ts'
 import { FramesPad } from './frames-pad.ts'
@@ -867,6 +867,11 @@ function setupDock(): void {
     // A special desk opening as a popup (special-desk-rules.ts): its header's icon, and its way back.
     popupIcon: id => { const name = desks.isDrawer(id) ? 'lightning' : systemIcons.get(id); return name ? icon(name) : undefined },
     onPopupBack: () => { closePopupDesk() },
+    popupKey: id => {
+      const n = desks.isDrawer(id) ? drawerNumberOf(id) : undefined
+      const command = n !== undefined ? drawerToggleCommand(n) : `desk.system.${id}`
+      return popupKeyLabel(ownKeysOf(keyTable().bindings, keyDefaults(), command).map(b => keysLabel(b.keys)), shortcutHint(command))
+    },
   }, DOCK_THEME)
   desks.fromEmpty()
   // The extensions activated before the dock existed declared their system desks in the registry: mount them, then follow it.
@@ -6285,6 +6290,7 @@ function paintKeyHints(): void {
   topBarTitles['btn-duplicate'] = dupTitle
   topBar?.refresh()
   renderStrip()
+  desks?.repaintHead()
 }
 
 /** Rows the screen lists but cannot change, from extensions (the note editor's own keys). */

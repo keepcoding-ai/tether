@@ -31,10 +31,12 @@ export interface DeskSetHost {
   popupIcon?(deskId: string): Node | undefined
   /** The way back of a popup's header ("‹ <desk below>") was pressed. */
   onPopupBack?(deskId: string): void
+  /** The key that opens and closes a popup desk, as the chip of its header shows it (empty: no chip). */
+  popupKey?(deskId: string): string
 }
 
 /** The header of a popup desk's layer (special-desk-rules.ts): the way back and the name, written only when they change. */
-interface PopupHead { back: HTMLElement; name: HTMLElement }
+interface PopupHead { back: HTMLElement; name: HTMLElement; key: HTMLElement }
 
 interface Mounted { desk: Desk; layer: HTMLElement; head?: PopupHead }
 
@@ -141,12 +143,11 @@ export class DeskSet {
       name.append(title)
       const key = document.createElement('kbd')
       key.className = 'popup-key'
-      key.textContent = 'Esc'
       bar.append(back, name, key)
       deskEl = document.createElement('div')
       deskEl.className = 'popup-body'
       layer.append(bar, deskEl)
-      head = { back, name: title }
+      head = { back, name: title, key }
     }
     const desk = new Desk(deskEl, this.host.deskHost(() => info.id), this.theme)
     desk.meta = { ...info }
@@ -188,7 +189,13 @@ export class DeskSet {
     if (head.back.textContent !== t.back) head.back.textContent = t.back
     if (head.back.title !== t.backTitle) head.back.title = t.backTitle
     if (head.name.textContent !== t.name) head.name.textContent = t.name
+    const k = this.host.popupKey?.(this.activeId) ?? ''
+    if (head.key.textContent !== k) head.key.textContent = k
+    if (head.key.hidden !== !k) head.key.hidden = !k
   }
+
+  /** The keys changed: the open popup's chip follows. */
+  repaintHead(): void { this.paintHead() }
 
   private syncMeta(): void {
     for (const info of this.row) { const m = this.mounted.get(info.id); if (m) m.desk.meta = { ...info } }
