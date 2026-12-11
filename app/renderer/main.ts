@@ -160,7 +160,7 @@ import { type EmblemHost, emblemOfPanel, initEmblems, openEmblemMenu, openHueMen
 import { IDENTITY_ICONS, IDENTITY_IDS, IDENTITY_LABELS, identityKinds, withIdentityBlock, type IdentityKind } from './identity-menu-rules.ts'
 import { chosenHueOf, emblemIdOf, emblemParam, planEmblemMigration } from './slot-identity-rules.ts'
 import { agentRowOf, identityOf, markOf, rowSeals, slotRowInput } from './agent-identity.ts'
-import { tabListAttention, tabListRowOf } from './agent-row-rules.ts'
+import { badgeOf, tabListRowOf } from './agent-row-rules.ts'
 import { letterOf } from './agent-identity-rules.ts'
 import { extensionRows } from './extensions-list.ts'
 import { agentPaneChanges, agentPaneOf, loosePaneOf, rondaAnswerOf, rondaSetRequest, type AgentPane } from './agent-panes.ts'
@@ -4484,15 +4484,17 @@ function leadOf(panelId: string, name: string): { lead?: HTMLElement } {
 
 /**
  * A row of a tab list ("+N", the moon): an agent's identity before its name and its state seals at the end of the line, read
- * from its slot (agent-row-rules.ts tabListRowOf). The state seal says "espera você" already, so the attention dot is left out
- * of a row that draws it. A tab that is not an agent's keeps its icon and its dot.
+ * from its slot (agent-row-rules.ts tabListRowOf). The state is the badge of the avatar's corner (it takes no width), the
+ * attention the state does not say takes the badge too (action beats work beats free), so the end of the line has no dot.
+ * A tab that is not an agent's keeps its icon and its dot.
  */
 function tabListParts(panelId: string, name: string, list: 'hidden' | 'asleep'): { lead?: HTMLElement; trail?: HTMLElement; attention?: boolean } {
   const s = slots.get(panelId)
   if (!s) return {}
   const row = tabListRowOf(slotRowInput(s, profileExtensionsOf, { name, asleep: asleepPanes.has(panelId) }), list, Date.now())
-  const seals = rowSeals(row.seals)
-  return { lead: markOf(row.identity), ...(row.seals.length ? { trail: seals } : {}), ...(list === 'hidden' ? { attention: tabListAttention(row, !!paneAttention(panelId)) } : {}) }
+  // The state (and the attention the state does not say) is one badge on the avatar's corner: no width, no dot at the end.
+  const badge = badgeOf(row, !!paneAttention(panelId))
+  return { lead: markOf(row.identity, { ...(badge ? { badge } : {}) }), ...(row.tail.length ? { trail: rowSeals(row.tail) } : {}), attention: false }
 }
 
 /** A "+N" row's seals beside the desk's name, drawn as the pill draws them (desk-switch.ts sealNode), each named by its tooltip. */

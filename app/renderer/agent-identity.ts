@@ -15,6 +15,8 @@ export interface MarkOptions {
   compact?: boolean
   /** A ring around the mark: the owner of a channel. */
   crown?: boolean
+  /** The agent's state on the mark's corner (agent-row-rules.ts `badge`): it takes no width on the line. */
+  badge?: RowSeal | undefined
 }
 
 /** The letter square: the agent's initial in its own hue (`--aid-hue`), the size of an emblem chip. */
@@ -55,7 +57,7 @@ export function engineSeal(id: Identity): HTMLElement {
 }
 
 /** Only the emblem-or-letter square (for a list that already draws the engine's icon itself). */
-export function markOf(id: Identity | Pick<Identity, 'mark'>, opts: Pick<MarkOptions, 'crown'> = {}): HTMLElement {
+export function markOf(id: Identity | Pick<Identity, 'mark'>, opts: Pick<MarkOptions, 'crown' | 'badge'> = {}): HTMLElement {
   const m = id.mark
   const mark = document.createElement('span')
   mark.className = `aid-mark${opts.crown ? ' crown' : ''}`
@@ -68,7 +70,22 @@ export function markOf(id: Identity | Pick<Identity, 'mark'>, opts: Pick<MarkOpt
     mark.append(letterSquare(m.letter, m.hue))
     if (opts.crown) mark.style.setProperty('--aid-hue', String(m.hue))
   }
+  if (opts.badge) mark.append(stateBadge(opts.badge))
   return mark
+}
+
+/**
+ * The state as one badge on the avatar's corner: action (orange, "!"), work (green, pulse) or free (hollow grey), each with its
+ * own shape so the colour is not the only sign. Out of the flow (CSS `.aid-badge`): the line has the same width with or without it.
+ */
+export function stateBadge(seal: RowSeal): HTMLElement {
+  const el = document.createElement('b')
+  el.className = 'aid-badge'
+  el.dataset.state = seal.state ?? 'idle'
+  el.title = seal.tip
+  el.setAttribute('role', 'img')
+  el.setAttribute('aria-label', seal.tip)
+  return el
 }
 
 /** The pair without the name: the engine's icon, then the emblem or the letter. */
@@ -141,7 +158,7 @@ export function agentRow(input: AgentRowInput, now: number, nameEl?: HTMLElement
   name.classList.add('aid-name')
   if (!nameEl) name.textContent = m.identity.name
   root.title = identityLabel(m.identity)
-  root.append(identityMark(m.identity), name, rowSeals(m.seals))
+  root.append(identityMark(m.identity, { ...(m.badge ? { badge: m.badge } : {}) }), name, rowSeals(m.tail))
   return root
 }
 

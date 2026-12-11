@@ -2,8 +2,8 @@
 // What to show and when to draw is decided without the DOM in pane-tab-rules.ts (TabLife); the look is tab.css, plus the
 // rules of `.tether-tab` in styles.css, door/door.css and peek.css.
 //
-// Order: `.kind` · the person's emblem or the agent's letter · `.text` · `.ext-emblems` (door/tab-emblem-rules.ts fills it) ·
-// `.attn` · the marks · the state's dot · the fixed tab's pin · the "⋯" · the ×. The "⋯" (the pane's menu) shows only on an
+// Order: `.lead` (`.kind`, the icon, and on its corner `.attn`, the badge: it takes no width) · `.text` · `.ext-emblems`
+// (door/tab-emblem-rules.ts fills it) · the marks · the state's dot · the fixed tab's pin · the "⋯" · the ×. The "⋯" (the pane's menu) shows only on an
 // accordion's bar, on hover (styles.css `.gv-vertical`, `.gv-horizontal`): a tab has its menu on the right-click and the strip. Every write skips an unchanged value (see the rules).
 // Alt+click (the quick view) is main.ts's, one listener for every tab.
 import type { ITabRenderer, TabPartInitParameters } from 'dockview-core'
@@ -130,6 +130,8 @@ export class PaneTab implements ITabRenderer {
   private readonly kind = sign('kind')
   private readonly text = sign('text')
   private readonly seal = sign('attn')
+  /** The `.ext-emblems`: what the painter places comes after it. */
+  private readonly emblems: HTMLElement
   private readonly dot = sign('dot')
   private readonly pin = sign('tab-fixed', 'push-pin')
   private readonly closeButton = document.createElement('button')
@@ -146,7 +148,11 @@ export class PaneTab implements ITabRenderer {
     this.element.className = 'tether-tab'
     const extEmblems = sign('ext-emblems')
     extEmblems.hidden = true // hidden while empty: no gap
-    this.element.append(this.kind, this.text, extEmblems, this.seal)
+    this.emblems = extEmblems
+    // The seal is the badge on the corner of the icon: out of the line's flow, so the marks and the × never move for it.
+    const lead = sign('lead')
+    lead.append(this.kind, this.seal)
+    this.element.append(lead, this.text, extEmblems)
     this.element.addEventListener('contextmenu', ev => {
       ev.preventDefault(); ev.stopPropagation()
       if (this.id !== undefined) host.showMenu(this.id, ev.clientX, ev.clientY)
@@ -318,15 +324,15 @@ export class PaneTab implements ITabRenderer {
     return out
   }
 
-  /** Puts `nodes` after the seal, in order, touching only what came, went or moved (the × keeps the focus and the hover). */
+  /** Puts `nodes` after the emblems, in order, touching only what came, went or moved (the × keeps the focus and the hover). */
   private place(nodes: readonly HTMLElement[]): void {
     const keep = new Set<Element>(nodes)
-    for (let el = this.seal.nextElementSibling; el;) {
+    for (let el = this.emblems.nextElementSibling; el;) {
       const next = el.nextElementSibling
       if (!keep.has(el)) el.remove()
       el = next
     }
-    let at = this.seal.nextElementSibling
+    let at = this.emblems.nextElementSibling
     for (const node of nodes) {
       if (node === at) at = at.nextElementSibling
       else this.element.insertBefore(node, at)
