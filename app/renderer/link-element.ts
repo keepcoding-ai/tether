@@ -54,7 +54,7 @@ export function linkElement(target: LinkTarget, opts: LinkElementOptions = {}): 
   const run = (act: LinkAct, x: number, y: number, plain?: boolean): void => {
     // Read at the gesture: the element may have moved to another pane (a channel's view lent to the quick view) since it was made.
     const over = paneAreaOf(a)
-    const here: LinkOrigin = over ? { ...origin, over } : origin
+    const here: LinkOrigin = { ...origin, ...(over ? { over } : {}), ...(opts.plainOpens ? { plainOpens: true } : {}) }
     if (act === 'menu') { showLinkMenu(x, y, target, here); return }
     const go = (): void => openLink(target, { ...here, how: act, ...(plain ? { plain: true } : {}) })
     if (!opts.before) { go(); return }

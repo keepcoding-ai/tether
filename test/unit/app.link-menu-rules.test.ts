@@ -40,7 +40,9 @@ describe('link menu rows', () => {
   })
   describe('an address with the tether browser: grouped by where it opens', () => {
     const link = { kind: 'external', url: 'https://a.b/' } as const
-    const on = { ...facts, tetherBrowser: true, bridgeBrowser: 'Brave' }
+    // `on`: where a plain click opens (a channel's speeches), so the stars and the footer show; `quiet`: a note or a terminal.
+    const quiet = { ...facts, tetherBrowser: true, bridgeBrowser: 'Brave' }
+    const on = { ...quiet, plainOpens: true }
     test('no tether browser: no tab and no groups', () => {
       assert.ok(!labels(linkMenuPlan(link, facts)).some(l => l.startsWith('Abrir em guia') || l.startsWith('#')))
     })
@@ -50,8 +52,14 @@ describe('link menu rows', () => {
       assert.deepEqual(labels(plan), ['# Nesta mesa', 'Abrir em guia [Ctrl+clique]', 'Abrir ao lado', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', '-',
         '# Na mesa Browser', 'Abrir na mesa Browser', '-', '# Fora do tether', 'Navegador do sistema [botão do meio]', 'Brave, pelo Bridge', '-', 'Copiar link', '> Clique simples: Abrir em guia, nesta mesa'])
     })
+    test('where the plain click belongs to the text (a note, a terminal): the same groups, no stars and no footer', () => {
+      const plan = linkMenuPlan(link, { ...quiet, plainClick: 'browser' })
+      assert.deepEqual(actions(plan), ['# Nesta mesa', 'follow', 'browser-side', 'peek', 'view', '-', '# Na mesa Browser', 'browser', '-', '# Fora do tether', 'external', 'bridge', '-', 'copy'])
+      assert.ok(plan.every(l => typeof l !== 'object' || !('action' in l) || l.star === undefined))
+      assert.equal(plainClickOf(link, { ...quiet, plainClick: 'external' }), 'follow')
+    })
     test('no quick view and no Bridge: those rows are left out', () => {
-      assert.deepEqual(actions(linkMenuPlan(link, { ...facts, peekable: false, tetherBrowser: true })), ['# Nesta mesa', 'follow', 'browser-side', '-', '# Na mesa Browser', 'browser', '-', '# Fora do tether', 'external', '-', 'copy', '>'])
+      assert.deepEqual(actions(linkMenuPlan(link, { ...facts, peekable: false, tetherBrowser: true, plainOpens: true })), ['# Nesta mesa', 'follow', 'browser-side', '-', '# Na mesa Browser', 'browser', '-', '# Fora do tether', 'external', '-', 'copy', '>'])
     })
     test('"Abrir em guia" keeps its id and the Ctrl+click hint; the new rows carry no hint', () => {
       const rows = linkMenuPlan(link, on).filter((l): l is Extract<LinkMenuLine, { action: string }> => typeof l === 'object' && 'action' in l)
@@ -68,7 +76,7 @@ describe('link menu rows', () => {
       assert.equal(labels(linkMenuPlan(link, { ...on, plainClick: 'bridge' })).at(-1), '> Clique simples: Brave pelo Bridge, fora do tether')
     })
     test('a saved row the menu does not offer (no quick view, no Bridge, junk) falls back to "Abrir em guia"', () => {
-      const off = { ...facts, peekable: false, tetherBrowser: true }
+      const off = { ...facts, peekable: false, tetherBrowser: true, plainOpens: true }
       for (const saved of ['peek', 'bridge', 'copy', 7, undefined]) assert.equal(plainClickOf(link, { ...off, plainClick: saved }), PLAIN_CLICK_DEFAULT, String(saved))
       assert.equal(normalizePlainClick('view'), 'view')
       assert.equal(normalizePlainClick('copy'), 'follow')
@@ -80,7 +88,7 @@ describe('link menu rows', () => {
     })
     test('the plain click takes the starred row on an address; any other link, and an address without the tether browser, just opens', () => {
       assert.equal(plainClickOf(link, { ...on, plainClick: 'external' }), 'external')
-      assert.equal(plainClickOf(link, { ...facts, plainClick: 'external' }), 'follow')
+      assert.equal(plainClickOf(link, { ...facts, plainOpens: true, plainClick: 'external' }), 'follow')
       assert.equal(plainClickOf({ kind: 'channel', id: 'c1' }, { ...on, plainClick: 'external' }), 'follow')
     })
   })

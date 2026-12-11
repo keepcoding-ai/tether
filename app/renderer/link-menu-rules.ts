@@ -3,6 +3,7 @@
 // also does carry that gesture as the hint on their right (link-gesture-rules.ts: Ctrl is the link key).
 import type { LinkTarget } from '../shared/links.ts'
 import { channelUrl, parseTetherUrl, tabUrl } from '../shared/tether-url.ts'
+import { PLAIN_CLICK_DEFAULT, normalizePlainClick } from '../shared/link-settings.ts'
 import { EXTERNAL_HINT, openHint, peekHint, viewHint } from './link-gesture-rules.ts'
 
 /**
@@ -22,15 +23,8 @@ export interface LinkMenuHeading { heading: string }
 export interface LinkMenuNote { note: string }
 export type LinkMenuLine = LinkMenuRow | LinkMenuHeading | LinkMenuNote | 'sep'
 
-/** The rows an http(s) address's plain click may take (the ones with a star), in the order the menu shows them. */
-export const PLAIN_CLICK_CHOICES = ['follow', 'browser-side', 'peek', 'view', 'browser', 'external', 'bridge'] as const satisfies readonly LinkMenuAction[]
-/** What the plain click does on an address until the person stars another row: "Abrir em guia", in this desk. */
-export const PLAIN_CLICK_DEFAULT: LinkMenuAction = 'follow'
-
-/** A saved value as an action the plain click may take; anything else is the default. */
-export function normalizePlainClick(value: unknown): LinkMenuAction {
-  return (PLAIN_CLICK_CHOICES as readonly unknown[]).includes(value) ? value as LinkMenuAction : PLAIN_CLICK_DEFAULT
-}
+// The rows a plain click may take, its default and the reader of the saved value live in app/shared/link-settings.ts.
+export { PLAIN_CLICK_CHOICES, PLAIN_CLICK_DEFAULT, normalizePlainClick } from '../shared/link-settings.ts'
 
 /** The footer of the menu: what the plain click does, in the words of the starred row. */
 export const plainClickNote = (long: string): string => `Clique simples: ${long}`
@@ -55,6 +49,11 @@ export interface LinkMenuFacts {
    * ("Abrir em guia", Ctrl+click) and beside ("Abrir ao lado").
    */
   tetherBrowser?: boolean
+  /**
+   * A plain click opens the link where it was clicked (text rendered to be read: a channel's speeches). Only then does an address's
+   * menu draw the stars and the footer; in a note or a terminal the plain click belongs to the text and they would say nothing.
+   */
+  plainOpens?: boolean
   /** The row the person starred for the plain click on an address (the saved value as is; the plan reads it with normalizePlainClick). */
   plainClick?: unknown
   /** An extension serves the target's kind (link-kinds.ts: an effort): without one such a target has no menu. */
@@ -158,20 +157,21 @@ function addressRows(facts: LinkMenuFacts): LinkMenuRow[] {
 function addressPlan(facts: LinkMenuFacts): LinkMenuLine[] {
   const rows = addressRows(facts)
   const wanted = plainClickAction(rows, facts.plainClick)
-  const marked = rows.map(r => ({ ...r, star: { ...r.star!, on: r.action === wanted } }))
+  const marked = facts.plainOpens === true ? rows.map(r => ({ ...r, star: { ...r.star!, on: r.action === wanted } })) : rows.map(({ star: _star, ...r }): LinkMenuRow => r)
   const of = (...actions: LinkMenuAction[]): LinkMenuRow[] => marked.filter(r => actions.includes(r.action))
+  const note = facts.plainOpens === true ? [{ note: plainClickNote(rows.find(r => r.action === wanted)!.star!.long) }] : []
   return [
     { heading: 'Nesta mesa' }, ...of('follow', 'browser-side', 'peek', 'view'),
     'sep', { heading: 'Na mesa Browser' }, ...of('browser'),
     'sep', { heading: 'Fora do tether' }, ...of('external', 'bridge'),
     'sep', { action: 'copy', label: 'Copiar link', icon: 'copy' },
-    { note: plainClickNote(marked.find(r => r.action === wanted)!.star.long) },
+    ...note,
   ]
 }
 
 /** The action the plain click takes on a link: an address with the tether's browser, the starred row; anything else, "open". */
 export function plainClickOf(target: LinkTarget, facts: LinkMenuFacts): LinkMenuAction {
-  return target.kind === 'external' && facts.tetherBrowser ? plainClickAction(addressRows(facts), facts.plainClick) : 'follow'
+  return target.kind === 'external' && facts.tetherBrowser && facts.plainOpens === true ? plainClickAction(addressRows(facts), facts.plainClick) : 'follow'
 }
 
 /** The rows of a link's menu; empty for what is not followed (an anchor, an ignored link). */

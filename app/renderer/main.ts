@@ -137,7 +137,7 @@ import { linkKindHandler, registerLinkKind } from './link-kinds.ts'
 import { createLinkify } from './linkify-dom.ts'
 import { cachedPathResolver } from '../shared/text-paths.ts'
 import { bridgeOpener, type LinkMenuAct, setBridgeOpener, setBrowserOpener, setLinkMenuHandler, setLinkMenuRowsProvider, showLinkMenu, tetherBrowserOpener } from './link-menu.ts'
-import { type LinkMenuAction, type LinkMenuFacts, type LinkMenuRow, linkCopyText, browserPlacement, isPeekClick, linkMenuPlan, peekKey, plainClickOf, relativeCopyText } from './link-menu-rules.ts'
+import { type LinkMenuAction, type LinkMenuFacts, type LinkMenuRow, linkCopyText, browserPlacement, isPeekClick, normalizePlainClick, linkMenuPlan, peekKey, plainClickOf, relativeCopyText } from './link-menu-rules.ts'
 import { plainClickPref, setPlainClickPref } from './link-click-pref.ts'
 import { plainClickStars } from './link-menu-star.ts'
 import { type LinkTarget, registeredKindOf } from '../shared/links.ts'
@@ -5437,7 +5437,7 @@ function linkMenuEntries(target: LinkTarget, origin: LinkOrigin): MenuEntry[] {
   const plan = linkMenuPlan(target, linkMenuFacts(target, origin))
   // The stars of an address's rows: the row in force filled, the footer naming it; a star moves the default with the menu open.
   const starred = plan.filter((l): l is LinkMenuRow => typeof l === 'object' && 'action' in l && l.star !== undefined)
-  const stars = starred.length ? plainClickStars(starred.find(r => r.star!.on)?.action ?? 'follow', new Map(starred.map(r => [r.action, r.star!.long])), setPlainClickPref) : undefined
+  const stars = starred.length ? plainClickStars(starred.find(r => r.star!.on)?.action ?? 'follow', new Map(starred.map(r => [r.action, r.star!.long])), a => setPlainClickPref(normalizePlainClick(a))) : undefined
   return plan.map((line): MenuEntry => {
     if (line === 'sep') return SEP
     if ('heading' in line) return { heading: line.heading }
@@ -5459,6 +5459,7 @@ function linkMenuFacts(target: LinkTarget, origin: LinkOrigin): LinkMenuFacts {
     ...(target.kind === 'external' && tetherBrowserOpener() ? { tetherBrowser: true } : {}),
     ...(registeredKindOf(target) && linkKindHandler(registeredKindOf(target)!.kind) ? { registered: true } : {}),
     plainClick: plainClickPref(),
+    ...(origin.plainOpens ? { plainOpens: true } : {}),
     peekable: linkPreviewOf(target, linkPreviewFacts()) !== undefined, mac: IS_MAC, caseInsensitive: CASE_INSENSITIVE,
     ...(commands.all().some(c => c.id === 'explorer.reveal') ? { explorerRoots: projectFolders.map(f => f.path) } : {}),
     ...(baseDir ? { baseDir } : {}),

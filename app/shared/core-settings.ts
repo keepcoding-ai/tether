@@ -11,6 +11,7 @@ import { DEFAULT_UI, DIM_LEVELS, FIXED_DESK_LABELS, TEXT_SCALE_MAX, TEXT_SCALE_M
 import { DEFAULT_OS_NOTIFY, OS_NOTIFY_LEVELS } from './os-notify.ts'
 import { DEFAULT_THEME, THEME_LABEL, THEME_SETTINGS } from './theme.ts'
 import { DEFAULT_SUSPEND, SUSPEND_ENABLED_KEY, SUSPEND_IDLE_KEY, SUSPEND_IDLE_MAX, SUSPEND_IDLE_MIN } from './suspend-settings.ts'
+import { PLAIN_CLICK_CHOICES, PLAIN_CLICK_DEFAULT, PLAIN_CLICK_KEY, PLAIN_CLICK_LABELS } from './link-settings.ts'
 import { RETENTION_DEFAULT_DAYS, RETENTION_KEY, RETENTION_MAX_DAYS, RETENTION_MIN_DAYS } from './resource-life.ts'
 
 export const CORE_SETTINGS: ConfigurationNode = {
@@ -62,6 +63,10 @@ export const CORE_SETTINGS: ConfigurationNode = {
     'notifications.os': {
       type: 'string', default: DEFAULT_OS_NOTIFY, enum: OS_NOTIFY_LEVELS, enumLabels: ['Todas', 'Só quando esperam você', 'Desligadas'],
       title: 'Notificações do sistema', description: 'Avisos do Windows quando um agente termina ou espera você e o Tether não está em primeiro plano.', section: 'Notificações', order: 20,
+    },
+    [PLAIN_CLICK_KEY]: {
+      type: 'string', default: PLAIN_CLICK_DEFAULT, enum: [...PLAIN_CLICK_CHOICES], enumLabels: [...PLAIN_CLICK_LABELS],
+      title: 'Clique simples num endereço', description: 'O que um clique simples faz num endereço (http) dentro das falas de um canal. Também se escolhe com a estrela no menu do link (botão direito). Em notas e terminais o clique simples é do texto.', section: 'Links', order: 25,
     },
     [SUSPEND_ENABLED_KEY]: {
       type: 'boolean', default: DEFAULT_SUSPEND.enabled, title: 'Suspender guias ociosas',

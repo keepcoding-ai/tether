@@ -24,6 +24,8 @@ export interface LinkOrigin {
   how?: LinkHow
   /** A plain click on text rendered to be read: an address then opens the way the person starred (link-menu-rules.ts plainClickOf). */
   plain?: boolean
+  /** The link is in text rendered to be read, where a plain click opens it: its menu then draws the plain click's star (link-element.ts). */
+  plainOpens?: boolean
   /**
    * The pane area the link was clicked in (linkElement finds it): `peek` / `view` dock the card over it, small at its top right
    * or large over its desk. Absent (a surface that does not know its pane), the card is the modal one.
