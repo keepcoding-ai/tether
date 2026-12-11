@@ -41,12 +41,12 @@ import { DeskSwitch, sealNode, type DeskAttention } from './desk-switch.ts'
 import type { OverflowSeal } from './desk-switch-rules.ts'
 import { attentionLines, BadgeBoard, effectiveAttention, routedAttention, SealBoard, type AttentionHandle } from './seal-rules.ts'
 import { deskMark, markAttention, routedHue, type DeskMark } from './desk-mark.ts'
-import { deskTokens, readDeskColor, type DeskHue } from './desks.ts'
+import { deskTokens, deskTokensOf, readDeskColor, SPECIAL_DESK_COLOR, specialDeskTokens, type DeskHue } from './desks.ts'
 import { DEFAULT_UI, DIM_LEVELS, stepTextScale, TEXT_SCALE_DEFAULT, type UiSettings, type DimLevel } from '../shared/ui-settings.ts'
 import { cycleDesk, deskAt, neighbourDesk } from './desks.ts'
 import { askDialog, dialogOpen } from './dialog.ts'
 import { drawerView, type DrawerView } from './drawer.ts'
-import { ActiveDrawer, drawerKeyEdit, KEYS_EXTENSION_ID, writeDrawerKeys, drawerIdOf, drawerNumberOf, isEmptyDrawer, judgeDrawerKey, ownKeysOf, stripBolts, withDrawerKey, drawerToggleCommand } from './drawers-rules.ts'
+import { ActiveDrawer, drawerKeyEdit, drawerKeyLabels, drawerTrailParts, DRAWER_ROW_ICONS, KEYS_EXTENSION_ID, writeDrawerKeys, drawerIdOf, drawerNumberOf, isEmptyDrawer, judgeDrawerKey, ownKeysOf, stripBolts, withDrawerKey, drawerToggleCommand } from './drawers-rules.ts'
 import { createDrawerPrefs, type DrawerPrefsStore } from './drawer-prefs.ts'
 import { DRAWER_MODE_LABELS, DRAWER_MODES, DRAWER_NAME_MAX, type DrawerMode } from '../shared/drawer-settings.ts'
 import { FramesPad } from './frames-pad.ts'
@@ -286,8 +286,6 @@ let drawer: DrawerView
 const activeDrawer = new ActiveDrawer()
 /** The drawers' names, default one and the capsule's mode (settings.json, drawer-prefs.ts); set by setupDock. */
 let drawerPrefs: DrawerPrefsStore
-/** The drawers' colours, by number: the first keeps the colour it always had. */
-const DRAWER_HUES: readonly (DeskHue | undefined)[] = [undefined, 'green', 'orange', 'purple']
 /** The side bars and their pads (F10): the pads the extensions declare, what each shows, and the two bars on screen. */
 const padRegistry = new PadRegistry()
 /** The top bar's status icons the extensions declare and register (TetherUi.status), and the bar that draws them. */
@@ -880,7 +878,7 @@ function setupDock(): void {
   drawerPrefs = createDrawerPrefs(window.tether)
   const declareDrawers = (): void => {
     const names = drawerPrefs.get().names
-    DRAWER_DESK_IDS.forEach((id, i) => { const color = DRAWER_HUES[i]; desks.declareDrawer({ id, name: names[i]!, ...(color ? { color } : {}) }) })
+    DRAWER_DESK_IDS.forEach((id, i) => desks.declareDrawer({ id, name: names[i]! }))
   }
   declareDrawers()
   drawerPrefs.onChange(() => { declareDrawers(); renderStrip() })
@@ -1459,7 +1457,7 @@ function notifySystemDeskActive(): void {
  */
 function declareSystemDesk(decl: { id: string; title: string; icon?: IconName; color?: DeskHue }): () => void {
   if (decl.icon) systemIcons.set(decl.id, decl.icon)
-  desks.declareSystem({ id: decl.id, name: decl.title, ...(decl.color ? { color: decl.color } : {}) })
+  desks.declareSystem({ id: decl.id, name: decl.title }) // a system desk is special: no hue of its own (isSpecialDesk)
   const unregister = commands.register({
     id: `desk.system.${decl.id}`, title: systemToggleTitles.get(decl.id) ?? `Abrir ou fechar ${decl.title}`, group: decl.title, icon: decl.icon ?? 'cards', ignoreRepeat: true,
     run: () => toggleTarget(decl.id),
@@ -1600,7 +1598,7 @@ function renderStrip(): void {
   // A system desk showing tints the line with its own colour, not with the last queue desk's.
   const tinted = active ?? [...desks.systemDesks, ...desks.drawerDesks].find(d => d.id === desks.activeDeskId)
   // Written only on a change: an inherited custom property on the workbench restyles everything under it.
-  const line = tinted ? deskTokens(tinted.color).fill : undefined
+  const line = tinted ? deskTokensOf(tinted, !active).fill : undefined
   if (line !== undefined && $('workbench').style.getPropertyValue('--desk-line-color') !== line) $('workbench').style.setProperty('--desk-line-color', line)
   renderDrawerButtons()
   door.stripRendered(() => ({ desks: deskViews(), activeId: desks.activeDeskId }), deskTree)
@@ -2154,7 +2152,7 @@ function renderDrawerButtons(): void {
       const sel = document.createElement('span'); sel.className = 'sel'; sel.textContent = String(n)
       const badge = document.createElement('span'); badge.className = 'cnt desk-badge drawer-badge'; badge.hidden = true
       el.append(icon('lightning'), sel, badge)
-      el.style.setProperty('--c', deskTokens(DRAWER_HUES[n - 1] ?? readDeskColor(undefined)).fill)
+      el.style.setProperty('--c', specialDeskTokens().fill)
       split.insertBefore(el, arrow)
     })
   }
@@ -2237,25 +2235,26 @@ function drawerRowTrail(id: string, n: number, open: boolean, reopen: () => void
   const isDefault = prefs.default === n
   const star = button(`drawer-star${isDefault ? ' on' : ''}`, isDefault ? 'star-fill' : 'star', isDefault ? `Gaveta padrão: ${shortcutHint('drawer.toggle') || 'Ctrl+`'} abre esta` : `Tornar padrão (${shortcutHint('drawer.toggle') || 'Ctrl+`'} abre esta)`, () => { drawerPrefs.setDefault(n); reopen() })
   star.setAttribute('aria-pressed', String(isDefault))
-  trail.append(star)
-  if (open) { const st = document.createElement('span'); st.className = 'drawer-open'; st.textContent = 'aberta'; trail.append(st) }
-  const kbd = (text: string): void => { if (!text) return; const k = document.createElement('kbd'); k.textContent = text; trail.append(k) }
   const command = drawerToggleCommand(n)
-  kbd(shortcutHint(command))
-  if (isDefault) kbd(shortcutHint('drawer.toggle'))
-  for (const b of ownKeysOf(keyTable().bindings, keyDefaults(), command)) kbd(keysLabel(b.keys))
+  const keyLabels = drawerKeyLabels([shortcutHint(command), isDefault ? shortcutHint('drawer.toggle') : '', ...ownKeysOf(keyTable().bindings, keyDefaults(), command).map(b => keysLabel(b.keys))])
   // With the extension that writes keybindings.json off, the button stays, disabled, and says why.
   const keyEdit = drawerKeyEdit(keysExtensionOn())
-  const acts = document.createElement('span'); acts.className = 'drawer-acts'
-  acts.append(
-    button('drawer-rename-btn', 'pencil-simple', `Renomear ${deskName(id)}`, row => startDrawerRename(row, n, reopen)),
-    button('drawer-key-btn', 'keyboard', `Editar atalho de ${deskName(id)}`, row => { if (!keyEdit.disabled) startDrawerKey(row, n, reopen) }),
-  )
+  const rename = button('drawer-rename-btn', 'pencil-simple', `Renomear ${deskName(id)}`, row => startDrawerRename(row, n, reopen))
+  const edit = button('drawer-key-btn', 'keyboard', `Editar atalho de ${deskName(id)}`, row => { if (!keyEdit.disabled) startDrawerKey(row, n, reopen) })
   if (keyEdit.disabled) {
-    const kb = acts.querySelector<HTMLElement>('.drawer-key-btn')!
-    kb.setAttribute('aria-disabled', 'true')
-    kb.title = keyEdit.hint!
-    kb.setAttribute('aria-label', keyEdit.hint!)
+    edit.setAttribute('aria-disabled', 'true')
+    edit.title = keyEdit.hint!
+    edit.setAttribute('aria-label', keyEdit.hint!)
+  }
+  // What varies comes first (the mark, the keys), then the fixed icons: the icons stay in the same columns on every row.
+  const fixed: Record<(typeof DRAWER_ROW_ICONS)[number], HTMLElement> = { star, rename, edit }
+  const acts = document.createElement('span'); acts.className = 'drawer-acts'
+  let k = 0
+  for (const part of drawerTrailParts(open, keyLabels.length)) {
+    if (part === 'open') { const st = document.createElement('span'); st.className = 'drawer-open'; st.textContent = 'aberta'; trail.append(st) }
+    else if (part === 'key') { const kb = document.createElement('kbd'); kb.textContent = keyLabels[k++]!; trail.append(kb) }
+    else if (part === 'star') trail.append(star)
+    else acts.append(fixed[part])
   }
   trail.append(acts)
   return trail
@@ -2312,7 +2311,7 @@ function startDrawerKey(row: HTMLElement, n: number, reopen: () => void): void {
     if (ev.key === 'Escape') { reopen(); return }
     if ((ev.key === 'Backspace' || ev.key === 'Delete') && !ev.ctrlKey && !ev.altKey) { setDrawerOwnKey(command, null, name); reopen(); return }
     const verdict = judgeDrawerKey(chordOfEvent(ev), keyTable().bindings, command)
-    if (verdict.kind === 'needs-modifier') { say('Use Ctrl ou Alt junto: uma tecla solta escreveria no terminal. <small>Esc cancela</small>', 'bad'); return }
+    if (verdict.kind === 'needs-modifier') { say(`${escapeHtml(verdict.message)} <small>Esc cancela</small>`, 'bad'); return }
     if (verdict.kind === 'prefix') { say('Ctrl+K é o prefixo dos atalhos de duas teclas. Escolha outra. <small>Esc cancela</small>', 'bad'); return }
     if (verdict.kind === 'ok') { setDrawerOwnKey(command, verdict.keys, name); reopen(); return }
     const titles = verdict.commands.map(c => commands.get(c)?.title ?? c)
@@ -2342,7 +2341,7 @@ function openDrawersMenu(focusNumber?: number): void {
     const open = desks.activeDeskId === d.id
     const empty = isEmptyDrawer((desks.desk(d.id)?.panels ?? []).map(p => p.id))
     const lead = document.createElement('span'); lead.className = 'drawer-dot'
-    lead.style.setProperty('--c', deskTokens(DRAWER_HUES[n - 1] ?? readDeskColor(undefined)).fill)
+    lead.style.setProperty('--c', specialDeskTokens().fill)
     items.push({
       id: `drawers.row.${n}`, dynamic: true, icon: 'lightning', lead, label: `${d.name}${empty && !open ? ' · vazia' : ''}`,
       data: { drawer: d.id }, trail: drawerRowTrail(d.id, n, open, () => openDrawersMenu(n)), run: () => toggleTarget(d.id),
@@ -2462,7 +2461,7 @@ function quickFactsOf(paneId: string): PeekPaneFacts | undefined {
   const s = slots.get(paneId)
   const desk = paneDeskOf(paneId)
   return {
-    title: facts.title, typeId: facts.type, agent: !!s && s.kind !== 'shell', place: describePane(paneId)?.place, color: desk?.color,
+    title: facts.title, typeId: facts.type, agent: !!s && s.kind !== 'shell', place: describePane(paneId)?.place, color: desk && isSpecialDesk(desk.id) ? SPECIAL_DESK_COLOR : desk?.color,
     // The state from the same facts as the desk tree (the Regency's line and filter read them): one state, said alike.
     ...(s ? { slotKind: s.kind } : {}),
     ...(facts.attention ? { attention: facts.attention } : {}), busy: facts.busy === true, exited: facts.exited === true,
@@ -2471,6 +2470,11 @@ function quickFactsOf(paneId: string): PeekPaneFacts | undefined {
 }
 
 /** The desk a pane belongs to (its own, the drawer included, a pad's desk or its panel's), with its colour and whether it sleeps. */
+/** A drawer or a system desk (the Browser…): discreet, painted in the one special grey, never in a work desk's hue. */
+function isSpecialDesk(id: string): boolean {
+  return desks.drawerDesks.some(d => d.id === id) || desks.systemDesks.some(d => d.id === id)
+}
+
 function paneDeskOf(paneId: string): { id: string; color: string; asleep?: boolean } | undefined {
   const pad = framePadOf(paneId)
   const id = pad ? pad.deskId ?? (pad.panelId ? desks.deskOf(pad.panelId) : undefined) : desks.deskOf(paneId)

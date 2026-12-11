@@ -78,7 +78,7 @@ describe('generated stylesheet', () => {
         assert.match(vars, new RegExp(`--x-${name}-foreground:#[0-9a-f]{6};`), `${scheme} ${name} foreground`)
         assert.match(vars, new RegExp(`--x-${name}-text:oklch\\(\\d\\.\\d{3} \\d\\.\\d{3} \\d+\\);`), `${scheme} ${name} text`)
       }
-      assert.equal(vars.split(';').filter(Boolean).length, 36)
+      assert.equal(vars.split(';').filter(Boolean).length, 39) // 12 hues x 3, then the special desks' grey x 3
     }
   })
 

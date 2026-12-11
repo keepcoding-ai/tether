@@ -13,7 +13,7 @@ import { followActive } from '../../app/renderer/focus-follow.ts'
 import { prefixIssue, type FixedBinding, type KbCommandInfo, type KeybindingsFileInfo } from '../../app/renderer/keybindings-rules.ts'
 import { icon } from '../../app/renderer/icons.ts'
 import { createSelect } from '../../app/renderer/select-button.ts'
-import { chordLabel, chordOfEvent, defaultWhere, isModifierOnly, keysLabel, PREFIX_COMMAND, resolvedDefaults, sameKeys, WHERE_ALL, WHERE_LABEL, type Chord, type Keybinding, type KeyTable, type Where } from '../../app/renderer/shortcuts.ts'
+import { bareKeyIssue, chordLabel, chordOfEvent, defaultWhere, isModifierOnly, keysLabel, PREFIX_COMMAND, resolvedDefaults, sameKeys, WHERE_ALL, WHERE_LABEL, type Chord, type Keybinding, type KeyTable, type Where } from '../../app/renderer/shortcuts.ts'
 import { KEYBINDINGS_TITLE } from '../../app/shared/keybindings.ts'
 
 
@@ -502,7 +502,17 @@ export class KeybindingsPanel implements IContentRenderer {
       if (ev.key === 'Backspace' && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey) { chord.pop(); paint(); return }
       if (isModifierOnly(ev.code)) return
       if (chord.length >= 2) chord = []
-      chord.push(chordOfEvent(ev))
+      const next = chordOfEvent(ev)
+      // The same rule as the drawers' menu: the first key needs Ctrl/Alt (F1-F24 excepted); the second of a chord is free.
+      const bare = chord.length === 0 ? bareKeyIssue(next) : undefined
+      if (bare) {
+        cap.className = 'cap'; cap.innerHTML = '<span class="ph">Pressione a combinação desejada…</span>'
+        conf.hidden = false; conf.replaceChildren(icon('warning')); const s = document.createElement('span'); s.textContent = bare; conf.append(s)
+        term.hidden = true; ok.disabled = true; wn.textContent = ''
+        this.dialogState = { command: c.id, keys: '', where: [...where], conflict: bare, terminal: '' }
+        return
+      }
+      chord.push(next)
       paint()
     })
     v.querySelectorAll<HTMLElement>('.where button').forEach(b => { b.onclick = () => {

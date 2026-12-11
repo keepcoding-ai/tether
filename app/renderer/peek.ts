@@ -37,6 +37,7 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { groupId } from '../shared/actions/types.ts'
 import { icon, ICON_NAMES, KIND_ICON, type IconName } from './icons.ts'
 import { createActionBar } from './action-bar.ts'
+import { deskColorVar } from './desks.ts'
 import { identityOf, markOf, rowSeals, type ProfileExtensionsOf } from './agent-identity.ts'
 import { sealsBesidesEmblems, stateSeals, type RowSeal } from './agent-row-rules.ts'
 import { emblemBadge, emblemOfPanel } from './tab-emblems.ts'
@@ -989,7 +990,7 @@ export class PeekCard {
     setText(this.qvType, head.kind)
     this.qvWhere.hidden = head.where === undefined
     setText(this.qvWhereText, head.where ?? '')
-    const desk = head.color ? `var(--x-${head.color}, var(--accent))` : ''
+    const desk = head.color ? deskColorVar(head.color) : ''
     if (this.qvWhere.style.getPropertyValue('--qv-desk') !== desk) { if (desk) this.qvWhere.style.setProperty('--qv-desk', desk); else this.qvWhere.style.removeProperty('--qv-desk') }
     this.paintEmblems(f.emblems)
     const agentSlot = f.agent ? this.host.slot(v.paneId) : undefined
