@@ -8,6 +8,8 @@ import { after, before, describe, test } from 'node:test'
 import { UsageError } from '../../src/cli/args.ts'
 import { acquireSyncLock, appIsOpen, cmdSync, machineLabel, readSyncConfig, readSyncLast, type SyncIo } from '../../src/cli/sync.ts'
 import { writePlaceMap } from '../../src/core/sync/places.ts'
+import { memoryKeyStore } from '../../src/core/sync/keystore.ts'
+import { encodeKey } from '../../src/core/sync/seal.ts'
 
 let root: string
 let seq = 0
@@ -462,6 +464,81 @@ describe('cli: tether sync', () => {
       writeFileSync(join(b.home, 'electron', 'lockfile'), '')
       assert.equal(appIsOpen(b.home), false)
     })
+  })
+})
+
+describe('cli: tether sync passphrase', () => {
+  const FAST = { N: 2 ** 10, r: 8, p: 1 }
+  const PASS = 'senha-da-sincronizacao-1'
+  /** A machine whose key store is in memory and whose stdin is `stdin.text`. */
+  function passBox(): Box & { keys: ReturnType<typeof memoryKeyStore>; stdin: { text: string } } {
+    const keys = memoryKeyStore()
+    const stdin = { text: '' }
+    const b = box({ keys, kdf: FAST, readStdin: async () => stdin.text }) as Box & { keys: typeof keys; stdin: typeof stdin }
+    b.keys = keys
+    b.stdin = stdin
+    return b
+  }
+  const secretsOf = async (b: { keys: ReturnType<typeof memoryKeyStore> }): Promise<string[]> => {
+    const ring = await b.keys.load()
+    return (ring?.keys ?? []).flatMap((k) => [encodeKey(k), k.bytes.toString('base64url'), k.bytes.toString('hex')])
+  }
+
+  test('set on the first machine, unlock on a new one; a wrong passphrase is refused with its code; nothing secret is printed', async () => {
+    const remote = bareRemote()
+    const a = passBox()
+    assert.equal(await run(a, 'connect', remote), 0, a.err)
+    a.stdin.text = JSON.stringify({ next: PASS })
+    assert.equal(await run(a, 'passphrase', 'set', '--stdin', '--json'), 0, a.err)
+    const done = JSON.parse(a.out)
+    assert.equal(done.ok, true)
+    assert.equal(done.op, 'set')
+    assert.match(done.message, /numa máquina nova, digite esta senha/)
+    assert.ok(!a.out.includes(PASS) && !a.err.includes(PASS))
+    assert.ok(existsSync(join(a.user, 'sync', 'keyring.json')))
+    assert.equal(await run(a, 'now'), 0, a.err)
+
+    const b = passBox()
+    assert.equal(await run(b, 'connect', remote), 0, b.err)
+    assert.match(b.out, /tether sync passphrase unlock/)
+    const head = remoteCommits(remote)
+    b.stdin.text = JSON.stringify({ passphrase: 'uma-senha-errada' })
+    assert.equal(await run(b, 'passphrase', 'unlock', '--stdin', '--json'), 1)
+    const wrong = JSON.parse(b.out)
+    assert.deepEqual([wrong.ok, wrong.error.code], [false, 'wrong-passphrase'])
+    assert.ok(!b.out.includes('uma-senha-errada') && !b.err.includes('uma-senha-errada'))
+    assert.equal(readSyncLast(b.home)?.ok, true, 'a wrong passphrase is not a failed sync')
+    b.stdin.text = JSON.stringify({ passphrase: PASS })
+    assert.equal(await run(b, 'passphrase', 'unlock', '--stdin', '--json'), 0, b.err)
+    assert.equal(JSON.parse(b.out).gained, 1)
+    assert.equal(remoteCommits(remote), head, '--json stops after the operation (the app runs the cycle)')
+    // text mode: the operation, then a sync
+    b.stdin.text = JSON.stringify({ passphrase: PASS, next: 'senha-nova-da-sync' })
+    assert.equal(await run(b, 'passphrase', 'change', '--stdin'), 0, b.err)
+    assert.match(b.out, /Senha da sincronização trocada/)
+    assert.ok(remoteCommits(remote) > head, 'the new lock reached the remote')
+    const secrets = [...await secretsOf(a), ...await secretsOf(b), PASS, 'senha-nova-da-sync']
+    for (const text of [a.out, a.err, b.out, b.err, readFileSync(join(b.home, 'sync-last.json'), 'utf8')]) {
+      for (const sec of secrets) assert.ok(!text.includes(sec), 'nothing secret in what the CLI printed or wrote')
+    }
+  })
+
+  test('typed on a terminal: a new passphrase is asked twice and two different ones change nothing; --stdin only with passphrase', async () => {
+    const remote = bareRemote()
+    const answers = ['primeira-senha', 'segunda-senha']
+    const a = box({ keys: memoryKeyStore(), kdf: FAST, promptSecret: async () => answers.shift()! })
+    assert.equal(await run(a, 'connect', remote), 0, a.err)
+    assert.equal(await run(a, 'passphrase', 'set'), 1)
+    assert.match(a.err, /não são iguais; nada foi alterado/)
+    assert.ok(!existsSync(join(a.user, 'sync', 'keyring.json')))
+    await assert.rejects(run(a, 'now', '--stdin'), UsageError)
+    await assert.rejects(run(a, 'passphrase', 'abrir'), UsageError)
+  })
+
+  test('without a link: refused, says to connect first', async () => {
+    const a = box({ keys: memoryKeyStore(), kdf: FAST, readStdin: async () => JSON.stringify({ next: PASS }) })
+    assert.equal(await run(a, 'passphrase', 'set', '--stdin'), 1)
+    assert.match(a.err, /tether sync connect/)
   })
 })
 

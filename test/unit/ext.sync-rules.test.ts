@@ -5,6 +5,7 @@ import { describe, test } from 'node:test'
 import {
   connectAvailable, disconnectDialog, failedDialog, looksLikeGitUrl, maskUrl, noticeAction, nowAvailable, popoverOf, profileNamesOf,
   stateOf, statusVisible, titleOf, urlRow, type SyncLastView, type SyncView,
+  keyringOf, newPassphraseProblem, passFormOf, passphraseButton, passphraseFlowOf, passphraseInput, detailsOf, passDoneDialog,
 } from '../../extensions/sync/rules.ts'
 
 const NOW = Date.parse('2026-11-23T12:00:00Z')
@@ -169,5 +170,66 @@ describe('sync rules: the tray and the dialogs', () => {
 
   test('a failure dialog carries the one line, masked', () => {
     assert.equal(failedDialog('Não deu para conectar', 'falhou em https://u:p@h/r').message, 'falhou em https://***@h/r')
+  })
+})
+
+describe('sync rules: the passphrase', () => {
+  const withKeyring = (keyring: Record<string, unknown>, extra: Record<string, unknown> = {}): SyncView =>
+    ({ ...base, last: { at: at(1), ok: true, report: { applied: {}, keyring, ...extra } } })
+
+  test('the wizard opens on the step the repo asks for, and the popover button says it', () => {
+    assert.equal(keyringOf(base), undefined)
+    assert.deepEqual([passphraseFlowOf(base), passphraseButton(base)], ['set', 'Criar senha…'])
+    assert.deepEqual([passphraseFlowOf(withKeyring({ state: 'none' })), passphraseButton(withKeyring({ state: 'none' }))], ['set', 'Criar senha…'])
+    assert.deepEqual([passphraseFlowOf(withKeyring({ state: 'needs-passphrase' })), passphraseButton(withKeyring({ state: 'needs-passphrase' }))], ['unlock', 'Digitar a senha…'])
+    assert.deepEqual([passphraseFlowOf(withKeyring({ state: 'open' })), passphraseButton(withKeyring({ state: 'open' }))], ['change', 'Trocar a senha…'])
+    assert.equal(passphraseFlowOf(withKeyring({ state: 'damaged' })), 'forgot')
+    assert.deepEqual(keyringOf(withKeyring({ state: 'needs-passphrase', changed: true })), { state: 'needs-passphrase', changed: true })
+    assert.equal(keyringOf(withKeyring({ state: 'qualquer' })), undefined)
+  })
+
+  test('a new passphrase: at least 8 characters, typed the same twice', () => {
+    assert.match(newPassphraseProblem('curta', 'curta')!, /pelo menos 8/)
+    assert.match(newPassphraseProblem('comprida-o-bastante', 'comprida-o-bastant')!, /não são iguais/)
+    assert.equal(newPassphraseProblem('comprida-o-bastante', 'comprida-o-bastante'), undefined)
+  })
+
+  test('main checks the request: the op, the strings it needs; the stdin JSON carries only those', () => {
+    assert.deepEqual(passphraseInput({ op: 'set', next: 'senha-longa-1', passphrase: 'ignorada' }), { op: 'set', input: '{"next":"senha-longa-1"}' })
+    assert.deepEqual(passphraseInput({ op: 'unlock', passphrase: 'qualquer' }), { op: 'unlock', input: '{"passphrase":"qualquer"}' })
+    assert.deepEqual(passphraseInput({ op: 'change', passphrase: 'a', next: 'senha-longa-2' }), { op: 'change', input: '{"passphrase":"a","next":"senha-longa-2"}' })
+    for (const bad of [null, 'set', { op: 'drop' }, { op: 'unlock', passphrase: '' }, { op: 'forgot', next: 'curta' }, { op: 'change', next: 'senha-longa-3' }]) {
+      const r = passphraseInput(bad)
+      assert.ok('error' in r, JSON.stringify(bad))
+      assert.ok(!r.error.includes('senha-longa'), 'the refusal never repeats what was typed')
+    }
+  })
+
+  test('the steps say what is at stake, in plain words (no "chave AES")', () => {
+    const set = passFormOf('set')
+    assert.match(set.warning!, /sem ela, endereço e título das abas não voltam numa máquina nova/)
+    assert.deepEqual(set.fields.map(f => f.id), ['next', 'again'])
+    const unlock = passFormOf('unlock')
+    assert.deepEqual(unlock.links.map(l => l.label), ['Esqueci a senha'])
+    assert.match(passFormOf('unlock', true).message, /trocada em outra máquina/)
+    const forgot = passFormOf('forgot')
+    assert.match(forgot.message, /continua ilegível nesta máquina/)
+    assert.match(forgot.message, /"cifrado"/)
+    assert.deepEqual(passFormOf('change').fields.map(f => f.id), ['passphrase', 'next', 'again'])
+    for (const op of ['set', 'unlock', 'change', 'forgot'] as const) {
+      const f = passFormOf(op)
+      assert.doesNotMatch(`${f.title} ${f.message} ${f.warning ?? ''}`, /AES|kdf|scrypt|tsk1/i)
+    }
+    assert.equal(passDoneDialog('unlock', 'Senha certa.').title, 'Senha certa')
+  })
+
+  test('the popover says what needs the passphrase and how many fields stayed closed', () => {
+    const needs = detailsOf({ keyring: { state: 'needs-passphrase' }, locked: [1, 2, 3] }, base)
+    assert.deepEqual(needs.map(d => d.kind), ['keyring'])
+    assert.match(needs[0]!.text, /digite-a uma vez/)
+    const forgot = detailsOf({ keyring: { state: 'open' }, locked: [1, 2] }, base)
+    assert.match(forgot[0]!.text, /2 campos cifrados continuam fechados/)
+    assert.deepEqual(detailsOf({ keyring: { state: 'none' } }, base), [])
+    assert.equal(popoverOf(withKeyring({ state: 'needs-passphrase', changed: true }), NOW).tone, 'warn')
   })
 })

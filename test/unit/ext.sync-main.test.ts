@@ -22,6 +22,9 @@ class FakeRunner implements RunnerLike {
   async run(reason: string): Promise<SyncResult | undefined> { this.calls.push(`run:${reason}`); return this.s.connected ? this.next : undefined }
   async connect(url: string): Promise<SyncResult | undefined> { this.calls.push(`connect:${url}`); if (this.next?.ok) this.set({ connected: true, last: this.next }); return this.next }
   async disconnect(): Promise<{ ok: boolean; message: string }> { this.calls.push('disconnect'); this.set({ connected: false, last: null }); return { ok: true, message: 'Desconectado.' } }
+  passInputs: string[] = []
+  passAnswer: { ok: boolean; code?: string; message: string } = { ok: true, message: 'Senha certa.' }
+  async passphrase(op: string, input: string): Promise<{ ok: boolean; code?: string; message: string }> { this.calls.push(`passphrase:${op}`); this.passInputs.push(input); return this.passAnswer }
   onDidChange(l: (s: SyncState) => void): () => void { this.listeners.add(l); return () => this.listeners.delete(l) }
 }
 
@@ -175,5 +178,38 @@ describe('sync doctor', () => {
   test('gitOnPath walks PATH asynchronously', async () => {
     assert.equal(await gitOnPath({ exists: async p => p === join('b', 'git') }, { PATH: ['a', 'b'].join(process.platform === 'win32' ? ';' : ':') }, 'linux'), true)
     assert.equal(await gitOnPath({ exists: async () => false }, { PATH: 'a' }, 'linux'), false)
+  })
+})
+
+describe('sync main: the passphrase', () => {
+  test('the secrets go to the runner as stdin JSON and nowhere else; a success runs a cycle and answers the view', async () => {
+    const h = harness()
+    h.runner.s = { connected: true, running: false, last: null }
+    h.runner.next = result(true)
+    const r = await h.core.passphrase({ op: 'unlock', passphrase: 'senha-secreta-123', extra: 'x' })
+    assert.equal(r.ok, true)
+    assert.deepEqual(h.runner.calls, ['passphrase:unlock', 'run:senha'])
+    assert.deepEqual(JSON.parse(h.runner.passInputs[0]!), { passphrase: 'senha-secreta-123' })
+    assert.ok(!JSON.stringify(h.pushed).includes('senha-secreta-123'))
+    assert.ok(r.ok && !JSON.stringify(r.view).includes('senha-secreta-123'))
+  })
+
+  test('a wrong passphrase: the refusal with its code, and no cycle', async () => {
+    const h = harness()
+    h.runner.s = { connected: true, running: false, last: null }
+    h.runner.passAnswer = { ok: false, code: 'wrong-passphrase', message: 'a senha da sincronização não confere.' }
+    const r = await h.core.passphrase({ op: 'change', passphrase: 'velha-errada', next: 'nova-senha-longa' })
+    assert.deepEqual(r, { ok: false, code: 'wrong-passphrase', message: 'a senha da sincronização não confere.' })
+    assert.deepEqual(h.runner.calls, ['passphrase:change'])
+  })
+
+  test('a malformed request never reaches the runner', async () => {
+    const h = harness()
+    h.runner.s = { connected: true, running: false, last: null }
+    for (const bad of [undefined, { op: 'apagar' }, { op: 'set', next: 'curta' }, { op: 'unlock' }, { op: 'change', passphrase: 'x' }]) {
+      const r = await h.core.passphrase(bad)
+      assert.equal(r.ok, false)
+    }
+    assert.deepEqual(h.runner.calls, [])
   })
 })

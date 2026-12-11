@@ -6,7 +6,8 @@ import { dirname, join, relative } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { SlotMeta } from '../../src/core/event.ts'
 import type { Profile } from '../../src/core/profile.ts'
-import { createSyncEngine, type ApplyPlan, type SyncEngine, type Working } from '../../src/core/sync/engine.ts'
+import { createSyncEngine, requestImport, type ApplyPlan, type SyncEngine, type Working } from '../../src/core/sync/engine.ts'
+import { KEYRING_FILE, setPassphrase, unlockPassphrase } from '../../src/core/sync/keyring.ts'
 import { memoryKeyStore, type KeyStore } from '../../src/core/sync/keystore.ts'
 import { encodeKey, LOCKED_NOTE, newKey, type KeyRing } from '../../src/core/sync/seal.ts'
 import { readPlaceMap, writePlaceMap } from '../../src/core/sync/places.ts'
@@ -733,5 +734,66 @@ describe('sync engine: sealed args of profiles and slots', () => {
     ])
     await c.engine.sync()
     for (const k of ['profiles/main.json', 'profiles/shared.json', 'slots/s1.json']) assert.equal(remote.files.get(k), files.get(k), k)
+  })
+})
+
+// ---- the sync passphrase across machines (src/core/sync/keyring.ts) ------------------------------------------------------
+
+describe('sync engine: the passphrase of the sync', () => {
+  const FAST = { N: 2 ** 10, r: 8, p: 1 }
+  const PASS = 'senha da sincronização de teste'
+  const B_URL = 'https://b.example.test/painel?sessao=abc'
+  /** A browser pane by id, on any desk of the machine. */
+  const pane = (m: Machine, id: string): Record<string, any> | undefined => {
+    for (const d of m.work.layout.desks as any[]) { const p = d.frames.views.f1.panels[id]; if (p) return p }
+    return undefined
+  }
+
+  test('two machines of M1 (a key each), the passphrase set on one and typed on the other: each opens the other\'s tabs, and a new machine opens both after typing it once', async () => {
+    const remote = newRemote()
+    const ka = memoryKeyStore({ keys: [newKey()] })
+    const kb = memoryKeyStore({ keys: [newKey()] })
+    const kc = memoryKeyStore()
+    const a = machine('a', (d) => fakeProvider(d, remote), emptyWork(), ka)
+    const b = machine('b', (d) => fakeProvider(d, remote), emptyWork(), kb)
+    seedTabs(a)
+    await a.engine.connect()
+    const ra = await a.engine.sync()
+    assert.equal(ra.keyring?.state, 'none', 'no passphrase yet')
+    await setPassphrase({ dir: a.dir, keys: ka, kdf: FAST }, PASS)
+    await a.engine.sync()
+    assert.ok(remote.files.has(KEYRING_FILE), 'the locked ring reached the remote')
+
+    // B had sealed its own tab with its own key (M1) before joining
+    b.work.layout = { v: 4, desks: [desk('desk-b', 'Mesa B', { w2: browserTab('w2', B_URL, 'Painel B') })], activeDesk: 'desk-b' }
+    const rb = await b.engine.connect()
+    assert.equal(rb.keyring?.state, 'needs-passphrase')
+    assert.equal(pane(b, 'w1')?.params.url, undefined, 'A\'s tab is closed on B without the passphrase')
+    const u = await unlockPassphrase({ dir: b.dir, keys: kb }, PASS)
+    assert.deepEqual(u, { gained: 1, sent: 1 })
+    requestImport(b.home)
+    const rb2 = await b.engine.sync()
+    assert.equal(rb2.keyring?.state, 'open')
+    assert.equal(pane(b, 'w1')?.params.url, MAGIC, 'A\'s tab opened on B')
+
+    // A's next sync takes B's key from the ring without asking: B's tab opens on A
+    const ra2 = await a.engine.sync()
+    assert.equal(ra2.keyring?.gained, 1)
+    assert.equal(pane(a, 'w2')?.params.url, B_URL)
+
+    // A restored tether: no key, no passphrase yet; everything arrives, the tabs locked; after the passphrase, all open
+    const c = machine('c', (d) => fakeProvider(d, remote), emptyWork(), kc)
+    const rc = await c.engine.connect()
+    assert.equal(rc.keyring?.state, 'needs-passphrase')
+    assert.deepEqual(deskNames(c).sort(), ['Mesa A', 'Mesa B'])
+    assert.equal(pane(c, 'w1')?.params.title, LOCKED_NOTE)
+    await unlockPassphrase({ dir: c.dir, keys: kc }, PASS)
+    requestImport(c.home)
+    const rc2 = await c.engine.sync()
+    assert.deepEqual(rc2.locked, [])
+    assert.equal(pane(c, 'w1')?.params.url, MAGIC)
+    assert.equal(pane(c, 'w2')?.params.url, B_URL)
+    assert.equal(pane(c, 'w2')?.title, 'Painel B')
+    for (const [path, text] of remote.files) assert.ok(!text.includes(PASS) && !/tsk1:/.test(text), `nothing in clear in ${path}`)
   })
 })
