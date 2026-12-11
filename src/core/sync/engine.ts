@@ -354,10 +354,11 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
   }
 
   /** The folder's entities, the sealed fields opened (or locked, see seal.ts openEntity). */
-  async function readFolder(): Promise<{ entities: SyncEntities; skipped: string[]; locked: LockedField[] }> {
+  async function readFolder(): Promise<{ entities: SyncEntities; skipped: string[]; locked: LockedField[]; lockedArgs: { collection: string; id: string }[] }> {
     const entities: SyncEntities = {}
     const skipped: string[] = []
     const locked: LockedField[] = []
+    const lockedArgs: { collection: string; id: string }[] = []
     for (const collection of OWNED_COLLECTIONS) {
       const byId: Record<string, unknown> = {}
       for (const id of store.list(collection)) {
@@ -368,17 +369,26 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
           const opened = openEntity(collection, id, value, await loadRing())
           value = opened.value
           locked.push(...opened.locked)
+          if (collection !== 'desks' && opened.locked.length > 0) lockedArgs.push({ collection, id })
         }
         byId[id] = value
       }
       entities[collection] = byId
     }
-    return { entities, skipped, locked }
+    return { entities, skipped, locked, lockedArgs }
   }
 
   async function importNow(): Promise<ImportReport> {
-    const { entities, skipped: unreadable, locked } = await readFolder()
+    const { entities, skipped: unreadable, locked, lockedArgs } = await readFolder()
     const work = await ports.read()
+    // A profile or slot whose args this machine cannot open: the one it already has keeps its own args (so its next export
+    // changes nothing and the folder's copy stands); one it does not have stays out until the key arrives.
+    for (const { collection, id } of lockedArgs) {
+      const byId = entities[collection]!
+      const mine = collection === 'profiles' ? work.profiles.find((p) => p.id === id) : work.slots.find((m) => m.slotId === id)
+      if (mine && isObject(byId[id])) (byId[id] as Obj).args = [...mine.args]
+      else delete byId[id]
+    }
     const places = readPlaceMap(home)
     const ids = readDeskIds(home)
     const pr = importProfiles(entities, work.profiles, places, opts)

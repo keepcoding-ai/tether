@@ -1,6 +1,6 @@
 // Sealed fields: what a sync folder may hold only as ciphertext. The repo is a third party's server; ids, paths and the
 // shape of every entity stay readable (git diffs and merges them), but a value that carries what the person was looking at
-// (a browser tab's address and title) goes out as `enc:v1:<base64url>`: AES-256-GCM with a random nonce, the field's name
+// (a browser tab's address and title, the command-line arguments of a profile or a slot) goes out as `enc:v1:<base64url>`: AES-256-GCM with a random nonce, the field's name
 // as the additional authenticated data, under the key that lives outside the repo (keystore.ts).
 //   blob = kid (4 bytes) | nonce (12) | tag (16) | ciphertext
 // A value this machine cannot open (no key with that kid, or a blob that fails the GCM check) does not break the entity:
@@ -108,21 +108,32 @@ export function openText(text: string, field: string, ring: KeyRing | undefined)
 export interface SealedField {
   /** The field's name; it is the AAD of its ciphertext. */
   name: string
-  /** Where it sits inside the pane. */
+  /** Where it sits inside its holder (a pane, or the entity itself). */
   at: readonly string[]
-  /** Without the key: `drop` leaves the field out, `note` shows LOCKED_NOTE. */
+  /** `text`: a string. `args`: a non-empty list of strings, sealed whole as its JSON (an empty list says nothing: it stays). */
+  kind: 'text' | 'args'
+  /**
+   * Without the key: `drop` leaves the field out, `note` shows LOCKED_NOTE. In a pane the ciphertext stays in the pane's
+   * `sealed` marker; an entity's `args` has no marker: the engine keeps this machine's own args, or leaves the entity out.
+   */
   locked: 'drop' | 'note'
 }
 
-/** The collections whose entities may carry sealed fields. */
-export const SEALED_COLLECTIONS: readonly string[] = ['desks']
-
 /** The fields of a browser tab pane that travel sealed: its address and its title (twice: the saved tab and the pane's tab). */
 export const PANE_FIELDS: readonly SealedField[] = [
-  { name: 'browser.url', at: ['params', 'url'], locked: 'drop' },
-  { name: 'browser.title', at: ['params', 'title'], locked: 'note' },
-  { name: 'pane.title', at: ['title'], locked: 'note' },
+  { name: 'browser.url', at: ['params', 'url'], kind: 'text', locked: 'drop' },
+  { name: 'browser.title', at: ['params', 'title'], kind: 'text', locked: 'note' },
+  { name: 'pane.title', at: ['title'], kind: 'text', locked: 'note' },
 ]
+
+/** The command-line arguments of a launch profile and of an agent's slot (they may carry a token or a URL). */
+export const ENTITY_FIELDS: Readonly<Record<string, readonly SealedField[]>> = {
+  profiles: [{ name: 'profile.args', at: ['args'], kind: 'args', locked: 'drop' }],
+  slots: [{ name: 'slot.args', at: ['args'], kind: 'args', locked: 'drop' }],
+}
+
+/** The collections whose entities may carry sealed fields. */
+export const SEALED_COLLECTIONS: readonly string[] = ['desks', ...Object.keys(ENTITY_FIELDS)]
 
 /**
  * A browser tab pane as dockview serializes it, at any depth of a desk (its frames, or a frames pad's): by its component,
@@ -168,10 +179,34 @@ function walkPanes(value: unknown, prev: unknown, path: string, visit: (pane: Ob
   for (const [k, v] of Object.entries(value)) walkPanes(v, isObject(prev) && Object.hasOwn(prev, k) ? prev[k] : undefined, `${path}/${escapeSeg(k)}`, visit)
 }
 
+/** Every holder of sealed fields in an entity (in place), with its counterpart in `prev`, its JSON path and its fields. */
+function walkHolders(collection: string, value: unknown, prev: unknown, visit: (holder: Obj, prev: Obj | undefined, path: string, fields: readonly SealedField[], pane: boolean) => void): void {
+  if (collection === 'desks') { walkPanes(value, prev, '', (pane, p, path) => visit(pane, p, path, PANE_FIELDS, true)); return }
+  const fields = ENTITY_FIELDS[collection]
+  if (fields && isObject(value)) visit(value, isObject(prev) ? prev : undefined, '', fields, false)
+}
+
 function markerOf(pane: Obj): Obj | undefined {
   const m = pane[SEALED_KEY]
   return isObject(m) && isObject(m.fields) ? m.fields : undefined
 }
+
+/** The text a field in clear seals to, or undefined when there is nothing in clear to seal. */
+function plainOf(f: SealedField, v: unknown): string | undefined {
+  if (f.kind === 'text') return typeof v === 'string' && !isSealed(v) ? v : undefined
+  return Array.isArray(v) && v.length > 0 ? JSON.stringify(v) : undefined
+}
+
+/** The value of an opened text; undefined when it is not what the field holds (then it counts as `bad`). */
+function valueOf(f: SealedField, text: string): unknown {
+  if (f.kind === 'text') return text
+  try {
+    const v = JSON.parse(text) as unknown
+    return Array.isArray(v) && v.every((a) => typeof a === 'string') ? v : undefined
+  } catch { return undefined }
+}
+
+const fieldPath = (path: string, f: SealedField): string => `${path}/${f.at.map(escapeSeg).join('/')}`
 
 /** True when the entity has a sealed field in clear (the export needs the key). */
 export function needsKey(collection: string, value: unknown): boolean {
@@ -182,21 +217,21 @@ export function needsKey(collection: string, value: unknown): boolean {
 export function hasSealed(collection: string, value: unknown): boolean {
   if (!SEALED_COLLECTIONS.includes(collection)) return false
   let found = false
-  walkPanes(value, undefined, '', (pane) => { if (PANE_FIELDS.some((f) => isSealed(getAt(pane, f.at)))) found = true })
+  walkHolders(collection, value, undefined, (holder, _p, _path, fields) => { if (fields.some((f) => isSealed(getAt(holder, f.at)))) found = true })
   return found
 }
 
-/** The JSON paths of the sealed fields that are in clear in `value` (a string that is not a ciphertext). */
+/** The JSON paths of the sealed fields that are in clear in `value` (a string or a non-empty list that is not a ciphertext). */
 export function findClear(collection: string, value: unknown): string[] {
   if (!SEALED_COLLECTIONS.includes(collection)) return []
   const out: string[] = []
-  walkPanes(value, undefined, '', (pane, _prev, path) => {
-    const marker = markerOf(pane)
-    for (const f of PANE_FIELDS) {
-      const v = getAt(pane, f.at)
-      if (typeof v !== 'string' || isSealed(v)) continue
+  walkHolders(collection, value, undefined, (holder, _prev, path, fields, pane) => {
+    const marker = pane ? markerOf(holder) : undefined
+    for (const f of fields) {
+      const v = getAt(holder, f.at)
+      if (plainOf(f, v) === undefined) continue
       if (v === LOCKED_NOTE && isSealed(marker?.[f.name])) continue // stands for the ciphertext kept in the marker
-      out.push(`${path}/${f.at.map(escapeSeg).join('/')}`)
+      out.push(fieldPath(path, f))
     }
   })
   return out
@@ -213,28 +248,29 @@ export class SealUnavailable extends Error {
 /**
  * The entity as it goes to the folder: every sealed field in clear becomes a ciphertext under the ring's first key. A value
  * unchanged since `prev` (the folder's copy) keeps prev's ciphertext, so an export with nothing new rewrites nothing. A
- * field this machine could not open goes back as the ciphertext it came with. Throws SealUnavailable when a field needs
- * sealing and there is no ring. `value` is not mutated.
+ * pane field this machine could not open goes back as the ciphertext it came with. Throws SealUnavailable when a field
+ * needs sealing and there is no ring. `value` is not mutated.
  */
 export function sealEntity(collection: string, value: unknown, ring: KeyRing | undefined, prev?: unknown): unknown {
   if (!SEALED_COLLECTIONS.includes(collection)) return value
   const out = structuredClone(value)
-  walkPanes(out, prev, '', (pane, prevPane) => {
-    const marker = markerOf(pane)
-    for (const f of PANE_FIELDS) {
-      const cur = getAt(pane, f.at)
+  walkHolders(collection, out, prev, (holder, prevHolder, _path, fields, pane) => {
+    const marker = pane ? markerOf(holder) : undefined
+    for (const f of fields) {
+      const cur = getAt(holder, f.at)
       const kept = marker?.[f.name]
-      if (isSealed(kept) && (cur === undefined || cur === LOCKED_NOTE)) { setAt(pane, f.at, kept); continue }
-      if (typeof cur !== 'string' || isSealed(cur)) continue
+      if (isSealed(kept) && (cur === undefined || cur === LOCKED_NOTE)) { setAt(holder, f.at, kept); continue }
+      const plain = plainOf(f, cur)
+      if (plain === undefined) continue
       if (!ring || ring.keys.length === 0) throw new SealUnavailable()
-      const before = prevPane ? getAt(prevPane, f.at) : undefined
+      const before = prevHolder ? getAt(prevHolder, f.at) : undefined
       if (isSealed(before)) {
         const o = openText(before, f.name, ring)
-        if (o.ok && o.value === cur) { setAt(pane, f.at, before); continue }
+        if (o.ok && o.value === plain) { setAt(holder, f.at, before); continue }
       }
-      setAt(pane, f.at, sealText(cur, f.name, ring.keys[0]!))
+      setAt(holder, f.at, sealText(plain, f.name, ring.keys[0]!))
     }
-    delete pane[SEALED_KEY]
+    if (pane) delete holder[SEALED_KEY]
   })
   return out
 }
@@ -247,26 +283,28 @@ export interface LockedField {
 
 /**
  * The entity as this machine works with it: every ciphertext it can open becomes the value. One it cannot open is left
- * out (or shows LOCKED_NOTE) and is kept, as it came, in the pane's `sealed` marker. `value` is not mutated.
+ * out (or shows LOCKED_NOTE); in a pane it is kept, as it came, in the pane's `sealed` marker. `value` is not mutated.
  */
 export function openEntity(collection: string, id: string, value: unknown, ring: KeyRing | undefined): { value: unknown; locked: LockedField[] } {
   if (!SEALED_COLLECTIONS.includes(collection)) return { value, locked: [] }
   const locked: LockedField[] = []
   const out = structuredClone(value)
-  walkPanes(out, undefined, '', (pane, _prev, path) => {
+  walkHolders(collection, out, undefined, (holder, _prev, path, fields, pane) => {
     const marker: Obj = {}
-    for (const f of PANE_FIELDS) {
-      const cur = getAt(pane, f.at)
+    for (const f of fields) {
+      const cur = getAt(holder, f.at)
       if (!isSealed(cur)) continue
       const o = openText(cur, f.name, ring)
-      if (o.ok) { setAt(pane, f.at, o.value); continue }
-      marker[f.name] = cur
-      if (f.locked === 'drop') deleteAt(pane, f.at)
-      else setAt(pane, f.at, LOCKED_NOTE)
-      locked.push({ path: `${collection}/${id}${path}/${f.at.map(escapeSeg).join('/')}`, reason: o.reason })
+      const v = o.ok ? valueOf(f, o.value) : undefined
+      if (v !== undefined) { setAt(holder, f.at, v); continue }
+      if (pane) marker[f.name] = cur
+      if (f.locked === 'drop') deleteAt(holder, f.at)
+      else setAt(holder, f.at, LOCKED_NOTE)
+      locked.push({ path: `${collection}/${id}${fieldPath(path, f)}`, reason: o.ok ? 'bad' : o.reason })
     }
-    if (Object.keys(marker).length > 0) pane[SEALED_KEY] = { note: LOCKED_NOTE, fields: marker }
-    else delete pane[SEALED_KEY]
+    if (!pane) return
+    if (Object.keys(marker).length > 0) holder[SEALED_KEY] = { note: LOCKED_NOTE, fields: marker }
+    else delete holder[SEALED_KEY]
   })
   return { value: out, locked }
 }
