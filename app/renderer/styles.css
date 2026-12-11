@@ -1504,9 +1504,27 @@ dialog.term-theme footer .spacer { flex: 1; }
 .cnt.sys-badge.pip { min-width: 0; width: 8px; height: 8px; padding: 0; }
 
 /* The tab dot: attention = solid orange (same --x-alert as the desks' badge); busy = quiet green, smaller, no animation. */
-.tether-tab .attn { display: none; width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.tether-tab .attn:is(.attention, .done, .waiting) { display: inline-block; background: var(--x-alert); }
-.tether-tab .attn.busy { display: inline-block; width: 6px; height: 6px; background: var(--ok); opacity: .7; }
+/* The state badge: ONE seal on the corner of the avatar, with a ring in the colour of the background, out of the line's flow (it takes
+   no width: the buttons at the end of a line sit in the same column with or without a state). Action (orange, bigger, "!") beats
+   work (green, pulse) beats free (hollow grey); each has its own shape, so the colour is not the only sign. It is the `.aid-badge`
+   of the lists (agent-identity.ts stateBadge) and the `.attn` of the tab (pane-tab.ts); the tooltip (title) says the state. */
+.tether-tab { --aid-ring: var(--bg-2); }
+.dv-active-tab .tether-tab { --aid-ring: var(--frame-bg); }
+.tether-tab .lead { position: relative; display: inline-flex; flex: none; }
+.aid-badge, .tether-tab .attn { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 9px; height: 9px; border-radius: 50%; box-sizing: border-box; box-shadow: 0 0 0 2px var(--aid-ring, var(--bg-2)); font: 800 9px/1 system-ui, sans-serif; color: #1a1200; }
+.tether-tab .attn { display: none; }
+.aid-badge[data-state="idle"], .aid-badge[data-state="asleep"] { background: var(--bg-2); border: 1.5px solid var(--fg-dim); }
+.aid-badge[data-state="busy"], .tether-tab .attn.busy { background: var(--ok); }
+.tether-tab .attn.busy { display: block; }
+.aid-badge[data-state="busy"]::after, .tether-tab .attn.busy::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--ok); animation: badge-pulse 1.8s ease-out infinite; pointer-events: none; }
+/* Only transform and opacity move, so the pulse costs no layout or paint; the hidden places pause it (the rule on `.desk-layer.inactive` above). */
+@keyframes badge-pulse { 0% { transform: scale(1); opacity: .55; } 70%, 100% { transform: scale(2.4); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .aid-badge[data-state="busy"]::after, .tether-tab .attn.busy::after { animation: none; } }
+.aid-badge[data-state="waiting"], .tether-tab .attn:is(.attention, .done, .waiting) { right: -6px; bottom: -6px; width: 13px; height: 13px; background: var(--x-alert); color: var(--x-alert-foreground); }
+.aid-badge[data-state="waiting"]::before, .tether-tab .attn:is(.attention, .done, .waiting)::before { content: '!'; }
+.tether-tab .attn:is(.attention, .done, .waiting) { display: grid; }
+/* The routed diamond (door/door.css) keeps its shape and its hue; only its place changes, to the corner like the others. */
+.tether-tab .lead .attn.routed { right: -4px; bottom: -4px; margin: 0; display: block; }
 
 /* The drawer is a desk (layout.ts DRAWER_DESK_ID): a layer of the DeskSet like any desk, shown and hidden by the desk switch.
    Nothing covers the window and nothing fades: the switch is instant. Its button (the ⚡, #btn-drawer) is pressed while it shows. */
@@ -1999,7 +2017,7 @@ body.dim-unfocused .pad.floating .frame .dv-groupview::after { opacity: 0; }
 .aid { display: inline-flex; align-items: center; gap: 4px; flex: none; vertical-align: middle; }
 .aid-eng { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 14px; color: var(--fg-dim); }
 .aid-eng svg { width: 14px; height: 14px; }
-.aid-mark { display: inline-flex; flex: none; border-radius: 4px; }
+.aid-mark { position: relative; display: inline-flex; flex: none; border-radius: 4px; }
 .aid-mark.crown { box-shadow: 0 0 0 1.5px hsl(var(--aid-hue, var(--oh, 0)) var(--mark-solid-s) var(--mark-solid-l)); }
 .aid-mark .emb-chip { margin: 0; }
 .aid-letter { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; flex: none; font-size: 10px; font-weight: 700; line-height: 1;

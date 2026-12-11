@@ -33,7 +33,8 @@ function content(owner: DeskOwner, facts: OwnerCardFacts): Node[] {
   const name = document.createElement('span')
   name.className = 'aid-name'
   name.textContent = identity.name
-  row.append(identityMark(identity), name, rowSeals(owner.row ? agentRowOf(owner.row, Date.now()).seals : []))
+  const model = owner.row ? agentRowOf(owner.row, Date.now()) : undefined
+  row.append(identityMark(identity, { ...(model?.badge ? { badge: model.badge } : {}) }), name, rowSeals(model?.tail ?? []))
   const list = document.createElement('dl')
   const line = (term: string, value: string): void => {
     const dt = document.createElement('dt'); dt.textContent = term

@@ -115,15 +115,35 @@ export interface AgentRowModel {
   identity: Identity
   /** State seals first, then the tab's. */
   seals: RowSeal[]
+  /** The four-state seal, drawn on the corner of the avatar (it takes no width on the line); absent when the list leaves it out. */
+  badge?: RowSeal
+  /** What stays at the end of the line: `seals` without the badge. Its length does not depend on the agent's state. */
+  tail: RowSeal[]
+}
+
+/** The state seal of a list of seals and the rest (the badge goes to the avatar, the rest to the end of the line). */
+export function splitBadge(seals: readonly RowSeal[]): { badge?: RowSeal; tail: RowSeal[] } {
+  const badge = seals.find(s => s.kind === 'state')
+  return { ...(badge ? { badge } : {}), tail: seals.filter(s => s.kind !== 'state') }
+}
+
+/** What a list says when a pane asks for attention and its own state seal does not ("terminou", an extension's seal). */
+export const ATTENTION_BADGE: RowSeal = { kind: 'state', text: 'pede atenção', tip: 'pede atenção', tone: 'alert', state: 'waiting' }
+
+/** The badge of a row: action beats work beats free, so an attention the state seal does not say takes the badge. */
+export function badgeOf(row: Pick<AgentRowModel, 'badge' | 'seals'>, attention: boolean): RowSeal | undefined {
+  return tabListAttention(row, attention) ? ATTENTION_BADGE : row.badge
 }
 
 /** The line of one agent: its identity on the left, its seals on the right. */
 export function agentRowOf(input: AgentRowInput, now: number): AgentRowModel {
   const s = input.slot
   const name = input.name ?? slotTitle({ name: s.name, title: s.title, cwd: s.cwd ?? s.slotId })
+  const seals = [...stateSeals(input, now), ...tabSeals(input.tab)]
   return {
     identity: identityOf({ kind: s.kind, name, seed: s.slotId, emblem: input.emblem, hue: input.hue }),
-    seals: [...stateSeals(input, now), ...tabSeals(input.tab)],
+    seals,
+    ...splitBadge(seals),
   }
 }
 
@@ -145,6 +165,6 @@ export function sealsBesidesEmblems(seals: readonly RowSeal[], emblems: readonly
  * Whether a "+N" row wears the attention dot. The "+N" counts a pane when it asks the person for anything (a turn done, an
  * extension's seal), so its row must show it too; the only case that needs no dot is the row's own alert state seal ("espera você").
  */
-export function tabListAttention(row: AgentRowModel, attention: boolean): boolean {
+export function tabListAttention(row: Pick<AgentRowModel, 'seals'>, attention: boolean): boolean {
   return attention && !row.seals.some(s => s.kind === 'state' && s.state === 'waiting')
 }
