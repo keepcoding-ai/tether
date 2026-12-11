@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { SyncError } from '../../src/core/sync/provider.ts'
-import { createGitProvider, maskUrl } from '../../src/core/sync/providers/git.ts'
+import { createGitProvider, gitEnv, isolationArgs, maskUrl, subcommandOf } from '../../src/core/sync/providers/git.ts'
 
 let root: string
 let seq = 0
@@ -30,7 +30,7 @@ function newRemote(): string {
   return dir
 }
 
-function machine(url: string, name: string, extra: { git?: string } = {}) {
+function machine(url: string, name: string, extra: { git?: string; env?: NodeJS.ProcessEnv } = {}) {
   const base = join(root, `${name}-${++seq}`)
   const dir = join(base, 'sync')
   const trashDir = join(base, 'trash')
@@ -240,5 +240,130 @@ describe('git provider', () => {
   test('maskUrl', () => {
     assert.equal(maskUrl('fatal: unable to access https://u:p@host/x.git/: boom'), 'fatal: unable to access https://***@host/x.git/: boom')
     assert.equal(maskUrl('git@github.com:a/b.git'), 'git@github.com:a/b.git')
+  })
+})
+
+// ---- isolation from the person's git setup -------------------------------------------------------------------------
+
+/**
+ * A global git config that breaks every commit, merge and push of a naive caller: hooks that always fail (the kind a
+ * global secret guard, husky or gitleaks installs), signing with a missing gpg, merge.ff=only, a global ignore of every
+ * JSON file, a required filter that does not exist, colour always, a failing fsmonitor, and an identity rule that refuses
+ * guessing; plus a GIT_DIR and an author left in the environment.
+ */
+function hostileEnv(): NodeJS.ProcessEnv {
+  const dir = join(root, `hostile-${++seq}`)
+  const hooks = join(dir, 'hooks')
+  mkdirSync(hooks, { recursive: true })
+  const fail = '#!/bin/sh\necho "hostile hook $0 refused" >&2\nexit 1\n'
+  for (const h of ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit', 'pre-merge-commit', 'post-merge', 'pre-push', 'reference-transaction', 'fsmonitor-watchman']) {
+    writeFileSync(join(hooks, h), fail, { mode: 0o755 })
+  }
+  writeFileSync(join(dir, 'ignore'), '*.json\n')
+  writeFileSync(join(dir, 'attributes'), '*.json filter=hostile\n')
+  const slash = (p: string): string => p.replaceAll('\\', '/')
+  writeFileSync(join(dir, 'gitconfig'), [
+    '[core]', `\thooksPath = ${slash(hooks)}`, `\texcludesFile = ${slash(join(dir, 'ignore'))}`, `\tattributesFile = ${slash(join(dir, 'attributes'))}`,
+    `\tfsmonitor = ${slash(join(hooks, 'fsmonitor-watchman'))}`,
+    '[commit]', '\tgpgSign = true', '[tag]', '\tgpgSign = true', '[push]', '\tgpgSign = true', '[gpg]', '\tprogram = tether-no-such-gpg',
+    '[merge]', '\tff = only', '\tverifySignatures = true', '[color]', '\tui = always',
+    '[filter "hostile"]', '\tclean = tether-no-such-filter', '\trequired = true',
+    '[user]', '\tuseConfigOnly = true', '[init]', `\ttemplateDir = ${slash(join(dir, 'template'))}`, '',
+  ].join('\n'))
+  mkdirSync(join(dir, 'template', 'hooks'), { recursive: true })
+  writeFileSync(join(dir, 'template', 'hooks', 'pre-commit'), fail, { mode: 0o755 })
+  return {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: join(dir, 'gitconfig'),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_DIR: join(dir, 'not-this-repo.git'), // a GIT_DIR left in the environment must not redirect the sync
+    GIT_AUTHOR_NAME: 'Someone Else',
+  }
+}
+
+const sealedDesk = '{"id":"a1","frames":{"views":{"f1":{"panels":{"w1":{"id":"w1","contentComponent":"browser-web","title":"enc:v1:AAAA","params":{"tabId":"t1","ownerSlotId":"s1","url":"enc:v1:AAAA","title":"enc:v1:AAAA"}}}}}}}'
+const clearDesk = '{"id":"a1","frames":{"views":{"f1":{"panels":{"w1":{"id":"w1","contentComponent":"browser-web","title":"Banco","params":{"tabId":"t1","ownerSlotId":"s1","url":"https://bank.test/?token=abc123","title":"Banco"}}}}}}}'
+
+describe('git provider: isolated from the person\'s git setup', () => {
+  test('(a) a global hooks folder whose hooks always fail (and signing, merge.ff=only, global ignores): the sync commits, merges and pushes anyway', async () => {
+    const remote = newRemote()
+    // The bare remote stands for a server: it runs on this machine with the same environment, so it gets its own hooks
+    // setting (a server's config is its own; what this test isolates is the client side).
+    execFileSync('git', ['--git-dir', remote, 'config', 'core.hooksPath', join(root, `server-hooks-${++seq}`)])
+    const env = hostileEnv()
+    const a = machine(remote, 'a', { env })
+    put(a.dir, 'desks/a1.json', sealedDesk)
+    put(a.dir, 'settings/settings.json', '{"v":1}')
+    await a.provider.connect()
+    assert.deepEqual(await a.provider.push(), { pushed: true })
+    assert.deepEqual(remoteFiles(remote), ['desks/a1.json', 'settings/settings.json'])
+    // a second machine: both change the same file, so pull merges (and resolves a conflict) under the same hostile config
+    const b = machine(remote, 'b', { env })
+    await b.provider.connect()
+    await b.provider.pull()
+    put(a.dir, 'settings/settings.json', '{"v":2}')
+    put(b.dir, 'settings/settings.json', '{"v":3}')
+    put(b.dir, 'desks/b1.json', '{"id":"b1"}')
+    assert.deepEqual(await a.provider.push(), { pushed: true })
+    assert.deepEqual(await b.provider.push(), { pushed: false, reason: 'behind' })
+    const r = await b.provider.pull()
+    assert.deepEqual(r.conflicts, [{ path: 'settings/settings.json', trashed: true }])
+    assert.deepEqual(await b.provider.push(), { pushed: true })
+    assert.deepEqual(remoteFiles(remote), ['desks/a1.json', 'desks/b1.json', 'settings/settings.json'])
+    const author = execFileSync('git', ['--git-dir', remote, 'log', '-1', '--format=%an <%ae>', 'main'], { encoding: 'utf8' }).trim()
+    assert.equal(author, 'tether <tether@localhost>')
+    assert.equal(existsSync(env.GIT_DIR!), false, 'the GIT_DIR of the environment was not used')
+    assert.equal(existsSync(join(a.dir, '.git', 'hooks', 'pre-commit')), false, 'no template hook copied in')
+  })
+
+  test('(b) the tether\'s pre-commit refuses a sealed field in clear, naming file, field and next step, and nothing reaches the remote', async () => {
+    const remote = newRemote()
+    const a = machine(remote, 'a')
+    put(a.dir, 'settings/settings.json', '{"v":1}')
+    await a.provider.connect()
+    assert.deepEqual(await a.provider.push(), { pushed: true })
+    put(a.dir, 'desks/a1.json', clearDesk)
+    await assert.rejects(a.provider.push(), (e: unknown) => {
+      assert.ok(e instanceof SyncError)
+      assert.equal(e.code, 'guard')
+      assert.match(e.message, /pre-commit do tether/)
+      assert.match(e.message, /desks\/a1\.json → \/frames\/views\/f1\/panels\/w1\/params\/url/)
+      assert.match(e.message, /desks\/a1\.json → \/frames\/views\/f1\/panels\/w1\/title/)
+      assert.match(e.message, /Próximo passo/)
+      assert.ok(!e.message.includes('abc123') && !e.message.includes('bank.test') && !e.message.includes('Banco'), e.message)
+      return true
+    })
+    assert.deepEqual(remoteFiles(remote), ['settings/settings.json'])
+    put(a.dir, 'desks/a1.json', sealedDesk) // sealed: passes
+    assert.deepEqual(await a.provider.push(), { pushed: true })
+    assert.deepEqual(remoteFiles(remote), ['desks/a1.json', 'settings/settings.json'])
+  })
+
+  test('(f) a git failure names the real subcommand and shows the whole cause', async () => {
+    const remote = newRemote()
+    const a = machine(remote, 'a')
+    await a.provider.connect()
+    put(a.dir, 'settings/settings.json', '{"v":1}')
+    writeFileSync(join(a.dir, '.git', 'index.lock'), '')
+    await assert.rejects(a.provider.push(), (e: unknown) => {
+      assert.ok(e instanceof SyncError)
+      assert.equal(e.code, 'git')
+      assert.match(e.message, /^git add falhou \(código 128\):\n/)
+      assert.match(e.message, /index\.lock/)
+      assert.ok(!e.message.includes('git -c'), e.message)
+      return true
+    })
+    const iso = isolationArgs('H', 'E')
+    assert.equal(subcommandOf([...iso, 'commit', '-q', '-m', 'x']), 'commit')
+    assert.equal(subcommandOf(['-c', 'user.name=tether', 'merge', '--no-edit']), 'merge')
+  })
+
+  test('the environment: GIT_* that point elsewhere are dropped; config location and transport stay; tether is the author', () => {
+    const env = gitEnv({ PATH: 'p', GIT_DIR: 'x', GIT_WORK_TREE: 'y', GIT_INDEX_FILE: 'z', GIT_CONFIG_PARAMETERS: "'user.name'='x'", GIT_CONFIG_COUNT: '1', GIT_CONFIG_GLOBAL: 'g', GIT_SSH_COMMAND: 'ssh -i k', GIT_ASKPASS: 'a', GIT_AUTHOR_NAME: 'me' })
+    assert.deepEqual(Object.keys(env).filter((k) => k.startsWith('GIT_')).sort(), [
+      'GIT_ASKPASS', 'GIT_AUTHOR_EMAIL', 'GIT_AUTHOR_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_CONFIG_GLOBAL', 'GIT_OPTIONAL_LOCKS', 'GIT_PAGER', 'GIT_SSH_COMMAND', 'GIT_TERMINAL_PROMPT',
+    ])
+    assert.equal(env.GIT_AUTHOR_NAME, 'tether')
+    assert.equal(env.PATH, 'p')
   })
 })
