@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { commandFromContribution } from '../../app/renderer/commands.ts'
 import { PANE_PILL_OPEN } from '../../extensions/types.ts'
-import { goToPill, isInFront, litPill, PanePillRegistry, pillTargets, type PillTarget } from '../../app/renderer/system-pill-rules.ts'
+import { goToPill, isInFront, litPill, PanePillRegistry, pillClick, pillTargets, type PillTarget } from '../../app/renderer/system-pill-rules.ts'
 import { manifest as browser } from '../../extensions/browser/manifest.ts'
 import { manifest as efforts } from '../../extensions/efforts/manifest.ts'
 import { manifest as regency } from '../../extensions/regency/manifest.ts'
@@ -47,7 +47,14 @@ test('the active pane lights its own pill, never both; another tab of the desk l
   assert.equal(lit('regency.main', 'regency:main', 'note:1'), 'regency.main', 'a pad with the focus hides nothing')
 })
 
-test('a click always goes: the same acts each time, a missing pane opens by its command', () => {
+test('only the Browser pill toggles; the Regency pill and a pane pill always go', () => {
+  assert.equal(pillClick(byId('browser.desk')), 'toggle')
+  assert.equal(pillClick(byId('regency.main')), 'go', 'the Regency only switches desk, as before')
+  assert.equal(pillClick(byId('efforts.workbench')), 'go')
+  assert.equal(pillClick({ kind: 'desk', id: 'drawer' }), 'toggle', 'the drawer, a desk with no main pane, the same as the Browser')
+})
+
+test('going: the same acts each time, a missing pane opens by its command', () => {
   const click = (id: string, panes: string[], madeOnEnter: string[] = []): string[] => {
     const did: string[] = []
     goToPill(byId(id), {
@@ -67,16 +74,18 @@ test('a click always goes: the same acts each time, a missing pane opens by its 
   assert.deepEqual(click('efforts.workbench', []), ['run efforts.open-workbench'])
 })
 
-test('in front: the lit pill; over an open drawer, only the drawer\'s focused pane', () => {
-  const front = (id: string, desk: string, deskPane?: string, focused = deskPane, drawerOpen = false): boolean =>
-    isInFront(byId(id), targets, { drawerOpen, desk, deskPane, focused })
+test('in front: the lit pill; the drawer is a desk, in front while it is the desk on screen', () => {
+  const all = [{ kind: 'desk', id: 'drawer' } as PillTarget, ...targets]
+  const front = (id: string, desk: string, deskPane?: string, focused = deskPane): boolean =>
+    isInFront(all.find(t => t.id === id)!, all, { desk, deskPane, focused })
   assert.equal(front('regency.main', 'regency.main', 'regency:main'), true)
   assert.equal(front('regency.main', 'regency.main', 'efforts:workbench'), false, 'the Workbench shows there: the Regency comes forward')
   assert.equal(front('efforts.workbench', 'd1', 'efforts:workbench'), true, 'loose on a queue desk')
   assert.equal(front('browser.desk', 'browser.desk', 'web:1'), true)
-  assert.equal(front('browser.desk', 'browser.desk', 'web:1', 'sh', true), false)
-  assert.equal(front('regency.main', 'regency.main', 'regency:main', 'sh', true), false)
-  assert.equal(front('efforts.workbench', 'd1', 'a', 'efforts:workbench', true), true)
+  assert.equal(front('drawer', 'drawer', 'sh'), true)
+  assert.equal(front('browser.desk', 'drawer', 'sh'), false, 'the drawer on screen: the Browser is not')
+  assert.equal(front('drawer', 'd1', 'a'), false)
+  assert.equal(front('efforts.workbench', 'drawer', 'sh', 'efforts:workbench'), true, 'a pane pill follows its pane, the drawer too')
 })
 
 test('a pill command opens with the argument and toggles without it, with no recursion; a held key runs it once', () => {

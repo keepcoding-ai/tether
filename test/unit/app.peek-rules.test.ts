@@ -39,21 +39,17 @@ describe('where a peek goes', () => {
 })
 
 describe('whether a tab is in view', () => {
-  const shown = { inDrawer: false, placeShown: true, activeInFrame: true, drawerOpen: false }
-  test('the active tab of a frame on the active desk, drawer closed', () => {
+  const shown = { placeShown: true, activeInFrame: true }
+  test('the active tab of a frame on the visible desk', () => {
     assert.equal(tabInView(shown), true)
   })
   test('another desk (or a closed pad), a background tab: not in view', () => {
     assert.equal(tabInView({ ...shown, placeShown: false }), false)
     assert.equal(tabInView({ ...shown, activeInFrame: false }), false)
   })
-  test('the open drawer covers the desks and pads, not its own tabs', () => {
-    assert.equal(tabInView({ ...shown, drawerOpen: true }), false)
-    assert.equal(tabInView({ ...shown, inDrawer: true, drawerOpen: true }), true)
-    assert.equal(tabInView({ ...shown, inDrawer: true, drawerOpen: true, activeInFrame: false }), false)
-  })
-  test('the closed drawer: its tabs are out of view', () => {
-    assert.equal(tabInView({ ...shown, inDrawer: true, placeShown: false }), false)
+  test('the drawer is a desk: its tabs are in view only while it is the visible desk', () => {
+    assert.equal(tabInView({ placeShown: true, activeInFrame: true }), true, 'the drawer on screen')
+    assert.equal(tabInView({ placeShown: false, activeInFrame: true }), false, 'another desk on screen')
   })
 })
 

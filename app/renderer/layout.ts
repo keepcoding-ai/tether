@@ -56,9 +56,9 @@ export interface DeskLayout {
 }
 
 /**
- * The drawer's content: the frames of a desk, without the identity (the drawer is one, shared by all desks), with the
- * boards' state a desk saves (collapsed boards, group views), so a group in the drawer or in a system desk comes back as
- * the person left it.
+ * A desk's content without its identity: the frames, with the boards' state a desk saves (collapsed boards, group views), so
+ * a group in the drawer, a system desk or a pad comes back as the person left it. The name is the drawer's, which saved it
+ * first; the drawer itself now saves a `SystemDeskLayout` (this plus its desk pads and its arrangement).
  */
 export interface DrawerLayout {
   frames: DeskLayout['frames']
@@ -81,8 +81,12 @@ export interface LayoutV2 {
   v: 2
   desks: DeskLayout[]
   activeDesk: string
-  /** null = never used (files from before the drawer): reads as an empty drawer (`migrateLayout`). */
-  drawer: DrawerLayout | null
+  /**
+   * The drawer (the ⚡ desk, `DRAWER_DESK_ID`), shared by all desks. null = never used (files from before the drawer): reads as
+   * an empty drawer (`migrateLayout`). Since the drawer is a desk it may also carry its desk pads and its own arrangement
+   * (additive: the `SystemDeskLayout` fields, read with tolerance by `drawerOf`; an older build reads the frames and leaves them).
+   */
+  drawer: DrawerLayout | SystemDeskLayout | null
 }
 
 /** v2 plus the side bars. */
@@ -179,9 +183,40 @@ export function isDrawerLayout(raw: unknown): raw is DrawerLayout {
   return isObject(raw) && isObject(raw.frames) && isObject(raw.frames.grid) && isObject(raw.frames.grid.root) && isObject(raw.frames.views)
 }
 
-/** The drawer of a layout; a missing or malformed one is an empty drawer. */
-export function drawerOf(layout: Pick<LayoutV2, 'drawer'>): DrawerLayout {
-  return isDrawerLayout(layout.drawer) ? layout.drawer : emptyDrawer()
+/** The drawer of a layout, with its desk pads and arrangement when it has them; a missing or malformed one is an empty drawer. */
+export function drawerOf(layout: Pick<LayoutV2, 'drawer'>): SystemDeskLayout {
+  const raw = layout.drawer
+  if (!isDrawerLayout(raw)) return emptyDrawer()
+  // A well-formed drawer is the very same object (an untouched file stays byte for byte); stray fields are dropped.
+  const { pads, padArrangement } = raw as SystemDeskLayout
+  return (pads === undefined || isObject(pads)) && (padArrangement === undefined || isObject(padArrangement)) ? raw : readDeskEntry(raw)!
+}
+
+// ---------- drawers ----------
+// The drawer is a desk of the core outside the queue: the ⚡ takes the window to it and the same gesture comes back
+// (return-place-rules.ts). It is mounted in the DeskSet like a system desk, under DRAWER_DESK_ID, and saved in the file's
+// `drawer` field (where it always lived, so an older build still finds its frames). The ids are a list so more drawers can
+// come: each would get its own id and entry here, and `drawerDesksOf` is the one place that reads them from the file.
+
+/** The id of the drawer's desk (and of its scope in "Mover…", move-rules.ts DRAWER_SCOPE). */
+export const DRAWER_DESK_ID = 'drawer'
+export const DRAWER_DESK_NAME = 'Gaveta'
+/** Every drawer of this build, in the capsule's order. */
+export const DRAWER_DESK_IDS: readonly string[] = [DRAWER_DESK_ID]
+
+export function isDrawerDeskId(id: string): boolean {
+  return DRAWER_DESK_IDS.includes(id)
+}
+
+/** The drawers' content by id, as the DeskSet mounts them. */
+export function drawerDesksOf(layout: Pick<LayoutV2, 'drawer'>): Record<string, SystemDeskLayout> {
+  return { [DRAWER_DESK_ID]: drawerOf(layout) }
+}
+
+/** The layout with the drawers' content written back to where the file keeps them. */
+export function withDrawerDesks<L extends Pick<LayoutV2, 'drawer'>>(layout: L, drawers: Record<string, SystemDeskLayout>): L {
+  const d = drawers[DRAWER_DESK_ID]
+  return d ? { ...layout, drawer: d } : layout
 }
 
 export function emptyLayout(): Layout {
@@ -196,7 +231,8 @@ export function emptyLayout(): Layout {
 // what it is for.
 // "Active": `activeDesk` may hold a system desk's id, exactly as it holds a queue desk's id. One field, no second
 // pointer; the id space is shared (a system id never collides with a queue desk: `ensureSystemDesk` refuses, and
-// reading drops the system entry). The drawer is different: it is a toggle over the active desk, not an active target.
+// reading drops the system entry). The drawer is a desk outside the queue too, but of the core and saved in `drawer`
+// (see "drawers" above); `activeDesk` never holds it (the file says the desk the person came from, DeskSet.toJSON).
 // A system id that nobody declares in this run is kept in the file but resolves to the first queue desk.
 
 const validSystemId = (id: string): boolean => id.length > 0 && id !== '__proto__'
@@ -214,15 +250,22 @@ export function readSystemDesks(raw: unknown, deskIds: ReadonlySet<string> = new
   if (!isObject(raw)) return {}
   const out: SystemDesks = {}
   for (const [id, value] of Object.entries(raw)) {
-    if (!validSystemId(id) || deskIds.has(id) || !isDrawerLayout(value)) continue
-    const pads = isObject((value as SystemDeskLayout).pads) ? { pads: (value as SystemDeskLayout).pads } : {}
-    // The boards' state goes through as saved: Desk.fromJSON reads it with tolerance (readCollapsedBoards, readGroupViews).
-    const v = value as SystemDeskLayout
-    const boards = { ...(v.collapsed !== undefined ? { collapsed: v.collapsed } : {}), ...(v.groupViews !== undefined ? { groupViews: v.groupViews } : {}) }
-    const arrangement = isObject(v.padArrangement) ? { padArrangement: v.padArrangement } : {}
-    out[id] = { frames: value.frames, ...(typeof value.activeFrame === 'string' ? { activeFrame: value.activeFrame } : {}), ...boards, ...pads, ...arrangement }
+    if (!validSystemId(id) || deskIds.has(id)) continue
+    const entry = readDeskEntry(value)
+    if (entry) out[id] = entry
   }
   return out
+}
+
+/** One desk-shaped entry outside the queue (a system desk, the drawer), tolerant: undefined when it has no frames. */
+function readDeskEntry(value: unknown): SystemDeskLayout | undefined {
+  if (!isDrawerLayout(value)) return undefined
+  const v = value as SystemDeskLayout
+  const pads = isObject(v.pads) ? { pads: v.pads } : {}
+  // The boards' state goes through as saved: Desk.fromJSON reads it with tolerance (readCollapsedBoards, readGroupViews).
+  const boards = { ...(v.collapsed !== undefined ? { collapsed: v.collapsed } : {}), ...(v.groupViews !== undefined ? { groupViews: v.groupViews } : {}) }
+  const arrangement = isObject(v.padArrangement) ? { padArrangement: v.padArrangement } : {}
+  return { frames: v.frames, ...(typeof v.activeFrame === 'string' ? { activeFrame: v.activeFrame } : {}), ...boards, ...pads, ...arrangement }
 }
 
 /** Is `id` a system desk of this layout (declared or not)? */
@@ -283,7 +326,7 @@ export function resolveActiveDesk(layout: Pick<LayoutV4, 'desks' | 'systemDesks'
 /** A system desk restricted to `known` panel ids (an empty result is an empty frame; the pads' frames are pruned too). */
 export function pruneSystemDesk(desk: SystemDeskLayout, known: Set<string>): SystemDeskLayout {
   const d = pruneDrawer(desk, known)
-  return desk.pads ? { ...d, pads: prunePadStates(desk.pads, known) } : d
+  return { ...d, ...(desk.pads ? { pads: prunePadStates(desk.pads, known) } : {}), ...(desk.padArrangement ? { padArrangement: desk.padArrangement } : {}) }
 }
 
 /**
@@ -424,8 +467,9 @@ export function pruneLayoutV2<L extends LayoutV2 | LayoutV3 | LayoutV4>(layout: 
   claim(desks.flatMap(d => viewIds(d.frames)))
   const systemIn = 'systemDesks' in layout && layout.systemDesks ? layout.systemDesks : undefined
   const activeDesk = desks.some(d => d.id === layout.activeDesk) || (systemIn && Object.hasOwn(systemIn, layout.activeDesk)) ? layout.activeDesk : desks[0]!.id
-  const drawer = pruneDrawer(drawerOf(layout), free())
+  const drawer = pruneSystemDesk(drawerOf(layout), free())
   claim(viewIds(drawer.frames))
+  claim(padPanelIds(drawer.pads))
   let systemDesks: SystemDesks | undefined
   if (systemIn) {
     systemDesks = {}
@@ -476,7 +520,7 @@ export function padPanelIds(pads: Record<string, unknown> | undefined): string[]
 export function allPanelIds(layout: Pick<LayoutV2, 'desks' | 'drawer'> & { sidebars?: Pick<SideBarsLayout, 'pads'>; systemDesks?: SystemDesks }): string[] {
   const out: string[] = []
   for (const d of layout.desks) out.push(...viewIds(d.frames))
-  if (isDrawerLayout(layout.drawer)) out.push(...viewIds(layout.drawer.frames))
+  if (isDrawerLayout(layout.drawer)) out.push(...viewIds(layout.drawer.frames), ...padPanelIds((layout.drawer as SystemDeskLayout).pads))
   for (const sd of Object.values(layout.systemDesks ?? {})) out.push(...viewIds(sd.frames), ...padPanelIds(sd.pads))
   for (const d of layout.desks) out.push(...padPanelIds(d.pads))
   out.push(...padPanelIds(layout.sidebars?.pads))

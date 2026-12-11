@@ -1,15 +1,17 @@
-// Where a place's toggle (the Regency, the Workbench, the browser) goes back to, as pure rules (no DOM, unit-tested):
-// the places the person was in, latest first and one per desk, and how a remembered place is found again when its pane
-// or desk is gone or asleep. Nothing here ever answers an asleep desk: entering one wakes it.
+// Where a place's toggle (the drawer's ⚡, the Browser, the Regency, the Workbench) goes back to, as pure rules (no DOM,
+// unit-tested): the places the person was in, latest first and one per desk, and how a remembered place is found again when
+// its pane or desk is gone or asleep. Nothing here ever answers an asleep desk: entering one wakes it.
+//
+// A desk that is itself a target with no main pane (the drawer, the Browser) is never a place: it is where a toggle took the
+// person, so going from one to the other and toggling back lands on the desk she came from, not on the other target.
 import type { PillTarget } from './system-pill-rules.ts'
 
 export interface Place {
   desk: string
-  /** The pane with the focus: the desk's, a pad's or the drawer's. */
+  /** The pane with the focus: the desk's or a pad's. */
   pane?: string
-  /** The desk's own active pane; it differs from `pane` when a pad or the drawer has the focus. */
+  /** The desk's own active pane; it differs from `pane` when a pad has the focus. */
   deskPane?: string
-  drawer?: true
   /** The desk's position in the queue when noted; -1 for a system desk. */
   index: number
 }
@@ -19,6 +21,11 @@ function pinnedFront(desk: string, pane: string | undefined, targets: readonly P
   return pane === undefined
     ? targets.some(t => t.kind === 'desk' && t.id === desk && t.pane !== undefined)
     : targets.some(t => t.pane === pane)
+}
+
+/** The desk is a target with no main pane (the drawer, the Browser): being there is never a place to go back to. */
+export function isDeskTarget(desk: string, targets: readonly PillTarget[]): boolean {
+  return targets.some(t => t.kind === 'desk' && t.id === desk && t.pane === undefined)
 }
 
 export class ReturnPlaces {
@@ -32,12 +39,10 @@ export class ReturnPlaces {
       if (this.passing === keyOf(now)) return
       this.passing = undefined
     }
-    let place = now
-    if (now.drawer && now.pane === undefined) { // an empty drawer is never reopened: only the desk counts
-      place = { desk: now.desk, index: now.index, ...(now.deskPane !== undefined ? { pane: now.deskPane, deskPane: now.deskPane } : {}) }
-    }
+    const place = now
+    if (isDeskTarget(place.desk, targets)) return
     if (place.pane !== undefined && pinnedFront(place.desk, place.pane, targets)) return
-    if (!place.drawer && pinnedFront(place.desk, place.deskPane, targets)) return
+    if (pinnedFront(place.desk, place.deskPane, targets)) return
     // One more than the desks: the place of a desk just closed still says which desk is the nearest.
     this.places = [place, ...this.places.filter(p => p.desk !== place.desk)].slice(0, limit + 1)
   }
@@ -45,16 +50,13 @@ export class ReturnPlaces {
   /** The target is still opening: what shows until something moves is not a place. */
   hold(now: Place): void { this.passing = keyOf(now) }
 
-  /** The person closed the drawer over this desk: going back does not reopen it. */
-  forgetDrawer(desk: string): void { this.places = this.places.filter(p => p.desk !== desk || !p.drawer) }
-
   /** The place to go back to from a target. A desk without a main pane is left for another desk. */
   latest(target: PillTarget): Place | undefined {
     return target.pane !== undefined ? this.places[0] : this.places.find(p => p.desk !== target.id)
   }
 }
 
-function keyOf(p: Place): string { return JSON.stringify([p.desk, p.pane ?? null, p.deskPane ?? null, p.drawer === true]) }
+function keyOf(p: Place): string { return JSON.stringify([p.desk, p.pane ?? null, p.deskPane ?? null]) }
 
 /** What is there now. */
 export interface PlaceWorld {
@@ -65,7 +67,6 @@ export interface PlaceWorld {
   /** The panes in the desk's frames. */
   panes(desk: string): readonly string[]
   active(desk: string): string | undefined
-  inDrawer(pane: string): boolean
   /** A pad can show the pane over this desk, with `deskPane` as its active pane. */
   inPad(pane: string, desk: string, deskPane: string | undefined): boolean
 }
@@ -76,7 +77,7 @@ export interface Destination {
   deskPane?: string
   /** The pane that takes the focus. */
   pane?: string
-  in: 'desk' | 'pad' | 'drawer'
+  in: 'desk' | 'pad'
 }
 
 /** Where leaving `target` goes; undefined: stay put. */
@@ -95,13 +96,8 @@ export function resolveReturn(place: Place | undefined, target: PillTarget, targ
 
   if (place && usable(place.desk)) {
     const { desk, pane } = place
-    if (place.drawer && pane !== undefined && world.inDrawer(pane)) {
-      // The drawer is what shows; behind it, the desk's pane goes back too when it is still there.
-      const under = place.deskPane !== undefined && world.panes(desk).includes(place.deskPane) ? { deskPane: place.deskPane } : {}
-      return { desk, in: 'drawer', pane, ...under }
-    }
-    const inPad = !place.drawer && pane !== undefined && pane !== place.deskPane
-    const base = fit(desk, place.drawer || inPad ? place.deskPane : pane)
+    const inPad = pane !== undefined && pane !== place.deskPane
+    const base = fit(desk, inPad ? place.deskPane : pane)
     if (base && inPad && world.inPad(pane, desk, base.deskPane)) return { ...base, in: 'pad', pane }
     if (base) return base
   }
@@ -116,4 +112,18 @@ export function resolveReturn(place: Place | undefined, target: PillTarget, targ
     if (other !== undefined) return onDesk(id, other)
   }
   return undefined
+}
+
+export type ToggleStep = { act: 'go' } | { act: 'back'; to: Destination } | { act: 'stay' }
+
+/**
+ * One press of a target's toggle (the ⚡ and Ctrl+`, a desk's pill, a toggle command): where the person is now is noted
+ * first (`now`; absent while the layout is not restored), then the target comes forward unless it is already in front, in
+ * which case the person goes back to the latest place that is not it (`stay`: there is none).
+ */
+export function toggleStep(places: ReturnPlaces, target: PillTarget, targets: readonly PillTarget[], at: { now?: Place; limit: number; inFront: boolean; world: PlaceWorld }): ToggleStep {
+  if (at.now) places.note(at.now, targets, at.limit)
+  if (!at.inFront) return { act: 'go' }
+  const to = resolveReturn(places.latest(target), target, targets, at.world)
+  return to ? { act: 'back', to } : { act: 'stay' }
 }

@@ -48,7 +48,7 @@ test('pinned class change is relevant', () => {
   assert.equal(isRelevant(attr(el({ cls: 'wrap' }), 'class', 'wrap pinned')), true)
 })
 
-test('drawer data-open is relevant', () => {
+test('the peek card\'s data-open is relevant', () => {
   assert.equal(isRelevant(attr(el(), 'data-open')), true)
 })
 

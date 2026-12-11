@@ -136,7 +136,7 @@ describe('the app commands', () => {
     assert.equal(byId.get('app.quit-all')!.danger, true)
   })
 
-  test('availability: pane commands need a pane, desk.go.N needs N desks, desk.close needs two desks, desk moves wait for the drawer', () => {
+  test('availability: pane commands need a pane, desk.go.N needs N desks, desk.close needs two desks; the drawer is a desk like the others', () => {
     const r = new CommandRegistry(() => CTX)
     r.register(...list)
     const avail = (ctx: CommandContext) => new Set(r.available(ctx).map(c => c.id))
@@ -150,7 +150,7 @@ describe('the app commands', () => {
     for (const id of ['desk.go.1', 'desk.go.2', 'desk.go.3', 'desk.close', 'desk.next', 'pane.close']) assert.ok(three.has(id), id)
     assert.ok(!three.has('desk.go.4'))
     const drawer = avail({ pane: true, desks: 3, drawerOpen: true, focus: 'terminal' })
-    for (const id of ['desk.next', 'desk.go.1', 'desk.new']) assert.ok(!drawer.has(id), `${id} waits while the drawer is open`)
+    for (const id of ['desk.next', 'desk.previous', 'desk.go.1', 'desk.new', 'desk.new-empty']) assert.ok(drawer.has(id), `${id} from the drawer, as from any desk`)
     assert.ok(drawer.has('drawer.toggle'))
   })
 

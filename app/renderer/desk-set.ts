@@ -4,8 +4,9 @@
 // output: switching desks never stops, detaches or resizes anything.
 //
 // The renderer keeps talking about panes (getPanel, addPanel, activePanel…) and the set routes to the desk
-// that has the pane, or to the active desk. A Desk stays usable on its own (the drawer mounts one without a
-// strip); this file only adds the row.
+// that has the pane, or to the active desk. A Desk stays usable on its own (a frames pad mounts one); this file
+// only adds the row. Outside the row, the set mounts the system desks (the extensions') and the drawers (the core's ⚡):
+// both are desks like the others once on screen, with their own layer, frames, pads and arrangement.
 import type { AddPanelOptions, DockviewTheme, IDockviewPanel } from 'dockview-core'
 import type { Target } from './create.ts'
 import { Desk, deskHolding, type DeskHost, transferFrame, transferPanel } from './desk.ts'
@@ -30,8 +31,11 @@ interface Mounted { desk: Desk; layer: HTMLElement }
 /** What an owner declares for a system desk (a desk outside the queue); the colour only tints the desk's own chrome. */
 export interface SystemDeskInfo { id: string; name: string; color?: DeskHue }
 
-/** The layout fields the set reads and writes: the queue, the active desk (a queue id or a declared system id) and the system desks. */
-export type DeskSetLayout = Pick<Layout, 'desks' | 'activeDesk'> & Partial<Pick<Layout, 'systemDesks' | 'deskSeq'>>
+/**
+ * The layout fields the set reads and writes: the queue, the active desk (a queue id or a declared system id), the system desks
+ * and the drawers' content by id (layout.ts drawerDesksOf: the file keeps them in its own field).
+ */
+export type DeskSetLayout = Pick<Layout, 'desks' | 'activeDesk'> & Partial<Pick<Layout, 'systemDesks' | 'deskSeq'>> & { drawers?: Record<string, SystemDeskLayout> }
 
 export class DeskSet {
   private readonly container: HTMLElement
@@ -43,8 +47,13 @@ export class DeskSet {
   private activeId = ''
   /** Queue desks only: the way back from a system desk is its first entry. */
   private mru: string[] = []
-  /** System desks declared in this run (declaration order), mounted next to the queue and never in `row`. */
+  /**
+   * Desks outside the queue, in declaration order: the system desks the extensions declare and the drawers of the core, both
+   * mounted next to the queue and never in `row`. Every gesture that is only for the queue (rename, close, cycle) skips them.
+   */
   private readonly system = new Map<string, DeskInfo>()
+  /** Which of them are drawers (`declareDrawer`): saved apart (`toJSON().drawers`) and never listed as system desks. */
+  private readonly drawerIds = new Set<string>()
   /** The system desks of the last loaded layout: what a desk declared later mounts with. */
   private saved: Record<string, SystemDeskLayout> = {}
   /** A system desk the file left active that nobody declared yet: it opens as soon as it is declared (until the person switches). */
@@ -69,9 +78,13 @@ export class DeskSet {
 
   desk(id: string): Desk | undefined { return this.mounted.get(id)?.desk }
 
-  /** The declared system desks, in declaration order. */
-  get systemDesks(): readonly DeskInfo[] { return [...this.system.values()] }
+  /** The declared system desks (the extensions'), in declaration order; the drawers are not among them. */
+  get systemDesks(): readonly DeskInfo[] { return [...this.system.values()].filter(d => !this.drawerIds.has(d.id)) }
+  /** The drawers, in declaration order. */
+  get drawerDesks(): readonly DeskInfo[] { return [...this.system.values()].filter(d => this.drawerIds.has(d.id)) }
+  /** Outside the queue: a system desk or a drawer (no rename, no close, no place in the cycle). */
   isSystem(id: string): boolean { return this.system.has(id) }
+  isDrawer(id: string): boolean { return this.drawerIds.has(id) }
   /** Queue desks first, then system desks: every desk with something mounted. */
   get allDeskIds(): string[] { return [...this.row.map(d => d.id), ...this.system.keys()] }
   /** The queue desk the person was on last (where leaving a system desk goes). */
@@ -137,13 +150,22 @@ export class DeskSet {
   }
 
   /**
+   * Declares a drawer: a desk of the core outside the queue, mounted like a system desk from the layout's `drawers` entry.
+   * It is never taken back (the core owns it) and is saved in `toJSON().drawers`, not in `systemDesks`.
+   */
+  declareDrawer(info: SystemDeskInfo): void {
+    this.drawerIds.add(info.id)
+    this.declareSystem(info)
+  }
+
+  /**
    * Takes a declared system desk back (its owner is off): if it is the visible desk the person goes back to the queue
    * desk they came from; its panels stop being shown (the desk is disposed; slots stay in the daemon). What it held is
    * returned and kept for a later declaration; the caller keeps it in the layout file. Not declared: undefined.
    */
   undeclareSystem(id: string): SystemDeskLayout | undefined {
     const m = this.mounted.get(id)
-    if (!this.system.has(id) || !m) return undefined
+    if (!this.system.has(id) || this.drawerIds.has(id) || !m) return undefined
     const content: SystemDeskLayout = deskContent(m.desk.toJSON())
     if (this.activeId === id) this.switchTo(this.returnDeskId)
     this.system.delete(id)
@@ -285,17 +307,23 @@ export class DeskSet {
 
   // ---------- persistence ----------
 
-  /** The queue and the active desk; `systemDesks` holds the declared system desks only (the file's other entries are the caller's to keep). */
-  toJSON(): Pick<Layout, 'desks' | 'activeDesk' | 'systemDesks'> & { deskSeq: number } {
+  /**
+   * The queue and the active desk; `systemDesks` holds the declared system desks only (the file's other entries are the caller's
+   * to keep) and `drawers` the drawers. A drawer is never the saved active desk: the app opens on the desk the person came from.
+   */
+  toJSON(): Pick<Layout, 'desks' | 'activeDesk' | 'systemDesks'> & { deskSeq: number; drawers: Record<string, SystemDeskLayout> } {
     const desks: DeskLayout[] = []
     for (const info of this.row) { const m = this.mounted.get(info.id); if (m) desks.push({ ...m.desk.toJSON(), ...info }) }
     const systemDesks: Layout['systemDesks'] = {}
+    const drawers: Record<string, SystemDeskLayout> = {}
     for (const id of this.system.keys()) {
       const m = this.mounted.get(id)
       if (!m) continue
-      systemDesks[id] = deskContent(m.desk.toJSON())
+      if (this.drawerIds.has(id)) drawers[id] = deskContent(m.desk.toJSON())
+      else systemDesks[id] = deskContent(m.desk.toJSON())
     }
-    return { desks, activeDesk: this.activeId, systemDesks, deskSeq: deskSeqOf(this.row, this.seq) }
+    const activeDesk = this.drawerIds.has(this.activeId) ? this.returnDeskId : this.activeId
+    return { desks, activeDesk, systemDesks, deskSeq: deskSeqOf(this.row, this.seq), drawers }
   }
 
   private disposeAll(): void {
@@ -309,7 +337,7 @@ export class DeskSet {
   load(layout: DeskSetLayout): void {
     this.disposeAll()
     const systemDesks = layout.systemDesks ?? {}
-    this.saved = systemDesks
+    this.saved = { ...systemDesks, ...layout.drawers }
     const file = { desks: layout.desks, activeDesk: layout.activeDesk, systemDesks }
     const seen = new Set<string>()
     for (const d of queueDesks(file)) {

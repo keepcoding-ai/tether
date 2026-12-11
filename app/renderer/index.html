@@ -55,7 +55,7 @@
       </div>
     </div>
     <div id="desk-switch">
-      <button id="btn-drawer" class="seg gav" title="Gaveta" aria-label="Gaveta" aria-haspopup="dialog" aria-controls="drawer"><span class="i" data-icon="lightning"></span><span class="pill-name">Gaveta</span><span id="drawer-badge" class="cnt drawer-badge" hidden></span></button>
+      <button id="btn-drawer" class="seg gav" title="Gaveta" aria-label="Gaveta" aria-pressed="false"><span class="i" data-icon="lightning"></span><span class="pill-name">Gaveta</span><span id="drawer-badge" class="cnt drawer-badge" hidden></span></button>
       <span class="sw-div" aria-hidden="true"></span>
     </div>
     <div class="tb-right">
@@ -114,32 +114,6 @@
     </aside>
     <div id="pads-scrim" hidden></div>
     <div id="pads"></div>
-  </div>
-
-  <div id="drawer" class="drawer" data-open="false" data-empty="false" inert aria-hidden="true">
-    <section class="drawer-card" role="dialog" aria-label="Gaveta">
-      <header class="drawer-bar">
-        <div class="db-left">
-          <button id="drawer-new" class="ib" title="Novo painel na gaveta" aria-label="Novo painel na gaveta"><span class="i" data-icon="plus"></span></button>
-          <button id="drawer-duplicate" class="ib" title="Duplicar painel" aria-label="Duplicar painel"><span class="i" data-icon="copy"></span></button>
-        </div>
-        <div class="db-mid">
-          <button id="drawer-pill" class="seg gav" title="Fechar gaveta (Esc)" aria-label="Fechar gaveta" aria-pressed="true"><span class="i" data-icon="lightning"></span>Gaveta</button>
-        </div>
-        <div class="db-right">
-          <button id="drawer-close" class="ib" title="Fechar a gaveta (Esc)" aria-label="Fechar a gaveta"><span class="i" data-icon="x"></span></button>
-        </div>
-      </header>
-      <div class="drawer-body">
-        <div class="drawer-empty">
-          <div class="de-title">A gaveta está vazia</div>
-          <div class="de-actions">
-            <button id="drawer-empty-new" class="de-btn" type="button"><span class="i" data-icon="plus"></span>Novo painel…<span class="de-kbd"></span></button>
-            <button id="drawer-empty-quick" class="de-btn" type="button"><span class="i" data-icon="terminal-window"></span>Terminal rápido<span class="de-kbd"></span></button>
-          </div>
-        </div>
-      </div>
-    </section>
   </div>
 
   <div id="overlay" hidden>
