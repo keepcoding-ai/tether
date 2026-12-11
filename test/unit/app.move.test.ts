@@ -4,9 +4,10 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  buildTree, fold, groupsOf, matchRange, miniLayout, moveOpOf, summaryOf, visibleRows, zoneAllowed,
+  OPEN_ALL_FRAMES, buildTree, focusedRows, fold, groupsOf, matchRange, miniLayout, moveOpOf, summaryOf, treeScopes, treeStart, visibleRows, zoneAllowed,
   type FrameViewJSON, type MoveSource, type ScopeModel,
 } from '../../app/renderer/move-rules.ts'
+import { paneDropOnDesk } from '../../app/renderer/desk-pane-drop-rules.ts'
 
 /** A dockview frame JSON: `cols` side by side, each a column of groups, each group a list of pane ids. */
 function view(cols: string[][][], titles: Record<string, string> = {}): FrameViewJSON {
@@ -184,5 +185,77 @@ describe('summary', () => {
     assert.equal(summaryOf(t, 'frame', SRC, { scope: 'desk-2', frameId: 'frame-1', zone: 'left' }).zone, 'à esquerda do quadro')
     assert.equal(summaryOf(t, 'frame', SRC, { scope: 'desk-2' }).subject, 'tether › Quadro 1')
     assert.equal(summaryOf(t, 'pane', SRC, { scope: 'desk-2' }).zone, undefined)
+  })
+})
+
+describe('a tab dropped on a desk of the strip', () => {
+  test('the drop asks for "Mover…" with the pane and that desk; nothing without a pane, a desk, or with a dialog open', () => {
+    assert.deepEqual(paneDropOnDesk('src', 'desk-2'), { slotId: 'src', deskId: 'desk-2' })
+    assert.equal(paneDropOnDesk(undefined, 'desk-2'), undefined)
+    assert.equal(paneDropOnDesk('src', undefined), undefined)
+    assert.equal(paneDropOnDesk('src', 'desk-2', true), undefined)
+  })
+
+  test('the dialog opens on that desk alone, expanded, its first frame selected', () => {
+    const t = tree()
+    const ask = paneDropOnDesk('src', 'desk-2')!
+    const start = treeStart(t, SRC, ask.deskId)
+    assert.equal(start.focus, 'desk-2')
+    assert.deepEqual(start.sel, { scope: 'desk-2', frameId: 'frame-1' })
+    assert.deepEqual(treeScopes(t, start.focus).map(s => s.id), ['desk-2'])
+    const rows = focusedRows(t, start.focus!)
+    assert.deepEqual(rows.map(r => r.kind === 'scope' ? [r.scope.id, r.open] : [r.scope.id, r.frame.id]), [['desk-2', true], ['desk-2', 'frame-1']])
+  })
+
+  test('the focused desk shows open even when the full tree has it folded', () => {
+    const rows = focusedRows(tree(), 'desk-1')
+    assert.deepEqual(rows.map(r => r.kind === 'scope' ? r.scope.id : r.frame.id), ['desk-1', 'frame-1', 'frame-2'])
+  })
+
+  test('the source\'s own desk can be the target too', () => {
+    const start = treeStart(tree(), SRC, 'desk-1')
+    assert.equal(start.focus, 'desk-1')
+    assert.deepEqual(start.sel, { scope: 'desk-1', frameId: 'frame-1' })
+  })
+
+  test('an empty desk: the desk itself selected (its edges are the destination)', () => {
+    const start = treeStart(tree(), SRC, 'desk-3')
+    assert.deepEqual(start.sel, { scope: 'desk-3', frameId: undefined })
+    assert.deepEqual(focusedRows(tree(), 'desk-3').map(r => r.kind), ['scope'])
+  })
+
+  test('"Ver todas as mesas": every destination, the list exactly as a menu opens it', () => {
+    const t = tree()
+    const start = treeStart(t, SRC, 'desk-2')
+    const menu = treeStart(t, SRC)
+    assert.deepEqual(treeScopes(t, undefined), t)
+    // A short tree opens fully either way: same rows as the menu's.
+    assert.deepEqual(visibleRows(t, '', new Set(start.open)), visibleRows(t, '', new Set(menu.open)))
+  })
+
+  test('a long tree: the full list opens where the menu does, plus the target desk', () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `f${i}`, view: view([[[`p${i}`]]]) }))
+    const t = buildTree({
+      drawer: { frames: [] },
+      desks: [
+        { id: 'a', name: 'A', color: 'purple', frames: many(OPEN_ALL_FRAMES) },
+        { id: 'b', name: 'B', color: 'blue', frames: many(2) },
+        { id: 'c', name: 'C', color: 'green', frames: many(2) },
+      ],
+      currentDesk: 'a',
+    })
+    const src: MoveSource = { slotId: 'p0', title: 'p0', scope: 'a', frameId: 'f0' }
+    assert.deepEqual(new Set(treeStart(t, src).open), new Set(['a']))
+    assert.deepEqual(new Set(treeStart(t, src, 'c').open), new Set(['a', 'c']))
+  })
+
+  test('a target that is not a desk (the drawer, unknown) opens the usual way', () => {
+    const t = tree()
+    for (const target of ['drawer', 'nope']) {
+      const start = treeStart(t, SRC, target)
+      assert.equal(start.focus, undefined)
+      assert.deepEqual(start.sel, { scope: 'desk-1', frameId: 'frame-1' })
+    }
+    assert.deepEqual(treeScopes(t, 'nope'), t)
   })
 })
