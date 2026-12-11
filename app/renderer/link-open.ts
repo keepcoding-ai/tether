@@ -22,6 +22,8 @@ export interface LinkOrigin {
    * browser, a file in its default program, a folder in the file manager; a pane, channel or note has no outside: nothing).
    */
   how?: LinkHow
+  /** A plain click on text rendered to be read: an address then opens the way the person starred (link-menu-rules.ts plainClickOf). */
+  plain?: boolean
   /**
    * The pane area the link was clicked in (linkElement finds it): `peek` / `view` dock the card over it, small at its top right
    * or large over its desk. Absent (a surface that does not know its pane), the card is the modal one.

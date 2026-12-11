@@ -51,11 +51,17 @@ export function linkGesture(ev: LinkGestureEvent, opts: LinkGestureOptions): Lin
 }
 
 /** The plan of an event on a link: what it asks for and whether the event is taken from the text (preventDefault). */
-export interface LinkEventPlan { act: LinkAct | undefined; take: boolean }
+export interface LinkEventPlan {
+  act: LinkAct | undefined
+  take: boolean
+  /** The click was a plain one on text rendered to be read: an address takes the row the person starred (link-menu-rules.ts plainClickOf). */
+  plain?: true
+}
 
 export function linkEventPlan(ev: LinkGestureEvent, opts: LinkGestureOptions): LinkEventPlan {
   const act = linkGesture(ev, opts)
-  return { act, take: act !== undefined }
+  const plain = act === 'open' && ev.button === 0 && !(opts.mac ? ev.metaKey : ev.ctrlKey)
+  return { act, take: act !== undefined, ...(plain ? { plain: true as const } : {}) }
 }
 
 /** The link key as the person reads it. */

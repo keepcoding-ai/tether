@@ -137,7 +137,9 @@ import { linkKindHandler, registerLinkKind } from './link-kinds.ts'
 import { createLinkify } from './linkify-dom.ts'
 import { cachedPathResolver } from '../shared/text-paths.ts'
 import { bridgeOpener, type LinkMenuAct, setBridgeOpener, setBrowserOpener, setLinkMenuHandler, setLinkMenuRowsProvider, showLinkMenu, tetherBrowserOpener } from './link-menu.ts'
-import { type LinkMenuAction, type LinkMenuFacts, linkCopyText, isPeekClick, linkMenuPlan, peekKey, relativeCopyText } from './link-menu-rules.ts'
+import { type LinkMenuAction, type LinkMenuFacts, type LinkMenuRow, linkCopyText, browserPlacement, isPeekClick, linkMenuPlan, peekKey, plainClickOf, relativeCopyText } from './link-menu-rules.ts'
+import { plainClickPref, setPlainClickPref } from './link-click-pref.ts'
+import { plainClickStars } from './link-menu-star.ts'
 import { type LinkTarget, registeredKindOf } from '../shared/links.ts'
 import { ConfigurationRegistry, readExtensionsSettings, withSetting, writeExtensionsSettings, type ExtensionsSettings, type SettingValue } from '../shared/vscode-configuration-registry.ts'
 import { MenuId, type MenuItem as RegistryMenuItem } from '../shared/vscode-menu-registry.ts'
@@ -5292,6 +5294,13 @@ const emptyHost: EmptyHost = {
  * terminal in the Foco de Mesa), at the line and column the link names.
  */
 function followLink(target: LinkTarget, origin: LinkOrigin): void {
+  // A plain click on an address in text rendered to be read takes the row the person starred in its menu.
+  if (origin.plain === true) {
+    const { plain: _plain, ...rest } = origin
+    const action = plainClickOf(target, linkMenuFacts(target, rest))
+    if (action !== 'follow') { runLinkRow(action, target, rest); return }
+    origin = rest
+  }
   const how = howOf(origin)
   if (how === 'external') { openOutside(target); return }
   // `peek` / `view`: the target's quick view, small or large (link-preview-rules.ts decides which); none, it opens in a tab.
@@ -5308,7 +5317,8 @@ function openLinkInTab(target: LinkTarget, origin: LinkOrigin): void {
     const browser = tetherBrowserOpener()
     if (!browser) { window.tether.openExternal(target.url); return }
     const originPane = origin.slotId ?? currentDesk().activePanel?.id
-    browser.open(target.url, { side: origin.side === true, ...(originPane ? { originPane } : {}) })
+    // "Abrir em guia" opens in this desk (a tab in the group of the pane the link is in); "Abrir ao lado", beside it.
+    browser.open(target.url, { ...browserPlacement(origin.side === true ? 'browser-side' : 'follow'), ...(originPane ? { originPane } : {}) })
     return
   }
   if (target.kind === 'tether') { void followTetherLink(target.url, origin.side === true); return }
@@ -5425,10 +5435,18 @@ function openOutside(target: LinkTarget): void {
 /** The context menu of a link (link-menu-rules.ts has the rows; each one calls the same opener Ctrl+click calls). */
 function linkMenuEntries(target: LinkTarget, origin: LinkOrigin): MenuEntry[] {
   const plan = linkMenuPlan(target, linkMenuFacts(target, origin))
+  // The stars of an address's rows: the row in force filled, the footer naming it; a star moves the default with the menu open.
+  const starred = plan.filter((l): l is LinkMenuRow => typeof l === 'object' && 'action' in l && l.star !== undefined)
+  const stars = starred.length ? plainClickStars(starred.find(r => r.star!.on)?.action ?? 'follow', new Map(starred.map(r => [r.action, r.star!.long])), setPlainClickPref) : undefined
   return plan.map((line): MenuEntry => {
     if (line === 'sep') return SEP
+    if ('heading' in line) return { heading: line.heading }
+    // The footer: a line that acts on nothing; its text follows the star.
+    if ('note' in line) return { id: 'link.plain-click', dynamic: true, icon: 'star' as IconName, label: '', inert: true, trail: stars?.note ?? Object.assign(document.createElement('span'), { textContent: line.note }), run: () => {} }
     const trail = line.hint ? Object.assign(document.createElement('kbd'), { textContent: line.hint }) : undefined
-    return { id: `link.${line.action}`, icon: line.icon as IconName, label: line.label, run: () => runLinkRow(line.action, target, origin), ...(trail ? { trail } : {}) }
+    // The star goes before the label, outside the slot of the menu's own marks (which the pointer swaps for them).
+    const lead = line.star && stars ? stars.star(line) : undefined
+    return { id: `link.${line.action}`, icon: line.icon as IconName, label: line.label, run: () => runLinkRow(line.action, target, origin), ...(trail ? { trail } : {}), ...(lead ? { lead } : {}) }
   })
 }
 
@@ -5440,6 +5458,7 @@ function linkMenuFacts(target: LinkTarget, origin: LinkOrigin): LinkMenuFacts {
     ...(bridgeBrowser ? { bridgeBrowser } : {}),
     ...(target.kind === 'external' && tetherBrowserOpener() ? { tetherBrowser: true } : {}),
     ...(registeredKindOf(target) && linkKindHandler(registeredKindOf(target)!.kind) ? { registered: true } : {}),
+    plainClick: plainClickPref(),
     peekable: linkPreviewOf(target, linkPreviewFacts()) !== undefined, mac: IS_MAC, caseInsensitive: CASE_INSENSITIVE,
     ...(commands.all().some(c => c.id === 'explorer.reveal') ? { explorerRoots: projectFolders.map(f => f.path) } : {}),
     ...(baseDir ? { baseDir } : {}),
@@ -5458,7 +5477,7 @@ function runLinkRow(action: LinkMenuAction, target: LinkTarget, origin: LinkOrig
   if (target.kind === 'external' && action === 'bridge') { bridgeOpener()?.open(target.url); return }
   if (target.kind === 'external' && (action === 'browser' || action === 'browser-side')) {
     const originPane = origin.slotId ?? currentDesk().activePanel?.id
-    tetherBrowserOpener()?.open(target.url, { side: action === 'browser-side', ...(originPane ? { originPane } : {}) })
+    tetherBrowserOpener()?.open(target.url, { ...browserPlacement(action), ...(originPane ? { originPane } : {}) })
     return
   }
   if (target.kind === 'file' && action === 'reveal') { void commands.run('explorer.reveal', 'menu', target.path); return }
@@ -5472,8 +5491,8 @@ function runLinkRow(action: LinkMenuAction, target: LinkTarget, origin: LinkOrig
 
 /** The same rows for a surface with a menu of its own (the note editor's Monaco menu): link-menu.ts linkMenuRows. */
 setLinkMenuRowsProvider((target, origin) => {
-  return linkMenuPlan(target, linkMenuFacts(target, origin)).map((line): LinkMenuAct =>
-    line === 'sep' ? 'sep' : { id: `link.${line.action}`, label: line.label, ...(line.hint ? { hint: line.hint } : {}), run: () => runLinkRow(line.action, target, origin) })
+  return linkMenuPlan(target, linkMenuFacts(target, origin)).filter(line => line === 'sep' || 'action' in line).map((line): LinkMenuAct =>
+    line === 'sep' || !('action' in line) ? 'sep' : { id: `link.${line.action}`, label: line.label, ...(line.hint ? { hint: line.hint } : {}), run: () => runLinkRow(line.action, target, origin) })
 })
 
 function showLinkMenuAt(x: number, y: number, target: LinkTarget, origin: LinkOrigin): void {
