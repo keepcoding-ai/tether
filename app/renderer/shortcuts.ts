@@ -260,6 +260,7 @@ export const DEFAULT_KEYBINDINGS: readonly DefaultEntry[] = [
   { key: 'ctrl+`', command: 'drawer.toggle', literal: true },       // "toggle terminal"
   { key: 'ctrl+shift+g', command: 'drawer.toggle' },                // alias for keyboards where ` is a dead key (ABNT2)
   { key: 'ctrl+shift+`', command: 'drawer.quick-terminal' },        // "new terminal"
+  ...[1, 2, 3, 4].map((n): DefaultEntry => ({ key: `ctrl+k ${n}`, command: `drawer.toggle.${n}` })), // drawer N, by its number (Ctrl+N is desk N)
   // ----- the peek card (peek.ts) -----
   { key: 'ctrl+shift+o', command: 'peek.close' },                   // O of olhar (Ctrl+Shift+E was retired on purpose); everywhere, the card's terminal included (Esc is the agent's there)
   // side bars (F10): VS Code's "toggle primary / secondary side bar". Ctrl+B is a plain Ctrl+letter, so it spares the

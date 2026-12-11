@@ -3,6 +3,7 @@
 // the tests name them); titles are what the palette and the menu show. Add an action here first: the palette,
 // the menu and the chord follow.
 import type { Command } from './commands.ts'
+import { DRAWER_NUMBERS } from '../shared/drawer-settings.ts'
 import type { EmptyOrigin } from '../shared/empty.ts'
 import { DIRECTIONS, DUPLICATE_LABEL, EMPTY_SUFFIX, NEW_EMPTY_DESK_LABEL, NEW_EMPTY_FRAME_LABEL, NEW_FRAME_LABEL, NEW_PANEL_LABEL, NEW_TAB_LABEL, PLACEMENT_LABEL, SPLIT_EMPTY_LABEL, type Direction, type Target } from './create.ts'
 import type { FontSizeCommand } from '../shared/font.ts'
@@ -72,6 +73,8 @@ export interface CommandHost {
   deskActions(): void
   closeDesk(): void
   toggleDrawer(): void
+  /** Opens or closes drawer `n` (1…4), the same toggle as its ⚡. */
+  toggleDrawerNumber(n: number): void
   quickShell(): void
   /** Closes the peek card (peek.ts); the session it shows keeps running. */
   closePeek(): void
@@ -220,7 +223,8 @@ export function appCommands(host: CommandHost): Command[] {
     { id: 'desk.actions', title: 'Mesa atual: renomear, cor, mover…', group: GROUP.desk, icon: 'pencil-simple', run: () => host.deskActions() },
     { id: 'desk.close', title: 'Fechar mesa…', group: GROUP.desk, icon: 'x', when: ctx => ctx.desks > 1, run: () => host.closeDesk() },
     // ----- drawer -----
-    { id: 'drawer.toggle', title: 'Abrir ou fechar a gaveta', group: GROUP.drawer, icon: 'lightning', ignoreRepeat: true, run: () => host.toggleDrawer() },
+    { id: 'drawer.toggle', title: 'Abrir ou fechar a gaveta padrão', group: GROUP.drawer, icon: 'lightning', ignoreRepeat: true, run: () => host.toggleDrawer() },
+    ...DRAWER_NUMBERS.map((n): Command => ({ id: `drawer.toggle.${n}`, title: `Gaveta ${n}: abrir/fechar`, group: GROUP.drawer, icon: 'lightning', ignoreRepeat: true, run: () => host.toggleDrawerNumber(n) })),
     { id: 'drawer.quick-terminal', title: 'Terminal rápido na gaveta', group: GROUP.drawer, icon: 'terminal-window', run: () => host.quickShell() },
     // ----- peek card -----
     // (There is no "Espiar o agente desta guia": the active pane is in view, and a peek at a tab in view only moves the keyboard to it.)

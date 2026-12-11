@@ -12,6 +12,7 @@ import { DEFAULT_OS_NOTIFY, OS_NOTIFY_LEVELS } from './os-notify.ts'
 import { DEFAULT_THEME, THEME_LABEL, THEME_SETTINGS } from './theme.ts'
 import { DEFAULT_SUSPEND, SUSPEND_ENABLED_KEY, SUSPEND_IDLE_KEY, SUSPEND_IDLE_MAX, SUSPEND_IDLE_MIN } from './suspend-settings.ts'
 import { PLAIN_CLICK_CHOICES, PLAIN_CLICK_DEFAULT, PLAIN_CLICK_KEY, PLAIN_CLICK_LABELS } from './link-settings.ts'
+import { DRAWER_COUNT, DRAWER_DEFAULT_KEY, DRAWER_MODE_DEFAULT, DRAWER_MODE_KEY, DRAWER_MODE_LABELS, DRAWER_MODES, DRAWER_NUMBERS, defaultDrawerName, drawerNameKey } from './drawer-settings.ts'
 import { RETENTION_DEFAULT_DAYS, RETENTION_KEY, RETENTION_MAX_DAYS, RETENTION_MIN_DAYS } from './resource-life.ts'
 
 export const CORE_SETTINGS: ConfigurationNode = {
@@ -52,6 +53,17 @@ export const CORE_SETTINGS: ConfigurationNode = {
       type: 'boolean', default: DEFAULT_UI.padsFollowFocus, title: 'Prancheta acompanha o painel/mesa',
       description: 'Fecha ao sair do painel ou mesa e reabre ao voltar.', section: 'Janela', order: 16,
     },
+    [DRAWER_DEFAULT_KEY]: {
+      type: 'integer', default: 1, min: 1, max: DRAWER_COUNT, title: 'Gaveta padrão',
+      description: 'A gaveta que Ctrl+` abre e volta (a estrela no menu das gavetas).', section: 'Gavetas', order: 17,
+    },
+    [DRAWER_MODE_KEY]: {
+      type: 'string', default: DRAWER_MODE_DEFAULT, enum: [...DRAWER_MODES], enumLabels: [...DRAWER_MODE_LABELS],
+      title: 'Gavetas na barra de mesas', description: 'Menu: um raio (a gaveta em uso) e a seta com a lista. Em linha: um raio por gaveta com algo dentro.', section: 'Gavetas', order: 18,
+    },
+    ...Object.fromEntries(DRAWER_NUMBERS.map(n => [drawerNameKey(n), {
+      type: 'string' as const, default: defaultDrawerName(n), title: `Nome da gaveta ${n}`, description: 'Também se renomeia no menu das gavetas.', section: 'Gavetas', order: 18 + n / 10,
+    }])),
     'ui.zoom': {
       type: 'integer', default: DEFAULT_UI.zoom, min: TEXT_SCALE_MIN, max: TEXT_SCALE_MAX, title: 'Zoom da interface (%)',
       description: `A janela inteira cresce ou encolhe, em passos de ${TEXT_SCALE_STEP}%. Vale na hora, sem reiniciar. Atalhos: Ctrl+K Ctrl+= (aumentar), Ctrl+K Ctrl+- (diminuir) e Ctrl+K Ctrl+0 (100%).`, section: 'Texto', order: 5,

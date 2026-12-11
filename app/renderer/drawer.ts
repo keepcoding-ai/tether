@@ -18,16 +18,21 @@ export interface DrawerView {
   readonly mounted: boolean
 }
 
-/** The drawer `id` of a DeskSet, read live: the set remounts its desks on every load. */
-export function drawerView(desks: DeskSet, id: string = DRAWER_DESK_ID): DrawerView {
+/**
+ * The drawer `id` of a DeskSet, read live: the set remounts its desks on every load. `id` may be a function: the window's
+ * "the drawer" is the active one of four (drawers-rules.ts ActiveDrawer), read anew on every access.
+ */
+export function drawerView(desks: DeskSet, id: string | (() => string) = DRAWER_DESK_ID): DrawerView {
+  const idNow = typeof id === 'function' ? id : () => id
   return {
-    id,
+    get id(): string { return idNow() },
     get desk(): Desk {
-      const d = desks.desk(id)
-      if (!d) throw new Error(`drawer ${id} is not mounted`)
+      const at = idNow()
+      const d = desks.desk(at)
+      if (!d) throw new Error(`drawer ${at} is not mounted`)
       return d
     },
-    get isOpen(): boolean { return desks.activeDeskId === id },
-    get mounted(): boolean { return desks.desk(id) !== undefined },
+    get isOpen(): boolean { return desks.activeDeskId === idNow() },
+    get mounted(): boolean { return desks.desk(idNow()) !== undefined },
   }
 }

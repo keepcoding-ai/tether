@@ -134,7 +134,39 @@ body { display: flex; flex-direction: column; }
 .seg .busy-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--ok); opacity: .7; box-shadow: 0 0 0 1.5px color-mix(in srgb, #fff 75%, transparent); }
 .seg.gav { color: var(--fg); padding: 0 11px; }
 .seg.gav .ph { width: 14px; height: 14px; }
-#btn-drawer[aria-pressed="true"], .seg.sys[aria-current="true"] { background: var(--bg-hover); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .25); }
+.drawer-bolt[aria-pressed="true"], .seg.sys[aria-current="true"] { background: var(--bg-hover); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .25); }
+/* The drawers (main.ts renderDrawerButtons): the ⚡ and the arrow side by side, split only by a line; the outline around them
+   shows on hover. --c is the drawer's colour (its number chip; the active drawer's tint in the inline mode). */
+.drawer-split { display: inline-flex; align-items: center; flex: none; border-radius: 999px; transition: box-shadow .12s; }
+.drawer-split:hover, .drawer-split:focus-within { box-shadow: inset 0 0 0 1px var(--border); }
+.drawer-split .seg.gav { position: relative; border-radius: 0; padding: 0 9px; }
+.drawer-split .drawer-bolt:first-child { border-radius: 999px 0 0 999px; }
+.drawer-split .drawer-arrow { width: 17px; padding: 0; justify-content: center; color: var(--fg-dim); border-left: 1px solid var(--border); border-radius: 0 999px 999px 0; }
+.drawer-split .drawer-arrow .ph { width: 11px; height: 11px; }
+.drawer-split .drawer-arrow:hover, .drawer-split .drawer-arrow[aria-expanded="true"] { color: var(--fg); background: var(--bg-hover); }
+.drawer-bolt.tinted { background: color-mix(in srgb, var(--c, var(--accent)) 22%, transparent); }
+.drawer-bolt .sel { position: absolute; right: 2px; bottom: 1px; min-width: 9px; height: 10px; padding: 0 1px; border-radius: 3px; background: var(--c, var(--fg-dim)); color: var(--bg); font-size: 8px; font-weight: 700; line-height: 10px; text-align: center; pointer-events: none; }
+.drawer-bolt .drawer-badge { position: absolute; top: -4px; right: -4px; }
+/* The drawers' menu: each row's colour dot, its keys and buttons on the right, the editors that replace the label. */
+#ctx-menu .drawer-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--c, var(--fg-dim)); }
+#ctx-menu .drawer-trail { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding-left: 14px; }
+#ctx-menu .drawer-trail[hidden] { display: none; }
+#ctx-menu .drawer-trail kbd { font-size: 11px; white-space: nowrap; }
+#ctx-menu .drawer-ib { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); cursor: pointer; }
+#ctx-menu .drawer-ib:hover { background: var(--bg-hover); color: var(--fg); }
+#ctx-menu .drawer-ib[aria-disabled="true"] { opacity: .35; cursor: not-allowed; }
+#ctx-menu .drawer-ib[aria-disabled="true"]:hover { background: none; color: var(--fg-dim); }
+#ctx-menu .drawer-ib .ph { width: 14px; height: 14px; }
+#ctx-menu .drawer-star.on { color: var(--x-alert); }
+#ctx-menu .drawer-acts { display: inline-flex; opacity: .55; }
+#ctx-menu li:hover .drawer-acts, #ctx-menu li:focus .drawer-acts { opacity: 1; }
+#ctx-menu .drawer-open { font-size: 11px; color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent); border-radius: 999px; padding: 0 6px; }
+#ctx-menu .drawer-rename { flex: 1; min-width: 140px; font: inherit; color: var(--fg); background: var(--bg-2); border: 1px solid var(--accent); border-radius: 6px; padding: 2px 6px; outline: none; }
+#ctx-menu .drawer-keybox { flex: 1; min-width: 220px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px; border: 1px dashed var(--accent); border-radius: 6px; color: var(--fg); font-size: 12.5px; outline: none; }
+#ctx-menu .drawer-keybox small { color: var(--fg-dim); }
+#ctx-menu .drawer-keybox.bad { border-color: var(--x-alert); }
+#ctx-menu .drawer-keybox.warn { border-style: solid; border-color: var(--x-alert); }
+#ctx-menu .drawer-keybox button { font: inherit; font-size: 12px; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg); cursor: pointer; }
 #desk-switch .sw-div { width: 1px; height: 16px; margin: 0 3px; background: var(--border); flex: none; }
 .seg.desk-more { position: relative; color: var(--fg-dim); font-weight: 600; padding: 0 10px; }
 .seg.desk-more:hover { color: var(--fg); }
