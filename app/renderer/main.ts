@@ -46,7 +46,7 @@ import { DEFAULT_UI, DIM_LEVELS, stepTextScale, TEXT_SCALE_DEFAULT, type UiSetti
 import { cycleDesk, deskAt, neighbourDesk } from './desks.ts'
 import { askDialog, dialogOpen } from './dialog.ts'
 import { drawerView, type DrawerView } from './drawer.ts'
-import { ActiveDrawer, drawerIdOf, drawerNumberOf, isEmptyDrawer, judgeDrawerKey, ownKeysOf, stripBolts, withDrawerKey, drawerToggleCommand } from './drawers-rules.ts'
+import { ActiveDrawer, drawerKeyEdit, KEYS_EXTENSION_ID, writeDrawerKeys, drawerIdOf, drawerNumberOf, isEmptyDrawer, judgeDrawerKey, ownKeysOf, stripBolts, withDrawerKey, drawerToggleCommand } from './drawers-rules.ts'
 import { createDrawerPrefs, type DrawerPrefsStore } from './drawer-prefs.ts'
 import { DRAWER_MODE_LABELS, DRAWER_MODES, DRAWER_NAME_MAX, type DrawerMode } from '../shared/drawer-settings.ts'
 import { FramesPad } from './frames-pad.ts'
@@ -2204,13 +2204,23 @@ function keyDefaults(): Keybinding[] {
   return mergeKeybindings([], new Set(commands.all().map(c => c.id))).bindings
 }
 
-/** A drawer's own key, `keys` null removes it: in force now and written to keybindings.json the way the shortcuts screen writes it. */
-function setDrawerOwnKey(command: string, keys: Chord[] | null): void {
-  const next = withDrawerKey(keyTable().bindings, keyDefaults(), command, keys)
+/** The extension that writes keybindings.json is on in this window. */
+const keysExtensionOn = (): boolean => rendererActivation.active.includes(KEYS_EXTENSION_ID)
+
+/**
+ * A drawer's own key, `keys` null removes it: in force now and written to keybindings.json the way the shortcuts screen writes
+ * it. A write that fails (the extension off, an error) is told on screen and the table goes back to what it was.
+ */
+function setDrawerOwnKey(command: string, keys: Chord[] | null, drawerName: string): void {
+  const before = [...keyTable().bindings]
+  const next = withDrawerKey(before, keyDefaults(), command, keys)
   applyKeybindings(next)
-  void uiIpc<{ invoke: { write: (text: string) => { ok: true } | { ok: false; message: string } } }>('keybindings-screen', window.tether.ext)
-    .invoke('write', formatKeybindingsFile(overridesFor(next)))
-    .then(r => { if (!r.ok) console.error(`keybindings.json: ${r.message}`) }, err => { console.error('keybindings.json', err) })
+  const ipc = keysExtensionOn() ? uiIpc<{ invoke: { write: (text: string) => { ok: true } | { ok: false; message: string } } }>(KEYS_EXTENSION_ID, window.tether.ext) : undefined
+  void writeDrawerKeys(drawerName, formatKeybindingsFile(overridesFor(next)), ipc ? text => ipc.invoke('write', text) : undefined).then(failure => {
+    if (!failure) return
+    applyKeybindings(before)
+    showToast({ text: failure, ms: 8000 })
+  })
 }
 
 /** The menu's element that keeps a drawer's keys and buttons on the right of its row. */
@@ -2234,11 +2244,19 @@ function drawerRowTrail(id: string, n: number, open: boolean, reopen: () => void
   kbd(shortcutHint(command))
   if (isDefault) kbd(shortcutHint('drawer.toggle'))
   for (const b of ownKeysOf(keyTable().bindings, keyDefaults(), command)) kbd(keysLabel(b.keys))
+  // With the extension that writes keybindings.json off, the button stays, disabled, and says why.
+  const keyEdit = drawerKeyEdit(keysExtensionOn())
   const acts = document.createElement('span'); acts.className = 'drawer-acts'
   acts.append(
     button('drawer-rename-btn', 'pencil-simple', `Renomear ${deskName(id)}`, row => startDrawerRename(row, n, reopen)),
-    button('drawer-key-btn', 'keyboard', `Editar atalho de ${deskName(id)}`, row => startDrawerKey(row, n, reopen)),
+    button('drawer-key-btn', 'keyboard', `Editar atalho de ${deskName(id)}`, row => { if (!keyEdit.disabled) startDrawerKey(row, n, reopen) }),
   )
+  if (keyEdit.disabled) {
+    const kb = acts.querySelector<HTMLElement>('.drawer-key-btn')!
+    kb.setAttribute('aria-disabled', 'true')
+    kb.title = keyEdit.hint!
+    kb.setAttribute('aria-label', keyEdit.hint!)
+  }
   trail.append(acts)
   return trail
 }
@@ -2281,6 +2299,7 @@ function startDrawerRename(row: HTMLElement, n: number, reopen: () => void): voi
  */
 function startDrawerKey(row: HTMLElement, n: number, reopen: () => void): void {
   const command = drawerToggleCommand(n)
+  const name = deskName(drawerIdOf(n))
   // .kb-live: the key dispatcher leaves every key to it (main.ts setupUi), as it does for the shortcuts screen's box.
   const box = document.createElement('span'); box.className = 'drawer-keybox kb-live ctx-own-keys'; box.tabIndex = 0
   box.setAttribute('role', 'status')
@@ -2291,17 +2310,17 @@ function startDrawerKey(row: HTMLElement, n: number, reopen: () => void): void {
     ev.preventDefault(); ev.stopPropagation()
     if (isModifierOnly(ev.code)) return
     if (ev.key === 'Escape') { reopen(); return }
-    if ((ev.key === 'Backspace' || ev.key === 'Delete') && !ev.ctrlKey && !ev.altKey) { setDrawerOwnKey(command, null); reopen(); return }
+    if ((ev.key === 'Backspace' || ev.key === 'Delete') && !ev.ctrlKey && !ev.altKey) { setDrawerOwnKey(command, null, name); reopen(); return }
     const verdict = judgeDrawerKey(chordOfEvent(ev), keyTable().bindings, command)
     if (verdict.kind === 'needs-modifier') { say('Use Ctrl ou Alt junto: uma tecla solta escreveria no terminal. <small>Esc cancela</small>', 'bad'); return }
     if (verdict.kind === 'prefix') { say('Ctrl+K é o prefixo dos atalhos de duas teclas. Escolha outra. <small>Esc cancela</small>', 'bad'); return }
-    if (verdict.kind === 'ok') { setDrawerOwnKey(command, verdict.keys); reopen(); return }
+    if (verdict.kind === 'ok') { setDrawerOwnKey(command, verdict.keys, name); reopen(); return }
     const titles = verdict.commands.map(c => commands.get(c)?.title ?? c)
     say(`<b>${escapeHtml(keysLabel(verdict.keys))}</b> já é de «${escapeHtml(titles[0]!)}»${titles.length > 1 ? ` e mais ${titles.length - 1}` : ''}. Usar aqui tira dela. `, 'warn')
     const use = document.createElement('button'); use.type = 'button'; use.className = 'drawer-steal'; use.textContent = 'Usar mesmo assim'
     const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'drawer-cancel'; cancel.textContent = 'Cancelar'
     for (const b of [use, cancel]) b.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation() })
-    use.addEventListener('click', e => { e.stopPropagation(); setDrawerOwnKey(command, verdict.keys); reopen() })
+    use.addEventListener('click', e => { e.stopPropagation(); setDrawerOwnKey(command, verdict.keys, name); reopen() })
     cancel.addEventListener('click', e => { e.stopPropagation(); reopen() })
     box.append(use, cancel)
   })

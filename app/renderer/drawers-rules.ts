@@ -130,3 +130,41 @@ export function withDrawerKey(table: readonly Keybinding[], defaults: readonly K
 export function ownKeysText(table: readonly Keybinding[], defaults: readonly Keybinding[], command: string): string {
   return ownKeysOf(table, defaults, command).map(b => formatKeys(b.keys)).join(',')
 }
+
+// ---------- writing the own key ----------
+// keybindings.json is written by the shortcuts screen's extension (keybindings-screen); the core reaches its `write` channel.
+// With that extension off the menu's "Editar atalho" is disabled and says why; a failed write is told to the person (cause,
+// what, next step) and the table goes back to what it was.
+
+/** The extension that writes keybindings.json, and its name as the Extensões screen shows it. */
+export const KEYS_EXTENSION_ID = 'keybindings-screen'
+export const KEYS_EXTENSION_NAME = 'Atalhos de teclado'
+
+/** The menu's "Editar atalho" button: disabled, with the reason, while the extension is off. */
+export function drawerKeyEdit(extensionOn: boolean): { disabled: boolean; hint?: string } {
+  return extensionOn ? { disabled: false } : { disabled: true, hint: `Editar atalho: a extensão ${KEYS_EXTENSION_NAME} está desligada. Ligue-a em Extensões para gravar o atalho.` }
+}
+
+/** Why writing the own key failed: the extension is off, or its write answered an error (or threw). */
+export type KeyWriteFailure = { kind: 'off' } | { kind: 'error'; message: string }
+
+/** The notice of a failed write, for the person: the cause, the drawer, the next step. */
+export function drawerKeyFailureText(drawerName: string, failure: KeyWriteFailure): string {
+  return failure.kind === 'off'
+    ? `Não deu para gravar o atalho da ${drawerName}: a extensão ${KEYS_EXTENSION_NAME} está desligada. Ligue-a em Extensões e tente de novo.`
+    : `Não deu para gravar o atalho da ${drawerName}: o keybindings.json não foi escrito (${failure.message}). Confira o arquivo em ${KEYS_EXTENSION_NAME} e tente de novo.`
+}
+
+/**
+ * Writes the file's text through the extension; resolves with the notice to show when it failed (undefined: written).
+ * `write` absent = the extension is off.
+ */
+export async function writeDrawerKeys(drawerName: string, text: string, write: ((text: string) => Promise<{ ok: true } | { ok: false; message: string }>) | undefined): Promise<string | undefined> {
+  if (!write) return drawerKeyFailureText(drawerName, { kind: 'off' })
+  try {
+    const r = await write(text)
+    return r.ok ? undefined : drawerKeyFailureText(drawerName, { kind: 'error', message: r.message })
+  } catch (err) {
+    return drawerKeyFailureText(drawerName, { kind: 'error', message: err instanceof Error ? err.message : String(err) })
+  }
+}
