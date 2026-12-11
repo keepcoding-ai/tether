@@ -363,7 +363,7 @@ function fakeSettings(): Parameters<typeof createDrawerPrefs>[0] & { values: Rec
   const listeners = new Set<(keys: string[]) => void>()
   return {
     values, writes,
-    changed: keys => { for (const l of listeners) l(keys) },
+    changed: (keys: string[]) => { for (const l of listeners) l(keys) },
     settingsList: async () => ({ entries: Object.entries(values).map(([key, value]) => ({ key, value })) }) as never,
     settingsSet: async (k: string, v: unknown) => { values[k] = v; writes.push([k, v]); return { ok: true } as never },
     onSettingsChanged: (l: (keys: string[]) => void) => { listeners.add(l); return () => { listeners.delete(l) } },
