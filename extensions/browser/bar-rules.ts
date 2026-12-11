@@ -67,6 +67,19 @@ export interface TabView {
   nav: boolean
 }
 
+/** The bar's "Visualizar" button (⤢, the icon of the link menu's "Visualizar") and the double click on the bar's background open the tab in the quick view's large card. */
+export const QUICKVIEW_TITLE = 'Visualizar esta guia grande (Esc fecha)'
+
+/**
+ * Whether a gesture on the bar opens the tab's quick view. The button always does (hidden in the card itself); the double click
+ * only on the bar's own background: not on a control (pill, navigation, ⓘ, actions: they act as before), not on the address
+ * (a double click there still selects a word) and never inside the card, where the big bar is the same bar and opens nothing.
+ */
+export function barOpensQuickview(i: { gesture: 'button' | 'dblclick'; onControl: boolean; inAddress: boolean; inCard: boolean }): boolean {
+  if (i.inCard) return false
+  return i.gesture === 'button' || (!i.onControl && !i.inAddress)
+}
+
 /** The facts behind the address's ⓘ, in the popover's order; the ⓘ carries a dot while the list is not empty. */
 export function tabFacts(f: { cookies: number; persistentLogins: boolean; debug: boolean; addressLost: boolean }): TabFactId[] {
   const out: TabFactId[] = []

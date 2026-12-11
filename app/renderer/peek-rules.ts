@@ -375,11 +375,13 @@ export interface PaneRouteInput {
   slot?: Pick<SlotState, 'status'> | undefined
   /** The type's lending plan (pane-loan-rules.ts paneLendPlan). */
   plan: LendPlan
+  /** The caller asks for the tab to be lent even in view (a browser tab's bar opens its own quick view). */
+  lendVisible?: boolean | undefined
 }
 
 export function paneRoute(i: PaneRouteInput): PaneRoute {
   if (!i.hasTab) return peekRoute(i.slot, false) === 'card' ? 'slot' : 'none'
-  if (i.inView) return 'reveal'
+  if (i.inView && !i.lendVisible) return 'reveal'
   return i.plan === 'none' ? 'refuse' : 'lend'
 }
 

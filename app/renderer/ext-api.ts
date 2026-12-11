@@ -200,6 +200,8 @@ export interface PeekPaneRequest {
   focus?: boolean
   /** Docked only: the area the card may grow to ("Ampliar") and be dragged within, and what the host allows now (quick-card-rules.ts). */
   quick?: QuickFrame
+  /** The tab is lent to the card even while it is in view (the page moves alive, unreloaded, and goes back to its place and size on close); default: a tab in view only gets revealed. */
+  lendVisible?: boolean
 }
 
 /**

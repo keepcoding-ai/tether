@@ -2213,7 +2213,7 @@ function peek(slotId: string, from?: HTMLElement): void {
 function peekPane(paneId: string, opts: PeekPaneOptions = {}): void {
   if (!peekCard) return
   const tab = findPanel(paneId)
-  const route = paneRoute({ hasTab: !!tab, inView: !!tab && tabInView(tabPlaceOf(paneId, tab)), slot: slots.get(paneId), plan: paneLendPlan(liveTypeOf(paneTypes, paneId)) })
+  const route = paneRoute({ hasTab: !!tab, inView: !!tab && tabInView(tabPlaceOf(paneId, tab)), slot: slots.get(paneId), plan: paneLendPlan(liveTypeOf(paneTypes, paneId)), ...(opts.lendVisible ? { lendVisible: true } : {}) })
   if (route === 'none') return
   if (route === 'slot') { peek(paneId, opts.from); return }
   if (route === 'reveal') { peekCard.close({ restoreFocus: false }); revealPane(paneId); return }
@@ -6983,7 +6983,7 @@ function activateRendererExtensions(): void {
         },
         // An agent with a tab opens the quick view's card of that tab; one with none, its own card.
         peek: slotId => { if (findPanel(slotId)) peekPane(slotId); else peek(slotId) },
-        peekPane: (paneId, opts) => peekPane(paneId, { ...(opts?.over ? { over: opts.over } : {}), ...(opts?.over && opts.quick ? { quick: opts.quick } : {}), ...(opts?.focus === false ? { focus: false } : {}) }),
+        peekPane: (paneId, opts) => peekPane(paneId, { ...(opts?.over ? { over: opts.over } : {}), ...(opts?.over && opts.quick ? { quick: opts.quick } : {}), ...(opts?.focus === false ? { focus: false } : {}), ...(opts?.lendVisible ? { lendVisible: true } : {}) }),
         peekScreen: typeId => peekScreen(typeId),
         peekNew: (typeId, spec) => peekNew(typeId, spec),
         peekedScreen: () => peekCard?.screenId,

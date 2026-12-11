@@ -141,6 +141,8 @@ export interface PeekPaneOptions {
   from?: HTMLElement | undefined
   /** Docked only: the area of "Ampliar" and of a drag, and what the host allows (quick-card-rules.ts). Without it the docked card neither grows nor moves. */
   quick?: QuickFrame | undefined
+  /** main.ts peekPane: lend the tab even in view (peek-rules.ts paneRoute). */
+  lendVisible?: boolean | undefined
 }
 
 const NO_ABILITIES: QuickAbilities = { expand: false, move: false }
@@ -448,9 +450,16 @@ export class PeekCard {
   /** What is on top for the slot-and-screen rules (a pane stacks nothing: it is closed before a slot or a screen opens). */
   private get top(): PeekTop { const k = this.current?.kind; return k === 'slot' || k === 'screen' ? k : 'none' }
 
+  /**
+   * A tab lent from its own bar (`lendVisible`: the browser's quick view) answers to Esc in its content too: the page is a native
+   * surface the renderer never hears, and what it does hear there (the bar's buttons, the card's own focus) has nothing to keep Esc for.
+   */
+  private contentEsc = false
+  private contentEscCloses(): boolean { return this.contentEsc && this.current?.kind === 'pane' }
+
   /** Whether an Esc at `target` closes the card (peek-rules.ts quickEscCloses): never in the content; docked, only on the card and the row that opened it. */
   escClosesAt(target: Node | null): boolean {
-    const at: QuickEscPlace = this.inContent(target) ? 'content'
+    const at: QuickEscPlace = this.inContent(target) && !this.contentEscCloses() ? 'content'
       : target && this.card.contains(target) ? 'chrome'
       : target && this.opener && target === this.opener ? 'opener'
       : 'outside'
@@ -488,6 +497,7 @@ export class PeekCard {
       if (this.opener) this.returnTo = this.opener
     }
     // Another pane in the card: back in its place (a drag never carries over); a large card stays large, a new opening is docked.
+    this.contentEsc = opts.lendVisible === true
     const size = sizeOnShow(this.size, opening)
     this.resetPlace()
     this.size = size
@@ -643,7 +653,7 @@ export class PeekCard {
 
   /** Esc where it closes the card (escClosesAt): the large docked card reduces, anything else closes (quick-card-rules.ts quickEscAction). */
   escape(target: Node | null): void {
-    const at: QuickEscPlace = this.inContent(target) ? 'content'
+    const at: QuickEscPlace = this.inContent(target) && !this.contentEscCloses() ? 'content'
       : target && this.card.contains(target) ? 'chrome'
       : target && this.opener && target === this.opener ? 'opener'
       : 'outside'
