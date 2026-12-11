@@ -175,6 +175,45 @@ describe('seal: the entities', () => {
   })
 })
 
+describe('seal: args of profiles and slots', () => {
+  const ARGS = ['--mcp-config', 'https://mcp.example.test/sse?token=args-secret-42']
+
+  test('(c) non-empty args go sealed whole and come back; empty args stay as they are', () => {
+    const ring = ringOf(newKey())
+    for (const [collection, entity] of [['profiles', { id: 'p1', name: 'P', agent: 'claude', args: ARGS }], ['slots', { slotId: 's1', agent: 'claude', args: ARGS, createdAt: 'x' }]] as const) {
+      assert.deepEqual(findClear(collection, entity), ['/args'])
+      const out = sealEntity(collection, entity, ring) as Record<string, unknown>
+      assert.ok(isSealed(out.args))
+      assert.ok(!JSON.stringify(out).includes('args-secret'))
+      assert.deepEqual(findClear(collection, out), [])
+      assert.deepEqual(openEntity(collection, 'x', out, ring), { value: entity, locked: [] })
+      assert.deepEqual(sealEntity(collection, entity, ring, out), out, 'unchanged: same ciphertext')
+      const empty = { ...entity, args: [] }
+      assert.deepEqual(sealEntity(collection, empty, undefined), empty)
+    }
+  })
+
+  test('(c) without the key the args are left out and reported; a tampered one is bad', () => {
+    const ring = ringOf(newKey())
+    const out = sealEntity('profiles', { id: 'p1', name: 'P', agent: 'claude', args: ARGS }, ring) as Record<string, unknown>
+    assert.deepEqual(openEntity('profiles', 'p1', out, undefined), { value: { id: 'p1', name: 'P', agent: 'claude' }, locked: [{ path: 'profiles/p1/args', reason: 'no-key' }] })
+    const blob = Buffer.from((out.args as string).slice(7), 'base64url')
+    blob[blob.length - 1] = blob[blob.length - 1]! ^ 0x01
+    const bad = { ...out, args: `enc:v1:${blob.toString('base64url')}` }
+    assert.deepEqual(openEntity('profiles', 'p1', bad, ring).locked, [{ path: 'profiles/p1/args', reason: 'bad' }])
+  })
+
+  test('(b) the guard refuses args in clear', () => {
+    const findings = checkFiles([
+      { file: 'profiles/p1.json', text: JSON.stringify({ id: 'p1', args: ARGS }) },
+      { file: 'slots/s1.json', text: JSON.stringify({ slotId: 's1', args: ARGS }) },
+      { file: 'slots/s2.json', text: JSON.stringify({ slotId: 's2', args: [] }) },
+    ])
+    assert.deepEqual(findings, [{ file: 'profiles/p1.json', field: '/args' }, { file: 'slots/s1.json', field: '/args' }])
+    assert.ok(!guardMessage(findings).includes('args-secret'))
+  })
+})
+
 describe('seal: the guard', () => {
   test('(b) a sealed field in clear is refused with file and field, never the value', () => {
     const ring = ringOf(newKey())

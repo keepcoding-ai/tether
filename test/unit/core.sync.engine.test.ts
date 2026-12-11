@@ -149,7 +149,10 @@ function emptyWork(): Working {
   return { profiles: [], layout: { v: 4, desks: [], activeDesk: '' }, slots: [], settings: { theme: 'dark' }, keybindings: undefined }
 }
 
-function machine(name: string, makeProvider: (dir: string) => SyncProvider, work: Working = emptyWork(), keys?: KeyStore): Machine {
+/** The key every machine of a test shares unless the test gives its own store (paired machines). */
+const PAIRED: KeyRing = { keys: [newKey()] }
+
+function machine(name: string, makeProvider: (dir: string) => SyncProvider, work: Working = emptyWork(), keys: KeyStore = memoryKeyStore(PAIRED)): Machine {
   const base = join(root, `${name}-${++seq}`)
   const m = {
     name,
@@ -167,7 +170,7 @@ function machine(name: string, makeProvider: (dir: string) => SyncProvider, work
     dir: m.dir,
     home: m.home,
     provider: m.provider,
-    ...(keys ? { keys } : {}),
+    keys,
     opts: { homedir: m.user, newUid: () => `${name}${++n}` },
     ports: {
       async read() { m.reads++; return structuredClone(m.work) },
@@ -612,7 +615,7 @@ describe('sync engine: sealed fields', () => {
     assert.equal(paneOf(c, 'w1').params.url, undefined)
     assert.equal(paneOf(c, 'w1').params.title, LOCKED_NOTE)
     assert.equal(paneOf(c, 'w1').title, LOCKED_NOTE)
-    assert.deepEqual(rc.locked.map((l) => `${l.reason} ${l.path}`), [
+    assert.deepEqual(rc.locked.filter((l) => l.path.startsWith('desks/')).map((l) => `${l.reason} ${l.path}`), [
       'no-key desks/a1/frames/views/f1/panels/w1/params/url',
       'no-key desks/a1/frames/views/f1/panels/w1/params/title',
       'no-key desks/a1/frames/views/f1/panels/w1/title',
@@ -653,10 +656,10 @@ describe('sync engine: sealed fields', () => {
     const a = machine('a', (d) => fakeProvider(d, remote), emptyWork(), keys)
     seedTabs(a)
     const r = await a.engine.connect()
-    assert.deepEqual(r.held, ['desks/a1'])
+    assert.deepEqual(r.held, ['desks/a1', 'profiles/main']) // the profile's args go sealed too
     assert.match(r.warnings.join('\n'), /ficaram nesta máquina: o cofre do sistema não respondeu/)
     assert.equal(remote.files.has('desks/a1.json'), false)
-    assert.ok(remote.files.has('profiles/main.json') && remote.files.has('layout/order.json'))
+    assert.ok(remote.files.has('settings/settings.json') && remote.files.has('layout/order.json'))
     assert.ok(![...remote.files.values()].some((t) => t.includes('magic-link')))
     await a.engine.sync() // still broken: still held, never marked as sent
     assert.equal(remote.files.has('desks/a1.json'), false)
@@ -682,5 +685,53 @@ describe('sync engine: sealed fields', () => {
     assert.deepEqual(r.written, ['desks/a1'])
     const text = readFileSync(file, 'utf8')
     assert.ok(!text.includes('magic-link') && text.includes('enc:v1:'))
+  })
+})
+
+describe('sync engine: sealed args of profiles and slots', () => {
+  const TOKEN_ARGS = ['--mcp-config', 'https://mcp.example.test/sse?token=args-secret-42']
+
+  test('(c) profile and slot args reach the remote only sealed; a machine with the key gets them back; nothing new rewrites nothing', async () => {
+    const remote = newRemote()
+    const ring: KeyRing = { keys: [newKey()] }
+    const a = machine('a', (d) => fakeProvider(d, remote), emptyWork(), memoryKeyStore(ring))
+    const b = machine('b', (d) => fakeProvider(d, remote), emptyWork(), memoryKeyStore(ring))
+    seedA(a)
+    a.work.profiles[0]!.args = [...TOKEN_ARGS]
+    a.work.slots[0]!.args = [...TOKEN_ARGS]
+    await a.engine.connect()
+    const prof = JSON.parse(remote.files.get('profiles/main.json')!)
+    const slotDoc = JSON.parse(remote.files.get('slots/s1.json')!)
+    assert.ok(prof.args.startsWith('enc:v1:') && slotDoc.args.startsWith('enc:v1:'))
+    assert.equal(prof.name, 'MAIN', 'the rest stays readable')
+    assert.ok(![...remote.files.values()].some((t) => t.includes('args-secret') || t.includes('mcp.example')))
+    await b.engine.connect()
+    assert.deepEqual(b.work.profiles.find((p) => p.id === 'main')!.args, TOKEN_ARGS)
+    assert.deepEqual(b.work.slots.find((m) => m.slotId === 's1')!.args, TOKEN_ARGS)
+    const files = new Map(remote.files)
+    const again = await a.engine.sync()
+    assert.deepEqual(again.written, [])
+    assert.deepEqual(remote.files, files)
+  })
+
+  test('(c) without the key: a profile or slot it does not have stays out; one it has keeps its own args; the folder copy is untouched; the rest syncs', async () => {
+    const remote = newRemote()
+    const a = machine('a', (d) => fakeProvider(d, remote), emptyWork(), memoryKeyStore({ keys: [newKey()] }))
+    const c = machine('c', (d) => fakeProvider(d, remote), emptyWork(), memoryKeyStore({ keys: [newKey()] }))
+    seedA(a)
+    a.work.profiles = [{ ...profile('main', at(a, 'work')), args: [...TOKEN_ARGS] }, { ...profile('shared'), args: [...TOKEN_ARGS] }]
+    a.work.slots[0]!.args = [...TOKEN_ARGS]
+    await a.engine.connect()
+    c.work.profiles = [{ ...profile('shared'), args: ['--mine'] }]
+    const files = new Map(remote.files)
+    const rc = await c.engine.connect()
+    assert.deepEqual(c.work.profiles.map((p) => `${p.id} ${p.args.join(' ')}`), ['shared --mine'])
+    assert.equal(c.work.slots.some((m) => m.slotId === 's1'), false, 'the slot waits for the key')
+    assert.deepEqual(deskNames(c), ['Mesa A'])
+    assert.deepEqual(rc.locked.map((l) => `${l.reason} ${l.path}`).sort(), [
+      'no-key profiles/main/args', 'no-key profiles/shared/args', 'no-key slots/s1/args',
+    ])
+    await c.engine.sync()
+    for (const k of ['profiles/main.json', 'profiles/shared.json', 'slots/s1.json']) assert.equal(remote.files.get(k), files.get(k), k)
   })
 })
