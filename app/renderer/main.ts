@@ -78,6 +78,7 @@ import { endedLabel, type SearchTab } from './session-search-rules.ts'
 import { sessionStateOf } from '../../src/daemon/sessions-vocab.ts'
 import { setupSessionSearch, type SessionSearch } from './session-search.ts'
 import { ICON_NAMES, icon, KIND_ICON, type IconName } from './icons.ts'
+import { emptyDeskView, renderEmptyDeskView } from './empty-desk-view.ts'
 import { popupEscCloses, type PopupEscInput } from './special-desk-rules.ts'
 import { bindChosenHue, hueOf } from './agent-hue.ts'
 import { BRAND } from '../shared/brand.ts'
@@ -752,9 +753,9 @@ function deskHost(scope: 'desk' | FramesPad = 'desk', deskId?: () => string): De
         // A system desk whose extension drew its own empty state shows that instead of the generic text.
         const own = scope === 'desk' && deskId ? systemDeskEmpty.get(deskId())?.() : undefined
         if (own) return { element: own, init: () => {} }
-        const el = document.createElement('div')
-        el.className = 'watermark'
-        el.innerHTML = `<p>Nenhum painel aberto.</p><p>${kbdHtml(shortcutHint('pane.new-tab'))} ou "+ ${NEW_PANEL_LABEL}" para abrir um terminal.</p>`
+        const id = scope === 'desk' && deskId ? deskId() : undefined
+        const view = emptyDeskView({ isDrawer: !!id && desks.isDrawer(id), ...(id && systemIcons.get(id) ? { systemIcon: systemIcons.get(id)! } : {}) }, shortcutHint('pane.new-tab'))
+        const el = renderEmptyDeskView(view, command => { void commands.run(command, 'menu') })
         return { element: el, init: () => {} }
       },
     }),
@@ -978,11 +979,6 @@ function padCoreItems(id: string): (MenuItem | typeof SEP)[] {
   ]
   if (bars.isMoved(id)) items.push({ id: 'pad.reset-location', icon: 'arrow-counter-clockwise', label: `Restaurar posição padrão (barra ${SIDE_LABEL[pad.defaultSide]})`, run: () => bars.restore(id) })
   return items
-}
-
-/** "Ctrl+N (pane.new-tab)" as <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>. */
-function kbdHtml(hint: string): string {
-  return hint.split('+').map(k => `<kbd>${k}</kbd>`).join('+')
 }
 
 // ---------- projects (F8): the window's workspace folders (app/renderer/workspace.ts holds the rules) ----------
@@ -1497,7 +1493,7 @@ function toggleTargets(): PillTarget[] {
 
 /**
  * A desk outside the queue to the front (a system desk, the drawer); already the visible one, the keyboard goes to its active
- * pane. An empty drawer opens a shell: Ctrl+` and you are typing.
+ * pane. An empty drawer shows the "Nenhum painel aberto" placeholder; a terminal is born only by the person's act.
  */
 function enterSystemDesk(id: string): void {
   if (desks.activeDeskId === id) focusActivePane()
@@ -1505,7 +1501,6 @@ function enterSystemDesk(id: string): void {
     if (desks.isDrawer(id)) drawerFrom = desks.activePanel?.id
     desks.switchTo(id)
   }
-  if (desks.isDrawer(id) && (desks.desk(id)?.panels.length ?? 1) === 0) void quickShell()
 }
 
 function placeNow(): Place {
