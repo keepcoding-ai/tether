@@ -182,7 +182,7 @@ describe('the drawer saved by the popup reads as the drawer desk, with nothing l
     const raw = JSON.parse(JSON.stringify(oldFile())) as unknown
     const { layout } = migrateLayout(raw)!
     const drawers = drawerDesksOf(layout)
-    assert.deepEqual(Object.keys(drawers), [DRAWER_DESK_ID])
+    assert.deepEqual(Object.keys(drawers), [DRAWER_DESK_ID, 'drawer-2', 'drawer-3', 'drawer-4'], 'four drawers: the old one is the first')
     assert.deepEqual(drawers[DRAWER_DESK_ID], (raw as Layout).drawer, 'the same frames, panes and active frame')
     assert.ok(isDrawerDeskId(DRAWER_DESK_ID) && !isDrawerDeskId('desk-1'))
     const pruned = pruneLayoutV2(layout, new Set(['x', 'y']))
