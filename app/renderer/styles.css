@@ -1183,6 +1183,13 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 :is(#ctx-menu, #app-menu) li[aria-disabled="true"]:hover { background: none; }
 /* The name of a hidden group inside "Ocultos ›": it carries the group's marks and runs nothing. */
 :is(#ctx-menu, #app-menu) li.inert { cursor: default; }
+/* An address's link menu: the star that marks what the plain click does (link-menu-star.ts) and the footer that names it. */
+:is(#ctx-menu, #app-menu) li .link-star { display: grid; place-items: center; padding: 2px; border: 0; border-radius: 3px; background: none; line-height: 0; color: var(--fg-dim); cursor: pointer; opacity: .6; }
+:is(#ctx-menu, #app-menu) li:is(:hover, :focus-visible) .link-star, :is(#ctx-menu, #app-menu) li .link-star.on { opacity: 1; }
+:is(#ctx-menu, #app-menu) li .link-star.on { color: var(--accent); }
+:is(#ctx-menu, #app-menu) li .link-star:hover { background: var(--bg-hover); color: var(--fg); }
+:is(#ctx-menu, #app-menu) li .link-star .ph { width: 13px; height: 13px; color: inherit; }
+:is(#ctx-menu, #app-menu) li .link-star-note { margin-right: auto; font: 11px var(--ui); color: var(--fg-dim); }
 :is(#ctx-menu, #app-menu) li .ctx-check { margin-left: auto; color: var(--accent); }
 :is(#ctx-menu, #app-menu) li kbd { margin-left: auto; padding-left: 16px; font: 11px var(--ui); color: var(--fg-dim); }
 :is(#ctx-menu, #app-menu) li.danger { color: var(--err); }

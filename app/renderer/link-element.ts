@@ -51,12 +51,12 @@ export function linkElement(target: LinkTarget, opts: LinkElementOptions = {}): 
   const origin: LinkOrigin = { ...opts.origin }
   const gesture = { mac: IS_MAC, plainOpens: opts.plainOpens === true }
 
-  const run = (act: LinkAct, x: number, y: number): void => {
+  const run = (act: LinkAct, x: number, y: number, plain?: boolean): void => {
     // Read at the gesture: the element may have moved to another pane (a channel's view lent to the quick view) since it was made.
     const over = paneAreaOf(a)
-    const here: LinkOrigin = over ? { ...origin, over } : origin
+    const here: LinkOrigin = { ...origin, ...(over ? { over } : {}), ...(opts.plainOpens ? { plainOpens: true } : {}) }
     if (act === 'menu') { showLinkMenu(x, y, target, here); return }
-    const go = (): void => openLink(target, { ...here, how: act })
+    const go = (): void => openLink(target, { ...here, how: act, ...(plain ? { plain: true } : {}) })
     if (!opts.before) { go(); return }
     void Promise.resolve(opts.before(act)).catch(() => false).then(ok => { if (ok) go() })
   }
@@ -64,7 +64,7 @@ export function linkElement(target: LinkTarget, opts: LinkElementOptions = {}): 
     const plan = linkEventPlan(ev, gesture)
     if (!plan.take || !plan.act) return
     ev.preventDefault()
-    run(plan.act, ev.clientX, ev.clientY)
+    run(plan.act, ev.clientX, ev.clientY, plan.plain === true)
   }
 
   a.addEventListener('click', ev => { if (ev.button === 0) on(ev) })

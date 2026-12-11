@@ -1453,6 +1453,8 @@ export function activate(ui: TetherUi): IDisposable[] {
   /** A new tab: a pane in the Browser desk, behind, next to its owner's tabs (each agent's tabs together, in order of arrival). */
   /** The pane a link's "Abrir ao lado" was clicked in, until the person's tab it asked for is drawn. */
   let sideOrigin: string | undefined
+  /** How the tab goes next to `sideOrigin`: split to its right ("Abrir ao lado"), or a tab in its group ("Abrir em guia", in this desk). */
+  let sidePlacement: 'right' | 'within' = 'right'
   /** The pane id of a tab asked for on a given desk -> that desk, until main answered. */
   const wantDesk = new Map<string, string>()
   const openTab = (info: TabInfo): void => {
@@ -1483,7 +1485,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       sideOrigin = undefined
       ui.panes.open({
         id: paneId, component: WEB_COMPONENT, tabComponent: WEB_TAB, title: info.title || 'Guia', params: { ...savedOf(info) },
-      }, { target: { level: 'pane', placement: 'right' } as Target, reference: beside })
+      }, { target: { level: 'pane', placement: sidePlacement } as Target, reference: beside })
       return
     }
     // An agent's tab is born where the daemon places that agent's panes (its own desk), else in the Browser desk.
@@ -1947,7 +1949,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     }),
     ui.links.provideBrowser({
       open: (url, opts) => {
-        sideOrigin = opts.side ? opts.originPane : undefined
+        sideOrigin = opts.side || opts.here ? opts.originPane : undefined
+        sidePlacement = opts.here && !opts.side ? 'within' : 'right'
         void newTab(url)
       },
       // The quick view of an address: the person's tab drawn behind in the Browser desk (openTab), its pane id once it exists.

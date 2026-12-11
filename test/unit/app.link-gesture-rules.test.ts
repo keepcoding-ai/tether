@@ -74,6 +74,8 @@ describe('macOS: Cmd is the link key', () => {
 describe('the plan of an event', () => {
   test('a gesture is taken from the text; anything else is left to it', () => {
     assert.deepEqual(linkEventPlan(ev({ ctrlKey: true }), pc), { act: 'open', take: true })
+    assert.deepEqual(linkEventPlan(ev(), { mac: false, plainOpens: true }), { act: 'open', take: true, plain: true }, 'a plain click on text to be read says so')
+    assert.deepEqual(linkEventPlan(ev({ ctrlKey: true }), { mac: false, plainOpens: true }), { act: 'open', take: true }, 'Ctrl+click is the follow gesture, not the plain one')
     assert.deepEqual(linkEventPlan(ev({ button: 1 }), pc), { act: 'external', take: true })
     assert.deepEqual(linkEventPlan(ev(), pc), { act: undefined, take: false })
     assert.deepEqual(linkEventPlan(ev({ shiftKey: true }), { mac: false, plainOpens: true }), { act: undefined, take: false })

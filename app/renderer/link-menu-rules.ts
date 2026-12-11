@@ -3,6 +3,7 @@
 // also does carry that gesture as the hint on their right (link-gesture-rules.ts: Ctrl is the link key).
 import type { LinkTarget } from '../shared/links.ts'
 import { channelUrl, parseTetherUrl, tabUrl } from '../shared/tether-url.ts'
+import { PLAIN_CLICK_DEFAULT, normalizePlainClick } from '../shared/link-settings.ts'
 import { EXTERNAL_HINT, openHint, peekHint, viewHint } from './link-gesture-rules.ts'
 
 /**
@@ -11,8 +12,22 @@ import { EXTERNAL_HINT, openHint, peekHint, viewHint } from './link-gesture-rule
  */
 export type LinkMenuAction = 'follow' | 'follow-side' | 'peek' | 'view' | 'external' | 'copy' | 'reveal' | 'show-in-folder' | 'copy-relative' | 'bridge' | 'browser' | 'browser-side'
 
-export interface LinkMenuRow { action: LinkMenuAction; label: string; icon: string; hint?: string }
-export type LinkMenuLine = LinkMenuRow | 'sep'
+/**
+ * `star`: the row may be the plain click's default (its star is drawn); `on` says it is the one in force. `long` is the row as the
+ * footer names it ("Abrir em guia, nesta mesa").
+ */
+export interface LinkMenuRow { action: LinkMenuAction; label: string; icon: string; hint?: string; star?: { on: boolean; long: string } }
+/** A line naming where the rows under it open ("Nesta mesa"); not a row. */
+export interface LinkMenuHeading { heading: string }
+/** The footer line: says which row the plain click takes ("Clique simples: …"); not a row. */
+export interface LinkMenuNote { note: string }
+export type LinkMenuLine = LinkMenuRow | LinkMenuHeading | LinkMenuNote | 'sep'
+
+// The rows a plain click may take, its default and the reader of the saved value live in app/shared/link-settings.ts.
+export { PLAIN_CLICK_CHOICES, PLAIN_CLICK_DEFAULT, normalizePlainClick } from '../shared/link-settings.ts'
+
+/** The footer of the menu: what the plain click does, in the words of the starred row. */
+export const plainClickNote = (long: string): string => `Clique simples: ${long}`
 
 export interface LinkMenuFacts {
   /** The link has a quick view (link-preview-rules.ts linkPreviewOf): it then gets "Espiar" and "Visualizar". */
@@ -34,6 +49,13 @@ export interface LinkMenuFacts {
    * ("Abrir em guia", Ctrl+click) and beside ("Abrir ao lado").
    */
   tetherBrowser?: boolean
+  /**
+   * A plain click opens the link where it was clicked (text rendered to be read: a channel's speeches). Only then does an address's
+   * menu draw the stars and the footer; in a note or a terminal the plain click belongs to the text and they would say nothing.
+   */
+  plainOpens?: boolean
+  /** The row the person starred for the plain click on an address (the saved value as is; the plan reads it with normalizePlainClick). */
+  plainClick?: unknown
   /** An extension serves the target's kind (link-kinds.ts: an effort): without one such a target has no menu. */
   registered?: boolean
 }
@@ -99,6 +121,59 @@ export function explorerCanReveal(target: LinkTarget, facts: Pick<LinkMenuFacts,
   return facts.explorerRoots.some(root => relativeToFolder(root, target.path, ci) !== undefined)
 }
 
+/**
+ * Where the tether's browser puts the tab an address opens in: "Abrir em guia" (Ctrl+click) in this desk, as a tab of the
+ * group the link is in (`here`); "Abrir ao lado" beside it (`side`); "Abrir na mesa Browser" in the Browser desk, brought to the front.
+ */
+export function browserPlacement(action: LinkMenuAction): { side: boolean; here: boolean } {
+  return { side: action === 'browser-side', here: action === 'follow' }
+}
+
+/** The plain click's row among `rows`: the starred one when the menu offers it, else "Abrir em guia". */
+export function plainClickAction(rows: readonly LinkMenuLine[], saved: unknown): LinkMenuAction {
+  const wanted = normalizePlainClick(saved)
+  const offered = rows.some(l => typeof l === 'object' && 'action' in l && l.star !== undefined && l.action === wanted)
+  return offered ? wanted : PLAIN_CLICK_DEFAULT
+}
+
+const starOf = (long: string): { star: { on: boolean; long: string } } => ({ star: { on: false, long } })
+
+/** The rows of an http(s) address (the tether's browser is on) with their stars off, in the order the menu shows them. */
+function addressRows(facts: LinkMenuFacts): LinkMenuRow[] {
+  return [
+    { action: 'follow', label: 'Abrir em guia', icon: 'globe-simple', hint: openHint(facts.mac), ...starOf('Abrir em guia, nesta mesa') },
+    { action: 'browser-side', label: 'Abrir ao lado', icon: 'columns', ...starOf('Abrir ao lado, nesta mesa') },
+    ...(facts.peekable ? [
+      { action: 'peek', label: 'Espiar', icon: 'eye', hint: peekHint(facts.mac), ...starOf('Espiar, nesta mesa') } satisfies LinkMenuRow,
+      { action: 'view', label: 'Visualizar', icon: 'arrows-out', hint: viewHint(facts.mac), ...starOf('Visualizar, nesta mesa') } satisfies LinkMenuRow,
+    ] : []),
+    { action: 'browser', label: 'Abrir na mesa Browser', icon: 'globe-simple', ...starOf('Abrir na mesa Browser') },
+    { action: 'external', label: 'Navegador do sistema', icon: 'arrow-square-out', hint: EXTERNAL_HINT, ...starOf('Navegador do sistema, fora do tether') },
+    ...(facts.bridgeBrowser ? [{ action: 'bridge', label: `${facts.bridgeBrowser}, pelo Bridge`, icon: 'globe-simple', ...starOf(`${facts.bridgeBrowser} pelo Bridge, fora do tether`) } satisfies LinkMenuRow] : []),
+  ]
+}
+
+/** The menu of an http(s) address with the tether's browser on: three groups by destination, a star on each row, the footer. */
+function addressPlan(facts: LinkMenuFacts): LinkMenuLine[] {
+  const rows = addressRows(facts)
+  const wanted = plainClickAction(rows, facts.plainClick)
+  const marked = facts.plainOpens === true ? rows.map(r => ({ ...r, star: { ...r.star!, on: r.action === wanted } })) : rows.map(({ star: _star, ...r }): LinkMenuRow => r)
+  const of = (...actions: LinkMenuAction[]): LinkMenuRow[] => marked.filter(r => actions.includes(r.action))
+  const note = facts.plainOpens === true ? [{ note: plainClickNote(rows.find(r => r.action === wanted)!.star!.long) }] : []
+  return [
+    { heading: 'Nesta mesa' }, ...of('follow', 'browser-side', 'peek', 'view'),
+    'sep', { heading: 'Na mesa Browser' }, ...of('browser'),
+    'sep', { heading: 'Fora do tether' }, ...of('external', 'bridge'),
+    'sep', { action: 'copy', label: 'Copiar link', icon: 'copy' },
+    ...note,
+  ]
+}
+
+/** The action the plain click takes on a link: an address with the tether's browser, the starred row; anything else, "open". */
+export function plainClickOf(target: LinkTarget, facts: LinkMenuFacts): LinkMenuAction {
+  return target.kind === 'external' && facts.tetherBrowser && facts.plainOpens === true ? plainClickAction(addressRows(facts), facts.plainClick) : 'follow'
+}
+
 /** The rows of a link's menu; empty for what is not followed (an anchor, an ignored link). */
 export function linkMenuPlan(target: LinkTarget, facts: LinkMenuFacts): LinkMenuLine[] {
   const open: LinkMenuRow = { action: 'follow', label: 'Abrir em guia', icon: 'arrow-square-out', hint: openHint(facts.mac) }
@@ -129,14 +204,10 @@ export function linkMenuPlan(target: LinkTarget, facts: LinkMenuFacts): LinkMenu
     case 'effort':
       return facts.registered ? [open, ...peeks, 'sep', { action: 'copy', label: 'Copiar link', icon: 'copy' }] : []
     case 'external':
-      // With the tether's browser an address opens in a tab of it (Ctrl+click) and outside with the middle button; without it,
-      // it opens outside even on Ctrl+click (the system's browser): one row, the outside one.
+      // With the tether's browser the menu is grouped by where the address opens: in this desk (Ctrl+click), in the Browser
+      // desk, outside the tether (the middle button). Without it, it opens outside even on Ctrl+click (the system's browser): one row.
+      if (facts.tetherBrowser) return addressPlan(facts)
       return [
-        ...(facts.tetherBrowser ? [
-          { ...open, icon: 'globe-simple' } satisfies LinkMenuRow,
-          ...peeks,
-          { action: 'browser-side', label: 'Abrir ao lado', icon: 'columns' } satisfies LinkMenuRow,
-        ] : []),
         outside,
         ...(facts.bridgeBrowser ? [{ action: 'bridge', label: `Abrir no ${facts.bridgeBrowser} pelo Bridge`, icon: 'globe-simple' } satisfies LinkMenuRow] : []),
         'sep',

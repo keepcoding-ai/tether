@@ -72,7 +72,7 @@ describe('kinds an extension serves', () => {
 })
 
 describe('menu and quick view of the new targets', () => {
-  const labels = (plan: LinkMenuLine[]): string[] => plan.map(l => (l === 'sep' ? '-' : l.label))
+  const labels = (plan: LinkMenuLine[]): string[] => plan.map(l => (l === 'sep' ? '-' : 'label' in l ? l.label : ''))
   const mf = { peekable: true, mac: false }
   test('agent, speech and effort rows', () => {
     assert.deepEqual(labels(linkMenuPlan({ kind: 'agent', id: 's1' }, mf)), ['Abrir em guia', 'Espiar', 'Visualizar', '-', 'Copiar link'])
