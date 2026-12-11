@@ -6,12 +6,15 @@
 // The renderer keeps talking about panes (getPanel, addPanel, activePanel…) and the set routes to the desk
 // that has the pane, or to the active desk. A Desk stays usable on its own (a frames pad mounts one); this file
 // only adds the row. Outside the row, the set mounts the system desks (the extensions') and the drawers (the core's ⚡):
-// both are desks like the others once on screen, with their own layer, frames, pads and arrangement.
+// both are desks like the others once on screen, with their own layer, frames, pads and arrangement. The special ones (the
+// drawers and the listed system desks: special-desk-rules.ts) open as a popup over the desk the person is on: that desk stays
+// on screen below, inert, and is the one saved as active; a popup's layer is a rounded frame with a slim header.
 import type { AddPanelOptions, DockviewTheme, IDockviewPanel } from 'dockview-core'
 import type { Target } from './create.ts'
 import { Desk, deskHolding, type DeskHost, transferFrame, transferPanel } from './desk.ts'
 import { closeDesk, deskSeqOf, type DeskHue, type DeskInfo, insertDesk, moveDesk, nextDeskId, readDeskColor, recolorDesk, renameDesk, setDeskAsleep, touchMru } from './desks.ts'
 import { deskContent, emptyDesk, isSystemDeskId, queueDesks, resolveActiveDesk, type DeskLayout, type Layout, type SystemDeskLayout } from './layout.ts'
+import { layerState, opensAsPopup, popupHeadText, underAfterSwitch } from './special-desk-rules.ts'
 
 export interface DeskSetHost {
   /** The host of one desk's frames (each desk gets its own, so a "+" knows its desk). */
@@ -24,9 +27,16 @@ export interface DeskSetHost {
   onSwitch(deskId: string): void
   /** The options to re-create a pane elsewhere (component, tab, title, params). */
   paneOptions(panel: IDockviewPanel): AddPanelOptions
+  /** The icon of a popup desk's header (special-desk-rules.ts), built once when its layer mounts. */
+  popupIcon?(deskId: string): Node | undefined
+  /** The way back of a popup's header ("‹ <desk below>") was pressed. */
+  onPopupBack?(deskId: string): void
 }
 
-interface Mounted { desk: Desk; layer: HTMLElement }
+/** The header of a popup desk's layer (special-desk-rules.ts): the way back and the name, written only when they change. */
+interface PopupHead { back: HTMLElement; name: HTMLElement }
+
+interface Mounted { desk: Desk; layer: HTMLElement; head?: PopupHead }
 
 /** What an owner declares for a system desk (a desk outside the queue); the colour only tints the desk's own chrome. */
 export interface SystemDeskInfo { id: string; name: string; color?: DeskHue }
@@ -58,6 +68,8 @@ export class DeskSet {
   private saved: Record<string, SystemDeskLayout> = {}
   /** A system desk the file left active that nobody declared yet: it opens as soon as it is declared (until the person switches). */
   private pendingActive: string | undefined
+  /** The desk below the open popup (special-desk-rules.ts underAfterSwitch): kept on screen behind it, never hidden. */
+  private under: string | undefined
   /** The highest N ever handed out as `desk-N` (desks.ts deskSeqOf): a new desk never takes a closed desk's id. */
   private seq = 0
 
@@ -90,35 +102,105 @@ export class DeskSet {
   /** The queue desk the person was on last (where leaving a system desk goes). */
   get returnDeskId(): string { return this.mru.find(id => this.row.some(d => d.id === id)) ?? this.row[0]?.id ?? '' }
 
+  /** Desk `id` opens as a popup over the desk the person is on (the drawers, the listed system desks: special-desk-rules.ts). */
+  isPopup(id: string): boolean { return this.system.has(id) && opensAsPopup(id, this.drawerIds.has(id)) }
+  /**
+   * The desk below the open popup: on screen behind it, inert. Undefined with no popup open. A desk below that left meanwhile
+   * (closed, taken back) gives way to the queue desk the person was on last.
+   */
+  get underDeskId(): string | undefined {
+    if (!this.isPopup(this.activeId)) return undefined
+    const u = this.under
+    return u !== undefined && this.mounted.has(u) && !this.isPopup(u) ? u : this.returnDeskId
+  }
+  /** The desk the person is on, under any popup: what the layout file saves as the active desk. */
+  get baseDeskId(): string { return this.underDeskId ?? this.activeId }
+
   private mount(info: DeskInfo): Mounted {
     const layer = document.createElement('div')
     layer.className = 'desk-layer'
     layer.dataset.desk = info.id
     this.container.append(layer)
-    const desk = new Desk(layer, this.host.deskHost(() => info.id), this.theme)
+    // A popup desk: the rounded frame with its slim header; the Desk lives in the body under it. Its size never changes between
+    // shown and hidden, so its terminals keep theirs.
+    let head: PopupHead | undefined
+    let deskEl = layer
+    if (this.isPopup(info.id)) {
+      layer.classList.add('popup')
+      const bar = document.createElement('header')
+      bar.className = 'popup-head'
+      const back = document.createElement('button')
+      back.type = 'button'
+      back.className = 'popup-back'
+      back.addEventListener('click', () => this.host.onPopupBack?.(info.id))
+      const name = document.createElement('span')
+      name.className = 'popup-name'
+      const icon = this.host.popupIcon?.(info.id)
+      const title = document.createElement('span')
+      if (icon) name.append(icon)
+      name.append(title)
+      const key = document.createElement('kbd')
+      key.className = 'popup-key'
+      key.textContent = 'Esc'
+      bar.append(back, name, key)
+      deskEl = document.createElement('div')
+      deskEl.className = 'popup-body'
+      layer.append(bar, deskEl)
+      head = { back, name: title }
+    }
+    const desk = new Desk(deskEl, this.host.deskHost(() => info.id), this.theme)
     desk.meta = { ...info }
-    const m = { desk, layer }
+    const m: Mounted = { desk, layer, ...(head ? { head } : {}) }
     this.mounted.set(info.id, m)
     return m
   }
 
+  /** Disposes a mounted desk and takes its layer out (a popup's Desk is inside the layer, not the layer itself). */
+  private unmount(m: Mounted): void {
+    m.desk.dispose()
+    m.layer.remove()
+  }
+
+  /**
+   * Shows the active desk; with a popup open, the desk below stays on screen behind it (inert, stepped back), never hidden:
+   * its terminals keep their output and WebGL, and closing the popup shows it as it was (special-desk-rules.ts layerState).
+   */
   private paint(): void {
+    const under = this.underDeskId
     for (const [id, m] of this.mounted) {
-      const on = id === this.activeId
-      m.layer.classList.toggle('inactive', !on)
-      m.layer.toggleAttribute('inert', !on)
-      m.layer.setAttribute('aria-hidden', String(!on))
+      const s = layerState(id, this.activeId, under)
+      m.layer.classList.toggle('inactive', s.inactive)
+      m.layer.classList.toggle('under', s.under)
+      m.layer.toggleAttribute('inert', s.inert)
+      const hidden = String(s.inert)
+      if (m.layer.getAttribute('aria-hidden') !== hidden) m.layer.setAttribute('aria-hidden', hidden)
     }
+    this.paintHead()
+  }
+
+  /** The open popup's header: the name of the desk below and its own (both may be renamed while it is open). */
+  private paintHead(): void {
+    const under = this.underDeskId
+    const head = under !== undefined ? this.mounted.get(this.activeId)?.head : undefined
+    if (!head || under === undefined) return
+    const nameOf = (id: string): string => (this.row.find(d => d.id === id) ?? this.system.get(id))?.name ?? id
+    const t = popupHeadText(nameOf(under), nameOf(this.activeId))
+    if (head.back.textContent !== t.back) head.back.textContent = t.back
+    if (head.back.title !== t.backTitle) head.back.title = t.backTitle
+    if (head.name.textContent !== t.name) head.name.textContent = t.name
   }
 
   private syncMeta(): void {
     for (const info of this.row) { const m = this.mounted.get(info.id); if (m) m.desk.meta = { ...info } }
+    this.paintHead()
   }
 
   /** Shows desk `id`. Nothing in the other desks changes. */
   switchTo(id: string): void {
     if (!this.mounted.has(id)) return
     this.host.onBeforeSwitch?.()
+    // A popup keeps the desk the person was on below it; one popup to another keeps the same desk below (only the content changes).
+    this.under = underAfterSwitch({ active: this.activeId, under: this.under }, id, d => this.isPopup(d))
     this.activeId = id
     this.pendingActive = undefined
     if (!this.system.has(id)) this.mru = touchMru(this.mru, id)
@@ -143,7 +225,7 @@ export class DeskSet {
     const had = this.system.has(info.id)
     this.system.set(info.id, full)
     const m = this.mounted.get(info.id)
-    if (m) m.desk.meta = { ...full }
+    if (m) { m.desk.meta = { ...full }; this.paintHead() }
     else this.mountSystem(full)
     if (!had && this.pendingActive === info.id) this.switchTo(info.id)
     else this.host.onDesksChange()
@@ -167,11 +249,11 @@ export class DeskSet {
     const m = this.mounted.get(id)
     if (!this.system.has(id) || this.drawerIds.has(id) || !m) return undefined
     const content: SystemDeskLayout = deskContent(m.desk.toJSON())
-    if (this.activeId === id) this.switchTo(this.returnDeskId)
+    if (this.activeId === id) this.switchTo(this.underDeskId ?? this.returnDeskId)
     this.system.delete(id)
     this.mounted.delete(id)
-    m.desk.dispose()
-    m.layer.remove()
+    this.unmount(m)
+    if (this.under === id) { this.under = undefined; this.paint() }
     this.saved = { ...this.saved, [id]: content }
     if (this.pendingActive === id) this.pendingActive = undefined
     this.host.onDesksChange()
@@ -222,7 +304,7 @@ export class DeskSet {
     this.row = next.desks
     this.mru = next.mru
     this.mounted.delete(id)
-    m?.desk.dispose()
+    if (m) this.unmount(m)
     if (inSystem) { this.paint(); this.host.onDesksChange() }
     else this.switchTo(next.active)
     return true
@@ -322,15 +404,17 @@ export class DeskSet {
       if (this.drawerIds.has(id)) drawers[id] = deskContent(m.desk.toJSON())
       else systemDesks[id] = deskContent(m.desk.toJSON())
     }
-    const activeDesk = this.drawerIds.has(this.activeId) ? this.returnDeskId : this.activeId
+    // A popup is never the saved active desk: the app opens on the desk below it (a drawer never was).
+    const activeDesk = this.baseDeskId
     return { desks, activeDesk, systemDesks, deskSeq: deskSeqOf(this.row, this.seq), drawers }
   }
 
   private disposeAll(): void {
-    for (const m of this.mounted.values()) m.desk.dispose()
+    for (const m of this.mounted.values()) this.unmount(m)
     this.mounted.clear()
     this.row = []
     this.mru = []
+    this.under = undefined
   }
 
   /** Mounts every desk of the layout (already pruned); each desk restores loss-proof (Desk.fromJSON). */

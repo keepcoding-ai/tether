@@ -1,7 +1,7 @@
 // The drawer as the window reads it. The drawer is a desk of the DeskSet (layout.ts DRAWER_DESK_ID): mounted outside the
 // queue like a system desk, in its own layer of #dock, with the top bar, the side bars and the pads as on any desk. The ⚡
 // (#btn-drawer), Ctrl+` and Ctrl+Shift+G take the window there and, again, back to the desk the person came from
-// (return-place-rules.ts); nothing covers anything. This view only answers "which Desk is it" and "is it on screen", so the
+// (return-place-rules.ts). It opens as a popup over that desk (special-desk-rules.ts): the desk below stays on screen, inert. This view only answers "which Desk is it" and "is it on screen", so the
 // renderer's many places that ask that (new panes, the move dialog, the peek card) need no map of their own.
 import type { Desk } from './desk.ts'
 import type { DeskSet } from './desk-set.ts'
