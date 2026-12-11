@@ -50,7 +50,7 @@ import { ActiveDrawer, drawerKeyEdit, drawerKeyLabels, drawerTrailParts, DRAWER_
 import { createDrawerPrefs, type DrawerPrefsStore } from './drawer-prefs.ts'
 import { DRAWER_MODE_LABELS, DRAWER_MODES, DRAWER_NAME_MAX, type DrawerMode } from '../shared/drawer-settings.ts'
 import { FramesPad } from './frames-pad.ts'
-import { countAttention } from './drawer-rules.ts'
+import { countAttention, escAction } from './drawer-rules.ts'
 import { quickCwd } from './drawer-cwd-rules.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
 import { bulkCloseSituation, forgetEndedSituation, stopHeldSituation, turnState } from './sessions-rules.ts'
@@ -78,6 +78,7 @@ import { endedLabel, type SearchTab } from './session-search-rules.ts'
 import { sessionStateOf } from '../../src/daemon/sessions-vocab.ts'
 import { setupSessionSearch, type SessionSearch } from './session-search.ts'
 import { ICON_NAMES, icon, KIND_ICON, type IconName } from './icons.ts'
+import { popupEscCloses, type PopupEscInput } from './special-desk-rules.ts'
 import { bindChosenHue, hueOf } from './agent-hue.ts'
 import { BRAND } from '../shared/brand.ts'
 import { StatusRegistry, statusViewsOf } from './status-rules.ts'
@@ -534,7 +535,7 @@ const host: PanelHost = {
     if (ev.type !== 'keydown') return false
     if (ev.key === 'Escape' && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey) {
       if (peekCard?.panel === panel) return false // Esc in the card's terminal is always the program's (peek-rules.ts peekEscAction)
-      return builderEscape()
+      return popupEscapeInTerminal(panel) || builderEscape()
     }
     // Line editing (macOS: Cmd/Option + arrows, Backspace; Shift+Enter everywhere in an agent pane): bytes for the prompt, not app chords.
     const seq = terminalInputOf(ev, slots.get(panel.slotId)?.kind !== 'shell')
@@ -863,6 +864,9 @@ function setupDock(): void {
       builderPill?.schedule()
     },
     paneOptions: panel => paneTypes.optionsOf(panel),
+    // A special desk opening as a popup (special-desk-rules.ts): its header's icon, and its way back.
+    popupIcon: id => { const name = desks.isDrawer(id) ? 'lightning' : systemIcons.get(id); return name ? icon(name) : undefined },
+    onPopupBack: () => { closePopupDesk() },
   }, DOCK_THEME)
   desks.fromEmpty()
   // The extensions activated before the dock existed declared their system desks in the registry: mount them, then follow it.
@@ -1556,6 +1560,55 @@ function toggleTarget(id: string): void {
   } })
   if (step.act === 'go') goToTarget(target)
   else if (step.act === 'back') goBackTo(step.to)
+}
+
+/**
+ * Closes the open popup (a special desk over the desk the person is on: special-desk-rules.ts): Esc and its header's "‹ <desk>".
+ * The same way back as its pill, the ⚡ and its shortcut (toggleTarget); if that finds no place to go back to, the desk below.
+ */
+function closePopupDesk(): void {
+  const id = desks.activeDeskId
+  if (!desks.isPopup(id)) return
+  toggleTarget(id)
+  if (desks.activeDeskId === id) goBackTo({ desk: desks.underDeskId ?? desks.returnDeskId, in: 'desk' })
+}
+
+/** When the last Esc that a popup's shell took as the first of a double Esc happened (drawer-rules.ts escAction). */
+let popupLastEsc: number | undefined
+
+/**
+ * Esc inside a terminal of the open popup: the old drawer card's rule (drawer-rules.ts escAction). An agent's or a full-screen
+ * program's Esc is never taken; a shell at its prompt closes the popup on a double Esc. True when the key closed the popup.
+ */
+function popupEscapeInTerminal(panel: TerminalPanel): boolean {
+  const id = desks.activeDeskId
+  if (!desks.isPopup(id) || desks.deskOf(panel.slotId) !== id) return false
+  const now = performance.now()
+  const action = escAction({
+    open: true,
+    blocked: escBlocked() || (peekCard?.isOpen ?? false),
+    focus: {
+      in: 'terminal',
+      kind: slots.get(panel.slotId)?.kind ?? 'claude', // unknown: treated as an agent, whose Esc is never taken
+      // No xterm (a parked pane released it): no program owns a screen there.
+      programOwnsScreen: !!panel.term && (panel.term.buffer.active.type === 'alternate' || panel.term.modes.mouseTrackingMode !== 'none'),
+    },
+    now,
+    lastEsc: popupLastEsc,
+  })
+  popupLastEsc = action === 'arm' ? now : undefined
+  if (action !== 'close') return false
+  closePopupDesk()
+  return true
+}
+
+/** Where an Esc landed, for the popup's rule (special-desk-rules.ts popupEscCloses): its content, its chrome, nothing, or elsewhere. */
+function popupEscPlace(target: EventTarget | null): PopupEscInput['at'] {
+  const el = target instanceof Element ? target : null
+  if (!el || el === document.body || el === document.documentElement) return 'none'
+  const layer = $('dock').querySelector<HTMLElement>(`.desk-layer.popup[data-desk="${CSS.escape(desks.activeDeskId)}"]`)
+  if (!layer?.contains(el)) return 'elsewhere'
+  return el.closest('.xterm, input, textarea, select, [contenteditable]:not([contenteditable="false"]), .monaco-editor, .cm-editor') ? 'content' : 'chrome'
 }
 
 /** Shows a place again. Unlike revealPane, it never starts an ended agent. */
@@ -6543,6 +6596,19 @@ function setupUi(): void {
   document.addEventListener('keydown', ev => {
     if (ev.key !== 'Escape' || ev.defaultPrevented || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.metaKey) return
     if (builderEscape()) ev.preventDefault()
+  })
+  // Last: an Esc nobody took (the quick view, the builder mode, a dialog or menu) closes the open popup, outside its content.
+  document.addEventListener('keydown', ev => {
+    if (ev.key !== 'Escape') return
+    const open = desks.isPopup(desks.activeDeskId)
+    if (!open) return
+    const closes = popupEscCloses({
+      open, taken: ev.defaultPrevented || escBlocked() || (peekCard?.isOpen ?? false),
+      modifiers: ev.ctrlKey || ev.altKey || ev.shiftKey || ev.metaKey, at: popupEscPlace(ev.target),
+    })
+    if (!closes) return
+    ev.preventDefault()
+    closePopupDesk()
   })
   // A pending prefix does not survive a click or the window losing the focus.
   document.addEventListener('mousedown', () => { if (dispatcher.waiting) { dispatcher.cancel(); pill.hide() } }, true)
