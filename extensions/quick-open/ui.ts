@@ -107,8 +107,13 @@ export class QuickOpen {
 
   /** The rows for a search, under the two separators; returns how many items there are. */
   render(list: HTMLUListElement, s: QuickOpenSearch, idBase: string): number {
-    const { recent, files } = s.result
+    const { recent, files, direct } = s.result
     let i = 0
+    if (direct) {
+      // A pasted path that exists: first, whether or not the list would have shown it.
+      const sep = document.createElement('li'); sep.className = 'pal-sep'; sep.setAttribute('role', 'presentation'); sep.textContent = 'caminho'
+      list.append(sep, this.row(direct, 'file', `${idBase}-${i++}`))
+    }
     const section = (label: string, items: QuickOpenItem[], kind: 'recent' | 'file'): void => {
       if (items.length === 0) return
       const sep = document.createElement('li'); sep.className = 'pal-sep'; sep.setAttribute('role', 'presentation'); sep.textContent = label
@@ -140,7 +145,10 @@ export class QuickOpen {
       appendRuns(d, item.description, item.descriptionMatch)
       text.append(d)
     }
-    li.append(ic, text)
+    if (item.unlisted) {
+      const tag = document.createElement('span'); tag.className = 'pal-group qo-unlisted'; tag.textContent = 'fora da varredura'
+      li.append(ic, text, tag)
+    } else li.append(ic, text)
     return li
   }
 

@@ -9,6 +9,7 @@ import { Worker } from 'node:worker_threads'
 import { failedResult, type QuickOpenResult } from '../../app/shared/quick-open.ts'
 import { MAX_RESULTS } from '../../app/main/file-index.ts'
 import type { WorkerRequest } from '../../app/main/file-index-worker.ts'
+import { resolvePastedFile } from '../../app/main/file-index-path.ts'
 import { userNotesDir } from '../../app/main/note-files.ts'
 
 function isDir(p: string): boolean {
@@ -81,8 +82,18 @@ export class QuickOpenService {
 
   search(paneCwd: unknown, query: string, recent: string[]): Promise<QuickOpenResult | null> {
     const root = this.rootFor(paneCwd)
-    return new Promise(resolve => {
+    // The pasted-path check (one fs call) runs beside the worker's search and never delays it.
+    const direct = resolvePastedFile(root, query)
+    return new Promise<QuickOpenResult | null>(resolve => {
       this.send({ req: { op: 'search', root, query, recent, max: MAX_RESULTS }, resolve })
+    }).then(async r => {
+      if (!r || r.error !== undefined) return r
+      const item = await direct
+      if (!item) return r
+      // In the normal list already (same file in the ranked rows): it moves to the front without the label.
+      const same = (a: string, b: string): boolean => (process.platform === 'linux' ? a === b : a.toLowerCase() === b.toLowerCase())
+      const listed = r.files.find(f => same(f.path, item.path))
+      return { ...r, direct: listed ?? item, files: listed ? r.files.filter(f => f !== listed) : r.files }
     })
   }
 

@@ -17,6 +17,8 @@ export interface QuickOpenItem {
   description: string
   labelMatch: IMatch[]
   descriptionMatch: IMatch[]
+  /** Pasted path that exists but is not in the normal list (ignored or outside the root): the row says "fora da varredura". */
+  unlisted?: true
 }
 
 export interface QuickOpenResult {
@@ -24,6 +26,8 @@ export interface QuickOpenResult {
   /** Recently opened files under the root: all of them in history order without a query, the matching ones ranked with one. */
   recent: QuickOpenItem[]
   files: QuickOpenItem[]
+  /** The existing file a pasted path (text with a slash) names; shown first. Absent for plain names, folders, missing paths. */
+  direct?: QuickOpenItem
   /** Files in the list (what was searched). */
   total: number
   source: ListSource | undefined
