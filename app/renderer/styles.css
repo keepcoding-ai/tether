@@ -134,7 +134,7 @@ body { display: flex; flex-direction: column; }
 .seg .busy-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--ok); opacity: .7; box-shadow: 0 0 0 1.5px color-mix(in srgb, #fff 75%, transparent); }
 .seg.gav { color: var(--fg); padding: 0 11px; }
 .seg.gav .ph { width: 14px; height: 14px; }
-#btn-drawer[aria-expanded="true"], .seg.sys[aria-current="true"] { background: var(--bg-hover); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .25); }
+#btn-drawer[aria-pressed="true"], .seg.sys[aria-current="true"] { background: var(--bg-hover); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .25); }
 #desk-switch .sw-div { width: 1px; height: 16px; margin: 0 3px; background: var(--border); flex: none; }
 .seg.desk-more { position: relative; color: var(--fg-dim); font-weight: 600; padding: 0 10px; }
 .seg.desk-more:hover { color: var(--fg); }
@@ -589,10 +589,7 @@ body.sb-resizing #pads, body.sb-resizing #dock { pointer-events: none; }
 .pad[data-side="left"] .pad-frames .frame-dock { left: 0; right: 0; }
 .pad[data-side="right"] .pad-frames .desk { padding-left: 0; padding-right: 0; }
 .pad[data-side="right"] .pad-frames .frame-dock { left: 0; right: 0; }
-/* The drawer in front: the pads step back with the desks. */
-body.drawer-open #pads .frame-dock { opacity: .45; filter: blur(1.5px); }
-#pads .frame-dock { transition: opacity var(--motion-fast) ease-out, filter var(--motion-fast) ease-out; }
-@media (prefers-reduced-motion: reduce) { #pads .frame-dock, .sb-sash::after { transition: none !important; } body.drawer-open #pads .frame-dock { filter: none; } }
+@media (prefers-reduced-motion: reduce) { .sb-sash::after { transition: none !important; } }
 
 /* --- desk: a gridview of frames, each frame a dockview; the builder mode's "+" at the borders --- */
 /* Frames are cards floating on the desk: half the gap around the desk plus half around each card makes a full
@@ -1445,13 +1442,13 @@ dialog.term-theme footer .spacer { flex: 1; }
    pauses the CSS animations under it: a running animation dirties style on every tick, and that alone makes the window
    recalculate style and draw a main frame at every display refresh, forever. `!important` wins over the `animation`
    shorthand of any animated rule, whatever its specificity; once the place is shown again the rule stops matching and
-   the animation runs on. Hiding places: an inactive desk, a pad not shown, the drawer closed or empty, the agent under a
+   the animation runs on. Hiding places: an inactive desk (the drawer is one), a pad not shown, the agent under a
    screen in the peek card. Extensions add their own (panel-pad-manager/manager.css). A hidden place that shows a
    descendant again (visibility:visible inside it) must not do so while it is hidden: use `inherit`. */
-:is(.desk-set > .desk-layer.inactive, .pad:not(.shown), .drawer:not([data-open="true"]), .drawer[data-empty="true"] .drawer-desk, .peek-body > .peek-under),
-:is(.desk-set > .desk-layer.inactive, .pad:not(.shown), .drawer:not([data-open="true"]), .drawer[data-empty="true"] .drawer-desk, .peek-body > .peek-under) *,
-:is(.desk-set > .desk-layer.inactive, .pad:not(.shown), .drawer:not([data-open="true"]), .drawer[data-empty="true"] .drawer-desk, .peek-body > .peek-under) *::before,
-:is(.desk-set > .desk-layer.inactive, .pad:not(.shown), .drawer:not([data-open="true"]), .drawer[data-empty="true"] .drawer-desk, .peek-body > .peek-under) *::after {
+:is(.desk-set > .desk-layer.inactive, .pad:not(.shown), .peek-body > .peek-under),
+:is(.desk-set > .desk-layer.inactive, .pad:not(.shown), .peek-body > .peek-under) *,
+:is(.desk-set > .desk-layer.inactive, .pad:not(.shown), .peek-body > .peek-under) *::before,
+:is(.desk-set > .desk-layer.inactive, .pad:not(.shown), .peek-body > .peek-under) *::after {
   animation-play-state: paused !important;
 }
 /* Attention on a tab: the agent finished its turn (green ring) or waits for the user (amber, pulsing once). */
@@ -1471,59 +1468,8 @@ dialog.term-theme footer .spacer { flex: 1; }
 .tether-tab .attn:is(.attention, .done, .waiting) { display: inline-block; background: var(--x-alert); }
 .tether-tab .attn.busy { display: inline-block; width: 6px; height: 6px; background: var(--ok); opacity: .7; }
 
-/* Drawer (phase 4, slice 6): one quick desk in an elevated card, --drawer-inset from every window edge and over the
-   toolbar, with no backdrop: the layer around the card is transparent and a press on it (the margin) closes the
-   drawer (drawer.ts). The cards behind fade instead (body.drawer-open). Closed it keeps its layout box
-   (visibility:hidden + inert, never display:none), so its terminals keep their size and their output. Above the
-   toolbar menus (60) and below the context menu (70) and the connection overlay (100). */
-.drawer { position: fixed; inset: 0; z-index: 65; visibility: hidden; pointer-events: none; transition: visibility 0s linear var(--motion-fast); }
-.drawer[data-open="true"] { visibility: visible; pointer-events: auto; transition-delay: 0s; }
-.drawer-card {
-  position: absolute; inset: var(--drawer-inset); display: flex; flex-direction: column; overflow: hidden;
-  background: var(--desk-bg); border: 1px solid var(--frame-border); border-radius: var(--frame-radius);
-  box-shadow: var(--drawer-shadow);
-  opacity: 0; transform: scale(.97);
-  transition: opacity var(--motion-fast) ease-out, transform var(--motion-fast) cubic-bezier(.2, .8, .2, 1);
-}
-.drawer[data-open="true"] .drawer-card { opacity: 1; transform: none; }
-/* The cards behind step back while the drawer is up. Opacity plus a light blur (the blur was measured against
-   WebGL terminals: see PROGRESS.md, F6). */
-body.drawer-open .desk-set .frame-dock { opacity: .45; filter: blur(1.5px); }
-.desk-set .frame-dock { transition: opacity var(--motion-fast) ease-out, filter var(--motion-fast) ease-out; }
-@media (prefers-reduced-motion: reduce) {
-  .drawer, .drawer-card, .desk-set .frame-dock { transition: none !important; }
-  .drawer-card { transform: none !important; }
-  body.drawer-open .desk-set .frame-dock { filter: none; }
-}
-/* The drawer's slim bar: the toolbar's grid, height and tokens (#toolbar), with the pressed pill in the middle. */
-.drawer-bar {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center;
-  height: 42px; padding: 0 8px; background: var(--desk-bg); user-select: none; flex: none;
-}
-.drawer-bar .db-left, .drawer-bar .db-right { display: flex; align-items: center; gap: 2px; color: var(--fg-dim); width: max-content; }
-.drawer-bar .db-left { justify-self: start; }
-.drawer-bar .db-right { justify-self: end; }
-.drawer-bar .db-mid { display: flex; align-items: center; padding: 2px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--border); }
-#drawer-pill[aria-pressed="true"] { background: var(--bg-hover); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .25); }
-#drawer-pill[aria-pressed="true"]:hover { background: var(--bg-hover-2); box-shadow: none; }
-.drawer-body { position: relative; flex: 1; min-height: 0; padding: 0; }
-.drawer-desk { position: absolute; inset: 0; }
-.drawer[data-empty="true"] .drawer-desk { visibility: hidden; }
-.drawer-empty {
-  display: none; position: absolute; inset: 0; z-index: 1; flex-direction: column; align-items: center; justify-content: center;
-  gap: 14px; color: var(--fg-dim);
-}
-.drawer[data-empty="true"] .drawer-empty { display: flex; }
-.drawer-empty .de-title { font-size: 14px; }
-.drawer-empty .de-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
-.de-btn {
-  display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px;
-  border: 1px solid var(--border); border-radius: 7px; background: var(--frame-bg); color: var(--fg);
-}
-.de-btn:hover { background: var(--bg-hover); }
-.de-btn .ph { width: 14px; height: 14px; }
-.de-btn .de-kbd { margin-left: 4px; font: 11px var(--ui); color: var(--fg-dim); }
-.de-btn kbd { font: inherit; }
+/* The drawer is a desk (layout.ts DRAWER_DESK_ID): a layer of the DeskSet like any desk, shown and hidden by the desk switch.
+   Nothing covers the window and nothing fades: the switch is instant. Its button (the ⚡, #btn-drawer) is pressed while it shows. */
 
 /* --- "Mover…" (app/renderer/move-dialog.ts): the app's dialog, wide, with the destination tree and the drop zones ---
    --c is the selected scope's colour (a desk's -text token, the accent for the drawer); --src marks the pane moving. */
@@ -1887,10 +1833,7 @@ dialog.chooser-dlg .ch, dialog.chooser-dlg .ch-bottom { background: var(--bg-2);
 dialog.chooser-dlg .ch-top { border-top: 1px solid var(--border); }
 
 /* --- F6: desk and focus signals (settings ui.deskLine / ui.tabBorder / ui.dimUnfocused; independent, combinable) ---
-   --desk-line-color is the active desk's colour (set on #workbench, so the pads' frames inherit it); the drawer paints its own, the neutral --drawer-line. */
-.drawer-card { --desk-line-color: var(--drawer-line); }
-/* With the drawer up the line under the toolbar is the drawer's too. Only the line is overridden (not --desk-line-color on #workbench), so the desk's focused frame keeps painting its own aura behind the drawer (Foco de Mesa). */
-body.drawer-open.desk-line #workbench::before { background: var(--drawer-line); }
+   --desk-line-color is the active desk's colour (set on #workbench, so the pads' frames inherit it); the drawer, a desk, paints its own. */
 /* Borda na guia: ONE outline in the desk colour shaped like a folder, on the focused frame's active group only.
    Every piece is a solid fill or border of --desk-line-width (snapped to device pixels), so the outline is as thick as
    the line under the toolbar and its pieces meet edge to edge. Tab strip: a band at its bottom (a background layer,

@@ -40,19 +40,15 @@ export function peekRoute(slot: Pick<SlotState, 'status'> | undefined, hasTab: b
 
 /** Where a tab is and what is on screen, as main.ts reads it at the instant of the peek. */
 export interface TabPlace {
-  /** The tab lives in the drawer (else on a desk or in a pad's frames). */
-  inDrawer: boolean
-  /** Its place is on screen: the active desk, the open drawer, or a pad that is shown (and belongs to the active desk). */
+  /** Its place is on screen: the visible desk (the drawer is one), or a pad that is shown (and belongs to the visible desk). */
   placeShown: boolean
   /** It is the active tab of its frame (a background tab is display:none). */
   activeInFrame: boolean
-  /** The drawer is open: it covers the desks and the pads. */
-  drawerOpen: boolean
 }
 
 /** Whether a tab is in view right now: its place is shown, it is its frame's active tab, and the open drawer does not cover it. */
 export function tabInView(p: TabPlace): boolean {
-  return p.placeShown && p.activeInFrame && (p.inDrawer || !p.drawerOpen)
+  return p.placeShown && p.activeInFrame
 }
 
 // ---------- Esc ----------
@@ -60,7 +56,7 @@ export function tabInView(p: TabPlace): boolean {
 /**
  * What an Esc inside the open card means. In the card's terminal (agent or shell) Esc always goes to the program and never
  * closes the card (Claude interrupts with it). On the header (a button) it closes, unless a dialog or menu is up and keeps
- * its own Esc. (The drawer keeps its own rule, drawer-rules.ts.)
+ * its own Esc. (The rule lives in drawer-rules.ts, where the drawer kept it while it was a card.)
  */
 export function peekEscAction(input: Omit<EscInput, 'open'>): EscAction {
   // One rule: inside the card's content (the terminal, agent or shell) Esc is the program's, never the card's.

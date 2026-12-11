@@ -45,9 +45,9 @@ import { deskTokens, readDeskColor, type DeskHue } from './desks.ts'
 import { DEFAULT_UI, DIM_LEVELS, stepTextScale, TEXT_SCALE_DEFAULT, type UiSettings, type DimLevel } from '../shared/ui-settings.ts'
 import { cycleDesk, deskAt, neighbourDesk } from './desks.ts'
 import { askDialog, dialogOpen } from './dialog.ts'
-import { Drawer } from './drawer.ts'
+import { drawerView, type DrawerView } from './drawer.ts'
 import { FramesPad } from './frames-pad.ts'
-import { CLOSED, closeDrawer, countAttention, escAction, focusAfterClose, openDrawer, type DrawerState } from './drawer-rules.ts'
+import { countAttention } from './drawer-rules.ts'
 import { quickCwd } from './drawer-cwd-rules.ts'
 import type { PauseBatch } from '../../src/daemon/pause.ts'
 import { bulkCloseSituation, forgetEndedSituation, stopHeldSituation, turnState } from './sessions-rules.ts'
@@ -85,9 +85,9 @@ import { openMoveDialog } from './move-dialog.ts'
 import { paneDropOnDesk } from './desk-pane-drop-rules.ts'
 import { openSessionsDialog, refreshSessionsDialog } from './sessions-dialog.ts'
 import { buildTree, DRAWER_SCOPE, type FrameViewJSON, type MoveMode, type MoveOp, type ScopeModel } from './move-rules.ts'
-import { drawerOf, emptyLayout, isPersonChange, type Layout, migrateLayout, orphanedPanels, planRestore, withSystemDesk } from './layout.ts'
-import { resolveReturn, ReturnPlaces, type Destination, type Place } from './return-place-rules.ts'
-import { goToPill, isInFront, litPill, PanePillRegistry, pillTargets, type PillTarget } from './system-pill-rules.ts'
+import { DRAWER_DESK_ID, DRAWER_DESK_NAME, drawerDesksOf, emptyLayout, isPersonChange, type Layout, migrateLayout, orphanedPanels, planRestore, withDrawerDesks, withSystemDesk } from './layout.ts'
+import { ReturnPlaces, toggleStep, type Destination, type Place } from './return-place-rules.ts'
+import { goToPill, isInFront, litPill, PanePillRegistry, pillClick, pillTargets, type PillTarget } from './system-pill-rules.ts'
 import { SystemDeskRegistry, type SystemDeskDescriptor } from './system-desk-rules.ts'
 import { SideBars, type PadMenuOptions } from './sidebars.ts'
 import { otherSide, PadRegistry, panelIdsOfPad, padToggleCommand, SIDE_LABEL } from './sidebar-rules.ts'
@@ -275,7 +275,8 @@ let desks: DeskSet
 let strip: DeskSwitch
 /** Chrome preferences (settings.json `ui`). */
 let ui: UiSettings = DEFAULT_UI
-let drawer: Drawer
+/** The drawer: a desk of the DeskSet outside the queue (drawer.ts); set by setupDock. */
+let drawer: DrawerView
 /** The side bars and their pads (F10): the pads the extensions declare, what each shows, and the two bars on screen. */
 const padRegistry = new PadRegistry()
 /** The top bar's status icons the extensions declare and register (TetherUi.status), and the bar that draws them. */
@@ -323,14 +324,8 @@ function followFocus(ev: Event): void {
 /** Where the toggles of the capsule's targets go back to (return-place-rules.ts). */
 const returnPlaces = new ReturnPlaces()
 let placeTimer: ReturnType<typeof setTimeout> | undefined
-/** A target is being brought forward: the drawer it closes was not closed by the person. */
-let goingToTarget = false
-/** Open/closed and the pane that gets the keyboard back (app/renderer/drawer-rules.ts). Never persisted: the app starts with the drawer closed. */
-let drawerState: DrawerState = CLOSED
-/** The element that had the keyboard when the drawer opened, for when it was not a pane. */
-let drawerReturnEl: HTMLElement | undefined
-/** When the last Esc that counts toward a double Esc happened (a shell at its prompt, inside the drawer). */
-let lastEsc: number | undefined
+/** The pane the person was on when the drawer came forward: the folder its quick shell opens in. */
+let drawerFrom: string | undefined
 /** The drawer's default shell is being created. */
 let quickShellBusy = false
 /** The whole file as last loaded; what the app keeps in memory (desks, drawer) is rewritten from the live state. */
@@ -530,7 +525,7 @@ const host: PanelHost = {
     if (ev.type !== 'keydown') return false
     if (ev.key === 'Escape' && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey) {
       if (peekCard?.panel === panel) return false // Esc in the card's terminal is always the program's (peek-rules.ts peekEscAction)
-      return drawerEscapeInTerminal(panel) || builderEscape()
+      return builderEscape()
     }
     // Line editing (macOS: Cmd/Option + arrows, Backspace; Shift+Enter everywhere in an agent pane): bytes for the prompt, not app chords.
     const seq = terminalInputOf(ev, slots.get(panel.slotId)?.kind !== 'shell')
@@ -696,8 +691,8 @@ async function onAppearance(a: TerminalAppearance): Promise<void> {
   if (JSON.stringify(a) !== JSON.stringify(appearance)) applyAppearance(a)
 }
 
-/** The host of one desk's frames (or the drawer's): the same dockview options everywhere; a "+" acts in its own desk. */
-function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => string): DeskHost {
+/** The host of one desk's frames (the drawer is a desk too) or a pad's: the same dockview options everywhere; a "+" acts in its own desk. */
+function deskHost(scope: 'desk' | FramesPad = 'desk', deskId?: () => string): DeskHost {
   return {
     dockviewOptions: () => ({
       defaultTabComponent: TAB,
@@ -739,7 +734,7 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => 
           close: () => { sidebars?.toggle(scope.padId, false) },
           view: (dockId, groupId, view) => groupView(dockId, groupId, view),
         } } : {
-          // A desk's or the drawer's strip: the board's pins (collapse, maximize; boards.ts).
+          // A desk's strip (the drawer's too): the board's pins (collapse, maximize; boards.ts).
           board: { act: (dockId, groupId, act) => { boardAct(dockId, groupId, act) }, peek: boardPeek, view: (dockId, groupId, view) => groupView(dockId, groupId, view) },
         }),
       }),
@@ -765,11 +760,11 @@ function deskHost(scope: 'desk' | 'drawer' | FramesPad = 'desk', deskId?: () => 
       scheduleFramesCheck()
     },
     singleFrame: scope instanceof FramesPad,
-    onEdge: (target, op, frameId, at) => onEdge(target, op, frameId, at, scope === 'drawer' ? drawer.desk : scope instanceof FramesPad ? scope.desk : undefined),
+    onEdge: (target, op, frameId, at) => onEdge(target, op, frameId, at, scope instanceof FramesPad ? scope.desk : undefined),
     onActivePanelChange: () => { renderSystemPills(); schedulePlaceNote(); noteActive(currentDesk().activePanel?.id); markSeenIfWatched(); notifyActivePane(); scheduleKeyboardTab() },
-    // The desks always paint the Foco de Mesa (it changes only by a click/focus in a desk); a pad with the keyboard and
-    // the open drawer paint a neutral outline on their frame instead, never the desk colour.
-    focusKind: () => scope === 'drawer' ? 'drawer' : scope instanceof FramesPad ? (focusedPad === scope ? 'keyboard' : 'none') : 'foco',
+    // The desks (the drawer included) always paint the Foco de Mesa (it changes only by a click/focus in a desk); a pad with
+    // the keyboard paints a neutral outline on its frame instead, never the desk colour.
+    focusKind: () => scope instanceof FramesPad ? (focusedPad === scope ? 'keyboard' : 'none') : 'foco',
     paneOptions: panel => paneTypes.optionsOf(panel),
     isBlankPane: id => empties.get(id)?.blank === true,
     // A panel pad never takes its own panel in (it would leave every desk).
@@ -792,7 +787,7 @@ function setupDock(): void {
   const bar = $('toolbar')
   strip = new DeskSwitch($('desk-switch'), bar, [bar.querySelector<HTMLElement>('.tb-left')!, bar.querySelector<HTMLElement>('.tb-right')!], {
     switchTo: id => desks.switchTo(id),
-    create: () => { if (!drawer.isOpen) createBlankDesk('after', desks.desks.at(-1)?.id) },
+    create: () => { createBlankDesk('after', desks.desks.at(-1)?.id) },
     rename: (id, name) => desks.rename(id, name),
     recolor: (id, color) => desks.recolor(id, color),
     menu: (id, x, y) => showDeskMenu(id, x, y),
@@ -811,9 +806,12 @@ function setupDock(): void {
       const ask = paneDropOnDesk(pane, deskId, dialogOpen())
       if (ask) setTimeout(() => { void openMove(ask.slotId, undefined, ask.deskId) }, 0)
     },
+    // A desk's pill is a toggle, as the ⚡ is (system-pill-rules.ts pillClick); a pane's pill always goes.
     goToPill: id => {
       const target = fixedPills().find(t => t.id === id)
-      if (target) { notePlace(); goToTarget(target) }
+      if (!target) return
+      if (pillClick(target) === 'toggle') toggleTarget(id)
+      else { notePlace(); goToTarget(target) }
     },
     optionsMenu: (x, y, opener) => {
       // A radio pair: the leading icon is the mark (filled = chosen). A ui from before the setting reads as the default.
@@ -866,7 +864,9 @@ function setupDock(): void {
   }
   for (const desk of systemDeskRegistry.all()) mirror({ type: 'add', desk })
   systemDeskRegistry.onDidChange(mirror)
-  drawer = new Drawer($('drawer'), { deskHost: () => deskHost('drawer'), onMargin: () => setDrawerOpen(false) }, DOCK_THEME)
+  // The drawer: a desk of the core outside the queue, mounted from the file's `drawer` on every load (deskSetLayout).
+  desks.declareDrawer({ id: DRAWER_DESK_ID, name: DRAWER_DESK_NAME })
+  drawer = drawerView(desks)
   peekCard = new PeekCard(peekHost())
   sidebars = new SideBars($('workbench'), {
     pads: () => padRegistry.all(),
@@ -1043,7 +1043,8 @@ function layoutJSON(): Layout {
   const { asleepPanes: _asleep, deskSleptPanes: _deskSlept, suspendedPanes: _suspended, noSuspendPanes: _noSuspend, ...rest } = file
   const suspendedIds = suspended.toLayout()?.filter(id => slots.has(id))
   const noSuspendIds = suspended.noSuspendToLayout()?.filter(id => slots.has(id))
-  const out: Layout = { ...rest, v: 4, desks: deskList, activeDesk: live.activeDesk, deskSeq: live.deskSeq, drawer: drawer.toJSON(), sidebars: sidebars?.toJSON() ?? layoutFile.sidebars, workspace: workspaceState, ...(asleepPanes.size ? { asleepPanes: [...asleepPanes] } : {}), deskSleptPanes: [...deskSleptPanes], ...(suspendedIds?.length ? { suspendedPanes: suspendedIds } : {}), ...(noSuspendIds?.length ? { noSuspendPanes: noSuspendIds } : {}) }
+  const drawers = Object.fromEntries(Object.entries(live.drawers).map(([id, content]) => [id, withDeskPads(content, id)]))
+  const out: Layout = { ...withDrawerDesks(rest, drawers), v: 4, desks: deskList, activeDesk: live.activeDesk, deskSeq: live.deskSeq, sidebars: sidebars?.toJSON() ?? layoutFile.sidebars, workspace: workspaceState, ...(asleepPanes.size ? { asleepPanes: [...asleepPanes] } : {}), deskSleptPanes: [...deskSleptPanes], ...(suspendedIds?.length ? { suspendedPanes: suspendedIds } : {}), ...(noSuspendIds?.length ? { noSuspendPanes: noSuspendIds } : {}) }
   if (!sidebars) return out
   // The panel frames' records follow what is live now (panel label, desk, last change): written into the side bars before saving.
   const { meta: _stale, ...bars } = out.sidebars
@@ -1058,9 +1059,15 @@ function withDeskPads<D extends object>(entry: D, id: string): D {
   return pads || arrangement ? { ...entry, ...(pads ? { pads } : {}), ...(arrangement ? { padArrangement: arrangement } : {}) } : entry
 }
 
-/** The desks whose per-desk pad states and own arrangements the side bars restore: the queue and the system desks. */
+/** The desks whose per-desk pad states and own arrangements the side bars restore: the queue, the system desks and the drawers. */
 function deskPadsOf(layout: Layout): { id: string; pads?: Record<string, unknown>; padArrangement?: unknown }[] {
-  return [...layout.desks, ...Object.entries(layout.systemDesks ?? {}).map(([id, sd]) => ({ id, ...(sd.pads ? { pads: sd.pads } : {}), ...(sd.padArrangement ? { padArrangement: sd.padArrangement } : {}) }))]
+  const outside = { ...(layout.systemDesks ?? {}), ...drawerDesksOf(layout) }
+  return [...layout.desks, ...Object.entries(outside).map(([id, sd]) => ({ id, ...(sd.pads ? { pads: sd.pads } : {}), ...(sd.padArrangement ? { padArrangement: sd.padArrangement } : {}) }))]
+}
+
+/** What the DeskSet mounts from a layout: the file plus the drawers' content by id (they live in the file's own field). */
+function deskSetLayout(layout: Layout): Layout & { drawers: ReturnType<typeof drawerDesksOf> } {
+  return { ...layout, drawers: drawerDesksOf(layout) }
 }
 
 function scheduleSave(): void {
@@ -1093,9 +1100,9 @@ function gridInGroup(panel: IDockviewPanel | undefined): Grid | undefined {
   return panels.get(front.id)?.viewGrid() ?? estimateGrid({ width: front.api.width, height: front.api.height })
 }
 
-/** The frame (dockview of one frame) a pane lives in, in a desk, the drawer or a pad. */
+/** The frame (dockview of one frame) a pane lives in, in a desk (the drawer is one) or a pad. */
 function frameOfPane(id: string): ReturnType<Desk['frameOf']> {
-  return desks.frameOf(id) ?? drawer?.desk.frameOf(id) ?? framePadOf(id)?.desk.frameOf(id)
+  return desks.frameOf(id) ?? framePadOf(id)?.desk.frameOf(id)
 }
 
 /**
@@ -1135,9 +1142,8 @@ function gridOnDesk(desk: Desk | undefined): Grid | undefined {
   return dock && header !== undefined ? estimateGrid({ width: dock.width, height: dock.height - header }) : undefined
 }
 
-/** Where a pane with no reference lands (the drawer while it is open, else the desk in view; not while a pad has the focus). */
+/** Where a pane with no reference lands (the desk in view, the drawer included; not while a pad has the focus). */
 function gridOfNoReference(): Grid | undefined {
-  if (drawer.isOpen) return gridOnDesk(drawer.desk)
   return padInFocus() ? undefined : gridOnDesk(desks.desk(desks.activeDeskId))
 }
 
@@ -1167,7 +1173,7 @@ function deskOnly(id: string, component?: string): boolean {
 
 function addPaneOptions(options: AddPanelOptions, target?: Target, reference?: string, into?: 'drawer'): IDockviewPanel {
   // Affinity: a desk-only screen opened from a pad goes to the Foco de Mesa, beside its active pane.
-  if (deskOnly(options.id, options.component) && (reference ? framePadOf(reference) : !drawer.isOpen && padInFocus())) {
+  if (deskOnly(options.id, options.component) && (reference ? framePadOf(reference) : padInFocus())) {
     reference = fileTargetDesk().activePanel?.id
     if (!reference) target = undefined
     const born = drawer.isOpen ? { dest: drawer.desk, reference, target } as BirthOnDesks : birthOnDesks(reference, target)
@@ -1176,10 +1182,11 @@ function addPaneOptions(options: AddPanelOptions, target?: Target, reference?: s
     if (born.go) desks.switchTo(born.go)
     return panel
   }
-  // No reference: the focused pad's frames, when a pad has the focus (and the drawer is closed) — except for a file being
+  // No reference: the focused pad's frames, when a pad has the focus (on any desk, the drawer too) — except for a file being
   // opened, which goes to the Foco de Mesa (fileTargetDesk).
-  const pad = into === 'drawer' ? undefined : reference ? framePadOf(reference) : !drawer.isOpen && !openingFile ? padInFocus() : undefined
-  const useDrawer = into === 'drawer' || (reference ? inDrawer(reference) : drawer.isOpen)
+  const pad = into === 'drawer' ? undefined : reference ? framePadOf(reference) : !openingFile ? padInFocus() : undefined
+  // The drawer on screen takes what has no other place: it is the desk in view, outside the affinity rule's queue.
+  const useDrawer = !pad && (into === 'drawer' || (reference ? inDrawer(reference) : drawer.isOpen))
   // Among the desks, the affinity rule picks which one (a pad and the drawer are places, not desks: they decide as before).
   const born = pad || useDrawer ? undefined : birthOnDesks(reference, target)
   const dest: Desk | DeskSet = pad ? pad.desk : useDrawer ? drawer.desk : born!.dest
@@ -1413,7 +1420,7 @@ let activeSystemDesk: string | undefined
 const systemDeskListeners = new Set<(e: { id: string; active: boolean }) => void>()
 
 function notifySystemDeskActive(): void {
-  const now = desks.isSystem(desks.activeDeskId) ? desks.activeDeskId : undefined
+  const now = desks.isSystem(desks.activeDeskId) && !desks.isDrawer(desks.activeDeskId) ? desks.activeDeskId : undefined
   if (now === activeSystemDesk) return
   const before = activeSystemDesk
   activeSystemDesk = now
@@ -1454,11 +1461,25 @@ function fixedPills(): PillTarget[] {
   return pillTargets(desks.systemDesks.map(d => { const pane = systemDeskRegistry.get(d.id)?.pane; return { id: d.id, ...(pane ? { pane } : {}) } }), panePillRegistry.all())
 }
 
-/** A system desk to the front (the open drawer closes); already the visible one, the keyboard goes to its active pane. */
+/**
+ * The capsule's targets with a toggle: the drawers first (the ⚡, #btn-drawer, outside renderSystemPills), then the fixed pills.
+ * A desk among them with no main pane is never a place to go back to (return-place-rules.ts isDeskTarget).
+ */
+function toggleTargets(): PillTarget[] {
+  return [...desks.drawerDesks.map((d): PillTarget => ({ kind: 'desk', id: d.id })), ...fixedPills()]
+}
+
+/**
+ * A desk outside the queue to the front (a system desk, the drawer); already the visible one, the keyboard goes to its active
+ * pane. An empty drawer opens a shell: Ctrl+` and you are typing.
+ */
 function enterSystemDesk(id: string): void {
-  if (drawer.isOpen) setDrawerOpen(false)
   if (desks.activeDeskId === id) focusActivePane()
-  else desks.switchTo(id)
+  else {
+    if (desks.isDrawer(id)) drawerFrom = desks.activePanel?.id
+    desks.switchTo(id)
+  }
+  if (desks.isDrawer(id) && (desks.desk(id)?.panels.length ?? 1) === 0) void quickShell()
 }
 
 function placeNow(): Place {
@@ -1467,7 +1488,7 @@ function placeNow(): Place {
   const desk = desks.activeDeskId
   return {
     desk, index: desks.desks.findIndex(d => d.id === desk),
-    ...(pane !== undefined ? { pane } : {}), ...(deskPane !== undefined ? { deskPane } : {}), ...(drawer.isOpen ? { drawer: true as const } : {}),
+    ...(pane !== undefined ? { pane } : {}), ...(deskPane !== undefined ? { deskPane } : {}),
   }
 }
 
@@ -1475,7 +1496,7 @@ function placeNow(): Place {
 function notePlace(): void {
   clearTimeout(placeTimer)
   placeTimer = undefined
-  if (layoutRestored) returnPlaces.note(placeNow(), fixedPills(), desks.allDeskIds.length)
+  if (layoutRestored) returnPlaces.note(placeNow(), toggleTargets(), desks.allDeskIds.length)
 }
 
 /**
@@ -1487,56 +1508,47 @@ function schedulePlaceNote(): void {
 }
 
 function targetInFront(target: PillTarget, targets: readonly PillTarget[]): boolean {
-  return isInFront(target, targets, { drawerOpen: drawer.isOpen, desk: desks.activeDeskId, focused: currentDesk().activePanel?.id, deskPane: desks.activePanel?.id })
+  return isInFront(target, targets, { desk: desks.activeDeskId, focused: currentDesk().activePanel?.id, deskPane: desks.activePanel?.id })
 }
 
 /** Brings a target forward (a pill's click, and its toggle's way in). The caller notes the place first. */
 function goToTarget(target: PillTarget): void {
-  const hadDrawer = drawer.isOpen
-  goingToTarget = true
-  try {
-    goToPill(target, { enterDesk: enterSystemDesk, hasPane: p => !!findPanel(p), revealPane, run: (command, arg) => { void commands.run(command, 'menu', arg) } })
-  } finally { goingToTarget = false }
-  // The drawer gives the focus back a frame later: to what came forward, not to the pane it was opened over.
-  if (hadDrawer && !drawer.isOpen) drawerState = { ...drawerState, returnTo: desks.activePanel?.id }
+  goToPill(target, { enterDesk: enterSystemDesk, hasPane: p => !!findPanel(p), revealPane, run: (command, arg) => { void commands.run(command, 'menu', arg) } })
   // Its pane may still be on its way (its extension waits for the daemon): what shows meanwhile is not a place.
   if (target.pane !== undefined && !targetInFront(target, fixedPills())) returnPlaces.hold(placeNow())
 }
 
-/** "Abrir ou fechar" a target of the capsule: brings it forward, or goes back to where the person was. Nothing is closed or woken. */
+/**
+ * "Abrir ou fechar" a target of the capsule (the ⚡ and Ctrl+`, a desk's pill, a toggle command): brings it forward, or goes back
+ * to where the person was. Nothing is closed or woken. The way there and back is a desk switch: instant, nothing repaints twice.
+ */
 function toggleTarget(id: string): void {
-  const targets = fixedPills()
+  const targets = toggleTargets()
   const target = targets.find(t => t.id === id)
   if (!target) return
-  notePlace()
-  if (!targetInFront(target, targets)) { goToTarget(target); return }
-  const to = resolveReturn(returnPlaces.latest(target), target, targets, {
-    queue: desks.desks, system: desks.systemDesks.map(d => d.id), returnDesk: desks.returnDeskId,
+  clearTimeout(placeTimer)
+  placeTimer = undefined
+  const step = toggleStep(returnPlaces, target, targets, { ...(layoutRestored ? { now: placeNow() } : {}), limit: desks.allDeskIds.length, inFront: targetInFront(target, targets), world: {
+    queue: desks.desks, system: [...desks.systemDesks, ...desks.drawerDesks].map(d => d.id), returnDesk: desks.returnDeskId,
     panes: desk => desks.desk(desk)?.panels.map(p => p.id) ?? [],
     active: desk => desks.desk(desk)?.activePanel?.id,
-    inDrawer,
     inPad: (pane, desk, deskPane) => {
       const pad = framePadOf(pane)
       return !!pad && (pad.deskId === undefined || pad.deskId === desk) && (pad.panelId === undefined || pad.panelId === deskPane)
     },
-  })
-  if (to) goBackTo(to)
+  } })
+  if (step.act === 'go') goToTarget(target)
+  else if (step.act === 'back') goBackTo(step.to)
 }
 
 /** Shows a place again. Unlike revealPane, it never starts an ended agent. */
 function goBackTo(to: Destination): void {
   if (to.pane !== undefined && peekCard?.paneId === to.pane) peekCard.close({ restoreFocus: false })
-  const hadDrawer = drawer.isOpen
-  if (hadDrawer && to.in !== 'drawer') setDrawerOpen(false)
   setFocusedPad(undefined)
   if (to.desk !== desks.activeDeskId) desks.switchTo(to.desk)
   if (to.deskPane !== undefined) desks.getPanel(to.deskPane)?.api.setActive()
-  if (to.in === 'drawer') setDrawerOpen(true)
-  // Closing the drawer (now or later) gives the focus back to this desk's pane.
-  if (hadDrawer || to.in === 'drawer') drawerState = { ...drawerState, returnTo: desks.activePanel?.id }
   const pane = to.pane
   if (pane === undefined) return
-  if (to.in === 'drawer') drawer.desk.getPanel(pane)?.api.setActive()
   const pad = to.in === 'pad' ? framePadOf(pane) : undefined
   if (pad) {
     sidebars?.render() // a panel pad shows the pane that just became active
@@ -1544,7 +1556,7 @@ function goBackTo(to: Destination): void {
     pad.desk.getPanel(pane)?.api.setActive()
     setFocusedPad(pad)
   }
-  // After the frames the desk switch and the drawer asked for: this focus is the last one.
+  // After the frames the desk switch asked for: this focus is the last one.
   requestAnimationFrame(() => focusPane(pane))
 }
 
@@ -1567,7 +1579,7 @@ function renderStrip(): void {
   const active = desks.desks.find(d => d.id === desks.activeDeskId)
   // On the workbench: the line spans the window (over the side bars) and the pads' frames take the colour for the F6 outline.
   // A system desk showing tints the line with its own colour, not with the last queue desk's.
-  const tinted = active ?? desks.systemDesks.find(d => d.id === desks.activeDeskId)
+  const tinted = active ?? [...desks.systemDesks, ...desks.drawerDesks].find(d => d.id === desks.activeDeskId)
   // Written only on a change: an inherited custom property on the workbench restyles everything under it.
   const line = tinted ? deskTokens(tinted.color).fill : undefined
   if (line !== undefined && $('workbench').style.getPropertyValue('--desk-line-color') !== line) $('workbench').style.setProperty('--desk-line-color', line)
@@ -1608,7 +1620,7 @@ function focusActivePane(): void {
 }
 
 function deskName(id: string): string {
-  return desks.desks.find(d => d.id === id)?.name ?? desks.systemDesks.find(d => d.id === id)?.name ?? id
+  return desks.desks.find(d => d.id === id)?.name ?? [...desks.systemDesks, ...desks.drawerDesks].find(d => d.id === id)?.name ?? id
 }
 
 function isLiveSlot(s: SlotState): boolean {
@@ -1809,13 +1821,11 @@ function focusedPoint(): { x: number; y: number } {
   return r ? { x: r.left, y: r.bottom } : { x: window.innerWidth / 2, y: window.innerHeight / 2 }
 }
 
-/** "Ir até a mesa": a queue desk comes forward (a sleeping one wakes), a system desk opens, the drawer opens. */
+/** "Ir até a mesa": a queue desk comes forward (a sleeping one wakes), a system desk or the drawer opens. */
 function revealDesk(id: string): boolean {
-  if (drawer?.desk.meta?.id === id) { if (!drawer.isOpen) setDrawerOpen(true); return true }
-  if (desks.isSystem(id)) { if (drawer.isOpen) setDrawerOpen(false); if (desks.activeDeskId !== id) desks.toggleSystem(id); return true }
+  if (desks.isSystem(id)) { if (desks.activeDeskId !== id) { notePlace(); enterSystemDesk(id) } return true }
   const desk = desks.desks.find(d => d.id === id)
   if (!desk) return false
-  if (drawer.isOpen) setDrawerOpen(false)
   desks.switchTo(id) // onSwitch wakes a sleeping desk, as a click on its moon entry does
   return true
 }
@@ -1861,7 +1871,7 @@ function treeFactsOf(id: string): TreePaneFacts | undefined {
 function deskTree(): DeskTree {
   const source = (d: DeskInfo, icon?: string) => ({ id: d.id, name: d.name, color: d.color, ...(d.asleep ? { asleep: true } : {}), ...(icon ? { icon } : {}), panes: deskPanes(d.id).map(p => p.id) })
   // The drawer does not exist while the first desk is built: an extension may read the tree from its `activate`.
-  const meta = drawer?.desk.meta
+  const meta = drawer?.mounted ? drawer.desk.meta : undefined
   return deskTreeOf({
     queue: desks.desks.map(d => source(d)),
     system: desks.systemDesks.map(d => source(d, systemIcons.get(d.id))),
@@ -1940,18 +1950,17 @@ function moveFrameToDesk(slotId: string, to: string): void {
 
 // ---------- the drawer ----------
 
-/** The Desk new panes go to and the shortcuts act on: the drawer's while it is open, else the focused pad's frames, else the visible desk. */
+/** The Desk new panes go to and the shortcuts act on: the focused pad's frames, else the visible desk (the drawer is one). */
 function currentDesk(): Desk {
-  return drawer?.isOpen ? drawer.desk : padInFocus()?.desk ?? desks.active
+  return padInFocus()?.desk ?? desks.active
 }
 
 /**
  * Where a file opens (the explorer, Ctrl+P, a terminal link, the extensions' openers): the Foco de Mesa — the visible
- * desk's focused frame — never a pad, even while a pad has the keyboard. The open drawer is the exception: the desks
- * are inert behind it, so a file opened from inside it lands in the drawer's focused frame.
+ * desk's focused frame (the drawer's, when it is the desk on screen) — never a pad, even while a pad has the keyboard.
  */
 function fileTargetDesk(): Desk {
-  return drawer?.isOpen ? drawer.desk : desks.active
+  return desks.active
 }
 
 /** True while an opener runs for a file (openWithOpeners): `ui.panes.activeId` and a pane opened with no reference then mean the Foco de Mesa. */
@@ -1962,9 +1971,9 @@ function padInFocus(): FramesPad | undefined {
   return focusedPad?.isVisible ? focusedPad : undefined
 }
 
-/** A pane lives in one place: a desk, the drawer or a pad's frames. */
+/** A pane lives in one place: a desk (the drawer is one) or a pad's frames. */
 function findPanel(slotId: string): IDockviewPanel | undefined {
-  return desks.getPanel(slotId) ?? drawer?.desk.getPanel(slotId) ?? framePadOf(slotId)?.desk.getPanel(slotId) // the drawer does not exist yet while the first desk is built
+  return desks.getPanel(slotId) ?? framePadOf(slotId)?.desk.getPanel(slotId)
 }
 
 /**
@@ -2028,7 +2037,7 @@ function liveSearchableTabs(): SearchTab[] {
 }
 
 function allPanels(): IDockviewPanel[] {
-  return [...desks.panels, ...(drawer?.desk.panels ?? []), ...[...framePads].flatMap(p => p.desk.panels)]
+  return [...desks.panels, ...[...framePads].flatMap(p => p.desk.panels)]
 }
 
 /** The pad whose frames hold a pane. */
@@ -2072,26 +2081,22 @@ function newFramesPad(host: PadHost): FramesPad {
 }
 
 function inDrawer(slotId: string): boolean {
-  return drawer !== undefined && deskHolding(slotId) === drawer.desk
+  return drawer !== undefined && desks.deskOf(slotId) === drawer.id
 }
 
 function removeAnyPanel(panel: IDockviewPanel): void {
   const pad = framePadOf(panel.id)
   if (pad) pad.desk.removePanel(panel)
-  else if (drawer?.desk.getPanel(panel.id)) drawer.desk.removePanel(panel)
   else desks.removePanel(panel)
 }
-
-/** The parts of the window behind the drawer: inert while it is open, so the keyboard cannot wander into them. */
-const BEHIND_DRAWER = ['toolbar', 'dock', 'sidebar-left', 'sidebar-right', 'pads']
 
 function drawerAttention(): DeskAttention {
   return countAttention(drawer.desk.panels.map(p => paneAttention(p.id)))
 }
 
-/** The toolbar button: expanded state, the number of panes, and the attention badge of the drawer's panes. */
+/** The toolbar button (the ⚡): pressed while the drawer is the desk on screen, the number of panes, and the attention badge of the drawer's panes. */
 function renderDrawerButton(): void {
-  if (!drawer) return
+  if (!drawer?.mounted) return
   const btn = $('btn-drawer')
   const badge = $('drawer-badge')
   const att = drawerAttention()
@@ -2106,80 +2111,23 @@ function renderDrawerButton(): void {
   const dot = btn.querySelector('.busy-dot')
   if (mark === 'busy' && !dot) { const el = document.createElement('span'); el.className = 'busy-dot'; el.setAttribute('aria-label', 'em andamento'); btn.append(el) }
   else if (mark !== 'busy' && dot) dot.remove()
-  if (btn.getAttribute('aria-expanded') !== String(drawer.isOpen)) btn.setAttribute('aria-expanded', String(drawer.isOpen))
+  if (btn.getAttribute('aria-pressed') !== String(drawer.isOpen)) btn.setAttribute('aria-pressed', String(drawer.isOpen))
   const n = drawer.desk.panels.length
-  // The invitation shows when nothing is in the drawer and no quick shell is on its way (that one has the stage).
-  drawer.setEmpty(n === 0 && !quickShellBusy)
   const what = n === 0 ? 'vazia' : n === 1 ? '1 painel' : `${n} painéis`
   const waiting = att.waiting > 0 ? ` · ${att.waiting} esperando você` : ''
   const done = att.done > 0 ? ` · ${att.done} terminou` : ''
-  const title = `Gaveta (${shortcutHint('drawer.toggle')}): ${what}${waiting}${done}. Um espaço rápido, compartilhado por todas as mesas; fechada, os agentes dela seguem rodando.`
+  const how = drawer.isOpen ? 'clique de novo para voltar à mesa em que você estava' : 'uma mesa rápida, compartilhada por todas; o mesmo gesto volta'
+  const title = `Gaveta (${shortcutHint('drawer.toggle')}): ${what}${waiting}${done}. ${how[0]!.toUpperCase()}${how.slice(1)}; fora de vista, os agentes dela seguem rodando.`
   if (btn.title !== title) btn.title = title
 }
 
-/** The pane that has the keyboard now, if it is one of the desks'. */
-function focusedDeskPane(): string | undefined {
-  const slotId = (document.activeElement as Element | null)?.closest?.('.panel')?.getAttribute('data-slot-id')
-  return slotId && desks.getPanel(slotId) ? slotId : desks.activePanel?.id
-}
-
-/** Opens or closes the drawer. Closing never stops anything; the focus goes back to the pane that had it. */
+/**
+ * The drawer to the front (`open`) or back to where the person was before it: the same toggle as the ⚡ and Ctrl+`
+ * (toggleTarget). Nothing is stopped either way: the drawer is a desk, and leaving it hides it as any desk is hidden.
+ */
 function setDrawerOpen(open: boolean): void {
-  if (open === drawer.isOpen || (open && !layoutRestored)) return
-  // The peek card sits over the drawer and owns the inert state of what is behind it: the drawer stays as it is meanwhile.
-  // A docked quick view is not modal: the drawer opens over the Regency, and the card it would sit over goes.
-  if (peekCard?.isOpen) { if (peekCard.isModal) return; peekCard.close({ restoreFocus: false }) }
-  lastEsc = undefined
-  scheduleKeyboardTab()
-  // A surface in the drawer goes before the drawer does, not a frame after.
-  if (!open) surfaceHosts.suspendAll($('drawer'))
-  if (open) {
-    drawerReturnEl = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
-    drawerState = openDrawer(drawerState, focusedDeskPane())
-    // Menus of the toolbar belong to the desks behind: they close, they do not stay floating over the drawer.
-    closeAppMenu()
-    sessionsMenu?.setOpen(false)
-    closeToolbarPopups()
-  } else {
-    drawerState = closeDrawer(drawerState)
-  }
-  for (const id of BEHIND_DRAWER) {
-    $(id).toggleAttribute('inert', open)
-    // Inert only to keep the keyboard out: still on screen behind the drawer, so its surfaces freeze to a picture
-    // (surface-host.ts) instead of disappearing.
-    $(id).toggleAttribute('data-inert-onscreen', open)
-  }
-  document.body.classList.toggle('drawer-open', open)
-  drawer.setOpen(open)
-  // The person closed it (no target is being opened over it): going back does not reopen it.
-  if (!open && !goingToTarget) { returnPlaces.forgetDrawer(desks.activeDeskId); notePlace() }
-  schedulePlaceNote()
-  renderStrip()
-  if (open) {
-    if (drawer.desk.panels.length === 0) { void quickShell(); renderDrawerButton() }
-    requestAnimationFrame(focusDrawer)
-  } else {
-    requestAnimationFrame(restoreFocusAfterClose)
-  }
-  markSeenIfWatched()
-}
-
-function focusDrawer(): void {
-  if (!drawer.isOpen) return
-  const active = drawer.desk.activePanel
-  if (active) focusPane(active.id)
-  else $('drawer-pill').focus() // an empty drawer: the keyboard sits on its bar, where Esc closes
-}
-
-function restoreFocusAfterClose(): void {
-  if (drawer.isOpen || renameRevealing) return // closed to show a tab being renamed: that one stays in front
-  const target = focusAfterClose(drawerState.returnTo, id => desks.getPanel(id) !== undefined, desks.activePanel?.id)
-  if (target) {
-    desks.getPanel(target)?.api.setActive()
-    focusPane(target)
-    return
-  }
-  if (drawerReturnEl?.isConnected) drawerReturnEl.focus()
+  if (open === drawer.isOpen || !layoutRestored) return
+  toggleTarget(drawer.id)
 }
 
 /**
@@ -2192,9 +2140,9 @@ async function quickShell(): Promise<void> {
   try {
     if (profiles.length === 0) await loadProfiles()
     const profile = defaultOf(profiles, 'shell')
-    const paneCwd = slots.get(drawerState.returnTo ?? '')?.cwd
+    const paneCwd = slots.get(drawerFrom ?? '')?.cwd
     const cwd = quickCwd({ ...(paneCwd ? { paneCwd } : {}), ...(profile?.cwd ? { profileCwd: profile.cwd } : {}), habits: await habitsFor() })
-    if (!drawer.isOpen || drawer.desk.panels.length > 0) return // closed or filled meanwhile
+    if (!drawer.isOpen || drawer.desk.panels.length > 0) return // left or filled meanwhile
     if (!profile || !cwd) { void openNewDialog({ kind: 'shell' }); return }
     const reply = await window.tether.request({ t: 'create', kind: 'shell', cwd, start: true, profileId: profile.id, ...gridFields(gridOnDesk(drawer.desk)) })
     if (reply.t === 'error' || !reply.slot) { void openNewDialog({ kind: 'shell', cwd }); return }
@@ -2230,47 +2178,14 @@ function escBlocked(): boolean {
     || appMenuOpen() || (sessionsMenu?.isOpen() ?? false) || (quickMenu?.isOpen() ?? false)
 }
 
-/**
- * Esc inside a terminal of the drawer (app/renderer/drawer-rules.ts holds the rule). Returns true when the key
- * was the drawer's (swallowed, the drawer closes); false hands it to the program, remembering it as a first Esc.
- */
-function drawerEscapeInTerminal(panel: TerminalPanel): boolean {
-  if (!drawer.isOpen || !inDrawer(panel.slotId)) return false
-  const now = performance.now()
-  const action = escAction({
-    open: true,
-    blocked: escBlocked(),
-    focus: {
-      in: 'terminal',
-      kind: slots.get(panel.slotId)?.kind ?? 'claude', // unknown: treated as an agent, whose Esc is never taken
-      // No xterm (a parked pane released it): no program owns a screen there.
-      programOwnsScreen: !!panel.term && (panel.term.buffer.active.type === 'alternate' || panel.term.modes.mouseTrackingMode !== 'none'),
-    },
-    now,
-    lastEsc,
-  })
-  lastEsc = action === 'arm' ? now : undefined
-  if (action !== 'close') return false
-  setDrawerOpen(false)
-  return true
-}
-
-/** Esc anywhere but a terminal (the drawer's header, its empty state): closes the drawer. */
-function drawerEscapeOutside(ev: KeyboardEvent): void {
-  if (ev.defaultPrevented || !drawer.isOpen || (ev.target as Element | null)?.closest?.('.xterm')) return
-  if (escAction({ open: true, blocked: escBlocked(), focus: { in: 'chrome' }, now: performance.now(), lastEsc: undefined }) !== 'close') return
-  ev.preventDefault()
-  setDrawerOpen(false)
-}
-
 // ---------- the peek card (app/renderer/peek.ts; the rules in peek-rules.ts) ----------
 // A live slot that no tab shows opens in a card over everything, its terminal registered in `panels` like a pane's (the
 // slot has no other view, so the card's terminal is the one the output, the visibility and the pty size follow).
 
 let peekCard: PeekCard | undefined
-/** What the card can make inert: the parts behind the drawer and the drawer itself. */
-const BEHIND_PEEK = [...BEHIND_DRAWER, 'drawer']
-/** The ones the open card made inert (those already inert, behind an open drawer or the closed drawer, stay as they were). */
+/** What the card can make inert: the parts of the window behind it. */
+const BEHIND_PEEK = ['toolbar', 'dock', 'sidebar-left', 'sidebar-right', 'pads']
+/** The ones the open card made inert (those already inert stay as they were). */
 let peekInerted: string[] = []
 
 /**
@@ -2318,12 +2233,11 @@ function quickFactsOf(paneId: string): PeekPaneFacts | undefined {
   }
 }
 
-/** The desk a pane belongs to (the drawer's own, a pad's desk or its panel's), with its colour and whether it sleeps. */
+/** The desk a pane belongs to (its own, the drawer included, a pad's desk or its panel's), with its colour and whether it sleeps. */
 function paneDeskOf(paneId: string): { id: string; color: string; asleep?: boolean } | undefined {
-  if (inDrawer(paneId)) return drawer.desk.meta
   const pad = framePadOf(paneId)
   const id = pad ? pad.deskId ?? (pad.panelId ? desks.deskOf(pad.panelId) : undefined) : desks.deskOf(paneId)
-  return id ? desks.desks.find(d => d.id === id) ?? desks.systemDesks.find(d => d.id === id) : undefined
+  return id ? desks.desks.find(d => d.id === id) ?? [...desks.systemDesks, ...desks.drawerDesks].find(d => d.id === id) : undefined
 }
 
 /** "Despertar" in the quick view: the desk wakes whole, or the pane alone; the answer is the refusal's sentence, or nothing. */
@@ -2348,13 +2262,10 @@ let menuRunOwner: HTMLElement | undefined
 
 /** Where a slot's tab is and what is on screen right now (peek-rules.ts tabInView reads it). */
 function tabPlaceOf(slotId: string, panel: IDockviewPanel): TabPlace {
-  const drawerOpen = !!drawer?.isOpen
-  const inDrawer_ = inDrawer(slotId)
-  const pad = inDrawer_ ? undefined : framePadOf(slotId)
-  const placeShown = inDrawer_ ? drawerOpen
-    : pad ? pad.isVisible && (!pad.deskId || pad.deskId === desks.activeDeskId)
+  const pad = framePadOf(slotId)
+  const placeShown = pad ? pad.isVisible && (!pad.deskId || pad.deskId === desks.activeDeskId)
     : desks.deskOf(slotId) === desks.activeDeskId
-  return { inDrawer: inDrawer_, placeShown, activeInFrame: panel.group?.activePanel?.id === panel.id, drawerOpen }
+  return { placeShown, activeInFrame: panel.group?.activePanel?.id === panel.id }
 }
 
 /** `peek.close`: closes what the card shows (a screen over an agent goes back to the agent; else the card closes). */
@@ -2707,21 +2618,30 @@ function moveFrameToDrawer(slotId: string): void {
   if (source && frame && transferFrame(source, drawer.desk, frame.id)) afterDrawerMove()
 }
 
-/** Out of the drawer and into the visible desk; the drawer closes and the moved pane gets the keyboard. */
+/**
+ * Out of the drawer and into the desk the person came from (the last queue desk on screen); the person goes there and the moved
+ * pane gets the keyboard, as leaving the drawer by its toggle does.
+ */
 function surfaceFromDrawer(slotId: string): void {
   afterDrawerMove()
-  drawerState = { ...drawerState, returnTo: slotId }
-  setDrawerOpen(false)
+  revealPane(slotId, false)
+}
+
+/** The desk a pane taken out of the drawer goes to: the one the person came from. */
+function deskOutOfDrawer(): Desk | undefined {
+  return desks.desk(desks.returnDeskId)
 }
 
 function movePaneFromDrawer(slotId: string): void {
   const panel = drawer.desk.getPanel(slotId)
-  if (panel && transferPanel(drawer.desk, desks.active, slotId, desks.paneOptions(panel))) surfaceFromDrawer(slotId)
+  const to = deskOutOfDrawer()
+  if (panel && to && transferPanel(drawer.desk, to, slotId, desks.paneOptions(panel))) surfaceFromDrawer(slotId)
 }
 
 function moveFrameFromDrawer(slotId: string): void {
   const frame = drawer.desk.frameOf(slotId)
-  if (frame && transferFrame(drawer.desk, desks.active, frame.id)) surfaceFromDrawer(slotId)
+  const to = deskOutOfDrawer()
+  if (frame && to && transferFrame(drawer.desk, to, frame.id)) surfaceFromDrawer(slotId)
 }
 
 // ---------- "Mover…" (app/renderer/move-dialog.ts draws it, move-rules.ts maps the placement to an op) ----------
@@ -3064,16 +2984,11 @@ async function runMove(op: MoveOp, slotId: string): Promise<boolean> {
     await askDialog(moveFailedSituation(error))
     return false
   }
-  // Out of the drawer onto the desk behind it: the drawer closes and the moved pane gets the keyboard.
-  if (op.from === DRAWER_SCOPE && op.scope === desks.activeDeskId && drawer.isOpen) {
-    drawerState = { ...drawerState, returnTo: slotId }
-    setDrawerOpen(false)
-    return true
-  }
-  // Into a pad: it opens on its side bar, so the pane is seen where it went.
+  // Into a pad: it opens on its side bar, so the pane is seen where it went (on any desk, the drawer too).
   const pad = scopePad(op.scope)
-  if (pad && !drawer.isOpen) sidebars?.open(pad.padId, false)
-  const visible = op.scope === (drawer.isOpen ? DRAWER_SCOPE : desks.activeDeskId) || (!!pad && !drawer.isOpen)
+  if (pad) sidebars?.open(pad.padId, false)
+  // The drawer's scope is its desk id (DRAWER_SCOPE === DRAWER_DESK_ID): in view when it is the desk on screen.
+  const visible = op.scope === desks.activeDeskId || !!pad
   if (visible && op.op.startsWith('pane')) { findPanel(slotId)?.api.setActive(); focusPane(slotId) }
   return true
 }
@@ -3488,7 +3403,7 @@ async function restoreLayout(): Promise<void> {
     // The geometry painted at startup had every pane of the file; only when the daemon does not list some is the
     // desk rebuilt from the pruned JSON (the same loss-proof path: grid refused → frames side by side, frame
     // refused → panes one by one). Nothing is attached yet, so the rebuild loses nothing.
-    if (orphaned.length) { desks.load(layout); drawer.load(drawerOf(layout)); sidebars?.load(layout.sidebars, deskPadsOf(layout)) }
+    if (orphaned.length) { desks.load(deskSetLayout(layout)); sidebars?.load(layout.sidebars, deskPadsOf(layout)) }
     deskSleptPanes = loadDeskSlept(layout.deskSleptPanes, id => slots.has(id))
     // A v1 file is copied to layout.v1.bak now; layout.json itself stays v1 until the person changes something.
     // A v2 or v3 file is copied to layout.v<n>.bak the same way: an older build reads only its own version.
@@ -3529,7 +3444,7 @@ function paintGeometry(): Promise<ReturnType<typeof migrateLayout>> {
     if (result && !layoutRestored) asleepPanes = new Set(result.layout.asleepPanes ?? [])
     if (result && !layoutRestored) suspended.load(result.layout.suspendedPanes, id => !asleepPanes.has(id))
     if (result && !layoutRestored) suspended.loadNoSuspend(result.layout.noSuspendPanes, () => true)
-    if (result && !layoutRestored) { desks.load(result.layout); drawer.load(drawerOf(result.layout)); sidebars?.load(result.layout.sidebars, deskPadsOf(result.layout)) }
+    if (result && !layoutRestored) { desks.load(deskSetLayout(result.layout)); sidebars?.load(result.layout.sidebars, deskPadsOf(result.layout)) }
     if (result && !layoutRestored) deskSleptPanes = loadDeskSlept(result.layout.deskSleptPanes, () => true)
     return result
   }, err => { console.error('layout.json ilegível', err); return null })
@@ -3839,15 +3754,6 @@ function placeOf(slotId: string): string | undefined {
 function openSlot(slotId: string, start = true, back = false): void {
   const s = slots.get(slotId)
   if (!s) return
-  // A pane of the drawer opens the drawer; any other brings the user back to the desks (and to the pane's desk).
-  const inside = drawer.desk.getPanel(slotId)
-  if (inside) {
-    setDrawerOpen(true)
-    if (start && effectiveStatus(s) === 'exited') void startSlot(s.slotId)
-    inside.api.setActive()
-    return
-  }
-  if (drawer.isOpen) setDrawerOpen(false)
   // A pane of a pad: its desk (for a desk pad) comes forward and the pad opens on its side bar.
   const pad = framePadOf(slotId)
   if (pad) {
@@ -3892,27 +3798,23 @@ function revealPane(id: string, start = true): void {
   if (slots.has(id)) { openSlot(id, start); requestAnimationFrame(() => focusPane(id)); return }
   const panel = findPanel(id)
   if (!panel) return
-  if (drawer.desk.getPanel(id)) {
-    setDrawerOpen(true)
-  } else {
-    if (drawer.isOpen) setDrawerOpen(false)
-    const pad = framePadOf(id)
-    if (pad) {
-      if (pad.deskId && pad.deskId !== desks.activeDeskId) desks.switchTo(pad.deskId)
-      // A panel pad shows its own panel's pane: that panel takes the Foco de Mesa first.
-      if (pad.panelId && pad.panelId !== focusablePanelId() && desks.getPanel(pad.panelId)) {
-        const ownerDesk = desks.deskOf(pad.panelId)
-        if (ownerDesk && ownerDesk !== desks.activeDeskId) desks.switchTo(ownerDesk)
-        desks.getPanel(pad.panelId)?.api.setActive()
-        sidebars?.render()
-      }
-      sidebars?.open(pad.padId, false)
-      setFocusedPad(pad)
-    } else {
-      setFocusedPad(undefined)
-      const deskId = desks.deskOf(id)
-      if (deskId && deskId !== desks.activeDeskId) desks.switchTo(deskId)
+  // Its place comes forward: a pad (and its desk), or its desk (the drawer is one).
+  const pad = framePadOf(id)
+  if (pad) {
+    if (pad.deskId && pad.deskId !== desks.activeDeskId) desks.switchTo(pad.deskId)
+    // A panel pad shows its own panel's pane: that panel takes the Foco de Mesa first.
+    if (pad.panelId && pad.panelId !== focusablePanelId() && desks.getPanel(pad.panelId)) {
+      const ownerDesk = desks.deskOf(pad.panelId)
+      if (ownerDesk && ownerDesk !== desks.activeDeskId) desks.switchTo(ownerDesk)
+      desks.getPanel(pad.panelId)?.api.setActive()
+      sidebars?.render()
     }
+    sidebars?.open(pad.padId, false)
+    setFocusedPad(pad)
+  } else {
+    setFocusedPad(undefined)
+    const deskId = desks.deskOf(id)
+    if (deskId && deskId !== desks.activeDeskId) desks.switchTo(deskId)
   }
   panel.api.setActive()
   requestAnimationFrame(() => focusPane(id))
@@ -4176,7 +4078,6 @@ function openPadForLink(want: { scope: 'panel' | 'desk' | 'global'; slot?: strin
     sidebars.viewOf(plan.padId, plan.deskId ?? plan.panelId) // mounts the pad's frames when it never showed; nothing is shown
     return framePadFor(plan.padId, plan.deskId ? { deskId: plan.deskId } : plan.panelId ? { panelId: plan.panelId } : {}) ?? fail('Não consegui abrir a prancheta.')
   }
-  if (drawer.isOpen) setDrawerOpen(false)
   setFocusedPad(undefined)
   if (plan.deskId && plan.deskId !== desks.activeDeskId) desks.switchTo(plan.deskId)
   if (plan.panelId) {
@@ -5111,7 +5012,6 @@ function splitEmpty(target: Target, origin: EmptyOrigin = 'layout', reference = 
 
 /** "Nova mesa vazia": a desk after the current one with one empty pane (the active pane's folder suggested). */
 function newEmptyDesk(): void {
-  if (drawer.isOpen) return
   createBlankDesk('after')
 }
 
@@ -5827,13 +5727,13 @@ function leaveBuilder(): void {
 
 /** A double click on a frame in the builder mode: leaves it with that frame in focus (its active pane takes the keyboard). */
 function leaveBuilderInto(frame: HTMLElement): void {
-  const places = [...desks.allDeskIds.map(id => desks.desk(id)), drawer.desk, ...[...framePads].map(p => p.desk)]
+  const places = [...desks.allDeskIds.map(id => desks.desk(id)), ...[...framePads].map(p => p.desk)]
   for (const desk of places) {
     const frameId = desk?.frameIdAt(frame)
     if (!desk || !frameId) continue
     const pad = [...framePads].find(p => p.desk === desk)
     if (pad) setFocusedPad(pad)
-    else if (desk !== drawer.desk) setFocusedPad(undefined)
+    else setFocusedPad(undefined)
     desk.focusFrame(frameId)
     setBuilder(false)
     const id = desk.frames.get(frameId)?.dock.activePanel?.id
@@ -5926,7 +5826,7 @@ const commandHost: CommandHost = {
   deskActions: () => { if (desks.isSystem(desks.activeDeskId)) return; const r = document.querySelector('#desk-switch .seg.on')?.getBoundingClientRect(); showDeskMenu(desks.activeDeskId, r?.left ?? 200, (r?.bottom ?? 40) + 4) },
   closeDesk: () => { if (!desks.isSystem(desks.activeDeskId)) void closeDesk(desks.activeDeskId) },
   // With the card open the key closes the card and nothing else: the drawer under it stays as it is (a second press toggles it).
-  toggleDrawer: () => { if (peekCard?.isOpen) peekCard.dismiss(); else setDrawerOpen(!drawer.isOpen) },
+  toggleDrawer: () => { if (peekCard?.isOpen) peekCard.dismiss(); else toggleTarget(drawer.id) },
   quickShell: () => { void quickShell() },
   closePeek,
   pickPeek,
@@ -5986,13 +5886,13 @@ function modalOpen(): boolean {
   return $<HTMLDialogElement>('dlg-new').open || manager.open || themeDialog.open || dialogOpen() || palette.open
 }
 
-/** Ctrl+K Ctrl+arrows: the visible pane whose box is next to the active one's in that direction (across frames; the drawer when it is open). */
+/** Ctrl+K Ctrl+arrows: the visible pane whose box is next to the active one's in that direction (across frames and the pads on screen). */
 function focusNeighbour(direction: Direction): void {
   const desk = currentDesk()
   const active = desk.activePanel
   if (!active) return
-  // Across the desk and the pads on screen (the drawer alone while it is open): the boxes decide who is next.
-  const pool = drawer.isOpen ? drawer.desk.panels : [...desks.active.panels, ...[...framePads].filter(p => p.isVisible).flatMap(p => p.desk.panels)]
+  // Across the desk (the drawer is one) and the pads on screen: the boxes decide who is next.
+  const pool = [...desks.active.panels, ...[...framePads].filter(p => p.isVisible).flatMap(p => p.desk.panels)]
   const rectOf = (p: IDockviewPanel): DOMRect => p.group.element.getBoundingClientRect()
   const a = rectOf(active)
   const ax = a.left + a.width / 2, ay = a.top + a.height / 2
@@ -6058,11 +5958,8 @@ function paintMenuHints(): void {
 /** The hints that read the table (menus, tooltips): painted at start and again when the table changes. */
 function paintKeyHints(): void {
   paintMenuHints()
-  const quick = $('drawer-empty-quick').querySelector('.de-kbd')
-  if (quick) quick.innerHTML = kbdHtml(shortcutHint('drawer.toggle'))
   const hint = (level: Target['level'], direction: Direction): string => shortcutHint(`pane.duplicate.${level}.${direction}`) || '—'
   const dupTitle = `${DUPLICATE_LABEL} ${PLACEMENT_LABEL.right} (${hint('pane', 'right')}): outro painel com o mesmo perfil e a mesma pasta, numa sessão nova. Setas com os mesmos modificadores duplicam para os outros lados; ${hint('frame', 'right')} na borda do quadro; ${hint('desk', 'right')} num quadro novo.`
-  $('drawer-duplicate').title = dupTitle
   const builderKey = shortcutHint('desk.builder')
   topBarTitles['btn-builder'] = `Montar a mesa${builderKey ? ` (${builderKey})` : ''}: os "+" nas bordas dos quadros e da mesa; o conteúdo fica esmaecido e as abas só arrastam. Esc ou clique duplo num quadro saem.`
   const newTab = shortcutHint('pane.new-tab')
@@ -6266,14 +6163,8 @@ function setupUi(): void {
     showSettings: key => { if (settingsRevealer) settingsRevealer(key); else void commands.run('settings.show', 'menu') },
     closeOthers: () => { statusBar?.close(); $('conn-wrap').classList.remove('pinned'); closeThemeMenu() },
   })
-  $('btn-drawer').addEventListener('click', () => setDrawerOpen(!drawer.isOpen))
-  $('drawer-new').addEventListener('click', () => { void openNewDialog() })
-  $('drawer-empty-new').addEventListener('click', () => { void openNewDialog() })
-  $('drawer-empty-quick').addEventListener('click', () => { void quickShell() })
-  $('drawer-pill').addEventListener('click', () => setDrawerOpen(false))
-  $('drawer-empty-new').querySelector('.de-kbd')!.remove() // "Novo painel…" has no chord (Ctrl+N is the new empty tab)
-  $('drawer-duplicate').addEventListener('click', () => { void duplicateActive({ level: 'pane', placement: 'right' }) })
-  $('drawer-close').addEventListener('click', () => setDrawerOpen(false))
+  // The ⚡: to the drawer, and the same click back to the desk the person came from (toggleTarget).
+  $('btn-drawer').addEventListener('click', () => toggleTarget(drawer.id))
   commands.register(...appCommands(commandHost))
   commands.register(...workspaceCommands({
     pickAndOpen: () => { void window.tether.pickFolder(currentProject).then(f => { if (f) openProject(f) }) },
@@ -6369,9 +6260,10 @@ function setupUi(): void {
     ev.preventDefault(); ev.stopPropagation()
     if (slots.has(id)) peek(id); else peekPane(id, { from: ev.target instanceof HTMLElement ? ev.target : undefined })
   }, true)
-  // Esc outside a terminal closes the drawer (the dispatcher left it alone: no chord was pending); after it, the builder
-  // mode's (a lower priority: an Esc the drawer, a popup, a menu or a dialog took never leaves the builder).
-  document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { if (peekCard?.isOpen) peekEscapeOutside(ev); else drawerEscapeOutside(ev) } })
+  // Esc outside a terminal closes the peek card (the dispatcher left it alone: no chord was pending); after it, the builder
+  // mode's (a lower priority: an Esc the card, a popup, a menu or a dialog took never leaves the builder). The drawer is a
+  // desk: Esc there is the programs', as on any desk.
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && peekCard?.isOpen) peekEscapeOutside(ev) })
   document.addEventListener('keydown', ev => {
     if (ev.key !== 'Escape' || ev.defaultPrevented || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.metaKey) return
     if (builderEscape()) ev.preventDefault()
@@ -6790,7 +6682,7 @@ function setupTestHooks(): void {
     moveTree,
     moveFrameToDesk,
     drawer: () => ({ open: drawer.isOpen, panes: drawer.desk.panels.map(p => p.id), frames: drawer.desk.frameIds, attention: drawerAttention() }),
-    toggleDrawer: () => setDrawerOpen(!drawer.isOpen),
+    toggleDrawer: () => toggleTarget(drawer.id),
     openDrawer: () => setDrawerOpen(true),
     closeDrawer: () => setDrawerOpen(false),
     inDrawer,
@@ -6959,7 +6851,7 @@ const surfaceHosts = new SurfaceHosts({
   freeze: msg => window.tether.surfaceFreeze(msg),
 })
 // The core's overlays hold the freeze signal (the list and its rule live in overlay-freeze.ts).
-watchOverlays(surfaceHosts.freezes, $('drawer'))
+watchOverlays(surfaceHosts.freezes)
 
 /** The manifest's data the core needs before `activate`: default keys, ≡ items, chooser items. */
 function contributeDeclared(manifest: ExtensionManifest, store: DisposableStore): void {

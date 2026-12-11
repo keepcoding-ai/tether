@@ -1,6 +1,6 @@
 // The fixed pills after the Gaveta's, as pure rules (no DOM, unit-tested): the system desks, the panes extensions pin there
-// (`contributes.panePills`), their order, which one is lit and what a click does. A click always goes: it never leaves
-// (a target's toggle command does: return-place-rules.ts says where to).
+// (`contributes.panePills`), their order, which one is lit and what a click does. A desk's pill is a toggle, like the
+// Gaveta's ⚡: lit, its click goes back to where the person was (return-place-rules.ts says where); a pane's pill always goes.
 import { PANE_PILL_OPEN, type PanePillContribution } from '../../extensions/types.ts'
 import { toDisposable, type IDisposable } from '../shared/vscode-lifecycle.ts'
 
@@ -43,8 +43,8 @@ export function pillTargets(desks: readonly { id: string; pane?: string }[], pin
 }
 
 /**
- * The lit pill, at most one. A pill with a pane is lit by that pane alone: the one with the focus (a pad's or the drawer's
- * too), else the visible desk's active one. A desk with no main pane is lit while it is the visible desk.
+ * The lit pill, at most one. A pill with a pane is lit by that pane alone: the one with the focus (a pad's too), else the
+ * visible desk's active one. A desk with no main pane (the drawer, the Browser) is lit while it is the visible desk.
  */
 export function litPill(targets: readonly PillTarget[], now: { desk: string; focused?: string | undefined; deskPane?: string | undefined }): string | undefined {
   for (const pane of [now.focused, now.deskPane]) {
@@ -54,13 +54,14 @@ export function litPill(targets: readonly PillTarget[], now: { desk: string; foc
   return targets.find(t => t.kind === 'desk' && t.pane === undefined && t.id === now.desk)?.id
 }
 
-/**
- * Is the target in front, so its toggle leaves it? With the drawer closed, when its pill is lit; with it open, only when
- * the target is the pane with the focus in the drawer.
- */
-export function isInFront(target: PillTarget, targets: readonly PillTarget[], now: { drawerOpen: boolean; desk: string; focused?: string | undefined; deskPane?: string | undefined }): boolean {
-  if (now.drawerOpen) return target.pane !== undefined && target.pane === now.focused
+/** Is the target in front, so its toggle leaves it? When its pill is lit. */
+export function isInFront(target: PillTarget, targets: readonly PillTarget[], now: { desk: string; focused?: string | undefined; deskPane?: string | undefined }): boolean {
   return litPill(targets, now) === target.id
+}
+
+/** What a click on a fixed pill does: a desk's pill toggles (goes, or comes back when lit); a pane's pill always goes. */
+export function pillClick(target: PillTarget): 'toggle' | 'go' {
+  return target.kind === 'desk' ? 'toggle' : 'go'
 }
 
 export interface PillActs {

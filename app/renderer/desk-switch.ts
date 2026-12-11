@@ -193,7 +193,7 @@ export class DeskSwitch {
     for (const s of sides) ro.observe(s)
     // The open Gaveta keeps its name when the pills shrink, so its width changes with it: fit again.
     const drawer = element.querySelector('#btn-drawer')
-    if (drawer) new MutationObserver(() => this.schedule()).observe(drawer, { attributes: true, attributeFilter: ['aria-expanded'] })
+    if (drawer) new MutationObserver(() => this.schedule()).observe(drawer, { attributes: true, attributeFilter: ['aria-pressed'] })
   }
 
   render(desks: readonly DeskInfo[], active: string, mark: (deskId: string) => DeskMark): void {

@@ -4,7 +4,7 @@
 // the list below is a closed set of selectors and events, never "anything positioned over the page": the chord pill, the
 // desk drop hint, `title` tooltips, `role=status` / `role=alert` notices and anything else not listed here stay out.
 //
-// Each overlay is read off the DOM state it already has (an open modal <dialog>, a menu without `hidden`, the drawer's
+// Each overlay is read off the DOM state it already has (an open modal <dialog>, a menu without `hidden`, the peek card's
 // `data-open`), not hooked in each open/close path: every way an overlay opens or closes (key, click, Esc, outside click, a
 // command, the overlay's own code throwing halfway) ends in that state, so the hold can never be left behind by a path that
 // forgot to let go. One MutationObserver; the reading runs in a microtask, before the next paint.
@@ -12,9 +12,8 @@ import type { Container, FreezeRegistry } from '../shared/freeze-rules.ts'
 
 /**
  * The union of what a hold spares: a surface inside any of `parts` stays alive. Parts that are absent are skipped; none
- * left = nothing spared. The modal card spares its own body (the browser's page lent to it) and freezes everything behind;
- * the open drawer spares itself and the card above it (the card is drawn over the drawer, so the drawer's hold must not
- * freeze the card's page; the card's own hold freezes the drawer's surfaces). A menu or a dialog opened over the card
+ * left = nothing spared. The modal card spares its own body (the browser's page lent to it) and freezes everything behind
+ * (the drawer included: it is a desk like the others). A menu or a dialog opened over the card
  * spares nothing: the card's page freezes under it like any other.
  */
 export function sparing<E>(...parts: readonly (Container<E> | null | undefined)[]): Container<E> | undefined {
@@ -28,9 +27,6 @@ export function sparing<E>(...parts: readonly (Container<E> | null | undefined)[
  * (not `hidden`, rendered) it holds the freeze. Extensions write the attribute; they import nothing from here at runtime.
  */
 export const FREEZES_ATTR = 'data-freezes'
-
-/** The peek card's layer (peek.ts), read when a hold asks (it is built after the watcher starts). */
-const peekLayer = (): Element | null => document.getElementById('peek')
 
 /**
  * The overlays that freeze, each with the reason it holds under and what it spares (`spares`, optional: the overlay's own
@@ -86,7 +82,7 @@ export function isRelevant(record: MutationRecord): boolean {
   const target = record.target as Element
   if (target.closest?.('.xterm')) return false
   if (record.type === 'attributes') {
-    if (record.attributeName === 'data-open') return true // the drawer
+    if (record.attributeName === 'data-open') return true // the peek card
     if (record.attributeName === 'class') {
       const was = record.oldValue
       const now = target.getAttribute?.('class')
@@ -102,10 +98,11 @@ export function isRelevant(record: MutationRecord): boolean {
 }
 
 /**
- * Starts holding the signal for the overlays above, the open drawer (sparing the surfaces inside it) and a drag of a tab,
- * pane or frame (dockview drags are HTML5 drags: dragstart to dragend/drop). Returns the stop function.
+ * Starts holding the signal for the overlays above and a drag of a tab, pane or frame (dockview drags are HTML5 drags:
+ * dragstart to dragend/drop). The drawer is no overlay: it is a desk, and a desk switch hides the surfaces of the desk left.
+ * Returns the stop function.
  */
-export function watchOverlays(registry: FreezeRegistry<Element>, drawer: HTMLElement): () => void {
+export function watchOverlays(registry: FreezeRegistry<Element>): () => void {
   const held = new Map<string, () => void>()
   const keys = new WeakMap<Element, string>()
   let n = 0
@@ -118,9 +115,6 @@ export function watchOverlays(registry: FreezeRegistry<Element>, drawer: HTMLEle
   const read = (): void => {
     const want = new Map<string, () => () => void>()
     for (const o of FREEZING) for (const el of o.matches()) want.set(keyOf(o.reason, el), () => registry.hold(o.reason, o.spares?.(el)))
-    // The open drawer is an overlay the person opened over the desk: the desk behind freezes, the drawer's own surfaces live,
-    // and so does a page in the peek card, which is drawn over the drawer.
-    if (drawer.dataset.open === 'true') want.set('drawer', () => registry.hold('drawer', sparing<Element>(drawer, { contains: el => peekLayer()?.contains(el) ?? false })))
     for (const [k, release] of held) if (!want.has(k) && !k.startsWith('drag')) { release(); held.delete(k) }
     for (const [k, take] of want) if (!held.has(k)) held.set(k, take())
   }

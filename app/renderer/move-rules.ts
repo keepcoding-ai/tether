@@ -96,7 +96,7 @@ export function buildTree(input: TreeInput): ScopeModel[] {
     return { id: f.id, name: `Quadro ${i + 1}`, layout, panes: panesOfLayout(layout) }
   }).filter(f => f.panes.length > 0) // an empty desk's placeholder frame is no destination: the desk's edges are
   return [
-    { id: DRAWER_SCOPE, kind: 'drawer', name: 'Gaveta', current: false, frames: frames(input.drawer.frames) },
+    { id: DRAWER_SCOPE, kind: 'drawer', name: 'Gaveta', current: input.currentDesk === DRAWER_SCOPE, frames: frames(input.drawer.frames) },
     ...(input.pads ?? []).map(p => ({ id: p.id, kind: 'pad' as const, name: p.name, icon: p.icon, current: false, frames: frames(p.frames) })),
     ...input.desks.map(d => ({ id: d.id, kind: 'desk' as const, name: d.name, color: d.color, current: d.id === input.currentDesk, frames: frames(d.frames) })),
   ]
