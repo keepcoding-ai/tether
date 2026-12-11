@@ -191,9 +191,9 @@ export class DeskSwitch {
     const ro = new ResizeObserver(() => this.schedule())
     ro.observe(bar)
     for (const s of sides) ro.observe(s)
-    // The open Gaveta keeps its name when the pills shrink, so its width changes with it: fit again.
-    const drawer = element.querySelector('#btn-drawer')
-    if (drawer) new MutationObserver(() => this.schedule()).observe(drawer, { attributes: true, attributeFilter: ['aria-pressed'] })
+    // The drawers' ⚡ (one, or one per drawer in use) come and go and the open one is pressed: their width is capsule chrome, fit again.
+    const drawers = element.querySelector('#drawer-split')
+    if (drawers) new MutationObserver(() => this.schedule()).observe(drawers, { childList: true, attributes: true, attributeFilter: ['aria-pressed'], subtree: true })
   }
 
   render(desks: readonly DeskInfo[], active: string, mark: (deskId: string) => DeskMark): void {
@@ -230,7 +230,7 @@ export class DeskSwitch {
 
   /** Paints the fixed pills after the Gaveta's. Without any, the capsule is exactly what it was. */
   renderSystem(pills: readonly SystemPill[]): void {
-    const anchor = this.element.querySelector('#btn-drawer')
+    const anchor = this.element.querySelector('#drawer-split')
     const sysKey = JSON.stringify([!!anchor, pills])
     // The same pills (the common case: a state event repaints the whole strip): nothing to rebuild, no room to re-measure.
     if (sysKey === this.sysKey) return

@@ -18,8 +18,8 @@ import { commandFromContribution, CommandRegistry, type CommandContext } from '.
 import { DUPLICATE_LABEL, duplicateRequest, EMPTY_SUFFIX, NEW_FRAME_LABEL, NEW_PANEL_LABEL, PLACEMENT_LABEL, SPLIT_EMPTY_LABEL, type Direction, type Target } from './create.ts'
 import { terminalKeyOwner } from './key-capture.ts'
 import { ChordDispatcher, scopeOf as keyScopeOf } from './chord-dispatch.ts'
-import { ChordPill } from './chord-pill.ts'
-import { mergeKeybindings, parseKeybindingsFile, type FixedBinding, type KbCommandInfo, type KeybindingsFileInfo } from './keybindings-rules.ts'
+import { ChordPill, escapeHtml } from './chord-pill.ts'
+import { formatKeybindingsFile, mergeKeybindings, overridesFor, parseKeybindingsFile, type FixedBinding, type KbCommandInfo, type KeybindingsFileInfo } from './keybindings-rules.ts'
 import type { KeybindingsFileState } from '../shared/keybindings.ts'
 import { EMPTY_COMPONENT, EMPTY_TAB, EMPTY_TITLE, newEmptyPanelId, withEmpty, type EmptyOrigin } from '../shared/empty.ts'
 import { EmptyPanel, emptyTab, type EmptyHost, type EmptySnapshot } from './empty-panel.ts'
@@ -46,6 +46,9 @@ import { DEFAULT_UI, DIM_LEVELS, stepTextScale, TEXT_SCALE_DEFAULT, type UiSetti
 import { cycleDesk, deskAt, neighbourDesk } from './desks.ts'
 import { askDialog, dialogOpen } from './dialog.ts'
 import { drawerView, type DrawerView } from './drawer.ts'
+import { ActiveDrawer, drawerIdOf, drawerNumberOf, isEmptyDrawer, judgeDrawerKey, ownKeysOf, stripBolts, withDrawerKey, drawerToggleCommand } from './drawers-rules.ts'
+import { createDrawerPrefs, type DrawerPrefsStore } from './drawer-prefs.ts'
+import { DRAWER_MODE_LABELS, DRAWER_MODES, DRAWER_NAME_MAX, type DrawerMode } from '../shared/drawer-settings.ts'
 import { FramesPad } from './frames-pad.ts'
 import { countAttention } from './drawer-rules.ts'
 import { quickCwd } from './drawer-cwd-rules.ts'
@@ -85,7 +88,7 @@ import { openMoveDialog } from './move-dialog.ts'
 import { paneDropOnDesk } from './desk-pane-drop-rules.ts'
 import { openSessionsDialog, refreshSessionsDialog } from './sessions-dialog.ts'
 import { buildTree, DRAWER_SCOPE, type FrameViewJSON, type MoveMode, type MoveOp, type ScopeModel } from './move-rules.ts'
-import { DRAWER_DESK_ID, DRAWER_DESK_NAME, drawerDesksOf, emptyLayout, isPersonChange, type Layout, migrateLayout, orphanedPanels, planRestore, withDrawerDesks, withSystemDesk } from './layout.ts'
+import { DRAWER_DESK_IDS, drawerDesksOf, emptyLayout, isPersonChange, type Layout, migrateLayout, orphanedPanels, planRestore, withDrawerDesks, withSystemDesk } from './layout.ts'
 import { ReturnPlaces, toggleStep, type Destination, type Place } from './return-place-rules.ts'
 import { goToPill, isInFront, litPill, PanePillRegistry, pillClick, pillTargets, type PillTarget } from './system-pill-rules.ts'
 import { SystemDeskRegistry, type SystemDeskDescriptor } from './system-desk-rules.ts'
@@ -145,7 +148,7 @@ import { ConfigurationRegistry, readExtensionsSettings, withSetting, writeExtens
 import { MenuId, type MenuItem as RegistryMenuItem } from '../shared/vscode-menu-registry.ts'
 import { appMenuRows, coreMenuRegistry, menuItemOf, type AppMenuItem } from './app-menu.ts'
 import { attachSubmenus } from './menu-submenus.ts'
-import { bindMenuControl, type MenuControl, type MenuControlView } from './menu-control.ts'
+import { bindMenuControl, stepControl, type MenuControl, type MenuControlView } from './menu-control.ts'
 import { compareFolders, deriveFolders, EMPTY_WORKSPACE, folderOf, isEmptyChange, moveFolder, openFolder as openWorkspaceFolder, pathKey, pinnedInOrder, readWorkspace, togglePin, unpinFolder, workspaceCommands, type PaneSource, type ProjectFolder, type WorkspaceState } from './workspace.ts'
 import type { ToastTarget } from '../shared/toast-target.ts'
 import type { CreateResult, DeskTree, DeskView, PaneInfo, PeekNewSpec, PickItem } from './ext-api.ts'
@@ -173,7 +176,7 @@ import { extendProbe } from '../../src/core/perf-probe.ts'
 import { effectiveStatus, KIND_LABEL, STATUS_LABEL, TerminalPanel, panelTitle, type PanelAction, type PanelHost, type SlotError } from './panel.ts'
 import type { Grid } from './term-grid.ts'
 import { defaultOf, ProfileManager } from './profiles.ts'
-import { chordOn, contributeKeybindings, formatKeys, keybindingEntries, keyTable, KeyTable, PANE_SHORTCUTS, setKeyTable, shortcutHint, TERMINAL_INPUTS, terminalInputOf, type Keybinding } from './shortcuts.ts'
+import { chordOfEvent, chordOn, contributeKeybindings, formatKeys, isModifierOnly, keysLabel, keybindingEntries, keyTable, KeyTable, PANE_SHORTCUTS, setKeyTable, shortcutHint, TERMINAL_INPUTS, terminalInputOf, type Chord, type Keybinding } from './shortcuts.ts'
 import { associateLinksFailedSituation, associateLinksSituation, closedTabSituation, linksAssociatedSituation, missingTabSituation } from './situations.ts'
 import { askerOf, linkManner, noteUrl, parseTetherUrl, tabUrl } from '../shared/tether-url.ts'
 import { markKeyboardTab, pulseTab, tabCell } from './tab-marks.ts'
@@ -277,8 +280,14 @@ let desks: DeskSet
 let strip: DeskSwitch
 /** Chrome preferences (settings.json `ui`). */
 let ui: UiSettings = DEFAULT_UI
-/** The drawer: a desk of the DeskSet outside the queue (drawer.ts); set by setupDock. */
+/** The drawer: the active one of the four drawers, desks of the DeskSet outside the queue (drawer.ts); set by setupDock. */
 let drawer: DrawerView
+/** The last drawer used (drawers-rules.ts): the one "the drawer" means and the single ⚡ of the menu mode opens. */
+const activeDrawer = new ActiveDrawer()
+/** The drawers' names, default one and the capsule's mode (settings.json, drawer-prefs.ts); set by setupDock. */
+let drawerPrefs: DrawerPrefsStore
+/** The drawers' colours, by number: the first keeps the colour it always had. */
+const DRAWER_HUES: readonly (DeskHue | undefined)[] = [undefined, 'green', 'orange', 'purple']
 /** The side bars and their pads (F10): the pads the extensions declare, what each shows, and the two bars on screen. */
 const padRegistry = new PadRegistry()
 /** The top bar's status icons the extensions declare and register (TetherUi.status), and the bar that draws them. */
@@ -866,9 +875,17 @@ function setupDock(): void {
   }
   for (const desk of systemDeskRegistry.all()) mirror({ type: 'add', desk })
   systemDeskRegistry.onDidChange(mirror)
-  // The drawer: a desk of the core outside the queue, mounted from the file's `drawer` on every load (deskSetLayout).
-  desks.declareDrawer({ id: DRAWER_DESK_ID, name: DRAWER_DESK_NAME })
-  drawer = drawerView(desks)
+  // The drawers: four desks of the core outside the queue, mounted from the file's `drawer` and `moreDrawers` on every load
+  // (deskSetLayout). Their names are settings: a rename declares the drawer again (only its info changes).
+  drawerPrefs = createDrawerPrefs(window.tether)
+  const declareDrawers = (): void => {
+    const names = drawerPrefs.get().names
+    DRAWER_DESK_IDS.forEach((id, i) => { const color = DRAWER_HUES[i]; desks.declareDrawer({ id, name: names[i]!, ...(color ? { color } : {}) }) })
+  }
+  declareDrawers()
+  drawerPrefs.onChange(() => { declareDrawers(); renderStrip() })
+  // "The drawer" is the active one, read anew: a drawer on screen is always the active one (ActiveDrawer.front).
+  drawer = drawerView(desks, () => { activeDrawer.front(desks.activeDeskId); return activeDrawer.current })
   peekCard = new PeekCard(peekHost())
   sidebars = new SideBars($('workbench'), {
     pads: () => padRegistry.all(),
@@ -1013,7 +1030,7 @@ function describePane(id: string | undefined): PaneInfo | undefined {
   const cwd = paneCwdOf(id)
   const file = liveTypeOf(paneTypes, id)?.fileOf?.(id)
   const pad = framePadOf(id)
-  const place = inDrawer(id) ? 'Gaveta' : pad ? padRegistry.get(pad.padId)?.title ?? 'Prancheta' : deskName(desks.deskOf(id) ?? desks.activeDeskId)
+  const place = inDrawer(id) ? deskName(desks.deskOf(id)!) : pad ? padRegistry.get(pad.padId)?.title ?? 'Prancheta' : deskName(desks.deskOf(id) ?? desks.activeDeskId)
   return { id, type: liveTypeOf(paneTypes, id)?.id ?? 'unknown', ...(cwd ? { cwd } : {}), ...(file ? { file } : {}), ...(slot && slot.kind !== 'shell' ? { agent: slot.kind } : {}), place }
 }
 
@@ -1585,7 +1602,7 @@ function renderStrip(): void {
   // Written only on a change: an inherited custom property on the workbench restyles everything under it.
   const line = tinted ? deskTokens(tinted.color).fill : undefined
   if (line !== undefined && $('workbench').style.getPropertyValue('--desk-line-color') !== line) $('workbench').style.setProperty('--desk-line-color', line)
-  renderDrawerButton()
+  renderDrawerButtons()
   door.stripRendered(() => ({ desks: deskViews(), activeId: desks.activeDeskId }), deskTree)
   // A pane in the quick view: its desk may have gone to sleep or woken, been renamed or recoloured.
   if (peekCard?.paneId) peekCard.render()
@@ -2083,7 +2100,8 @@ function newFramesPad(host: PadHost): FramesPad {
 }
 
 function inDrawer(slotId: string): boolean {
-  return drawer !== undefined && desks.deskOf(slotId) === drawer.id
+  const at = drawer !== undefined ? desks.deskOf(slotId) : undefined
+  return at !== undefined && desks.isDrawer(at)
 }
 
 function removeAnyPanel(panel: IDockviewPanel): void {
@@ -2092,17 +2110,63 @@ function removeAnyPanel(panel: IDockviewPanel): void {
   else desks.removePanel(panel)
 }
 
-function drawerAttention(): DeskAttention {
-  return countAttention(drawer.desk.panels.map(p => paneAttention(p.id)))
+function drawerAttention(id: string = drawer.id): DeskAttention {
+  return countAttention((desks.desk(id)?.panels ?? []).map(p => paneAttention(p.id)))
 }
 
-/** The toolbar button (the ⚡): pressed while the drawer is the desk on screen, the number of panes, and the attention badge of the drawer's panes. */
-function renderDrawerButton(): void {
+/** Which ⚡ the capsule shows now (drawers-rules.ts stripBolts): the active drawer's, or one per drawer in use. */
+function drawerBolts(): ReturnType<typeof stripBolts> {
+  const prefs = drawerPrefs.get()
+  const inline = prefs.mode === 'inline'
+  return stripBolts({
+    mode: prefs.mode, defaultId: drawerIdOf(prefs.default), activeId: drawer.id, onScreen: desks.activeDeskId,
+    // Emptiness only counts inline (the menu mode shows the active drawer whatever it holds).
+    drawers: desks.drawerDesks.map(d => ({ id: d.id, empty: inline && isEmptyDrawer((desks.desk(d.id)?.panels ?? []).map(p => p.id)) })),
+  })
+}
+
+/** The ⚡ buttons drawn now, by the ids they show (rebuilt only when that list changes). */
+let boltsKey: string | undefined
+
+/**
+ * The capsule's drawers (#drawer-split): the ⚡ (one, or one per drawer in use), each pressed while its drawer is the desk on
+ * screen, with its number, the count of its panes and the attention badge of its panes; then the arrow of the drawers' menu.
+ */
+function renderDrawerButtons(): void {
   if (!drawer?.mounted) return
-  const btn = $('btn-drawer')
-  const badge = $('drawer-badge')
-  const att = drawerAttention()
-  const mark = markWith(att, drawer.desk.panels)
+  const split = $('drawer-split')
+  const arrow = $('btn-drawer-menu')
+  const bolts = drawerBolts()
+  const inline = drawerPrefs.get().mode === 'inline'
+  const key = bolts.map(b => b.id).join(' ')
+  if (key !== boltsKey) {
+    boltsKey = key
+    split.querySelectorAll('.drawer-bolt').forEach(el => el.remove())
+    bolts.forEach((b, i) => {
+      const el = document.createElement('button')
+      el.type = 'button'
+      el.className = 'seg gav drawer-bolt'
+      el.dataset.drawer = b.id
+      // The first ⚡ keeps the id the one drawer's button always had.
+      if (i === 0) el.id = 'btn-drawer'
+      el.setAttribute('aria-pressed', 'false')
+      const n = drawerNumberOf(b.id) ?? 1
+      const sel = document.createElement('span'); sel.className = 'sel'; sel.textContent = String(n)
+      const badge = document.createElement('span'); badge.className = 'cnt desk-badge drawer-badge'; badge.hidden = true
+      el.append(icon('lightning'), sel, badge)
+      el.style.setProperty('--c', deskTokens(DRAWER_HUES[n - 1] ?? readDeskColor(undefined)).fill)
+      split.insertBefore(el, arrow)
+    })
+  }
+  for (const b of bolts) paintDrawerBolt(split.querySelector<HTMLElement>(`.drawer-bolt[data-drawer="${b.id}"]`)!, b.id, b.open, inline && b.id === drawer.id)
+}
+
+/** One ⚡: every write skipped when the value is already there (this runs on every daemon state event). */
+function paintDrawerBolt(btn: HTMLElement, id: string, open: boolean, tinted: boolean): void {
+  const panels = desks.desk(id)?.panels ?? []
+  const badge = btn.querySelector<HTMLElement>('.drawer-badge')!
+  const att = drawerAttention(id)
+  const mark = markWith(att, panels)
   const total = att.done + att.waiting
   // Every write is skipped when the value is already there: this runs on every daemon state event, and a write dirties
   // the layout that the next geometry read (anywhere) then pays for synchronously.
@@ -2113,14 +2177,166 @@ function renderDrawerButton(): void {
   const dot = btn.querySelector('.busy-dot')
   if (mark === 'busy' && !dot) { const el = document.createElement('span'); el.className = 'busy-dot'; el.setAttribute('aria-label', 'em andamento'); btn.append(el) }
   else if (mark !== 'busy' && dot) dot.remove()
-  if (btn.getAttribute('aria-pressed') !== String(drawer.isOpen)) btn.setAttribute('aria-pressed', String(drawer.isOpen))
-  const n = drawer.desk.panels.length
-  const what = n === 0 ? 'vazia' : n === 1 ? '1 painel' : `${n} painéis`
+  if (btn.getAttribute('aria-pressed') !== String(open)) btn.setAttribute('aria-pressed', String(open))
+  if (btn.classList.contains('tinted') !== tinted) btn.classList.toggle('tinted', tinted)
+  const n = panels.length
+  const what = isEmptyDrawer(panels.map(p => p.id)) ? 'vazia' : n === 1 ? '1 painel' : `${n} painéis`
   const waiting = att.waiting > 0 ? ` · ${att.waiting} esperando você` : ''
   const done = att.done > 0 ? ` · ${att.done} terminou` : ''
-  const how = drawer.isOpen ? 'clique de novo para voltar à mesa em que você estava' : 'uma mesa rápida, compartilhada por todas; o mesmo gesto volta'
-  const title = `Gaveta (${shortcutHint('drawer.toggle')}): ${what}${waiting}${done}. ${how[0]!.toUpperCase()}${how.slice(1)}; fora de vista, os agentes dela seguem rodando.`
+  const prefs = drawerPrefs.get()
+  const num = drawerNumberOf(id) ?? 1
+  const keys = [shortcutHint(drawerToggleCommand(num)), ...(prefs.default === num ? [shortcutHint('drawer.toggle')] : [])].filter(Boolean).join(', ')
+  const how = open ? 'clique de novo para voltar à mesa em que você estava' : 'uma mesa rápida, compartilhada por todas; o mesmo gesto volta'
+  const name = deskName(id)
+  const title = `${name}${prefs.default === num ? ' · padrão' : ''}${keys ? ` (${keys})` : ''}: ${what}${waiting}${done}. ${how[0]!.toUpperCase()}${how.slice(1)}; fora de vista, os agentes dela seguem rodando.`
   if (btn.title !== title) btn.title = title
+  if (btn.getAttribute('aria-label') !== name) btn.setAttribute('aria-label', name)
+}
+
+
+// ---------- the drawers' menu (the arrow of #drawer-split) ----------
+// The four drawers with their name, the star of the default one, their keys (Ctrl+K n, Ctrl+` on the default one, the
+// person's own key), renaming and recording the own key in the row itself, and the capsule's mode as a control row. A click
+// on a row opens or closes that drawer. Everything is managed here; the settings page and the shortcuts screen show the same.
+
+/** The key table's defaults (shortcuts.ts with no file over them): what a drawer's own key is told apart from. */
+function keyDefaults(): Keybinding[] {
+  return mergeKeybindings([], new Set(commands.all().map(c => c.id))).bindings
+}
+
+/** A drawer's own key, `keys` null removes it: in force now and written to keybindings.json the way the shortcuts screen writes it. */
+function setDrawerOwnKey(command: string, keys: Chord[] | null): void {
+  const next = withDrawerKey(keyTable().bindings, keyDefaults(), command, keys)
+  applyKeybindings(next)
+  void uiIpc<{ invoke: { write: (text: string) => { ok: true } | { ok: false; message: string } } }>('keybindings-screen', window.tether.ext)
+    .invoke('write', formatKeybindingsFile(overridesFor(next)))
+    .then(r => { if (!r.ok) console.error(`keybindings.json: ${r.message}`) }, err => { console.error('keybindings.json', err) })
+}
+
+/** The menu's element that keeps a drawer's keys and buttons on the right of its row. */
+function drawerRowTrail(id: string, n: number, open: boolean, reopen: () => void): HTMLElement {
+  const prefs = drawerPrefs.get()
+  const trail = document.createElement('span'); trail.className = 'drawer-trail'
+  const button = (cls: string, glyph: IconName, label: string, act: (row: HTMLElement) => void): HTMLButtonElement => {
+    const b = document.createElement('button'); b.type = 'button'; b.tabIndex = -1; b.className = `drawer-ib ${cls}`
+    b.title = label; b.setAttribute('aria-label', label); b.append(icon(glyph))
+    b.addEventListener('mousedown', ev => { ev.preventDefault(); ev.stopPropagation() })
+    b.addEventListener('click', ev => { ev.stopPropagation(); const row = b.closest<HTMLElement>('li'); if (row) act(row) })
+    return b
+  }
+  const isDefault = prefs.default === n
+  const star = button(`drawer-star${isDefault ? ' on' : ''}`, isDefault ? 'star-fill' : 'star', isDefault ? `Gaveta padrão: ${shortcutHint('drawer.toggle') || 'Ctrl+`'} abre esta` : `Tornar padrão (${shortcutHint('drawer.toggle') || 'Ctrl+`'} abre esta)`, () => { drawerPrefs.setDefault(n); reopen() })
+  star.setAttribute('aria-pressed', String(isDefault))
+  trail.append(star)
+  if (open) { const st = document.createElement('span'); st.className = 'drawer-open'; st.textContent = 'aberta'; trail.append(st) }
+  const kbd = (text: string): void => { if (!text) return; const k = document.createElement('kbd'); k.textContent = text; trail.append(k) }
+  const command = drawerToggleCommand(n)
+  kbd(shortcutHint(command))
+  if (isDefault) kbd(shortcutHint('drawer.toggle'))
+  for (const b of ownKeysOf(keyTable().bindings, keyDefaults(), command)) kbd(keysLabel(b.keys))
+  const acts = document.createElement('span'); acts.className = 'drawer-acts'
+  acts.append(
+    button('drawer-rename-btn', 'pencil-simple', `Renomear ${deskName(id)}`, row => startDrawerRename(row, n, reopen)),
+    button('drawer-key-btn', 'keyboard', `Editar atalho de ${deskName(id)}`, row => startDrawerKey(row, n, reopen)),
+  )
+  trail.append(acts)
+  return trail
+}
+
+/** The row's label text and trail give way to an editor (a field, a key box) until it is done. */
+function rowEditor(row: HTMLElement, editor: HTMLElement): void {
+  const text = [...row.childNodes].find(c => c.nodeType === Node.TEXT_NODE)
+  if (text) text.replaceWith(editor); else row.append(editor)
+  row.querySelector<HTMLElement>('.drawer-trail')?.setAttribute('hidden', '')
+  editor.focus()
+}
+
+/** Renaming in the row: Enter saves, Esc cancels, leaving the field saves. */
+function startDrawerRename(row: HTMLElement, n: number, reopen: () => void): void {
+  const input = document.createElement('input')
+  input.className = 'drawer-rename ctx-own-keys'
+  input.value = drawerPrefs.get().names[n - 1] ?? ''
+  input.maxLength = DRAWER_NAME_MAX
+  input.setAttribute('aria-label', 'Nome da gaveta')
+  let done = false
+  const finish = (save: boolean, again: boolean): void => {
+    if (done) return
+    done = true
+    if (save) drawerPrefs.rename(n, input.value)
+    if (again) reopen()
+  }
+  input.addEventListener('click', ev => ev.stopPropagation())
+  input.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); finish(true, true) }
+    else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); finish(false, true) }
+  })
+  input.addEventListener('blur', () => finish(true, false))
+  rowEditor(row, input)
+  input.select()
+}
+
+/**
+ * Recording the drawer's own key in the row: the next combination with Ctrl or Alt. A key of another command is told and
+ * taken only on "Usar mesmo assim"; Esc cancels; Backspace or Delete remove the own key (Ctrl+K n stays).
+ */
+function startDrawerKey(row: HTMLElement, n: number, reopen: () => void): void {
+  const command = drawerToggleCommand(n)
+  // .kb-live: the key dispatcher leaves every key to it (main.ts setupUi), as it does for the shortcuts screen's box.
+  const box = document.createElement('span'); box.className = 'drawer-keybox kb-live ctx-own-keys'; box.tabIndex = 0
+  box.setAttribute('role', 'status')
+  const say = (html: string, tone: '' | 'bad' | 'warn' = ''): void => { box.className = `drawer-keybox kb-live ctx-own-keys${tone ? ` ${tone}` : ''}`; box.innerHTML = html }
+  say('Pressione a combinação… <small>Esc cancela · Backspace remove</small>')
+  box.addEventListener('click', ev => ev.stopPropagation())
+  box.addEventListener('keydown', ev => {
+    ev.preventDefault(); ev.stopPropagation()
+    if (isModifierOnly(ev.code)) return
+    if (ev.key === 'Escape') { reopen(); return }
+    if ((ev.key === 'Backspace' || ev.key === 'Delete') && !ev.ctrlKey && !ev.altKey) { setDrawerOwnKey(command, null); reopen(); return }
+    const verdict = judgeDrawerKey(chordOfEvent(ev), keyTable().bindings, command)
+    if (verdict.kind === 'needs-modifier') { say('Use Ctrl ou Alt junto: uma tecla solta escreveria no terminal. <small>Esc cancela</small>', 'bad'); return }
+    if (verdict.kind === 'prefix') { say('Ctrl+K é o prefixo dos atalhos de duas teclas. Escolha outra. <small>Esc cancela</small>', 'bad'); return }
+    if (verdict.kind === 'ok') { setDrawerOwnKey(command, verdict.keys); reopen(); return }
+    const titles = verdict.commands.map(c => commands.get(c)?.title ?? c)
+    say(`<b>${escapeHtml(keysLabel(verdict.keys))}</b> já é de «${escapeHtml(titles[0]!)}»${titles.length > 1 ? ` e mais ${titles.length - 1}` : ''}. Usar aqui tira dela. `, 'warn')
+    const use = document.createElement('button'); use.type = 'button'; use.className = 'drawer-steal'; use.textContent = 'Usar mesmo assim'
+    const cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'drawer-cancel'; cancel.textContent = 'Cancelar'
+    for (const b of [use, cancel]) b.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation() })
+    use.addEventListener('click', e => { e.stopPropagation(); setDrawerOwnKey(command, verdict.keys); reopen() })
+    cancel.addEventListener('click', e => { e.stopPropagation(); reopen() })
+    box.append(use, cancel)
+  })
+  rowEditor(row, box)
+}
+
+/** The drawers' menu while it is open (an edit in it opens it again, closing this one first). */
+let drawersMenu: SelectMenu | undefined
+
+/** Opens the drawers' menu under the arrow (again, after an edit in it, with the same row focused). */
+function openDrawersMenu(focusNumber?: number): void {
+  drawersMenu?.close()
+  drawersMenu = undefined
+  const arrow = $('btn-drawer-menu')
+  const at = arrow.getBoundingClientRect()
+  const items: MenuEntry[] = [{ heading: 'Gavetas · 4 fixas' }]
+  for (const d of desks.drawerDesks) {
+    const n = drawerNumberOf(d.id) ?? 1
+    const open = desks.activeDeskId === d.id
+    const empty = isEmptyDrawer((desks.desk(d.id)?.panels ?? []).map(p => p.id))
+    const lead = document.createElement('span'); lead.className = 'drawer-dot'
+    lead.style.setProperty('--c', deskTokens(DRAWER_HUES[n - 1] ?? readDeskColor(undefined)).fill)
+    items.push({
+      id: `drawers.row.${n}`, dynamic: true, icon: 'lightning', lead, label: `${d.name}${empty && !open ? ' · vazia' : ''}`,
+      data: { drawer: d.id }, trail: drawerRowTrail(d.id, n, open, () => openDrawersMenu(n)), run: () => toggleTarget(d.id),
+    })
+  }
+  items.push(SEP)
+  const mode: MenuControl = {
+    kind: 'choice', options: DRAWER_MODES.map((value, i) => ({ value, label: DRAWER_MODE_LABELS[i]! })),
+    get: () => drawerPrefs.get().mode, set: value => drawerPrefs.setMode(value as DrawerMode),
+  }
+  items.push({ id: 'drawers.mode', dynamic: true, icon: 'sliders-horizontal', label: 'Exibir na faixa', control: mode, run: () => stepControl(mode) })
+  drawersMenu = showContextMenu(at.left, at.bottom + 4, items, arrow, () => { drawersMenu = undefined })
+  if (focusNumber !== undefined) document.querySelector<HTMLElement>(`#ctx-menu li[data-drawer="${drawerIdOf(focusNumber)}"]`)?.focus()
 }
 
 /**
@@ -2151,7 +2367,7 @@ async function quickShell(): Promise<void> {
     addPanel(reply.slot, undefined, undefined, 'drawer')
   } finally {
     quickShellBusy = false
-    renderDrawerButton()
+    renderDrawerButtons()
   }
 }
 
@@ -2913,7 +3129,8 @@ function scopeDesk(scope: string): Desk | undefined {
 }
 
 function scopeOf(slotId: string): string | undefined {
-  if (inDrawer(slotId)) return DRAWER_SCOPE
+  // The dialog has one drawer scope: the active drawer's (a pane in another drawer is reached by its desk id).
+  if (inDrawer(slotId) && desks.deskOf(slotId) === drawer.id) return DRAWER_SCOPE
   const pad = framePadOf(slotId)
   return pad ? padScope(pad.padId, pad.deskId ?? pad.panelId) : desks.deskOf(slotId)
 }
@@ -2990,7 +3207,7 @@ async function runMove(op: MoveOp, slotId: string): Promise<boolean> {
   const pad = scopePad(op.scope)
   if (pad) sidebars?.open(pad.padId, false)
   // The drawer's scope is its desk id (DRAWER_SCOPE === DRAWER_DESK_ID): in view when it is the desk on screen.
-  const visible = op.scope === desks.activeDeskId || !!pad
+  const visible = (op.scope === DRAWER_SCOPE ? drawer.id : op.scope) === desks.activeDeskId || !!pad
   if (visible && op.op.startsWith('pane')) { findPanel(slotId)?.api.setActive(); focusPane(slotId) }
   return true
 }
@@ -3749,7 +3966,7 @@ function profileExtensionsOf(profileId: string): Record<string, unknown> | undef
 function placeOf(slotId: string): string | undefined {
   if (!findPanel(slotId)) return undefined
   const pad = framePadOf(slotId)
-  return inDrawer(slotId) ? 'Gaveta' : pad ? padRegistry.get(pad.padId)?.title ?? 'Prancheta' : deskName(desks.deskOf(slotId) ?? desks.activeDeskId)
+  return inDrawer(slotId) ? deskName(desks.deskOf(slotId)!) : pad ? padRegistry.get(pad.padId)?.title ?? 'Prancheta' : deskName(desks.deskOf(slotId) ?? desks.activeDeskId)
 }
 
 /** Opens a panel for a slot the daemon knows; an exited slot is started (an unconfirmed one shows the choice). */
@@ -4320,6 +4537,8 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   /** The controls drawn in rows (menu-control.ts), by row: the focused one takes its keys before the menu does. */
   let controls = new WeakMap<HTMLElement, MenuControlView>()
   const onKey = (ev: KeyboardEvent): void => {
+    // An editor inside a row (a name field, a key box: .ctx-own-keys) takes its own keys; the menu leaves them alone.
+    if (ev.target instanceof Element && menu.contains(ev.target) && ev.target.closest('.ctx-own-keys')) return
     const focusedRow = document.activeElement instanceof HTMLElement && menu.contains(document.activeElement) ? document.activeElement.closest<HTMLElement>('li[role^=menuitem]') : null
     if (focusedRow && controls.get(focusedRow)?.handleKey(ev)) return
     if (submenus?.handleKey(ev)) return
@@ -5151,7 +5370,7 @@ const emptyHost: EmptyHost = {
     const old = findPanel(panel.id)
     // The pane went away while the daemon answered: what was chosen still opens, where the person is.
     // The pane is replaced where it lives: a pad's frames, the drawer, or a desk.
-    const holder = framePadOf(panel.id)?.desk ?? (inDrawer(panel.id) ? drawer.desk : desks)
+    const holder = framePadOf(panel.id)?.desk ?? (inDrawer(panel.id) ? desks.desk(desks.deskOf(panel.id)!) ?? desks : desks)
     const replaced = old ? holder.replacePanel(panel.id, r.options) : undefined
     const added = replaced ?? addPaneOptions(r.options)
     added.api.setActive()
@@ -5571,7 +5790,7 @@ async function openNewDialog(opts: NewPanelOptions = {}): Promise<void> {
   chip.hidden = !ctx
   if (ctx) {
     const ctxPad = framePadOf(ctx.panel.id)
-    const where = inDrawer(ctx.panel.id) ? 'Gaveta' : ctxPad ? padRegistry.get(ctxPad.padId)?.title ?? 'Prancheta' : deskName(desks.deskOf(ctx.panel.id) ?? desks.activeDeskId)
+    const where = inDrawer(ctx.panel.id) ? deskName(desks.deskOf(ctx.panel.id)!) : ctxPad ? padRegistry.get(ctxPad.padId)?.title ?? 'Prancheta' : deskName(desks.deskOf(ctx.panel.id) ?? desks.activeDeskId)
     $('new-context-name').textContent = ctx.state.folder ? `${where} · ${folderName(ctx.state.folder)}` : where
   }
   // The reference is fixed when the popup opens: the active pane may change underneath (a slot exits) but the
@@ -5846,7 +6065,8 @@ const commandHost: CommandHost = {
   deskActions: () => { if (desks.isSystem(desks.activeDeskId)) return; const r = document.querySelector('#desk-switch .seg.on')?.getBoundingClientRect(); showDeskMenu(desks.activeDeskId, r?.left ?? 200, (r?.bottom ?? 40) + 4) },
   closeDesk: () => { if (!desks.isSystem(desks.activeDeskId)) void closeDesk(desks.activeDeskId) },
   // With the card open the key closes the card and nothing else: the drawer under it stays as it is (a second press toggles it).
-  toggleDrawer: () => { if (peekCard?.isOpen) peekCard.dismiss(); else toggleTarget(drawer.id) },
+  toggleDrawer: () => { if (peekCard?.isOpen) peekCard.dismiss(); else toggleTarget(drawerIdOf(drawerPrefs.get().default)) },
+  toggleDrawerNumber: n => { if (peekCard?.isOpen) peekCard.dismiss(); else toggleTarget(drawerIdOf(n)) },
   quickShell: () => { void quickShell() },
   closePeek,
   pickPeek,
@@ -6183,8 +6403,19 @@ function setupUi(): void {
     showSettings: key => { if (settingsRevealer) settingsRevealer(key); else void commands.run('settings.show', 'menu') },
     closeOthers: () => { statusBar?.close(); $('conn-wrap').classList.remove('pinned'); closeThemeMenu() },
   })
-  // The ⚡: to the drawer, and the same click back to the desk the person came from (toggleTarget).
-  $('btn-drawer').addEventListener('click', () => toggleTarget(drawer.id))
+  // A ⚡: to its drawer, and the same click back to the desk the person came from (toggleTarget). The arrow: the drawers' menu.
+  const drawerArrow = $('btn-drawer-menu')
+  let drawerMenuWasOpen = false
+  drawerArrow.addEventListener('pointerdown', () => { drawerMenuWasOpen = drawerArrow.getAttribute('aria-expanded') === 'true' })
+  $('drawer-split').addEventListener('click', ev => {
+    const bolt = ev.target instanceof Element ? ev.target.closest<HTMLElement>('.drawer-bolt') : null
+    if (bolt?.dataset.drawer) { toggleTarget(bolt.dataset.drawer); return }
+    if (ev.target instanceof Element && ev.target.closest('#btn-drawer-menu')) {
+      // A click on the arrow while its menu is open closes it (the menu's own outside click already did).
+      if (drawerMenuWasOpen) { drawerMenuWasOpen = false; return }
+      openDrawersMenu()
+    }
+  })
   commands.register(...appCommands(commandHost))
   commands.register(...workspaceCommands({
     pickAndOpen: () => { void window.tether.pickFolder(currentProject).then(f => { if (f) openProject(f) }) },

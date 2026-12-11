@@ -55,7 +55,10 @@
       </div>
     </div>
     <div id="desk-switch">
-      <button id="btn-drawer" class="seg gav" title="Gaveta" aria-label="Gaveta" aria-pressed="false"><span class="i" data-icon="lightning"></span><span class="pill-name">Gaveta</span><span id="drawer-badge" class="cnt drawer-badge" hidden></span></button>
+      <!-- The drawers (main.ts renderDrawerButtons, drawers-rules.ts stripBolts): the ⚡ of the active drawer (or one per drawer in use), and the arrow with their menu. -->
+      <span id="drawer-split" class="drawer-split">
+        <button id="btn-drawer-menu" class="seg gav drawer-arrow" type="button" title="Gavetas" aria-label="Lista de gavetas" aria-haspopup="menu" aria-expanded="false"><span class="i" data-icon="caret-down"></span></button>
+      </span>
       <span class="sw-div" aria-hidden="true"></span>
     </div>
     <div class="tb-right">

@@ -87,6 +87,11 @@ export interface LayoutV2 {
    * (additive: the `SystemDeskLayout` fields, read with tolerance by `drawerOf`; an older build reads the frames and leaves them).
    */
   drawer: DrawerLayout | SystemDeskLayout | null
+  /**
+   * The other drawers (2…4, `DRAWER_DESK_IDS` after the first) by id, additive: the first stays in `drawer` (an older build
+   * still finds it there and leaves this field alone). A missing or malformed entry is an empty drawer (`drawerDesksOf`).
+   */
+  moreDrawers?: Record<string, DrawerLayout | SystemDeskLayout>
 }
 
 /** v2 plus the side bars. */
@@ -193,30 +198,37 @@ export function drawerOf(layout: Pick<LayoutV2, 'drawer'>): SystemDeskLayout {
 }
 
 // ---------- drawers ----------
-// The drawer is a desk of the core outside the queue: the ⚡ takes the window to it and the same gesture comes back
-// (return-place-rules.ts). It is mounted in the DeskSet like a system desk, under DRAWER_DESK_ID, and saved in the file's
-// `drawer` field (where it always lived, so an older build still finds its frames). The ids are a list so more drawers can
-// come: each would get its own id and entry here, and `drawerDesksOf` is the one place that reads them from the file.
+// A drawer is a desk of the core outside the queue: the ⚡ takes the window to it and the same gesture comes back
+// (return-place-rules.ts). There are four, fixed (DRAWER_DESK_IDS), each mounted in the DeskSet like a system desk. The
+// first is saved in the file's `drawer` field (where the one drawer always lived, so its content carries over and an older
+// build still finds its frames); the others in `moreDrawers`, by id. `drawerDesksOf` and `withDrawerDesks` are the one
+// place that reads and writes them.
 
 /** The id of the drawer's desk (and of its scope in "Mover…", move-rules.ts DRAWER_SCOPE). */
 export const DRAWER_DESK_ID = 'drawer'
 export const DRAWER_DESK_NAME = 'Gaveta'
 /** Every drawer of this build, in the capsule's order. */
-export const DRAWER_DESK_IDS: readonly string[] = [DRAWER_DESK_ID]
+export const DRAWER_DESK_IDS: readonly string[] = [DRAWER_DESK_ID, 'drawer-2', 'drawer-3', 'drawer-4']
 
 export function isDrawerDeskId(id: string): boolean {
   return DRAWER_DESK_IDS.includes(id)
 }
 
 /** The drawers' content by id, as the DeskSet mounts them. */
-export function drawerDesksOf(layout: Pick<LayoutV2, 'drawer'>): Record<string, SystemDeskLayout> {
-  return { [DRAWER_DESK_ID]: drawerOf(layout) }
+export function drawerDesksOf(layout: Pick<LayoutV2, 'drawer' | 'moreDrawers'>): Record<string, SystemDeskLayout> {
+  const out: Record<string, SystemDeskLayout> = { [DRAWER_DESK_ID]: drawerOf(layout) }
+  const more = isObject(layout.moreDrawers) ? layout.moreDrawers : {}
+  for (const id of DRAWER_DESK_IDS) if (id !== DRAWER_DESK_ID) out[id] = (Object.hasOwn(more, id) ? readDeskEntry(more[id]) : undefined) ?? emptyDrawer()
+  return out
 }
 
 /** The layout with the drawers' content written back to where the file keeps them. */
-export function withDrawerDesks<L extends Pick<LayoutV2, 'drawer'>>(layout: L, drawers: Record<string, SystemDeskLayout>): L {
+export function withDrawerDesks<L extends Pick<LayoutV2, 'drawer' | 'moreDrawers'>>(layout: L, drawers: Record<string, SystemDeskLayout>): L {
   const d = drawers[DRAWER_DESK_ID]
-  return d ? { ...layout, drawer: d } : layout
+  const more: Record<string, SystemDeskLayout> = {}
+  for (const id of DRAWER_DESK_IDS) if (id !== DRAWER_DESK_ID && drawers[id]) more[id] = drawers[id]
+  const out: L = d ? { ...layout, drawer: d } : { ...layout }
+  return Object.keys(more).length ? { ...out, moreDrawers: { ...(isObject(layout.moreDrawers) ? layout.moreDrawers : {}), ...more } } : out
 }
 
 export function emptyLayout(): Layout {
@@ -470,6 +482,17 @@ export function pruneLayoutV2<L extends LayoutV2 | LayoutV3 | LayoutV4>(layout: 
   const drawer = pruneSystemDesk(drawerOf(layout), free())
   claim(viewIds(drawer.frames))
   claim(padPanelIds(drawer.pads))
+  let moreDrawers: Record<string, SystemDeskLayout> | undefined
+  if (layout.moreDrawers !== undefined) {
+    moreDrawers = {}
+    for (const [id, content] of Object.entries(drawerDesksOf(layout))) {
+      if (id === DRAWER_DESK_ID) continue
+      const pruned = pruneSystemDesk(content, free())
+      claim(viewIds(pruned.frames))
+      claim(padPanelIds(pruned.pads))
+      moreDrawers[id] = pruned
+    }
+  }
   let systemDesks: SystemDesks | undefined
   if (systemIn) {
     systemDesks = {}
@@ -487,7 +510,7 @@ export function pruneLayoutV2<L extends LayoutV2 | LayoutV3 | LayoutV4>(layout: 
     return { ...d, pads }
   })
   const sidebars = 'sidebars' in layout && layout.sidebars ? { ...layout.sidebars, pads: prunePadStates(layout.sidebars.pads, free()) } : undefined
-  const pruned: L = { ...layout, desks: withPads, activeDesk, drawer, ...(systemDesks ? { systemDesks } : {}), ...(sidebars ? { sidebars } : {}) }
+  const pruned: L = { ...layout, desks: withPads, activeDesk, drawer, ...(moreDrawers ? { moreDrawers } : {}), ...(systemDesks ? { systemDesks } : {}), ...(sidebars ? { sidebars } : {}) }
   // A per-panel pad's state is keyed `<pad id>@<panel id>`: one whose panel is gone for good (no slot, not in the layout) and
   // that holds no pane any more is dropped. A closed slot is still known, so its pad waits for the slot to be reopened.
   if (sidebars) {
@@ -517,10 +540,11 @@ export function padPanelIds(pads: Record<string, unknown> | undefined): string[]
 }
 
 /** Every panel id in the layout, across desks, frames, the drawer, the system desks and the pads' frames. */
-export function allPanelIds(layout: Pick<LayoutV2, 'desks' | 'drawer'> & { sidebars?: Pick<SideBarsLayout, 'pads'>; systemDesks?: SystemDesks }): string[] {
+export function allPanelIds(layout: Pick<LayoutV2, 'desks' | 'drawer' | 'moreDrawers'> & { sidebars?: Pick<SideBarsLayout, 'pads'>; systemDesks?: SystemDesks }): string[] {
   const out: string[] = []
   for (const d of layout.desks) out.push(...viewIds(d.frames))
   if (isDrawerLayout(layout.drawer)) out.push(...viewIds(layout.drawer.frames), ...padPanelIds((layout.drawer as SystemDeskLayout).pads))
+  if (isObject(layout.moreDrawers)) for (const d of Object.values(layout.moreDrawers)) if (isDrawerLayout(d)) out.push(...viewIds(d.frames), ...padPanelIds((d as SystemDeskLayout).pads))
   for (const sd of Object.values(layout.systemDesks ?? {})) out.push(...viewIds(sd.frames), ...padPanelIds(sd.pads))
   for (const d of layout.desks) out.push(...padPanelIds(d.pads))
   out.push(...padPanelIds(layout.sidebars?.pads))
