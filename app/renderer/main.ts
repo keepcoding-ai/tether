@@ -1497,7 +1497,7 @@ function toggleTargets(): PillTarget[] {
 
 /**
  * A desk outside the queue to the front (a system desk, the drawer); already the visible one, the keyboard goes to its active
- * pane. An empty drawer opens a shell: Ctrl+` and you are typing.
+ * pane. An empty drawer shows the "Nenhum painel aberto" placeholder; a terminal is born only by the person's act.
  */
 function enterSystemDesk(id: string): void {
   if (desks.activeDeskId === id) focusActivePane()
@@ -1505,7 +1505,6 @@ function enterSystemDesk(id: string): void {
     if (desks.isDrawer(id)) drawerFrom = desks.activePanel?.id
     desks.switchTo(id)
   }
-  if (desks.isDrawer(id) && (desks.desk(id)?.panels.length ?? 1) === 0) void quickShell()
 }
 
 function placeNow(): Place {
