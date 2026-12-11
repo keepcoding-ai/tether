@@ -13,6 +13,7 @@ import type { MenuItem } from '../shared/vscode-menu-registry.ts'
 import type { IDisposable } from '../shared/vscode-lifecycle.ts'
 import type { ExtDaemon } from './door/ext-requests.ts'
 import type { DialogAnswer, DialogSpec } from '../shared/dialog.ts'
+import type { MenuControl } from './menu-control.ts'
 import type { TerminalAppearance } from '../shared/terminal-theme.ts'
 import type { ColorScheme } from '../shared/theme.ts'
 import type { Command, CommandContext, RunSource } from './commands.ts'
@@ -64,6 +65,7 @@ export type { AgentPane, AgentRonda, PanePlace, RondaAnswer, RondaChange } from 
 export type { ProfileView } from './profile-views.ts'
 export type { Badge, AttentionHandle, AttentionRaise } from './seal-rules.ts'
 export type { Brand } from '../shared/brand.ts'
+export type { MenuChoice, MenuControl, MenuSwitch } from './menu-control.ts'
 export type { SurfaceBinding, SurfaceHostState, SurfaceShieldEvent } from './surface-host.ts'
 export type { StatusBadge, StatusHandle, StatusItem, StatusState, StatusView } from './status-rules.ts'
 export type { ProcActOptions, ProcAttachment, ProcsChange } from './procs-store.ts'
@@ -157,6 +159,13 @@ export interface ContextMenuItem {
    */
   group?: TabMenuGroup
   children?: readonly ContextMenuRow[]
+  /**
+   * A setting drawn in the row (menu-control.ts): a switch or a segmented choice. Moving it applies at once and leaves the menu
+   * open; `run` is what the row's pin in a bar does (`stepControl`: flip, or the next option). The value lives with its owner.
+   */
+  control?: MenuControl
+  /** A note under the label, the row drawn dim (still usable): where a setting acts when it does nothing now ("Age só no modo Rico"). */
+  aside?: string
 }
 /** The core's pane actions an extension's row may stand for (`ContextMenuItem.sameAs`). */
 export type CoreRowId = 'pane.copy-link' | 'pane.move' | 'pane.rename' | 'pane.close'
