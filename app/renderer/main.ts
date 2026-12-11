@@ -142,6 +142,7 @@ import { ConfigurationRegistry, readExtensionsSettings, withSetting, writeExtens
 import { MenuId, type MenuItem as RegistryMenuItem } from '../shared/vscode-menu-registry.ts'
 import { appMenuRows, coreMenuRegistry, menuItemOf, type AppMenuItem } from './app-menu.ts'
 import { attachSubmenus } from './menu-submenus.ts'
+import { bindMenuControl, type MenuControl, type MenuControlView } from './menu-control.ts'
 import { compareFolders, deriveFolders, EMPTY_WORKSPACE, folderOf, isEmptyChange, moveFolder, openFolder as openWorkspaceFolder, pathKey, pinnedInOrder, readWorkspace, togglePin, unpinFolder, workspaceCommands, type PaneSource, type ProjectFolder, type WorkspaceState } from './workspace.ts'
 import type { ToastTarget } from '../shared/toast-target.ts'
 import type { CreateResult, DeskTree, DeskView, PaneInfo, PeekNewSpec, PickItem } from './ext-api.ts'
@@ -4284,7 +4285,7 @@ async function sendSetProfile(slot: SlotState, profileId: string | null, name: s
  * `data`: extra `data-*` attributes of the row (the ≡ menu's `data-command`, `data-submenu`). `radio`: a checked row that is a radio.
  */
 /** `dynamic`: a row of a list of live objects (menu-row-ids.ts dynamicRowId); it takes no mark (hide, star, pin). */
-interface MenuItem { id?: string; slot?: string; sameAs?: CoreRowId; dynamic?: boolean; inert?: boolean; icon: IconName; glyph?: string; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; radio?: boolean; data?: Readonly<Record<string, string>>; pin?: MenuPin; pinAt?: number; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
+interface MenuItem { control?: MenuControl; aside?: string; id?: string; slot?: string; sameAs?: CoreRowId; dynamic?: boolean; inert?: boolean; icon: IconName; glyph?: string; label: string; run(): void; danger?: boolean; attention?: boolean; disabled?: boolean; checked?: boolean; radio?: boolean; data?: Readonly<Record<string, string>>; pin?: MenuPin; pinAt?: number; standalone?: boolean; tip?: string; trail?: HTMLElement; lead?: HTMLElement; group?: TabMenuGroup; children?: MenuEntry[] }
 /** A thin line between groups of items. */
 const SEP = 'sep' as const
 /** A line naming what the items under it act on (a pad's title over its items); not an item. */
@@ -4390,7 +4391,11 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   const onDoc = (ev: Event): void => { if (!menu.contains(ev.target as Node)) close(false) }
   // A menu with a submenu row moves like the ≡ menu (menu-submenus.ts: arrows within the focused list, → opens, ← and Esc close).
   let submenus: ReturnType<typeof attachSubmenus> | undefined
+  /** The controls drawn in rows (menu-control.ts), by row: the focused one takes its keys before the menu does. */
+  let controls = new WeakMap<HTMLElement, MenuControlView>()
   const onKey = (ev: KeyboardEvent): void => {
+    const focusedRow = document.activeElement instanceof HTMLElement && menu.contains(document.activeElement) ? document.activeElement.closest<HTMLElement>('li[role^=menuitem]') : null
+    if (focusedRow && controls.get(focusedRow)?.handleKey(ev)) return
     if (submenus?.handleKey(ev)) return
     const lis = [...menu.querySelectorAll<HTMLElement>('li[role^=menuitem]')]
     const i = lis.indexOf(document.activeElement as HTMLElement)
@@ -4481,9 +4486,27 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
       if (item.disabled || !kids.some(c => c !== SEP && !('heading' in c))) li.setAttribute('aria-disabled', 'true')
       if (item.tip) li.title = item.tip
       const ul = document.createElement('ul'); ul.className = 'submenu'; ul.setAttribute('role', 'menu'); ul.hidden = true
+      // Rows with a control (menu-control.ts) need more width than plain rows: the class says so (no :has() over the submenu).
+      if (kids.some(c => c !== SEP && !('heading' in c) && c.control)) ul.classList.add('with-ctl')
       ul.append(...kids.map(c => rowOf(c, true)))
       li.append(...rowIcon(item.icon), document.createTextNode(item.label), ...(m ? [slotOf(item, m)] : []), icon('caret-right', 'sub-arrow'), ul)
       li.addEventListener('click', ev => { ev.stopPropagation(); if (li.getAttribute('aria-disabled') !== 'true') submenus?.handleClick(ev) })
+      return li
+    }
+    // A setting drawn in the row (menu-control.ts): it moves the value in place and never closes the menu.
+    if (item.control) {
+      li.classList.add('ctl')
+      if (item.disabled !== undefined) li.setAttribute('aria-disabled', String(item.disabled))
+      const text = document.createElement('span'); text.className = 'ctx-text'; text.textContent = item.label
+      if (item.aside !== undefined) {
+        li.classList.add('aside')
+        const note = document.createElement('small'); note.className = 'ctx-aside'; note.textContent = item.aside
+        text.append(note)
+      }
+      const view = bindMenuControl(li, item.control, item.label)
+      controls.set(li, view)
+      li.append(...rowIcon(item.icon), ...(item.lead ? [item.lead] : []), text, view.element)
+      if (m) li.append(slotOf(item, m))
       return li
     }
     if (item.checked !== undefined) li.setAttribute('aria-checked', String(item.checked))
@@ -4507,6 +4530,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   const draw = (): void => {
     const { rows, strip } = lay()
     menu.replaceChildren()
+    controls = new WeakMap()
     if (rows.some(e => e !== SEP && 'children' in e && e.children)) submenus ??= attachSubmenus(menu)
     if (strip) menu.append(strip, rowOf(SEP, false))
     for (const item of rows) menu.append(rowOf(item, false))

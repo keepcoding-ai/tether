@@ -1238,6 +1238,34 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 :is(#ctx-menu, #app-menu) li .ctx-mark .ph { width: 13px; height: 13px; color: inherit; }
 :is(#ctx-menu, #app-menu) li .ctx-mark[aria-pressed="true"] { color: var(--warn); }
 :is(#ctx-menu, #app-menu) li .ctx-mark[data-mark="hide"][aria-pressed="true"] { color: var(--accent); }
+/* A row with a setting in it (menu-control.ts): icon, label (with its note under it when it does nothing now), the switch or
+   the segmented choice, then the marks. Moving the control leaves the menu open. */
+:is(#ctx-menu, #app-menu) li.ctl { cursor: default; }
+:is(#ctx-menu, #app-menu) li.ctl .ctx-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(#ctx-menu, #app-menu) li.ctl .ctx-aside { display: block; color: var(--fg-dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+:is(#ctx-menu, #app-menu) li.ctl.aside > .ctx-text { color: var(--fg-dim); }
+:is(#ctx-menu, #app-menu) li.ctl.aside > .ctx-ctl { opacity: .5; }
+:is(#ctx-menu, #app-menu) li.ctl .ctx-ctl { flex: none; display: flex; align-items: center; margin-left: 12px; }
+:is(#ctx-menu, #app-menu) li.ctl > .ctx-slot { margin-left: 0; padding-left: 6px; }
+:is(#ctx-menu, #app-menu) li .ctx-switch {
+  position: relative; flex: none; width: 28px; height: 16px; margin: 0; padding: 0; border: 0; border-radius: 999px;
+  background: var(--bg-hover); cursor: pointer; transition: background .15s;
+}
+:is(#ctx-menu, #app-menu) li .ctx-switch::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--fg-dim); transition: transform .15s, background .15s;
+}
+:is(#ctx-menu, #app-menu) li .ctx-switch[aria-checked="true"] { background: var(--accent); }
+:is(#ctx-menu, #app-menu) li .ctx-switch[aria-checked="true"]::after { transform: translateX(12px); background: var(--on-accent, #fff); }
+:is(#ctx-menu, #app-menu) li .ctx-ctl-choice { gap: 2px; padding: 2px; border-radius: 5px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--border); }
+:is(#ctx-menu, #app-menu) li .ctx-opt {
+  height: 18px; padding: 0 8px; border: 0; border-radius: 3px; background: none; color: var(--fg-dim);
+  font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer;
+}
+:is(#ctx-menu, #app-menu) li .ctx-opt:hover { color: var(--fg); background: var(--bg-hover); }
+:is(#ctx-menu, #app-menu) li .ctx-opt[aria-checked="true"] { background: var(--accent); color: var(--on-accent, #fff); font-weight: 600; }
+:is(#ctx-menu, #app-menu) ul.submenu.with-ctl { max-width: 560px; }
+@media (prefers-reduced-motion: reduce) { :is(#ctx-menu, #app-menu) li .ctx-switch, :is(#ctx-menu, #app-menu) li .ctx-switch::after { transition: none; } }
 /* --- in-app menu (toolbar, right side): drawn by the common context menu (main.ts showContextMenu, surface "app-menu",
    level `fixo`), so it shares the `#ctx-menu` rules above (selector lists); only what differs from them is here. --- */
 #app-menu { min-width: 300px; }

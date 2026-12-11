@@ -36,7 +36,7 @@ import { countWords, NoteStrip } from './note-strip.ts'
 import { NoteFind, type FindProvider } from './note-find.ts'
 import { NoteLanguageBox } from './note-language.ts'
 import { NoteOutline } from './note-outline.ts'
-import { NotePrefsBox } from './note-prefs-box.ts'
+import { NotePrefsBox, type NotePrefsState } from './note-prefs-box.ts'
 
 /** How long after the last keystroke the text is written. */
 export const NOTE_SAVE_DEBOUNCE_MS = 300
@@ -358,10 +358,10 @@ export class NotePanel implements IContentRenderer {
     resolve.addEventListener('click', () => { void this.resolveConflict() })
     this.notices.conflict.row.append(resolve)
     notices.append(this.notices.conflict.row, this.notices.failure.row)
-    this.strip = new NoteStrip({ setMode: mode => this.setMode(mode), focusEditor: () => this.focus(), openLanguage: () => this.openLanguageBox(), togglePrefs: () => this.togglePrefsBox(), toggleOutline: () => this.toggleOutline(), openBarMenu: (x, y, opener, own, rows) => { if (this.api) this.host.onBarMenu(this.api.id, x, y, opener, own, rows) } })
+    this.strip = new NoteStrip({ setMode: mode => this.setMode(mode), focusEditor: () => this.focus(), openLanguage: () => this.openLanguageBox(), togglePrefs: () => this.togglePrefsBox(), toggleOutline: () => this.toggleOutline(), openBarMenu: (x, y, opener, own, rows) => { if (this.api) this.host.onBarMenu(this.api.id, x, y, opener, own, rows) }, prefsState: () => this.prefsState(), setPref: (id, value) => this.setPrefOverride(id, value as never) })
     this.langBox = new NoteLanguageBox({ choose: id => this.setLanguage(id), closed: () => this.focus() })
     this.prefsBox = new NotePrefsBox({
-      state: () => ({ effective: this.effectivePrefs(), overrides: this.prefOverrides(), general: this.generalPrefs(), file: { markdown: this.isMarkdown, mode: this.mode() } }),
+      state: () => this.prefsState(),
       set: (id, value) => this.setPrefOverride(id, value as never),
       reset: id => this.setPrefOverride(id, undefined),
       resetAll: () => this.resetPrefs(),
@@ -955,8 +955,13 @@ export class NotePanel implements IContentRenderer {
 
   /** The strip's button and the box follow the tab's values (after an override, a general setting, or the mode changed). */
   refreshPrefsUi(): void {
-    this.strip.setPrefsDiffer(tabDiffers(this.prefOverrides(), this.generalPrefs()))
+    this.strip.refreshPrefs(tabDiffers(this.prefOverrides(), this.generalPrefs()))
     this.prefsBox.sync()
+  }
+
+  /** The tab's preferences as one state: the "Nesta guia" box and the note menu's "Preferências ›" (with its pins) read it. */
+  prefsState(): NotePrefsState {
+    return { effective: this.effectivePrefs(), overrides: this.prefOverrides(), general: this.generalPrefs(), file: { markdown: this.isMarkdown, mode: this.mode() } }
   }
 
   /** The tab's own value of any preference by its id (undefined: back to the general setting). The value is the preference's own type. */
