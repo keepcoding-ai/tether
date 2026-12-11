@@ -9,7 +9,8 @@
 // desks (desk-set.ts) and the closed drawer (drawer.ts). Moving a pad to the other side only changes its position. The
 // side bar itself (strip, the slot the pad covers, the sash) is in the flex row beside #dock, so an open pad takes its
 // width from the desks and a closed one gives it back.
-import type { ContextMenuEntry, ContextMenuRow, PadCrumb, PadType, PadView } from './ext-api.ts'
+import type { ContextMenuEntry, ContextMenuItem, ContextMenuRow, PadCrumb, PadType, PadView } from './ext-api.ts'
+import { controlValueText, stepControl, type MenuSwitch } from './menu-control.ts'
 import { countLabel, type Badge } from './seal-rules.ts'
 
 import { padContextText } from './pad-head-rules.ts'
@@ -21,6 +22,7 @@ import { createActionBar, type ActionBar } from './action-bar.ts'
 import {
   DEFAULT_SIDEBAR_WIDTH, emptySideBars, fitWidth, clampWidth, closeFloat, floatPadOn, MIN_SIDEBAR_WIDTH, padMode, padWidth, setPadMode, setPadWidth, type PadMode, isMoved, isNarrowWorkbench, keepOneOpen, movePad, openPad, padsOn, padToggleCommand, panelIdsOfPad, panelPadKey, reorderPad, resetOrder, restorePad, SIDES, sideOf,
   otherSide, togglePad, toggleSideBar, shownPadOn, togglePadFollowing, openPadFollowing, toggleSideBarFollowing, type PadOwners, type PadDescriptor, type Side, type SideBarsLayout,
+  arrangementOf, generalSideBars, hasOwnArrangement, keepDeskArrangements, loadArrangements, readArrangement, setOwnArrangement, settleArrangements, showDeskArrangement, type DeskArrangements, type PadArrangement,
 } from './sidebar-rules.ts'
 
 export interface SideBarsHost {
@@ -79,6 +81,11 @@ interface Mounted {
 
 const STRIP = '.sb-strip'
 
+/** The row of the desk's own arrangement in every pad's menu (sidebar-rules.ts setOwnArrangement): its stable id and texts. */
+export const PAD_DESK_OWN_ID = 'pad.desk-own'
+const DESK_OWN_LABEL = 'Arranjo próprio nesta mesa'
+const DESK_OWN_NOTE = { on: 'Abrir, largura e lado valem só aqui', off: 'Segue o arranjo geral das mesas' }
+
 /** Where a pointer down or an Esc does not take the focus from a float pad: menus, lists and dialogs it may have opened. */
 const FLOAT_KEEPS = '[role="menu"], [role="listbox"], dialog[open], .peek, .quick-menu, .sb-gear-menu'
 /** Esc belongs to what is being typed in or run (terminal, editor, inputs, open dialogs): pads take it only from their chrome. */
@@ -90,6 +97,12 @@ export class SideBars {
   private readonly asides: Record<Side, HTMLElement>
   private readonly host: SideBarsHost
   private state: SideBarsLayout = emptySideBars()
+  /**
+   * The general arrangement and the desks that keep their own ("Arranjo próprio nesta mesa", sidebar-rules.ts). `state`
+   * holds the arrangement of `shownDesk`; its record here is behind until settled (a desk switch, the switch, a save).
+   */
+  private arrangements: DeskArrangements = { general: arrangementOf(emptySideBars()), own: {} }
+  private shownDesk: string | undefined
   /** The saved state of each desk's per-desk pads (desk id → pad id → state), as read; live views overwrite at save time. */
   private readonly deskStates = new Map<string, Record<string, unknown>>()
   private readonly views = new Map<string, Mounted>()
@@ -208,34 +221,104 @@ export class SideBars {
   get layout(): SideBarsLayout { return this.state }
 
   /** Replaces everything with a file's side bars and its desks' pad states; views are created for the saved states. */
-  load(layout: SideBarsLayout, desks: readonly { id: string; pads?: Record<string, unknown> }[]): void {
+  load(layout: SideBarsLayout, desks: readonly { id: string; pads?: Record<string, unknown>; padArrangement?: unknown }[]): void {
     this.stripDrag?.cancel()
     for (const m of this.views.values()) this.disposeView(m)
     this.views.clear()
     for (const t of this.noTarget.values()) this.dropWrapper(t)
     this.noTarget.clear()
     this.deskStates.clear()
-    this.state = layout
+    const own: Record<string, PadArrangement> = {}
+    for (const d of desks) { const a = readArrangement(d.padArrangement); if (a) own[d.id] = a }
+    this.shownDesk = this.host.activeDeskId()
+    const loaded = loadArrangements(layout, own, this.shownDesk)
+    this.arrangements = loaded.arr
+    this.state = loaded.layout
     for (const d of desks) if (d.pads && Object.keys(d.pads).length) this.deskStates.set(d.id, { ...d.pads })
     for (const pad of this.host.pads()) {
       if (pad.scope === 'global') { if (pad.id in layout.pads) this.ensureView(pad, undefined) }
       else if (pad.scope === 'panel') for (const panelId of panelIdsOfPad(layout.pads, pad.id)) this.ensureView(pad, undefined, panelId)
       else for (const d of desks) if (this.deskStates.get(d.id)?.[pad.id] !== undefined) this.ensureView(pad, d.id)
     }
-    this.mru = SIDES.map(s => layout[s].open).filter((x): x is string => !!x)
+    this.mru = SIDES.map(s => this.state[s].open).filter((x): x is string => !!x)
     this.render()
   }
 
   /** The side bars as layout.json keeps them: the global pads' states serialized from their live views. */
   toJSON(): SideBarsLayout {
+    const general = generalSideBars(this.arrangements, this.state, this.shownDesk)
     const pads = { ...this.state.pads }
     for (const m of this.views.values()) {
       if (m.deskId !== undefined || !m.view.serialize) continue
       pads[m.panelId === undefined ? m.padId : panelPadKey(m.padId, m.panelId)] = m.view.serialize()
     }
     // A float open now is not saved: it would come back open with nothing having the focus in it.
-    const side = (s: Side) => { const { float: _f, ...rest } = this.state[s]; return rest }
-    return { ...this.state, left: side('left'), right: side('right'), pads }
+    const side = (s: Side) => { const { float: _f, ...rest } = general[s]; return rest }
+    return { ...general, left: side('left'), right: side('right'), pads }
+  }
+
+  /** A desk's own arrangement for its entry in layout.json (undefined when it follows the general one). */
+  deskArrangement(deskId: string): PadArrangement | undefined {
+    if (!hasOwnArrangement(this.arrangements, deskId)) return undefined
+    return settleArrangements(this.arrangements, this.state, this.shownDesk).own[deskId]
+  }
+
+  /** Whether the desk on screen keeps its own arrangement (the switch of the pad's menu). */
+  isDeskOwn(): boolean { this.followDesk(); return hasOwnArrangement(this.arrangements, this.shownDesk) }
+
+  /**
+   * The row "Arranjo próprio nesta mesa" of every pad's menu: a switch over the desk on screen, drawn in the row (moving it
+   * leaves the menu open), with the line under it saying what the value means.
+   */
+  deskOwnItem(): ContextMenuItem {
+    const control: MenuSwitch = { kind: 'switch', get: () => this.isDeskOwn(), set: v => this.setDeskOwn(v) }
+    return {
+      id: PAD_DESK_OWN_ID, icon: 'sliders-horizontal', label: DESK_OWN_LABEL, control, switchNote: DESK_OWN_NOTE,
+      checked: control.get(), tip: `${DESK_OWN_LABEL}: ${controlValueText(control)}`,
+      run: () => stepControl(control),
+    }
+  }
+
+  /** The switch "Arranjo próprio nesta mesa" on the desk on screen: on copies the general arrangement, off goes back to it. */
+  setDeskOwn(on: boolean): void {
+    this.followDesk()
+    const desk = this.shownDesk
+    if (desk === undefined || on === hasOwnArrangement(this.arrangements, desk)) return
+    const r = setOwnArrangement(this.arrangements, this.state, desk, on)
+    this.arrangements = r.arr
+    // The pinned switch in the pads' bars shows the value: drawn again when next seen.
+    for (const m of this.views.values()) m.bar.changed()
+    for (const t of this.noTarget.values()) t.bar.changed()
+    if (r.layout !== this.state) this.apply(r.layout, undefined)
+    else this.host.onChange()
+  }
+
+  /**
+   * The desk on screen changed: its arrangement (its own, else the general one) takes the side bars, in the same pass that
+   * draws the desk. Draws only when the look changed; true then.
+   */
+  syncDesk(): void { if (this.followDesk()) this.render() }
+
+  /** Puts the arrangement of the active desk in `state` when another desk came to the screen; true when the look changed. */
+  private followDesk(): boolean {
+    const desk = this.host.activeDeskId()
+    if (desk === this.shownDesk) return false
+    const r = showDeskArrangement(this.arrangements, this.state, this.shownDesk, desk)
+    this.shownDesk = desk
+    this.arrangements = r.arr
+    if (r.layout === this.state) return false
+    const before = this.state.modes
+    this.state = r.layout
+    this.notifyModeFlips(before)
+    return true
+  }
+
+  /** The pads whose mode differs between `before` and the state now hear it (their dock row is drawn again). */
+  private notifyModeFlips(before: SideBarsLayout['modes']): void {
+    const next = this.state.modes
+    if (before === next) return
+    const flipped = [...new Set([...Object.keys(before ?? {}), ...Object.keys(next ?? {})])].filter(id => (before?.[id] === 'float') !== (next?.[id] === 'float'))
+    for (const id of flipped) this.modeChanged(id)
   }
 
   /** A desk's per-desk pad states for layout.json (undefined when it has none). */
@@ -248,6 +331,9 @@ export class SideBars {
   /** The desks now: the views and states of a desk that is gone go with it. */
   syncDesks(ids: readonly string[]): void {
     const alive = new Set(ids)
+    // A desk that is gone takes its own arrangement with it; when it was on screen, the next desk shows its own.
+    this.arrangements = keepDeskArrangements(settleArrangements(this.arrangements, this.state, this.shownDesk), alive)
+    if (this.shownDesk !== undefined && !alive.has(this.shownDesk)) this.shownDesk = undefined
     for (const [key, m] of this.views) if (m.deskId !== undefined && !alive.has(m.deskId)) { this.disposeView(m); this.views.delete(key) }
     for (const id of [...this.deskStates.keys()]) if (!alive.has(id)) this.deskStates.delete(id)
     this.render()
@@ -449,10 +535,9 @@ export class SideBars {
     const hadFocus = this.layer.contains(document.activeElement)
     const before = this.state.modes
     this.state = next
-    const flipped = before === next.modes ? [] : [...new Set([...Object.keys(before ?? {}), ...Object.keys(next.modes ?? {})])].filter(id => (before?.[id] === 'float') !== (next.modes?.[id] === 'float'))
     if (focus && this.isOpen(focus)) this.touch(focus)
     this.render()
-    for (const id of flipped) this.modeChanged(id)
+    this.notifyModeFlips(before)
     this.host.onChange()
     if (focus && this.isOpen(focus)) requestAnimationFrame(() => this.focus(focus))
     else if (hadFocus && !this.layer.contains(document.activeElement)) this.host.onFocusLost()
@@ -462,6 +547,7 @@ export class SideBars {
 
   /** Strips, which views show, widths. Called after every change of the pads, the state or the active desk. */
   render(): void {
+    this.followDesk()
     const pads = this.host.pads()
     const desk = this.host.activeDeskId()
     const panel = this.host.activePanelId()
@@ -826,7 +912,7 @@ export class SideBars {
     // The bar is the strip of the pad's menu: the core's rows and the view's, on the pad's surface.
     const bar = createActionBar({
       // The dock row last: the last pin of the bar, right before the rule of "⋯" and X.
-      entries: () => [...this.host.padMenuItems(pad.id), 'sep', ...(viewOf?.()?.menu?.() ?? []), 'sep', this.dockItem(pad.id)],
+      entries: () => [...this.host.padMenuItems(pad.id), 'sep', ...(viewOf?.()?.menu?.() ?? []), 'sep', this.deskOwnItem(), this.dockItem(pad.id)],
       label: 'Ações da prancheta',
       surface: { id: `pad:${pad.id}`, label: `Prancheta: ${pad.title}` },
       openMenu: (x, y, opener, rows) => this.host.onPadMenu(pad.id, x, y, opener, { strip: false, ...(rows ? { rows } : {}) }),

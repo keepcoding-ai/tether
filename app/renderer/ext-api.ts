@@ -166,6 +166,11 @@ export interface ContextMenuItem {
   control?: MenuControl
   /** A note under the label, the row drawn dim (still usable): where a setting acts when it does nothing now ("Age só no modo Rico"). */
   aside?: string
+  /**
+   * With a switch `control`: a dim line under the label that says what the value in force means, one text per value; it
+   * follows the switch while the menu stays open. The row itself stays as bright as any.
+   */
+  switchNote?: { on: string; off: string }
 }
 /** The core's pane actions an extension's row may stand for (`ContextMenuItem.sameAs`). */
 export type CoreRowId = 'pane.copy-link' | 'pane.move' | 'pane.rename' | 'pane.close'
