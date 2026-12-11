@@ -29,8 +29,17 @@ export interface SyncKey {
   bytes: Buffer
 }
 
-/** The keys this machine holds; the first one seals, any of them opens. */
-export interface KeyRing { keys: SyncKey[] }
+/** The scrypt cost of a passphrase lock (keyring.ts). */
+export interface KdfParams { N: number; r: number; p: number }
+
+/**
+ * What opens the ring the sync folder carries (keyring.json) without asking the passphrase again: the key derived from it
+ * (`kek`) with the salt and cost it was derived with. It lives only where the ring lives (the system's store), never in the folder.
+ */
+export interface RingLock { salt: Buffer; kdf: KdfParams; kek: Buffer }
+
+/** The keys this machine holds; the first one seals, any of them opens. `lock`: set once the sync passphrase was typed here. */
+export interface KeyRing { keys: SyncKey[]; lock?: RingLock }
 
 export class SealError extends Error {
   constructor(message: string) {
@@ -314,8 +323,10 @@ export function openEntity(collection: string, id: string, value: unknown, ring:
 export interface GuardFinding {
   /** The file, relative to the sync folder ('/' separators). */
   file: string
-  /** The JSON path of the field. */
+  /** The JSON path of the field (for `key`, what was found, never the value). */
   field: string
+  /** `key`: a sync key in clear (keyring.ts checkKeyFiles); absent: a sealed field in clear. */
+  kind?: 'key'
 }
 
 /** The collection of a folder file (`desks/d1.json` → `desks`), as the entity store names it; undefined for any other file. */
@@ -340,10 +351,16 @@ export function checkFiles(files: Iterable<{ file: string; text: string }>): Gua
 
 /** The guard's refusal: cause, where (file and field, never the value) and the next step. */
 export function guardMessage(findings: readonly GuardFinding[]): string {
-  const shown = findings.slice(0, 10).map((f) => `  - ${f.file} → ${f.field}`)
-  if (findings.length > shown.length) shown.push(`  - (mais ${findings.length - shown.length})`)
+  const keys = findings.filter((f) => f.kind === 'key')
+  const fields = findings.filter((f) => f.kind !== 'key')
+  const listed = [...keys, ...fields]
+  const shown = listed.slice(0, 10).map((f) => `  - ${f.file} → ${f.field}`)
+  if (listed.length > shown.length) shown.push(`  - (mais ${listed.length - shown.length})`)
+  const causes: string[] = []
+  if (keys.length) causes.push('a chave da sincronização iria em claro para o repositório (ela só viaja trancada pela senha da sincronização, em keyring.json)')
+  if (fields.length) causes.push(`${fields.length === 1 ? 'um campo sensível está' : `${fields.length} campos sensíveis estão`} em claro (deveriam ir cifrados, enc:v1:)`)
   return [
-    `tether sync: commit recusado pelo pre-commit do tether: ${findings.length === 1 ? 'um campo sensível está' : `${findings.length} campos sensíveis estão`} em claro (deveriam ir cifrados, enc:v1:).`,
+    `tether sync: commit recusado pelo pre-commit do tether: ${causes.join('; e ')}.`,
     ...shown,
     'Nada foi enviado ao remoto. Próximo passo: rode a sincronização de novo; se repetir, relate este erro com as linhas acima (elas não contêm o valor).',
   ].join('\n')

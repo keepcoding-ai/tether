@@ -20,3 +20,24 @@
 .sync-pop .sync-disconnect { color: var(--fg-dim); }
 .sync-pop .sync-foot button:hover:not(:disabled), .sync-pop .sync-foot button:focus-visible { background: var(--bg-hover-2); outline: none; }
 .sync-pop .sync-foot button:disabled { opacity: .55; cursor: default; }
+.sync-pop .sync-passphrase { color: var(--fg-dim); margin-right: auto !important; }
+
+/* The sync passphrase's wizard step (passphrase-form.ts): the core dialog's frame (dialog.ask), with fields. */
+dialog.ask.sync-pass { width: 460px; }
+dialog.ask.sync-pass .badge { display: inline-flex; flex: none; color: var(--accent); }
+dialog.ask.sync-pass .badge .ph { width: 22px; height: 22px; }
+dialog.ask.sync-pass .sync-pass-warn { margin: 0 0 12px; padding: 6px 10px; border-radius: 6px; line-height: 1.45; background: color-mix(in srgb, var(--warn) 14%, transparent); }
+dialog.ask.sync-pass .sync-pass-fields { display: flex; flex-direction: column; gap: 10px; }
+dialog.ask.sync-pass .sync-pass-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--fg-dim); }
+dialog.ask.sync-pass .sync-pass-field input { font: 13px var(--mono); color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+dialog.ask.sync-pass .sync-pass-field input:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+dialog.ask.sync-pass .sync-pass-show { display: inline-flex; align-items: center; gap: 6px; margin: 8px 0 0; font-size: 12px; color: var(--fg-dim); cursor: pointer; }
+dialog.ask.sync-pass .sync-pass-show input { margin: 0; accent-color: var(--accent); }
+dialog.ask.sync-pass .sync-pass-error { margin: 10px 0 0; padding: 6px 10px; border-radius: 6px; line-height: 1.45; background: color-mix(in srgb, var(--err) 14%, transparent); }
+dialog.ask.sync-pass .sync-pass-error[hidden] { display: none; }
+dialog.ask.sync-pass footer { padding-top: 16px; }
+dialog.ask.sync-pass .sync-pass-link { background: none; border: 0; padding: 4px 2px; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
+dialog.ask.sync-pass .sync-pass-link:hover, dialog.ask.sync-pass .sync-pass-link:focus-visible { text-decoration: underline; outline: none; }
+dialog.ask.sync-pass .sync-pass-submit { background: var(--accent); color: var(--bg); border: 1px solid transparent; border-radius: 6px; padding: 5px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+dialog.ask.sync-pass .sync-pass-submit:disabled, dialog.ask.sync-pass .cancel:disabled { opacity: .6; cursor: default; }
+dialog.ask.sync-pass .sync-pass-submit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

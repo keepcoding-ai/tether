@@ -4,12 +4,13 @@
 //   Linux:   libsecret (`secret-tool`), same names; without it, <home>/sync-key.secret with mode 0600 and a warning.
 // The key crosses into the helper processes only through stdin, never through argv or env; nothing here writes it to a log,
 // stdout or an error message (helper stderr is never repeated). The ring is created on first need (ensureRing); the
-// pairing of machines and the recovery phrase (M2) use encodeKey / importKey.
+// pairing of machines uses encodeKey / importKey. Once the sync passphrase was typed on this machine the ring also keeps
+// its lock (seal.ts RingLock), so the ring in the folder (keyring.ts) is kept up to date without asking it again.
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { decodeKey, encodeKey, newKey, type KeyRing, type SyncKey } from './seal.ts'
+import { decodeKey, encodeKey, KEY_BYTES, newKey, type KeyRing, type RingLock, type SyncKey } from './seal.ts'
 
 export interface KeyStore {
   /** Where the key lives, for messages (never the key). */
@@ -29,21 +30,44 @@ export class KeyStoreError extends Error {
 }
 
 const RING_HEAD = 'tether-sync-ring:v1'
+/** A ring that carries the lock of the sync passphrase (an older tether refuses it instead of dropping the lock). */
+const RING_HEAD_LOCKED = 'tether-sync-ring:v2'
+const LOCK_PREFIX = 'lock:'
 
-/** The ring as stored text: a header line, then one key per line (the first one seals). */
+const unreadable = (): KeyStoreError => new KeyStoreError('a chave de sincronização guardada nesta máquina está ilegível')
+
+function encodeLock(l: RingLock): string {
+  return `${LOCK_PREFIX}${l.salt.toString('base64url')}:${l.kdf.N}:${l.kdf.r}:${l.kdf.p}:${l.kek.toString('base64url')}`
+}
+
+function decodeLock(line: string): RingLock {
+  const m = /^lock:([A-Za-z0-9_-]{16,}):(\d+):(\d+):(\d+):([A-Za-z0-9_-]{43})$/.exec(line)
+  if (!m) throw unreadable()
+  const kek = Buffer.from(m[5]!, 'base64url')
+  if (kek.length !== KEY_BYTES) throw unreadable()
+  return { salt: Buffer.from(m[1]!, 'base64url'), kdf: { N: Number(m[2]), r: Number(m[3]), p: Number(m[4]) }, kek }
+}
+
+/**
+ * The ring as stored text: a header line, then one key per line (the first one seals), then the passphrase's lock when the
+ * ring has one (header v2).
+ */
 export function encodeRing(ring: KeyRing): string {
-  return [RING_HEAD, ...ring.keys.map(encodeKey)].join('\n')
+  return [ring.lock ? RING_HEAD_LOCKED : RING_HEAD, ...ring.keys.map(encodeKey), ...(ring.lock ? [encodeLock(ring.lock)] : [])].join('\n')
 }
 
 export function decodeRing(text: string): KeyRing {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-  if (lines[0] !== RING_HEAD) throw new KeyStoreError('a chave de sincronização guardada nesta máquina está ilegível')
+  const locked = lines[0] === RING_HEAD_LOCKED
+  if (lines[0] !== RING_HEAD && !locked) throw unreadable()
   const keys: SyncKey[] = []
+  let lock: RingLock | undefined
   for (const line of lines.slice(1)) {
-    try { keys.push(decodeKey(line)) } catch { throw new KeyStoreError('a chave de sincronização guardada nesta máquina está ilegível') }
+    if (locked && line.startsWith(LOCK_PREFIX) && !lock) { lock = decodeLock(line); continue }
+    try { keys.push(decodeKey(line)) } catch { throw unreadable() }
   }
   if (keys.length === 0) throw new KeyStoreError('a chave de sincronização guardada nesta máquina está vazia')
-  return { keys }
+  return lock ? { keys, lock } : { keys }
 }
 
 /** The ring of this machine, drawing a new key and saving it the first time. */
@@ -70,7 +94,7 @@ export async function importKey(store: KeyStore, text: string): Promise<string> 
   const key = decodeKey(text)
   const ring = await store.load()
   const others = (ring?.keys ?? []).filter((k) => k.kid !== key.kid)
-  await store.save({ keys: [key, ...others] })
+  await store.save({ keys: [key, ...others], ...(ring?.lock ? { lock: ring.lock } : {}) })
   return key.kid
 }
 
@@ -81,7 +105,7 @@ export function memoryKeyStore(initial?: KeyRing): KeyStore & { saves: number } 
     where: 'memória',
     saves: 0,
     load: async () => ring,
-    save: async (r: KeyRing) => { ring = { keys: [...r.keys] }; store.saves++ },
+    save: async (r: KeyRing) => { ring = { keys: [...r.keys], ...(r.lock ? { lock: r.lock } : {}) }; store.saves++ },
     warning: () => undefined,
   }
   return store

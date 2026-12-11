@@ -36,10 +36,11 @@ export interface SettingsHost {
 interface SectionAction { label: string; icon: IconName; command: string; description?: string }
 const SECTION_ACTIONS: Record<string, SectionAction[]> = {
   'core/Tema': [{ label: 'Tema do Tether…', icon: 'palette', command: 'terminal.theme', description: 'Cores do terminal; fonte, tamanho e ligaduras do terminal e dos editores.' }],
+  'core/Sincronização': [{ label: 'Senha da sincronização…', icon: 'lock-key', command: 'sync.passphrase', description: 'Criar, digitar numa máquina nova ou trocar a senha que tranca, no repositório, a chave do endereço e do título das abas.' }],
   'core/Confirmações': [{ label: 'Voltar a perguntar antes de fechar painéis', icon: 'arrow-clockwise', command: 'confirmations.restore', description: 'Os painéis em que você marcou "não perguntar de novo" voltam a pedir confirmação antes de fechar.' }],
 }
 /** Sections that hold only actions (no setting declares them), placed after the node's own sections. */
-const ACTION_ONLY: { node: string; title: string }[] = [{ node: 'core', title: 'Confirmações' }]
+const ACTION_ONLY: { node: string; title: string }[] = [{ node: 'core', title: 'Confirmações' }, { node: 'core', title: 'Sincronização' }]
 
 const SEARCH_DEBOUNCE = 150
 const WRITE_DEBOUNCE = 500

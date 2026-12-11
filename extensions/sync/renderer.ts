@@ -1,7 +1,8 @@
 // The sync extension's renderer side: the status icon on the top bar while there is a link (registered while statusVisible,
 // disposed otherwise: a function that is off takes no room), its popover (remote, machine, when, the result in one line and
-// what needs a look; "Sincronizar agora", "Desconectar…"), and the two palette commands, each registered with its `when` in
-// code so it shows only when it serves. The state comes from main's `state` event: no polling here. The texts and rules
+// what needs a look; "Sincronizar agora", the passphrase, "Desconectar…"), and the palette commands, each registered with its
+// `when` in code so it shows only when it serves. The sync passphrase's wizard (passphrase-form.ts) opens once after a
+// connection (create it on the first machine, type it on a new one) and from the popover or "Senha da sincronização…". The state comes from main's `state` event: no polling here. The texts and rules
 // are rules.ts (unit-tested).
 import type { TetherUi } from '../../app/renderer/ext-api.ts'
 import type { StatusHandle } from '../../app/renderer/status-rules.ts'
@@ -11,7 +12,8 @@ import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { toDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { SyncChannels } from './ipc.ts'
 import { CMD, STATUS_ID, manifest } from './manifest.ts'
-import { EMPTY_VIEW, URL_PICK, connectAvailable, disconnectDialog, failedDialog, looksLikeGitUrl, nowAvailable, popoverOf, stateOf, statusVisible, titleOf, urlRow, type SyncView } from './rules.ts'
+import { EMPTY_VIEW, URL_PICK, connectAvailable, disconnectDialog, failedDialog, keyringOf, looksLikeGitUrl, newPassphraseProblem, nowAvailable, passDoneDialog, passFormOf, passphraseAvailable, passphraseButton, passphraseFlowOf, popoverOf, stateOf, statusVisible, titleOf, urlRow, type PassphraseOp, type PassphraseRequest, type SyncView } from './rules.ts'
+import { openPassForm, type PassSubmit, type PassValues } from './passphrase-form.ts'
 
 export { manifest } from './manifest.ts'
 
@@ -62,7 +64,12 @@ export function activate(ui: TetherUi): IDisposable[] {
     off.dataset.action = 'disconnect'
     off.disabled = view.running || acting
     off.addEventListener('click', ev => { ev.stopPropagation(); closePopover(); void disconnect() })
-    foot.append(now$, off)
+    const pass = el('button', 'sync-passphrase', passphraseButton(view)) as HTMLButtonElement
+    pass.type = 'button'
+    pass.dataset.action = 'passphrase'
+    pass.disabled = view.running || acting
+    pass.addEventListener('click', ev => { ev.stopPropagation(); closePopover(); void passphrase() })
+    foot.append(now$, pass, off)
     pop.append(foot)
   }
 
@@ -92,8 +99,43 @@ export function activate(ui: TetherUi): IDisposable[] {
     if (url === undefined) return
     if (!looksLikeGitUrl(url)) { await ui.dialogs.ask(failedDialog('Endereço não reconhecido', 'Isso não parece o endereço de um repositório git: use https://…, ssh://… ou git@servidor:caminho.')); return }
     const r = await act(() => ipc.invoke('connect', url))
-    if (r.ok) apply(r.view)
-    else await ui.dialogs.ask(failedDialog('Não deu para conectar', r.message))
+    if (!r.ok) { await ui.dialogs.ask(failedDialog('Não deu para conectar', r.message)); return }
+    apply(r.view)
+    // The wizard's second step, once: create the passphrase on the first machine, type it on a new one.
+    const k = keyringOf(r.view)
+    if (k?.state === 'none') await passphrase('set')
+    else if (k?.state === 'needs-passphrase') await passphrase('unlock')
+  }
+
+  /** One request to main; a refusal stays in the step (a wrong passphrase empties its field for another try). */
+  const sendPassphrase = async (op: PassphraseOp, values: PassValues): Promise<PassSubmit & { message?: string }> => {
+    if (values.next !== undefined && values.again !== undefined) {
+      const problem = newPassphraseProblem(values.next, values.again)
+      if (problem) return { error: problem, clear: ['again'] }
+    }
+    if (values.passphrase !== undefined && values.passphrase === '') return { error: 'Digite a senha da sincronização.', clear: [] }
+    const req: PassphraseRequest = { op, ...(values.passphrase !== undefined ? { passphrase: values.passphrase } : {}), ...(values.next !== undefined ? { next: values.next } : {}) }
+    const r = await act(() => ipc.invoke('passphrase', req))
+    if (r.ok) { apply(r.view); return { done: true, message: r.message } }
+    return { error: r.message.replace(/^./, c => c.toUpperCase()), clear: r.code === 'wrong-passphrase' ? ['passphrase'] : [] }
+  }
+
+  /** The passphrase wizard, on the step the repo's state asks for (or `start`); "Esqueci a senha" and "Voltar" move between steps. */
+  const passphrase = async (start?: PassphraseOp): Promise<void> => {
+    let op = start ?? passphraseFlowOf(view)
+    const first = op
+    for (;;) {
+      let message = ''
+      const end = await openPassForm(ui, passFormOf(op, keyringOf(view)?.changed ?? false), async values => {
+        const r = await sendPassphrase(op, values)
+        if ('done' in r) message = r.message ?? ''
+        return r
+      })
+      if (end === 'forgot') { op = 'forgot'; continue }
+      if (end === 'back') { op = first === 'forgot' ? 'unlock' : first; continue }
+      if (end === 'done') await ui.dialogs.ask(passDoneDialog(op, message))
+      return
+    }
   }
 
   const disconnect = async (): Promise<void> => {
@@ -109,6 +151,13 @@ export function activate(ui: TetherUi): IDisposable[] {
   const commands = ui.commands.register(
     { ...commandFromContribution(declared(CMD.connect), () => { void connect() }), when: () => connectAvailable(view) },
     { ...commandFromContribution(declared(CMD.now), () => { void syncNow() }), when: () => nowAvailable(view) },
+    {
+      ...commandFromContribution(declared(CMD.passphrase), () => {
+        if (view.connected) void passphrase()
+        else void ui.dialogs.ask(failedDialog('A sincronização está desligada', 'Conecte primeiro a um repositório (Sincronização: Conectar a um repositório…); a senha da sincronização vem logo depois.'))
+      }),
+      when: () => passphraseAvailable(view),
+    },
   )
 
   const onState = ipc.on('state', apply)

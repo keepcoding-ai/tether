@@ -3,6 +3,10 @@
 //   sync status [--json]    what is linked, what is pending, how the last sync went (no network)
 //   sync now [--json]       one sync: send what changed here, bring what changed there
 //   sync disconnect         unlinks (the files stay)
+//   sync passphrase <op>    the sync passphrase (src/core/sync/keyring.ts): set, unlock (a new machine), change, forgot.
+//                           Typed hidden on a terminal, or as JSON on stdin with --stdin ({"passphrase", "next"}): never
+//                           in argv or env. With --json it prints the outcome and stops (the app runs the cycle after);
+//                           without, a sync follows so the ring reaches the remote.
 // The engine runs in THIS process (the app's main and tetherd must stay free of synchronous fs). The desk arrangement
 // (layout.json) belongs to the renderer while the app is open, so with the app open and no `--from-app` the command does
 // not run the engine: it hands `tether://sync/now` to the app and waits for the report the app's own run leaves in
@@ -16,14 +20,20 @@ import { samePath, tetherHome, userDir } from '../core/paths.ts'
 import { readProfiles } from '../core/profile-sync.ts'
 import { storageRoots } from '../core/storage/areas.ts'
 import { createDiskPorts } from '../core/sync/disk-ports.ts'
-import { createSyncEngine, type SyncReport } from '../core/sync/engine.ts'
+import { createSyncEngine, requestImport, type SyncReport } from '../core/sync/engine.ts'
+import { systemKeyStore, type KeyStore } from '../core/sync/keystore.ts'
+import { changePassphrase, forgotPassphrase, KeyringError, MIN_PASSPHRASE, setPassphrase, unlockPassphrase, type KeyringOpResult } from '../core/sync/keyring.ts'
+import type { KdfParams } from '../core/sync/seal.ts'
 import { SyncError, type SyncProvider } from '../core/sync/provider.ts'
 import { createGitProvider, maskUrl, type GitProviderOpts } from '../core/sync/providers/git.ts'
 import type { DaemonClient } from '../daemon/client.ts'
 import { parseArgs, UsageError } from './args.ts'
 import { openTetherUrl } from './focus.ts'
 
-export const SYNC_USAGE = 'uso: tether sync connect <url> [--machine <rótulo>] | status [--json] | now [--json] | disconnect'
+export const SYNC_USAGE = 'uso: tether sync connect <url> [--machine <rótulo>] | status [--json] | now [--json] | disconnect | passphrase <set|unlock|change|forgot> [--stdin] [--json]'
+export const PASSPHRASE_USAGE = 'uso: tether sync passphrase <set|unlock|change|forgot> [--stdin] [--json]'
+export const PASSPHRASE_OPS = ['set', 'unlock', 'change', 'forgot'] as const
+export type PassphraseOp = typeof PASSPHRASE_OPS[number]
 
 export const SYNC_LINK = 'tether://sync/now'
 /** How long a command that handed the work to the app waits for its report. */
@@ -66,6 +76,14 @@ export interface SyncIo {
   /** How long to wait for the app's report. */
   delegateWaitMs?: number
   pollMs?: number
+  /** Where the sync key lives (default: the system's store for the home, keystore.ts). */
+  keys?: KeyStore
+  /** The scrypt cost of a new passphrase lock (tests use a cheap one). */
+  kdf?: KdfParams
+  /** All of stdin, for --stdin. Default: process.stdin. */
+  readStdin?: () => Promise<string>
+  /** Asks one secret without showing it. Default: the terminal in raw mode (refused without one). */
+  promptSecret?: (label: string) => Promise<string>
 }
 
 // ---- files of the home -----------------------------------------------------------------------------------------------
@@ -206,20 +224,39 @@ export function describeReport(r: SyncReport, home: string, profileNames: Readon
   if (others.length) lines.push(`Ignorados: ${others.join(', ')}.`)
   if (r.localHabits?.length) lines.push('Algumas pastas recentes de mesa não são caminhos absolutos e ficaram só nesta máquina.')
   if (r.leaks.length) lines.push(`Atenção: caminhos desta máquina apareceram em ${plural(r.leaks.length, 'lugar', 'lugares')} enviados.`)
+  lines.push(...keyringLines(r))
   return lines.join('\n') + '\n'
+}
+
+/** What the report says about the sync passphrase and the fields that stayed sealed (never a key). */
+export function keyringLines(r: Pick<SyncReport, 'keyring' | 'locked' | 'connect'>): string[] {
+  const lines: string[] = []
+  const k = r.keyring
+  const locked = r.locked?.length ?? 0
+  if (k?.state === 'none' && r.connect) lines.push('Sem senha da sincronização: endereço e título das abas não voltam numa máquina nova. Crie uma: tether sync passphrase set.')
+  if (k?.state === 'needs-passphrase') {
+    lines.push(k.changed
+      ? 'A senha da sincronização foi trocada em outra máquina: digite a nova uma vez (tether sync passphrase unlock).'
+      : 'Este repositório tem senha da sincronização: digite-a uma vez para abrir endereço e título das abas (tether sync passphrase unlock).')
+  }
+  if (k?.state === 'damaged' || k?.state === 'unavailable') lines.push(`Senha da sincronização: ${k.message ?? 'indisponível agora'}.`.replace(/\.\.$/, '.'))
+  if (k?.gained) lines.push(`Chegaram ${plural(k.gained, 'chave', 'chaves')} da sincronização de outra máquina: o que estava cifrado com ${k.gained === 1 ? 'ela' : 'elas'} abriu.`)
+  if (locked) lines.push(`${plural(locked, 'campo cifrado continua fechado', 'campos cifrados continuam fechados')} nesta máquina (aparece${locked === 1 ? '' : 'm'} como "cifrado").`)
+  return lines
 }
 
 // ---- the command -----------------------------------------------------------------------------------------------------------
 
 export async function cmdSync(argv: string[], io: SyncIo): Promise<number> {
-  const a = parseArgs(argv, { valued: ['machine'], flags: ['json', 'from-app'] })
+  const a = parseArgs(argv, { valued: ['machine'], flags: ['json', 'from-app', 'stdin'] })
   const sub = a.positional[0]
   if (!sub) throw new UsageError(SYNC_USAGE)
   const home = io.home ?? tetherHome(io.env)
   const json = a.flags.has('json')
   const fromApp = a.flags.has('from-app')
   if (a.options.machine !== undefined && sub !== 'connect') throw new UsageError('--machine só vale com connect')
-  if (fromApp && sub !== 'now' && sub !== 'connect') throw new UsageError('--from-app só vale com now')
+  if (fromApp && sub !== 'now' && sub !== 'connect' && sub !== 'passphrase') throw new UsageError('--from-app só vale com now')
+  if (a.flags.has('stdin') && sub !== 'passphrase') throw new UsageError('--stdin só vale com passphrase')
   switch (sub) {
     case 'connect': {
       if (a.positional.length !== 2 || !a.positional[1]!.trim()) throw new UsageError(SYNC_USAGE)
@@ -240,6 +277,8 @@ export async function cmdSync(argv: string[], io: SyncIo): Promise<number> {
       return await cmdStatus(io, home, json)
     case 'disconnect':
       return await cmdDisconnect(io, home)
+    case 'passphrase':
+      return await cmdPassphrase(a.positional, a.flags.has('stdin'), io, home, json, fromApp)
     default:
       throw new UsageError(`subcomando desconhecido: ${sub}. ${SYNC_USAGE}`)
   }
@@ -287,6 +326,7 @@ async function runNow(io: SyncIo, home: string, json: boolean, fromApp: boolean)
       provider,
       ports: createDiskPorts({ home, userDir: userDir(io.env), daemon }),
       ...(io.homedir ? { opts: { homedir: io.homedir } } : {}),
+      ...(io.keys ? { keys: io.keys } : {}),
     })
     let last: SyncLast
     try {
@@ -387,4 +427,117 @@ async function cmdDisconnect(io: SyncIo, home: string): Promise<number> {
     io.err(`tether: não consegui desconectar: ${describeSyncError(e).message}\n`)
     return 1
   } finally { release() }
+}
+
+// ---- the sync passphrase ---------------------------------------------------------------------------------------------------
+
+interface PassInput { passphrase?: string; next?: string }
+
+async function readAllStdin(): Promise<string> {
+  const chunks: Buffer[] = []
+  for await (const c of process.stdin) chunks.push(typeof c === 'string' ? Buffer.from(c) : c as Buffer)
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+/** One line typed on the terminal without echo (raw mode); Ctrl+C cancels. */
+function promptHidden(label: string): Promise<string> {
+  const stdin = process.stdin
+  if (!stdin.isTTY) return Promise.reject(new UsageError('não há terminal para digitar a senha sem mostrá-la: rode num terminal, ou passe {"passphrase": …} em JSON com --stdin'))
+  process.stderr.write(label)
+  stdin.setRawMode(true)
+  stdin.setEncoding('utf8')
+  stdin.resume()
+  return new Promise((resolve, reject) => {
+    let typed = ''
+    const done = (): void => { stdin.off('data', onData); stdin.setRawMode(false); stdin.pause(); process.stderr.write('\n') }
+    const onData = (chunk: string): void => {
+      for (const ch of chunk) {
+        if (ch === '\r' || ch === '\n') { done(); resolve(typed); return }
+        if (ch === '\u0003') { done(); reject(new UsageError('cancelado')); return }
+        if (ch === '\u007f' || ch === '\b') typed = [...typed].slice(0, -1).join('')
+        else typed += ch
+      }
+    }
+    stdin.on('data', onData)
+  })
+}
+
+/** The secrets an op needs: from --stdin's JSON, or typed hidden (a new passphrase twice). Undefined: already reported. */
+async function passInput(op: PassphraseOp, stdin: boolean, io: SyncIo): Promise<PassInput | undefined> {
+  const needCurrent = op === 'unlock' || op === 'change'
+  const needNext = op !== 'unlock'
+  if (stdin) {
+    let doc: unknown
+    try { doc = JSON.parse(await (io.readStdin ?? readAllStdin)()) } catch { doc = undefined }
+    if (!isObject(doc) || (needCurrent && typeof doc.passphrase !== 'string') || (needNext && typeof doc.next !== 'string')) {
+      io.err(`tether: --stdin espera um JSON com ${[needCurrent ? '"passphrase"' : '', needNext ? '"next"' : ''].filter(Boolean).join(' e ')} (texto); nada foi alterado\n`)
+      return undefined
+    }
+    return { ...(needCurrent ? { passphrase: doc.passphrase as string } : {}), ...(needNext ? { next: doc.next as string } : {}) }
+  }
+  const ask = io.promptSecret ?? promptHidden
+  const out: PassInput = {}
+  if (needCurrent) out.passphrase = await ask(op === 'change' ? 'Senha atual da sincronização: ' : 'Senha da sincronização: ')
+  if (needNext) {
+    io.err(op === 'set' || op === 'forgot'
+      ? `Escolha a senha da sincronização (pelo menos ${MIN_PASSPHRASE} caracteres). Sem ela, endereço e título das abas não voltam numa máquina nova.\n`
+      : `Escolha a senha nova (pelo menos ${MIN_PASSPHRASE} caracteres).\n`)
+    const next = await ask('Senha nova: ')
+    const again = await ask('Repita a senha nova: ')
+    if (next !== again) { io.err('tether: as duas senhas não são iguais; nada foi alterado\n'); return undefined }
+    out.next = next
+  }
+  return out
+}
+
+export function passphraseMessage(op: PassphraseOp, r: KeyringOpResult): string {
+  switch (op) {
+    case 'set': return 'Senha da sincronização criada. As chaves desta máquina vão para o repositório trancadas por ela: numa máquina nova, digite esta senha uma vez.'
+    case 'unlock': return `Senha certa. Esta máquina abriu as chaves do repositório${r.gained ? ` (${plural(r.gained, 'chave nova', 'chaves novas')})` : ''} e não vai pedir a senha de novo.`
+    case 'change': return 'Senha da sincronização trocada. As outras máquinas continuam funcionando; cada uma pede a senha nova uma vez para receber chaves novas.'
+    case 'forgot': return `Senha nova criada${r.lost ? `. O que foi cifrado só com a senha antiga (${plural(r.lost, 'chave', 'chaves')}) continua ilegível aqui e aparece como "cifrado"; numa máquina que ainda tenha a senha antiga aberta, digite a senha nova para devolver essas chaves` : ''}. Daqui em diante vale a senha nova.`
+  }
+}
+
+async function cmdPassphrase(positional: string[], stdin: boolean, io: SyncIo, home: string, json: boolean, fromApp: boolean): Promise<number> {
+  const op = positional[1] as PassphraseOp | undefined
+  if (positional.length !== 2 || !op || !PASSPHRASE_OPS.includes(op)) throw new UsageError(PASSPHRASE_USAGE)
+  const cfg = readSyncConfig(home)
+  if (!cfg) { io.err('tether: a sincronização não está configurada; rode "tether sync connect <url>" antes de criar a senha\n'); return 1 }
+  if (wrongDir(io, cfg)) return 1
+  const input = await passInput(op, stdin, io)
+  if (!input) {
+    if (json) io.out(JSON.stringify({ ok: false, op, error: { code: 'input', message: 'a senha não chegou como esperado; nada foi alterado' } }, null, 2) + '\n')
+    return 1
+  }
+  let release: () => void
+  try { release = acquireSyncLock(home) } catch (e) {
+    if (e instanceof SyncBusy) { io.err(`tether: ${e.message}\n`); return 1 }
+    throw e
+  }
+  let result: KeyringOpResult
+  try {
+    const d = { dir: storageRoots(io.env).sync, keys: io.keys ?? systemKeyStore(home), ...(io.kdf ? { kdf: io.kdf } : {}) }
+    result = op === 'set' ? await setPassphrase(d, input.next!)
+      : op === 'unlock' ? await unlockPassphrase(d, input.passphrase!)
+      : op === 'change' ? await changePassphrase(d, input.passphrase!, input.next!)
+      : await forgotPassphrase(d, input.next!)
+    if (result.gained > 0) requestImport(home) // the keys that arrived open what the folder has sealed
+  } catch (e) {
+    // A KeyringError says the cause and the next step; anything else is reported by its kind only (it never carries a secret,
+    // but an unexpected message is not repeated either).
+    const error = e instanceof KeyringError ? { code: e.code, message: e.message } : { code: 'error', message: `a operação da senha falhou (${e instanceof Error ? e.name : 'erro'}); nada foi enviado ao remoto` }
+    if (json) io.out(JSON.stringify({ ok: false, op, error }, null, 2) + '\n')
+    else io.err(`tether: ${error.message}\n`)
+    return 1
+  } finally {
+    input.passphrase = undefined
+    input.next = undefined
+    release()
+  }
+  const message = passphraseMessage(op, result)
+  if (json) { io.out(JSON.stringify({ ok: true, op, gained: result.gained, sent: result.sent, ...(result.lost !== undefined ? { lost: result.lost } : {}), message }, null, 2) + '\n'); return 0 }
+  io.out(message + '\n')
+  if (fromApp) return 0
+  return await runNow(io, home, false, false)
 }

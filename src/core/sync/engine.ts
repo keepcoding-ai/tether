@@ -20,6 +20,7 @@ import { exportProfiles, importProfiles } from './codecs/profiles.ts'
 import { exportSettings, importSettings } from './codecs/settings.ts'
 import { exportSlots, importSlots } from './codecs/slots.ts'
 import { ensureRing, systemKeyStore, type KeyStore } from './keystore.ts'
+import { reconcileKeyring, type KeyringStatus } from './keyring.ts'
 import { readPlaceMap, writePlaceMap, type PlaceMap } from './places.ts'
 import type { ConnectResult, ProviderStatus, PullConflict, SyncProvider } from './provider.ts'
 import { findClear, hasSealed, openEntity, sealEntity, SealUnavailable, SEALED_COLLECTIONS, type KeyRing, type LockedField } from './seal.ts'
@@ -127,6 +128,8 @@ export interface SyncReport extends ExportReport, ImportReport {
   pushed: boolean
   /** The remote kept moving: the last push was still `behind` after the retries. */
   behind: boolean
+  /** The ring of the sync passphrase in the folder against this machine's (keyring.ts reconcileKeyring); never a key. */
+  keyring?: KeyringStatus
 }
 
 export interface SyncEngine {
@@ -178,6 +181,12 @@ function readState(home: string): EngineState {
 function writeState(home: string, s: EngineState): void {
   mkdirSync(home, { recursive: true })
   writeJsonAtomic(join(home, STATE_FILE), { v: 1, base: s.base, ...(s.needsImport ? { needsImport: true } : {}) })
+}
+
+/** The next sync imports the folder even when the pull brings nothing (keys arrived: what was locked may open now). */
+export function requestImport(home: string): void {
+  const s = readState(home)
+  if (!s.needsImport) writeState(home, { ...s, needsImport: true })
 }
 
 export function readDeskIds(home: string): DeskIds {
@@ -265,7 +274,15 @@ const noneApplied = (): Applied => ({ profiles: false, layout: false, slots: fal
 
 export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
   const { dir, home, provider, ports } = deps
-  const keys = deps.keys ?? systemKeyStore(home)
+  const backing = deps.keys ?? systemKeyStore(home)
+  // The store read at most once per cycle (on Windows each read is a PowerShell process): what is saved is what is read next.
+  let memo: { ring: KeyRing | undefined } | undefined
+  const keys: KeyStore = {
+    where: backing.where,
+    warning: () => backing.warning(),
+    async load() { memo ??= { ring: await backing.load() }; return memo.ring },
+    async save(r) { await backing.save(r); memo = { ring: r } },
+  }
   const opts: SyncEngineOpts = deps.opts ?? {}
   const store = createEntityStore(dir)
   const encode = (name: string): string => name.replaceAll(':', '%3A') // as the entity store names files
@@ -276,11 +293,14 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     writeDeskIds(home, proj.ids)
   }
 
-  // The key ring, read once per engine; created only when a field has to go sealed.
+  // The key ring, read once per cycle; created only when a field has to go sealed.
   let ring: KeyRing | undefined
   let ringRead = false
   let ringError: string | undefined
   const warnings = new Set<string>()
+  const forgetRing = (): void => { ring = undefined; ringRead = false; ringError = undefined }
+  /** Another process (the passphrase, a pairing) may have changed the store since the last operation: read it again. */
+  const reread = (): void => { memo = undefined; forgetRing() }
   async function loadRing(): Promise<KeyRing | undefined> {
     if (ringRead) return ring
     ringRead = true
@@ -477,6 +497,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
   }
 
   async function cycle(connecting: boolean): Promise<SyncReport> {
+    reread()
     const report: SyncReport = {
       pulled: [], conflicts: [], pushed: false, behind: false,
       written: [], removed: [], skipped: [], leaks: [], localPads: [], localHabits: [], held: [], warnings: [],
@@ -485,13 +506,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
     if (connecting) report.connect = await provider.connect()
     Object.assign(report, await exportNow()) // before any import: the local desks must be in the folder first
 
-    const pullAndImport = async (): Promise<void> => {
-      const r = await provider.pull()
-      report.pulled = uniqSorted([...report.pulled, ...r.changed])
-      report.conflicts.push(...r.conflicts)
-      const state = readState(home)
-      if (r.changed.length === 0 && r.conflicts.length === 0 && !state.needsImport) return
-      if (!state.needsImport) writeState(home, { ...state, needsImport: true }) // survives a failed apply: the next sync imports again
+    const importInto = async (): Promise<void> => {
       const im = await importNow()
       for (const k of Object.keys(im.applied) as (keyof Applied)[]) report.applied[k] ||= im.applied[k]
       report.pending = im.pending
@@ -501,6 +516,29 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
       report.arrivedDesks.push(...im.arrivedDesks)
       report.removedDesks.push(...im.removedDesks)
       report.locked = im.locked
+    }
+
+    // The folder's ring of the passphrase and this machine's, kept together (keys that arrived open what they sealed).
+    const keyring = async (): Promise<void> => {
+      const k = await reconcileKeyring(dir, keys)
+      report.keyring = report.keyring ? { ...k, gained: report.keyring.gained + k.gained, sent: report.keyring.sent + k.sent } : k
+      if (k.message) warnings.add(k.message)
+      if (k.gained === 0) return
+      forgetRing()
+      requestImport(home)
+      await importInto()
+    }
+
+    const pullAndImport = async (): Promise<void> => {
+      const r = await provider.pull()
+      report.pulled = uniqSorted([...report.pulled, ...r.changed])
+      report.conflicts.push(...r.conflicts)
+      const state = readState(home)
+      if (r.changed.length > 0 || r.conflicts.length > 0 || state.needsImport) {
+        if (!state.needsImport) writeState(home, { ...state, needsImport: true }) // survives a failed apply: the next sync imports again
+        await importInto()
+      }
+      await keyring()
     }
 
     await pullAndImport()
@@ -526,8 +564,8 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
   let waitingSync: Promise<SyncReport> | undefined
 
   return {
-    exportAll: () => serial(exportNow),
-    importAll: () => serial(importNow),
+    exportAll: () => serial(() => { reread(); return exportNow() }),
+    importAll: () => serial(() => { reread(); return importNow() }),
     sync(): Promise<SyncReport> {
       if (waitingSync) return waitingSync
       const run = serial(() => {

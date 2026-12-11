@@ -89,6 +89,9 @@ export const USAGE = `uso: tether <comando> [opções]
   sync now [--json]                   sincroniza: envia o que mudou aqui e traz o que mudou lá
   sync status [--json]                o que está ligado, pendências e a última sincronização
   sync disconnect                     desliga (os arquivos ficam)
+  sync passphrase <set|unlock|change|forgot>
+                                      a senha da sincronização: criar, digitar numa máquina nova,
+                                      trocar, ou criar outra quando esqueceu (pede a senha sem mostrar)
   remote status [--json]              acesso remoto: ligado ou não, portal, relay e aparelhos
   remote off                          desliga o acesso remoto (as sessões dos aparelhos terminam)
   remote revoke <aparelho>            revoga um aparelho pareado (id ou começo único dele)
