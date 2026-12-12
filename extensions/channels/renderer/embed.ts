@@ -60,6 +60,7 @@ export interface ChannelEmbedSource extends ChannelEmbedActs {
   mount(host: HTMLElement, channelId: string, opts?: EmbedOptions): EmbeddedChannel | undefined
   openSpeech?(channel: string, seq: number): boolean
   openWithQuote?(channel: string, quote: OutsideQuote): boolean
+  peek?(channel: string, quote?: OutsideQuote): boolean
 }
 
 /** What another extension tells the channels: which channels belong to one of its records (an effort's). */
@@ -128,6 +129,12 @@ export interface ChannelEmbedFeed extends ChannelEmbedActs {
    * carries the quote's link. False when the feed is off, the channel is unknown or its box cannot take it (nobody hears yet).
    */
   openWithQuote(channel: string, quote: OutsideQuote): boolean
+  /**
+   * Opens a channel (id `c_…` or name) with no tab in the quick view (no tab is made), with `quote` in its speaking box when given;
+   * a channel that has a tab is gone to instead, as `openWithQuote` does. The person's draft is kept. False when the feed is off,
+   * the channel is unknown, the card would not open or the box cannot take the quote.
+   */
+  peek(channel: string, quote?: OutsideQuote): boolean
 }
 
 export interface ChannelEmbedPublisher extends ChannelEmbedFeed {
@@ -237,6 +244,7 @@ export function createChannelEmbeds(): ChannelEmbedPublisher {
     mount: (host, channelId, opts) => source?.mount(host, channelId, opts),
     openSpeech: (channel, seq) => source?.openSpeech?.(channel, seq) ?? false,
     openWithQuote: (channel, quote) => source?.openWithQuote?.(channel, quote) ?? false,
+    peek: (channel, quote) => source?.peek?.(channel, quote) ?? false,
     create: async name => source ? source.create(name) : OFF,
     join: async (channelId, agent) => source ? source.join(channelId, agent) : OFF,
     star: async (channelId, on) => source ? source.star(channelId, on) : OFF,

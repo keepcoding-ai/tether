@@ -4398,6 +4398,28 @@ export function createChannelViews(host: ChannelHost) {
     return channelList().find(x => x.id === channel) ?? channelList().find(x => x.name.toLowerCase() === lower)
   }
 
+  /**
+   * Opens a channel (id or name) with an outside quote in its box, by the door a channel link takes (`follow`: the tab where the
+   * channel is, on another desk too, or a new one), and gives the box the keyboard. The person's draft stays: the views of the
+   * channel write theirs first, a view born for it puts the quote over the kept draft, and a live one keeps its text. False when
+   * the channel is unknown, the host is not the app's, or the box cannot take it (nobody hears).
+   */
+  const openWithQuote = (channel: string, quote: OutsideQuote): boolean => {
+    if (!tabs) return false
+    const c = channelByRef(channel)
+    if (!c) return false
+    for (const v of live) if (v.channelId === c.id) v.flushDraft()
+    wantedQuote = { channelId: c.id, quote }
+    host.follow({ kind: 'channel', id: c.id })
+    const born = wantedQuote === undefined
+    wantedQuote = undefined
+    const there = paneOf(c.id)
+    if (!there) return false
+    const ok = born || there.quoteIn(quote)
+    if (ok) there.focusBox()
+    return ok
+  }
+
   return {
     disposables,
     /** The view's class: `new View()` then `init` (a tab's content) or `attach`; `mountEmbed` does both for an embedded one. */
@@ -4422,21 +4444,30 @@ export function createChannelViews(host: ChannelHost) {
       if (there) { wanted = undefined; void there.revealSeq(seq) }
       return true
     },
+    openWithQuote,
     /**
-     * Opens a channel (id or name) with an outside quote in its box, by the door a channel link takes (`follow`: the tab where the
-     * channel is, on another desk too, or a new one), and gives the box the keyboard. The person's draft stays: the views of the
-     * channel write theirs first, a view born for it puts the quote over the kept draft, and a live one keeps its text. False when
-     * the channel is unknown, the host is not the app's, or the box cannot take it (nobody hears).
+     * Opens a channel (id or name) that has no tab in the quick view, with `quote` in its box when given; a channel with a tab goes
+     * to it as a channel link does (openWithQuote). `hasTab` tells whether the channel has a tab of its own (a view lent to or built
+     * for the card is none); `show` builds the card's view or finds the one the card already has. The person's draft stays as in
+     * openWithQuote. False when the channel is unknown, the host is not the app's, the card would not open or the box cannot take the quote.
      */
-    openWithQuote: (channel: string, quote: OutsideQuote): boolean => {
+    peek: (channel: string, quote: OutsideQuote | undefined, hasTab: (channelId: string) => boolean, show: (c: ChannelSummary) => boolean): boolean => {
       if (!tabs) return false
       const c = channelByRef(channel)
       if (!c) return false
+      if (hasTab(c.id)) {
+        if (quote) return openWithQuote(c.id, quote)
+        host.follow({ kind: 'channel', id: c.id })
+        return true
+      }
+      // The card's view reads the kept draft: the views of the channel (the Regency's) write theirs first.
       for (const v of live) if (v.channelId === c.id) v.flushDraft()
-      wantedQuote = { channelId: c.id, quote }
-      host.follow({ kind: 'channel', id: c.id })
-      const born = wantedQuote === undefined
+      wantedQuote = quote ? { channelId: c.id, quote } : undefined
+      const shown = show(c)
+      const born = quote !== undefined && wantedQuote === undefined
       wantedQuote = undefined
+      if (!shown) return false
+      if (!quote) return true
       const there = paneOf(c.id)
       if (!there) return false
       const ok = born || there.quoteIn(quote)

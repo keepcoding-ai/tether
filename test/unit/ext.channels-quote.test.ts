@@ -56,3 +56,29 @@ test('the feed: off says false; on, it hands the channel and the quote to the ch
   assert.equal(feed.openWithQuote('outro', q), false)
   assert.deepEqual(asked, [['obra', q], ['outro', q]])
 })
+
+test('the peek: off says false; on, it hands the channel and the quote (or none) to the channels as they are', () => {
+  const feed = createChannelEmbeds()
+  assert.equal(feed.peek('obra'), false)
+  assert.equal(feed.peek('obra', q), false)
+  const asked: [string, OutsideQuote | undefined][] = []
+  feed.publish({
+    list: () => [], marksOf: () => ({ unread: 0, toMe: 0, asks: 0, owed: 0 }), onDidChange: () => ({ dispose() {} }),
+    mount: () => undefined, create: async () => ({ ok: true, id: 'x' }), join: async () => ({ ok: true }), star: async () => ({ ok: true }), openOn: () => ({ ok: true }),
+    peek: (channel, quote) => { asked.push([channel, quote]); return channel === 'obra' },
+  })
+  assert.equal(feed.peek('obra', q), true)
+  assert.equal(feed.peek('obra'), true)
+  assert.equal(feed.peek('outro', q), false)
+  assert.deepEqual(asked, [['obra', q], ['obra', undefined], ['outro', q]])
+})
+
+test('a source without the acts (an older channels) answers false rather than failing', () => {
+  const feed = createChannelEmbeds()
+  feed.publish({
+    list: () => [], marksOf: () => ({ unread: 0, toMe: 0, asks: 0, owed: 0 }), onDidChange: () => ({ dispose() {} }),
+    mount: () => undefined, create: async () => ({ ok: true, id: 'x' }), join: async () => ({ ok: true }), star: async () => ({ ok: true }), openOn: () => ({ ok: true }),
+  })
+  assert.equal(feed.openWithQuote('obra', q), false)
+  assert.equal(feed.peek('obra', q), false)
+})

@@ -36,6 +36,8 @@ export interface ChannelPanes {
   peekSpeech(channel: string, seq: number): boolean
   /** Opens a channel (id or name) with an outside quote in its box, by the channel link's door; false when it could not. */
   openWithQuote(channel: string, quote: OutsideQuote): boolean
+  /** Opens a channel with no tab in the quick view (with an outside quote in its box when given); one with a tab is gone to. */
+  peek(channel: string, quote?: OutsideQuote): boolean
 }
 
 const windowStorage = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
@@ -187,7 +189,10 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
   ui.test.expose('scrollTo', (channelId: string, top: number): void => paneOf(channelId)?.scrollTo(top))
   ui.test.expose('loadOlder', (channelId: string): Promise<void> => paneOf(channelId)?.olderNow() ?? Promise.resolve())
 
+  /** The quick view's view of a channel: built for the card (no tab), or the one the card already shows. */
+  const peekView = (c: ChannelSummary): boolean => ui.panes.peekNew(type.id, { id: channelPaneId(c.id), title: `#${c.name}`, params: { channelId: c.id } }) !== undefined
   return { disposables, open, optionsOf: paneOptions, openOn, openAtDesk, snapshot: channelId => paneOf(channelId)?.snapshot(), mountEmbed: views.mountEmbed, openSpeech: views.openSpeech, openWithQuote: views.openWithQuote,
-    peekSpeech: (channel, seq) => views.peekSpeech(channel, seq, c => ui.panes.peekNew(type.id, { id: channelPaneId(c.id), title: `#${c.name}`, params: { channelId: c.id } }) !== undefined),
+    peekSpeech: (channel, seq) => views.peekSpeech(channel, seq, peekView),
+    peek: (channel, quote) => views.peek(channel, quote, id => ui.panes.find(channelPaneId(id)) !== undefined, peekView),
   }
 }
