@@ -7,10 +7,11 @@
 // A bar not placed yet (or in a hidden place) shows every pin: its first fit comes with the observer, once it has a width.
 // The right button on a pin opens the pin's menu (pin-menu.ts) and a pin drags to another place or side (pin-drag.ts),
 // each as far as the surface's level lets.
-import { barLayout, collapseOrder, customizationOf, presetPins, stateFor, type LevelInput, type Pin } from '../shared/actions/index.ts'
+import { barLayout, collapseOrder, customizationOf, type LevelInput, type Pin } from '../shared/actions/index.ts'
+import { barRowsOf, barStrip } from './bar-menu-rows.ts'
 import type { ContextMenuEntry, ContextMenuItem, ContextMenuRow } from './ext-api.ts'
 import { icon } from './icons.ts'
-import { menuCatalog, menuTree, type MenuTreeOps, type TreeStripPin } from './menu-tree.ts'
+import { menuCatalog, type TreeStripPin } from './menu-tree.ts'
 import { applyMovePin, getMenuState, onMenuStateChange } from './menu-state.ts'
 import { pinButton } from './pin-button.ts'
 import { attachPinDrag } from './pin-drag.ts'
@@ -24,12 +25,19 @@ export type BarSurface = string | { id: string; level?: LevelInput; /** The plai
 export interface ActionBarOptions {
   /** The surface's menu as rows; read again on every refresh(). The bar shows its pins. */
   entries(): ContextMenuEntry[]
+  /**
+   * The guide's tab menu, when the bar is a guide's bar (a browser tab's, a terminal's status bar, a board's, an issue's): its
+   * rows come after `entries` (bar-menu-rows.ts barRowsOf) and the "⋮" opens the bar's rows whole (`openMenu` gets them as
+   * `rows`), so any row pinned there is a button here, with its icon and its action, and Espiar comes pinned by default.
+   * Read with `entries` on every refresh().
+   */
+  tabRows?(): readonly ContextMenuEntry[]
   /** aria-label of the toolbar. */
   label: string
   surface: BarSurface
   /**
    * Opens a menu at (x, y) (page coordinates; `opener` gets the focus back): with no `rows`, the surface's whole menu (the
-   * "⋮"); with `rows`, the submenu of a pinned group. Both on the bar's surface without the strip and with the rows' `pin`
+   * "⋮"); with `rows`, the submenu of a pinned group, or, on a guide's bar (`tabRows`), the bar's whole rows. All on the bar's surface without the strip and with the rows' `pin`
    * as the preset (main.ts showContextMenu, `{ strip: false, preset: true }`; for an extension, ui.menus.context's surface).
    */
   openMenu(x: number, y: number, opener: HTMLElement, rows?: ContextMenuRow[]): void
@@ -68,6 +76,11 @@ export interface ActionBar {
   changed(): void
   /** Fits the pins to the room again (a header that sets `room` calls it when the room changed). */
   fit(): void
+  /**
+   * The pins the bar shows while the person wrote none (its rows' own `pin`, as barStrip resolved them at the last refresh): a
+   * "⋮" that lists other rows than the bar's takes these as its preset, so it lights no pin the bar does not draw.
+   */
+  preset(): readonly Pin[]
   dispose(): void
 }
 
@@ -79,13 +92,6 @@ export const barStats = { live: 0, refreshes: 0, entries: 0, entriesMs: 0, noteM
 /** Zeroes the counters (the live count stays). */
 export function resetBarStats(): void {
   for (const k of Object.keys(barStats) as (keyof typeof barStats)[]) if (k !== 'live') barStats[k] = 0
-}
-
-/** The bar reads only the strip of the tree: the rows the tree adds itself are never drawn here. */
-const OPS: MenuTreeOps<ContextMenuItem> = {
-  closeKind: () => undefined,
-  hiddenRow: children => ({ id: 'menu.hidden', icon: 'eye-closed', label: 'Ocultos', children, run: () => {} }),
-  quickActionsRow: () => ({ id: 'menu.quick-actions', icon: 'sliders-horizontal', label: 'Ações rápidas…', run: () => {} }),
 }
 
 /**
@@ -135,7 +141,7 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     more.setAttribute('aria-haspopup', 'menu')
     more.setAttribute('aria-expanded', 'false')
     more.append(icon('dots-three'))
-    more.addEventListener('click', ev => { ev.stopPropagation(); o.openMenu(...at(more), more) })
+    more.addEventListener('click', ev => { ev.stopPropagation(); o.openMenu(...at(more), more, o.tabRows ? barRowsOf(o) : undefined) })
   }
 
   let pins: TreeStripPin<ContextMenuItem>[] = []
@@ -219,19 +225,19 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     const focusKey = active instanceof HTMLElement && bar.contains(active) ? (active === more ? '' : active.dataset.id) : undefined
     barStats.entries++
     const walks = barStats.agentWalks
-    const entries = o.entries()
+    const entries = barRowsOf(o)
     barStats.entriesWalks += barStats.agentWalks - walks
     const t1 = performance.now()
     barStats.entriesMs += t1 - t0
-    preset = presetPins(entries)
     // A level without the pin keeps the app's preset: the person's written pins do not count there.
     const written = can.marks.pin ? getMenuState() : { version: 1 as const }
-    const tree = menuTree<ContextMenuItem>(entries, stateFor(written, surface, preset), OPS, { level: { marks: { pin: true } } })
+    const resolved = barStrip(entries, written, surface)
+    preset = resolved.preset
     // What the surface shows, read as its menu reads it, for the quick-actions screen (surface-catalog.ts).
     const t2 = performance.now()
     noteSurface({ id: surface, ...(surfaceLabel !== undefined ? { label: surfaceLabel } : {}), ...menuCatalog<ContextMenuItem>(entries, item => (item.id === TAB_CLOSE_ID ? 'last' : isCloseRow(item) ? 'close' : undefined)), customization: can, preset })
     barStats.noteMs += performance.now() - t2
-    const { left, right } = barLayout(tree.strip)
+    const { left, right } = barLayout(resolved.strip)
     pins = [...left, ...right]
     buttons.clear()
     for (const p of pins) buttons.set(p.id, button(p))
@@ -295,5 +301,5 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   refresh()
   barStats.live++
   let disposed = false
-  return { element: bar, refresh, changed: onChange, fit: () => { if (stale) catchUp(); else fit() }, dispose: () => { if (!disposed) { disposed = true; barStats.live-- } stale = false; owed = false; unwait(catchUp); ro?.disconnect(); if (frame) cancelAnimationFrame(frame); undrag(); unfollow() } }
+  return { element: bar, refresh, changed: onChange, preset: () => preset, fit: () => { if (stale) catchUp(); else fit() }, dispose: () => { if (!disposed) { disposed = true; barStats.live-- } stale = false; owed = false; unwait(catchUp); ro?.disconnect(); if (frame) cancelAnimationFrame(frame); undrag(); unfollow() } }
 }

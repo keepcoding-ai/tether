@@ -5,7 +5,6 @@
 // implementations stay in app/renderer (note-panel.ts, preview-panel.ts, html-preview-panel.ts, monaco.ts); they get
 // their files through the bus `ext:note:*` (extensions/note/ipc.ts) injected in their hosts.
 import type { IDockviewPanel } from 'dockview-core'
-import { barMenuRows } from '../../app/renderer/bar-menu-rows.ts'
 import type { ContextMenuEntry, FilePane, TetherUi, PaneType } from '../../app/renderer/ext-api.ts'
 import type { Target } from '../../app/renderer/create.ts'
 import { NotePanel, type NoteHost, type NoteIo } from '../../app/renderer/note-panel.ts'
@@ -65,6 +64,8 @@ export function activate(ui: TetherUi): IDisposable[] {
   const collapseFrontmatter = (): boolean => ui.settings.get<boolean>('collapseFrontmatter') ?? NOTE_PREF_DEFAULTS.collapseFrontmatter
   const activeId = (): string | undefined => ui.panes.activeId()
   const setActive = (id: string): void => ui.panes.find(id)?.api.setActive()
+  /** A pane's tab menu: the strips' bars and their "⋮" list its rows after their own (app/renderer/bar-menu-rows.ts). */
+  const tabEntries = (id: string) => ui.panes.tabMenuEntries(id)
 
   // ---------- notes ----------
 
@@ -96,7 +97,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     saveAsFailed: async reason => { await ui.dialogs.ask(noteSaveAsFailedSituation(reason)) },
     onSourceChange: panel => { for (const p of previewsOf(panel.path)) p.sourceChanged() },
     onScroll: panel => { for (const p of previewsOf(panel.path)) p.editorScrolled(panel) },
-    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? barMenuRows(own, ui.panes.tabMenuEntries(id)), opener, { menu: 'note-strip', label: 'Faixa da nota', strip: false, preset: true }),
+    onBarMenu: (_id, x, y, opener, all, rows) => ui.menus.context(x, y, rows ?? all, opener, { menu: 'note-strip', label: 'Faixa da nota', strip: false, preset: true }),
+    tabEntries,
     onPathChange: (panel, from) => { for (const p of previewsOf(from)) p.setPath(panel.path) },
     getMarkdownMode: markdownOpenIn,
     getCodeMode: codeOpenIn,
@@ -366,7 +368,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     openInBrowser: path => openInBrowser(path),
     activate: panel => { const p = ui.panes.find(panel.id); if (p && !p.api.isGroupActive) p.api.setActive() },
     onTabMenu: (id, x, y) => ui.panes.showTabMenu(id, x, y),
-    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? barMenuRows(own, ui.panes.tabMenuEntries(id)), opener, { menu: 'html-preview', label: 'Prévia HTML', strip: false, preset: true }),
+    onBarMenu: (_id, x, y, opener, all, rows) => ui.menus.context(x, y, rows ?? all, opener, { menu: 'html-preview', label: 'Prévia HTML', strip: false, preset: true }),
+    tabEntries,
   }
 
   const imagePreviewHost: ImagePreviewHost = {
@@ -381,7 +384,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     viewSource: (panel, path) => openPreviewSource(panel.id, path),
     activate: panel => { const p = ui.panes.find(panel.id); if (p && !p.api.isGroupActive) p.api.setActive() },
     onTabMenu: (id, x, y) => ui.panes.showTabMenu(id, x, y),
-    onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? barMenuRows(own, ui.panes.tabMenuEntries(id)), opener, { menu: 'image-preview', label: 'Prévia de imagem', strip: false, preset: true }),
+    onBarMenu: (_id, x, y, opener, all, rows) => ui.menus.context(x, y, rows ?? all, opener, { menu: 'image-preview', label: 'Prévia de imagem', strip: false, preset: true }),
+    tabEntries,
   }
 
   const openFolder = (path: string): void => { void ui.shell.openPath(noteDirOf(path)).then(r => { if (!r.ok) console.warn(`open folder: ${r.message}`) }) }

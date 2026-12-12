@@ -71,9 +71,10 @@ export function activate(ui: TetherUi): Disposable[] {
   const host: BoardHost = {
     client,
     copyLink: copy,
+    tabRows: (paneId) => ui.panes.tabMenuEntries(paneId),
     menu: (x, y, rows, opener) => { ui.menus.context(x, y, rows, opener, BOARD_MENU) },
     bar: (o) => createActionBar({
-      entries: o.entries, label: o.label, surface: { id: BOARD_MENU.menu, label: BOARD_MENU.label }, moreLabel: 'Mais ações do quadro',
+      entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), label: o.label, surface: { id: BOARD_MENU.menu, label: BOARD_MENU.label }, moreLabel: 'Mais ações do quadro',
       openMenu: (x, y, opener, rows) => { ui.menus.context(x, y, rows ?? o.entries(), opener, BOARD_MENU) },
     }),
     pick: (spec) => ui.pick.list(spec),

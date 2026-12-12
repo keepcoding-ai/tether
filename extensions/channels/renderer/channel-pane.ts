@@ -13,6 +13,7 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { ChannelFrame, ChannelHost, ChannelTabApi, HostBar, HostBarOptions, HostDisposable, OfflineRetry } from './host.ts'
 import { PICK_TIP, batchActions, clickGesture, doneText, keyGesture, openTip, zoneOf, failureText, membersHeading, removeBatchDialog, selectedLabel, undoPlan, type BatchAct, type BatchFailure, type BatchMember } from './batch-rules.ts'
 import { MEMBER_ACT_OF_ROW, MEMBER_SURFACE_ID, MEMBER_SURFACE_LABEL, memberSurface } from './member-menu.ts'
+import { PANE_BAR_SURFACE, PANE_BAR_SURFACE_ID, PANE_BAR_SURFACE_LABEL } from './pane-bar-surface.ts'
 import { composeSurface } from './compose-menu.ts'
 import { SPEECH_SURFACE_ID, SPEECH_SURFACE_LABEL, speechRows, speechSurface, type SpeechMenuInput } from './speech-menu.ts'
 import { detectUrlLinks, linkTargetOfUrl, type LinkTarget } from '../../../app/shared/links.ts'
@@ -496,7 +497,9 @@ export function createChannelViews(host: ChannelHost) {
     /** The header's lupa: opens the search (and shows it open). */
     private findBtn: HTMLButtonElement | undefined
     /** The bar's "⋯": a view that manages from afar gets it when its host says so (`manageAfar`), at a paint of the bar. */
-    private moreBtn: HTMLButtonElement | undefined
+    private moreBtn: HTMLElement | undefined
+    /** In a tab of the app, the action bar that holds the "⋯" and the tab menu's pins (`moreBtn` is its element). */
+    private tabBar: HostBar | undefined
     /** Whether the empty state ("Ninguém no canal ainda.") was drawn last, to repaint the conversation when it flips. */
     private drewNoMembers = false
     /** Whether the pills were drawn as read only (a closed channel) last: the conversation is repainted when it flips. */
@@ -854,6 +857,7 @@ export function createChannelViews(host: ChannelHost) {
       this.composer.dispose()
       this.find.dispose()
       this.speechBar?.dispose()
+      this.tabBar?.dispose()
       for (const b of this.memberBars.values()) b.bar.dispose()
       this.memberBars.clear()
       this.overlays?.disconnect()
@@ -2151,9 +2155,22 @@ export function createChannelViews(host: ChannelHost) {
       this.findBtn = find
       const end = this.actionBtn('ch-act ch-end', PANE_TEXT.toEnd, 'arrow-line-down', () => this.toEnd())
       this.endBtn = end
-      // The same menu as the tab's (right click): the bar shows what is frequent, the "⋯" opens the whole list.
-      const more = this.actionBtn('ch-act ch-more', PANE_TEXT.more, 'dots-three', () => this.openMenu(more))
-      more.setAttribute('aria-haspopup', 'menu')
+      // The same menu as the tab's (right click): the bar shows what is frequent, the "⋯" opens the whole list. In a tab of the
+      // app the "⋯" is the app's action bar with the tab menu (`tabRows`): a row pinned there is a button here, Espiar by default.
+      // Embedded, or where the app is not (the remote web client), it stays the plain "⋯" of the frame's menu.
+      const paneId = this.frame?.kind === 'pane' ? this.frame.id : undefined
+      const tabBar = paneId !== undefined && host.actionBar && host.tabRows ? host.actionBar({
+        surface: { id: PANE_BAR_SURFACE_ID, label: PANE_BAR_SURFACE_LABEL },
+        label: 'Ações da guia do canal',
+        moreLabel: PANE_TEXT.more,
+        moreClass: 'ch-act ch-more',
+        entries: () => [],
+        tabRows: () => host.tabRows?.(paneId) ?? [],
+        openMenu: (x, y, opener, rows) => host.menu(x, y, (rows ?? []).filter((r): r is ContextMenuEntry => typeof r === 'string' || !('heading' in r)), opener, PANE_BAR_SURFACE),
+      }) : undefined
+      this.tabBar = tabBar
+      const more = tabBar?.element ?? this.actionBtn('ch-act ch-more', PANE_TEXT.more, 'dots-three', () => this.openMenu(more))
+      if (!tabBar) more.setAttribute('aria-haspopup', 'menu')
       // A view that only reads, or only converses, has no menu of the channel (its rows are gestures of managing it).
       more.hidden = !manages()
       this.moreBtn = more
