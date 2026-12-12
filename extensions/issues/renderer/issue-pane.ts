@@ -43,6 +43,8 @@ export interface IssueHost {
   onChannel(id: string, listener: () => void): IDisposable
   /** The desks: the ones an issue can be taken to, the name of one (any desk, system ones too; undefined when it does not exist), and the hearing of their changes. */
   desks: ActsDesks & { nameOf(id: string): string | undefined; onDidChange(listener: () => void): IDisposable }
+  /** Told when this issue closes (the one a pause waits for): one hearing for the whole client, only while some tab waits for it. */
+  onClosed(issue: string, listener: () => void): IDisposable
   /** The agents the person can name as owner or receiver. */
   agents(): readonly { id: string; name: string; kind: string }[]
   /** A passing notice. */
@@ -109,6 +111,9 @@ export class IssuePane {
   private deskWatched: string | undefined
   private deskWord = ''
   private deskWatching: IDisposable | undefined
+  /** The issue the pause waits for and the hearing of its closing (only while the pause waits for one and cannot return yet). */
+  private backWatched: string | undefined
+  private backWatching: IDisposable | undefined
   /** The channel changed its name or closed while the tab was out of sight: the header is redone on show. */
   private headDirty = false
   /** The "Discutir" balloon (made when first needed) and what it stands for now (`''`: the issue itself). */
@@ -241,6 +246,7 @@ export class IssuePane {
     for (const s of this.subs) s.dispose()
     this.watching?.dispose()
     this.deskWatching?.dispose()
+    this.backWatching?.dispose()
     this.balloon?.remove()
     this.ref?.dispose()
     this.sections?.dispose()
@@ -409,6 +415,7 @@ export class IssuePane {
     this.head.classList.toggle('light', head.light)
     this.watchChannel(s.channel)
     this.watchDesk(s.desk)
+    this.watchBack(s.pause?.canReturn === true ? undefined : s.pause?.back?.issue)
   }
 
   /** "volta quando <issue> fechar; a partir de …; <frase>": the issue as a link (its title), the rest as words. Nothing when the pause says nothing of it. */
@@ -434,6 +441,16 @@ export class IssuePane {
       if (this.seenAt === at) this.seenAt = undefined
       if (!this.disposed) this.paintHeadNote(e instanceof Error ? e.message : String(e))
     })
+  }
+
+  /** The issue a pause waits for closed: the daemon says again whether the pause may return (a reading, once). */
+  private watchBack(id: string | undefined): void {
+    if (id === this.backWatched) return
+    this.backWatching?.dispose()
+    this.backWatching = undefined
+    this.backWatched = id
+    if (id === undefined || this.disposed) return
+    this.backWatching = this.host.onClosed(id, () => { if (!this.disposed) void this.ref?.reload() })
   }
 
   /** Hears the desks only while the issue is in one: a rename or a removal changes the bar's word, and only then is the header redone. */

@@ -189,3 +189,18 @@ describe('the tab', () => {
     assert.equal(seen.daemon.named('seen').length + hers.daemon.named('seen').length, 0)
   })
 })
+
+describe('the issue a pause waits for', () => {
+  test('the tab hears its closing only while the pause waits for one and cannot return yet; then it reads again, once', async () => {
+    const waits = await setupActs(paused({ seen: true, back: { issue: 'i_needed' } }))
+    assert.deepEqual(waits.closing.map((c) => c.issue), ['i_needed'])
+    waits.closing[0]!.listener()
+    await tick()
+    const none = await setupActs(paused({ seen: true, back: { phrase: 'depois' } }))
+    assert.deepEqual(none.closing, [], 'a phrase or a date asks nothing of the closings')
+    const ready = await setupActs(paused({ seen: true, canReturn: true, back: { issue: 'i_needed' } }))
+    assert.deepEqual(ready.closing, [], 'already able to return: nothing to wait for')
+    const free = await setupActs(new Scene('a'))
+    assert.deepEqual(free.closing, [])
+  })
+})
