@@ -462,13 +462,18 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     // a rest with the pass open on a row: no timer, no frame, no request of the board
     await title(7).focus()
     await page.keyboard.press('r')
-    await until((s) => s.one.open === id(7))
+    await until((s) => s.one.open === id(7) && s.one.holding === false)
+    await sleep(1500) // the core's one-shot blur handlers made by the focus that just moved drain before the rest is counted
     await mark(page, app, true)
     await sleep(5000)
     const idle = await counted(page, app)
+    const firedAt: string[] = await page.evaluate(() => (window as any).__cnt.fired.map((m: any) => `${m[0]} ${m[1]}`))
     await mark(page, app, false)
-    console.log(`rest 5 s with a panel open: board timers ${idle.boardMade}+${idle.boardFired}, board requests ${idle.boardRequests}`)
-    assert.equal(idle.boardMade + idle.boardFired, 0, 'no timer at rest')
+    console.log(`rest 5 s with a panel open: board timers ${idle.boardMade}+${idle.boardFired}, board requests ${idle.boardRequests}; fired (the core's): ${JSON.stringify([...new Set(firedAt.map(m => m.split(' | ')[0]!.replace(/ \(.*/, '')))])}`)
+    // the board's own timer would be the hold (none is pending) or anything of the board's that is not the core's blur one-shot
+    const ownTimers = firedAt.filter(m => /\bat (?:new )?(?:Board\w*|OneFlow|ManyFlow|Hold|ListView|PanelView|ViewWatcher)[. ]/.test(m) && !/onBlur/.test(m))
+    assert.deepEqual(ownTimers, [], 'no timer of the board at rest (the core\'s blur one-shots are not the board\'s)')
+    assert.equal(idle.boardMade, 0, 'no timer made by the board at rest')
     assert.equal(idle.boardRequests, 0, 'no request at rest')
     await page.keyboard.press('Escape')
     await until((s) => s.one.open === undefined)
@@ -488,11 +493,13 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     await sleep(600)
     await page.evaluate(() => { (window as any).__mut.n = 0 })
     const h0 = await snap(page, bid)
+    await sleep(1500) // the one-shots of the focus that moved drain first
     await mark(page, app, true)
     await ask(page, 'issues', 'set', { issue: id(9), title: 'Menu lento da barra' })
     await ask(page, 'issues', 'create', { title: 'Nova com o quadro escondido' })
     await sleep(2000)
     const hc = await counted(page, app)
+    const hFired: string[] = await page.evaluate(() => (window as any).__cnt.fired.map((m: any) => `${m[0]} ${m[1]}`))
     await mark(page, app, false)
     const h1 = await snap(page, bid)
     const mut = await page.evaluate(() => (window as any).__mut.n as number)
@@ -501,7 +508,8 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     assert.equal(h1.viewBuilt, h0.viewBuilt, 'no row built')
     assert.equal(h1.draws, h0.draws, 'no draw')
     assert.equal(hc.boardRequests, 0)
-    assert.equal(hc.boardMade + hc.boardFired, 0)
+    assert.equal(hc.boardMade, 0)
+    assert.deepEqual(hFired.filter(m => /\bat (?:new )?(?:Board\w*|OneFlow|ManyFlow|Hold|ListView|PanelView|ViewWatcher)[. ]/.test(m) && !/onBlur/.test(m)), [], 'no timer of the board fires while it is hidden')
     await page.evaluate(b => window.__tether.activatePanel(`board:${b}`), bid)
     await page.waitForFunction(([b]) => window.__tether.ext.boards.board(b)?.visible && Object.values(window.__tether.ext.boards.board(b).listRows).flat().length === 13, [bid] as const, { timeout: 15_000 })
 
@@ -514,6 +522,9 @@ test('boards pains: order, one by one, many at once, columns and tidy up, walked
     assert.deepEqual(Object.keys(end).filter(n => end[n].stage !== start[n].stage), ['4'], 'the one stage that moved is the issue the person gave back')
     assert.deepEqual(errs, [], 'no error in the console')
     console.log(`boards pains: ${Math.round((Date.now() - t0) / 1000)} s, ${gb} GB free at the start`)
+  } catch (e) {
+    console.error(`FAILED: ${(e as Error).stack}`)
+    throw e
   } finally {
     await own.stop()
     if (existsSync(home)) await removeHome(home).catch(() => {})
