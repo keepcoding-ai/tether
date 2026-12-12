@@ -2,6 +2,7 @@
 // already read by `readArgs`, data back, refusals as IssueError. Here the references become ids (an issue by number, id or
 // link; an agent by slot id or name) and whoever must know of the act is told. The rules are in the pure files, the disk in
 // store.ts.
+import { randomBytes } from 'node:crypto'
 import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { DeskMap, SlotState } from '../../../src/daemon/protocol.ts'
@@ -10,9 +11,10 @@ import type { Channel } from '../../channels/rules.ts'
 import { applyItem, approve, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, openWork, parseIssueRef, reopenIssue, setChannel, setDesk, setIssue, USER, type OpenWork, type Who } from '../rules.ts'
-import { SECTIONS, type ActivityEntry, type ArgsOf, type ChangedItem, type IssueDocument, type Summary } from '../schema.ts'
+import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, openWork, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, setChannel, setDesk, setIssue, USER, type BackIn, type OpenWork, type Who } from '../rules.ts'
+import { SECTIONS, type ActivityEntry, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary } from '../schema.ts'
 import type { Notifier } from './notify.ts'
+import { pauseLine, type ReadExtras } from './read-view.ts'
 import type { Acted, ActivityRead, IssuesStore, ItemsRule, ListPage } from './store.ts'
 
 /** What the issues use of the channels: the names, one lookup in memory, the owner's own join and the tether's line. */
@@ -26,6 +28,8 @@ export interface IssuesCtx {
   notifier: Pick<Notifier, 'tell'>
   /** The desk map the app last told the daemon (`api.desks`); absent or without a map, a desk id cannot be checked and is taken as given. */
   desks?: { map(): DeskMap | undefined }
+  /** The clock of a read's words ("há 3 dias"); the store keeps its own. Default: the system's. */
+  now?: () => number
 }
 
 // ---- who ---------------------------------------------------------------------------------------
@@ -138,7 +142,7 @@ async function actOnItems(ctx: IssuesCtx, by: Who, ref: Ref, rule: ItemsRule): P
 // ---- the desk ----------------------------------------------------------------------------------
 
 /** The name of a desk for the activity: the one the map gives, else the id it had (a removed desk keeps its issues). */
-const deskName = (ctx: IssuesCtx, id: string): string => ctx.desks?.map()?.desks.find((d) => d.id === id)?.name ?? id
+export const deskName = (ctx: IssuesCtx, id: string): string => ctx.desks?.map()?.desks.find((d) => d.id === id)?.name ?? id
 
 /** The desk id `ref` names, checked against the desk map; undefined for "" (no desk). With no map known the id cannot be checked and is kept. */
 function deskOfRef(ctx: IssuesCtx, ref: string): string | undefined {
@@ -309,4 +313,91 @@ export async function close(ctx: IssuesCtx, by: Who, a: ArgsOf<'close'>): Promis
 export async function reopen(ctx: IssuesCtx, by: Who, a: ArgsOf<'reopen'>): Promise<ActOutcome> {
   const { id } = await resolveIssue(ctx, a.issue)
   return finish(ctx, await ctx.store.actOnIssue(id, by, ({ issue }, stamp) => reopenIssue(issue, a.note, stamp)))
+}
+
+// ---- pauses ------------------------------------------------------------------------------------
+
+/** Most issues one call with a filter takes: a filter that matches more is refused, not cut, so nobody is left with half of what they asked. */
+export const PAUSE_BATCH_MAX = 500
+
+/** What a pause or a resume did: how many issues it took, the batch they share (a filter's pause) and what each act did. */
+export interface PauseOutcome { took: number; batch?: string; skipped: number; refused: { number: number; why: string }[]; outcomes: ActOutcome[] }
+
+/** The issues an act means: one issue, or every one a filter matches (all of them, paged; refused when too many). */
+async function pauseTargets(ctx: IssuesCtx, verb: string, a: { issue?: Ref; filter?: ListFilter; batch?: string }, resuming: boolean): Promise<{ ids: string[]; viaFilter: boolean }> {
+  const given = [a.issue !== undefined, a.filter !== undefined, a.batch !== undefined].filter(Boolean).length
+  if (given !== 1) {
+    throw new IssueError('bad-filter', `${verb}: diga uma issue (issue), um filtro (filter, o mesmo de list)${resuming ? ' ou um lote (batch)' : ''}, só um deles${given === 0 ? '' : `; vieram ${given}`}`)
+  }
+  if (a.issue !== undefined) return { ids: [(await resolveIssue(ctx, a.issue)).id], viaFilter: false }
+  const filter: ListFilter = a.batch !== undefined ? { batch: a.batch } : a.filter!
+  if (Object.values(filter).every((v) => v === undefined)) {
+    throw new IssueError('bad-filter', `${verb}: o filtro está vazio e tomaria todas as issues; diga ao menos um critério (text, stage, owner, to, tag, with_you, channel, desk, pause, batch ou canReturn)`)
+  }
+  const query: ArgsOf<'list'> = { ...filter, ...(resuming && filter.pause === undefined ? { pause: 'any' as const } : {}), limit: 200 }
+  const ids: string[] = []
+  for (let cursor: string | undefined; ;) {
+    const page = await listIssues(ctx, { ...query, ...(cursor === undefined ? {} : { cursor }) })
+    if (page.total > PAUSE_BATCH_MAX) throw new IssueError('bad-filter', `${verb}: o filtro pega ${page.total} issues e um pedido toma até ${PAUSE_BATCH_MAX}; estreite o filtro (tag, owner, desk, stage…) e repita`)
+    ids.push(...page.issues.map((i) => i.id))
+    if (page.next === undefined) break
+    cursor = page.next
+  }
+  return { ids, viaFilter: true }
+}
+
+/** The issue a pause waits for: resolved to its id, and checked to exist. */
+async function backOf(ctx: IssuesCtx, back: ArgsOf<'suspend'>['back']): Promise<BackIn | undefined> {
+  if (back === undefined) return undefined
+  const { issue, ...rest } = back
+  if (issue === undefined) return rest
+  const { id } = await resolveIssue(ctx, issue)
+  const number = ctx.store.numberOf(id)
+  if (number === undefined) throw new IssueError('no-issue', `back.issue: a issue ${JSON.stringify(String(issue))} não existe; veja as que existem com \`list\` (com closed, também as fechadas)`)
+  return { ...rest, issue: { id, number } }
+}
+
+/** Runs one act over the targets. One issue: its refusal is the answer. A filter: a refusal on one issue (it closed meanwhile) is counted and the others go on. */
+async function pausing(ctx: IssuesCtx, targets: { ids: string[]; viaFilter: boolean }, act: (id: string) => Promise<Acted>): Promise<PauseOutcome> {
+  const outcomes: ActOutcome[] = []
+  const refused: PauseOutcome['refused'] = []
+  for (const id of targets.ids) {
+    try { outcomes.push(finish(ctx, await act(id))) } catch (e) {
+      if (!targets.viaFilter || !(e instanceof IssueError)) throw e
+      refused.push({ number: ctx.store.numberOf(id) ?? 0, why: e.message })
+    }
+  }
+  const took = outcomes.filter((o) => o.acted).length
+  return { took, skipped: outcomes.length - took, refused, outcomes }
+}
+
+/** Suspends (stays in sight, marked) or hibernates (leaves the default list) one issue or all a filter matches; those of a filter share a new batch. */
+export async function pauseIssues(ctx: IssuesCtx, by: Who, kind: PauseKind, a: ArgsOf<'suspend'>): Promise<PauseOutcome> {
+  const verb = kind === 'suspended' ? 'suspend' : 'hibernate'
+  // The agent's reason is checked before the first issue: a refusal for it leaves nothing half done.
+  if (by.id !== USER && (a.reason === undefined || a.reason.trim() === '')) throw new IssueError('no-reason', `${verb}: um agente diz por que pausa; repita com reason (uma linha: o impedimento, a urgência ou o que falta)`)
+  const targets = await pauseTargets(ctx, verb, a, false)
+  const back = await backOf(ctx, a.back)
+  const batch = targets.viaFilter ? `b_${randomBytes(4).toString('hex')}` : undefined
+  const r = await pausing(ctx, targets, (id) => ctx.store.actOnIssue(id, by, ({ issue }, stamp) =>
+    // Of a filter, what already is in this kind of pause is left as it is: it keeps its own reason and batch.
+    (targets.viaFilter && issue.pause?.kind === kind ? { issue, entries: [] } : pauseIssue(issue, kind, { ...(a.reason === undefined ? {} : { reason: a.reason }), ...(back ? { back } : {}), ...(batch ? { batch } : {}) }, stamp))))
+  return { ...r, ...(batch && r.took > 0 ? { batch } : {}) }
+}
+
+/** Takes the pause off one issue, all a filter matches, or all still paused in a batch. */
+export async function resumeIssues(ctx: IssuesCtx, by: Who, a: ArgsOf<'resume'>): Promise<PauseOutcome> {
+  const targets = await pauseTargets(ctx, 'resume', a, true)
+  return pausing(ctx, targets, (id) => ctx.store.actOnIssue(id, by, ({ issue }, stamp) => (targets.viaFilter && issue.pause === undefined ? { issue, entries: [] } : resumeIssue(issue, a.note, stamp))))
+}
+
+/** The number of the issue a pause waits for, for the words of a read; the id when it is not known any more. */
+export const backIssueNumber = (ctx: IssuesCtx, id: string): string => String(ctx.store.numberOf(id) ?? id)
+
+/** What a read says besides the document, from the daemon's side: the desk by its name (from the desk map; the id when the map does not know it) and the pause in words. */
+export async function readExtras(ctx: IssuesCtx, s: Summary): Promise<ReadExtras> {
+  return {
+    ...(s.desk ? { desk: deskName(ctx, s.desk) } : {}),
+    ...(s.pause ? { pause: pauseLine(s.pause, s.pause.back?.issue === undefined ? undefined : backIssueNumber(ctx, s.pause.back.issue), (ctx.now ?? Date.now)()) } : {}),
+  }
 }

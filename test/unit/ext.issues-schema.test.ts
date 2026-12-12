@@ -56,7 +56,7 @@ describe('ISSUE.md', () => {
   const { issue } = openIssue({ id: 'i_ab12cd3', number: 12, title: 'Deploy', person: { id: 'user', name: 'Guga' }, tags: ['a', 'b'] }, ANA)
 
   test('the front matter is flat text, goes and comes back, and keeps the keys it does not know', () => {
-    const full = { ...issue, channel: 'c1', closedAt: ANA.at, closedBy: 'a1', closedByName: 'ana', rest: 'suspended' as const, extra: { minha_chave: 'v', lista: ['x'] } }
+    const full = { ...issue, channel: 'c1', closedAt: ANA.at, closedBy: 'a1', closedByName: 'ana', pause: { kind: 'suspended' as const, reason: 'espera: o deploy', back: { issue: 'i_zz12cd3', date: '2026-12-20', phrase: 'depois do feriado' }, by: 'a1', byName: 'ana', at: ANA.at, batch: 'b_0a1b2c3d' }, extra: { minha_chave: 'v', lista: ['x'] } }
     const meta = issueFrontMatter(full)
     assert.deepEqual([meta.number, meta.owner_name, meta.opened_by, meta.closed, meta.closed_by, meta.minha_chave], ['12', 'ana', 'a1', ANA.at, 'a1', 'v'])
     assert.deepEqual(readIssue(meta, FRONT), full)
@@ -72,7 +72,7 @@ describe('ISSUE.md', () => {
     const broken = (over: Record<string, string>, words: RegExp): void =>
       assert.throws(() => readIssue({ ...issueFrontMatter(issue), ...over }, FRONT), code('broken-file', /ISSUE\.md/, words))
     broken({ opened_by: '', opened_by_name: 'x' }, /opened_by: veio nada/)
-    broken({ rest: 'dormindo' }, /rest: veio "dormindo", esperado um destes: suspended, hibernated/)
+    broken({ pause: 'dormindo', pause_by: 'a1', pause_at: ANA.at }, /pause: veio "dormindo", esperado um destes: suspended, hibernated/)
     broken({ number: 'doze' }, /number: veio "doze", esperado um número/)
   })
 })

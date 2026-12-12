@@ -60,7 +60,7 @@ const lines = (r: VerbResult): string[] => r.text.split('\n')
 
 describe('the input schemas come from ARGS', () => {
   test('every verb has one, with the arguments of ARGS and the required ones of ARGS, and nothing else', () => {
-    assert.deepEqual(ISSUE_VERBS.map((v) => v.name), ['create', 'list', 'read', 'set', 'channel', 'desk', 'plan', 'item', 'ask', 'resolve', 'deliver', 'approve', 'return', 'close', 'reopen', 'link'])
+    assert.deepEqual(ISSUE_VERBS.map((v) => v.name), ['create', 'list', 'read', 'set', 'channel', 'desk', 'plan', 'item', 'ask', 'resolve', 'deliver', 'approve', 'return', 'close', 'reopen', 'suspend', 'hibernate', 'resume', 'link'])
     for (const def of ISSUE_VERBS) {
       const schema = inputOf(def) as { properties: Record<string, { type: unknown; description?: string }>; required?: string[] }
       const shape = ARGS[def.name].shape as Record<string, z.ZodTypeAny>

@@ -35,7 +35,7 @@ import { addDeliverables } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import type { ActResult } from '../plan-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { ISSUE_ID_RE, IssueError, newIssueId, openIssue, summaryOf, type IssueResult, type Stamp, type Who } from '../rules.ts'
+import { canReturn, ISSUE_ID_RE, IssueError, newIssueId, openIssue, summaryOf, type IssueResult, type Stamp, type Who } from '../rules.ts'
 import {
   ActivityEntry, ClosedFile, emptyItems, IndexFile, issueFrontMatter, ItemsDoc, readIssue, readStoredJson,
   type ArgsOf, type ChangedItem, type IndexEntry, type Issue, type IssueEvent, type Stage, type Summary,
@@ -70,6 +70,8 @@ export interface ListPage {
   /** The same filters but the stage ones (`stage`, `closed`): how many are in each stage. */
   counts: Record<Stage, number>
   next?: string
+  /** Hibernated issues the filters would match but the list leaves out (ask for them with `pause`, `batch` or `canReturn`). */
+  hibernated?: number
   /** Folders left out because their files do not validate. */
   broken: number
 }
@@ -103,6 +105,8 @@ export interface IssuesStore {
   /** Newest first. */
   activity(id: string, q?: { limit?: number; before?: number }): Promise<ActivityRead[]>
   idOfNumber(number: number): string | undefined
+  /** The number of an issue that exists (open or closed), from memory. */
+  numberOf(id: string): number | undefined
   /** The issues tied to a channel. */
   issuesOfChannel(channel: string): string[]
   broken(): BrokenFolder[]
@@ -135,6 +139,7 @@ const sameTimes = (a: Times, b: Times): boolean => a.issue === b.issue && a.item
 const hashOf = (text: string): string => createHash('sha1').update(text).digest('base64url').slice(0, 16)
 /** The entry's marks, or undefined for an entry of the old format (it has to be read again). */
 const marksOf = (e: IndexEntry): Marks | undefined => (e.sizes && e.hashes ? { mtimes: e.mtimes, sizes: e.sizes, hashes: e.hashes } : undefined)
+const pauseAsked = (q: ListQuery): boolean => q.pause !== undefined || q.batch !== undefined || q.canReturn !== undefined
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
 type Position = Pick<Summary, 'updated' | 'id'>
@@ -178,10 +183,13 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
   let timer: NodeJS.Timeout | undefined
   let disposed = false
 
+  /** The summary as it leaves the store: a paused issue says whether it may come back now (another issue closed, or the date passed). Never stored. */
+  const shown = (s: Summary): Summary => (s.pause ? { ...s, pause: { ...s.pause, canReturn: canReturn(s.pause, (id) => closedIds.has(id), now().getTime()) } } : s)
   const stampOf = (who: Who): Stamp => ({ by: who.id, byName: who.name, at: now().toISOString() })
   const emit = (e: IssueEvent): void => {
+    const out = e.summary ? { ...e, summary: shown(e.summary) } : e
     for (const listener of listeners) {
-      try { listener(e) } catch (error) { log(`issues: um ouvinte do evento de ${e.id} falhou: ${reasonOf(error)}`) }
+      try { listener(out) } catch (error) { log(`issues: um ouvinte do evento de ${e.id} falhou: ${reasonOf(error)}`) }
     }
   }
 
@@ -357,7 +365,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     const step = apply(cur)
     if (!step) {
       if (edited) announceEdit(cur)
-      return { issue: cur.issue, description: cur.description, doc: cur.doc, summary: cur.summary, changed: [], removed: [], entries: [] }
+      return { issue: cur.issue, description: cur.description, doc: cur.doc, summary: shown(cur.summary), changed: [], removed: [], entries: [] }
     }
     const text = await step.write()
     // From here on the act is done: what fails below is logged, never answered as a refusal of it.
@@ -371,7 +379,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       ...(changed.length > 0 ? { items: changed } : {}), ...(removed.length > 0 ? { removed } : {}),
       ...(step.newBody || edited ? { description: true as const } : {}),
     })
-    return { issue, description, doc, summary, changed, removed, entries }
+    return { issue, description, doc, summary: shown(summary), changed, removed, entries }
   })
 
   // ---- boot ----------------------------------------------------------------------------------
@@ -493,6 +501,9 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       const from = q.cursor === undefined ? undefined : readCursor(q.cursor)
       const wanted = (stage: Stage): boolean => (q.stage?.length ? q.stage.includes(stage) : q.closed === true || stage !== 'closed')
       const counts: Record<Stage, number> = { planning: 0, doing: 0, presenting: 0, closed: 0 }
+      let hibernated = 0
+      const asked = pauseAsked(q)
+      const at = now().getTime()
       const hits: Summary[] = []
       const take = (s: Summary, haystack: string): void => {
         if (q.owner !== undefined && s.owner !== q.owner) return
@@ -502,11 +513,16 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
         if (q.with_you && s.withYou === 0) return
         if (tag !== undefined && !s.tags.some((t) => fold(t) === tag)) return
         if (!words.every((w) => haystack.includes(w))) return
+        if (q.pause !== undefined && (q.pause === 'any' ? s.pause === undefined : s.pause?.kind !== q.pause)) return
+        if (q.batch !== undefined && s.pause?.batch !== q.batch) return
+        if (q.canReturn !== undefined && (s.pause === undefined || canReturn(s.pause, (id) => closedIds.has(id), at) !== q.canReturn)) return
+        // A hibernated issue is out of sight (list and counts) unless a pause filter asks for it.
+        if (s.pause?.kind === 'hibernated' && !asked) { hibernated++; return }
         counts[s.stage]++
         if (wanted(s.stage)) hits.push(s)
       }
       // The closed ones are read from disk only when they are listed, or when a filter decides how many of them count.
-      const filtered = q.owner !== undefined || q.to !== undefined || q.channel !== undefined || q.desk !== undefined || q.with_you === true || tag !== undefined || words.length > 0
+      const filtered = q.owner !== undefined || q.to !== undefined || q.channel !== undefined || q.desk !== undefined || q.with_you === true || tag !== undefined || words.length > 0 || asked
       const read = wanted('closed') || filtered ? await closedSummaries() : undefined
       // From here on nothing awaits: the open and the closed are taken in the same instant, whatever an act did meanwhile.
       for (const { summary, haystack } of index.values()) take(summary, haystack)
@@ -519,16 +535,16 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       }
       hits.sort(byNewest)
       const rest = from === undefined ? hits : hits.filter((s) => byNewest(from, s) < 0)
-      const issues = rest.slice(0, Math.min(Math.max(1, q.limit ?? LIST_DEFAULT), LIST_MAX))
+      const issues = rest.slice(0, Math.min(Math.max(1, q.limit ?? LIST_DEFAULT), LIST_MAX)).map(shown)
       const last = issues.at(-1)
-      return { issues, total: hits.length, counts, ...(last && rest.length > issues.length ? { next: `${last.updated}|${last.id}` } : {}), broken: brokenFolders.size }
+      return { issues, total: hits.length, counts, ...(last && rest.length > issues.length ? { next: `${last.updated}|${last.id}` } : {}), hibernated, broken: brokenFolders.size }
     },
 
     get: (id) => queue(id, async () => {
       await ready
       const cur = await loadListed(id)
       if (editedByHand(cur)) announceEdit(cur)
-      return { issue: cur.issue, description: cur.description, doc: cur.doc, summary: cur.summary }
+      return { issue: cur.issue, description: cur.description, doc: cur.doc, summary: shown(cur.summary) }
     }),
 
     // One creation at a time: the number and the id are taken here, and the others only see the issue when it is whole.
@@ -553,7 +569,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       indexChanged()
       // Nobody has it open yet: the items are not worth sending.
       emit({ id, rev: doc.rev, summary })
-      return { issue, description, doc, summary, changed: [...planned?.changed ?? [], ...full?.changed ?? []], removed: [], entries }
+      return { issue, description, doc, summary: shown(summary), changed: [...planned?.changed ?? [], ...full?.changed ?? []], removed: [], entries }
     }),
 
     actOnItems: (id, who, rule) => act(id, ({ issue, description, doc }) => {
@@ -591,6 +607,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     },
 
     idOfNumber: (number) => byNumber.get(number),
+    numberOf: (id) => index.get(id)?.summary.number ?? closedIds.get(id)?.number,
     issuesOfChannel: (channel) => [...byChannel.get(channel) ?? []],
     broken: () => [...brokenFolders].map(([id, reason]) => ({ id, reason })),
     memoryEntries: () => index.size + [...closedUnsaved.values()].filter((e) => e !== null).length,

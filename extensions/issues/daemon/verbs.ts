@@ -11,7 +11,7 @@ import type { TetherDaemon, VerbCaller, VerbResult } from '../../../src/daemon/e
 import { failOf, ok } from '../../channels/daemon/verbs/common.ts'
 import { VERB_NS } from '../manifest.ts'
 import { OUTLINE_HELP } from '../outline-rules.ts'
-import { cut, issueUrl, openWorkLines, type Who } from '../rules.ts'
+import { cut, issueUrl, openWorkLines, PAUSE_NAME, type Who } from '../rules.ts'
 import { ARGS, readArgs, type ArgsName, type ArgsOf, type Summary } from '../schema.ts'
 import { inputSchemaOf } from './json-schema.ts'
 import * as ops from './ops.ts'
@@ -37,7 +37,12 @@ export interface IssueVerbDef<N extends VerbName = VerbName> {
 
 const REF = 'The issue: its number (`12`, `#12`, `issue#12`), its id (`i_ab12cd3`) or a `tether://issue/…` link.'
 const IDS = 'Ids as `read` shows them: q (question), p (plan), y (the person\'s), d (deliverable) and a number.'
-const PLAN_ORDER = 'Plan items are written by agents only; the person talks about them with the agent.'
+const PAUSE_DOCS = {
+  issue: REF, filter: 'Instead of one issue: the same filter as `issues_list` (at least one criterion). All it matches are paused and share one batch.',
+  reason: 'One line: why. Required when you are an agent; optional for the person.',
+  back: 'When it may come back: `{issue?, date?, phrase?}`: another issue (it may come back when that one closes), a date (`2026-12-20`) or words (shown, never computed).',
+}
+const PLAN_ORDER ='Plan items are written by agents only; the person talks about them with the agent.'
 
 // ---- what an act answers -----------------------------------------------------------------------
 
@@ -65,16 +70,34 @@ function answer(o: ops.ActOutcome, extra: Record<string, unknown> = {}): VerbRes
   })
 }
 
+/** What a pause or a resume answers: how many it took, the batch they share, what was left as it was and what was refused. */
+function pauseAnswer(o: ops.PauseOutcome, done: string): VerbResult {
+  const only = o.outcomes.length === 1 && o.batch === undefined && o.refused.length === 0 ? o.outcomes[0]! : undefined
+  if (only) return answer(only, { took: o.took })
+  const taken = o.outcomes.filter((x) => x.acted).map((x) => `issue#${x.summary.number}`)
+  const lines = [
+    `${o.took} ${o.took === 1 ? 'issue' : 'issues'} ${done}${o.batch ? ` no lote ${o.batch}` : ''}${taken.length > 0 ? `: ${taken.slice(0, IDS_IN_TEXT).join(', ')}${taken.length > IDS_IN_TEXT ? ` e mais ${taken.length - IDS_IN_TEXT}` : ''}` : ''}.`,
+    ...o.skipped > 0 ? [`${o.skipped} já estavam assim e ficaram como estavam.`] : [],
+    ...o.refused.length > 0 ? [`${o.refused.length} recusadas: ${o.refused.slice(0, 3).map((r) => `issue#${r.number}: ${cut(oneLine(r.why), 160)}`).join('; ')}.`] : [],
+    ...o.batch ? [`Para desfazer o lote: issues_resume ${JSON.stringify({ batch: o.batch })}.`] : [],
+  ]
+  return ok(lines.join('\n'), {
+    took: o.took, skipped: o.skipped, ...o.batch ? { batch: o.batch } : {}, refused: o.refused,
+    issues: o.outcomes.filter((x) => x.acted).slice(0, IDS_IN_DATA).map((x) => ({ issue: x.summary.id, number: x.summary.number, ...x.summary.pause ? { pause: x.summary.pause.kind } : {} })),
+  })
+}
+
 // ---- reading verbs -----------------------------------------------------------------------------
 
 const STAGE_NAME = { planning: 'planejando', doing: 'fazendo', presenting: 'apresentando', closed: 'fechadas' } as const
 
 const rowOf = (s: Summary): Record<string, unknown> => ({
   id: s.id, number: s.number, title: s.title, stage: s.stage, owner: s.owner, ownerName: s.ownerName, to: s.to, toName: s.toName, withYou: s.withYou, tags: s.tags, updated: s.updated,
+  ...s.pause ? { pause: s.pause } : {},
 })
 
 function listLine(s: Summary): string {
-  const bits = [STAGE_NAME[s.stage].replace(/s$/, ''), `dono ${agentText(s.owner, s.ownerName)}`, `para ${toText(s)}`, ...s.withYou > 0 ? [`espera a pessoa: ${s.withYou}`] : [], ...s.tags.length > 0 ? [s.tags.join(', ')] : []]
+  const bits = [STAGE_NAME[s.stage].replace(/s$/, ''), `dono ${agentText(s.owner, s.ownerName)}`, `para ${toText(s)}`, ...s.pause ? [`${PAUSE_NAME[s.pause.kind]}${s.pause.canReturn ? ' (pode voltar)' : ''}`] : [], ...s.withYou > 0 ? [`espera a pessoa: ${s.withYou}`] : [], ...s.tags.length > 0 ? [s.tags.join(', ')] : []]
   return `issue#${s.number} (${s.id}) ${JSON.stringify(s.title)} · ${bits.join(' · ')}${s.now ? ` · agora: ${cut(s.now, 80)}` : ''}`
 }
 
@@ -84,17 +107,19 @@ function listAnswer(page: ListPage): VerbResult {
     `${page.total} issues${page.issues.length < page.total ? ` (mostrando ${page.issues.length})` : ''}. Por fase (com os mesmos filtros): ${(['planning', 'doing', 'presenting', 'closed'] as const).map((k) => `${STAGE_NAME[k]} ${c[k]}`).join(', ')}.`,
     ...page.issues.map(listLine),
     ...page.next ? [`Há mais: repita com cursor "${page.next}".`] : [],
+    ...(page.hibernated ?? 0) > 0 ? [`${page.hibernated} hibernada(s) fora desta lista; veja com pause "hibernated" (ou "any" para todas as pausadas).`] : [],
     ...page.broken > 0 ? [`${page.broken} pasta(s) de issue ficaram fora da lista por arquivo inválido; o log do tether diz quais.`] : [],
   ]
-  return ok(lines.join('\n'), { total: page.total, counts: c, issues: page.issues.map(rowOf), ...page.next ? { next: page.next } : {}, broken: page.broken })
+  return ok(lines.join('\n'), { total: page.total, counts: c, issues: page.issues.map(rowOf), ...page.next ? { next: page.next } : {}, hibernated: page.hibernated ?? 0, broken: page.broken })
 }
 
 async function readVerb(ctx: ops.IssuesCtx, a: ArgsOf<'read'>): Promise<VerbResult> {
   const doc = await ops.readDocument(ctx, a.issue)
   const item = a.item ?? doc.item
+  const extras = await ops.readExtras(ctx, doc.summary)
   const channel = await ops.channelLine(ctx, doc.summary.channel)
   if (a.all) {
-    return ok(fullRead(doc, channel), { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables })
+    return ok(fullRead(doc, channel, extras), { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables })
   }
   const parts: string[] = []
   const data: Record<string, unknown> = { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary }
@@ -111,7 +136,7 @@ async function readVerb(ctx: ops.IssuesCtx, a: ArgsOf<'read'>): Promise<VerbResu
     parts.push(`Atividade (a mais nova primeiro):\n${activityText(entries)}`)
     data.activity = entries
   }
-  if (parts.length === 0) return ok(defaultRead(doc, channel), data)
+  if (parts.length === 0) return ok(defaultRead(doc, channel, extras), data)
   if (hasPlanLines(doc, item, a.section)) parts.push(PLAN_LEGEND)
   return ok(`issue#${doc.summary.number} ${JSON.stringify(doc.summary.title)} (${doc.summary.id}) · rev ${doc.rev}\n${parts.join('\n\n')}`, data)
 }
@@ -140,8 +165,10 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'list',
     description: 'List issues, newest change first: the open ones by default (`closed: true` adds the closed ones, `stage` picks stages). `text` searches title, tags, owner and number. Answers the total, the count by stage (with the same filters) and a page; `cursor` is the `next` of the previous answer.',
-    help: 'Lista issues: [texto] (--stage, --owner, --to, --tag, --with-you, --channel, --desk, --closed, --limit, --cursor).',
+    help: 'Lista issues: [texto] (--stage, --owner, --to, --tag, --with-you, --channel, --desk, --pause, --batch, --can-return, --closed, --limit, --cursor).',
     docs: {
+      pause: 'Only paused ones: `suspended`, `hibernated` or `any` (both). Hibernated issues are left out of the default list and counts; this asks for them.', batch: 'Only the ones a single call with a filter paused: the batch id it answered.',
+      canReturn: 'true: only paused ones that may come back now (the issue they wait for closed, or their date passed); false: paused ones that may not.',
       text: 'Words that all appear in the title, tags, owner or number (`issue#12`); accents and case do not matter.', stage: 'Only these stages: planning, doing, presenting, closed.',
       owner: 'An agent: slot id or unique name.', to: 'An agent or `user`: who the issue is for.', tag: 'One tag.', with_you: 'Only those with something waiting for the person.', channel: 'Only those tied to this channel: room name or id.', desk: 'Only those that live in this desk: its id.',
       closed: 'Include the closed ones (default: only open).', limit: 'Page size, 1 to 200 (default 50).', cursor: 'The `next` of the previous page.',
@@ -281,6 +308,30 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     docs: { issue: REF, note: 'Why it comes back.' },
     positional: ['issue', 'note'],
     async run(ctx, by, a) { return answer(await ops.reopen(ctx, by, a)) },
+  }),
+  verb({
+    name: 'suspend',
+    description: 'Suspend an issue: it waits, stays in sight (marked, counted as open) and nothing is asked of the person about it. Use it for an impediment, an urgency that came first, or when there is nothing to do now. Give `reason` (required from an agent; the person is told you did it) and, when you know it, `back`: the issue it waits for, a date, or words. Takes one `issue` or a `filter` (the same as `issues_list`); a filter pauses all it matches under one new `batch`, which `issues_resume` takes back. The owner is told, never stopped; nothing resumes by itself.',
+    help: 'Suspende a issue: <issue> (--reason, --back JSON {issue,date,phrase}) ou --filter JSON; devolve o lote.',
+    docs: PAUSE_DOCS,
+    positional: ['issue'],
+    async run(ctx, by, a) { return pauseAnswer(await ops.pauseIssues(ctx, by, 'suspended', a), 'suspensas') },
+  }),
+  verb({
+    name: 'hibernate',
+    description: 'Hibernate an issue: it leaves sight (out of the default list and counts; `issues_list` with `pause: "hibernated"` shows it). Use it when there is no real demand now, or a part was delivered and the rest is not wanted yet. Replaces a suspension. Same arguments as `issues_suspend`: `reason` (required from an agent; the person is told), `back`, one `issue` or a `filter` with its `batch`. The owner is told; nothing resumes by itself.',
+    help: 'Hiberna a issue: <issue> (--reason, --back JSON {issue,date,phrase}) ou --filter JSON; devolve o lote.',
+    docs: PAUSE_DOCS,
+    positional: ['issue'],
+    async run(ctx, by, a) { return pauseAnswer(await ops.pauseIssues(ctx, by, 'hibernated', a), 'hibernadas') },
+  }),
+  verb({
+    name: 'resume',
+    description: 'Take the pause off (suspended or hibernated): one `issue`, a `filter` (the same as `issues_list`) or a `batch` id. A batch brings back only what is still paused in it: an issue paused again later for another reason keeps that pause. The owner is told. A closed or not paused issue is refused, saying what to do.',
+    help: 'Retoma a issue pausada: <issue> [nota] ou --filter JSON ou --batch <lote>.',
+    docs: { issue: REF, filter: 'The same filter as `issues_list` (at least one criterion); every paused issue it matches comes back.', batch: 'The batch id a pause with a filter answered.', note: 'Why it comes back.' },
+    positional: ['issue', 'note'],
+    async run(ctx, by, a) { return pauseAnswer(await ops.resumeIssues(ctx, by, a), 'retomadas') },
   }),
   verb({
     name: 'link',

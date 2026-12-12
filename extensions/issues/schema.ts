@@ -10,11 +10,14 @@ export const SECTIONS = ['questions', 'plan', 'yours', 'deliverables'] as const
 export const PLAN_STATES = ['planned', 'doing', 'blocked', 'done', 'parked'] as const
 export const DELIVERABLE_STATES = ['planned', 'delivered', 'approved', 'returned', 'parked'] as const
 export const STAGES = ['planning', 'doing', 'presenting', 'closed'] as const
-export const RESTS = ['suspended', 'hibernated'] as const
+/** The two pauses: `suspended` stays in sight (marked), `hibernated` leaves the default list and counts. */
+export const PAUSES = ['suspended', 'hibernated'] as const
 
 const Text = z.string().min(1)
 /** When something happened: an ISO date and time. */
 const At = z.string().datetime({ offset: true })
+/** A day (`2026-12-20`) or a moment (`2026-12-20T09:00:00Z`): when an issue may come back. */
+const BackDate = z.string().refine((s) => /^\d{4}-\d{2}-\d{2}(T.+)?$/.test(s) && !Number.isNaN(Date.parse(s)), 'uma data como 2026-12-20 ou 2026-12-20T09:00:00Z')
 const IssueId = z.string().regex(ISSUE_ID_RE, 'id de issue, como i_ab12cd3')
 const idOf = (letter: string, example: string) => z.string().regex(new RegExp(`^${letter}[1-9]\\d*$`), `id de item, como ${example}`)
 const PlanId = idOf('p', 'p3')
@@ -81,13 +84,21 @@ export const ItemsDoc = z.object({
 
 // ---- ISSUE.md --------------------------------------------------------------------------------
 
+/** When a paused issue may come back, as the person or the agent said it: another issue (an id, once resolved), a date, or words that never compute. */
+export const PauseBack = z.object({ issue: IssueId.optional(), date: BackDate.optional(), phrase: Text.optional() }).strict()
+
+/** The pause on the record: why, when it may come back, who paused it and when. `batch`: the id shared by everything one call with a filter paused. */
+export const Pause = z.object({
+  kind: z.enum(PAUSES), reason: Text.optional(), back: PauseBack.optional(), by: Text, byName: z.string(), at: At, batch: Text.optional(),
+}).strict()
+
 /** The issue's own properties, as the rules use them. The description is the body of the file and goes apart. */
 export const Issue = z.object({
   id: IssueId, number: z.number().int().min(1), title: Text,
   owner: Text.optional(), ownerName: z.string().optional(), to: Text, toName: z.string(),
   openedBy: Text, openedByName: z.string(), tags: z.array(Text), channel: Text.optional(), desk: Text.optional(),
   created: At, updated: At, closedAt: At.optional(), closedBy: Text.optional(), closedByName: z.string().optional(),
-  rest: z.enum(RESTS).optional(),
+  pause: Pause.optional(),
   /** Keys of the front matter the model does not know, written back as they came. */
   extra: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
 }).strict()
@@ -96,17 +107,53 @@ export const Issue = z.object({
 export type FrontMatter = Record<string, string | string[]>
 
 /** The front matter's key of each property, in the order they are written. */
-const KEY: Record<Exclude<keyof Issue, 'extra'>, string> = {
+const KEY: Record<Exclude<keyof Issue, 'extra' | 'pause'>, string> = {
   id: 'id', number: 'number', title: 'title', owner: 'owner', ownerName: 'owner_name', to: 'to', toName: 'to_name',
   openedBy: 'opened_by', openedByName: 'opened_by_name', tags: 'tags', channel: 'channel', desk: 'desk', created: 'created', updated: 'updated',
-  closedAt: 'closed', closedBy: 'closed_by', closedByName: 'closed_by_name', rest: 'rest',
+  closedAt: 'closed', closedBy: 'closed_by', closedByName: 'closed_by_name',
 }
 const PROPS = Object.keys(KEY) as (keyof typeof KEY)[]
+
+/** The pause is a nested object but the front matter is flat: one key per field, all starting `pause`. */
+const PAUSE_KEY = {
+  kind: 'pause', reason: 'pause_reason', by: 'pause_by', byName: 'pause_by_name', at: 'pause_at', batch: 'pause_batch',
+  'back.issue': 'pause_back_issue', 'back.date': 'pause_back_date', 'back.phrase': 'pause_back_phrase',
+} as const
+const PAUSE_KEYS = Object.values(PAUSE_KEY) as string[]
+
+/** The key in the file a path of the model means, for the words of a refusal. */
+function keyOfPath(path: readonly (string | number)[]): string {
+  if (path[0] === 'pause') return PAUSE_KEY[path.slice(1).join('.') as keyof typeof PAUSE_KEY] ?? path.join('.')
+  return KEY[path[0] as keyof typeof KEY] ?? path.join('.')
+}
+
+function readPause(meta: FrontMatter): Record<string, unknown> | undefined {
+  const text = (key: string): string | undefined => { const v = meta[key]; return typeof v === 'string' && v !== '' ? v : undefined }
+  if (PAUSE_KEYS.every((k) => text(k) === undefined)) return undefined
+  const back = { issue: text(PAUSE_KEY['back.issue']), date: text(PAUSE_KEY['back.date']), phrase: text(PAUSE_KEY['back.phrase']) }
+  const present = Object.fromEntries(Object.entries(back).filter(([, v]) => v !== undefined))
+  const by = text(PAUSE_KEY.by)
+  return {
+    kind: text(PAUSE_KEY.kind), reason: text(PAUSE_KEY.reason), by, byName: text(PAUSE_KEY.byName) ?? by, at: text(PAUSE_KEY.at), batch: text(PAUSE_KEY.batch),
+    ...(Object.keys(present).length > 0 ? { back: present } : {}),
+  }
+}
+
+function pauseFrontMatter(pause: Pause): FrontMatter {
+  const out: FrontMatter = { [PAUSE_KEY.kind]: pause.kind }
+  const put = (key: string, value: string | undefined): void => { if (value !== undefined) out[key] = value }
+  put(PAUSE_KEY.reason, pause.reason)
+  put(PAUSE_KEY['back.issue'], pause.back?.issue); put(PAUSE_KEY['back.date'], pause.back?.date); put(PAUSE_KEY['back.phrase'], pause.back?.phrase)
+  put(PAUSE_KEY.by, pause.by); put(PAUSE_KEY.byName, pause.byName); put(PAUSE_KEY.at, pause.at); put(PAUSE_KEY.batch, pause.batch)
+  return out
+}
 
 /** The issue in the front matter of `file`. An empty value is an absent one; an absent name is the id it names. */
 export function readIssue(meta: FrontMatter, file: string): Issue {
   const raw: Record<string, unknown> = {}
-  const known = new Set<string>(Object.values(KEY))
+  const known = new Set<string>([...Object.values(KEY), ...PAUSE_KEYS])
+  const pause = readPause(meta)
+  if (pause) raw.pause = Object.fromEntries(Object.entries(pause).filter(([, v]) => v !== undefined))
   for (const prop of PROPS) {
     const value = meta[KEY[prop]]
     if (value === undefined || value === '') continue
@@ -117,7 +164,7 @@ export function readIssue(meta: FrontMatter, file: string): Issue {
   raw.openedByName ??= raw.openedBy
   const extra = Object.entries(meta).filter(([key]) => !known.has(key))
   if (extra.length > 0) raw.extra = Object.fromEntries(extra)
-  return readStored(Issue, raw, file, (path) => KEY[path[0] as keyof typeof KEY] ?? path.join('.'))
+  return readStored(Issue, raw, file, keyOfPath)
 }
 
 export function issueFrontMatter(issue: Issue): FrontMatter {
@@ -126,18 +173,23 @@ export function issueFrontMatter(issue: Issue): FrontMatter {
     const value = issue[prop]
     if (value !== undefined) meta[KEY[prop]] = typeof value === 'number' ? String(value) : value
   }
-  return { ...meta, ...issue.extra }
+  return { ...meta, ...issue.pause ? pauseFrontMatter(issue.pause) : {}, ...issue.extra }
 }
 
 // ---- activity.jsonl, summary, index.json, event ----------------------------------------------
 
 /** One line of activity.jsonl. `act` is open on purpose: an older tether must still show what a newer one wrote. */
-export const ActivityEntry = z.object({ at: At, by: Text, byName: z.string(), act: Text, item: ItemId.optional(), text: z.string() })
+export const ActivityEntry = z.object({ at: At, by: Text, byName: z.string(), act: Text, item: ItemId.optional(), text: z.string(),
+  /** An agent did something the person must know of (an agent paused the issue): the screen shows it to her. */
+  forPerson: z.literal(true).optional() })
 
 export const PlanCounts = z.object({ planned: Count, doing: Count, blocked: Count, done: Count, parked: Count })
 
+/** The pause as the list and the screen carry it. `canReturn` is computed when read or listed, never stored: another issue closed, or a date passed. */
+export const SummaryPause = Pause.extend({ canReturn: z.boolean().optional() })
+
 export const Summary = z.object({
-  id: IssueId, number: z.number().int().min(1), title: Text, stage: z.enum(STAGES), rest: z.enum(RESTS).optional(),
+  id: IssueId, number: z.number().int().min(1), title: Text, stage: z.enum(STAGES), /** What the pause's kind says, derived from `pause` (its only source): the panels that only need to know whether it rests read this. */ rest: z.enum(PAUSES).optional(), pause: SummaryPause.optional(),
   owner: Text.optional(), ownerName: z.string().optional(), to: Text, toName: z.string(), openedBy: Text, openedByName: z.string(),
   tags: z.array(Text), channel: Text.optional(), desk: Text.optional(), created: At, updated: At, closedAt: At.optional(),
   /** What waits for the person; open questions; deliverables waiting, approved, and all but the parked. */
@@ -198,16 +250,28 @@ const AddItem = z.object({
 
 const NewDeliverable = z.object({ text: z.string(), how: z.string().optional(), why: z.string().optional(), milestone: z.string().optional() }).strict()
 
+/**
+ * What narrows a list; the acts that take a filter take exactly these. `pause`: a hibernated issue is out of sight unless asked for,
+ * and `any` is every paused one. `batch`: the ones a single call paused. `canReturn`: paused and may come back.
+ */
+const filter = {
+  text: z.string().optional(), stage: z.array(z.enum(STAGES)).optional(), owner: z.string().optional(), to: z.string().optional(), tag: z.string().optional(),
+  with_you: z.boolean().optional(), channel: z.string().optional(), desk: z.string().optional(),
+  pause: z.enum([...PAUSES, 'any']).optional(), batch: z.string().optional(), canReturn: z.boolean().optional(),
+}
+export const ListFilter = z.object(filter).strict()
+/** When a paused issue may come back: an issue (any reference), a date, or words that are only shown. */
+const BackArg = z.object({ issue: Ref.optional(), date: z.string().optional(), phrase: z.string().optional() }).strict()
+/** The arguments of `suspend` and `hibernate`: one issue or a filter, never both. */
+const pauseArgs = { issue: Ref.optional(), filter: ListFilter.optional(), reason: z.string().optional(), back: BackArg.optional() }
+
 /** The arguments of each verb, by its name. */
 export const ARGS = {
   create: z.object({
     title: z.string(), description: z.string().optional(), owner: z.string().optional(), to: z.string().optional(),
     tags: z.array(z.string()).optional(), plan: z.string().optional(), deliverables: z.array(NewDeliverable).optional(), channel: z.string().optional(), desk: z.string().optional(),
   }).strict(),
-  list: z.object({
-    text: z.string().optional(), stage: z.array(z.enum(STAGES)).optional(), owner: z.string().optional(), to: z.string().optional(), tag: z.string().optional(),
-    with_you: z.boolean().optional(), channel: z.string().optional(), desk: z.string().optional(), closed: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional(), cursor: z.string().optional(),
-  }).strict(),
+  list: z.object({ ...filter, closed: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional(), cursor: z.string().optional() }).strict(),
   read: z.object({ issue: Ref, item: ItemId.optional(), section: z.enum(SECTIONS).optional(), activity: z.boolean().optional(), all: z.boolean().optional() }).strict(),
   set: z.object({ issue: Ref, title: z.string().optional(), description: z.string().optional(), owner: z.string().optional(), to: z.string().optional(), tags: z.array(z.string()).optional() }).strict(),
   /** The channel the issue is tied to: a room name or a channel id; "" unties it. */
@@ -226,6 +290,10 @@ export const ARGS = {
   return: z.object({ issue: Ref, item: ItemId, note: z.string().optional(), said: z.string().optional() }).strict(),
   close: z.object({ issue: Ref, note: z.string().optional() }).strict(),
   reopen: z.object({ issue: Ref, note: z.string().optional() }).strict(),
+  suspend: z.object(pauseArgs).strict(),
+  hibernate: z.object(pauseArgs).strict(),
+  /** One issue, a filter or a batch id: whatever of it is paused comes back. */
+  resume: z.object({ issue: Ref.optional(), filter: ListFilter.optional(), batch: z.string().optional(), note: z.string().optional() }).strict(),
   link: z.object({ issue: Ref, item: ItemId.optional() }).strict(),
   /** Request only: the activity, newest first; `before` is the line number the last answer gave to go on from. */
   activity: z.object({ issue: Ref, limit: z.number().int().min(1).max(200).optional(), before: z.number().int().nonnegative().optional() }).strict(),
@@ -313,6 +381,9 @@ export type Yours = z.infer<typeof Yours>
 export type Deliverable = z.infer<typeof Deliverable>
 export type ItemsDoc = z.infer<typeof ItemsDoc>
 export type Issue = z.infer<typeof Issue>
+export type Pause = z.infer<typeof Pause>
+export type PauseKind = (typeof PAUSES)[number]
+export type ListFilter = z.infer<typeof ListFilter>
 export type ActivityEntry = z.infer<typeof ActivityEntry>
 export type PlanCounts = z.infer<typeof PlanCounts>
 export type Summary = z.infer<typeof Summary>

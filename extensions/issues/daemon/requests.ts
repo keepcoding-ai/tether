@@ -31,6 +31,9 @@ export const ISSUE_REQUESTS: ReadonlyArray<readonly [ArgsName, Handler]> = [
   ['return', (c, by, a) => ops.returnItem(c, by, readArgs('return', a))],
   ['close', (c, by, a) => ops.close(c, by, readArgs('close', a))],
   ['reopen', (c, by, a) => ops.reopen(c, by, readArgs('reopen', a))],
+  ['suspend', (c, by, a) => ops.pauseIssues(c, by, 'suspended', readArgs('suspend', a))],
+  ['hibernate', (c, by, a) => ops.pauseIssues(c, by, 'hibernated', readArgs('hibernate', a))],
+  ['resume', (c, by, a) => ops.resumeIssues(c, by, readArgs('resume', a))],
   ['link', (c, _by, a) => ops.linkTo(c, readArgs('link', a))],
 ]
 
