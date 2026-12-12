@@ -1150,3 +1150,158 @@ suite('terminal path links: resolution', () => {
     strictEqual(stats, 5, 'the opening folder is part of the key')
   })
 })
+
+// ---------- the provider as xterm uses it: a link followed after the buffer moved ----------
+
+import type { ILink, Terminal } from '@xterm/xterm'
+import type { LinkTarget } from '../../app/shared/links.ts'
+
+/** A terminal whose buffer the test replaces under the provider's feet (output that trims the scrollback, a repaint). */
+function movingTerm(rows: string[], cols = 80): { term: Terminal; set(rows: string[]): void } {
+  let cur = fakeTerm(rows, cols)
+  const term = { cols, element: undefined, get buffer() { return cur.buffer } } as unknown as Terminal
+  return { term, set: next => { cur = fakeTerm(next, cols) } }
+}
+
+async function provide(term: Terminal, line: number, resolve: (c: string[]) => Promise<unknown> = async () => null): Promise<{ links: ILink[]; opened: LinkTarget[] }> {
+  ;(globalThis as { window?: unknown }).window = { tether: { resolveTerminalLink: (_cwd: unknown, c: string[]) => resolve(c) } }
+  const { terminalLinkProvider } = await import('../../app/renderer/terminal-links.ts')
+  const opened: LinkTarget[] = []
+  const provider = terminalLinkProvider(term, { openingCwd: () => 'C:\\x', open: t => opened.push(t) })
+  const links = await new Promise<ILink[]>(res => provider.provideLinks(line, l => res(l ?? [])))
+  return { links, opened }
+}
+const ctrl = { ctrlKey: true, metaKey: false } as MouseEvent
+
+suite('terminal links: following after the buffer moved (Ctrl+click reads the buffer again)', () => {
+  test('unchanged buffer: Ctrl+click opens the link, a plain click does not', async () => {
+    const t = movingTerm(['see https://old.example/a now', 'other'])
+    const { links, opened } = await provide(t.term, 1)
+    strictEqual(links.length, 1)
+    links[0]!.activate({ ctrlKey: false, metaKey: false } as MouseEvent, links[0]!.text)
+    strictEqual(opened.length, 0)
+    links[0]!.activate(ctrl, links[0]!.text)
+    strictEqual(opened.length, 1)
+  })
+
+  test('scrollback trimmed after the hover: the range now reads other rows, the old address is not opened', async () => {
+    const t = movingTerm(['see https://old.example/a now', 'other'])
+    const { links, opened } = await provide(t.term, 1)
+    t.set(['other', 'https://new.example/b'])
+    links[0]!.activate(ctrl, links[0]!.text)
+    strictEqual(opened.length, 0)
+  })
+
+  test('the row was redrawn in place with another address: not opened', async () => {
+    const t = movingTerm(['see https://old.example/a now'])
+    const { links, opened } = await provide(t.term, 1)
+    t.set(['see https://new.example/b now'])
+    links[0]!.activate(ctrl, links[0]!.text)
+    strictEqual(opened.length, 0)
+  })
+
+  test('the row is gone (buffer cleared): not opened', async () => {
+    const t = movingTerm(['see https://old.example/a now'])
+    const { links, opened } = await provide(t.term, 1)
+    t.set([])
+    links[0]!.activate(ctrl, links[0]!.text)
+    strictEqual(opened.length, 0)
+  })
+
+  test('the line changes while the path check is in flight: no link is handed to xterm', async () => {
+    const t = movingTerm(['see https://old.example/a now'])
+    const { links } = await provide(t.term, 1, async () => { t.set(['see https://new.example/b now']); return null })
+    strictEqual(links.length, 0)
+  })
+})
+
+// ---------- a link that appears under a pointer that does not move ----------
+
+import { type AskedLine, needsReask } from '../../app/shared/terminal-link-guard.ts'
+
+suite('terminal links: a still pointer asks again when its line changes (needsReask)', () => {
+  const asked: AskedLine = { line: 5, viewportY: 10, text: 'plain text' }
+  test('nothing asked yet, or a link already under the pointer: no', () => {
+    strictEqual(needsReask(undefined, { viewportY: 10, text: 'x' }, false), false)
+    strictEqual(needsReask(asked, { viewportY: 11, text: 'other' }, true), false)
+  })
+  test('same viewport and same text: no', () => {
+    strictEqual(needsReask(asked, { viewportY: 10, text: 'plain text' }, false), false)
+  })
+  test('the asked line now reads a link: yes', () => {
+    strictEqual(needsReask(asked, { viewportY: 10, text: 'plain text https://x.example/a' }, false), true)
+  })
+  test('the viewport scrolled under the pointer: yes', () => {
+    strictEqual(needsReask(asked, { viewportY: 12, text: 'plain text' }, false), true)
+  })
+  test('the line is gone: yes', () => {
+    strictEqual(needsReask(asked, { viewportY: 10, text: undefined }, false), true)
+  })
+})
+
+/** A terminal element that records what the provider listens to and dispatches. */
+function pointerTerm(rows: string[]): { term: Terminal; set(r: string[]): void; listeners: Map<string, (e: unknown) => void>; moves: { x: number; y: number }[]; write(): void; viewportY: { v: number }; tracking: { v: string } } {
+  const m = movingTerm(rows)
+  const listeners = new Map<string, (e: unknown) => void>()
+  const moves: { x: number; y: number }[] = []
+  const el = {
+    addEventListener: (t: string, f: (e: unknown) => void) => { listeners.set(t, f) },
+    dispatchEvent: (e: { clientX: number; clientY: number }) => { moves.push({ x: e.clientX, y: e.clientY }); return true },
+    querySelector: () => el, getBoundingClientRect: () => ({ top: 100, height: 240 }), setAttribute() {}, removeAttribute() {},
+  }
+  let parsed: (() => void) | undefined
+  const viewportY = { v: 0 }
+  const tracking = { v: 'none' }
+  const term = {
+    cols: 80, rows: 10, element: el,
+    get buffer() { return { active: new Proxy((m.term as unknown as { buffer: { active: object } }).buffer.active, { get: (t, k) => (k === 'viewportY' ? viewportY.v : (t as Record<string | symbol, unknown>)[k]) }) } },
+    get modes() { return { mouseTrackingMode: tracking.v } },
+    onWriteParsed: (f: () => void) => { parsed = f; return { dispose() {} } },
+  } as unknown as Terminal
+  return { term, set: m.set, listeners, moves, write: () => parsed?.(), viewportY, tracking }
+}
+
+suite('terminal links: the provider asks xterm again for a still pointer', () => {
+  ;(globalThis as { MouseEvent?: unknown }).MouseEvent = class { type: string; clientX: number; clientY: number; constructor(t: string, o: { clientX: number; clientY: number }) { this.type = t; this.clientX = o.clientX; this.clientY = o.clientY } }
+  const move = (p: ReturnType<typeof pointerTerm>): void => p.listeners.get('mousemove')!({ isTrusted: true, clientX: 50, clientY: 130 })
+  const tick = (): Promise<void> => new Promise(r => setTimeout(r, 0))
+
+  test('a link printed under the still pointer: two synthetic moves, a neighbour row and back to the same point', async () => {
+    const p = pointerTerm(['plain text', 'other'])
+    await provide(p.term, 1)
+    move(p)
+    p.set(['plain text https://x.example/a', 'other'])
+    p.write(); await tick()
+    deepStrictEqual(p.moves, [{ x: 50, y: 106 }, { x: 50, y: 130 }])
+  })
+  test('nothing changed, a still pointer is left alone', async () => {
+    const p = pointerTerm(['plain text'])
+    await provide(p.term, 1); move(p)
+    p.write(); await tick()
+    strictEqual(p.moves.length, 0)
+  })
+  test('the viewport scrolled under the pointer: asks again', async () => {
+    const p = pointerTerm(['plain text'])
+    await provide(p.term, 1); move(p)
+    p.viewportY.v = 3
+    p.write(); await tick()
+    strictEqual(p.moves.length, 2)
+  })
+  test('pointer outside the pane, or a program with mouse tracking on: left alone', async () => {
+    const out = pointerTerm(['a'])
+    await provide(out.term, 1); move(out); out.listeners.get('mouseleave')!({})
+    out.set(['a https://x.example/a']); out.write(); await tick()
+    strictEqual(out.moves.length, 0)
+    const tracked = pointerTerm(['a'])
+    await provide(tracked.term, 1); move(tracked); tracked.tracking.v = 'any'
+    tracked.set(['a https://x.example/a']); tracked.write(); await tick()
+    strictEqual(tracked.moves.length, 0)
+  })
+  test('many write batches in one turn: one check', async () => {
+    const p = pointerTerm(['plain text'])
+    await provide(p.term, 1); move(p)
+    p.set(['plain text https://x.example/a'])
+    p.write(); p.write(); p.write(); await tick()
+    strictEqual(p.moves.length, 2)
+  })
+})

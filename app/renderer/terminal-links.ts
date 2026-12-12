@@ -12,6 +12,7 @@ import { channelRefs } from './channel-links.ts'
 import {
   convertLinkRangeToBuffer, getXtermLineContent, type LinkBufferLine, provideLocalLinks,
 } from '../shared/vscode-terminal-link-detector.ts'
+import { type AskedLine, bufferRangeText, lineGroupText, needsReask } from '../shared/terminal-link-guard.ts'
 import { FOLLOW_LINK_TIP, isModifierDown } from './link-open.ts'
 
 export { FOLLOW_LINK_TIP } from './link-open.ts'
@@ -35,8 +36,10 @@ class FollowLink implements ILink {
   private readonly open: (target: LinkTarget) => void
   private readonly tip: (text: string | undefined) => void
   private readonly hovered: (target: LinkTarget | undefined) => void
+  private readonly stillThere: () => boolean
 
-  constructor(range: IBufferRange, text: string, target: LinkTarget, open: (target: LinkTarget) => void, tip: (text: string | undefined) => void, hovered: (target: LinkTarget | undefined) => void) {
+  constructor(range: IBufferRange, text: string, target: LinkTarget, open: (target: LinkTarget) => void, tip: (text: string | undefined) => void, hovered: (target: LinkTarget | undefined) => void, stillThere: () => boolean) {
+    this.stillThere = stillThere
     this.range = range
     this.text = text
     this.target = target
@@ -46,7 +49,8 @@ class FollowLink implements ILink {
   }
 
   activate(event: MouseEvent): void {
-    if (isModifierDown(event)) this.open(this.target)
+    // The buffer may have moved since the hover (output, scrollback trimmed): a range that reads other text is not this link.
+    if (isModifierDown(event) && this.stillThere()) this.open(this.target)
   }
 
   hover(event: MouseEvent): void {
@@ -114,19 +118,63 @@ export function terminalLinkProvider(term: Terminal, host: TerminalLinkHost): IL
   // xterm has no tooltip of its own for a link: the pane's element carries it while a link is hovered.
   const tip = (text: string | undefined): void => { if (text) term.element?.setAttribute('title', text); else term.element?.removeAttribute('title') }
   const open = (t: LinkTarget): void => host.open(t)
-  const hovered = (t: LinkTarget | undefined): void => host.hovered?.(t)
+  let underPointer = false
+  const hovered = (t: LinkTarget | undefined): void => { underPointer = t !== undefined; host.hovered?.(t) }
+  // xterm asks the provider only when the pointer enters a cell: a link that appears under a pointer that does not move (output
+  // printed, the viewport scrolled) is never offered. While the pointer is over the pane, each write batch compares the line
+  // xterm last asked about with the buffer; if it changed and no link is under the pointer, two synthetic moves (a neighbour row,
+  // then back) make xterm ask again, and the first one is a different line, so xterm's per-line cache is dropped.
+  let asked: AskedLine | undefined
+  let pointer: { x: number; y: number; top: number; rowH: number } | undefined
+  let watching = false
+  let scheduled = false
+  const reask = (): void => {
+    scheduled = false
+    const screen = term.element?.querySelector<HTMLElement>('.xterm-screen') ?? term.element
+    if (!pointer || !asked || !screen || term.modes.mouseTrackingMode !== 'none') return
+    const now = { viewportY: term.buffer.active.viewportY, text: lineGroupText(term, asked.line) }
+    if (!needsReask(asked, now, underPointer)) return
+    asked = { ...asked, ...now }
+    const { x, y, top, rowH } = pointer
+    const side = y - top > rowH ? y - rowH : y + rowH
+    for (const cy of [side, y]) screen.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: cy }))
+  }
+  const watch = (): void => {
+    const el = term.element
+    if (watching || !el) return
+    watching = true
+    const screen = el.querySelector<HTMLElement>('.xterm-screen') ?? el
+    screen.addEventListener('mousemove', e => {
+      if (!e.isTrusted) return // ours (reask) must not move the remembered point
+      const r = screen.getBoundingClientRect()
+      pointer = { x: e.clientX, y: e.clientY, top: r.top, rowH: r.height / term.rows }
+    }, { passive: true })
+    screen.addEventListener('mouseleave', () => { pointer = undefined })
+    // the xterm owns this subscription: it goes with term.dispose()
+    term.onWriteParsed(() => { if (pointer && !scheduled) { scheduled = true; queueMicrotask(reask) } })
+  }
+  /** A link that follows only while the cells of its range still read what they read when it was made. */
+  const follow = (range: IBufferRange, text: string, target: LinkTarget): FollowLink => {
+    const seen = bufferRangeText(term, range)
+    return new FollowLink(range, text, target, open, tip, hovered, () => seen !== undefined && bufferRangeText(term, range) === seen)
+  }
   return {
     provideLinks(bufferLineNumber, callback) {
-      const web = webLinksAt(term, bufferLineNumber).map(w => new FollowLink(w.range, w.url, linkTargetOfUrl(w.url), open, tip, hovered))
+      watch()
+      asked = { line: bufferLineNumber, viewportY: term.buffer.active.viewportY, text: lineGroupText(term, bufferLineNumber) }
+      // The path check is asynchronous: the line it read can change before it answers, and then every range is stale.
+      const before = lineGroupText(term, bufferLineNumber)
+      const web = webLinksAt(term, bufferLineNumber).map(w => follow(w.range, w.url, linkTargetOfUrl(w.url)))
       const cwd = host.openingCwd()
       provideLocalLinks(term, bufferLineNumber, os, async candidates => {
         try { return await window.tether.resolveTerminalLink(cwd, candidates) } catch (err) { console.error('terminal links:', err); return null }
       }).then(
         found => {
+          if (lineGroupText(term, bufferLineNumber) !== before) { callback(undefined); return }
           // A URL wins over a path read inside it (`https://x/a.ts` is the URL, not `a.ts`).
           const paths = found
             .filter(l => !web.some(w => overlaps(w.range, l.bufferRange)))
-            .map(l => new FollowLink(l.bufferRange, l.text, { kind: 'file', path: l.path, isDirectory: l.isDirectory, ...(l.position ? { position: l.position } : {}) }, open, tip, hovered))
+            .map(l => follow(l.bufferRange, l.text, { kind: 'file', path: l.path, isDirectory: l.isDirectory, ...(l.position ? { position: l.position } : {}) }))
           const all = [...web, ...paths]
           callback(all.length > 0 ? all : undefined)
         },
