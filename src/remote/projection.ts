@@ -15,6 +15,7 @@ import { CREATE_ERROR_CODES, createOptionsView, createSlotAnswer, type CreateOpt
 import { b64url, utf8, type Bytes } from './bytes.ts'
 import { PRESENCE, type Presence } from './constants.ts'
 import { sanitizeDeclaredName } from './content.ts'
+import { POLL_OPTION_MAX, POLL_QUESTION_MAX, POLL_REASON_MAX } from '../../extensions/channels/rules.ts'
 import { knownScopes, type EvtName, type OpName, type ScopeFamily } from './scopes.ts'
 import { noticeTag, PUSH_BODIES, PUSH_TITLE, type PushKind, type PushNotice } from './webpush.ts'
 import { LAST_ANSWER_MAX_CHARS, PEEK_CLOSED_WHY, PEEK_SEQ_MAX, type PeekClosedWhy } from './peek.ts'
@@ -554,13 +555,13 @@ export interface PageSource {
 
 const person = (v: unknown): Person => { const p = rec(v); return { id: whoOf(p.id), name: name64(p.name) } }
 const persons = (v: unknown, max = 64): Person[] => arr(v, max).map(person)
-const reason = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? line(v, 140) : undefined)
+const reason = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? line(v, POLL_REASON_MAX) : undefined)
 
 function pagePoll(v: unknown): PagePoll | undefined {
   const p = rec(v)
   const type = oneOf(p.type, ['ok', 'choice'] as const)
   if (!type) return undefined
-  return { type, question: line(p.question, 300), options: arr(p.options, 6).map(o => line(o, 60)), to: persons(p.to), closesAt: iso(p.closesAt) ?? '' }
+  return { type, question: line(p.question, POLL_QUESTION_MAX), options: arr(p.options, 6).map(o => line(o, POLL_OPTION_MAX)), to: persons(p.to), closesAt: iso(p.closesAt) ?? '' }
 }
 
 function pageLine(v: unknown): PageLine | undefined {
@@ -618,7 +619,7 @@ function pollOutcome(v: unknown): PollOutcome | undefined {
   if (poll === undefined || !by) return undefined
   const tally = arr(r.tally, 6).map((t0) => {
     const t = rec(t0)
-    return { option: int(t.option, 1, 6) ?? 0, text: line(t.text, 60), voters: arr(t.voters, 64).map(x => opt<Person & { reason?: string }>(person(x), { reason: reason(rec(x).reason) })) }
+    return { option: int(t.option, 1, 6) ?? 0, text: line(t.text, POLL_OPTION_MAX), voters: arr(t.voters, 64).map(x => opt<Person & { reason?: string }>(person(x), { reason: reason(rec(x).reason) })) }
   })
   const missing = arr(r.missing, 64).flatMap((m0) => { const why = oneOf(rec(m0).why, MISSING_WHY); return why ? [{ ...person(m0), why }] : [] })
   return opt<PollOutcome>({ poll, by, tally, missing }, { closer: r.closer ? person(r.closer) : undefined, away: r.away === true ? true : undefined })

@@ -146,7 +146,7 @@ test('classify: the opening of a poll by an agent is news; the person\'s own is 
 
 test('refusals and the "não ok"', () => {
   assert.match(pollRefusalText('poll-closed'), /já fechou/)
-  assert.match(pollRefusalText('too-long'), /140/)
+  assert.match(pollRefusalText('too-long'), /1000/)
   assert.equal(isNoOption('ok', 2), true)
   assert.equal(isNoOption('choice', 2), false)
 })
