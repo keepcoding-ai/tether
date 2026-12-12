@@ -453,6 +453,19 @@ export function missingTabSituation(): DialogSpec {
   }
 }
 
+/** A link names a target an extension serves (an issue) and that extension is off: the cause, and where to turn it on. */
+export function linkKindOffSituation(what: string, extension: string): DialogSpec {
+  return {
+    situation: 'tether-link-extension-off',
+    tone: 'warn',
+    icon: 'link-break',
+    title: `Esse link precisa da extensão ${extension}`,
+    message: `O link aponta para ${what}, que a extensão ${extension} abre, e ela está desligada. Nada foi aberto. Ligue-a em Extensões e siga o link de novo.`,
+    choices: [{ id: 'ok', icon: 'check', label: 'Entendi', consequence: 'Fecha este aviso.', tone: 'neutral' }],
+    escChoice: 'ok',
+  }
+}
+
 /** "Associar links tether:// a este tether…": what opens the links today, and the offer to make it this tether. */
 export function associateLinksSituation(s: LinkAssociation): DialogSpec {
   const now = s.isMine

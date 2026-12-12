@@ -14,6 +14,7 @@ export type LinkTarget =
   | { kind: 'file'; path: string; line?: number }
   | { kind: 'tether'; url: string }
   | { kind: 'channel'; id: string }
+  | { kind: 'issue'; id: string; item?: string }
   | { kind: 'ignore' }
 
 const SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/

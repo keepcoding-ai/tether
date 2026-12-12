@@ -30,14 +30,22 @@ export type LinkTarget =
    * (app/renderer/link-kinds.ts registerLinkKind('effort', …)); with none registered the link is plain text.
    */
   | { kind: 'effort'; id: string }
+  /**
+   * An issue (`i_…`) and, when the link names it, the item to reveal in it (`q3`, `p12`…): served by the issues extension through the
+   * same registry as an effort. A link that came as tether://issue/… keeps its asker, pad and `front` in the URL: the core's
+   * followTetherLink reads them; `ui.links.follow` with this target is the person's own gesture.
+   */
+  | { kind: 'issue'; id: string; item?: string }
   | { kind: 'ignore' }
 
 /** The kinds of target an extension serves (link-kinds.ts): the core opens them only through what the extension registered. */
-export type RegisteredLinkKind = 'effort'
+export type RegisteredLinkKind = 'effort' | 'issue'
 
-/** The kind and id of a target an extension serves; undefined for the core's own kinds. */
-export function registeredKindOf(target: LinkTarget): { kind: RegisteredLinkKind; id: string } | undefined {
-  return target.kind === 'effort' ? { kind: target.kind, id: target.id } : undefined
+/** The kind, id and (an issue's) item of a target an extension serves; undefined for the core's own kinds. */
+export function registeredKindOf(target: LinkTarget): { kind: RegisteredLinkKind; id: string; item?: string } | undefined {
+  if (target.kind === 'effort') return { kind: target.kind, id: target.id }
+  if (target.kind === 'issue') return { kind: target.kind, id: target.id, ...(target.item !== undefined ? { item: target.item } : {}) }
+  return undefined
 }
 
 /** Whether a URL may leave the app for the system browser: http(s) only (javascript:, file:, mailto:… never). */
@@ -51,14 +59,15 @@ export interface TextLink { start: number; end: number; url: string }
 // The web-link rule of @xterm/addon-web-links: a URL never ends on punctuation that usually closes the sentence around it.
 const URL_LINK = /(?:https?|tether):\/\/[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>]/gi
 
-/** The targets a URL may lead to (an agent, a speech or an effort is never written as a URL of its own). */
-export type UrlLinkTarget = Extract<LinkTarget, { kind: 'external' | 'channel' | 'tether' | 'ignore' }>
+/** The targets a URL may lead to (an agent, a speech or an effort is never written as a URL of its own; an issue is: tether://issue/<id>). */
+export type UrlLinkTarget = Extract<LinkTarget, { kind: 'external' | 'channel' | 'issue' | 'tether' | 'ignore' }>
 
 /** What following a URL means: http(s) to the browser, a valid tether:// link to that place in the app, anything else nothing. */
 export function linkTargetOfUrl(url: string): UrlLinkTarget {
   if (isExternalUrl(url)) return { kind: 'external', url }
   const link = parseTetherUrl(url)
   if (link?.kind === 'channel') return { kind: 'channel', id: link.id }
+  if (link?.kind === 'issue') return { kind: 'issue', id: link.id, ...(link.item !== undefined ? { item: link.item } : {}) }
   if (link) return { kind: 'tether', url }
   return { kind: 'ignore' }
 }

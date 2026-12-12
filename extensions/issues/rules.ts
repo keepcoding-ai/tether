@@ -4,6 +4,7 @@
 // own files: plan-rules.ts, item-rules.ts, outline-rules.ts. The plan's derived states arrive ready (`PlanView`, from
 // `derivePlan`), so whoever needs several of these answers walks the plan once.
 import { base36, oneLine } from '../../app/shared/records/ids.ts'
+import { ISSUE_ID_RE, ITEM_ID_RE, issueUrl } from '../../app/shared/tether-url.ts'
 import type { PlanView } from './plan-rules.ts'
 import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, PlanItem, PlanState, Question, Section, Stage, Summary } from './schema.ts'
 
@@ -67,8 +68,8 @@ export function longText(raw: string | undefined, what: string): string | undefi
 
 // ---- ids and references ----------------------------------------------------------------------
 
-export const ISSUE_ID_RE = /^i_[0-9a-z]{7}$/
-export const ITEM_ID_RE = /^([qpyd])([1-9]\d*)$/
+// The id shapes and the link's text live in app/shared/tether-url.ts (the core parses the link too); one source, re-exported here.
+export { ISSUE_ID_RE, ITEM_ID_RE, issueUrl }
 const ID_CHARS = 7
 
 /** `i_` + 7 base36 characters from `random()` chunks. */
@@ -109,8 +110,6 @@ export function parseIssueRef(raw: string | number): IssueRef {
   throw bad('não é uma referência de issue')
 }
 
-/** The address of an issue, or of one of its items. */
-export const issueUrl = (id: string, item?: string): string => `tether://issue/${id}${item ? `?item=${item}` : ''}`
 
 // ---- acts on the issue itself ----------------------------------------------------------------
 

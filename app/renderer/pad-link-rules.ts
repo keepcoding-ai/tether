@@ -22,6 +22,26 @@ export type PadLinkPlan =
   | { ok: true; padId: string; deskId?: string; panelId?: string }
   | { ok: false; message: string }
 
+/** What a link to a pane an extension serves does (see `planPaneLink`). */
+export type PaneLinkStep = 'move-into-pad' | 'only-sign' | 'reveal' | 'born-in-pad' | 'born-behind' | 'born-here'
+
+/**
+ * The single decision of how a link places the pane of a registered kind (an issue), the same one a note's link makes:
+ * the pane already open in another place than the pad asked MOVES there; already open and asked quietly it only signs;
+ * open it is revealed; not open it is born in the pad, behind in the asking agent's desk, or where the person is.
+ */
+export function planPaneLink(f: { open: boolean; inWantedPad: boolean; pad: boolean; quiet: boolean; behindDesk: boolean }): PaneLinkStep {
+  if (f.open && f.pad && !f.inWantedPad) return 'move-into-pad'
+  if (f.open) return f.quiet ? 'only-sign' : 'reveal'
+  if (f.pad) return 'born-in-pad'
+  return f.behindDesk ? 'born-behind' : 'born-here'
+}
+
+/** Whether the quiet sign (the tab's pulse and seal) is raised: an agent's quiet link left something it did not bring forward. */
+export function signsQuietLink(step: PaneLinkStep, quiet: boolean): boolean {
+  return quiet && step !== 'born-here'
+}
+
 /**
  * The pad a note link opens in and its owner: the global pad has none; the desk pad belongs to the desk of the named pane
  * (the active desk without one); the panel pad to the named pane — which must sit in a desk — or, without one, to the pane

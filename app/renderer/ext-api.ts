@@ -1096,7 +1096,9 @@ export interface TetherUi {
     linkify(text: string, opts?: LinkifyOptions): DocumentFragment
     /**
      * An extension declares how a kind of target it serves (an effort, `e_…`) opens, previews and reads: the core's opener,
-     * menu and link element then serve it. With nothing registered such a link is plain text.
+     * menu and link element then serve it. With nothing registered such a link is plain text (an issue's, followed from the OS or a
+     * terminal, says the extension is off). A handler that offers `pane` + `reveal` (link-kinds.ts) does not place anything: the core
+     * puts the pane where the link asks (pad, the asking agent's desk, quiet sign) and the follow is `links.follow({kind:'issue', id, item})`.
      */
     registerKind(kind: RegisteredLinkKind, handler: LinkKindHandler): IDisposable
     /**
