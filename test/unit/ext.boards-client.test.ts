@@ -92,3 +92,31 @@ describe('requests', () => {
     await assert.rejects(c.watch('b_x'), (e: Error & { offline?: boolean; raw?: unknown }) => typeof e.offline === 'boolean' && e.raw === d.fail)
   })
 })
+
+describe('connection', () => {
+  test('one listener on the daemon however many panes; each connection reaches every pane; a throwing one does not stop the others', () => {
+    const calls: (() => void)[] = []
+    let disposed = 0
+    const d = new Daemon() as Daemon & { onConnected(fn: () => void): { dispose(): void } }
+    d.onConnected = (fn) => { calls.push(fn); return { dispose: () => { disposed++ } } }
+    const c = new BoardsClient(d)
+    c.start(); c.start()
+    assert.equal(calls.length, 1)
+    const seen: string[] = []
+    const a = c.onConnected(() => { throw new Error('x') })
+    c.onConnected(() => seen.push('b'))
+    const mute = console.error; console.error = () => {}
+    try { calls[0]!(); a.dispose(); calls[0]!() } finally { console.error = mute }
+    assert.deepEqual(seen, ['b', 'b'])
+    c.dispose()
+    assert.equal(disposed, 1)
+  })
+
+  test('turn: the same inside one synchronous run, a new one after it', async () => {
+    const c = new BoardsClient(new Daemon())
+    const t = c.turn()
+    assert.equal(c.turn(), t)
+    await Promise.resolve()
+    assert.notEqual(c.turn(), t)
+  })
+})

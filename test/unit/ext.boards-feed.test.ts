@@ -177,3 +177,46 @@ describe('tetherd away', () => {
     assert.equal(feed.state.status, 'gone')
   })
 })
+
+describe('reconnection', () => {
+  class Linked extends Client {
+    conn = new Set<() => void>()
+    private t = 0
+    onConnected(fn: () => void) { this.conn.add(fn); return { dispose: () => { this.conn.delete(fn) } } }
+    turn(): number { return this.t }
+    nextTurn(): void { this.t++ }
+    connect(): void { for (const f of [...this.conn]) f() }
+  }
+  const makeLinked = () => {
+    const client = new Linked()
+    const feed = new BoardFeed({ id: 'b_a', client, record: () => rec(), change: () => {} })
+    return { client, feed }
+  }
+
+  test('in sight: a new connection watches and reads again; hidden: nothing; disposed: the listener is let go', async () => {
+    const { client, feed } = makeLinked()
+    client.connect()
+    assert.deepEqual(client.calls, [], 'hidden: nothing')
+    feed.setVisible(true)
+    client.gates[0]!.resolve(answer())
+    await flush()
+    client.nextTurn()
+    client.connect()
+    assert.deepEqual(client.calls, ['watch', 'issues', 'watch', 'issues'])
+    feed.dispose()
+    assert.equal(client.conn.size, 0)
+  })
+
+  test('what the retry just sent in the same turn is not sent twice (no double watch on the connection)', () => {
+    const { client, feed } = makeLinked()
+    feed.setVisible(true)
+    client.nextTurn()
+    // the connection comes: the waiting retry runs first, the listener right after, in one turn
+    ;(feed as unknown as { watching: boolean }).watching = false
+    ;(feed as unknown as { startWatch(): void }).startWatch()
+    feed.reload()
+    client.calls.length = 0
+    client.connect()
+    assert.deepEqual(client.calls, [])
+  })
+})

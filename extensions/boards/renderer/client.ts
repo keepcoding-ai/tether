@@ -14,6 +14,7 @@ export interface BoardsDaemon {
   request<T = unknown>(name: string, args?: unknown): Promise<T>
   onEvent<T = unknown>(name: string, listener: (payload: T) => void): IDisposable
   retrier?(again: () => void): OfflineRetry
+  onConnected?(listener: () => void): IDisposable
 }
 
 export type BoardViewKind = 'kanban' | 'list' | 'panel'
@@ -79,6 +80,10 @@ export class BoardsClient {
   private readonly byIssue = new Map<string, Set<IssueListener>>()
   private subs: IDisposable[] = []
   private listed = false
+  /** The panes that start their watch and reading again when tetherd is connected (again): one entry per pane, never per event. */
+  private readonly connectedBy = new Set<() => void>()
+  private turnId = 0
+  private turnOpen = false
 
   constructor(daemon: BoardsDaemon) { this.daemon = daemon }
 
@@ -88,6 +93,7 @@ export class BoardsClient {
     this.subs = [
       this.daemon.onEvent<{ id: string; board?: BoardView }>('board', (p) => { this.heardBoard(p) }),
       this.daemon.onEvent<BoardIssueEvent>('board-issue', (p) => { this.heardIssue(p) }),
+      ...(this.daemon.onConnected ? [this.daemon.onConnected(() => { this.connected() })] : []),
     ]
   }
 
@@ -96,7 +102,26 @@ export class BoardsClient {
     this.subs = []
     this.byBoard.clear()
     this.byIssue.clear()
+    this.connectedBy.clear()
     this.records.clear()
+  }
+
+  /** `fn` runs each time tetherd is connected (at start and at every reconnection): a new connection holds none of the watches. */
+  onConnected(fn: () => void): IDisposable {
+    this.connectedBy.add(fn)
+    return { dispose: () => { this.connectedBy.delete(fn) } }
+  }
+
+  /** The number of the current synchronous turn: what a pane sent in the same turn as a connection was already sent on it. */
+  turn(): number {
+    if (!this.turnOpen) { this.turnOpen = true; queueMicrotask(() => { this.turnOpen = false; this.turnId++ }) }
+    return this.turnId
+  }
+
+  private connected(): void {
+    for (const f of [...this.connectedBy]) {
+      try { f() } catch (e) { console.error('boards: reconnect:', e) }
+    }
   }
 
   /** The retry while tetherd is away (a panel that reads at mount). */

@@ -6,6 +6,7 @@
 //   - a record that changes (name, filter) while the pane is out of sight only marks it old: the reading at the next sight sees it.
 // No timer here: the only waiting is the core's retry while tetherd is away.
 import type { OfflineRetry } from '../../../app/renderer/door/ext-requests.ts'
+import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { Stage } from '../filter-rules.ts'
 import { BoardData, type Touched } from './board-model.ts'
 import { BoardRequestError, type BoardIssueEvent, type BoardView, type IssuesAnswer, type MoreAnswer } from './client.ts'
@@ -18,6 +19,10 @@ export interface FeedClient {
   watch(id: string): Promise<void>
   unwatch(id: string): Promise<void>
   retrier(again: () => void): OfflineRetry | undefined
+  /** Runs the listener at every connection to tetherd (the core's `onConnected`). */
+  onConnected?(fn: () => void): IDisposable
+  /** The current synchronous turn: a watch sent in the turn of a connection is already on that connection. */
+  turn?(): number
 }
 
 /** What the pane draws next: everything, some stages, the notice, or the header (the record). */
@@ -63,8 +68,23 @@ export class BoardFeed {
   private retry: OfflineRetry | undefined
   private more = new Set<Stage>()
   private disposed = false
+  private sentTurn: number | undefined
+  private readonly connectedSub: IDisposable | undefined
 
-  constructor(o: FeedOptions) { this.o = o }
+  constructor(o: FeedOptions) {
+    this.o = o
+    this.connectedSub = o.client.onConnected?.(() => { this.reconnected() })
+  }
+
+  /** tetherd is connected (at start, or again): the old connection's watch is gone, so a pane in sight watches and reads again. Idempotent: what was already sent in this very turn (the retry just before) is not repeated. */
+  private reconnected(): void {
+    if (!this.visible || this.disposed) return
+    const turn = this.o.client.turn?.()
+    if (turn !== undefined && turn === this.sentTurn) return
+    this.watching = false
+    this.startWatch()
+    this.read()
+  }
 
   // ---- sight -----------------------------------------------------------------------------
 
@@ -89,6 +109,7 @@ export class BoardFeed {
   private startWatch(): void {
     if (this.watching) return
     this.watching = true
+    this.sentTurn = this.o.client.turn?.()
     this.o.client.watch(this.o.id).catch((e: unknown) => { this.failed(e, 'watch') })
   }
 
@@ -198,6 +219,7 @@ export class BoardFeed {
     if (this.disposed) return
     this.stopWatch()
     this.disposed = true
+    this.connectedSub?.dispose()
     this.seq++
     this.retry?.dispose()
     this.retry = undefined
