@@ -170,7 +170,7 @@ import { IDENTITY_ICONS, IDENTITY_IDS, IDENTITY_LABELS, identityKinds, withIdent
 import { chosenHueOf, emblemIdOf, emblemParam, planEmblemMigration } from './slot-identity-rules.ts'
 import { agentRowOf, identityOf, markOf, rowSeals, slotRowInput } from './agent-identity.ts'
 import { badgeOf, tabListRowOf } from './agent-row-rules.ts'
-import { letterOf } from './agent-identity-rules.ts'
+import { letterOf, menuRowIdentity } from './agent-identity-rules.ts'
 import { extensionRows } from './extensions-list.ts'
 import { agentPaneChanges, agentPaneOf, loosePaneOf, rondaAnswerOf, rondaSetRequest, type AgentPane } from './agent-panes.ts'
 import { AgentNamesView } from './agent-names.ts'
@@ -4664,9 +4664,9 @@ let menuOpener: HTMLElement | undefined
 let menuCapture: MenuEntry[] | undefined
 
 /** A menu row of a terminal pane: after the engine's icon, the emblem the tab wears or the agent's letter (agent-identity.ts). */
-function leadOf(panelId: string, name: string): { lead?: HTMLElement } {
+function leadOf(panelId: string): { lead?: HTMLElement } {
   const s = slots.get(panelId)
-  return s ? { lead: markOf(identityOf({ kind: s.kind, name, seed: panelId, emblem: emblemOfPanel(panelId) })) } : {}
+  return s ? { lead: markOf(menuRowIdentity(s, emblemOfPanel(panelId))) } : {}
 }
 
 /**
@@ -5220,7 +5220,7 @@ function fromExtMenu(rows: readonly ContextMenuRow[], ext?: string): MenuEntry[]
     const { children, hint, agent, ...item } = e
     const trail = hint ? Object.assign(document.createElement('kbd'), { textContent: hint }) : undefined
     // A row drawn by a character (glyph) shows it between its icon (none) and its label; the pin draws it as its icon.
-    const lead = agent !== undefined ? leadOf(agent, findPanel(agent)?.api.title ?? agent) : item.glyph ? { lead: glyphMark(item.glyph, 'ctx-glyph') } : {}
+    const lead = agent !== undefined ? leadOf(agent) : item.glyph ? { lead: glyphMark(item.glyph, 'ctx-glyph') } : {}
     return { ...item, icon: item.icon as IconName, ...(trail ? { trail } : {}), ...lead, ...(Array.isArray(children) ? { children: fromExtMenu(children) } : {}) }
   })
 }
