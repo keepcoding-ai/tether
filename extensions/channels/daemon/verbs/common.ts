@@ -29,6 +29,17 @@ export interface VerbDef {
 }
 
 export const CANAL_PROP = { type: 'string', description: 'The channel: its id, or its name (a closed channel only by its id, or with `closed`).' }
+/** A broadcast's target (rules.ts `BroadcastTarget`): checked again by the fan-out (broadcast.ts `parseTarget`). */
+export const TARGET_PROP = {
+  type: 'object',
+  description: 'Only in a broadcast you own: whom it reaches. `desks` (ids or names), `states` (live, suspended, asleep), `names` (agent ids or pane names), `from` ({ seq, options?, replied?, notReplied? }: the voters of those options of an earlier poll, or who replied or not to an earlier message). Kinds combine with AND, entries of one kind with OR; `{}` is every agent.',
+  properties: {
+    desks: { type: 'array', items: { type: 'string' } },
+    states: { type: 'array', items: { type: 'string', enum: ['live', 'suspended', 'asleep'] } },
+    names: { type: 'array', items: { type: 'string' } },
+    from: { type: 'object', properties: { seq: { type: 'integer' }, options: { type: 'array', items: { type: 'integer' } }, replied: { type: 'boolean' }, notReplied: { type: 'boolean' } }, required: ['seq'] },
+  },
+}
 export const AGENT_PROP = { type: 'string', description: "The agent: its slot id, or its pane's name when it is unique among the live agent panes." }
 
 // ---- results ----------------------------------------------------------------------------------
@@ -186,6 +197,11 @@ const REFUSALS: Record<Refusal, string> = {
   'not-called': 'a enquete não chama você',
   'bad-option': 'opção inválida: use o número da opção ou o texto dela',
   'not-author': 'só quem abriu a enquete (ou você, a pessoa) a encerra',
+  'broadcast-not-asked': 'num broadcast só o dono fala; você responde só a uma rodada aberta que perguntou a você (reply = o número da mensagem dele)',
+  'no-target': 'num broadcast cada mensagem do dono diz quem atinge: passe target ({} atinge todos os agentes)',
+  'nobody-targeted': 'o alvo não atinge nenhum agente',
+  'unknown-round': 'não há rodada com esse número no broadcast',
+  broadcast: 'um broadcast não tem membros fixos: cada mensagem do dono escolhe quem atinge',
   'secret-file': 'arquivo com nome de segredo (.env, chaves, certificados, credenciais) não é anexado',
   'too-large': 'arquivo grande demais: o limite é 20 MB por arquivo',
   'is-folder': 'pasta não é anexada: compacte em .zip',

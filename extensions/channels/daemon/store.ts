@@ -4,6 +4,8 @@
 //   <home>/channels/index.json           { version: 1, channels }   atomic, rewritten only when the structure changes
 //   <home>/channels/<channelId>/000001.jsonl   lines 1..500; 000002.jsonl lines 501..1000, and so on
 //   <home>/channels/<channelId>/audience.json  { version: 1, members: { <agent>: [[lo, hi], ...] } }   the closed windows
+//   <home>/channels/<channelId>/rounds/<seq>.json   one round of a broadcast (broadcast.ts `Round`), never in the index
+//   <home>/channels/<channelId>/rounds/open.json    { version: 1, open: [seq, ...] }   the rounds still open, read at start
 //
 // Who sees which lines (rules.ts `visibleTo`): a member's open window starts at `Member.from` (written when it joins: the line
 // after the last one; absent on members from before, meaning since the seq 1). When it leaves, is removed or is forgotten, the
@@ -26,6 +28,7 @@
 import { randomInt } from 'node:crypto'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { FILES_DIR } from '../attachments.ts'
+import type { Round } from '../broadcast.ts'
 import {
   addSpan, AMEND_WINDOW, endsOwnership, foldAmends, hears, isOutOfReserve, isRoomName, lineVisibleTo, POLLS_CLOSED_KEPT, windowsOf, type AgentId, type Channel, type ChannelId, type ChannelOwner, type Line, type Member, type NameBy, type OpenPoll, type Span, type Viewer, type Who,
   USER, deskChannelId,
@@ -74,6 +77,8 @@ export interface CreateInput {
   desk?: string
   /** Only with `desk`: who chose the name; the tether, from the desk's name, by default. */
   nameBy?: NameBy
+  /** A broadcast (`Channel.kind`); never with `desk`. */
+  kind?: Channel['kind']
 }
 
 export interface ChannelStore {
@@ -217,6 +222,13 @@ export interface ChannelStore {
   audience(id: ChannelId): Promise<Readonly<Record<AgentId, readonly Span[]>>>
   /** The channel's folder of files (attachments): `<home>/channels/<id>/files`, made when the first file comes. */
   filesDir(id: ChannelId): string
+  /** One round of a broadcast as its file keeps it; undefined when there is none (or it is unreadable). */
+  readRound(id: ChannelId, seq: number): Promise<Round | undefined>
+  /** Writes one round's file whole (atomic). */
+  writeRound(id: ChannelId, round: Round): Promise<void>
+  /** The seqs of the broadcast's open rounds (`rounds/open.json`); [] when none. */
+  readOpenRounds(id: ChannelId): Promise<number[]>
+  writeOpenRounds(id: ChannelId, seqs: readonly number[]): Promise<void>
 }
 
 interface IndexFile {
@@ -236,6 +248,8 @@ interface AudienceFile {
 }
 const AUDIENCE_VERSION = 1
 const AUDIENCE_FILE = 'audience.json'
+const ROUNDS_DIR = 'rounds'
+const ROUNDS_VERSION = 1
 
 const fileName = (n: number): string => `${String(n).padStart(6, '0')}.jsonl`
 const FILE_RE = /^(\d{6})\.jsonl$/
@@ -577,6 +591,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
         ch.desk = input.desk
         ch.nameBy = input.nameBy ?? 'desk'
       }
+      if (input.kind === 'broadcast' && input.desk === undefined) ch.kind = 'broadcast'
       if (input.owner.kind === 'agent') {
         ch.members[input.owner.id] = { since: at, by: input.createdBy === input.owner.id ? 'self' : input.createdBy === USER ? 'user' : input.createdBy, name: input.owner.name }
         indexAdd(input.owner.id, id)
@@ -1162,6 +1177,25 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
 
     cachedChannels: () => [...tails.keys()],
     filesDir: (id) => `${dirOf(id)}/${FILES_DIR}`,
+
+    async readRound(id, seq) {
+      const text = await io.tryReadText(`${dirOf(id)}/${ROUNDS_DIR}/${seq}.json`)
+      if (text === undefined) return undefined
+      try {
+        const v = JSON.parse(text) as { version?: number; round?: Round }
+        return v?.version === ROUNDS_VERSION && v.round && v.round.seq === seq ? v.round : undefined
+      } catch { log(`round ${id}#${seq} unreadable`); return undefined }
+    },
+    writeRound: (id, round) => io.writeTextAtomic(`${dirOf(id)}/${ROUNDS_DIR}/${round.seq}.json`, JSON.stringify({ version: ROUNDS_VERSION, round })),
+    async readOpenRounds(id) {
+      const text = await io.tryReadText(`${dirOf(id)}/${ROUNDS_DIR}/open.json`)
+      if (text === undefined) return []
+      try {
+        const v = JSON.parse(text) as { version?: number; open?: unknown }
+        return v?.version === ROUNDS_VERSION && Array.isArray(v.open) ? v.open.filter((n): n is number => Number.isInteger(n)) : []
+      } catch { log(`rounds/open.json of ${id} unreadable`); return [] }
+    },
+    writeOpenRounds: (id, seqs) => io.writeTextAtomic(`${dirOf(id)}/${ROUNDS_DIR}/open.json`, JSON.stringify({ version: ROUNDS_VERSION, open: [...seqs] })),
   }
   return store
 }

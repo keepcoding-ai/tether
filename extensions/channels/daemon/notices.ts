@@ -198,3 +198,21 @@ export function mergedNotice(room: string, t: Tally, path: Path = 'inside', tool
 export function returnNotice(room: string, t: Tally, path: Path = 'inside', tools = false): string {
   return `você voltou · #${room}: ${amount(t)}; ${readHint(room, t.since, path, tools)}`
 }
+
+/**
+ * The last line of an owner's message of a broadcast as a target gets it: how to reply (only to the owner, with `reply`), that
+ * nobody else sees the reply (closed) or that all replies come in one summary when the round closes (open), the quick question's
+ * one line, and that one with nothing to say stays silent. The body itself goes as written.
+ */
+export function withBroadcastHint(body: string, room: string, seq: number, o: { quick?: boolean; open?: boolean; tools?: boolean } = {}): string {
+  const tool = `channels_say (canal "${room}", reply ${seq})`
+  const how = o.tools ? `pela ferramenta ${tool}` : `pela ferramenta ${tool} ou node "$TETHER_CLI" channels say ${room} "<texto>" --reply ${seq}`
+  const seen = o.open ? 'as respostas de todos chegam a cada um num resumo quando a rodada fechar' : 'só o dono vê a sua resposta'
+  return `${body.replace(/\n+$/, '')}\n(broadcast !${room}: responda só ao dono, ${o.quick ? 'em UMA linha, ' : ''}${how}; ${seen}; se não tem o que dizer, fique calado.)`
+}
+
+/** The summary of an open round: the replies as they were written, one per line, or that nobody (else) replied. */
+export function roundSummaryText(room: string, seq: number, replies: ReadonlyArray<{ name: string; body: string }>): string {
+  if (replies.length === 0) return `Rodada !${room}#${seq} fechou: ninguém mais respondeu.`
+  return `Rodada !${room}#${seq} fechou. Respostas (${replies.length}):\n${replies.map((r) => `- ${r.name}: ${r.body}`).join('\n')}`
+}

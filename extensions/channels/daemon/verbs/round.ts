@@ -1,0 +1,43 @@
+// `channels round`: a round of a broadcast I own (an owner's message or poll): how many targets it reached, read, are thinking and
+// replied (n/m), and a page of the targets with their mechanical state; `state` filters it (`not-replied`: who is still missing),
+// `cursor` goes on from the page before, `close` closes the round first. The replies themselves are lines of the channel (`read`).
+import { ROUND_PAGE_MAX, ROUND_STATES, type RoundFilter } from '../../broadcast.ts'
+import { CANAL_PROP, ok, optFlag, optInt, optString, refOf, refuse, resolveChannel, settle, wantString, type VerbDef } from './common.ts'
+
+const FILTERS: readonly string[] = [...ROUND_STATES, 'not-replied']
+
+export const roundVerb: VerbDef = {
+  name: 'round',
+  description: 'In a broadcast you own: the round of your message or poll `seq`. Returns the counters (`targets`, `delivered`, `read`, `thinking`, `replied`: each counts who reached that state or passed it) and a page of the targets with their state (`queued`, `delivered`, `read`, `thinking`, `replied`). `state` filters the page (`not-replied`: who is still missing); `cursor` is the `next` of the page before; `limit` up to 200 (default 50). `close: true` closes the round first (an open round closes by itself 10 min after it opened).',
+  help: 'Mostra a rodada de um broadcast (--state not-replied, --cursor ID, --limit N, --close).',
+  input: {
+    type: 'object',
+    properties: {
+      canal: CANAL_PROP, seq: { type: 'integer' }, state: { type: 'string', enum: FILTERS }, cursor: { type: 'string' },
+      limit: { type: 'integer' }, close: { type: 'boolean' }, closed: { type: 'boolean' },
+    },
+    required: ['canal', 'seq'],
+  },
+  positional: ['canal', 'seq'],
+  async run(deps, caller, args) {
+    const ch = resolveChannel(deps, wantString(args, 'canal'), { closed: optFlag(args, 'closed') })
+    const seq = optInt(args, 'seq')
+    if (seq === undefined) refuse('bad-request', 'seq: o número da mensagem ou da enquete')
+    const state = optString(args, 'state')
+    if (state !== undefined && !FILTERS.includes(state)) refuse('bad-request', `state: um de ${FILTERS.join(', ')}`)
+    const limit = optInt(args, 'limit')
+    if (limit !== undefined && (limit < 1 || limit > ROUND_PAGE_MAX)) refuse('bad-request', `limit: de 1 a ${ROUND_PAGE_MAX}`)
+    const cursor = optString(args, 'cursor')
+    const done = settle(await deps.channels.round(caller.slotId, ch.id, {
+      seq, ...(state !== undefined ? { state: state as RoundFilter } : {}), ...(cursor !== undefined ? { cursor } : {}), ...(limit !== undefined ? { limit } : {}), ...(optFlag(args, 'close') ? { close: true } : {}),
+    }))
+    const r = done.round
+    const c = r.counts
+    const head = `Rodada !${ch.name}#${seq} ${done.open ? `aberta (fecha ${r.closesAt})` : `fechada (${r.closed?.by})`}: ${c.replied}/${c.targets} responderam, ${c.read} leram, ${c.delivered} receberam.`
+    const rows = done.page.items.map((m) => `${m.name} (${m.id}): ${m.state}`).join('\n')
+    return ok(`${head}${rows ? `\n${rows}` : ''}${done.page.next ? `\n(mais: cursor ${done.page.next})` : ''}`, {
+      channel: refOf(ch), seq, open: done.open, kind: r.kind, mode: r.mode, ...(r.quick ? { quick: true } : {}), closesAt: r.closesAt,
+      ...(r.closed ? { closed: r.closed } : {}), counts: c, items: done.page.items, total: done.page.total, ...(done.page.next ? { next: done.page.next } : {}),
+    })
+  },
+}
