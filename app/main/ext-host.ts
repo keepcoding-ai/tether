@@ -22,6 +22,7 @@ import { DisposableStore, toDisposable } from '../shared/vscode-lifecycle.ts'
 import type { ExtSurfaces, TetherMain } from './ext-api.ts'
 import { AgentTracker, type MainAgents } from './agents.ts'
 import { type MainNotices, TrayNotices } from './tray-notices.ts'
+import { inertMainDaemon, type MainExtDaemon } from './ext-daemon.ts'
 import { BRAND } from '../shared/brand.ts'
 
 import type { ExtObjects, ExtSettingChange, MainExtensionsList } from '../shared/api.ts'
@@ -60,6 +61,10 @@ export interface MainHostDeps {
   notices?: MainNotices
   /** The agent door's object data as main mirrors it; absent: reads are empty and writes are refused. */
   objects?: MainDoorObjects
+  /** Extension requests and events over main's connection to tetherd; absent: requests reject and nothing is heard. */
+  daemon?: MainExtDaemon
+  /** A system notification (main.ts displayToast); absent in the unit tests (nothing shown). */
+  toast?(ext: string, title: string, body: string): void
 }
 
 /** Main's mirror of the extensions' object data (agent door): one store per extension, fed by tetherd's `object` events. */
@@ -242,6 +247,8 @@ export class MainExtensionHost {
       agents: deps.agents ?? noAgents,
       notices: deps.notices ?? noNotices,
       objects: deps.objects ? deps.objects.apiFor(id) : inertObjects,
+      daemon: deps.daemon ? deps.daemon.apiFor(id) : inertMainDaemon,
+      toast: (title, body) => { deps.toast?.(id, title, body) },
       shell: { trash: path => (deps.trash ? deps.trash(path) : Promise.reject(new Error('lixeira indisponível'))) },
       log: msg => deps.log(`[${id}] ${msg}`),
     }
