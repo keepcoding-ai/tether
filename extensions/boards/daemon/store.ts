@@ -26,7 +26,7 @@ export interface StoreOptions {
 }
 
 export interface BrokenBoard { id: string; file: string; reason: string }
-export interface CreateInput { name: string; view?: BoardRecord['view']; filter?: Filter }
+export interface CreateInput { name: string; view?: BoardRecord['view']; filter?: Filter; pinDesk?: string }
 /** `pinDesk` null: take the field away. */
 export interface SetInput { name?: string; view?: BoardRecord['view']; filter?: Filter; grp?: BoardRecord['grp']; fold?: BoardRecord['fold']; pinDesk?: string | null }
 /** `board` absent: it is gone. */
@@ -114,7 +114,7 @@ export function openBoardsStore(opts: StoreOptions): BoardsStore {
       await ready
       const id = freeId()
       const at = now().toISOString()
-      const board: BoardRecord = { version: 1, id, name: input.name, view: input.view ?? 'kanban', filter: input.filter ?? defaultFilter(), created: at, updated: at, rev: 1 }
+      const board: BoardRecord = { version: 1, id, name: input.name, view: input.view ?? 'kanban', filter: input.filter ?? defaultFilter(), ...(input.pinDesk ? { pinDesk: input.pinDesk } : {}), created: at, updated: at, rev: 1 }
       await write(board)
       boards.set(id, board)
       tell(id, board)

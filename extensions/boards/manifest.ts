@@ -4,6 +4,8 @@
 import type { ExtensionManifest, PaneTypeContribution } from '../types.ts'
 
 export const EXT_ID = 'boards'
+/** The namespace of the agents' verbs: MCP `mcp__tether__boards_<name>`, CLI `tether boards <name>`. */
+export const VERB_NS = 'boards'
 
 /** The board's own pane: id `board:<id>` (another place of the same board: `board:<id>@<place>`). Saved in layout.json: the names never change. */
 export const BOARD_PREFIX = 'board:'

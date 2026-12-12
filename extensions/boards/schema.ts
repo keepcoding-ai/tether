@@ -70,7 +70,7 @@ export type BoardRecord = z.output<typeof Board>
 const Id = z.string().regex(BOARD_ID_RE, 'id de quadro, como b_ab12cd3')
 
 export const ARGS = {
-  create: z.object({ name: Name, filter: FilterSchema.optional(), view: z.enum(VIEWS).optional() }).strict(),
+  create: z.object({ name: Name, filter: FilterSchema.optional(), view: z.enum(VIEWS).optional(), pinDesk: DeskId.optional() }).strict(),
   list: z.object({}).strict(),
   read: z.object({ id: Id }).strict(),
   set: z.object({ id: Id, name: Name.optional(), view: z.enum(VIEWS).optional(), filter: FilterSchema.optional(), grp: z.enum(GROUPS).optional(), fold: Fold.optional(), pinDesk: DeskId.nullable().optional() }).strict(),
@@ -121,4 +121,29 @@ export function readArgs<N extends ArgsName>(name: N, raw: unknown): ArgsOf<N> {
   const r = schema.safeParse(raw ?? {})
   if (r.success) return r.data as ArgsOf<N>
   throw new BoardError('bad-arg', `${name}: ${problems(r.error, raw ?? {})}. Argumentos de ${name}: ${Object.keys(ARGS[name].shape).join(', ') || 'nenhum'}.`)
+}
+
+// ---- the verbs of the agents --------------------------------------------------------------------
+// The same record and the same operations (daemon/ops.ts) as the screen's requests; only the way of saying it changes: `group`
+// is the record's `grp`, and `desk` is its `pinDesk` ("" takes the pin away, as `owner: ""` does in the issues). The sorting of the
+// columns and the folded groups are of the screen (no argument here).
+
+/** The id of a board as an agent says it: the id, or its `tether://board/<id>` link (the verb takes the id out of it). */
+const Ref = z.string().min(1)
+
+export const VERB_ARGS = {
+  create: z.object({ name: Name, filter: FilterSchema.optional(), view: z.enum(VIEWS).optional(), desk: DeskId.optional() }).strict(),
+  list: z.object({}).strict(),
+  read: z.object({ board: Ref }).strict(),
+  set: z.object({ board: Ref, name: Name.optional(), view: z.enum(VIEWS).optional(), filter: FilterSchema.optional(), group: z.enum(GROUPS).optional(), desk: z.string().max(200).optional() }).strict(),
+} as const
+export type VerbArgsName = keyof typeof VERB_ARGS
+export type VerbArgsOf<N extends VerbArgsName> = z.infer<(typeof VERB_ARGS)[N]>
+
+/** The arguments of a verb, or `bad-arg` in words. */
+export function readVerbArgs<N extends VerbArgsName>(name: N, raw: unknown): VerbArgsOf<N> {
+  const schema: z.ZodTypeAny = VERB_ARGS[name]
+  const r = schema.safeParse(raw ?? {})
+  if (r.success) return r.data as VerbArgsOf<N>
+  throw new BoardError('bad-arg', `${name}: ${problems(r.error, raw ?? {})}. Argumentos de ${name}: ${Object.keys(VERB_ARGS[name].shape).join(', ') || 'nenhum'}.`)
 }
