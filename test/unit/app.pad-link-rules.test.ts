@@ -1,7 +1,7 @@
 // Which pad and owner a `tether focus <file> --pad` link opens in (app/renderer/pad-link-rules.ts).
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { PAD_OF_SCOPE, planPadLink, planPaneLink, signsQuietLink, type PadLinkWorld } from '../../app/renderer/pad-link-rules.ts'
+import { PAD_OF_SCOPE, padOwnerDesk, planPadLink, planPaneLink, signsQuietLink, type PadLinkWorld } from '../../app/renderer/pad-link-rules.ts'
 
 const world: PadLinkWorld = {
   deskOf: id => ({ aaaa1111: 'desk-1', bbbb2222: 'desk-2' } as Record<string, string>)[id],
@@ -57,4 +57,13 @@ describe('planPadLink', () => {
     assert.deepEqual(planPadLink({ scope: 'desk', slot: 'bbbb2222' }, world), { ok: true, padId: PAD_OF_SCOPE.desk, deskId: 'desk-2' })
   })
 
+})
+
+describe('padOwnerDesk (what ui.panes.deskOf answers for a pane of a pad)', () => {
+  test('a desk pad: its desk; a panel pad: the desk of its panel; the global pad: none', () => {
+    assert.equal(padOwnerDesk({ deskId: 'desk-2' }, world.deskOf), 'desk-2')
+    assert.equal(padOwnerDesk({ panelId: 'bbbb2222' }, world.deskOf), 'desk-2')
+    assert.equal(padOwnerDesk({ panelId: 'zzzz9999' }, world.deskOf), undefined, 'a panel no desk holds')
+    assert.equal(padOwnerDesk({}, world.deskOf), undefined)
+  })
 })

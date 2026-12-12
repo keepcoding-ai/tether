@@ -20,6 +20,7 @@ import * as conductorCodex from './conductor-codex/daemon.ts'
 import * as channels from './channels/daemon.ts'
 import * as efforts from './efforts/daemon.ts'
 import * as issues from './issues/daemon.ts'
+import * as boards from './boards/daemon.ts'
 import * as sync from './sync/daemon.ts'
 import * as remote from './remote/daemon.ts'
 import * as regency from './regency/daemon.ts'
@@ -44,6 +45,7 @@ export const extensions: readonly ExtensionEntry<TetherDaemon>[] = [
   { manifest: channels.manifest, activate: channels.activate },
   { manifest: efforts.manifest, activate: efforts.activate },
   { manifest: issues.manifest, activate: issues.activate },
+  { manifest: boards.manifest, activate: boards.activate },
   { manifest: sync.manifest, activate: sync.activate },
   { manifest: remote.manifest, activate: remote.activate },
   { manifest: regency.manifest, activate: regency.activate },

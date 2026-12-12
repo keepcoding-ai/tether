@@ -1,7 +1,7 @@
 // The tether:// link (app/shared/tether-url.ts): build, parse, refuse what is unsafe.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { askerOf, channelUrl, isSyncNowUrl, issueUrl, linkBringsWindow, linkManner, noteUrl, parseTetherUrl, SYNC_NOW_URL, tabUrl, tetherUrlInArgv } from '../../app/shared/tether-url.ts'
+import { askerOf, channelUrl, isSyncNowUrl, boardUrl, issueUrl, linkBringsWindow, linkManner, noteUrl, parseTetherUrl, SYNC_NOW_URL, tabUrl, tetherUrlInArgv } from '../../app/shared/tether-url.ts'
 import { SYNC_LINK } from '../../src/cli/sync.ts'
 
 describe('tether:// links', () => {
@@ -149,6 +149,35 @@ describe('tether:// links: front, and what an agent opens quietly', () => {
       assert.equal(linkBringsWindow(issueUrl(id, 'p3', { scope: 'panel', slot: '1a2b3c4d' })), false)
       assert.equal(linkBringsWindow(issueUrl(id, 'p3', undefined, '1a2b3c4d', true)), true)
       assert.equal(linkBringsWindow(issueUrl(id, 'p3')), true)
+    })
+  })
+
+  describe('board links', () => {
+    const id = 'b_ab12cd3'
+    test('boardUrl: the plain address, and the round trip with pad, slot and front', () => {
+      assert.equal(boardUrl(id), 'tether://board/b_ab12cd3')
+      assert.deepEqual(parseTetherUrl(boardUrl(id)), { kind: 'board', id })
+      assert.deepEqual(parseTetherUrl(boardUrl(id, undefined, '1a2b3c4d', true)), { kind: 'board', id, slot: '1a2b3c4d', front: true })
+      assert.deepEqual(parseTetherUrl(boardUrl(id, { scope: 'panel', slot: 'b2' })), { kind: 'board', id, pad: { scope: 'panel', slot: 'b2' } })
+      assert.deepEqual(parseTetherUrl(boardUrl(id, { scope: 'global' }, undefined, true)), { kind: 'board', id, pad: { scope: 'global' }, front: true })
+      assert.equal(boardUrl(id, { scope: 'desk', slot: 'b2' }, 'ignored', true), 'tether://board/b_ab12cd3?pad=desk&slot=b2&front=1')
+    })
+    test('refused: a malformed id, an unknown pad, an unsafe slot, an issue id', () => {
+      for (const bad of ['tether://board/', 'tether://board/12', 'tether://board/B_AB12CD3', 'tether://board/b_ab12cd', 'tether://board/b_ab12cd34', 'tether://board/i_ab12cd3', 'tether://board/b_ab12cd3/x']) {
+        assert.equal(parseTetherUrl(bad), undefined, bad)
+      }
+      assert.equal(parseTetherUrl(`tether://issue/${id}`), undefined, 'an issue link wants an issue id')
+      assert.equal(parseTetherUrl(`tether://board/${id}?pad=gaveta`), undefined)
+      assert.equal(parseTetherUrl(`tether://board/${id}?slot=a/b`), undefined)
+      assert.equal('front' in parseTetherUrl(`tether://board/${id}?front=0`)!, false)
+    })
+    test('who asked, and whether the window comes forward', () => {
+      assert.equal(askerOf(parseTetherUrl(boardUrl(id, undefined, 'a1'))!), 'a1')
+      assert.equal(askerOf(parseTetherUrl(boardUrl(id, { scope: 'panel', slot: 'b2' }))!), 'b2')
+      assert.equal(askerOf(parseTetherUrl(boardUrl(id))!), undefined)
+      assert.equal(linkBringsWindow(boardUrl(id, undefined, '1a2b3c4d')), false)
+      assert.equal(linkBringsWindow(boardUrl(id, undefined, '1a2b3c4d', true)), true)
+      assert.equal(linkBringsWindow(boardUrl(id)), true)
     })
   })
 

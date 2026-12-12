@@ -15,6 +15,7 @@ export type LinkTarget =
   | { kind: 'tether'; url: string }
   | { kind: 'channel'; id: string }
   | { kind: 'issue'; id: string; item?: string }
+  | { kind: 'board'; id: string }
   | { kind: 'ignore' }
 
 const SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/

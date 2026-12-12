@@ -700,7 +700,11 @@ export interface TetherUi {
     reveal(id: string): void
     /** Moves a pane to a queue desk, as the "Mover…" dialog does; false when refused (unknown pane or desk, same desk, the add failed). */
     moveToDesk(paneId: string, deskId: string): boolean
-    /** The queue desk (or system desk) a pane is in; undefined for a pane in the drawer, in a pad, or unknown. */
+    /**
+     * The desk a pane is in: a queue desk, a system desk or the drawer's own desk. A pane of a frames pad answers with the desk
+     * that owns the pad (a desk pad's, or the desk of a panel pad's panel), the same as the daemon's desk map. undefined for a
+     * pane of the global pad (it has no desk) and for an unknown pane.
+     */
     deskOf(paneId: string): string | undefined
     /**
      * Adds a pane to a desk WITHOUT switching to it or taking the keyboard: a queue desk (awake or not), or a system desk

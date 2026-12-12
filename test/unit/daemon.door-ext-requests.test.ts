@@ -87,6 +87,27 @@ describe('agent door extension requests (N1d)', () => {
     again.dispose()
   })
 
+  test('a closed connection is heard with the number ctx.conn carried; a throwing listener does not stop the others; disposing stops it', async () => {
+    const second = await Recorder.connect(daemon.pipe)
+    const store = new DisposableStore()
+    const heard: number[] = []
+    const api = door.apiFor('probe', store)
+    api.requests.handle('whoami', (_a, ctx) => ctx.conn)
+    api.requests.onConnClosed(() => { throw new Error('ouvinte quebrou') })
+    api.requests.onConnClosed((c) => heard.push(c))
+    const conn = (await second.client.request({ t: 'ext-request', ext: 'probe', name: 'whoami' })).result as number
+    assert.equal(typeof conn, 'number')
+    second.close()
+    await waitUntil(() => heard.length === 1, 5_000, 'conn closed heard')
+    assert.deepEqual(heard, [conn])
+    assert.ok(logs.some((m) => /ouvinte quebrou/.test(m)))
+    store.dispose()
+    const third = await Recorder.connect(daemon.pipe)
+    third.close()
+    await new Promise((r) => setTimeout(r, 50))
+    assert.equal(heard.length, 1, 'disposed with the extension')
+  })
+
   test('events.emit reaches every client as ext-event with the ext the core set; a disposed extension emits nothing', async () => {
     const second = await Recorder.connect(daemon.pipe)
     try {

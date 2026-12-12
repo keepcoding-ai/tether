@@ -98,7 +98,7 @@ import { goToPill, isInFront, litPill, PanePillRegistry, pillClick, pillTargets,
 import { SystemDeskRegistry, type SystemDeskDescriptor } from './system-desk-rules.ts'
 import { SideBars, type PadMenuOptions } from './sidebars.ts'
 import { otherSide, PadRegistry, panelIdsOfPad, padToggleCommand, SIDE_LABEL } from './sidebar-rules.ts'
-import { planPadLink, planPaneLink, signsQuietLink } from './pad-link-rules.ts'
+import { padOwnerDesk, planPadLink, planPaneLink, signsQuietLink } from './pad-link-rules.ts'
 import { buildFrameTree, closeFrames, hasContent, panesOf, pruneMeta, readFrameMeta, savedFramePanes, type FrameSnapshot, type SavedFramePane, type FrameSource, type PanelFrameMeta, type PanelFrameTree } from './panel-frames.ts'
 import { detailsLabel, detailsOpen, withDetails } from './pane-details.ts'
 import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
@@ -2541,7 +2541,7 @@ function isSpecialDesk(id: string): boolean {
 
 function paneDeskOf(paneId: string): { id: string; color: string; asleep?: boolean } | undefined {
   const pad = framePadOf(paneId)
-  const id = pad ? pad.deskId ?? (pad.panelId ? desks.deskOf(pad.panelId) : undefined) : desks.deskOf(paneId)
+  const id = pad ? padOwnerDesk(pad, desks.deskOf.bind(desks)) : desks.deskOf(paneId)
   return id ? desks.desks.find(d => d.id === id) ?? [...desks.systemDesks, ...desks.drawerDesks].find(d => d.id === id) : undefined
 }
 
@@ -4342,6 +4342,10 @@ async function followTetherLink(url: string, side = false): Promise<void> {
     await followRegisteredLink('issue', link.id, link.item, { ...(link.pad ? { pad: link.pad } : {}), ...(link.slot ? { slot: link.slot } : {}), ...(link.front ? { front: true } : {}) })
     return
   }
+  if (link.kind === 'board') {
+    await followRegisteredLink('board', link.id, undefined, { ...(link.pad ? { pad: link.pad } : {}), ...(link.slot ? { slot: link.slot } : {}), ...(link.front ? { front: true } : {}) })
+    return
+  }
   if (findPanel(link.id)) { revealPane(link.id); drawAttention(link.id); return }
   if (revealSavedFramePane(link.id)) { drawAttention(link.id); return }
   const slot = slots.get(link.id)
@@ -4356,7 +4360,7 @@ async function followTetherLink(url: string, side = false): Promise<void> {
 const AS_TODAY: LinkBirth = { at: 'as-today' }
 
 /** What a kind of target an extension serves is called to the person, and the extension's name, for the dialog of a link whose extension is off. */
-const REGISTERED_KIND_OFF: Record<string, { what: string; extension: string }> = { issue: { what: 'uma issue', extension: 'Issues' } }
+const REGISTERED_KIND_OFF: Record<string, { what: string; extension: string }> = { issue: { what: 'uma issue', extension: 'Issues' }, board: { what: 'um quadro', extension: 'Quadros' } }
 
 /** Who asked for a registered target and how it comes in: the pad, the asking agent, and `front` (the same words as a note's link). */
 interface RegisteredAsk { pad?: { scope: 'panel' | 'desk' | 'global'; slot?: string }; slot?: string; front?: boolean }
@@ -4367,7 +4371,7 @@ interface RegisteredAsk { pad?: { scope: 'panel' | 'desk' | 'global'; slot?: str
  * and a channel's links use (the pad, the asking agent's desk, the quiet sign). With no handler registered (the extension is off)
  * a dialog says so and how to turn it on. A link only opens or focuses; it never runs an act.
  */
-async function followRegisteredLink(kind: 'issue', id: string, item: string | undefined, ask: RegisteredAsk, origin: LinkOrigin = {}): Promise<void> {
+async function followRegisteredLink(kind: 'issue' | 'board', id: string, item: string | undefined, ask: RegisteredAsk, origin: LinkOrigin = {}): Promise<void> {
   const handler = linkKindHandler(kind)
   if (!handler) { const off = REGISTERED_KIND_OFF[kind]!; void askDialog(linkKindOffSituation(off.what, off.extension)); return }
   const spec = handler.pane?.(id)
@@ -5701,6 +5705,7 @@ function openLinkInTab(target: LinkTarget, origin: LinkOrigin): void {
   const registered = registeredKindOf(target)
   // An issue goes through the one door of the kinds an extension serves; an effort stays as it was (its handler opens it, none: plain text).
   if (registered?.kind === 'issue') { void followRegisteredLink('issue', registered.id, registered.item, {}, origin); return }
+  if (registered?.kind === 'board') { void followRegisteredLink('board', registered.id, undefined, {}, origin); return }
   if (registered) { linkKindHandler(registered.kind)?.open(registered.id, origin); return }
   if (target.kind !== 'file') return
   if (target.isDirectory) {
@@ -7490,7 +7495,7 @@ function activateRendererExtensions(): void {
         focus: paneId => focusPane(paneId),
         reveal: paneId => revealPane(paneId),
         moveToDesk: (paneId, deskId) => movePaneToDesk(paneId, deskId),
-        deskOf: paneId => desks.deskOf(paneId),
+        deskOf: paneId => { const pad = framePadOf(paneId); return pad ? padOwnerDesk(pad, id => desks.deskOf(id)) : desks.deskOf(paneId) },
         // A queue desk, or a system desk this extension declares (as systemDesks.addPane); never another extension's.
         openOnDesk: (options, deskId, opts) => {
           const queue = desks.desks.some(d => d.id === deskId)

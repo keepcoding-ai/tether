@@ -62,6 +62,7 @@ class FakeDoor implements DoorSeams {
   requestHandler(): undefined { return undefined }
   decorate(): void {}
   stateChanged(): void {}
+  connClosed(): void {}
   input(slotId: string, _data: string, origin: string): void { if (origin === 'agent') this.log.push(`input ${slotId} paused=${this.paused(slotId)} claimed=${this.held.has(slotId)}`) }
   prepareLaunch(plan: LaunchPlan): { plan: LaunchPlan; revoke(): void } { return { plan, revoke() {} } }
   originFor(): Record<string, never> { return {} }

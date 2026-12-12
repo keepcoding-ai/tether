@@ -37,6 +37,14 @@ export function planPaneLink(f: { open: boolean; inWantedPad: boolean; pad: bool
   return f.behindDesk ? 'born-behind' : 'born-here'
 }
 
+/**
+ * The desk a pane of a frames pad belongs to, the same answer the daemon's desk map gives (door/desk-map.ts padPanesOf): a desk
+ * pad's panes to that desk; a panel pad's to the desk of its panel (`deskOf`); the global pad has no owner (undefined).
+ */
+export function padOwnerDesk(pad: { deskId?: string; panelId?: string }, deskOf: (paneId: string) => string | undefined): string | undefined {
+  return pad.deskId ?? (pad.panelId !== undefined ? deskOf(pad.panelId) : undefined)
+}
+
 /** Whether the quiet sign (the tab's pulse and seal) is raised: an agent's quiet link left something it did not bring forward. */
 export function signsQuietLink(step: PaneLinkStep, quiet: boolean): boolean {
   return quiet && step !== 'born-here'
