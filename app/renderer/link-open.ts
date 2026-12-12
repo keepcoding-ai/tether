@@ -24,6 +24,8 @@ export interface LinkOrigin {
   how?: LinkHow
   /** A plain click on text rendered to be read: an address then opens the way the person starred (link-menu-rules.ts plainClickOf). */
   plain?: boolean
+  /** The link is in a note: its file opens in the note's own group, in a pad too (a terminal's link from a pad goes to the Foco de Mesa instead; see `fileReferenceOf`). */
+  fromNote?: true
   /** The link is in text rendered to be read, where a plain click opens it: its menu then draws the plain click's star (link-element.ts). */
   plainOpens?: boolean
   /**
@@ -38,6 +40,17 @@ export const howOf = (origin: LinkOrigin): LinkHow => origin.how ?? (origin.peek
 
 /** Whether the peek modifier is down: Alt (Option on macOS), alone (Ctrl or Cmd with it is the follow gesture). */
 export const isPeekModifier = (ev: MouseEvent | KeyboardEvent): boolean => ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey
+
+/**
+ * The pane whose tab group receives the file a link opens: the pane the link was clicked in, so the tab is born beside it where the
+ * person is looking. A terminal in a pad is the exception (its files go to the Foco de Mesa, the reference dropped); a note in a pad
+ * keeps it, the pad is where the note and the person are. Pure (unit-tested in test/unit/app.note-link-origin.test.ts).
+ */
+export function fileReferenceOf(origin: Pick<LinkOrigin, 'slotId' | 'fromNote'>, slotInPad: boolean): string | undefined {
+  const slotId = origin.slotId
+  if (!slotId) return undefined
+  return slotInPad && origin.fromNote !== true ? undefined : slotId
+}
 
 type LinkHandler = (target: LinkTarget, origin: LinkOrigin) => void
 

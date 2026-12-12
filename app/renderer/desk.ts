@@ -163,6 +163,21 @@ export function boardAct(dockId: string, groupId: string, act: BoardAct): boolea
 }
 
 /**
+ * Opens the board (the group's card) that holds a pane, when it is collapsed: a tab that was asked to be seen must not sit in a
+ * strip. False when the pane is in no desk's frame. A pane in a pad has no collapsed board, so nothing changes there.
+ */
+export function unfoldPane(panelId: string): boolean {
+  for (const desk of liveDesks) {
+    const frame = desk.frameOf(panelId)
+    const panel = frame?.dock.getPanel(panelId)
+    if (!frame || !panel) continue
+    desk.boards.setCollapsed(frame.id, panel.group.id, false)
+    return true
+  }
+  return false
+}
+
+/**
  * The view of group `groupId` in the frame whose dockview is `dockId` (a strip knows both): tabs or an accordion
  * (group-views.ts). Found by a walk of the live desks' frames, on a gesture only. `view` undefined only reads it.
  */

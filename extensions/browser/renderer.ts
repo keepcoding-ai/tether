@@ -49,7 +49,7 @@ import { hostVisible } from '../../app/shared/surface-panel-rules.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { ControlView } from './control.ts'
 import { ASK_NOTE_MAX, helpLine } from './control-rules.ts'
-import { type AskCard, QUICKVIEW_TITLE, type TabNotice, type TabView, barOpensQuickview, tabFacts, tabView } from './bar-rules.ts'
+import { type AskCard, type TabNotice, type TabView, barOpensQuickview, tabFacts, tabView } from './bar-rules.ts'
 import type { BrowserChannels } from './ipc.ts'
 import { LOCAL_NETWORK_SITUATION, localNetworkDialog, type LocalNetworkAsk } from './local-network-rules.ts'
 import { FILE_FOLDER_SITUATION, fileFolderDialog, type FileFolderAsk } from './file-folder-rules.ts'
@@ -776,7 +776,6 @@ export function activate(ui: TetherUi): IDisposable[] {
     private readonly ownerToggle = el('span', 'br-web-owner-toggle')
     private readonly addrEl = el('div', 'br-web-addr')
     private readonly infoBtn = el('button', 'br-web-info')
-    private readonly expandBtn = el('button', 'br-web-expand')
     private readonly urlEl = el('span', 'br-web-url')
     /** The address the person types (shown in place of `urlEl` while she edits; only on a tab she holds). */
     private readonly urlInput = el('input', 'br-web-url-input')
@@ -893,18 +892,12 @@ export function activate(ui: TetherUi): IDisposable[] {
         openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? wholeTabMenu(this.paneId, () => this.barEntries()), opener, barMenu('bar')),
       })
       this.actionBar.element.classList.add('br-web-actions')
-      this.expandBtn.type = 'button'
-      this.expandBtn.dataset.role = 'quickview'
-      this.expandBtn.title = QUICKVIEW_TITLE
-      this.expandBtn.setAttribute('aria-label', QUICKVIEW_TITLE)
-      this.expandBtn.append(icon('arrows-out'))
-      this.expandBtn.addEventListener('click', ev => { ev.stopPropagation(); this.openQuickview({ gesture: 'button', onControl: true, inAddress: false }) })
-      // A double click on the bar's background does the same (one click there does nothing, as before).
+      // The ⤢ lives in the pane's header (peek-header-rules.ts), like every tab's; a double click on the bar's background does the same (one click there does nothing, as before).
       this.bar.addEventListener('dblclick', ev => {
         const t = ev.target instanceof Element ? ev.target : null
-        this.openQuickview({ gesture: 'dblclick', onControl: !!t?.closest('button, input, a'), inAddress: !!t?.closest('.br-web-addr') })
+        this.openQuickview({ onControl: !!t?.closest('button, input, a'), inAddress: !!t?.closest('.br-web-addr') })
       })
-      this.bar.append(this.navEl, this.ownerEl, this.addrEl, this.actionBar.element, this.expandBtn)
+      this.bar.append(this.navEl, this.ownerEl, this.addrEl, this.actionBar.element)
       this.popEl.hidden = true
       this.popEl.setAttribute('role', 'dialog')
       this.popEl.setAttribute('aria-label', TAB_INFO_TITLE)
@@ -956,7 +949,7 @@ export function activate(ui: TetherUi): IDisposable[] {
 
     /** The bar's actions: the tab menu, with the pins of the bar's state (bar-rules.ts). */
     /** The tab, alive and unreloaded, in the quick view's large card (the core lends the pane whole, even in view); inside the card it opens nothing. */
-    private openQuickview(g: { gesture: 'button' | 'dblclick'; onControl: boolean; inAddress: boolean }): void {
+    private openQuickview(g: { onControl: boolean; inAddress: boolean }): void {
       if (!this.paneId || !barOpensQuickview({ ...g, inCard: this.bar.closest('.peek-pane') !== null })) return
       ui.panes.peekPane(this.paneId, { lendVisible: true })
     }

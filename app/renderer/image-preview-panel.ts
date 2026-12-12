@@ -36,14 +36,9 @@ export interface ImagePreviewHost {
   /** The pane got the keyboard: it becomes the active pane. */
   activate(panel: ImagePreviewPanel): void
   onTabMenu(id: string, x: number, y: number): void
-  /** The ⤢ of the strip: the pane in the quick view's large card, as the browser tab's ⤢ does. */
-  peek(id: string): void
   /** The "⋮" of the strip's action bar: `own` (the bar's rows) then the pane's menu, or the `rows` of a pinned group; on the bar's surface, without the strip of pins. */
   onBarMenu(id: string, x: number, y: number, opener: HTMLElement, own: ContextMenuEntry[], rows?: ContextMenuRow[]): void
 }
-
-/** The ⤢ tooltip, the same words as the browser tab's. */
-const PREVIEW_QUICKVIEW_TITLE = 'Visualizar esta guia grande (Esc fecha)'
 
 /** The surface of the strip's action bar (the extension's name for it). */
 export const IMAGE_PREVIEW_SURFACE = 'ext:note:image-preview'
@@ -118,10 +113,7 @@ export class ImagePreviewPanel implements IContentRenderer, PreviewPane {
       actions: { 'note.image-zoom-out': 'zoom-out', 'note.image-zoom-in': 'zoom-in', 'note.image-fit': 'fit', 'note.image-actual': 'actual', 'note.image-source': 'source', 'note.image-reload': 'reload' },
       openMenu: (x, y, opener, rows) => { if (this.api) this.host.onBarMenu(this.api.id, x, y, opener, this.barEntries(), rows) },
     })
-    const expand = document.createElement('button'); expand.type = 'button'; expand.className = 'pv-expand'; expand.dataset.role = 'quickview'
-    expand.title = PREVIEW_QUICKVIEW_TITLE; expand.setAttribute('aria-label', PREVIEW_QUICKVIEW_TITLE); expand.append(icon('arrows-out'))
-    expand.addEventListener('click', ev => { ev.stopPropagation(); if (this.api && !this.element.closest('.peek-pane')) this.host.peek(this.api.id) })
-    strip.append(kind, this.nameEl, spacer, this.bar.element, expand)
+    strip.append(kind, this.nameEl, spacer, this.bar.element)
     this.strip = strip
 
     this.stage = document.createElement('div'); this.stage.className = 'ip-stage'

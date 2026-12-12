@@ -51,6 +51,7 @@ import {
   quickEscCloses, screenFoot, screenMenuPlan, screenOpenButton, screenOpenPlan, type Box, type PaneCardFacts, type PeekMenuItem, type PeekOpenButton, type PeekTop, type QuickEscPlace,
 } from './peek-rules.ts'
 import { lentNoticeElement, type ShellLoan } from './pane-shell.ts'
+import { escInContentCloses } from './peek-header-rules.ts'
 import {
   NO_OFFSET, clampOffset, dragAllowed, dragStarted, escWord, quickBox, quickEscAction, shownSize, sizeButton, sizeOnShow, toggledSize,
   type Offset, type QuickAbilities, type QuickFrame, type QuickSize,
@@ -498,7 +499,7 @@ export class PeekCard {
       if (this.opener) this.returnTo = this.opener
     }
     // Another pane in the card: back in its place (a drag never carries over); a large card stays large, a new opening is docked.
-    this.contentEsc = opts.lendVisible === true
+    this.contentEsc = escInContentCloses(opts.lendVisible === true, this.host.paneFacts(paneId)?.typeId)
     const size = sizeOnShow(this.size, opening)
     this.resetPlace()
     this.size = size

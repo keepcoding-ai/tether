@@ -27,6 +27,7 @@ import type { ContextMenuEntry, ContextMenuItem, ContextMenuRow } from './ext-ap
 import { icon, type IconName } from './icons.ts'
 import { detailsLabel, detailsOpen } from './pane-details.ts'
 import { shortcutHint } from './shortcuts.ts'
+import { PEEK_HEADER_ICON, PEEK_HEADER_ID, PEEK_HEADER_LABEL, PEEK_HEADER_TIP } from './peek-header-rules.ts'
 import { PAD_TAB_MIN, padPinsRoom, padTabsPlan, type PadTabsPlan } from './pad-tabs-rules.ts'
 import { aloneTab, fitTabs, hiddenTabs, pickIndex, touchTab } from './tab-strip-rules.ts'
 import { boardViewOf, onBoardChange } from './boards.ts'
@@ -60,6 +61,8 @@ export interface TabStripHost {
   canPreview(id: string): boolean
   /** The button: the pane's markdown preview to its side (VS Code's editor-title button). */
   previewSide(id: string): void
+  /** The ⤢ "Espiar" of every pane's header (peek-header-rules.ts): whether the pane gets one, and what it does. Absent = none. */
+  peek?: { offered(id: string): boolean; open(id: string): void; hint?: string }
   /** The strip is the bar of a pad that holds panes: see the head of this file. */
   pad?: PadBarHost
   /** The board's pins (collapse, maximize): a desk's or the drawer's strip; never with `pad`. */
@@ -244,7 +247,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
       moreLabel: PANE_MENU_LABEL,
       // In a pad the "⋯" is the pad's too: the same pair, rule before it included, as every pad's bar (styles.css .pad-more).
       moreClass: host.pad ? 'tab-act pad-more' : 'tab-act',
-      actions: { 'note.open-preview-side': 'md-preview-side', 'pane.details': 'status-bar' },
+      actions: { 'note.open-preview-side': 'md-preview-side', 'pane.details': 'status-bar', [PEEK_HEADER_ID]: 'peek' },
       ...(this.boardCollapse && this.boardMax && this.boardSep ? { beforeMore: [this.boardSep, this.boardCollapse, this.boardMax] } : {}),
       openMenu: (x, y, opener, rows) => {
         const id = this.activeId()
@@ -298,10 +301,12 @@ export class TabStripActions implements IHeaderActionsRenderer {
     const own: ContextMenuEntry[] = []
     if (id && this.host.canPreview(id)) own.push({ id: PREVIEW_SIDE_ID, icon: 'square-split-horizontal', label: PREVIEW_SIDE_LABEL, pin: 'icon', run: () => this.host.previewSide(id) })
     if (id) own.push({ id: DETAILS_ID, icon: 'rows', label: detailsLabel(open), hint: shortcutHint('pane.details'), checked: open, pin: 'icon', run: () => this.host.toggleDetails(id) })
+    const peek = this.host.peek
+    if (id && peek?.offered(id)) own.push({ id: PEEK_HEADER_ID, icon: PEEK_HEADER_ICON, label: PEEK_HEADER_LABEL, tip: PEEK_HEADER_TIP, ...(peek.hint ? { hint: peek.hint } : {}), pin: 'icon', run: () => peek.open(id) })
     if (!id) return own
     // A pad's bar: the pad's own group after the pane's rows, pinned by the app (the row's `pin`); it says which pad this is.
     const group = this.host.pad?.group()
-    return [...own, 'sep', ...withoutRows(this.host.paneEntries(id), new Set([PREVIEW_SIDE_ID, DETAILS_ID])), ...(group ? ['sep' as const, group] : [])]
+    return [...own, 'sep', ...withoutRows(this.host.paneEntries(id), new Set([PREVIEW_SIDE_ID, DETAILS_ID, PEEK_HEADER_ID])), ...(group ? ['sep' as const, group] : [])]
   }
 
   init(params: IGroupHeaderProps): void {
@@ -428,7 +433,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
     const p = this.group?.activePanel
     this.element.hidden = !p
     // The bar changes with the pane (its preview button), the status bar's state, and the pane's menu rows.
-    const key = `${p?.id ?? ''}|${p && this.host.canPreview(p.id)}|${detailsOpen(p?.params)}`
+    const key = `${p?.id ?? ''}|${p && this.host.canPreview(p.id)}|${p && this.host.peek?.offered(p.id)}|${detailsOpen(p?.params)}`
     if (key !== this.barKey) { this.barKey = key; this.bar.refresh() }
   }
 
