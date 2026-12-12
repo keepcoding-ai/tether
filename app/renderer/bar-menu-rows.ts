@@ -4,27 +4,33 @@
 //
 // The "⋮" of a strip (note strip, HTML preview, image preview): the bar's own rows, then the tab menu's. A tab-menu row with
 // the id of a bar row is the same action (one id, one icon, one label): it is shown once, in the bar's place. The tab
-// menu's rows come without their pins (the strip's preset is its own rows'; the tab's rows show in the bar once pinned),
-// the same rule as the header's bar (tab-strip.ts).
+// menu's rows come without their pins (they show in the bar once the person pins them), but for Espiar: every tab's bar
+// shows it pinned by default, as the header's bar does (tab-strip.ts). A written pin list wins over any preset.
 import { presetPins, stateFor, type MenuStateDocInput, type Pin } from '../shared/actions/index.ts'
 import type { ContextMenuEntry, ContextMenuItem } from './ext-api.ts'
+import { PEEK_ID } from './tab-menu-basics.ts'
 import { menuTree, type MenuTreeOps, type TreeStripPin } from './menu-tree.ts'
 
-/** The rows without the ones in `ids` (submenus too), and without their pins. */
-export function withoutRows(rows: readonly ContextMenuEntry[], ids: ReadonlySet<string>): ContextMenuEntry[] {
+/** The rows without the ones in `ids` (submenus too), and without their pins but the ones of `keepPin`. */
+export function withoutRows(rows: readonly ContextMenuEntry[], ids: ReadonlySet<string>, keepPin: ReadonlySet<string> = NONE): ContextMenuEntry[] {
   return rows.flatMap((e): ContextMenuEntry[] => {
     if (e === 'sep') return [e]
     if (e.id !== undefined && ids.has(e.id)) return []
-    const { pin: _pin, ...rest } = e
-    return [e.children ? { ...rest, children: withoutRows(e.children.filter((c): c is ContextMenuEntry => typeof c === 'string' || !('heading' in c)), ids) } : rest]
+    const { pin: _pin, ...unpinned } = e
+    const rest = e.id !== undefined && keepPin.has(e.id) ? e : unpinned
+    return [e.children ? { ...rest, children: withoutRows(e.children.filter((c): c is ContextMenuEntry => typeof c === 'string' || !('heading' in c)), ids, keepPin) } : rest]
   })
 }
+
+const NONE: ReadonlySet<string> = new Set()
+/** The tab rows whose own pin the strips keep as their preset. */
+const TAB_PRESET: ReadonlySet<string> = new Set([PEEK_ID])
 
 /** The rows of a strip's bar and of its "⋮": `own`, then the tab menu's rows (see the head of this file). */
 export function barMenuRows(own: ContextMenuEntry[], tab: readonly ContextMenuEntry[]): ContextMenuEntry[] {
   if (tab.length === 0) return own
   const ids = new Set(own.flatMap(e => (typeof e === 'string' || e.id === undefined ? [] : [e.id])))
-  return [...own, 'sep', ...withoutRows(tab, ids)]
+  return [...own, 'sep', ...withoutRows(tab, ids, TAB_PRESET)]
 }
 
 /** The bar reads only the strip of the tree: the rows the tree adds itself are never drawn here. */

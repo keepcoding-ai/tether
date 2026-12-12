@@ -16,6 +16,7 @@ const TAB_ROWS: ContextMenuEntry[] = [
   { id: 'tab.emblem', icon: 'tag', label: 'Emblema…', run },
   { id: 'tab.peek', icon: 'eye', label: 'Espiar', pin: 'icon', run },
   { id: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run },
+  { id: 'pane.copy-link', icon: 'link', label: 'Copiar link', pin: 'icon', run },
   'sep',
   { id: 'tab.close', icon: 'x', label: 'Fechar nota', pin: 'primary', run },
 ]
@@ -47,12 +48,21 @@ test('a note: the "⋮" lists the very rows the bar resolves its pins against', 
   assert.ok(menu.all.some(e => label(e) === 'Renomear…'), 'the tab menu\'s rows are in the "⋮"')
 })
 
-test('with nothing written, the bar shows only its own preset: the tab rows come without their pins', async () => {
+test('with nothing written, the note\'s bar shows its own preset and Espiar; Link and the close stay in the menu', async () => {
   rig.disk.set(rig.path, '# título\n\ntexto')
   await rig.note()
   const entries = liveBarList().at(-1)!.entries() as ContextMenuEntry[]
   const pins = ids(barStrip(entries, { version: 1 }, NOTE_STRIP_SURFACE).strip)
-  assert.ok(!pins.includes('tab.peek') && !pins.includes('tab.close'), `own preset only: ${pins.join(', ')}`)
+  assert.ok(pins.includes('tab.peek'), `Espiar comes pinned: ${pins.join(', ')}`)
+  assert.ok(pins.includes('note.strip-language'), `the strip's own preset stays: ${pins.join(', ')}`)
+  assert.ok(!pins.includes('pane.copy-link') && !pins.includes('tab.close'), `Link and the close are not pinned: ${pins.join(', ')}`)
+})
+
+test('a written pin list wins over the preset: Espiar left out stays out', async () => {
+  rig.disk.set(rig.path, '# título\n\ntexto')
+  await rig.note()
+  const entries = liveBarList().at(-1)!.entries() as ContextMenuEntry[]
+  assert.deepEqual(ids(barStrip(entries, written(NOTE_STRIP_SURFACE, ['pane.rename']), NOTE_STRIP_SURFACE).strip), ['pane.rename'])
 })
 
 test('any bar built on barMenuRows draws any pinned tab row (the previews\' strips)', () => {
@@ -60,7 +70,7 @@ test('any bar built on barMenuRows draws any pinned tab row (the previews\' stri
   const rows = barMenuRows(own, TAB_ROWS)
   const surface = 'ext:note:html-preview'
   assert.deepEqual(ids(barStrip(rows, written(surface, ['pane.rename', 'tab.emblem', 'pane.move']), surface).strip).sort(), ['pane.move', 'pane.rename', 'tab.emblem'])
-  assert.deepEqual(ids(barStrip(rows, { version: 1 }, surface).strip), ['note.html-reload'])
+  assert.deepEqual(ids(barStrip(rows, { version: 1 }, surface).strip).sort(), ['note.html-reload', 'tab.peek'], 'the preview\'s own preset and Espiar')
 })
 
 test('the strips of the note, the HTML preview and the image preview read their bar and their "⋮" from barMenuRows', () => {
