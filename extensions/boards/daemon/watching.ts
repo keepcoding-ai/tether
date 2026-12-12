@@ -3,13 +3,15 @@
 // changed summary against each watched board's filter, in memory: no disk, no timer, no scan of the issues. For that each watched
 // board keeps the ids it shows (built once, from the issues' own memory index, when the watch begins and when its filter
 // changes), so "enters", "moves within" and "leaves" are told apart without asking anybody. The event is
-// `board-issue` { board, id, summary? }: with `summary` the issue is in the board (new or changed), without it, it left.
+// `board-issue` { board, id, summary?, from? }: with `summary` the issue is in the board (new or changed), without it, it left;
+// `from` is the stage it was in for this board before (none: it is new to the board), so a screen that never loaded the card can
+// still keep its stage totals.
 //
 // Watches are counted per connection, because the same board may be open twice in one window; `dropConn` lets all of a
 // connection's watches go.
 import type { IssuesDoor } from '../../issues/daemon.ts'
 import type { IssueEvent, Summary } from '../../issues/schema.ts'
-import { passes, type Filter } from '../filter-rules.ts'
+import { passes, type Filter, type Stage } from '../filter-rules.ts'
 import type { BoardRecord } from '../schema.ts'
 import { scanIds } from './listing.ts'
 
@@ -28,7 +30,7 @@ interface Watched {
   /** conn -> how many panes of it watch the board. */
   conns: Map<number, number>
   /** The ids the board shows; undefined while it is being built. */
-  members: Set<string> | undefined
+  members: Map<string, Stage> | undefined
   /** What changed while the ids were being built, told in order afterwards. */
   pending: IssueEvent[]
   /** A newer build voids an older one. */
@@ -119,8 +121,8 @@ export class Watches {
     const gen = ++w.gen
     w.members = undefined
     w.pending = []
-    let ids: Set<string>
-    try { ids = await scanIds(this.#deps.door, w.filter, this.#deps.now()) } catch (e) { this.#deps.log(`quadros: não consegui montar o que o quadro mostra: ${(e as Error).message}`); ids = new Set() }
+    let ids: Map<string, Stage>
+    try { ids = await scanIds(this.#deps.door, w.filter, this.#deps.now()) } catch (e) { this.#deps.log(`quadros: não consegui montar o que o quadro mostra: ${(e as Error).message}`); ids = new Map() }
     if (w.gen !== gen) return
     w.members = ids
     const pending = w.pending
@@ -138,11 +140,13 @@ export class Watches {
   #apply(board: string, w: Watched, e: IssueEvent): void {
     const members = w.members!
     const s: Summary | undefined = e.summary
+    const from = members.get(e.id)
     if (s && passes(w.filter, s, this.#deps.now())) {
-      members.add(e.id)
-      this.#deps.emit('board-issue', { board, id: e.id, summary: s })
-    } else if (members.delete(e.id)) {
-      this.#deps.emit('board-issue', { board, id: e.id })
+      members.set(e.id, s.stage)
+      this.#deps.emit('board-issue', { board, id: e.id, summary: s, ...(from ? { from } : {}) })
+    } else if (from) {
+      members.delete(e.id)
+      this.#deps.emit('board-issue', { board, id: e.id, from })
     }
   }
 }

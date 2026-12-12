@@ -69,12 +69,12 @@ export async function pageAfter(door: Door, f: Filter, stage: Stage, after: stri
 }
 
 /** Every id the board shows (all its stages). Only ids are kept. */
-export async function scanIds(door: Door, f: Filter, now: number): Promise<Set<string>> {
+export async function scanIds(door: Door, f: Filter, now: number): Promise<Map<string, Stage>> {
   const { query } = pushDown(f, stagesOf(f))
-  const ids = new Set<string>()
+  const ids = new Map<string, Stage>()
   for (let cursor: string | undefined; ;) {
     const page = await door.list({ ...query, limit: PAGE, ...(cursor ? { cursor } : {}) })
-    for (const s of page.issues) if (passes(f, s, now)) ids.add(s.id)
+    for (const s of page.issues) if (passes(f, s, now)) ids.set(s.id, s.stage)
     if (!page.next) break
     cursor = page.next
   }

@@ -3,8 +3,9 @@
 //
 // An event `board-issue` replaces ONE summary: the issue leaves the stage it was in, enters the one it is in now, and the order is
 // the daemon's (updated, newest first; the id breaks a tie). A changed issue is the newest, so it lands at the top. The daemon's
-// `total` counts what is not loaded too, so an event for an issue this pane never loaded cannot say whether it was already counted:
-// the total is then left as it is (it is read again at the next reading, and `more` settles it when the stage runs out).
+// `total` counts what is not loaded too, so the totals follow the stages the event itself names: `from` (the stage the daemon had the
+// issue in for this board, none when it is new to the board) and the stage of its summary; whether the card is loaded only decides
+// whether a card is moved. An old event (no `from`) falls back to the stage of the card when it is loaded.
 import type { Summary } from '../../issues/schema.ts'
 import { passes, wordsOf, type Stage } from '../filter-rules.ts'
 import type { BoardIssueEvent, IssuesAnswer } from './client.ts'
@@ -79,29 +80,33 @@ export class BoardData {
       const at = d.issues.findIndex((x) => x.id === e.id)
       if (at >= 0) { was = stage; old = d.issues[at]; break }
     }
+    const from = e.from ?? was
     if (!s) {
-      if (!was) return undefined
-      const d = this.by.get(was)!
+      const d = from ? this.by.get(from) : undefined
+      if (!d) return undefined
       d.issues = d.issues.filter((x) => x.id !== e.id)
       d.total = Math.max(d.issues.length, d.total - 1)
-      touched.stages.add(was); touched.ids.add(e.id)
+      touched.stages.add(from!); if (was) touched.ids.add(e.id)
       return touched
     }
     if (old && s.updated < old.updated) return undefined // the reading already holds a newer one
     const into = this.by.get(s.stage)
     if (!into) {
       // The issue is now in a stage this board does not list (the daemon would not have sent it): it only leaves.
-      return was ? this.apply({ board: e.board, id: e.id }) : undefined
+      return from ? this.apply({ board: e.board, id: e.id, from }) : undefined
     }
-    if (was && was !== s.stage) {
-      const d = this.by.get(was)!
-      d.issues = d.issues.filter((x) => x.id !== e.id)
-      d.total = Math.max(d.issues.length, d.total - 1)
-      touched.stages.add(was)
+    if (from !== s.stage) {
+      const out = from ? this.by.get(from) : undefined
+      if (out) {
+        out.issues = out.issues.filter((x) => x.id !== e.id)
+        out.total = Math.max(out.issues.length, out.total - 1)
+        touched.stages.add(from!)
+      }
+      into.total++ // it is new here, whether it came from another stage or from outside the board
     }
     if (was === s.stage) into.issues = into.issues.filter((x) => x.id !== e.id)
-    else if (into.total <= into.issues.length) into.total++ // everything is loaded: it is new here, for sure
     into.issues.push(s)
+    into.total = Math.max(into.total, into.issues.length)
     into.issues.sort(byNewest)
     touched.stages.add(s.stage); touched.ids.add(e.id)
     return touched

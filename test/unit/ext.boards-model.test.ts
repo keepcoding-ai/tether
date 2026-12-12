@@ -20,7 +20,7 @@ const answer = (): IssuesAnswer => ({
     { stage: 'presenting', issues: [sum(2, { stage: 'presenting' })], total: 1 },
   ],
 })
-const ev = (s: Summary | undefined, id?: string) => ({ board: 'b_a', id: id ?? s!.id, ...(s ? { summary: s } : {}) })
+const ev = (s: Summary | undefined, id?: string, from?: 'planning' | 'doing' | 'presenting' | 'closed') => ({ board: 'b_a', id: id ?? s!.id, ...(s ? { summary: s } : {}), ...(from ? { from } : {}) })
 
 describe('a reading and the events over it', () => {
   test('the reading sets the stages, the order is newest first with the id as the tie', () => {
@@ -59,13 +59,29 @@ describe('a reading and the events over it', () => {
     assert.deepEqual(idsOf(d, 'doing'), [sum(9).id, sum(3).id, sum(1).id])
   })
 
-  test('an issue new to a fully loaded stage counts; to a stage with more left, the total is not guessed', () => {
+  test('totals follow the stages of the event (from, to), not whether the card is loaded', () => {
+    const d = new BoardData()
+    d.read({ id: 'b_a', rev: 1, stages: [{ stage: 'doing', issues: [sum(1)], total: 5 }, { stage: 'closed', issues: [sum(2, { stage: 'closed' })], total: 5 }] })
+    const at = '2026-12-12T01:00:00.000Z'
+    d.apply(ev(sum(9, { stage: 'closed', updated: at })))
+    assert.equal(d.stage('closed')!.total, 6, 'new to the board, never loaded, more left: it counts')
+    d.apply(ev(sum(8, { stage: 'closed', updated: at }), undefined, 'doing'))
+    assert.equal(d.stage('doing')!.total, 4, 'moved from a stage where it was never loaded: leaves there')
+    assert.equal(d.stage('closed')!.total, 7, 'and enters here')
+    d.apply(ev(sum(7, { stage: 'closed', updated: at }), undefined, 'closed'))
+    assert.equal(d.stage('closed')!.total, 7, 'changed in place, never loaded: the total does not move')
+    d.apply(ev(undefined, 'i_0000006', 'doing'))
+    assert.equal(d.stage('doing')!.total, 3, 'left from a stage it was never loaded in')
+    assert.equal(d.apply(ev(undefined, 'i_0000005')), undefined, 'a leave that says nothing of where it was and is not loaded: nothing')
+  })
+
+  test('an issue new to a fully loaded stage counts; to a stage with more left, it counts too (the daemon said it is new)', () => {
     const d = new BoardData()
     d.read({ id: 'b_a', rev: 1, stages: [{ stage: 'doing', issues: [sum(1)], total: 1 }, { stage: 'closed', issues: [sum(2, { stage: 'closed' })], total: 5 }] })
     d.apply(ev(sum(8, { updated: '2026-12-12T01:00:00.000Z' })))
     assert.equal(d.stage('doing')!.total, 2)
     d.apply(ev(sum(9, { stage: 'closed', updated: '2026-12-12T01:00:00.000Z' })))
-    assert.equal(d.stage('closed')!.total, 5)
+    assert.equal(d.stage('closed')!.total, 6)
   })
 
   test('a stage the board does not list only lets the issue leave', () => {

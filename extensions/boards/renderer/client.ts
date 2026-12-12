@@ -33,8 +33,11 @@ export interface BoardView {
 export interface StagePage { stage: Stage; issues: Summary[]; total: number; next?: string }
 export interface IssuesAnswer { id: string; rev: number; stages: StagePage[] }
 export interface MoreAnswer { id: string; stage: Stage; issues: Summary[]; next?: string }
-/** The event `board-issue`: with `summary` the issue is in the board (new or changed), without it, it left. */
-export interface BoardIssueEvent { board: string; id: string; summary?: Summary }
+/**
+ * The event `board-issue`: with `summary` the issue is in the board (new or changed), without it, it left. `from` is the stage the
+ * daemon had it in for this board before the event (none: it is new to the board).
+ */
+export interface BoardIssueEvent { board: string; id: string; summary?: Summary; from?: Stage }
 export interface SetPatch { name?: string; view?: BoardViewKind; filter?: Filter }
 
 export class BoardRequestError extends Error {
