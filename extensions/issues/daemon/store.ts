@@ -19,7 +19,8 @@ import { mapLimit } from '../../../src/core/limit.ts'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { addDeliverables } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
-import { derivePlan, type ActResult } from '../plan-rules.ts'
+import type { ActResult } from '../plan-rules.ts'
+import { derivePlan } from '../plan-walk.ts'
 import { ISSUE_ID_RE, IssueError, newIssueId, openIssue, summaryOf, type IssueResult, type Stamp, type Who } from '../rules.ts'
 import {
   ActivityEntry, emptyItems, IndexFile, issueFrontMatter, ItemsDoc, readIssue, readStoredJson,

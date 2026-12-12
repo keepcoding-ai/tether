@@ -163,6 +163,7 @@ export function reconcile(old: IssueDocument, fresh: IssueDocument): Reconciled 
     const before = old[section] as { id: string }[]
     const byId = new Map(before.map((item, i) => [item.id, i]))
     const incoming = fresh[section] as { id: string }[]
+    const inIds = new Set(incoming.map((item) => item.id))
     let identical = before.length === incoming.length
     const out = incoming.map((item, i) => {
       const was = byId.get(item.id)
@@ -176,7 +177,7 @@ export function reconcile(old: IssueDocument, fresh: IssueDocument): Reconciled 
       ids.push(item.id)
       return item
     })
-    for (const gone of before) if (!incoming.some((item) => item.id === gone.id)) { ids.push(gone.id); identical = false }
+    for (const gone of before) if (!inIds.has(gone.id)) { ids.push(gone.id); identical = false }
     lists[section] = (identical ? old[section] : out) as never
   }
   const summary = !sameData(old.summary, fresh.summary)

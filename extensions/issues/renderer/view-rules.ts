@@ -3,9 +3,10 @@
 // what order, the header's line, the properties, the counts and every text, in Portuguese. Delivery 1 only: no channel,
 // attachments, workflow or suspension here.
 //
-// The renderer must not load zod, so nothing here imports plan-rules.ts or schema.ts at run time (types only). `derivePlanView`
-// is the same walk as the daemon's `derivePlan`, kept equal by a test that runs both on the same plans.
+// The renderer must not load zod, so nothing here imports schema.ts at run time (types only); the plan's walk is plan-walk.ts,
+// the same one the daemon reads.
 import { USER } from '../rules.ts'
+import { derivePlan, PLAN_STATE_NAME, type PlanView } from '../plan-walk.ts'
 import type { Deliverable, DeliverableState, IssueDocument, PlanCounts, PlanItem, PlanState, Question, Stage, Summary, Yours } from '../schema.ts'
 
 // ---- words -----------------------------------------------------------------------------------
@@ -16,7 +17,6 @@ export const STAGE_NAME: Record<Stage, string> = { planning: 'planejando', doing
 export const STAGE_TIP: Record<Stage, string> = {
   planning: 'ainda se decide o que fazer', doing: 'tem algo sendo feito', presenting: 'nada sendo feito: está na mão de quem recebe', closed: 'acabou',
 }
-export const PLAN_STATE_NAME: Record<PlanState, string> = { planned: 'a fazer', doing: 'fazendo', blocked: 'travado', done: 'feito', parked: 'parado' }
 export const DELIVERABLE_STATE_NAME: Record<DeliverableState, string> = { planned: 'por entregar', delivered: 'entregue', approved: 'aprovado', returned: 'devolvido', parked: 'parado' }
 
 export const SECTION_TITLE = { needs: 'precisa de você', deliv: 'entregáveis', plan: 'plano', yours: 'seus' } as const
@@ -24,59 +24,6 @@ export type SectionKey = keyof typeof SECTION_TITLE
 
 /** How a person is named: the person herself is "você". */
 export const nameOf = (id: string | undefined, name: string | undefined): string => (id === USER ? 'você' : name || id || '')
-
-// ---- the plan, walked once -------------------------------------------------------------------
-
-export interface PlanNodeView {
-  item: PlanItem
-  depth: number
-  kids: number
-  /** The index after the last item of its branch. */
-  end: number
-  /** What it shows: `parked` for everything inside a parked branch; a group's state is derived from its children. */
-  state: PlanState
-}
-export interface PlanWalk { nodes: PlanNodeView[]; at: Map<string, number>; counts: PlanCounts }
-
-/** Depth, branch, derived states and counts of the whole plan, in one pass (the daemon's `derivePlan`, without what only it needs). */
-export function derivePlanView(plan: readonly PlanItem[]): PlanWalk {
-  const nodes: PlanNodeView[] = []
-  const inner: PlanState[] = []
-  const at = new Map<string, number>()
-  const parents: number[] = []
-  const tallies: { live: number; done: number; doing: boolean; blocked: boolean }[] = []
-  for (const [i, item] of plan.entries()) {
-    const p = item.parent === undefined ? -1 : at.get(item.parent) ?? -1
-    if (nodes[p]) nodes[p]!.kids++
-    nodes.push({ item, depth: nodes[p] ? nodes[p]!.depth + 1 : 1, kids: 0, end: i + 1, state: item.state })
-    inner.push(item.state)
-    parents.push(p)
-    tallies.push({ live: 0, done: 0, doing: false, blocked: false })
-    at.set(item.id, i)
-  }
-  for (let i = nodes.length - 1; i >= 0; i--) {
-    const node = nodes[i]!
-    if (node.kids > 0 && node.item.state !== 'parked') {
-      const t = tallies[i]!
-      inner[i] = t.live === 0 ? 'parked' : t.done === t.live ? 'done' : t.doing ? 'doing' : t.blocked ? 'blocked' : t.done > 0 ? 'doing' : 'planned'
-    }
-    const parent = nodes[parents[i]!]
-    if (!parent) continue
-    parent.end = Math.max(parent.end, node.end)
-    if (inner[i] === 'parked') continue
-    const t = tallies[parents[i]!]!
-    t.live++
-    if (inner[i] === 'done') t.done++
-    else if (inner[i] === 'doing') t.doing = true
-    else if (inner[i] === 'blocked') t.blocked = true
-  }
-  const counts: PlanCounts = { planned: 0, doing: 0, blocked: 0, done: 0, parked: 0 }
-  for (const [i, node] of nodes.entries()) {
-    node.state = nodes[parents[i]!]?.state === 'parked' ? 'parked' : inner[i]!
-    if (node.kids === 0) counts[node.state]++
-  }
-  return { nodes, at, counts }
-}
 
 // ---- the light form --------------------------------------------------------------------------
 
@@ -207,14 +154,14 @@ export function questionRow(q: Question): RowView {
 }
 
 /** A deliverable not delivered yet goes as its milestone goes; a finished milestone is still "fazendo": the delivery is missing. */
-function shownState(d: Deliverable, walk: PlanWalk): DeliverableState | PlanState {
+function shownState(d: Deliverable, walk: PlanView): DeliverableState | PlanState {
   const at = d.state === 'planned' && d.milestone !== undefined ? walk.at.get(d.milestone) : undefined
   if (at === undefined) return d.state
   const state = walk.nodes[at]!.state
   return state === 'done' ? 'doing' : state
 }
 
-export function deliverableRow(d: Deliverable, walk: PlanWalk, toPerson: boolean): RowView {
+export function deliverableRow(d: Deliverable, walk: PlanView, toPerson: boolean): RowView {
   const state = shownState(d, walk)
   const word = state in PLAN_STATE_NAME && d.state === 'planned' ? PLAN_STATE_NAME[state as PlanState] : DELIVERABLE_STATE_NAME[d.state]
   const waiting = d.state === 'delivered'
@@ -263,7 +210,7 @@ const of = (a: number, b: number, one: string, many: string): string => `${a} de
  * What the screen holds, in order: precisa de você, entregáveis, plano, seus. A section with nothing to say is not there. In the
  * light form the same sections come without `count`, `summary` and `aside` (the shell draws no heads there).
  */
-export function layoutOf(doc: IssueDocument, walk: PlanWalk = derivePlanView(doc.plan)): LayoutView {
+export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.plan)): LayoutView {
   const s = doc.summary
   const light = isLight(doc)
   const closed = s.closedAt !== undefined
@@ -336,7 +283,7 @@ export function emptyText(s: Pick<Summary, 'owner' | 'ownerName'>): string {
 }
 
 /** The row of one item, as the sections draw it. Plan rows show the item's own state: the accordion passes the derived one to `planRow`. */
-export function rowOf(doc: IssueDocument, id: string, walk?: PlanWalk): RowView | undefined {
+export function rowOf(doc: IssueDocument, id: string, walk?: PlanView): RowView | undefined {
   switch (id[0]) {
     case 'q': { const q = doc.questions.find((x) => x.id === id); return q && questionRow(q) }
     case 'p': { const p = doc.plan.find((x) => x.id === id); return p && planRow(p) }
@@ -344,13 +291,13 @@ export function rowOf(doc: IssueDocument, id: string, walk?: PlanWalk): RowView 
     case 'd': {
       const d = doc.deliverables.find((x) => x.id === id)
       // Only a deliverable still to be made reads the plan, and only through its milestone.
-      return d && deliverableRow(d, walk ?? (d.state === 'planned' && d.milestone !== undefined ? derivePlanView(doc.plan) : EMPTY_WALK), doc.summary.to === USER)
+      return d && deliverableRow(d, walk ?? (d.state === 'planned' && d.milestone !== undefined ? derivePlan(doc.plan) : EMPTY_WALK), doc.summary.to === USER)
     }
     default: return undefined
   }
 }
 
-const EMPTY_WALK: PlanWalk = { nodes: [], at: new Map(), counts: { planned: 0, doing: 0, blocked: 0, done: 0, parked: 0 } }
+const EMPTY_WALK: PlanView = { nodes: [], at: new Map(), counts: { planned: 0, doing: 0, blocked: 0, done: 0, parked: 0 } }
 
 /** The seal of the tab: what waits for the person. */
 export const tabCount = (summary: Pick<Summary, 'withYou'>): number => summary.withYou

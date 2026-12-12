@@ -5,7 +5,7 @@
 // `derivePlan`), so whoever needs several of these answers walks the plan once.
 import { base36, oneLine } from '../../app/shared/records/ids.ts'
 import { ISSUE_ID_RE, ITEM_ID_RE, issueUrl } from '../../app/shared/tether-url.ts'
-import type { PlanView } from './plan-rules.ts'
+import type { PlanView } from './plan-walk.ts'
 import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, PlanItem, PlanState, Question, Section, Stage, Summary } from './schema.ts'
 
 /** The author id of the person; any other author is an agent's slot id. */

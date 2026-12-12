@@ -3,12 +3,11 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DELIVERABLE_STATE_NAME } from '../../extensions/issues/item-rules.ts'
-import { derivePlan, PLAN_STATE_NAME } from '../../extensions/issues/plan-rules.ts'
 import {
-  derivePlanView, headerOf, isLight, layoutOf, plural, propsOf, rowOf, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, PLAN_STATE_NAME as VIEW_PLAN, STAGE_NAME,
+  headerOf, isLight, layoutOf, plural, propsOf, rowOf, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, STAGE_NAME,
 } from '../../extensions/issues/renderer/view-rules.ts'
-import type { IssueDocument, PlanItem } from '../../extensions/issues/schema.ts'
-import { ANA, bigOutline, PERSON, Scene } from './issues-screen-fixture.ts'
+import type { IssueDocument } from '../../extensions/issues/schema.ts'
+import { ANA, PERSON, Scene } from './issues-screen-fixture.ts'
 
 const RITA = { id: 'r1', name: 'Rita' }
 const keys = (doc: IssueDocument): string[] => layoutOf(doc).sections.map((s) => s.key)
@@ -312,47 +311,7 @@ describe('propsOf and the words', () => {
   })
 
   test('the state words are the daemon\'s (they cannot drift apart)', () => {
-    assert.deepEqual(VIEW_PLAN, PLAN_STATE_NAME)
     assert.deepEqual(VIEW_DELIVERABLE, DELIVERABLE_STATE_NAME)
-  })
-})
-
-describe('derivePlanView is the daemon\'s derivePlan (the renderer cannot load zod, so the walk is kept twice and compared)', () => {
-  const same = (plan: readonly PlanItem[]): void => {
-    const mine = derivePlanView(plan)
-    const theirs = derivePlan(plan)
-    assert.deepEqual(mine.nodes.map((n) => [n.item.id, n.depth, n.kids, n.end, n.state]), theirs.nodes.map((n) => [n.item.id, n.depth, n.kids, n.end, n.state]))
-    assert.deepEqual(mine.counts, theirs.counts)
-    assert.deepEqual([...mine.at], [...theirs.at])
-  }
-
-  test('hand made plans: groups, parking, groups of groups', () => {
-    same(new Scene('A\n  x a\n  x b\nB\n  ! c\n  > d\nC\n  . e\n  - f\nD\n  - g\nE\n  M\n    x h\n    . i\n  x j\n- F\n  . k').document().plan)
-    same(new Scene().document().plan)
-  })
-
-  test('a big plan, and a random one', () => {
-    same(new Scene(bigOutline(10, 20)).document().plan)
-    let seed = 7
-    const rnd = (n: number): number => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n }
-    const marks = ['', 'x ', '> ', '! ', '. ', '- ']
-    for (let round = 0; round < 25; round++) {
-      const lines: string[] = []
-      let depth = 0
-      for (let i = 0; i < 30; i++) {
-        depth = Math.min(rnd(depth + 2), 5)
-        lines.push(`${'  '.repeat(depth)}${marks[rnd(marks.length)]}item${i}`)
-      }
-      // The outline refuses a line deeper than one level below the one before it.
-      const fixed = lines.map((l, i) => {
-        const d = (l.length - l.trimStart().length) / 2
-        const before = i === 0 ? -1 : (lines[i - 1]!.length - lines[i - 1]!.trimStart().length) / 2
-        return `${'  '.repeat(Math.min(d, before + 1))}${l.trimStart()}`
-      })
-      let scene: Scene
-      try { scene = new Scene(fixed.join('\n')) } catch { continue }
-      same(scene.document().plan)
-    }
   })
 })
 

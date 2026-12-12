@@ -3,7 +3,8 @@
 // removed ids), so what the screen applies is what the daemon really sends.
 import { applyItem, askQuestion, addDeliverables, approve, deliver, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
-import { derivePlan, type ActResult } from '../../extensions/issues/plan-rules.ts'
+import type { ActResult } from '../../extensions/issues/plan-rules.ts'
+import { derivePlan } from '../../extensions/issues/plan-walk.ts'
 import { closeIssue, openIssue, setIssue, summaryOf, type IssuePatch, type Stamp } from '../../extensions/issues/rules.ts'
 import { emptyItems, type Issue, type IssueDocument, type IssueEvent, type ItemArgs, type ItemsDoc } from '../../extensions/issues/schema.ts'
 

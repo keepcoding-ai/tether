@@ -3,9 +3,10 @@
 // delivered → approved, or returned, which puts the rework in the plan in the same act; delivering again finishes the rework
 // and starts a new round. What is wrong in an act refuses it whole: nothing is half done.
 import {
-  addToPlan, appendItem, commit, guardPlan, itemAt, movePlanItems, openDraft, patchItem, PLAN_STATE_NAME, record, removePlanItems, setList, setPlanState, takeId, whereWords,
+  addToPlan, appendItem, commit, guardPlan, itemAt, movePlanItems, openDraft, patchItem, record, removePlanItems, setList, setPlanState, takeId, whereWords,
   type ActResult, type Draft,
 } from './plan-rules.ts'
+import { PLAN_STATE_NAME } from './plan-walk.ts'
 import { cut, IssueError, LIMITS, longText, quoted, SECTION_NAME, sectionOf, USER, wantLine, type Stamp } from './rules.ts'
 import type { Deliverable, DeliverableState, ItemArgs, ItemsDoc, NewItem, PlanState, Section } from './schema.ts'
 
