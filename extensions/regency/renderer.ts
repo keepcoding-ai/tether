@@ -896,6 +896,8 @@ export function activate(ui: TetherUi): Disposable[] {
       create: () => { const p = new RegencyPane(host); panes.add(p); schedule(); return p },
       tab: regencyTab(),
       has: id => [...panes].some(p => p.id === id),
+      // Its answers and the embedded channel live only in the pane; its content does not answer for them yet (pane-work.ts).
+      work: 'content',
       focus: () => livePane()?.focus(),
       // The mode's row works on the live pane in or out of sight (the mode is only layout state, nothing comes to the front).
       tabMenu: (_id, x, y) => {

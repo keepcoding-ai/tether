@@ -20,7 +20,10 @@ const NOTHING_TO_LOSE = [
   `${MAIN} terminalLayout`,
   `${NOTE} imagePreviewLayout`,
   `${NOTE} mdPreviewLayout`,
+  'extensions/computer/replay-pane.ts REPLAY_LAYOUT',
+  'extensions/perf-screen/renderer.ts PERF_SCREEN_LAYOUT',
   'extensions/processes/renderer.ts process',
+  'extensions/quick-actions/renderer.ts QUICK_ACTIONS_LAYOUT',
   'extensions/search/renderer/preview-panel.ts REPLACE_PREVIEW_LAYOUT',
 ]
 /** The only type that may ignore content that can be lost. Nothing else enters here. */
@@ -65,6 +68,10 @@ const types = ['app/renderer', 'extensions'].flatMap(root => [...walk(join(ROOT,
 
 test('the note answers for its content', () => {
   assert.equal(types.find(t => t.name === `${NOTE} noteLayout`)?.work, "'content'")
+})
+
+test('every pane type declares what it may lose', () => {
+  assert.deepEqual(types.filter(t => t.work === undefined).map(t => t.name), [])
 })
 
 test('only the listed types declare nothing to lose, each with its reason', () => {

@@ -2,7 +2,7 @@
 // embeds others answers for each one, with its own id, draft and suspension.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { captureWork, pendingOf, readPending, restoreWork, sumWork, suspendWork, UNKNOWN_LABEL, workOf, type PaneWork, type PaneWorkDeclaration, type PendingItem } from '../../app/renderer/pane-work.ts'
+import { captureWork, pendingOf, readPending, restoreWork, settleForOwner, sumWork, suspendWork, UNKNOWN_LABEL, workOf, type PaneWork, type PaneWorkDeclaration, type PendingItem } from '../../app/renderer/pane-work.ts'
 
 const item = (id: string, movable = true): PendingItem => ({ id, label: `rótulo ${id}`, movable })
 const carrying = { capture: () => 'x', restore: () => true }
@@ -186,5 +186,28 @@ describe('pane work: a content that embeds others', () => {
     const broken: PaneWork = { pending: () => [], leaving: () => { throw new Error('x') } }
     assert.throws(() => sumWork(() => [{ key: 'a', work: a }, { key: 'c', work: broken }]).leaving!())
     assert.equal(a.suspended, 0)
+  })
+})
+
+describe('pane work: an owner closing or moving with no question (the type settles from its declaration)', () => {
+  test('nothing to lose, no declaration, or an instance that does not answer: safe, as before the contract', async () => {
+    assert.equal(await settleForOwner({ none: 'só mostra' }, { pending: () => [item('a')] }), true)
+    assert.equal(await settleForOwner(undefined, { pending: () => [item('a')] }), true)
+    assert.equal(await settleForOwner('content', {}), true)
+  })
+
+  test('what saves by itself is saved, then nothing may be left', async () => {
+    let dirty = true
+    const note: PaneWork = { pending: () => dirty ? [{ ...item('t', false), mustSave: true }] : [], settle: async () => { dirty = false; return true } }
+    assert.equal(await settleForOwner('content', note), true)
+    assert.equal(dirty, false)
+  })
+
+  test('a draft that does not save itself, a failed save, an error or a doubt: not safe', async () => {
+    assert.equal(await settleForOwner('content', { pending: () => [item('draft', false)] }), false)
+    assert.equal(await settleForOwner('content', { pending: () => [], settle: async () => false }), false)
+    assert.equal(await settleForOwner('content', { pending: () => [], settle: async () => { throw new Error('x') } }), false)
+    assert.equal(await settleForOwner('content', { pending: () => { throw new Error('x') } }), false)
+    assert.equal(await settleForOwner('content', { pending: () => [], settle: async () => true }), true)
   })
 })

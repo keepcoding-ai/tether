@@ -37,6 +37,7 @@ import { NoteFind, type FindProvider } from './note-find.ts'
 import { NoteLanguageBox } from './note-language.ts'
 import { NoteOutline } from './note-outline.ts'
 import { NotePrefsBox, type NotePrefsState } from './note-prefs-box.ts'
+import type { PendingItem } from './pane-work.ts'
 
 /** How long after the last keystroke the text is written. */
 export const NOTE_SAVE_DEBOUNCE_MS = 300
@@ -513,6 +514,7 @@ export class NotePanel implements IContentRenderer {
 
   /** The text of the model changed (typed, loaded, reloaded, replaced by another tab or by a search). */
   private contentChanged(): void {
+    this.revision++
     this.pendingView = undefined
     this.scheduleSave()
     this.scheduleView()
@@ -1357,6 +1359,19 @@ export class NotePanel implements IContentRenderer {
   async settle(): Promise<boolean> {
     for (let i = 0; i < 3 && !this.conflictOpen && (this.dirty || this.saving); i++) await this.save()
     return this.disposed || (!this.conflictOpen && !this.dirty && !this.saving)
+  }
+
+  /** Grows with every change of the text: the id of what is pending changes with it (pane-work.ts). */
+  private revision = 0
+
+  /** What closing or moving the note would lose (pane-work.ts): at most one item, which `settle` saves. Nothing is movable. */
+  pending(): readonly PendingItem[] {
+    if (!this.loaded || this.disposed) return []
+    const item = (kind: string, label: string): PendingItem[] => [{ id: `note:${kind}:${this.revision}`, label, movable: false, mustSave: true }]
+    if (this.conflictOpen) return item('conflict', 'conflito com o arquivo no disco')
+    if (this.saving) return item('saving', 'gravação em andamento')
+    if (this.dirty) return item('text', 'texto não salvo')
+    return []
   }
 
   /** The page is going away: whatever is pending is sent now (fire-and-forget; main writes it), except over a version of the file it cannot check first. */

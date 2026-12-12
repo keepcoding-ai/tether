@@ -8,7 +8,7 @@
 //   - The speaking box (composer.ts, U1b) sits in `.ch-composer-slot`; a closed channel has none. Orange is the U3's.
 //   - The view asks everything of a `ChannelHost` (host.ts) and of nothing else: the app's host and its tab are
 //     local-panes.ts, the remote web client has its own.
-import type { ContextMenuEntry, ContextMenuRow } from '../../../app/renderer/ext-api.ts'
+import type { ContextMenuEntry, ContextMenuRow, PendingItem } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { ChannelFrame, ChannelHost, ChannelTabApi, HostBar, HostBarOptions, HostDisposable, OfflineRetry } from './host.ts'
 import { PICK_TIP, batchActions, clickGesture, doneText, keyGesture, openTip, zoneOf, failureText, membersHeading, removeBatchDialog, selectedLabel, undoPlan, type BatchAct, type BatchFailure, type BatchMember } from './batch-rules.ts'
@@ -427,7 +427,7 @@ export function createChannelViews(host: ChannelHost) {
     /** The sum of the reactions of each message held (apart from the timeline: a reaction is no line of the conversation). */
     private tallies: Tallies = new Map()
     /** The person's gestures the daemon has not answered yet, by message. */
-    private readonly pending = new Map<number, Map<string, 'add' | 'remove'>>()
+    private readonly reacting = new Map<number, Map<string, 'add' | 'remove'>>()
     /** `seq`s of reactions heard live above the timeline's last line: they take a number and are no hole in the conversation. */
     private readonly quiet = new Set<number>()
     private earlyReactions: Line[] = []
@@ -3009,7 +3009,7 @@ export function createChannelViews(host: ChannelHost) {
 
     /** The pills of a message, or nothing: a speech with no reaction takes no room. A closed channel's are plain text (read only). */
     private rxEl(seq: number): HTMLElement | undefined {
-      const pills = pillsOf(this.tallies.get(seq), this.pending.get(seq))
+      const pills = pillsOf(this.tallies.get(seq), this.reacting.get(seq))
       if (pills.length === 0) return undefined
       const box = el('div', 'ch-rx')
       box.setAttribute('role', 'group')
@@ -3082,7 +3082,7 @@ export function createChannelViews(host: ChannelHost) {
       this.syncBar()
     }
 
-    private pendingOf(seq: number): Pending | undefined { return this.pending.get(seq) }
+    private pendingOf(seq: number): Pending | undefined { return this.reacting.get(seq) }
 
     /** Puts the person's reaction on a message or takes it back, whichever the pill, the bar or the menu is for. */
     private reactTo(seq: number, emoji: string): void {
@@ -3096,8 +3096,8 @@ export function createChannelViews(host: ChannelHost) {
       const key = reactionKey(emoji)
       const held = this.tallies.get(seq) ?? []
       const limit = { mine: held.filter(t => t.by.some(b => b.id === USER)).length, kinds: held.length }
-      let per = this.pending.get(seq)
-      if (!per) this.pending.set(seq, (per = new Map()))
+      let per = this.reacting.get(seq)
+      if (!per) this.reacting.set(seq, (per = new Map()))
       per.set(key, remove ? 'remove' : 'add')
       this.paintRx(seq)
       try {
@@ -3116,7 +3116,7 @@ export function createChannelViews(host: ChannelHost) {
         this.toast(refusalText((e as { code?: string }).code, limit))
       } finally {
         per.delete(key)
-        if (per.size === 0) this.pending.delete(seq)
+        if (per.size === 0) this.reacting.delete(seq)
         if (!this.disposed) this.paintRx(seq)
       }
     }
@@ -4348,6 +4348,13 @@ export function createChannelViews(host: ChannelHost) {
         moreMenu: at(this.bar.querySelector('.ch-more'), 'aria-haspopup'),
         tabs: stops.filter((r, i) => i === 0 || stops[i - 1] !== r),
       }
+    }
+
+    /** What closing or moving the channel's tab would lose (pane-work.ts): a speech or a poll being written in its box. */
+    pending(): readonly PendingItem[] {
+      if (!this.composerSlot.contains(this.composer.element)) return []
+      const box = this.composer.snapshot()
+      return box.text.trim() === '' && box.attach.chips.length === 0 && !box.poll.open ? [] : [{ id: 'channel:box', label: 'mensagem não enviada', movable: false }]
     }
 
     snapshot(): PaneSnapshot {

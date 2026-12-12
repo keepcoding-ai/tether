@@ -56,7 +56,10 @@ export interface PaneType extends PaneLayout {
   /** The icon of the type: its tab's, unless `tab` says another, and the hidden-tabs list's (an IconName of icons.ts). */
   icon: string
   create(): IContentRenderer
-  /** What its instances may lose when they close or move (pane-work.ts). Absent: there is no way to know, so it asks. */
+  /**
+   * What its instances may lose when they close or move (pane-work.ts). Absent: there is no way to know, so it asks. The one
+   * source of what is safe: an owner's close and move save and check through it too (`settleForOwner`).
+   */
   work?: PaneWorkDeclaration
   /** What the core's tab (pane-tab.ts) shows and does for this type: data and actions. Absent: the icon, the pane's title and the ×. */
   tab?: PaneTabSpec
@@ -68,11 +71,6 @@ export interface PaneType extends PaneLayout {
   contextFlags?(id: string): readonly string[]
   /** What closing it leaves for "reopen the last closed pane"; undefined = nothing to reopen. */
   closedEntry?(id: string): ClosedEntry | undefined
-  /**
-   * Before someone who is not the person closes the pane: saves what is typed in it. False when something would be lost
-   * (the pane then stays open). Absent: nothing to lose.
-   */
-  settle?(id: string): boolean | Promise<boolean>
   /** The keyboard to the pane. */
   focus?(id: string): void
   /** "Renomear painel" (F2). */

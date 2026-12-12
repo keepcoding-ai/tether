@@ -6,7 +6,7 @@ import { createActionBar } from '../../app/renderer/action-bar.ts'
 import { openLink } from '../../app/renderer/link-open.ts'
 import { offsetOf } from './renderer/block-rules.ts'
 import { EditorSlot, type EditorFactory } from './renderer/blocks.ts'
-import type { Disposable, TetherUi } from '../../app/renderer/ext-api.ts'
+import type { Disposable, PendingItem, TetherUi } from '../../app/renderer/ext-api.ts'
 import { ISSUE_COMPONENT, ISSUE_LAYOUT, ISSUE_TAB, ISSUE_TYPE } from './manifest.ts'
 import { IssuesClient } from './renderer/client.ts'
 import { IssuePane, type IssueHost } from './renderer/issue-pane.ts'
@@ -78,6 +78,11 @@ class IssuePaneShell implements IContentRenderer {
     this.element.append(this.pane.element)
     this.pane.init(p)
     if (this.asked.has(p.api.id)) { const item = this.asked.get(p.api.id); this.asked.delete(p.api.id); this.pane.reveal(item) }
+  }
+
+  /** What closing or moving the issue would lose (pane-work.ts): an answer or a note being written in one of its fields. */
+  pending(): readonly PendingItem[] {
+    return this.pane?.hasDraft() ? [{ id: 'issue:draft', label: 'texto não enviado', movable: false }] : []
   }
 
   dispose(): void {
@@ -250,8 +255,8 @@ export function activate(ui: TetherUi): Disposable[] {
         const rows = live.get(id)?.menuRows()
         ui.menus.context(x, y, rows && rows.length > 0 ? rows : [{ id: 'issues.copy-link', icon: 'link', label: 'Copiar link', run: () => { copy(issue, undefined) } }])
       },
-      // A half-written answer or return note is not lost by someone else closing the tab.
-      settle: (id) => !(live.get(id)?.hasDraft() ?? false),
+      // A half-written answer or return note is not lost by someone else closing the tab (its content's `pending`).
+      work: 'content',
     }),
   ]
 }

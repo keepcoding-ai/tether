@@ -68,6 +68,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     create: () => tracked(new SettingsPanel(host)),
     tab: settingsTab(id => { ui.panes.close(id) }),
     has: id => panels.has(id),
+    // Its fields live only in the pane; its content does not answer for them yet (pane-work.ts).
+    work: 'content',
     contextFlags: () => ['settings.screen'],
     tabMenu,
     focus: id => panels.get(id)?.focus(),

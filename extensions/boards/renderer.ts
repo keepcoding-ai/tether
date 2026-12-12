@@ -4,7 +4,7 @@
 // (test/unit/arch.boards-renderer-no-zod.test.ts). Off unless the settings turn the extension on.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { createActionBar } from '../../app/renderer/action-bar.ts'
-import type { Disposable, TetherUi } from '../../app/renderer/ext-api.ts'
+import type { Disposable, PendingItem, TetherUi } from '../../app/renderer/ext-api.ts'
 import { boardUrl } from '../../app/shared/tether-url.ts'
 import { BOARD_COMPONENT, BOARD_LAYOUT, BOARD_TAB, BOARD_TYPE } from './manifest.ts'
 import { BoardPane, type BoardHost } from './renderer/board-pane.ts'
@@ -39,6 +39,11 @@ class BoardPaneShell implements IContentRenderer {
     this.live.set(p.api.id, this.pane)
     this.element.append(this.pane.element)
     this.pane.init(p)
+  }
+
+  /** What closing or moving the board would lose (pane-work.ts): the name being typed in the renaming field. */
+  pending(): readonly PendingItem[] {
+    return this.pane?.hasDraft() ? [{ id: 'board:rename', label: 'nome do quadro não salvo', movable: false }] : []
   }
 
   dispose(): void {
@@ -138,7 +143,8 @@ export function activate(ui: TetherUi): Disposable[] {
         const rows = live.get(id)?.menuRows()
         ui.menus.context(x, y, rows && rows.length > 0 ? rows : [{ id: 'boards.copy-link', icon: 'link', label: 'Copiar link', run: () => { copy(board) } }])
       },
-      settle: (id) => !(live.get(id)?.hasDraft() ?? false),
+      // The renaming field lives only in the pane (its content's `pending`).
+      work: 'content',
     }),
   ]
 }

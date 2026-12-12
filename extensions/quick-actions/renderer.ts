@@ -48,6 +48,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     create: () => tracked(new QuickActionsPanel(pending)),
     tab: quickActionsTab(id => { ui.panes.close(id) }),
     has: id => panels.has(id),
+    work: { none: 'each mark is written as soon as it is set; the search box only filters the list' },
     contextFlags: () => ['quickActions.screen'],
     tabMenu,
     focus: id => panels.get(id)?.focus(),

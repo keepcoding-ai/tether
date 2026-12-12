@@ -1,7 +1,7 @@
 // The efforts extension in the app: the Workbench pane (extensions/efforts/renderer/), drawn from the daemon's requests and events.
 // The one screen so far; the effort's own pane and the label editor come in the next steps (`openEffort` below is where they plug).
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
-import type { Disposable, TetherUi, TreePane } from '../../app/renderer/ext-api.ts'
+import type { Disposable, PendingItem, TetherUi, TreePane } from '../../app/renderer/ext-api.ts'
 import { quickAbilities, type QuickFrame } from '../../app/renderer/quick-card-rules.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
 import { PANE_PILL_OPEN } from '../types.ts'
@@ -45,6 +45,16 @@ class EffortPaneShell implements IContentRenderer {
     this.live.add(this.pane)
     this.element.append(this.pane.element)
     this.pane.init(p)
+  }
+
+  /** What closing or moving the effort would lose (pane-work.ts): the body being edited and a note being written. */
+  pending(): readonly PendingItem[] {
+    const s = this.pane?.snapshot()
+    if (!s) return []
+    return [
+      ...(s.body.editing ? [{ id: 'effort:body', label: 'texto da frente em edição', movable: false }] : []),
+      ...(s.activity.draft.trim() !== '' ? [{ id: 'effort:note', label: 'nota não enviada', movable: false }] : []),
+    ]
   }
 
   dispose(): void {
@@ -228,6 +238,8 @@ export function activate(ui: TetherUi): Disposable[] {
       },
       tab: workbenchTab({ docked: () => effortEmbeds.docked() !== undefined, onDidChangeDock: l => effortEmbeds.onDidChangeDock(l), close: id => { ui.panes.close(id) } }),
       has: id => id === WORKBENCH_PANE_ID && live !== undefined,
+      // Its cards hold fields of their own; its content does not answer for them yet (pane-work.ts).
+      work: 'content',
       // A control of it that already has the keyboard keeps it.
       focus: () => { if (live && !live.element.contains(document.activeElement)) live.element.focus({ preventScroll: true }) },
       tabMenu: (_id, x, y) => {
@@ -242,8 +254,8 @@ export function activate(ui: TetherUi): Disposable[] {
       },
       tab: effortTab({ close: id => { ui.panes.close(id) } }),
       has: id => [...effortPanes].some(p => effortPaneId(p.effortId) === id),
-      // The body being edited and a note being written live only in the pane.
-      settle: id => [...effortPanes].filter(p => effortPaneId(p.effortId) === id).map(p => p.snapshot()).every(s => !s.body.editing && s.activity.draft.trim() === ''),
+      // The body being edited and a note being written live only in the pane (its content's `pending`).
+      work: 'content',
       // The common tab menu plus the effort's own row: where its EFFORT.md is (worked out by the daemon when asked).
       tabMenu: (id, x, y) => {
         const effort = [...effortPanes].find(p => effortPaneId(p.effortId) === id)?.effortId

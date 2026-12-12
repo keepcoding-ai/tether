@@ -1972,6 +1972,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       id: 'web', idPrefix: WEB_PANE_PREFIX, component: WEB_COMPONENT, tabComponent: WEB_TAB, hasSlot: false, icon: 'globe-simple',
       optionsOf: p => ({ id: p.id, component: WEB_COMPONENT, tabComponent: WEB_TAB, title: p.title ?? 'Guia', params: p.params ?? {} }),
       create: () => new Panel(), tab: tabSpec, has: id => panels.has(id),
+      // What is typed in the page lives only in it; its content does not answer for it yet (pane-work.ts).
+      work: 'content',
       tabMenu: showWebMenu,
       // Ctrl+Shift+T ("Reabrir o último painel fechado"): a tab of hers comes back from the closed history; an agent's leaves nothing.
       closedEntry: id => {

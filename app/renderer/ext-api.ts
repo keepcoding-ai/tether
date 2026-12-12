@@ -901,7 +901,8 @@ export interface TetherUi {
     closeGuide(paneId: string, opts?: { process?: 'keep' | 'stop' }): Promise<void>
     /**
      * Closes a pane with no slot (a note, a preview, a channel's tab), as an extension acting for an owner: what its tab's ×
-     * does, with no question and nothing brought forward, once `PaneType.settle` has its content safe. Resolves with
+     * does, with no question and nothing brought forward, once its content is safe (its type's `work`:
+     * what saves by itself is saved, and nothing else may be pending). Resolves with
      * 'closed', 'no-pane' (no such pane, or one with a slot) or 'unsaved' (the content could not be saved: it stays open).
      */
     closeSlotless(paneId: string): Promise<'closed' | 'no-pane' | 'unsaved'>

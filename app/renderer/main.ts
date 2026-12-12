@@ -109,6 +109,7 @@ import { createConnectionGate } from './connection-gate.ts'
 import { remeasureTabStrips, TabStripActions } from './tab-strip.ts'
 import { HEADER_PEEK_OPTIONS, headerPeekOffered, menuPeekRun } from './peek-header-rules.ts'
 import { liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
+import { settleForOwner } from './pane-work.ts'
 import { PaneTab, type PaneTabHost } from './pane-tab.ts'
 import { hasOwnRename, ownsPress, renameRoute } from './pane-tab-rules.ts'
 import { slotTabLetter, terminalTab } from './terminal-tab.ts'
@@ -5965,11 +5966,11 @@ function closeSlotless(id: string): void {
 /** How long a pane's content has to be saved; shorter than the daemon's wait (SLEEP_ANSWER_MS), so no pane closes after 'no-app'. */
 const SETTLE_MS = 5_000
 
-/** Whether what is typed in a pane is safe now (saved in time, or nothing to lose). */
+/** Whether what is typed in a pane is safe now (saved in time, or nothing to lose), as its type's `work` says (pane-work.ts). */
 async function settledContent(id: string): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), SETTLE_MS) })
-  const safe = await Promise.race([liveTypeOf(paneTypes, id)?.settle?.(id) ?? true, late])
+  const safe = await Promise.race([settleForOwner(liveTypeOf(paneTypes, id)?.work, paneShells.get(id)?.content), late])
   clearTimeout(timer)
   return safe
 }
@@ -7359,6 +7360,8 @@ function registerCorePaneTypes(): void {
   paneTypes.register(live(emptyPaneLayout, {
     icon: 'plus',
     create: () => { const p: EmptyPanel = tracked(new EmptyPanel(emptyHost), empties, () => p.id); return p },
+    // Its fields live only in the pane; its content does not answer for them yet (pane-work.ts).
+    work: 'content',
     tab: emptyTab(id => { const p = findPanel(id); if (p) removeAnyPanel(p) }),
     has: id => empties.has(id),
     cwdOf: id => empties.get(id)?.cwd || undefined,

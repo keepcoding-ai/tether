@@ -120,6 +120,24 @@ export function suspendWork(work: PaneWork | undefined): () => void {
   return undo as () => void
 }
 
+/**
+ * Whether an owner (an extension acting for an agent, through the door) may close or move a pane now, with no question:
+ * what saves by itself is saved first, then nothing may be pending. The type's declaration is the only source: a type with
+ * nothing to lose is safe, and so is one whose instance does not answer yet (no declaration, or `'content'` not implemented
+ * by this instance), as before the contract. A doubt (`'unknown'`, a `settle` that fails or throws) is not safe. The caller
+ * bounds the wait.
+ */
+export async function settleForOwner(declared: PaneWorkDeclaration | undefined, content: unknown): Promise<boolean> {
+  if (declared !== 'content') return true
+  const work = workOf(declared, content)
+  if (!work) return true
+  if (typeof work.settle === 'function') {
+    try { if (await work.settle() !== true) return false } catch { return false }
+  }
+  const pending = pendingOf(work)
+  return pending !== 'unknown' && pending.length === 0
+}
+
 /** One content of a sum. `key` is unique in it and the same in the rebuilt instance: that is how each part finds its draft. */
 export interface WorkPart {
   key: string

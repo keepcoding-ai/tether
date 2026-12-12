@@ -84,6 +84,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     create: () => tracked(new KeybindingsPanel(host)),
     tab: keybindingsTab(id => { ui.panes.close(id) }),
     has: id => panels.has(id),
+    // Its fields live only in the pane; its content does not answer for them yet (pane-work.ts).
+    work: 'content',
     contextFlags: () => ['keybindings.screen'],
     tabMenu,
     focus: id => panels.get(id)?.focus(),

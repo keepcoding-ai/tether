@@ -518,7 +518,6 @@ export function activate(ui: TetherUi): IDisposable[] {
     cwdOf: id => { const n = notes.get(id); return n ? n.cwd ?? paneCwdOfNote(n.path) : undefined },
     fileOf: id => notes.get(id)?.path,
     folderOf: id => { const n = notes.get(id); return n ? noteDirOf(n.path) : undefined },
-    settle: id => notes.get(id)?.settle() ?? true,
     focus: id => notes.get(id)?.focus(),
     // The preview family's commands act on a note whose file can be previewed (markdown or HTML).
     // 'note.markdown': the tab is drawn by the markdown editor (its three modes apply); 'note.modes': the file offers more than one mode.
