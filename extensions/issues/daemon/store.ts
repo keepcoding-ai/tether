@@ -1,6 +1,7 @@
 // The issues' record on disk and its index in memory. All disk goes through the daemon's `io` (asynchronous, FIFO).
 //
-//   <home>/issues/index.json                 { version, nextNumber, issues: summary + marks }   a cache: rebuilt from the folders
+//   <home>/issues/index.json                 { version, nextNumber, issues: summary + marks }   the open issues; a cache: rebuilt from the folders
+//   <home>/issues/closed.json                { version, issues: summary + marks }               the closed ones; a cache too
 //   <home>/issues/<id>/ISSUE.md              front matter + description, byte for byte
 //   <home>/issues/<id>/items.json            questions, plan, what is the person's, deliverables
 //   <home>/issues/<id>/activity.jsonl        one JSON line per entry; only grows
@@ -13,6 +14,11 @@
 // no file it can avoid and compares mtime and size only. What a write records is the text WE wrote (its bytes and hash), never what
 // is on disk afterwards; only the mtime comes from a stat, and it is 0 (never matches) when the size found is not ours.
 // What remains: an edit of the same size, in the same instant as the last write, that nobody reads before a restart.
+//
+// Closed issues do not live in memory: only what `issue#N`, the channels, the count and an act need of them (number, channel, the
+// hashes of the two files). Their summaries live in closed.json, rewritten in the index's batch only when an issue closes, reopens or
+// changes while closed; a `list` that asks for closed issues, or that filters them to count them, reads it for that call and drops it.
+// An index.json of an older version, closed issues included, is split at boot: they move to closed.json without reading their folders.
 //
 // What a crash can leave: every file is replaced whole, and a new issue's ISSUE.md is written last, so a creation cut in the
 // middle is a folder without ISSUE.md that nobody was told about. The index is written in batch: what it misses has other
@@ -31,7 +37,7 @@ import type { ActResult } from '../plan-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { ISSUE_ID_RE, IssueError, newIssueId, openIssue, summaryOf, type IssueResult, type Stamp, type Who } from '../rules.ts'
 import {
-  ActivityEntry, emptyItems, IndexFile, issueFrontMatter, ItemsDoc, readIssue, readStoredJson,
+  ActivityEntry, ClosedFile, emptyItems, IndexFile, issueFrontMatter, ItemsDoc, readIssue, readStoredJson,
   type ArgsOf, type ChangedItem, type IndexEntry, type Issue, type IssueEvent, type Stage, type Summary,
 } from '../schema.ts'
 
@@ -100,6 +106,8 @@ export interface IssuesStore {
   /** The issues tied to a channel. */
   issuesOfChannel(channel: string): string[]
   broken(): BrokenFolder[]
+  /** For tests: how many issue summaries are held in memory (the open ones, plus closed ones not yet in closed.json). */
+  memoryEntries(): number
   onChange(listener: (e: IssueEvent) => void): () => void
   /** Writes the index now if it has something new. */
   flush(): Promise<void>
@@ -113,6 +121,8 @@ type Hashes = { issue: string; items: string }
 interface Marks { mtimes: Times; sizes: Times; hashes: Hashes }
 type File = 'issue' | 'items'
 interface Entry { summary: Summary; marks: Marks; /** What `text` searches, folded. */ haystack: string }
+/** What memory keeps of a closed issue: what `issue#N` and the channels need, and the hashes an act compares. */
+interface ClosedMark { number: number; channel?: string; hashes: Hashes }
 interface Loaded extends IssueRecord { marks: Marks }
 /** What an act leaves to write: `write` gives the text it put in `file`. */
 interface Step { issue: Issue; description: string; doc: ItemsDoc; changed: ChangedItem[]; removed: string[]; entries: ActivityEntry[]; newBody?: true; file: File; write(): Promise<string> }
@@ -141,6 +151,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
   const { io } = opts
   const root = join(opts.home, 'issues')
   const indexPath = join(root, 'index.json')
+  const closedPath = join(root, 'closed.json')
   const now = opts.now ?? ((): Date => new Date())
   const random = opts.random ?? defaultRandom
   const log = opts.log ?? ((): void => {})
@@ -148,13 +159,21 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
   const itemsPath = (id: string): string => join(root, id, 'items.json')
   const activityPath = (id: string): string => join(root, id, 'activity.jsonl')
 
+  /** The open issues. */
   const index = new Map<string, Entry>()
+  /** The closed ones, without their summaries. */
+  const closedIds = new Map<string, ClosedMark>()
+  /** What closed.json does not have yet: an entry to put, or null to take out. Cleared by each write of it. */
+  const closedUnsaved = new Map<string, Entry | null>()
+  /** closed.json holds entries no closed issue matches any more (seen at boot): the next write rewrites it even with nothing unsaved. */
+  let closedStale = false
   const byNumber = new Map<number, string>()
   const byChannel = new Map<string, Set<string>>()
   const brokenFolders = new Map<string, string>()
   const listeners = new Set<(e: IssueEvent) => void>()
   const queue = createKeyedQueue()
   let nextNumber = 1
+  /** index.json lacks something of the open issues or of nextNumber. */
   let dirty = false
   let timer: NodeJS.Timeout | undefined
   let disposed = false
@@ -168,19 +187,46 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
 
   // ---- the index -----------------------------------------------------------------------------
 
+  const entryOf = (summary: Summary, marks: Marks): Entry => ({ summary, marks, haystack: haystackOf(summary) })
+  const stored = (e: Entry): IndexFile['issues'][number] => ({ ...e.summary, ...e.marks })
+
+  /** The entries of closed.json as they are on disk; a file that does not validate is logged and counts as empty. */
+  async function readClosedFile(): Promise<ClosedFile['issues']> {
+    const text = await io.tryReadText(closedPath)
+    if (text === undefined) return []
+    try { return readStoredJson(ClosedFile, text, closedPath).issues } catch (e) {
+      log(`issues: ${closedPath} não está no formato das fechadas (${reasonOf(e)}); as fechadas que faltarem são relidas das pastas`)
+      return []
+    }
+  }
+
+  /** Rewrites closed.json with what it lacks; the summaries pass through memory for this write only. Runs in the index's lane. */
+  async function writeClosed(): Promise<void> {
+    if (closedUnsaved.size === 0 && !closedStale) return
+    const applied = new Map(closedUnsaved)
+    const byId = new Map((await readClosedFile()).map((e) => [e.id, e]))
+    for (const [id, e] of applied) { if (e === null) byId.delete(id); else byId.set(id, stored(e)) }
+    const file: ClosedFile = { version: 1, issues: [...byId.values()].filter((e) => closedIds.has(e.id)) }
+    await io.writeTextAtomic(closedPath, `${JSON.stringify(file)}\n`)
+    for (const [id, e] of applied) if (closedUnsaved.get(id) === e) closedUnsaved.delete(id)
+    closedStale = false
+  }
+
   function writeIndex(): Promise<void> {
     if (timer !== undefined) clearTimeout(timer)
     timer = undefined
     return queue('\0index', async () => {
+      // closed.json first: an issue that closed is never in neither file, so a crash between them costs at most one reading at boot.
+      await writeClosed()
       if (!dirty) return
       dirty = false
-      const file: IndexFile = { version: 1, nextNumber, issues: [...index.values()].map((e) => ({ ...e.summary, ...e.marks })) }
+      const file: IndexFile = { version: 1, nextNumber, issues: [...index.values()].map(stored) }
       try { await io.writeTextAtomic(indexPath, `${JSON.stringify(file)}\n`) } catch (e) { dirty = true; throw e }
     })
   }
 
+  /** Something of the index changed (`dirty`, or a closed issue in `closedUnsaved`): it is written after the delay. */
   function indexChanged(): void {
-    dirty = true
     if (timer !== undefined || disposed) return
     timer = setTimeout(() => {
       writeIndex().catch((e: unknown) => log(`issues: ${indexPath} não foi gravado (${reasonOf(e)}); a próxima mudança tenta de novo e, sem ela, o próximo início relê as issues mudadas`))
@@ -188,11 +234,15 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     timer.unref()
   }
 
+  const known = (id: string): boolean => index.has(id) || closedIds.has(id)
+
   function forget(id: string): void {
-    const old = index.get(id)
-    if (!old) return
-    const { number, channel } = old.summary
-    index.delete(id)
+    const open = index.get(id)
+    const closed = closedIds.get(id)
+    if (!open && !closed) return
+    const { number, channel } = open?.summary ?? closed!
+    if (open) { index.delete(id); dirty = true }
+    if (closed) { closedIds.delete(id); closedUnsaved.set(id, null) }
     if (byNumber.get(number) === id) byNumber.delete(number)
     if (channel === undefined) return
     const tied = byChannel.get(channel)
@@ -200,10 +250,17 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     if (tied?.size === 0) byChannel.delete(channel)
   }
 
-  function remember(summary: Summary, marks: Marks): void {
+  /** `saved`: the entry is already in the file it belongs to (boot found it there unchanged), so nothing is to be written. */
+  function remember(summary: Summary, marks: Marks, saved = false): void {
     const { id, number, channel } = summary
     forget(id)
-    index.set(id, { summary, marks, haystack: haystackOf(summary) })
+    if (summary.stage === 'closed') {
+      closedIds.set(id, { number, ...(channel === undefined ? {} : { channel }), hashes: marks.hashes })
+      if (saved) closedUnsaved.delete(id); else closedUnsaved.set(id, entryOf(summary, marks))
+    } else {
+      index.set(id, entryOf(summary, marks))
+      if (!saved) dirty = true
+    }
     brokenFolders.delete(id)
     nextNumber = Math.max(nextNumber, number + 1)
     const holder = byNumber.get(number)
@@ -271,7 +328,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     try { return await load(id) } catch (e) {
       if (e instanceof IssueError && e.code === 'no-issue') {
         brokenFolders.delete(id)
-        if (index.has(id)) { forget(id); indexChanged(); emit({ id, rev: 0 }) }
+        if (known(id)) { forget(id); indexChanged(); emit({ id, rev: 0 }) }
       }
       throw e
     }
@@ -281,7 +338,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
 
   /** The files are not the ones the index saw: somebody edited them by hand. The texts are in hand, so it is their hash, not the clock. */
   const editedByHand = (cur: Loaded): boolean => {
-    const seen = index.get(cur.issue.id)?.marks.hashes
+    const seen = index.get(cur.issue.id)?.marks.hashes ?? closedIds.get(cur.issue.id)?.hashes
     return seen === undefined || seen.issue !== cur.marks.hashes.issue || seen.items !== cur.marks.hashes.items
   }
 
@@ -335,23 +392,29 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     if (Number.isSafeInteger(number) && number > 0) nextNumber = Math.max(nextNumber, number + 1)
   }
 
+  type Found = Pick<Loaded, 'summary' | 'marks'> & { from?: 'index' | 'closed' }
+
   async function boot(): Promise<void> {
     const file = await readIndex()
-    const known = new Map((file?.issues ?? []).map((e) => [e.id, e]))
+    const closedFile = await readClosedFile()
+    // Each entry where it was found; one in both files (a crash between their writes) is tried in both, the one that matches wins.
+    const candidates = new Map<string, Array<{ entry: IndexEntry; from: 'index' | 'closed' }>>()
+    for (const entry of file?.issues ?? []) candidates.set(entry.id, [{ entry, from: 'index' }])
+    for (const entry of closedFile) candidates.set(entry.id, [...candidates.get(entry.id) ?? [], { entry, from: 'closed' }])
     nextNumber = file?.nextNumber ?? 1
     const entries = await io.readdir(root).catch((e: unknown) => { if (isMissing(e)) return []; throw e })
     const folders = entries.filter((e) => e.isDirectory && ISSUE_ID_RE.test(e.name)).map((e) => e.name).sort()
-    let differs = folders.length !== known.size
-    const found = await mapLimit(folders, BOOT_CONCURRENCY, async (id): Promise<Pick<Loaded, 'summary' | 'marks'> | undefined> => {
+    const found = await mapLimit(folders, BOOT_CONCURRENCY, async (id): Promise<Found | undefined> => {
       try {
-        const entry = known.get(id)
-        const kept = entry && marksOf(entry)
-        const stats = kept && await statsOf(id)
-        if (entry && kept && stats && sameTimes(kept.mtimes, stats.mtimes) && sameTimes(kept.sizes, stats.sizes)) {
-          const { mtimes, sizes, hashes, ...summary } = entry
-          return { summary, marks: kept }
+        const tried = candidates.get(id) ?? []
+        const stats = tried.some((c) => marksOf(c.entry)) ? await statsOf(id) : undefined
+        for (const { entry, from } of tried) {
+          const kept = marksOf(entry)
+          if (kept && stats && sameTimes(kept.mtimes, stats.mtimes) && sameTimes(kept.sizes, stats.sizes)) {
+            const { mtimes, sizes, hashes, ...summary } = entry
+            return { summary, marks: kept, from }
+          }
         }
-        differs = true
         return await load(id)
       } catch (e) {
         brokenFolders.set(id, reasonOf(e))
@@ -360,8 +423,20 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
         return undefined
       }
     })
-    for (const f of found) if (f) remember(f.summary, f.marks)
-    if (differs) indexChanged()
+    // Saved: found unchanged in the file where its stage keeps it. An open issue from closed.json, or a closed one from index.json
+    // (an index of an older version), is written where it belongs; each file is rewritten when it holds anything else.
+    let savedOpen = 0
+    let savedClosed = 0
+    for (const f of found) {
+      if (!f) continue
+      const closed = f.summary.stage === 'closed'
+      const saved = f.from === (closed ? 'closed' : 'index')
+      if (saved) { if (closed) savedClosed++; else savedOpen++ }
+      remember(f.summary, f.marks, saved)
+    }
+    if (savedOpen !== (file?.issues.length ?? 0)) dirty = true
+    if (savedClosed !== closedFile.length) closedStale = true
+    if (dirty || closedStale || closedUnsaved.size > 0) indexChanged()
   }
 
   const ready = boot()
@@ -370,10 +445,40 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
 
   // --------------------------------------------------------------------------------------------
 
+  /**
+   * The summaries of the closed issues, for one list: closed.json with what it does not have yet on top, read in the index's lane
+   * so no write of it is half seen. A closed issue missing from both (the file was spoiled or edited) is read from its folder and
+   * goes into the next write of the file.
+   */
+  const closedSummaries = (): Promise<Map<string, Summary>> => queue('\0index', async () => {
+    const onDisk = await readClosedFile()
+    const out = new Map<string, Summary>()
+    for (const e of onDisk) {
+      if (!closedIds.has(e.id) || closedUnsaved.has(e.id)) continue
+      const { mtimes, sizes, hashes, ...summary } = e
+      out.set(e.id, summary)
+    }
+    for (const [id, e] of closedUnsaved) if (e !== null && closedIds.has(id)) out.set(id, e.summary)
+    const missing = [...closedIds.keys()].filter((id) => !out.has(id))
+    if (missing.length > 0) {
+      log(`issues: ${missing.length} fechada(s) sem resumo em ${closedPath} (${missing.slice(0, 5).join(', ')}); relidas das pastas, entram na próxima gravação do arquivo`)
+      await mapLimit(missing, BOOT_CONCURRENCY, async (id) => {
+        try {
+          const cur = await load(id)
+          out.set(id, cur.summary)
+          if (cur.summary.stage !== 'closed') announceEdit(cur)
+          else if (!closedUnsaved.has(id) && closedIds.has(id)) closedUnsaved.set(id, entryOf(cur.summary, cur.marks))
+        } catch (e) { log(`issues: a fechada ${id} não pôde ser relida de ${join(root, id)} (${reasonOf(e)}); ela fica fora desta lista, e quem abri-la a acerta`) }
+      })
+      indexChanged()
+    }
+    return out
+  })
+
   async function freeId(): Promise<string> {
     for (let i = 0; i < ID_TRIES; i++) {
       const id = newIssueId(random)
-      if (!index.has(id) && !(await io.exists(join(root, id)))) return id
+      if (!known(id) && !(await io.exists(join(root, id)))) return id
     }
     throw new Error(`issues: ${ID_TRIES} ids sorteados e todos já existem em ${root}; confira a fonte de acaso`)
   }
@@ -389,14 +494,26 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       const wanted = (stage: Stage): boolean => (q.stage?.length ? q.stage.includes(stage) : q.closed === true || stage !== 'closed')
       const counts: Record<Stage, number> = { planning: 0, doing: 0, presenting: 0, closed: 0 }
       const hits: Summary[] = []
-      for (const { summary: s, haystack } of index.values()) {
-        if (q.owner !== undefined && s.owner !== q.owner) continue
-        if (q.to !== undefined && s.to !== q.to) continue
-        if (q.with_you && s.withYou === 0) continue
-        if (tag !== undefined && !s.tags.some((t) => fold(t) === tag)) continue
-        if (!words.every((w) => haystack.includes(w))) continue
+      const take = (s: Summary, haystack: string): void => {
+        if (q.owner !== undefined && s.owner !== q.owner) return
+        if (q.to !== undefined && s.to !== q.to) return
+        if (q.with_you && s.withYou === 0) return
+        if (tag !== undefined && !s.tags.some((t) => fold(t) === tag)) return
+        if (!words.every((w) => haystack.includes(w))) return
         counts[s.stage]++
         if (wanted(s.stage)) hits.push(s)
+      }
+      // The closed ones are read from disk only when they are listed, or when a filter decides how many of them count.
+      const filtered = q.owner !== undefined || q.to !== undefined || q.with_you === true || tag !== undefined || words.length > 0
+      const read = wanted('closed') || filtered ? await closedSummaries() : undefined
+      // From here on nothing awaits: the open and the closed are taken in the same instant, whatever an act did meanwhile.
+      for (const { summary, haystack } of index.values()) take(summary, haystack)
+      if (read === undefined) counts.closed = closedIds.size
+      else {
+        for (const id of closedIds.keys()) {
+          const s = closedUnsaved.get(id)?.summary ?? read.get(id)
+          if (s) take(s, haystackOf(s))
+        }
       }
       hits.sort(byNewest)
       const rest = from === undefined ? hits : hits.filter((s) => byNewest(from, s) < 0)
@@ -456,7 +573,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       await ready
       const text = await io.tryReadText(activityPath(id))
       if (text === undefined) {
-        if (!index.has(id)) throw new IssueError('no-issue', `a issue ${id} não existe; veja as que existem com \`list\``)
+        if (!known(id)) throw new IssueError('no-issue', `a issue ${id} não existe; veja as que existem com \`list\``)
         return []
       }
       const limit = Math.min(Math.max(1, q.limit ?? ACTIVITY_DEFAULT), ACTIVITY_MAX)
@@ -474,6 +591,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     idOfNumber: (number) => byNumber.get(number),
     issuesOfChannel: (channel) => [...byChannel.get(channel) ?? []],
     broken: () => [...brokenFolders].map(([id, reason]) => ({ id, reason })),
+    memoryEntries: () => index.size + [...closedUnsaved.values()].filter((e) => e !== null).length,
 
     onChange(listener) {
       listeners.add(listener)

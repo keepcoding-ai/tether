@@ -409,7 +409,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     assert.equal(new Set(heads).size, heads.length, `no notice repeated; A's notice headers: ${JSON.stringify(heads)}`)
   })
 
-  test('7. index.json moved aside: it is rebuilt from the folders and list is the same', async () => {
+  test('7. index.json and closed.json moved aside: they are rebuilt from the folders and list is the same', async () => {
     const st = await docs(1, 2, 3, 4)
     const state = { 1: st[0], 2: st[1], 3: st[2], 4: st[3] }
     const list = await listOf({ closed: true })
@@ -418,6 +418,9 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     const index = join(home, 'issues', 'index.json')
     assert.ok(existsSync(index), 'index.json exists before it is moved')
     renameSync(index, join(home, 'issues', 'index.moved.json'))
+    const closedFile = join(home, 'issues', 'closed.json')
+    assert.ok(existsSync(closedFile), 'closed.json exists before it is moved: issues 1 and 2 are closed')
+    renameSync(closedFile, join(home, 'issues', 'closed.moved.json'))
     await connect()
     await relaunchPanes()
     assert.deepEqual(await listOf({ closed: true }), list, 'list is the same with the index rebuilt')
@@ -431,6 +434,8 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     assert.ok(existsSync(index), 'the rebuilt index was written at stop')
     const written = JSON.parse(readFileSync(index, 'utf8')) as { nextNumber: number; issues: unknown[] }
     assert.equal(written.nextNumber, 6)
-    assert.equal(written.issues.length, 5)
+    assert.equal(written.issues.length, 3, 'index.json keeps the three open issues')
+    const closedWritten = JSON.parse(readFileSync(closedFile, 'utf8')) as { issues: Array<{ number: number }> }
+    assert.deepEqual(closedWritten.issues.map((e) => e.number).sort(), [1, 2], 'closed.json keeps the two closed ones')
   })
 })
