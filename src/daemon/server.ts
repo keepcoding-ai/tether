@@ -2312,6 +2312,7 @@ class DaemonImpl implements Daemon {
         this.afarChanged(slot, afar)
       }
       for (const name of client.procsWatched) this.unwatchProc(client, name)
+      this.door.connClosed(client.conn)
     })
   }
 

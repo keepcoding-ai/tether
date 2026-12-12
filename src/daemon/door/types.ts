@@ -391,6 +391,11 @@ export interface DoorRequests {
    * the request's error (a DoorError keeps its code, anything else is `bad-request`); the daemon carries on.
    */
   handle<A = unknown>(name: string, handler: ExtRequestHandler<A>): IDisposable
+  /**
+   * The connection numbered as `ExtRequestContext.conn` closed: for what an extension keeps per connection. A listener that
+   * throws is logged and never stops the others. Disposed with the extension.
+   */
+  onConnClosed(listener: (conn: number) => void): IDisposable
 }
 
 /** Who an extension event goes to: `person` = the app and the remote portal only. */

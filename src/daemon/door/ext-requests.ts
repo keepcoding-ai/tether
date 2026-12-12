@@ -15,8 +15,13 @@ export class ExtRequestService {
   /** The server's port: undefined in a satellite, where emitting does nothing. */
   private readonly port: () => SlotPort | undefined
 
-  constructor(port: () => SlotPort | undefined) {
+  /** Who hears a closed connection: grows with the extensions' listeners, not with connections. */
+  private readonly closeListeners = new Set<(conn: number) => void>()
+  private readonly log: ((msg: string) => void) | undefined
+
+  constructor(port: () => SlotPort | undefined, log?: (msg: string) => void) {
     this.port = port
+    this.log = log
   }
 
   register(ext: string, name: string, handler: ExtRequestHandler): IDisposable {
@@ -47,9 +52,22 @@ export class ExtRequestService {
     return { result }
   }
 
+  /** A connection closed: every extension's listener hears it; one that throws is logged and the others still hear. */
+  connClosed(conn: number): void {
+    for (const l of [...this.closeListeners]) {
+      try { l(conn) } catch (e) { this.log?.(`ouvinte de conexão fechada falhou: ${(e as Error).message}`) }
+    }
+  }
+
   /** The `requests` part of extension `ext`'s DoorApi; its registrations land in `own`. */
   requestsFor(ext: string, own: DisposableStore): DoorRequests {
-    return { handle: (name, handler) => own.add(this.register(ext, name, handler as ExtRequestHandler)) }
+    return {
+      handle: (name, handler) => own.add(this.register(ext, name, handler as ExtRequestHandler)),
+      onConnClosed: (listener) => {
+        this.closeListeners.add(listener)
+        return own.add(toDisposable(() => { this.closeListeners.delete(listener) }))
+      },
+    }
   }
 
   /** The `events` part of extension `ext`'s DoorApi: silent once `own` is disposed (the extension left). */
