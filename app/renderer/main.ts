@@ -98,7 +98,7 @@ import { goToPill, isInFront, litPill, PanePillRegistry, pillClick, pillTargets,
 import { SystemDeskRegistry, type SystemDeskDescriptor } from './system-desk-rules.ts'
 import { SideBars, type PadMenuOptions } from './sidebars.ts'
 import { otherSide, PadRegistry, panelIdsOfPad, padToggleCommand, SIDE_LABEL } from './sidebar-rules.ts'
-import { planPadLink, planPaneLink, signsQuietLink } from './pad-link-rules.ts'
+import { padOwnerDesk, planPadLink, planPaneLink, signsQuietLink } from './pad-link-rules.ts'
 import { buildFrameTree, closeFrames, hasContent, panesOf, pruneMeta, readFrameMeta, savedFramePanes, type FrameSnapshot, type SavedFramePane, type FrameSource, type PanelFrameMeta, type PanelFrameTree } from './panel-frames.ts'
 import { detailsLabel, detailsOpen, withDetails } from './pane-details.ts'
 import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
@@ -2541,7 +2541,7 @@ function isSpecialDesk(id: string): boolean {
 
 function paneDeskOf(paneId: string): { id: string; color: string; asleep?: boolean } | undefined {
   const pad = framePadOf(paneId)
-  const id = pad ? pad.deskId ?? (pad.panelId ? desks.deskOf(pad.panelId) : undefined) : desks.deskOf(paneId)
+  const id = pad ? padOwnerDesk(pad, desks.deskOf.bind(desks)) : desks.deskOf(paneId)
   return id ? desks.desks.find(d => d.id === id) ?? [...desks.systemDesks, ...desks.drawerDesks].find(d => d.id === id) : undefined
 }
 
@@ -7495,7 +7495,7 @@ function activateRendererExtensions(): void {
         focus: paneId => focusPane(paneId),
         reveal: paneId => revealPane(paneId),
         moveToDesk: (paneId, deskId) => movePaneToDesk(paneId, deskId),
-        deskOf: paneId => desks.deskOf(paneId),
+        deskOf: paneId => { const pad = framePadOf(paneId); return pad ? padOwnerDesk(pad, id => desks.deskOf(id)) : desks.deskOf(paneId) },
         // A queue desk, or a system desk this extension declares (as systemDesks.addPane); never another extension's.
         openOnDesk: (options, deskId, opts) => {
           const queue = desks.desks.some(d => d.id === deskId)
