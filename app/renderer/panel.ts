@@ -19,7 +19,7 @@ import type { ColorScheme } from '../shared/theme.ts'
 import { renderChoices, roveWithArrows } from './dialog.ts'
 import { decodeOsc52 } from './clipboard.ts'
 import { createActionBar, type ActionBar } from './action-bar.ts'
-import type { ContextMenuEntry, ContextMenuRow } from './ext-api.ts'
+import type { ContextMenuEntry, ContextMenuRow, PaneBanner } from './ext-api.ts'
 import { icon, setIcon, type IconName } from './icons.ts'
 import { rondaLabel, rondaTooltip } from './ronda-rules.ts'
 import { headerKey } from './panel-header-rules.ts'
@@ -232,8 +232,10 @@ export interface PanelHost {
   isSuspended?(slotId: string): boolean
   /** The person's input before it goes to the pane: true when the host holds it (a suspended pane resuming). */
   takeInput?(slotId: string, data: string): boolean
-  /** A click or a scroll in the pane's terminal (use of the pane; resumes a suspended one). */
-  onUse?(slotId: string): void
+  /** A click or a scroll in the pane's terminal (use of the pane; resumes a suspended one). A click on an extension's banner is not use. */
+  onUse?(slotId: string, kind: 'pointer' | 'scroll'): void
+  /** The extensions' banner of the pane now (`TetherUi.panes.setBanner`), read when the pane is set up. */
+  bannerOf?(slotId: string): PaneBanner | undefined
   onAction(slotId: string, action: PanelAction): void
   /** Keys the terminal must not swallow (app shortcuts); return true when handled here. */
   onKey(ev: KeyboardEvent, panel: TerminalPanel): boolean
@@ -502,7 +504,12 @@ export class TerminalPanel implements IContentRenderer {
     this.suspendedSign = sign
     body.append(this.termHost, loading, sign, this.overlay)
     this.body = body
-    for (const type of ['pointerdown', 'wheel'] as const) body.addEventListener(type, () => { if (this.slotId) this.host.onUse?.(this.slotId) }, { passive: true, capture: true })
+    for (const type of ['pointerdown', 'wheel'] as const) {
+      body.addEventListener(type, ev => {
+        if (!this.slotId || (ev.target instanceof Element && ev.target.closest('.panel-banner'))) return
+        this.host.onUse?.(this.slotId, type === 'wheel' ? 'scroll' : 'pointer')
+      }, { passive: true, capture: true })
+    }
     // The header sits in a grid wrapper whose row animates between 0fr and 1fr (styles.css); `inert` while
     // collapsed keeps its pill out of the tab order.
     const details = document.createElement('div')
@@ -594,6 +601,7 @@ export class TerminalPanel implements IContentRenderer {
     this.layoutTitle = params.title
     this.hint = hintParam(params.params)
     this.setDetails(detailsOpen(params.params))
+    this.setBanner(this.host.bannerOf?.(this.slotId))
     params.api.onDidParametersChange(p => { if ('details' in p) this.setDetails(detailsOpen(p)) })
     // The chrome (header, loading skeleton) paints now, from the layout's hint if the daemon has not answered.
     this.render()
@@ -709,6 +717,41 @@ export class TerminalPanel implements IContentRenderer {
     }
   }
   private detailsEnd: ((ev: TransitionEvent) => void) | undefined
+
+  /** An extension's strip over the top of the terminal (absolute: the terminal never resizes for it). */
+  private banner: { root: HTMLElement; text: HTMLElement; shape: string; actions: PaneBanner['actions'] } | undefined
+
+  /** Draws, updates or removes the pane's banner; only what differs is written (a countdown sets it every second). */
+  setBanner(b: PaneBanner | undefined): void {
+    if (!b) { this.banner?.root.remove(); this.banner = undefined; return }
+    const shape = JSON.stringify([b.tone ?? 'info', (b.actions ?? []).map(a => [a.id, a.label, a.primary === true])])
+    if (this.banner && this.banner.shape !== shape) { this.banner.root.remove(); this.banner = undefined }
+    if (!this.banner) {
+      const root = document.createElement('div')
+      root.className = b.tone === 'ask' ? 'panel-banner ask' : 'panel-banner'
+      root.setAttribute('role', b.tone === 'ask' ? 'alert' : 'status')
+      const text = document.createElement('span'); text.className = 'tx'
+      root.append(text)
+      ;(b.actions ?? []).slice(0, 3).forEach((a, i) => {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = a.primary ? 'pb-btn pri' : 'pb-btn'
+        btn.dataset.action = a.id
+        btn.textContent = a.label
+        // The handler reads the newest actions: an update with the same buttons swaps no element.
+        btn.addEventListener('click', ev => {
+          ev.stopPropagation()
+          const act = this.banner?.actions?.[i]
+          try { act?.run() } catch (err) { console.error('panes.setBanner action', err) }
+        })
+        root.append(btn)
+      })
+      this.banner = { root, text, shape, actions: b.actions }
+      this.body.append(root)
+    }
+    this.banner.actions = b.actions
+    if (this.banner.text.textContent !== b.text) this.banner.text.textContent = b.text
+  }
 
   /** Current slot state applied to the header and the overlay (on init and on every `state` event). */
   render(): void {

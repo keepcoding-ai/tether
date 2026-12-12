@@ -291,7 +291,7 @@ export function toRows(rows: readonly Row[], run: (act: Action) => void, group?:
   return out
 }
 
-const titleOf = (ui: TetherUi, p: { id: string; file?: string; cwd?: string; type: string }): string => {
+export const titleOf = (ui: TetherUi, p: { id: string; file?: string; cwd?: string; type: string }): string => {
   const a = ui.agents.get(p.id)
   if (a) return a.name
   const path = p.file ?? p.cwd
