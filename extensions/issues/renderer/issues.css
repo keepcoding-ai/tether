@@ -231,10 +231,19 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-desc-ed { margin: 0; }
 
 /* The attachments: a section like the others, its rows a name that opens, a line of facts and the ⋯. */
-.is-sec.files .is-sb { gap: 1px; }
+.is-fbd { display: grid; gap: 1px; padding: 0 12px 10px 14px; min-width: 0; }
 .is-at { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 4px 2px 26px; border-radius: 5px; }
 .is-at:hover { background: var(--bg-hover); }
 .is-pane .is-at-n { flex: none; max-width: 55%; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .is-at-m { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fg-dim); }
 .is-pane .is-at-x { display: grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
 .is-at-x:hover { background: var(--bg-hover); color: var(--fg); }
+/* The head of the attachments is its own (the light form counts `.is-sh` to prove it draws no heads). */
+.is-pane .is-fh { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 6px 0 4px; border: 0; border-radius: 5px; background: none; text-align: left; cursor: pointer; }
+.is-fh:hover { background: var(--bg-hover); }
+.is-fh .ph.is-car { width: 11px; height: 11px; color: var(--fg-dim); align-self: center; }
+.is-fh-t { margin: 0; font-size: 13px; font-weight: 650; white-space: nowrap; }
+.is-fh:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.is-fhd { display: flex; align-items: center; gap: 4px; min-height: 34px; padding: 0 8px 0 6px; }
+.is-fh-n { font-size: 12px; color: var(--fg-dim); }
+.is-fs { grid-column: 1; min-width: 0; border-top: 1px solid var(--border); }

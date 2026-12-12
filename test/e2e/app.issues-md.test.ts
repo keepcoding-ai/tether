@@ -249,7 +249,7 @@ test('issue blocks and attachments: the block under an item, one live editor, th
     writeFileSync(join(dir, 'relatorio.txt'), 'conteúdo inofensivo do relatório')
     writeFileSync(join(dir, 'sub', '.env'), 'NADA=1')
     await page.evaluate(([i, f]) => window.__tether.ext!.issues!.issueAttach(i, [f]), [id, join(dir, 'relatorio.txt')] as const)
-    const files = p.locator('.is-sec.files')
+    const files = p.locator('.is-fs.files')
     await files.waitFor()
     assert.equal(await files.locator('.is-at').count(), 0, 'folded by default: the rows are not drawn')
     await files.locator('[data-files="head"]').click()

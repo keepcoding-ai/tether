@@ -50,11 +50,11 @@ function base64Of(f: File): Promise<string> {
 const baseName = (p: string): string => p.split(/[\\/]/).pop() ?? p
 
 export class AttachSection {
-  readonly element = make('section', 'is-sec files')
+  readonly element = make('section', 'is-fs files')
   private readonly p: AttachPorts
-  private readonly head = make('button', 'is-sh')
+  private readonly head = make('button', 'is-fh')
   private readonly plus = make('button', 'is-pl')
-  private readonly body = make('div', 'is-sb')
+  private readonly body = make('div', 'is-fbd')
   private readonly rows = new Map<string, { el: HTMLElement; sig: string }>()
   private list: readonly IssueAttachment[] = []
   private drawn: string | undefined
@@ -73,7 +73,7 @@ export class AttachSection {
     this.plus.setAttribute('aria-label', 'Anexar um arquivo')
     this.plus.dataset.files = 'add'
     this.plus.append(icon('plus'))
-    const bar = make('div', 'is-shd')
+    const bar = make('div', 'is-fhd')
     bar.append(this.head, this.plus)
     this.element.append(bar, this.body)
     this.element.addEventListener('click', this.click)
@@ -93,7 +93,7 @@ export class AttachSection {
     this.drawn = sig
     this.element.hidden = this.list.length === 0
     this.head.setAttribute('aria-expanded', String(!shut))
-    this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-sh-t', 'Anexos'), make('span', 'is-cnt', attachHead(this.list.length)))
+    this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', 'Anexos'), make('span', 'is-fh-n', attachHead(this.list.length)))
     this.body.hidden = shut
     if (shut) { this.rows.clear(); this.body.replaceChildren(); return }
     const keep = new Set<string>()
