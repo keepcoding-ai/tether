@@ -3679,6 +3679,8 @@ function setSlotIdentity(slotId: string, change: { emblem?: string | null; hue?:
   if (change.emblem !== undefined) { if (change.emblem === null) delete next.emblem; else next.emblem = change.emblem }
   if (change.hue !== undefined) { if (change.hue === null) delete next.hue; else next.hue = change.hue }
   applyState(next)
+  // The hint updateHint rewrote is a parameter-only change (isPersonChange ignores it), so the pick asks for the save itself.
+  scheduleSave()
   void window.tether.request({ t: 'set-slot-identity', slotId, ...change }).then(reply => {
     if (reply.t === 'error') {
       console.error(`não foi possível gravar a identidade do agente ${slotId}: ${reply.message}`)
