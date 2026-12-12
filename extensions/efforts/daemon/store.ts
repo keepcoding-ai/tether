@@ -12,8 +12,7 @@
 // Memory is bounded by the number of efforts (one summary each). No timer lives here: writes of one effort run one after
 // another through a per-id promise chain that forgets the id when it drains. No lock: whoever acts is only recorded.
 import { createKeyedQueue } from '../../../app/shared/records/keyed-queue.ts'
-import { constants } from 'node:fs'
-import { copyFile, writeFile } from 'node:fs/promises'
+import { putAttachment, removeAttachment } from '../../../src/daemon/attachment-files.ts'
 import { join, resolve as resolvePath } from 'node:path'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { applyCheck, checklistOf, countChecklist, normalizeChecklist, type CheckItem, type Checklist, type ChecklistCount, type ChecklistDoc, type CheckOp } from '../checklist-rules.ts'
@@ -21,7 +20,7 @@ import { codeLabel, normalizeCodeRef, repoKey, CODE_MAX, type CodeRef } from '..
 import { readEffort, writeEffort } from '../frontmatter.ts'
 import {
   DECISION_CHANGED_ANSWER, DECISION_CHANGED_EDIT, decisionActivityText, revOf,
-  defaultRandom, EffortError, isColor, isOpen, isSafeId, isStatus, newEffortId, newLabelId, numberedName, oneLine, REMOVED_DIR,
+  defaultRandom, EffortError, isColor, isOpen, isSafeId, isStatus, newEffortId, newLabelId, oneLine,
   safeAttachmentName, summaryOf, type ActivityEntry, type Author, type Decision, type Effort, type Label, type PatchField, type Status, type Summary,
 } from '../rules.ts'
 
@@ -30,8 +29,6 @@ export const LIST_DEFAULT = 200
 export const LIST_MAX = 500
 export const ACTIVITY_DEFAULT = 100
 export const ACTIVITY_MAX = 500
-/** Names tried before an attachment gives up (`x (2).png` … `x (999).png`). */
-export const NAME_TRIES = 999
 
 export interface StoreOptions {
   io: DaemonIo
@@ -596,26 +593,7 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
 
     attach(id, sourcePath, o, who) {
       return mutate(id, who, async (cur) => {
-        const bytes = o?.bytes
-        const wanted = safeAttachmentName(o?.name ?? sourcePath)
-        if (!wanted) throw new EffortError('bad-name')
-        if (bytes === undefined) {
-          const src = await io.stat(sourcePath).catch(() => undefined)
-          if (!src || !src.isFile) throw new EffortError('no-source')
-        }
-        await io.mkdirp(file(id, 'attachments'))
-        let name: string | undefined
-        for (let n = 1; n <= NAME_TRIES && name === undefined; n++) {
-          const cand = numberedName(wanted, n)
-          try {
-            if (bytes !== undefined) await writeFile(file(id, `attachments/${cand}`), bytes, { flag: 'wx' })
-            else await copyFile(sourcePath, file(id, `attachments/${cand}`), constants.COPYFILE_EXCL)
-            name = cand
-          } catch (e) {
-            if ((e as { code?: string }).code !== 'EEXIST') throw e
-          }
-        }
-        if (name === undefined) throw new Error('no free name')
+        const name = await putAttachment(io, file(id, 'attachments'), { ...o?.name !== undefined ? { name: o.name } : {}, sourcePath, ...o?.bytes !== undefined ? { bytes: o.bytes } : {} }, (code) => new EffortError(code))
         return { result: { name }, entries: [{ kind: 'change', field: 'attachments', to: name }], effort: cur.effort }
       })
     },
@@ -635,18 +613,8 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
 
     detach(id, name, who) {
       return mutate(id, who, async (cur) => {
-        const source = safeAttachmentName(name)
-        if (!source || source !== name) throw new EffortError('bad-name')
-        if (!(await io.exists(file(id, `attachments/${source}`)))) throw new EffortError('no-attachment')
-        await io.mkdirp(file(id, `attachments/${REMOVED_DIR}`))
-        let target: string | undefined
-        for (let n = 1; n <= NAME_TRIES && target === undefined; n++) {
-          const cand = numberedName(source, n)
-          if (!(await io.exists(file(id, `attachments/${REMOVED_DIR}/${cand}`)))) target = cand
-        }
-        if (target === undefined) throw new Error('no free name')
-        await io.rename(file(id, `attachments/${source}`), file(id, `attachments/${REMOVED_DIR}/${target}`))
-        return { result: undefined, entries: [{ kind: 'change', field: 'attachments', from: source }], effort: cur.effort }
+        await removeAttachment(io, file(id, 'attachments'), name, (code) => new EffortError(code))
+        return { result: undefined, entries: [{ kind: 'change', field: 'attachments', from: name }], effort: cur.effort }
       })
     },
 

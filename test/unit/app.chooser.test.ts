@@ -7,7 +7,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Profile } from '../../src/daemon/protocol.ts'
 import { appCommands, type CommandHost } from '../../app/renderer/app-commands.ts'
-import { chooserItems, chooserRows, effectiveFolder, EMPTY_ITEM, escLayer, filterFolders, itemForDigit, matchItem, contributeChooser, chooserItemOf, openLabel, profileItem, rememberProfile, rowItems } from '../../app/renderer/chooser-rules.ts'
+import { chooserHints, HINTS_SHORT, HINTS_TIGHT, visibleHints, chooserItems, chooserRows, effectiveFolder, EMPTY_ITEM, escLayer, filterFolders, itemForDigit, matchItem, contributeChooser, chooserItemOf, openLabel, profileItem, rememberProfile, rowItems } from '../../app/renderer/chooser-rules.ts'
 import { CommandRegistry, type CommandContext } from '../../app/renderer/commands.ts'
 import { shortcutOf, type KeyLike } from '../../app/renderer/shortcuts.ts'
 import { emptyOrigin, emptyParams, withEmpty } from '../../app/shared/empty.ts'
@@ -198,5 +198,35 @@ describe('the empty pane\'s origin and the new-tab command', () => {
     await r.run('pane.new-tab')
     await r.run('pane.new')
     assert.deepEqual(calls, ['newTab', 'newPanel'])
+  })
+})
+
+describe('the hint line in a short pane', () => {
+  const hints = chooserHints({ prefixes: ['>', '~'], cancel: true, keepEmpty: true })
+  const ids = (w: number): string[] => visibleHints(hints, w).map(v => v.hint.id)
+
+  test('the actions come before the infos, so the line is cut from the end', () => {
+    const kinds = hints.map(h => h.kind)
+    assert.equal(kinds.lastIndexOf('action') < kinds.indexOf('info'), true)
+    assert.deepEqual(hints.filter(h => h.kind === 'action').map(h => h.id), ['digits', 'keep', 'cancel'])
+  })
+
+  test('the 1–9 of the profiles never leaves, down to the narrowest pane', () => {
+    for (const w of [900, HINTS_SHORT + 1, HINTS_SHORT, HINTS_TIGHT + 1, HINTS_TIGHT, 200]) assert.equal(ids(w)[0], 'digits', `width ${w}`)
+  })
+
+  test('short: the actions first, then the infos without words; very short: only the actions', () => {
+    assert.deepEqual(ids(HINTS_SHORT), ['digits', 'keep', 'cancel', 'arrows', 'adjust', 'cheat'])
+    assert.deepEqual(visibleHints(hints, HINTS_SHORT).map(v => v.text), ['', ' vazia', ' cancela', '', '', ''])
+    assert.deepEqual(ids(HINTS_TIGHT), ['digits', 'keep', 'cancel'])
+  })
+
+  test('wide: the buttons carry Esc and Ctrl+↵, the line keeps the digits and the infos', () => {
+    assert.deepEqual(ids(900), ['digits', 'arrows', 'types', 'adjust', 'paste', 'cheat'])
+  })
+
+  test('without a cancel (a laid-out pane) or Deixar vazia, those hints are not offered', () => {
+    const h = chooserHints({ prefixes: [], cancel: false, keepEmpty: false })
+    assert.deepEqual(h.filter(x => x.kind === 'action').map(x => x.id), ['digits'])
   })
 })

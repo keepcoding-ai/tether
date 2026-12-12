@@ -618,7 +618,7 @@ export function paintFaces(host: HTMLElement, members: readonly MemberRow[], ctx
 
 interface StateText { text: string; cls: string }
 
-const STATE_CLASS: Record<TreePaneRow['state'], string> = { waiting: 'wait', busy: 'work', idle: 'idle', asleep: 'zz' }
+const STATE_CLASS: Record<TreePaneRow['state'], string> = { waiting: 'wait', busy: 'work', idle: 'idle', suspended: 'susp', asleep: 'zz' }
 
 /**
  * The words of the pane's one state (the model's `state` and `mark`, app/shared/pane-state.ts): the same the filter reads and

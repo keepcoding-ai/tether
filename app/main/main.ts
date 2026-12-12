@@ -618,6 +618,7 @@ const settingsStore = new SettingsStore({
   log: msg => appLog(msg),
   onChange: (keys, source) => onSettingsChanged(keys, source),
   onErrors: errors => win?.webContents.send('tether:settings-errors', errors),
+  onWriteFailed: msg => win?.webContents.send('tether:settings-write-failed', msg),
   keyOf: settingKeyLength,
 })
 /**

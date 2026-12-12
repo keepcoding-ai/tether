@@ -211,11 +211,11 @@ export function relativeTime(iso: string, now: Date): string {
 const startOfDay = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
 
 /** The facts of an agent's tab the Frentes read (the host's `agentState`). */
-export interface AgentFacts { alive: boolean; busy: boolean; attention?: 'done' | 'waiting' | undefined; asleep?: boolean | undefined }
+export interface AgentFacts { alive: boolean; busy: boolean; attention?: 'done' | 'waiting' | undefined; asleep?: boolean | undefined; suspended?: boolean | undefined }
 
 /** The owner's state in the app's own words (pane-state.ts); an agent with no live tab is ended ("encerrado"). */
 export function ownerState(agent: AgentFacts | undefined): PaneStateView {
-  return paneStateOf({ attention: agent?.attention, busy: agent?.busy, asleep: agent?.asleep, exited: !agent || !agent.alive })
+  return paneStateOf({ attention: agent?.attention, busy: agent?.busy, asleep: agent?.asleep, suspended: agent?.suspended, exited: !agent || !agent.alive })
 }
 
 /** "1 decisão sua" / "N decisões suas". */

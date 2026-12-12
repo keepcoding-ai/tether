@@ -56,7 +56,7 @@ export function applyEvent(doc: IssueDocument, e: IssueEvent): Applied {
   // After an items write the event's summary is the state after it; otherwise it only counts when it is newer than ours.
   const takes = advanced ? !isLater(doc.summary.updated, e.summary.updated) : isLater(e.summary.updated, doc.summary.updated)
   if (takes) next = { ...next, summary: e.summary }
-  const reread = e.description === true && isLater(e.summary.updated, doc.summary.updated)
+  const reread = (e.description === true || e.attachments === true) && isLater(e.summary.updated, doc.summary.updated)
   return { doc: next, ids, summary: takes, reread, gone: false }
 }
 

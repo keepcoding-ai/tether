@@ -1,0 +1,465 @@
+// The markdown block under an item (and the description's editor): a sign on the row that has one, the text shown right under the
+// row with the reader the description uses, and the one live editor of the whole window.
+//
+// What it costs: nothing for a closed block (no node, no frame, no request). An open one is a frame (reading) or an editor (writing),
+// made when opened and given back when closed. The rows are the sections' and the plan's, which call `decorate` when they make or
+// repaint one; the blocks never walk the rows, they find the one they need by its id.
+//
+// ONE editor in the window: `EditorSlot`. Asking for it saves and closes the one that had it (it is asked first, then the new one is
+// made), so a person never has two half-written texts. Saving happens on blur, on close and, only while the person types, a moment
+// after the last key (the timer is born with the key and dies with the save: none at rest).
+import type { IssueDocument } from '../schema.ts'
+import type { ActResult } from './client.ts'
+import type { ActMenuRow } from './acts.ts'
+import { attachLink, DESCRIPTION_KEY, editorKey, handover, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS, type PastedFile } from './block-rules.ts'
+import type { MarkdownReader } from './issue-pane.ts'
+import type { PlanRowHook } from './plan-view.ts'
+import { hasBlock } from './view-rules.ts'
+import { icon } from '../../../app/renderer/icons.ts'
+
+/** The editor of the app's markdown (app/renderer/md-editor), as the blocks need it. */
+export interface LiveEditor {
+  text(): string
+  /** The cursor as an offset in the text. */
+  cursor(): number
+  /** Puts text in at an offset, as an edit that did not come from typing. */
+  insert(at: number, text: string): void
+  focus(): void
+  dispose(): void
+}
+export interface EditorOptions { text: string; host: HTMLElement; onChange(): void; onBlur(): void }
+/** Made by the app's piece, which loads the editor's code when it is first asked for. */
+export type EditorFactory = (parent: HTMLElement, options: EditorOptions) => Promise<LiveEditor>
+
+/** Who has the one editor of the window. */
+export class EditorSlot {
+  private current: { key: string; finish(): Promise<void> } | undefined
+
+  /** How many editors this slot lets live (0 or 1). */
+  get live(): number { return this.current === undefined ? 0 : 1 }
+  get holder(): string | undefined { return this.current?.key }
+
+  /** Takes the editor for `key`: the one that held it is saved and closed first. */
+  async take(key: string, finish: () => Promise<void>): Promise<void> {
+    const previous = this.current
+    this.current = { key, finish }
+    if (previous && handover(previous.key, key) !== undefined) await previous.finish()
+  }
+
+  release(key: string): void {
+    if (this.current?.key === key) this.current = undefined
+  }
+}
+
+export interface EditPorts {
+  key: string
+  slot: EditorSlot
+  factory: EditorFactory
+  /** Where the editor goes. */
+  container: HTMLElement
+  /** The element the app's links read the pane from. */
+  host: HTMLElement
+  text: string
+  /** Writes the text; rejects with the cause in words. */
+  save(text: string): Promise<void>
+  /** The editor ended (saved and closed). */
+  onEnd(): void
+  say(text: string): void
+  /** Files pasted into the editor; the owner attaches them and answers the link to put in. */
+  paste?(files: File[]): Promise<{ name: string; path: string }[]>
+}
+
+/** One session of writing: starts when it gets the slot, ends saved. */
+export class Edit {
+  private readonly p: EditPorts
+  private ed: LiveEditor | undefined
+  private base: string
+  private timer: ReturnType<typeof setTimeout> | undefined
+  private ended = false
+  private saving: Promise<void> = Promise.resolve()
+  readonly started: Promise<void>
+  private readonly onPaste = (ev: Event): void => { void this.pasted(ev as ClipboardEvent) }
+
+  constructor(p: EditPorts) {
+    this.p = p
+    this.base = p.text
+    this.started = this.begin()
+  }
+
+  get live(): boolean { return this.ed !== undefined }
+  get done(): boolean { return this.ended }
+
+  private async begin(): Promise<void> {
+    const { p } = this
+    await p.slot.take(p.key, () => this.finish())
+    if (this.ended) return
+    const ed = await p.factory(p.container, { text: p.text, host: p.host, onChange: () => { this.typed() }, onBlur: () => { void this.flush() } })
+    if (this.ended) { ed.dispose(); return }
+    this.ed = ed
+    if (p.paste) p.container.addEventListener('paste', this.onPaste, true)
+    ed.focus()
+  }
+
+  private typed(): void {
+    if (this.timer !== undefined) clearTimeout(this.timer)
+    this.timer = setTimeout(() => { this.timer = undefined; void this.flush() }, TYPING_MS)
+  }
+
+  /** Saves what differs from what was last saved. */
+  flush(): Promise<void> {
+    if (this.timer !== undefined) { clearTimeout(this.timer); this.timer = undefined }
+    const ed = this.ed
+    if (!ed) return this.saving
+    const text = ed.text()
+    if (text === this.base) return this.saving
+    this.saving = this.saving.then(async () => {
+      try { await this.p.save(text); this.base = text } catch (e) { this.p.say(e instanceof Error ? e.message : String(e)) }
+    })
+    return this.saving
+  }
+
+  /** Saves and ends. The text that could not be saved keeps the editor open (the notice says why): nothing the person wrote is lost. */
+  async finish(): Promise<void> {
+    if (this.ended) return
+    await this.started.catch(() => undefined)
+    if (this.ended) return
+    await this.flush()
+    if (this.ed && this.ed.text() !== this.base) return
+    this.end()
+  }
+
+  /** Ends at once, with no save (the pane is going away: `finish` was asked first). */
+  end(): void {
+    if (this.ended) return
+    this.ended = true
+    if (this.timer !== undefined) { clearTimeout(this.timer); this.timer = undefined }
+    this.p.container.removeEventListener('paste', this.onPaste, true)
+    this.ed?.dispose()
+    this.ed = undefined
+    this.p.container.replaceChildren()
+    this.p.slot.release(this.p.key)
+    this.p.onEnd()
+  }
+
+  private async pasted(ev: ClipboardEvent): Promise<void> {
+    const files = Array.from(ev.clipboardData?.files ?? [])
+    const { p } = this
+    if (files.length === 0 || !p.paste) return
+    const split = splitFiles<File & PastedFile>(files, () => '')
+    if (split.images.length === 0) return
+    ev.preventDefault()
+    ev.stopPropagation()
+    const ed = this.ed
+    if (!ed) return
+    const placed = await p.paste(split.images)
+    if (this.ended || placed.length === 0) return
+    let text = ed.text()
+    let at = ed.cursor()
+    for (const f of placed) {
+      const put = insertionOf(text, at, attachLink(f.name, f.path))
+      ed.insert(put.at, put.insert)
+      text = ed.text()
+      at = put.at + put.insert.length
+    }
+    void this.flush()
+  }
+}
+
+// ---- the blocks under the rows ---------------------------------------------------------------
+
+export interface BlocksPorts {
+  issue: string
+  /** The pane's element: the rows are found in it. */
+  root: HTMLElement
+  doc(): IssueDocument | undefined
+  client: {
+    block(issue: string, item: string): Promise<string>
+    setBlock(issue: string, item: string, text: string): Promise<ActResult>
+  }
+  /** The reading piece; `onPress` is told when the person presses the text (to edit it). */
+  reader(onPress: () => void): Promise<MarkdownReader>
+  slot: EditorSlot
+  editor: EditorFactory
+  say(text: string): void
+  visible(): boolean
+  /** An image pasted into an editor, put onto the issue: its name and where it is. */
+  attachImages(files: File[]): Promise<{ name: string; path: string }[]>
+}
+
+interface Entry {
+  id: string
+  el: HTMLElement
+  body: HTMLElement
+  note: HTMLElement
+  text: string | undefined
+  reader: MarkdownReader | undefined
+  edit: Edit | undefined
+  editBox: HTMLElement | undefined
+  loading: Promise<void>
+  /** Moves on with every reading, so an answer that came late is dropped. */
+  run: number
+  /** The item changed while the tab was out of sight: read again on show. */
+  stale: boolean
+  /** The `updated` of the item as our own save left it: the event of it is ours and changes nothing. */
+  mine: string | undefined
+}
+
+const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
+  const e = document.createElement(tag)
+  e.className = className
+  if (text !== undefined) e.textContent = text
+  return e
+}
+
+export class Blocks {
+  private readonly p: BlocksPorts
+  private readonly entries = new Map<string, Entry>()
+  private disposed = false
+
+  constructor(p: BlocksPorts) { this.p = p }
+
+  /** The ids with a block open (reading or writing), for the tests. */
+  get open(): string[] { return [...this.entries.keys()] }
+  get editing(): string | undefined { for (const [id, e] of this.entries) if (e.edit && !e.edit.done) return id; return undefined }
+  get frames(): number { let n = 0; for (const e of this.entries.values()) if (e.reader) n++; return n }
+
+  // ---- the rows ----------------------------------------------------------------------------
+
+  /** A row was made or repainted: its sign is there exactly when the item has a block, and an open block goes back under it. */
+  decorate(h: PlanRowHook): void {
+    const sign = h.actions.querySelector<HTMLButtonElement>(':scope > .is-bs')
+    if (!h.block) {
+      sign?.remove()
+      h.element.classList.remove('has-blk')
+    } else {
+      const s = sign ?? this.makeSign(h.actions)
+      this.paintSign(s, this.entries.has(h.id))
+      h.element.classList.add('has-blk')
+    }
+    const entry = this.entries.get(h.id)
+    if (entry && entry.el.parentElement === null) h.mount(entry.el)
+  }
+
+  private makeSign(into: HTMLElement): HTMLButtonElement {
+    const b = make('button', 'is-bs')
+    b.type = 'button'
+    b.dataset.own = 'bs'
+    b.append(icon('text-align-left'))
+    into.prepend(b)
+    return b
+  }
+
+  private paintSign(b: HTMLElement, open: boolean): void {
+    const title = signTitle(open)
+    if (b.title !== title) { b.title = title; b.setAttribute('aria-label', title) }
+    b.setAttribute('aria-expanded', String(open))
+  }
+
+  private rowOf(id: string): HTMLElement | undefined {
+    return this.p.root.querySelector<HTMLElement>(`[data-id="${id}"], [data-key="${id}"]`) ?? undefined
+  }
+
+  /** Puts the block under its row: after the strip of a milestone's card, inside any other row. */
+  private mount(id: string, el: HTMLElement): boolean {
+    const row = this.rowOf(id)
+    if (!row) return false
+    if (row.parentElement?.classList.contains('pa-m')) row.after(el)
+    else row.append(el)
+    return true
+  }
+
+  private repaintSign(id: string): void {
+    const s = this.rowOf(id)?.querySelector<HTMLElement>('.is-bs')
+    if (s) this.paintSign(s, this.entries.has(id))
+  }
+
+  // ---- gestures ----------------------------------------------------------------------------
+
+  /** The sign's press: open the reading, or close whatever is open. */
+  toggle(id: string): void {
+    if (this.entries.has(id)) void this.close(id)
+    else this.show(id)
+  }
+
+  /** The block open, in reading. An item with no block is opened only to be written (see `write`). */
+  show(id: string): Entry | undefined {
+    const had = this.entries.get(id)
+    if (had) return had
+    const doc = this.p.doc()
+    const withBlock = doc !== undefined && hasBlock(doc, id)
+    const e = this.make(id, withBlock)
+    if (!this.mount(id, e.el)) return undefined
+    this.entries.set(id, e)
+    this.repaintSign(id)
+    return e
+  }
+
+  /** Opens the editor on the item's block (a new one when it has none). */
+  write(id: string): void {
+    const e = this.show(id)
+    if (e) void this.edit(e)
+  }
+
+  /** What the row's ⋯ offers for its block. */
+  menuRows(id: string): ActMenuRow[] {
+    const doc = this.p.doc()
+    if (!doc) return []
+    if (!hasBlock(doc, id)) return [{ id: 'issues.block-write', icon: 'text-align-left', label: 'Escrever um trecho', run: () => { this.write(id) } }]
+    const open = this.entries.has(id)
+    return [
+      { id: 'issues.block-toggle', icon: 'text-align-left', label: signTitle(open), run: () => { this.toggle(id) } },
+      { id: 'issues.block-edit', icon: 'pencil-simple', label: 'Editar o trecho', run: () => { this.write(id) } },
+    ]
+  }
+
+  async close(id: string): Promise<void> {
+    const e = this.entries.get(id)
+    if (!e) return
+    if (e.edit && !e.edit.done) { await e.edit.finish(); if (!e.edit.done) return }
+    this.entries.delete(id)
+    e.run++
+    e.reader?.dispose()
+    e.el.remove()
+    this.repaintSign(id)
+  }
+
+  private make(id: string, withBlock: boolean): Entry {
+    const el = make('div', 'is-blk')
+    el.dataset.own = 'blk'
+    el.dataset.block = id
+    const body = make('div', 'is-blk-body')
+    const note = make('p', 'is-blk-note')
+    note.hidden = true
+    note.setAttribute('role', 'status')
+    el.append(body, note)
+    // The row is not touched by what happens inside the block: its keys, typing and menu are the block's.
+    for (const type of ['keydown', 'input', 'contextmenu']) el.addEventListener(type, (ev) => { ev.stopPropagation() })
+    const e: Entry = { id, el, body, note, text: withBlock ? undefined : '', reader: undefined, edit: undefined, editBox: undefined, loading: Promise.resolve(), run: 0, stale: false, mine: undefined }
+    e.loading = withBlock ? this.load(e) : Promise.resolve()
+    return e
+  }
+
+  // ---- reading -----------------------------------------------------------------------------
+
+  private say(e: Entry, text: string | undefined): void {
+    e.note.hidden = text === undefined
+    e.note.textContent = text ?? ''
+  }
+
+  /** Reads the text and gives it to the reader. Only for a block that is open. */
+  private async load(e: Entry): Promise<void> {
+    const run = ++e.run
+    this.say(e, 'Lendo o trecho…')
+    let text: string
+    try {
+      text = await this.p.client.block(this.p.issue, e.id)
+    } catch (err) {
+      if (this.gone(e, run)) return
+      this.say(e, err instanceof Error ? err.message : String(err))
+      return
+    }
+    if (this.gone(e, run)) return
+    e.text = text
+    this.say(e, undefined)
+    await this.paint(e, run)
+  }
+
+  private gone(e: Entry, run: number): boolean { return this.disposed || e.run !== run || this.entries.get(e.id) !== e }
+
+  private async paint(e: Entry, run: number): Promise<void> {
+    if (e.edit && !e.edit.done) return
+    if (!e.reader) {
+      try {
+        const r = await this.p.reader(() => { void this.edit(e) })
+        if (this.gone(e, run)) { r.dispose(); return }
+        e.reader = r
+        e.body.prepend(r.element)
+      } catch (err) {
+        if (!this.gone(e, run)) this.say(e, `Não consegui abrir o leitor de markdown do trecho: ${err instanceof Error ? err.message : String(err)}`)
+        return
+      }
+    }
+    e.reader.element.hidden = false
+    e.reader.set(e.text ?? '')
+  }
+
+  // ---- writing -----------------------------------------------------------------------------
+
+  private async edit(e: Entry): Promise<void> {
+    if (e.edit && !e.edit.done) return
+    await e.loading
+    if (this.disposed || this.entries.get(e.id) !== e || e.text === undefined) return
+    const box = make('div', 'is-blk-ed')
+    e.editBox = box
+    e.body.append(box)
+    if (e.reader) e.reader.element.hidden = true
+    const id = e.id
+    e.edit = new Edit({
+      key: editorKey(this.p.issue, id), slot: this.p.slot, factory: this.p.editor, container: box, host: e.el, text: e.text,
+      save: async (text) => {
+        const r = await this.p.client.setBlock(this.p.issue, id, text)
+        e.mine = r.items.find((i) => i.id === id)?.updated
+        e.text = text
+      },
+      say: (text) => { this.say(e, text) },
+      paste: (files) => this.p.attachImages(files),
+      onEnd: () => {
+        e.edit = undefined
+        box.remove()
+        e.editBox = undefined
+        if (this.entries.get(id) !== e) return
+        if ((e.text ?? '') === '') { void this.close(id); return }
+        void this.paint(e, ++e.run)
+      },
+    })
+    await e.edit.started
+  }
+
+  // ---- what happens to the tab -------------------------------------------------------------
+
+  /** The items an event changed: an open block whose item has no block anymore (or is gone) closes; one the agent wrote is read again. */
+  changed(ids: readonly string[], doc: IssueDocument): void {
+    if (this.entries.size === 0) return
+    for (const id of ids) {
+      const e = this.entries.get(id)
+      if (!e) continue
+      if (!hasBlock(doc, id) && e.text !== '' && !(e.edit && !e.edit.done)) { void this.close(id); continue }
+      const updated = itemUpdated(doc, id)
+      if (updated !== undefined && updated === e.mine) continue
+      if (e.edit && !e.edit.done) continue
+      if (!hasBlock(doc, id)) continue
+      if (this.p.visible()) e.loading = this.load(e)
+      else e.stale = true
+    }
+  }
+
+  setVisible(visible: boolean): void {
+    if (!visible) return
+    for (const e of this.entries.values()) if (e.stale) { e.stale = false; e.loading = this.load(e) }
+  }
+
+  /** Saves and closes whatever is being written; the pane is going away or the person left the tab. */
+  async settle(): Promise<void> {
+    for (const e of [...this.entries.values()]) if (e.edit && !e.edit.done) await e.edit.finish()
+  }
+
+  dispose(): void {
+    if (this.disposed) return
+    void this.settle().finally(() => {
+      for (const e of this.entries.values()) { e.edit?.end(); e.reader?.dispose() }
+      this.entries.clear()
+    })
+    this.disposed = true
+  }
+
+  snapshot(): { open: string[]; editing: string | undefined; frames: number; editors: number } {
+    return { open: this.open, editing: this.editing, frames: this.frames, editors: this.p.root.querySelectorAll('.is-blk .md-editor').length }
+  }
+}
+
+function itemUpdated(doc: IssueDocument, id: string): string | undefined {
+  const list = (id[0] === 'q' ? doc.questions : id[0] === 'p' ? doc.plan : id[0] === 'y' ? doc.yours : doc.deliverables) as { id: string; updated: string }[]
+  return list.find((x) => x.id === id)?.updated
+}
+
+export { DESCRIPTION_KEY, offsetOf }

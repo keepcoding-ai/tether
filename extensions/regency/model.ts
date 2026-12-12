@@ -17,7 +17,7 @@ export interface Target { kind: TargetKind; id: string }
  * "Esperam você", "Trabalhando", "Livre", "Hibernando".
  */
 export type TreeFilter = 'awake' | 'all' | PaneState
-export const TREE_FILTERS: readonly TreeFilter[] = ['awake', 'all', 'waiting', 'busy', 'idle', 'asleep']
+export const TREE_FILTERS: readonly TreeFilter[] = ['awake', 'all', 'waiting', 'busy', 'idle', 'suspended', 'asleep']
 /** The filter the tree starts on and returns to. */
 export const DEFAULT_FILTER: TreeFilter = 'awake'
 /** Whether a filter narrows the view (the shelf and "Fechadas" step aside; the folds stand): the default and "Todos" do not. */
@@ -228,6 +228,7 @@ export interface TreePaneRow {
   attention?: 'done' | 'waiting'
   busy?: true
   asleep?: true
+  suspended?: true
   exited?: true
   /** The pane's one state (app/shared/pane-state.ts), its desk's sleep included: what the line says and the filter reads. */
   state: PaneState
@@ -606,7 +607,7 @@ export function hiddenMarks(rows: readonly { marks?: ChannelMarksInput }[]): Hid
 
 /** A pane's one state (app/shared/pane-state.ts), with its desk's sleep. */
 function stateOf(pane: RawPane, deskAsleep: boolean): ReturnType<typeof paneStateOf> {
-  return paneStateOf({ attention: pane.attention, busy: pane.busy, asleep: pane.asleep, exited: pane.exited, deskAsleep })
+  return paneStateOf({ attention: pane.attention, busy: pane.busy, asleep: pane.asleep, suspended: pane.suspended, exited: pane.exited, deskAsleep })
 }
 
 function paneRow(input: RegencyInput, deskId: string, pane: RawPane, deskAsleep: boolean): Omit<TreePaneRow, 'ownerBadge' | 'ownerBadgeId'> {
@@ -619,6 +620,7 @@ function paneRow(input: RegencyInput, deskId: string, pane: RawPane, deskAsleep:
     ...(pane.attention ? { attention: pane.attention } : {}),
     ...(pane.busy ? { busy: true as const } : {}),
     ...(pane.asleep ? { asleep: true as const } : {}),
+    ...(pane.suspended ? { suspended: true as const } : {}),
     ...(pane.exited ? { exited: true as const } : {}),
     state, ...(mark ? { mark } : {}),
     ...(agent ? { identity: { kind: agent.kind, name: agent.name, ...(agent.emblem ? { emblem: agent.emblem } : {}) } } : {}),
@@ -658,7 +660,7 @@ function paneHit(input: RegencyInput, query: string, pane: RawPane): boolean {
 
 /** The panes by state, before any filter or search: the numbers on the chips. */
 export function stateCounts(input: RegencyInput): StateCounts {
-  const counts: StateCounts = { awake: 0, all: 0, waiting: 0, busy: 0, idle: 0, asleep: 0 }
+  const counts: StateCounts = { awake: 0, all: 0, waiting: 0, busy: 0, idle: 0, suspended: 0, asleep: 0 }
   for (const desk of visibleDesks(input)) {
     for (const pane of desk.panes) {
       const { state } = stateOf(pane, desk.asleep)

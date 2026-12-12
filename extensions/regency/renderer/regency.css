@@ -246,6 +246,7 @@
 .rg-st.wait { color: var(--x-alert); font-weight: 600; }
 .rg-st.work { color: color-mix(in srgb, var(--ok) 70%, var(--fg)); }
 .rg-st.off { color: var(--fg-dim); font-style: italic; }
+.rg-st.susp { color: var(--warn); }
 .rg-attn { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--x-alert); }
 /* The row's buttons: over the row's right end on hover and while the row has the keyboard (nothing reflows); on the phone,
    always there, in the line, as 44 px targets. */

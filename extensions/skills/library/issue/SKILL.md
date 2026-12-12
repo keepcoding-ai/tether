@@ -120,6 +120,12 @@ Pausar é dizer que a issue espera, sem fechá-la. São dois jeitos. **`issues_s
 - **Retomar.** `issues_resume` com uma `issue`, um `filter` ou um `batch`. O lote devolve só o que ainda está pausado com aquele lote: a issue que alguém pausou de novo, por outro motivo, mantém a pausa dela. Issue fechada ou que não está pausada é recusada, com o próximo passo (`issues_reopen`).
 - Se a issue é de outro agente, ele é avisado (um aviso só por lote) e nunca é parado: a pausa é da issue, não do painel dele.
 
+## 8. Bloco e anexos
+
+O texto de um item cabe numa linha. O que não cabe (um desenho, uma tabela, um passo a passo, um relatório longo) vai num **bloco** de markdown do item: `issues_block {"issue": 12, "item": "p3", "text": "# …"}`. Escrever de novo troca o bloco; `"text": ""` tira (o arquivo fica guardado à parte, nada é apagado). `issues_read` só marca o item com `[bloco]`; o texto vem quando você pede o item: `issues_read {"issue": 12, "item": "p3"}`.
+
+Arquivo pronto (uma captura, uma planilha, um log) vai como **anexo**: `issues_attach {"issue": 12, "path": "C:/…/relatorio.pdf"}` copia o arquivo para a issue (o original fica onde está; um nome repetido ganha número). Sem arquivo em disco, mande `content` em base64 com `name`. `issues_read` lista os anexos (nome, tamanho, quem pôs); `issues_detach {"issue": 12, "name": "relatorio.pdf"}` tira um, guardado à parte. **Arquivo de credencial é recusado** (`.env`, chaves, certificados): diga onde ele está, sem o conteúdo.
+
 ## Erros comuns
 
 - **Abrir issue para o que é rápido** ou sem a pessoa pedir. Resposta curta ou tarefa de um passo não precisa de issue.
@@ -132,3 +138,4 @@ Pausar é dizer que a issue espera, sem fechá-la. São dois jeitos. **`issues_s
 - **Deixar aberta uma issue toda aprovada e com o plano cumprido.**
 - **Pausar sem motivo**, ou esquecer uma issue suspensa que já pode voltar: `issues_list` com `canReturn: true` mostra as que podem.
 - **Escrever segredo, caminho de segredo ou credencial** na descrição, no plano ou em qualquer item. Nunca.
+- **Encher o texto de um item** com o que é detalhe: escreva um bloco (`issues_block`) ou anexe o arquivo.

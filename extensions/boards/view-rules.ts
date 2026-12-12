@@ -157,6 +157,8 @@ export const tidyOf = (s: Summary, now: number): TidyKey[] =>
 
 export interface Group { key: string; label: string; items: Summary[] }
 
+const COLLATOR = new Intl.Collator()
+
 /** The groups of an ordered list: an issue is in every group it belongs to (two tags, two groups); the order inside a group is kept. */
 export function groupsOf(items: readonly Summary[], by: Exclude<Grouping, 'none'>, now: number, deskName: (id: string) => string = (id) => id): Group[] {
   const keysOf = (s: Summary): string[] => by === 'agent' ? [s.owner ?? ''] : by === 'tag' ? (s.tags.length > 0 ? s.tags : ['']) : by === 'desk' ? [s.desk ?? ''] : tidyOf(s, now)
@@ -170,7 +172,7 @@ export function groupsOf(items: readonly Summary[], by: Exclude<Grouping, 'none'
     }
   }
   const rank = (g: Group): number => (by === 'tidy' ? TIDY_KEYS.indexOf(g.key as TidyKey) : 0)
-  return [...groups.values()].sort((a, b) => Number(a.key === '') - Number(b.key === '') || rank(a) - rank(b) || a.label.localeCompare(b.label))
+  return [...groups.values()].sort((a, b) => Number(a.key === '') - Number(b.key === '') || rank(a) - rank(b) || COLLATOR.compare(a.label, b.label))
 }
 
 /** The key under which a group's fold is kept in the board. */

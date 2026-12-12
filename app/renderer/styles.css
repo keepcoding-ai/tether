@@ -1557,6 +1557,8 @@ dialog.term-theme footer .spacer { flex: 1; }
 .aid-badge, .tether-tab .attn { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 9px; height: 9px; border-radius: 50%; box-sizing: border-box; box-shadow: 0 0 0 2px var(--aid-ring, var(--bg-2)); font: 800 9px/1 system-ui, sans-serif; color: #1a1200; }
 .tether-tab .attn { display: none; }
 .aid-badge[data-state="idle"], .aid-badge[data-state="asleep"] { background: var(--bg-2); border: 1.5px solid var(--fg-dim); }
+/* Suspended (pane-state.ts): the hollow ring of a free pane, in amber. */
+.aid-badge[data-state="suspended"] { background: var(--bg-2); border: 1.5px solid var(--warn); }
 .aid-badge[data-state="busy"], .tether-tab .attn.busy { background: var(--ok); }
 .tether-tab .attn.busy { display: block; }
 .aid-badge[data-state="busy"]::after, .tether-tab .attn.busy::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--ok); animation: badge-pulse 1.8s ease-out infinite; pointer-events: none; }
@@ -1813,7 +1815,7 @@ dialog.ask.move .primary:disabled { opacity: .45; cursor: not-allowed; backgroun
 .ch-chip.cmd .ph { width: 13px; height: 13px; color: var(--warn); }
 .ch.adjusting input.ch-q[type="text"] { font-family: var(--mono); font-size: 12.5px; }
 .ch-hints .adj { display: none; }
-.ch.adjusting .ch-hints .norm, .ch.adjusting .ch-hints .lg { display: none; }
+.ch.adjusting .ch-hints :is(.norm, .lg, .sm) { display: none; }
 .ch.adjusting .ch-hints .adj { display: inline-flex; }
 .ch-adj-card { margin: 8px 6px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); border-radius: 8px; background: var(--bg); display: flex; flex-direction: column; gap: 7px; font-size: 12px; }
 .ch-adj-card h5 { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--fg); }
@@ -1982,12 +1984,12 @@ dialog.ask.move .primary:disabled { opacity: .45; cursor: not-allowed; backgroun
   .ch .btn .nm { display: none; }
   .ch input.ch-q[type="text"] { font-size: 13px; }
 }
-/* very narrow: the badges and the words shrink; the numbers 1–9 and the buttons never leave */
+/* very narrow: the badges and the words shrink; the numbers 1–9, their hint and the buttons never leave (only the infos of the hint line go) */
 @container pane (max-width: 300px) {
   .ch .btn.cancel .lbl, .ch .btn.keep .lbl { display: none; }
   .ch-unsafe { font-size: 0; gap: 0; padding: 2px 4px; }
   .ch-name .selo:not(.badge), .ch-vtag { display: none; }
-  .ch-hints { display: none; }
+  .ch-hints .info { display: none; }
 }
 /* low pane: the bottom band folds into one line (folder · Cancelar · Abrir) and gives the list ~40px back */
 @container pane (max-height: 300px) and (min-width: 421px) {
@@ -2182,7 +2184,7 @@ body.dim-unfocused .pad.floating .frame .dv-groupview::after { opacity: 0; }
 .arow-seal[data-tone="warn"] { color: var(--warn); }
 .arow-seal[data-tone="accent"] { color: var(--accent); }
 .arow-dot { width: .55em; height: .55em; border-radius: 50%; background: currentColor; }
-.arow-seal[data-state="idle"] .arow-dot, .arow-seal[data-state="asleep"] .arow-dot { background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
+.arow-seal[data-state="idle"] .arow-dot, .arow-seal[data-state="asleep"] .arow-dot, .arow-seal[data-state="suspended"] .arow-dot { background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
 .arow-seal[data-seal="owner"] { width: 16px; height: 16px; justify-content: center; border-radius: 4px; font-weight: 700; font-size: 10px;
   color: hsl(var(--aid-hue, 0) var(--mark-s) var(--mark-fg-l)); background: hsl(var(--aid-hue, 0) var(--mark-s) 50% / var(--mark-bg-a)); }
 #ctx-menu.emb-menu .emb-dim { color: var(--fg-dim); }

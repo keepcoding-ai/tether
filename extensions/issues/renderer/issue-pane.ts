@@ -8,6 +8,9 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { derivePlan, type PlanView } from '../plan-walk.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
 import type { ContextMenuEntry, PickSpec } from '../../../app/renderer/ext-api.ts'
+import { AttachSection } from './attachments.ts'
+import { Blocks, Edit, type EditorFactory, type EditorSlot } from './blocks.ts'
+import { DESCRIPTION_KEY, editorKey } from './block-rules.ts'
 import { Acts, type ActMenuRow, type ActsChannels, type ActsClient, type ActsDesks } from './acts.ts'
 import { itemText } from './channel-rules.ts'
 import type { ActivityLine, DocChange, DocRef, DocState, IssuesClient } from './client.ts'
@@ -26,7 +29,7 @@ export interface IssueBar { element: HTMLElement; dispose(): void }
 
 /** What the tab asks of the app. */
 export interface IssueHost {
-  client: Pick<IssuesClient, 'open' | 'activity' | 'seePause'> & ActsClient
+  client: Pick<IssuesClient, 'open' | 'activity' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf'> & ActsClient
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
   /** Copies the link of the issue (or of one item) and says so. */
@@ -52,8 +55,12 @@ export interface IssueHost {
   /** A passing notice. */
   say(text: string): void
   mountPlan(options: PlanViewOptions): PlanLike
-  /** The reading piece for the description; asked the first time the person opens it. */
-  markdown(): Promise<MarkdownReader>
+  /** The reading piece for the description (and for a block); asked the first time the person opens it. `onPress`: the person pressed the text, to write it. */
+  markdown(onPress?: () => void): Promise<MarkdownReader>
+  /** The one editor of the window and its maker; absent, nothing on the tab is written in place. */
+  editors?: { slot: EditorSlot; factory: EditorFactory }
+  /** The files: the system's picker, the path of a dropped File, opening a file and a folder. Absent, the tab takes no attachments. */
+  files?: { pickFile(): Promise<string | null>; pathOf(file: File): string; open(path: string): void; openFolder(path: string): Promise<{ ok: true } | { ok: false; message: string }> }
   /** The tab's saved params changed. */
   saved(): void
   now(): number
@@ -82,6 +89,10 @@ export interface IssueSnapshot {
   stale: boolean
   paints: number
   description: { open: boolean; sign: boolean }
+  /** The blocks open (reading frames, the item being written) and the live editors in this tab; the attachments listed. */
+  blocks: { open: string[]; editing: string | undefined; frames: number; editors: number }
+  attachments: string[]
+  descriptionEditing: boolean
 }
 
 export class IssuePane {
@@ -139,6 +150,10 @@ export class IssuePane {
   private descShown: string | undefined
   private descWanted = false
   private sections: Sections | undefined
+  private blocks: Blocks | undefined
+  private attach: AttachSection | undefined
+  private attachDrawn: IssueDocument['attachments']
+  private descEdit: Edit | undefined
   private acts: Acts | undefined
   private bar: IssueBar | undefined
   private titleRow: HTMLElement | undefined
@@ -198,16 +213,21 @@ export class IssuePane {
       changed: () => { this.paintBusy() },
       openActivity: () => { this.toggleActivity(true) },
       showDescription: () => { this.wantDescription() },
+      itemRows: (id) => this.blocks?.menuRows(id) ?? [],
+      ...(this.host.files ? { pickAttachment: () => { void this.attach?.pick() } } : {}),
     })
+    this.makeBlocks()
     this.acts = acts
     this.sections = new Sections({
       root: this.secs, linkify: (t) => this.host.linkify(t), acts,
       focusFallback: () => { this.element.focus({ preventScroll: true }) },
       onCopyLink: (id) => { this.host.copyLink(this.issueId, id) },
       onMenu: (id, at) => { acts.itemMenu(id, at) },
+      onRow: (row) => { this.blocks?.decorate(row) },
       mountPlan: (root) => this.host.mountPlan({
         root, scroller: this.element, linkify: (t) => this.host.linkify(t),
         onCopyLink: (id) => { this.host.copyLink(this.issueId, id) }, onMenu: (id, at) => { acts.itemMenu(id, at) },
+        onRow: (row) => { this.blocks?.decorate(row) },
         folds: this.planFolds, onFolds: (f) => { this.planFolds = f; this.keep() }, visible: this.visible,
       }),
       folds: this.folds, onFolds: (f) => { this.folds = f; this.keep() }, visible: this.visible,
@@ -222,6 +242,8 @@ export class IssuePane {
       const t = e.target as HTMLElement
       // The line that says a link's item is not here leaves with the person's next act on the tab.
       if (!this.miss.hidden && t.closest('[data-act], [data-fa]')) this.miss.hidden = true
+      const sign = t.closest('.is-bs')
+      if (sign) { const id = (sign.closest('[data-id]') as HTMLElement | null)?.dataset.id ?? (sign.closest('[data-key]') as HTMLElement | null)?.dataset.key; if (id) this.blocks?.toggle(id); return }
       if (t.closest('[data-retry]')) void this.ref?.reload()
       else if (t.closest('.is-dsc')) this.toggleDescription()
       else if (t.closest('[data-reopen]')) void acts.reopen()
@@ -252,6 +274,9 @@ export class IssuePane {
     this.backWatching?.dispose()
     this.balloon?.remove()
     this.ref?.dispose()
+    this.blocks?.dispose()
+    void this.descEdit?.finish().finally(() => { this.descEdit?.end() })
+    this.attach?.dispose()
     this.sections?.dispose()
     this.acts?.dispose()
     this.bar?.dispose()
@@ -277,6 +302,8 @@ export class IssuePane {
       issueId: this.issueId, title: this.title.textContent ?? '', notice: this.noticeSig === '' ? undefined : this.noticeSig.split('|')[0],
       light: this.light, rows: [...this.element.querySelectorAll('.is-it')].map((e) => (e as HTMLElement).dataset.id ?? ''),
       visible: this.visible, stale: this.stale, paints: this.paintCount, description: { open: this.descOpen, sign: !this.sign.hidden },
+      blocks: this.blocks?.snapshot() ?? { open: [], editing: undefined, frames: 0, editors: 0 }, attachments: this.attach?.names ?? [],
+      descriptionEditing: this.descEdit !== undefined && !this.descEdit.done,
     }
   }
 
@@ -294,6 +321,7 @@ export class IssuePane {
     if (doc && (c.summary || c.first)) this.api?.setTitle?.(paneTitle(doc.summary.title))
     if (c.first || this.drawn === undefined) this.pending.all = true
     for (const id of c.ids) this.pending.ids.add(id)
+    if (doc) this.blocks?.changed(c.ids, doc)
     if (!this.visible) { this.stale = true; return }
     this.flush()
   }
@@ -304,6 +332,7 @@ export class IssuePane {
     if (visible && this.stale) this.flush()
     else if (visible) this.ackPause(this.drawn)
     this.sections?.setVisible(visible)
+    this.blocks?.setVisible(visible)
     if (visible) this.acts?.setVisible(true)
     if (visible && this.asked !== undefined && this.drawn !== undefined) { const item = this.asked; this.show(item) }
   }
@@ -338,6 +367,7 @@ export class IssuePane {
       this.sections?.update(doc, layout, this.walk.view, pending.all || this.drawn === undefined ? 'all' : pending.ids)
       this.drawn = doc
       this.drawnSummary = doc.summary
+      if (doc.attachments !== this.attachDrawn) { this.attachDrawn = doc.attachments; this.attach?.update(doc.attachments) }
       this.acts?.sync(doc)
     }
     this.ackPause(doc)
@@ -530,6 +560,77 @@ export class IssuePane {
   /** The "Discutir" of the issue (no item) or of an item: the same act as the balloon's. */
   discuss(item?: string): Promise<void> { return this.acts?.discuss(item) ?? Promise.resolve() }
 
+  // ---- the blocks, the attachments and the description's editor ---------------------------------
+
+  /** The blocks under the rows and the attachments, only when the app gave the pieces (the editor, the picker). */
+  private makeBlocks(): void {
+    const h = this.host
+    if (h.editors) {
+      this.blocks = new Blocks({
+        issue: this.issueId, root: this.element, doc: () => this.ref?.state().doc, client: h.client,
+        reader: (onPress) => h.markdown(onPress), slot: h.editors.slot, editor: h.editors.factory,
+        say: (text) => { this.paintHeadNote(text) }, visible: () => this.visible,
+        attachImages: (files) => this.attach?.attachImages(files) ?? Promise.resolve([]),
+      })
+    }
+    const f = h.files
+    if (!f) return
+    this.attach = new AttachSection({
+      issue: this.issueId, client: h.client, pickFile: () => f.pickFile(), pathOf: (file) => f.pathOf(file), open: (path) => { f.open(path) },
+      openFolder: (path) => f.openFolder(path), menu: (x, y, rows) => { h.menu(x, y, rows) }, say: (text) => { this.paintHeadNote(text) }, now: () => h.now(),
+      folded: () => this.folds['s:files'] ?? true,
+      toggle: () => { this.folds = { ...this.folds, 's:files': !(this.folds['s:files'] ?? true) }; this.keep(); this.attach?.refold() },
+    })
+    this.element.append(this.attach.element)
+    // Files dropped on the tab are attached; one listener of each kind for the whole tab.
+    const isFiles = (e: DragEvent): boolean => Array.from(e.dataTransfer?.types ?? []).includes('Files')
+    const over = (e: Event): void => { if (isFiles(e as DragEvent)) e.preventDefault() }
+    const drop = (e: Event): void => {
+      const ev = e as DragEvent
+      if (!isFiles(ev)) return
+      ev.preventDefault()
+      ev.stopPropagation()
+      void this.attach?.take(Array.from(ev.dataTransfer?.files ?? []))
+    }
+    this.element.addEventListener('dragover', over)
+    this.element.addEventListener('drop', drop)
+    this.subs.push({ dispose: () => { this.element.removeEventListener('dragover', over); this.element.removeEventListener('drop', drop) } })
+  }
+
+  /** Files of this machine by path (what the picker answers): the tests use it as the person's pick. */
+  attachPaths(paths: readonly string[]): Promise<void> { return this.attach?.attachPaths(paths) ?? Promise.resolve() }
+
+  /** The description in the editor: it takes the one live editor of the window, and saves as the blocks do. */
+  private editDescription(): void {
+    const h = this.host
+    const reader = this.reader
+    const doc = this.drawn
+    if (!h.editors || !reader || !doc || (this.descEdit && !this.descEdit.done)) return
+    const box = make('div', 'is-desc-ed')
+    this.desc.append(box)
+    reader.element.hidden = true
+    this.descEdit = new Edit({
+      key: editorKey(this.issueId, DESCRIPTION_KEY), slot: h.editors.slot, factory: h.editors.factory, container: box, host: this.desc, text: doc.description,
+      save: async (text) => { await h.client.setDescription(this.issueId, text) },
+      say: (text) => { this.paintHeadNote(text) },
+      paste: (files) => this.attach?.attachImages(files) ?? Promise.resolve([]),
+      onEnd: () => {
+        this.descEdit = undefined
+        box.remove()
+        reader.element.hidden = false
+        this.descShown = undefined
+        if (this.drawn) this.paintDescription(this.drawn)
+      },
+    })
+  }
+
+  /** The blocks of the tab (for the tests and the shell). */
+  blockState(): ReturnType<Blocks['snapshot']> | undefined { return this.blocks?.snapshot() }
+
+  /** Writes the block of an item as the person's menu does (the gesture's own door, used by the tests). */
+  writeBlock(id: string): void { this.blocks?.write(id) }
+  toggleBlock(id: string): void { this.blocks?.toggle(id) }
+
   // ---- the description ---------------------------------------------------------------------
 
   /** The description was just written from the empty screen: its panel opens as soon as the document has it (the answer may come before the event). */
@@ -557,7 +658,7 @@ export class IssuePane {
   /** Asks for the reading piece; a failure says its cause in the description's place and lets the next opening try again. */
   private async loadReader(): Promise<void> {
     try {
-      const r = await this.host.markdown()
+      const r = await this.host.markdown(() => { this.editDescription() })
       if (this.disposed) { r.dispose(); return }
       this.reader = r
       this.desc.append(r.element)

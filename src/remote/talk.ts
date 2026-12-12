@@ -8,6 +8,7 @@
 // Pure: no node:*, no DOM; the PWA reads the same ceilings.
 import { RES_STATUS, sanitizeDeclaredName, type ResStatus } from './content.ts'
 import { sayFiles } from './files.ts'
+import { POLL_OPTION_MAX, POLL_QUESTION_MAX, POLL_REASON_MAX } from '../../extensions/channels/rules.ts'
 import { LINE_BODY_MAX, multiline, type ErrorCode } from './projection.ts'
 
 /** Characters of a speech: a page shows a line whole up to this, so the phone never writes what it cannot read back. */
@@ -17,12 +18,10 @@ export const SAY_TO_MAX = 16
 export const NAME_MAX = 64
 /** Characters of a reaction as written (a name of the five or one emoji; rules.ts parseReaction reads 40). */
 export const REACTION_TEXT_MAX = 40
-/** A poll (rules.ts POLL_*): the question, 2 to 6 options of up to 60, the reason of a vote, the deadline. */
-export const POLL_QUESTION_MAX = 300
+/** A poll (rules.ts POLL_*): the question, 2 to 6 options, the reason of a vote (ceilings re-exported from the rules), the deadline. */
 export const POLL_OPTIONS_MIN = 2
 export const POLL_OPTIONS_MAX = 6
-export const POLL_OPTION_MAX = 60
-export const POLL_REASON_MAX = 140
+export { POLL_OPTION_MAX, POLL_QUESTION_MAX, POLL_REASON_MAX }
 export const POLL_TIMEOUT_MIN_MS = 60_000
 export const POLL_TIMEOUT_MAX_MS = 24 * 3_600_000
 /** Who a poll calls (`to`): agent ids or `user` (herself). A channel shows at most 64 members on a page. */

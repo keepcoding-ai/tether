@@ -210,12 +210,12 @@ export interface LineFile { name: string; path: string; size: number; type: stri
 export type PollType = 'ok' | 'choice'
 /** The options of an `ok` poll, in order. */
 export const OK_OPTIONS: readonly string[] = ['ok', 'não ok']
-export const POLL_QUESTION_MAX = 300
+export const POLL_QUESTION_MAX = 2000
 export const POLL_OPTIONS_MIN = 2
 export const POLL_OPTIONS_MAX = 6
-export const POLL_OPTION_MAX = 60
+export const POLL_OPTION_MAX = 300
 /** A vote's reason: optional, one line. */
-export const POLL_REASON_MAX = 140
+export const POLL_REASON_MAX = 1000
 export const POLL_TIMEOUT_MIN_MS = 60_000
 export const POLL_TIMEOUT_MAX_MS = 24 * 3_600_000
 export const POLL_TIMEOUT_DEFAULT_MS = 10 * 60_000
@@ -331,7 +331,7 @@ export function parsePollTimeout(value: unknown): number | undefined {
 const foldText = (s: string): string => oneLine(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 
 /**
- * The options of a new poll: none given is the `ok` poll; given, 2 to 6 distinct ones of up to 60 characters (one line each).
+ * The options of a new poll: none given is the `ok` poll; given, 2 to 6 distinct ones of up to 300 characters (one line each).
  * The refusal otherwise: `bad-request` (count, empty, repeated) or `too-long`.
  */
 export function pollOptions(options?: readonly string[]): { type: PollType; options: string[] } | 'bad-request' | 'too-long' {
