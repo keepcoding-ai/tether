@@ -3,6 +3,7 @@
 // CLI takes them (AgentContribution.skills): the adapter materializes the skills in its own format under
 // <TETHER_HOME>/skills/<agent>/ and adds the flag that loads them — never the user's home or global config.
 //   - Claude Code: a plugin named `tether` (`.claude-plugin/plugin.json` + `skills/<name>/SKILL.md`) through `--plugin-dir`,
+//     plus `agents/<name>.md` from a skill folder's own `agents/` (subagents that travel with the skill, same `extension:` rule),
 //     so the command is `/tether:<name>`;
 //   - soul-cli: a shared folder (`<dir>/skills/<name>/SKILL.md`) through `-S <dir>`;
 //   - an agent with no skills of its own but a system prompt flag: `systemPromptSkills(flag)`, the skills' text appended.

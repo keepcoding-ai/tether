@@ -443,7 +443,19 @@ export function materializeSkills(spec: MaterializeSpec): string {
   }
   const skillsDir = join(staging, 'skills')
   mkdirSync(skillsDir, { recursive: true })
-  for (const s of spec.skills) cpSync(s.dir, join(skillsDir, s.name), { recursive: true })
+  const agentsDir = join(staging, 'agents')
+  for (const s of spec.skills) {
+    // A skill folder may carry `agents/*.md`: Claude Code subagents that travel with the skill (same `extension:` rule). They
+    // go to the plugin's agents/ folder in the claude-plugin layout, and stay out of the skill's own copy everywhere.
+    const own = join(s.dir, 'agents')
+    cpSync(s.dir, join(skillsDir, s.name), { recursive: true, filter: (src) => src !== own })
+    if (spec.layout !== 'claude-plugin') continue
+    let files: string[] = []
+    try { files = readdirSync(own).filter(f => f.endsWith('.md')) } catch { /* no agents */ }
+    if (!files.length) continue
+    mkdirSync(agentsDir, { recursive: true })
+    for (const f of files) cpSync(join(own, f), join(agentsDir, f))
+  }
   writeFileSync(join(staging, '.tether-version'), version)
   rmSync(target, { recursive: true, force: true })
   renameSync(staging, target)
