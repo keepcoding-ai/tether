@@ -96,7 +96,7 @@ Quem aprova é a pessoa (`issues_approve`, `issues_return`), ou o agente para qu
 
 Entregáveis devolvidos voltam a você: o tether avisa, e já nasce no plano um item "Refazer: …", em andamento, com o motivo. Refaça e entregue de novo com `issues_deliver` e o mesmo `item`; o item de refazer termina sozinho.
 
-Aprovada a última entrega viva por quem a issue é para (`to`), feche no mesmo turno com `issues_close`, com uma nota do que foi entregue e onde. Quem aprovou viu o que faltava: pendência pequena vai na nota, não segura a issue aberta. Até lá ela fica apresentada, esperando. A resposta do fechamento diz o que ficou em aberto. A pessoa pode reabrir (`issues_reopen`) e você continua de onde parou.
+Com tudo aprovado por quem a issue é para (`to`) e o plano cumprido, feche no mesmo turno com `issues_close`, com uma nota do que foi entregue e onde. Quem aprovou viu o que faltava: pendência pequena vai na nota, não segura a issue aberta. Se há plano pela frente, siga para o próximo passo. Marque o passo feito antes de entregar: item esquecido segura o fechamento. Até lá ela fica apresentada, esperando. A resposta do fechamento diz o que ficou em aberto. A pessoa pode reabrir (`issues_reopen`) e você continua de onde parou.
 
 ## 4. Os avisos
 
@@ -111,5 +111,5 @@ O tether avisa você, num aviso curto com o número da issue, o item, quem fez e
 - **Plano parado.** Item `doing` sem ter sido tocado há muito parece abandonado: marque o que é verdade.
 - **Entregar sem `how`.** Quem confere precisa saber como.
 - **Aprovar o que você mesmo entregou.**
-- **Deixar aberta uma issue já toda aprovada.**
+- **Deixar aberta uma issue toda aprovada e com o plano cumprido.**
 - **Escrever segredo, caminho de segredo ou credencial** na descrição, no plano ou em qualquer item. Nunca.
