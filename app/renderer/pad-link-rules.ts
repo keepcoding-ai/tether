@@ -23,18 +23,27 @@ export type PadLinkPlan =
   | { ok: false; message: string }
 
 /** What a link to a pane an extension serves does (see `planPaneLink`). */
-export type PaneLinkStep = 'move-into-pad' | 'only-sign' | 'reveal' | 'born-in-pad' | 'born-behind' | 'born-here'
+export type PaneLinkStep = 'move-into-pad' | 'only-sign' | 'reveal' | 'born-in-pad' | 'born-copy-in-pad' | 'born-behind' | 'born-here'
 
 /**
  * The single decision of how a link places the pane of a registered kind (an issue), the same one a note's link makes:
  * the pane already open in another place than the pad asked MOVES there; already open and asked quietly it only signs;
  * open it is revealed; not open it is born in the pad, behind in the asking agent's desk, or where the person is.
+ * `many` (a kind that may have a pane in each place, opt-in: the boards): the pane open in another place than the pad asked is NOT
+ * moved, a second one is born in the pad (`born-copy-in-pad`, under `copyPaneId`); already in that pad it is only revealed, and
+ * with no pad asked nothing changes.
  */
-export function planPaneLink(f: { open: boolean; inWantedPad: boolean; pad: boolean; quiet: boolean; behindDesk: boolean }): PaneLinkStep {
-  if (f.open && f.pad && !f.inWantedPad) return 'move-into-pad'
+export function planPaneLink(f: { open: boolean; inWantedPad: boolean; pad: boolean; quiet: boolean; behindDesk: boolean; many?: boolean }): PaneLinkStep {
+  if (f.open && f.pad && !f.inWantedPad) return f.many ? 'born-copy-in-pad' : 'move-into-pad'
   if (f.open) return f.quiet ? 'only-sign' : 'reveal'
   if (f.pad) return 'born-in-pad'
   return f.behindDesk ? 'born-behind' : 'born-here'
+}
+
+/** The id of the second pane of a `many` target in a pad: `<id>@<pad>` (a desk or panel pad adds its owner), one per pad, so a repeated link finds it. */
+export function copyPaneId(paneId: string, pad: { padId: string; deskId?: string | undefined; panelId?: string | undefined }): string {
+  const owner = pad.deskId ?? pad.panelId
+  return `${paneId}@${pad.padId}${owner ? `:${owner}` : ''}`
 }
 
 /**
