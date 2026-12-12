@@ -40,7 +40,8 @@ const questionLine = (q: Question, full: boolean): string[] => {
   return [head, ...extra, ...!full && q.answer ? [`    resposta: ${cut(oneLine(q.answer), TEXT_MAX)}`] : []]
 }
 
-const yoursLine = (y: Yours): string => `${y.id} [${y.done ? 'feito' : 'a fazer'}] ${cut(y.text, TEXT_MAX)}${y.why ? ` | ${cut(oneLine(y.why), TEXT_MAX)}` : ''}`
+/** The person's item always whole: it is hers to do, and a cut text would hide what she asked for. */
+const yoursLine = (y: Yours): string => `${y.id} [${y.done ? 'feito' : 'a fazer'}] ${y.text}${y.why ? ` | ${y.why}` : ''}`
 
 const deliverableLine = (d: Deliverable, full: boolean): string[] => {
   const bits = [d.state === 'planned' ? DELIVERABLE_STATE_NAME.planned : `${DELIVERABLE_STATE_NAME[d.state]}, rodada ${d.round}`, ...d.milestone ? [`marco ${d.milestone}`] : []]
@@ -70,14 +71,21 @@ function planBranch(view: PlanView, from: number, to: number, base: number, cap:
   return [...shown.map((n) => planLine(n, base, full)), ...left > 0 ? [`… e mais ${say(left, 'linha', 'linhas')}; peça um item pelo id (\`item\`) para ver o ramo dele, ou \`all\``] : []]
 }
 
+/** The items of a section up to `cap`, and a line saying how many were left out and how to read them. */
+function capped<T>(items: readonly T[], cap: number, line: (i: T) => string[], what: string): string {
+  const shown = items.slice(0, cap)
+  const left = items.length - shown.length
+  return [...shown.flatMap(line), ...left > 0 ? [`… e mais ${left} ${what}; peça um item pelo id (\`item\`) para ver o resto, ou \`all\``] : []].join('\n')
+}
+
 /** One section whole (up to SECTION_LINES lines, none with `all`). */
 export function sectionText(doc: IssueDocument, section: Section, all = false): string {
   const cap = all ? Infinity : SECTION_LINES
   const none = (what: string): string => `(sem ${what})`
   switch (section) {
-    case 'questions': return doc.questions.length === 0 ? none('perguntas') : doc.questions.slice(0, cap).flatMap((q) => questionLine(q, true)).join('\n')
-    case 'yours': return doc.yours.length === 0 ? none('itens da pessoa') : doc.yours.slice(0, cap).map(yoursLine).join('\n')
-    case 'deliverables': return doc.deliverables.length === 0 ? none('entregáveis') : doc.deliverables.slice(0, cap).flatMap((d) => deliverableLine(d, true)).join('\n')
+    case 'questions': return doc.questions.length === 0 ? none('perguntas') : capped(doc.questions, cap, (q) => questionLine(q, true), 'perguntas')
+    case 'yours': return doc.yours.length === 0 ? none('itens da pessoa') : capped(doc.yours, cap, (y) => [yoursLine(y)], 'itens da pessoa')
+    case 'deliverables': return doc.deliverables.length === 0 ? none('entregáveis') : capped(doc.deliverables, cap, (d) => deliverableLine(d, true), 'entregáveis')
     case 'plan': {
       if (doc.plan.length === 0) return none('plano')
       const view = derivePlan(doc.plan)
