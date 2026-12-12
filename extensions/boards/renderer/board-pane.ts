@@ -18,7 +18,9 @@ import { el, reconcile } from './dom.ts'
 import { BoardFeed, MORE_PER, type FeedChange } from './feed.ts'
 import { ADD_TITLE, COND_NAME, COND_TIP, EDITABLE, addRows, clearAll, dropCond, editorRows, keepWord, missing, sameFilter, type EditorCtx } from './filter-edit.ts'
 import { choose, openStages, railWidth, readingOrder } from './fit.ts'
+import { followsPlace } from '../desk-rules.ts'
 import { boardParams, boardTitle, noticeOf } from './pane-rules.ts'
+import type { PlaceDesks } from './place-desks.ts'
 import { ListView } from './list-view.ts'
 import { PanelView } from './panel-view.ts'
 import { ViewWatcher } from './visibility.ts'
@@ -40,6 +42,8 @@ export interface BoardHost {
   follow(issue: string): void
   close(paneId: string): void
   now(): number
+  /** The desk of each place (a tab, a pad); absent where the app gives none. */
+  desks?: PlaceDesks
 }
 
 interface Column {
@@ -89,6 +93,9 @@ export interface BoardSnapshot {
   panelRows: Record<string, string[]>
   /** Rows and panel parts built since the views were made. */
   viewBuilt: number
+  /** The board's current desk in this place (the pinned one, else the pane's, else the active), and whether the pane listens to desks. */
+  desk: string | undefined
+  followingDesk: boolean
 }
 
 export class BoardPane {
@@ -140,6 +147,8 @@ export class BoardPane {
   private built = 0
   private viewBuilt = 0
   private noticeSig = ''
+  /** Listening to desks: only while the filter holds "esta mesa" and the board is not pinned. */
+  private deskWatch: IDisposable | undefined
 
   constructor(host: BoardHost, boardId: string) {
     this.host = host
@@ -223,6 +232,8 @@ export class BoardPane {
     if (this.disposed) return
     this.disposed = true
     for (const s of this.subs) s.dispose()
+    this.deskWatch?.dispose()
+    this.deskWatch = undefined
     this.feed.dispose()
     this.element.remove()
   }
@@ -251,6 +262,7 @@ export class BoardPane {
       notice: this.noticeSig === '' ? undefined : this.noticeSig.split('|')[0],
       view: this.view(), listRows: this.listV?.rowsByGroup() ?? {}, panelNumbers: this.panelV?.numbers() ?? {}, panelRows: this.panelV?.rowsOf() ?? {},
       viewBuilt: this.viewBuilt + (this.listV?.built ?? 0) + (this.panelV?.built ?? 0),
+      desk: this.deskNow(), followingDesk: this.deskWatch !== undefined,
     }
   }
 
@@ -259,11 +271,23 @@ export class BoardPane {
   private record(): BoardView | undefined { return this.host.client.board(this.boardId) }
   private filterNow(): Filter { return this.local ?? this.record()?.filter ?? {} }
 
+  /** The board's current desk in this place. */
+  private deskNow(): string | undefined { return this.api ? this.host.desks?.now(this.api.id, this.record()?.pinDesk) : undefined }
+
+  /** The pane listens to desks only while its cut follows the place; a pin, or no such condition, lets the listener go. */
+  private syncDesk(): void {
+    const want = this.api !== undefined && this.host.desks !== undefined && followsPlace(this.filterNow(), this.record()?.pinDesk)
+    if (want && !this.deskWatch && this.api && this.host.desks) {
+      this.deskWatch = this.host.desks.follow(this.api.id, () => this.record()?.pinDesk, () => { if (!this.disposed && this.feed.visible && this.feed.data.loaded) this.paintBody() })
+    } else if (!want && this.deskWatch) { this.deskWatch.dispose(); this.deskWatch = undefined }
+  }
+
   private recordChanged(b: BoardView | undefined): void {
     if (this.disposed) return
     // The title costs nothing and the tab shows it even when the content is not in sight.
     if (b) this.api?.setTitle?.(boardTitle(b.name))
     this.feed.recordChanged(b)
+    this.syncDesk()
   }
 
   // ---- drawing ---------------------------------------------------------------------------
