@@ -190,7 +190,9 @@ test('issues open: the + creates and finds, the pads place, the seal appears and
     await page.locator('dialog.picker li.pk-item').first().click()
     await page.keyboard.press('Enter')
     assert.ok(agent, 'the stand-in agent is the one in the list')
-    await waitUntil(() => /^owner:/m.test(readFileSync(join(home, 'issues', madeId, 'ISSUE.md'), 'utf8')), 20_000, 'the owner was named')
+    // The tab says it first (the file is not polled while the daemon renames over it: Windows would refuse the rename), then the file is read once.
+    await page.waitForFunction(() => document.querySelector('.is-bn') === null && /dirige\. Perguntas, plano e entregas aparecem aqui/.test(document.querySelector('.is-empty')?.textContent ?? ''))
+    assert.match(readFileSync(join(home, 'issues', madeId, 'ISSUE.md'), 'utf8'), /^owner:/m, 'the owner was named')
     const namedMd = readFileSync(join(home, 'issues', madeId, 'ISSUE.md'), 'utf8')
     assert.match(namedMd, /Quero o ícone novo na barra, em duas cores\./, 'the text went with the owner, in the one request')
     const activity = readFileSync(join(home, 'issues', madeId, 'activity.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l) as { act: string })

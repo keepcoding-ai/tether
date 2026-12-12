@@ -21,7 +21,7 @@ import { addDeliverables, approve, askQuestion, deliver, resolveQuestion, return
 import { issueFrontMatter, type ItemsDoc } from '../../extensions/issues/schema.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { Scene, PERSON } from '../unit/issues-screen-fixture.ts'
-import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
+import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = { panelIds(): string[]; openNote(path: string): Promise<void>; connection(): { pid: number } | undefined; ext: { issues: { issue(id: string): { rows: string[]; light: boolean } | undefined } } }
@@ -204,6 +204,22 @@ test('issues tab in the real app: link, acts, a change from outside, the small i
     const shots = async (name: string, size?: string): Promise<void> => {
       for (const scheme of ['dark', 'light'] as const) { await setTheme(scheme); await shot(size ? `${name}-${scheme}-${size}` : `${name}-${scheme}`) }
     }
+    /**
+     * What says an act was taken is the tab (the daemon answers before the row changes), not the file: polling items.json while the daemon
+     * renames its temp file over it makes Windows refuse that rename (EPERM) and the act comes back as a refusal. So the wait is on the
+     * row, with the refusal's words if one came, and the file is read once, after.
+     */
+    const taken = async (what: string, id: string, st: string | undefined): Promise<void> => {
+      try {
+        await page.waitForFunction(([i, s]) => {
+          const r = document.querySelector(`.is-pane .is-it[data-id="${i}"]`)
+          return s === undefined ? r === null : r?.getAttribute('data-st') === s
+        }, [id, st] as const)
+      } catch (e) {
+        const said = await page.evaluate(i => document.querySelector(`.is-pane .is-it[data-id="${i}"] .is-ne-t`)?.textContent ?? '', id)
+        throw new Error(`${what}: the row did not change${said ? ` (it says: ${said})` : ''}`, { cause: e })
+      }
+    }
     const row = (id: string): ReturnType<Page['locator']> => page.locator(`.is-pane .is-it[data-id="${id}"]`)
     const openIssue = async (id: string, item?: string): Promise<void> => {
       await follow(`tether://issue/${id}${item ? `?item=${item}` : ''}`)
@@ -256,20 +272,23 @@ test('issues tab in the real app: link, acts, a change from outside, the small i
     await page.mouse.move(1, 1)
     await shot('answering-dark-wide')
     await row(F.q1).getByRole('button', { name: 'Marcar como resolvida' }).click()
-    await waitUntil(() => itemsOf(FULL).questions.find(q => q.id === F.q1)?.state === 'resolved', 15_000, 'question resolved in the daemon')
+    await taken('question resolved', F.q1, undefined)
+    assert.equal(itemsOf(FULL).questions.find(q => q.id === F.q1)?.state, 'resolved', 'question resolved in the daemon')
     const q1 = itemsOf(FULL).questions.find(q => q.id === F.q1)!
     assert.equal(q1.answer, 'Só ícones, com prefixo, e o nome no tooltip')
     assert.equal(q1.resolvedBy, 'user')
 
     await row(F.approveMe).getByRole('button', { name: 'Aprovar' }).click()
-    await waitUntil(() => itemsOf(FULL).deliverables.find(d => d.id === F.approveMe)?.state === 'approved', 15_000, 'deliverable approved in the daemon')
+    await taken('deliverable approved', F.approveMe, 'approved')
+    assert.equal(itemsOf(FULL).deliverables.find(d => d.id === F.approveMe)?.state, 'approved', 'deliverable approved in the daemon')
 
     await row(F.returnMe).getByRole('button', { name: 'Devolver' }).click()
     const note = row(F.returnMe).locator('.is-in')
     await note.waitFor()
     await note.fill('Falta o prefixo aparecer também ao usar o teclado.')
     await row(F.returnMe).getByRole('button', { name: 'Devolver' }).last().click()
-    await waitUntil(() => itemsOf(FULL).deliverables.find(d => d.id === F.returnMe)?.state === 'returned', 15_000, 'deliverable returned in the daemon')
+    await taken('deliverable returned', F.returnMe, 'returned')
+    assert.equal(itemsOf(FULL).deliverables.find(d => d.id === F.returnMe)?.state, 'returned', 'deliverable returned in the daemon')
     const ret = itemsOf(FULL).deliverables.find(d => d.id === F.returnMe)!
     assert.equal(ret.note, 'Falta o prefixo aparecer também ao usar o teclado.')
     assert.ok(itemsOf(FULL).plan.some(p => p.redo === F.returnMe), 'the return put a "Refazer" item in the plan')
@@ -286,8 +305,8 @@ test('issues tab in the real app: link, acts, a change from outside, the small i
     assert.ok(before.top > 0, `the tab scrolls (${JSON.stringify(before)})`)
     const answer = await page.evaluate(([i, y]) => window.tether.request({ t: 'ext-request', ext: 'issues', name: 'item', args: { issue: i, ids: [y], done: true } }), [FULL, F.y1] as const)
     assert.ok(answer?.t === 'ok' || answer?.result, `the outside change was taken: ${JSON.stringify(answer).slice(0, 300)}`)
-    await waitUntil(() => itemsOf(FULL).yours.find(y => y.id === F.y1)?.done === true, 15_000, 'the outside change reached the daemon')
     await page.waitForFunction(id => (document.querySelector(`.is-pane .is-it[data-id="${id}"] input[type="checkbox"]`) as { checked?: boolean } | null)?.checked === true, F.y1)
+    assert.equal(itemsOf(FULL).yours.find(y => y.id === F.y1)?.done, true, 'the outside change reached the daemon')
     const after = await page.evaluate(id => {
       const f = document.querySelector(`.is-pane .is-it[data-id="${id}"] .is-in`) as { value: string } | null
       return { value: f?.value, focused: document.activeElement === f, top: document.querySelector('.is-pane')!.scrollTop }
