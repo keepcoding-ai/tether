@@ -60,7 +60,7 @@ const lines = (r: VerbResult): string[] => r.text.split('\n')
 
 describe('the input schemas come from ARGS', () => {
   test('every verb has one, with the arguments of ARGS and the required ones of ARGS, and nothing else', () => {
-    assert.deepEqual(ISSUE_VERBS.map((v) => v.name), ['create', 'list', 'read', 'set', 'channel', 'desk', 'plan', 'item', 'ask', 'resolve', 'deliver', 'approve', 'return', 'close', 'reopen', 'suspend', 'hibernate', 'resume', 'link'])
+    assert.deepEqual(ISSUE_VERBS.map((v) => v.name), ['create', 'list', 'read', 'set', 'channel', 'desk', 'plan', 'item', 'ask', 'resolve', 'deliver', 'approve', 'return', 'close', 'reopen', 'suspend', 'hibernate', 'resume', 'block', 'attach', 'detach', 'link'])
     for (const def of ISSUE_VERBS) {
       const schema = inputOf(def) as { properties: Record<string, { type: unknown; description?: string }>; required?: string[] }
       const shape = ARGS[def.name].shape as Record<string, z.ZodTypeAny>
@@ -303,11 +303,11 @@ describe('the requests of the screen', () => {
     const { ctx, call } = await bench()
     registerIssueRequests(reqApi as never, Promise.resolve(ctx))
     assert.deepEqual([...handlers.keys()].sort(), ISSUE_REQUESTS.map(([n]) => n).sort())
-    assert.deepEqual([...handlers.keys()].sort(), [...ISSUE_VERBS.map((v) => v.name), 'activity', 'seen'].sort())
+    assert.deepEqual([...handlers.keys()].sort(), [...ISSUE_VERBS.map((v) => v.name), 'activity', 'seen', 'path'].sort())
 
     await call('create', { title: 'A', plan: 'um\ndois', deliverables: [{ text: 'o pdf', how: 'abra' }] })
     const doc = await ask('read', { issue: 1 })
-    assert.deepEqual(Object.keys(doc).sort(), ['deliverables', 'description', 'plan', 'questions', 'rev', 'summary', 'yours'])
+    assert.deepEqual(Object.keys(doc).sort(), ['attachments', 'deliverables', 'description', 'plan', 'questions', 'rev', 'summary', 'yours'])
     assert.equal(doc.plan.length, 2)
 
     const asked = await ask('ask', { issue: 1, question: 'qual?' }, 'remote')

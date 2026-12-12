@@ -27,6 +27,8 @@ export interface MdEditorOptions {
   lineNumbers: boolean
   /** The minimap column at the right (minimap.ts); absent: off. */
   minimap?: boolean
+  /** Grow with the text instead of filling the parent (root class `md-fit`); the minimap is forced off. Absent: today's behaviour. */
+  fitContent?: boolean
   bigHeadings: boolean
   richFont: 'ui' | 'serif'
   /** Maximum width of the rich text column, px; null: the whole width. */
@@ -127,9 +129,9 @@ function listIndent(dir: 1 | -1): Command {
 const RICH_FONTS = { ui: 'var(--ui, "Segoe UI", system-ui, sans-serif)', serif: 'Georgia, "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif' }
 
 /** The root's class and custom properties for a mode and the look options: what the stylesheet (md-editor.css) reads. Pure. */
-export function rootLook(look: { mode: MdMode; bigHeadings: boolean; richFont: 'ui' | 'serif'; richWidth: number | null; fitNarrow: boolean }): { className: string; vars: Record<string, string> } {
+export function rootLook(look: { mode: MdMode; bigHeadings: boolean; richFont: 'ui' | 'serif'; richWidth: number | null; fitNarrow: boolean; fitContent?: boolean }): { className: string; vars: Record<string, string> } {
   return {
-    className: `md-editor md-mode-${look.mode}` + (look.bigHeadings ? ' md-big-headings' : '') + (!look.fitNarrow && look.richWidth !== null ? ' md-rich-fixed' : ''),
+    className: `md-editor md-mode-${look.mode}` + (look.bigHeadings ? ' md-big-headings' : '') + (!look.fitNarrow && look.richWidth !== null ? ' md-rich-fixed' : '') + (look.fitContent ? ' md-fit' : ''),
     vars: { '--md-rich-font': RICH_FONTS[look.richFont], '--md-rich-width': look.richWidth === null ? 'none' : `${look.richWidth}px` },
   }
 }
@@ -145,14 +147,15 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
   let richFont = opts.richFont
   let richWidth = opts.richWidth
   let fitNarrow = opts.fitNarrow
-  let minimap = opts.minimap === true
+  const fitContent = opts.fitContent === true
+  let minimap = opts.minimap === true && !fitContent
   let collapseFm = opts.collapseFrontmatter === true
   const modeC = new Compartment(), wrapC = new Compartment(), gutterC = new Compartment(), readOnlyC = new Compartment(), minimapC = new Compartment(), fmC = new Compartment()
 
   const root = doc.createElement('div')
   parent.append(root)
   const paintRoot = () => {
-    const look = rootLook({ mode, bigHeadings, richFont, richWidth, fitNarrow })
+    const look = rootLook({ mode, bigHeadings, richFont, richWidth, fitNarrow, fitContent })
     root.className = look.className + (minimap ? ' md-has-minimap' : '')
     for (const [name, value] of Object.entries(look.vars)) root.style.setProperty(name, value)
   }
@@ -385,7 +388,7 @@ export function createMarkdownEditor(parent: HTMLElement, opts: MdEditorOptions)
       view.dispatch({ effects: gutterC.reconfigure(b ? lineNumbers() : []) })
     },
     setMinimap(b) {
-      if (b === minimap) return
+      if (fitContent || b === minimap) return
       keepTop(() => {
         minimap = b
         paintRoot()

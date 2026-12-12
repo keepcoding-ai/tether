@@ -62,6 +62,7 @@ const WHAT: Record<string, string> = {
   resolve: 'resolver a pergunta', approve: 'aprovar', return: 'devolver', close: 'fechar a issue', reopen: 'reabrir a issue', link: 'copiar o link',
   activity: 'ler o histórico', channel: 'ligar a issue ao canal', desk: 'levar a issue para uma mesa',
   suspend: 'suspender a issue', hibernate: 'hibernar a issue', resume: 'retomar a issue', seen: 'marcar a pausa como vista',
+  block: 'gravar o trecho do item', attach: 'anexar o arquivo', detach: 'tirar o anexo', path: 'achar a pasta dos anexos',
 }
 
 /** The daemon's refusal already names cause, data and what to do; the client adds what was being done and to which issue. */
@@ -398,6 +399,18 @@ export class IssuesClient {
   resume(issue: string): Promise<ActResult> { return this.call('resume', issue, { issue }) }
   /** The person opened an issue an agent paused: it stops waiting for her. */
   seePause(issue: string): Promise<ActResult> { return this.call('seen', issue, { issue }) }
+  /** The markdown block of an item, read now (the item's own `read`); "" when it has none. Asked only when the person opens it. */
+  async block(issue: string, item: string): Promise<string> {
+    const r = await this.call<{ block?: string }>('read', issue, { issue, item })
+    return r.block ?? ''
+  }
+  /** Writes the item's block; "" takes it out (the daemon keeps the file apart). */
+  setBlock(issue: string, item: string, text: string): Promise<ActResult> { return this.call('block', issue, { issue, item, text }) }
+  /** A file of this machine (`path`) or held bytes (`content` in base64 with its `name`) onto the issue; answers the name it got. */
+  attach(issue: string, what: { path: string } | { content: string; name: string }): Promise<ActResult & { name: string }> { return this.call('attach', issue, { issue, ...what }) }
+  detach(issue: string, name: string): Promise<ActResult> { return this.call('detach', issue, { issue, name }) }
+  /** Where the attachments are on disk: the folder, or one file of it. */
+  async pathOf(issue: string, name?: string): Promise<string> { return (await this.call<{ path: string }>('path', issue, { issue, ...(name !== undefined ? { name } : {}) })).path }
   /** The activity, newest first; `before` is the `n` of the last line seen. */
   activity(issue: string, page: { limit?: number; before?: number } = {}): Promise<ActivityLine[]> { return this.call('activity', issue, { issue, ...page }) }
 }

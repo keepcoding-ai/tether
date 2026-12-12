@@ -9,7 +9,7 @@ import { icon } from '../../../app/renderer/icons.ts'
 import { markVars } from './marks.ts'
 import type { PlanView } from '../plan-walk.ts'
 import type { IssueDocument } from '../schema.ts'
-import type { PlanAccordion } from './plan-view.ts'
+import type { PlanAccordion, PlanRowHook } from './plan-view.ts'
 import { rowOf, SECTION_TITLE, type GroupView, type EmptyView, type LayoutView, type RowView, type SectionKey, type SectionView } from './view-rules.ts'
 
 /** What the sections ask of the plan's accordion. */
@@ -69,6 +69,8 @@ export interface SectionsOptions {
   folds?: SectionFolds
   onFolds?(folds: SectionFolds): void
   visible?: boolean
+  /** A row was made or redone: whoever adds a sign or a block to it does it here (the row's own parts of acts.ts stay where they are). */
+  onRow?(row: PlanRowHook): void
 }
 
 interface Row { el: HTMLElement; copy: HTMLButtonElement; sig: string; view?: RowView }
@@ -439,6 +441,7 @@ export class Sections implements SectionsPort {
     const stop = [...el.childNodes].find((c) => c === copy || (owned(c) && (c as HTMLElement).dataset.own !== 'box')) ?? copy
     for (const n of out) el.insertBefore(n, stop)
     this.o.acts?.mount(el, view, copy, this.active === view.id ? 0 : -1)
+    this.o.onRow?.({ id: view.id, element: el, actions: el, block: view.block === true, mount: (node) => { el.append(node) } })
   }
 
   // ---- the one listener of each kind -------------------------------------------------------

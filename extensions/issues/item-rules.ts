@@ -335,3 +335,25 @@ function removeItems(d: Draft, ids: ReadonlySet<string>): void {
   }
   if (inPlan.size > 0) removePlanItems(d, inPlan)
 }
+
+// ---- the markdown block of an item -----------------------------------------------------------
+
+/** The most characters a block takes: it is for what does not fit in the item's text, not for a book. */
+export const BLOCK_MAX = 200_000
+
+/**
+ * Sets (`on`) or clears the flag that says the item has a block (blocks/<id>.md, which the store writes in the same act). A change of
+ * the text of a block that is already there still counts as an act: the item is marked changed and one entry is written. Taking out
+ * a block the item never had changes nothing.
+ */
+export function applyBlock(doc: ItemsDoc, args: { item: string; on: boolean; text?: string }, stamp: Stamp): ActResult {
+  const d = openDraft(doc, stamp)
+  const section = sectionOf(args.item)
+  const item = itemAt(d, section, args.item)
+  if (!args.on && item.block !== true) return commit(d)
+  const had = item.block === true
+  patchItem(d, section as 'plan', args.item, { block: args.on ? true : undefined })
+  const text = quoted(item.text)
+  record(d, 'block', args.on ? `${had ? 'trocou' : 'escreveu'} o bloco de ${args.item} ${text} (${args.text?.length ?? 0} caracteres)` : `tirou o bloco de ${args.item} ${text}`, args.item)
+  return commit(d)
+}

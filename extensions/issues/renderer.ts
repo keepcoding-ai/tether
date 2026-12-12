@@ -3,6 +3,9 @@
 // The gestures are renderer/acts.ts. Off unless the settings turn the extension on.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { createActionBar } from '../../app/renderer/action-bar.ts'
+import { openLink } from '../../app/renderer/link-open.ts'
+import { offsetOf } from './renderer/block-rules.ts'
+import { EditorSlot, type EditorFactory } from './renderer/blocks.ts'
 import type { Disposable, TetherUi } from '../../app/renderer/ext-api.ts'
 import { ISSUE_COMPONENT, ISSUE_LAYOUT, ISSUE_TAB, ISSUE_TYPE } from './manifest.ts'
 import { IssuesClient } from './renderer/client.ts'
@@ -20,6 +23,31 @@ import { ChannelStrips } from './renderer/channel-strip.ts'
 import { pageEnv, SpeechQuotes } from './renderer/speech-quote.ts'
 
 export { manifest } from './manifest.ts'
+
+/** The editor of a block and of the description: the app's markdown editor in rich mode, as tall as its text, with the note's links. Its code is loaded when it is first asked for. */
+const blockEditor: EditorFactory = async (parent, o) => {
+  const [{ createMarkdownEditor }, { noteMdLinks }, { DEFAULT_APPEARANCE, terminalFontOptions }] = await Promise.all([
+    import('../../app/renderer/md-editor/editor.ts'), import('../../app/renderer/note-md-links.ts'), import('../../app/shared/terminal-theme.ts'),
+  ])
+  const font = terminalFontOptions(DEFAULT_APPEARANCE)
+  const mono = document.documentElement.style.getPropertyValue('--mono')
+  let at = { line: 1, column: 1 }
+  const md = createMarkdownEditor(parent, {
+    text: o.text, mode: 'rich', appearance: { fontFamily: mono || font.fontFamily, fontSize: font.fontSize, fontWeight: font.fontWeight, lineHeight: font.lineHeight, ligatures: false },
+    wordWrap: true, lineNumbers: false, fitContent: true, bigHeadings: false, richFont: 'ui', richWidth: null, fitNarrow: true,
+    onChange: (change) => { if (change.origin === 'user') o.onChange() },
+    onSelection: (sel) => { at = sel },
+    onBlur: () => { o.onBlur() },
+    links: noteMdLinks({ path: () => '', host: () => o.host }),
+  })
+  return {
+    text: () => md.getText(),
+    cursor: () => offsetOf(md.getText(), at.line, at.column),
+    insert: (from, text) => { md.applyExternal([{ from, to: from, insert: text }]) },
+    focus: () => { md.focus() },
+    dispose: () => { md.dispose() },
+  }
+}
 
 /** The surface of the header's ⋯ (the action bar is the strip, so the menu has none). */
 const ISSUE_MENU = { menu: 'issue', label: 'Issue', strip: false, preset: true } as const
@@ -69,6 +97,8 @@ export function activate(ui: TetherUi): Disposable[] {
   const asked = new Map<string, string | undefined>()
   client.start()
   const directory = new ChannelDirectory(channelEmbeds)
+  // The one live editor of the whole window, whichever issue's tab holds it.
+  const slot = new EditorSlot()
 
   const copy = (issue: string, item: string | undefined): void => {
     ui.shell.writeClipboard(issueUrl(issue, item))
@@ -107,7 +137,14 @@ export function activate(ui: TetherUi): Disposable[] {
     agents: () => ui.agents.list().map((a) => ({ id: a.slotId, name: a.name, kind: a.kind })),
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
     mountPlan: (options) => new PlanAccordion(options),
-    markdown: () => import('./renderer/description.ts').then((m) => m.createMarkdownReader(ui.theme)),
+    markdown: (onPress) => import('./renderer/description.ts').then((m) => m.createMarkdownReader(ui.theme, onPress)),
+    editors: { slot, factory: blockEditor },
+    files: {
+      pickFile: () => window.tether.pickFile(),
+      pathOf: (file) => window.tether.pathForFile(file),
+      open: (path) => { openLink({ kind: 'file', path, isDirectory: false }, { how: 'open' }) },
+      openFolder: (path) => ui.shell.openPath(path),
+    },
     saved: () => { ui.layout.scheduleSave() },
     now: () => Date.now(),
   }
@@ -132,6 +169,10 @@ export function activate(ui: TetherUi): Disposable[] {
   }
 
   ui.test.expose('issue', (id: string) => live.get(issuePaneId(id))?.snapshot())
+  // The tests' doors to the gestures the system's own dialogs would give: the picker's answer and the person's press on a block.
+  ui.test.expose('issueEditors', () => ({ slot: slot.live, holder: slot.holder, dom: document.querySelectorAll('.md-editor').length }))
+  ui.test.expose('issueAttach', (id: string, paths: string[]) => live.get(issuePaneId(id))?.attachPaths(paths))
+  ui.test.expose('issueBlock', (id: string, item: string, how: 'toggle' | 'write') => { const p = live.get(issuePaneId(id)); if (how === 'write') p?.writeBlock(item); else p?.toggleBlock(item) })
   const summaries = client.onSummary((id) => { watch.told(id) })
   // The issues a pause waits for: one listener of the client, a set of hearings per issue (only while some tab has such a pause).
   const closing = new Map<string, Set<() => void>>()
