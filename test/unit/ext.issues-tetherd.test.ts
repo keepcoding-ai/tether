@@ -1,8 +1,9 @@
 // The issues extension through a REAL tetherd of its own: a separate daemon process on a test home and a test pipe, with the
-// extension turned on only in that home's settings.json. The agents are plain shell slots (a node script that logs every byte
-// the pane receives, so a notice is seen where it really lands: the pty), their verbs are the real CLI (`tether issues <verb>`,
-// run with the slot's own TETHER_SLOT_ID and TETHER_SLOT_KEY, as an agent's shell would), and the person is a client `app` on
-// the real pipe asking by `ext-request`. No AI engine, no credentials. Then the daemon is stopped and started again on the same
+// extension turned on only in that home's settings.json. The agents are a fake `claude` (a node script that opens the door's MCP
+// stream with the slot's bearer and logs every channel notification it gets, so a notice is seen where it really lands), their
+// acts are the real CLI (`tether issues <verb>`, run with the slot's own TETHER_SLOT_ID and TETHER_SLOT_KEY, as an agent's shell
+// would), and the person is a client `app` on the real pipe asking by `ext-request`; the intermediate state checks read through
+// that open pipe (one CLI `read all` and one CLI `list` keep the agents' own reading proved). No AI engine, no credentials. Then the daemon is stopped and started again on the same
 // home, and once more with index.json moved aside (the index is rebuilt from the folders).
 // The waits are on conditions; "told once" is checked by counting what reached the pane at each step and, at the end, the whole
 // list of notices (a repeat would show up as an extra one).
@@ -184,7 +185,21 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     await waitUntil(() => launches().includes('<<stream open>>'), 60_000, `pane ${p.name} (launch ${p.pid}) to open its MCP stream again`)
   }
 
-  const doc = (who: string, issue: number | string): Promise<Json> => agent(who, 'read', { issue, all: true })
+  /** The document as the person's request reads it (the open pipe: no process start). */
+  const doc = (_who: string, issue: number | string): Promise<Json> => person('read', { issue })
+  const docs = (...issues: number[]): Promise<Json[]> => Promise.all(issues.map((n) => doc('alfa', n)))
+  /** The same document through the real CLI, as an agent reads it. */
+  const docCli = (who: string, issue: number | string): Promise<Json> => agent(who, 'read', { issue, all: true })
+  const listOf = (args: Json): Promise<Json> => person('list', args)
+  /** After a restart both panes are relaunched at once. */
+  async function relaunchPanes(): Promise<void> {
+    await Promise.all(['alfa', 'beta'].map(async (n) => {
+      const before = panes[n]!.pid
+      await app.request({ t: 'start', slotId: panes[n]!.slotId })
+      await identify(panes[n]!, before)
+      await waitStream(panes[n]!)
+    }))
+  }
   const planOf = (d: Json, text: string): Json => {
     const it = d.plan.find((p: Json) => p.text === text)
     assert.ok(it, `plan item "${text}" should exist; the plan has ${JSON.stringify(d.plan.map((p: Json) => p.text))}`)
@@ -241,6 +256,8 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     assert.equal(d.summary.owner, panes.alfa!.slotId, 'the owner is the agent that opened it')
     assert.equal(d.summary.to, 'user', 'it is for the person by default')
     ids.d1 = d.deliverables[0].id
+    const { summary, questions, plan, yours, deliverables, rev } = await docCli('alfa', 1)
+    assert.deepEqual({ summary, questions, plan, yours, deliverables, rev }, { summary: d.summary, questions: d.questions, plan: d.plan, yours: d.yours, deliverables: d.deliverables, rev: d.rev }, "the agent's read all and the person's read give the same document")
     await agent('alfa', 'plan', { issue: 1, outline: 'Passo c\nPasso d' })
     d = await doc('alfa', 1)
     assert.deepEqual(d.plan.map((p: Json) => p.text), ['Marco um', 'Passo a', 'Passo b', 'Passo c', 'Passo d'], 'the plan lines in order')
@@ -250,6 +267,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     assert.equal(d.summary.stage, 'doing', 'a live leaf in doing makes the stage doing')
     const list = await agent('alfa', 'list', {})
     assert.equal(list.issues.find((r: Json) => r.number === 1)?.stage, 'doing', 'list shows the same stage')
+    assert.equal((await listOf({})).issues.find((r: Json) => r.number === 1)?.stage, 'doing', "the person's list shows the same stage")
     assert.equal(notices('alfa').length + notices('beta').length, 0, 'nobody is told of what they did themselves')
   })
 
@@ -348,7 +366,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
         })
       } finally { c.close() }
     }
-    const list = await agent('alfa', 'list', { closed: true })
+    const list = await listOf({ closed: true })
     assert.equal(list.total, 2, 'the refused requests created nothing')
   })
 
@@ -361,8 +379,9 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     assert.equal(created.number, 3)
     const asked = await agent('alfa', 'ask', { issue: 3, question: 'Posso seguir?' })
     ids.q3 = asked.items[0]
-    before1 = { 1: await doc('alfa', 1), 2: await doc('alfa', 2), 3: await doc('alfa', 3) }
-    beforeList = await agent('alfa', 'list', { closed: true })
+    const b = await docs(1, 2, 3)
+    before1 = { 1: b[0], 2: b[1], 3: b[2] }
+    beforeList = await listOf({ closed: true })
     const countsBefore = { alfa: notices('alfa').length, beta: notices('beta').length }
     assert.deepEqual(countsBefore, { alfa: 4, beta: 1 }, 'the notices so far')
 
@@ -371,15 +390,11 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     assert.ok(existsSync(join(home, 'issues', 'index.json')), 'the index was written at stop')
     await connect()
     assert.notEqual(daemonPid, oldPid, 'a new daemon process')
-    for (const n of ['alfa', 'beta']) {
-      const before = panes[n]!.pid
-      await app.request({ t: 'start', slotId: panes[n]!.slotId })
-      await identify(panes[n]!, before)
-      await waitStream(panes[n]!)
-    }
-    const after1 = { 1: await doc('alfa', 1), 2: await doc('alfa', 2), 3: await doc('alfa', 3) }
+    await relaunchPanes()
+    const a = await docs(1, 2, 3)
+    const after1 = { 1: a[0], 2: a[1], 3: a[2] }
     assert.deepEqual(after1, before1, 'read all gives the same documents after the restart')
-    assert.deepEqual(await agent('alfa', 'list', { closed: true }), beforeList, 'list gives the same rows after the restart')
+    assert.deepEqual(await listOf({ closed: true }), beforeList, 'list gives the same rows after the restart')
 
     const fourth = await agent('alfa', 'create', { title: 'Quarta issue' })
     assert.equal(fourth.number, 4, 'numbering goes on after the restart')
@@ -395,22 +410,19 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
   })
 
   test('7. index.json moved aside: it is rebuilt from the folders and list is the same', async () => {
-    const state = { 1: await doc('alfa', 1), 2: await doc('alfa', 2), 3: await doc('alfa', 3), 4: await doc('alfa', 4) }
-    const list = await agent('alfa', 'list', { closed: true })
+    const st = await docs(1, 2, 3, 4)
+    const state = { 1: st[0], 2: st[1], 3: st[2], 4: st[3] }
+    const list = await listOf({ closed: true })
     assert.equal(list.total, 4)
     await stopDaemon()
     const index = join(home, 'issues', 'index.json')
     assert.ok(existsSync(index), 'index.json exists before it is moved')
     renameSync(index, join(home, 'issues', 'index.moved.json'))
     await connect()
-    for (const n of ['alfa', 'beta']) {
-      const before = panes[n]!.pid
-      await app.request({ t: 'start', slotId: panes[n]!.slotId })
-      await identify(panes[n]!, before)
-      await waitStream(panes[n]!)
-    }
-    assert.deepEqual(await agent('alfa', 'list', { closed: true }), list, 'list is the same with the index rebuilt')
-    for (const n of [1, 2, 3, 4]) assert.deepEqual(await doc('alfa', n), (state as Json)[n], `issue ${n}: read all is the same with the index rebuilt`)
+    await relaunchPanes()
+    assert.deepEqual(await listOf({ closed: true }), list, 'list is the same with the index rebuilt')
+    const rebuilt = await docs(1, 2, 3, 4)
+    for (const n of [1, 2, 3, 4]) assert.deepEqual(rebuilt[n - 1], (state as Json)[n], `issue ${n}: read all is the same with the index rebuilt`)
     const fifth = await agent('alfa', 'create', { title: 'Quinta issue' })
     assert.equal(fifth.number, 5, 'nextNumber was rebuilt from the folders (max + 1)')
     assert.equal(notices('alfa').length, 5, 'no notice came back with the rebuild')
