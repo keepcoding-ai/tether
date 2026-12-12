@@ -148,8 +148,16 @@ export const Summary = z.object({
   now: z.string().optional(), question: z.string().optional(),
 })
 
-/** A summary in index.json, with the times of the two files it came from: at boot only what differs is read again. */
-export const IndexEntry = Summary.extend({ mtimes: z.object({ issue: z.number(), items: z.number() }) })
+/**
+ * A summary in index.json, with the marks of the two files it came from: mtime, size in bytes and a short hash of the text. At boot
+ * only what differs in time or size is read again; an act compares the hash. `sizes` and `hashes` are absent in the old format,
+ * whose entries are read again once.
+ */
+export const IndexEntry = Summary.extend({
+  mtimes: z.object({ issue: z.number(), items: z.number() }),
+  sizes: z.object({ issue: z.number(), items: z.number() }).optional(),
+  hashes: z.object({ issue: z.string(), items: z.string() }).optional(),
+})
 export const IndexFile = z.object({ version: z.literal(1), nextNumber: z.number().int().min(1), issues: z.array(IndexEntry) })
 
 /**

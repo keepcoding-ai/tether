@@ -4,7 +4,7 @@
 // Pure: it takes the document as the screen's `read` gives it.
 import { oneLine } from '../../../app/shared/records/ids.ts'
 import { DELIVERABLE_STATE_NAME } from '../item-rules.ts'
-import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-rules.ts'
+import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
 import { cut, quoted } from '../rules.ts'
 import type { ActivityRead } from './store.ts'
 import type { Deliverable, IssueDocument, PlanState, Question, Section, Stage, Yours } from '../schema.ts'

@@ -1,0 +1,126 @@
+// The issue's tab with its gestures, over the fake DOM (issues-pane-rig.ts), the real client and a fake daemon that records every
+// request and answers by a handler the test sets (it may hold an answer to prove the lock, or refuse it). The host's menu, picker and
+// notices are recorded too. What is proven here is what is asked of the daemon and what is built; the real focus ring, the real
+// textarea and the menu's own look are proven only in the app.
+import assert from 'node:assert/strict'
+import { doc, FNode } from './issues-pane-rig.ts'
+import { IssuesClient, type IssuesDaemon } from '../../extensions/issues/renderer/client.ts'
+import { IssuePane, type IssueHost } from '../../extensions/issues/renderer/issue-pane.ts'
+import type { ActMenuRow } from '../../extensions/issues/renderer/acts.ts'
+import type { PlanLike } from '../../extensions/issues/renderer/sections.ts'
+import type { IssueEvent } from '../../extensions/issues/schema.ts'
+import { ISSUE_ID, Scene } from './issues-screen-fixture.ts'
+
+export const tick = (): Promise<void> => new Promise((r) => setImmediate(r))
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
+
+export interface Call { name: string; args: Record<string, unknown> }
+
+export class Daemon implements IssuesDaemon {
+  calls: Call[] = []
+  /** The answer to a request other than `read`; the default says the act was done. */
+  handler: (name: string, args: Record<string, unknown>) => unknown = () => ({ acted: true })
+  private readonly listeners = new Set<(e: IssueEvent) => void>()
+  private readonly scene: Scene
+  constructor(scene: Scene) { this.scene = scene }
+  request<T>(name: string, args?: unknown): Promise<T> {
+    const a = (args ?? {}) as Record<string, unknown>
+    if (name === 'read') return Promise.resolve(clone(this.scene.document()) as T)
+    this.calls.push({ name, args: a })
+    try { return Promise.resolve(this.handler(name, a) as T) } catch (e) { return Promise.reject(e) }
+  }
+  onEvent<T>(_name: string, listener: (payload: T) => void): { dispose(): void } {
+    const l = listener as unknown as (e: IssueEvent) => void
+    this.listeners.add(l)
+    return { dispose: () => { this.listeners.delete(l) } }
+  }
+  emit(e: IssueEvent): void { for (const l of [...this.listeners]) l(e) }
+  named(name: string): Call[] { return this.calls.filter((c) => c.name === name) }
+}
+
+export const refusal = (code: string, message: string): Error => Object.assign(new Error(message), { code })
+
+export interface ActsRig {
+  daemon: Daemon; scene: Scene; pane: IssuePane; client: IssuesClient
+  menus: { x: number; y: number; rows: ActMenuRow[] }[]
+  picks: { title: string; items: unknown[]; create?: (q: string) => { value: unknown; label: string } | undefined }[]
+  /** What the next picker answers. */
+  picked: { value: unknown }[]
+  said: string[]
+  copied: { issue: string; item: string | undefined }[]
+  agents: { id: string; name: string; kind: string }[]
+  markdown: { fail: Error | undefined; asked: number }
+  show(v: boolean): void
+  el: FNode
+  rows(): FNode[]
+  row(id: string): FNode
+  /** The menu's row by id from the last menu opened. */
+  menuRow(id: string): Exclude<ActMenuRow, 'sep'>
+  menuIds(): string[]
+  field(id: string): FNode | undefined
+  input(id: string): FNode
+  push(id: string, text: string): void
+  press(target: FNode, key: string, more?: object): void
+  by(row: FNode, selector: string): FNode
+}
+
+export async function setupActs(scene: Scene, o: { visible?: boolean } = {}): Promise<ActsRig> {
+  const daemon = new Daemon(scene)
+  const client = new IssuesClient(daemon)
+  client.start()
+  const menus: ActsRig['menus'] = []
+  const picks: ActsRig['picks'] = []
+  const picked: ActsRig['picked'] = []
+  const said: string[] = []
+  const copied: ActsRig['copied'] = []
+  const agents: ActsRig['agents'] = [{ id: 'a1', name: 'ana', kind: 'claude' }, { id: 'k2', name: 'kai', kind: 'claude' }]
+  const markdown: ActsRig['markdown'] = { fail: undefined, asked: 0 }
+  const api = { title: 'Issue', visibility: [] as ((e: { isVisible: boolean }) => void)[] }
+  const host: IssueHost = {
+    client,
+    linkify: (t) => doc.createTextNode(t) as never,
+    copyLink: (issue, item) => { copied.push({ issue, item }) },
+    menu: (x, y, rows) => { menus.push({ x, y, rows: [...rows] }) },
+    bar: (o) => {
+      const element = new FNode('button')
+      element.className = 'is-more'
+      element.addEventListener('click', (e) => { o.openMenu((e.clientX as number | undefined) ?? 0, (e.clientY as number | undefined) ?? 0, element as never) })
+      return { element: element as never, dispose: () => {} }
+    },
+    pick: (spec) => { picks.push({ title: spec.title, items: spec.items as unknown[], ...(spec.create ? { create: spec.create as never } : {}) }); return Promise.resolve(picked.shift()?.value as never) },
+    agents: () => agents,
+    say: (t) => { said.push(t) },
+    mountPlan: () => ({ update: () => {}, reveal: () => true, setVisible: () => {}, dispose: () => {} }) as PlanLike,
+    markdown: () => { markdown.asked++; return markdown.fail ? Promise.reject(markdown.fail) : Promise.resolve({ element: new FNode('iframe') as never, set: () => {}, dispose: () => {} }) },
+    saved: () => {},
+    now: () => Date.parse('2026-12-12T12:00:00.000Z'),
+  }
+  const pane = new IssuePane(host, ISSUE_ID)
+  pane.init({
+    params: { issueId: ISSUE_ID },
+    api: {
+      id: `issue:${ISSUE_ID}`, get title() { return api.title }, isVisible: o.visible ?? true,
+      onDidVisibilityChange: (cb: (e: { isVisible: boolean }) => void) => { api.visibility.push(cb); return { dispose: () => {} } },
+      setTitle: (t: string) => { api.title = t },
+      updateParameters: () => {},
+    },
+  } as never)
+  await tick()
+  const el = pane.element as unknown as FNode
+  const rig: ActsRig = {
+    daemon, scene, pane, client, menus, picks, picked, said, copied, agents, markdown, el,
+    show: (v) => { for (const cb of api.visibility) cb({ isVisible: v }) },
+    rows: () => el.querySelectorAll('.is-it'),
+    row: (id) => { const r = el.querySelectorAll('.is-it').find((e) => e.dataset.id === id); assert.ok(r, `row ${id}`); return r },
+    menuRow: (id) => { const m = menus[menus.length - 1]; assert.ok(m, 'a menu was opened'); const r = m.rows.find((x) => x !== 'sep' && x.id === id); assert.ok(r && r !== 'sep', `menu row ${id}`); return r },
+    menuIds: () => (menus[menus.length - 1]?.rows ?? []).map((r) => (r === 'sep' ? '-' : r.id)),
+    field: (id) => el.querySelectorAll('.is-fd').find((f) => f.dataset.fk?.endsWith(`:${id}`)),
+    input: (id) => { const f = rig.field(id); assert.ok(f, `field of ${id}`); return f.querySelector('.is-in')! },
+    push: (id, text) => { rig.input(id).value = text },
+    press: (target, key, more = {}) => { target.fire('keydown', { key, ...more }) },
+    by: (row, selector) => { const e = row.querySelector(selector); assert.ok(e, `${selector} in row`); return e },
+  }
+  return rig
+}
+
+export { doc, FNode }

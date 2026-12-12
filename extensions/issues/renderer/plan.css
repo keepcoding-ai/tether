@@ -1,0 +1,100 @@
+/* The plan of an issue (plan-view.ts): milestones that open and close, each task a plain line. Only the app's tokens. The narrow
+   forms ask the container `pane`, which the tab declares. `--pa-top`: what the tab keeps stuck above the plan, when it does.
+   The gap of `.pa`, the padding of `.pa-b` and the border of `.pa-m` are also in plan-rows.ts (TOP_GAP, CARD_END). */
+.pa { --pa-ok: color-mix(in srgb, var(--ok) 78%, var(--fg)); --pa-warn: color-mix(in srgb, var(--warn) 78%, var(--fg)); --pa-x: 8px; --pa-acts: 34px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; font-size: 13px; color: var(--fg); }
+.pa b { font-weight: 600; }
+
+/* Every row: what it says, and on the right the one sign (copy link), quiet until the row is looked at. */
+.pa-r { position: relative; min-width: 0; border-radius: 5px; padding-right: var(--pa-acts); scroll-margin: calc(var(--pa-top, 0px) + 40px) 0 4px; }
+.pa-ia { position: absolute; top: 1px; right: 2px; display: flex; align-items: center; height: 22px; }
+.pa-ia button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: color-mix(in srgb, var(--fg-dim) 78%, var(--frame-bg)); cursor: pointer; }
+.pa-ia button:hover { background: var(--bg-hover); }
+.pa-r:hover > .pa-ia button, .pa-r:focus-within > .pa-ia button { color: var(--accent); }
+.pa :is(.pa-r, .pa-f):focus { outline: none; }
+.pa :is(.pa-r, .pa-f):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.pa-ia button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pa .ph.pa-g { width: 15px; height: 15px; flex: none; color: var(--fg-dim); }
+.pa .ph.pa-car { width: 10px; height: 10px; flex: none; color: var(--fg-dim); }
+.pa-st { flex: none; margin-left: auto; padding-left: 8px; font-size: 11.5px; line-height: 18px; font-weight: 400; white-space: nowrap; color: var(--fg-dim); }
+.pa-n { font-size: 11.5px; font-weight: 400; color: var(--fg-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pa-why { display: block; font-size: 12px; line-height: 1.45; color: var(--fg-dim); font-style: normal; overflow-wrap: anywhere; white-space: pre-line; }
+
+/* Colour only where something asks for attention. */
+.pa .pa-doing > .pa-main :is(.pa-g, .pa-st), .pa .pa-ln.doing b { color: var(--pa-ok); }
+.pa .pa-blocked > .pa-main :is(.pa-g, .pa-st), .pa .pa-ln.blocked b { color: var(--pa-warn); }
+
+/* The milestone: a band with its own ground, stuck to the edge while its tasks go by. */
+.pa-m { position: relative; min-width: 0; border: 1px solid var(--border); border-radius: 7px; }
+.pa-m > .pa-r { padding-top: 7px; padding-bottom: 7px; border-radius: 6px; background: var(--bg-2); }
+.pa-m > .pa-r > .pa-ia { top: 6px; }
+.pa-m > .pa-r:hover { background: var(--bg-3); }
+.pa-m.open > .pa-r { position: sticky; top: var(--pa-top, 0px); z-index: 2; border-radius: 6px 6px 0 0; border-bottom: 1px solid var(--border); }
+.pa-hd { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; align-items: start; padding-left: var(--pa-x); cursor: pointer; }
+.pa .pa-hd .pa-g { margin: 2px 8px 0 6px; }
+.pa .pa-hd .pa-car { margin-top: 4.5px; }
+.pa-ti { font-size: 13.5px; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
+.pa-done > .pa-hd .pa-ti, .pa-parked > .pa-hd .pa-ti { font-weight: 600; color: var(--fg-dim); }
+.pa-parked > .pa-hd .pa-ti { font-style: italic; }
+.pa-pr { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; height: 19px; padding-left: 10px; }
+.pa-pr .pa-n { min-width: 32px; text-align: right; }
+.pa-hd .pa-st { min-width: 56px; margin: 0; text-align: right; }
+.pa-bar { display: inline-flex; gap: 1px; width: 84px; height: 4px; border-radius: 2px; overflow: hidden; background: var(--bg-hover-2); flex: none; }
+.pa-bar i { display: block; height: 100%; background: color-mix(in srgb, var(--fg) 60%, transparent); }
+.pa-bar .doing { background: var(--ok); }
+.pa-bar .blocked { background: var(--warn); }
+.pa-m.parked { border-style: dashed; }
+.pa-m.parked > .pa-r:not(.hit) { background: var(--frame-bg); }
+
+/* We are here. */
+.pa-m.here > .pa-r::before, .pa-m.here.open::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 3px; border-radius: 7px 0 0 7px; background: var(--ok); pointer-events: none; }
+.pa-m.here.open::before { z-index: 1; }
+
+/* What a closed milestone, or a closed task, still says. */
+.pa-ln { display: block; font-size: 12.5px; line-height: 1.45; color: var(--fg); overflow-wrap: anywhere; }
+.pa-hd > .pa-ln { grid-column: 3 / -1; margin-top: 1px; }
+.pa-ln b { margin-right: 3px; }
+.pa-ln span { color: var(--fg-dim); }
+
+/* The task: a plain line, one step to the right for each level of parts. */
+.pa-b { padding: 5px 0 6px; }
+.pa-b.in { animation: pa-in var(--motion-fast) ease-out; }
+@keyframes pa-in { from { opacity: .25; transform: translateY(-3px); } }
+.pa-b > .pa-why { padding: 0 var(--pa-acts) 3px calc(var(--pa-x) + 39px); }
+.pa-t > .pa-main { display: flex; align-items: flex-start; min-height: 24px; padding: 3px 0 3px calc(var(--pa-x) + 16px + 23px * var(--pa-in, 0)); line-height: 1.4; }
+.pa .pa-t .pa-main > .pa-g { margin: 1.5px 8px 0 0; }
+.pa-tx { min-width: 0; overflow-wrap: anywhere; }
+.pa-t.pa-done, .pa-t.pa-parked .pa-tx { color: var(--fg-dim); }
+.pa-t.pa-parked .pa-tx { font-style: italic; }
+.pa-tt { cursor: pointer; }
+.pa-tt:hover { text-decoration: underline; }
+.pa-tt .pa-n { margin-left: 6px; }
+.pa .pa-tt .pa-car { display: inline-block; margin-left: 5px; vertical-align: -1px; }
+
+/* Finished neighbours share one line. */
+.pa-f { border-radius: 5px; color: var(--fg-dim); cursor: pointer; }
+.pa-f:hover { background: var(--bg-hover); color: var(--fg); }
+.pa-f > .pa-main { display: flex; align-items: center; min-height: 26px; padding: 2px 8px 2px var(--pa-x); }
+.pa .pa-f .pa-g { margin: 0 8px 0 6px; }
+.pa-f b { font-weight: 500; white-space: nowrap; }
+.pa-peek { min-width: 0; margin-left: 10px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pa > .pa-f > .pa-main { min-height: 30px; padding-left: calc(var(--pa-x) + 1px); }
+.pa > .pa-f b { font-weight: 600; }
+
+/* The light form: the weight of a todo. */
+.pa.light { gap: 0; }
+.pa.light .pa-t > .pa-main { padding-left: 4px; }
+
+/* Where a link arrived. The animation is the clock: at its end the view takes the mark away, so it only stays still with less motion. */
+.pa .pa-r.hit { animation: pa-hit 2.4s ease-out; }
+@keyframes pa-hit {
+  0%, 60% { background: color-mix(in srgb, var(--accent) 16%, var(--frame-bg)); box-shadow: inset 0 0 0 1.5px var(--accent); }
+  100% { box-shadow: inset 0 0 0 1.5px transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pa-b.in { animation: none; }
+  .pa .pa-r.hit { animation-timing-function: step-end; }
+}
+
+/* A narrow pane gives the room to the name: the count stays, the drawing of it leaves. */
+@container pane (max-width: 600px) { .pa-hd .pa-bar { width: 40px; } .pa-hd .pa-st { min-width: 50px; padding-left: 6px; } .pa-pr { gap: 6px; } }
+@container pane (max-width: 440px) { .pa-hd .pa-bar { display: none; } .pa-hd .pa-st { min-width: 0; } .pa-pr .pa-n { min-width: 0; } }

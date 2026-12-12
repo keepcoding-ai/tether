@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { noteUrl, parseTetherUrl } from '../../app/shared/tether-url.ts'
+import { issueUrl, noteUrl, parseTetherUrl } from '../../app/shared/tether-url.ts'
 import { focusLink, focusTarget, ownTabUrl, parseFocusArgs } from '../../src/cli/focus.ts'
 import { withTabEnv } from '../../src/core/tab-env.ts'
 import { userDir } from '../../src/core/paths.ts'
@@ -106,4 +106,20 @@ describe('tether link / focus', () => {
     const plan = withTabEnv({ command: 'x', args: [], cwd: 'C:/w', env: { TETHER_USER_DIR: 'C:/forged' } } as never, { slotId: '1a2b3c4d', cwd: 'C:/open' }, env)
     assert.equal(plan.env.TETHER_USER_DIR, join(dir, 'h'))
   })
+  test('focus on an issue link: the asking slot, --front and --pad, as for a note and a channel', () => {
+    const withSlot = { ...env, TETHER_SLOT_ID: '1a2b3c4d' }
+    const link = 'tether://issue/i_ab12cd3?item=p3'
+    assert.equal(focusLink(parseFocusArgs([link]), withSlot), 'tether://issue/i_ab12cd3?item=p3&slot=1a2b3c4d')
+    assert.equal(focusLink(parseFocusArgs([link]), env), link, 'outside a pane nothing is added')
+    assert.equal(focusLink(parseFocusArgs([link, '--front']), withSlot), 'tether://issue/i_ab12cd3?item=p3&slot=1a2b3c4d&front=1')
+    assert.equal(focusLink(parseFocusArgs([link, '--front']), env), 'tether://issue/i_ab12cd3?item=p3&front=1')
+    assert.equal(focusLink(parseFocusArgs(['tether://issue/i_ab12cd3?slot=ffff0000', '--front']), withSlot), 'tether://issue/i_ab12cd3?slot=ffff0000&front=1')
+    assert.deepEqual(parseTetherUrl(focusLink(parseFocusArgs([link, '--pad']), withSlot)), { kind: 'issue', id: 'i_ab12cd3', item: 'p3', pad: { scope: 'panel', slot: '1a2b3c4d' } })
+    assert.deepEqual(parseTetherUrl(focusLink(parseFocusArgs([link, '--pad=desk', '--slot', 'ffff0000', '--front']), withSlot)), { kind: 'issue', id: 'i_ab12cd3', item: 'p3', pad: { scope: 'desk', slot: 'ffff0000' }, front: true })
+    assert.equal(focusLink(parseFocusArgs([issueUrl('i_ab12cd3', 'd2', { scope: 'global' }), '--front']), env), 'tether://issue/i_ab12cd3?item=d2&pad=global&front=1')
+    assert.throws(() => focusLink(parseFocusArgs([link, '--pad']), env), /de qual painel/)
+    assert.throws(() => focusLink(parseFocusArgs(['tether://issue/xyz']), withSlot), /link inválido/)
+    assert.throws(() => focusLink(parseFocusArgs(['tether://issue/i_ab12cd3?item=zz']), withSlot), /link inválido/)
+  })
+
 })

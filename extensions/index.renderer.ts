@@ -24,6 +24,7 @@ import * as forAgents from './for-agents/renderer.ts'
 import * as channels from './channels/renderer.ts'
 import * as regency from './regency/renderer.ts'
 import * as efforts from './efforts/renderer.ts'
+import * as issues from './issues/renderer.ts'
 import * as sync from './sync/renderer.ts'
 import * as remote from './remote/renderer.ts'
 import * as surfaceProbe from '../test/e2e/fixtures/surface-probe/renderer.ts'
@@ -58,6 +59,7 @@ export const extensions: readonly ExtensionEntry<TetherUi>[] = [
   { manifest: channels.manifest, activate: channels.activate },
   { manifest: regency.manifest, activate: regency.activate },
   { manifest: efforts.manifest, activate: efforts.activate },
+  { manifest: issues.manifest, activate: issues.activate },
   { manifest: sync.manifest, activate: sync.activate },
   { manifest: remote.manifest, activate: remote.activate },
   // E2E only: the probes (a system desk; a pane hosting a surface).

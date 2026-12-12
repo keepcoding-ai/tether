@@ -373,7 +373,7 @@ export class PreviewPanel implements IContentRenderer, PreviewPane {
     const href = link?.getAttribute('href')
     if (!href) return undefined
     const target = classifyLink(href, noteDirOf(this.path))
-    if (target.kind === 'external' || target.kind === 'tether' || target.kind === 'channel') return target
+    if (target.kind === 'external' || target.kind === 'tether' || target.kind === 'channel' || target.kind === 'issue') return target
     if (target.kind === 'file') return { kind: 'file', path: target.path, ...(target.line ? { position: { line: target.line } } : {}) }
     return undefined
   }

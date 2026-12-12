@@ -4,7 +4,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Profile } from '../../src/daemon/protocol.ts'
-import { ALL_TYPE, CHOOSER_TYPES, chipOf, cycleType, INITIAL_TYPE, isSoon, prefixOf, scopeItems, scopeOfItem, setType, teachText, typed, typeKey, typeOf, typeOfPrefix, TYPE_CYCLE } from '../../app/renderer/chooser-types.ts'
+import { ALL_TYPE, CHOOSER_TYPES, chipOf, cycleType, INITIAL_TYPE, ISSUE_TYPE, isSoon, prefixOf, presentTypes, typeCycle, scopeItems, scopeOfItem, setType, teachText, typed, typeKey, typeOf, typeOfPrefix, TYPE_CYCLE } from '../../app/renderer/chooser-types.ts'
 import { chooserItemOf, chooserItems, contributeChooser, EMPTY_ITEM, escLayer, profileItem } from '../../app/renderer/chooser-rules.ts'
 import { manifest as noteManifest } from '../../extensions/note/manifest.ts'
 import { registerAgentUi } from '../../app/renderer/agent-ui.ts'
@@ -48,6 +48,56 @@ describe('prefix and type', () => {
     assert.equal(cycleType('all', 1), 'profile')
     assert.equal(cycleType('all', -1), 'screen')
     assert.equal(cycleType('screen', 1), 'all')
+  })
+})
+
+describe('the issue type, present only while a source for it is registered', () => {
+  const none = presentTypes(() => false)
+  const withIssue = presentTypes(scope => scope === 'issue')
+
+  test('no issue source: the rail, the ring, the prefixes and the hint are the fixed ones', () => {
+    assert.equal(none, CHOOSER_TYPES)
+    assert.deepEqual(typeCycle(none), TYPE_CYCLE)
+    assert.equal(typeOfPrefix('!', none), undefined)
+    assert.equal(typeKey(INITIAL_TYPE, { key: '!', shiftKey: true }, true, none), undefined, '! is a plain character')
+    assert.equal(typeKey(INITIAL_TYPE, { key: '!' }, true), undefined, 'default: the fixed types')
+    assert.equal(cycleType('screen', 1, none), 'all')
+    assert.equal(cycleType('all', -1, none), 'screen')
+  })
+
+  test('the issue type: label Issues, icon flag, prefix !, free of the other prefixes', () => {
+    assert.deepEqual([ISSUE_TYPE.scope, ISSUE_TYPE.label, ISSUE_TYPE.icon, ISSUE_TYPE.prefix], ['issue', 'Issues', 'flag', '!'])
+    assert.ok(!CHOOSER_TYPES.some(t => t.prefix === ISSUE_TYPE.prefix))
+    assert.deepEqual(withIssue.map(t => t.scope), [...CHOOSER_TYPES.map(t => t.scope), 'issue'])
+    assert.equal(prefixOf('issue'), '!')
+    assert.equal(teachText(setType('issue', 'click')), 'Sem o mouse: digite ! no campo vazio e chega em Issues.')
+    assert.deepEqual(chipOf('issue'), { prefix: '!', label: 'Issues' })
+  })
+
+  test('with the source: ! picks the type, Ctrl+↑/↓ and the ring pass through it', () => {
+    assert.deepEqual(typeKey(INITIAL_TYPE, { key: '!', shiftKey: true }, true, withIssue), { set: 'issue' })
+    assert.equal(typeKey(INITIAL_TYPE, { key: '!' }, false, withIssue), undefined, 'with text it is a character')
+    assert.equal(typeKey(setType('issue', 'key'), { key: '!' }, true, withIssue), undefined, 'already chosen')
+    assert.deepEqual(typeCycle(withIssue), ['all', 'profile', 'note', 'web', 'file', 'channel', 'screen', 'issue'])
+    assert.equal(cycleType('screen', 1, withIssue), 'issue')
+    assert.equal(cycleType('issue', 1, withIssue), 'all')
+    assert.equal(cycleType('all', -1, withIssue), 'issue')
+    assert.deepEqual(typeKey(setType('screen', 'key'), { key: 'ArrowDown', ctrlKey: true }, false, withIssue), { set: 'issue' })
+    assert.equal(typeOfPrefix('!', withIssue)?.scope, 'issue')
+  })
+
+  test('registering and withdrawing is read at each opening: the next call sees it, nothing is scanned or timed', () => {
+    const sources = new Set<string>()
+    const now = () => presentTypes(scope => sources.has(scope))
+    assert.equal(now(), CHOOSER_TYPES)
+    sources.add('issue')
+    assert.equal(now().at(-1)?.scope, 'issue')
+    sources.delete('issue')
+    assert.equal(now(), CHOOSER_TYPES)
+  })
+
+  test('the rows of an issue source belong to Issues', () => {
+    assert.equal(scopeOfItem({ ...EMPTY_ITEM, id: 'src:issue:7', kind: 'src:issue', group: 'src:issue:Abertas' }), 'issue')
   })
 })
 

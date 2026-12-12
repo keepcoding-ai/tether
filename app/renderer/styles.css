@@ -1806,7 +1806,8 @@ dialog.ask.move .primary:disabled { opacity: .45; cursor: not-allowed; backgroun
 .ch-item.det:not(.hl) { border-style: dashed; border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 /* The viewer a file opens in ("Navegador", "Editor"): a small tag; it shrinks to nothing in a very narrow pane. */
 .ch-vtag { flex: none; font-size: 10.5px; color: var(--fg-dim); background: var(--bg-3); padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
-.selo.badge { color: var(--on-accent); background: var(--accent); }
+/* The count in a row is a tab's count (tab.css .tab-count): the generic .badge circle (36px) is for cards, not for a row. */
+.selo.badge { width: auto; height: 16px; min-width: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; font: 700 10.5px/16px var(--ui); letter-spacing: 0; color: var(--on-accent); background: var(--accent); }
 /* "Abrir com ajuste": the line in the field as a chip "só desta vez", the card in the list's place, the hints of the edit. */
 .ch-chip.cmd { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, var(--bg)); }
 .ch-chip.cmd .ph { width: 13px; height: 13px; color: var(--warn); }

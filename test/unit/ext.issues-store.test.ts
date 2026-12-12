@@ -316,3 +316,142 @@ describe('the index in memory', () => {
     assert.deepEqual(calls, [])
   })
 })
+
+describe('a file another process is reading', () => {
+  const failing = (times: number, code: string) => {
+    let left = times
+    let tries = 0
+    const io: Partial<DaemonIo> = { writeTextAtomic: (path, text) => {
+      if (path.endsWith('items.json')) { tries++; if (left-- > 0) return Promise.reject(Object.assign(new Error(code), { code })) }
+      return fsIo.writeTextAtomic(path, text)
+    } }
+    return { io, tries: () => tries }
+  }
+
+  test('EPERM twice and then the write goes through: the act is accepted', async () => {
+    const home = await newHome()
+    const { s } = open(home)
+    const { issue: { id } } = await create(s)
+    const f = failing(2, 'EPERM')
+    const b = open(home, { io: f.io, seed: 90 })
+    const r = await askIn(b.s, id, 'e agora?')
+    assert.equal(r.changed.length, 1)
+    assert.equal(f.tries(), 3)
+  })
+
+  test('it keeps failing: the original error, and the document in memory is as it was', async () => {
+    const home = await newHome()
+    const { s } = open(home)
+    const { issue: { id }, doc } = await create(s)
+    const f = failing(99, 'EBUSY')
+    const b = open(home, { io: f.io, seed: 90 })
+    await assert.rejects(askIn(b.s, id, 'e agora?'), { code: 'EBUSY' })
+    assert.equal(f.tries(), 5)
+    assert.equal((await b.s.get(id)).doc.rev, doc.rev)
+  })
+
+  test('ENOSPC is not tried again', async () => {
+    const home = await newHome()
+    const { s } = open(home)
+    const { issue: { id } } = await create(s)
+    const f = failing(99, 'ENOSPC')
+    const b = open(home, { io: f.io, seed: 90 })
+    await assert.rejects(askIn(b.s, id, 'e agora?'), { code: 'ENOSPC' })
+    assert.equal(f.tries(), 1)
+  })
+})
+
+describe('a hand edit in the same instant as another write', () => {
+  /** Every file says it was last written at the same time: the clock cannot tell edits apart. */
+  const FIXED = 1_000_000
+  const frozen = (hook?: (path: string) => Promise<void>): Partial<DaemonIo> => ({
+    stat: async (path) => { await hook?.(path); return { ...(await fsIo.stat(path)), mtimeMs: FIXED } },
+  })
+  const edit = async (path: string, from: string, to: string): Promise<void> => fsIo.writeTextAtomic(path, (await fsIo.readText(path)).replace(from, to))
+
+  test('of another size is followed, and the screen is told', async () => {
+    const home = await newHome()
+    const { s, events } = open(home, { io: frozen() })
+    const { issue: { id } } = await create(s, 'Antes')
+    await edit(pathIn(home, id, 'ISSUE.md'), '"Antes"', '"Bem depois"')
+    events.length = 0
+    assert.equal((await s.get(id)).issue.title, 'Bem depois')
+    assert.deepEqual(events.map((e) => [e.summary!.title, e.description]), [['Bem depois', true]])
+    assert.equal((await s.list()).issues[0]!.title, 'Bem depois')
+  })
+
+  test('of the SAME size is followed too', async () => {
+    const home = await newHome()
+    const { s, events } = open(home, { io: frozen() })
+    const { issue: { id } } = await create(s, 'Antes')
+    await edit(pathIn(home, id, 'ISSUE.md'), '"Antes"', '"Antis"')
+    events.length = 0
+    assert.equal((await s.get(id)).issue.title, 'Antis')
+    assert.deepEqual(events.map((e) => [e.summary!.title, e.description]), [['Antis', true]])
+  })
+
+  test('landing between our write and the stat is not recorded as ours', async () => {
+    const home = await newHome()
+    let id = ''
+    let issueStats = 0
+    let armed = false
+    const { s, events } = open(home, { io: frozen(async (path) => {
+      if (!armed || !path.endsWith('ISSUE.md')) return
+      // The act's own load is the first stat of ISSUE.md; the one after our write is the second.
+      if (++issueStats === 2) await edit(pathIn(home, id, 'ISSUE.md'), '"Meio"', '"Mexo"')
+    }) })
+    id = (await create(s, 'Antes')).issue.id
+    armed = true
+    await s.actOnIssue(id, ANA, ({ issue }, stamp) => setIssue(issue, { title: 'Meio' }, stamp))
+    events.length = 0
+    assert.equal((await s.get(id)).issue.title, 'Mexo')
+    assert.deepEqual(events.map((e) => [e.summary!.title, e.description]), [['Mexo', true]])
+  })
+
+  test('is found at boot when the size differs, reading only that issue', async () => {
+    const home = await newHome()
+    const a = open(home, { io: frozen() })
+    const one = await create(a.s, 'Antes')
+    const two = await create(a.s, 'Outra')
+    await a.s.dispose()
+    await edit(pathIn(home, one.issue.id, 'ISSUE.md'), '"Antes"', '"Bem depois"')
+    const b = open(home, { io: frozen() })
+    const list = await sorted(b.s)
+    assert.deepEqual(list.map((x) => x.title).sort(), ['Bem depois', 'Outra'])
+    assert.equal(count(b.calls, 'tryReadText ISSUE.md'), 1)
+    assert.equal(two.issue.id !== one.issue.id, true)
+  })
+
+  test('an index of the old format (no sizes, no hashes) is read again, whole, without failing', async () => {
+    const home = await newHome()
+    const a = open(home, { io: frozen() })
+    const one = await create(a.s, 'Um')
+    await create(a.s, 'Dois')
+    const before = await sorted(a.s)
+    await a.s.dispose()
+    const index = join(home, 'issues', 'index.json')
+    const old = JSON.parse(await fsIo.readText(index)) as { issues: Array<Record<string, unknown>> }
+    for (const e of old.issues) { delete e.sizes; delete e.hashes }
+    await fsIo.writeTextAtomic(index, JSON.stringify(old))
+    const b = open(home, { io: frozen(), seed: 100 })
+    assert.deepEqual(await sorted(b.s), before)
+    assert.equal(count(b.calls, 'tryReadText ISSUE.md'), 2)
+    assert.deepEqual(b.logs, [])
+    await b.s.flush()
+    assert.equal(count(b.calls, 'writeTextAtomic index.json'), 1)
+    assert.equal((await create(b.s, 'Tres')).issue.number, 3)
+    assert.equal((await b.s.get(one.issue.id)).issue.title, 'Um')
+  })
+
+  test('an act on one file keeps the record of the other right', async () => {
+    const home = await newHome()
+    const { s, events } = open(home, { io: frozen() })
+    const { issue: { id } } = await create(s, 'Antes')
+    await askIn(s, id, 'qual?')
+    await s.actOnIssue(id, ANA, ({ issue }, stamp) => setIssue(issue, { title: 'Novo' }, stamp))
+    events.length = 0
+    await s.get(id)
+    await askIn(s, id, 'e agora?')
+    assert.deepEqual(events.filter((e) => e.description), [])
+  })
+})

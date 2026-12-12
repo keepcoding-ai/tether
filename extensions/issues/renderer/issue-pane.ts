@@ -1,0 +1,518 @@
+// The issue's tab, in reading: the header (title, the sign of the description, the properties bar and the "com você" line), the
+// state of the reading in words, and the sections. It holds ONE reference to the issue's document (client.open) and redraws only
+// what an event names: the rows by id (sections.ts), the header when the summary was replaced. A tab out of sight marks itself
+// stale and does nothing; on show it applies what is pending once. No timers, no requests of its own: the document is the client's.
+import type { GroupPanelPartInitParameters } from 'dockview-core'
+import { icon } from '../../../app/renderer/icons.ts'
+import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import { derivePlan, type PlanView } from '../plan-walk.ts'
+import type { IssueDocument, Summary } from '../schema.ts'
+import type { PickSpec } from '../../../app/renderer/ext-api.ts'
+import { Acts, type ActMenuRow, type ActsClient } from './acts.ts'
+import type { ActivityLine, DocChange, DocRef, DocState, IssuesClient } from './client.ts'
+import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
+import type { PlanFolds } from './plan-rows.ts'
+import type { PlanViewOptions } from './plan-view.ts'
+import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
+import { headerOf, layoutOf, nameOf, propsOf, whenText, type HeaderPart } from './view-rules.ts'
+
+/** The app's markdown for reading, in a frame (description.ts). */
+export interface MarkdownReader { element: HTMLElement; set(text: string): void; dispose(): void }
+
+/** The header's action bar. */
+export interface IssueBar { element: HTMLElement; dispose(): void }
+
+/** What the tab asks of the app. */
+export interface IssueHost {
+  client: Pick<IssuesClient, 'open' | 'activity'> & ActsClient
+  /** The app's `ui.links.linkify`. */
+  linkify(text: string): Node
+  /** Copies the link of the issue (or of one item) and says so. */
+  copyLink(issue: string, item: string | undefined): void
+  /** The app's context menu: built when it opens. */
+  menu(x: number, y: number, rows: readonly ActMenuRow[], opener?: HTMLElement): void
+  /** The header's ⋯: the app's action bar (its "more" button is the base's), whose menu is the issue's own acts. */
+  bar(o: { label: string; entries(): ActMenuRow[]; openMenu(x: number, y: number, opener: HTMLElement, rows?: readonly ActMenuRow[]): void }): IssueBar
+  /** The app's list picker (it asks for a typed text too). */
+  pick<T>(spec: PickSpec<T>): Promise<T | undefined>
+  /** The agents the person can name as owner or receiver. */
+  agents(): readonly { id: string; name: string; kind: string }[]
+  /** A passing notice. */
+  say(text: string): void
+  mountPlan(options: PlanViewOptions): PlanLike
+  /** The reading piece for the description; asked the first time the person opens it. */
+  markdown(): Promise<MarkdownReader>
+  /** The tab's saved params changed. */
+  saved(): void
+  now(): number
+}
+
+const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
+  const e = document.createElement(tag)
+  e.className = className
+  if (text !== undefined) e.textContent = text
+  return e
+}
+
+const ACTIVITY_PAGE = 30
+
+/** What changed while the tab could not look. */
+interface Pending { all: boolean; ids: Set<string> }
+
+/** What the tests read of a tab. */
+export interface IssueSnapshot {
+  issueId: string
+  title: string
+  notice: string | undefined
+  light: boolean
+  rows: string[]
+  visible: boolean
+  stale: boolean
+  paints: number
+  description: { open: boolean; sign: boolean }
+}
+
+export class IssuePane {
+  readonly element = make('div', 'is-pane')
+  readonly issueId: string
+  private readonly host: IssueHost
+  private api: GroupPanelPartInitParameters['api'] | undefined
+  private ref: DocRef | undefined
+  private readonly subs: IDisposable[] = []
+  private visible = true
+  private pending: Pending = { all: true, ids: new Set() }
+  private stale = false
+  private asked: string | undefined
+  private drawn: IssueDocument | undefined
+  private drawnSummary: Summary | undefined
+  private walk: { plan: IssueDocument['plan']; view: PlanView } | undefined
+  private light = false
+  private paintCount = 0
+  private disposed = false
+  private folds: SectionFolds = {}
+  private planFolds: PlanFolds = {}
+  private noticeSig = ''
+
+  private readonly notice = make('div', 'is-notice')
+  private readonly miss = make('p', 'is-miss')
+  private readonly head = make('header', 'is-head')
+  private readonly title = make('h1', 'is-t')
+  private readonly sign = make('button', 'is-dsc')
+  private readonly props = make('div', 'is-props')
+  private readonly line = make('div', 'is-line')
+  private readonly strip = make('div', 'is-strip')
+  private readonly desc = make('div', 'is-desc')
+  private readonly secs = make('div', 'is-secs')
+  private reader: MarkdownReader | undefined
+  private readerAsked = false
+  private descOpen = false
+  private descShown: string | undefined
+  private descWanted = false
+  private sections: Sections | undefined
+  private acts: Acts | undefined
+  private bar: IssueBar | undefined
+  private titleRow: HTMLElement | undefined
+  private readonly anote = make('p', 'is-anote')
+  private readonly actv = make('div', 'is-actv')
+  private activityOpen = false
+  private activityRun = 0
+  private descNote: HTMLElement | undefined
+  private shownActivity: ActivityLine[] = []
+
+  constructor(host: IssueHost, issueId: string) {
+    this.host = host
+    this.issueId = issueId
+    this.element.tabIndex = -1
+    this.sign.type = 'button'
+    this.sign.title = 'Descrição'
+    this.sign.setAttribute('aria-label', 'Descrição da issue')
+    this.sign.setAttribute('aria-expanded', 'false')
+    this.sign.append(icon('file-text'))
+    this.sign.hidden = true
+    const titleRow = make('div', 'is-title')
+    titleRow.append(this.title, this.sign)
+    this.titleRow = titleRow
+    this.anote.hidden = true
+    this.anote.setAttribute('role', 'status')
+    this.actv.hidden = true
+    this.head.append(titleRow, this.line, this.props, this.anote, this.strip)
+    this.notice.setAttribute('role', 'status')
+    this.miss.setAttribute('role', 'status')
+    this.miss.hidden = true
+    this.desc.hidden = true
+    this.head.hidden = true
+    this.secs.hidden = true
+    this.element.append(this.notice, this.head, this.desc, this.actv, this.miss, this.secs)
+  }
+
+  init(p: GroupPanelPartInitParameters): void {
+    this.api = p.api
+    const params = p.params as { folds?: unknown; plan?: unknown } | undefined
+    this.folds = foldsOf(params?.folds)
+    this.planFolds = foldsOf(params?.plan)
+    this.visible = p.api.isVisible !== false
+    const acts = new Acts({
+      issue: this.issueId, client: this.host.client,
+      doc: () => this.ref?.state().doc,
+      menu: (x, y, rows) => { this.host.menu(x, y, rows) },
+      pick: (spec) => this.host.pick(spec),
+      agents: () => this.host.agents(),
+      copyLink: (item) => { this.host.copyLink(this.issueId, item) },
+      say: (text) => { this.host.say(text) },
+      visible: () => this.visible,
+      focusPane: () => { this.element.focus({ preventScroll: true }) },
+      headNote: (text) => { this.paintHeadNote(text) },
+      changed: () => { this.paintBusy() },
+      openActivity: () => { this.toggleActivity(true) },
+      showDescription: () => { this.wantDescription() },
+    })
+    this.acts = acts
+    this.sections = new Sections({
+      root: this.secs, linkify: (t) => this.host.linkify(t), acts,
+      focusFallback: () => { this.element.focus({ preventScroll: true }) },
+      onCopyLink: (id) => { this.host.copyLink(this.issueId, id) },
+      onMenu: (id, at) => { acts.itemMenu(id, at) },
+      mountPlan: (root) => this.host.mountPlan({
+        root, scroller: this.element, linkify: (t) => this.host.linkify(t),
+        onCopyLink: (id) => { this.host.copyLink(this.issueId, id) }, onMenu: (id, at) => { acts.itemMenu(id, at) },
+        folds: this.planFolds, onFolds: (f) => { this.planFolds = f; this.keep() }, visible: this.visible,
+      }),
+      folds: this.folds, onFolds: (f) => { this.folds = f; this.keep() }, visible: this.visible,
+    })
+    acts.attach(this.sections)
+    this.bar = this.host.bar({ label: 'Ações da issue', entries: () => acts.issueRows(), openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? acts.issueRows(), opener) } })
+    this.titleRow?.append(this.bar.element)
+    // One listener per kind for the whole header: the notice's "Tentar de novo", the description's sign, the ⋯ menu, the strip's
+    // Reabrir, the header note's dismiss and the activity's buttons.
+    const click = (e: Event): void => {
+      const t = e.target as HTMLElement
+      // The line that says a link's item is not here leaves with the person's next act on the tab.
+      if (!this.miss.hidden && t.closest('[data-act], [data-fa]')) this.miss.hidden = true
+      if (t.closest('[data-retry]')) void this.ref?.reload()
+      else if (t.closest('.is-dsc')) this.toggleDescription()
+      else if (t.closest('[data-reopen]')) void acts.reopen()
+      else if (t.closest('[data-anote-x]')) this.paintHeadNote(undefined)
+      else if (t.closest('[data-activity]')) this.onActivityClick(t.closest('[data-activity]') as HTMLElement)
+    }
+    this.element.addEventListener('click', click)
+    this.subs.push({ dispose: () => { this.element.removeEventListener('click', click) } })
+    this.ref = this.host.client.open(this.issueId)
+    this.subs.push(this.ref.onDidChange((c) => { this.onChange(c) }))
+    const vis = p.api.onDidVisibilityChange?.((e) => { this.setVisible(e.isVisible) })
+    if (vis) this.subs.push(vis)
+    this.title.textContent = paneTitle(this.api.title)
+    this.onChange({ id: this.issueId, ids: [], summary: true, status: true, first: this.ref.state().doc !== undefined })
+  }
+
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    for (const s of this.subs) s.dispose()
+    this.ref?.dispose()
+    this.sections?.dispose()
+    this.acts?.dispose()
+    this.bar?.dispose()
+    this.reader?.dispose()
+    this.element.remove()
+  }
+
+  /** A link named an item: open the way to it, scroll, flash. Out of sight (or before the reading) it only marks it for later. */
+  reveal(item: string | undefined): void {
+    if (!item || this.disposed) return
+    if (!this.visible || this.drawn === undefined) { this.asked = item; return }
+    this.show(item)
+  }
+
+  /** A field holds text the person wrote: the tab must not be closed by someone else (the type's `settle`). */
+  hasDraft(): boolean { return this.acts?.hasDraft() ?? false }
+
+  /** The issue's own acts, as the tab's menu shows them. */
+  menuRows(): ActMenuRow[] { return this.acts?.issueRows() ?? [] }
+
+  snapshot(): IssueSnapshot {
+    return {
+      issueId: this.issueId, title: this.title.textContent ?? '', notice: this.noticeSig === '' ? undefined : this.noticeSig.split('|')[0],
+      light: this.light, rows: [...this.element.querySelectorAll('.is-it')].map((e) => (e as HTMLElement).dataset.id ?? ''),
+      visible: this.visible, stale: this.stale, paints: this.paintCount, description: { open: this.descOpen, sign: !this.sign.hidden },
+    }
+  }
+
+  // ---- what changed ------------------------------------------------------------------------
+
+  private keep(): void {
+    this.api?.updateParameters({ ...issueParams(this.issueId), folds: this.folds, plan: this.planFolds })
+    this.host.saved()
+  }
+
+  private onChange(c: DocChange): void {
+    if (this.disposed) return
+    const doc = this.ref?.state().doc
+    // The title costs nothing and the tab shows it even when the content is not in sight.
+    if (doc && (c.summary || c.first)) this.api?.setTitle?.(paneTitle(doc.summary.title))
+    if (c.first || this.drawn === undefined) this.pending.all = true
+    for (const id of c.ids) this.pending.ids.add(id)
+    if (!this.visible) { this.stale = true; return }
+    this.flush()
+  }
+
+  setVisible(visible: boolean): void {
+    if (visible === this.visible || this.disposed) return
+    this.visible = visible
+    if (visible && this.stale) this.flush()
+    this.sections?.setVisible(visible)
+    if (visible) this.acts?.setVisible(true)
+    if (visible && this.asked !== undefined && this.drawn !== undefined) { const item = this.asked; this.show(item) }
+  }
+
+  private show(item: string): void {
+    this.asked = undefined
+    const ok = this.sections?.reveal(item) ?? false
+    this.miss.hidden = ok
+    if (!ok) this.miss.textContent = `O item ${item} não está nesta issue: pode ter sido removido, ou o link é de outra.`
+  }
+
+  /** Pays what is pending, once. */
+  private flush(): void {
+    const pending = this.pending
+    this.pending = { all: false, ids: new Set() }
+    this.stale = false
+    this.paintCount++
+    const state = this.ref!.state()
+    this.paintNotice(state)
+    const doc = state.doc
+    const blocked = noticeOf(this.issueId, state)?.blocks ?? false
+    this.head.hidden = this.secs.hidden = doc === undefined || blocked
+    if (!doc || blocked) return
+    if (doc !== this.drawn) {
+      if (doc.summary !== this.drawnSummary) this.paintHead(doc)
+      if (this.descWanted && doc.description.trim() !== '') this.openDescription()
+      this.paintDescription(doc)
+      if (this.walk?.plan !== doc.plan) this.walk = { plan: doc.plan, view: derivePlan(doc.plan) }
+      const layout = layoutOf(doc, this.walk.view)
+      this.light = layout.light
+      this.sections?.update(doc, layout, this.walk.view, pending.all || this.drawn === undefined ? 'all' : pending.ids)
+      this.drawn = doc
+      this.drawnSummary = doc.summary
+      this.acts?.sync(doc)
+    }
+    if (this.asked !== undefined && this.visible) this.show(this.asked)
+  }
+
+  // ---- the state of the reading ------------------------------------------------------------
+
+  private paintNotice(state: DocState): void {
+    const n: Notice | undefined = noticeOf(this.issueId, state)
+    const sig = n ? `${n.kind}|${n.text}|${n.next}|${n.retry}` : ''
+    if (sig === this.noticeSig) return
+    this.noticeSig = sig
+    this.notice.hidden = n === undefined
+    this.notice.dataset.kind = n?.kind ?? ''
+    if (!n) { this.notice.replaceChildren(); return }
+    const out: HTMLElement[] = [make('p', 'is-nt', n.text)]
+    if (n.next) out.push(make('p', 'is-nx', n.next))
+    if (n.retry) {
+      const b = make('button', 'is-retry', 'Tentar de novo')
+      b.type = 'button'
+      b.dataset.retry = '1'
+      out.push(b)
+    }
+    this.notice.replaceChildren(...out)
+  }
+
+  // ---- the header --------------------------------------------------------------------------
+
+  private paintHead(doc: IssueDocument): void {
+    const head = headerOf(doc)
+    const s = doc.summary
+    this.title.textContent = head.title
+    this.sign.hidden = !head.hasDescription
+    if (!head.hasDescription && this.descOpen) { this.descOpen = false; this.desc.hidden = true; this.sign.setAttribute('aria-expanded', 'false') }
+    const now = this.host.now()
+    const bar: HTMLElement[] = []
+    for (const p of propsOf(s)) {
+      if (p.key === 'state' && p.value.kind === 'state') {
+        const e = make('span', 'is-pr is-state', p.value.word)
+        e.dataset.stage = p.value.stage
+        e.title = p.value.tip
+        bar.push(e)
+      } else if (p.key === 'owner' && p.value.kind === 'agent') {
+        const to = propsOf(s).find((x) => x.key === 'to')
+        const toName = to?.value.kind === 'agent' ? to.value.name : ''
+        bar.push(make('span', 'is-pr is-who', `${p.value.name} → ${toName}`))
+      } else if (p.key === 'to' && p.value.kind === 'agent' && !s.owner) bar.push(make('span', 'is-pr is-who', `para ${p.value.name}`))
+      else if (p.key === 'tags' && p.value.kind === 'tags') for (const tag of p.value.tags) bar.push(make('span', 'is-pr is-tag', tag))
+    }
+    const opened = propsOf(s).find((x) => x.key === 'openedBy')
+    const when = make('span', 'is-pr is-when', `alterada ${whenText(s.updated, now)}`)
+    when.title = `aberta ${whenText(s.created, now)}${opened?.value.kind === 'agent' ? ` por ${opened.value.name}` : ''}`
+    bar.push(when)
+    this.props.replaceChildren(...bar)
+    this.line.replaceChildren(...head.parts.map(partEl))
+    this.line.hidden = head.parts.length === 0
+    this.paintStrip(head.strip)
+    this.head.classList.toggle('light', head.light)
+  }
+
+  // ---- the description ---------------------------------------------------------------------
+
+  /** The description was just written from the empty screen: its panel opens as soon as the document has it (the answer may come before the event). */
+  private wantDescription(): void {
+    this.descWanted = true
+    if (this.drawn && this.drawn.description.trim() !== '') { this.openDescription(); this.paintDescription(this.drawn) }
+  }
+
+  private openDescription(): void {
+    this.descWanted = false
+    if (this.descOpen) return
+    this.descOpen = true
+    this.sign.hidden = false
+    this.sign.setAttribute('aria-expanded', 'true')
+    this.desc.hidden = false
+  }
+
+  private toggleDescription(): void {
+    this.descOpen = !this.descOpen
+    this.sign.setAttribute('aria-expanded', String(this.descOpen))
+    this.desc.hidden = !this.descOpen
+    if (this.descOpen && this.drawn) this.paintDescription(this.drawn)
+  }
+
+  /** Asks for the reading piece; a failure says its cause in the description's place and lets the next opening try again. */
+  private async loadReader(): Promise<void> {
+    try {
+      const r = await this.host.markdown()
+      if (this.disposed) { r.dispose(); return }
+      this.reader = r
+      this.desc.append(r.element)
+      if (this.drawn) this.paintDescription(this.drawn)
+    } catch (e) {
+      this.readerAsked = false
+      if (this.disposed) return
+      const cause = e instanceof Error && e.message ? e.message : String(e)
+      this.descNote?.remove()
+      this.descNote = make('p', 'is-miss', `Não consegui abrir o leitor de markdown da descrição: ${cause}. Feche e abra a descrição para tentar de novo; se persistir, recarregue o tether.`)
+      this.descNote.setAttribute('role', 'status')
+      this.desc.append(this.descNote)
+    }
+  }
+
+  // ---- the issue's own acts ----------------------------------------------------------------
+
+  /** The header's line for what the issue's own acts said (a refusal); undefined takes it away. */
+  private paintHeadNote(text: string | undefined): void {
+    if (this.disposed) return
+    if (text === undefined) { this.anote.hidden = true; this.anote.replaceChildren(); return }
+    const x = make('button', 'is-ne-x', '×')
+    x.type = 'button'
+    x.dataset.anoteX = '1'
+    x.title = 'Dispensar o aviso'
+    x.setAttribute('aria-label', 'Dispensar o aviso')
+    this.anote.replaceChildren(make('span', 'is-ne-t', text), x)
+    this.anote.hidden = false
+  }
+
+  /** The look of what is running: the ⋯ and the strip's Reabrir say so and take no second click. */
+  private paintBusy(): void {
+    if (this.disposed) return
+    const run = this.acts?.running('reopen') ?? false
+    const b = this.strip.querySelector('[data-reopen]') as HTMLButtonElement | null
+    if (b) b.disabled = run
+    const any = ['rename', 'owner', 'to', 'tags', 'close', 'reopen'].some((n) => this.acts?.running(n))
+    this.bar?.element.setAttribute('aria-busy', String(any))
+  }
+
+  /** The strip of a closed issue: its words and its Reabrir; built when the issue is closed. */
+  private paintStrip(strip: { text: string; act: { label: string } } | undefined): void {
+    this.strip.hidden = strip === undefined
+    if (!strip) { this.strip.replaceChildren(); return }
+    const b = make('button', 'is-ac', strip.act.label)
+    b.type = 'button'
+    b.dataset.reopen = '1'
+    this.strip.replaceChildren(make('span', 'is-strip-t', strip.text), b)
+    this.paintBusy()
+  }
+
+  // ---- the activity (read only) --------------------------------------------------------------
+
+  private toggleActivity(open: boolean): void {
+    this.activityOpen = open
+    this.actv.hidden = !open
+    if (!open) { this.actv.replaceChildren(); return }
+    void this.loadActivity(undefined, [])
+  }
+
+  /** One page of the activity, newest first; "Mais antigas" asks the next one. Built only while the person has it open. */
+  private async loadActivity(before: number | undefined, shown: ActivityLine[]): Promise<void> {
+    const run = ++this.activityRun
+    const head = (): HTMLElement => {
+      const x = make('button', 'is-ne-x', '×')
+      x.type = 'button'
+      x.dataset.activity = 'close'
+      x.setAttribute('aria-label', 'Fechar a atividade')
+      x.title = 'Fechar a atividade'
+      const h = make('div', 'is-av-h', 'Atividade')
+      h.append(x)
+      return h
+    }
+    if (shown.length === 0) this.actv.replaceChildren(head(), make('p', 'is-miss', 'Lendo a atividade…'))
+    let page: ActivityLine[]
+    try {
+      page = await this.host.client.activity(this.issueId, { limit: ACTIVITY_PAGE, ...(before !== undefined ? { before } : {}) })
+    } catch (e) {
+      if (this.disposed || run !== this.activityRun || !this.activityOpen) return
+      const retry = make('button', 'is-ac', 'Tentar de novo')
+      retry.type = 'button'
+      retry.dataset.activity = 'retry'
+      this.actv.replaceChildren(head(), make('p', 'is-miss', e instanceof Error ? e.message : String(e)), retry)
+      return
+    }
+    if (this.disposed || run !== this.activityRun || !this.activityOpen) return
+    const all = [...shown, ...page]
+    const now = this.host.now()
+    const lines = all.map((l) => {
+      const row = make('div', 'is-al')
+      row.append(make('time', 'is-al-w', whenText(l.at, now)), make('b', 'is-al-b', nameOf(l.by, l.byName)), make('span', 'is-al-t', l.text))
+      return row
+    })
+    const out: HTMLElement[] = [head(), ...(lines.length > 0 ? lines : [make('p', 'is-miss', 'Nada foi feito nesta issue ainda.')])]
+    if (page.length === ACTIVITY_PAGE) {
+      const more = make('button', 'is-ac', 'Mais antigas')
+      more.type = 'button'
+      more.dataset.activity = 'more'
+      more.dataset.before = String(all[all.length - 1]!.n)
+      out.push(more)
+    }
+    this.actv.replaceChildren(...out)
+    this.shownActivity = all
+  }
+
+  private onActivityClick(b: HTMLElement): void {
+    if (b.dataset.activity === 'close') this.toggleActivity(false)
+    else if (b.dataset.activity === 'retry') void this.loadActivity(undefined, [])
+    else if (b.dataset.activity === 'more') void this.loadActivity(Number(b.dataset.before), this.shownActivity)
+  }
+
+  /** The text is given to the reader only while the person has it open: closed, a new body is only noted. */
+  private paintDescription(doc: IssueDocument): void {
+    if (!this.descOpen) { this.descShown = undefined; return }
+    if (!this.reader) {
+      if (this.readerAsked) return
+      this.readerAsked = true
+      this.descNote?.remove()
+      this.descNote = undefined
+      void this.loadReader()
+      return
+    }
+    if (this.descShown !== doc.description) { this.descShown = doc.description; this.reader.set(doc.description) }
+  }
+}
+
+function partEl(p: HeaderPart): HTMLElement {
+  switch (p.kind) {
+    case 'with-you': return make('span', 'is-part is-wy', p.text)
+    case 'doing': { const e = make('span', 'is-part is-doing', `${p.who ? `${p.who} faz: ` : ''}${p.text}${p.more > 0 ? ` +${p.more}` : ''}`); e.title = p.title; return e }
+    case 'checking': return make('span', 'is-part', p.text)
+    case 'idle': return make('span', 'is-part is-dim', p.text)
+    case 'closed': return make('span', 'is-part', `${p.text} ${p.aval}`)
+  }
+}

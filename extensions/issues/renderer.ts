@@ -1,0 +1,158 @@
+// The issues extension in the app: the issue's tab (extensions/issues/renderer/), drawn from the daemon's requests and events, and
+// the way a link `tether://issue/<id>?item=<item>` opens it (the CORE places the pane; this only names it and reveals the item).
+// The gestures are renderer/acts.ts. Off unless the settings turn the extension on.
+import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
+import { createActionBar } from '../../app/renderer/action-bar.ts'
+import type { Disposable, TetherUi } from '../../app/renderer/ext-api.ts'
+import { ISSUE_COMPONENT, ISSUE_LAYOUT, ISSUE_TAB, ISSUE_TYPE } from './manifest.ts'
+import { IssuesClient } from './renderer/client.ts'
+import { IssuePane, type IssueHost } from './renderer/issue-pane.ts'
+import { issueChooser } from './renderer/chooser.ts'
+import { issueIdOf, issueParams, issuePaneId, paneTitle } from './renderer/pane-rules.ts'
+import { PlanAccordion } from './renderer/plan-view.ts'
+import { IssueSeals } from './renderer/seal.ts'
+import { issueTab, TabWatch } from './renderer/tabs.ts'
+import { issueUrl } from './rules.ts'
+
+export { manifest } from './manifest.ts'
+
+/** The surface of the header's ⋯ (the action bar is the strip, so the menu has none). */
+const ISSUE_MENU = { menu: 'issue', label: 'Issue', strip: false, preset: true } as const
+
+/** The most reveals kept for panes the core has not initialised yet. */
+const MOST_ASKED = 20
+
+/** The content the core creates before it knows the pane: it builds the issue's pane once `init` names the issue. */
+class IssuePaneShell implements IContentRenderer {
+  readonly element = document.createElement('div')
+  private pane: IssuePane | undefined
+
+  constructor(private readonly host: IssueHost, private readonly live: Map<string, IssuePane>, private readonly asked: Map<string, string | undefined>) {
+    this.element.className = 'is-shell'
+  }
+
+  init(p: GroupPanelPartInitParameters): void {
+    const id = issueIdOf(p.params, p.api.id)
+    if (!id) return
+    this.pane = new IssuePane(this.host, id)
+    this.live.set(p.api.id, this.pane)
+    this.element.append(this.pane.element)
+    this.pane.init(p)
+    if (this.asked.has(p.api.id)) { const item = this.asked.get(p.api.id); this.asked.delete(p.api.id); this.pane.reveal(item) }
+  }
+
+  dispose(): void {
+    if (this.pane) {
+      for (const [k, v] of this.live) if (v === this.pane) this.live.delete(k)
+      this.pane.dispose()
+    }
+    this.pane = undefined
+    this.element.remove()
+  }
+}
+
+export function activate(ui: TetherUi): Disposable[] {
+  const client = new IssuesClient(ui.daemon)
+  const watch = new TabWatch()
+  const live = new Map<string, IssuePane>()
+  const asked = new Map<string, string | undefined>()
+  client.start()
+
+  const copy = (issue: string, item: string | undefined): void => {
+    ui.shell.writeClipboard(issueUrl(issue, item))
+    ui.toast.show({ text: 'Link copiado', ms: 2500 })
+  }
+  const host: IssueHost = {
+    client,
+    linkify: (text) => ui.links.linkify(text),
+    copyLink: copy,
+    menu: (x, y, rows, opener) => { ui.menus.context(x, y, rows, opener, opener ? ISSUE_MENU : undefined) },
+    bar: (o) => createActionBar({
+      entries: o.entries, label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',
+      openMenu: (x, y, opener, rows) => { ui.menus.context(x, y, rows ?? o.entries(), opener, ISSUE_MENU) },
+    }),
+    pick: (spec) => ui.pick.list(spec),
+    agents: () => ui.agents.list().map((a) => ({ id: a.slotId, name: a.name, kind: a.kind })),
+    say: (text) => { ui.toast.show({ text, ms: 4000 }) },
+    mountPlan: (options) => new PlanAccordion(options),
+    markdown: () => import('./renderer/description.ts').then((m) => m.createMarkdownReader()),
+    saved: () => { ui.layout.scheduleSave() },
+    now: () => Date.now(),
+  }
+
+  const spec = (id: string): { id: string; component: string; tabComponent: string; title: string; params: Record<string, unknown> } =>
+    ({ id: issuePaneId(id), component: ISSUE_COMPONENT, tabComponent: ISSUE_TAB, title: paneTitle(client.summary(id)?.title), params: issueParams(id) })
+
+  /** Brings the item into view in the pane: now when the pane is alive, else when it is born. */
+  const reveal = (paneId: string, item: string | undefined): void => {
+    const pane = live.get(paneId)
+    if (pane) { pane.reveal(item); return }
+    if (!item) return
+    if (asked.size >= MOST_ASKED) asked.delete(asked.keys().next().value as string)
+    asked.set(paneId, item)
+  }
+
+  ui.test.expose('issue', (id: string) => live.get(issuePaneId(id))?.snapshot())
+  const summaries = client.onSummary((id) => { watch.told(id) })
+
+  // The seal on the owner's tab: one per issue that waits for the person while no tab of it is open (renderer/seal.ts).
+  const seals = new IssueSeals({
+    raise: (owner, message) => {
+      const handle = ui.attention.raise({ slotId: owner, message, sticky: true })
+      return { update: (m) => { handle.update({ message: m }) }, resolve: () => { handle.resolve() } }
+    },
+    tabOpen: (issue) => watch.has(issue),
+  })
+  const heard = client.onSeen((id, summary) => { seals.seen(id, summary) })
+  const presence = watch.onPresence((id) => { seals.tab(id) })
+  const placed = ui.agents.onDidChange((pane) => { seals.placed(pane.slotId) })
+  seals.start((args) => client.list(args), ui.daemon.retrier(() => { void seals.reading((args) => client.list(args)) }))
+
+  // The `+` (the chooser's type Issues, prefix `!`): create from the typed text, or open one that exists.
+  const chooser = ui.chooser.source('issue', issueChooser({
+    list: (args) => client.list(args),
+    create: (args) => client.create(args),
+    agentOf: (paneId) => { const a = ui.agents.get(paneId); return a && a.kind !== 'shell' ? a.slotId : undefined },
+    groupOf: (paneId) => ui.panes.find(paneId)?.group.panels.map((p) => p.id) ?? [],
+    ask: () => host.pick<string>({
+      title: 'Nova issue', placeholder: 'Título da issue', emptyText: 'Digite o título da issue.', items: [],
+      create: (q) => { const t = q.trim(); return t === '' ? undefined : { value: t, label: `Criar issue: "${t}"`, icon: 'flag' } },
+    }),
+    reveal: (issue) => { const id = issuePaneId(issue); if (!ui.panes.find(id)) return false; ui.panes.reveal(id); return true },
+  }, (id) => client.summary(id)?.title))
+
+  return [
+    summaries, heard, presence, placed, chooser,
+    { dispose: () => { seals.dispose() } },
+    { dispose: () => { client.dispose() } },
+    ui.links.registerKind('issue', {
+      // The core places the pane (pad, the asking agent's desk, the quiet sign); this is only the way when it cannot.
+      open: (id, _origin, item) => {
+        const s = spec(id)
+        if (ui.panes.find(s.id)) ui.panes.reveal(s.id)
+        else ui.panes.open(s)
+        reveal(s.id, item)
+      },
+      pane: (id) => { const s = spec(id); return { type: ISSUE_TYPE, id: s.id, title: s.title, params: s.params } },
+      reveal,
+      label: (id) => client.summary(id)?.title,
+      copy: (id) => issueUrl(id),
+    }),
+    ui.panes.register({
+      ...ISSUE_LAYOUT, hasSlot: false, icon: 'flag', peek: 'fresh',
+      create: () => new IssuePaneShell(host, live, asked) as unknown as IContentRenderer,
+      tab: issueTab({ summary: (id) => client.summary(id), watch: (id, changed) => watch.watch(id, changed), close: (id) => { ui.panes.close(id) } }),
+      has: (id) => live.has(id),
+      focus: (id) => { const e = live.get(id)?.element; if (e && !e.contains(document.activeElement)) e.focus({ preventScroll: true }) },
+      // The same acts as the header's ⋯. A tab whose content is not alive (not read yet) has only the link.
+      tabMenu: (id, x, y) => {
+        const issue = issueIdOf(undefined, id)
+        if (!issue) return
+        const rows = live.get(id)?.menuRows()
+        ui.menus.context(x, y, rows && rows.length > 0 ? rows : [{ id: 'issues.copy-link', icon: 'link', label: 'Copiar link', run: () => { copy(issue, undefined) } }])
+      },
+      // A half-written answer or return note is not lost by someone else closing the tab.
+      settle: (id) => !(live.get(id)?.hasDraft() ?? false),
+    }),
+  ]
+}

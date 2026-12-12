@@ -33,9 +33,9 @@ import type { BrowserOpener } from './link-menu.ts'
 import type { ProjectFolder } from './workspace.ts'
 import type { AgentUi } from './agent-ui.ts'
 import type { TabMenuGroup } from './tab-menu-groups.ts'
-import type { ChooserScope, ChooserSourceItem } from './chooser-types.ts'
+import type { ChooserScope, ChooserSourceItem, ChooserSourceResult } from './chooser-types.ts'
 
-export type { ChooserSourceItem }
+export type { ChooserSourceItem, ChooserSourceResult }
 /** The rail's types a source can fill. */
 export type ChooserSourceScope = Exclude<ChooserScope, 'all' | 'profile' | 'note'>
 import type { ProfileOption } from './profile-options.ts'
@@ -381,8 +381,16 @@ export interface ChooserPlace {
 
 /** The rows a type of the chooser's rail lists, given by whoever knows them (the browser's tabs, the channels, the recent files). */
 export interface ChooserSource {
-  /** Asked each time the chooser draws (cheap: from what the source already holds). */
-  items(): readonly ChooserSourceItem[]
+  /**
+   * Asked each time the chooser draws. `query` is the text typed, without the type's prefix; sources that list the same
+   * rows whatever is typed ignore it. Cheap ones answer with an array, from what they already hold. One that asks
+   * elsewhere (the daemon) answers with a Promise and sets `remote`: it is asked once the typing pauses, the rows on
+   * screen stay until the answer comes, and an answer for an old query is dropped. A throw or rejection lists nothing
+   * (the cause goes to the console).
+   */
+  items(query?: string): ChooserSourceResult
+  /** `items` answers late: the chooser waits for the typing to pause before asking. */
+  remote?: boolean
   /** The person picked the row `id`. Rows with a `path` never come here: the core opens the file. */
   open?(id: string, place: ChooserPlace): Promise<ChoiceResolution>
   /** The browser's: a typed or pasted address (or a file:// one), opened at the place. */
@@ -1096,7 +1104,9 @@ export interface TetherUi {
     linkify(text: string, opts?: LinkifyOptions): DocumentFragment
     /**
      * An extension declares how a kind of target it serves (an effort, `e_…`) opens, previews and reads: the core's opener,
-     * menu and link element then serve it. With nothing registered such a link is plain text.
+     * menu and link element then serve it. With nothing registered such a link is plain text (an issue's, followed from the OS or a
+     * terminal, says the extension is off). A handler that offers `pane` + `reveal` (link-kinds.ts) does not place anything: the core
+     * puts the pane where the link asks (pad, the asking agent's desk, quiet sign) and the follow is `links.follow({kind:'issue', id, item})`.
      */
     registerKind(kind: RegisteredLinkKind, handler: LinkKindHandler): IDisposable
     /**

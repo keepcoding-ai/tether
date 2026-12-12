@@ -1,0 +1,267 @@
+// The plan drawn in the page (issues-plan-rig.ts: a DOM and a layout of the test): how many rows are in the DOM, what a change
+// repaints, what stays in place and where the keyboard goes. Counts, never time.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { mount, type Rig } from './issues-plan-rig.ts'
+import { derivePlan, type PlanView } from '../../extensions/issues/plan-walk.ts'
+import { OVERSCAN, type PlanFolds } from '../../extensions/issues/renderer/plan-rows.ts'
+import type { PlanItem, PlanState } from '../../extensions/issues/schema.ts'
+
+const AT = '2026-12-12T10:00:00.000Z'
+const item = (id: string, parent?: string, state: PlanState = 'planned', more: Partial<PlanItem> = {}): PlanItem =>
+  ({ id, text: `texto ${id}`, state, ...(parent ? { parent } : {}), at: AT, by: 'a1', byName: 'ana', updated: AT, ...more })
+const flat = (n: number): PlanItem[] => Array.from({ length: n }, (_, i) => item(`p${i}`))
+const big = (): PlanItem[] => Array.from({ length: 40 }, (_, m) => [item(`m${m}`), ...Array.from({ length: 49 }, (_, k) => item(`m${m}k${k}`, `m${m}`))]).flat()
+const ALL: PlanFolds = Object.fromEntries(Array.from({ length: 40 }, (_, m) => [`m${m}`, true]))
+const change = (plan: PlanItem[], id: string, patch: Partial<PlanItem>): PlanView => derivePlan(plan.map((p) => (p.id === id ? { ...p, ...patch } : p)))
+/** Heights that are not the guess: one to four lines. */
+const uneven = (key: string): number => 24 + 17 * ([...key].reduce((n, c) => n + c.charCodeAt(0), 0) % 4)
+/** In view 600 px: the rows that fit, those kept on each side, the strip of the first card, the row of the keyboard. */
+const MOST = Math.ceil(600 / 24) + 1 + 2 * OVERSCAN + 2
+const inView = (r: Rig): string[] => r.drawn().filter((k) => r.top(k) > 0 && r.top(k) < 560)
+
+test('2,000 items all open: the window is in the DOM, and the page has no hole wherever it is', () => {
+  const r = mount({ folds: ALL, heights: uneven })
+  r.view.update(derivePlan(big()), [])
+  let most = 0
+  let cost = 0
+  for (let y = 0; y < 70_000; y += 450) {
+    cost = Math.max(cost, r.layouts(() => r.scrollTo(y)))
+    most = Math.max(most, r.drawn().length)
+    for (const s of r.root.find('pa-sp')) { const b = s.getBoundingClientRect(); assert.ok(b.bottom <= 0 || b.top >= 600, `a hole at ${y}: ${b.top}..${b.bottom}`) }
+  }
+  for (const y of [61_234, 3_000, 33_333, 0]) { r.scrollTo(y); assert.ok(inView(r).length > 5, `jump to ${y}`) }
+  console.log(`  rows in the DOM at most: ${most} of 2000; layouts per scroll at most: ${cost}`)
+  assert.ok(most <= MOST, `${most} rows`)
+  assert.ok(r.root.find('pa-sp').length <= 4)
+  assert.ok(cost <= 2, `${cost} layouts in a scroll`)
+})
+
+test('scrolling back over rows never measured does not move what is in view', () => {
+  const r = mount({ folds: ALL, heights: uneven })
+  r.view.update(derivePlan(big()), [])
+  r.scrollTo(30_000)
+  let most = 0
+  for (let k = 0; k < 60; k++) {
+    // Tasks only: the strip of an open milestone sticks to the edge.
+    const before = new Map(inView(r).filter((key) => key.includes('k')).map((key) => [key, r.top(key)]))
+    r.page.scrollTop -= 120
+    const still = [...before].filter(([key]) => r.top(key) < 560).map(([key, top]) => [key, top + 120] as const)
+    r.frame()
+    assert.ok(still.length > 2)
+    for (const [key, top] of still) most = Math.max(most, Math.abs(r.top(key) - top))
+  }
+  console.log(`  moved at most: ${most} px in 60 scrolls`)
+  assert.ok(most < 1)
+})
+
+test('a change of one item repaints its row and the groups above it; the others are the same elements', () => {
+  const plan = [item('m'), ...Array.from({ length: 6 }, (_, i) => item(`a${i}`, 'm')), item('g', 'm'), item('g1', 'g'), item('g2', 'g'), item('n'), item('n1', 'n')]
+  const r = mount({ folds: { m: true, g: true, n: true } })
+  r.view.update(derivePlan(plan), [])
+  const before = new Map(r.drawn().map((k) => [k, r.row(k)]))
+  const main = new Map([...before].map(([k, e]) => [k, e.children[0]!.children[0]]))
+  r.painted.length = 0
+  r.view.update(change(plan, 'g1', { state: 'doing' }), ['g1'])
+  assert.deepEqual([...new Set(r.painted)].sort(), ['texto g', 'texto g1', 'texto m'])
+  assert.deepEqual(r.drawn(), [...before.keys()])
+  const redone = [...before].filter(([k, e]) => { assert.equal(r.row(k), e, `${k} is the same element`); return e.children[0]!.children[0] !== main.get(k) }).map(([k]) => k)
+  console.log(`  rows repainted: ${redone.join(', ')} (${redone.length} of ${before.size})`)
+  assert.deepEqual(redone, ['m', 'g', 'g1'])
+  // Ids of other sections: no row is looked at.
+  r.painted.length = 0
+  assert.equal(r.layouts(() => r.view.update(derivePlan(plan), ['q3'])), 0)
+  assert.equal(r.painted.length, 0)
+})
+
+test('five plain items: no machinery', () => {
+  const r = mount()
+  r.view.update(derivePlan(flat(5)), [])
+  assert.equal(r.drawn().length, 5)
+  assert.deepEqual([r.page.listening, r.observers(), r.root.find('pa-sp').length, r.root.find('pa-m').length], [[], 0, 0, 0])
+  assert.deepEqual([...r.root.listening].sort(), ['animationend', 'click', 'contextmenu', 'focusin', 'keydown'])
+  assert.ok(r.root.all().slice(1).every((e) => e.listening.length === 0), 'no listener on a row')
+  assert.equal(r.layouts(() => r.view.update(change(flat(5), 'p2', { text: 'outro' }), ['p2'])), 1, 'only the layout of the frame')
+  r.view.dispose()
+  assert.deepEqual([r.root.listening, r.root.children.length], [[], 0])
+})
+
+test('crossing the limit starts and ends the window', () => {
+  const r = mount()
+  r.view.update(derivePlan(flat(60)), [])
+  assert.deepEqual([r.drawn().length, r.observers()], [60, 0])
+  r.view.update(derivePlan(flat(61)), ['p60'])
+  assert.deepEqual([r.drawn().length <= MOST, r.observers(), r.page.listening], [true, 2, ['scroll']])
+  r.view.update(derivePlan(flat(60)), ['p60'])
+  assert.deepEqual([r.drawn().length, r.observers(), r.page.listening, r.root.find('pa-sp').length], [60, 0, [], 0])
+})
+
+for (const [name, count, batches] of [['without a window', 50, [1]], ['in a window', 1000, [1, 120]]] as const) {
+  test(`items coming in above, ${name}, do not move what is in view`, () => {
+    const plan = flat(count)
+    const r = mount({ heights: uneven })
+    r.view.update(derivePlan(plan), [])
+    r.scrollTo(count * 20)
+    const at = new Map(inView(r).map((k) => [k, r.top(k)]))
+    assert.ok(at.size > 5)
+    const still = (what: string): void => { for (const [k, top] of at) assert.ok(Math.abs(r.top(k) - top) < 0.5, `${what}: ${k} ${top} -> ${r.top(k)}`) }
+    for (const many of batches) {
+      const news = Array.from({ length: many }, (_, i) => item(`n${many}_${i}`))
+      plan.splice(1, 0, ...news)
+      const cost = r.layouts(() => r.view.update(derivePlan(plan), news.map((n) => n.id)))
+      still(`${many} in`)
+      assert.ok(cost <= 2, `${cost} layouts`)
+      console.log(`  ${many} came in above: the rows in view moved 0 px, ${cost} layout(s)`)
+    }
+    const [gone] = plan.splice(1, 1)
+    r.view.update(derivePlan(plan), [gone!.id])
+    still('one out')
+  })
+}
+
+test('with the start of the plan in view, a new first item shows up: nothing is scrolled', () => {
+  const r = mount()
+  r.view.update(derivePlan(flat(50)), [])
+  r.scrollTo(100)
+  r.view.update(derivePlan([item('new'), ...flat(50)]), ['new'])
+  assert.deepEqual([r.page.scrollTop, r.top('new')], [100, 100])
+})
+
+test('folding by hand: told, kept through a change, and the strip stays under the pointer', () => {
+  const told: PlanFolds[] = []
+  const r = mount({ folds: ALL, onFolds: (f) => { told.push(f) } })
+  const plan = big()
+  r.view.update(derivePlan(plan), [])
+  r.scrollTo(4_500)
+  const card = r.root.find('pa-m').find((c) => c.getBoundingClientRect().top < 0 && c.getBoundingClientRect().bottom > 200)!
+  const strip = card.children[0]!
+  const id = strip.dataset.key!
+  assert.equal(strip.getBoundingClientRect().top, 0, 'stuck to the edge')
+  strip.find('pa-ti')[0]!.fire('click')
+  assert.ok(Math.abs(r.top(id)) < 1, `${r.top(id)}`)
+  assert.deepEqual([told.length, told[0]![id], r.row(id).getAttribute('aria-expanded')], [1, false, 'false'])
+  r.view.update(change(plan, `${id}k3`, { state: 'doing' }), [`${id}k3`])
+  assert.equal(r.row(id).getAttribute('aria-expanded'), 'false', 'the current milestone opens by itself, not one she closed')
+  assert.equal(r.view.folds[id], false)
+})
+
+test('reveal: opens, scrolls to and marks an item far down; the end of the animation takes the mark', () => {
+  const r = mount({ heights: uneven })
+  r.view.update(derivePlan(big()), [])
+  assert.equal(r.drawn().length, 40, 'every milestone closed')
+  assert.equal(r.view.reveal('m33k40'), true)
+  assert.deepEqual(r.view.folds, { m33: true })
+  const at = r.top('m33k40')
+  assert.ok(at > 200 && at < 400, `${at}`)
+  r.frame()
+  assert.ok(Math.abs(r.top('m33k40') - at) < 1)
+  assert.ok(r.row('m33k40').classList.contains('hit'))
+  r.view.reveal('m2k48')
+  assert.equal(r.root.find('hit').length, 1)
+  r.row('m2k48').fire('animationend', { animationName: 'pa-hit' })
+  assert.equal(r.root.find('hit').length, 0)
+  assert.equal(r.view.reveal('m99'), false)
+  assert.ok(r.drawn().length <= MOST + 2, `${r.drawn().length}`)
+})
+
+test('an item removed with the keyboard on it gives it to the neighbour', () => {
+  const plan = flat(8)
+  const r = mount()
+  r.view.update(derivePlan(plan), [])
+  r.row('p4').focus()
+  r.view.update(derivePlan(plan.filter((p) => p.id !== 'p4')), ['p4'])
+  assert.equal(r.focused(), 'p5')
+  r.row('p7').focus()
+  r.view.update(derivePlan(plan.filter((p) => p.id !== 'p4' && p.id !== 'p7')), ['p7'])
+  assert.equal(r.focused(), 'p6')
+  // Repainting the row that has it leaves it there.
+  r.view.update(change(plan, 'p6', { text: 'x' }), ['p4', 'p6', 'p7'])
+  assert.equal(r.focused(), 'p6')
+  const away = mount()
+  away.view.update(derivePlan(plan), [])
+  away.view.update(derivePlan(plan.slice(1)), ['p0'])
+  assert.equal(away.focused(), undefined, 'the keyboard elsewhere is not taken')
+  assert.equal(away.row('p1').tabIndex, 0, 'the Tab key still has a way in')
+})
+
+test('the keyboard walks the window and survives being scrolled away', () => {
+  const r = mount({ folds: ALL, heights: uneven })
+  r.view.update(derivePlan(big()), [])
+  r.row('m0').focus()
+  for (let k = 0; k < 120; k++) {
+    r.key('ArrowDown')
+    r.frame()
+    const top = r.top(r.focused()!)
+    assert.ok(top >= 0 && top < 600, `${k}: ${top}`)
+  }
+  assert.equal(r.focused(), 'm2k19')
+  const element = r.row('m2k19')
+  r.scrollTo(40_000)
+  assert.deepEqual([r.focused(), r.row('m2k19') === element, r.drawn().length <= MOST + 1], ['m2k19', true, true])
+  r.key('ArrowUp'); r.frame()
+  assert.equal(r.focused(), 'm2k18')
+  r.key('End'); r.frame()
+  assert.equal(r.focused(), 'm39k48')
+  r.key('Home'); r.frame()
+  assert.equal(r.focused(), 'm0')
+  r.key('ArrowLeft')
+  assert.deepEqual([r.view.folds.m0, r.focused()], [false, 'm0'])
+  r.key('ArrowRight'); r.key('ArrowRight')
+  assert.equal(r.focused(), 'm0k0')
+  r.key('ArrowLeft')
+  assert.equal(r.focused(), 'm0')
+  assert.equal(r.key('Enter').defaultPrevented, true)
+  assert.equal(r.view.folds.m0, false)
+  assert.equal(r.key('Enter', r.row('m0').find('pa-ia')[0]!.children[0]!).defaultPrevented, false, 'Enter on the sign is the sign\'s')
+  assert.deepEqual([r.root.getAttribute('role'), r.row('m1').getAttribute('role'), r.row('m1').getAttribute('aria-setsize'), r.row('m1').getAttribute('aria-posinset')], ['tree', 'treeitem', '40', '2'])
+})
+
+test('the sign copies, the right button asks for the menu; neither folds', () => {
+  const r = mount({ folds: { m: true } })
+  r.view.update(derivePlan([item('m'), item('a', 'm', 'done'), item('b', 'm', 'done'), item('c', 'm')]), [])
+  r.row('c').find('pa-ia')[0]!.children[0]!.fire('click')
+  r.row('m').find('pa-ia')[0]!.children[0]!.fire('click')
+  assert.deepEqual([r.copied, r.view.folds], [['c', 'm'], { m: true }])
+  assert.equal(r.row('c').fire('contextmenu', { clientX: 3, clientY: 4 }).defaultPrevented, true)
+  assert.equal(r.row('a+').fire('contextmenu').defaultPrevented, false)
+  assert.deepEqual(r.menus, [{ id: 'c', x: 3, y: 4 }])
+})
+
+test('a task that gets parts, and a milestone that loses them, change form and keep the keyboard', () => {
+  const r = mount()
+  r.view.update(derivePlan([item('a'), item('b')]), [])
+  r.row('a').focus()
+  r.view.update(derivePlan([item('a'), item('a1', 'a', 'doing'), item('b')]), ['a1'])
+  assert.deepEqual([r.drawn(), r.root.find('pa-m').length, r.focused()], [['a', 'a1', 'b'], 1, 'a'])
+  r.row('a1').focus()
+  r.view.update(derivePlan([item('a'), item('b')]), ['a1'])
+  assert.deepEqual([r.drawn(), r.root.find('pa-m').length, r.focused()], [['a', 'b'], 0, 'b'])
+})
+
+test('out of sight nothing is done; back on show it is paid once', () => {
+  const plan = big()
+  const r = mount({ folds: ALL })
+  r.view.update(derivePlan(plan), [])
+  r.view.setVisible(false)
+  assert.deepEqual([r.page.listening, r.observers()], [[], 0])
+  r.painted.length = 0
+  const hidden = r.layouts(() => {
+    for (let k = 0; k < 50; k++) r.view.update(change(plan, 'm0k1', { text: `t${k}` }), ['m0k1'])
+    r.view.reveal('m20k5')
+  })
+  assert.deepEqual([hidden, r.painted.length], [0, 0])
+  r.view.setVisible(true)
+  assert.equal(r.painted.filter((t) => /^t\d/.test(t)).join(), 't49')
+  assert.ok(r.row('m20k5').classList.contains('hit'))
+  assert.equal(r.observers(), 2)
+})
+
+test('something above the plan gets shorter with no scroll: the space that came into view is filled', () => {
+  const r = mount({ folds: ALL })
+  r.setAbove(5_000)
+  r.view.update(derivePlan(big()), [])
+  r.setAbove(0)
+  r.frame()
+  for (const s of r.root.find('pa-sp')) assert.ok(s.getBoundingClientRect().top >= 600)
+  assert.ok(inView(r).length > 5)
+})

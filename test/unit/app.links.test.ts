@@ -1,7 +1,7 @@
 // The app's links core (app/shared/links.ts): the one policy every surface (terminal, note editor, preview) follows.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { detectUrlLinks, followLinkTip, linkTargetOfUrl, isExternalUrl, isFollowModifier, parsePositionFragment, positionFragment } from '../../app/shared/links.ts'
+import { detectUrlLinks, followLinkTip, linkTargetOfUrl, registeredKindOf, isExternalUrl, isFollowModifier, parsePositionFragment, positionFragment } from '../../app/shared/links.ts'
 
 describe('links core', () => {
   test('isExternalUrl: http(s) with a host only', () => {
@@ -48,4 +48,22 @@ describe('links core', () => {
     assert.equal(parsePositionFragment('L0'), undefined)
     assert.equal(parsePositionFragment('x'), undefined)
   })
+  test('an issue link is its own target; the others are as before', () => {
+    assert.deepEqual(linkTargetOfUrl('tether://issue/i_ab12cd3'), { kind: 'issue', id: 'i_ab12cd3' })
+    assert.deepEqual(linkTargetOfUrl('tether://issue/i_ab12cd3?item=p3&pad=desk&slot=1a2b3c4d&front=1'), { kind: 'issue', id: 'i_ab12cd3', item: 'p3' })
+    assert.deepEqual(linkTargetOfUrl('tether://issue/i_ab12cd3?item=zz'), { kind: 'ignore' })
+    assert.deepEqual(linkTargetOfUrl('tether://channel/c_abc1234?slot=1a2b3c4d'), { kind: 'channel', id: 'c_abc1234' })
+    assert.deepEqual(linkTargetOfUrl('tether://note?path=C%3A%2Fa.md'), { kind: 'tether', url: 'tether://note?path=C%3A%2Fa.md' })
+    assert.deepEqual(registeredKindOf({ kind: 'issue', id: 'i_ab12cd3', item: 'p3' }), { kind: 'issue', id: 'i_ab12cd3', item: 'p3' })
+    assert.deepEqual(registeredKindOf({ kind: 'issue', id: 'i_ab12cd3' }), { kind: 'issue', id: 'i_ab12cd3' })
+    assert.deepEqual(registeredKindOf({ kind: 'effort', id: 'e_x' }), { kind: 'effort', id: 'e_x' })
+    assert.equal(registeredKindOf({ kind: 'channel', id: 'c_abc1234' }), undefined)
+  })
+
+  test('detectUrlLinks finds an issue link in a text, parameters and all', () => {
+    const text = 'veja tether://issue/i_ab12cd3?item=p3&front=1.'
+    assert.deepEqual(detectUrlLinks(text), [{ start: 5, end: text.length - 1, url: 'tether://issue/i_ab12cd3?item=p3&front=1' }])
+    assert.deepEqual(detectUrlLinks('tether://issue/oops'), [])
+  })
+
 })

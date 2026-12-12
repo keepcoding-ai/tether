@@ -4,7 +4,8 @@
 // own files: plan-rules.ts, item-rules.ts, outline-rules.ts. The plan's derived states arrive ready (`PlanView`, from
 // `derivePlan`), so whoever needs several of these answers walks the plan once.
 import { base36, oneLine } from '../../app/shared/records/ids.ts'
-import type { PlanView } from './plan-rules.ts'
+import { ISSUE_ID_RE, ITEM_ID_RE, issueUrl } from '../../app/shared/tether-url.ts'
+import type { PlanView } from './plan-walk.ts'
 import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, PlanItem, PlanState, Question, Section, Stage, Summary } from './schema.ts'
 
 /** The author id of the person; any other author is an agent's slot id. */
@@ -67,8 +68,8 @@ export function longText(raw: string | undefined, what: string): string | undefi
 
 // ---- ids and references ----------------------------------------------------------------------
 
-export const ISSUE_ID_RE = /^i_[0-9a-z]{7}$/
-export const ITEM_ID_RE = /^([qpyd])([1-9]\d*)$/
+// The id shapes and the link's text live in app/shared/tether-url.ts (the core parses the link too); one source, re-exported here.
+export { ISSUE_ID_RE, ITEM_ID_RE, issueUrl }
 const ID_CHARS = 7
 
 /** `i_` + 7 base36 characters from `random()` chunks. */
@@ -109,14 +110,12 @@ export function parseIssueRef(raw: string | number): IssueRef {
   throw bad('não é uma referência de issue')
 }
 
-/** The address of an issue, or of one of its items. */
-export const issueUrl = (id: string, item?: string): string => `tether://issue/${id}${item ? `?item=${item}` : ''}`
 
 // ---- acts on the issue itself ----------------------------------------------------------------
 
 /** Every act the activity records. */
 export type Act =
-  | 'create' | 'owner' | 'set' | 'close' | 'reopen'
+  | 'create' | 'owner' | 'set' | 'describe' | 'close' | 'reopen'
   | 'add' | 'edit' | 'state' | 'move' | 'remove'
   | 'resolve' | 'reopen-question' | 'deliver' | 'approve' | 'return'
 
@@ -171,7 +170,7 @@ export function setIssue(issue: Issue, patch: IssuePatch, stamp: Stamp): IssueRe
     const tags = tagsOf(patch.tags)
     if (tags.join('\n') !== issue.tags.join('\n')) { next.tags = tags; entries.push(entryOf(stamp, 'set', tags.length > 0 ? `mudou as etiquetas para ${tags.join(', ')}` : 'tirou as etiquetas')) }
   }
-  if (patch.description) entries.push(entryOf(stamp, 'set', 'mudou a descrição'))
+  if (patch.description) entries.push(entryOf(stamp, 'describe', 'mudou a descrição'))
   return entries.length > 0 ? { issue: next, entries } : { issue, entries }
 }
 
@@ -272,7 +271,7 @@ export function openWorkLines(work: OpenWork): string[] {
 
 export const NOTICE_WORDS_MAX = 600
 /** The acts that wake the owner, and the one that wakes an agent the issue is for. */
-const OWNER_ACTS: ReadonlySet<string> = new Set<Act>(['resolve', 'approve', 'return', 'owner', 'close', 'reopen'])
+const OWNER_ACTS: ReadonlySet<string> = new Set<Act>(['resolve', 'approve', 'return', 'owner', 'describe', 'close', 'reopen'])
 const TO_ACTS: ReadonlySet<string> = new Set<Act>(['deliver'])
 
 /** One fact for one agent. Lines of several facts, even of several issues, join as they are: each one names its issue and how to read it. */
@@ -281,7 +280,10 @@ export interface Notice { slot: string; line: string }
 /** Who must know of what an act recorded, and the line each gets. `issue` is as the act left it. Never the one who acted, never the person. */
 export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'>, entries: readonly ActivityEntry[]): Notice[] {
   const out: Notice[] = []
+  // The act that hands the issue over already sends the new owner to read it, description included: one line only.
+  const handed = entries.some((e) => e.act === 'owner')
   for (const e of entries) {
+    if (e.act === 'describe' && handed) continue
     const slot = OWNER_ACTS.has(e.act) ? issue.owner : TO_ACTS.has(e.act) ? issue.to : undefined
     if (slot === undefined || slot === USER || slot === e.by) continue
     const read = `issues_read ${JSON.stringify({ issue: `issue#${issue.number}`, ...(e.item ? { item: e.item } : {}) })}`

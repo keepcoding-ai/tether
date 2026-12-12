@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { addDeliverables, applyItem, approve, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { applyOutline, formatOutline } from '../../extensions/issues/outline-rules.ts'
-import { derivePlan } from '../../extensions/issues/plan-rules.ts'
+import { derivePlan } from '../../extensions/issues/plan-walk.ts'
 import { IssueError, LIMITS } from '../../extensions/issues/rules.ts'
 import { emptyItems, ItemsDoc, type ItemArgs } from '../../extensions/issues/schema.ts'
 

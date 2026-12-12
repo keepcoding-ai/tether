@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { applyItem, approve, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
-import { derivePlan } from '../../extensions/issues/plan-rules.ts'
+import { derivePlan } from '../../extensions/issues/plan-walk.ts'
 import {
   closeIssue, IssueError, issueUrl, LIMITS, newIssueId, noticesOf, openIssue, openWork, openWorkLines, parseIssueRef, reopenIssue, setIssue, shownDeliverable, stageOf, summaryOf, withYouOf,
 } from '../../extensions/issues/rules.ts'
@@ -194,6 +194,20 @@ describe('notices', () => {
     assert.equal(noticesOf(issue(), reopenIssue(issue({ closedAt: ANA.at }), undefined, GUGA).entries).length, 1)
     assert.equal(noticesOf(issue(), closeIssue(issue(), undefined, ANA).entries).length, 0)
     assert.deepEqual(noticesOf(issue(), applyOutline(emptyItems(ANA), { outline: 'a' }, BIA).entries), [])
+  })
+  test('a new description reaches the owner when somebody else wrote it; handed over in the same set, the owner hears once', () => {
+    const wrote = setIssue(issue(), { description: true }, GUGA)
+    assert.equal(wrote.entries[0]!.act, 'describe', 'its own act, so no text is read to know it')
+    const told = noticesOf(wrote.issue, wrote.entries)
+    assert.deepEqual(told.map((n) => n.slot), ['a1'])
+    assert.match(told[0]!.line, /Guga mudou a descrição → issues_read \{"issue":"issue#12"\}/)
+    assert.deepEqual(noticesOf(issue(), setIssue(issue(), { description: true }, ANA).entries), [], 'never to who wrote it')
+    assert.deepEqual(noticesOf(issue({ owner: undefined }), wrote.entries), [], 'nobody to tell')
+    const both = setIssue(issue({ owner: undefined }), { owner: { id: 'b1', name: 'bia' }, description: true }, GUGA)
+    assert.equal(both.entries.length, 2)
+    const one = noticesOf(both.issue, both.entries)
+    assert.equal(one.length, 1, 'one line only')
+    assert.deepEqual([one[0]!.slot, /passou a issue para você/.test(one[0]!.line)], ['b1', true])
   })
   test('long words are cut in the line, whole in the activity', () => {
     const r = returnDeliverable(doc.doc, { item: 'd1', note: 'x'.repeat(3000) }, GUGA, 'user')

@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { channelUrl, noteUrl, PAD_SCOPES, parseTetherUrl, type PadScopeName } from '../../app/shared/tether-url.ts'
+import { channelUrl, issueUrl, noteUrl, PAD_SCOPES, parseTetherUrl, type PadScopeName } from '../../app/shared/tether-url.ts'
 import { ENV_SLOT } from '../agents/types.ts'
 import { ENV_OPEN_CWD, ENV_TAB_URL } from '../core/tab-env.ts'
 import { UsageError } from './args.ts'
@@ -62,16 +62,17 @@ export function focusLink(args: FocusArgs, env: NodeJS.ProcessEnv = process.env,
   const link = focusTarget(args.target, env, cwd)
   const parsed = parseTetherUrl(link)
   if (!args.pad) return withAsker(link, parsed, env, args.front === true)
-  if (!args.target || parsed?.kind !== 'note') throw new FocusError('--pad vale para um arquivo: tether focus <arquivo> --pad')
+  if (!args.target || (parsed?.kind !== 'note' && parsed?.kind !== 'issue')) throw new FocusError('--pad vale para um arquivo ou uma issue: tether focus <arquivo|tether://issue/…> --pad')
   const slot = args.slot?.trim() || env[ENV_SLOT]?.trim() || undefined
   if (args.pad === 'panel' && !slot) throw new FocusError('não sei de qual painel é a prancheta: rode dentro de um painel do tether (TETHER_SLOT_ID) ou use --slot <id>')
   const pad = { scope: args.pad, ...(slot ? { slot } : {}) }
-  if (!parseTetherUrl(noteUrl(parsed.path, pad))) throw new FocusError(`id de painel inválido: ${slot}`)
-  return noteUrl(parsed.path, pad, undefined, args.front)
+  const next = parsed.kind === 'note' ? noteUrl(parsed.path, pad, undefined, args.front) : issueUrl(parsed.id, parsed.item, pad, undefined, args.front)
+  if (!parseTetherUrl(next)) throw new FocusError(`id de painel inválido: ${slot}`)
+  return next
 }
 
 /**
- * A note or a channel link carries the agent that asked (this terminal's TETHER_SLOT_ID), so the app can ask the daemon where that
+ * A note, channel or issue link carries the agent that asked (this terminal's TETHER_SLOT_ID), so the app can ask the daemon where that
  * agent's panes are born, and `front=1` when `--front` asked for it to come forward. Outside a pane, with a link that already names a
  * slot (or a pad) or an id the link refuses, it stays as it is (a link that already names its slot only gains the front).
  */
@@ -81,6 +82,8 @@ function withAsker(link: string, parsed: ReturnType<typeof parseTetherUrl>, env:
   const next = parsed.kind === 'note' && !parsed.pad ? noteUrl(parsed.path, undefined, parsed.slot ?? slot, front || parsed.front === true)
     : parsed.kind === 'note' ? noteUrl(parsed.path, parsed.pad, undefined, front || parsed.front === true)
     : parsed.kind === 'channel' ? channelUrl(parsed.id, parsed.slot ?? slot, front || parsed.front === true)
+    : parsed.kind === 'issue' && !parsed.pad ? issueUrl(parsed.id, parsed.item, undefined, parsed.slot ?? slot, front || parsed.front === true)
+    : parsed.kind === 'issue' ? issueUrl(parsed.id, parsed.item, parsed.pad, undefined, front || parsed.front === true)
     : undefined
   return next && parseTetherUrl(next) ? next : link
 }

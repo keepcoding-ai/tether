@@ -25,8 +25,8 @@ export const manifest: ExtensionManifest = {
   version: '0.1.0',
   displayName: 'Issues',
   description: 'Assuntos que você e os agentes tocam juntos: cada issue com dono, perguntas, plano do agente, o que é seu, entregáveis para conferir e o histórico de quem fez o quê.',
-  // The daemon enters with daemon.ts; the renderer comes later, with its own file and line.
-  hosts: ['daemon'],
+  // The daemon enters with daemon.ts, the screen with renderer.ts. Off unless the settings turn it on (not in the factory list).
+  hosts: ['daemon', 'renderer'],
   requires: ['channels'],
   contributes: { paneTypes: [ISSUE_LAYOUT] },
 }

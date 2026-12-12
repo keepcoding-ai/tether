@@ -24,7 +24,7 @@ import type { KeybindingsFileState } from '../shared/keybindings.ts'
 import { EMPTY_COMPONENT, EMPTY_TAB, EMPTY_TITLE, newEmptyPanelId, withEmpty, type EmptyOrigin } from '../shared/empty.ts'
 import { EmptyPanel, emptyTab, type EmptyHost, type EmptySnapshot } from './empty-panel.ts'
 import { type Choice, CHOICE_PREFIX, choiceOf, chooserItems, contributeChooser, PASTE_PREFIX, rememberProfile, SOURCE_PREFIX } from './chooser-rules.ts'
-import { CHOOSER_SCREENS, sourceItemOf } from './chooser-types.ts'
+import { CHOOSER_SCREENS, presentTypes } from './chooser-types.ts'
 import { dirName } from './chooser-detect.ts'
 import { createItemsOf } from './create-items.ts'
 import { Chooser, type ChooserHost, type ChooserSnapshot, type ChooserState } from './chooser.ts'
@@ -98,7 +98,7 @@ import { goToPill, isInFront, litPill, PanePillRegistry, pillClick, pillTargets,
 import { SystemDeskRegistry, type SystemDeskDescriptor } from './system-desk-rules.ts'
 import { SideBars, type PadMenuOptions } from './sidebars.ts'
 import { otherSide, PadRegistry, panelIdsOfPad, padToggleCommand, SIDE_LABEL } from './sidebar-rules.ts'
-import { planPadLink } from './pad-link-rules.ts'
+import { planPadLink, planPaneLink, signsQuietLink } from './pad-link-rules.ts'
 import { buildFrameTree, closeFrames, hasContent, panesOf, pruneMeta, readFrameMeta, savedFramePanes, type FrameSnapshot, type SavedFramePane, type FrameSource, type PanelFrameMeta, type PanelFrameTree } from './panel-frames.ts'
 import { detailsLabel, detailsOpen, withDetails } from './pane-details.ts'
 import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
@@ -181,7 +181,7 @@ import { effectiveStatus, KIND_LABEL, STATUS_LABEL, TerminalPanel, panelTitle, t
 import type { Grid } from './term-grid.ts'
 import { defaultOf, ProfileManager } from './profiles.ts'
 import { chordOfEvent, chordOn, contributeKeybindings, formatKeys, isModifierOnly, keysLabel, keybindingEntries, keyTable, KeyTable, PANE_SHORTCUTS, setKeyTable, shortcutHint, TERMINAL_INPUTS, terminalInputOf, type Chord, type Keybinding } from './shortcuts.ts'
-import { associateLinksFailedSituation, associateLinksSituation, closedTabSituation, linksAssociatedSituation, missingTabSituation } from './situations.ts'
+import { associateLinksFailedSituation, associateLinksSituation, closedTabSituation, linkKindOffSituation, linksAssociatedSituation, missingTabSituation } from './situations.ts'
 import { askerOf, linkManner, noteUrl, parseTetherUrl, tabUrl } from '../shared/tether-url.ts'
 import { markKeyboardTab, pulseTab, tabCell } from './tab-marks.ts'
 import { closeDeskSituation, closePanelSituation, hibernateSituation, suspendSituation, folderName, moveFailedSituation, NO_PROFILE, restartFailedSituation, quitAllSituation, relaunchFailedSituation, reloadAllSituation, switchProfileFailedSituation, switchProfileSituation, switchProfileUnconfirmedSituation, unseenFailedSituation } from './situations.ts'
@@ -4338,6 +4338,10 @@ async function followTetherLink(url: string, side = false): Promise<void> {
     else if (done === 'born' && asked.at === 'background' && asked.front) { revealPane(paneId); drawAttention(paneId) }
     return
   }
+  if (link.kind === 'issue') {
+    await followRegisteredLink('issue', link.id, link.item, { ...(link.pad ? { pad: link.pad } : {}), ...(link.slot ? { slot: link.slot } : {}), ...(link.front ? { front: true } : {}) })
+    return
+  }
   if (findPanel(link.id)) { revealPane(link.id); drawAttention(link.id); return }
   if (revealSavedFramePane(link.id)) { drawAttention(link.id); return }
   const slot = slots.get(link.id)
@@ -4350,6 +4354,62 @@ async function followTetherLink(url: string, side = false): Promise<void> {
 }
 
 const AS_TODAY: LinkBirth = { at: 'as-today' }
+
+/** What a kind of target an extension serves is called to the person, and the extension's name, for the dialog of a link whose extension is off. */
+const REGISTERED_KIND_OFF: Record<string, { what: string; extension: string }> = { issue: { what: 'uma issue', extension: 'Issues' } }
+
+/** Who asked for a registered target and how it comes in: the pad, the asking agent, and `front` (the same words as a note's link). */
+interface RegisteredAsk { pad?: { scope: 'panel' | 'desk' | 'global'; slot?: string }; slot?: string; front?: boolean }
+
+/**
+ * The one door of a target an extension serves (an issue): `ui.links.follow`, a click, the OS and `tether focus` all end here.
+ * The extension only names the pane (`LinkKindHandler.pane`) and reveals the item in it; the CORE places it with the pieces a note's
+ * and a channel's links use (the pad, the asking agent's desk, the quiet sign). With no handler registered (the extension is off)
+ * a dialog says so and how to turn it on. A link only opens or focuses; it never runs an act.
+ */
+async function followRegisteredLink(kind: 'issue', id: string, item: string | undefined, ask: RegisteredAsk, origin: LinkOrigin = {}): Promise<void> {
+  const handler = linkKindHandler(kind)
+  if (!handler) { const off = REGISTERED_KIND_OFF[kind]!; void askDialog(linkKindOffSituation(off.what, off.extension)); return }
+  const spec = handler.pane?.(id)
+  const type = spec ? paneTypes.get(spec.type) : undefined
+  if (!spec || !type) { handler.open(id, origin, item); return }
+  const slot = ask.pad ? ask.pad.slot : ask.slot
+  const quiet = linkManner(slot, ask.front) === 'quiet'
+  const pad = ask.pad ? openPadForLink(ask.pad, quiet) : undefined
+  if (ask.pad && !pad) return // said to the person already
+  const open = findPanel(spec.id) ? spec.id : undefined
+  const asked = !pad && !open && slot ? await agentLinkBirth(slot, ask.front === true) : AS_TODAY
+  const deskId = asked.at === 'background' ? asked.deskId : undefined
+  const step = planPaneLink({ open: open !== undefined, inWantedPad: !!(pad && open && pad.desk.getPanel(open)), pad: !!pad, quiet, behindDesk: deskId !== undefined })
+  let paneId = open
+  if (step === 'move-into-pad') {
+    if (!pad || !open || !(await movePaneIntoPad(open, pad))) return
+  } else if (step === 'born-in-pad' || step === 'born-behind' || step === 'born-here') {
+    const options = type.optionsOf({ id: spec.id, ...(spec.title !== undefined ? { title: spec.title } : {}), ...(spec.params !== undefined ? { params: spec.params } : {}) })
+    if (step === 'born-in-pad' && pad) {
+      // In the pad: beside its active pane (a blank one is replaced); an agent's quiet link leaves the keyboard where it is.
+      const ref = pad.desk.activePanel?.id
+      const born = ref && empties.get(ref)?.blank ? pad.desk.replacePanel(ref, options) : undefined
+      const panel = born ?? (ref ? pad.desk.addPanel(quiet ? { ...options, inactive: true } : options, { level: 'pane', placement: 'within' }, ref) : pad.desk.addPanel(quiet ? { ...options, inactive: true } : options))
+      if (!quiet) panel.api.setActive()
+      paneId = panel.id
+    } else if (step === 'born-behind' && deskId) {
+      paneId = placeOnDesk(options, deskId, false)?.id
+    } else {
+      const reference = currentDesk().activePanel?.id
+      const within = reference && findPanel(reference) ? reference : undefined
+      paneId = addPaneOptions(options, within ? { level: 'pane', placement: 'within' } : undefined, within).id
+    }
+    if (!paneId) return
+    scheduleSave()
+    if (slot && !pad) rememberAgentBirth(slot, asked)
+  }
+  if (!paneId) return
+  if (signsQuietLink(step, quiet)) signAgentOpened(paneId, slot)
+  else if (step === 'reveal' || step === 'move-into-pad' || (step === 'born-behind' && asked.at === 'background' && asked.front)) { revealPane(paneId); drawAttention(paneId) }
+  else drawAttention(paneId)
+  handler.reveal?.(paneId, item)
+}
 
 /** Where the daemon places what this agent opens, as the link rules read it (see `linkBirth`). */
 async function agentLinkBirth(slot: string, front: boolean): Promise<LinkBirth> {
@@ -5500,7 +5560,10 @@ async function resolveRail(choice: Choice, place: ChooserPlace): Promise<ChoiceR
   }
   const scope = choice.kind.slice(SOURCE_PREFIX.length) as ChooserSourceScope
   for (const src of chooserSources.get(scope) ?? []) {
-    const item = src.items().find(i => i.id === ref)
+    // The row is looked up with the text that produced it (a source that answers by query lists other rows for another text).
+    let rows: readonly { id: string; path?: string }[]
+    try { rows = await src.items(choice.query ?? '') } catch (err) { return { error: `A fonte de ${scope} não respondeu (${err instanceof Error ? err.message : String(err)}): tente de novo.` } }
+    const item = rows.find(i => i.id === ref)
     if (!item) continue
     if (item.path) return openFileHere(item.path, place)
     return src.open ? src.open(ref, place) : undefined
@@ -5536,9 +5599,8 @@ const chooserHost: ChooserHost = {
   pickFolder: initial => window.tether.pickFolder(initial),
   openProfiles: id => openProfiles(id),
   destinations: kind => chooserDestinations.get(kind),
-  sourceItems: () => [...chooserSources].flatMap(([scope, list]) => list.flatMap(src => {
-    try { return src.items().map(i => sourceItemOf(scope, i)) } catch (err) { console.error(`chooser source ${scope}`, err); return [] }
-  })),
+  types: () => presentTypes(scope => (chooserSources.get(scope as ChooserSourceScope)?.length ?? 0) > 0),
+  sources: () => [...chooserSources].flatMap(([scope, list]) => list.map(source => ({ scope, source }))),
 }
 
 /** What the empty panes need from the renderer. */
@@ -5637,6 +5699,8 @@ function openLinkInTab(target: LinkTarget, origin: LinkOrigin): void {
   if (target.kind === 'agent') { if (!focusAgentPane(target.id)) void followTetherLink(tabUrl(target.id)); return }
   if (target.kind === 'speech') { openSpeechLink(target.channel, target.seq); return }
   const registered = registeredKindOf(target)
+  // An issue goes through the one door of the kinds an extension serves; an effort stays as it was (its handler opens it, none: plain text).
+  if (registered?.kind === 'issue') { void followRegisteredLink('issue', registered.id, registered.item, {}, origin); return }
   if (registered) { linkKindHandler(registered.kind)?.open(registered.id, origin); return }
   if (target.kind !== 'file') return
   if (target.isDirectory) {

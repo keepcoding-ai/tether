@@ -1,6 +1,6 @@
 // The issues' record on disk and its index in memory. All disk goes through the daemon's `io` (asynchronous, FIFO).
 //
-//   <home>/issues/index.json                 { version, nextNumber, issues: summary + mtimes }   a cache: rebuilt from the folders
+//   <home>/issues/index.json                 { version, nextNumber, issues: summary + marks }   a cache: rebuilt from the folders
 //   <home>/issues/<id>/ISSUE.md              front matter + description, byte for byte
 //   <home>/issues/<id>/items.json            questions, plan, what is the person's, deliverables
 //   <home>/issues/<id>/activity.jsonl        one JSON line per entry; only grows
@@ -8,18 +8,28 @@
 // An act reads its issue's two files fresh (a hand edit counts), applies a pure rule and writes ONE of them, once; the summary
 // comes from what the act left in hand, so no act costs by how many issues there are. Acts of one issue run one after another.
 //
+// A hand edit is seen by comparing what the index recorded of each of the two files (the marks: mtime, size in bytes and a short
+// hash of the text). An act already holds both texts, so it compares the hash: any edit shows, whatever the clock says. Boot reads
+// no file it can avoid and compares mtime and size only. What a write records is the text WE wrote (its bytes and hash), never what
+// is on disk afterwards; only the mtime comes from a stat, and it is 0 (never matches) when the size found is not ours.
+// What remains: an edit of the same size, in the same instant as the last write, that nobody reads before a restart.
+//
 // What a crash can leave: every file is replaced whole, and a new issue's ISSUE.md is written last, so a creation cut in the
 // middle is a folder without ISSUE.md that nobody was told about. The index is written in batch: what it misses has other
-// mtimes than the ones it recorded, and the next boot reads those issues again, and only those.
+// marks than the ones it recorded, and the next boot reads those issues again, and only those. An index of the old format
+// (no sizes, no hashes) has its issues read once more.
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { parseFrontmatter, stringifyFrontmatter } from '../../../app/shared/records/frontmatter.ts'
 import { defaultRandom } from '../../../app/shared/records/ids.ts'
 import { createKeyedQueue } from '../../../app/shared/records/keyed-queue.ts'
 import { mapLimit } from '../../../src/core/limit.ts'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
+import { writeTextAtomicRetry } from './atomic-retry.ts'
 import { addDeliverables } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
-import { derivePlan, type ActResult } from '../plan-rules.ts'
+import type { ActResult } from '../plan-rules.ts'
+import { derivePlan } from '../plan-walk.ts'
 import { ISSUE_ID_RE, IssueError, newIssueId, openIssue, summaryOf, type IssueResult, type Stamp, type Who } from '../rules.ts'
 import {
   ActivityEntry, emptyItems, IndexFile, issueFrontMatter, ItemsDoc, readIssue, readStoredJson,
@@ -99,16 +109,23 @@ export interface IssuesStore {
 }
 
 type Times = IndexEntry['mtimes']
-interface Entry { summary: Summary; mtimes: Times; /** What `text` searches, folded. */ haystack: string }
-interface Loaded extends IssueRecord { mtimes: Times }
-/** What an act leaves to write. */
-interface Step { issue: Issue; description: string; doc: ItemsDoc; changed: ChangedItem[]; removed: string[]; entries: ActivityEntry[]; newBody?: true; write(): Promise<void> }
+type Hashes = { issue: string; items: string }
+/** What the index knows of the two files: when, how big, and a short hash of the text. */
+interface Marks { mtimes: Times; sizes: Times; hashes: Hashes }
+type File = 'issue' | 'items'
+interface Entry { summary: Summary; marks: Marks; /** What `text` searches, folded. */ haystack: string }
+interface Loaded extends IssueRecord { marks: Marks }
+/** What an act leaves to write: `write` gives the text it put in `file`. */
+interface Step { issue: Issue; description: string; doc: ItemsDoc; changed: ChangedItem[]; removed: string[]; entries: ActivityEntry[]; newBody?: true; file: File; write(): Promise<string> }
 
 const isMissing = (e: unknown): boolean => (e as { code?: string } | undefined)?.code === 'ENOENT'
 const reasonOf = (e: unknown): string => (e as Error | null)?.message ?? String(e)
 const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
 const haystackOf = (s: Summary): string => fold([`issue#${s.number}`, s.title, ...s.tags, s.ownerName ?? ''].join('\n'))
-const sameTimes = (a: Times | undefined, b: Times): boolean => a?.issue === b.issue && a.items === b.items
+const sameTimes = (a: Times, b: Times): boolean => a.issue === b.issue && a.items === b.items
+const hashOf = (text: string): string => createHash('sha1').update(text).digest('base64url').slice(0, 16)
+/** The entry's marks, or undefined for an entry of the old format (it has to be read again). */
+const marksOf = (e: IndexEntry): Marks | undefined => (e.sizes && e.hashes ? { mtimes: e.mtimes, sizes: e.sizes, hashes: e.hashes } : undefined)
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
 type Position = Pick<Summary, 'updated' | 'id'>
@@ -158,8 +175,8 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     return queue('\0index', async () => {
       if (!dirty) return
       dirty = false
-      const file: IndexFile = { version: 1, nextNumber, issues: [...index.values()].map((e) => ({ ...e.summary, mtimes: e.mtimes })) }
-      try { await io.writeTextAtomic(indexPath, `${JSON.stringify(file)}\n`) } catch (e) { dirty = true; throw e }
+      const file: IndexFile = { version: 1, nextNumber, issues: [...index.values()].map((e) => ({ ...e.summary, ...e.marks })) }
+      try { await writeTextAtomicRetry(io, indexPath, `${JSON.stringify(file)}\n`) } catch (e) { dirty = true; throw e }
     })
   }
 
@@ -184,10 +201,10 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     if (tied?.size === 0) byChannel.delete(channel)
   }
 
-  function remember(summary: Summary, mtimes: Times): void {
+  function remember(summary: Summary, marks: Marks): void {
     const { id, number, channel } = summary
     forget(id)
-    index.set(id, { summary, mtimes, haystack: haystackOf(summary) })
+    index.set(id, { summary, marks, haystack: haystackOf(summary) })
     brokenFolders.delete(id)
     nextNumber = Math.max(nextNumber, number + 1)
     const holder = byNumber.get(number)
@@ -198,22 +215,41 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
 
   // ---- an issue's files ----------------------------------------------------------------------
 
-  const mtimeOf = (path: string): Promise<number | undefined> =>
-    io.stat(path).then((s) => s.mtimeMs, (e: unknown) => { if (isMissing(e)) return undefined; throw e })
+  const statOf = (path: string): Promise<{ mtime: number; size: number } | undefined> =>
+    io.stat(path).then((s) => ({ mtime: s.mtimeMs, size: s.size }), (e: unknown) => { if (isMissing(e)) return undefined; throw e })
 
-  async function timesOf(id: string): Promise<Times | undefined> {
-    const [issue, items] = await Promise.all([mtimeOf(issuePath(id)), mtimeOf(itemsPath(id))])
-    return issue === undefined || items === undefined ? undefined : { issue, items }
+  async function statsOf(id: string): Promise<{ mtimes: Times; sizes: Times } | undefined> {
+    const [issue, items] = await Promise.all([statOf(issuePath(id)), statOf(itemsPath(id))])
+    return issue === undefined || items === undefined ? undefined
+      : { mtimes: { issue: issue.mtime, items: items.mtime }, sizes: { issue: issue.size, items: items.size } }
   }
-  /** The times right after a write. Those that could not be read are 0: they never match, so the next boot reads the issue again. */
-  const timesWritten = async (id: string): Promise<Times> => (await timesOf(id).catch(() => undefined)) ?? { issue: 0, items: 0 }
 
-  /** Reads and validates an issue. The times come first: an edit that lands between them and the reading is seen as newer later. */
+  /**
+   * The marks right after a write of the files in `wrote` (the text of each, as WE wrote it); the other file keeps the marks `from`
+   * held. The mtime comes from a stat; if it cannot be read, or the size found is not ours (somebody wrote in between), it is 0: it
+   * never matches, so the next boot reads the issue again. The hash is ours too, so the next act sees that edit.
+   */
+  async function marksWritten(id: string, from: Marks | undefined, wrote: Partial<Record<File, string>>): Promise<Marks> {
+    const marks: Marks = from
+      ? { mtimes: { ...from.mtimes }, sizes: { ...from.sizes }, hashes: { ...from.hashes } }
+      : { mtimes: { issue: 0, items: 0 }, sizes: { issue: -1, items: -1 }, hashes: { issue: '', items: '' } }
+    await Promise.all((Object.keys(wrote) as File[]).map(async (file) => {
+      const text = wrote[file]!
+      const size = Buffer.byteLength(text)
+      const seen = await statOf(file === 'issue' ? issuePath(id) : itemsPath(id)).catch(() => undefined)
+      marks.mtimes[file] = seen !== undefined && seen.size === size ? seen.mtime : 0
+      marks.sizes[file] = size
+      marks.hashes[file] = hashOf(text)
+    }))
+    return marks
+  }
+
+  /** Reads and validates an issue. The stats come first: an edit that lands between them and the reading is seen as newer later. */
   async function load(id: string): Promise<Loaded> {
-    const mtimes = await timesOf(id)
+    const stats = await statsOf(id)
     const [issueText, itemsText] = await Promise.all([io.tryReadText(issuePath(id)), io.tryReadText(itemsPath(id))])
     if (issueText === undefined && itemsText === undefined) throw new IssueError('no-issue', `a issue ${id} não existe (nada em ${join(root, id)}); veja as que existem com \`list\``)
-    if (issueText === undefined || itemsText === undefined || mtimes === undefined) {
+    if (issueText === undefined || itemsText === undefined || stats === undefined) {
       const gone = issueText === undefined ? issuePath(id) : itemsPath(id)
       throw new IssueError('broken-file', `falta ${gone}: a criação da issue parou no meio ou o arquivo foi apagado. Nada foi gravado por cima; ponha de volta uma cópia dele, ou tire a pasta daqui`)
     }
@@ -221,12 +257,13 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     const issue = readIssue(meta, issuePath(id))
     if (issue.id !== id) throw new IssueError('broken-file', `${issuePath(id)} traz o id ${issue.id} e a pasta se chama ${id}: parece a cópia de outra issue. Nada foi gravado por cima; acerte o id ou tire a pasta daqui`)
     const doc = readStoredJson(ItemsDoc, itemsText, itemsPath(id))
-    return { issue, description: body, doc, summary: summaryOf(issue, doc, derivePlan(doc.plan)), mtimes }
+    return { issue, description: body, doc, summary: summaryOf(issue, doc, derivePlan(doc.plan)), marks: { ...stats, hashes: { issue: hashOf(issueText), items: hashOf(itemsText) } } }
   }
 
-  const writeIssue = (issue: Issue, description: string): Promise<void> =>
-    io.writeTextAtomic(issuePath(issue.id), stringifyFrontmatter(issueFrontMatter(issue), description, Object.keys(issue.extra ?? {})))
-  const writeItems = (id: string, doc: ItemsDoc): Promise<void> => io.writeTextAtomic(itemsPath(id), `${JSON.stringify(doc, null, 1)}\n`)
+  const writeText = async (path: string, text: string): Promise<string> => { await writeTextAtomicRetry(io, path, text); return text }
+  const writeIssue = (issue: Issue, description: string): Promise<string> =>
+    writeText(issuePath(issue.id), stringifyFrontmatter(issueFrontMatter(issue), description, Object.keys(issue.extra ?? {})))
+  const writeItems = (id: string, doc: ItemsDoc): Promise<string> => writeText(itemsPath(id), `${JSON.stringify(doc, null, 1)}\n`)
   const appendActivity = (id: string, entries: readonly ActivityEntry[]): Promise<void> =>
     io.appendText(activityPath(id), entries.map((e) => `${JSON.stringify(e)}\n`).join(''))
 
@@ -243,12 +280,15 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
 
   // ---- acts ----------------------------------------------------------------------------------
 
-  /** The files are not the ones the index saw: somebody edited them by hand. */
-  const editedByHand = (cur: Loaded): boolean => !sameTimes(index.get(cur.issue.id)?.mtimes, cur.mtimes)
+  /** The files are not the ones the index saw: somebody edited them by hand. The texts are in hand, so it is their hash, not the clock. */
+  const editedByHand = (cur: Loaded): boolean => {
+    const seen = index.get(cur.issue.id)?.marks.hashes
+    return seen === undefined || seen.issue !== cur.marks.hashes.issue || seen.items !== cur.marks.hashes.items
+  }
 
   /** The index follows a hand edit, and an open screen is told to read the issue again (which items changed is not known). */
   function announceEdit(cur: Loaded): void {
-    remember(cur.summary, cur.mtimes)
+    remember(cur.summary, cur.marks)
     indexChanged()
     emit({ id: cur.issue.id, rev: cur.doc.rev, summary: cur.summary, description: true })
   }
@@ -263,11 +303,11 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       if (edited) announceEdit(cur)
       return { issue: cur.issue, description: cur.description, doc: cur.doc, summary: cur.summary, changed: [], removed: [], entries: [] }
     }
-    await step.write()
+    const text = await step.write()
     // From here on the act is done: what fails below is logged, never answered as a refusal of it.
     const { issue, description, doc, changed, removed, entries } = step
     const summary = summaryOf(issue, doc, derivePlan(doc.plan))
-    remember(summary, await timesWritten(id))
+    remember(summary, await marksWritten(id, cur.marks, { [step.file]: text }))
     indexChanged()
     await appendActivity(id, entries).catch((e: unknown) => log(`issues: a mudança de ${entries[0]?.byName ?? 'alguém'} (${entries.map((x) => x.act).join(', ')}) ficou gravada na issue, mas não em ${activityPath(id)}: ${reasonOf(e)}`))
     emit({
@@ -303,13 +343,14 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     const entries = await io.readdir(root).catch((e: unknown) => { if (isMissing(e)) return []; throw e })
     const folders = entries.filter((e) => e.isDirectory && ISSUE_ID_RE.test(e.name)).map((e) => e.name).sort()
     let differs = folders.length !== known.size
-    const found = await mapLimit(folders, BOOT_CONCURRENCY, async (id): Promise<Pick<Loaded, 'summary' | 'mtimes'> | undefined> => {
+    const found = await mapLimit(folders, BOOT_CONCURRENCY, async (id): Promise<Pick<Loaded, 'summary' | 'marks'> | undefined> => {
       try {
         const entry = known.get(id)
-        const times = entry && await timesOf(id)
-        if (entry && times && sameTimes(entry.mtimes, times)) {
-          const { mtimes, ...summary } = entry
-          return { summary, mtimes }
+        const kept = entry && marksOf(entry)
+        const stats = kept && await statsOf(id)
+        if (entry && kept && stats && sameTimes(kept.mtimes, stats.mtimes) && sameTimes(kept.sizes, stats.sizes)) {
+          const { mtimes, sizes, hashes, ...summary } = entry
+          return { summary, marks: kept }
         }
         differs = true
         return await load(id)
@@ -320,7 +361,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
         return undefined
       }
     })
-    for (const f of found) if (f) remember(f.summary, f.mtimes)
+    for (const f of found) if (f) remember(f.summary, f.marks)
     if (differs) indexChanged()
   }
 
@@ -386,11 +427,11 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       const entries = [...opened, ...planned?.entries ?? [], ...full?.entries ?? []]
       const description = input.description ?? ''
       nextNumber++
-      await writeItems(id, doc)
+      const itemsText = await writeItems(id, doc)
       await appendActivity(id, entries)
-      await writeIssue(issue, description)
+      const issueText = await writeIssue(issue, description)
       const summary = summaryOf(issue, doc, derivePlan(doc.plan))
-      remember(summary, await timesWritten(id))
+      remember(summary, await marksWritten(id, undefined, { issue: issueText, items: itemsText }))
       indexChanged()
       // Nobody has it open yet: the items are not worth sending.
       emit({ id, rev: doc.rev, summary })
@@ -399,7 +440,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
 
     actOnItems: (id, who, rule) => act(id, ({ issue, description, doc }) => {
       const r = rule(doc, stampOf(who), issue)
-      return r.doc === doc ? undefined : { issue, description, ...r, write: () => writeItems(id, r.doc) }
+      return r.doc === doc ? undefined : { issue, description, ...r, file: 'items', write: () => writeItems(id, r.doc) }
     }),
 
     actOnIssue: (id, who, rule) => act(id, ({ issue, description, doc }) => {
@@ -408,7 +449,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       const body = r.description ?? description
       return {
         issue: r.issue, description: body, doc, changed: [], removed: [], entries: r.entries,
-        ...(body === description ? {} : { newBody: true as const }), write: () => writeIssue(r.issue, body),
+        ...(body === description ? {} : { newBody: true as const }), file: 'issue', write: () => writeIssue(r.issue, body),
       }
     }),
 

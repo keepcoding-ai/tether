@@ -1,0 +1,138 @@
+// The `+` (the chooser's type "Issues", prefix `!`): rows, order and the way an issue is created or opened from it. The rows are
+// asked of the daemon for the text typed (`list {text}`), so the source is `remote`: the chooser asks once the typing pauses and
+// drops an answer for an old text. Nothing here touches the DOM or the app: `ChooserHost` is what it needs.
+import type { ChoiceResolution, ChooserPlace, ChooserSource } from '../../../app/renderer/ext-api.ts'
+import type { ChooserSourceItem } from '../../../app/renderer/chooser-types.ts'
+import type { ArgsOf, Summary } from '../schema.ts'
+import type { ActResult, IssueListPage, ListArgs } from './client.ts'
+import { issueParams, issuePaneId, paneTitle } from './pane-rules.ts'
+import { STAGE_NAME } from './view-rules.ts'
+import { ISSUE_COMPONENT, ISSUE_TAB } from '../manifest.ts'
+
+/** The most issues the `+` lists. */
+export const ROWS_MAX = 50
+
+const SECTION = { label: 'Issues', icon: 'flag' } as const
+export const NEW_ID = 'new'
+export const FAILED_ID = 'unavailable'
+
+export interface ChooserHost {
+  list(args: ListArgs): Promise<IssueListPage>
+  create(args: ArgsOf<'create'>): Promise<ActResult>
+  /** The slot of the agent that pane is (a shell or a note: undefined). */
+  agentOf(paneId: string): string | undefined
+  /** The ids of the tabs of the pane's group, in order. */
+  groupOf(paneId: string): readonly string[]
+  /** The app's picker asking for a title: the text, or undefined when the person cancelled. */
+  ask(): Promise<string | undefined>
+  /** The issue has a tab open: it is brought forward. */
+  reveal(issue: string): boolean
+}
+
+/** The words the person types, as one trimmed line (the daemon folds the rest). */
+export const typedOf = (query: string | undefined): string => (query ?? '').trim().replace(/\s+/g, ' ')
+
+const words = (text: string): string[] => text.split(' ').filter((w) => w !== '')
+
+/** "Criar issue: <typed>" (primary) with text, "Nova issue…" without. The typed text rides in the id: the chooser opens a row by id. */
+export function createRow(typed: string): ChooserSourceItem {
+  const base = { icon: 'plus', section: SECTION, keywords: ['issue', 'criar', 'nova', 'novo', ...words(typed)] }
+  if (typed === '') return { ...base, id: NEW_ID, name: 'Nova issue…', hint: 'você dá o nome; o dono é o agente ao lado, se houver', button: { verb: 'create', name: 'issue…' } }
+  return { ...base, id: `${NEW_ID}:${typed}`, name: `Criar issue: ${typed}`, hint: 'com este título; o dono é o agente ao lado, se houver', primary: true, button: { verb: 'create', name: `issue: ${typed}` } }
+}
+
+/** One open issue: its title, who owns it and in which state (the screen's English names), and how many things wait for the person. */
+export function issueRow(s: Summary, typed: string): ChooserSourceItem {
+  // The daemon decided that this issue answers the text (it also reads tags, owner and body): the words stay as keywords so the chooser's own filter keeps it.
+  return {
+    id: s.id, name: s.title, icon: 'flag', section: SECTION,
+    hint: `${s.ownerName ?? 'sem dono'} · ${STAGE_NAME[s.stage]}`,
+    keywords: [`#${s.number}`, String(s.number), ...s.tags, ...(s.ownerName ? [s.ownerName] : []), ...words(typed)],
+    ...(s.withYou > 0 ? { badge: String(s.withYou) } : {}),
+    button: { verb: 'open', name: s.title },
+  }
+}
+
+/** The issues to list: the ones waiting for the person first, then the others, each group newest first, at most ROWS_MAX. */
+export function orderIssues(waiting: readonly Summary[], rest: readonly Summary[]): Summary[] {
+  const seen = new Set<string>()
+  const out: Summary[] = []
+  for (const s of [...waiting.filter((x) => x.withYou > 0), ...rest]) {
+    if (seen.has(s.id)) continue
+    seen.add(s.id)
+    out.push(s)
+    if (out.length === ROWS_MAX) break
+  }
+  return out
+}
+
+/** The agent that owns an issue made beside `reference`: the agent of that pane, else of the tab just before it in its group, else just after. */
+export function neighbourAgent(reference: string | undefined, group: readonly string[], agentOf: (paneId: string) => string | undefined): string | undefined {
+  if (!reference) return undefined
+  const own = agentOf(reference)
+  if (own) return own
+  const at = group.indexOf(reference)
+  if (at < 0) return undefined
+  for (const id of [group[at - 1], group[at + 1]]) {
+    const agent = id === undefined ? undefined : agentOf(id)
+    if (agent) return agent
+  }
+  return undefined
+}
+
+/** What a refusal or a failure says: the cause the client wrote, and that nothing was made and the text is still there. */
+export const refusalWords = (e: unknown): string => `${e instanceof Error ? e.message : String(e)} Nada foi criado; o que você digitou continua no campo.`
+
+/** The tab to open for an issue (the same the link opens). */
+export function paneOptionsOf(issue: string, title: string | undefined): { id: string; component: string; tabComponent: string; title: string; params: Record<string, unknown> } {
+  return { id: issuePaneId(issue), component: ISSUE_COMPONENT, tabComponent: ISSUE_TAB, title: paneTitle(title), params: issueParams(issue) }
+}
+
+export function issueChooser(host: ChooserHost, titleOf: (issue: string) => string | undefined): ChooserSource {
+  let failure = ''
+  const rows = async (query: string | undefined): Promise<readonly ChooserSourceItem[]> => {
+    const typed = typedOf(query)
+    const text = typed === '' ? {} : { text: typed }
+    try {
+      const [waiting, rest] = await Promise.all([
+        host.list({ ...text, with_you: true, limit: ROWS_MAX }),
+        host.list({ ...text, limit: 2 * ROWS_MAX }),
+      ])
+      failure = ''
+      return [createRow(typed), ...orderIssues(waiting.issues, rest.issues).map((s) => issueRow(s, typed))]
+    } catch (e) {
+      // The daemon is away or refused: the person still sees why, and can still create (which will say the same, in words).
+      failure = e instanceof Error ? e.message : String(e)
+      return [createRow(typed), {
+        id: FAILED_ID, name: 'Não consegui listar as issues', icon: 'warning', section: SECTION, keywords: words(typed),
+        hint: failure.length > 90 ? `${failure.slice(0, 89)}…` : failure, button: { verb: 'open', name: 'o motivo' },
+      }]
+    }
+  }
+
+  const make = async (title: string, place: ChooserPlace): Promise<ChoiceResolution> => {
+    const owner = neighbourAgent(place.reference, place.reference ? host.groupOf(place.reference) : [], (id) => host.agentOf(id))
+    try {
+      const r = await host.create({ title, ...(owner ? { owner } : {}) })
+      return { options: paneOptionsOf(r.summary.id, r.summary.title) } as ChoiceResolution
+    } catch (e) {
+      return { error: refusalWords(e) }
+    }
+  }
+
+  return {
+    remote: true,
+    items: (query) => rows(query),
+    open: async (id, place) => {
+      if (id === FAILED_ID) return { error: `${failure || 'Não consegui ler as issues.'} Confira o tetherd e abra o + de novo.` }
+      if (id === NEW_ID) {
+        const named = await host.ask()
+        // Cancelled: nothing is created and the chooser stays as it was.
+        return named === undefined ? undefined : make(named, place)
+      }
+      if (id.startsWith(`${NEW_ID}:`)) return make(id.slice(NEW_ID.length + 1), place)
+      if (host.reveal(id)) return { done: true }
+      return { options: paneOptionsOf(id, titleOf(id)) } as ChoiceResolution
+    },
+  }
+}
