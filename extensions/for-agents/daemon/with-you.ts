@@ -110,15 +110,14 @@ export class WithYou {
 
   /** A pane was forgotten: nothing of it stays. */
   forget(paneId: string): void {
-    this.quiet.delete(paneId)
-    this.due.delete(paneId)
-    this.typed.delete(paneId)
+    this.drop(paneId)
     this.reasons.delete(paneId)
   }
 
   /** The person touched the pane (the app's report). */
   touch(paneId: string, kind: TouchKind): void {
     if (this.disposed) return
+    if (this.config().nudgeMs === undefined) return
     const now = this.clock.now()
     const q = this.quiet.get(paneId)
     if (q) this.quiet.set(paneId, touched(q, now))
@@ -131,14 +130,17 @@ export class WithYou {
 
   private refresh(paneId: string): void {
     if (this.askOf(paneId)) { this.settle(paneId); return }
-    if (this.isWatched(paneId)) {
+    if (this.config().nudgeMs !== undefined && this.isWatched(paneId)) {
       if (!this.quiet.has(paneId)) this.quiet.set(paneId, startQuiet(this.clock.now()))
       this.schedule(paneId)
-    } else {
-      this.quiet.delete(paneId)
-      this.due.delete(paneId)
-      this.typed.delete(paneId)
-    }
+    } else this.drop(paneId)
+  }
+
+  /** The pane is no longer watched: its state goes, and the one timer is re-aimed (stopped when nothing else waits). */
+  private drop(paneId: string): void {
+    this.quiet.delete(paneId)
+    this.typed.delete(paneId)
+    if (this.due.has(paneId)) { this.due.delete(paneId); this.arm() }
   }
 
   // ---- the scheduler ----------------------------------------------------------------------------------------------------------
@@ -146,7 +148,7 @@ export class WithYou {
   private schedule(paneId: string, at?: number): void {
     const q = this.quiet.get(paneId)
     const next = at ?? (q && !this.askOf(paneId) ? nudgeAt(q, this.config()) : undefined)
-    if (next === undefined) { this.due.delete(paneId); return }
+    if (next === undefined) { if (this.due.has(paneId)) { this.due.delete(paneId); this.arm() } return }
     this.due.set(paneId, next)
     this.arm()
   }
@@ -176,7 +178,7 @@ export class WithYou {
 
   private step(paneId: string): void {
     if (this.askOf(paneId)) { this.settle(paneId); return }
-    if (!this.isWatched(paneId)) { this.quiet.delete(paneId); return }
+    if (!this.isWatched(paneId)) { this.drop(paneId); return }
     const q = this.quiet.get(paneId) ?? startQuiet(this.clock.now())
     const cfg = this.config()
     if (nudgeDue(q, cfg, this.clock.now(), false)) {
@@ -237,7 +239,7 @@ export class WithYou {
     const step = askStep(ask, { now, hand, unsent: this.unsent(paneId), typed: this.typed.has(paneId) })
     if (step.do === 'wait') {
       if (step.at !== undefined) this.schedule(paneId, step.at)
-      else this.due.delete(paneId)
+      else if (this.due.has(paneId)) { this.due.delete(paneId); this.arm() }
       return
     }
     this.typed.delete(paneId)
@@ -260,8 +262,8 @@ export class WithYou {
     const q = this.quiet.get(paneId)
     if (step.why !== 'typed' && q) this.quiet.set(paneId, afterKeep(q))
     this.clearAsk(paneId)
-    this.due.delete(paneId)
     if (step.why === 'typed') this.schedule(paneId)
+    else if (this.due.has(paneId)) { this.due.delete(paneId); this.arm() }
     this.tell(ask.by, text)
   }
 

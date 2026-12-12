@@ -203,6 +203,21 @@ describe('with-you scheduler', () => {
     assert.equal(f.clock.pending.length, 1, 'one timer for every pane')
   })
 
+  test('no pane held, no timer: giving the pane back (or revoking it) stops the one timer at once, and nothing is told', async () => {
+    const f = fake()
+    await heldByTyping(f)
+    assert.equal(f.clock.pending.length, 1)
+    await f.store.giveBack({ pane: 'p1' })
+    assert.equal(f.clock.pending.length, 0, 'the timer is gone with the hold')
+    await f.store.take({ pane: 'p1' }, 'taken', 'typing')
+    await f.store.revokePane('p1')
+    assert.equal(f.clock.pending.length, 0, 'revoked: nothing waits')
+    f.clock.advance(10 ** 6)
+    assert.equal(f.told.length, 0)
+    f.withYou.touch('p1', 'key')
+    assert.equal(f.clock.pending.length, 0, 'a touch of a pane nobody commands arms nothing')
+  })
+
   test('request, then no answer: the timeout gives the pane back to the owner, who is told once', async () => {
     const f = fake()
     await heldByTyping(f)
