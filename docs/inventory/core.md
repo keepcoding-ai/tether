@@ -56,18 +56,21 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 ## 5. Aviso à pessoa: toast, notificação do sistema, sino, bandeja
 
 - **O que é:** quatro canais, do leve ao insistente.
-  - **Toast:** aviso curto no rodapé da janela, com no máximo uma ação ("Desfazer", "Ver"). Um de cada vez.
+  - **Toast:** aviso curto num cartão no canto da janela, com no máximo uma ação ("Desfazer", "Ver"). Vários ao mesmo tempo formam o carrossel ‹ n/m › (nunca uma pilha), cada um com o seu relógio, que só corre enquanto é o cartão à vista.
+  - **Aviso de agente:** o agente avisa a pessoa com `person_notify`, no mesmo cartão e carrossel; não espera, e o desfecho de um aviso com botões volta a ele como aviso no canal dele.
   - **Notificação do sistema** (toast do Windows): para quando a pessoa está fora do tether; respeita o mudo do sino.
   - **Sino** (barra de cima): histórico recente de atenção e o nível das notificações (`notifications.os`).
   - **Aviso da bandeja** (main): um aviso pendurado no ícone da bandeja, até ser resolvido.
-- **Como se usa:** `ui.toast.show({ text, ms, action })`; `ui.osToast.show({ title, body, target })` e `ui.osToast.onOpen(kind, handler)`; `main.notices.raise({ slotId, message })` (devolve o handle que resolve).
-- **Onde mora:** `app/renderer/toast.ts`, `app/shared/os-notify.ts`, `app/renderer/bell.ts`, `app/main/tray-notices.ts`, `app/main/tray.ts`.
+- **Como se usa:** `ui.toast.show({ text, ms, action })` (cai no carrossel do cartão; sem elemento nem timer em repouso); `ui.osToast.show({ title, body, target })` e `ui.osToast.onOpen(kind, handler)`; `main.notices.raise({ slotId, message })` (devolve o handle que resolve).
+- **Onde mora:** `app/renderer/toast.ts`, `app/renderer/ask-card.ts` (cartão e carrossel, estilo em `ask-card.css`), `app/renderer/ask-agents.ts` (itens dos agentes no cartão), `app/shared/ask-rules.ts` (ordem, relógio e desfechos do carrossel), `src/daemon/ask.ts` (verbos `person_notify` do agente), `app/shared/os-notify.ts`, `app/renderer/bell.ts`, `app/main/tray-notices.ts`, `app/main/tray.ts`.
 
 ## 6. Perguntar à pessoa
 
 - **O que é:** o diálogo do app, modal, de estrutura fixa: situação (ícone, título, mensagem), contexto (qual painel, qual estado), escolhas como cartões coloridos pelo tom, lembrar a resposta, cancelar. Enter nunca escolhe o destrutivo. Também os seletores (lista, dois passos, vários).
 - **Como se usa:** `ui.dialogs.ask(spec: DialogSpec)` → `DialogAnswer` (`situation`, `tone`, `icon`, `title`, `message`, `context`, `image`, `options`, `choices`, `defaultChoice`). Escolher de uma lista: `ui.pick.list(spec)`, `ui.pick.steps(first, second)`, `ui.pick.many(spec)`. Pasta: `ui.folders.pickFolder()`.
 - **Onde mora:** `app/shared/dialog.ts`, `app/renderer/dialog.ts`, `app/renderer/situations.ts`, `app/renderer/dialog-window.ts`.
+- **Pergunta de agente:** o agente pergunta com `person_ask` (não espera: devolve um `id`; a resposta, a recusa ou o descarte voltam depois como aviso no canal dele). É um pedido pendente que nunca expira, no mesmo cartão e carrossel do aviso, com opções ou ações, "Recusar" e "Ampliar" (opções avançadas). Fila em memória no daemon, no máximo 3 itens abertos por agente.
+- **Onde mora (pergunta de agente):** `src/daemon/ask.ts` (`AskQueue`: o pedido pendente com resposta, e os verbos `person_notify` e `person_ask`, registrados sob `core` na porta do próprio tetherd, em `src/daemon/door/host.ts`, para todo agente), `app/renderer/ask-card.ts`, `app/renderer/ask-agents.ts`, `app/shared/ask-rules.ts` (eventos `ask:items` e `ask:answer`).
 - **Fora do núcleo:** o cartão de pergunta do navegador (`WebAskUser`) é da extensão `extensions/browser`; a pausa de agentes é `extensions/pause`.
 
 ## 7. Guia (aba, tipo de guia)
