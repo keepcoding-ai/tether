@@ -8,7 +8,8 @@
 //   4. through all of that the owner of every channel stays the one it had;
 //   3. a speech with `issue#N` and the link of an item that sits in a FOLDED milestone draws live quotes (with the state); a click on one
 //      opens the issue at the item with the milestone unfolded;
-//   6. captures of the issue beside the channel (strip and quote in view), wide and narrow, light and dark;
+//   6. captures of the issue beside the channel on a desk of their own (strip, live quote and the "citando" box in view), wide and
+//      narrow, light and dark;
 //   2. "Discutir" (the title and an item) with the channel hidden behind another tab, open nowhere (the quick view) and open on
 //      another desk: each time the box says "citando …" and the speech sent carries the link at the start of its body; the balloon
 //      (position: fixed inside the dockview) lands at the pointer;
@@ -354,27 +355,31 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     sameOwners({ [newId]: newOwner })
     console.log(`owners unchanged: ${hz}, ${DESK}, ${newId}`)
 
+    // The issue's tab and the channel's tab side by side: the channel's tab is split off the issue's group (when they share one).
+    const sameGroup = (): Promise<boolean> => page.evaluate(([x, y]) => { const g = (id: string) => document.querySelector(`.dv-tab[data-tab-panel-id="${id}"]`)?.closest('.dv-groupview'); return g(x!) !== null && g(x!) === g(y!) }, [`issue:${I1.id}`, `channel:${hz}`] as const)
+    const sideBySide = async (): Promise<void> => {
+      await page.locator('.dv-groupview:visible').first().waitFor()
+      if (await sameGroup()) {
+        await activate(`channel:${hz}`)
+        const tb = (await tab(`channel:${hz}`).boundingBox())!
+        const gb = (await page.locator('.dv-groupview').filter({ has: tab(`channel:${hz}`) }).first().boundingBox())!
+        await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2)
+        await page.mouse.down()
+        await page.mouse.move(tb.x + tb.width / 2 + 20, tb.y + 60, { steps: 6 })
+        await page.mouse.move(gb.x + gb.width - 40, gb.y + gb.height / 2, { steps: 12 })
+        await sleep(300)
+        await page.mouse.up()
+        await sleep(500)
+      }
+      assert.equal(await sameGroup(), false, 'the issue and the channel are side by side (a split), not in one group')
+    }
     // Tidy: only the issue I1 and the channel `hz` stay open, side by side.
     for (const p of [`issue:${I4.id}`, `channel:${DESK}`, `channel:${newId}`]) await page.evaluate(id => window.__tether.closePanel(id), p)
     await follow(`tether://issue/${I1.id}`)
     await page.waitForFunction(i => window.__tether.panelIds().includes(`issue:${i}`), I1.id)
     await run('channels.open', { channel: hz })
     await size(1700, 900)
-    await page.locator('.dv-groupview').first().waitFor()
-    const sameGroup = (): Promise<boolean> => page.evaluate(([x, y]) => { const g = (id: string) => document.querySelector(`.dv-tab[data-tab-panel-id="${id}"]`)?.closest('.dv-groupview'); return g(x!) !== null && g(x!) === g(y!) }, [`issue:${I1.id}`, `channel:${hz}`] as const)
-    if (await sameGroup()) {
-      await activate(`channel:${hz}`)
-      const tb = (await tab(`channel:${hz}`).boundingBox())!
-      const gb = (await page.locator('.dv-groupview').filter({ has: tab(`channel:${hz}`) }).first().boundingBox())!
-      await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2)
-      await page.mouse.down()
-      await page.mouse.move(tb.x + tb.width / 2 + 20, tb.y + 60, { steps: 6 })
-      await page.mouse.move(gb.x + gb.width - 40, gb.y + gb.height / 2, { steps: 12 })
-      await sleep(300)
-      await page.mouse.up()
-      await sleep(500)
-    }
-    assert.equal(await sameGroup(), false, 'the issue and the channel are side by side (a split), not in one group')
+    await sideBySide()
     await activate(`issue:${I1.id}`)
     assert.equal(await tabActive(`issue:${I1.id}`), true)
     assert.equal(await shown(hz), true, 'the channel is beside the issue, in view')
@@ -414,20 +419,6 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     await until(async () => isOpen(), 10_000, 'the milestone of the item to open after the quote\'s click')
     await i1.locator(`.pa [data-key="${taskA}"]`).waitFor({ state: 'visible' })
     assert.equal(await tabActive(`issue:${I1.id}`), true, 'the quote brought the issue forward')
-
-    // ================= 6. the captures: the issue beside the channel ===================================================================
-    console.log('step 6')
-    await chPane(hz).evaluate(e => { const m = e.querySelector('.ch-msgs') as { scrollTop: number; scrollHeight: number } | null; if (m) m.scrollTop = m.scrollHeight })
-    for (const [kind, w] of [['wide', 1700], ['narrow', 1000]] as const) {
-      await size(w, 900)
-      for (const scheme of ['light', 'dark'] as const) {
-        await setTheme(scheme)
-        await strip(hz).waitFor()
-        await chPane(hz).locator('.is-quote-btn').first().waitFor()
-        await page.screenshot({ path: join(SHOTS, `ch-${kind}-${scheme}.png`) })
-      }
-    }
-    await size(1700, 900)
 
     // ================= 6b. titles wrap by word at a narrow pane =========================================================================
     console.log('step 6b')
@@ -510,6 +501,45 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
       await until(async () => (await history(hz)).some(l => l.body.startsWith(quote.link) && l.body.includes(word)), 20_000, `the speech "${word}" to carry ${quote.link} at the start of its body`).catch(async e => { throw new Error(`${(e as Error).message}; the last lines are ${JSON.stringify((await history(hz)).slice(-3).map(l => l.body))}; the box says ${await page.locator(`${where} .ch-say-error`).innerText().catch(() => '(no box)')}; field ${JSON.stringify(await field.inputValue().catch(() => '?'))}; composer ${JSON.stringify(await page.evaluate(id => (window.__tether.ext.channels.view(id)?.composer as { busy?: boolean } | undefined)?.busy, hz))}`) })
       await bar.waitFor({ state: 'hidden' })
     }
+
+    // ================= 6. the captures: the issue beside the channel, ALONE on a desk of their own ===========================================
+    // The agent panes crowd the main desk (the issue's pane would be about 100 px wide): the two tabs go to a desk made for the shot, with
+    // the quote of a Discutir in the box. Then they come back to the main desk, side by side again, for the steps that follow.
+    console.log('step 6')
+    const deskMain = await page.evaluate(() => window.__tether.activeDesk())
+    const deskShot = await page.evaluate(() => window.__tether.createDesk('after'))
+    await page.evaluate(id => window.__tether.switchDesk(id), deskShot)
+    await page.waitForFunction(d => window.__tether.activeDesk() === d, deskShot)
+    for (const p of [`issue:${I1.id}`, `channel:${hz}`]) { await page.evaluate(id => window.__tether.closePanel(id), p); await page.waitForFunction(id => !window.__tether.panelIds().includes(id), p) }
+    await follow(`tether://issue/${I1.id}`)
+    await page.waitForFunction(i => window.__tether.panelIds().includes(`issue:${i}`), I1.id)
+    await run('channels.open', { channel: hz })
+    await page.waitForFunction(id => window.__tether.panelIds().includes(id), `channel:${hz}`)
+    await size(1700, 900)
+    await sideBySide()
+    assert.equal(await page.locator('.dv-groupview:visible').count(), 2, 'the shot desk holds the issue and the channel only')
+    await discuss(undefined)
+    await page.locator(`.ch-pane[data-channel="${hz}"] .ch-reply.quote`).waitFor({ state: 'visible' })
+    await chPane(hz).evaluate(e => { const m = e.querySelector('.ch-msgs') as { scrollTop: number; scrollHeight: number } | null; if (m) m.scrollTop = m.scrollHeight })
+    for (const [kind, w] of [['wide', 1700], ['narrow', 900]] as const) {
+      await size(w, 900)
+      for (const scheme of ['light', 'dark'] as const) {
+        await setTheme(scheme)
+        await strip(hz).waitFor()
+        await chPane(hz).locator('.is-quote-btn').first().waitFor()
+        await page.screenshot({ path: join(SHOTS, `ch-${kind}-${scheme}.png`) })
+      }
+    }
+    await size(1700, 900)
+    for (const p of [`issue:${I1.id}`, `channel:${hz}`]) { await page.evaluate(id => window.__tether.closePanel(id), p); await page.waitForFunction(id => !window.__tether.panelIds().includes(id), p) }
+    await page.evaluate(id => window.__tether.switchDesk(id), deskMain)
+    await page.waitForFunction(d => window.__tether.activeDesk() === d, deskMain)
+    await follow(`tether://issue/${I1.id}`)
+    await page.waitForFunction(i => window.__tether.panelIds().includes(`issue:${i}`), I1.id)
+    await run('channels.open', { channel: hz })
+    await page.waitForFunction(id => window.__tether.panelIds().includes(id), `channel:${hz}`)
+    await sideBySide()
+    await activate(`issue:${I1.id}`)
 
     // 2b. the channel's tab hidden behind another tab of its group
     console.log('step 2b')
