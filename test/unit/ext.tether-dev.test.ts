@@ -11,7 +11,10 @@ import { forActiveExtensions, libraryDir } from '../../extensions/skills/daemon.
 import { manifest } from '../../extensions/tether-dev/manifest.ts'
 import { AgentRegistry } from '../../src/agents/registry.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
-import { loadSkills, skillsVersion } from '../../src/exec/ops-agents.ts'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { loadSkills, materializeSkills, skillsVersion } from '../../src/exec/ops-agents.ts'
 
 const none: ExtensionChoices = { enabled: [], disabled: [] }
 const chosen: ExtensionChoices = { enabled: ['tether-dev'], disabled: [] }
@@ -78,5 +81,34 @@ describe('the tether-dev skill', () => {
     assert.ok(names(id => id === 'tether-dev').includes('tether-dev'))
     assert.ok(!names(() => false).includes('tether-dev'))
     assert.ok(!names(id => id !== 'tether-dev').includes('tether-dev'))
+  })
+})
+
+describe('the knot agent travels with the tether-dev skill', () => {
+  const skills = loadSkills(libraryDir())
+  const version = skillsVersion(skills)
+  const plugin = (layout: 'claude-plugin' | 'shared', on: boolean): string => {
+    const { skills: kept, version: v } = forActiveExtensions(skills, version, id => on || id !== 'tether-dev')
+    return materializeSkills({ target: join(mkdtempSync(join(tmpdir(), 'knot-plugin-')), 'p'), version: v, layout, skills: kept.map(s => ({ name: s.name, dir: s.dir })), pluginJson: '{}' })
+  }
+
+  test('with the extension on, the plugin has agents/knot.md and the skill', () => {
+    const dir = plugin('claude-plugin', true)
+    const text = readFileSync(join(dir, 'agents', 'knot.md'), 'utf8')
+    assert.match(text, /^---\r?\nname: knot\r?\ndescription: .+/)
+    assert.ok(existsSync(join(dir, 'skills', 'tether-dev', 'SKILL.md')))
+    assert.ok(!existsSync(join(dir, 'skills', 'tether-dev', 'agents')))
+  })
+
+  test('with the extension off, the plugin has neither the agent nor the skill', () => {
+    const dir = plugin('claude-plugin', false)
+    assert.ok(!existsSync(join(dir, 'agents', 'knot.md')))
+    assert.ok(!existsSync(join(dir, 'skills', 'tether-dev')))
+  })
+
+  test('other CLIs (shared folder) get the skill but no agents folder', () => {
+    const dir = plugin('shared', true)
+    assert.ok(existsSync(join(dir, 'skills', 'tether-dev', 'SKILL.md')))
+    assert.ok(!existsSync(join(dir, 'agents')) && !existsSync(join(dir, 'skills', 'tether-dev', 'agents')))
   })
 })
