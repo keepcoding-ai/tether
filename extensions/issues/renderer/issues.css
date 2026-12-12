@@ -66,10 +66,12 @@
 .is-lk { position: absolute; top: 3px; right: 2px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: color-mix(in srgb, var(--fg-dim) 78%, var(--frame-bg)); cursor: pointer; }
 .is-lk:hover { background: var(--bg-hover); }
 .is-it:hover > .is-lk, .is-it:focus-within > .is-lk { color: var(--accent); }
+.is-it:is([data-st="open"], [data-st="delivered"]) { box-shadow: inset 2px 0 0 var(--accent); }
 .is-it:focus { outline: none; }
 .is-it:focus-visible, .is-lk:focus-visible, .is-sh:focus-visible, .is-fl:focus-visible, .is-dsc:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .is-fl { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 3px 4px 3px 6px; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); text-align: left; cursor: pointer; }
 .is-fl:hover { background: var(--bg-hover); color: var(--fg); }
+.is-fl-l { flex: none; white-space: nowrap; }
 .is-fl-pk { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 
 /* Where a link arrived: the animation is the clock; at its end the list takes the mark away. */
@@ -84,6 +86,8 @@
 .is-secs.light { gap: 0; }
 .is-secs.light .is-sb { padding-top: 0; }
 .is-head.light { margin-bottom: 8px; }
+.is-secs.light .is-p { display: inline; margin-left: 6px; }
+.is-secs.light .is-op { display: none; }
 
 /* Wide: what is only the person's goes to a column of its own. */
 @container pane (min-width: 900px) {
@@ -94,6 +98,8 @@
   .is-pane { padding: 10px 10px 20px; }
   .is-t { font-size: 15px; }
   .is-sum, .is-as { display: none; }
+  .is-w { position: static; display: block; max-width: none; }
+  .is-secs.light .is-w { display: inline; margin-left: 6px; }
 }
 
 /* The gestures (acts.ts). Text links in the line; the same controls are buttons outside the light form. Only the app's tokens. */
@@ -109,7 +115,7 @@
 .is-secs.light .is-it > .is-ac:hover:not(:disabled) { background: none; text-decoration: underline; }
 .is-it > .is-ac { vertical-align: baseline; }
 .is-fd { display: grid; gap: 6px; margin: 6px 0 2px; min-width: 0; }
-.is-in { width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; resize: vertical; }
+.is-pane .is-in { width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; resize: vertical; }
 .is-in:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .is-in:read-only { opacity: .7; }
 .is-ch, .is-fb { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
