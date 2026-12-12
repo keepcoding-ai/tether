@@ -542,5 +542,8 @@ test('toolResultOf: text first, data as compact JSON, structuredContent only wit
   assert.deepEqual(toolResultOf({ text: 'oi', data: { a: 1 } }, false), { content: [{ type: 'text', text: 'oi' }, { type: 'text', text: '{"a":1}' }] })
   assert.deepEqual(toolResultOf({ text: 'oi', data: {} }, false), { content: [{ type: 'text', text: 'oi' }] })
   assert.deepEqual(toolResultOf({ text: 'oi', data: { a: 1 } }, true), { content: [{ type: 'text', text: 'oi' }], structuredContent: { a: 1 } })
+  assert.deepEqual(toolResultOf({ text: 'oi', data: { a: 1 } }, false, true), { content: [{ type: 'text', text: 'oi' }] })
+  assert.equal((toolResultOf({ text: 'oi', data: { a: 1 } }, false, false).content as unknown[]).length, 2)
+  assert.deepEqual(toolResultOf({ text: 'oi', data: { a: 1 } }, true, true), { content: [{ type: 'text', text: 'oi' }], structuredContent: { a: 1 } })
   assert.deepEqual(toolResultOf({ text: 'x', isError: true }, false), { content: [{ type: 'text', text: 'x' }], isError: true })
 })

@@ -159,6 +159,8 @@ export interface VerbContribution<A = Record<string, unknown>> {
   input: Record<string, unknown>
   /** JSON Schema of `data`. Only a tool that declares it gets `structuredContent`; without it the data goes as JSON text in `content`. */
   outputSchema?: Record<string, unknown>
+  /** The text already carries everything an agent needs; the MCP door omits the data block. An outputSchema still wins (structuredContent is kept). The CLI `--json` is unaffected. */
+  textComplete?: boolean
   /** On the CLI, which properties are positional, in order: `tether agents send <slot> <text>`. */
   positional?: readonly string[]
   /** Where it shows. Default: both. */
