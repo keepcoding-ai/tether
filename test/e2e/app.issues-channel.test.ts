@@ -400,13 +400,13 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     const itemQuote = speech.locator('.is-quote-btn[data-item]').first()
     assert.equal(await issueQuote.locator('.is-quote-state').innerText(), 'doing', 'the issue\'s quote shows its stage now')
     assert.equal(await itemQuote.locator('.is-quote-text').innerText(), 'Tarefa a')
-    // (the item's words are the plan's own, in Portuguese: plan-walk.ts; the issue's are the stage's, view-rules.ts)
-    assert.equal(await itemQuote.locator('.is-quote-state').innerText(), 'fazendo', 'the item\'s quote shows the item\'s state')
+    // (one source for the words: view-rules.ts, the issue tab's own)
+    assert.equal(await itemQuote.locator('.is-quote-state').innerText(), 'doing', 'the item\'s quote shows the item\'s state')
     // live: the state changes with the issue
     await verb('conferente', 'item', { issue: I1.number, ids: [taskA], state: 'done' })
-    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"] .is-quote-btn[data-item] .is-quote-state`)?.textContent === 'feito', hz)
+    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"] .is-quote-btn[data-item] .is-quote-state`)?.textContent === 'done', hz)
     await verb('conferente', 'item', { issue: I1.number, ids: [taskA], state: 'doing' })
-    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"] .is-quote-btn[data-item] .is-quote-state`)?.textContent === 'fazendo', hz)
+    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"] .is-quote-btn[data-item] .is-quote-state`)?.textContent === 'doing', hz)
     // the click: the issue's tab at the item, the milestone unfolded
     await activate(`channel:${hz}`)
     await itemQuote.click()

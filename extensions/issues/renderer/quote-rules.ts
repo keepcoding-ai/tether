@@ -1,9 +1,10 @@
 // What a speech's `issue#12` and an issue or item link become in a channel: the token's reading and the quote's words. Pure: no DOM,
 // no request (unit-tested in test/unit/ext.issues-quote.test.ts). The live part is speech-quote.ts.
-import { derivePlan, PLAN_STATE_NAME } from '../plan-walk.ts'
+import { derivePlan } from '../plan-walk.ts'
 import { parseIssueRef } from '../rules.ts'
 import type { IssueDocument } from '../schema.ts'
-import { DELIVERABLE_STATE_NAME, STAGE_NAME } from './view-rules.ts'
+// One source for the state words: the issue tab's (STATE_WORD), so a quote and the tab say the same word for the same state.
+import { DELIVERABLE_STATE_NAME, STAGE_NAME, STATE_WORD } from './view-rules.ts'
 
 /** `issue#12` as a word of its own: not glued to a letter, digit or `_` before, nor to a digit or letter after. */
 const TOKEN = /(?<![\p{L}\p{N}_])issue#(\d+)(?![\p{L}\p{N}_])/giu
@@ -46,7 +47,7 @@ export function quoteView(doc: IssueDocument, item?: string): QuoteView | undefi
   const p = doc.plan.find((x) => x.id === item)
   if (p) {
     const walk = derivePlan(doc.plan)
-    return { head: `${head} · ${item}`, text: cut(p.text), state: PLAN_STATE_NAME[walk.nodes[walk.at.get(item)!]?.state ?? p.state], tip: p.text }
+    return { head: `${head} · ${item}`, text: cut(p.text), state: STATE_WORD[walk.nodes[walk.at.get(item)!]?.state ?? p.state], tip: p.text }
   }
   const d = doc.deliverables.find((x) => x.id === item)
   if (d) return { head: `${head} · ${item}`, text: cut(d.text), state: DELIVERABLE_STATE_NAME[d.state], tip: d.text }

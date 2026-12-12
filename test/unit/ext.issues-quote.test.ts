@@ -78,8 +78,8 @@ describe('the token and the link', () => {
   test('the words: the issue says title and stage; an item says its text and state (a group by its leaves)', () => {
     const d = docOf({ questions: [{ id: 'q1', text: 'Qual canal?', state: 'open', ...common } as never], yours: [{ id: 'y1', text: 'Conferir', done: true, ...common } as never] })
     assert.deepEqual(quoteView(d), { head: '#12', text: 'Ligar a faixa ao canal', state: 'doing', tip: 'Ligar a faixa ao canal' })
-    assert.deepEqual(quoteView(d, 'p2'), { head: '#12 · p2', text: 'Escrever o teste', state: 'fazendo', tip: 'Escrever o teste' })
-    assert.equal(quoteView(d, 'p1')?.state, 'fazendo', 'the milestone shows what its leaf does')
+    assert.deepEqual(quoteView(d, 'p2'), { head: '#12 · p2', text: 'Escrever o teste', state: 'doing', tip: 'Escrever o teste' })
+    assert.equal(quoteView(d, 'p1')?.state, 'doing', 'the milestone shows what its leaf does')
     assert.equal(quoteView(d, 'q1')?.state, 'aberta')
     assert.equal(quoteView(d, 'y1')?.state, 'feito')
     assert.equal(quoteView(d, 'p9'), undefined)
@@ -140,11 +140,11 @@ describe('the live quote', () => {
     r.docs.set('i_abc1234', docOf())
     const a = r.slot('tether://issue/i_abc1234?item=p2')
     r.see(a); await tick()
-    assert.match(text(a), /#12 · p2.*Escrever o teste.*fazendo/)
+    assert.match(text(a), /#12 · p2.*Escrever o teste.*doing/)
     r.docs.set('i_abc1234', docOf({ plan: [leaf('p1', 'Marco um', 'planned'), leaf('p2', 'Escrever o teste', 'done', 'p1')] }))
     r.event('i_abc1234', summary())
     await tick()
-    assert.match(text(a), /Escrever o teste.*feito/)
+    assert.match(text(a), /Escrever o teste.*done/)
   })
 
   test('an event during a reading asks for another, so the answer is not older than the event', async () => {
