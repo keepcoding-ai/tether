@@ -65,6 +65,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-sb { display: grid; gap: 2px; padding: 0 12px 10px 14px; min-width: 0; }
 .is-empty { margin: 0; padding: 22px 16px; color: var(--fg-dim); }
 .is-empty:empty { display: none; }
+.is-empty.with-form { padding-bottom: 8px; }
+.is-fd.is-bn { margin: 0; padding: 0 16px 22px; }
 
 /* An item: its mark (an icon, or none), what it says in full, and on the right the one sign (copy link). */
 .is-it { position: relative; min-width: 0; padding: 3px 34px 3px 26px; border-radius: 5px; overflow-wrap: anywhere; }

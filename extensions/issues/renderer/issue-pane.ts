@@ -106,6 +106,7 @@ export class IssuePane {
   private readerAsked = false
   private descOpen = false
   private descShown: string | undefined
+  private descWanted = false
   private sections: Sections | undefined
   private acts: Acts | undefined
   private bar: IssueBar | undefined
@@ -161,6 +162,7 @@ export class IssuePane {
       headNote: (text) => { this.paintHeadNote(text) },
       changed: () => { this.paintBusy() },
       openActivity: () => { this.toggleActivity(true) },
+      showDescription: () => { this.wantDescription() },
     })
     this.acts = acts
     this.sections = new Sections({
@@ -281,6 +283,7 @@ export class IssuePane {
     if (!doc || blocked) return
     if (doc !== this.drawn) {
       if (doc.summary !== this.drawnSummary) this.paintHead(doc)
+      if (this.descWanted && doc.description.trim() !== '') this.openDescription()
       this.paintDescription(doc)
       if (this.walk?.plan !== doc.plan) this.walk = { plan: doc.plan, view: derivePlan(doc.plan) }
       const layout = layoutOf(doc, this.walk.view)
@@ -349,6 +352,21 @@ export class IssuePane {
   }
 
   // ---- the description ---------------------------------------------------------------------
+
+  /** The description was just written from the empty screen: its panel opens as soon as the document has it (the answer may come before the event). */
+  private wantDescription(): void {
+    this.descWanted = true
+    if (this.drawn && this.drawn.description.trim() !== '') { this.openDescription(); this.paintDescription(this.drawn) }
+  }
+
+  private openDescription(): void {
+    this.descWanted = false
+    if (this.descOpen) return
+    this.descOpen = true
+    this.sign.hidden = false
+    this.sign.setAttribute('aria-expanded', 'true')
+    this.desc.hidden = false
+  }
 
   private toggleDescription(): void {
     this.descOpen = !this.descOpen

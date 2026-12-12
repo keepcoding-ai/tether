@@ -10,7 +10,7 @@ import { markVars } from './marks.ts'
 import type { PlanView } from '../plan-walk.ts'
 import type { IssueDocument } from '../schema.ts'
 import type { PlanAccordion } from './plan-view.ts'
-import { rowOf, SECTION_TITLE, type GroupView, type LayoutView, type RowView, type SectionKey, type SectionView } from './view-rules.ts'
+import { rowOf, SECTION_TITLE, type GroupView, type EmptyView, type LayoutView, type RowView, type SectionKey, type SectionView } from './view-rules.ts'
 
 /** What the sections ask of the plan's accordion. */
 export type PlanLike = Pick<PlanAccordion, 'update' | 'reveal' | 'setVisible' | 'dispose'>
@@ -35,6 +35,8 @@ export interface RowActs {
   tail(section: SectionKey): HTMLElement | undefined
   /** The `+` of the head of `yours`: opens the new-item field. */
   add(): void
+  /** The form of the newborn screen (what she wants, who runs it) as the view says, made once and kept; undefined when the view holds no gesture. */
+  born?(view: EmptyView | undefined): HTMLElement | undefined
 }
 
 /** What the gestures ask of the list. */
@@ -282,8 +284,10 @@ export class Sections implements SectionsPort {
       this.secs.delete(key)
     }
     for (const id of [...this.rows.keys()]) if (!seen.has(id)) this.rows.delete(id)
-    this.empty.textContent = layout.empty ?? ''
-    place(root, layout.empty !== undefined ? [...els, this.empty] : els)
+    this.empty.textContent = layout.empty?.line ?? ''
+    const form = this.o.acts?.born?.(layout.empty)
+    this.empty.classList.toggle('with-form', form !== undefined)
+    place(root, layout.empty !== undefined ? [...els, this.empty, ...(form ? [form] : [])] : els)
     this.order = order
     if (held !== undefined && !seen.has(held)) this.refocus(held, before, seen)
     if (this.active === undefined || !this.rows.has(this.active)) this.active = undefined

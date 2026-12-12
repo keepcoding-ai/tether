@@ -209,8 +209,14 @@ export interface LayoutView {
   light: boolean
   sections: SectionView[]
   /** When no section exists. */
-  empty?: string
+  empty?: EmptyView
 }
+
+/**
+ * The screen of an issue with nothing in it yet: the line it says and the gestures it holds. `field`: the person can write what
+ * she wants; `choose`: she can name who runs it (sending what she wrote with the name); `owner`: who runs it now, for the field's words.
+ */
+export interface EmptyView { line: string; field: boolean; choose: boolean; owner?: string }
 
 /**
  * What the screen holds, in order: precisa de você, entregáveis, plano, seus. A section with nothing to say is not there. In the
@@ -281,13 +287,20 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
     add({ key: 'yours', title: SECTION_TITLE.yours, groups: [{ kind: 'items', ids: doc.yours.map((y) => y.id) }], summary: left > 0 ? `${left} por fazer` : 'tudo feito' })
   }
 
-  return { light, sections, ...(sections.length === 0 ? { empty: emptyText(s) } : {}) }
+  return { light, sections, ...(sections.length === 0 ? { empty: emptyOf(s, doc.description.trim() !== '') } : {}) }
 }
 
-export function emptyText(s: Pick<Summary, 'owner' | 'ownerName'>): string {
-  return s.owner
-    ? `Acabou de nascer. Conte a ${nameOf(s.owner, s.ownerName)} o que você quer, e o plano aparece aqui.`
-    : 'Acabou de nascer. Escolha um dono para ela no menu ⋯ e conte o que você quer.'
+export function emptyOf(s: Pick<Summary, 'owner' | 'ownerName' | 'closedAt'>, hasDescription: boolean): EmptyView {
+  if (s.closedAt !== undefined) return { line: 'Issue fechada, sem perguntas, plano nem entregas.', field: false, choose: false }
+  if (!s.owner) {
+    return hasDescription
+      ? { line: 'Acabou de nascer. O que você quer já está salvo (no sinal ao lado do título). Escolha quem vai dirigir.', field: false, choose: true }
+      : { line: 'Acabou de nascer. Diga o que você quer e escolha quem vai dirigir.', field: true, choose: true }
+  }
+  const who = nameOf(s.owner, s.ownerName)
+  return hasDescription
+    ? { line: `${who} dirige. Perguntas, plano e entregas aparecem aqui assim que chegarem.`, field: false, choose: false, owner: who }
+    : { line: `${who} dirige. Diga o que você quer: ao salvar, ${who} recebe o aviso.`, field: true, choose: false, owner: who }
 }
 
 /** The row of one item, as the sections draw it. Plan rows show the item's own state: the accordion passes the derived one to `planRow`. */

@@ -361,7 +361,9 @@ export class IssuesClient {
   create(args: ArgsOf<'create'>): Promise<ActResult> { return this.call('create', undefined, args) }
   set(issue: string, patch: Omit<ArgsOf<'set'>, 'issue'>): Promise<ActResult> { return this.call('set', issue, { issue, ...patch }) }
   rename(issue: string, title: string): Promise<ActResult> { return this.set(issue, { title }) }
-  setOwner(issue: string, owner: string): Promise<ActResult> { return this.set(issue, { owner }) }
+  /** `description` goes in the same request, so the agent named is told with the text already there. */
+  setOwner(issue: string, owner: string, description?: string): Promise<ActResult> { return this.set(issue, { owner, ...(description !== undefined ? { description } : {}) }) }
+  setDescription(issue: string, description: string): Promise<ActResult> { return this.set(issue, { description }) }
   setTo(issue: string, to: string): Promise<ActResult> { return this.set(issue, { to }) }
   setTags(issue: string, tags: string[]): Promise<ActResult> { return this.set(issue, { tags }) }
   /** The person may add, edit, mark and remove her own items (`yours`); the plan is the agent's and the daemon refuses it. */
