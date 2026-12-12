@@ -97,6 +97,9 @@ export class BoardsClient {
   /** board id → the panes that hold its watch, and whether the daemon was told on the current connection. */
   private readonly watches = new Map<string, { owners: Set<object>; sent: boolean }>()
 
+  /** What this window's client heard and asked, as counters (the tests read them; nothing is kept per event). */
+  readonly stats = { boardEvents: 0, issueEvents: 0, watchesAsked: 0, unwatchesAsked: 0 }
+
   constructor(daemon: BoardsDaemon) { this.daemon = daemon }
 
   /** Listens to the two events. One listener each for the whole client. */
@@ -133,6 +136,7 @@ export class BoardsClient {
     for (const [id, w] of this.watches) {
       if (w.owners.size === 0) continue
       w.sent = true
+      this.stats.watchesAsked++
       this.ask('watch', { id }).catch(() => { w.sent = false })
     }
     for (const f of [...this.connectedBy]) {
@@ -160,6 +164,7 @@ export class BoardsClient {
 
   private heardBoard(p: { id: string; board?: BoardView }): void {
     if (!p || typeof p.id !== 'string') return
+    this.stats.boardEvents++
     if (p.board) {
       const known = this.records.get(p.id)
       if (known && p.board.rev < known.rev) return // an old record that came late
@@ -170,6 +175,7 @@ export class BoardsClient {
 
   private heardIssue(e: BoardIssueEvent): void {
     if (!e || typeof e.board !== 'string') return
+    this.stats.issueEvents++
     for (const f of [...(this.byIssue.get(e.board) ?? [])]) f(e)
   }
 
@@ -211,6 +217,7 @@ export class BoardsClient {
     w.owners.add(owner)
     if (w.sent) return
     w.sent = true
+    this.stats.watchesAsked++
     try { await this.ask('watch', { id }) } catch (e) { w.sent = false; throw e }
   }
   /** `owner` lets go; tetherd is told when the last holder does. */
@@ -218,7 +225,7 @@ export class BoardsClient {
     const w = this.watches.get(id)
     if (!w || !w.owners.delete(owner) || w.owners.size > 0) return
     this.watches.delete(id)
-    if (w.sent) await this.ask('unwatch', { id })
+    if (w.sent) { this.stats.unwatchesAsked++; await this.ask('unwatch', { id }) }
   }
 }
 
