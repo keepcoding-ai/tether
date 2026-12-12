@@ -48,6 +48,12 @@ describe('links core', () => {
     assert.equal(parsePositionFragment('L0'), undefined)
     assert.equal(parsePositionFragment('x'), undefined)
   })
+  test('a board link is its own target, with no item', () => {
+    assert.deepEqual(linkTargetOfUrl('tether://board/b_ab12cd3'), { kind: 'board', id: 'b_ab12cd3' })
+    assert.deepEqual(linkTargetOfUrl('tether://board/b_ab12cd3?pad=desk&slot=1a2b3c4d&front=1'), { kind: 'board', id: 'b_ab12cd3' })
+    assert.deepEqual(linkTargetOfUrl('tether://board/oops'), { kind: 'ignore' })
+    assert.deepEqual(registeredKindOf({ kind: 'board', id: 'b_ab12cd3' }), { kind: 'board', id: 'b_ab12cd3' })
+  })
   test('an issue link is its own target; the others are as before', () => {
     assert.deepEqual(linkTargetOfUrl('tether://issue/i_ab12cd3'), { kind: 'issue', id: 'i_ab12cd3' })
     assert.deepEqual(linkTargetOfUrl('tether://issue/i_ab12cd3?item=p3&pad=desk&slot=1a2b3c4d&front=1'), { kind: 'issue', id: 'i_ab12cd3', item: 'p3' })

@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { channelUrl, issueUrl, noteUrl, PAD_SCOPES, parseTetherUrl, type PadScopeName } from '../../app/shared/tether-url.ts'
+import { boardUrl, channelUrl, issueUrl, noteUrl, PAD_SCOPES, parseTetherUrl, type PadScopeName } from '../../app/shared/tether-url.ts'
 import { ENV_SLOT } from '../agents/types.ts'
 import { ENV_OPEN_CWD, ENV_TAB_URL } from '../core/tab-env.ts'
 import { UsageError } from './args.ts'
@@ -62,11 +62,11 @@ export function focusLink(args: FocusArgs, env: NodeJS.ProcessEnv = process.env,
   const link = focusTarget(args.target, env, cwd)
   const parsed = parseTetherUrl(link)
   if (!args.pad) return withAsker(link, parsed, env, args.front === true)
-  if (!args.target || (parsed?.kind !== 'note' && parsed?.kind !== 'issue')) throw new FocusError('--pad vale para um arquivo ou uma issue: tether focus <arquivo|tether://issue/…> --pad')
+  if (!args.target || (parsed?.kind !== 'note' && parsed?.kind !== 'issue' && parsed?.kind !== 'board')) throw new FocusError('--pad vale para um arquivo, uma issue ou um quadro: tether focus <arquivo|tether://issue/…|tether://board/…> --pad')
   const slot = args.slot?.trim() || env[ENV_SLOT]?.trim() || undefined
   if (args.pad === 'panel' && !slot) throw new FocusError('não sei de qual painel é a prancheta: rode dentro de um painel do tether (TETHER_SLOT_ID) ou use --slot <id>')
   const pad = { scope: args.pad, ...(slot ? { slot } : {}) }
-  const next = parsed.kind === 'note' ? noteUrl(parsed.path, pad, undefined, args.front) : issueUrl(parsed.id, parsed.item, pad, undefined, args.front)
+  const next = parsed.kind === 'note' ? noteUrl(parsed.path, pad, undefined, args.front) : parsed.kind === 'board' ? boardUrl(parsed.id, pad, undefined, args.front) : issueUrl(parsed.id, parsed.item, pad, undefined, args.front)
   if (!parseTetherUrl(next)) throw new FocusError(`id de painel inválido: ${slot}`)
   return next
 }
@@ -84,6 +84,8 @@ function withAsker(link: string, parsed: ReturnType<typeof parseTetherUrl>, env:
     : parsed.kind === 'channel' ? channelUrl(parsed.id, parsed.slot ?? slot, front || parsed.front === true)
     : parsed.kind === 'issue' && !parsed.pad ? issueUrl(parsed.id, parsed.item, undefined, parsed.slot ?? slot, front || parsed.front === true)
     : parsed.kind === 'issue' ? issueUrl(parsed.id, parsed.item, parsed.pad, undefined, front || parsed.front === true)
+    : parsed.kind === 'board' && !parsed.pad ? boardUrl(parsed.id, undefined, parsed.slot ?? slot, front || parsed.front === true)
+    : parsed.kind === 'board' ? boardUrl(parsed.id, parsed.pad, undefined, front || parsed.front === true)
     : undefined
   return next && parseTetherUrl(next) ? next : link
 }

@@ -32,6 +32,8 @@ export type TetherLink =
   | { kind: 'channel'; id: string; slot?: string; front?: true }
   /** An issue of the issues extension, by its id, and the item to reveal in it. `pad` / `slot` / `front` mean what they mean for a note. */
   | { kind: 'issue'; id: string; item?: string; pad?: NotePad; slot?: string; front?: true }
+  /** A board of the boards extension, by its id. `pad` / `slot` / `front` mean what they mean for a note. */
+  | { kind: 'board'; id: string; pad?: NotePad; slot?: string; front?: true }
 
 /** Pane ids the link accepts: slot ids (8 hex) and the app's panel ids (`note-…`, `empty-…`), never anything with a path or a query in it. */
 const PANE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
@@ -40,6 +42,8 @@ const ABSOLUTE = /^(?:[a-zA-Z]:[\\/]|\/(?!\/))/
 /** An issue's id (`i_` + 7 base36) and an item's (`q`uestion, `p`lan, `y`ours, `d`eliverable + a counter): the contract of extensions/issues/rules.ts, which takes them from here. */
 export const ISSUE_ID_RE = /^i_[0-9a-z]{7}$/
 export const ITEM_ID_RE = /^([qpyd])([1-9]\d*)$/
+/** A board's id (`b_` + 7 base36), the same shape as an issue's. */
+export const BOARD_ID_RE = /^b_[0-9a-z]{7}$/
 
 export function tabUrl(id: string): string {
   return `${TETHER_SCHEME}://tab/${encodeURIComponent(id)}`
@@ -74,6 +78,17 @@ export function issueUrl(id: string, item?: string, pad?: NotePad, slot?: string
   return `${TETHER_SCHEME}://issue/${id}${query ? `?${query}` : ''}`
 }
 
+/** `tether://board/<id>`, with the optional `pad` / `slot` / `front` exactly as issueUrl writes them (a board has no item). */
+export function boardUrl(id: string, pad?: NotePad, slot?: string, front?: boolean): string {
+  const asker = pad ? pad.slot : slot
+  const query = [
+    ...(pad ? [`pad=${pad.scope}`] : []),
+    ...(asker ? [`slot=${encodeURIComponent(asker)}`] : []),
+    ...(front ? ['front=1'] : []),
+  ].join('&')
+  return `${TETHER_SCHEME}://board/${id}${query ? `?${query}` : ''}`
+}
+
 function askedFront(url: URL): { front: true } | Record<string, never> {
   return url.searchParams.get('front') === '1' ? { front: true } : {}
 }
@@ -92,7 +107,7 @@ export function linkManner(slot: string | undefined, front: boolean | undefined)
 /** The agent that asked, when the link names one: the note's `slot` (the pad's own with a pad), the channel's. */
 export function askerOf(link: TetherLink): string | undefined {
   if (link.kind === 'tab') return undefined
-  return (link.kind === 'note' || link.kind === 'issue') && link.pad ? link.pad.slot : link.slot
+  return (link.kind === 'note' || link.kind === 'issue' || link.kind === 'board') && link.pad ? link.pad.slot : link.slot
 }
 
 /** Whether following this link puts the app's window in front: not when an agent opened it quietly. Anything else is as ever. */
@@ -137,6 +152,18 @@ export function parseTetherUrl(text: string): TetherLink | undefined {
     if (scope === null) return { ...base, ...(slot !== null ? { slot } : {}), ...front }
     if (!(PAD_SCOPES as readonly string[]).includes(scope)) return undefined
     return { ...base, pad: { scope: scope as PadScopeName, ...(slot ? { slot } : {}) }, ...front }
+  }
+  if (host === 'board') {
+    let id: string
+    try { id = decodeURIComponent(url.pathname.replace(/^\/+|\/+$/g, '')) } catch { return undefined }
+    if (!BOARD_ID_RE.test(id)) return undefined
+    const scope = url.searchParams.get('pad')
+    const slot = url.searchParams.get('slot')
+    if (slot !== null && !PANE_ID.test(slot)) return undefined
+    const front = askedFront(url)
+    if (scope === null) return { kind: 'board', id, ...(slot !== null ? { slot } : {}), ...front }
+    if (!(PAD_SCOPES as readonly string[]).includes(scope)) return undefined
+    return { kind: 'board', id, pad: { scope: scope as PadScopeName, ...(slot ? { slot } : {}) }, ...front }
   }
   if (host === 'note') {
     const path = url.searchParams.get('path')
