@@ -316,3 +316,47 @@ describe('the index in memory', () => {
     assert.deepEqual(calls, [])
   })
 })
+
+describe('a file another process is reading', () => {
+  const failing = (times: number, code: string) => {
+    let left = times
+    let tries = 0
+    const io: Partial<DaemonIo> = { writeTextAtomic: (path, text) => {
+      if (path.endsWith('items.json')) { tries++; if (left-- > 0) return Promise.reject(Object.assign(new Error(code), { code })) }
+      return fsIo.writeTextAtomic(path, text)
+    } }
+    return { io, tries: () => tries }
+  }
+
+  test('EPERM twice and then the write goes through: the act is accepted', async () => {
+    const home = await newHome()
+    const { s } = open(home)
+    const { issue: { id } } = await create(s)
+    const f = failing(2, 'EPERM')
+    const b = open(home, { io: f.io, seed: 90 })
+    const r = await askIn(b.s, id, 'e agora?')
+    assert.equal(r.changed.length, 1)
+    assert.equal(f.tries(), 3)
+  })
+
+  test('it keeps failing: the original error, and the document in memory is as it was', async () => {
+    const home = await newHome()
+    const { s } = open(home)
+    const { issue: { id }, doc } = await create(s)
+    const f = failing(99, 'EBUSY')
+    const b = open(home, { io: f.io, seed: 90 })
+    await assert.rejects(askIn(b.s, id, 'e agora?'), { code: 'EBUSY' })
+    assert.equal(f.tries(), 5)
+    assert.equal((await b.s.get(id)).doc.rev, doc.rev)
+  })
+
+  test('ENOSPC is not tried again', async () => {
+    const home = await newHome()
+    const { s } = open(home)
+    const { issue: { id } } = await create(s)
+    const f = failing(99, 'ENOSPC')
+    const b = open(home, { io: f.io, seed: 90 })
+    await assert.rejects(askIn(b.s, id, 'e agora?'), { code: 'ENOSPC' })
+    assert.equal(f.tries(), 1)
+  })
+})
