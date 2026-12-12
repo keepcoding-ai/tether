@@ -374,3 +374,8 @@ export function renamed(from: PaneTabRename, typed: string, save: boolean): stri
   const value = typed.trim()
   return save && value !== from.value ? value : undefined
 }
+
+/** The middle button (auxclick, mousedown) on the tab itself closes it as the menu's "Fechar" does; the pane's content never does. */
+export function middleClosesTab(button: number, onTab: boolean): boolean {
+  return button === 1 && onTab
+}
