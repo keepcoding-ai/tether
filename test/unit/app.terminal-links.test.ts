@@ -1214,3 +1214,97 @@ suite('terminal links: following after the buffer moved (Ctrl+click reads the bu
     strictEqual(links.length, 0)
   })
 })
+
+// ---------- a link that appears under a pointer that does not move ----------
+
+import { type AskedLine, needsReask } from '../../app/shared/terminal-link-guard.ts'
+
+suite('terminal links: a still pointer asks again when its line changes (needsReask)', () => {
+  const asked: AskedLine = { line: 5, viewportY: 10, text: 'plain text' }
+  test('nothing asked yet, or a link already under the pointer: no', () => {
+    strictEqual(needsReask(undefined, { viewportY: 10, text: 'x' }, false), false)
+    strictEqual(needsReask(asked, { viewportY: 11, text: 'other' }, true), false)
+  })
+  test('same viewport and same text: no', () => {
+    strictEqual(needsReask(asked, { viewportY: 10, text: 'plain text' }, false), false)
+  })
+  test('the asked line now reads a link: yes', () => {
+    strictEqual(needsReask(asked, { viewportY: 10, text: 'plain text https://x.example/a' }, false), true)
+  })
+  test('the viewport scrolled under the pointer: yes', () => {
+    strictEqual(needsReask(asked, { viewportY: 12, text: 'plain text' }, false), true)
+  })
+  test('the line is gone: yes', () => {
+    strictEqual(needsReask(asked, { viewportY: 10, text: undefined }, false), true)
+  })
+})
+
+/** A terminal element that records what the provider listens to and dispatches. */
+function pointerTerm(rows: string[]): { term: Terminal; set(r: string[]): void; listeners: Map<string, (e: unknown) => void>; moves: { x: number; y: number }[]; write(): void; viewportY: { v: number }; tracking: { v: string } } {
+  const m = movingTerm(rows)
+  const listeners = new Map<string, (e: unknown) => void>()
+  const moves: { x: number; y: number }[] = []
+  const el = {
+    addEventListener: (t: string, f: (e: unknown) => void) => { listeners.set(t, f) },
+    dispatchEvent: (e: { clientX: number; clientY: number }) => { moves.push({ x: e.clientX, y: e.clientY }); return true },
+    querySelector: () => el, getBoundingClientRect: () => ({ top: 100, height: 240 }), setAttribute() {}, removeAttribute() {},
+  }
+  let parsed: (() => void) | undefined
+  const viewportY = { v: 0 }
+  const tracking = { v: 'none' }
+  const base = m.term as unknown as Record<string, unknown>
+  const buf = (m.term as unknown as { buffer: { active: object } }).buffer
+  const term = Object.assign(Object.create(null), {
+    cols: 80, rows: 10, element: el,
+    get buffer() { return { active: new Proxy(buf.active, { get: (t, k) => (k === 'viewportY' ? viewportY.v : (t as Record<string | symbol, unknown>)[k]) }) } },
+    get modes() { return { mouseTrackingMode: tracking.v } },
+    onWriteParsed: (f: () => void) => { parsed = f; return { dispose() {} } },
+  }) as unknown as Terminal
+  void base
+  return { term, set: m.set, listeners, moves, write: () => parsed?.(), viewportY, tracking }
+}
+
+suite('terminal links: the provider asks xterm again for a still pointer', () => {
+  ;(globalThis as { MouseEvent?: unknown }).MouseEvent = class { type: string; clientX: number; clientY: number; constructor(t: string, o: { clientX: number; clientY: number }) { this.type = t; this.clientX = o.clientX; this.clientY = o.clientY } }
+  const move = (p: ReturnType<typeof pointerTerm>): void => p.listeners.get('mousemove')!({ isTrusted: true, clientX: 50, clientY: 130 })
+  const tick = (): Promise<void> => new Promise(r => setTimeout(r, 0))
+
+  test('a link printed under the still pointer: two synthetic moves, a neighbour row and back to the same point', async () => {
+    const p = pointerTerm(['plain text', 'other'])
+    await provide(p.term, 1)
+    move(p)
+    p.set(['plain text https://x.example/a', 'other'])
+    p.write(); await tick()
+    deepStrictEqual(p.moves, [{ x: 50, y: 154 }, { x: 50, y: 130 }])
+  })
+  test('nothing changed, a still pointer is left alone', async () => {
+    const p = pointerTerm(['plain text'])
+    await provide(p.term, 1); move(p)
+    p.write(); await tick()
+    strictEqual(p.moves.length, 0)
+  })
+  test('the viewport scrolled under the pointer: asks again', async () => {
+    const p = pointerTerm(['plain text'])
+    await provide(p.term, 1); move(p)
+    p.viewportY.v = 3
+    p.write(); await tick()
+    strictEqual(p.moves.length, 2)
+  })
+  test('pointer outside the pane, or a program with mouse tracking on: left alone', async () => {
+    const out = pointerTerm(['a'])
+    await provide(out.term, 1); move(out); out.listeners.get('mouseleave')!({})
+    out.set(['a https://x.example/a']); out.write(); await tick()
+    strictEqual(out.moves.length, 0)
+    const tracked = pointerTerm(['a'])
+    await provide(tracked.term, 1); move(tracked); tracked.tracking.v = 'any'
+    tracked.set(['a https://x.example/a']); tracked.write(); await tick()
+    strictEqual(tracked.moves.length, 0)
+  })
+  test('many write batches in one turn: one check', async () => {
+    const p = pointerTerm(['plain text'])
+    await provide(p.term, 1); move(p)
+    p.set(['plain text https://x.example/a'])
+    p.write(); p.write(); p.write(); await tick()
+    strictEqual(p.moves.length, 2)
+  })
+})

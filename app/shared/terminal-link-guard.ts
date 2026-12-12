@@ -30,3 +30,16 @@ export function lineGroupText(term: LinkTerminal, bufferLineNumber: number): str
   }
   return out
 }
+
+/** The line xterm last asked the provider about (the one under the pointer), as it read then. */
+export interface AskedLine { line: number; viewportY: number; text: string | undefined }
+
+/**
+ * Must xterm be made to ask again about the line under a pointer that has not moved? xterm asks only when the pointer enters a
+ * cell, so a link that appears under a still pointer (output printed, the viewport scrolled) is never offered. True when no link
+ * is under the pointer and either the viewport moved (another line is under it now) or the asked line reads other text.
+ */
+export function needsReask(asked: AskedLine | undefined, now: { viewportY: number; text: string | undefined }, linkUnderPointer: boolean): boolean {
+  if (!asked || linkUnderPointer) return false
+  return now.viewportY !== asked.viewportY || now.text !== asked.text
+}
