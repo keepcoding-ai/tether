@@ -555,12 +555,11 @@ export function createComposer(opts: ComposerOptions): Composer {
     // `/enquete` is the command of the poll form, not a speech: the command is consumed, a question after it goes into the form.
     const asked = opts.poll && files.length === 0 ? pollCommand(text) : undefined
     if (asked) { setText(''); error.hidden = true; close(); form.show(asked.question); return }
-    busy = true
-    sendBtn.disabled = true
     error.hidden = true
     // The speech answered is the one shown when Enter was pressed (a click on another "Responder" meanwhile is the next one's).
     const answering = replying
     // The delayed send: a speech without files waits in the conversation (files go at once: a staged print is deleted when the box lets go of it).
+    // Holding is synchronous and awaits nothing, so the box is never busy for it: busy is only the daemon's answer below.
     if (files.length === 0 && opts.pending?.hold({ text, to: addresseesOf(pick.value, text, names), pick: pick.value, ...(answering ? { reply: answering } : {}) })) {
       opts.sent?.(text)
       walker.reset()
@@ -571,6 +570,8 @@ export function createComposer(opts: ComposerOptions): Composer {
       field.focus()
       return
     }
+    busy = true
+    sendBtn.disabled = true
     try {
       await opts.send(text, addresseesOf(pick.value, text, names), files.length ? files : undefined, answering?.seq)
       if (text !== '') opts.sent?.(text)
