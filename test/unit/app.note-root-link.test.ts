@@ -8,7 +8,7 @@ import { TerminalLinkResolver } from '../../app/main/terminal-links-main.ts'
 const NOTE_DIR = '/repo/mind/effort/on/kai-acorda'
 const ROOT_LINK = 'mind/effort/on/kai-acorda/fonte-impacto-da-purga.md'
 
-function rig(existing: string[], root: string | undefined = '/repo') {
+function rig(existing: string[], root: string | null = '/repo') {
   const asked: string[] = []
   const finds: string[] = []
   const resolver = new TerminalLinkResolver({
@@ -19,7 +19,7 @@ function rig(existing: string[], root: string | undefined = '/repo') {
       if (!existing.includes(p)) throw new Error('ENOENT')
       return { isDirectory: () => false }
     },
-    gitRoot: async dir => { finds.push(dir); return root },
+    gitRoot: async dir => { finds.push(dir); return root ?? undefined },
   })
   return { resolver, asked, finds }
 }
@@ -43,7 +43,7 @@ suite('note links relative to the project root', () => {
   })
 
   test('outside a repository there is no second place', async () => {
-    const { resolver, asked } = rig(['/repo/mind/effort/on/kai-acorda/fonte-impacto-da-purga.md'], undefined)
+    const { resolver, asked } = rig(['/repo/mind/effort/on/kai-acorda/fonte-impacto-da-purga.md'], null)
     strictEqual(await resolver.resolve(NOTE_DIR, [ROOT_LINK], { gitRoot: true }), null)
     deepStrictEqual(asked, [`${NOTE_DIR}/${ROOT_LINK}`])
   })
