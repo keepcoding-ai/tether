@@ -5,8 +5,8 @@
 //   2. the filter changed in the pad changes the tab (one `board` event, one reading per place, the cards that stay are the same nodes);
 //   3. the view and the grouping changed in one place change the other, and the record holds them; the sort stays in the place where it was chosen (passing: to find things, never in the record);
 //   4. the desk of a place: "esta mesa" follows the desk of the pane (a tab, a desk pad) and the active desk (the global pad); a pinned
-//      board does not follow; the app listens to desks only while a place follows. (The issue has no desk yet: what is proved is the
-//      place's desk, the plumbing; the condition over summaries is the unit test's, with the seam plugged.)
+//      board does not follow; the app listens to desks only while a place follows. (What the condition does to the issues shown is
+//      app.boards-desk's proof; here it is the place's desk, the plumbing.)
 //   5. the project condition: the editor offers the folders that really appear among the owners of the issues;
 //   6. the app is restarted: both places come back;
 //   7. captures (q3/): the tab and the pad side by side, dark and light, wide and narrow, and the filter editor with "projeto".

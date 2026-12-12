@@ -3,10 +3,11 @@
 // several, change who directs, close, and one Desfazer takes the whole act back with my choice; one click gathers what is out of order,
 // and what I fix leaves; chosen rows move together. Nothing here moves an issue between moments but the close I asked for."
 //   1. choose: the box, Ctrl+click, Shift range, Space (it does not open the issue), Ctrl+A, Esc; a whole group;
-//   2. the bar offers only what the issue does (tag, quem dirige, fechar), says "2 de 3" when an act fits only some;
+//   2. the bar offers only what the issue does (tag, mesa, quem dirige, fechar), says "2 de 3" when an act fits only some;
 //   3. a tag on 3 chosen reaches the 3 issues (ONE request per issue, no read), the choice is let go, and ONE Desfazer puts each issue's own
 //      tags back and brings the choice back; a new tag is born in the chooser; the half state, put in and taken off are one act;
-//   4. who directs on 2: set, and the undo puts each issue's previous owner back;
+//   4. who directs on 2: set, and the undo puts each issue's previous owner back; the mesa on 3 (one request each, one undo that
+//      puts each one's own desk back, none stays none), and the key D;
 //   5. close on 2: really closed (the one act of the person that moves a moment), and the undo reopens them;
 //   6. the chosen rows move together with Alt+arrows, keeping their order, in one undo;
 //   7. on the row: the tag cell, T, the owner caret, O and the row menu open the chooser (text box, arrows, Enter, Esc);
@@ -131,9 +132,9 @@ test('boards many: choose, tag/owner/close on several with one undo, change on t
     // ---- 2. the bar: only what the issue does; "2 de 3" ----
     await choose([1, 2, 6])
     const acts = (await many()).acts
-    assert.deepEqual(acts, ['tag', 'owner:2 de 3', 'close:2 de 3'], 'tag fits all, who directs and close fit the open ones')
-    assert.equal(await pane.locator('.bd-lbat [data-act="bmany"]').count(), 3)
-    assert.doesNotMatch(await pane.locator('.bd-lbat').innerText(), /suspender|mesa|entregar/i, 'no button for what the issue does not have')
+    assert.deepEqual(acts, ['tag', 'desk:2 de 3', 'owner:2 de 3', 'close:2 de 3'], 'tag fits all; the mesa, who directs and close fit the open ones')
+    assert.equal(await pane.locator('.bd-lbat [data-act="bmany"]').count(), 4)
+    assert.doesNotMatch(await pane.locator('.bd-lbat').innerText(), /suspender|entregar/i, 'no button for what the issue does not have')
     assert.match(await pane.locator('.bd-lbat [data-k="owner"]').innerText(), /2 de 3/)
 
     // ---- 3. a tag on 3 chosen: one request per issue, no read, one undo with the choice ----
@@ -190,6 +191,42 @@ test('boards many: choose, tag/owner/close on several with one undo, change on t
     await pane.locator('.bd-ln [data-act="lundo"]').click()
     await until((s) => s.many.note === undefined && !s.many.busy && s.many.chosen.length === 2)
     assert.deepEqual([(await sum(1)).owner, (await sum(2)).owner], [ana, ana], 'each back to the owner it had')
+
+    // ---- 4b. the mesa on 3 chosen: one request per issue, each issue's own previous desk comes back with one undo ----
+    const deskA = await page.evaluate(() => window.__tether.activeDesk() as string)
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('desk.new-empty')), 'ran')
+    await page.waitForFunction(() => window.__tether.desks().length === 2)
+    const deskB = (await page.evaluate(() => window.__tether.desks() as { id: string; name: string }[])).find(d => d.id !== deskA)!
+    await page.evaluate(d => window.__tether.switchDesk(d), deskA)
+    await page.waitForFunction(d => window.__tether.activeDesk() === d, deskA)
+    for (let t = 0; ; t++) { // the daemon learns a new desk a moment after the app makes it
+      try { await ask(page, 'issues', 'desk', { issue: id(2), desk: deskA }); break } catch (e) { if (t > 40 || !String(e).includes('no-desk')) throw e; await sleep(250) }
+    }
+    await choose([1, 2, 3])
+    const aD = (await stats()).acts
+    await pane.locator('.bd-lbat [data-k="desk"]').click()
+    await until((s) => s.many.pick?.kind === 'desk')
+    assert.equal((await many()).pick.rows[0].split(':')[0], 'Sem mesa', 'the chooser lists "sem mesa" first')
+    await page.keyboard.type(deskB.name)
+    await until((s) => s.many.pick.rows.length === 1 && s.many.pick.rows[0].startsWith(`${deskB.name}:`))
+    await page.keyboard.press('Enter')
+    await until((s) => /na mesa/.test(s.many.note || '') && !s.many.busy)
+    assert.deepEqual([(await sum(1)).desk, (await sum(2)).desk, (await sum(3)).desk], [deskB.id, deskB.id, deskB.id], 'the mesa reached the three issues')
+    assert.equal((await stats()).acts - aD, 3, 'ONE request per issue')
+    assert.equal((await stats()).peeks, 0, 'no read of any issue')
+    assert.deepEqual(await chosen(), [], 'the choice is let go with the act')
+    assert.deepEqual([(await sum(1)).stage, (await sum(2)).stage, (await sum(3)).stage], [stages0.get(1), stages0.get(2), stages0.get(3)], 'no stage changed')
+    await pane.locator('.bd-ln [data-act="lundo"]').click()
+    await until((s) => s.many.note === undefined && !s.many.busy && s.many.chosen.length === 3)
+    assert.deepEqual([(await sum(1)).desk, (await sum(2)).desk, (await sum(3)).desk], [undefined, deskA, undefined], 'one undo: each issue back to its own desk (none stays none)')
+    assert.equal((await stats()).acts - aD, 6, 'the way back is one request per issue too')
+    // the key D and the row menu open the same chooser
+    await pane.locator('[data-act="boff"]').click()
+    await title(1).focus()
+    await page.keyboard.press('d')
+    await until((s) => s.many.pick?.kind === 'desk')
+    await page.keyboard.press('Escape')
+    await until((s) => s.many.pick === undefined)
 
     // ---- 5. close on 2 (an act of the person), and the undo reopens ----
     await choose([7, 8])

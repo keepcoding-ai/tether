@@ -281,7 +281,11 @@ export class BoardPane {
     const ro = new ResizeObserver((entries) => { const e = entries[entries.length - 1]; if (e) this.resized(Math.floor(e.contentRect.width)) })
     ro.observe(this.body)
     this.subs.push({ dispose: () => { ro.disconnect() } })
-    this.subs.push(new ViewWatcher(this.element, (v) => { this.feed.setVisible(v) }))
+    this.subs.push(new ViewWatcher(this.element, (v) => {
+      this.feed.setVisible(v)
+      // The desk changed while the board was out of sight: it was only marked old, and pays now.
+      if (v && this.deskOld) { this.deskOld = false; if (this.feed.data.loaded) { this.syncDeskPass(); this.paintBody(); this.paintBar() } }
+    }))
     this.api.setTitle?.(boardTitle(client.board(this.boardId)?.name ?? this.api.title))
     this.paintName()
     this.paintBar()
@@ -291,6 +295,7 @@ export class BoardPane {
       void client.read(this.boardId).then((b) => { this.recordChanged(b) }, (e: unknown) => { if ((e as { code?: string }).code === 'no-board') this.recordChanged(undefined) })
     }
     this.api.updateParameters?.(boardParams(this.boardId))
+    this.syncDesk() // a board that was born with "esta mesa" follows its place from the first sight
   }
 
   dispose(): void {
@@ -361,7 +366,7 @@ export class BoardPane {
   private syncDesk(): void {
     const want = this.api !== undefined && this.host.desks !== undefined && followsPlace(this.filterNow(), this.record()?.pinDesk)
     if (want && !this.deskWatch && this.api && this.host.desks) {
-      this.deskWatch = this.host.desks.follow(this.api.id, () => this.record()?.pinDesk, () => { if (!this.disposed && this.feed.visible && this.feed.data.loaded) { this.syncDeskPass(); this.paintBody(); this.paintBar() } })
+      this.deskWatch = this.host.desks.follow(this.api.id, () => this.record()?.pinDesk, () => { if (this.disposed) return; if (!this.feed.visible) { this.deskOld = true; return } if (this.feed.data.loaded) { this.syncDeskPass(); this.paintBody(); this.paintBar() } })
     } else if (!want && this.deskWatch) { this.deskWatch.dispose(); this.deskWatch = undefined }
   }
 
@@ -375,10 +380,15 @@ export class BoardPane {
     if (b?.pinDesk !== this.lastPin) {
       const first = this.lastPin === NOPIN
       this.lastPin = b?.pinDesk
-      if (!first && !this.disposed && this.feed.visible && this.feed.data.loaded && followsOrHasDesk(this.filterNow())) { this.syncDeskPass(); this.paintBody(); this.paintBar() }
+      if (!first && !this.disposed && followsOrHasDesk(this.filterNow())) {
+        if (!this.feed.visible) this.deskOld = true
+        else if (this.feed.data.loaded) { this.syncDeskPass(); this.paintBody(); this.paintBar() }
+      }
     }
   }
   private lastPin: string | undefined | typeof NOPIN = NOPIN
+  /** The desk of the place changed while the pane was out of sight. */
+  private deskOld = false
 
   // ---- drawing ---------------------------------------------------------------------------
 
