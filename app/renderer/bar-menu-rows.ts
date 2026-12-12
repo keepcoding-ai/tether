@@ -2,7 +2,8 @@
 // person pins in the "⋮" (Renomear…, Espiar, an extension's row) becomes a button of the bar, and the bar can draw no pin
 // the menu would not list.
 //
-// The "⋮" of a strip (note strip, HTML preview, image preview): the bar's own rows, then the tab menu's. A tab-menu row with
+// The "⋮" of a guide's bar (note strip, HTML preview, image preview; any bar given `tabRows`: a browser tab's, a terminal's
+// status bar, a board's, an issue's, a process's): the bar's own rows, then the tab menu's. A tab-menu row with
 // the id of a bar row is the same action (one id, one icon, one label): it is shown once, in the bar's place. The tab
 // menu's rows come without their pins (they show in the bar once the person pins them), but for Espiar: every tab's bar
 // shows it pinned by default, as the header's bar does (tab-strip.ts). A written pin list wins over any preset.
@@ -31,6 +32,14 @@ export function barMenuRows(own: ContextMenuEntry[], tab: readonly ContextMenuEn
   if (tab.length === 0) return own
   const ids = new Set(own.flatMap(e => (typeof e === 'string' || e.id === undefined ? [] : [e.id])))
   return [...own, 'sep', ...withoutRows(tab, ids, TAB_PRESET)]
+}
+
+/**
+ * A bar's rows: its own (`entries`), then the guide's tab menu when the bar is a guide's bar (`tabRows`, ActionBarOptions):
+ * one rule for every guide's bar, whatever the type (browser, terminal, board, issue, process).
+ */
+export function barRowsOf(o: { entries(): ContextMenuEntry[]; tabRows?(): readonly ContextMenuEntry[] }): ContextMenuEntry[] {
+  return o.tabRows ? barMenuRows(o.entries(), o.tabRows()) : o.entries()
 }
 
 /** The bar reads only the strip of the tree: the rows the tree adds itself are never drawn here. */

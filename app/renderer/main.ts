@@ -573,6 +573,7 @@ const host: PanelHost = {
   onOpenFolder: id => openFolder(id),
   onCopyFolder: id => copyFolder(id),
   onStatusMenu: (id, x, y, opener, rows) => showSlotMenuOn('panel-status', 'Barra de status do painel', id, x, y, opener, rows),
+  tabEntries: id => tabMenuRowsOf(id),
   onOpenLink: (id, target) => openLink(target, { slotId: id }),
   isDaemonReady: () => daemonIsReady,
   daemonReady: () => daemonReadyPromise,
@@ -5230,6 +5231,11 @@ function tabMenuData(id: string, opts?: TabMenuOptions): MenuEntry[] {
   return withIdentityBlock<MenuEntry>(rows, identityRows(id, { only: ['emblem', 'hue'] }), SEP, identityKindOfEntry, e => PANE_MENU_OPS.identityOf(e) === 'peek')
 }
 
+/** `tabMenuData` as an extension's rows (headings left out): what `ui.panes.tabMenuEntries` gives, and a guide's bar reads. */
+function tabMenuRowsOf(id: string, opts?: TabMenuOptions): ContextMenuEntry[] {
+  return tabMenuData(id, opts).flatMap((e): ContextMenuEntry[] => e === SEP ? ['sep'] : 'heading' in e ? [] : [e])
+}
+
 /** The menu of `paneMenuEntries` at page coordinates; it does not activate the pane (the view that asked keeps its state). */
 function showPaneMenu(id: string, x: number, y: number, opener?: HTMLElement, opts?: TabMenuOptions): void {
   const items = paneMenuEntries(id, opts, () => ({ x, y }))
@@ -7527,7 +7533,7 @@ function activateRendererExtensions(): void {
           else if (opts?.from) showPaneMenu(paneId, x, y, opener, opts)
           else showTabMenu(paneId, x, y, opener)
         },
-        tabMenuEntries: (paneId, opts) => tabMenuData(paneId, opts).flatMap((e): ContextMenuEntry[] => e === SEP ? ['sep'] : 'heading' in e ? [] : [e]),
+        tabMenuEntries: tabMenuRowsOf,
         newPanelDialog: (reference, opts) => { void openNewDialog({ reference, ...(opts?.cwd ? { cwd: opts.cwd } : {}) }) },
         newPanelLabel: NEW_PANEL_LABEL,
         move: paneId => { void openMove(paneId) },

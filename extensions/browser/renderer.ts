@@ -889,6 +889,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.actionBar = createActionBar({
         label: 'Ações da guia', moreClass: 'br-web-more', surface: { id: 'ext:browser:bar', label: 'Navegador: ações' },
         entries: () => this.barEntries(),
+        tabRows: () => (this.paneId ? ui.panes.tabMenuEntries(this.paneId) : []),
         openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? wholeTabMenu(this.paneId, () => this.barEntries()), opener, barMenu('bar')),
       })
       this.actionBar.element.classList.add('br-web-actions')
@@ -1099,7 +1100,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.urlEl.tabIndex = editable ? 0 : -1
       this.urlEl.setAttribute('aria-label', editable ? EDIT_ADDRESS : READ_ONLY_ADDRESS)
       if (!editable) this.endEdit()
-      this.actionBar.refresh()
+      // It reads the whole tab menu now: out of view it only marks itself stale and pays when seen.
+      this.actionBar.changed()
       this.paintNotices(view.notices)
       this.paintTurn(view.ask)
       this.paintPageDialog()
