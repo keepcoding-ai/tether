@@ -48,7 +48,8 @@ export interface ExtSettingChange { id: string; key: string; value: SettingValue
  * the ones main activated with (absent before that), what failed to activate there, and what failed in the connected
  * tetherd (absent: not known; no tetherd, or an older one).
  */
-export interface MainExtensionsList { manifests: ExtensionSummary[]; choices: ExtensionChoices; activeChoices?: ExtensionChoices; failed: { id: string; error: string }[]; daemonFailed?: { id: string; error: string }[] }
+/** `fromSource`: the app runs from a clone of the source; false hides the dev-only extensions (ExtensionManifest.devOnly). */
+export interface MainExtensionsList { manifests: ExtensionSummary[]; choices: ExtensionChoices; activeChoices?: ExtensionChoices; failed: { id: string; error: string }[]; daemonFailed?: { id: string; error: string }[]; fromSource?: boolean }
 
 export type { Profile, ProfileInput }
 

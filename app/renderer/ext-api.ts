@@ -1131,10 +1131,11 @@ export interface TetherUi {
   }
   dialogs: { ask(spec: DialogSpec): Promise<DialogAnswer> }
   /**
-   * The one way to tell the person about a passing event ("1 guia fechada · Desfazer"): a notice floating at the bottom-center
-   * of the window, with the text, at most one action, a ×, and it goes away on its own (`ms`, 8000 by default). It never pushes
-   * the layout and never takes focus; one at a time (a new notice replaces the one on screen). Passing event notices use
-   * `ui.toast`; never an in-layout status line. `dismiss()` takes this notice away (a no-op once it is gone or replaced).
+   * The one way to tell the person about a passing event ("1 guia fechada · Desfazer"): a notice of the corner card
+   * (app/renderer/ask-card.ts), with the text, at most one action, and it goes away on its own (`ms`, 8000 by default; its time
+   * runs only while it is the card in view). It never pushes the layout and never takes focus; several at once make the card's
+   * carousel ‹ n/m ›, each taking its turn. Passing event notices use `ui.toast`; never an in-layout status line. `dismiss()`
+   * takes this notice away (a no-op once it is gone).
    */
   toast: { show(spec: { text: string; ms?: number; action?: { label: string; run(): void } }): { dismiss(): void } }
   theme: {

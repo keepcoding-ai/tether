@@ -220,6 +220,12 @@ export interface ExtensionManifest {
   hosts: readonly Host[]
   /** Extensions that must activate first. */
   requires?: readonly string[]
+  /**
+   * Offered only when the tether runs from a clone of its source (not from a packaged build, app/shared/unpacked-path.ts
+   * runsFromSource): hidden from the "Extensões" screen and never on in a packaged build. Off by default like any id the
+   * product's list leaves out (app/shared/ext-product.ts).
+   */
+  devOnly?: true
   /** What the core needs before activation. */
   contributes?: {
     /** Pane types this extension registers: the layout knows they exist, even with the extension off. */
@@ -243,10 +249,10 @@ export interface ExtensionManifest {
 }
 
 /** What another process needs to list an extension (plain data: it crosses IPC; a manifest may hold functions). */
-export type ExtensionSummary = Pick<ExtensionManifest, 'id' | 'version' | 'displayName' | 'description' | 'hosts'>
+export type ExtensionSummary = Pick<ExtensionManifest, 'id' | 'version' | 'displayName' | 'description' | 'hosts' | 'devOnly'>
 
 export function summaryOf(m: ExtensionManifest): ExtensionSummary {
-  return { id: m.id, version: m.version, displayName: m.displayName, ...(m.description ? { description: m.description } : {}), hosts: [...m.hosts] }
+  return { id: m.id, version: m.version, displayName: m.displayName, ...(m.description ? { description: m.description } : {}), hosts: [...m.hosts], ...(m.devOnly ? { devOnly: true } : {}) }
 }
 
 /** One entry of a host's index: the manifest and that host's `activate`. */

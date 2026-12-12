@@ -17,6 +17,7 @@ import { tetherHome } from '../core/paths.ts'
 import { pingDaemon } from './client.ts'
 import { choicesIn } from '../agents/load.ts'
 import { DaemonExtensionHost } from './ext-host.ts'
+import { runsFromSource } from '../../app/shared/unpacked-path.ts'
 import { DoorHost } from './door/host.ts'
 import { ProfileStore } from '../core/profile.ts'
 import { UserSettings } from '../core/user-settings.ts'
@@ -96,10 +97,10 @@ async function main(): Promise<void> {
   const userSettings = new UserSettings(home, executor, process.env, log)
   await userSettings.fresh() // the profiles load after the activation: reading them consults the agent registry the extensions fill
   // One agent door, shared: the extensions get its services, the daemon attaches its slot port to it (only the pipe's owner gets this far).
-  const door = new DoorHost({ log })
+  const door = new DoorHost({ log, ask: true })
   // The context service: its reads run on the executor's own `context` lane; the extensions and the daemon share it.
   const context = new ContextService({ exec: executor, home, log, compose: (...a) => executor.run('contextComposition', a) })
-  const extHost = new DaemonExtensionHost({ home, log, ...choicesIn(userSettings.get()), profileStore, settings: userSettings, executor, door, context })
+  const extHost = new DaemonExtensionHost({ home, log, ...choicesIn(userSettings.get()), fromSource: runsFromSource(import.meta.dirname), profileStore, settings: userSettings, executor, door, context })
   extHost.activate()
 
   let daemon: Daemon

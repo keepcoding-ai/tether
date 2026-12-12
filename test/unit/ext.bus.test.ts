@@ -194,10 +194,10 @@ describe('Electron main extension host', () => {
     assert.deepEqual(ipc.renderer.sendSync('extsettings:get-sync'), { enabled: [], disabled: [], values: { note: { wordWrap: true } } })
   })
 
-  test('extensions:list serves the main manifests, the choices and the failures', async () => {
+  test('extensions:list serves the main manifests, the choices, the failures and whether it runs from the source', async () => {
     const { ipc, host } = setup([{ manifest: manifest('a'), activate: () => { throw new Error('x') } }, { manifest: manifest('b'), activate: () => { } }], { disabled: ['b'] })
     host.activate()
-    assert.deepEqual(await ipc.renderer.invoke('extensions:list'), { manifests: [manifest('a'), manifest('b')], choices: { enabled: [], disabled: ['b'] }, activeChoices: { enabled: [], disabled: ['b'] }, failed: [{ id: 'a', error: 'x' }] })
+    assert.deepEqual(await ipc.renderer.invoke('extensions:list'), { manifests: [manifest('a'), manifest('b')], choices: { enabled: [], disabled: ['b'] }, activeChoices: { enabled: [], disabled: ['b'] }, failed: [{ id: 'a', error: 'x' }], fromSource: true })
   })
 
   test('extensions:list keeps the choices main activated with, and says what failed in tetherd only when it is known', async () => {

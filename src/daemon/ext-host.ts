@@ -54,6 +54,8 @@ export interface DaemonHostOptions {
   /** The person's choices (settings.json `extensions.enabled` and `extensions.disabled`). Default: none. */
   enabled?: readonly string[]
   disabled?: readonly string[]
+  /** Whether tetherd runs from a clone of the source (app/shared/unpacked-path.ts runsFromSource); a dev-only extension is off otherwise. Default: true. */
+  fromSource?: boolean
   /** tetherd's snapshots (memory, reloaded by the executor), shared with the daemon. Default: read from disk when asked (the CLI and Electron main). */
   profileStore?: { profiles(): Profile[] }
   settings?: { get(): Record<string, unknown> }
@@ -93,8 +95,8 @@ export class DaemonExtensionHost implements IDisposable {
     // tetherd's own host fills the process registry: the lazy loader of the other processes (src/agents/load.ts) stays off.
     if (!this.opts.extensions && !this.opts.agents) agentRegistry.markLoaded()
     const list = this.opts.extensions ?? daemonExtensions
-    const { catalog = manifests, product = PRODUCT_EXTENSIONS, enabled = [], disabled = [] } = this.opts
-    const { ordered, failed } = activationOrder(list, resolveExtensions(catalog, { enabled: [...enabled], disabled: [...disabled] }, product))
+    const { catalog = manifests, product = PRODUCT_EXTENSIONS, enabled = [], disabled = [], fromSource = true } = this.opts
+    const { ordered, failed } = activationOrder(list, resolveExtensions(catalog, { enabled: [...enabled], disabled: [...disabled] }, product, { fromSource }))
     const fail = (id: string, error: string): void => {
       this.failed.push({ id, error })
       this.opts.log(`extension ${id}: ${error}`)

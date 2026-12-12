@@ -2,6 +2,7 @@
 // verbs, deliver messages, reroute attention and keep per-object data. Types only; the live services sit behind
 // DoorHost (host.ts), which in a satellite (CLI, Electron main) and before a slice turns a service on rejects every act
 // with `door-unavailable` while registrations still work.
+import type { AskAnswer, AskWireItem } from '../../../app/shared/ask-rules.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { Placement } from '../../core/desk-affinity.ts'
 import type { DeskMap, DeskMapDesk, ObjectKind, ScreenRead, SlotHold, SlotKind, SlotState } from '../protocol.ts'
@@ -356,6 +357,21 @@ export interface DoorAttention {
   signal(slotId: string, kind: 'waiting' | 'done'): void
 }
 
+// ---- the person -----------------------------------------------------------------------------
+
+/** A question to the person as an extension asks it in-process: the card's item without its id, kind and slot. */
+export type PersonQuestion = Pick<AskWireItem, 'title' | 'body' | 'options' | 'defaultOption' | 'actions' | 'advanced'>
+
+/** The core's corner card (src/daemon/ask.ts), for an extension that asks on behalf of an agent. */
+export interface DoorPerson {
+  /**
+   * Asks the person on behalf of `slotId` (the card draws that agent's identity) and resolves with what she did. Nothing is
+   * delivered to the agent's channel: the caller tells the agent. The question never expires; the caller bounds its own wait.
+   * Rejects when the door has no queue (a satellite, a door without `ask`) or the agent already has too many items open.
+   */
+  ask(slotId: string, question: PersonQuestion): Promise<AskAnswer>
+}
+
 // ---- 7. per-object data ----------------------------------------------------------------------
 
 /** On the daemon: TetherDaemon.objects. Each extension sees only its own space. */
@@ -420,4 +436,5 @@ export interface DoorApi {
   objects: DoorObjects
   requests: DoorRequests
   events: DoorEvents
+  person: DoorPerson
 }

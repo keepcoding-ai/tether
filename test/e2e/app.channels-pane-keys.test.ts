@@ -314,7 +314,7 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     await page.keyboard.press('Enter')
     await waitUntil(() => !(b in members(hz)), 10_000, 'b removed')
     assert.equal(await ask('channels.remove').count(), 0, 'Tirar from the row asks nothing')
-    await page.locator('.core-toast .core-toast-action', { hasText: 'Desfazer' }).waitFor()
+    await page.locator('.ask-card .ask-action', { hasText: 'Desfazer' }).waitFor()
     await pane(hz).locator(mrow(b)).waitFor({ state: 'detached' })
     await page.waitForFunction(([id]) => {
       const e = document.activeElement as HTMLElement | null
