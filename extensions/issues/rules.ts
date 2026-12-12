@@ -3,6 +3,7 @@
 // lines of a notice). Nothing here touches disk, clock or screen: who acted and when comes in the stamp. The items have their
 // own files: plan-rules.ts, item-rules.ts, outline-rules.ts. The plan's derived states arrive ready (`PlanView`, from
 // `derivePlan`), so whoever needs several of these answers walks the plan once.
+import { base36, oneLine } from '../../app/shared/records/ids.ts'
 import type { PlanView } from './plan-rules.ts'
 import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, PlanItem, PlanState, Question, Section, Stage, Summary } from './schema.ts'
 
@@ -42,9 +43,6 @@ export interface Stamp { by: string; byName: string; at: string }
 
 // ---- text ------------------------------------------------------------------------------------
 
-/** Swap for `oneLine` of app/shared/records/ when the branches meet. */
-const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
-
 /** A text cut to fit a phrase. */
 export const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s)
 export const quoted = (s: string): string => `"${cut(s, 120)}"`
@@ -71,13 +69,8 @@ export const ISSUE_ID_RE = /^i_[0-9a-z]{7}$/
 export const ITEM_ID_RE = /^([qpyd])([1-9]\d*)$/
 const ID_CHARS = 7
 
-/** `i_` + 7 base36 characters from `random()` chunks. Swap the loop for `base36` of app/shared/records/ when the branches meet. */
-export function newIssueId(random: () => string): string {
-  let out = ''
-  for (let i = 0; out.length < ID_CHARS && i < 64; i++) out += random().toLowerCase().replace(/[^0-9a-z]/g, '')
-  if (out.length < ID_CHARS) throw new Error(`issue id: the random source gave only ${out.length} of ${ID_CHARS} base36 characters after 64 calls; check the injected random`)
-  return `i_${out.slice(0, ID_CHARS)}`
-}
+/** `i_` + 7 base36 characters from `random()` chunks. */
+export const newIssueId = (random: () => string): string => `i_${base36(random, ID_CHARS)}`
 
 export const ID_LETTER: Record<Section, string> = { questions: 'q', plan: 'p', yours: 'y', deliverables: 'd' }
 const SECTION_OF: Record<string, Section> = { q: 'questions', p: 'plan', y: 'yours', d: 'deliverables' }
