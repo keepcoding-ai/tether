@@ -277,18 +277,34 @@ const TO_ACTS: ReadonlySet<string> = new Set<Act>(['deliver'])
 /** One fact for one agent. Lines of several facts, even of several issues, join as they are: each one names its issue and how to read it. */
 export interface Notice { slot: string; line: string }
 
+/** What the document says after an act that a line must carry. */
+export interface NoticeFacts { allApproved: boolean; planLeft: number }
+
+/** `allApproved`: the open issue has nothing alive to check (a deliverable not parked, all approved, no open question); `planLeft`: the plan's leaves still to do, doing or blocked. */
+export function approvalFacts(issue: Pick<Issue, 'closedAt'>, doc: ItemsDoc, view: PlanView): NoticeFacts {
+  const alive = doc.deliverables.filter((d) => d.state !== 'parked')
+  const allApproved = issue.closedAt === undefined && !doc.questions.some((q) => q.state === 'open') && alive.length > 0 && alive.every((d) => d.state === 'approved')
+  return { allApproved, planLeft: openWork(doc, view).plan.length }
+}
+
 /** Who must know of what an act recorded, and the line each gets. `issue` is as the act left it. Never the one who acted, never the person. */
-export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'>, entries: readonly ActivityEntry[]): Notice[] {
+export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'>, entries: readonly ActivityEntry[], facts?: NoticeFacts): Notice[] {
   const out: Notice[] = []
   // The act that hands the issue over already sends the new owner to read it, description included: one line only.
+  let lastApprove = -1
   const handed = entries.some((e) => e.act === 'owner')
   for (const e of entries) {
     if (e.act === 'describe' && handed) continue
     const slot = OWNER_ACTS.has(e.act) ? issue.owner : TO_ACTS.has(e.act) ? issue.to : undefined
     if (slot === undefined || slot === USER || slot === e.by) continue
-    const read = `issues_read ${JSON.stringify({ issue: `issue#${issue.number}`, ...(e.item ? { item: e.item } : {}) })}`
+    const read = `issues_read ${JSON.stringify({ issue: `issue#${issue.number}`, ...(e.item ? { item: e.item } : {}) })}${e.act === 'owner' ? '; siga a skill issue' : ''}`
     const fact = e.act === 'owner' ? 'passou a issue para você' : cut(oneLine(e.text), NOTICE_WORDS_MAX)
     out.push({ slot, line: `issue#${issue.number} ${quoted(issue.title)}${e.item ? ` ${e.item}` : ''}: ${e.byName} ${fact} → ${read}` })
+    if (e.act === 'approve') lastApprove = out.length - 1
+  }
+  if (facts?.allApproved && lastApprove >= 0) {
+    const n = out[lastApprove]!
+    out[lastApprove] = { ...n, line: `${n.line}${facts.planLeft === 0 ? `; tudo aprovado: feche com issues_close ${JSON.stringify({ issue: `issue#${issue.number}` })}` : `; entregas aprovadas; o plano ainda ${facts.planLeft === 1 ? 'tem 1 item' : `tem ${facts.planLeft} itens`}: siga, ou marque o que já fez`}` }
   }
   return out
 }

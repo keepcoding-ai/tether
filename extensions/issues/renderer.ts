@@ -26,8 +26,14 @@ const MOST_ASKED = 20
 class IssuePaneShell implements IContentRenderer {
   readonly element = document.createElement('div')
   private pane: IssuePane | undefined
+  private readonly host: IssueHost
+  private readonly live: Map<string, IssuePane>
+  private readonly asked: Map<string, string | undefined>
 
-  constructor(private readonly host: IssueHost, private readonly live: Map<string, IssuePane>, private readonly asked: Map<string, string | undefined>) {
+  constructor(host: IssueHost, live: Map<string, IssuePane>, asked: Map<string, string | undefined>) {
+    this.host = host
+    this.live = live
+    this.asked = asked
     this.element.className = 'is-shell'
   }
 
@@ -75,7 +81,7 @@ export function activate(ui: TetherUi): Disposable[] {
     agents: () => ui.agents.list().map((a) => ({ id: a.slotId, name: a.name, kind: a.kind })),
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
     mountPlan: (options) => new PlanAccordion(options),
-    markdown: () => import('./renderer/description.ts').then((m) => m.createMarkdownReader()),
+    markdown: () => import('./renderer/description.ts').then((m) => m.createMarkdownReader(ui.theme)),
     saved: () => { ui.layout.scheduleSave() },
     now: () => Date.now(),
   }

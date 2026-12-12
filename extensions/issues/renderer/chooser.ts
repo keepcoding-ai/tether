@@ -81,7 +81,10 @@ export function neighbourAgent(reference: string | undefined, group: readonly st
 }
 
 /** What a refusal or a failure says: the cause the client wrote, and that nothing was made and the text is still there. */
-export const refusalWords = (e: unknown): string => `${e instanceof Error ? e.message : String(e)} Nada foi criado; o que você digitou continua no campo.`
+export const refusalWords = (e: unknown): string => {
+  const cause = (e instanceof Error ? e.message : String(e)).trimEnd()
+  return `${cause}${/[.!?…]$/.test(cause) ? '' : '.'} Nada foi criado; o que você digitou continua no campo.`
+}
 
 /** The tab to open for an issue (the same the link opens). */
 export function paneOptionsOf(issue: string, title: string | undefined): { id: string; component: string; tabComponent: string; title: string; params: Record<string, unknown> } {

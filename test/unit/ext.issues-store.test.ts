@@ -5,6 +5,9 @@ import assert from 'node:assert/strict'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { realAtomicFs, writeAtomicSync } from '../../src/exec/atomic-write.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import { openIssuesStore, type IssuesStore, type StoreOptions } from '../../extensions/issues/daemon/store.ts'
@@ -317,50 +320,6 @@ describe('the index in memory', () => {
   })
 })
 
-describe('a file another process is reading', () => {
-  const failing = (times: number, code: string) => {
-    let left = times
-    let tries = 0
-    const io: Partial<DaemonIo> = { writeTextAtomic: (path, text) => {
-      if (path.endsWith('items.json')) { tries++; if (left-- > 0) return Promise.reject(Object.assign(new Error(code), { code })) }
-      return fsIo.writeTextAtomic(path, text)
-    } }
-    return { io, tries: () => tries }
-  }
-
-  test('EPERM twice and then the write goes through: the act is accepted', async () => {
-    const home = await newHome()
-    const { s } = open(home)
-    const { issue: { id } } = await create(s)
-    const f = failing(2, 'EPERM')
-    const b = open(home, { io: f.io, seed: 90 })
-    const r = await askIn(b.s, id, 'e agora?')
-    assert.equal(r.changed.length, 1)
-    assert.equal(f.tries(), 3)
-  })
-
-  test('it keeps failing: the original error, and the document in memory is as it was', async () => {
-    const home = await newHome()
-    const { s } = open(home)
-    const { issue: { id }, doc } = await create(s)
-    const f = failing(99, 'EBUSY')
-    const b = open(home, { io: f.io, seed: 90 })
-    await assert.rejects(askIn(b.s, id, 'e agora?'), { code: 'EBUSY' })
-    assert.equal(f.tries(), 5)
-    assert.equal((await b.s.get(id)).doc.rev, doc.rev)
-  })
-
-  test('ENOSPC is not tried again', async () => {
-    const home = await newHome()
-    const { s } = open(home)
-    const { issue: { id } } = await create(s)
-    const f = failing(99, 'ENOSPC')
-    const b = open(home, { io: f.io, seed: 90 })
-    await assert.rejects(askIn(b.s, id, 'e agora?'), { code: 'ENOSPC' })
-    assert.equal(f.tries(), 1)
-  })
-})
-
 describe('a hand edit in the same instant as another write', () => {
   /** Every file says it was last written at the same time: the clock cannot tell edits apart. */
   const FIXED = 1_000_000
@@ -453,5 +412,22 @@ describe('a hand edit in the same instant as another write', () => {
     await s.get(id)
     await askIn(s, id, 'e agora?')
     assert.deepEqual(events.filter((e) => e.description), [])
+  })
+})
+
+describe('a file busy under the rename', () => {
+  test('an act survives it through the core writer, which tries the rename again', async () => {
+    const home = await newHome()
+    let refused = 0
+    const busy = { ...realAtomicFs, rename: (from: string, to: string) => { if (refused++ < 2) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); realAtomicFs.rename(from, to) } }
+    const writeTextAtomic: DaemonIo['writeTextAtomic'] = async (path, text) => {
+      mkdirSync(dirname(path), { recursive: true })
+      writeAtomicSync(`${path}.busy.tmp`, path, text, 0o600, busy)
+    }
+    const { s, logs } = open(home, { io: { writeTextAtomic } })
+    const r = await create(s, 'Ocupada')
+    assert.equal(r.doc.rev, 1)
+    assert.ok(refused > 2, 'the core writer refused the rename and tried again')
+    assert.deepEqual(logs, [])
   })
 })

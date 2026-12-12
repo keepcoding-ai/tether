@@ -8,7 +8,7 @@ import { SourceFeed } from '../../app/renderer/chooser-feed.ts'
 import { sourceItemOf } from '../../app/renderer/chooser-types.ts'
 import type { ChooserSourceItem } from '../../app/renderer/chooser-types.ts'
 import { IssueRequestError, type ActResult, type IssueListPage, type ListArgs } from '../../extensions/issues/renderer/client.ts'
-import { createRow, issueChooser, issueRow, neighbourAgent, orderIssues, ROWS_MAX, type ChooserHost } from '../../extensions/issues/renderer/chooser.ts'
+import { createRow, issueChooser, issueRow, neighbourAgent, orderIssues, refusalWords, ROWS_MAX, type ChooserHost } from '../../extensions/issues/renderer/chooser.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import { Scene } from './issues-screen-fixture.ts'
 
@@ -207,5 +207,13 @@ describe('the feed: stale answers, the daemon away', () => {
     const out = await src.open!('unavailable', place()) as { error: string }
     assert.match(out.error, /sem conexão com o tetherd/)
     assert.match(out.error, /Confira o tetherd/)
+  })
+})
+
+describe('the words of a refusal', () => {
+  test('the cause ends with a full stop before the rest, without doubling one it already has', () => {
+    assert.equal(refusalWords(new Error('refused: no access to the request create')), 'refused: no access to the request create. Nada foi criado; o que você digitou continua no campo.')
+    for (const end of ['.', '!', '?', '…']) assert.ok(refusalWords(new Error(`falhou${end}`)).startsWith(`falhou${end} Nada`))
+    assert.ok(refusalWords('sem rede').startsWith('sem rede. Nada'))
   })
 })

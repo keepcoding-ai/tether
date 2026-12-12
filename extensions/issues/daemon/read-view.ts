@@ -7,7 +7,7 @@ import { DELIVERABLE_STATE_NAME } from '../item-rules.ts'
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
 import { cut, quoted } from '../rules.ts'
 import type { ActivityRead } from './store.ts'
-import type { Deliverable, IssueDocument, PlanState, Question, Section, Stage, Yours } from '../schema.ts'
+import type { Deliverable, IssueDocument, PlanState, Question, Section, Stage, Summary, Yours } from '../schema.ts'
 
 /** Items of one kind the default read lists before "and N more". */
 export const DEFAULT_LISTED = 10
@@ -25,6 +25,21 @@ const TEXT_MAX = 160
 const STAGE_NAME: Record<Stage, string> = { planning: 'planejando', doing: 'fazendo', presenting: 'apresentando', closed: 'fechada' }
 const MARK: Record<PlanState, string> = { done: 'x', doing: '>', blocked: '!', planned: '.', parked: '-' }
 
+/** An agent as `Name (slotId)`; with no name, only the id. Nobody: `ninguém`. */
+export const agentText = (id: string | undefined, name: string | undefined): string => !id ? 'ninguém' : name && name !== id ? `${name} (${id})` : id
+/** Whom an issue is for: the person by her name, an agent with its id. */
+export const toText = (s: Pick<Summary, 'to' | 'toName'>): string => s.to === 'user' ? s.toName : agentText(s.to, s.toName)
+
+/** The plan's marks, one line, from MARK and PLAN_STATE_NAME. */
+export const PLAN_LEGEND = `marcas: ${(['done', 'doing', 'blocked', 'planned', 'parked'] as const).map((k) => `${MARK[k]} ${PLAN_STATE_NAME[k]}`).join(', ')}`
+
+/** Whether the text of `read` with these arguments has plan lines (and so wants the legend, once). */
+export function hasPlanLines(doc: IssueDocument, item: string | undefined, section: Section | undefined): boolean {
+  if (doc.plan.length === 0) return false
+  if (section === 'plan') return true
+  return item !== undefined && doc.plan.some((p) => p.id === item)
+}
+
 const say = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 const day = (at: string): string => at.slice(0, 10)
 
@@ -40,7 +55,8 @@ const questionLine = (q: Question, full: boolean): string[] => {
   return [head, ...extra, ...!full && q.answer ? [`    resposta: ${cut(oneLine(q.answer), TEXT_MAX)}`] : []]
 }
 
-const yoursLine = (y: Yours): string => `${y.id} [${y.done ? 'feito' : 'a fazer'}] ${cut(y.text, TEXT_MAX)}${y.why ? ` | ${cut(oneLine(y.why), TEXT_MAX)}` : ''}`
+/** The person's item always whole: it is hers to do, and a cut text would hide what she asked for. */
+const yoursLine = (y: Yours): string => `${y.id} [${y.done ? 'feito' : 'a fazer'}] ${y.text}${y.why ? ` | ${y.why}` : ''}`
 
 const deliverableLine = (d: Deliverable, full: boolean): string[] => {
   const bits = [d.state === 'planned' ? DELIVERABLE_STATE_NAME.planned : `${DELIVERABLE_STATE_NAME[d.state]}, rodada ${d.round}`, ...d.milestone ? [`marco ${d.milestone}`] : []]
@@ -70,14 +86,21 @@ function planBranch(view: PlanView, from: number, to: number, base: number, cap:
   return [...shown.map((n) => planLine(n, base, full)), ...left > 0 ? [`… e mais ${say(left, 'linha', 'linhas')}; peça um item pelo id (\`item\`) para ver o ramo dele, ou \`all\``] : []]
 }
 
+/** The items of a section up to `cap`, and a line saying how many were left out and how to read them. */
+function capped<T>(items: readonly T[], cap: number, line: (i: T) => string[], what: string): string {
+  const shown = items.slice(0, cap)
+  const left = items.length - shown.length
+  return [...shown.flatMap(line), ...left > 0 ? [`… e mais ${left} ${what}; peça um item pelo id (\`item\`) para ver o resto, ou \`all\``] : []].join('\n')
+}
+
 /** One section whole (up to SECTION_LINES lines, none with `all`). */
 export function sectionText(doc: IssueDocument, section: Section, all = false): string {
   const cap = all ? Infinity : SECTION_LINES
   const none = (what: string): string => `(sem ${what})`
   switch (section) {
-    case 'questions': return doc.questions.length === 0 ? none('perguntas') : doc.questions.slice(0, cap).flatMap((q) => questionLine(q, true)).join('\n')
-    case 'yours': return doc.yours.length === 0 ? none('itens da pessoa') : doc.yours.slice(0, cap).map(yoursLine).join('\n')
-    case 'deliverables': return doc.deliverables.length === 0 ? none('entregáveis') : doc.deliverables.slice(0, cap).flatMap((d) => deliverableLine(d, true)).join('\n')
+    case 'questions': return doc.questions.length === 0 ? none('perguntas') : capped(doc.questions, cap, (q) => questionLine(q, true), 'perguntas')
+    case 'yours': return doc.yours.length === 0 ? none('itens da pessoa') : capped(doc.yours, cap, (y) => [yoursLine(y)], 'itens da pessoa')
+    case 'deliverables': return doc.deliverables.length === 0 ? none('entregáveis') : capped(doc.deliverables, cap, (d) => deliverableLine(d, true), 'entregáveis')
     case 'plan': {
       if (doc.plan.length === 0) return none('plano')
       const view = derivePlan(doc.plan)
@@ -104,7 +127,8 @@ export function itemText(doc: IssueDocument, id: string): string {
 
 export function activityText(entries: readonly ActivityRead[]): string {
   if (entries.length === 0) return '(sem atividade)'
-  return entries.map((e) => `${e.at.slice(0, 16).replace('T', ' ')} ${e.byName}${e.item ? ` ${e.item}` : ''}: ${cut(oneLine(e.text), 300)}`).join('\n')
+  const lines = entries.map((e) => `${e.at.slice(0, 16).replace('T', ' ')} ${e.byName}${e.item ? ` ${e.item}` : ''}: ${cut(oneLine(e.text), 300)}`)
+  return [...lines, ...entries.length >= ACTIVITY_LINES ? [`(só as ${ACTIVITY_LINES} mais novas; pode haver mais antigas, que \`read\` não traz)`] : []].join('\n')
 }
 
 // ---- the default read ------------------------------------------------------------------------
@@ -113,7 +137,7 @@ function header(doc: IssueDocument): string[] {
   const s = doc.summary
   const lines = [
     `issue#${s.number} ${quoted(s.title)} (${s.id}) · ${STAGE_NAME[s.stage]} · rev ${doc.rev}`,
-    `dono: ${s.owner ? s.ownerName || s.owner : 'ninguém'} · para: ${s.toName} · aberta por ${s.openedByName} em ${day(s.created)}${s.tags.length > 0 ? ` · etiquetas: ${s.tags.join(', ')}` : ''}${s.closedAt ? ` · fechada em ${day(s.closedAt)}` : ''}${s.rest ? ` · ${s.rest === 'suspended' ? 'suspensa' : 'hibernada'}` : ''}`,
+    `dono: ${agentText(s.owner, s.ownerName)} · para: ${toText(s)} · aberta por ${s.openedByName} em ${day(s.created)}${s.tags.length > 0 ? ` · etiquetas: ${s.tags.join(', ')}` : ''}${s.closedAt ? ` · fechada em ${day(s.closedAt)}` : ''}${s.rest ? ` · ${s.rest === 'suspended' ? 'suspensa' : 'hibernada'}` : ''}`,
   ]
   const text = doc.description.trim()
   if (text !== '') lines.push(`Descrição: ${text.length > DEFAULT_DESCRIPTION ? `${text.slice(0, DEFAULT_DESCRIPTION).trimEnd()}… (${text.length} caracteres; \`read\` com \`all\` traz inteira)` : text}`)
@@ -164,6 +188,7 @@ function planNow(doc: IssueDocument): string[] {
     `Plano: ${c.doing} fazendo, ${c.blocked} travados, ${c.planned} a fazer, ${c.done} feitos, ${c.parked} parados (itens sem filhos)`,
     ...out,
     ...byState.length > 0 ? [`  Outros no primeiro nível: ${byState.map(([s, n]) => `${n} ${PLAN_STATE_NAME[s]}${n === 1 || s === 'planned' ? '' : 's'}`).join(', ')}`] : [],
+    ...out.length > 0 ? [PLAN_LEGEND] : [],
   ]
 }
 
@@ -197,6 +222,7 @@ export function fullRead(doc: IssueDocument): string {
     ...header(doc).slice(0, 2), ...text !== '' ? [`Descrição:\n${text}`] : [],
     part(`Perguntas (${doc.questions.length})`, 'questions'), part(`Plano (${doc.plan.length})`, 'plan'),
     part(`Itens da pessoa (${doc.yours.length})`, 'yours'), part(`Entregáveis (${doc.deliverables.length})`, 'deliverables'),
+    ...doc.plan.length > 0 ? [PLAN_LEGEND] : [],
     `(issue#${s.number}, rev ${doc.rev})`,
   ].join('\n')
 }

@@ -6,7 +6,7 @@
 // one goes apart.
 import { createKeyedQueue } from '../../../app/shared/records/keyed-queue.ts'
 import type { DeliveryMessage, DoorDelivery } from '../../../src/daemon/door/types.ts'
-import { noticesOf } from '../rules.ts'
+import { noticesOf, type NoticeFacts } from '../rules.ts'
 import type { ActivityEntry, Issue } from '../schema.ts'
 
 export type DeliveryPort = Pick<DoorDelivery, 'deliver' | 'pending' | 'cancel'>
@@ -15,7 +15,7 @@ const FROM_TETHER: DeliveryMessage['from'] = { name: 'tether', id: 'tether', rol
 
 export interface Notifier {
   /** Sends what `entries` mean to others; `issue` is as the act left it. Returns at once. */
-  tell(issue: Issue, entries: readonly ActivityEntry[]): void
+  tell(issue: Issue, entries: readonly ActivityEntry[], facts?: NoticeFacts): void
   /** Resolves when everything told so far was handed to the delivery, or failed. */
   settled(): Promise<void>
 }
@@ -69,9 +69,9 @@ export function createNotifier(delivery: DeliveryPort, log: (msg: string) => voi
   }
 
   return {
-    tell(issue, entries) {
+    tell(issue, entries, facts) {
       const perSlot = new Map<string, string[]>()
-      for (const { slot, line } of noticesOf(issue, entries)) perSlot.set(slot, [...perSlot.get(slot) ?? [], line])
+      for (const { slot, line } of noticesOf(issue, entries, facts)) perSlot.set(slot, [...perSlot.get(slot) ?? [], line])
       for (const [slot, lines] of perSlot) {
         const run = queue(slot, () => send(slot, lines, issue))
         running.add(run)

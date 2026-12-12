@@ -25,7 +25,6 @@ import { defaultRandom } from '../../../app/shared/records/ids.ts'
 import { createKeyedQueue } from '../../../app/shared/records/keyed-queue.ts'
 import { mapLimit } from '../../../src/core/limit.ts'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
-import { writeTextAtomicRetry } from './atomic-retry.ts'
 import { addDeliverables } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import type { ActResult } from '../plan-rules.ts'
@@ -176,7 +175,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       if (!dirty) return
       dirty = false
       const file: IndexFile = { version: 1, nextNumber, issues: [...index.values()].map((e) => ({ ...e.summary, ...e.marks })) }
-      try { await writeTextAtomicRetry(io, indexPath, `${JSON.stringify(file)}\n`) } catch (e) { dirty = true; throw e }
+      try { await io.writeTextAtomic(indexPath, `${JSON.stringify(file)}\n`) } catch (e) { dirty = true; throw e }
     })
   }
 
@@ -260,7 +259,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     return { issue, description: body, doc, summary: summaryOf(issue, doc, derivePlan(doc.plan)), marks: { ...stats, hashes: { issue: hashOf(issueText), items: hashOf(itemsText) } } }
   }
 
-  const writeText = async (path: string, text: string): Promise<string> => { await writeTextAtomicRetry(io, path, text); return text }
+  const writeText = async (path: string, text: string): Promise<string> => { await io.writeTextAtomic(path, text); return text }
   const writeIssue = (issue: Issue, description: string): Promise<string> =>
     writeText(issuePath(issue.id), stringifyFrontmatter(issueFrontMatter(issue), description, Object.keys(issue.extra ?? {})))
   const writeItems = (id: string, doc: ItemsDoc): Promise<string> => writeText(itemsPath(id), `${JSON.stringify(doc, null, 1)}\n`)

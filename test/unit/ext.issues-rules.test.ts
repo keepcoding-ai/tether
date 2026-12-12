@@ -6,7 +6,7 @@ import { applyItem, approve, askQuestion, deliver, resolveQuestion, returnDelive
 import { applyOutline } from '../../extensions/issues/outline-rules.ts'
 import { derivePlan } from '../../extensions/issues/plan-walk.ts'
 import {
-  closeIssue, IssueError, issueUrl, LIMITS, newIssueId, noticesOf, openIssue, openWork, openWorkLines, parseIssueRef, reopenIssue, setIssue, shownDeliverable, stageOf, summaryOf, withYouOf,
+  approvalFacts, closeIssue, IssueError, issueUrl, LIMITS, newIssueId, noticesOf, openIssue, openWork, openWorkLines, parseIssueRef, reopenIssue, setIssue, shownDeliverable, stageOf, summaryOf, withYouOf,
 } from '../../extensions/issues/rules.ts'
 import { emptyItems, Summary, type Issue, type ItemsDoc } from '../../extensions/issues/schema.ts'
 
@@ -166,6 +166,61 @@ describe('what is computed', () => {
   })
 })
 
+describe('notices: tudo aprovado', () => {
+  const two = deliver(deliver(emptyItems(ANA), { text: 'PDF', how: 'x' }, ANA).doc, { text: 'Deck', how: 'y' }, ANA).doc
+  const facts = (i: Issue, d: ItemsDoc): { allApproved: boolean; planLeft: number } => approvalFacts(i, d, derivePlan(d.plan))
+  const END = /; tudo aprovado: feche com issues_close \{"issue":"issue#12"\}$/
+  test('aprovar o último fecha a conta e a última linha de approve leva o aviso', () => {
+    const first = approve(two, { items: ['d1'] }, GUGA, 'user')
+    assert.equal(facts(issue(), first.doc).allApproved, false, 'um entre dois')
+    assert.doesNotMatch(noticesOf(issue(), first.entries, facts(issue(), first.doc))[0]!.line, /tudo aprovado/)
+    const last = approve(first.doc, { items: ['d2'] }, GUGA, 'user')
+    const lines = noticesOf(issue(), last.entries, facts(issue(), last.doc))
+    assert.match(lines.at(-1)!.line, END)
+    const both = approve(two, { items: ['d1', 'd2'] }, GUGA, 'user')
+    const l2 = noticesOf(issue(), both.entries, facts(issue(), both.doc))
+    assert.equal(l2.length, 2)
+    assert.doesNotMatch(l2[0]!.line, /tudo aprovado/)
+    assert.match(l2[1]!.line, END)
+  })
+  test('pergunta em aberto, entregável parado e issue sem entregável', () => {
+    const asked = askQuestion(deliver(emptyItems(ANA), { text: 'PDF', how: 'x' }, ANA).doc, { question: 'q?' }, ANA)
+    const ok = approve(asked.doc, { items: ['d1'] }, GUGA, 'user')
+    assert.equal(facts(issue(), ok.doc).allApproved, false)
+    assert.doesNotMatch(noticesOf(issue(), ok.entries, facts(issue(), ok.doc))[0]!.line, /tudo aprovado/)
+    const parked: ItemsDoc = { ...two, deliverables: two.deliverables.map((d, i) => i === 1 ? { ...d, state: 'parked' as const } : d) }
+    const r = approve(parked, { items: ['d1'] }, GUGA, 'user')
+    assert.equal(facts(issue(), r.doc).allApproved, true, 'o parado não conta')
+    assert.match(noticesOf(issue(), r.entries, facts(issue(), r.doc))[0]!.line, END)
+    assert.equal(facts(issue(), emptyItems(ANA)).allApproved, false)
+    assert.equal(facts(issue({ closedAt: ANA.at }), r.doc).allApproved, false, 'fechada')
+  })
+  test('o plano decide o final: itens por fazer, parado, yours aberto, 1 e N, e o refazer que terminou sozinho', () => {
+    const withPlan = (outline: string): ItemsDoc => ({ ...two, plan: applyOutline(emptyItems(ANA), { outline }, ANA).doc.plan })
+    const text = (d: ItemsDoc): string => { const r = approve(d, { items: ['d1', 'd2'] }, GUGA, 'user'); return noticesOf(issue(), r.entries, facts(issue(), r.doc)).at(-1)!.line }
+    assert.match(text(withPlan('a')), /; entregas aprovadas; o plano ainda tem 1 item: siga, ou marque o que já fez$/)
+    assert.match(text(withPlan('a\nb\nc')), /o plano ainda tem 3 itens: siga/)
+    assert.doesNotMatch(text(withPlan('a')), /feche com/)
+    assert.match(text({ ...two, plan: [] }), END)
+    const base = withPlan('a')
+    const parked = { ...base, plan: base.plan.map((i) => ({ ...i, state: 'parked' as const })) }
+    assert.match(text(parked), END)
+    const done = { ...base, plan: base.plan.map((i) => ({ ...i, state: 'done' as const })) }
+    assert.match(text(done), END)
+    assert.match(text({ ...two, yours: [{ id: 'y1', text: 'data', state: 'open' } as never] }), END)
+    const back = returnDeliverable(two, { item: 'd1', note: 'refaz' }, GUGA, 'user')
+    const again = deliver(back.doc, { item: 'd1', how: 'x' }, ANA)
+    assert.match(text(again.doc), END, 'o item Refazer terminou sozinho')
+  })
+  test('issue de outro agente como to: o dono recebe o aviso, o próprio decisor não', () => {
+    const r = approve(deliver(emptyItems(ANA), { text: 'PDF', how: 'x' }, ANA).doc, { items: ['d1'] }, BIA, 'b1')
+    const lines = noticesOf(issue({ to: 'b1' }), r.entries, facts(issue({ to: 'b1' }), r.doc))
+    assert.deepEqual(lines.map((n) => n.slot), ['a1'])
+    assert.match(lines[0]!.line, END)
+    assert.deepEqual(noticesOf(issue({ to: 'b1', owner: 'b1' }), r.entries, { allApproved: true, planLeft: 0 }), [])
+  })
+})
+
 describe('notices', () => {
   const doc = deliver(emptyItems(ANA), { text: 'PDF', how: 'abra o arquivo' }, ANA)
   test('the owner hears of a decision by somebody else: who, the text, the words and how to read it', () => {
@@ -189,7 +244,8 @@ describe('notices', () => {
     const given = setIssue(issue(), { owner: { id: 'b1', name: 'bia' }, title: 'Outro' }, GUGA)
     const told = noticesOf(given.issue, given.entries)
     assert.deepEqual(told.map((n) => n.slot), ['b1'])
-    assert.match(told[0]!.line, /Guga passou a issue para você/)
+    assert.match(told[0]!.line, /Guga passou a issue para você.*issues_read .*; siga a skill issue$/)
+    assert.doesNotMatch(noticesOf(issue(), resolveQuestion(asked.doc, { item: 'q1', answer: 'sim' }, GUGA).entries)[0]!.line, /siga a skill/)
     assert.equal(noticesOf(issue(), closeIssue(issue(), undefined, GUGA).entries).length, 1)
     assert.equal(noticesOf(issue(), reopenIssue(issue({ closedAt: ANA.at }), undefined, GUGA).entries).length, 1)
     assert.equal(noticesOf(issue(), closeIssue(issue(), undefined, ANA).entries).length, 0)
