@@ -13,7 +13,8 @@ const FIT_CSS = 'html,body{background:transparent!important;overflow:hidden}body
 /** The app's theme signals (`ui.theme`): the frame is painted with the theme of the moment, so it must be painted again when it changes. */
 export interface ThemeSignals { onChange(listener: () => void): { dispose(): void }; onAppearance(listener: () => void): { dispose(): void } }
 
-export function createMarkdownReader(theme?: ThemeSignals): MarkdownReader {
+/** `onPress`: told when the person presses the text itself (not a link, not the end of a selection): the text is then written in place. */
+export function createMarkdownReader(theme?: ThemeSignals, onPress?: () => void): MarkdownReader {
   const frame = document.createElement('iframe')
   frame.className = 'is-md'
   frame.title = 'Descrição da issue'
@@ -49,7 +50,10 @@ export function createMarkdownReader(theme?: ThemeSignals): MarkdownReader {
     // A link of the text never navigates the frame: an address goes to the system's browser, the rest does nothing.
     d.addEventListener('click', (ev) => {
       const a = (ev.target as Element | null)?.closest('a')
-      if (!a) return
+      if (!a) {
+        if (onPress && d.getSelection()?.isCollapsed !== false) onPress()
+        return
+      }
       ev.preventDefault()
       const href = a.getAttribute('href') ?? ''
       if (/^https?:\/\//i.test(href)) window.tether.openExternal(href)

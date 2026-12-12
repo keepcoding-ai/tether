@@ -68,6 +68,10 @@ export interface ActsHost {
   openActivity(): void
   /** The description's panel (the sign at the title) is left open, so the person sees what she wrote. */
   showDescription(): void
+  /** The rows an item's menu adds for its markdown block. */
+  itemRows?(id: string): ActMenuRow[]
+  /** The picker of a file to attach (the menu's "Anexar um arquivo…"). */
+  pickAttachment?(): void
 }
 
 /** `d`: the newborn screen's own field (what the person wants); it belongs to the issue, not to an item. */
@@ -665,6 +669,8 @@ export class Acts implements RowActs {
       rows.push({ id: 'issues.edit', icon: 'pencil-simple', label: 'Editar', run: () => { this.open('e', id) }, disabled: busy })
       rows.push({ id: 'issues.remove', icon: 'trash', label: 'Remover', run: () => { void this.removeYours(id) }, danger: true, disabled: busy })
     }
+    const block = this.host.itemRows?.(id) ?? []
+    rows.push(...(rows.length > 0 && block.length > 0 ? ['sep' as const] : []), ...block)
     if (rows.length > 0) rows.push('sep')
     rows.push({ id: 'issues.copy-link', icon: 'link', label: 'Copiar link', run: () => { this.host.copyLink(id) } })
     this.host.menu(at.x, at.y, rows)
@@ -688,6 +694,7 @@ export class Acts implements RowActs {
         ...this.pauseRows(doc.summary),
       )
       if (!closed) rows.push('sep', { id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })
+      if (this.host.pickAttachment) rows.push({ id: 'issues.attach', icon: 'paperclip', label: 'Anexar um arquivo…', run: () => { this.host.pickAttachment!() } })
       rows.push('sep')
     }
     rows.push({ id: 'issues.copy-link', icon: 'link', label: 'Copiar link', run: () => { this.host.copyLink(undefined) } })

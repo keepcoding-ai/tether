@@ -31,6 +31,8 @@ interface RowBase {
   up?: string
   /** The milestone whose card this row is inside of. */
   card?: string
+  /** The item has a markdown block. */
+  block?: true
 }
 export interface MilestoneRow extends RowBase { kind: 'milestone'; text: string; why?: string; state: PlanState; word: string; open: boolean; here: boolean; counts: RowCounts; says: RowSays[] }
 /** `open` and `counts` only when it has parts. `indent`: steps to the right (0 for a milestone's own tasks). */
@@ -134,7 +136,7 @@ export function planRows(view: PlanView, folds: PlanFolds = {}, light = false): 
   const item = (i: number, base: Omit<RowBase, 'key'>, place: Place): void => {
     const node = view.nodes[i]!
     const { id, text, why } = node.item
-    const common = { key: id, ...base, text, ...(why ? { why } : {}), state: node.state }
+    const common = { key: id, ...base, text, ...(why ? { why } : {}), ...(node.item.block ? { block: true as const } : {}), state: node.state }
     const name = PLAN_STATE_NAME[node.state]
     if (node.kids === 0) {
       const word = light ? planRow(node.item, node.state).word : node.state === 'done' || node.state === 'planned' ? '' : name

@@ -1,0 +1,158 @@
+// The rules of the markdown blocks and attachments on the issue's tab (extensions/issues/renderer/block-rules.ts) and the one live
+// editor of the window (blocks.ts `EditorSlot`, `Edit`): who may hold it, what is saved and when, where a pasted image goes.
+// No DOM: the editor and the container are stubs.
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { applyEvent } from '../../extensions/issues/renderer/doc-rules.ts'
+import {
+  attachHead, attachLine, attachLink, attachSummary, editorKey, handover, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS,
+} from '../../extensions/issues/renderer/block-rules.ts'
+import { Edit, EditorSlot, type EditorOptions, type LiveEditor } from '../../extensions/issues/renderer/blocks.ts'
+import { rowOf } from '../../extensions/issues/renderer/view-rules.ts'
+import { Scene } from './issues-screen-fixture.ts'
+
+describe('the sign and the one editor', () => {
+  test('the sign says what the next press does', () => {
+    assert.equal(signTitle(false), 'Abrir o trecho')
+    assert.equal(signTitle(true), 'Recolher o trecho')
+  })
+
+  test('the key is the issue and what is written; asking again closes nothing, another asks the holder out', () => {
+    const a = editorKey('i1', 'p3')
+    assert.equal(handover(undefined, a), undefined)
+    assert.equal(handover(a, a), undefined)
+    assert.equal(handover(a, editorKey('i1', 'p4')), a)
+    assert.equal(handover(a, editorKey('i2', 'p3')), a)
+  })
+})
+
+describe('where the cursor is and what a pasted image becomes', () => {
+  test('offsetOf: 1-based line and column, clamped to the text', () => {
+    assert.equal(offsetOf('abc\ndef', 1, 1), 0)
+    assert.equal(offsetOf('abc\ndef', 2, 3), 6)
+    assert.equal(offsetOf('abc\ndef', 9, 1), 7)
+    assert.equal(offsetOf('abc', 1, 99), 3)
+  })
+
+  test('the link points at the file, with forward slashes, and its name has no brackets', () => {
+    assert.equal(attachLink('Captura [1].png', 'C:\\casa\\anexos\\Captura [1].png'), '[Captura 1.png](<C:/casa/anexos/Captura [1].png>)')
+  })
+
+  test('the link goes on a line of its own', () => {
+    assert.deepEqual(insertionOf('texto', 5, 'L'), { at: 5, insert: '\nL' })
+    assert.deepEqual(insertionOf('', 0, 'L'), { at: 0, insert: 'L' })
+    assert.deepEqual(insertionOf('a\nb', 2, 'L'), { at: 2, insert: 'L\n' })
+    assert.deepEqual(insertionOf('a\nb', 1, 'L'), { at: 1, insert: '\nL' })
+  })
+
+  test('files go by path when they have one, an image by content when not, the rest cannot go', () => {
+    const f = (name: string, type: string) => ({ name, type, size: 1 })
+    const files = [f('a.txt', 'text/plain'), f('b.png', 'image/png'), f('c.pdf', 'application/pdf')]
+    const split = splitFiles(files, (x) => (x.name === 'a.txt' ? 'C:\\a.txt' : ''))
+    assert.deepEqual(split.withPath.map((x) => x.name), ['a.txt'])
+    assert.deepEqual(split.images.map((x) => x.name), ['b.png'])
+    assert.deepEqual(split.lost.map((x) => x.name), ['c.pdf'])
+  })
+})
+
+describe('the attachments as the section reads them', () => {
+  test('a row: name, size, who and when; the signature changes with any of them', () => {
+    const now = Date.parse('2026-12-12T15:00:00')
+    const a = attachLine({ name: 'r.txt', size: 2048, at: '2026-12-12T14:10:00', by: 'a1', byName: 'ana' }, now)
+    assert.deepEqual([a.name, a.size, a.who, a.when], ['r.txt', '2 KB', 'ana', 'hoje, 14:10'])
+    assert.notEqual(a.sig, attachLine({ name: 'r.txt', size: 2049, at: '2026-12-12T14:10:00', by: 'a1', byName: 'ana' }, now).sig)
+    assert.equal(attachLine({ name: 'x', size: 1, at: '2026-12-12T14:10:00' }, now).who, '', 'a file put there by hand has no author')
+  })
+
+  test('the head counts, and a refusal says its sentence after what went in', () => {
+    assert.equal(attachHead(1), '1 arquivo')
+    assert.equal(attachHead(3), '3 arquivos')
+    assert.equal(attachSummary(2, []), undefined)
+    assert.equal(attachSummary(1, ['.env: arquivo com nome de segredo.']), '1 anexado. .env: arquivo com nome de segredo.')
+    assert.equal(attachSummary(0, ['a: x', 'b: y']), 'a: x b: y')
+  })
+})
+
+describe('the row and the event carry what the screen needs', () => {
+  test('an item with a block says so in its row, and an event of the attachments asks for a reading', () => {
+    const scene = new Scene('um\ndois')
+    assert.equal('block' in rowOf(scene.document(), 'p1')!, false)
+    const doc = scene.document()
+    const withBlock = { ...doc, plan: doc.plan.map((p) => (p.id === 'p1' ? { ...p, block: true as const } : p)) }
+    assert.equal(rowOf(withBlock, 'p1')!.block, true)
+    assert.equal(rowOf(withBlock, 'p2')!.block, undefined)
+    const later = { ...doc.summary, updated: new Date(Date.parse(doc.summary.updated) + 1000).toISOString() }
+    assert.equal(applyEvent(doc, { id: doc.summary.id, rev: doc.rev, summary: later, attachments: true }).reread, true)
+    assert.equal(applyEvent(doc, { id: doc.summary.id, rev: doc.rev, summary: doc.summary, attachments: true }).reread, false, 'an event that is not newer asks for nothing')
+  })
+})
+
+/** An editor that is only a text and a cursor; `made` counts the live ones. */
+function rig() {
+  const made: { ed: LiveEditor; options: EditorOptions; live: boolean }[] = []
+  const factory = (_parent: unknown, options: EditorOptions): Promise<LiveEditor> => {
+    let text = options.text
+    const entry = { options, live: true } as { ed: LiveEditor; options: EditorOptions; live: boolean }
+    entry.ed = {
+      text: () => text, cursor: () => text.length, insert: (at, t) => { text = text.slice(0, at) + t + text.slice(at) }, focus: () => undefined,
+      dispose: () => { entry.live = false },
+    }
+    ;(entry as { type?: (t: string) => void }).type = (t: string) => { text = t; options.onChange() }
+    made.push(entry)
+    return Promise.resolve(entry.ed)
+  }
+  const listeners: string[] = []
+  const container = { addEventListener: (t: string) => listeners.push(t), removeEventListener: () => undefined, replaceChildren: () => undefined } as unknown as HTMLElement
+  const saves: string[] = []
+  const slot = new EditorSlot()
+  const edit = (key: string, text: string, ends: string[] = []) => new Edit({
+    key, slot, factory: factory as never, container, host: container, text, say: () => undefined,
+    save: (t) => { saves.push(`${key}=${t}`); return Promise.resolve() }, onEnd: () => { ends.push(key) },
+  })
+  return { made, saves, slot, edit, live: () => made.filter((m) => m.live).length, type: (i: number, t: string) => (made[i] as unknown as { type(t: string): void }).type(t) }
+}
+
+describe('Edit and the slot: one live editor in the window', () => {
+  test('a second editor asks the first out: it is saved and closed before the new one is made', async () => {
+    const r = rig()
+    const ends: string[] = []
+    const one = r.edit('i1|p1', 'um', ends)
+    await one.started
+    assert.equal(r.live(), 1)
+    r.type(0, 'um, mudado')
+    const two = r.edit('i1|p2', 'dois', ends)
+    await two.started
+    assert.equal(r.live(), 1, 'one live editor')
+    assert.deepEqual(r.saves, ['i1|p1=um, mudado'])
+    assert.deepEqual(ends, ['i1|p1'])
+    assert.equal(r.slot.holder, 'i1|p2')
+  })
+
+  test('blur saves at once; text equal to what is saved asks for nothing; no timer is left after the save', async () => {
+    const r = rig()
+    const e = r.edit('i1|p1', 'um')
+    await e.started
+    await e.flush()
+    assert.deepEqual(r.saves, [], 'nothing changed, nothing asked')
+    r.type(0, 'novo')
+    await e.flush()
+    assert.deepEqual(r.saves, ['i1|p1=novo'])
+    await e.flush()
+    assert.equal(r.saves.length, 1, 'saved text is not saved again')
+    await e.finish()
+    assert.equal(r.live(), 0)
+    assert.equal(r.slot.live, 0)
+  })
+
+  test('typing saves by itself after the pause, and only once', async () => {
+    const r = rig()
+    const e = r.edit('i1|p1', 'um')
+    await e.started
+    r.type(0, 'a')
+    r.type(0, 'ab')
+    assert.deepEqual(r.saves, [])
+    await new Promise((res) => setTimeout(res, TYPING_MS + 200))
+    assert.deepEqual(r.saves, ['i1|p1=ab'])
+    await e.finish()
+  })
+})
