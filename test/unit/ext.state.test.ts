@@ -137,9 +137,9 @@ describe('chooseExtension', () => {
 })
 
 describe('the real catalog', () => {
-  test('no choice: everything listed is on, regency and efforts are off', () => {
+  test('no choice: everything listed is on, efforts, issues and regency are off', () => {
     const r = resolveExtensions(manifests, choices(), PRODUCT_EXTENSIONS)
-    assert.deepEqual([...r].filter(([, s]) => s.state !== 'on').map(([id, s]) => [id, s.state]).sort(), [['efforts', 'off'], ['regency', 'off']])
+    assert.deepEqual([...r].filter(([, s]) => s.state !== 'on').map(([id, s]) => [id, s.state]).sort(), [['efforts', 'off'], ['issues', 'off'], ['regency', 'off']])
   })
 
   test('the answer does not depend on the host: each one finds its extensions in it, whatever the order of the catalog', () => {
