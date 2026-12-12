@@ -69,7 +69,12 @@ test('boards one by one: the line offers it, answer and follow the suggestion, a
     await open()
     const pane = page.locator('[id^="dv-tabpanel"] .bd-pane').first()
     const one = async (): Promise<any> => (await snap(page, bid)).one
-    const until = (src: string, timeout = 15_000) => page.waitForFunction(([b, s]) => new Function('s', `return ${s}`)(window.__tether.ext.boards.board(b)), [bid, src] as const, { timeout })
+    const until = async (pred: (s: any) => boolean, timeout = 15_000): Promise<void> => {
+      const end = Date.now() + timeout
+      let last: any
+      while (Date.now() < end) { last = await snap(page, bid); if (last && pred(last)) return; await sleep(60) }
+      throw new Error(`timed out waiting for ${pred.toString()}; the pane says ${JSON.stringify(last?.one)} | ${last?.listRows ? '' : 'no list'}`)
+    }
     const stats = (): Promise<{ peeks: number; acts: number }> => page.evaluate(() => window.__tether.ext.boards.boardStats())
     const built = async (): Promise<number> => (await snap(page, bid)).viewBuilt
     const line = (): Promise<string> => pane.locator('.bd-lq:not([hidden])').innerText()
@@ -83,7 +88,7 @@ test('boards one by one: the line offers it, answer and follow the suggestion, a
     assert.deepEqual((await one()).waiting, [1, 2, 3, 4, 6, 7].map(id), 'who waits, in the list\'s order')
     assert.equal((await one()).holding, false, 'no timer at rest')
     await pane.locator('[data-act="oneon"]').click()
-    await until(`s.one.open === "${id(1)}" && s.one.asks > 0`)
+    await until((s) => s.one.open === "i_0000001" && s.one.asks > 0)
     assert.equal(await inField(1), true, 'the keyboard is in the field of the first')
     assert.match(await line(), /Faltam 6/)
     assert.equal((await stats()).peeks, 1, 'ONE issue was read: the one that opened')
@@ -94,7 +99,7 @@ test('boards one by one: the line offers it, answer and follow the suggestion, a
     // ---- 2. follow the suggestion: a real answer by the person, the next opens ----
     const b2 = await built()
     await page.keyboard.press('Enter')
-    await until(`s.one.open === "${id(2)}" && s.one.asks > 0`)
+    await until((s) => s.one.open === "i_0000002" && s.one.asks > 0)
     const q1 = await q(1, 'q3')
     assert.deepEqual([q1.state, q1.answer, q1.resolvedBy], ['resolved', 'verde', 'user'], 'the issue holds the answer, signed by the person')
     assert.equal(await inField(2), true, 'the keyboard is already in the next one')
@@ -106,12 +111,12 @@ test('boards one by one: the line offers it, answer and follow the suggestion, a
     // ---- 3. approve: held 5 s; undone it never reaches the issue ----
     const acts2 = (await stats()).acts
     await pane.locator('.bd-ra [data-act="atake"]').click()
-    await until(`s.one.holding === true && s.one.open === "${id(3)}"`)
+    await until((s) => s.one.holding === true && s.one.open === "i_0000003")
     assert.match(await foot(), /Aprovada: “a tela de entrada”\. Vai para a issue em 5 s/)
     assert.equal((await stats()).acts, acts2, 'nothing was sent yet')
     assert.equal((await d(2)).state, 'delivered', 'the issue did not hear of it')
     await pane.locator('[data-act="lundo"]').click()
-    await until(`s.one.open === "${id(2)}" && s.one.asks > 0 && s.one.holding === false`)
+    await until((s) => s.one.open === "i_0000002" && s.one.asks > 0 && s.one.holding === false)
     assert.match(await line(), /Faltam 5/, 'the count came back with it')
     assert.equal(await inField(2), true)
     await sleep(6500)
@@ -119,19 +124,19 @@ test('boards one by one: the line offers it, answer and follow the suggestion, a
     assert.equal((await stats()).acts, acts2)
     // approved for good: sent after the time, and the note says it cannot be undone
     await pane.locator('.bd-ra [data-act="atake"]').click()
-    await until(`s.one.holding === true`)
-    await until(`s.one.holding === false && /não dá para desfazer/.test(s.one.note || "")`, 12_000)
+    await until((s) => s.one.holding === true)
+    await until((s) => s.one.holding === false && /não dá para desfazer/.test(s.one.note || ""), 12_000)
     assert.equal((await d(2)).state, 'approved')
     assert.equal(await pane.locator('.bd-ln [data-act="lundo"]:not([hidden])').count(), 0, 'no way back is offered for what the issue cannot undo')
     assert.equal((await stats()).acts, acts2 + 1)
 
     // ---- 4. two requests in one issue: one after the other, one issue in the count ----
-    await until(`s.one.open === "${id(3)}" && s.one.asks === 2`)
+    await until((s) => s.one.open === "i_0000003" && s.one.asks === 2)
     assert.match(await pane.locator('.bd-ra').innerText(), /pergunta 1 de 2:\s*Qual o prazo\?/)
     assert.match(await line(), /Faltam 4/, 'the count is of issues')
     await pane.locator('.bd-ra [data-act="aopt"][data-v="hoje"]').click()
     await page.keyboard.press('Enter')
-    await until(`s.one.open === "${id(3)}"`)
+    await until((s) => s.one.open === "i_0000003")
     await pane.locator('.bd-ra', { hasText: 'pergunta 2 de 2' }).waitFor()
     assert.match(await pane.locator('.bd-ra').innerText(), /Quem assina\?/)
     assert.match(await line(), /Faltam 4/, 'still the same issue')
@@ -139,7 +144,7 @@ test('boards one by one: the line offers it, answer and follow the suggestion, a
     await page.keyboard.type('Maria')
     assert.match(await pane.locator('.bd-ra [data-act="atake"]').innerText(), /Responder/)
     await page.keyboard.press('Enter')
-    await until(`s.one.open === "${id(4)}" && s.one.asks > 0`)
+    await until((s) => s.one.open === "i_0000004" && s.one.asks > 0)
     assert.deepEqual([(await q(3, 'q3')).answer, (await q(3, 'q4')).answer], ['hoje', 'Maria'])
     assert.match(await line(), /Faltam 3/)
 
@@ -151,31 +156,31 @@ test('boards one by one: the line offers it, answer and follow the suggestion, a
     assert.equal((await one()).holding, false)
     await page.keyboard.type('falta o rodapé')
     await pane.locator('.bd-ra [data-act="aback"]').click()
-    await until(`s.one.holding === true && s.one.open === "${id(6)}"`)
+    await until((s) => s.one.holding === true && s.one.open === "i_0000006")
     assert.match(await foot(), /Devolvida: “a lâmpada nova”/)
 
     // ---- 6. skip, Esc, resume ----
     const six = (await read(6)).summary
     await pane.locator('.bd-ra [data-act="askip"]').click()
-    await until(`s.one.skip.includes("${id(6)}") && s.one.open === "${id(7)}" && s.one.asks > 0`)
+    await until((s) => s.one.skip.includes("i_0000006") && s.one.open === "i_0000007" && s.one.asks > 0)
     const sixAfter = (await read(6)).summary
     assert.deepEqual([sixAfter.stage, sixAfter.updated], [six.stage, six.updated], 'skipping touched nothing in the issue')
     await page.keyboard.press('Escape')
-    await until(`s.one.on === false && s.one.open === undefined`)
+    await until((s) => s.one.on === false && s.one.open === undefined)
     assert.equal(await pane.locator('.bd-ra').count(), 0, 'Esc closed the panel')
     assert.match(await line(), /esperam você|espera você/)
-    await until(`s.one.holding === false`, 12_000)
+    await until((s) => s.one.holding === false, 12_000)
     assert.equal((await d(4)).state, 'returned', 'the held return was sent')
     assert.equal((await d(4)).note, 'falta o rodapé')
     assert.equal(await stageNow(page, id(4)), 'doing', 'the return put the issue back to doing: the issue\'s own rule for the person\'s act')
     await pane.locator('[data-act="oneon"]').click()
-    await until(`s.one.open === "${id(7)}" && s.one.asks > 0`)
+    await until((s) => s.one.open === "i_0000007" && s.one.asks > 0)
     assert.match(await line(), /Falta 1/, 'goes on from where it stopped: the skipped one is not offered again yet')
     assert.deepEqual((await one()).skip, [id(6)])
 
     // ---- 7. the end; closing the pane with an approval held sends it ----
     await pane.locator('.bd-ra [data-act="atake"]').click()
-    await until(`s.one.on === false && s.one.end === true`)
+    await until((s) => s.one.on === false && s.one.end === true)
     assert.match(await line(), /resolvidas, 1 pulada/)
     assert.match(await line(), /Voltar à pulada/)
     assert.equal(await pane.locator('.bd-ra').count(), 0)
@@ -188,29 +193,29 @@ test('boards one by one: the line offers it, answer and follow the suggestion, a
     await page.waitForFunction(async n => (await window.tether.request({ t: 'ext-request', ext: 'issues', name: 'read', args: { issue: n } })).result.deliverables[0].state === 'approved', id(7), { timeout: 8_000 })
     assert.equal((await d(7)).state, 'approved', 'the pane closed with the approval held: it was sent, not lost')
     await open()
-    await until(`s.one.on === false && s.one.waiting.length === 1`)
+    await until((s) => s.one.on === false && s.one.waiting.length === 1)
     assert.match(await line(), /1 espera você/)
     assert.equal((await one()).holding, false)
 
     // ---- 8. R answers one row outside the pass; Desfazer opens the question again ----
     await pane.locator(`.bd-lr[data-key="${id(6)}"] .bd-lt`).focus()
     await page.keyboard.press('r')
-    await until(`s.one.open === "${id(6)}" && s.one.asks > 0 && s.one.on === false`)
+    await until((s) => s.one.open === "i_0000006" && s.one.asks > 0 && s.one.on === false)
     assert.equal(await pane.locator('.bd-ra [data-act="askip"]').count(), 0, 'outside the pass there is no "Pular"')
     assert.equal(await pane.locator('.bd-ra [data-act="aoff"]').count(), 1)
     assert.equal(await inField(6), true)
     await page.keyboard.type('P80')
     await page.keyboard.press('Enter')
-    await until(`s.one.open === undefined && s.one.waiting.length === 0`)
+    await until((s) => s.one.open === undefined && s.one.waiting.length === 0)
     const lixa = await q(6, 'q3')
     assert.deepEqual([lixa.state, lixa.answer, lixa.resolvedBy], ['resolved', 'P80', 'user'])
     assert.equal(await pane.locator('.bd-ra').count(), 0)
     assert.match(await foot(), /Respondida: “P80”/)
     await pane.locator('[data-act="lundo"]').click()
-    await until(`s.one.waiting.length === 1 && s.one.open === "${id(6)}"`)
+    await until((s) => s.one.waiting.length === 1 && s.one.open === "i_0000006")
     assert.equal((await q(6, 'q3')).state, 'open', 'undoing an answer is a real act: the question is open again in the issue')
     await page.keyboard.press('Escape')
-    await until(`s.one.open === undefined`)
+    await until((s) => s.one.open === undefined)
 
     // ---- 9. nothing else changed an issue ----
     const o5 = (await read(5)).summary
