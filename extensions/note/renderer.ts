@@ -214,7 +214,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     const panel = ui.panes.open(options, { ...(opts.side ? { target: { level: 'pane', placement: 'right' } as Target } : {}), ...(reference ? { reference } : {}) })
     ui.layout.scheduleSave()
     if (opts.position) notes.get(panel.id)?.reveal(opts.position)
-    if (!opts.quiet) requestAnimationFrame(() => ui.panes.focus(panel.id))
+    // Seen, not only focused: the tab's board opens if it was collapsed, and its pad or desk comes forward.
+    if (!opts.quiet) ui.panes.reveal(panel.id)
   }
 
   /** "Salvar nota como…": the OS save dialog; the note moves to the chosen file (the old one stays as it was). */
@@ -365,7 +366,6 @@ export function activate(ui: TetherUi): IDisposable[] {
     openInBrowser: path => openInBrowser(path),
     activate: panel => { const p = ui.panes.find(panel.id); if (p && !p.api.isGroupActive) p.api.setActive() },
     onTabMenu: (id, x, y) => ui.panes.showTabMenu(id, x, y),
-    peek: id => ui.panes.peekPane(id, { lendVisible: true }),
     onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? barMenuRows(own, ui.panes.tabMenuEntries(id)), opener, { menu: 'html-preview', label: 'Prévia HTML', strip: false, preset: true }),
   }
 
@@ -381,7 +381,6 @@ export function activate(ui: TetherUi): IDisposable[] {
     viewSource: (panel, path) => openPreviewSource(panel.id, path),
     activate: panel => { const p = ui.panes.find(panel.id); if (p && !p.api.isGroupActive) p.api.setActive() },
     onTabMenu: (id, x, y) => ui.panes.showTabMenu(id, x, y),
-    peek: id => ui.panes.peekPane(id, { lendVisible: true }),
     onBarMenu: (id, x, y, opener, own, rows) => ui.menus.context(x, y, rows ?? barMenuRows(own, ui.panes.tabMenuEntries(id)), opener, { menu: 'image-preview', label: 'Prévia de imagem', strip: false, preset: true }),
   }
 

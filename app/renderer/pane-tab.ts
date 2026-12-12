@@ -13,7 +13,7 @@ import { letterOf } from './agent-identity-rules.ts'
 import { hueOf } from './agent-hue.ts'
 import { icon, ICON_NAMES, setIcon, type IconName } from './icons.ts'
 import { STATUS_LABEL, unsafeBadge } from './panel.ts'
-import { type PaneTabFacts, type PaneTabPane, type PaneTabStatus, renamed, TabLife, type TabPlan, type TabPlanMark, type TabType } from './pane-tab-rules.ts'
+import { middleClosesTab, type PaneTabFacts, type PaneTabPane, type PaneTabStatus, renamed, TabLife, type TabPlan, type TabPlanMark, type TabType } from './pane-tab-rules.ts'
 import { countLabel } from './seal-rules.ts'
 import { NO_SUSPEND_TIP, SUSPENDED_TIP } from './suspend.ts'
 import { mountTabEmblem, setTabLetter } from './tab-emblems.ts'
@@ -27,6 +27,8 @@ export interface PaneTabHost {
   /** The × of a type that declares none. */
   close(id: string): void
   showMenu(id: string, x: number, y: number): void
+  /** Runs the tab menu's own "Fechar" (same confirmations, same destination). */
+  closeFromMenu(id: string): void
   /** A click on the attention's seal. */
   activateSeals(id: string): void
 }
@@ -156,6 +158,13 @@ export class PaneTab implements ITabRenderer {
     this.element.addEventListener('contextmenu', ev => {
       ev.preventDefault(); ev.stopPropagation()
       if (this.id !== undefined) host.showMenu(this.id, ev.clientX, ev.clientY)
+    })
+    // The middle button closes the tab as the menu's "Fechar" does; pressing it must not start the browser's autoscroll.
+    this.element.addEventListener('mousedown', ev => { if (middleClosesTab(ev.button, true)) ev.preventDefault() })
+    this.element.addEventListener('auxclick', ev => {
+      if (!middleClosesTab(ev.button, true) || this.id === undefined) return
+      ev.preventDefault(); ev.stopPropagation()
+      host.closeFromMenu(this.id)
     })
     this.closeButton.className = 'close'
     this.closeButton.append(icon('x'))

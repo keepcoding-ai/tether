@@ -573,7 +573,7 @@ export class NotePanel implements IContentRenderer {
       onScroll: () => { this.scheduleView(); this.scrolled() },
       onFocus: () => this.focusChanged(true),
       onBlur: () => this.focusChanged(false),
-      links: noteMdLinks({ path: () => this.path, host: () => this.editorHost }),
+      links: noteMdLinks({ path: () => this.path, host: () => this.editorHost, id: () => this.id }),
       codeTokens: (lang, code) => {
         if (!languageIdFor(lang)) return null
         applySchemeTheme(this.host.getScheme())
