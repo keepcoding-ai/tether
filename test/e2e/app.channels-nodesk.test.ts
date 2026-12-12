@@ -1,8 +1,8 @@
 // E2E: a live agent with NO guia ("Sem mesa") as a member of a channel. A tetherd in this process on a private home and pipe, the real
 // channels daemon side, two fake `claude` agents (test/fixtures/channels/agent.cjs, no LLM), the real app on the same pipe, hidden window.
 // Nothing touches the person's tether. It proves:
-//   1. "Juntar agente…" lists the agents with no guia under "Sem mesa", marked "sem mesa" (capture semmesa-juntar.png);
-//   2. joining one works: it shows in the member list, and a plain click on its name opens the peek card (no "guia fechada" dialog);
+//   1. "Juntar agente…" opens the members' box with every agent, the ones with no guia among them (capture semmesa-juntar.png);
+//   2. joining one works: it counts as a member, and a plain click on its name (in the conversation: the pane has no members column) opens the peek card (no "guia fechada" dialog);
 //   3. its menu has "Espiar" first and no "Ir para a guia";
 //   4. the Sessões panel spares it in the bulk close (hint) and the ✕ of its row asks first ("membro de 1 canal").
 // Run alone: node --test test/e2e/app.channels-nodesk.test.ts   (one E2E at a time: the build is remade)
@@ -126,16 +126,16 @@ test('channels: an agent with no guia joins a channel (picker "Sem mesa", name p
     const menuRows = async (): Promise<string[]> => (await page.locator('#ctx-menu li:not(.ctx-strip):not([data-row-id="menu.quick-actions"])').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim()).filter(t => t !== '')
     await page.evaluate(id => window.__tether.ext.channels.run('channels.open', { channel: id }), hz)
     await pane.waitFor()
-    await pane.locator('.ch-members').waitFor()
+    await pane.locator('.ch-sub button.ch-count', { hasText: '1 membro' }).waitFor()
+    assert.equal(await pane.locator('.ch-members').count(), 0, 'the pane has no members column')
 
-    // ---- 1. the picker lists the loose agents under "Sem mesa" ----
+    // ---- 1. the box lists every agent, the loose ones among them ----
     console.log('step 1')
     await pane.locator('.ch-bar .ch-join').click()
     await picker.waitFor()
-    assert.deepEqual(await page.locator('dialog.picker li.pk-group').allTextContents(), ['Sem mesa'])
+    assert.equal(await page.locator('dialog.picker li.pk-item').count(), 3, 'every agent is listed: the member and the two loose ones')
     const nRow = page.locator('dialog.picker li.pk-item', { hasText: 'solto' })
-    assert.match(await nRow.innerText(), /sem mesa/, 'the row says "sem mesa"')
-    assert.equal(await page.locator('dialog.picker li.pk-item').count(), 2, 'solto and ocioso, not the member')
+    assert.match(await page.locator('dialog.picker li.pk-item', { hasText: 'conferente' }).innerText(), /no canal/, 'the member is marked as in')
     const box = (await page.locator('dialog.picker').boundingBox())!
     await page.screenshot({ path: join(SHOTS, 'semmesa-juntar.png'), clip: { x: Math.max(0, box.x - 10), y: Math.max(0, box.y - 10), width: box.width + 20, height: box.height + 20 } })
 
@@ -144,17 +144,19 @@ test('channels: an agent with no guia joins a channel (picker "Sem mesa", name p
     await nRow.click() // a click marks in the many box
     await page.keyboard.press('Enter')
     await waitUntil(() => n in ch.store.get(hz)!.members, 10_000, 'n joined')
-    await pane.locator(`.ch-mrow[data-member="${n}"]`).waitFor()
-    assert.equal(await pane.locator(`.ch-mrow[data-member="${n}"] button.ch-agent`).getAttribute('title'), 'Sem mesa. Clique ou botão direito: espiar')
+    assert.ok((await ch.say(n, hz, { body: 'oi, estou sem mesa' })).ok)
+    const author = pane.locator(`.ch-msg .ch-author.ch-agent[data-agent="${n}"]`).first()
+    await author.waitFor()
+    assert.equal(await author.getAttribute('title'), 'Sem mesa. Clique ou botão direito: espiar')
 
     // ---- 3. the name peeks; the menu has "Espiar" and no "Ir para a guia" ----
     console.log('step 3')
-    await pane.locator(`.ch-mrow[data-member="${n}"] button.ch-agent`).click({ button: 'right' })
+    await author.click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     assert.deepEqual(await menuRows(), [nameN, 'Espiar Clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameN}`, 'Tornar dono', 'Calar', 'Ensurdecer', 'Tirar do canal'])
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
-    await pane.locator(`.ch-mrow[data-member="${n}"] button.ch-agent`).click()
+    await author.click()
     await page.waitForFunction(id => { const s = window.__tether.peekState(); return s.open && s.slotId === id }, n)
     assert.equal(await page.locator('dialog.ask[open]').count(), 0, 'no "guia fechada" dialog')
     assert.equal(await page.locator(`.tether-tab[data-slot="${n}"]`).count(), 0, 'peeking opens no guia')

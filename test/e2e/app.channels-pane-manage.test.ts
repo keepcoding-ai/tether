@@ -2,9 +2,9 @@
 // agents (test/fixtures/channels/agent.cjs, no LLM), the real app on the same pipe, hidden window. Nothing touches the person's tether.
 //   1. an empty channel shows "Ninguém no canal ainda." with a "Juntar agente" button, and the header has the same gesture;
 //   2. the header button opens the agent picker of THIS channel; picking joins the agent and the empty state goes;
-//   3. the column has no "+"; the "⋯" opens the tab's menu; a closed channel has no join button nor empty state, a common one has
+//   3. the pane has no column nor "+"; the "⋯" opens the tab's menu; a closed channel has no join button nor empty state, a common one has
 //      "Reabrir canal" as its accent and a desk one has no accent;
-//   4. the member's row has "calar" / "devolver a voz" and "tirar do canal": both ask first (the commands' dialogs), unmute acts at once.
+//   4. the member's gestures (its name in the conversation, the box of the count): "calar" and "devolver a voz" act at once, "tirar do canal" asks first.
 // Run alone: node --test test/e2e/app.channels-pane-manage.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -198,14 +198,12 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await page.keyboard.press('Enter')
     await waitUntil(() => a in members(hz), 10_000, 'a joined by the header button')
     await pane(hz).locator('.ch-nobody').waitFor({ state: 'detached' })
-    // A member came: the box is on again and the "Membros" button is back (the column itself follows the width).
+    // A member came: the box is on again and there is no column nor "Membros" button (the count in the header opens the box).
     await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.composer?.enabled === true, hz)
     assert.equal((await view(hz))!.composer?.placeholder, 'Escreva para o canal…')
     assert.equal(await pane(hz).locator('.ch-composer-slot textarea').isDisabled(), false)
-    assert.equal((await view(hz))!.column.button, true)
-    // A narrow pane folds the members away: the person opens the column.
-    if (!(await pane(hz).locator('.ch-members').isVisible())) await pane(hz).locator('.ch-bar button[aria-label="Membros"]').click()
-    await pane(hz).locator(`.ch-mrow[data-member="${a}"]`).waitFor()
+    assert.equal((await view(hz))!.column.button, false, 'no column and no button: the count in the header opens the box')
+    await pane(hz).locator('.ch-sub button.ch-count', { hasText: '1 membro' }).waitFor()
     await page.screenshot({ path: join(SHOTS, 'canal-com-membro.png') })
 
     // With a member the accent carries its text in the wide composition and only the icon in the narrow one; the column has no "+".
@@ -225,7 +223,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     // The channel's heading is the menu's first line (the strip of pins above it is the core's, read as an empty row).
     const readRoot = await ctxRows(page, '#ctx-menu > li:not(.ctx-strip)')
     assert.match(readRoot.find(t => t !== '—') ?? '',/^# Dono: .+ · \d+ membros?/, `channel root: ${readRoot.join(' | ')}`)
-    assert.deepEqual(shape.root, ['Agente', 'Renomear canal…', 'Espiar', 'Mover…', 'Membros', 'Ir para o fim', 'Abrir enquete…', 'Pasta e link', 'Ajustes', 'Encerrar canal…', 'Fechar painel'], `more menu: ${JSON.stringify(shape)}`)
+    assert.deepEqual(shape.root, ['Agente', 'Renomear canal…', 'Espiar', 'Mover…', 'Membros…', 'Ir para o fim', 'Abrir enquete…', 'Pasta e link', 'Ajustes', 'Encerrar canal…', 'Fechar painel'], `more menu: ${JSON.stringify(shape)}`)
     assert.deepEqual(shape.subs, {
       Agente: ['Chamar agente…', 'Calar agente…', 'Tirar agente…', 'Dar canal…'],
       'Pasta e link': ['Copiar link do painel', 'Copiar link do canal'],
@@ -241,24 +239,17 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
 
-    // ---- 3. the member's row: mute (asks), unmute (at once), remove (asks) ----
+    // ---- 3. the member gestures (its name in the conversation, the box): mute (at once), unmute (at once), remove (asks) ----
     console.log('step 3')
-    // The hover icons (Calar, Tirar) belong to the wide composition (the narrow row has only the "⋯", G7): this step runs wide.
     await resize(1900, 760)
     await page.waitForFunction(id => (document.querySelector(`.ch-pane[data-channel="${id}"]`)?.clientWidth ?? 0) >= 560, hz)
-    await pane(hz).locator('.ch-members').waitFor()
-    const row = pane(hz).locator(`.ch-mrow[data-member="${a}"]`)
-    // The row's action bar: Calar and Tirar are pinned by default and the "⋯" is there; in the wide list they show without hover.
+    assert.equal(await pane(hz).locator('.ch-members').count(), 0, 'the app pane has no members column')
+    // The member speaks: its name in the conversation opens the member's menu (the count of members opens the box).
+    assert.ok((await ch.say(a, hz, { body: 'fala do A' })).ok)
+    const authorA = pane(hz).locator('.ch-msg:not(.mod) .ch-who button.ch-agent', { hasText: nameA }).first()
+    await authorA.waitFor()
     await page.mouse.move(2, 2)
-    assert.equal(await row.locator('.ch-mmore').isVisible(), true)
-    assert.equal(await row.locator('.ch-mmore').getAttribute('aria-haspopup'), 'menu')
-    assert.equal(await row.locator('[data-act="mute"]').isVisible(), true)
-    assert.equal(await row.locator('[data-act="remove"]').isVisible(), true)
-    assert.deepEqual((await view(hz))!.members.find(m => m.name === nameA)!.acts, ['mute', 'remove', 'more'])
-    await row.hover()
-    await pane(hz).screenshot({ path: join(SHOTS, 'g3-linha.png') })
-    // The menu of the member from the "⋯": who it is, then the rows of plan 2.6; Calar goes through its dialog.
-    await row.locator('.ch-mmore').click()
+    await authorA.click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     const memberLabels = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.trim()).filter(t => t !== '' && t !== 'Ações rápidas…' && !t.startsWith('Fixe ações'))
     // The way to the guia (with its hints) comes first, as in the menu of the name anywhere (app.channels-pane-peek.test.ts).
@@ -267,42 +258,45 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     // Calar acts at once: no dialog.
     await page.locator('#ctx-menu li', { hasText: /^Calar$/ }).click()
     await waitUntil(() => members(hz)[a]?.muted !== undefined, 10_000, 'a muted')
-    const unmute = row.locator('[data-act="unmute"]')
-    await unmute.waitFor()
-    assert.equal(await unmute.getAttribute('title'), `Devolver a voz ${nameA}`)
-    // The mute shows in the line of the conversation and in the chip of the row.
+    assert.equal(members(hz)[a]?.muted !== undefined, true)
+    // The mute shows in the line of the conversation.
     await pane(hz).locator('.ch-sys', { hasText: /calou|calad/i }).first().waitFor()
-    assert.equal((await view(hz))!.members.find(m => m.name === nameA)!.muted, true)
     // G4: with somebody muted the menu counts it and offers "Devolver a voz…" right after "Calar agente…".
     await pane(hz).locator('.ch-bar .ch-more').click()
     await page.waitForSelector('#ctx-menu li')
     const muted = await menuShape(page)
-    assert.deepEqual(muted.root.slice(0, 7), ['Agente', 'Renomear canal…', 'Espiar', 'Mover…', 'Membros', 'Ir para o fim', 'Abrir enquete…'])
+    assert.deepEqual(muted.root.slice(0, 7), ['Agente', 'Renomear canal…', 'Espiar', 'Mover…', 'Membros…', 'Ir para o fim', 'Abrir enquete…'])
     assert.deepEqual(muted.subs.Agente, ['Chamar agente…', 'Calar agente…', 'Devolver a voz…', 'Tirar agente…', 'Dar canal…'])
     await page.screenshot({ path: join(SHOTS, 'g4-menu.png') })
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
-    await unmute.click()
+    await authorA.click({ button: 'right' })
+    await page.locator('#ctx-menu li', { hasText: /^Devolver a voz$/ }).click()
     await waitUntil(() => members(hz)[a]?.muted === undefined, 10_000, 'a has the voice back')
     // "Falar com" puts the member in the box ("para …") and focuses it; no request goes out.
-    await row.locator('.ch-mmore').click()
+    await authorA.click({ button: 'right' })
     await page.locator('#ctx-menu li', { hasText: `Falar com ${nameA}` }).click()
     assert.equal((await view(hz))!.composer?.picked, nameA)
     assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'TEXTAREA')
-    await row.hover()
-    // Tirar acts at once too (no dialog) and the notice offers "Desfazer", which calls the member back.
-    await row.locator('[data-act="remove"]').click()
-    await waitUntil(() => !(a in members(hz)), 10_000, 'a removed')
+    // Tirar asks first (one member: its dialog) and the notice offers "Desfazer", which calls the member back.
+    const removeA = async (): Promise<void> => {
+      await run('channels.remove', { channel: hz })
+      await picker.waitFor()
+      await page.keyboard.type(nameA)
+      await page.keyboard.press('Space')
+      await page.keyboard.press('Enter')
+      await ask('channels.remove').waitFor()
+      await ask('channels.remove').locator('button.choice[data-choice="remove"]').click()
+      await waitUntil(() => !(a in members(hz)), 10_000, 'a removed')
+    }
+    await removeA()
     await page.waitForSelector('.ask-card .ask-action')
     await page.locator('.ask-card .ask-action', { hasText: 'Desfazer' }).click()
     await waitUntil(() => a in members(hz), 10_000, 'a back')
-    await row.locator('[data-act="remove"]').click()
-    await waitUntil(() => !(a in members(hz)), 10_000, 'a removed again')
+    await removeA()
     await pane(hz).locator('.ch-nobody').waitFor()
     // Back to nobody: the box goes off again (the whole way back).
     await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.composer?.enabled === false, hz)
-    // The row that held the focus is gone: the focus is on the accent "Juntar agente…".
-    await page.waitForFunction(() => document.activeElement?.classList.contains('ch-join') === true)
 
     // The channel's tab menu has the gesture, and closing (from the menus hook).
     await page.locator('.tether-tab[data-pane-type="channel"]', { hasText: '#horizontes' }).first().click({ button: 'right' })
@@ -356,7 +350,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     console.log('step 6')
     assert.ok((await ch.join(USER, hz, a)).ok)
     await run('channels.open', { channel: hz })
-    await pane(hz).locator(`.ch-mrow[data-member="${a}"]`).waitFor()
+    await pane(hz).locator('.ch-sub button.ch-count', { hasText: '1 membro' }).waitFor()
     // The desk holds three columns (the channel and the two agents): the window sizes put the channel's own pane above 560 px and at ~520.
     await resize(1900, 760)
     await page.waitForFunction(id => (document.querySelector(`.ch-pane[data-channel="${id}"]`)?.clientWidth ?? 0) >= 560, hz)
@@ -387,99 +381,25 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     assert.deepEqual((await view(vz))!.column, { shown: false, button: false })
     await pane(vz).screenshot({ path: join(SHOTS, 'g2-vazio-estreita.png') })
 
-    // ---- 8. the owner's row has only the "⋯"; a member that does not hear now is marked (G3) ----
+    // ---- 8. the owner of a desk's channel: taking him out keeps the dialog that says he gives up the channel (the box's Tirar) ----
     console.log('step 8')
     const s = await running('surdo')
     const mesa2 = await ch.desk.open('desk-2', { name: 'oficina', title: 'oficina', owner: a, panes: [a, s] })
     assert.ok(mesa2.ok)
     const of = mesa2.channel.id
     await run('channels.open', { channel: of })
-    await pane(of).locator(`.ch-mrow[data-member="${s}"]`).waitFor({ state: 'attached' })
     await resize(1900, 760)
-    await page.waitForFunction(id => (document.querySelector(`.ch-pane[data-channel="${id}"]`)?.clientWidth ?? 0) >= 560, of)
-    await pane(of).locator(`.ch-mrow[data-member="${s}"]`).waitFor()
-    const v8 = (await view(of))!
-    const owner = v8.members.find(m => m.role === 'dono')!
-    assert.deepEqual(owner.acts, ['mute', 'more'], 'the owner has Calar but no Tirar in the bar (taking him out keeps its dialog, in the menu)')
-    const deaf = v8.members.find(m => m.name.endsWith('surdo'))!
-    assert.equal(deaf.state, 'não ouve agora · falas em espera')
-    assert.equal(deaf.tone, 'wait')
-    assert.equal(deaf.hint, 'A guia deste agente está com você e ele não recebe falas por dentro. As falas ficam na fila até a guia ser dada a um agente.')
-    assert.equal(await pane(of).locator(`.ch-mrow[data-member="${s}"] .ch-state`).getAttribute('title'), deaf.hint)
-    // The owner's menu: the dialog of taking him out tells that he gives up the desk's channel.
-    await pane(of).locator(`.ch-mrow[data-member="${a}"] .ch-mmore`).click()
-    await page.locator('#ctx-menu li', { hasText: 'Tirar do canal' }).click()
+    await pane(of).locator('.ch-sub button.ch-count', { hasText: '2 membros' }).waitFor()
+    await run('channels.remove', { channel: of })
+    await picker.waitFor()
+    await page.keyboard.type(nameA)
+    await page.keyboard.press('Space')
+    await page.keyboard.press('Enter')
     await ask('channels.remove').waitFor()
     assert.match(await ask('channels.remove').innerText(), /Ele é o dono da mesa\. O canal segue com você até a mesa trocar de dono\./)
     await page.keyboard.press('Escape')
     await ask('channels.remove').waitFor({ state: 'detached' })
-    await pane(of).screenshot({ path: join(SHOTS, 'g3-nao-ouve.png') })
-
-    // ---- 9. G7: the narrow strip. Wide first (the picture that must not change), then ~520 px folded and open ----
-    console.log('step 9')
-    const wideView = (await view(of))!
-    assert.equal(wideView.foldBar.shown, false, 'the strip does not exist in the wide composition')
-    assert.equal(await pane(of).locator('.ch-fold').isVisible(), false)
-    assert.equal(await pane(of).locator('.ch-members').isVisible(), true, 'the wide column is still beside the conversation')
-    await pane(of).screenshot({ path: join(SHOTS, 'g7-larga.png') })
-    // The one that does not hear is also muted: the strip counts both.
-    assert.ok((await ch.mute(USER, of, s)).ok)
-    await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.fold.muted === 1, of)
-    await resize(1650, 760)
-    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"]`)?.classList.contains('narrow') === true, of)
-    await pane(of).locator('.ch-fold').waitFor()
-    const fold = pane(of).locator('.ch-fold')
-    // Folded: the column no longer covers the conversation; the strip counts, marks the muted and keeps a warning for the one that does not hear.
-    const f0 = (await view(of))!
-    assert.deepEqual(f0.fold, { count: 2, muted: 1, open: false })
-    assert.deepEqual(f0.foldBar, { shown: true, warn: 1 })
-    assert.equal(f0.column.shown, false)
-    assert.equal(await fold.getAttribute('aria-expanded'), 'false')
-    assert.equal(await fold.getAttribute('aria-label'), '2 membros, 1 calado, 1 não ouve agora. Mostrar membros')
-    assert.equal(await fold.locator('.ch-fold-warn').isVisible(), true)
-    assert.equal(await fold.locator('.ch-fold-muted').isVisible(), true)
-    assert.ok(f0.scroll.client > 0, 'the conversation is visible')
-    // The header keeps the subtitle as a short second line (nothing is taken away, only moved).
-    assert.ok((await pane(of).locator('.ch-head').evaluate(e => e.clientHeight)) < 72, 'two-line header at most')
-    assert.equal(await pane(of).locator('.ch-sub').isVisible(), true)
-    await pane(of).screenshot({ path: join(SHOTS, 'g7-recolhida.png') })
-    // Open: the list comes down above the conversation (the strip button and the bar's "Membros" are the same toggle).
-    await fold.click()
-    await pane(of).locator(`.ch-mrow[data-member="${s}"]`).waitFor()
-    const f1 = (await view(of))!
-    assert.deepEqual(f1.fold, { count: 2, muted: 1, open: true })
-    assert.equal(await fold.getAttribute('aria-expanded'), 'true')
-    assert.ok(f1.scroll.client > 0, 'the conversation is still visible with the list down')
-    assert.equal(await pane(of).locator('.ch-composer-slot textarea').isVisible(), true, 'the speaking box stays at the foot')
-    const listBox = (await pane(of).locator('.ch-members').boundingBox())!
-    const convBox = (await pane(of).locator('.ch-conv').boundingBox())!
-    assert.ok(listBox.y + listBox.height <= convBox.y + 1, 'the list is above the conversation, not over it')
-    const paneBox = (await pane(of).boundingBox())!
-    assert.ok(listBox.height <= paneBox.height * 0.4 + 2, 'at most 40% of the pane')
-    // One line per member, one action ("⋯"); the member that does not hear carries its mark on the row.
-    const deafRow = pane(of).locator(`.ch-mrow[data-member="${s}"]`)
-    assert.ok((await deafRow.boundingBox())!.height < 36, 'one-line row')
-    await page.mouse.move(2, 2)
-    assert.equal(await deafRow.locator('.ch-mbar [data-id="channels.mute"]').isVisible(), false, 'compact list: the pins wait for hover or focus')
-    await deafRow.hover()
-    assert.equal(await deafRow.locator('.ch-mbar [data-id="channels.mute"]').isVisible(), true, 'compact list: the pins show on hover')
-    assert.equal(await deafRow.locator('.ch-mmore').isVisible(), true)
-    assert.equal(await deafRow.locator('.ch-dot').getAttribute('data-tone'), 'wait')
-    assert.equal(await deafRow.locator('.ch-dot').getAttribute('title'), deaf.hint)
-    assert.equal(await deafRow.locator('.ch-dot').getAttribute('aria-label'), 'não ouve agora · falas em espera')
-    await pane(of).screenshot({ path: join(SHOTS, 'g7-aberta.png') })
-    // The "⋯" of the row still opens the member's menu; the strip folds again.
-    await deafRow.locator('.ch-mmore').click()
-    await page.waitForSelector('#ctx-menu li')
-    await page.keyboard.press('Escape')
-    await page.waitForSelector('#ctx-menu li', { state: 'detached' })
-    await fold.click()
-    await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.fold.open === false, of)
-    // An empty channel has no strip (the plan: nobody here, nothing to fold).
-    await run('channels.open', { channel: vz })
-    await pane(vz).locator('.ch-nobody').waitFor()
-    assert.equal((await view(vz))!.foldBar.shown, false)
-    assert.equal(await pane(vz).locator('.ch-fold').isVisible(), false)
+    await pane(of).screenshot({ path: join(SHOTS, 'g3-dono-tirar.png') })
 
     // ---- 10. a channel inside a pad: the frame's "⋯" has the channel's rows and the pad's rows in one submenu named for it ----
     console.log('step 10')

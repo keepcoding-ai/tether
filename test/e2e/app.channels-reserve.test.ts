@@ -2,7 +2,7 @@
 // pipe, two fake `claude` agents (test/fixtures/channels/agent.cjs, no LLM), the real app on the same pipe, hidden window.
 //   1. the bar has "Conversa reservada"; it opens the choice of who hears, nobody ticked;
 //   2. ticking one agent and "Iniciar" starts it: the band in the header and over the box say who hears, the lock stays but is disabled, and
-//      the one left out wears "surdo";
+//      the one left out is not among who hears (the pane lists no members: the count in the header opens their box);
 //   3. a speech said meanwhile wears the discreet mark "reservada";
 //   4. "Encerrar" ends it: both bands go and the lock is enabled again.
 // Run alone: node --test --test-concurrency=1 test/e2e/app.channels-reserve.test.ts   (the build is remade)
@@ -113,7 +113,7 @@ test('channel pane: start a reserved conversation, its bands and mark, and end i
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1900, 760) })
     await page.evaluate(id => window.__tether.ext.channels.run('channels.open', { channel: id }), hz)
     await pane.waitFor()
-    await pane.locator(`.ch-mrow[data-member="${b}"]`).waitFor()
+    await pane.locator('.ch-sub button.ch-count', { hasText: '2 membros' }).waitFor()
 
     // 1. the button, and the choice with nobody ticked.
     const btn = pane.locator('.ch-head .ch-reserve-btn')
@@ -126,7 +126,7 @@ test('channel pane: start a reserved conversation, its bands and mark, and end i
     await box.locator(`input.ch-rb-tick[value="${a}"]`).check()
     await box.locator('.ch-rb-start').click()
 
-    // 2. it lasts: the bands, the button gone, the one left out wears "surdo".
+    // 2. it lasts: the bands, the button gone, the one left out hears nothing.
     await waitUntil(() => ch.store.get(hz)!.reserved?.heard.join() === a, 10_000, 'reserved with a')
     const band = pane.locator('.ch-head .ch-reserve-band')
     await band.waitFor({ state: 'visible' })
@@ -135,10 +135,8 @@ test('channel pane: start a reserved conversation, its bands and mark, and end i
     await sayBand.waitFor({ state: 'visible' })
     await pane.locator('.ch-head .ch-reserve-btn:disabled').waitFor({ state: 'visible' })
     await box.waitFor({ state: 'detached' })
-    const rowB = pane.locator(`.ch-mrow[data-member="${b}"]`)
-    await rowB.locator('.ch-deaf-chip').first().waitFor({ state: 'attached' })
-    assert.equal(await rowB.locator('.ch-deaf-chip:visible').innerText(), 'surdo')
-    assert.equal(await pane.locator(`.ch-mrow[data-member="${a}"] .ch-deaf-chip`).count(), 0)
+    assert.deepEqual(ch.store.get(hz)!.reserved?.heard, [a], 'the one left out (b) is not among who hears')
+    assert.equal(ch.store.get(hz)!.members[b]?.deafened, undefined, 'left out only by the reserve, not deafened on its own')
 
     // 3. a speech said meanwhile wears the mark.
     const field = pane.locator('.ch-field')
@@ -155,7 +153,7 @@ test('channel pane: start a reserved conversation, its bands and mark, and end i
     await band.waitFor({ state: 'hidden' })
     await sayBand.waitFor({ state: 'hidden' })
     await pane.locator('.ch-head .ch-reserve-btn:enabled').waitFor({ state: 'visible' })
-    await rowB.locator('.ch-deaf-chip').first().waitFor({ state: 'detached' })
+    assert.equal(ch.store.get(hz)!.reserved, undefined, 'the one left out hears again')
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})

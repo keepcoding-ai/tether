@@ -358,22 +358,19 @@ test('channel pane: history, members, new lines, the place kept', { timeout: 420
     await waitView('the next line is for everyone', x => x.rows.some(r => r.text === 'de novo, sem escolher'))
     assert.deepEqual((await lastSay()).to, [])
     await page.screenshot({ path: join(SHOTS_B, 'guia-caixa.png') })
-    // ---- 7. a member whose tab wears an emblem shows its chip in the members column (on the next redraw) ----
+    // ---- 7. a member whose tab wears an emblem shows its chip beside its name in the conversation (the pane has no members column) ----
     console.log('step 7')
-    assert.ok((await view())!.members.every(m => m.emblem === ''), 'no emblem before the person puts one')
     await page.evaluate(i => window.__tether.openSlot(i), a)
     await page.waitForFunction(p => window.__tether.panelIds().includes(p), a)
     // An agent's emblem lives in its slot (set-slot-identity), not in its tab's params.
     assert.equal(await page.evaluate(([p, e]) => window.tether.request({ t: 'set-slot-identity', slotId: p!, emblem: e! }).then(x => x.t), [a, 'b-deploy'] as const), 'ok')
-    assert.ok((await ch.say(a, id, { body: 'com emblema' })).ok) // a line redraws the members list
-    await waitView('the member wearing an emblem shows its chip', x => x.members.find(m => m.name === nameA)?.emblem === 'Deploy')
-    assert.equal((await view())!.members.find(m => m.name === nameB)!.emblem, '', 'the member without emblem stays as it was')
+    assert.ok((await ch.say(a, id, { body: 'com emblema' })).ok) // the line is drawn with its author's mark
     await page.evaluate(p => window.__tether.activate(p), paneId) // opening the member's tab took the front
-    await page.waitForSelector(`.ch-pane[data-channel="${id}"] .ch-mrow[data-member="${a}"] .ch-emblem`)
-    const chip = page.locator(`.ch-pane[data-channel="${id}"] .ch-mrow[data-member="${a}"] .ch-l1 > .ch-emblem`)
+    const chip = page.locator(`.ch-pane[data-channel="${id}"] .ch-msg:not(.mod)`, { hasText: 'com emblema' }).locator('.ch-who .ch-emblem')
+    await chip.waitFor()
     assert.equal(await chip.count(), 1)
     assert.equal(await chip.getAttribute('title'), 'Deploy')
-    assert.equal(await page.locator(`.ch-pane[data-channel="${id}"] .ch-mrow:not([data-member]) .ch-emblem`).count(), 0, 'the moderator row has none')
+    assert.equal(await page.locator(`.ch-pane[data-channel="${id}"] .ch-msg.mod .ch-who .ch-emblem`).count(), 0, 'the person\'s lines have none')
     await page.screenshot({ path: join(SHOTS_B, 'guia-emblema.png') })
     assert.equal(await page.evaluate(p => window.tether.request({ t: 'set-slot-identity', slotId: p, emblem: null }).then(x => x.t), a), 'ok')
     // Closed: the box is gone, the closed notice is there.
