@@ -195,3 +195,7 @@
 @media (prefers-reduced-motion: reduce) {
   .md-editor .cm-line.md-flash { animation: none; background-color: var(--md-flash-bg); }
 }
+
+/* fitContent: the editor grows with its text; the page around it scrolls (no minimap in this mode). */
+.md-editor.md-fit, .md-editor.md-fit .cm-editor { height: auto; }
+.md-editor.md-fit .cm-scroller { overflow-y: visible; }
