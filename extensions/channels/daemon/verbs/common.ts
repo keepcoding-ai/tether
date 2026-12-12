@@ -179,7 +179,7 @@ const REFUSALS: Record<Refusal, string> = {
   limit: 'a fala já tem reações demais (3 por membro, 12 diferentes no total)',
   'slow-down': 'reações demais em pouco tempo; espere um minuto',
   'unknown-poll': 'não há enquete com esse número no canal',
-  'too-long': 'texto longo demais (pergunta até 300 caracteres, opção até 60, motivo até 140)',
+  'too-long': 'texto longo demais (pergunta até 2000 caracteres, opção até 300, motivo até 1000)',
   'vote-first': 'você deve voto numa enquete aberta deste canal: vote antes de abrir outra',
   'nobody-called': 'a enquete não chamaria ninguém (quem abre não vota)',
   'poll-closed': 'a enquete já fechou',

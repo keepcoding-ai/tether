@@ -12,8 +12,8 @@ export const pollVerb: VerbDef = {
     type: 'object',
     properties: {
       canal: CANAL_PROP,
-      question: { type: 'string', description: 'The question, up to 300 characters.' },
-      options: { type: 'array', items: { type: 'string' }, description: '2 to 6 options of up to 60 characters; none: ok / não ok.' },
+      question: { type: 'string', description: 'The question, up to 2000 characters.' },
+      options: { type: 'array', items: { type: 'string' }, description: '2 to 6 options of up to 300 characters; none: ok / não ok.' },
       to: { type: 'array', items: { type: 'string' }, description: 'Who is called: member names or ids, `usuário` for the person.' },
       timeout: { type: 'string', description: 'The deadline from now: 90s, 10m, 1h (1m to 24h). Default 10m.' },
     },
