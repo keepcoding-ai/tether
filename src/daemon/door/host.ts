@@ -17,7 +17,7 @@ import { ObjectService } from './objects.ts'
 import { SlotKeys } from './slot-key.ts'
 import { SlotsService } from './slots.ts'
 import { SuspendWaker } from './suspend.ts'
-import { ENV_SLOT_KEY, type DeliveryClaim, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
+import { ENV_SLOT_KEY, type DeliveryClaim, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorPerson, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
 import { VerbRegistry } from './verbs.ts'
 import { AskQueue, ASK_OWNER } from '../ask.ts'
 
@@ -242,7 +242,10 @@ export class DoorHost implements DoorSeams {
     const objects: DoorObjects = this.objects.apiFor(ext, own)
     const requests: DoorRequests = this.extRequests.requestsFor(ext, own)
     const events: DoorEvents = this.extRequests.eventsFor(ext, own)
-    return { slots, desks, verbs, delivery, attention, objects, requests, events }
+    const person: DoorPerson = {
+      ask: (slotId, question) => this.ask ? this.ask.ask(slotId, question) : Promise.reject(new DoorError('bad-request', 'the person cannot be asked from here')),
+    }
+    return { slots, desks, verbs, delivery, attention, objects, requests, events, person }
   }
 
   /** Logs through tetherd's log (for the services the next slices add). */

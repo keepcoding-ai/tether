@@ -149,7 +149,12 @@ export function activate(api: TetherDaemon): IDisposable[] {
   const log = (msg: string): void => api.log(`computer: ${msg}`)
   const http = new McpHttpHost({ name: MCP_SERVER_NAME, log })
   let executor: ExecutorHost | undefined
-  const control = new ComputerControl({ nameOf: slotId => api.slots.get(slotId)?.name })
+  // The person's hands ask her leave through the core's corner card; a use window ends with the session it was used in.
+  const control = new ComputerControl({
+    nameOf: slotId => api.slots.get(slotId)?.name,
+    ask: (slotId, question) => api.person.ask(slotId, question),
+    sessionOf: slotId => sessions.current(slotId),
+  })
   const journal = new ComputerJournal({ home: api.home, io: api.io, log })
   // The sessions' counts reach the interface coalesced: one event per tick of the loop, whatever changed in it.
   let countsQueued = false
