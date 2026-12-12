@@ -89,6 +89,24 @@ describe('a question: answer in place', () => {
     chip.fire('click')
     assert.equal(r.input(qid(scene)).value, 'azul')
   })
+
+  test('a chip is selected only while the field text (trimmed) is its value; typing updates it', async () => {
+    const scene = busyScene()
+    const r = await setupActs(scene)
+    const id = qid(scene)
+    act(r.row(id), 'resolve').fire('click')
+    const pressed = (): (string | null)[] => r.field(id)!.querySelectorAll('.is-chip').map((c) => c.getAttribute('aria-pressed'))
+    assert.deepEqual(pressed(), ['false', 'false'], 'empty field: none selected')
+    r.field(id)!.querySelectorAll('.is-chip')[0]!.fire('click')
+    assert.deepEqual(pressed(), ['true', 'false'])
+    r.push(id, 'outra coisa')
+    r.input(id).fire('input')
+    assert.deepEqual(pressed(), ['false', 'false'], 'typed another answer: none stays selected')
+    r.push(id, '  a de 2024 ')
+    r.input(id).fire('input')
+    assert.deepEqual(pressed(), ['false', 'true'])
+    assert.equal(r.field(id)!.querySelectorAll('.is-chip')[1]!.classList.contains('on'), true)
+  })
 })
 
 describe('a deliverable waiting: Aprovar and Devolver', () => {
@@ -554,7 +572,7 @@ describe('light form', () => {
     assert.deepEqual(acts(r.row('q3')), ['resolve'])
     assert.deepEqual(acts(r.row('d4')), ['approve', 'return'])
     assert.deepEqual(acts(r.row('y5')), ['mark'])
-    assert.deepEqual(r.el.querySelector('.is-secs')!.listening, { click: 1, contextmenu: 1, keydown: 1, focusin: 1, animationend: 1 }, 'still one listener per kind')
+    assert.deepEqual(r.el.querySelector('.is-secs')!.listening, { click: 1, contextmenu: 1, keydown: 1, input: 1, focusin: 1, animationend: 1 }, 'still one listener per kind')
   })
 })
 

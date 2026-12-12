@@ -54,6 +54,16 @@ export interface ActsHost {
 
 /** `d`: the newborn screen's own field (what the person wants); it belongs to the issue, not to an item. */
 type Kind = 'a' | 'r' | 'e' | 'n' | 'd'
+/** A chip is selected only while the field's text (trimmed) is its value. */
+function markChips(row: HTMLElement, text: string): void {
+  const t = text.trim()
+  for (const c of Array.from(row.querySelectorAll('.is-chip')) as HTMLElement[]) {
+    const on = (c.dataset.v ?? '').trim() === t
+    c.classList.toggle('on', on)
+    c.setAttribute('aria-pressed', String(on))
+  }
+}
+
 interface Field {
   key: string
   kind: Kind
@@ -395,7 +405,7 @@ export class Acts implements RowActs {
       const row = make('div', 'is-ch')
       for (const o of chips) { const c = button('is-chip', o); c.dataset.fa = 'chip'; c.dataset.fk = key; c.dataset.v = o; row.append(c) }
       if (sug && !chips.includes(sug)) { const c = button('is-chip', `Sugestão: ${sug}`); c.title = sug; c.dataset.fa = 'chip'; c.dataset.fk = key; c.dataset.v = sug; row.append(c) }
-      if (row.childNodes.length > 0) el.append(row)
+      if (row.childNodes.length > 0) { el.append(row); markChips(row, text) }
     }
     const bar = make('div', 'is-fb')
     const submit = button('is-ac pri', SUBMIT[kind])
@@ -449,7 +459,7 @@ export class Acts implements RowActs {
         case 'choose': void this.chooseBorn(f); break
         case 'dismiss': this.notes.delete(BORN); this.sections?.relayout(); break
         case 'cancel': this.close(key, true); break
-        case 'chip': f.input.value = fa.dataset.v ?? ''; f.input.focus(); break
+        case 'chip': f.input.value = fa.dataset.v ?? ''; this.syncChips(f); f.input.focus(); break
       }
       return true
     }
@@ -468,6 +478,18 @@ export class Acts implements RowActs {
       default: return false
     }
     return true
+  }
+
+  /** The list's one `input` listener: typing in an answer's field says which chip is still the field's text. */
+  input(e: Event): void {
+    const inField = up(e.target as HTMLElement, '[data-f]')
+    const f = inField ? this.fields.get(inField.dataset.f ?? '') : undefined
+    if (f) this.syncChips(f)
+  }
+
+  private syncChips(f: Field): void {
+    const row = f.el.querySelector('.is-ch') as HTMLElement | null
+    if (row) markChips(row, f.input.value)
   }
 
   /** Keys inside a field (Enter sends, Shift+Enter breaks the line, Esc cancels) and the menu key on a row. True: taken. */

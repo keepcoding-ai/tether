@@ -3,6 +3,7 @@
 // what an event names: the rows by id (sections.ts), the header when the summary was replaced. A tab out of sight marks itself
 // stale and does nothing; on show it applies what is pending once. No timers, no requests of its own: the document is the client's.
 import type { GroupPanelPartInitParameters } from 'dockview-core'
+import { icon } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { derivePlan, type PlanView } from '../plan-walk.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
@@ -126,6 +127,7 @@ export class IssuePane {
     this.sign.title = 'Descrição'
     this.sign.setAttribute('aria-label', 'Descrição da issue')
     this.sign.setAttribute('aria-expanded', 'false')
+    this.sign.append(icon('file-text'))
     this.sign.hidden = true
     const titleRow = make('div', 'is-title')
     titleRow.append(this.title, this.sign)

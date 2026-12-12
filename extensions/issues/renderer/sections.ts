@@ -27,6 +27,8 @@ export interface RowActs {
   click(e: Event): boolean
   /** A key; true when taken (the field's Enter and Esc, the menu key). */
   key(e: KeyboardEvent): boolean
+  /** Typing in a field. */
+  input(e: Event): void
   /** An open field or a note keeps its row in the page, even in a folded group. */
   pinned(id: string): boolean
   /** The new-item field is open: the section `yours` exists for it. */
@@ -142,6 +144,7 @@ export class Sections implements SectionsPort {
       ['click', (e) => { this.onClick(e) }],
       ['contextmenu', (e) => { this.onContext(e as MouseEvent) }],
       ['keydown', (e) => { this.onKey(e as KeyboardEvent) }],
+      ['input', (e) => { this.o.acts?.input(e) }],
       ['focusin', (e) => { const id = dataOf(e.target as HTMLElement, '[data-id]')?.id; if (id) this.stopAt(id) }],
       ['animationend', (e) => { const t = e.target as HTMLElement; if (t.classList.contains('hit')) { t.classList.remove('hit'); this.hit = undefined } }],
     ]

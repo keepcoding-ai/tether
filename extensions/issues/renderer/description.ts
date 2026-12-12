@@ -8,7 +8,7 @@ import type { ColorScheme } from '../../../app/shared/theme.ts'
 import type { MarkdownReader } from './issue-pane.ts'
 
 const schemeNow = (): ColorScheme => (getComputedStyle(document.documentElement).colorScheme.includes('light') ? 'light' : 'dark')
-const FIT_CSS = 'html,body{background:transparent!important;overflow:hidden}body{padding:0 2px 6px!important;min-height:0!important}'
+const FIT_CSS = 'html,body{background:transparent!important;overflow:hidden}body{padding:0 2px!important;min-height:0!important}#root>:first-child{margin-top:0!important}#root>:last-child{margin-bottom:0!important}'
 
 export function createMarkdownReader(): MarkdownReader {
   const frame = document.createElement('iframe')

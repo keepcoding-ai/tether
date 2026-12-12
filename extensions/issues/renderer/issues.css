@@ -25,6 +25,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-t { margin: 0; font-size: 16px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
 .is-head.light .is-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .is-pane .is-dsc { display: grid; place-items: center; width: 22px; height: 22px; margin-top: 1px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; flex: none; }
+.is-dsc .ph { width: 15px; height: 15px; }
 .is-dsc:hover, .is-dsc[aria-expanded="true"] { background: var(--bg-hover); color: var(--accent); }
 .is-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-width: 0; font-size: 13px; line-height: 1.5; }
 .is-props { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; min-width: 0; min-height: 25px; padding: 3px 10px; box-sizing: border-box; border-radius: 8px; background: color-mix(in srgb, var(--fg) 4%, transparent); color: var(--fg-dim); font-size: 12px; }
@@ -42,7 +43,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-wy::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--x-alert); flex: none; }
 .is-dim { color: var(--fg-dim); }
 .is-strip { margin: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-2); color: var(--fg-dim); }
-.is-desc { margin: 0; padding: 11px 14px 5px; border-bottom: 1px solid var(--border); }
+/* The text starts where the sections' content does (22 + the frame's 2 = the 24 of a section's body); the same padding above and below. */
+.is-desc { margin: 0; padding: 10px 22px; border-bottom: 1px solid var(--border); }
 .is-md { display: block; width: 100%; border: 0; background: transparent; }
 
 /* The sections: full-width rules between them; on a wide tab, what is only the person's goes to a column of its own. */
@@ -167,6 +169,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-ch, .is-fb { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .is-fb .is-ac { margin: 0; }
 .is-chip { max-width: 100%; padding: 2px 9px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-2); font-size: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.is-chip.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--bg-2)); }
 .is-chip:hover { background: var(--bg-hover); border-color: var(--accent); }
 .is-ne, .is-anote { display: flex; align-items: flex-start; gap: 8px; margin: 4px 0 0; padding: 4px 8px; border: 1px solid color-mix(in srgb, var(--warn) 60%, var(--border)); border-radius: 6px; background: var(--bg-2); font-size: 12.5px; }
 .is-anote { margin: 0; }

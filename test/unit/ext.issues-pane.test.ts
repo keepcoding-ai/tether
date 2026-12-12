@@ -184,7 +184,7 @@ describe('an event repaints only its row, in place', () => {
     for (let i = 1; i <= 6; i++) scene.item({ add: { section: 'yours', text: `item ${i}` } })
     const r = await setup(scene)
     const list = (r.pane.element as unknown as FNode).querySelector('.is-secs')!
-    assert.deepEqual(list.listening, { click: 1, contextmenu: 1, keydown: 1, focusin: 1, animationend: 1 })
+    assert.deepEqual(list.listening, { click: 1, contextmenu: 1, keydown: 1, input: 1, focusin: 1, animationend: 1 })
     for (const row of r.rows()) { assert.deepEqual(row.listening, {}); assert.deepEqual(row.querySelector('.is-lk')!.listening, {}); assert.ok(row.dataset.id) }
     r.row(yid(scene, 1)).querySelector('.is-lk')!.fire('click')
     assert.deepEqual(r.copied, [{ issue: ISSUE_ID, item: yid(scene, 1) }])
