@@ -24,7 +24,7 @@ import type { KeybindingsFileState } from '../shared/keybindings.ts'
 import { EMPTY_COMPONENT, EMPTY_TAB, EMPTY_TITLE, newEmptyPanelId, withEmpty, type EmptyOrigin } from '../shared/empty.ts'
 import { EmptyPanel, emptyTab, type EmptyHost, type EmptySnapshot } from './empty-panel.ts'
 import { type Choice, CHOICE_PREFIX, choiceOf, chooserItems, contributeChooser, PASTE_PREFIX, rememberProfile, SOURCE_PREFIX } from './chooser-rules.ts'
-import { CHOOSER_SCREENS, sourceItemOf } from './chooser-types.ts'
+import { CHOOSER_SCREENS, presentTypes, sourceItemOf } from './chooser-types.ts'
 import { dirName } from './chooser-detect.ts'
 import { createItemsOf } from './create-items.ts'
 import { Chooser, type ChooserHost, type ChooserSnapshot, type ChooserState } from './chooser.ts'
@@ -5596,6 +5596,7 @@ const chooserHost: ChooserHost = {
   pickFolder: initial => window.tether.pickFolder(initial),
   openProfiles: id => openProfiles(id),
   destinations: kind => chooserDestinations.get(kind),
+  types: () => presentTypes(scope => (chooserSources.get(scope as ChooserSourceScope)?.length ?? 0) > 0),
   sourceItems: () => [...chooserSources].flatMap(([scope, list]) => list.flatMap(src => {
     try { return src.items().map(i => sourceItemOf(scope, i)) } catch (err) { console.error(`chooser source ${scope}`, err); return [] }
   })),

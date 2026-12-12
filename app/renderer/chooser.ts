@@ -23,7 +23,7 @@ import { LEVELS } from './shortcuts.ts'
 import { UNSAFE_LABEL, UNSAFE_TOOLTIP } from './panel.ts'
 import type { ChooserDestination, ChooserDestinationOption, ChooserDestinations } from './ext-api.ts'
 import { folderSuffix } from '../shared/tether-folder.ts'
-import { ALL_TYPE, CHOOSER_TYPES, SOON_TEXT, chipOf, detectedChip, detectedItem, isSoon, labelOf, scopeItems, scopeOfDetected, setType, teachText, typeKey, typed, type ChooserScope, type TypeState } from './chooser-types.ts'
+import { ALL_TYPE, CHOOSER_TYPES, SOON_TEXT,  chipOf, detectedChip, detectedItem, isSoon, labelOf, scopeItems, scopeOfDetected, setType, teachText, typeKey, typed, type ChooserScope, type ChooserType, type TypeState } from './chooser-types.ts'
 
 const ICON_SET = new Set<string>(ICON_NAMES)
 const iconEl = (name: string): SVGSVGElement => icon((ICON_SET.has(name) ? name : 'question') as IconName)
@@ -45,6 +45,8 @@ export interface ChooserHost {
   openProfiles(id?: string): void
   /** The destination choices of an item kind (the note's "Nova nota"); none for the other items. */
   destinations?(kind: string): ChooserDestinations | undefined
+  /** The types of the rail now (the fixed ones, plus Issues while a source for it is registered), read when the chooser opens. Absent: the fixed ones. */
+  types?(): readonly ChooserType[]
   /** The rows the sources give the rail's types (the browser's tabs, the channels, the files, the screens), asked at each draw. */
   sourceItems?(): ChooserItem[]
 }
@@ -157,6 +159,8 @@ export class Chooser {
   private readonly fixedFolders = new Map<string, string>()
   /** The type on the rail and its live hint: one state, changed only through applyType (chooser-types.ts setType). */
   private type: TypeState
+  /** The types on this chooser's rail, fixed when it opens: a source registered or withdrawn later shows from the next opening. */
+  private readonly types: readonly ChooserType[]
   /** The cheat sheet ("?") takes the list's place while open. */
   private cheatOpen = false
   private readonly chip: HTMLElement
@@ -172,7 +176,9 @@ export class Chooser {
     this.opts = opts
     const { scope, ...given } = opts.state ?? {}
     this.state = { query: '', highlight: undefined, folder: opts.folder ?? '', touched: false, where: opts.where?.initial ?? { level: 'pane', placement: 'within' }, ...given }
-    this.type = setType(scope ?? 'all', 'key')
+    this.types = host.types?.() ?? CHOOSER_TYPES
+    // A type no longer present (its source was withdrawn while the state travelled between pane and popup) falls back to Tudo.
+    this.type = setType(scope && this.types.some(t => t.scope === scope) ? scope : 'all', 'key')
     const root = el('div', 'ch')
     root.tabIndex = -1
     root.dataset.mode = opts.mode
@@ -259,7 +265,7 @@ export class Chooser {
       return b
     }
     this.rail.append(railButton('all', ALL_TYPE.label, ALL_TYPE.icon, ''), el('div', 'ch-rsep'))
-    for (const t of CHOOSER_TYPES) this.rail.append(railButton(t.scope, t.label, t.icon, t.prefix))
+    for (const t of this.types) this.rail.append(railButton(t.scope, t.label, t.icon, t.prefix))
     this.rail.addEventListener('mousedown', ev => ev.preventDefault())
     this.rail.addEventListener('click', ev => {
       const b = (ev.target as HTMLElement).closest<HTMLElement>('.ch-rt')
@@ -309,7 +315,7 @@ export class Chooser {
         this.paintWhere()
       })
     }
-    const prefixes = el('span', 'lg', ...CHOOSER_TYPES.map(t => kbd(t.prefix)), el('span', 'lt', ' tipo'))
+    const prefixes = el('span', 'lg', ...this.types.map(t => kbd(t.prefix)), el('span', 'lt', ' tipo'))
     const hints = el('div', 'ch-hints', el('span', 'norm', kbd('↑'), kbd('↓')), prefixes, el('span', 'norm', kbd('1'), '–', kbd('9'), el('span', 'lt', ' seleciona')),
       el('span', 'norm', kbd('Tab'), el('span', 'lt', ' ajusta')), el('span', 'lg', 'colar', el('span', 'lt', ' caminho ou endereço')), el('span', 'norm', kbd('?'), el('span', 'lt', ' cola')),
       el('span', 'adj', kbd('↵'), el('span', 'lt', ' abre com ajuste')), el('span', 'adj', kbd('Esc'), el('span', 'lt', ' volta')))
@@ -406,7 +412,7 @@ export class Chooser {
   setState(state: Partial<ChooserState>): void {
     const { scope, ...rest } = state
     Object.assign(this.state, rest)
-    if (scope !== undefined) this.type = setType(scope, 'key')
+    if (scope !== undefined) this.type = setType(scope === 'all' || this.types.some(t => t.scope === scope) ? scope : 'all', 'key')
     this.query.value = this.state.query
     this.paintType()
     this.render()
@@ -453,7 +459,7 @@ export class Chooser {
     const text = teachText(this.type)
     this.teach.hidden = !text
     if (text) {
-      const t = this.type.teach ? CHOOSER_TYPES.find(c => c.scope === this.type.teach) : undefined
+      const t = this.type.teach ? this.types.find(c => c.scope === this.type.teach) : undefined
       this.teach.replaceChildren(iconEl('info'), el('span', undefined, 'Sem o mouse: digite ', kbd(t?.prefix ?? ''), ' no campo vazio e chega em ', el('b', undefined, labelOf(this.type.teach!)), '.'))
       this.teach.title = text
     } else this.teach.replaceChildren()
@@ -660,7 +666,7 @@ export class Chooser {
   private cheatSheet(): HTMLElement {
     const line = (keys: (Node | string)[], text: string): HTMLElement => el('div', 'ch-cheat-k', el('span', 'kk', ...keys), el('span', undefined, text))
     const types = el('div', 'ch-cheat-g')
-    for (const t of CHOOSER_TYPES) {
+    for (const t of this.types) {
       const b = button('ch-cheat-type'); b.dataset.scope = t.scope
       b.append(kbd(t.prefix), iconEl(t.icon), el('span', undefined, t.label))
       types.append(b)
@@ -984,7 +990,7 @@ export class Chooser {
     const inSearch = target === this.query || target === this.element || target === this.list
     // The type's keyboard doors: a prefix or "?" in the empty field, Backspace there, Ctrl+↑/↓.
     if (inSearch) {
-      const t = typeKey(this.type, ev, this.query.value === '')
+      const t = typeKey(this.type, ev, this.query.value === '', this.types)
       if (t) {
         ev.preventDefault(); ev.stopPropagation()
         if ('cheat' in t) this.toggleCheat(); else this.applyType(t.set, 'key')

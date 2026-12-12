@@ -6,7 +6,7 @@ import type { ChooserItem } from './chooser-rules.ts'
 import { baseName, dirName, type Detected } from './chooser-detect.ts'
 
 /** 'all' is "Tudo"; the rest are the types of the rail. */
-export type ChooserScope = 'all' | 'profile' | 'note' | 'web' | 'file' | 'channel' | 'screen'
+export type ChooserScope = 'all' | 'profile' | 'note' | 'web' | 'file' | 'channel' | 'screen' | 'issue'
 
 export interface ChooserType {
   scope: Exclude<ChooserScope, 'all'>
@@ -29,17 +29,32 @@ export const CHOOSER_TYPES: readonly ChooserType[] = [
   { scope: 'screen', prefix: ':', label: 'Telas', icon: 'gear-six', ready: true },
 ]
 
+/**
+ * The issue type: not on the fixed rail. It is present only while an extension has registered a source for it
+ * (TetherUi.chooser.source('issue', …)); see presentTypes.
+ */
+export const ISSUE_TYPE: ChooserType = { scope: 'issue', prefix: '!', label: 'Issues', icon: 'flag', ready: true }
+
+/**
+ * The types of the rail right now: the fixed ones, plus the issue type when `hasSource('issue')`. Read when a chooser
+ * opens (no timer, no scan): registering or withdrawing the source shows from the next opening.
+ */
+export function presentTypes(hasSource: (scope: ChooserType['scope']) => boolean): readonly ChooserType[] {
+  return hasSource(ISSUE_TYPE.scope) ? [...CHOOSER_TYPES, ISSUE_TYPE] : CHOOSER_TYPES
+}
+
 export const ALL_TYPE = { scope: 'all' as const, label: 'Tudo', icon: 'cards' }
 
 export const SOON_TEXT = 'em breve'
 
 /** The type a typed character picks, or undefined. */
-export function typeOfPrefix(ch: string): ChooserType | undefined {
-  return CHOOSER_TYPES.find(t => t.prefix === ch)
+export function typeOfPrefix(ch: string, types: readonly ChooserType[] = CHOOSER_TYPES): ChooserType | undefined {
+  return types.find(t => t.prefix === ch)
 }
 
+/** A type by its scope, present or not (a row of a source keeps its name even if the source is gone). */
 export function typeOf(scope: ChooserScope): ChooserType | undefined {
-  return CHOOSER_TYPES.find(t => t.scope === scope)
+  return CHOOSER_TYPES.find(t => t.scope === scope) ?? (scope === ISSUE_TYPE.scope ? ISSUE_TYPE : undefined)
 }
 
 /** The prefix of a type ('' for Tudo). */
@@ -53,11 +68,17 @@ export function labelOf(scope: ChooserScope): string {
 }
 
 /** Tudo, then the rail's types: the ring Ctrl+↑/↓ walks. */
-export const TYPE_CYCLE: readonly ChooserScope[] = ['all', ...CHOOSER_TYPES.map(t => t.scope)]
+export function typeCycle(types: readonly ChooserType[] = CHOOSER_TYPES): readonly ChooserScope[] {
+  return ['all', ...types.map(t => t.scope)]
+}
 
-export function cycleType(scope: ChooserScope, step: 1 | -1): ChooserScope {
-  const i = TYPE_CYCLE.indexOf(scope)
-  return TYPE_CYCLE[(i + step + TYPE_CYCLE.length) % TYPE_CYCLE.length]!
+/** The ring of the fixed types (no issue source). */
+export const TYPE_CYCLE: readonly ChooserScope[] = typeCycle()
+
+export function cycleType(scope: ChooserScope, step: 1 | -1, types: readonly ChooserType[] = CHOOSER_TYPES): ChooserScope {
+  const ring = types === CHOOSER_TYPES ? TYPE_CYCLE : typeCycle(types)
+  const i = ring.indexOf(scope)
+  return ring[(i + step + ring.length) % ring.length]!
 }
 
 // ---------- the one state ----------
@@ -95,12 +116,12 @@ export function chipOf(scope: ChooserScope): { prefix: string; label: string } |
 export interface TypeKey { key: string; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean; shiftKey?: boolean }
 
 /** What a key in the search field means for the type: a new type, the cheat sheet, or nothing (the key goes on as usual). */
-export function typeKey(state: TypeState, ev: TypeKey, fieldEmpty: boolean): { set: ChooserScope } | { cheat: true } | undefined {
-  if (ev.ctrlKey && !ev.altKey && !ev.metaKey && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp')) return { set: cycleType(state.scope, ev.key === 'ArrowDown' ? 1 : -1) }
+export function typeKey(state: TypeState, ev: TypeKey, fieldEmpty: boolean, types: readonly ChooserType[] = CHOOSER_TYPES): { set: ChooserScope } | { cheat: true } | undefined {
+  if (ev.ctrlKey && !ev.altKey && !ev.metaKey && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp')) return { set: cycleType(state.scope, ev.key === 'ArrowDown' ? 1 : -1, types) }
   if (ev.ctrlKey || ev.altKey || ev.metaKey || !fieldEmpty) return undefined
   if (ev.key === 'Backspace') return state.scope !== 'all' ? { set: 'all' } : undefined
   if (ev.key === '?') return { cheat: true }
-  const t = typeOfPrefix(ev.key)
+  const t = typeOfPrefix(ev.key, types)
   return t && t.scope !== state.scope ? { set: t.scope } : undefined
 }
 
@@ -147,6 +168,9 @@ export interface ChooserSourceItem {
   /** A file: the core opens it with its viewer (the source has nothing to do). */
   path?: string
 }
+
+/** What a source answers: its rows now, or later (a request to the daemon). */
+export type ChooserSourceResult = readonly ChooserSourceItem[] | Promise<readonly ChooserSourceItem[]>
 
 const fold = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 
