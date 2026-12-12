@@ -10,7 +10,10 @@ import type { MarkdownReader } from './issue-pane.ts'
 const schemeNow = (): ColorScheme => (getComputedStyle(document.documentElement).colorScheme.includes('light') ? 'light' : 'dark')
 const FIT_CSS = 'html,body{background:transparent!important;overflow:hidden}body{padding:0 2px!important;min-height:0!important}#root>:first-child{margin-top:0!important}#root>:last-child{margin-bottom:0!important}'
 
-export function createMarkdownReader(): MarkdownReader {
+/** The app's theme signals (`ui.theme`): the frame is painted with the theme of the moment, so it must be painted again when it changes. */
+export interface ThemeSignals { onChange(listener: () => void): { dispose(): void }; onAppearance(listener: () => void): { dispose(): void } }
+
+export function createMarkdownReader(theme?: ThemeSignals): MarkdownReader {
   const frame = document.createElement('iframe')
   frame.className = 'is-md'
   frame.title = 'Descrição da issue'
@@ -58,6 +61,10 @@ export function createMarkdownReader(): MarkdownReader {
     paint()
   })
   frame.srcdoc = previewShell()
+  // The code colours come from Monaco's current theme, which another extension switches in its own listener: repaint after every
+  // listener of this change ran (a microtask), so the order of the extensions does not matter. A hidden frame is painted too, so it is right on reopening.
+  const repaint = (): void => { queueMicrotask(() => { if (!disposed) paint() }) }
+  const subs = theme ? [theme.onChange(repaint), theme.onAppearance(repaint)] : []
 
   return {
     element: frame,
@@ -73,6 +80,6 @@ export function createMarkdownReader(): MarkdownReader {
         paint()
       })
     },
-    dispose() { disposed = true; observer?.disconnect(); frame.srcdoc = '' },
+    dispose() { disposed = true; for (const s of subs) s.dispose(); observer?.disconnect(); frame.srcdoc = '' },
   }
 }

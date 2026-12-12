@@ -81,7 +81,7 @@ export function activate(ui: TetherUi): Disposable[] {
     agents: () => ui.agents.list().map((a) => ({ id: a.slotId, name: a.name, kind: a.kind })),
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
     mountPlan: (options) => new PlanAccordion(options),
-    markdown: () => import('./renderer/description.ts').then((m) => m.createMarkdownReader()),
+    markdown: () => import('./renderer/description.ts').then((m) => m.createMarkdownReader(ui.theme)),
     saved: () => { ui.layout.scheduleSave() },
     now: () => Date.now(),
   }

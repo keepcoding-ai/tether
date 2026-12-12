@@ -69,12 +69,14 @@ function bigIssue(): { scene: Scene; q: string; y: string; task: string; task2: 
   return { scene: sc, q: idOf(sc.items, 'Deixo no alto?'), y: 'y90', task: idOf(sc.items, 'Tarefa 3.20: um texto um pouco mais longo, para quebrar em mais de uma linha quando a guia fica estreita'), task2: idOf(sc.items, 'Tarefa 1.5: um texto um pouco mais longo, para quebrar em mais de uma linha quando a guia fica estreita') }
 }
 
+const DESCRIPTION = 'Texto da descrição, com `código` e um bloco:\n\n```ts\nconst answer: number = 42 // a comment\nexport function f(s: string) { return s + "x" }\n```\n'
+
 function writeIssue(home: string, id: string, scene: Scene, number: number, title: string): void {
   const issue = { ...scene.issue, id, number, title, tags: [] as string[] }
   const dir = join(home, 'issues', id)
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'items.json'), `${JSON.stringify(scene.items, null, 1)}\n`)
-  writeFileSync(join(dir, 'ISSUE.md'), stringifyFrontmatter(issueFrontMatter(issue), '', Object.keys(issue.extra ?? {})))
+  writeFileSync(join(dir, 'ISSUE.md'), stringifyFrontmatter(issueFrontMatter(issue), scene.description, Object.keys(issue.extra ?? {})))
 }
 
 async function launch(home: string, pipe: string): Promise<{ app: ElectronApplication; page: Page; errors: string[] }> {
@@ -102,6 +104,7 @@ test('issues live: the extension off, reduced motion, the pane\'s width with 300
   writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['issues'] } }))
   const pipe = uniquePipe(home)
   const big = bigIssue()
+  big.scene.description = DESCRIPTION
   writeIssue(home, BIG, big.scene, 1, 'Seletor de nova guia')
   const born = new Scene('', { owner: null })
   writeIssue(home, NEWB, born, 2, 'Trocar o ícone da prancheta')
@@ -268,6 +271,50 @@ test('issues live: the extension off, reduced motion, the pane\'s width with 300
     assert.ok(reducedItem.length > 0 && reducedItem.every(a => steps(a.easing)), `reduced motion: the flash of a question has no in-between frames (${JSON.stringify(reducedItem)})`)
     await page.emulateMedia({ reducedMotion: 'no-preference' })
 
+
+    // ---- the description follows the theme live (a frame painted once would stay in the old colours) ----
+    const frameLook = (): Promise<{ scheme: string; text: string; back: string; token: string; font: string } | null> => page.evaluate(() => {
+      const f = ([...document.querySelectorAll('.is-pane iframe.is-md')] as HTMLIFrameElement[]).find(x => x.clientWidth > 0)
+      const d = f?.contentDocument
+      const root = d?.getElementById('root')
+      const code = d?.querySelector('pre [class*="mtk"]')
+      if (!d || !root || !code) return null
+      const cs = (e: Element) => (d.defaultView as Window).getComputedStyle(e)
+      return { scheme: cs(d.documentElement).colorScheme, text: cs(root.querySelector('p') ?? root).color, back: cs(root.querySelector('pre') ?? root).backgroundColor, token: cs(code).color, font: cs(root.querySelector('code') ?? root).fontFamily }
+    })
+    const lookNow = async (what: string): Promise<NonNullable<Awaited<ReturnType<typeof frameLook>>>> => {
+      await page.waitForFunction(() => ([...document.querySelectorAll('.is-pane iframe.is-md')] as HTMLIFrameElement[]).some(x => x.clientWidth > 0 && x.contentDocument?.querySelector('pre [class*="mtk"]')))
+      const l = await frameLook()
+      assert.ok(l, `${what}: the description is drawn`)
+      console.log(`description ${what}: ${JSON.stringify(l)}`)
+      return l
+    }
+    const openDescription = async (): Promise<void> => {
+      await page.evaluate(() => { const p = ([...document.querySelectorAll('.is-pane')] as any[]).find(q => q.clientWidth > 0); p.scrollTop = 0 })
+      if ((await page.locator('.is-pane .is-dsc').first().getAttribute('aria-expanded')) !== 'true') await page.locator('.is-pane .is-dsc').first().click()
+    }
+    const switchLook = async (scheme: 'light' | 'dark', shot: string | undefined): Promise<Awaited<ReturnType<typeof lookNow>>> => {
+      await setTheme(scheme)
+      await page.evaluate(() => { const p = ([...document.querySelectorAll('.is-pane')] as any[]).find(q => q.clientWidth > 0); p.scrollTop = 0 })
+      const l = await lookNow(`after the switch to ${scheme}`)
+      if (shot) await page.screenshot({ path: join(SHOTS, shot) })
+      return l
+    }
+    const themeRound = async (label: 'wide' | 'narrow'): Promise<void> => {
+      await setTheme('dark')
+      await openDescription()
+      const dark0 = await lookNow(`${label} dark at start`)
+      assert.equal(dark0.scheme.includes('dark'), true, `${label}: the frame starts dark`)
+      const light = await switchLook('light', `theme-switch-light-${label}.png`)
+      assert.equal(light.scheme.includes('light'), true, `${label}: color-scheme is light after the switch`)
+      for (const k of ['text', 'back', 'token'] as const) assert.notEqual(light[k], dark0[k], `${label}: the ${k} colour changed with the theme`)
+      const dark1 = await switchLook('dark', label === 'wide' ? 'theme-switch-dark-wide.png' : undefined)
+      assert.deepEqual(dark1, dark0, `${label}: back to dark, the frame is as it was`)
+    }
+    await sizeTo(1200, 1000)
+    await themeRound('wide')
+    all.push(...errors)
+
     // ---- B4: a real narrow pane: the tab beside a note, split ----
     await sizeTo(1000, 900)
     await page.evaluate(p => window.__tether.openNote(p), notePath)
@@ -290,6 +337,7 @@ test('issues live: the extension off, reduced motion, the pane\'s width with 300
     assert.ok(narrow > 300 && narrow < 460, `a narrow pane (${narrow})`)
     assert.equal(await page.evaluate(() => document.querySelectorAll('.dv-groupview').length >= 2), true, 'still a split')
     assert.equal(await page.evaluate(() => (document.querySelector('.is-pane') as any).style.width), '', 'no style width: the pane is narrow because the group is')
+    await themeRound('narrow')
     // The newborn screen, in that pane.
     await openIssue(NEWB)
     await page.waitForSelector('.is-pane .is-bn textarea')
