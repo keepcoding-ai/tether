@@ -312,7 +312,7 @@ public static class Exec {
       case "clipboard": return Clip(a);
       case "focus": return Focus(a);
       case "hit": return Hit(a);
-      case "close": return D("posted", Nat.PostMessage(Hwnd(a, "hwnd"), 0x10, IntPtr.Zero, IntPtr.Zero));
+      case "close": return D("posted", Nat.PostMessage(Hwnd(a, "window"), 0x10, IntPtr.Zero, IntPtr.Zero));
       case "quit": quit = true; return D("bye", true);
       default: throw new Exception("unknown op: " + op);
     }
@@ -349,14 +349,14 @@ public static class Exec {
     if (maxPixels > 0) s = Math.Min(s, Math.Sqrt(maxPixels / ((double)w * h)));
     return s;
   }
-  // The source pixels of what the arguments name: a window (hwnd), a monitor, a region or the whole virtual screen.
+  // The source pixels of what the arguments name: a window (id), a monitor, a region or the whole virtual screen.
   static Bitmap Grab(Dictionary<string, object> a, out int ox, out int oy, out string source, out bool pwOk) {
     Dictionary<string, object> reg = Sub(a, "region");
     Bitmap bmp; pwOk = true;
     int vx = Nat.GetSystemMetrics(76), vy = Nat.GetSystemMetrics(77), vw = Nat.GetSystemMetrics(78), vh = Nat.GetSystemMetrics(79);
-    if (Has(a, "hwnd")) {
-      IntPtr h = Hwnd(a, "hwnd"); RECT r;
-      if (!Nat.IsWindow(h) || !Nat.GetWindowRect(h, out r)) throw new Exception("invalid hwnd");
+    if (Has(a, "window")) {
+      IntPtr h = Hwnd(a, "window"); RECT r;
+      if (!Nat.IsWindow(h) || !Nat.GetWindowRect(h, out r)) throw new Exception("invalid window");
       if (Nat.IsIconic(h)) throw new Exception("window is minimized: restore it first (op focus)");
       int w = r.right - r.left, hh = r.bottom - r.top;
       if (w <= 0 || hh <= 0) throw new Exception("window has empty rect");
@@ -427,7 +427,7 @@ public static class Exec {
     string original = null;
     if (Bool(a, "original", false)) { using (MemoryStream oms = new MemoryStream()) { bmp.Save(oms, ImageFormat.Png); original = Convert.ToBase64String(oms.ToArray()); } }
     // The guard keeps the pixels as delivered, before the marks (a mark is not on the screen).
-    int refId = KeepRef(Has(a, "hwnd") ? Hwnd(a, "hwnd").ToInt64() : 0, ox, oy, bw, bh, outp);
+    int refId = KeepRef(Has(a, "window") ? Hwnd(a, "window").ToInt64() : 0, ox, oy, bw, bh, outp);
     DrawMarks(outp, ListOf(a, "marks"), ox, oy, bw, bh);
     MemoryStream ms = new MemoryStream(); string mime;
     if (format == "png") { mime = "image/png"; outp.Save(ms, ImageFormat.Png); }
@@ -525,7 +525,7 @@ public static class Exec {
     int sy0 = (int)Math.Floor(cy0 * (double)r.srcH / r.h), sy1 = Math.Min(r.srcH, (int)Math.Ceiling((cy0 + ch) * (double)r.srcH / r.h));
     Dictionary<string, object> ga = new Dictionary<string, object>();
     ga["region"] = Rc(r.ox + sx0, r.oy + sy0, Math.Max(1, sx1 - sx0), Math.Max(1, sy1 - sy0));
-    if (r.hwnd != 0) ga["hwnd"] = r.hwnd;
+    if (r.hwnd != 0) ga["window"] = r.hwnd;
     int fx, fy; string fsrc; bool fok; Bitmap fresh;
     try { fresh = Grab(ga, out fx, out fy, out fsrc, out fok); }
     catch (Exception e) { throw new Exception("refused: the screen changed since the capture (" + e.Message + ")"); }
@@ -542,12 +542,12 @@ public static class Exec {
 
   // ---------- windows ----------
   static IntPtr Alive(IntPtr h) {
-    if (h == IntPtr.Zero || !Nat.IsWindow(h)) throw new Exception("invalid hwnd " + h.ToInt64() + ": no such window");
+    if (h == IntPtr.Zero || !Nat.IsWindow(h)) throw new Exception("invalid window " + h.ToInt64() + ": no such window");
     return h;
   }
   // The window an op names, or the foreground one.
   static IntPtr TargetHwnd(Dictionary<string, object> a) {
-    if (Has(a, "hwnd")) return Alive(Hwnd(a, "hwnd"));
+    if (Has(a, "window")) return Alive(Hwnd(a, "window"));
     IntPtr fg = Nat.GetForegroundWindow(); IntPtr root = fg == IntPtr.Zero ? IntPtr.Zero : Nat.GetAncestor(fg, 2);
     if (root == IntPtr.Zero) root = fg;
     if (root == IntPtr.Zero) throw new Exception("no foreground window");
@@ -566,7 +566,7 @@ public static class Exec {
       RECT r; Nat.GetWindowRect(h, out r);
       RECT f = new RECT(); int hr = Nat.DwmRect(h, 9, out f, Marshal.SizeOf(typeof(RECT)));
       StringBuilder cn = new StringBuilder(256); Nat.GetClassName(h, cn, 256);
-      list.Add(D("hwnd", h.ToInt64(), "title", title, "class", cn.ToString(), "pid", (int)pid, "process", ProcOf(pid),
+      list.Add(D("window", h.ToInt64(), "title", title, "class", cn.ToString(), "pid", (int)pid, "process", ProcOf(pid),
                  "rect", Rc(r), "frame", hr == 0 ? Rc(f) : null, "visible", vis, "minimized", Nat.IsIconic(h),
                  "cloaked", cloaked != 0, "foreground", h == fg, "z", z));
       return true;
@@ -660,7 +660,7 @@ public static class Exec {
         Thread.Sleep(800); cnt = new int[2]; tree = Node(root, 0, maxDepth, cnt, maxNodes);
       }
     }
-    return D("root", tree, "hwnd", hw, "count", cnt[0], "truncated", cnt[1] > 0);
+    return D("root", tree, "window", hw, "count", cnt[0], "truncated", cnt[1] > 0);
   }
   static ControlType RoleOf(string role) {
     FieldInfo f = typeof(ControlType).GetField(role.Trim(), BindingFlags.Public | BindingFlags.Static | BindingFlags.IgnoreCase);
@@ -684,10 +684,10 @@ public static class Exec {
       foreach (AutomationElement el in all) {
         checkedN++;
         if (name != null && el.Cached.Name.ToLowerInvariant().IndexOf(name) < 0) continue;
-        return D("found", true, "hwnd", h.ToInt64(), "checked", checkedN, "element", Node(el, 0, 0, new int[2], int.MaxValue));
+        return D("found", true, "window", h.ToInt64(), "checked", checkedN, "element", Node(el, 0, 0, new int[2], int.MaxValue));
       }
     }
-    return D("found", false, "hwnd", h.ToInt64(), "checked", checkedN);
+    return D("found", false, "window", h.ToInt64(), "checked", checkedN);
   }
   static object Pat(AutomationElement el, AutomationPattern p, string what) {
     object o; if (!el.TryGetCurrentPattern(p, out o)) throw new Exception("this element does not support '" + what + "' (see its actions in elements)"); return o;
@@ -725,7 +725,7 @@ public static class Exec {
     string args = Str(a, "args", null), cwd = Str(a, "cwd", null), verb = Str(a, "verb", null);
     int waitMs = Math.Min(15000, Math.Max(0, Int(a, "waitMs", 3000)));
     HashSet<long> before = new HashSet<long>();
-    foreach (object o in (List<object>)((Dictionary<string, object>)Windows(new Dictionary<string, object>()))["windows"]) before.Add(Convert.ToInt64(((Dictionary<string, object>)o)["hwnd"]));
+    foreach (object o in (List<object>)((Dictionary<string, object>)Windows(new Dictionary<string, object>()))["windows"]) before.Add(Convert.ToInt64(((Dictionary<string, object>)o)["window"]));
     ProcessStartInfo psi = new ProcessStartInfo(target.Trim()); psi.UseShellExecute = true;
     if (args != null) psi.Arguments = args; if (cwd != null) psi.WorkingDirectory = cwd; if (verb != null) psi.Verb = verb;
     Process p = Process.Start(psi);
@@ -735,7 +735,7 @@ public static class Exec {
       Thread.Sleep(150);
       fresh.Clear();
       foreach (object o in (List<object>)((Dictionary<string, object>)Windows(new Dictionary<string, object>()))["windows"])
-        if (!before.Contains(Convert.ToInt64(((Dictionary<string, object>)o)["hwnd"]))) fresh.Add(o);
+        if (!before.Contains(Convert.ToInt64(((Dictionary<string, object>)o)["window"]))) fresh.Add(o);
       if (fresh.Count > 0 || sw.ElapsedMilliseconds >= waitMs) break;
     }
     if (p != null) { try { pname = p.ProcessName; exited = p.HasExited; if (exited) exitCode = p.ExitCode; } catch (Exception) { } }
@@ -919,16 +919,16 @@ public static class Exec {
     if (list.Count > 0) Send(list.ToArray());
     return D("chars", sent);
   }
-  // The top-level window that has the keyboard focus: { hwnd, title }.
+  // The top-level window that has the keyboard focus: { window, title }.
   static Dictionary<string, object> Fg() {
     IntPtr fg = Nat.GetForegroundWindow(); IntPtr root = fg == IntPtr.Zero ? fg : Nat.GetAncestor(fg, 2); if (root == IntPtr.Zero) root = fg;
-    return D("hwnd", root.ToInt64(), "title", root == IntPtr.Zero ? "" : TitleOf(root));
+    return D("window", root.ToInt64(), "title", root == IntPtr.Zero ? "" : TitleOf(root));
   }
   // Keyboard actions refuse when `expect` names a window that is not the one in front, and say which one is.
   static Dictionary<string, object> RequireForeground(Dictionary<string, object> a) {
     Dictionary<string, object> f = Fg();
-    if (Has(a, "expect") && Convert.ToInt64(f["hwnd"]) != Hwnd(a, "expect").ToInt64())
-      throw new Exception("refused: foreground window is not the expected one (in front: hwnd " + f["hwnd"] + " \"" + f["title"] + "\")");
+    if (Has(a, "expect") && Convert.ToInt64(f["window"]) != Hwnd(a, "expect").ToInt64())
+      throw new Exception("refused: foreground window is not the expected one (in front: window " + f["window"] + " \"" + f["title"] + "\")");
     return f;
   }
   static void AddVk(List<INPUT> l, List<ushort> vks, bool up) {
@@ -983,7 +983,7 @@ public static class Exec {
     return D("keys", keys.Count, "repeat", repeat, "hold", hold, "foreground", fg);
   }
   static object Focus(Dictionary<string, object> a) {
-    IntPtr h = Alive(Hwnd(a, "hwnd"));
+    IntPtr h = Alive(Hwnd(a, "window"));
     if (Nat.IsIconic(h)) Nat.ShowWindow(h, 9);
     IntPtr fg = Nat.GetForegroundWindow(); uint pid; uint fgT = Nat.GetWindowThreadProcessId(fg, out pid); uint me = Nat.GetCurrentThreadId();
     bool att = false; if (fgT != 0 && fgT != me) att = Nat.AttachThreadInput(me, fgT, true);
@@ -994,7 +994,7 @@ public static class Exec {
   }
   static object Hit(Dictionary<string, object> a) {
     IntPtr r = RootAt(Int(a, "x", 0), Int(a, "y", 0));
-    return D("hwnd", r.ToInt64(), "title", r == IntPtr.Zero ? "" : TitleOf(r));
+    return D("window", r.ToInt64(), "title", r == IntPtr.Zero ? "" : TitleOf(r));
   }
 
   // ---------- clipboard (STA) ----------

@@ -12,8 +12,8 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import { openIssuesStore, type IssuesStore, type StoreOptions } from '../../extensions/issues/daemon/store.ts'
 import { applyItem, askQuestion } from '../../extensions/issues/item-rules.ts'
-import { closeIssue, IssueError, setIssue } from '../../extensions/issues/rules.ts'
-import { IssueEvent } from '../../extensions/issues/schema.ts'
+import { closeIssue, IssueError, reopenIssue, setIssue } from '../../extensions/issues/rules.ts'
+import { IssueEvent, type Stage, type Summary } from '../../extensions/issues/schema.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -307,6 +307,8 @@ describe('the index in memory', () => {
       pages++
     } while (cursor)
     assert.deepEqual([pages, seen.length, new Set(seen).size], [3, 450, 450])
+    // The screen's usual call costs no disk: the closed ones are a count in memory.
+    assert.deepEqual(calls, [])
 
     const totals = async (q: Parameters<typeof s.list>[0]): Promise<number> => (await s.list(q)).total
     assert.equal(await totals({ closed: true }), 500)
@@ -316,7 +318,8 @@ describe('the index in memory', () => {
     assert.deepEqual([await totals({ to: 'b1', closed: true }), await totals({ owner: 'b1' }), await totals({ with_you: true })], [250, 0, 0])
     assert.deepEqual([await totals({ text: 'ACAO' }), await totals({ text: 'issue#250' }), await totals({ text: 'ana julia 499' })], [100, 1, 1])
     await assert.rejects(s.list({ cursor: 'x' }), code('bad-arg', /next/))
-    assert.deepEqual(calls, [])
+    // No issue is read: the 9 calls that list closed issues, or filter them to count them, read closed.json once each.
+    assert.deepEqual(calls, Array(9).fill('tryReadText closed.json'))
   })
 })
 
@@ -429,5 +432,176 @@ describe('a file busy under the rename', () => {
     assert.equal(r.doc.rev, 1)
     assert.ok(refused > 2, 'the core writer refused the rename and tried again')
     assert.deepEqual(logs, [])
+  })
+})
+
+describe('closed issues out of memory', () => {
+  const closeIt = (s: IssuesStore, id: string) => s.actOnIssue(id, GUGA, ({ issue }, stamp) => closeIssue(issue, undefined, stamp))
+  const reopenIt = (s: IssuesStore, id: string) => s.actOnIssue(id, GUGA, ({ issue }, stamp) => reopenIssue(issue, undefined, stamp))
+  const fold = (x: string): string => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+  const newest = (a: Summary, b: Summary): number => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  type Q = NonNullable<Parameters<IssuesStore['list']>[0]>
+  /** `list` as it was when every summary lived in memory, over the summaries the files give now. */
+  function oldList(all: readonly Summary[], q: Q) {
+    const words = fold(q.text ?? '').split(/\s+/).filter((w) => w !== '')
+    const tag = q.tag === undefined ? undefined : fold(q.tag)
+    const wanted = (st: Stage): boolean => (q.stage?.length ? q.stage.includes(st) : q.closed === true || st !== 'closed')
+    const counts: Record<Stage, number> = { planning: 0, doing: 0, presenting: 0, closed: 0 }
+    const hits: Summary[] = []
+    for (const x of all) {
+      const hay = fold([`issue#${x.number}`, x.title, ...x.tags, x.ownerName ?? ''].join('\n'))
+      if (q.owner !== undefined && x.owner !== q.owner) continue
+      if (q.to !== undefined && x.to !== q.to) continue
+      if (q.with_you && x.withYou === 0) continue
+      if (tag !== undefined && !x.tags.some((t) => fold(t) === tag)) continue
+      if (!words.every((w) => hay.includes(w))) continue
+      counts[x.stage]++
+      if (wanted(x.stage)) hits.push(x)
+    }
+    return { ids: hits.sort(newest).map((x) => x.id), total: hits.length, counts }
+  }
+  /** Every page of a query, walked by its cursor. */
+  async function walk(s: IssuesStore, q: Q) {
+    const ids: string[] = []
+    let cursor: string | undefined
+    let first: { total: number; counts: Record<Stage, number> } | undefined
+    do {
+      const page = await s.list({ ...q, limit: 3, ...(cursor ? { cursor } : {}) })
+      first ??= { total: page.total, counts: page.counts }
+      ids.push(...page.issues.map((x) => x.id))
+      cursor = page.next
+    } while (cursor)
+    return { ids, ...first! }
+  }
+  /** 24 issues: tags, two people, an owner, questions waiting, a channel; a third of them closed, one closed and reopened. */
+  async function mixed(s: IssuesStore): Promise<string[]> {
+    const ids: string[] = []
+    for (let i = 1; i <= 24; i++) {
+      const r = await create(s, `Tarefa ${i}${i % 4 === 0 ? ' Ação' : ''}`, { ...(i % 3 === 0 ? { tags: ['Loja'] } : {}), ...(i % 2 ? { to: BIA } : {}), ...(i % 5 === 0 ? { plan: '> andando' } : {}) })
+      const id = r.issue.id
+      ids.push(id)
+      if (i % 7 === 0) await askIn(s, id, `pergunta ${i}?`)
+      if (i % 6 === 0) await s.actOnIssue(id, ANA, ({ issue }, stamp) => ({ ...setIssue(issue, { title: `Tarefa ${i} canal` }, stamp), issue: { ...issue, channel: `c_${i}` } }))
+      if (i % 3 === 1) await closeIt(s, id)
+    }
+    await reopenIt(s, ids[0]!)
+    return ids
+  }
+  const QUERIES: Q[] = [
+    {}, { closed: true }, { stage: ['closed'] }, { stage: ['doing', 'closed'] }, { stage: ['planning'] },
+    { tag: 'loja' }, { tag: 'LOJA', closed: true }, { text: 'acao' }, { text: 'tarefa 1', closed: true }, { text: 'issue#7' },
+    { to: 'b1' }, { to: 'b1', closed: true }, { owner: 'a1', stage: ['closed'] }, { with_you: true }, { with_you: true, closed: true },
+  ]
+
+  test('list answers as when every summary lived in memory, page by page, for every filter', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const ids = await mixed(a.s)
+    const check = async (s: IssuesStore, label: string): Promise<void> => {
+      const all = await Promise.all(ids.map(async (id) => (await s.get(id)).summary))
+      for (const q of QUERIES) assert.deepEqual(await walk(s, q), oldList(all, q), `${label} ${JSON.stringify(q)}`)
+    }
+    await check(a.s, 'before the flush')
+    await a.s.flush()
+    await check(a.s, 'after the flush')
+    await a.s.dispose()
+    const b = open(home)
+    await check(b.s, 'after a restart')
+    assert.deepEqual(b.events, [])
+  })
+
+  test('closing takes the summary out of memory; reopening brings it back', async () => {
+    const home = await newHome()
+    const { s, calls } = open(home)
+    const [one, two] = [await create(s, 'um'), await create(s, 'dois')]
+    assert.equal(s.memoryEntries(), 2)
+    await closeIt(s, one.issue.id)
+    await s.flush()
+    assert.equal(s.memoryEntries(), 1)
+    assert.equal(count(calls, 'writeTextAtomic closed.json'), 1)
+    calls.length = 0
+    const page = await s.list()
+    assert.deepEqual([page.issues.map((x) => x.id), page.total, page.counts.closed, calls], [[two.issue.id], 1, 1, []])
+    assert.deepEqual((await s.list({ stage: ['closed'] })).issues.map((x) => [x.id, x.stage]), [[one.issue.id, 'closed']])
+    await reopenIt(s, one.issue.id)
+    assert.equal(s.memoryEntries(), 2)
+    assert.deepEqual((await s.list()).counts.closed, 0)
+    await s.flush()
+    const onDisk = JSON.parse(await fsIo.readText(join(home, 'issues', 'closed.json'))) as { issues: unknown[] }
+    assert.deepEqual([s.memoryEntries(), onDisk.issues.length], [2, 0])
+    // An act on an open issue does not touch closed.json.
+    await closeIt(s, two.issue.id)
+    await s.flush()
+    calls.length = 0
+    await askIn(s, one.issue.id, 'e então?')
+    await s.flush()
+    assert.deepEqual([count(calls, 'writeTextAtomic closed.json'), count(calls, 'writeTextAtomic index.json')], [0, 1])
+  })
+
+  test('issue#N, the channel and get still find a closed issue, after a restart too', async () => {
+    const home = await newHome()
+    const a = open(home)
+    await create(a.s, 'antes')
+    const { issue: { id } } = await create(a.s, 'fechada')
+    await a.s.actOnIssue(id, ANA, ({ issue }, stamp) => ({ ...setIssue(issue, { title: 'Com canal' }, stamp), issue: { ...issue, channel: 'c_9' } }))
+    await closeIt(a.s, id)
+    assert.deepEqual([a.s.idOfNumber(2), a.s.issuesOfChannel('c_9')], [id, [id]])
+    await a.s.dispose()
+    const b = open(home, { seed: 50 })
+    await b.s.ready
+    assert.deepEqual([b.s.idOfNumber(2), b.s.issuesOfChannel('c_9'), b.s.memoryEntries()], [id, [id], 1])
+    assert.equal((await b.s.get(id)).summary.stage, 'closed')
+    await b.s.actOnIssue(id, GUGA, ({ issue }, stamp) => setIssue(issue, { title: 'Fechada, renomeada' }, stamp))
+    assert.deepEqual(b.events.map((e) => [e.summary?.title, e.description]), [['Fechada, renomeada', undefined]])
+    assert.deepEqual((await b.s.list({ closed: true, text: 'renomeada' })).issues.map((x) => x.id), [id])
+    assert.equal((await create(b.s, 'nova')).issue.number, 3)
+  })
+
+  test('an index.json of the older version, closed issues inside it, is split at boot without reading a folder', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const ids = await mixed(a.s)
+    const before = await walk(a.s, { closed: true })
+    await a.s.dispose()
+    const indexPath = join(home, 'issues', 'index.json')
+    const closedPath = join(home, 'issues', 'closed.json')
+    const index = JSON.parse(await fsIo.readText(indexPath)) as { issues: Array<{ id: string; stage: string }> }
+    const closed = JSON.parse(await fsIo.readText(closedPath)) as { issues: Array<{ id: string; stage: string }> }
+    const openCount = index.issues.length
+    // As an older version wrote it: one file with every issue.
+    await fsIo.writeTextAtomic(indexPath, JSON.stringify({ ...index, issues: [...index.issues, ...closed.issues] }))
+    await fsIo.rm(closedPath)
+    const b = open(home, { seed: 100 })
+    await b.s.ready
+    assert.equal(b.calls.some((c) => /Text (ISSUE\.md|items\.json)/.test(c)), false)
+    assert.deepEqual(b.logs, [])
+    assert.deepEqual(await walk(b.s, { closed: true }), before)
+    await b.s.flush()
+    assert.equal(b.s.memoryEntries(), openCount)
+    const split = {
+      index: JSON.parse(await fsIo.readText(indexPath)) as { issues: Array<{ stage: string }> },
+      closed: JSON.parse(await fsIo.readText(closedPath)) as { issues: Array<{ stage: string }> },
+    }
+    assert.deepEqual([split.index.issues.length, split.index.issues.some((e) => e.stage === 'closed')], [openCount, false])
+    assert.deepEqual([split.closed.issues.length, split.closed.issues.every((e) => e.stage === 'closed')], [closed.issues.length, true])
+    assert.equal(ids.length, openCount + closed.issues.length)
+    // Split, the next boot writes nothing.
+    await b.s.dispose()
+    const c = open(home, { seed: 200 })
+    await c.s.flush()
+    assert.deepEqual([count(c.calls, 'writeTextAtomic index.json'), count(c.calls, 'writeTextAtomic closed.json')], [0, 0])
+  })
+
+  test('a closed issue missing from a spoiled closed.json is read from its folder and listed all the same', async () => {
+    const home = await newHome()
+    const { s, logs } = open(home)
+    const { issue: { id } } = await create(s, 'some')
+    await closeIt(s, id)
+    await s.flush()
+    await fsIo.writeTextAtomic(join(home, 'issues', 'closed.json'), '{"version":1,"issu')
+    assert.deepEqual((await s.list({ stage: ['closed'] })).issues.map((x) => x.id), [id])
+    assert.ok(logs.some((l) => l.includes('closed.json') && l.includes(id)))
+    await s.flush()
+    assert.equal((JSON.parse(await fsIo.readText(join(home, 'issues', 'closed.json'))) as { issues: unknown[] }).issues.length, 1)
   })
 })
