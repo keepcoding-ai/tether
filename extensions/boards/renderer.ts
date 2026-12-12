@@ -113,7 +113,7 @@ export function activate(ui: TetherUi): Disposable[] {
         if (ui.panes.find(s.id)) ui.panes.reveal(s.id)
         else ui.panes.open(s)
       },
-      pane: (id) => { const s = spec(id); return { type: BOARD_TYPE, id: s.id, title: s.title, params: s.params } },
+      pane: (id) => { const s = spec(id); return { type: BOARD_TYPE, id: s.id, title: s.title, params: s.params, many: true } },
       label: (id) => client.board(id)?.name,
       copy: (id) => boardUrl(id),
     }),
