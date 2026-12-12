@@ -109,13 +109,8 @@ export class AttachSection {
         name.title = `Abrir ${l.name}`
         name.dataset.files = 'open'
         const meta = make('span', 'is-at-m', [l.size, l.who, l.when].filter(Boolean).join(' · '))
-        const more = make('button', 'is-at-x')
-        more.type = 'button'
-        more.title = 'Mais ações do anexo'
-        more.setAttribute('aria-label', `Mais ações de ${l.name}`)
-        more.dataset.files = 'more'
-        more.append(icon('dots-three'))
-        el.append(name, meta, more)
+        // The row's menu is the right click (or the menu key on the name): a bar per row would put an observer on each one.
+        el.append(name, meta)
         r = { el, sig: l.sig }
         this.rows.set(l.name, r)
       }
@@ -142,10 +137,6 @@ export class AttachSection {
     const name = this.nameOf(t)
     if (name === undefined) return
     if (kind === 'open') void this.open(name)
-    else if (kind === 'more') {
-      const b = t.closest('button')!.getBoundingClientRect()
-      this.menu(name, b.left, b.bottom)
-    }
   }
 
   private onContext(e: MouseEvent): void {

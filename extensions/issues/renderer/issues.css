@@ -236,8 +236,6 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-at:hover { background: var(--bg-hover); }
 .is-pane .is-at-n { flex: none; max-width: 55%; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .is-at-m { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fg-dim); }
-.is-pane .is-at-x { display: grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
-.is-at-x:hover { background: var(--bg-hover); color: var(--fg); }
 /* The head of the attachments is its own (the light form counts `.is-sh` to prove it draws no heads). */
 .is-pane .is-fh { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 6px 0 4px; border: 0; border-radius: 5px; background: none; text-align: left; cursor: pointer; }
 .is-fh:hover { background: var(--bg-hover); }

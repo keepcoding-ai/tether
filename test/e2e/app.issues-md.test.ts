@@ -264,8 +264,8 @@ test('issue blocks and attachments: the block under an item, one live editor, th
     const refusal = await p.locator('.is-anote .is-ne-t').innerText()
     assert.match(refusal, /nome de segredo/, `the daemon's sentence: ${refusal}`)
     assert.ok(!(await req('read', { issue: id })).attachments.some((a: any) => a.name === '.env'), 'the .env was not attached')
-    // Detach by the row's ⋯: the file is moved to attachments/.removed, not deleted.
-    await row.locator('[data-files="more"]').click()
+    // Detach by the row's menu (right click): the file is moved to attachments/.removed, not deleted.
+    await row.click({ button: 'right' })
     await page.locator('#ctx-menu li', { hasText: 'Tirar da issue' }).click()
     await row.waitFor({ state: 'detached' })
     const folder = (await req<{ path: string }>('path', { issue: id })).path
