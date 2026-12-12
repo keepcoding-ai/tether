@@ -96,6 +96,7 @@ const LAST_VERBS: Readonly<Record<string, string>> = {
   restart: 'reiniciou uma guia',
   give: 'deu uma guia',
   revoke: 'revogou uma guia',
+  request: 'pediu a guia de volta',
 }
 
 /** "14:02" in the person's clock. */

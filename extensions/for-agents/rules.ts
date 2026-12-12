@@ -21,6 +21,8 @@ export const OBJECT_KEYS = {
   frozen: 'frozen',
   /** On a pane object: the desk where this agent last opened a pane (the affinity rule's `lastUsed`). */
   lastDesk: 'last-desk',
+  /** On a pane object the person holds: an owner's open request to have it back (with-you-rules.ts `Ask`). */
+  ask: 'ask',
 } as const
 
 /** Key 'owner' on a desk or pane object. Absent: no declared owner. */
@@ -41,6 +43,11 @@ export interface Hand {
   /** 'typing': taken by typing in the pane. 'gesture': from a menu. */
   by: 'typing' | 'gesture'
   since: string
+  /**
+   * "Pegar para mim": the person keeps the pane until she gives it back. No nudge goes to the owner and no request of its is
+   * honored while it is set (with-you-rules.ts).
+   */
+  keep?: true
 }
 
 /** Key 'inventory'. On a desk: only what is OFF (absent = everything on). On a pane: only what DIFFERS from the desk. */

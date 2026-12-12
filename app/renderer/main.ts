@@ -155,7 +155,7 @@ import { attachSubmenus } from './menu-submenus.ts'
 import { bindMenuControl, stepControl, type MenuControl, type MenuControlView } from './menu-control.ts'
 import { compareFolders, deriveFolders, EMPTY_WORKSPACE, folderOf, isEmptyChange, moveFolder, openFolder as openWorkspaceFolder, pathKey, pinnedInOrder, readWorkspace, togglePin, unpinFolder, workspaceCommands, type PaneSource, type ProjectFolder, type WorkspaceState } from './workspace.ts'
 import type { ToastTarget } from '../shared/toast-target.ts'
-import type { CreateResult, DeskTree, DeskView, PaneInfo, PeekNewSpec, PickItem } from './ext-api.ts'
+import type { CreateResult, DeskTree, DeskView, PaneBanner, PaneInfo, PaneUseKind, PeekNewSpec, PickItem } from './ext-api.ts'
 import { deskTreeOf, type TreePaneFacts } from './desk-tree-rules.ts'
 import type { DeskInfo } from './desks.ts'
 import { DoorHost, withDeskMenuGroup, withPaneMenuItems, withPaneMenuTop, type DeskSleep, type PaneMove } from './door/host.ts'
@@ -536,8 +536,9 @@ const host: PanelHost = {
   getSlot: id => slots.get(id),
   isAsleep: id => asleepPanes.has(id),
   isSuspended: id => isSuspendedPane(id),
-  takeInput: (id, data) => suspendInput(id, data),
-  onUse: id => suspendUse(id),
+  takeInput: (id, data) => { if (isTypingInput(data)) paneUsed(id, 'key'); return suspendInput(id, data) },
+  onUse: (id, kind) => { suspendUse(id); paneUsed(id, kind) },
+  bannerOf: id => paneBanners.get(id)?.banner,
   attentionOf: id => ({ level: paneAttention(id), lines: attentionLines(slots.get(id)?.attention, seals.messages(id), slots.get(id)?.attentionHeld) }),
   getStartError: id => startErrors.get(id),
   isStartPending: id => pendingStarts.has(id),
@@ -3823,6 +3824,30 @@ const hibernations = new HibernationStops()
 const suspended = new SuspendBook()
 /** When the person last used each pane (key, paste, click, scroll, focus), ms epoch. */
 const paneUse = new Map<string, number>()
+
+/** The person used a terminal pane (`TetherUi.panes.onDidUse`): one Set for every extension's listener, O(1) per gesture. */
+const paneUseListeners = new Set<(paneId: string, kind: PaneUseKind) => void>()
+function paneUsed(slotId: string, kind: PaneUseKind): void {
+  for (const l of paneUseListeners) { try { l(slotId, kind) } catch (e) { console.error('panes.onDidUse', e) } }
+}
+/** Typing, not a terminal's answer: a chunk that starts with ESC (focus reports, cursor reports, arrows) is not, a paste is. */
+function isTypingInput(data: string): boolean {
+  return data.length > 0 && (!data.startsWith('\x1b') || data.startsWith('\x1b[200~'))
+}
+
+/** The extensions' banners on terminal panes (`TetherUi.panes.setBanner`): one per pane, the last extension that set it. */
+const paneBanners = new Map<string, { ext: string; banner: PaneBanner }>()
+function setPaneBanner(ext: string, paneId: string, banner: PaneBanner | undefined): void {
+  const had = paneBanners.get(paneId)
+  if (!banner) {
+    if (!had || had.ext !== ext) return
+    paneBanners.delete(paneId)
+  } else paneBanners.set(paneId, { ext, banner })
+  panels.get(paneId)?.setBanner(banner)
+}
+function dropBannersOf(ext: string): void {
+  for (const [paneId, b] of [...paneBanners]) if (b.ext === ext) { paneBanners.delete(paneId); panels.get(paneId)?.setBanner(undefined) }
+}
 const appStart = Date.now()
 let suspendSettings: SuspendSettings = DEFAULT_SUSPEND
 let suspendTimer: ReturnType<typeof setInterval> | undefined
@@ -7383,7 +7408,7 @@ function activateRendererExtensions(): void {
     // what is live; disposing the store still disposes every remaining one, each exactly once.
     const add = <T extends IDisposable>(d: T): T => addSelfRemoving(own, d)
     // What the extension put on the UI goes with it.
-    add(toDisposable(() => { const a = badges.removeOwner(id); const b = seals.removeOwner(id); if (a && !b) refreshSeals(); door.removeOwner(id) }))
+    add(toDisposable(() => { const a = badges.removeOwner(id); const b = seals.removeOwner(id); if (a && !b) refreshSeals(); door.removeOwner(id); dropBannersOf(id) }))
     const ownSystemDesk = (deskId: string): void => {
       if (!manifest.contributes?.systemDesks?.some(d => d.id === deskId)) throw new Error(`mesa de sistema não declarada no manifesto de ${id}: ${deskId}`)
     }
@@ -7438,6 +7463,8 @@ function activateRendererExtensions(): void {
         setTabLine: (paneId, hue) => door.setTabLine(id, paneId, hue),
         setHeadItem: (paneId, item) => door.setHeadItem(id, paneId, item),
         headItems: paneId => door.headItems(paneId),
+        setBanner: (paneId, banner) => setPaneBanner(id, paneId, banner),
+        onDidUse: listener => { paneUseListeners.add(listener); return add(toDisposable(() => { paneUseListeners.delete(listener) })) },
         emblems: paneId => door.emblemsOf(paneId),
         tabLine: paneId => door.tabLineOf(paneId),
         onDidChangeMarks: listener => add(door.onMarksChange(listener)),

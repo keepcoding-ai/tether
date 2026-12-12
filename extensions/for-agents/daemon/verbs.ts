@@ -16,6 +16,8 @@ import { readLastAnswer } from './last-answer-read.ts'
 import { createScreenReaders } from '../screen/index.ts'
 import type { WriteGate } from './guard.ts'
 import type { OwnershipStore } from './ownership.ts'
+import type { WithYou } from './with-you.ts'
+import { requestVerb } from './verbs/request.ts'
 import { answerVerb } from './verbs/answer.ts'
 import { closeVerb } from './verbs/close.ts'
 import { commandVerb, PendingCommands } from './verbs/command.ts'
@@ -40,12 +42,12 @@ import { typeVerb } from './verbs/type.ts'
 import { wakeVerb } from './verbs/wake.ts'
 
 /** What the verbs need of the extension's wiring (the `store` and `gate` of `wire`). */
-export interface VerbsWiring { store: OwnershipStore; gate: WriteGate }
+export interface VerbsWiring { store: OwnershipStore; gate: WriteGate; withYou?: WithYou }
 
 /** The contract's table 3.1, in order; computer after restart; hibernate, suspend, wake and move after it; compact after context. */
 export const AGENT_VERBS: readonly VerbDef[] = [
   listVerb, openVerb, sendVerb, interruptVerb, readScreenVerb, lastAnswerVerb, answerVerb, commandVerb,
-  typeVerb, keysVerb, closeVerb, restartVerb, computerVerb, hibernateVerb, suspendVerb, wakeVerb, moveVerb, giveVerb, revokeVerb, contextVerb, compactVerb,
+  typeVerb, keysVerb, closeVerb, restartVerb, computerVerb, hibernateVerb, suspendVerb, wakeVerb, moveVerb, giveVerb, revokeVerb, contextVerb, compactVerb, requestVerb,
 ]
 
 export const INSTRUCTIONS = [
@@ -56,6 +58,7 @@ export const INSTRUCTIONS = [
   '`agents context` tells how full the context window of your own pane (or of a pane of yours) is: `usedPercent` is used over the whole window; when `discrepancy` is set, go by the larger of it and `engineReported`.',
   '`agents compact` compacts the conversation of your own pane (no `guia`; deferred to the end of your turn, and `agents context` shows `pendingCompact: true` until then) or of a pane you command, with the engine\'s own command; `file` names a file the summary must retain and `instructions` what else to keep (codex compacts only bare: `unsupported-instructions`). Measure with `agents context` first.',
   '`agents move` takes one of your panes to another desk of yours; it restarts and wakes nothing.',
+  '`agents request` asks the person for a pane of yours she is holding: when she leaves it idle the tether nudges you once; ask only if you need it. She answers on the pane (it comes back, or she still needs it); with no answer in the time she set it comes back to you, never while she has unsent text. The outcome reaches you as a notice. `kept` means she took it for herself: wait for her to give it back.',
   'What happens in your panes reaches you as <channel source="tether" origin="for-agents" ...>. The person sees everything and may take any pane back at any time; an act on a pane she holds answers `with-user`.',
 ].join('\n')
 
@@ -73,7 +76,7 @@ export function registerVerbs(api: VerbApi & Pick<TetherDaemon, 'verbs' | 'onSlo
   const readers = createScreenReaders({ joinWrapped: false })
   const pending = new PendingCommands()
   const sleep = new SleepBridge(api)
-  const deps: VerbDeps = { api, store: wiring.store, gate: wiring.gate, readers, pending, sleep }
+  const deps: VerbDeps = { api, store: wiring.store, gate: wiring.gate, readers, pending, sleep, ...(wiring.withYou ? { withYou: wiring.withYou } : {}) }
   pending.bind(deps)
   const out: IDisposable[] = [
     sleep.listen(),

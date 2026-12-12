@@ -69,7 +69,7 @@ import {
   BROWSER_ROW_ACTIONS, BROWSER_USE, BROWSER_WORDS, browserAdapter, closedRecord, leaseDeadline, openRecord, openRecordId, PEEK_ID, RecordSync, tabIdOfRecord,
 } from './resource-adapter.ts'
 import { DESK_ID, DESK_TITLE, NEW_TAB_COMMAND_ID, PAD_ID, REOPEN_LAST_COMMAND_ID, REOPEN_LAST_LABEL, WEB_COMPONENT, WEB_PANE_PREFIX, WEB_TAB, manifest } from './manifest.ts'
-import { EMPTY_DESK_ADDRESS_HINT, EMPTY_DESK_ADDRESS_LABEL, EMPTY_DESK_NEW_TAB, EMPTY_DESK_SUBMIT, EMPTY_DESK_SUBTITLE, EMPTY_DESK_TITLE, submitFromEmptyDesk } from './empty-rules.ts'
+import { EMPTY_DESK_ADDRESS_HINT, EMPTY_DESK_ADDRESS_LABEL, EMPTY_DESK_NEW_TAB, EMPTY_DESK_SUBMIT, EMPTY_DESK_SUBTITLE, EMPTY_DESK_TITLE, emptyDeskNote, type EmptyDeskResult, submitFromEmptyDesk } from './empty-rules.ts'
 import { BAD_ADDRESS, EDIT_ADDRESS, EDIT_ADDRESS_HINT, NEW_TAB, PERSON_TITLE } from './rules.ts'
 import { BACK, CRASH_BROWSER, CRASH_GONE, CRASH_HUNG, CRASH_PAUSED, CRED_NOT_KEPT, debugOn, displayUrl, EMPTY_HELP, EMPTY_TITLE, FORWARD, LOADING, NOT_LOADED, OFF_ACTION, offHelpFor, ownerChip, ownerHue, PROFILE_ACTION, PROFILE_OPEN, SETTINGS_ENTRY, PROFILE_OPTION, PROFILE_OPTION_HINT, PROFILE_OPTION_LABEL, READ_ONLY_ADDRESS, RELOAD, REOPEN, serveModeOf, shortName, type ServeMode, TAB_FACTS, TAB_INFO_BUTTON, TAB_INFO_NONE, TAB_INFO_TITLE, type TabFactId } from './rules.ts'
 import { browserEmbeds, type NewTabOutcome } from './renderer/embed.ts'
@@ -1582,12 +1582,13 @@ export function activate(ui: TetherUi): IDisposable[] {
     return ui.panes.find(paneIdOf(tabId)) ? { placed: true } : { error: 'O navegador não abriu a guia.' }
   }
   /** The Browser desk's empty state: the same blank tab as the "+", then the same `go` as the address bar for what was typed. */
-  const openFromEmptyDesk = async (text: string): Promise<void> => {
+  const openFromEmptyDesk = async (text: string): Promise<EmptyDeskResult> => {
     const typed = text.trim() !== ''
     const r = await submitFromEmptyDesk(text, {
       // Typed text: no bar editing on the new tab (the go decides); an empty box: the blank tab with its field open, as the "+".
       openBlank: () => newTab(undefined, typed ? () => {} : p => p.startEdit()),
-      go: (tabId, raw) => ipc.invoke('go', tabId, raw).catch(() => 'no-tab' as const),
+      // A process that answered nothing (it went away between the two calls) is a tab that closed.
+      go: (tabId, raw) => ipc.invoke('go', tabId, raw).then(o => o ?? 'no-tab' as const, () => 'no-tab' as const),
     })
     // A refused address stays in the new tab's field, marked, as after Enter in the bar.
     if (r.kind === 'went' && r.outcome === 'bad-url') {
@@ -1599,6 +1600,7 @@ export function activate(ui: TetherUi): IDisposable[] {
       }
       show(60)
     }
+    return r
   }
   /** The desk is still settling when the box first shows (focus is refused for a moment): try again every 100 ms, up to 10 s, until the field has it. */
   const takeKeyboard = (field: HTMLInputElement, tries: number): void => {
@@ -1623,16 +1625,26 @@ export function activate(ui: TetherUi): IDisposable[] {
     field.placeholder = EMPTY_DESK_ADDRESS_HINT
     field.setAttribute('aria-label', EMPTY_DESK_ADDRESS_LABEL)
     field.dataset.role = 'empty-desk-address'
-    field.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); void openFromEmptyDesk(field.value) } })
+    const note = el('p', 'br-empty-desk-note')
+    note.hidden = true
+    note.setAttribute('role', 'alert')
+    // The text stays in the box when it did not open, with the reason under it: a path that goes nowhere is never silent.
+    const submit = async (): Promise<void> => {
+      note.hidden = true
+      delete bar.dataset.invalid
+      const said = emptyDeskNote(await openFromEmptyDesk(field.value))
+      if (said && field.isConnected) { note.textContent = said; note.hidden = false; bar.dataset.invalid = 'true' }
+    }
+    field.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); void submit() } })
     const send = el('button', 'br-empty-desk-send')
     send.type = 'button'
     send.dataset.action = 'open-address'
     send.title = EMPTY_DESK_SUBMIT
     send.setAttribute('aria-label', EMPTY_DESK_SUBMIT)
     send.append(icon('arrow-right'))
-    send.addEventListener('click', () => { void openFromEmptyDesk(field.value) })
+    send.addEventListener('click', () => { void submit() })
     bar.append(field, send)
-    box.append(title, sub, bar, make)
+    box.append(title, sub, bar, note, make)
     // The box takes the keyboard each time it comes on screen: drawn and shown, or hidden with its desk and shown again.
     let shown = false
     const watch = new ResizeObserver(() => {

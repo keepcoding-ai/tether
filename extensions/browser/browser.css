@@ -230,3 +230,5 @@
 .br-empty-desk-send { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border-radius: 8px; background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .br-empty-desk-send:hover { background: var(--accent-hover); }
 .br-empty-desk-new { margin-top: 12px; }
+.br-empty-desk-bar[data-invalid="true"] { border-color: var(--error, var(--warn)); }
+.br-empty-desk-note { margin: 0; max-width: 560px; font: 12px/1.4 var(--ui); color: var(--error, var(--warn)); }

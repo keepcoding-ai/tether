@@ -31,6 +31,8 @@ export type NoticesApi = WatchApi & Pick<TetherDaemon, 'delivery'>
 export interface NoticesWiring {
   store: OwnershipStore
   gate: WriteGate
+  /** The line that explains a hand given back by an owner's request (with-you.ts), said instead of "o usuário devolveu". */
+  handReason?: (paneId: string) => string | undefined
 }
 
 /** How much of the last answer goes in the notice, and how many lines of a card or a screen. */
@@ -349,7 +351,8 @@ export class Notices {
       // The guia "de si" is the owner's own: it is never told of it (F5).
       if (!tell || eff.commander === undefined || eff.commander === id) continue
       const s = this.api.slots.get(id)
-      const line = handLine(prev, now, s ? slotTitle(s) : id)
+      const reason = now === 'owner' && prev === 'taken' ? this.wiring.handReason?.(id) : undefined
+      const line = reason ?? handLine(prev, now, s ? slotTitle(s) : id)
       if (!line) continue
       const entry = byOwner.get(eff.commander) ?? { lines: [], panes: [] }
       entry.lines.push(line)

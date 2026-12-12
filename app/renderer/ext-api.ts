@@ -548,6 +548,20 @@ export interface TabEmblem {
  * marks, in the item's hue. One per extension per pane. Only a terminal pane's status bar draws it; `panes.headItems` reads it
  * for any pane (a view that lists panes shows the same line).
  */
+/**
+ * A strip of an extension inside a terminal pane, over the top of its terminal (it never resizes it): a short sentence and up
+ * to three buttons. `tone: 'ask'` is a question that waits for the person (drawn in the alert colour, announced). The text is
+ * redrawn only when it differs, so a countdown may set it every second.
+ */
+export interface PaneBanner {
+  text: string
+  tone?: 'info' | 'ask'
+  actions?: readonly { id: string; label: string; primary?: boolean; run(): void }[]
+}
+
+/** What the person did in a pane (`panes.onDidUse`): a key typed into it, a click, or a scroll. */
+export type PaneUseKind = 'key' | 'pointer' | 'scroll'
+
 export interface PaneHeadItem {
   /** An icon name of app/renderer/icons.ts (an unknown name draws none). */
   icon: string
@@ -763,6 +777,16 @@ export interface TetherUi {
     setTabLine(paneId: string, hue: number | undefined): void
     /** This extension's line in the pane's status bar (see PaneHeadItem); `undefined` removes it. It goes with the extension. */
     setHeadItem(paneId: string, item: PaneHeadItem | undefined): void
+    /**
+     * This extension's strip inside a terminal pane (see PaneBanner); `undefined` removes it. One per pane (the last extension
+     * that set one draws). A pane with no terminal draws nothing. It goes with the extension.
+     */
+    setBanner(paneId: string, banner: PaneBanner | undefined): void
+    /**
+     * The person used a terminal pane: typed into it (terminal answers such as focus reports do not count), clicked or scrolled
+     * in it. Heard on every such gesture, so a listener does O(1) work and throttles what it sends.
+     */
+    onDidUse(listener: (paneId: string, kind: PaneUseKind) => void): IDisposable
     /** Every extension's status-bar line of a pane, in a stable order (by extension id): for a view that shows the same line. */
     headItems(paneId: string): readonly PaneHeadItem[]
     /** Every extension's emblems on a pane's tab, in a stable order (by extension id, each in the order it gave them): for a view that shows the same marks. */
