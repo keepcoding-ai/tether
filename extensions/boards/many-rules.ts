@@ -2,7 +2,7 @@
 // screen and the tests run the very same code. Choosing (a set of issue ids with an anchor), what a batch act fits, the plan of each
 // act with the way back of each issue, what the chooser lists, the tidy groups' count and the order of what the quiet line says.
 // Nothing here touches an issue: the acts are the person's, sent through the board's `act` request to the issues' door. The issue
-// The suspend is the person's too (one request per issue: the filter of the issues cannot name chosen ids); hand-over is slice Q6.
+// The suspend is the person's too (one request per issue: the filter of the issues cannot name chosen ids); hand-over is hand-rules.ts.
 // The mesa is one: the issue carries its desk.
 import type { Summary } from '../issues/schema.ts'
 import { fold } from './filter-rules.ts'
@@ -98,9 +98,9 @@ export interface Step { issue: string; fwd: PropAct; back: PropAct }
 /** The whole act: the words of the foot's note, and the steps. `who` names what it was done to ("“Título”", "3 issues"). */
 export interface ActPlan { text: string; who: string; steps: Step[]; of: number }
 
-export type BatchKind = 'tag' | 'desk' | 'owner' | 'close' | 'suspend'
+export type BatchKind = 'tag' | 'desk' | 'owner' | 'hand' | 'close' | 'suspend'
 export const BATCH: readonly { kind: BatchKind; label: string; icon: 'tag' | 'robot' | 'check' | 'monitor' | 'pause' }[] = [
-  { kind: 'tag', label: 'Tag', icon: 'tag' }, { kind: 'desk', label: 'Mesa', icon: 'monitor' }, { kind: 'owner', label: 'Quem dirige', icon: 'robot' }, { kind: 'close', label: 'Fechar', icon: 'check' },
+  { kind: 'tag', label: 'Tag', icon: 'tag' }, { kind: 'desk', label: 'Mesa', icon: 'monitor' }, { kind: 'owner', label: 'Quem dirige', icon: 'robot' }, { kind: 'hand', label: 'Entregar a…', icon: 'robot' }, { kind: 'close', label: 'Fechar', icon: 'check' },
   { kind: 'suspend', label: 'Suspender', icon: 'pause' },
 ]
 
@@ -117,9 +117,10 @@ export const fitWord = (c: number, n: number): string => (c < n ? `${c} de ${n}`
 
 /** What the batch bar offers for what is chosen: only the acts that fit at least one, each with its "3 de 5". */
 export interface BatchView { n: number; hidden: number; acts: { kind: BatchKind; label: string; icon: (typeof BATCH)[number]['icon']; fit: string; title: string }[] }
-export function batchView(xs: readonly Summary[], hidden: number): BatchView {
+export function batchView(xs: readonly Summary[], hidden: number, canHand = true): BatchView {
   const n = xs.length
   const acts = BATCH.flatMap((b) => {
+    if (b.kind === 'hand' && !canHand) return []
     const c = fitCount(b.kind, xs)
     if (c === 0) return []
     return [{ kind: b.kind, label: b.label, icon: b.icon, fit: fitWord(c, n), title: c < n ? `Vale para ${c} das ${n}. As outras ficam como estão.` : `Vale para as ${n}` }]
@@ -287,8 +288,8 @@ export { TIDY_LABEL, isLive }
  * takes the line, because the way out is there; then, in the brief's precedence, what waits for him, the news, what is to tidy. The
  * delivery of step C goes first among those when it exists. The rest stands behind "mais N".
  */
-export type LineKind = 'pass' | 'passEnd' | 'sort' | 'tidyOn' | 'waits' | 'news' | 'tidy'
-const RANK: Record<LineKind, number> = { pass: 0, passEnd: 1, sort: 2, tidyOn: 3, waits: 4, news: 5, tidy: 6 }
+export type LineKind = 'pass' | 'passEnd' | 'sort' | 'tidyOn' | 'hand' | 'waits' | 'news' | 'tidy'
+const RANK: Record<LineKind, number> = { pass: 0, passEnd: 1, sort: 2, tidyOn: 3, hand: 4, waits: 5, news: 6, tidy: 7 }
 
 export function orderLine<T extends { kind: LineKind }>(says: readonly T[]): T[] {
   return says.map((s, i) => ({ s, i })).sort((a, b) => RANK[a.s.kind] - RANK[b.s.kind] || a.i - b.i).map((x) => x.s)

@@ -57,10 +57,10 @@ const data = (r: VerbResult): Record<string, any> => r.data as Record<string, an
 const ID = 'b_0000000'
 
 describe('registration and input schemas', () => {
-  test('four verbs in the `boards` namespace, with the arguments of VERB_ARGS and no `open`, no sort', async () => {
+  test('six verbs in the `boards` namespace, with the arguments of VERB_ARGS and no `open`, no sort', async () => {
     const t = await bench()
-    assert.deepEqual([...t.verbs.keys()], ['create', 'list', 'read', 'set'])
-    assert.deepEqual(BOARD_VERBS.map((v) => v.name), ['create', 'list', 'read', 'set'])
+    assert.deepEqual([...t.verbs.keys()], ['create', 'list', 'read', 'set', 'order', 'hand'])
+    assert.deepEqual(BOARD_VERBS.map((v) => v.name), ['create', 'list', 'read', 'set', 'order', 'hand'])
     for (const v of t.verbs.values()) assert.equal(v.ns, 'boards')
     for (const def of BOARD_VERBS) {
       const schema = inputOf(def) as { properties: Record<string, { type: unknown }>; required?: string[] }
