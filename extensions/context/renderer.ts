@@ -154,7 +154,9 @@ export function activate(ui: TetherUi): IDisposable[] {
           if (!this.applySnapshot(r)) return
         }
         this.repaint()
-      } catch {
+      } catch (e) {
+        // Never swallowed: a daemon older than this build answers `unknown-request` to `head`, and the pad must say so in the log.
+        console.warn('context: não li o contexto agora:', e instanceof Error ? e.message : e)
         if (epoch === this.epoch) this.say('Não consegui ler o contexto agora. Vou tentar de novo.')
       } finally {
         this.busy = false
