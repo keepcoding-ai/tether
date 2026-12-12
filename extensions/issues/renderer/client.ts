@@ -1,0 +1,373 @@
+// The screen's client of the issues daemon: the requests, the event `issue`, a light cache of the summaries that were asked for
+// and ONE document per issue that has a live pane (counted by references: `open` / release). The cost grows with the panes open,
+// never with the issues that exist or the events that pass: an event of an issue nobody holds is dropped (or, when its summary is
+// in the cache, replaces it). No timer here: the only waiting is the core's retry while tetherd is away (`daemon.retrier`).
+//
+// A reading and the events: while a document is being read, its events wait in a list; when the reading arrives they are applied
+// one by one over it. An event the reading already contains is old by `rev` or `updated` and changes nothing, so nothing is lost
+// and nothing goes back in time. Two readings of the same issue at once are one.
+import type { OfflineRetry } from '../../../app/renderer/door/ext-requests.ts'
+import { isOffline } from '../../../app/renderer/door/ext-requests.ts'
+import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import type { ArgsOf, ChangedItem, Deliverable, IssueDocument, IssueEvent, PlanItem, Question, Stage, Summary } from '../schema.ts'
+import { applyEvent, newerSummary, reconcile } from './doc-rules.ts'
+
+/** What the client needs of the app: `TetherUi.daemon`. */
+export interface IssuesDaemon {
+  request<T = unknown>(name: string, args?: unknown): Promise<T>
+  onEvent<T = unknown>(name: string, listener: (payload: T) => void): IDisposable
+  /** The core's retry while tetherd is away; absent, a failed reading waits for `reload`. */
+  retrier?(again: () => void): OfflineRetry
+}
+
+/** The most summaries the cache keeps (the one least recently asked for goes first). */
+export const MAX_SUMMARIES = 500
+
+// ---- answers (the daemon's shapes, as the screen reads them) ----------------------------------
+
+/** The answer of `list`. */
+export interface IssueListPage { issues: Summary[]; total: number; counts: Record<Stage, number>; next?: string; broken: number }
+export type ListArgs = ArgsOf<'list'>
+
+/** What an act answers: the event carries the change; this only says whether anything changed. */
+export interface ActResult { acted: boolean; summary: Summary; rev: number; items: ChangedItem[]; removed: string[] }
+/** `close` never refuses: it answers what stays open. */
+export interface CloseResult extends ActResult { open: { questions: Question[]; plan: PlanItem[]; deliverables: Deliverable[] } }
+export interface ActivityLine { at: string; by: string; byName: string; act: string; item?: string; text: string; n: number }
+export interface IssueLink { id: string; number: number; item?: string; url: string }
+
+// ---- errors ----------------------------------------------------------------------------------
+
+/** Every request of the client fails with this: the cause, the issue and the act it hit, and what to do next. */
+export class IssueRequestError extends Error {
+  /** The daemon's code (`broken-file`, `no-issue`, `bad-state`…), or `offline`. */
+  readonly code: string
+  readonly act: string
+  readonly issue: string | undefined
+  readonly offline: boolean
+  constructor(act: string, issue: string | undefined, code: string, message: string, offline: boolean) {
+    super(message)
+    this.name = 'IssueRequestError'
+    this.act = act
+    this.issue = issue
+    this.code = code
+    this.offline = offline
+  }
+}
+
+const WHAT: Record<string, string> = {
+  list: 'ler a lista de issues', read: 'ler a issue', create: 'abrir a issue', set: 'mudar a issue', item: 'mudar o item', ask: 'perguntar',
+  resolve: 'resolver a pergunta', approve: 'aprovar', return: 'devolver', close: 'fechar a issue', reopen: 'reabrir a issue', link: 'copiar o link',
+  activity: 'ler o histórico',
+}
+
+/** The daemon's refusal already names cause, data and what to do; the client adds what was being done and to which issue. */
+export function requestError(act: string, issue: string | undefined, e: unknown): IssueRequestError {
+  const offline = isOffline(e)
+  const raw = e as { code?: unknown; message?: unknown } | null
+  const said = typeof raw?.message === 'string' ? raw.message : ''
+  const where = issue ? ` (${issue})` : ''
+  if (offline) {
+    return new IssueRequestError(act, issue, 'offline', `Não consegui ${WHAT[act] ?? act}${where}: sem conexão com o tetherd. O que está na tela continua; a leitura volta sozinha quando a conexão voltar, e então repita o gesto.`, true)
+  }
+  const code = typeof raw?.code === 'string' ? raw.code : 'unknown'
+  const cause = said || 'o tetherd recusou sem explicar o motivo; repita e, se persistir, olhe o log do tetherd'
+  return new IssueRequestError(act, issue, code, `Não consegui ${WHAT[act] ?? act}${where}: ${cause}`, false)
+}
+
+// ---- documents -------------------------------------------------------------------------------
+
+export type DocStatus = 'loading' | 'ready' | 'gone' | 'failed'
+
+/** What the pane draws from. `doc` stays while a reading fails or the issue goes: what is on screen does not vanish. */
+export interface DocState {
+  status: DocStatus
+  doc?: IssueDocument
+  /** The last reading's failure (cause and next step in the words); with `status: 'failed'`. */
+  error?: IssueRequestError
+  /** The connection to tetherd is away: the core's retry will read again by itself. */
+  offline: boolean
+}
+
+/** What one change of a document tells the pane: which rows to redo, and whether the summary or the state moved. */
+export interface DocChange {
+  id: string
+  /** Items replaced, added or removed; with `all`, only those the reading really differs in. */
+  ids: readonly string[]
+  /** The summary was replaced (header, properties, counts). */
+  summary: boolean
+  /** The state (`status`, `error`, `offline`) changed. */
+  status: boolean
+  /** The document was set for the first time. */
+  first: boolean
+}
+
+interface Entry {
+  refs: number
+  state: DocState
+  /** Non-null while a reading is out: the events that came meanwhile. */
+  waiting: IssueEvent[] | null
+  reading: Promise<void> | undefined
+  /** Another reading was asked while one was out. */
+  again: boolean
+  retry: OfflineRetry | undefined
+  listeners: Set<(c: DocChange) => void>
+}
+
+/** One reference to a document: `release` gives it back (the last one drops the document). */
+export interface DocRef extends IDisposable {
+  readonly id: string
+  state(): DocState
+  onDidChange(listener: (c: DocChange) => void): IDisposable
+  reload(): Promise<void>
+}
+
+export class IssuesClient {
+  private readonly daemon: IssuesDaemon
+  private readonly docs = new Map<string, Entry>()
+  /** Summaries asked for, least recently used first. */
+  private readonly cache = new Map<string, Summary>()
+  private readonly summaryListeners = new Set<(id: string, summary: Summary | undefined) => void>()
+  private sub: IDisposable | undefined
+  /** Issues gone while a `list` was out: the page may still carry them. */
+  private readonly goneMeanwhile = new Set<string>()
+  private listsOut = 0
+
+  constructor(daemon: IssuesDaemon) { this.daemon = daemon }
+
+  /** Listens to the daemon's event `issue`. One listener for the whole client. */
+  start(): void {
+    if (this.sub) return
+    this.sub = this.daemon.onEvent<IssueEvent>('issue', (e) => { this.onEvent(e) })
+  }
+
+  dispose(): void {
+    this.sub?.dispose()
+    this.sub = undefined
+    for (const entry of this.docs.values()) entry.retry?.dispose()
+    this.docs.clear()
+    this.cache.clear()
+    this.summaryListeners.clear()
+  }
+
+  // ---- summaries -----------------------------------------------------------------------------
+
+  /** The summary of an issue: from its open document, else from what was asked for before. No request. */
+  summary(id: string): Summary | undefined { return this.docs.get(id)?.state.doc?.summary ?? this.cache.get(id) }
+
+  /** Any change of a summary the client holds (cache or open document), or its removal. For whoever keeps a seal per issue. */
+  onSummary(listener: (id: string, summary: Summary | undefined) => void): IDisposable {
+    this.summaryListeners.add(listener)
+    return { dispose: () => { this.summaryListeners.delete(listener) } }
+  }
+
+  /** The daemon's list (filters of the verb `list`); what comes is kept in the cache. */
+  async list(args: ListArgs = {}): Promise<IssueListPage> {
+    this.listsOut++
+    try {
+      const page = await this.call<IssueListPage>('list', undefined, args)
+      for (const s of page.issues) if (!this.goneMeanwhile.has(s.id)) this.keep(s)
+      return page
+    } finally {
+      if (--this.listsOut === 0) this.goneMeanwhile.clear()
+    }
+  }
+
+  private keep(s: Summary): void {
+    const open = this.docs.get(s.id)?.state.doc
+    if (open && !newerSummary(open.summary, s)) return
+    const held = this.cache.get(s.id)
+    if (held && !newerSummary(held, s)) { this.touch(s.id, held); return }
+    this.touch(s.id, s)
+    if (this.cache.size > MAX_SUMMARIES) this.cache.delete(this.cache.keys().next().value as string)
+  }
+
+  private touch(id: string, s: Summary): void {
+    this.cache.delete(id)
+    this.cache.set(id, s)
+  }
+
+  // ---- documents -----------------------------------------------------------------------------
+
+  /** A reference to the document of an issue (a pane opening). The first one reads it; the others share it. */
+  open(id: string): DocRef {
+    let entry = this.docs.get(id)
+    if (!entry) {
+      entry = { refs: 0, state: { status: 'loading', offline: false }, waiting: null, reading: undefined, again: false, retry: undefined, listeners: new Set() }
+      this.docs.set(id, entry)
+      const made = entry
+      made.retry = this.daemon.retrier?.(() => { void this.reload(id) })
+      void this.reload(id)
+    } else if (entry.state.status === 'failed' && !entry.reading) void this.reload(id)
+    entry.refs++
+    const mine = entry
+    let released = false
+    return {
+      id,
+      state: () => mine.state,
+      onDidChange: (listener) => {
+        mine.listeners.add(listener)
+        return { dispose: () => { mine.listeners.delete(listener) } }
+      },
+      reload: () => this.reload(id),
+      dispose: () => {
+        if (released) return
+        released = true
+        if (--mine.refs > 0) return
+        mine.retry?.dispose()
+        mine.listeners.clear()
+        if (this.docs.get(id) === mine) this.docs.delete(id)
+      },
+    }
+  }
+
+  /** How many documents are held (for tests and the shell's own checks). */
+  get openCount(): number { return this.docs.size }
+
+  /** Reads the document again. One reading at a time per issue: asking during one joins it (a gap seen by an event asks for another). */
+  reload(id: string): Promise<void> {
+    const entry = this.docs.get(id)
+    if (!entry) return Promise.resolve()
+    if (entry.reading) return entry.reading
+    entry.waiting = []
+    entry.reading = this.read(id, entry).finally(() => { entry.reading = undefined })
+    return entry.reading
+  }
+
+  private async read(id: string, entry: Entry): Promise<void> {
+    for (;;) {
+      entry.again = false
+      let fresh: IssueDocument | undefined
+      let raw: unknown
+      try {
+        fresh = await this.daemon.request<IssueDocument>('read', { issue: id })
+      } catch (e) {
+        raw = e
+      }
+      if (this.docs.get(id) !== entry) return // the last pane let go while the reading was out
+      const before = entry.state
+      if (fresh) {
+        const first = before.doc === undefined
+        const read = first ? { doc: fresh, ids: [] as string[], summary: true } : reconcile(before.doc!, fresh)
+        entry.state = { status: 'ready', doc: read.doc, offline: false }
+        entry.retry?.succeeded()
+        // The events that waited, over the reading: those it already holds are old and change nothing.
+        const change: DocChange = { id, ids: [...read.ids], summary: read.summary, status: before.status !== 'ready' || before.offline, first }
+        const waiting = entry.waiting ?? []
+        entry.waiting = []
+        for (const e of waiting) this.apply(entry, e, change)
+        this.emit(entry, change)
+        const gone = entry.state.status === 'gone'
+        this.summaryChanged(id, gone ? undefined : entry.state.doc!.summary)
+        if (gone) { entry.waiting = null; return }
+        if (entry.again) continue
+        entry.waiting = null
+        return
+      }
+      const fail = requestError('read', id, raw)
+      const offline = fail.offline && (entry.retry?.failed(raw) ?? true)
+      // A deleted issue is gone for good; any other failure keeps the document the pane shows.
+      const status: DocStatus = fail.code === 'no-issue' ? 'gone' : 'failed'
+      entry.state = { status, ...(before.doc ? { doc: before.doc } : {}), error: fail, offline: offline && status !== 'gone' }
+      entry.waiting = null
+      this.emit(entry, { id, ids: [], summary: false, status: true, first: false })
+      if (status === 'gone') this.summaryChanged(id, undefined)
+      return
+    }
+  }
+
+  // ---- events --------------------------------------------------------------------------------
+
+  private onEvent(e: IssueEvent): void {
+    const entry = this.docs.get(e.id)
+    if (e.summary === undefined && this.listsOut > 0) this.goneMeanwhile.add(e.id)
+    if (!entry) { this.eventOfCache(e); return }
+    if (entry.waiting !== null) { entry.waiting.push(e); return }
+    const change: DocChange = { id: e.id, ids: [], summary: false, status: false, first: false }
+    const before = entry.state
+    this.apply(entry, e, change)
+    if (entry.state !== before) this.emit(entry, change)
+    if (change.summary) this.summaryChanged(e.id, entry.state.doc!.summary)
+    if (entry.state.status === 'gone' && before.status !== 'gone') this.summaryChanged(e.id, undefined)
+  }
+
+  /** An event of an issue only the cache knows: the summary is replaced when newer, removed when the issue is gone. No document grows. */
+  private eventOfCache(e: IssueEvent): void {
+    const held = this.cache.get(e.id)
+    if (!held) return
+    if (e.summary === undefined) { this.cache.delete(e.id); this.summaryChanged(e.id, undefined); return }
+    if (newerSummary(held, e.summary) && held.updated !== e.summary.updated) { this.touch(e.id, e.summary); this.summaryChanged(e.id, e.summary) }
+  }
+
+  /** One event over the document, its effect added to `change`; a reading is asked when the event cannot be applied whole. */
+  private apply(entry: Entry, e: IssueEvent, change: DocChange): void {
+    const doc = entry.state.doc
+    if (!doc) return
+    const r = applyEvent(doc, e)
+    if (r.gone) {
+      entry.state = { status: 'gone', doc, offline: false }
+      change.status = true
+      return
+    }
+    if (r.doc !== doc) {
+      entry.state = { ...entry.state, doc: r.doc }
+      for (const id of r.ids) if (!change.ids.includes(id)) (change.ids as string[]).push(id)
+      if (r.summary) change.summary = true
+    }
+    if (r.reread) { entry.again = true; if (!entry.reading) void this.reload(e.id) }
+  }
+
+  private emit(entry: Entry, change: DocChange): void {
+    for (const l of [...entry.listeners]) l(change)
+  }
+
+  private summaryChanged(id: string, summary: Summary | undefined): void {
+    if (summary) { if (this.cache.has(id)) this.touch(id, summary) } else this.cache.delete(id)
+    for (const l of [...this.summaryListeners]) l(id, summary)
+  }
+
+  // ---- acts of the person --------------------------------------------------------------------
+
+  /** One request, its failure in words (the document of the issue, if open, is told when the failure is the lack of a connection). */
+  private async call<T>(act: string, issue: string | undefined, args: unknown, name: string = act): Promise<T> {
+    try {
+      return await this.daemon.request<T>(name, args)
+    } catch (e) {
+      const err = requestError(act, issue, e)
+      // A reading of the issue is the way back after an act lost to a missing connection.
+      if (err.offline && issue) {
+        const entry = this.docs.get(issue)
+        if (entry?.retry?.failed(e) && !entry.state.offline) {
+          entry.state = { ...entry.state, offline: true }
+          this.emit(entry, { id: issue, ids: [], summary: false, status: true, first: false })
+        }
+      }
+      throw err
+    }
+  }
+
+  create(args: ArgsOf<'create'>): Promise<ActResult> { return this.call('create', undefined, args) }
+  set(issue: string, patch: Omit<ArgsOf<'set'>, 'issue'>): Promise<ActResult> { return this.call('set', issue, { issue, ...patch }) }
+  rename(issue: string, title: string): Promise<ActResult> { return this.set(issue, { title }) }
+  setOwner(issue: string, owner: string): Promise<ActResult> { return this.set(issue, { owner }) }
+  setTo(issue: string, to: string): Promise<ActResult> { return this.set(issue, { to }) }
+  setTags(issue: string, tags: string[]): Promise<ActResult> { return this.set(issue, { tags }) }
+  /** The person may add, edit, mark and remove her own items (`yours`); the plan is the agent's and the daemon refuses it. */
+  addYours(issue: string, text: string): Promise<ActResult> { return this.call('item', issue, { issue, add: { section: 'yours', text } }) }
+  markYours(issue: string, item: string, done: boolean): Promise<ActResult> { return this.call('item', issue, { issue, ids: [item], done }) }
+  editYours(issue: string, item: string, text: string): Promise<ActResult> { return this.call('item', issue, { issue, ids: [item], text }) }
+  removeYours(issue: string, item: string): Promise<ActResult> { return this.call('item', issue, { issue, ids: [item], remove: true }) }
+  askQuestion(issue: string, question: string, rest: { detail?: string; suggestion?: string; options?: string[] } = {}): Promise<ActResult> {
+    return this.call('ask', issue, { issue, question, ...rest })
+  }
+  resolve(issue: string, item: string, answer?: string): Promise<ActResult> { return this.call('resolve', issue, { issue, item, ...(answer ? { answer } : {}) }) }
+  reopenQuestion(issue: string, item: string): Promise<ActResult> { return this.call('resolve', issue, { issue, item, reopen: true }) }
+  approve(issue: string, items: string[]): Promise<ActResult> { return this.call('approve', issue, { issue, items }) }
+  /** `note` is optional for the person. */
+  returnDeliverable(issue: string, item: string, note?: string): Promise<ActResult> { return this.call('return', issue, { issue, item, ...(note ? { note } : {}) }) }
+  close(issue: string, note?: string): Promise<CloseResult> { return this.call('close', issue, { issue, ...(note ? { note } : {}) }) }
+  reopen(issue: string, note?: string): Promise<ActResult> { return this.call('reopen', issue, { issue, ...(note ? { note } : {}) }) }
+  link(issue: string, item?: string): Promise<IssueLink> { return this.call('link', issue, { issue, ...(item ? { item } : {}) }) }
+  /** The activity, newest first; `before` is the `n` of the last line seen. */
+  activity(issue: string, page: { limit?: number; before?: number } = {}): Promise<ActivityLine[]> { return this.call('activity', issue, { issue, ...page }) }
+}

@@ -1,0 +1,89 @@
+// Documents and events for the issue screen's tests, made by the daemon's own rules (no copy of them): an act runs through
+// item-rules / plan-rules, and the event is built the way the daemon builds it (summary after the act, the changed items, the
+// removed ids), so what the screen applies is what the daemon really sends.
+import { applyItem, askQuestion, addDeliverables, approve, deliver, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
+import { applyOutline } from '../../extensions/issues/outline-rules.ts'
+import { derivePlan, type ActResult } from '../../extensions/issues/plan-rules.ts'
+import { closeIssue, openIssue, setIssue, summaryOf, type IssuePatch, type Stamp } from '../../extensions/issues/rules.ts'
+import { emptyItems, type Issue, type IssueDocument, type IssueEvent, type ItemArgs, type ItemsDoc } from '../../extensions/issues/schema.ts'
+
+export const ISSUE_ID = 'i_abc1234'
+export const PERSON = { id: 'user', name: 'Guga' }
+export const ANA = { id: 'a1', name: 'ana' }
+const BASE = Date.parse('2026-12-12T10:00:00.000Z')
+
+/** A stamp `n` minutes after the scene's start. */
+export const stampOf = (n: number, by: { id: string; name: string } = ANA): Stamp => ({ by: by.id, byName: by.name, at: new Date(BASE + n * 60_000).toISOString() })
+
+/** The issue and its items as the daemon holds them, and the acts that move them. */
+export class Scene {
+  issue: Issue
+  items: ItemsDoc
+  description = ''
+  private clock = 1
+
+  constructor(outline = '', o: { to?: { id: string; name: string }; owner?: { id: string; name: string } | null } = {}) {
+    const first = stampOf(0)
+    this.issue = openIssue({ id: ISSUE_ID, number: 1, title: 'Levantar a planta', person: PERSON, ...(o.owner === null ? {} : { owner: o.owner ?? ANA }), ...(o.to ? { to: o.to } : {}) }, first).issue
+    if (o.owner === null) { delete this.issue.owner; delete this.issue.ownerName }
+    this.items = emptyItems(first)
+    if (outline) this.items = applyOutline(this.items, { outline }, first).doc
+  }
+
+  stamp(by = ANA): Stamp { return stampOf(this.clock++, by) }
+
+  /** The document as `read` answers it. */
+  document(): IssueDocument {
+    const { rev, questions, plan, yours, deliverables } = this.items
+    return { summary: summaryOf(this.issue, this.items, derivePlan(plan)), description: this.description, rev, questions, plan, yours, deliverables }
+  }
+
+  /** An act on the items; the event is what the daemon would emit. */
+  act(run: (doc: ItemsDoc, stamp: Stamp) => ActResult, by = ANA): IssueEvent {
+    const r = run(this.items, this.stamp(by))
+    this.items = r.doc
+    return {
+      id: ISSUE_ID, rev: this.items.rev, summary: summaryOf(this.issue, this.items, derivePlan(this.items.plan)),
+      ...(r.changed.length > 0 ? { items: r.changed } : {}), ...(r.removed.length > 0 ? { removed: r.removed } : {}),
+    }
+  }
+
+  item(args: ItemArgs, by = ANA): IssueEvent { return this.act((d, s) => applyItem(d, args, s), by) }
+  outline(text: string, under?: string): IssueEvent { return this.act((d, s) => applyOutline(d, { outline: text, ...(under ? { under } : {}) }, s)) }
+  ask(question: string): IssueEvent { return this.act((d, s) => askQuestion(d, { question }, s)) }
+  resolve(item: string, answer?: string): IssueEvent { return this.act((d, s) => resolveQuestion(d, { item, ...(answer ? { answer } : {}) }, s), PERSON) }
+  deliverables(...texts: { text: string; how?: string; milestone?: string }[]): IssueEvent { return this.act((d, s) => addDeliverables(d, texts, s)) }
+  deliver(item: string): IssueEvent { return this.act((d, s) => deliver(d, { item, how: 'confira' }, s)) }
+  approve(...items: string[]): IssueEvent { return this.act((d, s) => approve(d, { items }, s, this.issue.to), PERSON) }
+  returnIt(item: string, note: string): IssueEvent { return this.act((d, s) => returnDeliverable(d, { item, note }, s, this.issue.to), PERSON) }
+
+  /** An act on ISSUE.md only: `rev` does not move. */
+  set(patch: IssuePatch, by = PERSON): IssueEvent {
+    const r = setIssue(this.issue, patch, this.stamp(by))
+    this.issue = r.issue
+    if (patch.description) this.description = 'novo corpo'
+    return this.issueEvent(patch.description ? { description: true } : {})
+  }
+
+  close(): IssueEvent {
+    this.issue = closeIssue(this.issue, undefined, this.stamp(PERSON)).issue
+    return this.issueEvent({})
+  }
+
+  private issueEvent(more: { description?: true }): IssueEvent {
+    return { id: ISSUE_ID, rev: this.items.rev, summary: summaryOf(this.issue, this.items, derivePlan(this.items.plan)), ...more }
+  }
+
+  /** The event of an issue that no longer exists. */
+  gone(): IssueEvent { return { id: ISSUE_ID, rev: this.items.rev } }
+}
+
+/** A plan of `milestones` groups with `leaves` leaves each, as an outline. */
+export function bigOutline(milestones: number, leaves: number): string {
+  const lines: string[] = []
+  for (let m = 1; m <= milestones; m++) {
+    lines.push(`Marco ${m}`)
+    for (let l = 1; l <= leaves; l++) lines.push(`  Tarefa ${m}.${l}`)
+  }
+  return lines.join('\n')
+}
