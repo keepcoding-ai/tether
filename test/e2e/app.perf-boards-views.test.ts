@@ -156,7 +156,7 @@ test('perf boards views: no timer, no polling in list and panel, a hidden list r
     await mark(page, app, true)
     await page.locator(`.bd-lr[data-key="${g0[0]}"] .bd-lt`).first().focus()
     await page.keyboard.press('Alt+ArrowDown')
-    await page.waitForFunction(([b, w]) => (window.__tether.ext.boards.board(b).listRows.a1 as string[]).join() === (w as string[]).join(), [mine, [g0[1], g0[0], ...g0.slice(2)]] as const, { timeout: 15_000 })
+    await page.waitForFunction(([b, w]) => (window.__tether.ext.boards.board(b).listRows.a1 as string[]).join() === w, [mine, [g0[1], g0[0], ...g0.slice(2)].join()] as const, { timeout: 15_000 })
     await sleep(500)
     const dc = await counted(page, app)
     await mark(page, app, false)
