@@ -36,6 +36,7 @@ import { manifest as quickActions } from './quick-actions/manifest.ts'
 import { manifest as skills } from './skills/manifest.ts'
 import { manifest as soul } from './soul/manifest.ts'
 import { manifest as sync } from './sync/manifest.ts'
+import { manifest as tetherDev } from './tether-dev/manifest.ts'
 import { manifest as webBridge } from './web-bridge/manifest.ts'
 
 export const manifests: readonly ExtensionManifest[] = [
@@ -72,5 +73,6 @@ export const manifests: readonly ExtensionManifest[] = [
   skills,
   soul,
   sync,
+  tetherDev,
   webBridge,
 ]

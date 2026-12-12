@@ -13,7 +13,7 @@ const requiresOf = (id: string): readonly string[] => manifests.get(id)?.require
 test('every listed id exists, in one group only; only the experimental extensions are left out', () => {
   assert.deepEqual(listed.filter(id => !manifests.has(id)), [])
   assert.equal(new Set(listed).size, listed.length)
-  assert.deepEqual([...manifests.keys()].filter(id => !listed.includes(id)).sort(), ['boards', 'efforts', 'issues', 'regency'])
+  assert.deepEqual([...manifests.keys()].filter(id => !listed.includes(id)).sort(), ['boards', 'efforts', 'issues', 'regency', 'tether-dev'])
 })
 
 test('a builtin requires only builtins; a default, only builtins or defaults', () => {

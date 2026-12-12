@@ -9,6 +9,13 @@ import type { ExtensionsSettings } from './vscode-configuration-registry.ts'
 export interface ExtensionNode {
   id: string
   requires?: readonly string[]
+  /** Offered only when the tether runs from its source (ExtensionManifest.devOnly): off, with no choice, otherwise. */
+  devOnly?: true
+}
+
+/** Where the tether runs: `fromSource` false is a packaged build (app/shared/unpacked-path.ts runsFromSource). Default: from source. */
+export interface ExtensionContext {
+  fromSource?: boolean
 }
 
 /** The person's explicit choices; an id in both lists is off. */
@@ -36,6 +43,9 @@ export interface ExtensionStatus {
 const followedBy = (product: ProductExtensions, id: string): string | undefined =>
   Object.hasOwn(product.companions, id) ? product.companions[id] : undefined
 
+/** A dev-only extension outside a clone of the source: off, with no choice and no requirement pulled on. */
+const unavailable = (node: ExtensionNode | undefined, ctx: ExtensionContext): boolean => node?.devOnly === true && ctx.fromSource === false
+
 function levelOf(product: ProductExtensions, id: string): ExtensionLevel {
   if (product.builtin.includes(id)) return 'builtin'
   if (followedBy(product, id) !== undefined) return 'companion'
@@ -59,7 +69,7 @@ function reachable(byId: ReadonlyMap<string, ExtensionNode>, product: ProductExt
 }
 
 /** The state of every extension of the catalog, by id. */
-export function resolveExtensions(catalog: readonly ExtensionNode[], choices: ExtensionChoices, product: ProductExtensions): Map<string, ExtensionStatus> {
+export function resolveExtensions(catalog: readonly ExtensionNode[], choices: ExtensionChoices, product: ProductExtensions, ctx: ExtensionContext = {}): Map<string, ExtensionStatus> {
   const byId = new Map(catalog.map(n => [n.id, n]))
   const out = new Map<string, ExtensionStatus>()
 
@@ -77,6 +87,7 @@ export function resolveExtensions(catalog: readonly ExtensionNode[], choices: Ex
     const deps = dependencies(product, node)
     const cyclic = reachable(byId, product, id).has(id)
     const base: Pick<ExtensionStatus, 'level' | 'choice' | 'wanted'> = { level, wanted: true }
+    if (unavailable(node, ctx)) return { level, wanted: false, state: 'off' }
     if (level === 'companion') {
       // In a cycle there is nothing to follow; a followed one that is unknown or in error is this one's error too.
       const followed = cyclic ? undefined : byId.get(followedBy(product, id)!)
@@ -104,12 +115,14 @@ export function resolveExtensions(catalog: readonly ExtensionNode[], choices: Ex
 /**
  * The choices after the person turns `id` on or off. On also turns on everything it depends on; builtins and companions
  * on the way take no choice. Off leaves the dependents' choices alone. A choice equal to the default is still written, so
- * it survives a change of level. A builtin, a companion or an unknown id changes nothing (`choices` itself comes back).
+ * it survives a change of level. A builtin, a companion or an unknown id changes nothing (`choices` itself comes back),
+ * nor does turning on a dev-only one outside the source (turning it off is still written).
  */
-export function chooseExtension(catalog: readonly ExtensionNode[], choices: ExtensionChoices, product: ProductExtensions, id: string, on: boolean): ExtensionChoices {
+export function chooseExtension(catalog: readonly ExtensionNode[], choices: ExtensionChoices, product: ProductExtensions, id: string, on: boolean, ctx: ExtensionContext = {}): ExtensionChoices {
   const byId = new Map(catalog.map(n => [n.id, n]))
-  const choosable = (x: string): boolean => { const level = levelOf(product, x); return level === 'default' || level === 'none' }
-  if (!byId.has(id) || !choosable(id)) return choices
+  const choosable = (x: string): boolean => { const level = levelOf(product, x); return (level === 'default' || level === 'none') && !unavailable(byId.get(x), ctx) }
+  const leavable = (x: string): boolean => { const level = levelOf(product, x); return level === 'default' || level === 'none' }
+  if (!byId.has(id) || !(on ? choosable(id) : leavable(id))) return choices
   if (!on) return { enabled: choices.enabled.filter(x => x !== id), disabled: [...new Set([...choices.disabled, id])] }
   const turned = [...new Set([id, ...reachable(byId, product, id)])].filter(choosable)
   return { enabled: [...new Set([...choices.enabled, ...turned])], disabled: choices.disabled.filter(x => !turned.includes(x)) }

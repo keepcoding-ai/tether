@@ -33,6 +33,8 @@ export interface MainHostDeps {
   catalog: readonly ExtensionManifest[]
   /** Defaults to the product's list. */
   product?: ProductExtensions
+  /** Whether the app runs from a clone of the source (app/shared/unpacked-path.ts runsFromSource); a dev-only extension is neither listed nor on otherwise. Default: true. */
+  fromSource?: boolean
   home: string
   userDir: string
   dist: string
@@ -102,7 +104,7 @@ export class MainExtensionHost {
     deps.ipc.handle('extensions:list', (): MainExtensionsList => {
       const daemonFailed = deps.daemonFailed?.()
       return {
-        manifests: this.list.map(e => summaryOf(e.manifest)), choices: this.choices(), failed: this.result.failed,
+        manifests: this.list.map(e => summaryOf(e.manifest)), choices: this.choices(), failed: this.result.failed, fromSource: this.fromSource,
         ...(this.activeChoices ? { activeChoices: this.activeChoices } : {}), ...(daemonFailed ? { daemonFailed } : {}),
       }
     })
@@ -113,7 +115,7 @@ export class MainExtensionHost {
   activate(): ActivationResult {
     this.migrate()
     this.activeChoices = this.choices()
-    const states = resolveExtensions(this.deps.catalog, this.activeChoices, this.deps.product ?? PRODUCT_EXTENSIONS)
+    const states = resolveExtensions(this.deps.catalog, this.activeChoices, this.deps.product ?? PRODUCT_EXTENSIONS, { fromSource: this.fromSource })
     for (const e of this.list) {
       const settings = e.manifest.contributes?.settings
       if (settings && states.get(e.manifest.id)?.state === 'on') this.store.add(this.configuration.registerConfiguration({ id: e.manifest.id, title: e.manifest.displayName, properties: settings }))
@@ -141,6 +143,8 @@ export class MainExtensionHost {
     for (const install of this.webviewGuards) install(host)
   }
 
+  private get fromSource(): boolean { return this.deps.fromSource ?? true }
+
   /** The person's choices in settings.json now. */
   private choices(): ExtensionChoices {
     const { enabled, disabled } = this.deps.readSettings()
@@ -153,7 +157,7 @@ export class MainExtensionHost {
    */
   setEnabled(id: string, on: boolean): ExtensionChoices {
     const before = this.choices()
-    const after = chooseExtension(this.deps.catalog, before, this.deps.product ?? PRODUCT_EXTENSIONS, id, on)
+    const after = chooseExtension(this.deps.catalog, before, this.deps.product ?? PRODUCT_EXTENSIONS, id, on, { fromSource: this.fromSource })
     if (JSON.stringify([after.enabled, after.disabled]) === JSON.stringify([before.enabled, before.disabled])) return before
     this.deps.writeSettings({ ...this.deps.readSettings(), ...after })
     this.deps.log(`extensões: ${id} ${on ? 'ligada' : 'desligada'} (vale no próximo início)`)
