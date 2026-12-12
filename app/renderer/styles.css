@@ -1792,6 +1792,13 @@ dialog.ask.move .primary:disabled { opacity: .45; cursor: not-allowed; backgroun
 .ch-cheat-k .kk { flex: none; min-width: 92px; display: inline-flex; gap: 3px; flex-wrap: wrap; }
 .ch-cheat-k span:last-child { color: var(--fg-dim); }
 .ch-soon { font-style: italic; }
+/* A recognized path or address: its type dashed on the rail, a dashed chip in the field, its row dashed first in the list. */
+.ch-rt.det { border-style: dashed; border-color: var(--accent); color: var(--fg); }
+.ch-chip.auto { border-style: dashed; background: none; color: var(--fg-dim); font-weight: 500; padding-right: 9px; }
+.ch-item.det:not(.hl) { border-style: dashed; border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+/* The viewer a file opens in ("Navegador", "Editor"): a small tag; it shrinks to nothing in a very narrow pane. */
+.ch-vtag { flex: none; font-size: 10.5px; color: var(--fg-dim); background: var(--bg-3); padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.selo.badge { color: var(--on-accent); background: var(--accent); }
 .ch-list[inert] { opacity: .7; }
 .ch-sep { display: flex; align-items: center; gap: 6px; padding: 8px 6px 3px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); cursor: default; user-select: none; }
 .ch-sep .ph { width: 12px; height: 12px; }
@@ -1946,7 +1953,7 @@ dialog.ask.move .primary:disabled { opacity: .45; cursor: not-allowed; backgroun
 @container pane (max-width: 300px) {
   .ch .btn.cancel .lbl, .ch .btn.keep .lbl { display: none; }
   .ch-unsafe { font-size: 0; gap: 0; padding: 2px 4px; }
-  .ch-name .selo { display: none; }
+  .ch-name .selo:not(.badge), .ch-vtag { display: none; }
   .ch-hints { display: none; }
 }
 /* low pane: the bottom band folds into one line (folder · Cancelar · Abrir) and gives the list ~40px back */

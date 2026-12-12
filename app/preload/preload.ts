@@ -40,6 +40,7 @@ const api: TetherApi = {
   recentFolders: () => ipcRenderer.invoke('recent:list'),
   rememberFolder: async folder => { await ipcRenderer.invoke('tether:request', { t: 'habit', folder }) },
   pickFolder: initial => ipcRenderer.invoke('folder:pick', initial),
+  pickFile: initial => ipcRenderer.invoke('file:pick', initial),
   listProfiles: () => ipcRenderer.invoke('profiles:list'),
   saveProfile: profile => ipcRenderer.invoke('profiles:save', profile),
   deleteProfile: profileId => ipcRenderer.invoke('profiles:delete', profileId),

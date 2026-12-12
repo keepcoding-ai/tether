@@ -149,6 +149,8 @@ export interface TetherApi {
   rememberFolder(folder: string): Promise<void>
   /** The OS folder browser (the one native UI kept: it is the file system's); null when cancelled. */
   pickFolder(initial?: string): Promise<string | null>
+  /** The OS file picker (any file; the chooser's "Escolher arquivo…"); null when cancelled. */
+  pickFile(initial?: string): Promise<string | null>
   /**
    * Launch profiles (<home>/profiles.json): through the daemon when connected (it validates and broadcasts a
    * `profiles` event to every client), straight from the file otherwise. A new slot takes one as `create.profileId`.

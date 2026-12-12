@@ -11,7 +11,8 @@
 import { mergeFolders, mergeProfiles, suggestFolder, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
 import type { Profile } from '../../src/daemon/protocol.ts'
 import type { EmptyOrigin } from '../shared/empty.ts'
-import { type Choice, type ChooserItem, type ChooserRow, choiceOf, chooserItems, chooserRows, effectiveFolder, escLayer, filterFolders, itemForDigit, openLabel, rowItems } from './chooser-rules.ts'
+import { type Choice, type ChooserItem, type ChooserRow, choiceOf, chooserItems, chooserRows, effectiveFolder, escLayer, filterFolders, itemForDigit, openLabel, rowItems, withDetectedRow } from './chooser-rules.ts'
+import { detectPaste, type Detected } from './chooser-detect.ts'
 import { LEVEL_HINT, LEVEL_LABEL, PLACEMENT_LABEL, TARGETS, targetKey, type Placement, type Target } from './create.ts'
 import { highlightRuns } from './fuzzy.ts'
 import { icon, ICON_NAMES, type IconName } from './icons.ts'
@@ -20,7 +21,7 @@ import { LEVELS } from './shortcuts.ts'
 import { UNSAFE_LABEL, UNSAFE_TOOLTIP } from './panel.ts'
 import type { ChooserDestination, ChooserDestinationOption, ChooserDestinations } from './ext-api.ts'
 import { folderSuffix } from '../shared/tether-folder.ts'
-import { ALL_TYPE, CHOOSER_TYPES, SOON_TEXT, chipOf, isSoon, labelOf, scopeItems, setType, teachText, typeKey, typed, type ChooserScope, type TypeState } from './chooser-types.ts'
+import { ALL_TYPE, CHOOSER_TYPES, SOON_TEXT, chipOf, detectedChip, detectedItem, isSoon, labelOf, scopeItems, scopeOfDetected, setType, teachText, typeKey, typed, type ChooserScope, type TypeState } from './chooser-types.ts'
 
 const ICON_SET = new Set<string>(ICON_NAMES)
 const iconEl = (name: string): SVGSVGElement => icon((ICON_SET.has(name) ? name : 'question') as IconName)
@@ -41,6 +42,8 @@ export interface ChooserHost {
   openProfiles(id?: string): void
   /** The destination choices of an item kind (the note's "Nova nota"); none for the other items. */
   destinations?(kind: string): ChooserDestinations | undefined
+  /** The rows the sources give the rail's types (the browser's tabs, the channels, the files, the screens), asked at each draw. */
+  sourceItems?(): ChooserItem[]
 }
 
 /** What travels between a pane's chooser and its focus-mode popup (and what a test reads). */
@@ -409,6 +412,7 @@ export class Chooser {
     for (const b of this.rail.querySelectorAll<HTMLElement>('.ch-rt')) b.setAttribute('aria-selected', String(b.dataset.scope === scope))
     const chip = chipOf(scope)
     this.chip.hidden = !chip
+    this.chip.classList.remove('auto')
     this.element.classList.toggle('typed', !!chip)
     if (chip) {
       const x = button('ch-chip-x', 'Tirar o tipo (Backspace)'); x.tabIndex = -1; x.append(iconEl('x'))
@@ -422,6 +426,18 @@ export class Chooser {
       this.teach.replaceChildren(iconEl('info'), el('span', undefined, 'Sem o mouse: digite ', kbd(t?.prefix ?? ''), ' no campo vazio e chega em ', el('b', undefined, labelOf(this.type.teach!)), '.'))
       this.teach.title = text
     } else this.teach.replaceChildren()
+  }
+
+  /** A recognized text: a dashed chip in the field (only with no type chosen) and its type dashed on the rail. */
+  private paintDetected(d: Detected | undefined): void {
+    const scope = this.type.scope
+    const target = d ? scopeOfDetected(d) : undefined
+    for (const b of this.rail.querySelectorAll<HTMLElement>('.ch-rt')) b.classList.toggle('det', target !== undefined && b.dataset.scope === target && scope !== target)
+    if (chipOf(scope)) return
+    const text = detectedChip(d, scope)
+    this.chip.hidden = !text
+    this.chip.classList.toggle('auto', !!text)
+    if (text) { this.chip.replaceChildren(el('span', 'lb', text)); this.chip.title = 'Reconhecido no campo: o tipo foi entendido sozinho' }
   }
 
   private toggleCheat(): void {
@@ -465,9 +481,15 @@ export class Chooser {
     const scope = this.type.scope
     const soon = isSoon(scope)
     // A type nothing opens yet lists no items ("em breve"); the next steps give it its own items through the same scope.
-    const all = soon ? [] : scopeItems(chooserItems(profiles, { empty: !!this.opts.offerEmpty }), scope)
+    const query = this.state.query
+    const offered = [...chooserItems(profiles, { empty: !!this.opts.offerEmpty }), ...(this.host.sourceItems?.() ?? [])]
+    const all = soon ? [] : scopeItems(offered, scope, query)
     const recentIds = this.habits ? mergeProfiles(this.habits) : this.host.recentProfiles()
-    this.rows = chooserRows(all, this.state.query, recentIds)
+    // A path or an address in the field (pasted or typed) is offered first; in Navegador any single word is an address to try.
+    const word = query.trim()
+    const detected: Detected | undefined = detectPaste(query) ?? (scope === 'web' && word && !/\s/.test(word) ? { type: 'web', url: word } : undefined)
+    this.paintDetected(detected)
+    this.rows = withDetectedRow(chooserRows(all, query, recentIds), soon ? undefined : detectedItem(detected, scope))
     this.items = rowItems(this.rows)
     this.list.dataset.scope = scope
     if (!this.state.highlight && !this.state.query) {
@@ -480,6 +502,8 @@ export class Chooser {
     if (this.cheatOpen) { this.list.append(this.cheatSheet()); this.paintHighlight(); return }
     if (soon) {
       this.list.append(el('div', 'ch-empty ch-soon', el('b', undefined, labelOf(scope)), ': ', SOON_TEXT, '.'))
+    } else if (this.items.length === 0 && scope !== 'all' && scope !== 'profile' && !query) {
+      this.list.append(el('div', 'ch-empty', 'Nada em ', el('b', undefined, labelOf(scope)), ' agora.'))
     } else if (this.items.length === 0) {
       const empty = el('div', 'ch-empty')
       if (profiles.length) empty.append('Nada com “', el('b', undefined, this.state.query), '”. Tente ', el('i', undefined, 'claude'), ', ', el('i', undefined, 'soul'), ', ', el('i', undefined, 'bash'), ', ', el('i', undefined, 'nota'), '…', el('br'))
@@ -508,6 +532,9 @@ export class Chooser {
     const hint = el('span', `ch-hint${it.hintNone ? ' none' : ''}`, it.hint); hint.title = it.hint
     row.append(el('span', 'ch-i', iconEl(it.icon)), el('span', 'ch-t', name, hint))
     if (it.unsafe) { const u = el('span', 'ch-unsafe', iconEl('shield-warning'), UNSAFE_LABEL); u.title = UNSAFE_TOOLTIP; row.append(u) }
+    if (it.detected) row.classList.add('det')
+    if (it.badge) { const b = el('span', 'selo badge', it.badge); b.title = it.badge; name.append(b) }
+    if (it.tag) { const t = el('span', 'ch-vtag', it.tag); t.title = `Abre em: ${it.tag}`; row.append(t) }
     if (r.n !== undefined) { const k = kbd(String(r.n)); k.classList.add('num'); row.append(k) }
     return row
   }
@@ -528,6 +555,7 @@ export class Chooser {
       line([kbd('1'), '–', kbd('9')], 'marca a linha'),
       line([kbd('Ctrl'), kbd('↑'), kbd('↓')], 'troca o tipo'),
       line([kbd('⌫')], 'no campo vazio, tira o tipo'),
+      line(['colar'], 'caminho ou endereço: o tipo é entendido sozinho'),
     )
     return el('div', 'ch-cheat',
       el('div', 'ch-cheat-h', el('b', undefined, 'A cola'), el('span', undefined, '? ou Esc fecha')),

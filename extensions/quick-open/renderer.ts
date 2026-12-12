@@ -5,6 +5,10 @@ import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { QuickOpenChannels } from './ipc.ts'
 import { manifest } from './manifest.ts'
 import { QuickOpen, type QuickOpenScope } from './ui.ts'
+import { dirName, viewerOf } from '../../app/renderer/chooser-detect.ts'
+
+/** How many recent files the chooser's Arquivos lists. */
+const CHOOSER_RECENT_FILES = 12
 
 /** The last segment of a path (a folder's name). */
 function baseName(path: string): string {
@@ -22,8 +26,17 @@ export function activate(ui: TetherUi): IDisposable[] {
     end: () => ipc.send('end'),
     openFile: (path, opts) => ui.openers.open(path, opts),
   })
+  // The history read once and kept until the next open (the chooser asks at every keystroke).
+  let recent: string[] | undefined
   return [
-    ui.openers.onOpened(path => quickOpen.remember(path)),
+    ui.openers.onOpened(path => { quickOpen.remember(path); recent = undefined }),
+    // The chooser's Arquivos (/): the files opened lately, each with the viewer it opens in; the core opens them.
+    ui.chooser.source('file', {
+      items: () => (recent ??= quickOpen.history()).slice(0, CHOOSER_RECENT_FILES).map(path => {
+        const viewer = viewerOf(path)
+        return { id: path, path, name: baseName(path), hint: dirName(path), icon: viewer.icon, tag: viewer.short, section: { label: 'Arquivos recentes', icon: 'clock-counter-clockwise' }, keywords: ['arquivo', 'file'], button: { verb: 'open' as const, name: baseName(path) } }
+      }),
+    }),
     ui.palette.registerMode({
       id: 'quick-open',
       command: 'palette.quick-open',

@@ -12,7 +12,7 @@ import { createNotifier } from './renderer/notify.ts'
 import { createStatus } from './renderer/status.ts'
 import { failedDialog, refusalWords } from './renderer/texts.ts'
 
-import { channelPaneId } from './manifest.ts'
+import { channelPaneId, CMD } from './manifest.ts'
 
 export { manifest } from './manifest.ts'
 
@@ -78,9 +78,34 @@ export function activate(ui: TetherUi): Disposable[] {
       return panes.openOn(channelId, deskId, name) ? { ok: true } : { refusal: 'Não foi possível abrir o canal nessa mesa.' }
     },
   })
+  // The chooser's Canais (#): each open channel with its unread lines, in the chooser's place; "Criar canal…" runs the command.
+  const chooser = ui.chooser.source('channel', {
+    items: () => [
+      ...directory.list().filter(c => c.closed === undefined).map(c => {
+        const unread = marks.of(c.id).unread
+        const owner = c.owner.kind === 'user' ? 'você' : c.owner.name
+        return {
+          id: c.id, name: `#${c.name}`, icon: 'chats-circle', section: { label: 'Canais', icon: 'chats-circle' },
+          hint: unread ? `${unread} ${unread === 1 ? 'mensagem nova' : 'mensagens novas'}` : `dono: ${owner} · ${c.members} ${c.members === 1 ? 'membro' : 'membros'}`,
+          ...(unread ? { badge: String(unread) } : {}), keywords: ['canal', 'channel', 'sala', c.name, c.title].filter(Boolean),
+          button: { verb: 'open' as const, name: `#${c.name}` },
+        }
+      }),
+      { id: 'new', name: 'Criar canal…', hint: 'uma sala nova; você escolhe o dono e os membros', icon: 'plus', section: { label: 'Novo', icon: 'plus' }, primary: true, keywords: ['canal', 'channel', 'criar', 'novo', 'sala'], button: { verb: 'create', name: 'canal…' } },
+    ],
+    open: async id => {
+      if (id === 'new') { await ui.commands.run(CMD.create); return { done: true } }
+      const c = directory.list().find(x => x.id === id)
+      if (!c) return { error: 'Esse canal não existe mais.' }
+      // A channel has one tab: an open one is brought forward.
+      if (ui.panes.find(channelPaneId(c.id))) { ui.panes.reveal(channelPaneId(c.id)); return { done: true } }
+      return { options: panes.optionsOf(c.id, c.name) }
+    },
+  })
   return [
     feed,
     links,
+    chooser,
     ...directory.disposables, ...marks.disposables, ...panes.disposables,
     ...createStatus(ui, marks, directory.list),
     ...createNotifier(ui, marks, { nameOf: id => directory.list().find(c => c.id === id)?.name ?? id, openSpeech: (id, seq) => panes.openSpeech(id, seq), peekSpeech: (id, seq) => panes.peekSpeech(id, seq) }),

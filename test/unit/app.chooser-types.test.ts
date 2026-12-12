@@ -35,10 +35,10 @@ describe('prefix and type', () => {
     assert.equal(ALL_TYPE.label, 'Tudo')
   })
 
-  test('today only Perfis and Notas open something; the rest say "em breve"', () => {
-    assert.deepEqual(CHOOSER_TYPES.filter(t => t.ready).map(t => t.scope), ['profile', 'note'])
-    assert.equal(isSoon('web'), true)
-    assert.equal(isSoon('screen'), true)
+  test('every type opens something today; none says "em breve"', () => {
+    assert.deepEqual(CHOOSER_TYPES.filter(t => t.ready).map(t => t.scope), ['profile', 'note', 'web', 'file', 'channel', 'screen'])
+    assert.equal(isSoon('web'), false)
+    assert.equal(isSoon('screen'), false)
     assert.equal(isSoon('profile'), false)
     assert.equal(isSoon('all'), false)
   })

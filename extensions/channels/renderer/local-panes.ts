@@ -1,7 +1,7 @@
 // The channel's view in the app: the host the view runs on here (`TetherUi`, the extension's ipc with the main process and
 // the marks, passed through as they are), its tab in the dockview, the pane type, the palette's commands and the test
 // hooks. The view itself (channel-pane.ts) knows only the `ChannelHost`.
-import type { IContentRenderer } from 'dockview-core'
+import type { AddPanelOptions, IContentRenderer } from 'dockview-core'
 import type { ContextMenuEntry, Disposable, PaneTabSpec, TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import type { ChannelsIpc } from '../ipc.ts'
@@ -20,6 +20,8 @@ export interface ChannelPanes {
   disposables: Disposable[]
   /** Opens the channel's pane, or brings the one that exists forward (P3). */
   open(channelId: string, name?: string): void
+  /** The channel pane's options (the chooser puts it in an empty pane's place). */
+  optionsOf(channelId: string, name?: string): AddPanelOptions
   /** Opens the channel as a tab on a desk out of view, without switching desks or taking the keyboard; false when refused (desk unknown, or the channel already has a tab). */
   openOn(channelId: string, deskId: string, name?: string): boolean
   /** "Abrir o canal da mesa X": born in X (here when X is gone) and the person goes there; an open channel is brought forward. */
@@ -180,7 +182,7 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
   ui.test.expose('scrollTo', (channelId: string, top: number): void => paneOf(channelId)?.scrollTo(top))
   ui.test.expose('loadOlder', (channelId: string): Promise<void> => paneOf(channelId)?.olderNow() ?? Promise.resolve())
 
-  return { disposables, open, openOn, openAtDesk, snapshot: channelId => paneOf(channelId)?.snapshot(), mountEmbed: views.mountEmbed, openSpeech: views.openSpeech,
+  return { disposables, open, optionsOf: paneOptions, openOn, openAtDesk, snapshot: channelId => paneOf(channelId)?.snapshot(), mountEmbed: views.mountEmbed, openSpeech: views.openSpeech,
     peekSpeech: (channel, seq) => views.peekSpeech(channel, seq, c => ui.panes.peekNew(type.id, { id: channelPaneId(c.id), title: `#${c.name}`, params: { channelId: c.id } }) !== undefined),
   }
 }

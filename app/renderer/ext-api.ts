@@ -33,6 +33,11 @@ import type { BrowserOpener } from './link-menu.ts'
 import type { ProjectFolder } from './workspace.ts'
 import type { AgentUi } from './agent-ui.ts'
 import type { TabMenuGroup } from './tab-menu-groups.ts'
+import type { ChooserScope, ChooserSourceItem } from './chooser-types.ts'
+
+export type { ChooserSourceItem }
+/** The rail's types a source can fill. */
+export type ChooserSourceScope = Exclude<ChooserScope, 'all' | 'profile' | 'note'>
 import type { ProfileOption } from './profile-options.ts'
 import type { AttentionHandle, AttentionRaise, Badge } from './seal-rules.ts'
 import type { Brand } from '../shared/brand.ts'
@@ -358,8 +363,31 @@ export interface PadView {
   dispose(): void
 }
 
-/** What a chooser item resolves into: the pane to add (and what runs once it is there), nothing (cancelled), or an error to show. */
-export type ChoiceResolution = { options: AddPanelOptions; after?: () => Promise<void> } | { error: string } | undefined
+/**
+ * What a chooser item resolves into: the pane to add (and what runs once it is there), nothing (cancelled), or an error to
+ * show. A source may also answer `placed` (it put its own pane at the place it was given: the core takes the empty pane
+ * away) or `done` (it acted elsewhere, revealed an open tab or opened its own dialog: the chooser closes as on Cancelar).
+ */
+export type ChoiceResolution = { options: AddPanelOptions; after?: () => Promise<void> } | { error: string } | { placed: true } | { done: true } | undefined
+
+/** Where a chooser pick goes: beside `reference` at `target` (a tab of the empty pane's group), in `deskId`. */
+export interface ChooserPlace {
+  deskId?: string
+  reference?: string
+  target?: Target
+  /** The chooser's folder (a file picker starts there). */
+  cwd: string
+}
+
+/** The rows a type of the chooser's rail lists, given by whoever knows them (the browser's tabs, the channels, the recent files). */
+export interface ChooserSource {
+  /** Asked each time the chooser draws (cheap: from what the source already holds). */
+  items(): readonly ChooserSourceItem[]
+  /** The person picked the row `id`. Rows with a `path` never come here: the core opens the file. */
+  open?(id: string, place: ChooserPlace): Promise<ChoiceResolution>
+  /** The browser's: a typed or pasted address (or a file:// one), opened at the place. */
+  openUrl?(url: string, place: ChooserPlace): Promise<ChoiceResolution>
+}
 
 /** The id of the destination option picked in the chooser (the note's 'project', 'home', 'other'). */
 export type ChooserDestination = string
@@ -1223,6 +1251,8 @@ export interface TetherUi {
     resolve(itemId: string, fn: (cwd: string, destination?: ChooserDestination, spec?: { deskId?: string }) => Promise<ChoiceResolution>): IDisposable
     /** The destination choices of the item `itemId` (the chooser shows them while it is highlighted). */
     destinations(itemId: string, destinations: ChooserDestinations): IDisposable
+    /** The rows of a type of the rail ('web', 'file', 'channel'); several sources of one type are listed in registration order. */
+    source(scope: ChooserSourceScope, source: ChooserSource): IDisposable
   }
   /**
    * The top bar's status icons (left of the connection icon). The manifest declares the icon (`contributes.status`); this
