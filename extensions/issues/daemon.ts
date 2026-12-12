@@ -45,6 +45,10 @@ export interface IssuesDoor {
   /** Puts the issue in a desk, moves it, or takes it out (`desk: ""`); an id no desk has is refused with `no-desk`. */
   desk(ref: string, desk: string): Promise<ops.ActOutcome>
   reopen(a: ArgsOf<'reopen'>): Promise<ops.ActOutcome>
+  /** Suspends one issue (or all a filter matches, as one batch); the person may say nothing of why. */
+  suspend(a: ArgsOf<'suspend'>): Promise<ops.PauseOutcome>
+  /** Takes the pause off one issue, all a filter matches, or all still paused in a batch. */
+  resume(a: ArgsOf<'resume'>): Promise<ops.PauseOutcome>
 }
 
 /** The door over an open record: each act is the screen's own, with the person as the author (`authorOf(ctx, USER)`, as requests.ts does). */
@@ -61,6 +65,8 @@ export function doorOver(ctx: IssuesCtx): IssuesDoor {
     close: async (a) => ops.close(ctx, await by(), readArgs('close', a)),
     reopen: async (a) => ops.reopen(ctx, await by(), readArgs('reopen', a)),
     desk: async (ref, desk) => ops.linkDesk(ctx, await by(), readArgs('desk', { issue: ref, desk })),
+    suspend: async (a) => ops.pauseIssues(ctx, await by(), 'suspended', readArgs('suspend', a)),
+    resume: async (a) => ops.resumeIssues(ctx, await by(), readArgs('resume', a)),
   }
 }
 

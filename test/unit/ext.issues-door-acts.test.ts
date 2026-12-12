@@ -121,6 +121,25 @@ describe('the door\'s acts are the person\'s', () => {
     await assert.rejects(door.desk('1', 'd_9'), (e: unknown) => e instanceof IssueError && e.code === 'no-desk')
   })
 
+  test('suspend and resume are the person\'s: with no reason, one issue or a filter as a batch, and the refusals are the operation\'s', async () => {
+    const { ctx, door, seed } = await bench()
+    await seed()
+    await ops.createIssue(ctx, GUGA, { title: 'Site', owner: 'bia', tags: ['site'] })
+    const one = await door.suspend({ issue: 1 })
+    assert.deepEqual([one.took, one.batch, one.outcomes[0]!.summary.pause?.kind, one.outcomes[0]!.summary.pause?.by, one.outcomes[0]!.summary.pause?.reason], [1, undefined, 'suspended', 'user', undefined])
+    assert.deepEqual([(await last(ctx)).by, (await last(ctx)).act], ['user', 'suspend'])
+    const back = await door.resume({ issue: 1 })
+    assert.deepEqual([back.took, back.outcomes[0]!.summary.pause], [1, undefined])
+    await assert.rejects(door.resume({ issue: 1 }), (e: unknown) => e instanceof IssueError && e.code === 'not-paused')
+    const said = await door.suspend({ issue: 2, reason: 'espera o cliente' })
+    assert.equal(said.outcomes[0]!.summary.pause?.reason, 'espera o cliente')
+    const many = await door.suspend({ filter: { tag: 'loja' }, reason: 'pausa geral' })
+    assert.deepEqual([many.took, typeof many.batch], [1, 'string'])
+    const undone = await door.resume({ batch: many.batch! })
+    assert.equal(undone.took, 1)
+    await assert.rejects(door.suspend({ issue: 1, filter: { tag: 'loja' } }), (e: unknown) => e instanceof IssueError && e.code === 'bad-filter')
+  })
+
   test('the arguments are read as the screen\'s requests read them: what is unknown is refused', async () => {
     const { door, seed } = await bench()
     await seed()
