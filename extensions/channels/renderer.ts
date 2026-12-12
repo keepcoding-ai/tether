@@ -55,6 +55,8 @@ export function activate(ui: TetherUi): Disposable[] {
     onDidChange: marks.onDidChange,
     mount: (host, channelId, opts) => panes.mountEmbed(host, channelId, opts),
     openSpeech: (channel, seq) => panes.openSpeech(channel, seq),
+    openWithQuote: (channel, quote) => panes.openWithQuote(channel, quote),
+    peek: (channel, quote) => panes.peek(channel, quote),
     create: async name => {
       const r = await createChannel(ui, name)
       if (!('channel' in r)) return { refusal: refusalWords(r.code) }

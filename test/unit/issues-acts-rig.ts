@@ -49,6 +49,16 @@ export interface ActsRig {
   said: string[]
   copied: { issue: string; item: string | undefined }[]
   agents: { id: string; name: string; kind: string }[]
+  /** The channels' feed as the tab sees it: the directory, what was created, the quotes taken and what the doors answer. */
+  chan: {
+    list: { id: string; name: string; closed?: boolean }[]
+    created: string[]
+    createAnswer: { ok: true; id: string } | { refusal: string }
+    quotes: { how: 'openWithQuote' | 'peek'; channel: string; quote: { label: string; link: string; text: string } | undefined }[]
+    door: { openWithQuote: boolean; peek: boolean }
+    /** The listeners of each channel, as `onChannel` registered them. */
+    heard: Map<string, Set<() => void>>
+  }
   markdown: { fail: Error | undefined; asked: number }
   show(v: boolean): void
   el: FNode
@@ -75,6 +85,7 @@ export async function setupActs(scene: Scene, o: { visible?: boolean } = {}): Pr
   const copied: ActsRig['copied'] = []
   const agents: ActsRig['agents'] = [{ id: 'a1', name: 'ana', kind: 'claude' }, { id: 'k2', name: 'kai', kind: 'claude' }]
   const markdown: ActsRig['markdown'] = { fail: undefined, asked: 0 }
+  const chan: ActsRig['chan'] = { list: [{ id: 'c_1', name: 'obra', closed: false }, { id: 'c_2', name: 'velho', closed: true }], created: [], createAnswer: { ok: true, id: 'c_9' }, quotes: [], door: { openWithQuote: true, peek: true }, heard: new Map() }
   const api = { title: 'Issue', visibility: [] as ((e: { isVisible: boolean }) => void)[] }
   const host: IssueHost = {
     client,
@@ -89,6 +100,13 @@ export async function setupActs(scene: Scene, o: { visible?: boolean } = {}): Pr
     },
     pick: (spec) => { picks.push({ title: spec.title, items: spec.items as unknown[], ...(spec.create ? { create: spec.create as never } : {}) }); return Promise.resolve(picked.shift()?.value as never) },
     agents: () => agents,
+    channels: {
+      list: () => chan.list,
+      create: (name) => { chan.created.push(name); return Promise.resolve(chan.createAnswer) },
+      openWithQuote: (channel, quote) => { chan.quotes.push({ how: 'openWithQuote', channel, quote }); return chan.door.openWithQuote },
+      peek: (channel, quote) => { chan.quotes.push({ how: 'peek', channel, quote }); return chan.door.peek },
+    },
+    onChannel: (id, l) => { const set = chan.heard.get(id) ?? new Set(); chan.heard.set(id, set); set.add(l); return { dispose: () => { set.delete(l) } } },
     say: (t) => { said.push(t) },
     mountPlan: () => ({ update: () => {}, reveal: () => true, setVisible: () => {}, dispose: () => {} }) as PlanLike,
     markdown: () => { markdown.asked++; return markdown.fail ? Promise.reject(markdown.fail) : Promise.resolve({ element: new FNode('iframe') as never, set: () => {}, dispose: () => {} }) },
@@ -108,7 +126,7 @@ export async function setupActs(scene: Scene, o: { visible?: boolean } = {}): Pr
   await tick()
   const el = pane.element as unknown as FNode
   const rig: ActsRig = {
-    daemon, scene, pane, client, menus, picks, picked, said, copied, agents, markdown, el,
+    daemon, scene, pane, client, menus, picks, picked, said, copied, agents, chan, markdown, el,
     show: (v) => { for (const cb of api.visibility) cb({ isVisible: v }) },
     rows: () => el.querySelectorAll('.is-it'),
     row: (id) => { const r = el.querySelectorAll('.is-it').find((e) => e.dataset.id === id); assert.ok(r, `row ${id}`); return r },

@@ -63,6 +63,8 @@ async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?:
     menu: (_x, _y, rows) => { menus.push(rows.map((r) => (r === 'sep' ? '-' : r.id)).join(',')) },
     bar: () => ({ element: new FNode('button') as never, dispose: () => {} }),
     pick: () => Promise.resolve(undefined),
+    channels: { list: () => [], create: () => Promise.resolve({ refusal: 'sem canais' }), openWithQuote: () => false, peek: () => false },
+    onChannel: () => ({ dispose: () => {} }),
     agents: () => [],
     say: () => {},
     mountPlan: () => {

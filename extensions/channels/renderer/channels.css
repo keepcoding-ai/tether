@@ -789,3 +789,19 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-plnk:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-pend-hint { padding: 0 2px; }
 .ch-pend-hint[hidden] { display: none; }
+
+/* Another extension's strip in the header (embed.ts ChannelStrip): only there while a provider has one, under the title row.
+   `.with-strip` is put by the view (never a :has() on the header): the narrow header wraps to give the strip its own row. */
+.ch-pane.narrow .ch-head.with-strip { flex-wrap: wrap; }
+.ch-strip { flex: 1 0 100%; order: 8; display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--frame-bg); font-size: 12px; }
+.ch-strip-1, .ch-strip-now { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.ch-strip-flag { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--fg-dim); }
+.ch-strip-flag svg.ph, .ch-strip-discuss svg.ph { width: 13px; height: 13px; }
+.ch-strip-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; border: 0; background: none; color: var(--fg); font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
+.ch-strip-t:hover, .ch-strip-t:focus-visible { text-decoration: underline; }
+.ch-strip-discuss { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border: 1px solid var(--border); border-radius: 5px; background: none; color: var(--fg); font: inherit; cursor: pointer; }
+.ch-strip-discuss:hover, .ch-strip-discuss:focus-visible { background: var(--bg-2); }
+.ch-strip-now-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-dim); }
+.ch-strip-more { position: relative; flex: none; padding: 0 6px; border: 1px solid var(--border); border-radius: 9px; background: none; color: var(--fg-dim); font: inherit; cursor: pointer; }
+.ch-strip-more:hover, .ch-strip-more:focus-visible { color: var(--fg); }
+.ch-strip-hot { position: absolute; top: -2px; right: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }

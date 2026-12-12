@@ -7,6 +7,7 @@
 // the same one the daemon reads.
 import { USER } from '../rules.ts'
 import { derivePlan, type PlanView } from '../plan-walk.ts'
+import { channelWord, type ChannelInfo } from './channel-rules.ts'
 import type { Deliverable, DeliverableState, IssueDocument, PlanCounts, PlanItem, PlanState, Question, Stage, Summary, Yours } from '../schema.ts'
 
 // ---- words -----------------------------------------------------------------------------------
@@ -66,6 +67,12 @@ export interface HeaderView {
   strip?: { text: string; act: { id: 'reopen'; label: string } }
 }
 
+/** What the issue is doing now, as its tab says it ("<dono> faz: <agora>", `more` the other leaves being done); undefined when nothing is. */
+export function nowOf(s: Summary): { who: string; text: string; more: number } | undefined {
+  if (s.counts.doing <= 0 || s.now === undefined) return undefined
+  return { who: s.owner ? nameOf(s.owner, s.ownerName) : '', text: s.now, more: s.counts.doing - 1 }
+}
+
 export function headerOf(doc: IssueDocument): HeaderView {
   const s = doc.summary
   const light = isLight(doc)
@@ -81,10 +88,8 @@ export function headerOf(doc: IssueDocument): HeaderView {
     const mine = [s.questions > 0 ? plural(s.questions, 'pergunta', 'perguntas') : '', deliveries > 0 ? plural(deliveries, 'entrega', 'entregas') : ''].filter(Boolean)
     head.parts.push({ kind: 'with-you', text: `com você: ${mine.join(', ')}`, count: s.withYou })
   }
-  if (s.counts.doing > 0 && s.now !== undefined) {
-    const who = s.owner ? nameOf(s.owner, s.ownerName) : ''
-    head.parts.push({ kind: 'doing', who, text: s.now, more: s.counts.doing - 1, title: who ? `${who} faz: ${s.now}` : s.now })
-  }
+  const doing = nowOf(s)
+  if (doing) head.parts.push({ kind: 'doing', who: doing.who, text: doing.text, more: doing.more, title: doing.who ? `${doing.who} faz: ${doing.text}` : doing.text })
   if (s.to !== USER && s.delivered > 0) {
     const who = nameOf(s.to, s.toName)
     head.parts.push({ kind: 'checking', who, text: `${who} confere ${plural(s.delivered, 'entrega', 'entregas')}` })
@@ -100,9 +105,11 @@ export type PropValue =
   | { kind: 'agent'; id: string; name: string }
   | { kind: 'tags'; tags: string[] }
   | { kind: 'date'; iso: string }
+  /** The channel the issue is tied to: `word` is `#name` or `#name (fechado)`. */
+  | { kind: 'channel'; id: string; word: string }
 
 export interface PropView {
-  key: 'state' | 'owner' | 'to' | 'openedBy' | 'tags' | 'opened' | 'changed'
+  key: 'state' | 'owner' | 'to' | 'channel' | 'openedBy' | 'tags' | 'opened' | 'changed'
   label: string
   tip?: string
   /** On the bar while it is folded; the others only in the table the bar opens. */
@@ -111,10 +118,14 @@ export interface PropView {
 }
 
 /** The properties of the issue, in the order the bar and the table show them; one with no value is not there. */
-export function propsOf(summary: Summary): PropView[] {
+export function propsOf(summary: Summary, channelOf?: (id: string) => ChannelInfo | undefined): PropView[] {
   const out: PropView[] = [{ key: 'state', label: 'estado', main: true, value: { kind: 'state', stage: summary.stage, word: STAGE_NAME[summary.stage], tip: `${STAGE_NAME[summary.stage]}: ${STAGE_TIP[summary.stage]}` } }]
   if (summary.owner) out.push({ key: 'owner', label: 'dono', tip: 'quem dirige', main: true, value: { kind: 'agent', id: summary.owner, name: nameOf(summary.owner, summary.ownerName) } })
   out.push({ key: 'to', label: 'para', tip: 'quem recebe e dá o aval', main: true, value: { kind: 'agent', id: summary.to, name: nameOf(summary.to, summary.toName) } })
+  if (summary.channel) {
+    const word = channelWord(summary.channel, channelOf?.(summary.channel))
+    out.push({ key: 'channel', label: 'canal', tip: 'o canal em que se conversa sobre a issue', main: true, value: { kind: 'channel', id: summary.channel, word } })
+  }
   out.push({ key: 'openedBy', label: 'aberta por', main: false, value: { kind: 'agent', id: summary.openedBy, name: nameOf(summary.openedBy, summary.openedByName) } })
   if (summary.tags.length > 0) out.push({ key: 'tags', label: 'etiquetas', main: false, value: { kind: 'tags', tags: summary.tags } })
   out.push({ key: 'opened', label: 'aberta', main: false, value: { kind: 'date', iso: summary.created } })

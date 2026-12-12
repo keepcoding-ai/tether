@@ -5,19 +5,24 @@
 import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../src/daemon/protocol.ts'
+import type { Channels } from '../../channels/daemon/fanout.ts'
+import type { Channel } from '../../channels/rules.ts'
 import { applyItem, approve, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { approvalFacts, closeIssue, IssueError, issueUrl, openWork, parseIssueRef, reopenIssue, setIssue, USER, type OpenWork, type Who } from '../rules.ts'
+import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, openWork, parseIssueRef, reopenIssue, setChannel, setIssue, USER, type OpenWork, type Who } from '../rules.ts'
 import { SECTIONS, type ActivityEntry, type ArgsOf, type ChangedItem, type IssueDocument, type Summary } from '../schema.ts'
 import type { Notifier } from './notify.ts'
 import type { Acted, ActivityRead, IssuesStore, ItemsRule, ListPage } from './store.ts'
 
+/** What the issues use of the channels: the names, one lookup in memory, the owner's own join and the tether's line. */
+export type ChannelsPort = Pick<Channels, 'nameOf' | 'join' | 'system'> & { store: Pick<Channels['store'], 'get' | 'findOpen'> }
+
 export interface IssuesCtx {
   store: IssuesStore
   slots: Pick<TetherDaemon['slots'], 'get' | 'list'>
-  /** The channels once open, which know the person's name; undefined while they are off. */
-  channels(): Promise<{ nameOf(id: string): string }> | undefined
+  /** The channels once open, which know the person's name and the rooms; undefined while they are off. */
+  channels(): Promise<ChannelsPort> | undefined
   notifier: Pick<Notifier, 'tell'>
 }
 
@@ -75,7 +80,22 @@ export async function resolveIssue(ctx: IssuesCtx, ref: Ref): Promise<{ id: stri
 export async function listIssues(ctx: IssuesCtx, a: ArgsOf<'list'>): Promise<ListPage> {
   return ctx.store.list({
     ...a, ...(a.owner === undefined ? {} : { owner: agentFilter(ctx, a.owner) }), ...(a.to === undefined ? {} : { to: agentFilter(ctx, a.to) }),
+    ...(a.channel === undefined ? {} : { channel: await channelFilter(ctx, a.channel) }),
   })
+}
+
+/** The id a channel filter means: a room name or an id; what names nobody is taken as the id it had (a closed channel keeps its issues). */
+async function channelFilter(ctx: IssuesCtx, ref: string): Promise<string> {
+  const name = ref.replace(/^#/, '')
+  const channels = await ctx.channels()
+  return channels?.store.get(name)?.id ?? channels?.store.findOpen(name)?.id ?? name
+}
+
+/** The line `read` shows for the issue's channel, read live (never stored): the room, and "(fechado)" when it is closed. */
+export async function channelLine(ctx: IssuesCtx, channel: string | undefined): Promise<string | undefined> {
+  if (!channel) return undefined
+  const ch = (await ctx.channels())?.store.get(channel)
+  return ch ? `canal #${ch.name}${ch.closed ? ' (fechado)' : ''}` : `canal ${channel} (não encontrado; os canais podem estar desligados)`
 }
 
 /** The whole issue; `item` is the one a link pointed to. What of it an agent sees is the verb's to choose. */
@@ -113,10 +133,100 @@ async function actOnItems(ctx: IssuesCtx, by: Who, ref: Ref, rule: ItemsRule): P
   return finish(ctx, await ctx.store.actOnItems((await resolveIssue(ctx, ref)).id, by, rule))
 }
 
-export async function createIssue(ctx: IssuesCtx, by: Who, { owner, to, ...rest }: ArgsOf<'create'>): Promise<ActOutcome> {
-  return finish(ctx, await ctx.store.create({
+export async function createIssue(ctx: IssuesCtx, by: Who, { owner, to, channel, ...rest }: ArgsOf<'create'>): Promise<ActOutcome> {
+  // The channel is checked before anything is written: a refusal leaves no issue behind.
+  const tied = channel ? await channelOfRef(ctx, channel) : undefined
+  const r = await ctx.store.create({
     ...rest, person: await personOf(ctx), ...(owner ? { owner: resolveAgent(ctx, owner) } : {}), ...(to ? { to: await resolveTo(ctx, to) } : {}),
-  }, by))
+    ...(tied ? { channel: tied.id } : {}),
+  }, by)
+  if (tied) await tieChannel(ctx, by, r.summary, tied.id)
+  return finish(ctx, r)
+}
+
+// ---- the channel -------------------------------------------------------------------------------
+
+/** Who signs what the tether itself writes in an issue (a failed gesture in the channel). */
+const TETHER_AUTHOR: Who = { id: USER, name: 'tether' }
+
+/** The open channel `ref` names (a room name, `#name` or an id), or the refusal that says why not and what to do. */
+async function channelOfRef(ctx: IssuesCtx, ref: string): Promise<Channel> {
+  const channels = await ctx.channels()
+  if (!channels) throw new IssueError('channels-off', `os canais estão desligados neste tether; a issue só se liga a um canal com eles ligados. Ligue a extensão de canais ou deixe o canal de fora (${JSON.stringify(ref)})`)
+  const name = ref.trim().replace(/^#/, '')
+  const ch = channels.store.get(name) ?? channels.store.findOpen(name)
+  if (!ch) throw new IssueError('no-channel', `nenhum canal aberto tem o nome ou o id ${JSON.stringify(ref)}; veja os canais com channels_list e repita com um deles`)
+  if (ch.closed) throw new IssueError('closed-channel', `o canal #${ch.name} está encerrado e não recebe issue; reabra-o (channels_reopen) ou escolha outro canal`)
+  return ch
+}
+
+const reasonOf = (e: unknown): string => (e as { code?: string } | null)?.code ?? (e as Error | null)?.message ?? String(e)
+
+/** A note of the tether in the issue's activity: what the channel did not do. Never throws; the act it follows stays. */
+async function noteFailure(ctx: IssuesCtx, id: string, text: string): Promise<void> {
+  await ctx.store.actOnIssue(id, TETHER_AUTHOR, ({ issue }, stamp) => ({ issue: { ...issue, updated: stamp.at }, entries: [entryOf(stamp, 'channel', text)] })).catch(() => undefined)
+}
+
+/** The agent that carries the issue, when there is one (the person is no member of a channel by joining). */
+const agentOwnerOf = (s: Pick<Summary, 'owner'>): string | undefined => (s.owner && s.owner !== USER ? s.owner : undefined)
+
+/** The owner joins the channel by its own join (the channel's owner never changes); a refusal goes to the activity. */
+async function ownerJoins(ctx: IssuesCtx, channels: ChannelsPort, s: Summary, channelId: string): Promise<boolean> {
+  const owner = agentOwnerOf(s)
+  if (owner === undefined) return false
+  const room = channels.store.get(channelId)?.name ?? channelId
+  try {
+    const j = await channels.join(owner, channelId)
+    if (j.ok) return true
+    await noteFailure(ctx, s.id, `o dono ${s.ownerName ?? owner} não entrou no canal #${room}: ${j.error}`)
+  } catch (e) {
+    await noteFailure(ctx, s.id, `o dono ${s.ownerName ?? owner} não entrou no canal #${room}: ${reasonOf(e)}`)
+  }
+  return false
+}
+
+/**
+ * The issue was tied to `channelId`: its owner joins, and one line of the tether in the channel names the issue and who tied it,
+ * delivered only to the owner when it is an agent other than who acted. Never undoes the act: a failure goes to the activity.
+ */
+async function tieChannel(ctx: IssuesCtx, by: Who, s: Summary, channelId: string): Promise<void> {
+  try {
+    const channels = await ctx.channels()
+    if (!channels) return
+    const joined = await ownerJoins(ctx, channels, s, channelId)
+    const owner = agentOwnerOf(s)
+    const to = joined && owner !== undefined && owner !== by.id ? owner : undefined
+    const body = `issue#${s.number} ligada a este canal por ${by.name}. Leia com issues_read.`
+    const said = await channels.system.say(channelId, { body, ...(to === undefined ? {} : { to }), by: by.id })
+    // An owner that cannot hear now (muted, deaf): the line stays in the record.
+    if (!said.ok && to !== undefined) await channels.system.say(channelId, { body, by: by.id })
+  } catch (e) {
+    await noteFailure(ctx, s.id, `a linha do tether não foi dita no canal: ${reasonOf(e)}`)
+  }
+}
+
+/** The issue left `channelId`: one line there, delivered to nobody. A channel that is gone or closed has nobody to tell. */
+async function leaveChannel(ctx: IssuesCtx, by: Who, s: Summary, channelId: string): Promise<void> {
+  try {
+    await (await ctx.channels())?.system.say(channelId, { body: `issue#${s.number} saiu deste canal`, by: by.id })
+  } catch (e) {
+    await noteFailure(ctx, s.id, `a linha da saída não foi dita no canal: ${reasonOf(e)}`)
+  }
+}
+
+/** Ties the issue to a channel, moves it to another, or unties it (`channel: ""`). One issue is in one channel at a time. */
+export async function linkChannel(ctx: IssuesCtx, by: Who, a: ArgsOf<'channel'>): Promise<ActOutcome> {
+  const { id } = await resolveIssue(ctx, a.issue)
+  const target = a.channel.trim() === '' ? undefined : await channelOfRef(ctx, a.channel)
+  const channels = await ctx.channels()
+  const names = (cid: string): string => channels?.store.get(cid)?.name ?? cid
+  let was: string | undefined
+  const r = await ctx.store.actOnIssue(id, by, ({ issue }, stamp) => { was = issue.channel; return setChannel(issue, target?.id, names, stamp) })
+  if (r.entries.length > 0) {
+    if (was !== undefined) await leaveChannel(ctx, by, r.summary, was)
+    if (target) await tieChannel(ctx, by, r.summary, target.id)
+  }
+  return finish(ctx, r)
 }
 
 /** The issue's own properties. `owner: ""` leaves it with nobody; `to: ""` makes it for the person. */
@@ -126,9 +236,15 @@ export async function setProperties(ctx: IssuesCtx, by: Who, a: ArgsOf<'set'>): 
   const { id } = await resolveIssue(ctx, ref)
   const owner = a.owner === undefined ? undefined : a.owner === '' ? null : resolveAgent(ctx, a.owner)
   const to = a.to === undefined ? undefined : await resolveTo(ctx, a.to)
-  return finish(ctx, await ctx.store.actOnIssue(id, by, (cur, stamp) => ({
+  const r = await ctx.store.actOnIssue(id, by, (cur, stamp) => ({
     ...setIssue(cur.issue, { title, owner, to, tags, description: description !== undefined && description !== cur.description }, stamp), description,
-  })))
+  }))
+  // A new owner of an issue tied to a channel joins it (the old one stays).
+  if (r.summary.channel && r.entries.some((e) => e.act === 'owner')) {
+    const channels = await ctx.channels()
+    if (channels) await ownerJoins(ctx, channels, r.summary, r.summary.channel)
+  }
+  return finish(ctx, r)
 }
 
 export const addPlan = (ctx: IssuesCtx, by: Who, { issue, ...a }: ArgsOf<'plan'>): Promise<ActOutcome> =>

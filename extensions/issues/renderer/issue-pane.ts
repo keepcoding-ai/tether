@@ -8,7 +8,8 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { derivePlan, type PlanView } from '../plan-walk.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
 import type { PickSpec } from '../../../app/renderer/ext-api.ts'
-import { Acts, type ActMenuRow, type ActsClient } from './acts.ts'
+import { Acts, type ActMenuRow, type ActsChannels, type ActsClient } from './acts.ts'
+import { itemText } from './channel-rules.ts'
 import type { ActivityLine, DocChange, DocRef, DocState, IssuesClient } from './client.ts'
 import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
 import type { PlanFolds } from './plan-rows.ts'
@@ -35,6 +36,10 @@ export interface IssueHost {
   bar(o: { label: string; entries(): ActMenuRow[]; openMenu(x: number, y: number, opener: HTMLElement, rows?: readonly ActMenuRow[]): void }): IssueBar
   /** The app's list picker (it asks for a typed text too). */
   pick<T>(spec: PickSpec<T>): Promise<T | undefined>
+  /** The channels: the directory, the creation of one, and the way to take a quote to one. */
+  channels: ActsChannels
+  /** Told when the name or the closed state of this channel changes (the bar's word). */
+  onChannel(id: string, listener: () => void): IDisposable
   /** The agents the person can name as owner or receiver. */
   agents(): readonly { id: string; name: string; kind: string }[]
   /** A passing notice. */
@@ -92,6 +97,14 @@ export class IssuePane {
   private folds: SectionFolds = {}
   private planFolds: PlanFolds = {}
   private noticeSig = ''
+  /** The channel whose change the header hears, and the listening. */
+  private watched: string | undefined
+  private watching: IDisposable | undefined
+  /** The channel changed its name or closed while the tab was out of sight: the header is redone on show. */
+  private headDirty = false
+  /** The "Discutir" balloon (made when first needed) and what it stands for now (`''`: the issue itself). */
+  private balloon: HTMLButtonElement | undefined
+  private balloonFor: string | undefined
 
   private readonly notice = make('div', 'is-notice')
   private readonly miss = make('p', 'is-miss')
@@ -155,6 +168,7 @@ export class IssuePane {
       issue: this.issueId, client: this.host.client,
       doc: () => this.ref?.state().doc,
       menu: (x, y, rows) => { this.host.menu(x, y, rows) },
+      channels: this.host.channels,
       pick: (spec) => this.host.pick(spec),
       agents: () => this.host.agents(),
       copyLink: (item) => { this.host.copyLink(this.issueId, item) },
@@ -195,7 +209,12 @@ export class IssuePane {
       else if (t.closest('[data-activity]')) this.onActivityClick(t.closest('[data-activity]') as HTMLElement)
     }
     this.element.addEventListener('click', click)
-    this.subs.push({ dispose: () => { this.element.removeEventListener('click', click) } })
+    // "Discutir" shows beside the title and the items under the pointer: ONE listener for the whole tab, one balloon.
+    const over = (e: Event): void => { this.onOver(e as PointerEvent) }
+    const leave = (): void => { this.hideBalloon() }
+    this.element.addEventListener('pointerover', over)
+    this.element.addEventListener('pointerleave', leave)
+    this.subs.push({ dispose: () => { this.element.removeEventListener('click', click); this.element.removeEventListener('pointerover', over); this.element.removeEventListener('pointerleave', leave) } })
     this.ref = this.host.client.open(this.issueId)
     this.subs.push(this.ref.onDidChange((c) => { this.onChange(c) }))
     const vis = p.api.onDidVisibilityChange?.((e) => { this.setVisible(e.isVisible) })
@@ -208,6 +227,8 @@ export class IssuePane {
     if (this.disposed) return
     this.disposed = true
     for (const s of this.subs) s.dispose()
+    this.watching?.dispose()
+    this.balloon?.remove()
     this.ref?.dispose()
     this.sections?.dispose()
     this.acts?.dispose()
@@ -283,6 +304,7 @@ export class IssuePane {
     const blocked = noticeOf(this.issueId, state)?.blocks ?? false
     this.head.hidden = this.secs.hidden = doc === undefined || blocked
     if (!doc || blocked) return
+    if (this.headDirty) { this.headDirty = false; this.paintHead(doc); this.drawnSummary = doc.summary }
     if (doc !== this.drawn) {
       if (doc.summary !== this.drawnSummary) this.paintHead(doc)
       if (this.descWanted && doc.description.trim() !== '') this.openDescription()
@@ -329,20 +351,25 @@ export class IssuePane {
     if (!head.hasDescription && this.descOpen) { this.descOpen = false; this.desc.hidden = true; this.sign.setAttribute('aria-expanded', 'false') }
     const now = this.host.now()
     const bar: HTMLElement[] = []
-    for (const p of propsOf(s)) {
+    const props = propsOf(s, (id) => this.host.channels.list().find((c) => c.id === id))
+    for (const p of props) {
       if (p.key === 'state' && p.value.kind === 'state') {
         const e = make('span', 'is-pr is-state', p.value.word)
         e.dataset.stage = p.value.stage
         e.title = p.value.tip
         bar.push(e)
       } else if (p.key === 'owner' && p.value.kind === 'agent') {
-        const to = propsOf(s).find((x) => x.key === 'to')
+        const to = props.find((x) => x.key === 'to')
         const toName = to?.value.kind === 'agent' ? to.value.name : ''
         bar.push(make('span', 'is-pr is-who', `${p.value.name} → ${toName}`))
       } else if (p.key === 'to' && p.value.kind === 'agent' && !s.owner) bar.push(make('span', 'is-pr is-who', `para ${p.value.name}`))
-      else if (p.key === 'tags' && p.value.kind === 'tags') for (const tag of p.value.tags) bar.push(make('span', 'is-pr is-tag', tag))
+      else if (p.key === 'channel' && p.value.kind === 'channel') {
+        const e = make('span', 'is-pr is-chan', p.value.word)
+        e.title = p.tip ?? ''
+        bar.push(e)
+      } else if (p.key === 'tags' && p.value.kind === 'tags') for (const tag of p.value.tags) bar.push(make('span', 'is-pr is-tag', tag))
     }
-    const opened = propsOf(s).find((x) => x.key === 'openedBy')
+    const opened = props.find((x) => x.key === 'openedBy')
     const when = make('span', 'is-pr is-when', `alterada ${whenText(s.updated, now)}`)
     when.title = `aberta ${whenText(s.created, now)}${opened?.value.kind === 'agent' ? ` por ${opened.value.name}` : ''}`
     bar.push(when)
@@ -351,7 +378,67 @@ export class IssuePane {
     this.line.hidden = head.parts.length === 0
     this.paintStrip(head.strip)
     this.head.classList.toggle('light', head.light)
+    this.watchChannel(s.channel)
   }
+
+  /** Hears the issue's channel only while the issue is tied to one (its name and closing are in the bar). */
+  private watchChannel(id: string | undefined): void {
+    if (id === this.watched) return
+    this.watching?.dispose()
+    this.watching = undefined
+    this.watched = id
+    if (id === undefined || this.disposed) return
+    this.watching = this.host.onChannel(id, () => { this.onChannelChanged() })
+  }
+
+  private onChannelChanged(): void {
+    if (this.disposed) return
+    this.headDirty = true
+    if (!this.visible) { this.stale = true; return }
+    this.flush()
+  }
+
+  // ---- "Discutir" ----------------------------------------------------------------------------
+
+  /** The pointer is over something: the title or an item that can be quoted shows the balloon beside the pointer (no measuring). */
+  private onOver(e: PointerEvent): void {
+    const t = e.target as HTMLElement | null
+    if (!t || t.closest?.('.is-disc')) return
+    const doc = this.drawn
+    const item = t.closest?.('.is-t') ? '' : (t.closest?.('[data-id]') as HTMLElement | null)?.dataset.id ?? (t.closest?.('[data-key]') as HTMLElement | null)?.dataset.key
+    if (!doc || item === undefined || (item !== '' && itemText(doc, item) === undefined)) { this.hideBalloon(); return }
+    const b = this.balloon ?? this.makeBalloon()
+    // The same subject keeps the balloon where it came up, so the pointer can reach it.
+    if (this.balloonFor === item && !b.hidden) return
+    b.textContent = doc.summary.channel === undefined ? 'Ligar a um canal…' : 'Discutir'
+    b.title = doc.summary.channel === undefined ? 'Esta issue não tem canal: ligue-a a um para discutir nele' : item === '' ? 'Levar a issue ao canal' : 'Levar este item ao canal'
+    b.style.left = `${e.clientX + 12}px`
+    b.style.top = `${e.clientY + 8}px`
+    b.hidden = false
+    this.balloonFor = item
+  }
+
+  private makeBalloon(): HTMLButtonElement {
+    const b = make('button', 'is-disc')
+    b.type = 'button'
+    b.hidden = true
+    b.addEventListener('click', () => {
+      const item = this.balloonFor
+      this.hideBalloon()
+      if (item !== undefined) void this.acts?.discuss(item === '' ? undefined : item)
+    })
+    this.balloon = b
+    this.element.append(b)
+    return b
+  }
+
+  private hideBalloon(): void {
+    if (this.balloon) this.balloon.hidden = true
+    this.balloonFor = undefined
+  }
+
+  /** The "Discutir" of the issue (no item) or of an item: the same act as the balloon's. */
+  discuss(item?: string): Promise<void> { return this.acts?.discuss(item) ?? Promise.resolve() }
 
   // ---- the description ---------------------------------------------------------------------
 
@@ -417,7 +504,7 @@ export class IssuePane {
     const run = this.acts?.running('reopen') ?? false
     const b = this.strip.querySelector('[data-reopen]') as HTMLButtonElement | null
     if (b) b.disabled = run
-    const any = ['rename', 'owner', 'to', 'tags', 'close', 'reopen'].some((n) => this.acts?.running(n))
+    const any = ['rename', 'owner', 'to', 'tags', 'channel', 'close', 'reopen'].some((n) => this.acts?.running(n))
     this.bar?.element.setAttribute('aria-busy', String(any))
   }
 

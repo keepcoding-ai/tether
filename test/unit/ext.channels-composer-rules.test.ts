@@ -72,3 +72,30 @@ test('Tab completes the name and keeps the rest; the argument is what follows th
   assert.equal(slashArg('/silenciar  Knot '), 'Knot')
   assert.equal(slashArg('/fechar'), '')
 })
+
+test('holdOrSend: a held speech never makes the box busy, so the next one is accepted (also with an outside quote)', async () => {
+  const { holdOrSend } = await import('../../extensions/channels/renderer/composer-rules.ts')
+  const { quotedBody } = await import('../../extensions/channels/renderer/speech-refs.ts')
+  const quote = { label: 'issue#1', link: 'tether://issue/1', text: 'x' }
+  for (const quoted of [undefined, quote]) {
+    let busy = false
+    const held: string[] = []
+    const sent: string[] = []
+    const speak = async (typed: string, hold: boolean): Promise<string> => {
+      if (busy) return 'ignored' // the box's own gate: a busy box does nothing on Enter
+      const body = quotedBody(typed, quoted)
+      return holdOrSend(b => { busy = b }, () => { if (hold) held.push(body); return hold }, async () => { sent.push(body) })
+    }
+    assert.equal(await speak('um', true), 'held')
+    assert.equal(busy, false)
+    assert.equal(await speak('dois', true), 'held', 'the second speech is accepted after a held one')
+    assert.equal(await speak('tres', false), 'sent')
+    assert.equal(busy, false)
+    assert.deepEqual([held.length, sent.length], [2, 1])
+    if (quoted) assert.ok(held.every(b => b.startsWith(quote!.link)) && sent[0]!.startsWith(quote!.link), 'the quote link leads the body, held or sent')
+  }
+  // A failed send frees the box and the error reaches the caller.
+  let busy = false
+  await assert.rejects(holdOrSend(b => { busy = b }, () => false, async () => { throw new Error('daemon off') }), /daemon off/)
+  assert.equal(busy, false)
+})

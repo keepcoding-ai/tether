@@ -21,8 +21,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 /* The header: its own ground and a rule below. Title, then what waits for the person and what is being done, then the strip of properties. */
 .is-head { display: grid; gap: 6px; padding: 10px 12px 9px; min-width: 0; background: var(--bg-2); border-bottom: 1px solid var(--border); }
 .is-head.light { gap: 1px; padding: 8px 8px 5px 14px; }
-.is-title { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
-.is-t { margin: 0; font-size: 16px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+.is-title { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; min-width: 0; }
+.is-t { flex: 1 1 8em; min-width: 0; margin: 0; font-size: 16px; font-weight: 650; line-height: 1.35; overflow-wrap: break-word; }
 .is-head.light .is-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .is-pane .is-dsc { display: grid; place-items: center; width: 22px; height: 22px; margin-top: 1px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; flex: none; }
 .is-dsc .ph { width: 15px; height: 15px; }
@@ -37,6 +37,11 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-state[data-stage="planning"]::before { background: none; border: 1.5px solid var(--fg-dim); box-sizing: border-box; }
 .is-state[data-stage="closed"] { color: var(--fg-dim); }
 .is-who { color: var(--fg); }
+.is-chan { color: var(--fg); font-weight: 500; }
+/* "Discutir": one balloon per tab, at the pointer when it meets the title or an item. */
+.is-pane .is-disc { position: fixed; z-index: 5; padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-2); color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; box-shadow: 0 2px 8px color-mix(in srgb, var(--fg) 18%, transparent); }
+.is-pane .is-disc:hover { background: var(--bg-hover); }
+.is-pane .is-disc[hidden] { display: none; }
 .is-tag { display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; font-size: 11px; color: var(--fg-dim); white-space: nowrap; }
 .is-part { overflow-wrap: anywhere; }
 .is-wy { display: inline-flex; align-items: center; gap: 6px; color: var(--is-alert-text); font-weight: 600; }
@@ -194,3 +199,13 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-fxp { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--fg-dim); white-space: pre-line; max-width: 70ch; }
 .is-it[data-form="full"] .is-fx { display: none; }
 .is-secs.light .is-it[data-fx="open"] > .is-p:not(.is-sg) { display: none; }
+
+/* The quote of an issue or item in a channel's speech (speech-quote.ts): one quiet line, the state at its end; the missing one stays plain. */
+.is-quote { display: inline; }
+.is-quote-btn { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; padding: 0 6px; border: 1px solid var(--border, color-mix(in srgb, var(--fg) 18%, transparent)); border-radius: 5px; background: color-mix(in srgb, var(--fg) 5%, transparent); color: inherit; font: inherit; cursor: pointer; vertical-align: baseline; }
+.is-quote-btn:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.is-quote-head { color: var(--fg-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.is-quote-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.is-quote-state { color: var(--fg-dim); font-size: 11px; white-space: nowrap; }
+.is-quote-plain { border-color: transparent; background: none; padding: 0; text-decoration: underline dotted; }
+.is-quote-miss { color: var(--fg-dim); font-size: 11px; }

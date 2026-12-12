@@ -144,6 +144,9 @@ function header(doc: IssueDocument): string[] {
   return lines
 }
 
+/** The channel's line goes right after the properties' two lines, before the description. */
+const withChannel = (head: string[], channel: string | undefined): string[] => (channel === undefined ? head : [...head.slice(0, 2), channel, ...head.slice(2)])
+
 /** A titled list of items, `DEFAULT_LISTED` at most. */
 function listed<T>(title: string, items: readonly T[], line: (i: T) => string[]): string[] {
   if (items.length === 0) return []
@@ -193,7 +196,7 @@ function planNow(doc: IssueDocument): string[] {
 }
 
 /** The cheap read. Its size does not grow with the plan: see the constants above. */
-export function defaultRead(doc: IssueDocument): string {
+export function defaultRead(doc: IssueDocument, channel?: string): string {
   const open = doc.questions.filter((q) => q.state === 'open')
   const delivered = doc.deliverables.filter((d) => d.state === 'delivered')
   const returned = doc.deliverables.filter((d) => d.state === 'returned')
@@ -202,7 +205,7 @@ export function defaultRead(doc: IssueDocument): string {
   const approved = doc.deliverables.filter((d) => d.state === 'approved').length
   const waiting = doc.deliverables.filter((d) => d.state === 'planned' || d.state === 'parked').length
   const out = [
-    ...header(doc),
+    ...withChannel(header(doc), channel),
     ...listed('Espera pela pessoa (perguntas)', open, (q) => questionLine(q, false)),
     ...listed(`Entregues, ${doc.summary.to === 'user' ? 'esperando a conferência dela' : 'esperando quem recebe'}`, delivered, (d) => deliverableLine(d, false)),
     ...listed('Devolvidos (refazer)', returned, (d) => deliverableLine(d, false)),
@@ -214,12 +217,12 @@ export function defaultRead(doc: IssueDocument): string {
 }
 
 /** The whole document as text (`all`). */
-export function fullRead(doc: IssueDocument): string {
+export function fullRead(doc: IssueDocument, channel?: string): string {
   const s = doc.summary
   const text = doc.description.trim()
   const part = (title: string, section: Section): string => `${title}:\n${sectionText(doc, section, true)}`
   return [
-    ...header(doc).slice(0, 2), ...text !== '' ? [`Descrição:\n${text}`] : [],
+    ...withChannel(header(doc).slice(0, 2), channel), ...text !== '' ? [`Descrição:\n${text}`] : [],
     part(`Perguntas (${doc.questions.length})`, 'questions'), part(`Plano (${doc.plan.length})`, 'plan'),
     part(`Itens da pessoa (${doc.yours.length})`, 'yours'), part(`Entregáveis (${doc.deliverables.length})`, 'deliverables'),
     ...doc.plan.length > 0 ? [PLAN_LEGEND] : [],

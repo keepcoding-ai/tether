@@ -11,6 +11,7 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { createNotifier, type DeliveryPort, type Notifier } from '../../extensions/issues/daemon/notify.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
+import type { Channel } from '../../extensions/channels/rules.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
 
 const homes: string[] = []
@@ -42,7 +43,22 @@ function fakeDelivery() {
   return { port, sent, fails, waiting: () => [...queue.values()], arrive: () => queue.clear() }
 }
 
-async function bench() {
+/** The channels as the issues use them: a few rooms, the owners' joins and the tether's lines, recorded. */
+function fakeChannels(rooms: Record<string, { name: string; closed?: boolean }>) {
+  const joins: string[] = []
+  const said: { id: string; body: string; to?: string }[] = []
+  const refuse = { join: undefined as string | undefined }
+  const chan = (id: string): Channel | undefined => (rooms[id] ? ({ id, name: rooms[id]!.name, ...(rooms[id]!.closed ? { closed: { at: '' } } : {}) } as unknown as Channel) : undefined)
+  const port = {
+    nameOf: () => 'Guga',
+    store: { get: chan, findOpen: (name: string) => chan(Object.keys(rooms).find((id) => rooms[id]!.name === name && !rooms[id]!.closed) ?? '') },
+    join: async (who: string, id: string) => (refuse.join ? { ok: false, error: refuse.join } : (joins.push(`${who}@${id}`), { ok: true })),
+    system: { say: async (id: string, i: { body: string; to?: string }) => { said.push({ id, body: i.body, ...(i.to ? { to: i.to } : {}) }); return { ok: true } } },
+  } as unknown as ops.ChannelsPort
+  return { port, joins, said, refuse }
+}
+
+async function bench(channels?: ops.ChannelsPort) {
   const home = await mkdtemp(join(tmpdir(), 'tether-issues-ops-'))
   homes.push(home)
   let n = 0
@@ -52,7 +68,7 @@ async function bench() {
   const ctx: ops.IssuesCtx = {
     store: openIssuesStore({ io: fsIo, home, random: () => (n++).toString(36).padStart(7, '0') }),
     slots: { get: (id) => SLOTS.find((s) => s.slotId === id), list: () => SLOTS },
-    channels: () => Promise.resolve({ nameOf: () => 'Guga' }), notifier,
+    channels: () => (channels ? Promise.resolve(channels) : Promise.resolve({ nameOf: () => 'Guga' } as unknown as ops.ChannelsPort)), notifier,
   }
   return { ctx, delivery, notifier, logs }
 }
@@ -204,5 +220,85 @@ describe('the notices', () => {
     assert.match(lines[1]!, /q27: Guga .*a27/)
     assert.match(lines.at(-1)!, /q45: Guga .*a45/)
     assert.equal(lines.filter((l) => l.startsWith('+')).length, 1)
+  })
+})
+
+describe('the issue and the channel', () => {
+  const ROOMS = { c_obra: { name: 'obra' }, c_mesa: { name: 'mesa-x' }, c_velho: { name: 'velho', closed: true } }
+
+  test('born in a channel: the owner joins by its own join, the issue keeps only the id, one line names it and goes to the owner only when another acted', async () => {
+    const fc = fakeChannels(ROOMS)
+    const { ctx } = await bench(fc.port)
+    const own = await ops.createIssue(ctx, ANA, { title: 'Deploy', channel: '#obra' })
+    assert.equal(own.summary.channel, 'c_obra')
+    assert.deepEqual(fc.joins, ['a1@c_obra'])
+    assert.equal(fc.said.length, 1)
+    assert.match(fc.said[0]!.body, /^issue#1 ligada a este canal por ana\. Leia com issues_read\.$/)
+    assert.equal(fc.said[0]!.to, undefined, 'the owner did it itself: no delivery')
+
+    await ops.createIssue(ctx, GUGA, { title: 'Outra', owner: 'bia', channel: 'c_mesa' })
+    assert.deepEqual(fc.joins, ['a1@c_obra', 'b1@c_mesa'])
+    assert.equal(fc.said[1]!.to, 'b1')
+    assert.equal(fc.said[1]!.id, 'c_mesa')
+  })
+
+  test('a channel that does not exist, is closed or is off refuses in words, and the issue is not born', async () => {
+    const fc = fakeChannels(ROOMS)
+    const { ctx } = await bench(fc.port)
+    await assert.rejects(ops.createIssue(ctx, ANA, { title: 'X', channel: 'nada' }), code('no-channel', /"nada".*channels_list/))
+    await assert.rejects(ops.createIssue(ctx, ANA, { title: 'X', channel: 'velho' }), code('no-channel'), 'a closed room is found by id only')
+    await assert.rejects(ops.createIssue(ctx, ANA, { title: 'X', channel: 'c_velho' }), code('closed-channel', /#velho.*channels_reopen/))
+    assert.equal((await ops.listIssues(ctx, { closed: true })).total, 0)
+    ctx.channels = () => undefined
+    await assert.rejects(ops.createIssue(ctx, ANA, { title: 'X', channel: 'obra' }), code('channels-off', /desligados/))
+  })
+
+  test('link, move and unlink: one channel at a time, a line in the channel left, the same channel changes nothing', async () => {
+    const fc = fakeChannels(ROOMS)
+    const { ctx } = await bench(fc.port)
+    await ops.createIssue(ctx, ANA, { title: 'Deploy' })
+    const linked = await ops.linkChannel(ctx, GUGA, { issue: 1, channel: 'obra' })
+    assert.deepEqual([linked.acted, linked.summary.channel, linked.entries[0]!.text], [true, 'c_obra', 'ligou a issue ao canal #obra'])
+    assert.equal(fc.said.at(-1)!.to, 'a1', 'the person acted: the owner is told')
+    const same = await ops.linkChannel(ctx, GUGA, { issue: 1, channel: 'c_obra' })
+    assert.equal(same.acted, false)
+    assert.equal(fc.said.length, 1)
+
+    const moved = await ops.linkChannel(ctx, GUGA, { issue: 1, channel: 'mesa-x' })
+    assert.equal(moved.entries[0]!.text, 'trocou a issue do canal #obra para #mesa-x')
+    assert.deepEqual(fc.said.slice(1).map((s) => [s.id, s.body.startsWith('issue#1 saiu deste canal') ? 'left' : 'tied']), [['c_obra', 'left'], ['c_mesa', 'tied']])
+    assert.equal(fc.said[1]!.to, undefined, 'leaving is told to nobody')
+    assert.deepEqual((await ops.listIssues(ctx, { channel: 'mesa-x' })).issues.map((s) => s.number), [1])
+    assert.equal((await ops.listIssues(ctx, { channel: 'obra' })).total, 0)
+
+    const untied = await ops.linkChannel(ctx, GUGA, { issue: 1, channel: '' })
+    assert.deepEqual([untied.summary.channel, untied.entries[0]!.text], [undefined, 'desligou a issue do canal #mesa-x'])
+    assert.equal(fc.said.at(-1)!.id, 'c_mesa')
+  })
+
+  test('a join the rules refuse leaves the link standing, with a note of the tether in the activity and no delivery', async () => {
+    const fc = fakeChannels(ROOMS)
+    fc.refuse.join = 'removed'
+    const { ctx } = await bench(fc.port)
+    await ops.createIssue(ctx, ANA, { title: 'Deploy' })
+    const r = await ops.linkChannel(ctx, GUGA, { issue: 1, channel: 'obra' })
+    assert.equal(r.summary.channel, 'c_obra')
+    assert.equal(fc.said[0]!.to, undefined)
+    const log = await ops.readActivity(ctx, { issue: 1 })
+    assert.match(log[0]!.text, /não entrou no canal #obra: removed/)
+    assert.equal(log[0]!.byName, 'tether')
+  })
+
+  test('a new owner of an issue in a channel joins it; the room is read live, "(fechado)" when closed', async () => {
+    const rooms: Record<string, { name: string; closed?: boolean }> = { ...ROOMS }
+    const fc = fakeChannels(rooms)
+    const { ctx } = await bench(fc.port)
+    await ops.createIssue(ctx, ANA, { title: 'Deploy', channel: 'obra' })
+    await ops.setProperties(ctx, GUGA, { issue: 1, owner: 'bia' })
+    assert.deepEqual(fc.joins, ['a1@c_obra', 'b1@c_obra'])
+    assert.equal(await ops.channelLine(ctx, 'c_obra'), 'canal #obra')
+    rooms.c_obra!.closed = true
+    assert.equal(await ops.channelLine(ctx, 'c_obra'), 'canal #obra (fechado)')
+    assert.equal(await ops.channelLine(ctx, undefined), undefined)
   })
 })

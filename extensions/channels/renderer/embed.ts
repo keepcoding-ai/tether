@@ -4,6 +4,9 @@
 // `list()` is empty, `marksOf` says zero and `mount` gives `undefined`. The same pattern as for-agents/desk-owners.ts.
 import type { ChannelSummary } from '../daemon/requests.ts'
 import type { MemberRow } from './view-model.ts'
+import type { OutsideQuote } from './speech-refs.ts'
+
+export type { OutsideQuote }
 
 /** The marks of one channel, as counts: unseen lines, the ones to the person, reactions that ask her, polls owing her vote. */
 export interface EmbedMarks {
@@ -56,6 +59,8 @@ export interface ChannelEmbedSource extends ChannelEmbedActs {
   onDidChange(listener: () => void): { dispose(): void }
   mount(host: HTMLElement, channelId: string, opts?: EmbedOptions): EmbeddedChannel | undefined
   openSpeech?(channel: string, seq: number): boolean
+  openWithQuote?(channel: string, quote: OutsideQuote): boolean
+  peek?(channel: string, quote?: OutsideQuote): boolean
 }
 
 /** What another extension tells the channels: which channels belong to one of its records (an effort's). */
@@ -63,6 +68,52 @@ export interface LinkedChannels {
   has(channelId: string): boolean
   /** The set changed. Optional: a provider that never changes needs none. */
   onDidChange?(listener: () => void): { dispose(): void }
+}
+
+/**
+ * One of the other records a channel holds, as the strip's "+N" lists it: its id (what `switchTo` gets back), its title, and
+ * `hot` when it has something waiting for the person (a dot on the "+N").
+ */
+export interface ChannelStripOther { id: string; title: string; hot?: boolean }
+
+/**
+ * The strip another extension puts in a channel's header (the record of its own the channel is about now): a flag, the record's
+ * title (`open` goes to it), one "now" line, the other records of the channel behind "+N" (`switchTo` makes one the current) and
+ * "Discutir". Plain data plus acts: the channel draws it and knows nothing of what the record is.
+ */
+export interface ChannelStrip {
+  /** The flag's word ("Issue"). */
+  flag: string
+  title: string
+  open(): void
+  /** The current step, in one line. */
+  now?: string
+  others?: readonly ChannelStripOther[]
+  switchTo?(id: string): void
+  discuss?(): void
+}
+
+/** What another extension tells the channels: the strip of a channel, when it has one. */
+export interface ChannelStripProvider {
+  /** The strip of the channel now, or `undefined` (nothing drawn). Read when a view draws the header: keep it cheap (an index). */
+  stripOf(channelId: string): ChannelStrip | undefined
+  /** The strips of these channels changed (none named: maybe all). Optional: a provider that never changes needs none. */
+  onDidChange?(listener: (channelIds?: readonly string[]) => void): { dispose(): void }
+}
+
+/**
+ * What another extension draws INSIDE a speech's text (a rich bit: a quote of its own record, in place of the bare token or link).
+ * Plain data plus one draw: the channel knows nothing of what the bit is. The bit lives in the speech's element, so the provider
+ * keeps what it must per slot and lets go of a slot that is no longer `isConnected` (a speech drawn again leaves its old slots behind).
+ */
+export interface SpeechBitProvider {
+  /** The ranges of a speech's plain text this provider draws (a token like `issue#12`). Pure and cheap: called for every plain text. */
+  find(text: string): ReadonlyArray<{ start: number; end: number }>
+  /**
+   * Draws what `token` is into `slot` (an empty span the channel places in the text): a token `find` gave, or the address of a link
+   * in the speech. True when it is this provider's and `slot` is drawn; false leaves the text or the link as it was.
+   */
+  draw(token: string, slot: HTMLElement): boolean
 }
 
 export interface ChannelEmbedFeed extends ChannelEmbedActs {
@@ -74,6 +125,18 @@ export interface ChannelEmbedFeed extends ChannelEmbedActs {
   markLinked<T extends ChannelSummary>(list: readonly T[]): readonly T[]
   /** Another extension says which channels are linked to its records. Works before or after the channels publish; the handle undoes it. */
   provideLinked(provider: LinkedChannels): { dispose(): void }
+  /** Another extension draws a strip in the channels' headers. Works before or after the channels publish; the handle undoes it. */
+  provideStrip(provider: ChannelStripProvider): { dispose(): void }
+  /** Another extension draws bits inside speeches (see `SpeechBitProvider`). Works before or after the channels publish; the handle undoes it. */
+  provideSpeechBits(provider: SpeechBitProvider): { dispose(): void }
+  /** The ranges of a plain text some provider draws (the earlier provider wins an overlap); empty when none does. */
+  findBits(text: string): ReadonlyArray<{ start: number; end: number }>
+  /** Asks the providers, in order, to draw `token` into `slot`; true when one did. A provider that throws is logged and skipped. */
+  drawBit(token: string, slot: HTMLElement): boolean
+  /** The strip of a channel: the first provider that has one; `undefined` when none does. */
+  stripOf(channelId: string): ChannelStrip | undefined
+  /** The strip of this channel (and only this one) may have changed: one listener per view, told only for its channel. */
+  onDidChangeStrip(channelId: string, listener: () => void): { dispose(): void }
   marksOf(channelId: string): EmbedMarks
   /** The list or the marks changed, or the feed turned on or off. A listener lives across publications. */
   onDidChange(listener: () => void): { dispose(): void }
@@ -81,6 +144,18 @@ export interface ChannelEmbedFeed extends ChannelEmbedActs {
   mount(host: HTMLElement, channelId: string, opts?: EmbedOptions): EmbeddedChannel | undefined
   /** Goes to speech `seq` of a channel (id `c_…` or name); false when the feed is off or the channel is unknown. */
   openSpeech(channel: string, seq: number): boolean
+  /**
+   * Opens a channel (id `c_…` or name) with `quote` in its speaking box, as a reply is: by the door a channel link takes (the tab
+   * where the channel is, on another desk too, or a new one), the keyboard in the box, the person's draft kept; the speech sent
+   * carries the quote's link. False when the feed is off, the channel is unknown or its box cannot take it (nobody hears yet).
+   */
+  openWithQuote(channel: string, quote: OutsideQuote): boolean
+  /**
+   * Opens a channel (id `c_…` or name) with no tab in the quick view (no tab is made), with `quote` in its speaking box when given;
+   * a channel that has a tab is gone to instead, as `openWithQuote` does. The person's draft is kept. False when the feed is off,
+   * the channel is unknown, the card would not open or the box cannot take the quote.
+   */
+  peek(channel: string, quote?: OutsideQuote): boolean
 }
 
 export interface ChannelEmbedPublisher extends ChannelEmbedFeed {
@@ -118,8 +193,72 @@ export function createChannelEmbeds(): ChannelEmbedPublisher {
     })
     return out ?? list
   }
+  // The strips: providers in order of arrival, and the views' listeners by channel (a change names its channels, so it reaches
+  // only their views; a change that names none, or a provider coming or going, reaches every view).
+  const strips: ChannelStripProvider[] = []
+  const bitProviders: SpeechBitProvider[] = []
+  const stripListeners = new Map<string, Set<() => void>>()
+  const stripTell = (l: () => void): void => { try { l() } catch (e) { console.error('channel strip listener', e) } }
+  const stripChanged = (ids?: readonly string[]): void => {
+    if (ids === undefined) { for (const set of [...stripListeners.values()]) for (const l of [...set]) stripTell(l); return }
+    for (const id of new Set(ids)) for (const l of [...(stripListeners.get(id) ?? [])]) stripTell(l)
+  }
+  const stripOf = (channelId: string): ChannelStrip | undefined => {
+    for (const p of strips) {
+      try { const s = p.stripOf(channelId); if (s) return s } catch (e) { console.error(`channel strip provider failed for channel ${channelId}; the next provider is asked`, e) }
+    }
+    return undefined
+  }
   return {
     get active() { return source !== undefined },
+    provideStrip(provider) {
+      strips.push(provider)
+      const sub = provider.onDidChange?.(stripChanged)
+      stripChanged()
+      let live = true
+      return {
+        dispose: () => {
+          if (!live) return
+          live = false
+          sub?.dispose()
+          const i = strips.indexOf(provider)
+          if (i >= 0) strips.splice(i, 1)
+          stripChanged()
+        },
+      }
+    },
+    provideSpeechBits(provider) {
+      bitProviders.push(provider)
+      return { dispose: () => { const i = bitProviders.indexOf(provider); if (i >= 0) bitProviders.splice(i, 1) } }
+    },
+    findBits(text) {
+      if (bitProviders.length === 0) return []
+      const found: Array<{ start: number; end: number }> = []
+      for (const p of bitProviders) {
+        try { for (const r of p.find(text)) if (!found.some(f => r.start < f.end && f.start < r.end)) found.push(r) } catch (e) { console.error('speech bit provider failed in find; the next provider is asked', e) }
+      }
+      return found.sort((a, b) => a.start - b.start)
+    },
+    drawBit(token, slot) {
+      for (const p of bitProviders) {
+        try { if (p.draw(token, slot)) return true } catch (e) { console.error(`speech bit provider failed drawing "${token}"; the next provider is asked`, e) }
+      }
+      return false
+    },
+    stripOf,
+    onDidChangeStrip(channelId, listener) {
+      let set = stripListeners.get(channelId)
+      if (!set) { set = new Set(); stripListeners.set(channelId, set) }
+      set.add(listener)
+      return {
+        dispose: () => {
+          const now = stripListeners.get(channelId)
+          if (!now) return
+          now.delete(listener)
+          if (now.size === 0) stripListeners.delete(channelId)
+        },
+      }
+    },
     list: () => markLinked(source?.list() ?? []),
     markLinked,
     provideLinked(provider) {
@@ -144,6 +283,8 @@ export function createChannelEmbeds(): ChannelEmbedPublisher {
     },
     mount: (host, channelId, opts) => source?.mount(host, channelId, opts),
     openSpeech: (channel, seq) => source?.openSpeech?.(channel, seq) ?? false,
+    openWithQuote: (channel, quote) => source?.openWithQuote?.(channel, quote) ?? false,
+    peek: (channel, quote) => source?.peek?.(channel, quote) ?? false,
     create: async name => source ? source.create(name) : OFF,
     join: async (channelId, agent) => source ? source.join(channelId, agent) : OFF,
     star: async (channelId, on) => source ? source.star(channelId, on) : OFF,

@@ -14,8 +14,9 @@ import { AMEND_TEXT, amendWhy, MENTION_TEXT, RESERVE_TEXT } from './texts.ts'
 import type { FileSource } from '../attachments.ts'
 import { CLIP_TITLE, createAttachBox, type AttachDeps, type AttachSnapshot } from './attach-box.ts'
 import { dropRef, insertRefs } from './file-refs.ts'
+import { holdOrSend } from './composer-rules.ts'
 import { backslashBreak } from './break-rules.ts'
-import { REF_TEXT, type ReplyDraft } from './speech-refs.ts'
+import { quotedBody, REF_TEXT, type OutsideQuote, type ReplyDraft } from './speech-refs.ts'
 import type { BoxDraft } from './draft-store.ts'
 import { joinBack, SEND_DELAY_TEXT, type HeldSpeech } from './send-delay.ts'
 import type { ContextMenuRow } from '../../../app/renderer/ext-api.ts'
@@ -92,6 +93,8 @@ export interface ComposerSnapshot {
   attach: AttachSnapshot & { clip: boolean }
   /** The speech the box answers ("respondendo a"): its number and the line as drawn; null when it answers none. */
   reply: { seq: number; text: string; snippet: string } | null
+  /** The outside quote the box carries ("citando …"): the quote and the line as drawn; null when it carries none. */
+  quote: (OutsideQuote & { line: string }) | null
   /** The speech the box edits ("editando #12"): its number and the line as drawn; null when it edits none. */
   edit: { seq: number; text: string } | null
 }
@@ -152,6 +155,13 @@ export interface Composer {
    */
   reply(draft: ReplyDraft, text?: string): boolean
   /**
+   * The box quotes something from outside the channel (another extension's item): "citando <label> · <text>" on the reply's bar,
+   * with the same x and Esc to give up, and the focus in the field; the next speech sent carries the quote's link in its body
+   * (speech-refs.ts quotedBody). It takes the place of a speech answered; the text in the field stays as it is. False while the
+   * box is off (nobody hears).
+   */
+  quote(q: OutsideQuote): boolean
+  /**
    * The box edits the person's own speech `seq`: the bar "editando #seq" over the field, the field holds its text, Enter saves
    * (it asks `edit.save`), Esc (or the x) gives up. The text and the answer the box had come back when it ends. False while the
    * box is off (nobody hears) or has no edit mode.
@@ -159,7 +169,7 @@ export interface Composer {
   edit(seq: number, text: string): boolean
   /** Gives up editing (the box gets back what it had). */
   cancelEdit(): void
-  /** Gives up answering (the draft in the field stays). */
+  /** Gives up answering, or quoting (the draft in the field stays). */
   cancelReply(): void
   /** What the box holds to keep across a restart: the text and the speech answered (files are not part of it). */
   draft(): BoxDraft
@@ -412,6 +422,8 @@ export function createComposer(opts: ComposerOptions): Composer {
   let pinSig = ''
   /** The speech the box answers, until it is sent or given up. */
   let replying: ReplyDraft | undefined
+  /** The outside quote the box carries, until it is sent or given up; never at the same time as `replying` (one bar). */
+  let quoting: OutsideQuote | undefined
   /** The speech of her own the box edits, with what the box held before (its text and the answer), until it is saved or given up. */
   let editing: { seq: number; kept: BoxDraft } | undefined
 
@@ -439,6 +451,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     setText(e.kept.text)
     field.setSelectionRange(e.kept.text.length, e.kept.text.length)
     replying = e.kept.reply
+    quoting = e.kept.quote
     paintReply()
     paintEdit()
     error.hidden = true
@@ -446,19 +459,26 @@ export function createComposer(opts: ComposerOptions): Composer {
   }
 
   const paintReply = (): void => {
-    replyBar.hidden = replying === undefined
-    replyWho.textContent = replying ? REF_TEXT.replying(replying.who) : ''
-    replySnip.textContent = replying && replying.snippet !== '' ? ` · ${replying.snippet}` : ''
-    replyBar.title = replying ? REF_TEXT.replyingAria(replying) : ''
+    replyBar.hidden = replying === undefined && quoting === undefined
+    replyBar.classList.toggle('quote', quoting !== undefined)
+    replyWho.textContent = replying ? REF_TEXT.replying(replying.who) : quoting ? REF_TEXT.quoting(quoting.label) : ''
+    const snip = replying?.snippet ?? quoting?.text ?? ''
+    replySnip.textContent = snip !== '' ? ` · ${snip}` : ''
+    replyBar.title = replying ? REF_TEXT.replyingAria(replying) : quoting ? REF_TEXT.quotingAria(quoting) : ''
     if (replying) replyBar.dataset.seq = String(replying.seq)
     else delete replyBar.dataset.seq
+    if (quoting) replyBar.dataset.link = quoting.link
+    else delete replyBar.dataset.link
   }
   const dropReply = (): boolean => {
-    if (!replying) return false
+    if (!replying && !quoting) return false
     replying = undefined
+    quoting = undefined
     paintReply()
     return true
   }
+  /** What the box keeps besides its text: the speech answered or the outside quote. */
+  const answerOf = (): Omit<BoxDraft, 'text'> => (replying ? { reply: replying } : quoting ? { quote: quoting } : {})
   const cancelReply = (): void => { if (dropReply()) opts.changed?.() }
   const cancelEdit = (): void => { if (editing) { leaveEdit(); opts.changed?.() } }
 
@@ -546,7 +566,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     const files = box?.sources() ?? []
     // An empty Enter with held speeches delivers them now.
     if (text === '' && files.length === 0 && !busy && enabled && (opts.pending?.count() ?? 0) > 0) { opts.pending!.sendNow(); return }
-    if ((text === '' && files.length === 0) || busy || !enabled) return
+    if ((text === '' && files.length === 0 && !quoting) || busy || !enabled) return
     // "/" at the very start: a command of the channel runs (with the rest of the line as its argument), `//x` is the speech "/x",
     // any other line that starts with "/" is a speech as it is.
     const line = parseSlashLine(field.value, slashIds())
@@ -558,34 +578,30 @@ export function createComposer(opts: ComposerOptions): Composer {
     error.hidden = true
     // The speech answered is the one shown when Enter was pressed (a click on another "Responder" meanwhile is the next one's).
     const answering = replying
+    // The same for an outside quote: its link goes in the body, before the text.
+    const quoted = quoting
+    const typed = text
+    text = quotedBody(text, quoted)
     // The delayed send: a speech without files waits in the conversation (files go at once: a staged print is deleted when the box lets go of it).
-    // Holding is synchronous and awaits nothing, so the box is never busy for it: busy is only the daemon's answer below.
-    if (files.length === 0 && opts.pending?.hold({ text, to: addresseesOf(pick.value, text, names), pick: pick.value, ...(answering ? { reply: answering } : {}) })) {
-      opts.sent?.(text)
-      walker.reset()
-      setText('')
-      pick.value = ''
-      if (replying === answering) dropReply()
-      opts.changed?.()
-      field.focus()
-      return
-    }
-    busy = true
-    sendBtn.disabled = true
+    // Holding never makes the box busy (the next Enter must be accepted); only the send to the daemon does (holdOrSend).
     try {
-      await opts.send(text, addresseesOf(pick.value, text, names), files.length ? files : undefined, answering?.seq)
-      if (text !== '') opts.sent?.(text)
+      const outcome = await holdOrSend(
+        b => { busy = b; if (b) sendBtn.disabled = true },
+        () => files.length === 0 && (opts.pending?.hold({ text, to: addresseesOf(pick.value, text, names), pick: pick.value, ...(answering ? { reply: answering } : {}) }) ?? false),
+        async () => { await opts.send(text, addresseesOf(pick.value, text, names), files.length ? files : undefined, answering?.seq) },
+      )
+      if (typed !== '') opts.sent?.(typed)
       walker.reset()
       setText('')
       pick.value = ''
-      box?.sent()
-      if (replying === answering) dropReply()
+      if (outcome === 'sent') box?.sent()
+      if (replying === answering && quoting === quoted) dropReply()
       opts.changed?.()
+      if (outcome === 'held') { field.focus(); return }
     } catch (e) {
       error.textContent = `Não consegui enviar: ${(e as Error).message}`
       error.hidden = false
     }
-    busy = false
     paintEnabled()
     if (enabled) field.focus()
   }
@@ -737,7 +753,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (ev.key === 'Escape' && !ev.isComposing) {
       // Layered: the open list, then the reply (the text stays), then the field gives up the focus.
       ev.preventDefault(); ev.stopPropagation()
-      const layer = escLayer({ listOpen: isOpen(), replying: replying !== undefined, editing: editing !== undefined, pending: (opts.pending?.count() ?? 0) > 0 })
+      const layer = escLayer({ listOpen: isOpen(), replying: replying !== undefined || quoting !== undefined, editing: editing !== undefined, pending: (opts.pending?.count() ?? 0) > 0 })
       if (layer === 'list') { dismissedAt = trigger?.start ?? -1; close() } else if (layer === 'edit') cancelEdit()
       else if (layer === 'pending') { const back = opts.pending!.popLast(); if (back) api.takeBack(back) }
       else if (layer === 'reply') cancelReply(); else field.blur()
@@ -844,6 +860,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       poll: form.snapshot(),
       attach: { ...(box?.snapshot() ?? { chips: [], notes: [], room: '' }), clip: box !== undefined },
       reply: replying ? { seq: replying.seq, text: replyBar.textContent ?? '', snippet: replying.snippet } : null,
+      quote: quoting ? { ...quoting, line: replyBar.textContent ?? '' } : null,
       edit: editing ? { seq: editing.seq, text: editBar.textContent ?? '' } : null,
     }),
     reply(draft, text) {
@@ -851,6 +868,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       // A speech answered while one is edited: the edit ends first (the answer is the box's, the edit was a visit).
       if (editing) leaveEdit()
       replying = draft
+      quoting = undefined
       paintReply()
       if (text !== undefined) {
         walker.reset()
@@ -862,14 +880,26 @@ export function createComposer(opts: ComposerOptions): Composer {
       opts.changed?.()
       return true
     },
+    quote(q) {
+      if (!enabled) return false
+      if (editing) leaveEdit()
+      quoting = { label: q.label, link: q.link, text: q.text }
+      replying = undefined
+      paintReply()
+      error.hidden = true
+      field.focus()
+      opts.changed?.()
+      return true
+    },
     cancelReply,
     edit(seq, text) {
       if (!enabled || !opts.edit) return false
       // The box keeps what it had (its draft) while it edits: the text and the answer come back with the edit's end, and never
       // go to the draft store as the edit's text.
-      const kept: BoxDraft = editing ? editing.kept : { text: field.value, ...(replying ? { reply: replying } : {}) }
+      const kept: BoxDraft = editing ? editing.kept : { text: field.value, ...answerOf() }
       walker.reset()
       replying = undefined
+      quoting = undefined
       paintReply()
       editing = { seq, kept }
       setText(text)
@@ -881,13 +911,14 @@ export function createComposer(opts: ComposerOptions): Composer {
       return true
     },
     cancelEdit,
-    draft: () => (editing ? editing.kept : { text: field.value, ...(replying ? { reply: replying } : {}) }),
+    draft: () => (editing ? editing.kept : { text: field.value, ...answerOf() }),
     restore(d) {
       if (editing) { editing = undefined; paintEdit() }
       walker.reset()
       setText(d.text)
       field.setSelectionRange(d.text.length, d.text.length)
       replying = d.reply
+      quoting = d.reply ? undefined : d.quote
       paintReply()
     },
     pendingChanged() { pendHint.hidden = (opts.pending?.count() ?? 0) === 0 },
@@ -898,7 +929,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       setText(text)
       field.setSelectionRange(text.length, text.length)
       if (s.pick === '' || names.includes(s.pick)) pick.value = s.pick
-      if (s.reply) { replying = s.reply; paintReply() }
+      if (s.reply) { replying = s.reply; quoting = undefined; paintReply() }
       error.hidden = true
       opts.changed?.()
       if (enabled) field.focus()
