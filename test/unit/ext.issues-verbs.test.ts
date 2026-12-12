@@ -27,7 +27,8 @@ after(async () => { for (const h of homes) await fsIo.rm(h) })
 
 const slot = (slotId: string, name: string): SlotState => ({ slotId, name, kind: 'claude', cwd: 'C:/x', status: 'running' }) as unknown as SlotState
 const SLOTS = [slot('a1', 'ana'), slot('b1', 'bia')]
-const caller = (s: SlotState, proven = true): VerbCaller => ({ slotId: s.slotId, state: s, via: 'mcp', proven })
+// The CLI exit keeps `data` (`--json`), which these tests read; the MCP exit is text only and has its own test below.
+const caller = (s: SlotState, proven = true, via: VerbCaller['via'] = 'cli'): VerbCaller => ({ slotId: s.slotId, state: s, via, proven })
 const ANA = caller(SLOTS[0]!)
 const BIA = caller(SLOTS[1]!)
 
@@ -339,5 +340,41 @@ describe('the requests of the screen', () => {
     off()
     await call('close', { issue: 1 })
     assert.equal(events.length, 2)
+  })
+})
+
+describe('over MCP the answer is the text alone (Claude Code shows the model only structuredContent)', () => {
+  test('every verb answers text without data, carrying the ids, description, url, cursor and error code; the CLI keeps data', async () => {
+    const { call } = await bench()
+    const mcp = caller(SLOTS[0]!, true, 'mcp')
+    const noData = (r: VerbResult): VerbResult => { assert.equal('data' in r, false); return r }
+    const created = noData(await call('create', { title: 'Rel', description: 'o pedido inteiro', plan: 'M\n  um', deliverables: [{ text: 'pdf', how: 'abra' }] }, mcp))
+    assert.match(created.text, /issue#1 \(i_0000000\)/)
+    assert.match(created.text, /Itens: .*p1/)
+    assert.match(created.text, /tether:\/\/issue\/i_0000000/)
+    const read = noData(await call('read', { issue: 1 }, mcp))
+    assert.match(read.text, /o pedido inteiro/)
+    assert.match(noData(await call('read', { issue: 1, all: true }, mcp)).text, /o pedido inteiro/)
+    assert.match(noData(await call('read', { issue: 1, activity: true }, mcp)).text, /Atividade/)
+    const list = noData(await call('list', { limit: 1 }, mcp))
+    assert.match(list.text, /issue#1 \(i_0000000\)/)
+    await call('create', { title: 'Dois' }, mcp)
+    assert.match(noData(await call('list', { limit: 1 }, mcp)).text, /cursor "/)
+    assert.match(noData(await call('ask', { issue: 1, question: 'qual?' }, mcp)).text, /Itens: q\d+/)
+    assert.match(noData(await call('close', { issue: 1 }, mcp)).text, /rev \d+.*Fica em aberto: .*q\d+/s)
+    assert.match(noData(await call('link', { issue: 1 }, mcp)).text, /tether:\/\/issue\/i_0000000/)
+    const err = noData(await call('read', { issue: 9 }, mcp))
+    assert.deepEqual([err.isError, err.text.slice(0, 9)], [true, 'no-issue:'])
+    const unproven = noData(await call('read', { issue: 1 }, caller(SLOTS[0]!, false, 'mcp')))
+    assert.match(unproven.text, /\(chamador sem prova de identidade\)$/)
+  })
+  test('through the CLI `data` is intact and read carries the description (cut by default, whole with all)', async () => {
+    const { call } = await bench()
+    const long = 'x'.repeat(500)
+    await call('create', { title: 'Rel', description: long })
+    assert.equal(data(await call('read', { issue: 1, all: true })).description, long)
+    const cut = data(await call('read', { issue: 1 })).description as string
+    assert.ok(cut.length < long.length && cut.startsWith('xxx'))
+    assert.equal(data(await call('read', { issue: 1 })).number, 1)
   })
 })
