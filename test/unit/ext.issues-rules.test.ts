@@ -1,0 +1,203 @@
+// The issue's own rules (extensions/issues/rules.ts): references, ids, the acts on the issue, stage, what waits for the person,
+// the summary, what stays open at closing and who is told of what.
+import { describe, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { applyItem, approve, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../../extensions/issues/item-rules.ts'
+import { applyOutline } from '../../extensions/issues/outline-rules.ts'
+import { derivePlan } from '../../extensions/issues/plan-rules.ts'
+import {
+  closeIssue, IssueError, issueUrl, LIMITS, newIssueId, noticesOf, openIssue, openWork, openWorkLines, parseIssueRef, reopenIssue, setIssue, shownDeliverable, stageOf, summaryOf, withYouOf,
+} from '../../extensions/issues/rules.ts'
+import { emptyItems, Summary, type Issue, type ItemsDoc } from '../../extensions/issues/schema.ts'
+
+const ANA = { by: 'a1', byName: 'ana', at: '2026-12-12T10:00:00.000Z' }
+const BIA = { by: 'b1', byName: 'bia', at: '2026-12-12T10:30:00.000Z' }
+const GUGA = { by: 'user', byName: 'Guga', at: '2026-12-12T11:00:00.000Z' }
+const PERSON = { id: 'user', name: 'Guga' }
+const code = (c: string, words?: RegExp) => (e: unknown): boolean => e instanceof IssueError && e.code === c && (words === undefined || words.test(e.message))
+
+const issue = (over: Partial<Issue> = {}): Issue => ({ ...openIssue({ id: 'i_ab12cd3', number: 12, title: 'Deploy', person: PERSON }, ANA).issue, ...over })
+const planned = (outline: string): ItemsDoc => applyOutline(emptyItems(ANA), { outline }, ANA).doc
+const stage = (doc: ItemsDoc, i: Issue = issue()): string => stageOf(i, doc, derivePlan(doc.plan))
+
+describe('references and ids', () => {
+  test('every form is read', () => {
+    assert.deepEqual(parseIssueRef('i_ab12cd3'), { id: 'i_ab12cd3' })
+    for (const form of ['12', 12, '#12', 'issue#12', ' Issue#12 ']) assert.deepEqual(parseIssueRef(form), { number: 12 })
+    assert.deepEqual(parseIssueRef('tether://issue/i_ab12cd3'), { id: 'i_ab12cd3' })
+    assert.deepEqual(parseIssueRef('tether://issue/i_ab12cd3?pad=desk&item=p3&front=1'), { id: 'i_ab12cd3', item: 'p3' })
+    assert.deepEqual(parseIssueRef(issueUrl('i_ab12cd3', 'd2')), { id: 'i_ab12cd3', item: 'd2' })
+    assert.deepEqual(parseIssueRef(issueUrl('i_ab12cd3')), { id: 'i_ab12cd3' })
+  })
+
+  test('what is not a reference is refused, showing it and the forms', () => {
+    for (const bad of ['', '0', '-1', '1.5', 'issue12', 'i_AB12CD3', 'i_short', 'canal#7', 'tether://channel/c1', 'tether://issue/../x', 'tether://issue/i_ab12cd3?item=z9']) {
+      assert.throws(() => parseIssueRef(bad), code('bad-ref', /issue#12.*tether:\/\/issue/), bad)
+    }
+    assert.throws(() => parseIssueRef('canal#7'), /"canal#7"/)
+  })
+
+  test('an id is i_ and 7 base36 characters, however short the chunks of the random source', () => {
+    const chunks = ['AB-', '12', 'cd3z']
+    assert.equal(newIssueId(() => chunks.shift()!), 'i_ab12cd3')
+    assert.throws(() => newIssueId(() => ''), /random/)
+  })
+})
+
+describe('the issue itself', () => {
+  test('opened by an agent it is the agent\'s and for the person; by the person, nobody\'s', () => {
+    const a = openIssue({ id: 'i_ab12cd3', number: 1, title: '  Um\n título ', person: PERSON, tags: ['x', ' x', 'y'] }, ANA)
+    assert.equal(a.issue.title, 'Um título')
+    assert.deepEqual([a.issue.owner, a.issue.ownerName, a.issue.to, a.issue.toName], ['a1', 'ana', 'user', 'Guga'])
+    assert.deepEqual(a.issue.tags, ['x', 'y'])
+    assert.deepEqual(a.entries.map((e) => e.act), ['create'])
+    assert.equal(openIssue({ id: 'i_ab12cd3', number: 1, title: 'x', person: PERSON }, GUGA).issue.owner, undefined)
+    const given = openIssue({ id: 'i_ab12cd3', number: 1, title: 'x', person: PERSON, owner: { id: 'b1', name: 'bia' } }, GUGA)
+    assert.deepEqual(given.entries.map((e) => e.act), ['create', 'owner'])
+    assert.throws(() => openIssue({ id: 'i_ab12cd3', number: 1, title: ' ', person: PERSON }, ANA), code('empty-text'))
+    assert.throws(() => openIssue({ id: 'i_ab12cd3', number: 1, title: 'x'.repeat(LIMITS.title + 1), person: PERSON }, ANA), code('long-text', /201.*200/))
+  })
+
+  test('set changes only what differs; nothing different gives the same issue back', () => {
+    const i = issue({ tags: ['a'] })
+    const same = setIssue(i, { title: 'Deploy', owner: { id: 'a1', name: 'ana' }, to: PERSON, tags: ['a'] }, BIA)
+    assert.equal(same.issue, i)
+    assert.deepEqual(same.entries, [])
+    assert.deepEqual(setIssue(issue({ owner: undefined }), { owner: null }, BIA).entries, [])
+    const r = setIssue(i, { title: 'Novo', owner: null, to: { id: 'b1', name: 'bia' }, tags: [], description: true }, BIA)
+    assert.deepEqual([r.issue.title, 'owner' in r.issue, r.issue.to, r.issue.tags, r.issue.updated], ['Novo', false, 'b1', [], BIA.at])
+    assert.equal(r.entries.length, 5)
+  })
+
+  test('close and reopen; the wrong one names who closed it and the verb that fits', () => {
+    const closed = closeIssue(issue(), 'entregue', GUGA)
+    assert.deepEqual([closed.issue.closedAt, closed.issue.closedBy], [GUGA.at, 'user'])
+    assert.equal(closed.entries[0]!.text, 'fechou a issue: entregue')
+    assert.throws(() => closeIssue(closed.issue, undefined, ANA), code('bad-state', /Guga.*`reopen`/))
+    const open = reopenIssue(closed.issue, undefined, ANA)
+    assert.deepEqual(['closedAt' in open.issue, 'closedBy' in open.issue, 'closedByName' in open.issue], [false, false, false])
+    assert.throws(() => reopenIssue(open.issue, undefined, ANA), code('bad-state', /`close`/))
+  })
+})
+
+describe('stage', () => {
+  test('planning: nothing, nothing started, only parked, or an open question', () => {
+    assert.equal(stage(emptyItems(ANA)), 'planning')
+    assert.equal(stage(planned('a\n- b')), 'planning')
+    assert.equal(stage(planned('- M\n  > a\n  x b')), 'planning', 'what is inside a parked branch counts as parked')
+    assert.equal(stage(askQuestion(emptyItems(ANA), { question: 'q?' }, ANA).doc), 'planning')
+  })
+  test('doing: a live leaf being done', () => {
+    assert.equal(stage(planned('M\n  x a\n  > b')), 'doing')
+    assert.equal(stage(planned('x a\n! b\n> c')), 'doing')
+  })
+  test('presenting: work was done and nothing moves, or a deliverable waits or was approved', () => {
+    assert.equal(stage(planned('x a\nb')), 'presenting')
+    assert.equal(stage(planned('! a')), 'presenting')
+    const doc = deliver(emptyItems(ANA), { text: 'PDF', how: 'abra' }, ANA).doc
+    assert.equal(stage(doc), 'presenting')
+    assert.equal(stage(approve(doc, { items: ['d1'] }, GUGA, 'user').doc), 'presenting')
+  })
+  test('a returned deliverable is doing with nothing else moving: its rework parked', () => {
+    let doc = deliver(emptyItems(ANA), { text: 'PDF', how: 'abra' }, ANA).doc
+    doc = returnDeliverable(doc, { item: 'd1' }, GUGA, 'user').doc
+    doc = applyItem(doc, { ids: ['p2'], state: 'parked' }, ANA).doc
+    assert.equal(derivePlan(doc.plan).counts.doing, 0)
+    assert.equal(stage(doc), 'doing')
+    assert.equal(stage(applyItem(doc, { ids: ['d1'], state: 'parked' }, ANA).doc), 'planning', 'given up on')
+  })
+  test('closed beats everything; reopening goes back to what the items say', () => {
+    const doc = planned('> a')
+    const closed = closeIssue(issue(), undefined, ANA).issue
+    assert.equal(stage(doc, closed), 'closed')
+    assert.equal(stage(doc, reopenIssue(closed, undefined, ANA).issue), 'doing')
+  })
+})
+
+describe('what is computed', () => {
+  const doc = ((): ItemsDoc => {
+    let d = askQuestion(emptyItems(ANA), { question: 'Qual?' }, ANA).doc // q1
+    d = askQuestion(d, { question: 'Quando?' }, ANA).doc // q2
+    d = resolveQuestion(d, { item: 'q1' }, GUGA).doc
+    d = deliver(d, { text: 'PDF', how: 'abra' }, ANA).doc // d3
+    d = applyItem(d, { add: { section: 'deliverables', text: 'Deck' } }, ANA).doc // d4
+    d = applyItem(d, { add: { section: 'deliverables', text: 'Velho' } }, ANA).doc // d5
+    d = applyItem(d, { ids: ['d5'], state: 'parked' }, ANA).doc
+    return applyOutline(d, { outline: 'M\n  x a\n  > b\n  > c\n- d' }, BIA).doc // p6 to p10
+  })()
+
+  test('withYou: open questions, and deliveries only when the issue is for the person; closed or resting is zero', () => {
+    assert.equal(withYouOf(issue(), doc), 2)
+    assert.equal(withYouOf(issue({ to: 'b1' }), doc), 1)
+    assert.equal(withYouOf(issue({ closedAt: ANA.at }), doc), 0)
+    assert.equal(withYouOf(issue({ rest: 'suspended' }), doc), 0)
+    assert.equal(withYouOf(issue({ rest: 'hibernated' }), doc), 0)
+  })
+
+  test('the summary carries counts, the first leaf being done and the first open question, and fits its schema', () => {
+    const s = summaryOf(issue({ channel: 'c1' }), doc, derivePlan(doc.plan))
+    assert.deepEqual(Summary.strict().parse(s), s)
+    assert.deepEqual(s.counts, { planned: 0, doing: 2, blocked: 0, done: 1, parked: 1 })
+    assert.deepEqual([s.withYou, s.questions, s.delivered, s.approved, s.deliverables, s.now, s.question, s.stage], [2, 1, 1, 0, 2, 'b', 'Quando?', 'doing'])
+    assert.equal(s.updated, BIA.at, 'the later of the issue and its items')
+  })
+
+  test('a planned deliverable shows its milestone; a finished milestone is still doing', () => {
+    const at = (outline: string): string => {
+      const d = applyItem(planned(outline), { add: { section: 'deliverables', text: 'PDF', milestone: 'p1' } }, ANA).doc
+      return shownDeliverable(d.deliverables[0]!, derivePlan(d.plan))
+    }
+    assert.equal(at('M\n  a'), 'planned')
+    assert.equal(at('M\n  ! a'), 'blocked')
+    assert.equal(at('M\n  x a'), 'doing')
+    assert.equal(at('- M\n  x a'), 'parked')
+    assert.equal(shownDeliverable(doc.deliverables[0]!, derivePlan(doc.plan)), 'delivered')
+  })
+
+  test('closing tells what stays open: questions, live leaves, deliverables not approved', () => {
+    const work = openWork(doc, derivePlan(doc.plan))
+    assert.deepEqual([work.questions.map((i) => i.id), work.plan.map((i) => i.text), work.deliverables.map((i) => i.id)], [['q2'], ['b', 'c'], ['d3', 'd4']])
+    assert.deepEqual(openWorkLines(work), [
+      '1 pergunta em aberto: q2 "Quando?"', '2 itens do plano por terminar: p8 "b", p9 "c"', '2 entregáveis sem aprovação: d3 "PDF", d4 "Deck"',
+    ])
+    const many = planned('a\nb\nc\nd\ne\nf\ng')
+    assert.match(openWorkLines(openWork(many, derivePlan(many.plan)))[0]!, /^7 itens .* e mais 2$/)
+    assert.deepEqual(openWorkLines(openWork(emptyItems(ANA), derivePlan([]))), [])
+  })
+})
+
+describe('notices', () => {
+  const doc = deliver(emptyItems(ANA), { text: 'PDF', how: 'abra o arquivo' }, ANA)
+  test('the owner hears of a decision by somebody else: who, the text, the words and how to read it', () => {
+    const r = returnDeliverable(doc.doc, { item: 'd1', note: 'falta\na capa' }, GUGA, 'user')
+    assert.deepEqual(noticesOf(issue(), r.entries), [{
+      slot: 'a1', line: 'issue#12 "Deploy" d1: Guga devolveu "PDF": falta a capa → issues_read {"issue":"issue#12","item":"d1"}',
+    }])
+    assert.deepEqual(noticesOf(issue({ owner: 'b1' }), approve(doc.doc, { items: ['d1'], said: 'Guga no canal' }, BIA, 'user').entries), [], 'never to who did it')
+    assert.deepEqual(noticesOf(issue({ owner: undefined }), r.entries), [])
+  })
+  test('a delivery wakes the agent the issue is for, with how to check, and never the person', () => {
+    assert.deepEqual(noticesOf(issue(), doc.entries), [])
+    const [n] = noticesOf(issue({ to: 'b1' }), doc.entries)
+    assert.equal(n!.slot, 'b1')
+    assert.match(n!.line, /ana entregou "PDF"\. Como conferir: abra o arquivo/)
+  })
+  test('resolved, made owner, closed and reopened reach the owner; the rest goes only to the activity', () => {
+    const asked = askQuestion(emptyItems(ANA), { question: 'q?' }, BIA)
+    assert.deepEqual(noticesOf(issue(), asked.entries), [])
+    assert.match(noticesOf(issue(), resolveQuestion(asked.doc, { item: 'q1', answer: 'sim' }, GUGA).entries)[0]!.line, /resolveu a pergunta "q\?": sim/)
+    const given = setIssue(issue(), { owner: { id: 'b1', name: 'bia' }, title: 'Outro' }, GUGA)
+    const told = noticesOf(given.issue, given.entries)
+    assert.deepEqual(told.map((n) => n.slot), ['b1'])
+    assert.match(told[0]!.line, /Guga passou a issue para você/)
+    assert.equal(noticesOf(issue(), closeIssue(issue(), undefined, GUGA).entries).length, 1)
+    assert.equal(noticesOf(issue(), reopenIssue(issue({ closedAt: ANA.at }), undefined, GUGA).entries).length, 1)
+    assert.equal(noticesOf(issue(), closeIssue(issue(), undefined, ANA).entries).length, 0)
+    assert.deepEqual(noticesOf(issue(), applyOutline(emptyItems(ANA), { outline: 'a' }, BIA).entries), [])
+  })
+  test('long words are cut in the line, whole in the activity', () => {
+    const r = returnDeliverable(doc.doc, { item: 'd1', note: 'x'.repeat(3000) }, GUGA, 'user')
+    assert.ok(noticesOf(issue(), r.entries)[0]!.line.length < 800)
+    assert.ok(r.entries[0]!.text.length > 3000)
+  })
+})
