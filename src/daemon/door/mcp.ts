@@ -67,10 +67,10 @@ export function toolNameOf(verb: { ns: string; name: string }): string {
  * it goes only with a declared outputSchema; otherwise the text comes first and the data, when it adds anything,
  * follows as compact JSON in a second text block.
  */
-export function toolResultOf(r: { text: string; data?: unknown; isError?: boolean }, hasOutputSchema: boolean): Json {
+export function toolResultOf(r: { text: string; data?: unknown; isError?: boolean }, hasOutputSchema: boolean, textComplete = false): Json {
   const data = isPlainObject(r.data) && Object.keys(r.data).length > 0 ? r.data : undefined
   const content: { type: 'text'; text: string }[] = [{ type: 'text', text: r.text }]
-  if (data && !hasOutputSchema) content.push({ type: 'text', text: JSON.stringify(data) })
+  if (data && !hasOutputSchema && !textComplete) content.push({ type: 'text', text: JSON.stringify(data) })
   return {
     content,
     ...(data && hasOutputSchema ? { structuredContent: data } : {}),
@@ -336,7 +336,7 @@ export class DoorMcp {
     if (!state) return { result: { content: [{ type: 'text', text: `slot desconhecido: ${slotId}` }], isError: true } }
     const caller: VerbCaller = { slotId, state, via: 'mcp', proven: true }
     const r = await this.opts.verbs.run(entry, caller, args ?? {})
-    return { result: toolResultOf(r, entry.verb.outputSchema !== undefined) }
+    return { result: toolResultOf(r, entry.verb.outputSchema !== undefined, entry.verb.textComplete === true) }
   }
 
   // ---- inside ----------------------------------------------------------------------------------
