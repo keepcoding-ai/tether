@@ -11,6 +11,7 @@
 //
 // Memory is bounded by the number of efforts (one summary each). No timer lives here: writes of one effort run one after
 // another through a per-id promise chain that forgets the id when it drains. No lock: whoever acts is only recorded.
+import { createKeyedQueue } from '../../../app/shared/records/keyed-queue.ts'
 import { constants } from 'node:fs'
 import { copyFile, writeFile } from 'node:fs/promises'
 import { join, resolve as resolvePath } from 'node:path'
@@ -135,23 +136,14 @@ export function openEffortsStore(opts: StoreOptions): EffortsStore {
 
   const index = new Map<string, Summary>()
   const listeners = new Set<(e: ChangeEvent) => void>()
-  const chains = new Map<string, Promise<unknown>>()
+  /** One writer at a time per key. */
+  const queue = createKeyedQueue()
   /** The efforts whose channel is being made (`channelPending`); never in a summary, so never in index.json. */
   const makingChannel = new Set<string>()
   let labelsCache: Label[] | undefined
 
   const emit = (e: ChangeEvent): void => {
     for (const l of listeners) { try { l(e) } catch { /* a listener never breaks a write */ } }
-  }
-
-  /** One writer at a time per key; the key leaves the map when its chain drains. */
-  function queue<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const prev = chains.get(key) ?? Promise.resolve()
-    const run = prev.then(fn, fn)
-    const tail = run.catch(() => undefined)
-    chains.set(key, tail)
-    void tail.then(() => { if (chains.get(key) === tail) chains.delete(key) })
-    return run
   }
 
   const writeIndex = (): Promise<void> => queue('\0index', async () => {
