@@ -1,0 +1,179 @@
+// The screen's client of the boards daemon: the requests, the two events (`board`, `board-issue`) and a light cache of the records.
+// ONE listener per event for the whole extension, taken at `start`; each pane and each tab hears only its own board through a map
+// by board id, so the cost grows with the panes open and never with the events that pass: an event of a board nobody holds
+// replaces its record in the cache and nothing more. No timer here: the only waiting is the core's retry while tetherd is away
+// (`daemon.retrier`).
+import type { OfflineRetry } from '../../../app/renderer/door/ext-requests.ts'
+import { isOffline } from '../../../app/renderer/door/ext-requests.ts'
+import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import type { Summary } from '../../issues/schema.ts'
+import type { Filter, Stage } from '../filter-rules.ts'
+
+/** What the client needs of the app: `TetherUi.daemon`. */
+export interface BoardsDaemon {
+  request<T = unknown>(name: string, args?: unknown): Promise<T>
+  onEvent<T = unknown>(name: string, listener: (payload: T) => void): IDisposable
+  retrier?(again: () => void): OfflineRetry
+}
+
+export type BoardViewKind = 'kanban' | 'list' | 'panel'
+
+/** The record as the screen reads it (the daemon's, without the schema). */
+export interface BoardView {
+  id: string
+  name: string
+  view: BoardViewKind
+  filter: Filter
+  created: string
+  updated: string
+  rev: number
+}
+
+export interface StagePage { stage: Stage; issues: Summary[]; total: number; next?: string }
+export interface IssuesAnswer { id: string; rev: number; stages: StagePage[] }
+export interface MoreAnswer { id: string; stage: Stage; issues: Summary[]; next?: string }
+/** The event `board-issue`: with `summary` the issue is in the board (new or changed), without it, it left. */
+export interface BoardIssueEvent { board: string; id: string; summary?: Summary }
+export interface SetPatch { name?: string; view?: BoardViewKind; filter?: Filter }
+
+export class BoardRequestError extends Error {
+  readonly code: string
+  readonly act: string
+  readonly offline: boolean
+  /** What the app threw, for the core's retrier (it knows the sign of a missing connection). */
+  readonly raw: unknown
+  constructor(act: string, code: string, message: string, offline: boolean, raw?: unknown) {
+    super(message)
+    this.name = 'BoardRequestError'
+    this.act = act
+    this.code = code
+    this.offline = offline
+    this.raw = raw
+  }
+}
+
+const WHAT: Record<string, string> = {
+  create: 'criar o quadro', list: 'ler a lista de quadros', read: 'ler o quadro', set: 'mudar o quadro', remove: 'apagar o quadro',
+  issues: 'ler as issues do quadro', more: 'ler mais issues do quadro', watch: 'acompanhar o quadro', unwatch: 'deixar de acompanhar o quadro',
+}
+
+/** The daemon's refusal already names cause and what to do; the client adds what was being done. */
+export function requestError(act: string, e: unknown): BoardRequestError {
+  const offline = isOffline(e)
+  if (offline) {
+    return new BoardRequestError(act, 'offline', `Não consegui ${WHAT[act] ?? act}: sem conexão com o tetherd. O que está na tela continua; a leitura volta sozinha quando a conexão voltar.`, true, e)
+  }
+  const raw = e as { code?: unknown; message?: unknown } | null
+  const said = typeof raw?.message === 'string' ? raw.message : ''
+  const code = typeof raw?.code === 'string' ? raw.code : 'unknown'
+  return new BoardRequestError(act, code, `Não consegui ${WHAT[act] ?? act}: ${said || 'o tetherd recusou sem explicar o motivo; repita e, se persistir, olhe o log do tetherd'}`, false, e)
+}
+
+type BoardListener = (board: BoardView | undefined) => void
+type IssueListener = (e: BoardIssueEvent) => void
+
+export class BoardsClient {
+  private readonly daemon: BoardsDaemon
+  private readonly records = new Map<string, BoardView>()
+  private readonly byBoard = new Map<string, Set<BoardListener>>()
+  private readonly byIssue = new Map<string, Set<IssueListener>>()
+  private subs: IDisposable[] = []
+  private listed = false
+
+  constructor(daemon: BoardsDaemon) { this.daemon = daemon }
+
+  /** Listens to the two events. One listener each for the whole client. */
+  start(): void {
+    if (this.subs.length > 0) return
+    this.subs = [
+      this.daemon.onEvent<{ id: string; board?: BoardView }>('board', (p) => { this.heardBoard(p) }),
+      this.daemon.onEvent<BoardIssueEvent>('board-issue', (p) => { this.heardIssue(p) }),
+    ]
+  }
+
+  dispose(): void {
+    for (const s of this.subs) s.dispose()
+    this.subs = []
+    this.byBoard.clear()
+    this.byIssue.clear()
+    this.records.clear()
+  }
+
+  /** The retry while tetherd is away (a panel that reads at mount). */
+  retrier(again: () => void): OfflineRetry | undefined { return this.daemon.retrier?.(again) }
+
+  // ---- what is known ---------------------------------------------------------------------
+
+  board(id: string): BoardView | undefined { return this.records.get(id) }
+  /** The records known, newest first. The list is complete once `list` ran: the events keep it so. */
+  boards(): BoardView[] { return [...this.records.values()].sort((a, b) => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : a.id < b.id ? -1 : 1)) }
+  get complete(): boolean { return this.listed }
+
+  /** The count of ids heard on each fan-out (the tests prove it grows with the panes, not the events). */
+  get listening(): { boards: number; issues: number } { return { boards: this.byBoard.size, issues: this.byIssue.size } }
+
+  /** `fn` runs when this board's record changes or goes (undefined). */
+  onBoard(id: string, fn: BoardListener): IDisposable { return add(this.byBoard, id, fn) }
+  /** `fn` runs for each `board-issue` of this board. */
+  onIssue(id: string, fn: IssueListener): IDisposable { return add(this.byIssue, id, fn) }
+
+  private heardBoard(p: { id: string; board?: BoardView }): void {
+    if (!p || typeof p.id !== 'string') return
+    if (p.board) {
+      const known = this.records.get(p.id)
+      if (known && p.board.rev < known.rev) return // an old record that came late
+      this.records.set(p.id, p.board)
+    } else this.records.delete(p.id)
+    for (const f of [...(this.byBoard.get(p.id) ?? [])]) f(p.board)
+  }
+
+  private heardIssue(e: BoardIssueEvent): void {
+    if (!e || typeof e.board !== 'string') return
+    for (const f of [...(this.byIssue.get(e.board) ?? [])]) f(e)
+  }
+
+  // ---- requests --------------------------------------------------------------------------
+
+  private async ask<T>(act: string, args?: unknown): Promise<T> {
+    try { return await this.daemon.request<T>(act, args) } catch (e) { throw requestError(act, e) }
+  }
+
+  private keep(b: BoardView): BoardView {
+    const known = this.records.get(b.id)
+    if (known && b.rev < known.rev) return known
+    this.records.set(b.id, b)
+    return b
+  }
+
+  async list(): Promise<BoardView[]> {
+    const r = await this.ask<{ boards: BoardView[] }>('list')
+    // The events that came while the list was out are newer by `rev`: `keep` leaves them.
+    for (const b of r.boards) this.keep(b)
+    const ids = new Set(r.boards.map((b) => b.id))
+    for (const id of [...this.records.keys()]) if (!ids.has(id) && !this.byBoard.has(id)) this.records.delete(id)
+    this.listed = true
+    return this.boards()
+  }
+
+  async read(id: string): Promise<BoardView> { return this.keep((await this.ask<{ board: BoardView }>('read', { id })).board) }
+  async create(args: { name: string; filter?: Filter; view?: BoardViewKind }): Promise<BoardView> { return this.keep((await this.ask<{ board: BoardView }>('create', args)).board) }
+  async set(id: string, patch: SetPatch): Promise<BoardView> { return this.keep((await this.ask<{ board: BoardView }>('set', { id, ...patch })).board) }
+  async remove(id: string): Promise<void> { await this.ask('remove', { id }); this.records.delete(id) }
+  issues(id: string, per?: number): Promise<IssuesAnswer> { return this.ask('issues', { id, ...(per ? { per } : {}) }) }
+  more(id: string, stage: Stage, after: string, per?: number): Promise<MoreAnswer> { return this.ask('more', { id, stage, after, ...(per ? { per } : {}) }) }
+  async watch(id: string): Promise<void> { await this.ask('watch', { id }) }
+  async unwatch(id: string): Promise<void> { await this.ask('unwatch', { id }) }
+}
+
+function add<T>(map: Map<string, Set<T>>, id: string, fn: T): IDisposable {
+  let set = map.get(id)
+  if (!set) map.set(id, (set = new Set()))
+  set.add(fn)
+  return {
+    dispose: () => {
+      const s = map.get(id)
+      s?.delete(fn)
+      if (s?.size === 0) map.delete(id)
+    },
+  }
+}
