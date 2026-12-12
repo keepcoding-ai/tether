@@ -46,6 +46,8 @@ const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const daemonMain = join(root, 'src', 'daemon', 'main.ts')
 const SHOTS = process.env.ISSUE_OPEN_SHOTS_DIR ?? 'C:/atrium/.tmp/issue-real-shots'
+/** The command the stand-in agent (profile `p1`, engine soul) runs: it only stays alive, there is no LLM here. */
+let soulCmd = ''
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 
 const WAITING = 'i_waitaaa'
@@ -66,6 +68,7 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('ELECTRON_') && !k.toUpperCase().startsWith('CLAUDE')) env[k] = v
   env.TETHER_PIPE = pipe
   env.TETHER_HOME = home
+  if (soulCmd) env.TETHER_SOUL_CMD = soulCmd
   env.TETHER_E2E_HIDDEN = '1'
   delete env.NODE_TEST_CONTEXT
   const errors: string[] = []
@@ -78,12 +81,12 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   return { app, page, errors }
 }
 
-async function createShell(page: Page, cwd: string): Promise<string> {
+async function createShell(page: Page, cwd: string, profile = 'powershell'): Promise<string> {
   const before = await page.evaluate(() => window.__tether.panelIds())
   await page.click('#btn-new')
   await page.waitForSelector('#dlg-new[open]')
   await page.fill('#dlg-new .ch-path-input', cwd)
-  await page.click('#dlg-new .ch-item[data-id="powershell"]')
+  await page.click(`#dlg-new .ch-item[data-id="${profile}"]`)
   await page.click('#dlg-new .btn.primary.go')
   await page.waitForFunction(() => document.querySelector('#dlg-new[open]') === null)
   await page.waitForFunction(n => window.__tether.panelIds().length === n, before.length + 1)
@@ -117,6 +120,10 @@ test('issues open: the + creates and finds, the pads place, the seal appears and
   const home = tempHome()
   const work = mkdtempSync(join(tmpdir(), 'tether-issues-open-work-'))
   writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['issues'] } }))
+  const stub = join(work, 'agent-stub.mjs')
+  writeFileSync(stub, 'setInterval(() => {}, 1000)\n')
+  soulCmd = `"${process.execPath}" "${stub}"`
+  writeFileSync(join(home, 'profiles.json'), JSON.stringify({ v: 1, profiles: [{ id: 'p1', name: 'Kai', agent: 'soul', args: [] }] }))
   const pipe = uniquePipe(home)
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
@@ -137,6 +144,7 @@ test('issues open: the + creates and finds, the pads place, the seal appears and
     assert.ok(pid1, 'the app has its own tetherd')
     daemons.push(await claim(pid1, { cmdIncludes: daemonMain, what: 'tetherd' }))
     await page.waitForFunction(() => window.__tether.profiles().length >= 3)
+    const agent = await createShell(page, work, 'p1')
     const shell = await createShell(page, work)
     await sleep(500)
 
@@ -154,6 +162,43 @@ test('issues open: the + creates and finds, the pads place, the seal appears and
     const madeMd = readFileSync(join(home, 'issues', madeId, 'ISSUE.md'), 'utf8')
     assert.match(madeMd, /Trocar o ícone da barra/)
     assert.doesNotMatch(madeMd, /^owner:/m, 'a shell beside is no agent: no owner')
+
+    // ---- the newborn screen: write what she wants, name who runs it, in one request ----
+    const theme = async (scheme: 'dark' | 'light'): Promise<void> => {
+      await page.evaluate(sc => window.tether.setTheme(sc), scheme)
+      await page.waitForFunction(sc => document.documentElement.dataset.theme === sc, scheme)
+      await page.mouse.move(5, 5)
+      await sleep(400)
+    }
+    const bornPane = page.locator(`.is-pane:has(.is-bn)`).first()
+    await bornPane.locator('.is-bn textarea').waitFor()
+    assert.equal(await bornPane.locator('.is-empty').innerText(), 'Acabou de nascer. Diga o que você quer e escolha quem vai dirigir.')
+    assert.deepEqual(await bornPane.locator('.is-bn button').allInnerTexts(), ['Escolher quem dirige…', 'Salvar'])
+    for (const scheme of ['dark', 'light'] as const) {
+      await theme(scheme)
+      await page.screenshot({ path: join(SHOTS, `newborn-${scheme}-wide.png`) })
+      await bornPane.evaluate(e => { (e as HTMLElement).style.width = '340px' })
+      await sleep(300)
+      await page.screenshot({ path: join(SHOTS, `newborn-${scheme}-narrow.png`) })
+      await bornPane.evaluate(e => { (e as HTMLElement).style.width = '' })
+    }
+    await theme('dark')
+    await bornPane.locator('.is-bn textarea').fill('Quero o ícone novo na barra, em duas cores.')
+    await bornPane.locator('.is-bn [data-fa="choose"]').click()
+    const picker = page.locator('dialog.picker[open]')
+    await picker.waitFor()
+    await page.locator('dialog.picker li.pk-item').first().click()
+    await page.keyboard.press('Enter')
+    assert.ok(agent, 'the stand-in agent is the one in the list')
+    await waitUntil(() => /^owner:/m.test(readFileSync(join(home, 'issues', madeId, 'ISSUE.md'), 'utf8')), 20_000, 'the owner was named')
+    const namedMd = readFileSync(join(home, 'issues', madeId, 'ISSUE.md'), 'utf8')
+    assert.match(namedMd, /Quero o ícone novo na barra, em duas cores\./, 'the text went with the owner, in the one request')
+    const activity = readFileSync(join(home, 'issues', madeId, 'activity.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l) as { act: string })
+    assert.deepEqual(activity.map(a => a.act).filter(a => a === 'owner' || a === 'describe'), ['owner', 'describe'])
+    await page.waitForFunction(() => document.querySelector('.is-bn') === null && /dirige\. Perguntas, plano e entregas aparecem aqui/.test(document.querySelector('.is-empty')?.textContent ?? ''))
+    assert.equal(await page.locator('.is-dsc[aria-expanded="true"]').count(), 1, 'the description is left open at the title')
+    await sleep(500)
+    await page.screenshot({ path: join(SHOTS, 'newborn-owner-dark-wide.png') })
     all.push(...errors)
     await stop()
 
