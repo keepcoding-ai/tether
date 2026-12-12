@@ -61,13 +61,14 @@ async function setup(opts: { reads?: { n: number } } = {}) {
   const handlers = new Map<string, Handler>()
   const events: Array<{ name: string; payload: unknown; to?: string }> = []
   const none = { dispose: () => {} }
+  const closers = new Set<(conn: number) => void>()
   let started: (() => void) | undefined
   const reads = opts.reads ?? { n: 0 }
   const io = { ...fsIo, readText: (p: string) => { reads.n++; return fsIo.readText(p) }, tryReadText: (p: string) => { reads.n++; return fsIo.tryReadText(p) }, readdir: (p: string) => { reads.n++; return fsIo.readdir(p) } }
   const api = {
     io, home, log: () => {},
     events: { emit: (name: string, payload: unknown, o?: { to?: string }) => { events.push({ name, payload, ...(o?.to ? { to: o.to } : {}) }) } },
-    requests: { handle: (name: string, fn: Handler) => { handlers.set(name, fn); return none } },
+    requests: { handle: (name: string, fn: Handler) => { handlers.set(name, fn); return none }, onConnClosed: (l: (conn: number) => void) => { closers.add(l); return none } },
     onStarted: (l: () => void) => { started = l; return none },
   } as unknown as TetherDaemon
   const disposables = wire(api, () => Promise.resolve(door), () => NOW)
@@ -75,7 +76,8 @@ async function setup(opts: { reads?: { n: number } } = {}) {
   const ask = (name: string, args: unknown = {}, ctx: { client?: string; conn?: number } = { client: 'app', conn: 1 }): Promise<any> => handlers.get(name)!(args, ctx) as Promise<any>
   const create = async (name: string, filter?: Filter): Promise<string> => (await ask('create', { name, ...(filter ? { filter } : {}) })).board.id
   const named = (n: string): any[] => events.filter((e) => e.name === n)
-  return { door, ask, create, events, named, reads, disposables, handlers }
+  const closeConn = (conn: number): void => { for (const l of closers) l(conn) }
+  return { door, closeConn, ask, create, events, named, reads, disposables, handlers }
 }
 
 describe('requests of the person only', () => {
@@ -250,6 +252,20 @@ describe('watching', () => {
     w.watch('b_aaaaaaa', 3)
     w.dispose()
     assert.equal(door.listeners.size, 0)
+  })
+
+  test('the extension drops the watches of a connection the daemon says closed', async () => {
+    const t = await setup()
+    const a = await t.create('A'), b = await t.create('B')
+    await t.ask('watch', { id: a }, { client: 'app', conn: 1 })
+    await t.ask('watch', { id: b }, { client: 'app', conn: 2 })
+    await new Promise((r) => setTimeout(r, 20))
+    assert.equal(t.door.listeners.size, 1)
+    t.closeConn(1)
+    assert.equal(t.door.listeners.size, 1, 'connection 2 still watches')
+    t.closeConn(2)
+    assert.equal(t.door.listeners.size, 0, 'nobody left: the issues listener goes')
+    t.closeConn(9) // an unknown connection is nothing
   })
 
   test('a change while the ids are being built is told after, in order; a new filter builds them again', async () => {

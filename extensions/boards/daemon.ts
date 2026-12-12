@@ -40,6 +40,7 @@ export function wire(api: TetherDaemon, doorOf: DoorOf, now: () => number = Date
       }, (e: unknown) => { api.log(`o registro dos quadros não abriu: ${(e as Error).message}`); reject(e as Error) })
     }),
     ...registerBoardRequests(api, ready),
+    api.requests.onConnClosed((conn) => watches?.dropConn(conn)),
     toDisposable(() => { disposed = true; stop?.(); watches?.dispose() }),
   ]
 }
