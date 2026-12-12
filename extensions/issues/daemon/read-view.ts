@@ -137,7 +137,7 @@ function header(doc: IssueDocument): string[] {
   const s = doc.summary
   const lines = [
     `issue#${s.number} ${quoted(s.title)} (${s.id}) · ${STAGE_NAME[s.stage]} · rev ${doc.rev}`,
-    `dono: ${agentText(s.owner, s.ownerName)} · para: ${toText(s)} · aberta por ${s.openedByName} em ${day(s.created)}${s.tags.length > 0 ? ` · etiquetas: ${s.tags.join(', ')}` : ''}${s.closedAt ? ` · fechada em ${day(s.closedAt)}` : ''}${s.rest ? ` · ${s.rest === 'suspended' ? 'suspensa' : 'hibernada'}` : ''}`,
+    `dono: ${agentText(s.owner, s.ownerName)} · para: ${toText(s)} · aberta por ${s.openedByName} em ${day(s.created)}${s.tags.length > 0 ? ` · etiquetas: ${s.tags.join(', ')}` : ''}${s.desk ? ` · mesa: ${s.desk}` : ''}${s.closedAt ? ` · fechada em ${day(s.closedAt)}` : ''}${s.rest ? ` · ${s.rest === 'suspended' ? 'suspensa' : 'hibernada'}` : ''}`,
   ]
   const text = doc.description.trim()
   if (text !== '') lines.push(`Descrição: ${text.length > DEFAULT_DESCRIPTION ? `${text.slice(0, DEFAULT_DESCRIPTION).trimEnd()}… (${text.length} caracteres; \`read\` com \`all\` traz inteira)` : text}`)

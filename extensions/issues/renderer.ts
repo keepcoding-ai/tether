@@ -91,6 +91,12 @@ export function activate(ui: TetherUi): Disposable[] {
       peek: (channel, quote) => channelEmbeds.peek(channel, quote),
     },
     onChannel: (id, listener) => directory.onDidChange(id, listener),
+    desks: {
+      list: () => ui.desks.list().map((d) => ({ id: d.id, name: d.name })),
+      // A queue desk is answered from the list; only a system desk (or an id that is no desk) asks the tree, which is built when asked.
+      nameOf: (id) => ui.desks.list().find((d) => d.id === id)?.name ?? ui.desks.tree().desks.find((d) => d.id === id)?.name,
+      onDidChange: (listener) => ui.desks.onDidChange(listener),
+    },
     agents: () => ui.agents.list().map((a) => ({ id: a.slotId, name: a.name, kind: a.kind })),
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
     mountPlan: (options) => new PlanAccordion(options),

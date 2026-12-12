@@ -74,7 +74,7 @@ export interface ListPage {
   broken: number
 }
 export interface CreateInput {
-  title: string; person: Who; owner?: Who; to?: Who; tags?: readonly string[]; channel?: string
+  title: string; person: Who; owner?: Who; to?: Who; tags?: readonly string[]; channel?: string; desk?: string
   description?: string; plan?: string; deliverables?: NonNullable<ArgsOf<'create'>['deliverables']>
 }
 /** An issue as its files are now. */
@@ -498,6 +498,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
         if (q.owner !== undefined && s.owner !== q.owner) return
         if (q.to !== undefined && s.to !== q.to) return
         if (q.channel !== undefined && s.channel !== q.channel) return
+        if (q.desk !== undefined && s.desk !== q.desk) return
         if (q.with_you && s.withYou === 0) return
         if (tag !== undefined && !s.tags.some((t) => fold(t) === tag)) return
         if (!words.every((w) => haystack.includes(w))) return
@@ -505,7 +506,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
         if (wanted(s.stage)) hits.push(s)
       }
       // The closed ones are read from disk only when they are listed, or when a filter decides how many of them count.
-      const filtered = q.owner !== undefined || q.to !== undefined || q.channel !== undefined || q.with_you === true || tag !== undefined || words.length > 0
+      const filtered = q.owner !== undefined || q.to !== undefined || q.channel !== undefined || q.desk !== undefined || q.with_you === true || tag !== undefined || words.length > 0
       const read = wanted('closed') || filtered ? await closedSummaries() : undefined
       // From here on nothing awaits: the open and the closed are taken in the same instant, whatever an act did meanwhile.
       for (const { summary, haystack } of index.values()) take(summary, haystack)

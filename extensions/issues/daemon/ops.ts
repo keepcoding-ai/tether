@@ -4,13 +4,13 @@
 // store.ts.
 import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
-import type { SlotState } from '../../../src/daemon/protocol.ts'
+import type { DeskMap, SlotState } from '../../../src/daemon/protocol.ts'
 import type { Channels } from '../../channels/daemon/fanout.ts'
 import type { Channel } from '../../channels/rules.ts'
 import { applyItem, approve, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, openWork, parseIssueRef, reopenIssue, setChannel, setIssue, USER, type OpenWork, type Who } from '../rules.ts'
+import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, openWork, parseIssueRef, reopenIssue, setChannel, setDesk, setIssue, USER, type OpenWork, type Who } from '../rules.ts'
 import { SECTIONS, type ActivityEntry, type ArgsOf, type ChangedItem, type IssueDocument, type Summary } from '../schema.ts'
 import type { Notifier } from './notify.ts'
 import type { Acted, ActivityRead, IssuesStore, ItemsRule, ListPage } from './store.ts'
@@ -24,6 +24,8 @@ export interface IssuesCtx {
   /** The channels once open, which know the person's name and the rooms; undefined while they are off. */
   channels(): Promise<ChannelsPort> | undefined
   notifier: Pick<Notifier, 'tell'>
+  /** The desk map the app last told the daemon (`api.desks`); absent or without a map, a desk id cannot be checked and is taken as given. */
+  desks?: { map(): DeskMap | undefined }
 }
 
 // ---- who ---------------------------------------------------------------------------------------
@@ -133,12 +135,40 @@ async function actOnItems(ctx: IssuesCtx, by: Who, ref: Ref, rule: ItemsRule): P
   return finish(ctx, await ctx.store.actOnItems((await resolveIssue(ctx, ref)).id, by, rule))
 }
 
-export async function createIssue(ctx: IssuesCtx, by: Who, { owner, to, channel, ...rest }: ArgsOf<'create'>): Promise<ActOutcome> {
+// ---- the desk ----------------------------------------------------------------------------------
+
+/** The name of a desk for the activity: the one the map gives, else the id it had (a removed desk keeps its issues). */
+const deskName = (ctx: IssuesCtx, id: string): string => ctx.desks?.map()?.desks.find((d) => d.id === id)?.name ?? id
+
+/** The desk id `ref` names, checked against the desk map; undefined for "" (no desk). With no map known the id cannot be checked and is kept. */
+function deskOfRef(ctx: IssuesCtx, ref: string): string | undefined {
+  const id = ref.trim()
+  if (id === '') return undefined
+  const map = ctx.desks?.map()
+  if (map && !map.desks.some((d) => d.id === id)) {
+    throw new IssueError('no-desk', `nenhuma mesa tem o id ${JSON.stringify(id)}; veja as mesas com agents_list (ou na barra de mesas do app) e repita com o id de uma delas`)
+  }
+  return id
+}
+
+/** The desk an agent's pane is in now (its id as the app uses it), when it is in one; the person has none. */
+const deskOfAuthor = (ctx: IssuesCtx, by: Who): string | undefined => (by.id === USER ? undefined : ctx.slots.get(by.id)?.desk?.id)
+
+/** Puts the issue in a desk, moves it, or takes it out (`desk: ""`). The owner is not looked at. */
+export async function linkDesk(ctx: IssuesCtx, by: Who, a: ArgsOf<'desk'>): Promise<ActOutcome> {
+  const { id } = await resolveIssue(ctx, a.issue)
+  const target = deskOfRef(ctx, a.desk)
+  return finish(ctx, await ctx.store.actOnIssue(id, by, ({ issue }, stamp) => setDesk(issue, target, (d) => deskName(ctx, d), stamp)))
+}
+
+export async function createIssue(ctx: IssuesCtx, by: Who, { owner, to, channel, desk, ...rest }: ArgsOf<'create'>): Promise<ActOutcome> {
   // The channel is checked before anything is written: a refusal leaves no issue behind.
   const tied = channel ? await channelOfRef(ctx, channel) : undefined
+  // The desk is taken once, here: the one asked for, else the one the creating agent's pane is in. It is never derived again.
+  const deskId = desk === undefined ? deskOfAuthor(ctx, by) : deskOfRef(ctx, desk)
   const r = await ctx.store.create({
     ...rest, person: await personOf(ctx), ...(owner ? { owner: resolveAgent(ctx, owner) } : {}), ...(to ? { to: await resolveTo(ctx, to) } : {}),
-    ...(tied ? { channel: tied.id } : {}),
+    ...(tied ? { channel: tied.id } : {}), ...(deskId ? { desk: deskId } : {}),
   }, by)
   if (tied) await tieChannel(ctx, by, r.summary, tied.id)
   return finish(ctx, r)
