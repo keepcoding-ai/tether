@@ -2,17 +2,21 @@
 // a board is made, read and changed by one code path whoever asks. Each takes the arguments as they came (`unknown`) and reads
 // them with the schema's own `readArgs`; who may ask is decided by the caller of this file, never here.
 import type { IssuesDoor } from '../../issues/daemon.ts'
+import type { IssueDocument } from '../../issues/schema.ts'
 import { stagesOf, type Env, type Stage } from '../filter-rules.ts'
 import { BoardError, readArgs, type BoardRecord } from '../schema.ts'
 import { firstPage } from './listing.ts'
 import type { BoardsStore } from './store.ts'
 import type { Watches } from './watching.ts'
 
-export interface BoardsCtx { store: BoardsStore; door: Pick<IssuesDoor, 'list' | 'onChange'>; watches: Watches; now(): number
+export interface BoardsCtx { store: BoardsStore; door: BoardDoor; watches: Watches; now(): number
   /** Where a slot works: the daemon's slots (the `dir` condition and the folders to choose from). */
   env?: Env
   /** The name of a slot id, for the sentence of a filter. */
   names?: (slot: string) => string }
+
+/** What the boards need of the issues' door: the reads, and (when the door has them) the person's acts. */
+export type BoardDoor = Pick<IssuesDoor, 'list' | 'onChange'> & Partial<Pick<IssuesDoor, 'read' | 'resolve' | 'approve' | 'returnItem'>>
 
 export function mustBoard(c: Pick<BoardsCtx, 'store'>, id: string): BoardRecord {
   const b = c.store.get(id)
@@ -39,4 +43,28 @@ export async function countsOf(c: BoardsCtx, b: BoardRecord): Promise<Partial<Re
   const now = c.now()
   const pages = await Promise.all(stagesOf(b.filter).map((s) => firstPage(c.door, b.filter, s, 1, now, c.env)))
   return Object.fromEntries(pages.map((p) => [p.stage, p.total]))
+}
+
+const noActs = (): never => { throw new BoardError('bad-arg', 'a porta das issues não traz os atos da pessoa; atualize o tetherd') }
+
+/** The issue whole, with its requests: one read, for the one the person opens (the summaries carry no request). */
+export async function peekIssue(c: Pick<BoardsCtx, 'door'>, raw: unknown): Promise<IssueDocument> {
+  const { issue } = readArgs('peek', raw)
+  const d = c.door.read ?? noActs
+  return d(issue)
+}
+
+/**
+ * The person's act on a request, the issues' own operation under her name (the tether line to the owner goes from there, once).
+ * The board decides nothing: this runs only for a gesture of hers, and a stage changes only as the issue's rules say of the act.
+ */
+export async function actOnIssue(c: Pick<BoardsCtx, 'door'>, raw: unknown): Promise<{ stage: string; withYou: number }> {
+  const a = readArgs('act', raw)
+  const d = c.door
+  if (!d.resolve || !d.approve || !d.returnItem) return noActs()
+  const r = a.do === 'answer' ? await d.resolve({ issue: a.issue, item: a.item, ...(a.text ? { answer: a.text } : {}) })
+    : a.do === 'unanswer' ? await d.resolve({ issue: a.issue, item: a.item, reopen: true })
+      : a.do === 'approve' ? await d.approve({ issue: a.issue, items: [a.item] })
+        : await d.returnItem({ issue: a.issue, item: a.item, ...(a.text ? { note: a.text } : {}) })
+  return { stage: r.summary.stage, withYou: r.summary.withYou }
 }
