@@ -271,6 +271,53 @@ export function rememberProfile(recent: readonly string[], id: string): string[]
   return [id, ...recent.filter(x => x !== id)].slice(0, MAX_RECENT)
 }
 
+// ---------- the key hints ----------
+
+/** The pane widths (px) where the hint line changes: below HINTS_SHORT the words go; below HINTS_TIGHT only the actions stay. Mirrored in styles.css. */
+export const HINTS_SHORT = 450
+export const HINTS_TIGHT = 300
+
+export interface ChooserHint {
+  id: string
+  /** An action does something (a digit opens the numbered profile, Esc cancels); an info only tells (arrows, prefixes). */
+  kind: 'action' | 'info'
+  keys: string[]
+  /** The word that stands in the place of keys (the paste hint). */
+  lead?: string
+  /** The words after the keys, dropped when the pane is short. */
+  text: string
+  /** Shown only in a short pane, where the buttons that carry the same key lose it. */
+  shortOnly?: boolean
+  /** Shown only in a wide pane. */
+  wideOnly?: boolean
+}
+
+/**
+ * The hint line, in order: the actions first, then the infos, so that when room runs out the line is cut from the end and
+ * the infos go before the actions. `prefixes` are the type prefixes of the rail.
+ */
+export function chooserHints(o: { prefixes: readonly string[]; cancel: boolean; keepEmpty: boolean }): ChooserHint[] {
+  const out: ChooserHint[] = [{ id: 'digits', kind: 'action', keys: ['1', '9'], text: ' seleciona' }]
+  if (o.keepEmpty) out.push({ id: 'keep', kind: 'action', keys: ['Ctrl+↵'], text: ' vazia', shortOnly: true })
+  if (o.cancel) out.push({ id: 'cancel', kind: 'action', keys: ['Esc'], text: ' cancela', shortOnly: true })
+  out.push(
+    { id: 'arrows', kind: 'info', keys: ['↑', '↓'], text: '' },
+    { id: 'types', kind: 'info', keys: [...o.prefixes], text: ' tipo', wideOnly: true },
+    { id: 'adjust', kind: 'info', keys: ['Tab'], text: ' ajusta' },
+    { id: 'paste', kind: 'info', keys: [], lead: 'colar', text: ' caminho ou endereço', wideOnly: true },
+    { id: 'cheat', kind: 'info', keys: ['?'], text: ' cola' },
+  )
+  return out
+}
+
+/** The hints that show at a pane width (px), in order, each with the words it keeps (a short pane keeps only the words of the short-only ones). The digits of the profiles never leave. */
+export function visibleHints(hints: readonly ChooserHint[], width: number): { hint: ChooserHint; text: string }[] {
+  const short = width <= HINTS_SHORT
+  return hints
+    .filter(h => (width > HINTS_TIGHT || h.kind === 'action') && !(h.shortOnly && !short) && !(h.wideOnly && short))
+    .map(hint => ({ hint, text: short && !hint.shortOnly ? '' : hint.text }))
+}
+
 // ---------- folder, button, Esc ----------
 
 /** The folder that applies to an item: the profile's own first (unless the person edited the field), else what the field holds (the desk's habit, then the overall one). */
