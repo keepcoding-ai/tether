@@ -278,13 +278,13 @@ const TO_ACTS: ReadonlySet<string> = new Set<Act>(['deliver'])
 export interface Notice { slot: string; line: string }
 
 /** What the document says after an act that a line must carry. */
-export interface NoticeFacts { allApproved: boolean }
+export interface NoticeFacts { allApproved: boolean; planLeft: number }
 
-/** True when the open issue has nothing alive to check: at least one deliverable not parked, all of them approved, and no open question. */
-export function allApprovedOf(issue: Pick<Issue, 'closedAt'>, doc: Pick<ItemsDoc, 'questions' | 'deliverables'>): boolean {
-  if (issue.closedAt !== undefined || doc.questions.some((q) => q.state === 'open')) return false
+/** `allApproved`: the open issue has nothing alive to check (a deliverable not parked, all approved, no open question); `planLeft`: the plan's leaves still to do, doing or blocked. */
+export function approvalFacts(issue: Pick<Issue, 'closedAt'>, doc: ItemsDoc, view: PlanView): NoticeFacts {
   const alive = doc.deliverables.filter((d) => d.state !== 'parked')
-  return alive.length > 0 && alive.every((d) => d.state === 'approved')
+  const allApproved = issue.closedAt === undefined && !doc.questions.some((q) => q.state === 'open') && alive.length > 0 && alive.every((d) => d.state === 'approved')
+  return { allApproved, planLeft: openWork(doc, view).plan.length }
 }
 
 /** Who must know of what an act recorded, and the line each gets. `issue` is as the act left it. Never the one who acted, never the person. */
@@ -304,7 +304,7 @@ export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'
   }
   if (facts?.allApproved && lastApprove >= 0) {
     const n = out[lastApprove]!
-    out[lastApprove] = { ...n, line: `${n.line}; tudo aprovado: feche com issues_close ${JSON.stringify({ issue: `issue#${issue.number}` })}` }
+    out[lastApprove] = { ...n, line: `${n.line}${facts.planLeft === 0 ? `; tudo aprovado: feche com issues_close ${JSON.stringify({ issue: `issue#${issue.number}` })}` : `; entregas aprovadas; o plano ainda ${facts.planLeft === 1 ? 'tem 1 item' : `tem ${facts.planLeft} itens`}: siga, ou marque o que já fez`}` }
   }
   return out
 }

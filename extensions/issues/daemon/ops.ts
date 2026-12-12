@@ -8,7 +8,7 @@ import type { SlotState } from '../../../src/daemon/protocol.ts'
 import { applyItem, approve, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { allApprovedOf, closeIssue, IssueError, issueUrl, openWork, parseIssueRef, reopenIssue, setIssue, USER, type OpenWork, type Who } from '../rules.ts'
+import { approvalFacts, closeIssue, IssueError, issueUrl, openWork, parseIssueRef, reopenIssue, setIssue, USER, type OpenWork, type Who } from '../rules.ts'
 import { SECTIONS, type ActivityEntry, type ArgsOf, type ChangedItem, type IssueDocument, type Summary } from '../schema.ts'
 import type { Notifier } from './notify.ts'
 import type { Acted, ActivityRead, IssuesStore, ItemsRule, ListPage } from './store.ts'
@@ -105,7 +105,7 @@ export interface ActOutcome { acted: boolean; summary: Summary; rev: number; ite
 
 /** Tells whoever must know of an act, and gives its outcome. */
 function finish(ctx: IssuesCtx, r: Acted): ActOutcome {
-  ctx.notifier.tell(r.issue, r.entries, { allApproved: allApprovedOf(r.issue, r.doc) })
+  ctx.notifier.tell(r.issue, r.entries, approvalFacts(r.issue, r.doc, derivePlan(r.doc.plan)))
   return { acted: r.entries.length > 0, summary: r.summary, rev: r.doc.rev, items: r.changed, removed: r.removed, entries: r.entries }
 }
 
