@@ -32,6 +32,8 @@ export type IssueErrorCode =
   | 'ambiguous' | 'unknown-agent'
   /** The channel an issue is tied to: none with that name or id, one that is closed, or the channels are off. */
   | 'no-channel' | 'closed-channel' | 'channels-off'
+  /** The desk an issue is put in: none with that id in the desk map. */
+  | 'no-desk'
 
 /** A refusal. The message is for whoever asked: the cause, the data it hit and what to do next. */
 export class IssueError extends Error {
@@ -117,7 +119,7 @@ export function parseIssueRef(raw: string | number): IssueRef {
 
 /** Every act the activity records. */
 export type Act =
-  | 'create' | 'owner' | 'set' | 'describe' | 'close' | 'reopen' | 'channel'
+  | 'create' | 'owner' | 'set' | 'describe' | 'close' | 'reopen' | 'channel' | 'desk'
   | 'add' | 'edit' | 'state' | 'move' | 'remove'
   | 'resolve' | 'reopen-question' | 'deliver' | 'approve' | 'return'
 
@@ -134,7 +136,7 @@ const tagsOf = (tags: readonly string[]): string[] => [...new Set(tags.map((t) =
  * the person. `person` is who the person is (her name is the daemon's to know).
  */
 export function openIssue(
-  o: { id: string; number: number; title: string; person: Who; owner?: Who; to?: Who; tags?: readonly string[]; channel?: string }, stamp: Stamp,
+  o: { id: string; number: number; title: string; person: Who; owner?: Who; to?: Who; tags?: readonly string[]; channel?: string; desk?: string }, stamp: Stamp,
 ): IssueResult {
   const owner = o.owner ?? (stamp.by === USER ? undefined : { id: stamp.by, name: stamp.byName })
   const to = o.to ?? o.person
@@ -143,6 +145,7 @@ export function openIssue(
     ...(owner ? { owner: owner.id, ownerName: owner.name } : {}),
     to: to.id, toName: to.name, openedBy: stamp.by, openedByName: stamp.byName, tags: tagsOf(o.tags ?? []),
     ...(o.channel ? { channel: o.channel } : {}),
+    ...(o.desk ? { desk: o.desk } : {}),
     created: stamp.at, updated: stamp.at,
   }
   const entries = [entryOf(stamp, 'create', `abriu a issue ${quoted(issue.title)}`)]
@@ -189,6 +192,18 @@ export function setChannel(issue: Issue, channel: string | undefined, names: (id
   const from = issue.channel ? `#${names(issue.channel)}` : ''
   const text = !issue.channel ? `ligou a issue ao canal ${to}` : !channel ? `desligou a issue do canal ${from}` : `trocou a issue do canal ${from} para ${to}`
   return { issue: next, entries: [entryOf(stamp, 'channel', text)] }
+}
+
+/**
+ * Puts the issue in the desk `desk` (an id), moves it, or takes it out of every desk (`undefined`). `names` says a desk in the words of
+ * the activity. What is already so counts as nothing. The owner is never looked at: changing the owner does not change the desk.
+ */
+export function setDesk(issue: Issue, desk: string | undefined, names: (id: string) => string, stamp: Stamp): IssueResult {
+  if (desk === issue.desk) return { issue, entries: [] }
+  const { desk: _was, ...rest } = issue
+  const next: Issue = { ...rest, ...(desk ? { desk } : {}), updated: stamp.at }
+  const text = !issue.desk ? `levou a issue para a mesa ${names(desk!)}` : !desk ? `tirou a issue da mesa ${names(issue.desk)}` : `trocou a issue da mesa ${names(issue.desk)} para ${names(desk)}`
+  return { issue: next, entries: [entryOf(stamp, 'desk', text)] }
 }
 
 /** Closes the issue, whatever is still open in it (`openWork` tells what). */
@@ -246,6 +261,7 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
     ...(issue.owner ? { owner: issue.owner, ownerName: issue.ownerName ?? '' } : {}),
     to: issue.to, toName: issue.toName, openedBy: issue.openedBy, openedByName: issue.openedByName, tags: [...issue.tags],
     ...(issue.channel ? { channel: issue.channel } : {}),
+    ...(issue.desk ? { desk: issue.desk } : {}),
     created: issue.created, updated: issue.updated > doc.updated ? issue.updated : doc.updated,
     ...(issue.closedAt ? { closedAt: issue.closedAt } : {}),
     withYou: withYouOf(issue, doc), questions: open.length,

@@ -85,7 +85,7 @@ export const ItemsDoc = z.object({
 export const Issue = z.object({
   id: IssueId, number: z.number().int().min(1), title: Text,
   owner: Text.optional(), ownerName: z.string().optional(), to: Text, toName: z.string(),
-  openedBy: Text, openedByName: z.string(), tags: z.array(Text), channel: Text.optional(),
+  openedBy: Text, openedByName: z.string(), tags: z.array(Text), channel: Text.optional(), desk: Text.optional(),
   created: At, updated: At, closedAt: At.optional(), closedBy: Text.optional(), closedByName: z.string().optional(),
   rest: z.enum(RESTS).optional(),
   /** Keys of the front matter the model does not know, written back as they came. */
@@ -98,7 +98,7 @@ export type FrontMatter = Record<string, string | string[]>
 /** The front matter's key of each property, in the order they are written. */
 const KEY: Record<Exclude<keyof Issue, 'extra'>, string> = {
   id: 'id', number: 'number', title: 'title', owner: 'owner', ownerName: 'owner_name', to: 'to', toName: 'to_name',
-  openedBy: 'opened_by', openedByName: 'opened_by_name', tags: 'tags', channel: 'channel', created: 'created', updated: 'updated',
+  openedBy: 'opened_by', openedByName: 'opened_by_name', tags: 'tags', channel: 'channel', desk: 'desk', created: 'created', updated: 'updated',
   closedAt: 'closed', closedBy: 'closed_by', closedByName: 'closed_by_name', rest: 'rest',
 }
 const PROPS = Object.keys(KEY) as (keyof typeof KEY)[]
@@ -139,7 +139,7 @@ export const PlanCounts = z.object({ planned: Count, doing: Count, blocked: Coun
 export const Summary = z.object({
   id: IssueId, number: z.number().int().min(1), title: Text, stage: z.enum(STAGES), rest: z.enum(RESTS).optional(),
   owner: Text.optional(), ownerName: z.string().optional(), to: Text, toName: z.string(), openedBy: Text, openedByName: z.string(),
-  tags: z.array(Text), channel: Text.optional(), created: At, updated: At, closedAt: At.optional(),
+  tags: z.array(Text), channel: Text.optional(), desk: Text.optional(), created: At, updated: At, closedAt: At.optional(),
   /** What waits for the person; open questions; deliverables waiting, approved, and all but the parked. */
   withYou: Count, questions: Count, delivered: Count, approved: Count, deliverables: Count,
   /** The plan's leaves by state. */
@@ -202,16 +202,18 @@ const NewDeliverable = z.object({ text: z.string(), how: z.string().optional(), 
 export const ARGS = {
   create: z.object({
     title: z.string(), description: z.string().optional(), owner: z.string().optional(), to: z.string().optional(),
-    tags: z.array(z.string()).optional(), plan: z.string().optional(), deliverables: z.array(NewDeliverable).optional(), channel: z.string().optional(),
+    tags: z.array(z.string()).optional(), plan: z.string().optional(), deliverables: z.array(NewDeliverable).optional(), channel: z.string().optional(), desk: z.string().optional(),
   }).strict(),
   list: z.object({
     text: z.string().optional(), stage: z.array(z.enum(STAGES)).optional(), owner: z.string().optional(), to: z.string().optional(), tag: z.string().optional(),
-    with_you: z.boolean().optional(), channel: z.string().optional(), closed: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional(), cursor: z.string().optional(),
+    with_you: z.boolean().optional(), channel: z.string().optional(), desk: z.string().optional(), closed: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional(), cursor: z.string().optional(),
   }).strict(),
   read: z.object({ issue: Ref, item: ItemId.optional(), section: z.enum(SECTIONS).optional(), activity: z.boolean().optional(), all: z.boolean().optional() }).strict(),
   set: z.object({ issue: Ref, title: z.string().optional(), description: z.string().optional(), owner: z.string().optional(), to: z.string().optional(), tags: z.array(z.string()).optional() }).strict(),
   /** The channel the issue is tied to: a room name or a channel id; "" unties it. */
   channel: z.object({ issue: Ref, channel: z.string() }).strict(),
+  /** The desk the issue lives in: a desk id; "" takes it out of every desk. */
+  desk: z.object({ issue: Ref, desk: z.string() }).strict(),
   plan: z.object({ issue: Ref, outline: z.string(), under: z.string().optional() }).strict(),
   item: z.object({
     issue: Ref, ids: Ids.optional(), state: ItemState.optional(), text: z.string().optional(), why: z.string().optional(), how: z.string().optional(),
