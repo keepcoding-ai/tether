@@ -2,10 +2,11 @@
 // binary built from executor-mac/main.swift. Both speak JSON lines over stdin and stdout (executor-protocol.ts).
 // Kept apart from executor-host.ts so the host (queue, timeouts, restarts) is testable with a fake process and so the only
 // node:child_process use of the extension is one small file.
-import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { mkdir, rename } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
+import { agentExecutor } from '../../src/agents/agent-exec.ts'
 import { ExecutorHost, resolveExecutorFor, type ExecutorHandlers, type ExecutorProcess, type ExecutorHostOptions } from './executor-host.ts'
 import { LineSplitter } from './executor-protocol.ts'
 
@@ -76,12 +77,9 @@ export function swiftcArgs(source: string, out: string): string[] {
 export async function buildMacExecutor(source: string, binary: string): Promise<void> {
   await mkdir(dirname(binary), { recursive: true })
   const tmp = `${binary}.${process.pid}.tmp`
-  await new Promise<void>((resolve, reject) => {
-    execFile('xcrun', swiftcArgs(source, tmp), { timeout: MAC_BUILD_TIMEOUT_MS, maxBuffer: 4 << 20 }, (err, _out, stderr) => {
-      if (err) reject(new Error(`could not build the macOS executor (xcrun swiftc): ${String(stderr || err.message).trim().slice(-STDERR_TAIL)}`))
-      else resolve()
-    })
-  })
+  // CreateProcess of the compiler runs in an executor worker, never on the loop of the daemon (src/exec/ops-os.ts).
+  const { error } = await agentExecutor().run('runBuild', [['xcrun', ...swiftcArgs(source, tmp)], MAC_BUILD_TIMEOUT_MS, STDERR_TAIL])
+  if (error !== null) throw new Error(`could not build the macOS executor (xcrun swiftc): ${error}`)
   await rename(tmp, binary)
 }
 

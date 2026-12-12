@@ -69,6 +69,7 @@ export interface OpTypes {
   listeningOwner: { args: [port: number]; value: number | null }
   restrictKeyFile: { args: [path: string]; value: null }
   isPrivateFolder: { args: [dir: string]; value: boolean }
+  runBuild: { args: [argv: string[], timeoutMs: number, tail: number]; value: { error: string | null } }
   gitRun: { args: [cwd: string, args: string[]]; value: { code: number | null; out: string } }
   /** One slice of a slot's context read: the cursor travels in and out (the worker keeps no state); `done` false = call again. */
   contextRead: { args: [engine: string, slotId: string, home: string, cursor: ContextCursor | null, budgetBytes: number]; value: ContextReadReply }
@@ -117,6 +118,7 @@ export const OP_META = {
   listeningOwner: { lane: 'work', idempotent: true },
   restrictKeyFile: { lane: 'work', idempotent: true },
   isPrivateFolder: { lane: 'work', idempotent: true },
+  runBuild: { lane: 'work', idempotent: true },
   gitRun: { lane: 'work', idempotent: true },
   contextRead: { lane: 'context', idempotent: true },
   contextComposition: { lane: 'context', idempotent: true },
