@@ -646,16 +646,16 @@ export class BoardPane {
     const stages = this.feed.data.stages
     const same = this.kanban !== undefined && stages.length === this.cols.size && stages.every((s) => this.cols.has(s))
     if (!same) {
-      this.kanban?.remove()
-      this.cols = new Map()
-      const kb = el('div', 'bd-kb')
-      for (const s of stages) {
-        const c = this.buildColumn(s)
-        this.cols.set(s, c)
-        kb.append(c.section)
-      }
-      this.kanban = kb
-      this.body.append(kb)
+      // A stage that came or went (the filter changed here or in another place of the board) only adds or takes away its column:
+      // the columns that stay keep their cards (the same nodes), so nothing is redrawn but what changed.
+      const kb = this.kanban ?? el('div', 'bd-kb')
+      for (const [s, c] of [...this.cols]) if (!stages.includes(s)) { c.section.remove(); this.cols.delete(s) }
+      stages.forEach((s, i) => {
+        let c = this.cols.get(s)
+        if (!c) { c = this.buildColumn(s); this.cols.set(s, c) }
+        if (kb.children[i] !== c.section) kb.insertBefore(c.section, kb.children[i] ?? null)
+      })
+      if (!this.kanban) { this.kanban = kb; this.body.append(kb) }
       this.rail = 0
     }
     this.order = readingOrder(stages, (s) => this.feed.data.stage(s)?.total ?? 0, this.chosen)
