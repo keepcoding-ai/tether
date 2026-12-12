@@ -1749,7 +1749,49 @@ dialog.ask.move .primary:disabled { opacity: .45; cursor: not-allowed; backgroun
 .ch .ib { position: relative; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; cursor: pointer; border: 0; background: none; color: var(--fg-dim); padding: 0; }
 .ch .ib:hover { background: var(--bg-hover); color: var(--fg); }
 .ch .ib .ph { width: 16px; height: 16px; }
-.ch-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 6px 6px; outline: none; }
+.ch-main { flex: 1; min-height: 0; display: flex; }
+.ch-list { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 4px 6px 6px; outline: none; }
+/* The type rail (chooser-types.ts): Tudo, then each type with its prefix beside it; narrow, the prefix stacks under the icon. */
+.ch-rail { flex: none; width: 150px; box-sizing: border-box; border-right: 1px solid var(--border); padding: 6px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; background: color-mix(in srgb, var(--bg) 40%, var(--frame-bg)); }
+.ch-rt { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px; border-radius: 6px; border: 1px solid transparent; background: none; color: var(--fg-dim); font: 13px var(--ui); cursor: pointer; text-align: left; }
+.ch-rt:hover { background: var(--bg-hover); color: var(--fg); }
+.ch-rt .ph { width: 17px; height: 17px; flex: none; }
+.ch-rt .lb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-rt .px { flex: none; font: 600 11.5px var(--mono); color: var(--fg-dim); background: var(--bg-3); min-width: 18px; height: 18px; border-radius: 4px; display: grid; place-items: center; }
+.ch-rt[aria-selected="true"] { color: var(--fg); font-weight: 600; background: color-mix(in srgb, var(--accent) 16%, var(--bg)); border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
+.ch-rt[aria-selected="true"] .ph { color: var(--accent); }
+.ch-rt[aria-selected="true"] .px { background: var(--accent); color: var(--on-accent); }
+.ch-rt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ch-rsep { flex: none; height: 1px; background: var(--border); margin: 4px 6px; }
+/* The type's chip in the field: prefix + name, × (or Backspace on the empty field) takes it away. */
+.ch-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 3px 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 18%, var(--bg)); border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border)); color: var(--fg); font-size: 12px; font-weight: 600; flex: none; white-space: nowrap; max-width: 60%; }
+.ch-chip[hidden] { display: none; }
+.ch-chip .gl { font: 700 12px var(--mono); color: var(--accent); }
+.ch-chip .lb { overflow: hidden; text-overflow: ellipsis; }
+.ch-chip .ch-chip-x { width: 18px; height: 18px; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; color: var(--fg-dim); cursor: pointer; padding: 0; flex: none; }
+.ch-chip .ch-chip-x:hover { background: var(--bg-hover); color: var(--fg); }
+.ch-chip .ch-chip-x .ph { width: 11px; height: 11px; }
+/* The live hint: one line over the bottom band, only after a type was chosen by a click. */
+.ch-teach { display: flex; gap: 7px; align-items: center; font-size: 12px; color: var(--fg); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); border-radius: 6px; padding: 5px 9px; white-space: nowrap; overflow: hidden; animation: ch-teach-in .18s ease-out; }
+.ch-teach > span { overflow: hidden; text-overflow: ellipsis; }
+.ch-teach[hidden] { display: none; }
+.ch-teach .ph { color: var(--accent); width: 14px; height: 14px; }
+@keyframes ch-teach-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ch-teach { animation: none; } }
+/* The cheat sheet ("?"), in the list's place. */
+.ch-cheat { padding: 10px 12px; display: flex; flex-direction: column; gap: 9px; }
+.ch-cheat-h { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; }
+.ch-cheat-h span { font-size: 11.5px; color: var(--fg-dim); }
+.ch-cheat-t { margin: 0; font-size: 12px; color: var(--fg-dim); }
+.ch-cheat-g { display: grid; grid-template-columns: repeat(auto-fill, minmax(122px, 1fr)); gap: 5px; }
+.ch-cheat-type { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: 12.5px var(--ui); cursor: pointer; text-align: left; }
+.ch-cheat-type:hover { border-color: var(--accent); background: var(--bg-hover); }
+.ch-cheat-type .ph { width: 15px; height: 15px; color: var(--accent); }
+.ch-cheat-l { display: flex; flex-direction: column; gap: 5px; border-top: 1px solid var(--border); padding-top: 8px; }
+.ch-cheat-k { display: flex; gap: 10px; font-size: 12px; align-items: baseline; }
+.ch-cheat-k .kk { flex: none; min-width: 92px; display: inline-flex; gap: 3px; flex-wrap: wrap; }
+.ch-cheat-k span:last-child { color: var(--fg-dim); }
+.ch-soon { font-style: italic; }
 .ch-list[inert] { opacity: .7; }
 .ch-sep { display: flex; align-items: center; gap: 6px; padding: 8px 6px 3px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); cursor: default; user-select: none; }
 .ch-sep .ph { width: 12px; height: 12px; }
@@ -1839,11 +1881,14 @@ dialog.ask.move .primary:disabled { opacity: .45; cursor: not-allowed; backgroun
 .ch-actions { display: flex; align-items: center; gap: 8px; }
 .ch-hints { display: flex; align-items: center; gap: 10px; color: var(--fg-dim); font-size: 11px; opacity: .9; min-width: 0; overflow: hidden; white-space: nowrap; }
 .ch-hints span { display: inline-flex; align-items: center; gap: 4px; }
+.ch-hints .sm { display: none; }
 .ch-actions .sp { flex: 1; }
 .ch .btn { background: var(--bg-3); color: var(--fg); border: 1px solid var(--border); border-radius: 5px; padding: 5px 12px; font: inherit; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; min-height: 30px; cursor: pointer; }
 .ch .btn:hover { background: var(--bg-hover); }
 .ch .btn.cancel { background: none; border-color: transparent; color: var(--fg-dim); padding: 5px 9px; }
 .ch .btn.cancel:hover { background: var(--bg-3); color: var(--fg); border-color: var(--border); }
+.ch .btn.keep { background: none; border-color: var(--border); color: var(--fg); }
+.ch .btn.keep:hover { background: var(--bg-3); }
 .ch .btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
 .ch .btn.primary:hover { background: var(--accent-hover); }
 .ch .btn.primary kbd { color: var(--on-accent); background: color-mix(in srgb, var(--on-accent) 15%, transparent); border-color: color-mix(in srgb, var(--on-accent) 35%, transparent); }
@@ -1872,18 +1917,37 @@ dialog.ask.move .primary:disabled { opacity: .45; cursor: not-allowed; backgroun
 .ch .placement.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg-3)); color: var(--fg); }
 .ch .placement .ph { width: 14px; height: 14px; color: var(--accent); }
 /* narrow pane: one line per item, the pill and the key stay, the folder shows its tail */
+@container pane (max-width: 450px) {
+  .ch-rail { width: 56px; padding: 6px 4px; }
+  .ch-rt { flex-direction: column; justify-content: center; gap: 3px; padding: 7px 2px 5px; }
+  .ch-rt .lb { display: none; }
+  .ch-rt .px { min-width: 16px; height: 15px; font-size: 11px; }
+  .ch-rsep { margin: 4px 2px; }
+  .ch-hints .lt, .ch-hints .lg { display: none; }
+  .ch-hints .sm { display: inline-flex; }
+  .ch .btn:not(.primary) kbd { display: none; }
+  .ch .btn.cancel .ph { display: none; }
+  .ch .btn.cancel, .ch .btn.keep { padding: 5px 7px; }
+  .ch .btn { gap: 5px; }
+  .ch .btn.primary { padding: 5px 9px; }
+  .ch .btn .nm { max-width: 56px; }
+  .ch-cheat-g { grid-template-columns: repeat(2, 1fr); }
+  .ch-cheat-k .kk { min-width: 70px; }
+}
 @container pane (max-width: 420px) {
   .ch { --pad: 10px; }
   .ch-hint { display: none; }
   .ch-item { min-height: 32px; gap: 8px; }
   .ch-unsafe { padding: 1px 6px 1px 4px; font-size: 10.5px; }
-  .ch-hints { display: none; }
   .ch .btn .nm { display: none; }
   .ch input.ch-q[type="text"] { font-size: 13px; }
 }
+/* very narrow: the badges and the words shrink; the numbers 1–9 and the buttons never leave */
 @container pane (max-width: 300px) {
-  .ch .btn.cancel .lbl { display: none; }
-  .ch-item kbd.num { display: none; }
+  .ch .btn.cancel .lbl, .ch .btn.keep .lbl { display: none; }
+  .ch-unsafe { font-size: 0; gap: 0; padding: 2px 4px; }
+  .ch-name .selo { display: none; }
+  .ch-hints { display: none; }
 }
 /* low pane: the bottom band folds into one line (folder · Cancelar · Abrir) and gives the list ~40px back */
 @container pane (max-height: 300px) and (min-width: 421px) {
@@ -1907,7 +1971,7 @@ dialog.ask.move .primary:disabled { opacity: .45; cursor: not-allowed; backgroun
    jump while the search filters the list. */
 @container pane (min-width: 821px) and (min-height: 641px) {
   .empty-panel > .ch { flex: 0 1 auto; margin-top: clamp(24px, 10cqh, 120px); margin-bottom: 24px; }
-  .empty-panel > .ch > .ch-list { flex: 0 1 auto; }
+  .empty-panel > .ch > .ch-main { flex: 0 1 auto; }
 }
 /* the popup (focus mode / "Novo painel…"): the same chooser in a window; the header carries the context chip */
 dialog.chooser-dlg { width: min(600px, 94vw); height: min(600px, 86vh); padding: 0; flex-direction: column; overflow: hidden; }
