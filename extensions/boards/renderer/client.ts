@@ -6,7 +6,7 @@
 import type { OfflineRetry } from '../../../app/renderer/door/ext-requests.ts'
 import { isOffline } from '../../../app/renderer/door/ext-requests.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import type { Summary } from '../../issues/schema.ts'
+import type { IssueDocument, Summary } from '../../issues/schema.ts'
 import type { Filter, Stage } from '../filter-rules.ts'
 
 /** What the client needs of the app: `TetherUi.daemon`. */
@@ -48,6 +48,9 @@ export interface MoreAnswer { id: string; stage: Stage; issues: Summary[]; next?
 export interface BoardIssueEvent { board: string; id: string; summary?: Summary; from?: Stage }
 export interface SetPatch { name?: string; view?: BoardViewKind; filter?: Filter; grp?: GroupKind; fold?: string[]; order?: string[]; pinDesk?: string | null }
 
+/** What the person does to a request of an issue from the list (the daemon's `act`). */
+export interface ActArgs { issue: string; do: 'answer' | 'unanswer' | 'approve' | 'return'; item: string; text?: string }
+
 export class BoardRequestError extends Error {
   readonly code: string
   readonly act: string
@@ -67,6 +70,7 @@ export class BoardRequestError extends Error {
 const WHAT: Record<string, string> = {
   create: 'criar o quadro', list: 'ler a lista de quadros', read: 'ler o quadro', set: 'mudar o quadro', remove: 'apagar o quadro', folders: 'ler os projetos',
   issues: 'ler as issues do quadro', more: 'ler mais issues do quadro', watch: 'acompanhar o quadro', unwatch: 'deixar de acompanhar o quadro',
+  peek: 'ler o pedido da issue', act: 'fazer isso na issue',
 }
 
 /** The daemon's refusal already names cause and what to do; the client adds what was being done. */
@@ -97,7 +101,7 @@ export class BoardsClient {
   private readonly watches = new Map<string, { owners: Set<object>; sent: boolean }>()
 
   /** What this window's client heard and asked, as counters (the tests read them; nothing is kept per event). */
-  readonly stats = { boardEvents: 0, issueEvents: 0, watchesAsked: 0, unwatchesAsked: 0 }
+  readonly stats = { boardEvents: 0, issueEvents: 0, watchesAsked: 0, unwatchesAsked: 0, peeks: 0, acts: 0 }
 
   constructor(daemon: BoardsDaemon) { this.daemon = daemon }
 
@@ -209,6 +213,10 @@ export class BoardsClient {
   async folders(): Promise<string[]> { return (await this.ask<{ folders: string[] }>('folders')).folders }
   issues(id: string, per?: number): Promise<IssuesAnswer> { return this.ask('issues', { id, ...(per ? { per } : {}) }) }
   more(id: string, stage: Stage, after: string, per?: number): Promise<MoreAnswer> { return this.ask('more', { id, stage, after, ...(per ? { per } : {}) }) }
+  /** One issue whole, with its requests: asked only when the person opens it in the one-by-one mode, never for the whole list. */
+  async peek(issue: string): Promise<IssueDocument> { this.stats.peeks++; return (await this.ask<{ doc: IssueDocument }>('peek', { issue })).doc }
+  /** The person's own act on a request, through the issues' door. */
+  async act(a: ActArgs): Promise<{ stage: string; withYou: number }> { this.stats.acts++; return this.ask('act', a) }
   /** `owner` (a pane) holds the board's watch; tetherd is told on the first holder only, however many panes show the board. */
   async watch(id: string, owner: object = this): Promise<void> {
     let w = this.watches.get(id)

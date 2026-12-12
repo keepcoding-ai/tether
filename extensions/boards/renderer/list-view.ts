@@ -11,6 +11,7 @@ import {
   type Grouping, type SortKey, type SortState, type Token,
 } from '../view-rules.ts'
 import { orderItems, unknownIds, type Place } from '../order-rules.ts'
+import { answerSig, buildAnswer, type AnswerView } from './answer-view.ts'
 import { cardView, type CardView } from './card.ts'
 import { el, reconcile, setHidden } from './dom.ts'
 import { ListDrag } from './list-drag.ts'
@@ -49,6 +50,9 @@ export interface ListInput {
   /** Issues that entered the cut after the pane was read: the ones the order does not know are "novas no fim". */
   fresh: ReadonlySet<string>
 }
+
+/** The one quiet line: what it says, the links beside it and how many other things wait behind "mais". */
+export interface QuietLine { text: string; icon: Parameters<typeof icon>[0]; acts: { act: string; label: string; title?: string }[]; more: number; dim?: string }
 
 /** The line of a sorted list, in the words of the pad. */
 export const BY: Record<SortKey, string> = { changed: 'Por mexida', title: 'Por nome', owner: 'Por quem dirige', moment: 'Por momento', me: 'Com você primeiro' }
@@ -130,6 +134,8 @@ export class ListView {
   /** The ids that entered and are not in the order yet, in the order shown. */
   news: string[] = []
   private cut: string[] = []
+  private asked: { issue: string; row: HTMLElement; panel: HTMLElement } | undefined
+  private askedFor: string | undefined
 
   constructor() {
     this.groupBtn.type = 'button'
@@ -205,23 +211,25 @@ export class ListView {
   }
 
   /** The quiet line: one, always; with nothing to say it is not there. */
-  paintLine(say: { text: string; icon: Parameters<typeof icon>[0]; acts: { act: string; label: string }[]; more: number } | undefined): void {
+  paintLine(say: QuietLine | undefined): void {
     const sig = say ? JSON.stringify(say) : ''
     if (sig === this.lineSig) return
     this.lineSig = sig
     setHidden(this.line, !say)
     if (!say) { this.line.replaceChildren(); return }
     const out: Element[] = [icon(say.icon), el('span', 'bd-lqt', say.text)]
-    for (const a of say.acts) { const b = el('button', 'bd-lnk', a.label); b.type = 'button'; b.dataset.act = a.act; out.push(b) }
+    if (say.dim) out.push(el('span', 'bd-lqd', say.dim))
+    for (const a of say.acts) { const b = el('button', 'bd-lnk', a.label); b.type = 'button'; b.dataset.act = a.act; if (a.title) b.title = a.title; out.push(b) }
     out.push(el('span', 'bd-sp'))
     if (say.more > 0) { const m = el('button', 'bd-lnk', `mais ${say.more}`); m.type = 'button'; m.dataset.act = 'lqmore'; m.setAttribute('aria-haspopup', 'menu'); out.push(m) }
     this.line.replaceChildren(...out)
   }
 
   /** The note at the foot: what was done to the order, and the way back. */
-  paintUndo(text: string | undefined): void {
-    if (text === this.undoSig) return
-    this.undoSig = text ?? ''
+  paintUndo(text: string | undefined, undoable = true): void {
+    const sig = text === undefined ? '' : `${undoable ? '1' : '0'}${text}`
+    if (sig === this.undoSig) return
+    this.undoSig = sig
     setHidden(this.undoBar, text === undefined)
     if (text === undefined) { this.undoBar.replaceChildren(); return }
     const t = el('span', 'bd-lnt', text)
@@ -230,6 +238,7 @@ export class ListView {
     u.type = 'button'
     u.dataset.act = 'lundo'
     u.title = 'Desfazer (Ctrl+Z)'
+    u.hidden = !undoable
     const x = el('button', 'bd-lnk', '×')
     x.type = 'button'
     x.dataset.act = 'loff'
@@ -237,6 +246,42 @@ export class ListView {
     x.setAttribute('aria-label', 'Dispensar')
     this.undoBar.replaceChildren(t, u, x)
   }
+
+  /**
+   * The panel of the issue being answered, inside its row (one node in one row). Rebuilt only when what it says changes; the keyboard goes
+   * into its field when it appears and the focus was nowhere or in this pane. Call after `paint`: a rebuilt row loses its panel.
+   */
+  paintAsk(open: { issue: string; view: AnswerView } | undefined): void {
+    const was = this.asked
+    if (was && (!open || was.issue !== open.issue || !was.row.isConnected)) {
+      if (was.row.isConnected) { was.panel.remove(); was.row.classList.remove('bd-asked') }
+      this.asked = undefined
+    }
+    if (!open) { this.askedFor = undefined; return }
+    const at = this.reveal(open.issue)
+    const row = at && this.rowEl(open.issue, at.group)
+    if (!row) return
+    const sig = answerSig(open.view)
+    const have = row.querySelector<HTMLElement>(':scope > .bd-ra')
+    if (have && have.dataset.sig === sig) { this.asked = { issue: open.issue, row, panel: have }; return }
+    const panel = buildAnswer(open.view)
+    panel.dataset.sig = sig
+    if (have) have.replaceWith(panel); else row.append(panel)
+    row.classList.add('bd-asked')
+    const fresh = this.askedFor !== open.issue
+    this.askedFor = open.issue
+    this.asked = { issue: open.issue, row, panel }
+    const field = panel.querySelector<HTMLInputElement>('input')
+    const on = document.activeElement
+    if (field && (!on || on === document.body || this.element.contains(on))) field.focus({ preventScroll: true })
+    if (fresh) panel.scrollIntoView({ block: 'nearest' })
+  }
+
+  /** The keyboard into the field of the open panel. */
+  focusAsk(): void { this.asked?.panel.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true }) }
+
+  /** The issue whose panel is open now. */
+  askedIssue(): string | undefined { return this.asked?.issue }
 
   /** The order in sight, for the pane's snapshot. */
   rowsByGroup(): Record<string, string[]> {
