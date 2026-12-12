@@ -148,6 +148,7 @@ export const readVerb: VerbDef = {
     })
     return ok(text, {
       channel: refOf(ch), lines, end, more,
+      ...(ch.quiet ? { quiet: ch.quiet } : {}),
       ...(earlier.size ? { earlier: [...earlier].map(([seq, list]) => ({ seq, reactions: list })) } : {}),
       ...(owed.length ? { owed: owed.map((p) => ({ poll: p.seq, closesAt: p.closesAt, options: p.options })) } : {}),
     })

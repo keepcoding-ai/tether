@@ -57,6 +57,8 @@ export interface Channel {
   createdBy: Who
   /** Closed: nobody speaks; the history stays readable and the owner or the moderator may reopen it (a desk channel only follows its desk). */
   closed?: { at: string; by: Who }
+  /** Quiet: the whole channel is muted, only the moderator (the person) speaks; members still hear. Absent: no. Taking it away removes the field. */
+  quiet?: { since: string; by: Who }
   /** The person's star (a favourite). Absent means no star; taking the star away removes the field. Kept across close and reopen. */
   starred?: true
   /** The speeches the person pinned (their seqs, in the order they were pinned; at most PINS_MAX). Absent: none. See `foldPins`. */
@@ -148,7 +150,7 @@ export const readersOf = (ch: Pick<Channel, 'members'>): ReaderCursor[] =>
 /** A role in a channel. The envelope carries 'member' for an owner who speaks (deliveryRoleOf). */
 export type ChannelRole = 'owner' | 'member' | 'moderator'
 
-export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'rename' | 'owner-ended' | 'owner-changed' | 'poll-close' | 'edit' | 'delete' | 'pin' | 'unpin' | 'reserve' | 'unreserve' | 'share'
+export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'rename' | 'owner-ended' | 'owner-changed' | 'poll-close' | 'edit' | 'delete' | 'pin' | 'unpin' | 'reserve' | 'unreserve' | 'share' | 'quiet' | 'unquiet'
 
 /** One line of a channel's record (<home>/channels/<channelId>/NNNNNN.jsonl, 500 lines per file). */
 export interface Line {
@@ -383,7 +385,7 @@ export function owedPolls(ch: Channel, who: Who): OpenPoll[] {
  * speaks (a member not muted). Who owes a vote in the channel votes first. `opensLastHour`: how many `who` opened there in the
  * last hour.
  */
-export function pollOpenRefusal(who: Who, ch: Channel, opensLastHour: number): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'muted' | 'vote-first' | 'limit' | 'slow-down' | undefined {
+export function pollOpenRefusal(who: Who, ch: Channel, opensLastHour: number): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'muted' | 'quiet' | 'vote-first' | 'limit' | 'slow-down' | undefined {
   const say = sayRefusal(who, ch)
   if (say) return say
   if (owedPolls(ch, who).length) return 'vote-first'
@@ -980,9 +982,10 @@ export function windowsOf(agent: AgentId, ch: Pick<Channel, 'members' | 'reserve
 }
 
 /** Why `who` may not speak in the channel, or undefined when it may. The moderator speaks in every open channel; a muted member hears only. */
-export function sayRefusal(who: Who, ch: Channel): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'muted' | undefined {
+export function sayRefusal(who: Who, ch: Channel): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'muted' | 'quiet' | undefined {
   if (ch.closed) return 'closed'
   if (isModerator(who)) return undefined
+  if (ch.quiet) return 'quiet'
   if (!isMember(ch, who)) return 'not-member'
   const out = outOf(ch, who)
   if (out) return out

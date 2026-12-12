@@ -105,3 +105,85 @@ export function createDraftSaver(opts: {
     },
   }
 }
+
+/** One live view of a channel's box, as the registry sees it. */
+export interface DraftView {
+  /** What the view's box holds now. */
+  read(): BoxDraft
+  /** Puts a draft the view did not type into its box (another view of the channel changed it). */
+  paint(d: BoxDraft): void
+  /** Whether the view's box has the keyboard: a focused box is never repainted under the person's hands. */
+  focused(): boolean
+}
+
+/** A view's seat in the registry. */
+export interface DraftSeat {
+  /** What the channel's draft is as the view joins: the shared one when another view holds it, else the stored one. */
+  readonly initial: BoxDraft | undefined
+  /** The view's box changed: it becomes the shared draft, the unfocused views repaint and the one saver is scheduled. */
+  changed(): void
+  /** Writes now what is pending (the shared saver, so any view may ask). */
+  flush(): void
+  /** The view is gone: the draft is written; the last view out frees the channel's entry. Idempotent. */
+  leave(): void
+}
+
+export interface DraftRegistry {
+  /** Joins `view` to the channel's single draft. */
+  join(channelId: string, view: DraftView): DraftSeat
+  /** How many channels hold an entry (the tests; zero when no view is live). */
+  size(): number
+}
+
+/**
+ * One in-memory draft per channel id, shared by every live view of it (a tab, an embedded channel): one saver per channel, the
+ * same storage key and format as a channel open in one view only. Timers are injectable for tests.
+ */
+export function createDraftRegistry(opts: {
+  storage(): DraftStorage | undefined
+  delay?: number
+  setTimer?(fn: () => void, ms: number): unknown
+  clearTimer?(t: unknown): void
+}): DraftRegistry {
+  interface Entry { draft: BoxDraft; views: Set<DraftView>; saver: DraftSaver }
+  const entries = new Map<string, Entry>()
+  return {
+    size: () => entries.size,
+    join(channelId, view) {
+      let e = entries.get(channelId)
+      if (!e) {
+        let kept: BoxDraft | undefined
+        try { kept = parseDraft(opts.storage()?.getItem(draftKey(channelId))) } catch { /* no storage: no draft to put back */ }
+        const entry: Entry = { draft: kept ?? { text: '' }, views: new Set(), saver: undefined as unknown as DraftSaver }
+        entry.saver = createDraftSaver({
+          key: () => draftKey(channelId), read: () => entry.draft, storage: opts.storage,
+          ...(opts.delay !== undefined ? { delay: opts.delay } : {}),
+          ...(opts.setTimer ? { setTimer: opts.setTimer } : {}), ...(opts.clearTimer ? { clearTimer: opts.clearTimer } : {}),
+        })
+        entries.set(channelId, entry)
+        e = entry
+      }
+      const entry = e
+      const initial = draftIsEmpty(entry.draft) ? undefined : entry.draft
+      entry.views.add(view)
+      let left = false
+      return {
+        initial,
+        changed() {
+          if (left) return
+          entry.draft = view.read()
+          for (const v of entry.views) if (v !== view && !v.focused()) v.paint(entry.draft)
+          entry.saver.schedule()
+        },
+        flush() { entry.saver.flush() },
+        leave() {
+          if (left) return
+          left = true
+          entry.views.delete(view)
+          entry.saver.flush()
+          if (entry.views.size === 0 && entries.get(channelId) === entry) entries.delete(channelId)
+        },
+      }
+    },
+  }
+}
