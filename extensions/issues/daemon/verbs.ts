@@ -120,7 +120,7 @@ const verb = <N extends VerbName>(def: IssueVerbDef<N>): IssueVerbDef => def as 
 export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'create',
-    description: `Open an issue: a subject the person and agents settle together, with an owner agent (you, by default), questions, your plan, what is left for the person and deliverables she checks. Open one only when the person asks, or when the work has none yet (\`issues_list\` first). \`plan\` is an outline: ${OUTLINE_HELP}. Answers its number and id.`,
+    description: `Open an issue: a subject the person and agents settle together, with an owner agent (you, by default), questions, your plan, what is left for the person and deliverables she checks. Open one only when the person asks; check \`issues_list\` first for one that already covers it. \`plan\` is an outline: ${OUTLINE_HELP}. Answers its number and id.`,
     help: 'Abre uma issue: <título> (--description, --owner, --to, --tags, --plan, --deliverables em JSON).',
     docs: {
       title: 'One line, what the issue is about.', description: 'Markdown: what is wanted and why, in your words.',

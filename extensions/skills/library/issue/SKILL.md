@@ -49,7 +49,7 @@ issues_read {"issue": 12, "activity": true}       # as últimas entradas: quem f
 issues_read {"issue": 12, "all": true}            # tudo, sem cortes (pode ser longo)
 ```
 
-Depois de compactar, leia a issue de novo: ela é o que me devolve o fio.
+Depois de compactar, leia a issue de novo: ela é o que lhe devolve o fio.
 
 ## 3. Manter a issue viva
 
@@ -94,7 +94,7 @@ Quem aprova é a pessoa (`issues_approve`, `issues_return`), ou o agente para qu
 
 Entregáveis devolvidos voltam a você: o tether avisa, e já nasce no plano um item "Refazer: …", em andamento, com o motivo. Refaça e entregue de novo com `issues_deliver` e o mesmo `item`; o item de refazer termina sozinho.
 
-Terminou tudo? Feche com `issues_close` e uma nota do que foi entregue e onde; a resposta diz o que ficou em aberto. A pessoa pode reabrir (`issues_reopen`) e você continua de onde parou.
+Feche com `issues_close` (e uma nota do que foi entregue e onde) só depois de cada entrega viva ter sido aprovada por quem a issue é para (`to`); até lá ela fica apresentada, esperando. A resposta do fechamento diz o que ficou em aberto. A pessoa pode reabrir (`issues_reopen`) e você continua de onde parou.
 
 ## 4. Os avisos
 
