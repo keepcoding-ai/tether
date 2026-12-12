@@ -32,7 +32,7 @@ import { CommandPalette, type PaletteModeProvider } from './palette.ts'
 import { fileOpenFailedSituation, openFile, type OpenFileOptions } from './file-open.ts'
 import { SELF_PAD_NEXT, selfPadRefusal } from './self-pad-rules.ts'
 import type { PaletteMode } from './palette-rules.ts'
-import { beginPaneDrag, boardAct, type BoardAct, type Desk, deskHolding, type DeskHost, draggedPaneId, groupView, placeStats, transferFrame, transferPanel } from './desk.ts'
+import { beginPaneDrag, boardAct, unfoldPane, type BoardAct, type Desk, deskHolding, type DeskHost, draggedPaneId, groupView, placeStats, transferFrame, transferPanel } from './desk.ts'
 import { boardStats } from './boards.ts'
 import { DeskSet } from './desk-set.ts'
 import { personBirth, rememberedDesk } from './person-desk-rules.ts'
@@ -138,7 +138,7 @@ import { type QuickFrame, type QuickSize, quickAbilities } from './quick-card-ru
 import { isImagePath } from '../shared/preview.ts'
 import type { LineColumn } from '../shared/file-open.ts'
 import { linkBirth, type LinkBirth } from './door/agent-birth-rules.ts'
-import { IS_MAC, howOf, openLink, setLinkHandler, type LinkOrigin } from './link-open.ts'
+import { IS_MAC, fileReferenceOf, howOf, openLink, setLinkHandler, type LinkOrigin } from './link-open.ts'
 import { linkElement } from './link-element.ts'
 import { linkKindHandler, registerLinkKind } from './link-kinds.ts'
 import { createLinkify } from './linkify-dom.ts'
@@ -4147,6 +4147,8 @@ function revealPane(id: string, start = true): void {
     if (deskId && deskId !== desks.activeDeskId) desks.switchTo(deskId)
   }
   panel.api.setActive()
+  // A tab asked to be seen does not stay in a collapsed board's strip.
+  unfoldPane(id)
   requestAnimationFrame(() => focusPane(id))
 }
 
@@ -5720,7 +5722,7 @@ function openLinkInTab(target: LinkTarget, origin: LinkOrigin): void {
 /** How a file link opens: from a terminal in the clicked pane's tab group (from a pad's terminal in the Foco de Mesa), at the line and column the link names. */
 function linkFileOptions(position: LineColumn | undefined, origin: LinkOrigin): OpenFileOptions {
   const slotId = origin.slotId
-  const reference = slotId && !framePadOf(slotId) ? slotId : undefined
+  const reference = fileReferenceOf(origin, slotId !== undefined && framePadOf(slotId) !== undefined)
   const root = (slotId ? paneCwdOf(slotId) : undefined) ?? origin.baseDir ?? ''
   return { side: origin.side === true, root, ...(reference ? { reference } : {}), ...(position ? { position } : {}) }
 }
