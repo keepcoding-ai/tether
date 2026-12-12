@@ -25,7 +25,8 @@ export const manifest: ExtensionManifest = {
   version: '0.1.0',
   displayName: 'Issues',
   description: 'Assuntos que você e os agentes tocam juntos: cada issue com dono, perguntas, plano do agente, o que é seu, entregáveis para conferir e o histórico de quem fez o quê.',
-  hosts: ['daemon', 'renderer'],
+  // Each host enters with its file (daemon.ts, renderer.ts) and its line in the host's index.
+  hosts: [],
   requires: ['channels'],
   contributes: { paneTypes: [ISSUE_LAYOUT] },
 }
