@@ -65,6 +65,11 @@ export interface SlotMeta {
   /** Snapshot of the profile's launch args/env from its last run: used when the profile no longer exists. */
   profileArgs?: string[]
   profileEnv?: Record<string, string>
+  /**
+   * This slot's own args in place of the profile's (the chooser's "só desta vez"): they REPLACE the profile's launch args
+   * (for a shell, the executable included); the profile's env and engine still apply. Never written to the profile.
+   */
+  launchArgs?: string[]
   /** ISO time the last run ended (written by tetherd on exit, cleared on launch). */
   endedAt?: string
   /** Agent door: the extension that created the slot and the agent slot it acted for (mirrored in SlotState). */

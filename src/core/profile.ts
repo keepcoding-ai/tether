@@ -392,10 +392,15 @@ export interface SlotProfile {
 export function slotProfile(meta: SlotMeta, profiles: Profile[]): SlotProfile {
   if (!meta.profileId) return { missing: false }
   const p = profiles.find((x) => x.id === meta.profileId)
-  if (p) return { id: p.id, name: p.name, launch: launchOf(p), missing: false }
+  if (p) return { id: p.id, name: p.name, launch: withLaunchArgs(launchOf(p), meta), missing: false }
   const launch: ProfileLaunch = { args: meta.profileArgs ?? [] }
   if (meta.profileEnv && Object.keys(meta.profileEnv).length) launch.env = { ...meta.profileEnv }
-  return { id: meta.profileId, launch, missing: true }
+  return { id: meta.profileId, launch: withLaunchArgs(launch, meta), missing: true }
+}
+
+/** The slot's own args (SlotMeta.launchArgs) replace the profile's; the env stays. A new object: the profile is not touched. */
+function withLaunchArgs(launch: ProfileLaunch, meta: SlotMeta): ProfileLaunch {
+  return meta.launchArgs ? { ...launch, args: [...meta.launchArgs] } : launch
 }
 
 /** Records the profile on the slot (id + snapshot). Returns true when something changed. */

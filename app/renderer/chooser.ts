@@ -13,7 +13,7 @@ import type { Profile } from '../../src/daemon/protocol.ts'
 import type { EmptyOrigin } from '../shared/empty.ts'
 import { type Choice, type ChooserItem, type ChooserRow, choiceOf, chooserItems, chooserRows, effectiveFolder, escLayer, filterFolders, itemForDigit, openLabel, rowItems, withDetectedRow } from './chooser-rules.ts'
 import { detectPaste, type Detected } from './chooser-detect.ts'
-import { adjustedLaunch, adjustedName, adjustedProfileInput, commandLineOf, envLeftBehind, isAdjustable } from './chooser-adjust.ts'
+import { adjustedLaunch, adjustedName, adjustedProfileInput, commandLineOf, isAdjustable } from './chooser-adjust.ts'
 import type { AdjustedChoice } from './chooser-rules.ts'
 import { LEVEL_HINT, LEVEL_LABEL, PLACEMENT_LABEL, TARGETS, targetKey, type Placement, type Target } from './create.ts'
 import { highlightRuns } from './fuzzy.ts'
@@ -552,7 +552,6 @@ export class Chooser {
       this.adjustRun,
       el('p', undefined, `só desta vez · o perfil “${p.name}” continua como está`),
       folder,
-      ...(envLeftBehind(p) ? [el('p', 'ch-adj-warn', iconEl('warning'), el('span', undefined, 'As variáveis de ambiente do perfil não vão nesta abertura; salvando como perfil novo, elas vão junto.'))] : []),
       el('label', 'ch-adj-save', save, el('span', undefined, 'Salvar como perfil novo e abrir por ele')),
       nameRow)
     return card

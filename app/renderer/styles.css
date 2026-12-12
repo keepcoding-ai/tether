@@ -1815,8 +1815,6 @@ dialog.ask.move .primary:disabled { opacity: .45; cursor: not-allowed; backgroun
 .ch-adj-folder > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-adj-folder b { font: 12px var(--mono); color: var(--fg); font-weight: 400; }
 .ch-adj-folder .ph { width: 14px; height: 14px; }
-.ch-adj-card .ch-adj-warn { display: flex; gap: 6px; align-items: flex-start; color: var(--warn); }
-.ch-adj-card .ch-adj-warn .ph { width: 13px; height: 13px; margin-top: 1px; }
 .ch-adj-save { display: flex; align-items: center; gap: 7px; color: var(--fg); cursor: pointer; }
 .ch-adj-namerow { display: flex; align-items: center; gap: 8px; color: var(--fg-dim); }
 .ch-adj-namerow[hidden] { display: none; }

@@ -4,7 +4,9 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Profile } from '../../src/daemon/protocol.ts'
-import { adjustedLaunch, adjustedName, adjustedProfileInput, commandLineOf, envLeftBehind, isAdjustable, joinCommandLine, splitCommandLine } from '../../app/renderer/chooser-adjust.ts'
+import { adjustedLaunch, adjustedName, adjustedProfileInput, commandLineOf, isAdjustable, joinCommandLine, splitCommandLine } from '../../app/renderer/chooser-adjust.ts'
+import { launchOf, slotProfile } from '../../src/core/profile.ts'
+import type { SlotMeta } from '../../src/core/event.ts'
 import { escLayer } from '../../app/renderer/chooser-rules.ts'
 
 const deepFreeze = <T>(o: T): T => { if (o && typeof o === 'object') { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v) } return o }
@@ -59,9 +61,23 @@ describe('only this time', () => {
     assert.equal(JSON.stringify([CLAUDE, BASH]), before)
   })
 
-  test('the env stays behind on a launch only this time; the card says so', () => {
-    assert.equal(envLeftBehind(CLAUDE), true)
-    assert.equal(envLeftBehind(BASH), false)
+  test('tetherd: the slot\'s launchArgs REPLACE the profile\'s args; the env stays; the saved profile is untouched', () => {
+    const before = JSON.stringify([CLAUDE, BASH])
+    const meta = (p: Profile, launchArgs?: string[]): SlotMeta => ({ v: 1, slotId: 's1', agent: p.agent, cwd: 'C:\\x', args: [], createdAt: '2026-12-12T00:00:00.000Z', hadConversation: false, profileId: p.id, ...(launchArgs ? { launchArgs } : {}) }) as SlotMeta
+    // An agent: the edited args only (the profile's --dangerously-skip-permissions is gone), the profile's env kept.
+    const edited = adjustedLaunch(CLAUDE, 'claude --model opus')
+    if ('error' in edited) throw new Error(edited.error)
+    const once = slotProfile(meta(CLAUDE, edited.args), [CLAUDE])
+    assert.deepEqual(once, { id: 'atrium', name: 'Atrium', launch: { args: ['--model', 'opus'], env: { CLAUDE_CONFIG_DIR: 'C:\\cfg' } }, missing: false })
+    // A shell: the edited executable leads, in place of the profile's shell command and args.
+    assert.deepEqual(slotProfile(meta(BASH, ['pwsh', '-NoLogo']), [BASH]).launch, { args: ['pwsh', '-NoLogo'] })
+    // Without the override: the profile as it is; a deleted profile's snapshot also takes the override.
+    assert.deepEqual(slotProfile(meta(CLAUDE), [CLAUDE]).launch, launchOf(CLAUDE))
+    assert.deepEqual(slotProfile({ ...meta(CLAUDE, ['--x']), profileArgs: ['--old'], profileEnv: { A: '1' } }, []).launch, { args: ['--x'], env: { A: '1' } })
+    // An empty override is an override: no args at all.
+    assert.deepEqual(slotProfile(meta(CLAUDE, []), [CLAUDE]).launch?.args, [])
+    assert.equal(JSON.stringify([CLAUDE, BASH]), before)
+    assert.deepEqual(launchOf(CLAUDE).args, ['--dangerously-skip-permissions'], 'the profile still launches with its own args')
   })
 })
 

@@ -2,9 +2,8 @@
 // person edits, that text read back into a launch for this tab only, and the profile a "Salvar como perfil novo" would
 // save. Nothing here touches the profile it starts from: every function returns new values.
 //
-// A launch "só desta vez" is a slot created without the profile (protocol `create` with `args` and no `profileId`): with a
-// profile, tetherd always puts the profile's own args first (src/core/profile.ts launchOf), so an edited line could not
-// take any of them away. The profile's env does not go with it; saving as a new profile keeps it.
+// A launch "só desta vez" is a slot created WITH the profile and `launchArgs` (protocol `create`): tetherd uses those args in
+// place of the profile's for that slot only (src/core/profile.ts slotProfile), keeping the profile's env and engine.
 import type { Profile, ProfileInput } from '../../src/daemon/protocol.ts'
 
 /** One argument as the line shows it: quoted when it has a space or a quote. */
@@ -58,10 +57,10 @@ export function splitCommandLine(text: string): string[] | { error: string } {
   return out
 }
 
-/** What a launch "só desta vez" sends: the agent (or 'shell') and the whole argument list, with no profile. */
+/** What a launch "só desta vez" sends: the agent (or 'shell') and the args that replace the profile's (SlotMeta.launchArgs). */
 export interface AdjustedLaunch {
   kind: Profile['agent']
-  /** For an agent, the args after its name; for a shell, the executable first (the shell adapter reads args[0]). */
+  /** For an agent, the args after its name; for a shell, the executable first, as the profile's own launch (launchOf). */
   args: string[]
 }
 
@@ -100,9 +99,4 @@ export function adjustedProfileInput(p: Profile, text: string, name: string): Pr
   }
   if (p.agent === 'shell') return { ...base, shell: { command: launch.args[0]!, args: [] }, args: launch.args.slice(1) }
   return { ...base, args: launch.args }
-}
-
-/** The profile has env vars that a launch "só desta vez" leaves behind (the card says so). */
-export function envLeftBehind(p: Profile): boolean {
-  return !!p.env && Object.keys(p.env).length > 0
 }
