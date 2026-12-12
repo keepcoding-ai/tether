@@ -1,0 +1,97 @@
+// The card of one issue on the board, as data and then as DOM. The data (`cardView`) is pure: what waits for the person, the task
+// under way, the owner, up to two tags and the day. Two cards with the same signature are the same card, so the reconcile leaves
+// the node as it is. No requests: the pane gives the click.
+import { icon } from '../../../app/renderer/icons.ts'
+import type { Summary } from '../../issues/schema.ts'
+import { el } from './dom.ts'
+
+const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+const two = (n: number): string => String(n).padStart(2, '0')
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+
+export const TAGS_SHOWN = 2
+
+/** The day the issue last moved, short: the hour today, "ontem", else the day and month (the year too when it is not this one). */
+export function whenWord(iso: string, now: number): { text: string; title: string } {
+  const at = new Date(iso)
+  if (Number.isNaN(at.getTime())) return { text: '', title: iso }
+  const day = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const apart = Math.round((day(new Date(now)) - day(at)) / 864e5)
+  const hour = `${two(at.getHours())}:${two(at.getMinutes())}`
+  const date = `${at.getDate()} ${MONTHS[at.getMonth()]}${at.getFullYear() === new Date(now).getFullYear() ? '' : ` ${at.getFullYear()}`}`
+  const title = `mexida ${apart === 0 ? 'hoje' : apart === 1 ? 'ontem' : date}, ${hour}`
+  return { text: apart === 0 ? hour : apart === 1 ? 'ontem' : date, title }
+}
+
+export type NowKind = 'doing' | 'blocked' | 'check'
+export interface CardView {
+  id: string
+  title: string
+  /** What waits for the person ("2 perguntas, 1 entrega"). */
+  waits: string | undefined
+  now: { kind: NowKind; text: string } | undefined
+  owner: string
+  tags: string[]
+  moreTags: number
+  when: string
+  whenTitle: string
+}
+
+/** What a card says of an issue. The summary's counts decide, the words are the daemon's (`now`, `toName`). */
+export function cardView(s: Summary, now: number): CardView {
+  const q = s.questions
+  const d = s.to === 'user' ? s.delivered : 0
+  const waits = [q > 0 ? plural(q, 'pergunta', 'perguntas') : '', d > 0 ? plural(d, 'entrega', 'entregas') : ''].filter(Boolean).join(', ')
+  const open = s.stage !== 'closed'
+  const conf = open && s.to !== 'user' && s.delivered > 0 ? s.delivered : 0
+  const doing: CardView['now'] = !open ? undefined
+    : s.now ? { kind: 'doing', text: s.now }
+      : s.counts.blocked > 0 ? { kind: 'blocked', text: plural(s.counts.blocked, 'travada', 'travadas') }
+        : conf > 0 ? { kind: 'check', text: `${s.toName} confere ${plural(conf, 'entrega', 'entregas')}` }
+          : undefined
+  const w = whenWord(s.updated, now)
+  return {
+    id: s.id, title: s.title, waits: waits || undefined, now: doing, owner: s.ownerName || 'sem dono',
+    tags: s.tags.slice(0, TAGS_SHOWN), moreTags: Math.max(0, s.tags.length - TAGS_SHOWN), when: w.text, whenTitle: w.title,
+  }
+}
+
+export const cardSig = (v: CardView): string => JSON.stringify(v)
+
+/** The card's DOM. The title is the button (Enter opens it); the whole card is the click (data-open on the card, one listener on the pane). */
+export function buildCard(v: CardView): HTMLElement {
+  const card = el('article', 'bd-card')
+  card.dataset.open = v.id
+  const h = el('h4')
+  const t = el('button', 'bd-t', v.title)
+  t.type = 'button'
+  t.title = `${v.title}\nClique: abrir a issue`
+  h.append(t)
+  card.append(h)
+  if (v.waits) {
+    const w = el('span', 'bd-cm')
+    w.append(el('span', 'bd-dotm'), el('span', '', v.waits))
+    card.append(w)
+  }
+  if (v.now) {
+    const n = el('span', `bd-cn ${v.now.kind === 'blocked' ? 'bk' : ''}`)
+    n.append(icon(v.now.kind === 'blocked' ? 'question' : v.now.kind === 'check' ? 'check' : 'circle-half'), el('span', '', v.now.text))
+    n.title = v.now.text
+    card.append(n)
+  }
+  const f = el('div', 'bd-cf')
+  const who = el('span', 'bd-who')
+  who.append(icon('robot'), el('span', '', v.owner))
+  f.append(who)
+  if (v.tags.length > 0) {
+    const g = el('span', 'bd-ctg')
+    for (const tag of v.tags) g.append(el('span', 'bd-tag', tag))
+    if (v.moreTags > 0) g.append(el('span', 'bd-dim', `+${v.moreTags}`))
+    f.append(g)
+  }
+  const time = el('time', '', v.when)
+  time.title = v.whenTitle
+  f.append(time)
+  card.append(f)
+  return card
+}
