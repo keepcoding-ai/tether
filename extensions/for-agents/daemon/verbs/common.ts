@@ -11,6 +11,7 @@ import type { WriteGate } from '../guard.ts'
 import type { OwnershipStore } from '../ownership.ts'
 import type { PendingCommands } from './command.ts'
 import type { SleepBridge } from './hibernate.ts'
+import type { WithYou } from '../with-you.ts'
 
 export type VerbApi = Pick<TetherDaemon, 'slots' | 'desks' | 'delivery' | 'attention' | 'objects' | 'agents' | 'profiles' | 'io' | 'home' | 'log' | 'events' | 'requests' | 'context'>
 
@@ -22,6 +23,8 @@ export interface VerbDeps {
   pending: PendingCommands
   /** The bridge to the app's sleep of panes (hibernate). */
   sleep: SleepBridge
+  /** The pane that stays with the person (`agents request`); absent in tests that do not build it. */
+  withYou?: WithYou
 }
 
 /** One verb of the `agents` namespace, before it is registered (verbs.ts adds the namespace and the shared handling). */

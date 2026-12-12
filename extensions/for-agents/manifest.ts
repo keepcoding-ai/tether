@@ -3,11 +3,14 @@
 // door (held, rerouted attention), the conductors (conductor-*) teach it each kind of content. The verbs' namespace is
 // `agents` (the agent sees mcp__tether__agents_send, runs `tether agents send`). Ids never change.
 import type { ExtensionManifest } from '../types.ts'
+import { ANSWER_CHOICES, ANSWER_DEFAULT, ANSWER_KEY, ANSWER_LABELS, NUDGE_CHOICES, NUDGE_DEFAULT, NUDGE_KEY, NUDGE_LABELS } from './with-you-rules.ts'
 
 const CATEGORY = 'Agentes'
 export const EXT_ID = 'for-agents'
 /** The namespace of the verbs (VerbContribution.ns), distinct from the id. */
 export const VERB_NS = 'agents'
+/** The top bar's "Comigo" indicator (`contributes.status`): the panes the person holds. Never renamed. */
+export const WITH_YOU_STATUS = 'for-agents.with-you'
 
 export const manifest: ExtensionManifest = {
   id: EXT_ID,
@@ -27,7 +30,10 @@ export const manifest: ExtensionManifest = {
       { command: 'for-agents.resume', title: 'Retomar o agente na guia ativa', category: CATEGORY, icon: 'play' },
       { command: 'for-agents.go-to-owner', title: 'Ir para o dono da guia ativa', category: CATEGORY, icon: 'arrow-square-out' },
       { command: 'for-agents.inventory', title: 'Abrir o que o agente pode (inventário)', category: CATEGORY, icon: 'sliders-horizontal' },
+      { command: 'for-agents.keep', title: 'Pegar a guia ativa para mim (o agente não pede)', category: CATEGORY, icon: 'hand-grabbing' },
+      { command: 'for-agents.return-all', title: 'Devolver todas as guias que estão comigo', category: CATEGORY, icon: 'arrow-u-up-left' },
     ],
+    status: [{ id: WITH_YOU_STATUS, icon: 'hand-grabbing', order: 55 }],
     // The inventory: a pad of the right bar on the core's header (owner and desk as its context: "Atrium · kai-aware"); one view, which follows
     // the desk on screen or the desk or pane a command pointed it at.
     pads: [{ id: 'for-agents.inventory', title: 'O que o agente pode', icon: 'sliders-horizontal', defaultSide: 'right', scope: 'global', order: 50 }],
@@ -43,6 +49,16 @@ export const manifest: ExtensionManifest = {
         type: 'boolean', default: true, order: 2,
         title: 'Recusar na tela as perguntas de permissão de Soul e Codex',
         description: 'Em guia sem dono e com as permissões liberadas, o tether responde "não" ao cartão e avisa o agente.',
+      },
+      [NUDGE_KEY]: {
+        type: 'string', enum: [...NUDGE_CHOICES], enumLabels: [...NUDGE_LABELS], default: NUDGE_DEFAULT, order: 3,
+        title: 'Guia comandada parada com você: avisar o agente após',
+        description: 'Quando você digita numa guia de um agente, ela fica com você. Depois deste tempo sem tecla, clique ou rolagem nela, o agente dono é avisado uma vez e pode pedir a guia de volta. Desligado: nada avisa e nada é pedido (como antes).',
+      },
+      [ANSWER_KEY]: {
+        type: 'string', enum: [...ANSWER_CHOICES], enumLabels: [...ANSWER_LABELS], default: ANSWER_DEFAULT, order: 4,
+        title: 'Pedido do agente: sem resposta, a guia volta após',
+        description: 'O tempo para responder ao pedido na guia ("Devolver" ou "Ainda preciso"). Sem resposta, a guia volta ao agente, nunca com texto não enviado na caixa.',
       },
     },
   },
