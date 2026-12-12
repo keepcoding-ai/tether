@@ -277,6 +277,8 @@ export interface TetherApi {
   onSettingsChanged(listener: (keys: string[]) => void): () => void
   /** The file's parse errors changed (empty once it parses again). */
   onSettingsErrors(listener: (errors: SettingsError[]) => void): () => void
+  /** Saving settings.json failed for good (the choice stays in force in memory). */
+  onSettingsWriteFailed(listener: (message: string) => void): () => void
 }
 
 declare global {

@@ -4527,6 +4527,7 @@ async function associateLinks(): Promise<void> {
 // Links from the OS: the one the app started with (or that came while the window was loading), then each one as it comes.
 void daemonReadyPromise.then(async () => {
   window.tether.onTetherLink(url => { void followTetherLink(url) })
+  window.tether.onSettingsWriteFailed(() => showToast({ text: 'Não foi possível salvar as configurações. Sua escolha segue valendo e o tether tenta de novo na próxima mudança.', ms: 8000 }))
   const pending = await window.tether.pendingTetherLink()
   if (pending) void followTetherLink(pending)
 })
