@@ -1,6 +1,6 @@
 // The boards screen must not load zod, like the issues': every file reachable at run time from extensions/boards/renderer/** and from filter-rules.ts
 // (renderer.ts is only the glue that gives the screen the app's action bar, which the app loads with zod anyway; like the issues' test, it is not an entry)
-// (the rules the screen shares with the daemon) must be free of a run-time import of zod. The daemon-only code (schema.ts) cannot leak into the window.
+// (the rules the screen shares with the daemon: filter-rules.ts, and view-rules.ts for the list and the panel) must be free of a run-time import of zod. The daemon-only code (schema.ts) cannot leak into the window.
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
@@ -15,7 +15,7 @@ const sourcesUnder = (dir: string): string[] =>
 
 test('nothing reachable at run time from the boards renderer and its rules imports zod', () => {
   const dir = join(BOARDS, 'renderer')
-  const entries = [join(BOARDS, 'filter-rules.ts'), ...(existsSync(dir) ? sourcesUnder(dir) : [])]
+  const entries = [join(BOARDS, 'filter-rules.ts'), join(BOARDS, 'view-rules.ts'), ...(existsSync(dir) ? sourcesUnder(dir) : [])]
   const chain = zodChain(entries)
   assert.equal(chain, undefined, `zod reached: ${chain?.map((p) => (p.startsWith(ROOT) ? relative(ROOT, p) : p)).join(' -> ')}`)
 })
