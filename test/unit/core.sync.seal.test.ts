@@ -96,8 +96,8 @@ describe('seal: the entities', () => {
     const pad = { frames: { grid: { root: { type: 'leaf', data: { id: 'pf' } } }, views: { pf: { grid: {}, panels: { w2: browserPane('w2', 'https://other.test/x', 'Outra') } } } } }
     const desk = deskWith({ s1: terminal, w1: browserPane('w1') }, { 'frame-pads.desk': pad })
     assert.deepEqual(findClear('desks', desk).sort(), [
-      '/frames/views/f1/panels/w1/params/title', '/frames/views/f1/panels/w1/params/url', '/frames/views/f1/panels/w1/title',
-      '/pads/frame-pads.desk/frames/views/pf/panels/w2/params/title', '/pads/frame-pads.desk/frames/views/pf/panels/w2/params/url', '/pads/frame-pads.desk/frames/views/pf/panels/w2/title',
+      '/frames/views/f1/panels/w1/params/title', '/frames/views/f1/panels/w1/params/url', '/frames/views/f1/panels/w1/title', // secret-guard:allow
+      '/pads/frame-pads.desk/frames/views/pf/panels/w2/params/title', '/pads/frame-pads.desk/frames/views/pf/panels/w2/params/url', '/pads/frame-pads.desk/frames/views/pf/panels/w2/title', // secret-guard:allow
     ])
     const before = structuredClone(desk)
     const out = sealEntity('desks', desk, ring) as typeof desk
@@ -139,9 +139,9 @@ describe('seal: the entities', () => {
     assert.deepEqual(value.frames.views.f1.panels.s1, terminal)
     assert.equal(value.name, 'Mesa A')
     assert.deepEqual(locked, [
-      { path: 'desks/a1/frames/views/f1/panels/w1/params/url', reason: 'no-key' },
-      { path: 'desks/a1/frames/views/f1/panels/w1/params/title', reason: 'no-key' },
-      { path: 'desks/a1/frames/views/f1/panels/w1/title', reason: 'no-key' },
+      { path: 'desks/a1/frames/views/f1/panels/w1/params/url', reason: 'no-key' }, // secret-guard:allow
+      { path: 'desks/a1/frames/views/f1/panels/w1/params/title', reason: 'no-key' }, // secret-guard:allow
+      { path: 'desks/a1/frames/views/f1/panels/w1/title', reason: 'no-key' }, // secret-guard:allow
     ])
     assert.deepEqual(findClear('desks', value), [], 'the note is not a value in clear')
     // the machine without the key sends it back exactly as it came, even with no ring at all
@@ -165,7 +165,7 @@ describe('seal: the entities', () => {
     blob[blob.length - 1] = blob[blob.length - 1]! ^ 0x01
     pane.params.url = `enc:v1:${blob.toString('base64url')}`
     const { value, locked } = openEntity('desks', 'a1', sealed, ring) as { value: Record<string, any>; locked: unknown[] }
-    assert.deepEqual(locked, [{ path: 'desks/a1/frames/views/f1/panels/w1/params/url', reason: 'bad' }])
+    assert.deepEqual(locked, [{ path: 'desks/a1/frames/views/f1/panels/w1/params/url', reason: 'bad' }]) // secret-guard:allow
     assert.equal(value.frames.views.f1.panels.w1.params.title, TITLE)
   })
 
