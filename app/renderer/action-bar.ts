@@ -76,6 +76,11 @@ export interface ActionBar {
   changed(): void
   /** Fits the pins to the room again (a header that sets `room` calls it when the room changed). */
   fit(): void
+  /**
+   * The pins the bar shows while the person wrote none (its rows' own `pin`, as barStrip resolved them at the last refresh): a
+   * "⋮" that lists other rows than the bar's takes these as its preset, so it lights no pin the bar does not draw.
+   */
+  preset(): readonly Pin[]
   dispose(): void
 }
 
@@ -296,5 +301,5 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
   refresh()
   barStats.live++
   let disposed = false
-  return { element: bar, refresh, changed: onChange, fit: () => { if (stale) catchUp(); else fit() }, dispose: () => { if (!disposed) { disposed = true; barStats.live-- } stale = false; owed = false; unwait(catchUp); ro?.disconnect(); if (frame) cancelAnimationFrame(frame); undrag(); unfollow() } }
+  return { element: bar, refresh, changed: onChange, preset: () => preset, fit: () => { if (stale) catchUp(); else fit() }, dispose: () => { if (!disposed) { disposed = true; barStats.live-- } stale = false; owed = false; unwait(catchUp); ro?.disconnect(); if (frame) cancelAnimationFrame(frame); undrag(); unfollow() } }
 }

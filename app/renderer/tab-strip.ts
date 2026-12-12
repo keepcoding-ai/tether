@@ -23,6 +23,7 @@
 // (or restores the desk).
 import type { IDockviewGroupPanel, IDockviewPanel, IGroupHeaderProps, IHeaderActionsRenderer } from 'dockview-core'
 import { barStats, createActionBar, type ActionBar } from './action-bar.ts'
+import type { Pin } from '../shared/actions/index.ts'
 import type { ContextMenuEntry, ContextMenuItem, ContextMenuRow } from './ext-api.ts'
 import { withoutRows } from './bar-menu-rows.ts'
 import { icon, type IconName } from './icons.ts'
@@ -52,7 +53,7 @@ export interface TabStripHost {
    * "⋯": the pane menu (the same one as a right-click on the tab). `opener` is the "⋯" button. `rows`: the rows of a
    * pinned group instead. `lead`: rows of the strip itself that go first in the whole menu (the "+" that left a pad's bar).
    */
-  paneMenu(id: string, x: number, y: number, opener: HTMLElement, rows?: ContextMenuRow[], lead?: ContextMenuRow[]): void
+  paneMenu(id: string, x: number, y: number, opener: HTMLElement, rows?: ContextMenuRow[], lead?: ContextMenuRow[], preset?: readonly Pin[]): void
   /** The pane's whole menu as rows, without their pins (the header's bar shows only what the person pinned, besides its own two). */
   paneEntries(id: string): ContextMenuEntry[]
   toggleDetails(id: string): void
@@ -246,7 +247,8 @@ export class TabStripActions implements IHeaderActionsRenderer {
         // The board's two rows lead the whole menu (the same acts as the pins); then the "+" that left a pad's bar.
         const lead: ContextMenuRow[] = rows ? [] : [...this.boardRows(), ...this.viewRows()]
         if (!rows && this.plusOut) lead.push({ id: ADD_TAB_ID, icon: 'plus', label: ADD_TAB_LABEL, hint: shortcutHint('pane.new-tab'), run: () => this.host.addTab(id) })
-        this.host.paneMenu(id, x, y, opener, rows, lead.length ? lead : undefined)
+        // The menu lists the pane's whole menu, the bar its own rows: the menu's preset is the bar's (nothing lit that is not drawn).
+        this.host.paneMenu(id, x, y, opener, rows, lead.length ? lead : undefined, this.bar.preset())
       },
       ...(host.pad ? {
         room: () => this.pinsRoom,

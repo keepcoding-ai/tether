@@ -741,12 +741,12 @@ function deskHost(scope: 'desk' | FramesPad = 'desk', deskId?: () => string): De
         isAsleep: id => asleepPanes.has(id),
         showAsleep: (x, y, list, wake, opener) => showContextMenu(x, y, [{ heading: 'Guias hibernadas' }, ...list.map(t => ({ id: dynamicRowId('tab.wake', t.id), dynamic: true, icon: t.icon, label: t.label, attention: t.attention, ...tabListParts(t.id, t.label, 'asleep'), run: () => { wake(t.id); void startSlot(t.id) } }))], opener),
         paneEntries: id => toExtEntries(paneMenuEntries(id)),
-        paneMenu: (id, x, y, opener, rows, lead) => {
+        paneMenu: (id, x, y, opener, rows, lead, preset) => {
           menuOpener = opener
           // A pad that holds panes: its bar's "⋯" is the pad's menu too (the pad's rows in a submenu, after the pane's).
           // A pinned group's own rows (`rows`) are not the whole menu: they take no pad submenu.
           padSection = scope instanceof FramesPad && !rows ? scope.padId : undefined
-          try { showTabMenu(id, x, y, undefined, { rows, lead }) } finally { padSection = undefined }
+          try { showTabMenu(id, x, y, undefined, { rows, lead, preset }) } finally { padSection = undefined }
         },
         toggleDetails: id => togglePaneDetails(id),
         addTab: id => { newTabBeside(id) },
@@ -4624,7 +4624,8 @@ type MenuEntry = MenuItem | MenuHeading | typeof SEP
  * app's pins for the surface (shared/actions/preset.ts), counted while the person wrote none (the surfaces of the bars).
  * `elementId`: the id the drawn <ul> takes (default 'ctx-menu'); `alignRight`: (x, y) is where the menu's right edge goes.
  */
-interface MenuSurface { id: string; label?: string; level?: LevelInput; strip?: boolean; preset?: boolean; elementId?: string; alignRight?: boolean }
+/** `preset`: true, the rows' own pins; a list, the pins of the bar the menu belongs to (its "⋯" lists other rows than the bar's). */
+interface MenuSurface { id: string; label?: string; level?: LevelInput; strip?: boolean; preset?: boolean | readonly Pin[]; elementId?: string; alignRight?: boolean }
 
 /**
  * The pad whose items the next context menu appends (its title, then close, move…): set by the "⋯" of a frame inside a
@@ -4697,7 +4698,8 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   const surfaceLabel = typeof menuSurface === 'string' ? undefined : menuSurface?.label
   const level = typeof menuSurface === 'string' ? undefined : menuSurface?.level
   const withStrip = typeof menuSurface === 'string' || menuSurface?.strip !== false
-  const withPreset = typeof menuSurface !== 'string' && menuSurface?.preset === true
+  const givenPreset = typeof menuSurface !== 'string' && Array.isArray(menuSurface?.preset) ? menuSurface.preset : undefined
+  const withPreset = typeof menuSurface !== 'string' && (menuSurface?.preset === true || givenPreset !== undefined)
   if (menuCapture) { menuCapture.push(...items); return undefined }
   const opener = explicitOpener ?? menuOpener
   menuOpener = undefined
@@ -4764,7 +4766,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
   const lay = (): { rows: MenuEntry[]; strip?: HTMLElement } => {
     if (surface === undefined) return { rows: given }
     const quick = (): void => { close(false); openQuickActions(surface) }
-    preset = withPreset ? presetPins(given) : undefined
+    preset = givenPreset ? [...givenPreset] : withPreset ? presetPins(given) : undefined
     marked = stateFor(getMenuState(), surface, preset)
     const closeKind = (item: MenuItem): CloseKind => (item.id === TAB_CLOSE_ID ? 'last' : isCloseRow(item) ? 'close' : undefined)
     const tree = menuTree<MenuItem>(given, marked, {
@@ -5004,11 +5006,11 @@ function showSlotMenuOn(surface: string, label: string, slotId: string, x: numbe
 }
 
 /** What a header's action bar asks of the pane's menu: a pinned group's `rows` alone, or the whole menu with the bar's own `lead` rows first. */
-interface BarMenu { rows?: readonly ContextMenuRow[] | undefined; lead?: readonly ContextMenuRow[] | undefined }
+interface BarMenu { rows?: readonly ContextMenuRow[] | undefined; lead?: readonly ContextMenuRow[] | undefined; preset?: readonly Pin[] | undefined }
 
 function showTabMenuOf(slotId: string, x: number, y: number, opener?: HTMLElement, bar?: BarMenu): void {
   // The header's action bar opens it on its own surface without the strip (the bar is the strip), or the rows of a pinned group.
-  const surface: string | MenuSurface = bar ? { id: 'pane-header', label: 'Cabeçalho do painel', strip: false, preset: true } : 'tab'
+  const surface: string | MenuSurface = bar ? { id: 'pane-header', label: 'Cabeçalho do painel', strip: false, preset: bar.preset ?? true } : 'tab'
   const rowsOf = (): MenuEntry[] => bar?.rows ? fromExtMenu(bar.rows) : [...(bar?.lead?.length ? [...fromExtMenu(bar.lead), SEP] : []), ...basePaneEntries(slotId)]
   const slot = slots.get(slotId)
   const panel = findPanel(slotId)

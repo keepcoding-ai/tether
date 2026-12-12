@@ -840,7 +840,8 @@ export function activate(ui: TetherUi): IDisposable[] {
         label: 'Navegação da guia', moreLabel: 'Mais ações da guia', surface: { id: 'ext:browser:nav', label: 'Navegador: navegação' },
         entries: () => this.navEntries(),
         actions: { 'browser.nav-back': 'back', 'browser.nav-forward': 'forward', 'browser.nav-reload': 'reload' },
-        openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? [...this.navEntries(), 'sep', ...wholeTabMenu(this.paneId, () => [])], opener, barMenu('nav')),
+        // One "⋯" per guide carries the tab menu: the actions bar's. This one lists only the navigation's rows.
+        openMenu: (x, y, opener, rows) => ui.menus.context(x, y, rows ?? this.navEntries(), opener, barMenu('nav')),
       })
       this.navEl.append(this.navBar.element)
       this.ownerEl.type = 'button'

@@ -171,6 +171,8 @@ export interface ChannelHost {
   closePane(paneId: string): void
   /** The menu of the channel's tab (a view that is a tab of the app). */
   tabMenu(paneId: string, x: number, y: number, opener?: HTMLElement): void
+  /** The rows of the channel's tab menu (`ui.panes.tabMenuEntries`): the tab's bar and its "⋯" list them. Absent where the app is not. */
+  tabRows?(paneId: string): ContextMenuEntry[]
   writeClipboard(text: string): void
   keyTable(): HostKeyTable
 }
@@ -199,6 +201,8 @@ export interface HostBarOptions {
   moreClass?: string
   /** The menu's rows (the bar shows their pins); read again on every `refresh()`. */
   entries(): ContextMenuEntry[]
+  /** The guide's tab menu, when the bar is the tab's bar (ActionBarOptions.tabRows): its rows come after `entries`, and the "⋯" opens them. */
+  tabRows?(): readonly ContextMenuEntry[]
   /** Opens a menu under `opener`: the whole menu (the "⋯"), or the `rows` of a pinned group. */
   openMenu(x: number, y: number, opener: HTMLElement, rows?: ContextMenuRow[]): void
   /** The bar was drawn again (its buttons are new). */
