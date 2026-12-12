@@ -25,7 +25,7 @@ async function setup(withActs: boolean) {
   const rec = (n: string) => (a: unknown): Promise<unknown> => { calls.push([n, a]); return Promise.resolve({ summary }) }
   const door = {
     list: () => Promise.resolve({ issues: [], total: 0, counts: {}, broken: 0 }), onChange: () => () => {},
-    ...(withActs ? { read: (i: unknown) => { calls.push(['read', i]); return Promise.resolve({ summary, questions: [], deliverables: [] }) }, resolve: rec('resolve'), approve: rec('approve'), returnItem: rec('returnItem'), set: rec('set'), desk: (i: unknown, d: unknown) => { calls.push(['desk', [i, d]]); return Promise.resolve({ summary }) }, close: rec('close'), reopen: rec('reopen') } : {}),
+    ...(withActs ? { read: (i: unknown) => { calls.push(['read', i]); return Promise.resolve({ summary, questions: [], deliverables: [] }) }, resolve: rec('resolve'), approve: rec('approve'), returnItem: rec('returnItem'), set: rec('set'), desk: (i: unknown, d: unknown) => { calls.push(['desk', [i, d]]); return Promise.resolve({ summary }) }, close: rec('close'), reopen: rec('reopen'), suspend: (a: unknown) => { calls.push(['suspend', a]); return Promise.resolve({ outcomes: [{ summary }] }) }, resume: (a: unknown) => { calls.push(['resume', a]); return Promise.resolve({ outcomes: [{ summary }] }) } } : {}),
   } as unknown as BoardDoor
   const handlers = new Map<string, Handler>()
   const none = { dispose: () => {} }
@@ -76,7 +76,7 @@ describe('peek and act', () => {
       await assert.rejects(t.ask('act', { issue: 'x', do: 'approve', item: 'd1' }, { client }), (e: { code?: string }) => e.code === 'not-moderator')
       await assert.rejects(t.ask('peek', { issue: 'x' }, { client }), (e: { code?: string }) => e.code === 'not-moderator')
     }
-    await assert.rejects(t.ask('act', { issue: 'x', do: 'suspend', item: 'd1' }), (e: { code?: string }) => e.code === 'bad-arg')
+    await assert.rejects(t.ask('act', { issue: 'x', do: 'hibernate', item: 'd1' }), (e: { code?: string }) => e.code === 'bad-arg')
     await assert.rejects(t.ask('act', { issue: 'x', do: 'tags' }), (e: { code?: string }) => e.code === 'bad-arg')
     await assert.rejects(t.ask('act', { issue: 'x', do: 'owner' }), (e: { code?: string }) => e.code === 'bad-arg')
     await assert.rejects(t.ask('act', { issue: 'x', do: 'approve' }), (e: { code?: string }) => e.code === 'bad-arg')
@@ -85,6 +85,20 @@ describe('peek and act', () => {
     const old = await setup(false)
     await assert.rejects(old.ask('act', { issue: 'x', do: 'approve', item: 'd1' }), (e: { message: string }) => /não traz os atos/.test(e.message))
     await assert.rejects(old.ask('peek', { issue: 'x' }), (e: { message: string }) => /não traz os atos/.test(e.message))
+  })
+
+  test('suspend goes to the door as one issue with the reason she wrote (none when empty), resume takes the pause off; one request, one issue', async () => {
+    const t = await setup(true)
+    assert.deepEqual(await t.ask('act', { issue: 'i_0000001', do: 'suspend', text: 'espera o cliente' }), { stage: 'doing', withYou: 1 })
+    await t.ask('act', { issue: 'i_0000001', do: 'suspend' })
+    await t.ask('act', { issue: 'i_0000002', do: 'suspend', text: '  ' })
+    await t.ask('act', { issue: 'i_0000001', do: 'resume' })
+    assert.deepEqual(t.calls, [
+      ['suspend', { issue: 'i_0000001', reason: 'espera o cliente' }], ['suspend', { issue: 'i_0000001' }], ['suspend', { issue: 'i_0000002' }], ['resume', { issue: 'i_0000001' }],
+    ])
+    const old = await setup(false)
+    await assert.rejects(old.ask('act', { issue: 'x', do: 'suspend' }), (e: { message: string }) => /não traz os atos/.test(e.message))
+    for (const d of [...t.disposables, ...old.disposables]) d.dispose()
   })
 
   test('the acts on the issue itself: tags, who directs (empty takes it off), close and reopen, each one request to one door operation', async () => {

@@ -9,6 +9,8 @@
 //   4. who directs on 2: set, and the undo puts each issue's previous owner back; the mesa on 3 (one request each, one undo that
 //      puts each one's own desk back, none stays none), and the key D;
 //   5. close on 2: really closed (the one act of the person that moves a moment), and the undo reopens them;
+//   5b. suspend on 3 chosen (with a reason, and without): one request per issue, they stay in sight and in their moment, one undo resumes
+//      exactly those; an issue already suspended is not fit again; Esc cancels;
 //   6. the chosen rows move together with Alt+arrows, keeping their order, in one undo;
 //   7. on the row: the tag cell, T, the owner caret, O and the row menu open the chooser (text box, arrows, Enter, Esc);
 //   8. tidy up: the line says "4 a arrumar"; one click gathers three groups with counts, the kept record is not written; fixing a cell makes
@@ -132,9 +134,9 @@ test('boards many: choose, tag/owner/close on several with one undo, change on t
     // ---- 2. the bar: only what the issue does; "2 de 3" ----
     await choose([1, 2, 6])
     const acts = (await many()).acts
-    assert.deepEqual(acts, ['tag', 'desk:2 de 3', 'owner:2 de 3', 'close:2 de 3'], 'tag fits all; the mesa, who directs and close fit the open ones')
-    assert.equal(await pane.locator('.bd-lbat [data-act="bmany"]').count(), 4)
-    assert.doesNotMatch(await pane.locator('.bd-lbat').innerText(), /suspender|entregar/i, 'no button for what the issue does not have')
+    assert.deepEqual(acts, ['tag', 'desk:2 de 3', 'owner:2 de 3', 'close:2 de 3', 'suspend:2 de 3'], 'tag fits all; the mesa, who directs, close and suspend fit the open ones')
+    assert.equal(await pane.locator('.bd-lbat [data-act="bmany"]').count(), 5)
+    assert.doesNotMatch(await pane.locator('.bd-lbat').innerText(), /entregar/i, 'no button for what the issue does not have')
     assert.match(await pane.locator('.bd-lbat [data-k="owner"]').innerText(), /2 de 3/)
 
     // ---- 3. a tag on 3 chosen: one request per issue, no read, one undo with the choice ----
@@ -236,6 +238,46 @@ test('boards many: choose, tag/owner/close on several with one undo, change on t
     await pane.locator('.bd-ln [data-act="lundo"]').click()
     await until((s) => s.many.note === undefined && !s.many.busy && s.many.chosen.length === 2)
     assert.deepEqual([await stageNow(page, id(7)), await stageNow(page, id(8))], [stages0.get(7), stages0.get(8)], 'reopened: where each one was')
+
+    // ---- 5b. suspend on 3 chosen, with a reason and without: one request per issue, they stay in sight and in their moment, one undo resumes exactly those ----
+    const pauseOf = async (n: number): Promise<any> => (await sum(n)).pause
+    await choose([1, 3, 5])
+    const a5 = (await stats()).acts, b5 = await built()
+    await pane.locator('.bd-lbat [data-k="suspend"]').click()
+    await until((s) => /^Suspender 3/.test(s.many.ask || ''))
+    assert.equal(await page.evaluate(() => document.activeElement?.className), 'bd-lsi', 'the keyboard is in the reason field')
+    assert.equal(await pane.locator('.bd-lsure:not([hidden]) .bd-lsi').count(), 1)
+    await page.keyboard.type('espera o cliente')
+    await page.keyboard.press('Enter')
+    await until((s) => /suspensas/.test(s.many.note || '') && !s.many.busy)
+    assert.equal((await stats()).acts - a5, 3, 'one request per issue, no more')
+    for (const n of [1, 3, 5]) assert.deepEqual(await pauseOf(n).then((p) => [p.kind, p.reason, p.by]), ['suspended', 'espera o cliente', 'user'])
+    assert.equal(await pauseOf(2), undefined, 'the ones not chosen are not touched')
+    assert.match(await foot(), /3 suspensas: espera o cliente/)
+    for (const n of [1, 3, 5]) assert.deepEqual([await stageNow(page, id(n)), await row(n).count()], [stages0.get(n), 1], `issue ${n} keeps its moment and stays in sight`)
+    assert.equal(await row(1).locator('.bd-md.suspended').count(), 1, 'the row carries the pause mark')
+    assert.ok((await built()) - b5 <= 3, `the act builds only the rows it changed: ${(await built()) - b5}`)
+    await pane.locator('.bd-ln [data-act="lundo"]').click()
+    await until((s) => s.many.note === undefined && !s.many.busy && s.many.chosen.length === 3)
+    assert.equal((await stats()).acts - a5, 6, 'the undo is one resume per issue it took')
+    for (const n of [1, 3, 5]) assert.equal(await pauseOf(n), undefined, `issue ${n} resumed`)
+    // no reason: the person may say nothing; an issue already paused is not fit again ("1 de 2")
+    await choose([2, 4])
+    await pane.locator('.bd-lbat [data-k="suspend"]').click()
+    await until((s) => /^Suspender 2/.test(s.many.ask || ''))
+    await pane.locator('.bd-lsure [data-act="sureyes"]').click()
+    await until((s) => /suspensas/.test(s.many.note || '') && !s.many.busy)
+    for (const n of [2, 4]) assert.deepEqual(await pauseOf(n).then((p) => [p.kind, p.reason]), ['suspended', undefined])
+    await choose([2, 7])
+    assert.ok((await many()).acts.includes('suspend:1 de 2'), 'an issue already suspended is not fit again')
+    await pane.locator('.bd-lbat [data-k="suspend"]').click()
+    await until((s) => /^Suspender 1 issue/.test(s.many.ask || ''))
+    await page.keyboard.press('Escape')
+    await until((s) => s.many.ask === undefined)
+    assert.equal(await pauseOf(7), undefined, 'cancelled: nothing was sent')
+    await ask(page, 'issues', 'resume', { issue: id(2) })
+    await ask(page, 'issues', 'resume', { issue: id(4) })
+    await choose([])
 
     // ---- 6. chosen rows move together ----
     await ask(page, 'boards', 'set', { id: bid, order })

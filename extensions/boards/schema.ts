@@ -78,7 +78,7 @@ const Id = z.string().regex(BOARD_ID_RE, 'id de quadro, como b_ab12cd3')
  * delivery: these name an `item`) or on the issue itself (its tags, who directs, close, reopen: slice Q5 step c). Never its stage
  * but through the close the person asked for, and the reopen that takes it back.
  */
-export const ACTS = ['answer', 'unanswer', 'approve', 'return', 'tags', 'owner', 'desk', 'close', 'reopen'] as const
+export const ACTS = ['answer', 'unanswer', 'approve', 'return', 'tags', 'owner', 'desk', 'close', 'reopen', 'suspend', 'resume'] as const
 
 export const ARGS = {
   create: z.object({ name: Name, filter: FilterSchema.optional(), view: z.enum(VIEWS).optional(), pinDesk: DeskId.optional() }).strict(),
@@ -96,7 +96,7 @@ export const ARGS = {
   /**
    * The person's own act on an issue, through the issues' door. `item` and `text` (the answer, or the note of a return) go with the
    * acts on a request; `tags` (the whole list the issue is to have) and `owner` (a slot id; empty takes it off) and `desk` (a desk id; empty takes it out of every desk) with the acts on its
-   * properties; close and reopen need nothing more.
+   * properties; close, reopen and resume need nothing more; `text` is also the reason of a suspend (the person may say none).
    */
   act: z.object({
     issue: z.string().min(1), do: z.enum(ACTS), item: z.string().min(1).optional(), text: z.string().optional(),

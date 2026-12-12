@@ -6,7 +6,7 @@ import { describe, test } from 'node:test'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import {
   ASK_ABOVE, asksFirst, batchView, blockStep, fitCount, fitWord, gapOf, groupChosen, joinPlans, keepKnown, landing, orderLine, ownerRows, deskRows, planClose, planDesk, planOwner,
-  planTag, rangeOf, tagOf, tagRows, tidyCount, tidyText, toggled, togetherOf, type LineKind,
+  planSuspend, planTag, rangeOf, tagOf, tagRows, tidyCount, tidyText, toggled, togetherOf, type LineKind,
 } from '../../extensions/boards/many-rules.ts'
 import { moveInOrder } from '../../extensions/boards/order-rules.ts'
 
@@ -85,17 +85,29 @@ describe('what a batch act fits', () => {
     assert.equal(fitCount('tag', xs), 5)
     assert.equal(fitCount('owner', xs), 4)
     assert.equal(fitCount('close', xs), 4)
+    assert.equal(fitCount('suspend', xs), 4)
+    assert.equal(fitCount('suspend', [...xs, mk('p', { pause: { kind: 'suspended', by: 'user', byName: 'você', at: day(1) }, rest: 'suspended' } as Partial<Summary>)]), 4, 'one already paused is not fit again')
     assert.equal(fitWord(4, 5), '4 de 5')
     assert.equal(fitWord(5, 5), '')
   })
-  test('the bar offers only the acts of the real issue: tag, mesa, who directs, close (no suspend, no hand-over)', () => {
+  test('the bar offers only the acts of the real issue: tag, mesa, who directs, close, suspend (no hand-over)', () => {
     const v = batchView(xs, 2)
-    assert.deepEqual(v.acts.map((a) => [a.kind, a.fit]), [['tag', ''], ['desk', '4 de 5'], ['owner', '4 de 5'], ['close', '4 de 5']])
+    assert.deepEqual(v.acts.map((a) => [a.kind, a.fit]), [['tag', ''], ['desk', '4 de 5'], ['owner', '4 de 5'], ['close', '4 de 5'], ['suspend', '4 de 5']])
     assert.deepEqual([v.n, v.hidden], [5, 2])
     assert.match(v.acts[1]!.title, /Vale para 4 das 5/)
     const all = batchView([mk('z', { stage: 'closed' })], 0)
     assert.deepEqual(all.acts.map((a) => a.kind), ['tag'], 'a closed one has nothing but the tag')
-    for (const a of v.acts) assert.doesNotMatch(a.label, /suspender|entregar/i)
+    for (const a of v.acts) assert.doesNotMatch(a.label, /entregar/i)
+  })
+  test('suspend: the open ones not paused, each taken back by its own resume; the reason (or none) goes with each; the words say how many', () => {
+    const paused = mk('p', { pause: { kind: 'suspended', by: 'user', byName: 'você', at: day(1) }, rest: 'suspended' } as Partial<Summary>)
+    const p = planSuspend([...xs, paused], '  espera o cliente ')!
+    assert.deepEqual(p.steps.map((s) => s.issue), ['a', 'c', 'd', 'e'])
+    assert.deepEqual(p.steps[0], { issue: 'a', fwd: { issue: 'a', do: 'suspend', text: 'espera o cliente' }, back: { issue: 'a', do: 'resume' } })
+    assert.equal(p.text, '4 de 6 suspensas: espera o cliente')
+    assert.deepEqual(planSuspend([xs[0]!], '')!.steps[0]!.fwd, { issue: 'a', do: 'suspend' }, 'no reason: none is sent')
+    assert.equal(planSuspend([xs[0]!], '')!.text, '“T a” suspensa')
+    assert.equal(planSuspend([xs[1]!, paused], ''), undefined, 'a closed one and a paused one: nothing fits')
   })
   test('above 20 the act asks first', () => {
     assert.equal(ASK_ABOVE, 20)

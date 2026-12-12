@@ -459,7 +459,7 @@ export class ListView {
       b.title = a.title
       b.append(icon(a.icon), el('span', '', a.label))
       if (a.fit) b.append(el('i', '', a.fit))
-      if (a.kind !== 'close') b.setAttribute('aria-haspopup', 'listbox')
+      if (a.kind !== 'close' && a.kind !== 'suspend') b.setAttribute('aria-haspopup', 'listbox')
       out.push(b)
     }
     const off = el('button', 'bd-lnk')
@@ -471,7 +471,7 @@ export class ListView {
   }
 
   /** The question before an act on more than 20 issues. */
-  paintSure(q: { text: string; detail: string; go: string } | undefined): void {
+  paintSure(q: { text: string; detail: string; go: string; input?: string } | undefined): void {
     const sig = q ? JSON.stringify(q) : ''
     if (sig === this.sureSig) return
     this.sureSig = sig
@@ -485,9 +485,19 @@ export class ListView {
     yes.type = 'button'; yes.dataset.act = 'sureyes'
     const t = el('span', 'bd-lsq')
     t.append(el('b', '', q.text), el('span', 'bd-dim', q.detail))
-    this.sure.replaceChildren(t, el('span', 'bd-sp'), no, yes)
-    yes.focus({ preventScroll: true })
+    if (q.input === undefined) {
+      this.sure.replaceChildren(t, el('span', 'bd-sp'), no, yes)
+      yes.focus({ preventScroll: true })
+      return
+    }
+    const why = el('input', 'bd-lsi')
+    why.type = 'text'; why.placeholder = q.input; why.setAttribute('aria-label', q.input)
+    this.sure.replaceChildren(t, why, el('span', 'bd-sp'), no, yes)
+    why.focus({ preventScroll: true })
   }
+
+  /** What was typed in the question's field (empty when it has none). */
+  sureValue(): string { return this.sure.querySelector<HTMLInputElement>('.bd-lsi')?.value ?? '' }
 
   /** Where the list is now: the scroll, how many rows each group had built, and the row that has the keyboard (the tidy-up's way back). */
   here(): { top: number; caps: ReadonlyMap<string, number>; focus: string | undefined } {

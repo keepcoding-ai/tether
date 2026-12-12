@@ -16,7 +16,7 @@ export interface BoardsCtx { store: BoardsStore; door: BoardDoor; watches: Watch
   names?: (slot: string) => string }
 
 /** What the boards need of the issues' door: the reads, and (when the door has them) the person's acts. */
-export type BoardDoor = Pick<IssuesDoor, 'list' | 'onChange'> & Partial<Pick<IssuesDoor, 'read' | 'resolve' | 'approve' | 'returnItem' | 'set' | 'close' | 'reopen' | 'desk'>>
+export type BoardDoor = Pick<IssuesDoor, 'list' | 'onChange'> & Partial<Pick<IssuesDoor, 'read' | 'resolve' | 'approve' | 'returnItem' | 'set' | 'close' | 'reopen' | 'desk' | 'suspend' | 'resume'>>
 
 export function mustBoard(c: Pick<BoardsCtx, 'store'>, id: string): BoardRecord {
   const b = c.store.get(id)
@@ -67,6 +67,14 @@ export async function actOnIssue(c: Pick<BoardsCtx, 'door'>, raw: unknown): Prom
     if (a.desk === undefined) throw new BoardError('bad-arg', 'act desk: diga a mesa (o id dela; vazio tira a issue de toda mesa)')
     const r = await d.desk(a.issue, a.desk)
     return { stage: r.summary.stage, withYou: r.summary.withYou }
+  }
+  if (a.do === 'suspend' || a.do === 'resume') {
+    if (!d.suspend || !d.resume) return noActs()
+    // One issue per request: the filter of the issues cannot name chosen ids, so a batch of the person's choice is one act on each.
+    const r = a.do === 'suspend' ? await d.suspend({ issue: a.issue, ...(a.text?.trim() ? { reason: a.text } : {}) }) : await d.resume({ issue: a.issue })
+    const o = r.outcomes[0]
+    if (!o) throw new BoardError('bad-arg', `act ${a.do}: a issue não foi achada`)
+    return { stage: o.summary.stage, withYou: o.summary.withYou }
   }
   if (a.do === 'tags' || a.do === 'owner' || a.do === 'close' || a.do === 'reopen') {
     if (!d.set || !d.close || !d.reopen) return noActs()

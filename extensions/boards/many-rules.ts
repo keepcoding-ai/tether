@@ -2,7 +2,8 @@
 // screen and the tests run the very same code. Choosing (a set of issue ids with an anchor), what a batch act fits, the plan of each
 // act with the way back of each issue, what the chooser lists, the tidy groups' count and the order of what the quiet line says.
 // Nothing here touches an issue: the acts are the person's, sent through the board's `act` request to the issues' door. The issue
-// has no suspend act, so there is no batch act for it; hand-over is slice Q6. The mesa is one: the issue carries its desk.
+// The suspend is the person's too (one request per issue: the filter of the issues cannot name chosen ids); hand-over is slice Q6.
+// The mesa is one: the issue carries its desk.
 import type { Summary } from '../issues/schema.ts'
 import { fold } from './filter-rules.ts'
 import type { Place } from './order-rules.ts'
@@ -89,7 +90,7 @@ export function landing(scope: readonly string[], ids: readonly string[], to: Pl
 // ---- what an act does to an issue --------------------------------------------------------------------
 
 /** One act on one issue's own properties (the board's `act` request, with what it needs). */
-export interface PropAct { issue: string; do: 'tags' | 'owner' | 'desk' | 'close' | 'reopen'; tags?: string[]; owner?: string; desk?: string }
+export interface PropAct { issue: string; do: 'tags' | 'owner' | 'desk' | 'close' | 'reopen' | 'suspend' | 'resume'; tags?: string[]; owner?: string; desk?: string; text?: string }
 
 /** One issue's step in a batch: what is sent, and what takes it back (its own previous value, never a guess). */
 export interface Step { issue: string; fwd: PropAct; back: PropAct }
@@ -97,15 +98,19 @@ export interface Step { issue: string; fwd: PropAct; back: PropAct }
 /** The whole act: the words of the foot's note, and the steps. `who` names what it was done to ("“Título”", "3 issues"). */
 export interface ActPlan { text: string; who: string; steps: Step[]; of: number }
 
-export type BatchKind = 'tag' | 'desk' | 'owner' | 'close'
-export const BATCH: readonly { kind: BatchKind; label: string; icon: 'tag' | 'robot' | 'check' | 'monitor' }[] = [
+export type BatchKind = 'tag' | 'desk' | 'owner' | 'close' | 'suspend'
+export const BATCH: readonly { kind: BatchKind; label: string; icon: 'tag' | 'robot' | 'check' | 'monitor' | 'pause' }[] = [
   { kind: 'tag', label: 'Tag', icon: 'tag' }, { kind: 'desk', label: 'Mesa', icon: 'monitor' }, { kind: 'owner', label: 'Quem dirige', icon: 'robot' }, { kind: 'close', label: 'Fechar', icon: 'check' },
+  { kind: 'suspend', label: 'Suspender', icon: 'pause' },
 ]
 
 const isOpen = (s: Pick<Summary, 'stage'>): boolean => s.stage !== 'closed'
 
-/** How many of the issues an act fits: the tag any, who directs and close only the open ones. */
-export const fitCount = (kind: BatchKind, xs: readonly Summary[]): number => (kind === 'tag' ? xs.length : xs.filter(isOpen).length)
+/** Open and not paused yet: what a suspend fits (a paused one keeps the pause it has, with its own reason). */
+export const canSuspend = (s: Pick<Summary, 'stage' | 'pause'>): boolean => isOpen(s) && s.pause === undefined
+
+/** How many of the issues an act fits: the tag any, who directs and close only the open ones, suspend the open and not paused. */
+export const fitCount = (kind: BatchKind, xs: readonly Summary[]): number => (kind === 'tag' ? xs.length : kind === 'suspend' ? xs.filter(canSuspend).length : xs.filter(isOpen).length)
 
 /** "3 de 5" when the act fits only some; nothing when it fits all. */
 export const fitWord = (c: number, n: number): string => (c < n ? `${c} de ${n}` : '')
@@ -174,6 +179,22 @@ export function planClose(xs: readonly Summary[]): ActPlan | undefined {
   return {
     text: `${done}${w > 0 ? `; ${plural(w, 'pedido sai', 'pedidos saem')} da fila` : ''}`, who, of: xs.length,
     steps: ys.map((s) => ({ issue: s.id, fwd: { issue: s.id, do: 'close' }, back: { issue: s.id, do: 'reopen' } })),
+  }
+}
+
+/**
+ * Suspend, an act of the person: the open ones not paused yet, with the reason she wrote (or none). Each is taken back by its own
+ * resume, so the undo frees exactly the ones this act paused and no other. Nobody is told: the person's pause is hers to keep.
+ */
+export function planSuspend(xs: readonly Summary[], reason: string): ActPlan | undefined {
+  const ys = xs.filter(canSuspend)
+  if (ys.length === 0) return undefined
+  const why = reason.trim()
+  const who = whoOf(ys, xs.length)
+  const done = ys.length === 1 ? `${who} suspensa` : ys.length < xs.length ? `${ys.length} de ${xs.length} suspensas` : `${ys.length} suspensas`
+  return {
+    text: `${done}${why ? `: ${why}` : ''}`, who, of: xs.length,
+    steps: ys.map((s) => ({ issue: s.id, fwd: { issue: s.id, do: 'suspend', ...(why ? { text: why } : {}) }, back: { issue: s.id, do: 'resume' } })),
   }
 }
 

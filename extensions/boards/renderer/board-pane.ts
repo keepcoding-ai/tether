@@ -26,7 +26,7 @@ import { syncTake } from './answer-view.ts'
 import { OneFlow } from './one-flow.ts'
 import { offerLine, offers, passLine, waitingIds, waitsForYou } from '../one-rules.ts'
 import {
-  asksFirst, batchView, blockStep, deskRows, groupChosen, keepKnown, landing, orderLine, ownerRows, planClose, planDesk, planOwner, planTag, rangeOf, tagOf, tagRows, tidyCount, tidyText,
+  asksFirst, batchView, blockStep, canSuspend, deskRows, groupChosen, keepKnown, landing, orderLine, ownerRows, planClose, planDesk, planOwner, planSuspend, planTag, rangeOf, tagOf, tagRows, tidyCount, tidyText,
   toggled, togetherOf, type ActPlan, type LineKind, type PickRow, type TidyCount,
 } from '../many-rules.ts'
 import { ManyFlow } from './many-flow.ts'
@@ -196,7 +196,7 @@ export class BoardPane {
   private pick: PickState | undefined
   private pickV: PickView | undefined
   /** The question before an act on more than 20 issues. */
-  private sure: { text: string; detail: string; go: string; run: () => void } | undefined
+  private sure: { text: string; detail: string; go: string; input?: string; run: (value: string) => void } | undefined
   /** The tidy-up, while it is on: where the list was (the way back goes to the same point). A passing state of this tab, never the record. */
   private tidy: { top: number; caps: ReadonlyMap<string, number>; focus: string | undefined } | undefined
   private readonly tidyShut = new Set<string>()
@@ -843,6 +843,8 @@ export class BoardPane {
     rows.push({ id: 'boards.tags', icon: 'tag', label: n > 1 ? `Tags das ${n}…` : 'Tags…', hint: 'T', dynamic: true, run: () => { this.openPickFor('tag', id, a) } })
     rows.push({ id: 'boards.desk', icon: 'monitor', label: n > 1 ? `Mesa das ${n}…` : 'Mesa…', hint: 'D', dynamic: true, run: () => { this.openPickFor('desk', id, a) } })
     rows.push({ id: 'boards.owner', icon: 'robot', label: n > 1 ? `Quem dirige das ${n}…` : 'Quem dirige…', hint: 'O', dynamic: true, run: () => { this.openPickFor('owner', id, a) } })
+    const together = batch ? [...this.chosen] : [id]
+    if (this.summariesOf(together).some(canSuspend)) rows.push({ id: 'boards.suspend', icon: 'pause', label: n > 1 ? `Suspender as ${n}…` : 'Suspender…', dynamic: true, run: () => { this.askSuspend(together) } })
     const at = e && (e.clientX || e.clientY) ? { x: e.clientX, y: e.clientY } : (() => { const r = a.getBoundingClientRect(); return { x: r.left, y: r.bottom } })()
     this.host.menu(at.x, at.y, rows, a)
   }
@@ -1002,11 +1004,29 @@ export class BoardPane {
     const xs = this.summariesOf([...this.chosen])
     if (xs.length === 0) return
     if (kind === 'tag' || kind === 'owner' || kind === 'desk') { this.openPick(kind, xs.map((s) => s.id), a, true); return }
+    if (kind === 'suspend') { this.askSuspend(xs.map((s) => s.id)); return }
     if (kind !== 'close') return
     const plan = planClose(xs)
     if (!plan) return
     const n = plan.steps.length
     this.runPlan(plan, { batch: true, join: false, ask: { text: `Fechar ${n} issues?`, detail: 'Elas vão para as fechadas. Dá para desfazer logo depois, ou reabrir quando quiser.', go: `Fechar ${n}` } })
+  }
+
+  /**
+   * Suspend asks first, always: the question has the field for the reason (the person may leave it empty). What it fits is read again
+   * when she confirms, so the plan is of the issues as they are then.
+   */
+  private askSuspend(ids: readonly string[]): void {
+    if (this.many.busy) return
+    const fit = this.summariesOf([...ids]).filter(canSuspend).length
+    if (fit === 0) return
+    this.closePick(false)
+    const w = fit === 1 ? '1 issue' : `${fit} issues`
+    this.sure = {
+      text: `Suspender ${w}?`, detail: 'Elas ficam à vista, marcadas. Dá para desfazer logo depois.', go: `Suspender ${fit}`, input: 'Por quê? (pode deixar em branco)',
+      run: (why) => { const plan = planSuspend(this.summariesOf([...ids]), why); if (plan) this.runPlan(plan, { batch: ids.every((x) => this.chosen.has(x)), join: false }) },
+    }
+    this.listV?.paintSure(this.sure)
   }
 
   /** The act goes now, or after the question when it reaches more than 20 issues. */
@@ -1478,7 +1498,7 @@ export class BoardPane {
       case 'bmany': this.batchAct(a.dataset.k, a); break
       case 'pickat': { const id = a.closest<HTMLElement>('.bd-lr')?.dataset.key; if (id && (a.dataset.fd === 'tag' || a.dataset.fd === 'owner' || a.dataset.fd === 'desk')) this.openPickFor(a.dataset.fd, id, a); break }
       case 'pkgo': this.pickGo(Number(a.dataset.n)); break
-      case 'sureyes': { const q = this.sure; this.askNo(); q?.run(); break }
+      case 'sureyes': { const q = this.sure; const v = this.listV?.sureValue() ?? ''; this.askNo(); q?.run(v); break }
       case 'sureno': this.askNo(); break
       case 'tidyon': this.tidyOnNow(); break
       case 'tidyoff': this.tidyOff(); break
@@ -1525,6 +1545,7 @@ export class BoardPane {
       return
     }
     if (this.pickKey(e, t)) return
+    if (this.sureKey(e, t)) return
     if (this.askKey(e, t)) return
     if (this.listKey(e, t)) return
     if (this.escKey(e, t)) return
@@ -1556,6 +1577,14 @@ export class BoardPane {
       if (f.dataset.ans === 'd') this.flow.giveBack(f.value); else this.flow.take(f.value)
       return true
     }
+    return false
+  }
+
+  /** In the question's field: Enter confirms (with what was typed), Esc cancels. */
+  private sureKey(e: KeyboardEvent, t: HTMLElement | null): boolean {
+    if (!this.sure || !t?.classList.contains('bd-lsi') || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return false
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); const q = this.sure; const v = this.listV?.sureValue() ?? ''; this.askNo(); q.run(v); return true }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.askNo(); return true }
     return false
   }
 
