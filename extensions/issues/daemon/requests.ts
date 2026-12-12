@@ -1,0 +1,51 @@
+// The screen's requests over the extension seam of the pipe: the same operations as the verbs (ops.ts), with the person as the
+// author, plus what only the screen needs: `read` answers the whole document and `activity` the history, newest first. The
+// arguments carry the verbs' names and are read by `readArgs`, so a request refuses what a verb refuses. Only the person's clients
+// ask (`app`, or `remote` from afar); any other gets `not-moderator`: the requests are hers, the agents have the verbs.
+import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import { DoorError } from '../../../src/daemon/door/port.ts'
+import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
+import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
+import type { ErrorCode } from '../../../src/daemon/protocol.ts'
+import { USER, type Who } from '../rules.ts'
+import { readArgs, type ArgsName } from '../schema.ts'
+import * as ops from './ops.ts'
+
+type Handler = (ctx: ops.IssuesCtx, by: Who, args: unknown) => Promise<unknown>
+
+/** The requests, by name: the verbs' operations and the two reads of the screen. */
+export const ISSUE_REQUESTS: ReadonlyArray<readonly [ArgsName, Handler]> = [
+  ['create', (c, by, a) => ops.createIssue(c, by, readArgs('create', a))],
+  ['list', (c, _by, a) => ops.listIssues(c, readArgs('list', a))],
+  ['read', (c, _by, a) => ops.readDocument(c, readArgs('read', a).issue)],
+  ['activity', (c, _by, a) => ops.readActivity(c, readArgs('activity', a))],
+  ['set', (c, by, a) => ops.setProperties(c, by, readArgs('set', a))],
+  ['plan', (c, by, a) => ops.addPlan(c, by, readArgs('plan', a))],
+  ['item', (c, by, a) => ops.changeItems(c, by, readArgs('item', a))],
+  ['ask', (c, by, a) => ops.ask(c, by, readArgs('ask', a))],
+  ['resolve', (c, by, a) => ops.resolve(c, by, readArgs('resolve', a))],
+  ['deliver', (c, by, a) => ops.deliverItem(c, by, readArgs('deliver', a))],
+  ['approve', (c, by, a) => ops.approveItems(c, by, readArgs('approve', a))],
+  ['return', (c, by, a) => ops.returnItem(c, by, readArgs('return', a))],
+  ['close', (c, by, a) => ops.close(c, by, readArgs('close', a))],
+  ['reopen', (c, by, a) => ops.reopen(c, by, readArgs('reopen', a))],
+  ['link', (c, _by, a) => ops.linkTo(c, readArgs('link', a))],
+]
+
+/** Registers the requests; each waits for `ready` (the record opens once tetherd owns its pipe). */
+export function registerIssueRequests(api: Pick<TetherDaemon, 'requests'>, ready: Promise<ops.IssuesCtx>): IDisposable[] {
+  const person = (ctx: ExtRequestContext): void => {
+    if (ctx.client !== 'app' && ctx.client !== 'remote') throw new DoorError('not-moderator' as ErrorCode, 'só a pessoa (no app ou de longe) faz pedidos de issues; os agentes usam as ferramentas issues_*')
+  }
+  return ISSUE_REQUESTS.map(([name, fn]) => api.requests.handle<unknown>(name, async (args, rctx) => {
+    person(rctx)
+    const c = await ready
+    try {
+      return await fn(c, await ops.authorOf(c, USER), args ?? {})
+    } catch (e) {
+      const code = (e as { code?: unknown } | null)?.code
+      if (e instanceof DoorError || typeof code !== 'string') throw e
+      throw new DoorError(code as ErrorCode, (e as Error).message)
+    }
+  }))
+}
