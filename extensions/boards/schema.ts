@@ -3,7 +3,7 @@
 // file and the field, and such a file is left as it is (the store never writes over it).
 import { z } from 'zod'
 import { BOARD_ID_RE } from '../../app/shared/tether-url.ts'
-import { STAGES } from './filter-rules.ts'
+import { RESTS, STAGES } from './filter-rules.ts'
 
 export const VIEWS = ['kanban', 'list', 'panel'] as const
 /** How the list groups its rows (slice Q2): `none` is the plain list. */
@@ -33,7 +33,7 @@ export const FilterSchema = z.object({
   me: z.enum(['any', 'q', 'd']).optional(),
   agent: z.object({ role: z.enum(['any', 'owner', 'to', 'opened']), not: z.boolean(), v: z.array(Slot) }).optional(),
   tags: z.object({ how: z.enum(['any', 'all', 'none']), v: z.array(z.string().min(1)) }).optional(),
-  mom: z.array(z.enum(STAGES)).optional(),
+  mom: z.array(z.enum([...STAGES, ...RESTS])).optional(),
   date: z.object({ by: z.enum(['changed', 'opened']), k: z.enum(['0', '7', '30', '>7', '>30', 'range']), a: Day.optional(), b: Day.optional() }).optional(),
   text: z.string().optional(),
   // Slice Q3: kept whole, not tested yet.

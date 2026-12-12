@@ -27,7 +27,7 @@ export interface BoardVerbDef<N extends VerbArgsName = VerbArgsName> {
 }
 
 const REF = 'The board: its id (`b_ab12cd3`) or its `tether://board/…` link.'
-const FILTER = 'The cut of the issues, all conditions together: `{me?: any|q|d, agent?: {role: any|owner|to|opened, not, v: [slot ids]}, tags?: {how: any|all|none, v: [tags]}, mom?: [planning|doing|presenting|closed], date?: {by: changed|opened, k: 0|7|30|>7|>30|range, a?, b?}, text?, dir?: [folders], desk?: ["here" (the desk of the place where the board is open) | "none" (issues in no desk) | desk ids]}`. Without it a new board shows the open issues.'
+const FILTER = 'The cut of the issues, all conditions together: `{me?: any|q|d, agent?: {role: any|owner|to|opened, not, v: [slot ids]}, tags?: {how: any|all|none, v: [tags]}, mom?: [planning|doing|presenting|closed|suspended|hibernated] (suspended stay in their column; hibernated are out of the default list and come in only when named), date?: {by: changed|opened, k: 0|7|30|>7|>30|range, a?, b?}, text?, dir?: [folders], desk?: ["here" (the desk of the place where the board is open) | "none" (issues in no desk) | desk ids]}`. Without it a new board shows the open issues.'
 const DESK = 'Pin the board to a desk (the desk id): "this desk" then means that one wherever the board opens. Without it the board follows the desk of the place it is open in.'
 
 const STAGE_NAME = { planning: 'planejando', doing: 'fazendo', presenting: 'apresentando', closed: 'fechadas' } as const

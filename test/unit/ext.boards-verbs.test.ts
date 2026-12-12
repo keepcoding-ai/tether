@@ -79,7 +79,7 @@ describe('registration and input schemas', () => {
   test('the filter is the record\'s own shape, nested', async () => {
     const schema = inputOf(BOARD_VERBS.find((v) => v.name === 'create')!) as { properties: Record<string, any> }
     assert.deepEqual(Object.keys(schema.properties.filter.properties), ['me', 'agent', 'tags', 'mom', 'date', 'text', 'desk', 'dir'])
-    assert.equal(schema.properties.filter.properties.mom.items.enum.length, 4)
+    assert.equal(schema.properties.filter.properties.mom.items.enum.length, 6)
   })
 })
 

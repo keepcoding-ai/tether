@@ -360,6 +360,25 @@ test('boards many: choose, tag/owner/close on several with one undo, change on t
     assert.deepEqual(await rows(), order, 'back to the same list, in the same order')
     assert.equal((await ask<any>(page, 'boards', 'read', { id: bid })).board.rev, rev0, 'the record was never written by the tidy-up')
 
+    // ---- 8b. the moments name the rests: a hibernated issue is out of the list until the filter asks for it; suspended stay in their column ----
+    await ask(page, 'issues', 'hibernate', { issue: id(2) })
+    await ask(page, 'issues', 'suspend', { issue: id(3) })
+    await page.waitForFunction((b) => !window.__tether.ext.boards.board(b).listRows[''].includes('i_0000002'), bid, { timeout: 15_000 })
+    assert.ok((await rows()).includes(id(3)), 'a suspended issue stays in the list, in its moment')
+    const all4 = ['planning', 'doing', 'presenting', 'closed']
+    await ask(page, 'boards', 'set', { id: bid, filter: { mom: [...all4, 'hibernated'] } })
+    await page.waitForFunction((b) => window.__tether.ext.boards.board(b).listRows[''].includes('i_0000002'), bid, { timeout: 15_000 })
+    assert.equal((await rows()).length, 8, 'asking for hibernated brings it back beside the others')
+    await ask(page, 'boards', 'set', { id: bid, filter: { mom: ['hibernated'] } })
+    await page.waitForFunction((b) => window.__tether.ext.boards.board(b).listRows[''].join() === 'i_0000002', bid, { timeout: 15_000 })
+    await ask(page, 'boards', 'set', { id: bid, filter: { mom: ['suspended'] } })
+    await page.waitForFunction((b) => window.__tether.ext.boards.board(b).listRows[''].join() === 'i_0000003', bid, { timeout: 15_000 })
+    assert.equal(await stageNow(page, id(3)), stages0.get(3), 'suspended keeps its moment')
+    await ask(page, 'issues', 'resume', { issue: id(2) })
+    await ask(page, 'issues', 'resume', { issue: id(3) })
+    await ask(page, 'boards', 'set', { id: bid, filter: {} })
+    await page.waitForFunction((b) => window.__tether.ext.boards.board(b).listRows[''].length === 8, bid, { timeout: 15_000 })
+
     // ---- 9. the moment of no issue moved by anything but the close and its undo ----
     for (let n = 1; n <= 8; n++) assert.equal(await stageNow(page, id(n)), stages0.get(n), `issue ${n} is where its own rule has it`)
     assert.deepEqual(errs, [], 'no error in the console')

@@ -4,7 +4,7 @@
 // screen does not edit keeps it whole: every change starts from the filter as it is.
 import type { ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import {
-  STAGES, conds, dirName, stagesOf, type AgentRole, type Cond, type DateKind, type Filter, type MeFilter, type Stage, type TagHow,
+  RESTS, STAGES, conds, dirName, momRests, momStages, type AgentRole, type Cond, type DateKind, type Filter, type MeFilter, type Rest, type Stage, type TagHow,
 } from '../filter-rules.ts'
 import { HERE, NONE } from '../desk-rules.ts'
 
@@ -72,11 +72,19 @@ export const setDateKind = (f: Filter, k: DateKind): Filter => { const d = dateO
 
 /** One stage in or out. The board always lists at least one stage; all four is "no condition" and the field goes away. */
 export function toggleStage(f: Filter, stage: Stage, on: boolean): Filter {
-  const now = stagesOf(f)
+  const now = momStages(f), rests = momRests(f)
   const next = STAGES.filter((s) => (s === stage ? on : now.includes(s)))
-  if (next.length === 0) return f
-  if (next.length === STAGES.length) return dropCond(f, 'mom')
-  return { ...f, mom: next }
+  if (next.length === 0 && rests.length === 0) return f
+  if (next.length === STAGES.length && rests.length === 0) return dropCond(f, 'mom')
+  return { ...f, mom: [...next, ...rests] }
+}
+
+/** A rest (suspended, hibernated) in or out of the moments; the stages stay as they were, and with none left the board lists them all again. */
+export function toggleRest(f: Filter, rest: Rest, on: boolean): Filter {
+  const stages = momStages(f)
+  const rests = RESTS.filter((r) => (r === rest ? on : momRests(f).includes(r)))
+  if (rests.length === 0) return stages.length === STAGES.length ? dropCond(f, 'mom') : { ...f, mom: stages }
+  return { ...f, mom: [...stages, ...rests] }
 }
 
 export const setText = (f: Filter, text: string): Filter => (text.trim() === '' ? dropCond(f, 'text') : { ...f, text: text.trim().replace(/\s+/g, ' ') })
@@ -164,7 +172,8 @@ export function editorRows(k: Cond, ctx: EditorCtx): ContextMenuRow[] {
     rows.push({ id: 'boards.pin.none', icon: 'push-pin', label: 'Segue a mesa do lugar onde está', checked: ctx.pinned() === undefined, radio: true, dynamic: true, run: () => { ctx.pin(null) } })
     for (const d of list) rows.push({ id: `boards.pin.${d.id}`, icon: 'push-pin', label: `Fixado em ${d.name}`, checked: ctx.pinned() === d.id, radio: true, dynamic: true, run: () => { ctx.pin(d.id) } })
   } else if (k === 'mom') {
-    for (const s of STAGES) rows.push(sw(`boards.mom.${s}`, 'circle-half', STAGE_LABEL[s], () => stagesOf(f()).includes(s), (on) => { ctx.commit(toggleStage(f(), s, on)) }))
+    for (const s of STAGES) rows.push(sw(`boards.mom.${s}`, 'circle-half', STAGE_LABEL[s], () => momStages(f()).includes(s), (on) => { ctx.commit(toggleStage(f(), s, on)) }))
+    for (const r of RESTS) rows.push(sw(`boards.mom.${r}`, 'pause', r, () => momRests(f()).includes(r), (on) => { ctx.commit(toggleRest(f(), r, on)) }))
   } else if (k === 'date') {
     rows.push(choice('boards.date.by', 'circle-half', 'Contando de quando foi', [{ value: 'changed', label: 'mexida' }, { value: 'opened', label: 'aberta' }], () => dateOf(f()).by, (v) => { ctx.commit(setDateBy(f(), v as 'changed' | 'opened')) }))
     const cur = f().date

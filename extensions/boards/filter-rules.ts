@@ -12,6 +12,14 @@ export type Stage = Summary['stage']
 export const STAGES = ['planning', 'doing', 'presenting', 'closed'] as const
 /** What "em aberto" means. */
 export const OPEN_STAGES = ['planning', 'doing', 'presenting'] as const
+/**
+ * The two rests an issue can be in besides its stage (the issues' pauses). A rest is a moment of the filter too: `suspended` lets
+ * the suspended ones in whatever their stage (they stay in their column), `hibernated` lets the hibernated in (the issues' list
+ * leaves them out unless asked). A stage alone never lets a hibernated one in.
+ */
+export const RESTS = ['suspended', 'hibernated'] as const
+export type Rest = (typeof RESTS)[number]
+export type Moment = Stage | Rest
 
 export type MeFilter = 'any' | 'q' | 'd'
 export type AgentRole = 'any' | 'owner' | 'to' | 'opened'
@@ -25,7 +33,8 @@ export interface Filter {
   me?: MeFilter
   agent?: AgentFilter
   tags?: TagsFilter
-  mom?: Stage[]
+  /** The moments let in: stages, and the rests as new optional values (an old record has only stages and loads as it was). */
+  mom?: Moment[]
   date?: DateFilter
   text?: string
   /** The mesa: the desk of the place (`here`), no desk (`none`), or desk ids; any will do. Tested by the screen (desk-rules.ts), not by `passes`. */
@@ -71,8 +80,15 @@ const hasCond = (f: Filter, k: Cond): boolean => {
 /** The conditions the filter holds, in the order of the sentence. */
 export const conds = (f: Filter): Cond[] => ORDER.filter((k) => hasCond(f, k))
 
-/** The stages the filter lets in: its `mom`, or all of them when it has none. */
-export const stagesOf = (f: Filter): Stage[] => (f.mom && f.mom.length > 0 ? STAGES.filter((s) => f.mom!.includes(s)) : [...STAGES])
+/** The stages the `mom` names itself: all of them when it has none (a `mom` of rests alone names none). */
+export const momStages = (f: Filter): Stage[] => (f.mom && f.mom.length > 0 ? STAGES.filter((s) => f.mom!.includes(s)) : [...STAGES])
+/** The rests the `mom` names. */
+export const momRests = (f: Filter): Rest[] => RESTS.filter((r) => f.mom?.includes(r))
+/** The columns the filter reads: the stages it names, and the open ones when it asks for a rest (a suspended issue stays in its column). */
+export const stagesOf = (f: Filter): Stage[] => {
+  const named = momStages(f)
+  return momRests(f).length === 0 ? named : STAGES.filter((s) => named.includes(s) || (OPEN_STAGES as readonly Stage[]).includes(s))
+}
 
 const pad2 = (n: number): string => String(n).padStart(2, '0')
 const dayKey = (d: Date): string => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
@@ -93,7 +109,8 @@ const TEST: { [K in Cond]: Test<K> } = {
   tags: (s, v) => (v.how === 'all' ? v.v.every((t) => s.tags.includes(t)) : v.how === 'none' ? !v.v.some((t) => s.tags.includes(t)) : v.v.some((t) => s.tags.includes(t))),
   dir: (s, v, _now, env) => { const d = s.owner ? env?.folderOf?.(s.owner) : undefined; return d !== undefined && v.includes(d) },
   desk: () => true, // the place's, never the rules': desk-rules.ts
-  mom: (s, v) => v.includes(s.stage),
+  // A hibernated issue comes in only when it is asked for; a suspended one comes in by its stage or by its rest (it keeps its column).
+  mom: (s, v) => (s.stage !== 'closed' && s.rest === 'hibernated' ? v.includes('hibernated') : v.includes(s.stage) || (s.stage !== 'closed' && s.rest === 'suspended' && v.includes('suspended'))),
   date: (s, v, now) => {
     const at = v.by === 'opened' ? s.created : s.updated
     if (v.k === 'range') { const day = dayKey(new Date(at)); return (!v.a || day >= v.a) && (!v.b || day <= v.b) }
@@ -105,6 +122,8 @@ const TEST: { [K in Cond]: Test<K> } = {
 
 /** Whether one summary passes the filter; `skip` leaves one condition out (to count what each choice would add). */
 export function passes(f: Filter, s: Summary, now: number, skip?: Cond, env?: Env): boolean {
+  // A hibernated issue is out of every board that does not name `hibernated` (the issues' own default list leaves it out too).
+  if (s.stage !== 'closed' && s.rest === 'hibernated' && !f.mom?.includes('hibernated')) return false
   for (const k of ORDER) {
     if (k === skip || !hasCond(f, k)) continue
     if (!(TEST[k] as Test<Cond>)(s, f[k] as never, now, env)) return false
@@ -136,7 +155,12 @@ const SAY: { [K in Cond]: Say<K> } = {
     ? `${v.by === 'opened' ? 'abertas ' : 'mexidas '}${v.a && v.b ? `de ${isoBr(v.a)} a ${isoBr(v.b)}` : v.a ? `desde ${isoBr(v.a)}` : `até ${isoBr(v.b)}`}`
     : `${v.by === 'opened' ? 'abertas ' : v.k[0] === '>' ? 'paradas ' : 'mexidas '}${DATE_SAY[v.k]}`),
   mom: (v) => {
+    const rests = RESTS.filter((r) => v.includes(r))
     const on = STAGES.filter((t) => v.includes(t)), off = STAGES.filter((t) => !v.includes(t))
+    if (rests.length > 0) {
+      if (on.length === 0) return `em ${alt(rests)}`
+      return on.length === 3 && OPEN_STAGES.every((t) => on.includes(t)) ? `em aberto e ${both(rests)}` : `em ${alt([...on, ...rests])}`
+    }
     return on.length === 3 && OPEN_STAGES.every((t) => on.includes(t)) ? 'em aberto' : off.length === 0 ? 'em qualquer momento' : off.length <= 2 ? `menos ${both(off)}` : `em ${alt(on)}`
   },
   text: (v) => `com ${both(v.trim().split(/\s+/).map((w) => `“${w}”`))}`,

@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import type { ContextMenuItem, ContextMenuRow } from '../../app/renderer/ext-api.ts'
 import { conds, type Filter } from '../../extensions/boards/filter-rules.ts'
 import {
-  addRows, clearAll, dropCond, editorRows, keepWord, missing, setDateBy, setDateKind, setText, toggleAgent, toggleDir, toggleStage, toggleTag, type EditorCtx,
+  addRows, clearAll, dropCond, editorRows, keepWord, missing, setDateBy, setDateKind, setText, toggleAgent, toggleDir, toggleRest, toggleStage, toggleTag, type EditorCtx,
 } from '../../extensions/boards/renderer/filter-edit.ts'
 
 const item = (rows: ContextMenuRow[], id: string): ContextMenuItem => {
@@ -18,6 +18,13 @@ describe('the changes', () => {
   test('stages: never none; all four is no condition; the rest stays', () => {
     const open: Filter = { mom: ['planning', 'doing', 'presenting'], text: 'x' }
     assert.deepEqual(toggleStage(open, 'closed', true).mom, undefined)
+    // the rests: in and out keep the stages; with none left the board is what it was
+    const h = toggleRest(open, 'hibernated', true)
+    assert.deepEqual(h.mom, ['planning', 'doing', 'presenting', 'hibernated'])
+    assert.deepEqual(toggleStage(h, 'doing', false).mom, ['planning', 'presenting', 'hibernated'], 'a stage out keeps the rest')
+    assert.deepEqual(toggleRest(h, 'hibernated', false).mom, ['planning', 'doing', 'presenting'])
+    assert.equal(toggleRest({ mom: ['planning', 'doing', 'presenting', 'closed', 'suspended'] }, 'suspended', false).mom, undefined)
+    assert.deepEqual(toggleRest({ mom: ['suspended'] }, 'hibernated', true).mom, ['suspended', 'hibernated'], 'a mom of rests alone stays rests alone')
     assert.deepEqual(toggleStage(open, 'doing', false).mom, ['planning', 'presenting'])
     assert.equal(toggleStage({ mom: ['doing'] }, 'doing', false).mom?.[0], 'doing', 'the last one cannot go')
     assert.equal(toggleStage({}, 'closed', false).mom?.join(), 'planning,doing,presenting')
