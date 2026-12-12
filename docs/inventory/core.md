@@ -1,0 +1,196 @@
+# O que o núcleo do tether oferece
+
+> **Ao planejar, leia; ao entregar, só atualize se o núcleo ganhou algo.**
+
+Este é o mapa do que existe com **zero extensões ativas**: o que um dev tem à mão antes de escrever uma linha. Não é a documentação das extensões (`extensions/*`) e não se mantém em dia a cada tarefa: muda só quando o núcleo muda.
+
+Como ler cada item: **o que é**, **como se usa** (a API), **onde mora** e o **doc** de referência, quando há. Uma extensão recebe a API por três portas, uma por processo:
+
+- **renderer** (a janela): `activate(ui: TetherUi)`, em `app/renderer/ext-api.ts`. Abaixo, `ui.*`.
+- **main** (o Electron): `activate(api: TetherMain)`, em `app/main/ext-api.ts`. Abaixo, `main.*`.
+- **daemon** (o tetherd): `activate(api: TetherDaemon)`, em `src/daemon/ext-api.ts`, que estende `DoorApi` (`src/daemon/door/types.ts`). Abaixo, `daemon.*`.
+
+O que o núcleo precisa saber antes de ativar a extensão vai como dado no manifest (`ExtensionManifest.contributes`, `extensions/types.ts`), no molde do `contributes` do VS Code.
+
+**Pergunta de planejamento:** a feature nova tem comando na paleta? atalho? configuração? linha no menu ⋯ que a pessoa possa fixar? aviso ou pergunta à pessoa? verbo para os agentes? selo ou emblema? Cada uma dessas respostas está numa seção abaixo.
+
+---
+
+## 0. O próprio modelo de extensão
+
+- **O que é:** uma pasta `extensions/<id>/` com `manifest.ts` e até três entradas (`renderer.ts`, `main.ts`, `daemon.ts`), cada uma com `activate(api)` que devolve os disposables do que registrou. Descoberta estática por índices commitados.
+- **Como se usa:** `ExtensionManifest` (`id`, `hosts`, `requires`, `contributes`); registrar em `extensions/index.renderer.ts` / `extensions/index.main.ts` / `extensions/index.daemon.ts` e no catálogo `extensions/index.manifests.ts` (o teste `test/unit/ext.index.test.ts` barra o esquecido). Comunicação entre metades: `ui.ipc()` ↔ `main.ipc` (canais `ext:<id>:<canal>`, `app/shared/ext-ipc.ts`); `ui.daemon.request` ↔ `daemon.requests.handle` e `daemon.events.emit` ↔ `ui.daemon.onEvent`. Migrar valor antigo: `contributes.migrations` (`MigrationContribution`).
+- **Onde mora:** `extensions/types.ts`, `extensions/index.*.ts`, `app/main/ext-host.ts`, `app/shared/ext-activation.ts`, `app/shared/ext-migrations.ts`.
+- **Tela de extensões** (ligar e desligar): tipo de guia do núcleo, `app/shared/extensions-screen.ts`, `app/renderer/extensions-panel.ts`.
+
+## 1. Comandos e paleta de comandos
+
+- **O que é:** toda ação do app é um comando com id estável (`pane.new`, `desk.next`), título, ícone e regra de disponibilidade (`when`). A paleta (Ctrl+Shift+P), o menu ≡ e os atalhos leem o mesmo registro: uma ação, um lugar.
+- **Como se usa:** declarar em `contributes.commands` (`CommandContribution`: `command`, `title`, `category` = grupo da paleta, `icon`, `when`, `keepKeyWhenUnavailable`, `ignoreRepeat`) e dar o handler no `activate` com `ui.commands.register(...)` / `ui.commands.registerCommand(id, run)`. Rodar: `ui.commands.run(id, arg)`. Um modo próprio da caixa (texto sem `>`, como o Ctrl+P): `ui.palette.registerMode(provider)` e `ui.palette.showMode()`. A expressão `when` usa as chaves do núcleo (`focus`, `pane`, `paneType`, `desks`, `drawerOpen`…), em `app/shared/vscode-contextkey.ts`.
+- **Onde mora:** `app/renderer/commands.ts`, `app/renderer/app-commands.ts`, `app/renderer/palette.ts`, `app/renderer/palette-rules.ts`, `app/shared/palette.ts`.
+- **Se a feature tem ação, ela tem comando** e, com ele, entrada na paleta.
+
+## 2. Atalhos de teclado (área de atalhos)
+
+- **O que é:** a tabela única de teclas, por id de comando; sequências de uma ou duas teclas (estilo VS Code); escopo `window`, `terminal` ou `note`. A pessoa sobrescreve em `<TETHER_HOME>/keybindings.json`.
+- **Como se usa:** `contributes.keybindings` (`KeybindingContribution`: `key`, `command`, `where`, `literal`). Teclas fixas que não se rebatem: `ui.keybindings.fixedBindings(provider)`. Leitura da tabela e do arquivo: `ui.keybindings.table()`, `.commands()`, `.defaults()`, `.file()`, `.onDidChangeFile`.
+- **Onde mora:** `app/renderer/shortcuts.ts`, `app/renderer/keybindings-rules.ts`, `app/renderer/chord-dispatch.ts`, `app/shared/keybindings.ts`.
+- **A tela "Atalhos de teclado"** é a extensão `extensions/keybindings-screen` (dúvida: é extensão, mas o núcleo a trata como tela de sistema; com ela desligada o arquivo e a tabela continuam valendo).
+- **Doc:** `docs/keybindings-preview.html`.
+
+## 3. Configuração (área de configuração)
+
+- **O que é:** `settings.json` com um registro de esquemas (do VS Code): as chaves do núcleo (`theme`, `ui.*`, `notifications.os`…) e as de cada extensão em `extensions.<id>.<chave>`. O main é o único escritor; valor inválido é recusado.
+- **Como se usa:** declarar em `contributes.settings` (`SettingSchema`: tipo, default, título, descrição). Ler e gravar o próprio: `ui.settings.get/set/onChange` (renderer), `main.settings` (main), `daemon.settings.get(key)` (daemon). Todas as chaves, como a página de configuração as vê: `ui.configuration.all/set/reset/onDidChange/reveal`. Um interruptor do menu ⋯ ligado a uma configuração: `MenuItemContribution.toggled` ou `ContextMenuItem.control` (`app/renderer/menu-control.ts`).
+- **Onde mora:** `app/shared/vscode-configuration-registry.ts`, `app/shared/core-settings.ts`, `app/shared/settings-schema.ts`, `app/shared/settings-file.ts`, `app/main/settings-store.ts`.
+- **A tela de configuração** é a extensão `extensions/settings-screen` (dúvida: mesma situação da tela de atalhos).
+
+## 4. Menus e barras: menu ⋯, alfinete e estrela
+
+- **O que é:** cada superfície (guia, mesa, prancheta, link…) tem um menu de linhas com id estável. A pessoa marca cada linha: **alfinete** (fixa a linha na barra da superfície, como ícone, ícone+texto ou destaque), **estrela** (favorita) ou esconder. A barra de uma coisa é a faixa de alfinetes do seu menu, mais o "⋮"/"⋯" que abre o menu inteiro. Sem espaço, os alfinetes perdem o texto e depois saem. Nos menus de link, a estrela escolhe a ação do clique simples.
+- **Como se usa:** linhas `ContextMenuItem` (`id` estável `<ext>.<verbo>`, `icon`, `label`, `run`, `pin` = `'icon' | 'primary' | 'highlight'` como padrão do app, `slot` para pares Pausar↔Retomar, `group`, `children` para submenu, `control` para interruptor, `dynamic` para linha que não aceita marca, `sameAs` para ocupar o lugar de uma ação do núcleo). Contribuir para o menu da guia: `ui.panes.tabMenu(provider)` e, na guia de agente, `ui.agents.tabMenu(provider)`; para o da mesa: `ui.desks.menu(provider)`; para o menu ≡ do app: `contributes.menus.app` (`MenuItemContribution`) ou `ui.menus.app(item)`. Abrir um menu numa superfície própria, com marcas: `ui.menus.context(x, y, rows, opener, { menu: '<id da superfície>', strip, preset, label })`.
+- **Onde mora:** `app/renderer/tab-strip.ts` (o "+", "+N" e "⋯" de cada quadro), `app/renderer/action-bar.ts`, `app/renderer/pin-button.ts`, `app/renderer/pin-menu.ts`, `app/renderer/menu-tree.ts`, `app/renderer/menu-state.ts`, `app/renderer/menu-row-ids.ts`, `app/renderer/menu-submenus.ts`, `app/renderer/tab-menu-groups.ts`, `app/renderer/link-menu-star.ts`, `app/renderer/toolbar-overflow.ts`, `app/shared/actions/` (esquema das marcas, preset, colapso da barra).
+- **Conceito delicado:** linha sem id estável perde as marcas da pessoa; não duplique uma ação do núcleo (use `sameAs`). Doc: `docs/inventory/peek.md` (um exemplo de linha do cabeçalho que vem do menu); o doc de barras e menus entra ao lado deste inventário.
+- **A tela "Ações rápidas"** (editar alfinetes por superfície) é a extensão `extensions/quick-actions` (dúvida: extensão; as marcas em si são núcleo).
+
+## 5. Aviso à pessoa: toast, notificação do sistema, sino, bandeja
+
+- **O que é:** quatro canais, do leve ao insistente.
+  - **Toast:** aviso curto no rodapé da janela, com no máximo uma ação ("Desfazer", "Ver"). Um de cada vez.
+  - **Notificação do sistema** (toast do Windows): para quando a pessoa está fora do tether; respeita o mudo do sino.
+  - **Sino** (barra de cima): histórico recente de atenção e o nível das notificações (`notifications.os`).
+  - **Aviso da bandeja** (main): um aviso pendurado no ícone da bandeja, até ser resolvido.
+- **Como se usa:** `ui.toast.show({ text, ms, action })`; `ui.osToast.show({ title, body, target })` e `ui.osToast.onOpen(kind, handler)`; `main.notices.raise({ slotId, message })` (devolve o handle que resolve).
+- **Onde mora:** `app/renderer/toast.ts`, `app/shared/os-notify.ts`, `app/renderer/bell.ts`, `app/main/tray-notices.ts`, `app/main/tray.ts`.
+
+## 6. Perguntar à pessoa
+
+- **O que é:** o diálogo do app, modal, de estrutura fixa: situação (ícone, título, mensagem), contexto (qual painel, qual estado), escolhas como cartões coloridos pelo tom, lembrar a resposta, cancelar. Enter nunca escolhe o destrutivo. Também os seletores (lista, dois passos, vários).
+- **Como se usa:** `ui.dialogs.ask(spec: DialogSpec)` → `DialogAnswer` (`situation`, `tone`, `icon`, `title`, `message`, `context`, `image`, `options`, `choices`, `defaultChoice`). Escolher de uma lista: `ui.pick.list(spec)`, `ui.pick.steps(first, second)`, `ui.pick.many(spec)`. Pasta: `ui.folders.pickFolder()`.
+- **Onde mora:** `app/shared/dialog.ts`, `app/renderer/dialog.ts`, `app/renderer/situations.ts`, `app/renderer/dialog-window.ts`.
+- **Fora do núcleo:** o cartão de pergunta do navegador (`WebAskUser`) é da extensão `extensions/browser`; a pausa de agentes é `extensions/pause`.
+
+## 7. Guia (aba, tipo de guia)
+
+- **O que é:** um painel com aba. O núcleo desenha toda aba (título, renomear, emblema, marcas, menu ⋯, ⤢ "Espiar"); o tipo só diz o que é e o que mostra. Tipos do núcleo: terminal (shell), guia vazia (o seletor), prévias e telas de sistema.
+- **Como se usa:** declarar a identidade em `contributes.paneTypes` (`PaneTypeContribution`: `id`, `idPrefix`, `component`, `tabComponent`, `optionsOf`, `owns`, `placement`) e registrar o lado vivo com `ui.panes.register(type: PaneType)`. Abrir, achar, focar, mover: `ui.panes.open/openOnDesk/find/focus/reveal/moveToDesk/close/rename/all/describe/onDidChangeActive`. Abrir arquivo por tipo: `ui.openers.register(opener)` e `ui.openers.open(path)`. Item no seletor "Novo painel": `contributes.chooser` + `ui.chooser.resolve(itemId, fn)`.
+- **Onde mora:** `app/renderer/pane-registry.ts`, `app/renderer/pane-tab.ts`, `app/renderer/pane-tab-rules.ts`, `app/renderer/core-pane-layouts.ts`, `app/renderer/chooser.ts`, `app/renderer/disabled-pane.ts` (o lugar guardado de um tipo cuja extensão está desligada).
+- **Doc:** `docs/como-fazer-uma-guia.md` (obrigatório antes de criar ou mudar um tipo; o teste `arch.pane-tab` barra o resto).
+
+## 8. Quadro
+
+- **O que é:** a célula de uma mesa ou de uma prancheta: um grupo de guias com sua faixa de abas (o dockview de cada célula). A mesa divide-se em quadros; o "+" nas bordas cria quadro novo.
+- **Como se usa:** posição ao abrir guia (`ui.panes.open(options, { target, reference })`); comandos do núcleo `pane.go.*`, "Novo quadro vazio à direita". Pranchetas com quadros: `PadContribution.frames: true` e `ui.pads.frames(host)`; a árvore de quadros da prancheta do painel: `ui.pads.panelFrames`.
+- **Onde mora:** `app/renderer/desk.ts`, `app/renderer/tab-strip.ts`, `app/renderer/panel-frames.ts`, `app/renderer/frame-drop-rules.ts`.
+
+## 9. Mesa
+
+- **O que é:** um espaço de trabalho inteiro (uma área de quadros), numerada e com cor, na fila da pessoa. Pode hibernar e acordar. Há ainda as **mesas de sistema** (fora da fila, com pílula própria) e a **gaveta** (⚡, Ctrl+`), uma mesa que abre por cima.
+- **Como se usa:** `ui.desks.list/activeId/tree/create/rename/recolor/close/reveal/hibernate/wake/onDidChange`; menu da mesa `ui.desks.menu(provider)`; selo `ui.desks.setSeal(deskId, seal)`. Mesa de sistema: `contributes.systemDesks` (`SystemDeskContribution`) + `ui.systemDesks.addPane/setBadge/setEmptyState/setNewTab/toggle`. Pílula que leva a uma guia: `contributes.panePills` + `ui.panePills.toggle`. No daemon: `daemon.desks.map/deskOf/requestPane/placeForAgent`.
+- **Onde mora:** `app/renderer/desks.ts`, `app/renderer/desk-set.ts`, `app/renderer/layout.ts`, `app/renderer/system-desk-rules.ts`, `app/renderer/drawer.ts`, `app/renderer/hibernate-rules.ts`, `src/daemon/door/desks.ts`.
+
+## 10. Pranchetas (pads das barras laterais)
+
+- **O que é:** painéis das duas barras laterais, cada um com ícone na faixa, estado salvo e escopo `global`, `desk` (uma por mesa) ou `panel` (uma por painel em foco).
+- **Como se usa:** `contributes.pads` (`PadContribution`: `id`, `title`, `icon`, `defaultSide`, `scope`, `frames`, `order`) + `ui.pads.register(type: PadType)` (o `create(host: PadHost)` devolve um `PadView`); `ui.pads.open(id)`, `ui.pads.setBadge(id, badge)`.
+- **Onde mora:** `app/renderer/sidebars.ts`, `app/renderer/sidebar-rules.ts`, `app/renderer/pad-dock.ts`, `app/renderer/frames-pad.ts`, `app/renderer/resource-pad.ts` (pranchetas de recurso).
+- **Doc:** `docs/como-fazer-uma-prancheta.md`, `docs/pranchetas-de-gestao.md`.
+- **As três pranchetas de quadro** (do painel, da mesa, global) são declaradas pela extensão `extensions/frame-pads`; o núcleo as hospeda (dúvida: extensão de uma linha só, o motor é núcleo).
+
+## 11. Espiar (⤢) e prévias
+
+- **Espiar:** cartão grande por cima, sem trocar de mesa, com a guia viva emprestada; Esc fecha. `ui.panes.peekPane(id, opts)`, `ui.panes.peekNew(typeId, spec)`, `ui.panes.peekScreen(typeId)`. Onde: `app/renderer/peek.ts`, `app/renderer/peek-rules.ts`, `app/renderer/peek-header-rules.ts`, `app/renderer/pane-loan-rules.ts`. Doc: `docs/inventory/peek.md`.
+- **Prévias:** guias do núcleo para markdown, HTML e imagem (`md-preview`, `html-preview`, `image-preview`), e a prévia de link ao passar o mouse. Onde: `app/renderer/preview-panel.ts`, `app/renderer/preview-pane.ts`, `app/renderer/html-preview-panel.ts`, `app/renderer/image-preview-panel.ts`, `app/main/html-preview-main.ts`, `app/shared/preview.ts`, `app/renderer/link-preview-rules.ts`.
+
+## 12. Links (`tether://` e links no texto)
+
+- **O que é:** endereço de um lugar do app que qualquer um segue de qualquer lugar (o sistema operacional entrega ao tether, que traz a janela e revela o lugar): `tether://tab/<id>`, `tether://channel/<id>` e outros. Também caminhos e URLs viram links no terminal, nas notas e em qualquer texto, com menu de link.
+- **Como se usa:** `ui.links.follow(target)`, `ui.links.element(target)`, `ui.links.linkify(text)`, `ui.links.showMenu(...)`, `ui.links.resolvePath(...)`; um tipo novo de alvo (ex.: id de frente `e_…`): `ui.links.registerKind(kind, handler)`. Copiar o link de uma guia: `ui.panes.copyLink(id)`. CLI: `tether link`, `tether focus`.
+- **Onde mora:** `app/shared/tether-url.ts`, `app/shared/links.ts`, `app/renderer/link-open.ts`, `app/renderer/link-kinds.ts`, `app/renderer/link-menu.ts`, `app/renderer/linkify-dom.ts`, `app/renderer/terminal-links.ts`, `app/main/protocol-association.ts`.
+
+## 13. Verbos para agentes (VerbContribution) e a porta MCP
+
+- **O que é:** um verbo registrado uma vez sai em dois lugares: na CLI (`tether <ns> <nome>`) e como ferramenta do servidor MCP `tether`, um por slot. O handler roda no tetherd e sabe quem chamou (`VerbCaller`: `slotId`, `via`, `proven`). A mesma porta entrega mensagens ao agente "por dentro" (canal).
+- **Como se usa:** `daemon.verbs.register(verb: VerbContribution)` (`ns`, `name`, `description`, `help`, `input` em JSON Schema, `outputSchema`, `positional`, `exits: ['mcp' | 'cli']`, `run`); instruções do servidor: `daemon.verbs.instructions(text)`. Entregar mensagem: `daemon.delivery.enable()` e `daemon.delivery.deliver(slotId, msg)`.
+- **Onde mora:** `src/daemon/door/types.ts`, `src/daemon/door/verbs.ts`, `src/daemon/door/mcp.ts`, `src/daemon/mcp-http.ts`, `src/daemon/door/delivery.ts`, `src/cli/verb.ts`.
+- **Os verbos em si** (`agents`, `channels`, `pause`…) vêm das extensões (`for-agents`, `channels`, `pause`, `efforts`, `issues`); a porta é núcleo.
+
+## 14. Agentes e skills entregues a eles
+
+- **Agentes:** o núcleo tem o registro e o terminal de shell; cada motor de IA (Claude, Codex, Soul…) é uma extensão que contribui um `AgentContribution` (`daemon.agents.register`, `src/agents/registry.ts`) e o desenho na janela (`ui.agents.register(ui: AgentUi)`). Plano de lançamento: `daemon.launch.use(middleware)`. Leitura: `ui.agents.list/get/nameOf/onDidChange/focus`. Com zero extensões, só há shell (dúvida: o núcleo não abre agente de IA sozinho).
+- **Skills:** instruções escritas uma vez (`SKILL.md` com `name`, `description`, `agents:` e `extension:`), entregues a todo agente que o tether lança, no formato de cada CLI (plugin `tether` no Claude, pasta compartilhada no Soul, prompt do sistema nos outros). Uma skill com `extension: <id>` só vai enquanto a extensão está ativa. O mecanismo (`TetherSkill`, `AgentSkills`) mora em `src/agents/skills.ts`; a biblioteca e a entrega são da extensão `extensions/skills` (`library/<nome>/SKILL.md`) (dúvida: núcleo de fato, mas vive como extensão).
+
+## 15. CLI `tether`
+
+- **O que é:** cliente do tetherd, em português, com códigos de saída 0/1/2. Comandos do núcleo: `ls`, `show`, `new`, `open`, `add`, `attach`, `stop`, `restart`, `rm`, `rename`, `set`, `edit`, `status`, `focus`, `link`, `context`, `usage`, `trace`, `doctor`, `daemon`, `proc`, `profile`/`profiles`, `patrol`/`ronda`, `pause`, `sync`, `remote`, mais todo verbo contribuído (`tether <ns> <nome>`).
+- **Como se usa:** verbos pela seção 13; checagem própria no `tether doctor`: `daemon.doctor.register(check)`; log próprio no `tether trace`: `daemon.traces.register(source)`.
+- **Onde mora:** `bin/tether.mjs`, `src/cli/main.ts`, `src/cli/*.ts`.
+
+## 16. Processos de fundo
+
+- **O que é:** servidores, workers e loops que rodam fora do terminal do agente, sobrevivem ao painel, têm log limpo em disco, histórico, uso declarado com prazo e propósito, portas e problemas.
+- **Como se usa:** `ui.procs.list/get/start/create/stop/restart/forget/use/release/info/ports/memory/attach/problems/onDidChange`; CLI `tether proc`.
+- **Onde mora:** `src/procd/` (o hospedeiro dos PTYs), `app/renderer/procs-store.ts`, `src/cli/proc.ts`.
+- **A guia e a prancheta de processos** são da extensão `extensions/processes` (dúvida: o motor é núcleo, a tela é extensão).
+
+## 17. Emblema
+
+- **O que é:** um ícone com cor no chip da aba; a biblioteca vive no `layout.json` (os embutidos e os da pessoa), e a aba guarda só o id. O emblema e a cor de um agente moram no slot e sobrevivem à aba.
+- **Como se usa:** `ui.panes.setEmblem(paneId, emblem: TabEmblem)` / `setEmblems`, `ui.panes.emblems`, `ui.panes.personEmblem`, `ui.panes.emblemMenu`; linha colorida da aba: `ui.panes.setTabLine`; item no cabeçalho: `ui.panes.setHeadItem`; faixa no topo da guia: `ui.panes.setBanner`.
+- **Onde mora:** `app/renderer/emblem-rules.ts`, `app/renderer/tab-emblems.ts`, `app/renderer/emblem-icons.ts`, `app/renderer/tab-marks.ts`.
+- **Doc:** `docs/tab-emblems-preview.html`.
+
+## 18. Atenção e selos
+
+- **O que é:** a atenção de uma guia (`done` = terminou o turno, `waiting` = espera a pessoa), que acende o selo da aba e, fora da janela, vira notificação. Uma extensão pode pôr selos próprios em qualquer guia (somem quando a guia é vista, ou só quando o dono resolve, se `sticky`), contadores nas pranchetas e pílulas, e selo na mesa. No daemon, a atenção de um slot pode ser desviada para outro agente (o dono) em vez da pessoa.
+- **Como se usa:** `ui.attention.raise(opts: AttentionRaise)` → `AttentionHandle`; `ui.panes.attention(id)`; `ui.pads.setBadge`, `ui.systemDesks.setBadge`, `ui.desks.setSeal`; `ui.panes.slotFacts(paneId)`. No daemon: `daemon.attention.route/unroute/seen/signal`.
+- **Onde mora:** `app/renderer/seal-rules.ts`, `app/renderer/tab-marks.ts`, `app/renderer/desk-mark.ts`, `src/daemon/door/attention-route.ts`, `app/shared/pane-state.ts`.
+
+## 19. Ícones de status da barra de cima
+
+- **O que é:** um ícone por status à esquerda do ícone de conexão, com contador opcional, dica e um popover que a extensão preenche.
+- **Como se usa:** `contributes.status` (`StatusContribution`) + `ui.status.register(item)` → `StatusHandle`.
+- **Onde mora:** `app/renderer/status-bar.ts`, `app/renderer/status-rules.ts`.
+
+## 20. Ronda, hibernar e suspender
+
+- **Ronda:** o cutucão periódico de um agente ocioso. `ui.agents.setRonda/offRonda`; CLI `tether patrol`. Onde: `app/renderer/ronda-rules.ts`, `src/cli/ronda.ts`.
+- **Hibernar:** a guia ou a mesa dorme de propósito e só volta com "acordar". `ui.panes.hibernate`, `ui.desks.hibernate/wake`.
+- **Suspender:** o app para o processo de um agente ocioso e o retoma sozinho quando algo o usa. `ui.panes.suspend`. Onde: `app/renderer/suspend.ts`, `app/shared/suspend-settings.ts`, `src/daemon/door/suspend.ts`.
+
+## 21. Sessões fechadas e reabrir
+
+- **O que é:** o histórico do que se fechou, para reabrir no lugar ou numa mesa nova, e a busca nas sessões.
+- **Como se usa:** `ui.sessions.closed/reopen/reopenInNewDesk/forget/hold/onDidChange`.
+- **Onde mora:** `app/renderer/sessions-rules.ts`, `app/renderer/closed-sessions-rules.ts`, `app/renderer/sessions-dialog.ts`, `app/renderer/session-search.ts`.
+
+## 22. Pastas de projeto, perfis e hábitos
+
+- **Pastas de projeto:** as pastas da janela (inferidas dos agentes e as fixadas). `ui.workspace.folders/open/togglePin/current/folderOf`, `ui.folders.recent/suggest/pickFolder/remember`. Onde: `app/renderer/workspace.ts`.
+- **Perfis de lançamento:** `profiles.json`. `ui.profiles.list/registerOption/edit`, `daemon.profiles.get/defaultFor/list`. Onde: `app/renderer/profiles.ts`, `app/renderer/profile-options.ts`.
+- **Hábitos:** onde a pessoa costuma pôr uma nota. `ui.habits.noteDestination/rememberNoteDestination`, `daemon.desks.habitsOf`. Onde: `src/daemon/door/habits.ts`.
+
+## 23. Dados por objeto e superfícies nativas
+
+- **Dados por objeto:** dados da extensão pendurados numa mesa ou guia, guardados pelo tetherd. `daemon.objects.set/onDidChange/onDidDrop`, espelho em `ui.objects` e `main.objects`. Onde: `src/daemon/door/objects.ts`, `app/main/door-objects.ts`.
+- **Superfícies nativas:** uma view nativa do Electron (ex.: o navegador) colada a um elemento da guia. `main.surfaces` + `ui.surfaces.attach(surfaceId, el)`, `ui.surfaces.freezeWhile(reason)`. Onde: `app/main/surfaces.ts`, `app/renderer/surface-host.ts`.
+
+## 24. Tema, ícones e marca
+
+- **Tema:** claro/escuro e aparência do terminal. `ui.theme.scheme/onChange/appearance/onAppearance`. Onde: `app/shared/theme.ts`, `app/renderer/terminal-theme.ts`, `app/renderer/tokens.css`. Cores só por token do tema.
+- **Ícones:** os nomes válidos de `icon` em todo manifest e menu. Onde: `app/renderer/icons.ts`.
+- **Marca:** a identidade do produto, `ui`/`main`/`daemon` `.brand`. Onde: `app/shared/brand.ts`.
+
+## 25. Outras portas pequenas
+
+- **Área de transferência e shell do sistema:** `ui.shell.writeClipboard/openPath/openExternal`, `main.shell.trash`.
+- **Arquivos renomeados:** `ui.files.didRename/onDidRename`.
+- **Disco no daemon:** `daemon.io` (a única porta de leitura e escrita de arquivo de uma extensão no daemon), `daemon.log`.
+- **Contexto dos agentes:** `daemon.context` (quão cheia está a janela de cada slot), `src/daemon/context-service.ts` (dúvida: a guia e os verbos de contexto são da extensão `extensions/context`).
+- **Gancho de testes:** `ui.test.expose(name, value)`.
+
+---
+
+## Fora do núcleo (não é este inventário)
+
+Canais, navegador, computer, frentes, issues, regência, pausa, explorer, busca, nota (o editor de notas), sincronização, remoto, ponte web, quick open (Ctrl+P) e cada motor de agente são extensões em `extensions/*`. Têm doc próprio quando têm (`docs/channels/`, `docs/for-agents/`, `docs/remote/`).
