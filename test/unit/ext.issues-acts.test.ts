@@ -160,6 +160,17 @@ describe('yours: mark, add, edit, remove', () => {
     assert.equal(r.el.querySelectorAll('.is-fd').length, 0, 'empty Enter closes the field')
   })
 
+  test('the + in the head of yours opens the same field', async () => {
+    const scene = busyScene()
+    const r = await setupActs(scene)
+    const plus = r.el.querySelector('.is-pl')
+    assert.ok(plus, 'the sign is in the head of the section')
+    plus.fire('click')
+    const f = r.el.querySelectorAll('.is-fd').find((e) => e.dataset.fk === 'n:')
+    assert.ok(f, 'the new-item field is open')
+    assert.ok(f.parent!.parent!.classList.contains('yours'))
+  })
+
   test('with no item of yours yet, the new-item field still has its section', async () => {
     const scene = new Scene('a')
     scene.act((d, st) => askQuestion(d, { question: 'Qual?' }, st))

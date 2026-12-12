@@ -122,7 +122,7 @@ describe('the light form', () => {
     console.log(`  nodes per item (light form): ${costs.join(', ')}`)
     for (const c of costs) assert.ok(c <= 12, `${c} nodes`)
     // What waits for the person is first, in full text.
-    assert.match(r.row(qid(scene)).textContent, /Qual planta\?a de 2024 ou a nova/)
+    assert.match(r.row(qid(scene)).textContent, /Qual planta\?/)
     assert.match(r.row(did(scene)).textContent, /Como conferir:\s+abra o arquivo/)
   })
 

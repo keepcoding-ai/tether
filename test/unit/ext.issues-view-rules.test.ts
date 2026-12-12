@@ -62,13 +62,13 @@ describe('layoutOf: sections, order, emptiness', () => {
     assert.equal(onlyPlan.empty, undefined)
   })
 
-  test('order: precisa de você, entregáveis, plano, seus', () => {
+  test('order: needs-you, deliverables, plan, yours', () => {
     const scene = new Scene('M\n  a')
     scene.item({ add: { section: 'yours', text: 'ligar' } }, PERSON)
     scene.deliverables({ text: 'planta' })
     scene.ask('Qual?')
     assert.deepEqual(keys(scene.document()), ['needs', 'deliv', 'plan', 'yours'])
-    assert.deepEqual(layoutOf(scene.document()).sections.map((s) => s.title), ['precisa de você', 'entregáveis', 'plano', 'seus'])
+    assert.deepEqual(layoutOf(scene.document()).sections.map((s) => s.title), ['needs-you', 'deliverables', 'plan', 'yours'])
   })
 
   test('the light form brings the same sections without counts, summaries or asides', () => {
@@ -112,6 +112,21 @@ describe('layoutOf: sections, order, emptiness', () => {
     assert.equal(row.kind === 'question' ? row.why : undefined, 'a obra muda com ela')
   })
 
+  test('a returned deliverable says its note without a doubled stop; one not waiting keeps its way to check in the tooltip', () => {
+    const scene = new Scene('M\n  a', { to: PERSON })
+    scene.deliverables({ text: 'A', how: 'abra a guia' }, { text: 'B', how: 'olhe' })
+    scene.deliver('d3')
+    scene.returnIt('d3', 'falta a guia estreita.')
+    const back = rowOf(scene.document(), 'd3')
+    assert.ok(back?.kind === 'deliverable')
+    assert.equal(back.note, 'Devolvida: “falta a guia estreita.” Voltou para o plano.')
+    const next = rowOf(scene.document(), 'd4')
+    assert.ok(next?.kind === 'deliverable')
+    assert.equal(next.tip, 'Como conferir: olhe')
+    assert.equal(next.how, undefined)
+    assert.equal(next.word, 'planned')
+  })
+
   test('deliverables: waiting, coming, returned, approved folded; the summary and the aside', () => {
     const scene = new Scene('M\n  a', { to: RITA })
     scene.deliverables({ text: 'A' }, { text: 'B' }, { text: 'C' }, { text: 'D', milestone: 'p1' })
@@ -125,7 +140,7 @@ describe('layoutOf: sections, order, emptiness', () => {
     assert.deepEqual(deliv.groups[0]!.ids, ['d5'])
     assert.equal(deliv.groups[3]!.label, '1 aprovada')
     assert.equal(deliv.groups[3]!.peek, 'A')
-    assert.equal(deliv.summary, '1 de 4 aprovadas')
+    assert.equal(deliv.summary, '1 de 4 done')
     assert.equal(deliv.aside, '1 com Rita')
     assert.equal(deliv.count, 0, 'it is Rita who checks, not the person')
   })
@@ -142,14 +157,14 @@ describe('layoutOf: sections, order, emptiness', () => {
   })
 
   test('plan summary in the flat form: done of live, with blocked and parked', () => {
-    assert.equal(section(full(new Scene('x a\n! b\n- c\n. d')), 'plan').summary, '1 de 3 feitos, 1 travado, 1 parado')
-    assert.equal(section(full(new Scene('x a')), 'plan').summary, '1 de 1 feito')
+    assert.equal(section(full(new Scene('x a\n! b\n- c\n. d')), 'plan').summary, '1 de 3 done, 1 blocked, 1 parked')
+    assert.equal(section(full(new Scene('x a')), 'plan').summary, '1 de 1 done')
   })
 
   test('plan summary with milestones: marcos done of the first level, blocked ones named', () => {
     const scene = new Scene('A\n  x a\n  x b\nB\n  ! c\nC\n  . d\nD\n  - e')
-    assert.equal(layoutOf(scene.document()).sections[0]!.summary, '1 de 3 marcos feitos, 1 travado')
-    assert.equal(layoutOf(new Scene('A\n  x a').document()).sections[0]!.summary, '1 de 1 marco feito')
+    assert.equal(layoutOf(scene.document()).sections[0]!.summary, '1 de 3 marcos done, 1 blocked')
+    assert.equal(layoutOf(new Scene('A\n  x a').document()).sections[0]!.summary, '1 de 1 marco done')
   })
 
   test('yours: how many are left', () => {
@@ -196,15 +211,15 @@ describe('rows', () => {
     assert.equal(row.state, 'delivered')
   })
 
-  test('a deliverable not delivered goes as its milestone goes; a finished milestone is still "fazendo"', () => {
+  test('a deliverable not delivered goes as its milestone goes; a finished milestone is still "doing"', () => {
     const scene = new Scene('M\n  a\n  b')
     scene.deliverables({ text: 'Planta', milestone: 'p1' })
     const word = (): string => (rowOf(scene.document(), 'd4') as { word: string }).word
-    assert.equal(word(), 'a fazer')
+    assert.equal(word(), 'planned')
     scene.item({ ids: ['p2'], state: 'doing' })
-    assert.equal(word(), 'fazendo')
+    assert.equal(word(), 'doing')
     scene.item({ ids: ['p2', 'p3'], state: 'done' })
-    assert.equal(word(), 'fazendo')
+    assert.equal(word(), 'doing')
   })
 
   test('the returned one says it went back to the plan; the approved one has no act', () => {
@@ -223,7 +238,7 @@ describe('rows', () => {
   test('plan and yours rows; an id nobody has is nothing', () => {
     const scene = new Scene('! a')
     scene.item({ add: { section: 'yours', text: 'ligar' } }, PERSON)
-    assert.deepEqual(rowOf(scene.document(), 'p1'), { kind: 'plan', id: 'p1', text: 'a', state: 'blocked', word: 'travado' })
+    assert.deepEqual(rowOf(scene.document(), 'p1'), { kind: 'plan', id: 'p1', text: 'a', state: 'blocked', word: 'blocked' })
     assert.deepEqual(rowOf(scene.document(), 'y2'), { kind: 'yours', id: 'y2', text: 'ligar', done: false })
     assert.equal(rowOf(scene.document(), 'p9'), undefined)
     assert.equal(rowOf(scene.document(), 'zz'), undefined)
@@ -290,7 +305,7 @@ describe('propsOf and the words', () => {
     assert.deepEqual(props.filter((p) => p.main).map((p) => p.label), ['estado', 'dono', 'para'])
     assert.deepEqual(props[2]!.value, { kind: 'agent', id: 'user', name: 'você' })
     assert.deepEqual(props[1]!.value, { kind: 'agent', id: 'a1', name: 'ana' })
-    assert.equal((props[0]!.value as { word: string }).word, 'planejando')
+    assert.equal((props[0]!.value as { word: string }).word, 'planning')
     const noOwner = propsOf(new Scene('a', { owner: null }).document().summary)
     assert.equal(noOwner.some((p) => p.key === 'owner'), false)
     const scene = new Scene('a')
@@ -298,8 +313,8 @@ describe('propsOf and the words', () => {
     assert.deepEqual(propsOf(scene.document().summary).find((p) => p.key === 'tags')!.value, { kind: 'tags', tags: ['obra', 'planta'] })
   })
 
-  test('the stage words are the daemon\'s own', () => {
-    assert.deepEqual(STAGE_NAME, { planning: 'planejando', doing: 'fazendo', presenting: 'apresentando', closed: 'fechada' })
+  test('the stage words are the model\'s own names, in English', () => {
+    assert.deepEqual(STAGE_NAME, { planning: 'planning', doing: 'doing', presenting: 'presenting', closed: 'closed' })
   })
 
   test('whenText: hoje, ontem, the day and month, another year', () => {
@@ -318,8 +333,9 @@ describe('propsOf and the words', () => {
     assert.equal(plural(3, 'pergunta', 'perguntas'), '3 perguntas')
   })
 
-  test('the state words are the daemon\'s (they cannot drift apart)', () => {
-    assert.deepEqual(VIEW_DELIVERABLE, DELIVERABLE_STATE_NAME)
+  test('the screen says the deliverable states by their names; the daemon\'s sentences are its own', () => {
+    assert.deepEqual(VIEW_DELIVERABLE, { planned: 'planned', delivered: 'delivered', approved: 'approved', returned: 'returned', parked: 'parked' })
+    assert.notDeepEqual(VIEW_DELIVERABLE, DELIVERABLE_STATE_NAME)
   })
 })
 

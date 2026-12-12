@@ -201,8 +201,8 @@ test('issues tab in the real app: link, acts, a change from outside, the small i
       await sleep(350)
     }
     const shot = async (name: string): Promise<void> => { await page.screenshot({ path: join(SHOTS, `${name}.png`) }) }
-    const shots = async (name: string): Promise<void> => {
-      for (const scheme of ['dark', 'light'] as const) { await setTheme(scheme); await shot(`${name}-${scheme}`) }
+    const shots = async (name: string, size?: string): Promise<void> => {
+      for (const scheme of ['dark', 'light'] as const) { await setTheme(scheme); await shot(size ? `${name}-${scheme}-${size}` : `${name}-${scheme}`) }
     }
     const row = (id: string): ReturnType<Page['locator']> => page.locator(`.is-pane .is-it[data-id="${id}"]`)
     const openIssue = async (id: string, item?: string): Promise<void> => {
@@ -226,15 +226,16 @@ test('issues tab in the real app: link, acts, a change from outside, the small i
     await page.evaluate(() => { document.querySelector('.is-pane')!.scrollTop = 0 })
     const wide = await sizeTo(1200)
     console.log('wide pane', wide)
-    await shots('full-wide')
+    await shots('full', 'wide')
     const narrow = await sizeTo(380)
     console.log('narrow pane', narrow)
-    await shots('full-narrow')
+    await shots('full', 'narrow')
 
     // The link of an item that does not exist opens the issue and nothing else (no error).
     await follow(`tether://issue/${FULL}?item=p999`)
     await sleep(300)
     assert.equal(await page.locator('.is-pane').count(), 1, 'one tab for the issue, however many links')
+    assert.equal(await page.locator('.is-miss:visible').count(), 1, 'the link of an item that is not here says so')
 
     // ---- 2. the acts, by real clicks and typing ----
     await sizeTo(1200, 900)
@@ -249,6 +250,7 @@ test('issues tab in the real app: link, acts, a change from outside, the small i
     const field = row(F.q1).locator('.is-in')
     await field.waitFor()
     await page.evaluate(id => document.querySelector(`.is-pane .is-it[data-id="${id}"]`)?.scrollIntoView({ block: 'center' }), F.q1)
+    assert.equal(await page.locator('.is-miss:visible').count(), 0, 'the line that says an item is not here leaves with the person\'s next act')
     await field.fill('Só ícones, com prefixo, e o nome no tooltip')
     await shot('answering-dark-wide')
     await row(F.q1).getByRole('button', { name: 'Marcar como resolvida' }).click()
@@ -298,7 +300,7 @@ test('issues tab in the real app: link, acts, a change from outside, the small i
     await openIssue(SMALL)
     assert.equal(await page.evaluate(() => window.__tether.ext.issues.issue('i_smallbb')?.light), true, 'the small issue takes the light form')
     assert.equal(await page.locator('.is-pane .is-sh').count(), 0, 'no section heads in the light form')
-    await shots('small-wide')
+    await shots('small', 'wide')
     const nodes = await page.evaluate(() => [...document.querySelectorAll('.is-pane .is-it, .is-pane .pa-r')].map(e => e.querySelectorAll('*').length + 1))
     console.log('elements per item (small)', nodes.join(','))
     assert.ok(nodes.length >= 4 && nodes.every(n => n <= 12), `at most 12 elements per item (${nodes.join(',')})`)
@@ -328,7 +330,7 @@ test('issues tab in the real app: link, acts, a change from outside, the small i
     await shots('small-beside-todo')
     await sizeTo(380)
     await page.evaluate(() => (window as any).__tether.activate?.(`issue:i_smallbb`))
-    await shots('small-narrow')
+    await shots('small', 'narrow')
 
     assert.deepEqual(errors, [], 'no error in the console')
   } finally {
