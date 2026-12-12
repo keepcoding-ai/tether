@@ -8,6 +8,7 @@ import { isOffline } from '../../../app/renderer/door/ext-requests.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { IssueDocument, Summary } from '../../issues/schema.ts'
 import type { Filter, Stage } from '../filter-rules.ts'
+import type { Hand, HandItem, HandMove } from '../hand-rules.ts'
 import type { PropAct } from '../many-rules.ts'
 
 /** What the client needs of the app: `TetherUi.daemon`. */
@@ -32,6 +33,8 @@ export interface BoardView {
   fold?: string[]
   /** The board's own order of the list (issue ids; absent: never moved). */
   order?: string[]
+  /** The lists handed to agents, with the owners each changed (absent: none). */
+  hands?: Hand[]
   /** The desk the board is pinned to (absent: it follows the place). */
   pinDesk?: string
   created: string
@@ -71,7 +74,7 @@ export class BoardRequestError extends Error {
 const WHAT: Record<string, string> = {
   create: 'criar o quadro', list: 'ler a lista de quadros', read: 'ler o quadro', set: 'mudar o quadro', remove: 'apagar o quadro', folders: 'ler os projetos',
   issues: 'ler as issues do quadro', more: 'ler mais issues do quadro', watch: 'acompanhar o quadro', unwatch: 'deixar de acompanhar o quadro',
-  peek: 'ler o pedido da issue', act: 'fazer isso na issue',
+  peek: 'ler o pedido da issue', act: 'fazer isso na issue', hand: 'entregar a lista', hands: 'mudar as entregas do quadro', handstate: 'ler as issues entregues',
 }
 
 /** The daemon's refusal already names cause and what to do; the client adds what was being done. */
@@ -218,6 +221,18 @@ export class BoardsClient {
   async peek(issue: string): Promise<IssueDocument> { this.stats.peeks++; return (await this.ask<{ doc: IssueDocument }>('peek', { issue })).doc }
   /** The person's own act on a request or on the issue's own properties (tags, who directs, close, reopen), through the issues' door. */
   async act(a: ActArgs | PropAct): Promise<{ stage: string; withYou: number }> { this.stats.acts++; return this.ask('act', a) }
+  /** The list handed to an agent: the record of it and the one notice. The owners changed before, by `act`. */
+  async hand(a: { id: string; agent: string; name: string; items: HandItem[]; had: string[]; moved: HandMove[] }): Promise<{ hand: Hand; was: Hand[]; told: 'queued' | 'sent' | 'dropped' | 'none' }> {
+    const r = await this.ask<{ hand: Hand; was: Hand[]; board: BoardView; told: 'queued' | 'sent' | 'dropped' | 'none' }>('hand', a)
+    this.keep(r.board)
+    return { hand: r.hand, was: r.was, told: r.told }
+  }
+  /** The board's deliveries put as given; `cancel` is the delivery whose notice is taken back if it still waits. */
+  async hands(id: string, hands: Hand[], cancel?: string): Promise<void> { this.keep((await this.ask<{ board: BoardView }>('hands', { id, hands, ...(cancel ? { cancel } : {}) })).board) }
+  /** What delivered issues that left the cut are now (read once each, for the quiet line). */
+  async handState(ids: string[]): Promise<{ id: string; title: string; stage: Summary['stage']; owner?: string; withYou: number; paused: boolean }[]> {
+    return (await this.ask<{ issues: { id: string; title: string; stage: Summary['stage']; owner?: string; withYou: number; paused: boolean }[] }>('handstate', { ids })).issues
+  }
   /** `owner` (a pane) holds the board's watch; tetherd is told on the first holder only, however many panes show the board. */
   async watch(id: string, owner: object = this): Promise<void> {
     let w = this.watches.get(id)

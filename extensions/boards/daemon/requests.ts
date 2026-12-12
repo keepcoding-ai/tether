@@ -10,7 +10,7 @@ import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import { stagesOf } from '../filter-rules.ts'
 import { BoardError, PER_DEFAULT, readArgs } from '../schema.ts'
 import { firstPage, foldersOf, pageAfter } from './listing.ts'
-import { actOnIssue, createBoard, listBoards, mustBoard as must, peekIssue, readBoardRecord, removeBoard, setBoard, type BoardsCtx } from './ops.ts'
+import { actOnIssue, createBoard, handOver, handState, setHands, listBoards, mustBoard as must, peekIssue, readBoardRecord, removeBoard, setBoard, type BoardsCtx } from './ops.ts'
 
 export type { BoardsCtx }
 
@@ -47,6 +47,9 @@ export const BOARD_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
   ['unwatch', (c, a, r) => { c.watches.unwatch(readArgs('unwatch', a).id, connOf(r)); return {} }],
   ['peek', async (c, a) => ({ doc: await peekIssue(c, a) })],
   ['act', async (c, a) => actOnIssue(c, a)],
+  ['hand', async (c, a) => handOver(c, a)],
+  ['hands', async (c, a) => setHands(c, a)],
+  ['handstate', async (c, a) => handState(c, a)],
 ]
 
 /** Registers the requests; each waits for `ready` (the records open once tetherd owns its pipe). */

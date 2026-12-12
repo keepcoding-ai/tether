@@ -4,6 +4,7 @@
 import { z } from 'zod'
 import { BOARD_ID_RE } from '../../app/shared/tether-url.ts'
 import { RESTS, STAGES } from './filter-rules.ts'
+import { HAND_IDS_MAX, HAND_MAX } from './hand-rules.ts'
 
 export const VIEWS = ['kanban', 'list', 'panel'] as const
 /** How the list groups its rows (slice Q2): `none` is the plain list. */
@@ -48,6 +49,18 @@ const Order = z.array(z.string().min(1).max(200)).max(ORDER_MAX)
 const At = z.string().datetime({ offset: true })
 const Name = z.string().trim().min(1).max(NAME_MAX)
 
+/** One delivery of the list to an agent (slice Q6): see hand-rules.ts. */
+export const HandSchema = z.object({
+  id: z.string().min(1).max(40),
+  agent: Slot,
+  name: z.string().max(NAME_MAX),
+  ids: z.array(z.string().min(1).max(200)).max(HAND_IDS_MAX),
+  had: z.array(z.string().min(1).max(200)).max(HAND_IDS_MAX),
+  at: At,
+  moved: z.array(z.object({ id: z.string().min(1).max(200), from: z.string().optional() })).max(HAND_IDS_MAX),
+})
+const Hands = z.array(HandSchema).max(HAND_MAX)
+
 export const Board = z.object({
   version: z.literal(1),
   id: z.string().regex(BOARD_ID_RE, 'id de quadro, como b_ab12cd3'),
@@ -60,6 +73,8 @@ export const Board = z.object({
   fold: Fold.optional(),
   /** The board's own order of the list: issue ids, first to last. An id that left the cut keeps its seat, so it finds its place when it comes back; absent: nobody ever moved a row. Slice Q5. */
   order: Order.optional(),
+  /** The deliveries of the list to agents, each with the owners it changed (slice Q6); absent: nothing was handed over. */
+  hands: Hands.optional(),
   /** The desk the board is pinned to ("esta mesa" then means this one, wherever the place is); absent: the place's own desk. Slice Q3. */
   pinDesk: DeskId.optional(),
   /** Reserved: how the kanban gives way when narrow (slice Q7). */
@@ -91,6 +106,17 @@ export const ARGS = {
   folders: z.object({}).strict(),
   watch: z.object({ id: Id }).strict(),
   unwatch: z.object({ id: Id }).strict(),
+  /** A list handed to an agent: the record of it and the one notice (the owners change by `act`, before). `items` are the open issues in the order of the list. */
+  hand: z.object({
+    id: Id, agent: Slot, name: z.string().max(NAME_MAX),
+    items: z.array(z.object({ id: z.string().min(1).max(200), number: z.number().int().min(1), title: z.string().max(400) })).min(1).max(HAND_IDS_MAX),
+    had: z.array(z.string().min(1).max(200)).max(HAND_IDS_MAX),
+    moved: z.array(z.object({ id: z.string().min(1).max(200), from: z.string().optional() })).max(HAND_IDS_MAX),
+  }).strict(),
+  /** The board's deliveries put as the screen says (ending one, including the new, the undo); `cancel`: the delivery whose notice is taken back if it still waits. */
+  hands: z.object({ id: Id, hands: Hands, cancel: z.string().min(1).max(40).optional() }).strict(),
+  /** What the daemon knows of delivered issues that left the cut (closed ones are not in it): title, stage, owner, what waits for the person. */
+  handstate: z.object({ ids: z.array(z.string().min(1).max(200)).min(1).max(200) }).strict(),
   /** One issue, whole (its requests): read when the person opens it in the one-by-one mode, never for the list. */
   peek: z.object({ issue: z.string().min(1) }).strict(),
   /**

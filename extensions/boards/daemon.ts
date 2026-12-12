@@ -44,7 +44,7 @@ export function wire(api: TetherDaemon, doorOf: DoorOf, now: () => number = Date
           api.events.emit('board', board ? { id, board } : { id }, { to: 'person' })
           w.boardChanged(id, board)
         })
-        resolve({ store, door, watches: w, now, env, names })
+        resolve({ store, door, watches: w, now, env, names, ...(api.delivery ? { delivery: api.delivery } : {}) })
       }, (e: unknown) => { api.log(`o registro dos quadros não abriu: ${(e as Error).message}`); reject(e as Error) })
     }),
     ...registerBoardRequests(api, ready),

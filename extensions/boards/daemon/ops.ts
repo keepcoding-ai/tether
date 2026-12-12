@@ -4,12 +4,19 @@
 import type { IssuesDoor } from '../../issues/daemon.ts'
 import type { IssueDocument } from '../../issues/schema.ts'
 import { stagesOf, type Env, type Stage } from '../filter-rules.ts'
+import { base36, defaultRandom } from '../../../app/shared/records/ids.ts'
+import type { DoorDelivery } from '../../../src/daemon/door/types.ts'
+import { HAND_MAX, mergeHands, noticeOf, type Hand } from '../hand-rules.ts'
 import { BoardError, readArgs, type BoardRecord } from '../schema.ts'
 import { firstPage } from './listing.ts'
 import type { BoardsStore } from './store.ts'
 import type { Watches } from './watching.ts'
 
+export type HandDelivery = Pick<DoorDelivery, 'deliver' | 'pending' | 'cancel'>
+
 export interface BoardsCtx { store: BoardsStore; door: BoardDoor; watches: Watches; now(): number
+  /** The daemon's delivery service: the notice of a hand-over goes through it (absent where the tether has none). */
+  delivery?: HandDelivery
   /** Where a slot works: the daemon's slots (the `dir` condition and the folders to choose from). */
   env?: Env
   /** The name of a slot id, for the sentence of a filter. */
@@ -93,4 +100,65 @@ export async function actOnIssue(c: Pick<BoardsCtx, 'door'>, raw: unknown): Prom
       : a.do === 'approve' ? await d.approve({ issue: a.issue, items: [a.item] })
         : await d.returnItem({ issue: a.issue, item: a.item, ...(a.text ? { note: a.text } : {}) })
   return { stage: r.summary.stage, withYou: r.summary.withYou }
+}
+
+// ---- handing the list to an agent (slice Q6) -------------------------------------------------------------
+
+/** The notices still waiting, by delivery id: what `cancel` needs to take one back. Memory only, the last NOTICES kept. */
+const NOTICES = 200
+const waiting = new Map<string, { slot: string; receipt: string }>()
+const remember = (hand: string, slot: string, receipt: string): void => {
+  waiting.set(hand, { slot, receipt })
+  while (waiting.size > NOTICES) waiting.delete(waiting.keys().next().value as string)
+}
+
+export interface HandAnswer { hand: Hand; was: Hand[]; board: BoardRecord; told: 'queued' | 'sent' | 'dropped' | 'none' }
+
+/**
+ * The delivery is kept in the board and the agent is told ONCE, with the ordered list. The owners changed before, by `act`, one
+ * by one; this only records which and from what. Telling never fails the record: a notice that did not go is said in `told`.
+ */
+export async function handOver(c: Pick<BoardsCtx, 'store' | 'now' | 'delivery'>, raw: unknown): Promise<HandAnswer> {
+  const a = readArgs('hand', raw)
+  const b = mustBoard(c, a.id)
+  const was = b.hands ?? []
+  const ids = a.items.map((x) => x.id)
+  const hand: Hand = { id: `h_${base36(defaultRandom, 7)}`, agent: a.agent, name: a.name, ids, had: [...new Set([...a.had, ...ids])], at: new Date(c.now()).toISOString(), moved: a.moved.filter((m) => ids.includes(m.id)) }
+  const hands = mergeHands(was, hand).slice(-HAND_MAX)
+  const board = await c.store.setHands(a.id, hands)
+  let told: HandAnswer['told'] = 'none'
+  if (c.delivery) {
+    try {
+      const r = await c.delivery.deliver(a.agent, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body: noticeOf(b.name, a.items) })
+      told = r.state === 'queued' ? 'queued' : r.state === 'dropped' ? 'dropped' : 'sent'
+      if (r.state === 'queued') remember(hand.id, a.agent, r.id)
+    } catch { told = 'dropped' }
+  }
+  return { hand: hands.find((h) => h.agent === a.agent) ?? hand, was: [...was], board, told }
+}
+
+/** The board's deliveries as given (ending one, including the new ones, the undo of a hand-over); `cancel` takes back a notice still waiting. */
+export async function setHands(c: Pick<BoardsCtx, 'store' | 'delivery'>, raw: unknown): Promise<{ board: BoardRecord }> {
+  const a = readArgs('hands', raw)
+  mustBoard(c, a.id)
+  const board = await c.store.setHands(a.id, a.hands)
+  const w = a.cancel ? waiting.get(a.cancel) : undefined
+  if (w && c.delivery) {
+    waiting.delete(a.cancel!)
+    try { if (c.delivery.pending(w.slot).some((r) => r.id === w.receipt)) c.delivery.cancel(w.receipt) } catch { /* the notice already went: nothing to take back */ }
+  }
+  return { board }
+}
+
+/** What the delivered issues that left the cut are now (the closed ones are not in the cut): one read of each, for the person's own list. */
+export async function handState(c: Pick<BoardsCtx, 'door'>, raw: unknown): Promise<{ issues: { id: string; title: string; stage: string; owner?: string; withYou: number; paused: boolean }[] }> {
+  const { ids } = readArgs('handstate', raw)
+  const d = c.door.read ?? noActs
+  const out = await Promise.all(ids.map(async (id) => {
+    try {
+      const s = (await d(id)).summary
+      return [{ id, title: s.title, stage: s.stage, ...(s.owner ? { owner: s.owner } : {}), withYou: s.withYou, paused: s.pause !== undefined }]
+    } catch { return [] }
+  }))
+  return { issues: out.flat() }
 }

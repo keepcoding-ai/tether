@@ -471,7 +471,7 @@ export class ListView {
   }
 
   /** The question before an act on more than 20 issues. */
-  paintSure(q: { text: string; detail: string; go: string; input?: string } | undefined): void {
+  paintSure(q: { text: string; detail: string; go: string; input?: string; toggle?: { label: string; on: boolean } } | undefined): void {
     const sig = q ? JSON.stringify(q) : ''
     if (sig === this.sureSig) return
     this.sureSig = sig
@@ -485,6 +485,15 @@ export class ListView {
     yes.type = 'button'; yes.dataset.act = 'sureyes'
     const t = el('span', 'bd-lsq')
     t.append(el('b', '', q.text), el('span', 'bd-dim', q.detail))
+    if (q.toggle) {
+      const tg = el('button', 'bd-lnk')
+      tg.type = 'button'; tg.dataset.act = 'suretoggle'
+      tg.setAttribute('role', 'checkbox'); tg.setAttribute('aria-checked', String(q.toggle.on))
+      tg.append(icon(q.toggle.on ? 'check' : 'circle'), el('span', '', q.toggle.label))
+      this.sure.replaceChildren(t, tg, el('span', 'bd-sp'), no, yes)
+      yes.focus({ preventScroll: true })
+      return
+    }
     if (q.input === undefined) {
       this.sure.replaceChildren(t, el('span', 'bd-sp'), no, yes)
       yes.focus({ preventScroll: true })
