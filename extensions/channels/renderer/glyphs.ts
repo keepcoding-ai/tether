@@ -21,6 +21,8 @@ import key from '@phosphor-icons/core/assets/regular/key.svg'
 import caretDown from '@phosphor-icons/core/assets/regular/caret-down.svg'
 import caretUp from '@phosphor-icons/core/assets/regular/caret-up.svg'
 import fileCode from '@phosphor-icons/core/assets/regular/file-code.svg'
+import flag from '@phosphor-icons/core/assets/regular/flag.svg'
+import chatCircleDots from '@phosphor-icons/core/assets/regular/chat-circle-dots.svg'
 import { icon, type IconName } from '../../../app/renderer/icons.ts'
 import { svgNode } from '../../../app/renderer/svg-node.ts'
 import type { NoticeGlyph } from './view-model.ts'
@@ -28,7 +30,7 @@ import type { NoticeGlyph } from './view-model.ts'
 const LOCAL = {
   'chart-bar': chartBar, 'chats-circle': chatsCircle, lock, 'speaker-high': speakerHigh, 'speaker-slash': speakerSlash, user, 'user-minus': userMinus,
   'user-plus': userPlus, users, 'arrow-bend-down-right': arrowBendDownRight, 'paper-plane-tilt': paperPlaneTilt, 'arrow-up': arrowUp, plus, smiley, warning,
-  paperclip, x: xMark, key, 'file-code': fileCode, 'caret-down': caretDown, 'caret-up': caretUp,
+  paperclip, x: xMark, key, 'file-code': fileCode, 'caret-down': caretDown, 'caret-up': caretUp, flag, 'chat-circle-dots': chatCircleDots,
 } as const
 export type LocalGlyph = keyof typeof LOCAL
 export type GlyphName = LocalGlyph | IconName

@@ -14,6 +14,7 @@ import type { FileLook, FileView } from '../ipc.ts'
 import type { ChannelMarks, PollOwed } from '../mark-board.ts'
 import type { Ask } from '../rules.ts'
 import type { AttachDeps } from './attach-box.ts'
+import type { ChannelStrip } from './embed.ts'
 import type { NotifyLevel } from './notify-rules.ts'
 import type { ViewerTexts } from './viewer.ts'
 
@@ -50,7 +51,16 @@ export interface HostKeyTable {
   hint(command: string): string
 }
 
+/** The strips of other extensions in the header (embed.ts): the app's host only; a remote host draws none. */
+export interface ChannelHostStrips {
+  of(channelId: string): ChannelStrip | undefined
+  /** Told when this channel's strip may have changed. */
+  onDidChange(channelId: string, listener: () => void): HostDisposable
+}
+
 export interface ChannelHost {
+  /** The strip of another extension in the header (embed.ts `provideStrip`). Absent: no strip. */
+  strip?: ChannelHostStrips
   /**
    * The delayed send of the person's box (send-delay.ts), in ms; 0 is off. Read at each send. Absent (a remote host): the box
    * sends at once, as always.

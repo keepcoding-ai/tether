@@ -65,6 +65,37 @@ export interface LinkedChannels {
   onDidChange?(listener: () => void): { dispose(): void }
 }
 
+/**
+ * One of the other records a channel holds, as the strip's "+N" lists it: its id (what `switchTo` gets back), its title, and
+ * `hot` when it has something waiting for the person (a dot on the "+N").
+ */
+export interface ChannelStripOther { id: string; title: string; hot?: boolean }
+
+/**
+ * The strip another extension puts in a channel's header (the record of its own the channel is about now): a flag, the record's
+ * title (`open` goes to it), one "now" line, the other records of the channel behind "+N" (`switchTo` makes one the current) and
+ * "Discutir". Plain data plus acts: the channel draws it and knows nothing of what the record is.
+ */
+export interface ChannelStrip {
+  /** The flag's word ("Issue"). */
+  flag: string
+  title: string
+  open(): void
+  /** The current step, in one line. */
+  now?: string
+  others?: readonly ChannelStripOther[]
+  switchTo?(id: string): void
+  discuss?(): void
+}
+
+/** What another extension tells the channels: the strip of a channel, when it has one. */
+export interface ChannelStripProvider {
+  /** The strip of the channel now, or `undefined` (nothing drawn). Read when a view draws the header: keep it cheap (an index). */
+  stripOf(channelId: string): ChannelStrip | undefined
+  /** The strips of these channels changed (none named: maybe all). Optional: a provider that never changes needs none. */
+  onDidChange?(listener: (channelIds?: readonly string[]) => void): { dispose(): void }
+}
+
 export interface ChannelEmbedFeed extends ChannelEmbedActs {
   /** channels is on and publishing in this process. */
   readonly active: boolean
@@ -74,6 +105,12 @@ export interface ChannelEmbedFeed extends ChannelEmbedActs {
   markLinked<T extends ChannelSummary>(list: readonly T[]): readonly T[]
   /** Another extension says which channels are linked to its records. Works before or after the channels publish; the handle undoes it. */
   provideLinked(provider: LinkedChannels): { dispose(): void }
+  /** Another extension draws a strip in the channels' headers. Works before or after the channels publish; the handle undoes it. */
+  provideStrip(provider: ChannelStripProvider): { dispose(): void }
+  /** The strip of a channel: the first provider that has one; `undefined` when none does. */
+  stripOf(channelId: string): ChannelStrip | undefined
+  /** The strip of this channel (and only this one) may have changed: one listener per view, told only for its channel. */
+  onDidChangeStrip(channelId: string, listener: () => void): { dispose(): void }
   marksOf(channelId: string): EmbedMarks
   /** The list or the marks changed, or the feed turned on or off. A listener lives across publications. */
   onDidChange(listener: () => void): { dispose(): void }
@@ -118,8 +155,53 @@ export function createChannelEmbeds(): ChannelEmbedPublisher {
     })
     return out ?? list
   }
+  // The strips: providers in order of arrival, and the views' listeners by channel (a change names its channels, so it reaches
+  // only their views; a change that names none, or a provider coming or going, reaches every view).
+  const strips: ChannelStripProvider[] = []
+  const stripListeners = new Map<string, Set<() => void>>()
+  const stripTell = (l: () => void): void => { try { l() } catch (e) { console.error('channel strip listener', e) } }
+  const stripChanged = (ids?: readonly string[]): void => {
+    if (ids === undefined) { for (const set of [...stripListeners.values()]) for (const l of [...set]) stripTell(l); return }
+    for (const id of new Set(ids)) for (const l of [...(stripListeners.get(id) ?? [])]) stripTell(l)
+  }
+  const stripOf = (channelId: string): ChannelStrip | undefined => {
+    for (const p of strips) {
+      try { const s = p.stripOf(channelId); if (s) return s } catch (e) { console.error(`channel strip provider failed for channel ${channelId}; the next provider is asked`, e) }
+    }
+    return undefined
+  }
   return {
     get active() { return source !== undefined },
+    provideStrip(provider) {
+      strips.push(provider)
+      const sub = provider.onDidChange?.(stripChanged)
+      stripChanged()
+      let live = true
+      return {
+        dispose: () => {
+          if (!live) return
+          live = false
+          sub?.dispose()
+          const i = strips.indexOf(provider)
+          if (i >= 0) strips.splice(i, 1)
+          stripChanged()
+        },
+      }
+    },
+    stripOf,
+    onDidChangeStrip(channelId, listener) {
+      let set = stripListeners.get(channelId)
+      if (!set) { set = new Set(); stripListeners.set(channelId, set) }
+      set.add(listener)
+      return {
+        dispose: () => {
+          const now = stripListeners.get(channelId)
+          if (!now) return
+          now.delete(listener)
+          if (now.size === 0) stripListeners.delete(channelId)
+        },
+      }
+    },
     list: () => markLinked(source?.list() ?? []),
     markLinked,
     provideLinked(provider) {
