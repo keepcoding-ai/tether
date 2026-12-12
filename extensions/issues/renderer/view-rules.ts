@@ -107,9 +107,11 @@ export type PropValue =
   | { kind: 'date'; iso: string }
   /** The channel the issue is tied to: `word` is `#name` or `#name (fechado)`. */
   | { kind: 'channel'; id: string; word: string }
+  /** The desk the issue lives in: `word` is its name, "sem mesa" (none) or "mesa removida" (the id no longer exists). */
+  | { kind: 'desk'; id?: string; word: string }
 
 export interface PropView {
-  key: 'state' | 'owner' | 'to' | 'channel' | 'openedBy' | 'tags' | 'opened' | 'changed'
+  key: 'state' | 'owner' | 'to' | 'channel' | 'desk' | 'openedBy' | 'tags' | 'opened' | 'changed'
   label: string
   tip?: string
   /** On the bar while it is folded; the others only in the table the bar opens. */
@@ -118,7 +120,12 @@ export interface PropView {
 }
 
 /** The properties of the issue, in the order the bar and the table show them; one with no value is not there. */
-export function propsOf(summary: Summary, channelOf?: (id: string) => ChannelInfo | undefined): PropView[] {
+/** The bar's value for the issue's desk: its name, "sem mesa" when it has none, "mesa removida" when its id is no desk any more. */
+export function deskWord(id: string | undefined, name: string | undefined): string {
+  return id === undefined ? 'sem mesa' : name ?? 'mesa removida'
+}
+
+export function propsOf(summary: Summary, channelOf?: (id: string) => ChannelInfo | undefined, deskNameOf?: (id: string) => string | undefined): PropView[] {
   const out: PropView[] = [{ key: 'state', label: 'estado', main: true, value: { kind: 'state', stage: summary.stage, word: STAGE_NAME[summary.stage], tip: `${STAGE_NAME[summary.stage]}: ${STAGE_TIP[summary.stage]}` } }]
   if (summary.owner) out.push({ key: 'owner', label: 'dono', tip: 'quem dirige', main: true, value: { kind: 'agent', id: summary.owner, name: nameOf(summary.owner, summary.ownerName) } })
   out.push({ key: 'to', label: 'para', tip: 'quem recebe e dá o aval', main: true, value: { kind: 'agent', id: summary.to, name: nameOf(summary.to, summary.toName) } })
@@ -126,6 +133,7 @@ export function propsOf(summary: Summary, channelOf?: (id: string) => ChannelInf
     const word = channelWord(summary.channel, channelOf?.(summary.channel))
     out.push({ key: 'channel', label: 'canal', tip: 'o canal em que se conversa sobre a issue', main: true, value: { kind: 'channel', id: summary.channel, word } })
   }
+  out.push({ key: 'desk', label: 'mesa', tip: 'a mesa em que a issue vive', main: true, value: { kind: 'desk', ...(summary.desk ? { id: summary.desk } : {}), word: deskWord(summary.desk, summary.desk ? deskNameOf?.(summary.desk) : undefined) } })
   out.push({ key: 'openedBy', label: 'aberta por', main: false, value: { kind: 'agent', id: summary.openedBy, name: nameOf(summary.openedBy, summary.openedByName) } })
   if (summary.tags.length > 0) out.push({ key: 'tags', label: 'etiquetas', main: false, value: { kind: 'tags', tags: summary.tags } })
   out.push({ key: 'opened', label: 'aberta', main: false, value: { kind: 'date', iso: summary.created } })

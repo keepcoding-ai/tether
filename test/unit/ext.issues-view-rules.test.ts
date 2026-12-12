@@ -334,8 +334,8 @@ describe('headerOf', () => {
 describe('propsOf and the words', () => {
   test('state, owner, para on the bar; the rest in the table; one with no value is not there', () => {
     const props = propsOf(new Scene('a').document().summary)
-    assert.deepEqual(props.map((p) => p.key), ['state', 'owner', 'to', 'openedBy', 'opened', 'changed'])
-    assert.deepEqual(props.filter((p) => p.main).map((p) => p.label), ['estado', 'dono', 'para'])
+    assert.deepEqual(props.map((p) => p.key), ['state', 'owner', 'to', 'desk', 'openedBy', 'opened', 'changed'])
+    assert.deepEqual(props.filter((p) => p.main).map((p) => p.label), ['estado', 'dono', 'para', 'mesa'])
     assert.deepEqual(props[2]!.value, { kind: 'agent', id: 'user', name: 'você' })
     assert.deepEqual(props[1]!.value, { kind: 'agent', id: 'a1', name: 'ana' })
     assert.equal((props[0]!.value as { word: string }).word, 'planning')
