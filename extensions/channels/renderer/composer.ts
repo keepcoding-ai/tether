@@ -14,6 +14,7 @@ import { AMEND_TEXT, amendWhy, MENTION_TEXT, RESERVE_TEXT } from './texts.ts'
 import type { FileSource } from '../attachments.ts'
 import { CLIP_TITLE, createAttachBox, type AttachDeps, type AttachSnapshot } from './attach-box.ts'
 import { dropRef, insertRefs } from './file-refs.ts'
+import { holdOrSend } from './composer-rules.ts'
 import { backslashBreak } from './break-rules.ts'
 import { quotedBody, REF_TEXT, type OutsideQuote, type ReplyDraft } from './speech-refs.ts'
 import type { BoxDraft } from './draft-store.ts'
@@ -574,8 +575,6 @@ export function createComposer(opts: ComposerOptions): Composer {
     // `/enquete` is the command of the poll form, not a speech: the command is consumed, a question after it goes into the form.
     const asked = opts.poll && files.length === 0 ? pollCommand(text) : undefined
     if (asked) { setText(''); error.hidden = true; close(); form.show(asked.question); return }
-    busy = true
-    sendBtn.disabled = true
     error.hidden = true
     // The speech answered is the one shown when Enter was pressed (a click on another "Responder" meanwhile is the next one's).
     const answering = replying
@@ -584,30 +583,25 @@ export function createComposer(opts: ComposerOptions): Composer {
     const typed = text
     text = quotedBody(text, quoted)
     // The delayed send: a speech without files waits in the conversation (files go at once: a staged print is deleted when the box lets go of it).
-    if (files.length === 0 && opts.pending?.hold({ text, to: addresseesOf(pick.value, text, names), pick: pick.value, ...(answering ? { reply: answering } : {}) })) {
-      if (typed !== '') opts.sent?.(typed)
-      walker.reset()
-      setText('')
-      pick.value = ''
-      if (replying === answering && quoting === quoted) dropReply()
-      opts.changed?.()
-      field.focus()
-      return
-    }
+    // Holding never makes the box busy (the next Enter must be accepted); only the send to the daemon does (holdOrSend).
     try {
-      await opts.send(text, addresseesOf(pick.value, text, names), files.length ? files : undefined, answering?.seq)
+      const outcome = await holdOrSend(
+        b => { busy = b; if (b) sendBtn.disabled = true },
+        () => files.length === 0 && (opts.pending?.hold({ text, to: addresseesOf(pick.value, text, names), pick: pick.value, ...(answering ? { reply: answering } : {}) }) ?? false),
+        async () => { await opts.send(text, addresseesOf(pick.value, text, names), files.length ? files : undefined, answering?.seq) },
+      )
       if (typed !== '') opts.sent?.(typed)
       walker.reset()
       setText('')
       pick.value = ''
-      box?.sent()
+      if (outcome === 'sent') box?.sent()
       if (replying === answering && quoting === quoted) dropReply()
       opts.changed?.()
+      if (outcome === 'held') { field.focus(); return }
     } catch (e) {
       error.textContent = `Não consegui enviar: ${(e as Error).message}`
       error.hidden = false
     }
-    busy = false
     paintEnabled()
     if (enabled) field.focus()
   }

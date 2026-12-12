@@ -91,7 +91,7 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(SHOTS, { recursive: true })
   const home = tempHome()
-  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['issues'], channels: { sendDelay: '0' } }, 'extensions.channels.sendDelay': '0' }))
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { enabled: ['issues'] } }))
   const pipe = uniquePipe(home)
   const logs: string[] = []
   const door = new DoorHost({ log: m => logs.push(m) })
