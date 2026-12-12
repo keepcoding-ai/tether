@@ -134,8 +134,8 @@ test('boards many: choose, tag/owner/close on several with one undo, change on t
     // ---- 2. the bar: only what the issue does; "2 de 3" ----
     await choose([1, 2, 6])
     const acts = (await many()).acts
-    assert.deepEqual(acts, ['tag', 'desk:2 de 3', 'owner:2 de 3', 'close:2 de 3', 'suspend:2 de 3'], 'tag fits all; the mesa, who directs, close and suspend fit the open ones')
-    assert.equal(await pane.locator('.bd-lbat [data-act="bmany"]').count(), 5)
+    assert.deepEqual(acts, ['tag', 'desk:2 de 3', 'owner:2 de 3', 'hand:2 de 3', 'close:2 de 3', 'suspend:2 de 3'], 'tag fits all; the mesa, who directs, the hand-over, close and suspend fit the open ones')
+    assert.equal(await pane.locator('.bd-lbat [data-act="bmany"]').count(), 6)
     assert.doesNotMatch(await pane.locator('.bd-lbat').innerText(), /entregar/i, 'no button for what the issue does not have')
     assert.match(await pane.locator('.bd-lbat [data-k="owner"]').innerText(), /2 de 3/)
 

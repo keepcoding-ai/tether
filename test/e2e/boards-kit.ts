@@ -27,6 +27,7 @@ export function freeRamGB(): number {
 }
 
 export function build(): void {
+  if (process.env.BOARDS_NO_BUILD === '1') return
   const b = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   if (b.status !== 0) throw new Error('app build failed')
 }
