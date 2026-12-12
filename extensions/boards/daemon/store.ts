@@ -40,6 +40,8 @@ export interface BoardsStore {
   create(input: CreateInput): Promise<BoardRecord>
   /** A change that changes nothing writes nothing and keeps `rev`. */
   set(id: string, patch: SetInput): Promise<BoardRecord>
+  /** The deliveries of the list put as given (an empty list takes the field away); the rest of the record is as it was. */
+  setHands(id: string, hands: NonNullable<BoardRecord['hands']>): Promise<BoardRecord>
   /** Moves the file to `.removed/`. */
   remove(id: string): Promise<void>
   broken(): BrokenBoard[]
@@ -137,6 +139,21 @@ export function openBoardsStore(opts: StoreOptions): BoardsStore {
         ...(patch.pinDesk ? { pinDesk: patch.pinDesk } : {}),
       }
       if (patch.pinDesk === null) delete next.pinDesk
+      if (JSON.stringify(next) === JSON.stringify(cur)) return cur
+      const saved: BoardRecord = { ...next, updated: now().toISOString(), rev: cur.rev + 1 }
+      await write(saved)
+      boards.set(id, saved)
+      tell(id, saved)
+      return saved
+    }),
+
+    setHands: (id, hands) => queue(id, async () => {
+      await ready
+      refuseBroken(id)
+      const cur = boards.get(id)
+      if (!cur) throw missing(id)
+      const next: BoardRecord = { ...cur, ...(hands.length > 0 ? { hands } : {}) }
+      if (hands.length === 0) delete next.hands
       if (JSON.stringify(next) === JSON.stringify(cur)) return cur
       const saved: BoardRecord = { ...next, updated: now().toISOString(), rev: cur.rev + 1 }
       await write(saved)

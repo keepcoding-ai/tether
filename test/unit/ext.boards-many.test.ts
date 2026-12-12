@@ -90,14 +90,14 @@ describe('what a batch act fits', () => {
     assert.equal(fitWord(4, 5), '4 de 5')
     assert.equal(fitWord(5, 5), '')
   })
-  test('the bar offers only the acts of the real issue: tag, mesa, who directs, close, suspend (no hand-over)', () => {
+  test('the bar offers only the acts of the real issue: tag, mesa, who directs, hand-over, close, suspend', () => {
     const v = batchView(xs, 2)
-    assert.deepEqual(v.acts.map((a) => [a.kind, a.fit]), [['tag', ''], ['desk', '4 de 5'], ['owner', '4 de 5'], ['close', '4 de 5'], ['suspend', '4 de 5']])
+    assert.deepEqual(v.acts.map((a) => [a.kind, a.fit]), [['tag', ''], ['desk', '4 de 5'], ['owner', '4 de 5'], ['hand', '4 de 5'], ['close', '4 de 5'], ['suspend', '4 de 5']])
     assert.deepEqual([v.n, v.hidden], [5, 2])
+    assert.deepEqual(batchView(xs, 0, false).acts.map((a) => a.kind), ['tag', 'desk', 'owner', 'close', 'suspend'], 'no agent to give it to: no button')
     assert.match(v.acts[1]!.title, /Vale para 4 das 5/)
     const all = batchView([mk('z', { stage: 'closed' })], 0)
     assert.deepEqual(all.acts.map((a) => a.kind), ['tag'], 'a closed one has nothing but the tag')
-    for (const a of v.acts) assert.doesNotMatch(a.label, /entregar/i)
   })
   test('suspend: the open ones not paused, each taken back by its own resume; the reason (or none) goes with each; the words say how many', () => {
     const paused = mk('p', { pause: { kind: 'suspended', by: 'user', byName: 'você', at: day(1) }, rest: 'suspended' } as Partial<Summary>)

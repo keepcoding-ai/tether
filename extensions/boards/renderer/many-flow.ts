@@ -35,10 +35,16 @@ async function pool(steps: readonly Step[], go: (s: Step) => PropAct, send: (a: 
   return { done, failed, why }
 }
 
+/** What goes with a plan beyond the owners' acts: `after` runs once they went (it gets the ones that did), `undo` runs when they are taken back. */
+export interface RunHook {
+  after?(done: readonly Step[]): Promise<void>
+  undo?(): Promise<void>
+}
+
 export class ManyFlow {
   note: FootNote | undefined
   /** The act the note offers to undo, and the choice it came from. */
-  #last: { plan: ActPlan; chosen: ReadonlySet<string> } | undefined
+  #last: { plan: ActPlan; chosen: ReadonlySet<string>; hook?: RunHook } | undefined
   #busy = false
   #disposed = false
   readonly #host: ManyHost
@@ -51,19 +57,24 @@ export class ManyFlow {
    * Sends the plan. `chosen` is the choice to bring back with the undo; `join` makes this act one with the last (the changes of one
    * opening of the chooser). Resolves with how many issues were changed.
    */
-  async run(plan: ActPlan, chosen: ReadonlySet<string>, join = false): Promise<number> {
+  async run(plan: ActPlan, chosen: ReadonlySet<string>, join = false, hook?: RunHook): Promise<number> {
     this.#busy = true
     this.#host.changed()
     const r = await pool(plan.steps, (s) => s.fwd, (a) => this.#host.client.act(a))
     this.#busy = false
     if (this.#disposed) return r.done.length
     if (r.failed > 0) this.#host.say(failWord(r.failed, plan.steps.length, r.why))
-    if (r.done.length === 0) { this.#host.changed(); return 0 }
+    if (r.done.length === 0 && !(hook && plan.steps.length === 0)) { this.#host.changed(); return 0 }
+    let undo = hook?.undo
+    if (hook?.after) {
+      try { await hook.after(r.done) } catch (e) { undo = undefined; this.#host.say(wordOf(e)) }
+      if (this.#disposed) return r.done.length
+    }
     // Only what went has a way back.
     const done: ActPlan = { ...plan, steps: r.done, ...(r.failed > 0 ? { text: `${plan.text} (${r.done.length} de ${plan.steps.length} foram)` } : {}) }
     const prev = join ? this.#last : undefined
     const whole = prev ? joinPlans(prev.plan, done) : done
-    this.#last = { plan: whole, chosen: prev ? prev.chosen : chosen }
+    this.#last = { plan: whole, chosen: prev ? prev.chosen : chosen, ...(undo ? { hook: { undo } } : {}) }
     this.note = { text: whole.text, undo: () => { void this.#undo() } }
     this.#host.changed()
     return r.done.length
@@ -74,6 +85,7 @@ export class ManyFlow {
     if (!l || this.#busy) return
     this.#busy = true
     const r = await pool(l.plan.steps, (s) => s.back, (a) => this.#host.client.act(a))
+    if (l.hook?.undo) { try { await l.hook.undo() } catch (e) { this.#host.say(wordOf(e)) } }
     this.#busy = false
     if (this.#disposed) return
     if (r.failed > 0) this.#host.say(`Não consegui desfazer ${r.failed === l.plan.steps.length ? '' : `${r.failed} de ${l.plan.steps.length}: `}${r.why}`)
