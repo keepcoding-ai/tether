@@ -3587,7 +3587,7 @@ export function createChannelViews(host: ChannelHost) {
           let at = 0
           for (const l of detectUrlLinks(text)) {
             if (l.start > at) this.pathSpeech(parent, text.slice(at, l.start), paths, t => this.plainSpeech(parent, t, files))
-            parent.append(this.linkAnchor(l.url, l.url))
+            parent.append(this.bitOr(l.url, () => this.linkAnchor(l.url, l.url)))
             at = l.end
           }
           if (at < text.length) this.pathSpeech(parent, text.slice(at), paths, t => this.plainSpeech(parent, t, files))
@@ -3678,7 +3678,9 @@ export function createChannelViews(host: ChannelHost) {
       // A speech's address (`<name>#<seq>`) names any known channel, open or closed (a closed one opens to be read). Another
       // channel's only where the host can open it (the app); this one's only up to its last line.
       const known = channelList().filter(c => c.id === this.channelId || tabs)
-      const spans: Array<{ start: number; end: number; name: string; channel?: ChannelSummary; file?: number; speech?: { channel: ChannelSummary; seq: number } }> = [
+      const spans: Array<{ start: number; end: number; name: string; channel?: ChannelSummary; file?: number; speech?: { channel: ChannelSummary; seq: number }; bit?: true }> = [
+        // Another extension's bits come first: on a tie of place they win (embed.ts SpeechBitProvider).
+        ...(p.closest('a') ? [] : host.bits?.find(text) ?? []).map(r => ({ start: r.start, end: r.end, name: '', bit: true as const })),
         ...(members.length === 0 ? [] : mentionSpans(text, members.map(m => m.name))),
         ...channelSpans(text, channels.map(c => c.name)).map(s => ({ ...s, channel: channels.find(c => c.name === s.name)! })),
         ...refSpans(text, files).map(s => ({ start: s.start, end: s.end, name: '', file: s.n })),
@@ -3689,6 +3691,12 @@ export function createChannelViews(host: ChannelHost) {
       for (const s of spans) {
         if (s.start < at) continue
         if (s.start > at) p.append(text.slice(at, s.start))
+        if (s.bit) {
+          const token = text.slice(s.start, s.end)
+          p.append(this.bitOr(token, () => document.createTextNode(token)))
+          at = s.end
+          continue
+        }
         if (s.file !== undefined) {
           p.append(this.fileRefButton(text.slice(s.start, s.end), s.file))
           at = s.end
@@ -3718,6 +3726,12 @@ export function createChannelViews(host: ChannelHost) {
         at = s.end
       }
       if (at < text.length) p.append(text.slice(at))
+    }
+
+    /** `token` drawn by another extension's bit (a span the provider fills), or what `plain` makes when none claims it. */
+    private bitOr(token: string, plain: () => Node): Node {
+      const slot = el('span', 'ch-bit')
+      return host.bits?.draw(token, slot) ? slot : plain()
     }
 
     /** A speech's address in a text (`tether-dev#285`): a click goes to that speech, here or in its channel. */
