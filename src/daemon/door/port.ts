@@ -37,6 +37,8 @@ export interface SlotCreateInput {
   args?: string[]
   start?: boolean
   profileId?: string
+  /** With `profileId`: args that replace the profile's for this slot only (SlotMeta.launchArgs). */
+  launchArgs?: string[]
   /** The extensions' options of the slot (core/slot-ext.ts), validated by the server. */
   ext?: unknown
   meta?: Pick<SlotMeta, 'createdBy' | 'paneRequest' | 'held' | 'attentionTo'>

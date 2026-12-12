@@ -1016,9 +1016,12 @@ class DaemonImpl implements Daemon {
   private assignProfile(slot: Slot, profile: Profile | undefined): boolean {
     const { meta } = slot
     let changed: boolean
-    if (profile) changed = snapshotProfile(meta, profile)
+    // Another profile (or none): the args that replaced the old one's go with it.
+    const overridden = meta.launchArgs !== undefined && meta.profileId !== profile?.id
+    if (overridden) delete meta.launchArgs
+    if (profile) changed = snapshotProfile(meta, profile) || overridden
     else {
-      changed = meta.profileId !== undefined || meta.profileArgs !== undefined || meta.profileEnv !== undefined
+      changed = meta.profileId !== undefined || meta.profileArgs !== undefined || meta.profileEnv !== undefined || overridden
       delete meta.profileId
       delete meta.profileArgs
       delete meta.profileEnv
@@ -1029,8 +1032,9 @@ class DaemonImpl implements Daemon {
   }
 
   /** Puts the profile fields back as they were (a refused restart undoes the assignment). */
-  private restoreProfileFields(slot: Slot, saved: Pick<SlotMeta, 'profileId' | 'profileArgs' | 'profileEnv'>): void {
+  private restoreProfileFields(slot: Slot, saved: Pick<SlotMeta, 'profileId' | 'profileArgs' | 'profileEnv' | 'launchArgs'>): void {
     const { meta } = slot
+    if (saved.launchArgs === undefined) delete meta.launchArgs; else meta.launchArgs = saved.launchArgs
     if (saved.profileId === undefined) delete meta.profileId; else meta.profileId = saved.profileId
     if (saved.profileArgs === undefined) delete meta.profileArgs; else meta.profileArgs = saved.profileArgs
     if (saved.profileEnv === undefined) delete meta.profileEnv; else meta.profileEnv = saved.profileEnv
@@ -2866,7 +2870,7 @@ class DaemonImpl implements Daemon {
         if (req.restart && live && slot.meta.agent !== 'shell' && slot.status === 'running' && !this.reportedThisRun(slot)) {
           throw new RequestError('unconfirmed', `o ${slot.meta.agent} deste slot não registrou a sessão desta execução: reiniciar agora poderia perder a conversa. Troque o perfil na próxima abertura, ou encerre o slot e escolha a sessão ao iniciar`)
         }
-        const before = { profileId: slot.meta.profileId, profileArgs: slot.meta.profileArgs, profileEnv: slot.meta.profileEnv }
+        const before = { profileId: slot.meta.profileId, profileArgs: slot.meta.profileArgs, profileEnv: slot.meta.profileEnv, launchArgs: slot.meta.launchArgs }
         const changed = this.assignProfile(slot, profile)
         this.log(`slot ${slot.meta.slotId}: profile ${profile ? profile.id : '(none)'}${changed ? '' : ' (unchanged)'}${req.restart && live ? ', restarting' : ''}`)
         if (req.restart && live) {
@@ -3011,7 +3015,13 @@ class DaemonImpl implements Daemon {
     if (profile) {
       if (profile.agent !== req.kind) throw new RequestError('bad-request', `o perfil "${profile.name}" é de ${profile.agent}, não de ${req.kind}`)
       snapshotProfile(meta, profile)
-    }
+      // "Só desta vez": this slot's args in place of the profile's (the profile's env stays; the profile is not written).
+      if (req.launchArgs !== undefined) {
+        if (!Array.isArray(req.launchArgs) || !req.launchArgs.every((a): a is string => typeof a === 'string')) throw new RequestError('bad-request', 'launchArgs deve ser uma lista de textos')
+        if (profile.agent === 'shell' && req.launchArgs.length === 0) throw new RequestError('bad-request', 'launchArgs de um shell começa pelo executável')
+        meta.launchArgs = [...req.launchArgs]
+      }
+    } else if (req.launchArgs !== undefined) throw new RequestError('bad-request', 'launchArgs só vale com um perfil')
     // The agent door's fields: on disk with the rest, before the reply.
     if (door) Object.assign(meta, door)
     Object.assign(meta, this.door.originFor(meta.paneRequest?.deskId))

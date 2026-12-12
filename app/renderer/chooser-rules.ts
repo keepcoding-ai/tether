@@ -4,7 +4,7 @@
 // manager's order, numbered 1–9 as shown), which folder applies (the profile's own until the field is touched),
 // what the open button says, and the Esc ladder. app/renderer/chooser.ts renders it; main.ts resolves a Choice.
 import { stripTether } from '../shared/tether-folder.ts'
-import type { Profile } from '../../src/daemon/protocol.ts'
+import type { Profile, ProfileInput } from '../../src/daemon/protocol.ts'
 import type { ProfileAgent } from '../../src/core/profile.ts'
 import { isUnsafe } from '../../src/core/unsafe.ts'
 import { foldChars, foldQuery, fuzzyMatch } from './fuzzy.ts'
@@ -21,8 +21,14 @@ export type ChoiceKind = string
 
 /** What the person picked in the chooser. */
 export type Choice =
-  | { kind: 'profile'; profile: Profile; ref?: undefined }
+  | { kind: 'profile'; profile: Profile; ref?: undefined; adjusted?: AdjustedChoice }
   | { kind: ChoiceKind; profile?: undefined; ref?: string }
+
+/** A profile opened with its line adjusted (chooser-adjust.ts): the args for this tab only, or the new profile to save and open. */
+export interface AdjustedChoice {
+  args: string[]
+  save?: ProfileInput
+}
 
 /** The id prefix of a row a chooser source gives (`src:<scope>:<id>`) and of a row the field recognized (`paste:file:<path>`, `paste:web:<url>`). */
 export const SOURCE_PREFIX = 'src:'
@@ -283,10 +289,11 @@ export function openLabel(item: ChooserItem | undefined, busy = false): { verb: 
 }
 
 /**
- * The Esc ladder: the cheat sheet closes; text in the search clears it; an open folder list closes; a chosen type goes
+ * The Esc ladder: an adjusted command line goes back to the search; the cheat sheet closes; text in the search clears it; an open folder list closes; a chosen type goes
  * back to Tudo; else the chooser cancels (what that means is the host's: the origin).
  */
-export function escLayer(state: { query: string; recentsOpen: boolean; cheat?: boolean; typed?: boolean }): 'close-cheat' | 'clear' | 'close-recents' | 'clear-type' | 'cancel' {
+export function escLayer(state: { query: string; recentsOpen: boolean; cheat?: boolean; typed?: boolean; adjust?: boolean }): 'close-adjust' | 'close-cheat' | 'clear' | 'close-recents' | 'clear-type' | 'cancel' {
+  if (state.adjust) return 'close-adjust'
   if (state.cheat) return 'close-cheat'
   if (state.query) return 'clear'
   if (state.recentsOpen) return 'close-recents'

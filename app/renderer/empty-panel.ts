@@ -149,7 +149,7 @@ export class EmptyPanel implements IContentRenderer {
 
   snapshot(): EmptySnapshot {
     const s = this.chooser?.snapshot()
-    return { ...(s ?? { query: '', highlight: undefined, folder: '', touched: false, where: { level: 'pane', placement: 'within' }, busy: false, error: undefined, recentsOpen: false, shown: [], effectiveFolder: '', fromProfile: false, focused: false, teach: undefined, cheatOpen: false }), id: this.id, cwd: this.cwd, origin: this.origin, blank: this.blank }
+    return { ...(s ?? { query: '', highlight: undefined, folder: '', touched: false, where: { level: 'pane', placement: 'within' }, busy: false, error: undefined, recentsOpen: false, shown: [], effectiveFolder: '', fromProfile: false, focused: false, teach: undefined, cheatOpen: false, adjust: undefined }), id: this.id, cwd: this.cwd, origin: this.origin, blank: this.blank }
   }
 
   dispose(): void {

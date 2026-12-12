@@ -1799,6 +1799,30 @@ dialog.ask.move .primary:disabled { opacity: .45; cursor: not-allowed; backgroun
 /* The viewer a file opens in ("Navegador", "Editor"): a small tag; it shrinks to nothing in a very narrow pane. */
 .ch-vtag { flex: none; font-size: 10.5px; color: var(--fg-dim); background: var(--bg-3); padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
 .selo.badge { color: var(--on-accent); background: var(--accent); }
+/* "Abrir com ajuste": the line in the field as a chip "só desta vez", the card in the list's place, the hints of the edit. */
+.ch-chip.cmd { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, var(--bg)); }
+.ch-chip.cmd .ph { width: 13px; height: 13px; color: var(--warn); }
+.ch.adjusting input.ch-q[type="text"] { font-family: var(--mono); font-size: 12.5px; }
+.ch-hints .adj { display: none; }
+.ch.adjusting .ch-hints .norm, .ch.adjusting .ch-hints .lg { display: none; }
+.ch.adjusting .ch-hints .adj { display: inline-flex; }
+.ch-adj-card { margin: 8px 6px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); border-radius: 8px; background: var(--bg); display: flex; flex-direction: column; gap: 7px; font-size: 12px; }
+.ch-adj-card h5 { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--fg); }
+.ch-adj-card h5 .ph { width: 14px; height: 14px; color: var(--warn); }
+.ch-adj-card p { margin: 0; color: var(--fg-dim); }
+.ch-adj-run { font: 12px var(--mono); color: var(--fg); background: var(--bg-3); border-radius: 5px; padding: 5px 8px; overflow-wrap: anywhere; }
+.ch-adj-folder { display: flex; align-items: center; gap: 6px; color: var(--fg-dim); min-width: 0; }
+.ch-adj-folder > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-adj-folder b { font: 12px var(--mono); color: var(--fg); font-weight: 400; }
+.ch-adj-folder .ph { width: 14px; height: 14px; }
+.ch-adj-save { display: flex; align-items: center; gap: 7px; color: var(--fg); cursor: pointer; }
+.ch-adj-namerow { display: flex; align-items: center; gap: 8px; color: var(--fg-dim); }
+.ch-adj-namerow[hidden] { display: none; }
+.ch .ch-adj-namerow input.ch-adj-name { flex: 1; min-width: 0; }
+/* the rulers on a profile row: Tab does the same */
+.ch-item .ch-adj-btn { width: 24px; height: 22px; opacity: .45; }
+.ch-item:hover .ch-adj-btn, .ch-item.hl .ch-adj-btn { opacity: 1; }
+.ch-item .ch-adj-btn .ph { width: 14px; height: 14px; }
 .ch-list[inert] { opacity: .7; }
 .ch-sep { display: flex; align-items: center; gap: 6px; padding: 8px 6px 3px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); cursor: default; user-select: none; }
 .ch-sep .ph { width: 12px; height: 12px; }
