@@ -6539,7 +6539,9 @@ const extensionsHost: ExtensionsHost = {
   rows: async () => {
     const main = await window.tether.listMainExtensions()
     const failed = [...rendererActivation.failed, ...main.failed, ...(main.daemonFailed ?? [])]
-    return extensionRows([...manifests, ...testManifests], failed, extensionStates(main.choices), runningStates, main.activeChoices && extensionStates(main.activeChoices))
+    // A dev-only extension is offered only while the app runs from a clone of the source (ExtensionManifest.devOnly).
+    const offered = [...manifests, ...testManifests].filter(m => !m.devOnly || main.fromSource !== false)
+    return extensionRows(offered, failed, extensionStates(main.choices), runningStates, main.activeChoices && extensionStates(main.activeChoices))
   },
   setEnabled: async (id, on) => { await window.tether.setExtensionEnabled(id, on) },
   relaunch: () => window.tether.command('relaunch-app'),

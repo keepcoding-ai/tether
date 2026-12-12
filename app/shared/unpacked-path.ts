@@ -7,3 +7,12 @@
 export function externalPath(p: string): string {
   return p.replace(/([\x5c/])app\.asar(?=[\x5c/]|$)/, '$1app.asar.unpacked')
 }
+
+/**
+ * Whether the code at `p` (a module's own path: __dirname in Electron main, import.meta.dirname in tetherd) runs from a
+ * clone of the tether's source rather than from a packaged build: a packaged app lives in `app.asar` (Electron) or
+ * `app.asar.unpacked` (the system node running tetherd); `npm run app:install` runs the repo itself, with no asar.
+ */
+export function runsFromSource(p: string): boolean {
+  return !/[\x5c/]app\.asar(?:\.unpacked)?(?=[\x5c/]|$)/.test(p)
+}
