@@ -9,7 +9,7 @@ import { icon } from '../../../app/renderer/icons.ts'
 import type { PlanView } from '../plan-walk.ts'
 import type { IssueDocument } from '../schema.ts'
 import type { PlanAccordion } from './plan-view.ts'
-import { rowOf, type GroupView, type LayoutView, type RowView, type SectionKey, type SectionView } from './view-rules.ts'
+import { rowOf, SECTION_TITLE, type GroupView, type LayoutView, type RowView, type SectionKey, type SectionView } from './view-rules.ts'
 
 /** What the sections ask of the plan's accordion. */
 export type PlanLike = Pick<PlanAccordion, 'update' | 'reveal' | 'setVisible' | 'dispose'>
@@ -17,8 +17,40 @@ export type PlanLike = Pick<PlanAccordion, 'update' | 'reveal' | 'setVisible' | 
 /** `s:<section>` and `g:<section>.<group>`: true = folded, false = open; what is absent is as the layout says. */
 export type SectionFolds = Record<string, boolean>
 
+/** What the gestures (acts.ts) add to the list: the row's own parts, the clicks and keys they take, the rows they keep in the page. */
+export interface RowActs {
+  /** The row's own parts (text links, note, open field, the box of what is yours), made or updated in place. `tab`: the Tab stop it has now. */
+  mount(el: HTMLElement, view: RowView, copy: HTMLElement, tab: number): void
+  tabStop(el: HTMLElement, tab: number): void
+  /** A click that is not the list's own; true when it was taken. */
+  click(e: Event): boolean
+  /** A key; true when taken (the field's Enter and Esc, the menu key). */
+  key(e: KeyboardEvent): boolean
+  /** An open field or a note keeps its row in the page, even in a folded group. */
+  pinned(id: string): boolean
+  /** The new-item field is open: the section `yours` exists for it. */
+  adding(): boolean
+  /** What closes a section's body (the new-item field of `yours`). */
+  tail(section: SectionKey): HTMLElement | undefined
+}
+
+/** What the gestures ask of the list. */
+export interface SectionsPort {
+  /** Redoes the row's own parts only. */
+  refresh(id: string): void
+  /** Draws the list again (rows already made are not redone). */
+  relayout(): void
+  /** Focuses the row; false when it is not in the page. */
+  focusRow(id: string): boolean
+  /** The next row that waits for the person after `from` (round the list), never `from` itself. */
+  nextWaiting(from: string): string | undefined
+}
+
 export interface SectionsOptions {
   root: HTMLElement
+  acts?: RowActs
+  /** Where the focus goes when the row that held it left the page and no row can take it. */
+  focusFallback?(): void
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
   /** The row's sign: copy the link of the item. */
@@ -32,7 +64,7 @@ export interface SectionsOptions {
   visible?: boolean
 }
 
-interface Row { el: HTMLElement; copy: HTMLButtonElement; sig: string }
+interface Row { el: HTMLElement; copy: HTMLButtonElement; sig: string; view?: RowView }
 interface Sec { key: SectionKey; el: HTMLElement; body: HTMLElement; head?: HTMLButtonElement; headSig: string; plan?: PlanLike }
 
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: (Node | string)[]): HTMLElementTagNameMap[K] => {
@@ -59,7 +91,7 @@ function place(parent: HTMLElement, nodes: readonly HTMLElement[]): void {
   nodes.forEach((n, i) => { const at = parent.children[i]; if (at !== n) parent.insertBefore(n, at ?? null) })
 }
 
-export class Sections {
+export class Sections implements SectionsPort {
   private readonly o: SectionsOptions
   private readonly rows = new Map<string, Row>()
   private readonly secs = new Map<SectionKey, Sec>()
@@ -80,7 +112,7 @@ export class Sections {
     this.folds = options.folds ?? {}
     this.visible = options.visible ?? true
     this.handlers = [
-      ['click', (e) => { this.onClick(e.target as HTMLElement) }],
+      ['click', (e) => { this.onClick(e) }],
       ['contextmenu', (e) => { this.onContext(e as MouseEvent) }],
       ['keydown', (e) => { this.onKey(e as KeyboardEvent) }],
       ['focusin', (e) => { const id = dataOf(e.target as HTMLElement, '[data-id]')?.id; if (id) this.stopAt(id) }],
@@ -158,9 +190,21 @@ export class Sections {
     return undefined
   }
 
+  /** The layout, with the section `yours` there for the new-item field even when the issue has no item of the kind yet. */
+  private withAdd(layout: LayoutView): LayoutView {
+    if (!this.o.acts?.adding() || layout.sections.some((s) => s.key === 'yours')) return layout
+    const yours: SectionView = { key: 'yours', title: SECTION_TITLE.yours, groups: [] }
+    const { empty: _, ...rest } = layout
+    return { ...rest, sections: [...layout.sections, yours] }
+  }
+
   private render(dirty: ReadonlySet<string> | 'all'): void {
-    const { doc, layout, walk } = this.last!
+    const { doc, walk } = this.last!
+    const layout = this.withAdd(this.last!.layout)
     const { root } = this.o
+    // The row that holds the focus, and where it stood: if it leaves the page, the focus goes to a neighbour, never to nowhere.
+    const held = root.contains(document.activeElement) ? dataOf(document.activeElement as HTMLElement, '[data-id]')?.id : undefined
+    const before = this.order
     const planTouched = dirty !== 'all' && [...dirty].some((id) => id[0] === 'p')
     const seen = new Set<string>()
     const order: string[] = []
@@ -185,8 +229,10 @@ export class Sections {
           for (const group of section.groups) {
             const open = group.folded ? this.folds[this.groupKey(section.key, group)] === false : true
             if (group.folded) nodes.push(this.line(section.key, group, open))
-            if (!open) continue
+            if (!open && !group.ids.some((i) => this.o.acts?.pinned(i))) continue
             for (const id of group.ids) {
+              // A folded group shows only the rows something is open on (a field, a note): the person reads them there.
+              if (!open && !this.o.acts?.pinned(id)) continue
               const row = this.row(id, doc, walk, dirty, planTouched)
               if (!row) continue
               seen.add(id)
@@ -194,6 +240,8 @@ export class Sections {
               nodes.push(row.el)
             }
           }
+          const tail = this.o.acts?.tail(section.key)
+          if (tail) nodes.push(tail)
         }
         place(sec.body, nodes)
       }
@@ -208,6 +256,7 @@ export class Sections {
     this.empty.textContent = layout.empty ?? ''
     place(root, layout.empty !== undefined ? [...els, this.empty] : els)
     this.order = order
+    if (held !== undefined && !seen.has(held)) this.refocus(held, before, seen)
     if (this.active === undefined || !this.rows.has(this.active)) this.active = undefined
     this.stopAt(this.active ?? order[0])
   }
@@ -288,13 +337,15 @@ export class Sections {
   /** What a row holds: the mark (CSS, no node), the text in full, and the one sign on the right. */
   private fillRow(row: Row, view: RowView): void {
     const { el, copy } = row
-    for (const c of [...el.childNodes]) if (c !== copy) c.remove()
+    row.view = view
+    // What acts.ts owns in the row (`data-own`) stays where it is: a field with the focus is never taken out and put back.
+    const owned = (c: ChildNode): boolean => (c as HTMLElement).dataset?.own !== undefined
+    for (const c of [...el.childNodes]) if (c !== copy && !owned(c)) c.remove()
     el.dataset.k = view.kind
     el.dataset.st = view.kind === 'question' ? (view.open ? 'open' : 'answered') : view.kind === 'yours' ? (view.done ? 'done' : 'todo') : view.kind === 'plan' ? view.state : view.state
     const text = (cls: string, label: string | undefined, body: string): HTMLElement => {
       const s = make('span', cls)
-      if (label) s.append(`${label} `)
-      s.append(this.o.linkify(body))
+      s.append(this.o.linkify(label ? `${label} ${body}` : body))
       return s
     }
     const out: Node[] = []
@@ -319,12 +370,15 @@ export class Sections {
         out.push(make('span', 'is-ti', this.o.linkify(view.text)))
         break
     }
-    for (const n of out) el.insertBefore(n, copy)
+    const stop = [...el.childNodes].find((c) => c === copy || (owned(c) && (c as HTMLElement).dataset.own !== 'box')) ?? copy
+    for (const n of out) el.insertBefore(n, stop)
+    this.o.acts?.mount(el, view, copy, this.active === view.id ? 0 : -1)
   }
 
   // ---- the one listener of each kind -------------------------------------------------------
 
-  private onClick(target: HTMLElement): void {
+  private onClick(e: Event): void {
+    const target = e.target as HTMLElement
     const fold = dataOf(target, '[data-fold]')?.fold
     if (fold) { this.toggle(fold, true); return }
     const head = dataOf(target, '.is-sh')?.sec
@@ -332,7 +386,9 @@ export class Sections {
     if (target.closest('.is-lk')) {
       const id = dataOf(target, '[data-id]')?.id
       if (id) this.o.onCopyLink(id)
+      return
     }
+    this.o.acts?.click(e)
   }
 
   private toggle(key: string, dflt: boolean): void {
@@ -350,6 +406,7 @@ export class Sections {
   }
 
   private onKey(e: KeyboardEvent): void {
+    if (this.o.acts?.key(e)) return
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
     const from = dataOf(e.target as HTMLElement, '[data-id]')?.id
     if (from === undefined) return
@@ -371,5 +428,43 @@ export class Sections {
     if (!r) return
     r.el.tabIndex = tab
     r.copy.tabIndex = tab
+    this.o.acts?.tabStop(r.el, tab)
+  }
+
+  // ---- what the gestures ask of the list ---------------------------------------------------
+
+  refresh(id: string): void {
+    const r = this.rows.get(id)
+    if (r?.view) this.o.acts?.mount(r.el, r.view, r.copy, this.active === id ? 0 : -1)
+  }
+
+  relayout(): void {
+    if (this.last && !this.disposed) this.render(new Set())
+  }
+
+  focusRow(id: string): boolean {
+    const r = this.rows.get(id)
+    if (!r) return false
+    r.el.focus({ preventScroll: false })
+    return true
+  }
+
+  nextWaiting(from: string): string | undefined {
+    const at = this.order.indexOf(from)
+    for (let i = 1; i <= this.order.length; i++) {
+      const id = this.order[(at + i + this.order.length) % this.order.length]
+      if (id === undefined || id === from) continue
+      const d = this.rows.get(id)?.el.dataset
+      if ((d?.k === 'question' && d.st === 'open') || (d?.k === 'deliverable' && d.st === 'delivered')) return id
+    }
+    return undefined
+  }
+
+  /** The row that held the focus is gone: the nearest row that is still here takes it (after it first, then before), else the tab. */
+  private refocus(held: string, before: readonly string[], seen: ReadonlySet<string>): void {
+    const at = before.indexOf(held)
+    const near = [...before.slice(at + 1), ...before.slice(0, Math.max(at, 0)).reverse()].find((i) => seen.has(i))
+    if (near !== undefined && this.focusRow(near)) return
+    this.o.focusFallback?.()
   }
 }

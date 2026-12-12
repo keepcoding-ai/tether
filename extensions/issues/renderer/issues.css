@@ -95,3 +95,45 @@
   .is-t { font-size: 15px; }
   .is-sum, .is-as { display: none; }
 }
+
+/* The gestures (acts.ts). Text links in the line; the same controls are buttons outside the light form. Only the app's tokens. */
+.is-ac:focus-visible, .is-chip:focus-visible, .is-ne-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.is-ac { height: 24px; margin: 4px 6px 0 0; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); font-size: 12px; font-weight: 600; cursor: pointer; }
+.is-ac:hover:not(:disabled) { background: var(--bg-hover); }
+.is-ac.pri { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.is-ac.pri:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 86%, var(--fg)); }
+.is-ac:disabled { opacity: .55; cursor: default; }
+.is-ac[hidden] { display: none; }
+.is-secs.light .is-it > .is-ac:not(.pri) { height: auto; margin: 0 0 0 8px; padding: 0; border: 0; background: none; color: var(--accent); font-weight: 500; }
+.is-secs.light .is-it > .is-ac.pri { height: auto; margin: 0 0 0 8px; padding: 0; border: 0; background: none; color: var(--accent); font-weight: 650; }
+.is-secs.light .is-it > .is-ac:hover:not(:disabled) { background: none; text-decoration: underline; }
+.is-it > .is-ac { vertical-align: baseline; }
+.is-fd { display: grid; gap: 6px; margin: 6px 0 2px; min-width: 0; }
+.is-in { width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; resize: vertical; }
+.is-in:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.is-in:read-only { opacity: .7; }
+.is-ch, .is-fb { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.is-fb .is-ac { margin: 0; }
+.is-chip { max-width: 100%; padding: 2px 9px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-2); font-size: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.is-chip:hover { background: var(--bg-hover); border-color: var(--accent); }
+.is-ne, .is-anote { display: flex; align-items: flex-start; gap: 8px; margin: 4px 0 0; padding: 4px 8px; border: 1px solid color-mix(in srgb, var(--warn) 60%, var(--border)); border-radius: 6px; background: var(--bg-2); font-size: 12.5px; }
+.is-anote { margin: 0; }
+.is-ne-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.is-ne-x { flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); line-height: 1; cursor: pointer; }
+.is-ne-x:hover { background: var(--bg-hover); color: var(--fg); }
+/* What is yours: a real box in the place of the CSS mark. */
+.is-it[data-k="yours"]::before { display: none; }
+.is-chk { position: absolute; left: 4px; top: 5px; margin: 0; width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; }
+.is-it[data-k="yours"] { padding-left: 26px; }
+/* The closed strip and the activity. */
+.is-strip { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.is-strip .is-ac { margin: 0; }
+.is-actv { margin: 0 0 14px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-2); display: grid; gap: 3px; }
+.is-av-h { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 650; letter-spacing: .02em; text-transform: uppercase; }
+.is-al { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 12.5px; min-width: 0; }
+.is-al-w { color: var(--fg-dim); white-space: nowrap; }
+.is-al-t { min-width: 0; overflow-wrap: anywhere; }
+@container pane (max-width: 440px) {
+  .is-it > .is-ac { margin-top: 6px; }
+}
+.is-title > .action-bar { margin-left: auto; flex: none; }

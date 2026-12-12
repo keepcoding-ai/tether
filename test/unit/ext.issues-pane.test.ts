@@ -60,7 +60,11 @@ async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?:
     client,
     linkify: (t) => { linkified.push(t); return doc.createTextNode(t) as never },
     copyLink: (issue, item) => { copied.push({ issue, item }) },
-    itemMenu: (_i, item) => { menus.push(item) },
+    menu: (_x, _y, rows) => { menus.push(rows.map((r) => (r === 'sep' ? '-' : r.id)).join(',')) },
+    bar: () => ({ element: new FNode('button') as never, dispose: () => {} }),
+    pick: () => Promise.resolve(undefined),
+    agents: () => [],
+    say: () => {},
     mountPlan: () => {
       plan.mounted++
       const like: PlanLike = {
@@ -186,7 +190,7 @@ describe('an event repaints only its row, in place', () => {
     assert.deepEqual(r.copied, [{ issue: ISSUE_ID, item: yid(scene, 1) }])
     const ev = r.row(qid(scene)).fire('contextmenu', { clientX: 4, clientY: 5 })
     assert.equal(ev.defaultPrevented, true)
-    assert.deepEqual(r.menus, [qid(scene)])
+    assert.deepEqual(r.menus, ['issues.resolve,-,issues.copy-link'])
   })
 })
 

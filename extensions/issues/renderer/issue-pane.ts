@@ -6,25 +6,38 @@ import type { GroupPanelPartInitParameters } from 'dockview-core'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { derivePlan, type PlanView } from '../plan-walk.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
-import type { DocChange, DocRef, DocState, IssuesClient } from './client.ts'
+import type { PickSpec } from '../../../app/renderer/ext-api.ts'
+import { Acts, type ActMenuRow, type ActsClient } from './acts.ts'
+import type { ActivityLine, DocChange, DocRef, DocState, IssuesClient } from './client.ts'
 import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
 import type { PlanFolds } from './plan-rows.ts'
 import type { PlanViewOptions } from './plan-view.ts'
 import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
-import { headerOf, layoutOf, propsOf, whenText, type HeaderPart } from './view-rules.ts'
+import { headerOf, layoutOf, nameOf, propsOf, whenText, type HeaderPart } from './view-rules.ts'
 
 /** The app's markdown for reading, in a frame (description.ts). */
 export interface MarkdownReader { element: HTMLElement; set(text: string): void; dispose(): void }
 
+/** The header's action bar. */
+export interface IssueBar { element: HTMLElement; dispose(): void }
+
 /** What the tab asks of the app. */
 export interface IssueHost {
-  client: Pick<IssuesClient, 'open'>
+  client: Pick<IssuesClient, 'open' | 'activity'> & ActsClient
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
   /** Copies the link of the issue (or of one item) and says so. */
   copyLink(issue: string, item: string | undefined): void
-  /** The menu of an item (right click): built when it opens. */
-  itemMenu(issue: string, item: string, at: { x: number; y: number }): void
+  /** The app's context menu: built when it opens. */
+  menu(x: number, y: number, rows: readonly ActMenuRow[], opener?: HTMLElement): void
+  /** The header's ⋯: the app's action bar (its "more" button is the base's), whose menu is the issue's own acts. */
+  bar(o: { label: string; entries(): ActMenuRow[]; openMenu(x: number, y: number, opener: HTMLElement, rows?: readonly ActMenuRow[]): void }): IssueBar
+  /** The app's list picker (it asks for a typed text too). */
+  pick<T>(spec: PickSpec<T>): Promise<T | undefined>
+  /** The agents the person can name as owner or receiver. */
+  agents(): readonly { id: string; name: string; kind: string }[]
+  /** A passing notice. */
+  say(text: string): void
   mountPlan(options: PlanViewOptions): PlanLike
   /** The reading piece for the description; asked the first time the person opens it. */
   markdown(): Promise<MarkdownReader>
@@ -39,6 +52,8 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
   if (text !== undefined) e.textContent = text
   return e
 }
+
+const ACTIVITY_PAGE = 30
 
 /** What changed while the tab could not look. */
 interface Pending { all: boolean; ids: Set<string> }
@@ -92,6 +107,15 @@ export class IssuePane {
   private descOpen = false
   private descShown: string | undefined
   private sections: Sections | undefined
+  private acts: Acts | undefined
+  private bar: IssueBar | undefined
+  private titleRow: HTMLElement | undefined
+  private readonly anote = make('p', 'is-anote')
+  private readonly actv = make('div', 'is-actv')
+  private activityOpen = false
+  private activityRun = 0
+  private descNote: HTMLElement | undefined
+  private shownActivity: ActivityLine[] = []
 
   constructor(host: IssueHost, issueId: string) {
     this.host = host
@@ -104,14 +128,18 @@ export class IssuePane {
     this.sign.hidden = true
     const titleRow = make('div', 'is-title')
     titleRow.append(this.title, this.sign)
-    this.head.append(titleRow, this.props, this.line, this.strip)
+    this.titleRow = titleRow
+    this.anote.hidden = true
+    this.anote.setAttribute('role', 'status')
+    this.actv.hidden = true
+    this.head.append(titleRow, this.props, this.line, this.anote, this.strip)
     this.notice.setAttribute('role', 'status')
     this.miss.setAttribute('role', 'status')
     this.miss.hidden = true
     this.desc.hidden = true
     this.head.hidden = true
     this.secs.hidden = true
-    this.element.append(this.notice, this.head, this.desc, this.miss, this.secs)
+    this.element.append(this.notice, this.head, this.desc, this.actv, this.miss, this.secs)
   }
 
   init(p: GroupPanelPartInitParameters): void {
@@ -120,22 +148,45 @@ export class IssuePane {
     this.folds = foldsOf(params?.folds)
     this.planFolds = foldsOf(params?.plan)
     this.visible = p.api.isVisible !== false
+    const acts = new Acts({
+      issue: this.issueId, client: this.host.client,
+      doc: () => this.ref?.state().doc,
+      menu: (x, y, rows) => { this.host.menu(x, y, rows) },
+      pick: (spec) => this.host.pick(spec),
+      agents: () => this.host.agents(),
+      copyLink: (item) => { this.host.copyLink(this.issueId, item) },
+      say: (text) => { this.host.say(text) },
+      visible: () => this.visible,
+      focusPane: () => { this.element.focus({ preventScroll: true }) },
+      headNote: (text) => { this.paintHeadNote(text) },
+      changed: () => { this.paintBusy() },
+      openActivity: () => { this.toggleActivity(true) },
+    })
+    this.acts = acts
     this.sections = new Sections({
-      root: this.secs, linkify: (t) => this.host.linkify(t),
+      root: this.secs, linkify: (t) => this.host.linkify(t), acts,
+      focusFallback: () => { this.element.focus({ preventScroll: true }) },
       onCopyLink: (id) => { this.host.copyLink(this.issueId, id) },
-      onMenu: (id, at) => { this.host.itemMenu(this.issueId, id, at) },
+      onMenu: (id, at) => { acts.itemMenu(id, at) },
       mountPlan: (root) => this.host.mountPlan({
         root, scroller: this.element, linkify: (t) => this.host.linkify(t),
-        onCopyLink: (id) => { this.host.copyLink(this.issueId, id) }, onMenu: (id, at) => { this.host.itemMenu(this.issueId, id, at) },
+        onCopyLink: (id) => { this.host.copyLink(this.issueId, id) }, onMenu: (id, at) => { acts.itemMenu(id, at) },
         folds: this.planFolds, onFolds: (f) => { this.planFolds = f; this.keep() }, visible: this.visible,
       }),
       folds: this.folds, onFolds: (f) => { this.folds = f; this.keep() }, visible: this.visible,
     })
-    // One listener per kind for the whole header; the notice's "Tentar de novo" and the description's sign.
+    acts.attach(this.sections)
+    this.bar = this.host.bar({ label: 'Ações da issue', entries: () => acts.issueRows(), openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? acts.issueRows(), opener) } })
+    this.titleRow?.append(this.bar.element)
+    // One listener per kind for the whole header: the notice's "Tentar de novo", the description's sign, the ⋯ menu, the strip's
+    // Reabrir, the header note's dismiss and the activity's buttons.
     const click = (e: Event): void => {
       const t = e.target as HTMLElement
       if (t.closest('[data-retry]')) void this.ref?.reload()
       else if (t.closest('.is-dsc')) this.toggleDescription()
+      else if (t.closest('[data-reopen]')) void acts.reopen()
+      else if (t.closest('[data-anote-x]')) this.paintHeadNote(undefined)
+      else if (t.closest('[data-activity]')) this.onActivityClick(t.closest('[data-activity]') as HTMLElement)
     }
     this.element.addEventListener('click', click)
     this.subs.push({ dispose: () => { this.element.removeEventListener('click', click) } })
@@ -153,6 +204,8 @@ export class IssuePane {
     for (const s of this.subs) s.dispose()
     this.ref?.dispose()
     this.sections?.dispose()
+    this.acts?.dispose()
+    this.bar?.dispose()
     this.reader?.dispose()
     this.element.remove()
   }
@@ -163,6 +216,12 @@ export class IssuePane {
     if (!this.visible || this.drawn === undefined) { this.asked = item; return }
     this.show(item)
   }
+
+  /** A field holds text the person wrote: the tab must not be closed by someone else (the type's `settle`). */
+  hasDraft(): boolean { return this.acts?.hasDraft() ?? false }
+
+  /** The issue's own acts, as the tab's menu shows them. */
+  menuRows(): ActMenuRow[] { return this.acts?.issueRows() ?? [] }
 
   snapshot(): IssueSnapshot {
     return {
@@ -195,6 +254,7 @@ export class IssuePane {
     this.visible = visible
     if (visible && this.stale) this.flush()
     this.sections?.setVisible(visible)
+    if (visible) this.acts?.setVisible(true)
     if (visible && this.asked !== undefined && this.drawn !== undefined) { const item = this.asked; this.show(item) }
   }
 
@@ -226,6 +286,7 @@ export class IssuePane {
       this.sections?.update(doc, layout, this.walk.view, pending.all || this.drawn === undefined ? 'all' : pending.ids)
       this.drawn = doc
       this.drawnSummary = doc.summary
+      this.acts?.sync(doc)
     }
     if (this.asked !== undefined && this.visible) this.show(this.asked)
   }
@@ -281,8 +342,7 @@ export class IssuePane {
     this.props.replaceChildren(...bar)
     this.line.replaceChildren(...head.parts.map(partEl))
     this.line.hidden = head.parts.length === 0
-    this.strip.textContent = head.strip?.text ?? ''
-    this.strip.hidden = head.strip === undefined
+    this.paintStrip(head.strip)
     this.head.classList.toggle('light', head.light)
   }
 
@@ -295,18 +355,130 @@ export class IssuePane {
     if (this.descOpen && this.drawn) this.paintDescription(this.drawn)
   }
 
+  /** Asks for the reading piece; a failure says its cause in the description's place and lets the next opening try again. */
+  private async loadReader(): Promise<void> {
+    try {
+      const r = await this.host.markdown()
+      if (this.disposed) { r.dispose(); return }
+      this.reader = r
+      this.desc.append(r.element)
+      if (this.drawn) this.paintDescription(this.drawn)
+    } catch (e) {
+      this.readerAsked = false
+      if (this.disposed) return
+      const cause = e instanceof Error && e.message ? e.message : String(e)
+      this.descNote?.remove()
+      this.descNote = make('p', 'is-miss', `Não consegui abrir o leitor de markdown da descrição: ${cause}. Feche e abra a descrição para tentar de novo; se persistir, recarregue o tether.`)
+      this.descNote.setAttribute('role', 'status')
+      this.desc.append(this.descNote)
+    }
+  }
+
+  // ---- the issue's own acts ----------------------------------------------------------------
+
+  /** The header's line for what the issue's own acts said (a refusal); undefined takes it away. */
+  private paintHeadNote(text: string | undefined): void {
+    if (this.disposed) return
+    if (text === undefined) { this.anote.hidden = true; this.anote.replaceChildren(); return }
+    const x = make('button', 'is-ne-x', '×')
+    x.type = 'button'
+    x.dataset.anoteX = '1'
+    x.title = 'Dispensar o aviso'
+    x.setAttribute('aria-label', 'Dispensar o aviso')
+    this.anote.replaceChildren(make('span', 'is-ne-t', text), x)
+    this.anote.hidden = false
+  }
+
+  /** The look of what is running: the ⋯ and the strip's Reabrir say so and take no second click. */
+  private paintBusy(): void {
+    if (this.disposed) return
+    const run = this.acts?.running('reopen') ?? false
+    const b = this.strip.querySelector('[data-reopen]') as HTMLButtonElement | null
+    if (b) b.disabled = run
+    const any = ['rename', 'owner', 'to', 'tags', 'close', 'reopen'].some((n) => this.acts?.running(n))
+    this.bar?.element.setAttribute('aria-busy', String(any))
+  }
+
+  /** The strip of a closed issue: its words and its Reabrir; built when the issue is closed. */
+  private paintStrip(strip: { text: string; act: { label: string } } | undefined): void {
+    this.strip.hidden = strip === undefined
+    if (!strip) { this.strip.replaceChildren(); return }
+    const b = make('button', 'is-ac', strip.act.label)
+    b.type = 'button'
+    b.dataset.reopen = '1'
+    this.strip.replaceChildren(make('span', 'is-strip-t', strip.text), b)
+    this.paintBusy()
+  }
+
+  // ---- the activity (read only) --------------------------------------------------------------
+
+  private toggleActivity(open: boolean): void {
+    this.activityOpen = open
+    this.actv.hidden = !open
+    if (!open) { this.actv.replaceChildren(); return }
+    void this.loadActivity(undefined, [])
+  }
+
+  /** One page of the activity, newest first; "Mais antigas" asks the next one. Built only while the person has it open. */
+  private async loadActivity(before: number | undefined, shown: ActivityLine[]): Promise<void> {
+    const run = ++this.activityRun
+    const head = (): HTMLElement => {
+      const x = make('button', 'is-ne-x', '×')
+      x.type = 'button'
+      x.dataset.activity = 'close'
+      x.setAttribute('aria-label', 'Fechar a atividade')
+      x.title = 'Fechar a atividade'
+      const h = make('div', 'is-av-h', 'Atividade')
+      h.append(x)
+      return h
+    }
+    if (shown.length === 0) this.actv.replaceChildren(head(), make('p', 'is-miss', 'Lendo a atividade…'))
+    let page: ActivityLine[]
+    try {
+      page = await this.host.client.activity(this.issueId, { limit: ACTIVITY_PAGE, ...(before !== undefined ? { before } : {}) })
+    } catch (e) {
+      if (this.disposed || run !== this.activityRun || !this.activityOpen) return
+      const retry = make('button', 'is-ac', 'Tentar de novo')
+      retry.type = 'button'
+      retry.dataset.activity = 'retry'
+      this.actv.replaceChildren(head(), make('p', 'is-miss', e instanceof Error ? e.message : String(e)), retry)
+      return
+    }
+    if (this.disposed || run !== this.activityRun || !this.activityOpen) return
+    const all = [...shown, ...page]
+    const now = this.host.now()
+    const lines = all.map((l) => {
+      const row = make('div', 'is-al')
+      row.append(make('time', 'is-al-w', whenText(l.at, now)), make('b', 'is-al-b', nameOf(l.by, l.byName)), make('span', 'is-al-t', l.text))
+      return row
+    })
+    const out: HTMLElement[] = [head(), ...(lines.length > 0 ? lines : [make('p', 'is-miss', 'Nada foi feito nesta issue ainda.')])]
+    if (page.length === ACTIVITY_PAGE) {
+      const more = make('button', 'is-ac', 'Mais antigas')
+      more.type = 'button'
+      more.dataset.activity = 'more'
+      more.dataset.before = String(all[all.length - 1]!.n)
+      out.push(more)
+    }
+    this.actv.replaceChildren(...out)
+    this.shownActivity = all
+  }
+
+  private onActivityClick(b: HTMLElement): void {
+    if (b.dataset.activity === 'close') this.toggleActivity(false)
+    else if (b.dataset.activity === 'retry') void this.loadActivity(undefined, [])
+    else if (b.dataset.activity === 'more') void this.loadActivity(Number(b.dataset.before), this.shownActivity)
+  }
+
   /** The text is given to the reader only while the person has it open: closed, a new body is only noted. */
   private paintDescription(doc: IssueDocument): void {
     if (!this.descOpen) { this.descShown = undefined; return }
     if (!this.reader) {
       if (this.readerAsked) return
       this.readerAsked = true
-      void this.host.markdown().then((r) => {
-        if (this.disposed) { r.dispose(); return }
-        this.reader = r
-        this.desc.append(r.element)
-        if (this.drawn) this.paintDescription(this.drawn)
-      })
+      this.descNote?.remove()
+      this.descNote = undefined
+      void this.loadReader()
       return
     }
     if (this.descShown !== doc.description) { this.descShown = doc.description; this.reader.set(doc.description) }

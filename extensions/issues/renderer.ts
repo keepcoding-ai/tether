@@ -1,7 +1,8 @@
 // The issues extension in the app: the issue's tab (extensions/issues/renderer/), drawn from the daemon's requests and events, and
 // the way a link `tether://issue/<id>?item=<item>` opens it (the CORE places the pane; this only names it and reveals the item).
-// Reading only in this step: the gestures come with their own file. Off unless the settings turn the extension on.
+// The gestures are renderer/acts.ts. Off unless the settings turn the extension on.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
+import { createActionBar } from '../../app/renderer/action-bar.ts'
 import type { Disposable, TetherUi } from '../../app/renderer/ext-api.ts'
 import { ISSUE_COMPONENT, ISSUE_LAYOUT, ISSUE_TAB, ISSUE_TYPE } from './manifest.ts'
 import { IssuesClient } from './renderer/client.ts'
@@ -12,6 +13,9 @@ import { issueTab, TabWatch } from './renderer/tabs.ts'
 import { issueUrl } from './rules.ts'
 
 export { manifest } from './manifest.ts'
+
+/** The surface of the header's ⋯ (the action bar is the strip, so the menu has none). */
+const ISSUE_MENU = { menu: 'issue', label: 'Issue', strip: false, preset: true } as const
 
 /** The most reveals kept for panes the core has not initialised yet. */
 const MOST_ASKED = 20
@@ -60,9 +64,14 @@ export function activate(ui: TetherUi): Disposable[] {
     client,
     linkify: (text) => ui.links.linkify(text),
     copyLink: copy,
-    itemMenu: (issue, item, at) => {
-      ui.menus.context(at.x, at.y, [{ id: 'issues.copy-link', icon: 'link', label: 'Copiar link', run: () => { copy(issue, item) } }])
-    },
+    menu: (x, y, rows, opener) => { ui.menus.context(x, y, rows, opener, opener ? ISSUE_MENU : undefined) },
+    bar: (o) => createActionBar({
+      entries: o.entries, label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',
+      openMenu: (x, y, opener, rows) => { ui.menus.context(x, y, rows ?? o.entries(), opener, ISSUE_MENU) },
+    }),
+    pick: (spec) => ui.pick.list(spec),
+    agents: () => ui.agents.list().map((a) => ({ id: a.slotId, name: a.name, kind: a.kind })),
+    say: (text) => { ui.toast.show({ text, ms: 4000 }) },
     mountPlan: (options) => new PlanAccordion(options),
     markdown: () => import('./renderer/description.ts').then((m) => m.createMarkdownReader()),
     saved: () => { ui.layout.scheduleSave() },
@@ -106,10 +115,15 @@ export function activate(ui: TetherUi): Disposable[] {
       tab: issueTab({ summary: (id) => client.summary(id), watch: (id, changed) => watch.watch(id, changed), close: (id) => { ui.panes.close(id) } }),
       has: (id) => live.has(id),
       focus: (id) => { const e = live.get(id)?.element; if (e && !e.contains(document.activeElement)) e.focus({ preventScroll: true }) },
+      // The same acts as the header's ⋯. A tab whose content is not alive (not read yet) has only the link.
       tabMenu: (id, x, y) => {
         const issue = issueIdOf(undefined, id)
-        if (issue) ui.menus.context(x, y, [{ id: 'issues.copy-link', icon: 'link', label: 'Copiar link', run: () => { copy(issue, undefined) } }])
+        if (!issue) return
+        const rows = live.get(id)?.menuRows()
+        ui.menus.context(x, y, rows && rows.length > 0 ? rows : [{ id: 'issues.copy-link', icon: 'link', label: 'Copiar link', run: () => { copy(issue, undefined) } }])
       },
+      // A half-written answer or return note is not lost by someone else closing the tab.
+      settle: (id) => !(live.get(id)?.hasDraft() ?? false),
     }),
   ]
 }

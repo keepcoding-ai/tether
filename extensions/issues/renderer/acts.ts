@@ -1,0 +1,603 @@
+// The gestures of the issue's tab: answer a question, approve or return a deliverable, mark / add / edit / remove what is the person's
+// own, and the acts of the issue itself (rename, owner, to, tags, close, reopen, activity). One file, plugged into the seam sections.ts
+// leaves (`RowActs`): the rows are made by `fillRow`, this adds to each row only what it needs now (text links, the note beside the
+// line, the open field) and answers the list's ONE listener of each kind.
+//
+// What it keeps, and where:
+//  - the drafts live in their fields (an input or a textarea built when the person opens it) and the fields live HERE, by item, not in
+//    the rows: a row redone, a folded group, another item changing or the tab hidden leave the text alone;
+//  - while a field has text it counts in `hasDraft()` (the pane's `settle` refuses to close it);
+//  - while a request runs the item is `busy`: its links and its field's button are disabled and a second gesture does nothing;
+//  - a refusal (or no connection) is a note beside the line, with cause and next step in the words; the draft stays;
+//  - the item resolved by someone else while the person wrote: the line says so and the field keeps the text.
+// Nothing here measures, nothing is on a timer, and a hidden tab only marks the rows it must redo when it shows again.
+import type { PickSpec } from '../../../app/renderer/ext-api.ts'
+import { USER } from '../rules.ts'
+import type { Deliverable, IssueDocument, Question, Yours } from '../schema.ts'
+import type { CloseResult, IssuesClient } from './client.ts'
+import type { RowActs, SectionsPort } from './sections.ts'
+import { nameOf, plural, type RowView } from './view-rules.ts'
+
+/** A row of a menu, as the app's `ui.menus.context` takes it (the host passes it through). */
+export type ActMenuRow = 'sep' | { id: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean }
+
+/** The requests of the person's gestures (the client's own methods). */
+export type ActsClient = Pick<IssuesClient, 'resolve' | 'approve' | 'returnDeliverable' | 'markYours' | 'addYours' | 'editYours' | 'removeYours' | 'rename' | 'setOwner' | 'setTo' | 'setTags' | 'close' | 'reopen'>
+
+/** What the gestures ask of the tab and of the app. */
+export interface ActsHost {
+  issue: string
+  client: ActsClient
+  /** The document as it is now. */
+  doc(): IssueDocument | undefined
+  /** The app's context menu at page coordinates. */
+  menu(x: number, y: number, rows: readonly ActMenuRow[]): void
+  /** The app's list picker, which also asks for a typed text (its `create` row). */
+  pick<T>(spec: PickSpec<T>): Promise<T | undefined>
+  /** The agents the person can name (owner, to). */
+  agents(): readonly { id: string; name: string; kind: string }[]
+  copyLink(item: string | undefined): void
+  /** A passing notice (a toast). */
+  say(text: string): void
+  visible(): boolean
+  /** The place focus goes when no row can take it. */
+  focusPane(): void
+  /** The line under the header about the issue's own acts; undefined takes it away. */
+  headNote(text: string | undefined): void
+  /** A flag of the issue's own acts moved (running or not). */
+  changed(): void
+  openActivity(): void
+}
+
+type Kind = 'a' | 'r' | 'e' | 'n'
+interface Field {
+  key: string
+  kind: Kind
+  id: string
+  el: HTMLElement
+  input: HTMLInputElement | HTMLTextAreaElement
+  submit: HTMLButtonElement
+  cancel: HTMLButtonElement
+  /** The text the field started with (an edit): it is a draft only while it differs. */
+  base: string
+}
+/** The nodes of a row this file owns: made once per row element, kept apart from what `fillRow` writes. */
+interface Own { box?: HTMLInputElement; links: HTMLButtonElement[]; linksSig: string; note?: HTMLElement; noteText: string }
+
+const OWN = 'own'
+const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
+  const e = document.createElement(tag)
+  e.className = className
+  if (text !== undefined) e.textContent = text
+  return e
+}
+const button = (className: string, label: string): HTMLButtonElement => { const b = make('button', className, label); b.type = 'button'; return b }
+const up = (e: HTMLElement, selector: string): HTMLElement | null => e.closest(selector) as HTMLElement | null
+const quoted = (s: string): string => `“${s}”`
+const tagged = (e: HTMLElement, own: string): HTMLElement => { e.dataset.own = own; return e }
+
+const SUBMIT: Record<Kind, string> = { a: 'Marcar como resolvida', r: 'Devolver', e: 'Salvar', n: 'Adicionar' }
+const PLACEHOLDER: Record<Kind, string> = { a: 'Como ficou? Pode deixar vazio.', r: 'O que falta ou está errado?', e: 'O texto da tarefa', n: 'O que você quer lembrar?' }
+const ARIA: Record<Kind, string> = { a: 'Como ficou', r: 'O que falta ou está errado', e: 'Editar a tarefa', n: 'Nova tarefa sua' }
+
+/** The key of the field a row can hold, by the kind of its item. */
+const fieldKeyOf = (v: RowView): string | undefined => (v.kind === 'question' ? `a:${v.id}` : v.kind === 'deliverable' ? `r:${v.id}` : v.kind === 'yours' ? `e:${v.id}` : undefined)
+
+export class Acts implements RowActs {
+  private readonly host: ActsHost
+  private sections: SectionsPort | undefined
+  private readonly fields = new Map<string, Field>()
+  private readonly busy = new Set<string>()
+  private readonly notes = new Map<string, string>()
+  private readonly own = new WeakMap<HTMLElement, Own>()
+  private readonly stale = new Set<string>()
+  private disposed = false
+
+  constructor(host: ActsHost) { this.host = host }
+
+  attach(sections: SectionsPort): void { this.sections = sections }
+
+  dispose(): void {
+    this.disposed = true
+    this.fields.clear()
+    this.busy.clear()
+    this.notes.clear()
+    this.stale.clear()
+  }
+
+  // ---- what the pane and the list ask --------------------------------------------------------
+
+  /** A field holds text the person wrote (an edit counts only when it differs from the text it started with). */
+  hasDraft(): boolean {
+    for (const f of this.fields.values()) {
+      const t = f.input.value
+      if (f.kind === 'e' ? t !== f.base : t.trim() !== '') return true
+    }
+    return false
+  }
+
+  /** Whether an issue-level act is running (for the strip's and the ⋯ button's own look). */
+  running(name: string): boolean { return this.busy.has(`i:${name}`) }
+
+  /** A row with an open field or a note beside it stays in the page, even inside a folded group. */
+  pinned(id: string): boolean { return this.notes.has(id) || this.busy.has(id) || [...this.fields.values()].some((f) => f.id === id) }
+
+  adding(): boolean { return this.fields.has('n:') }
+
+  tail(section: string): HTMLElement | undefined { return section === 'yours' ? this.fields.get('n:')?.el : undefined }
+
+  setVisible(visible: boolean): void {
+    if (!visible) return
+    const ids = [...this.stale]
+    this.stale.clear()
+    for (const id of ids) this.sections?.refresh(id)
+  }
+
+  /** Redoes the row's own parts (a flag moved); out of sight it only marks it. */
+  private touch(id: string): void {
+    if (this.disposed) return
+    if (!this.host.visible()) { this.stale.add(id); return }
+    this.sections?.refresh(id)
+  }
+
+  // ---- the row's own parts ---------------------------------------------------------------------
+
+  mount(el: HTMLElement, view: RowView, copy: HTMLElement, tab: number): void {
+    let own = this.own.get(el)
+    if (!own) { own = { links: [], linksSig: '', noteText: '' }; this.own.set(el, own) }
+    const id = view.id
+    const busy = this.busy.has(id)
+    const key = fieldKeyOf(view)
+    const field = key ? this.fields.get(key) : undefined
+    const taken = field ? this.takenText(view, field) : undefined
+
+    if (view.kind === 'yours') {
+      if (!own.box) {
+        const b = document.createElement('input')
+        b.type = 'checkbox'
+        b.className = 'is-chk'
+        b.dataset.act = 'mark'
+        tagged(b, 'box')
+        own.box = b
+      }
+      own.box.checked = view.done
+      own.box.disabled = busy
+      own.box.tabIndex = tab
+      own.box.setAttribute('aria-label', `${view.done ? 'Desmarcar' : 'Marcar como feita'}: ${view.text}`)
+      if (el.childNodes[0] !== own.box) el.insertBefore(own.box, el.childNodes[0] ?? null)
+    }
+
+    const want: HTMLElement[] = []
+    // The text links: while a field is open they are the field's buttons instead.
+    const acts = field || taken ? [] : view.kind === 'question' || view.kind === 'deliverable' ? view.acts : []
+    const sig = acts.map((a) => `${a.id}${a.primary ? '*' : ''}`).join('|') + (busy ? '#' : '')
+    if (own.linksSig !== sig) {
+      own.linksSig = sig
+      own.links = acts.map((a) => {
+        const b = button(`is-ac${a.primary ? ' pri' : ''}`, a.label)
+        b.dataset.act = a.id
+        tagged(b, 'acts')
+        b.disabled = busy
+        return b
+      })
+    }
+    for (const b of own.links) b.tabIndex = tab
+    want.push(...own.links)
+
+    const said = this.notes.get(id) ?? taken
+    if (said) {
+      if (!own.note) {
+        const n = tagged(make('p', 'is-ne'), 'note')
+        n.setAttribute('role', 'status')
+        own.note = n
+      }
+      if (own.noteText !== said || own.note.childNodes.length === 0) {
+        own.noteText = said
+        const kids: HTMLElement[] = []
+        const t = make('span', 'is-ne-t', said)
+        kids.push(t)
+        if (this.notes.has(id)) {
+          const x = button('is-ne-x', '×')
+          x.dataset.act = 'dismiss'
+          x.title = 'Dispensar o aviso'
+          x.setAttribute('aria-label', 'Dispensar o aviso')
+          kids.push(x)
+        }
+        own.note.replaceChildren(...kids)
+      }
+      want.push(own.note)
+    }
+    if (field) {
+      field.input.readOnly = busy
+      field.submit.disabled = busy
+      field.submit.hidden = taken !== undefined
+      field.cancel.textContent = taken !== undefined ? 'Descartar' : 'Cancelar'
+      want.push(field.el)
+    }
+
+    // Place: what is wanted, in order, just before the copy sign; what is not, out. Only what is out of place moves.
+    for (const c of [...el.childNodes] as HTMLElement[]) { const o = c.dataset?.own; if (o !== undefined && o !== 'box' && !want.includes(c)) c.remove() }
+    let anchor: HTMLElement = copy
+    for (let i = want.length - 1; i >= 0; i--) {
+      const n = want[i]!
+      if (n.nextSibling !== anchor) el.insertBefore(n, anchor)
+      anchor = n
+    }
+  }
+
+  tabStop(el: HTMLElement, tab: number): void {
+    const own = this.own.get(el)
+    if (!own) return
+    for (const b of own.links) b.tabIndex = tab
+    if (own.box) own.box.tabIndex = tab
+  }
+
+  /** The line a field of someone else's finished item says: who did it. The text of the field stays. */
+  private takenText(view: RowView, f: Field): string | undefined {
+    const doc = this.host.doc()
+    if (view.kind === 'question' && f.kind === 'a' && !view.open) {
+      const q = doc?.questions.find((x) => x.id === view.id)
+      if (this.busy.has(view.id) && q?.resolvedBy === USER) return undefined
+      const who = q?.resolvedBy === USER ? 'Você' : q?.resolvedByName || 'Alguém'
+      return `${who} já resolveu esta pergunta${q?.answer ? `: ${quoted(q.answer)}` : ''}. O seu texto continua aqui; copie-o se quiser e descarte quando terminar.`
+    }
+    if (view.kind === 'deliverable' && f.kind === 'r' && view.state !== 'delivered') {
+      const d = doc?.deliverables.find((x) => x.id === view.id)
+      if (this.busy.has(view.id) && d?.decidedBy === USER) return undefined
+      const who = d?.decidedBy === USER ? 'Você' : d?.decidedByName || 'Alguém'
+      const did = d?.state === 'approved' ? 'já aprovou esta entrega' : d?.state === 'returned' ? `já devolveu esta entrega${d.note ? `: ${quoted(d.note)}` : ''}` : 'mudou esta entrega, que não espera mais por você'
+      return `${who} ${did}. O seu texto continua aqui; copie-o se quiser e descarte quando terminar.`
+    }
+    return undefined
+  }
+
+  // ---- fields ----------------------------------------------------------------------------------
+
+  private build(kind: Kind, id: string, text: string): Field {
+    const key = `${kind}:${id}`
+    const el = tagged(make('div', 'is-fd'), 'field')
+    el.dataset.fk = key
+    const input = kind === 'r' ? make('textarea', 'is-in') : make('input', 'is-in')
+    if (kind === 'r') (input as HTMLTextAreaElement).rows = 2
+    else (input as HTMLInputElement).type = 'text'
+    input.placeholder = PLACEHOLDER[kind]
+    input.setAttribute('aria-label', ARIA[kind])
+    input.dataset.f = key
+    input.value = text
+    if (kind === 'a') {
+      const q = this.host.doc()?.questions.find((x) => x.id === id)
+      const chips: string[] = [...(q?.options ?? [])]
+      const sug = q?.suggestion
+      const row = make('div', 'is-ch')
+      for (const o of chips) { const c = button('is-chip', o); c.dataset.fa = 'chip'; c.dataset.fk = key; c.dataset.v = o; row.append(c) }
+      if (sug && !chips.includes(sug)) { const c = button('is-chip', `Sugestão: ${sug}`); c.title = sug; c.dataset.fa = 'chip'; c.dataset.fk = key; c.dataset.v = sug; row.append(c) }
+      if (row.childNodes.length > 0) el.append(row)
+    }
+    const bar = make('div', 'is-fb')
+    const submit = button('is-ac pri', SUBMIT[kind])
+    submit.dataset.fa = 'submit'
+    submit.dataset.fk = key
+    const cancel = button('is-ac', 'Cancelar')
+    cancel.dataset.fa = 'cancel'
+    cancel.dataset.fk = key
+    bar.append(submit, cancel)
+    el.append(input, bar)
+    return { key, kind, id, el, input, submit, cancel, base: text }
+  }
+
+  private open(kind: Kind, id: string): void {
+    const key = `${kind}:${id}`
+    let f = this.fields.get(key)
+    if (!f) {
+      const text = kind === 'e' ? this.host.doc()?.yours.find((y) => y.id === id)?.text ?? '' : ''
+      f = this.build(kind, id, text)
+      this.fields.set(key, f)
+      this.notes.delete(id)
+      if (kind === 'n') this.sections?.relayout()
+      else this.touch(id)
+    }
+    if (this.host.visible()) { f.input.focus(); if (kind === 'e') (f.input as HTMLInputElement).select?.() }
+  }
+
+  /** Takes the field away (and its draft), the focus first to its row so it does not fall with it. */
+  private close(key: string, focus: boolean): void {
+    const f = this.fields.get(key)
+    if (!f) return
+    if (focus && this.host.visible() && !this.sections?.focusRow(f.id)) this.host.focusPane()
+    this.fields.delete(key)
+    this.notes.delete(f.id)
+    f.el.remove()
+    if (f.kind === 'n') this.sections?.relayout()
+    else { this.touch(f.id); this.sections?.relayout() }
+  }
+
+  // ---- the list's listeners ----------------------------------------------------------------------
+
+  click(e: Event): boolean {
+    const target = e.target as HTMLElement
+    const fa = up(target, '[data-fa]')
+    if (fa) {
+      const key = fa.dataset.fk ?? ''
+      const f = this.fields.get(key)
+      if (!f) return true
+      switch (fa.dataset.fa) {
+        case 'submit': void this.submit(f); break
+        case 'cancel': this.close(key, true); break
+        case 'chip': f.input.value = fa.dataset.v ?? ''; f.input.focus(); break
+      }
+      return true
+    }
+    const act = up(target, '[data-act]')
+    if (!act) return false
+    const id = up(act, '[data-id]')?.dataset.id
+    if (!id) return false
+    // A disabled control gets no click in the page; this is the same lock for a click that comes by other ways.
+    if (this.busy.has(id) && act.dataset.act !== 'dismiss') { if (act.dataset.act === 'mark') e.preventDefault(); return true }
+    switch (act.dataset.act) {
+      case 'resolve': this.open('a', id); break
+      case 'return': this.open('r', id); break
+      case 'approve': void this.approve(id); break
+      case 'mark': e.preventDefault(); void this.mark(id); break
+      case 'dismiss': this.notes.delete(id); this.touch(id); this.sections?.relayout(); break
+      default: return false
+    }
+    return true
+  }
+
+  /** Keys inside a field (Enter sends, Shift+Enter breaks the line, Esc cancels) and the menu key on a row. True: taken. */
+  key(e: KeyboardEvent): boolean {
+    const target = e.target as HTMLElement
+    const inField = up(target, '[data-f]')
+    if (inField) {
+      if (e.isComposing) return true
+      const f = this.fields.get(inField.dataset.f ?? '')
+      if (!f) return true
+      if (e.key === 'Escape') { e.preventDefault(); this.close(f.key, true) }
+      else if (e.key === 'Enter' && !(f.kind === 'r' && e.shiftKey)) { e.preventDefault(); if (!f.submit.hidden) void this.submit(f) }
+      return true
+    }
+    const id = up(target, '[data-id]')?.dataset.id
+    if (!id) return false
+    if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+      e.preventDefault()
+      const r = target.getBoundingClientRect()
+      this.itemMenu(id, { x: r.left + 16, y: r.top + r.height })
+      return true
+    }
+    if (e.key === 'Enter' && target.dataset.id === id) {
+      const q = this.host.doc()?.questions.find((x) => x.id === id)
+      if (q?.state === 'open') { e.preventDefault(); this.open('a', id); return true }
+    }
+    return false
+  }
+
+  // ---- the item's acts -------------------------------------------------------------------------
+
+  /** One request for one item: a second one while it runs does nothing; a refusal becomes the note beside the line. */
+  private async run<T>(id: string, fn: () => Promise<T>): Promise<T | undefined> {
+    if (this.busy.has(id) || this.disposed) return undefined
+    this.busy.add(id)
+    this.notes.delete(id)
+    this.touch(id)
+    try {
+      return await fn()
+    } catch (e) {
+      if (!this.disposed) this.notes.set(id, this.said(e, id))
+      return undefined
+    } finally {
+      this.busy.delete(id)
+      this.touch(id)
+    }
+  }
+
+  /** The refusal in words: the client's message names cause, issue and next step; a draft that stays is said too. */
+  private said(e: unknown, id: string): string {
+    const base = e instanceof Error ? e.message : String(e)
+    const kept = [...this.fields.values()].some((f) => f.id === id && f.input.value !== '')
+    return kept ? `${base} O seu texto continua aqui.` : base
+  }
+
+  /** Where the focus goes once the item is done: the next thing that waits for the person, else near the row. */
+  private after(id: string): void {
+    if (this.disposed || !this.host.visible()) return
+    const next = this.sections?.nextWaiting(id)
+    if (next !== undefined && this.sections?.focusRow(next)) return
+    if (!this.sections?.focusRow(id)) this.host.focusPane()
+  }
+
+  private async submit(f: Field): Promise<void> {
+    if (this.busy.has(f.id)) return
+    const { client, issue } = this.host
+    const text = f.input.value.trim()
+    const stay = (msg: string): void => { this.notes.set(f.id, msg); this.touch(f.id); this.sections?.relayout(); if (this.host.visible()) f.input.focus() }
+    if (f.kind === 'a') {
+      const r = await this.run(f.id, () => client.resolve(issue, f.id, text || undefined))
+      if (r === undefined) return
+      this.close(f.key, false)
+      this.after(f.id)
+    } else if (f.kind === 'r') {
+      if (text === '') { stay('Escreva o que falta ou está errado: sem isso quem entregou não sabe o que refazer.'); return }
+      const r = await this.run(f.id, () => client.returnDeliverable(issue, f.id, text))
+      if (r === undefined) return
+      this.close(f.key, false)
+      this.after(f.id)
+    } else if (f.kind === 'e') {
+      if (text === '') { stay('O texto não pode ficar vazio. Para tirar a tarefa, use Remover no menu dela.'); return }
+      if (text === f.base) { this.close(f.key, true); return }
+      const r = await this.run(f.id, () => client.editYours(issue, f.id, text))
+      if (r === undefined) return
+      this.close(f.key, true)
+    } else {
+      if (text === '') { this.close(f.key, true); return }
+      const r = await this.run('', () => client.addYours(issue, text))
+      if (r === undefined) { const n = this.notes.get(''); if (n) { this.notes.delete(''); stay(n) } return }
+      f.input.value = ''
+      if (this.host.visible()) f.input.focus()
+    }
+  }
+
+  private async approve(id: string): Promise<void> {
+    const r = await this.run(id, () => this.host.client.approve(this.host.issue, [id]))
+    if (r !== undefined) this.after(id)
+  }
+
+  private async mark(id: string): Promise<void> {
+    const y = this.host.doc()?.yours.find((x) => x.id === id)
+    if (!y) return
+    await this.run(id, () => this.host.client.markYours(this.host.issue, id, !y.done))
+  }
+
+  private async removeYours(id: string): Promise<void> {
+    const r = await this.run(id, () => this.host.client.removeYours(this.host.issue, id))
+    if (r === undefined) return
+    this.close(`e:${id}`, false)
+    this.after(id)
+  }
+
+  /** A field found no item anymore (someone removed it): its text goes to the header's line, to copy. */
+  sync(doc: IssueDocument): void {
+    if (this.fields.size === 0 && this.notes.size === 0) return
+    const there = (kind: Kind, id: string): boolean =>
+      kind === 'n' || (kind === 'a' ? doc.questions.some((q) => q.id === id) : kind === 'r' ? doc.deliverables.some((d) => d.id === id) : doc.yours.some((y) => y.id === id))
+    for (const f of [...this.fields.values()]) {
+      if (there(f.kind, f.id)) continue
+      const text = f.input.value
+      this.fields.delete(f.key)
+      f.el.remove()
+      this.sections?.relayout()
+      if (text.trim() !== '' && text !== f.base) this.host.headNote(`O item ${f.id} saiu da issue enquanto você escrevia. O seu texto: ${quoted(text)}. Copie-o se quiser.`)
+    }
+    for (const id of [...this.notes.keys()]) if (id !== '' && ![...doc.questions, ...doc.deliverables, ...doc.yours].some((x) => x.id === id)) this.notes.delete(id)
+  }
+
+  // ---- menus -------------------------------------------------------------------------------------
+
+  /** The same acts as the row's, valid in the item's state now, and the link. Nothing else. */
+  itemMenu(id: string, at: { x: number; y: number }): void {
+    const doc = this.host.doc()
+    if (!doc) return
+    const rows: ActMenuRow[] = []
+    const busy = this.busy.has(id)
+    const q: Question | undefined = id[0] === 'q' ? doc.questions.find((x) => x.id === id) : undefined
+    const d: Deliverable | undefined = id[0] === 'd' ? doc.deliverables.find((x) => x.id === id) : undefined
+    const y: Yours | undefined = id[0] === 'y' ? doc.yours.find((x) => x.id === id) : undefined
+    if (q?.state === 'open') rows.push({ id: 'issues.resolve', icon: 'check', label: 'Resolver', run: () => { this.open('a', id) }, disabled: busy })
+    if (d?.state === 'delivered') {
+      rows.push({ id: 'issues.approve', icon: 'check', label: 'Aprovar', run: () => { void this.approve(id) }, disabled: busy })
+      rows.push({ id: 'issues.return', icon: 'arrow-u-up-left', label: 'Devolver…', run: () => { this.open('r', id) }, disabled: busy })
+    }
+    if (y) {
+      rows.push({ id: 'issues.mark', icon: 'check', label: y.done ? 'Desmarcar' : 'Marcar como feita', run: () => { void this.mark(id) }, disabled: busy })
+      rows.push({ id: 'issues.edit', icon: 'pencil-simple', label: 'Editar', run: () => { this.open('e', id) }, disabled: busy })
+      rows.push({ id: 'issues.remove', icon: 'trash', label: 'Remover', run: () => { void this.removeYours(id) }, danger: true, disabled: busy })
+    }
+    if (rows.length > 0) rows.push('sep')
+    rows.push({ id: 'issues.copy-link', icon: 'link', label: 'Copiar link', run: () => { this.host.copyLink(id) } })
+    this.host.menu(at.x, at.y, rows)
+  }
+
+  // ---- the issue's own acts ----------------------------------------------------------------------
+
+  /** The ⋯ menu of the header and the tab's menu: the same rows. */
+  issueRows(): ActMenuRow[] {
+    const doc = this.host.doc()
+    const rows: ActMenuRow[] = []
+    if (doc) {
+      const closed = doc.summary.closedAt !== undefined
+      rows.push(
+        { id: 'issues.rename', icon: 'pencil-simple', label: 'Renomear…', run: () => { void this.rename() } },
+        { id: 'issues.owner', icon: 'user-plus', label: 'Dono…', run: () => { void this.choose('owner') } },
+        { id: 'issues.to', icon: 'arrow-right', label: 'Para quem…', run: () => { void this.choose('to') } },
+        { id: 'issues.tags', icon: 'tag', label: 'Etiquetas…', run: () => { void this.tags() } },
+      )
+      if (!closed) rows.push('sep', { id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })
+      rows.push('sep')
+    }
+    rows.push({ id: 'issues.copy-link', icon: 'link', label: 'Copiar link', run: () => { this.host.copyLink(undefined) } })
+    if (doc) {
+      rows.push({ id: 'issues.activity', icon: 'clock-counter-clockwise', label: 'Atividade', run: () => { this.host.openActivity() } }, 'sep')
+      rows.push(doc.summary.closedAt !== undefined
+        ? { id: 'issues.reopen', icon: 'arrow-counter-clockwise', label: 'Reabrir a issue', run: () => { void this.reopen() }, disabled: this.running('reopen') }
+        : { id: 'issues.close', icon: 'check', label: 'Fechar a issue', run: () => { void this.closeIssue() }, disabled: this.running('close') })
+    }
+    return rows
+  }
+
+  openIssueMenu(at: { x: number; y: number }): void { this.host.menu(at.x, at.y, this.issueRows()) }
+
+  /** One request of the issue itself: the same guard and the same kind of refusal, in the header's line. */
+  private async issueAct<T>(name: string, fn: () => Promise<T>): Promise<T | undefined> {
+    const key = `i:${name}`
+    if (this.busy.has(key) || this.disposed) return undefined
+    this.busy.add(key)
+    this.host.headNote(undefined)
+    this.host.changed()
+    try {
+      return await fn()
+    } catch (e) {
+      if (!this.disposed) this.host.headNote(e instanceof Error ? e.message : String(e))
+      return undefined
+    } finally {
+      this.busy.delete(key)
+      if (!this.disposed) this.host.changed()
+    }
+  }
+
+  async rename(): Promise<void> {
+    const title = this.host.doc()?.summary.title ?? ''
+    const next = await this.host.pick<string>({
+      title: 'Renomear a issue', placeholder: title || 'Novo título', emptyText: 'Digite o novo título.', items: [],
+      create: (q) => { const t = q.trim(); return t === '' || t === title ? undefined : { value: t, label: `Renomear para ${quoted(t)}`, icon: 'pencil-simple' } },
+    })
+    if (next === undefined || this.disposed) return
+    await this.issueAct('rename', () => this.host.client.rename(this.host.issue, next))
+  }
+
+  async choose(which: 'owner' | 'to'): Promise<void> {
+    const s = this.host.doc()?.summary
+    const current = which === 'owner' ? s?.owner : s?.to
+    const agents = this.host.agents()
+    const known = new Set(agents.map((a) => a.id))
+    const items = [
+      ...(which === 'to' ? [{ value: USER, label: 'Você', ...(current === USER ? { detail: 'atual' } : {}) }] : []),
+      ...agents.map((a) => ({ value: a.id, label: a.name, engine: a.kind, letter: a.name.charAt(0).toUpperCase() || '?', ...(current === a.id ? { detail: 'atual' } : {}) })),
+      // The agent the issue names may have no pane now: it stays in the list, so the person sees who it is.
+      ...(current && current !== USER && !known.has(current) ? [{ value: current, label: nameOf(current, which === 'owner' ? s?.ownerName : s?.toName), detail: 'atual' }] : []),
+    ]
+    const chosen = await this.host.pick<string>({
+      title: which === 'owner' ? 'Dono da issue: quem dirige' : 'Para quem: quem recebe e dá o aval',
+      placeholder: 'Escolha um agente', emptyText: 'Nenhum agente aberto. Abra um agente e tente de novo.', items,
+    })
+    if (chosen === undefined || this.disposed || chosen === current) return
+    await this.issueAct(which, () => (which === 'owner' ? this.host.client.setOwner(this.host.issue, chosen) : this.host.client.setTo(this.host.issue, chosen)))
+  }
+
+  async tags(): Promise<void> {
+    const tags = this.host.doc()?.summary.tags ?? []
+    type Move = { add: string } | { drop: string }
+    const picked = await this.host.pick<Move>({
+      title: 'Etiquetas da issue', placeholder: 'Digite uma etiqueta nova, ou escolha uma para tirar', emptyText: 'Sem etiquetas. Digite uma para adicionar.',
+      items: tags.map((t) => ({ value: { drop: t } as Move, label: `Tirar ${quoted(t)}`, icon: 'tag' })),
+      create: (q) => { const t = q.trim(); return t === '' || tags.includes(t) ? undefined : { value: { add: t } as Move, label: `Adicionar ${quoted(t)}`, icon: 'tag' } },
+    })
+    if (picked === undefined || this.disposed) return
+    const next = 'add' in picked ? [...tags, picked.add] : tags.filter((t) => t !== picked.drop)
+    await this.issueAct('tags', () => this.host.client.setTags(this.host.issue, next))
+  }
+
+  async closeIssue(): Promise<void> {
+    const r: CloseResult | undefined = await this.issueAct('close', () => this.host.client.close(this.host.issue))
+    if (!r) return
+    const open = [
+      r.open.questions.length > 0 ? plural(r.open.questions.length, 'pergunta', 'perguntas') : '',
+      r.open.plan.length > 0 ? plural(r.open.plan.length, 'item do plano', 'itens do plano') : '',
+      r.open.deliverables.length > 0 ? plural(r.open.deliverables.length, 'entrega', 'entregas') : '',
+    ].filter(Boolean)
+    this.host.say(open.length > 0 ? `Issue fechada. Ficou em aberto: ${open.join(', ')}.` : 'Issue fechada.')
+  }
+
+  async reopen(): Promise<void> {
+    const r = await this.issueAct('reopen', () => this.host.client.reopen(this.host.issue))
+    if (r) this.host.say('Issue reaberta.')
+  }
+}

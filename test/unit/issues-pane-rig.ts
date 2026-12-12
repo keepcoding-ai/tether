@@ -17,6 +17,12 @@ export class FNode {
   readonly listeners = new Map<string, Set<Fn>>()
   private classes: string[] = []
   hidden = false
+  value = ''
+  checked = false
+  disabled = false
+  readOnly = false
+  placeholder = ''
+  rows = 0
   tabIndex = -1
   title = ''
   type = ''
@@ -37,6 +43,7 @@ export class FNode {
 
   get childNodes(): FNode[] { return [...this.nodes] }
   get children(): FNode[] { return this.nodes.filter((n) => !n.isText) }
+  get nextSibling(): FNode | null { const at = this.parent?.nodes.indexOf(this) ?? -1; return at < 0 ? null : this.parent!.nodes[at + 1] ?? null }
   get firstElementChild(): FNode | null { return this.children[0] ?? null }
   get textContent(): string { return this.isText ? this.data : this.nodes.map((n) => n.textContent).join('') }
   set textContent(v: string) { for (const n of [...this.nodes]) n.remove(); if (v !== '') this.append(v) }
@@ -77,6 +84,8 @@ export class FNode {
   /** How many listeners of each type sit on this node. */
   get listening(): Record<string, number> { return Object.fromEntries([...this.listeners].filter(([, s]) => s.size > 0).map(([t, s]) => [t, s.size])) }
   focus(): void { doc.activeElement = this }
+  select(): void {}
+  getBoundingClientRect(): { left: number; top: number; bottom: number; height: number } { return { left: 0, top: 0, bottom: 20, height: 20 } }
   scrollIntoView(o: { block: string }): void { this.scrolled.push(o) }
   fire(type: string, init: object = {}): Ev {
     const ev: Ev = { type, target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true }, ...init }
