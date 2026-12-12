@@ -15,7 +15,8 @@ import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-r
 import type { PlanFolds } from './plan-rows.ts'
 import type { PlanViewOptions } from './plan-view.ts'
 import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
-import { deskWord, headerOf, layoutOf, nameOf, propsOf, whenText, type HeaderPart } from './view-rules.ts'
+import { issueUrl } from '../rules.ts'
+import { deskWord, headerOf, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart } from './view-rules.ts'
 
 /** The app's markdown for reading, in a frame (description.ts). */
 export interface MarkdownReader { element: HTMLElement; set(text: string): void; dispose(): void }
@@ -25,7 +26,7 @@ export interface IssueBar { element: HTMLElement; dispose(): void }
 
 /** What the tab asks of the app. */
 export interface IssueHost {
-  client: Pick<IssuesClient, 'open' | 'activity'> & ActsClient
+  client: Pick<IssuesClient, 'open' | 'activity' | 'seePause'> & ActsClient
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
   /** Copies the link of the issue (or of one item) and says so. */
@@ -99,6 +100,8 @@ export class IssuePane {
   private folds: SectionFolds = {}
   private planFolds: PlanFolds = {}
   private noticeSig = ''
+  /** The `at` of the agent's pause the person was last told to have seen (once per pause, never again while it stands). */
+  private seenAt: string | undefined
   /** The channel whose change the header hears, and the listening. */
   private watched: string | undefined
   private watching: IDisposable | undefined
@@ -118,6 +121,7 @@ export class IssuePane {
   private readonly title = make('h1', 'is-t')
   private readonly sign = make('button', 'is-dsc')
   private readonly props = make('div', 'is-props')
+  private readonly pnote = make('p', 'is-pnote')
   private readonly line = make('div', 'is-line')
   private readonly strip = make('div', 'is-strip')
   private readonly desc = make('div', 'is-desc')
@@ -154,7 +158,8 @@ export class IssuePane {
     this.anote.hidden = true
     this.anote.setAttribute('role', 'status')
     this.actv.hidden = true
-    this.head.append(titleRow, this.line, this.props, this.anote, this.strip)
+    this.pnote.hidden = true
+    this.head.append(titleRow, this.line, this.props, this.pnote, this.anote, this.strip)
     this.notice.setAttribute('role', 'status')
     this.miss.setAttribute('role', 'status')
     this.miss.hidden = true
@@ -288,6 +293,7 @@ export class IssuePane {
     if (visible === this.visible || this.disposed) return
     this.visible = visible
     if (visible && this.stale) this.flush()
+    else if (visible) this.ackPause(this.drawn)
     this.sections?.setVisible(visible)
     if (visible) this.acts?.setVisible(true)
     if (visible && this.asked !== undefined && this.drawn !== undefined) { const item = this.asked; this.show(item) }
@@ -325,6 +331,7 @@ export class IssuePane {
       this.drawnSummary = doc.summary
       this.acts?.sync(doc)
     }
+    this.ackPause(doc)
     if (this.asked !== undefined && this.visible) this.show(this.asked)
   }
 
@@ -382,6 +389,15 @@ export class IssuePane {
         bar.push(e)
       } else if (p.key === 'tags' && p.value.kind === 'tags') for (const tag of p.value.tags) bar.push(make('span', 'is-pr is-tag', tag))
     }
+    const paused = s.pause ? pauseView(s.pause, now) : undefined
+    if (paused) {
+      const e = make('span', 'is-pr is-pause', paused.text)
+      e.dataset.pause = paused.kind
+      e.title = paused.tip
+      bar.push(e)
+      if (paused.canReturn) { const b = make('span', 'is-pr is-back', 'pode voltar'); b.title = 'o que a pausa esperava já aconteceu: retome quando quiser'; bar.push(b) }
+    }
+    this.paintPauseNote(s)
     const opened = props.find((x) => x.key === 'openedBy')
     const when = make('span', 'is-pr is-when', `alterada ${whenText(s.updated, now)}`)
     when.title = `aberta ${whenText(s.created, now)}${opened?.value.kind === 'agent' ? ` por ${opened.value.name}` : ''}`
@@ -393,6 +409,31 @@ export class IssuePane {
     this.head.classList.toggle('light', head.light)
     this.watchChannel(s.channel)
     this.watchDesk(s.desk)
+  }
+
+  /** "volta quando <issue> fechar; a partir de …; <frase>": the issue as a link (its title), the rest as words. Nothing when the pause says nothing of it. */
+  private paintPauseNote(s: Summary): void {
+    const back = s.pause?.back
+    if (!back || (back.issue === undefined && back.date === undefined && back.phrase === undefined)) { this.pnote.hidden = true; this.pnote.replaceChildren(); return }
+    const out: (Node | string)[] = ['volta ']
+    const sep = (): void => { if (out.length > 1) out.push('; ') }
+    if (back.issue !== undefined) { out.push('quando ', this.host.linkify(issueUrl(back.issue)), ' fechar') }
+    if (back.date !== undefined) { sep(); out.push(`a partir de ${back.date.slice(0, 10)}`) }
+    if (back.phrase !== undefined) { sep(); out.push(back.phrase) }
+    this.pnote.replaceChildren(...out)
+    this.pnote.hidden = false
+  }
+
+  /** The person has the issue open and an agent's pause waits for her: she is told it is seen, once per pause. */
+  private ackPause(doc: IssueDocument | undefined): void {
+    const s = doc?.summary
+    if (!s || !this.visible || this.disposed || waitingPause(s) === undefined || this.seenAt === s.pause!.at) return
+    const at = s.pause!.at
+    this.seenAt = at
+    this.host.client.seePause(this.issueId).catch((e: unknown) => {
+      if (this.seenAt === at) this.seenAt = undefined
+      if (!this.disposed) this.paintHeadNote(e instanceof Error ? e.message : String(e))
+    })
   }
 
   /** Hears the desks only while the issue is in one: a rename or a removal changes the bar's word, and only then is the header redone. */

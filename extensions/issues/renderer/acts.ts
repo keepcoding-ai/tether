@@ -15,7 +15,8 @@ import type { PickSpec } from '../../../app/renderer/ext-api.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 import { USER } from '../rules.ts'
 import { channelNameFor, channelRowIds, discussIn, quoteOf, type ChannelInfo, type DiscussFeed } from './channel-rules.ts'
-import type { Deliverable, IssueDocument, Question, Yours } from '../schema.ts'
+import type { Deliverable, IssueDocument, PauseKind, Question, Summary, Yours } from '../schema.ts'
+import { askPause } from './pause-flow.ts'
 import type { CloseResult, IssuesClient } from './client.ts'
 import type { RowActs, SectionsPort } from './sections.ts'
 import { nameOf, plural, type EmptyView, type RowView } from './view-rules.ts'
@@ -24,7 +25,7 @@ import { nameOf, plural, type EmptyView, type RowView } from './view-rules.ts'
 export type ActMenuRow = 'sep' | { id: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean }
 
 /** The requests of the person's gestures (the client's own methods). */
-export type ActsClient = Pick<IssuesClient, 'resolve' | 'approve' | 'returnDeliverable' | 'markYours' | 'addYours' | 'editYours' | 'removeYours' | 'rename' | 'setOwner' | 'setDescription' | 'setTo' | 'setTags' | 'setChannel' | 'setDesk' | 'close' | 'reopen'>
+export type ActsClient = Pick<IssuesClient, 'resolve' | 'approve' | 'returnDeliverable' | 'markYours' | 'addYours' | 'editYours' | 'removeYours' | 'rename' | 'setOwner' | 'setDescription' | 'setTo' | 'setTags' | 'setChannel' | 'setDesk' | 'close' | 'reopen' | 'list' | 'suspend' | 'hibernate' | 'resume'>
 
 /** The channels, as the issue's acts use them: the directory, the creation of one and the way to take a quote to one. */
 export interface ActsChannels extends DiscussFeed {
@@ -684,6 +685,7 @@ export class Acts implements RowActs {
         { id: 'issues.tags', icon: 'tag', label: 'Etiquetas…', run: () => { void this.tags() } },
         ...this.channelRows(doc.summary.channel !== undefined),
         ...this.deskRows(doc.summary.desk !== undefined),
+        ...this.pauseRows(doc.summary),
       )
       if (!closed) rows.push('sep', { id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })
       rows.push('sep')
@@ -716,6 +718,34 @@ export class Acts implements RowActs {
     const rows: ActMenuRow[] = [{ id: 'issues.desk-move', icon: 'squares-four', label: 'Levar para uma mesa…', run: () => { void this.moveToDesk() }, disabled: busy }]
     if (inDesk) rows.push({ id: 'issues.desk-out', icon: 'sign-out', label: 'Tirar da mesa', run: () => { void this.takeOutOfDesk() }, disabled: busy })
     return rows
+  }
+
+  /** The rows about the pause: to suspend or hibernate (not the one it already is), and to resume only while paused. A closed issue has none. */
+  private pauseRows(s: Summary): ActMenuRow[] {
+    if (s.closedAt !== undefined) return []
+    const busy = this.running('pause')
+    const rows: ActMenuRow[] = []
+    if (s.pause?.kind !== 'suspended') rows.push({ id: 'issues.suspend', icon: 'pause', label: 'Suspender…', run: () => { void this.pause('suspended') }, disabled: busy })
+    if (s.pause?.kind !== 'hibernated') rows.push({ id: 'issues.hibernate', icon: 'moon', label: 'Hibernar…', run: () => { void this.pause('hibernated') }, disabled: busy })
+    if (s.pause) rows.push({ id: 'issues.resume', icon: 'play', label: 'Retomar', run: () => { void this.resume() }, disabled: busy })
+    return rows
+  }
+
+  /** Asks why and when it may come back (both optional), then pauses. Leaving any step pauses nothing. */
+  async pause(kind: PauseKind): Promise<void> {
+    const doc = this.host.doc()
+    if (!doc || this.disposed) return
+    const asked = await askPause({
+      pick: (spec) => this.host.pick(spec),
+      issues: async () => (await this.host.client.list({ limit: 50 })).issues.filter((i) => i.id !== this.host.issue).map((i) => ({ id: i.id, label: i.title, detail: `#${i.number}` })),
+    }, kind, doc.summary.title)
+    if (asked === undefined || this.disposed) return
+    await this.issueAct('pause', () => (kind === 'suspended' ? this.host.client.suspend(this.host.issue, asked) : this.host.client.hibernate(this.host.issue, asked)))
+  }
+
+  async resume(): Promise<void> {
+    const r = await this.issueAct('pause', () => this.host.client.resume(this.host.issue))
+    if (r) this.host.say('Issue retomada.')
   }
 
   openIssueMenu(at: { x: number; y: number }): void { this.host.menu(at.x, at.y, this.issueRows()) }

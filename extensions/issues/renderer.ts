@@ -165,6 +165,8 @@ export function activate(ui: TetherUi): Disposable[] {
       create: (q) => { const t = q.trim(); return t === '' ? undefined : { value: t, label: `Criar issue: "${t}"`, icon: 'flag' } },
     }),
     reveal: (issue) => { const id = issuePaneId(issue); if (!ui.panes.find(id)) return false; ui.panes.reveal(id); return true },
+    pickIssue: (title, rows) => host.pick<string>({ title, placeholder: 'Escolha uma issue', emptyText: 'Nenhuma issue aqui.', items: rows.map((r) => ({ value: r.id, label: r.label, detail: r.detail, icon: 'flag' })) }),
+    now: () => Date.now(),
   }, (id) => client.summary(id)?.title))
 
   return [
