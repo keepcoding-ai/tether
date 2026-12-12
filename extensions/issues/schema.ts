@@ -159,6 +159,8 @@ export const IndexEntry = Summary.extend({
   hashes: z.object({ issue: z.string(), items: z.string() }).optional(),
 })
 export const IndexFile = z.object({ version: z.literal(1), nextNumber: z.number().int().min(1), issues: z.array(IndexEntry) })
+/** closed.json: the closed issues' entries, kept out of memory; read only when a list asks for closed issues. */
+export const ClosedFile = z.object({ version: z.literal(1), issues: z.array(IndexEntry) })
 
 /**
  * A changed item, whole. A plan item also says the sibling it comes after (`prev`; absent: the first under its parent). They
@@ -312,6 +314,7 @@ export type PlanCounts = z.infer<typeof PlanCounts>
 export type Summary = z.infer<typeof Summary>
 export type IndexEntry = z.infer<typeof IndexEntry>
 export type IndexFile = z.infer<typeof IndexFile>
+export type ClosedFile = z.infer<typeof ClosedFile>
 export type ChangedItem = z.infer<typeof ChangedItem>
 export type IssueEvent = z.infer<typeof IssueEvent>
 export type IssueDocument = z.infer<typeof IssueDocument>
