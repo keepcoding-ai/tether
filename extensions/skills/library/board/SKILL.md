@@ -2,7 +2,7 @@
 name: board
 extension: boards
 description: >-
-  Como fazer e mostrar um quadro (kanban) das issues do tether: um recorte salvo (nome, filtro, jeito de olhar) que a pessoa abre na tela, numa guia ou numa prancheta. Use quando a pessoa pedir 'um quadro', 'um kanban', 'um board', 'quadro de tarefas', 'quadro das issues desta mesa', 'mostra as issues num quadro', ou pedir para mudar ou abrir um quadro que já existe. Não faça quadro por conta própria, e não use para guardar tarefas: quem guarda é a issue.
+  Como fazer e mostrar um quadro (kanban) das issues do tether: um recorte salvo (nome, filtro, jeito de olhar) que a pessoa abre na tela, numa guia ou numa prancheta. Use quando a pessoa pedir 'um quadro', 'um kanban', 'um board', 'quadro de tarefas', 'quadro das issues desta mesa', 'mostra as issues num quadro', ou pedir para mudar ou abrir um quadro que já existe. Um agente pode fazer um quadro por conta própria quando isso ajuda o trabalho dele, depois de ver se já existe um que serve; não use para guardar tarefas: quem guarda é a issue.
 ---
 
 # board
@@ -15,7 +15,7 @@ São as `boards_*` do servidor `tether` (em Claude Code, `mcp__tether__boards_cr
 
 ## Quando fazer um quadro
 
-Só quando a pessoa pedir. Antes, veja se já existe um que serve:
+Quando a pessoa pedir, ou quando ajudar o seu próprio trabalho. Antes, veja com `boards_list` se já existe um que serve:
 
 ```
 boards_list {}                       # id, nome, jeito de olhar e o filtro em uma linha
@@ -41,13 +41,13 @@ boards_set {"board": "b_ab12cd3", "name": "Em andamento", "view": "list", "group
 As ferramentas não abrem painel. Quem abre é o link, pela CLI do tether; `boards_create` e `boards_read` respondem o link do quadro:
 
 ```
-node "$TETHER_CLI" focus tether://board/b_ab12cd3 --pad desk      # na prancheta da mesa
-node "$TETHER_CLI" focus tether://board/b_ab12cd3 --pad panel     # na prancheta deste painel
-node "$TETHER_CLI" focus tether://board/b_ab12cd3 --pad global    # na prancheta global
-node "$TETHER_CLI" focus tether://board/b_ab12cd3                 # numa guia
+node "$TETHER_CLI" focus tether://board/b_ab12cd3 --pad desk --front      # na prancheta da mesa
+node "$TETHER_CLI" focus tether://board/b_ab12cd3 --pad panel --front     # na prancheta deste painel
+node "$TETHER_CLI" focus tether://board/b_ab12cd3 --pad global --front    # na prancheta global
+node "$TETHER_CLI" focus tether://board/b_ab12cd3 --front                 # numa guia
 ```
 
-Sem `--front` ele abre em segundo plano, com um aviso; com `--front` vem para a frente. No PowerShell, `$env:TETHER_CLI`.
+Quando a pessoa pede um quadro, mostrá-lo é o pedido: abra com `--front`, que o traz para a frente. Um quadro que o agente faz por conta própria abre sem `--front`: entra na prancheta e a guia avisa, em segundo plano. No PowerShell, `$env:TETHER_CLI`.
 
 ## Exemplo
 
@@ -60,7 +60,7 @@ boards_create {"name": "Tarefas da mesa"}
 Leia o link na resposta e abra:
 
 ```
-node "$TETHER_CLI" focus tether://board/<id> --pad desk
+node "$TETHER_CLI" focus tether://board/<id> --pad desk --front
 ```
 
 Na prancheta de mesa o quadro já segue a mesa do lugar; diga à pessoa o que o quadro mostra (a resposta traz o filtro em uma frase) e que o corte por mesa nas issues chega quando a issue tiver mesa.

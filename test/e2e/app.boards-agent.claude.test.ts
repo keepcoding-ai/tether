@@ -131,6 +131,8 @@ test('board with a real agent: "cria um quadro de tarefas para esta mesa na pran
     }
     assert.ok(made.length > 0, `the agent made a board; its screen:\n${await screenOf()}`)
     assert.ok(pane, `a board pane sits in the desk pad of the agent's desk (${deskOfAgent}); pads: ${JSON.stringify(await page.evaluate(() => window.__tether.padFrames()))}`)
+    const deskPad = (await page.evaluate(() => window.__tether.padFrames())).find(f => f.desk === deskOfAgent && f.panes.includes(pane!))
+    assert.ok(deskPad?.shown, `the person asked, so the desk pad is brought to the front (--front); pads: ${JSON.stringify(await page.evaluate(() => window.__tether.padFrames()))}`)
     assert.ok(made.some(b => pane === `board:${b.id}`), `the pane is one of the boards the agent made (${pane}; boards ${made.map(b => b.id).join(', ')})`)
     assert.ok(!(await page.evaluate(() => window.__tether.panelIds())).some(p => p.startsWith('board:')), 'not a tab')
     const st = await stateOf()
