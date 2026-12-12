@@ -105,6 +105,20 @@ describe('suspend and hibernate: one issue', () => {
     await again.ctx.store.dispose()
   })
 
+  test('a suspended issue is still suspended after a restart on the same home, and resumes', async () => {
+    const b = await bench()
+    await b.open('Em pausa')
+    await ops.pauseIssues(b.ctx, GUGA, 'suspended', { issue: 1, reason: 'espera o contrato' })
+    await b.ctx.store.dispose()
+    const again = await bench(b.home)
+    const got = await again.ctx.store.get((await ops.resolveIssue(again.ctx, 1)).id)
+    assert.deepEqual([got.issue.pause?.kind, got.issue.pause?.reason], ['suspended', 'espera o contrato'], 'still suspended after the restart')
+    const back = await ops.resumeIssues(again.ctx, GUGA, { issue: 1 })
+    assert.equal(back.took, 1, 'it resumes')
+    assert.equal((await again.ctx.store.get((await ops.resolveIssue(again.ctx, 1)).id)).issue.pause, undefined, 'no pause after the resume')
+    await again.ctx.store.dispose()
+  })
+
   test('a closed issue is not paused, and a bad date says how to write it', async () => {
     const { ctx, open } = await bench()
     await open('Um'); await open('Dois')
