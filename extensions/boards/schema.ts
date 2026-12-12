@@ -117,6 +117,8 @@ export const ARGS = {
   hands: z.object({ id: Id, hands: Hands, cancel: z.string().min(1).max(40).optional() }).strict(),
   /** What the daemon knows of delivered issues that left the cut (closed ones are not in it): title, stage, owner, what waits for the person. */
   handstate: z.object({ ids: z.array(z.string().min(1).max(200)).min(1).max(200) }).strict(),
+  /** What the person has chosen in this board's list now, and its count: the ids only while there are 20 or fewer (above that the agent asks). Sent at a change of the choice, never more. */
+  choice: z.object({ id: Id, ids: z.array(z.string().min(1).max(200)).max(20), n: z.number().int().min(0).max(100000) }).strict(),
   /** One issue, whole (its requests): read when the person opens it in the one-by-one mode, never for the list. */
   peek: z.object({ issue: z.string().min(1) }).strict(),
   /**
@@ -178,12 +180,18 @@ export function readArgs<N extends ArgsName>(name: N, raw: unknown): ArgsOf<N> {
 
 /** The id of a board as an agent says it: the id, or its `tether://board/<id>` link (the verb takes the id out of it). */
 const Ref = z.string().min(1)
+/** The board as an agent says it; left out, it is the one the person touched last on her screen. */
+const RefOrLast = Ref.optional()
 
 export const VERB_ARGS = {
   create: z.object({ name: Name, filter: FilterSchema.optional(), view: z.enum(VIEWS).optional(), desk: DeskId.optional() }).strict(),
   list: z.object({}).strict(),
-  read: z.object({ board: Ref }).strict(),
-  set: z.object({ board: Ref, name: Name.optional(), view: z.enum(VIEWS).optional(), filter: FilterSchema.optional(), group: z.enum(GROUPS).optional(), desk: z.string().max(200).optional() }).strict(),
+  read: z.object({ board: RefOrLast }).strict(),
+  set: z.object({ board: RefOrLast, name: Name.optional(), view: z.enum(VIEWS).optional(), filter: FilterSchema.optional(), group: z.enum(GROUPS).optional(), desk: z.string().max(200).optional() }).strict(),
+  /** The board's list in this order: the issues named first, in that order, the rest after, in the order they had. */
+  order: z.object({ board: RefOrLast, ids: z.array(z.string().min(1).max(200)).min(1).max(HAND_IDS_MAX) }).strict(),
+  /** The list (or the issues named, or what the person has chosen) handed to an agent, as the screen's "Entregar a…" does. */
+  hand: z.object({ board: RefOrLast, agent: z.string().min(1).max(200), ids: z.array(z.string().min(1).max(200)).min(1).max(HAND_IDS_MAX).optional(), all: z.boolean().optional() }).strict(),
 } as const
 export type VerbArgsName = keyof typeof VERB_ARGS
 export type VerbArgsOf<N extends VerbArgsName> = z.infer<(typeof VERB_ARGS)[N]>

@@ -74,7 +74,7 @@ export class BoardRequestError extends Error {
 const WHAT: Record<string, string> = {
   create: 'criar o quadro', list: 'ler a lista de quadros', read: 'ler o quadro', set: 'mudar o quadro', remove: 'apagar o quadro', folders: 'ler os projetos',
   issues: 'ler as issues do quadro', more: 'ler mais issues do quadro', watch: 'acompanhar o quadro', unwatch: 'deixar de acompanhar o quadro',
-  peek: 'ler o pedido da issue', act: 'fazer isso na issue', hand: 'entregar a lista', hands: 'mudar as entregas do quadro', handstate: 'ler as issues entregues',
+  peek: 'ler o pedido da issue', act: 'fazer isso na issue', hand: 'entregar a lista', hands: 'mudar as entregas do quadro', handstate: 'ler as issues entregues', choice: 'dizer o que está escolhido',
 }
 
 /** The daemon's refusal already names cause and what to do; the client adds what was being done. */
@@ -229,6 +229,8 @@ export class BoardsClient {
   }
   /** The board's deliveries put as given; `cancel` is the delivery whose notice is taken back if it still waits. */
   async hands(id: string, hands: Hand[], cancel?: string): Promise<void> { this.keep((await this.ask<{ board: BoardView }>('hands', { id, hands, ...(cancel ? { cancel } : {}) })).board) }
+  /** What is chosen in the list now, for the agents' "essas": one short message per change of the choice; a failure is not the person's problem. */
+  choice(id: string, ids: string[], n: number): void { this.ask('choice', { id, ids, n }).catch(() => {}) }
   /** What delivered issues that left the cut are now (read once each, for the quiet line). */
   async handState(ids: string[]): Promise<{ id: string; title: string; stage: Summary['stage']; owner?: string; withYou: number; paused: boolean }[]> {
     return (await this.ask<{ issues: { id: string; title: string; stage: Summary['stage']; owner?: string; withYou: number; paused: boolean }[] }>('handstate', { ids })).issues

@@ -192,6 +192,8 @@ export class BoardPane {
   private readonly many: ManyFlow
   /** The choice of this tab (issue ids), and where a Shift range starts. It is the tab's alone: never in the record. */
   private chosen: ReadonlySet<string> = new Set()
+  /** The choice the daemon was last told (so a verb can mean "essas"): told at a change of the choice, never at a repaint. */
+  private toldChoice: ReadonlySet<string> = new Set()
   private anchor: string | undefined
   /** The chooser of a tag or of who directs, while it is open (pick-view.ts draws it). */
   private pick: PickState | undefined
@@ -318,6 +320,8 @@ export class BoardPane {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.chosen = new Set()
+    this.tellChoice()
     for (const s of this.subs) s.dispose()
     this.flow.dispose()
     this.many.dispose()
@@ -1096,12 +1100,22 @@ export class BoardPane {
   /** The list went away (another way of looking): what only made sense in it goes too. */
   private resetMany(): void {
     this.chosen = new Set()
+    this.tellChoice()
     this.anchor = undefined
     this.closePick(false)
     this.sure = undefined
     this.tidy = undefined
     this.tidyShut.clear()
     this.altFocus = undefined
+  }
+
+  /** Tells the daemon what is chosen when (and only when) it differs from what it was last told: the count, and the ids in the order of the list while they are few. */
+  private tellChoice(): void {
+    const now = this.chosen, was = this.toldChoice
+    if (now === was || (now.size === was.size && [...now].every((x) => was.has(x)))) return
+    this.toldChoice = now
+    const shown = now.size > 0 && now.size <= 20 ? (this.listV?.shownIds().filter((x) => now.has(x)) ?? []) : []
+    this.host.client.choice(this.boardId, now.size > 0 && now.size <= 20 ? (shown.length > 0 ? shown : [...now]) : [], now.size)
   }
 
   /** The summaries of these ids, those the board holds (in the order given). */
@@ -1115,6 +1129,7 @@ export class BoardPane {
     if (anchor !== undefined) this.anchor = anchor
     if (next.size === 0) this.anchor = undefined
     this.chosen = next
+    this.tellChoice()
     if (next.size > 0 && (this.flow.cur || this.flow.pass.on)) this.stopFlow()
     this.listV?.setChosen(next)
     this.paintBatchBar()
@@ -1145,6 +1160,7 @@ export class BoardPane {
       const known = new Set(this.feed.data.all().map((s) => s.id))
       this.chosen = keepKnown(this.chosen, (id) => known.has(id))
       if (this.chosen.size === 0) this.anchor = undefined
+      this.tellChoice()
     }
     lv.setChosen(this.chosen)
     this.paintBatchBar()

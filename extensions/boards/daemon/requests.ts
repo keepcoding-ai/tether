@@ -10,7 +10,7 @@ import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import { stagesOf } from '../filter-rules.ts'
 import { BoardError, PER_DEFAULT, readArgs } from '../schema.ts'
 import { firstPage, foldersOf, pageAfter } from './listing.ts'
-import { actOnIssue, createBoard, handOver, handState, setHands, listBoards, mustBoard as must, peekIssue, readBoardRecord, removeBoard, setBoard, type BoardsCtx } from './ops.ts'
+import { actOnIssue, createBoard, setChoice, handOver, handState, setHands, listBoards, mustBoard as must, peekIssue, readBoardRecord, removeBoard, setBoard, type BoardsCtx } from './ops.ts'
 
 export type { BoardsCtx }
 
@@ -50,7 +50,12 @@ export const BOARD_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
   ['hand', async (c, a) => handOver(c, a)],
   ['hands', async (c, a) => setHands(c, a)],
   ['handstate', async (c, a) => handState(c, a)],
+  // What she has chosen now: said at a change of the choice only; the verbs read it as "essas".
+  ['choice', (c, a, r) => setChoice(c, a, r.conn)],
 ]
+
+/** The requests that name a board and are a gesture of the person's on it: the one touched last is the one a verb means when it names none. */
+const TOUCHING = new Set(['watch', 'set', 'hand', 'hands', 'choice'])
 
 /** Registers the requests; each waits for `ready` (the records open once tetherd owns its pipe). */
 export function registerBoardRequests(api: Pick<TetherDaemon, 'requests'>, ready: Promise<BoardsCtx>): IDisposable[] {
@@ -61,7 +66,10 @@ export function registerBoardRequests(api: Pick<TetherDaemon, 'requests'>, ready
     person(rctx)
     const c = await ready
     try {
-      return await fn(c, args ?? {}, rctx)
+      const out = await fn(c, args ?? {}, rctx)
+      const id = TOUCHING.has(name) ? (args as { id?: unknown } | null | undefined)?.id : undefined
+      if (typeof id === 'string') c.focus?.touch(id)
+      return out
     } catch (e) {
       const code = (e as { code?: unknown } | null)?.code
       if (e instanceof DoorError || typeof code !== 'string') throw e

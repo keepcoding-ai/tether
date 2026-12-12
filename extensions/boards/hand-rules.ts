@@ -114,6 +114,17 @@ export function noticeOf(board: string, items: readonly HandItem[]): string {
   return [`Lista “${clip(board)}” entregue a você: ${plural(items.length, 'issue', 'issues')}, nesta ordem.`, ...shown, ...(more > 0 ? [`e mais ${more}`] : [])].join('\n')
 }
 
+/** The notice the agent gets when the order of his delivered list changed: the new order only, and what he has in hand stays. */
+export function orderNoticeOf(board: string, items: readonly HandItem[]): string {
+  const clip = (t: string): string => (t.length > 100 ? `${t.slice(0, 99)}…` : t)
+  const shown = items.slice(0, NOTICE_LINES).map((x, i) => `${i + 1}. #${x.number} ${clip(x.title.replace(/\s+/g, ' ').trim())}`)
+  const more = items.length - shown.length
+  return [`Lista “${clip(board)}”: a ordem mudou. Nova ordem, sem interromper o que você já tem em mãos:`, ...shown, ...(more > 0 ? [`e mais ${more}`] : [])].join('\n')
+}
+
+/** The two debounce seconds: the agent is told this long after the last move of the order. */
+export const ORDER_NOTICE_MS = 2000
+
 // ---- what the quiet line says of it ----------------------------------------------------------------------
 
 /** The open issues of the cut that no delivery knows: they came after the hand-over. In the order of the cut. */
