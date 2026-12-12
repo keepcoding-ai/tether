@@ -2,6 +2,8 @@
 // the screen can share one source of truth. Nothing in the data holds an absolute path (the later sync needs that).
 import type { ChecklistCount } from './checklist-rules.ts'
 import type { CodeRef } from './code-rules.ts'
+import { base36, defaultRandom, isSafeId, oneLine, SAFE_ID_RE } from '../../app/shared/records/ids.ts'
+import { numberedName, REMOVED_DIR, safeAttachmentName } from '../../app/shared/records/names.ts'
 import type { Scalar } from '../../app/shared/records/frontmatter.ts'
 
 export const USER = 'user'
@@ -25,6 +27,7 @@ export const isStatus = (v: unknown): v is Status => typeof v === 'string' && (S
 export const statusOrder = (s: Status): number => STATUSES.indexOf(s)
 
 export type { Scalar }
+export { base36, defaultRandom, isSafeId, numberedName, oneLine, REMOVED_DIR, safeAttachmentName, SAFE_ID_RE }
 
 export interface Effort {
   id: string
@@ -133,26 +136,8 @@ export class EffortError extends Error {
   }
 }
 
-/** A folder name the store accepts as an effort id (no separators, no dots: it is joined into a path). */
-export const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
-export const isSafeId = (v: unknown): v is string => typeof v === 'string' && SAFE_ID_RE.test(v)
-
-const BASE36 = '0123456789abcdefghijklmnopqrstuvwxyz'
-/** `len` base36 characters from `random()` chunks (any base36 text; asked again until long enough). */
-export function base36(random: () => string, len: number): string {
-  let out = ''
-  for (let i = 0; out.length < len && i < 64; i++) out += random().toLowerCase().replace(/[^0-9a-z]/g, '')
-  if (out.length < len) throw new Error('random source gave no base36 text')
-  return out.slice(0, len)
-}
 export const newEffortId = (random: () => string): string => `e_${base36(random, 7)}`
 export const newLabelId = (random: () => string): string => `l_${base36(random, 6)}`
-/** A fresh base36 chunk from Math.random: ids are names, never secrets. */
-export const defaultRandom = (): string => Array.from({ length: 8 }, () => BASE36[Math.floor(Math.random() * 36)]).join('')
-
-/** A one-line field: any run of whitespace (newlines included) becomes one space. */
-export const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
-
 export const HEX_RE = /^#[0-9a-fA-F]{6}$/
 export const isColor = (v: unknown): v is string => typeof v === 'string' && HEX_RE.test(v)
 
@@ -179,20 +164,6 @@ export function contrastWarning(fg: string, bg: string): string | undefined {
   return `Contraste ${r.toFixed(1).replace('.', ',')}:1, abaixo de 4,5:1: o texto da etiqueta pode ficar difícil de ler.`
 }
 
-export const REMOVED_DIR = '.removed'
-/** A file name safe to put inside the attachments folder: no separators, no control characters, not hidden, not empty. */
-export function safeAttachmentName(name: string): string | undefined {
-  // eslint-disable-next-line no-control-regex
-  const base = name.replace(/\\/g, '/').split('/').pop()!.replace(/[\x00-\x1f<>:"|?*]/g, '_').trim().replace(/[. ]+$/, '')
-  if (base === '' || base.startsWith('.')) return undefined
-  return base.slice(0, 200)
-}
-/** `x.png` -> `x (2).png` for n >= 2; n = 1 is the name itself. */
-export function numberedName(name: string, n: number): string {
-  if (n <= 1) return name
-  const dot = name.lastIndexOf('.')
-  return dot > 0 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`
-}
 
 /**
  * What only the screen's view of a summary adds: the effort's channel is being made right now (known only to this run of the
