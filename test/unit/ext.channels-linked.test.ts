@@ -157,6 +157,36 @@ describe('channels: the linked gestures (a channel tied to another extension\'s 
     assert.deepEqual(await ch.linked.say('c_none', { body: 'oi', to: A, by: USER }), { ok: false, error: 'unknown-channel' })
   })
 
+  test('system.say: the tether speaks in any open channel (desk included), to a member alone or only in the record; non-member, blank, unknown and closed are refused', async () => {
+    const quiet = await ch.system.say(obra, { body: 'só no registro', by: USER })
+    assert.ok(quiet.ok, JSON.stringify(quiet))
+    assert.deepEqual(quiet.line.from, { id: 'tether', name: 'tether', role: 'system' })
+    assert.equal(quiet.line.kind, 'message')
+    assert.equal(quiet.line.to, undefined)
+    assert.equal(quiet.receipt, undefined)
+    assert.equal(lastLine(obra).body, 'só no registro')
+
+    const toA = await ch.system.say(obra, { body: 'para a dona', to: A, by: USER })
+    assert.ok(toA.ok && toA.receipt !== undefined, JSON.stringify(toA))
+    assert.equal(toA.line.to?.length, 1)
+
+    assert.deepEqual(await ch.system.say(obra, { body: 'oi', to: C, by: USER }), { ok: false, error: 'not-member' })
+    assert.deepEqual(await ch.system.say(obra, { body: ' ', by: USER }), { ok: false, error: 'bad-request' })
+    assert.deepEqual(await ch.system.say('c_none', { body: 'oi', by: USER }), { ok: false, error: 'unknown-channel' })
+
+    const desk = await ch.desk.open('system-desk', { name: 'mesa-system-desk', title: 'Mesa', owner: A, panes: [] })
+    assert.ok(desk.ok, JSON.stringify(desk))
+    const inDesk = await ch.system.say(desk.channel.id, { body: 'na mesa', to: A, by: USER })
+    assert.ok(inDesk.ok && inDesk.receipt !== undefined, JSON.stringify(inDesk))
+    assert.equal(lastLine(desk.channel.id).body, 'na mesa')
+
+    const made = await ch.linked.open(B, { name: 'sera-fechado', title: 'Será fechado', by: B })
+    assert.ok(made.ok)
+    const shut = await ch.close(USER, made.channel.id)
+    assert.ok(shut.ok, JSON.stringify(shut))
+    assert.deepEqual(await ch.system.say(made.channel.id, { body: 'oi', to: B, by: USER }), { ok: false, error: 'closed' })
+  })
+
   test('a desk channel is not a linked one; an unknown channel is refused', async () => {
     const desk = await ch.desk.open('linked-desk', { name: 'mesa-linked-desk', title: 'Mesa', owner: A, panes: [] })
     assert.ok(desk.ok, JSON.stringify(desk))

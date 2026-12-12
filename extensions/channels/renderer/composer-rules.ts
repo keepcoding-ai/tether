@@ -92,3 +92,13 @@ export function completeSlash(text: string, name: string): { text: string; caret
   const head = `/${name} `
   return { text: head + rest, caret: head.length }
 }
+
+/**
+ * The delivery of one speech: `hold` (the delayed send) is asked first and holding never makes the box busy, so the next Enter is
+ * accepted at once; only the send to the daemon is busy (`setBusy` true, then false even when it throws; the error goes on to the caller).
+ */
+export async function holdOrSend(setBusy: (busy: boolean) => void, hold: () => boolean, send: () => Promise<void>): Promise<'held' | 'sent'> {
+  if (hold()) return 'held'
+  setBusy(true)
+  try { await send(); return 'sent' } finally { setBusy(false) }
+}

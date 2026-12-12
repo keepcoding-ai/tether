@@ -1,0 +1,238 @@
+// `issue#N` and the issue or item links in a channel's speech, as a quote with live state (renderer/quote-rules.ts, speech-quote.ts).
+// Fakes only: the fake DOM of the issue tab's tests, a client that counts its readings, an environment where the test says what is in
+// view and what left the page. What is proven: what is read and when (per issue, only in view, again on the issue's event), what is
+// drawn, the not-found case and the click's act. The real IntersectionObserver is proven only in the app.
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { doc as fakeDoc, FNode } from './issues-pane-rig.ts'
+import { findIssueTokens, quoteRef, quoteView } from '../../extensions/issues/renderer/quote-rules.ts'
+import { MOST_QUOTED, SpeechQuotes, type QuoteClient, type QuoteEnv } from '../../extensions/issues/renderer/speech-quote.ts'
+import type { IssueDocument, PlanItem, Summary } from '../../extensions/issues/schema.ts'
+
+const at = '2026-12-12T10:00:00.000Z'
+const common = { why: undefined, at, by: 'a1', byName: 'ana', updated: at }
+const summary = (o: Partial<Summary> = {}): Summary => ({
+  id: 'i_abc1234', number: 12, title: 'Ligar a faixa ao canal', stage: 'doing', to: 'user', toName: 'Você', openedBy: 'user', openedByName: 'Você', tags: [],
+  created: at, updated: at, withYou: 0, questions: 0, delivered: 0, approved: 0, deliverables: 0, counts: { planned: 0, doing: 0, blocked: 0, done: 0, parked: 0 }, ...o,
+})
+const leaf = (id: string, text: string, state: PlanItem['state'], parent?: string): PlanItem => ({ id, text, state, ...(parent ? { parent } : {}), ...common } as PlanItem)
+const docOf = (o: Partial<IssueDocument> = {}): IssueDocument => ({
+  summary: summary(), description: '', rev: 1, questions: [], yours: [], deliverables: [],
+  plan: [leaf('p1', 'Marco um', 'planned'), leaf('p2', 'Escrever o teste', 'doing', 'p1')], ...o,
+})
+
+class Rig {
+  reads: Array<string | number> = []
+  docs = new Map<string | number, IssueDocument>()
+  failWith: { code: string } | undefined
+  seenListeners = new Set<(id: string, s: Summary | undefined) => void>()
+  opened: Array<[string, string | undefined]> = []
+  view = new Map<FNode, (v: boolean) => void>()
+  gone = new Set<FNode>()
+  watching = 0
+  client: QuoteClient = {
+    read: async (ref) => {
+      this.reads.push(ref)
+      if (this.failWith) throw Object.assign(new Error('falhou'), this.failWith)
+      const d = this.docs.get(ref)
+      if (!d) throw Object.assign(new Error(`issue ${ref} não existe`), { code: 'no-issue' })
+      return d
+    },
+    onSeen: (l) => { this.seenListeners.add(l); return { dispose: () => { this.seenListeners.delete(l) } } },
+  }
+  env: QuoteEnv = {
+    make: (tag) => fakeDoc.createElement(tag) as unknown as HTMLElement,
+    watch: (el, cb) => { this.view.set(el as unknown as FNode, cb); this.watching++; return { dispose: () => { this.view.delete(el as unknown as FNode); this.watching-- } } },
+    live: (el) => !this.gone.has(el as unknown as FNode),
+  }
+  quotes = new SpeechQuotes(this.client, this.env, { open: (i, item) => { this.opened.push([i, item]) } })
+  slot(token: string): FNode {
+    const s = fakeDoc.createElement('span')
+    assert.equal(this.quotes.draw(token, s as unknown as HTMLElement), true, `${token} é de issue`)
+    return s
+  }
+  see(s: FNode, visible = true): void { this.view.get(s)!(visible) }
+  event(id: string, s?: Summary): void { for (const l of [...this.seenListeners]) l(id, s) }
+}
+const tick = (): Promise<void> => new Promise((r) => setImmediate(r))
+const text = (n: FNode): string => n.textContent
+
+describe('the token and the link', () => {
+  test('finds issue#N as a whole word only', () => {
+    const t = 'veja issue#12, xissue#3 e issue#7x, issue#0 e (issue#45).'
+    assert.deepEqual(findIssueTokens(t).map((r) => t.slice(r.start, r.end)), ['issue#12', 'issue#0', 'issue#45'])
+    assert.deepEqual(findIssueTokens('sem nada'), [])
+  })
+
+  test('reads a number, a link with an item and a link without; refuses what is not an issue', () => {
+    assert.deepEqual(quoteRef('issue#12'), { key: '#12', ref: 12, fromLink: false })
+    assert.equal(quoteRef('issue#0'), undefined)
+    assert.deepEqual(quoteRef('tether://issue/i_abc1234?item=p3'), { key: 'i_abc1234', ref: 'i_abc1234', item: 'p3', fromLink: true })
+    assert.deepEqual(quoteRef('tether://issue/i_abc1234'), { key: 'i_abc1234', ref: 'i_abc1234', fromLink: true })
+    assert.equal(quoteRef('tether://issue/xyz'), undefined, 'not an issue id')
+    assert.equal(quoteRef('tether://issue/i_abc1234?item=zz'), undefined, 'not an item id')
+    assert.equal(quoteRef('https://example.com/issue#12'), undefined)
+    assert.equal(quoteRef('tether://tab/x'), undefined)
+  })
+
+  test('the words: the issue says title and stage; an item says its text and state (a group by its leaves)', () => {
+    const d = docOf({ questions: [{ id: 'q1', text: 'Qual canal?', state: 'open', ...common } as never], yours: [{ id: 'y1', text: 'Conferir', done: true, ...common } as never] })
+    assert.deepEqual(quoteView(d), { head: '#12', text: 'Ligar a faixa ao canal', state: 'doing', tip: 'Ligar a faixa ao canal' })
+    assert.deepEqual(quoteView(d, 'p2'), { head: '#12 · p2', text: 'Escrever o teste', state: 'doing', tip: 'Escrever o teste' })
+    assert.equal(quoteView(d, 'p1')?.state, 'doing', 'the milestone shows what its leaf does')
+    assert.equal(quoteView(d, 'q1')?.state, 'aberta')
+    assert.equal(quoteView(d, 'y1')?.state, 'feito')
+    assert.equal(quoteView(d, 'p9'), undefined)
+  })
+})
+
+describe('the live quote', () => {
+  test('nothing is read until the quote is in view; two quotes of one issue share one reading', async () => {
+    const r = new Rig()
+    r.docs.set(12, docOf())
+    const a = r.slot('issue#12'), b = r.slot('issue#12')
+    assert.equal(text(a), 'issue#12', 'a plain token first')
+    await tick()
+    assert.deepEqual(r.reads, [], 'out of view: no reading')
+    r.see(a); r.see(b)
+    await tick()
+    assert.deepEqual(r.reads, [12], 'one reading for both')
+    assert.match(text(a), /#12.*Ligar a faixa ao canal.*doing/)
+    assert.equal(text(a), text(b))
+  })
+
+  test('an event drops the reading: the quote in view reads again and shows the new state; the one out of view pays when it returns', async () => {
+    const r = new Rig()
+    r.docs.set(12, docOf())
+    const shown = r.slot('issue#12'), away = r.slot('issue#12')
+    r.see(shown); r.see(away); await tick()
+    r.see(away, false)
+    r.docs.set(12, docOf({ summary: summary({ stage: 'presenting', title: 'Faixa ligada' }) }))
+    r.event('i_abc1234', summary({ stage: 'presenting' }))
+    await tick()
+    assert.deepEqual(r.reads, [12, 12], 'one new reading, for the one in view')
+    assert.match(text(shown), /Faixa ligada.*presenting/)
+    assert.match(text(away), /Ligar a faixa ao canal.*doing/, 'out of view it keeps what it had')
+    r.see(away)
+    await tick()
+    assert.deepEqual(r.reads, [12, 12], 'back in view: the cache answers, no third reading')
+    assert.match(text(away), /Faixa ligada.*presenting/)
+  })
+
+  test('an event of another issue costs nothing, and none is heard while no quote is alive', async () => {
+    const r = new Rig()
+    assert.equal(r.quotes.listening, false)
+    r.docs.set(12, docOf())
+    const a = r.slot('issue#12')
+    assert.equal(r.quotes.listening, true)
+    r.see(a); await tick()
+    r.event('i_other99', summary({ id: 'i_other99', number: 3 }))
+    await tick()
+    assert.deepEqual(r.reads, [12])
+    r.gone.add(a); r.see(a, false)
+    assert.equal(r.quotes.alive, 0, 'a slot that left the page is let go')
+    assert.equal(r.quotes.listening, false, 'and the last one gives the events back')
+    assert.equal(r.watching, 0)
+  })
+
+  test('an item link shows the item text and state, and follows the item when it changes', async () => {
+    const r = new Rig()
+    r.docs.set('i_abc1234', docOf())
+    const a = r.slot('tether://issue/i_abc1234?item=p2')
+    r.see(a); await tick()
+    assert.match(text(a), /#12 · p2.*Escrever o teste.*doing/)
+    r.docs.set('i_abc1234', docOf({ plan: [leaf('p1', 'Marco um', 'planned'), leaf('p2', 'Escrever o teste', 'done', 'p1')] }))
+    r.event('i_abc1234', summary())
+    await tick()
+    assert.match(text(a), /Escrever o teste.*done/)
+  })
+
+  test('an event during a reading asks for another, so the answer is not older than the event', async () => {
+    const r = new Rig()
+    r.docs.set(12, docOf())
+    const a = r.slot('issue#12')
+    r.see(a)
+    r.event('i_abc1234', summary()) // the reading is out and the id is not known yet: any event of the issue may be the one
+    r.event('i_abc1234', summary({ number: 12 }))
+    await tick(); await tick()
+    assert.equal(r.reads.length, 2)
+    assert.match(text(a), /Ligar a faixa/)
+  })
+
+  test('the cache is bounded', async () => {
+    const r = new Rig()
+    for (let n = 1; n <= MOST_QUOTED + 5; n++) { r.docs.set(n, docOf({ summary: summary({ id: `i_x${n}`, number: n }) })); const s = r.slot(`issue#${n}`); r.see(s); await tick() }
+    assert.ok(r.quotes.cached <= MOST_QUOTED, `${r.quotes.cached} kept`)
+  })
+})
+
+describe('not found and failures', () => {
+  test('an issue that does not exist stays a plain token with a quiet mark; a link keeps being a link', async () => {
+    const r = new Rig()
+    const n = r.slot('issue#99'), l = r.slot('tether://issue/i_zzzzzzz')
+    r.see(n); r.see(l); await tick()
+    assert.equal(text(n), 'issue#99 não encontrada')
+    assert.equal(n.dataset.state, 'missing')
+    assert.equal(n.querySelectorAll('button').length, 0, 'a number names no issue: nothing to open')
+    assert.equal(text(l), 'tether://issue/i_zzzzzzz não encontrada')
+    assert.equal(l.querySelectorAll('button').length, 1)
+  })
+
+  test('an item the issue does not hold is the same mark', async () => {
+    const r = new Rig()
+    r.docs.set('i_abc1234', docOf())
+    const a = r.slot('tether://issue/i_abc1234?item=p9')
+    r.see(a); await tick()
+    assert.match(text(a), /não encontrada$/)
+  })
+
+  test('the issue born later: its event turns the mark into a quote', async () => {
+    const r = new Rig()
+    const a = r.slot('issue#12')
+    r.see(a); await tick()
+    assert.match(text(a), /não encontrada/)
+    r.docs.set(12, docOf())
+    r.event('i_abc1234', summary())
+    await tick()
+    assert.match(text(a), /Ligar a faixa.*doing/)
+  })
+
+  test('a failure that is not "does not exist" (offline) shows the plain token with no mark, keeps nothing and asks again when seen again', async () => {
+    const r = new Rig()
+    r.docs.set(12, docOf())
+    r.failWith = { code: 'offline' }
+    const a = r.slot('issue#12')
+    r.see(a); await tick()
+    assert.equal(text(a), 'issue#12')
+    assert.equal(r.quotes.cached, 0)
+    r.failWith = undefined
+    r.see(a, false); r.see(a); await tick()
+    assert.deepEqual(r.reads, [12, 12])
+    assert.match(text(a), /Ligar a faixa/)
+  })
+
+  test('draw leaves what is not an issue to the channel', () => {
+    const r = new Rig()
+    assert.equal(r.quotes.draw('https://example.com', fakeDoc.createElement('span') as unknown as HTMLElement), false)
+    assert.equal(r.quotes.alive, 0)
+  })
+})
+
+describe('the click', () => {
+  const click = (n: FNode): void => { n.querySelector('button')!.fire('click', { stopPropagation: () => {} }) }
+
+  test('an item quote opens the issue at the item; an issue quote opens it without one', async () => {
+    const r = new Rig()
+    r.docs.set(12, docOf()); r.docs.set('i_abc1234', docOf())
+    const issue = r.slot('issue#12'), item = r.slot('tether://issue/i_abc1234?item=p2')
+    r.see(issue); r.see(item); await tick()
+    click(issue); click(item)
+    assert.deepEqual(r.opened, [['i_abc1234', undefined], ['i_abc1234', 'p2']])
+  })
+
+  test('before the reading a link already opens (the tab knows the way to the item)', () => {
+    const r = new Rig()
+    click(r.slot('tether://issue/i_abc1234?item=p2'))
+    assert.deepEqual(r.opened, [['i_abc1234', 'p2']])
+  })
+})

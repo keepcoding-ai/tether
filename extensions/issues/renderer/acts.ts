@@ -14,6 +14,7 @@
 import type { PickSpec } from '../../../app/renderer/ext-api.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 import { USER } from '../rules.ts'
+import { channelNameFor, channelRowIds, discussIn, quoteOf, type ChannelInfo, type DiscussFeed } from './channel-rules.ts'
 import type { Deliverable, IssueDocument, Question, Yours } from '../schema.ts'
 import type { CloseResult, IssuesClient } from './client.ts'
 import type { RowActs, SectionsPort } from './sections.ts'
@@ -23,10 +24,19 @@ import { nameOf, plural, type EmptyView, type RowView } from './view-rules.ts'
 export type ActMenuRow = 'sep' | { id: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean }
 
 /** The requests of the person's gestures (the client's own methods). */
-export type ActsClient = Pick<IssuesClient, 'resolve' | 'approve' | 'returnDeliverable' | 'markYours' | 'addYours' | 'editYours' | 'removeYours' | 'rename' | 'setOwner' | 'setDescription' | 'setTo' | 'setTags' | 'close' | 'reopen'>
+export type ActsClient = Pick<IssuesClient, 'resolve' | 'approve' | 'returnDeliverable' | 'markYours' | 'addYours' | 'editYours' | 'removeYours' | 'rename' | 'setOwner' | 'setDescription' | 'setTo' | 'setTags' | 'setChannel' | 'close' | 'reopen'>
+
+/** The channels, as the issue's acts use them: the directory, the creation of one and the way to take a quote to one. */
+export interface ActsChannels extends DiscussFeed {
+  /** The channels the app knows, open and closed. */
+  list(): readonly ChannelInfo[]
+  /** Creates a channel with this name: its id, or the refusal in plain words. */
+  create(name: string): Promise<{ ok: true; id: string } | { refusal: string }>
+}
 
 /** What the gestures ask of the tab and of the app. */
 export interface ActsHost {
+  channels: ActsChannels
   issue: string
   client: ActsClient
   /** The document as it is now. */
@@ -665,6 +675,7 @@ export class Acts implements RowActs {
         { id: 'issues.owner', icon: 'user-plus', label: 'Dono…', run: () => { void this.choose('owner') } },
         { id: 'issues.to', icon: 'arrow-right', label: 'Para quem…', run: () => { void this.choose('to') } },
         { id: 'issues.tags', icon: 'tag', label: 'Etiquetas…', run: () => { void this.tags() } },
+        ...this.channelRows(doc.summary.channel !== undefined),
       )
       if (!closed) rows.push('sep', { id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })
       rows.push('sep')
@@ -677,6 +688,18 @@ export class Acts implements RowActs {
         : { id: 'issues.close', icon: 'check', label: 'Fechar a issue', run: () => { void this.closeIssue() }, disabled: this.running('close') })
     }
     return rows
+  }
+
+  /** The rows about the channel: tied, to swap or untie; not tied, to tie or create one (made from the issue's title). */
+  private channelRows(linked: boolean): ActMenuRow[] {
+    const busy = this.running('channel')
+    const by: Record<string, ActMenuRow> = {
+      'issues.channel-link': { id: 'issues.channel-link', icon: 'chats-circle', label: 'Ligar a um canal…', run: () => { void this.linkChannel() }, disabled: busy },
+      'issues.channel-create': { id: 'issues.channel-create', icon: 'plus', label: 'Criar canal', run: () => { void this.createChannel() }, disabled: busy },
+      'issues.channel-swap': { id: 'issues.channel-swap', icon: 'arrows-left-right', label: 'Trocar de canal…', run: () => { void this.linkChannel() }, disabled: busy },
+      'issues.channel-unlink': { id: 'issues.channel-unlink', icon: 'link-break', label: 'Desligar do canal', run: () => { void this.unlinkChannel() }, disabled: busy },
+    }
+    return channelRowIds(linked).map((id) => by[id]!)
   }
 
   openIssueMenu(at: { x: number; y: number }): void { this.host.menu(at.x, at.y, this.issueRows()) }
@@ -732,6 +755,51 @@ export class Acts implements RowActs {
       title: which === 'owner' ? 'Dono da issue: quem dirige' : 'Para quem: quem recebe e dá o aval',
       placeholder: 'Escolha um agente', emptyText: 'Nenhum agente aberto. Abra um agente e tente de novo.', items,
     })
+  }
+
+  /** The open channels in the picker (the daemon refuses a closed one); the one the issue is in says so. The pick is tied, moving the issue. */
+  async linkChannel(): Promise<void> {
+    const current = this.host.doc()?.summary.channel
+    const items = this.host.channels.list().filter((c) => !c.closed || c.id === current)
+      .map((c) => ({ value: c.id, label: `#${c.name}`, icon: 'chats-circle', ...(c.id === current ? { detail: 'atual' } : {}) }))
+    const chosen = await this.host.pick<string>({
+      title: current ? 'Trocar de canal' : 'Ligar a um canal', placeholder: 'Escolha um canal',
+      emptyText: 'Nenhum canal aberto. Use "Criar canal" para abrir um para esta issue.', items,
+    })
+    if (chosen === undefined || this.disposed || chosen === current) return
+    await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, chosen))
+  }
+
+  async unlinkChannel(): Promise<void> {
+    await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, ''))
+  }
+
+  /** A channel named after the issue, and the issue tied to it. A refusal of the name (taken, invalid) stays in the header's line. */
+  async createChannel(): Promise<void> {
+    const s = this.host.doc()?.summary
+    if (!s) return
+    await this.issueAct('channel', async () => {
+      const made = await this.host.channels.create(channelNameFor(s))
+      if ('refusal' in made) throw new Error(`Não consegui criar o canal ${channelNameFor(s)}: ${made.refusal} Use "Ligar a um canal…" para escolher um que já existe.`)
+      return this.host.client.setChannel(this.host.issue, made.id)
+    })
+  }
+
+  /**
+   * "Discutir" on the issue (no `item`) or on one of its items: takes it, quoted, to the issue's channel (its tab, else the quick view).
+   * An issue with no channel has nobody to discuss with: the act is the one that ties it to one.
+   */
+  async discuss(item?: string): Promise<void> {
+    const doc = this.host.doc()
+    if (!doc || this.disposed) return
+    const channel = doc.summary.channel
+    if (channel === undefined) { await this.linkChannel(); return }
+    const quote = quoteOf(doc, item)
+    if (!quote) { this.host.say(`O item ${item} não está mais nesta issue; não há o que citar no canal.`); return }
+    if (!discussIn(this.host.channels, channel, quote)) {
+      const room = this.host.channels.list().find((c) => c.id === channel)
+      this.host.say(`Não consegui abrir o canal ${room ? `#${room.name}` : channel}: ele pode estar fechado ou sem ninguém que ouça. Reabra o canal, ou ligue a issue a outro com "Trocar de canal…".`)
+    }
   }
 
   async tags(): Promise<void> {

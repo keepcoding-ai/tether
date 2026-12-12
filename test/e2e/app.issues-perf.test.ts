@@ -4,7 +4,12 @@
 //   a. the extension off;
 //   b. on (settings.json {extensions:{enabled:['issues']}}), no issue; its list (the `+` tab with `!`) is open on the desk in view;
 //   c. on, with SEED_OPEN open and SEED_CLOSED closed issues seeded BEFORE the launch, through the store's own write path
-//      (openIssuesStore over fsIo: create, then closeIssue through actOnIssue, then dispose writes the index); one issue's tab is open.
+//      (openIssuesStore over fsIo: create, then closeIssue through actOnIssue, then dispose writes the index); one issue's tab is open;
+//   d. as c, and LINKED_OPEN of the open issues tied to channels (the channel request of the issues extension, after the launch):
+//      CHANNELS_COMMON common channels plus the desk channel of the desk in view (born by the real gesture "Dar a mesa a um agente…");
+//      the desk channel's tab and the busiest common channel's tab are open on the desk in view, each showing its strip.
+//      e and f split d: e has the channels and the desk owner but no link; f has the links but no channel tab open.
+//      ISSUES_PERF_ONLY=<scenario names, comma separated> runs just those scenarios (to try a change; the table and the file then hold only it).
 // Every scenario has 6 desks and 200 agent panes. What is measured, per scenario:
 //   1. memory after settling: the app's processes (main = Browser, renderer = Tab, GPU, the rest) and tetherd, private and working set;
 //   2. window response: median and p95 of TAB_SWITCHES tab switches (pointerdown to the second frame after the tab is active) and
@@ -41,6 +46,7 @@ type Hooks = {
   newTab(): void
   empties(): { id: string }[]
   empty(id: string): { scope: string } | undefined
+  ext: { channels: { run(id: string, arg?: unknown): void } }
 }
 declare const window: {
   __tether: Hooks
@@ -66,6 +72,8 @@ const SEED_CLOSED = 400
 const TAB_SWITCHES = 20
 const SETTLE_MS = 4000
 const QUIET_MS = 10_000
+const LINKED_OPEN = 20
+const CHANNELS_COMMON = 4
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 const frames = (page: Page): Promise<void> => page.evaluate(() => new Promise<void>(r => { window.requestAnimationFrame(() => { window.requestAnimationFrame(() => r()) }) }))
@@ -98,17 +106,21 @@ const TIMERS_SCRIPT = `(() => {
   };
 })()`
 
-interface Scenario { name: string; enabled: boolean; seed: boolean }
+interface Scenario { name: string; enabled: boolean; seed: boolean; channels?: { link: boolean; tabs: boolean } }
 const SCENARIOS: Scenario[] = [
   { name: 'a-off', enabled: false, seed: false },
   { name: 'b-on-empty', enabled: true, seed: false },
   { name: 'c-on-450', enabled: true, seed: true },
+  { name: 'd-on-450-channels', enabled: true, seed: true, channels: { link: true, tabs: true } },
+  // Separation of d: e = the same channels and desk owner, no link; f = the same links, no channel tab open.
+  { name: 'e-on-450-chan-nolink', enabled: true, seed: true, channels: { link: false, tabs: true } },
+  { name: 'f-on-450-link-nochan-tabs', enabled: true, seed: true, channels: { link: true, tabs: false } },
 ]
 
 interface Mem { privateMB: number; workingSetMB: number }
 interface Result {
   scenario: string
-  built: { desks: number; panes: number; issueOpen: boolean; seededOpen: number; seededClosed: number }
+  built: { desks: number; panes: number; issueOpen: boolean; seededOpen: number; seededClosed: number; linked: number; channelTabs: number; stripsShown: number; perChannel: Record<string, number> }
   memory: { main: Mem; renderer: Mem; gpu: Mem; otherApp: Mem; appTotal: Mem; tetherd: Mem }
   response: { tabSwitchMs: { n: number; median: number; p95: number; all: number[] }; deskSwitchMs: number }
   timers: {
@@ -157,6 +169,51 @@ const addMem = (a: Mem, b: Mem): Mem => ({ privateMB: r1(a.privateMB + b.private
 async function perfLabels(page: Page): Promise<Record<string, number>> {
   const labels = await page.evaluate(async () => (await window.tether.request({ t: 'perf' })).perf?.labels ?? {})
   return Object.fromEntries(Object.entries(labels).map(([k, v]) => [k, v.n]))
+}
+
+/**
+ * Scenario d: five channels (CHANNELS_COMMON common ones and the desk channel of the desk in view), LINKED_OPEN open issues tied to
+ * them through the extension's own `channel` request, then the tab of the desk channel and of the busiest common one opened on the
+ * desk in view. Issue numbers 1..SEED_CLOSED are the closed ones (seeded first), so the open ones are SEED_CLOSED+1..SEED_CLOSED+open.
+ */
+async function linkIssuesToChannels(page: Page, app: ElectronApplication, name: string, deskId: string, ownerPane: string, open: number, mode: { link: boolean; tabs: boolean }): Promise<{ linked: number; channelTabs: number; stripsShown: number; perChannel: Record<string, number> }> {
+  const ask = async <T>(ext: string, req: string, args: unknown): Promise<T> => {
+    const r = await page.evaluate(([e, n, a]) => window.tether.request({ t: 'ext-request', ext: e, name: n, args: a }), [ext, req, args] as const) as { result?: T; error?: unknown }
+    if (r?.result === undefined) throw new Error(`[${name}] request ${ext}.${req} ${JSON.stringify(args)} answered no result: ${JSON.stringify(r).slice(0, 300)}; check that the extension is on and the home is the test's`)
+    return r.result
+  }
+  // The desk channel is born when a desk gets an owner. The gesture's own write (for-agents, gestures.ts `give`: object-set of the
+  // desk's `owner`) with a pane of the desk as the owner: the picker lists only live agents and none runs here (start:false).
+  await page.evaluate(([ext, desk, owner]) => window.tether.request({ t: 'object-set', ext, kind: 'desk', objectId: desk, key: 'owner', value: { owner, since: new Date().toISOString(), givenBy: 'user' } }), ['for-agents', deskId, ownerPane] as const)
+  const deskChannel = `desk_${deskId}`
+  const end = Date.now() + 30_000
+  for (;;) {
+    const list = await ask<{ channels: { id: string }[] }>('channels', 'list', {})
+    if (list.channels.some(c => c.id === deskChannel)) break
+    if (Date.now() > end) throw new Error(`[${name}] the desk channel ${deskChannel} was not born in 30 s after giving the desk; channels now: ${JSON.stringify(list.channels.map(c => c.id))}; the gesture or the for-agents extension may be off`)
+    await sleep(200)
+  }
+  const common: string[] = []
+  for (let i = 1; i <= CHANNELS_COMMON; i++) common.push((await ask<{ channel: { id: string } }>('channels', 'create', { name: `sala-medida-${i}` })).channel.id)
+  // 20 open issues over 5 channels: the first 8 to common[0] (the busiest, "+7"), 5 to the desk channel, the rest 3, 2, 2 to the other commons.
+  const targets: string[] = [...Array(8).fill(common[0]), ...Array(5).fill(deskChannel), ...Array(3).fill(common[1]), ...Array(2).fill(common[2]), ...Array(2).fill(common[3])]
+  assert.equal(targets.length, LINKED_OPEN, `[${name}] the link plan should cover ${LINKED_OPEN} issues`)
+  const perChannel: Record<string, number> = {}
+  for (let i = 0; i < (mode.link ? LINKED_OPEN : 0); i++) {
+    const number = SEED_CLOSED + 1 + i
+    assert.ok(number <= SEED_CLOSED + open, `[${name}] issue ${number} should be one of the ${open} open ones`)
+    await ask('issues', 'channel', { issue: number, channel: targets[i] })
+    perChannel[targets[i]!] = (perChannel[targets[i]!] ?? 0) + 1
+  }
+  let stripsShown = 0
+  for (const id of mode.tabs ? [deskChannel, common[0]!] : []) {
+    await page.evaluate(([i]) => window.__tether.ext.channels.run('channels.open', { channel: i }), [id] as const)
+    await page.waitForSelector(`.ch-pane[data-channel="${id}"]${mode.link ? ' .ch-strip' : ''}`, { timeout: 20_000 }).catch(e => { throw new Error(`[${name}] the channel ${id} pane${mode.link ? ' with its strip' : ''} did not show in 20 s (${String(e).slice(0, 120)}); linked per channel ${JSON.stringify(perChannel)}`) })
+    if (mode.link) stripsShown++
+  }
+  const panels = await page.evaluate(() => window.__tether.panelIds())
+  const channelTabs = panels.filter(p => p.startsWith('channel:')).length
+  return { linked: mode.link ? LINKED_OPEN : 0, channelTabs, stripsShown, perChannel }
 }
 
 async function runScenario(sc: Scenario): Promise<Result> {
@@ -221,12 +278,18 @@ async function runScenario(sc: Scenario): Promise<Result> {
 
     // ---- the issues surface on the desk in view ----
     let issueOpen = false
+    let linked = 0, channelTabs = 0, stripsShown = 0
+    let perChannel: Record<string, number> = {}
     if (sc.enabled && sc.seed) {
       // The person follows a link tether://issue/<id> (the app's own second-instance path); the core places the tab.
       const id = seeded!.id
       await app.evaluate(({ app }, u) => { app.emit('second-instance', {}, [process.execPath, u], process.cwd()) }, `tether://issue/${id}`)
       await page.waitForFunction(i => window.__tether.panelIds().includes(`issue:${i}`), id, { timeout: 30_000 })
       issueOpen = true
+      if (sc.channels) {
+        const ch = await linkIssuesToChannels(page, app, sc.name, first, firstPanes[0]!, seeded!.open, sc.channels)
+        linked = ch.linked; channelTabs = ch.channelTabs; stripsShown = ch.stripsShown; perChannel = ch.perChannel
+      }
     } else if (sc.enabled) {
       // No issue exists: the list is the `+` tab with `!` typed (the issues scope of the chooser). It stays open as a pane of the desk.
       const before = await page.evaluate(() => window.__tether.empties().map(e => e.id))
@@ -300,7 +363,7 @@ async function runScenario(sc: Scenario): Promise<Result> {
 
     const result: Result = {
       scenario: sc.name,
-      built: { desks: DESKS, panes: n, issueOpen, seededOpen: seeded?.open ?? 0, seededClosed: seeded?.closed ?? 0 },
+      built: { desks: DESKS, panes: n, issueOpen, seededOpen: seeded?.open ?? 0, seededClosed: seeded?.closed ?? 0, linked, channelTabs, stripsShown, perChannel },
       memory,
       response: { tabSwitchMs: { n: tabMs.length, median: r1(median(tabMs)), p95: r1(p95(tabMs)), all: tabMs.map(r1) }, deskSwitchMs: r1(deskMs) },
       timers: {
@@ -316,6 +379,7 @@ async function runScenario(sc: Scenario): Promise<Result> {
     assert.equal(n, PANES, `[${sc.name}] ${PANES} agent panes should be built; ${n} were`)
     assert.equal(tabMs.length > 0, true, `[${sc.name}] at least one tab switch should be measured; no clickable tab was found`)
     if (sc.enabled) assert.equal(issueOpen, true, `[${sc.name}] the issues surface should be open`)
+    if (sc.channels) assert.deepEqual([linked, channelTabs, stripsShown], [sc.channels.link ? LINKED_OPEN : 0, sc.channels.tabs ? 2 : 0, sc.channels.tabs && sc.channels.link ? 2 : 0], `[${sc.name}] linked issues, channel tabs and strips shown`)
     if (sc.seed) assert.deepEqual([result.built.seededOpen, result.built.seededClosed], [SEED_OPEN, SEED_CLOSED], `[${sc.name}] the seeded counts`)
     return result
   } finally {
@@ -332,6 +396,7 @@ function table(results: Result[]): string {
   const col = (v: string | number): string => String(v).padStart(14)
   const rows: [string, (r: Result) => string | number][] = [
     ['desks / panes', r => `${r.built.desks}/${r.built.panes}`],
+    ['linked / ch tabs / strips', r => `${r.built.linked}/${r.built.channelTabs}/${r.built.stripsShown}`],
     ['issues open/closed', r => `${r.built.seededOpen}/${r.built.seededClosed}`],
     ['mem MB main priv/ws', r => `${r.memory.main.privateMB}/${r.memory.main.workingSetMB}`],
     ['mem MB renderer p/ws', r => `${r.memory.renderer.privateMB}/${r.memory.renderer.workingSetMB}`],
@@ -358,7 +423,7 @@ test('issues cost: memory, window response and timers at rest, extension off / o
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const results: Result[] = []
-  for (const sc of SCENARIOS) {
+  for (const sc of SCENARIOS.filter(x => !process.env.ISSUES_PERF_ONLY || process.env.ISSUES_PERF_ONLY.split(',').includes(x.name))) {
     console.log(`\n[issues-perf] scenario ${sc.name}`)
     results.push(await runScenario(sc))
   }
@@ -368,5 +433,5 @@ test('issues cost: memory, window response and timers at rest, extension off / o
   const file = join(OUT_DIR, `issues-perf-${process.env.ISSUES_PERF_LABEL || 'run'}.json`)
   writeFileSync(file, JSON.stringify({ label: process.env.ISSUES_PERF_LABEL || 'run', at: new Date().toISOString(), quietMs: QUIET_MS, results }, null, 2))
   console.log(`[issues-perf] written ${file}`)
-  assert.equal(results.length, SCENARIOS.length, 'every scenario should have been measured')
+  assert.ok(results.length > 0, 'every scenario should have been measured')
 })

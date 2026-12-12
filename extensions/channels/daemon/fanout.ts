@@ -286,6 +286,8 @@ export interface Channels {
   readonly desk: DeskGestures
   /** The gestures of a channel tied to a record of another extension (an effort's channel). */
   readonly linked: LinkedGestures
+  /** What the tether itself says in any open channel, a desk channel included. */
+  readonly system: SystemGestures
   dispose(): void
 }
 
@@ -317,6 +319,19 @@ export interface LinkedGestures {
    * 'closed'. `by` is who did the act in the record (not shown; the body names them).
    */
   say(id: ChannelId, input: { body: string; to: AgentId; by: Who }): Promise<Outcome<{ line: Line; receipt: LineReceipt }>>
+}
+
+/**
+ * What the tether says by itself in a channel, for another extension. Unlike `linked`, it works in any open channel (common or
+ * desk): the line is the tether's, and no rule of the channel is asked who may.
+ */
+export interface SystemGestures {
+  /**
+   * One line spoken by the tether itself (from `tether`, role `system`, a `message`). With `to` (a member: 'not-member') it is
+   * addressed to it and delivered to it alone; without, it is only in the channel's record. A closed channel: 'closed'.
+   * `by` is who did the act (not shown; the body names them).
+   */
+  say(id: ChannelId, input: { body: string; to?: AgentId; by: Who }): Promise<Outcome<{ line: Line; receipt?: LineReceipt }>>
 }
 
 /**
@@ -1162,12 +1177,33 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     },
   }
 
+  const system: SystemGestures = {
+    say(id, input) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        if (ch.closed) return fail('closed')
+        if (typeof input.body !== 'string' || input.body.trim() === '') return fail('bad-request')
+        const to = input.to
+        if (to !== undefined) {
+          if (!isMember(ch, to)) return fail('not-member')
+          const out = outOf(ch, to)
+          if (out) return fail(out)
+        }
+        const line = await append(ch, { kind: 'message', from: { id: 'tether', name: 'tether', role: 'system' }, body: input.body, ...(to !== undefined ? { to: [nameOf(to)] } : {}) })
+        if (to === undefined) return { ok: true as const, line }
+        return { ok: true as const, line, receipt: await deliverLine(to, ch, line) }
+      })
+    },
+  }
+
   const channels: Channels = {
     store,
     noteRead,
     nameOf,
     desk,
     linked,
+    system,
 
     async create(who, input) {
       if (who !== USER && !isAgent(who)) return fail('unknown-agent')

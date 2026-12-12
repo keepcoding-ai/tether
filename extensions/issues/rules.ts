@@ -30,6 +30,8 @@ export type IssueErrorCode =
   | 'agent-only' | 'not-to' | 'not-moderator' | 'no-agent'
   /** An agent's name that several live agents have, or none. */
   | 'ambiguous' | 'unknown-agent'
+  /** The channel an issue is tied to: none with that name or id, one that is closed, or the channels are off. */
+  | 'no-channel' | 'closed-channel' | 'channels-off'
 
 /** A refusal. The message is for whoever asked: the cause, the data it hit and what to do next. */
 export class IssueError extends Error {
@@ -115,7 +117,7 @@ export function parseIssueRef(raw: string | number): IssueRef {
 
 /** Every act the activity records. */
 export type Act =
-  | 'create' | 'owner' | 'set' | 'describe' | 'close' | 'reopen'
+  | 'create' | 'owner' | 'set' | 'describe' | 'close' | 'reopen' | 'channel'
   | 'add' | 'edit' | 'state' | 'move' | 'remove'
   | 'resolve' | 'reopen-question' | 'deliver' | 'approve' | 'return'
 
@@ -132,7 +134,7 @@ const tagsOf = (tags: readonly string[]): string[] => [...new Set(tags.map((t) =
  * the person. `person` is who the person is (her name is the daemon's to know).
  */
 export function openIssue(
-  o: { id: string; number: number; title: string; person: Who; owner?: Who; to?: Who; tags?: readonly string[] }, stamp: Stamp,
+  o: { id: string; number: number; title: string; person: Who; owner?: Who; to?: Who; tags?: readonly string[]; channel?: string }, stamp: Stamp,
 ): IssueResult {
   const owner = o.owner ?? (stamp.by === USER ? undefined : { id: stamp.by, name: stamp.byName })
   const to = o.to ?? o.person
@@ -140,6 +142,7 @@ export function openIssue(
     id: o.id, number: o.number, title: wantLine(o.title, 'title', LIMITS.title),
     ...(owner ? { owner: owner.id, ownerName: owner.name } : {}),
     to: to.id, toName: to.name, openedBy: stamp.by, openedByName: stamp.byName, tags: tagsOf(o.tags ?? []),
+    ...(o.channel ? { channel: o.channel } : {}),
     created: stamp.at, updated: stamp.at,
   }
   const entries = [entryOf(stamp, 'create', `abriu a issue ${quoted(issue.title)}`)]
@@ -172,6 +175,20 @@ export function setIssue(issue: Issue, patch: IssuePatch, stamp: Stamp): IssueRe
   }
   if (patch.description) entries.push(entryOf(stamp, 'describe', 'mudou a descrição'))
   return entries.length > 0 ? { issue: next, entries } : { issue, entries }
+}
+
+/**
+ * Ties the issue to the channel `channel` (an id), moves it, or unties it (`undefined`). `names` says the room of a channel in the
+ * words of the activity. What is already so counts as nothing: the same issue comes back, no entries.
+ */
+export function setChannel(issue: Issue, channel: string | undefined, names: (id: string) => string, stamp: Stamp): IssueResult {
+  if (channel === issue.channel) return { issue, entries: [] }
+  const { channel: _was, ...rest } = issue
+  const next: Issue = { ...rest, ...(channel ? { channel } : {}), updated: stamp.at }
+  const to = channel ? `#${names(channel)}` : ''
+  const from = issue.channel ? `#${names(issue.channel)}` : ''
+  const text = !issue.channel ? `ligou a issue ao canal ${to}` : !channel ? `desligou a issue do canal ${from}` : `trocou a issue do canal ${from} para ${to}`
+  return { issue: next, entries: [entryOf(stamp, 'channel', text)] }
 }
 
 /** Closes the issue, whatever is still open in it (`openWork` tells what). */

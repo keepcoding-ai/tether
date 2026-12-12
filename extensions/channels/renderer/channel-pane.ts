@@ -35,7 +35,7 @@ import { readHistory, rememberSent } from './own-history.ts'
 import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
 import { stillSpoke, thinkingLabel, thinkingNames } from './thinking-rules.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
-import { createDraftSaver, draftKey, parseDraft, serializeDraft, type DraftSaver } from './draft-store.ts'
+import { createDraftSaver, draftKey, parseDraft, serializeDraft, type BoxDraft, type DraftSaver } from './draft-store.ts'
 import { createSendBoard, joinBack, progressOf, secondsLeft, SEND_DELAY_TEXT, type HeldSpeech, type PendingSpeech, type SendBoard } from './send-delay.ts'
 import { createFileViews } from './files.ts'
 import type { AttachDeps } from './attach-box.ts'
@@ -55,9 +55,10 @@ import { createFindBar } from './find-bar.ts'
 import type { ExitPlan } from './find-rules.ts'
 import { filterPins, groupByDay, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, isMine, jumpBehavior, jumpPill, speechAsMarkdown, unreadBadge } from './reading-rules.ts'
-import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, type Quote } from './speech-refs.ts'
+import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, type OutsideQuote, type Quote } from './speech-refs.ts'
 import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, memberBarEntries, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry, type MemberMenuInput } from './texts.ts'
-import type { EmbeddedChannel, EmbedOptions } from './embed.ts'
+import type { ChannelStrip, EmbeddedChannel, EmbedOptions } from './embed.ts'
+import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
 import {
   agentLinkOf, applyLine, applyPage, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
   MODERATOR_ARIA, muteBar, lineAt, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
@@ -222,6 +223,8 @@ export function createChannelViews(host: ChannelHost) {
   const replies = tabs
   /** A speech of another channel asked for (an address in a speech): the view of that channel shows it once it is there. */
   let wanted: { channelId: string; seq: number } | undefined
+  /** An outside quote asked for a channel with no view yet: the view born for it puts it in its box, over the kept draft. */
+  let wantedQuote: { channelId: string; quote: OutsideQuote } | undefined
   const marks = host.marks
   const channelList = (): readonly ChannelSummary[] => host.channels()
   /** The channels a "#" can name: the open ones (a closed channel is plain text). */
@@ -382,6 +385,15 @@ export function createChannelViews(host: ChannelHost) {
     private reserveBtn: HTMLButtonElement | undefined
     /** The band of the reserved conversation in the header (hidden while none lasts); the box has its own (composer). */
     private readonly band = el('div', 'ch-reserve-band')
+    /**
+     * Another extension's strip (embed.ts `ChannelStrip`): in the header only while a provider has one for the channel, so a channel
+     * with none has the header it always had. `stripDrawn` is the key of what is drawn (strip-rules.ts): an equal strip draws nothing.
+     * A change while the view is hidden only marks `stripStale`, drawn when the view is shown again (onResize).
+     */
+    private readonly stripEl = el('div', 'ch-strip')
+    private strip: ChannelStrip | undefined
+    private stripDrawn = ''
+    private stripStale = false
     /** The choice of who hears, while open: its box and how to let go of its listener. */
     private reserveBox: { box: HTMLElement; off: () => void } | undefined
     private pinsCount: HTMLElement | undefined
@@ -639,7 +651,14 @@ export function createChannelViews(host: ChannelHost) {
       const key = draftKey(channelId)
       this.draftSaver?.flush()
       this.draftSaver = createDraftSaver({ key: () => key, read: () => this.composer.draft(), storage })
-      try { const kept = parseDraft(storage()?.getItem(key)); if (kept) this.composer.restore(kept) } catch { /* no storage: no draft to put back */ }
+      let keptDraft: BoxDraft | undefined
+      try { keptDraft = parseDraft(storage()?.getItem(key)); if (keptDraft) this.composer.restore(keptDraft) } catch { /* no storage: no draft to put back */ }
+      // An outside quote this view was born for: it joins the kept text (taking the place of a speech answered), and is kept.
+      if (tabs && wantedQuote?.channelId === channelId) {
+        this.composer.restore({ text: keptDraft?.text ?? '', quote: wantedQuote.quote })
+        wantedQuote = undefined
+        this.draftSaver?.schedule()
+      }
       this.composer.pendingChanged()
       window.addEventListener('beforeunload', this.onUnload)
       live.add(this)
@@ -744,6 +763,14 @@ export function createChannelViews(host: ChannelHost) {
       this.band.hidden = true
       this.band.setAttribute('role', 'status')
       this.head.append(this.titleBox, this.bar, this.band)
+      if (host.strip) {
+        this.subs.push(host.strip.onDidChange(channelId, () => {
+          if (this.disposed) return
+          if (this.wasVisible) this.paintStrip()
+          else this.stripStale = true
+        }))
+        this.paintStrip()
+      }
       // The pane's own bar: the quick view's card shows only the body, under its own header (peek.css [data-pane-bar]).
       this.head.dataset.paneBar = ''
       this.element.append(this.head, this.body)
@@ -966,6 +993,17 @@ export function createChannelViews(host: ChannelHost) {
 
     /** The keyboard goes to the conversation. */
     focusView(): void { this.msgs.focus() }
+    /** The keyboard in the speaking box (an outside quote just came in). */
+    focusBox(): void { this.composer.focus() }
+    /** Writes the box's draft now (another view of the channel is about to read it). */
+    flushDraft(): void { this.draftSaver?.flush() }
+
+    /** The box quotes something from outside the channel (composer `quote`); says why not when the box cannot. */
+    quoteIn(q: OutsideQuote): boolean {
+      if (!tabs || this.inert()) return false
+      if (!this.composerSlot.contains(this.composer.element) || !this.composer.quote(q)) { this.toast(REF_TEXT.replyOff); return false }
+      return true
+    }
 
     /** The members' column (taken out of a host it was given to when the embedded view goes). */
     sideElement(): HTMLElement { return this.side }
@@ -1950,6 +1988,7 @@ export function createChannelViews(host: ChannelHost) {
       const vis = this.visible()
       const shown = vis && !this.wasVisible
       this.wasVisible = vis
+      if (vis && this.stripStale) this.paintStrip()
       if (!vis) return
       if (shown && this.loaded && this.armDivider()) this.paintMsgs()
       // First time it has a size (the tab was hidden, or the pane was just rebuilt): put it where the person left it.
@@ -1965,6 +2004,71 @@ export function createChannelViews(host: ChannelHost) {
       } else if (this.stick) this.msgs.scrollTop = this.msgs.scrollHeight
       this.checkSeen()
       this.flushReveal()
+    }
+
+    // ---------- the strip of another extension ----------
+
+    /** Draws the strip as its provider has it now; nothing when what it shows is the same. */
+    private paintStrip(): void {
+      this.stripStale = false
+      let s: ChannelStrip | undefined
+      try { s = host.strip?.of(this.channelId) } catch (e) { console.error(`channel strip of ${this.channelId}: the provider failed; the header goes on without a strip`, e) }
+      this.strip = s
+      const key = stripKey(s)
+      if (key === this.stripDrawn) return
+      this.stripDrawn = key
+      if (!s) {
+        this.stripEl.replaceChildren()
+        this.stripEl.remove()
+        this.head.classList.remove('with-strip')
+        return
+      }
+      const act = (what: string, run: () => void): void => {
+        try { run() } catch (e) { console.error(`channel strip of ${this.channelId}: "${what}" failed in its provider`, e) }
+      }
+      const top = el('div', 'ch-strip-1')
+      const flag = el('span', 'ch-strip-flag')
+      flag.append(glyph('flag'), el('span', 'ch-strip-flag-t', s.flag))
+      const title = el('button', 'ch-strip-t', s.title)
+      title.type = 'button'
+      title.title = STRIP_TEXT.open(s.title)
+      title.addEventListener('click', () => { if (this.strip) act('open', this.strip.open) })
+      top.append(flag, title)
+      if (s.discuss) {
+        const d = el('button', 'ch-strip-discuss')
+        d.type = 'button'
+        d.title = STRIP_TEXT.discussTitle
+        d.append(glyph('chat-circle-dots'), el('span', '', STRIP_TEXT.discuss))
+        d.addEventListener('click', () => { const run = this.strip?.discuss; if (run) act('discuss', run) })
+        top.append(d)
+      }
+      const parts: HTMLElement[] = [top]
+      const more = stripMore(s)
+      if (s.now !== undefined || more) {
+        const line = el('div', 'ch-strip-now')
+        line.append(el('span', 'ch-strip-now-t', s.now ?? ''))
+        if (more) {
+          const plus = el('button', 'ch-strip-more', `+${more.count}`)
+          plus.type = 'button'
+          plus.title = STRIP_TEXT.others(more.count)
+          plus.setAttribute('aria-haspopup', 'menu')
+          if (more.hot) { const dot = el('span', 'ch-strip-hot'); dot.title = STRIP_TEXT.othersHot; plus.append(dot) }
+          plus.addEventListener('click', () => {
+            const cur = this.strip
+            if (!cur?.switchTo) return
+            const r = plus.getBoundingClientRect()
+            const to = cur.switchTo
+            host.menu(r.left, r.bottom, (cur.others ?? []).map(o => ({
+              id: 'channels.strip-switch', icon: 'flag', label: o.title, run: () => act('switchTo', () => to(o.id)),
+            })), plus)
+          })
+          line.append(plus)
+        }
+        parts.push(line)
+      }
+      this.stripEl.replaceChildren(...parts)
+      if (this.stripEl.parentElement !== this.head) this.head.append(this.stripEl)
+      this.head.classList.add('with-strip')
     }
 
     // ---------- paint ----------
@@ -3483,7 +3587,7 @@ export function createChannelViews(host: ChannelHost) {
           let at = 0
           for (const l of detectUrlLinks(text)) {
             if (l.start > at) this.pathSpeech(parent, text.slice(at, l.start), paths, t => this.plainSpeech(parent, t, files))
-            parent.append(this.linkAnchor(l.url, l.url))
+            parent.append(this.bitOr(l.url, () => this.linkAnchor(l.url, l.url)))
             at = l.end
           }
           if (at < text.length) this.pathSpeech(parent, text.slice(at), paths, t => this.plainSpeech(parent, t, files))
@@ -3574,7 +3678,9 @@ export function createChannelViews(host: ChannelHost) {
       // A speech's address (`<name>#<seq>`) names any known channel, open or closed (a closed one opens to be read). Another
       // channel's only where the host can open it (the app); this one's only up to its last line.
       const known = channelList().filter(c => c.id === this.channelId || tabs)
-      const spans: Array<{ start: number; end: number; name: string; channel?: ChannelSummary; file?: number; speech?: { channel: ChannelSummary; seq: number } }> = [
+      const spans: Array<{ start: number; end: number; name: string; channel?: ChannelSummary; file?: number; speech?: { channel: ChannelSummary; seq: number }; bit?: true }> = [
+        // Another extension's bits come first: on a tie of place they win (embed.ts SpeechBitProvider).
+        ...(p.closest('a') ? [] : host.bits?.find(text) ?? []).map(r => ({ start: r.start, end: r.end, name: '', bit: true as const })),
         ...(members.length === 0 ? [] : mentionSpans(text, members.map(m => m.name))),
         ...channelSpans(text, channels.map(c => c.name)).map(s => ({ ...s, channel: channels.find(c => c.name === s.name)! })),
         ...refSpans(text, files).map(s => ({ start: s.start, end: s.end, name: '', file: s.n })),
@@ -3585,6 +3691,12 @@ export function createChannelViews(host: ChannelHost) {
       for (const s of spans) {
         if (s.start < at) continue
         if (s.start > at) p.append(text.slice(at, s.start))
+        if (s.bit) {
+          const token = text.slice(s.start, s.end)
+          p.append(this.bitOr(token, () => document.createTextNode(token)))
+          at = s.end
+          continue
+        }
         if (s.file !== undefined) {
           p.append(this.fileRefButton(text.slice(s.start, s.end), s.file))
           at = s.end
@@ -3614,6 +3726,12 @@ export function createChannelViews(host: ChannelHost) {
         at = s.end
       }
       if (at < text.length) p.append(text.slice(at))
+    }
+
+    /** `token` drawn by another extension's bit (a span the provider fills), or what `plain` makes when none claims it. */
+    private bitOr(token: string, plain: () => Node): Node {
+      const slot = el('span', 'ch-bit')
+      return host.bits?.draw(token, slot) ? slot : plain()
     }
 
     /** A speech's address in a text (`tether-dev#285`): a click goes to that speech, here or in its channel. */
@@ -4289,6 +4407,33 @@ export function createChannelViews(host: ChannelHost) {
     host.onEvent<{ channelId: string }>('stale', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onStale() }),
   ]
 
+  const channelByRef = (channel: string): ChannelSummary | undefined => {
+    const lower = channel.toLowerCase()
+    return channelList().find(x => x.id === channel) ?? channelList().find(x => x.name.toLowerCase() === lower)
+  }
+
+  /**
+   * Opens a channel (id or name) with an outside quote in its box, by the door a channel link takes (`follow`: the tab where the
+   * channel is, on another desk too, or a new one), and gives the box the keyboard. The person's draft stays: the views of the
+   * channel write theirs first, a view born for it puts the quote over the kept draft, and a live one keeps its text. False when
+   * the channel is unknown, the host is not the app's, or the box cannot take it (nobody hears).
+   */
+  const openWithQuote = (channel: string, quote: OutsideQuote): boolean => {
+    if (!tabs) return false
+    const c = channelByRef(channel)
+    if (!c) return false
+    for (const v of live) if (v.channelId === c.id) v.flushDraft()
+    wantedQuote = { channelId: c.id, quote }
+    host.follow({ kind: 'channel', id: c.id })
+    const born = wantedQuote === undefined
+    wantedQuote = undefined
+    const there = paneOf(c.id)
+    if (!there) return false
+    const ok = born || there.quoteIn(quote)
+    if (ok) there.focusBox()
+    return ok
+  }
+
   return {
     disposables,
     /** The view's class: `new View()` then `init` (a tab's content) or `attach`; `mountEmbed` does both for an embedded one. */
@@ -4312,6 +4457,36 @@ export function createChannelViews(host: ChannelHost) {
       const there = paneOf(c.id)
       if (there) { wanted = undefined; void there.revealSeq(seq) }
       return true
+    },
+    openWithQuote,
+    /**
+     * Opens a channel (id or name) that has no tab in the quick view, with `quote` in its box when given; a channel with a tab goes
+     * to it as a channel link does (openWithQuote). `hasTab` tells whether the channel has a tab of its own (a view lent to or built
+     * for the card is none); `show` builds the card's view or finds the one the card already has. The person's draft stays as in
+     * openWithQuote. False when the channel is unknown, the host is not the app's, the card would not open or the box cannot take the quote.
+     */
+    peek: (channel: string, quote: OutsideQuote | undefined, hasTab: (channelId: string) => boolean, show: (c: ChannelSummary) => boolean): boolean => {
+      if (!tabs) return false
+      const c = channelByRef(channel)
+      if (!c) return false
+      if (hasTab(c.id)) {
+        if (quote) return openWithQuote(c.id, quote)
+        host.follow({ kind: 'channel', id: c.id })
+        return true
+      }
+      // The card's view reads the kept draft: the views of the channel (the Regency's) write theirs first.
+      for (const v of live) if (v.channelId === c.id) v.flushDraft()
+      wantedQuote = quote ? { channelId: c.id, quote } : undefined
+      const shown = show(c)
+      const born = quote !== undefined && wantedQuote === undefined
+      wantedQuote = undefined
+      if (!shown) return false
+      if (!quote) return true
+      const there = paneOf(c.id)
+      if (!there) return false
+      const ok = born || there.quoteIn(quote)
+      if (ok) there.focusBox()
+      return ok
     },
     /**
      * The same, in the quick view: `show` builds the card's view of the channel (it is born with the speech wanted), or finds the one
