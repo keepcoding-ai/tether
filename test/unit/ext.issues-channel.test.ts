@@ -323,7 +323,7 @@ describe('the issue tab and its channel', () => {
     const r = await setupActs(scene)
     await r.pane.discuss()
     const first = r.chan.quotes[0]!
-    assert.equal(first.how, 'openWithQuote')
+    assert.equal(first.how, 'peek')
     assert.equal(first.channel, 'c_1')
     assert.deepEqual(first.quote, { label: 'issue#1', link: `tether://issue/${ISSUE_ID}`, text: 'Levantar a planta' })
     const item = scene.items.plan[0]!
@@ -332,15 +332,13 @@ describe('the issue tab and its channel', () => {
     assert.equal(second.quote?.link, `tether://issue/${ISSUE_ID}?item=${item.id}`)
     assert.equal(second.quote?.text, item.text)
     assert.match(second.quote?.label ?? '', /^issue#1 · /)
-    assert.equal(r.chan.quotes.length, 2, 'the door took both: no quick view')
+    assert.equal(r.chan.quotes.length, 2, 'the quick view took both: no new tab')
   })
 
-  test('when the door says no, the quick view is tried; when both say no, the person is told what to do', async () => {
+  test('the quick view is the only door; when it says no, the person is told what to do', async () => {
     const r = await setupActs(tied())
-    r.chan.door.openWithQuote = false
     await r.pane.discuss()
-    assert.deepEqual(r.chan.quotes.map((q) => q.how), ['openWithQuote', 'peek'])
-    assert.deepEqual(r.chan.quotes[0]!.quote, r.chan.quotes[1]!.quote)
+    assert.deepEqual(r.chan.quotes.map((q) => q.how), ['peek'])
     r.chan.door.peek = false
     await r.pane.discuss()
     assert.match(r.said.at(-1) ?? '', /Não consegui abrir o canal #obra.*Trocar de canal/)
@@ -384,7 +382,7 @@ describe('the issue tab and its channel', () => {
     const s = sum('i_x1', { number: 12, title: 'Seletor' })
     assert.deepEqual(issueQuote(s), { label: 'issue#12', link: 'tether://issue/i_x1', text: 'Seletor' })
     const calls: string[] = []
-    assert.equal(discussIn({ openWithQuote: () => { calls.push('o'); return false }, peek: () => { calls.push('p'); return true } }, 'c', issueQuote(s)), true)
-    assert.deepEqual(calls, ['o', 'p'])
+    assert.equal(discussIn({ openWithQuote: () => { calls.push('o'); return true }, peek: () => { calls.push('p'); return true } } as never, 'c', issueQuote(s)), true)
+    assert.deepEqual(calls, ['p'], 'the quick view is the only door: the new tab is not opened first')
   })
 })

@@ -84,7 +84,10 @@ export interface DiscussFeed {
   peek(channel: string, quote?: OutsideQuote): boolean
 }
 
-/** Takes the quote to the channel: by the channel's door (its tab), else the quick view. `false`: neither could. */
-export function discussIn(feed: DiscussFeed, channel: string, quote: OutsideQuote): boolean {
-  return feed.openWithQuote(channel, quote) || feed.peek(channel, quote)
+/**
+ * Takes the quote to the channel by the quick view alone: the peek focuses the channel's tab when one exists (hidden, or on another desk) and opens the
+ * peek when there is none. (openWithQuote always makes a new tab, so calling it first would never reach the peek.) `false`: the peek could not.
+ */
+export function discussIn(feed: Pick<DiscussFeed, 'peek'>, channel: string, quote: OutsideQuote): boolean {
+  return feed.peek(channel, quote)
 }

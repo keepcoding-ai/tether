@@ -485,22 +485,17 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     const q2 = await discuss(taskC)
     await boxSays(`.ch-pane[data-channel="${hz}"]`, q2, 'item pela aba escondida')
 
-    // 2c. the channel open nowhere. The feed's door (openWithQuote) makes a NEW TAB for a channel without one, as a channel link does, so
-    // the quick view (peek) is the door only when that fails; which door answered is printed, and the box must carry the quote either way.
+    // 2c. the channel open nowhere: the quick view (peek) is the door, never a new tab; the box must carry the quote.
     console.log('step 2c')
     await page.evaluate(id => window.__tether.closePanel(id), `channel:${hz}`)
     await page.waitForFunction(id => !window.__tether.panelIds().includes(id), `channel:${hz}`)
-    const doors: string[] = []
     for (const [item, word] of [[undefined, 'oi sem aba'], [taskC, 'item sem aba']] as const) {
       const q = await discuss(item)
-      await until(async () => (await page.evaluate(() => window.__tether.peekState() as { open: boolean }).then(p => p.open)) || (await page.evaluate(id => window.__tether.panelIds().includes(id), `channel:${hz}`)), 15_000, 'a door (the quick view or a new tab) to open for the channel')
-      const peeked = await page.locator('#peek[data-open="true"]').count() > 0
-      doors.push(peeked ? 'peek' : 'new tab')
-      await boxSays(peeked ? `#peek .ch-pane[data-channel="${hz}"]` : `.ch-pane[data-channel="${hz}"]`, q, word)
-      if (peeked) { await page.click('#peek .peek-close'); await page.waitForSelector('#peek', { state: 'hidden' }) }
-      else { await page.evaluate(id => window.__tether.closePanel(id), `channel:${hz}`); await page.waitForFunction(id => !window.__tether.panelIds().includes(id), `channel:${hz}`) }
+      await until(async () => (await page.evaluate(() => window.__tether.peekState() as { open: boolean }).then(p => p.open)), 15_000, 'the quick view to open for the channel')
+      assert.equal(await page.evaluate(id => window.__tether.panelIds().includes(id), `channel:${hz}`), false, 'Discutir with the channel open nowhere opens the quick view, not a new tab')
+      await boxSays(`#peek .ch-pane[data-channel="${hz}"]`, q, word)
+      await page.click('#peek .peek-close'); await page.waitForSelector('#peek', { state: 'hidden' })
     }
-    console.log(`Discutir with the channel open nowhere: door used = ${doors.join(', ')}`)
 
     // 2a. the channel open on another desk
     console.log('step 2a')
