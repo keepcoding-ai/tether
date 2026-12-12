@@ -37,6 +37,8 @@ export interface CommandContribution {
   keepKeyWhenUnavailable?: boolean
   /** A held key runs it once (a toggle: one press, one toggle). */
   ignoreRepeat?: boolean
+  /** Aliases the palette matches (folded, never shown): "envio" finds "Envio com atraso…" by "enviar" too. */
+  keywords?: readonly string[]
 }
 
 /** A default keybinding (VS Code `contributes.keybindings`), in the key table's format: `ctrl` is the app modifier. */

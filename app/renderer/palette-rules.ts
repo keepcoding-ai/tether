@@ -50,12 +50,12 @@ export function rankCommands(commands: readonly Command[], query: string, recent
       const direct = wordFilter(q, command.title)
       if (direct) title = direct
       else {
-        if (!command.group) continue
-        const whole = `${command.group}: ${command.title}`
-        const via = wordFilter(q, whole)
-        if (!via) continue
-        group = clipRanges(via, 0, command.group.length)
-        title = clipRanges(via, command.group.length + 2, whole.length)
+        const whole = command.group ? `${command.group}: ${command.title}` : ''
+        const via = command.group ? wordFilter(q, whole) : null
+        if (via) {
+          group = clipRanges(via, 0, command.group!.length)
+          title = clipRanges(via, command.group!.length + 2, whole.length)
+        } else if (!command.keywords?.some(k => wordFilter(q, k))) continue
       }
     }
     const isRecent = rank.has(command.id)

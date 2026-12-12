@@ -50,6 +50,8 @@ export interface Command {
   /** The group shown after the title in the palette ("Painel", "Mesa"…). */
   group?: string
   icon?: CommandIcon
+  /** Aliases the palette matches besides the title (never shown). */
+  keywords?: readonly string[]
   /** A chord to show when the key is handled elsewhere (a native menu accelerator): display only, never dispatched here. */
   displayChord?: Chord
   /** Availability; absent = always. An unavailable command is hidden from the palette, greyed in the menu, and ignored by its chord. */
@@ -77,6 +79,7 @@ export function commandFromContribution(c: CommandContribution, run: (source?: R
   const expr = c.when ? deserialize(c.when) : undefined
   return {
     id: c.command, title: c.title, group: c.category, icon: c.icon,
+    ...(c.keywords ? { keywords: c.keywords } : {}),
     ...(c.keepKeyWhenUnavailable ? { keepKeyWhenUnavailable: true } : {}),
     ...(c.ignoreRepeat ? { ignoreRepeat: true } : {}),
     ...(expr ? { when: (ctx: CommandContext) => evaluate(expr, key => contextKey(ctx, key)) } : {}),
