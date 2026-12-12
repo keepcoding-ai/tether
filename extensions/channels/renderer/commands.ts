@@ -198,14 +198,14 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
           const desks = ui.desks.list().map(d => ({ id: d.id, asleep: d.asleep }))
           // The tree says what each pane is doing (busy, waiting, hibernated); read once per opening, not per row.
           const panes = new Map<string, PaneStateFacts>()
-          for (const d of ui.desks.tree().desks) for (const p of d.panes) panes.set(p.id, { attention: p.attention, busy: p.busy, asleep: p.asleep, exited: p.exited })
+          for (const d of ui.desks.tree().desks) for (const p of d.panes) panes.set(p.id, { attention: p.attention, busy: p.busy, asleep: p.asleep, suspended: p.suspended, exited: p.exited })
           return joinItems(agents(), new Set(a.members.map(m => m.id)), ui.desks.activeId(), emblemOf, { removed: new Set(a.removed), desks, panes })
         }
         const ownerId = a.channel.owner.kind === 'agent' ? a.channel.owner.id : undefined
         // The same state the join's list shows at the row's right end: the pane's facts and its desk's sleep, read once per opening.
         const asleepDesks = new Set(ui.desks.list().filter(d => d.asleep).map(d => d.id))
         const facts = new Map<string, PaneStateFacts>()
-        for (const d of ui.desks.tree().desks) for (const p of d.panes) facts.set(p.id, { attention: p.attention, busy: p.busy, asleep: p.asleep, exited: p.exited, deskAsleep: asleepDesks.has(d.id) })
+        for (const d of ui.desks.tree().desks) for (const p of d.panes) facts.set(p.id, { attention: p.attention, busy: p.busy, asleep: p.asleep, suspended: p.suspended, exited: p.exited, deskAsleep: asleepDesks.has(d.id) })
         const stateOf = (id: string) => {
           const f = facts.get(id)
           if (!f) return undefined
@@ -335,7 +335,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
           const a = await membersOf(ch.id)
           const desks = ui.desks.list().map(d => ({ id: d.id, asleep: d.asleep }))
           const panes = new Map<string, PaneStateFacts>()
-          for (const d of ui.desks.tree().desks) for (const p of d.panes) panes.set(p.id, { attention: p.attention, busy: p.busy, asleep: p.asleep, exited: p.exited })
+          for (const d of ui.desks.tree().desks) for (const p of d.panes) panes.set(p.id, { attention: p.attention, busy: p.busy, asleep: p.asleep, suspended: p.suspended, exited: p.exited })
           const ownerId = a.channel.owner.kind === 'agent' ? a.channel.owner.id : undefined
           return giveItems(agents(), new Set(a.members.map(m => m.id)), ownerId, ui.desks.activeId(), id => ui.panes.personEmblem(id), { desks, panes })
         },

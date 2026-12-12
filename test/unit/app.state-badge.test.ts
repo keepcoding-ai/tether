@@ -20,6 +20,9 @@ test('the state is the badge of the avatar, and its tip says the state', () => {
   assert.deepEqual(says({ attention: 'waiting' }), ['waiting', 'espera você'])
   assert.deepEqual(says({ turn: 'busy' }), ['busy', 'trabalhando'])
   assert.deepEqual(says({}), ['idle', 'livre'])
+  // A suspended agent (want 'suspended', its process stopped) says so, in amber, and not "encerrado".
+  assert.deepEqual(says({ want: 'suspended', status: 'exited' } as Partial<AgentSlotFacts>), ['suspended', 'suspenso'])
+  assert.equal(agentRowOf({ slot: slot({ want: 'suspended', status: 'exited' } as Partial<AgentSlotFacts>) }, NOW).badge?.tone, 'warn')
 })
 
 test('the queue at the end has the same elements with or without a state', () => {

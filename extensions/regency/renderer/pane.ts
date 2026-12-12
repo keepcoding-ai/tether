@@ -174,6 +174,7 @@ const FILTERS: Record<TreeFilter, { label: string; tip: string }> = {
   waiting: { label: 'Esperam você', tip: 'Só as guias que esperam você' },
   busy: { label: cap(PANE_STATE_TEXT.busy), tip: 'Só as guias que estão trabalhando' },
   idle: { label: cap(PANE_STATE_TEXT.idle), tip: 'Só as guias livres: nada pede você nem trabalha (as que terminaram e as encerradas também)' },
+  suspended: { label: cap(PANE_STATE_TEXT.suspended), tip: 'Só as guias suspensas para poupar recursos (voltam ao serem usadas)' },
   asleep: { label: cap(PANE_STATE_TEXT.asleep), tip: 'Só as guias e mesas hibernando' },
 }
 

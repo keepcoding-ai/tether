@@ -248,10 +248,20 @@ describe('conversations', () => {
 describe('state counts and filter', () => {
   test('counts the panes by state, before any filter, with the Regency left out: each pane in one state, all covered', () => {
     // a1 waits; a2 works; n1 and g1 are free; b1 waits even in its sleeping desk (the orange means "needs the person")
-    assert.deepEqual(stateCounts(input()), { awake: 5, all: 5, waiting: 2, busy: 1, idle: 2, asleep: 0 })
-    assert.deepEqual(stateCounts(input({ filter: 'waiting', query: 'obra' })), { awake: 5, all: 5, waiting: 2, busy: 1, idle: 2, asleep: 0 })
+    assert.deepEqual(stateCounts(input()), { awake: 5, all: 5, waiting: 2, busy: 1, idle: 2, suspended: 0, asleep: 0 })
+    assert.deepEqual(stateCounts(input({ filter: 'waiting', query: 'obra' })), { awake: 5, all: 5, waiting: 2, busy: 1, idle: 2, suspended: 0, asleep: 0 })
     const c = stateCounts(input())
-    assert.equal(c.waiting + c.busy + c.idle + c.asleep, c.all)
+    assert.equal(c.waiting + c.busy + c.idle + c.suspended + c.asleep, c.all)
+  })
+
+  test('"suspended" counts a suspended pane (its stopped process says "suspenso", not "encerrado"); it is awake, and its chip shows it', () => {
+    const d = tree()
+    d.desks[0]!.panes.push(pane('a9', { type: 'agent', title: 'parado', suspended: true, exited: true }))
+    const c = stateCounts(input({ desks: d }))
+    assert.deepEqual([c.suspended, c.awake, c.all], [1, 6, 6])
+    assert.ok(TREE_FILTERS.includes('suspended'))
+    const t = treeOf(input({ desks: d, filter: 'suspended' }))
+    assert.deepEqual(t.flatMap(x => x.panes.map(p => [p.target.id, p.state, p.mark])), [['a9', 'suspended', undefined]])
   })
 
   test('"asleep" counts a hibernated pane and every pane of a sleeping desk', () => {
@@ -339,6 +349,9 @@ describe('one state for a pane (app/shared/pane-state.ts): the line, the filter,
     assert.deepEqual(paneStateOf({ attention: 'waiting', deskAsleep: true, busy: true }), { state: 'waiting', text: 'espera você' })
     assert.deepEqual(paneStateOf({ asleep: true, busy: true }), { state: 'asleep', text: 'hibernando' })
     assert.deepEqual(paneStateOf({ deskAsleep: true }), { state: 'asleep', text: 'hibernando' })
+    assert.deepEqual(paneStateOf({ suspended: true, exited: true }), { state: 'suspended', text: 'suspenso' }, 'a suspended pane is not "encerrado"')
+    assert.deepEqual(paneStateOf({ suspended: true, asleep: true }), { state: 'asleep', text: 'hibernando' }, 'sleep comes first')
+    assert.deepEqual(paneStateOf({ suspended: true, attention: 'waiting' }), { state: 'waiting', text: 'espera você' }, 'waiting comes first')
     assert.deepEqual(paneStateOf({ exited: true, attention: 'done' }), { state: 'idle', mark: 'ended', text: 'encerrado' })
     assert.deepEqual(paneStateOf({ busy: true, attention: 'done' }), { state: 'busy', text: 'trabalhando' })
     assert.deepEqual(paneStateOf({ attention: 'done' }), { state: 'idle', mark: 'done', text: 'terminou' })
@@ -349,7 +362,7 @@ describe('one state for a pane (app/shared/pane-state.ts): the line, the filter,
 
   test('every pane: its row\'s state is the chip it passes, it is in "Esperam você" exactly when waiting, and the card says the same', () => {
     const d = tree()
-    d.desks[0]!.panes.push(pane('a3', { type: 'agent', title: 'fim', exited: true }), pane('a4', { type: 'agent', title: 'pronto', attention: 'done' }))
+    d.desks[0]!.panes.push(pane('a3', { type: 'agent', title: 'fim', exited: true }), pane('a4', { type: 'agent', title: 'pronto', attention: 'done' }), pane('a5', { type: 'agent', title: 'poupado', suspended: true, exited: true }))
     const inp = input({ desks: d })
     const m = regencyModelOf(inp)
     const waiting = new Set(m.waiting.map(w => w.target.id))
@@ -359,7 +372,7 @@ describe('one state for a pane (app/shared/pane-state.ts): the line, the filter,
         assert.deepEqual(chips, [p.state], `${p.target.id} passes only its own chip`)
         assert.equal(waiting.has(p.target.id), p.state === 'waiting', `${p.target.id}: "Esperam você" agrees`)
         const card = paneCardHead({ title: p.title, typeId: p.type, agent: p.identity !== undefined, asleep: p.asleep === true, deskAsleep: desk.asleep,
-          attention: p.attention, busy: p.busy === true, exited: p.exited === true })
+          attention: p.attention, busy: p.busy === true, exited: p.exited === true, suspended: p.suspended === true })
         const words = paneStateOf({ ...p, deskAsleep: desk.asleep })
         assert.equal(card.state?.text, stateShown(words, p.identity !== undefined) ? words.text : undefined, `${p.target.id}: the card agrees`)
       }

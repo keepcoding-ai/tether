@@ -55,7 +55,7 @@ export interface StateSealInput {
   state?: boolean | undefined
 }
 
-const STATE_TONE: Readonly<Record<PaneState, SealTone>> = { waiting: 'alert', busy: 'ok', idle: 'dim', asleep: 'dim' }
+const STATE_TONE: Readonly<Record<PaneState, SealTone>> = { waiting: 'alert', busy: 'ok', idle: 'dim', suspended: 'warn', asleep: 'dim' }
 
 /** The seal of a pane state seen without a slot (a list that knows only the state, as the Frentes do with their owners). */
 export function stateSealOf(v: PaneStateView): RowSeal {
@@ -68,7 +68,7 @@ export function stateSeals(input: StateSealInput, now: number): RowSeal[] {
   const out: RowSeal[] = []
   if (input.state !== false) {
     const v = paneStateOf({
-      attention: s.attention, busy: s.turn === 'busy', asleep: input.asleep || s.want === 'asleep', exited: !slotIsLive(s) && s.want !== 'asleep',
+      attention: s.attention, busy: s.turn === 'busy', asleep: input.asleep || s.want === 'asleep', suspended: s.want === 'suspended', exited: !slotIsLive(s) && s.want !== 'asleep',
     })
     out.push(stateSealOf(v))
   }
