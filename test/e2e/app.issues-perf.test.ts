@@ -208,8 +208,8 @@ async function linkIssuesToChannels(page: Page, app: ElectronApplication, name: 
   let stripsShown = 0
   for (const id of mode.tabs ? [deskChannel, common[0]!] : []) {
     await page.evaluate(([i]) => window.__tether.ext.channels.run('channels.open', { channel: i }), [id] as const)
-    await page.waitForSelector(`.ch-pane[data-channel="${id}"] .ch-strip`, { timeout: 20_000 }).catch(e => { throw new Error(`[${name}] the strip of channel ${id} did not show in 20 s (${String(e).slice(0, 120)}); linked per channel ${JSON.stringify(perChannel)}`) })
-    stripsShown++
+    await page.waitForSelector(`.ch-pane[data-channel="${id}"]${mode.link ? ' .ch-strip' : ''}`, { timeout: 20_000 }).catch(e => { throw new Error(`[${name}] the channel ${id} pane${mode.link ? ' with its strip' : ''} did not show in 20 s (${String(e).slice(0, 120)}); linked per channel ${JSON.stringify(perChannel)}`) })
+    if (mode.link) stripsShown++
   }
   const panels = await page.evaluate(() => window.__tether.panelIds())
   const channelTabs = panels.filter(p => p.startsWith('channel:')).length
@@ -379,7 +379,7 @@ async function runScenario(sc: Scenario): Promise<Result> {
     assert.equal(n, PANES, `[${sc.name}] ${PANES} agent panes should be built; ${n} were`)
     assert.equal(tabMs.length > 0, true, `[${sc.name}] at least one tab switch should be measured; no clickable tab was found`)
     if (sc.enabled) assert.equal(issueOpen, true, `[${sc.name}] the issues surface should be open`)
-    if (sc.channels) assert.deepEqual([linked, channelTabs, stripsShown], [sc.channels.link ? LINKED_OPEN : 0, sc.channels.tabs ? 2 : 0, sc.channels.tabs ? 2 : 0], `[${sc.name}] linked issues, channel tabs and strips shown`)
+    if (sc.channels) assert.deepEqual([linked, channelTabs, stripsShown], [sc.channels.link ? LINKED_OPEN : 0, sc.channels.tabs ? 2 : 0, sc.channels.tabs && sc.channels.link ? 2 : 0], `[${sc.name}] linked issues, channel tabs and strips shown`)
     if (sc.seed) assert.deepEqual([result.built.seededOpen, result.built.seededClosed], [SEED_OPEN, SEED_CLOSED], `[${sc.name}] the seeded counts`)
     return result
   } finally {
