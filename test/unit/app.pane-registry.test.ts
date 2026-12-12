@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import { CORE_PANE_LAYOUTS as CORE_ONLY } from '../../app/renderer/core-pane-layouts.ts'
 import { previewPaneOptions } from '../../extensions/note/layouts.ts'
 import { manifest as noteManifest } from '../../extensions/note/manifest.ts'
+import { manifest as boardsManifest } from '../../extensions/boards/manifest.ts'
 import { manifest as keybindingsManifest } from '../../extensions/keybindings-screen/manifest.ts'
 import { allPanelIds, planRestore, type LayoutV2 } from '../../app/renderer/layout.ts'
 import { PaneRegistry, type PaneLayout } from '../../app/renderer/pane-registry.ts'
@@ -112,6 +113,40 @@ describe('pane registry: layout.json compatibility', () => {
     assert.ok(allPanelIds(after.layout!).includes('keybindings:mh1k2g0'))
     const untouched = planRestore(fixture, new Set(['a1b2c3d4', 'e5f6a7b8']), id => registry.isSlotless(id))
     assert.equal(untouched.layout!.desks, fixture.desks, 'nothing to prune: the saved desks themselves')
+  })
+})
+
+describe('pane registry: a board in several places (ids `board:<id>` and `board:<id>@<pad>`)', () => {
+  const registry = new PaneRegistry<PaneLayout>()
+  for (const l of [...CORE_PANE_LAYOUTS, ...(boardsManifest.contributes?.paneTypes ?? []).map(t => ({ ...t, hasSlot: false }))]) registry.register(l)
+  const tab = { id: 'board:b_ab12cd3', title: 'Meu quadro', params: { boardId: 'b_ab12cd3' } }
+  const pad = { id: 'board:b_ab12cd3@frame-pads.desk:desk-1', title: 'Meu quadro', params: { boardId: 'b_ab12cd3' } }
+
+  test('both ids are the boards\' type and rebuild with their own id and params', () => {
+    for (const p of [tab, pad]) {
+      assert.equal(registry.bySaved(p)?.id, 'boards-board', p.id)
+      const o = registry.optionsOf(p)
+      assert.deepEqual([o.id, o.component, o.params], [p.id, 'boards-board', p.params])
+      assert.equal(registry.isSlotless(p.id), true, 'never an orphan')
+    }
+  })
+
+  test('layout restore keeps both panes: it neither merges them into one nor drops them as orphans', () => {
+    const layout = structuredClone(fixture)
+    const frames = layout.desks[0]!.frames as unknown as { grid: { root: { data: { data: { views: string[] } }[] } }; views: Record<string, { grid: { root: { data: { data: { views: string[] } }[] } }; panels: Record<string, unknown> }> }
+    const view = Object.values(frames.views)[0]!
+    for (const p of [tab, pad]) {
+      view.grid.root.data[0]!.data.views.push(p.id)
+      view.panels[p.id] = { id: p.id, contentComponent: 'boards-board', tabComponent: 'boards-board-tab', title: p.title, params: p.params }
+    }
+    const plan = planRestore(layout, new Set(['a1b2c3d4', 'e5f6a7b8']), id => registry.isSlotless(id))
+    assert.deepEqual(plan.orphaned, [])
+    const ids = allPanelIds(plan.layout!)
+    assert.ok(ids.includes(tab.id) && ids.includes(pad.id))
+    assert.equal(ids.filter(i => i.startsWith('board:')).length, 2)
+    const kept = Object.values((plan.layout!.desks[0]!.frames as unknown as typeof frames).views)[0]!.panels as Record<string, { params: unknown }>
+    assert.deepEqual(kept[tab.id]?.params, tab.params)
+    assert.deepEqual(kept[pad.id]?.params, pad.params)
   })
 })
 

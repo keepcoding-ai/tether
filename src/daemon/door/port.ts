@@ -124,6 +124,8 @@ export interface DoorSeams {
   decorate(meta: SlotMeta, state: SlotState): void
   /** The origin-desk meta a slot born now records (`originDesk` when the desk is known, else `originPending`). */
   originFor(deskId: string | undefined): Pick<SlotMeta, 'originDesk' | 'originPending'>
+  /** A pipe connection closed (the number `ExtRequestContext.conn` carried): the extensions' listeners hear it. */
+  connClosed(conn: number): void
   /** A slot's state went to the clients. */
   stateChanged(state: SlotState): void
   /** Keystrokes reached the slot, with who typed them. */

@@ -164,8 +164,8 @@ describe('tetherd with an unregistered agent', () => {
 })
 
 describe('daemon extension host', () => {
-  test('the committed index holds the built-in agents, claude then soul (slice 4), hands and codex, then skills, web-bridge (F7 C2), browser and computer, then for-agents and its conductors (terminal, claude, soul, codex), then channels, then efforts, then issues, then sync, then remote, then regency, then pause', () => {
-    assert.deepEqual(daemonIndex.map((e) => e.manifest.id), ['claude', 'soul', 'hands', 'codex', 'skills', 'web-bridge', 'browser', 'computer', 'for-agents', 'conductor-terminal', 'conductor-claude', 'conductor-soul', 'conductor-hands', 'conductor-codex', 'channels', 'efforts', 'issues', 'sync', 'remote', 'regency', 'pause', 'context'])
+  test('the committed index holds the built-in agents, claude then soul (slice 4), hands and codex, then skills, web-bridge (F7 C2), browser and computer, then for-agents and its conductors (terminal, claude, soul, codex), then channels, then efforts, then issues, then boards, then sync, then remote, then regency, then pause', () => {
+    assert.deepEqual(daemonIndex.map((e) => e.manifest.id), ['claude', 'soul', 'hands', 'codex', 'skills', 'web-bridge', 'browser', 'computer', 'for-agents', 'conductor-terminal', 'conductor-claude', 'conductor-soul', 'conductor-hands', 'conductor-codex', 'channels', 'efforts', 'issues', 'boards', 'sync', 'remote', 'regency', 'pause', 'context'])
   })
 
   test('an extension registers an agent, a launch middleware and a slot listener; dispose undoes them', async () => {

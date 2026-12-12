@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { issueUrl, noteUrl, parseTetherUrl } from '../../app/shared/tether-url.ts'
+import { boardUrl, issueUrl, noteUrl, parseTetherUrl } from '../../app/shared/tether-url.ts'
 import { focusLink, focusTarget, ownTabUrl, parseFocusArgs } from '../../src/cli/focus.ts'
 import { withTabEnv } from '../../src/core/tab-env.ts'
 import { userDir } from '../../src/core/paths.ts'
@@ -120,6 +120,18 @@ describe('tether link / focus', () => {
     assert.throws(() => focusLink(parseFocusArgs([link, '--pad']), env), /de qual painel/)
     assert.throws(() => focusLink(parseFocusArgs(['tether://issue/xyz']), withSlot), /link inválido/)
     assert.throws(() => focusLink(parseFocusArgs(['tether://issue/i_ab12cd3?item=zz']), withSlot), /link inválido/)
+  })
+
+  test('focus on a board link: the asking slot, --front and --pad, as for an issue', () => {
+    const withSlot = { ...env, TETHER_SLOT_ID: '1a2b3c4d' }
+    const link = 'tether://board/b_ab12cd3'
+    assert.equal(focusLink(parseFocusArgs([link]), withSlot), 'tether://board/b_ab12cd3?slot=1a2b3c4d')
+    assert.equal(focusLink(parseFocusArgs([link]), env), link)
+    assert.equal(focusLink(parseFocusArgs([link, '--front']), withSlot), 'tether://board/b_ab12cd3?slot=1a2b3c4d&front=1')
+    assert.deepEqual(parseTetherUrl(focusLink(parseFocusArgs([link, '--pad']), withSlot)), { kind: 'board', id: 'b_ab12cd3', pad: { scope: 'panel', slot: '1a2b3c4d' } })
+    assert.deepEqual(parseTetherUrl(focusLink(parseFocusArgs([link, '--pad=desk', '--slot', 'ffff0000', '--front']), withSlot)), { kind: 'board', id: 'b_ab12cd3', pad: { scope: 'desk', slot: 'ffff0000' }, front: true })
+    assert.equal(focusLink(parseFocusArgs([boardUrl('b_ab12cd3', { scope: 'global' }), '--front']), env), 'tether://board/b_ab12cd3?pad=global&front=1')
+    assert.throws(() => focusLink(parseFocusArgs(['tether://board/xyz']), withSlot), /link inválido/)
   })
 
 })

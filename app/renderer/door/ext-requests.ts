@@ -52,6 +52,11 @@ export interface ExtDaemon {
    * without this keeps the first failure for good.
    */
   retrier(again: () => void): OfflineRetry
+  /**
+   * `listener` runs when tetherd is connected: at start and again on EVERY reconnection (a new connection forgets what the
+   * extension asked the daemon to keep, e.g. a watch), right after the readers waiting for it were told. No timer, no polling.
+   */
+  onConnected?(listener: () => void): IDisposable
 }
 
 export class ExtRequests {
@@ -60,6 +65,8 @@ export class ExtRequests {
   private readonly ask: DaemonAsk
   /** The retries waiting for tetherd: run at once by `connected`. Holds only readers between a failure and their next try. */
   private readonly waiting = new Set<() => void>()
+  /** ext → listeners of `onConnected`. Grows with the extensions that listen, never with the connections. */
+  private readonly connectedBy = new Map<string, Set<() => void>>()
 
   constructor(ask: DaemonAsk) { this.ask = ask }
 
@@ -69,6 +76,11 @@ export class ExtRequests {
     this.waiting.clear()
     for (const fn of now) {
       try { fn() } catch (err) { console.error('offline retry:', err) }
+    }
+    for (const [ext, set] of [...this.connectedBy]) {
+      for (const fn of [...set]) {
+        try { fn() } catch (err) { console.error(`connected ${ext}:`, err) }
+      }
     }
   }
 
@@ -121,6 +133,17 @@ export class ExtRequests {
         })
       },
       retrier: again => this.retrier(again),
+      onConnected: (listener: () => void): IDisposable => {
+        let set = this.connectedBy.get(ext)
+        if (!set) { set = new Set(); this.connectedBy.set(ext, set) }
+        set.add(listener)
+        return toDisposable(() => {
+          const now = this.connectedBy.get(ext)
+          if (!now) return
+          now.delete(listener)
+          if (now.size === 0) this.connectedBy.delete(ext)
+        })
+      },
     }
   }
 

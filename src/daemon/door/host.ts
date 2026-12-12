@@ -47,7 +47,7 @@ export class DoorHost implements DoorSeams {
   /** Resumes a pane the app suspended (an idle agent stopped to save resources) when something from outside needs it. */
   readonly suspend: SuspendWaker
   /** The extensions' own requests and events (N1): `ext-request` reaches the handler of that extension and name; `ext-event` goes to every client. */
-  private readonly extRequests = new ExtRequestService(() => this.portRef)
+  private readonly extRequests = new ExtRequestService(() => this.portRef, (msg) => this.opts.log(`door: ${msg}`))
 
   constructor(opts: DoorHostOptions) {
     this.opts = opts
@@ -156,6 +156,7 @@ export class DoorHost implements DoorSeams {
 
   pauseReleased(slotIds?: readonly string[]): void { this.delivery.pauseReleased(slotIds) }
 
+  connClosed(conn: number): void { this.extRequests.connClosed(conn) }
   exited(slotId: string): void { this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.attentionService.exited(slotId) }
 
   forgotten(slotId: string): Promise<void> { this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.slotsService.forgotten(slotId); this.suspend.forgotten(slotId); return Promise.all([this.attentionService.forgotten(slotId), this.objects.dropPane(slotId), this.delivery.forgotten(slotId)]).then(() => undefined) }

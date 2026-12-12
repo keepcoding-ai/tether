@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SerializedDockview } from 'dockview-core'
 import { emptySideBars } from '../../app/renderer/sidebar-rules.ts'
-import { allPanelIds, drawerOf, emptyDrawer, emptyLayout, frameIdsOf, frameInsertion, isLayoutV1, isDrawerLayout, isLayoutV2, isLayoutV3, isLayoutV4, isPersonChange, migrateLayout, nextFrameId, orphanedPanels, planRestore, pruneDesk, pruneDrawer, pruneLayout, pruneLayoutV2, readDeskColors, singleFrameGrid, type DeskLayout, type DrawerLayout, type FrameGrid, type LayoutV2 } from '../../app/renderer/layout.ts'
+import { allPanelIds, drawerOf, emptyDrawer, emptyLayout, frameIdsOf, frameInsertion, isLayoutV1, isDrawerLayout, isLayoutV2, isLayoutV3, isLayoutV4, isPersonChange, migrateLayout, nextFrameId, orphanedPanels, planRestore, pruneDesk, pruneDrawer, pruneLayout, pruneLayoutV2, prunePadStates, padPanelIds, readDeskColors, singleFrameGrid, type DeskLayout, type DrawerLayout, type FrameGrid, type LayoutV2 } from '../../app/renderer/layout.ts'
 
 type Node = SerializedDockview['grid']['root']
 const leaf = (id: string, views: string[], size = 100): Node => ({ type: 'leaf', data: { views, activeView: views[0]!, id }, size })
@@ -284,6 +284,17 @@ describe('the drawer field', () => {
     const v3 = { ...file([deskWith(['inLayout'])], drawerWith([])), v: 3 as const, sidebars: { ...emptyLayout().sidebars, pads } }
     const out = pruneLayoutV2(v3, new Set(['live', 'inLayout', 'p']))
     assert.deepEqual(Object.keys(out.layout.sidebars.pads).sort(), ['frame-pads.global', 'frame-pads.panel@deadWithPane', 'frame-pads.panel@inLayout', 'frame-pads.panel@live'])
+  })
+
+  test('a board pane of a pad (`board:<id>@<pad>`) is kept by the prune of the pad states, and an unknown one beside it is dropped', () => {
+    const mine = 'board:b_3f2a@frame-pads.global'
+    const pads = { 'frame-pads.global': drawerWith([mine, 'board:b_gone@frame-pads.global']), other: { any: 1 } }
+    const out = prunePadStates(pads, new Set([mine]))
+    assert.deepEqual(padPanelIds(out), [mine])
+    assert.deepEqual(out.other, { any: 1 }, 'a state that is not a frames state is left alone')
+    const v3 = { ...file([deskWith(['a'])], drawerWith([])), v: 3 as const, sidebars: { ...emptyLayout().sidebars, pads: { 'frame-pads.global': drawerWith([mine]) } } }
+    const whole = pruneLayoutV2(v3, new Set(['a', mine]))
+    assert.deepEqual(padPanelIds(whole.layout.sidebars.pads), [mine], 'the whole layout prune keeps it too')
   })
 
   test('an untouched drawer survives pruning byte for byte', () => {
