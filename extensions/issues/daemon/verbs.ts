@@ -15,7 +15,7 @@ import { cut, issueUrl, openWorkLines, type Who } from '../rules.ts'
 import { ARGS, readArgs, type ArgsName, type ArgsOf, type Summary } from '../schema.ts'
 import { inputSchemaOf } from './json-schema.ts'
 import * as ops from './ops.ts'
-import { ACTIVITY_LINES, activityText, DEFAULT_DESCRIPTION, defaultRead, fullRead, itemText, sectionText } from './read-view.ts'
+import { ACTIVITY_LINES, activityText, defaultRead, fullRead, itemText, sectionText } from './read-view.ts'
 import type { ListPage } from './store.ts'
 
 /** The verbs of the agents: `activity` of ARGS is the screen's, and `read` covers it for them. */
@@ -40,7 +40,7 @@ const PLAN_ORDER = 'Plan items are written by agents only; the person talks abou
 // ---- what an act answers -----------------------------------------------------------------------
 
 /** Ids named in an answer: all the first ones in the text, up to this many in the data. */
-const IDS_IN_TEXT = 50
+const IDS_IN_TEXT = 8
 const IDS_IN_DATA = 50
 const ENTRIES_IN_TEXT = 4
 
@@ -91,14 +91,10 @@ async function readVerb(ctx: ops.IssuesCtx, a: ArgsOf<'read'>): Promise<VerbResu
   const doc = await ops.readDocument(ctx, a.issue)
   const item = a.item ?? doc.item
   if (a.all) {
-    return ok(fullRead(doc), { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, description: doc.description.trim(), questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables })
+    return ok(fullRead(doc), { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables })
   }
   const parts: string[] = []
-  const description = doc.description.trim()
-  const data: Record<string, unknown> = {
-    issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary,
-    description: description.length > DEFAULT_DESCRIPTION ? `${description.slice(0, DEFAULT_DESCRIPTION).trimEnd()}…` : description,
-  }
+  const data: Record<string, unknown> = { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary }
   if (item !== undefined) {
     parts.push(itemText(doc, item))
     data.item = item
@@ -134,9 +130,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     positional: ['title'],
     async run(ctx, by, a) {
       const o = await ops.createIssue(ctx, by, a)
-      const url = issueUrl(o.summary.id)
-      const r = answer(o, { url })
-      return { ...r, text: `${r.text}\nEndereço: ${url}` }
+      return answer(o, { url: issueUrl(o.summary.id) })
     },
   }),
   verb({
@@ -313,10 +307,7 @@ export function registerIssueVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'>, rea
           r = failOf(e)
           if ((r.data as { error?: string }).error === 'internal') api.log(`issues ${def.name}: ${(e as Error).stack ?? (e as Error).message}`)
         }
-        const marked = mark(r, caller, def.name, (m) => api.log(m))
-        // Claude Code shows the model only `structuredContent` and drops `content`: over MCP the answer is the text alone (it carries
-        // the ids, rev, code, url and cursor the agent needs). `data` stays for the CLI's `--json`.
-        return caller.via === 'mcp' ? { text: marked.text, ...marked.isError ? { isError: true } : {} } : marked
+        return mark(r, caller, def.name, (m) => api.log(m))
       },
     }))
   }
