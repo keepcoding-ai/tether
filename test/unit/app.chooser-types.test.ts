@@ -4,7 +4,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Profile } from '../../src/daemon/protocol.ts'
-import { ALL_TYPE, CHOOSER_TYPES, chipOf, cycleType, INITIAL_TYPE, ISSUE_TYPE, isSoon, prefixOf, presentTypes, typeCycle, scopeItems, scopeOfItem, setType, teachText, typed, typeKey, typeOf, typeOfPrefix, TYPE_CYCLE } from '../../app/renderer/chooser-types.ts'
+import { ALL_TYPE, BOARD_TYPE, CHOOSER_TYPES, chipOf, cycleType, INITIAL_TYPE, ISSUE_TYPE, isSoon, prefixOf, presentTypes, typeCycle, scopeItems, scopeOfItem, setType, teachText, typed, typeKey, typeOf, typeOfPrefix, TYPE_CYCLE } from '../../app/renderer/chooser-types.ts'
 import { chooserItemOf, chooserItems, contributeChooser, EMPTY_ITEM, escLayer, profileItem } from '../../app/renderer/chooser-rules.ts'
 import { manifest as noteManifest } from '../../extensions/note/manifest.ts'
 import { registerAgentUi } from '../../app/renderer/agent-ui.ts'
@@ -98,6 +98,35 @@ describe('the issue type, present only while a source for it is registered', () 
 
   test('the rows of an issue source belong to Issues', () => {
     assert.equal(scopeOfItem({ ...EMPTY_ITEM, id: 'src:issue:7', kind: 'src:issue', group: 'src:issue:Abertas' }), 'issue')
+  })
+})
+
+describe('the board type, present only while a source for it is registered', () => {
+  const withBoard = presentTypes(scope => scope === 'board')
+  const both = presentTypes(scope => scope === 'board' || scope === 'issue')
+
+  test('label Quadros, icon columns, prefix *, free of the other prefixes', () => {
+    assert.deepEqual([BOARD_TYPE.scope, BOARD_TYPE.label, BOARD_TYPE.icon, BOARD_TYPE.prefix], ['board', 'Quadros', 'columns', '*'])
+    assert.ok(![...CHOOSER_TYPES, ISSUE_TYPE].some(t => t.prefix === BOARD_TYPE.prefix))
+    assert.equal(prefixOf('board'), '*')
+    assert.equal(teachText(setType('board', 'click')), 'Sem o mouse: digite * no campo vazio e chega em Quadros.')
+    assert.deepEqual(chipOf('board'), { prefix: '*', label: 'Quadros' })
+  })
+
+  test('without a source it is absent; with it the rail, the ring and the prefix include it, after issue', () => {
+    assert.equal(presentTypes(() => false), CHOOSER_TYPES)
+    assert.equal(typeOfPrefix('*', CHOOSER_TYPES), undefined)
+    assert.deepEqual(withBoard.map(t => t.scope), [...CHOOSER_TYPES.map(t => t.scope), 'board'])
+    assert.deepEqual(both.map(t => t.scope), [...CHOOSER_TYPES.map(t => t.scope), 'issue', 'board'])
+    assert.deepEqual(typeKey(INITIAL_TYPE, { key: '*' }, true, withBoard), { set: 'board' })
+    assert.equal(typeKey(INITIAL_TYPE, { key: '*' }, false, withBoard), undefined)
+    assert.equal(cycleType('screen', 1, withBoard), 'board')
+    assert.equal(cycleType('board', 1, withBoard), 'all')
+    assert.equal(cycleType('issue', 1, both), 'board')
+  })
+
+  test('the rows of a board source belong to Quadros', () => {
+    assert.equal(scopeOfItem({ ...EMPTY_ITEM, id: 'src:board:b_1', kind: 'src:board', group: 'src:board:Quadros' }), 'board')
   })
 })
 

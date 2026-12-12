@@ -6,7 +6,7 @@ import type { ChooserItem } from './chooser-rules.ts'
 import { baseName, dirName, type Detected } from './chooser-detect.ts'
 
 /** 'all' is "Tudo"; the rest are the types of the rail. */
-export type ChooserScope = 'all' | 'profile' | 'note' | 'web' | 'file' | 'channel' | 'screen' | 'issue'
+export type ChooserScope = 'all' | 'profile' | 'note' | 'web' | 'file' | 'channel' | 'screen' | 'issue' | 'board'
 
 export interface ChooserType {
   scope: Exclude<ChooserScope, 'all'>
@@ -35,12 +35,18 @@ export const CHOOSER_TYPES: readonly ChooserType[] = [
  */
 export const ISSUE_TYPE: ChooserType = { scope: 'issue', prefix: '!', label: 'Issues', icon: 'flag', ready: true }
 
+/** The board type (the board of issues): present only while an extension registered a source for 'board', like the issue type. */
+export const BOARD_TYPE: ChooserType = { scope: 'board', prefix: '*', label: 'Quadros', icon: 'columns', ready: true }
+
 /**
- * The types of the rail right now: the fixed ones, plus the issue type when `hasSource('issue')`. Read when a chooser
- * opens (no timer, no scan): registering or withdrawing the source shows from the next opening.
+ * The types of the rail right now: the fixed ones, plus the issue type when `hasSource('issue')` and the board type when
+ * `hasSource('board')`. Read when a chooser opens (no timer, no scan): registering or withdrawing the source shows from the
+ * next opening.
  */
 export function presentTypes(hasSource: (scope: ChooserType['scope']) => boolean): readonly ChooserType[] {
-  return hasSource(ISSUE_TYPE.scope) ? [...CHOOSER_TYPES, ISSUE_TYPE] : CHOOSER_TYPES
+  const issue = hasSource(ISSUE_TYPE.scope)
+  const board = hasSource(BOARD_TYPE.scope)
+  return issue || board ? [...CHOOSER_TYPES, ...(issue ? [ISSUE_TYPE] : []), ...(board ? [BOARD_TYPE] : [])] : CHOOSER_TYPES
 }
 
 export const ALL_TYPE = { scope: 'all' as const, label: 'Tudo', icon: 'cards' }
@@ -54,7 +60,7 @@ export function typeOfPrefix(ch: string, types: readonly ChooserType[] = CHOOSER
 
 /** A type by its scope, present or not (a row of a source keeps its name even if the source is gone). */
 export function typeOf(scope: ChooserScope): ChooserType | undefined {
-  return CHOOSER_TYPES.find(t => t.scope === scope) ?? (scope === ISSUE_TYPE.scope ? ISSUE_TYPE : undefined)
+  return CHOOSER_TYPES.find(t => t.scope === scope) ?? (scope === ISSUE_TYPE.scope ? ISSUE_TYPE : scope === BOARD_TYPE.scope ? BOARD_TYPE : undefined)
 }
 
 /** The prefix of a type ('' for Tudo). */
