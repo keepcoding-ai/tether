@@ -139,6 +139,12 @@ describe('markdown sanitizing (the text can come from any file)', () => {
 })
 
 describe('where links and images point', () => {
+  test('classifyLink: an issue link keeps its id and item; a bad one is nothing', () => {
+    assert.deepEqual(classifyLink('tether://issue/i_ab12cd3?item=p3&front=1', WIN), { kind: 'issue', id: 'i_ab12cd3', item: 'p3' })
+    assert.deepEqual(classifyLink('tether://issue/i_ab12cd3', WIN), { kind: 'issue', id: 'i_ab12cd3' })
+    assert.deepEqual(classifyLink('tether://issue/i_ab12cd3?item=zz', WIN), { kind: 'ignore' })
+  })
+
   test('classifyLink: browser, anchor, file (with a line), or nothing', () => {
     assert.deepEqual(classifyLink('https://a.example/x', WIN), { kind: 'external', url: 'https://a.example/x' })
     assert.deepEqual(classifyLink('HTTP://a.example', WIN), { kind: 'external', url: 'HTTP://a.example' })

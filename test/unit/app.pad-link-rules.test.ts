@@ -1,7 +1,7 @@
 // Which pad and owner a `tether focus <file> --pad` link opens in (app/renderer/pad-link-rules.ts).
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { PAD_OF_SCOPE, planPadLink, type PadLinkWorld } from '../../app/renderer/pad-link-rules.ts'
+import { PAD_OF_SCOPE, planPadLink, planPaneLink, signsQuietLink, type PadLinkWorld } from '../../app/renderer/pad-link-rules.ts'
 
 const world: PadLinkWorld = {
   deskOf: id => ({ aaaa1111: 'desk-1', bbbb2222: 'desk-2' } as Record<string, string>)[id],
@@ -33,4 +33,28 @@ describe('planPadLink', () => {
     assert.deepEqual(planPadLink({ scope: 'desk', slot: 'cccc3333' }, world), { ok: true, padId: 'frame-pads.desk', deskId: 'desk-1' })
     assert.deepEqual(planPadLink({ scope: 'desk' }, world), { ok: true, padId: 'frame-pads.desk', deskId: 'desk-1' })
   })
+  test('planPaneLink: how a registered pane (an issue) is placed, as a note is', () => {
+    const base = { open: false, inWantedPad: false, pad: false, quiet: false, behindDesk: false }
+    assert.equal(planPaneLink({ ...base, open: true, pad: true }), 'move-into-pad')
+    assert.equal(planPaneLink({ ...base, open: true, pad: true, quiet: true }), 'move-into-pad')
+    assert.equal(planPaneLink({ ...base, open: true, pad: true, inWantedPad: true }), 'reveal')
+    assert.equal(planPaneLink({ ...base, open: true }), 'reveal')
+    assert.equal(planPaneLink({ ...base, open: true, quiet: true }), 'only-sign')
+    assert.equal(planPaneLink({ ...base, pad: true }), 'born-in-pad')
+    assert.equal(planPaneLink({ ...base, behindDesk: true, quiet: true }), 'born-behind')
+    assert.equal(planPaneLink(base), 'born-here')
+  })
+
+  test('signsQuietLink: an agent\'s quiet link signs everything but what was born where the person is', () => {
+    assert.equal(signsQuietLink('only-sign', true), true)
+    assert.equal(signsQuietLink('born-behind', true), true)
+    assert.equal(signsQuietLink('born-in-pad', true), true)
+    assert.equal(signsQuietLink('born-here', true), false)
+    assert.equal(signsQuietLink('reveal', false), false)
+    assert.equal(signsQuietLink('born-behind', false), false)
+  })
+  test('the pad of an issue link plans as a note\'s does (same rule, same words)', () => {
+    assert.deepEqual(planPadLink({ scope: 'desk', slot: 'bbbb2222' }, world), { ok: true, padId: PAD_OF_SCOPE.desk, deskId: 'desk-2' })
+  })
+
 })

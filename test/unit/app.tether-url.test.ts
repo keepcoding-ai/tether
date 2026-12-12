@@ -1,7 +1,7 @@
 // The tether:// link (app/shared/tether-url.ts): build, parse, refuse what is unsafe.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { askerOf, channelUrl, isSyncNowUrl, linkBringsWindow, linkManner, noteUrl, parseTetherUrl, SYNC_NOW_URL, tabUrl, tetherUrlInArgv } from '../../app/shared/tether-url.ts'
+import { askerOf, channelUrl, isSyncNowUrl, issueUrl, linkBringsWindow, linkManner, noteUrl, parseTetherUrl, SYNC_NOW_URL, tabUrl, tetherUrlInArgv } from '../../app/shared/tether-url.ts'
 import { SYNC_LINK } from '../../src/cli/sync.ts'
 
 describe('tether:// links', () => {
@@ -110,4 +110,46 @@ describe('tether:// links: front, and what an agent opens quietly', () => {
     assert.equal(linkBringsWindow(tabUrl('1a2b3c4d')), true)
     assert.equal(linkBringsWindow('tether://nonsense'), true)
   })
+  describe('issue links', () => {
+    const id = 'i_ab12cd3'
+    test('issueUrl: the plain address as ever, and the round trip with item, pad, slot and front', () => {
+      assert.equal(issueUrl(id), 'tether://issue/i_ab12cd3')
+      assert.equal(issueUrl(id, 'p3'), 'tether://issue/i_ab12cd3?item=p3')
+      assert.deepEqual(parseTetherUrl(issueUrl(id)), { kind: 'issue', id })
+      assert.deepEqual(parseTetherUrl(issueUrl(id, 'p3')), { kind: 'issue', id, item: 'p3' })
+      assert.deepEqual(parseTetherUrl(issueUrl(id, 'd12', undefined, '1a2b3c4d', true)), { kind: 'issue', id, item: 'd12', slot: '1a2b3c4d', front: true })
+      assert.deepEqual(parseTetherUrl(issueUrl(id, 'q1', { scope: 'panel', slot: 'b2' })), { kind: 'issue', id, item: 'q1', pad: { scope: 'panel', slot: 'b2' } })
+      assert.deepEqual(parseTetherUrl(issueUrl(id, undefined, { scope: 'global' }, undefined, true)), { kind: 'issue', id, pad: { scope: 'global' }, front: true })
+      assert.equal(issueUrl(id, 'y2', { scope: 'desk', slot: 'b2' }, 'ignored', true), 'tether://issue/i_ab12cd3?item=y2&pad=desk&slot=b2&front=1', 'with a pad the pad\'s slot is the one that goes')
+    })
+    test('every list letter of the contract is an item; anything else is no link', () => {
+      for (const item of ['q1', 'p3', 'y10', 'd2']) assert.equal(parseTetherUrl(issueUrl(id, item))?.kind, 'issue', item)
+      for (const item of ['', 'x1', 'p0', 'p01', 'P3', 'p', '3', 'p3 ', 'p3&slot=a', '../p3']) {
+        assert.equal(parseTetherUrl(`tether://issue/${id}?item=${encodeURIComponent(item)}`), undefined, JSON.stringify(item))
+      }
+      assert.equal(parseTetherUrl(`tether://issue/${id}?item=`), undefined)
+    })
+    test('invalid id, pad or slot: not a link', () => {
+      for (const bad of ['tether://issue/', 'tether://issue/12', 'tether://issue/I_AB12CD3', 'tether://issue/i_ab12cd', 'tether://issue/i_ab12cd34', 'tether://issue/i_ab12cd3/x', 'tether://issue/%E0%A4%A']) {
+        assert.equal(parseTetherUrl(bad), undefined, bad)
+      }
+      assert.equal(parseTetherUrl(`tether://issue/${id}?pad=gaveta`), undefined)
+      assert.equal(parseTetherUrl(`tether://issue/${id}?slot=a/b`), undefined)
+      assert.equal(parseTetherUrl(`tether://issue/${id}?pad=desk&slot=..%2Fx`), undefined)
+      assert.equal(parseTetherUrl(`tether://issue/${id}?front=0`)?.kind, 'issue')
+      assert.equal('front' in parseTetherUrl(`tether://issue/${id}?front=0`)!, false)
+      assert.deepEqual(parseTetherUrl(`tether://issue/${id}/?item=p3`), { kind: 'issue', id, item: 'p3' })
+    })
+    test('askerOf and linkBringsWindow follow the note\'s and the channel\'s rules', () => {
+      assert.equal(askerOf(parseTetherUrl(issueUrl(id, 'p3', undefined, 'a1'))!), 'a1')
+      assert.equal(askerOf(parseTetherUrl(issueUrl(id, 'p3', { scope: 'panel', slot: 'b2' }))!), 'b2')
+      assert.equal(askerOf(parseTetherUrl(issueUrl(id, 'p3', { scope: 'global' }))!), undefined)
+      assert.equal(askerOf(parseTetherUrl(issueUrl(id))!), undefined)
+      assert.equal(linkBringsWindow(issueUrl(id, 'p3', undefined, '1a2b3c4d')), false)
+      assert.equal(linkBringsWindow(issueUrl(id, 'p3', { scope: 'panel', slot: '1a2b3c4d' })), false)
+      assert.equal(linkBringsWindow(issueUrl(id, 'p3', undefined, '1a2b3c4d', true)), true)
+      assert.equal(linkBringsWindow(issueUrl(id, 'p3')), true)
+    })
+  })
+
 })
