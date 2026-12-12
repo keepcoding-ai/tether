@@ -1,7 +1,9 @@
 // Basic filesystem operations, synchronous on purpose: they run inside an executor worker (or, in the inline
 // fallback, in the loop through setImmediate). This is an exempt area of the sync ratchet; the coordinator never imports it.
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
+
+import { writeAtomicSync } from './atomic-write.ts'
 
 let tmpSeq = 0
 
@@ -10,13 +12,7 @@ export const fsOps = {
   /** Write to a temp name beside the target and rename over it, so a reader never sees half a file. */
   writeTextAtomic: (path: string, text: string): null => {
     const tmp = `${path}.${process.pid}.${tmpSeq++}.tmp`
-    try {
-      writeFileSync(tmp, text)
-      renameSync(tmp, path)
-    } catch (e) {
-      try { rmSync(tmp, { force: true }) } catch { /* best effort */ }
-      throw e
-    }
+    writeAtomicSync(tmp, path, text)
     return null
   },
   appendText: (path: string, text: string): null => { appendFileSync(path, text); return null },
