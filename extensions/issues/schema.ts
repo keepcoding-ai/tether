@@ -225,6 +225,8 @@ export const ChangedItem = z.union([Question, PlanItem.extend({ prev: PlanId.opt
 /** The event `issue`. No `summary`: the issue is gone. `description`: the body changed, read it again if it is in view. */
 export const IssueEvent = z.object({
   id: IssueId, rev: Count, summary: Summary.optional(), items: z.array(ChangedItem).optional(), removed: z.array(ItemId).optional(), description: z.literal(true).optional(),
+  /** The attachments folder changed (a file came or went): the list is not in the event, read it again if it is in view. */
+  attachments: z.literal(true).optional(),
 })
 
 /** A file in the issue's attachments folder, as `read` lists it: read from the folder at read time. `by` is empty for a file put there by hand. */
@@ -309,6 +311,8 @@ export const ARGS = {
   /** A file onto the issue: `path` (a file of this machine, copied in) or `content` (base64) with its `name`. */
   attach: z.object({ issue: Ref, path: z.string().optional(), content: z.string().optional(), name: z.string().optional() }).strict(),
   detach: z.object({ issue: Ref, name: z.string() }).strict(),
+  /** Request only: where the issue's attachments are on disk, for the screen to open a file: the folder, or one attachment by `name`. */
+  path: z.object({ issue: Ref, name: z.string().optional() }).strict(),
   /** Request only: the activity, newest first; `before` is the line number the last answer gave to go on from. */
   activity: z.object({ issue: Ref, limit: z.number().int().min(1).max(200).optional(), before: z.number().int().nonnegative().optional() }).strict(),
 } as const

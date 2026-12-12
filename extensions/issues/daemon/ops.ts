@@ -451,6 +451,12 @@ export async function detachFile(ctx: IssuesCtx, by: Who, a: ArgsOf<'detach'>): 
   return finish(ctx, await ctx.store.detach(id, by, a.name))
 }
 
+/** Where the attachments are on disk (the folder, or the file `name`): the screen opens a file by this path. */
+export async function attachmentPath(ctx: IssuesCtx, a: ArgsOf<'path'>): Promise<{ path: string }> {
+  const { id } = await resolveIssue(ctx, a.issue)
+  return { path: await ctx.store.attachmentPath(id, a.name) }
+}
+
 /** The text of the block of `item`, read now and only because it was asked for (`read` with an item); undefined when the item has none. */
 export async function blockOf(ctx: IssuesCtx, doc: Pick<IssueDocument, 'summary' | SectionKey>, item: string | undefined): Promise<string | undefined> {
   if (item === undefined) return undefined

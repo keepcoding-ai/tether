@@ -19,7 +19,7 @@ import { ACTIVITY_LINES, activityText, agentText, defaultRead, fullRead, hasPlan
 import type { ListPage } from './store.ts'
 
 /** The verbs of the agents: `activity` of ARGS is the screen's, and `read` covers it for them. */
-export type VerbName = Exclude<ArgsName, 'activity'>
+export type VerbName = Exclude<ArgsName, 'activity' | 'path'>
 
 export interface IssueVerbDef<N extends VerbName = VerbName> {
   name: N

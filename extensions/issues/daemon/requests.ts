@@ -44,6 +44,7 @@ export const ISSUE_REQUESTS: ReadonlyArray<readonly [ArgsName, Handler]> = [
   ['block', (c, by, a) => ops.setBlock(c, by, readArgs('block', a))],
   ['attach', (c, by, a) => ops.attachAny(c, by, readArgs('attach', a))],
   ['detach', (c, by, a) => ops.detachFile(c, by, readArgs('detach', a))],
+  ['path', (c, _by, a) => ops.attachmentPath(c, readArgs('path', a))],
 ]
 
 /** Registers the requests; each waits for `ready` (the record opens once tetherd owns its pipe). */

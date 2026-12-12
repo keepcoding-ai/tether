@@ -26,6 +26,7 @@
 // (no sizes, no hashes) has its issues read once more.
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
+import { safeAttachmentName } from '../../../app/shared/records/names.ts'
 import { parseFrontmatter, stringifyFrontmatter } from '../../../app/shared/records/frontmatter.ts'
 import { defaultRandom } from '../../../app/shared/records/ids.ts'
 import { createKeyedQueue } from '../../../app/shared/records/keyed-queue.ts'
@@ -117,6 +118,8 @@ export interface IssuesStore {
   attach(id: string, who: Who, o: { name?: string; sourcePath?: string; bytes?: Uint8Array }): Promise<Acted & { name: string }>
   /** Moves an attachment to attachments/.removed/. */
   detach(id: string, who: Who, name: string): Promise<Acted>
+  /** Where the attachments are on disk: the folder, or one file of it by name (a name that is not a plain file name is refused). */
+  attachmentPath(id: string, name?: string): Promise<string>
   /** The attachments folder, read now: who put each one comes from attachments/.by.json (a file put there by hand has no author). */
   attachments(id: string): Promise<IssueAttachment[]>
   /** Newest first. */
@@ -146,7 +149,7 @@ interface Entry { summary: Summary; marks: Marks; /** What `text` searches, fold
 interface ClosedMark { number: number; channel?: string; hashes: Hashes }
 interface Loaded extends IssueRecord { marks: Marks }
 /** What an act leaves to write: `write` gives the text it put in `file`. */
-interface Step { issue: Issue; description: string; doc: ItemsDoc; changed: ChangedItem[]; removed: string[]; entries: ActivityEntry[]; newBody?: true; file: File; write(): Promise<string> }
+interface Step { issue: Issue; description: string; doc: ItemsDoc; changed: ChangedItem[]; removed: string[]; entries: ActivityEntry[]; newBody?: true; /** The attachments folder changed (the event says so). */ files?: true; file: File; write(): Promise<string> }
 
 const isMissing = (e: unknown): boolean => (e as { code?: string } | undefined)?.code === 'ENOENT'
 const reasonOf = (e: unknown): string => (e as Error | null)?.message ?? String(e)
@@ -406,6 +409,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       id, rev: doc.rev, summary,
       ...(changed.length > 0 ? { items: changed } : {}), ...(removed.length > 0 ? { removed } : {}),
       ...(step.newBody || edited ? { description: true as const } : {}),
+      ...(step.files ? { attachments: true as const } : {}),
     })
     return { issue, description, doc, summary: shown(summary), changed, removed, entries }
   })
@@ -637,7 +641,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       const r = await act(id, (cur) => {
         const stamp = stampOf(who)
         const entries: ActivityEntry[] = []
-        return { issue: { ...cur.issue, updated: stamp.at }, description: cur.description, doc: cur.doc, changed: [], removed: [], entries, file: 'issue', write: async () => {
+        return { issue: { ...cur.issue, updated: stamp.at }, description: cur.description, doc: cur.doc, changed: [], removed: [], entries, files: true, file: 'issue', write: async () => {
           name = await putAttachment(io, attachDir(id), o, attachFail)
           const by = await readAuthors(id)
           by[name] = { by: stamp.by, byName: stamp.byName }
@@ -652,7 +656,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     detach: (id, who, name) => act(id, (cur) => {
       const stamp = stampOf(who)
       const entries: ActivityEntry[] = []
-      return { issue: { ...cur.issue, updated: stamp.at }, description: cur.description, doc: cur.doc, changed: [], removed: [], entries, file: 'issue', write: async () => {
+      return { issue: { ...cur.issue, updated: stamp.at }, description: cur.description, doc: cur.doc, changed: [], removed: [], entries, files: true, file: 'issue', write: async () => {
         await removeAttachment(io, attachDir(id), name, attachFail)
         const by = await readAuthors(id)
         if (by[name] !== undefined) { delete by[name]; await io.writeTextAtomic(authorsPath(id), `${JSON.stringify(by)}\n`) }
@@ -660,6 +664,15 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
         return writeIssue({ ...cur.issue, updated: stamp.at }, cur.description)
       } }
     }),
+
+    async attachmentPath(id, name) {
+      await ready
+      if (!known(id)) throw new IssueError('no-issue', `a issue ${id} não existe; veja as que existem com \`list\``)
+      if (name === undefined) return attachDir(id)
+      const safe = safeAttachmentName(name)
+      if (!safe || safe !== name) throw attachFail('bad-name')
+      return join(attachDir(id), safe)
+    },
 
     async attachments(id) {
       await ready
