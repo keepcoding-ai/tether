@@ -3,7 +3,7 @@
 import { EditorSelection } from '@codemirror/state'
 import { EditorView, WidgetType } from '@codemirror/view'
 import type { WidgetKit } from './decorate.ts'
-import { taskToggle, type MdFrontmatterModel, type MdInline, type MdLinkTarget, type MdTableModel } from './syntax.ts'
+import { linkKindOf, taskToggle, type MdFrontmatterModel, type MdInline, type MdLinkTarget, type MdTableModel } from './syntax.ts'
 
 export interface WidgetHost {
   /** A mouse event on a link of a rendered table; true: the host took it (a link gesture), else it is the table's own. */
@@ -143,7 +143,7 @@ class TableWidget extends WidgetType {
       }
       const w = link.dataset.wikilink
       const href = link.dataset.href ?? ''
-      return w !== undefined ? { kind: 'wikilink', value: w } : { kind: /^[a-z][a-z0-9+.-]*:/i.test(href) ? 'url' : 'path', value: href }
+      return w !== undefined ? { kind: 'wikilink', value: w } : { kind: linkKindOf(href), value: href }
     }
     const take = (e: MouseEvent): boolean => {
       const link = linkOf(e)
