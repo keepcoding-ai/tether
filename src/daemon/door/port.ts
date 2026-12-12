@@ -134,6 +134,8 @@ export interface DoorSeams {
   prepareLaunch(plan: LaunchPlan, ctx: LaunchContext): LaunchGrant | Promise<LaunchGrant>
   /** The slot's process ended (`paneExit`). */
   exited(slotId: string): void
+  /** tetherd starts closing, before the slots stop: what the door owes its agents goes out (best effort, awaited). */
+  closing?(): Promise<void>
   /** The slot was forgotten (`forget`), before its files go; a promise is awaited before the reply. */
   forgotten(slotId: string): void | Promise<void>
   /** Resumes the slot when the app suspended its pane (door/suspend.ts); false when it is not suspended. */

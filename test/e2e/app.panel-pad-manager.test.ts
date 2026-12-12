@@ -272,7 +272,7 @@ test("panel pad manager: the pad's guides grouped by owner; focus, close, move b
     await page.waitForFunction(() => window.__tether.uiToast()?.text === '1 guia da prancheta fechada', undefined, { timeout: 5_000 })
     assert.equal((await page.evaluate(() => window.__tether.uiToast()))?.action, 'Desfazer')
     // The core notice is held while the pointer is on it: past its 8 s it is still there, and goes after the pointer leaves.
-    await page.hover('.core-toast')
+    await page.hover('.ask-card')
     await sleep(9_000)
     assert.equal((await page.evaluate(() => window.__tether.uiToast()))?.action, 'Desfazer', 'held while hovered')
     await page.mouse.move(5, 5)
@@ -281,7 +281,7 @@ test("panel pad manager: the pad's guides grouped by owner; focus, close, move b
     assert.ok(!(await page.evaluate(k => k in (window.__tether.layout().sidebars?.pads ?? {}), key(b))), "B's frame left the layout")
     await page.screenshot({ path: join(shots, '6-guias-fechadas-toast.png') })
     // Desfazer: only the frame comes back, under the closed owner; B stays closed and nothing new is told.
-    await page.click('.core-toast .core-toast-action')
+    await page.click('.ask-card .ask-action')
     await page.waitForFunction(() => window.__tether.panelFramesTree().loose.length === 1, undefined, { timeout: 5_000 })
     await sleep(400)
     assert.equal(await page.evaluate(() => window.__tether.uiToast()), undefined, 'the undo tells nothing new')

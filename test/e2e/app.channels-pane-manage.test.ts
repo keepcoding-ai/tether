@@ -293,8 +293,8 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     // Tirar acts at once too (no dialog) and the notice offers "Desfazer", which calls the member back.
     await row.locator('[data-act="remove"]').click()
     await waitUntil(() => !(a in members(hz)), 10_000, 'a removed')
-    await page.waitForSelector('.core-toast .core-toast-action')
-    await page.locator('.core-toast .core-toast-action', { hasText: 'Desfazer' }).click()
+    await page.waitForSelector('.ask-card .ask-action')
+    await page.locator('.ask-card .ask-action', { hasText: 'Desfazer' }).click()
     await waitUntil(() => a in members(hz), 10_000, 'a back')
     await row.locator('[data-act="remove"]').click()
     await waitUntil(() => !(a in members(hz)), 10_000, 'a removed again')

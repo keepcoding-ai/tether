@@ -52,7 +52,7 @@ import { DoorObjects } from './door-objects.ts'
 import { MainExtensionHost, type MainHostDeps } from './ext-host.ts'
 import { SurfaceManager } from './surfaces.ts'
 import { SurfaceBridge } from './surface-bridge.ts'
-import { externalPath } from '../shared/unpacked-path.ts'
+import { externalPath, runsFromSource } from '../shared/unpacked-path.ts'
 import { AgentTracker } from './agents.ts'
 import { FONT_SIZE_LABEL, type FontSizeCommand } from '../shared/font.ts'
 import { slotLabel, trayModel, trayWanted } from '../shared/tray.ts'
@@ -671,6 +671,7 @@ new SurfaceBridge({ surfaces: owner => surfaces.forOwner(owner), window: () => w
 const doorObjects = new DoorObjects(body => request(body))
 const extensionHost = new MainExtensionHost(mainExtensions, {
   catalog: [...manifests, ...testManifests],
+  fromSource: runsFromSource(__dirname),
   home,
   userDir: userHome,
   dist: __dirname,

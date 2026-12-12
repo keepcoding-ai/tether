@@ -1,0 +1,56 @@
+/* The corner card of notices and questions (ask-card.ts): one card, a carousel when several; fixed, never in the layout. */
+.ask-card { position: fixed; z-index: 1000; right: 16px; bottom: 36px; width: min(340px, calc(100vw - 32px)); box-sizing: border-box; padding: 7px 10px 9px; border: 1px solid var(--border); border-left: 4px solid hsl(var(--ask-hue, 0) 70% 60%); border-radius: 8px; background: var(--bg-3); color: var(--fg); font: 13px var(--ui); box-shadow: var(--shadow); }
+.ask-card.ask-own, .ask-dlg.ask-own { border-left-color: var(--accent); }
+.ask-h { display: flex; align-items: center; gap: 6px; min-height: 22px; }
+.ask-who { display: inline-flex; align-items: center; gap: 6px; min-width: 0; border: 0; background: none; color: var(--fg); font: 600 12.5px var(--ui); padding: 2px 4px; margin: -2px 0 -2px -4px; border-radius: 5px; }
+button.ask-who { cursor: pointer; }
+button.ask-who:hover { background: var(--bg-hover); }
+button.ask-who:hover .aid-name { text-decoration: underline; }
+.ask-seal { width: 14px; height: 14px; color: var(--accent); flex: none; }
+.ask-sp { flex: 1; }
+.ask-nav { display: inline-flex; align-items: center; font: 11.5px var(--mono); color: var(--fg-dim); }
+.ask-ib { display: inline-grid; place-items: center; width: 22px; height: 22px; border: 0; background: none; color: var(--fg-dim); border-radius: 4px; cursor: pointer; font: 15px var(--ui); padding: 0; }
+.ask-ib svg { width: 14px; height: 14px; }
+.ask-ib:hover { background: var(--bg-hover); color: var(--fg); }
+.ask-ib:disabled { opacity: .35; cursor: default; background: none; }
+.ask-tm { display: inline-flex; align-items: center; gap: 5px; font: 11.5px var(--mono); color: var(--warn); white-space: nowrap; }
+.ask-tm-wait, .ask-tm-never { color: var(--fg-dim); }
+.ask-ring { --p: 0; position: relative; width: 12px; height: 12px; border-radius: 50%; flex: none; background: conic-gradient(var(--warn) calc(var(--p) * 1turn), color-mix(in srgb, var(--warn) 25%, transparent) 0); }
+.ask-ring::after { content: ""; position: absolute; inset: 2.5px; border-radius: 50%; background: var(--bg-3); }
+.ask-title { margin: 5px 0 1px; font-size: 12.5px; overflow-wrap: anywhere; }
+.ask-kind { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--fg-dim); }
+.ask-body { font-size: 11.5px; color: var(--fg-dim); margin: 0 0 5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-opts { display: flex; gap: 4px; flex-wrap: wrap; margin: 4px 0 6px; }
+.ask-opt { font: 12px var(--ui); color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 999px; padding: 2px 9px; cursor: pointer; }
+.ask-opt:hover { background: var(--bg-hover); }
+.ask-opt[aria-checked=true] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.ask-b { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+.ask-action { font: 600 11.5px var(--ui); color: var(--fg); background: var(--bg-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+.ask-action:hover { background: var(--bg-hover); }
+.ask-action.ask-pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.ask-own .ask-action { border-color: transparent; background: none; color: var(--accent); }
+.ask-own .ask-action:hover { background: var(--bg-hover); }
+.ask-decline { background: none; }
+.ask-more { margin-left: auto; border: 0; background: none; color: var(--accent); font: 600 11.5px var(--ui); cursor: pointer; padding: 3px 4px; border-radius: 4px; }
+.ask-more:hover { background: var(--bg-hover); }
+/* "Ampliar": the same item in a box over the window, with its details and the advanced options that exist only here. */
+.ask-scrim { position: fixed; z-index: 1000; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / .45); }
+.ask-dlg { width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 64px); overflow: auto; box-sizing: border-box; padding: 10px 14px 12px; border: 1px solid var(--border); border-top: 3px solid hsl(var(--ask-hue, 0) 70% 60%); border-radius: 10px; background: var(--bg-2); color: var(--fg); font: 13px var(--ui); box-shadow: var(--shadow); }
+.ask-dlg.ask-own { border-top-color: var(--accent); }
+.ask-dlg-title { margin: 6px 0 2px; font-size: 14px; overflow-wrap: anywhere; }
+.ask-det { font-size: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-sec { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--fg-dim); margin: 8px 0 3px; }
+.ask-adv { border: 1px dashed var(--border); border-radius: 6px; padding: 4px 9px 8px; }
+.ask-f { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-top: 5px; }
+.ask-f select, .ask-f input[type=text] { font: 12px var(--ui); color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 5px; padding: 2px 6px; }
+.ask-f input[type=text] { flex: 1; min-width: 0; }
+.ask-ch { display: block; width: 100%; text-align: left; background: var(--bg-3); border: 1px solid var(--border); border-radius: 7px; padding: 5px 9px; margin-top: 5px; color: var(--fg); cursor: pointer; font: 12px var(--ui); }
+.ask-ch:hover { background: var(--bg-hover); }
+.ask-ch b { display: block; font-size: 12.5px; }
+.ask-ch span { color: var(--fg-dim); font-size: 11.5px; }
+.ask-ch.ask-pri { border-color: var(--accent); }
+.ask-ch.ask-decline b { color: var(--err); }
+@media (prefers-reduced-motion: no-preference) {
+  .ask-card { animation: ask-in 140ms ease-out; }
+}
+@keyframes ask-in { from { opacity: 0; } to { opacity: 1; } }
