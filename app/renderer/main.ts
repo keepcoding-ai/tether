@@ -171,6 +171,7 @@ import { chosenHueOf, emblemIdOf, emblemParam, planEmblemMigration } from './slo
 import { agentRowOf, identityOf, markOf, rowSeals, slotRowInput } from './agent-identity.ts'
 import { badgeOf, tabListRowOf } from './agent-row-rules.ts'
 import { letterOf, menuRowIdentity } from './agent-identity-rules.ts'
+import { menuRowName } from './menu-row-name.ts'
 import { extensionRows } from './extensions-list.ts'
 import { agentPaneChanges, agentPaneOf, loosePaneOf, rondaAnswerOf, rondaSetRequest, type AgentPane } from './agent-panes.ts'
 import { AgentNamesView } from './agent-names.ts'
@@ -4839,7 +4840,8 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
       li.classList.add('sub'); li.setAttribute('aria-haspopup', 'menu'); li.setAttribute('aria-expanded', 'false')
       if (item.disabled || !kids.some(c => c !== SEP && !('heading' in c))) li.setAttribute('aria-disabled', 'true')
       if (item.tip) li.title = item.tip
-      const ul = document.createElement('ul'); ul.className = 'submenu'; ul.setAttribute('role', 'menu'); ul.hidden = true
+      li.setAttribute('aria-label', menuRowName(item))
+      const ul = document.createElement('ul'); ul.className = 'submenu'; ul.setAttribute('role', 'menu'); ul.setAttribute('aria-label', item.label); ul.hidden = true
       // Rows with a control (menu-control.ts) need more width than plain rows: the class says so (no :has() over the submenu).
       if (kids.some(c => c !== SEP && !('heading' in c) && c.control)) ul.classList.add('with-ctl')
       ul.append(...kids.map(c => rowOf(c, true)))
@@ -4879,6 +4881,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     // A row that says so (`disabled: false` too) states it: the ≡ menu's rows read aria-disabled either way.
     if (item.disabled !== undefined) li.setAttribute('aria-disabled', String(item.disabled))
     if (item.tip) li.title = item.tip
+    li.setAttribute('aria-label', menuRowName(item))
     if (item.inert) li.classList.add('inert')
     li.append(...rowIcon(item.icon), ...(item.lead ? [item.lead] : []), document.createTextNode(item.label))
     if (item.checked) li.append(icon('check', 'ctx-check'))
