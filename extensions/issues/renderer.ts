@@ -85,6 +85,7 @@ export function activate(ui: TetherUi): Disposable[] {
       openMenu: (x, y, opener, rows) => { ui.menus.context(x, y, rows ?? o.entries(), opener, ISSUE_MENU) },
     }),
     pick: (spec) => ui.pick.list(spec),
+    mountChannel: (host, channel) => channelEmbeds.mount(host, channel),
     channels: {
       list: () => channelEmbeds.list(),
       create: (name) => channelEmbeds.create(name),

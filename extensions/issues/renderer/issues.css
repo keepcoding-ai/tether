@@ -198,6 +198,22 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-al-t { min-width: 0; overflow-wrap: anywhere; }
 .is-title > .action-bar { margin-left: auto; flex: none; }
 
+/* The flip between the issue and its channel (the same two-ended switch as the board's): shown only while the issue has an open channel.
+   Flipped, the issue's body steps out of the layout (it stays in the tab, with its scroll and open parts) and the channel's view fills the rest. */
+.is-flip { display: inline-flex; flex: none; margin-left: auto; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.is-flip + .action-bar { margin-left: 0; }
+.is-flip-b { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px 0 7px; border: 0; background: var(--bg); color: var(--fg-dim); font-size: 12px; cursor: pointer; }
+.is-flip-b + .is-flip-b { border-left: 1px solid var(--border); }
+.is-flip-b:hover { color: var(--fg); }
+.is-flip-b.on { background: color-mix(in srgb, var(--accent) 16%, var(--bg-2)); color: var(--accent); font-weight: 600; }
+.is-flip-b:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.is-flip-w { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container pane (max-width: 470px) { .is-flip-b { padding: 0 7px; } }
+.is-pane.is-flipped { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
+.is-pane.is-flipped > .is-head { flex: none; }
+.is-pane.is-flipped > :is(.is-desc, .is-actv, .is-miss, .is-secs) { display: none !important; }
+.is-chost { flex: 1 1 0; min-height: 0; position: relative; }
+
 /* The light form's open answer field shows the question's why and detail above it; the full form has them in the row. */
 .is-fx { margin: 4px 0 2px; display: grid; gap: 3px; }
 .is-fxp { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--fg-dim); white-space: pre-line; max-width: 70ch; }

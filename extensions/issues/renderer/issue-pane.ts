@@ -8,9 +8,11 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { derivePlan, type PlanView } from '../plan-walk.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
 import type { ContextMenuEntry, PickSpec } from '../../../app/renderer/ext-api.ts'
+import type { EmbeddedChannel } from '../../channels/renderer/embed.ts'
 import { Acts, type ActMenuRow, type ActsChannels, type ActsClient, type ActsDesks } from './acts.ts'
-import { itemText } from './channel-rules.ts'
+import { itemText, type ChannelInfo } from './channel-rules.ts'
 import type { ActivityLine, DocChange, DocRef, DocState, IssuesClient } from './client.ts'
+import { effectiveView, flipChannel, flipRow, flipWords, otherView, viewOf, wishAfter, type PaneView } from './flip-rules.ts'
 import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
 import type { PlanFolds } from './plan-rows.ts'
 import type { PlanViewOptions } from './plan-view.ts'
@@ -22,7 +24,7 @@ import { deskWord, headerOf, layoutOf, nameOf, pauseView, propsOf, waitingPause,
 export interface MarkdownReader { element: HTMLElement; set(text: string): void; dispose(): void }
 
 /** The header's action bar. */
-export interface IssueBar { element: HTMLElement; dispose(): void }
+export interface IssueBar { element: HTMLElement; dispose(): void; /** The rows changed: the bar is redone when it is next in sight (the app's action bar has it). */ changed?(): void }
 
 /** What the tab asks of the app. */
 export interface IssueHost {
@@ -54,6 +56,8 @@ export interface IssueHost {
   mountPlan(options: PlanViewOptions): PlanLike
   /** The reading piece for the description; asked the first time the person opens it. */
   markdown(): Promise<MarkdownReader>
+  /** Mounts the issue's channel view in `host` (the channels' embed); undefined while the channels are off. Absent: the tab offers no flip. */
+  mountChannel?(host: HTMLElement, channelId: string): EmbeddedChannel | undefined
   /** The tab's saved params changed. */
   saved(): void
   now(): number
@@ -82,6 +86,8 @@ export interface IssueSnapshot {
   stale: boolean
   paints: number
   description: { open: boolean; sign: boolean }
+  /** The flip: offered, the view in force, and whether the channel's view is mounted (and for which channel). */
+  flip: { offered: boolean; view: PaneView; mounted: string | undefined }
 }
 
 export class IssuePane {
@@ -121,6 +127,24 @@ export class IssuePane {
   /** The "Discutir" balloon (made when first needed) and what it stands for now (`''`: the issue itself). */
   private balloon: HTMLButtonElement | undefined
   private balloonFor: string | undefined
+  /**
+   * The flip. `visible` above is "the issue's view is in sight" (tab in sight AND the issue shown), which is what pauses its paints;
+   * `tabVisible` is the tab itself. `want` is the person's wish (saved), `view` the one in force. The channel's view is mounted the first
+   * time it is wanted in sight, kept (hidden) while the issue shows, and dropped when the channel changes, closes or goes.
+   */
+  private tabVisible = true
+  private want: PaneView = 'issue'
+  private view: PaneView = 'issue'
+  private savedView = false
+  private tiedKnown = false
+  private tied: string | undefined
+  private flipRoom: ChannelInfo | undefined
+  private flipSig = ''
+  private chost: HTMLElement | undefined
+  private embed: EmbeddedChannel | undefined
+  private embedFor: string | undefined
+  private readonly flip = make('span', 'is-flip')
+  private readonly flipBtn: Record<PaneView, { button: HTMLButtonElement; word: HTMLElement }> = { issue: this.flipEnd('issue', 'flag'), channel: this.flipEnd('channel', 'chats-circle') }
 
   private readonly notice = make('div', 'is-notice')
   private readonly miss = make('p', 'is-miss')
@@ -160,7 +184,10 @@ export class IssuePane {
     this.sign.append(icon('file-text'))
     this.sign.hidden = true
     const titleRow = make('div', 'is-title')
-    titleRow.append(this.title, this.sign)
+    this.flip.setAttribute('role', 'group')
+    this.flip.setAttribute('aria-label', 'Alternar entre issue e canal')
+    this.flip.hidden = true
+    titleRow.append(this.title, this.sign, this.flip)
     this.titleRow = titleRow
     this.anote.hidden = true
     this.anote.setAttribute('role', 'status')
@@ -178,10 +205,13 @@ export class IssuePane {
 
   init(p: GroupPanelPartInitParameters): void {
     this.api = p.api
-    const params = p.params as { folds?: unknown; plan?: unknown } | undefined
+    const params = p.params as { folds?: unknown; plan?: unknown; view?: unknown } | undefined
     this.folds = foldsOf(params?.folds)
     this.planFolds = foldsOf(params?.plan)
     this.visible = p.api.isVisible !== false
+    this.tabVisible = this.visible
+    this.want = viewOf(params)
+    this.savedView = this.want === 'channel'
     const acts = new Acts({
       issue: this.issueId, client: this.host.client,
       doc: () => this.ref?.state().doc,
@@ -214,7 +244,7 @@ export class IssuePane {
     })
     acts.attach(this.sections)
     const paneId = p.api.id
-    this.bar = this.host.bar({ label: 'Ações da issue', entries: () => acts.issueRows(), tabRows: () => this.host.tabRows?.(paneId) ?? [], openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? acts.issueRows(), opener) } })
+    this.bar = this.host.bar({ label: 'Ações da issue', entries: () => this.menuRows(), tabRows: () => this.host.tabRows?.(paneId) ?? [], openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? this.menuRows(), opener) } })
     this.titleRow?.append(this.bar.element)
     // One listener per kind for the whole header: the notice's "Tentar de novo", the description's sign, the ⋯ menu, the strip's
     // Reabrir, the header note's dismiss and the activity's buttons.
@@ -224,6 +254,7 @@ export class IssuePane {
       if (!this.miss.hidden && t.closest('[data-act], [data-fa]')) this.miss.hidden = true
       if (t.closest('[data-retry]')) void this.ref?.reload()
       else if (t.closest('.is-dsc')) this.toggleDescription()
+      else if (t.closest('[data-flip]')) this.flipTo((t.closest('[data-flip]') as HTMLElement).dataset.flip === 'channel' ? 'channel' : 'issue')
       else if (t.closest('[data-reopen]')) void acts.reopen()
       else if (t.closest('[data-anote-x]')) this.paintHeadNote(undefined)
       else if (t.closest('[data-activity]')) this.onActivityClick(t.closest('[data-activity]') as HTMLElement)
@@ -251,6 +282,7 @@ export class IssuePane {
     this.deskWatching?.dispose()
     this.backWatching?.dispose()
     this.balloon?.remove()
+    this.dropEmbed()
     this.ref?.dispose()
     this.sections?.dispose()
     this.acts?.dispose()
@@ -270,20 +302,27 @@ export class IssuePane {
   hasDraft(): boolean { return this.acts?.hasDraft() ?? false }
 
   /** The issue's own acts, as the tab's menu shows them. */
-  menuRows(): ActMenuRow[] { return this.acts?.issueRows() ?? [] }
+  menuRows(): ActMenuRow[] {
+    const rows = this.acts?.issueRows() ?? []
+    if (!this.flipRoom) return rows
+    const go = otherView(this.view)
+    return [{ ...flipRow(this.view), run: () => { this.flipTo(go) } }, 'sep', ...rows]
+  }
 
   snapshot(): IssueSnapshot {
     return {
       issueId: this.issueId, title: this.title.textContent ?? '', notice: this.noticeSig === '' ? undefined : this.noticeSig.split('|')[0],
       light: this.light, rows: [...this.element.querySelectorAll('.is-it')].map((e) => (e as HTMLElement).dataset.id ?? ''),
       visible: this.visible, stale: this.stale, paints: this.paintCount, description: { open: this.descOpen, sign: !this.sign.hidden },
+      flip: { offered: this.flipRoom !== undefined, view: this.view, mounted: this.embedFor },
     }
   }
 
   // ---- what changed ------------------------------------------------------------------------
 
   private keep(): void {
-    this.api?.updateParameters({ ...issueParams(this.issueId), folds: this.folds, plan: this.planFolds })
+    // `view` is written only once the tab has ever wanted the channel (a merge of params needs the explicit "issue" to take it back).
+    this.api?.updateParameters({ ...issueParams(this.issueId), folds: this.folds, plan: this.planFolds, ...(this.savedView ? { view: this.want } : {}) })
     this.host.saved()
   }
 
@@ -294,11 +333,21 @@ export class IssuePane {
     if (doc && (c.summary || c.first)) this.api?.setTitle?.(paneTitle(doc.summary.title))
     if (c.first || this.drawn === undefined) this.pending.all = true
     for (const id of c.ids) this.pending.ids.add(id)
-    if (!this.visible) { this.stale = true; return }
-    this.flush()
+    if (!this.visible) this.stale = true
+    else this.flush()
+    if (c.summary || c.first) this.syncFlip()
   }
 
+  /** The tab itself came into or went out of sight; the issue's paints follow only when the issue is the view in force. */
   setVisible(visible: boolean): void {
+    if (this.disposed) return
+    this.tabVisible = visible
+    if (visible) this.syncFlip()
+    this.applyVisible(visible && this.view === 'issue')
+  }
+
+  /** The issue's own view comes into or goes out of sight: what was pending is paid once on show. */
+  private applyVisible(visible: boolean): void {
     if (visible === this.visible || this.disposed) return
     this.visible = visible
     if (visible && this.stale) this.flush()
@@ -484,8 +533,110 @@ export class IssuePane {
   private onChannelChanged(): void {
     if (this.disposed) return
     this.headDirty = true
-    if (!this.visible) { this.stale = true; return }
-    this.flush()
+    if (!this.visible) this.stale = true
+    else this.flush()
+    this.syncFlip()
+  }
+
+  // ---- the flip between the issue and its channel -----------------------------------------------
+
+  private flipEnd(view: PaneView, glyph: Parameters<typeof icon>[0]): { button: HTMLButtonElement; word: HTMLElement } {
+    const button = make('button', 'is-flip-b')
+    button.type = 'button'
+    button.dataset.flip = view
+    const word = make('span', 'is-flip-w')
+    button.append(icon(glyph), word)
+    this.flip.append(button)
+    return { button, word }
+  }
+
+  /** The person's flip (the switch or the ⋯ row). */
+  private flipTo(view: PaneView): void {
+    if (this.disposed || this.flipRoom === undefined) return
+    this.want = view
+    this.savedView = true
+    this.syncFlip()
+    this.keep()
+  }
+
+  /** Reads what the flip depends on (the issue's channel and the directory) and brings the switch, the mount and the view up to it. Cheap: no paint of the issue. */
+  private syncFlip(): void {
+    if (this.disposed) return
+    const s = this.ref?.state().doc?.summary
+    if (!s) return
+    const wish = wishAfter(this.want, this.tiedKnown, this.tied, s.channel)
+    this.tiedKnown = true
+    this.tied = s.channel
+    const room = this.host.mountChannel ? flipChannel(s.channel, this.host.channels.list()) : undefined
+    this.flipRoom = room
+    if (this.embed && (room === undefined || this.embedFor !== s.channel)) this.dropEmbed()
+    const changed = wish !== this.want
+    this.want = wish
+    this.setView(effectiveView(this.want, room !== undefined))
+    this.paintFlip()
+    if (changed && this.savedView) this.keep()
+  }
+
+  private setView(next: PaneView): void {
+    // The channel's view is mounted only when the person can see it: a restored tab out of sight keeps its wish and mounts on show.
+    if (next === 'channel' && !this.embed && !this.tabVisible) next = 'issue'
+    if (next === 'channel' && !this.ensureEmbed()) next = 'issue'
+    if (next === this.view) return
+    this.view = next
+    if (this.chost) this.chost.hidden = next !== 'channel'
+    this.element.classList.toggle('is-flipped', next === 'channel')
+    this.applyVisible(this.tabVisible && next === 'issue')
+    if (next === 'channel') this.embed?.focus()
+    else if (this.tabVisible) this.element.focus({ preventScroll: true })
+  }
+
+  /** The channel's view in this tab: made the first time, then only shown and hidden. */
+  private ensureEmbed(): boolean {
+    if (this.embed) return true
+    const channel = this.tied
+    if (channel === undefined || !this.host.mountChannel) return false
+    const host = make('div', 'is-chost')
+    this.element.append(host)
+    const embed = this.host.mountChannel(host, channel)
+    if (!embed) {
+      host.remove()
+      this.host.say(`Não consegui abrir o canal ${channel} nesta guia: os canais estão desligados. Ligue-os nos ajustes ou use "Discutir".`)
+      return false
+    }
+    this.chost = host
+    this.embed = embed
+    this.embedFor = channel
+    return true
+  }
+
+  private dropEmbed(): void {
+    const e = this.embed
+    this.embed = undefined
+    this.embedFor = undefined
+    e?.dispose()
+    this.chost?.remove()
+    this.chost = undefined
+  }
+
+  /** The two ends of the switch: shown only while the flip is offered; the words and the pressed end are written only when they change. */
+  private paintFlip(): void {
+    const room = this.flipRoom
+    this.flip.hidden = room === undefined
+    if (!room) { this.flipSig = ''; return }
+    const sig = `${room.name}|${this.view}`
+    if (sig === this.flipSig) return
+    this.flipSig = sig
+    const w = flipWords(room.name)
+    this.flipBtn.issue.word.textContent = w.issue
+    this.flipBtn.channel.word.textContent = w.channel
+    this.flipBtn.issue.button.title = 'Ver a issue'
+    this.flipBtn.channel.button.title = `Ver o canal ${w.channel}`
+    for (const v of ['issue', 'channel'] as const) {
+      const b = this.flipBtn[v].button
+      b.classList.toggle('on', v === this.view)
+      b.setAttribute('aria-pressed', String(v === this.view))
+    }
+    this.bar?.changed?.()
   }
 
   // ---- "Discutir" ----------------------------------------------------------------------------
