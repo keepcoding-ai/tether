@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { claudeConductor, sendPlan, submitLine, SUBMIT_TIMING, type Submitted } from '../../extensions/conductor-claude/conductor.ts'
 import { manifest } from '../../extensions/conductor-claude/daemon.ts'
-import { echoGap, readClaudeScreen, sameLine } from '../../extensions/conductor-claude/screen.ts'
+import { echoGap, readClaudeScreen, readClaudeText, sameLine } from '../../extensions/conductor-claude/screen.ts'
 import type { ConductorContext, ScreenText } from '../../extensions/for-agents/conductor-api.ts'
 import { createScreenReaders } from '../../extensions/for-agents/screen/index.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
@@ -471,6 +471,34 @@ describe('conductor-claude: the acts', () => {
       const shots = JSON.parse(readFileSync(new URL(`../fixtures/screen/${name}`, import.meta.url), 'utf8')) as { label: string; screen: string[]; ghost: boolean[] }[]
       for (const s of shots) assert.equal(readClaudeScreen(s.screen, s.ghost).boxText, '', `${name} ${s.label}`)
     }
+  })
+
+  test('a box with wide chars (CJK, emoji) reads by display width: a wrap is a wrap, a newline stays a newline (50 columns, through the real reader)', async () => {
+    // xterm puts a wide char in one cell and leaves the next one empty, so the text is not doubled; but a wide char takes two columns,
+    // and the wrap of Claude (string-width) breaks the row at 46 columns, which are 23 wide chars, not 46.
+    const cols = 50
+    const R = '─'.repeat(cols)
+    const read = async (rows: string[]): Promise<ReturnType<typeof readClaudeScreen>> => {
+      const data = [R, ...rows, R, '  ⏵⏵ auto mode on'].join('\r\n')
+      const t = await createScreenReaders().read('p1', () => ({ data, cols, rows: 12, start: 0, end: data.length, reset: false }))
+      return readClaudeText(t)
+    }
+    const cjk = (n: number): string => '界'.repeat(n)
+    const cases: { label: string; rows: string[]; line: string }[] = [
+      { label: 'short cjk', rows: ['❯\u00a0你好世界'], line: '你好世界' },
+      { label: 'short emoji', rows: ['❯\u00a0ok 😀 done'], line: 'ok 😀 done' },
+      { label: 'cjk split hard at the last column', rows: [`❯\u00a0${cjk(23)}`, `  ${cjk(7)}`], line: cjk(30) },
+      { label: 'cjk row of 45 columns (the next wide char did not fit)', rows: [`❯\u00a0${cjk(22)}a`, `  ${cjk(5)}`], line: `${cjk(22)}a${cjk(5)}` },
+      { label: 'emoji split hard', rows: [`❯\u00a0${'😀'.repeat(23)}`, `  ${'😀'.repeat(4)}`], line: '😀'.repeat(27) },
+      { label: 'a cjk word moved down to the next row took a space', rows: [`❯\u00a0${cjk(20)}`, `  ${cjk(4)}`], line: `${cjk(20)} ${cjk(4)}` },
+    ]
+    for (const c of cases) {
+      const seen = await read(c.rows)
+      assert.equal(seen.boxText, c.line, c.label)
+      assert.equal(sameLine(seen.boxText, c.line), true, c.label)
+    }
+    // A real newline between short rows stays one.
+    assert.equal((await read(['❯\u00a0你好', '  世界'])).boxText, '你好\n世界')
   })
 
   test('the box of a real atrium-god screen (shells and agents under it, 50x31) reads empty (was `unknown`, /compact `unreadable`)', () => {
