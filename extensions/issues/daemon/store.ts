@@ -517,7 +517,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
         if (q.batch !== undefined && s.pause?.batch !== q.batch) return
         if (q.canReturn !== undefined && (s.pause === undefined || canReturn(s.pause, (id) => closedIds.has(id), at) !== q.canReturn)) return
         // A hibernated issue is out of sight (list and counts) unless a pause filter asks for it.
-        if (s.pause?.kind === 'hibernated' && !asked) { hibernated++; return }
+        if (s.pause?.kind === 'hibernated' && !asked && q.with_you !== true) { hibernated++; return }
         counts[s.stage]++
         if (wanted(s.stage)) hits.push(s)
       }

@@ -90,6 +90,8 @@ export const PauseBack = z.object({ issue: IssueId.optional(), date: BackDate.op
 /** The pause on the record: why, when it may come back, who paused it and when. `batch`: the id shared by everything one call with a filter paused. */
 export const Pause = z.object({
   kind: z.enum(PAUSES), reason: Text.optional(), back: PauseBack.optional(), by: Text, byName: z.string(), at: At, batch: Text.optional(),
+  /** The person opened the issue after an agent paused it: until then the pause waits for her (`withYou`). */
+  seen: z.literal(true).optional(),
 }).strict()
 
 /** The issue's own properties, as the rules use them. The description is the body of the file and goes apart. */
@@ -116,7 +118,7 @@ const PROPS = Object.keys(KEY) as (keyof typeof KEY)[]
 
 /** The pause is a nested object but the front matter is flat: one key per field, all starting `pause`. */
 const PAUSE_KEY = {
-  kind: 'pause', reason: 'pause_reason', by: 'pause_by', byName: 'pause_by_name', at: 'pause_at', batch: 'pause_batch',
+  kind: 'pause', reason: 'pause_reason', by: 'pause_by', byName: 'pause_by_name', at: 'pause_at', batch: 'pause_batch', seen: 'pause_seen',
   'back.issue': 'pause_back_issue', 'back.date': 'pause_back_date', 'back.phrase': 'pause_back_phrase',
 } as const
 const PAUSE_KEYS = Object.values(PAUSE_KEY) as string[]
@@ -134,7 +136,7 @@ function readPause(meta: FrontMatter): Record<string, unknown> | undefined {
   const present = Object.fromEntries(Object.entries(back).filter(([, v]) => v !== undefined))
   const by = text(PAUSE_KEY.by)
   return {
-    kind: text(PAUSE_KEY.kind), reason: text(PAUSE_KEY.reason), by, byName: text(PAUSE_KEY.byName) ?? by, at: text(PAUSE_KEY.at), batch: text(PAUSE_KEY.batch),
+    kind: text(PAUSE_KEY.kind), reason: text(PAUSE_KEY.reason), by, byName: text(PAUSE_KEY.byName) ?? by, at: text(PAUSE_KEY.at), batch: text(PAUSE_KEY.batch), seen: meta[PAUSE_KEY.seen] === 'true' ? true : undefined,
     ...(Object.keys(present).length > 0 ? { back: present } : {}),
   }
 }
@@ -144,7 +146,7 @@ function pauseFrontMatter(pause: Pause): FrontMatter {
   const put = (key: string, value: string | undefined): void => { if (value !== undefined) out[key] = value }
   put(PAUSE_KEY.reason, pause.reason)
   put(PAUSE_KEY['back.issue'], pause.back?.issue); put(PAUSE_KEY['back.date'], pause.back?.date); put(PAUSE_KEY['back.phrase'], pause.back?.phrase)
-  put(PAUSE_KEY.by, pause.by); put(PAUSE_KEY.byName, pause.byName); put(PAUSE_KEY.at, pause.at); put(PAUSE_KEY.batch, pause.batch)
+  put(PAUSE_KEY.by, pause.by); put(PAUSE_KEY.byName, pause.byName); put(PAUSE_KEY.at, pause.at); put(PAUSE_KEY.batch, pause.batch); put(PAUSE_KEY.seen, pause.seen ? 'true' : undefined)
   return out
 }
 
@@ -294,6 +296,8 @@ export const ARGS = {
   hibernate: z.object(pauseArgs).strict(),
   /** One issue, a filter or a batch id: whatever of it is paused comes back. */
   resume: z.object({ issue: Ref.optional(), filter: ListFilter.optional(), batch: z.string().optional(), note: z.string().optional() }).strict(),
+  /** Request only: the person opened an issue an agent paused; the pause stops waiting for her. */
+  seen: z.object({ issue: Ref }).strict(),
   link: z.object({ issue: Ref, item: ItemId.optional() }).strict(),
   /** Request only: the activity, newest first; `before` is the line number the last answer gave to go on from. */
   activity: z.object({ issue: Ref, limit: z.number().int().min(1).max(200).optional(), before: z.number().int().nonnegative().optional() }).strict(),
@@ -381,6 +385,7 @@ export type Yours = z.infer<typeof Yours>
 export type Deliverable = z.infer<typeof Deliverable>
 export type ItemsDoc = z.infer<typeof ItemsDoc>
 export type Issue = z.infer<typeof Issue>
+export type SummaryPause = z.infer<typeof SummaryPause>
 export type Pause = z.infer<typeof Pause>
 export type PauseKind = (typeof PAUSES)[number]
 export type ListFilter = z.infer<typeof ListFilter>

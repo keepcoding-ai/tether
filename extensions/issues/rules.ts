@@ -121,7 +121,7 @@ export function parseIssueRef(raw: string | number): IssueRef {
 
 /** Every act the activity records. */
 export type Act =
-  | 'create' | 'owner' | 'set' | 'describe' | 'close' | 'reopen' | 'channel' | 'desk' | 'suspend' | 'hibernate' | 'resume'
+  | 'create' | 'owner' | 'set' | 'describe' | 'close' | 'reopen' | 'channel' | 'desk' | 'suspend' | 'hibernate' | 'resume' | 'seen'
   | 'add' | 'edit' | 'state' | 'move' | 'remove'
   | 'resolve' | 'reopen-question' | 'deliver' | 'approve' | 'return'
 
@@ -300,6 +300,12 @@ export function resumeIssue(issue: Issue, note: string | undefined, stamp: Stamp
   return { issue: { ...rest, updated: stamp.at }, entries: [entryOf(stamp, 'resume', `retomou a issue (estava ${PAUSE_NAME[issue.pause.kind]})${words ? `: ${words}` : ''}`)] }
 }
 
+/** The person opened an issue an agent paused: the pause stops waiting for her. Nothing to see (a pause of hers, one already seen, none): nothing happens. */
+export function seePause(issue: Issue, stamp: Stamp): IssueResult {
+  if (issue.closedAt !== undefined || !pauseWaits(issue.pause)) return { issue, entries: [] }
+  return { issue: { ...issue, pause: { ...issue.pause!, seen: true }, updated: stamp.at }, entries: [entryOf(stamp, 'seen', `viu a ${PAUSE_NAME[issue.pause!.kind]}`)] }
+}
+
 // ---- what is computed ------------------------------------------------------------------------
 
 type Open = Pick<Issue, 'closedAt' | 'pause' | 'to'>
@@ -313,9 +319,13 @@ export function stageOf(issue: Pick<Issue, 'closedAt'>, doc: ItemsDoc, view: Pla
   return 'planning'
 }
 
-/** How many things wait for the person: open questions, and what was delivered when the issue is for her. Closed or paused: none. */
+/** An agent paused the issue and the person has not opened it since: the pause itself waits for her. */
+export const pauseWaits = (pause: Pick<Pause, 'by' | 'seen'> | undefined): boolean => pause !== undefined && pause.by !== USER && pause.seen !== true
+
+/** How many things wait for the person: open questions, and what was delivered when the issue is for her. Closed: none. Paused: only the pause an agent made and she has not seen (one). */
 export function withYouOf(issue: Open, doc: ItemsDoc): number {
-  if (issue.closedAt !== undefined || issue.pause !== undefined) return 0
+  if (issue.closedAt !== undefined) return 0
+  if (issue.pause !== undefined) return pauseWaits(issue.pause) ? 1 : 0
   const questions = doc.questions.filter((q) => q.state === 'open').length
   return questions + (issue.to === USER ? doc.deliverables.filter((d) => d.state === 'delivered').length : 0)
 }

@@ -11,7 +11,7 @@ import type { Channel } from '../../channels/rules.ts'
 import { applyItem, approve, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, openWork, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, setChannel, setDesk, setIssue, USER, type BackIn, type OpenWork, type Who } from '../rules.ts'
+import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, openWork, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, USER, type BackIn, type OpenWork, type Who } from '../rules.ts'
 import { SECTIONS, type ActivityEntry, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary } from '../schema.ts'
 import type { Notifier } from './notify.ts'
 import { pauseLine, type ReadExtras } from './read-view.ts'
@@ -400,4 +400,10 @@ export async function readExtras(ctx: IssuesCtx, s: Summary): Promise<ReadExtras
     ...(s.desk ? { desk: deskName(ctx, s.desk) } : {}),
     ...(s.pause ? { pause: pauseLine(s.pause, s.pause.back?.issue === undefined ? undefined : backIssueNumber(ctx, s.pause.back.issue), (ctx.now ?? Date.now)()) } : {}),
   }
+}
+
+/** The person opened an issue an agent paused: the pause stops waiting for her (request only; the agents have no verb for it). */
+export async function seePauseOf(ctx: IssuesCtx, by: Who, a: ArgsOf<'seen'>): Promise<ActOutcome> {
+  const { id } = await resolveIssue(ctx, a.issue)
+  return finish(ctx, await ctx.store.actOnIssue(id, by, ({ issue }, stamp) => seePause(issue, stamp)))
 }

@@ -130,8 +130,9 @@ describe('what is computed', () => {
     assert.equal(withYouOf(issue(), doc), 2)
     assert.equal(withYouOf(issue({ to: 'b1' }), doc), 1)
     assert.equal(withYouOf(issue({ closedAt: ANA.at }), doc), 0)
-    assert.equal(withYouOf(issue({ pause: { kind: 'suspended', by: 'a1', byName: 'ana', at: ANA.at } }), doc), 0)
-    assert.equal(withYouOf(issue({ pause: { kind: 'hibernated', by: 'a1', byName: 'ana', at: ANA.at } }), doc), 0)
+    assert.equal(withYouOf(issue({ pause: { kind: 'suspended', by: 'a1', byName: 'ana', at: ANA.at, seen: true } }), doc), 0)
+    assert.equal(withYouOf(issue({ pause: { kind: 'hibernated', by: 'a1', byName: 'ana', at: ANA.at, seen: true } }), doc), 0)
+    assert.equal(withYouOf(issue({ pause: { kind: 'suspended', by: 'a1', byName: 'ana', at: ANA.at } }), doc), 1, 'an agent pause the person has not seen waits for her')
   })
 
   test('the summary carries counts, the first leaf being done and the first open question, and fits its schema', () => {
