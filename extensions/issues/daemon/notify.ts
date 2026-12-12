@@ -1,6 +1,7 @@
 // Telling the agents: what an act recorded that its owner, or the agent it is for, must know (`noticesOf` says who and in what
 // words) goes straight to their panes, from the tether. An agent has at most one notice of ours waiting: while the last one is
-// still in the queue, it is taken back and goes again with the new lines under the old ones. Telling never holds nor fails the
+// still in the queue, it is taken back and goes again with the new lines under the old ones; a notice never goes past
+// NOTICE_LINES_MAX lines: the older ones become one line that only counts them. Telling never holds nor fails the
 // act that caused it. The lines that wait are kept in memory: after a restart the delivery still has its notice, and the next
 // one goes apart.
 import { createKeyedQueue } from '../../../app/shared/records/keyed-queue.ts'
@@ -19,32 +20,50 @@ export interface Notifier {
   settled(): Promise<void>
 }
 
-/** Lines an agent has not got yet: in the delivery's queue under `receipt`, or (no receipt) left by a delivery that failed. */
-interface Waiting { receipt?: string; lines: string[] }
+/** The most lines one notice carries, the line that counts the older ones included. */
+export const NOTICE_LINES_MAX = 20
+
+/** Lines an agent has not got yet: in the delivery's queue under `receipt`, or (no receipt) left by a delivery that failed. `dropped`: changes that came before `lines` and were folded into one line. */
+interface Waiting { receipt?: string; lines: string[]; dropped: number }
+
+const droppedLine = (n: number): string => `+${n} mudanças antes; leia a issue`
+
+/** The lines to send once the new ones join the old, folding the oldest into the count when there are too many. */
+function joined(old: Waiting | undefined, fresh: readonly string[]): Waiting {
+  let lines = [...old?.lines ?? [], ...fresh]
+  let dropped = old?.dropped ?? 0
+  if (lines.length + (dropped > 0 ? 1 : 0) > NOTICE_LINES_MAX) {
+    const keep = NOTICE_LINES_MAX - 1
+    dropped += lines.length - keep
+    lines = lines.slice(-keep)
+  }
+  return { lines, dropped }
+}
 
 export function createNotifier(delivery: DeliveryPort, log: (msg: string) => void): Notifier {
   const waiting = new Map<string, Waiting>()
   const queue = createKeyedQueue()
   const running = new Set<Promise<void>>()
 
-  /** The lines to send again with the new ones; none when the agent already got them. */
-  function takeBack(slot: string): string[] {
+  /** What to send again with the new lines; nothing when the agent already got it. */
+  function takeBack(slot: string): Waiting | undefined {
     const w = waiting.get(slot)
-    if (!w) return []
+    if (!w) return undefined
     const still = w.receipt === undefined || (delivery.pending(slot).some((r) => r.id === w.receipt) && delivery.cancel(w.receipt))
     waiting.delete(slot)
-    return still ? w.lines : []
+    return still ? w : undefined
   }
 
   async function send(slot: string, fresh: string[], issue: Issue): Promise<void> {
-    let lines = fresh
+    let all = joined(undefined, fresh)
     try {
-      lines = [...takeBack(slot), ...fresh]
-      const receipt = await delivery.deliver(slot, { kind: 'notice', from: FROM_TETHER, body: lines.join('\n') })
-      if (receipt.state === 'queued') waiting.set(slot, { receipt: receipt.id, lines })
+      all = joined(takeBack(slot), fresh)
+      const body = [...all.dropped > 0 ? [droppedLine(all.dropped)] : [], ...all.lines].join('\n')
+      const receipt = await delivery.deliver(slot, { kind: 'notice', from: FROM_TETHER, body })
+      if (receipt.state === 'queued') waiting.set(slot, { ...all, receipt: receipt.id })
       else if (receipt.state === 'dropped') log(`issues: o aviso da issue#${issue.number} (${issue.id}) não chegou ao painel ${slot}: ele não existe mais`)
     } catch (e) {
-      waiting.set(slot, { lines })
+      waiting.set(slot, all)
       log(`issues: o aviso da issue#${issue.number} (${issue.id}) ao painel ${slot} falhou: ${(e as Error | null)?.message ?? String(e)}; as linhas vão com o próximo aviso dele`)
     }
   }

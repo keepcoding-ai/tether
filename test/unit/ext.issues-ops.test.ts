@@ -176,4 +176,33 @@ describe('the notices', () => {
     await notifier.settled()
     assert.deepEqual(words(delivery.waiting()).map((l) => l.length), [2])
   })
+
+  test('a notice never goes past 20 lines: the older ones become one line that counts them, over successive merges', async () => {
+    const { ctx, delivery, notifier } = await bench()
+    await ops.createIssue(ctx, ANA, { title: 'Deploy' })
+    for (let i = 1; i <= 45; i++) await ops.ask(ctx, ANA, { issue: 1, question: `pergunta ${i}` })
+    delivery.arrive()
+    const body = async (): Promise<string[]> => { await notifier.settled(); return delivery.waiting().map((w) => w.body)[0]!.split('\n') }
+
+    for (let i = 1; i <= 19; i++) await ops.resolve(ctx, GUGA, { issue: 1, item: `q${i}`, answer: `a${i}` })
+    let lines = await body()
+    assert.deepEqual([lines.length, delivery.waiting().length], [19, 1])
+    for (let i = 20; i <= 20; i++) await ops.resolve(ctx, GUGA, { issue: 1, item: `q${i}`, answer: `a${i}` })
+    assert.equal((await body()).length, 20, 'twenty lines still go whole')
+
+    await ops.resolve(ctx, GUGA, { issue: 1, item: 'q21', answer: 'a21' })
+    lines = await body()
+    assert.equal(lines.length, 20)
+    assert.equal(lines[0], '+2 mudanças antes; leia a issue')
+    assert.match(lines[1]!, /q3: Guga .*a3/)
+    assert.match(lines.at(-1)!, /q21: Guga .*a21/)
+
+    for (let i = 22; i <= 45; i++) await ops.resolve(ctx, GUGA, { issue: 1, item: `q${i}`, answer: `a${i}` })
+    lines = await body()
+    assert.deepEqual([lines.length, delivery.waiting().length], [20, 1], 'one waiting notice, still 20 lines')
+    assert.equal(lines[0], '+26 mudanças antes; leia a issue')
+    assert.match(lines[1]!, /q27: Guga .*a27/)
+    assert.match(lines.at(-1)!, /q45: Guga .*a45/)
+    assert.equal(lines.filter((l) => l.startsWith('+')).length, 1)
+  })
 })
