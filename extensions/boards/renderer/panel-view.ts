@@ -1,0 +1,167 @@
+// The board seen as a panel: numbers (com você, paradas, blocked and suspended only when there are some, then one per column the board
+// shows) and four sections (Espera por você, Parou, Andando agora, Quem dirige). Read only: a number opens a menu the pane builds, a line
+// opens its issue. A number is rebuilt when its value changes, a line when its words change; the rest stays. Only what the summaries say:
+// the first open question, the count of blocked leaves, the current task, the owner; nothing is asked of the daemon.
+import { icon } from '../../../app/renderer/icons.ts'
+import type { Summary } from '../../issues/schema.ts'
+import { OPEN_STAGES, type Stage } from '../filter-rules.ts'
+import { PANEL_FIRST, MORE_STEP, whyStill, type NumberKey, type Panel } from '../view-rules.ts'
+import { whenWord } from './card.ts'
+import { el, reconcile, setHidden } from './dom.ts'
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+
+export type SectionKey = 's-me' | 's-stop' | 's-go'
+const SECTIONS: readonly { key: SectionKey; title: string; none: string; col: 0 | 1 }[] = [
+  { key: 's-me', title: 'Espera por você', none: 'Nada espera por você aqui.', col: 0 },
+  { key: 's-stop', title: 'Parou', none: 'Nada parado.', col: 0 },
+  { key: 's-go', title: 'Andando agora', none: 'Nada andando.', col: 1 },
+]
+
+interface NumView { key: NumberKey; n: number; label: string; cls: string; stage: Stage | undefined }
+interface LineView { id: string; title: string; when: string; whenTitle: string; icon: 'question' | 'check' | 'pause' | 'clock' | 'robot'; text: string; dim: string }
+
+/** The numbers, in order: com você, paradas, blocked and suspended when there are some, then the columns the board shows. */
+export function numbersOf(p: Panel, stages: readonly Stage[], totals: Partial<Record<Stage, number>>): NumView[] {
+  const out: NumView[] = [
+    { key: 'me', n: p.me.length, label: 'com você', cls: 'me', stage: undefined },
+    { key: 'stop', n: p.stop.length, label: 'paradas', cls: 'st', stage: undefined },
+  ]
+  if (p.blk.length > 0) out.push({ key: 'blk', n: p.blk.length, label: 'blocked', cls: 'st', stage: undefined })
+  if (p.sus.length > 0) out.push({ key: 'sus', n: p.sus.length, label: 'suspended', cls: 'st', stage: undefined })
+  for (const s of stages) out.push({ key: s, n: Math.max(totals[s] ?? 0, p.by[s].length), label: s, cls: '', stage: s })
+  return out
+}
+
+function lineOf(sec: SectionKey, s: Summary, now: number): LineView {
+  const w = whenWord(s.updated, now)
+  const base = { id: s.id, title: s.title, when: w.text, whenTitle: w.title }
+  if (sec === 's-me') {
+    const q = s.questions > 0
+    const text = q ? (s.question ?? plural(s.questions, 'pergunta', 'perguntas')) : plural(s.delivered, 'entrega para conferir', 'entregas para conferir')
+    return { ...base, icon: q ? 'question' : 'check', text, dim: s.withYou > 1 ? `+${s.withYou - 1}` : '' }
+  }
+  if (sec === 's-stop') {
+    const y = whyStill(s, now)
+    return y.kind === 'blocked' ? { ...base, icon: 'question', text: plural(y.n, 'travada', 'travadas'), dim: '' }
+      : y.kind === 'suspended' ? { ...base, icon: 'pause', text: 'suspended', dim: '' }
+        : { ...base, icon: 'clock', text: `ninguém mexe há ${y.days} dias, em ${y.token}`, dim: '' }
+  }
+  return { ...base, icon: 'robot', text: s.now ?? s.ownerName ?? '', dim: '' }
+}
+
+const buildLine = (v: LineView): HTMLElement => {
+  const row = el('div', 'bd-pr')
+  row.dataset.open = v.id
+  const t = el('button', 'bd-lt', v.title)
+  t.type = 'button'
+  t.title = `${v.title}\nClique: abrir a issue`
+  const time = el('time', '', v.when)
+  time.title = v.whenTitle
+  const x = el('span', 'bd-pr-x')
+  x.append(icon(v.icon), el('span', '', v.text))
+  if (v.dim) x.append(el('span', 'bd-dim', v.dim))
+  row.append(el('span', 'bd-pr-t', ''), time, x)
+  row.firstElementChild!.append(t)
+  return row
+}
+
+export class PanelView {
+  readonly element = el('div', 'bd-panel bd-scroll')
+  built = 0
+  private readonly nums = el('div', 'bd-pns')
+  private readonly cols = [el('div'), el('div')]
+  private readonly secs = new Map<string, { section: HTMLElement; count: HTMLElement; rows: HTMLElement; none: HTMLElement; more: HTMLButtonElement }>()
+  private readonly caps = new Map<string, number>()
+  private readonly owners = el('section', 'bd-ps')
+  private readonly ownerRows = el('div')
+  private readonly ownerNone = el('p', 'bd-kz', 'Ninguém, por enquanto.')
+  private ownerSig = ''
+
+  constructor() {
+    const grid = el('div', 'bd-pgs')
+    grid.append(...this.cols)
+    const h = el('h3', '', 'Quem dirige')
+    this.owners.append(h, this.ownerRows, this.ownerNone)
+    for (const s of SECTIONS) {
+      const section = el('section', 'bd-ps')
+      const count = el('span', 'bd-kn')
+      const head = el('h3', '', s.title)
+      head.append(count)
+      const rows = el('div')
+      const none = el('p', 'bd-kz', s.none)
+      const more = el('button', 'bd-more')
+      more.type = 'button'
+      more.dataset.act = 'pmore'
+      more.dataset.s = s.key
+      more.hidden = true
+      section.append(head, rows, none, more)
+      this.secs.set(s.key, { section, count, rows, none, more })
+      this.cols[s.col]!.append(section)
+    }
+    this.cols[1]!.append(this.owners)
+    this.element.append(this.nums, grid)
+  }
+
+  rowsOf(): Record<string, string[]> {
+    const out: Record<string, string[]> = {}
+    for (const [k, s] of this.secs) out[k] = [...s.rows.children].map((n) => (n as HTMLElement).dataset.key ?? '')
+    return out
+  }
+  numbers(): Record<string, number> {
+    const out: Record<string, number> = {}
+    for (const b of this.nums.children) out[(b as HTMLElement).dataset.k ?? ''] = Number((b as HTMLElement).dataset.n)
+    return out
+  }
+
+  more(section: string): void { this.caps.set(section, (this.caps.get(section) ?? PANEL_FIRST) + MORE_STEP) }
+
+  paint(p: Panel, stages: readonly Stage[], totals: Partial<Record<Stage, number>>, now: number): void {
+    const nums = numbersOf(p, stages, totals)
+    this.built += reconcile(this.nums, nums, (n) => n.key, (n) => `${n.n}|${n.label}`, (n) => {
+      const b = el('button', `bd-pn ${n.cls}`)
+      b.type = 'button'
+      b.dataset.act = 'pnum'
+      b.dataset.k = n.key
+      b.dataset.n = String(n.n)
+      b.disabled = n.n === 0
+      b.title = n.n === 0 ? 'Nenhuma' : 'Ver quais'
+      const t = el('span')
+      if (n.key === 'me') t.append(el('span', 'bd-dotm'))
+      else if (n.key === 'stop') t.append(icon('clock'))
+      else if (n.key === 'blk') t.append(icon('question'))
+      else if (n.key === 'sus') t.append(icon('pause'))
+      else t.append(el('span', `bd-md ${n.key}`))
+      t.append(n.label)
+      b.append(el('b', '', String(n.n)), t)
+      return b
+    }).length
+    const lists: Record<SectionKey, Summary[]> = { 's-me': p.me, 's-stop': p.still, 's-go': p.go }
+    for (const s of SECTIONS) {
+      const ui = this.secs.get(s.key)!
+      const all = lists[s.key]
+      const cap = this.caps.get(s.key) ?? PANEL_FIRST
+      const views = all.slice(0, cap).map((x) => lineOf(s.key, x, now))
+      this.built += reconcile(ui.rows, views, (v) => v.id, (v) => JSON.stringify(v), buildLine).length
+      const c = all.length > 0 ? String(all.length) : ''
+      if (ui.count.textContent !== c) ui.count.textContent = c
+      setHidden(ui.none, all.length > 0)
+      const left = all.length - views.length
+      setHidden(ui.more, left <= 0)
+      if (left > 0) ui.more.replaceChildren(icon('caret-down'), el('span', '', left > MORE_STEP ? `mais ${MORE_STEP} de ${left}` : `mais ${left}`))
+    }
+    const sig = JSON.stringify(p.owners)
+    if (sig !== this.ownerSig) {
+      this.ownerSig = sig
+      setHidden(this.ownerNone, p.owners.length > 0)
+      this.ownerRows.replaceChildren(...p.owners.map((o) => {
+        const row = el('div', 'bd-po')
+        const who = el('span', 'bd-who')
+        who.append(icon('robot'), el('span', '', o.name))
+        const by = [...OPEN_STAGES].reverse().filter((m) => o.by[m]).map((m) => `${o.by[m]} ${m}`).join(', ')
+        row.append(who, el('span', 'bd-dim', by))
+        return row
+      }))
+    }
+  }
+}

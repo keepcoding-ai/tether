@@ -64,7 +64,7 @@ const pad2 = (n: number): string => String(n).padStart(2, '0')
 const dayKey = (d: Date): string => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
 const midnight = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
 /** Whole calendar days from `at` to `now`, on the local calendar. */
-const daysAgo = (at: string, now: number): number => Math.round((midnight(new Date(now)) - midnight(new Date(at))) / 86_400_000)
+export const daysAgo = (at: string, now: number): number => Math.round((midnight(new Date(now)) - midnight(new Date(at))) / 86_400_000)
 
 const haystack = (s: Summary): string => fold([`issue#${s.number}`, s.title, s.now ?? '', s.ownerName ?? '', ...s.tags].join('\n'))
 

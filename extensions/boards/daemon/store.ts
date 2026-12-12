@@ -27,7 +27,7 @@ export interface StoreOptions {
 
 export interface BrokenBoard { id: string; file: string; reason: string }
 export interface CreateInput { name: string; view?: BoardRecord['view']; filter?: Filter }
-export interface SetInput { name?: string; view?: BoardRecord['view']; filter?: Filter }
+export interface SetInput { name?: string; view?: BoardRecord['view']; filter?: Filter; grp?: BoardRecord['grp']; fold?: BoardRecord['fold'] }
 /** `board` absent: it is gone. */
 export type BoardListener = (id: string, board: BoardRecord | undefined) => void
 
@@ -130,6 +130,8 @@ export function openBoardsStore(opts: StoreOptions): BoardsStore {
         ...(patch.name !== undefined ? { name: patch.name } : {}),
         ...(patch.view !== undefined ? { view: patch.view } : {}),
         ...(patch.filter !== undefined ? { filter: patch.filter } : {}),
+        ...(patch.grp !== undefined ? { grp: patch.grp } : {}),
+        ...(patch.fold !== undefined ? { fold: patch.fold } : {}),
       }
       if (JSON.stringify(next) === JSON.stringify(cur)) return cur
       const saved: BoardRecord = { ...next, updated: now().toISOString(), rev: cur.rev + 1 }

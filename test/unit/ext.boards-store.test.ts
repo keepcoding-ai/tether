@@ -29,6 +29,21 @@ describe('boards store', () => {
     assert.deepEqual(s.list(), [b])
   })
 
+  test('set keeps how the list groups and which groups are folded; a record from before has neither', async () => {
+    const h = await home()
+    const s = open(h)
+    const b = await s.create({ name: 'A' })
+    assert.equal(b.grp, undefined)
+    assert.equal(b.fold, undefined)
+    const c = await s.set(b.id, { view: 'list', grp: 'tag', fold: ['tag.guias'] })
+    assert.deepEqual([c.view, c.grp, c.fold], ['list', 'tag', ['tag.guias']])
+    assert.equal((await s.set(b.id, { grp: 'tag' })).rev, c.rev, 'the same grouping writes nothing')
+    const d = await s.set(b.id, { filter: { me: 'any' } })
+    assert.deepEqual([d.grp, d.fold], ['tag', ['tag.guias']], 'a change of the filter leaves how to look as it was')
+    assert.deepEqual(readBoard(await readFile(join(h, 'boards', `${b.id}.json`), 'utf8'), 'x'), d)
+    assert.throws(() => readBoard(JSON.stringify({ ...d, grp: 'mesa' }), 'x.json'), (e: BoardError) => e.code === 'broken-file' && e.message.includes('grp'))
+  })
+
   test('set: rev and updated grow, a change that changes nothing writes nothing, the filter is replaced whole', async () => {
     const h = await home()
     let t = 1_000

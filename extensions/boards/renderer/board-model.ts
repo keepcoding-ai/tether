@@ -121,6 +121,12 @@ export class BoardData {
     return d.issues.filter((s) => passes(f, s, now))
   }
 
+  /** The loaded summaries of every stage the board lists that the typed word leaves in sight: what the list and the panel look at. */
+  shownAll(word: string, now: number): Summary[] { return this.stages.flatMap((s) => this.shown(s, word, now)) }
+
+  /** The daemon's counts of the stages (what the panel's numbers per column say when not everything is loaded). */
+  totals(): Partial<Record<Stage, number>> { const out: Partial<Record<Stage, number>> = {}; for (const [s, d] of this.by) out[s] = d.total; return out }
+
   /** How many cards the word leaves in sight, all stages. */
   hits(word: string, now: number): number { return this.stages.reduce((n, s) => n + this.shown(s, word, now).length, 0) }
 }

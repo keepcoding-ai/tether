@@ -113,17 +113,18 @@ export type StageName = 'planning' | 'doing' | 'presenting' | 'closed'
  * An issue written into the home BEFORE the app starts, in the stage asked, by the issues' own rules (the same fixture the issue
  * screen's tests use: a plan is the agent's, so the person's requests cannot make one). `n` makes the id and the number.
  */
-export function seedIssue(home: string, n: number, title: string, stage: StageName, tags: string[] = []): Seed {
-  const sc = new Scene('Marco\n  Passo 1', { owner: { id: 'a1', name: 'god' } })
+export function seedIssue(home: string, n: number, title: string, stage: StageName, tags: string[] = [], extra: { owner?: { id: string; name: string } | null; updated?: string } = {}): Seed {
+  const sc = new Scene('Marco\n  Passo 1', { owner: extra.owner === undefined ? { id: 'a1', name: 'god' } : extra.owner })
   const step = sc.items.plan.find(p => p.text === 'Passo 1')!.id
   if (stage === 'doing') sc.item({ ids: [step], state: 'doing' })
   if (stage === 'presenting') sc.item({ ids: [step], state: 'done' })
   if (stage === 'closed') sc.close()
   const id = `i_${String(n).padStart(7, '0')}`
-  const issue = { ...sc.issue, id, number: n, title, tags }
+  const issue = { ...sc.issue, id, number: n, title, tags, ...(extra.updated ? { updated: extra.updated } : {}) }
   const dir = join(home, 'issues', id)
   mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'items.json'), `${JSON.stringify(sc.items, null, 1)}\n`)
+  const items = extra.updated ? { ...sc.items, updated: extra.updated } : sc.items // the summary's `updated` is the later of the issue's and the items'
+  writeFileSync(join(dir, 'items.json'), `${JSON.stringify(items, null, 1)}\n`)
   writeFileSync(join(dir, 'ISSUE.md'), stringifyFrontmatter(issueFrontMatter(issue), sc.description, Object.keys(issue.extra ?? {})))
   return { id, number: n, title }
 }
