@@ -154,6 +154,8 @@ export class IssuePane {
   private chost: HTMLElement | undefined
   private embed: EmbeddedChannel | undefined
   private embedFor: string | undefined
+  /** The issue's scroll position while the channel's view is in front. */
+  private scrollKept: number | undefined
   private readonly flip = make('span', 'is-flip')
   private readonly flipBtn: Record<PaneView, { button: HTMLButtonElement; word: HTMLElement }> = { issue: this.flipEnd('issue', 'flag'), channel: this.flipEnd('channel', 'chats-circle') }
 
@@ -610,12 +612,17 @@ export class IssuePane {
   private setView(next: PaneView): void {
     // The channel's view is mounted only when the person can see it: a restored tab out of sight keeps its wish and mounts on show.
     if (next === 'channel' && !this.embed && !this.tabVisible) next = 'issue'
+    // The scroller loses its position while the issue's content is hidden (it clamps to 0): one number is kept on the way out and
+    // put back once the content is shown again, before the next paint reads positions. Read first, before this flip writes anything.
+    const leaving = this.view === 'issue' && next === 'channel' ?this.element.scrollTop : undefined
     if (next === 'channel' && !this.ensureEmbed()) next = 'issue'
     if (next === this.view) return
+    if (leaving !== undefined) this.scrollKept = leaving
     this.view = next
     if (this.chost) this.chost.hidden = next !== 'channel'
     this.element.classList.toggle('is-flipped', next === 'channel')
     this.applyVisible(this.tabVisible && next === 'issue')
+    if (next === 'issue' && this.scrollKept !== undefined) { this.element.scrollTop = this.scrollKept; this.scrollKept = undefined }
     if (next === 'channel') this.embed?.focus()
     else if (this.tabVisible) this.element.focus({ preventScroll: true })
   }
