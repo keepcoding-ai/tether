@@ -252,7 +252,10 @@ export function inLiteral(state: EditorState, pos: number): boolean {
 }
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i
-const linkKind = (v: string): 'url' | 'path' => (SCHEME.test(v) ? 'url' : 'path')
+/** A Windows drive (`C:/`, `C:\`): it looks like a one-letter scheme, and it is a path. */
+const DRIVE = /^[a-z]:[\\/]/i
+/** What a link destination is: an address (it has a scheme) or a path (a drive-letter path included). */
+export const linkKindOf = (v: string): 'url' | 'path' => (SCHEME.test(v) && !DRIVE.test(v) ? 'url' : 'path')
 
 /** A markdown link with the span of text it covers. */
 export interface MdLinkSpan { target: MdLinkTarget; from: number; to: number }
@@ -270,11 +273,11 @@ export function linkSpanAt(state: EditorState, pos: number): MdLinkSpan | null {
         const url = n.getChild('URL')
         if (!url) break
         const value = state.doc.sliceString(url.from, url.to)
-        return { target: { kind: linkKind(value), value }, from: n.from, to: n.to }
+        return { target: { kind: linkKindOf(value), value }, from: n.from, to: n.to }
       }
       if (n.name === 'URL') {
         const value = state.doc.sliceString(n.from, n.to)
-        return { target: { kind: linkKind(value), value }, from: n.from, to: n.to }
+        return { target: { kind: linkKindOf(value), value }, from: n.from, to: n.to }
       }
     }
   }
