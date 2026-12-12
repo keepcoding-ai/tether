@@ -7,8 +7,10 @@ import type { Disposable, TetherUi } from '../../app/renderer/ext-api.ts'
 import { ISSUE_COMPONENT, ISSUE_LAYOUT, ISSUE_TAB, ISSUE_TYPE } from './manifest.ts'
 import { IssuesClient } from './renderer/client.ts'
 import { IssuePane, type IssueHost } from './renderer/issue-pane.ts'
+import { issueChooser } from './renderer/chooser.ts'
 import { issueIdOf, issueParams, issuePaneId, paneTitle } from './renderer/pane-rules.ts'
 import { PlanAccordion } from './renderer/plan-view.ts'
+import { IssueSeals } from './renderer/seal.ts'
 import { issueTab, TabWatch } from './renderer/tabs.ts'
 import { issueUrl } from './rules.ts'
 
@@ -93,8 +95,35 @@ export function activate(ui: TetherUi): Disposable[] {
   ui.test.expose('issue', (id: string) => live.get(issuePaneId(id))?.snapshot())
   const summaries = client.onSummary((id) => { watch.told(id) })
 
+  // The seal on the owner's tab: one per issue that waits for the person while no tab of it is open (renderer/seal.ts).
+  const seals = new IssueSeals({
+    raise: (owner, message) => {
+      const handle = ui.attention.raise({ slotId: owner, message, sticky: true })
+      return { update: (m) => { handle.update({ message: m }) }, resolve: () => { handle.resolve() } }
+    },
+    tabOpen: (issue) => watch.has(issue),
+  })
+  const heard = client.onSeen((id, summary) => { seals.seen(id, summary) })
+  const presence = watch.onPresence((id) => { seals.tab(id) })
+  const placed = ui.agents.onDidChange((pane) => { seals.placed(pane.slotId) })
+  seals.start((args) => client.list(args), ui.daemon.retrier(() => { void seals.reading((args) => client.list(args)) }))
+
+  // The `+` (the chooser's type Issues, prefix `!`): create from the typed text, or open one that exists.
+  const chooser = ui.chooser.source('issue', issueChooser({
+    list: (args) => client.list(args),
+    create: (args) => client.create(args),
+    agentOf: (paneId) => { const a = ui.agents.get(paneId); return a && a.kind !== 'shell' ? a.slotId : undefined },
+    groupOf: (paneId) => ui.panes.find(paneId)?.group.panels.map((p) => p.id) ?? [],
+    ask: () => host.pick<string>({
+      title: 'Nova issue', placeholder: 'Título da issue', emptyText: 'Digite o título da issue.', items: [],
+      create: (q) => { const t = q.trim(); return t === '' ? undefined : { value: t, label: `Criar issue: "${t}"`, icon: 'flag' } },
+    }),
+    reveal: (issue) => { const id = issuePaneId(issue); if (!ui.panes.find(id)) return false; ui.panes.reveal(id); return true },
+  }, (id) => client.summary(id)?.title))
+
   return [
-    summaries,
+    summaries, heard, presence, placed, chooser,
+    { dispose: () => { seals.dispose() } },
     { dispose: () => { client.dispose() } },
     ui.links.registerKind('issue', {
       // The core places the pane (pad, the asking agent's desk, the quiet sign); this is only the way when it cannot.

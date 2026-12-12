@@ -171,6 +171,9 @@ export class Acts implements RowActs {
       if (el.childNodes[0] !== own.box) el.insertBefore(own.box, el.childNodes[0] ?? null)
     }
 
+    // A question's field is open: the light row's own inline lines give way to what the field shows above it.
+    if (field) el.dataset.fx = 'open'
+    else delete el.dataset.fx
     const want: HTMLElement[] = []
     // The text links: while a field is open they are the field's buttons instead.
     const acts = field || taken ? [] : view.kind === 'question' || view.kind === 'deliverable' ? view.acts : []
@@ -275,6 +278,12 @@ export class Acts implements RowActs {
       const q = this.host.doc()?.questions.find((x) => x.id === id)
       const chips: string[] = [...(q?.options ?? [])]
       const sug = q?.suggestion
+      // The light form shows neither `why` nor `detail` in its one line: the open field carries them above it (the full form has them in the row; CSS hides this there).
+      if (q && (q.why || q.detail)) {
+        const ctx = make('div', 'is-fx')
+        for (const t of [q.why, q.detail]) if (t) ctx.append(make('p', 'is-fxp', t))
+        el.append(ctx)
+      }
       const row = make('div', 'is-ch')
       for (const o of chips) { const c = button('is-chip', o); c.dataset.fa = 'chip'; c.dataset.fk = key; c.dataset.v = o; row.append(c) }
       if (sug && !chips.includes(sug)) { const c = button('is-chip', `Sugestão: ${sug}`); c.title = sug; c.dataset.fa = 'chip'; c.dataset.fk = key; c.dataset.v = sug; row.append(c) }

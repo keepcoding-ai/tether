@@ -43,16 +43,36 @@ export function issueTab(host: IssueTabHost): PaneTabSpec {
 /** The fan-out behind `IssueTabHost.watch`: the client's one summary listener calls only the tabs of that issue. */
 export class TabWatch {
   private readonly by = new Map<string, Set<() => void>>()
+  private readonly presence = new Set<(issue: string, open: boolean) => void>()
 
   watch(issue: string, changed: () => void): IDisposable {
     let set = this.by.get(issue)
+    const opened = !set
     if (!set) this.by.set(issue, (set = new Set()))
     set.add(changed)
-    return { dispose: () => { const s = this.by.get(issue); s?.delete(changed); if (s?.size === 0) this.by.delete(issue) } }
+    if (opened) this.announce(issue, true)
+    return {
+      dispose: () => {
+        const s = this.by.get(issue)
+        s?.delete(changed)
+        if (s?.size === 0) { this.by.delete(issue); this.announce(issue, false) }
+      },
+    }
   }
 
   /** The client heard a summary change (or removal) of this issue. */
   told(issue: string): void { for (const f of [...(this.by.get(issue) ?? [])]) f() }
+
+  /** A tab of this issue is open (the core draws a tab and asks `onDidChange` of it for as long as it exists). */
+  has(issue: string): boolean { return this.by.has(issue) }
+
+  /** The first tab of an issue opened, or its last one closed. Heard by whoever keeps something that depends on it (the seals). */
+  onPresence(listener: (issue: string, open: boolean) => void): IDisposable {
+    this.presence.add(listener)
+    return { dispose: () => { this.presence.delete(listener) } }
+  }
+
+  private announce(issue: string, open: boolean): void { for (const l of [...this.presence]) l(issue, open) }
 
   get size(): number { return this.by.size }
 }

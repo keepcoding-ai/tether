@@ -183,3 +183,9 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-al-w { color: var(--fg-dim); white-space: nowrap; }
 .is-al-t { min-width: 0; overflow-wrap: anywhere; }
 .is-title > .action-bar { margin-left: auto; flex: none; }
+
+/* The light form's open answer field shows the question's why and detail above it; the full form has them in the row. */
+.is-fx { margin: 4px 0 2px; display: grid; gap: 3px; }
+.is-fxp { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--fg-dim); white-space: pre-line; max-width: 70ch; }
+.is-it[data-form="full"] .is-fx { display: none; }
+.is-secs.light .is-it[data-fx="open"] > .is-p:not(.is-sg) { display: none; }

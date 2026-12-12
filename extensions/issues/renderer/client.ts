@@ -128,6 +128,7 @@ export class IssuesClient {
   /** Summaries asked for, least recently used first. */
   private readonly cache = new Map<string, Summary>()
   private readonly summaryListeners = new Set<(id: string, summary: Summary | undefined) => void>()
+  private readonly seenListeners = new Set<(id: string, summary: Summary | undefined) => void>()
   private sub: IDisposable | undefined
   /** Issues gone while a `list` was out: the page may still carry them. */
   private readonly goneMeanwhile = new Set<string>()
@@ -148,6 +149,7 @@ export class IssuesClient {
     this.docs.clear()
     this.cache.clear()
     this.summaryListeners.clear()
+    this.seenListeners.clear()
   }
 
   // ---- summaries -----------------------------------------------------------------------------
@@ -159,6 +161,15 @@ export class IssuesClient {
   onSummary(listener: (id: string, summary: Summary | undefined) => void): IDisposable {
     this.summaryListeners.add(listener)
     return { dispose: () => { this.summaryListeners.delete(listener) } }
+  }
+
+  /**
+   * EVERY event of the daemon, the issue held or not: its id and its summary (undefined: the issue is gone). It keeps nothing; for
+   * whoever holds one thing per issue that needs it (the seals), so it costs per event a call, never a document.
+   */
+  onSeen(listener: (id: string, summary: Summary | undefined) => void): IDisposable {
+    this.seenListeners.add(listener)
+    return { dispose: () => { this.seenListeners.delete(listener) } }
   }
 
   /** The daemon's list (filters of the verb `list`); what comes is kept in the cache. */
@@ -279,6 +290,7 @@ export class IssuesClient {
   // ---- events --------------------------------------------------------------------------------
 
   private onEvent(e: IssueEvent): void {
+    for (const l of [...this.seenListeners]) l(e.id, e.summary)
     const entry = this.docs.get(e.id)
     if (e.summary === undefined && this.listsOut > 0) this.goneMeanwhile.add(e.id)
     if (!entry) { this.eventOfCache(e); return }
