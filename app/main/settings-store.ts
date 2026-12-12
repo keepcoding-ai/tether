@@ -30,6 +30,10 @@ export interface SettingsStoreOptions {
   onChange?(keys: string[], source: 'self' | 'disk'): void
   /** The file's parse state changed: errors when it does not parse, an empty list once it does again. */
   onErrors?(errors: SettingsError[]): void
+  /** The file could not be written even after the retries (once per burst of failures; again only after a write that worked). */
+  onWriteFailed?(message: string): void
+  /** Pauses between write attempts, in ms (one more attempt than pauses). Default 100, 250, 500. */
+  retryDelaysMs?: readonly number[]
   log?(msg: string): void
   /**
    * How many leading segments of a path name the setting it belongs to (the key written flat, `"ui.deskLine"`); the rest is a
@@ -48,6 +52,9 @@ export class SettingsStore {
   private good: Record<string, unknown> = {}
   private errs: SettingsError[] = []
   private dirty = false
+  /** The text in memory is not in the file (a write failed for good, or one is pending): `reload` must not replace it. */
+  private unsaved = false
+  private warned = false
   private writer: Promise<void> | undefined
 
   constructor(opts: SettingsStoreOptions) {
@@ -75,19 +82,40 @@ export class SettingsStore {
   /** Resolves when the file holds what the store holds (no write pending). */
   flush(): Promise<void> { return this.writer ?? Promise.resolve() }
 
-  /** Memory is ahead of the file: one writer drains the latest text, however many edits piled up. */
+  /** Memory is ahead of the file: one writer drains the latest text, however many edits piled up; a failed write is retried. */
   private persist(): void {
     this.dirty = true
+    this.unsaved = true
     if (this.writer) return
     const ex = this.opts.executor
+    const delays = this.opts.retryDelaysMs ?? [100, 250, 500]
     this.writer = (async () => {
       while (this.dirty) {
-        this.dirty = false
-        try {
-          await ex.run('mkdirp', [dirname(this.path)])
-          await ex.run('writeTextAtomic', [this.path, this.text])
-        } catch (err) {
-          this.opts.log?.(`configurações: não foi possível gravar ${this.path}: ${err instanceof Error ? err.message : String(err)}`)
+        let lastErr: unknown
+        let written: string | undefined
+        for (let attempt = 0; attempt <= delays.length; attempt++) {
+          this.dirty = false
+          const text = this.text // the latest text at each attempt: an edit during the pauses wins
+          try {
+            await ex.run('mkdirp', [dirname(this.path)])
+            await ex.run('writeTextAtomic', [this.path, text])
+            written = text
+            break
+          } catch (err) {
+            lastErr = err
+            if (attempt < delays.length) await new Promise<void>(r => setTimeout(r, delays[attempt]))
+          }
+        }
+        if (written !== undefined) {
+          this.warned = false
+          if (written === this.text) this.unsaved = false
+        } else {
+          const msg = lastErr instanceof Error ? lastErr.message : String(lastErr)
+          this.opts.log?.(`configurações: não foi possível gravar ${this.path}: ${msg}`)
+          if (!this.warned) {
+            this.warned = true
+            this.opts.onWriteFailed?.(msg)
+          }
         }
       }
       this.writer = undefined
@@ -117,9 +145,9 @@ export class SettingsStore {
 
   /** Re-reads the file; reports what changed (the last good values against the new ones). Our own writes read back equal: no event. */
   async reload(): Promise<void> {
-    if (this.writer) return // the file is behind the memory: our own write will land, and its echo reads back equal
+    if (this.writer || this.unsaved) return // the file is behind the memory: our own write will land, and its echo reads back equal
     const text = await this.readDisk()
-    if (this.writer || text === this.text) return
+    if (this.writer || this.unsaved || text === this.text) return
     const before = this.good
     const hadErrors = this.errs.length > 0
     this.text = text
