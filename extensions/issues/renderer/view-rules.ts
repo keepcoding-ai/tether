@@ -175,7 +175,7 @@ export function deliverableRow(d: Deliverable, walk: PlanView, toPerson: boolean
 }
 
 /** `shown` is the state the plan draws (derived for a group; the accordion passes it, a flat plan passes the item's own). */
-export function planRow(p: PlanItem, shown: PlanState = p.state): RowView {
+export function planRow(p: PlanItem, shown: PlanState = p.state): Extract<RowView, { kind: 'plan' }> {
   return { kind: 'plan', id: p.id, text: p.text, ...(p.why ? { why: p.why } : {}), state: shown, word: shown === 'done' || shown === 'planned' || shown === 'doing' ? '' : PLAN_STATE_NAME[shown] }
 }
 
