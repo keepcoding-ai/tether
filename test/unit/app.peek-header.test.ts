@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { escInContentCloses, HEADER_PEEK_OPTIONS, headerPeekOffered, menuPeekRun, PEEK_HEADER_ID } from '../../app/renderer/peek-header-rules.ts'
 import { PEEK_ID } from '../../app/renderer/tab-menu-basics.ts'
+import { presetPins, setMark, stateFor, type MenuStateDocInput } from '../../app/shared/actions/index.ts'
 import { paneRoute } from '../../app/renderer/peek-rules.ts'
 import { paneLendPlan } from '../../app/renderer/pane-loan-rules.ts'
 
@@ -86,5 +87,25 @@ describe('menu "Espiar" (tab.peek): a ação abre o cartão', () => {
     assert.match(main, /run: menuPeekRun\(peekPane, id\)/)
     assert.match(main, /menuPeekRun\(peekPane, slotId\)\(\)/)
     assert.doesNotMatch(main, /label: PEEK_LABEL, trail: [^\n]*run: \(\) => peekPane\(id\) \}/)
+  })
+})
+
+describe('Espiar nasce fixado na barra', () => {
+  test('as três linhas tab.peek (guia, grupo sanfonado, slot) declaram pin icon: o preset fixa nas barras de guia e de guia sanfonada', () => {
+    const main = src('app/renderer/main.ts')
+    const rows = main.split('\n').filter(l => l.includes('id: PEEK_ID, icon:'))
+    assert.equal(rows.length, 3)
+    for (const l of rows) assert.match(l, /label: PEEK_LABEL, pin: 'icon'/)
+  })
+
+  test('o preset fixa o Espiar enquanto a pessoa não escreveu pins, e desafixar é respeitado (a lista escrita vence o preset)', () => {
+    const rows = [{ id: PEEK_ID, label: 'Espiar', pin: 'icon' as const }, { id: 'pane.copy-link', label: 'Copiar link', pin: 'icon' as const }]
+    const preset = presetPins(rows)
+    const empty: MenuStateDocInput = { version: 1 }
+    assert.ok(stateFor(empty, 'tab', preset).pins.some(p => p.id === PEEK_ID), 'nunca mexeu: fixado')
+    const unpinned = setMark(empty, 'tab', PEEK_ID, 'pin', preset)
+    const after = stateFor(unpinned, 'tab', preset).pins.map(p => p.id)
+    assert.ok(!after.includes(PEEK_ID), 'desafixou: continua desafixado')
+    assert.deepEqual(after, ['pane.copy-link'], 'o resto do preset fica')
   })
 })
