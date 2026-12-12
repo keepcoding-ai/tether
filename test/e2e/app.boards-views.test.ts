@@ -4,7 +4,7 @@
 //   1. kanban -> lista -> painel -> kanban keeps the cut: the same issue ids and the same count line and filter line;
 //   2. the way (view) and the grouping (grp) and the fold are kept in the board: the tab is closed and opened again by its link;
 //   3. a number of the panel opens a menu with its issues, and a click on one opens that issue;
-//   4. a header sorts (the order of the rows changes), again reverses, a third click gives the board's own order back; nothing is saved;
+//   4. a header sorts (the order of the rows changes), again reverses, a third click gives the board's own order back; the sort is kept in the board's record (slice Q3: every place of the board looks the same way);
 //   5. an issue changes while the board is a list: only its row is built, the other rows stay the same nodes;
 //   6. captures q2/{list-agent,panel}-{dark,light}-{wide,narrow}.png in BOARDS_SHOTS_DIR/q2 (default C:/atrium/.tmp/boards-shots/q2).
 // Run alone: node --test test/e2e/app.boards-views.test.ts   (one E2E at a time: the build is remade)
@@ -133,10 +133,12 @@ test('boards views: the same cut in three ways, kept in the board, the numbers o
     assert.deepEqual(await order(), own0, 'a third click: the board\'s own order')
     const revSorted = (await ask<any>(page, 'boards', 'read', { id: bid })).board.rev
     await pane.locator('[data-act="sort"][data-k="owner"]').click()
-    assert.equal((await ask<any>(page, 'boards', 'read', { id: bid })).board.rev, revSorted, 'a sort is passing: nothing is saved')
+    await page.waitForFunction(async ([b, r]) => { const x = await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } }); return x.result.board.rev > r && x.result.board.sort?.sort === 'owner' }, [bid, revSorted] as const)
+    assert.deepEqual((await ask<any>(page, 'boards', 'read', { id: bid })).board.sort, { sort: 'owner', desc: false }, 'a sort is the board\'s (slice Q3): kept in the record, so every place looks the same way')
     await pane.locator('[data-act="sort"][data-k="owner"]').click()
     await pane.locator('[data-act="sort"][data-k="owner"]').click()
     await waitOrder(own0)
+    await page.waitForFunction(async b => { const x = await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } }); return x.result.board.sort === undefined }, bid)
 
     // ---- 2. grouping and fold are kept in the board: close the tab, open it again by the link ----
     await pane.locator('[data-act="group"]').click()

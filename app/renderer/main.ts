@@ -98,7 +98,7 @@ import { goToPill, isInFront, litPill, PanePillRegistry, pillClick, pillTargets,
 import { SystemDeskRegistry, type SystemDeskDescriptor } from './system-desk-rules.ts'
 import { SideBars, type PadMenuOptions } from './sidebars.ts'
 import { otherSide, PadRegistry, panelIdsOfPad, padToggleCommand, SIDE_LABEL } from './sidebar-rules.ts'
-import { padOwnerDesk, planPadLink, planPaneLink, signsQuietLink } from './pad-link-rules.ts'
+import { copyPaneId, padOwnerDesk, planPadLink, planPaneLink, signsQuietLink } from './pad-link-rules.ts'
 import { buildFrameTree, closeFrames, hasContent, panesOf, pruneMeta, readFrameMeta, savedFramePanes, type FrameSnapshot, type SavedFramePane, type FrameSource, type PanelFrameMeta, type PanelFrameTree } from './panel-frames.ts'
 import { detailsLabel, detailsOpen, withDetails } from './pane-details.ts'
 import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
@@ -4381,16 +4381,18 @@ async function followRegisteredLink(kind: 'issue' | 'board', id: string, item: s
   const quiet = linkManner(slot, ask.front) === 'quiet'
   const pad = ask.pad ? openPadForLink(ask.pad, quiet) : undefined
   if (ask.pad && !pad) return // said to the person already
-  const open = findPanel(spec.id) ? spec.id : undefined
+  // A `many` target (the boards) has a pane of its own in each pad: the one `<id>@<pad>` is found again, never copied twice.
+  const copyId = spec.many && pad ? copyPaneId(spec.id, pad) : undefined
+  const open = copyId && findPanel(copyId) ? copyId : findPanel(spec.id) ? spec.id : undefined
   const asked = !pad && !open && slot ? await agentLinkBirth(slot, ask.front === true) : AS_TODAY
   const deskId = asked.at === 'background' ? asked.deskId : undefined
-  const step = planPaneLink({ open: open !== undefined, inWantedPad: !!(pad && open && pad.desk.getPanel(open)), pad: !!pad, quiet, behindDesk: deskId !== undefined })
+  const step = planPaneLink({ open: open !== undefined, inWantedPad: !!(pad && open && pad.desk.getPanel(open)), pad: !!pad, quiet, behindDesk: deskId !== undefined, many: copyId !== undefined && open !== copyId })
   let paneId = open
   if (step === 'move-into-pad') {
     if (!pad || !open || !(await movePaneIntoPad(open, pad))) return
-  } else if (step === 'born-in-pad' || step === 'born-behind' || step === 'born-here') {
-    const options = type.optionsOf({ id: spec.id, ...(spec.title !== undefined ? { title: spec.title } : {}), ...(spec.params !== undefined ? { params: spec.params } : {}) })
-    if (step === 'born-in-pad' && pad) {
+  } else if (step === 'born-in-pad' || step === 'born-copy-in-pad' || step === 'born-behind' || step === 'born-here') {
+    const options = type.optionsOf({ id: step === 'born-copy-in-pad' && copyId ? copyId : spec.id, ...(spec.title !== undefined ? { title: spec.title } : {}), ...(spec.params !== undefined ? { params: spec.params } : {}) })
+    if ((step === 'born-in-pad' || step === 'born-copy-in-pad') && pad) {
       // In the pad: beside its active pane (a blank one is replaced); an agent's quiet link leaves the keyboard where it is.
       const ref = pad.desk.activePanel?.id
       const born = ref && empties.get(ref)?.blank ? pad.desk.replacePanel(ref, options) : undefined

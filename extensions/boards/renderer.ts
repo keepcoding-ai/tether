@@ -10,6 +10,7 @@ import { BOARD_COMPONENT, BOARD_LAYOUT, BOARD_TAB, BOARD_TYPE } from './manifest
 import { BoardPane, type BoardHost } from './renderer/board-pane.ts'
 import { boardChooser } from './renderer/chooser.ts'
 import { BoardsClient } from './renderer/client.ts'
+import { PlaceDesks } from './renderer/place-desks.ts'
 import { boardIdOf, boardParams, boardPaneId, boardTitle } from './renderer/pane-rules.ts'
 import { boardTab } from './renderer/tabs.ts'
 
@@ -59,6 +60,14 @@ export function activate(ui: TetherUi): Disposable[] {
     ui.shell.writeClipboard(boardUrl(board))
     ui.toast.show({ text: 'Link copiado', ms: 2500 })
   }
+  const desks = new PlaceDesks({
+    deskOf: (paneId) => ui.panes.deskOf(paneId),
+    activeId: () => ui.desks.activeId(),
+    onChange: (fn) => {
+      const a = ui.desks.onDidChange(fn), b = ui.desks.onDidChangeTree(fn)
+      return { dispose: () => { a.dispose(); b.dispose() } }
+    },
+  })
   const host: BoardHost = {
     client,
     copyLink: copy,
@@ -74,12 +83,16 @@ export function activate(ui: TetherUi): Disposable[] {
     follow: (issue) => { ui.links.follow({ kind: 'issue', id: issue }) },
     close: (paneId) => { ui.panes.close(paneId) },
     now: () => Date.now(),
+    desks,
   }
 
   const spec = (id: string): { id: string; component: string; tabComponent: string; title: string; params: Record<string, unknown> } =>
     ({ id: boardPaneId(id), component: BOARD_COMPONENT, tabComponent: BOARD_TAB, title: boardTitle(client.board(id)?.name), params: boardParams(id) })
 
-  ui.test.expose('board', (id: string) => live.get(boardPaneId(id))?.snapshot())
+  ui.test.expose('boardStats', () => ({ ...client.stats, following: desks.following, listening: client.listening }))
+  ui.test.expose('board', (id: string) => (live.get(id) ?? live.get(boardPaneId(id)))?.snapshot())
+  // Every place of one board that is open now (a tab, a pad): the pane id and what each one holds.
+  ui.test.expose('boardPlaces', (board: string) => [...live].filter(([paneId]) => boardIdOf(undefined, paneId) === board).map(([paneId, p]) => ({ paneId, ...p.snapshot() })))
 
   const chooser = ui.chooser.source('board', boardChooser({
     boards: () => (client.complete ? Promise.resolve(client.boards()) : client.list()),
@@ -102,7 +115,7 @@ export function activate(ui: TetherUi): Disposable[] {
         if (ui.panes.find(s.id)) ui.panes.reveal(s.id)
         else ui.panes.open(s)
       },
-      pane: (id) => { const s = spec(id); return { type: BOARD_TYPE, id: s.id, title: s.title, params: s.params } },
+      pane: (id) => { const s = spec(id); return { type: BOARD_TYPE, id: s.id, title: s.title, params: s.params, many: true } },
       label: (id) => client.board(id)?.name,
       copy: (id) => boardUrl(id),
     }),

@@ -1,7 +1,7 @@
 // Which pad and owner a `tether focus <file> --pad` link opens in (app/renderer/pad-link-rules.ts).
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { PAD_OF_SCOPE, padOwnerDesk, planPadLink, planPaneLink, signsQuietLink, type PadLinkWorld } from '../../app/renderer/pad-link-rules.ts'
+import { PAD_OF_SCOPE, copyPaneId, padOwnerDesk, planPadLink, planPaneLink, signsQuietLink, type PadLinkWorld } from '../../app/renderer/pad-link-rules.ts'
 
 const world: PadLinkWorld = {
   deskOf: id => ({ aaaa1111: 'desk-1', bbbb2222: 'desk-2' } as Record<string, string>)[id],
@@ -43,6 +43,24 @@ describe('planPadLink', () => {
     assert.equal(planPaneLink({ ...base, pad: true }), 'born-in-pad')
     assert.equal(planPaneLink({ ...base, behindDesk: true, quiet: true }), 'born-behind')
     assert.equal(planPaneLink(base), 'born-here')
+  })
+
+  test('planPaneLink with `many` (opt-in, the boards): a second pane is born in the pad, never a move; the one already there is only revealed', () => {
+    const base = { open: false, inWantedPad: false, pad: false, quiet: false, behindDesk: false }
+    assert.equal(planPaneLink({ ...base, open: true, pad: true, many: true }), 'born-copy-in-pad', 'many + pad + open elsewhere: a new pane')
+    assert.equal(planPaneLink({ ...base, open: true, pad: true, many: true, quiet: true }), 'born-copy-in-pad')
+    assert.equal(planPaneLink({ ...base, open: true, pad: true, many: true, inWantedPad: true }), 'reveal', 'many + pad + already in that pad: focus')
+    assert.equal(planPaneLink({ ...base, open: true, many: true }), 'reveal', 'many without a pad: as today')
+    assert.equal(planPaneLink({ ...base, open: true, many: true, quiet: true }), 'only-sign')
+    assert.equal(planPaneLink({ ...base, pad: true, many: true }), 'born-in-pad', 'open nowhere: the plain pane, as today')
+    assert.equal(planPaneLink({ ...base, open: true, pad: true }), 'move-into-pad', 'no many: the move as today')
+    assert.equal(planPaneLink({ ...base, open: true, pad: true, many: false }), 'move-into-pad')
+  })
+  test('copyPaneId: one id per pad (and owner), so a repeated link finds the pane it made', () => {
+    assert.equal(copyPaneId('board:b_a', { padId: 'frame-pads.global' }), 'board:b_a@frame-pads.global')
+    assert.equal(copyPaneId('board:b_a', { padId: 'frame-pads.desk', deskId: 'd1' }), 'board:b_a@frame-pads.desk:d1')
+    assert.equal(copyPaneId('board:b_a', { padId: 'frame-pads.panel', panelId: 'aaaa1111' }), 'board:b_a@frame-pads.panel:aaaa1111')
+    assert.notEqual(copyPaneId('board:b_a', { padId: 'frame-pads.desk', deskId: 'd1' }), copyPaneId('board:b_a', { padId: 'frame-pads.desk', deskId: 'd2' }))
   })
 
   test('signsQuietLink: an agent\'s quiet link signs everything but what was born where the person is', () => {

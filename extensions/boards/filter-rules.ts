@@ -1,7 +1,9 @@
 // The board's filter: a cut of the issues, as pure rules over the issues' `Summary`. One test and one phrase for each condition;
 // all the conditions hold together, and inside one condition any of the marked will do. No zod, no DOM, no disk, no clock (`now`
 // comes in): the screen and the daemon run the very same code. The real stage of the summary decides the moment, never a rule of
-// the screen's own. `desk` and `dir` (slice Q3) are in the type so a record that carries them is kept whole, but nothing tests them yet.
+// the screen's own. `dir` (the project: the folder of the owner's slot, which the board derives through `Env`, the issue never says it)
+// is a condition like the others; `desk` (slice Q3) is in the type so a record that carries it is kept whole, but this file does not
+// test it: it depends on the place of the screen (desk-rules.ts).
 import type { Summary } from '../issues/schema.ts'
 
 export type Stage = Summary['stage']
@@ -27,13 +29,22 @@ export interface Filter {
   text?: string
   /** Reserved (slice Q3): not tested, not said. */
   desk?: string[]
-  /** Reserved (slice Q3): not tested, not said. */
+  /** The project: the folders (as the daemon says them, the slot's own) of the issue's owner; any of them will do. */
   dir?: string[]
 }
 
-export type Cond = 'me' | 'agent' | 'tags' | 'date' | 'mom' | 'text'
+export type Cond = 'me' | 'agent' | 'tags' | 'dir' | 'date' | 'mom' | 'text'
 /** The conditions the rules know, in the order the sentence says them. */
-const ORDER: readonly Cond[] = ['me', 'agent', 'tags', 'date', 'mom', 'text']
+const ORDER: readonly Cond[] = ['me', 'agent', 'tags', 'dir', 'date', 'mom', 'text']
+
+/** What the rules cannot read in a summary and the board derives: where a slot works. Absent: nobody's folder is known. */
+export interface Env { folderOf?(slot: string): string | undefined }
+
+/** The name of a project: the last segment of its folder. */
+export function dirName(path: string): string {
+  const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/)
+  return parts[parts.length - 1] || path
+}
 
 export const emptyFilter = (): Filter => ({})
 /** The filter of a new board: "em aberto". */
@@ -48,6 +59,7 @@ const hasCond = (f: Filter, k: Cond): boolean => {
     case 'me': return f.me !== undefined
     case 'agent': return f.agent !== undefined && f.agent.v.length > 0
     case 'tags': return f.tags !== undefined && f.tags.v.length > 0
+    case 'dir': return f.dir !== undefined && f.dir.length > 0
     case 'mom': return f.mom !== undefined && f.mom.length > 0
     case 'date': return f.date !== undefined && (f.date.k !== 'range' || !!(f.date.a || f.date.b))
     case 'text': return f.text !== undefined && f.text.trim() !== ''
@@ -68,7 +80,7 @@ export const daysAgo = (at: string, now: number): number => Math.round((midnight
 
 const haystack = (s: Summary): string => fold([`issue#${s.number}`, s.title, s.now ?? '', s.ownerName ?? '', ...s.tags].join('\n'))
 
-type Test<K extends Cond> = (s: Summary, v: NonNullable<Filter[K]>, now: number) => boolean
+type Test<K extends Cond> = (s: Summary, v: NonNullable<Filter[K]>, now: number, env: Env | undefined) => boolean
 const TEST: { [K in Cond]: Test<K> } = {
   me: (s, v) => (v === 'q' ? s.questions > 0 : v === 'd' ? s.delivered > 0 && s.to === 'user' : s.withYou > 0),
   agent: (s, v) => {
@@ -77,6 +89,7 @@ const TEST: { [K in Cond]: Test<K> } = {
     return v.not ? !hit : hit
   },
   tags: (s, v) => (v.how === 'all' ? v.v.every((t) => s.tags.includes(t)) : v.how === 'none' ? !v.v.some((t) => s.tags.includes(t)) : v.v.some((t) => s.tags.includes(t))),
+  dir: (s, v, _now, env) => { const d = s.owner ? env?.folderOf?.(s.owner) : undefined; return d !== undefined && v.includes(d) },
   mom: (s, v) => v.includes(s.stage),
   date: (s, v, now) => {
     const at = v.by === 'opened' ? s.created : s.updated
@@ -88,10 +101,10 @@ const TEST: { [K in Cond]: Test<K> } = {
 }
 
 /** Whether one summary passes the filter; `skip` leaves one condition out (to count what each choice would add). */
-export function passes(f: Filter, s: Summary, now: number, skip?: Cond): boolean {
+export function passes(f: Filter, s: Summary, now: number, skip?: Cond, env?: Env): boolean {
   for (const k of ORDER) {
     if (k === skip || !hasCond(f, k)) continue
-    if (!(TEST[k] as Test<Cond>)(s, f[k] as never, now)) return false
+    if (!(TEST[k] as Test<Cond>)(s, f[k] as never, now, env)) return false
   }
   return true
 }
@@ -114,6 +127,7 @@ const SAY: { [K in Cond]: Say<K> } = {
       : { any: 'com ', owner: 'dirigidas por ', to: 'para ', opened: 'abertas por ' }[v.role] + n
   },
   tags: (v) => `${v.how === 'none' ? 'sem ' : 'com '}${v.v.length > 1 ? 'as tags ' : 'a tag '}${(v.how === 'all' ? both : alt)(v.v)}`,
+  dir: (v) => `${v.length > 1 ? 'dos projetos ' : 'do projeto '}${alt(v.map(dirName))}`,
   date: (v) => (v.k === 'range'
     ? `${v.by === 'opened' ? 'abertas ' : 'mexidas '}${v.a && v.b ? `de ${isoBr(v.a)} a ${isoBr(v.b)}` : v.a ? `desde ${isoBr(v.a)}` : `até ${isoBr(v.b)}`}`
     : `${v.by === 'opened' ? 'abertas ' : v.k[0] === '>' ? 'paradas ' : 'mexidas '}${DATE_SAY[v.k]}`),

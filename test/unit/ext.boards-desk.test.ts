@@ -1,0 +1,123 @@
+// The desk of a place (slice Q3): the pure rule (pin, else the pane's desk, else the active one), the condition "esta mesa" over
+// summaries that carry a desk (the issue has none yet: the seam answers nothing), and the tracker that listens to desks only while
+// some place follows its desk.
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { HERE, NONE, currentDesk, followsPlace, issueDesk, passesDesk } from '../../extensions/boards/desk-rules.ts'
+import { conds, lineOf, passes, type Filter } from '../../extensions/boards/filter-rules.ts'
+import { PlaceDesks, type DeskSource } from '../../extensions/boards/renderer/place-desks.ts'
+import type { Summary } from '../../extensions/issues/schema.ts'
+
+const sum = (id: string, desk?: string): Summary => ({
+  id, number: 1, title: id, stage: 'doing', owner: 's_a', ownerName: 'Ana', to: 'user', toName: 'Você', openedBy: 's_a', openedByName: 'Ana', tags: [],
+  created: '2026-12-01T10:00:00.000Z', updated: '2026-12-10T10:00:00.000Z', withYou: 0, questions: 0, delivered: 0, approved: 0, deliverables: 0,
+  counts: { planned: 0, doing: 0, blocked: 0, done: 0, parked: 0 }, ...(desk ? { desk } : {}),
+} as Summary)
+/** The seam, plugged: reads the `desk` a summary will carry when the issues have it. */
+const plugged = (s: Summary): string | undefined => (s as Summary & { desk?: string }).desk
+
+describe('the current desk of a place', () => {
+  test('pinned wins; else the pane\'s own desk; else the active desk', () => {
+    assert.equal(currentDesk({ pinned: 'd_p', paneDesk: 'd_1', active: 'd_2' }), 'd_p')
+    assert.equal(currentDesk({ paneDesk: 'd_1', active: 'd_2' }), 'd_1', 'a desk pad or the pad of a panel answers its desk, not the active one')
+    assert.equal(currentDesk({ active: 'd_2' }), 'd_2', 'a pane of the global pad has none: the active desk')
+    assert.equal(currentDesk({ pinned: undefined, paneDesk: undefined, active: 'd_2' }), 'd_2')
+  })
+  test('follows the place only when the filter says "esta mesa" and the board is not pinned', () => {
+    assert.equal(followsPlace({ desk: [HERE] }, undefined), true)
+    assert.equal(followsPlace({ desk: [HERE] }, 'd_p'), false)
+    assert.equal(followsPlace({ desk: ['d_1'] }, undefined), false)
+    assert.equal(followsPlace({}, undefined), false)
+  })
+})
+
+describe('the condition "esta mesa"', () => {
+  test('the issue has no desk yet: the seam answers nothing, the daemon\'s rules do not test it and the sentence does not say it', () => {
+    assert.equal(issueDesk(sum('i1', 'd_1')), undefined)
+    const f: Filter = { desk: [HERE] }
+    assert.deepEqual(conds(f), [])
+    assert.equal(lineOf(f, (x) => x), 'todas as issues, sem filtro')
+    assert.equal(passes(f, sum('i1'), 0), true)
+  })
+  test('given summaries with a desk, "esta mesa" filters by the place\'s desk; a named desk and "fora de mesa" by themselves; several are any-of', () => {
+    const all = [sum('a', 'd_1'), sum('b', 'd_2'), sum('c')]
+    const ids = (f: Filter, here: string | undefined): string[] => all.filter((s) => passesDesk(f, s, here, plugged)).map((s) => s.id)
+    assert.deepEqual(ids({ desk: [HERE] }, 'd_1'), ['a'])
+    assert.deepEqual(ids({ desk: [HERE] }, 'd_2'), ['b'], 'the same board in a place of another desk')
+    assert.deepEqual(ids({ desk: ['d_2'] }, 'd_1'), ['b'])
+    assert.deepEqual(ids({ desk: [NONE] }, 'd_1'), ['c'])
+    assert.deepEqual(ids({ desk: [HERE, NONE] }, 'd_1'), ['a', 'c'])
+    assert.deepEqual(ids({}, 'd_1'), ['a', 'b', 'c'], 'no condition: all')
+    assert.deepEqual(ids({ desk: [] }, 'd_1'), ['a', 'b', 'c'])
+  })
+  test('a pinned board does not follow the active desk: its place\'s desk stays the pinned one', () => {
+    const all = [sum('a', 'd_1'), sum('b', 'd_2')]
+    const cut = (pinned: string | undefined, active: string): string[] => {
+      const here = currentDesk({ pinned, active })
+      return all.filter((s) => passesDesk({ desk: [HERE] }, s, here, plugged)).map((s) => s.id)
+    }
+    assert.deepEqual(cut(undefined, 'd_1'), ['a'])
+    assert.deepEqual(cut(undefined, 'd_2'), ['b'], 'unpinned: the active desk moved, the cut moved')
+    assert.deepEqual(cut('d_1', 'd_1'), ['a'])
+    assert.deepEqual(cut('d_1', 'd_2'), ['a'], 'pinned: the active desk moved, the cut did not')
+  })
+})
+
+describe('the tracker of places', () => {
+  function source() {
+    const s = { active: 'd_1', desks: new Map<string, string>(), subs: 0, fns: new Set<() => void>(), reads: 0 }
+    const src: DeskSource = {
+      deskOf: (id) => { s.reads++; return s.desks.get(id) },
+      activeId: () => s.active,
+      onChange: (fn) => { s.subs++; s.fns.add(fn); return { dispose: () => { s.fns.delete(fn) } } },
+    }
+    return { s, src, fire: () => { for (const f of [...s.fns]) f() } }
+  }
+
+  test('no place follows: nothing is listened to and nothing is read; one listener serves every place, and the last to leave lets it go', () => {
+    const { s, src, fire } = source()
+    const t = new PlaceDesks(src)
+    assert.equal(s.fns.size, 0)
+    fire(); assert.equal(s.reads, 0)
+    const a = t.follow('p1', () => undefined, () => {})
+    const b = t.follow('p2', () => undefined, () => {})
+    assert.equal(s.fns.size, 1)
+    assert.equal(s.subs, 1)
+    a.dispose()
+    assert.equal(s.fns.size, 1)
+    b.dispose()
+    assert.equal(s.fns.size, 0)
+    assert.equal(t.following, 0)
+  })
+
+  test('each place is told only when its own desk changed: the active desk moves a global pad, not a desk pad; a moved pane is told', () => {
+    const { s, src, fire } = source()
+    s.desks.set('tab', 'd_1')
+    const t = new PlaceDesks(src)
+    const told: string[] = []
+    t.follow('tab', () => undefined, (d) => told.push(`tab:${d}`))
+    t.follow('global', () => undefined, (d) => told.push(`global:${d}`))
+    fire()
+    assert.deepEqual(told, [], 'nothing changed: nobody is told')
+    s.active = 'd_2'; fire()
+    assert.deepEqual(told, ['global:d_2'], 'the tab is in d_1 whatever is active')
+    s.desks.set('tab', 'd_3'); fire()
+    assert.deepEqual(told, ['global:d_2', 'tab:d_3'], 'the pane moved to another desk')
+    fire()
+    assert.equal(told.length, 2, 'told once per change')
+    assert.equal(t.now('tab'), 'd_3')
+    assert.equal(t.now('tab', 'd_p'), 'd_p')
+  })
+
+  test('a pinned place is never told when the active desk changes', () => {
+    const { s, src, fire } = source()
+    const t = new PlaceDesks(src)
+    const told: string[] = []
+    let pin: string | undefined = 'd_1'
+    t.follow('global', () => pin, (d) => told.push(d))
+    s.active = 'd_2'; fire()
+    assert.deepEqual(told, [])
+    pin = undefined; fire()
+    assert.deepEqual(told, ['d_2'], 'unpinned: it follows the active desk from then on')
+  })
+})

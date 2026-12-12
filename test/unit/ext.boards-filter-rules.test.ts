@@ -1,7 +1,7 @@
 // The board's filter as pure rules: each condition's test and phrase, the folding of the word search, "all hold together".
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { conds, defaultFilter, emptyFilter, fold, lineOf, passes, stagesOf, type Filter } from '../../extensions/boards/filter-rules.ts'
+import { conds, defaultFilter, dirName, emptyFilter, fold, lineOf, passes, stagesOf, type Env, type Filter } from '../../extensions/boards/filter-rules.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
 
 const NOW = new Date(2026, 11, 12, 15, 0, 0).getTime()
@@ -30,8 +30,8 @@ describe('conds, empty and default', () => {
     assert.deepEqual(conds(f), [])
     assert.equal(ok(f), true)
   })
-  test('desk and dir are kept and neither tested nor said', () => {
-    const f: Filter = { desk: ['here'], dir: ['/x'] }
+  test('desk is kept and neither tested nor said here (it depends on the place: desk-rules.ts)', () => {
+    const f: Filter = { desk: ['here'] }
     assert.deepEqual(conds(f), [])
     assert.equal(ok(f), true)
   })
@@ -79,6 +79,38 @@ describe('agent', () => {
     assert.equal(f('owner', true, ['s_a']), 'não dirigidas por Ana')
     assert.equal(f('to', true, ['s_a']), 'que não são para Ana')
     assert.equal(f('opened', true, ['s_a']), 'não abertas por Ana')
+  })
+})
+
+describe('dir (the project: the folder of the owner\'s slot)', () => {
+  const env: Env = { folderOf: (slot) => ({ s_a: 'C:\\work\\tether', s_b: '/home/x/atrium', s_c: 'C:\\work\\tether' })[slot] }
+  const at2 = (f: Filter, o?: Partial<Summary>): boolean => passes(f, sum(o), NOW, undefined, env)
+  test('the owner works in one of the folders; any of them will do; no owner, an unknown slot or no env never passes', () => {
+    assert.equal(at2({ dir: ['C:\\work\\tether'] }), true)
+    assert.equal(at2({ dir: ['/home/x/atrium'] }), false)
+    assert.equal(at2({ dir: ['/home/x/atrium', 'C:\\work\\tether'] }), true)
+    assert.equal(at2({ dir: ['C:\\work\\tether'] }, { owner: 's_b' }), false)
+    assert.equal(at2({ dir: ['C:\\work\\tether'] }, { owner: undefined }), false)
+    assert.equal(at2({ dir: ['C:\\work\\tether'] }, { owner: 's_zz' }), false)
+    assert.equal(ok({ dir: ['C:\\work\\tether'] }), false, 'without the slots nothing is known')
+    assert.equal(passes({ dir: ['C:\\work\\tether'] }, sum({ owner: 's_c' }), NOW, 'dir', env), true, 'skip leaves it out')
+  })
+  test('the issue is not touched: the folder comes from the slot, whatever the summary says', () => {
+    const s = sum()
+    assert.equal(passes({ dir: ['C:\\work\\tether'] }, s, NOW, undefined, env), true)
+    assert.equal(passes({ dir: ['C:\\work\\tether'] }, s, NOW, undefined, { folderOf: () => '/other' }), false)
+    assert.equal(Object.keys(s).includes('dir'), false)
+  })
+  test('an empty list is no condition; the name of a project is the last segment', () => {
+    assert.deepEqual(conds({ dir: [] }), [])
+    assert.deepEqual(conds({ dir: ['/x'] }), ['dir'])
+    assert.equal(dirName('C:\\work\\tether\\'), 'tether')
+    assert.equal(dirName('/home/x/atrium'), 'atrium')
+  })
+  test('phrases', () => {
+    assert.equal(lineOf({ dir: ['C:\\work\\tether'] }, names), 'do projeto tether')
+    assert.equal(lineOf({ dir: ['/a/tether', '/b/atrium', '/c/kai'] }, names), 'dos projetos tether, atrium ou kai')
+    assert.equal(lineOf({ me: 'any', dir: ['/a/tether'], mom: ['doing'] }, names), 'que esperam por você, do projeto tether, em doing')
   })
 })
 

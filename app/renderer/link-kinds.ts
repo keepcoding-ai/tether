@@ -9,7 +9,11 @@ import type { QuickSize } from './quick-card-rules.ts'
 export interface LinkKindPreviewAt { size: QuickSize; over?: HTMLElement }
 
 /** The pane a target lives in: what the core needs to place it (a pane type of the extension, the pane's id, its title and params). */
-export interface LinkKindPane { type: string; id: string; title?: string; params?: Record<string, unknown> }
+export interface LinkKindPane {
+  type: string; id: string; title?: string; params?: Record<string, unknown>
+  /** Opt-in: the target may be open in several places. A link that asks for a pad where it is open elsewhere births a second pane there (`<id>@<pad>`) instead of moving the first. */
+  many?: true
+}
 
 /** What an extension declares for a kind of target it serves. */
 export interface LinkKindHandler {

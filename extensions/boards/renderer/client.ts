@@ -8,6 +8,7 @@ import { isOffline } from '../../../app/renderer/door/ext-requests.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { Summary } from '../../issues/schema.ts'
 import type { Filter, Stage } from '../filter-rules.ts'
+import type { SortState } from '../view-rules.ts'
 
 /** What the client needs of the app: `TetherUi.daemon`. */
 export interface BoardsDaemon {
@@ -29,6 +30,10 @@ export interface BoardView {
   /** How the list groups its rows (absent: none), and the groups it keeps folded. */
   grp?: GroupKind
   fold?: string[]
+  /** How the list is ordered by a header (absent: the board's own order). */
+  sort?: SortState
+  /** The desk the board is pinned to (absent: it follows the place). */
+  pinDesk?: string
   created: string
   updated: string
   rev: number
@@ -42,7 +47,7 @@ export interface MoreAnswer { id: string; stage: Stage; issues: Summary[]; next?
  * daemon had it in for this board before the event (none: it is new to the board).
  */
 export interface BoardIssueEvent { board: string; id: string; summary?: Summary; from?: Stage }
-export interface SetPatch { name?: string; view?: BoardViewKind; filter?: Filter; grp?: GroupKind; fold?: string[] }
+export interface SetPatch { name?: string; view?: BoardViewKind; filter?: Filter; grp?: GroupKind; fold?: string[]; sort?: SortState | null; pinDesk?: string | null }
 
 export class BoardRequestError extends Error {
   readonly code: string
@@ -61,7 +66,7 @@ export class BoardRequestError extends Error {
 }
 
 const WHAT: Record<string, string> = {
-  create: 'criar o quadro', list: 'ler a lista de quadros', read: 'ler o quadro', set: 'mudar o quadro', remove: 'apagar o quadro',
+  create: 'criar o quadro', list: 'ler a lista de quadros', read: 'ler o quadro', set: 'mudar o quadro', remove: 'apagar o quadro', folders: 'ler os projetos',
   issues: 'ler as issues do quadro', more: 'ler mais issues do quadro', watch: 'acompanhar o quadro', unwatch: 'deixar de acompanhar o quadro',
 }
 
@@ -91,6 +96,9 @@ export class BoardsClient {
   private readonly connectedBy = new Set<() => void>()
   /** board id → the panes that hold its watch, and whether the daemon was told on the current connection. */
   private readonly watches = new Map<string, { owners: Set<object>; sent: boolean }>()
+
+  /** What this window's client heard and asked, as counters (the tests read them; nothing is kept per event). */
+  readonly stats = { boardEvents: 0, issueEvents: 0, watchesAsked: 0, unwatchesAsked: 0 }
 
   constructor(daemon: BoardsDaemon) { this.daemon = daemon }
 
@@ -128,6 +136,7 @@ export class BoardsClient {
     for (const [id, w] of this.watches) {
       if (w.owners.size === 0) continue
       w.sent = true
+      this.stats.watchesAsked++
       this.ask('watch', { id }).catch(() => { w.sent = false })
     }
     for (const f of [...this.connectedBy]) {
@@ -155,6 +164,7 @@ export class BoardsClient {
 
   private heardBoard(p: { id: string; board?: BoardView }): void {
     if (!p || typeof p.id !== 'string') return
+    this.stats.boardEvents++
     if (p.board) {
       const known = this.records.get(p.id)
       if (known && p.board.rev < known.rev) return // an old record that came late
@@ -165,6 +175,7 @@ export class BoardsClient {
 
   private heardIssue(e: BoardIssueEvent): void {
     if (!e || typeof e.board !== 'string') return
+    this.stats.issueEvents++
     for (const f of [...(this.byIssue.get(e.board) ?? [])]) f(e)
   }
 
@@ -195,6 +206,8 @@ export class BoardsClient {
   async create(args: { name: string; filter?: Filter; view?: BoardViewKind }): Promise<BoardView> { return this.keep((await this.ask<{ board: BoardView }>('create', args)).board) }
   async set(id: string, patch: SetPatch): Promise<BoardView> { return this.keep((await this.ask<{ board: BoardView }>('set', { id, ...patch })).board) }
   async remove(id: string): Promise<void> { await this.ask('remove', { id }); this.records.delete(id) }
+  /** The projects to choose from: the folders that appear among the owners of the issues. */
+  async folders(): Promise<string[]> { return (await this.ask<{ folders: string[] }>('folders')).folders }
   issues(id: string, per?: number): Promise<IssuesAnswer> { return this.ask('issues', { id, ...(per ? { per } : {}) }) }
   more(id: string, stage: Stage, after: string, per?: number): Promise<MoreAnswer> { return this.ask('more', { id, stage, after, ...(per ? { per } : {}) }) }
   /** `owner` (a pane) holds the board's watch; tetherd is told on the first holder only, however many panes show the board. */
@@ -204,6 +217,7 @@ export class BoardsClient {
     w.owners.add(owner)
     if (w.sent) return
     w.sent = true
+    this.stats.watchesAsked++
     try { await this.ask('watch', { id }) } catch (e) { w.sent = false; throw e }
   }
   /** `owner` lets go; tetherd is told when the last holder does. */
@@ -211,7 +225,7 @@ export class BoardsClient {
     const w = this.watches.get(id)
     if (!w || !w.owners.delete(owner) || w.owners.size > 0) return
     this.watches.delete(id)
-    if (w.sent) await this.ask('unwatch', { id })
+    if (w.sent) { this.stats.unwatchesAsked++; await this.ask('unwatch', { id }) }
   }
 }
 

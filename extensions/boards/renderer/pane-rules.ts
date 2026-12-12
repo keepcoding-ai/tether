@@ -2,13 +2,16 @@
 // board to show. No DOM, no clock, no requests; the pane draws what these say. Nothing here imports zod (the screen must not load it).
 import { BOARD_PREFIX } from '../manifest.ts'
 
-export const boardPaneId = (board: string): string => `${BOARD_PREFIX}${board}`
+/** A board's first pane is `board:<id>`; another place of the same board (a pad beside a tab) is `board:<id>@<place>`. */
+export const boardPaneId = (board: string, place?: string): string => `${BOARD_PREFIX}${board}${place ? `@${place}` : ''}`
 
-/** The board of a pane: from its saved params, else from its id (`board:<id>`). */
+/** The board of a pane: from its saved params, else from its id (`board:<id>` or `board:<id>@<place>`). */
 export function boardIdOf(params: unknown, paneId: string): string | undefined {
   const saved = (params as { boardId?: unknown } | null | undefined)?.boardId
   if (typeof saved === 'string' && saved !== '') return saved
-  return paneId.startsWith(BOARD_PREFIX) && paneId.length > BOARD_PREFIX.length ? paneId.slice(BOARD_PREFIX.length) : undefined
+  if (!paneId.startsWith(BOARD_PREFIX)) return undefined
+  const id = paneId.slice(BOARD_PREFIX.length).split('@', 1)[0]
+  return id ? id : undefined
 }
 
 /** What a tab saves of itself: the board, nothing else (the board is read again). */

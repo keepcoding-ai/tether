@@ -64,12 +64,14 @@ async function setup(opts: { reads?: { n: number } } = {}) {
   const closers = new Set<(conn: number) => void>()
   let started: (() => void) | undefined
   const reads = opts.reads ?? { n: 0 }
+  const slots = new Map<string, { folder?: string; cwd: string }>()
   const io = { ...fsIo, readText: (p: string) => { reads.n++; return fsIo.readText(p) }, tryReadText: (p: string) => { reads.n++; return fsIo.tryReadText(p) }, readdir: (p: string) => { reads.n++; return fsIo.readdir(p) } }
   const api = {
     io, home, log: () => {},
     events: { emit: (name: string, payload: unknown, o?: { to?: string }) => { events.push({ name, payload, ...(o?.to ? { to: o.to } : {}) }) } },
     requests: { handle: (name: string, fn: Handler) => { handlers.set(name, fn); return none }, onConnClosed: (l: (conn: number) => void) => { closers.add(l); return none } },
     onStarted: (l: () => void) => { started = l; return none },
+    slots: { get: (id: string) => slots.get(id) },
   } as unknown as TetherDaemon
   const disposables = wire(api, () => Promise.resolve(door), () => NOW)
   started!()
@@ -77,7 +79,7 @@ async function setup(opts: { reads?: { n: number } } = {}) {
   const create = async (name: string, filter?: Filter): Promise<string> => (await ask('create', { name, ...(filter ? { filter } : {}) })).board.id
   const named = (n: string): any[] => events.filter((e) => e.name === n)
   const closeConn = (conn: number): void => { for (const l of closers) l(conn) }
-  return { door, closeConn, ask, create, events, named, reads, disposables, handlers }
+  return { door, slots, closeConn, ask, create, events, named, reads, disposables, handlers }
 }
 
 describe('requests of the person only', () => {
@@ -167,6 +169,45 @@ describe('the issues of a board, by stage', () => {
     assert.equal(t.door.calls - before, 1)
     assert.equal(r.stages[0].total, 50)
     assert.equal(r.stages[0].issues.length, 5)
+  })
+})
+
+describe('the project (dir): the folder of the owner\'s slot, derived by the board', () => {
+  const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 20))
+
+  test('the door cannot filter it, the board does: the total counts only the projects asked, and `folders` lists those that appear among the owners', async () => {
+    const t = await setup()
+    t.slots.set('s_a', { folder: 'C:/work/tether', cwd: 'C:/work/tether/app' })
+    t.slots.set('s_b', { cwd: 'C:/work/atrium' }) // an old daemon: no `folder`, the cwd answers
+    t.slots.set('s_z', { folder: 'C:/work/unused', cwd: 'C:/work/unused' }) // owns nothing
+    for (let n = 1; n <= 6; n++) t.door.put(sum(n, { owner: n % 3 === 0 ? 's_b' : 's_a' }))
+    t.door.put(sum(7, { owner: undefined }))
+    t.door.put(sum(8, { owner: 's_ghost' })) // a slot that is gone
+    const id = await t.create('Tether', { mom: ['doing'], dir: ['C:/work/tether'] })
+    const r = await t.ask('issues', { id, per: 10 })
+    assert.equal(r.stages[0].total, 4)
+    assert.deepEqual(r.stages[0].issues.map((x: Summary) => x.number).sort(), [1, 2, 4, 5])
+    assert.deepEqual((await t.ask('folders')).folders, ['C:/work/atrium', 'C:/work/tether'])
+    const more = await t.ask('issues', { id: await t.create('Dois', { mom: ['doing'], dir: ['C:/work/tether', 'C:/work/atrium'] }), per: 2 })
+    assert.equal(more.stages[0].total, 6)
+    assert.equal(more.stages[0].issues.length, 2)
+  })
+
+  test('watching: an issue enters when its owner works in the folder, and leaves when the owner changes', async () => {
+    const t = await setup()
+    t.slots.set('s_a', { folder: '/w/a', cwd: '/w/a' })
+    t.slots.set('s_b', { folder: '/w/b', cwd: '/w/b' })
+    t.door.put(sum(1, { owner: 's_a' }))
+    const id = await t.create('A', { mom: ['doing'], dir: ['/w/a'] })
+    await t.ask('watch', { id })
+    await settle()
+    const told = (): any[] => t.named('board-issue').map((e) => e.payload)
+    t.door.change(sum(2, { owner: 's_b' }))
+    assert.deepEqual(told(), [], 'another project: silent')
+    t.door.change(sum(2, { owner: 's_a' }))
+    assert.equal(told().at(-1).summary.id, ID(2), 'entered')
+    t.door.change(sum(1, { owner: 's_b' }))
+    assert.deepEqual(told().at(-1), { board: id, id: ID(1), from: 'doing' }, 'the owner went to another project: left')
   })
 })
 

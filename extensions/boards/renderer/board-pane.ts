@@ -18,11 +18,13 @@ import { el, reconcile } from './dom.ts'
 import { BoardFeed, MORE_PER, type FeedChange } from './feed.ts'
 import { ADD_TITLE, COND_NAME, COND_TIP, EDITABLE, addRows, clearAll, dropCond, editorRows, keepWord, missing, sameFilter, type EditorCtx } from './filter-edit.ts'
 import { choose, openStages, railWidth, readingOrder } from './fit.ts'
+import { followsPlace } from '../desk-rules.ts'
 import { boardParams, boardTitle, noticeOf } from './pane-rules.ts'
+import type { PlaceDesks } from './place-desks.ts'
 import { ListView } from './list-view.ts'
 import { PanelView } from './panel-view.ts'
 import { ViewWatcher } from './visibility.ts'
-import { GROUP_LABEL, MENU_MAX, foldKey, listOf, panelOf, type Grouping, type NumberKey, type SortKey } from '../view-rules.ts'
+import { GROUP_LABEL, MENU_MAX, foldKey, listOf, nextSort, panelOf, type Grouping, type NumberKey, type SortKey, type SortState } from '../view-rules.ts'
 
 /** What the pane needs of the app. */
 export interface BoardHost {
@@ -40,6 +42,8 @@ export interface BoardHost {
   follow(issue: string): void
   close(paneId: string): void
   now(): number
+  /** The desk of each place (a tab, a pad); absent where the app gives none. */
+  desks?: PlaceDesks
 }
 
 interface Column {
@@ -65,7 +69,8 @@ const VIEWS: readonly { key: BoardViewKind; icon: 'columns' | 'list-bullets' | '
 ]
 
 /** How the board is looked at: the record's, until the person changes it here and the daemon has it (then the record says it). */
-interface Layout { view?: BoardViewKind; grp?: GroupKind; fold?: string[] }
+/** `sort: null` is "back to the board's own order" (absent is "not changed here"). */
+interface Layout { view?: BoardViewKind; grp?: GroupKind; fold?: string[]; sort?: SortState | null }
 
 export interface BoardSnapshot {
   boardId: string
@@ -88,6 +93,9 @@ export interface BoardSnapshot {
   panelRows: Record<string, string[]>
   /** Rows and panel parts built since the views were made. */
   viewBuilt: number
+  /** The board's current desk in this place (the pinned one, else the pane's, else the active), and whether the pane listens to desks. */
+  desk: string | undefined
+  followingDesk: boolean
 }
 
 export class BoardPane {
@@ -139,6 +147,8 @@ export class BoardPane {
   private built = 0
   private viewBuilt = 0
   private noticeSig = ''
+  /** Listening to desks: only while the filter holds "esta mesa" and the board is not pinned. */
+  private deskWatch: IDisposable | undefined
 
   constructor(host: BoardHost, boardId: string) {
     this.host = host
@@ -222,6 +232,8 @@ export class BoardPane {
     if (this.disposed) return
     this.disposed = true
     for (const s of this.subs) s.dispose()
+    this.deskWatch?.dispose()
+    this.deskWatch = undefined
     this.feed.dispose()
     this.element.remove()
   }
@@ -250,6 +262,7 @@ export class BoardPane {
       notice: this.noticeSig === '' ? undefined : this.noticeSig.split('|')[0],
       view: this.view(), listRows: this.listV?.rowsByGroup() ?? {}, panelNumbers: this.panelV?.numbers() ?? {}, panelRows: this.panelV?.rowsOf() ?? {},
       viewBuilt: this.viewBuilt + (this.listV?.built ?? 0) + (this.panelV?.built ?? 0),
+      desk: this.deskNow(), followingDesk: this.deskWatch !== undefined,
     }
   }
 
@@ -258,11 +271,23 @@ export class BoardPane {
   private record(): BoardView | undefined { return this.host.client.board(this.boardId) }
   private filterNow(): Filter { return this.local ?? this.record()?.filter ?? {} }
 
+  /** The board's current desk in this place. */
+  private deskNow(): string | undefined { return this.api ? this.host.desks?.now(this.api.id, this.record()?.pinDesk) : undefined }
+
+  /** The pane listens to desks only while its cut follows the place; a pin, or no such condition, lets the listener go. */
+  private syncDesk(): void {
+    const want = this.api !== undefined && this.host.desks !== undefined && followsPlace(this.filterNow(), this.record()?.pinDesk)
+    if (want && !this.deskWatch && this.api && this.host.desks) {
+      this.deskWatch = this.host.desks.follow(this.api.id, () => this.record()?.pinDesk, () => { if (!this.disposed && this.feed.visible && this.feed.data.loaded) this.paintBody() })
+    } else if (!want && this.deskWatch) { this.deskWatch.dispose(); this.deskWatch = undefined }
+  }
+
   private recordChanged(b: BoardView | undefined): void {
     if (this.disposed) return
     // The title costs nothing and the tab shows it even when the content is not in sight.
     if (b) this.api?.setTitle?.(boardTitle(b.name))
     this.feed.recordChanged(b)
+    this.syncDesk()
   }
 
   // ---- drawing ---------------------------------------------------------------------------
@@ -466,7 +491,12 @@ export class BoardPane {
   private view(): BoardViewKind { return this.lay?.view ?? this.record()?.view ?? 'kanban' }
   private grouping(): Grouping { return this.lay?.grp ?? this.record()?.grp ?? 'none' }
   private shutNow(): ReadonlySet<string> { return this.word.trim() !== '' ? this.passingShut : new Set(this.lay?.fold ?? this.record()?.fold ?? []) }
-  private layKey(): string { const v = this.view(); return v === 'list' ? `${v}|${this.grouping()}|${[...this.shutNow()].join(',')}` : v }
+  private sortNow(): SortState | undefined { return this.lay?.sort !== undefined ? this.lay.sort ?? undefined : this.record()?.sort }
+  private layKey(): string {
+    const v = this.view()
+    const st = this.sortNow()
+    return v === 'list' ? `${v}|${this.grouping()}|${[...this.shutNow()].join(',')}|${st ? `${st.sort}${st.desc ? '-' : '+'}` : ''}` : v
+  }
 
   /** Only the active view is kept: the other two are let go when the way of looking changes (their nodes cost memory, never time). */
   private dropOthers(): void {
@@ -481,7 +511,7 @@ export class BoardPane {
   private paintList(): void {
     if (!this.listV) { this.listV = new ListView(); this.body.append(this.listV.element) }
     this.listV.element.hidden = false
-    this.listV.paint({ items: this.items(), now: this.host.now(), grouping: this.grouping(), shut: this.shutNow() })
+    this.listV.paint({ items: this.items(), now: this.host.now(), grouping: this.grouping(), sort: this.sortNow(), shut: this.shutNow() })
     this.drawnLay = this.layKey()
   }
 
@@ -531,7 +561,7 @@ export class BoardPane {
     const p = this.lay
     if (!p) return
     this.layBusy = true
-    const patch: SetPatch = { ...(p.view ? { view: p.view } : {}), ...(p.grp ? { grp: p.grp } : {}), ...(p.fold ? { fold: p.fold } : {}) }
+    const patch: SetPatch = { ...(p.view ? { view: p.view } : {}), ...(p.grp ? { grp: p.grp } : {}), ...(p.fold ? { fold: p.fold } : {}), ...(p.sort !== undefined ? { sort: p.sort } : {}) }
     this.host.client.set(this.boardId, patch).then((b) => {
       this.layBusy = false
       if (this.layAgain) { this.layAgain = false; this.saveLayout(); return }
@@ -616,16 +646,16 @@ export class BoardPane {
     const stages = this.feed.data.stages
     const same = this.kanban !== undefined && stages.length === this.cols.size && stages.every((s) => this.cols.has(s))
     if (!same) {
-      this.kanban?.remove()
-      this.cols = new Map()
-      const kb = el('div', 'bd-kb')
-      for (const s of stages) {
-        const c = this.buildColumn(s)
-        this.cols.set(s, c)
-        kb.append(c.section)
-      }
-      this.kanban = kb
-      this.body.append(kb)
+      // A stage that came or went (the filter changed here or in another place of the board) only adds or takes away its column:
+      // the columns that stay keep their cards (the same nodes), so nothing is redrawn but what changed.
+      const kb = this.kanban ?? el('div', 'bd-kb')
+      for (const [s, c] of [...this.cols]) if (!stages.includes(s)) { c.section.remove(); this.cols.delete(s) }
+      stages.forEach((s, i) => {
+        let c = this.cols.get(s)
+        if (!c) { c = this.buildColumn(s); this.cols.set(s, c) }
+        if (kb.children[i] !== c.section) kb.insertBefore(c.section, kb.children[i] ?? null)
+      })
+      if (!this.kanban) { this.kanban = kb; this.body.append(kb) }
       this.rail = 0
     }
     this.order = readingOrder(stages, (s) => this.feed.data.stage(s)?.total ?? 0, this.chosen)
@@ -737,7 +767,7 @@ export class BoardPane {
     switch (a.dataset.act) {
       case 'rename': this.beginRename(); break
       case 'view': { const v = a.dataset.v as BoardViewKind | undefined; if (v && v !== this.view()) this.commitLayout({ view: v }); break }
-      case 'sort': if (this.listV && a.dataset.k) { this.listV.sortBy(a.dataset.k as SortKey); this.paintList() } break
+      case 'sort': if (this.listV && a.dataset.k) this.commitLayout({ sort: nextSort(this.sortNow(), a.dataset.k as SortKey) ?? null }); break
       case 'group': this.openGroupMenu(a, e); break
       case 'gfold': if (a.dataset.g !== undefined) this.foldGroup(a.dataset.g); break
       case 'lmore': if (this.listV && a.dataset.g !== undefined) { this.listV.more(a.dataset.g); this.paintList() } break
@@ -809,6 +839,7 @@ export class BoardPane {
       commit: (f) => { this.commit(f) },
       agents: () => this.agentsToChoose(),
       tags: () => [...new Set(this.feed.data.all().flatMap((s) => s.tags))],
+      dirs: () => this.dirChoices,
       askText: (current) => { void this.askText(current) },
     }
   }
@@ -828,17 +859,24 @@ export class BoardPane {
     return { x: r.left, y: r.bottom }
   }
 
-  private openCond(k: Cond, a: HTMLElement, e: MouseEvent): void {
-    const at = this.menuAt(a, e)
-    this.host.menu(at.x, at.y, editorRows(k, this.editorCtx()), a)
+  /** The projects the last reading of the daemon found among the owners; read when the editor of `dir` opens (a gesture, never a timer). */
+  private dirChoices: readonly string[] = []
+
+  /** Opens the editor of a condition; the project's choices are asked first (the daemon alone knows the folders). */
+  private openEditor(k: Cond, at: { x: number; y: number }, a: HTMLElement): void {
+    const open = (): void => { if (!this.disposed) this.host.menu(at.x, at.y, editorRows(k, this.editorCtx()), a) }
+    if (k !== 'dir') { open(); return }
+    this.host.client.folders().then((d) => { this.dirChoices = d; open() }, (err: unknown) => { this.host.say(err instanceof Error ? err.message : String(err)); open() })
   }
+
+  private openCond(k: Cond, a: HTMLElement, e: MouseEvent): void { this.openEditor(k, this.menuAt(a, e), a) }
 
   private openAdd(a: HTMLElement, e: MouseEvent): void {
     const at = this.menuAt(a, e)
     const rows: ContextMenuRow[] = [{ heading: ADD_TITLE }, ...addRows(this.filterNow(), (k) => {
       if (k === 'me') this.commit({ ...this.filterNow(), me: 'any' })
       else if (k === 'text') void this.askText('')
-      else this.host.menu(at.x, at.y, editorRows(k, this.editorCtx()), a)
+      else this.openEditor(k, at, a)
     })]
     this.host.menu(at.x, at.y, rows, a)
   }

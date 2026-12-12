@@ -5,7 +5,7 @@ import type { ExtensionManifest, PaneTypeContribution } from '../types.ts'
 
 export const EXT_ID = 'boards'
 
-/** The board's own pane: id `board:<id>`, one per board. Saved in layout.json: the names never change. */
+/** The board's own pane: id `board:<id>` (another place of the same board: `board:<id>@<place>`). Saved in layout.json: the names never change. */
 export const BOARD_PREFIX = 'board:'
 export const BOARD_TYPE = 'boards-board'
 export const BOARD_COMPONENT = 'boards-board'
