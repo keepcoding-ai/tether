@@ -168,7 +168,7 @@ test('boards views: the same cut in three ways, kept in the board, the numbers o
       w.__muts = []
       w.__mo = new MutationObserver(rs => {
         for (const r of rs) {
-          const el = r.target.nodeType === 1 ? r.target : r.target.parentElement
+          const el = (r.target.nodeType === 1 ? r.target : r.target.parentElement) as any
           const sec = el?.closest('.bd-gg')
           w.__muts.push({ g: sec?.querySelector('.bd-gb')?.dataset.g ?? null, cls: el?.className ?? '', kind: r.type })
         }
