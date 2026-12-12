@@ -557,6 +557,20 @@ describe('closed issues out of memory', () => {
     assert.equal((await create(b.s, 'nova')).issue.number, 3)
   })
 
+  test('the channel filter counts and lists a closed issue of that channel', async () => {
+    const home = await newHome()
+    const { s } = open(home)
+    await create(s, 'aberta')
+    const { issue: { id } } = await create(s, 'fechada')
+    await s.actOnIssue(id, ANA, ({ issue }, stamp) => ({ ...setIssue(issue, { title: 'Com canal' }, stamp), issue: { ...issue, channel: 'c_9' } }))
+    await closeIt(s, id)
+    const shown = await s.list({ channel: 'c_9' })
+    assert.deepEqual([shown.issues.length, shown.counts.closed], [0, 1])
+    const withClosed = await s.list({ channel: 'c_9', closed: true })
+    assert.deepEqual([withClosed.issues.map((x) => x.id), withClosed.counts.closed], [[id], 1])
+    assert.equal((await s.list({ channel: 'c_other', closed: true })).counts.closed, 0)
+  })
+
   test('an index.json of the older version, closed issues inside it, is split at boot without reading a folder', async () => {
     const home = await newHome()
     const a = open(home)
