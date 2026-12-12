@@ -26,7 +26,7 @@ export interface BoardVerbDef<N extends VerbArgsName = VerbArgsName> {
   run(ctx: ops.BoardsCtx, args: VerbArgsOf<N>): Promise<VerbResult>
 }
 
-const REF = 'The board: its id (`b_ab12cd3`) or its `tether://board/…` link.'
+const REF = 'The board: its id (`b_ab12cd3`) or its `tether://board/…` link. Left out, it is the board the person touched last on her screen, and the answer names it.'
 const FILTER = 'The cut of the issues, all conditions together: `{me?: any|q|d, agent?: {role: any|owner|to|opened, not, v: [slot ids]}, tags?: {how: any|all|none, v: [tags]}, mom?: [planning|doing|presenting|closed|suspended|hibernated] (suspended stay in their column; hibernated are out of the default list and come in only when named), date?: {by: changed|opened, k: 0|7|30|>7|>30|range, a?, b?}, text?, dir?: [folders], desk?: ["here" (the desk of the place where the board is open) | "none" (issues in no desk) | desk ids]}`. Without it a new board shows the open issues.'
 const DESK = 'Pin the board to a desk (the desk id): "this desk" then means that one wherever the board opens. Without it the board follows the desk of the place it is open in.'
 
@@ -41,6 +41,10 @@ const idOf = (ref: string): string => {
   const link = ref.startsWith('tether://') ? parseTetherUrl(ref) : undefined
   return link?.kind === 'board' ? link.id : ref.trim()
 }
+
+/** The board a verb names, else the one the person touched last. */
+const boardIdOf = (c: ops.BoardsCtx, ref: string | undefined): string => (ref !== undefined && ref.trim() !== '' ? idOf(ref) : ops.lastBoardId(c))
+const boardOf = (c: ops.BoardsCtx, ref: string | undefined): BoardRecord => ops.readBoardRecord(c, { id: boardIdOf(c, ref) })
 
 const head = (c: ops.BoardsCtx, b: BoardRecord): string => `quadro ${b.id} ${JSON.stringify(b.name)} · ${b.view}${b.pinDesk ? ` · fixado na mesa ${b.pinDesk}` : ''} · rev ${b.rev}`
 const dataOf = (c: ops.BoardsCtx, b: BoardRecord): Record<string, unknown> => ({
@@ -80,23 +84,25 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
   }),
   verb({
     name: 'read',
-    description: 'Read one board: name, filter (as a sentence and as the record keeps it), view, grouping, desk pin, its link and how many issues each column holds. Does not list the issues: use `issues_list` for those.',
+    description: 'Read one board: name, filter (as a sentence and as the record keeps it), view, grouping, desk pin, its link, how many issues each column holds and, when its list was handed to an agent, how many have gone ("Com knot: 2 de 7 já foram"). Does not list the issues: use `issues_list` for those.',
     help: 'Lê um quadro: <quadro> (nome, filtro, jeito de olhar, mesa, link e quantas issues em cada coluna).',
     docs: { board: REF },
     positional: ['board'],
     textComplete: true,
     async run(c, a) {
-      const b = ops.readBoardRecord(c, { id: idOf(a.board) })
+      const b = boardOf(c, a.board)
       const counts = await ops.countsOf(c, b)
       const shown = STAGES.filter((s) => counts[s] !== undefined).map((s) => `${STAGE_NAME[s]} ${counts[s]}`)
+      const handed = await ops.handCount(c, b)
       const lines = [
         `${head(c, b)}`,
         `Filtro: ${filterLine(c, b)}.`,
         `Agrupa a lista por: ${b.grp ?? 'none'}. Issues por coluna: ${shown.join(', ')}.`,
+        ...handed ? [`Entrega: ${handed.text}${handed.dim ? ` · ${handed.dim}` : ''}${handed.late > 0 ? ` · ${handed.late} ${handed.late === 1 ? 'nova' : 'novas'} fora da entrega` : ''}.`] : [],
         `Link: ${linkOf(b.id)}`,
         OPEN_HOW(b.id),
       ]
-      return ok(lines.join('\n'), { ...dataOf(c, b), counts })
+      return ok(lines.join('\n'), { ...dataOf(c, b), counts, ...handed ? { hand: handed } : {} })
     },
   }),
   verb({
@@ -106,13 +112,44 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
     docs: { board: REF, name: 'The new name.', view: 'kanban, list or panel.', filter: `The new filter, whole. ${FILTER}`, group: 'How the list groups its rows: none, agent, tag or tidy.', desk: `${DESK} "" takes the pin away.` },
     positional: ['board'],
     async run(c, a) {
-      const id = idOf(a.board)
+      const id = boardIdOf(c, a.board)
       const before = c.store.get(id)
       const raw = { id, ...a.name !== undefined ? { name: a.name } : {}, ...a.view ? { view: a.view } : {}, ...a.filter ? { filter: a.filter } : {}, ...a.group ? { grp: a.group } : {}, ...a.desk !== undefined ? { pinDesk: a.desk === '' ? null : a.desk } : {} }
       const b = await ops.setBoard(c, raw)
       const changed = b.rev !== before?.rev
       const lines = [`${changed ? 'Mudei o' : 'Nada mudou no'} ${head(c, b)}.${changed ? ` Mostra: ${filterLine(c, b)}.` : ' Já estava assim.'}`]
       return ok(lines.join('\n'), { ...dataOf(c, b), acted: changed })
+    },
+  }),
+  verb({
+    name: 'order',
+    description: 'Put the board\'s list in this order: the issues you name come first, in the order you name them, and the rest follow in the order they had. It is the same as the person dragging them. If the list was handed to an agent, he is told the new order once, 2 s after the last change. `ids` are issue ids or numbers (`#12`).',
+    help: 'Põe a lista do quadro nesta ordem: [quadro] <ids…> (as issues citadas primeiro, na ordem dita; as outras depois, como estavam).',
+    docs: { board: REF, ids: 'The issues to put first, in order: ids or numbers (`#12`).' },
+    positional: ['board'],
+    textComplete: true,
+    async run(c, a) {
+      const b = boardOf(c, a.board)
+      const r = await ops.orderList(c, b, a.ids)
+      const names = r.placed.map((s) => `#${s.number}`).join(', ')
+      const lost = r.missing.length > 0 ? ` Não achei na lista: ${r.missing.join(', ')}.` : ''
+      const told = r.changed && (r.board.hands?.length ?? 0) > 0 ? ' Quem tem a lista entregue é avisado da nova ordem em 2 s.' : ''
+      if (r.placed.length === 0) return ok(`Nada mudou no quadro “${b.name}” (${b.id}): nenhuma dessas está na lista.${lost}`, { board: b.id, acted: false, missing: r.missing })
+      return ok(`${r.changed ? `Pus ${names} em primeiro no quadro “${b.name}” (${b.id}).` : `A lista do quadro “${b.name}” (${b.id}) já estava nessa ordem.`}${lost}${told}`, { board: b.id, acted: r.changed, placed: r.placed.map((s) => s.id), missing: r.missing })
+    },
+  }),
+  verb({
+    name: 'hand',
+    description: 'Hand the board\'s list to an agent, as the person\'s "Entregar a…" does: the issues with no owner, or still planning, pass to him; those under way or presenting with another agent stay with that agent (and are in the delivery all the same). He is told once, with the list in order. What to hand: `all` (the whole open list), `ids` (issues named), or neither: what the person has chosen on her screen ("essas"). With nothing chosen, or more than 20, it refuses and says to ask her.',
+    help: 'Entrega a lista a um agente: <agente> [quadro] (--all a lista toda, --ids as citadas; sem nenhum, as que a pessoa escolheu na tela).',
+    docs: { board: REF, agent: 'The agent: slot id or the unique name of a live agent.', ids: 'Only these issues (ids or numbers like `#12`), at most 20.', all: 'The whole open list, as in sight.' },
+    positional: ['agent'],
+    textComplete: true,
+    async run(c, a) {
+      const b = boardOf(c, a.board)
+      const r = await ops.handByVerb(c, b, { agent: a.agent, ...a.ids ? { ids: a.ids } : {}, ...a.all ? { all: true } : {} })
+      const lines = [`No quadro “${b.name}” (${b.id}): ${r.said || `${r.handed} entregue${r.handed === 1 ? '' : 's'} ao ${r.agent.name}`}.`, `${r.handed} ${r.handed === 1 ? 'issue entregue' : 'issues entregues'} ao ${r.agent.name}${r.told === 'dropped' ? ', mas o aviso não chegou ao painel dele' : ''}.${r.failed > 0 ? ` ${r.failed} não mudaram de dono (a troca falhou).` : ''}`]
+      return ok(lines.join(' '), { board: b.id, agent: r.agent.id, handed: r.handed, failed: r.failed, told: r.told })
     },
   }),
 ]
