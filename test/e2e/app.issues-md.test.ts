@@ -313,7 +313,7 @@ test('issue blocks and attachments: the block under an item, one live editor, th
     table.push(`20 fechados de novo, depois do GC | - | ${closedGc.mb} | ${closedGc.renderer}`)
     console.log(`\nMEDIDA (o app escondido):\n${table.join('\n')}\n`)
     // Tolerance: the window with the 20 closed again (after a GC) is within 25 MB of the closed baseline read before any block was opened
-    // (that baseline was read with no GC and has the 20 iframes' cost gone, but a warmed-up markdown engine and image cache stay).
+    // (the baseline was read with no GC; what stays after closing is the warmed-up markdown engine and caches, 13 MB in the measured run).
     assert.ok(closedGc.renderer <= base.renderer + 25, `the window comes back near the closed baseline: ${closedGc.renderer} MB vs ${base.renderer} MB (+25 allowed)`)
 
     const bad = errors.filter(e => !/ResizeObserver loop/.test(e))
