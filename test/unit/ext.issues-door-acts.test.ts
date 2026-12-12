@@ -38,7 +38,7 @@ async function bench() {
   const ctx: ops.IssuesCtx = {
     store: openIssuesStore({ io: fsIo, home, random: () => (n++).toString(36).padStart(7, '0') }),
     slots: { get: (id) => SLOTS.find((s) => s.slotId === id), list: () => SLOTS },
-    channels: () => Promise.resolve({ nameOf: () => 'Guga' }), notifier,
+    channels: () => Promise.resolve({ nameOf: () => 'Guga' } as unknown as ops.ChannelsPort), notifier,
   }
   const door = doorOver(ctx)
   /** An issue of ana's with a question and a delivered deliverable waiting for the person (made by ana's own acts). */
@@ -107,6 +107,18 @@ describe('the door\'s acts are the person\'s', () => {
     assert.deepEqual([closed.summary.stage, (await last(ctx)).by], ['closed', 'user'])
     const open = await door.reopen({ issue: 1 })
     assert.notEqual(open.summary.stage, 'closed')
+  })
+
+  test('desk puts the issue in a desk, moves it and takes it out, as the person; a desk no one has is refused', async () => {
+    const { ctx, door, seed } = await bench()
+    ;(ctx as { desks?: ops.IssuesCtx['desks'] }).desks = { map: () => ({ desks: [{ id: 'd_1', name: 'Loja' }, { id: 'd_2', name: 'Site' }] }) as never }
+    await seed()
+    const put = await door.desk('1', 'd_1')
+    assert.deepEqual([put.summary.desk, (await last(ctx)).by], ['d_1', 'user'])
+    assert.equal((await door.desk('1', 'd_2')).summary.desk, 'd_2')
+    assert.equal(put.summary.owner, 'a1', 'the owner is not looked at')
+    assert.equal((await door.desk('1', '')).summary.desk, undefined)
+    await assert.rejects(door.desk('1', 'd_9'), (e: unknown) => e instanceof IssueError && e.code === 'no-desk')
   })
 
   test('the arguments are read as the screen\'s requests read them: what is unknown is refused', async () => {

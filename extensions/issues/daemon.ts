@@ -42,6 +42,8 @@ export interface IssuesDoor {
   /** The issue's own properties: who directs (`owner`) and the tags. */
   set(a: ArgsOf<'set'>): Promise<ops.ActOutcome>
   close(a: ArgsOf<'close'>): ReturnType<typeof ops.close>
+  /** Puts the issue in a desk, moves it, or takes it out (`desk: ""`); an id no desk has is refused with `no-desk`. */
+  desk(ref: string, desk: string): Promise<ops.ActOutcome>
   reopen(a: ArgsOf<'reopen'>): Promise<ops.ActOutcome>
 }
 
@@ -58,6 +60,7 @@ export function doorOver(ctx: IssuesCtx): IssuesDoor {
     set: async (a) => ops.setProperties(ctx, await by(), readArgs('set', a)),
     close: async (a) => ops.close(ctx, await by(), readArgs('close', a)),
     reopen: async (a) => ops.reopen(ctx, await by(), readArgs('reopen', a)),
+    desk: async (ref, desk) => ops.linkDesk(ctx, await by(), readArgs('desk', { issue: ref, desk })),
   }
 }
 
