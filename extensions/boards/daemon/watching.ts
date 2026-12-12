@@ -11,7 +11,7 @@
 // repeated one is a no-op, and `unwatch` removes the pair. `dropConn` lets all of a connection's watches go.
 import type { IssuesDoor } from '../../issues/daemon.ts'
 import type { IssueEvent, Summary } from '../../issues/schema.ts'
-import { passes, type Filter, type Stage } from '../filter-rules.ts'
+import { passes, type Env, type Filter, type Stage } from '../filter-rules.ts'
 import type { BoardRecord } from '../schema.ts'
 import { scanIds } from './listing.ts'
 
@@ -21,6 +21,8 @@ export interface WatchDeps {
   emit(name: string, payload: unknown): void
   now(): number
   log(msg: string): void
+  /** Where a slot works (the `dir` condition); absent: no folder is known. */
+  env?: Env
 }
 
 interface Watched {
@@ -120,7 +122,7 @@ export class Watches {
     w.members = undefined
     w.pending = []
     let ids: Map<string, Stage>
-    try { ids = await scanIds(this.#deps.door, w.filter, this.#deps.now()) } catch (e) { this.#deps.log(`quadros: não consegui montar o que o quadro mostra: ${(e as Error).message}`); ids = new Map() }
+    try { ids = await scanIds(this.#deps.door, w.filter, this.#deps.now(), this.#deps.env) } catch (e) { this.#deps.log(`quadros: não consegui montar o que o quadro mostra: ${(e as Error).message}`); ids = new Map() }
     if (w.gen !== gen) return
     w.members = ids
     const pending = w.pending
@@ -139,7 +141,7 @@ export class Watches {
     const members = w.members!
     const s: Summary | undefined = e.summary
     const from = members.get(e.id)
-    if (s && passes(w.filter, s, this.#deps.now())) {
+    if (s && passes(w.filter, s, this.#deps.now(), undefined, this.#deps.env)) {
       members.set(e.id, s.stage)
       this.#deps.emit('board-issue', { board, id: e.id, summary: s, ...(from ? { from } : {}) })
     } else if (from) {

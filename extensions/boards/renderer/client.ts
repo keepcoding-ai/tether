@@ -66,7 +66,7 @@ export class BoardRequestError extends Error {
 }
 
 const WHAT: Record<string, string> = {
-  create: 'criar o quadro', list: 'ler a lista de quadros', read: 'ler o quadro', set: 'mudar o quadro', remove: 'apagar o quadro',
+  create: 'criar o quadro', list: 'ler a lista de quadros', read: 'ler o quadro', set: 'mudar o quadro', remove: 'apagar o quadro', folders: 'ler os projetos',
   issues: 'ler as issues do quadro', more: 'ler mais issues do quadro', watch: 'acompanhar o quadro', unwatch: 'deixar de acompanhar o quadro',
 }
 
@@ -200,6 +200,8 @@ export class BoardsClient {
   async create(args: { name: string; filter?: Filter; view?: BoardViewKind }): Promise<BoardView> { return this.keep((await this.ask<{ board: BoardView }>('create', args)).board) }
   async set(id: string, patch: SetPatch): Promise<BoardView> { return this.keep((await this.ask<{ board: BoardView }>('set', { id, ...patch })).board) }
   async remove(id: string): Promise<void> { await this.ask('remove', { id }); this.records.delete(id) }
+  /** The projects to choose from: the folders that appear among the owners of the issues. */
+  async folders(): Promise<string[]> { return (await this.ask<{ folders: string[] }>('folders')).folders }
   issues(id: string, per?: number): Promise<IssuesAnswer> { return this.ask('issues', { id, ...(per ? { per } : {}) }) }
   more(id: string, stage: Stage, after: string, per?: number): Promise<MoreAnswer> { return this.ask('more', { id, stage, after, ...(per ? { per } : {}) }) }
   /** `owner` (a pane) holds the board's watch; tetherd is told on the first holder only, however many panes show the board. */

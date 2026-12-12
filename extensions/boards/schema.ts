@@ -82,6 +82,7 @@ export const ARGS = {
   remove: z.object({ id: Id }).strict(),
   issues: z.object({ id: Id, per: z.number().int().min(1).max(PER_MAX).optional() }).strict(),
   more: z.object({ id: Id, stage: z.enum(STAGES), after: z.string().min(1), per: z.number().int().min(1).max(PER_MAX).optional() }).strict(),
+  folders: z.object({}).strict(),
   watch: z.object({ id: Id }).strict(),
   unwatch: z.object({ id: Id }).strict(),
 } as const

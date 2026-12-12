@@ -8,13 +8,15 @@ import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import type { IssuesDoor } from '../../issues/daemon.ts'
-import { stagesOf } from '../filter-rules.ts'
+import { stagesOf, type Env } from '../filter-rules.ts'
 import { BoardError, PER_DEFAULT, readArgs, type BoardRecord } from '../schema.ts'
-import { firstPage, pageAfter } from './listing.ts'
+import { firstPage, foldersOf, pageAfter } from './listing.ts'
 import type { BoardsStore } from './store.ts'
 import type { Watches } from './watching.ts'
 
-export interface BoardsCtx { store: BoardsStore; door: Pick<IssuesDoor, 'list' | 'onChange'>; watches: Watches; now(): number }
+export interface BoardsCtx { store: BoardsStore; door: Pick<IssuesDoor, 'list' | 'onChange'>; watches: Watches; now(): number
+  /** Where a slot works: the daemon's slots (the `dir` condition and the folders to choose from). */
+  env?: Env }
 
 const must = (c: BoardsCtx, id: string): BoardRecord => {
   const b = c.store.get(id)
@@ -39,15 +41,17 @@ export const BOARD_REQUESTS: ReadonlyArray<readonly [string, Handler]> = [
     const b = must(c, id)
     const now = c.now()
     // Read after the record: a stage is a read of the issues' memory, so the stages go together.
-    const stages = await Promise.all(stagesOf(b.filter).map((s) => firstPage(c.door, b.filter, s, per, now)))
+    const stages = await Promise.all(stagesOf(b.filter).map((s) => firstPage(c.door, b.filter, s, per, now, c.env)))
     return { id, rev: b.rev, stages }
   }],
   ['more', async (c, a) => {
     const { id, stage, after, per = PER_DEFAULT } = readArgs('more', a)
     const b = must(c, id)
     if (!stagesOf(b.filter).includes(stage)) throw new BoardError('bad-arg', `more: o filtro do quadro não deixa entrar o momento ${stage}`)
-    return { id, stage, ...(await pageAfter(c.door, b.filter, stage, after, per, c.now())) }
+    return { id, stage, ...(await pageAfter(c.door, b.filter, stage, after, per, c.now(), c.env)) }
   }],
+  // The projects to choose from: the folders that really appear among the owners of the issues (read from memory, one scan per gesture).
+  ['folders', async (c, a) => { readArgs('folders', a); return { folders: await foldersOf(c.door, c.env) } }],
   ['watch', (c, a, r) => { const { id } = readArgs('watch', a); must(c, id); c.watches.watch(id, connOf(r)); return {} }],
   ['unwatch', (c, a, r) => { c.watches.unwatch(readArgs('unwatch', a).id, connOf(r)); return {} }],
 ]

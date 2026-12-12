@@ -1,23 +1,23 @@
 // How the filter changes under the person's hand: each change is a new Filter (never an edit in place), and each condition has its
 // editor, written as the rows of a menu whose switches and choices stay open while they are moved. Pure (the rows are data); the
 // pane gives `commit` (which sends `set` with the new filter) and the lists to choose from. A record that carries conditions the
-// screen does not edit yet (`desk`, `dir`) keeps them whole: every change starts from the filter as it is.
+// screen does not edit yet (`desk`) keeps it whole: every change starts from the filter as it is.
 import type { ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import {
-  STAGES, conds, stagesOf, type AgentRole, type Cond, type DateKind, type Filter, type MeFilter, type Stage, type TagHow,
+  STAGES, conds, dirName, stagesOf, type AgentRole, type Cond, type DateKind, type Filter, type MeFilter, type Stage, type TagHow,
 } from '../filter-rules.ts'
 
 /** The conditions the table lists, in the order of the sentence. */
-export const EDITABLE: readonly Cond[] = ['me', 'agent', 'tags', 'date', 'mom', 'text']
+export const EDITABLE: readonly Cond[] = ['me', 'agent', 'tags', 'dir', 'date', 'mom', 'text']
 /** The label of a condition in the open table, and what it is about (its tooltip). */
-export const COND_NAME: Record<Cond, string> = { me: 'com você', agent: 'agente', tags: 'tags', date: 'data', mom: 'momento', text: 'palavra' }
+export const COND_NAME: Record<Cond, string> = { me: 'com você', agent: 'agente', tags: 'tags', dir: 'projeto', date: 'data', mom: 'momento', text: 'palavra' }
 export const COND_TIP: Record<Cond, string> = {
-  me: 'O que espera por você', agent: 'Quem está nela', tags: 'Com que tags', date: 'Quando', mom: 'Em que momento está', text: 'Que palavra aparece',
+  me: 'O que espera por você', agent: 'Quem está nela', tags: 'Com que tags', dir: 'A pasta onde o trabalho acontece', date: 'Quando', mom: 'Em que momento está', text: 'Que palavra aparece',
 }
 /** The menu that adds a condition ("Só as issues…"). */
 export const ADD_TITLE = 'Só as issues…'
 export const ADD_LABEL: Record<Cond, string> = {
-  me: 'que esperam por você', agent: 'de um agente', tags: 'com uma tag', date: 'de uma data', mom: 'de um momento', text: 'com uma palavra',
+  me: 'que esperam por você', agent: 'de um agente', tags: 'com uma tag', dir: 'de um projeto', date: 'de uma data', mom: 'de um momento', text: 'com uma palavra',
 }
 export const STAGE_LABEL: Record<Stage, string> = { planning: 'planning', doing: 'doing', presenting: 'presenting', closed: 'closed' }
 
@@ -51,6 +51,13 @@ export function toggleTag(f: Filter, tag: string, on: boolean): Filter {
   return { ...f, tags: { ...t, v } }
 }
 
+/** One project (a folder) in or out of the condition; the last one out takes the condition away. */
+export function toggleDir(f: Filter, dir: string, on: boolean): Filter {
+  const now = f.dir ?? []
+  const v = on ? (now.includes(dir) ? now : [...now, dir]) : now.filter((x) => x !== dir)
+  return v.length === 0 ? dropCond(f, 'dir') : { ...f, dir: v }
+}
+
 const dateOf = (f: Filter): NonNullable<Filter['date']> => f.date ?? { by: 'changed', k: '7' }
 export const setDateBy = (f: Filter, by: 'changed' | 'opened'): Filter => ({ ...f, date: { ...dateOf(f), by } })
 export const setDateKind = (f: Filter, k: DateKind): Filter => { const d = dateOf(f); return { ...f, date: { by: d.by, k } } }
@@ -72,7 +79,6 @@ export const keepWord = (f: Filter, word: string): Filter => setText(f, [f.text 
 export const clearAll = (f: Filter): Filter => {
   const out: Filter = {}
   if (f.desk) out.desk = f.desk
-  if (f.dir) out.dir = f.dir
   return out
 }
 
@@ -89,6 +95,8 @@ export interface EditorCtx {
   agents(): readonly { slot: string; name: string }[]
   /** The tags seen in the board's issues. */
   tags(): readonly string[]
+  /** The projects (folders) of the issues' owners, as the daemon last told them. */
+  dirs(): readonly string[]
   /** Opens the box that asks the word. */
   askText(current: string): void
 }
@@ -130,6 +138,11 @@ export function editorRows(k: Cond, ctx: EditorCtx): ContextMenuRow[] {
     const list = [...new Set([...ctx.tags(), ...tagsOf(f()).v])].sort((a, b) => a.localeCompare(b))
     if (list.length === 0) rows.push({ id: 'boards.tags.none', icon: 'tag', label: 'Nenhuma tag nas issues deste quadro', disabled: true, dynamic: true, run: () => {} })
     for (const t of list) rows.push(sw(`boards.tag.${t}`, 'tag', t, () => tagsOf(f()).v.includes(t), (on) => { ctx.commit(toggleTag(f(), t, on)) }))
+  } else if (k === 'dir') {
+    rows.push({ heading: 'Quais projetos' })
+    const list = [...new Set([...ctx.dirs(), ...(f().dir ?? [])])].sort((a, b) => dirName(a).localeCompare(dirName(b)) || a.localeCompare(b))
+    if (list.length === 0) rows.push({ id: 'boards.dir.none', icon: 'folder', label: 'Nenhum agente com pasta nas issues', disabled: true, dynamic: true, run: () => {} })
+    for (const d of list) rows.push(sw(`boards.dir.${d}`, 'folder', dirName(d), () => (f().dir ?? []).includes(d), (on) => { ctx.commit(toggleDir(f(), d, on)) }))
   } else if (k === 'mom') {
     for (const s of STAGES) rows.push(sw(`boards.mom.${s}`, 'circle-half', STAGE_LABEL[s], () => stagesOf(f()).includes(s), (on) => { ctx.commit(toggleStage(f(), s, on)) }))
   } else if (k === 'date') {

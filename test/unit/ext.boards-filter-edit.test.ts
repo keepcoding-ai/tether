@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import type { ContextMenuItem, ContextMenuRow } from '../../app/renderer/ext-api.ts'
 import { conds, type Filter } from '../../extensions/boards/filter-rules.ts'
 import {
-  addRows, clearAll, dropCond, editorRows, keepWord, missing, setDateBy, setDateKind, setText, toggleAgent, toggleStage, toggleTag, type EditorCtx,
+  addRows, clearAll, dropCond, editorRows, keepWord, missing, setDateBy, setDateKind, setText, toggleAgent, toggleDir, toggleStage, toggleTag, type EditorCtx,
 } from '../../extensions/boards/renderer/filter-edit.ts'
 
 const item = (rows: ContextMenuRow[], id: string): ContextMenuItem => {
@@ -38,16 +38,23 @@ describe('the changes', () => {
     assert.equal(keepWord({ text: 'lento' }, 'troca').text, 'lento troca')
     assert.equal(keepWord({}, ' troca  de ').text, 'troca de')
   })
-  test('drop and clear leave what the screen does not edit (desk and dir)', () => {
+  test('drop and clear leave what the screen does not edit (desk)', () => {
     const f: Filter = { me: 'q', text: 'a', desk: ['here'], dir: ['/x'] }
-    assert.deepEqual(conds(dropCond(f, 'me')), ['text'])
-    assert.deepEqual(clearAll(f), { desk: ['here'], dir: ['/x'] })
+    assert.deepEqual(conds(dropCond(f, 'me')), ['dir', 'text'])
+    assert.deepEqual(clearAll(f), { desk: ['here'] })
+  })
+  test('projects toggle without doubling; the last one out takes the condition away', () => {
+    let f: Filter = toggleDir({ me: 'q' }, '/a/tether', true)
+    f = toggleDir(toggleDir(f, '/a/tether', true), '/b/atrium', true)
+    assert.deepEqual(f.dir, ['/a/tether', '/b/atrium'])
+    assert.deepEqual(toggleDir(f, '/a/tether', false).dir, ['/b/atrium'])
+    assert.deepEqual(toggleDir(toggleDir(f, '/a/tether', false), '/b/atrium', false), { me: 'q' })
   })
   test('what can still be added', () => {
-    assert.deepEqual(missing({ me: 'any', mom: ['doing'] }), ['agent', 'tags', 'date', 'text'])
+    assert.deepEqual(missing({ me: 'any', mom: ['doing'] }), ['agent', 'tags', 'dir', 'date', 'text'])
     const opened: string[] = []
     const rows = addRows({ me: 'any' }, (k) => opened.push(k))
-    assert.equal(rows.length, 5)
+    assert.equal(rows.length, 6)
     item(rows, 'boards.add.tags').run()
     assert.deepEqual(opened, ['tags'])
   })
@@ -58,10 +65,25 @@ describe('the editors', () => {
     const box = { f: start, commits: 0 }
     const c: EditorCtx = {
       filter: () => box.f, commit: (f) => { box.f = f; box.commits++ },
-      agents: () => [{ slot: 's_a', name: 'Ana' }], tags: () => ['perf', 'ux'], askText: () => {},
+      agents: () => [{ slot: 's_a', name: 'Ana' }], tags: () => ['perf', 'ux'], dirs: () => ['C:/w/tether', '/w/atrium'], askText: () => {},
     }
     return { c, now: () => box.f, get commits() { return box.commits } }
   }
+
+  test('projeto: a switch per folder that appears among the owners, named by its last segment; the chosen one stays even if no owner has it now', () => {
+    const x = ctx({ dir: ['/gone/kai'] })
+    const rows = editorRows('dir', x.c)
+    const names = rows.filter((r) => typeof r === 'object' && 'id' in r).map((r) => (r as ContextMenuItem).label)
+    assert.deepEqual(names, ['atrium', 'kai', 'tether', 'Tirar esta condição'])
+    const tether = item(rows, 'boards.dir.C:/w/tether')
+    assert.equal(tether.control?.kind === 'switch' && tether.control.get(), false)
+    tether.control?.kind === 'switch' && tether.control.set(true)
+    assert.deepEqual(x.now().dir, ['/gone/kai', 'C:/w/tether'])
+    item(rows, 'boards.dir./gone/kai').control?.kind === 'switch' && (item(rows, 'boards.dir./gone/kai').control as { set(on: boolean): void }).set(false)
+    assert.deepEqual(x.now().dir, ['C:/w/tether'])
+    const empty = editorRows('dir', { ...x.c, dirs: () => [], filter: () => ({}) })
+    assert.equal(item(empty, 'boards.dir.none').disabled, true)
+  })
 
   test('momento: a switch per stage reads the filter now and commits at once', () => {
     const x = ctx({ mom: ['planning', 'doing', 'presenting'] })

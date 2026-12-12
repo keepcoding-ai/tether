@@ -815,6 +815,7 @@ export class BoardPane {
       commit: (f) => { this.commit(f) },
       agents: () => this.agentsToChoose(),
       tags: () => [...new Set(this.feed.data.all().flatMap((s) => s.tags))],
+      dirs: () => this.dirChoices,
       askText: (current) => { void this.askText(current) },
     }
   }
@@ -834,17 +835,24 @@ export class BoardPane {
     return { x: r.left, y: r.bottom }
   }
 
-  private openCond(k: Cond, a: HTMLElement, e: MouseEvent): void {
-    const at = this.menuAt(a, e)
-    this.host.menu(at.x, at.y, editorRows(k, this.editorCtx()), a)
+  /** The projects the last reading of the daemon found among the owners; read when the editor of `dir` opens (a gesture, never a timer). */
+  private dirChoices: readonly string[] = []
+
+  /** Opens the editor of a condition; the project's choices are asked first (the daemon alone knows the folders). */
+  private openEditor(k: Cond, at: { x: number; y: number }, a: HTMLElement): void {
+    const open = (): void => { if (!this.disposed) this.host.menu(at.x, at.y, editorRows(k, this.editorCtx()), a) }
+    if (k !== 'dir') { open(); return }
+    this.host.client.folders().then((d) => { this.dirChoices = d; open() }, (err: unknown) => { this.host.say(err instanceof Error ? err.message : String(err)); open() })
   }
+
+  private openCond(k: Cond, a: HTMLElement, e: MouseEvent): void { this.openEditor(k, this.menuAt(a, e), a) }
 
   private openAdd(a: HTMLElement, e: MouseEvent): void {
     const at = this.menuAt(a, e)
     const rows: ContextMenuRow[] = [{ heading: ADD_TITLE }, ...addRows(this.filterNow(), (k) => {
       if (k === 'me') this.commit({ ...this.filterNow(), me: 'any' })
       else if (k === 'text') void this.askText('')
-      else this.host.menu(at.x, at.y, editorRows(k, this.editorCtx()), a)
+      else this.openEditor(k, at, a)
     })]
     this.host.menu(at.x, at.y, rows, a)
   }

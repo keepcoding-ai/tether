@@ -6,6 +6,7 @@
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
 import { issuesReady, type IssuesDoor } from '../issues/daemon.ts'
+import type { Env } from './filter-rules.ts'
 import { registerBoardRequests, type BoardsCtx } from './daemon/requests.ts'
 import { openBoardsStore } from './daemon/store.ts'
 import { Watches } from './daemon/watching.ts'
@@ -29,14 +30,16 @@ export function wire(api: TetherDaemon, doorOf: DoorOf, now: () => number = Date
       const doorReady = doorOf()
       if (!doorReady) { reject(new Error('o registro das issues não está ativo: ligue as Issues para usar os Quadros')); return }
       const store = openBoardsStore({ io: api.io, home: api.home, log: (m) => api.log(m) })
+      // The project of an issue is the folder of its owner's slot: the daemon's slots know it (fixed for the slot's life).
+      const env: Env = { folderOf: (slot) => { try { const s = api.slots.get(slot); return s ? (s.folder ?? s.cwd) : undefined } catch { return undefined } } }
       Promise.all([store.ready, doorReady]).then(([, door]) => {
         if (disposed) return
-        const w = watches = new Watches({ door, board: (id) => store.get(id), emit: (n, p) => { api.events.emit(n, p, { to: 'person' }) }, now, log: (m) => api.log(m) })
+        const w = watches = new Watches({ door, board: (id) => store.get(id), emit: (n, p) => { api.events.emit(n, p, { to: 'person' }) }, now, log: (m) => api.log(m), env })
         stop = store.onChange((id, board) => {
           api.events.emit('board', board ? { id, board } : { id }, { to: 'person' })
           w.boardChanged(id, board)
         })
-        resolve({ store, door, watches: w, now })
+        resolve({ store, door, watches: w, now, env })
       }, (e: unknown) => { api.log(`o registro dos quadros não abriu: ${(e as Error).message}`); reject(e as Error) })
     }),
     ...registerBoardRequests(api, ready),
