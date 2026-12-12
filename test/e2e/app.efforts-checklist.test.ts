@@ -303,7 +303,7 @@ test('efforts checklist: the milestones are read only, the person marks her own 
     const held = store.check.bind(store)
     store.check = async () => { throw new Error('o registro não respondeu') }
     await row(tile).click()
-    await page.locator('.core-toast').waitFor()
+    await page.locator('.ask-card').waitFor()
     await until('the truth again', () => row(tile).getAttribute('data-state'), s => s === 'done')
     store.check = held
     const beforeFold = asks
