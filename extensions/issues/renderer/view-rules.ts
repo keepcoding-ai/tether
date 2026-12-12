@@ -139,14 +139,14 @@ export function whenText(iso: string, now: number): string {
 export interface Act { id: 'resolve' | 'approve' | 'return'; label: string; primary?: boolean }
 
 export type RowView =
-  | { kind: 'question'; id: string; text: string; detail?: string; suggestion?: string; options: string[]; open: boolean; answer?: string; acts: Act[] }
+  | { kind: 'question'; id: string; text: string; why?: string; detail?: string; suggestion?: string; options: string[]; open: boolean; answer?: string; acts: Act[] }
   | { kind: 'deliverable'; id: string; text: string; state: DeliverableState | PlanState; word: string; round?: string; how?: string; howLabel: string; note?: string; acts: Act[] }
   | { kind: 'plan'; id: string; text: string; why?: string; state: PlanState; /** Said only when it is not the ordinary run of things. */ word: string }
   | { kind: 'yours'; id: string; text: string; done: boolean }
 
 export function questionRow(q: Question): RowView {
   return {
-    kind: 'question', id: q.id, text: q.text, ...(q.detail ? { detail: q.detail } : {}), ...(q.suggestion ? { suggestion: q.suggestion } : {}),
+    kind: 'question', id: q.id, text: q.text, ...(q.why ? { why: q.why } : {}), ...(q.detail ? { detail: q.detail } : {}), ...(q.suggestion ? { suggestion: q.suggestion } : {}),
     options: q.options ?? [], open: q.state === 'open',
     ...(q.state === 'resolved' ? { answer: q.answer || 'resolvida' } : {}),
     acts: q.state === 'open' ? [{ id: 'resolve', label: 'Resolver' }] : [],

@@ -2,9 +2,9 @@
 // their order, the header's line, the properties and every text. Documents come from the daemon's own rules (issues-screen-fixture).
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DELIVERABLE_STATE_NAME } from '../../extensions/issues/item-rules.ts'
+import { askQuestion, DELIVERABLE_STATE_NAME } from '../../extensions/issues/item-rules.ts'
 import {
-  headerOf, isLight, layoutOf, plural, propsOf, rowOf, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, STAGE_NAME,
+  headerOf, questionRow, isLight, layoutOf, plural, propsOf, rowOf, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, STAGE_NAME,
 } from '../../extensions/issues/renderer/view-rules.ts'
 import type { IssueDocument } from '../../extensions/issues/schema.ts'
 import { ANA, PERSON, Scene } from './issues-screen-fixture.ts'
@@ -102,6 +102,14 @@ describe('layoutOf: sections, order, emptiness', () => {
     const done = layoutOf(scene.document()).sections[0]!
     assert.equal(done.summary, 'tudo respondido')
     assert.equal(done.count, 0)
+  })
+
+  test('a question row carries its why, so the person reads why it is asked', () => {
+    const scene = new Scene('a')
+    scene.act((d, s) => askQuestion(d, { question: 'Qual planta?', why: 'a obra muda com ela' }, s))
+    const q = scene.document().questions[0]!
+    const row = questionRow(q)
+    assert.equal(row.kind === 'question' ? row.why : undefined, 'a obra muda com ela')
   })
 
   test('deliverables: waiting, coming, returned, approved folded; the summary and the aside', () => {

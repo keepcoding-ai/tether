@@ -352,9 +352,10 @@ export class Sections implements SectionsPort {
     switch (view.kind) {
       case 'question':
         out.push(make('b', 'is-ti', this.o.linkify(view.text)))
+        if (view.why) out.push(text('is-p', undefined, view.why))
         if (view.detail) out.push(text('is-p', undefined, view.detail))
         if (view.suggestion) out.push(text('is-p', 'Sugestão:', view.suggestion))
-        if (view.options.length > 0) out.push(make('span', 'is-p', `Opções: ${view.options.join(' · ')}`))
+        if (view.options.length > 0) out.push(make('span', 'is-p is-op', `Opções: ${view.options.join(' · ')}`))
         if (view.answer) out.push(text('is-p is-an', 'Resposta:', view.answer))
         break
       case 'deliverable':
