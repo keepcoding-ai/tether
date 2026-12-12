@@ -19,6 +19,7 @@ import { manifest as explorer } from './explorer/manifest.ts'
 import { manifest as forAgents } from './for-agents/manifest.ts'
 import { manifest as framePads } from './frame-pads/manifest.ts'
 import { manifest as hands } from './hands/manifest.ts'
+import { manifest as issues } from './issues/manifest.ts'
 import { manifest as keybindingsScreen } from './keybindings-screen/manifest.ts'
 import { manifest as perfScreen } from './perf-screen/manifest.ts'
 import { manifest as note } from './note/manifest.ts'
@@ -53,6 +54,7 @@ export const manifests: readonly ExtensionManifest[] = [
   forAgents,
   framePads,
   hands,
+  issues,
   keybindingsScreen,
   perfScreen,
   note,

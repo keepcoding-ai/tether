@@ -22,11 +22,11 @@ type Load = typeof import('../../src/agents/load.ts')
 const { choicesIn }: Load = await import('../../src/agents/load.ts')
 
 const CASES: [string, string, string[]][] = [
-  ['no choice', '{}', without('efforts', 'regency')],
-  ['flat', '{ "extensions.enabled": ["efforts", 7, "Bad"], "extensions.disabled": ["soul", "pause", "for-agents"] }', without('regency', 'soul', 'for-agents', ...conductors)],
-  ['nested', '{ "extensions": { "enabled": ["efforts", 7, "Bad"], "disabled": ["soul", "pause", "for-agents"] } }', without('regency', 'soul', 'for-agents', ...conductors)],
-  ['blocked by channels', '{ "extensions": { "enabled": ["efforts", "regency"], "disabled": ["channels"] } }', without('efforts', 'regency', 'channels')],
-  ['malformed', '{ "extensions": { "enabled": "efforts", "disabled": { "soul": true } } }', without('efforts', 'regency')],
+  ['no choice', '{}', without('issues', 'efforts', 'regency')],
+  ['flat', '{ "extensions.enabled": ["efforts", 7, "Bad"], "extensions.disabled": ["soul", "pause", "for-agents"] }', without('issues', 'regency', 'soul', 'for-agents', ...conductors)],
+  ['nested', '{ "extensions": { "enabled": ["efforts", 7, "Bad"], "disabled": ["soul", "pause", "for-agents"] } }', without('issues', 'regency', 'soul', 'for-agents', ...conductors)],
+  ['blocked by channels', '{ "extensions": { "enabled": ["efforts", "regency"], "disabled": ["channels"] } }', without('issues', 'efforts', 'regency', 'channels')],
+  ['malformed', '{ "extensions": { "enabled": "efforts", "disabled": { "soul": true } } }', without('issues', 'efforts', 'regency')],
 ]
 
 describe('daemon extensions by choice', () => {
