@@ -16,7 +16,7 @@ export interface BoardsCtx { store: BoardsStore; door: BoardDoor; watches: Watch
   names?: (slot: string) => string }
 
 /** What the boards need of the issues' door: the reads, and (when the door has them) the person's acts. */
-export type BoardDoor = Pick<IssuesDoor, 'list' | 'onChange'> & Partial<Pick<IssuesDoor, 'read' | 'resolve' | 'approve' | 'returnItem' | 'set' | 'close' | 'reopen'>>
+export type BoardDoor = Pick<IssuesDoor, 'list' | 'onChange'> & Partial<Pick<IssuesDoor, 'read' | 'resolve' | 'approve' | 'returnItem' | 'set' | 'close' | 'reopen' | 'desk'>>
 
 export function mustBoard(c: Pick<BoardsCtx, 'store'>, id: string): BoardRecord {
   const b = c.store.get(id)
@@ -62,6 +62,12 @@ export async function peekIssue(c: Pick<BoardsCtx, 'door'>, raw: unknown): Promi
 export async function actOnIssue(c: Pick<BoardsCtx, 'door'>, raw: unknown): Promise<{ stage: string; withYou: number }> {
   const a = readArgs('act', raw)
   const d = c.door
+  if (a.do === 'desk') {
+    if (!d.desk) return noActs()
+    if (a.desk === undefined) throw new BoardError('bad-arg', 'act desk: diga a mesa (o id dela; vazio tira a issue de toda mesa)')
+    const r = await d.desk(a.issue, a.desk)
+    return { stage: r.summary.stage, withYou: r.summary.withYou }
+  }
   if (a.do === 'tags' || a.do === 'owner' || a.do === 'close' || a.do === 'reopen') {
     if (!d.set || !d.close || !d.reopen) return noActs()
     if (a.do === 'tags' && a.tags === undefined) throw new BoardError('bad-arg', 'act tags: diga as tags que a issue deve ficar tendo')

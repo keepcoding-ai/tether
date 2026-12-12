@@ -36,6 +36,9 @@ export class BoardData {
   /** A reading has come. */
   loaded = false
 
+  /** The mesa condition of the place, resolved by the pane before each drawing: what it lets out is not shown (the daemon's counts do not know the place). */
+  deskPass: ((s: Summary) => boolean) | undefined
+
   /** The stage's data, or undefined when the board does not list it. */
   stage(s: Stage): StageData | undefined { return this.by.get(s) }
 
@@ -122,9 +125,10 @@ export class BoardData {
   shown(stage: Stage, word: string, now: number): Summary[] {
     const d = this.by.get(stage)
     if (!d) return []
-    if (wordsOf(word).length === 0) return d.issues
+    const seen = this.deskPass ? d.issues.filter(this.deskPass) : d.issues
+    if (wordsOf(word).length === 0) return seen
     const f = { text: word }
-    return d.issues.filter((s) => passes(f, s, now))
+    return seen.filter((s) => passes(f, s, now))
   }
 
   /** The loaded summaries of every stage the board lists that the typed word leaves in sight: what the list and the panel look at. */
@@ -134,5 +138,8 @@ export class BoardData {
   totals(): Partial<Record<Stage, number>> { const out: Partial<Record<Stage, number>> = {}; for (const [s, d] of this.by) out[s] = d.total; return out }
 
   /** How many cards the word leaves in sight, all stages. */
+  /** The mesa condition is on: the daemon's totals count what the place does not know. */
+  get byDesk(): boolean { return this.deskPass !== undefined }
+
   hits(word: string, now: number): number { return this.stages.reduce((n, s) => n + this.shown(s, word, now).length, 0) }
 }

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import {
-  ASK_ABOVE, asksFirst, batchView, blockStep, fitCount, fitWord, gapOf, groupChosen, joinPlans, keepKnown, landing, orderLine, ownerRows, planClose, planOwner,
+  ASK_ABOVE, asksFirst, batchView, blockStep, fitCount, fitWord, gapOf, groupChosen, joinPlans, keepKnown, landing, orderLine, ownerRows, deskRows, planClose, planDesk, planOwner,
   planTag, rangeOf, tagOf, tagRows, tidyCount, tidyText, toggled, togetherOf, type LineKind,
 } from '../../extensions/boards/many-rules.ts'
 import { moveInOrder } from '../../extensions/boards/order-rules.ts'
@@ -88,19 +88,42 @@ describe('what a batch act fits', () => {
     assert.equal(fitWord(4, 5), '4 de 5')
     assert.equal(fitWord(5, 5), '')
   })
-  test('the bar offers only the acts of the real issue: tag, who directs, close (no suspend, no desk, no hand-over)', () => {
+  test('the bar offers only the acts of the real issue: tag, mesa, who directs, close (no suspend, no hand-over)', () => {
     const v = batchView(xs, 2)
-    assert.deepEqual(v.acts.map((a) => [a.kind, a.fit]), [['tag', ''], ['owner', '4 de 5'], ['close', '4 de 5']])
+    assert.deepEqual(v.acts.map((a) => [a.kind, a.fit]), [['tag', ''], ['desk', '4 de 5'], ['owner', '4 de 5'], ['close', '4 de 5']])
     assert.deepEqual([v.n, v.hidden], [5, 2])
     assert.match(v.acts[1]!.title, /Vale para 4 das 5/)
     const all = batchView([mk('z', { stage: 'closed' })], 0)
     assert.deepEqual(all.acts.map((a) => a.kind), ['tag'], 'a closed one has nothing but the tag')
-    for (const a of v.acts) assert.doesNotMatch(a.label, /suspender|mesa|entregar/i)
+    for (const a of v.acts) assert.doesNotMatch(a.label, /suspender|entregar/i)
   })
   test('above 20 the act asks first', () => {
     assert.equal(ASK_ABOVE, 20)
     assert.equal(asksFirst(20), false)
     assert.equal(asksFirst(21), true)
+  })
+})
+
+describe('the mesa', () => {
+  const a = mk('a', { desk: 'd_1' }), b = mk('b'), c = mk('c', { desk: 'd_2' }), z = mk('z', { stage: 'closed', desk: 'd_1' })
+  test('the open ones that are in another desk go to it; each goes back to its own desk, none is ""', () => {
+    const p = planDesk([a, b, c, z], 'd_1', 'Loja')!
+    assert.deepEqual(p.steps.map((s) => s.issue), ['b', 'c'], 'a is there already, z is closed')
+    assert.deepEqual(p.steps[0]!.fwd, { issue: 'b', do: 'desk', desk: 'd_1' })
+    assert.deepEqual(p.steps[0]!.back, { issue: 'b', do: 'desk', desk: '' })
+    assert.deepEqual(p.steps[1]!.back, { issue: 'c', do: 'desk', desk: 'd_2' })
+    assert.equal(p.text, '2 de 4 issues na mesa Loja')
+    assert.equal(planDesk([a], 'd_1', 'Loja'), undefined)
+  })
+  test('out of every desk: "" goes, and each one\'s desk comes back', () => {
+    const p = planDesk([a, b, c], '', 'Sem mesa')!
+    assert.deepEqual(p.steps.map((s) => [s.fwd.desk, s.back.desk]), [['', 'd_1'], ['', 'd_2']])
+    assert.equal(p.text, '2 de 3 issues sem mesa')
+  })
+  test('the chooser lists "sem mesa" first and how many of the issues are in each desk', () => {
+    const rows = deskRows([a, b, c], '', [{ id: 'd_1', name: 'Loja' }, { id: 'd_2', name: 'Site' }])
+    assert.deepEqual(rows.map((r) => [r.v, r.t, r.on]), [['', 'Sem mesa', 2], ['d_1', 'Loja', 2], ['d_2', 'Site', 2]])
+    assert.deepEqual(deskRows([a], 'lo', [{ id: 'd_1', name: 'Loja' }]).map((r) => [r.v, r.on]), [['d_1', 1]])
   })
 })
 

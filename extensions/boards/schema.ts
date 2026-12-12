@@ -7,7 +7,7 @@ import { STAGES } from './filter-rules.ts'
 
 export const VIEWS = ['kanban', 'list', 'panel'] as const
 /** How the list groups its rows (slice Q2): `none` is the plain list. */
-export const GROUPS = ['none', 'agent', 'tag', 'tidy'] as const
+export const GROUPS = ['none', 'agent', 'tag', 'desk', 'tidy'] as const
 export const FOLD_MAX = 400
 /** The most issue ids the board's own order keeps (the screen trims to ORDER_KEEP before it writes). */
 export const ORDER_MAX = 2000
@@ -78,7 +78,7 @@ const Id = z.string().regex(BOARD_ID_RE, 'id de quadro, como b_ab12cd3')
  * delivery: these name an `item`) or on the issue itself (its tags, who directs, close, reopen: slice Q5 step c). Never its stage
  * but through the close the person asked for, and the reopen that takes it back.
  */
-export const ACTS = ['answer', 'unanswer', 'approve', 'return', 'tags', 'owner', 'close', 'reopen'] as const
+export const ACTS = ['answer', 'unanswer', 'approve', 'return', 'tags', 'owner', 'desk', 'close', 'reopen'] as const
 
 export const ARGS = {
   create: z.object({ name: Name, filter: FilterSchema.optional(), view: z.enum(VIEWS).optional(), pinDesk: DeskId.optional() }).strict(),
@@ -95,12 +95,12 @@ export const ARGS = {
   peek: z.object({ issue: z.string().min(1) }).strict(),
   /**
    * The person's own act on an issue, through the issues' door. `item` and `text` (the answer, or the note of a return) go with the
-   * acts on a request; `tags` (the whole list the issue is to have) and `owner` (a slot id; empty takes it off) with the acts on its
+   * acts on a request; `tags` (the whole list the issue is to have) and `owner` (a slot id; empty takes it off) and `desk` (a desk id; empty takes it out of every desk) with the acts on its
    * properties; close and reopen need nothing more.
    */
   act: z.object({
     issue: z.string().min(1), do: z.enum(ACTS), item: z.string().min(1).optional(), text: z.string().optional(),
-    tags: z.array(z.string().min(1)).max(40).optional(), owner: z.string().optional(),
+    tags: z.array(z.string().min(1)).max(40).optional(), owner: z.string().optional(), desk: z.string().optional(),
   }).strict(),
 } as const
 export type ArgsName = keyof typeof ARGS

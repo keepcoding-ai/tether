@@ -38,10 +38,10 @@ describe('the changes', () => {
     assert.equal(keepWord({ text: 'lento' }, 'troca').text, 'lento troca')
     assert.equal(keepWord({}, ' troca  de ').text, 'troca de')
   })
-  test('drop and clear leave what the screen does not edit (desk)', () => {
+  test('drop and clear', () => {
     const f: Filter = { me: 'q', text: 'a', desk: ['here'], dir: ['/x'] }
-    assert.deepEqual(conds(dropCond(f, 'me')), ['dir', 'text'])
-    assert.deepEqual(clearAll(f), { desk: ['here'] })
+    assert.deepEqual(conds(dropCond(f, 'me')), ['dir', 'desk', 'text'])
+    assert.deepEqual(clearAll(f), {})
   })
   test('projects toggle without doubling; the last one out takes the condition away', () => {
     let f: Filter = toggleDir({ me: 'q' }, '/a/tether', true)
@@ -51,10 +51,10 @@ describe('the changes', () => {
     assert.deepEqual(toggleDir(toggleDir(f, '/a/tether', false), '/b/atrium', false), { me: 'q' })
   })
   test('what can still be added', () => {
-    assert.deepEqual(missing({ me: 'any', mom: ['doing'] }), ['agent', 'tags', 'dir', 'date', 'text'])
+    assert.deepEqual(missing({ me: 'any', mom: ['doing'] }), ['agent', 'tags', 'dir', 'desk', 'date', 'text'])
     const opened: string[] = []
     const rows = addRows({ me: 'any' }, (k) => opened.push(k))
-    assert.equal(rows.length, 6)
+    assert.equal(rows.length, 7)
     item(rows, 'boards.add.tags').run()
     assert.deepEqual(opened, ['tags'])
   })
@@ -62,13 +62,33 @@ describe('the changes', () => {
 
 describe('the editors', () => {
   function ctx(start: Filter): { c: EditorCtx; now(): Filter; commits: number } {
-    const box = { f: start, commits: 0 }
+    const box: { f: Filter; commits: number; pin: string | undefined } = { f: start, commits: 0, pin: undefined }
     const c: EditorCtx = {
       filter: () => box.f, commit: (f) => { box.f = f; box.commits++ },
-      agents: () => [{ slot: 's_a', name: 'Ana' }], tags: () => ['perf', 'ux'], dirs: () => ['C:/w/tether', '/w/atrium'], askText: () => {},
+      agents: () => [{ slot: 's_a', name: 'Ana' }], tags: () => ['perf', 'ux'], dirs: () => ['C:/w/tether', '/w/atrium'], desks: () => [{ id: 'd_1', name: 'Loja' }, { id: 'd_2', name: 'Site' }], pinned: () => box.pin, pin: (d) => { box.pin = d ?? undefined }, askText: () => {},
     }
     return { c, now: () => box.f, get commits() { return box.commits } }
   }
+
+  test('mesa: "esta mesa", "sem mesa" and each desk are switches; the last one out takes the condition away; the pin is a choice of its own', () => {
+    const x = ctx({ mom: ['doing'] })
+    let rows = editorRows('desk', x.c)
+    const sw = (id: string) => (item(rows, id) as { control: { get(): boolean; set(on: boolean): void } }).control
+    sw('boards.desk.here').set(true)
+    sw('boards.desk.d_2').set(true)
+    assert.deepEqual(x.now().desk, ['here', 'd_2'])
+    sw('boards.desk.here').set(false)
+    sw('boards.desk.d_2').set(false)
+    assert.equal('desk' in x.now(), false)
+    assert.deepEqual(x.now().mom, ['doing'])
+    rows = editorRows('desk', x.c)
+    item(rows, 'boards.pin.d_1').run()
+    rows = editorRows('desk', x.c)
+    assert.equal((item(rows, 'boards.pin.d_1') as { checked: boolean }).checked, true)
+    assert.equal((item(rows, 'boards.pin.none') as { checked: boolean }).checked, false)
+    item(rows, 'boards.pin.none').run()
+    assert.equal(x.c.pinned(), undefined)
+  })
 
   test('projeto: a switch per folder that appears among the owners, named by its last segment; the chosen one stays even if no owner has it now', () => {
     const x = ctx({ dir: ['/gone/kai'] })

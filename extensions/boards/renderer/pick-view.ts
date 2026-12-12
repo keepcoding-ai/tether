@@ -7,7 +7,7 @@ import { icon } from '../../../app/renderer/icons.ts'
 import type { PickRow } from '../many-rules.ts'
 import { el, setHidden } from './dom.ts'
 
-export interface PickDraw { kind: 'tag' | 'owner'; title: string; sub: string; placeholder: string; rows: readonly PickRow[]; hl: number; query: string }
+export interface PickDraw { kind: 'tag' | 'owner' | 'desk'; title: string; sub: string; placeholder: string; rows: readonly PickRow[]; hl: number; query: string }
 
 export class PickView {
   readonly element = el('section', 'bd-pk')
@@ -81,6 +81,7 @@ export class PickView {
       b.append(c)
       if (r.make) b.append(el('span', '', `Criar “${r.t}”`))
       else if (d.kind === 'owner') b.append(icon('robot'), el('span', '', r.t))
+      else if (d.kind === 'desk') b.append(icon('monitor'), el('span', '', r.t))
       else b.append(el('span', 'bd-tag', r.t))
       if (r.on === 2) b.append(el('span', 'bd-dim', 'em algumas'))
       return b

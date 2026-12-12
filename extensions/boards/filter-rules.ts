@@ -2,9 +2,10 @@
 // all the conditions hold together, and inside one condition any of the marked will do. No zod, no DOM, no disk, no clock (`now`
 // comes in): the screen and the daemon run the very same code. The real stage of the summary decides the moment, never a rule of
 // the screen's own. `dir` (the project: the folder of the owner's slot, which the board derives through `Env`, the issue never says it)
-// is a condition like the others; `desk` (slice Q3) is in the type so a record that carries it is kept whole, but this file does not
-// test it: it depends on the place of the screen (desk-rules.ts).
+// is a condition like the others. `desk` (the mesa) is held and said here, but it is NOT tested here: it depends on the place of the
+// screen ("esta mesa" is the place's), so `passes` lets it through and the screen applies desk-rules.ts `passesDesk` on what it shows.
 import type { Summary } from '../issues/schema.ts'
+import { HERE, NONE } from './desk-rules.ts'
 
 export type Stage = Summary['stage']
 /** The columns, in the order a person reads them. */
@@ -27,15 +28,15 @@ export interface Filter {
   mom?: Stage[]
   date?: DateFilter
   text?: string
-  /** Reserved (slice Q3): not tested, not said. */
+  /** The mesa: the desk of the place (`here`), no desk (`none`), or desk ids; any will do. Tested by the screen (desk-rules.ts), not by `passes`. */
   desk?: string[]
   /** The project: the folders (as the daemon says them, the slot's own) of the issue's owner; any of them will do. */
   dir?: string[]
 }
 
-export type Cond = 'me' | 'agent' | 'tags' | 'dir' | 'date' | 'mom' | 'text'
+export type Cond = 'me' | 'agent' | 'tags' | 'dir' | 'desk' | 'date' | 'mom' | 'text'
 /** The conditions the rules know, in the order the sentence says them. */
-const ORDER: readonly Cond[] = ['me', 'agent', 'tags', 'dir', 'date', 'mom', 'text']
+const ORDER: readonly Cond[] = ['me', 'agent', 'tags', 'dir', 'desk', 'date', 'mom', 'text']
 
 /** What the rules cannot read in a summary and the board derives: where a slot works. Absent: nobody's folder is known. */
 export interface Env { folderOf?(slot: string): string | undefined }
@@ -60,6 +61,7 @@ const hasCond = (f: Filter, k: Cond): boolean => {
     case 'agent': return f.agent !== undefined && f.agent.v.length > 0
     case 'tags': return f.tags !== undefined && f.tags.v.length > 0
     case 'dir': return f.dir !== undefined && f.dir.length > 0
+    case 'desk': return f.desk !== undefined && f.desk.length > 0
     case 'mom': return f.mom !== undefined && f.mom.length > 0
     case 'date': return f.date !== undefined && (f.date.k !== 'range' || !!(f.date.a || f.date.b))
     case 'text': return f.text !== undefined && f.text.trim() !== ''
@@ -90,6 +92,7 @@ const TEST: { [K in Cond]: Test<K> } = {
   },
   tags: (s, v) => (v.how === 'all' ? v.v.every((t) => s.tags.includes(t)) : v.how === 'none' ? !v.v.some((t) => s.tags.includes(t)) : v.v.some((t) => s.tags.includes(t))),
   dir: (s, v, _now, env) => { const d = s.owner ? env?.folderOf?.(s.owner) : undefined; return d !== undefined && v.includes(d) },
+  desk: () => true, // the place's, never the rules': desk-rules.ts
   mom: (s, v) => v.includes(s.stage),
   date: (s, v, now) => {
     const at = v.by === 'opened' ? s.created : s.updated
@@ -117,7 +120,7 @@ const MONTHS = 'jan fev mar abr mai jun jul ago set out nov dez'.split(' ')
 const isoBr = (s: string | undefined): string => (s ? `${Number(s.slice(8))} ${MONTHS[Number(s.slice(5, 7)) - 1] ?? ''}` : '')
 const DATE_SAY: Record<string, string> = { '0': 'hoje', '7': 'nos últimos 7 dias', '30': 'nos últimos 30 dias', '>7': 'há mais de 7 dias', '>30': 'há mais de 30 dias' }
 
-type Say<K extends Cond> = (v: NonNullable<Filter[K]>, name: (slot: string) => string) => string
+type Say<K extends Cond> = (v: NonNullable<Filter[K]>, name: (slot: string) => string, deskName: (id: string) => string) => string
 const SAY: { [K in Cond]: Say<K> } = {
   me: (v) => ({ any: 'que esperam por você', q: 'com pergunta para você', d: 'com entrega para você' })[v],
   agent: (v, name) => {
@@ -128,6 +131,7 @@ const SAY: { [K in Cond]: Say<K> } = {
   },
   tags: (v) => `${v.how === 'none' ? 'sem ' : 'com '}${v.v.length > 1 ? 'as tags ' : 'a tag '}${(v.how === 'all' ? both : alt)(v.v)}`,
   dir: (v) => `${v.length > 1 ? 'dos projetos ' : 'do projeto '}${alt(v.map(dirName))}`,
+  desk: (v, _name, deskName) => alt(v.map((d) => (d === HERE ? 'desta mesa' : d === NONE ? 'sem mesa' : `da mesa ${deskName(d)}`))),
   date: (v) => (v.k === 'range'
     ? `${v.by === 'opened' ? 'abertas ' : 'mexidas '}${v.a && v.b ? `de ${isoBr(v.a)} a ${isoBr(v.b)}` : v.a ? `desde ${isoBr(v.a)}` : `até ${isoBr(v.b)}`}`
     : `${v.by === 'opened' ? 'abertas ' : v.k[0] === '>' ? 'paradas ' : 'mexidas '}${DATE_SAY[v.k]}`),
@@ -139,7 +143,7 @@ const SAY: { [K in Cond]: Say<K> } = {
 }
 
 /** The filter as a sentence: "que esperam por você, com a tag x, em aberto". `names` gives the name of a slot id. */
-export function lineOf(f: Filter, names: (slot: string) => string): string {
-  const parts = conds(f).map((k) => (SAY[k] as Say<Cond>)(f[k] as never, names))
+export function lineOf(f: Filter, names: (slot: string) => string, deskName: (id: string) => string = (id) => id): string {
+  const parts = conds(f).map((k) => (SAY[k] as Say<Cond>)(f[k] as never, names, deskName))
   return parts.join(', ') || 'todas as issues, sem filtro'
 }

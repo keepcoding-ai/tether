@@ -27,12 +27,8 @@ export interface BoardVerbDef<N extends VerbArgsName = VerbArgsName> {
 }
 
 const REF = 'The board: its id (`b_ab12cd3`) or its `tether://board/…` link.'
-const FILTER = 'The cut of the issues, all conditions together: `{me?: any|q|d, agent?: {role: any|owner|to|opened, not, v: [slot ids]}, tags?: {how: any|all|none, v: [tags]}, mom?: [planning|doing|presenting|closed], date?: {by: changed|opened, k: 0|7|30|>7|>30|range, a?, b?}, text?, dir?: [folders]}`. Without it a new board shows the open issues.'
+const FILTER = 'The cut of the issues, all conditions together: `{me?: any|q|d, agent?: {role: any|owner|to|opened, not, v: [slot ids]}, tags?: {how: any|all|none, v: [tags]}, mom?: [planning|doing|presenting|closed], date?: {by: changed|opened, k: 0|7|30|>7|>30|range, a?, b?}, text?, dir?: [folders], desk?: ["here" (the desk of the place where the board is open) | "none" (issues in no desk) | desk ids]}`. Without it a new board shows the open issues.'
 const DESK = 'Pin the board to a desk (the desk id): "this desk" then means that one wherever the board opens. Without it the board follows the desk of the place it is open in.'
-
-/** The refusal of a filter that names a desk: the issue has no desk yet, so the condition is kept and does not filter. */
-export const DESK_NOTE = 'A condição de mesa do filtro fica guardada, mas ainda não filtra: a issue não tem mesa; o quadro mostra o que o resto do filtro deixa passar.'
-const hasDeskCond = (f: Filter): boolean => (f.desk?.length ?? 0) > 0
 
 const STAGE_NAME = { planning: 'planejando', doing: 'fazendo', presenting: 'apresentando', closed: 'fechadas' } as const
 const nameOfSlot = (c: ops.BoardsCtx) => (slot: string): string => c.names?.(slot) ?? slot
@@ -62,8 +58,8 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
     positional: ['name'],
     async run(c, a) {
       const b = await ops.createBoard(c, { name: a.name, ...a.filter ? { filter: a.filter } : {}, ...a.view ? { view: a.view } : {}, ...a.desk ? { pinDesk: a.desk } : {} })
-      const lines = [`Criei o ${head(c, b)}. Mostra: ${filterLine(c, b)}.`, OPEN_HOW(b.id), ...hasDeskCond(b.filter) ? [DESK_NOTE] : []]
-      return ok(lines.join('\n'), { ...dataOf(c, b), ...hasDeskCond(b.filter) ? { deskFilters: false } : {} })
+      const lines = [`Criei o ${head(c, b)}. Mostra: ${filterLine(c, b)}.`, OPEN_HOW(b.id)]
+      return ok(lines.join('\n'), { ...dataOf(c, b) })
     },
   }),
   verb({
@@ -99,9 +95,8 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
         `Agrupa a lista por: ${b.grp ?? 'none'}. Issues por coluna: ${shown.join(', ')}.`,
         `Link: ${linkOf(b.id)}`,
         OPEN_HOW(b.id),
-        ...hasDeskCond(b.filter) ? [DESK_NOTE] : [],
       ]
-      return ok(lines.join('\n'), { ...dataOf(c, b), counts, ...hasDeskCond(b.filter) ? { deskFilters: false } : {} })
+      return ok(lines.join('\n'), { ...dataOf(c, b), counts })
     },
   }),
   verb({
@@ -116,8 +111,8 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
       const raw = { id, ...a.name !== undefined ? { name: a.name } : {}, ...a.view ? { view: a.view } : {}, ...a.filter ? { filter: a.filter } : {}, ...a.group ? { grp: a.group } : {}, ...a.desk !== undefined ? { pinDesk: a.desk === '' ? null : a.desk } : {} }
       const b = await ops.setBoard(c, raw)
       const changed = b.rev !== before?.rev
-      const lines = [`${changed ? 'Mudei o' : 'Nada mudou no'} ${head(c, b)}.${changed ? ` Mostra: ${filterLine(c, b)}.` : ' Já estava assim.'}`, ...a.filter && hasDeskCond(b.filter) ? [DESK_NOTE] : []]
-      return ok(lines.join('\n'), { ...dataOf(c, b), acted: changed, ...a.filter && hasDeskCond(b.filter) ? { deskFilters: false } : {} })
+      const lines = [`${changed ? 'Mudei o' : 'Nada mudou no'} ${head(c, b)}.${changed ? ` Mostra: ${filterLine(c, b)}.` : ' Já estava assim.'}`]
+      return ok(lines.join('\n'), { ...dataOf(c, b), acted: changed })
     },
   }),
 ]

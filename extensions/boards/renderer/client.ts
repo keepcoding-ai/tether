@@ -19,7 +19,7 @@ export interface BoardsDaemon {
 }
 
 export type BoardViewKind = 'kanban' | 'list' | 'panel'
-export type GroupKind = 'none' | 'agent' | 'tag' | 'tidy'
+export type GroupKind = 'none' | 'agent' | 'tag' | 'desk' | 'tidy'
 
 /** The record as the screen reads it (the daemon's, without the schema). */
 export interface BoardView {

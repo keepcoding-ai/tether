@@ -18,7 +18,7 @@ import { el, reconcile } from './dom.ts'
 import { BoardFeed, MORE_PER, type FeedChange } from './feed.ts'
 import { ADD_TITLE, COND_NAME, COND_TIP, EDITABLE, addRows, clearAll, dropCond, editorRows, keepWord, missing, sameFilter, type EditorCtx } from './filter-edit.ts'
 import { choose, openStages, railWidth, readingOrder } from './fit.ts'
-import { followsPlace } from '../desk-rules.ts'
+import { followsPlace, passesDesk } from '../desk-rules.ts'
 import { boardParams, boardTitle, noticeOf } from './pane-rules.ts'
 import type { PlaceDesks } from './place-desks.ts'
 import { BY, ListView, type QuietLine } from './list-view.ts'
@@ -26,7 +26,7 @@ import { syncTake } from './answer-view.ts'
 import { OneFlow } from './one-flow.ts'
 import { offerLine, offers, passLine, waitingIds, waitsForYou } from '../one-rules.ts'
 import {
-  asksFirst, batchView, blockStep, groupChosen, keepKnown, landing, orderLine, ownerRows, planClose, planOwner, planTag, rangeOf, tagOf, tagRows, tidyCount, tidyText,
+  asksFirst, batchView, blockStep, deskRows, groupChosen, keepKnown, landing, orderLine, ownerRows, planClose, planDesk, planOwner, planTag, rangeOf, tagOf, tagRows, tidyCount, tidyText,
   toggled, togetherOf, type ActPlan, type LineKind, type PickRow, type TidyCount,
 } from '../many-rules.ts'
 import { ManyFlow } from './many-flow.ts'
@@ -54,7 +54,12 @@ export interface BoardHost {
   now(): number
   /** The desk of each place (a tab, a pad); absent where the app gives none. */
   desks?: PlaceDesks
+  /** The queue desks, by id (the choices of the mesa condition). */
+  deskList?(): readonly { id: string; name: string }[]
 }
+
+const NOPIN = Symbol('nopin')
+const followsOrHasDesk = (f: Filter): boolean => (f.desk?.length ?? 0) > 0
 
 /** One thing the quiet line can say; the first shows, the rest are behind "mais" and run their own act from there. */
 type Say = QuietLine & { run: () => void; kind: LineKind }
@@ -76,7 +81,7 @@ interface Column {
 type NoteKind = 'empty' | 'nothing'
 
 /** The chooser while it is open: what it is about, what is typed, the row lit, and whether this opening's changes are one act. */
-interface PickState { kind: 'tag' | 'owner'; ids: string[]; query: string; hl: number; opener: HTMLElement | undefined; batch: boolean; join: boolean; one: boolean }
+interface PickState { kind: 'tag' | 'owner' | 'desk'; ids: string[]; query: string; hl: number; opener: HTMLElement | undefined; batch: boolean; join: boolean; one: boolean }
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
@@ -344,11 +349,19 @@ export class BoardPane {
   /** The board's current desk in this place. */
   private deskNow(): string | undefined { return this.api ? this.host.desks?.now(this.api.id, this.record()?.pinDesk) : undefined }
 
+  /** What the mesa condition lets in, resolved once for the drawing about to be made (the desk of the place is read once, not per issue). */
+  private syncDeskPass(): void {
+    const f = this.filterNow()
+    if ((f.desk?.length ?? 0) === 0) { this.feed.data.deskPass = undefined; return }
+    const here = this.deskNow()
+    this.feed.data.deskPass = (s) => passesDesk(f, s, here)
+  }
+
   /** The pane listens to desks only while its cut follows the place; a pin, or no such condition, lets the listener go. */
   private syncDesk(): void {
     const want = this.api !== undefined && this.host.desks !== undefined && followsPlace(this.filterNow(), this.record()?.pinDesk)
     if (want && !this.deskWatch && this.api && this.host.desks) {
-      this.deskWatch = this.host.desks.follow(this.api.id, () => this.record()?.pinDesk, () => { if (!this.disposed && this.feed.visible && this.feed.data.loaded) this.paintBody() })
+      this.deskWatch = this.host.desks.follow(this.api.id, () => this.record()?.pinDesk, () => { if (!this.disposed && this.feed.visible && this.feed.data.loaded) { this.syncDeskPass(); this.paintBody(); this.paintBar() } })
     } else if (!want && this.deskWatch) { this.deskWatch.dispose(); this.deskWatch = undefined }
   }
 
@@ -358,12 +371,20 @@ export class BoardPane {
     if (b) this.api?.setTitle?.(boardTitle(b.name))
     this.feed.recordChanged(b)
     this.syncDesk()
+    // A pin put or taken away changes the desk of the place without touching the filter (the feed rereads only for a new filter).
+    if (b?.pinDesk !== this.lastPin) {
+      const first = this.lastPin === NOPIN
+      this.lastPin = b?.pinDesk
+      if (!first && !this.disposed && this.feed.visible && this.feed.data.loaded && followsOrHasDesk(this.filterNow())) { this.syncDeskPass(); this.paintBody(); this.paintBar() }
+    }
   }
+  private lastPin: string | undefined | typeof NOPIN = NOPIN
 
   // ---- drawing ---------------------------------------------------------------------------
 
   private draw(c: FeedChange): void {
     if (this.disposed) return
+    this.syncDeskPass()
     switch (c.kind) {
       case 'all': this.fresh.clear(); this.paintName(); this.paintBar(); this.paintNotice(); this.paintFlip(); this.paintBody(); break
       case 'head': this.paintName(); this.paintBar(); this.paintNotice(); this.layoutChanged(); break
@@ -412,12 +433,15 @@ export class BoardPane {
 
   private names = (slot: string): string => (slot === 'user' ? 'você' : this.host.nameOf(slot))
 
-  private piece(k: Cond, f: Filter): string { return lineOf({ [k]: f[k] } as Filter, this.names) }
+  private deskName = (id: string): string => this.host.deskList?.().find((d) => d.id === id)?.name ?? id
+
+  private piece(k: Cond, f: Filter): string { return lineOf({ [k]: f[k] } as Filter, this.names, this.deskName) }
 
   private countText(): string {
     const d = this.feed.data
     if (!d.loaded) return '…'
     if (this.word.trim() !== '') return `${d.hits(this.word, this.host.now())} de ${d.totalAll()}`
+    if (d.byDesk) return String(d.shownAll('', this.host.now()).length)
     const n = d.totalAll()
     return n === 0 ? 'nenhuma issue' : plural(n, 'issue', 'issues')
   }
@@ -588,6 +612,7 @@ export class BoardPane {
     this.tidyN = tidyCount(items, now)
     this.listV.paint({
       items, now, grouping: this.grouping(), shut: this.shutNow(), order, fresh: this.fresh, tidy: this.tidy !== undefined,
+      deskName: this.deskName,
       empty: this.tidy ? 'Nada mais a arrumar: todas têm tag e dono, e nenhuma está parada.' : 'nenhuma agora',
     })
     this.drawnOrder = order
@@ -797,6 +822,7 @@ export class BoardPane {
     rows.push('sep')
     rows.push({ id: 'boards.choose', icon: 'check', label: batch ? 'Soltar' : 'Escolher', hint: 'Espaço', dynamic: true, run: () => { this.chooseRow(id, false) } })
     rows.push({ id: 'boards.tags', icon: 'tag', label: n > 1 ? `Tags das ${n}…` : 'Tags…', hint: 'T', dynamic: true, run: () => { this.openPickFor('tag', id, a) } })
+    rows.push({ id: 'boards.desk', icon: 'monitor', label: n > 1 ? `Mesa das ${n}…` : 'Mesa…', hint: 'D', dynamic: true, run: () => { this.openPickFor('desk', id, a) } })
     rows.push({ id: 'boards.owner', icon: 'robot', label: n > 1 ? `Quem dirige das ${n}…` : 'Quem dirige…', hint: 'O', dynamic: true, run: () => { this.openPickFor('owner', id, a) } })
     const at = e && (e.clientX || e.clientY) ? { x: e.clientX, y: e.clientY } : (() => { const r = a.getBoundingClientRect(); return { x: r.left, y: r.bottom } })()
     this.host.menu(at.x, at.y, rows, a)
@@ -840,7 +866,7 @@ export class BoardPane {
     }
     if (!e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !t.closest('.bd-ra')) {
       const k = e.key.toLowerCase()
-      if (k === 't' || k === 'o') { e.preventDefault(); e.stopPropagation(); this.openPickFor(k === 't' ? 'tag' : 'owner', row.dataset.key, row.querySelector<HTMLElement>(k === 't' ? '.bd-tg' : '.bd-oc, .bd-gap') ?? row); return true }
+      if (k === 't' || k === 'o' || k === 'd') { e.preventDefault(); e.stopPropagation(); this.openPickFor(k === 't' ? 'tag' : k === 'd' ? 'desk' : 'owner', row.dataset.key, row.querySelector<HTMLElement>(k === 't' ? '.bd-tg' : k === 'd' ? '.bd-dk' : '.bd-oc, .bd-gap') ?? row); return true }
     }
     if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
       const m = ({ ArrowUp: 'up', ArrowDown: 'down', Home: 'top', End: 'end' } as const)[e.key as 'ArrowUp']
@@ -956,7 +982,7 @@ export class BoardPane {
   private batchAct(kind: string | undefined, a: HTMLElement): void {
     const xs = this.summariesOf([...this.chosen])
     if (xs.length === 0) return
-    if (kind === 'tag' || kind === 'owner') { this.openPick(kind, xs.map((s) => s.id), a, true); return }
+    if (kind === 'tag' || kind === 'owner' || kind === 'desk') { this.openPick(kind, xs.map((s) => s.id), a, true); return }
     if (kind !== 'close') return
     const plan = planClose(xs)
     if (!plan) return
@@ -997,12 +1023,12 @@ export class BoardPane {
   // ---- the chooser ----
 
   /** T and O, and the cells: for the row, or for all the chosen when the row is one of them. */
-  private openPickFor(kind: 'tag' | 'owner', id: string, opener: HTMLElement | undefined): void {
+  private openPickFor(kind: 'tag' | 'owner' | 'desk', id: string, opener: HTMLElement | undefined): void {
     const batch = this.chosen.has(id)
     this.openPick(kind, batch ? [...this.chosen] : [id], opener, batch)
   }
 
-  private openPick(kind: 'tag' | 'owner', ids: string[], opener: HTMLElement | undefined, batch: boolean): void {
+  private openPick(kind: 'tag' | 'owner' | 'desk', ids: string[], opener: HTMLElement | undefined, batch: boolean): void {
     const lv = this.listV
     if (!lv || this.many.busy) return
     if (this.pick) this.closePick(false)
@@ -1014,7 +1040,7 @@ export class BoardPane {
   }
 
   private pickRowsFor(p: PickState, xs: readonly Summary[]): PickRow[] {
-    return p.kind === 'tag' ? tagRows(xs, p.query, [...new Set(this.feed.data.all().flatMap((s) => s.tags))]) : ownerRows(xs, p.query, this.agentsToChoose())
+    return p.kind === 'tag' ? tagRows(xs, p.query, [...new Set(this.feed.data.all().flatMap((s) => s.tags))]) : p.kind === 'desk' ? deskRows(xs, p.query, this.deskChoices()) : ownerRows(xs, p.query, this.agentsToChoose())
   }
 
   private pickRowsNow(): PickRow[] { return this.pick ? this.pickRowsFor(this.pick, this.summariesOf(this.pick.ids)) : [] }
@@ -1026,8 +1052,8 @@ export class BoardPane {
     const rows = this.pickRowsFor(p, xs)
     p.hl = Math.max(0, Math.min(p.hl, rows.length - 1))
     this.pickV.draw({
-      kind: p.kind, title: p.kind === 'tag' ? 'Tags' : 'Quem dirige', sub: xs.length === 1 ? xs[0]!.title : plural(xs.length, 'issue', 'issues'),
-      placeholder: p.kind === 'tag' ? 'Achar ou criar uma tag' : 'Achar um agente', rows, hl: p.hl, query: p.query,
+      kind: p.kind, title: p.kind === 'tag' ? 'Tags' : p.kind === 'desk' ? 'Mesa' : 'Quem dirige', sub: xs.length === 1 ? xs[0]!.title : plural(xs.length, 'issue', 'issues'),
+      placeholder: p.kind === 'tag' ? 'Achar ou criar uma tag' : p.kind === 'desk' ? 'Achar uma mesa' : 'Achar um agente', rows, hl: p.hl, query: p.query,
     })
   }
 
@@ -1081,6 +1107,15 @@ export class BoardPane {
       this.runPlan(plan, { batch: p.batch, join, ask })
       return
     }
+    if (p.kind === 'desk') {
+      const plan = planDesk(xs, r.v, r.t)
+      const batch = p.batch
+      this.closePick(true)
+      if (!plan) return
+      const w = plan.steps.length
+      this.runPlan(plan, { batch, join: false, ask: { text: `${r.v === '' ? 'Tirar' : 'Pôr'} ${w} issues ${r.v === '' ? 'de toda mesa' : `na mesa ${r.t}`}?`, detail: 'Nada muda de momento: só a mesa. Dá para desfazer logo depois.', go: `Mudar ${w}` } })
+      return
+    }
     const plan = planOwner(xs, r.v, r.t)
     const batch = p.batch
     if (xs.length === 1 && this.tidy && xs[0]!.owner === undefined) this.altFocus = this.neighbour(xs[0]!.id)
@@ -1089,6 +1124,8 @@ export class BoardPane {
     const w = plan.steps.length
     this.runPlan(plan, { batch, join: false, ask: { text: `${r.t} dirige ${w} issues?`, detail: 'Os donos são avisados. Dá para desfazer logo depois.', go: `Mudar ${w}` } })
   }
+
+  private deskChoices(): readonly { id: string; name: string }[] { return this.host.deskList?.() ?? [] }
 
   private neighbour(id: string): string | undefined {
     const ids = this.listV?.shownIds() ?? []
@@ -1156,7 +1193,7 @@ export class BoardPane {
     if (!this.panelV) { this.panelV = new PanelView(); this.body.append(this.panelV.element) }
     this.panelV.element.hidden = false
     // With a word typed the numbers count what the word leaves; else the daemon's totals (not all of a very large stage is loaded).
-    const totals = this.word.trim() === '' ? this.feed.data.totals() : {}
+    const totals = this.word.trim() === '' && !this.feed.data.byDesk ? this.feed.data.totals() : {}
     this.panelV.paint(this.panelNow(), this.feed.data.stages, totals, this.host.now())
     this.drawnLay = this.layKey()
   }
@@ -1217,8 +1254,8 @@ export class BoardPane {
   private openGroupMenu(a: HTMLElement, e: MouseEvent): void {
     const at = this.menuAt(a, e)
     const cur = this.keptGrouping()
-    const rows: ContextMenuRow[] = (['none', 'agent', 'tag'] as const).map((g) => ({
-      id: `boards.group.${g}`, icon: g === 'agent' ? 'robot' : g === 'tag' ? 'tag' : 'list-bullets',
+    const rows: ContextMenuRow[] = (['none', 'agent', 'tag', 'desk'] as const).map((g) => ({
+      id: `boards.group.${g}`, icon: g === 'agent' ? 'robot' : g === 'tag' ? 'tag' : g === 'desk' ? 'monitor' : 'list-bullets',
       label: g === 'none' ? 'Sem grupos' : GROUP_LABEL[g], checked: cur === g, radio: true, dynamic: true,
       run: () => { if (g !== cur) { this.listV?.regrouped(); this.commitLayout({ grp: g }) } },
     }))
@@ -1347,7 +1384,7 @@ export class BoardPane {
     const now = this.host.now()
     const shown = this.feed.data.shown(stage, this.word, now)
     const word = this.word.trim() !== ''
-    const n = word ? shown.length : data.total
+    const n = word || this.feed.data.byDesk ? shown.length : data.total
     c.count.textContent = String(n)
     c.railCount.textContent = String(n)
     c.section.setAttribute('aria-label', `${stage}, ${n}`)
@@ -1420,7 +1457,7 @@ export class BoardPane {
       case 'gck': if (a.dataset.g !== undefined) this.chooseGroup(a.dataset.g); break
       case 'boff': this.release(); break
       case 'bmany': this.batchAct(a.dataset.k, a); break
-      case 'pickat': { const id = a.closest<HTMLElement>('.bd-lr')?.dataset.key; if (id && (a.dataset.fd === 'tag' || a.dataset.fd === 'owner')) this.openPickFor(a.dataset.fd, id, a); break }
+      case 'pickat': { const id = a.closest<HTMLElement>('.bd-lr')?.dataset.key; if (id && (a.dataset.fd === 'tag' || a.dataset.fd === 'owner' || a.dataset.fd === 'desk')) this.openPickFor(a.dataset.fd, id, a); break }
       case 'pkgo': this.pickGo(Number(a.dataset.n)); break
       case 'sureyes': { const q = this.sure; this.askNo(); q?.run(); break }
       case 'sureno': this.askNo(); break
@@ -1537,6 +1574,9 @@ export class BoardPane {
       agents: () => this.agentsToChoose(),
       tags: () => [...new Set(this.feed.data.all().flatMap((s) => s.tags))],
       dirs: () => this.dirChoices,
+      desks: () => this.host.deskList?.() ?? [],
+      pinned: () => this.record()?.pinDesk,
+      pin: (desk) => { this.host.client.set(this.boardId, { pinDesk: desk }).then((b) => { this.recordChanged(b) }, (e: unknown) => { this.host.say(e instanceof Error ? e.message : String(e)) }) },
       askText: (current) => { void this.askText(current) },
     }
   }

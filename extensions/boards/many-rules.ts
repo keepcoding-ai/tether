@@ -2,7 +2,7 @@
 // screen and the tests run the very same code. Choosing (a set of issue ids with an anchor), what a batch act fits, the plan of each
 // act with the way back of each issue, what the chooser lists, the tidy groups' count and the order of what the quiet line says.
 // Nothing here touches an issue: the acts are the person's, sent through the board's `act` request to the issues' door. The issue
-// has no suspend act and no desk, so there is no batch act for them; hand-over is slice Q6.
+// has no suspend act, so there is no batch act for it; hand-over is slice Q6. The mesa is one: the issue carries its desk.
 import type { Summary } from '../issues/schema.ts'
 import { fold } from './filter-rules.ts'
 import type { Place } from './order-rules.ts'
@@ -89,7 +89,7 @@ export function landing(scope: readonly string[], ids: readonly string[], to: Pl
 // ---- what an act does to an issue --------------------------------------------------------------------
 
 /** One act on one issue's own properties (the board's `act` request, with what it needs). */
-export interface PropAct { issue: string; do: 'tags' | 'owner' | 'close' | 'reopen'; tags?: string[]; owner?: string }
+export interface PropAct { issue: string; do: 'tags' | 'owner' | 'desk' | 'close' | 'reopen'; tags?: string[]; owner?: string; desk?: string }
 
 /** One issue's step in a batch: what is sent, and what takes it back (its own previous value, never a guess). */
 export interface Step { issue: string; fwd: PropAct; back: PropAct }
@@ -97,9 +97,9 @@ export interface Step { issue: string; fwd: PropAct; back: PropAct }
 /** The whole act: the words of the foot's note, and the steps. `who` names what it was done to ("“Título”", "3 issues"). */
 export interface ActPlan { text: string; who: string; steps: Step[]; of: number }
 
-export type BatchKind = 'tag' | 'owner' | 'close'
-export const BATCH: readonly { kind: BatchKind; label: string; icon: 'tag' | 'robot' | 'check' }[] = [
-  { kind: 'tag', label: 'Tag', icon: 'tag' }, { kind: 'owner', label: 'Quem dirige', icon: 'robot' }, { kind: 'close', label: 'Fechar', icon: 'check' },
+export type BatchKind = 'tag' | 'desk' | 'owner' | 'close'
+export const BATCH: readonly { kind: BatchKind; label: string; icon: 'tag' | 'robot' | 'check' | 'monitor' }[] = [
+  { kind: 'tag', label: 'Tag', icon: 'tag' }, { kind: 'desk', label: 'Mesa', icon: 'monitor' }, { kind: 'owner', label: 'Quem dirige', icon: 'robot' }, { kind: 'close', label: 'Fechar', icon: 'check' },
 ]
 
 const isOpen = (s: Pick<Summary, 'stage'>): boolean => s.stage !== 'closed'
@@ -127,6 +127,20 @@ export const asksFirst = (n: number): boolean => n > ASK_ABOVE
 
 const whoOf = (ys: readonly Summary[], of: number): string =>
   ys.length === 1 ? `“${ys[0]!.title}”` : ys.length < of ? `${ys.length} de ${of} issues` : `${ys.length} issues`
+
+/**
+ * The mesa: the open issues that are not in this desk yet go to it (`desk` empty takes them out of every desk); each goes back to its
+ * own previous desk (an issue that had none goes back to "", which takes it out). Nobody is told: the desk is a place, not an owner.
+ */
+export function planDesk(xs: readonly Summary[], desk: string, name: string): ActPlan | undefined {
+  const ys = xs.filter((s) => isOpen(s) && (s.desk ?? '') !== desk)
+  if (ys.length === 0) return undefined
+  const who = whoOf(ys, xs.length)
+  return {
+    text: desk === '' ? `${who} sem mesa` : `${who} na mesa ${name}`, who, of: xs.length,
+    steps: ys.map((s) => ({ issue: s.id, fwd: { issue: s.id, do: 'desk', desk }, back: { issue: s.id, do: 'desk', desk: s.desk ?? '' } })),
+  }
+}
 
 /** The tag put in (or taken off) the issues that do not have it (have it): each one's own tags go back as they were. */
 export function planTag(xs: readonly Summary[], tag: string, add: boolean): ActPlan | undefined {
@@ -211,6 +225,13 @@ export function ownerRows(xs: readonly Summary[], query: string, agents: readonl
   const q = fold(query.trim())
   return agents.filter((a) => a.slot !== 'user' && (q === '' || fold(a.name).includes(q)))
     .map((a) => ({ v: a.slot, t: a.name, on: hasOf(xs.filter((s) => s.owner === a.slot).length, xs.length) }))
+}
+
+/** The rows of the desk chooser: "sem mesa" first, then the desks, each with how many of the issues are in it. */
+export function deskRows(xs: readonly Summary[], query: string, desks: readonly { id: string; name: string }[]): PickRow[] {
+  const q = fold(query.trim())
+  const all = [{ id: '', name: 'Sem mesa' }, ...desks]
+  return all.filter((d) => q === '' || fold(d.name).includes(q)).map((d) => ({ v: d.id, t: d.name, on: hasOf(xs.filter((s) => (s.desk ?? '') === d.id).length, xs.length) }))
 }
 
 // ---- tidy up -----------------------------------------------------------------------------------------

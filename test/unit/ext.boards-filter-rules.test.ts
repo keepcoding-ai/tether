@@ -30,9 +30,9 @@ describe('conds, empty and default', () => {
     assert.deepEqual(conds(f), [])
     assert.equal(ok(f), true)
   })
-  test('desk is kept and neither tested nor said here (it depends on the place: desk-rules.ts)', () => {
+  test('desk is held and said here but not tested (it depends on the place: desk-rules.ts)', () => {
     const f: Filter = { desk: ['here'] }
-    assert.deepEqual(conds(f), [])
+    assert.deepEqual(conds(f), ['desk'])
     assert.equal(ok(f), true)
   })
 })

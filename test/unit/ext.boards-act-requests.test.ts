@@ -25,7 +25,7 @@ async function setup(withActs: boolean) {
   const rec = (n: string) => (a: unknown): Promise<unknown> => { calls.push([n, a]); return Promise.resolve({ summary }) }
   const door = {
     list: () => Promise.resolve({ issues: [], total: 0, counts: {}, broken: 0 }), onChange: () => () => {},
-    ...(withActs ? { read: (i: unknown) => { calls.push(['read', i]); return Promise.resolve({ summary, questions: [], deliverables: [] }) }, resolve: rec('resolve'), approve: rec('approve'), returnItem: rec('returnItem'), set: rec('set'), close: rec('close'), reopen: rec('reopen') } : {}),
+    ...(withActs ? { read: (i: unknown) => { calls.push(['read', i]); return Promise.resolve({ summary, questions: [], deliverables: [] }) }, resolve: rec('resolve'), approve: rec('approve'), returnItem: rec('returnItem'), set: rec('set'), desk: (i: unknown, d: unknown) => { calls.push(['desk', [i, d]]); return Promise.resolve({ summary }) }, close: rec('close'), reopen: rec('reopen') } : {}),
   } as unknown as BoardDoor
   const handlers = new Map<string, Handler>()
   const none = { dispose: () => {} }
@@ -62,6 +62,14 @@ describe('peek and act', () => {
     for (const d of t.disposables) d.dispose()
   })
 
+  test('desk goes to the door\'s own act; "" takes the issue out of every desk', async () => {
+    const t = await setup(true)
+    await t.ask('act', { issue: 'i_0000001', do: 'desk', desk: 'd_1' })
+    await t.ask('act', { issue: 'i_0000001', do: 'desk', desk: '' })
+    assert.deepEqual(t.calls, [['desk', ['i_0000001', 'd_1']], ['desk', ['i_0000001', '']]])
+    for (const d of t.disposables) d.dispose()
+  })
+
   test('only the person asks; what is unknown is refused in words; a door without the acts says so', async () => {
     const t = await setup(true)
     for (const client of ['cli', 'test', undefined]) {
@@ -72,6 +80,7 @@ describe('peek and act', () => {
     await assert.rejects(t.ask('act', { issue: 'x', do: 'tags' }), (e: { code?: string }) => e.code === 'bad-arg')
     await assert.rejects(t.ask('act', { issue: 'x', do: 'owner' }), (e: { code?: string }) => e.code === 'bad-arg')
     await assert.rejects(t.ask('act', { issue: 'x', do: 'approve' }), (e: { code?: string }) => e.code === 'bad-arg')
+    await assert.rejects(t.ask('act', { issue: 'x', do: 'desk' }), (e: { code?: string }) => e.code === 'bad-arg')
     assert.equal(t.calls.length, 0, 'nothing reached the door')
     const old = await setup(false)
     await assert.rejects(old.ask('act', { issue: 'x', do: 'approve', item: 'd1' }), (e: { message: string }) => /não traz os atos/.test(e.message))

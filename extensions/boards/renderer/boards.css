@@ -140,7 +140,7 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-pane .bd-lgrp { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 7px; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font-size: 12px; cursor: pointer; }
 .bd-pane .bd-lgrp:hover { background: var(--bg-hover); color: var(--fg); }
 .bd-lgrp svg.ph { width: 11px; height: 11px; }
-.bd-lh, .bd-lr { --lc: minmax(0, 1fr) 150px minmax(0, .8fr) 152px 168px 74px; display: grid; grid-template-columns: var(--lc); align-items: center; gap: 0 14px; padding: 0 16px; }
+.bd-lh, .bd-lr { --lc: minmax(0, 1fr) 150px minmax(0, .8fr) 152px 168px 110px 74px; display: grid; grid-template-columns: var(--lc); align-items: center; gap: 0 14px; padding: 0 16px; }
 .bd-lh { flex: none; height: 30px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--fg-dim); scrollbar-gutter: stable; overflow: hidden; }
 .bd-lh button { display: inline-flex; align-items: center; gap: 4px; margin: 0 -5px; padding: 2px 5px; border: 0; border-radius: 4px; background: none; cursor: pointer; }
 .bd-lh button:hover { background: var(--bg-hover); color: var(--fg); }
@@ -156,6 +156,7 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-lr .bd-lt:focus-visible::after, .bd-pr .bd-lt:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
 .bd-l-m { display: flex; align-items: center; gap: 7px; overflow: hidden; font-size: 12px; }
 .bd-l-y, .bd-l-o { overflow: hidden; }
+.bd-l-d { overflow: hidden; min-width: 0; }
 .bd-l-g { display: flex; gap: 4px; overflow: hidden; align-items: center; }
 .bd-l-w { text-align: right; font-size: 11.5px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 .bd-gh { position: sticky; top: 0; z-index: 2; margin: 0; background: var(--bg); border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
@@ -168,7 +169,7 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-gs { margin-left: 4px; }
 .bd-lbody > .bd-kz { padding: 14px 16px; }
 .bd-lrows + .bd-more, .bd-pane .bd-ps .bd-more { margin: 2px 0; }
-@container bd (max-width: 1100px) { .bd-lh, .bd-lr { --lc: minmax(0, 1.2fr) 92px minmax(0, 1fr) 150px 56px; } .bd-l-g { display: none; } .bd-lmt { display: none; } }
+@container bd (max-width: 1100px) { .bd-lh, .bd-lr { --lc: minmax(0, 1.2fr) 92px minmax(0, 1fr) 150px 56px; } .bd-l-g, .bd-l-d { display: none; } .bd-lmt { display: none; } }
 @container bd (max-width: 720px) {
   .bd-lh { display: none; }
   .bd-lr { --lc: auto auto minmax(0, 1fr) auto; grid-template-areas: "t t t y" "m o x w"; min-height: 48px; padding: 7px 12px; gap: 3px 12px; }
@@ -264,12 +265,12 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 .bd-gck.bd-on { background: var(--accent); border-color: var(--accent); color: var(--bg); opacity: 1; }
 .bd-gck.bd-half { border-color: var(--accent); opacity: 1; background: color-mix(in srgb, var(--accent) 35%, var(--bg)); }
 /* The cells that change: above the row's own click area (the title's ::after covers the row). */
-.bd-lr .bd-tg, .bd-lr .bd-oc, .bd-lr .bd-gap { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding: 0 2px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer; overflow: hidden; }
-.bd-lr .bd-tg:hover, .bd-lr .bd-oc:hover, .bd-lr .bd-gap:hover { background: var(--bg-hover); }
-.bd-lr .bd-tg:focus-visible, .bd-lr .bd-oc:focus-visible, .bd-lr .bd-gap:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
-.bd-lr .bd-tg svg.ph, .bd-lr .bd-oc svg.ph { width: 10px; height: 10px; }
-.bd-lr .bd-tg0, .bd-lr .bd-oc { color: var(--fg-dim); font-size: 11px; opacity: 0; }
-.bd-lr:hover .bd-tg0, .bd-lr:focus-within .bd-tg0, .bd-lr:hover .bd-oc, .bd-lr:focus-within .bd-oc, .bd-picking .bd-tg0 { opacity: 1; }
+.bd-lr .bd-tg, .bd-lr .bd-oc, .bd-lr .bd-gap, .bd-lr .bd-dk { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding: 0 2px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer; overflow: hidden; }
+.bd-lr .bd-tg:hover, .bd-lr .bd-oc:hover, .bd-lr .bd-gap:hover, .bd-lr .bd-dk:hover { background: var(--bg-hover); }
+.bd-lr .bd-tg:focus-visible, .bd-lr .bd-oc:focus-visible, .bd-lr .bd-gap:focus-visible, .bd-lr .bd-dk:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.bd-lr .bd-tg svg.ph, .bd-lr .bd-oc svg.ph, .bd-lr .bd-dk svg.ph { width: 10px; height: 10px; }
+.bd-lr .bd-tg0, .bd-lr .bd-oc, .bd-lr .bd-dk0 { color: var(--fg-dim); font-size: 11px; opacity: 0; }
+.bd-lr:hover .bd-tg0, .bd-lr:focus-within .bd-tg0, .bd-lr:hover .bd-dk0, .bd-lr:focus-within .bd-dk0, .bd-picking .bd-dk0, .bd-lr:hover .bd-oc, .bd-lr:focus-within .bd-oc, .bd-picking .bd-tg0 { opacity: 1; }
 .bd-lr .bd-gap { height: 18px; padding: 0 7px; border: 1px dashed var(--fg-dim); color: var(--fg-dim); font-size: 11.5px; }
 .bd-l-o { display: flex; align-items: center; gap: 2px; }
 .bd-lbat, .bd-lsure { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-height: 40px; padding: 5px 16px; border-top: 1px solid var(--border); background: var(--bg-2); font-size: 12.5px; }

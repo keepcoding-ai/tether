@@ -24,18 +24,20 @@ export interface RowView extends CardView {
   stale: number | undefined
   /** In a tidy group that says a cell is missing: that cell offers to fill it. */
   gap: 'tag' | 'owner' | undefined
+  /** The name of the issue's desk; empty when it is in none. */
+  desk: string
 }
 
 /** What a row says of an issue: the card's words plus the moment and, in the group "paradas", the days still. */
-export function rowView(s: Summary, now: number, inStale: boolean, gap: 'tag' | 'owner' | undefined = undefined): RowView {
-  return { ...cardView(s, now), token: tokenOf(s), stale: inStale ? daysStill(s, now) : undefined, gap }
+export function rowView(s: Summary, now: number, inStale: boolean, gap: 'tag' | 'owner' | undefined = undefined, deskName: (id: string) => string = (id) => id): RowView {
+  return { ...cardView(s, now), token: tokenOf(s), stale: inStale ? daysStill(s, now) : undefined, gap, desk: s.desk ? deskName(s.desk) : '' }
 }
 export const rowSig = (v: RowView): string => JSON.stringify(v)
 
 /** The columns of the header, in order. `tags` has no order of its own. */
-export const COLUMNS: readonly { key: SortKey | 'tags'; cls: string; label: string }[] = [
+export const COLUMNS: readonly { key: SortKey | 'tags' | 'desk'; cls: string; label: string }[] = [
   { key: 'title', cls: 'bd-l-t', label: 'issue' }, { key: 'moment', cls: 'bd-l-m', label: 'momento' }, { key: 'me', cls: 'bd-l-y', label: 'agora' },
-  { key: 'owner', cls: 'bd-l-o', label: 'owner' }, { key: 'tags', cls: 'bd-l-g', label: 'tags' }, { key: 'changed', cls: 'bd-l-w', label: 'mexida' },
+  { key: 'owner', cls: 'bd-l-o', label: 'owner' }, { key: 'tags', cls: 'bd-l-g', label: 'tags' }, { key: 'desk', cls: 'bd-l-d', label: 'mesa' }, { key: 'changed', cls: 'bd-l-w', label: 'mexida' },
 ]
 
 const ALL = '\0all'
@@ -55,6 +57,8 @@ export interface ListInput {
   /** The tidy-up is on (the grouping is then the tidy one) and what the list says when nothing is left. */
   tidy: boolean
   empty: string
+  /** The name of a desk, by id (the app's; the id itself when the desk is gone). */
+  deskName: (id: string) => string
 }
 
 /** The one quiet line: what it says, the links beside it and how many other things wait behind "mais". */
@@ -126,6 +130,15 @@ export function buildRow(v: RowView): HTMLElement {
   if (v.moreTags > 0) tg.append(el('span', 'bd-dim', `+${v.moreTags}`))
   if (v.tags.length === 0) tg.append(icon('plus'), el('span', '', v.gap === 'tag' ? 'pôr tag' : 'tag'))
   g.append(tg)
+  const d = el('span', 'bd-l-d')
+  const dc = el('button', v.desk === '' ? 'bd-dk bd-dk0' : 'bd-dk')
+  dc.type = 'button'; dc.dataset.act = 'pickat'; dc.dataset.fd = 'desk'
+  dc.title = v.desk === '' ? 'Pôr numa mesa (D)' : `Na mesa ${v.desk}. Mudar (D)`
+  dc.setAttribute('aria-label', v.desk === '' ? 'Pôr numa mesa' : 'Mudar a mesa')
+  dc.setAttribute('aria-haspopup', 'listbox')
+  if (v.desk === '') dc.append(icon('plus'), el('span', '', 'mesa'))
+  else dc.append(icon('monitor'), el('span', '', v.desk))
+  d.append(dc)
   const w = el('span', 'bd-l-w')
   const time = el('time', '', v.when)
   time.title = v.whenTitle
@@ -135,7 +148,7 @@ export function buildRow(v: RowView): HTMLElement {
   ck.title = 'Escolher (Espaço). Shift: do último até aqui'
   ck.setAttribute('aria-label', 'Escolher esta issue')
   ck.append(icon('check'))
-  row.append(grip, ck, t, m, y, o, g, w, rm)
+  row.append(grip, ck, t, m, y, o, g, d, w, rm)
   return row
 }
 
@@ -184,7 +197,7 @@ export class ListView {
     this.bar.append(el('span', 'bd-sp'), this.groupBtn)
     for (const c of COLUMNS) {
       const cell = el('span', c.cls)
-      if (c.key === 'tags') cell.textContent = c.label
+      if (c.key === 'tags' || c.key === 'desk') cell.textContent = c.label
       else {
         const b = el('button')
         b.type = 'button'
@@ -357,7 +370,7 @@ export class ListView {
     this.element.classList.toggle('bd-sorted', this.passing())
     this.scopes.clear()
     this.cut = ordered.map((x) => x.id)
-    const grouped = inp.grouping === 'none' ? undefined : groupsOf(ordered, inp.grouping, inp.now)
+    const grouped = inp.grouping === 'none' ? undefined : groupsOf(ordered, inp.grouping, inp.now, inp.deskName)
     const list = grouped ?? [{ key: ALL, label: '', items: ordered }]
     setHidden(this.empty, list.some((g) => g.items.length > 0))
     const keep = new Set<string>()
@@ -383,7 +396,7 @@ export class ListView {
       if (shut) { if (ge.rows.firstChild) ge.rows.replaceChildren(); setHidden(ge.more, true); return }
       const cap = this.caps.get(g.key) ?? LIST_FIRST
       const gap = gapOf(g.key, inp.grouping)
-      const views = g.items.slice(0, cap).map((s) => rowView(s, inp.now, inp.grouping === 'tidy' && g.key === 'stale', gap))
+      const views = g.items.slice(0, cap).map((s) => rowView(s, inp.now, inp.grouping === 'tidy' && g.key === 'stale', gap, inp.deskName))
       const made = reconcile(ge.rows, views, (v) => v.id, rowSig, buildRow)
       this.built += made.length
       if (this.chosen.size > 0) for (const n of made) if (this.chosen.has(n.dataset.key ?? '')) this.mark(n, true)
@@ -503,6 +516,7 @@ export class ListView {
     const out: Node[] = []
     if (by === 'agent' && key !== '') out.push(icon('robot'))
     if (by === 'tag' && key !== '') { out.push(el('span', 'bd-tag', label)); return out }
+    if (by === 'desk' && key !== '') out.push(icon('monitor'))
     out.push(el('span', 'bd-gt', label))
     if (by === 'tidy' && key === 'stale') out.push(el('span', 'bd-kn bd-gs', 'sem mudança há 5 dias ou mais'))
     return out

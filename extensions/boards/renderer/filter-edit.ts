@@ -1,23 +1,24 @@
 // How the filter changes under the person's hand: each change is a new Filter (never an edit in place), and each condition has its
 // editor, written as the rows of a menu whose switches and choices stay open while they are moved. Pure (the rows are data); the
 // pane gives `commit` (which sends `set` with the new filter) and the lists to choose from. A record that carries conditions the
-// screen does not edit yet (`desk`) keeps it whole: every change starts from the filter as it is.
+// screen does not edit keeps it whole: every change starts from the filter as it is.
 import type { ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import {
   STAGES, conds, dirName, stagesOf, type AgentRole, type Cond, type DateKind, type Filter, type MeFilter, type Stage, type TagHow,
 } from '../filter-rules.ts'
+import { HERE, NONE } from '../desk-rules.ts'
 
 /** The conditions the table lists, in the order of the sentence. */
-export const EDITABLE: readonly Cond[] = ['me', 'agent', 'tags', 'dir', 'date', 'mom', 'text']
+export const EDITABLE: readonly Cond[] = ['me', 'agent', 'tags', 'dir', 'desk', 'date', 'mom', 'text']
 /** The label of a condition in the open table, and what it is about (its tooltip). */
-export const COND_NAME: Record<Cond, string> = { me: 'com você', agent: 'agente', tags: 'tags', dir: 'projeto', date: 'data', mom: 'momento', text: 'palavra' }
+export const COND_NAME: Record<Cond, string> = { me: 'com você', agent: 'agente', tags: 'tags', dir: 'projeto', desk: 'mesa', date: 'data', mom: 'momento', text: 'palavra' }
 export const COND_TIP: Record<Cond, string> = {
-  me: 'O que espera por você', agent: 'Quem está nela', tags: 'Com que tags', dir: 'A pasta onde o trabalho acontece', date: 'Quando', mom: 'Em que momento está', text: 'Que palavra aparece',
+  me: 'O que espera por você', agent: 'Quem está nela', tags: 'Com que tags', dir: 'A pasta onde o trabalho acontece', desk: 'Em que mesa está a issue', date: 'Quando', mom: 'Em que momento está', text: 'Que palavra aparece',
 }
 /** The menu that adds a condition ("Só as issues…"). */
 export const ADD_TITLE = 'Só as issues…'
 export const ADD_LABEL: Record<Cond, string> = {
-  me: 'que esperam por você', agent: 'de um agente', tags: 'com uma tag', dir: 'de um projeto', date: 'de uma data', mom: 'de um momento', text: 'com uma palavra',
+  me: 'que esperam por você', agent: 'de um agente', tags: 'com uma tag', dir: 'de um projeto', desk: 'de uma mesa', date: 'de uma data', mom: 'de um momento', text: 'com uma palavra',
 }
 export const STAGE_LABEL: Record<Stage, string> = { planning: 'planning', doing: 'doing', presenting: 'presenting', closed: 'closed' }
 
@@ -58,6 +59,13 @@ export function toggleDir(f: Filter, dir: string, on: boolean): Filter {
   return v.length === 0 ? dropCond(f, 'dir') : { ...f, dir: v }
 }
 
+/** One entry of the mesa condition ("esta mesa", "sem mesa" or a desk id) in or out; the last one out takes the condition away. */
+export function toggleDesk(f: Filter, desk: string, on: boolean): Filter {
+  const now = f.desk ?? []
+  const v = on ? (now.includes(desk) ? now : [...now, desk]) : now.filter((x) => x !== desk)
+  return v.length === 0 ? dropCond(f, 'desk') : { ...f, desk: v }
+}
+
 const dateOf = (f: Filter): NonNullable<Filter['date']> => f.date ?? { by: 'changed', k: '7' }
 export const setDateBy = (f: Filter, by: 'changed' | 'opened'): Filter => ({ ...f, date: { ...dateOf(f), by } })
 export const setDateKind = (f: Filter, k: DateKind): Filter => { const d = dateOf(f); return { ...f, date: { by: d.by, k } } }
@@ -76,11 +84,7 @@ export const setText = (f: Filter, text: string): Filter => (text.trim() === '' 
 /** The word of the box kept in the filter: it joins the words already there. */
 export const keepWord = (f: Filter, word: string): Filter => setText(f, [f.text ?? '', word].join(' '))
 
-export const clearAll = (f: Filter): Filter => {
-  const out: Filter = {}
-  if (f.desk) out.desk = f.desk
-  return out
-}
+export const clearAll = (_f: Filter): Filter => ({})
 
 /** A signature of the conditions, to tell a changed filter from the same one. */
 export const sameFilter = (a: Filter, b: Filter): boolean => JSON.stringify(a) === JSON.stringify(b)
@@ -97,6 +101,11 @@ export interface EditorCtx {
   tags(): readonly string[]
   /** The projects (folders) of the issues' owners, as the daemon last told them. */
   dirs(): readonly string[]
+  /** The desks to choose from (the queue's), by id. */
+  desks(): readonly { id: string; name: string }[]
+  /** The desk the board is pinned to (undefined: it follows the desk of the place), and the way to pin it or let it go (null). */
+  pinned(): string | undefined
+  pin(desk: string | null): void
   /** Opens the box that asks the word. */
   askText(current: string): void
 }
@@ -143,6 +152,17 @@ export function editorRows(k: Cond, ctx: EditorCtx): ContextMenuRow[] {
     const list = [...new Set([...ctx.dirs(), ...(f().dir ?? [])])].sort((a, b) => dirName(a).localeCompare(dirName(b)) || a.localeCompare(b))
     if (list.length === 0) rows.push({ id: 'boards.dir.none', icon: 'folder', label: 'Nenhum agente com pasta nas issues', disabled: true, dynamic: true, run: () => {} })
     for (const d of list) rows.push(sw(`boards.dir.${d}`, 'folder', dirName(d), () => (f().dir ?? []).includes(d), (on) => { ctx.commit(toggleDir(f(), d, on)) }))
+  } else if (k === 'desk') {
+    const has = (d: string) => () => (f().desk ?? []).includes(d)
+    rows.push({ heading: 'Quais mesas' })
+    rows.push(sw('boards.desk.here', 'monitor', 'Esta mesa (a de onde o quadro está)', has(HERE), (on) => { ctx.commit(toggleDesk(f(), HERE, on)) }))
+    rows.push(sw('boards.desk.none', 'monitor', 'Sem mesa', has(NONE), (on) => { ctx.commit(toggleDesk(f(), NONE, on)) }))
+    const list = [...ctx.desks()]
+    for (const d of f().desk ?? []) if (d !== HERE && d !== NONE && !list.some((x) => x.id === d)) list.push({ id: d, name: d })
+    for (const d of list) rows.push(sw(`boards.desk.${d.id}`, 'monitor', d.name, has(d.id), (on) => { ctx.commit(toggleDesk(f(), d.id, on)) }))
+    rows.push({ heading: 'Fixar o quadro' })
+    rows.push({ id: 'boards.pin.none', icon: 'push-pin', label: 'Segue a mesa do lugar onde está', checked: ctx.pinned() === undefined, radio: true, dynamic: true, run: () => { ctx.pin(null) } })
+    for (const d of list) rows.push({ id: `boards.pin.${d.id}`, icon: 'push-pin', label: `Fixado em ${d.name}`, checked: ctx.pinned() === d.id, radio: true, dynamic: true, run: () => { ctx.pin(d.id) } })
   } else if (k === 'mom') {
     for (const s of STAGES) rows.push(sw(`boards.mom.${s}`, 'circle-half', STAGE_LABEL[s], () => stagesOf(f()).includes(s), (on) => { ctx.commit(toggleStage(f(), s, on)) }))
   } else if (k === 'date') {
