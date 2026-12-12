@@ -7,7 +7,7 @@ import { icon } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { derivePlan, type PlanView } from '../plan-walk.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
-import type { PickSpec } from '../../../app/renderer/ext-api.ts'
+import type { ContextMenuEntry, PickSpec } from '../../../app/renderer/ext-api.ts'
 import { Acts, type ActMenuRow, type ActsChannels, type ActsClient, type ActsDesks } from './acts.ts'
 import { itemText } from './channel-rules.ts'
 import type { ActivityLine, DocChange, DocRef, DocState, IssuesClient } from './client.ts'
@@ -34,7 +34,9 @@ export interface IssueHost {
   /** The app's context menu: built when it opens. */
   menu(x: number, y: number, rows: readonly ActMenuRow[], opener?: HTMLElement): void
   /** The header's ⋯: the app's action bar (its "more" button is the base's), whose menu is the issue's own acts. */
-  bar(o: { label: string; entries(): ActMenuRow[]; openMenu(x: number, y: number, opener: HTMLElement, rows?: readonly ActMenuRow[]): void }): IssueBar
+  bar(o: { label: string; entries(): ActMenuRow[]; tabRows?(): readonly ContextMenuEntry[]; openMenu(x: number, y: number, opener: HTMLElement, rows?: readonly ActMenuRow[]): void }): IssueBar
+  /** The tab menu of the issue's guide (`ui.panes.tabMenuEntries`): the header's bar and its ⋯ list it after the issue's acts. */
+  tabRows?(paneId: string): ContextMenuEntry[]
   /** The app's list picker (it asks for a typed text too). */
   pick<T>(spec: PickSpec<T>): Promise<T | undefined>
   /** The channels: the directory, the creation of one, and the way to take a quote to one. */
@@ -211,7 +213,8 @@ export class IssuePane {
       folds: this.folds, onFolds: (f) => { this.folds = f; this.keep() }, visible: this.visible,
     })
     acts.attach(this.sections)
-    this.bar = this.host.bar({ label: 'Ações da issue', entries: () => acts.issueRows(), openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? acts.issueRows(), opener) } })
+    const paneId = p.api.id
+    this.bar = this.host.bar({ label: 'Ações da issue', entries: () => acts.issueRows(), tabRows: () => this.host.tabRows?.(paneId) ?? [], openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? acts.issueRows(), opener) } })
     this.titleRow?.append(this.bar.element)
     // One listener per kind for the whole header: the notice's "Tentar de novo", the description's sign, the ⋯ menu, the strip's
     // Reabrir, the header note's dismiss and the activity's buttons.

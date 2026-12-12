@@ -78,9 +78,10 @@ export function activate(ui: TetherUi): Disposable[] {
     client,
     linkify: (text) => ui.links.linkify(text),
     copyLink: copy,
+    tabRows: (paneId) => ui.panes.tabMenuEntries(paneId),
     menu: (x, y, rows, opener) => { ui.menus.context(x, y, rows, opener, opener ? ISSUE_MENU : undefined) },
     bar: (o) => createActionBar({
-      entries: o.entries, label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',
+      entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',
       openMenu: (x, y, opener, rows) => { ui.menus.context(x, y, rows ?? o.entries(), opener, ISSUE_MENU) },
     }),
     pick: (spec) => ui.pick.list(spec),

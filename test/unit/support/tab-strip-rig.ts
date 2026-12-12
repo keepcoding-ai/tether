@@ -162,14 +162,16 @@ g.ResizeObserver = class {
   observe(): void {}
   disconnect(): void {}
 }
-g.__tabStripRig = { icon: () => new El('svg'), bar: () => ({ element: Object.assign(new El('div'), { querySelector: () => null }), refresh() {}, changed() {}, fit() {}, dispose() {} }) }
+/** The options the strip gave its action bar last, and the preset the fake bar answers (the real one resolves it: action-bar.ts). */
+export const barSeen: { options?: Record<string, unknown>; preset: readonly unknown[] } = { preset: [] }
+g.__tabStripRig = { icon: () => new El('svg'), bar: (o: Record<string, unknown>) => { barSeen.options = o; return { element: Object.assign(new El('div'), { querySelector: () => null }), refresh() {}, changed() {}, fit() {}, preset: () => barSeen.preset, dispose() {} } } }
 
 registerHooks({
   resolve: (specifier, context, next) => {
     if (!context.parentURL?.endsWith('/app/renderer/tab-strip.ts')) return next(specifier, context)
     // The strip's own logic is under test, not the icons nor the action bar (which needs a real window).
     if (specifier === './icons.ts') return { url: 'data:text/javascript,export const icon = globalThis.__tabStripRig.icon', shortCircuit: true }
-    if (specifier === './action-bar.ts') return { url: 'data:text/javascript,export const barStats = { tabFits: 0 }; export const createActionBar = () => globalThis.__tabStripRig.bar()', shortCircuit: true }
+    if (specifier === './action-bar.ts') return { url: 'data:text/javascript,export const barStats = { tabFits: 0 }; export const createActionBar = o => globalThis.__tabStripRig.bar(o)', shortCircuit: true }
     return next(specifier, context)
   },
 })
@@ -191,7 +193,7 @@ export class StripRig {
   private active: string
   private onActive: () => void = () => {}
 
-  private constructor(room: number, active: string, tabs: readonly (readonly [string, number, number])[]) {
+  private constructor(room: number, active: string, tabs: readonly (readonly [string, number, number])[], host: Record<string, unknown>) {
     writes.length = 0; records = []; frames = []; observing = false
     this.active = active
     this.list.room = room
@@ -203,6 +205,7 @@ export class StripRig {
       describe: (id: string) => ({ icon: 'terminal', label: id, attention: false }),
       isAsleep: (id: string) => this.asleep.has(id),
       canPreview: () => false,
+      ...host,
     })
     head.append(this.list, this.strip.element)
     const rig = this
@@ -218,8 +221,9 @@ export class StripRig {
     this.list.more = head.childNodes.find((n): n is El => n instanceof El && n.dataset.action === 'more')
   }
 
-  static async open(room: number, active: string, tabs: readonly (readonly [string, number, number])[]): Promise<StripRig> {
-    const rig = new StripRig(room, active, tabs)
+  /** `host`: more of the strip's host (the pane's menu rows, the "⋯"), for a test of the header's bar. */
+  static async open(room: number, active: string, tabs: readonly (readonly [string, number, number])[], host: Record<string, unknown> = {}): Promise<StripRig> {
+    const rig = new StripRig(room, active, tabs, host)
     await new Promise(resolve => setImmediate(resolve))
     rig.settle()
     rig.reset()

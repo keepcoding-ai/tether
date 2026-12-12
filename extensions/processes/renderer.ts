@@ -176,6 +176,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     const box = el('div', 'pr-actions')
     const bar = createActionBar({
       entries: () => barEntries(p, where),
+      // In a process' own tab the card is the guide's bar: it reads the tab menu too (a detail's card is not a guide).
+      ...(where === 'pane' ? { tabRows: () => ui.panes.tabMenuEntries(paneIdOf(p.name)) } : {}),
       label: `Ações de ${p.name}`,
       surface: { id: CARD_SURFACE, label: 'Processos: cartão' },
       moreLabel: `Mais ações de ${p.name}`,

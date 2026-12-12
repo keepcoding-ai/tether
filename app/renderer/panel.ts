@@ -251,6 +251,8 @@ export interface PanelHost {
   onCopyFolder(slotId: string): void
   /** The "⋮" of the status bar's action bar: the pane's menu without the strip of pins, or the `rows` of a pinned group, on the bar's surface. */
   onStatusMenu(slotId: string, x: number, y: number, opener: HTMLElement, rows?: ContextMenuRow[]): void
+  /** The pane's tab menu as rows (the extensions' `ui.panes.tabMenuEntries`): the status bar and its "⋮" list them after their own. */
+  tabEntries(slotId: string): ContextMenuEntry[]
   /** A path printed in the pane's terminal was Ctrl+clicked. */
   onOpenLink(slotId: string, target: LinkTarget): void
   /** The status-bar toggle at the tab strip's right end (and Ctrl+Shift+H): show or hide the pane's header. */
@@ -472,6 +474,7 @@ export class TerminalPanel implements IContentRenderer {
     // The three pinned actions are the action bar of the status bar (the pane's folder and profile rows, as pins).
     const bar = createActionBar({
       entries: () => this.barEntries(),
+      tabRows: () => (this.slotId ? this.host.tabEntries(this.slotId) : []),
       label: 'Ações da barra de status',
       surface: { id: 'panel-status', label: 'Barra de status do painel' },
       moreLabel: 'Mais ações do painel',

@@ -32,7 +32,9 @@ export interface BoardHost {
   copyLink(board: string): void
   menu(x: number, y: number, rows: readonly ContextMenuRow[], opener?: HTMLElement): void
   /** The header's action bar (the base's: its pins and its ⋯). */
-  bar(o: { entries(): ContextMenuEntry[]; label: string }): ActionBar
+  bar(o: { entries(): ContextMenuEntry[]; label: string; tabRows?(): readonly ContextMenuEntry[] }): ActionBar
+  /** The tab menu of the board's guide (`ui.panes.tabMenuEntries`): the header's bar and its ⋯ list it after their own rows. */
+  tabRows?(paneId: string): ContextMenuEntry[]
   pick<T>(spec: PickSpec<T>): Promise<T | undefined>
   /** The agents of the window, by slot id. */
   agents(): readonly { slot: string; name: string }[]
@@ -104,6 +106,7 @@ export class BoardPane {
   private readonly feed: BoardFeed
   private readonly subs: IDisposable[] = []
   private api: GroupPanelPartInitParameters['api'] | undefined
+  private headBar: ActionBar | undefined
   private disposed = false
   // the parts
   private readonly nameBox = el('h2', 'bd-title')
@@ -154,7 +157,11 @@ export class BoardPane {
     this.boardId = boardId
     this.feed = new BoardFeed({ id: boardId, client: host.client, record: () => host.client.board(boardId), wide: () => this.view() !== 'kanban', change: (c) => { this.draw(c) } })
     this.element.tabIndex = -1
-    const bar = host.bar({ label: 'Ações do quadro', entries: () => this.menuRows().filter((r): r is ContextMenuEntry => typeof r === 'string' || 'run' in r) })
+    const bar = host.bar({
+      label: 'Ações do quadro', entries: () => this.menuRows().filter((r): r is ContextMenuEntry => typeof r === 'string' || 'run' in r),
+      tabRows: () => (this.api ? host.tabRows?.(this.api.id) ?? [] : []),
+    })
+    this.headBar = bar
     this.subs.push({ dispose: () => { bar.dispose() } })
     const top = el('div', 'bd-h1')
     this.flip.setAttribute('role', 'group')
@@ -201,6 +208,8 @@ export class BoardPane {
 
   init(p: GroupPanelPartInitParameters): void {
     this.api = p.api
+    // The bar was drawn before the guide was known: now it reads the guide's tab menu too.
+    this.headBar?.changed()
     const client = this.host.client
     this.subs.push(client.onBoard(this.boardId, (b) => { this.recordChanged(b) }))
     this.subs.push(client.onIssue(this.boardId, (e) => { this.feed.heard(e) }))

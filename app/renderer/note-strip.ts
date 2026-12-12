@@ -7,6 +7,7 @@
 // The strip only draws: the panel tells it the file, the language, the modes and the counters, and it calls back on a
 // click. Every button gives the keyboard back to the editor after it acts.
 import { createActionBar, type ActionBar } from './action-bar.ts'
+import { barMenuRows } from './bar-menu-rows.ts'
 import type { ContextMenuEntry, ContextMenuItem, ContextMenuRow } from './ext-api.ts'
 import { setIcon, type IconName } from './icons.ts'
 import { el } from './note-box.ts'
@@ -27,8 +28,10 @@ export interface NoteStripHost {
   toggleOutline(): void
   /** The keyboard goes back to the editor (after any click in the strip). */
   focusEditor(): void
-  /** The "⋮" of the strip's action bar: `own` (the bar's rows) then the pane's menu, or the `rows` of a pinned group; on the bar's surface, without the strip of pins. */
-  openBarMenu(x: number, y: number, opener: HTMLElement, own: ContextMenuEntry[], rows?: ContextMenuRow[]): void
+  /** The "⋮" of the strip's action bar: `all` (the bar's rows, then the pane's menu: barMenuRows), or the `rows` of a pinned group; on the bar's surface, without the strip of pins. */
+  openBarMenu(x: number, y: number, opener: HTMLElement, all: ContextMenuEntry[], rows?: ContextMenuRow[]): void
+  /** The rows of the pane's tab menu (the extension's `ui.panes.tabMenuEntries`): the bar and its "⋮" list them after their own. */
+  tabEntries(): ContextMenuEntry[]
   /** The tab's preferences as the "Nesta guia" box reads them: the one source the menu's rows and their pins read too. */
   prefsState(): NotePrefsState
   /** A preference's row moved (in the menu, or its pin in the bar): this tab's own value of `id`. */
@@ -113,17 +116,22 @@ export class NoteStrip {
     this.seg.setAttribute('role', 'group')
     this.seg.setAttribute('aria-label', 'Modo do editor')
     this.bar = createActionBar({
-      entries: () => this.barEntries(),
+      entries: () => this.menuRows(),
       label: 'Ações da nota',
       surface: { id: NOTE_STRIP_SURFACE, label: 'Faixa da nota' },
       moreLabel: 'Mais ações da nota',
       actions: { 'note.strip-toc': 'toc', 'note.strip-language': 'language', 'note.strip-prefs': 'prefs' },
-      openMenu: (x, y, opener, rows) => host.openBarMenu(x, y, opener, this.barEntries(), rows),
+      openMenu: (x, y, opener, rows) => host.openBarMenu(x, y, opener, this.menuRows(), rows),
     })
     this.root.append(this.kind, this.name, this.folder, spacer, this.counters, this.sep, this.seg, this.bar.element)
     this.foot = el('div', 'ns-foot')
     this.foot.hidden = true
     this.renderCounts()
+  }
+
+  /** The bar's rows and its "⋮"'s, one list: any row pinned in the menu is a button of the bar (bar-menu-rows.ts). */
+  private menuRows(): ContextMenuEntry[] {
+    return barMenuRows(this.barEntries(), this.host.tabEntries())
   }
 
   /** The strip's actions as menu rows: the bar shows their pins. Each gives the keyboard back to the editor, then acts. */
@@ -195,6 +203,11 @@ export class NoteStrip {
     if (prefs) { prefs.classList.toggle('differs', this.prefsDiffers); prefs.dataset.differs = String(this.prefsDiffers) }
     const lang = at('language')
     if (lang) lang.dataset.language = this.languageId
+  }
+
+  /** The pane's tab menu may list other rows now (the pane was placed): the bar reads its rows again, now or when next seen. */
+  paneChanged(): void {
+    if (!this.disposed) this.bar.changed()
   }
 
   /** Shown only over a note that has an editor (not over the cards of a missing or unreadable file). */
