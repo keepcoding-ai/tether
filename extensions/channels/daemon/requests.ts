@@ -23,7 +23,7 @@ import { TO_PERSON, type Channels, type Outcome } from './fanout.ts'
 import { onlyRemoteUploads, parseSources } from './files.ts'
 import { allMarks, pendingOf } from './marks.ts'
 import { PAGE } from './store.ts'
-import { ROUND_PAGE_MAX, ROUND_STATES, type RoundFilter } from '../broadcast.ts'
+import { ROUND_FILTERS, ROUND_PAGE_MAX, type RoundFilter } from '../broadcast.ts'
 import { membersPage, pageArgsOf, type MemberFacts } from './members-page.ts'
 import { paneStateOf } from '../../../app/shared/pane-state.ts'
 
@@ -406,7 +406,7 @@ export function registerChannelRequests(
       const seq = int(a, 'seq')
       if (seq === undefined) throw refuse('bad-request', 'o argumento seq é um inteiro')
       const state = a.state
-      if (state !== undefined && (typeof state !== 'string' || ![...ROUND_STATES, 'not-replied'].includes(state))) throw refuse('bad-request', 'o argumento state é um estado da rodada ou not-replied')
+      if (state !== undefined && (typeof state !== 'string' || !(ROUND_FILTERS as readonly string[]).includes(state))) throw refuse('bad-request', 'o argumento state é um estado da rodada (ou waking, back, not-replied)')
       const limit = int(a, 'limit')
       if (limit !== undefined && (limit < 1 || limit > ROUND_PAGE_MAX)) throw refuse('bad-request', `o argumento limit vai de 1 a ${ROUND_PAGE_MAX}`)
       if (a.cursor !== undefined && typeof a.cursor !== 'string') throw refuse('bad-request', 'o argumento cursor é um texto')

@@ -46,14 +46,20 @@
 // thinking, its reply or vote -> replied), with counters moved one step at a time. Only open rounds are in memory; they live in
 // files of their own, written by ONE timer for the whole tether, and close by their deadline (the polls' one clock) or by the
 // owner. A target replies only to an open round that asked it, and its reply goes to the owner alone; in the open mode each target
-// gets the others' replies in ONE summary when the round closes. A target whose process does not run stays `queued`
-// (`reachLater`, where the waves of the next step plug in).
+// gets the others' replies in ONE summary when the round closes. A target whose process does not run stays `queued`.
+// The waves (`reachLater`): a suspended or hibernated target is woken to get its line, the live ones first (at once), then
+// each round's suspended (wave 2), then its hibernated (wave 3). Event-driven, no timer per agent: at most WAKE_CAP targets of
+// the whole tether are woken and not back at once, the next one starts when one goes back. Waking is the core's `slots.start`;
+// when the slot runs (`spawned`) the ORIGINAL lines of its open rounds go (never a notice); on its busy -> idle edge after them
+// it goes back as it was (`slots.sleep`, the core's stop with the intent, no app), and the round records `prev`, `woke` and
+// `wake` (`waking`, `back`). A round that closes puts back an idle woken target and drops one still waiting. The person's pane
+// (`with-user`) is not woken: it waits with that reason. `waking` is on disk, so a restart puts those back.
 import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
 import { DisposableStore, toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { DeliveryMessage, DeliveryReceipt, TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { DeskMapDesk, DeskMapPane, SlotState } from '../../../src/daemon/protocol.ts'
-import { newRound, parseTarget, repliedOf, resolveTarget, roundPage, ROUND_TIMEOUT_DEFAULT_MS, type AgentFacts, type Round, type RoundClosedBy, type RoundCounts, type RoundFilter, type RoundPage } from '../broadcast.ts'
-import { createRoundBook } from './rounds.ts'
+import { newRound, parseTarget, repliedOf, resolveTarget, roundPage, ROUND_TIMEOUT_DEFAULT_MS, type AgentFacts, type Round, type RoundClosedBy, type RoundMember, type RoundCounts, type RoundFilter, type RoundPage } from '../broadcast.ts'
+import { createRoundBook, type WavePatch } from './rounds.ts'
 import {
   agentOwnerOf, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
   nextPollDeadline, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
@@ -79,6 +85,9 @@ import {
 export const TO_PERSON = { to: 'person' } as const
 
 export type ChannelsApi = Pick<TetherDaemon, 'slots' | 'delivery' | 'attention' | 'events' | 'settings' | 'log'> & Partial<Pick<TetherDaemon, 'desks'>>
+
+/** At most this many broadcast targets of the whole tether woken by the waves and not put back to sleep yet. */
+export const WAKE_CAP = 8
 
 /** The moderator's name setting. */
 export const MODERATOR_NAME_KEY = 'extensions.channels.moderatorName'
@@ -852,6 +861,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   own.add(api.slots.onState((s) => {
     const w = turns.get(s.slotId)
     if (w) observe(s, w)
+    followWoken(s)
     // A turn that started after a round's message reached the target: it is thinking (its open rounds, from the reverse index).
     if (s.turn === 'busy' && s.busySince) {
       const since = Date.parse(s.busySince)
@@ -873,12 +883,199 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   /** The deliveries of a round still in the core's queue: receipt -> the round and the target (bounded by the open rounds' targets). */
   const roundReceipts = new Map<string, { id: ChannelId; seq: number; agent: AgentId }>()
 
+  // ---- the waves (see the header): the sleeping targets woken a few at a time, each put back as it was ----
+  type Prev = 'suspended' | 'asleep'
+  /** The rounds waiting to wake targets, in the order they asked: each one's suspended (wave 2) before its hibernated (wave 3). */
+  const waves = new Map<string, Record<Prev, AgentId[]>>()
+  /** The targets in some wave, with how they slept: one wake per agent, however many rounds wait for it. */
+  const sleepers = new Map<AgentId, Prev>()
+  /** Targets whose turn came while the person held the pane: not woken, tried again at the next pump. */
+  const heldBack = new Map<AgentId, Prev>()
+  /** Woken and not back (at most WAKE_CAP): `delivered` once its rounds' lines went, `busy` once a turn started after them. */
+  const woken = new Map<AgentId, { prev: Prev; delivered: boolean; busy: boolean; live: boolean }>()
+  let pumpArmed = false
+
+  /** How the target sleeps now (the slot's intent, else the desk map), or undefined when it runs or just stopped. */
+  function sleepOf(agent: AgentId): Prev | undefined {
+    const s = slotOf(agent)
+    if (!s || slotIsLive(s)) return undefined
+    const d = api.desks?.deskOf(agent)
+    const p = d?.panes.find((x) => x.id === agent)
+    if (s.want === 'asleep' || d?.asleep === true || p?.asleep === true) return 'asleep'
+    if (s.want === 'suspended' || p?.suspended === true) return 'suspended'
+    return undefined
+  }
+  /** The open rounds that still owe `agent` their line (it never got it). */
+  const owedRounds = (agent: AgentId): Array<{ id: ChannelId; round: Round }> =>
+    book.ofAgent(agent).filter((r) => r.round.members[agent]!.state === 'queued')
+  /** Writes `patch` on `agent` in each of its open rounds that `pick` chooses. */
+  function markRounds(agent: AgentId, patch: WavePatch, pick: (m: RoundMember) => boolean): void {
+    for (const { id, round } of book.ofAgent(agent)) if (pick(round.members[agent]!)) book.mark(id, round.seq, agent, patch)
+  }
+
   /**
-   * THE SEAM OF THE WAVES: a target of the round `seq` whose process does not run now. It stays `queued` in the round and nothing
-   * is remembered for it (no return notice, no gap). The next step wakes it here, in waves (the live ones first, then the
-   * suspended, then the hibernated the owner included), delivers the round's line and puts it back as it was.
+   * THE SEAM OF THE WAVES: a target of the round `seq` whose process does not run now. A suspended or hibernated one joins the
+   * round's wave (its `prev` on the round); one that only stopped stays `queued` until it runs again. Nothing is remembered for
+   * it (no return notice, no gap). A line that is no round (an open round's summary) waits for nothing.
    */
-  function reachLater(_ch: Channel, _seq: number, _agent: AgentId): void {}
+  function reachLater(ch: Channel, seq: number, agent: AgentId): void {
+    if (disposed) return
+    const round = book.get(ch.id, seq)
+    if (!round || !Object.hasOwn(round.members, agent) || woken.has(agent)) return
+    const prev = round.members[agent]!.prev ?? sleepOf(agent)
+    if (!prev) return
+    if (round.members[agent]!.prev !== prev) book.mark(ch.id, seq, agent, { prev })
+    if (sleepers.has(agent) || heldBack.has(agent)) return
+    const key = `${ch.id} ${seq}`
+    let wave = waves.get(key)
+    if (!wave) waves.set(key, (wave = { suspended: [], asleep: [] }))
+    wave[prev].push(agent)
+    sleepers.set(agent, prev)
+    schedulePump()
+  }
+
+  /** One pump per tick: every target a round's fan-out queued is in its wave before the first one is woken. */
+  function schedulePump(): void {
+    if (pumpArmed || disposed) return
+    pumpArmed = true
+    queueMicrotask(() => { pumpArmed = false; pump() })
+  }
+  /** The next sleeper in wave order, out of its wave. */
+  function nextSleeper(): AgentId | undefined {
+    for (const [key, wave] of waves) {
+      for (const list of [wave.suspended, wave.asleep]) {
+        while (list.length) {
+          const agent = list.shift()!
+          if (sleepers.has(agent)) return agent
+        }
+      }
+      waves.delete(key)
+    }
+    return undefined
+  }
+  /**
+   * Wakes sleepers while fewer than WAKE_CAP are woken and not back: the held ones first (their turn came already). The `woke`
+   * marks of the whole batch go to disk in ONE write before any of them starts.
+   */
+  function pump(): void {
+    if (disposed) return
+    const batch: AgentId[] = []
+    for (const [agent, prev] of [...heldBack]) {
+      if (woken.size >= WAKE_CAP) break
+      if (!owedRounds(agent).length || !sleepOf(agent)) { heldBack.delete(agent); continue }
+      if (!api.slots.userFree(agent)) continue
+      heldBack.delete(agent)
+      if (wake(agent, prev)) batch.push(agent)
+    }
+    while (woken.size < WAKE_CAP) {
+      const agent = nextSleeper()
+      if (agent === undefined) break
+      const prev = sleepers.get(agent)!
+      sleepers.delete(agent)
+      if (wake(agent, prev)) batch.push(agent)
+    }
+    if (!batch.length) return
+    void book.flush().then(() => Promise.all(batch.map((agent) => api.slots.start(agent).catch((e: unknown) => {
+      api.log(`canais: acordar ${agent} para o broadcast falhou: ${(e as Error).message}`)
+      putBack(agent)
+    }))))
+  }
+  /** Takes the target into the woken (its rounds marked `waking`); whether it is to be started. */
+  function wake(agent: AgentId, prev: Prev): boolean {
+    if (!owedRounds(agent).length || !sleepOf(agent)) return false // it came back on its own, or nothing is owed any more
+    if (!api.slots.userFree(agent)) {
+      heldBack.set(agent, prev)
+      markRounds(agent, { why: 'with-user' }, (m) => m.state === 'queued')
+      return false
+    }
+    woken.set(agent, { prev, delivered: false, busy: false, live: false })
+    markRounds(agent, { prev, woke: true, wake: 'waking', why: undefined }, (m) => m.state === 'queued')
+    return true
+  }
+  /** The woken target goes back to sleep as it was (`slots.sleep`, no app); its rounds say `back`; the next sleeper is woken. */
+  function putBack(agent: AgentId): void {
+    const w = woken.get(agent)
+    if (!w) return
+    woken.delete(agent)
+    markRounds(agent, { wake: 'back' }, (m) => m.wake === 'waking')
+    void api.slots.sleep(agent, w.prev).catch((e: unknown) => {
+      // Refused (the person took the pane, or marked it "Não suspender"): it stays awake, and its rounds say so.
+      api.log(`canais: devolver ${agent} ao sono (${w.prev}) recusado: ${(e as Error).message}`)
+      markRounds(agent, { wake: undefined }, (m) => m.wake === 'back')
+    })
+    schedulePump()
+  }
+  /**
+   * The target runs again (`spawned`): the ORIGINAL lines of its open rounds that never reached it go now (the owner's message, a
+   * poll's request), never a notice. Out of any wave; a woken one with nothing left goes back at once.
+   */
+  async function reachReturned(agent: AgentId): Promise<void> {
+    sleepers.delete(agent)
+    heldBack.delete(agent)
+    const w = woken.get(agent)
+    const owed = owedRounds(agent)
+    if (w) { w.delivered = true; w.live = true }
+    if (!owed.length) { if (w) putBack(agent); return }
+    await Promise.all(owed.map(({ id, round }) => lane(id, async () => {
+      const c = store.get(id)
+      if (!c || !book.get(id, round.seq)) return
+      if (round.kind === 'poll') {
+        const p = openPolls(c).find((x) => x.seq === round.seq)
+        if (p) await ask(c, p, [agent])
+        return
+      }
+      const [l] = await store.peek(id, round.seq, round.seq)
+      if (l?.seq === round.seq) await castTo(c, l, agent)
+    })))
+  }
+  /** A state of a woken target: back to sleep on the busy -> idle edge after its lines; a start that died gives the slot back. */
+  function followWoken(s: SlotState): void {
+    const w = woken.get(s.slotId)
+    if (!w) return
+    if (slotIsLive(s)) {
+      w.live = true
+      if (!w.delivered) return
+      if (s.turn === 'busy') w.busy = true
+      else if (w.busy) putBack(s.slotId)
+      return
+    }
+    // It was up and stopped (an error, an exit, the person): the waves let it go and give it its intent back.
+    if (w.live) putBack(s.slotId)
+  }
+  /**
+   * The round closes: a woken target that is idle and owed nothing else goes back now (a busy one at its idle edge); a target
+   * still waiting for its wave and owed nothing else leaves the wave. Before the round is written, so it is written `back`.
+   */
+  function wavesAtClose(id: ChannelId, round: Round): void {
+    waves.delete(`${id} ${round.seq}`)
+    for (const agent of Object.keys(round.members)) {
+      const others = owedRounds(agent).some((r) => !(r.id === id && r.round.seq === round.seq))
+      if (others) continue
+      sleepers.delete(agent)
+      heldBack.delete(agent)
+      const w = woken.get(agent)
+      const s = slotOf(agent)
+      if (w && w.live && s?.turn !== 'busy') putBack(agent)
+    }
+  }
+  /**
+   * After a restart: a target woken and not back (`waking` on disk) goes back to sleep; a sleeper still owed its line joins
+   * its round's wave again.
+   */
+  function resumeWaves(): void {
+    for (const c of store.channels()) {
+      if (!isBroadcast(c)) continue
+      for (const round of book.openOf(c.id)) {
+        for (const [agent, m] of Object.entries(round.members)) {
+          if (m.woke && m.wake === 'waking' && m.prev) {
+            if (woken.has(agent)) continue
+            woken.set(agent, { prev: m.prev, delivered: true, busy: false, live: true })
+            putBack(agent)
+          } else if (m.state === 'queued' && !m.woke && isAway(agent)) reachLater(c, round.seq, agent)
+        }
+      }
+    }
+  }
 
   /** A target's delivery: queued, it waits for `onDidDeliver`; handed to the pane, the round moves now. */
   function roundReceipt(id: ChannelId, seq: number, agent: AgentId, r: DeliveryReceipt): void {
@@ -956,6 +1153,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
    * nobody); in the open mode, each target gets the others' replies in ONE summary (one line in the record). Inside the lane.
    */
   async function closeRound(ch: Channel, seq: number, by: RoundClosedBy): Promise<Round | undefined> {
+    const open = book.get(ch.id, seq)
+    if (open) wavesAtClose(ch.id, open)
     const round = await book.close(ch.id, seq, by)
     if (!round) return undefined
     for (const [receipt, c] of roundReceipts) if (c.id === ch.id && c.seq === seq) { roundReceipts.delete(receipt); if (round.kind === 'message') api.delivery.cancel(receipt) }
@@ -2048,6 +2247,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     },
 
     async spawned(agent) {
+      // A broadcast's target: the lines of its open rounds that never reached it (woken by the waves, or back on its own).
+      await reachReturned(agent)
       // What it was owed on return (the notice with the gap, the results of its polls) goes first.
       await Promise.all(store.channelsOf(agent).filter((c) => c.members[agent]?.owed)
         .map((c) => lane(c.id, async () => { await deliverOwed(c, agent) })))
@@ -2094,6 +2295,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       // A round moved and not written yet is lost with the process (at most ROUND_FLUSH_MS of moves); open and close were written.
       book.dispose()
       roundReceipts.clear()
+      waves.clear()
+      sleepers.clear()
+      heldBack.clear()
+      woken.clear()
       own.dispose()
       pending.clear()
       byReceipt.clear()
@@ -2105,7 +2310,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   // A deadline that passed while the tether was down rings at once.
   arm()
   // The broadcasts' open rounds come back from their files; their deadlines join the one clock.
-  void book.restore(store.channels().filter(isBroadcast).map((c) => c.id)).then(arm)
+  void book.restore(store.channels().filter(isBroadcast).map((c) => c.id)).then(() => { arm(); resumeWaves() })
     .catch((e: unknown) => api.log(`canais: rodadas na volta: ${(e as Error).message}`))
   // A called that runs and was never asked (it came back while the tether was down) is asked now; `asked` keeps the others.
   void Promise.all(store.channels().filter((c) => openPolls(c).length).map((c) => lane(c.id, async () => {

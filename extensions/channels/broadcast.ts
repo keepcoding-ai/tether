@@ -21,6 +21,14 @@ export type RoundState = 'queued' | 'delivered' | 'read' | 'thinking' | 'replied
 export const ROUND_STATES: readonly RoundState[] = ['queued', 'delivered', 'read', 'thinking', 'replied']
 const rank = (s: RoundState): number => ROUND_STATES.indexOf(s)
 
+/**
+ * The waves of a target whose process did not run when the round opened (it was suspended or hibernated): `waking` (the tether
+ * started it to deliver the round's line and has not put it back yet) and `back` (put back to sleep as it was, "voltou a
+ * dormir"). Beside the delivery state, never instead of it: a target may be `back` and `replied`.
+ */
+export type RoundWake = 'waking' | 'back'
+export const ROUND_WAKE_STATES: readonly RoundWake[] = ['waking', 'back']
+
 export type RoundClosedBy = 'timeout' | 'owner' | 'poll' | 'channel-closed'
 
 export interface RoundMember {
@@ -30,6 +38,14 @@ export interface RoundMember {
   at?: string
   /** The seqs of its replies (at most ROUND_REPLIES_KEPT, the first ones). */
   replies?: number[]
+  /** How it slept when the round found it: the state the waves put it back in. Absent: it ran. */
+  prev?: 'suspended' | 'asleep'
+  /** The tether woke it for this round (only a target with `prev`). */
+  woke?: true
+  /** Where the waves stand with it (RoundWake). `waking` on disk is what a restart puts back. */
+  wake?: RoundWake
+  /** Why it still waits for its wave: `with-user` (the person holds the pane; it is not woken). */
+  why?: 'with-user'
 }
 
 /** How many targets reached each level or passed it (`delivered` counts the ones read too, and so on): moved one step at a time, never recounted. */
@@ -82,7 +98,9 @@ export function noteReply(round: Round, agent: AgentId, seq: number): void {
 }
 
 /** `not-replied`: every target that did not reply (the inverted view). */
-export type RoundFilter = RoundState | 'not-replied'
+export type RoundFilter = RoundState | RoundWake | 'not-replied'
+/** Every value of RoundFilter. */
+export const ROUND_FILTERS: readonly RoundFilter[] = [...ROUND_STATES, ...ROUND_WAKE_STATES, 'not-replied']
 
 export interface RoundPage { items: Array<{ id: AgentId } & RoundMember>; next?: string; total: number }
 
@@ -92,7 +110,8 @@ export interface RoundPage { items: Array<{ id: AgentId } & RoundMember>; next?:
  */
 export function roundPage(round: Round, opts: { state?: RoundFilter; cursor?: string; limit?: number } = {}): RoundPage {
   const limit = Math.min(Math.max(1, opts.limit ?? ROUND_PAGE), ROUND_PAGE_MAX)
-  const passes = (m: RoundMember): boolean => opts.state === undefined || (opts.state === 'not-replied' ? m.state !== 'replied' : m.state === opts.state)
+  const passes = (m: RoundMember): boolean => opts.state === undefined
+    || (opts.state === 'not-replied' ? m.state !== 'replied' : opts.state === 'waking' || opts.state === 'back' ? m.wake === opts.state : m.state === opts.state)
   const items: RoundPage['items'] = []
   let total = 0
   let next: string | undefined

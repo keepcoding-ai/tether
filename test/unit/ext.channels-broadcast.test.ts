@@ -133,7 +133,8 @@ describe('broadcast: the fan-out over the real store', () => {
     const none = { dispose: () => {} }
     api = {
       slots: {
-        get: (s: string) => SLOTS[s], list: () => Object.values(SLOTS), userTypedAt: () => undefined,
+        get: (s: string) => SLOTS[s], list: () => Object.values(SLOTS), userTypedAt: () => undefined, userFree: () => true,
+        start: async (s: string) => SLOTS[s], sleep: async (s: string) => SLOTS[s],
         onState: (l: (s: SlotState) => void) => { stateListener = l; return none },
       },
       desks: { map: () => DESKS, deskOf: (p: string) => DESKS.desks.find((d) => d.panes.some((x) => x.id === p)) },

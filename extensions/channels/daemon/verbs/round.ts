@@ -1,14 +1,14 @@
 // `channels round`: a round of a broadcast I own (an owner's message or poll): how many targets it reached, read, are thinking and
 // replied (n/m), and a page of the targets with their mechanical state; `state` filters it (`not-replied`: who is still missing),
 // `cursor` goes on from the page before, `close` closes the round first. The replies themselves are lines of the channel (`read`).
-import { ROUND_PAGE_MAX, ROUND_STATES, type RoundFilter } from '../../broadcast.ts'
+import { ROUND_FILTERS, ROUND_PAGE_MAX, type RoundFilter } from '../../broadcast.ts'
 import { CANAL_PROP, ok, optFlag, optInt, optString, refOf, refuse, resolveChannel, settle, wantString, type VerbDef } from './common.ts'
 
-const FILTERS: readonly string[] = [...ROUND_STATES, 'not-replied']
+const FILTERS: readonly string[] = ROUND_FILTERS
 
 export const roundVerb: VerbDef = {
   name: 'round',
-  description: 'In a broadcast you own: the round of your message or poll `seq`. Returns the counters (`targets`, `delivered`, `read`, `thinking`, `replied`: each counts who reached that state or passed it) and a page of the targets with their state (`queued`, `delivered`, `read`, `thinking`, `replied`). `state` filters the page (`not-replied`: who is still missing); `cursor` is the `next` of the page before; `limit` up to 200 (default 50). `close: true` closes the round first (an open round closes by itself 10 min after it opened).',
+  description: 'In a broadcast you own: the round of your message or poll `seq`. Returns the counters (`targets`, `delivered`, `read`, `thinking`, `replied`: each counts who reached that state or passed it) and a page of the targets with their state (`queued`, `delivered`, `read`, `thinking`, `replied`); a target the tether woke for it (it was suspended or hibernated) also shows `prev` and `wake` (`waking`, or `back` once put back to sleep as it was). `state` filters the page (`not-replied`: who is still missing; `waking`, `back`: the woken ones); `cursor` is the `next` of the page before; `limit` up to 200 (default 50). `close: true` closes the round first (an open round closes by itself 10 min after it opened).',
   help: 'Mostra a rodada de um broadcast (--state not-replied, --cursor ID, --limit N, --close).',
   input: {
     type: 'object',
@@ -34,7 +34,7 @@ export const roundVerb: VerbDef = {
     const r = done.round
     const c = r.counts
     const head = `Rodada !${ch.name}#${seq} ${done.open ? `aberta (fecha ${r.closesAt})` : `fechada (${r.closed?.by})`}: ${c.replied}/${c.targets} responderam, ${c.read} leram, ${c.delivered} receberam.`
-    const rows = done.page.items.map((m) => `${m.name} (${m.id}): ${m.state}`).join('\n')
+    const rows = done.page.items.map((m) => `${m.name} (${m.id}): ${m.state}${m.wake === 'back' ? ', voltou a dormir' : m.wake === 'waking' ? ', acordada pelo tether' : ''}${m.why === 'with-user' ? ', com a pessoa (não acordada)' : ''}`).join('\n')
     return ok(`${head}${rows ? `\n${rows}` : ''}${done.page.next ? `\n(mais: cursor ${done.page.next})` : ''}`, {
       channel: refOf(ch), seq, open: done.open, kind: r.kind, mode: r.mode, ...(r.quick ? { quick: true } : {}), closesAt: r.closesAt,
       ...(r.closed ? { closed: r.closed } : {}), counts: c, items: done.page.items, total: done.page.total, ...(done.page.next ? { next: done.page.next } : {}),

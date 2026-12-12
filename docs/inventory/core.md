@@ -162,6 +162,7 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 - **Ronda:** o cutucão periódico de um agente ocioso. `ui.agents.setRonda/offRonda`; CLI `tether patrol`. Onde: `app/renderer/ronda-rules.ts`, `src/cli/ronda.ts`.
 - **Hibernar:** a guia ou a mesa dorme de propósito e só volta com "acordar". `ui.panes.hibernate`, `ui.desks.hibernate/wake`.
 - **Suspender:** o app para o processo de um agente ocioso e o retoma sozinho quando algo o usa. `ui.panes.suspend`. Onde: `app/renderer/suspend.ts`, `app/shared/suspend-settings.ts`, `src/daemon/door/suspend.ts`.
+- **Pôr para dormir sem o app:** `daemon.slots.sleep(slotId, 'asleep' | 'suspended')` para o slot gravando a intenção (`want`) antes de matar o processo, o mesmo `stop` da hibernação e da suspensão do app, e funciona com o app fechado; o app aberto segue a intenção no layout (`app/renderer/slot-want.ts`). Recusa `with-user` (a pessoa está digitando na guia), `not-agent` (terminal) e `no-suspend` (suspender guia marcada "Não suspender"; hibernar segue permitido). O par é `daemon.slots.start`. Onde: `src/daemon/door/slots.ts`, `src/daemon/server.ts` (`stopById`).
 
 ## 21. Sessões fechadas e reabrir
 

@@ -5,7 +5,7 @@
 // the dirty rounds (and the open lists that changed) and tells the person's clients, never a write or a timer per member.
 // Opening and closing write at once (a restart never loses that a round is open, nor reopens a closed one).
 import type { AgentId, ChannelId } from '../rules.ts'
-import { advance, noteReply, type Round, type RoundClosedBy, type RoundState } from '../broadcast.ts'
+import { advance, noteReply, type Round, type RoundClosedBy, type RoundMember, type RoundState } from '../broadcast.ts'
 import type { ChannelStore } from './store.ts'
 import type { PollClock } from './fanout.ts'
 
@@ -27,6 +27,11 @@ export interface RoundBook {
   ofAgent(agent: AgentId): Array<{ id: ChannelId; round: Round }>
   /** Moves `agent` forward in the open round; whether it moved (then the round is dirty). */
   move(id: ChannelId, seq: number, agent: AgentId, to: RoundState, reply?: number): boolean
+  /**
+   * Sets the waves' fields of `agent` in the open round (`undefined` clears one); whether the round has it (then it is dirty).
+   * Not a move: the counters stay.
+   */
+  mark(id: ChannelId, seq: number, agent: AgentId, patch: WavePatch): boolean
   /** Closes the open round: written now, out of memory and of the open list. Undefined when it was not open. */
   close(id: ChannelId, seq: number, by: RoundClosedBy): Promise<Round | undefined>
   /** The nearest deadline among the open rounds of every channel (ms), undefined when none. */
@@ -37,6 +42,9 @@ export interface RoundBook {
   flush(): Promise<void>
   dispose(): void
 }
+
+/** The fields of a round's target the waves write (broadcast.ts RoundMember). */
+export type WavePatch = { [K in 'prev' | 'woke' | 'wake' | 'why']?: RoundMember[K] | undefined }
 
 export function createRoundBook(store: Pick<ChannelStore, 'readRound' | 'writeRound' | 'readOpenRounds' | 'writeOpenRounds'>, opts: {
   clock: PollClock
@@ -130,6 +138,17 @@ export function createRoundBook(store: Pick<ChannelStore, 'readRound' | 'writeRo
         arm()
       }
       return moved
+    },
+
+    mark(id, seq, agent, patch) {
+      const round = rounds.get(id)?.get(seq)
+      const m = round && Object.hasOwn(round.members, agent) ? round.members[agent]! : undefined
+      if (!round || !m) return false
+      const rec = m as unknown as Record<string, unknown>
+      for (const [k, v] of Object.entries(patch)) { if (v === undefined) delete rec[k]; else rec[k] = v }
+      dirty.set(keyOf(id, seq), { id, round })
+      arm()
+      return true
     },
 
     async close(id, seq, by) {
