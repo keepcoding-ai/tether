@@ -5,7 +5,7 @@
 // so three 5 s notices arriving together take 5 s each, one after the other. A question never expires and can always be
 // declined. Pure (no DOM, no clock): the card feeds it the elapsed time and draws what it says.
 
-/** daemon → app: the open items (commit 2 wires it). */
+/** daemon → app: the open items of the agents (src/daemon/ask.ts); also the request a connecting app reads them with. */
 export const ASK_ITEMS_EVENT = 'ask:items'
 /** app → daemon: what became of an item ({@link AskAnswer}). */
 export const ASK_ANSWER_REQUEST = 'ask:answer'
@@ -82,8 +82,11 @@ export interface AskAnswer {
   values?: AskValues
 }
 
-/** The `ask:items` event. */
-export interface AskItemsEvent { items: AskItem[] }
+/** An agent's item as `ask:items` carries it: the agent's slot, not its identity (the app draws that from the slot). */
+export type AskWireItem = Omit<AskItem, 'agent'> & { slotId: string }
+
+/** The `ask:items` event, and the answer of the `ask:items` request the app makes when it connects. */
+export interface AskItemsEvent { items: AskWireItem[] }
 
 // ---------------------------------------------------------------- the carousel
 

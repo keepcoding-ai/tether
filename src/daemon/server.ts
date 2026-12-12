@@ -1351,6 +1351,7 @@ class DaemonImpl implements Daemon {
     if (this.closing) return
     this.closing = true
     perf.stop()
+    try { await this.door.closing?.() } catch (e) { this.log(`door closing: ${(e as Error).message}`) }
     if (this.memoryTimer) clearInterval(this.memoryTimer)
     if (this.memoryKick) clearTimeout(this.memoryKick)
     if (this.sessionsTimer) { clearTimeout(this.sessionsTimer); this.sessionsTimer = undefined }
