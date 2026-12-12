@@ -21,6 +21,7 @@ export const ISSUE_REQUESTS: ReadonlyArray<readonly [ArgsName, Handler]> = [
   ['activity', (c, _by, a) => ops.readActivity(c, readArgs('activity', a))],
   ['set', (c, by, a) => ops.setProperties(c, by, readArgs('set', a))],
   ['channel', (c, by, a) => ops.linkChannel(c, by, readArgs('channel', a))],
+  ['desk', (c, by, a) => ops.linkDesk(c, by, readArgs('desk', a))],
   ['plan', (c, by, a) => ops.addPlan(c, by, readArgs('plan', a))],
   ['item', (c, by, a) => ops.changeItems(c, by, readArgs('item', a))],
   ['ask', (c, by, a) => ops.ask(c, by, readArgs('ask', a))],

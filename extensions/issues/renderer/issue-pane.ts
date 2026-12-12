@@ -8,14 +8,14 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { derivePlan, type PlanView } from '../plan-walk.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
 import type { PickSpec } from '../../../app/renderer/ext-api.ts'
-import { Acts, type ActMenuRow, type ActsChannels, type ActsClient } from './acts.ts'
+import { Acts, type ActMenuRow, type ActsChannels, type ActsClient, type ActsDesks } from './acts.ts'
 import { itemText } from './channel-rules.ts'
 import type { ActivityLine, DocChange, DocRef, DocState, IssuesClient } from './client.ts'
 import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
 import type { PlanFolds } from './plan-rows.ts'
 import type { PlanViewOptions } from './plan-view.ts'
 import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
-import { headerOf, layoutOf, nameOf, propsOf, whenText, type HeaderPart } from './view-rules.ts'
+import { deskWord, headerOf, layoutOf, nameOf, propsOf, whenText, type HeaderPart } from './view-rules.ts'
 
 /** The app's markdown for reading, in a frame (description.ts). */
 export interface MarkdownReader { element: HTMLElement; set(text: string): void; dispose(): void }
@@ -40,6 +40,8 @@ export interface IssueHost {
   channels: ActsChannels
   /** Told when the name or the closed state of this channel changes (the bar's word). */
   onChannel(id: string, listener: () => void): IDisposable
+  /** The desks: the ones an issue can be taken to, the name of one (any desk, system ones too; undefined when it does not exist), and the hearing of their changes. */
+  desks: ActsDesks & { nameOf(id: string): string | undefined; onDidChange(listener: () => void): IDisposable }
   /** The agents the person can name as owner or receiver. */
   agents(): readonly { id: string; name: string; kind: string }[]
   /** A passing notice. */
@@ -100,6 +102,10 @@ export class IssuePane {
   /** The channel whose change the header hears, and the listening. */
   private watched: string | undefined
   private watching: IDisposable | undefined
+  /** The desk the header's word stands for, and the hearing of the desks (only while the issue is in one). */
+  private deskWatched: string | undefined
+  private deskWord = ''
+  private deskWatching: IDisposable | undefined
   /** The channel changed its name or closed while the tab was out of sight: the header is redone on show. */
   private headDirty = false
   /** The "Discutir" balloon (made when first needed) and what it stands for now (`''`: the issue itself). */
@@ -169,6 +175,7 @@ export class IssuePane {
       doc: () => this.ref?.state().doc,
       menu: (x, y, rows) => { this.host.menu(x, y, rows) },
       channels: this.host.channels,
+      desks: this.host.desks,
       pick: (spec) => this.host.pick(spec),
       agents: () => this.host.agents(),
       copyLink: (item) => { this.host.copyLink(this.issueId, item) },
@@ -228,6 +235,7 @@ export class IssuePane {
     this.disposed = true
     for (const s of this.subs) s.dispose()
     this.watching?.dispose()
+    this.deskWatching?.dispose()
     this.balloon?.remove()
     this.ref?.dispose()
     this.sections?.dispose()
@@ -351,7 +359,7 @@ export class IssuePane {
     if (!head.hasDescription && this.descOpen) { this.descOpen = false; this.desc.hidden = true; this.sign.setAttribute('aria-expanded', 'false') }
     const now = this.host.now()
     const bar: HTMLElement[] = []
-    const props = propsOf(s, (id) => this.host.channels.list().find((c) => c.id === id))
+    const props = propsOf(s, (id) => this.host.channels.list().find((c) => c.id === id), (id) => this.host.desks.nameOf(id))
     for (const p of props) {
       if (p.key === 'state' && p.value.kind === 'state') {
         const e = make('span', 'is-pr is-state', p.value.word)
@@ -363,7 +371,12 @@ export class IssuePane {
         const toName = to?.value.kind === 'agent' ? to.value.name : ''
         bar.push(make('span', 'is-pr is-who', `${p.value.name} → ${toName}`))
       } else if (p.key === 'to' && p.value.kind === 'agent' && !s.owner) bar.push(make('span', 'is-pr is-who', `para ${p.value.name}`))
-      else if (p.key === 'channel' && p.value.kind === 'channel') {
+      else if (p.key === 'desk' && p.value.kind === 'desk') {
+        const e = make('span', 'is-pr is-desk', p.value.word)
+        e.title = p.tip ?? ''
+        this.deskWord = p.value.word
+        bar.push(e)
+      } else if (p.key === 'channel' && p.value.kind === 'channel') {
         const e = make('span', 'is-pr is-chan', p.value.word)
         e.title = p.tip ?? ''
         bar.push(e)
@@ -379,6 +392,22 @@ export class IssuePane {
     this.paintStrip(head.strip)
     this.head.classList.toggle('light', head.light)
     this.watchChannel(s.channel)
+    this.watchDesk(s.desk)
+  }
+
+  /** Hears the desks only while the issue is in one: a rename or a removal changes the bar's word, and only then is the header redone. */
+  private watchDesk(id: string | undefined): void {
+    if (id === this.deskWatched) return
+    this.deskWatching?.dispose()
+    this.deskWatching = undefined
+    this.deskWatched = id
+    if (id === undefined || this.disposed) return
+    this.deskWatching = this.host.desks.onDidChange(() => {
+      if (this.disposed || deskWord(id, this.host.desks.nameOf(id)) === this.deskWord) return
+      this.headDirty = true
+      if (!this.visible) { this.stale = true; return }
+      this.flush()
+    })
   }
 
   /** Hears the issue's channel only while the issue is tied to one (its name and closing are in the bar). */

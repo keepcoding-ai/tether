@@ -58,7 +58,7 @@ export class IssueRequestError extends Error {
 const WHAT: Record<string, string> = {
   list: 'ler a lista de issues', read: 'ler a issue', create: 'abrir a issue', set: 'mudar a issue', item: 'mudar o item', ask: 'perguntar',
   resolve: 'resolver a pergunta', approve: 'aprovar', return: 'devolver', close: 'fechar a issue', reopen: 'reabrir a issue', link: 'copiar o link',
-  activity: 'ler o histórico', channel: 'ligar a issue ao canal',
+  activity: 'ler o histórico', channel: 'ligar a issue ao canal', desk: 'levar a issue para uma mesa',
 }
 
 /** The daemon's refusal already names cause, data and what to do; the client adds what was being done and to which issue. */
@@ -366,6 +366,8 @@ export class IssuesClient {
   rename(issue: string, title: string): Promise<ActResult> { return this.set(issue, { title }) }
   /** Ties the issue to a channel (a room name or an id), moving it from the one it had; "" unties it. */
   setChannel(issue: string, channel: string): Promise<ActResult> { return this.call('channel', issue, { issue, channel }) }
+  /** Puts the issue in a desk (its id), moving it from the one it had; "" takes it out of every desk. */
+  setDesk(issue: string, desk: string): Promise<ActResult> { return this.call('desk', issue, { issue, desk }) }
   /** `description` goes in the same request, so the agent named is told with the text already there. */
   setOwner(issue: string, owner: string, description?: string): Promise<ActResult> { return this.set(issue, { owner, ...(description !== undefined ? { description } : {}) }) }
   setDescription(issue: string, description: string): Promise<ActResult> { return this.set(issue, { description }) }

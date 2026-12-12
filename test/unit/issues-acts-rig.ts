@@ -74,6 +74,9 @@ export interface ActsRig {
   by(row: FNode, selector: string): FNode
 }
 
+/** The queue desks the rig's app has. */
+export const DESKS = [{ id: 'd_obra', name: 'Obra' }, { id: 'd_casa', name: 'Casa' }]
+
 export async function setupActs(scene: Scene, o: { visible?: boolean } = {}): Promise<ActsRig> {
   const daemon = new Daemon(scene)
   const client = new IssuesClient(daemon)
@@ -107,6 +110,7 @@ export async function setupActs(scene: Scene, o: { visible?: boolean } = {}): Pr
       peek: (channel, quote) => { chan.quotes.push({ how: 'peek', channel, quote }); return chan.door.peek },
     },
     onChannel: (id, l) => { const set = chan.heard.get(id) ?? new Set(); chan.heard.set(id, set); set.add(l); return { dispose: () => { set.delete(l) } } },
+    desks: { list: () => DESKS, nameOf: (id) => DESKS.find((d) => d.id === id)?.name, onDidChange: () => ({ dispose: () => {} }) },
     say: (t) => { said.push(t) },
     mountPlan: () => ({ update: () => {}, reveal: () => true, setVisible: () => {}, dispose: () => {} }) as PlanLike,
     markdown: () => { markdown.asked++; return markdown.fail ? Promise.reject(markdown.fail) : Promise.resolve({ element: new FNode('iframe') as never, set: () => {}, dispose: () => {} }) },

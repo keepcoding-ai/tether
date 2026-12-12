@@ -24,7 +24,7 @@ import { nameOf, plural, type EmptyView, type RowView } from './view-rules.ts'
 export type ActMenuRow = 'sep' | { id: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean }
 
 /** The requests of the person's gestures (the client's own methods). */
-export type ActsClient = Pick<IssuesClient, 'resolve' | 'approve' | 'returnDeliverable' | 'markYours' | 'addYours' | 'editYours' | 'removeYours' | 'rename' | 'setOwner' | 'setDescription' | 'setTo' | 'setTags' | 'setChannel' | 'close' | 'reopen'>
+export type ActsClient = Pick<IssuesClient, 'resolve' | 'approve' | 'returnDeliverable' | 'markYours' | 'addYours' | 'editYours' | 'removeYours' | 'rename' | 'setOwner' | 'setDescription' | 'setTo' | 'setTags' | 'setChannel' | 'setDesk' | 'close' | 'reopen'>
 
 /** The channels, as the issue's acts use them: the directory, the creation of one and the way to take a quote to one. */
 export interface ActsChannels extends DiscussFeed {
@@ -34,9 +34,16 @@ export interface ActsChannels extends DiscussFeed {
   create(name: string): Promise<{ ok: true; id: string } | { refusal: string }>
 }
 
+/** The queue desks the person has, as the issue's acts use them. */
+export interface ActsDesks {
+  /** The desks an issue can be taken to, in the order of the app's desk bar. */
+  list(): readonly { id: string; name: string }[]
+}
+
 /** What the gestures ask of the tab and of the app. */
 export interface ActsHost {
   channels: ActsChannels
+  desks: ActsDesks
   issue: string
   client: ActsClient
   /** The document as it is now. */
@@ -676,6 +683,7 @@ export class Acts implements RowActs {
         { id: 'issues.to', icon: 'arrow-right', label: 'Para quem…', run: () => { void this.choose('to') } },
         { id: 'issues.tags', icon: 'tag', label: 'Etiquetas…', run: () => { void this.tags() } },
         ...this.channelRows(doc.summary.channel !== undefined),
+        ...this.deskRows(doc.summary.desk !== undefined),
       )
       if (!closed) rows.push('sep', { id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })
       rows.push('sep')
@@ -700,6 +708,14 @@ export class Acts implements RowActs {
       'issues.channel-unlink': { id: 'issues.channel-unlink', icon: 'link-break', label: 'Desligar do canal', run: () => { void this.unlinkChannel() }, disabled: busy },
     }
     return channelRowIds(linked).map((id) => by[id]!)
+  }
+
+  /** The rows about the desk: always one to take the issue to a desk; the one to take it out only while it is in one. */
+  private deskRows(inDesk: boolean): ActMenuRow[] {
+    const busy = this.running('desk')
+    const rows: ActMenuRow[] = [{ id: 'issues.desk-move', icon: 'squares-four', label: 'Levar para uma mesa…', run: () => { void this.moveToDesk() }, disabled: busy }]
+    if (inDesk) rows.push({ id: 'issues.desk-out', icon: 'sign-out', label: 'Tirar da mesa', run: () => { void this.takeOutOfDesk() }, disabled: busy })
+    return rows
   }
 
   openIssueMenu(at: { x: number; y: number }): void { this.host.menu(at.x, at.y, this.issueRows()) }
@@ -768,6 +784,19 @@ export class Acts implements RowActs {
     })
     if (chosen === undefined || this.disposed || chosen === current) return
     await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, chosen))
+  }
+
+  /** The desks in the picker; the one the issue is in says so. The pick moves the issue there. */
+  async moveToDesk(): Promise<void> {
+    const current = this.host.doc()?.summary.desk
+    const items = this.host.desks.list().map((d) => ({ value: d.id, label: d.name, icon: 'squares-four', ...(d.id === current ? { detail: 'atual' } : {}) }))
+    const chosen = await this.host.pick<string>({ title: 'Levar a issue para uma mesa', placeholder: 'Escolha uma mesa', emptyText: 'Nenhuma mesa aberta.', items })
+    if (chosen === undefined || this.disposed || chosen === current) return
+    await this.issueAct('desk', () => this.host.client.setDesk(this.host.issue, chosen))
+  }
+
+  async takeOutOfDesk(): Promise<void> {
+    await this.issueAct('desk', () => this.host.client.setDesk(this.host.issue, ''))
   }
 
   async unlinkChannel(): Promise<void> {
