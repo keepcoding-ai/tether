@@ -17,6 +17,7 @@ import { dropRef, insertRefs } from './file-refs.ts'
 import { backslashBreak } from './break-rules.ts'
 import { REF_TEXT, type ReplyDraft } from './speech-refs.ts'
 import type { BoxDraft } from './draft-store.ts'
+import { joinBack, SEND_DELAY_TEXT, type HeldSpeech } from './send-delay.ts'
 import type { ContextMenuRow } from '../../../app/renderer/ext-api.ts'
 import type { HostBar, HostBarOptions } from './host.ts'
 import { COMPOSE_ACTION, COMPOSE_SURFACE_ID, COMPOSE_SURFACE_LABEL, COMPOSE_TEXT, composeRows } from './compose-menu.ts'
@@ -62,6 +63,12 @@ export interface ComposerOptions {
    * `poll` is the box's own form and needs no runner. Absent: only `/enquete` (when the poll is there).
    */
   slash?: { ids(): ReadonlySet<SlashId>; run(id: Exclude<SlashId, 'poll'>, arg: string): void }
+  /**
+   * The delayed send (send-delay.ts): a speech without files is offered to `hold` first; held (true), it waits in the conversation
+   * and the box empties as if it went. Esc (after the open list and an edit) brings back the newest held one above the text; an
+   * empty Enter delivers them now. Absent, or `hold` false (the delay is off): the box sends as always.
+   */
+  pending?: { hold(s: HeldSpeech): boolean; count(): number; popLast(): HeldSpeech | undefined; sendNow(): void }
 }
 
 /** One row of whichever list is open: its text, the discreet mark and what goes after the mark when it is picked. */
@@ -158,6 +165,10 @@ export interface Composer {
   draft(): BoxDraft
   /** Puts a kept draft back: the text with the caret at its end and the reply bar. Does not tell `changed`. */
   restore(d: BoxDraft): void
+  /** The held speeches of the channel changed: the box's hint (Esc / empty Enter) shows while any waits. */
+  pendingChanged(): void
+  /** A held speech comes back into the box (Esc, "Cancelar", a failed delivery): its words above the text, its "para" and its reply. */
+  takeBack(s: HeldSpeech): void
 }
 
 let composerSeq = 0
@@ -270,6 +281,10 @@ export function createComposer(opts: ComposerOptions): Composer {
   const hint = el('span', 'ch-say-hint')
   const kbd = (t: string): HTMLElement => el('kbd', '', t)
   hint.append(kbd('Enter'), ' envia · ', kbd('Shift'), '+', kbd('Enter'), ' nova linha · ', kbd('\\'), '+', kbd('Enter'), ' nova linha')
+  // While held speeches wait: what Esc and an empty Enter do with them (hidden otherwise).
+  const pendHint = el('div', 'ch-say-hint ch-pend-hint')
+  pendHint.append(kbd('Esc'), SEND_DELAY_TEXT.hintEsc, kbd('Enter'), SEND_DELAY_TEXT.hintEnter)
+  pendHint.hidden = true
   const sendBtn = el('button', 'ch-send')
   sendBtn.type = 'button'
   if (compact) { sendBtn.classList.add('round'); sendBtn.setAttribute('aria-label', 'Enviar'); sendBtn.append(glyph('arrow-up')) } else sendBtn.append(glyph('paper-plane-tilt'), document.createTextNode('Enviar'))
@@ -381,7 +396,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   reservedBand.append(glyph('lock-key'), reservedText, reservedEnd)
   let reservedRun: (() => void) | undefined
   reservedEnd.addEventListener('click', () => reservedRun?.())
-  element.append(reservedBand, ...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, ...(compact ? [inline, ...(opts.poll && !menued ? [bar] : [])] : [field]), note, error, ...(compact ? [] : [row]), list)
+  element.append(reservedBand, ...(opts.poll ? [form.element] : []), ...(box?.parts ?? []), replyBar, editBar, head, ...(compact ? [inline, ...(opts.poll && !menued ? [bar] : [])] : [field]), pendHint, note, error, ...(compact ? [] : [row]), list)
 
   let names: readonly string[] = []
   let marks: ReadonlyMap<string, string> = new Map()
@@ -529,6 +544,8 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (editing) { await saveEdit(); return }
     let text = field.value.trim()
     const files = box?.sources() ?? []
+    // An empty Enter with held speeches delivers them now.
+    if (text === '' && files.length === 0 && !busy && enabled && (opts.pending?.count() ?? 0) > 0) { opts.pending!.sendNow(); return }
     if ((text === '' && files.length === 0) || busy || !enabled) return
     // "/" at the very start: a command of the channel runs (with the rest of the line as its argument), `//x` is the speech "/x",
     // any other line that starts with "/" is a speech as it is.
@@ -543,6 +560,17 @@ export function createComposer(opts: ComposerOptions): Composer {
     error.hidden = true
     // The speech answered is the one shown when Enter was pressed (a click on another "Responder" meanwhile is the next one's).
     const answering = replying
+    // The delayed send: a speech without files waits in the conversation (files go at once: a staged print is deleted when the box lets go of it).
+    if (files.length === 0 && opts.pending?.hold({ text, to: addresseesOf(pick.value, text, names), pick: pick.value, ...(answering ? { reply: answering } : {}) })) {
+      opts.sent?.(text)
+      walker.reset()
+      setText('')
+      pick.value = ''
+      if (replying === answering) dropReply()
+      opts.changed?.()
+      field.focus()
+      return
+    }
     try {
       await opts.send(text, addresseesOf(pick.value, text, names), files.length ? files : undefined, answering?.seq)
       if (text !== '') opts.sent?.(text)
@@ -708,8 +736,10 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (ev.key === 'Escape' && !ev.isComposing) {
       // Layered: the open list, then the reply (the text stays), then the field gives up the focus.
       ev.preventDefault(); ev.stopPropagation()
-      const layer = escLayer({ listOpen: isOpen(), replying: replying !== undefined, editing: editing !== undefined })
-      if (layer === 'list') { dismissedAt = trigger?.start ?? -1; close() } else if (layer === 'edit') cancelEdit(); else if (layer === 'reply') cancelReply(); else field.blur()
+      const layer = escLayer({ listOpen: isOpen(), replying: replying !== undefined, editing: editing !== undefined, pending: (opts.pending?.count() ?? 0) > 0 })
+      if (layer === 'list') { dismissedAt = trigger?.start ?? -1; close() } else if (layer === 'edit') cancelEdit()
+      else if (layer === 'pending') { const back = opts.pending!.popLast(); if (back) api.takeBack(back) }
+      else if (layer === 'reply') cancelReply(); else field.blur()
       return
     }
     if (ev.key === 'ArrowUp' && ev.ctrlKey) { answerLast(ev); return }
@@ -858,6 +888,19 @@ export function createComposer(opts: ComposerOptions): Composer {
       field.setSelectionRange(d.text.length, d.text.length)
       replying = d.reply
       paintReply()
+    },
+    pendingChanged() { pendHint.hidden = (opts.pending?.count() ?? 0) === 0 },
+    takeBack(s) {
+      leaveEdit()
+      walker.reset()
+      const text = joinBack(s.text, field.value)
+      setText(text)
+      field.setSelectionRange(text.length, text.length)
+      if (s.pick === '' || names.includes(s.pick)) pick.value = s.pick
+      if (s.reply) { replying = s.reply; paintReply() }
+      error.hidden = true
+      opts.changed?.()
+      if (enabled) field.focus()
     },
     openPoll(question) { if (enabled && opts.poll) form.show(question) },
     drop(dt) {

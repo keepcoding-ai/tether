@@ -52,6 +52,11 @@ export interface HostKeyTable {
 
 export interface ChannelHost {
   /**
+   * The delayed send of the person's box (send-delay.ts), in ms; 0 is off. Read at each send. Absent (a remote host): the box
+   * sends at once, as always.
+   */
+  sendDelay?(): number
+  /**
    * The view only reads (the remote, while it has no speaking): no speaking box (a calm line says where to answer), no
    * reaction, vote, menu or gesture on a member, and nothing is told as seen.
    */

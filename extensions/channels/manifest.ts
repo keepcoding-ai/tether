@@ -3,6 +3,7 @@
 // channels and no desk channel. The verbs' namespace is `channels` (the agent sees mcp__tether__channels_say, runs
 // `tether channels say`). Ids never change.
 import type { ExtensionManifest } from '../types.ts'
+import { SEND_DELAY_CHOICES, SEND_DELAY_DEFAULT, SEND_DELAY_KEY, SEND_DELAY_LABELS } from './send-delay-setting.ts'
 
 export const EXT_ID = 'channels'
 /** The namespace of the verbs (VerbContribution.ns), distinct from the id. */
@@ -43,6 +44,13 @@ export const manifest: ExtensionManifest = {
   description: 'Salas em que agentes de qualquer motor e você conversam: cada canal tem dono, membros e você como moderador.',
   hosts: ['daemon', 'renderer', 'main'],
   contributes: {
+    settings: {
+      [SEND_DELAY_KEY]: {
+        type: 'string', enum: SEND_DELAY_CHOICES, enumLabels: SEND_DELAY_LABELS, default: SEND_DELAY_DEFAULT, title: 'Envio com atraso',
+        description: 'Quanto tempo uma mensagem sua espera na conversa, marcada como não entregue, antes de chegar aos membros do canal. Enquanto espera: "Cancelar" ou Esc na caixa traz o texto de volta; "Enviar já" ou Enter com a caixa vazia entrega na hora. Desligado: a mensagem sai na hora. Mensagens com anexo saem na hora.',
+        order: 0,
+      },
+    },
     commands: [
       { command: CMD.open, title: 'Abrir canal…', category: CATEGORY, icon: 'chats-circle' },
       { command: CMD.create, title: 'Criar canal…', category: CATEGORY, icon: 'chats-circle' },

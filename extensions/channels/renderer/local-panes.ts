@@ -1,6 +1,7 @@
 // The channel's view in the app: the host the view runs on here (`TetherUi`, the extension's ipc with the main process and
 // the marks, passed through as they are), its tab in the dockview, the pane type, the palette's commands and the test
 // hooks. The view itself (channel-pane.ts) knows only the `ChannelHost`.
+import { delayMsOf, SEND_DELAY_DEFAULT, SEND_DELAY_KEY } from './send-delay.ts'
 import type { AddPanelOptions, IContentRenderer } from 'dockview-core'
 import type { ContextMenuEntry, Disposable, PaneTabSpec, TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
@@ -55,6 +56,7 @@ export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => 
     personEmblem: id => ui.panes.personEmblem(id),
     onDidChangeEmblems: listener => ui.panes.onDidChangeMarks(listener),
     moderatorName: () => ui.settings.get<string>('moderatorName'),
+    sendDelay: () => delayMsOf(ui.settings.get<string>(SEND_DELAY_KEY) ?? SEND_DELAY_DEFAULT),
     files: {
       inspect: paths => filesIpc.invoke('inspect', paths),
       pick: () => filesIpc.invoke('pick'),
