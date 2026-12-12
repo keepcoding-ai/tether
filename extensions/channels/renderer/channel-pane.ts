@@ -35,7 +35,8 @@ import { readHistory, rememberSent } from './own-history.ts'
 import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
 import { stillSpoke, thinkingLabel, thinkingNames } from './thinking-rules.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
-import { createDraftSaver, draftKey, parseDraft, type DraftSaver } from './draft-store.ts'
+import { createDraftSaver, draftKey, parseDraft, serializeDraft, type DraftSaver } from './draft-store.ts'
+import { createSendBoard, joinBack, progressOf, secondsLeft, SEND_DELAY_TEXT, type HeldSpeech, type PendingSpeech, type SendBoard } from './send-delay.ts'
 import { createFileViews } from './files.ts'
 import type { AttachDeps } from './attach-box.ts'
 import type { FileSource } from '../attachments.ts'
@@ -243,6 +244,47 @@ export function createChannelViews(host: ChannelHost) {
   /** Only the tab: what the core asks about (`has`, the tab's menu, the active pane) is never an embedded view. */
   const tabOf = (channelId: string): ChannelPane | undefined => [...live].find(p => p.channelId === channelId && p.kind === 'pane')
   const paneHolding = (node: Node): ChannelPane | undefined => [...live].find(p => p.element.contains(node))
+  const draftStorage = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
+  /**
+   * The person's delayed send (send-delay.ts): one queue and one clock per host, outside the views, so a held speech keeps its
+   * counter when its view hides, moves or closes, and goes on time. A failed delivery, and everything still held when the window
+   * closes, comes back into the channel's box (or its kept draft when no view is open): nothing goes out unseen, nothing is lost.
+   */
+  const board: SendBoard | undefined = host.sendDelay && !readOnly ? createSendBoard({
+    delayMs: () => host.sendDelay!(),
+    deliver: p => {
+      const pane = paneOf(p.channelId)
+      if (pane) return pane.deliverHeld(p)
+      return host.request<unknown>('say', { channel: p.channelId, text: p.text, ...(p.to.length > 0 ? { to: p.to } : {}), ...(p.reply ? { reply: p.reply.seq } : {}) }).then(() => undefined)
+    },
+    failed: (p, err) => { giveBack([p], err.message) },
+    changed: channelId => { for (const v of live) if (v.channelId === channelId) v.pendingChanged() },
+    beat: now => { for (const v of live) v.pendingBeat(now) },
+  }) : undefined
+  /** Held speeches come back into their channel's box, oldest on top: the open view's, else the kept draft. */
+  const giveBack = (list: readonly PendingSpeech[], why?: string): void => {
+    const by = new Map<string, PendingSpeech[]>()
+    for (const p of list) by.set(p.channelId, [...(by.get(p.channelId) ?? []), p])
+    for (const [channelId, held] of by) {
+      const pane = paneOf(channelId)
+      if (pane) { pane.takeBack(held, why); continue }
+      try {
+        const st = draftStorage()
+        if (!st) continue
+        const key = draftKey(channelId)
+        const d = parseDraft(st.getItem(key)) ?? { text: '' }
+        let text = d.text
+        for (let i = held.length - 1; i >= 0; i--) text = joinBack(held[i]!.text, text)
+        const reply = held.find(p => p.reply !== undefined)?.reply ?? d.reply
+        const out = serializeDraft({ text, ...(reply ? { reply } : {}) })
+        if (out !== undefined) st.setItem(key, out)
+      } catch { /* no storage: nothing to keep it in */ }
+    }
+  }
+  // The window closing (or reloading): what is still held is not sent unseen; it goes back to the box, kept with the draft. This
+  // listener is added before any view's, so the views' own draft flush that follows writes it.
+  const onUnloadHeld = (): void => { if (board) giveBack(board.takeAll()) }
+  if (board) window.addEventListener('beforeunload', onUnloadHeld)
   /** A live agent no pane shows (`placed: false`): its name peeks instead of going to a tab. */
   const noDesk = (id: string): boolean => host.agent(id)?.placed === false
   /** Who an agent is as the lists draw it: its engine and, in the emblem's place, the emblem its tab wears or its letter (agent-identity.ts). */
@@ -470,6 +512,14 @@ export function createChannelViews(host: ChannelHost) {
       },
       channels: () => channelChoices(openChannels(), this.channelId),
       changed: () => this.draftSaver?.schedule(),
+      ...(board ? {
+        pending: {
+          hold: (h: HeldSpeech) => { if (this.inert() || board.hold(this.channelId, h) === undefined) return false; this.toEnd(); return true },
+          count: () => board.count(this.channelId),
+          popLast: () => board.popLast(this.channelId),
+          sendNow: () => board.sendNow(this.channelId),
+        },
+      } : {}),
       // Editing her own speech is the app's gesture alone (the daemon refuses it from any other client).
       ...(tabs ? { edit: { save: (seq: number, text: string) => this.saveEdit(seq, text), answered: (seq: number, text: string) => this.fixSpeech(seq, text, true) } } : {}),
       history: () => readHistory(localStorageOrUndefined(), this.channelId),
@@ -590,6 +640,7 @@ export function createChannelViews(host: ChannelHost) {
       this.draftSaver?.flush()
       this.draftSaver = createDraftSaver({ key: () => key, read: () => this.composer.draft(), storage })
       try { const kept = parseDraft(storage()?.getItem(key)); if (kept) this.composer.restore(kept) } catch { /* no storage: no draft to put back */ }
+      this.composer.pendingChanged()
       window.addEventListener('beforeunload', this.onUnload)
       live.add(this)
       syncBusy()
@@ -2571,6 +2622,8 @@ export function createChannelViews(host: ChannelHost) {
       this.drewNoMembers = this.noMembers()
       this.drewClosed = this.isClosed()
       for (const r of rows) m.append(this.rowEl(r))
+      // The person's held speeches, after the conversation (not while searching): kept by id, so a repaint moves them, never rebuilds them.
+      if (!filtering) this.appendPending(m)
       if (filtering) {
         if (rows.length === 0) m.append(el('div', 'ch-empty', FIND_TEXT.nothingHere))
       } else if (this.drewNoMembers) {
@@ -2588,6 +2641,75 @@ export function createChannelViews(host: ChannelHost) {
         box.append(el('p', 't', 'Ninguém falou ainda'), el('p', '', 'O que for dito neste canal aparece aqui.'))
         m.append(box)
       }
+    }
+
+    // ---------- the delayed send (send-delay.ts) ----------
+
+    /** The pending lines drawn, by the held speech's id, with what the beat writes. */
+    private readonly pendRows = new Map<number, { el: HTMLElement; left: HTMLElement; ring: HTMLElement; secs: number; p: PendingSpeech }>()
+
+    private appendPending(m: HTMLElement): void {
+      const held = board?.of(this.channelId) ?? []
+      const ids = new Set(held.map(p => p.id))
+      for (const id of [...this.pendRows.keys()]) if (!ids.has(id)) this.pendRows.delete(id)
+      const now = Date.now()
+      for (const p of held) {
+        let r = this.pendRows.get(p.id)
+        if (!r) { r = this.pendRowEl(p, now); this.pendRows.set(p.id, r) }
+        m.append(r.el)
+      }
+    }
+
+    private pendRowEl(p: PendingSpeech, now: number): { el: HTMLElement; left: HTMLElement; ring: HTMLElement; secs: number; p: PendingSpeech } {
+      const e = el('div', 'ch-pend')
+      e.dataset.pend = String(p.id)
+      const who = el('div', 'ch-who')
+      who.append(el('span', 'ch-author', moderatorName()), el('time', '', SEND_DELAY_TEXT.when))
+      const stat = el('div', 'ch-pstat')
+      const ring = el('span', 'ch-pring')
+      ring.setAttribute('aria-hidden', 'true')
+      const secs = secondsLeft(p, now)
+      ring.style.setProperty('--p', String(progressOf(p, now)))
+      const left = el('span', 'ch-pleft', SEND_DELAY_TEXT.left(secs))
+      const cancel = el('button', 'ch-plnk', SEND_DELAY_TEXT.cancel)
+      cancel.type = 'button'
+      cancel.title = SEND_DELAY_TEXT.cancelTip
+      cancel.addEventListener('click', () => { const back = board?.cancel(p.id); if (back) this.composer.takeBack(back) })
+      const now2 = el('button', 'ch-plnk mut', SEND_DELAY_TEXT.now)
+      now2.type = 'button'
+      now2.title = SEND_DELAY_TEXT.nowTip
+      now2.addEventListener('click', () => board?.sendNow(p.channelId, p.id))
+      stat.append(ring, left, cancel, now2)
+      e.append(who, el('p', '', p.text), stat)
+      return { el: e, left, ring, secs, p }
+    }
+
+    /** The channel's held speeches changed: the pending lines are drawn again and the box's hint follows. */
+    pendingChanged(): void {
+      if (this.disposed) return
+      this.composer.pendingChanged()
+      if (!this.loaded) return
+      this.paintMsgs()
+      if (this.stick && !this.find.isFiltering()) this.scrollEnd()
+    }
+
+    /** A beat of the board: each pending line writes its ring, and its seconds only when they changed. */
+    pendingBeat(now: number): void {
+      for (const r of this.pendRows.values()) {
+        r.ring.style.setProperty('--p', String(progressOf(r.p, now)))
+        const secs = secondsLeft(r.p, now)
+        if (secs !== r.secs) { r.secs = secs; r.left.textContent = SEND_DELAY_TEXT.left(secs) }
+      }
+    }
+
+    /** Delivers a held speech through this view's `say` (the reserved audience it shows goes with it). */
+    deliverHeld(p: PendingSpeech): Promise<void> { return this.say(p.text, p.to, undefined, p.reply?.seq) }
+
+    /** Held speeches come back into the box (oldest on top); `why` says a delivery failed. */
+    takeBack(held: readonly PendingSpeech[], why?: string): void {
+      for (let i = held.length - 1; i >= 0; i--) this.composer.takeBack(held[i]!)
+      if (why !== undefined) this.toast(SEND_DELAY_TEXT.failed(why))
+      this.draftSaver?.flush()
     }
 
     private rowEl(r: Row): HTMLElement {
@@ -4155,6 +4277,8 @@ export function createChannelViews(host: ChannelHost) {
   // The daemon half's events go to the views of their channel.
   const disposables: HostDisposable[] = [
     { dispose: () => { busySub?.dispose(); busySub = undefined } },
+    // The views go (the extension stops): what is still held comes back to the boxes' drafts, and the clock stops.
+    { dispose: () => { if (!board) return; window.removeEventListener('beforeunload', onUnloadHeld); giveBack(board.takeAll()); board.dispose() } },
     host.onEvent<LineEvent>('line', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onLine(ev) }),
     host.onEvent<ChannelEvent>('channel', ev => { for (const p of live) if (p.channelId === ev.channel.id) p.onChannel() }),
     host.onEvent<ReactionEvent>('reaction', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onReaction(ev) }),

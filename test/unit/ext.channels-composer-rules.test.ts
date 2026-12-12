@@ -14,6 +14,12 @@ test('Esc peels one layer: the list, then the edit, then the reply, then the fie
   assert.equal(escLayer({ listOpen: true, replying: false }), 'list')
   assert.equal(escLayer({ listOpen: false, replying: true }), 'reply')
   assert.equal(escLayer({ listOpen: false, replying: false }), 'blur')
+  // The delayed send: held speeches come back before the reply is given up (repeated Esc keep bringing them), after the list and an edit.
+  assert.equal(escLayer({ listOpen: false, replying: true, pending: true }), 'pending')
+  assert.equal(escLayer({ listOpen: false, replying: false, pending: true }), 'pending')
+  assert.equal(escLayer({ listOpen: true, replying: false, pending: true }), 'list')
+  assert.equal(escLayer({ listOpen: false, replying: false, editing: true, pending: true }), 'edit')
+  assert.equal(escLayer({ listOpen: false, replying: false, pending: false }), 'blur')
 })
 
 test('Ctrl+Up answers the newest speech of another member, never hers, a notice or the tether', () => {
