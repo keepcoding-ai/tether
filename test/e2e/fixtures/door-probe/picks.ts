@@ -2,7 +2,7 @@
 // `window.__tether.ext['door-probe']`: `pickStart(kind)` opens a picker without waiting (the test drives the keys), `pickResults()`
 // lists how each one resolved, `pickBuilt()` lists the first choices the second step was built from, and `runJoin(arg?)` runs the
 // command `door-probe.join` the way a caller does: with an argument it takes it, without one it opens the picker itself.
-import type { PickItem, TetherUi } from '../../../../app/renderer/ext-api.ts'
+import type { PickItem, PickPageQuery, PickTag, TetherUi } from '../../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../../app/shared/vscode-lifecycle.ts'
 
 const channels: PickItem<string>[] = [
@@ -50,6 +50,41 @@ export function picks(ui: TetherUi): IDisposable[] {
         { value: 'tres', label: 'codex · conferência', letter: 'X', hue: 40, group: 'Mesa · pesquisa', detail: 'parado' },
       ],
     }).then(r => { manyResults.push(r ?? null) })
+  })
+  // The rich box: 300 agents on 10 desks, with chips by desk and by state. `pickRichStart('list')` hands the whole list;
+  // `pickRichStart('paged')` hands it in pages of 50 (the text and the chips filtered by the page), logging every request.
+  const richTags: PickTag[] = [
+    ...Array.from({ length: 10 }, (_, d) => ({ id: `desk:${d}`, label: `mesa ${d}`, group: 'Mesa' })),
+    { id: 'st:idle', label: 'livre', group: 'Estado' }, { id: 'st:suspended', label: 'suspenso', group: 'Estado' }, { id: 'st:asleep', label: 'hibernando', group: 'Estado' },
+  ]
+  const richState = (i: number): 'idle' | 'suspended' | 'asleep' => (i % 7 === 0 ? 'suspended' : i % 11 === 0 ? 'asleep' : 'idle')
+  const richItems: PickItem<string>[] = Array.from({ length: 300 }, (_, i) => {
+    const desk = Math.floor(i / 30)
+    const state = richState(i)
+    return { value: `ag${i}`, label: `agente ${String(i).padStart(3, '0')}`, letter: 'A', hue: (i * 37) % 360, group: `mesa ${desk}`, state, tags: [`desk:${desk}`, `st:${state}`] }
+  })
+  const richResults: unknown[] = []
+  const pageLog: PickPageQuery[] = []
+  ui.test.expose('pickRichResults', () => richResults)
+  ui.test.expose('pickPageLog', () => pageLog)
+  ui.test.expose('pickRichStart', (kind: 'list' | 'paged') => {
+    const base = { title: 'Chamar para #canal', placeholder: 'Buscar agente', confirmLabel: 'Chamar', confirmHint: 'chama', tags: richTags }
+    const paged = kind === 'paged'
+      ? {
+          items: [] as PickItem<string>[],
+          page: async (q: PickPageQuery) => {
+            pageLog.push(q)
+            await new Promise(r => setTimeout(r, 50))
+            const groups = new Map<string, Set<string>>()
+            for (const id of q.tags) { const g = richTags.find(t => t.id === id)?.group ?? ''; groups.set(g, (groups.get(g) ?? new Set()).add(id)) }
+            const hits = richItems.filter(i => i.label.includes(q.query.trim()) && [...groups.values()].every(ids => i.tags!.some(t => ids.has(t))))
+            const from = Number(q.cursor ?? 0)
+            const next = from + 50 < hits.length ? String(from + 50) : undefined
+            return { items: hits.slice(from, from + 50), ...(next !== undefined ? { next } : {}) }
+          },
+        }
+      : { items: richItems }
+    void ui.pick.many({ ...base, ...paged }).then(r => { richResults.push(r ?? null) })
   })
   ui.test.expose('runJoin', (arg?: unknown) => { record(ui.commands.run('door-probe.join', arg).then(r => `command:${r}`)) })
   return [

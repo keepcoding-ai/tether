@@ -444,3 +444,117 @@ test('door picker K1.6: group headings and the number keys',{ timeout: 300_000 }
     assert.deepEqual(await groupResults(), ['soul', null])
   })
 })
+
+test('door picker: the rich box with 300 agents (virtual rows, keys, search, chips, marks, pages)', { timeout: 300_000 }, async () => {
+  await withApp(async page => {
+    const richResults = (): Promise<unknown[]> => probe(page, 'pickRichResults')
+    const waitRich = (n: number): Promise<unknown> => page.waitForFunction(n => (window.__tether.ext['door-probe']!.pickRichResults as () => unknown[])().length >= n, n)
+    const pageLog = (): Promise<{ query: string; tags: string[]; cursor?: string }[]> => probe(page, 'pickPageLog')
+    const list = box(page).locator('ul.pk-list')
+    const drawn = (): Promise<number> => rows(page).count()
+    // The selected row is drawn, inside the list's visible box, and is the active descendant of the field.
+    const activeInView = (): Promise<boolean> => page.evaluate(() => {
+      const ul = document.querySelector('dialog.picker ul.pk-list')!
+      const sel = ul.querySelector<HTMLElement>('li.pk-item.selected')
+      const input = document.querySelector('dialog.picker input')!
+      if (!sel || input.getAttribute('aria-activedescendant') !== sel.id) return false
+      const a = ul.getBoundingClientRect(); const b = sel.getBoundingClientRect()
+      return b.top >= a.top - 1 && b.bottom <= a.bottom + 1
+    })
+
+    // ---- the whole list: 300 rows, drawn as a window ----
+    await probe(page, 'pickRichStart', 'list')
+    await opened(page)
+    await page.waitForFunction(() => document.querySelectorAll('dialog.picker li.pk-item').length > 0)
+    assert.equal(await list.evaluate(el => el.classList.contains('virtual')), true, '300 rows: a virtual list')
+    assert.ok(await drawn() < 60, `only the window is drawn (${await drawn()} rows)`)
+    assert.equal(await box(page).locator('.pk-tags button.pk-tag').count(), 13, 'the chips: 10 desks and 3 states')
+    assert.equal(await box(page).locator('.pk-tags [role="group"][aria-label="Mesa"] .pk-tag-name').innerText(), 'Mesa')
+    assert.equal(await selectedText(page), 'agente 000')
+    assert.equal(await box(page).locator('.pk-hint').innerText(), 'Espaço marca vários · Enter chama · Esc fecha')
+    assert.ok(await page.locator('dialog.picker li.pk-item .pk-state.suspended').count() > 0, 'a suspended agent wears its mark')
+
+    // ---- keys: End, Home, PageDown; the active row stays in view ----
+    await page.keyboard.press('End')
+    assert.equal(await selectedText(page), 'agente 299')
+    assert.ok(await activeInView(), 'End: the last row is drawn and in view')
+    assert.ok(await drawn() < 60)
+    await page.keyboard.press('Home')
+    assert.equal(await selectedText(page), 'agente 000')
+    assert.ok(await activeInView(), 'Home: back on top')
+    await page.keyboard.press('PageDown')
+    assert.equal(await selectedText(page), 'agente 008')
+    assert.ok(await activeInView())
+
+    // ---- marks: Space marks, and the marks survive scrolling, searching and the chips ----
+    await page.keyboard.press('Home')
+    await page.keyboard.press(' ')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press(' ')
+    assert.equal(await box(page).locator('.pk-confirm').innerText(), 'Chamar 2')
+
+    // A scroll by hand draws the window there, still only a window.
+    await list.evaluate(el => { el.scrollTop = 150 * 30 })
+    await page.waitForFunction(() => [...document.querySelectorAll('dialog.picker li.pk-item .pk-label')].some(l => l.textContent === 'agente 140'))
+    assert.ok(await drawn() < 60)
+    await list.evaluate(el => { el.scrollTop = 0 })
+    await page.waitForFunction(() => document.querySelectorAll('dialog.picker li.pk-item.marked').length === 2)
+
+    // A search narrows the list; the marks stay.
+    await page.keyboard.type('agente 299')
+    await page.waitForFunction(() => document.querySelector('dialog.picker li.pk-item .pk-label')?.textContent === 'agente 299')
+    assert.equal(await box(page).locator('.pk-confirm').innerText(), 'Chamar 2', 'the marks outlive the search')
+    await page.keyboard.press('Control+A')
+    await page.keyboard.press('Backspace')
+
+    // The chips: one desk (OR inside "Mesa"), then a state too (AND across groups).
+    await box(page).locator('.pk-tag', { hasText: 'mesa 3' }).click()
+    assert.equal(await box(page).locator('.pk-tag', { hasText: 'mesa 3' }).getAttribute('aria-pressed'), 'true')
+    await page.waitForFunction(() => document.querySelector('dialog.picker li.pk-item .pk-label')?.textContent === 'agente 090')
+    assert.equal(await list.evaluate(el => el.classList.contains('virtual')), false, '30 rows: a plain list again')
+    assert.equal(await drawn(), 30)
+    await box(page).locator('.pk-tag', { hasText: 'suspenso' }).click()
+    await page.waitForFunction(() => document.querySelectorAll('dialog.picker li.pk-item').length === 5)
+    assert.deepEqual(await rowTexts(page), ['agente 091', 'agente 098', 'agente 105', 'agente 112', 'agente 119'])
+    assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'INPUT', 'a click on a chip leaves the keyboard in the field')
+    await page.keyboard.press(' ')
+    assert.equal(await box(page).locator('.pk-confirm').innerText(), 'Chamar 3', 'the marks hidden by the chips still count')
+    await page.keyboard.press('Enter')
+    await closed(page)
+    await waitRich(1)
+    assert.deepEqual(await richResults(), [['ag0', 'ag1', 'ag91']], 'the marks, in the list order')
+
+    // ---- pages: the first at once, the next near the end, a new text starts over ----
+    await probe(page, 'pickRichStart', 'paged')
+    await opened(page)
+    await page.waitForFunction(() => document.querySelectorAll('dialog.picker li.pk-item').length > 0)
+    assert.equal(await list.evaluate(el => el.classList.contains('virtual')), true, 'a paged list is virtual')
+    assert.deepEqual(await pageLog(), [{ query: '', tags: [] }], 'one request: the first page')
+    await page.keyboard.press('End')
+    await page.waitForFunction(() => (window.__tether.ext['door-probe']!.pickPageLog as () => unknown[])().length >= 2)
+    assert.deepEqual((await pageLog())[1], { query: '', tags: [], cursor: '50' }, 'near the end: the next page')
+    await page.keyboard.type('agente 1')
+    await page.waitForFunction(() => {
+      const log = (window.__tether.ext['door-probe']!.pickPageLog as () => { query: string; cursor?: string }[])()
+      return log.some(q => q.query === 'agente 1' && q.cursor === undefined)
+    })
+    await page.waitForFunction(() => {
+      const labels = [...document.querySelectorAll('dialog.picker li.pk-item .pk-label')].map(l => l.textContent ?? '')
+      return labels.length > 0 && labels.every(l => l.includes('agente 1'))
+    })
+    // One request at a time: no two requests of the log ask the same page of the same text.
+    const log = await pageLog()
+    const keys = log.map(q => `${q.query}|${q.tags.join(',')}|${q.cursor ?? ''}`)
+    assert.equal(new Set(keys).size, keys.length, 'no page asked twice')
+    await box(page).locator('.pk-tag', { hasText: 'mesa 4' }).click()
+    await page.waitForFunction(() => (window.__tether.ext['door-probe']!.pickPageLog as () => { tags: string[] }[])().some(q => q.tags.includes('desk:4')))
+    await page.waitForFunction(() => {
+      const labels = [...document.querySelectorAll('dialog.picker li.pk-item .pk-label')].map(l => l.textContent ?? '')
+      return labels.length > 0 && labels.every(l => /^agente 1[2-4]\d$/.test(l))
+    })
+    await page.keyboard.press('Escape')
+    await closed(page)
+    await waitRich(2)
+    assert.deepEqual((await richResults())[1], null)
+  })
+})

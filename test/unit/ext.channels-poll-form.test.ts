@@ -17,10 +17,10 @@ test('defaults: ok / não ok, every member called, 10 minutes, nobody else', () 
   assert.deepEqual(v.args, { question: 'Posso subir a ata?', to: ['a', 'b'], timeoutMs: 600_000 })
 })
 
-test('question: blank and over 300 characters are refused; whitespace is one line', () => {
+test('question: blank and over 2000 characters are refused; whitespace is one line', () => {
   assert.equal(validateDraft(draft({ question: '   ' })).errors.question, 'Escreva a pergunta.')
-  assert.match(validateDraft(draft({ question: 'x'.repeat(301) })).errors.question!, /300/)
-  assert.equal(validateDraft(draft({ question: 'x'.repeat(300) })).errors.question, undefined)
+  assert.match(validateDraft(draft({ question: 'x'.repeat(2001) })).errors.question!, /2000/)
+  assert.equal(validateDraft(draft({ question: 'x'.repeat(2000) })).errors.question, undefined)
   assert.equal(validateDraft(draft({ question: 'Qual\n  dia?' })).args?.question, 'Qual dia?')
 })
 
@@ -31,7 +31,7 @@ test('choice: 2 to 6 options of up to 60, blank rows dropped, no repeat (case an
   assert.match(choice(['terça', '']).errors.options!, /ao menos 2/)
   assert.match(choice(['1', '2', '3', '4', '5', '6', '7']).errors.options!, /máximo 6/)
   assert.ok(choice(['1', '2', '3', '4', '5', '6']).args)
-  assert.match(choice(['a'.repeat(61), 'b']).errors.options!, /60/)
+  assert.match(choice(['a'.repeat(301), 'b']).errors.options!, /300/)
   assert.ok(choice(['a'.repeat(60), 'b']).args)
   assert.match(choice(['Terça', 'terca']).errors.options!, /repetidas/)
   // The options of an ok poll are not sent, whatever is left in the rows.

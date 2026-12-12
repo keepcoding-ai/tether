@@ -1,7 +1,7 @@
 // The list picker's rules (the `pick` block of TetherUi), free of the DOM: which rows a query leaves and in what order, where the
 // selection goes on a key, and how one or two asks turn into an answer (Esc in the second goes back to the first, in the first
 // closes). picker.ts draws; this file decides, so the unit tests load it.
-import type { PickItem, PickManySpec, PickSpec } from '../ext-api.ts'
+import type { PickItem, PickManySpec, PickSpec, PickTag } from '../ext-api.ts'
 import { fuzzyMatch, highlightRuns } from '../fuzzy.ts'
 import { engineOf as pickEngine } from '../agent-ui.ts'
 import { PANE_STATE_TEXT, type PaneState } from '../../shared/pane-state.ts'
@@ -17,15 +17,175 @@ export function hasStateColumn<T>(items: readonly PickItem<T>[], featured?: Pick
 }
 
 /**
- * How a row draws its state: the mark's class (`pk-state <state>`, a coloured dot), the moon icon in place of the dot for a
- * sleeper, whether the whole row is dimmed, and the words (hint and aria-label): "espera você", "trabalhando", "livre", "hibernando".
+ * How a row draws its state: the mark's class (`pk-state <state>`, a coloured dot), an icon in place of the dot (the moon for a
+ * sleeper, the pause for a suspended pane, amber in picker.css), whether the whole row is dimmed, and the words (hint and
+ * aria-label): "espera você", "trabalhando", "livre", "suspenso", "hibernando".
  */
-export function stateMark(state: PaneState): { className: string; icon?: 'moon'; dim: boolean; title: string } {
-  return { className: `pk-state ${state}`, ...(state === 'asleep' ? { icon: 'moon' as const } : {}), dim: state === 'asleep', title: PANE_STATE_TEXT[state] }
+export function stateMark(state: PaneState): { className: string; icon?: 'moon' | 'pause'; dim: boolean; title: string } {
+  const icon = state === 'asleep' ? 'moon' as const : state === 'suspended' ? 'pause' as const : undefined
+  return { className: `pk-state ${state}`, ...(icon ? { icon } : {}), dim: state === 'asleep', title: PANE_STATE_TEXT[state] }
 }
 
 /** Rows moved by PageUp and PageDown. */
 export const PICK_PAGE = 8
+
+/** The chips of `PickSpec.tags` by group, in the order the groups first appear (the chips of no group under ''). */
+export function tagGroups(tags: readonly PickTag[]): { group: string; tags: PickTag[] }[] {
+  const at = new Map<string, PickTag[]>()
+  for (const t of tags) {
+    const g = t.group ?? ''
+    const list = at.get(g)
+    if (list) list.push(t); else at.set(g, [t])
+  }
+  return [...at].map(([group, tags]) => ({ group, tags }))
+}
+
+/**
+ * The items the chips that are `on` let through: inside a group any chip on lets a row through (OR); every group with a chip on
+ * must let it through (AND). Nothing on: every item. An id that is not a chip of `tags` is ignored. Pure: the same array when
+ * nothing narrows.
+ */
+export function filterByTags<T>(items: readonly PickItem<T>[], tags: readonly PickTag[], on: ReadonlySet<string>): readonly PickItem<T>[] {
+  const groups = new Map<string, Set<string>>()
+  for (const t of tags) {
+    if (!on.has(t.id)) continue
+    const g = t.group ?? ''
+    const ids = groups.get(g)
+    if (ids) ids.add(t.id); else groups.set(g, new Set([t.id]))
+  }
+  if (groups.size === 0) return items
+  const wanted = [...groups.values()]
+  return items.filter(i => wanted.every(ids => (i.tags ?? []).some(t => ids.has(t))))
+}
+
+/** The chips on after a click on `id`: a new set, the chip added or taken away. */
+export function toggleTag(on: ReadonlySet<string>, id: string): Set<string> {
+  const next = new Set(on)
+  if (!next.delete(id)) next.add(id)
+  return next
+}
+
+/**
+ * The rows of a paged list (`PickSpec.page`): the items in the order the pages gave them (the page matched the text), each
+ * with the text highlighted where the label matches it.
+ */
+export function pagedRows<T>(items: readonly PickItem<T>[], query: string): PickRow<T>[] {
+  return items.map(item => {
+    const m = query.trim() === '' ? undefined : fuzzyMatch(query, item.label)
+    return { item, featured: false, runs: m && m.positions.length > 0 ? highlightRuns(item.label, m.positions) : [{ text: item.label, hit: false }] }
+  })
+}
+
+// ---------- virtual rows ----------
+
+/** The height of every row of a virtual list, headings included (picker.ts sets it as `--pk-row`). */
+export const PICK_ROW_PX = 30
+/** Rows drawn above and below the visible ones, so a quick scroll does not show a blank. */
+export const PICK_OVERSCAN = 6
+/** The list's tallest height (picker.css `.pk-list`: max-height min(52vh, 420px)): what a virtual list scrolls in. */
+export function listViewport(windowHeight: number): number {
+  return Math.max(PICK_ROW_PX, Math.min(windowHeight * 0.52, 420))
+}
+/** From how many rows a list is drawn as virtual rows (a paged list always is). */
+export const PICK_VIRTUAL_MIN = 80
+/** A paged list asks for its next page when the window comes this many rows near the end. */
+export const PICK_PAGE_AHEAD = 20
+
+/** What one place of the drawn list holds: a plain group heading, a line the selection walks (`lines[line]`), or the featured row's rule. */
+export type PickDisplay = { kind: 'heading'; text: string } | { kind: 'line'; line: number } | { kind: 'sep' }
+
+/**
+ * The list as drawn, one place per element: the lines, a plain heading above an item that opens its group (without `folds`),
+ * and the rule under the featured row when more follows. A virtual list leaves the rule out (every place has the row's height).
+ * `at[line]` is the place of each line.
+ */
+export function displayRows<T>(lines: readonly PickLine<T>[], folds: boolean, virtual: boolean): { rows: PickDisplay[]; at: number[] } {
+  const rows: PickDisplay[] = []
+  const at: number[] = []
+  const items = lines.flatMap(l => (l.kind === 'item' ? [l.row] : []))
+  lines.forEach((line, k) => {
+    if (line.kind === 'item' && !folds) {
+      const heading = groupHeading(items, line.index)
+      if (heading) rows.push({ kind: 'heading', text: heading })
+    }
+    at[k] = rows.length
+    rows.push({ kind: 'line', line: k })
+    if (!virtual && line.kind === 'item' && line.row.featured && lines.length > 1) rows.push({ kind: 'sep' })
+  })
+  return { rows, at }
+}
+
+/** The rows of a virtual list to draw: `[start, end)` of the places, and the empty space above and below them, in pixels. */
+export interface RowWindow { start: number; end: number; before: number; after: number }
+
+/** The highest scroll a list of `count` rows allows in a viewport of `viewport` pixels. */
+export function maxScroll(count: number, viewport: number, row = PICK_ROW_PX): number {
+  return Math.max(0, count * row - viewport)
+}
+
+/** The places in view at `scrollTop` (clamped to the list), plus `overscan` rows on each side. */
+export function rowWindow(scrollTop: number, viewport: number, count: number, row = PICK_ROW_PX, overscan = PICK_OVERSCAN): RowWindow {
+  if (count <= 0) return { start: 0, end: 0, before: 0, after: 0 }
+  const top = Math.min(Math.max(0, scrollTop), maxScroll(count, viewport, row))
+  const start = Math.max(0, Math.floor(top / row) - overscan)
+  const end = Math.min(count, Math.ceil((top + Math.max(0, viewport)) / row) + overscan)
+  return { start, end, before: start * row, after: (count - end) * row }
+}
+
+/** The scroll that brings place `index` into view, moving as little as possible (the same scroll when it is already in view). */
+export function scrollToShow(index: number, scrollTop: number, viewport: number, count: number, row = PICK_ROW_PX): number {
+  const top = Math.min(Math.max(0, scrollTop), maxScroll(count, viewport, row))
+  const y = index * row
+  if (y < top) return y
+  if (y + row > top + viewport) return Math.min(maxScroll(count, viewport, row), y + row - viewport)
+  return top
+}
+
+/** Whether two windows draw the same rows (a scroll inside a row draws nothing again). */
+export const sameWindow = (a: RowWindow | undefined, b: RowWindow): boolean => a !== undefined && a.start === b.start && a.end === b.end
+
+// ---------- pages ----------
+
+/**
+ * Where the pages of a paged list stand. `gen` counts the asks (a new text or new chips start a new one); `inFlight` is the
+ * ask whose request is out (one at a time); `cursor` is where the next page starts; `done` when the last page came (or failed).
+ */
+export interface PagerState { gen: number; inFlight?: number; started: boolean; cursor?: string; done: boolean }
+
+export const PAGER_START: PagerState = { gen: 0, started: false, done: false }
+
+/** A new text or new chips: a new ask, from the first page. A request still out stays counted, and its answer will be dropped. */
+export function pagerReset(s: PagerState): PagerState {
+  return { gen: s.gen + 1, ...(s.inFlight !== undefined ? { inFlight: s.inFlight } : {}), started: false, done: false }
+}
+
+/**
+ * Whether to ask for a page now, and which: the first page of an ask, or the next one when `near` the end; never while a
+ * request is out or after the last page.
+ */
+export function pagerNext(s: PagerState, near: boolean): { state: PagerState; ask?: { gen: number; cursor?: string } } {
+  if (s.inFlight !== undefined || s.done || (s.started && !near)) return { state: s }
+  const ask = { gen: s.gen, ...(s.started && s.cursor !== undefined ? { cursor: s.cursor } : {}) }
+  return { state: { ...s, inFlight: s.gen }, ask }
+}
+
+/**
+ * A page came for ask `gen`: `fresh` when it is the current ask's (its rows are added), else it is dropped. Either way no
+ * request is out any more, so the caller asks `pagerNext` again (a dropped answer lets the current ask start).
+ */
+export function pagerSettle(s: PagerState, gen: number, next: string | undefined): { state: PagerState; fresh: boolean } {
+  const { inFlight: _out, ...rest } = s
+  if (gen !== s.gen) return { state: rest, fresh: false }
+  const { cursor: _old, ...base } = rest
+  return { state: { ...base, started: true, ...(next !== undefined ? { cursor: next } : {}), done: next === undefined }, fresh: true }
+}
+
+/** A page failed for ask `gen`: the current ask stops asking (no retry loop); an older one's failure is dropped like its answer. */
+export function pagerFail(s: PagerState, gen: number): { state: PagerState; fresh: boolean } {
+  const { inFlight: _out, ...rest } = s
+  if (gen !== s.gen) return { state: rest, fresh: false }
+  return { state: { ...rest, started: true, done: true }, fresh: true }
+}
 
 export interface PickRow<T> {
   item: PickItem<T>
@@ -106,6 +266,8 @@ export function moveSelection(current: number, count: number, key: string): numb
     case 'ArrowUp': return (current - 1 + count) % count
     case 'PageDown': return Math.min(count - 1, current + PICK_PAGE)
     case 'PageUp': return Math.max(0, current - PICK_PAGE)
+    case 'Home': return 0
+    case 'End': return count - 1
     default: return current
   }
 }
@@ -222,13 +384,15 @@ export interface AskContext {
 export interface ManyOptions {
   confirmLabel: string
   confirmHint: string
+  /** `PickManySpec.held`: the values marked from the start that are never answered. */
+  held: ReadonlySet<unknown>
 }
 
 export const MANY_CONFIRM_LABEL = 'Confirmar'
 export const MANY_CONFIRM_HINT = 'confirma'
 
 export function manyOptions(spec: PickManySpec<unknown>): ManyOptions {
-  return { confirmLabel: spec.confirmLabel?.trim() || MANY_CONFIRM_LABEL, confirmHint: spec.confirmHint?.trim() || MANY_CONFIRM_HINT }
+  return { confirmLabel: spec.confirmLabel?.trim() || MANY_CONFIRM_LABEL, confirmHint: spec.confirmHint?.trim() || MANY_CONFIRM_HINT, held: new Set(spec.held ?? []) }
 }
 
 /** The footer of a `pick.many` box: the keys, said in writing. */
@@ -244,14 +408,24 @@ export function toggleMark(marks: ReadonlySet<unknown>, value: unknown): Set<unk
 }
 
 /** The items to answer with: no mark, the row under the cursor alone; with marks, the marked ones in the list's order (a mark outlives a filter that hides its row). */
-export function manyChosen<T>(ordered: readonly PickItem<T>[], marks: ReadonlySet<unknown>, cursor: PickItem<T> | undefined): PickItem<T>[] {
-  if (marks.size === 0) return cursor ? [cursor] : []
-  return ordered.filter(i => marks.has(i.value))
+export function manyChosen<T>(ordered: readonly PickItem<T>[], marks: ReadonlySet<unknown>, cursor: PickItem<T> | undefined, held: ReadonlySet<unknown> = NONE_HELD): PickItem<T>[] {
+  const fresh = freshMarks(marks, held)
+  if (fresh.size === 0) return cursor && !held.has(cursor.value) ? [cursor] : []
+  return ordered.filter(i => fresh.has(i.value))
 }
 
-/** How many the Enter key (and the button) would answer with: the marks, else the cursor row, else none. */
-export function manyCount(marks: ReadonlySet<unknown>, hasCursor: boolean): number {
-  return marks.size > 0 ? marks.size : hasCursor ? 1 : 0
+/** How many the Enter key (and the button) would answer with: the marks, else the cursor row, else none. The held values never count. */
+export function manyCount(marks: ReadonlySet<unknown>, hasCursor: boolean, held: ReadonlySet<unknown> = NONE_HELD): number {
+  const n = freshMarks(marks, held).size
+  return n > 0 ? n : hasCursor ? 1 : 0
+}
+
+const NONE_HELD: ReadonlySet<unknown> = new Set()
+
+/** The marks the person made: those of the values that were in already (`PickManySpec.held`) are left out. */
+export function freshMarks(marks: ReadonlySet<unknown>, held: ReadonlySet<unknown>): Set<unknown> {
+  if (held.size === 0) return new Set(marks)
+  return new Set([...marks].filter(v => !held.has(v)))
 }
 
 /** The confirm button's text: the verb and the count ("Juntar 3"); the verb alone when there is nothing to answer with. */

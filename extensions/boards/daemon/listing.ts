@@ -4,7 +4,7 @@
 import type { IssuesDoor } from '../../issues/daemon.ts'
 import type { ListQuery } from '../../issues/daemon/store.ts'
 import type { Summary } from '../../issues/schema.ts'
-import { STAGES, passes, stagesOf, type Env, type Filter, type Stage } from '../filter-rules.ts'
+import { STAGES, momRests, passes, stagesOf, type Env, type Filter, type Stage } from '../filter-rules.ts'
 
 type Door = Pick<IssuesDoor, 'list'>
 const PAGE = 200
@@ -23,7 +23,30 @@ export function pushDown(f: Filter, stage: readonly Stage[]): { query: ListQuery
     else if (!f.agent.not && f.agent.v.length === 1 && f.agent.role === 'to') query.to = f.agent.v[0]!
     else left++
   }
-  return { query, whole: left === 0 }
+  // A rest in the moments is decided by the rules (a suspended one is in any stage; the door's total counts them all).
+  return { query, whole: left === 0 && momRests(f).length === 0 }
+}
+
+const wantsHibernated = (f: Filter): boolean => f.mom?.includes('hibernated') === true
+const newest = (a: Pick<Summary, 'updated' | 'id'>, b: Pick<Summary, 'updated' | 'id'>): number => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+
+/**
+ * Everything the board shows in these stages, newest first, when the moments name `hibernated`: the issues' list leaves the hibernated
+ * out unless a pause filter asks, and that filter (`pause: 'hibernated'`) answers only the hibernated, so there are TWO reads of the
+ * door (the stage filter as always, and the same filter with `pause: 'hibernated'`), both tested again by the rules and joined.
+ */
+async function gatherWithHibernated(door: Door, f: Filter, stages: readonly Stage[], now: number, env?: Env): Promise<Summary[]> {
+  const { query } = pushDown(f, stages)
+  const seen = new Map<string, Summary>()
+  for (const q of [query, { ...query, pause: 'hibernated' as const }]) {
+    for (let cursor: string | undefined; ;) {
+      const page = await door.list({ ...q, limit: PAGE, ...(cursor ? { cursor } : {}) })
+      for (const s of page.issues) if (passes(f, s, now, undefined, env)) seen.set(s.id, s)
+      if (!page.next) break
+      cursor = page.next
+    }
+  }
+  return [...seen.values()].sort(newest)
 }
 
 export const cursorOf = (s: Pick<Summary, 'updated' | 'id'>): string => `${s.updated}|${s.id}`
@@ -32,6 +55,11 @@ export interface StagePage { stage: Stage; issues: Summary[]; total: number; nex
 
 /** The first `per` of one stage and how many there are in all. */
 export async function firstPage(door: Door, f: Filter, stage: Stage, per: number, now: number, env?: Env): Promise<StagePage> {
+  if (wantsHibernated(f)) {
+    const all = await gatherWithHibernated(door, f, [stage], now, env)
+    const kept = all.slice(0, per), last = kept.at(-1)
+    return { stage, issues: kept, total: all.length, ...(last && all.length > kept.length ? { next: cursorOf(last) } : {}) }
+  }
   const { query, whole } = pushDown(f, [stage])
   if (whole) {
     const page = await door.list({ ...query, limit: per })
@@ -51,6 +79,11 @@ export async function firstPage(door: Door, f: Filter, stage: Stage, per: number
 
 /** The `per` after `after` in one stage, and the cursor of the next page when there is more. */
 export async function pageAfter(door: Door, f: Filter, stage: Stage, after: string, per: number, now: number, env?: Env): Promise<{ issues: Summary[]; next?: string }> {
+  if (wantsHibernated(f)) {
+    const rest = (await gatherWithHibernated(door, f, [stage], now, env)).filter((s) => newest({ updated: after.split('|')[0] ?? '', id: after.split('|')[1] ?? '' }, s) < 0)
+    const out = rest.slice(0, per), last = out.at(-1)
+    return { issues: out, ...(last && rest.length > out.length ? { next: cursorOf(last) } : {}) }
+  }
   const { query, whole } = pushDown(f, [stage])
   const out: Summary[] = []
   let more = false
@@ -70,8 +103,12 @@ export async function pageAfter(door: Door, f: Filter, stage: Stage, after: stri
 
 /** Every id the board shows (all its stages). Only ids are kept. */
 export async function scanIds(door: Door, f: Filter, now: number, env?: Env): Promise<Map<string, Stage>> {
-  const { query } = pushDown(f, stagesOf(f))
   const ids = new Map<string, Stage>()
+  if (wantsHibernated(f)) {
+    for (const s of await gatherWithHibernated(door, f, stagesOf(f), now, env)) ids.set(s.id, s.stage)
+    return ids
+  }
+  const { query } = pushDown(f, stagesOf(f))
   for (let cursor: string | undefined; ;) {
     const page = await door.list({ ...query, limit: PAGE, ...(cursor ? { cursor } : {}) })
     for (const s of page.issues) if (passes(f, s, now, undefined, env)) ids.set(s.id, s.stage)

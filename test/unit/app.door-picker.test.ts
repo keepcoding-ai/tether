@@ -4,8 +4,9 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DoorHost } from '../../app/renderer/door/host.ts'
 import { engineOf, registerAgentUi } from '../../app/renderer/agent-ui.ts'
-import { confirmText, foldKey, groupHeading, hasEngineColumn, hasStateColumn, stateMark, headingName, manyChosen, manyCount, manyFooter, manyOptions, moveLine, moveSelection, numberedRow, orderedItems, pickLines, rankPicks, reselect, reselectLine, runList, runMany, runSteps, spotOf, toggleMark, PICK_PAGE, type Ask, type AskContext, type PickAnswer, type PickHeading, type PickLine } from '../../app/renderer/door/picker-rules.ts'
-import type { PickItem, PickSpec } from '../../app/renderer/ext-api.ts'
+import { confirmText, foldKey, freshMarks, groupHeading, hasEngineColumn, hasStateColumn, stateMark, headingName, manyChosen, manyCount, manyFooter, manyOptions, moveLine, moveSelection, numberedRow, orderedItems, pickLines, rankPicks, reselect, reselectLine, runList, runMany, runSteps, spotOf, toggleMark, PICK_PAGE, type Ask, type AskContext, type PickAnswer, type PickHeading, type PickLine } from '../../app/renderer/door/picker-rules.ts'
+import { displayRows, filterByTags, listViewport, maxScroll, pagedRows, pagerFail, pagerNext, pagerReset, pagerSettle, rowWindow, sameWindow, scrollToShow, tagGroups, toggleTag, PAGER_START, PICK_OVERSCAN, PICK_ROW_PX, type PagerState } from '../../app/renderer/door/picker-rules.ts'
+import type { PickItem, PickSpec, PickTag } from '../../app/renderer/ext-api.ts'
 
 const it = (value: string, label = value, detail?: string): PickItem<string> => ({ value, label, ...(detail ? { detail } : {}) })
 const labels = (rows: { item: PickItem<string> }[]): string[] => rows.map(r => r.item.label)
@@ -76,6 +77,8 @@ describe('selection', () => {
     assert.equal(moveSelection(38, 40, 'PageDown'), 39)
     assert.equal(moveSelection(3, 40, 'PageUp'), 0)
     assert.equal(moveSelection(1, 3, 'x'), 1)
+    assert.equal(moveSelection(17, 40, 'Home'), 0, 'Home goes to the first row')
+    assert.equal(moveSelection(3, 40, 'End'), 39, 'End goes to the last row')
     assert.equal(moveSelection(5, 0, 'ArrowDown'), 0)
   })
 
@@ -190,7 +193,21 @@ describe('pick.many rules', () => {
     assert.equal(confirmText(o, manyCount(toggleMark(toggleMark(none, 'a'), 'b'), true)), 'Juntar 2')
     assert.equal(confirmText(o, manyCount(none, false)), 'Juntar')
     assert.equal(manyFooter(o), 'Espaço marca vários · Enter junta · Esc fecha')
-    assert.deepEqual(manyOptions({ title: 't', items: [] }), { confirmLabel: 'Confirmar', confirmHint: 'confirma' })
+    assert.deepEqual(manyOptions({ title: 't', items: [] }), { confirmLabel: 'Confirmar', confirmHint: 'confirma', held: new Set() })
+  })
+
+  test('held values (already in) start marked, are never counted nor answered, and unmarking one changes nothing', () => {
+    const list = [it('a'), it('b'), it('c')]
+    const o = manyOptions({ title: 't', items: [], confirmLabel: 'Chamar', held: ['a', 'b'] })
+    assert.deepEqual([...o.held], ['a', 'b'])
+    const start: ReadonlySet<unknown> = new Set(o.held)
+    assert.deepEqual([...freshMarks(start, o.held)], [])
+    assert.equal(manyCount(start, false, o.held), 0)
+    assert.deepEqual(manyChosen(list, start, list[0], o.held), [], 'Enter on a held row answers nothing')
+    assert.deepEqual(manyChosen(list, start, list[2], o.held).map(i => i.value), ['c'], 'Enter on a free row takes it')
+    const marked = toggleMark(toggleMark(start, 'c'), 'a')
+    assert.equal(manyCount(marked, true, o.held), 1)
+    assert.deepEqual(manyChosen(list, marked, list[1], o.held).map(i => i.value), ['c'])
   })
 
   test('runMany: the confirmed values; closing, Esc and going back resolve undefined; the ask carries the words', async () => {
@@ -329,9 +346,171 @@ describe('K1.6: groups and the number keys', () => {
     assert.deepEqual(stateMark('waiting'), { className: 'pk-state waiting', dim: false, title: 'espera você' })
     assert.deepEqual(stateMark('idle'), { className: 'pk-state idle', dim: false, title: 'livre' })
     assert.deepEqual(stateMark('asleep'), { className: 'pk-state asleep', icon: 'moon', dim: true, title: 'hibernando' })
+    assert.deepEqual(stateMark('suspended'), { className: 'pk-state suspended', icon: 'pause', dim: false, title: 'suspenso' }, 'the pause, not dimmed: the pane comes back on use')
     const plain: PickItem<string> = { value: 'p', label: 'p' }
     assert.equal(hasStateColumn([plain]), false)
     assert.equal(hasStateColumn([plain, { ...plain, state: 'idle' }]), true)
     assert.equal(hasStateColumn([plain], { ...plain, state: 'busy' }), true, 'the featured row counts')
+  })
+})
+
+describe('the rich box: chips', () => {
+  const tags: PickTag[] = [
+    { id: 'd:obra', label: 'obra', group: 'Mesa' }, { id: 'd:casa', label: 'casa', group: 'Mesa' },
+    { id: 's:vivo', label: 'vivo', group: 'Estado' }, { id: 's:susp', label: 'suspenso', group: 'Estado' },
+    { id: 'eu', label: 'meus' },
+  ]
+  const tagged = (value: string, ...t: string[]): PickItem<string> => ({ value, label: value, tags: t })
+  const items = [tagged('a', 'd:obra', 's:vivo'), tagged('b', 'd:obra', 's:susp', 'eu'), tagged('c', 'd:casa', 's:vivo'), tagged('d', 'd:casa', 's:susp'), { value: 'e', label: 'e' }]
+  const vals = (xs: readonly PickItem<string>[]): string[] => xs.map(x => x.value)
+
+  test('the chips by group, in the order the groups first appear; the chips of no group together under ""', () => {
+    assert.deepEqual(tagGroups(tags).map(g => [g.group, g.tags.map(t => t.id)]), [['Mesa', ['d:obra', 'd:casa']], ['Estado', ['s:vivo', 's:susp']], ['', ['eu']]])
+  })
+
+  test('nothing on lets everything through (the same array); OR inside a group, AND across groups', () => {
+    assert.equal(filterByTags(items, tags, new Set()), items)
+    assert.deepEqual(vals(filterByTags(items, tags, new Set(['d:obra']))), ['a', 'b'])
+    assert.deepEqual(vals(filterByTags(items, tags, new Set(['d:obra', 'd:casa']))), ['a', 'b', 'c', 'd'], 'two chips of one group: either')
+    assert.deepEqual(vals(filterByTags(items, tags, new Set(['d:casa', 's:susp']))), ['d'], 'two groups: both')
+    assert.deepEqual(vals(filterByTags(items, tags, new Set(['d:obra', 'd:casa', 's:susp', 'eu']))), ['b'])
+    assert.equal(filterByTags(items, tags, new Set(['unknown'])), items, 'an id that is no chip is ignored')
+  })
+
+  test('chips and text combine: the chips narrow the items, the query ranks what is left', () => {
+    const named = [{ ...tagged('x1', 'd:obra'), label: 'conferente' }, { ...tagged('x2', 'd:casa'), label: 'conferência' }, { ...tagged('x3', 'd:obra'), label: 'bancada' }]
+    assert.deepEqual(rankPicks(undefined, filterByTags(named, tags, new Set(['d:obra'])), 'confer').map(r => r.item.value), ['x1'])
+  })
+
+  test('a click turns a chip on and off, in a new set', () => {
+    const one = new Set<string>()
+    const on = toggleTag(one, 'eu')
+    assert.deepEqual([...on], ['eu'])
+    assert.equal(one.size, 0)
+    assert.deepEqual([...toggleTag(on, 'eu')], [])
+  })
+
+  test('marks outlive a chip that hides their rows: the answer reads them against the whole list', () => {
+    const marks = new Set<unknown>(['c'])
+    const shown = filterByTags(items, tags, new Set(['d:obra']))
+    assert.ok(!shown.some(i => i.value === 'c'))
+    assert.deepEqual(vals(manyChosen(orderedItems(undefined, items), marks, shown[0])), ['c'])
+  })
+})
+
+describe('the rich box: virtual rows', () => {
+  test('the window: the rows in view plus the overscan on each side, and the space above and below', () => {
+    const w = rowWindow(0, 300, 300)
+    assert.deepEqual(w, { start: 0, end: 10 + PICK_OVERSCAN, before: 0, after: (300 - 10 - PICK_OVERSCAN) * PICK_ROW_PX })
+    const mid = rowWindow(100 * PICK_ROW_PX, 300, 300)
+    assert.deepEqual([mid.start, mid.end], [100 - PICK_OVERSCAN, 110 + PICK_OVERSCAN])
+    assert.equal(mid.before + (mid.end - mid.start) * PICK_ROW_PX + mid.after, 300 * PICK_ROW_PX, 'the spacers and the rows make the whole height')
+  })
+
+  test('the window clamps: a scroll past the end shows the last rows, a short list is drawn whole, an empty one is nothing', () => {
+    const end = rowWindow(1e9, 300, 300)
+    assert.equal(end.end, 300)
+    assert.equal(end.start, 300 - 10 - PICK_OVERSCAN)
+    assert.deepEqual(rowWindow(0, 300, 4), { start: 0, end: 4, before: 0, after: 0 })
+    assert.deepEqual(rowWindow(50, 300, 0), { start: 0, end: 0, before: 0, after: 0 })
+    assert.equal(maxScroll(4, 300), 0)
+  })
+
+  test('the selected row stays in view: the scroll moves as little as it can, and not at all when the row shows', () => {
+    const vp = 10 * PICK_ROW_PX
+    assert.equal(scrollToShow(5, 0, vp, 300), 0, 'in view: no move')
+    assert.equal(scrollToShow(12, 0, vp, 300), 3 * PICK_ROW_PX, 'below: it comes up to the bottom edge')
+    assert.equal(scrollToShow(2, 50 * PICK_ROW_PX, vp, 300), 2 * PICK_ROW_PX, 'above: it goes down to the top edge')
+    assert.equal(scrollToShow(299, 0, vp, 300), maxScroll(300, vp), 'End: the last row at the bottom')
+    assert.equal(scrollToShow(0, 1e9, vp, 300), 0, 'Home: the top')
+  })
+
+  test('a scroll inside a row draws nothing again; the viewport follows the CSS cap', () => {
+    assert.equal(sameWindow(undefined, rowWindow(0, 300, 300)), false)
+    assert.equal(sameWindow(rowWindow(PICK_ROW_PX + 1, 300, 300), rowWindow(PICK_ROW_PX + 10, 300, 300)), true, 'the same rows in view')
+    assert.equal(sameWindow(rowWindow(0, 300, 300), rowWindow(20 * PICK_ROW_PX, 300, 300)), false)
+    assert.equal(listViewport(1000), 420)
+    assert.equal(listViewport(500), 260)
+  })
+
+  test('the drawn places: a heading above each group that opens, counted as a row; the rule only in a plain list', () => {
+    const g = (v: string, group: string): PickItem<string> => ({ value: v, label: v, group })
+    const rows = rankPicks({ value: 'f', label: 'f' }, [g('a', 'G1'), g('b', 'G1'), g('c', 'G2')], '')
+    const lines = pickLines(rows, '', undefined)
+    const plain = displayRows(lines, false, false)
+    assert.deepEqual(plain.rows.map(r => r.kind === 'heading' ? `#${r.text}` : r.kind === 'sep' ? '—' : String(r.line)), ['0', '—', '#G1', '1', '2', '#G2', '3'])
+    assert.deepEqual(plain.at, [0, 3, 4, 6])
+    const virtual = displayRows(lines, false, true)
+    assert.deepEqual(virtual.rows.map(r => r.kind === 'heading' ? `#${r.text}` : r.kind === 'sep' ? '—' : String(r.line)), ['0', '#G1', '1', '2', '#G2', '3'])
+    assert.deepEqual(virtual.at, [0, 2, 3, 5])
+  })
+
+  test('300 rows: the keys walk the whole list and the window always holds the selected row', () => {
+    const many = Array.from({ length: 300 }, (_, i) => ({ value: `v${i}`, label: `agente ${i}`, group: `mesa ${Math.floor(i / 30)}` }))
+    const lines = pickLines(rankPicks(undefined, many, ''), '', undefined)
+    const { rows, at } = displayRows(lines, false, true)
+    assert.equal(rows.length, 310, '300 rows and 10 headings')
+    const vp = listViewport(800)
+    let sel = 0
+    let top = 0
+    for (const key of ['End', 'PageUp', 'ArrowDown', 'ArrowDown', 'Home', 'ArrowUp', 'PageDown', 'PageDown']) {
+      sel = moveLine(lines, sel, key)
+      top = scrollToShow(at[sel]!, top, vp, rows.length)
+      const w = rowWindow(top, vp, rows.length)
+      assert.ok(at[sel]! >= w.start && at[sel]! < w.end, `${key}: line ${sel} is drawn`)
+      assert.ok(w.end - w.start <= Math.ceil(vp / PICK_ROW_PX) + 2 * PICK_OVERSCAN + 1, `${key}: only the window is drawn`)
+    }
+    assert.equal(sel, 299, 'ArrowUp from the top wraps to the last; PageDown at the last stays there')
+  })
+})
+
+describe('the rich box: pages', () => {
+  test('the first page is asked at once; then one at a time, the next only near the end', () => {
+    let s: PagerState = PAGER_START
+    const a = pagerNext(s, false)
+    assert.deepEqual(a.ask, { gen: 0 }, 'the first page has no cursor')
+    s = a.state
+    assert.equal(pagerNext(s, true).ask, undefined, 'one request out at a time')
+    const got = pagerSettle(s, 0, 'c1')
+    assert.equal(got.fresh, true)
+    s = got.state
+    assert.equal(pagerNext(s, false).ask, undefined, 'far from the end: nothing')
+    const b = pagerNext(s, true)
+    assert.deepEqual(b.ask, { gen: 0, cursor: 'c1' })
+    s = pagerSettle(b.state, 0, undefined).state
+    assert.equal(s.done, true)
+    assert.equal(pagerNext(s, true).ask, undefined, 'the last page came: no more asks')
+  })
+
+  test('a new text or new chips start over from the first page, and the answer of the older ask is dropped', () => {
+    let s: PagerState = pagerNext(PAGER_START, true).state // ask 0 out
+    s = pagerReset(s) // the person typed: ask 1
+    assert.equal(s.gen, 1)
+    assert.equal(pagerNext(s, true).ask, undefined, 'the older request is still out: the new one waits (one at a time)')
+    const old = pagerSettle(s, 0, 'stale')
+    assert.equal(old.fresh, false, 'the answer for the older text is dropped')
+    assert.equal(old.state.cursor, undefined)
+    const first = pagerNext(old.state, false)
+    assert.deepEqual(first.ask, { gen: 1 }, 'then the new ask starts from its first page')
+    const done = pagerSettle(first.state, 1, 'n1')
+    assert.deepEqual([done.fresh, done.state.cursor, done.state.done], [true, 'n1', false])
+  })
+
+  test('a reset after pages forgets the cursor; a failure stops the current ask and drops an older one', () => {
+    let s: PagerState = pagerSettle(pagerNext(PAGER_START, true).state, 0, 'c9').state
+    s = pagerReset(s)
+    assert.deepEqual(pagerNext(s, true).ask, { gen: 1 }, 'no cursor of the older text')
+    s = pagerNext(s, true).state
+    const failed = pagerFail(s, 1)
+    assert.deepEqual([failed.fresh, failed.state.done, failed.state.inFlight], [true, true, undefined])
+    const older = pagerFail({ ...pagerReset(failed.state), inFlight: 1 }, 1)
+    assert.deepEqual([older.fresh, older.state.done], [false, false])
+  })
+
+  test('the rows of a page keep the page\'s order and highlight the text where the label matches', () => {
+    const rows = pagedRows([{ value: 'b', label: 'bancada' }, { value: 'a', label: 'conferente' }], 'conf')
+    assert.deepEqual(rows.map(r => r.item.value), ['b', 'a'], 'not filtered nor ranked here: the page did that')
+    assert.equal(rows[0]!.runs.some(r => r.hit), false)
+    assert.equal(rows[1]!.runs.find(r => r.hit)?.text, 'conf')
   })
 })

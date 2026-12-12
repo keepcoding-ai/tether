@@ -2,12 +2,15 @@
 // channels (the desk's own on top, with the members' count) and, for the gestures on an agent, a second step (join: agents
 // outside the channel; remove, mute, unmute: its members). Remove, mute and close say their consequence in a dialog first.
 // Every act is a request of the moderator to tetherd (`join`, `remove`...); a refusal comes back as a dialog in plain words.
-import type { Disposable, PickSpec, TetherUi } from '../../../app/renderer/ext-api.ts'
-import type { ChannelSummary } from '../daemon/requests.ts'
+import type { Disposable, PickItem, PickPageQuery, PickSpec, TetherUi } from '../../../app/renderer/ext-api.ts'
+import type { ChannelSummary, MemberInfo, MembersPageAnswer } from '../daemon/requests.ts'
+import type { MemberFacts } from '../daemon/members-page.ts'
+import { affects, doneText, failureText, OWNER_BLOCKS_REMOVE, removeBatchDialog, undoPlan, type BatchAct, type BatchFailure } from './batch-rules.ts'
+import { agentBoxItem, agentsPage, boxTags, chipsOf, MEMBERS_PACK, membersArgs, membersDesks, type BoxAgent } from './members-box.ts'
 import { CHANNEL_PANE_PREFIX, CMD, channelIdOfPane } from '../manifest.ts'
 import { paneStateOf, type PaneStateFacts } from '../../../app/shared/pane-state.ts'
 import {
-  NAME_PICK, PICK, GIVE_SELF, giveFolds, giveItems, RENAME_NAME_PICK, renameRow, agentLabel, channelPick, closeDialog, createRow, failedDialog, findChannel, joinItems, joinResultDialog, memberItems, muteDialog, openGroupFolds, pickFolds, removeDialog, reopenDialog,
+  NAME_PICK, PICK, GIVE_SELF, giveFolds, giveItems, RENAME_NAME_PICK, renameRow, agentLabel, channelPick, closeDialog, createRow, failedDialog, findChannel, joinItems, joinResultDialog, memberItem, memberItems, muteDialog, openGroupFolds, pickFolds, removeDialog, reopenDialog,
   type JoinOutcome, type MemberText,
   type AgentChoice, type ChannelScope, type MemberGesture,
 } from './texts.ts'
@@ -47,6 +50,11 @@ export interface Directory {
 }
 
 const REFRESH_DELAY_MS = 200
+/** How long "Desfazer" stays after a gesture on several members, and the notice of one that failed in part (as the members' column). */
+const MANY_UNDO_MS = 10_000
+const MANY_FAIL_MS = 14_000
+/** The verb of the members' box button for each gesture on several. */
+const BOX_VERB = { mute: 'Calar', deafen: 'Ensurdecer', remove: 'Tirar' } as const
 const START_RETRIES = 10
 const START_RETRY_MS = 500
 
@@ -183,9 +191,129 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
 
   // ---------- the gestures on an agent: channel, then agent ----------
 
-  const SCOPE_TEXT = { join: PICK.join, remove: PICK.remove, mute: PICK.mute, unmute: PICK.unmute } as const
-  const AGENT_TEXT = { join: PICK.agentJoin, remove: PICK.agentRemove, mute: PICK.agentMute, unmute: PICK.agentUnmute } as const
-  const WHAT = { join: 'Chamar agente', remove: 'Tirar agente', mute: 'Calar agente', unmute: 'Devolver a voz' } as const
+  const SCOPE_TEXT = { join: PICK.join, remove: PICK.remove, mute: PICK.mute, unmute: PICK.unmute, deafen: PICK.deafen, undeafen: PICK.undeafen } as const
+  const AGENT_TEXT = { join: PICK.agentJoin, remove: PICK.agentRemove, mute: PICK.agentMute, unmute: PICK.agentUnmute, deafen: PICK.agentDeafen, undeafen: PICK.agentUndeafen } as const
+  const WHAT = { join: 'Chamar agente', remove: 'Tirar agente', mute: 'Calar agente', unmute: 'Devolver a voz', deafen: 'Ensurdecer agente', undeafen: 'Devolver a audição' } as const
+
+  // ---------- the members' box (the core's rich picker, in pages) ----------
+
+  /** The member ids of a channel: the directory's, read at its last refresh; asked when it has none (a channel just made). */
+  const memberIdsOf = async (channel: ChannelSummary): Promise<string[]> =>
+    [...(dir.memberIds().get(channel.id) ?? (channel.members > 0 ? (await membersOf(channel.id)).members.map(m => m.id) : []))]
+
+  /** The state of each pane and its desk, read once per opening from the tree (not per row). */
+  const paneFacts = (): Map<string, { desk: string; facts: PaneStateFacts }> => {
+    const out = new Map<string, { desk: string; facts: PaneStateFacts }>()
+    for (const d of ui.desks.tree().desks) for (const p of d.panes) out.set(p.id, { desk: d.id, facts: { attention: p.attention, busy: p.busy, asleep: p.asleep, suspended: p.suspended, exited: p.exited, deskAsleep: d.asleep } })
+    return out
+  }
+
+  /**
+   * The rich box of a channel's members. `pack` (the box of the count and of "Juntar agente…"): a chip "membros · N" that, on, lists
+   * the members in pages from the daemon and, off, every agent of the tether (the members marked, never answered); `packOn` says
+   * whether it starts on. Without `pack`, only the members (the gestures on them). `seen` keeps what the pages said of each member.
+   */
+  async function membersBox(channel: ChannelSummary, o: { title: string; placeholder: string; empty: string; confirmLabel: string; confirmHint: string; pack?: { on: boolean }; seen?: Map<string, MemberInfo & MemberFacts> }): Promise<string[] | undefined> {
+    const ids = await memberIdsOf(channel)
+    const inside = new Set(ids)
+    const tree = ui.desks.tree().desks
+    const facts = paneFacts()
+    const ownerId = channel.owner.kind === 'agent' ? channel.owner.id : undefined
+    const emblemOf = (id: string) => ui.panes.personEmblem(id)
+    const kindOf = (id: string) => ui.agents.get(id)?.kind
+    const memberPage = async (q: PickPageQuery): Promise<{ items: PickItem<string>[]; next?: string }> => {
+      const r = await ui.daemon.request<MembersPageAnswer>('members', membersArgs(channel.id, q))
+      for (const m of r.items) o.seen?.set(m.id, m)
+      const items = r.items.map(m => memberItem(m, ownerId, emblemOf, kindOf, () => (m.ended ? undefined : m.state)))
+      return { items, ...(r.next !== undefined ? { next: r.next } : {}) }
+    }
+    let everyone: BoxAgent[] | undefined
+    const agentPage = (q: PickPageQuery): { items: PickItem<string>[]; next?: string } => {
+      everyone ??= ui.agents.list().map((a): BoxAgent => {
+        const f = facts.get(a.slotId)
+        const v = f ? paneStateOf(f.facts) : undefined
+        return { id: a.slotId, name: a.name, kind: a.kind, ...(f ? { desk: f.desk } : a.deskId !== undefined ? { desk: a.deskId } : {}), ...(v ? { state: v.state } : {}), ...(!a.alive || v?.mark === 'ended' ? { ended: true } : {}) }
+      })
+      const r = agentsPage(everyone, q)
+      return { items: r.items.map(a => agentBoxItem(a, inside.has(a.id), emblemOf)), ...(r.next !== undefined ? { next: r.next } : {}) }
+    }
+    const chosen = await ui.pick.many<string>({
+      title: o.title, placeholder: o.placeholder, emptyText: o.empty, items: [],
+      confirmLabel: o.confirmLabel, confirmHint: o.confirmHint,
+      tags: boxTags(membersDesks(tree, inside), o.pack ? ids.length : undefined),
+      ...(o.pack ? { held: ids, ...(o.pack.on ? { tagsOn: [MEMBERS_PACK] } : {}) } : {}),
+      page: q => (!o.pack || chipsOf(q.tags).pack ? memberPage(q) : Promise.resolve(agentPage(q))),
+    })
+    return chosen
+  }
+
+  /** "Membros de #canal": the box over the conversation with the members' pack on; marking agents outside and confirming calls them. */
+  async function members(arg: ChannelArg): Promise<void> {
+    const ch = await channelFor(arg, 'open', PICK.members, 'Membros do canal', activeChannel())
+    if (!ch) return
+    await dir.refresh().catch(() => {})
+    const text = PICK.agentMembers(ch.name)
+    const chosen = await membersBox(ch, { ...text, confirmLabel: 'Chamar', confirmHint: 'chama', pack: { on: true } })
+    if (chosen && chosen.length > 0) await joinAll(ch, chosen)
+  }
+
+  /**
+   * A gesture on several members at once (Calar, Ensurdecer, Tirar): the box of the members, then one request per member, in order,
+   * each the same request as for one (no new protocol). Tirar asks first, as for one; the notice offers "Desfazer" (batch-rules).
+   */
+  async function manyAct(kind: 'mute' | 'deafen' | 'remove', channel: ChannelSummary): Promise<'done' | 'back'> {
+    const text = AGENT_TEXT[kind](channel.name)
+    const seen = new Map<string, MemberInfo & MemberFacts>()
+    const chosen = await membersBox(channel, { ...text, confirmLabel: BOX_VERB[kind], confirmHint: BOX_VERB[kind].toLowerCase(), seen })
+    if (!chosen) return 'back'
+    const ownerId = channel.owner.kind === 'agent' ? channel.owner.id : undefined
+    const nameOf = (id: string): string => seen.get(id)?.name ?? ui.agents.nameOf(id)
+    const member = (id: string) => { const m = seen.get(id); return { id, name: nameOf(id), owner: id === ownerId, muted: m?.muted === true, deafened: m?.deafened === true } }
+    let ids = chosen.filter(id => affects(kind, member(id)))
+    let note = ''
+    if (kind === 'remove') {
+      if (ids.length === 1) {
+        const answer = await memberText(channel, ids[0]!)
+        if (!answer) return 'done'
+        const a = await ui.dialogs.ask(removeDialog(answer)).catch(() => undefined)
+        if (a?.choice !== 'remove') return 'done'
+      } else if (ids.length > 1) {
+        // The owner never goes in a batch (as in the members' column): he leaves alone, with the dialog that says he gives the channel up.
+        if (ownerId !== undefined && ids.includes(ownerId)) { ids = ids.filter(id => id !== ownerId); note = ` ${OWNER_BLOCKS_REMOVE}.` }
+        const a = await ui.dialogs.ask(removeBatchDialog(ids.map(nameOf), channel.name)).catch(() => undefined)
+        if (a?.choice !== 'remove') return 'done'
+      }
+    }
+    if (ids.length === 0) return 'done'
+    const res = await askEach(channel.id, kind, ids, nameOf)
+    await dir.refresh().catch(() => {})
+    if (ids.length === 1 && res.failed.length === 1) {
+      await ui.dialogs.ask(failedDialog(WHAT[kind], res.failed[0]!.code, res.failed[0]!.reason)).catch(() => undefined)
+      return 'done'
+    }
+    const undo = res.ok.length > 0 ? undoPlan(kind, res.ok) : undefined
+    const words = (res.failed.length > 0 ? failureText(kind, res.failed, res.ok.length) : doneText(kind, res.ok.map(nameOf))) + note
+    ui.toast.show({
+      text: words, ms: res.failed.length > 0 ? MANY_FAIL_MS : MANY_UNDO_MS,
+      ...(undo ? { action: { label: 'Desfazer', run: () => { void askEach(channel.id, undo.kind === 'join' ? 'join' : undo.act, undo.ids, nameOf).then(back => {
+        if (back.failed.length > 0) ui.toast.show({ text: failureText(kind, back.failed, back.ok.length, 'desfazer'), ms: MANY_FAIL_MS })
+        void dir.refresh().catch(() => {})
+      }) } } } : {}),
+    })
+    return 'done'
+  }
+
+  /** One request per member, in order; the refusals are told one by one by the caller. */
+  async function askEach(channel: string, act: BatchAct | 'join', ids: readonly string[], nameOf: (id: string) => string): Promise<{ ok: string[]; failed: BatchFailure[] }> {
+    const ok: string[] = []
+    const failed: BatchFailure[] = []
+    for (const agent of ids) {
+      try { await ui.daemon.request(act, { channel, agent }); ok.push(agent) } catch (e) {
+        failed.push({ name: nameOf(agent), code: codeOf(e), ...(e instanceof Error && e.message ? { reason: e.message } : {}) })
+      }
+    }
+    return { ok, failed }
+  }
 
   const agentSpec = (kind: keyof typeof AGENT_TEXT, channel: ChannelSummary): PickSpec<string> => {
     const text = kind === 'join' ? PICK.agentJoin(channel.name, ui.agents.list().length === 0) : AGENT_TEXT[kind](channel.name)
@@ -198,21 +326,21 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
           const desks = ui.desks.list().map(d => ({ id: d.id, asleep: d.asleep }))
           // The tree says what each pane is doing (busy, waiting, hibernated); read once per opening, not per row.
           const panes = new Map<string, PaneStateFacts>()
-          for (const d of ui.desks.tree().desks) for (const p of d.panes) panes.set(p.id, { attention: p.attention, busy: p.busy, asleep: p.asleep, exited: p.exited })
+          for (const d of ui.desks.tree().desks) for (const p of d.panes) panes.set(p.id, { attention: p.attention, busy: p.busy, asleep: p.asleep, suspended: p.suspended, exited: p.exited })
           return joinItems(agents(), new Set(a.members.map(m => m.id)), ui.desks.activeId(), emblemOf, { removed: new Set(a.removed), desks, panes })
         }
         const ownerId = a.channel.owner.kind === 'agent' ? a.channel.owner.id : undefined
         // The same state the join's list shows at the row's right end: the pane's facts and its desk's sleep, read once per opening.
         const asleepDesks = new Set(ui.desks.list().filter(d => d.asleep).map(d => d.id))
         const facts = new Map<string, PaneStateFacts>()
-        for (const d of ui.desks.tree().desks) for (const p of d.panes) facts.set(p.id, { attention: p.attention, busy: p.busy, asleep: p.asleep, exited: p.exited, deskAsleep: asleepDesks.has(d.id) })
+        for (const d of ui.desks.tree().desks) for (const p of d.panes) facts.set(p.id, { attention: p.attention, busy: p.busy, asleep: p.asleep, suspended: p.suspended, exited: p.exited, deskAsleep: asleepDesks.has(d.id) })
         const stateOf = (id: string) => {
           const f = facts.get(id)
           if (!f) return undefined
           const v = paneStateOf(f)
           return v.mark === 'ended' ? undefined : v.state
         }
-        return memberItems(a.members, ownerId, kind as MemberGesture, emblemOf, id => ui.agents.get(id)?.kind, stateOf)
+        return memberItems(a.members, ownerId, kind as MemberGesture | 'deafen' | 'undeafen', emblemOf, id => ui.agents.get(id)?.kind, stateOf)
       },
     }
   }
@@ -233,9 +361,24 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
           channel = list.find(c => c.id === id)
           if (!channel) return
         }
-        const chosen = await ui.pick.many({ ...agentSpec('join', channel), confirmLabel: 'Chamar', confirmHint: 'chama' })
-        if (chosen) { await joinAll(channel, chosen); return }
+        await dir.refresh().catch(() => {})
+        const chosen = await membersBox(channel, { ...PICK.agentJoin(channel.name, ui.agents.list().length === 0), confirmLabel: 'Chamar', confirmHint: 'chama', pack: { on: false } })
+        if (chosen) { if (chosen.length > 0) await joinAll(channel, chosen); return }
         if (!asked) return
+        channel = undefined
+      }
+    }
+    if ((kind === 'remove' || kind === 'mute' || kind === 'deafen') && agent === undefined) {
+      // Channel (when not given), then the members to mark; Esc in the box goes back to the channels when they were asked.
+      const asked = channel === undefined
+      for (;;) {
+        if (!channel) {
+          const id = await ui.pick.list(channelSpec(list, 'open', SCOPE_TEXT[kind]))
+          if (id === undefined) return
+          channel = list.find(c => c.id === id)
+          if (!channel) return
+        }
+        if (await manyAct(kind, channel) === 'done' || !asked) return
         channel = undefined
       }
     }
@@ -335,7 +478,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
           const a = await membersOf(ch.id)
           const desks = ui.desks.list().map(d => ({ id: d.id, asleep: d.asleep }))
           const panes = new Map<string, PaneStateFacts>()
-          for (const d of ui.desks.tree().desks) for (const p of d.panes) panes.set(p.id, { attention: p.attention, busy: p.busy, asleep: p.asleep, exited: p.exited })
+          for (const d of ui.desks.tree().desks) for (const p of d.panes) panes.set(p.id, { attention: p.attention, busy: p.busy, asleep: p.asleep, suspended: p.suspended, exited: p.exited })
           const ownerId = a.channel.owner.kind === 'agent' ? a.channel.owner.id : undefined
           return giveItems(agents(), new Set(a.members.map(m => m.id)), ownerId, ui.desks.activeId(), id => ui.panes.personEmblem(id), { desks, panes })
         },
@@ -363,6 +506,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     [CMD.open, open], [CMD.create, create],
     [CMD.join, a => gesture('join', a)], [CMD.remove, a => gesture('remove', a)],
     [CMD.mute, a => gesture('mute', a)], [CMD.unmute, a => gesture('unmute', a)],
+    [CMD.deafen, a => gesture('deafen', a)], [CMD.undeafen, a => gesture('undeafen', a)], [CMD.members, members],
     [CMD.close, close], [CMD.reopen, reopen], [CMD.rename, rename], [CMD.give, give],
   ]
   // Run inside a channel's pane, a command without `channel` acts on that channel (no "which channel?" step).
@@ -370,7 +514,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     const id = ui.panes.activeId()
     return id !== undefined && id.startsWith(CHANNEL_PANE_PREFIX) ? channelIdOfPane(id) : undefined
   }
-  const ASKS_CHANNEL = new Set<string>([CMD.join, CMD.remove, CMD.mute, CMD.unmute, CMD.close, CMD.reopen])
+  const ASKS_CHANNEL = new Set<string>([CMD.join, CMD.remove, CMD.mute, CMD.unmute, CMD.deafen, CMD.undeafen, CMD.members, CMD.close, CMD.reopen])
   const disposables: Disposable[] = handlers.map(([id, fn]) =>
     ui.commands.registerCommand(id, (_source, raw) => {
       const arg = argOf(raw)
