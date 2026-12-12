@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { VerbCaller, VerbContribution, VerbResult } from '../../src/daemon/ext-api.ts'
+import { toolResultOf } from '../../src/daemon/door/mcp.ts'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { ExtRequestContext } from '../../src/daemon/door/types.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
@@ -15,7 +16,7 @@ import { emitChanges } from '../../extensions/issues/daemon.ts'
 import { inputSchemaOf, jsonSchemaOf } from '../../extensions/issues/daemon/json-schema.ts'
 import { createNotifier, type Notifier } from '../../extensions/issues/daemon/notify.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
-import { ACTIVITY_LINES, DEFAULT_DESCRIPTION } from '../../extensions/issues/daemon/read-view.ts'
+import { ACTIVITY_LINES, DEFAULT_DESCRIPTION, PLAN_LEGEND, SECTION_LINES } from '../../extensions/issues/daemon/read-view.ts'
 import { ISSUE_REQUESTS, registerIssueRequests } from '../../extensions/issues/daemon/requests.ts'
 import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { INSTRUCTIONS, inputOf, ISSUE_VERBS, registerIssueVerbs } from '../../extensions/issues/daemon/verbs.ts'
@@ -31,7 +32,7 @@ const caller = (s: SlotState, proven = true): VerbCaller => ({ slotId: s.slotId,
 const ANA = caller(SLOTS[0]!)
 const BIA = caller(SLOTS[1]!)
 
-interface Bench { ctx: ops.IssuesCtx; logs: string[]; notifier: Notifier; call(name: string, args: Record<string, unknown>, who?: VerbCaller): Promise<VerbResult>; delivered: { slot: string; body: string }[] }
+interface Bench { verbs: Map<string, VerbContribution>; ctx: ops.IssuesCtx; logs: string[]; notifier: Notifier; call(name: string, args: Record<string, unknown>, who?: VerbCaller): Promise<VerbResult>; delivered: { slot: string; body: string }[] }
 
 /** A real record in a temporary home; `now` decides what the clock says at each act. */
 async function bench(now: () => Date = () => new Date()): Promise<Bench> {
@@ -51,7 +52,7 @@ async function bench(now: () => Date = () => new Date()): Promise<Bench> {
   }
   const verbs = new Map<string, VerbContribution>()
   registerIssueVerbs({ verbs: { register: (v) => { verbs.set(v.name, v); return { dispose: () => {} } }, instructions: () => ({ dispose: () => {} }) }, log: (m) => logs.push(m) }, Promise.resolve(ctx))
-  return { ctx, logs, delivered, notifier, call: async (name, args, who = ANA) => verbs.get(name)!.run(who, args) as Promise<VerbResult> }
+  return { verbs, ctx, logs, delivered, notifier, call: async (name, args, who = ANA) => verbs.get(name)!.run(who, args) as Promise<VerbResult> }
 }
 
 const data = (r: VerbResult): Record<string, any> => r.data as Record<string, any>
@@ -339,5 +340,79 @@ describe('the requests of the screen', () => {
     off()
     await call('close', { issue: 1 })
     assert.equal(events.length, 2)
+  })
+})
+
+describe('the text is all the agent sees (textComplete)', () => {
+  const LEGEND = 'marcas: x feito, > fazendo, ! travado, . a fazer, - parado'
+
+  test('only list and read leave the data out of the MCP door; an act keeps text and JSON', async () => {
+    const b = await bench()
+    assert.deepEqual([...b.verbs.values()].filter((v) => v.textComplete).map((v) => v.name).sort(), ['list', 'read'])
+    assert.equal(PLAN_LEGEND, LEGEND)
+    await b.call('create', { title: 'A', plan: 'Marco\n  um' })
+    for (const [name, args] of [['list', {}], ['read', { issue: 1 }]] as const) {
+      const v = b.verbs.get(name)!
+      const out = toolResultOf(await v.run(ANA, args) as VerbResult, v.outputSchema !== undefined, v.textComplete === true) as { content: unknown[] }
+      assert.equal(out.content.length, 1, `${name}: only the text block`)
+    }
+    const ask = b.verbs.get('ask')!
+    const act = toolResultOf(await ask.run(ANA, { issue: 1, question: 'qual?' }) as VerbResult, ask.outputSchema !== undefined, ask.textComplete === true) as { content: { text: string }[] }
+    assert.equal(act.content.length, 2, 'an act: text and JSON')
+    assert.equal(JSON.parse(act.content[1]!.text).number, 1)
+  })
+
+  test('list: number, id, stage, owner with id, what waits for the person and the next page, in the text', async () => {
+    const b = await bench()
+    for (let i = 0; i < 3; i++) await b.call('create', { title: `T${i}`, tags: ['x'], to: 'bia', deliverables: [{ text: 'a', how: 'b' }] })
+    await b.call('ask', { issue: 3, question: 'qual?' })
+    await b.call('set', { issue: 2, owner: '' })
+    const r = await b.call('list', { limit: 2 })
+    assert.match(r.text, /^3 issues \(mostrando 2\)\. Por fase \(com os mesmos filtros\): planejando 3, fazendo 0/)
+    assert.match(r.text, /issue#3 \(i_0000002\) "T2" · planejando · dono ana \(a1\) · para bia \(b1\) · espera a pessoa: \d+ · x/)
+    assert.match(r.text, /issue#2 \(i_0000001\) "T1" · planejando · dono ninguém · para bia \(b1\)/)
+    assert.match(r.text, new RegExp(`Há mais: repita com cursor "${data(r).next}"`))
+    const noName = await b.call('list', {})
+    assert.doesNotMatch(noName.text, /ana \(a1\) \(a1\)/)
+  })
+
+  test('read: ids, states, owner and what was left out, with how to read it, in every form', async () => {
+    const b = await bench()
+    const { call } = b
+    await call('create', { title: 'R', to: 'bia', plan: 'Marco\n  um | porque\n  dois', deliverables: [{ text: 'o pdf', how: 'abra' }] })
+    await call('item', { issue: 1, ids: ['p2'], state: 'doing' })
+    const long = 'palavra '.repeat(55).trim()
+    await ops.changeItems(b.ctx, { id: 'user', name: 'Guga' }, { issue: 1, add: { section: 'yours', text: long, why: long } } as never)
+    for (let i = 0; i < SECTION_LINES + 5; i++) await call('ask', { issue: 1, question: `pergunta ${i}` })
+    const def = await call('read', { issue: 1 })
+    assert.match(def.text, /dono: ana \(a1\) · para: bia \(b1\)/)
+    assert.match(def.text, /p1 > Marco/)
+    assert.equal(def.text.split(LEGEND).length, 2, 'the legend, once')
+    assert.match(def.text, /… e mais \d+ \(`read` com `section`\)/)
+    const yoursId = (data(await call('read', { issue: 1, section: 'yours' })).yours[0] as { id: string }).id
+    for (const args of [{ item: yoursId }, { section: 'yours' }, { all: true }]) {
+      const r = await call('read', { issue: 1, ...args })
+      assert.ok(r.text.includes(`${yoursId} [a fazer] ${long} | ${long}`), `yours whole in ${JSON.stringify(args)}`)
+    }
+    const qs = await call('read', { issue: 1, section: 'questions' })
+    assert.match(qs.text, /… e mais 5 perguntas; peça um item pelo id \(`item`\) para ver o resto, ou `all`/)
+    assert.doesNotMatch((await call('read', { issue: 1, all: true })).text, /peça um item pelo id \(`item`\) para ver o resto/)
+    const dl = await call('read', { issue: 1, section: 'deliverables' })
+    assert.match(dl.text, /d\d+ \[por entregar\] o pdf\n {4}como conferir: abra/)
+    const item = await call('read', { issue: 1, item: 'p1' })
+    assert.match(item.text, /p1 > Marco\n {2}p2 > um \| porque|p1 > Marco/)
+    assert.match(item.text, /\(fazendo; por ana em /)
+    assert.equal(item.text.split(LEGEND).length, 2, 'item of the plan: the legend')
+    assert.equal((await call('read', { issue: 1, section: 'plan' })).text.split(LEGEND).length, 2)
+    const both = await call('read', { issue: 1, item: 'p1', section: 'plan' })
+    assert.equal(both.text.split(LEGEND).length, 2, 'once per answer')
+    assert.equal((await call('read', { issue: 1, all: true })).text.split(LEGEND).length, 2)
+    for (const args of [{ item: 'q4' }, { section: 'questions' }, { section: 'yours' }, { section: 'deliverables' }, { activity: true }]) {
+      assert.doesNotMatch((await call('read', { issue: 1, ...args })).text, /marcas:/, `no plan lines: no legend (${JSON.stringify(args)})`)
+    }
+    const act = await call('read', { issue: 1, activity: true })
+    assert.match(act.text, /só as 30 mais novas/)
+    const bare = await b.call('create', { title: 'sem plano' })
+    assert.doesNotMatch((await call('read', { issue: data(bare).number })).text, /marcas:/)
   })
 })

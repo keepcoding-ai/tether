@@ -15,7 +15,7 @@ import { cut, issueUrl, openWorkLines, type Who } from '../rules.ts'
 import { ARGS, readArgs, type ArgsName, type ArgsOf, type Summary } from '../schema.ts'
 import { inputSchemaOf } from './json-schema.ts'
 import * as ops from './ops.ts'
-import { ACTIVITY_LINES, activityText, defaultRead, fullRead, itemText, sectionText } from './read-view.ts'
+import { ACTIVITY_LINES, activityText, agentText, defaultRead, fullRead, hasPlanLines, itemText, PLAN_LEGEND, sectionText, toText } from './read-view.ts'
 import type { ListPage } from './store.ts'
 
 /** The verbs of the agents: `activity` of ARGS is the screen's, and `read` covers it for them. */
@@ -30,6 +30,8 @@ export interface IssueVerbDef<N extends VerbName = VerbName> {
   /** A sentence for the arguments that need one, by name. */
   docs: Readonly<Record<string, string>>
   positional?: readonly string[]
+  /** The text carries everything the agent needs: the MCP door omits the data block (the CLI `--json` keeps it). Only `list` and `read`. */
+  textComplete?: boolean
   run(ctx: ops.IssuesCtx, by: Who, args: ArgsOf<N>): Promise<VerbResult>
 }
 
@@ -72,7 +74,7 @@ const rowOf = (s: Summary): Record<string, unknown> => ({
 })
 
 function listLine(s: Summary): string {
-  const bits = [STAGE_NAME[s.stage].replace(/s$/, ''), `dono ${s.owner ? s.ownerName || s.owner : 'ninguém'}`, `para ${s.toName}`, ...s.withYou > 0 ? [`espera a pessoa: ${s.withYou}`] : [], ...s.tags.length > 0 ? [s.tags.join(', ')] : []]
+  const bits = [STAGE_NAME[s.stage].replace(/s$/, ''), `dono ${agentText(s.owner, s.ownerName)}`, `para ${toText(s)}`, ...s.withYou > 0 ? [`espera a pessoa: ${s.withYou}`] : [], ...s.tags.length > 0 ? [s.tags.join(', ')] : []]
   return `issue#${s.number} (${s.id}) ${JSON.stringify(s.title)} · ${bits.join(' · ')}${s.now ? ` · agora: ${cut(s.now, 80)}` : ''}`
 }
 
@@ -109,6 +111,7 @@ async function readVerb(ctx: ops.IssuesCtx, a: ArgsOf<'read'>): Promise<VerbResu
     data.activity = entries
   }
   if (parts.length === 0) return ok(defaultRead(doc), data)
+  if (hasPlanLines(doc, item, a.section)) parts.push(PLAN_LEGEND)
   return ok(`issue#${doc.summary.number} ${JSON.stringify(doc.summary.title)} (${doc.summary.id}) · rev ${doc.rev}\n${parts.join('\n\n')}`, data)
 }
 
@@ -143,6 +146,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
       closed: 'Include the closed ones (default: only open).', limit: 'Page size, 1 to 200 (default 50).', cursor: 'The `next` of the previous page.',
     },
     positional: ['text'],
+    textComplete: true,
     async run(ctx, _by, a) { return listAnswer(await ops.listIssues(ctx, a)) },
   }),
   verb({
@@ -154,6 +158,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
       all: 'The whole issue, no cuts (can be long).',
     },
     positional: ['issue', 'item'],
+    textComplete: true,
     run: (ctx, _by, a) => readVerb(ctx, a),
   }),
   verb({
@@ -297,7 +302,7 @@ export function registerIssueVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'>, rea
   const out: IDisposable[] = []
   for (const def of ISSUE_VERBS) {
     out.push(api.verbs.register({
-      ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: inputOf(def), ...def.positional ? { positional: def.positional } : {},
+      ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: inputOf(def), ...def.textComplete ? { textComplete: true } : {}, ...def.positional ? { positional: def.positional } : {},
       run: async (caller, raw) => {
         let r: VerbResult
         try {
