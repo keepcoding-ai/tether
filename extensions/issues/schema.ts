@@ -1,0 +1,316 @@
+// The shapes of an issue, as zod schemas; every type is inferred from its schema. Three families: what the disk keeps
+// (ISSUE.md's front matter, items.json, index.json, the activity's lines), what leaves the daemon (the summary, the event, the
+// full document) and the arguments of each verb, which are also the screen's requests. Schemas say shape only: limits, states
+// that fit and who may do what are the rules' (rules.ts, plan-rules.ts, item-rules.ts). `readStored` and `readArgs` are the two
+// doors: what does not fit becomes an IssueError that names the file or the verb, the field, the value seen and what to do.
+import { z } from 'zod'
+import { cut, ISSUE_ID_RE, IssueError, ITEM_ID_RE } from './rules.ts'
+
+export const SECTIONS = ['questions', 'plan', 'yours', 'deliverables'] as const
+export const PLAN_STATES = ['planned', 'doing', 'blocked', 'done', 'parked'] as const
+export const DELIVERABLE_STATES = ['planned', 'delivered', 'approved', 'returned', 'parked'] as const
+export const STAGES = ['planning', 'doing', 'presenting', 'closed'] as const
+export const RESTS = ['suspended', 'hibernated'] as const
+
+const Text = z.string().min(1)
+/** When something happened: an ISO date and time. */
+const At = z.string().datetime({ offset: true })
+const IssueId = z.string().regex(ISSUE_ID_RE, 'id de issue, como i_ab12cd3')
+const idOf = (letter: string, example: string) => z.string().regex(new RegExp(`^${letter}[1-9]\\d*$`), `id de item, como ${example}`)
+const PlanId = idOf('p', 'p3')
+const DeliverableId = idOf('d', 'd3')
+const ItemId = z.string().regex(ITEM_ID_RE, 'id de item, como p3')
+const Count = z.number().int().nonnegative()
+
+// ---- items.json ------------------------------------------------------------------------------
+
+/** What every item has. `at`, `by`, `byName`: who wrote it and when; `updated`: its last change. */
+const common = { text: Text, why: Text.optional(), at: At, by: Text, byName: z.string(), updated: At }
+
+export const Question = z.object({
+  id: idOf('q', 'q3'), ...common,
+  detail: Text.optional(), suggestion: Text.optional(), options: z.array(Text).optional(),
+  state: z.enum(['open', 'resolved']),
+  answer: Text.optional(), resolvedAt: At.optional(), resolvedBy: Text.optional(), resolvedByName: z.string().optional(),
+}).strict()
+
+/** `state` is the leaf's own. A group's is derived from its children (`derivePlan`), and only `parked` counts when written on it. */
+export const PlanItem = z.object({
+  id: PlanId, ...common,
+  parent: PlanId.optional(), state: z.enum(PLAN_STATES),
+  /** The returned deliverable this item is the rework of. */
+  redo: DeliverableId.optional(),
+}).strict()
+
+export const Yours = z.object({ id: idOf('y', 'y3'), ...common, done: z.boolean() }).strict()
+
+/** The facts of the round in course (`deliveredAt`, `decidedAt`…) start again at each delivery; the older ones stay in the activity. */
+export const Deliverable = z.object({
+  id: DeliverableId, ...common,
+  how: Text.optional(), milestone: PlanId.optional(), state: z.enum(DELIVERABLE_STATES), round: z.number().int().min(1),
+  note: Text.optional(),
+  deliveredAt: At.optional(), deliveredBy: Text.optional(), deliveredByName: z.string().optional(),
+  decidedAt: At.optional(), decidedBy: Text.optional(), decidedByName: z.string().optional(),
+}).strict()
+
+/**
+ * items.json. Strict at every level: a key this version does not know is refused, never dropped by the next write. `next` is
+ * the number of the next item of any section. The plan is flat, in the order it reads: a parent, then its whole branch.
+ */
+export const ItemsDoc = z.object({
+  version: z.literal(1), rev: Count, next: z.number().int().min(1), updated: At, updatedBy: Text, updatedByName: z.string(),
+  questions: z.array(Question), plan: z.array(PlanItem), yours: z.array(Yours), deliverables: z.array(Deliverable),
+}).strict().superRefine((doc, ctx) => {
+  const seen = new Set<string>()
+  for (const section of SECTIONS) {
+    doc[section].forEach((item, i) => {
+      const path = [section, i, 'id']
+      if (seen.has(item.id)) ctx.addIssue({ code: 'custom', path, message: 'um id que nenhum outro item tenha' })
+      if (Number(item.id.slice(1)) >= doc.next) ctx.addIssue({ code: 'custom', path, message: `um id menor que o contador next (${doc.next})` })
+      seen.add(item.id)
+    })
+  }
+  // The branch being read, from the first level down: a parent that is not in it is missing, comes later, or had its branch broken.
+  const branch: string[] = []
+  doc.plan.forEach((item, i) => {
+    while (branch.length > 0 && branch.at(-1) !== item.parent) branch.pop()
+    if (item.parent !== undefined && branch.length === 0) ctx.addIssue({ code: 'custom', path: ['plan', i, 'parent'], message: 'o id de um item que venha antes, com este dentro do ramo dele' })
+    branch.push(item.id)
+  })
+})
+
+// ---- ISSUE.md --------------------------------------------------------------------------------
+
+/** The issue's own properties, as the rules use them. The description is the body of the file and goes apart. */
+export const Issue = z.object({
+  id: IssueId, number: z.number().int().min(1), title: Text,
+  owner: Text.optional(), ownerName: z.string().optional(), to: Text, toName: z.string(),
+  openedBy: Text, openedByName: z.string(), tags: z.array(Text), channel: Text.optional(),
+  created: At, updated: At, closedAt: At.optional(), closedBy: Text.optional(), closedByName: z.string().optional(),
+  rest: z.enum(RESTS).optional(),
+  /** Keys of the front matter the model does not know, written back as they came. */
+  extra: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
+}).strict()
+
+/** The front matter as the codec gives and takes it: flat, every value text or a list of texts. */
+export type FrontMatter = Record<string, string | string[]>
+
+/** The front matter's key of each property, in the order they are written. */
+const KEY: Record<Exclude<keyof Issue, 'extra'>, string> = {
+  id: 'id', number: 'number', title: 'title', owner: 'owner', ownerName: 'owner_name', to: 'to', toName: 'to_name',
+  openedBy: 'opened_by', openedByName: 'opened_by_name', tags: 'tags', channel: 'channel', created: 'created', updated: 'updated',
+  closedAt: 'closed', closedBy: 'closed_by', closedByName: 'closed_by_name', rest: 'rest',
+}
+const PROPS = Object.keys(KEY) as (keyof typeof KEY)[]
+
+/** The issue in the front matter of `file`. An empty value is an absent one; an absent name is the id it names. */
+export function readIssue(meta: FrontMatter, file: string): Issue {
+  const raw: Record<string, unknown> = {}
+  const known = new Set<string>(Object.values(KEY))
+  for (const prop of PROPS) {
+    const value = meta[KEY[prop]]
+    if (value === undefined || value === '') continue
+    raw[prop] = prop === 'number' && /^\d+$/.test(String(value)) ? Number(value) : prop === 'tags' && typeof value === 'string' ? [value] : value
+  }
+  raw.tags ??= []
+  raw.toName ??= raw.to
+  raw.openedByName ??= raw.openedBy
+  const extra = Object.entries(meta).filter(([key]) => !known.has(key))
+  if (extra.length > 0) raw.extra = Object.fromEntries(extra)
+  return readStored(Issue, raw, file, (path) => KEY[path[0] as keyof typeof KEY] ?? path.join('.'))
+}
+
+export function issueFrontMatter(issue: Issue): FrontMatter {
+  const meta: FrontMatter = {}
+  for (const prop of PROPS) {
+    const value = issue[prop]
+    if (value !== undefined) meta[KEY[prop]] = typeof value === 'number' ? String(value) : value
+  }
+  return { ...meta, ...issue.extra }
+}
+
+// ---- activity.jsonl, summary, index.json, event ----------------------------------------------
+
+/** One line of activity.jsonl. `act` is open on purpose: an older tether must still show what a newer one wrote. */
+export const ActivityEntry = z.object({ at: At, by: Text, byName: z.string(), act: Text, item: ItemId.optional(), text: z.string() })
+
+export const PlanCounts = z.object({ planned: Count, doing: Count, blocked: Count, done: Count, parked: Count })
+
+export const Summary = z.object({
+  id: IssueId, number: z.number().int().min(1), title: Text, stage: z.enum(STAGES), rest: z.enum(RESTS).optional(),
+  owner: Text.optional(), ownerName: z.string().optional(), to: Text, toName: z.string(), openedBy: Text, openedByName: z.string(),
+  tags: z.array(Text), channel: Text.optional(), created: At, updated: At, closedAt: At.optional(),
+  /** What waits for the person; open questions; deliverables waiting, approved, and all but the parked. */
+  withYou: Count, questions: Count, delivered: Count, approved: Count, deliverables: Count,
+  /** The plan's leaves by state. */
+  counts: PlanCounts,
+  /** The first leaf being done, and the first open question. */
+  now: z.string().optional(), question: z.string().optional(),
+})
+
+/** A summary in index.json, with the times of the two files it came from: at boot only what differs is read again. */
+export const IndexEntry = Summary.extend({ mtimes: z.object({ issue: z.number(), items: z.number() }) })
+export const IndexFile = z.object({ version: z.literal(1), nextNumber: z.number().int().min(1), issues: z.array(IndexEntry) })
+
+/**
+ * A changed item, whole. A plan item also says the sibling it comes after (`prev`; absent: the first under its parent). They
+ * come in the order of the plan: taking each with its branch and putting it after `prev`, one by one, gives the new plan.
+ */
+export const ChangedItem = z.union([Question, PlanItem.extend({ prev: PlanId.optional() }), Yours, Deliverable])
+
+/** The event `issue`. No `summary`: the issue is gone. `description`: the body changed, read it again if it is in view. */
+export const IssueEvent = z.object({
+  id: IssueId, rev: Count, summary: Summary.optional(), items: z.array(ChangedItem).optional(), removed: z.array(ItemId).optional(), description: z.literal(true).optional(),
+})
+
+/** What the screen's `read` answers. */
+export const IssueDocument = z.object({
+  summary: Summary, description: z.string(), rev: Count,
+  questions: z.array(Question), plan: z.array(PlanItem), yours: z.array(Yours), deliverables: z.array(Deliverable),
+})
+
+// ---- arguments of the verbs, which are the screen's requests ----------------------------------
+
+/** Any form `parseIssueRef` reads. */
+const Ref = z.union([z.string(), z.number()])
+const Ids = z.array(ItemId).min(1)
+/** Where a plan item goes. `under: ""` is the first level; without `before` or `after`, the end of the parent. */
+const place = { under: z.string().optional(), before: z.string().optional(), after: z.string().optional() }
+export const Move = z.object(place).strict()
+const ItemState = z.enum(PLAN_STATES)
+
+const AddItem = z.object({
+  section: z.enum(SECTIONS), text: z.string(), why: z.string().optional(),
+  how: z.string().optional(), milestone: z.string().optional(),
+  state: ItemState.optional(), ...place,
+  detail: z.string().optional(), suggestion: z.string().optional(), options: z.array(z.string()).optional(),
+}).strict()
+
+const NewDeliverable = z.object({ text: z.string(), how: z.string().optional(), why: z.string().optional(), milestone: z.string().optional() }).strict()
+
+/** The arguments of each verb, by its name. */
+export const ARGS = {
+  create: z.object({
+    title: z.string(), description: z.string().optional(), owner: z.string().optional(), to: z.string().optional(),
+    tags: z.array(z.string()).optional(), plan: z.string().optional(), deliverables: z.array(NewDeliverable).optional(),
+  }).strict(),
+  list: z.object({
+    text: z.string().optional(), stage: z.array(z.enum(STAGES)).optional(), owner: z.string().optional(), to: z.string().optional(), tag: z.string().optional(),
+    with_you: z.boolean().optional(), closed: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional(), cursor: z.string().optional(),
+  }).strict(),
+  read: z.object({ issue: Ref, item: ItemId.optional(), section: z.enum(SECTIONS).optional(), activity: z.boolean().optional(), all: z.boolean().optional() }).strict(),
+  set: z.object({ issue: Ref, title: z.string().optional(), description: z.string().optional(), owner: z.string().optional(), to: z.string().optional(), tags: z.array(z.string()).optional() }).strict(),
+  plan: z.object({ issue: Ref, outline: z.string(), under: z.string().optional() }).strict(),
+  item: z.object({
+    issue: Ref, ids: Ids.optional(), state: ItemState.optional(), text: z.string().optional(), why: z.string().optional(), how: z.string().optional(),
+    milestone: z.string().optional(), done: z.boolean().optional(), move: Move.optional(), add: AddItem.optional(), remove: z.literal(true).optional(),
+  }).strict(),
+  ask: z.object({ issue: Ref, question: z.string(), detail: z.string().optional(), suggestion: z.string().optional(), options: z.array(z.string()).optional() }).strict(),
+  resolve: z.object({ issue: Ref, item: ItemId, answer: z.string().optional(), reopen: z.literal(true).optional() }).strict(),
+  deliver: z.object({ issue: Ref, item: ItemId.optional(), text: z.string().optional(), how: z.string().optional(), milestone: z.string().optional() }).strict(),
+  approve: z.object({ issue: Ref, items: Ids, said: z.string().optional() }).strict(),
+  return: z.object({ issue: Ref, item: ItemId, note: z.string().optional(), said: z.string().optional() }).strict(),
+  close: z.object({ issue: Ref, note: z.string().optional() }).strict(),
+  reopen: z.object({ issue: Ref, note: z.string().optional() }).strict(),
+  link: z.object({ issue: Ref, item: ItemId.optional() }).strict(),
+  /** Request only: the activity, newest first; `before` is the line number the last answer gave to go on from. */
+  activity: z.object({ issue: Ref, limit: z.number().int().min(1).max(200).optional(), before: z.number().int().nonnegative().optional() }).strict(),
+} as const
+export type ArgsName = keyof typeof ARGS
+export type ArgsOf<N extends ArgsName> = z.infer<(typeof ARGS)[N]>
+
+// ---- reading, with the refusal in words ------------------------------------------------------
+
+type Path = readonly (string | number)[]
+const PROBLEMS_SHOWN = 3
+
+/** `plan[3].state` */
+const pathText = (path: Path): string => path.reduce<string>((out, key) => (typeof key === 'number' ? `${out}[${key}]` : out === '' ? key : `${out}.${key}`), '')
+
+function seenAt(raw: unknown, path: Path): string {
+  let value = raw
+  for (const key of path) value = value !== null && typeof value === 'object' ? (value as Record<string | number, unknown>)[key] : undefined
+  return value === undefined ? 'nada' : cut(JSON.stringify(value) ?? String(value), 80)
+}
+
+const TYPE_NAME: Record<string, string> = { string: 'um texto', number: 'um número', integer: 'um número inteiro', boolean: 'true ou false', array: 'uma lista', object: 'um objeto' }
+
+/** What the field takes, in the person's words. */
+function expected(issue: z.ZodIssue): string {
+  switch (issue.code) {
+    case 'invalid_type': return TYPE_NAME[issue.expected] ?? issue.expected
+    case 'invalid_enum_value': return `um destes: ${issue.options.join(', ')}`
+    case 'invalid_literal': return JSON.stringify(issue.expected)
+    case 'too_small': return issue.type === 'string' ? 'um texto que não seja vazio' : issue.type === 'array' ? 'uma lista com ao menos um' : `um número a partir de ${issue.minimum}`
+    case 'too_big': return `no máximo ${issue.maximum}`
+    case 'invalid_string': return issue.validation === 'datetime' ? 'uma data com hora, como 2026-12-12T10:00:00.000Z' : issue.message
+    // The only union a person writes is the issue's reference.
+    case 'invalid_union': return 'o número, o id ou o link da issue'
+    default: return issue.message
+  }
+}
+
+/** One problem in words: where, what was seen, what fits. */
+function problem(issue: z.ZodIssue, raw: unknown, nameOf: (path: Path) => string): string {
+  if (issue.code === 'unrecognized_keys') {
+    const at = nameOf(issue.path)
+    return `${at === '' ? '' : `${at}: `}${issue.keys.map((k) => `"${k}"`).join(', ')} não existe aqui`
+  }
+  return `${nameOf(issue.path) || 'o conteúdo'}: veio ${seenAt(raw, issue.path)}, esperado ${expected(issue)}`
+}
+
+function problems(error: z.ZodError, raw: unknown, nameOf: (path: Path) => string): string {
+  const shown = error.issues.slice(0, PROBLEMS_SHOWN).map((i) => problem(i, raw, nameOf)).join('; ')
+  const more = error.issues.length - PROBLEMS_SHOWN
+  return more > 0 ? `${shown}; e mais ${more}` : shown
+}
+
+/** What `file` holds, or `broken-file`: such a file is left as it is, and no act writes over it. */
+export function readStored<S extends z.ZodTypeAny>(schema: S, raw: unknown, file: string, nameOf: (path: Path) => string = pathText): z.output<S> {
+  const r = schema.safeParse(raw)
+  if (r.success) return r.data as z.output<S>
+  throw new IssueError('broken-file', `${file} não está no formato da issue e nada foi gravado por cima. ${problems(r.error, raw, nameOf)}. Corrija esse campo no arquivo, ou ponha de volta uma cópia boa, e repita.`)
+}
+
+/** The same, from the file's text. */
+export function readStoredJson<S extends z.ZodTypeAny>(schema: S, text: string, file: string): z.output<S> {
+  let raw: unknown
+  try { raw = JSON.parse(text) } catch (e) {
+    throw new IssueError('broken-file', `${file} não é um JSON válido e nada foi gravado por cima: ${(e as Error).message}. Conserte o arquivo, ou ponha de volta uma cópia boa, e repita.`)
+  }
+  return readStored(schema, raw, file)
+}
+
+/** The arguments of a verb, or `bad-arg` naming each one that does not fit. */
+export function readArgs<N extends ArgsName>(verb: N, raw: unknown): ArgsOf<N> {
+  const schema: z.ZodTypeAny = ARGS[verb]
+  const r = schema.safeParse(raw ?? {})
+  if (r.success) return r.data as ArgsOf<N>
+  throw new IssueError('bad-arg', `${verb}: ${problems(r.error, raw ?? {}, pathText)}. Argumentos de ${verb}: ${Object.keys(ARGS[verb].shape).join(', ')}.`)
+}
+
+export type Section = (typeof SECTIONS)[number]
+export type PlanState = (typeof PLAN_STATES)[number]
+export type DeliverableState = (typeof DELIVERABLE_STATES)[number]
+export type Stage = (typeof STAGES)[number]
+export type Question = z.infer<typeof Question>
+export type PlanItem = z.infer<typeof PlanItem>
+export type Yours = z.infer<typeof Yours>
+export type Deliverable = z.infer<typeof Deliverable>
+export type ItemsDoc = z.infer<typeof ItemsDoc>
+export type Issue = z.infer<typeof Issue>
+export type ActivityEntry = z.infer<typeof ActivityEntry>
+export type PlanCounts = z.infer<typeof PlanCounts>
+export type Summary = z.infer<typeof Summary>
+export type IndexEntry = z.infer<typeof IndexEntry>
+export type IndexFile = z.infer<typeof IndexFile>
+export type ChangedItem = z.infer<typeof ChangedItem>
+export type IssueEvent = z.infer<typeof IssueEvent>
+export type IssueDocument = z.infer<typeof IssueDocument>
+export type Move = z.infer<typeof Move>
+export type NewItem = z.infer<typeof AddItem>
+export type ItemArgs = Omit<ArgsOf<'item'>, 'issue'>
+
+/** The items of an issue that has none yet. */
+export const emptyItems = (stamp: { by: string; byName: string; at: string }): ItemsDoc =>
+  ({ version: 1, rev: 0, next: 1, updated: stamp.at, updatedBy: stamp.by, updatedByName: stamp.byName, questions: [], plan: [], yours: [], deliverables: [] })

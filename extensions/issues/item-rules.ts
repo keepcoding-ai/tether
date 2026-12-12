@@ -1,0 +1,336 @@
+// The rules of what is not the plan (questions, what is the person's, deliverables) and the one act of the verb `item`, which
+// edits, moves, adds and removes in every section. A deliverable goes round between who makes it and who approves it: planned →
+// delivered → approved, or returned, which puts the rework in the plan in the same act; delivering again finishes the rework
+// and starts a new round. What is wrong in an act refuses it whole: nothing is half done.
+import {
+  addToPlan, appendItem, commit, guardPlan, itemAt, movePlanItems, openDraft, patchItem, PLAN_STATE_NAME, record, removePlanItems, setList, setPlanState, takeId, whereWords,
+  type ActResult, type Draft,
+} from './plan-rules.ts'
+import { cut, IssueError, LIMITS, longText, quoted, SECTION_NAME, sectionOf, USER, wantLine, type Stamp } from './rules.ts'
+import type { Deliverable, DeliverableState, ItemArgs, ItemsDoc, NewItem, PlanState, Section } from './schema.ts'
+
+export const DELIVERABLE_STATE_NAME: Record<DeliverableState, string> = { planned: 'por entregar', delivered: 'entregue', approved: 'aprovado', returned: 'devolvido', parked: 'parado' }
+
+const born = (text: string, why: string | undefined, stamp: Stamp) => {
+  const reason = longText(why, 'why')
+  return { text: wantLine(text, 'text'), ...(reason ? { why: reason } : {}), at: stamp.at, by: stamp.by, byName: stamp.byName, updated: stamp.at }
+}
+
+// ---- questions -------------------------------------------------------------------------------
+
+interface NewQuestion { question: string; why?: string; detail?: string; suggestion?: string; options?: readonly string[] }
+
+function addQuestion(d: Draft, q: NewQuestion): void {
+  const base = born(q.question, q.why, d.stamp)
+  const detail = longText(q.detail, 'detail')
+  const suggestion = longText(q.suggestion, 'suggestion')
+  const options = (q.options ?? []).map((o) => wantLine(o, 'options'))
+  if (options.length > LIMITS.options) throw new IssueError('too-many', `options: vieram ${options.length} e o máximo é ${LIMITS.options}; junte as parecidas`)
+  const id = takeId(d, 'questions')
+  appendItem(d, 'questions', {
+    id, ...base, ...(detail ? { detail } : {}), ...(suggestion ? { suggestion } : {}), ...(options.length > 0 ? { options } : {}), state: 'open',
+  })
+  record(d, 'add', `perguntou ${quoted(base.text)}`, id)
+}
+
+export function askQuestion(doc: ItemsDoc, args: NewQuestion, stamp: Stamp): ActResult {
+  const d = openDraft(doc, stamp)
+  addQuestion(d, args)
+  return commit(d)
+}
+
+/** Resolves a question, with an answer or without; `reopen` opens a resolved one again (the old answer stays in the activity). */
+export function resolveQuestion(doc: ItemsDoc, args: { item: string; answer?: string; reopen?: boolean }, stamp: Stamp): ActResult {
+  const d = openDraft(doc, stamp)
+  const q = itemAt(d, 'questions', args.item)
+  if (args.reopen) {
+    if (args.answer !== undefined) throw new IssueError('bad-arg', `${q.id}: answer e reopen juntos se contradizem; reabra primeiro e responda depois`)
+    if (q.state === 'open') throw new IssueError('bad-state', `${q.id} ${quoted(q.text)} já está em aberto, de ${q.byName}; para respondê-la use \`resolve\` com answer`)
+    patchItem(d, 'questions', q.id, { state: 'open', answer: undefined, resolvedAt: undefined, resolvedBy: undefined, resolvedByName: undefined })
+    record(d, 'reopen-question', `reabriu a pergunta ${quoted(q.text)}`, q.id)
+    return commit(d)
+  }
+  if (q.state === 'resolved') {
+    throw new IssueError('bad-state', `${q.id} ${quoted(q.text)} já foi resolvida por ${q.resolvedByName ?? 'alguém'}${q.answer ? `: ${quoted(q.answer)}` : ''}; para mudar a resposta use \`resolve\` com reopen e responda de novo`)
+  }
+  const answer = longText(args.answer, 'answer')
+  patchItem(d, 'questions', q.id, { state: 'resolved', answer, resolvedAt: stamp.at, resolvedBy: stamp.by, resolvedByName: stamp.byName })
+  record(d, 'resolve', `resolveu a pergunta ${quoted(q.text)}${answer ? `: ${answer}` : ''}`, q.id)
+  return commit(d)
+}
+
+// ---- deliverables ----------------------------------------------------------------------------
+
+interface NewDeliverable { text: string; why?: string; how?: string; milestone?: string }
+
+/** A milestone a deliverable may point to: an item of the plan. An empty one is none. */
+function wantMilestone(d: Draft, id: string | undefined): string | undefined {
+  return id === undefined || id === '' ? undefined : itemAt(d, 'plan', id).id
+}
+
+function addDeliverable(d: Draft, a: NewDeliverable, delivered: boolean): string {
+  const { stamp } = d
+  const base = born(a.text, a.why, stamp)
+  const how = longText(a.how, 'how')
+  const milestone = wantMilestone(d, a.milestone)
+  const id = takeId(d, 'deliverables')
+  appendItem(d, 'deliverables', {
+    id, ...base, ...(how ? { how } : {}), ...(milestone ? { milestone } : {}), round: 1,
+    ...(delivered ? { state: 'delivered', deliveredAt: stamp.at, deliveredBy: stamp.by, deliveredByName: stamp.byName } : { state: 'planned' }),
+  })
+  return id
+}
+
+/** The deliverables an issue is born with. */
+export function addDeliverables(doc: ItemsDoc, list: readonly NewDeliverable[], stamp: Stamp): ActResult {
+  const d = openDraft(doc, stamp)
+  for (const a of list) recordDeliverable(d, addDeliverable(d, a, false))
+  return commit(d)
+}
+const recordDeliverable = (d: Draft, id: string): void => record(d, 'add', `acrescentou o entregável ${quoted(itemAt(d, 'deliverables', id).text)}`, id)
+
+/** A deliverable's state and who put it there, for a refusal. */
+function stateWords(d: Deliverable): string {
+  const who = d.state === 'delivered' ? d.deliveredByName : d.state === 'approved' || d.state === 'returned' ? d.decidedByName : undefined
+  return `${d.id} ${quoted(d.text)} está ${DELIVERABLE_STATE_NAME[d.state]}${who ? `, por ${who}` : ''}`
+}
+
+/** The verb that fits a deliverable in each state. */
+const NEXT_VERB: Record<DeliverableState, string> = {
+  planned: 'entregue com `deliver`',
+  returned: 'refaça e entregue de novo com `deliver`',
+  delivered: 'ele espera `approve` ou `return`',
+  approved: 'para pedir outra rodada use `return`',
+  parked: 'volte com ele usando `item` com state planned',
+}
+const wrongState = (d: Deliverable): IssueError => new IssueError('bad-state', `${stateWords(d)}; ${NEXT_VERB[d.state]}`)
+
+/** Finishes the rework of a deliverable: the item, or every leaf of it not parked when it became a group. */
+function finishRework(d: Draft, deliverable: string): void {
+  let end = 0
+  for (const [i, node] of d.view.nodes.entries()) {
+    const isRework = node.item.redo === deliverable
+    if (isRework) end = Math.max(end, node.end)
+    if (i >= end || node.kids > 0 || node.item.state === 'done') continue
+    if (isRework || node.state !== 'parked') patchItem(d, 'plan', node.item.id, { state: 'done' })
+  }
+}
+
+/** Delivers what was planned or returned, or something new, born delivered. */
+export function deliver(doc: ItemsDoc, args: { item?: string; text?: string; how?: string; milestone?: string }, stamp: Stamp): ActResult {
+  if (stamp.by === USER) throw new IssueError('agent-only', 'quem entrega é o agente; para pedir algo, acrescente o entregável com `item` ou fale com o dono da issue')
+  if ((args.item === undefined) === (args.text === undefined)) throw new IssueError('bad-arg', 'deliver: diga item (um entregável da issue, como d3) ou text (um novo), um dos dois')
+  const d = openDraft(doc, stamp)
+  let id: string
+  if (args.item === undefined) {
+    if (!longText(args.how, 'how')) throw new IssueError('bad-arg', 'deliver: falta how; diga como conferir o que está sendo entregue')
+    id = addDeliverable(d, { text: args.text!, how: args.how, milestone: args.milestone }, true)
+  } else {
+    const was = itemAt(d, 'deliverables', args.item)
+    id = was.id
+    if (was.state !== 'planned' && was.state !== 'returned') throw wrongState(was)
+    patchItem(d, 'deliverables', id, {
+      ...(args.how === undefined ? {} : { how: longText(args.how, 'how') }),
+      ...(args.milestone === undefined ? {} : { milestone: wantMilestone(d, args.milestone) }),
+      state: 'delivered', round: was.state === 'returned' ? was.round + 1 : was.round,
+      deliveredAt: stamp.at, deliveredBy: stamp.by, deliveredByName: stamp.byName,
+      note: undefined, decidedAt: undefined, decidedBy: undefined, decidedByName: undefined,
+    })
+    if (was.state === 'returned') finishRework(d, id)
+  }
+  const now = itemAt(d, 'deliverables', id)
+  record(d, 'deliver', `entregou ${quoted(now.text)}${now.round > 1 ? `, rodada ${now.round}` : ''}${now.how ? `. Como conferir: ${now.how}` : ''}`, id)
+  return commit(d)
+}
+
+/** Who may approve or return: the person, the agent the issue is for, and another agent that says who decided and where. Gives those words back. */
+function wantDecider(stamp: Stamp, to: string, said: string | undefined, verb: string): string {
+  const words = longText(said, 'said')
+  if (stamp.by !== USER && stamp.by !== to && !words) {
+    throw new IssueError('not-to', `${verb}: quem decide é para quem a issue é, e não é você; se alguém já decidiu, diga em said quem foi e onde`)
+  }
+  return words ? ` (${words})` : ''
+}
+
+/** Approves what was delivered. `to`: who the issue is for. */
+export function approve(doc: ItemsDoc, args: { items: readonly string[]; said?: string }, stamp: Stamp, to: string): ActResult {
+  const said = wantDecider(stamp, to, args.said, 'approve')
+  const d = openDraft(doc, stamp)
+  for (const id of new Set(args.items)) {
+    const was = itemAt(d, 'deliverables', id)
+    if (was.state !== 'delivered') throw wrongState(was)
+    patchItem(d, 'deliverables', id, { state: 'approved', decidedAt: stamp.at, decidedBy: stamp.by, decidedByName: stamp.byName })
+    record(d, 'approve', `aprovou ${quoted(was.text)}${said}`, id)
+  }
+  return commit(d)
+}
+
+const REDO = 'Refazer: '
+
+/** Gives back what was delivered (or approved before): the rework goes into the plan, being done, under the deliverable's milestone. */
+export function returnDeliverable(doc: ItemsDoc, args: { item: string; note?: string; said?: string }, stamp: Stamp, to: string): ActResult {
+  const said = wantDecider(stamp, to, args.said, 'return')
+  const note = longText(args.note, 'note')
+  if (stamp.by !== USER && !note) throw new IssueError('no-note', `return: falta note; diga o que precisa mudar em ${args.item} para ser aceito`)
+  const d = openDraft(doc, stamp)
+  const was = itemAt(d, 'deliverables', args.item)
+  if (was.state !== 'delivered' && was.state !== 'approved') throw wrongState(was)
+  patchItem(d, 'deliverables', was.id, { state: 'returned', note, decidedAt: stamp.at, decidedBy: stamp.by, decidedByName: stamp.byName })
+  const at = was.milestone === undefined ? undefined : d.view.at.get(was.milestone)
+  // A milestone at the last level holds nothing under it: the rework goes to the first level, as with no milestone.
+  const under = at !== undefined && d.view.nodes[at]!.depth < LIMITS.depth ? was.milestone : undefined
+  addToPlan(d, [{ level: 0, text: cut(`${REDO}${was.text}`, LIMITS.text), ...(note ? { why: note } : {}), state: 'doing', redo: was.id }], { under }, true)
+  record(d, 'return', `devolveu ${quoted(was.text)}${note ? `: ${note}` : ''}${said}`, was.id)
+  return commit(d)
+}
+
+/** Parks a deliverable, or brings a parked one back to where it was: the facts of its round say where. */
+function setDeliverableState(d: Draft, id: string, state: PlanState): void {
+  const was = itemAt(d, 'deliverables', id)
+  if (state !== 'planned' && state !== 'parked') throw new IssueError('bad-state', `um entregável não fica ${PLAN_STATE_NAME[state]}: ${stateWords(was)}; ${NEXT_VERB[was.state]}`)
+  if (was.state === state) return
+  if (was.state === 'approved' || (state === 'planned' && was.state !== 'parked')) throw wrongState(was)
+  const back = was.decidedAt !== undefined ? 'returned' : was.deliveredAt !== undefined ? 'delivered' : 'planned'
+  patchItem(d, 'deliverables', id, { state: state === 'parked' ? 'parked' : back })
+  record(d, 'state', state === 'parked' ? `parou ${quoted(was.text)}` : `voltou com ${quoted(was.text)}, ${DELIVERABLE_STATE_NAME[back]}`, id)
+}
+
+// ---- the verb `item` -------------------------------------------------------------------------
+
+type ItemFields = Omit<ItemArgs, 'ids' | 'add' | 'remove'>
+
+/** The fields each section's items take from `item`; `text` and `why` are everybody's. */
+const FIELDS: Record<Section, readonly string[]> = { questions: [], plan: ['state', 'move'], yours: ['done'], deliverables: ['state', 'how', 'milestone'] }
+/** The same when adding. */
+const ADD_FIELDS: Record<Section, readonly string[]> = {
+  questions: ['detail', 'suggestion', 'options'], plan: ['state', 'under', 'before', 'after'], yours: [], deliverables: ['how', 'milestone'],
+}
+/** Where a field that does not fit has its equivalent. */
+const INSTEAD: Partial<Record<`${Section}.${string}`, string>> = {
+  'questions.state': 'use `resolve` (com reopen para reabrir)', 'plan.done': 'use state done ou planned', 'yours.state': 'use done true ou false',
+}
+
+function guardFields(args: object, section: Section, allowed: readonly string[], what: string): void {
+  for (const [key, value] of Object.entries(args)) {
+    if (value === undefined || allowed.includes(key)) continue
+    throw new IssueError('bad-arg', `${what} (${SECTION_NAME[section]}) não aceita ${key}; ${INSTEAD[`${section}.${key}`] ?? `aceita ${allowed.join(', ')}`}`)
+  }
+}
+
+/** One call of the verb `item`: add one, remove some, or edit some. Whole or nothing. */
+export function applyItem(doc: ItemsDoc, args: ItemArgs, stamp: Stamp): ActResult {
+  const { add, remove, ids, ...fields } = args
+  const given = Object.entries(fields).filter(([, v]) => v !== undefined).map(([k]) => k)
+  const d = openDraft(doc, stamp)
+  if (add) {
+    if (ids || remove || given.length > 0) throw new IssueError('bad-arg', `item: add vem sozinho; tire ${[...(ids ? ['ids'] : []), ...(remove ? ['remove'] : []), ...given].join(', ')}`)
+    addItem(d, add)
+    return commit(d)
+  }
+  if (!ids || ids.length === 0) throw new IssueError('bad-arg', 'item: faltam ids (os itens a mudar, como ["p3"]) ou add (um item novo)')
+  const named = new Set(ids)
+  if ([...named].some((id) => sectionOf(id) === 'plan')) guardPlan(stamp)
+  if (remove) {
+    if (given.length > 0) throw new IssueError('bad-arg', `item: remove vem só com ids; tire ${given.join(', ')}`)
+    removeItems(d, named)
+    return commit(d)
+  }
+  if (given.length === 0) throw new IssueError('bad-arg', 'item: ids vieram sem nada a mudar; diga state, text, why, how, milestone, done, move ou remove')
+  if (named.size > 1 && fields.text !== undefined) throw new IssueError('bad-arg', `item: o mesmo text para ${named.size} itens os deixaria iguais; mande um item por vez`)
+  for (const id of named) editItem(d, id, fields)
+  if (fields.move) movePlanItems(d, [...named], fields.move)
+  return commit(d)
+}
+
+function editItem(d: Draft, id: string, f: ItemFields): void {
+  const section = sectionOf(id)
+  const was = itemAt(d, section, id)
+  guardFields(f, section, ['text', 'why', ...FIELDS[section]], id)
+  const edits: string[] = []
+  if (f.text !== undefined) {
+    const text = wantLine(f.text, 'text')
+    if (text !== was.text) { patchItem(d, section, id, { text }); edits.push(`mudou ${quoted(was.text)} para ${quoted(text)}`) }
+  }
+  if (f.why !== undefined) {
+    const why = longText(f.why, 'why')
+    if (why !== was.why) { patchItem(d, section, id, { why }); edits.push(`${why ? 'mudou' : 'tirou'} o porquê de ${quoted(itemAt(d, section, id).text)}`) }
+  }
+  if (section === 'deliverables') edits.push(...editDeliverable(d, id, f))
+  if (edits.length > 0) record(d, 'edit', edits.join('; '), id)
+
+  if (f.state !== undefined) {
+    if (section === 'plan') setPlanState(d, id, f.state)
+    else setDeliverableState(d, id, f.state)
+  }
+  if (f.done !== undefined && itemAt(d, 'yours', id).done !== f.done) {
+    patchItem(d, 'yours', id, { done: f.done })
+    record(d, 'state', `marcou ${quoted(itemAt(d, 'yours', id).text)} como ${f.done ? 'feito' : 'a fazer'}`, id)
+  }
+}
+
+/** How to check it and its milestone; gives back what changed, in words. */
+function editDeliverable(d: Draft, id: string, f: ItemFields): string[] {
+  const was = itemAt(d, 'deliverables', id)
+  const edits: string[] = []
+  if (f.how !== undefined) {
+    const how = longText(f.how, 'how')
+    if (how !== was.how) { patchItem(d, 'deliverables', id, { how }); edits.push(`${how ? 'mudou' : 'tirou'} o como conferir de ${quoted(was.text)}`) }
+  }
+  if (f.milestone !== undefined) {
+    const milestone = wantMilestone(d, f.milestone)
+    if (milestone !== was.milestone) {
+      patchItem(d, 'deliverables', id, { milestone })
+      edits.push(milestone ? `ligou ${quoted(was.text)} ao marco ${quoted(itemAt(d, 'plan', milestone).text)}` : `tirou ${quoted(was.text)} do marco`)
+    }
+  }
+  return edits
+}
+
+function addItem(d: Draft, a: NewItem): void {
+  const { section, text, why, ...rest } = a
+  if (section === 'plan') guardPlan(d.stamp)
+  guardFields(rest, section, ADD_FIELDS[section], 'add')
+  switch (section) {
+    case 'questions': return addQuestion(d, { question: text, why, detail: a.detail, suggestion: a.suggestion, options: a.options })
+    case 'plan': {
+      const id = addToPlan(d, [{ level: 0, text, why, state: a.state }], { under: a.under, before: a.before, after: a.after })[0]!
+      const item = itemAt(d, 'plan', id)
+      return record(d, 'add', `acrescentou ${quoted(item.text)} ${whereWords(d, item.parent)}`, id)
+    }
+    case 'yours': {
+      const base = born(text, why, d.stamp)
+      const id = takeId(d, 'yours')
+      appendItem(d, 'yours', { id, ...base, done: false })
+      return record(d, 'add', `acrescentou ${quoted(base.text)} em ${SECTION_NAME.yours}`, id)
+    }
+    case 'deliverables': return recordDeliverable(d, addDeliverable(d, a, false))
+  }
+}
+
+/** Removes items of any section. What was settled stays: a resolved question and an approved deliverable are the issue's memory. */
+function removeItems(d: Draft, ids: ReadonlySet<string>): void {
+  const inPlan = new Set<string>()
+  const others = new Map<Exclude<Section, 'plan'>, Set<string>>()
+  for (const id of ids) {
+    const section = sectionOf(id)
+    const item = itemAt(d, section, id)
+    if (section === 'plan') { inPlan.add(id); continue }
+    if ('state' in item && (item.state === 'resolved' || item.state === 'approved')) {
+      throw new IssueError('settled', `${id} ${quoted(item.text)} já foi ${item.state === 'resolved' ? 'resolvida e fica; para mudá-la use `resolve` com reopen' : 'aprovado e fica; para pedir outra rodada use `return`'}`)
+    }
+    const gone = others.get(section) ?? new Set()
+    others.set(section, gone.add(id))
+    d.removed.push(id)
+    record(d, 'remove', `removeu ${quoted(item.text)} de ${SECTION_NAME[section]}`, id)
+  }
+  const without = <T extends { id: string }>(list: T[], gone: ReadonlySet<string> | undefined): T[] => list.filter((i) => !gone?.has(i.id))
+  if (others.has('questions')) setList(d, 'questions', without(d.doc.questions, others.get('questions')))
+  if (others.has('yours')) setList(d, 'yours', without(d.doc.yours, others.get('yours')))
+  const gone = others.get('deliverables')
+  if (gone) {
+    setList(d, 'deliverables', without(d.doc.deliverables, gone))
+    // The rework of a deliverable that is gone is an ordinary item of the plan.
+    for (const { id, redo } of d.doc.plan) if (redo !== undefined && gone.has(redo)) patchItem(d, 'plan', id, { redo: undefined })
+  }
+  if (inPlan.size > 0) removePlanItems(d, inPlan)
+}

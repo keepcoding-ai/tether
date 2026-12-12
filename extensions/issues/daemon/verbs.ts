@@ -1,0 +1,317 @@
+// The verbs of the `issues` namespace: what any agent does with issues. Each is registered with the door (both exits: MCP tool
+// `mcp__tether__issues_<name>` and CLI `tether issues <name>`) over the operations of ops.ts, and shares the handling of the other
+// namespaces: a refusal with a `code` is the verb's error result, the same on both exits; a caller without the proof of identity
+// runs the same and leaves marked `proven: false`. The arguments are `ARGS` of schema.ts: the input schema is derived from it
+// (json-schema.ts), and each call is read by `readArgs`, so no argument is defined twice. Each act answers briefly: what changed,
+// issue#N and the ids it touched, never the plan.
+import { slotTitle } from '../../../app/shared/agent-info.ts'
+import { oneLine } from '../../../app/shared/records/ids.ts'
+import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import type { TetherDaemon, VerbCaller, VerbResult } from '../../../src/daemon/ext-api.ts'
+import { failOf, ok } from '../../channels/daemon/verbs/common.ts'
+import { VERB_NS } from '../manifest.ts'
+import { OUTLINE_HELP } from '../outline-rules.ts'
+import { cut, issueUrl, openWorkLines, type Who } from '../rules.ts'
+import { ARGS, readArgs, type ArgsName, type ArgsOf, type Summary } from '../schema.ts'
+import { inputSchemaOf } from './json-schema.ts'
+import * as ops from './ops.ts'
+import { ACTIVITY_LINES, activityText, defaultRead, fullRead, itemText, sectionText } from './read-view.ts'
+import type { ListPage } from './store.ts'
+
+/** The verbs of the agents: `activity` of ARGS is the screen's, and `read` covers it for them. */
+export type VerbName = Exclude<ArgsName, 'activity'>
+
+export interface IssueVerbDef<N extends VerbName = VerbName> {
+  name: N
+  /** For the agent (English, like the other namespaces' tools). */
+  description: string
+  /** For `tether help` (Portuguese). */
+  help: string
+  /** A sentence for the arguments that need one, by name. */
+  docs: Readonly<Record<string, string>>
+  positional?: readonly string[]
+  run(ctx: ops.IssuesCtx, by: Who, args: ArgsOf<N>): Promise<VerbResult>
+}
+
+const REF = 'The issue: its number (`12`, `#12`, `issue#12`), its id (`i_ab12cd3`) or a `tether://issue/…` link.'
+const IDS = 'Ids as `read` shows them: q (question), p (plan), y (the person\'s), d (deliverable) and a number.'
+const PLAN_ORDER = 'Plan items are written by agents only; the person talks about them with the agent.'
+
+// ---- what an act answers -----------------------------------------------------------------------
+
+/** Ids named in an answer: all the first ones in the text, up to this many in the data. */
+const IDS_IN_TEXT = 8
+const IDS_IN_DATA = 50
+const ENTRIES_IN_TEXT = 4
+
+const named = (s: Pick<Summary, 'number' | 'id'>): string => `issue#${s.number} (${s.id})`
+
+/** What an act answers: what changed (the activity's own words), the items it touched, the revision. */
+function answer(o: ops.ActOutcome, extra: Record<string, unknown> = {}): VerbResult {
+  const { summary: s } = o
+  const items = o.items.map((i) => i.id)
+  const entries = o.entries.slice(0, ENTRIES_IN_TEXT).map((e) => cut(oneLine(e.text), 200))
+  const changed = o.acted ? `${entries.join('; ')}${o.entries.length > ENTRIES_IN_TEXT ? `; e mais ${o.entries.length - ENTRIES_IN_TEXT}` : ''}` : 'nada mudou; já estava assim'
+  const lines = [
+    `${named(s)} · rev ${o.rev}: ${changed}.`,
+    ...items.length > 0 ? [`Itens: ${items.slice(0, IDS_IN_TEXT).join(', ')}${items.length > IDS_IN_TEXT ? ` e mais ${items.length - IDS_IN_TEXT}` : ''}.`] : [],
+    ...o.removed.length > 0 ? [`Tirados: ${o.removed.join(', ')}.`] : [],
+  ]
+  return ok(lines.join('\n'), {
+    issue: s.id, number: s.number, stage: s.stage, rev: o.rev, acted: o.acted, items: items.slice(0, IDS_IN_DATA), ...items.length > IDS_IN_DATA ? { itemsMore: items.length - IDS_IN_DATA } : {},
+    removed: o.removed, ...extra,
+  })
+}
+
+// ---- reading verbs -----------------------------------------------------------------------------
+
+const STAGE_NAME = { planning: 'planejando', doing: 'fazendo', presenting: 'apresentando', closed: 'fechadas' } as const
+
+const rowOf = (s: Summary): Record<string, unknown> => ({
+  id: s.id, number: s.number, title: s.title, stage: s.stage, owner: s.owner, ownerName: s.ownerName, to: s.to, toName: s.toName, withYou: s.withYou, tags: s.tags, updated: s.updated,
+})
+
+function listLine(s: Summary): string {
+  const bits = [STAGE_NAME[s.stage].replace(/s$/, ''), `dono ${s.owner ? s.ownerName || s.owner : 'ninguém'}`, `para ${s.toName}`, ...s.withYou > 0 ? [`espera a pessoa: ${s.withYou}`] : [], ...s.tags.length > 0 ? [s.tags.join(', ')] : []]
+  return `issue#${s.number} (${s.id}) ${JSON.stringify(s.title)} · ${bits.join(' · ')}${s.now ? ` · agora: ${cut(s.now, 80)}` : ''}`
+}
+
+function listAnswer(page: ListPage): VerbResult {
+  const c = page.counts
+  const lines = [
+    `${page.total} issues${page.issues.length < page.total ? ` (mostrando ${page.issues.length})` : ''}. Por fase (com os mesmos filtros): ${(['planning', 'doing', 'presenting', 'closed'] as const).map((k) => `${STAGE_NAME[k]} ${c[k]}`).join(', ')}.`,
+    ...page.issues.map(listLine),
+    ...page.next ? [`Há mais: repita com cursor "${page.next}".`] : [],
+    ...page.broken > 0 ? [`${page.broken} pasta(s) de issue ficaram fora da lista por arquivo inválido; o log do tether diz quais.`] : [],
+  ]
+  return ok(lines.join('\n'), { total: page.total, counts: c, issues: page.issues.map(rowOf), ...page.next ? { next: page.next } : {}, broken: page.broken })
+}
+
+async function readVerb(ctx: ops.IssuesCtx, a: ArgsOf<'read'>): Promise<VerbResult> {
+  const doc = await ops.readDocument(ctx, a.issue)
+  const item = a.item ?? doc.item
+  if (a.all) {
+    return ok(fullRead(doc), { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables })
+  }
+  const parts: string[] = []
+  const data: Record<string, unknown> = { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary }
+  if (item !== undefined) {
+    parts.push(itemText(doc, item))
+    data.item = item
+  }
+  if (a.section !== undefined) {
+    parts.push(`${a.section}:\n${sectionText(doc, a.section)}`)
+    data[a.section] = doc[a.section]
+  }
+  if (a.activity) {
+    const entries = await ops.readActivity(ctx, { issue: doc.summary.id, limit: ACTIVITY_LINES })
+    parts.push(`Atividade (a mais nova primeiro):\n${activityText(entries)}`)
+    data.activity = entries
+  }
+  if (parts.length === 0) return ok(defaultRead(doc), data)
+  return ok(`issue#${doc.summary.number} ${JSON.stringify(doc.summary.title)} (${doc.summary.id}) · rev ${doc.rev}\n${parts.join('\n\n')}`, data)
+}
+
+// ---- the verbs ---------------------------------------------------------------------------------
+
+/** Keeps each verb's `run` typed by its own arguments while the list holds them all. */
+const verb = <N extends VerbName>(def: IssueVerbDef<N>): IssueVerbDef => def as unknown as IssueVerbDef
+
+export const ISSUE_VERBS: readonly IssueVerbDef[] = [
+  verb({
+    name: 'create',
+    description: `Open an issue: a subject the person and agents settle together, with an owner agent (you, by default), questions, your plan, what is left for the person and deliverables she checks. Open one only when the person asks; check \`issues_list\` first for one that already covers it. \`plan\` is an outline: ${OUTLINE_HELP}. Answers its number and id.`,
+    help: 'Abre uma issue: <título> (--description, --owner, --to, --tags, --plan, --deliverables em JSON).',
+    docs: {
+      title: 'One line, what the issue is about.', description: 'Markdown: what is wanted and why, in your words.',
+      owner: 'The agent that carries it: slot id or the unique name of a live agent. Default: you.', to: 'Who it is for and checks the deliverables: `user` (the person, the default) or an agent.',
+      tags: 'Short labels.', plan: `The first plan, as an outline: ${OUTLINE_HELP}.`, deliverables: 'What will be delivered: `[{text, how, why?, milestone?}]`; `how` says how to check it.',
+    },
+    positional: ['title'],
+    async run(ctx, by, a) {
+      const o = await ops.createIssue(ctx, by, a)
+      return answer(o, { url: issueUrl(o.summary.id) })
+    },
+  }),
+  verb({
+    name: 'list',
+    description: 'List issues, newest change first: the open ones by default (`closed: true` adds the closed ones, `stage` picks stages). `text` searches title, tags, owner and number. Answers the total, the count by stage (with the same filters) and a page; `cursor` is the `next` of the previous answer.',
+    help: 'Lista issues: [texto] (--stage, --owner, --to, --tag, --with-you, --closed, --limit, --cursor).',
+    docs: {
+      text: 'Words that all appear in the title, tags, owner or number (`issue#12`); accents and case do not matter.', stage: 'Only these stages: planning, doing, presenting, closed.',
+      owner: 'An agent: slot id or unique name.', to: 'An agent or `user`: who the issue is for.', tag: 'One tag.', with_you: 'Only those with something waiting for the person.',
+      closed: 'Include the closed ones (default: only open).', limit: 'Page size, 1 to 200 (default 50).', cursor: 'The `next` of the previous page.',
+    },
+    positional: ['text'],
+    async run(ctx, _by, a) { return listAnswer(await ops.listIssues(ctx, a)) },
+  }),
+  verb({
+    name: 'read',
+    description: 'Read an issue. The default is short and does not grow with the plan: properties, what waits for the person, what was returned, the milestones in progress with the lines still to do, and the rest counted. For more: `item` (one item; a plan item brings its branch), `section` (one whole list), `activity` (the last entries) or `all` (everything).',
+    help: 'Lê uma issue: <issue> [item] (--section, --activity, --all).',
+    docs: {
+      issue: REF, item: `One item with all its fields. ${IDS}`, section: 'One whole list: questions, plan, yours or deliverables.', activity: `The last ${ACTIVITY_LINES} entries of the activity, who did what.`,
+      all: 'The whole issue, no cuts (can be long).',
+    },
+    positional: ['issue', 'item'],
+    run: (ctx, _by, a) => readVerb(ctx, a),
+  }),
+  verb({
+    name: 'set',
+    description: 'Change the issue itself: title, description, owner, who it is for, tags. What you leave out stays. A new owner is told.',
+    help: 'Muda a issue: <issue> (--title, --description, --owner, --to, --tags).',
+    docs: {
+      issue: REF, title: 'The new title.', description: 'The new description: it replaces the whole text.', owner: 'The agent that carries it (slot id or unique name); "" leaves it with nobody.',
+      to: 'Who it is for: `user` (or "") or an agent.', tags: 'The new tags: they replace the old ones.',
+    },
+    positional: ['issue'],
+    async run(ctx, by, a) { return answer(await ops.setProperties(ctx, by, a)) },
+  }),
+  verb({
+    name: 'plan',
+    description: `Add items to the plan in one write: your work, as milestones (first level) with steps inside. ${PLAN_ORDER} Outline: ${OUTLINE_HELP}. The lines go to the end of the plan, or inside \`under\`. One bad line refuses all, naming it. Answers the new ids.`,
+    help: 'Acrescenta ao plano: <issue> <esboço com recuo de 2 espaços> (--under <id>).',
+    docs: { issue: REF, outline: `The lines: ${OUTLINE_HELP}.`, under: 'Id of the plan item to add inside of; default: the end of the first level.' },
+    positional: ['issue', 'outline'],
+    async run(ctx, by, a) { return answer(await ops.addPlan(ctx, by, a)) },
+  }),
+  verb({
+    name: 'item',
+    description: `Change items, or add or remove one, in one write. \`ids\` plus what to change: plan item \`state\` (planned|doing|blocked|done|parked; a group's own state comes from its children, so only planned or parked is written on it), \`text\`, \`why\`; deliverable \`how\`, \`milestone\`, \`state\` (planned or parked); the person's item \`done\`; \`move\` {under, before, after} for plan items. \`add\` {section, text, ...} makes a new one (section: questions|plan|yours|deliverables; plan also takes state, under, before, after; question also detail, suggestion, options; deliverable also how, milestone), alone. \`remove: true\` takes ids out (refused for a group with children, and for what is resolved or approved). ${PLAN_ORDER} Ask with \`issues_ask\`, answer with \`issues_resolve\`, deliver with \`issues_deliver\`.`,
+    help: 'Muda itens: <issue> <ids...> (--state, --text, --why, --how, --milestone, --done, --move JSON, --add JSON, --remove).',
+    docs: {
+      issue: REF, ids: `The items to change, one change for all. ${IDS}`, state: 'planned, doing, blocked, done or parked.', text: 'New one-line text (one item at a time).', why: 'The reason, in a line or more.',
+      how: 'Deliverable: how to check it.', milestone: 'Deliverable: the plan item it belongs to; "" frees it.', done: 'The person\'s item: true or false.',
+      move: 'Plan items: `{under?, before?, after?}`; `under: ""` is the first level; without before/after, the end of the parent.',
+      add: 'A new item: `{section, text, why?, ...}`; alone, without ids.', remove: 'true: take the ids out of the issue.',
+    },
+    positional: ['issue', 'ids'],
+    async run(ctx, by, a) { return answer(await ops.changeItems(ctx, by, a)) },
+  }),
+  verb({
+    name: 'ask',
+    description: 'Ask a question in the issue, for the person (or whoever knows): one question, short, that can be answered without reading the conversation. Give your `suggestion` and `options` when it is a choice. Whoever answers does it with `issues_resolve`; you are told when the person does.',
+    help: 'Pergunta na issue: <issue> <pergunta> (--detail, --suggestion, --options A --options B).',
+    docs: {
+      issue: REF, question: 'The question, one line.', detail: 'What is needed to answer it.', suggestion: 'What you would do, and why.', options: 'The choices, up to 8.',
+    },
+    positional: ['issue', 'question'],
+    async run(ctx, by, a) { return answer(await ops.ask(ctx, by, a)) },
+  }),
+  verb({
+    name: 'resolve',
+    description: 'Resolve a question (`item`: q…), with its `answer`; or open it again with `reopen: true` (the old answer stays in the activity). The owner is told when someone else resolves it.',
+    help: 'Resolve uma pergunta: <issue> <q> [resposta] (--reopen).',
+    docs: { issue: REF, item: 'The question: q1, q2…', answer: 'The answer; may be left out.', reopen: 'true: open a resolved question again (no answer).' },
+    positional: ['issue', 'item', 'answer'],
+    async run(ctx, by, a) { return answer(await ops.resolve(ctx, by, a)) },
+  }),
+  verb({
+    name: 'deliver',
+    description: 'Deliver something for checking: an existing deliverable (`item`: d…, planned or returned) or a new one (`text`), always with `how` to check it. It goes to whom the issue is for. When a returned one is delivered again, its rework in the plan is done.',
+    help: 'Entrega: <issue> (--item d3 | --text "…") --how "como conferir" (--milestone).',
+    docs: {
+      issue: REF, item: 'A deliverable already in the issue: d1, d2…', text: 'A new deliverable, born delivered (instead of `item`).', how: 'How to check it. Required for a new one.',
+      milestone: 'The plan item it belongs to.',
+    },
+    positional: ['issue'],
+    async run(ctx, by, a) { return answer(await ops.deliverItem(ctx, by, a)) },
+  }),
+  verb({
+    name: 'approve',
+    description: 'Approve delivered deliverables. Whom the issue is for decides (the person, by default): any other agent must say in `said` who approved and where, which goes to the activity.',
+    help: 'Aprova entregáveis: <issue> <d...> (--said "quem aprovou e onde").',
+    docs: { issue: REF, items: 'The deliverables: d1, d2…', said: 'Who approved and where (e.g. "Guga, no chat, 14h"). Needed when you are not whom the issue is for.' },
+    positional: ['issue', 'items'],
+    async run(ctx, by, a) { return answer(await ops.approveItems(ctx, by, a)) },
+  }),
+  verb({
+    name: 'return',
+    description: 'Give back a delivered (or approved) deliverable: `note` says what must change. A plan item "Refazer: …" is added, in progress, under its milestone, and the owner is told. Whom the issue is for decides; any other agent says in `said` who decided and where.',
+    help: 'Devolve um entregável: <issue> <d> <nota> (--said).',
+    docs: { issue: REF, item: 'The deliverable: d1, d2…', note: 'What must change. Required from an agent.', said: 'Who decided and where, when you are not whom the issue is for.' },
+    positional: ['issue', 'item', 'note'],
+    async run(ctx, by, a) { return answer(await ops.returnItem(ctx, by, a)) },
+  }),
+  verb({
+    name: 'close',
+    description: 'Close the issue. It is never refused for what is still open: the answer says what stays open (questions, plan items, deliverables not approved). `issues_reopen` brings it back.',
+    help: 'Fecha a issue: <issue> [nota].',
+    docs: { issue: REF, note: 'Why it closes, what was left.' },
+    positional: ['issue', 'note'],
+    async run(ctx, by, a) {
+      const o = await ops.close(ctx, by, a)
+      const lines = openWorkLines(o.open)
+      const r = answer(o)
+      return { ...r, text: lines.length > 0 ? `${r.text}\nFica em aberto: ${lines.join('; ')}.` : r.text, data: { ...r.data as object, open: { questions: o.open.questions.length, plan: o.open.plan.length, deliverables: o.open.deliverables.length } } }
+    },
+  }),
+  verb({
+    name: 'reopen',
+    description: 'Open a closed issue again.',
+    help: 'Reabre a issue: <issue> [nota].',
+    docs: { issue: REF, note: 'Why it comes back.' },
+    positional: ['issue', 'note'],
+    async run(ctx, by, a) { return answer(await ops.reopen(ctx, by, a)) },
+  }),
+  verb({
+    name: 'link',
+    description: 'The address of an issue, or of one of its items (checked to exist): `tether://issue/<id>?item=<item>`, which any agent reads with `issues_read` and the person opens on her screen.',
+    help: 'Dá o endereço de uma issue ou item: <issue> [item].',
+    docs: { issue: REF, item: IDS },
+    positional: ['issue', 'item'],
+    async run(ctx, _by, a) {
+      const l = await ops.linkTo(ctx, a)
+      return ok(`${l.url} (issue#${l.number}${l.item ? ` ${l.item}` : ''})`, l)
+    },
+  }),
+]
+
+/** The door's instructions for the whole namespace: short, and never pushy. */
+export const INSTRUCTIONS = [
+  'Issues are subjects the person and agents settle together: questions for her, your plan, what is hers to do and deliverables she checks.',
+  'Open one only when the person asks; when one is already open for the work, keep it: `issues_list` first, then `issues_read`.',
+  'On an open issue, write each step where it happens (plan, `issues_ask` instead of waiting in the chat, `issues_deliver` with how to check it).',
+  'Never put a secret in an issue. The skill `issue` has the step by step.',
+].join('\n')
+
+// ---- registration ------------------------------------------------------------------------------
+
+const NOT_PROVEN_CALLER = 'chamador sem prova de identidade'
+
+/** The caller as the author of an act: an agent by its tab's name. */
+export const authorOfCaller = (caller: VerbCaller): Who => ({ id: caller.slotId, name: slotTitle(caller.state) })
+
+function mark(r: VerbResult, caller: VerbCaller, name: string, log: (m: string) => void): VerbResult {
+  if (caller.proven) return r
+  log(`issues ${name} chamado por ${caller.slotId} sem prova de identidade (${caller.via})`)
+  const data = typeof r.data === 'object' && r.data !== null && !Array.isArray(r.data) ? r.data : {}
+  return { ...r, text: `${r.text} (${NOT_PROVEN_CALLER})`, data: { ...data, proven: false } }
+}
+
+/** The input schema of a verb, derived from its `ARGS`. */
+export const inputOf = (def: IssueVerbDef): Record<string, unknown> => inputSchemaOf(ARGS[def.name], def.docs)
+
+/** Registers at once (the tools exist from the first `initialize`); a call waits for the record, which `ready` says. */
+export function registerIssueVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'>, ready: Promise<ops.IssuesCtx>): IDisposable[] {
+  const out: IDisposable[] = []
+  for (const def of ISSUE_VERBS) {
+    out.push(api.verbs.register({
+      ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: inputOf(def), ...def.positional ? { positional: def.positional } : {},
+      run: async (caller, raw) => {
+        let r: VerbResult
+        try {
+          const ctx = await ready
+          r = await (def as IssueVerbDef).run(ctx, authorOfCaller(caller), readArgs(def.name, raw))
+        } catch (e) {
+          r = failOf(e)
+          if ((r.data as { error?: string }).error === 'internal') api.log(`issues ${def.name}: ${(e as Error).stack ?? (e as Error).message}`)
+        }
+        return mark(r, caller, def.name, (m) => api.log(m))
+      },
+    }))
+  }
+  out.push(api.verbs.instructions(INSTRUCTIONS))
+  return out
+}
+

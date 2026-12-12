@@ -1,0 +1,292 @@
+// The issue's pure rules: limits, ids, the ways to name an issue, the error class, the acts on the issue itself (open, set,
+// close, reopen) and what is computed from its items (stage, what waits for the person, the summary, what stays open, the
+// lines of a notice). Nothing here touches disk, clock or screen: who acted and when comes in the stamp. The items have their
+// own files: plan-rules.ts, item-rules.ts, outline-rules.ts. The plan's derived states arrive ready (`PlanView`, from
+// `derivePlan`), so whoever needs several of these answers walks the plan once.
+import { base36, oneLine } from '../../app/shared/records/ids.ts'
+import type { PlanView } from './plan-rules.ts'
+import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, PlanItem, PlanState, Question, Section, Stage, Summary } from './schema.ts'
+
+/** The author id of the person; any other author is an agent's slot id. */
+export const USER = 'user'
+
+export const LIMITS = {
+  title: 200, text: 500, long: 4000,
+  /** Levels of the plan (1 = first level). */
+  depth: 6,
+  /** Items of the plan; to be confirmed by measuring the screen. */
+  plan: 2000,
+  /** Items of each of the other three lists. */
+  list: 500,
+  options: 8,
+} as const
+
+export type IssueErrorCode =
+  | 'no-issue' | 'bad-ref' | 'bad-arg' | 'broken-file'
+  | 'no-item' | 'bad-state' | 'group-state' | 'into-itself' | 'has-children' | 'settled' | 'too-deep' | 'too-many' | 'bad-line'
+  | 'empty-text' | 'long-text' | 'no-note'
+  /** Who may do it: the person on the plan and on delivering; an agent that is not `to` and does not say who approved; a client that is not the person's screen. */
+  | 'agent-only' | 'not-to' | 'not-moderator' | 'no-agent'
+  /** An agent's name that several live agents have, or none. */
+  | 'ambiguous' | 'unknown-agent'
+
+/** A refusal. The message is for whoever asked: the cause, the data it hit and what to do next. */
+export class IssueError extends Error {
+  readonly code: IssueErrorCode
+  constructor(code: IssueErrorCode, message: string) {
+    super(message)
+    this.name = 'IssueError'
+    this.code = code
+  }
+}
+
+/** Who acted (the daemon proves it) and when. */
+export interface Stamp { by: string; byName: string; at: string }
+
+// ---- text ------------------------------------------------------------------------------------
+
+/** A text cut to fit a phrase. */
+export const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s)
+export const quoted = (s: string): string => `"${cut(s, 120)}"`
+
+/** A required one-line text: any run of whitespace is one space. `what` names the field to whoever asked. */
+export function wantLine(raw: string, what: string, max: number = LIMITS.text): string {
+  const text = oneLine(raw)
+  if (text === '') throw new IssueError('empty-text', `${what}: está vazio; escreva uma linha de texto`)
+  if (text.length > max) throw new IssueError('long-text', `${what}: tem ${text.length} caracteres e o máximo é ${max}; encurte "${cut(text, 40)}"`)
+  return text
+}
+
+/** An optional longer text, its lines kept; absent or blank is none. */
+export function longText(raw: string | undefined, what: string): string | undefined {
+  const text = raw?.replace(/\r\n/g, '\n').trim()
+  if (!text) return undefined
+  if (text.length > LIMITS.long) throw new IssueError('long-text', `${what}: tem ${text.length} caracteres e o máximo é ${LIMITS.long}; encurte "${cut(oneLine(text), 40)}"`)
+  return text
+}
+
+// ---- ids and references ----------------------------------------------------------------------
+
+export const ISSUE_ID_RE = /^i_[0-9a-z]{7}$/
+export const ITEM_ID_RE = /^([qpyd])([1-9]\d*)$/
+const ID_CHARS = 7
+
+/** `i_` + 7 base36 characters from `random()` chunks. */
+export const newIssueId = (random: () => string): string => `i_${base36(random, ID_CHARS)}`
+
+export const ID_LETTER: Record<Section, string> = { questions: 'q', plan: 'p', yours: 'y', deliverables: 'd' }
+const SECTION_OF: Record<string, Section> = { q: 'questions', p: 'plan', y: 'yours', d: 'deliverables' }
+export const SECTION_NAME: Record<Section, string> = { questions: 'perguntas', plan: 'plano', yours: 'seus itens', deliverables: 'entregáveis' }
+
+/** The section an item id belongs to: its letter says it. */
+export function sectionOf(id: string): Section {
+  const m = ITEM_ID_RE.exec(id)
+  if (!m) throw new IssueError('no-item', `item "${id}" não é um id de item; use q3 (pergunta), p3 (plano), y3 (seu) ou d3 (entregável), como \`read\` mostra`)
+  return SECTION_OF[m[1]!]!
+}
+
+export type IssueRef = ({ id: string; number?: undefined } | { number: number; id?: undefined }) & { item?: string }
+
+const REF_FORMS = 'use o número (12, #12, issue#12), o id (i_ab12cd3) ou o link (tether://issue/i_ab12cd3)'
+
+/** Every way to name an issue: `i_xxx`, `12`, `#12`, `issue#12`, `tether://issue/<id>?item=<item>`. */
+export function parseIssueRef(raw: string | number): IssueRef {
+  const text = String(raw).trim()
+  const bad = (why: string): IssueError => new IssueError('bad-ref', `issue "${text}": ${why}; ${REF_FORMS}`)
+  const link = /^tether:\/\/issue\/([^/?#]+)\/?(?:\?([^#]*))?$/i.exec(text)
+  if (link) {
+    const id = link[1]!
+    if (!ISSUE_ID_RE.test(id)) throw bad(`o link não traz um id de issue ("${id}")`)
+    const item = new URLSearchParams(link[2] ?? '').get('item')
+    if (item === null) return { id }
+    if (!ITEM_ID_RE.test(item)) throw bad(`o item do link ("${item}") não é um id de item, como p3`)
+    return { id, item }
+  }
+  if (ISSUE_ID_RE.test(text)) return { id: text }
+  const n = /^(?:issue)?#?(\d+)$/i.exec(text)
+  const number = n && !/^issue\d/i.test(text) ? Number(n[1]) : 0
+  if (Number.isSafeInteger(number) && number > 0) return { number }
+  throw bad('não é uma referência de issue')
+}
+
+/** The address of an issue, or of one of its items. */
+export const issueUrl = (id: string, item?: string): string => `tether://issue/${id}${item ? `?item=${item}` : ''}`
+
+// ---- acts on the issue itself ----------------------------------------------------------------
+
+/** Every act the activity records. */
+export type Act =
+  | 'create' | 'owner' | 'set' | 'close' | 'reopen'
+  | 'add' | 'edit' | 'state' | 'move' | 'remove'
+  | 'resolve' | 'reopen-question' | 'deliver' | 'approve' | 'return'
+
+export const entryOf = (stamp: Stamp, act: Act, text: string, item?: string): ActivityEntry =>
+  ({ at: stamp.at, by: stamp.by, byName: stamp.byName, act, ...(item ? { item } : {}), text })
+
+export interface Who { id: string; name: string }
+export interface IssueResult { issue: Issue; entries: ActivityEntry[] }
+
+const tagsOf = (tags: readonly string[]): string[] => [...new Set(tags.map((t) => wantLine(t, 'tags', LIMITS.title)))]
+
+/**
+ * A new issue. Without `owner` it belongs to the agent that opens it (to nobody when the person does); without `to` it is for
+ * the person. `person` is who the person is (her name is the daemon's to know).
+ */
+export function openIssue(
+  o: { id: string; number: number; title: string; person: Who; owner?: Who; to?: Who; tags?: readonly string[] }, stamp: Stamp,
+): IssueResult {
+  const owner = o.owner ?? (stamp.by === USER ? undefined : { id: stamp.by, name: stamp.byName })
+  const to = o.to ?? o.person
+  const issue: Issue = {
+    id: o.id, number: o.number, title: wantLine(o.title, 'title', LIMITS.title),
+    ...(owner ? { owner: owner.id, ownerName: owner.name } : {}),
+    to: to.id, toName: to.name, openedBy: stamp.by, openedByName: stamp.byName, tags: tagsOf(o.tags ?? []),
+    created: stamp.at, updated: stamp.at,
+  }
+  const entries = [entryOf(stamp, 'create', `abriu a issue ${quoted(issue.title)}`)]
+  if (owner && owner.id !== stamp.by) entries.push(entryOf(stamp, 'owner', `deu a issue para ${owner.name}`))
+  return { issue, entries }
+}
+
+/** The fields `set` changes. `owner: null` leaves it with nobody; `description: true` says the body (kept by the store) changed. */
+export interface IssuePatch { title?: string; owner?: Who | null; to?: Who; tags?: readonly string[]; description?: boolean }
+
+/** Changes what the patch says; what is already so counts as nothing, and with nothing left the same issue comes back, no entries. */
+export function setIssue(issue: Issue, patch: IssuePatch, stamp: Stamp): IssueResult {
+  const next: Issue = { ...issue, updated: stamp.at }
+  const entries: ActivityEntry[] = []
+  if (patch.title !== undefined) {
+    const title = wantLine(patch.title, 'title', LIMITS.title)
+    if (title !== issue.title) { next.title = title; entries.push(entryOf(stamp, 'set', `mudou o título de ${quoted(issue.title)} para ${quoted(title)}`)) }
+  }
+  if (patch.owner !== undefined && patch.owner?.id !== issue.owner) {
+    if (patch.owner) { next.owner = patch.owner.id; next.ownerName = patch.owner.name } else { delete next.owner; delete next.ownerName }
+    entries.push(entryOf(stamp, 'owner', patch.owner ? `deu a issue para ${patch.owner.name}` : 'deixou a issue sem dono'))
+  }
+  if (patch.to !== undefined && patch.to.id !== issue.to) {
+    next.to = patch.to.id; next.toName = patch.to.name
+    entries.push(entryOf(stamp, 'set', `mudou para quem é a issue: de ${issue.toName} para ${patch.to.name}`))
+  }
+  if (patch.tags !== undefined) {
+    const tags = tagsOf(patch.tags)
+    if (tags.join('\n') !== issue.tags.join('\n')) { next.tags = tags; entries.push(entryOf(stamp, 'set', tags.length > 0 ? `mudou as etiquetas para ${tags.join(', ')}` : 'tirou as etiquetas')) }
+  }
+  if (patch.description) entries.push(entryOf(stamp, 'set', 'mudou a descrição'))
+  return entries.length > 0 ? { issue: next, entries } : { issue, entries }
+}
+
+/** Closes the issue, whatever is still open in it (`openWork` tells what). */
+export function closeIssue(issue: Issue, note: string | undefined, stamp: Stamp): IssueResult {
+  if (issue.closedAt !== undefined) throw new IssueError('bad-state', `issue#${issue.number} já está fechada, por ${issue.closedByName ?? issue.closedBy ?? 'alguém'} em ${issue.closedAt}; para voltar a ela use \`reopen\``)
+  const words = longText(note, 'note')
+  return {
+    issue: { ...issue, closedAt: stamp.at, closedBy: stamp.by, closedByName: stamp.byName, updated: stamp.at },
+    entries: [entryOf(stamp, 'close', `fechou a issue${words ? `: ${words}` : ''}`)],
+  }
+}
+
+export function reopenIssue(issue: Issue, note: string | undefined, stamp: Stamp): IssueResult {
+  if (issue.closedAt === undefined) throw new IssueError('bad-state', `issue#${issue.number} já está aberta; para encerrá-la use \`close\``)
+  const words = longText(note, 'note')
+  const { closedAt: _at, closedBy: _by, closedByName: _name, ...open } = issue
+  return { issue: { ...open, updated: stamp.at }, entries: [entryOf(stamp, 'reopen', `reabriu a issue${words ? `: ${words}` : ''}`)] }
+}
+
+// ---- what is computed ------------------------------------------------------------------------
+
+type Open = Pick<Issue, 'closedAt' | 'rest' | 'to'>
+
+/** Where the issue is, from what its items say; never stored, so it cannot lie when somebody forgets to change it. */
+export function stageOf(issue: Pick<Issue, 'closedAt'>, doc: ItemsDoc, view: PlanView): Stage {
+  if (issue.closedAt !== undefined) return 'closed'
+  const has = (...states: DeliverableState[]): boolean => doc.deliverables.some((d) => states.includes(d.state))
+  if (view.counts.doing > 0 || has('returned')) return 'doing'
+  if (view.counts.done > 0 || view.counts.blocked > 0 || has('delivered', 'approved')) return 'presenting'
+  return 'planning'
+}
+
+/** How many things wait for the person: open questions, and what was delivered when the issue is for her. Closed or resting: none. */
+export function withYouOf(issue: Open, doc: ItemsDoc): number {
+  if (issue.closedAt !== undefined || issue.rest !== undefined) return 0
+  const questions = doc.questions.filter((q) => q.state === 'open').length
+  return questions + (issue.to === USER ? doc.deliverables.filter((d) => d.state === 'delivered').length : 0)
+}
+
+/** The state the screen shows: a deliverable not delivered yet goes as its milestone goes (a finished milestone is still `doing`: the delivery is missing). */
+export function shownDeliverable(d: Deliverable, view: PlanView): DeliverableState | PlanState {
+  const at = d.state === 'planned' && d.milestone !== undefined ? view.at.get(d.milestone) : undefined
+  if (at === undefined) return d.state
+  const state = view.nodes[at]!.state
+  return state === 'done' ? 'doing' : state
+}
+
+/** The issue as the list, the index and the event carry it: constant size, whatever the plan holds. */
+export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary {
+  const open = doc.questions.filter((q) => q.state === 'open')
+  const count = (s: DeliverableState): number => doc.deliverables.filter((d) => d.state === s).length
+  return {
+    id: issue.id, number: issue.number, title: issue.title, stage: stageOf(issue, doc, view),
+    ...(issue.rest ? { rest: issue.rest } : {}),
+    ...(issue.owner ? { owner: issue.owner, ownerName: issue.ownerName ?? '' } : {}),
+    to: issue.to, toName: issue.toName, openedBy: issue.openedBy, openedByName: issue.openedByName, tags: [...issue.tags],
+    ...(issue.channel ? { channel: issue.channel } : {}),
+    created: issue.created, updated: issue.updated > doc.updated ? issue.updated : doc.updated,
+    ...(issue.closedAt ? { closedAt: issue.closedAt } : {}),
+    withYou: withYouOf(issue, doc), questions: open.length,
+    delivered: count('delivered'), approved: count('approved'), deliverables: doc.deliverables.length - count('parked'),
+    counts: { ...view.counts },
+    ...(view.now ? { now: view.now.text } : {}),
+    ...(open[0] ? { question: open[0].text } : {}),
+  }
+}
+
+/** What is not finished: open questions, live plan leaves not done, deliverables neither approved nor parked. */
+export interface OpenWork { questions: Question[]; plan: PlanItem[]; deliverables: Deliverable[] }
+
+export function openWork(doc: ItemsDoc, view: PlanView): OpenWork {
+  return {
+    questions: doc.questions.filter((q) => q.state === 'open'),
+    plan: view.nodes.filter((n) => n.kids === 0 && n.state !== 'done' && n.state !== 'parked').map((n) => n.item),
+    deliverables: doc.deliverables.filter((d) => d.state !== 'approved' && d.state !== 'parked'),
+  }
+}
+
+const OPEN_LISTED = 5
+
+/** The answer of `close`: what stays open, a line per kind, the first ones named. Empty when nothing does. */
+export function openWorkLines(work: OpenWork): string[] {
+  const line = (items: readonly { id: string; text: string }[], one: string, many: string): string[] => {
+    if (items.length === 0) return []
+    const rest = items.length - OPEN_LISTED
+    const named = items.slice(0, OPEN_LISTED).map((i) => `${i.id} ${quoted(i.text)}`).join(', ')
+    return [`${items.length} ${items.length === 1 ? one : many}: ${named}${rest > 0 ? ` e mais ${rest}` : ''}`]
+  }
+  return [
+    ...line(work.questions, 'pergunta em aberto', 'perguntas em aberto'),
+    ...line(work.plan, 'item do plano por terminar', 'itens do plano por terminar'),
+    ...line(work.deliverables, 'entregável sem aprovação', 'entregáveis sem aprovação'),
+  ]
+}
+
+// ---- notices ---------------------------------------------------------------------------------
+
+export const NOTICE_WORDS_MAX = 600
+/** The acts that wake the owner, and the one that wakes an agent the issue is for. */
+const OWNER_ACTS: ReadonlySet<string> = new Set<Act>(['resolve', 'approve', 'return', 'owner', 'close', 'reopen'])
+const TO_ACTS: ReadonlySet<string> = new Set<Act>(['deliver'])
+
+/** One fact for one agent. Lines of several facts, even of several issues, join as they are: each one names its issue and how to read it. */
+export interface Notice { slot: string; line: string }
+
+/** Who must know of what an act recorded, and the line each gets. `issue` is as the act left it. Never the one who acted, never the person. */
+export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'>, entries: readonly ActivityEntry[]): Notice[] {
+  const out: Notice[] = []
+  for (const e of entries) {
+    const slot = OWNER_ACTS.has(e.act) ? issue.owner : TO_ACTS.has(e.act) ? issue.to : undefined
+    if (slot === undefined || slot === USER || slot === e.by) continue
+    const read = `issues_read ${JSON.stringify({ issue: `issue#${issue.number}`, ...(e.item ? { item: e.item } : {}) })}`
+    const fact = e.act === 'owner' ? 'passou a issue para você' : cut(oneLine(e.text), NOTICE_WORDS_MAX)
+    out.push({ slot, line: `issue#${issue.number} ${quoted(issue.title)}${e.item ? ` ${e.item}` : ''}: ${e.byName} ${fact} → ${read}` })
+  }
+  return out
+}

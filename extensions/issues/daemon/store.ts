@@ -1,0 +1,454 @@
+// The issues' record on disk and its index in memory. All disk goes through the daemon's `io` (asynchronous, FIFO).
+//
+//   <home>/issues/index.json                 { version, nextNumber, issues: summary + mtimes }   a cache: rebuilt from the folders
+//   <home>/issues/<id>/ISSUE.md              front matter + description, byte for byte
+//   <home>/issues/<id>/items.json            questions, plan, what is the person's, deliverables
+//   <home>/issues/<id>/activity.jsonl        one JSON line per entry; only grows
+//
+// An act reads its issue's two files fresh (a hand edit counts), applies a pure rule and writes ONE of them, once; the summary
+// comes from what the act left in hand, so no act costs by how many issues there are. Acts of one issue run one after another.
+//
+// What a crash can leave: every file is replaced whole, and a new issue's ISSUE.md is written last, so a creation cut in the
+// middle is a folder without ISSUE.md that nobody was told about. The index is written in batch: what it misses has other
+// mtimes than the ones it recorded, and the next boot reads those issues again, and only those.
+import { join } from 'node:path'
+import { parseFrontmatter, stringifyFrontmatter } from '../../../app/shared/records/frontmatter.ts'
+import { defaultRandom } from '../../../app/shared/records/ids.ts'
+import { createKeyedQueue } from '../../../app/shared/records/keyed-queue.ts'
+import { mapLimit } from '../../../src/core/limit.ts'
+import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
+import { addDeliverables } from '../item-rules.ts'
+import { applyOutline } from '../outline-rules.ts'
+import { derivePlan, type ActResult } from '../plan-rules.ts'
+import { ISSUE_ID_RE, IssueError, newIssueId, openIssue, summaryOf, type IssueResult, type Stamp, type Who } from '../rules.ts'
+import {
+  ActivityEntry, emptyItems, IndexFile, issueFrontMatter, ItemsDoc, readIssue, readStoredJson,
+  type ArgsOf, type ChangedItem, type IndexEntry, type Issue, type IssueEvent, type Stage, type Summary,
+} from '../schema.ts'
+
+/** The index is written at most this long after the first change it does not have yet. */
+export const INDEX_FLUSH_MS = 5000
+/** Issues looked at together at boot: the disk lane is shared with the rest of tetherd. */
+const BOOT_CONCURRENCY = 16
+const LIST_DEFAULT = 50
+const LIST_MAX = 200
+const ACTIVITY_DEFAULT = 50
+const ACTIVITY_MAX = 200
+const ID_TRIES = 50
+
+export interface StoreOptions {
+  io: DaemonIo
+  home: string
+  now?: () => Date
+  /** A base36 chunk; ids are cut from it. */
+  random?: () => string
+  log?: (msg: string) => void
+  flushMs?: number
+}
+
+/** The filters of the verb `list`, with the agents already resolved to slot ids. */
+export type ListQuery = ArgsOf<'list'>
+export interface ListPage {
+  issues: Summary[]
+  /** How many match, beyond the page. */
+  total: number
+  /** The same filters but the stage ones (`stage`, `closed`): how many are in each stage. */
+  counts: Record<Stage, number>
+  next?: string
+  /** Folders left out because their files do not validate. */
+  broken: number
+}
+export interface CreateInput {
+  title: string; person: Who; owner?: Who; to?: Who; tags?: readonly string[]
+  description?: string; plan?: string; deliverables?: NonNullable<ArgsOf<'create'>['deliverables']>
+}
+/** An issue as its files are now. */
+export interface IssueRecord { issue: Issue; description: string; doc: ItemsDoc; summary: Summary }
+/** The same after an act. An act that changed nothing has no entries, nothing changed and nothing removed. */
+export interface Acted extends IssueRecord { changed: ChangedItem[]; removed: string[]; entries: ActivityEntry[] }
+/** An entry as read back; `n` is its line in the file (1-based), the cursor of `before`. */
+export type ActivityRead = ActivityEntry & { n: number }
+export interface BrokenFolder { id: string; reason: string }
+
+export type ItemsRule = (doc: ItemsDoc, stamp: Stamp, issue: Issue) => ActResult
+/** `description`: the new body, when the act changes it. */
+export type IssueRule = (cur: { issue: Issue; description: string }, stamp: Stamp) => IssueResult & { description?: string }
+
+export interface IssuesStore {
+  ready: Promise<void>
+  /** From memory: no issue's file is read. */
+  list(q?: ListQuery): Promise<ListPage>
+  /** Fresh from disk. */
+  get(id: string): Promise<IssueRecord>
+  create(input: CreateInput, who: Who): Promise<Acted>
+  /** An act on the items: one write of items.json. */
+  actOnItems(id: string, who: Who, rule: ItemsRule): Promise<Acted>
+  /** An act on the issue itself: one write of ISSUE.md; `rev`, which counts items.json, stays. */
+  actOnIssue(id: string, who: Who, rule: IssueRule): Promise<Acted>
+  /** Newest first. */
+  activity(id: string, q?: { limit?: number; before?: number }): Promise<ActivityRead[]>
+  idOfNumber(number: number): string | undefined
+  /** The issues tied to a channel. */
+  issuesOfChannel(channel: string): string[]
+  broken(): BrokenFolder[]
+  onChange(listener: (e: IssueEvent) => void): () => void
+  /** Writes the index now if it has something new. */
+  flush(): Promise<void>
+  /** Stops the timer and flushes. */
+  dispose(): Promise<void>
+}
+
+type Times = IndexEntry['mtimes']
+interface Entry { summary: Summary; mtimes: Times; /** What `text` searches, folded. */ haystack: string }
+interface Loaded extends IssueRecord { mtimes: Times }
+/** What an act leaves to write. */
+interface Step { issue: Issue; description: string; doc: ItemsDoc; changed: ChangedItem[]; removed: string[]; entries: ActivityEntry[]; newBody?: true; write(): Promise<void> }
+
+const isMissing = (e: unknown): boolean => (e as { code?: string } | undefined)?.code === 'ENOENT'
+const reasonOf = (e: unknown): string => (e as Error | null)?.message ?? String(e)
+const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
+const haystackOf = (s: Summary): string => fold([`issue#${s.number}`, s.title, ...s.tags, s.ownerName ?? ''].join('\n'))
+const sameTimes = (a: Times | undefined, b: Times): boolean => a?.issue === b.issue && a.items === b.items
+const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
+type Position = Pick<Summary, 'updated' | 'id'>
+/** Newest first; the id breaks ties, so a cursor is exact. */
+const byNewest = (a: Position, b: Position): number => compare(b.updated, a.updated) || compare(a.id, b.id)
+
+function readCursor(cursor: string): Position {
+  const [updated, id, ...rest] = cursor.split('|')
+  if (!updated || !id || rest.length > 0 || !ISSUE_ID_RE.test(id)) throw new IssueError('bad-arg', `cursor: "${cursor}" não é um cursor de list; use o next da página anterior, ou tire o cursor para começar do início`)
+  return { updated, id }
+}
+
+export function openIssuesStore(opts: StoreOptions): IssuesStore {
+  const { io } = opts
+  const root = join(opts.home, 'issues')
+  const indexPath = join(root, 'index.json')
+  const now = opts.now ?? ((): Date => new Date())
+  const random = opts.random ?? defaultRandom
+  const log = opts.log ?? ((): void => {})
+  const issuePath = (id: string): string => join(root, id, 'ISSUE.md')
+  const itemsPath = (id: string): string => join(root, id, 'items.json')
+  const activityPath = (id: string): string => join(root, id, 'activity.jsonl')
+
+  const index = new Map<string, Entry>()
+  const byNumber = new Map<number, string>()
+  const byChannel = new Map<string, Set<string>>()
+  const brokenFolders = new Map<string, string>()
+  const listeners = new Set<(e: IssueEvent) => void>()
+  const queue = createKeyedQueue()
+  let nextNumber = 1
+  let dirty = false
+  let timer: NodeJS.Timeout | undefined
+  let disposed = false
+
+  const stampOf = (who: Who): Stamp => ({ by: who.id, byName: who.name, at: now().toISOString() })
+  const emit = (e: IssueEvent): void => {
+    for (const listener of listeners) {
+      try { listener(e) } catch (error) { log(`issues: um ouvinte do evento de ${e.id} falhou: ${reasonOf(error)}`) }
+    }
+  }
+
+  // ---- the index -----------------------------------------------------------------------------
+
+  function writeIndex(): Promise<void> {
+    if (timer !== undefined) clearTimeout(timer)
+    timer = undefined
+    return queue('\0index', async () => {
+      if (!dirty) return
+      dirty = false
+      const file: IndexFile = { version: 1, nextNumber, issues: [...index.values()].map((e) => ({ ...e.summary, mtimes: e.mtimes })) }
+      try { await io.writeTextAtomic(indexPath, `${JSON.stringify(file)}\n`) } catch (e) { dirty = true; throw e }
+    })
+  }
+
+  function indexChanged(): void {
+    dirty = true
+    if (timer !== undefined || disposed) return
+    timer = setTimeout(() => {
+      writeIndex().catch((e: unknown) => log(`issues: ${indexPath} não foi gravado (${reasonOf(e)}); a próxima mudança tenta de novo e, sem ela, o próximo início relê as issues mudadas`))
+    }, opts.flushMs ?? INDEX_FLUSH_MS)
+    timer.unref()
+  }
+
+  function forget(id: string): void {
+    const old = index.get(id)
+    if (!old) return
+    const { number, channel } = old.summary
+    index.delete(id)
+    if (byNumber.get(number) === id) byNumber.delete(number)
+    if (channel === undefined) return
+    const tied = byChannel.get(channel)
+    tied?.delete(id)
+    if (tied?.size === 0) byChannel.delete(channel)
+  }
+
+  function remember(summary: Summary, mtimes: Times): void {
+    const { id, number, channel } = summary
+    forget(id)
+    index.set(id, { summary, mtimes, haystack: haystackOf(summary) })
+    brokenFolders.delete(id)
+    nextNumber = Math.max(nextNumber, number + 1)
+    const holder = byNumber.get(number)
+    if (holder === undefined) byNumber.set(number, id)
+    else log(`issues: ${issuePath(id)} tem o mesmo number (${number}) de ${holder}, e issue#${number} abre ${holder}; dê a ${id} um número livre, como ${nextNumber}`)
+    if (channel !== undefined) byChannel.set(channel, (byChannel.get(channel) ?? new Set()).add(id))
+  }
+
+  // ---- an issue's files ----------------------------------------------------------------------
+
+  const mtimeOf = (path: string): Promise<number | undefined> =>
+    io.stat(path).then((s) => s.mtimeMs, (e: unknown) => { if (isMissing(e)) return undefined; throw e })
+
+  async function timesOf(id: string): Promise<Times | undefined> {
+    const [issue, items] = await Promise.all([mtimeOf(issuePath(id)), mtimeOf(itemsPath(id))])
+    return issue === undefined || items === undefined ? undefined : { issue, items }
+  }
+  /** The times right after a write. Those that could not be read are 0: they never match, so the next boot reads the issue again. */
+  const timesWritten = async (id: string): Promise<Times> => (await timesOf(id).catch(() => undefined)) ?? { issue: 0, items: 0 }
+
+  /** Reads and validates an issue. The times come first: an edit that lands between them and the reading is seen as newer later. */
+  async function load(id: string): Promise<Loaded> {
+    const mtimes = await timesOf(id)
+    const [issueText, itemsText] = await Promise.all([io.tryReadText(issuePath(id)), io.tryReadText(itemsPath(id))])
+    if (issueText === undefined && itemsText === undefined) throw new IssueError('no-issue', `a issue ${id} não existe (nada em ${join(root, id)}); veja as que existem com \`list\``)
+    if (issueText === undefined || itemsText === undefined || mtimes === undefined) {
+      const gone = issueText === undefined ? issuePath(id) : itemsPath(id)
+      throw new IssueError('broken-file', `falta ${gone}: a criação da issue parou no meio ou o arquivo foi apagado. Nada foi gravado por cima; ponha de volta uma cópia dele, ou tire a pasta daqui`)
+    }
+    const { meta, body } = parseFrontmatter(issueText)
+    const issue = readIssue(meta, issuePath(id))
+    if (issue.id !== id) throw new IssueError('broken-file', `${issuePath(id)} traz o id ${issue.id} e a pasta se chama ${id}: parece a cópia de outra issue. Nada foi gravado por cima; acerte o id ou tire a pasta daqui`)
+    const doc = readStoredJson(ItemsDoc, itemsText, itemsPath(id))
+    return { issue, description: body, doc, summary: summaryOf(issue, doc, derivePlan(doc.plan)), mtimes }
+  }
+
+  const writeIssue = (issue: Issue, description: string): Promise<void> =>
+    io.writeTextAtomic(issuePath(issue.id), stringifyFrontmatter(issueFrontMatter(issue), description, Object.keys(issue.extra ?? {})))
+  const writeItems = (id: string, doc: ItemsDoc): Promise<void> => io.writeTextAtomic(itemsPath(id), `${JSON.stringify(doc, null, 1)}\n`)
+  const appendActivity = (id: string, entries: readonly ActivityEntry[]): Promise<void> =>
+    io.appendText(activityPath(id), entries.map((e) => `${JSON.stringify(e)}\n`).join(''))
+
+  /** `load`, with the index following an issue that is gone. */
+  async function loadListed(id: string): Promise<Loaded> {
+    try { return await load(id) } catch (e) {
+      if (e instanceof IssueError && e.code === 'no-issue') {
+        brokenFolders.delete(id)
+        if (index.has(id)) { forget(id); indexChanged(); emit({ id, rev: 0 }) }
+      }
+      throw e
+    }
+  }
+
+  // ---- acts ----------------------------------------------------------------------------------
+
+  /** The files are not the ones the index saw: somebody edited them by hand. */
+  const editedByHand = (cur: Loaded): boolean => !sameTimes(index.get(cur.issue.id)?.mtimes, cur.mtimes)
+
+  /** The index follows a hand edit, and an open screen is told to read the issue again (which items changed is not known). */
+  function announceEdit(cur: Loaded): void {
+    remember(cur.summary, cur.mtimes)
+    indexChanged()
+    emit({ id: cur.issue.id, rev: cur.doc.rev, summary: cur.summary, description: true })
+  }
+
+  /** One act: `apply` gives what it leaves to write, or undefined when it changes nothing. */
+  const act = (id: string, apply: (cur: Loaded) => Step | undefined): Promise<Acted> => queue(id, async () => {
+    await ready
+    const cur = await loadListed(id)
+    const edited = editedByHand(cur)
+    const step = apply(cur)
+    if (!step) {
+      if (edited) announceEdit(cur)
+      return { issue: cur.issue, description: cur.description, doc: cur.doc, summary: cur.summary, changed: [], removed: [], entries: [] }
+    }
+    await step.write()
+    // From here on the act is done: what fails below is logged, never answered as a refusal of it.
+    const { issue, description, doc, changed, removed, entries } = step
+    const summary = summaryOf(issue, doc, derivePlan(doc.plan))
+    remember(summary, await timesWritten(id))
+    indexChanged()
+    await appendActivity(id, entries).catch((e: unknown) => log(`issues: a mudança de ${entries[0]?.byName ?? 'alguém'} (${entries.map((x) => x.act).join(', ')}) ficou gravada na issue, mas não em ${activityPath(id)}: ${reasonOf(e)}`))
+    emit({
+      id, rev: doc.rev, summary,
+      ...(changed.length > 0 ? { items: changed } : {}), ...(removed.length > 0 ? { removed } : {}),
+      ...(step.newBody || edited ? { description: true as const } : {}),
+    })
+    return { issue, description, doc, summary, changed, removed, entries }
+  })
+
+  // ---- boot ----------------------------------------------------------------------------------
+
+  async function readIndex(): Promise<IndexFile | undefined> {
+    const text = await io.tryReadText(indexPath)
+    if (text === undefined) return undefined
+    try { return readStoredJson(IndexFile, text, indexPath) } catch {
+      log(`issues: ${indexPath} não está no formato do índice; a lista vai ser refeita pelas pastas das issues`)
+      return undefined
+    }
+  }
+
+  /** The number a broken issue still says it has is not given to another one while the file waits for repair. */
+  async function reserveNumber(id: string): Promise<void> {
+    const text = await io.tryReadText(issuePath(id)).catch(() => undefined)
+    const number = text === undefined ? 0 : Number(parseFrontmatter(text).meta.number)
+    if (Number.isSafeInteger(number) && number > 0) nextNumber = Math.max(nextNumber, number + 1)
+  }
+
+  async function boot(): Promise<void> {
+    const file = await readIndex()
+    const known = new Map((file?.issues ?? []).map((e) => [e.id, e]))
+    nextNumber = file?.nextNumber ?? 1
+    const entries = await io.readdir(root).catch((e: unknown) => { if (isMissing(e)) return []; throw e })
+    const folders = entries.filter((e) => e.isDirectory && ISSUE_ID_RE.test(e.name)).map((e) => e.name).sort()
+    let differs = folders.length !== known.size
+    const found = await mapLimit(folders, BOOT_CONCURRENCY, async (id): Promise<Pick<Loaded, 'summary' | 'mtimes'> | undefined> => {
+      try {
+        const entry = known.get(id)
+        const times = entry && await timesOf(id)
+        if (entry && times && sameTimes(entry.mtimes, times)) {
+          const { mtimes, ...summary } = entry
+          return { summary, mtimes }
+        }
+        differs = true
+        return await load(id)
+      } catch (e) {
+        brokenFolders.set(id, reasonOf(e))
+        log(`issues: ${id} ficou fora da lista. ${reasonOf(e)}`)
+        await reserveNumber(id)
+        return undefined
+      }
+    })
+    for (const f of found) if (f) remember(f.summary, f.mtimes)
+    if (differs) indexChanged()
+  }
+
+  const ready = boot()
+  // Whoever awaits it gets the failure; with nobody awaiting it must not be an unhandled rejection.
+  ready.catch((e: unknown) => log(`issues: ${root} não abriu: ${reasonOf(e)}`))
+
+  // --------------------------------------------------------------------------------------------
+
+  async function freeId(): Promise<string> {
+    for (let i = 0; i < ID_TRIES; i++) {
+      const id = newIssueId(random)
+      if (!index.has(id) && !(await io.exists(join(root, id)))) return id
+    }
+    throw new Error(`issues: ${ID_TRIES} ids sorteados e todos já existem em ${root}; confira a fonte de acaso`)
+  }
+
+  return {
+    ready,
+
+    async list(q = {}) {
+      await ready
+      const words = fold(q.text ?? '').split(/\s+/).filter((w) => w !== '')
+      const tag = q.tag === undefined ? undefined : fold(q.tag)
+      const from = q.cursor === undefined ? undefined : readCursor(q.cursor)
+      const wanted = (stage: Stage): boolean => (q.stage?.length ? q.stage.includes(stage) : q.closed === true || stage !== 'closed')
+      const counts: Record<Stage, number> = { planning: 0, doing: 0, presenting: 0, closed: 0 }
+      const hits: Summary[] = []
+      for (const { summary: s, haystack } of index.values()) {
+        if (q.owner !== undefined && s.owner !== q.owner) continue
+        if (q.to !== undefined && s.to !== q.to) continue
+        if (q.with_you && s.withYou === 0) continue
+        if (tag !== undefined && !s.tags.some((t) => fold(t) === tag)) continue
+        if (!words.every((w) => haystack.includes(w))) continue
+        counts[s.stage]++
+        if (wanted(s.stage)) hits.push(s)
+      }
+      hits.sort(byNewest)
+      const rest = from === undefined ? hits : hits.filter((s) => byNewest(from, s) < 0)
+      const issues = rest.slice(0, Math.min(Math.max(1, q.limit ?? LIST_DEFAULT), LIST_MAX))
+      const last = issues.at(-1)
+      return { issues, total: hits.length, counts, ...(last && rest.length > issues.length ? { next: `${last.updated}|${last.id}` } : {}), broken: brokenFolders.size }
+    },
+
+    get: (id) => queue(id, async () => {
+      await ready
+      const cur = await loadListed(id)
+      if (editedByHand(cur)) announceEdit(cur)
+      return { issue: cur.issue, description: cur.description, doc: cur.doc, summary: cur.summary }
+    }),
+
+    // One creation at a time: the number and the id are taken here, and the others only see the issue when it is whole.
+    create: (input, who) => queue('\0create', async () => {
+      await ready
+      const id = await freeId()
+      const stamp = stampOf(who)
+      const { issue, entries: opened } = openIssue({ ...input, id, number: nextNumber }, stamp)
+      const empty = emptyItems(stamp)
+      const planned = input.plan === undefined ? undefined : applyOutline(empty, { outline: input.plan }, stamp)
+      const full = input.deliverables?.length ? addDeliverables(planned?.doc ?? empty, input.deliverables, stamp) : undefined
+      // Several rules, one write: the first.
+      const doc: ItemsDoc = { ...(full ?? planned)?.doc ?? empty, rev: 1 }
+      const entries = [...opened, ...planned?.entries ?? [], ...full?.entries ?? []]
+      const description = input.description ?? ''
+      nextNumber++
+      await writeItems(id, doc)
+      await appendActivity(id, entries)
+      await writeIssue(issue, description)
+      const summary = summaryOf(issue, doc, derivePlan(doc.plan))
+      remember(summary, await timesWritten(id))
+      indexChanged()
+      // Nobody has it open yet: the items are not worth sending.
+      emit({ id, rev: doc.rev, summary })
+      return { issue, description, doc, summary, changed: [...planned?.changed ?? [], ...full?.changed ?? []], removed: [], entries }
+    }),
+
+    actOnItems: (id, who, rule) => act(id, ({ issue, description, doc }) => {
+      const r = rule(doc, stampOf(who), issue)
+      return r.doc === doc ? undefined : { issue, description, ...r, write: () => writeItems(id, r.doc) }
+    }),
+
+    actOnIssue: (id, who, rule) => act(id, ({ issue, description, doc }) => {
+      const r = rule({ issue, description }, stampOf(who))
+      if (r.entries.length === 0) return undefined
+      const body = r.description ?? description
+      return {
+        issue: r.issue, description: body, doc, changed: [], removed: [], entries: r.entries,
+        ...(body === description ? {} : { newBody: true as const }), write: () => writeIssue(r.issue, body),
+      }
+    }),
+
+    async activity(id, q = {}) {
+      await ready
+      const text = await io.tryReadText(activityPath(id))
+      if (text === undefined) {
+        if (!index.has(id)) throw new IssueError('no-issue', `a issue ${id} não existe; veja as que existem com \`list\``)
+        return []
+      }
+      const limit = Math.min(Math.max(1, q.limit ?? ACTIVITY_DEFAULT), ACTIVITY_MAX)
+      const lines = text.split('\n')
+      const out: ActivityRead[] = []
+      for (let n = Math.min(lines.length, (q.before ?? Infinity) - 1); n >= 1 && out.length < limit; n--) {
+        const line = lines[n - 1]!
+        if (line === '') continue
+        // A line cut by a crash, or that is no entry, is skipped: the rest of the history still shows.
+        try { out.push({ ...ActivityEntry.parse(JSON.parse(line)), n }) } catch { continue }
+      }
+      return out
+    },
+
+    idOfNumber: (number) => byNumber.get(number),
+    issuesOfChannel: (channel) => [...byChannel.get(channel) ?? []],
+    broken: () => [...brokenFolders].map(([id, reason]) => ({ id, reason })),
+
+    onChange(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+
+    async flush() {
+      await ready
+      await writeIndex()
+    },
+
+    async dispose() {
+      disposed = true
+      await ready.catch(() => undefined)
+      await writeIndex()
+    },
+  }
+}
