@@ -103,6 +103,7 @@ import { buildFrameTree, closeFrames, hasContent, panesOf, pruneMeta, readFrameM
 import { detailsLabel, detailsOpen, withDetails } from './pane-details.ts'
 import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
 import { remeasureTabStrips, TabStripActions } from './tab-strip.ts'
+import { HEADER_PEEK_OPTIONS, headerPeekOffered } from './peek-header-rules.ts'
 import { liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
 import { PaneTab, type PaneTabHost } from './pane-tab.ts'
 import { hasOwnRename, ownsPress, renameRoute } from './pane-tab-rules.ts'
@@ -749,6 +750,8 @@ function deskHost(scope: 'desk' | FramesPad = 'desk', deskId?: () => string): De
         addTab: id => { newTabBeside(id) },
         canPreview: id => liveTypeOf(paneTypes, id)?.canPreviewSide?.(id) ?? false,
         previewSide: id => liveTypeOf(paneTypes, id)?.previewSide?.(id),
+        // The ⤢ "Espiar" of every pane's header: one row of the bar for any type (peek-header-rules.ts), the live pane lent even in view.
+        peek: { offered: id => { const t = liveTypeOf(paneTypes, id); return headerPeekOffered({ typeId: t?.id, type: t, placeholder: placeholders.has(id) }) }, open: id => peekPane(id, { ...HEADER_PEEK_OPTIONS }), hint: peekKey(IS_MAC) },
         // A pad's frame: its tab strip is the pad's bar (the pad's own group pinned, the X that closes the pad).
         ...(scope instanceof FramesPad ? { pad: {
           group: () => { const sub = padSubmenu(scope.padId); return sub ? toExtEntries([sub]).find((e): e is ContextMenuItem => e !== 'sep') : undefined },
