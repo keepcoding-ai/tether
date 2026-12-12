@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import * as pty from 'node-pty'
 import { agentExecutor } from '../agents/agent-exec.ts'
 import type { LaunchPlan } from '../agents/types.ts'
-import { describeSpawnFailure } from './spawn-failure.ts'
+import { SpawnFailure } from './spawn-failure.ts'
 
 export interface PtyExit {
   exitCode: number
@@ -187,7 +187,7 @@ export function spawnPty(plan: PtyPlan, opts: SpawnOptions): PtyHandle {
       name: 'xterm-256color',
     })
   } catch (e) {
-    throw new Error(describeSpawnFailure(plan, e), { cause: e })
+    throw new SpawnFailure(plan, e)
   }
   const agent = (p as unknown as { _agent?: Record<string, any> })._agent
   // node-pty turns a ConPTY connect failure (CreateProcess refused) into an exit; its error is the only cause there is.

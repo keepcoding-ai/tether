@@ -59,7 +59,7 @@ import {
   type StopWhy,
 } from './protocol.ts'
 import { commandLineLength, killTree, spawnPty, type PtyExit, type PtyHandle } from './pty.ts'
-import { describePlanFailure, errorText } from './spawn-failure.ts'
+import { describePlanFailure, errorText, explainSpawnFailure } from './spawn-failure.ts'
 import { Scrollback } from './scrollback.ts'
 import { HostClient } from '../procd/client.ts'
 import { PanelHost, type PanelCallbacks, type PtySize } from './panel-host.ts'
@@ -1971,7 +1971,7 @@ class DaemonImpl implements Daemon {
       try {
         mine = spawnPty(plan, { cols: slot.cols, rows: slot.rows, onData: callbacks.onData, onExit: callbacks.onExit })
       } catch (e) {
-        throw this.fail(slot, 'spawn-failed', errorText(e))
+        throw this.fail(slot, 'spawn-failed', await explainSpawnFailure(e))
       }
       slot.pty = mine
       slot.ptyHosted = undefined
