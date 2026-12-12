@@ -28,7 +28,7 @@ const Count = z.number().int().nonnegative()
 // ---- items.json ------------------------------------------------------------------------------
 
 /** What every item has. `at`, `by`, `byName`: who wrote it and when; `updated`: its last change. */
-const common = { text: Text, why: Text.optional(), at: At, by: Text, byName: z.string(), updated: At }
+const common = { text: Text, why: Text.optional(), at: At, by: Text, byName: z.string(), updated: At, /** The item has a markdown block: blocks/<id>.md in the issue's folder, read only when asked. */ block: z.literal(true).optional() }
 
 export const Question = z.object({
   id: idOf('q', 'q3'), ...common,
@@ -227,10 +227,15 @@ export const IssueEvent = z.object({
   id: IssueId, rev: Count, summary: Summary.optional(), items: z.array(ChangedItem).optional(), removed: z.array(ItemId).optional(), description: z.literal(true).optional(),
 })
 
+/** A file in the issue's attachments folder, as `read` lists it: read from the folder at read time. `by` is empty for a file put there by hand. */
+export const IssueAttachment = z.object({ name: z.string(), size: Count, at: At, by: z.string().optional(), byName: z.string().optional() })
+
 /** What the screen's `read` answers. */
 export const IssueDocument = z.object({
   summary: Summary, description: z.string(), rev: Count,
   questions: z.array(Question), plan: z.array(PlanItem), yours: z.array(Yours), deliverables: z.array(Deliverable),
+  /** The attachments folder at read time; absent when a read did not look. */
+  attachments: z.array(IssueAttachment).optional(),
 })
 
 // ---- arguments of the verbs, which are the screen's requests ----------------------------------
@@ -299,6 +304,11 @@ export const ARGS = {
   /** Request only: the person opened an issue an agent paused; the pause stops waiting for her. */
   seen: z.object({ issue: Ref }).strict(),
   link: z.object({ issue: Ref, item: ItemId.optional() }).strict(),
+  /** The markdown block of an item: "" takes it out (the file is kept apart in blocks/.removed/). */
+  block: z.object({ issue: Ref, item: ItemId, text: z.string() }).strict(),
+  /** A file onto the issue: `path` (a file of this machine, copied in) or `content` (base64) with its `name`. */
+  attach: z.object({ issue: Ref, path: z.string().optional(), content: z.string().optional(), name: z.string().optional() }).strict(),
+  detach: z.object({ issue: Ref, name: z.string() }).strict(),
   /** Request only: the activity, newest first; `before` is the line number the last answer gave to go on from. */
   activity: z.object({ issue: Ref, limit: z.number().int().min(1).max(200).optional(), before: z.number().int().nonnegative().optional() }).strict(),
 } as const
@@ -398,6 +408,7 @@ export type ClosedFile = z.infer<typeof ClosedFile>
 export type ChangedItem = z.infer<typeof ChangedItem>
 export type IssueEvent = z.infer<typeof IssueEvent>
 export type IssueDocument = z.infer<typeof IssueDocument>
+export type IssueAttachment = z.infer<typeof IssueAttachment>
 export type Move = z.infer<typeof Move>
 export type NewItem = z.infer<typeof AddItem>
 export type ItemArgs = Omit<ArgsOf<'item'>, 'issue'>

@@ -8,7 +8,9 @@ import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { DeskMap, SlotState } from '../../../src/daemon/protocol.ts'
 import type { Channels } from '../../channels/daemon/fanout.ts'
 import type { Channel } from '../../channels/rules.ts'
-import { applyItem, approve, askQuestion, deliver, resolveQuestion, returnDeliverable } from '../item-rules.ts'
+import { ATTACH_MAX_BYTES, contentRefusal } from '../../efforts/paste-rules.ts'
+import { isSecretName, sizeLabel } from '../../channels/attachments.ts'
+import { applyItem, approve, askQuestion, BLOCK_MAX, deliver, resolveQuestion, returnDeliverable } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, openWork, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, USER, type BackIn, type OpenWork, type Who } from '../rules.ts'
@@ -105,10 +107,13 @@ export async function channelLine(ctx: IssuesCtx, channel: string | undefined): 
 }
 
 /** The whole issue; `item` is the one a link pointed to. What of it an agent sees is the verb's to choose. */
+type SectionKey = (typeof SECTIONS)[number]
+
 export async function readDocument(ctx: IssuesCtx, ref: Ref): Promise<IssueDocument & { item?: string }> {
   const { id, item } = await resolveIssue(ctx, ref)
   const { summary, description, doc: { rev, questions, plan, yours, deliverables } } = await ctx.store.get(id)
-  return { summary, description, rev, questions, plan, yours, deliverables, ...(item === undefined ? {} : { item }) }
+  const attachments = await ctx.store.attachments(id)
+  return { summary, description, rev, questions, plan, yours, deliverables, attachments, ...(item === undefined ? {} : { item }) }
 }
 
 export async function readActivity(ctx: IssuesCtx, a: ArgsOf<'activity'>): Promise<ActivityRead[]> {
@@ -406,4 +411,49 @@ export async function readExtras(ctx: IssuesCtx, s: Summary): Promise<ReadExtras
 export async function seePauseOf(ctx: IssuesCtx, by: Who, a: ArgsOf<'seen'>): Promise<ActOutcome> {
   const { id } = await resolveIssue(ctx, a.issue)
   return finish(ctx, await ctx.store.actOnIssue(id, by, ({ issue }, stamp) => seePause(issue, stamp)))
+}
+
+// ---- blocks and attachments ----------------------------------------------------------------------
+
+const baseName = (p: string): string => p.split(/[\\/]/).pop() ?? p
+const SECRET_NAME = 'arquivo com nome de segredo (.env, chaves, certificados, credenciais) não é anexado; guarde-o fora da issue e diga onde ele está, sem o conteúdo'
+
+/** Writes the markdown block of an item, replaces it, or takes it out (`text: ""`: the file is kept apart in blocks/.removed/). */
+export async function setBlock(ctx: IssuesCtx, by: Who, a: ArgsOf<'block'>): Promise<ActOutcome> {
+  if (a.text.length > BLOCK_MAX) throw new IssueError('long-text', `block: tem ${a.text.length} caracteres e o máximo é ${BLOCK_MAX}; divida o texto em arquivos e anexe-os com \`attach\``)
+  const { id } = await resolveIssue(ctx, a.issue)
+  return finish(ctx, await ctx.store.setBlock(id, by, a.item, a.text))
+}
+
+
+/** The one door of `attach` (verb and request): a `path` is copied in, a `content` (base64, with its `name`) is written in. A secret's name is refused. */
+export async function attachAny(ctx: IssuesCtx, by: Who, a: ArgsOf<'attach'>): Promise<ActOutcome & { name: string }> {
+  if (a.content !== undefined && a.path !== undefined) throw new IssueError('bad-arg', 'attach: passe path ou content, não os dois')
+  if (a.content === undefined && a.path === undefined) throw new IssueError('bad-arg', 'attach: passe path (um arquivo desta máquina) ou content (base64) com name')
+  if ((a.path !== undefined && isSecretName(baseName(a.path))) || (a.name !== undefined && isSecretName(a.name))) throw new IssueError('secret-file', SECRET_NAME)
+  let bytes: Buffer | undefined
+  if (a.content !== undefined) {
+    if (a.name === undefined) throw new IssueError('bad-arg', 'attach: content pede name (o nome do arquivo)')
+    const why = contentRefusal(a.content)
+    if (why === 'bad-content') throw new IssueError('bad-content', 'content: base64 inválido; mande o arquivo em base64 ou use path')
+    if (why === 'empty') throw new IssueError('empty-content', 'content: nada para anexar')
+    if (why === 'too-large') throw new IssueError('too-large', `content: passa do limite de ${sizeLabel(ATTACH_MAX_BYTES)} por arquivo; anexe um trecho menor`)
+    bytes = Buffer.from(a.content, 'base64')
+  }
+  const { id } = await resolveIssue(ctx, a.issue)
+  const r = await ctx.store.attach(id, by, { ...a.name !== undefined ? { name: a.name } : {}, ...a.path !== undefined ? { sourcePath: a.path } : {}, ...bytes ? { bytes } : {} })
+  return { ...finish(ctx, r), name: r.name }
+}
+
+/** Moves an attachment to attachments/.removed/ (never deletes). */
+export async function detachFile(ctx: IssuesCtx, by: Who, a: ArgsOf<'detach'>): Promise<ActOutcome> {
+  const { id } = await resolveIssue(ctx, a.issue)
+  return finish(ctx, await ctx.store.detach(id, by, a.name))
+}
+
+/** The text of the block of `item`, read now and only because it was asked for (`read` with an item); undefined when the item has none. */
+export async function blockOf(ctx: IssuesCtx, doc: Pick<IssueDocument, 'summary' | SectionKey>, item: string | undefined): Promise<string | undefined> {
+  if (item === undefined) return undefined
+  const found = SECTIONS.flatMap((s) => doc[s] as ReadonlyArray<{ id: string; block?: true }>).find((i) => i.id === item)
+  return found?.block ? ctx.store.readBlock(doc.summary.id, item) : undefined
 }

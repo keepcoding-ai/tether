@@ -17,7 +17,12 @@ type Handler = (ctx: ops.IssuesCtx, by: Who, args: unknown) => Promise<unknown>
 export const ISSUE_REQUESTS: ReadonlyArray<readonly [ArgsName, Handler]> = [
   ['create', (c, by, a) => ops.createIssue(c, by, readArgs('create', a))],
   ['list', (c, _by, a) => ops.listIssues(c, readArgs('list', a))],
-  ['read', (c, _by, a) => ops.readDocument(c, readArgs('read', a).issue)],
+  ['read', async (c, _by, a) => {
+    const r = readArgs('read', a)
+    const doc = await ops.readDocument(c, r.issue)
+    const block = await ops.blockOf(c, doc, r.item ?? doc.item)
+    return block === undefined ? doc : { ...doc, block }
+  }],
   ['activity', (c, _by, a) => ops.readActivity(c, readArgs('activity', a))],
   ['set', (c, by, a) => ops.setProperties(c, by, readArgs('set', a))],
   ['channel', (c, by, a) => ops.linkChannel(c, by, readArgs('channel', a))],
@@ -36,6 +41,9 @@ export const ISSUE_REQUESTS: ReadonlyArray<readonly [ArgsName, Handler]> = [
   ['resume', (c, by, a) => ops.resumeIssues(c, by, readArgs('resume', a))],
   ['seen', (c, by, a) => ops.seePauseOf(c, by, readArgs('seen', a))],
   ['link', (c, _by, a) => ops.linkTo(c, readArgs('link', a))],
+  ['block', (c, by, a) => ops.setBlock(c, by, readArgs('block', a))],
+  ['attach', (c, by, a) => ops.attachAny(c, by, readArgs('attach', a))],
+  ['detach', (c, by, a) => ops.detachFile(c, by, readArgs('detach', a))],
 ]
 
 /** Registers the requests; each waits for `ready` (the record opens once tetherd owns its pipe). */

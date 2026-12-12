@@ -119,13 +119,16 @@ async function readVerb(ctx: ops.IssuesCtx, a: ArgsOf<'read'>): Promise<VerbResu
   const extras = await ops.readExtras(ctx, doc.summary)
   const channel = await ops.channelLine(ctx, doc.summary.channel)
   if (a.all) {
-    return ok(fullRead(doc, channel, extras), { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables })
+    return ok(fullRead(doc, channel, extras), { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables, ...doc.attachments?.length ? { attachments: doc.attachments } : {} })
   }
   const parts: string[] = []
-  const data: Record<string, unknown> = { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary }
+  const data: Record<string, unknown> = { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, ...doc.attachments?.length ? { attachments: doc.attachments } : {} }
   if (item !== undefined) {
     parts.push(itemText(doc, item))
     data.item = item
+    // The block's text is read only here: the item was asked for by its id.
+    const block = await ops.blockOf(ctx, doc, item)
+    if (block !== undefined) { parts.push(`Bloco de ${item}:\n${block}`); data.block = block }
   }
   if (a.section !== undefined) {
     parts.push(`${a.section}:\n${sectionText(doc, a.section)}`)
@@ -332,6 +335,33 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     docs: { issue: REF, filter: 'The same filter as `issues_list` (at least one criterion); every paused issue it matches comes back.', batch: 'The batch id a pause with a filter answered.', note: 'Why it comes back.' },
     positional: ['issue', 'note'],
     async run(ctx, by, a) { return pauseAnswer(await ops.resumeIssues(ctx, by, a), 'retomadas') },
+  }),
+  verb({
+    name: 'block',
+    description: 'Give an item a markdown block: the details that are too long for its one-line text (a design, a table, steps, a long report). It is written once and read only when someone asks: `issues_read` marks the item `[bloco]`, and `read` with that `item` brings the text. Writing again replaces it; `text: ""` takes it out (the file is kept apart, never deleted). Never put a secret in it.',
+    help: 'Dá um bloco de markdown a um item: <issue> <item> <texto> ("" tira o bloco).',
+    docs: { issue: REF, item: `The item that gets the block. ${IDS}`, text: 'The markdown. "" takes the block out.' },
+    positional: ['issue', 'item', 'text'],
+    async run(ctx, by, a) { return answer(await ops.setBlock(ctx, by, a)) },
+  }),
+  verb({
+    name: 'attach',
+    description: 'Attach a file to the issue: a `path` of a file on this machine (copied in, the original stays) or `content` in base64 with its `name`. A repeated name is numbered, never overwritten. A file with a secret\'s name (.env, keys, certificates, credentials) is refused. `issues_read` lists the attachments; `issues_detach` takes one out.',
+    help: 'Anexa um arquivo à issue: <issue> <caminho> (--name; ou --content em base64 com --name).',
+    docs: { issue: REF, path: 'A file of this machine, absolute.', content: 'The file as base64 (instead of `path`); needs `name`.', name: 'The name it gets in the issue. Default: the file\'s own.' },
+    positional: ['issue', 'path'],
+    async run(ctx, by, a) {
+      const o = await ops.attachAny(ctx, by, a)
+      return answer(o, { name: o.name })
+    },
+  }),
+  verb({
+    name: 'detach',
+    description: 'Take an attachment out of the issue (`name`, as `issues_read` lists it). The file is moved to attachments/.removed/, never deleted.',
+    help: 'Tira um anexo da issue: <issue> <nome>.',
+    docs: { issue: REF, name: 'The attachment\'s name.' },
+    positional: ['issue', 'name'],
+    async run(ctx, by, a) { return answer(await ops.detachFile(ctx, by, a)) },
   }),
   verb({
     name: 'link',

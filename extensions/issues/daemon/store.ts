@@ -30,15 +30,16 @@ import { parseFrontmatter, stringifyFrontmatter } from '../../../app/shared/reco
 import { defaultRandom } from '../../../app/shared/records/ids.ts'
 import { createKeyedQueue } from '../../../app/shared/records/keyed-queue.ts'
 import { mapLimit } from '../../../src/core/limit.ts'
+import { listAttachmentFiles, moveToRemoved, putAttachment, removeAttachment } from '../../../src/daemon/attachment-files.ts'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
-import { addDeliverables } from '../item-rules.ts'
+import { addDeliverables, applyBlock } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import type { ActResult } from '../plan-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { canReturn, ISSUE_ID_RE, IssueError, newIssueId, openIssue, summaryOf, type IssueResult, type Stamp, type Who } from '../rules.ts'
+import { canReturn, entryOf as activityEntry, ISSUE_ID_RE, IssueError, ITEM_ID_RE, newIssueId, openIssue, summaryOf, type IssueResult, type Stamp, type Who } from '../rules.ts'
 import {
   ActivityEntry, ClosedFile, emptyItems, IndexFile, issueFrontMatter, ItemsDoc, readIssue, readStoredJson,
-  type ArgsOf, type ChangedItem, type IndexEntry, type Issue, type IssueEvent, type Stage, type Summary,
+  type ArgsOf, type ChangedItem, type IndexEntry, type Issue, type IssueAttachment, type IssueEvent, type Stage, type Summary,
 } from '../schema.ts'
 
 /** The index is written at most this long after the first change it does not have yet. */
@@ -50,6 +51,12 @@ const LIST_MAX = 200
 const ACTIVITY_DEFAULT = 50
 const ACTIVITY_MAX = 200
 const ID_TRIES = 50
+/** What an attachment refusal says: the cause and the next step. */
+const ATTACH_WORDS = {
+  'bad-name': 'o nome do arquivo não serve (vazio, escondido ou só separadores); passe name com um nome simples, como notas.md',
+  'no-source': 'não há arquivo no path dado; confira o caminho (um arquivo desta máquina, não uma pasta) e repita',
+  'no-attachment': 'não há anexo com esse nome nesta issue; veja os nomes com `read`',
+} as const
 
 export interface StoreOptions {
   io: DaemonIo
@@ -102,6 +109,16 @@ export interface IssuesStore {
   actOnItems(id: string, who: Who, rule: ItemsRule): Promise<Acted>
   /** An act on the issue itself: one write of ISSUE.md; `rev`, which counts items.json, stays. */
   actOnIssue(id: string, who: Who, rule: IssueRule): Promise<Acted>
+  /** Writes (or, with "", takes out) the markdown block of an item, in the same act that flags the item. Fresh files; nothing in memory. */
+  setBlock(id: string, who: Who, item: string, text: string): Promise<Acted>
+  /** The text of an item's block, read now; undefined when the item has none. */
+  readBlock(id: string, item: string): Promise<string | undefined>
+  /** Puts a file in the issue's attachments (a copy of `sourcePath`, or `bytes`); answers the name it got. */
+  attach(id: string, who: Who, o: { name?: string; sourcePath?: string; bytes?: Uint8Array }): Promise<Acted & { name: string }>
+  /** Moves an attachment to attachments/.removed/. */
+  detach(id: string, who: Who, name: string): Promise<Acted>
+  /** The attachments folder, read now: who put each one comes from attachments/.by.json (a file put there by hand has no author). */
+  attachments(id: string): Promise<IssueAttachment[]>
   /** Newest first. */
   activity(id: string, q?: { limit?: number; before?: number }): Promise<ActivityRead[]>
   idOfNumber(number: number): string | undefined
@@ -163,6 +180,17 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
   const issuePath = (id: string): string => join(root, id, 'ISSUE.md')
   const itemsPath = (id: string): string => join(root, id, 'items.json')
   const activityPath = (id: string): string => join(root, id, 'activity.jsonl')
+  const blocksDir = (id: string): string => join(root, id, 'blocks')
+  const blockPath = (id: string, item: string): string => join(blocksDir(id), `${item}.md`)
+  const attachDir = (id: string): string => join(root, id, 'attachments')
+  /** Who put each attachment: the folder alone does not say. Hidden, so it is never listed or taken as a file name. */
+  const authorsPath = (id: string): string => join(attachDir(id), '.by.json')
+  const attachFail = (code: 'bad-name' | 'no-source' | 'no-attachment'): IssueError => new IssueError(code, ATTACH_WORDS[code])
+  async function readAuthors(id: string): Promise<Record<string, { by: string; byName: string }>> {
+    const text = await io.tryReadText(authorsPath(id))
+    if (text === undefined) return {}
+    try { const j: unknown = JSON.parse(text); return j !== null && typeof j === 'object' && !Array.isArray(j) ? j as Record<string, { by: string; byName: string }> : {} } catch { return {} }
+  }
 
   /** The open issues. */
   const index = new Map<string, Entry>()
@@ -586,6 +614,59 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
         ...(body === description ? {} : { newBody: true as const }), file: 'issue', write: () => writeIssue(r.issue, body),
       }
     }),
+
+    setBlock: (id, who, item, text) => act(id, (cur) => {
+      const on = text.trim() !== ''
+      const r = applyBlock(cur.doc, { item, on, text }, stampOf(who))
+      if (r.doc === cur.doc) return undefined
+      return { issue: cur.issue, description: cur.description, ...r, file: 'items', write: async () => {
+        const dir = blocksDir(id)
+        if (on) { await io.mkdirp(dir); await io.writeTextAtomic(blockPath(id, item), text) } else if (await io.exists(blockPath(id, item))) await moveToRemoved(io, dir, `${item}.md`)
+        return writeItems(id, r.doc)
+      } }
+    }),
+
+    async readBlock(id, item) {
+      await ready
+      if (!ITEM_ID_RE.test(item)) throw new IssueError('no-item', `"${item}" não é um id de item; use q3, p3, y3 ou d3, como \`read\` mostra`)
+      return io.tryReadText(blockPath(id, item))
+    },
+
+    attach: async (id, who, o) => {
+      let name = ''
+      const r = await act(id, (cur) => {
+        const stamp = stampOf(who)
+        const entries: ActivityEntry[] = []
+        return { issue: { ...cur.issue, updated: stamp.at }, description: cur.description, doc: cur.doc, changed: [], removed: [], entries, file: 'issue', write: async () => {
+          name = await putAttachment(io, attachDir(id), o, attachFail)
+          const by = await readAuthors(id)
+          by[name] = { by: stamp.by, byName: stamp.byName }
+          await io.writeTextAtomic(authorsPath(id), `${JSON.stringify(by)}\n`)
+          entries.push(activityEntry(stamp, 'attach', `anexou ${name}`))
+          return writeIssue({ ...cur.issue, updated: stamp.at }, cur.description)
+        } }
+      })
+      return { ...r, name }
+    },
+
+    detach: (id, who, name) => act(id, (cur) => {
+      const stamp = stampOf(who)
+      const entries: ActivityEntry[] = []
+      return { issue: { ...cur.issue, updated: stamp.at }, description: cur.description, doc: cur.doc, changed: [], removed: [], entries, file: 'issue', write: async () => {
+        await removeAttachment(io, attachDir(id), name, attachFail)
+        const by = await readAuthors(id)
+        if (by[name] !== undefined) { delete by[name]; await io.writeTextAtomic(authorsPath(id), `${JSON.stringify(by)}\n`) }
+        entries.push(activityEntry(stamp, 'detach', `tirou o anexo ${name}`))
+        return writeIssue({ ...cur.issue, updated: stamp.at }, cur.description)
+      } }
+    }),
+
+    async attachments(id) {
+      await ready
+      if (!known(id)) throw new IssueError('no-issue', `a issue ${id} não existe; veja as que existem com \`list\``)
+      const [files, by] = await Promise.all([listAttachmentFiles(io, attachDir(id)), readAuthors(id)])
+      return files.map((f) => ({ name: f.name, size: f.size, at: f.modified, ...by[f.name] }))
+    },
 
     async activity(id, q = {}) {
       await ready
