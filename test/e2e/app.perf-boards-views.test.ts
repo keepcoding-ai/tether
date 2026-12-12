@@ -6,7 +6,10 @@
 //   M1. memory AFTER the board is open as a list;
 //   A1/A2. the same rest with the board in view as a list and as a panel: no timer, no frame, no fetch, no request of the boards;
 //   B.  a board out of view in list view does not redraw when an issue changes (a control proves the same change DOES redraw it in view);
-//   C.  one issue changes in the list: its row is built (one), the others stay the same nodes, the groups of the other agents are not touched.
+//   C.  one issue changes in the list: its row is built (one), the others stay the same nodes, the groups of the other agents are not touched;
+//   E.  "one by one": at rest with an issue open in the mode no timer and no request; an answer touches its row only (one row built, the others
+//       the same nodes, one act and one reading of the next); an approval makes ONE timer, the hold, which fires once; a list out of view with
+//       the mode open redraws nothing.
 // Run alone: node --test test/e2e/app.perf-boards-views.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -33,7 +36,12 @@ test('perf boards views: no timer, no polling in list and panel, a hidden list r
   writeSettings(home)
   const pipe = uniquePipe(home)
   const seeds: Seed[] = []
-  for (let i = 0; i < 24; i++) seeds.push(seedIssue(home, i + 1, `Issue ${i + 1}`, STAGES[i % STAGES.length]!, TAGS[i % TAGS.length]!, { owner: i % 7 === 6 ? null : AGENTS[i % 3]!, updated: ago(i % 9) }))
+  for (let i = 0; i < 24; i++) seeds.push(seedIssue(home, i + 1, `Issue ${i + 1}`, STAGES[i % STAGES.length]!, TAGS[i % TAGS.length]!, {
+    owner: i % 7 === 6 ? null : AGENTS[i % 3]!, updated: ago(i % 9),
+    // four issues wait for the person: two questions (one with a suggestion), two deliveries
+    ...(i === 3 || i === 19 ? { asks: [{ question: `Qual cor em ${i}?`, ...(i === 3 ? { suggestion: 'verde' } : {}) }] } : {}),
+    ...(i === 11 || i === 15 ? { deliveries: [{ text: `a entrega ${i}`, how: 'confira' }] } : {}),
+  }))
   const own = new Owner()
   const report: string[] = []
   try {
@@ -89,8 +97,9 @@ test('perf boards views: no timer, no polling in list and panel, a hidden list r
       assert.equal(c.boardMade, 0, `${name}: no timer or frame made by the board's code`)
       assert.equal(c.boardFired, 0, `${name}: none fires`)
       assert.equal(c.boardRequests, 0, `${name}: no request of the boards leaves the window`)
-      assert.ok(c.made <= a0.made, `${name}: no timer more than without the board (${c.made} vs ${a0.made})`)
-      assert.ok((c.byKind['made raf'] ?? 0) <= (a0.byKind['made raf'] ?? 0), `${name}: no frame more than without the board`)
+      // The core alone makes 6 or 7 timers in a rest, with no board at all (A0 itself varies): what counts is the board's own (0, above) and the core's jitter of one.
+      assert.ok(c.made <= a0.made + 1, `${name}: no timer more than without the board, beyond the core's jitter of one (${c.made} vs ${a0.made})`)
+      assert.ok((c.byKind['made raf'] ?? 0) <= (a0.byKind['made raf'] ?? 0) + 1, `${name}: no frame more than without the board, beyond the core's jitter of one`)
       assert.ok(c.fired <= a0.fired + 3, `${name}: no timer fired beyond the jitter (${c.fired} vs ${a0.fired})`)
       assert.ok(c.fetches <= a0.fetches, `${name}: no fetch more`)
       assert.ok(c.requests <= a0.requests, `${name}: no request more (${c.requests} vs ${a0.requests})`)
@@ -212,6 +221,74 @@ test('perf boards views: no timer, no polling in list and panel, a hidden list r
     const rank = new Map(hiddenOrder.map((x, i) => [x, i]))
     const a1 = h2.listRows.a1 as string[]
     assert.deepEqual(a1.filter(x => rank.has(x)), [...a1].filter(x => rank.has(x)).sort((x, y) => rank.get(x)! - rank.get(y)!), 'the order written while hidden is the one shown')
+
+    // ---- E: one by one ----
+    const waitOne = async (f: (o: any) => boolean, t = 15_000): Promise<any> => { const end = Date.now() + t; for (;;) { const o = (await snap(page, mine)).one; if (f(o)) return o; if (Date.now() > end) throw new Error(`one by one: ${JSON.stringify(o)}`); await sleep(60) } }
+    const line = (): Promise<string> => page.locator('.bd-pane .bd-lq:not([hidden])').first().innerText()
+    const waiting = (await snap(page, mine)).one.waiting as string[]
+    assert.equal(waiting.length, 4, 'four issues wait for the person')
+    assert.match(await line(), /4 esperam você/)
+    const peeks0 = (await page.evaluate(() => window.__tether.ext.boards.boardStats())).peeks
+    assert.equal(peeks0, 0, 'the list read no issue: the door is read only when the person opens one in the mode')
+    await install()
+    await page.evaluate(() => { for (const r of document.querySelectorAll('.bd-lr')) (r as any).__same = true })
+    await page.locator('.bd-pane [data-act="oneon"]').first().click()
+    await sleep(1500) // the core's one-shot reaction to the focus that moved (its blur handler) is over before the rest is counted
+    const first = (await waitOne((o) => o.open !== undefined && o.asks > 0)).open as string
+    assert.equal((await page.evaluate(() => window.__tether.ext.boards.boardStats())).peeks, 1, 'one reading, of the issue opened')
+    // E1: rest with the mode open, nothing held
+    const e1 = await rest(page, app, REST_S)
+    report.push(`E1 rest ${REST_S}s with an issue open in the mode: timers made ${e1.made} (board ${e1.boardMade}), fired ${e1.fired} (board ${e1.boardFired}), raf ${e1.byKind['made raf'] ?? 0}, requests ${e1.requests} (boards ${e1.boardRequests})`)
+    assert.equal(e1.boardMade + e1.boardFired, 0, 'no timer of the board with the mode open')
+    assert.equal(e1.boardRequests, 0, 'no polling: nothing asked while nobody does anything')
+    assert.ok(e1.made <= a0.made + 1)
+    // E2: answer (or approve) the open one; an act touches its row only
+    const kinds = new Map<string, 'q' | 'd'>([[seeds[3]!.id, 'q'], [seeds[19]!.id, 'q'], [seeds[11]!.id, 'd'], [seeds[15]!.id, 'd']])
+    const e20 = await snap(page, mine)
+    await mark(page, app, true)
+    if (kinds.get(first) === 'q') { if (first === seeds[19]!.id) await page.keyboard.type('azul'); await page.keyboard.press('Enter') } else await page.locator('.bd-ra [data-act="atake"]').click()
+    const isQ = kinds.get(first) === 'q'
+    const after = await waitOne((o) => o.open !== first && o.open !== undefined && o.asks > 0)
+    if (!isQ) await waitOne((o) => o.holding === true)
+    await sleep(isQ ? 400 : 6500)
+    // Who made each timer of the gesture: the hold is the board's own and the only one; the others are the core's blur handler, which
+    // answers any focus that moves (one-shot, it is not the board's).
+    const made: string[] = await page.evaluate(() => (window as any).__cnt.made.map((m: any) => `${m[0]} ${m[1]}`))
+    const firedHold: number = await page.evaluate(() => (window as any).__cnt.fired.filter((m: any) => /Hold\.start/.test(m[1])).length)
+    const e2 = await counted(page, app)
+    await mark(page, app, false)
+    const e21 = await snap(page, mine)
+    const e2same = await page.evaluate(ids => [...document.querySelectorAll('.bd-lr')].filter((r: any) => !ids.includes(r.dataset.key)).every((r: any) => r.__same === true), [first, after.open])
+    report.push(`E2 one ${isQ ? 'answer' : 'approval'} in a list of ${rowsBefore} rows: rows built ${e21.viewBuilt - e20.viewBuilt}, board requests ${e2.boardRequests}, timers by the board made ${e2.boardMade} fired ${e2.boardFired}, other rows kept ${e2same}`)
+    assert.ok(e21.viewBuilt - e20.viewBuilt <= 1, `an act touches its row: ${e21.viewBuilt - e20.viewBuilt} built`)
+    assert.ok(e2same, 'every other row is the same node (the next one only got its panel)')
+    assert.equal(e2.boardRequests, 2, 'one act and one reading of the next one, nothing else')
+    const holds = made.filter((m) => /Hold\.start/.test(m)).length
+    assert.equal(holds, isQ ? 0 : 1, isQ ? 'an answer is sent at once: no timer of ours' : 'an approval is held by ONE timer')
+    assert.equal(firedHold, isQ ? 0 : 1, 'which fires once')
+    assert.deepEqual(made.filter((m) => /\bat (?:new )?(?:Board\w*|OneFlow|Hold|ListView)[. ]/.test(m) && !/Hold\.start/.test(m) && !/^raf /.test(m) && !/onBlur/.test(m)), [], 'of the timers the board is in the stack of, the hold is the only one of its own; the rest is the core\'s blur handler')
+    assert.equal((await snap(page, mine)).one.holding, false, 'and nothing is alive after it')
+    // E3: the list out of view with the mode open redraws nothing
+    await sleep(300)
+    await install() // on the pane while it is in view: the node is kept when the tab goes behind
+    await page.evaluate(p => window.__tether.openNote(p), noteFile)
+    await page.waitForFunction(b => window.__tether.ext.boards.board(b)?.visible === false, mine)
+    await sleep(600)
+    await page.evaluate(() => { (window as any).__mut = { n: 0, hits: [] } })
+    const e30 = await snap(page, mine)
+    await mark(page, app, true)
+    await ask(page, 'issues', 'set', { issue: seeds[5]!.id, title: 'Mudada com o modo aberto e a lista escondida' })
+    await sleep(1500)
+    const e3 = await counted(page, app)
+    await mark(page, app, false)
+    const e31 = await snap(page, mine)
+    const e3n = (await state()).n
+    report.push(`E3 list out of view with the mode open: DOM mutations ${e3n}, draws ${e31.draws - e30.draws}, rows built ${e31.viewBuilt - e30.viewBuilt}, board requests ${e3.boardRequests}, timers by the board ${e3.boardMade + e3.boardFired}`)
+    assert.equal(e3n, 0, 'not one node changed')
+    assert.equal(e31.draws, e30.draws)
+    assert.equal(e31.viewBuilt, e30.viewBuilt)
+    assert.equal(e3.boardRequests, 0)
+    assert.equal(e3.boardMade + e3.boardFired, 0)
 
     assert.deepEqual(errs, [], 'no error in the console')
     console.log(`\n${report.join('\n')}\n`)
