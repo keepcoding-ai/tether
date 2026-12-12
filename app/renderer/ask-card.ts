@@ -7,6 +7,7 @@
 import { identityView, type IdentityInput } from './agent-identity.ts'
 import { hueOf } from './agent-hue.ts'
 import { icon } from './icons.ts'
+import { createSelect } from './select-button.ts'
 import {
   addItem, carouselLabel, emptyAskState, initialOption, isRunning, optionAnswers, outcomeOf, removeItem, spentFraction,
   stepCarousel, tick, visibleEntry, visibleIndex,
@@ -140,7 +141,7 @@ export function createAskCarousel(): AskCarousel {
     if (host) return host
     const h = el('div', 'ask-host')
     // Buttons never take focus from where the person is typing; the fields of the expanded box do.
-    h.addEventListener('mousedown', e => { if (!(e.target as Element).closest('input, select, textarea')) e.preventDefault() })
+    h.addEventListener('mousedown', e => { if (!(e.target as Element).closest('input, textarea')) e.preventDefault() })
     h.addEventListener('pointerover', e => setHover(!!(e.target as Element).closest('.ask-card, .ask-dlg')))
     h.addEventListener('pointerleave', () => setHover(false))
     h.addEventListener('focusin', () => setFocus(true))
@@ -263,15 +264,13 @@ export function createAskCarousel(): AskCarousel {
     }
     row.append(document.createTextNode(`${f.label} `))
     if (f.type === 'select') {
-      const sel = el('select', '')
-      for (const c of f.choices) {
-        const o = el('option', '', c.label)
-        o.value = c.id
-        o.selected = p.values[f.id] === c.id
-        sel.append(o)
-      }
-      sel.addEventListener('change', () => { p.values[f.id] = sel.value })
-      row.append(sel)
+      const sel = createSelect({
+        label: f.label,
+        value: String(p.values[f.id] ?? ''),
+        rows: f.choices.map(c => ({ value: c.id, label: c.label })),
+        onChange: v => { p.values[f.id] = v },
+      })
+      row.append(sel.element)
     } else {
       const input = el('input', '')
       input.type = 'text'
