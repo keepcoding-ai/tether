@@ -1,5 +1,5 @@
 // The desk of a place (slice Q3): the pure rule (pin, else the pane's desk, else the active one), the condition "esta mesa" over
-// summaries that carry a desk (the issue has none yet: the seam answers nothing), and the tracker that listens to desks only while
+// summaries that carry a desk (the seam reads `Summary.desk`), and the tracker that listens to desks only while
 // some place follows its desk.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -32,12 +32,14 @@ describe('the current desk of a place', () => {
 })
 
 describe('the condition "esta mesa"', () => {
-  test('the issue has no desk yet: the seam answers nothing, the daemon\'s rules do not test it and the sentence does not say it', () => {
-    assert.equal(issueDesk(sum('i1', 'd_1')), undefined)
+  test('the seam reads the issue\'s desk; the daemon\'s rules do not test the condition (it is the place\'s) and the sentence says it', () => {
+    assert.equal(issueDesk(sum('i1', 'd_1')), 'd_1')
+    assert.equal(issueDesk(sum('i2')), undefined)
     const f: Filter = { desk: [HERE] }
-    assert.deepEqual(conds(f), [])
-    assert.equal(lineOf(f, (x) => x), 'todas as issues, sem filtro')
-    assert.equal(passes(f, sum('i1'), 0), true)
+    assert.deepEqual(conds(f), ['desk'])
+    assert.equal(lineOf(f, (x) => x), 'desta mesa')
+    assert.equal(lineOf({ desk: [HERE, NONE, 'd_7'] }, (x) => x, (d) => `Mesa ${d}`), 'desta mesa, sem mesa ou da mesa Mesa d_7')
+    assert.equal(passes(f, sum('i1'), 0), true, 'passes lets it through: the screen applies passesDesk')
   })
   test('given summaries with a desk, "esta mesa" filters by the place\'s desk; a named desk and "fora de mesa" by themselves; several are any-of', () => {
     const all = [sum('a', 'd_1'), sum('b', 'd_2'), sum('c')]

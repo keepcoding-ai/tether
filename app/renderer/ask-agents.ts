@@ -7,7 +7,7 @@
 import { toDisposable, type IDisposable } from '../shared/vscode-lifecycle.ts'
 import { ASK_ANSWER_REQUEST, ASK_ITEMS_EVENT, type AskIdentityInput, type AskItem, type AskItemsEvent, type AskWireItem } from '../shared/ask-rules.ts'
 import type { AskCarousel } from './ask-card.ts'
-import type { ExtDaemon } from './door/ext-requests.ts'
+import { ExtRequestError, type ExtDaemon } from './door/ext-requests.ts'
 
 /** The owner the daemon's queue answers and emits under. */
 export const ASK_OWNER = 'core'
@@ -25,6 +25,11 @@ export interface AgentAsksDeps {
 export function cardItemOf(wire: AskWireItem, identity: AskIdentityInput): AskItem {
   const { slotId, ...rest } = wire
   return { ...rest, agent: { identity, slotId } }
+}
+
+/** A door without the ask queue answers `unknown-request`: that means no open items, not a failure. */
+function isUnknownRequest(e: unknown): boolean {
+  return e instanceof ExtRequestError && e.code === 'unknown-request'
 }
 
 export function wireAgentAsks(deps: AgentAsksDeps): IDisposable {
@@ -46,7 +51,7 @@ export function wireAgentAsks(deps: AgentAsksDeps): IDisposable {
   }
 
   const read = (): void => {
-    daemon.request<AskItemsEvent>(ASK_ITEMS_EVENT).then(apply, (e: unknown) => { console.error('ask:items:', e) })
+    daemon.request<AskItemsEvent>(ASK_ITEMS_EVENT).then(apply, (e: unknown) => { if (!isUnknownRequest(e)) console.error('ask:items:', e) })
   }
 
   carousel.setOpenAgent(slotId => deps.openAgent(slotId))
@@ -54,7 +59,7 @@ export function wireAgentAsks(deps: AgentAsksDeps): IDisposable {
     daemon.onEvent<AskItemsEvent>(ASK_ITEMS_EVENT, apply),
     carousel.onOutcome(answer => {
       if (!open.delete(answer.id)) return
-      daemon.request(ASK_ANSWER_REQUEST, answer).catch((e: unknown) => { console.error('ask:answer:', e) })
+      daemon.request(ASK_ANSWER_REQUEST, answer).catch((e: unknown) => { if (!isUnknownRequest(e)) console.error('ask:answer:', e) })
     }),
   ]
   if (daemon.onConnected) subs.push(daemon.onConnected(read))

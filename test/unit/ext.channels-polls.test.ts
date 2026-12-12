@@ -44,7 +44,7 @@ describe('polls: the pure rules', () => {
     assert.equal(pollOptions(['a', 'b', 'c', 'd', 'e', 'f', 'g']), 'bad-request')
     assert.equal(pollOptions(['Terça', 'terca']), 'bad-request', 'repeated, case and accents aside')
     assert.equal(pollOptions(['a', '  ']), 'bad-request')
-    assert.equal(pollOptions(['a', 'x'.repeat(61)]), 'too-long')
+    assert.equal(pollOptions(['a', 'x'.repeat(301)]), 'too-long')
   })
 
   test('parseVoteOption: the number (as number or text) or the option text, any case and accents', () => {
@@ -193,7 +193,7 @@ describe('polls: the fan-out, the clock and the verbs over the real store', () =
     assert.equal(codeOf(await run(pollVerb, 'B', { canal: 'obra', question: 'E eu?' })), 'vote-first')
     assert.equal(codeOf(await run(pollVerb, 'A', { canal: 'obra', question: 'Outra?' })), 'limit')
     assert.equal(codeOf(await run(pollVerb, 'Z', { canal: 'obra', question: 'Fora?' })), 'not-member')
-    assert.equal(codeOf(await run(pollVerb, 'C', { canal: 'sala', question: 'x'.repeat(301) })), 'too-long')
+    assert.equal(codeOf(await run(pollVerb, 'C', { canal: 'sala', question: 'x'.repeat(2001) })), 'too-long')
     assert.equal(codeOf(await run(pollVerb, 'C', { canal: 'sala', question: 'Prazo?', timeout: '30s' })), 'bad-request')
     assert.equal(codeOf(await run(pollVerb, 'C', { canal: 'sala', question: 'Opções?', options: ['só'] })), 'bad-request')
     assert.equal(codeOf(await run(pollVerb, 'C', { canal: 'sala', question: 'Quem?', to: ['ninguém-aqui'] })), 'unknown-member')
@@ -222,7 +222,7 @@ describe('polls: the fan-out, the clock and the verbs over the real store', () =
     assert.equal(codeOf(await run(voteVerb, 'A', { canal: 'obra', poll: seq, vote: 1 })), 'not-called', 'the author does not vote')
     assert.equal(codeOf(await run(voteVerb, 'Z', { canal: 'obra', poll: seq, vote: 1 })), 'unknown-poll', 'a stranger never saw the poll: to it, no poll is there')
     assert.equal(codeOf(await run(voteVerb, 'C', { canal: 'obra', poll: seq, vote: 3 })), 'bad-option')
-    assert.equal(codeOf(await run(voteVerb, 'C', { canal: 'obra', poll: seq, vote: 1, reason: 'x'.repeat(141) })), 'too-long')
+    assert.equal(codeOf(await run(voteVerb, 'C', { canal: 'obra', poll: seq, vote: 1, reason: 'x'.repeat(1001) })), 'too-long')
     assert.equal(codeOf(await run(voteVerb, 'C', { canal: 'obra', poll: 1, vote: 1 })), 'unknown-poll', 'a line that is not a poll')
     assert.equal(codeOf(await run(voteVerb, 'C', { canal: 'obra', poll: 9999, vote: 1 })), 'unknown-poll')
     const muted = await run(voteVerb, 'M', { canal: 'obra', poll: seq, vote: 'ok' })

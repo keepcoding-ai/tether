@@ -20,7 +20,12 @@ export const byNewest = (a: Pick<Summary, 'updated' | 'id'>, b: Pick<Summary, 'u
 export const cursorOf = (s: Pick<Summary, 'updated' | 'id'>): string => `${s.updated}|${s.id}`
 
 /** What an event touched: the stages whose cards or counts changed, and the ids whose card must be redone. */
-export interface Touched { stages: Set<Stage>; ids: Set<string> }
+export interface Touched {
+  stages: Set<Stage>
+  ids: Set<string>
+  /** The ids that came into the cut with this event (the daemon says `from` none and the pane did not hold them): the list's "novas". */
+  entered?: Set<string>
+}
 
 export class BoardData {
   private readonly by = new Map<Stage, StageData>()
@@ -30,6 +35,9 @@ export class BoardData {
   rev = 0
   /** A reading has come. */
   loaded = false
+
+  /** The mesa condition of the place, resolved by the pane before each drawing: what it lets out is not shown (the daemon's counts do not know the place). */
+  deskPass: ((s: Summary) => boolean) | undefined
 
   /** The stage's data, or undefined when the board does not list it. */
   stage(s: Stage): StageData | undefined { return this.by.get(s) }
@@ -105,6 +113,7 @@ export class BoardData {
       into.total++ // it is new here, whether it came from another stage or from outside the board
     }
     if (was === s.stage) into.issues = into.issues.filter((x) => x.id !== e.id)
+    if (!old && e.from === undefined) touched.entered = new Set([e.id])
     into.issues.push(s)
     into.total = Math.max(into.total, into.issues.length)
     into.issues.sort(byNewest)
@@ -116,9 +125,10 @@ export class BoardData {
   shown(stage: Stage, word: string, now: number): Summary[] {
     const d = this.by.get(stage)
     if (!d) return []
-    if (wordsOf(word).length === 0) return d.issues
+    const seen = this.deskPass ? d.issues.filter(this.deskPass) : d.issues
+    if (wordsOf(word).length === 0) return seen
     const f = { text: word }
-    return d.issues.filter((s) => passes(f, s, now))
+    return seen.filter((s) => passes(f, s, now))
   }
 
   /** The loaded summaries of every stage the board lists that the typed word leaves in sight: what the list and the panel look at. */
@@ -128,5 +138,8 @@ export class BoardData {
   totals(): Partial<Record<Stage, number>> { const out: Partial<Record<Stage, number>> = {}; for (const [s, d] of this.by) out[s] = d.total; return out }
 
   /** How many cards the word leaves in sight, all stages. */
+  /** The mesa condition is on: the daemon's totals count what the place does not know. */
+  get byDesk(): boolean { return this.deskPass !== undefined }
+
   hits(word: string, now: number): number { return this.stages.reduce((n, s) => n + this.shown(s, word, now).length, 0) }
 }

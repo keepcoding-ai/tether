@@ -127,3 +127,60 @@ describe('SettingsStore: flat keys like VS Code', () => {
     assert.deepEqual(readUserSettings(dir), { extensions: { disabled: ['a'] }, ui: { deskLine: false } })
   })
 })
+
+describe('SettingsStore: a locked file', () => {
+  /** An executor whose `writeTextAtomic` fails while `locked.n > 0` (each failed call uses one); counts the calls. */
+  function lockedExecutor(n: number) {
+    const state = { n, calls: 0 }
+    const fake = {
+      run: async (name: string, args: unknown[]) => {
+        if (name === 'writeTextAtomic') {
+          state.calls++
+          if (state.n > 0) { state.n--; throw new Error('EBUSY: resource busy or locked') }
+        }
+        return (ex as unknown as { run(n: string, a: unknown[]): Promise<unknown> }).run(name, args)
+      },
+    } as unknown as Executor
+    return { state, fake }
+  }
+  const setup = (locks: number, onWriteFailed?: (m: string) => void) => {
+    const dir = dirs.make()
+    const path = join(dir, 'settings.json')
+    writeFileSync(path, '{ "theme": "dark" }')
+    const { state, fake } = lockedExecutor(locks)
+    const store = new SettingsStore({ executor: fake, path, onWriteFailed, retryDelaysMs: [1, 1, 1] })
+    return { path, state, store }
+  }
+
+  test('the choice survives a reload with the old file, and retries land once the lock lifts', async () => {
+    const failed: string[] = []
+    const { path, state, store } = setup(2, m => failed.push(m))
+    assert.ok(store.set(['theme'], 'light').ok)
+    await store.reload() // old file on disk: must not replace the choice
+    assert.equal(store.value.theme, 'light')
+    await store.flush()
+    assert.equal(state.calls, 3)
+    assert.deepEqual(failed, [])
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { theme: 'light' })
+  })
+  test('a final failure warns once, keeps the choice in memory against reload, and a later edit writes again', async () => {
+    const failed: string[] = []
+    const { path, state, store } = setup(4, m => failed.push(m))
+    assert.ok(store.set(['theme'], 'light').ok)
+    await store.flush()
+    assert.equal(state.calls, 4)
+    assert.equal(failed.length, 1)
+    assert.equal(readFileSync(path, 'utf8'), '{ "theme": "dark" }')
+    await store.reload()
+    assert.equal(store.value.theme, 'light')
+    assert.match(store.fileText, /light/)
+    // the file edited from outside meanwhile: the person's choice in memory still wins
+    writeFileSync(path, '{ "theme": "blue" }')
+    assert.ok(store.set(['other'], 1).ok)
+    await store.flush()
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { theme: 'light', other: 1 })
+    assert.equal(failed.length, 1)
+    await store.reload()
+    assert.equal(store.value.theme, 'light')
+  })
+})

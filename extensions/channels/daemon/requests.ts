@@ -23,6 +23,8 @@ import { TO_PERSON, type Channels, type Outcome } from './fanout.ts'
 import { onlyRemoteUploads, parseSources } from './files.ts'
 import { allMarks, pendingOf } from './marks.ts'
 import { PAGE } from './store.ts'
+import { membersPage, pageArgsOf, type MemberFacts } from './members-page.ts'
+import { paneStateOf } from '../../../app/shared/pane-state.ts'
 
 /** How long `seen` waits before it writes the index: a pane that scrolls sends many. */
 export const SEEN_DELAY_MS = 1500
@@ -78,6 +80,9 @@ export interface MemberInfo {
   /** Not running because its desk (or its pane) sleeps: the card says "mesa dormindo" instead of "parado". */
   asleep?: true
 }
+
+/** `members` asked with page arguments (members-page.ts): the page's rows with their desk and state, where the next page starts, how many pass. */
+export interface MembersPageAnswer { channel: ChannelSummary; items: Array<MemberInfo & MemberFacts>; next?: string; total: number }
 
 export type { PollOwed } from '../mark-board.ts'
 
@@ -232,6 +237,17 @@ export function registerChannelRequests(
     return r
   }
   const agentOf = (a: Record<string, unknown>): string => text(a, 'agent')
+  /** A member's desk and the state of its pane, as the app's box shows it (app/shared/pane-state.ts): one slot read and one map read. */
+  const memberFacts = (id: string): MemberFacts => {
+    const slot = api.slots.get(id)
+    const d = api.desks?.deskOf(id)
+    const pane = d?.panes.find((p) => p.id === id)
+    const v = paneStateOf({
+      attention: slot?.attention, busy: slot?.turn === 'busy', asleep: pane?.asleep === true, deskAsleep: d?.asleep === true,
+      suspended: pane?.suspended === true, exited: slot !== undefined && !slotIsLive(slot),
+    })
+    return { ...(d ? { desk: d.id } : {}), ...(slot || pane ? { state: v.state } : {}), ...(v.mark === 'ended' ? { ended: true } : {}) }
+  }
 
   const handlers: Array<[string, (c: Channels, a: Record<string, unknown>, ctx: ExtRequestContext) => unknown | Promise<unknown>]> = [
     ['list', (c, a) => ({
@@ -240,7 +256,7 @@ export function registerChannelRequests(
 
     ['members', (c, a) => {
       const ch = channelOf(c, a)
-      const members: MemberInfo[] = Object.entries(ch.members).map(([id, m]) => {
+      const info = (id: string, m: Channel['members'][string]): MemberInfo => {
         const slot = api.slots.get(id)
         const alive = slot !== undefined && slotIsLive(slot)
         const d = alive ? undefined : api.desks?.deskOf(id)
@@ -250,8 +266,15 @@ export function registerChannelRequests(
         const fact = home ? deskOwners.get(home.id) : undefined
         const commander = fact && !fact.ended && fact.owner !== id ? { id: fact.owner, name: c.nameOf(fact.owner) } : undefined
         return { id, name: c.nameOf(id), muted: m.muted !== undefined, ...(m.deafened !== undefined ? { deafened: true } : {}), ...(isOutOfReserve(ch, id) ? { outside: true as const } : {}), ...(commander ? { commander } : {}), since: m.since, by: m.by, alive, path: alive ? api.delivery.routeOf(id) : 'away', ...(asleep ? { asleep: true as const } : {}) }
-      })
-      return { channel: summaryOf(ch), members, removed: ch.removed ?? [] }
+      }
+      const paged = pageArgsOf(a)
+      // Without page arguments: every member, as before (the remote, the web and the verbs read it this way).
+      if (!paged) return { channel: summaryOf(ch), members: Object.entries(ch.members).map(([id, m]) => info(id, m)), removed: ch.removed ?? [] }
+      // Paged: the order and the filters on the names (and on the facts only while a desk or state chip is on); the slot, desk and
+      // commander reads are made for the page's rows alone.
+      const page = membersPage(Object.keys(ch.members).map((id) => ({ id, name: c.nameOf(id) })), paged, (id) => memberFacts(id))
+      const items = page.items.map(({ id }): MemberInfo & MemberFacts => ({ ...info(id, ch.members[id]!), ...memberFacts(id) }))
+      return { channel: summaryOf(ch), items, ...(page.next !== undefined ? { next: page.next } : {}), total: page.total }
     }],
 
     ['history', async (c, a, ctx) => {

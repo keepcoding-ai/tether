@@ -36,6 +36,8 @@ export type IssueErrorCode =
   | 'no-desk'
   /** Pausing: an agent gave no reason; a filter that would take every issue, or both an issue and a filter; nothing paused to resume. */
   | 'no-reason' | 'bad-filter' | 'not-paused'
+  /** Attachments and blocks: a secret's name, a name that is no file name, nothing at the path, a file that is not there, content that does not fit. */
+  | 'secret-file' | 'bad-name' | 'no-source' | 'no-attachment' | 'bad-content' | 'empty-content' | 'too-large'
 
 /** A refusal. The message is for whoever asked: the cause, the data it hit and what to do next. */
 export class IssueError extends Error {
@@ -123,7 +125,7 @@ export function parseIssueRef(raw: string | number): IssueRef {
 export type Act =
   | 'create' | 'owner' | 'set' | 'describe' | 'close' | 'reopen' | 'channel' | 'desk' | 'suspend' | 'hibernate' | 'resume' | 'seen'
   | 'add' | 'edit' | 'state' | 'move' | 'remove'
-  | 'resolve' | 'reopen-question' | 'deliver' | 'approve' | 'return'
+  | 'resolve' | 'reopen-question' | 'deliver' | 'approve' | 'return' | 'block' | 'attach' | 'detach'
 
 export const entryOf = (stamp: Stamp, act: Act, text: string, item?: string): ActivityEntry =>
   ({ at: stamp.at, by: stamp.by, byName: stamp.byName, act, ...(item ? { item } : {}), text })

@@ -2,8 +2,8 @@
 // desk of its own, so "esta mesa" is the place's, never the board's. No zod, no DOM, no clock: the screen resolves it on events.
 //   the board's current desk = the desk the board is pinned to, else the desk of the pane that shows it (a desk pad answers its
 //   desk, a panel pad the desk of its panel, a queue desk its own), else (a pane of the global pad has none) the ACTIVE desk.
-// The issue does not carry a desk yet: `issueDesk` is the one seam where it will plug in (it answers nothing today), so the
-// condition is built and tested but the screen offers no button for it and the daemon never tests it.
+// The issue carries its desk (`Summary.desk`, the id `panes.deskOf` answers; absent = in no desk): `issueDesk` is the one seam that
+// reads it. The condition is tested by the screen, on what it shows, never by the daemon (it depends on the place).
 import type { Summary } from '../issues/schema.ts'
 import type { Filter } from './filter-rules.ts'
 
@@ -12,8 +12,8 @@ export const HERE = 'here'
 /** In `Filter.desk`: the issues that are in no desk. */
 export const NONE = 'none'
 
-/** The desk an issue is in. THE SEAM: the issue has no `desk` property yet, so nothing is answered; when it has, this is the only line to change. */
-export function issueDesk(_s: Summary): string | undefined { return undefined }
+/** The desk an issue is in (absent: in no desk). THE SEAM: the one line that reads it. */
+export function issueDesk(s: Summary): string | undefined { return s.desk || undefined }
 
 export interface DeskFacts {
   /** The desk the board is pinned to (its record's `pinDesk`), if it is. */

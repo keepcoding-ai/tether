@@ -417,9 +417,11 @@ export interface PaneCardFacts {
   asleep: boolean
   /** Its desk sleeps. */
   deskAsleep: boolean
+  /** It was suspended to save resources (its process is stopped; any use resumes it). */
+  suspended?: boolean | undefined
 }
 
-export type PaneStateTone = TurnState | 'asleep'
+export type PaneStateTone = TurnState | 'asleep' | 'suspended'
 
 export interface PaneCardHead {
   title: string
@@ -436,14 +438,14 @@ export interface PaneCardHead {
 
 export const ASLEEP_TEXT = PANE_STATE_TEXT.asleep
 
-const TONE: Record<PaneState, PaneStateTone> = { waiting: 'attention', busy: 'busy', idle: 'idle', asleep: 'asleep' }
+const TONE: Record<PaneState, PaneStateTone> = { waiting: 'attention', busy: 'busy', idle: 'idle', suspended: 'suspended', asleep: 'asleep' }
 
 /**
  * The header. Its state is the pane's one state (app/shared/pane-state.ts), the same words the Regency's tree and filter
- * say for the same pane: "espera você", "trabalhando", "dormindo", "livre", "terminou", "encerrado".
+ * say for the same pane: "espera você", "trabalhando", "hibernando", "suspenso", "livre", "terminou", "encerrado".
  */
 export function paneCardHead(f: PaneCardFacts): PaneCardHead {
-  const v = paneStateOf({ attention: f.attention, busy: f.busy, exited: f.exited, asleep: f.asleep, deskAsleep: f.deskAsleep })
+  const v = paneStateOf({ attention: f.attention, busy: f.busy, exited: f.exited, asleep: f.asleep, deskAsleep: f.deskAsleep, suspended: f.suspended })
   const state = stateShown(v, f.agent) ? { text: v.text, tone: v.mark === 'ended' ? 'ended' as const : TONE[v.state] } : undefined
   return { title: f.title, kind: paneKindLabel(f.typeId, f.agent), where: f.place ? `em ${f.place}` : undefined, color: f.color, state, label: peekLabel(f.title) }
 }

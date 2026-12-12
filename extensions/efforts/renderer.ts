@@ -107,7 +107,7 @@ export function activate(ui: TetherUi): Disposable[] {
       const a = ui.agents.get(slotId)
       if (!a) return undefined
       const p = tree().get(a.paneId)
-      return { alive: a.alive && p?.exited !== true, busy: p?.busy === true, attention: p?.attention, asleep: p?.asleep === true }
+      return { alive: a.alive && p?.exited !== true, busy: p?.busy === true, attention: p?.attention, asleep: p?.asleep === true, suspended: p?.suspended === true }
     },
     desks: () => ui.desks.list().map(d => ({ id: d.id, name: d.name })),
     currentDesk: () => ui.desks.activeId(),

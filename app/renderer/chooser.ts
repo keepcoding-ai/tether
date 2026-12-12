@@ -11,7 +11,7 @@
 import { mergeFolders, mergeProfiles, suggestFolder, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
 import type { Profile } from '../../src/daemon/protocol.ts'
 import type { EmptyOrigin } from '../shared/empty.ts'
-import { SOURCE_PREFIX, type Choice, type ChooserItem, type ChooserRow, choiceOf, chooserItems, chooserRows, effectiveFolder, escLayer, filterFolders, itemForDigit, openLabel, rowItems, withDetectedRow } from './chooser-rules.ts'
+import { SOURCE_PREFIX, type Choice, type ChooserItem, type ChooserRow, choiceOf, chooserItems, chooserHints, chooserRows, effectiveFolder, escLayer, filterFolders, itemForDigit, openLabel, rowItems, withDetectedRow } from './chooser-rules.ts'
 import { SourceFeed, type FeedEntry } from './chooser-feed.ts'
 import { detectPaste, type Detected } from './chooser-detect.ts'
 import { adjustedLaunch, adjustedName, adjustedProfileInput, commandLineOf, isAdjustable } from './chooser-adjust.ts'
@@ -318,23 +318,24 @@ export class Chooser {
         this.paintWhere()
       })
     }
-    const prefixes = el('span', 'lg', ...this.types.map(t => kbd(t.prefix)), el('span', 'lt', ' tipo'))
-    const hints = el('div', 'ch-hints', el('span', 'norm', kbd('↑'), kbd('↓')), prefixes, el('span', 'norm', kbd('1'), '–', kbd('9'), el('span', 'lt', ' seleciona')),
-      el('span', 'norm', kbd('Tab'), el('span', 'lt', ' ajusta')), el('span', 'lg', 'colar', el('span', 'lt', ' caminho ou endereço')), el('span', 'norm', kbd('?'), el('span', 'lt', ' cola')),
-      el('span', 'adj', kbd('↵'), el('span', 'lt', ' abre com ajuste')), el('span', 'adj', kbd('Esc'), el('span', 'lt', ' volta')))
+    const hintLine = chooserHints({ prefixes: this.types.map(t => t.prefix), cancel: !(opts.mode === 'pane' && opts.origin === 'layout'), keepEmpty: !!opts.onKeepEmpty })
+    // Actions first, then the infos; the classes only tell the CSS (mirroring visibleHints) what to drop as the pane narrows.
+    const hints = el('div', 'ch-hints', ...hintLine.map(h => {
+      const keys: (Node | string)[] = h.id === 'digits' ? [kbd('1'), '–', kbd('9')] : h.lead ? [h.lead] : h.keys.map(k => kbd(k))
+      const cls = `${h.kind === 'action' ? 'act' : 'info'}${h.shortOnly ? ' sm' : h.wideOnly ? ' lg' : ' norm'}`
+      return el('span', cls, ...keys, ...(h.text ? [h.shortOnly ? h.text : el('span', 'lt', h.text)] : []))
+    }), el('span', 'adj', kbd('↵'), el('span', 'lt', ' abre com ajuste')), el('span', 'adj', kbd('Esc'), el('span', 'lt', ' volta')))
     const actions = el('div', 'ch-actions')
     const hasCancel = !(opts.mode === 'pane' && opts.origin === 'layout')
     if (hasCancel) {
       const cancel = button('btn cancel', 'Cancelar: fecha sem abrir nada (Esc)'); cancel.append(iconEl('x'), el('span', 'lbl', 'Cancelar'), kbd('Esc'))
       cancel.addEventListener('click', () => this.cancel(true))
       actions.append(cancel)
-      hints.append(el('span', 'sm', kbd('Esc'), ' cancela'))
     }
     if (opts.onKeepEmpty) {
       const keep = button('btn keep', 'Deixar vazia: fecha só o seletor e mantém a guia vazia, para escolher depois (Ctrl+Enter)'); keep.append(iconEl('selection'), el('span', 'lbl', 'Deixar vazia'), kbd('Ctrl+↵'))
       keep.addEventListener('click', () => this.keepEmpty())
       actions.append(keep)
-      hints.append(el('span', 'sm', kbd('Ctrl+↵'), ' vazia'))
     }
     actions.append(el('span', 'sp'))
     this.goIcon = el('span', 'go-i'); this.goVerb = el('span', 'go-l', 'Abrir'); this.goName = el('span', 'nm'); this.goKbd = kbd('Enter')

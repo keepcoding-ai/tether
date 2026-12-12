@@ -122,6 +122,7 @@ const api: TetherApi = {
   onAttention: listener => on<AttentionState>('tether:attention', listener),
   onSettingsChanged: listener => on<string[]>('tether:settings-changed', listener),
   onSettingsErrors: listener => on<SettingsError[]>('tether:settings-errors', listener),
+  onSettingsWriteFailed: listener => on<string>('tether:settings-write-failed', listener),
 }
 
 contextBridge.exposeInMainWorld('tether', api)

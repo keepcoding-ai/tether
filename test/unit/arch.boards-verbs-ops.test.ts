@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { parseFrontmatter } from '../../src/agents/skills.ts'
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..')
 const read = (...p: string[]): string => readFileSync(join(ROOT, ...p), 'utf8')
@@ -37,12 +38,25 @@ test('the daemon registers the verbs next to the requests; there is no open verb
   assert.doesNotMatch(verbs, /name: 'remove'/)
 })
 
-test('the skill board ships, belongs to the boards extension, and names the four verbs, the focus command and the pads', () => {
-  const text = read('extensions', 'skills', 'library', 'board', 'SKILL.md')
+/** The checks of the skill's text; the line endings of the checkout (git's autocrlf) never matter. */
+function checkSkill(raw: string): void {
+  const text = raw.replace(/\r\n/g, '\n')
   assert.match(text, /^---\nname: board\nextension: boards\n/)
   for (const v of ['boards_create', 'boards_list', 'boards_read', 'boards_set']) assert.ok(text.includes(v), v)
   assert.match(text, /node "\$TETHER_CLI" focus tether:\/\/board\/\S+ --pad desk/)
   for (const pad of ['desk', 'panel', 'global']) assert.ok(text.includes(`--pad ${pad}`), pad)
   assert.match(text, /quadro/i)
   assert.match(text, /kanban/i)
+}
+
+test('the skill board ships, belongs to the boards extension, and names the four verbs, the focus command and the pads', () => {
+  checkSkill(read('extensions', 'skills', 'library', 'board', 'SKILL.md'))
+})
+
+test('the same checks pass on a checkout with CRLF, and the real loader reads such a skill (name and extension)', () => {
+  const text = read('extensions', 'skills', 'library', 'board', 'SKILL.md').replace(/\r\n/g, '\n').replace(/\n/g, '\r\n')
+  assert.ok(text.includes('\r\n'))
+  checkSkill(text)
+  const fm = parseFrontmatter(text)
+  assert.deepEqual([fm?.name, fm?.extension], ['board', 'boards'])
 })

@@ -2,8 +2,8 @@
 // quick view's card. Pure: the facts in, the state, its mark and its words out. A place that shows a pane's state reads it
 // here, so the same pane says the same thing everywhere.
 
-/** The four states, each one a filter of the Regency: they cover every pane, one each. */
-export type PaneState = 'waiting' | 'busy' | 'idle' | 'asleep'
+/** The five states, each one a filter of the Regency: they cover every pane, one each. */
+export type PaneState = 'waiting' | 'busy' | 'idle' | 'suspended' | 'asleep'
 
 /** What a free pane carries on top of "livre": its turn ended ("terminou") or its process did ("encerrado"). */
 export type PaneMark = 'done' | 'ended'
@@ -16,6 +16,8 @@ export interface PaneStateFacts {
   asleep?: boolean | undefined
   /** Its desk sleeps. */
   deskAsleep?: boolean | undefined
+  /** The pane was suspended to save resources (layout `suspendedPanes`): its process is stopped, and any use resumes it. */
+  suspended?: boolean | undefined
   /** Its process ended (the tab stays). */
   exited?: boolean | undefined
 }
@@ -23,22 +25,24 @@ export interface PaneStateFacts {
 export interface PaneStateView {
   state: PaneState
   mark?: PaneMark
-  /** "espera você", "trabalhando", "dormindo", "livre", "terminou", "encerrado". */
+  /** "espera você", "trabalhando", "hibernando", "suspenso", "livre", "terminou", "encerrado". */
   text: string
 }
 
 export const PANE_STATE_TEXT: Readonly<Record<PaneState, string>> = {
-  waiting: 'espera você', busy: 'trabalhando', idle: 'livre', asleep: 'hibernando',
+  waiting: 'espera você', busy: 'trabalhando', idle: 'livre', suspended: 'suspenso', asleep: 'hibernando',
 }
 export const PANE_MARK_TEXT: Readonly<Record<PaneMark, string>> = { done: 'terminou', ended: 'encerrado' }
 
 /**
  * Who waits for the person comes first (the orange means "needs the person", even in a sleeping desk); then sleep (the pane's
- * or its desk's); then work; everything else is free, with the mark of an ended process or of a turn just done.
+ * or its desk's); then suspension (its process is stopped, so it says "suspenso" and not "encerrado"); then work; everything
+ * else is free, with the mark of an ended process or of a turn just done.
  */
 export function paneStateOf(f: PaneStateFacts): PaneStateView {
   if (f.attention === 'waiting') return { state: 'waiting', text: PANE_STATE_TEXT.waiting }
   if (f.asleep || f.deskAsleep) return { state: 'asleep', text: PANE_STATE_TEXT.asleep }
+  if (f.suspended) return { state: 'suspended', text: PANE_STATE_TEXT.suspended }
   if (f.exited) return { state: 'idle', mark: 'ended', text: PANE_MARK_TEXT.ended }
   if (f.busy) return { state: 'busy', text: PANE_STATE_TEXT.busy }
   if (f.attention === 'done') return { state: 'idle', mark: 'done', text: PANE_MARK_TEXT.done }

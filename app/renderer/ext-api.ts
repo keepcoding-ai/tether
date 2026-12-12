@@ -501,6 +501,8 @@ export interface TreePane {
   busy?: true
   /** The pane was hibernated. */
   asleep?: true
+  /** The pane was suspended to save resources: its process is stopped and any use resumes it. */
+  suspended?: true
   /** The agent's process is gone (it can be started again). */
   exited?: true
 }
@@ -630,8 +632,8 @@ export interface PickItem<T> {
    */
   engine?: string
   /**
-   * The state of the agent the row stands for (app/shared/pane-state.ts). Drawn at the row's RIGHT end: a coloured dot, or the
-   * moon and a dimmed row for 'asleep', with the state's words as the hint. A list where some row has it reserves the column.
+   * The state of the agent the row stands for (app/shared/pane-state.ts). Drawn at the row's RIGHT end: a coloured dot, the
+   * amber pause for 'suspended', or the moon and a dimmed row for 'asleep', with the state's words as the hint. A list where some row has it reserves the column.
    * With no query typed, the awake rows come before the asleep ones inside each group.
    */
   state?: PaneState
@@ -644,6 +646,27 @@ export interface PickItem<T> {
    * they first appear in `items`; a query ranks rows inside their group. Absent: no heading (the featured row never has one).
    */
   group?: string
+  /** The ids of the spec's `tags` this row answers to (`PickSpec.tags`). */
+  tags?: readonly string[]
+}
+
+/**
+ * A filter chip of the picker (`PickSpec.tags`), drawn under the search field. Chips with the same `group` are alternatives
+ * (a row passes with any of them on); different groups narrow together (a row passes every group that has a chip on).
+ */
+export interface PickTag {
+  id: string
+  label: string
+  /** The group's name, shown before its chips ("Mesa", "Estado"). Absent: the chips of no group, together. */
+  group?: string
+}
+
+/** What `PickSpec.page` is asked: the field's text, the chips that are on and where the last page ended. */
+export interface PickPageQuery {
+  query: string
+  tags: string[]
+  /** Absent for the first page; then the `next` of the page before. */
+  cursor?: string
 }
 
 export interface PickSpec<T> {
@@ -665,10 +688,25 @@ export interface PickSpec<T> {
    * `set` is never called. Works in `pick.list` and in each step of `pick.steps`; `pick.many` ignores it. Absent: plain headings.
    */
   folds?: { closed(group: string): boolean; set(group: string, closed: boolean): void }
+  /**
+   * Filter chips under the search field; a row says which it answers to in `PickItem.tags`. Same group: any of its chips on
+   * lets a row through; across groups: every group with a chip on must let it through. Combined with the typed text. With
+   * `page`, the chips that are on go to `page` instead, and the rows are not filtered here. Absent: no chips.
+   */
+  tags?: readonly PickTag[]
+  /** The ids of `tags` that are on when the box opens (a default filter the person may turn off). Absent: none. */
+  tagsOn?: readonly string[]
+  /**
+   * The rows come in pages: the first when the box opens (or the text or the chips change), the next when the list nears its
+   * end, one request at a time; an answer for an older text or older chips is dropped. The rows are shown in the order the
+   * pages give them (the text is the page's to match; the picker only highlights it). With `page`, `items` is ignored and the
+   * list is drawn as virtual rows. Absent: the whole list comes from `items`.
+   */
+  page?: (q: PickPageQuery) => Promise<{ items: readonly PickItem<T>[]; next?: string }>
 }
 
 /**
- * A spec for `pick.many`: the same rows, groups, emblems, details and filter as `pick.list`. `create` is ignored (a typed
+ * A spec for `pick.many`: the same rows, groups, emblems, details, chips, pages and filter as `pick.list`. `create` is ignored (a typed
  * name is one value, not a mark), and so is `folds` (the headings stay plain). The number keys are off (a digit types).
  */
 export interface PickManySpec<T> extends PickSpec<T> {
@@ -676,6 +714,11 @@ export interface PickManySpec<T> extends PickSpec<T> {
   confirmLabel?: string
   /** The verb after "Enter" in the footer ("Espaço marca vários · Enter junta"). Default: "confirma". */
   confirmHint?: string
+  /**
+   * Values that are in already (the members of a channel the person calls agents to): drawn marked from the start, never
+   * counted on the button nor answered; unmarking one changes nothing. Absent: every row starts unmarked.
+   */
+  held?: readonly T[]
 }
 
 export interface TetherUi {

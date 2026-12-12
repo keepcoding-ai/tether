@@ -229,3 +229,35 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-quote-state { color: var(--fg-dim); font-size: 11px; white-space: nowrap; }
 .is-quote-plain { border-color: transparent; background: none; padding: 0; text-decoration: underline dotted; }
 .is-quote-miss { color: var(--fg-dim); font-size: 11px; }
+
+/* The markdown block under an item, its sign, and the editor of the block and of the description. Nothing here exists for a closed block. */
+.is-pane .is-bs { position: absolute; top: 3px; right: 26px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--is-dim-sign); cursor: pointer; }
+.is-bs:hover { background: var(--bg-hover); }
+.is-it:hover > .is-bs, .is-it:focus-within > .is-bs, .is-bs[aria-expanded="true"] { color: var(--accent); }
+.is-bs:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.is-it.has-blk { padding-right: 60px; }
+.pa-ia .is-bs { position: static; }
+.pa-r.has-blk { padding-right: calc(var(--pa-acts) + 24px); }
+.is-blk { grid-column: 1 / -1; min-width: 0; margin: 4px 0 6px 2px; padding: 4px 8px 6px 10px; border-left: 2px solid var(--border); overflow-wrap: anywhere; cursor: text; }
+.pa-t > .is-blk { margin-left: calc(var(--pa-x) + 16px + 23px * var(--pa-in, 0)); }
+.pa-m > .is-blk { margin: 0; padding: 6px 12px 6px 14px; border-left: 0; border-bottom: 1px solid var(--border); }
+.is-blk-body { min-width: 0; }
+.is-blk-note { margin: 2px 0; font-size: 12px; color: var(--fg-dim); }
+.is-blk-ed, .is-desc-ed { min-width: 0; }
+.is-desc-ed { margin: 0; }
+
+/* The attachments: a section like the others, its rows a name that opens, a line of facts and the ⋯. */
+.is-fbd { display: grid; gap: 1px; padding: 0 12px 10px 14px; min-width: 0; }
+.is-at { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 4px 2px 26px; border-radius: 5px; }
+.is-at:hover { background: var(--bg-hover); }
+.is-pane .is-at-n { flex: none; max-width: 55%; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.is-at-m { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fg-dim); }
+/* The head of the attachments is its own (the light form counts `.is-sh` to prove it draws no heads). */
+.is-pane .is-fh { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 6px 0 4px; border: 0; border-radius: 5px; background: none; text-align: left; cursor: pointer; }
+.is-fh:hover { background: var(--bg-hover); }
+.is-fh .ph.is-car { width: 11px; height: 11px; color: var(--fg-dim); align-self: center; }
+.is-fh-t { margin: 0; font-size: 13px; font-weight: 650; white-space: nowrap; }
+.is-fh:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.is-fhd { display: flex; align-items: center; gap: 4px; min-height: 34px; padding: 0 8px 0 6px; }
+.is-fh-n { font-size: 12px; color: var(--fg-dim); }
+.is-fs { grid-column: 1; min-width: 0; border-top: 1px solid var(--border); }
