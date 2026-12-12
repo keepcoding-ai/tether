@@ -9,7 +9,7 @@ import { applyItem, approve, askQuestion, deliver, resolveQuestion, returnDelive
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-rules.ts'
 import { closeIssue, IssueError, issueUrl, openWork, parseIssueRef, reopenIssue, setIssue, USER, type OpenWork, type Who } from '../rules.ts'
-import { SECTIONS, type ArgsOf, type ChangedItem, type IssueDocument, type Summary } from '../schema.ts'
+import { SECTIONS, type ActivityEntry, type ArgsOf, type ChangedItem, type IssueDocument, type Summary } from '../schema.ts'
 import type { Notifier } from './notify.ts'
 import type { Acted, ActivityRead, IssuesStore, ItemsRule, ListPage } from './store.ts'
 
@@ -100,13 +100,13 @@ export async function linkTo(ctx: IssuesCtx, a: ArgsOf<'link'>): Promise<{ id: s
 
 // ---- acts --------------------------------------------------------------------------------------
 
-/** What an act did: the issue's summary after it and the items it touched. `acted` false: everything already was so. */
-export interface ActOutcome { acted: boolean; summary: Summary; rev: number; items: ChangedItem[]; removed: string[] }
+/** What an act did: the issue's summary after it, the items it touched and the lines it wrote in the activity. `acted` false: everything already was so. */
+export interface ActOutcome { acted: boolean; summary: Summary; rev: number; items: ChangedItem[]; removed: string[]; entries: readonly ActivityEntry[] }
 
 /** Tells whoever must know of an act, and gives its outcome. */
 function finish(ctx: IssuesCtx, r: Acted): ActOutcome {
   ctx.notifier.tell(r.issue, r.entries)
-  return { acted: r.entries.length > 0, summary: r.summary, rev: r.doc.rev, items: r.changed, removed: r.removed }
+  return { acted: r.entries.length > 0, summary: r.summary, rev: r.doc.rev, items: r.changed, removed: r.removed, entries: r.entries }
 }
 
 async function actOnItems(ctx: IssuesCtx, by: Who, ref: Ref, rule: ItemsRule): Promise<ActOutcome> {
