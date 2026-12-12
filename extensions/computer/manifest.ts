@@ -1,4 +1,4 @@
-// The computer use extension: the agents of the panes get the screen, the mouse and the keyboard of this Windows machine
+// The computer use extension: the agents of the panes get the screen, the mouse and the keyboard of this machine (Windows, or macOS through executor-mac)
 // through an MCP server of their own (`tether-computer`), served by tetherd (daemon.ts) to the agents whose profile has the
 // option "Computer use" (renderer.ts registers it in the profile editor). The executor that touches the screen is ONE process
 // for the whole daemon (executor-host.ts). The app shows who is using the computer: a frame on every screen while an agent

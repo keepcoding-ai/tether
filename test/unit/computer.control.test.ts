@@ -44,8 +44,8 @@ class FakeExecutor implements ComputerExecutor {
     if (op === 'type') return { chars: String(args.text).length }
     if (op === 'act') return { action: 'invoke', state: null }
     if (op === 'windows') return { windows: [], count: 0 }
-    if (op === 'elements') return { root: { id: 'e1', name: 'w', role: 'Window', enabled: true, offscreen: false, patterns: [] }, hwnd: 7, count: 1, truncated: false }
-    if (op === 'find') return { found: true, hwnd: 7, checked: 1, element: { id: 'e2', name: 'OK', role: 'Button', enabled: true, offscreen: false, patterns: ['Invoke'] } }
+    if (op === 'elements') return { root: { id: 'e1', name: 'w', role: 'Window', enabled: true, offscreen: false, patterns: [] }, window: 7, count: 1, truncated: false }
+    if (op === 'find') return { found: true, window: 7, checked: 1, element: { id: 'e2', name: 'OK', role: 'Button', enabled: true, offscreen: false, patterns: ['Invoke'] } }
     if (op === 'open') return { started: true, pid: 9, process: 'notepad', exited: false, exitCode: null, windows: [] }
     if (op === 'clipboard') return args.mode === 'read' ? { text: 'hi', formats: ['Text'] } : { written: 2 }
     if (op === 'focus') return { foreground: true, returned: true, attached: false }

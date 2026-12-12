@@ -54,13 +54,13 @@ describe('executor.ps1, ops without screen and without input', { skip: process.p
     assert.ok(res.idleMs === null || (typeof res.idleMs === 'number' && res.idleMs >= 0), `idleMs: ${JSON.stringify(res.idleMs)}`)
   })
 
-  test('windows: every entry has an hwnd, a process, a rect and the flags the tools read', async () => {
+  test('windows: every entry has an window, a process, a rect and the flags the tools read', async () => {
     const r = await ask('windows')
     assert.equal(r.ok, true, r.error)
     const res = r.result as { windows: Array<Record<string, unknown>>; count: number }
     assert.equal(res.count, res.windows.length)
     for (const w of res.windows) {
-      assert.equal(typeof w.hwnd, 'number')
+      assert.equal(typeof w.window, 'number')
       assert.equal(typeof w.process, 'string')
       assert.equal(typeof w.minimized, 'boolean')
       assert.equal(typeof w.foreground, 'boolean')
@@ -72,15 +72,15 @@ describe('executor.ps1, ops without screen and without input', { skip: process.p
   })
 
   test('bad input is refused with a message the model can act on', async () => {
-    const gone = await ask('elements', { hwnd: 2_000_000_000 })
+    const gone = await ask('elements', { window: 2_000_000_000 })
     assert.equal(gone.ok, false)
-    assert.match(String(gone.error), /invalid hwnd/)
-    assert.match(String((await ask('focus', { hwnd: 2_000_000_000 })).error), /invalid hwnd/)
-    assert.match(String((await ask('find', { hwnd: 2_000_000_000, name: 'x' })).error), /invalid hwnd/)
+    assert.match(String(gone.error), /invalid window/)
+    assert.match(String((await ask('focus', { window: 2_000_000_000 })).error), /invalid window/)
+    assert.match(String((await ask('find', { window: 2_000_000_000, name: 'x' })).error), /invalid window/)
     assert.match(String((await ask('find', {})).error), /name or a role/)
     assert.match(String((await ask('act', { id: 'e999999', action: 'invoke' })).error), /unknown id.*elements/)
     assert.match(String((await ask('open', { target: '' })).error), /target is required/)
-    assert.match(String((await ask('find', { name: 'x', role: 'NoSuchRole' })).error), /unknown role|invalid hwnd|no foreground/)
+    assert.match(String((await ask('find', { name: 'x', role: 'NoSuchRole' })).error), /unknown role|invalid window|no foreground/)
   })
 
   test('a guard that names a capture the executor never made does not block (nothing to compare)', async () => {
@@ -116,6 +116,6 @@ describe('executor.ps1, ops without screen and without input', { skip: process.p
   test('key with expect refuses, before pressing anything, when that window is not in front, and says which one is', async () => {
     const r = await ask('key', { keys: 'alt+f4', expect: 1, dry: true })
     assert.equal(r.ok, false)
-    assert.match(String(r.error), /foreground window is not the expected one \(in front: hwnd \d+ ".*"\)/)
+    assert.match(String(r.error), /foreground window is not the expected one \(in front: window \d+ ".*"\)/)
   })
 })
