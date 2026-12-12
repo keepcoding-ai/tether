@@ -147,6 +147,33 @@ test('perf boards views: no timer, no polling in list and panel, a hidden list r
     assert.deepEqual(groups, ['a1'], 'only the issue\'s own group (and the count) changed')
     assert.ok(one.n <= 8, `a handful of mutations (${one.n})`)
 
+    // D: one move (Alt+Down on a row of god's group): one write, no row built, the rows that do not move are the same nodes, only the
+    // group's own rows (and the undo note, outside the groups) change, nothing is timed
+    await install()
+    const d0 = await snap(page, mine)
+    const g0 = (await snap(page, mine)).listRows.a1 as string[]
+    await page.evaluate(() => { for (const r of document.querySelectorAll('.bd-lr')) (r as any).__same = true })
+    await mark(page, app, true)
+    await page.locator(`.bd-lr[data-key="${g0[0]}"] .bd-lt`).first().focus()
+    await page.keyboard.press('Alt+ArrowDown')
+    await page.waitForFunction(([b, w]) => (window.__tether.ext.boards.board(b).listRows.a1 as string[]).join() === (w as string[]).join(), [mine, [g0[1], g0[0], ...g0.slice(2)]] as const, { timeout: 15_000 })
+    await sleep(500)
+    const dc = await counted(page, app)
+    await mark(page, app, false)
+    const d1 = await snap(page, mine)
+    const dm = await state()
+    const dSame = await page.evaluate(id => [...document.querySelectorAll('.bd-lr')].filter((r: any) => r.dataset.key !== id).every((r: any) => r.__same === true), g0[0])
+    const dGroups = [...new Set(dm.hits.filter(h => !/bd-fn/.test(h.cls)).map(h => h.g))].sort()
+    report.push(`D one move in a list of ${rowsBefore} rows: ${dm.n} DOM mutations (groups touched ${JSON.stringify(dGroups)}), rows built ${d1.viewBuilt - d0.viewBuilt}, requests of the boards ${dc.boardRequests}, timers by the board ${dc.boardMade}/${dc.boardFired}, other rows kept ${dSame}`)
+    assert.equal(d1.viewBuilt - d0.viewBuilt, 0, 'a move builds no row')
+    assert.ok(dSame, 'the rows that do not move are the same nodes')
+    assert.equal(dc.boardRequests, 1, 'one write for the gesture')
+    assert.equal(dc.boardMade + dc.boardFired, 0, 'no timer: the 3 s of the undo are a comparison of stamps')
+    assert.deepEqual(dGroups.filter(g => g !== null), ['a1'], 'only the group of the row that moved')
+    assert.ok(dm.n <= 20, `a handful of mutations (${dm.n})`)
+    await page.keyboard.press('Control+z')
+    await page.waitForFunction(([b, w]) => (window.__tether.ext.boards.board(b).listRows.a1 as string[]).join() === (w as string[]).join(), [mine, g0] as const, { timeout: 15_000 })
+
     // B: out of view (a note in front of the board's tab): not a mutation
     const noteFile = join(home, 'a-nota.md')
     writeFileSync(noteFile, '# nota\n')
@@ -156,6 +183,10 @@ test('perf boards views: no timer, no polling in list and panel, a hidden list r
     await page.waitForFunction(b => window.__tether.ext.boards.board(b)?.visible === false && window.__tether.ext.boards.board(b)?.watching === false, mine)
     await sleep(600)
     await page.evaluate(() => { (window as any).__mut = { n: 0, hits: [] } })
+    // a third place keeps the order: written while this list is out of view (before the count: the request is the test's own)
+    const hiddenOrder = seeds.map(x => x.id).reverse()
+    await ask(page, 'boards', 'set', { id: mine, order: hiddenOrder })
+    await sleep(800)
     const h0 = await snap(page, mine)
     await mark(page, app, true)
     await ask(page, 'issues', 'set', { issue: seeds[1]!.id, title: 'Mudada com a lista escondida' })
@@ -178,6 +209,9 @@ test('perf boards views: no timer, no polling in list and panel, a hidden list r
     assert.equal(h2.reads - h1.reads, 1, 'shown again: one reading')
     assert.equal(h2.draws - h1.draws, 1, 'and one drawing')
     assert.ok(Object.values(h2.listRows).flat().includes(seeds[1]!.id), 'the change made while hidden is there')
+    const rank = new Map(hiddenOrder.map((x, i) => [x, i]))
+    const a1 = h2.listRows.a1 as string[]
+    assert.deepEqual(a1.filter(x => rank.has(x)), [...a1].filter(x => rank.has(x)).sort((x, y) => rank.get(x)! - rank.get(y)!), 'the order written while hidden is the one shown')
 
     assert.deepEqual(errs, [], 'no error in the console')
     console.log(`\n${report.join('\n')}\n`)
