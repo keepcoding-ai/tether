@@ -384,13 +384,15 @@ export interface AskContext {
 export interface ManyOptions {
   confirmLabel: string
   confirmHint: string
+  /** `PickManySpec.held`: the values marked from the start that are never answered. */
+  held: ReadonlySet<unknown>
 }
 
 export const MANY_CONFIRM_LABEL = 'Confirmar'
 export const MANY_CONFIRM_HINT = 'confirma'
 
 export function manyOptions(spec: PickManySpec<unknown>): ManyOptions {
-  return { confirmLabel: spec.confirmLabel?.trim() || MANY_CONFIRM_LABEL, confirmHint: spec.confirmHint?.trim() || MANY_CONFIRM_HINT }
+  return { confirmLabel: spec.confirmLabel?.trim() || MANY_CONFIRM_LABEL, confirmHint: spec.confirmHint?.trim() || MANY_CONFIRM_HINT, held: new Set(spec.held ?? []) }
 }
 
 /** The footer of a `pick.many` box: the keys, said in writing. */
@@ -406,14 +408,24 @@ export function toggleMark(marks: ReadonlySet<unknown>, value: unknown): Set<unk
 }
 
 /** The items to answer with: no mark, the row under the cursor alone; with marks, the marked ones in the list's order (a mark outlives a filter that hides its row). */
-export function manyChosen<T>(ordered: readonly PickItem<T>[], marks: ReadonlySet<unknown>, cursor: PickItem<T> | undefined): PickItem<T>[] {
-  if (marks.size === 0) return cursor ? [cursor] : []
-  return ordered.filter(i => marks.has(i.value))
+export function manyChosen<T>(ordered: readonly PickItem<T>[], marks: ReadonlySet<unknown>, cursor: PickItem<T> | undefined, held: ReadonlySet<unknown> = NONE_HELD): PickItem<T>[] {
+  const fresh = freshMarks(marks, held)
+  if (fresh.size === 0) return cursor && !held.has(cursor.value) ? [cursor] : []
+  return ordered.filter(i => fresh.has(i.value))
 }
 
-/** How many the Enter key (and the button) would answer with: the marks, else the cursor row, else none. */
-export function manyCount(marks: ReadonlySet<unknown>, hasCursor: boolean): number {
-  return marks.size > 0 ? marks.size : hasCursor ? 1 : 0
+/** How many the Enter key (and the button) would answer with: the marks, else the cursor row, else none. The held values never count. */
+export function manyCount(marks: ReadonlySet<unknown>, hasCursor: boolean, held: ReadonlySet<unknown> = NONE_HELD): number {
+  const n = freshMarks(marks, held).size
+  return n > 0 ? n : hasCursor ? 1 : 0
+}
+
+const NONE_HELD: ReadonlySet<unknown> = new Set()
+
+/** The marks the person made: those of the values that were in already (`PickManySpec.held`) are left out. */
+export function freshMarks(marks: ReadonlySet<unknown>, held: ReadonlySet<unknown>): Set<unknown> {
+  if (held.size === 0) return new Set(marks)
+  return new Set([...marks].filter(v => !held.has(v)))
 }
 
 /** The confirm button's text: the verb and the count ("Juntar 3"); the verb alone when there is nothing to answer with. */

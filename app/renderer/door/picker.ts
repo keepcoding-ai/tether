@@ -107,7 +107,8 @@ export class Picker {
     const confirmBtn = d.querySelector<HTMLButtonElement>('.pk-confirm')!
     const many = ctx.many
     // `pick.many`: the marks live here, by the item's value; a filter, a chip or a new page hides rows but never drops a mark.
-    let marks: ReadonlySet<unknown> = new Set()
+    let marks: ReadonlySet<unknown> = new Set(many?.held ?? [])
+    const held: ReadonlySet<unknown> = many?.held ?? new Set()
     const ac = new AbortController()
     const { signal } = ac
     return new Promise(resolve => {
@@ -125,7 +126,7 @@ export class Picker {
       const folds = many ? undefined : spec.folds
       const tags = spec.tags ?? []
       const page = spec.page
-      let on: ReadonlySet<string> = new Set()
+      let on: ReadonlySet<string> = new Set((spec.tagsOn ?? []).filter(id => tags.some(t => t.id === id)))
       let pager = PAGER_START
       // Virtual rows: the scroll as last read or set (never read after a write), the window drawn, the frame asked by a scroll.
       let virtual = false
@@ -161,7 +162,7 @@ export class Picker {
       const confirm = (): void => {
         if (!many) return
         const ordered = orderedItems(spec.featured, page ? [...known.values()] : items)
-        const chosen = manyChosen(ordered, marks, rows[selected]?.item)
+        const chosen = manyChosen(ordered, marks, rows[selected]?.item, held)
         if (chosen.length > 0) settle({ kind: 'many', items: chosen, query: input.value })
       }
 
@@ -187,7 +188,8 @@ export class Picker {
       const paintMarks = (): void => {
         if (!many) return
         for (const k of els.keys()) paintLine(k)
-        const n = manyCount(marks, rows[selected] !== undefined)
+        const cur = rows[selected]
+        const n = manyCount(marks, cur !== undefined && !held.has(cur.item.value), held)
         confirmBtn.textContent = confirmText(many, n)
         confirmBtn.disabled = n === 0
       }
@@ -216,7 +218,7 @@ export class Picker {
         for (const t of g.tags) {
           const chip = document.createElement('button')
           chip.type = 'button'; chip.className = 'pk-tag'; chip.tabIndex = -1; chip.dataset.tag = t.id; chip.textContent = t.label
-          chip.setAttribute('aria-pressed', 'false')
+          chip.setAttribute('aria-pressed', String(on.has(t.id)))
           box.append(chip)
         }
         tagsBox.append(box)

@@ -54,9 +54,11 @@ test('joinResultDialog: tells who came in and who did not, each refusal in plain
   assert.equal(none.message, 'Não entrou: bia (O canal está encerrado); caio (O canal está encerrado).')
 })
 
-test('manifest: the nine commands, category Canais, ids never change', () => {
+test('manifest: the commands, category Canais, ids never change', () => {
   const cmds = manifest.contributes!.commands!
-  assert.deepEqual(cmds.map(c => c.command), ['channels.open', 'channels.create', 'channels.join', 'channels.remove', 'channels.mute', 'channels.unmute', 'channels.close', 'channels.reopen', 'channels.rename', 'channels.give'])
+  assert.deepEqual(cmds.map(c => c.command), ['channels.open', 'channels.create', 'channels.join', 'channels.remove', 'channels.mute', 'channels.unmute', 'channels.deafen', 'channels.undeafen', 'channels.members', 'channels.close', 'channels.reopen', 'channels.rename', 'channels.give'])
+  assert.equal(cmds.find(c => c.command === CMD.deafen)!.title, 'Ensurdecer agente…')
+  assert.equal(cmds.find(c => c.command === CMD.undeafen)!.title, 'Devolver a audição…')
   assert.deepEqual(Object.values(CMD).sort(), cmds.map(c => c.command).sort())
   assert.ok(cmds.every(c => c.category === 'Canais' && c.icon !== '' && c.title !== ''))
   assert.equal(cmds.find(c => c.command === CMD.rename)!.title, 'Renomear canal')

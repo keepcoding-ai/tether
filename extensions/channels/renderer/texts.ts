@@ -25,6 +25,9 @@ export const PICK = {
   remove: { title: 'Tirar agente de que canal?', placeholder: 'Buscar canal', empty: 'Não há canais abertos.' },
   mute: { title: 'Calar agente em que canal?', placeholder: 'Buscar canal', empty: 'Não há canais abertos.' },
   unmute: { title: 'Devolver a voz em que canal?', placeholder: 'Buscar canal', empty: 'Não há canais abertos.' },
+  deafen: { title: 'Ensurdecer agente em que canal?', placeholder: 'Buscar canal', empty: 'Não há canais abertos.' },
+  undeafen: { title: 'Devolver a audição em que canal?', placeholder: 'Buscar canal', empty: 'Não há canais abertos.' },
+  members: { title: 'Ver os membros de que canal?', placeholder: 'Buscar canal', empty: 'Não há canais abertos.' },
   close: { title: 'Encerrar que canal?', placeholder: 'Buscar canal', empty: 'Não há canais abertos para encerrar.' },
   reopen: { title: 'Reabrir que canal?', placeholder: 'Buscar canal', empty: 'Não há canais encerrados para reabrir.' },
   rename: { title: 'Renomear que canal?', placeholder: 'Buscar canal', empty: 'Não há canais abertos para renomear.' },
@@ -37,6 +40,9 @@ export const PICK = {
   agentRemove: (channel: string) => ({ title: `Tirar de #${channel}`, placeholder: 'Buscar membro', empty: 'Não há ninguém para tirar.' }),
   agentMute: (channel: string) => ({ title: `Calar em #${channel}`, placeholder: 'Buscar membro', empty: 'Ninguém para calar: todos já estão calados.' }),
   agentUnmute: (channel: string) => ({ title: `Devolver a voz em #${channel}`, placeholder: 'Buscar membro', empty: 'Não há calados neste canal.' }),
+  agentDeafen: (channel: string) => ({ title: `Ensurdecer em #${channel}`, placeholder: 'Buscar membro', empty: 'Ninguém para ensurdecer: todos já estão fora da conversa.' }),
+  agentUndeafen: (channel: string) => ({ title: `Devolver a audição em #${channel}`, placeholder: 'Buscar membro', empty: 'Não há ensurdecidos neste canal.' }),
+  agentMembers: (channel: string) => ({ title: `Membros de #${channel}`, placeholder: 'Buscar agente', empty: 'Ninguém com esses filtros.' }),
 } as const
 
 /** Which channels a command's first step lists. */
@@ -255,15 +261,20 @@ export function giveItems(agents: readonly AgentChoice[], members: ReadonlySet<s
 export type MemberGesture = 'remove' | 'mute' | 'unmute'
 
 /** The second step of remove, mute and unmute: the owner first, as the pane lists them; muted ones only for "devolver a voz". */
-export function memberItems(members: readonly MemberInfo[], ownerId: string | undefined, gesture: MemberGesture, emblemOf?: EmblemReader, kindOf?: KindReader, stateOf?: StateReader): PickItem<string>[] {
-  const kept = members.filter(m => (gesture === 'unmute' ? m.muted : gesture === 'mute' ? !m.muted : true))
+export function memberItems(members: readonly MemberInfo[], ownerId: string | undefined, gesture: MemberGesture | 'deafen' | 'undeafen', emblemOf?: EmblemReader, kindOf?: KindReader, stateOf?: StateReader): PickItem<string>[] {
+  const kept = members.filter(m => (gesture === 'unmute' ? m.muted : gesture === 'mute' ? !m.muted : gesture === 'undeafen' ? m.deafened === true : gesture === 'deafen' ? m.deafened !== true : true))
   const ordered = [...kept].sort(compareNamed)
-  return ordered.map(m => ({
+  return ordered.map(m => memberItem(m, ownerId, emblemOf, kindOf, stateOf))
+}
+
+/** One member as a picker row: the identity (letter, hue, emblem, engine), what it is in the channel and the state of its pane. */
+export function memberItem(m: Pick<MemberInfo, 'id' | 'name' | 'muted' | 'by' | 'deafened'>, ownerId: string | undefined, emblemOf?: EmblemReader, kindOf?: KindReader, stateOf?: StateReader): PickItem<string> {
+  return {
     ...stateField(m.id, stateOf),
     value: m.id, label: m.name, letter: m.name.charAt(0).toUpperCase() || '?', hue: hueOf(m.id),
-    detail: [...(m.id === ownerId ? ['dono'] : []), ...(m.muted ? ['calado'] : []), ...(m.by === 'desk' ? ['da mesa'] : [])].join(' · '),
+    detail: [...(m.id === ownerId ? ['dono'] : []), ...(m.muted ? ['calado'] : []), ...(m.deafened ? ['ensurdecido'] : []), ...(m.by === 'desk' ? ['da mesa'] : [])].join(' · '),
     ...emblemField(m.id, emblemOf), ...engineField(m.id, kindOf),
-  }))
+  }
 }
 
 // ---------- the confirmations ----------
@@ -550,6 +561,7 @@ export const PANE_TEXT = {
   reopen: 'Reabrir canal',
   more: 'Mais',
   members: 'Membros',
+  membersBox: 'Ver os membros e chamar agentes',
   toEnd: 'Ir para o fim',
   /** The empty channel: the title, the explanation and (below it) the button "Juntar agente…". */
   noMembers: 'Ninguém aqui ainda.',
@@ -673,7 +685,7 @@ export const CHANNEL_MENU_SAME_AS: Partial<Record<ChannelMenuId, 'pane.copy-link
  * What the pane knows that the daemon does not: whether the members column is open now, and the star: `star` is present only
  * where the host can star (`on` is the channel's CURRENT state); without it the menu has no star row.
  */
-export interface ChannelMenuView { membersOpen: boolean; star?: { on: boolean }; notify?: NotifyLevel }
+export interface ChannelMenuView { membersOpen?: boolean; star?: { on: boolean }; notify?: NotifyLevel }
 
 /** The star's rows of the channel's menu and the words of its buttons (the popover's too). */
 export const STAR_TEXT = {
@@ -689,7 +701,7 @@ export const STAR_TEXT = {
  * the panel's own rows, and last "Encerrar canal…" (or "Reabrir canal"). Closed: the gestures that need an open channel go. The
  * desk's channel follows the desk (C17): it has neither "Encerrar" nor "Reabrir", and its second line says why.
  */
-export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined, view: ChannelMenuView = { membersOpen: false }): ChannelMenuEntry[] {
+export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined, view: ChannelMenuView = {}): ChannelMenuEntry[] {
   const members = answer?.members ?? []
   const count = answer ? members.length : c.members
   const muted = members.filter(silent).length
@@ -700,7 +712,8 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
   const nobody = count === 0
   const rows: ChannelMenuEntry[] = [{ heading: info }, ...(kind !== undefined ? [{ heading: kind }] : [])]
   if (!closed) rows.push({ id: 'join', icon: ICON.join, label: PANE_TEXT.joinMenu, group: 'agent' })
-  if (count > 0) rows.push({ id: 'members', icon: 'sidebar-simple', label: PANE_TEXT.members, checked: view.membersOpen })
+  // A column a host holds is a toggle (checked); the pane's own members open in the box (a plain row that opens it).
+  if (count > 0) rows.push(view.membersOpen !== undefined ? { id: 'members', icon: 'sidebar-simple', label: PANE_TEXT.members, checked: view.membersOpen } : { id: 'members', icon: 'users', label: `${PANE_TEXT.members}…` })
   rows.push({ id: 'toEnd', icon: 'arrow-line-down', label: PANE_TEXT.toEnd })
   if (view.star) rows.push(view.star.on ? { id: 'star', icon: 'star-fill', label: STAR_TEXT.take, group: 'settings' } : { id: 'star', icon: 'star', label: STAR_TEXT.put, group: 'settings' })
   // The desktop notification of this channel (window-local): three rows, the current one checked. Only where the host can notify.

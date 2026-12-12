@@ -694,6 +694,8 @@ export interface PickSpec<T> {
    * `page`, the chips that are on go to `page` instead, and the rows are not filtered here. Absent: no chips.
    */
   tags?: readonly PickTag[]
+  /** The ids of `tags` that are on when the box opens (a default filter the person may turn off). Absent: none. */
+  tagsOn?: readonly string[]
   /**
    * The rows come in pages: the first when the box opens (or the text or the chips change), the next when the list nears its
    * end, one request at a time; an answer for an older text or older chips is dropped. The rows are shown in the order the
@@ -712,6 +714,11 @@ export interface PickManySpec<T> extends PickSpec<T> {
   confirmLabel?: string
   /** The verb after "Enter" in the footer ("Espaço marca vários · Enter junta"). Default: "confirma". */
   confirmHint?: string
+  /**
+   * Values that are in already (the members of a channel the person calls agents to): drawn marked from the start, never
+   * counted on the button nor answered; unmarking one changes nothing. Absent: every row starts unmarked.
+   */
+  held?: readonly T[]
 }
 
 export interface TetherUi {

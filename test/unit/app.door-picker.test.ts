@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DoorHost } from '../../app/renderer/door/host.ts'
 import { engineOf, registerAgentUi } from '../../app/renderer/agent-ui.ts'
-import { confirmText, foldKey, groupHeading, hasEngineColumn, hasStateColumn, stateMark, headingName, manyChosen, manyCount, manyFooter, manyOptions, moveLine, moveSelection, numberedRow, orderedItems, pickLines, rankPicks, reselect, reselectLine, runList, runMany, runSteps, spotOf, toggleMark, PICK_PAGE, type Ask, type AskContext, type PickAnswer, type PickHeading, type PickLine } from '../../app/renderer/door/picker-rules.ts'
+import { confirmText, foldKey, freshMarks, groupHeading, hasEngineColumn, hasStateColumn, stateMark, headingName, manyChosen, manyCount, manyFooter, manyOptions, moveLine, moveSelection, numberedRow, orderedItems, pickLines, rankPicks, reselect, reselectLine, runList, runMany, runSteps, spotOf, toggleMark, PICK_PAGE, type Ask, type AskContext, type PickAnswer, type PickHeading, type PickLine } from '../../app/renderer/door/picker-rules.ts'
 import { displayRows, filterByTags, listViewport, maxScroll, pagedRows, pagerFail, pagerNext, pagerReset, pagerSettle, rowWindow, sameWindow, scrollToShow, tagGroups, toggleTag, PAGER_START, PICK_OVERSCAN, PICK_ROW_PX, type PagerState } from '../../app/renderer/door/picker-rules.ts'
 import type { PickItem, PickSpec, PickTag } from '../../app/renderer/ext-api.ts'
 
@@ -193,7 +193,21 @@ describe('pick.many rules', () => {
     assert.equal(confirmText(o, manyCount(toggleMark(toggleMark(none, 'a'), 'b'), true)), 'Juntar 2')
     assert.equal(confirmText(o, manyCount(none, false)), 'Juntar')
     assert.equal(manyFooter(o), 'Espaço marca vários · Enter junta · Esc fecha')
-    assert.deepEqual(manyOptions({ title: 't', items: [] }), { confirmLabel: 'Confirmar', confirmHint: 'confirma' })
+    assert.deepEqual(manyOptions({ title: 't', items: [] }), { confirmLabel: 'Confirmar', confirmHint: 'confirma', held: new Set() })
+  })
+
+  test('held values (already in) start marked, are never counted nor answered, and unmarking one changes nothing', () => {
+    const list = [it('a'), it('b'), it('c')]
+    const o = manyOptions({ title: 't', items: [], confirmLabel: 'Chamar', held: ['a', 'b'] })
+    assert.deepEqual([...o.held], ['a', 'b'])
+    const start: ReadonlySet<unknown> = new Set(o.held)
+    assert.deepEqual([...freshMarks(start, o.held)], [])
+    assert.equal(manyCount(start, false, o.held), 0)
+    assert.deepEqual(manyChosen(list, start, list[0], o.held), [], 'Enter on a held row answers nothing')
+    assert.deepEqual(manyChosen(list, start, list[2], o.held).map(i => i.value), ['c'], 'Enter on a free row takes it')
+    const marked = toggleMark(toggleMark(start, 'c'), 'a')
+    assert.equal(manyCount(marked, true, o.held), 1)
+    assert.deepEqual(manyChosen(list, marked, list[1], o.held).map(i => i.value), ['c'])
   })
 
   test('runMany: the confirmed values; closing, Esc and going back resolve undefined; the ask carries the words', async () => {
