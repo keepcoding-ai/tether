@@ -277,10 +277,21 @@ const TO_ACTS: ReadonlySet<string> = new Set<Act>(['deliver'])
 /** One fact for one agent. Lines of several facts, even of several issues, join as they are: each one names its issue and how to read it. */
 export interface Notice { slot: string; line: string }
 
+/** What the document says after an act that a line must carry. */
+export interface NoticeFacts { allApproved: boolean }
+
+/** True when the open issue has nothing alive to check: at least one deliverable not parked, all of them approved, and no open question. */
+export function allApprovedOf(issue: Pick<Issue, 'closedAt'>, doc: Pick<ItemsDoc, 'questions' | 'deliverables'>): boolean {
+  if (issue.closedAt !== undefined || doc.questions.some((q) => q.state === 'open')) return false
+  const alive = doc.deliverables.filter((d) => d.state !== 'parked')
+  return alive.length > 0 && alive.every((d) => d.state === 'approved')
+}
+
 /** Who must know of what an act recorded, and the line each gets. `issue` is as the act left it. Never the one who acted, never the person. */
-export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'>, entries: readonly ActivityEntry[]): Notice[] {
+export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'>, entries: readonly ActivityEntry[], facts?: NoticeFacts): Notice[] {
   const out: Notice[] = []
   // The act that hands the issue over already sends the new owner to read it, description included: one line only.
+  let lastApprove = -1
   const handed = entries.some((e) => e.act === 'owner')
   for (const e of entries) {
     if (e.act === 'describe' && handed) continue
@@ -289,6 +300,11 @@ export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'
     const read = `issues_read ${JSON.stringify({ issue: `issue#${issue.number}`, ...(e.item ? { item: e.item } : {}) })}${e.act === 'owner' ? '; siga a skill issue' : ''}`
     const fact = e.act === 'owner' ? 'passou a issue para você' : cut(oneLine(e.text), NOTICE_WORDS_MAX)
     out.push({ slot, line: `issue#${issue.number} ${quoted(issue.title)}${e.item ? ` ${e.item}` : ''}: ${e.byName} ${fact} → ${read}` })
+    if (e.act === 'approve') lastApprove = out.length - 1
+  }
+  if (facts?.allApproved && lastApprove >= 0) {
+    const n = out[lastApprove]!
+    out[lastApprove] = { ...n, line: `${n.line}; tudo aprovado: feche com issues_close ${JSON.stringify({ issue: `issue#${issue.number}` })}` }
   }
   return out
 }
