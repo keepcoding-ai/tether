@@ -8,7 +8,8 @@
 //   d. as c, and LINKED_OPEN of the open issues tied to channels (the channel request of the issues extension, after the launch):
 //      CHANNELS_COMMON common channels plus the desk channel of the desk in view (born by the real gesture "Dar a mesa a um agente…");
 //      the desk channel's tab and the busiest common channel's tab are open on the desk in view, each showing its strip.
-//      ISSUES_PERF_ONLY=<scenario name> runs just that scenario (to try a change; the table and the file then hold only it).
+//      e and f split d: e has the channels and the desk owner but no link; f has the links but no channel tab open.
+//      ISSUES_PERF_ONLY=<scenario names, comma separated> runs just those scenarios (to try a change; the table and the file then hold only it).
 // Every scenario has 6 desks and 200 agent panes. What is measured, per scenario:
 //   1. memory after settling: the app's processes (main = Browser, renderer = Tab, GPU, the rest) and tetherd, private and working set;
 //   2. window response: median and p95 of TAB_SWITCHES tab switches (pointerdown to the second frame after the tab is active) and
@@ -105,12 +106,15 @@ const TIMERS_SCRIPT = `(() => {
   };
 })()`
 
-interface Scenario { name: string; enabled: boolean; seed: boolean; channels?: boolean }
+interface Scenario { name: string; enabled: boolean; seed: boolean; channels?: { link: boolean; tabs: boolean } }
 const SCENARIOS: Scenario[] = [
   { name: 'a-off', enabled: false, seed: false },
   { name: 'b-on-empty', enabled: true, seed: false },
   { name: 'c-on-450', enabled: true, seed: true },
-  { name: 'd-on-450-channels', enabled: true, seed: true, channels: true },
+  { name: 'd-on-450-channels', enabled: true, seed: true, channels: { link: true, tabs: true } },
+  // Separation of d: e = the same channels and desk owner, no link; f = the same links, no channel tab open.
+  { name: 'e-on-450-chan-nolink', enabled: true, seed: true, channels: { link: false, tabs: true } },
+  { name: 'f-on-450-link-nochan-tabs', enabled: true, seed: true, channels: { link: true, tabs: false } },
 ]
 
 interface Mem { privateMB: number; workingSetMB: number }
@@ -172,7 +176,7 @@ async function perfLabels(page: Page): Promise<Record<string, number>> {
  * them through the extension's own `channel` request, then the tab of the desk channel and of the busiest common one opened on the
  * desk in view. Issue numbers 1..SEED_CLOSED are the closed ones (seeded first), so the open ones are SEED_CLOSED+1..SEED_CLOSED+open.
  */
-async function linkIssuesToChannels(page: Page, app: ElectronApplication, name: string, deskId: string, ownerPane: string, open: number): Promise<{ linked: number; channelTabs: number; stripsShown: number; perChannel: Record<string, number> }> {
+async function linkIssuesToChannels(page: Page, app: ElectronApplication, name: string, deskId: string, ownerPane: string, open: number, mode: { link: boolean; tabs: boolean }): Promise<{ linked: number; channelTabs: number; stripsShown: number; perChannel: Record<string, number> }> {
   const ask = async <T>(ext: string, req: string, args: unknown): Promise<T> => {
     const r = await page.evaluate(([e, n, a]) => window.tether.request({ t: 'ext-request', ext: e, name: n, args: a }), [ext, req, args] as const) as { result?: T; error?: unknown }
     if (r?.result === undefined) throw new Error(`[${name}] request ${ext}.${req} ${JSON.stringify(args)} answered no result: ${JSON.stringify(r).slice(0, 300)}; check that the extension is on and the home is the test's`)
@@ -195,21 +199,21 @@ async function linkIssuesToChannels(page: Page, app: ElectronApplication, name: 
   const targets: string[] = [...Array(8).fill(common[0]), ...Array(5).fill(deskChannel), ...Array(3).fill(common[1]), ...Array(2).fill(common[2]), ...Array(2).fill(common[3])]
   assert.equal(targets.length, LINKED_OPEN, `[${name}] the link plan should cover ${LINKED_OPEN} issues`)
   const perChannel: Record<string, number> = {}
-  for (let i = 0; i < LINKED_OPEN; i++) {
+  for (let i = 0; i < (mode.link ? LINKED_OPEN : 0); i++) {
     const number = SEED_CLOSED + 1 + i
     assert.ok(number <= SEED_CLOSED + open, `[${name}] issue ${number} should be one of the ${open} open ones`)
     await ask('issues', 'channel', { issue: number, channel: targets[i] })
     perChannel[targets[i]!] = (perChannel[targets[i]!] ?? 0) + 1
   }
   let stripsShown = 0
-  for (const id of [deskChannel, common[0]!]) {
+  for (const id of mode.tabs ? [deskChannel, common[0]!] : []) {
     await page.evaluate(([i]) => window.__tether.ext.channels.run('channels.open', { channel: i }), [id] as const)
     await page.waitForSelector(`.ch-pane[data-channel="${id}"] .ch-strip`, { timeout: 20_000 }).catch(e => { throw new Error(`[${name}] the strip of channel ${id} did not show in 20 s (${String(e).slice(0, 120)}); linked per channel ${JSON.stringify(perChannel)}`) })
     stripsShown++
   }
   const panels = await page.evaluate(() => window.__tether.panelIds())
   const channelTabs = panels.filter(p => p.startsWith('channel:')).length
-  return { linked: LINKED_OPEN, channelTabs, stripsShown, perChannel }
+  return { linked: mode.link ? LINKED_OPEN : 0, channelTabs, stripsShown, perChannel }
 }
 
 async function runScenario(sc: Scenario): Promise<Result> {
@@ -283,7 +287,7 @@ async function runScenario(sc: Scenario): Promise<Result> {
       await page.waitForFunction(i => window.__tether.panelIds().includes(`issue:${i}`), id, { timeout: 30_000 })
       issueOpen = true
       if (sc.channels) {
-        const ch = await linkIssuesToChannels(page, app, sc.name, first, firstPanes[0]!, seeded!.open)
+        const ch = await linkIssuesToChannels(page, app, sc.name, first, firstPanes[0]!, seeded!.open, sc.channels)
         linked = ch.linked; channelTabs = ch.channelTabs; stripsShown = ch.stripsShown; perChannel = ch.perChannel
       }
     } else if (sc.enabled) {
@@ -375,7 +379,7 @@ async function runScenario(sc: Scenario): Promise<Result> {
     assert.equal(n, PANES, `[${sc.name}] ${PANES} agent panes should be built; ${n} were`)
     assert.equal(tabMs.length > 0, true, `[${sc.name}] at least one tab switch should be measured; no clickable tab was found`)
     if (sc.enabled) assert.equal(issueOpen, true, `[${sc.name}] the issues surface should be open`)
-    if (sc.channels) assert.deepEqual([linked, channelTabs, stripsShown], [LINKED_OPEN, 2, 2], `[${sc.name}] linked issues, channel tabs and strips shown`)
+    if (sc.channels) assert.deepEqual([linked, channelTabs, stripsShown], [sc.channels.link ? LINKED_OPEN : 0, sc.channels.tabs ? 2 : 0, sc.channels.tabs ? 2 : 0], `[${sc.name}] linked issues, channel tabs and strips shown`)
     if (sc.seed) assert.deepEqual([result.built.seededOpen, result.built.seededClosed], [SEED_OPEN, SEED_CLOSED], `[${sc.name}] the seeded counts`)
     return result
   } finally {
@@ -419,7 +423,7 @@ test('issues cost: memory, window response and timers at rest, extension off / o
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const results: Result[] = []
-  for (const sc of SCENARIOS.filter(x => !process.env.ISSUES_PERF_ONLY || x.name === process.env.ISSUES_PERF_ONLY)) {
+  for (const sc of SCENARIOS.filter(x => !process.env.ISSUES_PERF_ONLY || process.env.ISSUES_PERF_ONLY.split(',').includes(x.name))) {
     console.log(`\n[issues-perf] scenario ${sc.name}`)
     results.push(await runScenario(sc))
   }
