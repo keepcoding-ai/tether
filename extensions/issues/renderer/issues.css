@@ -21,8 +21,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 /* The header: its own ground and a rule below. Title, then what waits for the person and what is being done, then the strip of properties. */
 .is-head { display: grid; gap: 6px; padding: 10px 12px 9px; min-width: 0; background: var(--bg-2); border-bottom: 1px solid var(--border); }
 .is-head.light { gap: 1px; padding: 8px 8px 5px 14px; }
-.is-title { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
-.is-t { margin: 0; font-size: 16px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+.is-title { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; min-width: 0; }
+.is-t { flex: 1 1 8em; min-width: 0; margin: 0; font-size: 16px; font-weight: 650; line-height: 1.35; overflow-wrap: break-word; }
 .is-head.light .is-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .is-pane .is-dsc { display: grid; place-items: center; width: 22px; height: 22px; margin-top: 1px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; flex: none; }
 .is-dsc .ph { width: 15px; height: 15px; }

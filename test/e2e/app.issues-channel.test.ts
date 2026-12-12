@@ -429,6 +429,47 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     }
     await size(1700, 900)
 
+    // ================= 6b. titles wrap by word at a narrow pane =========================================================================
+    console.log('step 6b')
+    await activate(`issue:${I1.id}`)
+    for (const width of [360, 200]) {
+    await i1.evaluate((e, w) => { (e as HTMLElement).style.width = `${w}px` }, width)
+    try {
+      // Every title of the tab, measured by the lines its characters fall on (Range rects): the line count, and the longest run of a line.
+      const lines = await i1.evaluate(root => {
+        const out: { what: string; text: string; lines: number; shortest: number }[] = []
+        for (const [what, sel] of [['issue title', '.is-t'], ['milestone title', '.pa-ti'], ['task title', '.pa-tx']] as const) {
+          for (const el of Array.from(root.querySelectorAll(sel))) {
+            const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+            const tops: number[] = []
+            const chars: number[] = []
+            for (let n = w.nextNode() as Text | null; n; n = w.nextNode() as Text | null) {
+              for (let i = 0; i < n.length; i++) {
+                if (/\s/.test(n.data[i]!)) continue
+                const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1)
+                const rect = r.getClientRects()[0]
+                if (!rect) continue
+                let k = tops.findIndex(t => Math.abs(t - rect.top) < 3)
+                if (k < 0) { tops.push(rect.top); chars.push(0); k = tops.length - 1 }
+                chars[k]!++
+              }
+            }
+            out.push({ what, text: (el.textContent ?? '').slice(0, 40), lines: tops.length, shortest: chars.length ? Math.min(...chars) : 0 })
+          }
+        }
+        return out
+      })
+      console.log(`titles at a ${width} px pane:\n  ${lines.map(l => `${l.what} "${l.text}": ${l.lines} line(s), shortest ${l.shortest} letters`).join('\n  ')}`)
+      assert.ok(lines.some(l => l.what === 'issue title') && lines.some(l => l.what === 'milestone title'), 'the issue title and a milestone title were measured')
+      for (const l of lines) {
+        assert.ok(l.lines <= 2, `${l.what} "${l.text}" wraps in ${l.lines} lines at ${width} px (at most 2)`)
+        if (l.lines > 1) assert.ok(l.shortest >= 2, `${l.what} "${l.text}" has a line with a single letter at ${width} px: the row breaks mid-word`)
+      }
+    } finally {
+      await i1.evaluate(e => { (e as HTMLElement).style.removeProperty('width') })
+    }
+    }
+
     // ================= 2. Discutir =====================================================================================================
     const balloons: string[] = []
     /** The pointer over the issue's title (or an item row) shows the balloon at it: its rect is measured against the pointer. */
