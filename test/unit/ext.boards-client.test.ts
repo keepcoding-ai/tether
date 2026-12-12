@@ -112,11 +112,39 @@ describe('connection', () => {
     assert.equal(disposed, 1)
   })
 
-  test('turn: the same inside one synchronous run, a new one after it', async () => {
-    const c = new BoardsClient(new Daemon())
-    const t = c.turn()
-    assert.equal(c.turn(), t)
-    await Promise.resolve()
-    assert.notEqual(c.turn(), t)
+  test('two panes of one board are one watch; the last to let go is one unwatch', async () => {
+    const d = new Daemon()
+    const c = new BoardsClient(d)
+    const p1 = {}, p2 = {}
+    await c.watch('b_a', p1); await c.watch('b_a', p2); await c.watch('b_a', p1)
+    await c.unwatch('b_a', p1)
+    assert.deepEqual(d.calls.map((x) => x.name), ['watch'])
+    await c.unwatch('b_a', p2)
+    await c.unwatch('b_a', p2)
+    assert.deepEqual(d.calls.map((x) => x.name), ['watch', 'unwatch'])
+  })
+
+  test('a connection sends one watch for each board held, however many panes; a board let go is not sent', async () => {
+    const calls: (() => void)[] = []
+    const d = new Daemon() as Daemon & { onConnected(fn: () => void): { dispose(): void } }
+    d.onConnected = (fn) => { calls.push(fn); return { dispose() {} } }
+    const c = new BoardsClient(d)
+    c.start()
+    const p1 = {}, p2 = {}, p3 = {}
+    await c.watch('b_a', p1); await c.watch('b_a', p2); await c.watch('b_b', p3); await c.watch('b_c', p3); await c.unwatch('b_c', p3)
+    d.calls.length = 0
+    calls[0]!()
+    assert.deepEqual(d.calls.map((x) => `${x.name}:${(x.args as { id: string }).id}`).sort(), ['watch:b_a', 'watch:b_b'])
+  })
+
+  test('a watch that failed is sent again by the next holder call', async () => {
+    const d = new Daemon()
+    const c = new BoardsClient(d)
+    const p = {}
+    d.fail = { message: 'sem conexão com o tetherd' }
+    await assert.rejects(c.watch('b_a', p))
+    d.fail = undefined
+    await c.watch('b_a', p)
+    assert.deepEqual(d.calls.map((x) => x.name), ['watch', 'watch'])
   })
 })

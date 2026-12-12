@@ -85,8 +85,8 @@ export class BoardsClient {
   private listed = false
   /** The panes that start their watch and reading again when tetherd is connected (again): one entry per pane, never per event. */
   private readonly connectedBy = new Set<() => void>()
-  private turnId = 0
-  private turnOpen = false
+  /** board id → the panes that hold its watch, and whether the daemon was told on the current connection. */
+  private readonly watches = new Map<string, { owners: Set<object>; sent: boolean }>()
 
   constructor(daemon: BoardsDaemon) { this.daemon = daemon }
 
@@ -106,6 +106,7 @@ export class BoardsClient {
     this.byBoard.clear()
     this.byIssue.clear()
     this.connectedBy.clear()
+    this.watches.clear()
     this.records.clear()
   }
 
@@ -115,13 +116,16 @@ export class BoardsClient {
     return { dispose: () => { this.connectedBy.delete(fn) } }
   }
 
-  /** The number of the current synchronous turn: what a pane sent in the same turn as a connection was already sent on it. */
-  turn(): number {
-    if (!this.turnOpen) { this.turnOpen = true; queueMicrotask(() => { this.turnOpen = false; this.turnId++ }) }
-    return this.turnId
-  }
-
+  /**
+   * tetherd is connected (at start and at every reconnection): the old connection's watches are gone, so each board some pane
+   * holds is watched ONCE on the new one (the daemon makes a repeated watch a no-op), then the panes read again.
+   */
   private connected(): void {
+    for (const [id, w] of this.watches) {
+      if (w.owners.size === 0) continue
+      w.sent = true
+      this.ask('watch', { id }).catch(() => { w.sent = false })
+    }
     for (const f of [...this.connectedBy]) {
       try { f() } catch (e) { console.error('boards: reconnect:', e) }
     }
@@ -189,8 +193,22 @@ export class BoardsClient {
   async remove(id: string): Promise<void> { await this.ask('remove', { id }); this.records.delete(id) }
   issues(id: string, per?: number): Promise<IssuesAnswer> { return this.ask('issues', { id, ...(per ? { per } : {}) }) }
   more(id: string, stage: Stage, after: string, per?: number): Promise<MoreAnswer> { return this.ask('more', { id, stage, after, ...(per ? { per } : {}) }) }
-  async watch(id: string): Promise<void> { await this.ask('watch', { id }) }
-  async unwatch(id: string): Promise<void> { await this.ask('unwatch', { id }) }
+  /** `owner` (a pane) holds the board's watch; tetherd is told on the first holder only, however many panes show the board. */
+  async watch(id: string, owner: object = this): Promise<void> {
+    let w = this.watches.get(id)
+    if (!w) this.watches.set(id, (w = { owners: new Set(), sent: false }))
+    w.owners.add(owner)
+    if (w.sent) return
+    w.sent = true
+    try { await this.ask('watch', { id }) } catch (e) { w.sent = false; throw e }
+  }
+  /** `owner` lets go; tetherd is told when the last holder does. */
+  async unwatch(id: string, owner: object = this): Promise<void> {
+    const w = this.watches.get(id)
+    if (!w || !w.owners.delete(owner) || w.owners.size > 0) return
+    this.watches.delete(id)
+    if (w.sent) await this.ask('unwatch', { id })
+  }
 }
 
 function add<T>(map: Map<string, Set<T>>, id: string, fn: T): IDisposable {

@@ -16,13 +16,11 @@ import type { ReadState } from './pane-rules.ts'
 export interface FeedClient {
   issues(id: string, per?: number): Promise<IssuesAnswer>
   more(id: string, stage: Stage, after: string, per?: number): Promise<MoreAnswer>
-  watch(id: string): Promise<void>
-  unwatch(id: string): Promise<void>
+  watch(id: string, owner?: object): Promise<void>
+  unwatch(id: string, owner?: object): Promise<void>
   retrier(again: () => void): OfflineRetry | undefined
   /** Runs the listener at every connection to tetherd (the core's `onConnected`). */
   onConnected?(fn: () => void): IDisposable
-  /** The current synchronous turn: a watch sent in the turn of a connection is already on that connection. */
-  turn?(): number
 }
 
 /** What the pane draws next: everything, some stages, the notice, or the header (the record). */
@@ -68,7 +66,6 @@ export class BoardFeed {
   private retry: OfflineRetry | undefined
   private more = new Set<Stage>()
   private disposed = false
-  private sentTurn: number | undefined
   private readonly connectedSub: IDisposable | undefined
 
   constructor(o: FeedOptions) {
@@ -76,12 +73,9 @@ export class BoardFeed {
     this.connectedSub = o.client.onConnected?.(() => { this.reconnected() })
   }
 
-  /** tetherd is connected (at start, or again): the old connection's watch is gone, so a pane in sight watches and reads again. Idempotent: what was already sent in this very turn (the retry just before) is not repeated. */
+  /** tetherd is connected (at start, or again): the client watches again for every board held, and a pane in sight reads again. */
   private reconnected(): void {
     if (!this.visible || this.disposed) return
-    const turn = this.o.client.turn?.()
-    if (turn !== undefined && turn === this.sentTurn) return
-    this.watching = false
     this.startWatch()
     this.read()
   }
@@ -109,14 +103,13 @@ export class BoardFeed {
   private startWatch(): void {
     if (this.watching) return
     this.watching = true
-    this.sentTurn = this.o.client.turn?.()
-    this.o.client.watch(this.o.id).catch((e: unknown) => { this.failed(e, 'watch') })
+    this.o.client.watch(this.o.id, this).catch((e: unknown) => { this.failed(e, 'watch') })
   }
 
   private stopWatch(): void {
     if (!this.watching) return
     this.watching = false
-    this.o.client.unwatch(this.o.id).catch(() => { /* the connection that held the watch is gone with it */ })
+    this.o.client.unwatch(this.o.id, this).catch(() => { /* the connection that held the watch is gone with it */ })
   }
 
   // ---- reading ---------------------------------------------------------------------------

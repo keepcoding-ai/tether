@@ -7,8 +7,8 @@
 // `from` is the stage it was in for this board before (none: it is new to the board), so a screen that never loaded the card can
 // still keep its stage totals.
 //
-// Watches are counted per connection, because the same board may be open twice in one window; `dropConn` lets all of a
-// connection's watches go.
+// A watch is a (connection, board) pair, not a count: the window's client sends it once however many panes show the board, a
+// repeated one is a no-op, and `unwatch` removes the pair. `dropConn` lets all of a connection's watches go.
 import type { IssuesDoor } from '../../issues/daemon.ts'
 import type { IssueEvent, Summary } from '../../issues/schema.ts'
 import { passes, type Filter, type Stage } from '../filter-rules.ts'
@@ -27,8 +27,8 @@ interface Watched {
   id: string
   filter: Filter
   sig: string
-  /** conn -> how many panes of it watch the board. */
-  conns: Map<number, number>
+  /** The connections that watch the board. */
+  conns: Set<number>
   /** The ids the board shows; undefined while it is being built. */
   members: Map<string, Stage> | undefined
   /** What changed while the ids were being built, told in order afterwards. */
@@ -55,12 +55,12 @@ export class Watches {
     if (!w) {
       const board = this.#deps.board(id)
       if (!board) return
-      w = { id, filter: board.filter, sig: JSON.stringify(board.filter), conns: new Map(), members: undefined, pending: [], gen: 0 }
+      w = { id, filter: board.filter, sig: JSON.stringify(board.filter), conns: new Set(), members: undefined, pending: [], gen: 0 }
       this.#by.set(id, w)
       this.#off ??= this.#deps.door.onChange((e) => { this.#heard(e) })
       void this.#build(w)
     }
-    w.conns.set(conn, (w.conns.get(conn) ?? 0) + 1)
+    w.conns.add(conn)
     let mine = this.#ofConn.get(conn)
     if (!mine) this.#ofConn.set(conn, mine = new Set())
     mine.add(id)
@@ -68,9 +68,7 @@ export class Watches {
 
   unwatch(id: string, conn: number): void {
     const w = this.#by.get(id)
-    const n = w?.conns.get(conn)
-    if (!w || n === undefined) return
-    if (n > 1) { w.conns.set(conn, n - 1); return }
+    if (!w || !w.conns.has(conn)) return
     this.#release(id, w, conn)
   }
 
@@ -112,7 +110,7 @@ export class Watches {
   #drop(id: string, w: Watched): void {
     w.gen++
     this.#by.delete(id)
-    for (const c of w.conns.keys()) { this.#ofConn.get(c)?.delete(id); if (this.#ofConn.get(c)?.size === 0) this.#ofConn.delete(c) }
+    for (const c of w.conns) { this.#ofConn.get(c)?.delete(id); if (this.#ofConn.get(c)?.size === 0) this.#ofConn.delete(c) }
     w.conns.clear()
     if (this.#by.size === 0) { this.#off?.(); this.#off = undefined }
   }

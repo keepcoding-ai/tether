@@ -233,7 +233,7 @@ describe('watching', () => {
     assert.equal(t.named('board-issue').length, 10)
   })
 
-  test('counted per connection: two panes of one connection need two unwatches; a connection that goes takes its watches', async () => {
+  test('a watch is a (connection, board) pair: a repeated one is a no-op, one unwatch removes it; a connection that goes takes its watches', async () => {
     const home = await mkdtemp(join(tmpdir(), 'tether-boards-watches-'))
     homes.push(home)
     const door = new FakeDoor()
@@ -243,9 +243,13 @@ describe('watching', () => {
     w.watch('b_aaaaaaa', 1); w.watch('b_aaaaaaa', 1); w.watch('b_aaaaaaa', 2); w.watch('b_bbbbbbb', 1)
     await settle()
     assert.equal(w.size, 2)
+    const listeners = door.listeners.size
+    w.watch('b_aaaaaaa', 1)
+    assert.equal(w.size, 2, 'a repeated watch changes nothing')
+    assert.equal(door.listeners.size, listeners)
     w.unwatch('b_aaaaaaa', 1)
     w.dropConn(2)
-    assert.equal(w.size, 2, 'connection 1 still has one pane on A and one on B')
+    assert.equal(w.size, 1, 'one unwatch took the pair: A had connections 1 and 2, both gone; B stays for connection 1')
     w.dropConn(1)
     assert.equal(w.size, 0)
     assert.equal(door.listeners.size, 0, 'nobody left: the listener is let go')
