@@ -172,6 +172,9 @@ export class IssuesClient {
     return { dispose: () => { this.seenListeners.delete(listener) } }
   }
 
+  /** One reading of an issue by number or id (the closed ones too), kept nowhere: for whoever caches it itself (the speech quotes). */
+  readOnce(ref: string | number): Promise<IssueDocument> { return this.call<IssueDocument>('read', typeof ref === 'string' ? ref : undefined, { issue: ref }) }
+
   /** The daemon's list (filters of the verb `list`); what comes is kept in the cache. */
   async list(args: ListArgs = {}): Promise<IssueListPage> {
     this.listsOut++

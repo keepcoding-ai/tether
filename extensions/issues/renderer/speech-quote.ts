@@ -1,0 +1,278 @@
+// `issue#12` and an issue or item link in a channel's speech, drawn as a quote with the CURRENT state (the channels'
+// `provideSpeechBits`, embed.ts). Cost follows what is seen:
+//  - a quote asks the daemon only once its slot is in view (`env.watch`): a speech scrolled away, or a channel view hidden, reads nothing;
+//  - the reading is kept per issue (`cache`), shared by every quote of it, and dropped on the issue's own event; the quotes in view
+//    then read again, the ones out of view only mark "stale" and pay when they come back;
+//  - there is no polling: the only subscription is the daemon's events, taken with the first quote and given back with the last;
+//  - a slot that left the page (`env.live` says no) is let go the next time something touches it.
+import type { SpeechBitProvider } from '../../channels/renderer/embed.ts'
+import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import type { IssueDocument, Summary } from '../schema.ts'
+import { findIssueTokens, QUOTE_TEXT, quoteRef, quoteView, type QuoteRef, type QuoteView } from './quote-rules.ts'
+
+/** The part of the client the quotes read. */
+export interface QuoteClient {
+  /** One reading of an issue by number or id, kept nowhere (the quotes cache it themselves). */
+  read(ref: string | number): Promise<IssueDocument>
+  onSeen(listener: (id: string, summary: Summary | undefined) => void): IDisposable
+}
+
+/** The page under the quotes (a fake in the tests). */
+export interface QuoteEnv {
+  make(tag: 'span' | 'button'): HTMLElement
+  /** Tells `cb(true|false)` as the element comes into view and goes out of it; the handle stops it. */
+  watch(el: HTMLElement, cb: (visible: boolean) => void): IDisposable
+  /** Whether the element is still in the page. */
+  live(el: HTMLElement): boolean
+}
+
+export interface QuoteHost {
+  /** Opens (or brings forward) the issue's tab at the item, unfolding the way to it. */
+  open(issue: string, item: string | undefined): void
+}
+
+interface Entry {
+  doc?: IssueDocument
+  /** The daemon said there is no such issue. */
+  missing?: true
+  reading?: Promise<void>
+  /** An event came while the reading was out: it may predate it. */
+  dirty?: true
+}
+
+interface Bit {
+  readonly slot: HTMLElement
+  readonly token: string
+  readonly ref: QuoteRef
+  visible: boolean
+  /** What is drawn is not the cache's now (nothing yet, or an event dropped it while out of view). */
+  stale: boolean
+  watcher?: IDisposable
+}
+
+/** The most readings kept (the oldest goes first; its quotes read again when next seen). */
+export const MOST_QUOTED = 64
+
+const isNoIssue = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === 'no-issue'
+
+export class SpeechQuotes implements SpeechBitProvider {
+  private readonly client: QuoteClient
+  private readonly env: QuoteEnv
+  private readonly host: QuoteHost
+  private readonly cache = new Map<string, Entry>()
+  /** Issue id → the keys of the cache that hold it (`i_x` and `#12` both). */
+  private readonly keysOf = new Map<string, Set<string>>()
+  private readonly bits = new Map<string, Set<Bit>>()
+  private sub: IDisposable | undefined
+  private disposed = false
+
+  constructor(client: QuoteClient, env: QuoteEnv, host: QuoteHost) {
+    this.client = client
+    this.env = env
+    this.host = host
+  }
+
+  /** How many quotes are alive and how many readings are kept (for tests). */
+  get alive(): number { let n = 0; for (const s of this.bits.values()) n += s.size; return n }
+  get cached(): number { return this.cache.size }
+  get listening(): boolean { return this.sub !== undefined }
+
+  dispose(): void {
+    this.disposed = true
+    this.sub?.dispose()
+    this.sub = undefined
+    for (const set of this.bits.values()) for (const b of set) b.watcher?.dispose()
+    this.bits.clear()
+    this.cache.clear()
+    this.keysOf.clear()
+  }
+
+  // ---- the channels' hook ------------------------------------------------------------------
+
+  find(text: string): ReadonlyArray<{ start: number; end: number }> { return findIssueTokens(text) }
+
+  draw(token: string, slot: HTMLElement): boolean {
+    const ref = quoteRef(token)
+    if (!ref || this.disposed) return false
+    const bit: Bit = { slot, token, ref, visible: false, stale: true }
+    slot.className = 'is-quote'
+    this.paintPlain(bit)
+    let set = this.bits.get(ref.key)
+    if (!set) this.bits.set(ref.key, (set = new Set()))
+    set.add(bit)
+    this.sub ??= this.client.onSeen((id, summary) => { this.seen(id, summary) })
+    bit.watcher = this.env.watch(slot, (visible) => { this.moved(bit, visible) })
+    return true
+  }
+
+  // ---- seeing and reading ------------------------------------------------------------------
+
+  private moved(bit: Bit, visible: boolean): void {
+    if (!this.env.live(bit.slot)) { this.drop(bit); return }
+    bit.visible = visible
+    if (visible && bit.stale) this.resolve(bit)
+  }
+
+  private drop(bit: Bit): void {
+    bit.watcher?.dispose()
+    const set = this.bits.get(bit.ref.key)
+    set?.delete(bit)
+    if (set?.size === 0) this.bits.delete(bit.ref.key)
+    if (this.bits.size === 0) { this.sub?.dispose(); this.sub = undefined }
+  }
+
+  /** The reading is in the cache: draw it; else read it (once per issue) and draw every quote of it that is in view. */
+  private resolve(bit: Bit): void {
+    const entry = this.cache.get(bit.ref.key)
+    if (entry && (entry.doc || entry.missing)) { this.paint(bit, entry); return }
+    void this.load(bit.ref)
+  }
+
+  private load(ref: QuoteRef): Promise<void> {
+    let entry = this.cache.get(ref.key)
+    if (!entry) { this.cache.set(ref.key, (entry = {})); this.trim(ref.key) }
+    if (entry.reading) return entry.reading
+    const mine = entry
+    mine.reading = this.client.read(ref.ref).then(
+      (doc) => {
+        if (this.cache.get(ref.key) !== mine) return
+        mine.doc = doc
+        this.index(doc.summary, ref.key)
+      },
+      (e: unknown) => {
+        if (this.cache.get(ref.key) !== mine) return
+        if (isNoIssue(e)) { mine.missing = true; return }
+        // Offline or broken: nothing is kept, so the next time it is in view it asks again; the text stays a plain link.
+        this.cache.delete(ref.key)
+      },
+    ).then(() => {
+      mine.reading = undefined
+      if (this.disposed || this.cache.get(ref.key) !== mine) { this.repaint(ref.key); return }
+      if (mine.dirty) { mine.dirty = undefined; mine.doc = undefined; mine.missing = undefined; void this.load(ref); return }
+      this.repaint(ref.key)
+    })
+    return mine.reading
+  }
+
+  /** Keeps the cache to MOST_QUOTED: the oldest reading that is not out goes, and its quotes wait to be seen again. */
+  private trim(keep: string): void {
+    for (const [key, e] of this.cache) {
+      if (this.cache.size <= MOST_QUOTED) return
+      if (key === keep || e.reading) continue
+      this.cache.delete(key)
+      for (const b of this.bits.get(key) ?? []) b.stale = true
+    }
+  }
+
+  private index(s: Summary, key: string): void {
+    for (const k of new Set([key, s.id, `#${s.number}`])) {
+      let set = this.keysOf.get(s.id)
+      if (!set) this.keysOf.set(s.id, (set = new Set()))
+      set.add(k)
+    }
+  }
+
+  /** The reading of this key changed: draw the quotes in view; the others wait. */
+  private repaint(key: string): void {
+    const entry = this.cache.get(key)
+    for (const bit of [...(this.bits.get(key) ?? [])]) {
+      if (!this.env.live(bit.slot)) { this.drop(bit); continue }
+      if (!bit.visible) { bit.stale = true; continue }
+      if (entry && (entry.doc || entry.missing)) this.paint(bit, entry)
+      else this.paintPlain(bit)
+    }
+  }
+
+  // ---- the daemon's events -----------------------------------------------------------------
+
+  private seen(id: string, summary: Summary | undefined): void {
+    const keys = new Set(this.keysOf.get(id))
+    // An issue that was "not found" may have been born; a reading still out may predate the event.
+    if (summary) keys.add(`#${summary.number}`)
+    keys.add(id)
+    for (const key of keys) {
+      const entry = this.cache.get(key)
+      if (!entry) continue
+      if (entry.reading) { entry.dirty = true; continue }
+      this.cache.delete(key)
+      for (const bit of [...(this.bits.get(key) ?? [])]) {
+        if (!this.env.live(bit.slot)) { this.drop(bit); continue }
+        bit.stale = true
+        if (bit.visible) this.resolve(bit)
+      }
+    }
+    this.keysOf.delete(id)
+  }
+
+  // ---- drawing -----------------------------------------------------------------------------
+
+  private paint(bit: Bit, entry: Entry): void {
+    bit.stale = false
+    const { item, fromLink } = bit.ref
+    if (!entry.doc) { this.paintMissing(bit, fromLink); return }
+    const view = quoteView(entry.doc, item)
+    if (!view) { this.paintMissing(bit, fromLink); return }
+    this.paintQuote(bit, view, entry.doc.summary.id, item)
+  }
+
+  private paintQuote(bit: Bit, view: QuoteView, issue: string, item: string | undefined): void {
+    const b = this.env.make('button')
+    b.className = 'is-quote-btn'
+    b.title = `${view.tip}\n${QUOTE_TEXT.open(view.head)}`
+    b.dataset.issue = issue
+    if (item) b.dataset.item = item
+    for (const [cls, text] of [['is-quote-head', view.head], ['is-quote-text', view.text], ['is-quote-state', view.state]] as const) {
+      const s = this.env.make('span')
+      s.className = cls
+      s.textContent = text
+      b.append(s)
+    }
+    b.addEventListener('click', (ev) => { ev.stopPropagation(); ev.preventDefault(); this.host.open(issue, item) })
+    bit.slot.dataset.state = 'found'
+    bit.slot.replaceChildren(b)
+  }
+
+  /** Not found: the token as it was written, with a quiet mark (never an error box). A link still opens: the tab says what it knows. */
+  private paintMissing(bit: Bit, fromLink: boolean): void {
+    bit.slot.dataset.state = 'missing'
+    const mark = this.env.make('span')
+    mark.className = 'is-quote-miss'
+    mark.textContent = QUOTE_TEXT.missing
+    const issue = typeof bit.ref.ref === 'string' ? bit.ref.ref : undefined
+    bit.slot.replaceChildren(this.plain(bit, fromLink ? issue : undefined), ' ', mark)
+  }
+
+  /** Before the reading (or when it could not be made): the token as a plain link. */
+  private paintPlain(bit: Bit): void {
+    bit.slot.dataset.state = 'plain'
+    const issue = typeof bit.ref.ref === 'string' ? bit.ref.ref : undefined
+    bit.slot.replaceChildren(this.plain(bit, bit.ref.fromLink ? issue : undefined))
+  }
+
+  private plain(bit: Bit, issue: string | undefined): HTMLElement {
+    if (issue === undefined) { const s = this.env.make('span'); s.className = 'is-quote-plain'; s.textContent = bit.token; return s }
+    const b = this.env.make('button')
+    b.className = 'is-quote-btn is-quote-plain'
+    b.textContent = bit.token
+    b.addEventListener('click', (ev) => { ev.stopPropagation(); ev.preventDefault(); this.host.open(issue, bit.ref.item) })
+    return b
+  }
+}
+
+/** The real page: elements of the document, visibility by IntersectionObserver (one observer for every quote). */
+export function pageEnv(): QuoteEnv {
+  const watchers = new Map<Element, (visible: boolean) => void>()
+  let io: IntersectionObserver | undefined
+  const observer = (): IntersectionObserver => (io ??= new IntersectionObserver((entries) => {
+    for (const e of entries) watchers.get(e.target)?.(e.isIntersecting)
+  }))
+  return {
+    make: (tag) => document.createElement(tag),
+    watch: (el, cb) => {
+      watchers.set(el, cb)
+      observer().observe(el)
+      return { dispose: () => { watchers.delete(el); io?.unobserve(el) } }
+    },
+    live: (el) => el.isConnected,
+  }
+}

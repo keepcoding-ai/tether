@@ -17,6 +17,7 @@ import { channelEmbeds } from '../channels/renderer/embed.ts'
 import { discussIn, issueQuote } from './renderer/channel-rules.ts'
 import { ChannelDirectory } from './renderer/channel-directory.ts'
 import { ChannelStrips } from './renderer/channel-strip.ts'
+import { pageEnv, SpeechQuotes } from './renderer/speech-quote.ts'
 
 export { manifest } from './manifest.ts'
 
@@ -142,6 +143,11 @@ export function activate(ui: TetherUi): Disposable[] {
   })
   const stripHandle = channelEmbeds.provideStrip(strips)
 
+  // `issue#12` and the issue or item links in a channel's speeches, as a quote with the current state (renderer/speech-quote.ts). The click
+  // is the app's own link: the core places the pane and asks `reveal`, which unfolds the way to the item and scrolls to it.
+  const quotes = new SpeechQuotes({ read: (ref) => client.readOnce(ref), onSeen: (l) => client.onSeen(l) }, pageEnv(), { open: (issue, item) => { ui.links.follow({ kind: 'issue', id: issue, ...(item ? { item } : {}) }) } })
+  const quotesHandle = channelEmbeds.provideSpeechBits(quotes)
+
   // The `+` (the chooser's type Issues, prefix `!`): create from the typed text, or open one that exists.
   const chooser = ui.chooser.source('issue', issueChooser({
     list: (args) => client.list(args),
@@ -156,7 +162,8 @@ export function activate(ui: TetherUi): Disposable[] {
   }, (id) => client.summary(id)?.title))
 
   return [
-    summaries, heard, presence, placed, chooser, stripHandle,
+    summaries, heard, presence, placed, chooser, stripHandle, quotesHandle,
+    { dispose: () => { quotes.dispose() } },
     { dispose: () => { strips.dispose(); directory.dispose() } },
     { dispose: () => { seals.dispose() } },
     { dispose: () => { client.dispose() } },
