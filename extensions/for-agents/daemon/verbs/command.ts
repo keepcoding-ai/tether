@@ -79,10 +79,19 @@ async function boxTextOf(deps: VerbDeps, owner: string, paneId: string, why?: { 
  * What a command's result leaves behind on the pane: an `unsent` one marks the box dirty (when it says text was left) and
  * answers the sentence for the owner; a proven one on a Claude pane leaves the box clean. Undefined: it ran.
  */
+const UNSENT_TEXT: Readonly<Record<string, string>> = {
+  unreadable: 'a caixa de texto da guia não está legível na tela (guia pequena demais, ou outra coisa cobre a caixa); nada foi digitado. Aumente a guia e tente de novo',
+  'not-cleared': 'a caixa da guia tem texto que o tether não conseguiu apagar; o comando não foi digitado. Veja a guia (read_screen) e limpe a caixa',
+  'not-echoed': 'a caixa da guia não mostrou o comando depois de colado; ele não foi enviado. Veja a guia (read_screen) e tente de novo',
+  newline: 'o Enter virou quebra de linha na caixa; o comando não foi enviado. Veja a guia (read_screen) e tente de novo',
+  'not-taken': 'a guia não aceitou o Enter; o comando ficou na caixa sem ser enviado. Veja a guia (read_screen)',
+}
+
 function settle(deps: VerbDeps, paneId: string, name: string, r: Proven<void> | undefined, claude: boolean): string | undefined {
   if (r?.unsent) {
     if (r.unsent.dirty) deps.api.delivery.markDirty(paneId)
-    return `comando /${name} não rodou: ${r.unsent.reason}`
+    const why = UNSENT_TEXT[r.unsent.reason]
+    return `comando /${name} não rodou: ${r.unsent.reason}${why ? ` (${why})` : ''}`
   }
   if (claude && r?.proven) deps.api.delivery.markDirty(paneId, false)
   return undefined

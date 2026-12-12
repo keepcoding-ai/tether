@@ -7,7 +7,7 @@
 import { slotAnswerPath } from '../../src/core/paths.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { ConductError, type Conductor, type ConductorContext, type ConductorTarget, type Detected, type LastAnswer, type Proven } from '../for-agents/conductor-api.ts'
-import { echoGap, hasAll, readClaudeText, sameLine, shapeOf, TRUST_DIALOG, type ParsedOption, type Seen } from './screen.ts'
+import { displayWidth, echoGap, hasAll, readClaudeText, sameLine, shapeOf, TRUST_DIALOG, type ParsedOption, type Seen } from './screen.ts'
 
 export const CLAUDE_CONDUCTOR_ID = 'claude'
 
@@ -111,7 +111,7 @@ async function until(ctx: ConductorContext, t: SubmitTiming, ms: number, done: (
 
 /** The screen rows a text takes in the box: what bounds the clear presses (each deletes one row). */
 function rowsOf(text: string, width: number): number {
-  return text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / width)), 0)
+  return text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(displayWidth(l) / width)), 0)
 }
 
 /** Empties the box, one row per press, at most 2 × rows + 1 presses. False when it did not empty (or there is no box). */

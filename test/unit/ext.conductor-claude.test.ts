@@ -330,6 +330,20 @@ describe('conductor-claude: the acts', () => {
     assert.deepEqual(logs, ['submit: não enviado (unreadable: rule-without-prompt; 50x7; rules@[2,5]; prompt@[]; tail=o_RI_RI) — próximo passo: read_screen desta guia'])
   })
 
+  test('a 5-row pane that shows only the top rule (50x5, no `❯` row): refused as unreadable, nothing typed (decision: the tether refuses, never reads blind)', async () => {
+    const rule = '─'.repeat(50)
+    const f = fakeCtx([IDLE])
+    const logs: string[] = []
+    f.ctx.log = (m) => { logs.push(m) }
+    f.ctx.screen = async (): Promise<ScreenText> => ({ screen: ['', '', '', rule, ''], history: [], cols: 50, rows: 5, end: 0 })
+    assert.deepEqual(await submitLine(f.ctx, '/compact', FAST), { submitted: false, reason: 'unreadable', dirty: false })
+    assert.deepEqual(f.writes, [])
+    assert.match(logs.join(), /unreadable: rule-without-prompt; 50x5/)
+    const r = await claudeConductor.command!(f.ctx, 'compact') as Submitted
+    assert.deepEqual(r.unsent, { reason: 'unreadable', dirty: false })
+    assert.deepEqual(f.writes, [])
+  })
+
   test('submitLine at 57 columns: a compact line with a long path is echoed and goes (was `not-echoed` with the box clean)', async () => {
     // The box after the paste is the capture of Claude Code 2.1.339 at 57 columns (see the boxText test of the same day).
     const line = '/compact Also retain the information in C:/atrium/mind/effort/on/tether-desempenho-da-telaa/acordar.md. Keep the milestones and the decisions.'
