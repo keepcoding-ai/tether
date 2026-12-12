@@ -3,6 +3,7 @@
 // every cut says how to get what it left out. Whatever the plan's size, the default read is bounded by the constants below.
 // Pure: it takes the document as the screen's `read` gives it.
 import { oneLine } from '../../../app/shared/records/ids.ts'
+import { sizeLabel } from '../../channels/attachments.ts'
 import { DELIVERABLE_STATE_NAME } from '../item-rules.ts'
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
 import { backWords, cut, PAUSE_NAME, quoted } from '../rules.ts'
@@ -42,11 +43,13 @@ export function hasPlanLines(doc: IssueDocument, item: string | undefined, secti
 
 const say = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 const day = (at: string): string => at.slice(0, 10)
+/** The mark of an item that has a markdown block: the flag is enough, the text is read with `read` and the item. */
+const blk = (i: { block?: true }): string => (i.block ? ' [bloco]' : '')
 
 // ---- one item as one line --------------------------------------------------------------------
 
 const questionLine = (q: Question, full: boolean): string[] => {
-  const head = `${q.id} [${q.state === 'open' ? 'em aberto' : 'respondida'}] ${full ? q.text : cut(q.text, TEXT_MAX)}${q.why ? ` | ${full ? q.why : cut(oneLine(q.why), TEXT_MAX)}` : ''}`
+  const head = `${q.id}${blk(q)} [${q.state === 'open' ? 'em aberto' : 'respondida'}] ${full ? q.text : cut(q.text, TEXT_MAX)}${q.why ? ` | ${full ? q.why : cut(oneLine(q.why), TEXT_MAX)}` : ''}`
   const extra = !full ? [] : [
     ...q.detail ? [`    detalhe: ${q.detail}`] : [], ...q.suggestion ? [`    sugestão: ${q.suggestion}`] : [],
     ...q.options ? [`    opções: ${q.options.join(' | ')}`] : [],
@@ -56,7 +59,7 @@ const questionLine = (q: Question, full: boolean): string[] => {
 }
 
 /** The person's item always whole: it is hers to do, and a cut text would hide what she asked for. */
-const yoursLine = (y: Yours): string => `${y.id} [${y.done ? 'feito' : 'a fazer'}] ${y.text}${y.why ? ` | ${y.why}` : ''}`
+const yoursLine = (y: Yours): string => `${y.id}${blk(y)} [${y.done ? 'feito' : 'a fazer'}] ${y.text}${y.why ? ` | ${y.why}` : ''}`
 
 const deliverableLine = (d: Deliverable, full: boolean): string[] => {
   const bits = [d.state === 'planned' ? DELIVERABLE_STATE_NAME.planned : `${DELIVERABLE_STATE_NAME[d.state]}, rodada ${d.round}`, ...d.milestone ? [`marco ${d.milestone}`] : []]
@@ -64,7 +67,7 @@ const deliverableLine = (d: Deliverable, full: boolean): string[] => {
   const how = d.how ? [`    como conferir: ${full ? d.how : cut(oneLine(d.how), TEXT_MAX)}`] : []
   const note = d.note ? [`    devolvido: ${full ? d.note : cut(oneLine(d.note), TEXT_MAX)}`] : []
   const decided = full && d.decidedAt ? [`    decidido por ${d.decidedByName ?? d.decidedBy ?? '?'} em ${day(d.decidedAt)}`] : []
-  return [`${d.id} [${bits.join(', ')}] ${text}`, ...how, ...note, ...decided]
+  return [`${d.id}${blk(d)} [${bits.join(', ')}] ${text}`, ...how, ...note, ...decided]
 }
 
 /** `    p3 > text | why`, indented by depth from `base` (the depth of the first line shown). */
@@ -72,7 +75,7 @@ const planLine = (n: PlanNode, base: number, full: boolean): string => {
   const { item } = n
   const text = full ? item.text : cut(item.text, TEXT_MAX)
   const why = item.why ? ` | ${full ? item.why : cut(oneLine(item.why), TEXT_MAX)}` : ''
-  return `${'  '.repeat(n.depth - base)}${item.id} ${MARK[n.state]} ${text}${why}${item.redo ? ` (refaz ${item.redo})` : ''}`
+  return `${'  '.repeat(n.depth - base)}${item.id}${blk(item)} ${MARK[n.state]} ${text}${why}${item.redo ? ` (refaz ${item.redo})` : ''}`
 }
 
 const asLines = (lines: string[][]): string[] => lines.flat()
@@ -227,6 +230,7 @@ export function defaultRead(doc: IssueDocument, channel?: string, extras: ReadEx
     ...listed('Devolvidos (refazer)', returned, (d) => deliverableLine(d, false)),
     ...planNow(doc),
     `Resto: ${say(done, 'pergunta respondida', 'perguntas respondidas')}; ${say(doc.yours.length, 'item da pessoa', 'itens da pessoa')} (${yoursOpen.length} a fazer); ${say(doc.deliverables.length, 'entregável', 'entregáveis')} (${approved} aprovados, ${delivered.length} entregues, ${returned.length} devolvidos, ${waiting} por entregar ou parados)`,
+    ...attachmentLines(doc.attachments),
     'Ver mais com `read`: item (um id), section (questions, plan, yours, deliverables), activity, all (a issue inteira).',
   ]
   return out.join('\n')
@@ -242,6 +246,18 @@ export function fullRead(doc: IssueDocument, channel?: string, extras: ReadExtra
     part(`Perguntas (${doc.questions.length})`, 'questions'), part(`Plano (${doc.plan.length})`, 'plan'),
     part(`Itens da pessoa (${doc.yours.length})`, 'yours'), part(`Entregáveis (${doc.deliverables.length})`, 'deliverables'),
     ...doc.plan.length > 0 ? [PLAN_LEGEND] : [],
+    ...attachmentLines(doc.attachments),
     `(issue#${s.number}, rev ${doc.rev})`,
   ].join('\n')
+}
+
+// ---- attachments -------------------------------------------------------------------------------
+
+const ATTACHMENTS_SHOWN = 10
+
+/** The attachments in a line: name, size and who put it (`read` lists them from the folder; the whole list is in the data). */
+export function attachmentLines(list: IssueDocument['attachments']): string[] {
+  if (!list || list.length === 0) return []
+  const shown = list.slice(0, ATTACHMENTS_SHOWN).map((a) => `${a.name} (${sizeLabel(a.size)}${a.byName ? `, por ${a.byName}` : ''}, ${day(a.at)})`)
+  return [`Anexos (${list.length}): ${shown.join('; ')}${list.length > shown.length ? `; e mais ${list.length - shown.length}` : ''}`]
 }

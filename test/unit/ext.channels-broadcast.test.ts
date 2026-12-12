@@ -166,7 +166,7 @@ describe('broadcast: the fan-out over the real store', () => {
     assert.deepEqual(Object.keys(c.members), ['O'])
     assert.equal((await ch.join('B', bc)).ok, false)
     assert.deepEqual(await ch.join(USER, bc, 'B'), { ok: false, error: 'broadcast' })
-    assert.equal((await run(createVerb, 'O', { name: 'outro', kind: 'broadcast', members: ['B'] })).data?.error, 'broadcast')
+    assert.equal(((await run(createVerb, 'O', { name: 'outro', kind: 'broadcast', members: ['B'] })).data as { error?: string } | undefined)?.error, 'broadcast')
     const person = await ch.create(USER, { name: 'da-pessoa', kind: 'broadcast' })
     assert.ok(person.ok)
     assert.deepEqual(person.channel.members, {}, 'the person owns it: no member at all')
@@ -348,15 +348,15 @@ describe('broadcast: the fan-out over the real store', () => {
     assert.deepEqual((second.data as { items: Array<{ id: string }> }).items.map((i) => i.id), ['D', 'S'])
     const missing = await run(roundVerb, 'O', { canal: 'avisos', seq: r.line.seq, state: 'not-replied' })
     assert.deepEqual((missing.data as { items: Array<{ id: string }> }).items.map((i) => i.id), ['B', 'D', 'S'])
-    assert.equal((await run(roundVerb, 'O', { canal: 'avisos', seq: 1 })).data?.error, 'unknown-round')
-    assert.equal((await run(roundVerb, 'O', { canal: 'avisos', seq: r.line.seq, state: 'sleeping' })).data?.error, 'bad-request')
+    assert.equal(((await run(roundVerb, 'O', { canal: 'avisos', seq: 1 })).data as { error?: string } | undefined)?.error, 'unknown-round')
+    assert.equal(((await run(roundVerb, 'O', { canal: 'avisos', seq: r.line.seq, state: 'sleeping' })).data as { error?: string } | undefined)?.error, 'bad-request')
     const states = await ch.say('O', bc, { body: 'suspensos e dormindo', target: { states: ['suspended', 'asleep'] } })
     assert.ok(states.ok)
     assert.deepEqual(states.line.target?.ids, ['D', 'S'])
     // The verb: a target in a broadcast, refused in a common channel; a member's say goes through the broadcast rule.
     const said = await run(sayVerb, 'O', { canal: 'avisos', text: 'pelo verbo', target: { desks: ['casa'] }, quick: true })
     assert.equal(said.isError, undefined, said.text)
-    assert.equal((await run(sayVerb, 'D', { canal: 'avisos', text: 'sem ser perguntado' })).data?.error, 'broadcast-not-asked')
+    assert.equal(((await run(sayVerb, 'D', { canal: 'avisos', text: 'sem ser perguntado' })).data as { error?: string } | undefined)?.error, 'broadcast-not-asked')
   })
 
   test('the person\'s requests: create with kind, say with target and mode, poll with target, round in pages and closed; a cli is refused', async () => {

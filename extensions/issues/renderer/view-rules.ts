@@ -161,7 +161,9 @@ export function whenText(iso: string, now: number): string {
 
 export interface Act { id: 'resolve' | 'approve' | 'return'; label: string; primary?: boolean }
 
-export type RowView =
+/** A row; `block`: the item has a markdown block (the sign shows, the text is read only when it is opened). */
+export type RowView = RowBody & { block?: true }
+type RowBody =
   | { kind: 'question'; id: string; text: string; why?: string; detail?: string; suggestion?: string; options: string[]; open: boolean; answer?: string; acts: Act[] }
   | { kind: 'deliverable'; id: string; text: string; state: DeliverableState | PlanState; word: string; tip?: string; round?: string; how?: string; howLabel: string; note?: string; acts: Act[] }
   | { kind: 'plan'; id: string; text: string; why?: string; state: PlanState; /** Said only when it is not the ordinary run of things. */ word: string }
@@ -324,6 +326,17 @@ export function emptyOf(s: Pick<Summary, 'owner' | 'ownerName' | 'closedAt'>, ha
 
 /** The row of one item, as the sections draw it. Plan rows show the item's own state: the accordion passes the derived one to `planRow`. */
 export function rowOf(doc: IssueDocument, id: string, walk?: PlanView): RowView | undefined {
+  const row = bodyOf(doc, id, walk)
+  return row && hasBlock(doc, id) ? { ...row, block: true } : row
+}
+
+/** Whether the item carries the flag of a markdown block. */
+export function hasBlock(doc: Pick<IssueDocument, 'questions' | 'plan' | 'yours' | 'deliverables'>, id: string): boolean {
+  const list = id[0] === 'q' ? doc.questions : id[0] === 'p' ? doc.plan : id[0] === 'y' ? doc.yours : id[0] === 'd' ? doc.deliverables : []
+  return (list as { id: string; block?: true }[]).find((x) => x.id === id)?.block === true
+}
+
+function bodyOf(doc: IssueDocument, id: string, walk?: PlanView): RowBody | undefined {
   switch (id[0]) {
     case 'q': { const q = doc.questions.find((x) => x.id === id); return q && questionRow(q) }
     case 'p': { const p = doc.plan.find((x) => x.id === id); return p && planRow(p) }

@@ -34,7 +34,12 @@ export interface PlanViewOptions {
   onFolds?(folds: PlanFolds): void
   /** False when born in a tab that is not on show. */
   visible?: boolean
+  /** A row was made or repainted (not a run of finished ones): the row's own parts for whoever adds a sign or a block to it. */
+  onRow?(row: PlanRowHook): void
 }
+
+/** What the plan gives a row's decorator: the row's element, the box of its signs, whether the item has a block, and where a block goes (under the row). */
+export interface PlanRowHook { id: string; element: HTMLElement; actions: HTMLElement; block: boolean; mount(node: HTMLElement): void }
 
 function el(tag: string, className: string, ...children: (Node | string)[]): HTMLElement {
   const e = document.createElement(tag)
@@ -46,7 +51,7 @@ const classed = (svg: SVGSVGElement, name: string): SVGSVGElement => { svg.class
 const caret = (open: boolean): SVGSVGElement => classed(icon(open ? 'caret-down' : 'caret-right'), 'pa-car')
 
 /** One row drawn. `card` (and its `body`) only for a milestone. */
-interface Drawn { row: PlanRow; element: HTMLElement; main: HTMLElement; copy?: HTMLButtonElement; card?: HTMLElement; body?: HTMLElement; why?: HTMLElement }
+interface Drawn { row: PlanRow; element: HTMLElement; main: HTMLElement; copy?: HTMLButtonElement; actions?: HTMLElement; card?: HTMLElement; body?: HTMLElement; why?: HTMLElement }
 
 export class PlanAccordion {
   private readonly o: PlanViewOptions
@@ -315,6 +320,7 @@ export class PlanAccordion {
   private rowOf(row: PlanRow): Drawn {
     let d = this.drawn.get(row.key)
     if (d && d.row.kind !== row.kind) { (d.card ?? d.element).remove(); d = undefined }
+    let touched = false
     if (!d) {
       const main = el('div', 'pa-main')
       const element = el('div', '', main)
@@ -329,14 +335,20 @@ export class PlanAccordion {
         copy.title = 'Copiar link'
         copy.setAttribute('aria-label', 'Copiar link')
         copy.dataset.copy = ''
-        element.append(el('span', 'pa-ia', copy))
+        d.actions = el('span', 'pa-ia', copy)
+        element.append(d.actions)
         d.copy = copy
       }
       if (row.kind === 'milestone') d.card = el('div', '', element)
       this.drawn.set(row.key, d)
       this.paint(d, row)
-    } else if (!sameData(d.row, row)) this.paint(d, row, d.row)
+      touched = true
+    } else if (!sameData(d.row, row)) { this.paint(d, row, d.row); touched = true }
     d.row = row
+    if (touched && d.actions && this.o.onRow) {
+      const { element, card } = d
+      this.o.onRow({ id: row.key, element, actions: d.actions, block: row.block === true, mount: (node) => { if (card) element.after(node); else element.append(node) } })
+    }
     return d
   }
 

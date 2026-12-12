@@ -1809,7 +1809,7 @@ export function createChannelViews(host: ChannelHost) {
       field.value = input.text
       field.dataset.key = 'reason'
       field.placeholder = no ? 'Por que não? (opcional, mas ajuda quem perguntou)' : input.reasonFor === 0 ? 'Escreva o motivo e escolha uma opção' : 'Motivo (opcional)'
-      field.setAttribute('aria-label', 'Motivo do voto, opcional, até 140 caracteres')
+      field.setAttribute('aria-label', 'Motivo do voto, opcional, até 1000 caracteres')
       const count = el('small', 'ch-pr-n', `${input.text.length} / ${POLL_REASON_MAX}`)
       field.addEventListener('input', () => { input.text = field.value; count.textContent = `${field.value.length} / ${POLL_REASON_MAX}` })
       field.addEventListener('keydown', ev => {

@@ -1,6 +1,6 @@
 // E2E of the tab emblems (app/renderer/tab-emblems.ts), hidden window, private home/pipe, real tetherd, PowerShell slots:
 //   1. right-click a slot tab → "Emblema…" → the popover lists the 6 built-ins → "Cliente" → the tab shows its chip with
-//      the briefcase symbol; layout.json gets the tab's params.emblem;
+//      the briefcase symbol; layout.json gets the tab's params.hint.emblem (params.emblem on an empty tab);
 //   2. an empty pane's tab has "Emblema…" too and applying works there;
 //   3. "Gerenciar emblemas…": Cliente's colour and icon (search "foguete", Enter) repaint the tab live; "Restaurar padrão"
 //      shows and restores;
@@ -112,6 +112,8 @@ const chipBg = (page: Page, id: string): Promise<string | null> => page.locator(
 
 type Json = Record<string, unknown>
 function readLayout(home: string): Json { return JSON.parse(readFileSync(join(home, 'layout.json'), 'utf8')) as Json }
+/** The agent emblem of a slot tab lives in params.hint.emblem (an empty tab, with no slot, keeps params.emblem). */
+function hintEmblem(p: Json | undefined): unknown { return (p?.hint as Json | undefined)?.emblem }
 /** The params of panel `id` anywhere in layout.json (dockview's serialized panels). */
 function savedParams(layout: unknown, id: string): Json | undefined {
   if (typeof layout !== 'object' || layout === null) return undefined
@@ -159,7 +161,7 @@ test('tab emblems: menu, popover, editor, search, new/delete, relaunch, close', 
     assert.equal(await chipIcon(page, a), '#emb-briefcase')
     assert.match((await chipBg(page, a))!, /--x-blue\)/)
     assert.equal(await page.locator(chip(a)).getAttribute('title'), 'Cliente')
-    await waitSaved(home, l => savedParams(l, a)?.emblem === 'b-cliente', `params.emblem of ${a}`)
+    await waitSaved(home, l => hintEmblem(savedParams(l, a)) === 'b-cliente', `params.hint.emblem of ${a}`)
 
     // ---- 2. an empty pane's tab ----
     console.log('step 2')
@@ -227,7 +229,7 @@ test('tab emblems: menu, popover, editor, search, new/delete, relaunch, close', 
     await page.click('dialog.emb-dlg [data-a="done"]')
     await waitSaved(home, l => {
       const e = l.emblems as { id: string; color?: string; hidden?: boolean }[] | undefined
-      return !!e && !e.some(x => x.id.startsWith('u-')) && e.find(x => x.id === 'b-bug')?.hidden === true && e.find(x => x.id === 'b-pessoal')?.color === 'orange' && savedParams(l, b)?.emblem === undefined
+      return !!e && !e.some(x => x.id.startsWith('u-')) && e.find(x => x.id === 'b-bug')?.hidden === true && e.find(x => x.id === 'b-pessoal')?.color === 'orange' && hintEmblem(savedParams(l, b)) === undefined
     }, 'library saved (Meu deleted, Bug hidden, Pessoal orange) and b without emblem')
     await clickMenu(app, 'theme-light')
     await page.waitForFunction(() => document.querySelector('html')?.dataset.theme === 'light')
@@ -262,7 +264,7 @@ test('tab emblems: menu, popover, editor, search, new/delete, relaunch, close', 
     await page.waitForSelector(tab(a))
     await sleep(300)
     assert.equal(await page.locator(chip(a)).count(), 0, 'reopened without an emblem')
-    await waitSaved(home, l => !!savedParams(l, a) && savedParams(l, a)!.emblem === undefined, `${a} reopened without params.emblem`)
+    await waitSaved(home, l => !!savedParams(l, a) && hintEmblem(savedParams(l, a)) === undefined, `${a} reopened without params.hint.emblem`)
   } finally {
     console.log('teardown')
     if (app) await killElectron(app, root).catch(() => {})

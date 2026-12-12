@@ -1,5 +1,6 @@
 // The DOM-free parts of the markdown note editor (app/renderer/md-editor): parser, tasks, headings, mode switch at the
 // state level, external edits. The view itself is covered by the demo probe (app/renderer/md-editor/demo/probe.mjs).
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Compartment, EditorSelection, EditorState, type Extension } from '@codemirror/state'
@@ -249,4 +250,15 @@ test('rootLook: the class and the custom properties the stylesheet reads for a l
   assert.equal(rootLook({ ...base, richWidth: null }).vars['--md-rich-width'], 'none', 'the whole width')
   assert.equal(rootLook({ ...base, mode: 'rich', fitNarrow: false }).className, 'md-editor md-mode-rich md-big-headings md-rich-fixed', 'fixed width: the column keeps it')
   assert.equal(rootLook({ ...base, mode: 'rich', fitNarrow: false, richWidth: null }).className, 'md-editor md-mode-rich md-big-headings', 'the full width is no width to keep')
+})
+
+test('rootLook: fitContent adds the fit class; without it the root keeps filling its parent', () => {
+  const base = { mode: 'formatted' as const, bigHeadings: false, richFont: 'ui' as const, richWidth: null, fitNarrow: true }
+  assert.equal(rootLook(base).className, 'md-editor md-mode-formatted', 'absent: today\'s class, untouched')
+  assert.equal(rootLook({ ...base, fitContent: true }).className, 'md-editor md-mode-formatted md-fit')
+  const css = readFileSync(new URL('../../app/renderer/md-editor/md-editor.css', import.meta.url), 'utf8')
+  assert.match(css, /\.md-editor \{[^}]*height: 100%/s, 'the default root still has height 100%')
+  assert.match(css, /\.md-editor \.cm-editor \{ height: 100%/, 'the default editor still has height 100%')
+  assert.match(css, /\.md-editor\.md-fit, \.md-editor\.md-fit \.cm-editor \{ height: auto; \}/, 'height auto only under .md-fit')
+  assert.match(css, /\.md-editor\.md-fit \.cm-scroller \{ overflow-y: visible; \}/, 'no vertical scroll only under .md-fit')
 })

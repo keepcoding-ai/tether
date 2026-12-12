@@ -29,7 +29,7 @@ function sum(n: number, o: Partial<Summary> = {}): Summary {
 }
 
 /** The issues' door as the real store answers it: newest first, the cursor `updated|id`, the filters the store has. */
-class FakeDoor implements IssuesDoor {
+class FakeDoor implements Pick<IssuesDoor, 'list' | 'onChange'> {
   items = new Map<string, Summary>()
   listeners = new Set<(e: IssueEvent) => void>()
   calls = 0

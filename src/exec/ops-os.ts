@@ -446,7 +446,20 @@ export async function listeningOwner(port: number): Promise<number | null> {
   } catch { return null }
 }
 
+/** Runs a build tool (`xcrun swiftc ...`) to its end; the answer is the tail of what it said when it failed, null when it succeeded. Never rejects. */
+function runBuild(argv: string[], timeoutMs: number, tail: number): Promise<{ error: string | null }> {
+  return new Promise((resolve) => {
+    const [cmd, ...args] = argv
+    try {
+      execFile(cmd!, args, { timeout: timeoutMs, maxBuffer: 4 << 20 }, (err, _out, stderr) => {
+        resolve({ error: err ? String(stderr || err.message).trim().slice(-tail) : null })
+      })
+    } catch (e) { resolve({ error: (e as Error).message.slice(-tail) }) }
+  })
+}
+
 export const osOps = {
+  runBuild,
   killTree,
   sampleProcessTable,
   listListeners,

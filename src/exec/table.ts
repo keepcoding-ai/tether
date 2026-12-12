@@ -25,7 +25,7 @@ export const lazyNames = {
   hands: ['resolveHands', 'handsLaunch'],
   git: ['gitRun'],
   context: ['contextRead', 'contextComposition'],
-  os: ['killTree', 'sampleProcessTable', 'listListeners', 'startTime', 'startTimeInfo', 'stopStartTimeHelper', 'ensurePrivateDir', 'procPlan', 'identifyProcess', 'listeningOwner', 'restrictKeyFile', 'isPrivateFolder'],
+  os: ['killTree', 'sampleProcessTable', 'listListeners', 'startTime', 'startTimeInfo', 'stopStartTimeHelper', 'ensurePrivateDir', 'procPlan', 'identifyProcess', 'listeningOwner', 'restrictKeyFile', 'isPrivateFolder', 'runBuild'],
 } as const
 
 const lazy: Record<string, (...a: unknown[]) => Promise<unknown>> = {}

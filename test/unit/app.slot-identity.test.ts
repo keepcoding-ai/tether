@@ -2,6 +2,8 @@
 // emblem is read from the slot (an agent with no tab keeps it), the old `emblem` param moves to the slot once, and the
 // "Cor…" menu never offers a colour of state.
 import { afterEach, test } from 'node:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { identityOf } from '../../app/renderer/agent-identity-rules.ts'
 import { bindChosenHue, hueOf } from '../../app/renderer/agent-hue.ts'
@@ -94,4 +96,22 @@ test('AGENT_HUE_CHOICES: the palette without red, orange, yellow and green, each
     assert.equal(chosenHue(c.hue), c.hue, `${c.name} is a valid chosen hue`)
     assert.match(c.label, /^[A-ZÁÉÍÓÚÇ]/)
   }
+})
+
+// ---------- (e) the emblem reaches layout.json ----------
+
+test('the emblem a person picks is saved in the layout hint and comes back on reopen', () => {
+  const slot = { slotId: 's1', kind: 'shell', cwd: 'C:/x', emblem: 'b-cliente' } as unknown as SlotState
+  // What dockview serializes into layout.json for the pane, and what the next launch reads before the daemon answers.
+  const saved = JSON.parse(JSON.stringify({ slotId: slot.slotId, hint: hintOf(slot) })) as { hint: { emblem?: string } }
+  assert.equal(saved.hint.emblem, 'b-cliente')
+  assert.equal(emblemIdOf(undefined, saved), 'b-cliente')
+})
+
+test('setSlotIdentity schedules a save: a parameter-only change (the hint) alone never does (isPersonChange)', () => {
+  const src = readFileSync(join(import.meta.dirname, '..', '..', 'app', 'renderer', 'main.ts'), 'utf8')
+  const i = src.indexOf('function setSlotIdentity(')
+  assert.ok(i >= 0)
+  const body = src.slice(i, i + src.slice(i).search(/\r?\n\}\r?\n/))
+  assert.match(body, /scheduleSave\(\)/)
 })

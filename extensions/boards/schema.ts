@@ -3,12 +3,14 @@
 // file and the field, and such a file is left as it is (the store never writes over it).
 import { z } from 'zod'
 import { BOARD_ID_RE } from '../../app/shared/tether-url.ts'
-import { STAGES } from './filter-rules.ts'
+import { RESTS, STAGES } from './filter-rules.ts'
 
 export const VIEWS = ['kanban', 'list', 'panel'] as const
 /** How the list groups its rows (slice Q2): `none` is the plain list. */
-export const GROUPS = ['none', 'agent', 'tag', 'tidy'] as const
+export const GROUPS = ['none', 'agent', 'tag', 'desk', 'tidy'] as const
 export const FOLD_MAX = 400
+/** The most issue ids the board's own order keeps (the screen trims to ORDER_KEEP before it writes). */
+export const ORDER_MAX = 2000
 export const NARROWS = ['side', 'stack', 'tabs'] as const
 export const NAME_MAX = 120
 export const PER_DEFAULT = 20
@@ -31,7 +33,7 @@ export const FilterSchema = z.object({
   me: z.enum(['any', 'q', 'd']).optional(),
   agent: z.object({ role: z.enum(['any', 'owner', 'to', 'opened']), not: z.boolean(), v: z.array(Slot) }).optional(),
   tags: z.object({ how: z.enum(['any', 'all', 'none']), v: z.array(z.string().min(1)) }).optional(),
-  mom: z.array(z.enum(STAGES)).optional(),
+  mom: z.array(z.enum([...STAGES, ...RESTS])).optional(),
   date: z.object({ by: z.enum(['changed', 'opened']), k: z.enum(['0', '7', '30', '>7', '>30', 'range']), a: Day.optional(), b: Day.optional() }).optional(),
   text: z.string().optional(),
   // Slice Q3: kept whole, not tested yet.
@@ -42,6 +44,7 @@ export const FilterSchema = z.object({
 const DeskId = z.string().min(1).max(200)
 
 const Fold = z.array(z.string().min(1).max(200)).max(FOLD_MAX)
+const Order = z.array(z.string().min(1).max(200)).max(ORDER_MAX)
 const At = z.string().datetime({ offset: true })
 const Name = z.string().trim().min(1).max(NAME_MAX)
 
@@ -55,6 +58,8 @@ export const Board = z.object({
   grp: z.enum(GROUPS).optional(),
   /** The groups the list keeps folded, as `<grouping>.<group>`. Slice Q2. */
   fold: Fold.optional(),
+  /** The board's own order of the list: issue ids, first to last. An id that left the cut keeps its seat, so it finds its place when it comes back; absent: nobody ever moved a row. Slice Q5. */
+  order: Order.optional(),
   /** The desk the board is pinned to ("esta mesa" then means this one, wherever the place is); absent: the place's own desk. Slice Q3. */
   pinDesk: DeskId.optional(),
   /** Reserved: how the kanban gives way when narrow (slice Q7). */
@@ -68,18 +73,35 @@ export type BoardRecord = z.output<typeof Board>
 // ---- the requests of the screen ---------------------------------------------------------------
 
 const Id = z.string().regex(BOARD_ID_RE, 'id de quadro, como b_ab12cd3')
+/**
+ * What the person does to an issue from the list: on a request (answer a question, take the answer back, approve or return a
+ * delivery: these name an `item`) or on the issue itself (its tags, who directs, close, reopen: slice Q5 step c). Never its stage
+ * but through the close the person asked for, and the reopen that takes it back.
+ */
+export const ACTS = ['answer', 'unanswer', 'approve', 'return', 'tags', 'owner', 'desk', 'close', 'reopen', 'suspend', 'resume'] as const
 
 export const ARGS = {
   create: z.object({ name: Name, filter: FilterSchema.optional(), view: z.enum(VIEWS).optional(), pinDesk: DeskId.optional() }).strict(),
   list: z.object({}).strict(),
   read: z.object({ id: Id }).strict(),
-  set: z.object({ id: Id, name: Name.optional(), view: z.enum(VIEWS).optional(), filter: FilterSchema.optional(), grp: z.enum(GROUPS).optional(), fold: Fold.optional(), pinDesk: DeskId.nullable().optional() }).strict(),
+  set: z.object({ id: Id, name: Name.optional(), view: z.enum(VIEWS).optional(), filter: FilterSchema.optional(), grp: z.enum(GROUPS).optional(), fold: Fold.optional(), order: Order.refine((o) => new Set(o).size === o.length, 'ids sem repetição').optional(), pinDesk: DeskId.nullable().optional() }).strict(),
   remove: z.object({ id: Id }).strict(),
   issues: z.object({ id: Id, per: z.number().int().min(1).max(PER_MAX).optional() }).strict(),
   more: z.object({ id: Id, stage: z.enum(STAGES), after: z.string().min(1), per: z.number().int().min(1).max(PER_MAX).optional() }).strict(),
   folders: z.object({}).strict(),
   watch: z.object({ id: Id }).strict(),
   unwatch: z.object({ id: Id }).strict(),
+  /** One issue, whole (its requests): read when the person opens it in the one-by-one mode, never for the list. */
+  peek: z.object({ issue: z.string().min(1) }).strict(),
+  /**
+   * The person's own act on an issue, through the issues' door. `item` and `text` (the answer, or the note of a return) go with the
+   * acts on a request; `tags` (the whole list the issue is to have) and `owner` (a slot id; empty takes it off) and `desk` (a desk id; empty takes it out of every desk) with the acts on its
+   * properties; close, reopen and resume need nothing more; `text` is also the reason of a suspend (the person may say none).
+   */
+  act: z.object({
+    issue: z.string().min(1), do: z.enum(ACTS), item: z.string().min(1).optional(), text: z.string().optional(),
+    tags: z.array(z.string().min(1)).max(40).optional(), owner: z.string().optional(), desk: z.string().optional(),
+  }).strict(),
 } as const
 export type ArgsName = keyof typeof ARGS
 export type ArgsOf<N extends ArgsName> = z.infer<(typeof ARGS)[N]>

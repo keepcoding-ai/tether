@@ -5,8 +5,8 @@
 //   2. the filter changed in the pad changes the tab (one `board` event, one reading per place, the cards that stay are the same nodes);
 //   3. the view and the grouping changed in one place change the other, and the record holds them; the sort stays in the place where it was chosen (passing: to find things, never in the record);
 //   4. the desk of a place: "esta mesa" follows the desk of the pane (a tab, a desk pad) and the active desk (the global pad); a pinned
-//      board does not follow; the app listens to desks only while a place follows. (The issue has no desk yet: what is proved is the
-//      place's desk, the plumbing; the condition over summaries is the unit test's, with the seam plugged.)
+//      board does not follow; the app listens to desks only while a place follows. (What the condition does to the issues shown is
+//      app.boards-desk's proof; here it is the place's desk, the plumbing.)
 //   5. the project condition: the editor offers the folders that really appear among the owners of the issues;
 //   6. the app is restarted: both places come back;
 //   7. captures (q3/): the tab and the pad side by side, dark and light, wide and narrow, and the filter editor with "projeto".
@@ -133,10 +133,11 @@ test('boards places: one board in a tab and in a pad stays in step (filter, view
     await page.waitForFunction(([x, i, want]) => JSON.stringify(window.__tether.ext.boards.boardPlaces(x).find((p: any) => p.paneId === i).listRows['']) === want, [bid, TABID, JSON.stringify([...byTitle].reverse())] as const, { timeout: 15_000 })
     assert.equal(await rowsOf(PADID), padOwn, 'still the other place\'s own order')
     await page.locator(PAD).first().locator('[data-act="group"]').click()
-    await page.locator('#ctx-menu li[data-row-id="boards.group.tidy"]').click()
-    await page.waitForFunction(([x]) => (window.__tether.ext.boards.boardPlaces(x) as any[]).every(p => Object.keys(p.listRows).length > 1), [bid] as const, { timeout: 15_000 })
+    // The tidy-up is a passing view now (slice Q5 step c), no longer a kept grouping: the kept ones are agent and tag.
+    await page.locator('#ctx-menu li[data-row-id="boards.group.agent"]').click()
+    for (const end = Date.now() + 15_000; (await ask<any>(page, 'boards', 'read', { id: bid })).board.grp !== 'agent'; await sleep(60)) if (Date.now() > end) throw new Error('the grouping was not kept')
     const rec = (await ask<any>(page, 'boards', 'read', { id: bid })).board
-    assert.deepEqual([rec.view, rec.grp, rec.sort], ['list', 'tidy', undefined])
+    assert.deepEqual([rec.view, rec.grp, rec.sort], ['list', 'agent', undefined])
     await page.locator(TAB).first().locator('[data-act="view"][data-v="kanban"]').click()
     await page.waitForFunction(([x]) => (window.__tether.ext.boards.boardPlaces(x) as any[]).every(p => p.view === 'kanban'), [bid] as const, { timeout: 15_000 })
 

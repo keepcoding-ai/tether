@@ -105,6 +105,7 @@ import { copyPaneId, padOwnerDesk, planPadLink, planPaneLink, signsQuietLink } f
 import { buildFrameTree, closeFrames, hasContent, panesOf, pruneMeta, readFrameMeta, savedFramePanes, type FrameSnapshot, type SavedFramePane, type FrameSource, type PanelFrameMeta, type PanelFrameTree } from './panel-frames.ts'
 import { detailsLabel, detailsOpen, withDetails } from './pane-details.ts'
 import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
+import { createConnectionGate } from './connection-gate.ts'
 import { remeasureTabStrips, TabStripActions } from './tab-strip.ts'
 import { HEADER_PEEK_OPTIONS, headerPeekOffered, menuPeekRun } from './peek-header-rules.ts'
 import { liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
@@ -3680,6 +3681,8 @@ function setSlotIdentity(slotId: string, change: { emblem?: string | null; hue?:
   if (change.emblem !== undefined) { if (change.emblem === null) delete next.emblem; else next.emblem = change.emblem }
   if (change.hue !== undefined) { if (change.hue === null) delete next.hue; else next.hue = change.hue }
   applyState(next)
+  // The hint updateHint rewrote is a parameter-only change (isPersonChange ignores it), so the pick asks for the save itself.
+  scheduleSave()
   void window.tether.request({ t: 'set-slot-identity', slotId, ...change }).then(reply => {
     if (reply.t === 'error') {
       console.error(`não foi possível gravar a identidade do agente ${slotId}: ${reply.message}`)
@@ -3787,6 +3790,9 @@ async function discardPendingSave(): Promise<void> {
 
 // ---------- connection ----------
 
+/** The "Sem conexão" card shows only after the failure lasted (boot 4 s, a drop 2 s); see connection-gate.ts. */
+const connectionGate = createConnectionGate(visible => { $('overlay').hidden = !visible })
+
 async function onConnection(state: ConnectionState): Promise<void> {
   connection = state
   const conn = $('conn')
@@ -3795,13 +3801,13 @@ async function onConnection(state: ConnectionState): Promise<void> {
     conn.replaceChildren(icon('plugs'))
     conn.className = 'ib conn off'
     $('overlay-msg').textContent = `${state.error} (${state.pipe})`
-    $('overlay').hidden = false
+    connectionGate.update(false)
     return
   }
+  connectionGate.update(true)
   conn.replaceChildren(icon('plugs-connected'))
   conn.className = 'ib conn on'
   quickMenu?.onReconnect() // the daemon may be a newer one: probe the summary again on the next click
-  $('overlay').hidden = true
   startErrors.clear()
   void syncHabits()
   void procsStore.refresh(layoutRestored)
@@ -4526,6 +4532,7 @@ async function associateLinks(): Promise<void> {
 // Links from the OS: the one the app started with (or that came while the window was loading), then each one as it comes.
 void daemonReadyPromise.then(async () => {
   window.tether.onTetherLink(url => { void followTetherLink(url) })
+  window.tether.onSettingsWriteFailed(() => showToast({ text: 'Não foi possível salvar as configurações. Sua escolha segue valendo e o tether tenta de novo na próxima mudança.', ms: 8000 }))
   const pending = await window.tether.pendingTetherLink()
   if (pending) void followTetherLink(pending)
 })

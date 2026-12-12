@@ -149,6 +149,7 @@ import arrowDown from '@phosphor-icons/core/assets/regular/arrow-down.svg'
 import notePencil from '@phosphor-icons/core/assets/regular/note-pencil.svg'
 import floppyDisk from '@phosphor-icons/core/assets/regular/floppy-disk.svg'
 import fileText from '@phosphor-icons/core/assets/regular/file-text.svg'
+import textAlignLeft from '@phosphor-icons/core/assets/regular/text-align-left.svg'
 // The file types of the file lists (app/shared/quick-open.ts fileIcon).
 import fileIcon from '@phosphor-icons/core/assets/regular/file.svg'
 import fileTsIcon from '@phosphor-icons/core/assets/regular/file-ts.svg'
@@ -332,6 +333,7 @@ const SVG = {
   'files-fill': filesFill,
   'floppy-disk': floppyDisk,
   'file-text': fileText,
+  'text-align-left': textAlignLeft,
   'file': fileIcon,
   'file-ts': fileTsIcon,
   'file-tsx': fileTsxIcon,

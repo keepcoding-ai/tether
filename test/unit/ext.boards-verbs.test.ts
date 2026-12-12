@@ -10,7 +10,7 @@ import type { z } from 'zod'
 import { fsIo } from '../../src/daemon/ext-io.ts'
 import type { VerbCaller, VerbContribution, VerbResult } from '../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
-import { BOARD_VERBS, DESK_NOTE, INSTRUCTIONS, inputOf, registerBoardVerbs } from '../../extensions/boards/daemon/verbs.ts'
+import { BOARD_VERBS, INSTRUCTIONS, inputOf, registerBoardVerbs } from '../../extensions/boards/daemon/verbs.ts'
 import type { BoardsCtx } from '../../extensions/boards/daemon/ops.ts'
 import { openBoardsStore } from '../../extensions/boards/daemon/store.ts'
 import { VERB_ARGS } from '../../extensions/boards/schema.ts'
@@ -79,7 +79,7 @@ describe('registration and input schemas', () => {
   test('the filter is the record\'s own shape, nested', async () => {
     const schema = inputOf(BOARD_VERBS.find((v) => v.name === 'create')!) as { properties: Record<string, any> }
     assert.deepEqual(Object.keys(schema.properties.filter.properties), ['me', 'agent', 'tags', 'mom', 'date', 'text', 'desk', 'dir'])
-    assert.equal(schema.properties.filter.properties.mom.items.enum.length, 4)
+    assert.equal(schema.properties.filter.properties.mom.items.enum.length, 6)
   })
 })
 
@@ -93,7 +93,6 @@ describe('create, list, read, set', () => {
     assert.match(r.text, /focus tether:\/\/board\/b_0000000 --pad desk\|panel\|global/)
     assert.equal(data(r).board, ID)
     assert.equal(data(r).url, `tether://board/${ID}`)
-    assert.ok(!r.text.includes(DESK_NOTE))
     const file = JSON.parse(await readFile(join(t.home, 'boards', `${ID}.json`), 'utf8'))
     assert.equal(file.name, 'Tarefas da mesa')
     assert.equal(file.pinDesk, undefined)
@@ -110,17 +109,16 @@ describe('create, list, read, set', () => {
     assert.equal(data(r).desk, 'desk-9')
   })
 
-  test('a desk condition is kept and the answer says plainly that it does not filter yet', async () => {
+  test('a desk condition filters now: it is kept, said in the filter sentence and no answer warns that it does not filter', async () => {
     const t = await bench()
-    const r = await t.call('create', { name: 'Por mesa', filter: { desk: ['d1'] } })
-    assert.ok(r.text.includes(DESK_NOTE))
-    assert.equal(data(r).deskFilters, false)
-    assert.deepEqual(t.store.get(ID)!.filter.desk, ['d1'])
-    assert.ok((await t.call('read', { board: ID })).text.includes(DESK_NOTE))
-    const s = await t.call('set', { board: ID, filter: { desk: ['d2'] } })
-    assert.ok(s.text.includes(DESK_NOTE))
-    const plain = await t.call('set', { board: ID, filter: { mom: ['doing'] } })
-    assert.ok(!plain.text.includes(DESK_NOTE))
+    const r = await t.call('create', { name: 'Por mesa', filter: { desk: ['here'] } })
+    assert.ok(!r.text.includes('não filtra'))
+    assert.match(r.text, /Mostra: desta mesa\./)
+    assert.equal(data(r).deskFilters, undefined)
+    assert.deepEqual(t.store.get(ID)!.filter.desk, ['here'])
+    const s = await t.call('set', { board: ID, filter: { desk: ['none'] } })
+    assert.ok(!s.text.includes('não filtra'))
+    assert.match(s.text, /sem mesa/)
   })
 
   test('list: id, name, view and the filter in a line; empty says so', async () => {

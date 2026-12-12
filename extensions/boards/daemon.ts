@@ -1,14 +1,15 @@
 // The boards extension in tetherd: the agents' verbs (daemon/verbs.ts, the same operations as the requests) and the records (daemon/store.ts, opened once tetherd owns its pipe: the CLI and Electron main
 // activate this only to read the manifests and never open it), the screen's requests (daemon/requests.ts) and the two events the
 // screen draws from: `board` { id, board? } at each change of a record (gone when absent) and `board-issue` { board, id, summary? }
-// for the boards a connection watches (daemon/watching.ts). It reads the issues through their door and never writes in them.
+// for the boards a connection watches (daemon/watching.ts). It reads the issues through their door; it writes in them only the person's own
+// acts on a request (daemon/ops.ts `actOnIssue`), for a gesture of hers in the list, never on its own.
 // Nothing here runs when the module loads, nothing when no board is watched, and nothing on a clock.
 import { slotTitle } from '../../app/shared/agent-info.ts'
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
-import { issuesReady, type IssuesDoor } from '../issues/daemon.ts'
+import { issuesReady } from '../issues/daemon.ts'
 import type { Env } from './filter-rules.ts'
-import type { BoardsCtx } from './daemon/ops.ts'
+import type { BoardDoor, BoardsCtx } from './daemon/ops.ts'
 import { registerBoardRequests } from './daemon/requests.ts'
 import { openBoardsStore } from './daemon/store.ts'
 import { registerBoardVerbs } from './daemon/verbs.ts'
@@ -16,7 +17,7 @@ import { Watches } from './daemon/watching.ts'
 
 export { manifest } from './manifest.ts'
 
-type DoorOf = () => Promise<Pick<IssuesDoor, 'list' | 'onChange'>> | undefined
+type DoorOf = () => Promise<BoardDoor> | undefined
 
 /** The extension over a way to get the issues' door (the real one is `issuesReady`; the tests give a fake). */
 export function wire(api: TetherDaemon, doorOf: DoorOf, now: () => number = Date.now): IDisposable[] {
