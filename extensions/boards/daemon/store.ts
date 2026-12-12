@@ -1,0 +1,159 @@
+// The boards' record on disk and in memory. All disk goes through the daemon's `io` (asynchronous, FIFO).
+//
+//   <home>/boards/<id>.json          one board per file, replaced whole (temp + rename)
+//   <home>/boards/.removed/<id>-<ms>.json   a removed board: moved here, never unlinked
+//
+// Boards are few: every file is read ONCE at start and lives in memory, and nothing reads the disk after that (a list, a read and
+// the daemon's test of a changed issue against the filters are all memory). A file that does not validate is kept as it is: the
+// board is not listed, no act writes over it, and `broken()` says which file and why. Acts of one board run one after another.
+import { join } from 'node:path'
+import { base36, defaultRandom } from '../../../app/shared/records/ids.ts'
+import { createKeyedQueue } from '../../../app/shared/records/keyed-queue.ts'
+import { BOARD_ID_RE } from '../../../app/shared/tether-url.ts'
+import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
+import { defaultFilter, type Filter } from '../filter-rules.ts'
+import { BoardError, readBoard, type BoardRecord } from '../schema.ts'
+
+const ID_TRIES = 50
+
+export interface StoreOptions {
+  io: DaemonIo
+  home: string
+  now?: () => Date
+  /** A base36 chunk; ids are cut from it. */
+  random?: () => string
+  log?: (msg: string) => void
+}
+
+export interface BrokenBoard { id: string; file: string; reason: string }
+export interface CreateInput { name: string; view?: BoardRecord['view']; filter?: Filter }
+export interface SetInput { name?: string; view?: BoardRecord['view']; filter?: Filter }
+/** `board` absent: it is gone. */
+export type BoardListener = (id: string, board: BoardRecord | undefined) => void
+
+export interface BoardsStore {
+  ready: Promise<void>
+  /** From memory. */
+  list(): BoardRecord[]
+  get(id: string): BoardRecord | undefined
+  create(input: CreateInput): Promise<BoardRecord>
+  /** A change that changes nothing writes nothing and keeps `rev`. */
+  set(id: string, patch: SetInput): Promise<BoardRecord>
+  /** Moves the file to `.removed/`. */
+  remove(id: string): Promise<void>
+  broken(): BrokenBoard[]
+  onChange(listener: BoardListener): () => void
+}
+
+const isMissing = (e: unknown): boolean => (e as { code?: string } | undefined)?.code === 'ENOENT'
+const reasonOf = (e: unknown): string => (e as Error | null)?.message ?? String(e)
+
+export function openBoardsStore(opts: StoreOptions): BoardsStore {
+  const { io } = opts
+  const root = join(opts.home, 'boards')
+  const removedRoot = join(root, '.removed')
+  const now = opts.now ?? ((): Date => new Date())
+  const random = opts.random ?? defaultRandom
+  const log = opts.log ?? ((): void => {})
+  const pathOf = (id: string): string => join(root, `${id}.json`)
+
+  const boards = new Map<string, BoardRecord>()
+  const brokenFiles = new Map<string, BrokenBoard>()
+  const listeners = new Set<BoardListener>()
+  const queue = createKeyedQueue()
+
+  const tell = (id: string, board: BoardRecord | undefined): void => {
+    for (const l of [...listeners]) {
+      try { l(id, board) } catch (e) { log(`quadros: um ouvinte falhou: ${reasonOf(e)}`) }
+    }
+  }
+
+  async function load(): Promise<void> {
+    let entries: Awaited<ReturnType<DaemonIo['readdir']>>
+    try { entries = await io.readdir(root) } catch (e) { if (isMissing(e)) return; throw e }
+    for (const e of entries) {
+      if (!e.isFile || !e.name.endsWith('.json')) continue
+      const id = e.name.slice(0, -'.json'.length)
+      const file = join(root, e.name)
+      try {
+        const text = await io.readText(file)
+        const board = readBoard(text, file)
+        if (board.id !== id) throw new BoardError('broken-file', `${file} guarda o quadro ${board.id}, e o nome do arquivo diz ${id}; nada foi gravado por cima. Renomeie o arquivo ou corrija o id.`)
+        boards.set(id, board)
+      } catch (err) {
+        brokenFiles.set(id, { id, file, reason: reasonOf(err) })
+        log(`quadros: ${reasonOf(err)}`)
+      }
+    }
+  }
+  const ready = load()
+
+  const write = async (b: BoardRecord): Promise<void> => { await io.writeTextAtomic(pathOf(b.id), `${JSON.stringify(b, null, 1)}\n`) }
+  const refuseBroken = (id: string): void => {
+    const b = brokenFiles.get(id)
+    if (b) throw new BoardError('broken-file', b.reason)
+  }
+  const missing = (id: string): BoardError => new BoardError('no-board', `não há quadro ${id}; use a lista de quadros para ver os que existem`)
+
+  function freeId(): string {
+    for (let i = 0; i < ID_TRIES; i++) {
+      const id = `b_${base36(random, 7)}`
+      if (BOARD_ID_RE.test(id) && !boards.has(id) && !brokenFiles.has(id)) return id
+    }
+    throw new Error('não achei um id livre para o quadro')
+  }
+
+  return {
+    ready,
+    list: () => [...boards.values()],
+    get: (id) => boards.get(id),
+
+    // One creation at a time: the id is taken and the board is whole before anyone sees it.
+    create: (input) => queue('\0create', async () => {
+      await ready
+      const id = freeId()
+      const at = now().toISOString()
+      const board: BoardRecord = { version: 1, id, name: input.name, view: input.view ?? 'kanban', filter: input.filter ?? defaultFilter(), created: at, updated: at, rev: 1 }
+      await write(board)
+      boards.set(id, board)
+      tell(id, board)
+      return board
+    }),
+
+    set: (id, patch) => queue(id, async () => {
+      await ready
+      refuseBroken(id)
+      const cur = boards.get(id)
+      if (!cur) throw missing(id)
+      const next: BoardRecord = {
+        ...cur,
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.view !== undefined ? { view: patch.view } : {}),
+        ...(patch.filter !== undefined ? { filter: patch.filter } : {}),
+      }
+      if (JSON.stringify(next) === JSON.stringify(cur)) return cur
+      const saved: BoardRecord = { ...next, updated: now().toISOString(), rev: cur.rev + 1 }
+      await write(saved)
+      boards.set(id, saved)
+      tell(id, saved)
+      return saved
+    }),
+
+    remove: (id) => queue(id, async () => {
+      await ready
+      refuseBroken(id)
+      if (!boards.has(id)) throw missing(id)
+      await io.mkdirp(removedRoot)
+      await io.rename(pathOf(id), join(removedRoot, `${id}-${now().getTime()}.json`))
+      boards.delete(id)
+      tell(id, undefined)
+    }),
+
+    broken: () => [...brokenFiles.values()],
+
+    onChange(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+  }
+}
