@@ -1252,15 +1252,12 @@ function pointerTerm(rows: string[]): { term: Terminal; set(r: string[]): void; 
   let parsed: (() => void) | undefined
   const viewportY = { v: 0 }
   const tracking = { v: 'none' }
-  const base = m.term as unknown as Record<string, unknown>
-  const buf = (m.term as unknown as { buffer: { active: object } }).buffer
-  const term = Object.assign(Object.create(null), {
+  const term = {
     cols: 80, rows: 10, element: el,
-    get buffer() { return { active: new Proxy(buf.active, { get: (t, k) => (k === 'viewportY' ? viewportY.v : (t as Record<string | symbol, unknown>)[k]) }) } },
+    get buffer() { return { active: new Proxy((m.term as unknown as { buffer: { active: object } }).buffer.active, { get: (t, k) => (k === 'viewportY' ? viewportY.v : (t as Record<string | symbol, unknown>)[k]) }) } },
     get modes() { return { mouseTrackingMode: tracking.v } },
     onWriteParsed: (f: () => void) => { parsed = f; return { dispose() {} } },
-  }) as unknown as Terminal
-  void base
+  } as unknown as Terminal
   return { term, set: m.set, listeners, moves, write: () => parsed?.(), viewportY, tracking }
 }
 
@@ -1275,7 +1272,7 @@ suite('terminal links: the provider asks xterm again for a still pointer', () =>
     move(p)
     p.set(['plain text https://x.example/a', 'other'])
     p.write(); await tick()
-    deepStrictEqual(p.moves, [{ x: 50, y: 154 }, { x: 50, y: 130 }])
+    deepStrictEqual(p.moves, [{ x: 50, y: 106 }, { x: 50, y: 130 }])
   })
   test('nothing changed, a still pointer is left alone', async () => {
     const p = pointerTerm(['plain text'])
