@@ -1,0 +1,66 @@
+---
+name: board
+extension: boards
+description: >-
+  Como fazer e mostrar um quadro (kanban) das issues do tether: um recorte salvo (nome, filtro, jeito de olhar) que a pessoa abre na tela, numa guia ou numa prancheta. Use quando a pessoa pedir 'um quadro', 'um kanban', 'um board', 'quadro de tarefas', 'quadro das issues desta mesa', 'mostra as issues num quadro', ou pedir para mudar ou abrir um quadro que já existe. Não faça quadro por conta própria, e não use para guardar tarefas: quem guarda é a issue.
+---
+
+# board
+
+Um quadro é um recorte salvo das issues: um nome, um filtro (quais issues entram) e um jeito de olhar (`kanban`, `list` ou `panel`). Ele só lê as issues; não muda nenhuma. Fica guardado no tetherd, então o mesmo quadro aberto em dois lugares é um quadro só. Quem muda as issues é a issue; o quadro só as mostra.
+
+## As ferramentas
+
+São as `boards_*` do servidor `tether` (em Claude Code, `mcp__tether__boards_create`, `..._list`, `..._read`, `..._set`). Podem estar adiadas: se uma não estiver carregada, carregue-a pela busca de ferramentas antes de concluir que não existe. Fora do MCP, a CLI faz o mesmo: `node "$TETHER_CLI" boards <verbo> …`. O quadro se nomeia pelo id (`b_…`) ou pelo link (`tether://board/<id>`).
+
+## Quando fazer um quadro
+
+Só quando a pessoa pedir. Antes, veja se já existe um que serve:
+
+```
+boards_list {}                       # id, nome, jeito de olhar e o filtro em uma linha
+boards_read {"board": "b_ab12cd3"}   # um quadro: filtro, agrupamento, mesa fixada, link e quantas issues em cada coluna
+```
+
+## Fazer, ler, mudar
+
+```
+boards_create {"name": "Tarefas da mesa", "filter": {"mom": ["planning", "doing", "presenting"]}}
+boards_set {"board": "b_ab12cd3", "name": "Em andamento", "view": "list", "group": "agent"}
+```
+
+- `filter` diz quais issues entram, todas as condições juntas: `me` (`any`, `q`, `d`: o que espera a pessoa), `agent` (`{role, not, v: [ids de agente]}`), `tags` (`{how, v}`), `mom` (os momentos: `planning`, `doing`, `presenting`, `closed`), `date`, `text`, `dir` (pastas). Sem filtro, o quadro novo mostra as issues em aberto.
+- Em `boards_set`, o `filter` troca o filtro inteiro: leia o quadro antes para mudar só uma condição. O que você não disser fica como está.
+- `view` é `kanban` (o padrão), `list` ou `panel`; `group` agrupa a lista (`none`, `agent`, `tag`, `tidy`).
+- A ordem das colunas é da tela: a pessoa ordena ali, e não há argumento para isso.
+- `desk` fixa o quadro numa mesa (o id da mesa); `desk: ""` solta. Sem fixar, o quadro segue a mesa do lugar onde está aberto: um quadro aberto na prancheta de mesa já mostra o que é daquela mesa.
+- Filtrar por mesa ainda não existe: a issue ainda não tem mesa. Se o filtro trouxer uma condição de mesa, a resposta avisa que ela fica guardada e não filtra. Não prometa à pessoa um corte por mesa que a ferramenta não faz.
+
+## Abrir na tela
+
+As ferramentas não abrem painel. Quem abre é o link, pela CLI do tether; `boards_create` e `boards_read` respondem o link do quadro:
+
+```
+node "$TETHER_CLI" focus tether://board/b_ab12cd3 --pad desk      # na prancheta da mesa
+node "$TETHER_CLI" focus tether://board/b_ab12cd3 --pad panel     # na prancheta deste painel
+node "$TETHER_CLI" focus tether://board/b_ab12cd3 --pad global    # na prancheta global
+node "$TETHER_CLI" focus tether://board/b_ab12cd3                 # numa guia
+```
+
+Sem `--front` ele abre em segundo plano, com um aviso; com `--front` vem para a frente. No PowerShell, `$env:TETHER_CLI`.
+
+## Exemplo
+
+A pessoa diz: "cria um quadro de tarefas para esta mesa na prancheta de mesa". Faça:
+
+```
+boards_create {"name": "Tarefas da mesa"}
+```
+
+Leia o link na resposta e abra:
+
+```
+node "$TETHER_CLI" focus tether://board/<id> --pad desk
+```
+
+Na prancheta de mesa o quadro já segue a mesa do lugar; diga à pessoa o que o quadro mostra (a resposta traz o filtro em uma frase) e que o corte por mesa nas issues chega quando a issue tiver mesa.
