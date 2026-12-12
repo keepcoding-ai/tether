@@ -1,0 +1,117 @@
+// The person's acts through the issues' door (`doorOver`, extensions/issues/daemon.ts): each one is the screen's own operation of
+// daemon/ops.ts with the person as the author (`by` = authorOf(ctx, USER), as requests.ts passes it), so the activity says her name,
+// the owner is told ONCE (no second line from the door) and a refusal is the operation's. The record is real, in a temporary home;
+// the slots and the delivery are fakes.
+import { after, describe, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fsIo } from '../../src/daemon/ext-io.ts'
+import type { DeliveryMessage, DeliveryReceipt } from '../../src/daemon/door/types.ts'
+import type { SlotState } from '../../src/daemon/protocol.ts'
+import { doorOver } from '../../extensions/issues/daemon.ts'
+import { createNotifier, type DeliveryPort } from '../../extensions/issues/daemon/notify.ts'
+import * as ops from '../../extensions/issues/daemon/ops.ts'
+import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
+import { IssueError } from '../../extensions/issues/rules.ts'
+
+const homes: string[] = []
+after(async () => { for (const h of homes) await fsIo.rm(h) })
+
+const slot = (slotId: string, name: string): SlotState => ({ slotId, name, kind: 'claude', cwd: 'C:/x', status: 'running' }) as unknown as SlotState
+const SLOTS = [slot('a1', 'ana'), slot('b1', 'bia')]
+const ANA = { id: 'a1', name: 'ana' }
+const GUGA = { id: 'user', name: 'Guga' }
+
+async function bench() {
+  const home = await mkdtemp(join(tmpdir(), 'tether-issues-door-acts-'))
+  homes.push(home)
+  let n = 0
+  const sent: DeliveryMessage[] = []
+  const port: DeliveryPort = {
+    deliver: (slotId, msg) => { sent.push(msg); return Promise.resolve({ id: `r${sent.length}`, slotId, state: 'queued', at: '' } as DeliveryReceipt) },
+    pending: () => [],
+    cancel: () => false,
+  }
+  const notifier = createNotifier(port, () => {})
+  const ctx: ops.IssuesCtx = {
+    store: openIssuesStore({ io: fsIo, home, random: () => (n++).toString(36).padStart(7, '0') }),
+    slots: { get: (id) => SLOTS.find((s) => s.slotId === id), list: () => SLOTS },
+    channels: () => Promise.resolve({ nameOf: () => 'Guga' }), notifier,
+  }
+  const door = doorOver(ctx)
+  /** An issue of ana's with a question and a delivered deliverable waiting for the person (made by ana's own acts). */
+  const seed = async (): Promise<void> => {
+    await ops.createIssue(ctx, GUGA, { title: 'Deploy', owner: 'ana', tags: ['loja'] })
+    await ops.addPlan(ctx, ANA, { issue: 1, outline: 'Marco\n  um' })
+    await ops.ask(ctx, ANA, { issue: 1, question: 'qual cor?', suggestion: 'verde' })
+    await ops.deliverItem(ctx, ANA, { issue: 1, text: 'a tela', how: 'abra a loja', milestone: 'p1' })
+    await notifier.settled()
+    sent.length = 0
+  }
+  return { ctx, door, notifier, sent, seed }
+}
+
+const last = async (ctx: ops.IssuesCtx): Promise<{ by: string; byName: string; act: string }> => (await ops.readActivity(ctx, { issue: 1, limit: 1 }))[0]!
+
+describe('the door\'s acts are the person\'s', () => {
+  test('read gives the whole issue, with the requests (the summary alone lacks them)', async () => {
+    const { door, seed } = await bench()
+    await seed()
+    const doc = await door.read(1)
+    assert.deepEqual([doc.questions.map((q) => [q.id, q.state, q.suggestion]), doc.deliverables.map((d) => [d.id, d.state])], [[['q3', 'open', 'verde']], [['d4', 'delivered']]])
+    assert.equal(doc.summary.withYou, 2)
+  })
+
+  test('resolve, approve and return sign as the person (id "user"), and the owner is told once each, by the operation', async () => {
+    const { ctx, door, notifier, sent, seed } = await bench()
+    await seed()
+    const a = await door.resolve({ issue: 1, item: 'q3', answer: 'azul' })
+    assert.deepEqual([a.acted, a.summary.questions, await last(ctx)], [true, 0, { ...(await last(ctx)), by: 'user', byName: 'Guga', act: 'resolve' }])
+    await notifier.settled()
+    assert.equal(sent.length, 1, 'one line to ana, none from the door')
+    assert.match(sent[0]!.body, /Guga/)
+
+    sent.length = 0
+    const b = await door.returnItem({ issue: 1, item: 'd4', note: 'falta o rodapé' })
+    assert.deepEqual([b.summary.stage, (await last(ctx)).by], ['doing', 'user'])
+    await notifier.settled()
+    assert.equal(sent.length, 1)
+
+    await ops.deliverItem(ctx, ANA, { issue: 1, item: 'd4' })
+    await notifier.settled()
+    sent.length = 0
+    const c = await door.approve({ issue: 1, items: ['d4'] })
+    assert.deepEqual([c.summary.approved, (await last(ctx)).by, (await last(ctx)).act], [1, 'user', 'approve'])
+    await notifier.settled()
+    assert.equal(sent.length, 1)
+  })
+
+  test('resolve with reopen brings a question back (the way back of an answer); a refusal is the operation\'s', async () => {
+    const { ctx, door, seed } = await bench()
+    await seed()
+    await door.resolve({ issue: 1, item: 'q3', answer: 'azul' })
+    const back = await door.resolve({ issue: 1, item: 'q3', reopen: true })
+    assert.deepEqual([back.summary.questions, (await last(ctx)).act], [1, 'reopen-question'])
+    await assert.rejects(door.resolve({ issue: 1, item: 'q3', reopen: true }), (e: unknown) => e instanceof IssueError && e.code === 'bad-state')
+    await assert.rejects(door.approve({ issue: 1, items: ['q3'] } as never), (e: unknown) => e instanceof IssueError)
+  })
+
+  test('set (owner, tags), close and reopen are the person\'s too', async () => {
+    const { ctx, door, seed } = await bench()
+    await seed()
+    const set = await door.set({ issue: 1, owner: 'bia', tags: ['loja', 'novo'] })
+    assert.deepEqual([set.summary.owner, set.summary.tags, (await last(ctx)).by], ['b1', ['loja', 'novo'], 'user'])
+    const closed = await door.close({ issue: 1, note: 'feito' })
+    assert.deepEqual([closed.summary.stage, (await last(ctx)).by], ['closed', 'user'])
+    const open = await door.reopen({ issue: 1 })
+    assert.notEqual(open.summary.stage, 'closed')
+  })
+
+  test('the arguments are read as the screen\'s requests read them: what is unknown is refused', async () => {
+    const { door, seed } = await bench()
+    await seed()
+    await assert.rejects(door.resolve({ issue: 1, item: 'q3', answer: 'x', extra: 1 } as never), (e: unknown) => e instanceof IssueError && e.code === 'bad-arg')
+  })
+})
