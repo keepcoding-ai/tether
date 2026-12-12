@@ -1,7 +1,7 @@
 // The rows and texts of the "Extensões" screen (app/renderer/extensions-list.ts), over the rule of app/shared/ext-state.ts.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { extensionRows, stateText, type ExtensionRow } from '../../app/renderer/extensions-list.ts'
+import { extensionRows, pendingLabel, stateText, type ExtensionRow } from '../../app/renderer/extensions-list.ts'
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../../app/shared/ext-product.ts'
 import { chooseExtension, resolveExtensions, type ExtensionChoices } from '../../app/shared/ext-state.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
@@ -13,6 +13,8 @@ type Failed = { id: string; error: string }[]
 
 const LATER_ON = 'Liga depois de "Reiniciar o app".'
 const LATER_OFF = 'Desliga depois de "Reiniciar o app".'
+const LATER_ON_DAEMON = 'Liga depois de "Reiniciar o tetherd…" e "Reiniciar o app".'
+const LATER_OFF_DAEMON = 'Desliga depois de "Reiniciar o tetherd…" e "Reiniciar o app".'
 
 /** The rows by id, for the choices now, the window's (default: the same) and main's (default: not told). */
 function screen(list: readonly ExtensionManifest[], product: ProductExtensions) {
@@ -80,18 +82,18 @@ describe('the "Extensões" screen rows', () => {
     const c: Choices = { enabled: ['efforts'], disabled: ['channels'] }
     const reason = 'Depois de reiniciar, Canais estará desligada, e esta extensão precisa dela.'
     const on = rows(c, { enabled: ['efforts'] })
-    assert.deepEqual(says(on.get('channels')), ['enabled', false, LATER_OFF, undefined])
-    assert.deepEqual(says(on.get('efforts')), ['enabled', true, LATER_OFF, reason])
+    assert.deepEqual(says(on.get('channels')), ['enabled', false, LATER_OFF_DAEMON, undefined])
+    assert.deepEqual(says(on.get('efforts')), ['enabled', true, LATER_OFF_DAEMON, reason])
     assert.deepEqual(says(rows(c, {}).get('efforts')), ['disabled', true, undefined, reason], 'off now and then: no restart of its own')
     const failed = rows(c, { enabled: ['efforts'] }, undefined, [{ id: 'efforts', error: 'boom' }])
-    assert.deepEqual(says(failed.get('efforts')), ['failed', true, LATER_OFF, `Motivo: boom. ${reason}`])
+    assert.deepEqual(says(failed.get('efforts')), ['failed', true, LATER_OFF_DAEMON, `Motivo: boom. ${reason}`])
   })
 
   test('a requirement that comes back brings the blocked one; turning one on brings its requirements', () => {
     const back = rows({ enabled: ['efforts', 'channels'] }, { enabled: ['efforts'], disabled: ['channels'] })
     const before: ExtensionChoices = { enabled: [], disabled: ['channels'] }
     const on = rows(chooseExtension(manifests, before, PRODUCT_EXTENSIONS, 'efforts', true), before)
-    for (const all of [back, on]) for (const id of ['channels', 'efforts']) assert.deepEqual(says(all.get(id)), ['disabled', true, LATER_ON, undefined], id)
+    for (const all of [back, on]) for (const id of ['channels', 'efforts']) assert.deepEqual(says(all.get(id)), ['disabled', true, LATER_ON_DAEMON, undefined], id)
   })
 
   test('a choice that changes nothing asks for no restart', () => {
@@ -100,11 +102,11 @@ describe('the "Extensões" screen rows', () => {
 
   test('a window made again has the new choices, but main keeps its own: the restart is still asked for', () => {
     const off: Choices = { disabled: ['browser'] }
-    assert.deepEqual(says(rows(off, off, {}).get('browser')), ['enabled', false, LATER_OFF, undefined])
-    assert.deepEqual(says(rows({}, {}, off).get('browser')), ['disabled', true, LATER_ON, undefined])
-    assert.deepEqual(says(rows({}, off, {}).get('browser')), ['disabled', true, LATER_ON, undefined], 'chosen back: only the window is behind')
+    assert.deepEqual(says(rows(off, off, {}).get('browser')), ['enabled', false, LATER_OFF_DAEMON, undefined])
+    assert.deepEqual(says(rows({}, {}, off).get('browser')), ['disabled', true, LATER_ON_DAEMON, undefined])
+    assert.deepEqual(says(rows({}, off, {}).get('browser')), ['disabled', true, LATER_ON_DAEMON, undefined], 'chosen back: only the window is behind')
     const blocked: Choices = { enabled: ['efforts'], disabled: ['channels'] }
-    assert.equal(rows(blocked, blocked, { enabled: ['efforts'] }).get('efforts')?.pending, LATER_OFF, 'dependents too')
+    assert.equal(rows(blocked, blocked, { enabled: ['efforts'] }).get('efforts')?.pending, LATER_OFF_DAEMON, 'dependents too')
     assert.deepEqual(says(rows(off, off).get('browser')), ['disabled', false, undefined, undefined], 'a main that does not say: the window\'s')
     const pads: Choices = { disabled: ['frame-pads'] }
     assert.deepEqual(says(rows(pads, pads, {}).get('frame-pads')), ['disabled', false, undefined, undefined], 'renderer only: the new window already applied it')
@@ -121,5 +123,16 @@ describe('the "Extensões" screen rows', () => {
     assert.equal(now.get('c')?.reason, 'Motivo: depende de si mesma.')
     assert.deepEqual(says(broken({}, on).get('a')), ['failed', false, LATER_OFF, missing])
     assert.deepEqual(says(broken(on, {}).get('a')), ['disabled', true, 'Vai falhar ao ligar depois de "Reiniciar o app".', missing])
+  })
+})
+
+describe('pendingLabel', () => {
+  test('an extension with a daemon part asks for the tetherd restart too', () => {
+    assert.equal(pendingLabel('on', ['renderer', 'daemon']), 'Liga depois de "Reiniciar o tetherd…" e "Reiniciar o app".')
+    assert.equal(pendingLabel('off', ['daemon']), 'Desliga depois de "Reiniciar o tetherd…" e "Reiniciar o app".')
+  })
+  test('without a daemon part the text is the app restart only', () => {
+    assert.equal(pendingLabel('on', ['renderer', 'main']), LATER_ON)
+    assert.equal(pendingLabel('error', ['main']), 'Vai falhar ao ligar depois de "Reiniciar o app".')
   })
 })

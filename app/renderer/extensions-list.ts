@@ -33,10 +33,16 @@ export function stateText({ state, wanted }: Pick<ExtensionRow, 'state' | 'wante
   return wanted ? 'Parada' : 'Ainda em execução'
 }
 
-const PENDING_LABEL: Record<ExtensionStatus['state'], string> = {
-  on: 'Liga depois de "Reiniciar o app".',
-  off: 'Desliga depois de "Reiniciar o app".',
-  error: 'Vai falhar ao ligar depois de "Reiniciar o app".',
+const PENDING_VERB: Record<ExtensionStatus['state'], string> = {
+  on: 'Liga',
+  off: 'Desliga',
+  error: 'Vai falhar ao ligar',
+}
+
+/** What the next start changes, and what it takes: an extension with a daemon part also needs the tetherd restarted. */
+export function pendingLabel(state: ExtensionStatus['state'], hosts: readonly Host[]): string {
+  const restarts = hosts.includes('daemon') ? '"Reiniciar o tetherd…" e "Reiniciar o app"' : '"Reiniciar o app"'
+  return `${PENDING_VERB[state]} depois de ${restarts}.`
 }
 
 const listFormat = new Intl.ListFormat('pt-BR', { type: 'conjunction' })
@@ -81,7 +87,7 @@ export function extensionRows(catalog: readonly ExtensionSummary[], failed: read
       state: broken || failure ? 'failed' : (changed ?? then).state === 'on' ? 'enabled' : 'disabled',
       wanted: then.wanted,
     }
-    if (changed) row.pending = PENDING_LABEL[then.state]
+    if (changed) row.pending = pendingLabel(then.state, m.hosts)
     const error = broken?.error ?? (failure ? undefined : then.error)
     if (error) row.reason = errorReason(error, namesOf(error.ids))
     else if (failure) row.reason = `Motivo: ${failure.error}`
