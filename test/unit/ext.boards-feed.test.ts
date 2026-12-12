@@ -203,3 +203,47 @@ describe('reconnection', () => {
     assert.equal(client.conn.size, 0)
   })
 })
+
+describe('wide: the list and the panel need the whole cut', () => {
+  class Wide extends Client {
+    pers: Array<number | undefined> = []
+    pages = [[sum(2), sum(3)], [sum(4)]]
+    issues(_id?: string, per?: number): Promise<IssuesAnswer> { this.pers.push(per); return super.issues() }
+    async more(_id: string, stage: never, after: string, per?: number): Promise<MoreAnswer> {
+      this.calls.push(`more:${per}`)
+      const issues = this.pages.shift() ?? []
+      return { id: 'b_a', stage, issues, ...(this.pages.length > 0 ? { next: after } : {}) }
+    }
+  }
+  const build = (wide: () => boolean) => {
+    const client = new Wide(), drawn: FeedChange[] = []
+    const feed = new BoardFeed({ id: 'b_a', client, record: () => rec(), wide, change: (c) => drawn.push(c) })
+    return { client, drawn, feed }
+  }
+
+  test('seen as a kanban: the first page, no more asked; wide: a big page and the rest, page after page, then it stops', async () => {
+    const k = build(() => false)
+    k.feed.setVisible(true)
+    k.client.gates[0]!.resolve({ id: 'b_a', rev: 1, stages: [{ stage: 'doing', issues: [sum(1)], total: 4, next: 'x' }] })
+    await flush()
+    assert.deepEqual(k.client.pers, [undefined])
+    assert.equal(k.client.calls.filter((c) => c.startsWith('more')).length, 0)
+
+    const w = build(() => true)
+    w.feed.setVisible(true)
+    w.client.gates[0]!.resolve({ id: 'b_a', rev: 1, stages: [{ stage: 'doing', issues: [sum(1)], total: 4, next: 'x' }] })
+    await flush(); await flush(); await flush()
+    assert.deepEqual(w.client.pers, [200])
+    assert.deepEqual(w.client.calls.filter((c) => c.startsWith('more')), ['more:200', 'more:200'])
+    assert.equal(w.feed.data.left('doing'), 0)
+    assert.equal(w.feed.data.all().length, 4)
+    assert.equal(w.feed.draws, 1, 'one drawing of everything; the pages are drawn as stages')
+  })
+
+  test('hidden: widen asks nothing', async () => {
+    const w = build(() => true)
+    w.feed.widen()
+    assert.deepEqual(w.client.calls, [])
+  })
+})
+

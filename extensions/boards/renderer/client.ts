@@ -18,6 +18,7 @@ export interface BoardsDaemon {
 }
 
 export type BoardViewKind = 'kanban' | 'list' | 'panel'
+export type GroupKind = 'none' | 'agent' | 'tag' | 'tidy'
 
 /** The record as the screen reads it (the daemon's, without the schema). */
 export interface BoardView {
@@ -25,6 +26,9 @@ export interface BoardView {
   name: string
   view: BoardViewKind
   filter: Filter
+  /** How the list groups its rows (absent: none), and the groups it keeps folded. */
+  grp?: GroupKind
+  fold?: string[]
   created: string
   updated: string
   rev: number
@@ -38,7 +42,7 @@ export interface MoreAnswer { id: string; stage: Stage; issues: Summary[]; next?
  * daemon had it in for this board before the event (none: it is new to the board).
  */
 export interface BoardIssueEvent { board: string; id: string; summary?: Summary; from?: Stage }
-export interface SetPatch { name?: string; view?: BoardViewKind; filter?: Filter }
+export interface SetPatch { name?: string; view?: BoardViewKind; filter?: Filter; grp?: GroupKind; fold?: string[] }
 
 export class BoardRequestError extends Error {
   readonly code: string

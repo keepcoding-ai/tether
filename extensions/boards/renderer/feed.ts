@@ -32,12 +32,18 @@ export type FeedChange =
 
 /** How many cards a column asks for when "mais" is pressed. */
 export const MORE_PER = 40
+/** The list and the panel need the whole cut (a sort and a count over a part would lie): they read, and fill, by pages this big... */
+export const WIDE_PER = 200
+/** ...up to this many loaded in one stage (the column's number still comes from the daemon's total). */
+export const WIDE_MAX = 2000
 
 export interface FeedOptions {
   id: string
   client: FeedClient
   /** The board's record as the client holds it now. */
   record(): BoardView | undefined
+  /** The board is seen as a list or a panel: they need every issue of the cut, not a page of each column. */
+  wide?(): boolean
   /** Called only while the pane is in sight. */
   change(c: FeedChange): void
   /** Says where the work went wrong (the pane may show it); never throws. */
@@ -124,7 +130,8 @@ export class BoardFeed {
     this.reads++
     this.readSig = sigOf(this.o.record())
     if (this.state.status !== 'gone') this.state = { ...this.state, status: this.data.loaded ? 'ready' : 'loading' }
-    this.o.client.issues(this.o.id).then((a) => {
+    const wide = this.o.wide?.() === true
+    this.o.client.issues(this.o.id, wide ? WIDE_PER : undefined).then((a) => {
       if (seq !== this.seq || !this.visible || this.disposed) return
       this.reading = false
       this.retry?.succeeded()
@@ -135,6 +142,7 @@ export class BoardFeed {
       this.stale = false
       this.draws++
       this.o.change({ kind: 'all' })
+      this.widen()
     }, (e: unknown) => {
       if (seq !== this.seq || !this.visible || this.disposed) return
       this.reading = false
@@ -180,18 +188,25 @@ export class BoardFeed {
     this.o.change({ kind: 'head' })
   }
 
+  /** In sight and seen wide (a list, a panel): the stages not loaded whole go on loading, one page after another. */
+  widen(): void {
+    if (!this.visible || this.disposed || this.o.wide?.() !== true) return
+    for (const s of this.data.stages) if (this.data.left(s) > 0 && (this.data.stage(s)?.issues.length ?? 0) < WIDE_MAX) this.loadMore(s, WIDE_PER)
+  }
+
   /** "mais": the next page of a stage. One at a time per stage. */
-  loadMore(stage: Stage): void {
+  loadMore(stage: Stage, per: number = MORE_PER): void {
     if (!this.visible || this.more.has(stage) || this.disposed) return
     const after = this.data.after(stage)
     if (!after) return
     const seq = this.seq
     this.more.add(stage)
-    this.o.client.more(this.o.id, stage, after, MORE_PER).then((m) => {
+    this.o.client.more(this.o.id, stage, after, per).then((m) => {
       this.more.delete(stage)
       if (seq !== this.seq || !this.visible || this.disposed) return
       this.data.addMore(stage, m.issues, m.next)
       this.o.change({ kind: 'stages', touched: { stages: new Set([stage]), ids: new Set(m.issues.map((s) => s.id)) } })
+      if (per === WIDE_PER) this.widen()
     }, (e: unknown) => {
       this.more.delete(stage)
       if (seq === this.seq) this.failed(e, 'more')

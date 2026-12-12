@@ -10,15 +10,19 @@ import type { ContextMenuEntry, ContextMenuRow, PickSpec } from '../../../app/re
 import { icon } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { conds, lineOf, type Cond, type Filter, type Stage } from '../filter-rules.ts'
+import type { Summary } from '../../issues/schema.ts'
 import type { Touched } from './board-model.ts'
 import { buildCard, cardSig, cardView } from './card.ts'
-import type { BoardsClient, BoardView } from './client.ts'
+import type { BoardViewKind, BoardsClient, BoardView, GroupKind, SetPatch } from './client.ts'
 import { el, reconcile } from './dom.ts'
 import { BoardFeed, MORE_PER, type FeedChange } from './feed.ts'
 import { ADD_TITLE, COND_NAME, COND_TIP, EDITABLE, addRows, clearAll, dropCond, editorRows, keepWord, missing, sameFilter, type EditorCtx } from './filter-edit.ts'
 import { choose, openStages, railWidth, readingOrder } from './fit.ts'
 import { boardParams, boardTitle, noticeOf } from './pane-rules.ts'
+import { ListView } from './list-view.ts'
+import { PanelView } from './panel-view.ts'
 import { ViewWatcher } from './visibility.ts'
+import { GROUP_LABEL, MENU_MAX, foldKey, listOf, panelOf, type Grouping, type NumberKey, type SortKey } from '../view-rules.ts'
 
 /** What the pane needs of the app. */
 export interface BoardHost {
@@ -56,6 +60,13 @@ type NoteKind = 'empty' | 'nothing'
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
+const VIEWS: readonly { key: BoardViewKind; icon: 'columns' | 'list-bullets' | 'squares-four'; label: string }[] = [
+  { key: 'kanban', icon: 'columns', label: 'kanban' }, { key: 'list', icon: 'list-bullets', label: 'lista' }, { key: 'panel', icon: 'squares-four', label: 'painel' },
+]
+
+/** How the board is looked at: the record's, until the person changes it here and the daemon has it (then the record says it). */
+interface Layout { view?: BoardViewKind; grp?: GroupKind; fold?: string[] }
+
 export interface BoardSnapshot {
   boardId: string
   name: string
@@ -70,6 +81,13 @@ export interface BoardSnapshot {
   open: boolean
   word: string
   notice: string | undefined
+  /** The way of looking now, and what the active one holds (rows per group, panel numbers per key, the lines per section). */
+  view: BoardViewKind
+  listRows: Record<string, string[]>
+  panelNumbers: Record<string, number>
+  panelRows: Record<string, string[]>
+  /** Rows and panel parts built since the views were made. */
+  viewBuilt: number
 }
 
 export class BoardPane {
@@ -93,6 +111,17 @@ export class BoardPane {
   private readonly body = el('div', 'bd-body')
   private readonly note = el('div', 'bd-bz')
   private kanban: HTMLElement | undefined
+  private listV: ListView | undefined
+  private panelV: PanelView | undefined
+  private readonly flip = el('span', 'bd-flip')
+  /** What the person changed in how to look, until the record has it. */
+  private lay: Layout | undefined
+  private layBusy = false
+  private layAgain = false
+  /** The way of looking last drawn, to see another tab change it. */
+  private drawnLay = ''
+  /** While a word is typed every group is open, so no hit hides; what is folded then lasts as long as the word. */
+  private passingShut = new Set<string>()
   private cols = new Map<Stage, Column>()
   private noteKind: NoteKind | undefined
   // the state of the view (this tab's own)
@@ -108,17 +137,30 @@ export class BoardPane {
   private saving = false
   private again = false
   private built = 0
+  private viewBuilt = 0
   private noticeSig = ''
 
   constructor(host: BoardHost, boardId: string) {
     this.host = host
     this.boardId = boardId
-    this.feed = new BoardFeed({ id: boardId, client: host.client, record: () => host.client.board(boardId), change: (c) => { this.draw(c) } })
+    this.feed = new BoardFeed({ id: boardId, client: host.client, record: () => host.client.board(boardId), wide: () => this.view() !== 'kanban', change: (c) => { this.draw(c) } })
     this.element.tabIndex = -1
     const bar = host.bar({ label: 'Ações do quadro', entries: () => this.menuRows().filter((r): r is ContextMenuEntry => typeof r === 'string' || 'run' in r) })
     this.subs.push({ dispose: () => { bar.dispose() } })
     const top = el('div', 'bd-h1')
-    top.append(this.nameBox, el('span', 'bd-sp'), bar.element)
+    this.flip.setAttribute('role', 'group')
+    this.flip.setAttribute('aria-label', 'Jeito de olhar')
+    for (const v of VIEWS) {
+      const b = el('button')
+      b.type = 'button'
+      b.dataset.act = 'view'
+      b.dataset.v = v.key
+      b.title = `Ver como ${v.label}`
+      b.setAttribute('aria-label', v.label)
+      b.append(icon(v.icon), el('span', 'bd-hide-s', v.label))
+      this.flip.append(b)
+    }
+    top.append(this.nameBox, el('span', 'bd-sp'), this.flip, bar.element)
     this.qin.type = 'text'
     this.qin.setAttribute('role', 'searchbox')
     this.qin.autocomplete = 'off'
@@ -168,6 +210,7 @@ export class BoardPane {
     this.api.setTitle?.(boardTitle(client.board(this.boardId)?.name ?? this.api.title))
     this.paintName()
     this.paintBar()
+    this.paintFlip()
     if (!client.board(this.boardId)) {
       // The record is not known yet (the pane was restored): read it. A reading of the issues that asks first hears `no-board`.
       void client.read(this.boardId).then((b) => { this.recordChanged(b) }, (e: unknown) => { if ((e as { code?: string }).code === 'no-board') this.recordChanged(undefined) })
@@ -205,6 +248,8 @@ export class BoardPane {
       boardId: this.boardId, name: this.record()?.name ?? '', visible: this.feed.visible, stale: this.feed.stale, watching: this.feed.watching,
       reads: this.feed.reads, draws: this.feed.draws, built: this.built, stages, open: this.open, word: this.word,
       notice: this.noticeSig === '' ? undefined : this.noticeSig.split('|')[0],
+      view: this.view(), listRows: this.listV?.rowsByGroup() ?? {}, panelNumbers: this.panelV?.numbers() ?? {}, panelRows: this.panelV?.rowsOf() ?? {},
+      viewBuilt: this.viewBuilt + (this.listV?.built ?? 0) + (this.panelV?.built ?? 0),
     }
   }
 
@@ -225,8 +270,8 @@ export class BoardPane {
   private draw(c: FeedChange): void {
     if (this.disposed) return
     switch (c.kind) {
-      case 'all': this.paintName(); this.paintBar(); this.paintNotice(); this.paintBody(); break
-      case 'head': this.paintName(); this.paintBar(); this.paintNotice(); break
+      case 'all': this.paintName(); this.paintBar(); this.paintNotice(); this.paintFlip(); this.paintBody(); break
+      case 'head': this.paintName(); this.paintBar(); this.paintNotice(); this.layoutChanged(); break
       case 'state': this.paintNotice(); this.paintBody(); break
       case 'stages': this.paintStages(c.touched); break
     }
@@ -403,15 +448,146 @@ export class BoardPane {
     const kind = this.wantedNote()
     this.setNote(kind, false)
     if (kind === 'empty') return
-    this.ensureKanban()
-    for (const s of d.stages) this.paintStage(s)
-    this.applyFit()
+    this.dropOthers()
+    const v = this.view()
+    if (v === 'list') this.paintList()
+    else if (v === 'panel') this.paintPanel()
+    else {
+      this.ensureKanban()
+      for (const s of d.stages) this.paintStage(s)
+      this.applyFit()
+      this.drawnLay = this.layKey()
+    }
+  }
+
+  // ---- the way of looking ------------------------------------------------------------------
+
+  /** The way of looking now: what the person just chose here, else the record's. */
+  private view(): BoardViewKind { return this.lay?.view ?? this.record()?.view ?? 'kanban' }
+  private grouping(): Grouping { return this.lay?.grp ?? this.record()?.grp ?? 'none' }
+  private shutNow(): ReadonlySet<string> { return this.word.trim() !== '' ? this.passingShut : new Set(this.lay?.fold ?? this.record()?.fold ?? []) }
+  private layKey(): string { const v = this.view(); return v === 'list' ? `${v}|${this.grouping()}|${[...this.shutNow()].join(',')}` : v }
+
+  /** Only the active view is kept: the other two are let go when the way of looking changes (their nodes cost memory, never time). */
+  private dropOthers(): void {
+    const v = this.view()
+    if (v !== 'kanban' && this.kanban) { this.kanban.remove(); this.kanban = undefined; this.cols = new Map() }
+    if (v !== 'list' && this.listV) { this.viewBuilt += this.listV.built; this.listV.element.remove(); this.listV = undefined }
+    if (v !== 'panel' && this.panelV) { this.viewBuilt += this.panelV.built; this.panelV.element.remove(); this.panelV = undefined }
+  }
+
+  private items(): Summary[] { return this.feed.data.shownAll(this.word, this.host.now()) }
+
+  private paintList(): void {
+    if (!this.listV) { this.listV = new ListView(); this.body.append(this.listV.element) }
+    this.listV.element.hidden = false
+    this.listV.paint({ items: this.items(), now: this.host.now(), grouping: this.grouping(), shut: this.shutNow() })
+    this.drawnLay = this.layKey()
+  }
+
+  private panelNow(): ReturnType<typeof panelOf> { return panelOf(this.items(), this.feed.data.stages, this.host.now()) }
+
+  private paintPanel(): void {
+    if (!this.panelV) { this.panelV = new PanelView(); this.body.append(this.panelV.element) }
+    this.panelV.element.hidden = false
+    // With a word typed the numbers count what the word leaves; else the daemon's totals (not all of a very large stage is loaded).
+    const totals = this.word.trim() === '' ? this.feed.data.totals() : {}
+    this.panelV.paint(this.panelNow(), this.feed.data.stages, totals, this.host.now())
+    this.drawnLay = this.layKey()
+  }
+
+  private paintFlip(): void {
+    const v = this.view()
+    for (const b of this.flip.children as HTMLCollectionOf<HTMLElement>) {
+      const on = b.dataset.v === v
+      if (b.classList.contains('on') !== on) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)) }
+    }
+  }
+
+  /** Another tab (or an agent) changed how the board is looked at: the active view is drawn once. */
+  private layoutChanged(): void {
+    this.paintFlip()
+    if (!this.feed.data.loaded || this.layKey() === this.drawnLay) return
+    const was = this.drawnLay.split('|', 1)[0]
+    this.paintBody()
+    if (was !== this.view()) this.feed.widen()
+  }
+
+  /** The person changes how to look: the screen answers at once, and `set` carries it to every tab of the board. */
+  private commitLayout(patch: Layout): void {
+    if (this.disposed) return
+    this.lay = { ...this.lay, ...patch }
+    this.paintFlip()
+    if (this.feed.visible && this.feed.data.loaded) {
+      const was = this.drawnLay.split('|', 1)[0]
+      this.paintBody()
+      if (was !== this.view()) this.feed.widen()
+    }
+    if (this.layBusy) { this.layAgain = true; return }
+    this.saveLayout()
+  }
+
+  private saveLayout(): void {
+    const p = this.lay
+    if (!p) return
+    this.layBusy = true
+    const patch: SetPatch = { ...(p.view ? { view: p.view } : {}), ...(p.grp ? { grp: p.grp } : {}), ...(p.fold ? { fold: p.fold } : {}) }
+    this.host.client.set(this.boardId, patch).then((b) => {
+      this.layBusy = false
+      if (this.layAgain) { this.layAgain = false; this.saveLayout(); return }
+      this.lay = undefined
+      this.recordChanged(b)
+    }, (e: unknown) => {
+      this.layBusy = false
+      this.layAgain = false
+      this.lay = undefined
+      this.host.say(e instanceof Error ? e.message : String(e))
+      this.paintFlip()
+      if (this.feed.visible && this.feed.data.loaded) this.paintBody()
+    })
+  }
+
+  private openGroupMenu(a: HTMLElement, e: MouseEvent): void {
+    const at = this.menuAt(a, e)
+    const cur = this.grouping()
+    const rows: ContextMenuRow[] = (['none', 'agent', 'tag', 'tidy'] as const).map((g) => ({
+      id: `boards.group.${g}`, icon: g === 'agent' ? 'robot' : g === 'tag' ? 'tag' : g === 'tidy' ? 'broom' : 'list-bullets',
+      label: g === 'none' ? 'Sem grupos' : GROUP_LABEL[g], checked: cur === g, radio: true, dynamic: true,
+      run: () => { if (g !== cur) { this.listV?.regrouped(); this.commitLayout({ grp: g }) } },
+    }))
+    this.host.menu(at.x, at.y, rows, a)
+  }
+
+  private foldGroup(key: string): void {
+    const by = this.grouping()
+    const k = foldKey(by, key)
+    if (this.word.trim() !== '') {
+      if (!this.passingShut.delete(k)) this.passingShut.add(k)
+      this.paintList()
+      return
+    }
+    const now = new Set(this.lay?.fold ?? this.record()?.fold ?? [])
+    if (!now.delete(k)) now.add(k)
+    this.commitLayout({ fold: [...now] })
+  }
+
+  private openNumber(k: NumberKey, a: HTMLElement, e: MouseEvent): void {
+    const xs = listOf(this.panelNow(), k)
+    if (xs.length === 0) return
+    const at = this.menuAt(a, e)
+    const rows: ContextMenuRow[] = xs.slice(0, MENU_MAX).map((s) => ({ id: `boards.open.${s.id}`, icon: 'circle-half', label: s.title, dynamic: true, run: () => { this.host.follow(s.id) } }))
+    if (xs.length > MENU_MAX) rows.push({ heading: `e mais ${xs.length - MENU_MAX}` })
+    rows.push('sep', { id: 'boards.as-list', icon: 'list-bullets', label: 'Ver como lista', dynamic: true, run: () => { this.commitLayout({ view: 'list' }) } })
+    this.host.menu(at.x, at.y, rows, a)
   }
 
   private setNote(kind: NoteKind | undefined, hideKanban: boolean): void {
     this.noteKind = kind
     this.note.hidden = kind === undefined
-    if (this.kanban) this.kanban.hidden = hideKanban || kind === 'empty'
+    const hide = hideKanban || kind === 'empty'
+    if (this.kanban) this.kanban.hidden = hide
+    if (this.listV) this.listV.element.hidden = hide
+    if (this.panelV) this.panelV.element.hidden = hide
     if (kind === undefined) { if (this.note.firstChild) this.note.replaceChildren(); return }
     const box = el('div')
     if (kind === 'nothing') {
@@ -486,7 +662,10 @@ export class BoardPane {
     // The board may turn into the empty words, or come back from them: then the body is redone, once.
     if (this.wantedNote() !== this.noteKind) { this.paintBody(); this.paintBar(); return }
     if (this.noteKind === 'empty') return
-    for (const s of t.stages) this.paintStage(s)
+    const v = this.view()
+    if (v === 'list') this.paintList()
+    else if (v === 'panel') this.paintPanel()
+    else for (const s of t.stages) this.paintStage(s)
     const n = this.bar.querySelector('.bd-fn')
     if (n) n.textContent = this.countText()
     const pn = this.bar.querySelector('.bd-pn')
@@ -557,6 +736,13 @@ export class BoardPane {
     const stage = a.dataset.stage as Stage | undefined
     switch (a.dataset.act) {
       case 'rename': this.beginRename(); break
+      case 'view': { const v = a.dataset.v as BoardViewKind | undefined; if (v && v !== this.view()) this.commitLayout({ view: v }); break }
+      case 'sort': if (this.listV && a.dataset.k) { this.listV.sortBy(a.dataset.k as SortKey); this.paintList() } break
+      case 'group': this.openGroupMenu(a, e); break
+      case 'gfold': if (a.dataset.g !== undefined) this.foldGroup(a.dataset.g); break
+      case 'lmore': if (this.listV && a.dataset.g !== undefined) { this.listV.more(a.dataset.g); this.paintList() } break
+      case 'pnum': if (a.dataset.k) this.openNumber(a.dataset.k as NumberKey, a, e); break
+      case 'pmore': if (this.panelV && a.dataset.s) { this.panelV.more(a.dataset.s); this.paintPanel() } break
       case 'fold': this.open = !this.open; this.paintBar(); break
       case 'cond': if (k) this.openCond(k, a, e); break
       case 'add': this.openAdd(a, e); break
@@ -602,6 +788,7 @@ export class BoardPane {
     if (this.qin.value !== word) this.qin.value = word
     this.syncWord()
     if (!this.feed.visible || !this.feed.data.loaded) return
+    if (word.trim() === '') this.passingShut.clear()
     this.paintBody()
     const n = this.bar.querySelector('.bd-fn')
     if (n) n.textContent = this.countText()
