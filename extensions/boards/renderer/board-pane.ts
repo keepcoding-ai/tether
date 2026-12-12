@@ -29,7 +29,8 @@ import {
   asksFirst, batchView, blockStep, canSuspend, deskRows, groupChosen, keepKnown, landing, orderLine, ownerRows, planClose, planDesk, planOwner, planSuspend, planTag, rangeOf, tagOf, tagRows, tidyCount, tidyText,
   toggled, togetherOf, type ActPlan, type LineKind, type PickRow, type TidyCount,
 } from '../many-rules.ts'
-import { ManyFlow } from './many-flow.ts'
+import { ManyFlow, type RunHook } from './many-flow.ts'
+import { handAllLabel, handLine, handSay, lateOf, lateText, lookOf, planHand, sameHands, splitHand, without, withLate, type Hand, type HandLook } from '../hand-rules.ts'
 import { PickView } from './pick-view.ts'
 import { PanelView } from './panel-view.ts'
 import { ViewWatcher } from './visibility.ts'
@@ -83,7 +84,7 @@ interface Column {
 type NoteKind = 'empty' | 'nothing'
 
 /** The chooser while it is open: what it is about, what is typed, the row lit, and whether this opening's changes are one act. */
-interface PickState { kind: 'tag' | 'owner' | 'desk'; ids: string[]; query: string; hl: number; opener: HTMLElement | undefined; batch: boolean; join: boolean; one: boolean }
+interface PickState { kind: 'tag' | 'owner' | 'desk'; ids: string[]; query: string; hl: number; opener: HTMLElement | undefined; batch: boolean; join: boolean; one: boolean; hand?: boolean }
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
@@ -191,12 +192,21 @@ export class BoardPane {
   private readonly many: ManyFlow
   /** The choice of this tab (issue ids), and where a Shift range starts. It is the tab's alone: never in the record. */
   private chosen: ReadonlySet<string> = new Set()
+  /** The choice the daemon was last told (so a verb can mean "essas"): told at a change of the choice, never at a repaint. */
+  private toldChoice: ReadonlySet<string> = new Set()
   private anchor: string | undefined
   /** The chooser of a tag or of who directs, while it is open (pick-view.ts draws it). */
   private pick: PickState | undefined
   private pickV: PickView | undefined
   /** The question before an act on more than 20 issues. */
-  private sure: { text: string; detail: string; go: string; input?: string; run: (value: string) => void } | undefined
+  private sure: { text: string; detail: string; go: string; input?: string; toggle?: { label: string; on: boolean }; run: (value: string) => void } | undefined
+  /** The words of the hand-over's question, said again when its toggle changes. */
+  private sureFill: (() => void) | undefined
+  /** Delivered issues that left the cut, as the daemon told (null: it did not know them): asked when the line misses them, forgotten at each full reading. */
+  private readonly handSeen = new Map<string, HandLook | null>()
+  private handAsking = false
+  /** The deliveries the quiet line was last drawn with. */
+  private drawnHands: readonly Hand[] | undefined
   /** The tidy-up, while it is on: where the list was (the way back goes to the same point). A passing state of this tab, never the record. */
   private tidy: { top: number; caps: ReadonlyMap<string, number>; focus: string | undefined } | undefined
   private readonly tidyShut = new Set<string>()
@@ -310,6 +320,8 @@ export class BoardPane {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.chosen = new Set()
+    this.tellChoice()
     for (const s of this.subs) s.dispose()
     this.flow.dispose()
     this.many.dispose()
@@ -330,10 +342,22 @@ export class BoardPane {
     return [
       { id: 'boards.copy-link', icon: 'link', label: 'Copiar link', run: () => { this.host.copyLink(this.boardId) } },
       { id: 'boards.rename', icon: 'pencil-simple', label: 'Renomear', run: () => { this.beginRename() } },
+      ...this.handRows(),
       'sep',
       { id: 'boards.remove', icon: 'trash', label: 'Apagar o quadro', danger: true, dynamic: true, run: () => { this.removeBoard() } },
     ]
   }
+
+  /** "Entregar a…" for the whole list in sight, in its order: only while the list shows an open issue and there is an agent to give it to. */
+  private handRows(): ContextMenuEntry[] {
+    const lv = this.view() === 'list' ? this.listV : undefined
+    if (!lv || !this.canHand()) return []
+    const ids = lv.shownIds()
+    if (ids.length === 0 || !this.summariesOf(ids).some((s) => s.stage !== 'closed')) return []
+    return [{ id: 'boards.hand', icon: 'robot', label: 'Entregar a…', dynamic: true, run: () => { this.openPick('owner', ids, undefined, false, true) } }]
+  }
+
+  private canHand(): boolean { return this.agentsToChoose().some((a) => a.slot !== 'user') }
 
   snapshot(): BoardSnapshot {
     const stages: Record<string, string[]> = {}
@@ -384,6 +408,7 @@ export class BoardPane {
     // The title costs nothing and the tab shows it even when the content is not in sight.
     if (b) this.api?.setTitle?.(boardTitle(b.name))
     this.feed.recordChanged(b)
+    if (!sameHands(b?.hands, this.drawnHands) && this.feed.visible && this.feed.data.loaded && this.view() === 'list' && this.listV) this.paintLine()
     this.syncDesk()
     // A pin put or taken away changes the desk of the place without touching the filter (the feed rereads only for a new filter).
     if (b?.pinDesk !== this.lastPin) {
@@ -405,7 +430,7 @@ export class BoardPane {
     if (this.disposed) return
     this.syncDeskPass()
     switch (c.kind) {
-      case 'all': this.fresh.clear(); this.paintName(); this.paintBar(); this.paintNotice(); this.paintFlip(); this.paintBody(); break
+      case 'all': this.fresh.clear(); this.handSeen.clear(); this.paintName(); this.paintBar(); this.paintNotice(); this.paintFlip(); this.paintBody(); break
       case 'head': this.paintName(); this.paintBar(); this.paintNotice(); this.layoutChanged(); break
       case 'state': this.paintNotice(); this.paintBody(); break
       case 'stages': this.paintStages(c.touched); break
@@ -665,16 +690,164 @@ export class BoardPane {
       const o = offerLine(w.length)
       out.push({ kind: 'waits', text: o.text, icon: 'hand', acts: [{ act: 'oneon', label: o.act, title: 'Responder e aprovar aqui mesmo, uma depois da outra' }], more: 0, run: () => { this.startFlow() } })
     }
+    const hl = this.handCtx()
+    if (hl) {
+      const stop = hl.say.over ? 'Dispensar' : hl.say.many ? 'Tirar…' : `Tirar do ${this.handName(hl.hands[0]!)}`
+      out.push({
+        kind: 'hand', text: hl.say.text, ...(hl.say.dim ? { dim: hl.say.dim } : {}), icon: 'robot', more: 0, run: () => { this.handSee(undefined, undefined) },
+        acts: [{ act: 'handsee', label: 'Ver', title: 'Ver todas as entregues, com as que já foram marcadas' }, ...(hl.say.late > 0 ? [{ act: 'handadd', label: lateText(hl.say.late), title: 'Incluir na entrega o que entrou depois' }] : []),
+          { act: 'handstop', label: stop, title: hl.say.over ? 'Dispensar a entrega' : 'Tirar a lista dele. Quem dirige cada uma continua' }],
+      })
+    }
     const n = lv.news.length
     if (n > 0) out.push({ kind: 'news', text: `${n} ${n === 1 ? 'nova' : 'novas'} no fim`, icon: 'arrow-line-down', acts: [{ act: 'lnew', label: 'Ir até lá' }], more: 0, run: () => { this.goNew() } })
     if (!this.tidy && this.tidyN.issues > 0) out.push({ kind: 'tidy', text: tidyText(this.tidyN.issues), icon: 'broom', acts: [{ act: 'tidyon', label: 'Arrumar', title: 'Juntar as sem tag, as sem dono e as paradas' }], more: 0, run: () => { this.tidyOnNow() } })
     return orderLine(out)
   }
 
+  /** The deliveries and what the screen knows of the issues in them (the cut's own, or what the daemon said); undefined when nothing was handed over. */
+  private handCtx(): { hands: readonly Hand[]; say: NonNullable<ReturnType<typeof handLine>>; look: (id: string) => HandLook | undefined } | undefined {
+    const hands = this.hands()
+    if (hands.length === 0) return undefined
+    const all = this.feed.data.all()
+    const cut = new Map(all.map((s) => [s.id, s]))
+    const look = (id: string): HandLook | undefined => { const s = cut.get(id); return s ? lookOf(s) : this.handSeen.get(id) ?? undefined }
+    this.askHandState(cut, hands)
+    const say = handLine(hands, look, lateOf(hands, all).length, (slot) => this.host.nameOf(slot))
+    return say ? { hands, say, look } : undefined
+  }
+
+  private hands(): readonly Hand[] { return this.record()?.hands ?? [] }
+  private handName(h: Hand): string { return this.host.nameOf(h.agent) || h.name }
+
+  /** Delivered issues that are not in the cut: one request for the ones not known yet (never a timer), and the line is drawn again with the answer. */
+  private askHandState(cut: ReadonlyMap<string, Summary>, hands: readonly Hand[]): void {
+    for (const id of [...this.handSeen.keys()]) if (cut.has(id)) this.handSeen.delete(id)
+    if (this.handAsking) return
+    const unknown = [...new Set(hands.flatMap((h) => h.ids).filter((id) => !cut.has(id) && !this.handSeen.has(id)))].slice(0, 200)
+    if (unknown.length === 0) return
+    this.handAsking = true
+    const done = (): void => { this.handAsking = false; if (!this.disposed && this.feed.visible && this.view() === 'list') this.paintLine() }
+    this.host.client.handState(unknown).then((list) => {
+      for (const id of unknown) this.handSeen.set(id, null)
+      for (const x of list) this.handSeen.set(x.id, { title: x.title, stage: x.stage, ...(x.owner ? { owner: x.owner } : {}), withYou: x.withYou, paused: x.paused })
+      done()
+    }, () => { for (const id of unknown) this.handSeen.set(id, null); done() })
+  }
+
+  /** One click shows all of the delivery, the ones that already went marked. */
+  private handSee(a: HTMLElement | undefined, e: MouseEvent | undefined): void {
+    const c = this.handCtx()
+    if (!c) return
+    const rows: ContextMenuRow[] = []
+    for (const h of c.hands) {
+      const gone = h.ids.filter((id) => c.look(id)?.stage === 'closed').length
+      rows.push({ heading: `Com ${this.handName(h)}: ${gone} de ${h.ids.length}` })
+      for (const [i, id] of h.ids.slice(0, MENU_MAX).entries()) {
+        const l = c.look(id)
+        const g = l?.stage === 'closed'
+        rows.push({ id: `boards.hand.${h.agent}.${i}`, icon: g ? 'check' : 'circle-half', label: `${l?.title ?? id}${g ? ' (já foi)' : ''}`, dynamic: true, run: () => { this.host.follow(id) } })
+      }
+      if (h.ids.length > MENU_MAX) rows.push({ heading: `e mais ${h.ids.length - MENU_MAX}` })
+    }
+    const at = a && e ? this.menuAt(a, e) : (() => { const r = this.element.getBoundingClientRect(); return { x: r.left + 24, y: r.top + 96 } })()
+    this.host.menu(at.x, at.y, rows, a)
+  }
+
+  /** "Tirar do knot": the delivery ends (his part of it, when several hold the list); who directs each issue stays. Undo puts it back. */
+  private handStop(a: HTMLElement, e: MouseEvent): void {
+    const c = this.handCtx()
+    if (!c) return
+    if (c.say.over) { this.changeHands('Entrega dispensada', [], [], c.hands); return }
+    if (c.hands.length === 1) { this.endHand(c.hands[0]!); return }
+    const at = this.menuAt(a, e)
+    this.host.menu(at.x, at.y, c.hands.map((h) => ({ id: `boards.hand.stop.${h.agent}`, icon: 'x' as const, label: `Tirar do ${this.handName(h)}`, dynamic: true, run: () => { this.endHand(h) } })), a)
+  }
+
+  private endHand(h: Hand): void {
+    this.changeHands(`Lista tirada do ${this.handName(h)}. Quem dirige cada uma continua`, [], without(this.hands(), h.agent), this.hands())
+  }
+
+  /** The record of the deliveries put as `next` (the owners' acts `steps` go first); the foot offers the way back to `was`. */
+  private changeHands(text: string, steps: ActPlan['steps'], next: Hand[], was: readonly Hand[], more?: (done: readonly ActPlan['steps'][number][]) => Hand[]): void {
+    if (this.many.busy) return
+    const hook: RunHook = {
+      after: async (done) => { await this.host.client.hands(this.boardId, more ? more(done) : next) },
+      undo: async () => { await this.host.client.hands(this.boardId, [...was]) },
+    }
+    void this.doPlan({ text, who: text, steps, of: steps.length }, { batch: false, join: false }, hook)
+  }
+
+  /** "1 nova: incluir": what entered the cut after the hand-over joins the last delivery, with the same rule for who directs it. */
+  private handInclude(): void {
+    const hands = this.hands()
+    const last = hands[hands.length - 1]
+    if (!last) return
+    const late = lateOf(hands, this.feed.data.all())
+    if (late.length === 0) return
+    const n = late.length
+    const split = splitHand(late, last.agent, false)
+    const steps = split.pass.map((s) => ({ issue: s.id, fwd: { issue: s.id, do: 'owner' as const, owner: last.agent }, back: { issue: s.id, do: 'owner' as const, owner: s.owner ?? '' } }))
+    this.changeHands(`${n} ${n === 1 ? 'issue incluída' : 'issues incluídas'} na entrega ao ${this.handName(last)}`, steps, [], hands,
+      (done) => withLate(hands, late, done.map((x) => ({ id: x.issue, ...(x.back.owner ? { from: x.back.owner } : {}) }))))
+  }
+
+  /** The question before handing over, in words: how many pass, how many stay with who is working on them; one gesture, off, passes those too. */
+  private askHand(ids: readonly string[], agent: string, name: string, batch: boolean): void {
+    if (this.many.busy) return
+    const split = (all: boolean): ReturnType<typeof splitHand> => splitHand(this.summariesOf(ids), agent, all)
+    const stay = split(false).stay.length
+    const q: NonNullable<typeof this.sure> = { text: '', detail: '', go: 'Entregar', run: () => { void this.doHand(ids, agent, name, q.toggle?.on ?? false, batch) } }
+    if (stay > 0) q.toggle = { label: handAllLabel(stay), on: false }
+    let n = 0
+    const fill = (): void => {
+      const sp = split(q.toggle?.on ?? false)
+      n = sp.pass.length + sp.stay.length + sp.mine.length
+      q.text = `Entregar ${n === 1 ? '1 issue' : `${n} issues`} ao ${name}?`
+      q.detail = `${handSay(sp, name, (slot) => this.host.nameOf(slot))}. Ele segue a ordem da lista.`
+    }
+    fill()
+    if (n === 0) return
+    this.sure = q
+    this.sureFill = fill
+    this.listV?.paintSure(q)
+  }
+
+  private handToggle(): void {
+    const q = this.sure
+    if (!q?.toggle || !this.sureFill) return
+    q.toggle = { ...q.toggle, on: !q.toggle.on }
+    this.sureFill()
+    this.listV?.paintSure(q)
+  }
+
+  /**
+   * The hand-over: the owners change by the issues' door (only the ones that pass), then the delivery is recorded and the agent is told
+   * once. The way back takes the owners back, the record away and the notice with it while it still waits. No issue changes stage.
+   */
+  private async doHand(ids: readonly string[], agent: string, name: string, all: boolean, batch: boolean): Promise<void> {
+    const built = planHand(this.summariesOf(ids), agent, name, all)
+    if (!built) return
+    const had = this.feed.data.all().map((s) => s.id)
+    let was: Hand[] = []
+    let handId = ''
+    const hook: RunHook = {
+      after: async (done) => {
+        const r = await this.host.client.hand({ id: this.boardId, agent, name, items: built.items, had, moved: done.map((s) => ({ id: s.issue, ...(s.back.owner ? { from: s.back.owner } : {}) })) })
+        was = r.was
+        handId = r.hand.id
+        if (r.told === 'dropped') this.host.say(`${name} não recebeu o aviso: o painel dele não existe mais. A lista ficou registrada.`)
+      },
+      undo: async () => { await this.host.client.hands(this.boardId, was, handId) },
+    }
+    await this.doPlan(built.plan, { batch, join: false }, hook)
+  }
+
   /** The one quiet line above the rows: the first thing there is to say; the rest is behind "mais". */
   private paintLine(): void {
     const lv = this.listV
     if (!lv) return
+    this.drawnHands = this.record()?.hands
     const [first, ...rest] = this.lineSays()
     if (!first) { lv.paintLine(undefined); return }
     lv.paintLine({ text: first.text, icon: first.icon, acts: first.acts, more: rest.length, ...(first.dim ? { dim: first.dim } : {}) })
@@ -927,12 +1100,22 @@ export class BoardPane {
   /** The list went away (another way of looking): what only made sense in it goes too. */
   private resetMany(): void {
     this.chosen = new Set()
+    this.tellChoice()
     this.anchor = undefined
     this.closePick(false)
     this.sure = undefined
     this.tidy = undefined
     this.tidyShut.clear()
     this.altFocus = undefined
+  }
+
+  /** Tells the daemon what is chosen when (and only when) it differs from what it was last told: the count, and the ids in the order of the list while they are few. */
+  private tellChoice(): void {
+    const now = this.chosen, was = this.toldChoice
+    if (now === was || (now.size === was.size && [...now].every((x) => was.has(x)))) return
+    this.toldChoice = now
+    const shown = now.size > 0 && now.size <= 20 ? (this.listV?.shownIds().filter((x) => now.has(x)) ?? []) : []
+    this.host.client.choice(this.boardId, now.size > 0 && now.size <= 20 ? (shown.length > 0 ? shown : [...now]) : [], now.size)
   }
 
   /** The summaries of these ids, those the board holds (in the order given). */
@@ -946,6 +1129,7 @@ export class BoardPane {
     if (anchor !== undefined) this.anchor = anchor
     if (next.size === 0) this.anchor = undefined
     this.chosen = next
+    this.tellChoice()
     if (next.size > 0 && (this.flow.cur || this.flow.pass.on)) this.stopFlow()
     this.listV?.setChosen(next)
     this.paintBatchBar()
@@ -976,6 +1160,7 @@ export class BoardPane {
       const known = new Set(this.feed.data.all().map((s) => s.id))
       this.chosen = keepKnown(this.chosen, (id) => known.has(id))
       if (this.chosen.size === 0) this.anchor = undefined
+      this.tellChoice()
     }
     lv.setChosen(this.chosen)
     this.paintBatchBar()
@@ -989,7 +1174,7 @@ export class BoardPane {
     if (this.chosen.size === 0) { lv.paintBatch(undefined); return }
     const xs = this.summariesOf([...this.chosen])
     const shown = new Set(lv.shownIds())
-    lv.paintBatch(batchView(xs, xs.filter((s) => !shown.has(s.id)).length))
+    lv.paintBatch(batchView(xs, xs.filter((s) => !shown.has(s.id)).length, this.canHand()))
   }
 
   /** The many-flow changed the note at the foot: drawn if the list is in sight. */
@@ -1004,6 +1189,7 @@ export class BoardPane {
     const xs = this.summariesOf([...this.chosen])
     if (xs.length === 0) return
     if (kind === 'tag' || kind === 'owner' || kind === 'desk') { this.openPick(kind, xs.map((s) => s.id), a, true); return }
+    if (kind === 'hand') { const sh = this.listV?.shownIds() ?? []; const at = new Map(sh.map((x, i) => [x, i])); this.openPick('owner', xs.map((s) => s.id).sort((a, b) => (at.get(a) ?? 1e9) - (at.get(b) ?? 1e9)), a, true, true); return }
     if (kind === 'suspend') { this.askSuspend(xs.map((s) => s.id)); return }
     if (kind !== 'close') return
     const plan = planClose(xs)
@@ -1042,12 +1228,12 @@ export class BoardPane {
     go()
   }
 
-  private async doPlan(plan: ActPlan, o: { batch: boolean; join: boolean }): Promise<void> {
+  private async doPlan(plan: ActPlan, o: { batch: boolean; join: boolean }, hook?: RunHook): Promise<void> {
     this.flow.dismissNote()
     if (!o.join) this.undoNote = undefined
     const keep = new Set(this.chosen)
     if (o.batch) this.choose(new Set())
-    const n = await this.many.run(plan, o.batch ? keep : new Set(this.chosen), o.join)
+    const n = await this.many.run(plan, o.batch ? keep : new Set(this.chosen), o.join, hook)
     if (this.disposed) return
     if (n === 0 && o.batch) this.choose(keep)
     if (this.feed.visible && this.view() === 'list') { this.paintFoot(); if (this.pick) this.drawPick() }
@@ -1055,6 +1241,7 @@ export class BoardPane {
 
   private askNo(): void {
     this.sure = undefined
+    this.sureFill = undefined
     this.listV?.paintSure(undefined)
     this.element.focus({ preventScroll: true })
   }
@@ -1067,11 +1254,11 @@ export class BoardPane {
     this.openPick(kind, batch ? [...this.chosen] : [id], opener, batch)
   }
 
-  private openPick(kind: 'tag' | 'owner' | 'desk', ids: string[], opener: HTMLElement | undefined, batch: boolean): void {
+  private openPick(kind: 'tag' | 'owner' | 'desk', ids: string[], opener: HTMLElement | undefined, batch: boolean, hand = false): void {
     const lv = this.listV
     if (!lv || this.many.busy) return
     if (this.pick) this.closePick(false)
-    this.pick = { kind, ids, query: '', hl: 0, opener, batch, join: false, one: this.tidy !== undefined }
+    this.pick = { kind, ids, query: '', hl: 0, opener, batch, join: false, one: this.tidy !== undefined, ...(hand ? { hand: true } : {}) }
     this.pickV ??= new PickView()
     this.pickV.open(lv.host, opener, kind === 'tag')
     this.drawPick()
@@ -1091,7 +1278,7 @@ export class BoardPane {
     const rows = this.pickRowsFor(p, xs)
     p.hl = Math.max(0, Math.min(p.hl, rows.length - 1))
     this.pickV.draw({
-      kind: p.kind, title: p.kind === 'tag' ? 'Tags' : p.kind === 'desk' ? 'Mesa' : 'Quem dirige', sub: xs.length === 1 ? xs[0]!.title : plural(xs.length, 'issue', 'issues'),
+      kind: p.kind, title: p.kind === 'tag' ? 'Tags' : p.kind === 'desk' ? 'Mesa' : p.hand ? 'Entregar a' : 'Quem dirige', sub: xs.length === 1 ? xs[0]!.title : plural(xs.length, 'issue', 'issues'),
       placeholder: p.kind === 'tag' ? 'Achar ou criar uma tag' : p.kind === 'desk' ? 'Achar uma mesa' : 'Achar um agente', rows, hl: p.hl, query: p.query,
     })
   }
@@ -1129,6 +1316,7 @@ export class BoardPane {
     const xs = this.summariesOf(p.ids)
     const r = this.pickRowsFor(p, xs)[n]
     if (!r) return
+    if (p.hand) { const ids = p.ids, batch = p.batch; this.closePick(true); this.askHand(ids, r.v, r.t, batch); return }
     if (p.kind === 'tag') {
       const add = r.on !== 1
       const tag = r.make ? tagOf(r.v) : r.v
@@ -1500,6 +1688,10 @@ export class BoardPane {
       case 'pkgo': this.pickGo(Number(a.dataset.n)); break
       case 'sureyes': { const q = this.sure; const v = this.listV?.sureValue() ?? ''; this.askNo(); q?.run(v); break }
       case 'sureno': this.askNo(); break
+      case 'suretoggle': this.handToggle(); break
+      case 'handsee': this.handSee(a, e); break
+      case 'handadd': this.handInclude(); break
+      case 'handstop': this.handStop(a, e); break
       case 'tidyon': this.tidyOnNow(); break
       case 'tidyoff': this.tidyOff(); break
       case 'oneon': this.startFlow(); break
