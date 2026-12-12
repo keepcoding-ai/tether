@@ -15,7 +15,9 @@ process.env.TETHER_HOME = 'C:/unused' // only joined into paths
 const index = extensions as ExtensionEntry<TetherDaemon>[]
 index.splice(0, index.length, ...index.map(e => ({ manifest: e.manifest, activate: () => {} })))
 const ids = index.map(e => e.manifest.id)
-const without = (...off: string[]): string[] => ids.filter(id => !off.includes(id))
+// Off by default and chosen in no case below.
+const NEVER_CHOSEN = ['boards', 'tether-dev']
+const without = (...off: string[]): string[] => ids.filter(id => !off.includes(id) && !NEVER_CHOSEN.includes(id))
 const conductors = ids.filter(id => id.startsWith('conductor-'))
 
 type Load = typeof import('../../src/agents/load.ts')
