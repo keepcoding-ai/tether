@@ -574,9 +574,10 @@ export function activateLocal(main: TetherMain): IDisposable[] {
     }),
     // The address she typed: only on a tab she holds (hers, or an agent's she took); the address is checked in the registry.
     ipc.handle('go', async (tabId, raw) => {
-      if (typeof tabId !== 'string' || !registry.get(tabId)) return 'no-tab'
-      if (control.control(tabId) !== 'user') return 'not-held'
-      return registry.go(tabId, raw)
+      const outcome = typeof tabId !== 'string' || !registry.get(tabId) ? 'no-tab' : control.control(tabId) !== 'user' ? 'not-held' : await registry.go(tabId, raw)
+      // Never the address: only how it ended, so a typed path that opened nothing leaves a trace in the app's log.
+      if (outcome !== 'ok') log(`endereço digitado não abriu (${outcome})`)
+      return outcome
     }),
     // "Entregar a um agente…" (her gesture, confirmed in the interface): checked, her tab leaves her hands (shield on, her dialog
     // dismissed), and the agent gets a NEW tab (`newTabId`, named by the interface so it draws the pane where hers is) at the
