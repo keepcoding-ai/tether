@@ -46,15 +46,15 @@ export interface Mark extends Rect { n: number }
 /** The stale-image guard of a mouse action that cites a capture: `ref` is the capture's ref, x and y its image pixels. */
 export interface Guard { ref: number; x: number; y: number }
 
-/** What a screenshot targets: the whole virtual screen when none of `hwnd`, `monitor` or `region` is given. */
+/** What a screenshot targets: the whole virtual screen when none of `window`, `monitor` or `region` is given. */
 export interface ScreenshotArgs {
   /** Numbered boxes to draw over the image (screen pixels). */
   marks?: Mark[]
   /** A window by handle (captured even covered, cropped to its visible frame). */
-  hwnd?: number
+  window?: number
   /** A monitor by index (see `displays`). */
   monitor?: number
-  /** A region in screen pixels; with `hwnd`, it cuts the window capture. */
+  /** A region in screen pixels; with `window`, it cuts the window capture. */
   region?: Rect
   /** Longest side of the delivered image. */
   max?: number
@@ -102,6 +102,9 @@ export interface ScreenshotResult {
  */
 export interface InputResult { hook: string; idleMs: number | null }
 
+/** The macOS permissions computer use needs: Screen Recording to capture, Accessibility to inject input and to tell the person's input apart. */
+export interface MacPermissions { screenRecording: boolean; accessibility: boolean }
+
 export interface DisplaysResult {
   monitors: Array<Rect & { index: number; primary: boolean; workArea: Rect; dpi: number; scale: number; logicalW: number; logicalH: number }>
   virtual: Rect
@@ -116,7 +119,7 @@ export type ActAction = 'invoke' | 'set' | 'toggle' | 'select' | 'expand' | 'col
 
 /** One top-level window, in screen pixels. */
 export interface WindowInfo {
-  hwnd: number
+  window: number
   title: string
   class: string
   pid: number
@@ -153,7 +156,8 @@ export interface ElementNode {
 
 /** The ops of the executor and their arguments (screen pixels everywhere). */
 export interface ExecOps {
-  ping: { args: Record<string, never>; result: { pong: true; protocol: number; pid: number; bootMs: number; dpi: string; hook: string } }
+  /** macOS adds `platform`, the two TCC permissions it needs and the app macOS attributes them to (`responsible`). */
+  ping: { args: Record<string, never>; result: { pong: true; protocol: number; pid: number; bootMs: number; dpi: string; hook: string; platform?: string; permissions?: MacPermissions; responsible?: string } }
   input: { args: Record<string, never>; result: InputResult }
   displays: { args: Record<string, never>; result: DisplaysResult }
   screenshot: { args: ScreenshotArgs; result: ScreenshotResult }
@@ -165,16 +169,17 @@ export interface ExecOps {
   mouse_up: { args: { x?: number; y?: number; button?: MouseButton; guard?: Guard }; result: { pressed: false } }
   scroll: { args: { x?: number; y?: number; dx?: number; dy?: number; modifiers?: Modifier[]; guard?: Guard }; result: { dx: number; dy: number } }
   type: { args: { text: string; delayMs?: number; expect?: number }; result: { chars: number } }
-  key: { args: { keys: string; repeat?: number; hold?: number; down?: boolean; up?: boolean; expect?: number; dry?: boolean }; result: { keys?: number; down?: number; up?: number; foreground?: { hwnd: number; title: string }; events?: Array<{ vk: number; scan: number; flags: number }> } }
+  key: { args: { keys: string; repeat?: number; hold?: number; down?: boolean; up?: boolean; expect?: number; dry?: boolean }; result: { keys?: number; down?: number; up?: number; foreground?: { window: number; title: string }; events?: Array<{ vk: number; scan: number; flags: number }> } }
   windows: { args: { all?: boolean; title?: string }; result: { windows: WindowInfo[]; count: number } }
-  elements: { args: { hwnd?: number; id?: string; maxDepth?: number; maxNodes?: number; timeoutMs?: number }; result: { root: ElementNode; hwnd: number; count: number; truncated: boolean } }
-  find: { args: { hwnd?: number; name?: string; role?: string; timeoutMs?: number }; result: { found: boolean; hwnd: number; checked: number; element?: ElementNode } }
+  elements: { args: { window?: number; id?: string; maxDepth?: number; maxNodes?: number; timeoutMs?: number }; result: { root: ElementNode; window: number; count: number; truncated: boolean } }
+  find: { args: { window?: number; name?: string; role?: string; timeoutMs?: number }; result: { found: boolean; window: number; checked: number; element?: ElementNode } }
   act: { args: { id: string; action?: ActAction; value?: string; timeoutMs?: number }; result: { action: string; state: string | null } }
   open: { args: { target: string; args?: string; cwd?: string; verb?: string; waitMs?: number }; result: { started: true; pid: number | null; process: string | null; exited: boolean; exitCode: number | null; windows: WindowInfo[] } }
   clipboard: { args: { mode?: 'read' | 'write' | 'save' | 'restore' | 'clear'; text?: string }; result: { text?: string | null; hasText?: boolean; formats?: string[]; written?: number } }
-  focus: { args: { hwnd: number }; result: { foreground: boolean; returned: boolean; attached: boolean } }
-  hit: { args: { x: number; y: number }; result: { hwnd: number; title: string } }
-  close: { args: { hwnd: number }; result: { posted: boolean } }
+  focus: { args: { window: number }; result: { foreground: boolean; returned: boolean; attached: boolean } }
+  hit: { args: { x: number; y: number }; result: { window: number; title: string } }
+  /** macOS presses the window's close button; `reason` says why nothing was pressed (a window without one). */
+  close: { args: { window: number }; result: { posted: boolean; reason?: string } }
 }
 
 export type ExecOp = keyof ExecOps
