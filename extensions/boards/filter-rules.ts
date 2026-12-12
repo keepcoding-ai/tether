@@ -1,0 +1,131 @@
+// The board's filter: a cut of the issues, as pure rules over the issues' `Summary`. One test and one phrase for each condition;
+// all the conditions hold together, and inside one condition any of the marked will do. No zod, no DOM, no disk, no clock (`now`
+// comes in): the screen and the daemon run the very same code. The real stage of the summary decides the moment, never a rule of
+// the screen's own. `desk` and `dir` (slice Q3) are in the type so a record that carries them is kept whole, but nothing tests them yet.
+import type { Summary } from '../issues/schema.ts'
+
+export type Stage = Summary['stage']
+/** The columns, in the order a person reads them. */
+export const STAGES = ['planning', 'doing', 'presenting', 'closed'] as const
+/** What "em aberto" means. */
+export const OPEN_STAGES = ['planning', 'doing', 'presenting'] as const
+
+export type MeFilter = 'any' | 'q' | 'd'
+export type AgentRole = 'any' | 'owner' | 'to' | 'opened'
+export interface AgentFilter { role: AgentRole; not: boolean; /** Slot ids. */ v: string[] }
+export type TagHow = 'any' | 'all' | 'none'
+export interface TagsFilter { how: TagHow; v: string[] }
+export type DateKind = '0' | '7' | '30' | '>7' | '>30' | 'range'
+export interface DateFilter { by: 'changed' | 'opened'; k: DateKind; /** yyyy-mm-dd */ a?: string; b?: string }
+
+export interface Filter {
+  me?: MeFilter
+  agent?: AgentFilter
+  tags?: TagsFilter
+  mom?: Stage[]
+  date?: DateFilter
+  text?: string
+  /** Reserved (slice Q3): not tested, not said. */
+  desk?: string[]
+  /** Reserved (slice Q3): not tested, not said. */
+  dir?: string[]
+}
+
+export type Cond = 'me' | 'agent' | 'tags' | 'date' | 'mom' | 'text'
+/** The conditions the rules know, in the order the sentence says them. */
+const ORDER: readonly Cond[] = ['me', 'agent', 'tags', 'date', 'mom', 'text']
+
+export const emptyFilter = (): Filter => ({})
+/** The filter of a new board: "em aberto". */
+export const defaultFilter = (): Filter => ({ mom: [...OPEN_STAGES] })
+
+/** Lower case, no accents, no edge space: what the word search compares. */
+export const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
+export const wordsOf = (text: string): string[] => fold(text).split(/\s+/).filter((w) => w !== '')
+
+const hasCond = (f: Filter, k: Cond): boolean => {
+  switch (k) {
+    case 'me': return f.me !== undefined
+    case 'agent': return f.agent !== undefined && f.agent.v.length > 0
+    case 'tags': return f.tags !== undefined && f.tags.v.length > 0
+    case 'mom': return f.mom !== undefined && f.mom.length > 0
+    case 'date': return f.date !== undefined && (f.date.k !== 'range' || !!(f.date.a || f.date.b))
+    case 'text': return f.text !== undefined && f.text.trim() !== ''
+  }
+}
+
+/** The conditions the filter holds, in the order of the sentence. */
+export const conds = (f: Filter): Cond[] => ORDER.filter((k) => hasCond(f, k))
+
+/** The stages the filter lets in: its `mom`, or all of them when it has none. */
+export const stagesOf = (f: Filter): Stage[] => (f.mom && f.mom.length > 0 ? STAGES.filter((s) => f.mom!.includes(s)) : [...STAGES])
+
+const pad2 = (n: number): string => String(n).padStart(2, '0')
+const dayKey = (d: Date): string => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+const midnight = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+/** Whole calendar days from `at` to `now`, on the local calendar. */
+const daysAgo = (at: string, now: number): number => Math.round((midnight(new Date(now)) - midnight(new Date(at))) / 86_400_000)
+
+const haystack = (s: Summary): string => fold([`issue#${s.number}`, s.title, s.now ?? '', s.ownerName ?? '', ...s.tags].join('\n'))
+
+type Test<K extends Cond> = (s: Summary, v: NonNullable<Filter[K]>, now: number) => boolean
+const TEST: { [K in Cond]: Test<K> } = {
+  me: (s, v) => (v === 'q' ? s.questions > 0 : v === 'd' ? s.delivered > 0 && s.to === 'user' : s.withYou > 0),
+  agent: (s, v) => {
+    const who = v.role === 'any' ? [s.owner, s.to, s.openedBy] : [v.role === 'owner' ? s.owner : v.role === 'to' ? s.to : s.openedBy]
+    const hit = v.v.some((a) => who.includes(a))
+    return v.not ? !hit : hit
+  },
+  tags: (s, v) => (v.how === 'all' ? v.v.every((t) => s.tags.includes(t)) : v.how === 'none' ? !v.v.some((t) => s.tags.includes(t)) : v.v.some((t) => s.tags.includes(t))),
+  mom: (s, v) => v.includes(s.stage),
+  date: (s, v, now) => {
+    const at = v.by === 'opened' ? s.created : s.updated
+    if (v.k === 'range') { const day = dayKey(new Date(at)); return (!v.a || day >= v.a) && (!v.b || day <= v.b) }
+    const d = daysAgo(at, now)
+    return v.k === '0' ? d === 0 : v.k[0] === '>' ? d > Number(v.k.slice(1)) : d <= Number(v.k)
+  },
+  text: (s, v) => { const h = haystack(s); return wordsOf(v).every((w) => h.includes(w)) },
+}
+
+/** Whether one summary passes the filter; `skip` leaves one condition out (to count what each choice would add). */
+export function passes(f: Filter, s: Summary, now: number, skip?: Cond): boolean {
+  for (const k of ORDER) {
+    if (k === skip || !hasCond(f, k)) continue
+    if (!(TEST[k] as Test<Cond>)(s, f[k] as never, now)) return false
+  }
+  return true
+}
+
+// ---- the sentence -------------------------------------------------------------------------------
+
+const alt = (xs: readonly string[]): string => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} ou ${xs.at(-1)}`)
+const both = (xs: readonly string[]): string => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} e ${xs.at(-1)}`)
+const MONTHS = 'jan fev mar abr mai jun jul ago set out nov dez'.split(' ')
+const isoBr = (s: string | undefined): string => (s ? `${Number(s.slice(8))} ${MONTHS[Number(s.slice(5, 7)) - 1] ?? ''}` : '')
+const DATE_SAY: Record<string, string> = { '0': 'hoje', '7': 'nos últimos 7 dias', '30': 'nos últimos 30 dias', '>7': 'há mais de 7 dias', '>30': 'há mais de 30 dias' }
+
+type Say<K extends Cond> = (v: NonNullable<Filter[K]>, name: (slot: string) => string) => string
+const SAY: { [K in Cond]: Say<K> } = {
+  me: (v) => ({ any: 'que esperam por você', q: 'com pergunta para você', d: 'com entrega para você' })[v],
+  agent: (v, name) => {
+    const n = alt(v.v.map(name))
+    return v.not
+      ? { any: 'sem ', owner: 'não dirigidas por ', to: 'que não são para ', opened: 'não abertas por ' }[v.role] + n
+      : { any: 'com ', owner: 'dirigidas por ', to: 'para ', opened: 'abertas por ' }[v.role] + n
+  },
+  tags: (v) => `${v.how === 'none' ? 'sem ' : 'com '}${v.v.length > 1 ? 'as tags ' : 'a tag '}${(v.how === 'all' ? both : alt)(v.v)}`,
+  date: (v) => (v.k === 'range'
+    ? `${v.by === 'opened' ? 'abertas ' : 'mexidas '}${v.a && v.b ? `de ${isoBr(v.a)} a ${isoBr(v.b)}` : v.a ? `desde ${isoBr(v.a)}` : `até ${isoBr(v.b)}`}`
+    : `${v.by === 'opened' ? 'abertas ' : v.k[0] === '>' ? 'paradas ' : 'mexidas '}${DATE_SAY[v.k]}`),
+  mom: (v) => {
+    const on = STAGES.filter((t) => v.includes(t)), off = STAGES.filter((t) => !v.includes(t))
+    return on.length === 3 && OPEN_STAGES.every((t) => on.includes(t)) ? 'em aberto' : off.length === 0 ? 'em qualquer momento' : off.length <= 2 ? `menos ${both(off)}` : `em ${alt(on)}`
+  },
+  text: (v) => `com ${both(v.trim().split(/\s+/).map((w) => `“${w}”`))}`,
+}
+
+/** The filter as a sentence: "que esperam por você, com a tag x, em aberto". `names` gives the name of a slot id. */
+export function lineOf(f: Filter, names: (slot: string) => string): string {
+  const parts = conds(f).map((k) => (SAY[k] as Say<Cond>)(f[k] as never, names))
+  return parts.join(', ') || 'todas as issues, sem filtro'
+}
