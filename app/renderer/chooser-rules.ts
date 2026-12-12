@@ -21,8 +21,9 @@ export type ChoiceKind = string
 
 /** What the person picked in the chooser. */
 export type Choice =
-  | { kind: 'profile'; profile: Profile; ref?: undefined; adjusted?: AdjustedChoice }
-  | { kind: ChoiceKind; profile?: undefined; ref?: string }
+  | { kind: 'profile'; profile: Profile; ref?: undefined; query?: undefined; adjusted?: AdjustedChoice }
+  /** `query`: for a source's row, the text typed when it was picked (the source finds the row again with it). */
+  | { kind: ChoiceKind; profile?: undefined; ref?: string; query?: string }
 
 /** A profile opened with its line adjusted (chooser-adjust.ts): the args for this tab only, or the new profile to save and open. */
 export interface AdjustedChoice {

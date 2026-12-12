@@ -24,7 +24,7 @@ import type { KeybindingsFileState } from '../shared/keybindings.ts'
 import { EMPTY_COMPONENT, EMPTY_TAB, EMPTY_TITLE, newEmptyPanelId, withEmpty, type EmptyOrigin } from '../shared/empty.ts'
 import { EmptyPanel, emptyTab, type EmptyHost, type EmptySnapshot } from './empty-panel.ts'
 import { type Choice, CHOICE_PREFIX, choiceOf, chooserItems, contributeChooser, PASTE_PREFIX, rememberProfile, SOURCE_PREFIX } from './chooser-rules.ts'
-import { CHOOSER_SCREENS, presentTypes, sourceItemOf } from './chooser-types.ts'
+import { CHOOSER_SCREENS, presentTypes } from './chooser-types.ts'
 import { dirName } from './chooser-detect.ts'
 import { createItemsOf } from './create-items.ts'
 import { Chooser, type ChooserHost, type ChooserSnapshot, type ChooserState } from './chooser.ts'
@@ -5560,7 +5560,10 @@ async function resolveRail(choice: Choice, place: ChooserPlace): Promise<ChoiceR
   }
   const scope = choice.kind.slice(SOURCE_PREFIX.length) as ChooserSourceScope
   for (const src of chooserSources.get(scope) ?? []) {
-    const item = src.items().find(i => i.id === ref)
+    // The row is looked up with the text that produced it (a source that answers by query lists other rows for another text).
+    let rows: readonly { id: string; path?: string }[]
+    try { rows = await src.items(choice.query ?? '') } catch (err) { return { error: `A fonte de ${scope} não respondeu (${err instanceof Error ? err.message : String(err)}): tente de novo.` } }
+    const item = rows.find(i => i.id === ref)
     if (!item) continue
     if (item.path) return openFileHere(item.path, place)
     return src.open ? src.open(ref, place) : undefined
@@ -5597,9 +5600,7 @@ const chooserHost: ChooserHost = {
   openProfiles: id => openProfiles(id),
   destinations: kind => chooserDestinations.get(kind),
   types: () => presentTypes(scope => (chooserSources.get(scope as ChooserSourceScope)?.length ?? 0) > 0),
-  sourceItems: () => [...chooserSources].flatMap(([scope, list]) => list.flatMap(src => {
-    try { return src.items().map(i => sourceItemOf(scope, i)) } catch (err) { console.error(`chooser source ${scope}`, err); return [] }
-  })),
+  sources: () => [...chooserSources].flatMap(([scope, list]) => list.map(source => ({ scope, source }))),
 }
 
 /** What the empty panes need from the renderer. */

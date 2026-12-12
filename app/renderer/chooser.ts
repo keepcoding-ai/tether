@@ -11,7 +11,8 @@
 import { mergeFolders, mergeProfiles, suggestFolder, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
 import type { Profile } from '../../src/daemon/protocol.ts'
 import type { EmptyOrigin } from '../shared/empty.ts'
-import { type Choice, type ChooserItem, type ChooserRow, choiceOf, chooserItems, chooserRows, effectiveFolder, escLayer, filterFolders, itemForDigit, openLabel, rowItems, withDetectedRow } from './chooser-rules.ts'
+import { SOURCE_PREFIX, type Choice, type ChooserItem, type ChooserRow, choiceOf, chooserItems, chooserRows, effectiveFolder, escLayer, filterFolders, itemForDigit, openLabel, rowItems, withDetectedRow } from './chooser-rules.ts'
+import { SourceFeed, type FeedEntry } from './chooser-feed.ts'
 import { detectPaste, type Detected } from './chooser-detect.ts'
 import { adjustedLaunch, adjustedName, adjustedProfileInput, commandLineOf, isAdjustable } from './chooser-adjust.ts'
 import type { AdjustedChoice } from './chooser-rules.ts'
@@ -47,8 +48,8 @@ export interface ChooserHost {
   destinations?(kind: string): ChooserDestinations | undefined
   /** The types of the rail now (the fixed ones, plus Issues while a source for it is registered), read when the chooser opens. Absent: the fixed ones. */
   types?(): readonly ChooserType[]
-  /** The rows the sources give the rail's types (the browser's tabs, the channels, the files, the screens), asked at each draw. */
-  sourceItems?(): ChooserItem[]
+  /** The sources of the rail's types (the browser's tabs, the channels, the files, the screens, the issues), asked at each draw with the typed text. */
+  sources?(): readonly FeedEntry[]
 }
 
 /** What travels between a pane's chooser and its focus-mode popup (and what a test reads). */
@@ -143,6 +144,8 @@ export class Chooser {
   private recentsOpen = false
   private whereOpen = false
   private disposed = false
+  /** The sources' answers to the typed text: a late one draws again, an old query's is dropped (chooser-feed.ts). */
+  private readonly feed = new SourceFeed({ settle: () => { if (!this.disposed) this.render() } })
   /** Keeps the folder field's tail in view as its width changes; disconnected on dispose. */
   private readonly folderResize: ResizeObserver
   /** The item a single click on its row just selected: the row a double click opens (cleared by the next first press). */
@@ -599,7 +602,7 @@ export class Chooser {
     const soon = isSoon(scope)
     // A type nothing opens yet lists no items ("em breve"); the next steps give it its own items through the same scope.
     const query = this.state.query
-    const offered = [...chooserItems(profiles, { empty: !!this.opts.offerEmpty }), ...(this.host.sourceItems?.() ?? [])]
+    const offered = [...chooserItems(profiles, { empty: !!this.opts.offerEmpty }), ...this.feed.read(this.host.sources?.() ?? [], query)]
     const all = soon ? [] : scopeItems(offered, scope, query)
     const recentIds = this.habits ? mergeProfiles(this.habits) : this.host.recentProfiles()
     // A path or an address in the field (pasted or typed) is offered first; in Navegador any single word is an address to try.
@@ -1049,6 +1052,8 @@ export class Chooser {
     }
     const cwd = effectiveFolder(item, this.state.folder, this.state.touched).folder.trim()
     if (choice.kind === 'profile' && !cwd) { this.setError('Informe a pasta.'); return }
+    // A source's row is found again with the text that produced it.
+    if (!choice.profile && choice.kind.startsWith(SOURCE_PREFIX)) choice = { ...choice, query: this.state.query }
     this.setError(undefined)
     this.setBusy(true)
     try {
@@ -1068,6 +1073,7 @@ export class Chooser {
 
   dispose(): void {
     this.disposed = true
+    this.feed.dispose()
     this.folderResize.disconnect()
     this.element.remove()
   }
