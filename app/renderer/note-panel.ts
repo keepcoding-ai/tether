@@ -39,7 +39,6 @@ import { NoteFind, type FindProvider } from './note-find.ts'
 import { NoteLanguageBox } from './note-language.ts'
 import { NoteOutline } from './note-outline.ts'
 import { NotePrefsBox, type NotePrefsState } from './note-prefs-box.ts'
-import type { PendingItem } from './pane-work.ts'
 
 /** How long after the last keystroke the text is written. */
 export const NOTE_SAVE_DEBOUNCE_MS = 300
