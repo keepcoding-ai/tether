@@ -278,3 +278,10 @@ export async function handCount(c: BoardsCtx, b: BoardRecord): Promise<{ text: s
   const say = handLine(hands, (id) => looks.get(id), lateOf(hands, cut).length, (slot) => c.names?.(slot) ?? slot)
   return say ? { text: say.text, dim: say.dim, late: say.late } : undefined
 }
+
+/** The chosen issues as an agent names them ("#12, #7"), in the order of the list: one read of each (20 at most). */
+export async function chosenNumbers(c: Pick<BoardsCtx, 'door'>, ids: readonly string[]): Promise<string> {
+  const d = c.door.read
+  const out = await Promise.all(ids.map(async (id) => { try { return d ? `#${(await d(id)).summary.number}` : id } catch { return id } }))
+  return out.join(', ')
+}

@@ -94,15 +94,18 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
       const counts = await ops.countsOf(c, b)
       const shown = STAGES.filter((s) => counts[s] !== undefined).map((s) => `${STAGE_NAME[s]} ${counts[s]}`)
       const handed = await ops.handCount(c, b)
+      const ch = c.focus?.chosenIn(b.id)
+      const chosenText = ch && ch.n <= 20 ? await ops.chosenNumbers(c, ch.ids) : ''
       const lines = [
         `${head(c, b)}`,
         `Filtro: ${filterLine(c, b)}.`,
         `Agrupa a lista por: ${b.grp ?? 'none'}. Issues por coluna: ${shown.join(', ')}.`,
+        ...ch ? [ch.n > 20 ? `Escolhidas: ${ch.n} (peça para ela confirmar)` : `Escolhidas: ${chosenText}`] : [],
         ...handed ? [`Entrega: ${handed.text}${handed.dim ? ` · ${handed.dim}` : ''}${handed.late > 0 ? ` · ${handed.late} ${handed.late === 1 ? 'nova' : 'novas'} fora da entrega` : ''}.`] : [],
         `Link: ${linkOf(b.id)}`,
         OPEN_HOW(b.id),
       ]
-      return ok(lines.join('\n'), { ...dataOf(c, b), counts, ...handed ? { hand: handed } : {} })
+      return ok(lines.join('\n'), { ...dataOf(c, b), counts, ...ch ? { chosen: ch.n > 20 ? { n: ch.n } : { n: ch.n, ids: ch.ids } } : {}, ...handed ? { hand: handed } : {} })
     },
   }),
   verb({

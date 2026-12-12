@@ -48,6 +48,7 @@ boards_hand  {"agent": "knot"}                     # "knot, faz essas, nesta ord
 boards_read  {}                                    # "quantas já foram?": a linha "Entrega: Com knot: 2 de 7 já foram"
 ```
 
+- "Põe a tag teclado nessas": `boards_read {}` mostra a linha "Escolhidas: #12, #7" (as que a pessoa escolheu na tela). Para cada uma, leia a issue (`issues_read`) e chame `issues_set {"issue": "#12", "tags": [...as que ela já tem, "teclado"]}`: `tags` troca todas, então leve as antigas junto. Sem a linha, nada está escolhido: pergunte quais. "Escolhidas: 34 (peça para ela confirmar)": pergunte antes.
 - Entregar passa para o agente só as issues sem dono ou ainda em planejamento. As que já andam com outro ficam com ele e entram na entrega do mesmo jeito: a resposta diz quantas passam e quantas ficam. O agente que recebe é avisado uma vez, com a lista em ordem.
 - Quem tem uma lista entregue é avisado de novo quando a ordem muda, uma vez, 2 s depois do último movimento, e só se a ordem terminou diferente. O aviso diz a nova ordem e que o que você já tem em mãos não se interrompe: termine o que está fazendo e siga a nova ordem.
 - "Essas" é o que a pessoa escolheu na tela. Se não há nada escolhido, a ferramenta responde isso: pergunte a ela quais. Com mais de 20, pergunte também antes de entregar.

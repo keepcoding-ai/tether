@@ -225,6 +225,21 @@ describe('boards_hand', () => {
   })
 })
 
+describe('boards_read shows what is chosen', () => {
+  test('numbers while 20 or fewer, a count to confirm above that, no line when nothing is chosen', async () => {
+    const t = await bench(items5)
+    assert.doesNotMatch(text(await t.call('read', { board: t.board.id })), /Escolhidas/)
+    t.ctx.focus!.choose(t.board.id, 1, ['i4', 'i2'], 2)
+    const r = await t.call('read', {})
+    assert.match(text(r), /Escolhidas: #4, #2\n/)
+    assert.deepEqual((r.data as any).chosen, { n: 2, ids: ['i4', 'i2'] })
+    t.ctx.focus!.choose(t.board.id, 1, [], 34)
+    const big = await t.call('read', { board: t.board.id })
+    assert.match(text(big), /Escolhidas: 34 \(peça para ela confirmar\)/)
+    assert.deepEqual((big.data as any).chosen, { n: 34 })
+  })
+})
+
 describe('what the screen tells: the choice and the board touched last', () => {
   test('a choice is kept in memory by board, ids only while 20 or fewer, and goes with its connection or when emptied', () => {
     const f = new Focus()
