@@ -131,10 +131,12 @@ async function seedIssues(home: string): Promise<{ id: string; open: number; clo
   for (const id of ids.slice(0, SEED_CLOSED)) await store.actOnIssue(id, person, ({ issue }, stamp) => closeIssue(issue, 'fechada pela semeadura', stamp))
   await store.dispose()
   const index = JSON.parse(readFileSync(join(home, 'issues', 'index.json'), 'utf8')) as { issues: { closedAt?: string }[] }
-  const closed = index.issues.filter(i => i.closedAt !== undefined).length
-  assert.equal(index.issues.length, SEED_OPEN + SEED_CLOSED, `the seeded index should hold ${SEED_OPEN + SEED_CLOSED} issues; it holds ${index.issues.length} (${join(home, 'issues', 'index.json')})`)
-  assert.equal(closed, SEED_CLOSED, `${SEED_CLOSED} of the seeded issues should be closed; ${closed} are`)
-  return { id: ids[ids.length - 1]!, open: index.issues.length - closed, closed }
+  const closedFile = JSON.parse(readFileSync(join(home, 'issues', 'closed.json'), 'utf8')) as { issues: { closedAt?: string }[] }
+  const closed = closedFile.issues.length
+  assert.equal(index.issues.length, SEED_OPEN, `index.json should hold ${SEED_OPEN} open issues; it holds ${index.issues.length} (${join(home, 'issues', 'index.json')})`)
+  assert.equal(closed, SEED_CLOSED, `closed.json should hold ${SEED_CLOSED} closed issues; it holds ${closed} (${join(home, 'issues', 'closed.json')})`)
+  assert.equal(index.issues.length + closed, SEED_OPEN + SEED_CLOSED, `the seeded issues should total ${SEED_OPEN + SEED_CLOSED}`)
+  return { id: ids[ids.length - 1]!, open: index.issues.length, closed }
 }
 
 /** Private and working set of a process, by pid (what Task Manager calls "memory" and "working set"). */
