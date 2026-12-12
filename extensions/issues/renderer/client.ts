@@ -26,8 +26,10 @@ export const MAX_SUMMARIES = 500
 // ---- answers (the daemon's shapes, as the screen reads them) ----------------------------------
 
 /** The answer of `list`. */
-export interface IssueListPage { issues: Summary[]; total: number; counts: Record<Stage, number>; next?: string; broken: number }
+export interface IssueListPage { issues: Summary[]; total: number; counts: Record<Stage, number>; next?: string; broken: number; /** Hibernated issues the list left out. */ hibernated?: number }
 export type ListArgs = ArgsOf<'list'>
+/** What a pause may say: why, and when it may come back. */
+export type PauseAsk = Pick<ArgsOf<'suspend'>, 'reason' | 'back'>
 
 /** What an act answers: the event carries the change; this only says whether anything changed. */
 export interface ActResult { acted: boolean; summary: Summary; rev: number; items: ChangedItem[]; removed: string[] }
@@ -59,6 +61,7 @@ const WHAT: Record<string, string> = {
   list: 'ler a lista de issues', read: 'ler a issue', create: 'abrir a issue', set: 'mudar a issue', item: 'mudar o item', ask: 'perguntar',
   resolve: 'resolver a pergunta', approve: 'aprovar', return: 'devolver', close: 'fechar a issue', reopen: 'reabrir a issue', link: 'copiar o link',
   activity: 'ler o histórico', channel: 'ligar a issue ao canal', desk: 'levar a issue para uma mesa',
+  suspend: 'suspender a issue', hibernate: 'hibernar a issue', resume: 'retomar a issue', seen: 'marcar a pausa como vista',
 }
 
 /** The daemon's refusal already names cause, data and what to do; the client adds what was being done and to which issue. */
@@ -389,6 +392,12 @@ export class IssuesClient {
   close(issue: string, note?: string): Promise<CloseResult> { return this.call('close', issue, { issue, ...(note ? { note } : {}) }) }
   reopen(issue: string, note?: string): Promise<ActResult> { return this.call('reopen', issue, { issue, ...(note ? { note } : {}) }) }
   link(issue: string, item?: string): Promise<IssueLink> { return this.call('link', issue, { issue, ...(item ? { item } : {}) }) }
+  /** Pauses the issue; `back` says when it may return (an issue reference, a date, a phrase), all optional for the person. */
+  suspend(issue: string, o: PauseAsk = {}): Promise<ActResult> { return this.call('suspend', issue, { issue, ...o }) }
+  hibernate(issue: string, o: PauseAsk = {}): Promise<ActResult> { return this.call('hibernate', issue, { issue, ...o }) }
+  resume(issue: string): Promise<ActResult> { return this.call('resume', issue, { issue }) }
+  /** The person opened an issue an agent paused: it stops waiting for her. */
+  seePause(issue: string): Promise<ActResult> { return this.call('seen', issue, { issue }) }
   /** The activity, newest first; `before` is the `n` of the last line seen. */
   activity(issue: string, page: { limit?: number; before?: number } = {}): Promise<ActivityLine[]> { return this.call('activity', issue, { issue, ...page }) }
 }

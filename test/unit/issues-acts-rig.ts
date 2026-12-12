@@ -47,6 +47,8 @@ export interface ActsRig {
   /** What the next picker answers. */
   picked: { value: unknown }[]
   said: string[]
+  /** The closings the tab waits to hear (the issues its pause waits for). */
+  closing: { issue: string; listener: () => void }[]
   copied: { issue: string; item: string | undefined }[]
   agents: { id: string; name: string; kind: string }[]
   /** The channels' feed as the tab sees it: the directory, what was created, the quotes taken and what the doors answer. */
@@ -85,6 +87,7 @@ export async function setupActs(scene: Scene, o: { visible?: boolean } = {}): Pr
   const picks: ActsRig['picks'] = []
   const picked: ActsRig['picked'] = []
   const said: string[] = []
+  const closing: ActsRig['closing'] = []
   const copied: ActsRig['copied'] = []
   const agents: ActsRig['agents'] = [{ id: 'a1', name: 'ana', kind: 'claude' }, { id: 'k2', name: 'kai', kind: 'claude' }]
   const markdown: ActsRig['markdown'] = { fail: undefined, asked: 0 }
@@ -102,6 +105,7 @@ export async function setupActs(scene: Scene, o: { visible?: boolean } = {}): Pr
       return { element: element as never, dispose: () => {} }
     },
     pick: (spec) => { picks.push({ title: spec.title, items: spec.items as unknown[], ...(spec.create ? { create: spec.create as never } : {}) }); return Promise.resolve(picked.shift()?.value as never) },
+    onClosed: (issue, listener) => { closing.push({ issue, listener }); return { dispose: () => { const at = closing.findIndex((c) => c.listener === listener); if (at >= 0) closing.splice(at, 1) } } },
     agents: () => agents,
     channels: {
       list: () => chan.list,
@@ -130,7 +134,7 @@ export async function setupActs(scene: Scene, o: { visible?: boolean } = {}): Pr
   await tick()
   const el = pane.element as unknown as FNode
   const rig: ActsRig = {
-    daemon, scene, pane, client, menus, picks, picked, said, copied, agents, chan, markdown, el,
+    daemon, scene, pane, client, menus, picks, picked, said, closing, copied, agents, chan, markdown, el,
     show: (v) => { for (const cb of api.visibility) cb({ isVisible: v }) },
     rows: () => el.querySelectorAll('.is-it'),
     row: (id) => { const r = el.querySelectorAll('.is-it').find((e) => e.dataset.id === id); assert.ok(r, `row ${id}`); return r },

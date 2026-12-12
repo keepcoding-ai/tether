@@ -5,7 +5,7 @@
 import { oneLine } from '../../../app/shared/records/ids.ts'
 import { DELIVERABLE_STATE_NAME } from '../item-rules.ts'
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
-import { cut, quoted } from '../rules.ts'
+import { backWords, cut, PAUSE_NAME, quoted } from '../rules.ts'
 import type { ActivityRead } from './store.ts'
 import type { Deliverable, IssueDocument, PlanState, Question, Section, Stage, Summary, Yours } from '../schema.ts'
 
@@ -131,13 +131,29 @@ export function activityText(entries: readonly ActivityRead[]): string {
   return [...lines, ...entries.length >= ACTIVITY_LINES ? [`(só as ${ACTIVITY_LINES} mais novas; pode haver mais antigas, que \`read\` não traz)`] : []].join('\n')
 }
 
+// ---- pause and desk ----------------------------------------------------------------------------
+
+/** What the read says besides the document: the desk by its name (the id is the machine's), and the pause in words. Both come from the daemon's side. */
+export interface ReadExtras { desk?: string; pause?: string }
+
+const DAY_MS = 86_400_000
+
+/** "suspensa por Ana há 3 dias: motivo; volta quando issue#5 fechar; pode voltar". `backIssue` is how the issue it waits for is named (its number). */
+export function pauseLine(pause: NonNullable<Summary['pause']>, backIssue: string | undefined, now: number): string {
+  const days = Math.max(0, Math.floor((now - Date.parse(pause.at)) / DAY_MS))
+  const ago = days === 0 ? 'hoje' : `há ${say(days, 'dia', 'dias')}`
+  const back = backWords({ ...(pause.back?.issue !== undefined && backIssue !== undefined ? { issue: backIssue } : {}), ...(pause.back?.date === undefined ? {} : { date: pause.back.date }), ...(pause.back?.phrase === undefined ? {} : { phrase: pause.back.phrase }) })
+  return [`${PAUSE_NAME[pause.kind]} por ${pause.byName} ${ago}${pause.reason ? `: ${pause.reason}` : ''}`, ...back ? [back] : [], ...pause.canReturn ? ['pode voltar'] : []].join('; ')
+}
+
 // ---- the default read ------------------------------------------------------------------------
 
-function header(doc: IssueDocument): string[] {
+function header(doc: IssueDocument, extras: ReadExtras = {}): string[] {
   const s = doc.summary
   const lines = [
     `issue#${s.number} ${quoted(s.title)} (${s.id}) · ${STAGE_NAME[s.stage]} · rev ${doc.rev}`,
-    `dono: ${agentText(s.owner, s.ownerName)} · para: ${toText(s)} · aberta por ${s.openedByName} em ${day(s.created)}${s.tags.length > 0 ? ` · etiquetas: ${s.tags.join(', ')}` : ''}${s.desk ? ` · mesa: ${s.desk}` : ''}${s.closedAt ? ` · fechada em ${day(s.closedAt)}` : ''}${s.rest ? ` · ${s.rest === 'suspended' ? 'suspensa' : 'hibernada'}` : ''}`,
+    `dono: ${agentText(s.owner, s.ownerName)} · para: ${toText(s)} · aberta por ${s.openedByName} em ${day(s.created)}${s.tags.length > 0 ? ` · etiquetas: ${s.tags.join(', ')}` : ''}${extras.desk ? ` · mesa: ${extras.desk}` : s.desk ? ` · mesa: ${s.desk}` : ''}${s.closedAt ? ` · fechada em ${day(s.closedAt)}` : ''}${s.pause ? ` · ${PAUSE_NAME[s.pause.kind]}` : ''}`,
+    ...extras.pause ? [`Pausa: ${extras.pause}`] : [],
   ]
   const text = doc.description.trim()
   if (text !== '') lines.push(`Descrição: ${text.length > DEFAULT_DESCRIPTION ? `${text.slice(0, DEFAULT_DESCRIPTION).trimEnd()}… (${text.length} caracteres; \`read\` com \`all\` traz inteira)` : text}`)
@@ -196,7 +212,7 @@ function planNow(doc: IssueDocument): string[] {
 }
 
 /** The cheap read. Its size does not grow with the plan: see the constants above. */
-export function defaultRead(doc: IssueDocument, channel?: string): string {
+export function defaultRead(doc: IssueDocument, channel?: string, extras: ReadExtras = {}): string {
   const open = doc.questions.filter((q) => q.state === 'open')
   const delivered = doc.deliverables.filter((d) => d.state === 'delivered')
   const returned = doc.deliverables.filter((d) => d.state === 'returned')
@@ -205,7 +221,7 @@ export function defaultRead(doc: IssueDocument, channel?: string): string {
   const approved = doc.deliverables.filter((d) => d.state === 'approved').length
   const waiting = doc.deliverables.filter((d) => d.state === 'planned' || d.state === 'parked').length
   const out = [
-    ...withChannel(header(doc), channel),
+    ...withChannel(header(doc, extras), channel),
     ...listed('Espera pela pessoa (perguntas)', open, (q) => questionLine(q, false)),
     ...listed(`Entregues, ${doc.summary.to === 'user' ? 'esperando a conferência dela' : 'esperando quem recebe'}`, delivered, (d) => deliverableLine(d, false)),
     ...listed('Devolvidos (refazer)', returned, (d) => deliverableLine(d, false)),
@@ -217,12 +233,12 @@ export function defaultRead(doc: IssueDocument, channel?: string): string {
 }
 
 /** The whole document as text (`all`). */
-export function fullRead(doc: IssueDocument, channel?: string): string {
+export function fullRead(doc: IssueDocument, channel?: string, extras: ReadExtras = {}): string {
   const s = doc.summary
   const text = doc.description.trim()
   const part = (title: string, section: Section): string => `${title}:\n${sectionText(doc, section, true)}`
   return [
-    ...withChannel(header(doc).slice(0, 2), channel), ...text !== '' ? [`Descrição:\n${text}`] : [],
+    ...withChannel(header(doc, extras).slice(0, extras.pause ? 3 : 2), channel), ...text !== '' ? [`Descrição:\n${text}`] : [],
     part(`Perguntas (${doc.questions.length})`, 'questions'), part(`Plano (${doc.plan.length})`, 'plan'),
     part(`Itens da pessoa (${doc.yours.length})`, 'yours'), part(`Entregáveis (${doc.deliverables.length})`, 'deliverables'),
     ...doc.plan.length > 0 ? [PLAN_LEGEND] : [],

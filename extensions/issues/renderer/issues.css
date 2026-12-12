@@ -38,6 +38,10 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-state[data-stage="closed"] { color: var(--fg-dim); }
 .is-who { color: var(--fg); }
 .is-chan { color: var(--fg); font-weight: 500; }
+.is-pause { color: var(--fg); font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+.is-pause[data-pause="hibernated"] { color: var(--fg-dim); }
+.is-back { color: var(--ok); font-weight: 500; white-space: nowrap; }
+.is-pnote { margin: 0; padding: 0 10px; font-size: 12px; color: var(--fg-dim); }
 /* "Discutir": one balloon per tab, at the pointer when it meets the title or an item. */
 .is-pane .is-disc { position: fixed; z-index: 5; padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-2); color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; box-shadow: 0 2px 8px color-mix(in srgb, var(--fg) 18%, transparent); }
 .is-pane .is-disc:hover { background: var(--bg-hover); }

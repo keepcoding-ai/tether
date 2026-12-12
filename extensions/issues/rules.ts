@@ -6,7 +6,7 @@
 import { base36, oneLine } from '../../app/shared/records/ids.ts'
 import { ISSUE_ID_RE, ITEM_ID_RE, issueUrl } from '../../app/shared/tether-url.ts'
 import type { PlanView } from './plan-walk.ts'
-import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, PlanItem, PlanState, Question, Section, Stage, Summary } from './schema.ts'
+import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, Pause, PauseKind, PlanItem, PlanState, Question, Section, Stage, Summary } from './schema.ts'
 
 /** The author id of the person; any other author is an agent's slot id. */
 export const USER = 'user'
@@ -34,6 +34,8 @@ export type IssueErrorCode =
   | 'no-channel' | 'closed-channel' | 'channels-off'
   /** The desk an issue is put in: none with that id in the desk map. */
   | 'no-desk'
+  /** Pausing: an agent gave no reason; a filter that would take every issue, or both an issue and a filter; nothing paused to resume. */
+  | 'no-reason' | 'bad-filter' | 'not-paused'
 
 /** A refusal. The message is for whoever asked: the cause, the data it hit and what to do next. */
 export class IssueError extends Error {
@@ -119,12 +121,15 @@ export function parseIssueRef(raw: string | number): IssueRef {
 
 /** Every act the activity records. */
 export type Act =
-  | 'create' | 'owner' | 'set' | 'describe' | 'close' | 'reopen' | 'channel' | 'desk'
+  | 'create' | 'owner' | 'set' | 'describe' | 'close' | 'reopen' | 'channel' | 'desk' | 'suspend' | 'hibernate' | 'resume' | 'seen'
   | 'add' | 'edit' | 'state' | 'move' | 'remove'
   | 'resolve' | 'reopen-question' | 'deliver' | 'approve' | 'return'
 
 export const entryOf = (stamp: Stamp, act: Act, text: string, item?: string): ActivityEntry =>
   ({ at: stamp.at, by: stamp.by, byName: stamp.byName, act, ...(item ? { item } : {}), text })
+
+/** The same, marked for the person: the screen shows her what an agent did that she must know of. */
+const forPersonEntry = (stamp: Stamp, act: Act, text: string): ActivityEntry => ({ ...entryOf(stamp, act, text), forPerson: true })
 
 export interface Who { id: string; name: string }
 export interface IssueResult { issue: Issue; entries: ActivityEntry[] }
@@ -210,8 +215,10 @@ export function setDesk(issue: Issue, desk: string | undefined, names: (id: stri
 export function closeIssue(issue: Issue, note: string | undefined, stamp: Stamp): IssueResult {
   if (issue.closedAt !== undefined) throw new IssueError('bad-state', `issue#${issue.number} já está fechada, por ${issue.closedByName ?? issue.closedBy ?? 'alguém'} em ${issue.closedAt}; para voltar a ela use \`reopen\``)
   const words = longText(note, 'note')
+  // A closed issue is not paused: closing settles it.
+  const { pause: _paused, ...kept } = issue
   return {
-    issue: { ...issue, closedAt: stamp.at, closedBy: stamp.by, closedByName: stamp.byName, updated: stamp.at },
+    issue: { ...kept, closedAt: stamp.at, closedBy: stamp.by, closedByName: stamp.byName, updated: stamp.at },
     entries: [entryOf(stamp, 'close', `fechou a issue${words ? `: ${words}` : ''}`)],
   }
 }
@@ -223,9 +230,85 @@ export function reopenIssue(issue: Issue, note: string | undefined, stamp: Stamp
   return { issue: { ...open, updated: stamp.at }, entries: [entryOf(stamp, 'reopen', `reabriu a issue${words ? `: ${words}` : ''}`)] }
 }
 
+// ---- pauses ----------------------------------------------------------------------------------
+
+export const PAUSE_NAME: Record<PauseKind, string> = { suspended: 'suspensa', hibernated: 'hibernada' }
+const PAUSE_VERB: Record<PauseKind, 'suspend' | 'hibernate'> = { suspended: 'suspend', hibernated: 'hibernate' }
+const PAUSE_DONE: Record<PauseKind, string> = { suspended: 'suspendeu', hibernated: 'hibernou' }
+
+/** When the pause says the issue may come back; `issue` is the number of the issue it waits for, when it waits for one. */
+export interface BackIn { issue?: { id: string; number: number }; date?: string; phrase?: string }
+
+/** A date as the person or the agent wrote it: a day or a moment, read by Date. */
+export function wantBackDate(raw: string): string {
+  const text = raw.trim()
+  if (!/^\d{4}-\d{2}-\d{2}(T.+)?$/.test(text) || Number.isNaN(Date.parse(text))) {
+    throw new IssueError('bad-arg', `back.date: veio ${JSON.stringify(cut(raw, 40))}; escreva um dia como 2026-12-20 ou um momento como 2026-12-20T09:00:00Z, ou ponha o texto em back.phrase`)
+  }
+  return text
+}
+
+/** "volta quando issue#5 fechar; a partir de 2026-12-20; <frase>": the words of the conditions that were given. */
+export function backWords(back: { issue?: string | number; date?: string; phrase?: string } | undefined): string {
+  if (!back) return ''
+  const parts = [
+    ...(back.issue === undefined ? [] : [`quando issue#${back.issue} fechar`]), ...(back.date === undefined ? [] : [`a partir de ${back.date.slice(0, 10)}`]),
+    ...(back.phrase === undefined ? [] : [back.phrase]),
+  ]
+  return parts.length === 0 ? '' : `volta ${parts.join('; ')}`
+}
+
+/** May a paused issue come back now? Another issue closed, or the date passed; the phrase never computes. `closed` says whether an issue id is closed. */
+export function canReturn(pause: Pick<Pause, 'back'>, closed: (id: string) => boolean, now: number): boolean {
+  const back = pause.back
+  if (!back) return false
+  if (back.issue !== undefined && closed(back.issue)) return true
+  return back.date !== undefined && Date.parse(back.date) <= now
+}
+
+/**
+ * Suspends or hibernates the issue, replacing a pause it has. A person may say nothing of why; an agent must, and the person is told
+ * of what it did (the entry is marked for her). What is already so (same kind, reason, return and batch) counts as nothing.
+ */
+export function pauseIssue(issue: Issue, kind: PauseKind, o: { reason?: string; back?: BackIn; batch?: string }, stamp: Stamp): IssueResult {
+  const verb = PAUSE_VERB[kind]
+  if (issue.closedAt !== undefined) throw new IssueError('bad-state', `issue#${issue.number} está fechada e não se pausa; abra-a de novo com \`reopen\` se ainda há o que fazer`)
+  const reason = o.reason === undefined || o.reason.trim() === '' ? undefined : wantLine(o.reason, 'reason')
+  const byAgent = stamp.by !== USER
+  if (byAgent && reason === undefined) throw new IssueError('no-reason', `${verb}: um agente diz por que pausa; repita com reason (uma linha: o impedimento, a urgência ou o que falta) para issue#${issue.number}`)
+  const phrase = o.back?.phrase === undefined || o.back.phrase.trim() === '' ? undefined : wantLine(o.back.phrase, 'back.phrase')
+  const date = o.back?.date === undefined || o.back.date.trim() === '' ? undefined : wantBackDate(o.back.date)
+  if (o.back?.issue !== undefined && o.back.issue.id === issue.id) throw new IssueError('bad-arg', `back.issue: issue#${issue.number} não pode esperar por ela mesma; diga outra issue, uma data ou uma frase`)
+  const back = { ...(o.back?.issue ? { issue: o.back.issue.id } : {}), ...(date ? { date } : {}), ...(phrase ? { phrase } : {}) }
+  const pause: Pause = {
+    kind, ...(reason ? { reason } : {}), ...(Object.keys(back).length > 0 ? { back } : {}),
+    by: stamp.by, byName: stamp.byName, at: stamp.at, ...(o.batch ? { batch: o.batch } : {}),
+  }
+  const was = issue.pause
+  if (was && was.kind === kind && was.reason === pause.reason && was.batch === pause.batch && JSON.stringify(was.back ?? {}) === JSON.stringify(pause.back ?? {})) return { issue, entries: [] }
+  const words = backWords({ ...(o.back?.issue ? { issue: o.back.issue.number } : {}), ...(date ? { date } : {}), ...(phrase ? { phrase } : {}) })
+  const text = `${PAUSE_DONE[kind]} a issue${reason ? `: ${reason}` : ''}${words ? `${reason ? '; ' : ': '}${words}` : ''}${was && was.kind !== kind ? ` (estava ${PAUSE_NAME[was.kind]})` : ''}`
+  return { issue: { ...issue, pause, updated: stamp.at }, entries: [byAgent ? forPersonEntry(stamp, verb, text) : entryOf(stamp, verb, text)] }
+}
+
+/** Takes the pause off. Closed or not paused: a refusal that says what to do. */
+export function resumeIssue(issue: Issue, note: string | undefined, stamp: Stamp): IssueResult {
+  if (issue.closedAt !== undefined) throw new IssueError('bad-state', `issue#${issue.number} está fechada, não pausada; para voltar a ela use \`reopen\``)
+  if (!issue.pause) throw new IssueError('not-paused', `issue#${issue.number} não está pausada; veja as pausadas com \`list\` e \`pause: "any"\``)
+  const words = longText(note, 'note')
+  const { pause: _was, ...rest } = issue
+  return { issue: { ...rest, updated: stamp.at }, entries: [entryOf(stamp, 'resume', `retomou a issue (estava ${PAUSE_NAME[issue.pause.kind]})${words ? `: ${words}` : ''}`)] }
+}
+
+/** The person opened an issue an agent paused: the pause stops waiting for her. Nothing to see (a pause of hers, one already seen, none): nothing happens. */
+export function seePause(issue: Issue, stamp: Stamp): IssueResult {
+  if (issue.closedAt !== undefined || !pauseWaits(issue.pause)) return { issue, entries: [] }
+  return { issue: { ...issue, pause: { ...issue.pause!, seen: true }, updated: stamp.at }, entries: [entryOf(stamp, 'seen', `viu a ${PAUSE_NAME[issue.pause!.kind]}`)] }
+}
+
 // ---- what is computed ------------------------------------------------------------------------
 
-type Open = Pick<Issue, 'closedAt' | 'rest' | 'to'>
+type Open = Pick<Issue, 'closedAt' | 'pause' | 'to'>
 
 /** Where the issue is, from what its items say; never stored, so it cannot lie when somebody forgets to change it. */
 export function stageOf(issue: Pick<Issue, 'closedAt'>, doc: ItemsDoc, view: PlanView): Stage {
@@ -236,9 +319,13 @@ export function stageOf(issue: Pick<Issue, 'closedAt'>, doc: ItemsDoc, view: Pla
   return 'planning'
 }
 
-/** How many things wait for the person: open questions, and what was delivered when the issue is for her. Closed or resting: none. */
+/** An agent paused the issue and the person has not opened it since: the pause itself waits for her. */
+export const pauseWaits = (pause: Pick<Pause, 'by' | 'seen'> | undefined): boolean => pause !== undefined && pause.by !== USER && pause.seen !== true
+
+/** How many things wait for the person: open questions, and what was delivered when the issue is for her. Closed: none. Paused: only the pause an agent made and she has not seen (one). */
 export function withYouOf(issue: Open, doc: ItemsDoc): number {
-  if (issue.closedAt !== undefined || issue.rest !== undefined) return 0
+  if (issue.closedAt !== undefined) return 0
+  if (issue.pause !== undefined) return pauseWaits(issue.pause) ? 1 : 0
   const questions = doc.questions.filter((q) => q.state === 'open').length
   return questions + (issue.to === USER ? doc.deliverables.filter((d) => d.state === 'delivered').length : 0)
 }
@@ -257,7 +344,7 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
   const count = (s: DeliverableState): number => doc.deliverables.filter((d) => d.state === s).length
   return {
     id: issue.id, number: issue.number, title: issue.title, stage: stageOf(issue, doc, view),
-    ...(issue.rest ? { rest: issue.rest } : {}),
+    ...(issue.pause ? { rest: issue.pause.kind, pause: issue.pause } : {}),
     ...(issue.owner ? { owner: issue.owner, ownerName: issue.ownerName ?? '' } : {}),
     to: issue.to, toName: issue.toName, openedBy: issue.openedBy, openedByName: issue.openedByName, tags: [...issue.tags],
     ...(issue.channel ? { channel: issue.channel } : {}),
@@ -304,7 +391,7 @@ export function openWorkLines(work: OpenWork): string[] {
 
 export const NOTICE_WORDS_MAX = 600
 /** The acts that wake the owner, and the one that wakes an agent the issue is for. */
-const OWNER_ACTS: ReadonlySet<string> = new Set<Act>(['resolve', 'approve', 'return', 'owner', 'describe', 'close', 'reopen'])
+const OWNER_ACTS: ReadonlySet<string> = new Set<Act>(['resolve', 'approve', 'return', 'owner', 'describe', 'close', 'reopen', 'suspend', 'hibernate', 'resume'])
 const TO_ACTS: ReadonlySet<string> = new Set<Act>(['deliver'])
 
 /** One fact for one agent. Lines of several facts, even of several issues, join as they are: each one names its issue and how to read it. */
