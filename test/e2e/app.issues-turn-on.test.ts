@@ -195,6 +195,7 @@ test('issues turn-on: the person turns Issues on in Extensões; what each restar
     assert.equal(await toggle.innerText(), 'Ligada')
     assert.equal(await page.locator('#peek .ext-restart button.ext-relaunch').innerText(), 'Reiniciar o app')
     note(`row after the switch: "${(await row.innerText()).replace(/\s+/g, ' ')}"; banner: "${(await page.locator('#peek .ext-restart').innerText()).replace(/\s+/g, ' ')}"`)
+    assert.match(await row.innerText(), /Reiniciar o tetherd/, 'the row of Issues (it has a daemon part) says the tetherd must restart too')
     await sleep(300)
     await page.screenshot({ path: join(SHOTS, 'turn-on-extensions-dark.png') })
     note(`settings.json enabled after the switch: ${JSON.stringify(settingsOf(home).enabled)}`)
