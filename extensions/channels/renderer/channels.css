@@ -7,6 +7,9 @@
 .ch-title { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font-weight: 600; font-size: 14px; }
 .ch-title svg.ph { width: 15px; height: 15px; color: var(--fg-dim); }
 .ch-sub { font-weight: 400; font-size: 12px; color: var(--fg-dim); }
+/* The count of members opens their box over the conversation: a quiet button inside the subtitle. */
+.ch-count { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+.ch-count:hover { color: var(--fg); }
 .ch-bar { margin-left: auto; display: flex; align-items: center; gap: 2px; }
 .ch-act { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; min-width: 28px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font: 12px var(--ui); cursor: pointer; }
 .ch-act svg.ph { width: 15px; height: 15px; }

@@ -15,6 +15,7 @@ export interface TreePaneFacts {
   lines?: readonly string[]
   busy?: boolean
   asleep?: boolean
+  suspended?: boolean
   exited?: boolean
 }
 
@@ -45,6 +46,7 @@ export function treePaneOf(id: string, f: TreePaneFacts): TreePane {
   if (f.lines && f.lines.length) out.lines = [...f.lines]
   if (f.busy) out.busy = true
   if (f.asleep) out.asleep = true
+  if (f.suspended) out.suspended = true
   if (f.exited) out.exited = true
   return out
 }

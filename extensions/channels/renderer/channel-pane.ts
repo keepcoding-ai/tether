@@ -61,7 +61,7 @@ import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_
 import type { ChannelStrip, EmbeddedChannel, EmbedOptions } from './embed.ts'
 import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
 import {
-  agentLinkOf, applyLine, applyPage, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
+  agentLinkOf, applyLine, applyPage, membersCount, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
   MODERATOR_ARIA, muteBar, lineAt, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
 } from './view-model.ts'
 
@@ -738,10 +738,13 @@ export function createChannelViews(host: ChannelHost) {
       this.msgs.tabIndex = 0
       // The Tab visits the strip or the column of members BEFORE the conversation (bar, members, conversation, box): the DOM has that
       // order, and the CSS puts the column on the right in the wide composition and the strip and list above the conversation in the narrow one.
+      // Only an embedded view whose host holds the column, and a view from afar (no commands of the app), keep the column (and its own
+      // refresh); the app's own pane lists its members in the core's rich box, over the conversation, so the conversation never moves.
       if (this.membersHost) {
         this.body.append(this.fold, this.conv)
         this.membersHost.append(this.side)
-      } else this.body.append(this.fold, this.side, this.conv)
+      } else if (this.columned()) this.body.append(this.fold, this.side, this.conv)
+      else this.body.append(this.conv)
       this.element.addEventListener('focusin', ev => { if (!this.side.contains(ev.target as Node)) this.memberReturn = undefined })
       this.overlays = new MutationObserver(recs => {
         // A layer of the tether came or went (a dialog, a menu, the peek card opened or closed): what it covered may be seen now.
@@ -1013,7 +1016,8 @@ export function createChannelViews(host: ChannelHost) {
     sideElement(): HTMLElement { return this.side }
 
     private scheduleMembers(): void {
-      if (this.membersTimer || this.disposed) return
+      // The members' states are asked again after a line only for the column a host holds; the box asks its pages when it opens.
+      if (this.membersTimer || this.disposed || !this.columned()) return
       this.membersTimer = setTimeout(() => { this.membersTimer = undefined; void this.refreshMembers() }, MEMBERS_REFRESH_MS)
     }
 
@@ -2182,7 +2186,8 @@ export function createChannelViews(host: ChannelHost) {
       this.reserveBtn.setAttribute('aria-expanded', 'false')
       // Fixed places, left to right: the dynamic one (pins) first, then the lock, the add (join and reopen share one place: never both
       // drawn), the members, the others, the menu. The bar is right-anchored: what appears or goes at the left never moves what is right of it.
-      this.bar.append(pins, this.reserveBtn, this.joinBtn, this.reopenBtn, members, end, find, more)
+      // The members' toggle only where the view keeps a column; in the app's pane the count in the header opens their box.
+      this.bar.append(pins, this.reserveBtn, this.joinBtn, this.reopenBtn, ...(this.columned() ? [members] : []), end, find, more)
       this.paintBar()
     }
 
@@ -2383,7 +2388,17 @@ export function createChannelViews(host: ChannelHost) {
       if (!this.answer) { this.titleBox.append(glyph('chats-circle'), el('span', 'ch-name-title', this.frame?.title() ?? '')); return }
       const h = headerOf(this.answer)
       const sub = el('span', 'ch-sub')
-      sub.append(`${this.answer.members.length === 1 ? '1 membro' : `${this.answer.members.length} membros`} · dono: `)
+      const count = membersCount(this.answer.members.length)
+      if (this.columned()) sub.append(`${count} · dono: `)
+      else {
+        // The count opens the members' box over the conversation ("Membros de #canal"), from which agents are also called.
+        const b = el('button', 'ch-count', count)
+        b.type = 'button'
+        b.title = PANE_TEXT.membersBox
+        b.setAttribute('aria-haspopup', 'dialog')
+        b.addEventListener('click', ev => { ev.stopPropagation(); this.openMembers() })
+        sub.append(b, ' · dono: ')
+      }
       const owner = this.agentName(h.ownerId, 'ch-oname', h.ownerName)
       hueStyle(owner, h.ownerHue)
       if (h.ownerId !== undefined) {
@@ -2404,7 +2419,10 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /** The column is drawn when the person has it open and somebody is in the channel (a lone "Você" says nothing). */
-    private sideShown(): boolean { return (this.membersHost !== undefined || this.membersOpen) && !this.nobodyListed() }
+    private sideShown(): boolean { return this.columned() && (this.membersHost !== undefined || this.membersOpen) && !this.nobodyListed() }
+
+    /** The view draws a members' column: in a host that holds it, or from afar (where the app's members box is not); the app's pane does not. */
+    private columned(): boolean { return this.membersHost !== undefined || !tabs }
 
     /** Nobody is in the channel, open or closed: the column and the "Membros" button have nothing to say. */
     private nobodyListed(): boolean { return this.answer !== undefined && this.answer.members.length === 0 }
@@ -2610,7 +2628,7 @@ export function createChannelViews(host: ChannelHost) {
       const star = host.star ? { on: (host.channels().find(c => c.id === channel) ?? answer.channel).starred === true } : undefined
       const run: Record<ChannelMenuId, () => void> = {
         join: () => this.joinAgent(),
-        members: () => this.toggleMembers(),
+        members: () => (this.columned() ? this.toggleMembers() : this.openMembers()),
         toEnd: () => this.toEnd(),
         star: () => { if (star) void this.starChannel(!star.on) },
         notifyAll: () => host.notify?.set(channel, 'all'), notifyMine: () => host.notify?.set(channel, 'mine'), notifyOff: () => host.notify?.set(channel, 'off'),
@@ -2624,7 +2642,7 @@ export function createChannelViews(host: ChannelHost) {
       const rowOf = (e: ChannelMenuEntry): ContextMenuRow =>
         e === 'sep' || 'heading' in e ? e
           : { id: CHANNEL_MENU_ROW_ID[e.id], ...(CHANNEL_MENU_SAME_AS[e.id] ? { sameAs: CHANNEL_MENU_SAME_AS[e.id]! } : {}), ...(e.group ? { group: e.group } : {}), icon: e.icon, label: e.label, run: run[e.id], ...(e.danger ? { danger: true } : {}), ...(e.checked !== undefined ? { checked: e.checked } : {}), ...(e.disabled ? { disabled: true } : {}) }
-      const entries = channelMenu(answer.channel, answer, { membersOpen: this.sideShown(), ...(star ? { star } : {}), ...(host.notify ? { notify: host.notify.get(channel) } : {}) })
+      const entries = channelMenu(answer.channel, answer, { ...(this.columned() ? { membersOpen: this.sideShown() } : {}), ...(star ? { star } : {}), ...(host.notify ? { notify: host.notify.get(channel) } : {}) })
       if (this.kind === 'pane') return entries.map(rowOf)
       // Embedded: no tab to link, move or close (and no members' toggle when the column lives in the host); "Abrir como guia"
       // opens the channel's tab, or brings the one that exists forward (P3).
@@ -2649,6 +2667,9 @@ export function createChannelViews(host: ChannelHost) {
     openPollForm(): void { this.composer.openPoll() }
 
     private toggleMembers(): void { this.membersTouched = true; this.membersOpen = !this.membersOpen; this.paintSide() }
+
+    /** The members' box of this channel (the command's, so the palette and this pane open the same one). */
+    private openMembers(): void { void host.run(CMD.members, { channel: this.channelId }) }
 
     private paintMsgs(): void {
       const m = this.msgs
@@ -4109,6 +4130,8 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     private paintMembers(): void {
+      // The column exists only where the view keeps one (columned); the app's pane lists its members in the box.
+      if (!this.columned()) return
       const side = this.side
       // The list is redrawn whole: a focus on one of its buttons is put back on the same one (or the next row if the member went away).
       const held = document.activeElement instanceof HTMLElement && side.contains(document.activeElement) ? document.activeElement : undefined

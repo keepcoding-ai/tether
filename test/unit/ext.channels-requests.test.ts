@@ -144,6 +144,17 @@ describe('channels moderator requests (H4)', () => {
     const members = await ask(app, 'members', { channel: id })
     assert.deepEqual(members.members.map((m: any) => m.id).sort(), [a, b].sort())
     assert.ok(members.members.every((m: any) => m.alive && m.path === 'inside' && m.muted === false))
+    assert.equal(members.items, undefined, 'without page arguments the answer is the whole list, as before')
+    // With page arguments: the rows of the page (with their state), where the next starts and how many pass.
+    const p1 = await ask(app, 'members', { channel: id, limit: 1 })
+    assert.equal(p1.total, 2)
+    assert.equal(p1.items.length, 1)
+    assert.ok(p1.next)
+    assert.equal(p1.members, undefined)
+    const p2 = await ask(app, 'members', { channel: id, limit: 1, cursor: p1.next })
+    assert.equal(p2.next, undefined)
+    assert.deepEqual([p1.items[0].id, p2.items[0].id].sort(), [a, b].sort())
+    assert.ok([...p1.items, ...p2.items].every((m: any) => m.alive && m.state === 'idle'))
 
     for (let i = 0; i < 5; i++) await ask(app, 'say', { channel: id, text: `linha ${i}` })
     const all = await ask(app, 'history', { channel: id })

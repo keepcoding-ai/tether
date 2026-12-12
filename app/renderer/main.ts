@@ -1963,6 +1963,7 @@ function treeFactsOf(id: string): TreePaneFacts | undefined {
     lines,
     busy: s?.turn === 'busy',
     asleep: asleepPanes.has(id),
+    suspended: suspended.has(id),
     exited: !!s && effectiveStatus(s) === 'exited',
   }
 }
@@ -2548,7 +2549,7 @@ function quickFactsOf(paneId: string): PeekPaneFacts | undefined {
     // The state from the same facts as the desk tree (the Regency's line and filter read them): one state, said alike.
     ...(s ? { slotKind: s.kind } : {}),
     ...(facts.attention ? { attention: facts.attention } : {}), busy: facts.busy === true, exited: facts.exited === true,
-    asleep: facts.asleep === true, deskAsleep: desk?.asleep === true, icon: facts.icon as IconName, emblems: door.emblemsOf(paneId),
+    asleep: facts.asleep === true, deskAsleep: desk?.asleep === true, suspended: facts.suspended === true, icon: facts.icon as IconName, emblems: door.emblemsOf(paneId),
   }
 }
 
