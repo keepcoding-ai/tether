@@ -6,20 +6,24 @@
 // The renderer must not load zod, so nothing here imports schema.ts at run time (types only); the plan's walk is plan-walk.ts,
 // the same one the daemon reads.
 import { USER } from '../rules.ts'
-import { derivePlan, PLAN_STATE_NAME, type PlanView } from '../plan-walk.ts'
+import { derivePlan, type PlanView } from '../plan-walk.ts'
 import type { Deliverable, DeliverableState, IssueDocument, PlanCounts, PlanItem, PlanState, Question, Stage, Summary, Yours } from '../schema.ts'
 
 // ---- words -----------------------------------------------------------------------------------
 
 export const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
-export const STAGE_NAME: Record<Stage, string> = { planning: 'planejando', doing: 'fazendo', presenting: 'apresentando', closed: 'fechada' }
+// The names the screen shows are the ones of the model (English, by the person's decision): stages, states and section heads.
+// The sentences around them stay in Portuguese, and so do the daemon's own (plan-walk's PLAN_STATE_NAME, the notices).
+export const STAGE_NAME: Record<Stage, string> = { planning: 'planning', doing: 'doing', presenting: 'presenting', closed: 'closed' }
+/** The state of a plan item, as the screen says it. */
+export const STATE_WORD: Record<PlanState, string> = { planned: 'planned', doing: 'doing', blocked: 'blocked', done: 'done', parked: 'parked' }
 export const STAGE_TIP: Record<Stage, string> = {
   planning: 'ainda se decide o que fazer', doing: 'tem algo sendo feito', presenting: 'nada sendo feito: está na mão de quem recebe', closed: 'acabou',
 }
-export const DELIVERABLE_STATE_NAME: Record<DeliverableState, string> = { planned: 'por entregar', delivered: 'entregue', approved: 'aprovado', returned: 'devolvido', parked: 'parado' }
+export const DELIVERABLE_STATE_NAME: Record<DeliverableState, string> = { planned: 'planned', delivered: 'delivered', approved: 'approved', returned: 'returned', parked: 'parked' }
 
-export const SECTION_TITLE = { needs: 'precisa de você', deliv: 'entregáveis', plan: 'plano', yours: 'seus' } as const
+export const SECTION_TITLE = { needs: 'needs-you', deliv: 'deliverables', plan: 'plan', yours: 'yours' } as const
 export type SectionKey = keyof typeof SECTION_TITLE
 
 /** How a person is named: the person herself is "você". */
@@ -140,7 +144,7 @@ export interface Act { id: 'resolve' | 'approve' | 'return'; label: string; prim
 
 export type RowView =
   | { kind: 'question'; id: string; text: string; why?: string; detail?: string; suggestion?: string; options: string[]; open: boolean; answer?: string; acts: Act[] }
-  | { kind: 'deliverable'; id: string; text: string; state: DeliverableState | PlanState; word: string; round?: string; how?: string; howLabel: string; note?: string; acts: Act[] }
+  | { kind: 'deliverable'; id: string; text: string; state: DeliverableState | PlanState; word: string; tip?: string; round?: string; how?: string; howLabel: string; note?: string; acts: Act[] }
   | { kind: 'plan'; id: string; text: string; why?: string; state: PlanState; /** Said only when it is not the ordinary run of things. */ word: string }
   | { kind: 'yours'; id: string; text: string; done: boolean }
 
@@ -163,20 +167,22 @@ function shownState(d: Deliverable, walk: PlanView): DeliverableState | PlanStat
 
 export function deliverableRow(d: Deliverable, walk: PlanView, toPerson: boolean): RowView {
   const state = shownState(d, walk)
-  const word = state in PLAN_STATE_NAME && d.state === 'planned' ? PLAN_STATE_NAME[state as PlanState] : DELIVERABLE_STATE_NAME[d.state]
   const waiting = d.state === 'delivered'
+  // What is not waiting is one line: its state word (a returned one says it in its note) and the way to check, in the tooltip.
+  const word = waiting || d.state === 'returned' ? '' : d.state === 'planned' ? STATE_WORD[state as PlanState] : DELIVERABLE_STATE_NAME[d.state]
+  const stop = (t: string): string => (/[.!?…]$/.test(t) ? '' : '.')
   return {
     kind: 'deliverable', id: d.id, text: d.text, state, word,
     ...(d.round > 1 ? { round: `${d.round}ª vez` } : {}),
-    ...(d.how ? { how: d.how } : {}), howLabel: 'Como conferir:',
-    ...(d.note ? { note: d.state === 'returned' ? `Devolvida: “${d.note}”. Voltou para o plano.` : `Devolvida antes: “${d.note}”` } : {}),
+    ...(d.how ? (waiting ? { how: d.how } : { tip: `Como conferir: ${d.how}` }) : {}), howLabel: 'Como conferir:',
+    ...(d.note ? { note: d.state === 'returned' ? `Devolvida: “${d.note}”${stop(d.note)} Voltou para o plano.` : `Devolvida antes: “${d.note}”${stop(d.note)}` } : {}),
     acts: waiting ? [{ id: 'approve', label: 'Aprovar', primary: toPerson }, { id: 'return', label: 'Devolver' }] : [],
   }
 }
 
 /** `shown` is the state the plan draws (derived for a group; the accordion passes it, a flat plan passes the item's own). */
 export function planRow(p: PlanItem, shown: PlanState = p.state): Extract<RowView, { kind: 'plan' }> {
-  return { kind: 'plan', id: p.id, text: p.text, ...(p.why ? { why: p.why } : {}), state: shown, word: shown === 'done' || shown === 'planned' || shown === 'doing' ? '' : PLAN_STATE_NAME[shown] }
+  return { kind: 'plan', id: p.id, text: p.text, ...(p.why ? { why: p.why } : {}), state: shown, word: shown === 'done' || shown === 'planned' || shown === 'doing' ? '' : STATE_WORD[shown] }
 }
 
 export const yoursRow = (y: Yours): RowView => ({ kind: 'yours', id: y.id, text: y.text, done: y.done })
@@ -193,6 +199,8 @@ export interface SectionView {
   /** Not in the light form: no counts, no summary line. */
   count?: number
   summary?: string
+  /** The plan's head: the milestones as a bar (done, doing, blocked, of all). */
+  bar?: { done: number; doing: number; blocked: number; all: number }
   /** "2 com Rita": deliveries that wait for somebody else. */
   aside?: string
 }
@@ -203,8 +211,6 @@ export interface LayoutView {
   /** When no section exists. */
   empty?: string
 }
-
-const of = (a: number, b: number, one: string, many: string): string => `${a} de ${b} ${b === 1 ? one : many}`
 
 /**
  * What the screen holds, in order: precisa de você, entregáveis, plano, seus. A section with nothing to say is not there. In the
@@ -247,7 +253,7 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
     add({
       key: 'deliv', title: SECTION_TITLE.deliv, groups,
       count: mine && !closed ? waiting.length : 0,
-      summary: s.deliverables > 0 ? of(s.approved, s.deliverables, 'aprovada', 'aprovadas') : '',
+      summary: s.deliverables > 0 ? `${s.approved} de ${s.deliverables} done` : '',
       ...(!mine && waiting.length > 0 ? { aside: `${waiting.length} com ${nameOf(s.to, s.toName)}` } : {}),
     })
   }
@@ -256,16 +262,18 @@ export function layoutOf(doc: IssueDocument, walk: PlanView = derivePlan(doc.pla
     const top = walk.nodes.filter((n) => n.depth === 1 && n.state !== 'parked')
     const milestones = walk.nodes.some((n) => n.depth === 1 && n.kids > 0)
     let summary: string
+    let bar: SectionView['bar']
     if (milestones) {
       const done = top.filter((n) => n.state === 'done').length
       const blocked = top.filter((n) => n.state === 'blocked').length
-      summary = `${of(done, top.length, 'marco feito', 'marcos feitos')}${blocked > 0 ? `, ${plural(blocked, 'travado', 'travados')}` : ''}`
+      summary = `${done} de ${top.length} ${top.length === 1 ? 'marco' : 'marcos'} done${blocked > 0 ? `, ${blocked} blocked` : ''}`
+      bar = { done, doing: top.filter((n) => n.state === 'doing').length, blocked, all: top.length }
     } else {
       const c = walk.counts
       const live = c.planned + c.doing + c.blocked + c.done
-      summary = `${of(c.done, live, 'feito', 'feitos')}${c.blocked > 0 ? `, ${plural(c.blocked, 'travado', 'travados')}` : ''}${c.parked > 0 ? `, ${plural(c.parked, 'parado', 'parados')}` : ''}`
+      summary = `${c.done} de ${live} done${c.blocked > 0 ? `, ${c.blocked} blocked` : ''}${c.parked > 0 ? `, ${c.parked} parked` : ''}`
     }
-    add({ key: 'plan', title: SECTION_TITLE.plan, groups: [{ kind: 'items', ids: doc.plan.map((p) => p.id) }], summary })
+    add({ key: 'plan', title: SECTION_TITLE.plan, groups: [{ kind: 'items', ids: doc.plan.map((p) => p.id) }], summary, ...(bar ? { bar } : {}) })
   }
 
   if (doc.yours.length > 0) {

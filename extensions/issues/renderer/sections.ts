@@ -6,6 +6,7 @@
 // contextmenu, keydown) that finds the row by `closest`, and `fillRow` is the single place that decides what a row holds. A
 // gesture adds its text link or its sign there and its case to `onClick`; nothing else here changes.
 import { icon } from '../../../app/renderer/icons.ts'
+import { markVars } from './marks.ts'
 import type { PlanView } from '../plan-walk.ts'
 import type { IssueDocument } from '../schema.ts'
 import type { PlanAccordion } from './plan-view.ts'
@@ -32,6 +33,8 @@ export interface RowActs {
   adding(): boolean
   /** What closes a section's body (the new-item field of `yours`). */
   tail(section: SectionKey): HTMLElement | undefined
+  /** The `+` of the head of `yours`: opens the new-item field. */
+  add(): void
 }
 
 /** What the gestures ask of the list. */
@@ -65,7 +68,7 @@ export interface SectionsOptions {
 }
 
 interface Row { el: HTMLElement; copy: HTMLButtonElement; sig: string; view?: RowView }
-interface Sec { key: SectionKey; el: HTMLElement; body: HTMLElement; head?: HTMLButtonElement; headSig: string; plan?: PlanLike }
+interface Sec { key: SectionKey; el: HTMLElement; body: HTMLElement; bar?: HTMLElement; head?: HTMLButtonElement; plus?: HTMLButtonElement; headSig: string; plan?: PlanLike }
 
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: (Node | string)[]): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
@@ -79,6 +82,27 @@ const btn = (className: string, label: string, ...children: (Node | string)[]): 
   b.title = label
   b.setAttribute('aria-label', label)
   return b
+}
+
+/** The summary's words; "N blocked" is said in its own colour. */
+function summaryText(text: string): HTMLElement {
+  const out = make('span', 'is-sum-t')
+  const at = text.search(/\d+ blocked/)
+  if (at < 0) { out.textContent = text; return out }
+  out.append(text.slice(0, at), make('span', 'is-bl', text.slice(at).replace(/^(\d+ blocked).*$/, '$1')), text.slice(at).replace(/^\d+ blocked/, ''))
+  return out
+}
+
+/** The milestones as a bar, as the plan's own head draws one. */
+function progress(c: { done: number; doing: number; blocked: number; all: number }): HTMLElement {
+  const bar = make('span', 'pa-bar')
+  for (const s of ['done', 'doing', 'blocked'] as const) {
+    if (c[s] === 0) continue
+    const part = make('i', s)
+    part.style.width = `${(c[s] / c.all) * 100}%`
+    bar.append(part)
+  }
+  return bar
 }
 
 /** The `data-*` of the nearest element that matches (the row, the fold line, the head). */
@@ -103,6 +127,7 @@ export class Sections implements SectionsPort {
   private order: string[] = []
   private active: string | undefined
   private hit: string | undefined
+  private form: boolean | undefined
   private readonly empty = make('p', 'is-empty')
   private disposed = false
   private readonly handlers: [string, (e: Event) => void][]
@@ -119,6 +144,7 @@ export class Sections implements SectionsPort {
       ['animationend', (e) => { const t = e.target as HTMLElement; if (t.classList.contains('hit')) { t.classList.remove('hit'); this.hit = undefined } }],
     ]
     for (const [type, on] of this.handlers) options.root.addEventListener(type, on)
+    for (const [name, url] of markVars()) options.root.style.setProperty(name, url)
   }
 
   /** The folds as they are (what the tab saves). */
@@ -198,9 +224,12 @@ export class Sections implements SectionsPort {
     return { ...rest, sections: [...layout.sections, yours] }
   }
 
-  private render(dirty: ReadonlySet<string> | 'all'): void {
+  private render(want: ReadonlySet<string> | 'all'): void {
+    let dirty = want
     const { doc, walk } = this.last!
     const layout = this.withAdd(this.last!.layout)
+    // A row made for one form is not good for the other: all of them are looked at again.
+    if (this.form !== layout.light) { this.form = layout.light; dirty = 'all' }
     const { root } = this.o
     // The row that holds the focus, and where it stood: if it leaves the page, the focus goes to a neighbour, never to nowhere.
     const held = root.contains(document.activeElement) ? dataOf(document.activeElement as HTMLElement, '[data-id]')?.id : undefined
@@ -275,22 +304,32 @@ export class Sections implements SectionsPort {
 
   /** The head: only outside the light form, and redone only when what it says changed. */
   private head(sec: Sec, view: SectionView, light: boolean, shut: boolean): void {
-    if (light) { sec.head?.remove(); sec.head = undefined; sec.headSig = ''; sec.el.setAttribute('aria-label', view.title); return }
+    if (light) { sec.bar?.remove(); sec.bar = sec.head = sec.plus = undefined; sec.headSig = ''; sec.el.setAttribute('aria-label', view.title); return }
     sec.el.removeAttribute('aria-label')
-    const sig = JSON.stringify([view.title, view.count, view.summary, view.aside, shut])
+    const sig = JSON.stringify([view.title, view.count, view.summary, view.bar, view.aside, shut])
     if (sec.head && sec.headSig === sig) return
     const head = sec.head ?? btn('is-sh', view.title)
     head.title = ''
     head.removeAttribute('title')
     head.setAttribute('aria-expanded', String(!shut))
     head.dataset.sec = view.key
+    const bar = view.bar ? [progress(view.bar)] : []
     head.replaceChildren(
       icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-sh-t', view.title),
       ...(view.count ? [make('span', 'is-cnt', String(view.count))] : []),
-      ...(view.summary ? [make('span', 'is-sum', view.summary)] : []),
+      ...(view.summary || bar.length > 0 ? [make('span', 'is-sum', ...bar, ...(view.summary ? [summaryText(view.summary)] : []))] : []),
       ...(view.aside ? [make('span', 'is-as', view.aside)] : []),
     )
-    if (!sec.head) { sec.head = head; sec.el.insertBefore(head, sec.body) }
+    if (!sec.head) {
+      sec.head = head
+      sec.bar = make('div', 'is-shd', head)
+      sec.el.insertBefore(sec.bar, sec.body)
+    }
+    // `yours` has the new-item sign in its head, as the person's own list asks.
+    if (view.key === 'yours' && !sec.plus) {
+      sec.plus = btn('is-pl', 'Nova tarefa sua', icon('plus'))
+      sec.bar!.append(sec.plus)
+    }
     sec.headSig = sig
   }
 
@@ -318,7 +357,8 @@ export class Sections implements SectionsPort {
     if (row && dirty !== 'all' && !dirty.has(id) && !(planTouched && id[0] === 'd')) return row
     const view = rowOf(doc, id, walk)
     if (!view) return undefined
-    const sig = JSON.stringify(view)
+    const light = this.last?.layout.light ?? false
+    const sig = JSON.stringify([view, light])
     if (row?.sig === sig) return row
     if (!row) {
       const copy = btn('is-lk', 'Copiar link', icon('link'))
@@ -330,19 +370,25 @@ export class Sections implements SectionsPort {
       this.rows.set(id, row)
     }
     row.sig = sig
-    this.fillRow(row, view)
+    this.fillRow(row, view, light)
     return row
   }
 
-  /** What a row holds: the mark (CSS, no node), the text in full, and the one sign on the right. */
-  private fillRow(row: Row, view: RowView): void {
+  /**
+   * What a row holds. The full form: a question and a waiting delivery are cards (title, what they say, the acts); anything else is
+   * one line, a mark and its words. The light form: one line for everything, the acts as text links in it. A row is at most a dozen nodes.
+   */
+  private fillRow(row: Row, view: RowView, light: boolean): void {
     const { el, copy } = row
     row.view = view
     // What acts.ts owns in the row (`data-own`) stays where it is: a field with the focus is never taken out and put back.
     const owned = (c: ChildNode): boolean => (c as HTMLElement).dataset?.own !== undefined
     for (const c of [...el.childNodes]) if (c !== copy && !owned(c)) c.remove()
     el.dataset.k = view.kind
-    el.dataset.st = view.kind === 'question' ? (view.open ? 'open' : 'answered') : view.kind === 'yours' ? (view.done ? 'done' : 'todo') : view.kind === 'plan' ? view.state : view.state
+    delete el.dataset.mk
+    el.dataset.form = light ? 'light' : 'full'
+    el.dataset.st = view.kind === 'question' ? (view.open ? 'open' : 'answered') : view.kind === 'yours' ? (view.done ? 'done' : 'todo') : view.state
+    el.title = view.kind === 'deliverable' && view.tip ? view.tip : ''
     const text = (cls: string, label: string | undefined, body: string): HTMLElement => {
       const s = make('span', cls)
       s.append(this.o.linkify(label ? `${label} ${body}` : body))
@@ -351,18 +397,30 @@ export class Sections implements SectionsPort {
     const out: Node[] = []
     switch (view.kind) {
       case 'question':
+        if (!view.open) {
+          out.push(make('span', 'is-ti', this.o.linkify(view.text)), make('b', 'is-an', this.o.linkify(view.answer ?? '')))
+          break
+        }
+        if (light) el.dataset.mk = 'question'
         out.push(make('b', 'is-ti', this.o.linkify(view.text)))
         if (view.why) out.push(text('is-p', undefined, view.why))
-        if (view.detail) out.push(text('is-p', undefined, view.detail))
-        if (view.suggestion) out.push(text('is-p', 'Sugestão:', view.suggestion))
-        if (view.options.length > 0) out.push(make('span', 'is-p is-op', `Opções: ${view.options.join(' · ')}`))
-        if (view.answer) out.push(text('is-p is-an', 'Resposta:', view.answer))
+        if (view.detail && !light) out.push(text('is-p', undefined, view.detail))
+        if (view.suggestion) out.push(text('is-p is-sg', undefined, view.suggestion))
         break
       case 'deliverable':
-        out.push(make('b', 'is-ti', this.o.linkify(view.text), ...(view.round ? [make('span', 'is-n', ` ${view.round}`)] : [])))
-        if (view.note) out.push(text('is-p', undefined, view.note))
-        if (view.how) out.push(text('is-p', view.howLabel, view.how))
-        if (view.acts.length === 0 && view.word) out.push(make('span', 'is-w', view.word))
+        if (view.acts.length > 0) {
+          if (light) el.dataset.mk = 'package'
+          out.push(make('b', 'is-ti', this.o.linkify(view.text), ...(view.round ? [make('span', 'is-n', ` ${view.round}`)] : [])))
+          if (view.note) out.push(text('is-p', undefined, view.note))
+          if (view.how) out.push(light ? text('is-p', view.howLabel, view.how) : make('span', 'is-p is-how', make('span', 'is-hl', `${view.howLabel} `), this.o.linkify(view.how)))
+        } else if (view.state === 'returned') {
+          out.push(make('span', 'is-ti is-dm', this.o.linkify(view.text), ...(view.round ? [make('span', 'is-n', ` ${view.round}`)] : [])))
+          if (view.note) out.push(text('is-p', undefined, view.note))
+        } else {
+          el.dataset.mk = light ? 'package' : view.state === 'approved' ? 'done' : view.state
+          out.push(make('span', 'is-ti', this.o.linkify(view.text)))
+          if (view.word) out.push(make('span', 'is-w', view.word))
+        }
         break
       case 'yours':
         out.push(make('span', 'is-ti', this.o.linkify(view.text)))
@@ -382,6 +440,7 @@ export class Sections implements SectionsPort {
     const target = e.target as HTMLElement
     const fold = dataOf(target, '[data-fold]')?.fold
     if (fold) { this.toggle(fold, true); return }
+    if (target.closest('.is-pl')) { this.o.acts?.add(); return }
     const head = dataOf(target, '.is-sh')?.sec
     if (head) { this.toggle(`s:${head}`, false); return }
     if (target.closest('.is-lk')) {

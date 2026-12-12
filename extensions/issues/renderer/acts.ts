@@ -12,6 +12,7 @@
 //  - the item resolved by someone else while the person wrote: the line says so and the field keeps the text.
 // Nothing here measures, nothing is on a timer, and a hidden tab only marks the rows it must redo when it shows again.
 import type { PickSpec } from '../../../app/renderer/ext-api.ts'
+import { icon } from '../../../app/renderer/icons.ts'
 import { USER } from '../rules.ts'
 import type { Deliverable, IssueDocument, Question, Yours } from '../schema.ts'
 import type { CloseResult, IssuesClient } from './client.ts'
@@ -124,6 +125,9 @@ export class Acts implements RowActs {
 
   adding(): boolean { return this.fields.has('n:') }
 
+  /** The `+` of the head of what is yours. */
+  add(): void { this.open('n', '') }
+
   tail(section: string): HTMLElement | undefined { return section === 'yours' ? this.fields.get('n:')?.el : undefined }
 
   setVisible(visible: boolean): void {
@@ -170,11 +174,14 @@ export class Acts implements RowActs {
     const want: HTMLElement[] = []
     // The text links: while a field is open they are the field's buttons instead.
     const acts = field || taken ? [] : view.kind === 'question' || view.kind === 'deliverable' ? view.acts : []
-    const sig = acts.map((a) => `${a.id}${a.primary ? '*' : ''}`).join('|') + (busy ? '#' : '')
+    const full = el.dataset.form !== 'light'
+    const sig = acts.map((a) => `${a.id}${a.primary ? '*' : ''}`).join('|') + (busy ? '#' : '') + (full ? '+' : '')
     if (own.linksSig !== sig) {
       own.linksSig = sig
       own.links = acts.map((a) => {
         const b = button(`is-ac${a.primary ? ' pri' : ''}`, a.label)
+        // The full form's buttons carry the glyph of what they do; the light form's are words in the line.
+        if (full) b.insertBefore(icon(a.id === 'return' ? 'arrow-u-up-left' : 'check'), b.childNodes[0] ?? null)
         b.dataset.act = a.id
         tagged(b, 'acts')
         b.disabled = busy

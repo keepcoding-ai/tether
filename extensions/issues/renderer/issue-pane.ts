@@ -132,7 +132,7 @@ export class IssuePane {
     this.anote.hidden = true
     this.anote.setAttribute('role', 'status')
     this.actv.hidden = true
-    this.head.append(titleRow, this.props, this.line, this.anote, this.strip)
+    this.head.append(titleRow, this.line, this.props, this.anote, this.strip)
     this.notice.setAttribute('role', 'status')
     this.miss.setAttribute('role', 'status')
     this.miss.hidden = true
@@ -182,6 +182,8 @@ export class IssuePane {
     // Reabrir, the header note's dismiss and the activity's buttons.
     const click = (e: Event): void => {
       const t = e.target as HTMLElement
+      // The line that says a link's item is not here leaves with the person's next act on the tab.
+      if (!this.miss.hidden && t.closest('[data-act], [data-fa]')) this.miss.hidden = true
       if (t.closest('[data-retry]')) void this.ref?.reload()
       else if (t.closest('.is-dsc')) this.toggleDescription()
       else if (t.closest('[data-reopen]')) void acts.reopen()

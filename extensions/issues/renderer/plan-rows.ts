@@ -5,7 +5,8 @@
 // What is open: milestones open by themselves while they are the current one or blocked; everything else starts closed. What
 // the person opened or closed (a key in the folds) wins over that, and lasts through any change of the plan.
 import { getRenderRange, type IRangeMapQuery } from '../../../app/renderer/vscode-list-view.ts'
-import { PLAN_STATE_NAME, type PlanView } from '../plan-walk.ts'
+import type { PlanView } from '../plan-walk.ts'
+import { STATE_WORD as PLAN_STATE_NAME } from './view-rules.ts'
 import type { PlanState } from '../schema.ts'
 import { planRow } from './view-rules.ts'
 

@@ -9,15 +9,10 @@
 // the row is drawn: a change repaints only the rows that differ. Every pass reads what it needs, writes, then reads once
 // more: the positions of the rows drawn (they correct the guesses, and give the scroll what keeps the row the person is
 // looking at where it was). That last reading is the layout the frame was going to do anyway, done once however many rows changed.
-import checkCircle from '@phosphor-icons/core/assets/regular/check-circle.svg'
-import circleDashed from '@phosphor-icons/core/assets/regular/circle-dashed.svg'
-import pauseCircle from '@phosphor-icons/core/assets/regular/pause-circle.svg'
-import warningCircle from '@phosphor-icons/core/assets/regular/warning-circle.svg'
 import { icon } from '../../../app/renderer/icons.ts'
-import { svgNode } from '../../../app/renderer/svg-node.ts'
 import type { PlanView } from '../plan-walk.ts'
-import type { PlanState } from '../schema.ts'
 import { sameData } from './doc-rules.ts'
+import { STATE_ICON } from './marks.ts'
 import {
   extentKey, isFold, OVERSCAN, piecesOf, planRows, reveal, rowAfter, rowDescription, rowName, spanAt, toggleFold, topsOf, WINDOW_OVER,
   type MilestoneRow, type Piece, type PlanFolds, type PlanList, type PlanRow, type RowSays, type RowSpan, type Space, type TaskRow,
@@ -39,23 +34,6 @@ export interface PlanViewOptions {
   onFolds?(folds: PlanFolds): void
   /** False when born in a tab that is not on show. */
   visible?: boolean
-}
-
-const STATE_ICON: Record<PlanState, () => SVGSVGElement> = {
-  planned: () => own(circleDashed), doing: () => icon('circle-half'), blocked: () => own(warningCircle), done: () => own(checkCircle), parked: () => own(pauseCircle),
-}
-const templates = new Map<string, SVGSVGElement>()
-/** An icon the core's table does not have. */
-function own(source: string): SVGSVGElement {
-  let el = templates.get(source)
-  if (!el) {
-    el = svgNode(source)
-    el.classList.add('ph')
-    el.setAttribute('aria-hidden', 'true')
-    el.setAttribute('focusable', 'false')
-    templates.set(source, el)
-  }
-  return el.cloneNode(true) as SVGSVGElement
 }
 
 function el(tag: string, className: string, ...children: (Node | string)[]): HTMLElement {
