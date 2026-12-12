@@ -44,7 +44,7 @@ describe('events', () => {
     assert.equal(d.listeners.get('board')?.size, 1, 'still one')
   })
 
-  test('two places of one board hear the same change of filter, view, sort, group and fold, with one listener on the pipe', () => {
+  test('two places of one board hear the same change of filter, view, group and fold, with one listener on the pipe', () => {
     const d = new Daemon()
     const c = new BoardsClient(d)
     c.start()
@@ -56,14 +56,14 @@ describe('events', () => {
     const steps: BoardView[] = [
       { ...base, rev: 2, filter: { me: 'q' } },
       { ...base, rev: 3, filter: { me: 'q' }, view: 'list' },
-      { ...base, rev: 4, filter: { me: 'q' }, view: 'list', sort: { sort: 'owner', desc: true } },
-      { ...base, rev: 5, filter: { me: 'q' }, view: 'list', sort: { sort: 'owner', desc: true }, grp: 'agent', fold: ['agent.x'] },
+      { ...base, rev: 4, filter: { me: 'q' }, view: 'list' },
+      { ...base, rev: 5, filter: { me: 'q' }, view: 'list', grp: 'agent', fold: ['agent.x'] },
     ]
     for (const b of steps) d.emit('board', { id: 'b_a', board: b })
     assert.equal(d.listeners.get('board')?.size, 1)
     assert.deepEqual(one.map((b) => b.rev), [2, 3, 4, 5])
     assert.deepEqual(two, one)
-    assert.deepEqual(c.board('b_a')?.sort, { sort: 'owner', desc: true })
+    assert.equal(c.board('b_a')?.grp, 'agent')
     assert.deepEqual(other, [], 'a place of another board hears nothing')
   })
 

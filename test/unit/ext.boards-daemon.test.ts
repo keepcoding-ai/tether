@@ -72,6 +72,7 @@ async function setup(opts: { reads?: { n: number } } = {}) {
     requests: { handle: (name: string, fn: Handler) => { handlers.set(name, fn); return none }, onConnClosed: (l: (conn: number) => void) => { closers.add(l); return none } },
     onStarted: (l: () => void) => { started = l; return none },
     slots: { get: (id: string) => slots.get(id) },
+    verbs: { register: () => none, instructions: () => none },
   } as unknown as TetherDaemon
   const disposables = wire(api, () => Promise.resolve(door), () => NOW)
   started!()
