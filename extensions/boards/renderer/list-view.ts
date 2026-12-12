@@ -6,7 +6,7 @@
 import { icon } from '../../../app/renderer/icons.ts'
 import type { Summary } from '../../issues/schema.ts'
 import {
-  GROUP_LABEL, LIST_FIRST, MORE_STEP, SORT_KEYS, daysStill, foldKey, groupsOf, newestFirst, nextSort, sortItems, tokenOf,
+  GROUP_LABEL, LIST_FIRST, MORE_STEP, SORT_KEYS, daysStill, foldKey, groupsOf, newestFirst, sortItems, tokenOf,
   type Grouping, type SortKey, type SortState, type Token,
 } from '../view-rules.ts'
 import { cardView, type CardView } from './card.ts'
@@ -39,6 +39,8 @@ export interface ListInput {
   items: readonly Summary[]
   now: number
   grouping: Grouping
+  /** The order a header chose (the board's record says it, so every place of the board looks the same way). */
+  sort: SortState | undefined
   /** Fold keys (`<grouping>.<group>`) that are shut. */
   shut: ReadonlySet<string>
 }
@@ -97,7 +99,6 @@ export class ListView {
   private readonly groups = new Map<string, GroupEl>()
   private readonly caps = new Map<string, number>()
   private readonly empty = el('p', 'bd-kz', 'nenhuma agora')
-  private sort: SortState | undefined
   private sortSig = ''
   private groupSig = ''
 
@@ -133,12 +134,6 @@ export class ListView {
     return out
   }
 
-  /** A click on a header. Starts each column over at the first rows (the order changed). */
-  sortBy(k: SortKey): void {
-    this.sort = nextSort(this.sort, k)
-    this.caps.clear()
-  }
-
   /** The grouping changed: the groups start over at the first rows. */
   regrouped(): void { this.caps.clear() }
 
@@ -146,8 +141,8 @@ export class ListView {
   more(group: string): void { this.caps.set(group, (this.caps.get(group) ?? LIST_FIRST) + MORE_STEP) }
 
   paint(inp: ListInput): void {
-    this.paintHeader(inp.grouping)
-    const ordered = this.sort ? sortItems(inp.items, this.sort) : [...inp.items].sort(newestFirst)
+    this.paintHeader(inp.grouping, inp.sort)
+    const ordered = inp.sort ? sortItems(inp.items, inp.sort) : [...inp.items].sort(newestFirst)
     const grouped = inp.grouping === 'none' ? undefined : groupsOf(ordered, inp.grouping, inp.now)
     const list = grouped ?? [{ key: ALL, label: '', items: ordered }]
     setHidden(this.empty, list.some((g) => g.items.length > 0))
@@ -218,21 +213,23 @@ export class ListView {
     return g
   }
 
-  private paintHeader(grouping: Grouping): void {
-    const sig = this.sort ? `${this.sort.sort}${this.sort.desc ? '-' : '+'}` : ''
+  private paintHeader(grouping: Grouping, sort: SortState | undefined): void {
+    const sig = sort ? `${sort.sort}${sort.desc ? '-' : '+'}` : ''
     if (sig !== this.sortSig) {
       this.sortSig = sig
+      this.caps.clear() // the order changed (here or in another place of the board): each column starts at its first rows
       for (const k of SORT_KEYS) {
         const b = this.heads.get(k)
         if (!b) continue
-        const on = this.sort?.sort === k
+        const on = sort?.sort === k
         b.classList.toggle('on', on)
         if (on) b.setAttribute('aria-pressed', 'true'); else b.removeAttribute('aria-pressed')
-        b.replaceChildren(el('span', '', COLUMNS.find((c) => c.key === k)!.label), ...(on ? [icon(this.sort!.desc ? 'caret-up' : 'caret-down')] : []))
+        b.replaceChildren(el('span', '', COLUMNS.find((c) => c.key === k)!.label), ...(on ? [icon(sort!.desc ? 'caret-up' : 'caret-down')] : []))
       }
     }
     if (grouping !== this.groupSig) {
       this.groupSig = grouping
+      this.caps.clear()
       this.groupBtn.replaceChildren(icon('tag'), el('span', '', grouping === 'none' ? 'Agrupar' : `Agrupar: ${GROUP_LABEL[grouping]}`), icon('caret-down'))
       this.groupBtn.title = 'Juntar as linhas em grupos, só para olhar'
     }

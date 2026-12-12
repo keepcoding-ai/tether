@@ -22,7 +22,7 @@ import { boardParams, boardTitle, noticeOf } from './pane-rules.ts'
 import { ListView } from './list-view.ts'
 import { PanelView } from './panel-view.ts'
 import { ViewWatcher } from './visibility.ts'
-import { GROUP_LABEL, MENU_MAX, foldKey, listOf, panelOf, type Grouping, type NumberKey, type SortKey } from '../view-rules.ts'
+import { GROUP_LABEL, MENU_MAX, foldKey, listOf, nextSort, panelOf, type Grouping, type NumberKey, type SortKey, type SortState } from '../view-rules.ts'
 
 /** What the pane needs of the app. */
 export interface BoardHost {
@@ -65,7 +65,8 @@ const VIEWS: readonly { key: BoardViewKind; icon: 'columns' | 'list-bullets' | '
 ]
 
 /** How the board is looked at: the record's, until the person changes it here and the daemon has it (then the record says it). */
-interface Layout { view?: BoardViewKind; grp?: GroupKind; fold?: string[] }
+/** `sort: null` is "back to the board's own order" (absent is "not changed here"). */
+interface Layout { view?: BoardViewKind; grp?: GroupKind; fold?: string[]; sort?: SortState | null }
 
 export interface BoardSnapshot {
   boardId: string
@@ -466,7 +467,12 @@ export class BoardPane {
   private view(): BoardViewKind { return this.lay?.view ?? this.record()?.view ?? 'kanban' }
   private grouping(): Grouping { return this.lay?.grp ?? this.record()?.grp ?? 'none' }
   private shutNow(): ReadonlySet<string> { return this.word.trim() !== '' ? this.passingShut : new Set(this.lay?.fold ?? this.record()?.fold ?? []) }
-  private layKey(): string { const v = this.view(); return v === 'list' ? `${v}|${this.grouping()}|${[...this.shutNow()].join(',')}` : v }
+  private sortNow(): SortState | undefined { return this.lay?.sort !== undefined ? this.lay.sort ?? undefined : this.record()?.sort }
+  private layKey(): string {
+    const v = this.view()
+    const st = this.sortNow()
+    return v === 'list' ? `${v}|${this.grouping()}|${[...this.shutNow()].join(',')}|${st ? `${st.sort}${st.desc ? '-' : '+'}` : ''}` : v
+  }
 
   /** Only the active view is kept: the other two are let go when the way of looking changes (their nodes cost memory, never time). */
   private dropOthers(): void {
@@ -481,7 +487,7 @@ export class BoardPane {
   private paintList(): void {
     if (!this.listV) { this.listV = new ListView(); this.body.append(this.listV.element) }
     this.listV.element.hidden = false
-    this.listV.paint({ items: this.items(), now: this.host.now(), grouping: this.grouping(), shut: this.shutNow() })
+    this.listV.paint({ items: this.items(), now: this.host.now(), grouping: this.grouping(), sort: this.sortNow(), shut: this.shutNow() })
     this.drawnLay = this.layKey()
   }
 
@@ -531,7 +537,7 @@ export class BoardPane {
     const p = this.lay
     if (!p) return
     this.layBusy = true
-    const patch: SetPatch = { ...(p.view ? { view: p.view } : {}), ...(p.grp ? { grp: p.grp } : {}), ...(p.fold ? { fold: p.fold } : {}) }
+    const patch: SetPatch = { ...(p.view ? { view: p.view } : {}), ...(p.grp ? { grp: p.grp } : {}), ...(p.fold ? { fold: p.fold } : {}), ...(p.sort !== undefined ? { sort: p.sort } : {}) }
     this.host.client.set(this.boardId, patch).then((b) => {
       this.layBusy = false
       if (this.layAgain) { this.layAgain = false; this.saveLayout(); return }
@@ -737,7 +743,7 @@ export class BoardPane {
     switch (a.dataset.act) {
       case 'rename': this.beginRename(); break
       case 'view': { const v = a.dataset.v as BoardViewKind | undefined; if (v && v !== this.view()) this.commitLayout({ view: v }); break }
-      case 'sort': if (this.listV && a.dataset.k) { this.listV.sortBy(a.dataset.k as SortKey); this.paintList() } break
+      case 'sort': if (this.listV && a.dataset.k) this.commitLayout({ sort: nextSort(this.sortNow(), a.dataset.k as SortKey) ?? null }); break
       case 'group': this.openGroupMenu(a, e); break
       case 'gfold': if (a.dataset.g !== undefined) this.foldGroup(a.dataset.g); break
       case 'lmore': if (this.listV && a.dataset.g !== undefined) { this.listV.more(a.dataset.g); this.paintList() } break

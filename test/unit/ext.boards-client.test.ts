@@ -44,6 +44,29 @@ describe('events', () => {
     assert.equal(d.listeners.get('board')?.size, 1, 'still one')
   })
 
+  test('two places of one board hear the same change of filter, view, sort, group and fold, with one listener on the pipe', () => {
+    const d = new Daemon()
+    const c = new BoardsClient(d)
+    c.start()
+    const one: BoardView[] = [], two: BoardView[] = [], other: BoardView[] = []
+    c.onBoard('b_a', (b) => { if (b) one.push(b) })
+    c.onBoard('b_a', (b) => { if (b) two.push(b) })
+    c.onBoard('b_z', (b) => { if (b) other.push(b) })
+    const base = rec('b_a', 1)
+    const steps: BoardView[] = [
+      { ...base, rev: 2, filter: { me: 'q' } },
+      { ...base, rev: 3, filter: { me: 'q' }, view: 'list' },
+      { ...base, rev: 4, filter: { me: 'q' }, view: 'list', sort: { sort: 'owner', desc: true } },
+      { ...base, rev: 5, filter: { me: 'q' }, view: 'list', sort: { sort: 'owner', desc: true }, grp: 'agent', fold: ['agent.x'] },
+    ]
+    for (const b of steps) d.emit('board', { id: 'b_a', board: b })
+    assert.equal(d.listeners.get('board')?.size, 1)
+    assert.deepEqual(one.map((b) => b.rev), [2, 3, 4, 5])
+    assert.deepEqual(two, one)
+    assert.deepEqual(c.board('b_a')?.sort, { sort: 'owner', desc: true })
+    assert.deepEqual(other, [], 'a place of another board hears nothing')
+  })
+
   test('a record event replaces the cache, tells the listeners of that board, and an old record is dropped', () => {
     const d = new Daemon()
     const c = new BoardsClient(d)
