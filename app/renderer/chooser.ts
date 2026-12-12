@@ -13,6 +13,8 @@ import type { Profile } from '../../src/daemon/protocol.ts'
 import type { EmptyOrigin } from '../shared/empty.ts'
 import { type Choice, type ChooserItem, type ChooserRow, choiceOf, chooserItems, chooserRows, effectiveFolder, escLayer, filterFolders, itemForDigit, openLabel, rowItems, withDetectedRow } from './chooser-rules.ts'
 import { detectPaste, type Detected } from './chooser-detect.ts'
+import { adjustedLaunch, adjustedName, adjustedProfileInput, commandLineOf, envLeftBehind, isAdjustable } from './chooser-adjust.ts'
+import type { AdjustedChoice } from './chooser-rules.ts'
 import { LEVEL_HINT, LEVEL_LABEL, PLACEMENT_LABEL, TARGETS, targetKey, type Placement, type Target } from './create.ts'
 import { highlightRuns } from './fuzzy.ts'
 import { icon, ICON_NAMES, type IconName } from './icons.ts'
@@ -26,6 +28,7 @@ import { ALL_TYPE, CHOOSER_TYPES, SOON_TEXT, chipOf, detectedChip, detectedItem,
 const ICON_SET = new Set<string>(ICON_NAMES)
 const iconEl = (name: string): SVGSVGElement => icon((ICON_SET.has(name) ? name : 'question') as IconName)
 const PAGE = 8
+const PLACEHOLDER = 'O que abrir aqui?  ou  > ~ @ / # :  (? ajuda)'
 
 export const PLACEMENT_ICON: Record<Placement, IconName> = {
   within: 'tabs', left: 'arrow-line-left', right: 'arrow-line-right', above: 'arrow-line-up', below: 'arrow-line-down',
@@ -94,6 +97,8 @@ export interface ChooserSnapshot extends ChooserState {
   /** The live hint's line, when it shows. */
   teach: string | undefined
   cheatOpen: boolean
+  /** "Abrir com ajuste" in course: the edited line and the "Salvar como perfil novo" choice. */
+  adjust: { itemId: string; text: string; save: boolean; name: string } | undefined
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -157,6 +162,10 @@ export class Chooser {
   private readonly chip: HTMLElement
   private readonly rail: HTMLElement
   private readonly teach: HTMLElement
+  /** "Abrir com ajuste": the profile row whose line the field holds, the text, and "Salvar como perfil novo". */
+  private adjust: { itemId: string; text: string; save: boolean; name: string } | undefined
+  /** The card's "$ …" line, rewritten as the person types. */
+  private adjustRun: HTMLElement | undefined
 
   constructor(host: ChooserHost, opts: ChooserOptions) {
     this.host = host
@@ -172,11 +181,15 @@ export class Chooser {
 
     // ---- top: the type's chip, the search, the cheat sheet, the profiles ----
     this.query = el('input', 'ch-q')
-    this.query.type = 'text'; this.query.placeholder = 'O que abrir aqui?  ou  > ~ @ / # :  (? ajuda)'; this.query.autocomplete = 'off'; this.query.spellcheck = false
+    this.query.type = 'text'; this.query.placeholder = PLACEHOLDER; this.query.autocomplete = 'off'; this.query.spellcheck = false
     this.query.setAttribute('aria-label', 'O que abrir'); this.query.setAttribute('role', 'combobox'); this.query.setAttribute('aria-expanded', 'true')
     this.chip = el('span', 'ch-chip'); this.chip.hidden = true
     this.chip.addEventListener('mousedown', ev => ev.preventDefault())
-    this.chip.addEventListener('click', ev => { if ((ev.target as HTMLElement).closest('button')) { this.applyType('all', 'key'); this.query.focus() } })
+    this.chip.addEventListener('click', ev => {
+      if (!(ev.target as HTMLElement).closest('button')) return
+      if (this.adjust) this.closeAdjust(); else this.applyType('all', 'key')
+      this.query.focus()
+    })
     const cheat = button('ib ch-cheat-btn', 'Atalhos (?)'); cheat.append(iconEl('question'))
     cheat.addEventListener('mousedown', ev => ev.preventDefault())
     cheat.addEventListener('click', () => this.toggleCheat())
@@ -196,12 +209,14 @@ export class Chooser {
     this.list.setAttribute('role', 'listbox'); this.list.setAttribute('aria-label', 'O que abrir')
     // The keyboard stays in the search; a folder list left open (the person was typing a folder) closes, it would cover the items.
     this.list.addEventListener('mousedown', ev => {
-      if (!(ev.target as HTMLElement).closest('button')) ev.preventDefault()
+      if (!(ev.target as HTMLElement).closest('button, input, label')) ev.preventDefault()
       if (this.recentsOpen || document.activeElement === this.folderInput) { this.closeRecents(); this.query.focus(); this.paintFolder() }
     })
     this.list.addEventListener('click', ev => {
       const t = ev.target as HTMLElement
       if (t.closest('.ch-manage')) { this.host.openProfiles(this.host.profiles().length ? undefined : 'new'); return }
+      const ruler = t.closest<HTMLElement>('.ch-adj-btn')
+      if (ruler) { const row = ruler.closest<HTMLElement>('.ch-item'); if (row) { this.state.highlight = row.dataset.id; this.openAdjust() } return }
       const pick = t.closest<HTMLElement>('.ch-cheat-type')
       if (pick) { this.applyType(pick.dataset.scope as ChooserScope, 'click'); this.query.focus(); return }
       const row = t.closest<HTMLElement>('.ch-item')
@@ -295,7 +310,9 @@ export class Chooser {
       })
     }
     const prefixes = el('span', 'lg', ...CHOOSER_TYPES.map(t => kbd(t.prefix)), el('span', 'lt', ' tipo'))
-    const hints = el('div', 'ch-hints', el('span', undefined, kbd('↑'), kbd('↓')), prefixes, el('span', undefined, kbd('1'), '–', kbd('9'), el('span', 'lt', ' seleciona')), el('span', undefined, kbd('?'), el('span', 'lt', ' cola')))
+    const hints = el('div', 'ch-hints', el('span', 'norm', kbd('↑'), kbd('↓')), prefixes, el('span', 'norm', kbd('1'), '–', kbd('9'), el('span', 'lt', ' seleciona')),
+      el('span', 'norm', kbd('Tab'), el('span', 'lt', ' ajusta')), el('span', 'lg', 'colar', el('span', 'lt', ' caminho ou endereço')), el('span', 'norm', kbd('?'), el('span', 'lt', ' cola')),
+      el('span', 'adj', kbd('↵'), el('span', 'lt', ' abre com ajuste')), el('span', 'adj', kbd('Esc'), el('span', 'lt', ' volta')))
     const actions = el('div', 'ch-actions')
     const hasCancel = !(opts.mode === 'pane' && opts.origin === 'layout')
     if (hasCancel) {
@@ -323,6 +340,8 @@ export class Chooser {
 
     // ---- wiring ----
     this.query.addEventListener('input', () => {
+      // Adjusting: the field is the command line, not a search.
+      if (this.adjust) { this.adjust.text = this.query.value; if (this.adjustRun) this.adjustRun.textContent = `$ ${this.adjust.text}`; return }
       this.state.query = this.query.value; this.state.highlight = undefined
       const before = this.type
       this.type = typed(this.type); this.cheatOpen = false
@@ -397,6 +416,7 @@ export class Chooser {
 
   /** The only door to the type: the rail, a prefix, Ctrl+↑/↓, Backspace, the chip's ×, the cheat sheet all come here. */
   private applyType(scope: ChooserScope, how: 'click' | 'key'): void {
+    this.leaveAdjust()
     this.type = setType(scope, how)
     this.cheatOpen = false
     this.state.query = ''
@@ -410,6 +430,17 @@ export class Chooser {
   private paintType(): void {
     const scope = this.type.scope
     for (const b of this.rail.querySelectorAll<HTMLElement>('.ch-rt')) b.setAttribute('aria-selected', String(b.dataset.scope === scope))
+    if (this.adjust) {
+      const name = this.host.profiles().find(p => p.id === this.adjust!.itemId)?.name ?? ''
+      const x = button('ch-chip-x', 'Voltar sem ajustar (Esc)'); x.tabIndex = -1; x.append(iconEl('x'))
+      this.chip.hidden = false
+      this.chip.classList.remove('auto'); this.chip.classList.add('cmd')
+      this.chip.replaceChildren(iconEl('sliders-horizontal'), el('span', 'lb', `${name} · só desta vez`), x)
+      this.chip.title = 'A linha de comando no campo vale só para esta abertura; o perfil continua como está'
+      this.teach.hidden = true
+      return
+    }
+    this.chip.classList.remove('cmd')
     const chip = chipOf(scope)
     this.chip.hidden = !chip
     this.chip.classList.remove('auto')
@@ -433,7 +464,7 @@ export class Chooser {
     const scope = this.type.scope
     const target = d ? scopeOfDetected(d) : undefined
     for (const b of this.rail.querySelectorAll<HTMLElement>('.ch-rt')) b.classList.toggle('det', target !== undefined && b.dataset.scope === target && scope !== target)
-    if (chipOf(scope)) return
+    if (chipOf(scope) || this.adjust) return
     const text = detectedChip(d, scope)
     this.chip.hidden = !text
     this.chip.classList.toggle('auto', !!text)
@@ -444,6 +475,87 @@ export class Chooser {
     this.cheatOpen = !this.cheatOpen
     this.render()
     this.query.focus()
+  }
+
+  // ---------- "Abrir com ajuste" (chooser-adjust.ts) ----------
+
+  /** The highlighted row is a profile whose line can be edited. */
+  private canAdjust(): boolean {
+    const cur = this.highlighted()
+    const p = cur?.kind === 'profile' ? this.host.profiles().find(x => x.id === cur.id) : undefined
+    return !!p && isAdjustable(p) && !this.busy
+  }
+
+  /** The highlighted profile's line goes into the field as an editable chip "só desta vez"; the card shows below. */
+  private openAdjust(): void {
+    const cur = this.highlighted()
+    const p = cur?.kind === 'profile' ? this.host.profiles().find(x => x.id === cur.id) : undefined
+    const line = p ? commandLineOf(p) : undefined
+    if (!cur || !p || line === undefined || this.busy) return
+    this.cheatOpen = false
+    this.closeRecents()
+    this.adjust = { itemId: cur.id, text: line, save: false, name: adjustedName(p) }
+    this.state.highlight = cur.id
+    this.query.value = line
+    this.query.placeholder = 'a linha de comando desta abertura'
+    this.query.setAttribute('aria-label', 'Linha de comando, só desta vez')
+    this.element.classList.add('adjusting')
+    this.paintType()
+    this.render()
+    this.query.focus()
+    this.query.setSelectionRange(line.length, line.length)
+  }
+
+  /** Back from the edit: the search as it was; the profile untouched (nothing was saved). */
+  private closeAdjust(): void {
+    if (!this.adjust) return
+    this.leaveAdjust()
+    this.setError(undefined)
+    this.paintType()
+    this.render()
+    this.query.focus()
+  }
+
+  /** The edit's state off (no paint): the field back to the search. */
+  private leaveAdjust(): void {
+    if (!this.adjust) return
+    this.adjust = undefined
+    this.adjustRun = undefined
+    this.query.value = this.state.query
+    this.query.placeholder = PLACEHOLDER
+    this.query.setAttribute('aria-label', 'O que abrir')
+    this.element.classList.remove('adjusting')
+  }
+
+  /** What Enter opens while adjusting: the edited args for this tab only, or the new profile to save first. */
+  private adjustedChoice(p: Profile): AdjustedChoice | { error: string } {
+    const a = this.adjust!
+    const launch = adjustedLaunch(p, a.text)
+    if ('error' in launch) return launch
+    if (!a.save) return { args: launch.args }
+    const input = adjustedProfileInput(p, a.text, a.name)
+    return 'error' in input ? input : { args: launch.args, save: input }
+  }
+
+  /** The card under the field: the line as it will run, the folder, and "Salvar como perfil novo". */
+  private adjustCard(p: Profile): HTMLElement {
+    const a = this.adjust!
+    this.adjustRun = el('div', 'ch-adj-run', `$ ${a.text}`)
+    const folder = el('div', 'ch-adj-folder', iconEl('folder'), el('span', undefined, 'Pasta: ', el('b', undefined, this.effective().folder || '(escolha no campo Pasta)')))
+    const save = el('input'); save.type = 'checkbox'; save.checked = a.save
+    const name = el('input', 'ch-adj-name'); name.type = 'text'; name.value = a.name; name.spellcheck = false; name.setAttribute('aria-label', 'Nome do perfil novo')
+    const nameRow = el('label', 'ch-adj-namerow', el('span', undefined, 'Nome'), name); nameRow.hidden = !a.save
+    save.addEventListener('change', () => { a.save = save.checked; nameRow.hidden = !a.save; this.paintGo(); if (a.save) { name.focus(); name.select() } })
+    name.addEventListener('input', () => { a.name = name.value })
+    const card = el('div', 'ch-adj-card',
+      el('h5', undefined, iconEl('sliders-horizontal'), 'Esta abertura, com outra linha de comando'),
+      this.adjustRun,
+      el('p', undefined, `só desta vez · o perfil “${p.name}” continua como está`),
+      folder,
+      ...(envLeftBehind(p) ? [el('p', 'ch-adj-warn', iconEl('warning'), el('span', undefined, 'As variáveis de ambiente do perfil não vão nesta abertura; salvando como perfil novo, elas vão junto.'))] : []),
+      el('label', 'ch-adj-save', save, el('span', undefined, 'Salvar como perfil novo e abrir por ele')),
+      nameRow)
+    return card
   }
 
   /** "Deixar vazia": the host keeps the place as an empty tab; nothing is opened. */
@@ -500,6 +612,9 @@ export class Chooser {
     }
     this.list.replaceChildren()
     if (this.cheatOpen) { this.list.append(this.cheatSheet()); this.paintHighlight(); return }
+    const adjusted = this.adjust ? profiles.find(p => p.id === this.adjust!.itemId) : undefined
+    if (this.adjust && !adjusted) this.leaveAdjust()
+    if (adjusted) { this.list.append(this.adjustCard(adjusted)); this.paintHighlight(); return }
     if (soon) {
       this.list.append(el('div', 'ch-empty ch-soon', el('b', undefined, labelOf(scope)), ': ', SOON_TEXT, '.'))
     } else if (this.items.length === 0 && scope !== 'all' && scope !== 'profile' && !query) {
@@ -512,14 +627,16 @@ export class Chooser {
       empty.append(manage)
       this.list.append(empty)
     }
+    const byId = new Map(profiles.map(p => [p.id, p]))
     for (const r of this.rows) {
       if (r.kind === 'sep') { this.list.append(el('div', `ch-sep${r.recent ? ' rec' : ''}`, iconEl(r.icon), r.label)); continue }
-      this.list.append(this.renderItem(r))
+      const p = r.item.kind === 'profile' ? byId.get(r.item.id) : undefined
+      this.list.append(this.renderItem(r, !!p && isAdjustable(p)))
     }
     this.paintHighlight()
   }
 
-  private renderItem(r: Extract<ChooserRow, { kind: 'item' }>): HTMLElement {
+  private renderItem(r: Extract<ChooserRow, { kind: 'item' }>, adjustable = false): HTMLElement {
     const it = r.item
     const row = el('div', `ch-item${it.unsafe ? ' unsafe' : ''}`)
     row.setAttribute('role', 'option'); row.dataset.id = it.id; row.dataset.group = it.group; row.dataset.kind = it.kind
@@ -535,6 +652,7 @@ export class Chooser {
     if (it.detected) row.classList.add('det')
     if (it.badge) { const b = el('span', 'selo badge', it.badge); b.title = it.badge; name.append(b) }
     if (it.tag) { const t = el('span', 'ch-vtag', it.tag); t.title = `Abre em: ${it.tag}`; row.append(t) }
+    if (adjustable) { const b = button('ib ch-adj-btn', 'Abrir com ajuste: a linha de comando no campo, só desta vez (Tab)'); b.tabIndex = -1; b.append(iconEl('sliders-horizontal')); row.append(b) }
     if (r.n !== undefined) { const k = kbd(String(r.n)); k.classList.add('num'); row.append(k) }
     return row
   }
@@ -550,6 +668,7 @@ export class Chooser {
     }
     const keys = el('div', 'ch-cheat-l',
       line([kbd('Enter')], 'abre'),
+      line([kbd('Tab'), ' ou ', kbd('⇧'), kbd('↵')], 'abre com ajuste: a linha de comando fica no campo, só desta vez'),
       ...(this.opts.onKeepEmpty ? [line([kbd('Ctrl'), kbd('↵')], 'deixa a guia vazia')] : []),
       line([kbd('Esc')], 'volta um passo (cola, busca, tipo) e, no fim, cancela'),
       line([kbd('1'), '–', kbd('9')], 'marca a linha'),
@@ -715,8 +834,9 @@ export class Chooser {
     this.goIcon.replaceChildren()
     if (this.busy) this.goIcon.append(el('span', 'spin'))
     else if (cur?.unsafe) this.goIcon.append(iconEl('shield-warning'))
-    this.goVerb.textContent = label.verb
-    this.goName.textContent = label.name
+    const adjusting = !!this.adjust && cur?.id === this.adjust.itemId
+    this.goVerb.textContent = adjusting ? (this.busy ? 'Abrindo…' : this.adjust!.save ? 'Salvar e abrir' : 'Abrir com ajuste') : label.verb
+    this.goName.textContent = adjusting ? '' : label.name
     this.goKbd.hidden = this.busy
     this.go.title = cur ? `${label.verb} ${label.name}` : ''
   }
@@ -847,6 +967,21 @@ export class Chooser {
     if (ev.key === 'Enter' && ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey && this.opts.onKeepEmpty) { ev.preventDefault(); ev.stopPropagation(); this.keepEmpty(); return }
     if (ev.target === this.folderInput) return // its own keys (onFolderKey)
     const target = ev.target as HTMLElement
+    // Adjusting: Enter (or Shift+Enter) opens with the edited line, Esc steps back; every other key is typing.
+    if (this.adjust) {
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); this.cancel(false); return }
+      if (ev.key === 'Enter' && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+        if (target.closest('button') && !target.closest('.go')) return
+        ev.preventDefault(); ev.stopPropagation()
+        void this.open(this.highlighted())
+      }
+      return
+    }
+    // Tab or Shift+Enter on a profile row: its command line in the field, for this opening only.
+    if (target === this.query && !ev.ctrlKey && !ev.altKey && !ev.metaKey && ((ev.key === 'Tab' && !ev.shiftKey) || (ev.key === 'Enter' && ev.shiftKey))) {
+      if (this.canAdjust()) { ev.preventDefault(); ev.stopPropagation(); this.openAdjust(); return }
+      if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); void this.open(this.highlighted()); return }
+    }
     const inSearch = target === this.query || target === this.element || target === this.list
     // The type's keyboard doors: a prefix or "?" in the empty field, Backspace there, Ctrl+↑/↓.
     if (inSearch) {
@@ -887,7 +1022,8 @@ export class Chooser {
 
   /** The Esc ladder (or the Cancelar button, which skips it). */
   private cancel(direct: boolean): void {
-    const layer = direct ? 'cancel' : escLayer({ query: this.state.query, recentsOpen: this.recentsOpen, cheat: this.cheatOpen, typed: this.type.scope !== 'all' })
+    const layer = direct ? 'cancel' : escLayer({ query: this.state.query, recentsOpen: this.recentsOpen, cheat: this.cheatOpen, typed: this.type.scope !== 'all', adjust: !!this.adjust })
+    if (layer === 'close-adjust') { this.closeAdjust(); return }
     if (layer === 'close-cheat') { this.cheatOpen = false; this.render(); return }
     if (layer === 'clear') { this.state.query = ''; this.query.value = ''; this.state.highlight = undefined; this.render(); return }
     if (layer === 'close-recents') { this.closeRecents(); return }
@@ -899,8 +1035,13 @@ export class Chooser {
 
   private async open(item: ChooserItem | undefined): Promise<void> {
     if (!item || this.busy || this.disposed) return
-    const choice = choiceOf(item.id, this.host.profiles())
+    let choice = choiceOf(item.id, this.host.profiles())
     if (!choice) { this.setError('Escolha um perfil.'); return }
+    if (this.adjust && choice.profile && item.id === this.adjust.itemId) {
+      const adjusted = this.adjustedChoice(choice.profile)
+      if ('error' in adjusted) { this.setError(adjusted.error); return }
+      choice = { ...choice, adjusted }
+    }
     const cwd = effectiveFolder(item, this.state.folder, this.state.touched).folder.trim()
     if (choice.kind === 'profile' && !cwd) { this.setError('Informe a pasta.'); return }
     this.setError(undefined)
@@ -917,7 +1058,7 @@ export class Chooser {
 
   snapshot(): ChooserSnapshot {
     const eff = this.effective()
-    return { ...this.snapshotState(), busy: this.busy, error: this.errorText, recentsOpen: this.recentsOpen, shown: this.rows.flatMap(r => (r.kind === 'item' ? [{ id: r.item.id, n: r.n }] : [])), effectiveFolder: eff.folder, fromProfile: eff.fromProfile, focused: this.element.contains(document.activeElement), teach: teachText(this.type), cheatOpen: this.cheatOpen }
+    return { ...this.snapshotState(), busy: this.busy, error: this.errorText, recentsOpen: this.recentsOpen, shown: this.rows.flatMap(r => (r.kind === 'item' ? [{ id: r.item.id, n: r.n }] : [])), effectiveFolder: eff.folder, fromProfile: eff.fromProfile, focused: this.element.contains(document.activeElement), teach: teachText(this.type), cheatOpen: this.cheatOpen, adjust: this.adjust ? { ...this.adjust } : undefined }
   }
 
   dispose(): void {

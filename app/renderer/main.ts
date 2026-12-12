@@ -5351,10 +5351,22 @@ function createBlankDesk(side: 'before' | 'after', relativeTo?: string, opts?: {
  */
 async function resolveChoice(choice: Choice, cwd: string, destination?: ChooserDestination, name?: string, ext?: SlotCreateExt, deskId?: string, grid?: Grid): Promise<ChoiceResolution> {
   if (choice.profile) {
-    const reply = await window.tether.request({ t: 'create', kind: choice.profile.agent, cwd, start: true, profileId: choice.profile.id, ...(name ? { name } : {}), ...(ext ? { ext } : {}), ...gridFields(grid) })
+    // "Abrir com ajuste" (chooser-adjust.ts): saved as a new profile first and opened by it, or launched with the edited args
+    // and no profile (tetherd puts a profile's own args before the slot's, so the edit could not take any away). The
+    // profile picked is never changed.
+    const adjusted = choice.adjusted
+    let profileId: string | undefined = choice.profile.id
+    if (adjusted?.save) {
+      const saved = await window.tether.saveProfile(adjusted.save)
+      if (!saved.ok) return { error: `O perfil novo não foi salvo: ${saved.message}` }
+      await loadProfiles()
+      profileId = saved.profile.id
+    } else if (adjusted) profileId = undefined
+    const launch = profileId !== undefined ? { profileId } : { args: adjusted!.args }
+    const reply = await window.tether.request({ t: 'create', kind: choice.profile.agent, cwd, start: true, ...launch, ...(name ? { name } : {}), ...(ext ? { ext } : {}), ...gridFields(grid) })
     if (reply.t === 'error' || !reply.slot) return { error: reply.t === 'error' ? reply.message : 'o daemon não devolveu o slot' }
-    await noteHabit(deskId, cwd, choice.profile.id)
-    recentProfiles = rememberProfile(recentProfiles, choice.profile.id)
+    await noteHabit(deskId, cwd, profileId)
+    if (profileId !== undefined) recentProfiles = rememberProfile(recentProfiles, profileId)
     notifyCreateItems()
     slots.set(reply.slot.slotId, reply.slot)
     return { options: slotPanelOptions(reply.slot) }
