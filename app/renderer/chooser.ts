@@ -20,6 +20,7 @@ import { LEVELS } from './shortcuts.ts'
 import { UNSAFE_LABEL, UNSAFE_TOOLTIP } from './panel.ts'
 import type { ChooserDestination, ChooserDestinationOption, ChooserDestinations } from './ext-api.ts'
 import { folderSuffix } from '../shared/tether-folder.ts'
+import { ALL_TYPE, CHOOSER_TYPES, SOON_TEXT, chipOf, isSoon, labelOf, scopeItems, setType, teachText, typeKey, typed, type ChooserScope, type TypeState } from './chooser-types.ts'
 
 const ICON_SET = new Set<string>(ICON_NAMES)
 const iconEl = (name: string): SVGSVGElement => icon((ICON_SET.has(name) ? name : 'question') as IconName)
@@ -51,6 +52,8 @@ export interface ChooserState {
   /** The person edited the folder: a profile's own folder no longer replaces it. */
   touched: boolean
   where: Target
+  /** The type chosen on the rail ("Tudo" when absent). */
+  scope?: ChooserScope
 }
 
 export interface ChooserOptions {
@@ -69,6 +72,8 @@ export interface ChooserOptions {
   /** The pick: resolves with an error message to show (the chooser stays), or nothing (the host replaced / added the pane). */
   onOpen(choice: Choice, cwd: string, where: Target | undefined, destination?: ChooserDestination): Promise<string | undefined>
   onCancel(): void
+  /** "Deixar vazia" (Ctrl+Enter): close only the chooser and keep the place as a truly empty tab (the blank view). Absent = no button. */
+  onKeepEmpty?(cwd: string, where: Target | undefined): void
   /** The ⤢: open the same chooser in focus mode with this state (pane mode only). */
   onExpand?(state: ChooserState): void
 }
@@ -83,6 +88,9 @@ export interface ChooserSnapshot extends ChooserState {
   effectiveFolder: string
   fromProfile: boolean
   focused: boolean
+  /** The live hint's line, when it shows. */
+  teach: string | undefined
+  cheatOpen: boolean
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -139,22 +147,40 @@ export class Chooser {
   private readonly destLoading = new Set<string>()
   /** A `fixed` option's folder, once asked. */
   private readonly fixedFolders = new Map<string, string>()
+  /** The type on the rail and its live hint: one state, changed only through applyType (chooser-types.ts setType). */
+  private type: TypeState
+  /** The cheat sheet ("?") takes the list's place while open. */
+  private cheatOpen = false
+  private readonly chip: HTMLElement
+  private readonly rail: HTMLElement
+  private readonly teach: HTMLElement
 
   constructor(host: ChooserHost, opts: ChooserOptions) {
     this.host = host
     this.opts = opts
-    this.state = { query: '', highlight: undefined, folder: opts.folder ?? '', touched: false, where: opts.where?.initial ?? { level: 'pane', placement: 'within' }, ...opts.state }
+    const { scope, ...given } = opts.state ?? {}
+    this.state = { query: '', highlight: undefined, folder: opts.folder ?? '', touched: false, where: opts.where?.initial ?? { level: 'pane', placement: 'within' }, ...given }
+    this.type = setType(scope ?? 'all', 'key')
     const root = el('div', 'ch')
     root.tabIndex = -1
     root.dataset.mode = opts.mode
     root.dataset.origin = opts.origin
     this.element = root
 
-    // ---- top: the search ----
+    // ---- top: the type's chip, the search, the cheat sheet, the profiles ----
     this.query = el('input', 'ch-q')
-    this.query.type = 'text'; this.query.placeholder = 'O que abrir aqui? claude, soul, bash, nota…'; this.query.autocomplete = 'off'; this.query.spellcheck = false
+    this.query.type = 'text'; this.query.placeholder = 'O que abrir aqui?  ou  > ~ @ / # :  (? ajuda)'; this.query.autocomplete = 'off'; this.query.spellcheck = false
     this.query.setAttribute('aria-label', 'O que abrir'); this.query.setAttribute('role', 'combobox'); this.query.setAttribute('aria-expanded', 'true')
-    const top = el('div', 'ch-top', iconEl('magnifying-glass'), this.query)
+    this.chip = el('span', 'ch-chip'); this.chip.hidden = true
+    this.chip.addEventListener('mousedown', ev => ev.preventDefault())
+    this.chip.addEventListener('click', ev => { if ((ev.target as HTMLElement).closest('button')) { this.applyType('all', 'key'); this.query.focus() } })
+    const cheat = button('ib ch-cheat-btn', 'Atalhos (?)'); cheat.append(iconEl('question'))
+    cheat.addEventListener('mousedown', ev => ev.preventDefault())
+    cheat.addEventListener('click', () => this.toggleCheat())
+    // "Gerenciar perfis…" in every size (the in-tab chooser too).
+    const manage = button('ib ch-manage-btn', 'Gerenciar perfis…'); manage.append(iconEl('sliders-horizontal'))
+    manage.addEventListener('click', () => this.host.openProfiles())
+    const top = el('div', 'ch-top', iconEl('magnifying-glass'), this.chip, this.query, cheat, manage)
     if (opts.mode === 'pane' && opts.onExpand) {
       const expand = button('ib ch-expand', 'Modo foco: o mesmo seletor numa janela maior')
       expand.append(iconEl('arrows-out-simple'))
@@ -173,6 +199,8 @@ export class Chooser {
     this.list.addEventListener('click', ev => {
       const t = ev.target as HTMLElement
       if (t.closest('.ch-manage')) { this.host.openProfiles(this.host.profiles().length ? undefined : 'new'); return }
+      const pick = t.closest<HTMLElement>('.ch-cheat-type')
+      if (pick) { this.applyType(pick.dataset.scope as ChooserScope, 'click'); this.query.focus(); return }
       const row = t.closest<HTMLElement>('.ch-item')
       if (!row) return
       this.state.highlight = row.dataset.id
@@ -200,6 +228,28 @@ export class Chooser {
       void this.open(this.highlighted())
     }, true)
     // The selection moves only by a click, the arrows, a digit or the search; the mouse over a row is only a hover (CSS).
+
+    // The type rail: Tudo, then each type with its prefix beside it (wide) or stacked under its icon (narrow, CSS).
+    // Built once; a type change only moves aria-selected. The keyboard stays in the search.
+    this.rail = el('nav', 'ch-rail')
+    this.rail.setAttribute('role', 'tablist'); this.rail.setAttribute('aria-orientation', 'vertical'); this.rail.setAttribute('aria-label', 'Tipos de guia')
+    const railButton = (scope: ChooserScope, label: string, iconName: string, prefix: string): HTMLButtonElement => {
+      const tip = prefix ? `${label} · digite ${prefix}` : `${label} · Backspace tira o tipo`
+      const b = button('ch-rt', tip); b.dataset.scope = scope; b.setAttribute('role', 'tab'); b.tabIndex = -1
+      b.append(iconEl(iconName), el('span', 'lb', label))
+      if (prefix) { const px = el('span', 'px', prefix); px.setAttribute('aria-hidden', 'true'); b.append(px) }
+      return b
+    }
+    this.rail.append(railButton('all', ALL_TYPE.label, ALL_TYPE.icon, ''), el('div', 'ch-rsep'))
+    for (const t of CHOOSER_TYPES) this.rail.append(railButton(t.scope, t.label, t.icon, t.prefix))
+    this.rail.addEventListener('mousedown', ev => ev.preventDefault())
+    this.rail.addEventListener('click', ev => {
+      const b = (ev.target as HTMLElement).closest<HTMLElement>('.ch-rt')
+      if (!b) return
+      this.applyType(b.dataset.scope as ChooserScope, 'click')
+      this.query.focus()
+    })
+    const main = el('div', 'ch-main', this.rail, this.list)
 
     // ---- bottom: folder, where, actions ----
     this.error = el('div', 'ch-err'); this.error.hidden = true; this.error.setAttribute('role', 'alert')
@@ -241,29 +291,41 @@ export class Chooser {
         this.paintWhere()
       })
     }
-    const hints = el('div', 'ch-hints', el('span', undefined, kbd('↑'), kbd('↓')), el('span', undefined, kbd('1'), '–', kbd('9'), ' seleciona'))
-    const actions = el('div', 'ch-actions', hints)
-    if (opts.mode === 'popup') {
-      const manage = button('ch-manage'); manage.append(iconEl('sliders-horizontal'), 'Gerenciar perfis…')
-      manage.addEventListener('click', () => this.host.openProfiles())
-      actions.append(manage)
-    }
-    actions.append(el('span', 'sp'))
-    if (!(opts.mode === 'pane' && opts.origin === 'layout')) {
-      const cancel = button('btn cancel'); cancel.append(el('span', 'lbl', 'Cancelar'), kbd('Esc'))
+    const prefixes = el('span', 'lg', ...CHOOSER_TYPES.map(t => kbd(t.prefix)), el('span', 'lt', ' tipo'))
+    const hints = el('div', 'ch-hints', el('span', undefined, kbd('↑'), kbd('↓')), prefixes, el('span', undefined, kbd('1'), '–', kbd('9'), el('span', 'lt', ' seleciona')), el('span', undefined, kbd('?'), el('span', 'lt', ' cola')))
+    const actions = el('div', 'ch-actions')
+    const hasCancel = !(opts.mode === 'pane' && opts.origin === 'layout')
+    if (hasCancel) {
+      const cancel = button('btn cancel', 'Cancelar: fecha sem abrir nada (Esc)'); cancel.append(iconEl('x'), el('span', 'lbl', 'Cancelar'), kbd('Esc'))
       cancel.addEventListener('click', () => this.cancel(true))
       actions.append(cancel)
+      hints.append(el('span', 'sm', kbd('Esc'), ' cancela'))
     }
+    if (opts.onKeepEmpty) {
+      const keep = button('btn keep', 'Deixar vazia: fecha só o seletor e mantém a guia vazia, para escolher depois (Ctrl+Enter)'); keep.append(iconEl('selection'), el('span', 'lbl', 'Deixar vazia'), kbd('Ctrl+↵'))
+      keep.addEventListener('click', () => this.keepEmpty())
+      actions.append(keep)
+      hints.append(el('span', 'sm', kbd('Ctrl+↵'), ' vazia'))
+    }
+    actions.append(el('span', 'sp'))
     this.goIcon = el('span', 'go-i'); this.goVerb = el('span', 'go-l', 'Abrir'); this.goName = el('span', 'nm'); this.goKbd = kbd('Enter')
     this.go = button('btn primary go'); this.go.append(this.goIcon, this.goVerb, ' ', this.goName, this.goKbd)
     this.go.addEventListener('click', () => { void this.open(this.highlighted()) })
     actions.append(this.go)
-    row.append(actions)
-    const bottom = el('div', 'ch-bottom', this.error, row)
-    root.append(top, this.list, bottom)
+    row.append(actions, hints)
+    // The live hint: one line, only after a type was chosen by a click; typing takes it away.
+    this.teach = el('div', 'ch-teach'); this.teach.hidden = true; this.teach.setAttribute('role', 'status')
+    const bottom = el('div', 'ch-bottom', this.teach, this.error, row)
+    root.append(top, main, bottom)
 
     // ---- wiring ----
-    this.query.addEventListener('input', () => { this.state.query = this.query.value; this.state.highlight = undefined; this.render() })
+    this.query.addEventListener('input', () => {
+      this.state.query = this.query.value; this.state.highlight = undefined
+      const before = this.type
+      this.type = typed(this.type); this.cheatOpen = false
+      if (this.type !== before) this.paintType()
+      this.render()
+    })
     this.folderResize = new ResizeObserver(() => this.showTail())
     this.folderResize.observe(this.folderInput)
     this.folderInput.addEventListener('input', () => { this.state.folder = this.folderInput.value; this.state.touched = true; this.openRecents(this.folderInput.value); this.paintFolderTag(); this.paintSuffix() })
@@ -282,6 +344,7 @@ export class Chooser {
     root.addEventListener('keydown', ev => this.onKey(ev))
 
     this.query.value = this.state.query
+    this.paintType()
     this.render()
     // The pane is placed (its desk is known) a moment after it is made: the habits are asked then.
     setTimeout(() => {
@@ -314,14 +377,63 @@ export class Chooser {
   }
 
   private snapshotState(): ChooserState {
-    return { ...this.state, highlight: this.highlighted()?.id }
+    return { ...this.state, highlight: this.highlighted()?.id, scope: this.type.scope }
   }
 
-  /** Puts a state (from the popup) back: text, highlight, folder, where. */
+  /** Puts a state (from the popup) back: text, highlight, folder, where, type. */
   setState(state: Partial<ChooserState>): void {
-    Object.assign(this.state, state)
+    const { scope, ...rest } = state
+    Object.assign(this.state, rest)
+    if (scope !== undefined) this.type = setType(scope, 'key')
     this.query.value = this.state.query
+    this.paintType()
     this.render()
+  }
+
+  // ---------- the type ----------
+
+  /** The only door to the type: the rail, a prefix, Ctrl+↑/↓, Backspace, the chip's ×, the cheat sheet all come here. */
+  private applyType(scope: ChooserScope, how: 'click' | 'key'): void {
+    this.type = setType(scope, how)
+    this.cheatOpen = false
+    this.state.query = ''
+    this.query.value = ''
+    this.state.highlight = undefined
+    this.paintType()
+    this.render()
+  }
+
+  /** The rail's selection, the chip in the field and the live hint. */
+  private paintType(): void {
+    const scope = this.type.scope
+    for (const b of this.rail.querySelectorAll<HTMLElement>('.ch-rt')) b.setAttribute('aria-selected', String(b.dataset.scope === scope))
+    const chip = chipOf(scope)
+    this.chip.hidden = !chip
+    this.element.classList.toggle('typed', !!chip)
+    if (chip) {
+      const x = button('ch-chip-x', 'Tirar o tipo (Backspace)'); x.tabIndex = -1; x.append(iconEl('x'))
+      this.chip.replaceChildren(el('span', 'gl', chip.prefix), el('span', 'lb', chip.label), x)
+      this.chip.title = `${chip.label} · prefixo ${chip.prefix}`
+    }
+    const text = teachText(this.type)
+    this.teach.hidden = !text
+    if (text) {
+      const t = this.type.teach ? CHOOSER_TYPES.find(c => c.scope === this.type.teach) : undefined
+      this.teach.replaceChildren(iconEl('info'), el('span', undefined, 'Sem o mouse: digite ', kbd(t?.prefix ?? ''), ' no campo vazio e chega em ', el('b', undefined, labelOf(this.type.teach!)), '.'))
+      this.teach.title = text
+    } else this.teach.replaceChildren()
+  }
+
+  private toggleCheat(): void {
+    this.cheatOpen = !this.cheatOpen
+    this.render()
+    this.query.focus()
+  }
+
+  /** "Deixar vazia": the host keeps the place as an empty tab; nothing is opened. */
+  private keepEmpty(): void {
+    if (!this.opts.onKeepEmpty || this.busy || this.disposed) return
+    this.opts.onKeepEmpty(effectiveFolder(undefined, this.state.folder, this.state.touched).folder.trim(),this.opts.where ? this.state.where : undefined)
   }
 
   focus(): void {
@@ -350,10 +462,14 @@ export class Chooser {
   /** The whole list (the query or the profiles changed). */
   render(): void {
     const profiles = this.host.profiles()
-    const all = chooserItems(profiles, { empty: !!this.opts.offerEmpty })
+    const scope = this.type.scope
+    const soon = isSoon(scope)
+    // A type nothing opens yet lists no items ("em breve"); the next steps give it its own items through the same scope.
+    const all = soon ? [] : scopeItems(chooserItems(profiles, { empty: !!this.opts.offerEmpty }), scope)
     const recentIds = this.habits ? mergeProfiles(this.habits) : this.host.recentProfiles()
     this.rows = chooserRows(all, this.state.query, recentIds)
     this.items = rowItems(this.rows)
+    this.list.dataset.scope = scope
     if (!this.state.highlight && !this.state.query) {
       // The initial highlight: the last used (first row) when there is history, else the Claude default.
       const recent = this.habits ? suggestProfile({ habits: this.habits, profiles }) : this.host.recentProfiles()[0]
@@ -361,7 +477,10 @@ export class Chooser {
       this.autoPick = this.state.highlight
     }
     this.list.replaceChildren()
-    if (this.items.length === 0) {
+    if (this.cheatOpen) { this.list.append(this.cheatSheet()); this.paintHighlight(); return }
+    if (soon) {
+      this.list.append(el('div', 'ch-empty ch-soon', el('b', undefined, labelOf(scope)), ': ', SOON_TEXT, '.'))
+    } else if (this.items.length === 0) {
       const empty = el('div', 'ch-empty')
       if (profiles.length) empty.append('Nada com “', el('b', undefined, this.state.query), '”. Tente ', el('i', undefined, 'claude'), ', ', el('i', undefined, 'soul'), ', ', el('i', undefined, 'bash'), ', ', el('i', undefined, 'nota'), '…', el('br'))
       else empty.append('Nenhum perfil cadastrado: só as notas por enquanto.', el('br'))
@@ -391,6 +510,29 @@ export class Chooser {
     if (it.unsafe) { const u = el('span', 'ch-unsafe', iconEl('shield-warning'), UNSAFE_LABEL); u.title = UNSAFE_TOOLTIP; row.append(u) }
     if (r.n !== undefined) { const k = kbd(String(r.n)); k.classList.add('num'); row.append(k) }
     return row
+  }
+
+  /** The cheat sheet ("?"): the types with their prefixes (a click picks one) and the keys. Only keys that work today. */
+  private cheatSheet(): HTMLElement {
+    const line = (keys: (Node | string)[], text: string): HTMLElement => el('div', 'ch-cheat-k', el('span', 'kk', ...keys), el('span', undefined, text))
+    const types = el('div', 'ch-cheat-g')
+    for (const t of CHOOSER_TYPES) {
+      const b = button('ch-cheat-type'); b.dataset.scope = t.scope
+      b.append(kbd(t.prefix), iconEl(t.icon), el('span', undefined, t.label))
+      types.append(b)
+    }
+    const keys = el('div', 'ch-cheat-l',
+      line([kbd('Enter')], 'abre'),
+      ...(this.opts.onKeepEmpty ? [line([kbd('Ctrl'), kbd('↵')], 'deixa a guia vazia')] : []),
+      line([kbd('Esc')], 'volta um passo (cola, busca, tipo) e, no fim, cancela'),
+      line([kbd('1'), '–', kbd('9')], 'marca a linha'),
+      line([kbd('Ctrl'), kbd('↑'), kbd('↓')], 'troca o tipo'),
+      line([kbd('⌫')], 'no campo vazio, tira o tipo'),
+    )
+    return el('div', 'ch-cheat',
+      el('div', 'ch-cheat-h', el('b', undefined, 'A cola'), el('span', undefined, '? ou Esc fecha')),
+      el('p', 'ch-cheat-t', 'Tipo: digite o prefixo no campo vazio, ou clique na barra. É a mesma escolha, dos dois lados.'),
+      types, keys)
   }
 
   /** The highlight moved: classes, the folder, the button; the list is not rebuilt. */
@@ -673,10 +815,21 @@ export class Chooser {
   }
 
   private onKey(ev: KeyboardEvent): void {
+    // "Deixar vazia" answers anywhere in the chooser, the folder field included.
+    if (ev.key === 'Enter' && ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey && this.opts.onKeepEmpty) { ev.preventDefault(); ev.stopPropagation(); this.keepEmpty(); return }
     if (ev.target === this.folderInput) return // its own keys (onFolderKey)
-    if (ev.ctrlKey || ev.metaKey || ev.altKey) return // the app's chords
     const target = ev.target as HTMLElement
     const inSearch = target === this.query || target === this.element || target === this.list
+    // The type's keyboard doors: a prefix or "?" in the empty field, Backspace there, Ctrl+↑/↓.
+    if (inSearch) {
+      const t = typeKey(this.type, ev, this.query.value === '')
+      if (t) {
+        ev.preventDefault(); ev.stopPropagation()
+        if ('cheat' in t) this.toggleCheat(); else this.applyType(t.set, 'key')
+        return
+      }
+    }
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return // the app's chords
     if (target.closest('.ch-dest-chips') && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) { ev.preventDefault(); ev.stopPropagation(); this.moveDest(ev.key === 'ArrowLeft' ? -1 : 1); return }
     switch (ev.key) {
       case 'ArrowDown': ev.preventDefault(); ev.stopPropagation(); this.move(1); return
@@ -706,9 +859,11 @@ export class Chooser {
 
   /** The Esc ladder (or the Cancelar button, which skips it). */
   private cancel(direct: boolean): void {
-    const layer = direct ? 'cancel' : escLayer({ query: this.state.query, recentsOpen: this.recentsOpen })
+    const layer = direct ? 'cancel' : escLayer({ query: this.state.query, recentsOpen: this.recentsOpen, cheat: this.cheatOpen, typed: this.type.scope !== 'all' })
+    if (layer === 'close-cheat') { this.cheatOpen = false; this.render(); return }
     if (layer === 'clear') { this.state.query = ''; this.query.value = ''; this.state.highlight = undefined; this.render(); return }
     if (layer === 'close-recents') { this.closeRecents(); return }
+    if (layer === 'clear-type') { this.applyType('all', 'key'); return }
     this.opts.onCancel()
   }
 
@@ -734,7 +889,7 @@ export class Chooser {
 
   snapshot(): ChooserSnapshot {
     const eff = this.effective()
-    return { ...this.snapshotState(), busy: this.busy, error: this.errorText, recentsOpen: this.recentsOpen, shown: this.rows.flatMap(r => (r.kind === 'item' ? [{ id: r.item.id, n: r.n }] : [])), effectiveFolder: eff.folder, fromProfile: eff.fromProfile, focused: this.element.contains(document.activeElement) }
+    return { ...this.snapshotState(), busy: this.busy, error: this.errorText, recentsOpen: this.recentsOpen, shown: this.rows.flatMap(r => (r.kind === 'item' ? [{ id: r.item.id, n: r.n }] : [])), effectiveFolder: eff.folder, fromProfile: eff.fromProfile, focused: this.element.contains(document.activeElement), teach: teachText(this.type), cheatOpen: this.cheatOpen }
   }
 
   dispose(): void {

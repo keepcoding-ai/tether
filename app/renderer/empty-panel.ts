@@ -28,8 +28,8 @@ export interface EmptyHost extends ChooserHost {
   suggestFolder?(panel: EmptyPanel): string | undefined
   /** The desk the pane lives in, whose habits suggest its folder and profile (undefined in the drawer or a pad). */
   deskOf?(panel: EmptyPanel): string | undefined
-  /** The pane left the blank state (its action was used): persist it with the layout. */
-  onUnblank(panel: EmptyPanel): void
+  /** The pane entered or left the blank state ("Deixar vazia", or its action was used): persist it with the layout. */
+  onBlankChange(panel: EmptyPanel): void
   /** The pane's suggested folder changed (the person typed one): persist it with the layout. */
   onCwdChange(panel: EmptyPanel): void
 }
@@ -88,7 +88,7 @@ export class EmptyPanel implements IContentRenderer {
     this.blankView = undefined
     this.folder = this.host.suggestFolder?.(this) ?? this.folder
     this.mount({ folder: this.folder })
-    this.host.onUnblank(this)
+    this.host.onBlankChange(this)
     requestAnimationFrame(() => this.focus())
   }
 
@@ -101,11 +101,30 @@ export class EmptyPanel implements IContentRenderer {
       state,
       onOpen: (choice, cwd, _where, destination) => this.host.fill(this, choice, cwd, destination),
       onCancel: () => this.host.cancel(this, this.origin),
+      onKeepEmpty: () => this.keepEmpty(),
       onExpand: s => this.host.expand(this, s),
     })
     this.element.append(this.chooser.element)
     // The folder typed here is the pane's state: it goes to the layout file.
     this.chooser.element.querySelector<HTMLInputElement>('.ch-path-input')?.addEventListener('change', () => this.host.onCwdChange(this))
+  }
+
+  /**
+   * "Deixar vazia": the chooser leaves and the blank view takes its place, a truly empty tab (Cancelar instead closes a "+"
+   * pane). The pane was kept on purpose, so it is laid out from now on: Esc in the blank view only gives the keyboard back.
+   */
+  keepEmpty(): void {
+    if (this.blank || this.disposed) return
+    this.folder = this.cwd
+    this.chooser?.dispose()
+    this.chooser = undefined
+    this.blank = true
+    this.origin = 'layout'
+    this.element.dataset.blank = 'true'
+    this.element.dataset.origin = this.origin
+    this.mountBlank()
+    this.host.onBlankChange(this)
+    requestAnimationFrame(() => this.focus())
   }
 
   /** The folder the chooser holds now (what the layout keeps). */
@@ -130,7 +149,7 @@ export class EmptyPanel implements IContentRenderer {
 
   snapshot(): EmptySnapshot {
     const s = this.chooser?.snapshot()
-    return { ...(s ?? { query: '', highlight: undefined, folder: '', touched: false, where: { level: 'pane', placement: 'within' }, busy: false, error: undefined, recentsOpen: false, shown: [], effectiveFolder: '', fromProfile: false, focused: false }), id: this.id, cwd: this.cwd, origin: this.origin, blank: this.blank }
+    return { ...(s ?? { query: '', highlight: undefined, folder: '', touched: false, where: { level: 'pane', placement: 'within' }, busy: false, error: undefined, recentsOpen: false, shown: [], effectiveFolder: '', fromProfile: false, focused: false, teach: undefined, cheatOpen: false }), id: this.id, cwd: this.cwd, origin: this.origin, blank: this.blank }
   }
 
   dispose(): void {

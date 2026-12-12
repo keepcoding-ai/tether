@@ -117,6 +117,7 @@ import linkIcon from '@phosphor-icons/core/assets/regular/link.svg'
 import linkBreak from '@phosphor-icons/core/assets/regular/link-break.svg'
 import palette from '@phosphor-icons/core/assets/regular/palette.svg'
 import cards from '@phosphor-icons/core/assets/regular/cards.svg'
+import selection from '@phosphor-icons/core/assets/regular/selection.svg'
 import lightning from '@phosphor-icons/core/assets/regular/lightning.svg'
 import sun from '@phosphor-icons/core/assets/regular/sun.svg'
 import moon from '@phosphor-icons/core/assets/regular/moon.svg'
@@ -279,6 +280,7 @@ const SVG = {
   palette,
   'text-aa': textAa,
   cards,
+  selection,
   lightning,
   sun,
   moon,

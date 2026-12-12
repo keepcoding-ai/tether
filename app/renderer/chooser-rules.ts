@@ -250,10 +250,15 @@ export function openLabel(item: ChooserItem | undefined, busy = false): { verb: 
   return { verb, name: busy ? `${name}…` : name }
 }
 
-/** The Esc ladder: text in the search clears it; an open folder list closes; else the chooser cancels (what that means is the host's: the origin). */
-export function escLayer(state: { query: string; recentsOpen: boolean }): 'clear' | 'close-recents' | 'cancel' {
+/**
+ * The Esc ladder: the cheat sheet closes; text in the search clears it; an open folder list closes; a chosen type goes
+ * back to Tudo; else the chooser cancels (what that means is the host's: the origin).
+ */
+export function escLayer(state: { query: string; recentsOpen: boolean; cheat?: boolean; typed?: boolean }): 'close-cheat' | 'clear' | 'close-recents' | 'clear-type' | 'cancel' {
+  if (state.cheat) return 'close-cheat'
   if (state.query) return 'clear'
   if (state.recentsOpen) return 'close-recents'
+  if (state.typed) return 'clear-type'
   return 'cancel'
 }
 

@@ -5473,14 +5473,14 @@ const emptyHost: EmptyHost = {
   },
   expand: (panel, state) => { void openNewDialog({ context: { panel, state } }) },
   suggestFolder: panel => { const pad = framePadOf(panel.id); return pad ? padTargetCwd(pad) : undefined },
-  onUnblank: panel => {
-    findPanel(panel.id)?.api.updateParameters(withEmpty(panel.cwd || undefined, panel.origin))
+  onBlankChange: panel => {
+    findPanel(panel.id)?.api.updateParameters(withEmpty(panel.cwd || undefined, panel.origin, panel.blank))
     scheduleSave()
   },
   onCwdChange: panel => {
     const p = findPanel(panel.id)
     if (!p) return
-    p.api.updateParameters(withEmpty(panel.cwd || undefined, panel.origin))
+    p.api.updateParameters(withEmpty(panel.cwd || undefined, panel.origin, panel.blank))
     scheduleSave()
   },
 }
@@ -5904,11 +5904,25 @@ async function openNewDialog(opts: NewPanelOptions = {}): Promise<void> {
       if (r.after) { await r.after(); focusPane(added.id) }
       return undefined
     },
+    // "Deixar vazia": from a pane's ⤢, that pane becomes a truly empty tab; contextless, a blank pane is added where "Onde" says.
+    onKeepEmpty: (cwd, where) => {
+      closeNewDialog()
+      if (ctx) {
+        if (!findPanel(ctx.panel.id)) return
+        findPanel(ctx.panel.id)?.api.setActive()
+        ctx.panel.keepEmpty()
+        return
+      }
+      const stillThere = reference && findPanel(reference) ? reference : undefined
+      const added = addPaneOptions(emptyPanelOptions(cwd || undefined, 'layout', true), stillThere ? where : undefined, stillThere)
+      scheduleSave()
+      requestAnimationFrame(() => focusPane(added.id))
+    },
     onCancel: () => {
       const state = popupChooser?.snapshot()
       closeNewDialog()
       // Back to the pane's own chooser, where it was.
-      if (ctx && state && findPanel(ctx.panel.id)) { ctx.panel.setState({ query: state.query, highlight: state.highlight, folder: state.folder, touched: state.touched }); findPanel(ctx.panel.id)?.api.setActive(); ctx.panel.focus() }
+      if (ctx && state && findPanel(ctx.panel.id)) { ctx.panel.setState({ query: state.query, highlight: state.highlight, folder: state.folder, touched: state.touched, scope: state.scope ?? 'all' }); findPanel(ctx.panel.id)?.api.setActive(); ctx.panel.focus() }
     },
   })
   popupChooser = chooser
