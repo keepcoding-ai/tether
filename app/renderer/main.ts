@@ -105,6 +105,7 @@ import { copyPaneId, padOwnerDesk, planPadLink, planPaneLink, signsQuietLink } f
 import { buildFrameTree, closeFrames, hasContent, panesOf, pruneMeta, readFrameMeta, savedFramePanes, type FrameSnapshot, type SavedFramePane, type FrameSource, type PanelFrameMeta, type PanelFrameTree } from './panel-frames.ts'
 import { detailsLabel, detailsOpen, withDetails } from './pane-details.ts'
 import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
+import { createConnectionGate } from './connection-gate.ts'
 import { remeasureTabStrips, TabStripActions } from './tab-strip.ts'
 import { HEADER_PEEK_OPTIONS, headerPeekOffered, menuPeekRun } from './peek-header-rules.ts'
 import { liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
@@ -3788,6 +3789,9 @@ async function discardPendingSave(): Promise<void> {
 
 // ---------- connection ----------
 
+/** The "Sem conexão" card shows only after the failure lasted (boot 4 s, a drop 2 s); see connection-gate.ts. */
+const connectionGate = createConnectionGate(visible => { $('overlay').hidden = !visible })
+
 async function onConnection(state: ConnectionState): Promise<void> {
   connection = state
   const conn = $('conn')
@@ -3796,13 +3800,13 @@ async function onConnection(state: ConnectionState): Promise<void> {
     conn.replaceChildren(icon('plugs'))
     conn.className = 'ib conn off'
     $('overlay-msg').textContent = `${state.error} (${state.pipe})`
-    $('overlay').hidden = false
+    connectionGate.update(false)
     return
   }
+  connectionGate.update(true)
   conn.replaceChildren(icon('plugs-connected'))
   conn.className = 'ib conn on'
   quickMenu?.onReconnect() // the daemon may be a newer one: probe the summary again on the next click
-  $('overlay').hidden = true
   startErrors.clear()
   void syncHabits()
   void procsStore.refresh(layoutRestored)
