@@ -469,7 +469,7 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     let m = await members('obra')
     assert.ok((m.members as Json[]).some((x) => x.id === panes.alfa!.slotId), 'the owner of the issue joined the channel')
     assert.equal(m.owner.id, panes.beta!.slotId, "the channel's owner did not change")
-    await until(async () => (await bodies('obra')).some((b) => /^issue#6 «Com canal» ligada a este canal por /.test(b)), 30_000, 'the tether line of the link in the common channel')
+    await until(async () => (await bodies('obra')).some((b) => /^issue#6 ligada a este canal por /.test(b)), 30_000, 'the tether line of the link in the common channel')
     assert.deepEqual((await listOf({ channel: 'obra' })).issues.map((r: Json) => r.number), [6], 'list filters by the room')
     assert.match((await agent('alfa', 'read', { issue: 6 })).summary.title, /Com canal/)
     const read = await cli('alfa', 'read', { issue: 6 })
@@ -487,9 +487,9 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     m = await members(deskId)
     assert.ok((m.members as Json[]).some((x) => x.id === panes.alfa!.slotId), 'the owner joined the desk channel by its own join')
     assert.equal(m.owner.id, panes.beta!.slotId, "the desk channel's owner did not change")
-    await until(async () => (await bodies(deskId)).some((b) => /^issue#6 «Com canal» ligada a este canal por /.test(b)), 30_000, 'the tether line in the desk channel')
+    await until(async () => (await bodies(deskId)).some((b) => /^issue#6 ligada a este canal por /.test(b)), 30_000, 'the tether line in the desk channel')
     await until(async () => (await bodies('obra')).some((b) => b === 'issue#6 saiu deste canal'), 30_000, 'the line of leaving in the channel left')
-    await waitUntil(() => notices('alfa').slice(before).some((n) => /issue#6 «Com canal» ligada a este canal/.test(n)), 30_000, `the owner is told of the link (notices: ${JSON.stringify(notices('alfa').slice(before))})`)
+    await waitUntil(() => notices('alfa').slice(before).some((n) => /issue#6 ligada a este canal/.test(n)), 30_000, `the owner is told of the link (notices: ${JSON.stringify(notices('alfa').slice(before))})`)
     assert.equal((await listOf({ channel: 'obra' })).total, 0)
 
     // Unlink: one line in the channel left, the issue keeps no channel.

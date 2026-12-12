@@ -196,7 +196,7 @@ async function tieChannel(ctx: IssuesCtx, by: Who, s: Summary, channelId: string
     const joined = await ownerJoins(ctx, channels, s, channelId)
     const owner = agentOwnerOf(s)
     const to = joined && owner !== undefined && owner !== by.id ? owner : undefined
-    const body = `issue#${s.number} «${cut(s.title, 80)}» ligada a este canal por ${by.name} → issues_read ${JSON.stringify({ issue: `issue#${s.number}` })}`
+    const body = `issue#${s.number} ligada a este canal por ${by.name}. Leia com issues_read.`
     const said = await channels.system.say(channelId, { body, ...(to === undefined ? {} : { to }), by: by.id })
     // An owner that cannot hear now (muted, deaf): the line stays in the record.
     if (!said.ok && to !== undefined) await channels.system.say(channelId, { body, by: by.id })

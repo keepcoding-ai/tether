@@ -104,7 +104,7 @@ O tether avisa você, num aviso curto com o número da issue, o item, quem fez e
 
 ## 5. A issue e o canal
 
-Uma issue pode estar ligada a um canal (um por vez; um canal pode ter várias). Pedido feito num canal ("abre a issue pra isso") cria a issue já ligada a ele: passe a sala da conversa em `channel`. "Traga a issue x pra cá" liga (ou troca) com `issues_channel {"issue": 12, "channel": "obra"}`; "tira essa issue do canal" desliga com `"channel": ""`. O dono entra no canal sozinho, e o canal ganha uma linha do tether que nomeia a issue. `issues_list` filtra por `channel`; `issues_read` diz em que canal ela está.
+Uma issue pode estar ligada a um canal (um por vez; um canal pode ter várias). Pedido feito num canal ("abre a issue pra isso") cria a issue já ligada a ele: passe a sala da conversa em `channel`. "Traga a issue x pra cá" liga (ou troca) com `issues_channel {"issue": 12, "channel": "obra"}`; "tira essa issue do canal" desliga com `"channel": ""`. O dono entra no canal sozinho, e o canal ganha uma linha do tether com `issue#N` (vira o chip com o título vivo) e o aviso para ler com `issues_read`. `issues_list` filtra por `channel`; `issues_read` diz em que canal ela está.
 
 ## Erros comuns
 

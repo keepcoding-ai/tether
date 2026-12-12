@@ -233,7 +233,7 @@ describe('the issue and the channel', () => {
     assert.equal(own.summary.channel, 'c_obra')
     assert.deepEqual(fc.joins, ['a1@c_obra'])
     assert.equal(fc.said.length, 1)
-    assert.match(fc.said[0]!.body, /^issue#1 «Deploy» ligada a este canal por ana/)
+    assert.match(fc.said[0]!.body, /^issue#1 ligada a este canal por ana\. Leia com issues_read\.$/)
     assert.equal(fc.said[0]!.to, undefined, 'the owner did it itself: no delivery')
 
     await ops.createIssue(ctx, GUGA, { title: 'Outra', owner: 'bia', channel: 'c_mesa' })
