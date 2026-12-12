@@ -133,10 +133,11 @@ test('boards places: one board in a tab and in a pad stays in step (filter, view
     await page.waitForFunction(([x, i, want]) => JSON.stringify(window.__tether.ext.boards.boardPlaces(x).find((p: any) => p.paneId === i).listRows['']) === want, [bid, TABID, JSON.stringify([...byTitle].reverse())] as const, { timeout: 15_000 })
     assert.equal(await rowsOf(PADID), padOwn, 'still the other place\'s own order')
     await page.locator(PAD).first().locator('[data-act="group"]').click()
-    await page.locator('#ctx-menu li[data-row-id="boards.group.tidy"]').click()
-    await page.waitForFunction(([x]) => (window.__tether.ext.boards.boardPlaces(x) as any[]).every(p => Object.keys(p.listRows).length > 1), [bid] as const, { timeout: 15_000 })
+    // The tidy-up is a passing view now (slice Q5 step c), no longer a kept grouping: the kept ones are agent and tag.
+    await page.locator('#ctx-menu li[data-row-id="boards.group.agent"]').click()
+    for (const end = Date.now() + 15_000; (await ask<any>(page, 'boards', 'read', { id: bid })).board.grp !== 'agent'; await sleep(60)) if (Date.now() > end) throw new Error('the grouping was not kept')
     const rec = (await ask<any>(page, 'boards', 'read', { id: bid })).board
-    assert.deepEqual([rec.view, rec.grp, rec.sort], ['list', 'tidy', undefined])
+    assert.deepEqual([rec.view, rec.grp, rec.sort], ['list', 'agent', undefined])
     await page.locator(TAB).first().locator('[data-act="view"][data-v="kanban"]').click()
     await page.waitForFunction(([x]) => (window.__tether.ext.boards.boardPlaces(x) as any[]).every(p => p.view === 'kanban'), [bid] as const, { timeout: 15_000 })
 
