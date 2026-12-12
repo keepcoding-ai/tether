@@ -558,6 +558,33 @@ describe('light form', () => {
   })
 })
 
+describe('light form: why and detail above the open field', () => {
+  test('opening the answer field shows both above it; closed, the row has neither extra node; the row stays within 12 nodes', async () => {
+    const scene = new Scene('a\nb')
+    scene.act((d, s) => askQuestion(d, { question: 'Qual planta?', detail: 'a de 2024 ou a nova', options: ['a nova'] }, s))
+    scene.items = { ...scene.items, questions: scene.items.questions.map((q) => ({ ...q, why: 'a planta nova muda os vãos' })) }
+    const r = await setupActs(scene)
+    assert.equal(r.pane.snapshot().light, true)
+    const q = qid(scene, 0)
+    const closed = nodes(r.row(q))
+    assert.equal(r.row(q).querySelector('.is-fx'), null, 'closed: nothing above a field that does not exist')
+    assert.equal(r.row(q).querySelector('.is-p')?.textContent === 'a de 2024 ou a nova', false, 'the detail is not in the closed light row')
+    act(r.row(q), 'resolve').fire('click')
+    const ctx = r.field(q)!.querySelector('.is-fx')
+    assert.ok(ctx, 'the field carries the context')
+    assert.deepEqual(ctx!.querySelectorAll('.is-fxp').map((p) => p.textContent), ['a planta nova muda os vãos', 'a de 2024 ou a nova'])
+    assert.ok(closed <= 12, `${closed} nodes while closed`)
+  })
+
+  test('a question with neither why nor detail has no context block', async () => {
+    const scene = new Scene('a\nb')
+    scene.act((d, s) => askQuestion(d, { question: 'Quantos andares?' }, s))
+    const r = await setupActs(scene)
+    act(r.row(qid(scene)), 'resolve').fire('click')
+    assert.equal(r.field(qid(scene))!.querySelector('.is-fx'), null)
+  })
+})
+
 describe('the description reader failing', () => {
   test('says the cause in the description area and the next opening asks again', async () => {
     const scene = busyScene()
