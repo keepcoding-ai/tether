@@ -2,6 +2,7 @@
 // the screen can share one source of truth. Nothing in the data holds an absolute path (the later sync needs that).
 import type { ChecklistCount } from './checklist-rules.ts'
 import type { CodeRef } from './code-rules.ts'
+import type { Scalar } from '../../app/shared/records/frontmatter.ts'
 
 export const USER = 'user'
 /** Who acted: the person (`'user'`) or an agent's slotId. */
@@ -23,8 +24,7 @@ export const isStatus = (v: unknown): v is Status => typeof v === 'string' && (S
 /** The position of a status among the columns. */
 export const statusOrder = (s: Status): number => STATUSES.indexOf(s)
 
-/** The value types the front matter can carry for a key the model does not know. */
-export type Scalar = string | string[]
+export type { Scalar }
 
 export interface Effort {
   id: string
