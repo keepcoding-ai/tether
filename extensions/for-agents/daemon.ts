@@ -16,6 +16,7 @@ import { registerDenyOnScreen } from './daemon/deny-on-screen.ts'
 import { registerNotices } from './daemon/notices.ts'
 import { registerVerbs } from './daemon/verbs.ts'
 import { registerWatch } from './daemon/watch.ts'
+import { WithYou, registerWithYou } from './daemon/with-you.ts'
 
 export { manifest } from './manifest.ts'
 /** The same pure rules the renderer draws from. */
@@ -26,6 +27,8 @@ export interface ForAgentsDaemon {
   store: OwnershipStore
   reconciler: Reconciler
   gate: WriteGate
+  /** The pane that stays with the person: the quiet periods, the nudge and the owners' requests (daemon/with-you.ts). */
+  withYou: WithYou
   /** Resolves when the reconciler has nothing left to apply. */
   idle(): Promise<void>
 }
@@ -38,6 +41,7 @@ export function wire(api: TetherDaemon): { forAgents: ForAgentsDaemon; disposabl
   const store = new OwnershipStore(api.objects, api.desks, undefined, (m) => api.log(m))
   const reconciler = new Reconciler({ slots: api.slots, attention: api.attention, desks: api.desks, store, log: (m) => api.log(m), ready: () => Promise.all([api.objects.ready, api.desks.ready]) })
   const gate = new WriteGate(store, api.slots)
+  const withYou = new WithYou(api, store)
   const typingTakes = (slotId: string): void => {
     if (!takesByTyping(store.effectiveOf(slotId))) return
     store.take({ pane: slotId }, 'taken', 'typing').catch((e: unknown) => api.log(`tomar ${slotId} digitando falhou: ${(e as Error).message}`))
@@ -54,14 +58,16 @@ export function wire(api: TetherDaemon): { forAgents: ForAgentsDaemon; disposabl
     api.slots.onUserTyped(typingTakes),
     // The name the struck mark keeps is read here: by the time a pane object drops, its slot is no longer listed.
     api.onSlot((ev) => { if (ev.kind === 'removed') forgotten(ev.slot.slotId, slotTitle(ev.slot)) }),
-    ...registerVerbs(api, { store, gate }),
-    ...registerNotices(api, { store, gate }),
+    // Before the notices: a hand given back by a request leaves its reason for the hand notice in the same change event.
+    ...registerWithYou(api, withYou),
+    ...registerVerbs(api, { store, gate, withYou }),
+    ...registerNotices(api, { store, gate, handReason: (id) => withYou.takeReason(id) }),
     ...registerDenyOnScreen(api, { store }),
     ...registerWatch(api, { store, gate, reconciler }),
     api.onStarted(() => { reconciler.start().catch((e: unknown) => api.log(`a passada de partida falhou: ${(e as Error).message}`)) }),
     toDisposable(() => { reconciler.undo().catch((e: unknown) => api.log(`desfazer a posse falhou: ${(e as Error).message}`)) }),
   ]
-  return { forAgents: { store, reconciler, gate, idle: () => reconciler.idle() }, disposables }
+  return { forAgents: { store, reconciler, gate, withYou, idle: () => reconciler.idle() }, disposables }
 }
 
 /**
