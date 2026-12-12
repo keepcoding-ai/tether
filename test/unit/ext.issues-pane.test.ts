@@ -1,0 +1,423 @@
+// The issue's tab in reading, over a fake DOM (issues-pane-rig.ts) and the real client over a fake daemon: how many nodes an item
+// costs in the light form, that an event repaints only its row in the same element, that a tab out of sight does no work, that a
+// link's item is brought into view, and the states in which the tab has no issue to show. Counts, never time.
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { doc, FNode, nodeCount } from './issues-pane-rig.ts'
+import { NO_DAEMON } from '../../app/shared/api.ts'
+import { addDeliverables, askQuestion, deliver } from '../../extensions/issues/item-rules.ts'
+import { IssuesClient, type IssuesDaemon } from '../../extensions/issues/renderer/client.ts'
+import { IssuePane, type IssueHost, type MarkdownReader } from '../../extensions/issues/renderer/issue-pane.ts'
+import { issueIdOf, noticeOf } from '../../extensions/issues/renderer/pane-rules.ts'
+import { issueTab, issueTabView, TabWatch } from '../../extensions/issues/renderer/tabs.ts'
+import type { PlanLike } from '../../extensions/issues/renderer/sections.ts'
+import type { IssueDocument, IssueEvent } from '../../extensions/issues/schema.ts'
+import { ISSUE_ID, Scene } from './issues-screen-fixture.ts'
+
+const tick = (): Promise<void> => new Promise((r) => setImmediate(r))
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
+const refusal = (code: string, message: string): Error => Object.assign(new Error(message), { code })
+
+class Fake implements IssuesDaemon {
+  reads = 0
+  read: () => unknown = () => ({})
+  private readonly listeners = new Set<(e: IssueEvent) => void>()
+  request<T>(name: string): Promise<T> {
+    if (name !== 'read') return Promise.reject(new Error(`unexpected ${name}`))
+    this.reads++
+    try { return Promise.resolve(this.read() as T) } catch (e) { return Promise.reject(e) }
+  }
+  onEvent<T>(_name: string, listener: (payload: T) => void): { dispose(): void } {
+    const l = listener as unknown as (e: IssueEvent) => void
+    this.listeners.add(l)
+    return { dispose: () => { this.listeners.delete(l) } }
+  }
+  emit(e: IssueEvent): void { for (const l of [...this.listeners]) l(e) }
+}
+
+interface Rig {
+  fake: Fake; scene: Scene; pane: IssuePane; client: IssuesClient
+  linkified: string[]; copied: { issue: string; item: string | undefined }[]; menus: string[]
+  plan: { updates: { ids: readonly string[]; light: boolean | undefined }[]; revealed: string[]; visible: boolean[]; disposed: number; mounted: number }
+  api: { title: string; params: unknown[]; setTitles: string[]; visibility: ((e: { isVisible: boolean }) => void)[]; saves: number }
+  markdown: { asked: number; set: string[] }
+  show(v: boolean): void
+  rows(): FNode[]
+  row(id: string): FNode
+}
+
+async function setup(scene = new Scene('a\nb'), o: { visible?: boolean; params?: object; read?: () => unknown } = {}): Promise<Rig> {
+  const fake = new Fake()
+  fake.read = o.read ?? (() => clone(scene.document()))
+  const client = new IssuesClient(fake)
+  client.start()
+  const linkified: string[] = []
+  const copied: Rig['copied'] = []
+  const menus: string[] = []
+  const plan: Rig['plan'] = { updates: [], revealed: [], visible: [], disposed: 0, mounted: 0 }
+  const markdown: Rig['markdown'] = { asked: 0, set: [] }
+  const host: IssueHost = {
+    client,
+    linkify: (t) => { linkified.push(t); return doc.createTextNode(t) as never },
+    copyLink: (issue, item) => { copied.push({ issue, item }) },
+    itemMenu: (_i, item) => { menus.push(item) },
+    mountPlan: () => {
+      plan.mounted++
+      const like: PlanLike = {
+        update: (_v, ids, light) => { plan.updates.push({ ids, light }) },
+        reveal: (id) => { plan.revealed.push(id); return true },
+        setVisible: (v) => { plan.visible.push(v) },
+        dispose: () => { plan.disposed++ },
+      }
+      return like
+    },
+    markdown: () => { markdown.asked++; return Promise.resolve<MarkdownReader>({ element: new FNode('iframe') as never, set: (t) => { markdown.set.push(t) }, dispose: () => {} }) },
+    saved: () => { api.saves++ },
+    now: () => Date.parse('2026-12-12T12:00:00.000Z'),
+  }
+  const api: Rig['api'] = { title: 'Issue', params: [], setTitles: [], visibility: [], saves: 0 }
+  const pane = new IssuePane(host, ISSUE_ID)
+  const visible = o.visible ?? true
+  pane.init({
+    params: { issueId: ISSUE_ID, ...(o.params ?? {}) },
+    api: {
+      id: `issue:${ISSUE_ID}`, get title() { return api.title }, isVisible: visible,
+      onDidVisibilityChange: (cb: (e: { isVisible: boolean }) => void) => { api.visibility.push(cb); return { dispose: () => {} } },
+      setTitle: (t: string) => { api.title = t; api.setTitles.push(t) },
+      updateParameters: (p: unknown) => { api.params.push(p) },
+    },
+  } as never)
+  await tick()
+  const el = pane.element as unknown as FNode
+  return {
+    fake, scene, pane, client, linkified, copied, menus, plan, api, markdown,
+    show: (v) => { for (const cb of api.visibility) cb({ isVisible: v }) },
+    rows: () => el.querySelectorAll('.is-it'),
+    row: (id) => { const r = el.querySelectorAll('.is-it').find((e) => e.dataset.id === id); assert.ok(r, `row ${id}`); return r },
+  }
+}
+
+const qid = (s: Scene, n = 0): string => s.items.questions[n]!.id
+const yid = (s: Scene, n = 0): string => s.items.yours[n]!.id
+const did = (s: Scene, n = 0): string => s.items.deliverables[n]!.id
+const ask = (s: Scene, question: string, detail?: string): IssueEvent => s.act((d, st) => askQuestion(d, { question, ...(detail ? { detail } : {}) }, st))
+
+describe('the light form', () => {
+  test('a small issue: no heads, and no item costs more than 12 nodes', async () => {
+    const scene = new Scene('a\nb')
+    scene.act((d, s) => askQuestion(d, { question: 'Qual planta?', detail: 'a de 2024 ou a nova' }, s))
+    scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida', how: 'abra o arquivo' }], s))
+    scene.act((d, s) => deliver(d, { item: did(scene), how: 'abra o arquivo' }, s))
+    scene.item({ add: { section: 'yours', text: 'Ver o orçamento' } })
+    const r = await setup(scene)
+    const snap = r.pane.snapshot()
+    assert.equal(snap.light, true)
+    assert.equal((r.pane.element as unknown as FNode).querySelectorAll('.is-sh').length, 0, 'no section heads')
+    assert.deepEqual(r.rows().map((e) => e.dataset.id), [qid(scene), did(scene), yid(scene)])
+    const costs = r.rows().map((e) => nodeCount(e))
+    console.log(`  nodes per item (light form): ${costs.join(', ')}`)
+    for (const c of costs) assert.ok(c <= 12, `${c} nodes`)
+    // What waits for the person is first, in full text.
+    assert.match(r.row(qid(scene)).textContent, /Qual planta\?a de 2024 ou a nova/)
+    assert.match(r.row(did(scene)).textContent, /Como conferir:\s+abra o arquivo/)
+  })
+
+  test('more than five things bring the heads, in place: the rows stay the same elements', async () => {
+    const scene = new Scene('a')
+    ask(scene, 'Qual planta?')
+    const r = await setup(scene)
+    const before = new Map(r.rows().map((e) => [e.dataset.id!, e]))
+    assert.equal(r.pane.snapshot().light, true)
+    for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco']) r.fake.emit(scene.item({ add: { section: 'yours', text: t } }))
+    assert.equal(r.pane.snapshot().light, false)
+    const el = r.pane.element as unknown as FNode
+    assert.ok(el.querySelectorAll('.is-sh').length >= 2)
+    for (const [id, e] of before) assert.equal(r.row(id), e, `${id} is the same element`)
+    assert.ok(el.querySelector('.is-secs')!.classList.contains('two'))
+  })
+})
+
+describe('an event repaints only its row, in place', () => {
+  test('the changed row keeps its element and its sign; the others are not looked at', async () => {
+    const scene = new Scene('a')
+    for (let i = 1; i <= 8; i++) scene.item({ add: { section: 'yours', text: `item ${i}` } })
+    const r = await setup(scene)
+    const before = new Map(r.rows().map((e) => [e.dataset.id!, e]))
+    const signs = new Map([...before].map(([id, e]) => [id, e.querySelector('.is-lk')]))
+    const painted = r.linkified.length
+    r.fake.emit(scene.item({ ids: [yid(scene, 2)], text: 'item três, outra vez' }))
+    for (const [id, e] of before) { assert.equal(r.row(id), e); assert.equal(e.querySelector('.is-lk'), signs.get(id)) }
+    assert.equal(r.row(yid(scene, 2)).textContent, 'item três, outra vez')
+    console.log(`  texts painted by one event: ${r.linkified.length - painted} of ${before.size} rows`)
+    assert.equal(r.linkified.length - painted, 1)
+    // A mark done: still one row.
+    const again = r.linkified.length
+    r.fake.emit(scene.item({ ids: [yid(scene, 4)], done: true }))
+    assert.equal(r.row(yid(scene, 4)).dataset.st, 'done')
+    assert.equal(r.linkified.length - again, 1)
+  })
+
+  test('a question answered moves to its folded group and the other rows do not move or repaint', async () => {
+    const scene = new Scene('a')
+    ask(scene, 'Primeira?')
+    ask(scene, 'Segunda?')
+    for (let i = 1; i <= 5; i++) scene.item({ add: { section: 'yours', text: `item ${i}` } })
+    const r = await setup(scene)
+    const second = r.row(qid(scene, 1))
+    const painted = r.linkified.length
+    r.fake.emit(scene.resolve(qid(scene, 0), 'a nova'))
+    assert.equal(r.row(qid(scene, 1)), second)
+    assert.equal(r.rows().some((e) => e.dataset.id === qid(scene, 0)), false, 'the answered one is folded away')
+    const line = (r.pane.element as unknown as FNode).querySelector('.is-fl')
+    assert.ok(line, 'the folded group line')
+    assert.match(line.textContent, /1 respondida/)
+    assert.equal(r.linkified.length, painted, 'nothing was painted again')
+  })
+
+  test('the list has one listener per kind and no row has any; every row says which item it is', async () => {
+    const scene = new Scene('a')
+    ask(scene, 'Qual?')
+    for (let i = 1; i <= 6; i++) scene.item({ add: { section: 'yours', text: `item ${i}` } })
+    const r = await setup(scene)
+    const list = (r.pane.element as unknown as FNode).querySelector('.is-secs')!
+    assert.deepEqual(list.listening, { click: 1, contextmenu: 1, keydown: 1, focusin: 1, animationend: 1 })
+    for (const row of r.rows()) { assert.deepEqual(row.listening, {}); assert.deepEqual(row.querySelector('.is-lk')!.listening, {}); assert.ok(row.dataset.id) }
+    r.row(yid(scene, 1)).querySelector('.is-lk')!.fire('click')
+    assert.deepEqual(r.copied, [{ issue: ISSUE_ID, item: yid(scene, 1) }])
+    const ev = r.row(qid(scene)).fire('contextmenu', { clientX: 4, clientY: 5 })
+    assert.equal(ev.defaultPrevented, true)
+    assert.deepEqual(r.menus, [qid(scene)])
+  })
+})
+
+describe('a tab out of sight', () => {
+  test('does no work while hidden and pays once on show', async () => {
+    const scene = new Scene('a')
+    ask(scene, 'Qual?')
+    for (let i = 1; i <= 6; i++) scene.item({ add: { section: 'yours', text: `item ${i}` } })
+    const r = await setup(scene, { visible: false })
+    assert.equal(r.pane.snapshot().paints, 0)
+    assert.equal(r.rows().length, 0)
+    for (let i = 0; i < 5; i++) r.fake.emit(scene.item({ add: { section: 'yours', text: `novo ${i}` } }))
+    assert.equal(r.linkified.length, 0, 'nothing painted')
+    assert.equal(r.plan.mounted, 0)
+    assert.equal(r.pane.snapshot().stale, true)
+    r.fake.emit(scene.set({ title: 'Outro nome' }))
+    assert.equal(r.api.title, 'Outro nome', 'the title is cheap and follows')
+    assert.equal(r.pane.snapshot().paints, 0)
+    r.show(true)
+    const snap = r.pane.snapshot()
+    assert.equal(snap.paints, 1)
+    assert.equal(snap.stale, false)
+    assert.equal(r.rows().length, 12)
+    assert.equal(r.linkified.length, 12, 'each text painted once')
+    r.show(true)
+    assert.equal(r.pane.snapshot().paints, 1, 'showing again with nothing pending pays nothing')
+  })
+})
+
+describe('a link brings an item into view', () => {
+  test('an item in a folded group: the group opens, the row scrolls and flashes; the flash leaves with its animation', async () => {
+    const scene = new Scene('a')
+    ask(scene, 'Primeira?')
+    ask(scene, 'Segunda?')
+    for (let i = 1; i <= 5; i++) scene.item({ add: { section: 'yours', text: `item ${i}` } })
+    scene.resolve(qid(scene, 0), 'a nova')
+    const r = await setup(scene)
+    assert.equal(r.rows().some((e) => e.dataset.id === qid(scene, 0)), false)
+    r.pane.reveal(qid(scene, 0))
+    const row = r.row(qid(scene, 0))
+    assert.deepEqual(row.scrolled, [{ block: 'center' }])
+    assert.ok(row.classList.contains('hit'))
+    assert.equal(r.row(qid(scene, 1)).classList.contains('hit'), false)
+    assert.ok(r.api.params.length >= 1 && r.api.saves >= 1, 'the opened group is saved')
+    row.fire('animationend')
+    assert.equal(row.classList.contains('hit'), false)
+  })
+
+  test('hidden: it is only marked, and paid when the tab shows; before the reading too', async () => {
+    const scene = new Scene('a')
+    ask(scene, 'Qual?')
+    for (let i = 1; i <= 5; i++) scene.item({ add: { section: 'yours', text: `item ${i}` } })
+    const r = await setup(scene, { visible: false })
+    r.pane.reveal(yid(scene, 3))
+    assert.equal(r.rows().length, 0)
+    r.show(true)
+    assert.ok(r.row(yid(scene, 3)).classList.contains('hit'))
+    // Born before the daemon answered.
+    const held = new Fake()
+    void held
+    const late = await setup(scene, { read: () => new Promise(() => {}) })
+    late.pane.reveal(yid(scene, 1))
+    assert.equal(late.rows().length, 0)
+  })
+
+  test('an item of the plan opens the plan section and asks the accordion; an unknown one says so', async () => {
+    const scene = new Scene('M\n  a\n  b')
+    ask(scene, 'Qual?')
+    ask(scene, 'Outra?')
+    const r = await setup(scene)
+    assert.equal(r.pane.snapshot().light, false)
+    const p = scene.items.plan[1]!.id
+    r.pane.reveal(p)
+    assert.deepEqual(r.plan.revealed, [p])
+    r.pane.reveal('y99')
+    const note = (r.pane.element as unknown as FNode).querySelector('.is-miss')!
+    assert.equal(note.hidden, false)
+    assert.match(note.textContent, /y99 não está nesta issue/)
+    r.pane.reveal(p)
+    assert.equal(note.hidden, true)
+  })
+
+  test('the plan only works in the sections that are open and in sight', async () => {
+    const scene = new Scene('M\n  a\n  b')
+    ask(scene, 'Qual?')
+    ask(scene, 'Outra?')
+    const r = await setup(scene)
+    assert.equal(r.plan.mounted, 1)
+    assert.equal(r.plan.updates.length, 1)
+    const head = (r.pane.element as unknown as FNode).querySelectorAll('.is-sh').find((e) => e.dataset.sec === 'plan')!
+    head.fire('click')
+    assert.equal(r.plan.visible.at(-1), false, 'a shut plan is not in view')
+    assert.equal(r.plan.mounted, 1, 'and it is not mounted again')
+  })
+})
+
+describe('the description', () => {
+  test('no description, no sign; with one, the sign opens it through the reading piece, once', async () => {
+    const none = await setup(new Scene('a'))
+    assert.equal(none.pane.snapshot().description.sign, false)
+    const scene = new Scene('a')
+    scene.description = '# Título\ntexto'
+    const r = await setup(scene)
+    assert.equal(r.pane.snapshot().description.sign, true)
+    assert.equal(r.markdown.asked, 0, 'nothing is loaded before it is opened')
+    const sign = (r.pane.element as unknown as FNode).querySelector('.is-dsc')!
+    sign.fire('click')
+    await tick()
+    assert.equal(r.markdown.asked, 1)
+    assert.deepEqual(r.markdown.set, ['# Título\ntexto'])
+    sign.fire('click')
+    sign.fire('click')
+    await tick()
+    assert.equal(r.markdown.asked, 1)
+    assert.equal(r.markdown.set.length, 1, 'the same text is not given twice')
+  })
+})
+
+describe('the states of the tab', () => {
+  const noticeOfPane = (r: Rig): FNode => (r.pane.element as unknown as FNode).querySelector('.is-notice')!
+
+  test('reading: a text, and nothing else on screen', async () => {
+    const r = await setup(new Scene('a'), { read: () => new Promise(() => {}) })
+    assert.equal(r.pane.snapshot().notice, 'loading')
+    assert.match(noticeOfPane(r).textContent, /Lendo a issue/)
+    assert.equal((r.pane.element as unknown as FNode).querySelector('.is-head')!.hidden, true)
+  })
+
+  test('issue not found: the cause and the next step; no retry', async () => {
+    const r = await setup(new Scene('a'), { read: () => { throw refusal('no-issue', 'não existe') } })
+    assert.equal(r.pane.snapshot().notice, 'gone')
+    const text = noticeOfPane(r).textContent
+    assert.match(text, new RegExp(`${ISSUE_ID}.*não existe mais`))
+    assert.match(text, /Feche esta guia/)
+    assert.equal(noticeOfPane(r).querySelector('[data-retry]'), null)
+  })
+
+  test('broken file: the daemon\'s cause, where to look, and a retry that reads again and clears it', async () => {
+    let broken = true
+    const scene = new Scene('a')
+    const r = await setup(scene, { read: () => { if (broken) throw refusal('broken-file', 'falta ITEMS.json: a criação parou no meio'); return clone(scene.document()) } })
+    assert.equal(r.pane.snapshot().notice, 'broken')
+    const text = noticeOfPane(r).textContent
+    assert.match(text, /falta ITEMS\.json/)
+    assert.match(text, /Confira o arquivo da issue/)
+    broken = false
+    noticeOfPane(r).querySelector('[data-retry]')!.fire('click')
+    await tick()
+    assert.equal(r.pane.snapshot().notice, undefined)
+    assert.equal(noticeOfPane(r).hidden, true)
+    assert.equal(r.fake.reads, 2)
+  })
+
+  test('daemon away: says so with the next step; what was on screen stays, and it clears when the reading comes back', async () => {
+    const scene = new Scene('a')
+    ask(scene, 'Qual?')
+    for (let i = 1; i <= 5; i++) scene.item({ add: { section: 'yours', text: `item ${i}` } })
+    let away = false
+    const r = await setup(scene, { read: () => { if (away) throw new Error(NO_DAEMON); return clone(scene.document()) } })
+    const rows = r.rows().length
+    assert.ok(rows > 0)
+    away = true
+    await r.client.reload(ISSUE_ID)
+    await r.client.open(ISSUE_ID).reload()
+    await tick()
+    assert.equal(r.pane.snapshot().notice, 'offline')
+    assert.match(noticeOfPane(r).textContent, /Sem conexão com o tetherd.*A leitura volta sozinha/)
+    assert.equal(r.rows().length, rows, 'the rows stay')
+    away = false
+    await r.client.open(ISSUE_ID).reload()
+    await tick()
+    assert.equal(r.pane.snapshot().notice, undefined)
+  })
+
+  test('an issue deleted while open: the tab says so', async () => {
+    const scene = new Scene('a')
+    const r = await setup(scene)
+    r.fake.emit(scene.gone())
+    assert.equal(r.pane.snapshot().notice, 'gone')
+    assert.equal((r.pane.element as unknown as FNode).querySelector('.is-secs')!.hidden, true)
+  })
+
+  test('the words are pure', () => {
+    const ready = { status: 'ready' as const, offline: false, doc: {} as IssueDocument }
+    assert.equal(noticeOf('i_x', ready), undefined)
+    assert.equal(noticeOf('i_x', { status: 'loading', offline: false })?.blocks, true)
+    assert.equal(noticeOf('i_x', { ...ready, offline: true })?.blocks, false)
+    assert.equal(issueIdOf(undefined, 'issue:i_x'), 'i_x')
+    assert.equal(issueIdOf({ issueId: 'i_y' }, 'issue:i_x'), 'i_y')
+    assert.equal(issueIdOf(undefined, 'issue:'), undefined)
+  })
+})
+
+describe('folds and the tab', () => {
+  test('a folded section is saved with the tab and comes back shut', async () => {
+    const scene = new Scene('M\n  a')
+    ask(scene, 'Qual?')
+    ask(scene, 'Outra?')
+    const r = await setup(scene)
+    const heads = (): FNode[] => (r.pane.element as unknown as FNode).querySelectorAll('.is-sh')
+    heads().find((e) => e.dataset.sec === 'needs')!.fire('click')
+    assert.equal(r.rows().length, 0)
+    assert.deepEqual(r.api.params.at(-1), { issueId: ISSUE_ID, folds: { 's:needs': true }, plan: {} })
+    assert.ok(r.api.saves >= 1)
+    const again = await setup(scene, { params: { folds: { 's:needs': true } } })
+    assert.equal(again.rows().length, 0)
+    assert.equal(again.pane.snapshot().light, false)
+  })
+})
+
+describe('the tab strip', () => {
+  test('the count is what waits for the person; none, no mark', () => {
+    assert.deepEqual(issueTabView('Planta', { withYou: 2 }).marks, [{ kind: 'count', count: 2, tip: '2 coisas esperam por você' }])
+    assert.equal(issueTabView('Planta', { withYou: 0 }).marks, undefined)
+    assert.equal(issueTabView(undefined, undefined).title, 'Issue')
+    assert.equal(issueTabView('x', undefined).icon, 'flag')
+  })
+
+  test('one client listener serves every tab: only the tabs of the issue are called', () => {
+    const watch = new TabWatch()
+    const a: string[] = []
+    const subA = watch.watch('i_a', () => a.push('a1'))
+    watch.watch('i_a', () => a.push('a2'))
+    watch.watch('i_b', () => a.push('b'))
+    watch.told('i_a')
+    assert.deepEqual(a, ['a1', 'a2'])
+    subA.dispose()
+    a.length = 0
+    watch.told('i_a')
+    assert.deepEqual(a, ['a2'])
+    const tab = issueTab({ summary: () => ({ withYou: 3 }) as never, watch: (id, f) => watch.watch(id, f), close: () => {} })
+    assert.equal(tab.describe!({ id: 'issue:i_a', title: 'T', params: {} }).marks?.length, 1)
+  })
+})
