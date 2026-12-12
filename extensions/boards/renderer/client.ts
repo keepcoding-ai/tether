@@ -29,6 +29,8 @@ export interface BoardView {
   /** How the list groups its rows (absent: none), and the groups it keeps folded. */
   grp?: GroupKind
   fold?: string[]
+  /** The board's own order of the list (issue ids; absent: never moved). */
+  order?: string[]
   /** The desk the board is pinned to (absent: it follows the place). */
   pinDesk?: string
   created: string
@@ -44,7 +46,7 @@ export interface MoreAnswer { id: string; stage: Stage; issues: Summary[]; next?
  * daemon had it in for this board before the event (none: it is new to the board).
  */
 export interface BoardIssueEvent { board: string; id: string; summary?: Summary; from?: Stage }
-export interface SetPatch { name?: string; view?: BoardViewKind; filter?: Filter; grp?: GroupKind; fold?: string[]; pinDesk?: string | null }
+export interface SetPatch { name?: string; view?: BoardViewKind; filter?: Filter; grp?: GroupKind; fold?: string[]; order?: string[]; pinDesk?: string | null }
 
 export class BoardRequestError extends Error {
   readonly code: string

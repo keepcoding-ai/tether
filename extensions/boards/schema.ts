@@ -9,6 +9,8 @@ export const VIEWS = ['kanban', 'list', 'panel'] as const
 /** How the list groups its rows (slice Q2): `none` is the plain list. */
 export const GROUPS = ['none', 'agent', 'tag', 'tidy'] as const
 export const FOLD_MAX = 400
+/** The most issue ids the board's own order keeps (the screen trims to ORDER_KEEP before it writes). */
+export const ORDER_MAX = 2000
 export const NARROWS = ['side', 'stack', 'tabs'] as const
 export const NAME_MAX = 120
 export const PER_DEFAULT = 20
@@ -42,6 +44,7 @@ export const FilterSchema = z.object({
 const DeskId = z.string().min(1).max(200)
 
 const Fold = z.array(z.string().min(1).max(200)).max(FOLD_MAX)
+const Order = z.array(z.string().min(1).max(200)).max(ORDER_MAX)
 const At = z.string().datetime({ offset: true })
 const Name = z.string().trim().min(1).max(NAME_MAX)
 
@@ -55,6 +58,8 @@ export const Board = z.object({
   grp: z.enum(GROUPS).optional(),
   /** The groups the list keeps folded, as `<grouping>.<group>`. Slice Q2. */
   fold: Fold.optional(),
+  /** The board's own order of the list: issue ids, first to last. An id that left the cut keeps its seat, so it finds its place when it comes back; absent: nobody ever moved a row. Slice Q5. */
+  order: Order.optional(),
   /** The desk the board is pinned to ("esta mesa" then means this one, wherever the place is); absent: the place's own desk. Slice Q3. */
   pinDesk: DeskId.optional(),
   /** Reserved: how the kanban gives way when narrow (slice Q7). */
@@ -73,7 +78,7 @@ export const ARGS = {
   create: z.object({ name: Name, filter: FilterSchema.optional(), view: z.enum(VIEWS).optional(), pinDesk: DeskId.optional() }).strict(),
   list: z.object({}).strict(),
   read: z.object({ id: Id }).strict(),
-  set: z.object({ id: Id, name: Name.optional(), view: z.enum(VIEWS).optional(), filter: FilterSchema.optional(), grp: z.enum(GROUPS).optional(), fold: Fold.optional(), pinDesk: DeskId.nullable().optional() }).strict(),
+  set: z.object({ id: Id, name: Name.optional(), view: z.enum(VIEWS).optional(), filter: FilterSchema.optional(), grp: z.enum(GROUPS).optional(), fold: Fold.optional(), order: Order.refine((o) => new Set(o).size === o.length, 'ids sem repetição').optional(), pinDesk: DeskId.nullable().optional() }).strict(),
   remove: z.object({ id: Id }).strict(),
   issues: z.object({ id: Id, per: z.number().int().min(1).max(PER_MAX).optional() }).strict(),
   more: z.object({ id: Id, stage: z.enum(STAGES), after: z.string().min(1), per: z.number().int().min(1).max(PER_MAX).optional() }).strict(),
