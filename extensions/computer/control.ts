@@ -1,13 +1,19 @@
 // Who may drive the mouse and the keyboard of this computer now, for every agent of the daemon at once:
 //   - the person's switch: 'agent' (default) or 'paused' (every agent's mouse and keyboard actions are refused until resumed);
 //   - the person's own hands: the executor's low-level hooks say when the last PHYSICAL input came; for PERSON_IDLE_MS after
-//     it the person counts as active and the actions are refused;
+//     it the person counts as active and the agent asks her leave (the core's corner card, through the door's `person.ask`):
+//     "Liberar" opens a use window for that slot (her hands do not block it until the window ends or its computer session
+//     does), "Recusar" refuses, and no answer within ASK_WAIT_MS refuses while the question stays on her screen (one open
+//     question per slot: a new action rejoins it). Without a queue to ask through, the action is refused as before;
 //   - the turn of the cursor between slots: the slot that did a mouse or keyboard action holds the turn for TURN_HOLD_MS,
 //     renewed at each action; a ComputerBatch holds it from its start to its end. Another slot waits up to TURN_WAIT_MS and is
 //     then refused.
 // Everything is decided on the arrival of an action: no timer of its own (an expired turn is simply not live any more; a
 // waiting action sleeps, bounded by its deadline). Reads, ComputerAct (by element, without the cursor) and ComputerWait are
-// never gated. The state lives in memory with a cap (the last action of at most LAST_CAP slots). Pure apart from the clock.
+// never gated. The state lives in memory with a cap (the last action of at most LAST_CAP slots; windows and questions per
+// live slot, gone with `forget`). Pure apart from the clock.
+import type { AskAnswer } from '../../app/shared/ask-rules.ts'
+import type { PersonQuestion } from '../../src/daemon/door/types.ts'
 
 export type ComputerControlMode = 'agent' | 'paused'
 
@@ -17,6 +23,28 @@ export const PERSON_IDLE_MS = 2000
 export const TURN_HOLD_MS = 3000
 /** How long an action of another slot waits for the turn before it is refused. */
 export const TURN_WAIT_MS = 10_000
+/** How long an action waits for the person's answer before it is refused (the question stays on her screen). */
+export const ASK_WAIT_MS = 60_000
+/** The button of the question that lets the agent in, and the advanced field that says for how long. */
+export const ASK_GRANT = 'grant'
+export const ASK_WINDOW_FIELD = 'window'
+export type UseWindowChoice = '1m' | '5m' | 'session'
+export const USE_WINDOW_DEFAULT: UseWindowChoice = '5m'
+const WINDOW_MS: Record<Exclude<UseWindowChoice, 'session'>, number> = { '1m': 60_000, '5m': 5 * 60_000 }
+
+/** What the agent asks the person when her hands are on the mouse or the keyboard (the card draws the agent's identity). */
+export const USE_QUESTION: PersonQuestion = {
+  title: 'Posso usar a máquina?',
+  body: 'Quero usar o mouse e o teclado.',
+  actions: [{ id: ASK_GRANT, label: 'Liberar', primary: true, hint: 'Libera por 5 minutos; o prazo muda em Ampliar.' }],
+  advanced: {
+    options: [{
+      id: ASK_WINDOW_FIELD, label: 'Liberar por', type: 'select', value: USE_WINDOW_DEFAULT,
+      choices: [{ id: '1m', label: '1 minuto' }, { id: '5m', label: '5 minutos' }, { id: 'session', label: 'até o fim da sessão' }],
+    }],
+  },
+}
+
 /** Slots whose last action is remembered (the least recently active goes first). */
 export const LAST_CAP = 256
 
@@ -32,6 +60,8 @@ export type RefusalReason = 'paused' | 'person' | 'turn'
 
 export const REFUSAL_PAUSED = 'the person paused computer use; wait until they resume'
 export const REFUSAL_PERSON = 'the person is using the mouse/keyboard; try again in a moment'
+export const REFUSAL_DECLINED = 'the person declined'
+export const REFUSAL_NO_ANSWER = 'no answer: the question stays on the person\'s screen; try again later'
 export const refusalTurn = (name: string): string => `another agent (${name}) is using the mouse; try again`
 
 /** An action the control did not let through; the message is what the model reads. */
@@ -97,9 +127,19 @@ export interface ComputerControlOptions {
   holdMs?: number
   waitMs?: number
   lastCap?: number
+  /** Asks the person on behalf of a slot (the door's `person.ask`); absent or rejecting, her hands refuse as before. */
+  ask?(slotId: string, question: PersonQuestion): Promise<AskAnswer>
+  /** The slot's active computer session now (sessions.ts `current`): a use window ends with the session it was used in. */
+  sessionOf?(slotId: string): string | undefined
+  askWaitMs?: number
 }
 
+/** A slot the person let in: until `until`, or until the session it is bound to is no longer the slot's active one. */
+interface UseWindow { until: number; session: string | undefined }
+
 interface Held { slotId: string; name: string; since: number; until: number; batch: number }
+
+const TIMED_OUT: unique symbol = Symbol('timed out')
 
 type Listener<T> = (v: T) => void
 
@@ -111,6 +151,14 @@ export class ComputerControl {
   private readonly holdMs: number
   private readonly waitMs: number
   private readonly lastCap: number
+  private readonly askFn: ComputerControlOptions['ask']
+  private readonly sessionOf: (slotId: string) => string | undefined
+  private readonly askWaitMs: number
+  /** No sleep given: the answer's wait uses its own timer, cleared when the answer comes first. */
+  private readonly realClock: boolean
+  private readonly windows = new Map<string, UseWindow>()
+  /** Per slot, its one open question: resolves with the answer, or undefined when the queue would not ask. */
+  private readonly asking = new Map<string, Promise<AskAnswer | undefined>>()
   private mode: ComputerControlMode = 'agent'
   private pausedAt: number | null = null
   private pausedBy: ControlActor | null = null
@@ -134,6 +182,11 @@ export class ComputerControl {
     this.holdMs = o.holdMs ?? TURN_HOLD_MS
     this.waitMs = o.waitMs ?? TURN_WAIT_MS
     this.lastCap = Math.max(1, o.lastCap ?? LAST_CAP)
+    this.askFn = o.ask
+    const sessionOf = o.sessionOf
+    this.sessionOf = slotId => { try { return sessionOf?.(slotId) } catch { return undefined } }
+    this.askWaitMs = o.askWaitMs ?? ASK_WAIT_MS
+    this.realClock = o.sleep === undefined
   }
 
   get control(): ComputerControlMode { return this.mode }
@@ -174,11 +227,12 @@ export class ComputerControl {
 
   /**
    * Lets a gated action of `slotId` through, or throws ControlRefusal: paused → refused at once; the turn held by another
-   * slot → waits for it (up to waitMs, then refused); the person active (asked through `probe`) → refused. On success the
-   * slot holds the turn (call `done` when the action ends). A probe that fails counts as "no hands seen".
+   * slot → waits for it (up to waitMs, then refused); the person active (asked through `probe`) and no use window of this
+   * slot open → asks her (up to askWaitMs; declined or unanswered → refused). On success the slot holds the turn (call `done`
+   * when the action ends). A probe that fails counts as "no hands seen".
    */
   async admit(slotId: string, probe?: InputProbe): Promise<void> {
-    const deadline = this.now() + this.waitMs
+    let deadline = this.now() + this.waitMs
     for (;;) {
       await this.waitTurn(slotId, deadline)
       if (probe) {
@@ -186,7 +240,12 @@ export class ComputerControl {
         if (r) this.notePerson(r.hook, r.idleMs)
       }
       if (this.mode === 'paused') throw new ControlRefusal('paused', REFUSAL_PAUSED)
-      if (this.personActive()) throw new ControlRefusal('person', REFUSAL_PERSON)
+      if (this.personActive() && !this.windowOpen(slotId)) {
+        await this.askPerson(slotId)
+        // Let in: the turn is looked at afresh, with a fresh wait.
+        deadline = this.now() + this.waitMs
+        continue
+      }
       // The probe was asynchronous: another slot may have taken the turn meanwhile.
       if (this.freeFor(slotId)) { this.take(slotId); return }
     }
@@ -230,6 +289,8 @@ export class ComputerControl {
   /** The slot's run is over: its last action goes and its turn, if it held one, is free. */
   forget(slotId: string): void {
     this.last.delete(slotId)
+    this.windows.delete(slotId)
+    this.asking.delete(slotId)
     if (this.held?.slotId === slotId) { this.held = undefined; this.changed() }
   }
 
@@ -262,7 +323,58 @@ export class ComputerControl {
   onState(l: Listener<ComputerState>): { dispose(): void } { return subscribe(this.stateListeners, l) }
   onAction(l: Listener<ComputerLastAction>): { dispose(): void } { return subscribe(this.actionListeners, l) }
 
+  /** Whether `slotId` has a use window open now (the person let it in). */
+  hasWindow(slotId: string): boolean { return this.windowOpen(slotId) }
+
   // ---- inside ----
+
+  private windowOpen(slotId: string): boolean {
+    const w = this.windows.get(slotId)
+    if (!w) return false
+    const cur = this.sessionOf(slotId)
+    if (this.now() >= w.until || (w.session !== undefined && cur !== w.session)) { this.windows.delete(slotId); return false }
+    if (w.session === undefined) w.session = cur
+    return true
+  }
+
+  private grant(slotId: string, choice: unknown): void {
+    const c: UseWindowChoice = choice === '1m' || choice === '5m' || choice === 'session' ? choice : USE_WINDOW_DEFAULT
+    const until = c === 'session' ? Number.POSITIVE_INFINITY : this.now() + WINDOW_MS[c]
+    this.windows.set(slotId, { until, session: this.sessionOf(slotId) })
+  }
+
+  /** Asks the person (or rejoins the slot's open question) and returns when she let it in; throws ControlRefusal otherwise. */
+  private async askPerson(slotId: string): Promise<void> {
+    const ask = this.askFn
+    if (!ask) throw new ControlRefusal('person', REFUSAL_PERSON)
+    let p = this.asking.get(slotId)
+    if (!p) {
+      let raw: Promise<AskAnswer>
+      try { raw = ask(slotId, USE_QUESTION) } catch (e) { raw = Promise.reject(e as Error) }
+      const q: Promise<AskAnswer | undefined> = raw.then(a => a, () => undefined).then(a => {
+        // A late answer still counts (the question never expires), unless the slot was forgotten meanwhile.
+        if (this.asking.get(slotId) !== q) return a
+        this.asking.delete(slotId)
+        if (a?.outcome === 'answered' && a.actionId === ASK_GRANT) this.grant(slotId, a.values?.[ASK_WINDOW_FIELD])
+        return a
+      })
+      this.asking.set(slotId, q)
+      p = q
+    }
+    const a = await this.within(p, this.askWaitMs)
+    if (a === TIMED_OUT) throw new ControlRefusal('person', REFUSAL_NO_ANSWER)
+    if (a === undefined) throw new ControlRefusal('person', REFUSAL_PERSON)
+    if (a.outcome === 'answered' && a.actionId === ASK_GRANT) return
+    if (a.outcome === 'declined') throw new ControlRefusal('person', REFUSAL_DECLINED)
+    throw new ControlRefusal('person', REFUSAL_PERSON)
+  }
+
+  private async within<T>(p: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
+    if (!this.realClock) return Promise.race([p, this.sleep(ms).then((): typeof TIMED_OUT => TIMED_OUT)])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try { return await Promise.race([p, new Promise<typeof TIMED_OUT>(r => { timer = setTimeout(() => r(TIMED_OUT), ms) })]) }
+    finally { clearTimeout(timer) }
+  }
 
   private notePerson(hook: string, idleMs: number | null): void {
     this.hook = hook
