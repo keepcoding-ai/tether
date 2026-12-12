@@ -110,6 +110,16 @@ Uma issue pode estar ligada a um canal (um por vez; um canal pode ter várias). 
 
 Uma issue pode viver numa mesa do tether (uma por vez); sem mesa, ela vive fora de todas. Ao abrir, a issue toma sozinha a mesa em que o seu painel está, uma vez só: ela não acompanha o painel depois, e trocar o dono nunca troca a mesa. Para outra mesa na criação, passe o id em `desk` de `issues_create`; a pessoa, sem mesa, abre issue sem mesa. "Leve a issue x para a mesa y" é `issues_desk {"issue": 12, "desk": "<id da mesa>"}`; "tira essa issue das mesas" é `"desk": ""`. O id vem de `agents_list`; id que não existe é recusado, com o id na mensagem. `issues_list` filtra por `desk` (o id); `issues_read` diz em que mesa ela está.
 
+## 7. Pausar a issue
+
+Pausar é dizer que a issue espera, sem fechá-la. São dois jeitos. **`issues_suspend`** é para o que continua à vista: um impedimento (falta acesso, falta uma resposta de fora), uma urgência que passou na frente, ou simplesmente nada a fazer agora. A issue segue na lista e nas contagens de "em aberto", marcada como suspensa, e nada dela é cobrado da pessoa. **`issues_hibernate`** é para o que saiu de vista: não há demanda de verdade, ou uma parte foi entregue e o resto ninguém quer agora. A hibernada some da lista e das contagens padrão; `issues_list` com `pause: "hibernated"` (ou `"any"`) a mostra. Hibernar uma suspensa troca a pausa.
+
+- **Diga o motivo, sempre.** `reason` é uma linha. Para a pessoa é opcional; **para você, agente, é obrigatório**: sem ele a pausa é recusada. E a pessoa é avisada de que você pausou (a linha vai na atividade, marcada para ela), então escreva o motivo de modo que ela entenda sem abrir mais nada.
+- **Diga quando pode voltar, se souber.** `back` aceita `{issue, date, phrase}`: a issue de que ela depende (pode voltar quando aquela fechar), uma data (`2026-12-20`) ou palavras (`"quando o Guga voltar"`). Issue e data o tether confere ao ler: a issue passa a dizer "pode voltar". A frase só é mostrada, nunca calculada. **Nada volta sozinho**: quem retoma é você ou a pessoa, com `issues_resume`.
+- **Em lote, por filtro.** Em vez de `issue`, passe `filter` (o mesmo de `issues_list`, com ao menos um critério: `tag`, `owner`, `desk`…). A resposta diz quantas tomou e todas dividem um mesmo `batch`. Quem já estava nesse tipo de pausa fica como estava.
+- **Retomar.** `issues_resume` com uma `issue`, um `filter` ou um `batch`. O lote devolve só o que ainda está pausado com aquele lote: a issue que alguém pausou de novo, por outro motivo, mantém a pausa dela. Issue fechada ou que não está pausada é recusada, com o próximo passo (`issues_reopen`).
+- Se a issue é de outro agente, ele é avisado (um aviso só por lote) e nunca é parado: a pausa é da issue, não do painel dele.
+
 ## Erros comuns
 
 - **Abrir issue para o que é rápido** ou sem a pessoa pedir. Resposta curta ou tarefa de um passo não precisa de issue.
@@ -120,4 +130,5 @@ Uma issue pode viver numa mesa do tether (uma por vez); sem mesa, ela vive fora 
 - **Entregar sem `how`.** Quem confere precisa saber como.
 - **Aprovar o que você mesmo entregou.**
 - **Deixar aberta uma issue toda aprovada e com o plano cumprido.**
+- **Pausar sem motivo**, ou esquecer uma issue suspensa que já pode voltar: `issues_list` com `canReturn: true` mostra as que podem.
 - **Escrever segredo, caminho de segredo ou credencial** na descrição, no plano ou em qualquer item. Nunca.
