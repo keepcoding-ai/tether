@@ -27,6 +27,8 @@ export type IssueErrorCode =
   | 'empty-text' | 'long-text' | 'no-note'
   /** Who may do it: the person on the plan and on delivering; an agent that is not `to` and does not say who approved; a client that is not the person's screen. */
   | 'agent-only' | 'not-to' | 'not-moderator' | 'no-agent'
+  /** An agent's name that several live agents have, or none. */
+  | 'ambiguous' | 'unknown-agent'
 
 /** A refusal. The message is for whoever asked: the cause, the data it hit and what to do next. */
 export class IssueError extends Error {
