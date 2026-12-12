@@ -4,6 +4,9 @@
 // `list()` is empty, `marksOf` says zero and `mount` gives `undefined`. The same pattern as for-agents/desk-owners.ts.
 import type { ChannelSummary } from '../daemon/requests.ts'
 import type { MemberRow } from './view-model.ts'
+import type { OutsideQuote } from './speech-refs.ts'
+
+export type { OutsideQuote }
 
 /** The marks of one channel, as counts: unseen lines, the ones to the person, reactions that ask her, polls owing her vote. */
 export interface EmbedMarks {
@@ -56,6 +59,7 @@ export interface ChannelEmbedSource extends ChannelEmbedActs {
   onDidChange(listener: () => void): { dispose(): void }
   mount(host: HTMLElement, channelId: string, opts?: EmbedOptions): EmbeddedChannel | undefined
   openSpeech?(channel: string, seq: number): boolean
+  openWithQuote?(channel: string, quote: OutsideQuote): boolean
 }
 
 /** What another extension tells the channels: which channels belong to one of its records (an effort's). */
@@ -118,6 +122,12 @@ export interface ChannelEmbedFeed extends ChannelEmbedActs {
   mount(host: HTMLElement, channelId: string, opts?: EmbedOptions): EmbeddedChannel | undefined
   /** Goes to speech `seq` of a channel (id `c_…` or name); false when the feed is off or the channel is unknown. */
   openSpeech(channel: string, seq: number): boolean
+  /**
+   * Opens a channel (id `c_…` or name) with `quote` in its speaking box, as a reply is: by the door a channel link takes (the tab
+   * where the channel is, on another desk too, or a new one), the keyboard in the box, the person's draft kept; the speech sent
+   * carries the quote's link. False when the feed is off, the channel is unknown or its box cannot take it (nobody hears yet).
+   */
+  openWithQuote(channel: string, quote: OutsideQuote): boolean
 }
 
 export interface ChannelEmbedPublisher extends ChannelEmbedFeed {
@@ -226,6 +236,7 @@ export function createChannelEmbeds(): ChannelEmbedPublisher {
     },
     mount: (host, channelId, opts) => source?.mount(host, channelId, opts),
     openSpeech: (channel, seq) => source?.openSpeech?.(channel, seq) ?? false,
+    openWithQuote: (channel, quote) => source?.openWithQuote?.(channel, quote) ?? false,
     create: async name => source ? source.create(name) : OFF,
     join: async (channelId, agent) => source ? source.join(channelId, agent) : OFF,
     star: async (channelId, on) => source ? source.star(channelId, on) : OFF,

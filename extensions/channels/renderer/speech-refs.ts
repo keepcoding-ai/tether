@@ -36,6 +36,30 @@ export const whoOf = (l: Pick<Line, 'from'>): string => (isMine(l) ? 'você' : l
 /** The speech the box is answering: its number, who said it and its first words. */
 export interface ReplyDraft { seq: number; who: string; snippet: string }
 
+/**
+ * Something from outside the channel the box quotes (an item of another extension's record): the label the bar shows ("Issue
+ * Seletor · passo 2"), the link the speech carries and the text shown beside the label. The box keeps it until it is sent or given up.
+ */
+export interface OutsideQuote { label: string; link: string; text: string }
+
+/** Whether a value is a well-formed outside quote (what a kept draft or another extension hands in). */
+export const isOutsideQuote = (v: unknown): v is OutsideQuote => {
+  if (typeof v !== 'object' || v === null) return false
+  const o = v as Record<string, unknown>
+  return typeof o.label === 'string' && typeof o.link === 'string' && o.link.trim() !== '' && typeof o.text === 'string'
+}
+
+/**
+ * The body of a speech sent with an outside quote: its link on the first line, then the text (just the link when there is no text).
+ * A text that already carries the link goes as it is.
+ */
+export function quotedBody(text: string, q: OutsideQuote | undefined): string {
+  if (!q) return text
+  const link = q.link.trim()
+  if (text.includes(link)) return text
+  return text.trim() === '' ? link : `${link}\n\n${text}`
+}
+
 export function replyDraft(l: Pick<Line, 'seq' | 'from' | 'body' | 'files'>): ReplyDraft {
   return { seq: l.seq, who: whoOf(l), snippet: snippetOf(l.body, l.files?.length ?? 0) }
 }
@@ -63,6 +87,9 @@ export const REF_TEXT = {
   /** The box's line while it answers a speech. */
   replying: (who: string): string => `respondendo a ${who}`,
   cancelReply: 'Desistir de responder (Esc)',
+  /** The box's line while it quotes something from outside the channel. */
+  quoting: (label: string): string => `citando ${label}`,
+  quotingAria: (q: { label: string; text: string }): string => (q.text === '' ? `Citando ${q.label}` : `Citando ${q.label}: ${q.text}`),
   /** What a screen reader hears of the box's line. */
   replyingAria: (d: ReplyDraft): string => `Respondendo a ${d.who}: ${d.snippet}`,
   copied: (ref: string): string => `Referência copiada: ${ref}`,

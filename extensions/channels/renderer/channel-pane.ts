@@ -35,7 +35,7 @@ import { readHistory, rememberSent } from './own-history.ts'
 import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
 import { stillSpoke, thinkingLabel, thinkingNames } from './thinking-rules.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
-import { createDraftSaver, draftKey, parseDraft, serializeDraft, type DraftSaver } from './draft-store.ts'
+import { createDraftSaver, draftKey, parseDraft, serializeDraft, type BoxDraft, type DraftSaver } from './draft-store.ts'
 import { createSendBoard, joinBack, progressOf, secondsLeft, SEND_DELAY_TEXT, type HeldSpeech, type PendingSpeech, type SendBoard } from './send-delay.ts'
 import { createFileViews } from './files.ts'
 import type { AttachDeps } from './attach-box.ts'
@@ -55,7 +55,7 @@ import { createFindBar } from './find-bar.ts'
 import type { ExitPlan } from './find-rules.ts'
 import { filterPins, groupByDay, initialOf, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, isMine, jumpBehavior, jumpPill, speechAsMarkdown, unreadBadge } from './reading-rules.ts'
-import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, type Quote } from './speech-refs.ts'
+import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, type OutsideQuote, type Quote } from './speech-refs.ts'
 import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, memberBarEntries, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry, type MemberMenuInput } from './texts.ts'
 import type { ChannelStrip, EmbeddedChannel, EmbedOptions } from './embed.ts'
 import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
@@ -223,6 +223,8 @@ export function createChannelViews(host: ChannelHost) {
   const replies = tabs
   /** A speech of another channel asked for (an address in a speech): the view of that channel shows it once it is there. */
   let wanted: { channelId: string; seq: number } | undefined
+  /** An outside quote asked for a channel with no view yet: the view born for it puts it in its box, over the kept draft. */
+  let wantedQuote: { channelId: string; quote: OutsideQuote } | undefined
   const marks = host.marks
   const channelList = (): readonly ChannelSummary[] => host.channels()
   /** The channels a "#" can name: the open ones (a closed channel is plain text). */
@@ -649,7 +651,14 @@ export function createChannelViews(host: ChannelHost) {
       const key = draftKey(channelId)
       this.draftSaver?.flush()
       this.draftSaver = createDraftSaver({ key: () => key, read: () => this.composer.draft(), storage })
-      try { const kept = parseDraft(storage()?.getItem(key)); if (kept) this.composer.restore(kept) } catch { /* no storage: no draft to put back */ }
+      let keptDraft: BoxDraft | undefined
+      try { keptDraft = parseDraft(storage()?.getItem(key)); if (keptDraft) this.composer.restore(keptDraft) } catch { /* no storage: no draft to put back */ }
+      // An outside quote this view was born for: it joins the kept text (taking the place of a speech answered), and is kept.
+      if (tabs && wantedQuote?.channelId === channelId) {
+        this.composer.restore({ text: keptDraft?.text ?? '', quote: wantedQuote.quote })
+        wantedQuote = undefined
+        this.draftSaver?.schedule()
+      }
       this.composer.pendingChanged()
       window.addEventListener('beforeunload', this.onUnload)
       live.add(this)
@@ -984,6 +993,17 @@ export function createChannelViews(host: ChannelHost) {
 
     /** The keyboard goes to the conversation. */
     focusView(): void { this.msgs.focus() }
+    /** The keyboard in the speaking box (an outside quote just came in). */
+    focusBox(): void { this.composer.focus() }
+    /** Writes the box's draft now (another view of the channel is about to read it). */
+    flushDraft(): void { this.draftSaver?.flush() }
+
+    /** The box quotes something from outside the channel (composer `quote`); says why not when the box cannot. */
+    quoteIn(q: OutsideQuote): boolean {
+      if (!tabs || this.inert()) return false
+      if (!this.composerSlot.contains(this.composer.element) || !this.composer.quote(q)) { this.toast(REF_TEXT.replyOff); return false }
+      return true
+    }
 
     /** The members' column (taken out of a host it was given to when the embedded view goes). */
     sideElement(): HTMLElement { return this.side }
@@ -4373,6 +4393,11 @@ export function createChannelViews(host: ChannelHost) {
     host.onEvent<{ channelId: string }>('stale', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onStale() }),
   ]
 
+  const channelByRef = (channel: string): ChannelSummary | undefined => {
+    const lower = channel.toLowerCase()
+    return channelList().find(x => x.id === channel) ?? channelList().find(x => x.name.toLowerCase() === lower)
+  }
+
   return {
     disposables,
     /** The view's class: `new View()` then `init` (a tab's content) or `attach`; `mountEmbed` does both for an embedded one. */
@@ -4396,6 +4421,27 @@ export function createChannelViews(host: ChannelHost) {
       const there = paneOf(c.id)
       if (there) { wanted = undefined; void there.revealSeq(seq) }
       return true
+    },
+    /**
+     * Opens a channel (id or name) with an outside quote in its box, by the door a channel link takes (`follow`: the tab where the
+     * channel is, on another desk too, or a new one), and gives the box the keyboard. The person's draft stays: the views of the
+     * channel write theirs first, a view born for it puts the quote over the kept draft, and a live one keeps its text. False when
+     * the channel is unknown, the host is not the app's, or the box cannot take it (nobody hears).
+     */
+    openWithQuote: (channel: string, quote: OutsideQuote): boolean => {
+      if (!tabs) return false
+      const c = channelByRef(channel)
+      if (!c) return false
+      for (const v of live) if (v.channelId === c.id) v.flushDraft()
+      wantedQuote = { channelId: c.id, quote }
+      host.follow({ kind: 'channel', id: c.id })
+      const born = wantedQuote === undefined
+      wantedQuote = undefined
+      const there = paneOf(c.id)
+      if (!there) return false
+      const ok = born || there.quoteIn(quote)
+      if (ok) there.focusBox()
+      return ok
     },
     /**
      * The same, in the quick view: `show` builds the card's view of the channel (it is born with the speech wanted), or finds the one

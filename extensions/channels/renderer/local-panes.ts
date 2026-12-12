@@ -9,7 +9,7 @@ import type { ChannelsIpc } from '../ipc.ts'
 import { CHANNEL_COMPONENT, CHANNEL_PANE_PREFIX, CHANNEL_TAB, channelIdOfPane, channelPaneId, manifest } from '../manifest.ts'
 import { POLL_COMMAND_ID, REACT_COMMAND, createChannelViews, type ChannelView, type PaneSnapshot } from './channel-pane.ts'
 import { channelTabMarks } from './channel-tab-rules.ts'
-import { channelEmbeds, type EmbeddedChannel, type EmbedOptions } from './embed.ts'
+import { channelEmbeds, type EmbeddedChannel, type EmbedOptions, type OutsideQuote } from './embed.ts'
 import { createBusyBoard } from './busy-board.ts'
 import { createActionBar } from '../../../app/renderer/action-bar.ts'
 import type { ChannelHost } from './host.ts'
@@ -34,6 +34,8 @@ export interface ChannelPanes {
   openSpeech(channel: string, seq: number): boolean
   /** Shows a speech of a channel in the quick view (no tab made); false when the channel is unknown or the card cannot open. */
   peekSpeech(channel: string, seq: number): boolean
+  /** Opens a channel (id or name) with an outside quote in its box, by the channel link's door; false when it could not. */
+  openWithQuote(channel: string, quote: OutsideQuote): boolean
 }
 
 const windowStorage = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
@@ -185,7 +187,7 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
   ui.test.expose('scrollTo', (channelId: string, top: number): void => paneOf(channelId)?.scrollTo(top))
   ui.test.expose('loadOlder', (channelId: string): Promise<void> => paneOf(channelId)?.olderNow() ?? Promise.resolve())
 
-  return { disposables, open, optionsOf: paneOptions, openOn, openAtDesk, snapshot: channelId => paneOf(channelId)?.snapshot(), mountEmbed: views.mountEmbed, openSpeech: views.openSpeech,
+  return { disposables, open, optionsOf: paneOptions, openOn, openAtDesk, snapshot: channelId => paneOf(channelId)?.snapshot(), mountEmbed: views.mountEmbed, openSpeech: views.openSpeech, openWithQuote: views.openWithQuote,
     peekSpeech: (channel, seq) => views.peekSpeech(channel, seq, c => ui.panes.peekNew(type.id, { id: channelPaneId(c.id), title: `#${c.name}`, params: { channelId: c.id } }) !== undefined),
   }
 }
