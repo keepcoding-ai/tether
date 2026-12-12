@@ -252,6 +252,8 @@ test('issues tab in the real app: link, acts, a change from outside, the small i
     await page.evaluate(id => document.querySelector(`.is-pane .is-it[data-id="${id}"]`)?.scrollIntoView({ block: 'center' }), F.q1)
     assert.equal(await page.locator('.is-miss:visible').count(), 0, 'the line that says an item is not here leaves with the person\'s next act')
     await field.fill('Só ícones, com prefixo, e o nome no tooltip')
+    assert.deepEqual(await row(F.q1).locator('.is-chip').evaluateAll(cs => cs.map(c => c.getAttribute('aria-pressed'))), ['false', 'false', 'false'], 'typed another answer: no chip is selected')
+    await page.mouse.move(1, 1)
     await shot('answering-dark-wide')
     await row(F.q1).getByRole('button', { name: 'Marcar como resolvida' }).click()
     await waitUntil(() => itemsOf(FULL).questions.find(q => q.id === F.q1)?.state === 'resolved', 15_000, 'question resolved in the daemon')

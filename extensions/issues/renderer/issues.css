@@ -43,8 +43,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-wy::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--x-alert); flex: none; }
 .is-dim { color: var(--fg-dim); }
 .is-strip { margin: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-2); color: var(--fg-dim); }
-/* The text starts where the sections' content does (22 + the frame's 2 = the 24 of a section's body); the same padding above and below. */
-.is-desc { margin: 0; padding: 10px 22px; border-bottom: 1px solid var(--border); }
+/* The text starts where the sections' content does (24 + the frame's 2 = the content of a section); the same padding above and below. */
+.is-desc { margin: 0; padding: 10px 24px; border-bottom: 1px solid var(--border); }
 .is-md { display: block; width: 100%; border: 0; background: transparent; }
 
 /* The sections: full-width rules between them; on a wide tab, what is only the person's goes to a column of its own. */

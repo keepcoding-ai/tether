@@ -24,7 +24,7 @@ export function createMarkdownReader(): MarkdownReader {
 
   const fit = (): void => {
     const root = doc()?.getElementById('root')
-    if (root) frame.style.height = `${Math.ceil(root.getBoundingClientRect().height) + 16}px`
+    if (root) frame.style.height = `${Math.ceil(root.getBoundingClientRect().height)}px`
   }
   const paint = (): void => {
     const d = doc()
