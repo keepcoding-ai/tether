@@ -160,19 +160,19 @@ export async function resolveMarkdownLink(target: MdLinkTarget, notePath: string
 }
 
 /** Where a gesture happened: the pointer (for the menu) and the pane area the note is in (for a quick view). */
-export interface NoteLinkAt { x: number; y: number; over?: HTMLElement }
+export interface NoteLinkAt { x: number; y: number; over?: HTMLElement; /** The note's own pane: the file a link opens is born in its group. */ slotId?: string }
 
 /** Does what `act` asks of a link of the note: opens it (the way `act` says) or shows its menu. */
 export async function openMarkdownLink(target: MdLinkTarget, notePath: string, act: LinkAct = 'open', at: NoteLinkAt = { x: 0, y: 0 }): Promise<void> {
   const link = await resolveMarkdownLink(target, notePath)
   if (!link) return
-  const origin: LinkOrigin = { baseDir: noteDirOf(notePath), ...(at.over ? { over: at.over } : {}) }
+  const origin: LinkOrigin = { baseDir: noteDirOf(notePath), fromNote: true, ...(at.slotId ? { slotId: at.slotId } : {}), ...(at.over ? { over: at.over } : {}) }
   if (act === 'menu') { showLinkMenu(at.x, at.y, link, origin); return }
   openLink(link, { ...origin, how: act })
 }
 
 /** The app's links for one note's editor: the `links` option of createMarkdownEditor. `path` and `host` are read at each use (the note may be renamed or moved). */
-export function noteMdLinks(note: { path(): string; host(): Element | undefined }): MdLinks {
+export function noteMdLinks(note: { path(): string; host(): Element | undefined; id?(): string | undefined }): MdLinks {
   const os: LinkOs = /Windows/.test(navigator.userAgent) ? 'windows' : 'posix'
   const resolve = cachedResolver((baseDir, written) => window.tether.resolveTerminalLink(baseDir, [written]).catch(() => null))
   return {
@@ -182,7 +182,8 @@ export function noteMdLinks(note: { path(): string; host(): Element | undefined 
       if (!act) return false
       const host = note.host()
       const over = host ? paneAreaOf(host) : undefined
-      void openMarkdownLink(link, note.path(), act, { x: ev.clientX, y: ev.clientY, ...(over ? { over } : {}) })
+      const slotId = note.id?.()
+      void openMarkdownLink(link, note.path(), act, { x: ev.clientX, y: ev.clientY, ...(over ? { over } : {}), ...(slotId ? { slotId } : {}) })
       return true
     },
     tip: link => noteLinkTip(link),

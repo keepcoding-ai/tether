@@ -214,7 +214,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     const panel = ui.panes.open(options, { ...(opts.side ? { target: { level: 'pane', placement: 'right' } as Target } : {}), ...(reference ? { reference } : {}) })
     ui.layout.scheduleSave()
     if (opts.position) notes.get(panel.id)?.reveal(opts.position)
-    if (!opts.quiet) requestAnimationFrame(() => ui.panes.focus(panel.id))
+    // Seen, not only focused: the tab's board opens if it was collapsed, and its pad or desk comes forward.
+    if (!opts.quiet) ui.panes.reveal(panel.id)
   }
 
   /** "Salvar nota como…": the OS save dialog; the note moves to the chosen file (the old one stays as it was). */
