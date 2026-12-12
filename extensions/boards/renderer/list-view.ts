@@ -10,7 +10,7 @@ import {
   type Grouping, type SortKey, type SortState, type Token,
 } from '../view-rules.ts'
 import { cardView, type CardView } from './card.ts'
-import { el, reconcile } from './dom.ts'
+import { el, reconcile, setHidden } from './dom.ts'
 
 
 export interface RowView extends CardView {
@@ -150,7 +150,7 @@ export class ListView {
     const ordered = this.sort ? sortItems(inp.items, this.sort) : [...inp.items].sort(newestFirst)
     const grouped = inp.grouping === 'none' ? undefined : groupsOf(ordered, inp.grouping, inp.now)
     const list = grouped ?? [{ key: ALL, label: '', items: ordered }]
-    this.empty.hidden = list.some((g) => g.items.length > 0)
+    setHidden(this.empty, list.some((g) => g.items.length > 0))
     const keep = new Set<string>()
     list.forEach((g, i) => {
       keep.add(g.key)
@@ -169,13 +169,13 @@ export class ListView {
           ge.section.setAttribute('aria-label', `${g.label}, ${plural(g.items.length, 'issue', 'issues')}`)
         }
       }
-      ge.more.dataset.g = g.key
-      if (shut) { if (ge.rows.firstChild) ge.rows.replaceChildren(); ge.more.hidden = true; return }
+      if (ge.more.dataset.g !== g.key) ge.more.dataset.g = g.key
+      if (shut) { if (ge.rows.firstChild) ge.rows.replaceChildren(); setHidden(ge.more, true); return }
       const cap = this.caps.get(g.key) ?? LIST_FIRST
       const views = g.items.slice(0, cap).map((s) => rowView(s, inp.now, inp.grouping === 'tidy' && g.key === 'stale'))
       this.built += reconcile(ge.rows, views, (v) => v.id, rowSig, buildRow).length
       const left = g.items.length - views.length
-      ge.more.hidden = left <= 0
+      setHidden(ge.more, left <= 0)
       if (left > 0) ge.more.replaceChildren(icon('caret-down'), el('span', '', left > MORE_STEP ? `mais ${MORE_STEP} de ${left}` : `mais ${left}`))
     })
     for (const [k, ge] of this.groups) if (!keep.has(k)) { ge.section.remove(); this.groups.delete(k) }

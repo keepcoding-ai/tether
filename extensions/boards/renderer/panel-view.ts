@@ -7,7 +7,7 @@ import type { Summary } from '../../issues/schema.ts'
 import { OPEN_STAGES, type Stage } from '../filter-rules.ts'
 import { PANEL_FIRST, MORE_STEP, whyStill, type NumberKey, type Panel } from '../view-rules.ts'
 import { whenWord } from './card.ts'
-import { el, reconcile } from './dom.ts'
+import { el, reconcile, setHidden } from './dom.ts'
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
@@ -145,15 +145,15 @@ export class PanelView {
       this.built += reconcile(ui.rows, views, (v) => v.id, (v) => JSON.stringify(v), buildLine).length
       const c = all.length > 0 ? String(all.length) : ''
       if (ui.count.textContent !== c) ui.count.textContent = c
-      ui.none.hidden = all.length > 0
+      setHidden(ui.none, all.length > 0)
       const left = all.length - views.length
-      ui.more.hidden = left <= 0
+      setHidden(ui.more, left <= 0)
       if (left > 0) ui.more.replaceChildren(icon('caret-down'), el('span', '', left > MORE_STEP ? `mais ${MORE_STEP} de ${left}` : `mais ${left}`))
     }
     const sig = JSON.stringify(p.owners)
     if (sig !== this.ownerSig) {
       this.ownerSig = sig
-      this.ownerNone.hidden = p.owners.length > 0
+      setHidden(this.ownerNone, p.owners.length > 0)
       this.ownerRows.replaceChildren(...p.owners.map((o) => {
         const row = el('div', 'bd-po')
         const who = el('span', 'bd-who')

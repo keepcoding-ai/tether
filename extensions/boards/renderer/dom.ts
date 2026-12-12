@@ -39,3 +39,6 @@ export function reconcile<T>(
   for (const n of old.values()) n.remove()
   return built
 }
+
+/** `hidden` only when it changes: writing the same value still counts as a mutation (and invalidates style). */
+export function setHidden(node: HTMLElement, hidden: boolean): void { if (node.hidden !== hidden) node.hidden = hidden }
