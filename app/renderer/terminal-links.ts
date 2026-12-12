@@ -12,6 +12,7 @@ import { channelRefs } from './channel-links.ts'
 import {
   convertLinkRangeToBuffer, getXtermLineContent, type LinkBufferLine, provideLocalLinks,
 } from '../shared/vscode-terminal-link-detector.ts'
+import { bufferRangeText, lineGroupText } from '../shared/terminal-link-guard.ts'
 import { FOLLOW_LINK_TIP, isModifierDown } from './link-open.ts'
 
 export { FOLLOW_LINK_TIP } from './link-open.ts'
@@ -35,8 +36,10 @@ class FollowLink implements ILink {
   private readonly open: (target: LinkTarget) => void
   private readonly tip: (text: string | undefined) => void
   private readonly hovered: (target: LinkTarget | undefined) => void
+  private readonly stillThere: () => boolean
 
-  constructor(range: IBufferRange, text: string, target: LinkTarget, open: (target: LinkTarget) => void, tip: (text: string | undefined) => void, hovered: (target: LinkTarget | undefined) => void) {
+  constructor(range: IBufferRange, text: string, target: LinkTarget, open: (target: LinkTarget) => void, tip: (text: string | undefined) => void, hovered: (target: LinkTarget | undefined) => void, stillThere: () => boolean) {
+    this.stillThere = stillThere
     this.range = range
     this.text = text
     this.target = target
@@ -46,7 +49,8 @@ class FollowLink implements ILink {
   }
 
   activate(event: MouseEvent): void {
-    if (isModifierDown(event)) this.open(this.target)
+    // The buffer may have moved since the hover (output, scrollback trimmed): a range that reads other text is not this link.
+    if (isModifierDown(event) && this.stillThere()) this.open(this.target)
   }
 
   hover(event: MouseEvent): void {
@@ -115,18 +119,26 @@ export function terminalLinkProvider(term: Terminal, host: TerminalLinkHost): IL
   const tip = (text: string | undefined): void => { if (text) term.element?.setAttribute('title', text); else term.element?.removeAttribute('title') }
   const open = (t: LinkTarget): void => host.open(t)
   const hovered = (t: LinkTarget | undefined): void => host.hovered?.(t)
+  /** A link that follows only while the cells of its range still read what they read when it was made. */
+  const follow = (range: IBufferRange, text: string, target: LinkTarget): FollowLink => {
+    const seen = bufferRangeText(term, range)
+    return new FollowLink(range, text, target, open, tip, hovered, () => seen !== undefined && bufferRangeText(term, range) === seen)
+  }
   return {
     provideLinks(bufferLineNumber, callback) {
-      const web = webLinksAt(term, bufferLineNumber).map(w => new FollowLink(w.range, w.url, linkTargetOfUrl(w.url), open, tip, hovered))
+      // The path check is asynchronous: the line it read can change before it answers, and then every range is stale.
+      const before = lineGroupText(term, bufferLineNumber)
+      const web = webLinksAt(term, bufferLineNumber).map(w => follow(w.range, w.url, linkTargetOfUrl(w.url)))
       const cwd = host.openingCwd()
       provideLocalLinks(term, bufferLineNumber, os, async candidates => {
         try { return await window.tether.resolveTerminalLink(cwd, candidates) } catch (err) { console.error('terminal links:', err); return null }
       }).then(
         found => {
+          if (lineGroupText(term, bufferLineNumber) !== before) { callback(undefined); return }
           // A URL wins over a path read inside it (`https://x/a.ts` is the URL, not `a.ts`).
           const paths = found
             .filter(l => !web.some(w => overlaps(w.range, l.bufferRange)))
-            .map(l => new FollowLink(l.bufferRange, l.text, { kind: 'file', path: l.path, isDirectory: l.isDirectory, ...(l.position ? { position: l.position } : {}) }, open, tip, hovered))
+            .map(l => follow(l.bufferRange, l.text, { kind: 'file', path: l.path, isDirectory: l.isDirectory, ...(l.position ? { position: l.position } : {}) }))
           const all = [...web, ...paths]
           callback(all.length > 0 ? all : undefined)
         },
