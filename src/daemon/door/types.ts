@@ -157,6 +157,8 @@ export interface VerbContribution<A = Record<string, unknown>> {
   help: string
   /** JSON Schema of `args` (an object): the tool's inputSchema and the source of the CLI's flags. */
   input: Record<string, unknown>
+  /** JSON Schema of `data`. Only a tool that declares it gets `structuredContent`; without it the data goes as JSON text in `content`. */
+  outputSchema?: Record<string, unknown>
   /** On the CLI, which properties are positional, in order: `tether agents send <slot> <text>`. */
   positional?: readonly string[]
   /** Where it shows. Default: both. */
