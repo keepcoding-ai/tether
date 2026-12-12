@@ -92,8 +92,9 @@ function listAnswer(page: ListPage): VerbResult {
 async function readVerb(ctx: ops.IssuesCtx, a: ArgsOf<'read'>): Promise<VerbResult> {
   const doc = await ops.readDocument(ctx, a.issue)
   const item = a.item ?? doc.item
+  const channel = await ops.channelLine(ctx, doc.summary.channel)
   if (a.all) {
-    return ok(fullRead(doc), { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables })
+    return ok(fullRead(doc, channel), { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables })
   }
   const parts: string[] = []
   const data: Record<string, unknown> = { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary }
@@ -110,7 +111,7 @@ async function readVerb(ctx: ops.IssuesCtx, a: ArgsOf<'read'>): Promise<VerbResu
     parts.push(`Atividade (a mais nova primeiro):\n${activityText(entries)}`)
     data.activity = entries
   }
-  if (parts.length === 0) return ok(defaultRead(doc), data)
+  if (parts.length === 0) return ok(defaultRead(doc, channel), data)
   if (hasPlanLines(doc, item, a.section)) parts.push(PLAN_LEGEND)
   return ok(`issue#${doc.summary.number} ${JSON.stringify(doc.summary.title)} (${doc.summary.id}) · rev ${doc.rev}\n${parts.join('\n\n')}`, data)
 }
@@ -124,11 +125,11 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'create',
     description: `Open an issue: a subject the person and agents settle together, with an owner agent (you, by default), questions, your plan, what is left for the person and deliverables she checks. Open one only when the person asks; check \`issues_list\` first for one that already covers it. \`plan\` is an outline: ${OUTLINE_HELP}. Answers its number and id.`,
-    help: 'Abre uma issue: <título> (--description, --owner, --to, --tags, --plan, --deliverables em JSON).',
+    help: 'Abre uma issue: <título> (--description, --owner, --to, --tags, --channel, --plan, --deliverables em JSON).',
     docs: {
       title: 'One line, what the issue is about.', description: 'Markdown: what is wanted and why, in your words.',
       owner: 'The agent that carries it: slot id or the unique name of a live agent. Default: you.', to: 'Who it is for and checks the deliverables: `user` (the person, the default) or an agent.',
-      tags: 'Short labels.', plan: `The first plan, as an outline: ${OUTLINE_HELP}.`, deliverables: 'What will be delivered: `[{text, how, why?, milestone?}]`; `how` says how to check it.',
+      tags: 'Short labels.', channel: 'A channel to tie it to: the room name (`obra`, `#obra`) or its id. When the request came in a channel, pass that room; the owner joins it.', plan: `The first plan, as an outline: ${OUTLINE_HELP}.`, deliverables: 'What will be delivered: `[{text, how, why?, milestone?}]`; `how` says how to check it.',
     },
     positional: ['title'],
     async run(ctx, by, a) {
@@ -139,10 +140,10 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'list',
     description: 'List issues, newest change first: the open ones by default (`closed: true` adds the closed ones, `stage` picks stages). `text` searches title, tags, owner and number. Answers the total, the count by stage (with the same filters) and a page; `cursor` is the `next` of the previous answer.',
-    help: 'Lista issues: [texto] (--stage, --owner, --to, --tag, --with-you, --closed, --limit, --cursor).',
+    help: 'Lista issues: [texto] (--stage, --owner, --to, --tag, --with-you, --channel, --closed, --limit, --cursor).',
     docs: {
       text: 'Words that all appear in the title, tags, owner or number (`issue#12`); accents and case do not matter.', stage: 'Only these stages: planning, doing, presenting, closed.',
-      owner: 'An agent: slot id or unique name.', to: 'An agent or `user`: who the issue is for.', tag: 'One tag.', with_you: 'Only those with something waiting for the person.',
+      owner: 'An agent: slot id or unique name.', to: 'An agent or `user`: who the issue is for.', tag: 'One tag.', with_you: 'Only those with something waiting for the person.', channel: 'Only those tied to this channel: room name or id.',
       closed: 'Include the closed ones (default: only open).', limit: 'Page size, 1 to 200 (default 50).', cursor: 'The `next` of the previous page.',
     },
     positional: ['text'],
@@ -171,6 +172,17 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     },
     positional: ['issue'],
     async run(ctx, by, a) { return answer(await ops.setProperties(ctx, by, a)) },
+  }),
+  verb({
+    name: 'channel',
+    description: 'Tie the issue to a channel (the room where it is talked about), move it to another, or untie it with "". One issue is in one channel at a time; a channel may hold many. The issue\'s owner joins the channel, and one line of the tether in it names the issue.',
+    help: 'Liga a issue a um canal: <issue> <canal> (o nome da sala ou o id; "" desliga).',
+    docs: { issue: REF, channel: 'The room name ("obra", "#obra") or the channel id; "" unties the issue from its channel.' },
+    positional: ['issue', 'channel'],
+    async run(ctx, by, a) {
+      const o = await ops.linkChannel(ctx, by, a)
+      return answer(o, { channel: o.summary.channel ?? '' })
+    },
   }),
   verb({
     name: 'plan',

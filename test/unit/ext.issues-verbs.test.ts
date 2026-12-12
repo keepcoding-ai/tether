@@ -48,7 +48,7 @@ async function bench(now: () => Date = () => new Date()): Promise<Bench> {
   const ctx: ops.IssuesCtx = {
     store: openIssuesStore({ io: fsIo, home, now, random: () => (n++).toString(36).padStart(7, '0'), flushMs: 60_000 }),
     slots: { get: (id) => SLOTS.find((s) => s.slotId === id), list: () => SLOTS },
-    channels: () => Promise.resolve({ nameOf: () => 'Guga' }), notifier,
+    channels: () => Promise.resolve({ nameOf: () => 'Guga' } as unknown as ops.ChannelsPort), notifier,
   }
   const verbs = new Map<string, VerbContribution>()
   registerIssueVerbs({ verbs: { register: (v) => { verbs.set(v.name, v); return { dispose: () => {} } }, instructions: () => ({ dispose: () => {} }) }, log: (m) => logs.push(m) }, Promise.resolve(ctx))
@@ -60,7 +60,7 @@ const lines = (r: VerbResult): string[] => r.text.split('\n')
 
 describe('the input schemas come from ARGS', () => {
   test('every verb has one, with the arguments of ARGS and the required ones of ARGS, and nothing else', () => {
-    assert.deepEqual(ISSUE_VERBS.map((v) => v.name), ['create', 'list', 'read', 'set', 'plan', 'item', 'ask', 'resolve', 'deliver', 'approve', 'return', 'close', 'reopen', 'link'])
+    assert.deepEqual(ISSUE_VERBS.map((v) => v.name), ['create', 'list', 'read', 'set', 'channel', 'plan', 'item', 'ask', 'resolve', 'deliver', 'approve', 'return', 'close', 'reopen', 'link'])
     for (const def of ISSUE_VERBS) {
       const schema = inputOf(def) as { properties: Record<string, { type: unknown; description?: string }>; required?: string[] }
       const shape = ARGS[def.name].shape as Record<string, z.ZodTypeAny>

@@ -68,7 +68,7 @@ export interface ListPage {
   broken: number
 }
 export interface CreateInput {
-  title: string; person: Who; owner?: Who; to?: Who; tags?: readonly string[]
+  title: string; person: Who; owner?: Who; to?: Who; tags?: readonly string[]; channel?: string
   description?: string; plan?: string; deliverables?: NonNullable<ArgsOf<'create'>['deliverables']>
 }
 /** An issue as its files are now. */
@@ -392,6 +392,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       for (const { summary: s, haystack } of index.values()) {
         if (q.owner !== undefined && s.owner !== q.owner) continue
         if (q.to !== undefined && s.to !== q.to) continue
+        if (q.channel !== undefined && s.channel !== q.channel) continue
         if (q.with_you && s.withYou === 0) continue
         if (tag !== undefined && !s.tags.some((t) => fold(t) === tag)) continue
         if (!words.every((w) => haystack.includes(w))) continue

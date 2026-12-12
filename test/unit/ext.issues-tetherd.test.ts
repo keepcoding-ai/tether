@@ -154,14 +154,14 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
   }
 
   /** `tether issues <verb> --json '<args>' --json` as the pane's agent would run it. */
-  function cli(who: string, verb: string, args: Json): Promise<Reply> {
+  function cli(who: string, verb: string, args: Json, ns = 'issues'): Promise<Reply> {
     const p = panes[who]!
     const e = { ...env, TETHER_SLOT_ID: p.slotId, TETHER_SLOT_KEY: p.key }
     return new Promise((res, rej) => {
-      execFile(process.execPath, [BIN, 'issues', verb, '--json', JSON.stringify(args), '--json'], { env: e, encoding: 'utf8', timeout: 60_000, windowsHide: true }, (err, stdout, stderr) => {
+      execFile(process.execPath, [BIN, ns, verb, '--json', JSON.stringify(args), '--json'], { env: e, encoding: 'utf8', timeout: 60_000, windowsHide: true }, (err, stdout, stderr) => {
         const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 99) : 0
         const text = (code === 0 ? stdout : stderr).trim()
-        try { res({ code, data: JSON.parse(text) }) } catch { rej(new Error(`tether issues ${verb} (${who}): exit ${code}, not JSON: ${text.slice(0, 600)} ${err?.message ?? ''}`)) }
+        try { res({ code, data: JSON.parse(text) }) } catch { rej(new Error(`tether ${ns} ${verb} (${who}): exit ${code}, not JSON: ${text.slice(0, 600)} ${err?.message ?? ''}`)) }
       })
     })
   }
@@ -432,5 +432,65 @@ describe('issues extension in a real tetherd', { timeout: 420_000 }, () => {
     const written = JSON.parse(readFileSync(index, 'utf8')) as { nextNumber: number; issues: unknown[] }
     assert.equal(written.nextNumber, 6)
     assert.equal(written.issues.length, 5)
+  })
+
+  test('8. an issue in a channel: the owner joins by its own join, the channel keeps its owner; it moves to a desk channel and unties, one line each time', async () => {
+    await connect()
+    await relaunchPanes()
+    /** Waits for a condition that is itself asked of the daemon (a refusal while it is not so yet is a no). */
+    const until = async (ok: () => Promise<boolean>, ms: number, what: string): Promise<void> => {
+      const end = Date.now() + ms
+      for (;;) {
+        if (await ok().catch(() => false)) return
+        if (Date.now() > end) throw new Error(`timed out waiting for ${what}`)
+        await sleep(250)
+      }
+    }
+    /** A verb of the channels, as the pane's agent would run it. */
+    const chan = async (who: string, verb: string, args: Json): Promise<Json> => {
+      const r = await cli(who, verb, args, 'channels')
+      assert.equal(r.code, 0, `${who}: channels ${verb} should work; it answered ${JSON.stringify(r.data).slice(0, 400)}`)
+      return r.data
+    }
+    const bodies = async (canal: string): Promise<string[]> => ((await chan('beta', 'read', { canal })).lines as Json[]).map((l) => l.body as string)
+    const members = async (canal: string): Promise<Json> => chan('beta', 'members', { canal })
+
+    // A common channel B owns; A opens an issue in it by its room name.
+    const made = await chan('beta', 'create', { name: 'obra' })
+    const common = made.channel.id as string
+    const created = await agent('alfa', 'create', { title: 'Com canal', channel: 'obra' })
+    assert.equal(created.number, 6)
+    assert.equal((await doc('alfa', 6)).summary.channel, common, 'the issue keeps only the id of the channel')
+    let m = await members('obra')
+    assert.ok((m.members as Json[]).some((x) => x.id === panes.alfa!.slotId), 'the owner of the issue joined the channel')
+    assert.equal(m.owner.id, panes.beta!.slotId, "the channel's owner did not change")
+    await until(async () => (await bodies('obra')).some((b) => /^issue#6 «Com canal» ligada a este canal por /.test(b)), 30_000, 'the tether line of the link in the common channel')
+    assert.deepEqual((await listOf({ channel: 'obra' })).issues.map((r: Json) => r.number), [6], 'list filters by the room')
+    assert.match((await agent('alfa', 'read', { issue: 6 })).summary.title, /Com canal/)
+    const read = await cli('alfa', 'read', { issue: 6 })
+    assert.match(JSON.stringify(read.data), /Com canal/)
+
+    // A desk channel: the desk gets B as its owner, and the issue moves there (the person acts, so the owner A is told).
+    await app.request({ t: 'desk-map', map: { desks: [{ id: 'd1', name: 'Mesa Obra', kind: 'queue', panes: [{ id: panes.beta!.slotId, type: 'terminal' }] }], drawer: [] } })
+    await app.request({ t: 'object-set', ext: 'for-agents', kind: 'desk', objectId: 'd1', key: 'owner', value: { owner: panes.beta!.slotId, since: new Date().toISOString(), givenBy: 'user' } })
+    const deskId = 'desk_d1'
+    await until(async () => { try { return (await members(deskId)).members.length > 0 } catch { return false } }, 30_000, 'the desk channel to be born')
+    const before = notices('alfa').length
+    const moved = await person('channel', { issue: 6, channel: deskId })
+    assert.equal(moved.acted, true, JSON.stringify(moved))
+    assert.equal(moved.summary.channel, deskId)
+    m = await members(deskId)
+    assert.ok((m.members as Json[]).some((x) => x.id === panes.alfa!.slotId), 'the owner joined the desk channel by its own join')
+    assert.equal(m.owner.id, panes.beta!.slotId, "the desk channel's owner did not change")
+    await until(async () => (await bodies(deskId)).some((b) => /^issue#6 «Com canal» ligada a este canal por /.test(b)), 30_000, 'the tether line in the desk channel')
+    await until(async () => (await bodies('obra')).some((b) => b === 'issue#6 saiu deste canal'), 30_000, 'the line of leaving in the channel left')
+    await waitUntil(() => notices('alfa').slice(before).some((n) => /issue#6 «Com canal» ligada a este canal/.test(n)), 30_000, `the owner is told of the link (notices: ${JSON.stringify(notices('alfa').slice(before))})`)
+    assert.equal((await listOf({ channel: 'obra' })).total, 0)
+
+    // Unlink: one line in the channel left, the issue keeps no channel.
+    const untied = await person('channel', { issue: 6, channel: '' })
+    assert.equal(untied.summary.channel, undefined)
+    await until(async () => (await bodies(deskId)).filter((b) => b === 'issue#6 saiu deste canal').length === 1, 30_000, 'the line of leaving in the desk channel')
+    assert.equal((await members('obra')).owner.id, panes.beta!.slotId)
   })
 })

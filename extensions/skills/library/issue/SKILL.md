@@ -102,6 +102,10 @@ Com tudo aprovado por quem a issue é para (`to`) e o plano cumprido, feche no m
 
 O tether avisa você, num aviso curto com o número da issue, o item, quem fez e o comando para ler, quando alguém resolve uma pergunta sua, aprova ou devolve um entregável seu, passa a issue para você, ou a fecha ou reabre. Se a issue é para você, avisa também de uma entrega. Leia a issue com o comando do aviso e siga; um aviso cheio de mudanças traz o resumo "+N mudanças antes; leia a issue".
 
+## 5. A issue e o canal
+
+Uma issue pode estar ligada a um canal (um por vez; um canal pode ter várias). Pedido feito num canal ("abre a issue pra isso") cria a issue já ligada a ele: passe a sala da conversa em `channel`. "Traga a issue x pra cá" liga (ou troca) com `issues_channel {"issue": 12, "channel": "obra"}`; "tira essa issue do canal" desliga com `"channel": ""`. O dono entra no canal sozinho, e o canal ganha uma linha do tether que nomeia a issue. `issues_list` filtra por `channel`; `issues_read` diz em que canal ela está.
+
 ## Erros comuns
 
 - **Abrir issue para o que é rápido** ou sem a pessoa pedir. Resposta curta ou tarefa de um passo não precisa de issue.

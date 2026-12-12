@@ -200,14 +200,16 @@ const NewDeliverable = z.object({ text: z.string(), how: z.string().optional(), 
 export const ARGS = {
   create: z.object({
     title: z.string(), description: z.string().optional(), owner: z.string().optional(), to: z.string().optional(),
-    tags: z.array(z.string()).optional(), plan: z.string().optional(), deliverables: z.array(NewDeliverable).optional(),
+    tags: z.array(z.string()).optional(), plan: z.string().optional(), deliverables: z.array(NewDeliverable).optional(), channel: z.string().optional(),
   }).strict(),
   list: z.object({
     text: z.string().optional(), stage: z.array(z.enum(STAGES)).optional(), owner: z.string().optional(), to: z.string().optional(), tag: z.string().optional(),
-    with_you: z.boolean().optional(), closed: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional(), cursor: z.string().optional(),
+    with_you: z.boolean().optional(), channel: z.string().optional(), closed: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional(), cursor: z.string().optional(),
   }).strict(),
   read: z.object({ issue: Ref, item: ItemId.optional(), section: z.enum(SECTIONS).optional(), activity: z.boolean().optional(), all: z.boolean().optional() }).strict(),
   set: z.object({ issue: Ref, title: z.string().optional(), description: z.string().optional(), owner: z.string().optional(), to: z.string().optional(), tags: z.array(z.string()).optional() }).strict(),
+  /** The channel the issue is tied to: a room name or a channel id; "" unties it. */
+  channel: z.object({ issue: Ref, channel: z.string() }).strict(),
   plan: z.object({ issue: Ref, outline: z.string(), under: z.string().optional() }).strict(),
   item: z.object({
     issue: Ref, ids: Ids.optional(), state: ItemState.optional(), text: z.string().optional(), why: z.string().optional(), how: z.string().optional(),
