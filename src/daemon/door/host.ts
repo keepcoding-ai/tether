@@ -19,9 +19,12 @@ import { SlotsService } from './slots.ts'
 import { SuspendWaker } from './suspend.ts'
 import { ENV_SLOT_KEY, type DeliveryClaim, type DoorApi, type DoorAttention, type DoorDelivery, type DoorDesks, type DoorEvents, type DoorObjects, type DoorRequests, type DoorSlots, type DoorVerbs } from './types.ts'
 import { VerbRegistry } from './verbs.ts'
+import { AskQueue, ASK_OWNER } from '../ask.ts'
 
 export interface DoorHostOptions {
   log: (msg: string) => void
+  /** tetherd's own door: the core's notices and questions to the person (src/daemon/ask.ts) with their verbs, under `core`. */
+  ask?: boolean
 }
 
 export class DoorHost implements DoorSeams {
@@ -49,6 +52,11 @@ export class DoorHost implements DoorSeams {
   /** The extensions' own requests and events (N1): `ext-request` reaches the handler of that extension and name; `ext-event` goes to every client. */
   private readonly extRequests = new ExtRequestService(() => this.portRef, (msg) => this.opts.log(`door: ${msg}`))
 
+  /** The core's notices and questions to the person (`person notify`, `person ask`); only in tetherd's own door. */
+  readonly ask: AskQueue | undefined
+  /** What the core itself registers (the ask queue's verbs, requests and delivery). */
+  private readonly coreOwn = new DisposableStore()
+
   constructor(opts: DoorHostOptions) {
     this.opts = opts
     this.suspend = new SuspendWaker({ port: () => this.portRef, panes: () => this.desks, log: (msg) => this.opts.log(msg) })
@@ -72,7 +80,26 @@ export class DoorHost implements DoorSeams {
     this.requests.register('ext-request', this.extRequests.handleRequest)
     this.mcp = new DoorMcp({ log: (msg) => this.opts.log(msg), verbs: this.verbs, port: () => this.portRef })
     this.delivery = new DeliveryService({ log: (msg) => this.opts.log(msg), mcp: this.mcp, port: () => this.portRef, wake: (slotId) => { this.suspend.resume(slotId, 'entrega') } })
+    this.ask = opts.ask ? this.coreAsk() : undefined
   }
+
+  /** The ask queue on the core's own parts of the door: verbs and delivery as an extension gets them, under `core`. */
+  private coreAsk(): AskQueue {
+    const own = this.coreOwn
+    const delivery = this.delivery.apiFor(ASK_OWNER, own)
+    const ask = new AskQueue({
+      verbs: { register: (verb) => this.verbs.register(ASK_OWNER, verb), instructions: (text) => this.verbs.instructions(ASK_OWNER, text) },
+      delivery: { deliver: (slotId, msg) => delivery.deliver(slotId, msg), enable: () => this.mcp.enableDelivery() },
+      events: this.extRequests.eventsFor(ASK_OWNER, own),
+      requests: this.extRequests.requestsFor(ASK_OWNER, own),
+      log: (msg) => this.log(msg),
+    })
+    ask.register(own)
+    return ask
+  }
+
+  /** tetherd closes: the open questions go back to their agents as `dismissed` while the slots still run. */
+  async closing(): Promise<void> { await this.ask?.dispose() }
 
   /** The server's port; undefined in a satellite. */
   get port(): SlotPort | undefined { return this.portRef }
@@ -159,7 +186,7 @@ export class DoorHost implements DoorSeams {
   connClosed(conn: number): void { this.extRequests.connClosed(conn) }
   exited(slotId: string): void { this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.attentionService.exited(slotId) }
 
-  forgotten(slotId: string): Promise<void> { this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.slotsService.forgotten(slotId); this.suspend.forgotten(slotId); return Promise.all([this.attentionService.forgotten(slotId), this.objects.dropPane(slotId), this.delivery.forgotten(slotId)]).then(() => undefined) }
+  forgotten(slotId: string): Promise<void> { this.ask?.forgotten(slotId); this.slotKeys.revoke(slotId); this.mcp.revoke(slotId); this.slotsService.forgotten(slotId); this.suspend.forgotten(slotId); return Promise.all([this.attentionService.forgotten(slotId), this.objects.dropPane(slotId), this.delivery.forgotten(slotId)]).then(() => undefined) }
 
   /**
    * The start, after the extensions activated: a hold whose extension is not active (turned off, failed, gone) is a hold

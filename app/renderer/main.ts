@@ -88,6 +88,9 @@ import { StatusRegistry, statusViewsOf } from './status-rules.ts'
 import { StatusBar } from './status-bar.ts'
 import { setupBell } from './bell.ts'
 import { showToast, toastSnapshot } from './toast.ts'
+import { askCarousel } from './ask-card.ts'
+import { ASK_OWNER, wireAgentAsks } from './ask-agents.ts'
+import { slotTitle } from '../shared/agent-info.ts'
 import { openMoveDialog } from './move-dialog.ts'
 import { paneDropOnDesk } from './desk-pane-drop-rules.ts'
 import { openSessionsDialog, refreshSessionsDialog } from './sessions-dialog.ts'
@@ -257,6 +260,16 @@ const door = new DoorHost({
     return { state: was || started.length > 0 ? 'woke' : 'already', panes: started }
   },
   log: message => console.warn(message),
+})
+// The agents' notices and questions (src/daemon/ask.ts) on the corner card; the identity comes from the slot.
+wireAgentAsks({
+  daemon: door.daemonFor(ASK_OWNER),
+  carousel: askCarousel(),
+  identityOf: slotId => {
+    const s = slots.get(slotId)
+    return { kind: s?.kind ?? 'shell', name: s ? slotTitle({ name: s.name, title: s.title, cwd: s.cwd ?? slotId }) : slotId, seed: slotId, emblem: emblemOfPanel(slotId) }
+  },
+  openAgent: slotId => revealPane(slotId),
 })
 const sealActivations = new Map<number, Set<() => void>>()
 /** The empty panes (F5): a reserved place with the chooser inside (app/renderer/empty-panel.ts). */
