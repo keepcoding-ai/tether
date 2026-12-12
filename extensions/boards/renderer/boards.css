@@ -204,3 +204,26 @@ html[data-theme="light"] .bd-pane { --bd-alert-text: color-mix(in srgb, var(--x-
 @container bd (max-width: 640px) { .bd-pgs { grid-template-columns: minmax(0, 1fr); } .bd-pgs > div + div { border-left: 0; } }
 @container bd (max-width: 560px) { .bd-pns { flex-wrap: wrap; } .bd-pn { flex: 1 1 33%; padding: 9px 12px 8px; } .bd-pn b { font-size: 22px; } }
 @media (prefers-reduced-motion: reduce) { .bd-gb > svg.ph { transition: none; } }
+
+/* The board's own order (slice Q5): grip and row menu show on hover and focus only; the drop line and the quiet line. */
+.bd-lbody { position: relative; }
+.bd-lr .bd-gr { position: absolute; left: 3px; top: 50%; z-index: 1; width: 10px; height: 18px; margin-top: -9px; border-radius: 3px; cursor: grab; opacity: 0; touch-action: none;
+  background: radial-gradient(circle, var(--fg-dim) 1.1px, transparent 1.4px) 0 0 / 5px 6px; }
+.bd-lr .bd-rm { position: absolute; right: 1px; top: 50%; z-index: 1; display: grid; place-items: center; width: 16px; height: 22px; margin-top: -11px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--fg-dim); cursor: pointer; opacity: 0; }
+.bd-rm svg.ph { width: 12px; height: 12px; }
+.bd-lr:hover .bd-gr, .bd-lr:focus-within .bd-gr, .bd-lr:hover .bd-rm, .bd-lr:focus-within .bd-rm { opacity: 1; }
+.bd-lr .bd-rm:hover { background: var(--bg-hover); color: var(--fg); }
+.bd-sorted .bd-gr { display: none; }
+.bd-dragging, .bd-dragging * { cursor: grabbing; user-select: none; }
+.bd-dragging .bd-lr:hover .bd-rm { opacity: 0; }
+.bd-nodrop, .bd-nodrop * { cursor: not-allowed; }
+.bd-lr.held { opacity: .45; }
+.bd-dl { position: absolute; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--accent); pointer-events: none; z-index: 2; }
+.bd-lq { flex: none; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 16px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; }
+.bd-lq svg.ph { flex: none; width: 12px; height: 12px; }
+.bd-lq .bd-lqt { color: var(--fg); }
+.bd-lq .bd-sp { flex: 1; }
+.bd-ln { flex: none; display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 0 16px; border-top: 1px solid var(--border); font-size: 12px; }
+.bd-ln .bd-lnt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-pane .bd-lq .bd-lnk, .bd-pane .bd-ln .bd-lnk { flex: none; padding: 0 4px; border: 0; background: none; color: var(--accent); font-size: 11.5px; cursor: pointer; }
+.bd-pane .bd-lq .bd-lnk:hover, .bd-pane .bd-ln .bd-lnk:hover { text-decoration: underline; }

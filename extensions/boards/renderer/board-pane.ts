@@ -11,7 +11,7 @@ import { icon } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { conds, lineOf, type Cond, type Filter, type Stage } from '../filter-rules.ts'
 import type { Summary } from '../../issues/schema.ts'
-import type { Touched } from './board-model.ts'
+import { byNewest, type Touched } from './board-model.ts'
 import { buildCard, cardSig, cardView } from './card.ts'
 import type { BoardViewKind, BoardsClient, BoardView, GroupKind, SetPatch } from './client.ts'
 import { el, reconcile } from './dom.ts'
@@ -21,10 +21,11 @@ import { choose, openStages, railWidth, readingOrder } from './fit.ts'
 import { followsPlace } from '../desk-rules.ts'
 import { boardParams, boardTitle, noticeOf } from './pane-rules.ts'
 import type { PlaceDesks } from './place-desks.ts'
-import { ListView } from './list-view.ts'
+import { BY, ListView } from './list-view.ts'
 import { PanelView } from './panel-view.ts'
 import { ViewWatcher } from './visibility.ts'
-import { GROUP_LABEL, MENU_MAX, foldKey, listOf, panelOf, type Grouping, type NumberKey, type SortKey } from '../view-rules.ts'
+import { GROUP_LABEL, MENU_MAX, foldKey, listOf, panelOf, type Grouping, type NumberKey, type SortKey, type SortState } from '../view-rules.ts'
+import { adoptSort, fullOrder, joinsRun, moveInOrder, positionText, sameOrder, stepOf, trimOrder, type Place } from '../order-rules.ts'
 
 /** What the pane needs of the app. */
 export interface BoardHost {
@@ -143,6 +144,16 @@ export class BoardPane {
   private local: Filter | undefined
   private saving = false
   private again = false
+  /** The board's own order, as the person just made it here until the daemon says it is kept (the same pattern as the filter's `local`). */
+  private ordLocal: string[] | undefined
+  private ordBusy = false
+  private ordAgain = false
+  /** The order the list was last drawn with (a record that brings another one repaints the list; the same one does not). */
+  private drawnOrder: readonly string[] | undefined
+  /** Issues that entered the cut after this pane read it: "novas no fim" while the order does not know them. */
+  private readonly fresh = new Set<string>()
+  /** The way back of the last act on the order: the order before it (and the sort, when keeping a sort). Alt presses within RUN_MS share one. */
+  private undoNote: { t: string; was: string[]; run?: string; at: number; sort?: SortState } | undefined
   private built = 0
   private viewBuilt = 0
   private noticeSig = ''
@@ -231,6 +242,7 @@ export class BoardPane {
     if (this.disposed) return
     this.disposed = true
     for (const s of this.subs) s.dispose()
+    this.listV?.dispose()
     this.deskWatch?.dispose()
     this.deskWatch = undefined
     this.feed.dispose()
@@ -294,7 +306,7 @@ export class BoardPane {
   private draw(c: FeedChange): void {
     if (this.disposed) return
     switch (c.kind) {
-      case 'all': this.paintName(); this.paintBar(); this.paintNotice(); this.paintFlip(); this.paintBody(); break
+      case 'all': this.fresh.clear(); this.paintName(); this.paintBar(); this.paintNotice(); this.paintFlip(); this.paintBody(); break
       case 'head': this.paintName(); this.paintBar(); this.paintNotice(); this.layoutChanged(); break
       case 'state': this.paintNotice(); this.paintBody(); break
       case 'stages': this.paintStages(c.touched); break
@@ -496,17 +508,186 @@ export class BoardPane {
   private dropOthers(): void {
     const v = this.view()
     if (v !== 'kanban' && this.kanban) { this.kanban.remove(); this.kanban = undefined; this.cols = new Map() }
-    if (v !== 'list' && this.listV) { this.viewBuilt += this.listV.built; this.listV.element.remove(); this.listV = undefined }
+    if (v !== 'list' && this.listV) { this.viewBuilt += this.listV.built; this.listV.dispose(); this.listV.element.remove(); this.listV = undefined }
     if (v !== 'panel' && this.panelV) { this.viewBuilt += this.panelV.built; this.panelV.element.remove(); this.panelV = undefined }
   }
 
   private items(): Summary[] { return this.feed.data.shownAll(this.word, this.host.now()) }
 
   private paintList(): void {
-    if (!this.listV) { this.listV = new ListView(); this.body.append(this.listV.element) }
+    if (!this.listV) {
+      this.listV = new ListView()
+      this.listV.onDrop = (id, group, to) => { this.moveRows([id], to, group) }
+      this.body.append(this.listV.element)
+    }
     this.listV.element.hidden = false
-    this.listV.paint({ items: this.items(), now: this.host.now(), grouping: this.grouping(), shut: this.shutNow() })
+    const order = this.orderNow()
+    this.listV.paint({ items: this.items(), now: this.host.now(), grouping: this.grouping(), shut: this.shutNow(), order, fresh: this.fresh })
+    this.drawnOrder = order
+    this.paintLine()
+    this.listV.paintUndo(this.undoNote?.t)
     this.drawnLay = this.layKey()
+  }
+
+  // ---- the board's own order ---------------------------------------------------------------
+
+  private orderNow(): readonly string[] | undefined { return this.ordLocal ?? this.record()?.order }
+
+  /** The one quiet line above the rows: a state the person entered (sorted) takes it, else the news; the rest is behind "mais". */
+  private paintLine(): void {
+    const lv = this.listV
+    if (!lv) return
+    const n = lv.news.length
+    const sort = lv.sorted()
+    const news = `${n} ${n === 1 ? 'nova' : 'novas'} no fim`
+    if (sort) lv.paintLine({ text: BY[sort.sort], icon: 'sort-ascending', acts: [{ act: 'lback', label: 'Voltar à minha ordem' }], more: n > 0 ? 1 : 0 })
+    else if (n > 0) lv.paintLine({ text: news, icon: 'arrow-line-down', acts: [{ act: 'lnew', label: 'Ir até lá' }], more: 0 })
+    else lv.paintLine(undefined)
+  }
+
+  /** Moves rows to a place in the board's own order: one write for the gesture, the screen answering at once. */
+  private moveRows(ids: readonly string[], to: Place, group: string | undefined, run?: string): boolean {
+    const lv = this.listV
+    if (!lv || lv.sorted() || this.disposed) return false
+    const all = this.feed.data.all()
+    const loose = [...all].sort(byNewest).map((s) => s.id)
+    const full = fullOrder(this.orderNow(), loose)
+    const scope = lv.scopeOf(group)
+    const next = moveInOrder(full, ids, to, scope)
+    if (!next) return false
+    const rank = new Map(next.map((x, i) => [x, i]))
+    const after = [...scope].sort((a, b) => (rank.get(a) ?? 1e9) - (rank.get(b) ?? 1e9))
+    const first = all.find((s) => s.id === ids[0])
+    const word = this.word.trim() !== ''
+    const pos = positionText(after, ids, word)
+    const t = `${pos[0]!.toUpperCase()}${pos.slice(1)}: ${ids.length > 1 ? `${ids.length} issues` : `“${first?.title ?? ids[0]}”`}`
+    const at = this.host.now()
+    const join = joinsRun(this.undoNote, run, at)
+    this.undoNote = { t, was: join && this.undoNote ? this.undoNote.was : [...(this.orderNow() ?? [])], ...(run ? { run } : {}), at }
+    for (const id of ids) lv.ensure(group, after.indexOf(id))
+    this.writeOrder(trimOrder(next, new Set(loose)))
+    lv.focusRow(ids[0]!, group)
+    return true
+  }
+
+  /** The order, kept: painted now, written once (a second gesture while one is out goes after it, the last one wins). */
+  private writeOrder(next: string[]): void {
+    this.ordLocal = next
+    const have = new Set(next)
+    for (const id of [...this.fresh]) if (have.has(id)) this.fresh.delete(id)
+    if (this.feed.visible && this.feed.data.loaded) this.paintList()
+    if (this.ordBusy) { this.ordAgain = true; return }
+    this.sendOrder()
+  }
+
+  private sendOrder(): void {
+    const o = this.ordLocal
+    if (!o) return
+    this.ordBusy = true
+    this.host.client.set(this.boardId, { order: o }).then((b) => {
+      this.ordBusy = false
+      if (this.ordAgain) { this.ordAgain = false; this.sendOrder(); return }
+      this.ordLocal = undefined
+      this.recordChanged(b)
+    }, (e: unknown) => {
+      this.ordBusy = false
+      this.ordAgain = false
+      this.ordLocal = undefined
+      this.undoNote = undefined
+      this.host.say(e instanceof Error ? e.message : String(e))
+      if (this.feed.visible && this.feed.data.loaded) this.paintList()
+    })
+  }
+
+  private undoOrder(): void {
+    const u = this.undoNote
+    if (!u || !this.listV) return
+    this.undoNote = undefined
+    if (u.sort) this.listV.setSort(u.sort)
+    this.writeOrder(u.was)
+  }
+
+  /** "Guardar como minha ordem": what the column shows becomes the board's order (with the way back, sort included). */
+  private keepSort(): void {
+    const lv = this.listV
+    const sort = lv?.sorted()
+    if (!lv || !sort) return
+    const loose = [...this.feed.data.all()].sort(byNewest).map((s) => s.id)
+    const next = adoptSort(fullOrder(this.orderNow(), loose), lv.cutIds())
+    this.undoNote = { t: `Agora é a sua ordem: ${BY[sort.sort].toLowerCase()}`, was: [...(this.orderNow() ?? [])], at: this.host.now(), sort }
+    lv.setSort(undefined)
+    if (next) this.writeOrder(trimOrder(next, new Set(loose)))
+    else this.paintList()
+  }
+
+  /** Brings the first new row into sight (the line goes: it was seen). */
+  private goNew(): void {
+    const lv = this.listV
+    const id = lv?.news[0]
+    if (!lv || id === undefined) return
+    const at = lv.reveal(id)
+    if (!at) return
+    lv.ensure(at.group, lv.scopeOf(at.group).indexOf(id))
+    this.fresh.clear()
+    this.paintList()
+    lv.scrollToRow(id, at.group)
+  }
+
+  private openRowMenu(row: HTMLElement, a: HTMLElement, e: MouseEvent | undefined): void {
+    const lv = this.listV
+    const id = row.dataset.key
+    if (!lv || !id) return
+    const gk = lv.groupOfRow(row)
+    const scope = lv.scopeOf(gk)
+    const rows: ContextMenuRow[] = []
+    if (lv.sorted()) {
+      rows.push({ id: 'boards.keep-sort', icon: 'sort-ascending', label: 'Guardar como minha ordem', dynamic: true, run: () => { this.keepSort() } })
+      rows.push({ id: 'boards.back-own', icon: 'arrow-line-up', label: 'Voltar à minha ordem', dynamic: true, run: () => { lv.setSort(undefined); this.paintList() } })
+    } else {
+      if (stepOf(scope, id, 'top')) rows.push({ id: 'boards.put-first', icon: 'arrow-line-up', label: 'Pôr em primeiro', dynamic: true, run: () => { this.moveRows([id], { top: true }, gk) } })
+      if (stepOf(scope, id, 'end')) rows.push({ id: 'boards.put-last', icon: 'arrow-line-down', label: 'Pôr no fim', dynamic: true, run: () => { this.moveRows([id], { end: true }, gk) } })
+    }
+    if (rows.length === 0) return
+    const at = e && (e.clientX || e.clientY) ? { x: e.clientX, y: e.clientY } : (() => { const r = a.getBoundingClientRect(); return { x: r.left, y: r.bottom } })()
+    this.host.menu(at.x, at.y, rows, a)
+  }
+
+  private openLineMore(a: HTMLElement, e: MouseEvent): void {
+    const n = this.listV?.news.length ?? 0
+    if (n === 0) return
+    const at = this.menuAt(a, e)
+    this.host.menu(at.x, at.y, [{ id: 'boards.go-new', icon: 'arrow-line-down', label: `${n} ${n === 1 ? 'nova' : 'novas'} no fim`, dynamic: true, run: () => { this.goNew() } }], a)
+  }
+
+  /** The keys of the list: Ctrl+Z, and Alt with the arrows (or Home and End) to carry the row; the focus stays on it. */
+  private listKey(e: KeyboardEvent, t: HTMLElement | null): boolean {
+    const lv = this.listV
+    if (!lv || this.view() !== 'list' || !t) return false
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+      if (typing || !this.undoNote) return false
+      e.preventDefault(); e.stopPropagation()
+      this.undoOrder()
+      return true
+    }
+    const row = typing ? null : t.closest<HTMLElement>('.bd-lr')
+    if (!row || !lv.element.contains(row) || !row.dataset.key) return false
+    if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
+      const m = ({ ArrowUp: 'up', ArrowDown: 'down', Home: 'top', End: 'end' } as const)[e.key as 'ArrowUp']
+      if (!m) return false
+      e.preventDefault(); e.stopPropagation()
+      if (lv.sorted()) return true
+      const gk = lv.groupOfRow(row)
+      const to = stepOf(lv.scopeOf(gk), row.dataset.key, m)
+      if (to) this.moveRows([row.dataset.key], to, gk, `alt:${row.dataset.key}`)
+      return true
+    }
+    if (e.key.toLowerCase() === 'm' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault()
+      this.openRowMenu(row, row.querySelector<HTMLElement>('.bd-rm') ?? row, undefined)
+      return true
+    }
+    return false
   }
 
   private panelNow(): ReturnType<typeof panelOf> { return panelOf(this.items(), this.feed.data.stages, this.host.now()) }
@@ -531,7 +712,9 @@ export class BoardPane {
   /** Another tab (or an agent) changed how the board is looked at: the active view is drawn once. */
   private layoutChanged(): void {
     this.paintFlip()
-    if (!this.feed.data.loaded || this.layKey() === this.drawnLay) return
+    if (!this.feed.data.loaded) return
+    const ordChanged = this.view() === 'list' && !sameOrder(this.drawnOrder, this.orderNow())
+    if (this.layKey() === this.drawnLay && !ordChanged) return
     const was = this.drawnLay.split('|', 1)[0]
     this.paintBody()
     if (was !== this.view()) this.feed.widen()
@@ -687,7 +870,7 @@ export class BoardPane {
     if (this.wantedNote() !== this.noteKind) { this.paintBody(); this.paintBar(); return }
     if (this.noteKind === 'empty') return
     const v = this.view()
-    if (v === 'list') this.paintList()
+    if (v === 'list') { for (const id of t.entered ?? []) this.fresh.add(id); this.paintList() }
     else if (v === 'panel') this.paintPanel()
     else for (const s of t.stages) this.paintStage(s)
     const n = this.bar.querySelector('.bd-fn')
@@ -762,6 +945,13 @@ export class BoardPane {
       case 'rename': this.beginRename(); break
       case 'view': { const v = a.dataset.v as BoardViewKind | undefined; if (v && v !== this.view()) this.commitLayout({ view: v }); break }
       case 'sort': if (this.listV && a.dataset.k) { this.listV.sortBy(a.dataset.k as SortKey); this.paintList() } break
+      case 'grip': break
+      case 'rmenu': { const row = a.closest<HTMLElement>('.bd-lr'); if (row) this.openRowMenu(row, a, e); break }
+      case 'lback': if (this.listV) { this.listV.setSort(undefined); this.paintList() } break
+      case 'lnew': this.goNew(); break
+      case 'lqmore': this.openLineMore(a, e); break
+      case 'lundo': this.undoOrder(); break
+      case 'loff': this.undoNote = undefined; this.listV?.paintUndo(undefined); break
       case 'group': this.openGroupMenu(a, e); break
       case 'gfold': if (a.dataset.g !== undefined) this.foldGroup(a.dataset.g); break
       case 'lmore': if (this.listV && a.dataset.g !== undefined) { this.listV.more(a.dataset.g); this.paintList() } break
@@ -796,6 +986,7 @@ export class BoardPane {
       } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.keepWord() }
       return
     }
+    if (this.listKey(e, t)) return
     if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && t && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !t.isContentEditable) {
       e.preventDefault()
       this.qin.focus()

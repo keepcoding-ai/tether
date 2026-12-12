@@ -20,7 +20,12 @@ export const byNewest = (a: Pick<Summary, 'updated' | 'id'>, b: Pick<Summary, 'u
 export const cursorOf = (s: Pick<Summary, 'updated' | 'id'>): string => `${s.updated}|${s.id}`
 
 /** What an event touched: the stages whose cards or counts changed, and the ids whose card must be redone. */
-export interface Touched { stages: Set<Stage>; ids: Set<string> }
+export interface Touched {
+  stages: Set<Stage>
+  ids: Set<string>
+  /** The ids that came into the cut with this event (the daemon says `from` none and the pane did not hold them): the list's "novas". */
+  entered?: Set<string>
+}
 
 export class BoardData {
   private readonly by = new Map<Stage, StageData>()
@@ -105,6 +110,7 @@ export class BoardData {
       into.total++ // it is new here, whether it came from another stage or from outside the board
     }
     if (was === s.stage) into.issues = into.issues.filter((x) => x.id !== e.id)
+    if (!old && e.from === undefined) touched.entered = new Set([e.id])
     into.issues.push(s)
     into.total = Math.max(into.total, into.issues.length)
     into.issues.sort(byNewest)

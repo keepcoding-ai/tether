@@ -2,15 +2,18 @@
 // click on a header sorts what is in sight (passing: it is not saved and touches no order), a click on a group folds it, a click on a row
 // opens the issue (the pane's one listener reads `data-open`). Only what is shown is built: a group gives LIST_FIRST rows and "mais"
 // gives more; a folded group builds none. A row is rebuilt only when its signature changes; the others stay as they are (reconcile).
-// The rules (order, groups) are view-rules.ts; this file only turns them into nodes. No requests, no timers.
+// The rules (order, groups) are view-rules.ts and order-rules.ts; this file only turns them into nodes. No requests, no timers; the
+// drag (list-drag.ts) lives only while a gesture is on. The list is in the board's own order unless a header sorts it (then there is no grip).
 import { icon } from '../../../app/renderer/icons.ts'
 import type { Summary } from '../../issues/schema.ts'
 import {
-  GROUP_LABEL, LIST_FIRST, MORE_STEP, SORT_KEYS, daysStill, foldKey, groupsOf, newestFirst, nextSort, sortItems, tokenOf,
+  GROUP_LABEL, LIST_FIRST, MORE_STEP, SORT_KEYS, daysStill, foldKey, groupsOf, nextSort, sortItems, tokenOf,
   type Grouping, type SortKey, type SortState, type Token,
 } from '../view-rules.ts'
+import { orderItems, unknownIds, type Place } from '../order-rules.ts'
 import { cardView, type CardView } from './card.ts'
 import { el, reconcile, setHidden } from './dom.ts'
+import { ListDrag } from './list-drag.ts'
 
 
 export interface RowView extends CardView {
@@ -41,13 +44,29 @@ export interface ListInput {
   grouping: Grouping
   /** Fold keys (`<grouping>.<group>`) that are shut. */
   shut: ReadonlySet<string>
+  /** The board's own order (issue ids); absent: nobody placed a row yet, and the rows go newest first. */
+  order: readonly string[] | undefined
+  /** Issues that entered the cut after the pane was read: the ones the order does not know are "novas no fim". */
+  fresh: ReadonlySet<string>
 }
+
+/** The line of a sorted list, in the words of the pad. */
+export const BY: Record<SortKey, string> = { changed: 'Por mexida', title: 'Por nome', owner: 'Por quem dirige', moment: 'Por momento', me: 'Com você primeiro' }
 
 interface GroupEl { key: string; section: HTMLElement; head: HTMLButtonElement | undefined; label: HTMLElement | undefined; count: HTMLElement | undefined; rows: HTMLElement; more: HTMLButtonElement; sig: string }
 
 export function buildRow(v: RowView): HTMLElement {
   const row = el('div', 'bd-lr')
   row.dataset.open = v.id
+  const grip = el('span', 'bd-gr')
+  grip.dataset.act = 'grip'
+  grip.title = 'Arrastar (ou Alt+↑ e Alt+↓)'
+  const rm = el('button', 'bd-rm')
+  rm.type = 'button'
+  rm.dataset.act = 'rmenu'
+  rm.title = 'Mais ações (M)'
+  rm.setAttribute('aria-label', 'Mais ações da issue')
+  rm.append(icon('dots-three'))
   const t = el('span', 'bd-l-t')
   const b = el('button', 'bd-lt', v.title)
   b.type = 'button'
@@ -81,7 +100,7 @@ export function buildRow(v: RowView): HTMLElement {
   const time = el('time', '', v.when)
   time.title = v.whenTitle
   w.append(time)
-  row.append(t, m, y, o, g, w)
+  row.append(grip, t, m, y, o, g, w, rm)
   return row
 }
 
@@ -91,6 +110,8 @@ export class ListView {
   built = 0
   private readonly bar = el('div', 'bd-lbar')
   private readonly groupBtn = el('button', 'bd-lgrp')
+  private readonly line = el('div', 'bd-lq')
+  private readonly undoBar = el('div', 'bd-ln')
   private readonly head = el('div', 'bd-lh')
   private readonly body = el('div', 'bd-scroll bd-lbody')
   private readonly heads = new Map<SortKey, HTMLButtonElement>()
@@ -101,6 +122,14 @@ export class ListView {
   private sort: SortState | undefined
   private sortSig = ''
   private groupSig = ''
+  private lineSig = '\u0000'
+  private undoSig = ''
+  private readonly drag: ListDrag
+  /** The ids in sight of each group, in the order shown (the plain list under ALL): what a move is measured against. */
+  private readonly scopes = new Map<string, string[]>()
+  /** The ids that entered and are not in the order yet, in the order shown. */
+  news: string[] = []
+  private cut: string[] = []
 
   constructor() {
     this.groupBtn.type = 'button'
@@ -124,7 +153,89 @@ export class ListView {
     }
     this.empty.hidden = true
     this.body.append(this.empty)
-    this.element.append(this.bar, this.head, this.body)
+    this.line.hidden = true
+    this.undoBar.hidden = true
+    this.element.append(this.bar, this.line, this.head, this.body, this.undoBar)
+    this.drag = new ListDrag({ list: this.element, body: this.body, sorted: () => this.sort !== undefined, drop: (id, gk, to) => { this.onDrop?.(id, gk, to) } })
+  }
+
+  /** The pane's answer to a drop. */
+  onDrop: ((id: string, group: string | undefined, to: Place) => void) | undefined
+
+  dispose(): void { this.drag.dispose() }
+
+  /** Every id of the cut in the order shown (the sorted one, while a header sorts), before groups. */
+  cutIds(): string[] { return this.cut }
+
+  /** The sort a header chose, if any (passing, this place's alone). */
+  sorted(): SortState | undefined { return this.sort }
+  setSort(st: SortState | undefined): void { this.sort = st; this.caps.clear() }
+  /** The ids in sight of a group (undefined: the plain list), in the order shown. */
+  scopeOf(group: string | undefined): readonly string[] { return this.scopes.get(group ?? ALL) ?? [] }
+  /** Every id in sight, in the order shown, once. */
+  shownIds(): string[] { return [...new Set([...this.scopes.values()].flat())] }
+  /** The group (undefined: none) a row node belongs to. */
+  groupOfRow(row: HTMLElement): string | undefined { return row.closest<HTMLElement>('.bd-gg')?.dataset.gk }
+
+  /** The row of an id in a group, if built. */
+  rowEl(id: string, group: string | undefined): HTMLElement | undefined {
+    const g = this.groups.get(group ?? ALL)
+    return g ? ([...g.rows.children] as HTMLElement[]).find((n) => n.dataset.key === id) : undefined
+  }
+
+  /** The rows of a group go at least up to the index `at`, so the one that moved stays in sight. Call before the paint. */
+  ensure(group: string | undefined, at: number): void {
+    const k = group ?? ALL
+    if (at >= (this.caps.get(k) ?? LIST_FIRST)) this.caps.set(k, at + 1)
+  }
+
+  /** Focus stays on the row that moved (the reconcile may have taken the node somewhere else). */
+  focusRow(id: string, group: string | undefined): void {
+    this.rowEl(id, group)?.querySelector<HTMLElement>('.bd-lt')?.focus({ preventScroll: true })
+  }
+
+  /** Brings a row into sight: its group shows rows up to it. Returns whether the paint must run again. */
+  reveal(id: string): { group: string | undefined } | undefined {
+    for (const [k, ids] of this.scopes) if (ids.includes(id)) return { group: k === ALL ? undefined : k }
+    return undefined
+  }
+
+  scrollToRow(id: string, group: string | undefined): void {
+    this.rowEl(id, group)?.scrollIntoView({ block: 'center' })
+  }
+
+  /** The quiet line: one, always; with nothing to say it is not there. */
+  paintLine(say: { text: string; icon: Parameters<typeof icon>[0]; acts: { act: string; label: string }[]; more: number } | undefined): void {
+    const sig = say ? JSON.stringify(say) : ''
+    if (sig === this.lineSig) return
+    this.lineSig = sig
+    setHidden(this.line, !say)
+    if (!say) { this.line.replaceChildren(); return }
+    const out: Element[] = [icon(say.icon), el('span', 'bd-lqt', say.text)]
+    for (const a of say.acts) { const b = el('button', 'bd-lnk', a.label); b.type = 'button'; b.dataset.act = a.act; out.push(b) }
+    out.push(el('span', 'bd-sp'))
+    if (say.more > 0) { const m = el('button', 'bd-lnk', `mais ${say.more}`); m.type = 'button'; m.dataset.act = 'lqmore'; m.setAttribute('aria-haspopup', 'menu'); out.push(m) }
+    this.line.replaceChildren(...out)
+  }
+
+  /** The note at the foot: what was done to the order, and the way back. */
+  paintUndo(text: string | undefined): void {
+    if (text === this.undoSig) return
+    this.undoSig = text ?? ''
+    setHidden(this.undoBar, text === undefined)
+    if (text === undefined) { this.undoBar.replaceChildren(); return }
+    const t = el('span', 'bd-lnt', text)
+    t.title = text
+    const u = el('button', 'bd-lnk', 'Desfazer')
+    u.type = 'button'
+    u.dataset.act = 'lundo'
+    u.title = 'Desfazer (Ctrl+Z)'
+    const x = el('button', 'bd-lnk', '×')
+    x.type = 'button'
+    x.dataset.act = 'loff'
+    x.title = 'Dispensar'
+    x.setAttribute('aria-label', 'Dispensar')
+    this.undoBar.replaceChildren(t, u, x)
   }
 
   /** The order in sight, for the pane's snapshot. */
@@ -148,13 +259,19 @@ export class ListView {
 
   paint(inp: ListInput): void {
     this.paintHeader(inp.grouping)
-    const ordered = this.sort ? sortItems(inp.items, this.sort) : [...inp.items].sort(newestFirst)
+    const own = orderItems(inp.order, inp.items)
+    const ordered = this.sort ? sortItems(own, this.sort) : own
+    this.news = inp.fresh.size > 0 ? unknownIds(inp.order, own.map((s) => s.id)).filter((id) => inp.fresh.has(id)) : []
+    this.element.classList.toggle('bd-sorted', this.sort !== undefined)
+    this.scopes.clear()
+    this.cut = ordered.map((x) => x.id)
     const grouped = inp.grouping === 'none' ? undefined : groupsOf(ordered, inp.grouping, inp.now)
     const list = grouped ?? [{ key: ALL, label: '', items: ordered }]
     setHidden(this.empty, list.some((g) => g.items.length > 0))
     const keep = new Set<string>()
     list.forEach((g, i) => {
       keep.add(g.key)
+      this.scopes.set(g.key, g.items.map((s) => s.id))
       const ge = this.groupEl(g.key, grouped !== undefined)
       if (this.body.children[i + 1] !== ge.section) this.body.insertBefore(ge.section, this.body.children[i + 1] ?? null)
       const shut = grouped !== undefined && inp.shut.has(foldKey(inp.grouping, g.key))
@@ -214,6 +331,7 @@ export class ListView {
       section.append(h)
     }
     section.append(rows, more)
+    if (withHead) section.dataset.gk = key
     g = { key, section, head, label, count, rows, more, sig: '' }
     this.groups.set(key, g)
     return g
