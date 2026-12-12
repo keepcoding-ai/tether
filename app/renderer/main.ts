@@ -23,7 +23,9 @@ import { formatKeybindingsFile, mergeKeybindings, overridesFor, parseKeybindings
 import type { KeybindingsFileState } from '../shared/keybindings.ts'
 import { EMPTY_COMPONENT, EMPTY_TAB, EMPTY_TITLE, newEmptyPanelId, withEmpty, type EmptyOrigin } from '../shared/empty.ts'
 import { EmptyPanel, emptyTab, type EmptyHost, type EmptySnapshot } from './empty-panel.ts'
-import { type Choice, CHOICE_PREFIX, choiceOf, chooserItems, contributeChooser, rememberProfile } from './chooser-rules.ts'
+import { type Choice, CHOICE_PREFIX, choiceOf, chooserItems, contributeChooser, PASTE_PREFIX, rememberProfile, SOURCE_PREFIX } from './chooser-rules.ts'
+import { CHOOSER_SCREENS, sourceItemOf } from './chooser-types.ts'
+import { dirName } from './chooser-detect.ts'
 import { createItemsOf } from './create-items.ts'
 import { Chooser, type ChooserHost, type ChooserSnapshot, type ChooserState } from './chooser.ts'
 import { CommandPalette, type PaletteModeProvider } from './palette.ts'
@@ -116,7 +118,7 @@ import { resolveExtensions, type ExtensionChoices } from '../shared/ext-state.ts
 import { registerAgentUi } from './agent-ui.ts'
 import { registerProfileOption } from './profile-options.ts'
 import { ProcsStore } from './procs-store.ts'
-import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
+import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ChooserPlace, ChooserSource, ChooserSourceScope, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
 import { DESK_PLACE_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries } from './manager-menu-rules.ts'
 import { DisabledPane, disabledTab, type DisabledPaneHost } from './disabled-pane.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
@@ -270,6 +272,14 @@ const appearanceListeners = new Set<(a: TerminalAppearance) => void>()
 /** The chooser items extensions contribute, by item id: what picking one opens (TetherUi.chooser). */
 const chooserResolvers = new Map<string, (cwd: string, destination?: ChooserDestination, spec?: { deskId?: string }) => Promise<ChoiceResolution>>()
 const chooserDestinations = new Map<string, ChooserDestinations>()
+/** The rows of the rail's types, by type, in registration order: the extensions' (TetherUi.chooser.source) and the core's own (files, screens). */
+const chooserSources = new Map<ChooserSourceScope, ChooserSource[]>()
+function addChooserSource(scope: ChooserSourceScope, source: ChooserSource): () => void {
+  const list = chooserSources.get(scope) ?? []
+  list.push(source)
+  chooserSources.set(scope, list)
+  return () => { const i = list.indexOf(source); if (i !== -1) list.splice(i, 1) }
+}
 /** The settings page's "show this setting" (the settings-screen extension registers it). */
 let settingsRevealer: ((key: string) => void) | undefined
 /** The panes standing in for a disabled extension's saved panes (app/renderer/disabled-pane.ts). */
@@ -5339,7 +5349,7 @@ function createBlankDesk(side: 'before' | 'after', relativeTo?: string, opts?: {
  * what an extension's item resolves into (a note file prepared or picked). `undefined` when nothing is to be added (a file dialog cancelled, a note
  * already open and now focused); `{ error }` with the message to show in the chooser.
  */
-async function resolveChoice(choice: Choice, cwd: string, destination?: ChooserDestination, name?: string, ext?: SlotCreateExt, deskId?: string, grid?: Grid): Promise<{ options: AddPanelOptions; after?: () => Promise<void> } | { error: string } | undefined> {
+async function resolveChoice(choice: Choice, cwd: string, destination?: ChooserDestination, name?: string, ext?: SlotCreateExt, deskId?: string, grid?: Grid): Promise<ChoiceResolution> {
   if (choice.profile) {
     const reply = await window.tether.request({ t: 'create', kind: choice.profile.agent, cwd, start: true, profileId: choice.profile.id, ...(name ? { name } : {}), ...(ext ? { ext } : {}), ...gridFields(grid) })
     if (reply.t === 'error' || !reply.slot) return { error: reply.t === 'error' ? reply.message : 'o daemon não devolveu o slot' }
@@ -5404,6 +5414,7 @@ async function createSlotOn(spec: { deskId: string; kind: string; cwd: string; p
   const r = await resolveChoice(choice, spec.cwd, undefined, name || undefined, spec.ext, spec.deskId, gridOnDesk(desks.desk(spec.deskId)))
   if (!r) return { error: 'o daemon não devolveu o slot' }
   if ('error' in r) return r
+  if (!('options' in r)) return { error: 'o daemon não devolveu o slot' }
   return placeCreated(r, spec.deskId, spec.front)
 }
 
@@ -5415,6 +5426,7 @@ async function createItemOn(spec: { deskId: string; itemId: string; cwd: string;
   const r = await resolveChoice(choice, spec.cwd, spec.destination, undefined, undefined, spec.deskId)
   if (!r) return undefined
   if ('error' in r) return r
+  if (!('options' in r)) return undefined
   return placeCreated(r, spec.deskId, spec.front)
 }
 
@@ -5427,6 +5439,58 @@ function createDeskStaying(spec?: { after?: string; name?: string; color?: strin
   return id
 }
 
+// ---------- the rail's types: the sources' rows, a recognized path or address ----------
+
+const isRailChoice = (c: Choice): boolean => c.kind.startsWith(SOURCE_PREFIX) || c.kind.startsWith(PASTE_PREFIX)
+
+/** A file picked or pasted in the chooser: with its viewer (file-open.ts), as a tab of the place's group. */
+async function openFileHere(path: string, place: ChooserPlace): Promise<ChoiceResolution> {
+  const target = await window.tether.inspectFile(path)
+  if (target.kind === 'missing') return { error: `O arquivo não existe: ${path}` }
+  if (target.kind === 'folder') return { error: `É uma pasta, não um arquivo: ${path}` }
+  await openFile(fileOpenHost, path, { side: false, root: dirName(path), ...(place.reference ? { reference: place.reference } : {}) })
+  // A tab of it now: it took the place. None (the system's program opened it): nothing to put here.
+  return panelOfFile(path) ? { placed: true } : { done: true }
+}
+
+/** A row of the rail's types: the source that gave it resolves it; a file row and a pasted path the core opens; a pasted address the browser. */
+async function resolveRail(choice: Choice, place: ChooserPlace): Promise<ChoiceResolution> {
+  const ref = choice.ref ?? ''
+  if (choice.kind === `${PASTE_PREFIX}file`) return openFileHere(ref, place)
+  if (choice.kind === `${PASTE_PREFIX}web`) {
+    const web = (chooserSources.get('web') ?? []).find(src => src.openUrl)
+    return web?.openUrl ? web.openUrl(ref, place) : { error: 'O Navegador está desligado: ligue a extensão para abrir endereços.' }
+  }
+  const scope = choice.kind.slice(SOURCE_PREFIX.length) as ChooserSourceScope
+  for (const src of chooserSources.get(scope) ?? []) {
+    const item = src.items().find(i => i.id === ref)
+    if (!item) continue
+    if (item.path) return openFileHere(item.path, place)
+    return src.open ? src.open(ref, place) : undefined
+  }
+  return { error: 'Este item não está mais disponível.' }
+}
+
+/** The core's own rows: "Escolher arquivo…" (the OS picker) and the app's screens that open as a tab. */
+addChooserSource('file', {
+  items: () => [{ id: 'pick', name: 'Escolher arquivo…', hint: 'qualquer arquivo; o tipo decide o visualizador', icon: 'folder-open', section: { label: 'Abrir', icon: 'file' }, primary: true, keywords: ['arquivo', 'file', 'abrir', 'pdf', 'imagem', 'codigo', 'html', 'caminho'], button: { verb: 'open', name: 'arquivo…' } }],
+  open: async (_id, place) => {
+    const picked = await window.tether.pickFile(place.cwd || undefined)
+    return picked ? openFileHere(picked, place) : undefined
+  },
+})
+addChooserSource('screen', {
+  items: () => CHOOSER_SCREENS.filter(sc => paneTypes.get(sc.type)).map(sc => ({ id: sc.type, name: sc.name, hint: sc.hint, icon: sc.icon, keywords: sc.keywords, section: { label: 'Telas do tether', icon: 'gear-six' } })),
+  open: async id => {
+    const type = paneTypes.get(id)
+    if (!type) return { error: 'Esta tela não está ligada.' }
+    // A screen is one: an open tab of it is brought forward instead of a second.
+    const tab = allPanels().find(p => type.has(p.id))
+    if (tab) { revealPane(tab.id); return { done: true } }
+    return { options: type.optionsOf({ id: `${type.idPrefix}${Date.now().toString(36)}` }) }
+  },
+})
+
 /** What every chooser (inside a pane, in the popup) needs from the renderer. */
 const chooserHost: ChooserHost = {
   profiles: () => profiles,
@@ -5435,6 +5499,9 @@ const chooserHost: ChooserHost = {
   pickFolder: initial => window.tether.pickFolder(initial),
   openProfiles: id => openProfiles(id),
   destinations: kind => chooserDestinations.get(kind),
+  sourceItems: () => [...chooserSources].flatMap(([scope, list]) => list.flatMap(src => {
+    try { return src.items().map(i => sourceItemOf(scope, i)) } catch (err) { console.error(`chooser source ${scope}`, err); return [] }
+  })),
 }
 
 /** What the empty panes need from the renderer. */
@@ -5442,14 +5509,23 @@ const emptyHost: EmptyHost = {
   ...chooserHost,
   deskOf: panel => desks.deskOf(panel.id),
   fill: async (panel, choice, cwd, destination) => {
-    const r = await resolveChoice(choice, cwd, destination, undefined, undefined, desks.deskOf(panel.id), gridInGroup(findPanel(panel.id)))
+    const deskId = desks.deskOf(panel.id)
+    const r = isRailChoice(choice)
+      ? await resolveRail(choice, { ...(deskId ? { deskId } : {}), reference: panel.id, target: { level: 'pane', placement: 'within' }, cwd })
+      : await resolveChoice(choice, cwd, destination, undefined, undefined, deskId, gridInGroup(findPanel(panel.id)))
     if (!r) return undefined
     if ('error' in r) return r.error
+    // The source put its own tab beside this pane: the place is taken, the empty pane goes.
+    if ('placed' in r) { const p = findPanel(panel.id); if (p) removeAnyPanel(p); scheduleSave(); return undefined }
+    // It acted elsewhere (an open tab brought forward, its own dialog): a "+" pane is withdrawn, a laid-out one stays.
+    if ('done' in r) { const p = findPanel(panel.id); if (p && panel.origin === 'add') { removeAnyPanel(p); scheduleSave() } return undefined }
     const old = findPanel(panel.id)
     // The pane went away while the daemon answered: what was chosen still opens, where the person is.
     // The pane is replaced where it lives: a pad's frames, the drawer, or a desk.
     const holder = framePadOf(panel.id)?.desk ?? (inDrawer(panel.id) ? desks.desk(desks.deskOf(panel.id)!) ?? desks : desks)
-    const replaced = old ? holder.replacePanel(panel.id, r.options) : undefined
+    // A screen that lives only in a desk's main area is not put in a pad or the drawer: it opens in the desk (addPaneOptions).
+    const confined = deskOnly(r.options.id, r.options.component) && (framePadOf(panel.id) !== undefined || inDrawer(panel.id))
+    const replaced = old && !confined ? holder.replacePanel(panel.id, r.options) : undefined
     const added = replaced ?? addPaneOptions(r.options)
     added.api.setActive()
     scheduleSave()
@@ -5893,10 +5969,14 @@ async function openNewDialog(opts: NewPanelOptions = {}): Promise<void> {
         closeNewDialog()
         return undefined
       }
-      const r = await resolveChoice(choice, cwd, destination, undefined, undefined, reference ? desks.deskOf(reference) : desks.activeDeskId, reference ? gridBeside(reference, where) : gridOfNoReference())
+      const deskId = reference ? desks.deskOf(reference) : desks.activeDeskId
+      const r = isRailChoice(choice)
+        ? await resolveRail(choice, { ...(deskId ? { deskId } : {}), ...(reference ? { reference, ...(where ? { target: where } : {}) } : {}), cwd })
+        : await resolveChoice(choice, cwd, destination, undefined, undefined, deskId, reference ? gridBeside(reference, where) : gridOfNoReference())
       if (!r) return undefined // a file dialog cancelled (the chooser stays), or a note already open (now focused)
       if ('error' in r) return r.error
       closeNewDialog()
+      if (!('options' in r)) return undefined // the source placed its tab, or acted elsewhere
       const stillThere = reference && findPanel(reference) ? reference : undefined
       const added = addPaneOptions(r.options, stillThere ? where : undefined, stillThere)
       scheduleSave()
@@ -7577,6 +7657,7 @@ function activateRendererExtensions(): void {
           chooserDestinations.set(itemId, d)
           return add(toDisposable(() => { if (chooserDestinations.get(itemId) === d) chooserDestinations.delete(itemId) }))
         },
+        source: (scope, source) => add(toDisposable(addChooserSource(scope, source))),
       },
       status: {
         register: item => {

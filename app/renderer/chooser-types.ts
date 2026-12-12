@@ -3,6 +3,7 @@
 // empty field, Ctrl+↑/↓, Backspace on the empty field); the live hint, shown only when the type was chosen by a click
 // and gone as soon as the person types; and which items each type lists. app/renderer/chooser.ts renders it.
 import type { ChooserItem } from './chooser-rules.ts'
+import { baseName, dirName, type Detected } from './chooser-detect.ts'
 
 /** 'all' is "Tudo"; the rest are the types of the rail. */
 export type ChooserScope = 'all' | 'profile' | 'note' | 'web' | 'file' | 'channel' | 'screen'
@@ -18,14 +19,14 @@ export interface ChooserType {
   ready: boolean
 }
 
-/** The rail in order, after "Tudo". The not-ready types are the seams the next steps fill (browser, files, channels, screens). */
+/** The rail in order, after "Tudo". A type turned off here stays on the rail and lists "em breve". */
 export const CHOOSER_TYPES: readonly ChooserType[] = [
   { scope: 'profile', prefix: '>', label: 'Perfis', icon: 'sparkle', ready: true },
   { scope: 'note', prefix: '~', label: 'Notas', icon: 'note-pencil', ready: true },
-  { scope: 'web', prefix: '@', label: 'Navegador', icon: 'globe-simple', ready: false },
-  { scope: 'file', prefix: '/', label: 'Arquivos', icon: 'file', ready: false },
-  { scope: 'channel', prefix: '#', label: 'Canais', icon: 'chats-circle', ready: false },
-  { scope: 'screen', prefix: ':', label: 'Telas', icon: 'gear-six', ready: false },
+  { scope: 'web', prefix: '@', label: 'Navegador', icon: 'globe-simple', ready: true },
+  { scope: 'file', prefix: '/', label: 'Arquivos', icon: 'file', ready: true },
+  { scope: 'channel', prefix: '#', label: 'Canais', icon: 'chats-circle', ready: true },
+  { scope: 'screen', prefix: ':', label: 'Telas', icon: 'gear-six', ready: true },
 ]
 
 export const ALL_TYPE = { scope: 'all' as const, label: 'Tudo', icon: 'cards' }
@@ -105,15 +106,78 @@ export function typeKey(state: TypeState, ev: TypeKey, fieldEmpty: boolean): { s
 
 // ---------- what each type lists ----------
 
-/** The type an item belongs to: a profile is Perfis; a contributed item is the type its group names ('note' → Notas); the rest only in Tudo. */
+/**
+ * The type an item belongs to: a profile is Perfis; a source's row (kind `src:<scope>`) and a recognized paste
+ * (`paste:<scope>`) the type they name; a contributed item the type its group names ('note' → Notas); the rest only in Tudo.
+ */
 export function scopeOfItem(item: ChooserItem): ChooserScope {
   if (item.kind === 'profile') return 'profile'
+  const m = /^(?:src|paste):(\w+)$/.exec(item.kind)
+  if (m) return typeOf(m[1] as ChooserScope)?.scope ?? 'all'
   return typeOf(item.group as ChooserScope)?.scope ?? 'all'
 }
 
-/** The items a type lists: Tudo lists everything. */
-export function scopeItems(items: readonly ChooserItem[], scope: ChooserScope): ChooserItem[] {
-  return scope === 'all' ? [...items] : items.filter(i => scopeOfItem(i) === scope)
+/**
+ * The items a type lists. Tudo lists everything when searched; without a query it keeps the sources' rows out except
+ * their "começar algo novo" ones (`primary`), so the profiles keep the digits 1–9.
+ */
+export function scopeItems(items: readonly ChooserItem[], scope: ChooserScope, query = ''): ChooserItem[] {
+  if (scope !== 'all') return items.filter(i => scopeOfItem(i) === scope)
+  if (query.trim()) return [...items]
+  return items.filter(i => !i.kind.startsWith('src:') || i.primary)
+}
+
+// ---------- the sources' rows and the recognized paste ----------
+
+/** One row a source gives a type (the browser's recent tabs, the channels, the screens, the recent files). */
+export interface ChooserSourceItem {
+  /** Unique in its source; the row's id is `src:<scope>:<id>`. */
+  id: string
+  name: string
+  hint: string
+  icon: string
+  /** The heading the row is listed under ("Guias recentes", "Canais"). */
+  section: { label: string; icon: string }
+  keywords?: readonly string[]
+  primary?: boolean
+  tag?: string
+  badge?: string
+  /** What the open button says ("Abrir guia", "Criar canal…"); default "Abrir <name>". */
+  button?: { verb: 'create' | 'open'; name: string }
+  /** A file: the core opens it with its viewer (the source has nothing to do). */
+  path?: string
+}
+
+const fold = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+
+export function sourceItemOf(scope: Exclude<ChooserScope, 'all'>, s: ChooserSourceItem): ChooserItem {
+  const words = [...(s.keywords ?? []), ...fold(s.name).split(/[^\p{L}\p{N}]+/u)].filter(Boolean)
+  return {
+    id: `src:${scope}:${s.id}`, kind: `src:${scope}`, group: `src:${scope}:${s.section.label}`, name: s.name, hint: s.hint, hintNone: false,
+    icon: s.icon, keywords: [...new Set(words.map(fold))], unsafe: false, default: false, button: s.button ?? { verb: 'open', name: s.name },
+    section: s.section, ...(s.primary ? { primary: true } : {}), ...(s.tag ? { tag: s.tag } : {}), ...(s.badge ? { badge: s.badge } : {}),
+  }
+}
+
+/** The type a recognized text points at. */
+export function scopeOfDetected(d: Detected): ChooserScope {
+  return d.type === 'file' ? 'file' : 'web'
+}
+
+/** The row of a recognized text: "Abrir <arquivo>" with its viewer, or "Abrir <endereço>". Shown in Tudo and in its own type. */
+export function detectedItem(d: Detected | undefined, scope: ChooserScope): ChooserItem | undefined {
+  if (!d || (scope !== 'all' && scope !== scopeOfDetected(d))) return undefined
+  if (d.type === 'file') {
+    const name = baseName(d.path)
+    return { id: `paste:file:${d.path}`, kind: 'paste:file', group: 'paste', name: `Abrir ${name}`, hint: `${d.viewer.label} · ${dirName(d.path)}`, hintNone: false, icon: d.viewer.icon, keywords: [], unsafe: false, default: false, button: { verb: 'open', name }, tag: d.viewer.short, detected: true }
+  }
+  return { id: `paste:web:${d.url}`, kind: 'paste:web', group: 'paste', name: `Abrir ${d.url}`, hint: 'no navegador do tether', hintNone: false, icon: 'globe-simple', keywords: [], unsafe: false, default: false, button: { verb: 'open', name: d.url }, tag: 'Navegador', detected: true }
+}
+
+/** The dashed chip of a recognized text when no type is chosen ("arquivo detectado"), or undefined. */
+export function detectedChip(d: Detected | undefined, scope: ChooserScope): string | undefined {
+  if (!d || scope !== 'all') return undefined
+  return d.type === 'file' ? 'arquivo detectado' : 'endereço detectado'
 }
 
 /** A type on the rail that nothing opens yet ("em breve"). */
@@ -121,3 +185,15 @@ export function isSoon(scope: ChooserScope): boolean {
   const t = typeOf(scope)
   return !!t && !t.ready
 }
+
+/**
+ * The app's screens the chooser offers (Telas): only the pane types that already open as a tab, listed when their pane
+ * type is registered (an extension turned off takes its screen away). `type` is the pane type's id.
+ */
+export const CHOOSER_SCREENS: readonly { type: string; name: string; hint: string; icon: string; keywords: readonly string[] }[] = [
+  { type: 'settings', name: 'Configurações', hint: 'Ctrl+,', icon: 'gear-six', keywords: ['configuracoes', 'ajustes', 'preferencias', 'settings'] },
+  { type: 'keybindings', name: 'Atalhos de teclado', hint: 'Ctrl+K Ctrl+S', icon: 'keyboard', keywords: ['atalhos', 'teclas', 'keybindings'] },
+  { type: 'perf', name: 'Desempenho', hint: 'laço, memória e quadros longos', icon: 'clock', keywords: ['desempenho', 'performance', 'memoria'] },
+  { type: 'extensions', name: 'Extensões', hint: 'o que está ligado e o que não', icon: 'puzzle-piece', keywords: ['extensoes', 'extensions', 'plugins'] },
+  { type: 'quick-actions', name: 'Ações rápidas', hint: 'menus e barras: ocultar, fixar, ordem', icon: 'sliders-horizontal', keywords: ['acoes', 'rapidas', 'menus', 'barras'] },
+]

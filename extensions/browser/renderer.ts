@@ -1569,6 +1569,18 @@ export function activate(ui: TetherUi): IDisposable[] {
     show(60)
     return info.tabId
   }
+  /**
+   * The chooser's pick: her tab as a tab of the chooser's place (`reference`, the empty pane), the same way a link's "Abrir em
+   * guia" does; with no place, in the Browser desk. Answers once the pane is drawn, so the core can take the empty pane away.
+   */
+  const openForChooser = async (url: string | undefined, place: { reference?: string }): Promise<{ placed: true } | { done: true } | { error: string }> => {
+    if (place.reference) { sideOrigin = place.reference; sidePlacement = 'within' }
+    const tabId = await newTab(url, url ? () => {} : p => p.startEdit())
+    if (!tabId) return { error: url ? `Não deu para abrir “${url}”: só endereços http e https.` : 'O navegador não abriu a guia.' }
+    if (!place.reference) return { done: true }
+    for (let tries = 60; tries > 0 && !ui.panes.find(paneIdOf(tabId)); tries--) await new Promise(r => setTimeout(r, 50))
+    return ui.panes.find(paneIdOf(tabId)) ? { placed: true } : { error: 'O navegador não abriu a guia.' }
+  }
   /** The Browser desk's empty state: the same blank tab as the "+", then the same `go` as the address bar for what was typed. */
   const openFromEmptyDesk = async (text: string): Promise<void> => {
     const typed = text.trim() !== ''
@@ -1964,6 +1976,24 @@ export function activate(ui: TetherUi): IDisposable[] {
       // The quick view lends the pane whole (the default): the page is a native surface placed by `.br-web-page`'s rectangle,
       // so it follows the pane into the card, and the modal card's freeze spares it (app/renderer/overlay-freeze.ts). An
       // agent's tab keeps its shield and its rules there: the person sees the page and acts only by taking the tab.
+    }),
+    // The chooser's Navegador (@): a blank tab or an address, as a tab of the chooser's place; her open tabs, brought forward.
+    ui.chooser.source('web', {
+      items: () => [
+        { id: 'blank', name: 'Nova guia em branco', hint: 'navegador do tether, sem endereço ainda', icon: 'globe-simple', section: { label: 'Abrir', icon: 'globe-simple' }, primary: true, keywords: ['navegador', 'browser', 'site', 'web', 'internet', 'guia'], button: { verb: 'open', name: 'guia' } },
+        ...padTabs().filter(t => isPersonOwned(t.ownerSlotId)).map(t => ({
+          id: `tab:${t.tabId}`, name: t.title || t.url || 'Guia', hint: t.url, icon: 'globe-simple',
+          section: { label: 'Suas guias abertas', icon: 'clock-counter-clockwise' }, keywords: [t.url], button: { verb: 'open' as const, name: t.title || 'guia' },
+        })),
+      ],
+      open: async (id, place) => {
+        if (id === 'blank') return openForChooser(undefined, place)
+        const paneId = paneIdOf(id.slice('tab:'.length))
+        if (!ui.panes.find(paneId)) return { error: 'Essa guia já foi fechada.' }
+        ui.panes.reveal(paneId)
+        return { done: true }
+      },
+      openUrl: (url, place) => openForChooser(url, place),
     }),
     ui.links.provideBrowser({
       open: (url, opts) => {

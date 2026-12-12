@@ -1221,6 +1221,17 @@ ipcMain.handle('folder:pick', async (_e, initial?: string) => {
   return r.canceled || !picked ? null : canonicalDir(picked)
 })
 
+ipcMain.handle('file:pick', async (_e, initial?: unknown) => {
+  if (!win) return null
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Abrir arquivo',
+    properties: ['openFile'],
+    ...(typeof initial === 'string' && initial ? { defaultPath: initial } : {}),
+  })
+  const picked = r.filePaths[0]
+  return r.canceled || !picked ? null : picked
+})
+
 // ---------- profiles ----------
 // Through the daemon when connected (one validator, every client told); straight from <home>/profiles.json otherwise.
 

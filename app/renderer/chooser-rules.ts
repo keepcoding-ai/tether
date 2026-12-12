@@ -21,8 +21,12 @@ export type ChoiceKind = string
 
 /** What the person picked in the chooser. */
 export type Choice =
-  | { kind: 'profile'; profile: Profile }
-  | { kind: ChoiceKind; profile?: undefined }
+  | { kind: 'profile'; profile: Profile; ref?: undefined }
+  | { kind: ChoiceKind; profile?: undefined; ref?: string }
+
+/** The id prefix of a row a chooser source gives (`src:<scope>:<id>`) and of a row the field recognized (`paste:file:<path>`, `paste:web:<url>`). */
+export const SOURCE_PREFIX = 'src:'
+export const PASTE_PREFIX = 'paste:'
 
 // ---------- contributions ----------
 // The items extensions offer (their manifest's `contributes.chooser`), in activation order: a group each, after the
@@ -50,6 +54,14 @@ export function contributeChooser(c: { groups: readonly ChooserGroupContribution
 /** The choice an item id names, or undefined for nothing / an unknown profile or kind. */
 export function choiceOf(value: string | undefined, profiles: readonly Profile[]): Choice | undefined {
   if (!value) return undefined
+  // A source's row or a recognized paste: the kind names who resolves it, the ref what (an id, a path, an address).
+  for (const prefix of [SOURCE_PREFIX, PASTE_PREFIX]) {
+    if (!value.startsWith(prefix)) continue
+    const rest = value.slice(prefix.length)
+    const at = rest.indexOf(':')
+    if (at <= 0 || at === rest.length - 1) return undefined
+    return { kind: `${prefix}${rest.slice(0, at)}`, ref: rest.slice(at + 1) }
+  }
   if (value.startsWith(CHOICE_PREFIX)) {
     const kind = value.slice(CHOICE_PREFIX.length)
     return kind === 'empty' || contributedItems.some(i => i.kind === kind) ? { kind } : undefined
@@ -103,6 +115,16 @@ export interface ChooserItem {
   cwd?: string
   /** What the open button says for a non-profile item ("Criar nota", "Abrir nota…"). */
   button?: { verb: 'create' | 'open'; name: string }
+  /** The heading of the item's group when the group id is not a known one (a source's "Guias recentes"). */
+  section?: { label: string; icon: IconName }
+  /** Listed in Tudo without a query (the "começar algo novo" rows); the other source rows show in Tudo only when searched. */
+  primary?: boolean
+  /** A short tag on the row: the viewer a file opens in ("Navegador"). */
+  tag?: string
+  /** A count on the row (a channel's unread lines). */
+  badge?: string
+  /** Shown with a dashed border: recognized from the field's text. */
+  detected?: boolean
 }
 
 const fold = (s: string): string => foldChars(s).join('')
@@ -201,7 +223,8 @@ export function chooserRows(items: readonly ChooserItem[], query: string, recent
     for (const group of groupOrder(items)) {
       const list = items.filter(it => it.group === group && !recent.includes(it))
       if (list.length === 0) continue
-      rows.push({ kind: 'sep', label: groupLabel(group), icon: groupIcon(group), recent: false })
+      const section = list[0]!.section
+      rows.push({ kind: 'sep', label: section?.label ?? groupLabel(group), icon: section?.icon ?? groupIcon(group), recent: false })
       for (const item of list) rows.push({ kind: 'item', item, positions: [], recent: false, n: undefined })
     }
   } else {
@@ -212,6 +235,15 @@ export function chooserRows(items: readonly ChooserItem[], query: string, recent
   let n = 0
   for (const r of rows) if (r.kind === 'item') { n++; r.n = n <= 9 ? n : undefined }
   return rows
+}
+
+/** The rows with a recognized paste first (it is what the person just gave), renumbered 1–9 as shown. */
+export function withDetectedRow(rows: readonly ChooserRow[], item: ChooserItem | undefined): ChooserRow[] {
+  if (!item) return [...rows]
+  const out: ChooserRow[] = [{ kind: 'item', item, positions: [], recent: false, n: undefined }, ...rows.map(r => ({ ...r }))]
+  let n = 0
+  for (const r of out) if (r.kind === 'item') { n++; r.n = n <= 9 ? n : undefined }
+  return out
 }
 
 /** The items of the rows, in order (what ↑/↓ and the digits walk). */
