@@ -617,9 +617,9 @@ describe('sync engine: sealed fields', () => {
     assert.equal(paneOf(c, 'w1').params.title, LOCKED_NOTE)
     assert.equal(paneOf(c, 'w1').title, LOCKED_NOTE)
     assert.deepEqual(rc.locked.filter((l) => l.path.startsWith('desks/')).map((l) => `${l.reason} ${l.path}`), [
-      'no-key desks/a1/frames/views/f1/panels/w1/params/url',
-      'no-key desks/a1/frames/views/f1/panels/w1/params/title',
-      'no-key desks/a1/frames/views/f1/panels/w1/title',
+      'no-key desks/a1/frames/views/f1/panels/w1/params/url', // secret-guard:allow
+      'no-key desks/a1/frames/views/f1/panels/w1/params/title', // secret-guard:allow
+      'no-key desks/a1/frames/views/f1/panels/w1/title', // secret-guard:allow
     ])
     c.work.settings = { theme: 'light' }
     await c.engine.sync()
@@ -644,7 +644,7 @@ describe('sync engine: sealed fields', () => {
     remote.version++
     const b = machine('b', (d) => fakeProvider(d, remote), emptyWork(), memoryKeyStore(ring))
     const rb = await b.engine.connect()
-    assert.deepEqual(rb.locked, [{ path: 'desks/a1/frames/views/f1/panels/w1/params/url', reason: 'bad' }])
+    assert.deepEqual(rb.locked, [{ path: 'desks/a1/frames/views/f1/panels/w1/params/url', reason: 'bad' }]) // secret-guard:allow
     assert.equal(paneOf(b, 'w1').params.title, MAIL_TITLE)
     assert.deepEqual(deskNames(b), ['Mesa A'])
   })
