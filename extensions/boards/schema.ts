@@ -4,7 +4,6 @@
 import { z } from 'zod'
 import { BOARD_ID_RE } from '../../app/shared/tether-url.ts'
 import { STAGES } from './filter-rules.ts'
-import { SORT_KEYS } from './view-rules.ts'
 
 export const VIEWS = ['kanban', 'list', 'panel'] as const
 /** How the list groups its rows (slice Q2): `none` is the plain list. */
@@ -40,8 +39,6 @@ export const FilterSchema = z.object({
   dir: z.array(z.string()).optional(),
 }).strict()
 
-/** How the list is ordered by a header (`absent`: the board's own order, newest first). Kept in the record so every place of the board looks the same way. */
-export const SortSchema = z.object({ sort: z.enum(SORT_KEYS), desc: z.boolean() }).strict()
 const DeskId = z.string().min(1).max(200)
 
 const Fold = z.array(z.string().min(1).max(200)).max(FOLD_MAX)
@@ -58,8 +55,6 @@ export const Board = z.object({
   grp: z.enum(GROUPS).optional(),
   /** The groups the list keeps folded, as `<grouping>.<group>`. Slice Q2. */
   fold: Fold.optional(),
-  /** How the list is ordered. Slice Q3. */
-  sort: SortSchema.optional(),
   /** The desk the board is pinned to ("esta mesa" then means this one, wherever the place is); absent: the place's own desk. Slice Q3. */
   pinDesk: DeskId.optional(),
   /** Reserved: how the kanban gives way when narrow (slice Q7). */
@@ -78,7 +73,7 @@ export const ARGS = {
   create: z.object({ name: Name, filter: FilterSchema.optional(), view: z.enum(VIEWS).optional() }).strict(),
   list: z.object({}).strict(),
   read: z.object({ id: Id }).strict(),
-  set: z.object({ id: Id, name: Name.optional(), view: z.enum(VIEWS).optional(), filter: FilterSchema.optional(), grp: z.enum(GROUPS).optional(), fold: Fold.optional(), sort: SortSchema.nullable().optional(), pinDesk: DeskId.nullable().optional() }).strict(),
+  set: z.object({ id: Id, name: Name.optional(), view: z.enum(VIEWS).optional(), filter: FilterSchema.optional(), grp: z.enum(GROUPS).optional(), fold: Fold.optional(), pinDesk: DeskId.nullable().optional() }).strict(),
   remove: z.object({ id: Id }).strict(),
   issues: z.object({ id: Id, per: z.number().int().min(1).max(PER_MAX).optional() }).strict(),
   more: z.object({ id: Id, stage: z.enum(STAGES), after: z.string().min(1), per: z.number().int().min(1).max(PER_MAX).optional() }).strict(),

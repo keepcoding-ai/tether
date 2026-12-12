@@ -8,7 +8,7 @@ import { fsIo } from '../../src/daemon/ext-io.ts'
 import { BOARD_ID_RE } from '../../app/shared/tether-url.ts'
 import { openBoardsStore } from '../../extensions/boards/daemon/store.ts'
 import { defaultFilter } from '../../extensions/boards/filter-rules.ts'
-import { BoardError, readBoard } from '../../extensions/boards/schema.ts'
+import { ARGS, BoardError, readBoard } from '../../extensions/boards/schema.ts'
 
 const homes: string[] = []
 after(async () => { for (const h of homes) await fsIo.rm(h) })
@@ -44,23 +44,23 @@ describe('boards store', () => {
     assert.throws(() => readBoard(JSON.stringify({ ...d, grp: 'mesa' }), 'x.json'), (e: BoardError) => e.code === 'broken-file' && e.message.includes('grp'))
   })
 
-  test('set keeps the sort of the list and the pinned desk; null takes them away; a bad sort is a broken file', async () => {
+  test('set keeps the pinned desk and null takes it away; the order of the list is passing: set does not take it and a record that has one loads without it', async () => {
     const h = await home()
     const s = open(h)
     const b = await s.create({ name: 'A' })
-    assert.deepEqual([b.sort, b.pinDesk], [undefined, undefined])
-    const c = await s.set(b.id, { view: 'list', sort: { sort: 'owner', desc: true }, pinDesk: 'd2' })
-    assert.deepEqual([c.sort, c.pinDesk], [{ sort: 'owner', desc: true }, 'd2'])
-    assert.equal((await s.set(b.id, { sort: { sort: 'owner', desc: true } })).rev, c.rev, 'the same sort writes nothing')
+    assert.deepEqual([(b as any).sort, b.pinDesk], [undefined, undefined])
+    const c = await s.set(b.id, { view: 'list', pinDesk: 'd2' })
+    assert.equal(c.pinDesk, 'd2')
+    assert.equal((await s.set(b.id, { pinDesk: 'd2' })).rev, c.rev, 'the same desk writes nothing')
     const d = await s.set(b.id, { filter: { me: 'any' } })
-    assert.deepEqual([d.sort, d.pinDesk], [{ sort: 'owner', desc: true }, 'd2'], 'a change of the filter leaves them as they were')
-    const e = await s.set(b.id, { sort: null })
-    assert.equal('sort' in e, false)
-    assert.equal(e.pinDesk, 'd2')
+    assert.equal(d.pinDesk, 'd2', 'a change of the filter leaves it as it was')
     const f = await s.set(b.id, { pinDesk: null })
     assert.equal('pinDesk' in f, false)
     assert.deepEqual(readBoard(await readFile(join(h, 'boards', `${b.id}.json`), 'utf8'), 'x'), f)
-    assert.throws(() => readBoard(JSON.stringify({ ...f, sort: { sort: 'cor', desc: false } }), 'x.json'), (er: BoardError) => er.code === 'broken-file' && er.message.includes('sort'))
+    assert.equal(ARGS.set.safeParse({ id: b.id, sort: { sort: 'owner', desc: true } }).success, false, 'a sort is not a field of the set request')
+    const old = readBoard(JSON.stringify({ ...f, sort: { sort: 'owner', desc: true } }), 'x.json')
+    assert.equal('sort' in old, false, 'an old record with a sort loads without it')
+    assert.deepEqual(old, f)
   })
 
   test('set: rev and updated grow, a change that changes nothing writes nothing, the filter is replaced whole', async () => {
