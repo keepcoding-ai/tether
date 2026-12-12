@@ -103,7 +103,7 @@ import { buildFrameTree, closeFrames, hasContent, panesOf, pruneMeta, readFrameM
 import { detailsLabel, detailsOpen, withDetails } from './pane-details.ts'
 import { hintOf, QueueOrder, sameHint, type PaneHint } from './loading.ts'
 import { remeasureTabStrips, TabStripActions } from './tab-strip.ts'
-import { HEADER_PEEK_OPTIONS, headerPeekOffered } from './peek-header-rules.ts'
+import { HEADER_PEEK_OPTIONS, headerPeekOffered, menuPeekRun } from './peek-header-rules.ts'
 import { liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
 import { PaneTab, type PaneTabHost } from './pane-tab.ts'
 import { hasOwnRename, ownsPress, renameRoute } from './pane-tab-rules.ts'
@@ -5055,7 +5055,7 @@ function typeMenuEntries(id: string): MenuEntry[] {
   // Every tab can be peeked at, as with Alt+click (the hint names it): the same card for any type. It sits in the
   // see/open group, before the floor (the close is always the last act).
   if (!pinned.some(e => e !== SEP && 'label' in e && isActionRow(e, PEEK_ID, PEEK_LABEL))) {
-    const peek: MenuEntry = { id: PEEK_ID, icon: 'eye', label: PEEK_LABEL, trail: Object.assign(document.createElement('kbd'), { textContent: peekKey(IS_MAC) }), run: () => peekPane(id) }
+    const peek: MenuEntry = { id: PEEK_ID, icon: 'eye', label: PEEK_LABEL, trail: Object.assign(document.createElement('kbd'), { textContent: peekKey(IS_MAC) }), run: menuPeekRun(peekPane, id) }
     pinned = withRowBeforeFloor<MenuEntry>(pinned, SEP, peek)
   }
   return withTabMenuBasics<MenuEntry>(pinned, SEP, {
@@ -5270,7 +5270,7 @@ function slotMenuRows(slot: SlotState) {
       { id: 'pane.open-folder', icon: 'folder-open', label: 'Abrir pasta no Explorer', standalone: true, run: () => openFolder(slotId) },
     ] as MenuEntry[],
     // The same gesture as Alt+click on the tab (the hint names it): every key has a menu row. With the navigation row "Mover…".
-    peek: { id: PEEK_ID, icon: 'eye', label: PEEK_LABEL, trail: Object.assign(document.createElement('kbd'), { textContent: peekKey(IS_MAC) }), run: () => peek(slotId) } as MenuEntry,
+    peek: { id: PEEK_ID, icon: 'eye', label: PEEK_LABEL, trail: Object.assign(document.createElement('kbd'), { textContent: peekKey(IS_MAC) }), run: () => { if (findPanel(slotId)) menuPeekRun(peekPane, slotId)(); else peek(slotId) } } as MenuEntry,
     move: { id: 'pane.move', icon: 'arrow-square-out', label: MOVE_LABEL, run: () => { void openMove(slotId) } } as MenuEntry,
     close: { id: 'pane.close', icon: 'x', label: CLOSE_PANEL_LABEL, pin: 'primary', run: () => { void closePanel(slotId) } } as MenuEntry,
   }

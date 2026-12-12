@@ -34,6 +34,11 @@ export function headerPeekOffered(f: HeaderPeekFacts): boolean {
 /** How the header opens the card: the live pane is lent even in view (no reload, no copy), as the browser's own ⤢ always did. */
 export const HEADER_PEEK_OPTIONS = { lendVisible: true } as const
 
+/** The menu row's "Espiar" (tab.peek) runs the header's gesture: the tab whose menu it is is in view, and without `lendVisible` the route is "reveal" (nothing opens). */
+export function menuPeekRun(open: (paneId: string, opts: typeof HEADER_PEEK_OPTIONS) => void, paneId: string): () => void {
+  return () => open(paneId, { ...HEADER_PEEK_OPTIONS })
+}
+
 /**
  * Whether an Esc pressed in the card's content closes it. A page (the browser's webview), a note or a preview has no use for
  * Esc, so it closes; a terminal's Esc is the program's (an agent's interrupt) and stays there, the card closing by its own
