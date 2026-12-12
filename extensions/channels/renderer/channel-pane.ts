@@ -36,7 +36,7 @@ import { readHistory, rememberSent } from './own-history.ts'
 import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
 import { stillSpoke, thinkingLabel, thinkingNames } from './thinking-rules.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
-import { createDraftSaver, draftKey, parseDraft, serializeDraft, type BoxDraft, type DraftSaver } from './draft-store.ts'
+import { createDraftRegistry, draftKey, parseDraft, serializeDraft, type DraftSeat } from './draft-store.ts'
 import { createSendBoard, joinBack, progressOf, secondsLeft, SEND_DELAY_TEXT, type HeldSpeech, type PendingSpeech, type SendBoard } from './send-delay.ts'
 import { createFileViews } from './files.ts'
 import type { AttachDeps } from './attach-box.ts'
@@ -249,6 +249,8 @@ export function createChannelViews(host: ChannelHost) {
   const tabOf = (channelId: string): ChannelPane | undefined => [...live].find(p => p.channelId === channelId && p.kind === 'pane')
   const paneHolding = (node: Node): ChannelPane | undefined => [...live].find(p => p.element.contains(node))
   const draftStorage = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
+  /** One draft per channel id shared by every live view of it (draft-store.ts): a tab and an embedded view never overwrite each other. */
+  const drafts = createDraftRegistry({ storage: draftStorage })
   /**
    * The person's delayed send (send-delay.ts): one queue and one clock per host, outside the views, so a held speech keeps its
    * counter when its view hides, moves or closes, and goes on time. A failed delivery, and everything still held when the window
@@ -526,7 +528,7 @@ export function createChannelViews(host: ChannelHost) {
         open: async args => { await this.ask('poll', { ...args }) },
       },
       channels: () => channelChoices(openChannels(), this.channelId),
-      changed: () => this.draftSaver?.schedule(),
+      changed: () => this.draftSeat?.changed(),
       ...(board ? {
         pending: {
           hold: (h: HeldSpeech) => { if (this.inert() || board.hold(this.channelId, h) === undefined) return false; this.toEnd(); return true },
@@ -551,8 +553,8 @@ export function createChannelViews(host: ChannelHost) {
       },
     })
     /** Keeps the box's draft in this window's storage (draft-store.ts); made when the channel is known. */
-    private draftSaver: DraftSaver | undefined
-    private readonly onUnload = (): void => this.draftSaver?.flush()
+    private draftSeat: DraftSeat | undefined
+    private readonly onUnload = (): void => this.draftSeat?.flush()
     /** The image viewer over the pane (A3): its images are the thumbnails of the conversation, in order. */
     private readonly viewer = createViewer({
       host: this.element,
@@ -650,17 +652,15 @@ export function createChannelViews(host: ChannelHost) {
       else this.pendingScroll = 'end'
       try { this.recents = readRecents(localStorage.getItem(RECENTS_KEY)) } catch { this.recents = [] }
       // The box's draft: what a restart left is put back, and what is typed from now on is kept (flushed when the window closes).
-      const storage = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
-      const key = draftKey(channelId)
-      this.draftSaver?.flush()
-      this.draftSaver = createDraftSaver({ key: () => key, read: () => this.composer.draft(), storage })
-      let keptDraft: BoxDraft | undefined
-      try { keptDraft = parseDraft(storage()?.getItem(key)); if (keptDraft) this.composer.restore(keptDraft) } catch { /* no storage: no draft to put back */ }
+      this.draftSeat?.leave()
+      this.draftSeat = drafts.join(channelId, { read: () => this.composer.draft(), paint: d => this.composer.restore(d), focused: () => this.composer.element.contains(document.activeElement) })
+      const keptDraft = this.draftSeat.initial
+      if (keptDraft) this.composer.restore(keptDraft)
       // An outside quote this view was born for: it joins the kept text (taking the place of a speech answered), and is kept.
       if (tabs && wantedQuote?.channelId === channelId) {
         this.composer.restore({ text: keptDraft?.text ?? '', quote: wantedQuote.quote })
         wantedQuote = undefined
-        this.draftSaver?.schedule()
+        this.draftSeat?.changed()
       }
       this.composer.pendingChanged()
       window.addEventListener('beforeunload', this.onUnload)
@@ -843,7 +843,7 @@ export function createChannelViews(host: ChannelHost) {
       this.element.removeEventListener('mouseleave', this.onThinkLeave)
       window.removeEventListener('focus', this.onWatch)
       window.removeEventListener('beforeunload', this.onUnload)
-      this.draftSaver?.flush()
+      this.draftSeat?.leave()
       document.removeEventListener('visibilitychange', this.onWatch)
       document.removeEventListener('focusin', this.onFocusMove)
       if (this.membersTimer) clearTimeout(this.membersTimer)
@@ -1000,7 +1000,7 @@ export function createChannelViews(host: ChannelHost) {
     /** The keyboard in the speaking box (an outside quote just came in). */
     focusBox(): void { this.composer.focus() }
     /** Writes the box's draft now (another view of the channel is about to read it). */
-    flushDraft(): void { this.draftSaver?.flush() }
+    flushDraft(): void { this.draftSeat?.flush() }
 
     /** The box quotes something from outside the channel (composer `quote`); says why not when the box cannot. */
     quoteIn(q: OutsideQuote): boolean {
@@ -2830,7 +2830,7 @@ export function createChannelViews(host: ChannelHost) {
     takeBack(held: readonly PendingSpeech[], why?: string): void {
       for (let i = held.length - 1; i >= 0; i--) this.composer.takeBack(held[i]!)
       if (why !== undefined) this.toast(SEND_DELAY_TEXT.failed(why))
-      this.draftSaver?.flush()
+      this.draftSeat?.flush()
     }
 
     private rowEl(r: Row): HTMLElement {
