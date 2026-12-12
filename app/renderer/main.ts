@@ -62,7 +62,7 @@ import { createSessionsMenu, type SessionsMenu } from './sessions-menu.ts'
 import { createQuickMenu, type QuickMenu } from './quick-menu.ts'
 import { setupToolbarOverflow } from './toolbar-overflow.ts'
 import { barStats, createActionBar, resetBarStats, type ActionBar } from './action-bar.ts'
-import { CLOSE_LABEL, LINK_ID, LINK_LABEL, PEEK_ID, TAB_CLOSE_ID, isActionRow, isCloseRow, isLinkRow, withRowBeforeFloor, withTabMenuBasics } from './tab-menu-basics.ts'
+import { CLOSE_LABEL, LINK_ID, LINK_LABEL, PEEK_ID, TAB_CLOSE_ID, isActionRow, isCloseRow, isLinkRow, findTabCloseRow, withRowBeforeFloor, withTabMenuBasics } from './tab-menu-basics.ts'
 import { dynamicRowId, withExtRowIds } from './menu-row-ids.ts'
 import { groupId } from '../shared/actions/types.ts'
 import { stateFor, type Customization, type LevelInput, type Pin, type ResolvedMenuState } from '../shared/actions/schema.ts'
@@ -604,6 +604,7 @@ const paneTabHost: PaneTabHost = {
   },
   close: id => { void closePanel(id) },
   showMenu: (id, x, y) => showTabMenu(id, x, y),
+  closeFromMenu: id => { findTabCloseRow<MenuItem>(basePaneEntries(id))?.run() },
   activateSeals: id => activateSeals(id),
 }
 

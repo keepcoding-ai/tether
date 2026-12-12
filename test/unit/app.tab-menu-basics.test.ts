@@ -113,3 +113,39 @@ test('extension rows that run a core pane action declare sameAs', () => {
   assert.ok(seen >= 10, `the scan finds the rows (${seen})`)
   assert.deepEqual(bad, [])
 })
+
+describe('clique do meio na guia', () => {
+  test('só o botão 1 na própria guia fecha; o conteúdo e os outros botões não', async () => {
+    const { middleClosesTab } = await import('../../app/renderer/pane-tab-rules.ts')
+    assert.equal(middleClosesTab(1, true), true)
+    assert.equal(middleClosesTab(1, false), false)
+    assert.equal(middleClosesTab(0, true), false)
+    assert.equal(middleClosesTab(2, true), false)
+  })
+  test('findTabCloseRow acha o Fechar do menu, inclusive em submenu, e ignora o desabilitado', async () => {
+    const { findTabCloseRow } = await import('../../app/renderer/tab-menu-basics.ts')
+    const close = { id: TAB_CLOSE_ID, label: CLOSE_LABEL }
+    assert.equal(findTabCloseRow([{ label: 'Mover…' }, 'sep', close]), close)
+    assert.equal(findTabCloseRow([{ label: 'Mais', children: [close] }]), close)
+    assert.equal(findTabCloseRow([{ ...close, disabled: true }]), undefined)
+    assert.equal(findTabCloseRow([{ label: 'Mover…' }]), undefined)
+  })
+})
+
+describe('clique do meio na guia', () => {
+  test('só o botão 1 na própria guia fecha; o conteúdo e os outros botões não', async () => {
+    const { middleClosesTab } = await import('../../app/renderer/pane-tab-rules.ts')
+    assert.equal(middleClosesTab(1, true), true)
+    assert.equal(middleClosesTab(1, false), false)
+    assert.equal(middleClosesTab(0, true), false)
+    assert.equal(middleClosesTab(2, true), false)
+  })
+  test('findTabCloseRow acha o Fechar do menu, inclusive em submenu, e ignora o desabilitado', async () => {
+    const { findTabCloseRow } = await import('../../app/renderer/tab-menu-basics.ts')
+    const close = { id: TAB_CLOSE_ID, label: CLOSE_LABEL }
+    assert.equal(findTabCloseRow([{ label: 'Mover…' }, 'sep', close]), close)
+    assert.equal(findTabCloseRow([{ label: 'Mais', children: [close] }]), close)
+    assert.equal(findTabCloseRow([{ ...close, disabled: true }]), undefined)
+    assert.equal(findTabCloseRow([{ label: 'Mover…' }]), undefined)
+  })
+})

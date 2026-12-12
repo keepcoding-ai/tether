@@ -77,3 +77,16 @@ export function withTabMenuBasics<E>(entries: readonly E[], sep: E, basics: { li
   if (missing.length === 0) return [...entries]
   return entries.length > 0 ? [...entries, sep, ...missing] : missing
 }
+
+/** The row a tab's middle click runs: the tab menu's own "Fechar" (the first enabled close row, looking into submenus), or undefined. */
+export function findTabCloseRow<R>(entries: readonly unknown[]): R | undefined {
+  for (const e of entries) {
+    const item = itemOf(e)
+    if (!item) continue
+    if (isCloseRow(item) && !(e as { disabled?: boolean }).disabled) return e as R
+    const kids = (e as { children?: readonly unknown[] }).children
+    const inner = kids ? findTabCloseRow<R>(kids) : undefined
+    if (inner) return inner
+  }
+  return undefined
+}
