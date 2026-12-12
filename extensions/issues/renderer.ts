@@ -78,9 +78,10 @@ export function activate(ui: TetherUi): Disposable[] {
     client,
     linkify: (text) => ui.links.linkify(text),
     copyLink: copy,
+    tabRows: (paneId) => ui.panes.tabMenuEntries(paneId),
     menu: (x, y, rows, opener) => { ui.menus.context(x, y, rows, opener, opener ? ISSUE_MENU : undefined) },
     bar: (o) => createActionBar({
-      entries: o.entries, label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',
+      entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',
       openMenu: (x, y, opener, rows) => { ui.menus.context(x, y, rows ?? o.entries(), opener, ISSUE_MENU) },
     }),
     pick: (spec) => ui.pick.list(spec),
@@ -96,6 +97,12 @@ export function activate(ui: TetherUi): Disposable[] {
       // A queue desk is answered from the list; only a system desk (or an id that is no desk) asks the tree, which is built when asked.
       nameOf: (id) => ui.desks.list().find((d) => d.id === id)?.name ?? ui.desks.tree().desks.find((d) => d.id === id)?.name,
       onDidChange: (listener) => ui.desks.onDidChange(listener),
+    },
+    onClosed: (issue, listener) => {
+      const set = closing.get(issue) ?? new Set<() => void>()
+      closing.set(issue, set)
+      set.add(listener)
+      return { dispose: () => { set.delete(listener); if (set.size === 0) closing.delete(issue) } }
     },
     agents: () => ui.agents.list().map((a) => ({ id: a.slotId, name: a.name, kind: a.kind })),
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
@@ -126,6 +133,9 @@ export function activate(ui: TetherUi): Disposable[] {
 
   ui.test.expose('issue', (id: string) => live.get(issuePaneId(id))?.snapshot())
   const summaries = client.onSummary((id) => { watch.told(id) })
+  // The issues a pause waits for: one listener of the client, a set of hearings per issue (only while some tab has such a pause).
+  const closing = new Map<string, Set<() => void>>()
+  const closedHeard = client.onSeen((id, s) => { if (s?.stage === 'closed') for (const f of [...closing.get(id) ?? []]) f() })
 
   // The seal on the owner's tab: one per issue that waits for the person while no tab of it is open (renderer/seal.ts).
   const seals = new IssueSeals({
@@ -165,10 +175,12 @@ export function activate(ui: TetherUi): Disposable[] {
       create: (q) => { const t = q.trim(); return t === '' ? undefined : { value: t, label: `Criar issue: "${t}"`, icon: 'flag' } },
     }),
     reveal: (issue) => { const id = issuePaneId(issue); if (!ui.panes.find(id)) return false; ui.panes.reveal(id); return true },
+    pickIssue: (title, rows) => host.pick<string>({ title, placeholder: 'Escolha uma issue', emptyText: 'Nenhuma issue aqui.', items: rows.map((r) => ({ value: r.id, label: r.label, detail: r.detail, icon: 'flag' })) }),
+    now: () => Date.now(),
   }, (id) => client.summary(id)?.title))
 
   return [
-    summaries, heard, presence, placed, chooser, stripHandle, quotesHandle,
+    summaries, heard, closedHeard, presence, placed, chooser, stripHandle, quotesHandle,
     { dispose: () => { quotes.dispose() } },
     { dispose: () => { strips.dispose(); directory.dispose() } },
     { dispose: () => { seals.dispose() } },

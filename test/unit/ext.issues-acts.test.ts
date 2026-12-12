@@ -225,7 +225,7 @@ describe('the issue: rename, owner, to, tags, close, reopen, activity', () => {
     const scene = busyScene()
     const r = await setupActs(scene)
     more(r)
-    assert.deepEqual(r.menuIds(), ['issues.rename', 'issues.owner', 'issues.to', 'issues.tags', 'issues.channel-link', 'issues.channel-create', 'issues.desk-move', '-', 'issues.mine', '-', 'issues.copy-link', 'issues.activity', '-', 'issues.close'])
+    assert.deepEqual(r.menuIds(), ['issues.rename', 'issues.owner', 'issues.to', 'issues.tags', 'issues.channel-link', 'issues.channel-create', 'issues.desk-move', 'issues.suspend', 'issues.hibernate', '-', 'issues.mine', '-', 'issues.copy-link', 'issues.activity', '-', 'issues.close'])
 
     r.picked.push({ value: 'Planta nova' })
     r.menuRow('issues.rename').run()

@@ -4,16 +4,16 @@ import type { PaneTabSpec, PaneTabView } from '../../../app/renderer/ext-api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { Summary } from '../schema.ts'
 import { issueIdOf, paneTitle } from './pane-rules.ts'
-import { plural, tabCount } from './view-rules.ts'
+import { plural, tabCount, waitingPause } from './view-rules.ts'
 
 export const CLOSE_LABEL = 'Fechar painel'
 
 /** An issue's tab: the flag, the title and, when anything waits for the person, how many. */
-export function issueTabView(title: string | undefined, summary: Pick<Summary, 'withYou'> | undefined): PaneTabView {
+export function issueTabView(title: string | undefined, summary: Pick<Summary, 'withYou' | 'pause'> | undefined): PaneTabView {
   const count = summary ? tabCount(summary) : 0
   return {
     icon: 'flag', title: paneTitle(title),
-    ...(count > 0 ? { marks: [{ kind: 'count' as const, count, tip: plural(count, 'coisa espera por você', 'coisas esperam por você') }] } : {}),
+    ...(count > 0 ? { marks: [{ kind: 'count' as const, count, tip: (summary ? waitingPause(summary) : undefined) ?? plural(count, 'coisa espera por você', 'coisas esperam por você') }] } : {}),
   }
 }
 

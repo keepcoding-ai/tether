@@ -98,6 +98,8 @@ Não refaça nada disto: menu de clique direito (`showTabMenu`), ×, Alt+clique 
 
 Acrescente uma opção ao contrato em `pane-tab-rules.ts`: dado e ação, desenhada no núcleo (`pane-tab.ts`, `tab.css`), útil a todos os tipos, com teste unitário. Nunca faça DOM, classe ou CSS de aba na extensão, nem regra por tipo (`[data-pane-type]`).
 
+Barra de ações, menu ⋯, alfinete e estrela de uma guia: [barras-e-menus.md](./barras-e-menus.md) (toda barra de guia passa o menu da guia em `tabRows`).
+
 ## 7. O que o teste barra
 
 `node --test test/unit/arch.pane-tab.test.ts` (roda também em `npm test`). Barra: (A) desenhar aba fora de `pane-tab.ts`; (B) extensão que nomeia ou muda a aba (`tether-tab`, `dv-tab`, `.tab-*`, `data-pane-type`); (C) elemento, estilo, HTML ou cor livre no contrato (ações são funções e continuam valendo); (D) CSS de extensão que alcança a aba; (E) CSS do núcleo que estiliza a aba por tipo; (F) `PaneType` com outro jeito de dar aba que não seja `tab`. A mensagem de falha diz o conserto.

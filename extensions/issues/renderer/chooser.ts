@@ -6,7 +6,7 @@ import type { ChooserSourceItem } from '../../../app/renderer/chooser-types.ts'
 import type { ArgsOf, Summary } from '../schema.ts'
 import type { ActResult, IssueListPage, ListArgs } from './client.ts'
 import { issueParams, issuePaneId, paneTitle } from './pane-rules.ts'
-import { STAGE_NAME } from './view-rules.ts'
+import { pauseView, STAGE_NAME, waitingPause } from './view-rules.ts'
 import { ISSUE_COMPONENT, ISSUE_TAB } from '../manifest.ts'
 
 /** The most issues the `+` lists. */
@@ -15,6 +15,8 @@ export const ROWS_MAX = 50
 const SECTION = { label: 'Issues', icon: 'flag' } as const
 export const NEW_ID = 'new'
 export const FAILED_ID = 'unavailable'
+export const HIBERNATED_ID = 'hibernated'
+export const RETURN_ID = 'can-return'
 
 export interface ChooserHost {
   list(args: ListArgs): Promise<IssueListPage>
@@ -27,6 +29,10 @@ export interface ChooserHost {
   ask(): Promise<string | undefined>
   /** The issue has a tab open: it is brought forward. */
   reveal(issue: string): boolean
+  /** The app's picker over issues (the hibernated ones, the ones that may return): the id picked, or undefined when the person leaves. */
+  pickIssue(title: string, rows: readonly { id: string; label: string; detail: string }[]): Promise<string | undefined>
+  /** The clock of the pause's age. */
+  now(): number
 }
 
 /** The words the person types, as one trimmed line (the daemon folds the rest). */
@@ -42,16 +48,31 @@ export function createRow(typed: string): ChooserSourceItem {
 }
 
 /** One open issue: its title, who owns it and in which state (the screen's English names), and how many things wait for the person. */
-export function issueRow(s: Summary, typed: string): ChooserSourceItem {
+export function issueRow(s: Summary, typed: string, now: number = Date.now()): ChooserSourceItem {
+  const pause = s.pause ? pauseView(s.pause, now) : undefined
+  const hint = `${s.ownerName ?? 'sem dono'} · ${STAGE_NAME[s.stage]}`
   // The daemon decided that this issue answers the text (it also reads tags, owner and body): the words stay as keywords so the chooser's own filter keeps it.
   return {
     id: s.id, name: s.title, icon: 'flag', section: SECTION,
-    hint: `${s.ownerName ?? 'sem dono'} · ${STAGE_NAME[s.stage]}`,
+    // A paused issue says so in its hint: what the person waits for is the pause an agent made and she has not seen.
+    hint: pause ? `${hint} · ${waitingPause(s) ?? pause.text}${pause.canReturn ? ' · pode voltar' : ''}` : hint,
     keywords: [`#${s.number}`, String(s.number), ...s.tags, ...(s.ownerName ? [s.ownerName] : []), ...words(typed)],
     ...(s.withYou > 0 ? { badge: String(s.withYou) } : {}),
     button: { verb: 'open', name: s.title },
   }
 }
+
+/** The row that opens the hibernated issues the list leaves out (N of them). */
+export const hibernatedRow = (n: number, typed: string): ChooserSourceItem => ({
+  id: HIBERNATED_ID, name: `hibernadas (${n})`, icon: 'moon', section: SECTION, keywords: ['hibernadas', 'hibernada', ...words(typed)],
+  hint: 'fora da lista; escolha uma para abrir', button: { verb: 'open', name: 'as hibernadas' },
+})
+
+/** The row that opens the paused issues that may come back now. */
+export const returnRow = (n: number, typed: string): ChooserSourceItem => ({
+  id: RETURN_ID, name: `pode voltar (${n})`, icon: 'arrow-counter-clockwise', section: SECTION, keywords: ['pode', 'voltar', 'pausadas', ...words(typed)],
+  hint: 'pausadas que já podem ser retomadas', button: { verb: 'open', name: 'as que podem voltar' },
+})
 
 /** The issues to list: the ones waiting for the person first, then the others, each group newest first, at most ROWS_MAX. */
 export function orderIssues(waiting: readonly Summary[], rest: readonly Summary[]): Summary[] {
@@ -102,7 +123,13 @@ export function issueChooser(host: ChooserHost, titleOf: (issue: string) => stri
         host.list({ ...text, limit: 2 * ROWS_MAX }),
       ])
       failure = ''
-      return [createRow(typed), ...orderIssues(waiting.issues, rest.issues).map((s) => issueRow(s, typed))]
+      const now = host.now()
+      const ordered = orderIssues(waiting.issues, rest.issues)
+      const back = ordered.filter((s) => s.pause?.canReturn === true).length
+      return [
+        createRow(typed), ...ordered.map((s) => issueRow(s, typed, now)),
+        ...(back > 0 ? [returnRow(back, typed)] : []), ...((rest.hibernated ?? 0) > 0 ? [hibernatedRow(rest.hibernated!, typed)] : []),
+      ]
     } catch (e) {
       // The daemon is away or refused: the person still sees why, and can still create (which will say the same, in words).
       failure = e instanceof Error ? e.message : String(e)
@@ -128,6 +155,17 @@ export function issueChooser(host: ChooserHost, titleOf: (issue: string) => stri
     items: (query) => rows(query),
     open: async (id, place) => {
       if (id === FAILED_ID) return { error: `${failure || 'Não consegui ler as issues.'} Confira o tetherd e abra o + de novo.` }
+      if (id === HIBERNATED_ID || id === RETURN_ID) {
+        const hibernated = id === HIBERNATED_ID
+        try {
+          const page = await host.list(hibernated ? { pause: 'hibernated', limit: ROWS_MAX } : { canReturn: true, limit: ROWS_MAX })
+          const now = host.now()
+          const picked = await host.pickIssue(hibernated ? 'Issues hibernadas' : 'Issues que podem voltar', page.issues.map((s) => ({ id: s.id, label: s.title, detail: s.pause ? pauseView(s.pause, now).text : '' })))
+          if (picked === undefined) return undefined
+          if (host.reveal(picked)) return { done: true }
+          return { options: paneOptionsOf(picked, page.issues.find((s) => s.id === picked)?.title ?? titleOf(picked)) } as ChoiceResolution
+        } catch (e) { return { error: `${e instanceof Error ? e.message : String(e)} Confira o tetherd e abra o + de novo.` } }
+      }
       if (id === NEW_ID) {
         const named = await host.ask()
         // Cancelled: nothing is created and the chooser stays as it was.

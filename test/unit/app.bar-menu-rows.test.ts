@@ -45,6 +45,6 @@ test('the preview tab menu defines each bar action with the bar id and icon; eac
     }
   }
   assert.match(noteSrc, /'note\.html-source' : 'note\.image-source', icon: preview\.kind === 'md' \? 'note-pencil' : 'brackets-curly'/)
-  assert.equal([...noteSrc.matchAll(/rows \?\? barMenuRows\(/g)].length, 3)
+  assert.equal([...noteSrc.matchAll(/rows \?\? all, opener/g)].length, 3, 'each "⋮" opens the rows its bar reads (barMenuRows, in the panel)')
   assert.doesNotMatch(noteSrc, /\[\.\.\.own, 'sep'/)
 })

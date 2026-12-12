@@ -50,6 +50,9 @@ class Host implements ChooserHost {
   groupOf(): readonly string[] { return this.group }
   async ask(): Promise<string | undefined> { this.asked++; return this.answer }
   reveal(id: string): boolean { if (!this.open.has(id)) return false; this.revealed.push(id); return true }
+  picked: string | undefined
+  async pickIssue(): Promise<string | undefined> { return this.picked }
+  now(): number { return Date.parse('2026-12-12T12:00:00Z') }
 }
 
 const place = (reference?: string) => ({ cwd: '', ...(reference ? { reference } : {}) })

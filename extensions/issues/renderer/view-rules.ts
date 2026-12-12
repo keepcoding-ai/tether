@@ -5,10 +5,10 @@
 //
 // The renderer must not load zod, so nothing here imports schema.ts at run time (types only); the plan's walk is plan-walk.ts,
 // the same one the daemon reads.
-import { USER } from '../rules.ts'
+import { pauseWaits, USER } from '../rules.ts'
 import { derivePlan, type PlanView } from '../plan-walk.ts'
 import { channelWord, type ChannelInfo } from './channel-rules.ts'
-import type { Deliverable, DeliverableState, IssueDocument, PlanCounts, PlanItem, PlanState, Question, Stage, Summary, Yours } from '../schema.ts'
+import type { Deliverable, DeliverableState, IssueDocument, PauseKind, PlanCounts, PlanItem, PlanState, Question, Stage, Summary, SummaryPause, Yours } from '../schema.ts'
 
 // ---- words -----------------------------------------------------------------------------------
 
@@ -85,7 +85,7 @@ export function headerOf(doc: IssueDocument): HeaderView {
   if (light) return head
   const deliveries = s.to === USER ? s.delivered : 0
   if (s.withYou > 0) {
-    const mine = [s.questions > 0 ? plural(s.questions, 'pergunta', 'perguntas') : '', deliveries > 0 ? plural(deliveries, 'entrega', 'entregas') : ''].filter(Boolean)
+    const mine = [s.questions > 0 ? plural(s.questions, 'pergunta', 'perguntas') : '', deliveries > 0 ? plural(deliveries, 'entrega', 'entregas') : '', waitingPause(s) ?? ''].filter(Boolean)
     head.parts.push({ kind: 'with-you', text: `com você: ${mine.join(', ')}`, count: s.withYou })
   }
   const doing = nowOf(s)
@@ -341,3 +341,50 @@ const EMPTY_WALK: PlanView = { nodes: [], at: new Map(), counts: { planned: 0, d
 
 /** The seal of the tab: what waits for the person. */
 export const tabCount = (summary: Pick<Summary, 'withYou'>): number => summary.withYou
+
+// ---- pauses ----------------------------------------------------------------------------------
+
+export const PAUSE_WORD: Record<PauseKind, string> = { suspended: 'suspensa', hibernated: 'hibernada' }
+const PAUSE_DID: Record<PauseKind, string> = { suspended: 'suspendeu', hibernated: 'hibernou' }
+
+/** "hoje" or "há 3 dias": whole days since `at`; `now` comes from the caller. */
+export function ageWords(at: string, now: number): string {
+  const days = Math.max(0, Math.floor((now - Date.parse(at)) / 864e5))
+  return days === 0 ? 'hoje' : `há ${plural(days, 'dia', 'dias')}`
+}
+
+/** What an agent's pause tells the person: "<agente> suspendeu: <motivo>". */
+export const pauseNotice = (p: Pick<SummaryPause, 'kind' | 'byName' | 'reason'>): string => `${p.byName} ${PAUSE_DID[p.kind]}${p.reason ? `: ${p.reason}` : ''}`
+
+/** The agent's pause the person has not seen yet (it counts as waiting for her): its words, else undefined. */
+export const waitingPause = (s: Pick<Summary, 'pause'>): string | undefined => (pauseWaits(s.pause) ? pauseNotice(s.pause!) : undefined)
+
+/** When the pause says it comes back, as sentences; `issueWords` names the issue it waits for ("a issue ligada" when not known). */
+export function backParts(back: NonNullable<SummaryPause['back']> | undefined, issueWords = 'a issue ligada'): string[] {
+  if (!back) return []
+  return [
+    ...(back.issue === undefined ? [] : [`quando ${issueWords} fechar`]),
+    ...(back.date === undefined ? [] : [`a partir de ${back.date.slice(0, 10)}`]),
+    ...(back.phrase === undefined ? [] : [back.phrase]),
+  ]
+}
+
+export interface PauseView {
+  kind: PauseKind
+  /** "suspensa · <motivo> · há 3 dias" (no reason: "suspensa · há 3 dias"). */
+  text: string
+  tip: string
+  /** Shown as "pode voltar" beside the text. */
+  canReturn: boolean
+  /** The "volta ..." sentence, empty when the pause says nothing of it. */
+  back: string
+}
+
+export function pauseView(p: SummaryPause, now: number): PauseView {
+  const back = backParts(p.back)
+  return {
+    kind: p.kind, text: [PAUSE_WORD[p.kind], ...(p.reason ? [p.reason] : []), ageWords(p.at, now)].join(' · '), canReturn: p.canReturn === true,
+    back: back.length === 0 ? '' : `volta ${back.join('; ')}`,
+    tip: `${PAUSE_WORD[p.kind]} por ${p.byName} ${ageWords(p.at, now)}${p.reason ? `: ${p.reason}` : ''}${back.length > 0 ? `; volta ${back.join('; ')}` : ''}${p.canReturn ? '; pode voltar' : ''}`,
+  }
+}
