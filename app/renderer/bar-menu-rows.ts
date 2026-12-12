@@ -1,8 +1,45 @@
+// One source for a bar and its "⋮": the rows the menu lists are the rows the bar resolves its pins against, so any row the
+// person pins in the "⋮" (Renomear…, Espiar, an extension's row) becomes a button of the bar, and the bar can draw no pin
+// the menu would not list.
+//
 // The "⋮" of a strip (note strip, HTML preview, image preview): the bar's own rows, then the tab menu's. A tab-menu row with
-// the id of a bar row is the same action (one id, one icon, one label): it is shown once, in the bar's place.
-import type { ContextMenuEntry } from './ext-api.ts'
+// the id of a bar row is the same action (one id, one icon, one label): it is shown once, in the bar's place. The tab
+// menu's rows come without their pins (the strip's preset is its own rows'; the tab's rows show in the bar once pinned),
+// the same rule as the header's bar (tab-strip.ts).
+import { presetPins, stateFor, type MenuStateDocInput, type Pin } from '../shared/actions/index.ts'
+import type { ContextMenuEntry, ContextMenuItem } from './ext-api.ts'
+import { menuTree, type MenuTreeOps, type TreeStripPin } from './menu-tree.ts'
 
-export function barMenuRows(own: ContextMenuEntry[], tab: ContextMenuEntry[]): ContextMenuEntry[] {
-  const ids = new Set(own.map(e => (typeof e === 'string' ? '' : e.id)))
-  return [...own, 'sep', ...tab.filter(e => typeof e === 'string' || !ids.has(e.id))]
+/** The rows without the ones in `ids` (submenus too), and without their pins. */
+export function withoutRows(rows: readonly ContextMenuEntry[], ids: ReadonlySet<string>): ContextMenuEntry[] {
+  return rows.flatMap((e): ContextMenuEntry[] => {
+    if (e === 'sep') return [e]
+    if (e.id !== undefined && ids.has(e.id)) return []
+    const { pin: _pin, ...rest } = e
+    return [e.children ? { ...rest, children: withoutRows(e.children.filter((c): c is ContextMenuEntry => typeof c === 'string' || !('heading' in c)), ids) } : rest]
+  })
+}
+
+/** The rows of a strip's bar and of its "⋮": `own`, then the tab menu's rows (see the head of this file). */
+export function barMenuRows(own: ContextMenuEntry[], tab: readonly ContextMenuEntry[]): ContextMenuEntry[] {
+  if (tab.length === 0) return own
+  const ids = new Set(own.flatMap(e => (typeof e === 'string' || e.id === undefined ? [] : [e.id])))
+  return [...own, 'sep', ...withoutRows(tab, ids)]
+}
+
+/** The bar reads only the strip of the tree: the rows the tree adds itself are never drawn here. */
+const OPS: MenuTreeOps<ContextMenuItem> = {
+  closeKind: () => undefined,
+  hiddenRow: children => ({ id: 'menu.hidden', icon: 'eye-closed', label: 'Ocultos', children, run: () => {} }),
+  quickActionsRow: () => ({ id: 'menu.quick-actions', icon: 'sliders-horizontal', label: 'Ações rápidas…', run: () => {} }),
+}
+
+/**
+ * The pins a bar draws: its rows resolved against the surface's marks (`written`), the rows' own `pin` as the app's preset
+ * while the person wrote none there. A pin whose row is not in `entries` is not drawn: hence one source of rows.
+ */
+export function barStrip(entries: readonly ContextMenuEntry[], written: MenuStateDocInput, surface: string): { preset: Pin[]; strip: TreeStripPin<ContextMenuItem>[] } {
+  const preset = presetPins(entries)
+  const tree = menuTree<ContextMenuItem>(entries, stateFor(written, surface, preset), OPS, { level: { marks: { pin: true } } })
+  return { preset, strip: tree.strip }
 }

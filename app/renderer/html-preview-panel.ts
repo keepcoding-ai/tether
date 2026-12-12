@@ -10,6 +10,7 @@
 // and a running page must not restart when the pane is activated or dragged to another group.
 import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { createActionBar, type ActionBar } from './action-bar.ts'
+import { barMenuRows } from './bar-menu-rows.ts'
 import type { ContextMenuEntry, ContextMenuRow } from './ext-api.ts'
 import { icon, setIcon } from './icons.ts'
 import type { NoteIo, NotePanel } from './note-panel.ts'
@@ -54,8 +55,10 @@ export interface HtmlPreviewHost {
   activate(panel: HtmlPreviewPanel): void
   /** A chord pressed inside the page, replayed on the pane element so the app's key handling sees it. */
   onTabMenu(id: string, x: number, y: number): void
-  /** The "⋮" of the strip's action bar: `own` (the bar's rows) then the pane's menu, or the `rows` of a pinned group; on the bar's surface, without the strip of pins. */
-  onBarMenu(id: string, x: number, y: number, opener: HTMLElement, own: ContextMenuEntry[], rows?: ContextMenuRow[]): void
+  /** The "⋮" of the strip's action bar: `all` (the bar's rows, then the pane's menu: barMenuRows), or the `rows` of a pinned group; on the bar's surface, without the strip of pins. */
+  onBarMenu(id: string, x: number, y: number, opener: HTMLElement, all: ContextMenuEntry[], rows?: ContextMenuRow[]): void
+  /** The rows of the pane's tab menu (the extension's `ui.panes.tabMenuEntries`): the bar and its "⋮" list them after their own. */
+  tabEntries(id: string): ContextMenuEntry[]
 }
 
 /** The surface of the strip's action bar (the extension's name for it). */
@@ -127,12 +130,12 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
     this.element.dataset.preview = 'html'
 
     this.bar = createActionBar({
-      entries: () => this.barEntries(),
+      entries: () => this.menuRows(),
       label: 'Ações da prévia',
       surface: { id: HTML_PREVIEW_SURFACE, label: 'Prévia HTML' },
       moreLabel: 'Mais ações da prévia',
       actions: { 'note.html-reload': 'reload', 'note.html-source': 'source', 'note.html-browser': 'browser' },
-      openMenu: (x, y, opener, rows) => { if (this.api) this.host.onBarMenu(this.api.id, x, y, opener, this.barEntries(), rows) },
+      openMenu: (x, y, opener, rows) => { if (this.api) this.host.onBarMenu(this.api.id, x, y, opener, this.menuRows(), rows) },
     })
     const strip = document.createElement('div'); strip.className = 'hp-strip'
     const kind = document.createElement('span'); kind.className = 'hp-kind'; kind.append(icon('file-html'))
@@ -161,6 +164,11 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
   }
 
   /** The strip's actions as menu rows: the bar shows their pins. */
+  /** The bar's rows and its "⋮"'s, one list: any row pinned in the menu is a button of the bar (bar-menu-rows.ts). */
+  private menuRows(): ContextMenuEntry[] {
+    return barMenuRows(this.barEntries(), this.api ? this.host.tabEntries(this.api.id) : [])
+  }
+
   private barEntries(): ContextMenuEntry[] {
     return [
       { id: 'note.html-source', icon: 'brackets-curly', label: 'Ver código', pin: 'primary', run: () => this.host.viewSource(this, this.currentPath || this.path) },
@@ -171,6 +179,8 @@ export class HtmlPreviewPanel implements IContentRenderer, PreviewPane {
 
   init(params: GroupPanelPartInitParameters): void {
     this.api = params.api
+    // The pane's tab menu lists its rows once the pane is placed: the bar reads them again, now or when next seen.
+    this.bar.changed()
     this.id = params.api.id
     this.element.dataset.previewId = this.id
     const preview = previewParams(params.params)

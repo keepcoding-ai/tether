@@ -24,6 +24,7 @@
 import type { IDockviewGroupPanel, IDockviewPanel, IGroupHeaderProps, IHeaderActionsRenderer } from 'dockview-core'
 import { barStats, createActionBar, type ActionBar } from './action-bar.ts'
 import type { ContextMenuEntry, ContextMenuItem, ContextMenuRow } from './ext-api.ts'
+import { withoutRows } from './bar-menu-rows.ts'
 import { icon, type IconName } from './icons.ts'
 import { detailsLabel, detailsOpen } from './pane-details.ts'
 import { shortcutHint } from './shortcuts.ts'
@@ -113,16 +114,6 @@ export const ADD_TAB_LABEL = 'Nova aba'
 export const PANE_HEADER_SURFACE = 'pane-header'
 const PREVIEW_SIDE_ID = 'note.open-preview-side'
 const DETAILS_ID = 'pane.details'
-
-/** The rows without the ones in `ids` (submenus too), and without their pins. */
-function withoutRows(rows: readonly ContextMenuEntry[], ids: ReadonlySet<string>): ContextMenuEntry[] {
-  return rows.flatMap((e): ContextMenuEntry[] => {
-    if (e === 'sep') return [e]
-    if (e.id !== undefined && ids.has(e.id)) return []
-    const { pin: _pin, ...rest } = e
-    return [e.children ? { ...rest, children: withoutRows(e.children.filter((c): c is ContextMenuEntry => typeof c === 'string' || !('heading' in c)), ids) } : rest]
-  })
-}
 
 /** The title of the preview button. */
 export const PREVIEW_SIDE_LABEL = 'Abrir prévia ao lado'

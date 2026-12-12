@@ -441,7 +441,7 @@ const g = globalThis as unknown as Record<string, unknown>
 const liveBars = new Set<unknown>()
 export const liveBarCount = (): number => liveBars.size
 /** An action bar of the stand-in: its rows (as the real bar reads them) and how many times it was drawn again. */
-export interface RigBar { entries(): unknown[]; readonly refreshes: number }
+export interface RigBar { entries(): unknown[]; readonly refreshes: number; /** The "⋮" pressed (no `rows`) or a pinned group (`rows`). */ openMenu(x: number, y: number, opener: unknown, rows?: unknown[]): void }
 /** The bars alive now, oldest first. */
 export const liveBarList = (): RigBar[] => [...liveBars] as RigBar[]
 g.__noteRig = { monaco, createMarkdownEditor: (_parent: unknown, opts: MdOptions) => new FakeMd(opts), liveBars }
@@ -459,7 +459,7 @@ const source = (code: string): string => `data:text/javascript,${encodeURICompon
 const STUBS: Record<string, string> = {
   './monaco.ts': source('export const monaco = globalThis.__noteRig.monaco; export const defineTheme = () => "t"; export const THEME_NAME = "t"; export const languageIdFor = () => undefined; export const colorizeSpans = async () => undefined; export const applySchemeTheme = () => false; export const watchSchemeSwitch = () => ({ dispose() {} })'),
   './monaco-links.ts': source('export const installNoteLinkMenu = () => {}'),
-  './action-bar.ts': source('export const createActionBar = o => { const live = globalThis.__noteRig.liveBars; const bar = { element: globalThis.document.createElement("div"), refreshes: 0, entries: () => o.entries(), refresh() { bar.refreshes++; o.entries() }, dispose() { live.delete(bar) } }; live.add(bar); return bar }'),
+  './action-bar.ts': source('export const createActionBar = o => { const live = globalThis.__noteRig.liveBars; const bar = { element: globalThis.document.createElement("div"), refreshes: 0, entries: () => o.entries(), refresh() { bar.refreshes++; o.entries() }, openMenu: (...a) => o.openMenu(...a), changed() { bar.refresh() }, dispose() { live.delete(bar) } }; live.add(bar); return bar }'),
   './icons.ts': source('export const setIcon = () => {}; export const icon = () => globalThis.document.createElement("svg")'),
   './md-editor/editor.ts': source('export const createMarkdownEditor = (...a) => globalThis.__noteRig.createMarkdownEditor(...a)'),
 }
@@ -534,7 +534,14 @@ export class Rig {
     return text === undefined ? { ok: false, missing: true, message: 'ENOENT' } : { ok: true, text, mtimeMs: 0 }
   }
 
+  /** The rows of the note's tab menu, as main gives them to the extension (`ui.panes.tabMenuEntries`). */
+  tabRows: unknown[] = []
+  /** Every "⋮" of the strip's bar: the rows the menu got. */
+  readonly barMenus: { all: unknown[]; rows: unknown[] | undefined }[] = []
+
   readonly host = {
+    tabEntries: (): unknown[] => this.tabRows,
+    onBarMenu: (_id: string, _x: number, _y: number, _opener: unknown, all: unknown[], rows?: unknown[]): void => { this.barMenus.push({ all, rows }) },
     io: {
       read: async (path: string): Promise<Read> => { this.reads++; return this.onRead ? await this.onRead(path) : this.readDisk(path) },
       write: async (path: string, text: string): Promise<Written> => {

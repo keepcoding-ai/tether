@@ -7,6 +7,7 @@
 //   - live: the picture is read again when its file changes on disk (the zoom is kept).
 import type { DockviewPanelApi, GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { createActionBar, type ActionBar } from './action-bar.ts'
+import { barMenuRows } from './bar-menu-rows.ts'
 import type { ContextMenuEntry, ContextMenuRow } from './ext-api.ts'
 import { icon, setIcon } from './icons.ts'
 import type { NoteIo, NotePanel } from './note-panel.ts'
@@ -36,8 +37,10 @@ export interface ImagePreviewHost {
   /** The pane got the keyboard: it becomes the active pane. */
   activate(panel: ImagePreviewPanel): void
   onTabMenu(id: string, x: number, y: number): void
-  /** The "⋮" of the strip's action bar: `own` (the bar's rows) then the pane's menu, or the `rows` of a pinned group; on the bar's surface, without the strip of pins. */
-  onBarMenu(id: string, x: number, y: number, opener: HTMLElement, own: ContextMenuEntry[], rows?: ContextMenuRow[]): void
+  /** The "⋮" of the strip's action bar: `all` (the bar's rows, then the pane's menu: barMenuRows), or the `rows` of a pinned group; on the bar's surface, without the strip of pins. */
+  onBarMenu(id: string, x: number, y: number, opener: HTMLElement, all: ContextMenuEntry[], rows?: ContextMenuRow[]): void
+  /** The rows of the pane's tab menu (the extension's `ui.panes.tabMenuEntries`): the bar and its "⋮" list them after their own. */
+  tabEntries(id: string): ContextMenuEntry[]
 }
 
 /** The surface of the strip's action bar (the extension's name for it). */
@@ -106,12 +109,12 @@ export class ImagePreviewPanel implements IContentRenderer, PreviewPane {
     this.nameEl = document.createElement('span'); this.nameEl.className = 'ip-name'
     const spacer = document.createElement('span'); spacer.className = 'ip-spacer'
     this.bar = createActionBar({
-      entries: () => this.barEntries(),
+      entries: () => this.menuRows(),
       label: 'Ações da imagem',
       surface: { id: IMAGE_PREVIEW_SURFACE, label: 'Prévia de imagem' },
       moreLabel: 'Mais ações da imagem',
       actions: { 'note.image-zoom-out': 'zoom-out', 'note.image-zoom-in': 'zoom-in', 'note.image-fit': 'fit', 'note.image-actual': 'actual', 'note.image-source': 'source', 'note.image-reload': 'reload' },
-      openMenu: (x, y, opener, rows) => { if (this.api) this.host.onBarMenu(this.api.id, x, y, opener, this.barEntries(), rows) },
+      openMenu: (x, y, opener, rows) => { if (this.api) this.host.onBarMenu(this.api.id, x, y, opener, this.menuRows(), rows) },
     })
     strip.append(kind, this.nameEl, spacer, this.bar.element)
     this.strip = strip
@@ -138,6 +141,11 @@ export class ImagePreviewPanel implements IContentRenderer, PreviewPane {
   }
 
   /** The strip's actions as menu rows: the bar shows their pins. */
+  /** The bar's rows and its "⋮"'s, one list: any row pinned in the menu is a button of the bar (bar-menu-rows.ts). */
+  private menuRows(): ContextMenuEntry[] {
+    return barMenuRows(this.barEntries(), this.api ? this.host.tabEntries(this.api.id) : [])
+  }
+
   private barEntries(): ContextMenuEntry[] {
     const rows: ContextMenuEntry[] = [
       { id: 'note.image-zoom-out', icon: 'magnifying-glass-minus', label: 'Reduzir', hint: 'Ctrl+-', pin: 'icon', run: () => this.zoomBy(1 / ZOOM_STEP) },
@@ -186,6 +194,8 @@ export class ImagePreviewPanel implements IContentRenderer, PreviewPane {
 
   init(params: GroupPanelPartInitParameters): void {
     this.api = params.api
+    // The pane's tab menu lists its rows once the pane is placed: the bar reads them again, now or when next seen.
+    this.bar.changed()
     this.id = params.api.id
     this.element.dataset.previewId = this.id
     const preview = previewParams(params.params)

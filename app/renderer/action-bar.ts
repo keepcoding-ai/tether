@@ -7,10 +7,11 @@
 // A bar not placed yet (or in a hidden place) shows every pin: its first fit comes with the observer, once it has a width.
 // The right button on a pin opens the pin's menu (pin-menu.ts) and a pin drags to another place or side (pin-drag.ts),
 // each as far as the surface's level lets.
-import { barLayout, collapseOrder, customizationOf, presetPins, stateFor, type LevelInput, type Pin } from '../shared/actions/index.ts'
+import { barLayout, collapseOrder, customizationOf, type LevelInput, type Pin } from '../shared/actions/index.ts'
+import { barStrip } from './bar-menu-rows.ts'
 import type { ContextMenuEntry, ContextMenuItem, ContextMenuRow } from './ext-api.ts'
 import { icon } from './icons.ts'
-import { menuCatalog, menuTree, type MenuTreeOps, type TreeStripPin } from './menu-tree.ts'
+import { menuCatalog, type TreeStripPin } from './menu-tree.ts'
 import { applyMovePin, getMenuState, onMenuStateChange } from './menu-state.ts'
 import { pinButton } from './pin-button.ts'
 import { attachPinDrag } from './pin-drag.ts'
@@ -79,13 +80,6 @@ export const barStats = { live: 0, refreshes: 0, entries: 0, entriesMs: 0, noteM
 /** Zeroes the counters (the live count stays). */
 export function resetBarStats(): void {
   for (const k of Object.keys(barStats) as (keyof typeof barStats)[]) if (k !== 'live') barStats[k] = 0
-}
-
-/** The bar reads only the strip of the tree: the rows the tree adds itself are never drawn here. */
-const OPS: MenuTreeOps<ContextMenuItem> = {
-  closeKind: () => undefined,
-  hiddenRow: children => ({ id: 'menu.hidden', icon: 'eye-closed', label: 'Ocultos', children, run: () => {} }),
-  quickActionsRow: () => ({ id: 'menu.quick-actions', icon: 'sliders-horizontal', label: 'Ações rápidas…', run: () => {} }),
 }
 
 /**
@@ -223,15 +217,15 @@ export function createActionBar(o: ActionBarOptions): ActionBar {
     barStats.entriesWalks += barStats.agentWalks - walks
     const t1 = performance.now()
     barStats.entriesMs += t1 - t0
-    preset = presetPins(entries)
     // A level without the pin keeps the app's preset: the person's written pins do not count there.
     const written = can.marks.pin ? getMenuState() : { version: 1 as const }
-    const tree = menuTree<ContextMenuItem>(entries, stateFor(written, surface, preset), OPS, { level: { marks: { pin: true } } })
+    const resolved = barStrip(entries, written, surface)
+    preset = resolved.preset
     // What the surface shows, read as its menu reads it, for the quick-actions screen (surface-catalog.ts).
     const t2 = performance.now()
     noteSurface({ id: surface, ...(surfaceLabel !== undefined ? { label: surfaceLabel } : {}), ...menuCatalog<ContextMenuItem>(entries, item => (item.id === TAB_CLOSE_ID ? 'last' : isCloseRow(item) ? 'close' : undefined)), customization: can, preset })
     barStats.noteMs += performance.now() - t2
-    const { left, right } = barLayout(tree.strip)
+    const { left, right } = barLayout(resolved.strip)
     pins = [...left, ...right]
     buttons.clear()
     for (const p of pins) buttons.set(p.id, button(p))

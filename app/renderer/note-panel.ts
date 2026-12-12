@@ -91,8 +91,10 @@ export interface NoteHost {
   onSourceChange(panel: NotePanel): void
   /** The editor scrolled by the person (not echoing a preview's scroll): a preview of the file follows. */
   onScroll(panel: NotePanel): void
-  /** The "⋮" of the strip's action bar: `own` (the bar's rows) then the pane's menu, or the `rows` of a pinned group; on the bar's surface, without the strip of pins. */
-  onBarMenu(id: string, x: number, y: number, opener: HTMLElement, own: ContextMenuEntry[], rows?: ContextMenuRow[]): void
+  /** The "⋮" of the strip's action bar: `all` (the bar's rows, then the pane's menu: barMenuRows), or the `rows` of a pinned group; on the bar's surface, without the strip of pins. */
+  onBarMenu(id: string, x: number, y: number, opener: HTMLElement, all: ContextMenuEntry[], rows?: ContextMenuRow[]): void
+  /** The rows of the pane's tab menu (the extension's `ui.panes.tabMenuEntries`): the strip's bar and its "⋮" list them after their own. */
+  tabEntries(id: string): ContextMenuEntry[]
   /** The note now lives at another path (renamed or saved as). */
   onPathChange(panel: NotePanel, from: string): void
   /** The mode a markdown note opens in when its tab has none of its own (settings.json `extensions.note.markdownOpenIn`). */
@@ -358,7 +360,7 @@ export class NotePanel implements IContentRenderer {
     resolve.addEventListener('click', () => { void this.resolveConflict() })
     this.notices.conflict.row.append(resolve)
     notices.append(this.notices.conflict.row, this.notices.failure.row)
-    this.strip = new NoteStrip({ setMode: mode => this.setMode(mode), focusEditor: () => this.focus(), openLanguage: () => this.openLanguageBox(), togglePrefs: () => this.togglePrefsBox(), toggleOutline: () => this.toggleOutline(), openBarMenu: (x, y, opener, own, rows) => { if (this.api) this.host.onBarMenu(this.api.id, x, y, opener, own, rows) }, prefsState: () => this.prefsState(), setPref: (id, value) => this.setPrefOverride(id, value as never) })
+    this.strip = new NoteStrip({ setMode: mode => this.setMode(mode), focusEditor: () => this.focus(), openLanguage: () => this.openLanguageBox(), togglePrefs: () => this.togglePrefsBox(), toggleOutline: () => this.toggleOutline(), openBarMenu: (x, y, opener, all, rows) => { if (this.api) this.host.onBarMenu(this.api.id, x, y, opener, all, rows) }, tabEntries: () => this.api ? this.host.tabEntries(this.api.id) : [], prefsState: () => this.prefsState(), setPref: (id, value) => this.setPrefOverride(id, value as never) })
     this.langBox = new NoteLanguageBox({ choose: id => this.setLanguage(id), closed: () => this.focus() })
     this.prefsBox = new NotePrefsBox({
       state: () => this.prefsState(),
@@ -393,6 +395,7 @@ export class NotePanel implements IContentRenderer {
 
   init(params: GroupPanelPartInitParameters): void {
     this.api = params.api
+    this.strip.paneChanged()
     this.id = params.api.id
     this.element.dataset.noteId = this.id
     const note = noteParams(params.params)
