@@ -1,6 +1,7 @@
 // The board's filter as pure rules: each condition's test and phrase, the folding of the word search, "all hold together".
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { readArgs } from '../../extensions/boards/schema.ts'
 import { conds, defaultFilter, dirName, emptyFilter, fold, lineOf, passes, stagesOf, type Env, type Filter } from '../../extensions/boards/filter-rules.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
 
@@ -30,9 +31,9 @@ describe('conds, empty and default', () => {
     assert.deepEqual(conds(f), [])
     assert.equal(ok(f), true)
   })
-  test('desk is kept and neither tested nor said here (it depends on the place: desk-rules.ts)', () => {
+  test('desk is held and said here but not tested (it depends on the place: desk-rules.ts)', () => {
     const f: Filter = { desk: ['here'] }
-    assert.deepEqual(conds(f), [])
+    assert.deepEqual(conds(f), ['desk'])
     assert.equal(ok(f), true)
   })
 })
@@ -140,6 +141,33 @@ describe('mom: the real stage decides', () => {
     assert.equal(ok(defaultFilter(), { stage: 'presenting' }), true)
     // a suspended issue is still in its stage
     assert.equal(ok({ mom: ['doing'] }, { rest: 'suspended' }), true)
+  })
+  test('the rests are moments too: suspended comes in by its stage or by its rest, hibernated only when named', () => {
+    assert.equal(ok({ mom: ['suspended'] }, { rest: 'suspended' }), true)
+    assert.equal(ok({ mom: ['suspended'] }), false, 'a live issue is not a suspended one')
+    assert.equal(ok({ mom: ['suspended'] }, { rest: 'suspended', stage: 'presenting' }), true, 'any open stage')
+    assert.equal(ok({ mom: ['closed', 'suspended'] }, { rest: 'suspended', stage: 'planning' }), true)
+    assert.equal(ok({ mom: ['doing'] }, { rest: 'hibernated' }), false, 'a stage alone never lets a hibernated one in')
+    assert.equal(ok({ mom: ['doing', 'hibernated'] }, { rest: 'hibernated' }), true)
+    assert.equal(ok({ mom: ['hibernated'] }, { rest: 'hibernated', stage: 'planning' }), true)
+    assert.equal(ok({ mom: ['hibernated'] }, { stage: 'doing' }), false)
+    assert.equal(ok({}, { rest: 'hibernated' }), false, 'a board with no moment condition does not list the hibernated either')
+  })
+  test('stagesOf with a rest: the open columns are read too (a suspended issue keeps its column)', () => {
+    assert.deepEqual(stagesOf({ mom: ['suspended'] }), ['planning', 'doing', 'presenting'])
+    assert.deepEqual(stagesOf({ mom: ['closed', 'hibernated'] }), ['planning', 'doing', 'presenting', 'closed'])
+    assert.deepEqual(stagesOf({ mom: ['doing', 'suspended'] }), ['planning', 'doing', 'presenting'])
+  })
+  test('an old saved record (stages only) loads as it was, and the new values are accepted; the sentence of each', () => {
+    const old = readArgs('create', { name: 'Velho', filter: { mom: ['planning', 'doing'], text: 'x' } }).filter
+    assert.deepEqual(old, { mom: ['planning', 'doing'], text: 'x' })
+    assert.deepEqual(readArgs('create', { name: 'Novo', filter: { mom: ['doing', 'hibernated'] } }).filter, { mom: ['doing', 'hibernated'] })
+    assert.throws(() => readArgs('create', { name: 'x', filter: { mom: ['dormant'] } }))
+    assert.equal(lineOf({ mom: ['suspended'] }, names), 'em suspended')
+    assert.equal(lineOf({ mom: ['hibernated'] }, names), 'em hibernated')
+    assert.equal(lineOf({ mom: ['suspended', 'hibernated'] }, names), 'em suspended ou hibernated')
+    assert.equal(lineOf({ mom: ['planning', 'doing', 'presenting', 'hibernated'] }, names), 'em aberto e hibernated')
+    assert.equal(lineOf({ mom: ['closed', 'suspended'] }, names), 'em closed ou suspended')
   })
   test('stagesOf: the stages the filter lets in, or all', () => {
     assert.deepEqual(stagesOf({ mom: ['presenting', 'planning'] }), ['planning', 'presenting'])

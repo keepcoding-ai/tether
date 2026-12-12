@@ -7,6 +7,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { stringifyFrontmatter } from '../../app/shared/records/frontmatter.ts'
+import { askQuestion } from '../../extensions/issues/item-rules.ts'
 import { issueFrontMatter } from '../../extensions/issues/schema.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { Scene } from '../unit/issues-screen-fixture.ts'
@@ -113,11 +114,13 @@ export type StageName = 'planning' | 'doing' | 'presenting' | 'closed'
  * An issue written into the home BEFORE the app starts, in the stage asked, by the issues' own rules (the same fixture the issue
  * screen's tests use: a plan is the agent's, so the person's requests cannot make one). `n` makes the id and the number.
  */
-export function seedIssue(home: string, n: number, title: string, stage: StageName, tags: string[] = [], extra: { owner?: { id: string; name: string } | null; updated?: string } = {}): Seed {
+export function seedIssue(home: string, n: number, title: string, stage: StageName, tags: string[] = [], extra: { owner?: { id: string; name: string } | null; updated?: string; asks?: { question: string; suggestion?: string; options?: string[] }[]; deliveries?: { text: string; how: string }[] } = {}): Seed {
   const sc = new Scene('Marco\n  Passo 1', { owner: extra.owner === undefined ? { id: 'a1', name: 'god' } : extra.owner })
   const step = sc.items.plan.find(p => p.text === 'Passo 1')!.id
   if (stage === 'doing') sc.item({ ids: [step], state: 'doing' })
   if (stage === 'presenting') sc.item({ ids: [step], state: 'done' })
+  for (const a of extra.asks ?? []) sc.act((d, st) => askQuestion(d, a, st))
+  for (const x of extra.deliveries ?? []) { sc.deliverables({ text: x.text, how: x.how }); sc.deliver(sc.items.deliverables.at(-1)!.id) }
   if (stage === 'closed') sc.close()
   const id = `i_${String(n).padStart(7, '0')}`
   const issue = { ...sc.issue, id, number: n, title, tags, ...(extra.updated ? { updated: extra.updated } : {}) }

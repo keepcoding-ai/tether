@@ -85,6 +85,7 @@ export function activate(ui: TetherUi): Disposable[] {
     close: (paneId) => { ui.panes.close(paneId) },
     now: () => Date.now(),
     desks,
+    deskList: () => ui.desks.list().map((d) => ({ id: d.id, name: d.name })),
   }
 
   const spec = (id: string): { id: string; component: string; tabComponent: string; title: string; params: Record<string, unknown> } =>
