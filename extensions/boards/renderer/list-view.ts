@@ -11,6 +11,7 @@ import {
   type Grouping, type SortKey, type SortState, type Token,
 } from '../view-rules.ts'
 import { orderItems, unknownIds, type Place } from '../order-rules.ts'
+import { gapOf, type BatchView } from '../many-rules.ts'
 import { answerSig, buildAnswer, type AnswerView } from './answer-view.ts'
 import { cardView, type CardView } from './card.ts'
 import { el, reconcile, setHidden } from './dom.ts'
@@ -21,11 +22,13 @@ export interface RowView extends CardView {
   token: Token
   /** Days without change, said in the "agora" column of the tidy group "paradas". */
   stale: number | undefined
+  /** In a tidy group that says a cell is missing: that cell offers to fill it. */
+  gap: 'tag' | 'owner' | undefined
 }
 
 /** What a row says of an issue: the card's words plus the moment and, in the group "paradas", the days still. */
-export function rowView(s: Summary, now: number, inStale: boolean): RowView {
-  return { ...cardView(s, now), token: tokenOf(s), stale: inStale ? daysStill(s, now) : undefined }
+export function rowView(s: Summary, now: number, inStale: boolean, gap: 'tag' | 'owner' | undefined = undefined): RowView {
+  return { ...cardView(s, now), token: tokenOf(s), stale: inStale ? daysStill(s, now) : undefined, gap }
 }
 export const rowSig = (v: RowView): string => JSON.stringify(v)
 
@@ -49,6 +52,9 @@ export interface ListInput {
   order: readonly string[] | undefined
   /** Issues that entered the cut after the pane was read: the ones the order does not know are "novas no fim". */
   fresh: ReadonlySet<string>
+  /** The tidy-up is on (the grouping is then the tidy one) and what the list says when nothing is left. */
+  tidy: boolean
+  empty: string
 }
 
 /** The one quiet line: what it says, the links beside it and how many other things wait behind "mais". */
@@ -94,17 +100,42 @@ export function buildRow(v: RowView): HTMLElement {
     y.append(n)
   }
   const o = el('span', 'bd-l-o')
-  const who = el('span', 'bd-who')
-  who.append(icon('robot'), el('span', '', v.owner))
-  o.append(who)
+  if (v.gap === 'owner') {
+    const b = el('button', 'bd-gap', 'pôr dono')
+    b.type = 'button'; b.dataset.act = 'pickat'; b.dataset.fd = 'owner'
+    b.title = 'Dizer quem dirige (O)'
+    o.append(b)
+  } else {
+    const who = el('span', 'bd-who')
+    who.append(icon('robot'), el('span', '', v.owner))
+    const oc = el('button', 'bd-oc')
+    oc.type = 'button'; oc.dataset.act = 'pickat'; oc.dataset.fd = 'owner'
+    oc.title = 'Mudar quem dirige (O)'
+    oc.setAttribute('aria-label', 'Mudar quem dirige')
+    oc.setAttribute('aria-haspopup', 'listbox')
+    oc.append(icon('caret-down'))
+    o.append(who, oc)
+  }
   const g = el('span', 'bd-l-g')
-  for (const tag of v.tags) g.append(el('span', 'bd-tag', tag))
-  if (v.moreTags > 0) g.append(el('span', 'bd-dim', `+${v.moreTags}`))
+  const tg = el('button', v.tags.length === 0 && v.gap !== 'tag' ? 'bd-tg bd-tg0' : 'bd-tg')
+  tg.type = 'button'; tg.dataset.act = 'pickat'; tg.dataset.fd = 'tag'
+  tg.title = v.tags.length === 0 ? 'Pôr uma tag (T)' : 'Mudar as tags (T)'
+  tg.setAttribute('aria-label', v.tags.length === 0 ? 'Pôr uma tag' : 'Mudar as tags')
+  tg.setAttribute('aria-haspopup', 'listbox')
+  for (const tag of v.tags) tg.append(el('span', 'bd-tag', tag))
+  if (v.moreTags > 0) tg.append(el('span', 'bd-dim', `+${v.moreTags}`))
+  if (v.tags.length === 0) tg.append(icon('plus'), el('span', '', v.gap === 'tag' ? 'pôr tag' : 'tag'))
+  g.append(tg)
   const w = el('span', 'bd-l-w')
   const time = el('time', '', v.when)
   time.title = v.whenTitle
   w.append(time)
-  row.append(grip, t, m, y, o, g, w, rm)
+  const ck = el('button', 'bd-ck')
+  ck.type = 'button'; ck.dataset.act = 'ck'
+  ck.title = 'Escolher (Espaço). Shift: do último até aqui'
+  ck.setAttribute('aria-label', 'Escolher esta issue')
+  ck.append(icon('check'))
+  row.append(grip, ck, t, m, y, o, g, w, rm)
   return row
 }
 
@@ -116,6 +147,15 @@ export class ListView {
   private readonly groupBtn = el('button', 'bd-lgrp')
   private readonly line = el('div', 'bd-lq')
   private readonly undoBar = el('div', 'bd-ln')
+  private readonly batch = el('div', 'bd-lbat')
+  private readonly sure = el('div', 'bd-lsure')
+  private batchSig = ''
+  private sureSig = ''
+  private chosen: ReadonlySet<string> = new Set()
+  /** The tidy-up is on: the groups are the tidy ones, and nothing here is the board's order. */
+  private tidyOn = false
+  private emptyText = ''
+  private pendingCaps: ReadonlyMap<string, number> | undefined
   private readonly head = el('div', 'bd-lh')
   private readonly body = el('div', 'bd-scroll bd-lbody')
   private readonly heads = new Map<SortKey, HTMLButtonElement>()
@@ -161,9 +201,14 @@ export class ListView {
     this.body.append(this.empty)
     this.line.hidden = true
     this.undoBar.hidden = true
-    this.element.append(this.bar, this.line, this.head, this.body, this.undoBar)
-    this.drag = new ListDrag({ list: this.element, body: this.body, sorted: () => this.sort !== undefined, drop: (id, gk, to) => { this.onDrop?.(id, gk, to) } })
+    this.batch.hidden = true
+    this.sure.hidden = true
+    this.element.append(this.bar, this.line, this.head, this.body, this.batch, this.sure, this.undoBar)
+    this.drag = new ListDrag({ list: this.element, body: this.body, sorted: () => this.passing(), drop: (id, gk, to) => { this.onDrop?.(id, gk, to) } })
   }
+
+  /** A sort or the tidy-up is on: this order is not the board's, so nothing moves in it. */
+  passing(): boolean { return this.sort !== undefined || this.tidyOn }
 
   /** The pane's answer to a drop. */
   onDrop: ((id: string, group: string | undefined, to: Place) => void) | undefined
@@ -307,7 +352,9 @@ export class ListView {
     const own = orderItems(inp.order, inp.items)
     const ordered = this.sort ? sortItems(own, this.sort) : own
     this.news = inp.fresh.size > 0 ? unknownIds(inp.order, own.map((s) => s.id)).filter((id) => inp.fresh.has(id)) : []
-    this.element.classList.toggle('bd-sorted', this.sort !== undefined)
+    this.tidyOn = inp.tidy
+    if (inp.empty !== this.emptyText) { this.emptyText = inp.empty; this.empty.textContent = inp.empty }
+    this.element.classList.toggle('bd-sorted', this.passing())
     this.scopes.clear()
     this.cut = ordered.map((x) => x.id)
     const grouped = inp.grouping === 'none' ? undefined : groupsOf(ordered, inp.grouping, inp.now)
@@ -335,14 +382,122 @@ export class ListView {
       if (ge.more.dataset.g !== g.key) ge.more.dataset.g = g.key
       if (shut) { if (ge.rows.firstChild) ge.rows.replaceChildren(); setHidden(ge.more, true); return }
       const cap = this.caps.get(g.key) ?? LIST_FIRST
-      const views = g.items.slice(0, cap).map((s) => rowView(s, inp.now, inp.grouping === 'tidy' && g.key === 'stale'))
-      this.built += reconcile(ge.rows, views, (v) => v.id, rowSig, buildRow).length
+      const gap = gapOf(g.key, inp.grouping)
+      const views = g.items.slice(0, cap).map((s) => rowView(s, inp.now, inp.grouping === 'tidy' && g.key === 'stale', gap))
+      const made = reconcile(ge.rows, views, (v) => v.id, rowSig, buildRow)
+      this.built += made.length
+      if (this.chosen.size > 0) for (const n of made) if (this.chosen.has(n.dataset.key ?? '')) this.mark(n, true)
       const left = g.items.length - views.length
       setHidden(ge.more, left <= 0)
       if (left > 0) ge.more.replaceChildren(icon('caret-down'), el('span', '', left > MORE_STEP ? `mais ${MORE_STEP} de ${left}` : `mais ${left}`))
     })
     for (const [k, ge] of this.groups) if (!keep.has(k)) { ge.section.remove(); this.groups.delete(k) }
+    this.groupMarks()
   }
+
+  // ---- choosing ----------------------------------------------------------------------------------
+
+  private mark(row: HTMLElement, on: boolean): void {
+    row.classList.toggle('bd-ch', on)
+    row.setAttribute('aria-selected', String(on))
+  }
+
+  /** What is chosen now: only the rows whose state changed are written. */
+  setChosen(set: ReadonlySet<string>): void {
+    if (set === this.chosen) return
+    this.chosen = set
+    this.element.classList.toggle('bd-picking', set.size > 0)
+    for (const row of this.body.querySelectorAll<HTMLElement>('.bd-lr')) {
+      const on = set.has(row.dataset.key ?? '')
+      if (row.classList.contains('bd-ch') !== on) this.mark(row, on)
+    }
+    this.groupMarks()
+  }
+
+  /** The box of each group's head: all of it chosen, some of it, none. */
+  private groupMarks(): void {
+    for (const [k, ge] of this.groups) {
+      if (!ge.head) continue
+      const ids = this.scopes.get(k) ?? []
+      const n = ids.reduce((c, x) => c + (this.chosen.has(x) ? 1 : 0), 0)
+      const all = ids.length > 0 && n === ids.length
+      const half = n > 0 && !all
+      const box = ge.section.querySelector('.bd-gck')
+      if (!box) continue
+      if (box.classList.contains('bd-on') !== all) box.classList.toggle('bd-on', all)
+      if (box.classList.contains('bd-half') !== half) box.classList.toggle('bd-half', half)
+    }
+  }
+
+  /** The batch bar: what is chosen and the acts that fit; with nothing chosen it is not there. */
+  paintBatch(v: BatchView | undefined): void {
+    const sig = v ? JSON.stringify(v) : ''
+    if (sig === this.batchSig) return
+    this.batchSig = sig
+    setHidden(this.batch, !v)
+    if (!v) { this.batch.replaceChildren(); return }
+    const head = el('span', 'bd-lbn')
+    head.append(el('b', '', v.n === 1 ? '1 escolhida' : `${v.n} escolhidas`))
+    if (v.hidden > 0) head.append(el('span', 'bd-dim', `${v.hidden} fora da vista`))
+    const out: Element[] = [head, el('span', 'bd-sp')]
+    for (const a of v.acts) {
+      const b = el('button', 'bd-btn')
+      b.type = 'button'; b.dataset.act = 'bmany'; b.dataset.k = a.kind
+      b.title = a.title
+      b.append(icon(a.icon), el('span', '', a.label))
+      if (a.fit) b.append(el('i', '', a.fit))
+      if (a.kind !== 'close') b.setAttribute('aria-haspopup', 'listbox')
+      out.push(b)
+    }
+    const off = el('button', 'bd-lnk')
+    off.type = 'button'; off.dataset.act = 'boff'
+    off.title = 'Soltar as escolhidas (Esc)'
+    off.append('Soltar ', el('kbd', '', 'Esc'))
+    out.push(off)
+    this.batch.replaceChildren(...out)
+  }
+
+  /** The question before an act on more than 20 issues. */
+  paintSure(q: { text: string; detail: string; go: string } | undefined): void {
+    const sig = q ? JSON.stringify(q) : ''
+    if (sig === this.sureSig) return
+    this.sureSig = sig
+    setHidden(this.sure, !q)
+    if (!q) { this.sure.replaceChildren(); return }
+    this.sure.setAttribute('role', 'alertdialog')
+    this.sure.setAttribute('aria-label', q.text)
+    const no = el('button', 'bd-btn', 'Cancelar')
+    no.type = 'button'; no.dataset.act = 'sureno'
+    const yes = el('button', 'bd-btn bd-pri', q.go)
+    yes.type = 'button'; yes.dataset.act = 'sureyes'
+    const t = el('span', 'bd-lsq')
+    t.append(el('b', '', q.text), el('span', 'bd-dim', q.detail))
+    this.sure.replaceChildren(t, el('span', 'bd-sp'), no, yes)
+    yes.focus({ preventScroll: true })
+  }
+
+  /** Where the list is now: the scroll, how many rows each group had built, and the row that has the keyboard (the tidy-up's way back). */
+  here(): { top: number; caps: ReadonlyMap<string, number>; focus: string | undefined } {
+    const on = document.activeElement
+    return { top: this.body.scrollTop, caps: new Map(this.caps), focus: on && this.element.contains(on) ? on.closest<HTMLElement>('.bd-lr')?.dataset.key : undefined }
+  }
+
+  /** The rows each group had built, to be put back at the next paint (the grouping changes then, which starts them over). */
+  restore(caps: ReadonlyMap<string, number>): void { this.pendingCaps = caps }
+  scrollTo(top: number): void { this.body.scrollTop = top }
+
+  /** The keyboard into the row of an issue, in whichever group it is built. */
+  focusAny(id: string): boolean {
+    for (const g of this.groups.values()) {
+      const row = ([...g.rows.children] as HTMLElement[]).find((n) => n.dataset.key === id)
+      const b = row?.querySelector<HTMLElement>('.bd-lt')
+      if (b) { b.focus({ preventScroll: true }); return true }
+    }
+    return false
+  }
+
+  /** The list's own element for the chooser: it opens inside the place. */
+  get host(): HTMLElement { return this.element }
 
   private groupLabel(by: Grouping, key: string, label: string): Node[] {
     const out: Node[] = []
@@ -373,6 +528,12 @@ export class ListView {
       count = el('span', 'bd-kn')
       head.append(icon('caret-right'), label, count)
       h.append(head)
+      const gck = el('button', 'bd-gck')
+      gck.type = 'button'; gck.dataset.act = 'gck'; gck.dataset.g = key
+      gck.title = 'Escolher o grupo todo (Espaço)'
+      gck.setAttribute('aria-label', 'Escolher o grupo todo')
+      gck.append(icon('check'))
+      h.append(gck)
       section.append(h)
     }
     section.append(rows, more)
@@ -399,6 +560,7 @@ export class ListView {
     if (grouping !== this.groupSig) {
       this.groupSig = grouping
       this.caps.clear()
+      if (this.pendingCaps) { for (const [k, v] of this.pendingCaps) this.caps.set(k, v); this.pendingCaps = undefined }
       this.groupBtn.replaceChildren(icon('tag'), el('span', '', grouping === 'none' ? 'Agrupar' : `Agrupar: ${GROUP_LABEL[grouping]}`), icon('caret-down'))
       this.groupBtn.title = 'Juntar as linhas em grupos, só para olhar'
     }

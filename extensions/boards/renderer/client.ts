@@ -8,6 +8,7 @@ import { isOffline } from '../../../app/renderer/door/ext-requests.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { IssueDocument, Summary } from '../../issues/schema.ts'
 import type { Filter, Stage } from '../filter-rules.ts'
+import type { PropAct } from '../many-rules.ts'
 
 /** What the client needs of the app: `TetherUi.daemon`. */
 export interface BoardsDaemon {
@@ -215,8 +216,8 @@ export class BoardsClient {
   more(id: string, stage: Stage, after: string, per?: number): Promise<MoreAnswer> { return this.ask('more', { id, stage, after, ...(per ? { per } : {}) }) }
   /** One issue whole, with its requests: asked only when the person opens it in the one-by-one mode, never for the whole list. */
   async peek(issue: string): Promise<IssueDocument> { this.stats.peeks++; return (await this.ask<{ doc: IssueDocument }>('peek', { issue })).doc }
-  /** The person's own act on a request, through the issues' door. */
-  async act(a: ActArgs): Promise<{ stage: string; withYou: number }> { this.stats.acts++; return this.ask('act', a) }
+  /** The person's own act on a request or on the issue's own properties (tags, who directs, close, reopen), through the issues' door. */
+  async act(a: ActArgs | PropAct): Promise<{ stage: string; withYou: number }> { this.stats.acts++; return this.ask('act', a) }
   /** `owner` (a pane) holds the board's watch; tetherd is told on the first holder only, however many panes show the board. */
   async watch(id: string, owner: object = this): Promise<void> {
     let w = this.watches.get(id)

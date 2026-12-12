@@ -25,6 +25,12 @@ import { BY, ListView, type QuietLine } from './list-view.ts'
 import { syncTake } from './answer-view.ts'
 import { OneFlow } from './one-flow.ts'
 import { offerLine, offers, passLine, waitingIds, waitsForYou } from '../one-rules.ts'
+import {
+  asksFirst, batchView, blockStep, groupChosen, keepKnown, landing, orderLine, ownerRows, planClose, planOwner, planTag, rangeOf, tagOf, tagRows, tidyCount, tidyText,
+  toggled, togetherOf, type ActPlan, type LineKind, type PickRow, type TidyCount,
+} from '../many-rules.ts'
+import { ManyFlow } from './many-flow.ts'
+import { PickView } from './pick-view.ts'
 import { PanelView } from './panel-view.ts'
 import { ViewWatcher } from './visibility.ts'
 import { GROUP_LABEL, MENU_MAX, foldKey, listOf, panelOf, type Grouping, type NumberKey, type SortKey, type SortState } from '../view-rules.ts'
@@ -51,7 +57,7 @@ export interface BoardHost {
 }
 
 /** One thing the quiet line can say; the first shows, the rest are behind "mais" and run their own act from there. */
-type Say = QuietLine & { run: () => void }
+type Say = QuietLine & { run: () => void; kind: LineKind }
 
 interface Column {
   stage: Stage
@@ -68,6 +74,9 @@ interface Column {
 }
 
 type NoteKind = 'empty' | 'nothing'
+
+/** The chooser while it is open: what it is about, what is typed, the row lit, and whether this opening's changes are one act. */
+interface PickState { kind: 'tag' | 'owner'; ids: string[]; query: string; hl: number; opener: HTMLElement | undefined; batch: boolean; join: boolean; one: boolean }
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
@@ -103,6 +112,7 @@ export interface BoardSnapshot {
   desk: string | undefined
   followingDesk: boolean
   /** The one-by-one pass: where it is, what waits, the act held for 5 s and the note at the foot. */
+  many: { chosen: string[]; acts: string[]; note: string | undefined; canUndo: boolean; busy: boolean; ask: string | undefined; pick: { kind: string; rows: string[]; hl: number } | undefined; tidy: boolean; tidyCount: TidyCount }
   one: { on: boolean; end: boolean; left: number; waiting: string[]; done: string[]; skip: string[]; open: string | undefined; asks: number; holding: boolean; note: string | undefined; canUndo: boolean }
 }
 
@@ -144,7 +154,7 @@ export class BoardPane {
   private word = ''
   private open = false
   private renaming: HTMLInputElement | undefined
-  private chosen: Stage[] = []
+  private railChosen: Stage[] = []
   private order: Stage[] = []
   private width = 0
   private rail = 0
@@ -169,6 +179,22 @@ export class BoardPane {
   private deskWatch: IDisposable | undefined
   /** "One by one": the pass, the issue open and the act held for 5 s (one-flow.ts). */
   private readonly flow: OneFlow
+  /** "Many at once" and "change on the row": the acts on the issues' own properties, with their way back (many-flow.ts). */
+  private readonly many: ManyFlow
+  /** The choice of this tab (issue ids), and where a Shift range starts. It is the tab's alone: never in the record. */
+  private chosen: ReadonlySet<string> = new Set()
+  private anchor: string | undefined
+  /** The chooser of a tag or of who directs, while it is open (pick-view.ts draws it). */
+  private pick: PickState | undefined
+  private pickV: PickView | undefined
+  /** The question before an act on more than 20 issues. */
+  private sure: { text: string; detail: string; go: string; run: () => void } | undefined
+  /** The tidy-up, while it is on: where the list was (the way back goes to the same point). A passing state of this tab, never the record. */
+  private tidy: { top: number; caps: ReadonlyMap<string, number>; focus: string | undefined } | undefined
+  private readonly tidyShut = new Set<string>()
+  private tidyN: TidyCount = { tag: 0, owner: 0, stale: 0, issues: 0 }
+  /** The row to take the keyboard when the one that was fixed leaves the tidy groups. */
+  private altFocus: string | undefined
   /** What the list shows, by id, and who of it waits for the person, in the list's order: set at each paint of the list. */
   private shownById = new Map<string, Summary>()
   private waitIds: string[] = []
@@ -176,6 +202,9 @@ export class BoardPane {
   constructor(host: BoardHost, boardId: string) {
     this.host = host
     this.boardId = boardId
+    this.many = new ManyFlow({
+      client: host.client, say: (t) => { host.say(t) }, changed: () => { this.manyChanged() }, restore: (set) => { this.choose(set) },
+    })
     this.feed = new BoardFeed({ id: boardId, client: host.client, record: () => host.client.board(boardId), wide: () => this.view() !== 'kanban', change: (c) => { this.draw(c) } })
     this.flow = new OneFlow({
       client: host.client, waiting: () => this.waitIds, ownerOf: (id) => this.shownById.get(id)?.ownerName || 'O agente', reach: (id) => { this.reachRow(id) },
@@ -239,7 +268,10 @@ export class BoardPane {
     this.element.addEventListener('click', click)
     this.element.addEventListener('keydown', key)
     this.element.addEventListener('input', input)
-    this.subs.push({ dispose: () => { this.element.removeEventListener('click', click); this.element.removeEventListener('keydown', key); this.element.removeEventListener('input', input) } })
+    // Space chooses a row: a button would also take it as a click when the key comes up.
+    const keyup = (e: KeyboardEvent): void => { if (e.key === ' ' && (e.target as HTMLElement | null)?.closest?.('.bd-lr .bd-lt, .bd-gb')) e.preventDefault() }
+    this.element.addEventListener('keyup', keyup)
+    this.subs.push({ dispose: () => { this.element.removeEventListener('click', click); this.element.removeEventListener('keydown', key); this.element.removeEventListener('input', input); this.element.removeEventListener('keyup', keyup) } })
     // The one observer of the pane: it hands over the width, which is all the fit needs.
     const ro = new ResizeObserver((entries) => { const e = entries[entries.length - 1]; if (e) this.resized(Math.floor(e.contentRect.width)) })
     ro.observe(this.body)
@@ -261,6 +293,7 @@ export class BoardPane {
     this.disposed = true
     for (const s of this.subs) s.dispose()
     this.flow.dispose()
+    this.many.dispose()
     this.listV?.dispose()
     this.deskWatch?.dispose()
     this.deskWatch = undefined
@@ -293,6 +326,12 @@ export class BoardPane {
       view: this.view(), listRows: this.listV?.rowsByGroup() ?? {}, panelNumbers: this.panelV?.numbers() ?? {}, panelRows: this.panelV?.rowsOf() ?? {},
       viewBuilt: this.viewBuilt + (this.listV?.built ?? 0) + (this.panelV?.built ?? 0),
       desk: this.deskNow(), followingDesk: this.deskWatch !== undefined,
+      many: {
+        chosen: [...this.chosen], acts: this.chosen.size > 0 ? batchView(this.summariesOf([...this.chosen]), 0).acts.map((a) => `${a.kind}${a.fit ? `:${a.fit}` : ''}`) : [],
+        note: this.many.note?.text, canUndo: this.many.note?.undo !== undefined, busy: this.many.busy, ask: this.sure?.text,
+        pick: this.pick ? { kind: this.pick.kind, rows: this.pickRowsNow().map((r) => `${r.t}:${r.on}${r.make ? ':new' : ''}`), hl: this.pick.hl } : undefined,
+        tidy: this.tidy !== undefined, tidyCount: this.tidyN,
+      },
       one: { on: this.flow.pass.on, end: this.flow.pass.end, left: this.waitIds.filter((x) => !this.flow.pass.skip.includes(x) && !this.flow.pass.done.includes(x)).length, waiting: [...this.waitIds], done: [...this.flow.pass.done], skip: [...this.flow.pass.skip], open: this.flow.cur?.issue, asks: this.flow.view() ? (this.flow.view()?.view.ask ? this.flow.view()!.view.of : 0) : 0, holding: this.flow.holding, note: this.flow.note?.text, canUndo: this.flow.note?.undo !== undefined },
     }
   }
@@ -520,15 +559,17 @@ export class BoardPane {
 
   /** The way of looking now: what the person just chose here, else the record's. */
   private view(): BoardViewKind { return this.lay?.view ?? this.record()?.view ?? 'kanban' }
-  private grouping(): Grouping { return this.lay?.grp ?? this.record()?.grp ?? 'none' }
-  private shutNow(): ReadonlySet<string> { return this.word.trim() !== '' ? this.passingShut : new Set(this.lay?.fold ?? this.record()?.fold ?? []) }
+  /** The grouping the person keeps; the tidy-up, while it is on, is not it. */
+  private keptGrouping(): Grouping { return this.lay?.grp ?? this.record()?.grp ?? 'none' }
+  private grouping(): Grouping { return this.tidy ? 'tidy' : this.keptGrouping() }
+  private shutNow(): ReadonlySet<string> { return this.tidy ? this.tidyShut : this.word.trim() !== '' ? this.passingShut : new Set(this.lay?.fold ?? this.record()?.fold ?? []) }
   private layKey(): string { const v = this.view(); return v === 'list' ? `${v}|${this.grouping()}|${[...this.shutNow()].join(',')}` : v }
 
   /** Only the active view is kept: the other two are let go when the way of looking changes (their nodes cost memory, never time). */
   private dropOthers(): void {
     const v = this.view()
     if (v !== 'kanban' && this.kanban) { this.kanban.remove(); this.kanban = undefined; this.cols = new Map() }
-    if (v !== 'list' && this.listV) { this.flow.stop(); this.viewBuilt += this.listV.built; this.listV.dispose(); this.listV.element.remove(); this.listV = undefined }
+    if (v !== 'list' && this.listV) { this.flow.stop(); this.resetMany(); this.viewBuilt += this.listV.built; this.listV.dispose(); this.listV.element.remove(); this.listV = undefined }
     if (v !== 'panel' && this.panelV) { this.viewBuilt += this.panelV.built; this.panelV.element.remove(); this.panelV = undefined }
   }
 
@@ -537,19 +578,26 @@ export class BoardPane {
   private paintList(): void {
     if (!this.listV) {
       this.listV = new ListView()
-      this.listV.onDrop = (id, group, to) => { this.moveRows([id], to, group) }
+      this.listV.onDrop = (id, group, to) => { const lv = this.listV; this.moveRows(lv ? togetherOf(lv.scopeOf(group), this.chosen, id) : [id], to, group, undefined, id) }
       this.body.append(this.listV.element)
     }
     this.listV.element.hidden = false
     const order = this.orderNow()
     const items = this.items()
-    this.listV.paint({ items, now: this.host.now(), grouping: this.grouping(), shut: this.shutNow(), order, fresh: this.fresh })
+    const now = this.host.now()
+    this.tidyN = tidyCount(items, now)
+    this.listV.paint({
+      items, now, grouping: this.grouping(), shut: this.shutNow(), order, fresh: this.fresh, tidy: this.tidy !== undefined,
+      empty: this.tidy ? 'Nada mais a arrumar: todas têm tag e dono, e nenhuma está parada.' : 'nenhuma agora',
+    })
     this.drawnOrder = order
     this.shownById = new Map(items.map((x) => [x.id, x]))
     this.waitIds = waitingIds(this.listV.shownIds().flatMap((id) => { const x = this.shownById.get(id); return x ? [x] : [] }))
+    this.syncMany()
     this.paintLine()
     this.paintFoot()
     this.paintAsk()
+    this.takeAltFocus()
     this.drawnLay = this.layKey()
   }
 
@@ -557,24 +605,26 @@ export class BoardPane {
 
   private orderNow(): readonly string[] | undefined { return this.ordLocal ?? this.record()?.order }
 
-  /** What the quiet line can say, first the one that takes it: a pass running or ended, a sort the person entered, what waits for her, the news. */
+  /** What the quiet line can say, first the one that takes it (many-rules.ts `orderLine`): a state the person entered, then what waits for her, the news, what is to tidy. */
   private lineSays(): Say[] {
     const lv = this.listV
     if (!lv) return []
     const out: Say[] = []
     const w = this.waitIds
     const pl = passLine(this.flow.pass, w)
-    if (pl && this.flow.pass.on) out.push({ text: pl.text, ...(pl.dim ? { dim: pl.dim } : {}), icon: 'hand', acts: [{ act: 'oneoff', label: 'Parar', title: 'Parar aqui (Esc). Depois continua daqui' }], more: 0, run: () => { this.flow.start() } })
-    else if (pl) out.push({ text: pl.text, icon: 'checks', acts: [...(pl.back ? [{ act: 'oneon', label: pl.back }] : []), { act: 'oneend', label: 'Dispensar', title: 'Dispensar' }], more: 0, run: () => { this.flow.start() } })
+    if (pl && this.flow.pass.on) out.push({ kind: 'pass', text: pl.text, ...(pl.dim ? { dim: pl.dim } : {}), icon: 'hand', acts: [{ act: 'oneoff', label: 'Parar', title: 'Parar aqui (Esc). Depois continua daqui' }], more: 0, run: () => { this.startFlow() } })
+    else if (pl) out.push({ kind: 'passEnd', text: pl.text, icon: 'checks', acts: [...(pl.back ? [{ act: 'oneon', label: pl.back }] : []), { act: 'oneend', label: 'Dispensar', title: 'Dispensar' }], more: 0, run: () => { this.startFlow() } })
     const sort = lv.sorted()
-    if (sort) out.push({ text: BY[sort.sort], icon: 'sort-ascending', acts: [{ act: 'lback', label: 'Voltar à minha ordem' }], more: 0, run: () => { lv.setSort(undefined); this.paintList() } })
+    if (sort) out.push({ kind: 'sort', text: BY[sort.sort], icon: 'sort-ascending', acts: [{ act: 'lback', label: 'Voltar à minha ordem' }], more: 0, run: () => { lv.setSort(undefined); this.paintList() } })
+    if (this.tidy) out.push({ kind: 'tidyOn', text: tidyText(this.tidyN.issues), icon: 'broom', acts: [{ act: 'tidyoff', label: 'Voltar', title: 'Voltar à lista, no mesmo ponto (Esc)' }], more: 0, run: () => { this.tidyOff() } })
     if (offers(this.flow.pass, w)) {
       const o = offerLine(w.length)
-      out.push({ text: o.text, icon: 'hand', acts: [{ act: 'oneon', label: o.act, title: 'Responder e aprovar aqui mesmo, uma depois da outra' }], more: 0, run: () => { this.flow.start() } })
+      out.push({ kind: 'waits', text: o.text, icon: 'hand', acts: [{ act: 'oneon', label: o.act, title: 'Responder e aprovar aqui mesmo, uma depois da outra' }], more: 0, run: () => { this.startFlow() } })
     }
     const n = lv.news.length
-    if (n > 0) out.push({ text: `${n} ${n === 1 ? 'nova' : 'novas'} no fim`, icon: 'arrow-line-down', acts: [{ act: 'lnew', label: 'Ir até lá' }], more: 0, run: () => { this.goNew() } })
-    return out
+    if (n > 0) out.push({ kind: 'news', text: `${n} ${n === 1 ? 'nova' : 'novas'} no fim`, icon: 'arrow-line-down', acts: [{ act: 'lnew', label: 'Ir até lá' }], more: 0, run: () => { this.goNew() } })
+    if (!this.tidy && this.tidyN.issues > 0) out.push({ kind: 'tidy', text: tidyText(this.tidyN.issues), icon: 'broom', acts: [{ act: 'tidyon', label: 'Arrumar', title: 'Juntar as sem tag, as sem dono e as paradas' }], more: 0, run: () => { this.tidyOnNow() } })
+    return orderLine(out)
   }
 
   /** The one quiet line above the rows: the first thing there is to say; the rest is behind "mais". */
@@ -588,7 +638,7 @@ export class BoardPane {
 
   /** The foot: the act of the one-by-one pass, or what was done to the order, with the way back while there is one. */
   private paintFoot(): void {
-    const n = this.flow.note
+    const n = this.flow.note ?? this.many.note
     if (n) this.listV?.paintUndo(n.text, n.undo !== undefined)
     else this.listV?.paintUndo(this.undoNote?.t)
   }
@@ -608,6 +658,7 @@ export class BoardPane {
 
   /** The flow changed what the screen shows: drawn now when the list is in sight, else when it comes back. */
   private flowChanged(): void {
+    if (this.flow.note) this.many.dismissNote()
     if (this.disposed || !this.feed.visible || !this.feed.data.loaded || this.view() !== 'list' || !this.listV) return
     this.paintList()
   }
@@ -621,19 +672,21 @@ export class BoardPane {
     if (at.group === undefined) return
     const k = foldKey(this.grouping(), at.group)
     if (!this.shutNow().has(k)) return
-    if (this.word.trim() !== '') this.passingShut.delete(k)
+    if (this.tidy) this.tidyShut.delete(k)
+    else if (this.word.trim() !== '') this.passingShut.delete(k)
     else this.commitLayout({ fold: [...(this.lay?.fold ?? this.record()?.fold ?? [])].filter((x) => x !== k) })
   }
 
   /** Moves rows to a place in the board's own order: one write for the gesture, the screen answering at once. */
-  private moveRows(ids: readonly string[], to: Place, group: string | undefined, run?: string): boolean {
+  private moveRows(ids: readonly string[], to: Place, group: string | undefined, run?: string, focus?: string): boolean {
     const lv = this.listV
-    if (!lv || lv.sorted() || this.disposed) return false
+    if (!lv || lv.passing() || this.disposed) return false
     const all = this.feed.data.all()
     const loose = [...all].sort(byNewest).map((s) => s.id)
     const full = fullOrder(this.orderNow(), loose)
     const scope = lv.scopeOf(group)
-    const next = moveInOrder(full, ids, to, scope)
+    const place = ids.length > 1 ? landing(scope, ids, to) : to
+    const next = place && moveInOrder(full, ids, place, scope)
     if (!next) return false
     const rank = new Map(next.map((x, i) => [x, i]))
     const after = [...scope].sort((a, b) => (rank.get(a) ?? 1e9) - (rank.get(b) ?? 1e9))
@@ -643,11 +696,12 @@ export class BoardPane {
     const t = `${pos[0]!.toUpperCase()}${pos.slice(1)}: ${ids.length > 1 ? `${ids.length} issues` : `“${first?.title ?? ids[0]}”`}`
     const at = this.host.now()
     this.flow.dismissNote()
+    this.many.dismissNote()
     const join = joinsRun(this.undoNote, run, at)
     this.undoNote = { t, was: join && this.undoNote ? this.undoNote.was : [...(this.orderNow() ?? [])], ...(run ? { run } : {}), at }
     for (const id of ids) lv.ensure(group, after.indexOf(id))
     this.writeOrder(trimOrder(next, new Set(loose)))
-    lv.focusRow(ids[0]!, group)
+    lv.focusRow(focus ?? ids[0]!, group)
     return true
   }
 
@@ -682,7 +736,7 @@ export class BoardPane {
 
   /** Ctrl+Z and "Desfazer" at the foot: the last act of the pass if it has a way back, else the order. */
   private undoLast(): void {
-    if (this.flow.undo()) return
+    if (this.flow.undo() || this.many.undo()) return
     this.undoOrder()
   }
 
@@ -702,6 +756,7 @@ export class BoardPane {
     const loose = [...this.feed.data.all()].sort(byNewest).map((s) => s.id)
     const next = adoptSort(fullOrder(this.orderNow(), loose), lv.cutIds())
     this.flow.dismissNote()
+    this.many.dismissNote()
     this.undoNote = { t: `Agora é a sua ordem: ${BY[sort.sort].toLowerCase()}`, was: [...(this.orderNow() ?? [])], at: this.host.now(), sort }
     lv.setSort(undefined)
     if (next) this.writeOrder(trimOrder(next, new Set(loose)))
@@ -737,7 +792,12 @@ export class BoardPane {
       if (stepOf(scope, id, 'top')) rows.push({ id: 'boards.put-first', icon: 'arrow-line-up', label: 'Pôr em primeiro', dynamic: true, run: () => { this.moveRows([id], { top: true }, gk) } })
       if (stepOf(scope, id, 'end')) rows.push({ id: 'boards.put-last', icon: 'arrow-line-down', label: 'Pôr no fim', dynamic: true, run: () => { this.moveRows([id], { end: true }, gk) } })
     }
-    if (rows.length === 0) return
+    const batch = this.chosen.has(id)
+    const n = batch ? this.chosen.size : 1
+    rows.push('sep')
+    rows.push({ id: 'boards.choose', icon: 'check', label: batch ? 'Soltar' : 'Escolher', hint: 'Espaço', dynamic: true, run: () => { this.chooseRow(id, false) } })
+    rows.push({ id: 'boards.tags', icon: 'tag', label: n > 1 ? `Tags das ${n}…` : 'Tags…', hint: 'T', dynamic: true, run: () => { this.openPickFor('tag', id, a) } })
+    rows.push({ id: 'boards.owner', icon: 'robot', label: n > 1 ? `Quem dirige das ${n}…` : 'Quem dirige…', hint: 'O', dynamic: true, run: () => { this.openPickFor('owner', id, a) } })
     const at = e && (e.clientX || e.clientY) ? { x: e.clientX, y: e.clientY } : (() => { const r = a.getBoundingClientRect(); return { x: r.left, y: r.bottom } })()
     this.host.menu(at.x, at.y, rows, a)
   }
@@ -755,21 +815,43 @@ export class BoardPane {
     if (!lv || this.view() !== 'list' || !t) return false
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
-      if (typing || (!this.undoNote && !this.flow.note?.undo)) return false
+      if (typing || (!this.undoNote && !this.flow.note?.undo && !this.many.note?.undo)) return false
       e.preventDefault(); e.stopPropagation()
       this.undoLast()
       return true
     }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a' && !typing && lv.element.contains(t)) {
+      e.preventDefault(); e.stopPropagation()
+      this.choose(new Set(lv.shownIds()), undefined)
+      return true
+    }
+    const head = typing ? null : t.closest<HTMLElement>('.bd-gb')
+    if (head && e.key === ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && head.dataset.g !== undefined) {
+      e.preventDefault(); e.stopPropagation()
+      this.chooseGroup(head.dataset.g)
+      return true
+    }
     const row = typing ? null : t.closest<HTMLElement>('.bd-lr')
     if (!row || !lv.element.contains(row) || !row.dataset.key) return false
+    if (e.key === ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !(t.closest('.bd-ra'))) {
+      e.preventDefault(); e.stopPropagation()
+      this.chooseRow(row.dataset.key, e.shiftKey)
+      return true
+    }
+    if (!e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !t.closest('.bd-ra')) {
+      const k = e.key.toLowerCase()
+      if (k === 't' || k === 'o') { e.preventDefault(); e.stopPropagation(); this.openPickFor(k === 't' ? 'tag' : 'owner', row.dataset.key, row.querySelector<HTMLElement>(k === 't' ? '.bd-tg' : '.bd-oc, .bd-gap') ?? row); return true }
+    }
     if (e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
       const m = ({ ArrowUp: 'up', ArrowDown: 'down', Home: 'top', End: 'end' } as const)[e.key as 'ArrowUp']
       if (!m) return false
       e.preventDefault(); e.stopPropagation()
-      if (lv.sorted()) return true
+      if (lv.passing()) return true
       const gk = lv.groupOfRow(row)
-      const to = stepOf(lv.scopeOf(gk), row.dataset.key, m)
-      if (to) this.moveRows([row.dataset.key], to, gk, `alt:${row.dataset.key}`)
+      const scope = lv.scopeOf(gk)
+      const ids = togetherOf(scope, this.chosen, row.dataset.key)
+      const to = ids.length > 1 ? blockStep(scope, ids, m) : stepOf(scope, row.dataset.key, m)
+      if (to) this.moveRows(ids, to, gk, `alt:${row.dataset.key}`, row.dataset.key)
       return true
     }
     if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
@@ -785,6 +867,287 @@ export class BoardPane {
       return true
     }
     return false
+  }
+
+  // ---- many at once, change on the row, tidy up ------------------------------------------------------
+
+  /** "Uma por uma": the tidy-up, if on, ends first (the pass walks the list as it is). */
+  private startFlow(): void {
+    if (this.tidy) this.tidyOff()
+    this.flow.start()
+  }
+
+  /** The list went away (another way of looking): what only made sense in it goes too. */
+  private resetMany(): void {
+    this.chosen = new Set()
+    this.anchor = undefined
+    this.closePick(false)
+    this.sure = undefined
+    this.tidy = undefined
+    this.tidyShut.clear()
+    this.altFocus = undefined
+  }
+
+  /** The summaries of these ids, those the board holds (in the order given). */
+  private summariesOf(ids: readonly string[]): Summary[] {
+    const by = new Map(this.feed.data.all().map((s) => [s.id, s]))
+    return ids.flatMap((id) => { const x = by.get(id); return x ? [x] : [] })
+  }
+
+  /** The choice, drawn on the rows that changed and in the batch bar. Choosing stops the pass (the keyboard is for the choosing). */
+  private choose(next: ReadonlySet<string>, anchor?: string): void {
+    if (anchor !== undefined) this.anchor = anchor
+    if (next.size === 0) this.anchor = undefined
+    this.chosen = next
+    if (next.size > 0 && (this.flow.cur || this.flow.pass.on)) this.stopFlow()
+    this.listV?.setChosen(next)
+    this.paintBatchBar()
+  }
+
+  private chooseRow(id: string, range: boolean): void {
+    const lv = this.listV
+    if (!lv) return
+    if (range) this.choose(rangeOf(lv.shownIds(), this.anchor, id, this.chosen), this.anchor === undefined ? id : undefined)
+    else this.choose(toggled(this.chosen, id), id)
+  }
+
+  private chooseGroup(g: string): void {
+    const lv = this.listV
+    if (lv) this.choose(groupChosen(this.chosen, lv.scopeOf(g)))
+  }
+
+  private release(): void {
+    this.altFocus = undefined
+    this.choose(new Set())
+  }
+
+  /** After a paint: what is chosen and gone is let go, and the bar, the question and the chooser say what is true now. */
+  private syncMany(): void {
+    const lv = this.listV
+    if (!lv) return
+    if (this.chosen.size > 0) {
+      const known = new Set(this.feed.data.all().map((s) => s.id))
+      this.chosen = keepKnown(this.chosen, (id) => known.has(id))
+      if (this.chosen.size === 0) this.anchor = undefined
+    }
+    lv.setChosen(this.chosen)
+    this.paintBatchBar()
+    lv.paintSure(this.sure)
+    if (this.pick) this.drawPick()
+  }
+
+  private paintBatchBar(): void {
+    const lv = this.listV
+    if (!lv) return
+    if (this.chosen.size === 0) { lv.paintBatch(undefined); return }
+    const xs = this.summariesOf([...this.chosen])
+    const shown = new Set(lv.shownIds())
+    lv.paintBatch(batchView(xs, xs.filter((s) => !shown.has(s.id)).length))
+  }
+
+  /** The many-flow changed the note at the foot: drawn if the list is in sight. */
+  private manyChanged(): void {
+    if (this.disposed || !this.feed.visible || this.view() !== 'list' || !this.listV) return
+    this.paintFoot()
+    this.paintBatchBar()
+  }
+
+  /** A button of the batch bar. Tag and who directs open the chooser; close goes, asking first above 20. */
+  private batchAct(kind: string | undefined, a: HTMLElement): void {
+    const xs = this.summariesOf([...this.chosen])
+    if (xs.length === 0) return
+    if (kind === 'tag' || kind === 'owner') { this.openPick(kind, xs.map((s) => s.id), a, true); return }
+    if (kind !== 'close') return
+    const plan = planClose(xs)
+    if (!plan) return
+    const n = plan.steps.length
+    this.runPlan(plan, { batch: true, join: false, ask: { text: `Fechar ${n} issues?`, detail: 'Elas vão para as fechadas. Dá para desfazer logo depois, ou reabrir quando quiser.', go: `Fechar ${n}` } })
+  }
+
+  /** The act goes now, or after the question when it reaches more than 20 issues. */
+  private runPlan(plan: ActPlan, o: { batch: boolean; join: boolean; ask?: { text: string; detail: string; go: string } }): void {
+    if (this.many.busy) return
+    const go = (): void => { void this.doPlan(plan, o) }
+    if (o.ask && asksFirst(plan.steps.length)) {
+      this.closePick(false)
+      this.sure = { ...o.ask, run: go }
+      this.listV?.paintSure(this.sure)
+      return
+    }
+    go()
+  }
+
+  private async doPlan(plan: ActPlan, o: { batch: boolean; join: boolean }): Promise<void> {
+    this.flow.dismissNote()
+    if (!o.join) this.undoNote = undefined
+    const keep = new Set(this.chosen)
+    if (o.batch) this.choose(new Set())
+    const n = await this.many.run(plan, o.batch ? keep : new Set(this.chosen), o.join)
+    if (this.disposed) return
+    if (n === 0 && o.batch) this.choose(keep)
+    if (this.feed.visible && this.view() === 'list') { this.paintFoot(); if (this.pick) this.drawPick() }
+  }
+
+  private askNo(): void {
+    this.sure = undefined
+    this.listV?.paintSure(undefined)
+    this.element.focus({ preventScroll: true })
+  }
+
+  // ---- the chooser ----
+
+  /** T and O, and the cells: for the row, or for all the chosen when the row is one of them. */
+  private openPickFor(kind: 'tag' | 'owner', id: string, opener: HTMLElement | undefined): void {
+    const batch = this.chosen.has(id)
+    this.openPick(kind, batch ? [...this.chosen] : [id], opener, batch)
+  }
+
+  private openPick(kind: 'tag' | 'owner', ids: string[], opener: HTMLElement | undefined, batch: boolean): void {
+    const lv = this.listV
+    if (!lv || this.many.busy) return
+    if (this.pick) this.closePick(false)
+    this.pick = { kind, ids, query: '', hl: 0, opener, batch, join: false, one: this.tidy !== undefined }
+    this.pickV ??= new PickView()
+    this.pickV.open(lv.host, opener, kind === 'tag')
+    this.drawPick()
+    this.pickV.field.focus({ preventScroll: true })
+  }
+
+  private pickRowsFor(p: PickState, xs: readonly Summary[]): PickRow[] {
+    return p.kind === 'tag' ? tagRows(xs, p.query, [...new Set(this.feed.data.all().flatMap((s) => s.tags))]) : ownerRows(xs, p.query, this.agentsToChoose())
+  }
+
+  private pickRowsNow(): PickRow[] { return this.pick ? this.pickRowsFor(this.pick, this.summariesOf(this.pick.ids)) : [] }
+
+  private drawPick(): void {
+    const p = this.pick
+    if (!p || !this.pickV) return
+    const xs = this.summariesOf(p.ids)
+    const rows = this.pickRowsFor(p, xs)
+    p.hl = Math.max(0, Math.min(p.hl, rows.length - 1))
+    this.pickV.draw({
+      kind: p.kind, title: p.kind === 'tag' ? 'Tags' : 'Quem dirige', sub: xs.length === 1 ? xs[0]!.title : plural(xs.length, 'issue', 'issues'),
+      placeholder: p.kind === 'tag' ? 'Achar ou criar uma tag' : 'Achar um agente', rows, hl: p.hl, query: p.query,
+    })
+  }
+
+  /** Closes the chooser; the keyboard goes back to where it came from (the cell, else the row, else the one that takes its place). */
+  private closePick(restore: boolean): void {
+    const p = this.pick
+    this.pick = undefined
+    this.pickV?.close()
+    if (!restore || !p) return
+    const lv = this.listV
+    if (p.opener?.isConnected) { p.opener.focus({ preventScroll: true }); return }
+    if (this.altFocus && lv?.focusAny(this.altFocus)) { this.altFocus = undefined; return }
+    if (p.ids[0] && lv?.focusAny(p.ids[0])) return
+    this.element.focus({ preventScroll: true })
+  }
+
+  private pickKey(e: KeyboardEvent, t: HTMLElement | null): boolean {
+    const p = this.pick
+    if (!p || !t || !this.pickV?.element.contains(t) || e.ctrlKey || e.altKey || e.metaKey) return false
+    const n = this.pickRowsNow().length
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (n > 0) p.hl = (p.hl + (e.key === 'ArrowDown' ? 1 : n - 1)) % n
+      this.drawPick()
+    } else if (e.key === 'Enter') { if (!e.isComposing) this.pickGo(p.hl) } else if (e.key === 'Escape') this.closePick(true)
+    else return false
+    e.preventDefault(); e.stopPropagation()
+    return true
+  }
+
+  /** A row of the chooser: a tag is put in (or taken off, when all have it) and the chooser stays; who directs goes and it closes. */
+  private pickGo(n: number): void {
+    const p = this.pick
+    if (!p || this.many.busy) return
+    const xs = this.summariesOf(p.ids)
+    const r = this.pickRowsFor(p, xs)[n]
+    if (!r) return
+    if (p.kind === 'tag') {
+      const add = r.on !== 1
+      const tag = r.make ? tagOf(r.v) : r.v
+      const plan = planTag(xs, tag, add)
+      if (!plan) return
+      const w = plan.steps.length
+      const few = this.tidy !== undefined && !p.batch && xs.length === 1 && xs[0]!.tags.length === 0 && add
+      const join = p.join
+      p.join = true
+      p.query = ''
+      p.hl = 0
+      if (few) this.altFocus = this.neighbour(xs[0]!.id)
+      const ask = { text: `${add ? 'Pôr' : 'Tirar'} “${tag}” ${add ? 'em' : 'de'} ${w} issues?`, detail: 'Os donos são avisados. Dá para desfazer logo depois.', go: `${add ? 'Pôr' : 'Tirar'} em ${w}` }
+      if (few) this.closePick(true)
+      this.runPlan(plan, { batch: p.batch, join, ask })
+      return
+    }
+    const plan = planOwner(xs, r.v, r.t)
+    const batch = p.batch
+    if (xs.length === 1 && this.tidy && xs[0]!.owner === undefined) this.altFocus = this.neighbour(xs[0]!.id)
+    this.closePick(true)
+    if (!plan) return
+    const w = plan.steps.length
+    this.runPlan(plan, { batch, join: false, ask: { text: `${r.t} dirige ${w} issues?`, detail: 'Os donos são avisados. Dá para desfazer logo depois.', go: `Mudar ${w}` } })
+  }
+
+  private neighbour(id: string): string | undefined {
+    const ids = this.listV?.shownIds() ?? []
+    const i = ids.indexOf(id)
+    return i < 0 ? undefined : (ids[i + 1] ?? ids[i - 1])
+  }
+
+  /** The row that was fixed left the tidy groups: the keyboard goes to the one beside it, if it was lost. */
+  private takeAltFocus(): void {
+    const id = this.altFocus
+    const lv = this.listV
+    if (!id || !lv) return
+    const on = document.activeElement
+    if (on && on !== document.body && on.isConnected) return
+    if (lv.focusAny(id)) this.altFocus = undefined
+  }
+
+  /** Esc: the question, then the choice, then the tidy-up (each one step out). */
+  private escKey(e: KeyboardEvent, t: HTMLElement | null): boolean {
+    if (e.key !== 'Escape' || e.ctrlKey || e.altKey || e.metaKey || !this.listV || this.view() !== 'list') return false
+    if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return false
+    if (this.sure) this.askNo()
+    else if (this.chosen.size > 0) this.release()
+    else if (this.tidy) this.tidyOff()
+    else return false
+    e.preventDefault(); e.stopPropagation()
+    return true
+  }
+
+  // ---- tidy up ----
+
+  /** One click gathers the sem tag, the sem dono and the paradas. A passing view of this tab: the record is not written. */
+  private tidyOnNow(): void {
+    const lv = this.listV
+    if (!lv || this.tidy) return
+    if (this.flow.cur || this.flow.pass.on) this.stopFlow()
+    const here = lv.here()
+    this.release()
+    this.tidy = here
+    this.tidyShut.clear()
+    lv.regrouped()
+    this.paintList()
+    lv.scrollTo(0)
+  }
+
+  /** "Voltar": the list is as it was, at the same point. */
+  private tidyOff(): void {
+    const t = this.tidy
+    const lv = this.listV
+    if (!t || !lv) return
+    this.tidy = undefined
+    this.tidyShut.clear()
+    this.altFocus = undefined
+    this.closePick(false)
+    lv.regrouped()
+    lv.restore(t.caps)
+    this.paintList()
+    lv.scrollTo(t.top)
+    if (t.focus) lv.focusAny(t.focus)
   }
 
   private panelNow(): ReturnType<typeof panelOf> { return panelOf(this.items(), this.feed.data.stages, this.host.now()) }
@@ -853,9 +1216,9 @@ export class BoardPane {
 
   private openGroupMenu(a: HTMLElement, e: MouseEvent): void {
     const at = this.menuAt(a, e)
-    const cur = this.grouping()
-    const rows: ContextMenuRow[] = (['none', 'agent', 'tag', 'tidy'] as const).map((g) => ({
-      id: `boards.group.${g}`, icon: g === 'agent' ? 'robot' : g === 'tag' ? 'tag' : g === 'tidy' ? 'broom' : 'list-bullets',
+    const cur = this.keptGrouping()
+    const rows: ContextMenuRow[] = (['none', 'agent', 'tag'] as const).map((g) => ({
+      id: `boards.group.${g}`, icon: g === 'agent' ? 'robot' : g === 'tag' ? 'tag' : 'list-bullets',
       label: g === 'none' ? 'Sem grupos' : GROUP_LABEL[g], checked: cur === g, radio: true, dynamic: true,
       run: () => { if (g !== cur) { this.listV?.regrouped(); this.commitLayout({ grp: g }) } },
     }))
@@ -865,8 +1228,9 @@ export class BoardPane {
   private foldGroup(key: string): void {
     const by = this.grouping()
     const k = foldKey(by, key)
-    if (this.word.trim() !== '') {
-      if (!this.passingShut.delete(k)) this.passingShut.add(k)
+    if (this.tidy || this.word.trim() !== '') {
+      const local = this.tidy ? this.tidyShut : this.passingShut
+      if (!local.delete(k)) local.add(k)
       this.paintList()
       return
     }
@@ -932,7 +1296,7 @@ export class BoardPane {
       if (!this.kanban) { this.kanban = kb; this.body.append(kb) }
       this.rail = 0
     }
-    this.order = readingOrder(stages, (s) => this.feed.data.stage(s)?.total ?? 0, this.chosen)
+    this.order = readingOrder(stages, (s) => this.feed.data.stage(s)?.total ?? 0, this.railChosen)
     if (this.kanban) this.kanban.hidden = false
   }
 
@@ -1029,10 +1393,12 @@ export class BoardPane {
   private onClick(e: MouseEvent): void {
     const t = e.target as HTMLElement | null
     if (!t || typeof t.closest !== 'function') return
+    if (this.pick && !t.closest('.bd-pk')) this.closePick(false)
     const a = t.closest<HTMLElement>('[data-act]')
     if (a) { this.act(a, e); return }
-    if (t.closest('.bd-ra')) return
+    if (t.closest('.bd-ra') || t.closest('.bd-pk')) return
     const card = t.closest<HTMLElement>('[data-open]')
+    if (card?.dataset.open && this.listV?.element.contains(card) && (e.ctrlKey || e.metaKey || e.shiftKey)) { e.preventDefault(); this.chooseRow(card.dataset.open, e.shiftKey); return }
     if (card?.dataset.open) this.host.follow(card.dataset.open)
   }
 
@@ -1049,8 +1415,18 @@ export class BoardPane {
       case 'lnew': this.goNew(); break
       case 'lqmore': this.openLineMore(a, e); break
       case 'lundo': this.undoLast(); break
-      case 'loff': this.undoNote = undefined; this.flow.dismissNote(); this.paintFoot(); break
-      case 'oneon': this.flow.start(); break
+      case 'loff': this.undoNote = undefined; this.flow.dismissNote(); this.many.dismissNote(); this.paintFoot(); break
+      case 'ck': { const row = a.closest<HTMLElement>('.bd-lr'); if (row?.dataset.key) this.chooseRow(row.dataset.key, e.shiftKey); break }
+      case 'gck': if (a.dataset.g !== undefined) this.chooseGroup(a.dataset.g); break
+      case 'boff': this.release(); break
+      case 'bmany': this.batchAct(a.dataset.k, a); break
+      case 'pickat': { const id = a.closest<HTMLElement>('.bd-lr')?.dataset.key; if (id && (a.dataset.fd === 'tag' || a.dataset.fd === 'owner')) this.openPickFor(a.dataset.fd, id, a); break }
+      case 'pkgo': this.pickGo(Number(a.dataset.n)); break
+      case 'sureyes': { const q = this.sure; this.askNo(); q?.run(); break }
+      case 'sureno': this.askNo(); break
+      case 'tidyon': this.tidyOnNow(); break
+      case 'tidyoff': this.tidyOff(); break
+      case 'oneon': this.startFlow(); break
       case 'oneoff': this.stopFlow(); break
       case 'oneend': this.flow.forget(); break
       case 'askip': this.flow.skip(); break
@@ -1073,8 +1449,8 @@ export class BoardPane {
       case 'more': if (stage) { this.feed.loadMore(stage); this.paintStage(stage) } break
       case 'rail':
         if (stage) {
-          this.chosen = choose(this.chosen, stage)
-          this.order = readingOrder(this.feed.data.stages, (x) => this.feed.data.stage(x)?.total ?? 0, this.chosen)
+          this.railChosen = choose(this.railChosen, stage)
+          this.order = readingOrder(this.feed.data.stages, (x) => this.feed.data.stage(x)?.total ?? 0, this.railChosen)
           this.applyFit()
         }
         break
@@ -1092,8 +1468,10 @@ export class BoardPane {
       } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.keepWord() }
       return
     }
+    if (this.pickKey(e, t)) return
     if (this.askKey(e, t)) return
     if (this.listKey(e, t)) return
+    if (this.escKey(e, t)) return
     if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && t && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !t.isContentEditable) {
       e.preventDefault()
       this.qin.focus()
@@ -1102,6 +1480,7 @@ export class BoardPane {
 
   private onInput(e: Event): void {
     if (e.target === this.qin) { this.setWord(this.qin.value); return }
+    if (this.pick && e.target === this.pickV?.field) { this.pick.query = this.pickV.field.value; this.pick.hl = 0; this.drawPick(); return }
     const f = e.target as HTMLInputElement | null
     const panel = f?.closest?.<HTMLElement>('.bd-ra')
     if (!f || !panel || f.tagName !== 'INPUT') return

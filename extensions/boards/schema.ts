@@ -73,8 +73,12 @@ export type BoardRecord = z.output<typeof Board>
 // ---- the requests of the screen ---------------------------------------------------------------
 
 const Id = z.string().regex(BOARD_ID_RE, 'id de quadro, como b_ab12cd3')
-/** What the person does to a request of an issue from the list: answer a question, take the answer back, approve or return a delivery. */
-export const ACTS = ['answer', 'unanswer', 'approve', 'return'] as const
+/**
+ * What the person does to an issue from the list: on a request (answer a question, take the answer back, approve or return a
+ * delivery: these name an `item`) or on the issue itself (its tags, who directs, close, reopen: slice Q5 step c). Never its stage
+ * but through the close the person asked for, and the reopen that takes it back.
+ */
+export const ACTS = ['answer', 'unanswer', 'approve', 'return', 'tags', 'owner', 'close', 'reopen'] as const
 
 export const ARGS = {
   create: z.object({ name: Name, filter: FilterSchema.optional(), view: z.enum(VIEWS).optional(), pinDesk: DeskId.optional() }).strict(),
@@ -89,8 +93,15 @@ export const ARGS = {
   unwatch: z.object({ id: Id }).strict(),
   /** One issue, whole (its requests): read when the person opens it in the one-by-one mode, never for the list. */
   peek: z.object({ issue: z.string().min(1) }).strict(),
-  /** The person's own act on a request of an issue, through the issues' door. `text` is the answer, or the note of a return. */
-  act: z.object({ issue: z.string().min(1), do: z.enum(ACTS), item: z.string().min(1), text: z.string().optional() }).strict(),
+  /**
+   * The person's own act on an issue, through the issues' door. `item` and `text` (the answer, or the note of a return) go with the
+   * acts on a request; `tags` (the whole list the issue is to have) and `owner` (a slot id; empty takes it off) with the acts on its
+   * properties; close and reopen need nothing more.
+   */
+  act: z.object({
+    issue: z.string().min(1), do: z.enum(ACTS), item: z.string().min(1).optional(), text: z.string().optional(),
+    tags: z.array(z.string().min(1)).max(40).optional(), owner: z.string().optional(),
+  }).strict(),
 } as const
 export type ArgsName = keyof typeof ARGS
 export type ArgsOf<N extends ArgsName> = z.infer<(typeof ARGS)[N]>

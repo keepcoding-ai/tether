@@ -16,7 +16,7 @@ export interface BoardsCtx { store: BoardsStore; door: BoardDoor; watches: Watch
   names?: (slot: string) => string }
 
 /** What the boards need of the issues' door: the reads, and (when the door has them) the person's acts. */
-export type BoardDoor = Pick<IssuesDoor, 'list' | 'onChange'> & Partial<Pick<IssuesDoor, 'read' | 'resolve' | 'approve' | 'returnItem'>>
+export type BoardDoor = Pick<IssuesDoor, 'list' | 'onChange'> & Partial<Pick<IssuesDoor, 'read' | 'resolve' | 'approve' | 'returnItem' | 'set' | 'close' | 'reopen'>>
 
 export function mustBoard(c: Pick<BoardsCtx, 'store'>, id: string): BoardRecord {
   const b = c.store.get(id)
@@ -55,13 +55,25 @@ export async function peekIssue(c: Pick<BoardsCtx, 'door'>, raw: unknown): Promi
 }
 
 /**
- * The person's act on a request, the issues' own operation under her name (the tether line to the owner goes from there, once).
- * The board decides nothing: this runs only for a gesture of hers, and a stage changes only as the issue's rules say of the act.
+ * The person's act on an issue, the issues' own operation under her name (the tether line to the owner goes from there, once).
+ * The board decides nothing: this runs only for a gesture of hers, and a stage changes only as the issue's rules say of the act
+ * (a close she asked for, and the reopen that takes it back). One request is one act on one issue.
  */
 export async function actOnIssue(c: Pick<BoardsCtx, 'door'>, raw: unknown): Promise<{ stage: string; withYou: number }> {
   const a = readArgs('act', raw)
   const d = c.door
+  if (a.do === 'tags' || a.do === 'owner' || a.do === 'close' || a.do === 'reopen') {
+    if (!d.set || !d.close || !d.reopen) return noActs()
+    if (a.do === 'tags' && a.tags === undefined) throw new BoardError('bad-arg', 'act tags: diga as tags que a issue deve ficar tendo')
+    if (a.do === 'owner' && a.owner === undefined) throw new BoardError('bad-arg', 'act owner: diga quem dirige (o id do painel do agente)')
+    const r = a.do === 'tags' ? await d.set({ issue: a.issue, tags: a.tags ?? [] })
+      : a.do === 'owner' ? await d.set({ issue: a.issue, owner: a.owner ?? '' })
+        : a.do === 'close' ? await d.close({ issue: a.issue })
+          : await d.reopen({ issue: a.issue })
+    return { stage: r.summary.stage, withYou: r.summary.withYou }
+  }
   if (!d.resolve || !d.approve || !d.returnItem) return noActs()
+  if (a.item === undefined) throw new BoardError('bad-arg', `act ${a.do}: diga o item (o pedido da issue) a que o ato se refere`)
   const r = a.do === 'answer' ? await d.resolve({ issue: a.issue, item: a.item, ...(a.text ? { answer: a.text } : {}) })
     : a.do === 'unanswer' ? await d.resolve({ issue: a.issue, item: a.item, reopen: true })
       : a.do === 'approve' ? await d.approve({ issue: a.issue, items: [a.item] })
