@@ -1,0 +1,390 @@
+// The issue and its channel: the strip in the channel's header (which issue is current, the others behind "+N", the line "now", the
+// reading kept by events and told per channel), the bar's word, the ⋯ rows of each state and their requests, and "Discutir" taking the
+// issue or an item, quoted with its link, to the channel's door (the quick view when the door says no). Counts and calls, never time.
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
+import { ISSUE_ID, Scene } from './issues-screen-fixture.ts'
+import { channelNameFor, channelRowIds, channelWord, currentOf, discussIn, issueQuote } from '../../extensions/issues/renderer/channel-rules.ts'
+import { ChannelDirectory } from '../../extensions/issues/renderer/channel-directory.ts'
+import { ChannelStrips, MOST_CHANNELS, nowText, type StripClient } from '../../extensions/issues/renderer/channel-strip.ts'
+import type { ListArgs } from '../../extensions/issues/renderer/client.ts'
+import { propsOf } from '../../extensions/issues/renderer/view-rules.ts'
+import type { Summary } from '../../extensions/issues/schema.ts'
+
+let n = 0
+/** A summary by hand: only what the strip reads is named. */
+function sum(id: string, o: Partial<Summary> = {}): Summary {
+  n++
+  return {
+    id, number: n, title: `Issue ${id}`, stage: 'doing', to: 'user', toName: 'Você', openedBy: 'user', openedByName: 'Você', tags: [],
+    created: '2026-12-12T09:00:00.000Z', updated: '2026-12-12T10:00:00.000Z', withYou: 0, questions: 0, delivered: 0, approved: 0, deliverables: 0,
+    counts: { planned: 0, doing: 0, blocked: 0, done: 0, parked: 0 }, ...o,
+  }
+}
+const at = (m: number): string => new Date(Date.parse('2026-12-12T10:00:00.000Z') + m * 60_000).toISOString()
+
+describe('which issue the channel shows', () => {
+  test('the open one changed most recently is current; the other open ones are behind +N; closed ones are not there', () => {
+    const a = sum('a', { updated: at(1) }), b = sum('b', { updated: at(5) }), c = sum('c', { updated: at(9), stage: 'closed', closedAt: at(9) }), d = sum('d', { updated: at(3) })
+    const r = currentOf([a, b, c, d])
+    assert.equal(r?.current.id, 'b')
+    assert.deepEqual(r?.others.map((s) => s.id), ['d', 'a'])
+    assert.equal(currentOf([c]), undefined, 'only closed: no strip')
+    assert.equal(currentOf([]), undefined)
+  })
+
+  test('the one the person chose wins while it is open; a closed choice falls back to the newest', () => {
+    const a = sum('a', { updated: at(1) }), b = sum('b', { updated: at(5) })
+    assert.equal(currentOf([a, b], 'a')?.current.id, 'a')
+    assert.deepEqual(currentOf([a, b], 'a')?.others.map((s) => s.id), ['b'])
+    const closedA = { ...a, stage: 'closed' as const, closedAt: at(6) }
+    assert.equal(currentOf([closedA, b], 'a')?.current.id, 'b')
+  })
+
+  test('"now" is the line the issue tab shows: who does what, plus how many others are being done; nothing when nothing is', () => {
+    assert.equal(nowText(sum('a', { owner: 'a1', ownerName: 'ana', now: 'ler a planta', counts: { planned: 0, doing: 3, blocked: 0, done: 0, parked: 0 } })), 'ana faz: ler a planta +2')
+    assert.equal(nowText(sum('b', { now: 'sem dono', counts: { planned: 0, doing: 1, blocked: 0, done: 0, parked: 0 } })), 'sem dono')
+    assert.equal(nowText(sum('c', { now: 'x' })), undefined, 'no leaf doing: the tab says nothing, so neither does the strip')
+  })
+})
+
+describe('the strip provider', () => {
+  /** A client over a table of lists, counting the readings; the events are fired by the test. */
+  function rig(table: Record<string, Summary[]>) {
+    const asked: ListArgs[] = []
+    const gates: (() => void)[] = []
+    let hold = false
+    const seen = new Set<(id: string, s: Summary | undefined) => void>()
+    const client: StripClient = {
+      list: (args) => {
+        asked.push(args)
+        const page = { issues: [...(table[args.channel ?? ''] ?? [])] }
+        return hold ? new Promise((res) => { gates.push(() => { res(page) }) }) : Promise.resolve(page)
+      },
+      onSeen: (l) => { seen.add(l); return { dispose: () => { seen.delete(l) } } },
+    }
+    const opened: string[] = []
+    const discussed: { issue: string; channel: string }[] = []
+    const strips = new ChannelStrips(client, { open: (i) => { opened.push(i) }, discuss: (i, c) => { discussed.push({ issue: i.id, channel: c }) } })
+    const told: (readonly string[] | undefined)[] = []
+    strips.onDidChange((ids) => { told.push(ids) })
+    return {
+      strips, asked, opened, discussed, told, table, seen: () => seen.size,
+      emit: (id: string, s: Summary | undefined) => { for (const l of [...seen]) l(id, s) },
+      hold: (on: boolean) => { hold = on }, release: () => { for (const g of gates.splice(0)) g() },
+    }
+  }
+
+  test('the first ask reads the channel once (list {channel}) and says nothing yet; the answer tells that channel and the strip appears', async () => {
+    const a = sum('a', { channel: 'c1', updated: at(1), stage: 'planning' }), b = sum('b', { channel: 'c1', updated: at(5), owner: 'a1', ownerName: 'ana', now: 'passo 2', counts: { planned: 0, doing: 1, blocked: 0, done: 0, parked: 0 }, withYou: 2 })
+    const r = rig({ c1: [a, b] })
+    assert.equal(r.strips.stripOf('c1'), undefined)
+    assert.equal(r.strips.stripOf('c1'), undefined, 'asked again while reading: still one reading')
+    assert.deepEqual(r.asked, [{ channel: 'c1', limit: 200 }])
+    await tick()
+    assert.deepEqual(r.told, [['c1']])
+    const s = r.strips.stripOf('c1')!
+    assert.equal(s.flag, 'doing')
+    assert.equal(s.title, 'Issue b')
+    assert.equal(s.now, 'ana faz: passo 2')
+    assert.deepEqual(s.others, [{ id: 'a', title: 'Issue a' }])
+    s.open()
+    s.discuss?.()
+    assert.deepEqual(r.opened, ['b'])
+    assert.deepEqual(r.discussed, [{ issue: 'b', channel: 'c1' }])
+    assert.equal(r.asked.length, 1, 'drawing again reads nothing')
+  })
+
+  test('an issue with something waiting for the person is hot in the +N', async () => {
+    const r = rig({ c1: [sum('a', { channel: 'c1', updated: at(1), withYou: 1 }), sum('b', { channel: 'c1', updated: at(5) })] })
+    r.strips.stripOf('c1'); await tick()
+    assert.deepEqual(r.strips.stripOf('c1')?.others, [{ id: 'a', title: 'Issue a', hot: true }])
+  })
+
+  test('an event of a held channel tells that channel only; an event of a channel nobody asked about costs nothing (no list, no tell)', async () => {
+    const r = rig({ c1: [sum('a', { channel: 'c1', updated: at(1) })], c2: [sum('x', { channel: 'c2' })] })
+    r.strips.stripOf('c1'); await tick(); r.told.length = 0
+    r.emit('a', sum('a', { channel: 'c1', updated: at(7), title: 'Novo título' }))
+    assert.deepEqual(r.told, [['c1']])
+    assert.equal(r.strips.stripOf('c1')?.title, 'Novo título')
+    r.told.length = 0
+    r.emit('x', sum('x', { channel: 'c2', updated: at(8) }))
+    r.emit('z', sum('z', { updated: at(8) }))
+    r.emit('gone', undefined)
+    assert.deepEqual(r.told, [])
+    assert.deepEqual(r.asked.map((q) => q.channel), ['c1'], 'c2 was never asked about')
+    assert.equal(r.strips.channels, 1)
+  })
+
+  test('a new issue tied to a held channel enters it; one closed or deleted leaves the strip', async () => {
+    const r = rig({ c1: [sum('a', { channel: 'c1', updated: at(1) })] })
+    r.strips.stripOf('c1'); await tick(); r.told.length = 0
+    r.emit('b', sum('b', { channel: 'c1', updated: at(4) }))
+    assert.equal(r.strips.stripOf('c1')?.title, 'Issue b')
+    r.emit('b', sum('b', { channel: 'c1', updated: at(6), stage: 'closed', closedAt: at(6) }))
+    assert.equal(r.strips.stripOf('c1')?.title, 'Issue a')
+    r.emit('a', undefined)
+    assert.equal(r.strips.stripOf('c1'), undefined, 'no open issue left')
+    assert.deepEqual(r.told, [['c1'], ['c1'], ['c1']])
+  })
+
+  test('an issue moved from a channel to another leaves the first and enters the second (when held); unlinked, it only leaves', async () => {
+    const r = rig({ c1: [sum('a', { channel: 'c1', updated: at(1) })], c2: [sum('b', { channel: 'c2', updated: at(2) })] })
+    r.strips.stripOf('c1'); r.strips.stripOf('c2'); await tick(); r.told.length = 0
+    r.emit('a', sum('a', { channel: 'c2', updated: at(9) }))
+    assert.deepEqual(r.told.map((t) => [...(t ?? [])].sort()), [['c1', 'c2']])
+    assert.equal(r.strips.stripOf('c1'), undefined)
+    assert.equal(r.strips.stripOf('c2')?.title, 'Issue a')
+    r.told.length = 0
+    r.emit('a', sum('a', { updated: at(10) }))
+    assert.deepEqual(r.told, [['c2']])
+    assert.equal(r.strips.stripOf('c2')?.title, 'Issue b')
+  })
+
+  test('an event that comes while the reading is out is not lost: it is laid over the answer', async () => {
+    const r = rig({ c1: [sum('a', { channel: 'c1', updated: at(1), title: 'Velho' })] })
+    r.hold(true)
+    r.strips.stripOf('c1')
+    r.emit('a', sum('a', { channel: 'c1', updated: at(9), title: 'Novo' }))
+    r.emit('b', sum('b', { channel: 'c1', updated: at(3) }))
+    r.release(); await tick()
+    const s = r.strips.stripOf('c1')!
+    assert.equal(s.title, 'Novo')
+    assert.deepEqual(s.others?.map((o) => o.id), ['b'])
+  })
+
+  test('+N switches the strip to that issue, telling only the channel; an id that is not behind +N does nothing', async () => {
+    const r = rig({ c1: [sum('a', { channel: 'c1', updated: at(1) }), sum('b', { channel: 'c1', updated: at(5) })] })
+    r.strips.stripOf('c1'); await tick(); r.told.length = 0
+    r.strips.stripOf('c1')!.switchTo?.('nope')
+    assert.deepEqual(r.told, [])
+    r.strips.stripOf('c1')!.switchTo?.('a')
+    assert.deepEqual(r.told, [['c1']])
+    const s = r.strips.stripOf('c1')!
+    assert.equal(s.title, 'Issue a')
+    assert.deepEqual(s.others?.map((o) => o.id), ['b'])
+  })
+
+  test('the channels kept are bounded; dispose drops the listening and everything held', async () => {
+    const table: Record<string, Summary[]> = {}
+    for (let i = 0; i < MOST_CHANNELS + 5; i++) table[`k${i}`] = [sum(`i${i}`, { channel: `k${i}` })]
+    const r = rig(table)
+    for (const c of Object.keys(table)) { r.strips.stripOf(c); await tick() }
+    assert.equal(r.strips.channels, MOST_CHANNELS)
+    assert.equal(r.seen(), 1)
+    r.strips.dispose()
+    assert.equal(r.seen(), 0)
+    assert.equal(r.strips.channels, 0)
+  })
+
+  test('a reading that fails leaves nothing held: the next ask reads again', async () => {
+    let fail = true
+    const seen = new Set<unknown>()
+    const client: StripClient = {
+      list: () => (fail ? Promise.reject(new Error('sem conexão')) : Promise.resolve({ issues: [sum('a', { channel: 'c1' })] })),
+      onSeen: (l) => { seen.add(l); return { dispose: () => {} } },
+    }
+    const strips = new ChannelStrips(client, { open: () => {}, discuss: () => {} })
+    const warn = console.warn
+    const said: string[] = []
+    console.warn = (m: string) => { said.push(m) }
+    try { strips.stripOf('c1'); await tick() } finally { console.warn = warn }
+    assert.equal(said.length, 1)
+    assert.match(said[0]!, /c1.*sem conexão/)
+    fail = false
+    strips.stripOf('c1'); await tick()
+    assert.equal(strips.stripOf('c1')?.title, 'Issue a')
+  })
+})
+
+describe('the channels the bar names', () => {
+  test('the directory tells a channel only when its name or its closing changed, not at every mark that moves', () => {
+    const list = [{ id: 'c1', name: 'obra', closed: undefined as { at: string; by: string } | undefined }, { id: 'c2', name: 'outro', closed: undefined as { at: string; by: string } | undefined }]
+    const feed = new Set<() => void>()
+    const dir = new ChannelDirectory({ list: () => list, onDidChange: (l) => { feed.add(l); return { dispose: () => { feed.delete(l) } } } })
+    assert.equal(feed.size, 0, 'nobody listens: the feed is not heard')
+    const one: string[] = []
+    const two: string[] = []
+    const a = dir.onDidChange('c1', () => { one.push('c1') })
+    dir.onDidChange('c2', () => { two.push('c2') })
+    assert.equal(feed.size, 1, 'one hearing of the feed for all')
+    for (const l of [...feed]) l()
+    assert.deepEqual([one, two], [[], []], 'a mark moved: nothing changed')
+    list[0]!.closed = { at: 'x', by: 'user' }
+    for (const l of [...feed]) l()
+    assert.deepEqual([one, two], [['c1'], []])
+    list[1]!.name = 'renomeado'
+    for (const l of [...feed]) l()
+    assert.deepEqual([one, two], [['c1'], ['c2']])
+    a.dispose()
+    assert.equal(feed.size, 1)
+  })
+
+  test('the word: #name, #name (fechado), the id when the channels do not know it', () => {
+    assert.equal(channelWord('c1', { id: 'c1', name: 'obra' }), '#obra')
+    assert.equal(channelWord('c1', { id: 'c1', name: 'obra', closed: { at: 'x' } }), '#obra (fechado)')
+    assert.equal(channelWord('c_9', undefined), '#c_9')
+  })
+
+  test('the bar value follows the mold of the others: present when tied, absent when not', () => {
+    const tied = propsOf(sum('a', { channel: 'c1' }), () => ({ id: 'c1', name: 'obra', closed: true }))
+    const p = tied.find((x) => x.key === 'channel')
+    assert.deepEqual(p?.value, { kind: 'channel', id: 'c1', word: '#obra (fechado)' })
+    assert.equal(p?.main, true)
+    assert.equal(propsOf(sum('b')).some((x) => x.key === 'channel'), false)
+  })
+
+  test('which ⋯ rows exist for each state, and the name a created channel takes', () => {
+    assert.deepEqual(channelRowIds(false), ['issues.channel-link', 'issues.channel-create'])
+    assert.deepEqual(channelRowIds(true), ['issues.channel-swap', 'issues.channel-unlink'])
+    assert.equal(channelNameFor({ number: 12, title: 'Levantar a planta, já!' }), 'issue-12-levantar-a-planta-ja')
+    assert.ok(channelNameFor({ number: 3, title: 'x'.repeat(200) }).length <= 40)
+    assert.equal(channelNameFor({ number: 4, title: '???' }), 'issue-4')
+  })
+})
+
+describe('the issue tab and its channel', () => {
+  const tied = (id = 'c_1'): Scene => { const s = new Scene('a\nb'); s.issue.channel = id; return s }
+  const barWords = (r: ActsRig): string[] => r.el.querySelectorAll('.is-pr').map((e) => e.textContent ?? '')
+  const open = (r: ActsRig): string[] => { r.el.querySelector('.is-more')!.fire('click', { clientX: 1, clientY: 1 }); return r.menuIds() }
+
+  test('the bar says #name, #name (fechado) or nothing', async () => {
+    const r = await setupActs(tied())
+    assert.ok(barWords(r).includes('#obra'))
+    const closed = await setupActs(tied('c_2'))
+    assert.ok(barWords(closed).includes('#velho (fechado)'))
+    const none = await setupActs(new Scene('a'))
+    assert.equal(barWords(none).some((w) => w.startsWith('#')), false)
+  })
+
+  test('an unlinked issue offers "Ligar a um canal…" and "Criar canal"; a linked one "Trocar de canal…" and "Desligar do canal"', async () => {
+    const none = await setupActs(new Scene('a'))
+    const ids = open(none)
+    assert.ok(ids.includes('issues.channel-link') && ids.includes('issues.channel-create'))
+    assert.ok(!ids.includes('issues.channel-swap') && !ids.includes('issues.channel-unlink'))
+    assert.equal(none.menuRow('issues.channel-link').label, 'Ligar a um canal…')
+    const r = await setupActs(tied())
+    const linked = open(r)
+    assert.ok(linked.includes('issues.channel-swap') && linked.includes('issues.channel-unlink'))
+    assert.ok(!linked.includes('issues.channel-link') && !linked.includes('issues.channel-create'))
+    assert.equal(r.menuRow('issues.channel-swap').label, 'Trocar de canal…')
+    assert.equal(r.menuRow('issues.channel-unlink').label, 'Desligar do canal')
+  })
+
+  test('linking lists the open channels and asks the daemon for the one picked; picking the current one asks nothing', async () => {
+    const r = await setupActs(new Scene('a'))
+    open(r)
+    r.picked.push({ value: 'c_1' })
+    r.menuRow('issues.channel-link').run()
+    await tick()
+    assert.deepEqual((r.picks[0]!.items as { value: string }[]).map((i) => i.value), ['c_1'], 'the closed channel is not offered')
+    assert.deepEqual(r.daemon.named('channel').map((c) => c.args), [{ issue: ISSUE_ID, channel: 'c_1' }])
+    const t = await setupActs(tied())
+    open(t)
+    t.picked.push({ value: 'c_1' })
+    t.menuRow('issues.channel-swap').run()
+    await tick()
+    assert.deepEqual(t.daemon.named('channel'), [])
+  })
+
+  test('unlinking sends the empty channel; a refusal stays in the header line', async () => {
+    const r = await setupActs(tied())
+    open(r)
+    r.menuRow('issues.channel-unlink').run()
+    await tick()
+    assert.deepEqual(r.daemon.named('channel').map((c) => c.args), [{ issue: ISSUE_ID, channel: '' }])
+    const bad = await setupActs(tied())
+    bad.daemon.handler = () => { throw Object.assign(new Error('o tetherd recusou'), { code: 'bad-arg' }) }
+    open(bad)
+    bad.menuRow('issues.channel-unlink').run()
+    await tick()
+    assert.match(bad.el.querySelector('.is-ne-t')?.textContent ?? '', /ligar a issue ao canal.*o tetherd recusou/)
+  })
+
+  test('creating makes a channel named after the issue, then ties the issue to it; a refused name creates no link', async () => {
+    const r = await setupActs(new Scene('a'))
+    open(r)
+    r.menuRow('issues.channel-create').run()
+    await tick()
+    assert.deepEqual(r.chan.created, ['issue-1-levantar-a-planta'])
+    assert.deepEqual(r.daemon.named('channel').map((c) => c.args), [{ issue: ISSUE_ID, channel: 'c_9' }])
+    const bad = await setupActs(new Scene('a'))
+    bad.chan.createAnswer = { refusal: 'Já existe um canal com esse nome.' }
+    open(bad)
+    bad.menuRow('issues.channel-create').run()
+    await tick()
+    assert.deepEqual(bad.daemon.named('channel'), [])
+    assert.match(bad.el.querySelector('.is-ne-t')?.textContent ?? '', /Já existe um canal com esse nome.*Ligar a um canal/)
+  })
+
+  test('Discutir on the issue takes `issue#N`, its link and its title to the channel by the door; on an item, the item and its link', async () => {
+    const scene = tied()
+    const r = await setupActs(scene)
+    await r.pane.discuss()
+    const first = r.chan.quotes[0]!
+    assert.equal(first.how, 'openWithQuote')
+    assert.equal(first.channel, 'c_1')
+    assert.deepEqual(first.quote, { label: 'issue#1', link: `tether://issue/${ISSUE_ID}`, text: 'Levantar a planta' })
+    const item = scene.items.plan[0]!
+    await r.pane.discuss(item.id)
+    const second = r.chan.quotes[1]!
+    assert.equal(second.quote?.link, `tether://issue/${ISSUE_ID}?item=${item.id}`)
+    assert.equal(second.quote?.text, item.text)
+    assert.match(second.quote?.label ?? '', /^issue#1 · /)
+    assert.equal(r.chan.quotes.length, 2, 'the door took both: no quick view')
+  })
+
+  test('when the door says no, the quick view is tried; when both say no, the person is told what to do', async () => {
+    const r = await setupActs(tied())
+    r.chan.door.openWithQuote = false
+    await r.pane.discuss()
+    assert.deepEqual(r.chan.quotes.map((q) => q.how), ['openWithQuote', 'peek'])
+    assert.deepEqual(r.chan.quotes[0]!.quote, r.chan.quotes[1]!.quote)
+    r.chan.door.peek = false
+    await r.pane.discuss()
+    assert.match(r.said.at(-1) ?? '', /Não consegui abrir o canal #obra.*Trocar de canal/)
+  })
+
+  test('with no channel, Discutir is the way to tie one: the picker opens and nothing is quoted', async () => {
+    const r = await setupActs(new Scene('a'))
+    await r.pane.discuss()
+    assert.equal(r.picks.length, 1)
+    assert.equal(r.picks[0]!.title, 'Ligar a um canal')
+    assert.deepEqual(r.chan.quotes, [])
+  })
+
+  test('an item that is no longer in the issue says so and quotes nothing', async () => {
+    const r = await setupActs(tied())
+    await r.pane.discuss('p99')
+    assert.deepEqual(r.chan.quotes, [])
+    assert.match(r.said.at(-1) ?? '', /p99/)
+  })
+
+  test('the tab listens to its channel only while tied; out of sight a change repaints nothing, and shows once on return', async () => {
+    const none = await setupActs(new Scene('a'))
+    assert.equal(none.chan.heard.size, 0, 'unlinked: no listening')
+    const r = await setupActs(tied())
+    assert.equal(r.chan.heard.get('c_1')?.size, 1)
+    r.show(false)
+    const before = r.pane.snapshot().paints
+    r.chan.list[0]!.name = 'novo'
+    for (const l of [...r.chan.heard.get('c_1')!]) l()
+    assert.equal(r.pane.snapshot().paints, before, 'hidden: no redraw')
+    assert.equal(r.pane.snapshot().stale, true)
+    assert.ok(barWords(r).includes('#obra'), 'the old word stays until it shows')
+    r.show(true)
+    assert.equal(r.pane.snapshot().paints, before + 1)
+    assert.ok(barWords(r).includes('#novo'))
+    r.pane.dispose()
+    assert.equal(r.chan.heard.get('c_1')?.size, 0, 'the listening goes with the tab')
+  })
+
+  test('the quotes are the ones the rules make (the address is the one "Copiar link" gives)', () => {
+    const s = sum('i_x1', { number: 12, title: 'Seletor' })
+    assert.deepEqual(issueQuote(s), { label: 'issue#12', link: 'tether://issue/i_x1', text: 'Seletor' })
+    const calls: string[] = []
+    assert.equal(discussIn({ openWithQuote: () => { calls.push('o'); return false }, peek: () => { calls.push('p'); return true } }, 'c', issueQuote(s)), true)
+    assert.deepEqual(calls, ['o', 'p'])
+  })
+})
