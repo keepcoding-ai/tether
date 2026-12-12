@@ -223,6 +223,7 @@ test('issue/channel flip: scroll, draft and plan kept; one draft in two views; C
     const msgs = p1.locator('.ch-msgs')
     const chanScroll = await msgs.evaluate(e => { e.scrollTop = Math.max(0, e.scrollHeight / 3); return Math.round(e.scrollTop) })
     assert.ok(chanScroll > 20, `the channel's list scrolls (scrollTop ${chanScroll})`)
+    await sleep(400) // the list's own scroll listener must have read the place (it ignores a scroll that comes after it is hidden)
     await flipTo(i1.issue, T1, 'issue')
     await sleep(300)
     // The scroll the person left is NOT set again: the first round trip must bring it back by itself.
@@ -264,16 +265,21 @@ test('issue/channel flip: scroll, draft and plan kept; one draft in two views; C
       await flipTo(i1.issue, T1, 'issue')
       await flipTo(i1.issue, T1, 'channel')
       assert.equal(await box.inputValue(), D2, `no wipe in the embedded box after flip ${k + 1}`)
-      assert.equal(await tabBox.inputValue(), D2, `no wipe in the tab's box after flip ${k + 1}`)
     }
+    // A tab out of sight does not keep its DOM: it is looked at when it is in front.
+    await activate(`channel:${hz}`)
+    await tabBox.waitFor()
+    assert.equal(await tabBox.inputValue(), D2, 'no wipe in the tab\'s box after the flips')
+    await activate(`issue:${i1.issue}`)
     await box.click()
     await page.keyboard.press('Control+End')
     await page.keyboard.type(' e da issue')
     const D3 = `${D2} e da issue`
-    await until(async () => (await tabBox.inputValue()) === D3, 10_000, 'the tab\'s box to hold what was typed in the embedded view')
     await flipTo(i1.issue, T1, 'issue')
     assert.equal(await box.inputValue(), D3)
-    assert.equal(await tabBox.inputValue(), D3)
+    await activate(`channel:${hz}`)
+    await tabBox.waitFor()
+    await until(async () => (await tabBox.inputValue()) === D3, 10_000, 'the tab\'s box to hold what was typed in the embedded view')
 
     // ================= 3. Calar by the ⋯ row ====================================================================================
     await activate(`channel:${hz}`)
@@ -281,7 +287,10 @@ test('issue/channel flip: scroll, draft and plan kept; one draft in two views; C
     const openRow = async (rowId: string): Promise<void> => {
       await tabPane.locator('.ch-bar .ch-more').click()
       await page.waitForSelector('#ctx-menu li')
-      await page.locator(`#ctx-menu li[data-row-id="${rowId}"]`).click()
+      // The two rows live under the group "Agente" (a submenu opened by hovering it).
+      const row = page.locator(`#ctx-menu li[data-row-id="${rowId}"]`)
+      if (!(await row.isVisible())) await page.locator('#ctx-menu li.sub', { hasText: /^\s*Agente/ }).first().hover()
+      await row.click()
     }
     assert.equal(await stripRows.count(), 0, 'no strip while the channel is open for all')
     await openRow('channels.quiet')

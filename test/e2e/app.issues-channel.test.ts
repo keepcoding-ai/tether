@@ -301,7 +301,7 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     const openMenu = async (): Promise<string[]> => {
       await i4.locator('.ab-more').first().click()
       await page.waitForSelector('#ctx-menu li')
-      return (await menuTexts()).filter(t => /canal/i.test(t))
+      return (await menuTexts()).filter(t => /canal/i.test(t) && !/^Alternar para/.test(t))
     }
     const pickChannel = async (label: string): Promise<void> => {
       await page.locator('dialog.picker[open] li.pk-item', { has: page.locator('.pk-label', { hasText: new RegExp(`^#${label}$`) }) }).click()
