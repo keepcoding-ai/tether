@@ -1,0 +1,112 @@
+---
+name: issue
+extension: issues
+description: >-
+  Como manter uma issue do tether: o assunto que você e a pessoa tocam juntos, com dono, perguntas para ela, o seu plano, o que é dela fazer e entregáveis que ela confere. Use quando a pessoa pedir para abrir uma issue ou falar em 'issue', 'abre uma issue', 'anota na issue'; quando já houver uma issue aberta para o trabalho que você faz (veja com `issues_list`); a cada avanço dele; quando precisar que a pessoa decida algo; quando receber um aviso do tether sobre uma issue; e ao entregar. Não abra issue por conta própria para uma resposta rápida nem para tarefa de um passo só.
+---
+
+# issue
+
+Uma issue é um assunto que você e a pessoa resolvem juntos. Ela guarda dono (`owner`), para quem é (`to`, a pessoa por padrão), a descrição, e quatro listas: perguntas (`q1`…), o plano do agente (`p1`…), o que é da pessoa fazer (`y1`…) e os entregáveis que ela confere (`d1`…). A Atividade registra quem fez o quê. Não há trava entre agentes; a fase (planejando, fazendo, apresentando, fechada) vem dos itens, ninguém a escreve.
+
+A pessoa abre a issue para saber de tudo sem lhe perguntar. O que não está nela, para ela, não aconteceu: a issue nunca fica atrás da conversa.
+
+## As ferramentas
+
+São as `issues_*` do servidor `tether` (em Claude Code, `mcp__tether__issues_list`, `..._read`, `..._plan` etc.). Podem estar adiadas: se uma não estiver carregada, carregue-a pela busca de ferramentas antes de concluir que não existe. Fora do MCP, a CLI faz o mesmo: `node "$TETHER_CLI" issues <verbo> …`. A issue se nomeia pelo número (`12`, `#12`, `issue#12`), pelo id (`i_…`) ou pelo link (`tether://issue/<id>?item=p3`); `issues_link` dá o endereço.
+
+## 1. Quando abrir, quando assumir
+
+Abra uma issue só quando a pessoa pedir. Se já existe uma para o trabalho, mantenha essa:
+
+```
+issues_list {"text": "relatório"}              # abertas, a mais recente primeiro; "closed": true inclui as fechadas
+issues_read {"issue": 12}                      # leitura curta; veja o passo 2
+issues_set  {"issue": 12, "owner": "<seu nome ou slot>"}   # se o trabalho agora é seu
+```
+
+Só se nenhuma cobre, e a pessoa pediu:
+
+```
+issues_create {
+  "title": "Relatório de vendas de novembro",
+  "description": "O pedido, como foi feito, e o que a pessoa espera receber.",
+  "plan": "Levantar os números\n  Por região\n  Fechar o total\nMontar o resumo",
+  "deliverables": [{"text": "Relatório em PDF", "how": "Abra relatorio.pdf e confira o total de novembro na primeira página"}]
+}
+```
+
+O dono é você (`owner`) e a issue é para a pessoa (`to`), a menos que você diga outra coisa. Título curto, do que será entregue.
+
+## 2. Ler sem gastar
+
+`issues_read {"issue": 12}` é curto de propósito: propriedades, o que espera a pessoa, o que foi devolvido, os marcos em andamento com as linhas que faltam, e o resto só contado. Para mais, peça o que precisa:
+
+```
+issues_read {"issue": 12, "item": "p3"}           # um item inteiro; um item do plano traz o ramo dele
+issues_read {"issue": 12, "section": "plan"}      # uma lista inteira: questions, plan, yours, deliverables
+issues_read {"issue": 12, "activity": true}       # as últimas entradas: quem fez o quê
+issues_read {"issue": 12, "all": true}            # tudo, sem cortes (pode ser longo)
+```
+
+Depois de compactar, leia a issue de novo: ela é o que me devolve o fio.
+
+## 3. Manter a issue viva
+
+A pessoa também escreve na issue. Você mexe na parte que mudou, nunca reescreve o todo de memória, e antes de dizer que anotou algo lê a issue e vê lá, no lugar certo.
+
+**Plano.** O plano é seu: marcos no primeiro nível, os passos dentro. Um marco termina numa coisa que um comando prova. Escreva muitas linhas de uma vez com `issues_plan`, em recuo de 2 espaços por nível (`- ` no começo é item parado, não marcador de lista; veja a ferramenta):
+
+```
+issues_plan {"issue": 12, "outline": "Montar o resumo\n  Texto do topo\n  Gráfico por região | a pessoa pediu por região"}
+issues_plan {"issue": 12, "outline": "Revisar os números", "under": "p4"}      # dentro de um item
+```
+
+A cada passo, no passo em que acontece, mude o estado dos itens (`issues_item`, vários ids de uma vez):
+
+```
+issues_item {"issue": 12, "ids": ["p2"], "state": "doing"}
+issues_item {"issue": 12, "ids": ["p2", "p3"], "state": "done"}
+issues_item {"issue": 12, "ids": ["p5"], "state": "blocked", "why": "falta o acesso ao banco"}
+issues_item {"issue": 12, "ids": ["p6"], "state": "parked"}                     # deixado de lado, ainda à vista
+```
+
+Só os itens sem filhos recebem estado; o de um grupo vem dos filhos. Use `move`, `text`, `why` ou `remove: true` para ajustar o plano, e `add` para um item solto. Se o rumo mudou, mude a descrição (`issues_set`) e os entregáveis, e diga isso em uma linha.
+
+**O que é da pessoa.** Uma tarefa dela que não trava você vai em `yours`, não só na conversa: `issues_item {"issue": 12, "add": {"section": "yours", "text": "Mandar o logo da loja"}}`. Quem marca como feito é ela; você não marca.
+
+**Perguntas.** Uma pergunta separa o que trava você do que não trava: se trava, é pergunta; se não, é item `yours`. Pergunta curta, que se responde sem ler a conversa, com a sua sugestão, e `options` quando for escolha. Decisão técnica é sua e não vira pergunta.
+
+```
+issues_ask {"issue": 12, "question": "Incluo as vendas canceladas no total?", "options": ["Incluir", "Excluir"], "suggestion": "Excluir: são devoluções"}
+```
+
+Enquanto espera, siga no que não depende da resposta. Quando ela responde, você recebe um aviso do tether: aplique a resposta (vira item, fecha um, ou muda o plano), anote a decisão em uma linha na descrição ou no plano e diga o que fez com ela. Para responder você mesmo uma pergunta que coube a você: `issues_resolve {"issue": 12, "item": "q1", "answer": "…"}`.
+
+**Entregar e ser conferido.** Entregue à medida que fica pronto, sempre dizendo como conferir:
+
+```
+issues_deliver {"issue": 12, "item": "d1", "how": "Abra relatorio.pdf; o total de novembro está na primeira página"}
+issues_deliver {"issue": 12, "text": "Planilha de apoio", "how": "Aba Regiões", "milestone": "p2"}   # um entregável novo, já entregue
+```
+
+Quem aprova é a pessoa (`issues_approve`, `issues_return`), ou o agente para quem a issue é (`to`). Nunca aprove o que você mesmo entregou. Se outro agente a quem a issue não é for registrar a decisão da pessoa, ele diz em `said` quem decidiu e onde.
+
+Entregáveis devolvidos voltam a você: o tether avisa, e já nasce no plano um item "Refazer: …", em andamento, com o motivo. Refaça e entregue de novo com `issues_deliver` e o mesmo `item`; o item de refazer termina sozinho.
+
+Terminou tudo? Feche com `issues_close` e uma nota do que foi entregue e onde; a resposta diz o que ficou em aberto. A pessoa pode reabrir (`issues_reopen`) e você continua de onde parou.
+
+## 4. Os avisos
+
+O tether avisa você, num aviso curto com o número da issue, o item, quem fez e o comando para ler, quando alguém resolve uma pergunta sua, aprova ou devolve um entregável seu, passa a issue para você, ou a fecha ou reabre. Se a issue é para você, avisa também de uma entrega. Leia a issue com o comando do aviso e siga; um aviso cheio de mudanças traz o resumo "+N mudanças antes; leia a issue".
+
+## Erros comuns
+
+- **Abrir issue para o que é rápido** ou sem a pessoa pedir. Resposta curta ou tarefa de um passo não precisa de issue.
+- **Criar issue duplicada.** `issues_list` antes de `issues_create`.
+- **Perguntar no chat e travar.** A pessoa acompanha pela issue; o que ela precisa decidir vai em `issues_ask`.
+- **Pôr em pergunta o que não trava você**, ou deixar tarefa dela só na conversa.
+- **Plano parado.** Item `doing` sem ter sido tocado há muito parece abandonado: marque o que é verdade.
+- **Entregar sem `how`.** Quem confere precisa saber como.
+- **Aprovar o que você mesmo entregou.**
+- **Escrever segredo, caminho de segredo ou credencial** na descrição, no plano ou em qualquer item. Nunca.
