@@ -172,7 +172,8 @@ test('processes pad on the management: the bar by state, in use asks, "Limpar N"
     await shot('list')
 
     // ---- group-hover.png: the header of kai's group, "Limpar 2" ----
-    const head = win.locator(`${PAD} .rpad-row.rpad-group`).first()
+    // By its key: the virtual list reuses rows, so the DOM order is not the order on screen (the "Receitas" group sits last).
+    const head = win.locator(`${PAD} .rpad-row.rpad-group[data-key="g:kai"]`)
     await head.hover()
     const clean = head.locator('.rpad-gclean')
     await clean.waitFor({ state: 'visible' })
