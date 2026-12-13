@@ -344,8 +344,11 @@ export function activate(ui: TetherUi): Disposable[] {
     const pane = new WorkflowPane({ ...workflowHost, tabRows: () => [], learned: (_id, name) => { hooks.onTitle(name) }, open: (w) => { padLive?.openWorkflow(w) }, openAll: hooks.openAll }, id, { quick: true })
     shell.append(pane.element)
     box.append(shell)
-    pane.init({ params: workflowParams(id), api: { id: `${PAD_ID}:workflow:${id}`, title: tabTitle(names.nameOf(id)), isVisible: true, setTitle: (t: string) => { hooks.onTitle(t) }, updateParameters: () => {} } } as unknown as GroupPanelPartInitParameters)
-    return { setVisible: (v) => { pane.setVisible(v) }, dispose: () => { pane.dispose(); shell.remove() } }
+    // A pane in sight shows names: a write to the shared workflows reads the name map again (wfWrites), as it does for a tab. The key is not a workflow id: no tab's lookup meets it.
+    const key = `${PAD_ID}:workflow:${id}`
+    wlive.set(key, pane)
+    pane.init({ params: workflowParams(id), api: { id: key, title: tabTitle(names.nameOf(id)), isVisible: true, setTitle: (t: string) => { hooks.onTitle(t) }, updateParameters: () => {} } } as unknown as GroupPanelPartInitParameters)
+    return { setVisible: (v) => { pane.setVisible(v) }, dispose: () => { if (wlive.get(key) === pane) wlive.delete(key); pane.dispose(); shell.remove() } }
   }
 
   // The issue's menu from a row of the list: the tab's own rows when the issue has a tab; else an unseen pane (no DOM drawn) built from the
