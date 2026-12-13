@@ -30,7 +30,10 @@ import { openStore } from '../../extensions/channels/daemon/store.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
 
-type Hooks = { panelIds(): string[]; ext: { channels: { run(id: string, arg?: unknown): void } } }
+type Hooks = {
+  panelIds(): string[]; deskOf(slotId: string): string | undefined; activeDesk(): string
+  createDesk(side: 'before' | 'after', relativeTo?: string): string; switchDesk(id: string): void
+  ext: { channels: { run(id: string, arg?: unknown): void } } }
 declare const window: { __tether: Hooks; innerWidth: number }
 
 const require = createRequire(import.meta.url)
@@ -93,7 +96,8 @@ test('broadcast: create, a seal target, poll → marked option → next target, 
   })
   const doorApi = door.apiFor('channels', own)
   own.add(doorApi.delivery.enable())
-  const api: ChannelsApi = { slots: doorApi.slots, attention: doorApi.attention, delivery: doorApi.delivery, events: doorApi.events, settings: { get: () => undefined }, log: m => logs.push(m) }
+  // `desks` as the real extension has it: a desk seal resolves its agents through the daemon's desk map.
+  const api: ChannelsApi = { slots: doorApi.slots, attention: doorApi.attention, delivery: doorApi.delivery, events: doorApi.events, desks: doorApi.desks, settings: { get: () => undefined }, log: m => logs.push(m) }
   const ch: Channels = createChannels(api, await openStore(fsIo, home))
   for (const d of registerChannelRequests(doorApi, Promise.resolve(ch))) own.add(d)
 
@@ -105,13 +109,20 @@ test('broadcast: create, a seal target, poll → marked option → next target, 
       return id
     }
     const a = await running('alfa', 'desk-1')
-    const b = await running('beta', 'desk-2')
 
     let page: Page
     ;({ app, page } = await launch(home, pipe))
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1700, 900) })
     await page.waitForFunction(() => window.innerWidth >= 1500 && typeof window.__tether.ext?.channels?.run === 'function')
-    await page.waitForFunction(p => window.__tether.panelIds().includes(p), b)
+    await page.waitForFunction(p => window.__tether.panelIds().includes(p), a)
+    // beta goes to a second desk, so a desk chip can target alfa alone. A fresh home's map has only desk-1, and a pane asked
+    // for a desk the map lacks is dropped: the desk is made in the app first, the daemon learns it, then beta is born there.
+    await page.evaluate(() => { window.__tether.createDesk('after'); window.__tether.switchDesk('desk-1') })
+    await page.waitForFunction(() => window.__tether.activeDesk() === 'desk-1')
+    await waitUntil(() => doorApi.desks.map()?.desks.some(d => d.id === 'desk-2') ?? false, 20_000, 'desk-2 in the map')
+    const b = await running('beta', 'desk-2')
+    // panelIds() lists only the visible desk's panes; deskOf() answers for every desk.
+    await page.waitForFunction(p => window.__tether.deskOf(p) === 'desk-2', b)
     const picker = page.locator('dialog.picker[open]')
 
     // ---- 1. create ----
@@ -166,7 +177,7 @@ test('broadcast: create, a seal target, poll → marked option → next target, 
     const firstRow = pane.locator(`.ch-msg[data-seq="${first.seq}"]`)
     await firstRow.locator('.bc-x .bc-big', { hasText: '0' }).waitFor()
     assert.match(await firstRow.locator('.bc-x .bc-big').innerText(), /0\s*\/1/)
-    assert.match(await firstRow.locator('.ch-dest').innerText(), /para 1 agente/)
+    assert.match(await firstRow.locator('.ch-dest').innerText(), /para\s+1 agente/) // "para" and the target button are flex items: innerText breaks between them
     // A second owner message right after: its own round, its own header (never "continued").
     await pane.locator('.ch-field').fill('e o prazo?')
     await pane.locator('.ch-field').press('Enter')
@@ -175,7 +186,7 @@ test('broadcast: create, a seal target, poll → marked option → next target, 
     const secondRow = pane.locator(`.ch-msg[data-seq="${second.seq}"]`)
     await secondRow.waitFor()
     assert.equal(await secondRow.evaluate(e => e.classList.contains('continued')), false, 'a broadcast round never joins the one before')
-    assert.match(await secondRow.locator('.ch-dest').innerText(), /para 1 agente/)
+    assert.match(await secondRow.locator('.ch-dest').innerText(), /para\s+1 agente/) // "para" and the target button are flex items: innerText breaks between them
 
     // ---- 3. poll → marked option → next target ----
     console.log('step 3')

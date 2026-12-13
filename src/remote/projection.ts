@@ -15,10 +15,14 @@ import { CREATE_ERROR_CODES, createOptionsView, createSlotAnswer, type CreateOpt
 import { b64url, utf8, type Bytes } from './bytes.ts'
 import { PRESENCE, type Presence } from './constants.ts'
 import { sanitizeDeclaredName } from './content.ts'
-import { POLL_OPTION_MAX, POLL_QUESTION_MAX, POLL_REASON_MAX } from '../../extensions/channels/rules.ts'
 import { knownScopes, type EvtName, type OpName, type ScopeFamily } from './scopes.ts'
 import { noticeTag, PUSH_BODIES, PUSH_TITLE, type PushKind, type PushNotice } from './webpush.ts'
 import { LAST_ANSWER_MAX_CHARS, PEEK_CLOSED_WHY, PEEK_SEQ_MAX, type PeekClosedWhy } from './peek.ts'
+
+/** Poll ceilings of the wire; the core may not import an extension, so they mirror extensions/channels/rules.ts POLL_*. */
+export const POLL_QUESTION_MAX = 2000
+export const POLL_OPTION_MAX = 300
+export const POLL_REASON_MAX = 1000
 
 // ---- shapes a device receives ------------------------------------------------------------------------------------
 
