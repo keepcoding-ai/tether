@@ -167,12 +167,12 @@ setInterval(() => {}, 1000)
     await follow(A)
     await theme('dark')
     const pane = page.locator(`.is-pane:has(.is-title:has-text("Levantar a planta"))`).first()
-    await pane.locator('.is-pl').waitFor()
+    await pane.locator('.is-pl[title="Nova tarefa sua"]').waitFor()
     const target = await planId(aNum, 'Levantar 25')
     const rowSel = (id: string): string => `.pa [data-key="${id}"]`
     await pane.locator(rowSel(await planId(aNum, 'Levantar 3'))).waitFor()
     // The person starts a task of hers and writes half of it; then she scrolls so the line to be parked is in view, a few lines below the top.
-    await pane.locator('.is-pl').click()
+    await pane.locator('.is-pl[title="Nova tarefa sua"]').click()
     const field = pane.locator('.is-fd .is-in').first()
     await field.waitFor()
     const half = 'Pedir a chave da sala e confe'
@@ -244,6 +244,9 @@ setInterval(() => {}, 1000)
     assert.equal(narrow.value, half, 'the half text stays when the theme changes')
     await page.screenshot({ path: join(SHOTS, 'agent-verb-parked-light-narrow.png') })
     await theme('dark')
+    // The half-written task is unsaved work, so closing the tab would ask first; the person drops it, as she would to close.
+    await field.fill('')
+    await field.press('Escape')
     await closeTab(A)
 
     // ================= B. staying out =================
