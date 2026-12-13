@@ -86,14 +86,14 @@ test('boards narrow: three ways for a narrow kanban, kept in the board; rails of
     const menuHas = async (): Promise<boolean> => {
       await pane.locator('.bd-h1 .ab-more').click()
       await page.locator('#ctx-menu').waitFor()
-      const n = await page.locator('#ctx-menu li[data-row-id="boards.kn"]').count()
+      const n = await page.locator('#ctx-menu li[data-row-id^="group:Mostrar colunas como"]').count()
       await page.keyboard.press('Escape')
       await page.locator('#ctx-menu').waitFor({ state: 'hidden' })
       return n > 0
     }
     const choose = async (view: string): Promise<void> => {
       await pane.locator('.bd-h1 .ab-more').click()
-      await page.locator('#ctx-menu li[data-row-id="boards.kn"]').click()
+      await page.locator('#ctx-menu li[data-row-id^="group:Mostrar colunas como"]').click()
       await page.locator(`li[data-row-id="boards.kn-${view}"]`).click()
     }
     const until = (fn: (l: Look) => boolean, why: string): Promise<void> => page.waitForFunction(() => true).then(async () => {
@@ -123,7 +123,7 @@ test('boards narrow: three ways for a narrow kanban, kept in the board; rails of
     assert.equal((await record()).kn, undefined, 'the default is not written')
     // the three choices, as the panes'
     await pane.locator('.bd-h1 .ab-more').click()
-    await page.locator('#ctx-menu li[data-row-id="boards.kn"]').click()
+    await page.locator('#ctx-menu li[data-row-id^="group:Mostrar colunas como"]').click()
     const labels = await page.locator('li[data-row-id^="boards.kn-"]').allInnerTexts()
     assert.deepEqual(labels.map(t => t.trim()), ['Guias', 'Sanfona vertical', 'Sanfona horizontal'])
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape')
