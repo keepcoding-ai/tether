@@ -1227,20 +1227,21 @@ describe('effort work: the channel beside', () => {
 })
 
 describe('effort work: the content the core asks', () => {
-  test('the tab and a copy of the same effort each answer for themselves', async () => {
+  test('the tab and a copy of the same effort each answer for their own; the speech is the channel\'s', async () => {
     full()
     const tab = await open()
     const copy = await open(`peek-${EFFORT}`)
     type(tab, '.ef-ac-input', SECRET)
     type(copy, answerOf(copy, 'd1'), 'na cópia')
     type(copy, speech, 'fala da cópia')
-    assert.deepEqual([labels(tab), labels(copy)], [['anotação não enviada'], ['resposta não enviada', 'mensagem não enviada']])
+    // The speech is the channel's one draft: the tab's box holds it too, so it is nothing to lose in either.
+    assert.deepEqual([labels(tab), labels(copy), at(tab, speech).value], [['anotação não enviada'], ['resposta não enviada'], 'fala da cópia'])
     leave(copy)
     type(tab, '.ef-ep-title', 'outro').blur()
     assert.deepEqual(daemon.acts, ['set'], 'leaving the copy does not stop the tab')
     gone(copy)
     const next = await open()
-    assert.deepEqual([labels(next), at(next, speech).value], [[], ''], 'nothing is kept by effort')
+    assert.deepEqual([labels(next), at(next, speech).value], [[], 'fala da cópia'], "nothing is kept by effort; the speech is the channel's")
   })
 
   test('with no pane yet, no effort named, or no pane any more: nothing to lose, and no draft is taken', async () => {

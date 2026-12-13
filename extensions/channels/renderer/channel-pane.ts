@@ -553,7 +553,7 @@ export function createChannelViews(host: ChannelHost) {
     private readonly work = new WorkLog()
     /** The last draft given back to this view. */
     private taken: ChannelDraft | undefined
-    /** What the storage put in the box when the view opened (serialized), while the box may still hold just that. */
+    /** What the channel's shared draft last put in the box (serialized: storage or another view), while the box may still hold just that. */
     private stored: string | undefined
     private readonly composer = createComposer({
       send: (text, to, files, reply) => this.say(text, to, files, reply),
@@ -570,6 +570,7 @@ export function createChannelViews(host: ChannelHost) {
       pollClosed: () => { if (this.isBroadcast()) this.paintTarget() },
       channels: () => channelChoices(openChannels(), this.channelId),
       changed: () => this.draftSeat?.changed(),
+      textKept: () => this.draftSeat?.kept() === true,
       ...(board ? {
         pending: {
           // A broadcast's message carries the target of its seals when it goes: it is never held (the seals may change meanwhile).
@@ -696,7 +697,7 @@ export function createChannelViews(host: ChannelHost) {
       try { this.recents = readRecents(localStorage.getItem(RECENTS_KEY)) } catch { this.recents = [] }
       // The box's draft: what a restart left is put back, and what is typed from now on is kept (flushed when the window closes).
       this.draftSeat?.leave()
-      this.draftSeat = drafts.join(channelId, { read: () => this.composer.draft(), paint: d => this.composer.restore(d), focused: () => this.composer.element.contains(document.activeElement) })
+      this.draftSeat = drafts.join(channelId, { read: () => this.composer.draft(), paint: d => { this.composer.restore(d); this.stored = serializeDraft(this.composer.draft()) }, focused: () => this.composer.element.contains(document.activeElement) })
       const keptDraft = this.draftSeat.initial
       if (keptDraft) this.composer.restore(keptDraft)
       this.stored = keptDraft ? serializeDraft(this.composer.draft()) : undefined
@@ -884,8 +885,8 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     /**
-     * The box holds only what this window's storage gave back when the view opened (draft-store.ts), untouched: that is the
-     * channel's kept draft, not something typed here, so a draft given back may take its place.
+     * The box holds only what the channel's shared draft gave it (draft-store.ts: the storage, or another live view), untouched:
+     * that is the channel's draft, not something typed here, so a draft given back may take its place.
      */
     private onlyStored(): boolean {
       if (this.stored === undefined || this.work.operations().length > 0) return false

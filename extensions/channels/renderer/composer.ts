@@ -49,6 +49,8 @@ export interface ComposerOptions {
   channels?(): readonly ChannelChoice[]
   /** The text or the speech answered changed (typing, a pick, a send, giving up): the host keeps the draft. */
   changed?(): void
+  /** The box's text (with its answer or quote) survives this box elsewhere (the channel's shared draft): it is nothing to lose here. */
+  textKept?(): boolean
   /** The own speeches already sent in this channel (oldest first) for ↑/↓ in the field; read when a walk starts. Absent: no walk. */
   history?(): readonly string[]
   /** A speech went out (its text): the host remembers it for `history`. */
@@ -1039,7 +1041,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       // Whom it is to and what it answers or quotes are part of it, but nothing to lose by themselves.
       const about = [to, reply?.seq, quote?.link]
       return [
-        ...work.field('text', JSON.stringify([text, ...about]), said ? 'mensagem não enviada' : undefined),
+        ...work.field('text', JSON.stringify([text, ...about]), said && opts.textKept?.() !== true ? 'mensagem não enviada' : undefined),
         ...work.field('files', JSON.stringify([files.map(f => f.path), ...(said ? [] : about)]),
           files.length === 0 ? undefined : files.length === 1 ? 'anexo não enviado' : 'anexos não enviados'),
         ...work.field('edit', JSON.stringify(edit ? [edit.seq, edit.text] : []),

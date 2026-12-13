@@ -256,18 +256,30 @@ describe('channel work: the instance goes and another one takes its place', () =
     assert.deepEqual(discarded, [file('a.png').path], 'the staged one goes once it was sent')
   })
 
-  test('two instances of one channel, and the embedded one: each has its own', async () => {
+  test("two instances of one channel, and the embedded one: the text is the channel's, the rest each view's own", async () => {
     const tab = await open()
+    const copy = await open()
     const embedded = await embed()
     type(tab, 'um')
-    assert.deepEqual(readPending('content', embedded.work), [])
-    type(embedded, 'dois')
-    const sum = sumWork(() => [{ key: 'channel', work: embedded.work }])
-    const draft = captureWork(sum, sum.pending())!.value
+    assert.deepEqual([textOf(copy), textOf(embedded)], ['um', 'um'], "the text is the channel's one draft")
+    await attach(copy, file('a.png'))
+    assert.deepEqual([labels(tab), labels(copy), readPending('content', embedded.work)], [[], ['anexo não enviado'], []],
+      'the shared text survives in the other views: only what is a view\'s own counts')
+    const draft = capture(copy)
+    gone(copy)
+    const again = await open()
+    assert.equal(restore(again, draft), true, 'the text it only received from the channel is replaced')
+    assert.deepEqual([textOf(again), chips(again), chips(tab), labels(again)], ['um', ['a.png'], [], ['anexo não enviado']])
+  })
+
+  test('closing a view with the shared text while another view of the channel is open asks nothing', async () => {
+    const tab = await open()
+    const embedded = await embed()
+    type(tab, SECRET)
+    const sum = sumWork(() => [{ key: 'channel', work: workOf('content', tab)! }])
+    assert.deepEqual([sum.pending(), readPending('content', embedded.work)], [[], []])
     embedded.dispose()
-    const again = await embed()
-    assert.equal(restoreWork(sumWork(() => [{ key: 'channel', work: again.work }]), draft), true)
-    assert.deepEqual([textOf(tab), textOf(again)], ['um', 'dois'])
+    assert.deepEqual(labels(tab), [TEXT], 'alone, with a storage that does not keep it, the text is the view\'s to lose')
   })
 })
 
@@ -406,6 +418,7 @@ describe('channel work: what counts', () => {
     assert.equal(after.element.querySelector('.ch-field'), null)
     assert.equal(restore(after, draft), true)
     assert.deepEqual(labels(after), [TEXT])
+    gone(after) // alone again: a second live view would keep the channel's text
     loading = true
     const failing = bare()
     assert.equal(restore(failing, draft), true)
