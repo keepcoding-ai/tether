@@ -374,6 +374,8 @@ export class WorkflowSide {
     if (!c) return
     const r = opener.getBoundingClientRect()
     this.deps.menuAt(r.left, r.bottom, [
+      // The row's hover button "Aplicar" is a row here too (a button of a row is never the only way to the act).
+      { id: 'issues.wf-row-apply', icon: 'checks', label: 'Aplicar numa issue', run: () => { this.deps.apply({ id: c.id, name: c.name }) } },
       { id: 'issues.pad-wf-rename', icon: 'pencil-simple', label: 'Renomear', run: () => { this.startRename(c.id) } },
       { id: 'issues.pad-wf-duplicate', icon: 'files', label: 'Duplicar', run: () => { void this.duplicate(c) } },
       'sep',

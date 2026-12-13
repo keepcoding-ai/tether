@@ -11,7 +11,7 @@ import { discussIn } from './channel-rules.ts'
 import type { IssuesClient } from './client.ts'
 import type { IssueBar } from './issue-pane.ts'
 import {
-  EMPTY_LIST, GONE_NEXT, GONE_TEXT, LIST_TITLE, listRow, listRows, NEW_TEXT, readEdit, REMOVE_GO, removeDialog, rulesWord, sharedText, SWF_ROW,
+  EMPTY_LIST, editRows, GONE_NEXT, GONE_TEXT, LIST_TITLE, listEditRows, listRow, listRows, NEW_TEXT, readEdit, REMOVE_GO, removeDialog, rulesWord, sharedText, SWF_ROW,
   swfRows, tabTitle, workflowQuote, type SharedView, type SwfRowSpec, type SwfState,
 } from './swf-rules.ts'
 import { applyPicked } from './workflow-acts.ts'
@@ -42,7 +42,7 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
   return e
 }
 
-const rowOf = (s: SwfRowSpec, run: () => void): ActMenuRow => ({ id: s.id, icon: s.icon, label: s.label, run, ...(s.danger ? { danger: true } : {}), ...(s.disabled ? { disabled: true } : {}) })
+const rowOf = (s: SwfRowSpec, run: () => void): ActMenuRow => ({ id: s.id, icon: s.icon, label: s.label, run, ...(s.danger ? { danger: true } : {}), ...(s.disabled ? { disabled: true } : {}), ...(s.pin ? { pin: s.pin } : {}) })
 
 /** What the tests read of a tab. */
 export interface WorkflowSnapshot { id: string | undefined; state: SwfState; name: string; rules: string[]; editing: boolean; visible: boolean; stale: boolean; reads: number; note: string }
@@ -144,7 +144,8 @@ export class TextEdit {
   readonly base: string
   busy = false
 
-  constructor(text: string) {
+  /** `buttons: false` when the bar's rows (Salvar, Cancelar) are the editor's buttons; the pad's list side keeps its own form buttons. */
+  constructor(text: string, buttons = true) {
     this.base = text
     this.input.value = text
     this.input.rows = Math.max(8, text.split('\n').length + 2)
@@ -154,9 +155,11 @@ export class TextEdit {
     this.save.dataset.sw = 'save'
     this.cancel.type = 'button'
     this.cancel.dataset.sw = 'cancel'
-    const buttons = make('div', 'is-fb')
-    buttons.append(this.save, this.cancel)
-    this.box.append(this.input, buttons, this.note)
+    if (buttons) {
+      const row = make('div', 'is-fb')
+      row.append(this.save, this.cancel)
+      this.box.append(this.input, row, this.note)
+    } else this.box.append(this.input, this.note)
   }
 
   get dirty(): boolean { return this.input.value !== this.base }
@@ -174,39 +177,13 @@ export class WorkflowPane extends Frame {
   private edit: TextEdit | undefined
   private drawn = ''
   private run = 0
-  /** Inside the pad: Editar and Aplicar are buttons under the line (in a tab they are the ⋯'s rows). */
-  private readonly quick: { edit: HTMLButtonElement; apply: HTMLButtonElement } | undefined
-
-  constructor(host: WorkflowHost, id: string, opts: { quick?: boolean } = {}) {
+  constructor(host: WorkflowHost, id: string) {
     super(host)
     this.workflowId = id
     this.element.dataset.workflow = id
     this.title.textContent = tabTitle(undefined)
     this.element.addEventListener('click', this.click)
-    if (opts.quick) {
-      const edit = make('button', 'is-ac', 'Editar')
-      const apply = make('button', 'is-ac', 'Aplicar')
-      for (const [b, k] of [[edit, 'edit'], [apply, 'apply']] as const) { b.type = 'button'; b.dataset.sw = k }
-      apply.title = 'Dar este workflow a uma issue'
-      const box = make('div', 'is-fb sw-quick')
-      box.append(edit, apply)
-      this.head.append(box)
-      this.quick = { edit, apply }
-    }
   }
-
-  /** Editar and Aplicar follow the same rule as the ⋯'s rows: off while the workflow is read, gone, being edited or busy. */
-  private syncQuick(): void {
-    const q = this.quick
-    if (!q) return
-    const off = this.state !== 'ready' || this.edit !== undefined || this.busy
-    if (q.edit.disabled !== off) q.edit.disabled = off
-    if (q.apply.disabled !== off) q.apply.disabled = off
-    const gone = this.state === 'gone'
-    if (q.edit.parentElement!.hidden !== gone) q.edit.parentElement!.hidden = gone
-  }
-
-  protected override barChanged(): void { super.barChanged(); this.syncQuick() }
 
   init(p: GroupPanelPartInitParameters): void { this.start(p, 'Ações do workflow'); this.paint() }
 
@@ -218,11 +195,15 @@ export class WorkflowPane extends Frame {
   }
 
   protected rows(): ActMenuRow[] {
-    return swfRows(this.state, this.edit !== undefined, this.busy).map((s) => rowOf(s, () => { this.act(s.id) }))
+    const rows = swfRows(this.state, this.edit !== undefined, this.busy)
+    if (this.edit && this.state !== 'gone') rows.unshift(...editRows(this.edit.busy))
+    return rows.map((s) => rowOf(s, () => { this.act(s.id) }))
   }
 
   private act(id: string): void {
-    if (id === SWF_ROW.edit) this.startEdit()
+    if (id === SWF_ROW.save) void this.submit()
+    else if (id === SWF_ROW.cancel) this.closeEdit()
+    else if (id === SWF_ROW.edit) this.startEdit()
     else if (id === SWF_ROW.apply) void this.apply()
     else if (id === SWF_ROW.discuss) void this.discuss()
     else if (id === SWF_ROW.copy) this.host.copyLink(this.workflowId)
@@ -261,7 +242,6 @@ export class WorkflowPane extends Frame {
 
   private paint(): void {
     this.paintBody()
-    this.syncQuick()
   }
 
   /** Redone only when what it says changed. */
@@ -293,17 +273,13 @@ export class WorkflowPane extends Frame {
 
   private readonly click = (e: Event): void => {
     const kind = (e.target as HTMLElement).closest<HTMLElement>('[data-sw]')?.dataset.sw
-    if (kind === 'save') void this.submit()
-    else if (kind === 'cancel') this.closeEdit()
-    else if (kind === 'all') this.host.openAll()
-    else if (kind === 'edit') this.startEdit()
-    else if (kind === 'apply') void this.apply()
+    if (kind === 'all') this.host.openAll()
   }
 
   private startEdit(): void {
     const w = this.w
     if (!w || this.edit) { this.edit?.input.focus(); return }
-    this.edit = new TextEdit(sharedText(w))
+    this.edit = new TextEdit(sharedText(w), false)
     this.drawn = ''
     this.paint()
     this.barChanged()
@@ -325,7 +301,7 @@ export class WorkflowPane extends Frame {
     const read = readEdit(e.input.value)
     if (!read.ok) { e.say(read.say); return }
     e.busy = true
-    e.save.disabled = true
+    this.barChanged()
     try {
       await this.host.client.workflowSaveText(e.input.value, this.workflowId)
       if (this.edit === e) this.closeEdit()
@@ -333,7 +309,7 @@ export class WorkflowPane extends Frame {
       e.say(err instanceof Error ? err.message : String(err))
     } finally {
       e.busy = false
-      e.save.disabled = false
+      this.barChanged()
     }
   }
 
@@ -425,7 +401,12 @@ export class WorkflowListPane extends Frame {
   get readings(): number { return this.reads }
 
   protected rows(): ActMenuRow[] {
-    return listRows(this.edit !== undefined).map((s) => rowOf(s, () => { this.startEdit() }))
+    const rows = this.edit ? listEditRows(this.edit.busy) : listRows(false)
+    return rows.map((s) => rowOf(s, () => {
+      if (s.id === SWF_ROW.save) void this.submit()
+      else if (s.id === SWF_ROW.cancel) this.closeEdit()
+      else this.startEdit()
+    }))
   }
 
   protected async load(): Promise<void> {
@@ -465,15 +446,12 @@ export class WorkflowListPane extends Frame {
   private readonly click = (e: Event): void => {
     const t = e.target as HTMLElement
     const open = t.closest<HTMLElement>('[data-open]')?.dataset.open
-    if (open !== undefined) { this.host.open(open); return }
-    const kind = t.closest<HTMLElement>('[data-sw]')?.dataset.sw
-    if (kind === 'save') void this.submit()
-    else if (kind === 'cancel') this.closeEdit()
+    if (open !== undefined) this.host.open(open)
   }
 
   private startEdit(): void {
     if (this.edit) { this.edit.input.focus(); return }
-    this.edit = new TextEdit(NEW_TEXT)
+    this.edit = new TextEdit(NEW_TEXT, false)
     this.drawn = ''
     this.paint()
     this.barChanged()
@@ -495,7 +473,7 @@ export class WorkflowListPane extends Frame {
     const read = readEdit(e.input.value)
     if (!read.ok) { e.say(read.say); return }
     e.busy = true
-    e.save.disabled = true
+    this.barChanged()
     try {
       const done = await this.host.client.workflowSaveText(e.input.value)
       if (this.edit === e) this.closeEdit()
@@ -505,7 +483,7 @@ export class WorkflowListPane extends Frame {
       e.say(err instanceof Error ? err.message : String(err))
     } finally {
       e.busy = false
-      e.save.disabled = false
+      this.barChanged()
     }
   }
 

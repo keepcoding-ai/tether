@@ -21,6 +21,7 @@ import type { RowLayout } from '../../../app/renderer/resource-pad-rules.ts'
 import type { PauseKind, Summary } from '../schema.ts'
 import { newerSummary } from './doc-rules.ts'
 import type { IssueListPage, IssuesClient, ListArgs, PauseAsk } from './client.ts'
+import type { ActMenuRow } from './acts.ts'
 import { WorkflowSide } from './pad-wf.ts'
 import { closedChip } from './pad-wf-rules.ts'
 import { WorkflowUses } from './workflow-uses.ts'
@@ -55,7 +56,7 @@ export interface PadDeps {
   /** The issue as a tab. */
   openTab(id: string): void
   /** The issue's own menu under `opener` (the same rows as the tab's ⋯). */
-  menu(id: string, x: number, y: number, opener: HTMLElement): void
+  menu(id: string, x: number, y: number, opener: HTMLElement, extra: readonly ActMenuRow[]): void
   /** The creation gesture ("Nova issue"): the title (asked unless given), the workflow pick, the request. Answers the issue made, or undefined when the person left. */
   create(title?: string): Promise<string | undefined>
   /** The form of "Suspender…" / "Hibernar…" (the reason, when it may come back); undefined when the person left. */
@@ -853,7 +854,7 @@ export class IssuesPad implements PadView {
       case 'bundo': void this.undoBatch(); break
       case 'bnote-x': this.note = undefined; this.barDirty = true; this.schedule(); break
       case 'tab': if (id) this.deps.openTab(id); break
-      case 'menu': if (id) { const r = t.getBoundingClientRect(); this.deps.menu(id, r.left, r.bottom, t) } break
+      case 'menu': if (id) this.rowMenu(id, t); break
       case 'reopen': if (id) void this.reopen(id, row?.dataset.key); break
       case 'fold': this.fold(t.dataset.g ?? row?.dataset.g ?? ''); break
       case 'more': this.more = !this.more; this.listDirty = true; this.schedule(); break
@@ -1437,9 +1438,27 @@ export class IssuesPad implements PadView {
     if (e.key.toLowerCase() === 'm' && !e.ctrlKey) {
       e.preventDefault()
       const b = row!.querySelector<HTMLElement>('[data-a="menu"]')!
-      const r = b.getBoundingClientRect()
-      this.deps.menu(id, r.left, r.bottom, b)
+      this.rowMenu(id, b)
     }
+  }
+
+  /**
+   * The row's "⋯": the issue's own rows, led by the rows of the row's hover buttons that are showing (Responder / Conferir, Reabrir, Abrir em guia),
+   * so no button of a row is the only way to its act. They follow the buttons' own `hidden`, read from the DOM the row was bound with.
+   */
+  private rowMenu(id: string, opener: HTMLElement): void {
+    const row = opener.closest<HTMLElement>('.ip-row')
+    const shown = (a: string): HTMLElement | undefined => {
+      const b = row?.querySelector<HTMLElement>(`[data-a="${a}"]`) ?? undefined
+      return b && !b.hidden ? b : undefined
+    }
+    const extra: ActMenuRow[] = []
+    const res = shown('resolve')
+    if (res) extra.push({ id: 'issues.pad-answer', icon: 'chat-circle-dots', label: res.textContent || 'Responder', run: () => { this.openResolve(id) } })
+    if (shown('reopen')) extra.push({ id: 'issues.pad-reopen', icon: 'arrow-counter-clockwise', label: 'Reabrir', run: () => { void this.reopen(id, row?.dataset.key) } })
+    extra.push({ id: 'issues.pad-open-tab', icon: 'arrow-square-out', label: 'Abrir em guia', run: () => { this.deps.openTab(id) } }, 'sep')
+    const r = opener.getBoundingClientRect()
+    this.deps.menu(id, r.left, r.bottom, opener, extra)
   }
 
   /** Arrow keys walk the rows in order (the rows in the DOM are not in order: the window moves them by a transform). */

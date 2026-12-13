@@ -341,7 +341,7 @@ export function activate(ui: TetherUi): Disposable[] {
   const padWorkflowDetail = (id: string, box: HTMLElement, hooks: { onTitle(title: string): void; openAll(): void }): PadDetail => {
     const shell = document.createElement('div')
     shell.className = 'is-shell'
-    const pane = new WorkflowPane({ ...workflowHost, tabRows: () => [], learned: (_id, name) => { hooks.onTitle(name) }, open: (w) => { padLive?.openWorkflow(w) }, openAll: hooks.openAll }, id, { quick: true })
+    const pane = new WorkflowPane({ ...workflowHost, tabRows: () => [], learned: (_id, name) => { hooks.onTitle(name) }, open: (w) => { padLive?.openWorkflow(w) }, openAll: hooks.openAll }, id)
     shell.append(pane.element)
     box.append(shell)
     // A pane in sight shows names: a write to the shared workflows reads the name map again (wfWrites), as it does for a tab. The key is not a workflow id: no tab's lookup meets it.
@@ -365,9 +365,9 @@ export function activate(ui: TetherUi): Disposable[] {
       return held.menuRows()
     } finally { ref.dispose() }
   }
-  const padMenu = async (id: string, x: number, y: number, opener: HTMLElement): Promise<void> => {
+  const padMenu = async (id: string, x: number, y: number, opener: HTMLElement, extra: readonly ActMenuRow[]): Promise<void> => {
     const rows = live.get(issuePaneId(id))?.menuRows() ?? await heldRows(id)
-    host.menu(x, y, rows, opener)
+    host.menu(x, y, [...extra, ...rows], opener)
   }
 
   /** "Nova issue" from the pad: the same gesture as the `+`'s (the title, the workflow, the request), the owner the agent beside the active pane. */
@@ -410,7 +410,7 @@ export function activate(ui: TetherUi): Disposable[] {
     agents: { onDidChange: (l) => ui.agents.onDidChange((pane) => { l(pane.slotId) }), chip: ownerChip },
     ...(ui.daemon.onConnected ? { onConnected: (l: () => void) => ui.daemon.onConnected!(l) } : {}),
     openTab: openIssue,
-    menu: (id, x, y, opener) => { void padMenu(id, x, y, opener) },
+    menu: (id, x, y, opener, extra) => { void padMenu(id, x, y, opener, extra) },
     create: padCreate,
     askPause: (kind, title) => askPause({
       pick: (spec) => ui.pick.list(spec),
