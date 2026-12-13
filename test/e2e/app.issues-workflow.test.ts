@@ -307,7 +307,7 @@ test('issue workflows: the section and its origin, a shared edit that does not r
     const hz = made7.channel.id
     assert.ok((await ch.join(USER, hz, dona)).ok)
     assert.ok((await ch.say(dona, hz, { body: `siga o guia tether://workflow/${deployId} nesse chamado` })).ok)
-    await page.evaluate(id => window.__tether.ext.channels.run('channels.open', { channel: id }), hz)
+    await page.evaluate(id => window.__tether.ext!.channels!.run('channels.open', { channel: id }), hz)
     const tabPane = page.locator(`.ch-pane[data-channel="${hz}"]:not(.is-pane *)`)
     await tabPane.waitFor()
     await activate(`channel:${hz}`)
