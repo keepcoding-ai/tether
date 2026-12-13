@@ -63,7 +63,7 @@ import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
 import { FLIP_TEXT, flipKey, flipRequest, flipStrip, isDeaf } from './flip-rules.ts'
 import {
   agentLinkOf, applyLine, applyPage, membersCount, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
-  MODERATOR_ARIA, muteBar, lineAt, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
+  MODERATOR_ARIA, hearWarn, muteBar, lineAt, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
 } from './view-model.ts'
 
 /** This window's storage, or nothing when it is unavailable. */
@@ -1023,7 +1023,8 @@ export function createChannelViews(host: ChannelHost) {
 
     private scheduleMembers(): void {
       // The members' states are asked again after a line only for the column a host holds; the box asks its pages when it opens.
-      if (this.membersTimer || this.disposed || !this.columned()) return
+      // The app's pane asks again only while its header warns that someone does not hear (so the warning goes when he hears).
+      if (this.membersTimer || this.disposed || (!this.columned() && !this.hearWaiting)) return
       this.membersTimer = setTimeout(() => { this.membersTimer = undefined; void this.refreshMembers() }, MEMBERS_REFRESH_MS)
     }
 
@@ -2432,8 +2433,21 @@ export function createChannelViews(host: ChannelHost) {
         b.type = 'button'
         b.title = PANE_TEXT.membersBox
         b.setAttribute('aria-haspopup', 'dialog')
+        // Its name says what the narrow strip said: how many, how many calados, how many do not hear now.
+        b.setAttribute('aria-label', foldAria(foldOf(this.answer), false))
         b.addEventListener('click', ev => { ev.stopPropagation(); this.openMembers() })
-        sub.append(b, ' · dono: ')
+        sub.append(b)
+        // Who does not hear now stays in sight beside the count (the box lists them; the count's name already says it to a reader).
+        const warn = hearWarn(this.answer)
+        this.hearWaiting = warn !== undefined
+        if (warn) {
+          const w = el('span', 'ch-role warn ch-count-warn')
+          w.title = warn.title
+          w.setAttribute('aria-hidden', 'true')
+          w.append(glyph('warning'), warn.label)
+          sub.append(' ', w)
+        }
+        sub.append(' · dono: ')
       }
       const owner = this.agentName(h.ownerId, 'ch-oname', h.ownerName)
       hueStyle(owner, h.ownerHue)
@@ -3963,6 +3977,32 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     private showAgentMenu(id: string, entries: MemberMenuEntry[], x: number, y: number, m?: MemberRow, strip = true): void {
+      const rows = this.agentMenuRows(id, entries, x, y, m)
+      // The menu takes headings (the core's `fromExtMenu`); only its declared parameter type leaves them out.
+      // A member's menu is the member surface (its pins are the bar's); the name of someone who left has no marks.
+      host.menu(x, y, rows as ContextMenuEntry[], undefined, m && host.actionBar ? memberSurface(strip) : undefined)
+    }
+
+    /**
+     * The menu of a member's row in the members' box (the core's `rowMenu`): the same rows as the member's menu here, with the same
+     * ids; undefined when the agent is not a member now (or the channel is closed), so the box draws no "⋯" for it.
+     */
+    memberMenuRows(id: string, at?: { x: number; y: number }): ContextMenuRow[] | undefined {
+      if (this.isClosed() || !this.answer || this.inert()) return undefined
+      // Asked per drawn row (no `at`): whether it is a member, from the rows by id made once per members' answer (a new answer is a
+      // new object, so the index is checked by identity). When the menu opens (`at`), the row is made fresh: its way (go or peek) reads where the agent is now.
+      if (this.menuIndex?.answer !== this.answer) this.menuIndex = { answer: this.answer, rows: new Map(memberRows(this.answer, undefined, noDesk).map(r => [r.id, r])) }
+      const m = at === undefined ? this.menuIndex.rows.get(id) : memberRows(this.answer, undefined, noDesk).find(r => r.id === id)
+      if (!m) return undefined
+      return this.agentMenuRows(id, memberMenu(this.menuInput(m)), at?.x ?? 0, at?.y ?? 0, m)
+    }
+
+    private menuIndex: { answer: MembersAnswer; rows: Map<string, MemberRow> } | undefined
+    /** The header warns that a member does not hear now (hearWarn): the members are asked again after a line meanwhile. */
+    private hearWaiting = false
+
+    /** The rows of an agent's menu (the member's, or only the way to it), each with what it runs. */
+    private agentMenuRows(id: string, entries: MemberMenuEntry[], x: number, y: number, m?: MemberRow): ContextMenuRow[] {
       const run: Record<string, () => void> = {
         go: () => (noDesk(id) ? host.peek(id) : host.follow(linkTargetOfUrl(agentLinkOf(id) ?? ''))),
         peek: () => host.peek(id),
@@ -3987,9 +4027,7 @@ export function createChannelViews(host: ChannelHost) {
         e === 'sep' || 'heading' in e ? [e]
           : e.id === 'identity' ? identity()
             : [{ id: MEMBER_MENU_ROW_ID[e.id], icon: e.icon, label: e.label, run: run[e.id]!, ...(e.hint ? { hint: e.hint } : {}), ...(e.danger ? { danger: true } : {}), ...(e.pin ? { pin: e.pin } : {}) }])
-      // The menu takes headings (the core's `fromExtMenu`); only its declared parameter type leaves them out.
-      // A member's menu is the member surface (its pins are the bar's); the name of someone who left has no marks.
-      host.menu(x, y, rows as ContextMenuEntry[], undefined, m && host.actionBar ? memberSurface(strip) : undefined)
+      return rows
     }
 
     /**

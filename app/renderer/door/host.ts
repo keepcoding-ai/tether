@@ -15,7 +15,7 @@ import { HabitClient } from './habits.ts'
 import { ObjectMirrors, rendererAsk, type DaemonAsk, type ObjectEventBody } from './objects.ts'
 import { AgentDesks } from './agent-desks.ts'
 import { ExtRequests, type ExtDaemon, type ExtEventBody } from './ext-requests.ts'
-import { Picker } from './picker.ts'
+import { Picker, type PickMenuOpener } from './picker.ts'
 import { AttentionStamps, slotFactsOf } from './slot-facts.ts'
 import { applyPaneRequests, type PaneRequestPort } from './pane-requests.ts'
 import { HeadItemBoard, HeadItemPainter, TabEmblemBoard, TabEmblemPainter } from './tab-emblem-rules.ts'
@@ -362,13 +362,14 @@ export class DoorHost {
   /** The list picker, drawn on first use (in a process with no document a pick resolves as closed). */
   private readonly picker = new Picker()
 
-  pickList<T>(spec: PickSpec<T>): Promise<T | undefined> { return this.picker.list(spec) }
+  /** `menu`: how the asking extension opens a row's menu (`PickSpec.rowMenu`); without it no row draws a "⋯". */
+  pickList<T>(spec: PickSpec<T>, menu?: PickMenuOpener): Promise<T | undefined> { return this.picker.list(spec, menu) }
 
-  pickSteps<A, B>(first: PickSpec<A>, second: (a: A) => PickSpec<B>): Promise<{ first: A; second: B } | undefined> {
-    return this.picker.steps(first, second)
+  pickSteps<A, B>(first: PickSpec<A>, second: (a: A) => PickSpec<B>, menu?: PickMenuOpener): Promise<{ first: A; second: B } | undefined> {
+    return this.picker.steps(first, second, menu)
   }
 
-  pickMany<T>(spec: PickManySpec<T>): Promise<T[] | undefined> { return this.picker.many(spec) }
+  pickMany<T>(spec: PickManySpec<T>, menu?: PickMenuOpener): Promise<T[] | undefined> { return this.picker.many(spec, menu) }
 
   /** An extension's data on desks and panes. */
   objectsFor(ext: string): ExtObjects { return this.objects.apiFor(ext) }

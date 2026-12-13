@@ -2,11 +2,12 @@
 // channels (the desk's own on top, with the members' count) and, for the gestures on an agent, a second step (join: agents
 // outside the channel; remove, mute, unmute: its members). Remove, mute and close say their consequence in a dialog first.
 // Every act is a request of the moderator to tetherd (`join`, `remove`...); a refusal comes back as a dialog in plain words.
-import type { Disposable, PickItem, PickPageQuery, PickSpec, TetherUi } from '../../../app/renderer/ext-api.ts'
+import type { ContextMenuRow, Disposable, PickItem, PickPageQuery, PickSpec, TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { ChannelSummary, MemberInfo, MembersPageAnswer } from '../daemon/requests.ts'
 import type { MemberFacts } from '../daemon/members-page.ts'
 import { affects, doneText, failureText, OWNER_BLOCKS_REMOVE, removeBatchDialog, undoPlan, type BatchAct, type BatchFailure } from './batch-rules.ts'
-import { agentBoxItem, agentsPage, boxTags, chipsOf, MEMBERS_PACK, membersArgs, membersDesks, type BoxAgent } from './members-box.ts'
+import { memberSurface } from './member-menu.ts'
+import { agentBoxItem, agentsPage, boxTags, chipsOf, MEMBERS_PACK, membersArgs, membersDesks, noDeskRow, type BoxAgent } from './members-box.ts'
 import { CHANNEL_PANE_PREFIX, CMD, channelIdOfPane } from '../manifest.ts'
 import { paneStateOf, type PaneStateFacts } from '../../../app/shared/pane-state.ts'
 import {
@@ -130,6 +131,8 @@ export interface CommandDeps {
   /** Opens the channel's pane or brings the one that exists forward (P3). */
   open(channelId: string, name?: string): void
   directory: Directory
+  /** The member's menu of the channel's view (local-panes.ts `memberMenu`): the rows of the members' box take it as their "⋯". */
+  memberMenu?(channelId: string): ((memberId: string, at?: { x: number; y: number }) => ContextMenuRow[] | undefined) | undefined
 }
 
 export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
@@ -221,10 +224,13 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     const ownerId = channel.owner.kind === 'agent' ? channel.owner.id : undefined
     const emblemOf = (id: string) => ui.panes.personEmblem(id)
     const kindOf = (id: string) => ui.agents.get(id)?.kind
+    // The members with no desk (live sessions no pane shows), read once per opening: the daemon lists them last, under "Sem mesa".
+    const loose = ids.filter(id => ui.agents.get(id)?.placed === false)
+    const looseSet = new Set(loose)
     const memberPage = async (q: PickPageQuery): Promise<{ items: PickItem<string>[]; next?: string }> => {
-      const r = await ui.daemon.request<MembersPageAnswer>('members', membersArgs(channel.id, q))
+      const r = await ui.daemon.request<MembersPageAnswer>('members', membersArgs(channel.id, q, undefined, loose))
       for (const m of r.items) o.seen?.set(m.id, m)
-      const items = r.items.map(m => memberItem(m, ownerId, emblemOf, kindOf, () => (m.ended ? undefined : m.state)))
+      const items = r.items.map(m => noDeskRow(memberItem(m, ownerId, emblemOf, kindOf, () => (m.ended ? undefined : m.state)), looseSet.has(m.id)))
       return { items, ...(r.next !== undefined ? { next: r.next } : {}) }
     }
     let everyone: BoxAgent[] | undefined
@@ -232,13 +238,16 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
       everyone ??= ui.agents.list().map((a): BoxAgent => {
         const f = facts.get(a.slotId)
         const v = f ? paneStateOf(f.facts) : undefined
-        return { id: a.slotId, name: a.name, kind: a.kind, ...(f ? { desk: f.desk } : a.deskId !== undefined ? { desk: a.deskId } : {}), ...(v ? { state: v.state } : {}), ...(!a.alive || v?.mark === 'ended' ? { ended: true } : {}) }
+        return { id: a.slotId, name: a.name, kind: a.kind, ...(f ? { desk: f.desk } : a.deskId !== undefined ? { desk: a.deskId } : {}), ...(v ? { state: v.state } : {}), ...(!a.alive || v?.mark === 'ended' ? { ended: true } : {}), ...(a.placed === false && a.alive ? { noDesk: true } : {}) }
       })
       const r = agentsPage(everyone, q)
       return { items: r.items.map(a => agentBoxItem(a, inside.has(a.id), emblemOf)), ...(r.next !== undefined ? { next: r.next } : {}) }
     }
+    // The box of the members (the count's, "Juntar agente…"): each member's row has the member's menu of the channel's view.
+    const menuOf = o.pack ? deps.memberMenu?.(channel.id) : undefined
     const chosen = await ui.pick.many<string>({
       title: o.title, placeholder: o.placeholder, emptyText: o.empty, items: [],
+      ...(menuOf ? { rowMenu: (item: PickItem<string>, at?: { x: number; y: number }) => menuOf(item.value, at) ?? [], rowMenuSurface: memberSurface(true) } : {}),
       confirmLabel: o.confirmLabel, confirmHint: o.confirmHint,
       tags: boxTags(membersDesks(tree, inside), o.pack ? ids.length : undefined),
       ...(o.pack ? { held: ids, ...(o.pack.on ? { tagsOn: [MEMBERS_PACK] } : {}) } : {}),

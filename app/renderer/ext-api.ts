@@ -703,6 +703,17 @@ export interface PickSpec<T> {
    * list is drawn as virtual rows. Absent: the whole list comes from `items`.
    */
   page?: (q: PickPageQuery) => Promise<{ items: readonly PickItem<T>[]; next?: string }>
+  /**
+   * The row's own menu: a row for which it gives rows draws a "⋯" at its right end; the "⋯", Shift+F10 and the context-menu
+   * key on the row under the cursor, and the right button on a row, open those rows in the app's context menu over the box.
+   * Choosing one of its rows closes the box first (it answers as closed, as Esc) and then runs the row, so what the row opens
+   * (a pane, a card, a dialog, another box) is not under the box; Esc closes only the menu and leaves the box as it was. Asked
+   * when the row is drawn (no `at`) and again when the menu opens, with the point it opens at (`at`, for rows that open a
+   * popover there). Absent: no "⋯" and no menu.
+   */
+  rowMenu?: (item: PickItem<T>, at?: { x: number; y: number }) => readonly ContextMenuRow[]
+  /** The surface of `rowMenu` (whose marks the person's menu state holds). Absent: the extension's `context`. */
+  rowMenuSurface?: ContextMenuSurface
 }
 
 /**

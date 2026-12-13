@@ -4,7 +4,9 @@
 //   2. the header button opens the agent picker of THIS channel; picking joins the agent and the empty state goes;
 //   3. the pane has no column nor "+"; the "⋯" opens the tab's menu; a closed channel has no join button nor empty state, a common one has
 //      "Reabrir canal" as its accent and a desk one has no accent;
-//   4. the member's gestures (its name in the conversation, the box of the count): "calar" and "devolver a voz" act at once, "tirar do canal" asks first.
+//   4. the member's gestures (its name in the conversation, the "⋯" of its row in the box of the count): "calar" and "devolver a voz"
+//      act at once, "tirar do canal" asks first; a row's menu closes the box and then runs ("Falar com" leaves the keys in the speaking box);
+//   5. a member that does not hear now is warned beside the count, with how many are calados in the count's name (the old narrow strip).
 // Run alone: node --test test/e2e/app.channels-pane-manage.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -270,12 +272,29 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await page.screenshot({ path: join(SHOTS, 'g4-menu.png') })
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
-    await authorA.click({ button: 'right' })
+    // The member's row in the count's box has the same menu by its "⋯" (the old row's): who it is, the way, then the acts.
+    const rowMenu = async (): Promise<void> => {
+      await pane(hz).locator('.ch-sub button.ch-count').click()
+      await picker.waitFor()
+      const rowA = picker.locator('li.pk-item', { hasText: nameA })
+      await rowA.waitFor()
+      assert.equal(await rowA.locator('.pk-more').getAttribute('aria-haspopup'), 'menu')
+      await rowA.locator('.pk-more').click()
+      await page.waitForSelector('dialog.picker #ctx-menu li')
+    }
+    await rowMenu()
+    const boxLabels = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.trim()).filter(t => t !== '' && t !== 'Ações rápidas…' && !t.startsWith('Fixe ações'))
+    assert.deepEqual(boxLabels.map(t => t.replace(/\s+/g, ' ')), [`${nameA} · calado`, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameA}`, 'Tornar dono', 'Devolver a voz', 'Ensurdecer', 'Tirar do canal'])
+    await page.screenshot({ path: join(SHOTS, 'g3-menu-caixa.png') })
+    // A row of the menu closes the box, then acts at once (no dialog).
     await page.locator('#ctx-menu li', { hasText: /^Devolver a voz$/ }).click()
+    await picker.waitFor({ state: 'detached' })
     await waitUntil(() => members(hz)[a]?.muted === undefined, 10_000, 'a has the voice back')
-    // "Falar com" puts the member in the box ("para …") and focuses it; no request goes out.
-    await authorA.click({ button: 'right' })
+    // "Falar com" puts the member in the box ("para …") and focuses it; no request goes out (the box is gone first, the focus stays there).
+    await rowMenu()
     await page.locator('#ctx-menu li', { hasText: `Falar com ${nameA}` }).click()
+    await picker.waitFor({ state: 'detached' })
+    await page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA')
     assert.equal((await view(hz))!.composer?.picked, nameA)
     assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'TEXTAREA')
     // Tirar asks first (one member: its dialog) and the notice offers "Desfazer", which calls the member back.
@@ -390,6 +409,22 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await run('channels.open', { channel: of })
     await resize(1900, 760)
     await pane(of).locator('.ch-sub button.ch-count', { hasText: '2 membros' }).waitFor()
+    // The member that does not hear now (its guia is with the person): the warning beside the count, by name (G3, G7).
+    const ofCount = pane(of).locator('.ch-sub button.ch-count')
+    const ofWarn = pane(of).locator('.ch-sub .ch-count-warn')
+    await ofWarn.waitFor()
+    assert.equal((await ofWarn.innerText()).trim(), '1 não ouve')
+    assert.ok((await ofWarn.getAttribute('title'))!.startsWith(`1 não ouve agora: ${ch.nameOf(s)}.`))
+    assert.equal(await ofCount.getAttribute('aria-label'), '2 membros, 1 não ouve agora. Mostrar membros')
+    // The one that does not hear is also muted: the count's name counts both, as the narrow strip did; narrow, the warning stays.
+    assert.ok((await ch.mute(USER, of, s)).ok)
+    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"] .ch-sub button.ch-count`)?.getAttribute('aria-label') === '2 membros, 1 calado, 1 não ouve agora. Mostrar membros', of)
+    await resize(1650, 760)
+    await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"]`)?.classList.contains('narrow') === true, of)
+    assert.equal(await ofWarn.isVisible(), true)
+    assert.ok((await pane(of).locator('.ch-head').evaluate(e => e.clientHeight)) < 72, 'two-line header at most')
+    await pane(of).screenshot({ path: join(SHOTS, 'g7-nao-ouve.png') })
+    await resize(1900, 760)
     await run('channels.remove', { channel: of })
     await picker.waitFor()
     await page.keyboard.type(nameA)

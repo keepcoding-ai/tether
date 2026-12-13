@@ -10,6 +10,7 @@ import { amendOf, foldAmends, pinOf, type ReaderCursor, type Line, type LineEven
 import type { ChannelSummary, MemberInfo, MessageReactions, PinView, PollState } from '../daemon/requests.ts'
 import { groupChannels, type GroupId } from './channel-groups.ts'
 import { compareNamed } from './names.ts'
+import { isDeaf } from './flip-rules.ts'
 import { quoteOf, type Quote } from './speech-refs.ts'
 
 /** The answer of the `history` request. `polls`: the state of each poll line of the page (open, or its result). */
@@ -475,6 +476,26 @@ export function foldAria(f: Fold, open: boolean): string {
   if (f.muted > 0) parts.push(f.muted === 1 ? '1 calado' : `${f.muted} calados`)
   if (f.waiting > 0) parts.push(f.waiting === 1 ? '1 não ouve agora' : `${f.waiting} não ouvem agora`)
   return `${parts.join(', ')}. ${open ? 'Recolher membros' : 'Mostrar membros'}`
+}
+
+/**
+ * The warning beside the count of members in the header (what the narrow strip of the old column said while folded): the members
+ * that do not hear now (the `wait` route: the lines queue for them), by name. None on a closed channel, with nobody waiting, and
+ * on a deafened channel: there the strip under the header already says that nobody hears (flip-rules.ts), and the reserve band is gone.
+ */
+export interface HearWarn { count: number; names: string[]; label: string; title: string }
+
+export function hearWarn(answer: MembersAnswer): HearWarn | undefined {
+  const c = answer.channel
+  if (c.closed !== undefined || isDeaf(c)) return undefined
+  const names = answer.members.filter(m => m.path === 'wait').sort(compareNamed).map(m => m.name)
+  if (names.length === 0) return undefined
+  const n = names.length
+  return {
+    count: n, names,
+    label: n === 1 ? '1 não ouve' : `${n} não ouvem`,
+    title: `${n === 1 ? '1 não ouve agora' : `${n} não ouvem agora`}: ${names.join(', ')}. As falas ficam em espera até ${n === 1 ? 'ele poder' : 'poderem'} ouvir.`,
+  }
 }
 
 /** name → id of the members (the hue of the names a line addresses). */

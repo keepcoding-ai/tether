@@ -10,6 +10,9 @@
 /* The count of members opens their box over the conversation: a quiet button inside the subtitle. */
 .ch-count { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
 .ch-count:hover { color: var(--fg); }
+/* Beside the count: who does not hear now (hearWarn), a small warning chip on the subtitle's line. */
+.ch-count-warn { display: inline-flex; align-items: center; gap: 3px; vertical-align: middle; padding: 0 5px; font-size: 11px; line-height: 16px; }
+.ch-count-warn svg.ph { width: 11px; height: 11px; }
 .ch-bar { margin-left: auto; display: flex; align-items: center; gap: 2px; }
 .ch-act { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; min-width: 28px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font: 12px var(--ui); cursor: pointer; }
 .ch-act svg.ph { width: 15px; height: 15px; }

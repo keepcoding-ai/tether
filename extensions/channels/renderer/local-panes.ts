@@ -3,7 +3,7 @@
 // hooks. The view itself (channel-pane.ts) knows only the `ChannelHost`.
 import { delayMsOf, SEND_DELAY_DEFAULT, SEND_DELAY_KEY } from './send-delay.ts'
 import type { AddPanelOptions, IContentRenderer } from 'dockview-core'
-import type { ContextMenuEntry, Disposable, PaneTabSpec, TetherUi } from '../../../app/renderer/ext-api.ts'
+import type { ContextMenuEntry, ContextMenuRow, Disposable, PaneTabSpec, TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import type { ChannelsIpc } from '../ipc.ts'
 import { CHANNEL_COMPONENT, CHANNEL_PANE_PREFIX, CHANNEL_TAB, channelIdOfPane, channelPaneId, manifest } from '../manifest.ts'
@@ -38,6 +38,11 @@ export interface ChannelPanes {
   openWithQuote(channel: string, quote: OutsideQuote): boolean
   /** Opens a channel with no tab in the quick view (with an outside quote in its box when given); one with a tab is gone to. */
   peek(channel: string, quote?: OutsideQuote): boolean
+  /**
+   * The member's menu of a channel's view, for the rows of its members' box: found once per box (the view of the channel, tab
+   * first), then asked per row. Undefined when the channel has no view here (the box then draws no "⋯").
+   */
+  memberMenu(channelId: string): ((memberId: string, at?: { x: number; y: number }) => ContextMenuRow[] | undefined) | undefined
 }
 
 const windowStorage = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
@@ -197,5 +202,9 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
   return { disposables, open, optionsOf: paneOptions, openOn, openAtDesk, snapshot: channelId => paneOf(channelId)?.snapshot(), mountEmbed: views.mountEmbed, openSpeech: views.openSpeech, openWithQuote: views.openWithQuote,
     peekSpeech: (channel, seq) => views.peekSpeech(channel, seq, peekView),
     peek: (channel, quote) => views.peek(channel, quote, id => ui.panes.find(channelPaneId(id)) !== undefined, peekView),
+    memberMenu: channelId => {
+      const view = paneOf(channelId)
+      return view ? (memberId, at) => view.memberMenuRows(memberId, at) : undefined
+    },
   }
 }
