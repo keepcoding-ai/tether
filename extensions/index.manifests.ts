@@ -7,6 +7,7 @@ import { manifest as browser } from './browser/manifest.ts'
 import { manifest as channels } from './channels/manifest.ts'
 import { manifest as claude } from './claude/manifest.ts'
 import { manifest as codex } from './codex/manifest.ts'
+import { manifest as codewhale } from './codewhale/manifest.ts'
 import { manifest as computer } from './computer/manifest.ts'
 import { manifest as conductorClaude } from './conductor-claude/manifest.ts'
 import { manifest as conductorCodex } from './conductor-codex/manifest.ts'
@@ -19,11 +20,13 @@ import { manifest as explorer } from './explorer/manifest.ts'
 import { manifest as forAgents } from './for-agents/manifest.ts'
 import { manifest as framePads } from './frame-pads/manifest.ts'
 import { manifest as hands } from './hands/manifest.ts'
+import { manifest as hermes } from './hermes/manifest.ts'
 import { manifest as issues } from './issues/manifest.ts'
 import { manifest as boards } from './boards/manifest.ts'
 import { manifest as keybindingsScreen } from './keybindings-screen/manifest.ts'
 import { manifest as perfScreen } from './perf-screen/manifest.ts'
 import { manifest as note } from './note/manifest.ts'
+import { manifest as openclaw } from './openclaw/manifest.ts'
 import { manifest as panelPadManager } from './panel-pad-manager/manifest.ts'
 import { manifest as pause } from './pause/manifest.ts'
 import { manifest as processes } from './processes/manifest.ts'
@@ -44,6 +47,7 @@ export const manifests: readonly ExtensionManifest[] = [
   channels,
   claude,
   codex,
+  codewhale,
   computer,
   conductorClaude,
   conductorCodex,
@@ -56,11 +60,13 @@ export const manifests: readonly ExtensionManifest[] = [
   forAgents,
   framePads,
   hands,
+  hermes,
   issues,
   boards,
   keybindingsScreen,
   perfScreen,
   note,
+  openclaw,
   panelPadManager,
   pause,
   processes,

@@ -21,7 +21,7 @@ export const channelIdOfPane = (paneId: string): string => paneId.slice(CHANNEL_
 export const CMD = {
   open: 'channels.open',
   create: 'channels.create',
-  createBroadcast: 'channels.createBroadcast',
+  createBroadcast: 'channels.create-broadcast',
   join: 'channels.join',
   remove: 'channels.remove',
   mute: 'channels.mute',

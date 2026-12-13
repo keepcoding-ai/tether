@@ -148,7 +148,7 @@ test('the target box: chips of desks, states and packs; pages filter by them', (
 
 test('create: "Criar broadcast…" in Canais, the name with the ! and the rules of the room', () => {
   const cmd = manifest.contributes!.commands!.find(c => c.command === CMD.createBroadcast)!
-  assert.equal(CMD.createBroadcast, 'channels.createBroadcast')
+  assert.equal(CMD.createBroadcast, 'channels.create-broadcast')
   assert.equal(cmd.title, 'Criar broadcast…')
   assert.equal(cmd.category, 'Canais')
   assert.deepEqual(broadcastCreateRow('!todos'), { value: 'todos', label: 'Criar !todos', icon: 'plus', detail: 'um dono fala; cada mensagem escolhe quem atinge' })

@@ -116,7 +116,7 @@ test('broadcast: create, a seal target, poll → marked option → next target, 
 
     // ---- 1. create ----
     console.log('step 1')
-    await page.evaluate(() => window.__tether.ext.channels.run('channels.createBroadcast'))
+    await page.evaluate(() => window.__tether.ext.channels.run('channels.create-broadcast'))
     await picker.waitFor()
     assert.match(await picker.innerText(), /Criar broadcast/)
     assert.match(await picker.innerText(), /ninguém fala com ninguém/, 'the room\'s rules under the field')

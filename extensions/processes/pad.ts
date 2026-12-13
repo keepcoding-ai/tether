@@ -25,7 +25,9 @@ import type { ProcAuthor, ProcState } from '../../src/daemon/procs.ts'
 import type { ProcProblem } from '../../src/daemon/proc-problems.ts'
 import { asksYou, contextLine, groupLine, isOpenProblem, problemBadge, problemCrumb, problemRequests, PROBLEM_REQUEST_KINDS } from './pad-problems.ts'
 import { button, type CardParts, el } from './card-parts.ts'
-import { PAD_ID } from './manifest.ts'
+import { PAD_ID, REQUEST_HOME } from './manifest.ts'
+import { isRecipeId, RECIPE_ACTIONS, recipeProcOf, recipeRecord, recipeRowId, RECIPES, RECIPES_LABEL, recipesSummary, type RecipeRowState, startRecipe, START_RECIPE } from './pad-recipes.ts'
+import type { ContributedProcRecipe } from '../../app/renderer/proc-recipes.ts'
 import { ALL_BAR_ACTIONS, type BarId } from './pad-row-actions.ts'
 import { processManage } from './pad-row.ts'
 import {
@@ -100,6 +102,11 @@ export class ProcessPads {
   /** The detail's timeline opens with it once (the "⋯"'s "Histórico"). */
   timelineNext = false
   private readonly onTouch: (name: string) => void
+  /** The "Receitas" rows: the contributed recipes by row id, their records, and the person's act on each. */
+  private readonly recipes = new Map<string, { c: ContributedProcRecipe; rec: ResourceRecord }>()
+  private readonly recipeRows = new Map<string, RecipeRowState>()
+  /** The tether's home, asked of the daemon half once (a recipe's `${home}`). */
+  private home: Promise<string> | undefined
 
   constructor(ui: TetherUi, parts: CardParts, acts: PadActs, onTouch: (name: string) => void) {
     this.ui = ui
@@ -133,7 +140,9 @@ export class ProcessPads {
 
   register(): IDisposable[] {
     this.reload()
+    this.applyRecipes()
     return [
+      this.ui.procs.onDidChangeRecipes(() => this.applyRecipes()),
       this.ui.pads.register({ id: PAD_ID, create: host => new Pad(host, this) }),
       this.ui.procs.onDidChange(e => { if (e.problems) this.applyProblems(); else if (e.names) this.apply(e.names); else this.reload() }),
       this.ui.agents.onDidChange(pane => this.agentChanged(pane.slotId)),
@@ -197,7 +206,10 @@ export class ProcessPads {
     return r.t === 'error' ? r.message : undefined
   }
 
-  groupSummary(owner: string): string { return groupLine(this.ownerLive.get(owner) ?? 0, this.ownerMB.get(owner) ?? 0, this.groupShare(owner)) }
+  groupSummary(owner: string): string {
+    if (owner === RECIPES) return recipesSummary(this.recipes.size)
+    return groupLine(this.ownerLive.get(owner) ?? 0, this.ownerMB.get(owner) ?? 0, this.groupShare(owner))
+  }
   /** How many processes of a group ended (are closed). */
   groupEnded(owner: string): number { return this.ownerEnded.get(owner) ?? 0 }
   /** A group's share of the memory the running processes use (its bar), 0..1. */
@@ -207,6 +219,7 @@ export class ProcessPads {
     if (owner === ATTENTION) return ATTENTION_LABEL
     if (owner === YOU) return YOU_LABEL
     if (owner === NOBODY) return NOBODY_LABEL
+    if (owner === RECIPES) return RECIPES_LABEL
     const slot = this.ownerSlots.get(owner)
     return slot && this.ui.agents.get(slot) ? this.ui.agents.nameOf(slot) : owner
   }
@@ -324,9 +337,59 @@ export class ProcessPads {
     }, RESERVE_DELAY_MS)
   }
 
+  // ---- the recipes ("Receitas") ----
+
+  recipeRecords(): ResourceRecord[] { return [...this.recipes.values()].map(x => x.rec) }
+
+  /** The contributed recipes changed (an extension on or off): their rows follow; nothing starts. */
+  private applyRecipes(): void {
+    const now = new Map(this.ui.procs.recipes().map(c => [recipeRowId(c), c]))
+    for (const id of [...this.recipes.keys()]) {
+      if (now.has(id)) continue
+      this.recipes.delete(id)
+      this.recipeRows.delete(id)
+      for (const v of this.views) v.mold.remove(id)
+    }
+    for (const [id, c] of now) this.recipeChanged(id, c)
+    for (const v of this.views) v.mold.refreshGroup(RECIPES)
+  }
+
+  private recipeChanged(id: string, c = this.recipes.get(id)?.c): void {
+    if (!c) return
+    const rec = recipeRecord(c, this.recipeRows.get(id))
+    this.recipes.set(id, { c, rec })
+    for (const v of this.views) v.mold.upsert(rec)
+  }
+
+  private homeOf(): Promise<string> {
+    const asked = this.home ??= this.ui.daemon.request<string>(REQUEST_HOME).then(h => {
+      if (typeof h !== 'string' || !h) throw new Error('resposta vazia')
+      return h
+    })
+    asked.catch(() => { if (this.home === asked) this.home = undefined })
+    return asked
+  }
+
+  /** "Ligar": the process is created and started now, with the recipe's lease; a refusal stays on the row until the next try. */
+  async startRecipe(id: string): Promise<void> {
+    const c = this.recipes.get(id)?.c
+    if (!c || this.recipeRows.get(id)?.busy) return
+    this.recipeRows.set(id, { busy: true })
+    this.recipeChanged(id)
+    const r = await startRecipe(c, {
+      home: () => this.homeOf(),
+      ports: async () => { const p = await this.ui.procs.ports(); return p.t === 'error' ? { error: p.message ?? 'Não deu para ler as portas.' } : { rows: p.ports ?? [] } },
+      create: async (name, recipe, lease) => { const p = await this.ui.procs.create(name, recipe, { lease }); return p.t === 'error' ? { error: p.message ?? 'O tether recusou.' } : {} },
+    })
+    if (!this.recipes.has(id)) return
+    this.recipeRows.set(id, r.ok ? {} : { error: r.error })
+    this.recipeChanged(id)
+    if (r.ok) for (const v of this.views) v.mold.reveal(recipeProcOf(id))
+  }
+
   // ---- the views ----
 
-  add(p: Pad): void { this.views.add(p); p.mold.setRecords(this.allRecords()); this.pushCounts(); if (this.requests.length) p.mold.setRequests(this.requests) }
+  add(p: Pad): void { this.views.add(p); p.mold.setRecords([...this.allRecords(), ...this.recipeRecords()]); this.pushCounts(); if (this.requests.length) p.mold.setRequests(this.requests) }
   remove(p: Pad): void { this.views.delete(p); this.syncClocks() }
 
   /** The machine's memory, only while a pad shows. */
@@ -393,7 +456,8 @@ export class Pad implements PadView {
     this.portsView.append(bar, this.portsBody)
     this.portsView.addEventListener('scroll', () => { this.portsScroll = this.portsView.scrollTop }, { passive: true })
     this.rowPins = createRowPins('processes', 'Processos: linha', () => this.mold.restyleRows())
-    this.rowPins.note(ALL_BAR_ACTIONS)
+    this.rowPins.note([...ALL_BAR_ACTIONS, ...RECIPE_ACTIONS])
+    const manage = processManage({ act: (n, id: BarId) => { pads.act(n, id) }, more: (n, opener, more) => { pads.moreMenu(n, opener, more) } })
     this.mold = createResourcePad({
       adapter: pads.adapter, ownerLabel: o => pads.ownerLabel(o), ownerMark: ownerMarkOf(o => pads.ownerIdentity(o)), words: PROC_WORDS, sorts: PROC_SORTS, className: 'pr-rpad',
       // An old board's sort ('memory') is the mold's 'size'.
@@ -401,9 +465,19 @@ export class Pad implements PadView {
       overscan: 6, personOwner: YOU, emptyText: EMPTY_TEXT, emptyOpenText: EMPTY_OPEN_TEXT,
       onStateChange: () => host.persist(),
       manage: {
-        ...processManage({ act: (n, id: BarId) => { pads.act(n, id) }, more: (n, opener, more) => { pads.moreMenu(n, opener, more) } }),
+        ...manage,
+        // A recipe row ("Receitas") has one action, ▶ Ligar; every other row is a process.
+        actions: r => (isRecipeId(r.id) ? RECIPE_ACTIONS : manage.actions?.(r) ?? []),
+        onAction: (r, id, b) => { if (!isRecipeId(r.id)) manage.onAction?.(r, id, b); else if (id === START_RECIPE.id) void pads.startRecipe(r.id) },
+        onMore: (r, opener, more) => {
+          if (!isRecipeId(r.id)) { manage.onMore?.(r, opener, more); return }
+          const at = opener.getBoundingClientRect()
+          pads.ui.menus.context(at.left, at.bottom, [{ id: 'processes.recipe-start', icon: START_RECIPE.icon, label: START_RECIPE.tip, run: () => { void pads.startRecipe(r.id) } }], opener, { menu: 'row', label: 'Processos: linha', strip: false, preset: true })
+        },
         pinned: () => this.rowPins.pinned(),
       },
+      // Looking never acts: a click on a recipe row opens nothing and starts nothing (only its ▶ Ligar does).
+      onActivate: r => isRecipeId(r.id),
       onMenuChange: () => host.menuChanged(),
       onGroupActivate: (owner, target) => {
         // "N encerrados ›" opens Fechados (not filtered by owner: the closed view lists every owner, newest first).
@@ -431,6 +505,8 @@ export class Pad implements PadView {
           const text = n > 0 ? `${n} ${n === 1 ? 'encerrado' : 'encerrados'} ›` : ''
           if (link.textContent !== text) link.textContent = text
           if (link.hidden !== (n <= 0)) link.hidden = n <= 0
+          const more = box.lastElementChild as HTMLElement
+          if (more.hidden !== (g.owner === RECIPES)) more.hidden = g.owner === RECIPES
           const slot = pads.ownerPane(g.owner)
           const row = box.parentElement
           row?.classList.toggle('is-agent', !!slot)
