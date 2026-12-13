@@ -19,7 +19,7 @@ import { identityOf } from '../../app/renderer/agent-identity.ts'
 import { el } from './renderer/dom.ts'
 import { EffortPaneShell, type EffortPane } from './renderer/effort-pane.ts'
 import { effortPaneId, effortParams, gestureOf, paneTitle, peekSize, type PeekSize } from './renderer/effort-rules.ts'
-import { effortTab, workbenchTab } from './renderer/tabs.ts'
+import { effortTab, effortTabMenu, workbenchTab } from './renderer/tabs.ts'
 import type { EffortHost, OpenHow, WorkbenchHost } from './renderer/host.ts'
 import { WorkbenchPane } from './renderer/workbench-pane.ts'
 import { defaultState, stateParams } from './renderer/workbench-rules.ts'
@@ -230,10 +230,10 @@ export function activate(ui: TetherUi): Disposable[] {
       tabMenu: (id, x, y) => {
         const effort = [...effortPanes].find(p => effortPaneId(p.effortId) === id)?.effortId
         if (!effort) return
-        ui.menus.context(x, y, [{
-          id: 'efforts.copy-path', icon: 'copy', label: 'Copiar caminho',
-          run: () => { void client.request<{ path: string }>('path', { effort }).then(r => { ui.shell.writeClipboard(r.path) }).catch(() => {}) },
-        }])
+        ui.menus.context(x, y, effortTabMenu({
+          copyPath: () => { void client.request<{ path: string }>('path', { effort }).then(r => { ui.shell.writeClipboard(r.path) }).catch(() => {}) },
+          move: () => ui.panes.move(id),
+        }))
       },
     }),
   ]
