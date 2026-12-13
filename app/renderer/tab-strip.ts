@@ -244,9 +244,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
       openMenu: (x, y, opener, rows) => {
         const id = this.activeId()
         if (!id) return
-        // The board's two rows lead the whole menu (the same acts as the pins); then the "+" that left a pad's bar.
-        const lead: ContextMenuRow[] = rows ? [] : [...this.boardRows(), ...this.viewRows()]
-        if (!rows && this.plusOut) lead.push({ id: ADD_TAB_ID, icon: 'plus', label: ADD_TAB_LABEL, hint: shortcutHint('pane.new-tab'), run: () => this.host.addTab(id) })
+        const lead = rows ? [] : this.leadRows(id)
         // The menu lists the pane's whole menu, the bar its own rows: the menu's preset is the bar's (nothing lit that is not drawn).
         this.host.paneMenu(id, x, y, opener, rows, lead.length ? lead : undefined, this.bar.preset())
       },
@@ -299,7 +297,16 @@ export class TabStripActions implements IHeaderActionsRenderer {
     if (!id) return own
     // A pad's bar: the pad's own group after the pane's rows, pinned by the app (the row's `pin`); it says which pad this is.
     const group = this.host.pad?.group()
-    return [...own, 'sep', ...withoutRows(this.host.paneEntries(id), new Set([PREVIEW_SIDE_ID, DETAILS_ID, PEEK_HEADER_ID])), ...(group ? ['sep' as const, group] : [])]
+    // The rows that lead the "⋯" are rows of the bar too: what the "⋯" lists it can pin, and the bar draws every pin it offers.
+    const lead = this.leadRows(id)
+    return [...own, 'sep', ...(lead.length ? [...lead, 'sep' as const] : []), ...withoutRows(this.host.paneEntries(id), new Set([PREVIEW_SIDE_ID, DETAILS_ID, PEEK_HEADER_ID])), ...(group ? ['sep' as const, group] : [])]
+  }
+
+  /** The rows that lead the whole "⋯": the board's two (the same acts as its fixed buttons), the group's view, then the "+" that left a pad's bar. */
+  private leadRows(id: string): ContextMenuRow[] {
+    const lead: ContextMenuRow[] = [...this.boardRows(), ...this.viewRows()]
+    if (this.plusOut) lead.push({ id: ADD_TAB_ID, icon: 'plus', label: ADD_TAB_LABEL, hint: shortcutHint('pane.new-tab'), run: () => this.host.addTab(id) })
+    return lead
   }
 
   init(params: IGroupHeaderProps): void {
@@ -311,7 +318,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
       this.paintBoard()
     }
     // A pad takes the view too (an accordion), but not the board's pins: it neither collapses nor maximizes.
-    if (this.host.board || this.host.pad?.view) this.disposers.push(onGroupViewChange(groupElement(params.group)!, () => this.measure()))
+    if (this.host.board || this.host.pad?.view) this.disposers.push(onGroupViewChange(groupElement(params.group)!, () => { this.bar.changed(); this.measure() }))
     const g = params.api
     const active = (): void => {
       const p = this.group?.activePanel
@@ -398,6 +405,8 @@ export class TabStripActions implements IHeaderActionsRenderer {
     const key = `${v.collapsed}|${v.maximized}`
     if (key === this.boardKey) return
     this.boardKey = key
+    // The board's rows lead the "⋯", and a pin of one draws them as they are now (icon and label): the bar is stale.
+    this.bar.changed()
     const colLabel = v.collapsed ? BOARD_EXPAND_LABEL : BOARD_COLLAPSE_LABEL
     col.replaceChildren(icon(v.collapsed ? 'caret-down' : 'caret-up'))
     col.title = colLabel; col.setAttribute('aria-label', colLabel)
@@ -509,7 +518,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
       vis = plan.visible
       apply(vis, plan.activeShrinks ? vis[0] : undefined)
       if (this.add.hidden === plan.plus) this.add.hidden = !plan.plus
-      this.plusOut = !plan.plus
+      if (this.plusOut === plan.plus) { this.plusOut = !plan.plus; queueMicrotask(() => this.bar.changed()) }
       // The "+N" shows for the first time: this pass counted a guess of its width; the next one reads it.
       if (guessed && !this.more.hidden) this.schedule()
     } else if (this.host.board && boardViewOf(groupElement(this.group)).collapsed) {
