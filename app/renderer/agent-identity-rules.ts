@@ -5,6 +5,8 @@
 import { hueOf } from './agent-hue.ts'
 import { engineOf } from './agent-ui.ts'
 import type { PaneEmblem } from './ext-api.ts'
+import { slotTitle } from '../shared/agent-info.ts'
+import type { SlotState } from '../../src/daemon/protocol.ts'
 
 /**
  * What a list knows about the agent it draws. `seed` is the slot id; `emblem` is `panes.personEmblem`; `hue`, when given,
@@ -40,6 +42,15 @@ export function identityOf(input: IdentityInput): Identity {
     ? { type: 'emblem', emblem: input.emblem }
     : { type: 'letter', letter: letterOf(input.name), hue: input.hue ?? hueOf(input.seed) }
   return { kind: input.kind, engine: engineOf(input.kind), mark, name: input.name }
+}
+
+/**
+ * The identity of a menu row about an agent ("Ir para ‹agente›"): drawn from the slot's own name, the one the row's label says,
+ * whether or not the agent has a tab. An agent with no tab has no tab title to read, and the slot id is no name: its first
+ * character would be drawn as the initial.
+ */
+export function menuRowIdentity(slot: Pick<SlotState, 'slotId' | 'kind' | 'name' | 'title' | 'cwd'>, emblem?: PaneEmblem): Identity {
+  return identityOf({ kind: slot.kind, name: slotTitle(slot), seed: slot.slotId, emblem })
 }
 
 /** The pair read aloud: engine, emblem when there is one, then the name ("Claude, emblema Revisor: conferente"). */

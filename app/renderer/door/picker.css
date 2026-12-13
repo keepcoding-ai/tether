@@ -69,6 +69,11 @@ dialog.picker .pk-tag[aria-pressed="true"] { border-color: var(--accent); backgr
 .pk-state.suspended { color: var(--warn); }
 .pk-state .ph { width: 14px; height: 14px; }
 .pk-item.asleep { opacity: .6; }
+/* The row's own menu (PickSpec.rowMenu): a quiet "⋯" at the right end, brighter on the row under the cursor or the pointer. */
+.pk-more { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--fg-dim); cursor: pointer; opacity: .55; }
+.pk-item:hover .pk-more, .pk-item.selected .pk-more, .pk-more[aria-expanded="true"] { opacity: 1; }
+.pk-more:hover { background: var(--bg-hover); color: var(--fg); }
+.pk-more .ph { width: 15px; height: 15px; }
 .pk-slot { flex: none; width: 16px; height: 16px; margin-left: auto; }
 .pk-item.featured .pk-label { font-weight: 600; }
 .pk-sep { height: 1px; margin: 4px 4px; padding: 0; background: var(--border); cursor: default; }

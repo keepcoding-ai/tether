@@ -704,6 +704,7 @@ class DaemonImpl implements Daemon {
         return this.stateOf(slot)
       },
       stop: (slotId) => this.stopById(slotId),
+      sleep: (slotId, want) => this.stopById(slotId, want === 'asleep' ? 'hibernate' : 'suspend'),
       restart: (slotId) => this.restartById(slotId),
       forget: (slotId) => this.forgetById(slotId),
       rename: (slotId, name) => this.renameById(slotId, name),

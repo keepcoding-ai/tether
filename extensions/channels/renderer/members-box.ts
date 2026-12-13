@@ -5,6 +5,7 @@ import type { PickItem, PickPageQuery, PickTag } from '../../../app/renderer/ext
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { MEMBER_STATE_TAGS, matchesQuery, type MemberStateTag } from '../daemon/members-page.ts'
 import { compareNamed } from './names.ts'
+import { JOIN_GROUP, JOIN_MARK } from './texts.ts'
 import type { EmblemReader } from './view-model.ts'
 import type { PaneState } from '../../../app/shared/pane-state.ts'
 
@@ -50,15 +51,29 @@ export function chipsOf(tags: readonly string[]): { desks: string[]; states: Mem
   }
 }
 
-/** The arguments of a page of the daemon's `members` request for what the box asks (the text, the chips, the cursor). */
-export function membersArgs(channel: string, q: PickPageQuery, limit = BOX_PAGE): Record<string, unknown> {
+/**
+ * The arguments of a page of the daemon's `members` request for what the box asks (the text, the chips, the cursor). `last`: the
+ * members with no desk, which the daemon orders after the others so their group ("Sem mesa") is one run across the pages.
+ */
+export function membersArgs(channel: string, q: PickPageQuery, limit = BOX_PAGE, last: readonly string[] = []): Record<string, unknown> {
   const c = chipsOf(q.tags)
   const query = q.query.trim()
   return {
     channel, limit,
     ...(q.cursor !== undefined ? { cursor: q.cursor } : {}), ...(query !== '' ? { query } : {}),
     ...(c.desks.length > 0 ? { desks: c.desks } : {}), ...(c.states.length > 0 ? { states: c.states } : {}),
+    ...(last.length > 0 ? { last } : {}),
   }
+}
+
+/**
+ * A row of an agent with no desk (a live session no pane shows): under the heading "Sem mesa", the mark "sem mesa" first in its
+ * detail. Rows of agents with a place are left as they are (no heading), so the box keeps its order and its rows.
+ */
+export function noDeskRow<T>(item: PickItem<T>, noDesk: boolean): PickItem<T> {
+  if (!noDesk) return item
+  const detail = item.detail ? `${JOIN_MARK.noDesk} · ${item.detail}` : JOIN_MARK.noDesk
+  return { ...item, group: JOIN_GROUP.noDesk, detail }
 }
 
 /** The state chip a pane state answers to (an ended process answers none, as in the daemon). */
@@ -68,7 +83,7 @@ export function stateTagOfPane(state: PaneState | undefined, ended: boolean): Me
 }
 
 /** An agent of the tether as the box's local pages know it. */
-export interface BoxAgent { id: string; name: string; kind: string; desk?: string; state?: PaneState; ended?: boolean }
+export interface BoxAgent { id: string; name: string; kind: string; desk?: string; state?: PaneState; ended?: boolean; /** A live session no pane shows ("Sem mesa"). */ noDesk?: boolean }
 
 /**
  * A page of every agent (the box with the pack off): the same filters and order as the daemon's members, from the app's own list.
@@ -80,7 +95,8 @@ export function agentsPage(agents: readonly BoxAgent[], q: PickPageQuery, limit 
   const kept = agents.filter(a => matchesQuery(a, query === '' ? undefined : query)
     && (c.desks.length === 0 || (a.desk !== undefined && c.desks.includes(a.desk)))
     && (c.states.length === 0 || ((t => t !== undefined && c.states.includes(t))(stateTagOfPane(a.state, a.ended === true)))))
-  const sorted = [...kept].sort(compareNamed)
+  // The agents with no desk go last (their group, "Sem mesa", is one run); by name inside each part.
+  const sorted = [...kept].sort((a, b) => Number(a.noDesk === true) - Number(b.noDesk === true) || compareNamed(a, b))
   const at = q.cursor !== undefined ? Math.max(0, Number.parseInt(q.cursor, 10) || 0) : 0
   const items = sorted.slice(at, at + limit)
   return { items, ...(at + limit < sorted.length ? { next: String(at + limit) } : {}) }
@@ -89,9 +105,9 @@ export function agentsPage(agents: readonly BoxAgent[], q: PickPageQuery, limit 
 /** An agent of the box with the pack off: its identity and state, and "no canal" for who is in already (the row starts marked). */
 export function agentBoxItem(a: BoxAgent, inside: boolean, emblemOf?: EmblemReader): PickItem<string> {
   const emblem = emblemOf?.(a.id)
-  return {
+  return noDeskRow({
     value: a.id, label: `${a.name} · ${a.kind}`, engine: a.kind, letter: a.name.charAt(0).toUpperCase() || '?', hue: hueOf(a.id),
     ...(a.state && !a.ended ? { state: a.state } : {}), ...(inside ? { detail: 'no canal' } : a.ended ? { detail: 'parado' } : {}),
     ...(emblem ? { emblem } : {}),
-  }
+  }, a.noDesk === true)
 }

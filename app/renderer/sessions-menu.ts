@@ -183,6 +183,9 @@ export function createSessionsMenu(host: SessionsMenuHost): SessionsMenu {
   function sessionRow(r: SessionRow, group: RowGroup): HTMLElement {
     const row = el('div', `sx-row ${group} ${r.state}`)
     row.dataset.slot = r.slotId
+    // The group names the session, so the buttons that repeat on every row ("Espiar", "Abrir", "Encerrar") are read with the one they act on.
+    row.setAttribute('role', 'group')
+    row.setAttribute('aria-label', r.name)
     const led = el('span', 'led')
     const kindName = r.slot.kind ?? 'shell'
     const kind = el('span', `kind ${kindName}`); kind.append(icon(KIND_ICON[kindName] ?? 'terminal-window'))

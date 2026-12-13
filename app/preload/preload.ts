@@ -80,7 +80,7 @@ const api: TetherApi = {
   closeWindow: () => ipcRenderer.send('window:close'),
   inspectFile: path => ipcRenderer.invoke('file:inspect', path),
   openFileExternal: path => ipcRenderer.invoke('file:open-external', path),
-  resolveTerminalLink: (cwd, candidates) => ipcRenderer.invoke('terminallinks:resolve', cwd, candidates),
+  resolveTerminalLink: (cwd, candidates, opts) => ipcRenderer.invoke('terminallinks:resolve', cwd, candidates, opts),
   keybindingsRead: () => ipcRenderer.invoke('keybindings:read'),
   onKeybindingsChanged: listener => on<KeybindingsFileState>('tether:keybindings-changed', listener),
   // The bus names every channel through extChannel: an extension reaches only `ext:<its id>:…`, never a core channel.

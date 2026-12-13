@@ -6,7 +6,8 @@
 //             are the tree's and the editor does not draw them twice. A line over MAX_LINE is not scanned (a minified file).
 //   gestures  link-gesture-rules.ts decides (Ctrl+click opens, with Alt peeks, with Shift views, the middle button opens outside,
 //             the right button is the menu; without Ctrl the click is the text's), link-open.ts opens, link-menu.ts shows the menu.
-// A wikilink `[[name]]` names `<folder of the note>/name.md` and does nothing when that file is not there.
+// A path is read against the folder of the note first, then against the root of the repository the note is in (the way the project's
+// indexes write them: `mind/effort/…`). A wikilink `[[name]]` names `<folder of the note>/name.md` (or the same from the root) and does nothing when that file is not there.
 import { channelRefs } from './channel-links.ts'
 import { paneAreaOf } from './link-element.ts'
 import { type LinkAct, type LinkGestureEvent, hasOutside, linkEventPlan, linkGestureTip } from './link-gesture-rules.ts'
@@ -154,7 +155,7 @@ export async function resolveMarkdownLink(target: MdLinkTarget, notePath: string
   const baseDir = noteDirOf(notePath)
   const candidate = target.kind === 'wikilink' ? wikilinkFile(target.value) : pathCandidate(target.value)
   if (candidate === undefined) return undefined
-  const hit = await window.tether.resolveTerminalLink(baseDir, [candidate]).catch(() => null)
+  const hit = await window.tether.resolveTerminalLink(baseDir, [candidate], { gitRoot: true }).catch(() => null)
   if (!hit || (target.kind === 'wikilink' && hit.isDirectory)) return undefined
   return target.kind === 'path' ? fileTarget(hit, candidate) : { kind: 'file', path: hit.path, isDirectory: hit.isDirectory }
 }
@@ -174,7 +175,7 @@ export async function openMarkdownLink(target: MdLinkTarget, notePath: string, a
 /** The app's links for one note's editor: the `links` option of createMarkdownEditor. `path` and `host` are read at each use (the note may be renamed or moved). */
 export function noteMdLinks(note: { path(): string; host(): Element | undefined; id?(): string | undefined }): MdLinks {
   const os: LinkOs = /Windows/.test(navigator.userAgent) ? 'windows' : 'posix'
-  const resolve = cachedResolver((baseDir, written) => window.tether.resolveTerminalLink(baseDir, [written]).catch(() => null))
+  const resolve = cachedResolver((baseDir, written) => window.tether.resolveTerminalLink(baseDir, [written], { gitRoot: true }).catch(() => null))
   return {
     find: (text, cancelled) => findNoteLinks(text, { baseDir: noteDirOf(note.path()), os, channels: channelRefs(), resolve }, cancelled),
     gesture(link, ev) {

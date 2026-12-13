@@ -123,7 +123,7 @@ import { resolveExtensions, type ExtensionChoices } from '../shared/ext-state.ts
 import { registerAgentUi } from './agent-ui.ts'
 import { registerProfileOption } from './profile-options.ts'
 import { ProcsStore } from './procs-store.ts'
-import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ChooserPlace, ChooserSource, ChooserSourceScope, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
+import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ChooserPlace, ChooserSource, ChooserSourceScope, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, ContextMenuSurface, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
 import { DESK_PLACE_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries } from './manager-menu-rules.ts'
 import { DisabledPane, disabledTab, type DisabledPaneHost } from './disabled-pane.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
@@ -170,7 +170,8 @@ import { IDENTITY_ICONS, IDENTITY_IDS, IDENTITY_LABELS, identityKinds, withIdent
 import { chosenHueOf, emblemIdOf, emblemParam, planEmblemMigration } from './slot-identity-rules.ts'
 import { agentRowOf, identityOf, markOf, rowSeals, slotRowInput } from './agent-identity.ts'
 import { badgeOf, tabListRowOf } from './agent-row-rules.ts'
-import { letterOf } from './agent-identity-rules.ts'
+import { letterOf, menuRowIdentity } from './agent-identity-rules.ts'
+import { menuRowName } from './menu-row-name.ts'
 import { extensionRows } from './extensions-list.ts'
 import { agentPaneChanges, agentPaneOf, loosePaneOf, rondaAnswerOf, rondaSetRequest, type AgentPane } from './agent-panes.ts'
 import { AgentNamesView } from './agent-names.ts'
@@ -4668,9 +4669,9 @@ let menuOpener: HTMLElement | undefined
 let menuCapture: MenuEntry[] | undefined
 
 /** A menu row of a terminal pane: after the engine's icon, the emblem the tab wears or the agent's letter (agent-identity.ts). */
-function leadOf(panelId: string, name: string): { lead?: HTMLElement } {
+function leadOf(panelId: string): { lead?: HTMLElement } {
   const s = slots.get(panelId)
-  return s ? { lead: markOf(identityOf({ kind: s.kind, name, seed: panelId, emblem: emblemOfPanel(panelId) })) } : {}
+  return s ? { lead: markOf(menuRowIdentity(s, emblemOfPanel(panelId))) } : {}
 }
 
 /**
@@ -4843,7 +4844,8 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
       li.classList.add('sub'); li.setAttribute('aria-haspopup', 'menu'); li.setAttribute('aria-expanded', 'false')
       if (item.disabled || !kids.some(c => c !== SEP && !('heading' in c))) li.setAttribute('aria-disabled', 'true')
       if (item.tip) li.title = item.tip
-      const ul = document.createElement('ul'); ul.className = 'submenu'; ul.setAttribute('role', 'menu'); ul.hidden = true
+      li.setAttribute('aria-label', menuRowName(item))
+      const ul = document.createElement('ul'); ul.className = 'submenu'; ul.setAttribute('role', 'menu'); ul.setAttribute('aria-label', item.label); ul.hidden = true
       // Rows with a control (menu-control.ts) need more width than plain rows: the class says so (no :has() over the submenu).
       if (kids.some(c => c !== SEP && !('heading' in c) && c.control)) ul.classList.add('with-ctl')
       ul.append(...kids.map(c => rowOf(c, true)))
@@ -4883,6 +4885,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     // A row that says so (`disabled: false` too) states it: the ≡ menu's rows read aria-disabled either way.
     if (item.disabled !== undefined) li.setAttribute('aria-disabled', String(item.disabled))
     if (item.tip) li.title = item.tip
+    li.setAttribute('aria-label', menuRowName(item))
     if (item.inert) li.classList.add('inert')
     li.append(...rowIcon(item.icon), ...(item.lead ? [item.lead] : []), document.createTextNode(item.label))
     if (item.checked) li.append(icon('check', 'ctx-check'))
@@ -5224,7 +5227,7 @@ function fromExtMenu(rows: readonly ContextMenuRow[], ext?: string): MenuEntry[]
     const { children, hint, agent, ...item } = e
     const trail = hint ? Object.assign(document.createElement('kbd'), { textContent: hint }) : undefined
     // A row drawn by a character (glyph) shows it between its icon (none) and its label; the pin draws it as its icon.
-    const lead = agent !== undefined ? leadOf(agent, findPanel(agent)?.api.title ?? agent) : item.glyph ? { lead: glyphMark(item.glyph, 'ctx-glyph') } : {}
+    const lead = agent !== undefined ? leadOf(agent) : item.glyph ? { lead: glyphMark(item.glyph, 'ctx-glyph') } : {}
     return { ...item, icon: item.icon as IconName, ...(trail ? { trail } : {}), ...lead, ...(Array.isArray(children) ? { children: fromExtMenu(children) } : {}) }
   })
 }
@@ -7525,6 +7528,12 @@ function activateRendererExtensions(): void {
     const ownSystemDesk = (deskId: string): void => {
       if (!manifest.contributes?.systemDesks?.some(d => d.id === deskId)) throw new Error(`mesa de sistema não declarada no manifesto de ${id}: ${deskId}`)
     }
+    /** This extension's floating menu (`menus.context`, and a row's menu in its boxes). */
+    const extContextMenu = (x: number, y: number, entries: readonly ContextMenuRow[], opener?: HTMLElement, menu?: ContextMenuSurface): void => {
+      showContextMenu(x, y, fromExtMenu(entries, manifest.id), opener, undefined, menu
+        ? { id: `ext:${manifest.id}:${menu.menu}`, label: menu.label ?? `${manifest.displayName}: menu`, ...(menu.strip === false ? { strip: false } : {}), ...(menu.preset ? { preset: true } : {}) }
+        : { id: `ext:${manifest.id}:context`, label: `${manifest.displayName}: menu` })
+    }
     return {
       id,
       brand: BRAND,
@@ -7634,10 +7643,11 @@ function activateRendererExtensions(): void {
         slot: spec => createSlotOn(spec),
         item: spec => createItemOn(spec),
       },
+      // A row's menu in a box (`PickSpec.rowMenu`) is this extension's context menu, opened inside the box.
       pick: {
-        list: spec => door.pickList(spec),
-        steps: (first, second) => door.pickSteps(first, second),
-        many: spec => door.pickMany(spec),
+        list: spec => door.pickList(spec, extContextMenu),
+        steps: (first, second) => door.pickSteps(first, second, extContextMenu),
+        many: spec => door.pickMany(spec, extContextMenu),
       },
       objects: door.objectsFor(id),
       daemon: door.daemonFor(id),
@@ -7717,9 +7727,7 @@ function activateRendererExtensions(): void {
       },
       menus: {
         app: (item: RegistryMenuItem<CommandContext>) => add(menuRegistry.appendMenuItem(MenuId.App, item as RegistryMenuItem)),
-        context: (x, y, entries: readonly ContextMenuRow[], opener, menu) => showContextMenu(x, y, fromExtMenu(entries, manifest.id), opener, undefined, menu
-          ? { id: `ext:${manifest.id}:${menu.menu}`, label: menu.label ?? `${manifest.displayName}: menu`, ...(menu.strip === false ? { strip: false } : {}), ...(menu.preset ? { preset: true } : {}) }
-          : { id: `ext:${manifest.id}:context`, label: `${manifest.displayName}: menu` }),
+        context: extContextMenu,
       },
       links: {
         follow: (target, origin) => openLink(target, origin),

@@ -15,6 +15,7 @@ import { failOf, type VerbDeps } from '../../extensions/channels/daemon/verbs/co
 import { renamedTimeline } from '../../extensions/channels/renderer/view-model.ts'
 import { USER, type Line } from '../../extensions/channels/rules.ts'
 import { removeHome, tempHome } from './daemon.basics.ts'
+import { idleIo } from './channels.idle-io.ts'
 
 interface FakeSlot { slotId: string; kind: string; status: string; name?: string; title?: string; cwd: string }
 
@@ -35,7 +36,9 @@ describe('channels: a member follows its tab', () => {
     SLOTS[id] = { ...SLOTS[id]!, ...patch }
     slotListener!({ kind: 'changed', slot: SLOTS[id] as unknown as SlotState })
   }
-  const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 30))
+  // Waits on the io (nothing in flight, the chains run out), never on a delay: a loaded machine does not make it flaky.
+  const idle = idleIo()
+  const settle = (): Promise<void> => idle.idle()
   const index = (): any => JSON.parse(readFileSync(join(home, 'channels', 'index.json'), 'utf8'))
   const onDisk = (id: string): Line[] => readdirSync(join(home, 'channels', id)).filter((f) => f.endsWith('.jsonl'))
     .flatMap((f) => readFileSync(join(home, 'channels', id, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Line))
@@ -56,7 +59,7 @@ describe('channels: a member follows its tab', () => {
       events: { emit: (name: string, payload: unknown) => { if (name !== 'read') events.push({ name, payload: JSON.parse(JSON.stringify(payload)) }) } },
       settings: { get: () => undefined }, log: () => {},
       verbs: { register: () => none, instructions: () => none },
-      io: fsIo, home,
+      io: idle.io, home,
       onStarted: (l: () => void) => { setImmediate(l); return none },
       onSlot: (l: (ev: { kind: string; slot: SlotState }) => void) => { slotListener = l; return none },
     } as unknown as ChannelsApi & VerbDeps['api'] & Parameters<typeof wireChannels>[0]
