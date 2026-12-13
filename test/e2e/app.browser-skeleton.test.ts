@@ -61,14 +61,16 @@ test('browser skeleton: pill, empty desk and the pad Browser with its empty stat
     // The pill "Browser" beside the Drawer's, not in the queue.
     const allPills = await page.evaluate(() => [...document.querySelectorAll('#desk-switch .seg.sys')].map(el => ({ id: el.getAttribute('data-system'), text: el.textContent, pressed: el.getAttribute('aria-current'), after: el.previousElementSibling?.id ?? '' })))
     const pills = allPills.filter(p => p.id === DESK)
-    assert.deepEqual(pills, [{ id: DESK, text: DESK_TITLE, pressed: 'false', after: 'btn-drawer' }])
+    assert.deepEqual(pills, [{ id: DESK, text: DESK_TITLE, pressed: 'false', after: 'drawer-split' }])
     assert.deepEqual(await page.evaluate(() => window.__tether.desks().map(d => d.id)), [d1], 'the queue does not list it')
 
-    // It goes to the empty desk and, clicked again, stays there.
+    // It opens as a popup over the desk the person is on (that desk stays the active one) and, clicked again, closes.
+    const layer = `.desk-layer.popup[data-desk="${DESK}"]`
     await page.click(`#desk-switch .seg.sys[data-system="${DESK}"]`)
+    await page.waitForSelector(layer, { state: 'visible' })
     assert.equal(await page.evaluate(() => window.__tether.activeDesk()), DESK)
     await page.click(`#desk-switch .seg.sys[data-system="${DESK}"]`)
-    assert.equal(await page.evaluate(() => window.__tether.activeDesk()), DESK)
+    await page.waitForSelector(layer, { state: 'hidden' })
 
     // The pad Browser on the left bar: opens with the empty state, and the line to the setting (serveToAgents is perProfile by default).
     await page.click(`#sidebar-left .sb-icon[data-pad="${PAD}"]`)

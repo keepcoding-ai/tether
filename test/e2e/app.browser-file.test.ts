@@ -298,6 +298,8 @@ globalThis.site = site`)
     // A pane not on screen waits by its path; the one on screen (the reopened tab, active when the app closed) loads at once.
     const waiting = await until('the other folder\'s tab back, not loaded, by its path', async () => { const p = await pane(otherTab); return p?.state === 'not-loaded' ? p : undefined })
     assert.equal(waiting.url, join(other, 'page.html'))
+    // The Browser desk is a popup layer, inert while hidden: the tab restores when the person opens it.
+    await win.click('#desk-switch .seg.sys[data-system="browser.desk"]')
     await until('the active tab back by its path', async () => (await pane(back.tabId))?.url === second)
     await until('it loads when shown', async () => (await tabs()).find(t => t.tabId === back.tabId && t.kind === 'file'), 20_000)
     await until('the page after the restart', async () => (await inTab<string>(back.tabId, 'document.body ? document.body.innerText : ""')) === 'SECOND', 20_000)
