@@ -275,7 +275,7 @@ test('tab marks: one keyboard mark on the tab of the pane with the keyboard (des
     await clickInto(page, away)
     await expectMark(page, away, '7 away from the note')
     await page.click(tab(note))
-    await page.locator(`.dv-groupview:has(${tab(note)}) .monaco-editor .view-lines`).click()
+    await page.locator(`.dv-groupview:has(${tab(note)}) .md-editor .cm-content`).click()
     await expectMark(page, note, '7 click into the note')
 
     // ---- 8. a tab dragged to another frame ----

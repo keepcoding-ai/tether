@@ -27,6 +27,7 @@ import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
+import { deadline, Progress, waitUntil } from './deadline.ts'
 
 type Html = { id: string; path: string; currentPath: string; url: string; partition: string; contentsId: number | undefined; files: string[]; blocked: Array<{ url: string; reason: string }>; blockedCount: number; pageReported: Array<{ url: string; reason: string }>; pageReportedCount: number; loads: number; scroll: { x: number; y: number }; state: string | undefined; visible: boolean }
 type Note = { id: string; path: string; text: string; cursor?: { lineNumber: number; column: number } }
@@ -67,6 +68,11 @@ const daemonMain = join(root, 'src', 'daemon', 'main.ts')
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 function pidAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' }
+}
+
+/** A key to the app's window. Playwright's keyboard has no timeout: a window that stops answering held the whole test. */
+function press(page: Page, key: string): Promise<void> {
+  return deadline(page.keyboard.press(key), 10_000, `keyboard.press ${key} (the window does not answer)`)
 }
 
 async function launch(home: string): Promise<{ app: ElectronApplication; page: Page }> {
@@ -118,8 +124,8 @@ async function focusPane(page: Page, id: string): Promise<void> {
 /** Prints `parts` joined (the typed command never contains the printed text, so the text is on screen once) and waits for it. */
 async function print(page: Page, id: string, ...parts: string[]): Promise<string> {
   const printed = parts.join('')
-  await page.keyboard.type(`Write-Output (${parts.map(p => `'${p}'`).join('+')})`)
-  await page.keyboard.press('Enter')
+  await deadline(page.keyboard.type(`Write-Output (${parts.map(p => `'${p}'`).join('+')})`), 10_000, 'keyboard.type of the command')
+  await press(page, 'Enter')
   await page.waitForFunction(([id, needle]) => window.__tether.screenPos(id!, needle!) !== undefined, [id, printed] as [string, string])
   return printed
 }
@@ -214,7 +220,11 @@ Promise.all([
 </script></body></html>
 `
 
-test('app html-preview: Ctrl+click opens a running page in an isolated webview; policy, links, chords, live reload, resume', async () => {
+// The whole scenario has its deadline inside (it names the step it stuck in, and the cleanup below still runs); node:test's own
+// timeout is only the net under it.
+const SCENARIO_MS = 180_000
+test('app html-preview: Ctrl+click opens a running page in an isolated webview; policy, links, chords, live reload, resume', { timeout: SCENARIO_MS + 60_000 }, async () => {
+  const progress = new Progress()
   // A test build: the previews' proxy takes its names from the test (__htmlPreviews), so no lookup leaves the machine.
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
@@ -241,7 +251,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
   /** Undone one by one before any folder is removed: nothing may walk through them. */
   const junctions: string[] = []
   let app: ElectronApplication | undefined
-  try {
+  const scenario = async (): Promise<void> => {
     let page: Page
     ;({ app, page } = await launch(home))
     const daemonPid = (await page.evaluate(() => window.__tether.connection()))?.pid
@@ -257,6 +267,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     }
     const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
 
+    progress.mark('1. Ctrl+click on a printed path opens the preview')
     await createShell(page, base)
     const [shell] = await page.evaluate(() => window.__tether.panelIds())
     await focusPane(page, shell!)
@@ -278,6 +289,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     for (let i = 0; i < 100 && (await inGuest<string>(app, gid, 'document.title')) !== 'done'; i++) await sleep(150)
     assert.equal(await inGuest<string>(app, gid, 'document.title'), 'done', 'the page finished its script')
 
+    progress.mark('2. the page runs and is alone')
     // 2. It runs, and it is alone: nothing of the app reaches it.
     assert.equal(await inGuest<string>(app, gid, "document.getElementById('t').textContent"), 'rodou', 'the page\'s script ran and changed the DOM')
     const probe = JSON.parse(await inGuest<string>(app, gid, "document.getElementById('probe').textContent")) as Record<string, unknown>
@@ -300,6 +312,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     const downloads = await app.evaluate(() => (globalThis as unknown as { __downloads: { cancelled: boolean }[] }).__downloads)
     assert.ok(downloads.length === 0 || downloads.every(d => d.cancelled), `no download went through (${JSON.stringify(downloads)})`)
 
+    progress.mark('3. file policy')
     // 3. The file policy: the folder and below load, the rest does not; the strip says how many were refused.
     const images = await inGuest<Record<string, number>>(app, gid, "Object.fromEntries([...document.images].map(i => [i.id, i.naturalWidth]))")
     assert.ok(images.in! > 0, 'the image of the page\'s folder loaded')
@@ -317,6 +330,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     assert.ok(!snap.files.some(f => /outside/i.test(f)), 'nothing outside the folder is reported as loaded')
     assert.match(await page.locator(`.html-preview[data-preview-id="${demoId}"] .hp-blocked`).innerText(), /\d+ recursos? bloqueados? · \d+ avisos? da página/, 'main\'s refusals, and apart what only the page\'s console told')
 
+    progress.mark('4. links')
     // 4. Links.
     await clickIn(app, gid, '#ext')
     await waitUntil(async () => (await external()).length === 1)
@@ -339,6 +353,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     await page.waitForFunction(id => /demo\.html$/i.test(window.__tether.htmlPreview(id)!.currentPath), demoId)
     await page.waitForFunction(id => window.__tether.htmlPreview(id)!.state === undefined, demoId)
 
+    progress.mark('5. source note, Ctrl+Shift+V, Ctrl+P')
     // 5. "Ver código" opens the file as a note in the same group; Ctrl+Shift+V on that note brings the preview forward (no second one).
     await page.click(`.html-preview[data-preview-id="${demoId}"] .hp-strip .ab-act[data-action="source"]`)
     await page.waitForFunction(() => window.__tether.notes().length === 1)
@@ -349,7 +364,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     await page.waitForFunction(id => window.__tether.note(id)?.focused === true, src.id)
     const cmds = await page.evaluate(() => window.__tether.commands())
     assert.equal(cmds.find(c => c.id === 'markdown.preview')?.available, true, 'the preview command is available on an html note')
-    await page.keyboard.press('Control+Shift+V')
+    await press(page, 'Control+Shift+V')
     await page.waitForFunction(id => window.__tether.activeId() === id, demoId)
     assert.equal((await htmls()).length, 1, 'asking again focuses the existing preview')
     // A second page: open as a note, Ctrl+Shift+V → a second preview, and its script ran.
@@ -359,7 +374,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     const secondNote = (await page.evaluate(() => window.__tether.notes())).find(n => same(n.path, second))!
     await page.locator(`.note-panel[data-note-id="${secondNote.id}"] .monaco-editor`).click()
     await page.waitForFunction(id => window.__tether.note(id)?.focused === true, secondNote.id)
-    await page.keyboard.press('Control+Shift+V')
+    await press(page, 'Control+Shift+V')
     await page.waitForFunction(() => window.__tether.htmlPreviews().length === 2)
     const secondPrev = (await htmls()).find(h => same(h.path, second))!
     const gid2 = await guestId(secondPrev.id)
@@ -370,18 +385,25 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     await page.locator(`.tether-tab[data-pane-type="html-preview"] >> nth=1 >> .close`).click()
     await page.waitForFunction(() => window.__tether.htmlPreviews().length === 1)
     await focusPane(page, shell!)
-    await page.keyboard.press('Control+p')
+    await press(page, 'Control+p')
     await page.waitForFunction(() => window.__tether.palette().open)
-    await page.keyboard.type('second.html')
+    await deadline(page.keyboard.type('second.html'), 10_000, 'keyboard.type in the palette')
     await page.waitForFunction(() => window.__tether.palette().shown.some(s => /second/.test(s)), undefined, { timeout: 20_000 })
-    await page.keyboard.press('Enter')
+    await press(page, 'Enter')
     await page.waitForFunction(() => window.__tether.htmlPreviews().length === 2)
     const viaPalette = (await htmls()).find(h => same(h.path, second))!
     assert.equal(await page.evaluate(([a, b]) => window.__tether.groupOf(a!) === window.__tether.groupOf(b!), [viaPalette.id, shell!] as const), true, 'Ctrl+P opened the preview in the focused pane\'s group')
 
+    progress.mark('6. a chord pressed inside the page')
     // 6. A chord pressed inside the page reaches the app: Ctrl+Shift+P opens the palette.
+    // The preview opened by Ctrl+P is still loading and takes the keyboard (and the pane's activation) when its guest is up: it
+    // settles first, so the focus is not moving into a guest while the next key is sent (the window did not answer that key).
+    await waitUntil(async () => (await html(viaPalette.id)).loads > 0, 15_000, 'the preview opened by Ctrl+P finished loading')
     await page.evaluate(id => window.__tether.activate(id), demoId)
-    await page.keyboard.press('Escape')
+    await page.waitForFunction(id => window.__tether.activeId() === id, demoId)
+    await sleep(300)
+    // Quick Open closed itself on Enter: a key is sent only if something is still open (never to a window whose focus is moving).
+    if (await page.evaluate(() => window.__tether.palette().open)) await press(page, 'Escape')
     await page.waitForFunction(() => !window.__tether.palette().open)
     await app.evaluate(({ webContents }, id) => {
       const wc = webContents.fromId(id)!
@@ -391,14 +413,16 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     }, gid)
     await page.waitForFunction(() => window.__tether.palette().open, undefined, { timeout: 5_000 })
     // The keyboard may still be with the guest for a moment (it was focused to send the chord): Escape until the palette has it.
-    await waitUntil(async () => { await page.keyboard.press('Escape'); await sleep(200); return !(await page.evaluate(() => window.__tether.palette().open)) }, 8_000)
+    await waitUntil(async () => { await press(page, 'Escape'); await sleep(200); return !(await page.evaluate(() => window.__tether.palette().open)) }, 8_000)
 
+    progress.mark('6b. Abrir no navegador')
     // "Abrir no navegador": the file goes to the system (recorded, not opened).
     await page.evaluate(id => window.__tether.activate(id), demoId)
     await page.click(`.html-preview[data-preview-id="${demoId}"] .hp-strip .ab-act[data-action="browser"]`)
     await waitUntil(async () => (await systemPaths()).length === 1)
     assert.ok(same((await systemPaths())[0]!, demo), 'the page file was handed to the system')
 
+    progress.mark('7. live reload')
     // 7. Live: scroll, change a file the page loaded → reload, same scroll; an unrelated file → nothing.
     await inGuest(app, gid, 'window.scrollTo({ top: 1400, behavior: "instant" })')
     await waitUntil(async () => (await html(demoId)).scroll.y >= 1390, 5_000)
@@ -417,6 +441,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     assert.ok((await inGuest<number>(app, gid, 'Math.round(window.scrollY)')) >= 1380, 'the scroll survived the reloads')
     await sleep(1300) // the poll persists the scroll with the layout
 
+    progress.mark('7b. a file asked only by a worker')
     // 7b. A file asked ONLY by a worker reloads the page too, in a folder opened by its own path and in one opened through a
     // junction (the pane keeps the path it was opened by; the handler knows the real one).
     const real = join(base, 'worker-real')
@@ -448,6 +473,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
       await page.waitForFunction(id => !window.__tether.htmlPreviews().some(h => h.id === id), wp.id)
     }
 
+    progress.mark('7c. what the pane says when it cannot show the page')
     // 7c. What the pane says when it cannot show the page; the internal address is never on screen.
     const secondId = viaPalette.id
     await page.evaluate(id => window.__tether.activate(id), secondId)
@@ -473,6 +499,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     assert.ok(!/tether-file/i.test(onScreen), 'no internal address on screen')
     assert.ok(!JSON.stringify(await page.evaluate(() => window.__tether.layout())).includes('tether-file'), 'nor in the saved layout')
 
+    progress.mark('9. screenshots')
     // 9 (before the kill). Screenshots, dark and light: the strip and the page (the page is the author's, the theme does not touch it).
     await page.evaluate(id => window.__tether.activate(id), demoId)
     await inGuest(app, gid, 'window.scrollTo({ top: 0, behavior: "instant" })')
@@ -487,6 +514,7 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     await waitUntil(async () => (await html(demoId)).scroll.y >= 1390, 5_000)
     await sleep(1300)
 
+    progress.mark('8. kill the main process and relaunch')
     // 8. Kill the main process and relaunch: the previews come back.
     assert.ok(JSON.stringify(await page.evaluate(() => window.__tether.layout())).includes('html-preview'), 'the layout carries the html preview panes')
     const before = (await htmls()).map(h => ({ id: h.id, path: h.path, frame: undefined as string | undefined, y: h.scroll.y }))
@@ -508,6 +536,9 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     const gidBack = await guestId(demoId)
     await waitUntil(async () => (await inGuest<string>(app!, gidBack, "document.getElementById('t')?.textContent ?? ''")) === 'rodou', 10_000)
     await waitUntil(async () => (await inGuest<number>(app!, gidBack, 'Math.round(window.scrollY)')) >= 1380, 10_000)
+  }
+  try {
+    await deadline(scenario(), SCENARIO_MS, `the scenario stuck after step "${progress.at}"`)
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))
     for (const d of daemons) {
@@ -524,10 +555,3 @@ test('app html-preview: Ctrl+click opens a running page in an isolated webview; 
     }
   }
 })
-
-async function waitUntil(check: () => Promise<boolean>, ms = 10_000): Promise<void> {
-  const deadline = Date.now() + ms
-  while (Date.now() < deadline) { if (await check()) return; await sleep(100) }
-  throw new Error('condition not met in time')
-}
-

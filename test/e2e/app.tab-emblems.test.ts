@@ -88,8 +88,15 @@ async function focusShell(page: Page, id: string): Promise<void> {
   }
 }
 
+/** A narrow frame cannot fit every tab and its pins: the tab used longest ago goes to the "+N". Using it brings it back. */
+async function showTab(page: Page, id: string): Promise<void> {
+  await page.evaluate(i => window.__tether.activate(i), id)
+  await page.locator(tab(id)).waitFor({ state: 'visible' })
+}
+
 /** Right-click on the tab → "Emblema…" → the popover. */
 async function openPopover(page: Page, id: string, shotMenu?: string): Promise<void> {
+  await showTab(page, id)
   await page.click(tab(id), { button: 'right' })
   const item = await revealCtxItem(page, 'Emblema…')
   await item.waitFor()
@@ -242,8 +249,10 @@ test('tab emblems: menu, popover, editor, search, new/delete, relaunch, close', 
     await killElectron(app, root)
     app = undefined
     ;({ app, page } = await launch(home))
+    await showTab(page, a)
     await page.waitForSelector(chip(a))
     assert.equal(await chipIcon(page, a), '#emb-briefcase')
+    await showTab(page, empty)
     await page.waitForSelector(chip(empty))
     assert.equal(await page.locator(chip(b)).count(), 0)
     await openPopover(page, a)
@@ -253,7 +262,7 @@ test('tab emblems: menu, popover, editor, search, new/delete, relaunch, close', 
     await page.keyboard.press('Escape')
     await page.locator('#ctx-menu').waitFor({ state: 'detached' })
 
-    // ---- 6. close the tab (detach) and reopen its slot: no emblem ----
+    // ---- 6. close the tab (detach) and reopen its slot: the emblem belongs to the slot, so it comes back ----
     console.log('step 6')
     await page.evaluate(id => window.__tether.closePanel(id), a)
     const dlg = page.locator('dialog.ask[data-dialog="close-panel-live"][open]')
@@ -263,8 +272,9 @@ test('tab emblems: menu, popover, editor, search, new/delete, relaunch, close', 
     await page.evaluate(id => window.__tether.openSlot(id), a)
     await page.waitForSelector(tab(a))
     await sleep(300)
-    assert.equal(await page.locator(chip(a)).count(), 0, 'reopened without an emblem')
-    await waitSaved(home, l => !!savedParams(l, a) && hintEmblem(savedParams(l, a)) === undefined, `${a} reopened without params.hint.emblem`)
+    await page.waitForSelector(chip(a))
+    assert.equal(await chipIcon(page, a), '#emb-briefcase', 'the agent without a tab keeps its emblem')
+    await waitSaved(home, l => hintEmblem(savedParams(l, a)) === 'b-cliente', `${a} reopened with params.hint.emblem`)
   } finally {
     console.log('teardown')
     if (app) await killElectron(app, root).catch(() => {})

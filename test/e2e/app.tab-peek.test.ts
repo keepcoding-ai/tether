@@ -123,11 +123,13 @@ test('espiar pela aba: Alt+clique numa aba de fundo abre o cartão sem ativá-la
     await page.waitForSelector('#ctx-menu li')
     const labels = (await page.locator('#ctx-menu li').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim())
     assert.ok(labels.some(l => /^Espiar\s*Alt\+clique$/.test(l)), `tab menu: ${labels.join(' | ')}`)
-    // The right-click activated `front`, now in view: "Espiar" only moves the keyboard (the same decision as the Alt+click).
+    // The header's ⤢ and the menu's "Espiar" are one gesture (04aad396): even for the tab in view the card opens, lending the live pane.
     await page.locator('#ctx-menu li', { hasText: /^Espiar/ }).click()
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
-    assert.equal((await page.evaluate(() => window.__tether.peekState())).open, false)
+    await page.waitForFunction(id => { const s = window.__tether.peekState(); return s.open && s.pane === id && s.paneLent === true }, front)
     assert.equal(await isActiveTab(page, front), true)
+    await page.click('#peek .peek-close')
+    await page.waitForSelector('#peek', { state: 'hidden' })
 
     // ---- 5. a NOTE tab (not a slot's): Alt+click on it in the background opens the card with the live note, without activating it ----
     console.log('step 5')
@@ -143,7 +145,7 @@ test('espiar pela aba: Alt+clique numa aba de fundo abre o cartão sem ativá-la
     await noteTab.click({ modifiers: ['Alt'] })
     await page.waitForSelector('#peek[data-open="true"]')
     await page.waitForFunction(id => { const s = window.__tether.peekState(); return s.open && s.pane === id && s.paneLent === true }, noteId)
-    await page.waitForSelector('#peek .note-panel .monaco-editor')
+    await page.waitForSelector('#peek .md-editor .cm-content')
     assert.equal(await page.evaluate(() => document.querySelector('.tether-tab[data-pane-type="note"]')?.closest('.dv-tab')?.classList.contains('dv-active-tab')), false, 'the note tab was not activated by the Alt+click')
     await page.click('#peek .peek-close')
     await page.waitForSelector('#peek', { state: 'hidden' })

@@ -136,7 +136,7 @@ export function readTabs(page: Page, wait?: { id: string; selector: string; ms: 
       const close = tab.querySelector<HTMLElement>(':scope > .close')
       const c = close && seen(close) ? close.getBoundingClientRect() : undefined
       const cg = close?.firstElementChild?.getBoundingClientRect()
-      const attn = tab.querySelector<HTMLElement>(':scope > .attn')
+      const attn = tab.querySelector<HTMLElement>(':scope > .lead > .attn')
       out.push({
         id: tab.dataset.slot ?? '', type: tab.dataset.paneType ?? '',
         active: dv.classList.contains('dv-active-tab'), activeGroup: group.classList.contains('dv-active-group'), hover: tab.matches(':hover'),
@@ -225,8 +225,8 @@ export function checkTab(t: TabReading, where: string, problems: Problems): void
       bad(`${name} cut by the strip`, `x ${t.screen.left + p.inkLeft}..${t.screen.left + p.inkRight} of ${t.strip.left}..${t.strip.right}`)
     }
     if (previous && p.inkLeft < previous.inkRight - TOLERANCE) bad(`${name} over ${previous.what}`, `starts at ${p.inkLeft}, the other ends at ${previous.inkRight}`)
-    // The icon repeats the title's kind and the letter repeats the name; everything else says something of its own.
-    const plain = name === 'kind' || name === 'text' || name.startsWith('emb-chip.is-letter')
+    // The `lead` holds the icon (and the state seal, named by its own title). The icon repeats the title's kind and the letter repeats the name; everything else says something of its own.
+    const plain = name === 'lead' || name === 'kind' || name === 'text' || name.startsWith('emb-chip.is-letter')
     if (!plain && !p.aria) bad(`${name} accessible name`, `none (title "${p.title}", role "${p.role}")`)
     previous = p
   }

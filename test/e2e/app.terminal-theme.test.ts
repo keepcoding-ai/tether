@@ -42,7 +42,7 @@ type Hooks = {
 }
 declare const window: { __tether: Hooks }
 declare const document: { querySelectorAll(selector: string): { length: number }; querySelector(selector: string): { open?: boolean } | null; documentElement: { classList: { contains(c: string): boolean } } }
-declare function getComputedStyle(el: unknown): { getPropertyValue(n: string): string; fontFeatureSettings: string; fontFamily: string }
+declare function getComputedStyle(el: unknown): { getPropertyValue(n: string): string; fontVariantLigatures: string; fontFamily: string }
 
 const require = createRequire(import.meta.url)
 const root = resolve(import.meta.dirname, '..', '..')
@@ -147,20 +147,20 @@ async function ligaturesSwitch(page: Page): Promise<{ checked: boolean; disabled
   return { checked: await page.isChecked('#term-ligatures'), disabled: await page.isDisabled('#term-ligatures') }
 }
 
-/** The interface and the note editor as painted: `--mono` on the root, the ligatures class, Monaco's lines. */
+/** The interface and the note editor as painted: `--mono` on the root, the ligatures class, the note editor's own variables (`--md-font` and `--md-ligatures` on its root: the body of a note in the rich mode is prose in the interface font, the font of the theme shows in the source mode and in code). */
 async function interfaceLook(page: Page): Promise<{ mono: string; noLigatures: boolean; editorFamily: string; editorFeatures: string }> {
   return page.evaluate(() => {
-    const lines = document.querySelector('.note-panel .monaco-editor .view-lines') as unknown
-    const cs = getComputedStyle(lines)
+    const editor = document.querySelector('.note-panel .md-editor') as unknown
+    const cs = getComputedStyle(editor)
     return {
       mono: getComputedStyle(document.querySelector('html')).getPropertyValue('--mono').trim(),
       noLigatures: document.documentElement.classList.contains('no-ligatures'),
-      editorFamily: cs.fontFamily,
-      editorFeatures: cs.fontFeatureSettings,
+      editorFamily: cs.getPropertyValue('--md-font').trim(),
+      editorFeatures: cs.getPropertyValue('--md-ligatures').trim(),
     }
   })
 }
-/** Waits for the interface to follow `family` / `ligatures` (the editor's feature string says "off" for calt/liga when its ligatures are off). */
+/** Waits for the interface to follow `family` / `ligatures` (the note editor's `--md-ligatures` is `none` when its ligatures are off). */
 async function assertInterface(page: Page, family: string, ligatures: boolean): Promise<void> {
   await page.waitForFunction(([f, l]) => {
     const html = document.querySelector('html') as unknown
@@ -171,7 +171,7 @@ async function assertInterface(page: Page, family: string, ligatures: boolean): 
   assert.ok(look.mono.startsWith(`"${family}"`), `--mono ${look.mono}`)
   assert.equal(look.noLigatures, !ligatures, 'root no-ligatures class')
   assert.ok(look.editorFamily.replace(/\\"/g, '"').includes(`"${family}"`) || look.editorFamily.includes(family), `editor family ${look.editorFamily}`)
-  assert.equal(/"(liga|calt)"\s*(off|0)/.test(look.editorFeatures), !ligatures, `editor features ${look.editorFeatures}`)
+  assert.equal(look.editorFeatures === 'none', !ligatures, `editor features ${look.editorFeatures}`)
 }
 
 const BOX = '\r\n╭──────────────╮ ┌───┬───┐\r\n│ caixa  ▀▄█░▒▓ │ ├───┼───┤\r\n╰──────────────╯ └───┴───┘\r\n'
@@ -216,7 +216,7 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     await assertPanes(page, ids, DEFAULT_APPEARANCE, 'Fira Code')
     // A note, for the editor's look.
     assert.equal(await page.evaluate(() => window.__tether.runCommand('note.new')), 'ran')
-    await page.waitForSelector('.note-panel .monaco-editor .view-lines')
+    await page.waitForSelector('.note-panel .md-editor .cm-content')
     await assertInterface(page, 'Fira Code', false)
     await sleep(400)
     await page.screenshot({ path: join(artifacts, 'terminal-theme-window.png') })
@@ -431,7 +431,7 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     assert.deepEqual(restored.sort(), [...ids].sort(), 'layout restored')
     assert.equal(await hooks.fontLoaded(page, '300 14px "Ubuntu Sans Mono"'), true, 'the saved font is loaded before the panes open')
     await assertPanes(page, restored, chosen, 'Ubuntu Sans Mono')
-    await page.waitForSelector('.note-panel .monaco-editor .view-lines')
+    await page.waitForSelector('.note-panel .md-editor .cm-content')
     await assertInterface(page, 'Ubuntu Sans Mono', false)
 
     // 6c. Fira Code with ligatures turned on survives a relaunch (the panes open with the addon), and turned off too (without it).
@@ -450,7 +450,7 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     assert.deepEqual(await hooks.appearance(page), firaOn, 'comes back with ligatures on')
     await page.waitForFunction(n => window.__tether.panelIds().length === n, ids.length + 1)
     const withLigatures = (await page.evaluate(() => window.__tether.panelIds())).filter(id => ids.includes(id))
-    await page.waitForSelector('.note-panel .monaco-editor .view-lines')
+    await page.waitForSelector('.note-panel .md-editor .cm-content')
     await assertInterface(page, 'Fira Code', true)
     await page.waitForFunction(ids => ids.every(id => window.__tether.termOptions(id)?.renderer === 'webgl' || window.__tether.termOptions(id)?.renderer === 'dom'), withLigatures)
     await assertPanes(page, withLigatures, firaOn, 'Fira Code')
@@ -469,7 +469,7 @@ test('terminal theme: presets and fonts apply live to every pane, persist, follo
     assert.deepEqual(await hooks.appearance(page), firaOff, 'comes back with ligatures off')
     await page.waitForFunction(n => window.__tether.panelIds().length === n, ids.length + 1)
     const relaunched = (await page.evaluate(() => window.__tether.panelIds())).filter(id => ids.includes(id))
-    await page.waitForSelector('.note-panel .monaco-editor .view-lines')
+    await page.waitForSelector('.note-panel .md-editor .cm-content')
     await assertInterface(page, 'Fira Code', false)
     await page.waitForFunction(ids => ids.every(id => window.__tether.termOptions(id)?.renderer === 'webgl' || window.__tether.termOptions(id)?.renderer === 'dom'), relaunched)
     await assertPanes(page, relaunched, firaOff, 'Fira Code')
