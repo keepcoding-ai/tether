@@ -8,7 +8,7 @@ O núcleo desenha TODA aba (`app/renderer/pane-tab.ts`, o visual em `app/rendere
 
 ## 2. Passo a passo para um tipo novo
 
-1. **Manifesto** (`contributes.paneTypes`, um `PaneTypeContribution`): `id`, `idPrefix`, `component`, `tabComponent`, `optionsOf` (e `placement: 'main-area'` se couber). Esses nomes ficam salvos no `layout.json` da pessoa e NUNCA mudam.
+1. **Manifesto** (`contributes.paneTypes`, um `PaneTypeContribution`): `id`, `idPrefix`, `component`, `tabComponent`, `optionsOf` (e `placement: 'main-area'` se couber) e `remote`, obrigatório: como a guia chega ao app remoto (`'item'` para conteúdo sem geometria, `'pc-only'` para o que precisa da tela do PC, `'chat'` para sala; ver `RemoteUse` em `extensions/types.ts` e a seção 26 de `docs/inventory/core.md`). Esses nomes ficam salvos no `layout.json` da pessoa e NUNCA mudam.
 2. **`ui.panes.register`** com o layout do manifesto, `hasSlot`, `icon` (um `IconName` de `icons.ts`), `create` (o conteúdo, um `IContentRenderer`) e `has`.
 3. **`tab`** só se precisar de algo além do padrão (o ícone do tipo, o título do painel e o × "Fechar").
 
@@ -17,7 +17,7 @@ Mínimo (a aba sai pronta):
 ```ts
 // manifest.ts
 export const MEMO_LAYOUT: PaneTypeContribution = {
-  id: 'memo', placement: 'main-area', idPrefix: 'memo:', component: 'memo', tabComponent: 'memo-tab',
+  id: 'memo', placement: 'main-area', idPrefix: 'memo:', component: 'memo', tabComponent: 'memo-tab', remote: 'item',
   optionsOf: p => ({ id: p.id, component: 'memo', tabComponent: 'memo-tab', title: p.title ?? 'Memo', params: p.params ?? {} }),
 }
 // renderer.ts

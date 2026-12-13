@@ -75,7 +75,7 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 ## 7. Guia (aba, tipo de guia)
 
 - **O que é:** um painel com aba. O núcleo desenha toda aba (título, renomear, emblema, marcas, menu ⋯, ⤢ "Espiar"); o tipo só diz o que é e o que mostra. Tipos do núcleo: terminal (shell), guia vazia (o seletor), prévias e telas de sistema.
-- **Como se usa:** declarar a identidade em `contributes.paneTypes` (`PaneTypeContribution`: `id`, `idPrefix`, `component`, `tabComponent`, `optionsOf`, `owns`, `placement`) e registrar o lado vivo com `ui.panes.register(type: PaneType)`. Abrir, achar, focar, mover: `ui.panes.open/openOnDesk/find/focus/reveal/moveToDesk/close/rename/all/describe/onDidChangeActive`. Abrir arquivo por tipo: `ui.openers.register(opener)` e `ui.openers.open(path)`. Item no seletor "Novo painel": `contributes.chooser` + `ui.chooser.resolve(itemId, fn)`.
+- **Como se usa:** declarar a identidade em `contributes.paneTypes` (`PaneTypeContribution`: `id`, `idPrefix`, `component`, `tabComponent`, `optionsOf`, `owns`, `placement` e `remote`, obrigatório: como a guia chega ao app remoto, seção 26) e registrar o lado vivo com `ui.panes.register(type: PaneType)`. Abrir, achar, focar, mover: `ui.panes.open/openOnDesk/find/focus/reveal/moveToDesk/close/rename/all/describe/onDidChangeActive`. Abrir arquivo por tipo: `ui.openers.register(opener)` e `ui.openers.open(path)`. Item no seletor "Novo painel": `contributes.chooser` + `ui.chooser.resolve(itemId, fn)`.
 - **Onde mora:** `app/renderer/pane-registry.ts`, `app/renderer/pane-tab.ts`, `app/renderer/pane-tab-rules.ts`, `app/renderer/core-pane-layouts.ts`, `app/renderer/chooser.ts`, `app/renderer/disabled-pane.ts` (o lugar guardado de um tipo cuja extensão está desligada).
 - **Doc:** `docs/como-fazer-uma-guia.md` (obrigatório antes de criar ou mudar um tipo; o teste `arch.pane-tab` barra o resto).
 
@@ -194,6 +194,12 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 - **Disco no daemon:** `daemon.io` (a única porta de leitura e escrita de arquivo de uma extensão no daemon), `daemon.log`.
 - **Contexto dos agentes:** `daemon.context` (quão cheia está a janela de cada slot), `src/daemon/context-service.ts`.
 - **Gancho de testes:** `ui.test.expose(name, value)`.
+
+## 26. Uso remoto
+
+- **O que é:** a declaração de como cada recurso chega ao app remoto (celular, tablet), feito de conversas e itens. `RemoteUse` tem quatro valores: `direct` (agente de terminal visto como conversa, o "Direto"), `chat` (sala onde agentes e a pessoa conversam), `item` (conteúdo sem geometria, que vira item no app) e `pc-only` (fica no PC: precisa da geometria da tela ou é do próprio PC). Os tipos do núcleo declaram `pc-only`: terminal (shell cru), guia vazia e a tela Extensões.
+- **Como se usa:** todo tipo de guia responde em `PaneTypeContribution.remote` (obrigatório: tipo novo não compila sem ele; `PaneLayout.remote` é o mesmo campo nos tipos do núcleo). O que não é tipo de guia vai em `contributes.remote` (`RemoteFeatureContribution`: `id`, `use`, `title`, `icon`): um motor de agente de terminal declara uma entrada `direct`, um tipo de sala declara `chat`. Quem precisa da lista chama `remoteCatalog(manifests)`, função pura que devolve `{ extension, kind: 'paneType' | 'feature', id, use, title?, icon? }` em ordem estável (extensão, tipos de guia antes dos recursos, id), importável nos três processos.
+- **Onde mora:** `extensions/types.ts` (`RemoteUse`, `RemoteFeatureContribution`), `app/renderer/core-pane-layouts.ts` (os tipos do núcleo), `app/shared/remote-catalog.ts`. O teste `test/unit/arch.remote-use.test.ts` barra tipo de guia sem `remote` válido (também em manifesto montado em tempo de execução) e motor de agente (o daemon chama `api.agents.register`) sem entrada `direct`.
 
 ---
 
