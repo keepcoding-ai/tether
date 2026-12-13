@@ -190,6 +190,8 @@ export class House {
     this.lib = lib
     this.registry = new lib.PaneRegistry()
     for (const t of types) { this.follow(t); this.registry.register(t) }
+    // The menus' state (app/renderer/menu-state.ts) of a main that never answers: the card's bar keeps its defaults.
+    Object.assign(globalThis.window, { tether: { onUi: () => () => {}, getUi: () => new Promise(() => {}) } })
     this.card = new lib.PeekCard(this.host())
     const { log, card, tabs } = this
     const all = lib as unknown as Record<string, unknown>
