@@ -18,6 +18,7 @@ interface Exits {
   close(id: string, opts?: { ask?: boolean }): Promise<LeaveResult>
   move(op: MoveOp): Promise<LeaveResult>
   carry(units: () => readonly MoveUnit[]): Promise<LeaveResult>
+  closeDesk(ids: readonly string[]): Promise<boolean>
 }
 interface Bundle {
   createGuideExits(host: Record<string, unknown>): Exits
@@ -485,6 +486,55 @@ describe('closing a desk: its work goes to the neighbour', () => {
     assert.deepEqual(r.specs[0]!.choices.map(ch => ch.id), ['save', 'leave'])
     assert.deepEqual([d1.frameOf('a')?.id, d1.frameOf('c')?.id, d2.getPanel('a')], ['f1', 'f2', undefined])
     assert.equal(contentOf(d1, 'c'), c)
+  })
+})
+
+describe('closing a desk and stopping its panes', () => {
+  const CLOSE = (): string => lib.leaveSituation({ kind: 'close', title: '', message: '', guides: [], cancel: '', confirm: '' }).situation
+
+  test('nothing typed: nothing asked and nothing closed here (the desk takes its panes away)', async () => {
+    const d = deskOf('d', { f: ['a', 'b'] })
+    const r = rig({ d }, { slots: [slotOf('a')] })
+    assert.equal(await r.exits.closeDesk(['a', 'b']), true)
+    assert.deepEqual(r.specs, [])
+    assert.ok(d.getPanel('a') && d.getPanel('b'))
+  })
+
+  test('something typed: the same question as the ×; cancelled, the desk stays and so does the text', async () => {
+    const d = deskOf('d', { f: ['a', 'b'] })
+    const r = rig({ d }, { slots: [slotOf('a')] })
+    const c = contentOf(d, 'a')!
+    c.text = 'rascunho'
+    assert.equal(await r.exits.closeDesk(['a', 'b']), false)
+    assert.deepEqual(r.specs.map(s => s.situation), [CLOSE()])
+    assert.equal(r.specs[0]!.title, 'Fechar sem salvar?')
+    assert.deepEqual([contentOf(d, 'a'), c.text, !!d.getPanel('b')], [c, 'rascunho', true])
+  })
+
+  test('discarded: the tab closes with no process question (the desk stops it), and the desk may go', async () => {
+    const d = deskOf('d', { f: ['a', 'b'] })
+    const r = rig({ d }, { slots: [slotOf('a')] })
+    contentOf(d, 'a')!.text = 'rascunho'
+    r.answers[CLOSE()] = { choice: lib.LEAVE_CHOICE, remember: false } as DialogAnswer
+    assert.equal(await r.exits.closeDesk(['a', 'b']), true)
+    assert.deepEqual(r.specs.map(s => s.situation), [CLOSE()])
+    assert.equal(d.getPanel('a'), undefined)
+    assert.ok(!log.some(l => l.startsWith('request')), 'no process is touched here')
+  })
+
+  test('saved at the choice: written, then the desk may go; not saved, the desk stays', async () => {
+    const d = deskOf('d', { f: ['a', 'b'] })
+    const r = rig({ d })
+    const c = contentOf(d, 'a')!
+    c.savable = true
+    c.text = 'rascunho'
+    c.saveAnswer = false
+    r.answers[CLOSE()] = { choice: lib.SAVE_CHOICE, remember: false } as DialogAnswer
+    assert.equal(await r.exits.closeDesk(['a', 'b']), false)
+    assert.equal(contentOf(d, 'a'), c)
+    c.saveAnswer = true
+    assert.equal(await r.exits.closeDesk(['a', 'b']), true)
+    assert.deepEqual(c.saved, ['rascunho'])
   })
 })
 

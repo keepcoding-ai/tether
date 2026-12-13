@@ -14,7 +14,7 @@ import type { Reply, SlotState } from '../../src/daemon/protocol.ts'
 import type { Desk } from './desk.ts'
 import type { MoveOp } from './move-rules.ts'
 import { PaneLeave, type CloseHook, type LeaveNotice, type LeaveQuestion, type LeaveResult, type MoveUnit } from './pane-leave.ts'
-import type { PaneWorkDeclaration } from './pane-work.ts'
+import { holdsWork, type PaneWorkDeclaration } from './pane-work.ts'
 
 /** The choice of the question about a loss that goes ahead (situations.ts `leaveSituation`). */
 export const LEAVE_CHOICE = 'leave'
@@ -66,6 +66,12 @@ export interface GuideExits {
   move(op: MoveOp): Promise<LeaveResult>
   /** Any other way the person takes tabs elsewhere (the drawer, a drag between frames): `units` read again at every check. */
   carry(units: () => readonly MoveUnit[], refusal?: () => string | undefined): Promise<LeaveResult>
+  /**
+   * "Fechar mesa…" with "stop": of `ids`, the tabs that would lose something are closed first, after the same question as
+   * the ×; their processes are left running (the desk stops them after). True: none of them is left, so the desk may go;
+   * false (cancelled, not saved, failed): the desk stays.
+   */
+  closeDesk(ids: readonly string[]): Promise<boolean>
 }
 
 const DOCK_POSITION = { left: 'left', right: 'right', above: 'top', below: 'bottom', within: 'center' } as const
@@ -197,7 +203,15 @@ export function createGuideExits(host: GuideExitsHost): GuideExits {
     return leave.move({ actor: 'person', how: 'carry', units, ...(refusal ? { refusal } : {}) })
   }
 
-  return { leave, close, move, carry }
+  async function closeDesk(ids: readonly string[]): Promise<boolean> {
+    // Fixed at the start: a tab saved at the choice holds nothing after, and still closes with the desk.
+    const losing = ids.filter(id => host.find(id) !== undefined && holdsWork(host.work(id), host.content(id)))
+    if (losing.length === 0) return true
+    const result = await leave.close({ actor: 'person', how: 'detach', panes: () => losing.filter(id => host.find(id) !== undefined) })
+    return result.ok || (result.stop?.reason === 'no-pane' && result.kept.length === 0)
+  }
+
+  return { leave, close, move, carry, closeDesk }
 }
 
 /**

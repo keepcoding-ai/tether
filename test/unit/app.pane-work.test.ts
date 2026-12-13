@@ -2,7 +2,7 @@
 // embeds others answers for each one, with its own id, draft and suspension.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { captureWork, pendingOf, readPending, restoreWork, settleForOwner, sumWork, suspendWork, UNKNOWN_LABEL, workOf, type PaneWork, type PaneWorkDeclaration, type PendingItem } from '../../app/renderer/pane-work.ts'
+import { captureWork, holdsWork, moveKeepingWork, pendingOf, readPending, restoreWork, settleForOwner, sumWork, suspendWork, UNKNOWN_LABEL, workOf, type PaneWork, type PaneWorkDeclaration, type PendingItem } from '../../app/renderer/pane-work.ts'
 
 const item = (id: string, movable = true): PendingItem => ({ id, label: `rótulo ${id}`, movable })
 const carrying = { capture: () => 'x', restore: () => true }
@@ -209,5 +209,55 @@ describe('pane work: an owner closing or moving with no question (the type settl
     assert.equal(await settleForOwner('content', { pending: () => [], settle: async () => { throw new Error('x') } }), false)
     assert.equal(await settleForOwner('content', { pending: () => { throw new Error('x') } }), false)
     assert.equal(await settleForOwner('content', { pending: () => [], settle: async () => true }), true)
+  })
+})
+
+describe('pane work: a move with no question (moveToDesk)', () => {
+  /** A content that holds `items`, gives back what it took, and is rebuilt by the move. */
+  function moving(items: PendingItem[] | 'throws') {
+    const log: string[] = []
+    let instance: PaneWork & { draft?: unknown } = {
+      pending: () => { if (items === 'throws') throw new Error('x'); return items },
+      capture: () => 'rascunho',
+      restore(d) { log.push('restore'); this.draft = d; return true },
+    }
+    const move = (ok = true) => () => { log.push('move'); if (ok) instance = { ...instance, draft: undefined }; return ok }
+    return { log, now: () => instance, move }
+  }
+
+  test('nothing pending: it moves', () => {
+    const m = moving([])
+    assert.equal(moveKeepingWork('content', m.now, m.move()), true)
+    assert.deepEqual(m.log, ['move'])
+  })
+
+  test('everything pending travels: it moves and the rebuilt instance gets the draft', () => {
+    const m = moving([item('a')])
+    assert.equal(moveKeepingWork('content', m.now, m.move()), true)
+    assert.deepEqual(m.log, ['move', 'restore'])
+    assert.equal(m.now().draft, 'rascunho')
+  })
+
+  test('something that cannot travel, still saving, or a doubt: it does not move', () => {
+    for (const items of [[item('a', false)], [{ ...item('a'), mustSave: true as const }], 'throws' as const]) {
+      const m = moving(items)
+      assert.equal(moveKeepingWork('content', m.now, m.move()), false)
+      assert.deepEqual(m.log, [], JSON.stringify(items))
+    }
+  })
+
+  test('a type with nothing to lose, or an instance that does not answer: it moves; a refused move is false', () => {
+    const m = moving([item('a', false)])
+    assert.equal(moveKeepingWork({ none: 'só mostra' }, m.now, m.move()), true)
+    assert.equal(moveKeepingWork('content', () => ({}), m.move()), true)
+    assert.equal(moveKeepingWork('content', () => undefined, m.move(false)), false)
+  })
+
+  test('holdsWork: pending or a doubt holds; nothing, no declaration of content, or no answer does not', () => {
+    assert.equal(holdsWork('content', { pending: () => [item('a')] }), true)
+    assert.equal(holdsWork('content', { pending: () => 'x' }), true)
+    assert.equal(holdsWork('content', { pending: () => [] }), false)
+    assert.equal(holdsWork({ none: 'só mostra' }, { pending: () => [item('a')] }), false)
+    assert.equal(holdsWork('content', {}), false)
   })
 })

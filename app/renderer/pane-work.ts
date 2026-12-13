@@ -154,6 +154,40 @@ export async function settleForOwner(declared: PaneWorkDeclaration | undefined, 
   return pending !== 'unknown' && pending.length === 0
 }
 
+/**
+ * Whether the live instance holds something closing it would lose: a type with nothing to lose, or whose instance does not
+ * answer yet, holds nothing (as `settleForOwner`); a doubt holds something.
+ */
+export function holdsWork(declared: PaneWorkDeclaration | undefined, content: unknown): boolean {
+  if (declared !== 'content') return false
+  const work = workOf(declared, content)
+  if (!work) return false
+  const pending = pendingOf(work)
+  return pending === 'unknown' || pending.length > 0
+}
+
+/**
+ * A move with no question (an extension's `moveToDesk`): `move` runs only when nothing would be lost, that is, nothing is
+ * pending, or everything pending travels (movable, none `mustSave`), its draft taken before and given back to the rebuilt
+ * instance after. False: it did not move, and the pane is as it was. `content` is read again after the move (the instance
+ * is rebuilt).
+ */
+export function moveKeepingWork(declared: PaneWorkDeclaration | undefined, content: () => unknown, move: () => boolean): boolean {
+  let draft: { readonly value: unknown } | undefined
+  const work = declared === 'content' ? workOf(declared, content()) : undefined
+  if (work) {
+    const pending = pendingOf(work)
+    if (pending === 'unknown' || pending.some(i => i.mustSave === true || !i.movable)) return false
+    if (pending.length > 0) {
+      try { draft = captureWork(work, pending) } catch { return false }
+      if (!draft) return false
+    }
+  }
+  if (!move()) return false
+  if (draft && !restoreWork(workOf(declared, content()), draft.value)) console.warn('tether: o rascunho da guia movida não voltou')
+  return true
+}
+
 /** One content of a sum. `key` is unique in it and the same in the rebuilt instance: that is how each part finds its draft. */
 export interface WorkPart {
   key: string

@@ -109,7 +109,7 @@ import { createConnectionGate } from './connection-gate.ts'
 import { remeasureTabStrips, TabStripActions } from './tab-strip.ts'
 import { HEADER_PEEK_OPTIONS, headerPeekOffered, menuPeekRun } from './peek-header-rules.ts'
 import { liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
-import { settleForOwner } from './pane-work.ts'
+import { moveKeepingWork, settleForOwner } from './pane-work.ts'
 import { createGuideExits, deskUnits, frameUnit, paneUnit } from './guide-exits.ts'
 import { leaveNoticeSituation, leaveSituation } from './situations.ts'
 import { PaneTab, type PaneTabHost } from './pane-tab.ts'
@@ -1735,10 +1735,12 @@ function isLiveSlot(s: SlotState): boolean {
 
 /**
  * Closing a desk. An empty desk just closes. With panes, the app's dialog asks: move them to the neighbour
- * desk (safe, default), or stop what runs and close the panes (their slots stay under "Slots fechados"). `decided`: the
- * answer already given elsewhere (a gesture from afar, confirmed on the device), so no dialog comes forward.
+ * desk (safe, default), or stop what runs and close the panes (their slots stay under "Slots fechados"); the tabs that
+ * would lose something are asked about first, as the × does, and a cancel keeps the desk. `decided`: the answer already
+ * given elsewhere (a gesture from afar, confirmed on the device), so no dialog comes forward: as for an owner, what saves by
+ * itself is saved, and a pane that would still lose something keeps the desk open ('unsaved').
  */
-async function closeDesk(id: string, decided?: 'move' | 'stop'): Promise<void> {
+async function closeDesk(id: string, decided?: 'move' | 'stop'): Promise<'unsaved' | undefined> {
   if (desks.desks.length <= 1 || desks.isSystem(id)) return
   // The desk's pads go with it: their panes are the desk's panes for this question (same dialog, same answers).
   const deskPads = [...framePads].filter(p => p.deskId === id)
@@ -1749,6 +1751,10 @@ async function closeDesk(id: string, decided?: 'move' | 'stop'): Promise<void> {
   if (panes.length > 0) {
     const neighbour = neighbourDesk(desks.desks, id)!
     const states = panes.map(p => slots.get(p.id)).filter((s): s is SlotState => s !== undefined)
+    if (decided) {
+      const safe = await Promise.all(panes.map(p => settledContent(p.id)))
+      if (safe.includes(false)) return 'unsaved'
+    }
     const answer = decided ? { choice: decided } : await askDialog(closeDeskSituation(deskName(id), states, deskName(neighbour)))
     if (answer.choice === 'move' && !decided) {
       if (!(await carryDesk(id, neighbour, deskPads))) return
@@ -1764,6 +1770,7 @@ async function closeDesk(id: string, decided?: 'move' | 'stop'): Promise<void> {
         for (const p of [...pad.desk.panels]) transferPanel(pad.desk, target.desk, p.id, paneTypes.optionsOf(p))
       }
     } else if (answer.choice === 'stop') {
+      if (!decided && !(await guideExits.closeDesk(panes.map(p => p.id)))) return
       await Promise.all(states.filter(isLiveSlot).map(s => window.tether.request({ t: 'stop', slotId: s.slotId })))
     } else return
   }
@@ -7504,7 +7511,7 @@ function activateRendererExtensions(): void {
         cwdOf: paneId => paneCwdOf(paneId),
         focus: paneId => focusPane(paneId),
         reveal: paneId => revealPane(paneId),
-        moveToDesk: (paneId, deskId) => movePaneToDesk(paneId, deskId),
+        moveToDesk: (paneId, deskId) => moveKeepingWork(liveTypeOf(paneTypes, paneId)?.work, () => paneContentOf(paneId), () => movePaneToDesk(paneId, deskId)),
         deskOf: paneId => { const pad = framePadOf(paneId); return pad ? padOwnerDesk(pad, id => desks.deskOf(id)) : desks.deskOf(paneId) },
         // A queue desk, or a system desk this extension declares (as systemDesks.addPane); never another extension's.
         openOnDesk: (options, deskId, opts) => {
@@ -7590,7 +7597,7 @@ function activateRendererExtensions(): void {
           if (!desks.desks.some(d => d.id === deskId)) return 'no-desk'
           if (desks.desks.length <= 1) return 'last-desk'
           if (desks.activeDeskId === deskId) return 'in-view'
-          await closeDesk(deskId, opts.panes)
+          if ((await closeDesk(deskId, opts.panes)) === 'unsaved') return 'unsaved'
           return desks.desks.some(d => d.id === deskId) ? 'refused' : 'closed'
         },
       },

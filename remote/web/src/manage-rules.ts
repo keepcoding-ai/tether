@@ -368,6 +368,7 @@ export function refusalWords(code: string): string {
     case 'not-closed': return 'Essa sessão já tem guia.'
     case 'not-given': return 'Nenhum agente tem isso agora.'
     case 'cannot': return 'Isso não se faz com esta guia.'
+    case 'unsaved': return 'Uma guia dessa mesa tem algo escrito e não salvo na máquina: a mesa fica.'
     case 'owners-off': return 'A posse dos agentes está desligada na máquina.'
     case 'unconfirmed': return 'Esta guia precisa de uma escolha (retomar ou começar de novo) na própria guia, na máquina.'
     case 'no-answer': return 'O tether na máquina não respondeu a tempo. Pode ter feito: a tela mostra quando ele contar.'
