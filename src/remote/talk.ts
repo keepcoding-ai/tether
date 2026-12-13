@@ -8,8 +8,7 @@
 // Pure: no node:*, no DOM; the PWA reads the same ceilings.
 import { RES_STATUS, sanitizeDeclaredName, type ResStatus } from './content.ts'
 import { sayFiles } from './files.ts'
-import { POLL_OPTION_MAX, POLL_QUESTION_MAX, POLL_REASON_MAX } from '../../extensions/channels/rules.ts'
-import { LINE_BODY_MAX, multiline, type ErrorCode } from './projection.ts'
+import { LINE_BODY_MAX, multiline, POLL_OPTION_MAX, POLL_QUESTION_MAX, POLL_REASON_MAX, type ErrorCode } from './projection.ts'
 
 /** Characters of a speech: a page shows a line whole up to this, so the phone never writes what it cannot read back. */
 export const SAY_TEXT_MAX = LINE_BODY_MAX
