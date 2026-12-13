@@ -222,8 +222,8 @@ export interface TetherApi {
   inspectFile(path: string): Promise<FileTarget>
   /** Opens a binary or too large file with the system's program (never one that would run). */
   openFileExternal(path: string): Promise<{ ok: true } | { ok: false; message: string }>
-  /** Ctrl+click on terminal paths (app/main/terminal-links-main.ts): the first candidate that exists, read against the pane's opening folder `cwd`; null when none does. */
-  resolveTerminalLink(cwd: string | undefined, candidates: string[]): Promise<ResolvedPath | null>
+  /** Ctrl+click on terminal paths (app/main/terminal-links-main.ts): the first candidate that exists, read against the pane's opening folder `cwd`; null when none does. `gitRoot` (a note's links): a relative path not under `cwd` is read from the root of the repository `cwd` is in. */
+  resolveTerminalLink(cwd: string | undefined, candidates: string[], opts?: { gitRoot?: boolean }): Promise<ResolvedPath | null>
   /**
    * The user's keyboard shortcuts (<TETHER_HOME>/keybindings.json; the renderer owns the format, app/renderer/keybindings-rules.ts).
    * Main reads the text and reports every change on disk through `onKeybindingsChanged` (the shortcuts screen's own write included; the keybindings-screen extension writes it on its bus).

@@ -14,6 +14,7 @@ import { posix, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { removeLinkQueryString, removeLinkSuffix, winDrivePrefix } from '../shared/vscode-terminal-link-parsing.ts'
 import type { ResolvedPath } from '../shared/vscode-terminal-link-detector.ts'
+import { findGitRoot } from './note-files.ts'
 
 export type PathPlatform = 'win32' | 'posix'
 
@@ -67,13 +68,20 @@ export interface LinkResolverOptions {
   home?: string
   now?: () => number
   stat?: (path: string) => Promise<{ isDirectory(): boolean }>
+  /** The repository root a folder is in (async, never a sync read); undefined outside a repository. */
+  gitRoot?: (dir: string) => Promise<string | undefined>
 }
+
+/** What a caller may add to the question: `gitRoot` reads a relative path against the repository root too, when it is not under `cwd` (a note's links). */
+export interface ResolveOptions { gitRoot?: boolean }
 
 export class TerminalLinkResolver {
   private readonly platform: PathPlatform
   private readonly home: string | undefined
   private readonly now: () => number
   private readonly statFn: (path: string) => Promise<{ isDirectory(): boolean }>
+  private readonly gitRootFn: (dir: string) => Promise<string | undefined>
+  private readonly roots = new Map<string, { until: number; root: Promise<string | undefined> }>()
   private readonly cache = new Map<string, { until: number; value: ResolvedPath | null }>()
   /** How many stats ran (the unit tests count them to see the cache work). */
   stats = 0
@@ -83,15 +91,38 @@ export class TerminalLinkResolver {
     this.home = 'home' in opts ? opts.home : homedir()
     this.now = opts.now ?? Date.now
     this.statFn = opts.stat ?? stat
+    this.gitRootFn = opts.gitRoot ?? findGitRoot
   }
 
-  /** The first candidate that exists, resolved against the opening folder `cwd`; null when none does. */
-  async resolve(cwd: string | undefined, candidates: readonly string[]): Promise<ResolvedPath | null> {
+  /**
+   * The first candidate that exists, resolved against the opening folder `cwd`; with `gitRoot`, a relative candidate that is not
+   * there is read once more from the root of the repository `cwd` is in. null when none exists.
+   */
+  async resolve(cwd: string | undefined, candidates: readonly string[], opts: ResolveOptions = {}): Promise<ResolvedPath | null> {
     for (const candidate of candidates) {
-      const found = await this.one(cwd, candidate)
+      const found = (await this.one(cwd, candidate)) ?? (opts.gitRoot && cwd ? await this.fromRoot(cwd, candidate) : null)
       if (found) return found
     }
     return null
+  }
+
+  private async fromRoot(cwd: string, candidate: string): Promise<ResolvedPath | null> {
+    const root = await this.rootOf(cwd)
+    if (!root) return null
+    // An absolute or `~` path reads the same from any folder: it was already asked.
+    if (candidatePath(candidate, root, this.home, this.platform) === candidatePath(candidate, cwd, this.home, this.platform)) return null
+    return this.one(root, candidate)
+  }
+
+  /** The repository root of a folder, asked once per folder for a while (a note's links all share it). */
+  private rootOf(dir: string): Promise<string | undefined> {
+    const t = this.now()
+    const kept = this.roots.get(dir)
+    if (kept && kept.until > t) return kept.root
+    if (this.roots.size >= CACHE_MAX) this.roots.clear()
+    const root = this.gitRootFn(dir).catch(() => undefined)
+    this.roots.set(dir, { until: t + FOUND_TTL_MS, root })
+    return root
   }
 
   private async one(cwd: string | undefined, candidate: string): Promise<ResolvedPath | null> {
@@ -118,10 +149,10 @@ const MAX_CANDIDATE_LENGTH = 1024
 
 /** Wires `terminallinks:resolve` (cwd, candidates) → the first existing candidate or null. */
 export function registerTerminalLinks(ipcMain: IpcMain, resolver = new TerminalLinkResolver()): TerminalLinkResolver {
-  ipcMain.handle('terminallinks:resolve', (_e, cwd: unknown, candidates: unknown): Promise<ResolvedPath | null> => {
+  ipcMain.handle('terminallinks:resolve', (_e, cwd: unknown, candidates: unknown, opts: unknown): Promise<ResolvedPath | null> => {
     if (!Array.isArray(candidates)) return Promise.resolve(null)
     const list = candidates.filter((c): c is string => typeof c === 'string' && c.length > 0 && c.length <= MAX_CANDIDATE_LENGTH).slice(0, MAX_CANDIDATES)
-    return resolver.resolve(typeof cwd === 'string' && cwd !== '' ? cwd : undefined, list)
+    return resolver.resolve(typeof cwd === 'string' && cwd !== '' ? cwd : undefined, list, { gitRoot: (opts as ResolveOptions | undefined)?.gitRoot === true })
   })
   return resolver
 }
