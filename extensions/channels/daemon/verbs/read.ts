@@ -71,11 +71,11 @@ function pollRow(l: Line, s: PollState | undefined): string {
 
 export const readVerb: VerbDef = {
   name: 'read',
-  description: 'Read the lines of a channel, member or not. Without `since`: the latest `limit` lines (default 50), and `more` says older ones exist. With `since` (a seq): the lines after it, and `more` says newer ones exist. `end` is the seq of the last line returned: pass it as `since` to go on. A reply says which line it answers (`(em resposta a N)`, and `replyTo`). A message that got reactions shows them in brackets (and as `reactions`); a reaction takes a seq of its own, so message numbers may skip. With `since`, `earlier` lists the new reactions to messages before the stretch. A poll shows its votes now, or its result once closed; `owed` lists the open polls waiting for your vote. You see the conversation from when you joined: what was said before, or while you were out of the channel, is not shown to you.',
+  description: 'Read the lines of a channel, member or not. Without `since`: the latest `limit` lines (default 50), and `more` says older ones exist. With `before` (a seq, the `start` of the last read): the latest `limit` lines before it. With `since` (a seq): the lines after it, and `more` says newer ones exist. In a broadcast a call goes through a bounded stretch of the record: `more` with no lines (or fewer than `limit`) means go on with `end` as `since` (or `start` as `before`). `end` is the seq of the last line returned: pass it as `since` to go on. A reply says which line it answers (`(em resposta a N)`, and `replyTo`). A message that got reactions shows them in brackets (and as `reactions`); a reaction takes a seq of its own, so message numbers may skip. With `since`, `earlier` lists the new reactions to messages before the stretch. A poll shows its votes now, or its result once closed; `owed` lists the open polls waiting for your vote. You see the conversation from when you joined: what was said before, or while you were out of the channel, is not shown to you.',
   help: 'Lê as linhas de um canal (--since N, --limit N).',
   input: {
     type: 'object',
-    properties: { canal: CANAL_PROP, since: { type: 'number' }, limit: { type: 'number' }, closed: { type: 'boolean' } },
+    properties: { canal: CANAL_PROP, since: { type: 'number' }, before: { type: 'number' }, limit: { type: 'number' }, closed: { type: 'boolean' } },
     required: ['canal'],
   },
   positional: ['canal'],
@@ -85,7 +85,8 @@ export const readVerb: VerbDef = {
     const limit = Math.min(Math.max(optInt(args, 'limit') ?? DEFAULT_LIMIT, 1), MAX_LIMIT)
     const store = deps.channels.store
     // Only what the caller sees (its windows, rules.ts `visibleTo`): what was said before it joined, or while it was out, never.
-    const page = await store.page(ch.id, caller.slotId, since === undefined ? {} : { since }, limit)
+    const before = optInt(args, 'before')
+    const page = await store.page(ch.id, caller.slotId, since !== undefined ? { since } : before !== undefined ? { before } : {}, limit)
     const raw = page.lines
     // `end` passes the stretch read, gaps included, so the next `since` goes on past them.
     const end = since === undefined ? (raw.at(-1)?.seq ?? 0) : page.end
@@ -148,6 +149,9 @@ export const readVerb: VerbDef = {
     })
     return ok(text, {
       channel: refOf(ch), lines, end, more,
+      // Reading backward with more behind: where the next older stretch starts (pass it as `before`).
+      ...(since === undefined && more ? { start: page.start } : {}),
+      ...(ch.quiet ? { quiet: ch.quiet } : {}),
       ...(earlier.size ? { earlier: [...earlier].map(([seq, list]) => ({ seq, reactions: list })) } : {}),
       ...(owed.length ? { owed: owed.map((p) => ({ poll: p.seq, closesAt: p.closesAt, options: p.options })) } : {}),
     })

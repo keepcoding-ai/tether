@@ -82,6 +82,8 @@ export const forgottenLine = (room: string, who: string): string => `${who} saiu
 export const removedLine = (room: string, who: string): string => `${who} foi tirado de #${room}`
 export const mutedLine = (room: string, who: string, by: string): string => `${who} foi calado em #${room} por ${by}`
 export const unmutedLine = (room: string, who: string): string => `${who} pode falar de novo em #${room}`
+export const quietLine = (room: string, by: string): string => `Canal calado por ${by}: só a pessoa fala.`
+export const unquietLine = (_room: string): string => 'O canal volta a aceitar falas.'
 export const closedLine = (room: string, by: string): string => `#${room} foi encerrado por ${by}`
 export const reopenedLine = (room: string, by: string): string => `#${room} foi reaberto por ${by}`
 /** The person started a reserved conversation: only those who hear it read this line (the others' windows closed before it). */
@@ -197,4 +199,22 @@ export function mergedNotice(room: string, t: Tally, path: Path = 'inside', tool
 /** The one notice per channel a member gets when its process runs again. */
 export function returnNotice(room: string, t: Tally, path: Path = 'inside', tools = false): string {
   return `você voltou · #${room}: ${amount(t)}; ${readHint(room, t.since, path, tools)}`
+}
+
+/**
+ * The last line of an owner's message of a broadcast as a target gets it: how to reply (only to the owner, with `reply`), that
+ * nobody else sees the reply (closed) or that all replies come in one summary when the round closes (open), the quick question's
+ * one line, and that one with nothing to say stays silent. The body itself goes as written.
+ */
+export function withBroadcastHint(body: string, room: string, seq: number, o: { quick?: boolean; open?: boolean; tools?: boolean } = {}): string {
+  const tool = `channels_say (canal "${room}", reply ${seq})`
+  const how = o.tools ? `pela ferramenta ${tool}` : `pela ferramenta ${tool} ou node "$TETHER_CLI" channels say ${room} "<texto>" --reply ${seq}`
+  const seen = o.open ? 'as respostas de todos chegam a cada um num resumo quando a rodada fechar' : 'só o dono vê a sua resposta'
+  return `${body.replace(/\n+$/, '')}\n(broadcast !${room}: responda só ao dono, ${o.quick ? 'em UMA linha, ' : ''}${how}; ${seen}; se não tem o que dizer, fique calado.)`
+}
+
+/** The summary of an open round: the replies as they were written, one per line, or that nobody (else) replied. */
+export function roundSummaryText(room: string, seq: number, replies: ReadonlyArray<{ name: string; body: string }>): string {
+  if (replies.length === 0) return `Rodada !${room}#${seq} fechou: ninguém mais respondeu.`
+  return `Rodada !${room}#${seq} fechou. Respostas (${replies.length}):\n${replies.map((r) => `- ${r.name}: ${r.body}`).join('\n')}`
 }

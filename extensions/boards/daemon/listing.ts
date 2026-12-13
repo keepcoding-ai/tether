@@ -101,21 +101,23 @@ export async function pageAfter(door: Door, f: Filter, stage: Stage, after: stri
   return { issues: out, ...(more && last ? { next: cursorOf(last) } : {}) }
 }
 
-/** Every id the board shows (all its stages). Only ids are kept. */
-export async function scanIds(door: Door, f: Filter, now: number, env?: Env): Promise<Map<string, Stage>> {
-  const ids = new Map<string, Stage>()
-  if (wantsHibernated(f)) {
-    for (const s of await gatherWithHibernated(door, f, stagesOf(f), now, env)) ids.set(s.id, s.stage)
-    return ids
-  }
+/** Every issue the board shows (all its stages), as the door gave them: the summaries are the door's own memory, not copies. Newest first. */
+export async function scanSummaries(door: Door, f: Filter, now: number, env?: Env): Promise<Summary[]> {
+  if (wantsHibernated(f)) return gatherWithHibernated(door, f, stagesOf(f), now, env)
+  const out: Summary[] = []
   const { query } = pushDown(f, stagesOf(f))
   for (let cursor: string | undefined; ;) {
     const page = await door.list({ ...query, limit: PAGE, ...(cursor ? { cursor } : {}) })
-    for (const s of page.issues) if (passes(f, s, now, undefined, env)) ids.set(s.id, s.stage)
+    for (const s of page.issues) if (passes(f, s, now, undefined, env)) out.push(s)
     if (!page.next) break
     cursor = page.next
   }
-  return ids
+  return out
+}
+
+/** Every id the board shows (all its stages). Only ids are kept. */
+export async function scanIds(door: Door, f: Filter, now: number, env?: Env): Promise<Map<string, Stage>> {
+  return new Map((await scanSummaries(door, f, now, env)).map((s) => [s.id, s.stage]))
 }
 
 /** The folders of the slots that own some issue, sorted: the choices of the `dir` condition (an owner whose folder is unknown adds none). */

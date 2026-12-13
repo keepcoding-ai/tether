@@ -61,6 +61,8 @@ export interface ComposerOptions {
   edit?: { save(seq: number, text: string): Promise<void>; answered(seq: number, text: string): void }
   /** The speech Ctrl+↑ answers: the newest of another member (not hers, not a notice). Absent or undefined: the key does nothing. */
   lastOther?(): ReplyDraft | undefined
+  /** The poll form closed (Esc, cancel, or the poll opened). */
+  pollClosed?(): void
   /**
    * The "/" commands of the channel (commands.ts) this box can run now, read when the list opens or a line is read, and the runner.
    * `poll` is the box's own form and needs no runner. Absent: only `/enquete` (when the poll is there).
@@ -111,6 +113,8 @@ export const SAY_PLACEHOLDER = { on: 'Escreva para o canal…', off: 'Escreva pa
 /** The field's accessible name, and what is announced when it goes off (a disabled field cannot take the focus to say it itself). */
 export const SAY_LABEL = { on: 'Mensagem para o canal', off: 'Mensagem para o canal, desligada: ninguém ouve ainda' } as const
 /** The compact field's height: one line, and the most it grows to before it scrolls inside. */
+/** The field's placeholder in a broadcast. */
+export const BROADCAST_PLACEHOLDER = 'Escreva para o alvo…'
 export const FIELD_MIN = 32
 export const FIELD_MAX = 200
 export const FIELD_HINT = 'Enter envia · Shift+Enter quebra linha'
@@ -150,6 +154,13 @@ export interface Composer {
   address(name: string): void
   /** Opens the poll form above the box (the draft in the field stays); `question` pre-fills it. */
   openPoll(question?: string): void
+  /** Whether the poll form is open. */
+  pollOpen(): boolean
+  /**
+   * A broadcast (P8b): the row of the target (seals, type, mode) stands above the field in place of "para [todos]", and the field
+   * speaks to the target. Undefined: the common box.
+   */
+  setTarget(row: HTMLElement | undefined): void
   /** Files dropped on the pane (A3): chips by the paste's road; 'off' while nobody hears (the box is off), 'no-file' when nothing dropped is a file on disk. */
   drop(dt: DataTransfer): 'added' | 'off' | 'no-file'
   /**
@@ -312,7 +323,8 @@ export function createComposer(opts: ComposerOptions): Composer {
   const sendBtn = el('button', 'ch-send')
   sendBtn.type = 'button'
   if (compact) { sendBtn.classList.add('round'); sendBtn.setAttribute('aria-label', 'Enviar'); sendBtn.append(glyph('arrow-up')) } else sendBtn.append(glyph('paper-plane-tilt'), document.createTextNode('Enviar'))
-  head.append('para ', pick.element)
+  const paraWord = el('span', 'ch-say-para', 'para ')
+  head.append(paraWord, pick.element)
   // The poll: a button next to "Enviar" and the form pinned above the whole box. The box and its draft are not touched by it.
   const pollBtn = el('button', 'ch-pollbtn')
   pollBtn.type = 'button'
@@ -321,9 +333,12 @@ export function createComposer(opts: ComposerOptions): Composer {
   const form = createPollForm({
     members: () => opts.poll?.members() ?? [],
     open: args => opts.poll!.open(args),
-    closed: () => { if (enabled) field.focus() },
+    closed: () => { opts.pollClosed?.(); if (enabled) field.focus() },
+    targeted: () => targetRow !== undefined,
     work,
   })
+  /** A broadcast's target row (the seals, the type and the mode), in place of "para [todos]"; undefined in a common channel. */
+  let targetRow: HTMLElement | undefined
   // The files (A1): the clip at the left of the row (the menu path of pasting) and the chips above the head.
   const clipBtn = el('button', 'ch-act ch-clip')
   clipBtn.type = 'button'
@@ -542,7 +557,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     form.setEnabled(enabled)
     paintReply()
     paintEdit()
-    field.placeholder = !enabled ? SAY_PLACEHOLDER.off : box && box.count() > 0 ? SAY_PLACEHOLDER_FILES : SAY_PLACEHOLDER.on
+    field.placeholder = !enabled ? SAY_PLACEHOLDER.off : box && box.count() > 0 ? SAY_PLACEHOLDER_FILES : targetRow ? BROADCAST_PLACEHOLDER : SAY_PLACEHOLDER.on
     field.setAttribute('aria-label', enabled ? SAY_LABEL.on : SAY_LABEL.off)
     note.textContent = enabled ? '' : SAY_OFF_NOTE
     sendBtn.title = enabled ? '' : 'Ninguém ouve ainda'
@@ -997,6 +1012,17 @@ export function createComposer(opts: ComposerOptions): Composer {
       if (enabled) field.focus()
     },
     openPoll(question) { if (enabled && opts.poll) form.show(question) },
+    pollOpen: () => form.isOpen(),
+    setTarget(row) {
+      if (row === targetRow) return
+      targetRow?.remove()
+      targetRow = row
+      if (row) head.before(row)
+      element.classList.toggle('bcast', row !== undefined)
+      paraWord.hidden = row !== undefined
+      pick.element.hidden = row !== undefined
+      paintEnabled()
+    },
     drop(dt) {
       if (!enabled || !box) return 'off'
       return box.drop(dt) ? 'added' : 'no-file'

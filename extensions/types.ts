@@ -206,6 +206,31 @@ export interface PanePillContribution {
   after?: string
 }
 
+/**
+ * A background process recipe (`contributes.procRecipes`): data only, listed in the Processos pad's "Receitas"; the process exists
+ * only after the person presses "Ligar" there. `command`, `args`, the values of `env` and `cwd` may hold two placeholders, filled at
+ * that moment: `${port}` (a free port: `port` if nothing listens on it nor declares it, else the next free one) and `${home}` (the
+ * tether's home). Any other `${…}` is refused, so a literal `${port}` cannot be written (no escape). Never a secret in `args` or `env`:
+ * a token comes from the person's environment, which the process inherits from tetherd.
+ */
+export interface ProcRecipeContribution {
+  /** Stable; the process' name in tetherd is `<extension id>-<id>` (lowercase, digits, `-`, `_`). */
+  id: string
+  /** The row's title ("OpenClaw Gateway"). */
+  label: string
+  /** One line: what the process is for (the card's description). */
+  description?: string
+  command: string
+  args: readonly string[]
+  env?: Readonly<Record<string, string>>
+  /** Absolute after filling; default `${home}`. */
+  cwd?: string
+  /** The port `${port}` starts from; required when `${port}` is used. */
+  port?: number
+  /** The run's lease, asked at the start (`tether proc start --lease … --lease-reason …`): `duration` like '24h', a reason. */
+  lease: { duration: string; reason: string }
+}
+
 /** The argument a pane pill's command gets when it must only open the pane, never toggle it. */
 export const PANE_PILL_OPEN = 'pane-pill.open'
 
@@ -245,6 +270,8 @@ export interface ExtensionManifest {
     systemDesks?: readonly SystemDeskContribution[]
     /** Pills in the capsule that go to a pane. */
     panePills?: readonly PanePillContribution[]
+    /** Background process recipes the person turns on from the Processos pad ("Receitas" → "Ligar"). */
+    procRecipes?: readonly ProcRecipeContribution[]
   }
 }
 

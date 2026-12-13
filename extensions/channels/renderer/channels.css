@@ -10,6 +10,9 @@
 /* The count of members opens their box over the conversation: a quiet button inside the subtitle. */
 .ch-count { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
 .ch-count:hover { color: var(--fg); }
+/* Beside the count: who does not hear now (hearWarn), a small warning chip on the subtitle's line. */
+.ch-count-warn { display: inline-flex; align-items: center; gap: 3px; vertical-align: middle; padding: 0 5px; font-size: 11px; line-height: 16px; }
+.ch-count-warn svg.ph { width: 11px; height: 11px; }
 .ch-bar { margin-left: auto; display: flex; align-items: center; gap: 2px; }
 .ch-act { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; min-width: 28px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font: 12px var(--ui); cursor: pointer; }
 .ch-act svg.ph { width: 15px; height: 15px; }
@@ -713,6 +716,12 @@ button.ch-opt:hover { background: var(--bg-hover); }
 
 /* The reserved conversation (canais-surdo, step 5): the band in the header and over the box, the choice of who hears, the mark of a speech. */
 .ch-reserve-band { flex: 1 0 100%; order: 9; display: flex; align-items: center; gap: 7px; padding: 4px 8px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 6px; background: color-mix(in srgb, var(--accent) 9%, transparent); font-size: 12px; }
+.ch-flip-strip { flex: 1 0 100%; order: 9; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ch-flip-strip[hidden] { display: none; }
+.ch-flip-row { display: flex; align-items: center; gap: 7px; padding: 4px 8px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 6px; background: color-mix(in srgb, var(--accent) 9%, transparent); font-size: 12px; }
+.ch-flip-row svg.ph { flex: none; width: 13px; height: 13px; }
+.ch-flip-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-flip-undo { flex: none; padding: 2px 10px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-3); color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; }
 .ch-reserve-band[hidden], .ch-say-reserved[hidden], .ch-rb-alert[hidden] { display: none; }
 .ch-reserve-band-t, .ch-say-reserved-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-reserve-alert { display: inline-flex; color: var(--warn); }
@@ -808,3 +817,105 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-strip-more { position: relative; flex: none; padding: 0 6px; border: 1px solid var(--border); border-radius: 9px; background: none; color: var(--fg-dim); font: inherit; cursor: pointer; }
 .ch-strip-more:hover, .ch-strip-more:focus-visible { color: var(--fg); }
 .ch-strip-hot { position: absolute; top: -2px; right: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+
+/* ---------- the broadcast (`!`, P8b): the target row, the owner's message, the quick list ---------- */
+/* The identity's states: vivo = --ok, suspenso = --warn, hibernando = --float-accent (no orange: it is "para você", P1). */
+.ch-pane { --bc-vivo: var(--ok); --bc-susp: var(--warn); --bc-hib: var(--float-accent); }
+.ch-say.bcast .ch-say-to { display: none; }
+.bc-target { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--fg-dim); }
+.bc-seals, .bc-kinds { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; }
+.bc-lb { margin-right: 2px; }
+.bc-group { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.bc-kind.on, .bc-mode.on { border-color: var(--accent); color: var(--fg); background: color-mix(in srgb, var(--accent) 16%, var(--bg)); font-weight: 600; }
+.bc-mode svg.ph { width: 12px; height: 12px; margin-right: 3px; }
+.bc-hint { font-size: 11.5px; color: var(--fg-dim); border-left: 2px solid var(--accent); padding: 2px 8px; background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 0 5px 5px 0; }
+.bc-seal { display: inline-flex; align-items: center; height: 22px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--border)); background: color-mix(in srgb, var(--accent) 12%, var(--bg-2)); color: var(--fg); overflow: hidden; }
+.bc-seal.pack { border-color: color-mix(in srgb, var(--ok) 55%, var(--border)); background: color-mix(in srgb, var(--ok) 11%, var(--bg-2)); }
+.bc-seal[data-st] .bc-wdot { margin-left: 8px; }
+.bc-seal-b { height: 100%; padding: 0 4px 0 10px; border: 0; background: none; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.bc-seal-b:only-child { padding-right: 10px; }
+.bc-seal-b:hover { text-decoration: underline; }
+.bc-seal-x { display: grid; place-items: center; width: 22px; height: 100%; border: 0; background: none; color: var(--fg-dim); cursor: pointer; }
+.bc-seal-x:hover { color: var(--fg); background: var(--bg-hover); }
+.bc-seal-x svg.ph { width: 11px; height: 11px; }
+.bc-sum { height: 22px; padding: 0 10px; border-radius: 999px; border: 0; background: var(--accent); color: var(--on-accent); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.bc-add { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 8px; border-radius: 999px; border: 1px dashed var(--border); background: none; color: var(--fg-dim); font: inherit; font-size: 12px; cursor: pointer; }
+.bc-add:hover { color: var(--fg); }
+.bc-add svg.ph { width: 12px; height: 12px; }
+/* The "+ selo" row under the seals (inline, opened by the button): "mesa" and a toggle chip per desk, "estado" and a chip per state with its dot. */
+.bc-seal-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 11.5px; color: var(--fg-dim); }
+.bc-seal-row > .bc-lb { margin-left: 6px; }
+.bc-fchip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); color: var(--fg-dim); font: 11.5px var(--ui); cursor: pointer; }
+.bc-fchip:hover { background: var(--bg-hover); color: var(--fg); }
+.bc-fchip[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--bg)); color: var(--fg); font-weight: 600; }
+.bc-wdot { width: 7px; height: 7px; border-radius: 50%; background: var(--wc, var(--fg-dim)); flex: none; }
+[data-st="live"] > .bc-wdot, .bc-wv[data-w="live"] { --wc: var(--bc-vivo); }
+[data-st="suspended"] > .bc-wdot, .bc-wv[data-w="suspended"] { --wc: var(--bc-susp); }
+[data-st="asleep"] > .bc-wdot, .bc-wv[data-w="asleep"] { --wc: var(--bc-hib); }
+.bc-to { appearance: none; border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--fg); cursor: pointer; text-decoration: underline dotted var(--fg-dim); }
+.bc-to:hover { color: var(--accent); }
+.bc-ask { margin-top: 4px; font-size: 12px; color: var(--fg-dim); }
+.bc-x { display: flex; flex-direction: column; gap: 8px; max-width: 640px; margin-top: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.bc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bc-tag { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border-radius: 999px; font-size: 10.5px; line-height: 16px; font-weight: 600; background: var(--bg-3); color: var(--fg); }
+.bc-tag.mode { background: none; border: 1px solid var(--border); color: var(--fg-dim); font-weight: 500; }
+.bc-tag svg.ph { width: 11px; height: 11px; }
+.bc-nm { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.bc-big { font-size: 30px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bc-big small { font-size: 18px; color: var(--fg-dim); font-weight: 600; }
+.bc-lbl { font-size: 13px; color: var(--fg); }
+.bc-read .bc-lbl { font-size: 12.5px; }
+.bc-brk { font-size: 11.5px; color: var(--fg-dim); }
+.bc-waves { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.bc-wv { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--fg-dim); }
+.bc-wv.idle { opacity: .5; }
+.bc-wh { display: flex; align-items: center; gap: 5px; }
+.bc-wh b { color: var(--fg); font-weight: 600; }
+.bc-wn { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--fg); }
+.bc-bar { height: 4px; border-radius: 2px; background: var(--bg-3); overflow: hidden; }
+.bc-bar i { display: block; height: 100%; background: var(--wc); }
+.bc-tally { display: flex; flex-direction: column; gap: 2px; }
+.bc-tl-h { font-size: 11px; color: var(--fg-dim); margin-bottom: 2px; }
+.bc-tl { display: grid; grid-template-columns: minmax(0, 190px) 1fr 40px; align-items: center; gap: 10px; padding: 3px 6px; border-radius: 6px; }
+.bc-tl.on { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.bc-tl-pick { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; padding: 2px 0; text-align: left; min-width: 0; }
+.bc-tl-lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bc-cb { width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid var(--fg-dim); display: grid; place-items: center; flex: none; }
+.bc-tl.on .bc-cb { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.bc-cb svg.ph { width: 11px; height: 11px; }
+.bc-tl-bar { height: 6px; border-radius: 3px; background: var(--bg-3); overflow: hidden; }
+.bc-tl-bar i { display: block; height: 100%; background: var(--accent); }
+.bc-tl.nr .bc-tl-bar i { background: var(--fg-dim); }
+.bc-tl-n { border: 0; background: none; color: var(--fg); font: inherit; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; text-align: right; text-decoration: underline dotted var(--fg-dim); }
+.bc-closed { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--fg-dim); }
+.bc-closed svg.ph { width: 12px; height: 12px; }
+.bc-sp { flex: 1; }
+/* The identity with its state: a dot on the corner; hibernating dims the mark; woken by the tether, it pulses while seen. */
+.bc-idm { position: relative; display: inline-flex; align-items: center; gap: 2px; flex: none; --zz-ring: var(--bg); }
+.bc-zz { position: absolute; right: -4px; bottom: -4px; width: 11px; height: 11px; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 0 0 2px var(--zz-ring); }
+.bc-zz svg.ph { width: 8px; height: 8px; }
+.bc-idm[data-st="vivo"] .bc-zz, .bc-idm[data-st="acordado"] .bc-zz { background: var(--bc-vivo); }
+.bc-idm[data-st="suspenso"] .bc-zz { background: var(--bc-susp); color: var(--on-warn); }
+.bc-idm[data-st="hibernando"] .bc-zz { background: var(--bc-hib); color: var(--bg); }
+.bc-idm[data-st="hibernando"] > :not(.bc-zz) { opacity: .6; filter: saturate(.35); }
+@media (prefers-reduced-motion: no-preference) { .bc-idm[data-st="acordado"] .bc-zz { animation: bc-wake 1.1s ease-in-out infinite; } }
+@keyframes bc-wake { 50% { box-shadow: 0 0 0 2px var(--zz-ring), 0 0 0 5px color-mix(in srgb, var(--bc-vivo) 35%, transparent); } }
+.bc-roll { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; max-width: 760px; }
+.bc-roll-sec { padding: 10px 8px 2px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); }
+.bc-rr { display: grid; grid-template-columns: 170px 124px minmax(0, 1fr); align-items: center; gap: 10px; padding: 5px 8px; border-radius: 6px; min-height: 36px; }
+.bc-rr:hover { background: var(--bg-hover); --zz-ring: var(--bg-hover); }
+.bc-rr.na { opacity: .72; }
+.bc-idc { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bc-nmc { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.bc-nmc b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bc-nmc span { font-size: 10.5px; color: var(--fg-dim); }
+.bc-rs { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; justify-self: start; color: var(--fg); background: var(--bg-3); }
+.bc-rs svg.ph { width: 11px; height: 11px; }
+.bc-rs[data-s="replied"] { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.bc-rs[data-s="thinking"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.bc-rs[data-s="queued"] { background: none; border: 1px dashed var(--border); color: var(--fg-dim); font-weight: 500; }
+.bc-ans { display: flex; align-items: baseline; min-width: 0; font-size: 12.5px; color: var(--fg); }
+.bc-ans-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bc-more { appearance: none; border: 0; background: none; padding: 0 0 0 6px; font: inherit; font-size: 12px; color: var(--accent); cursor: pointer; white-space: nowrap; }
+.bc-more:hover { text-decoration: underline; }
+.bc-full { grid-column: 1 / -1; margin: 0 0 4px; padding: 4px 8px; border-radius: 6px; background: var(--bg-2); }

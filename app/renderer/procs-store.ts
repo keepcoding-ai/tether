@@ -24,6 +24,11 @@ export interface ProcActOptions {
   reason?: string
 }
 
+/** A new process' options: the run's lease asked at the start (`tether proc start --lease 24h --lease-reason "…"`). */
+export interface ProcCreateOptions {
+  lease?: { duration: string; reason: string }
+}
+
 /** A watch of a process' output. `scrollback` is absent when the host holds no run of it in memory; `error` when tetherd refused. */
 export interface ProcAttachment {
   scrollback?: string
@@ -88,8 +93,9 @@ export class ProcsStore {
    * Registers and starts a new process with its recipe: the same `proc-start` as `tether proc start <nome> … -- <comando…>`.
    * The recipe (its env values among it) goes in this request and nowhere else; the reply comes back with names only.
    */
-  async create(name: string, recipe: ProcRecipe): Promise<Reply> {
-    const r = await this.request({ t: 'proc-start', name, recipe })
+  async create(name: string, recipe: ProcRecipe, opts: ProcCreateOptions = {}): Promise<Reply> {
+    const lease = opts.lease ? { lease: opts.lease.duration, leaseReason: opts.lease.reason } : {}
+    const r = await this.request({ t: 'proc-start', name, recipe, ...lease })
     return r.t === 'ok' && r.proc ? { ...r, proc: namesOnly(r.proc) } : r
   }
   stop(name: string, opts: ProcActOptions = {}): Promise<Reply> { return this.request({ t: 'proc-stop', name, ...guard(opts) }) }

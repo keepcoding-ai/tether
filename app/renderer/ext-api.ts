@@ -50,7 +50,8 @@ import type { AgentPane, RondaAnswer, RondaChange } from './agent-panes.ts'
 import type { ProfileView } from './profile-views.ts'
 import type { StatusView } from './status-rules.ts'
 import type { FrameSnapshot, PanelFrameTree } from './panel-frames.ts'
-import type { ProcActOptions, ProcAttachment, ProcsChange } from './procs-store.ts'
+import type { ProcActOptions, ProcAttachment, ProcCreateOptions, ProcsChange } from './procs-store.ts'
+import type { ContributedProcRecipe } from './proc-recipes.ts'
 import type { Reply } from '../../src/daemon/protocol.ts'
 import type { SlotExt as SlotCreateExt } from '../../src/core/slot-ext.ts'
 import type { ClosedSession } from './closed-sessions-rules.ts'
@@ -74,7 +75,8 @@ export type { Brand } from '../shared/brand.ts'
 export type { MenuChoice, MenuControl, MenuSwitch } from './menu-control.ts'
 export type { SurfaceBinding, SurfaceHostState, SurfaceShieldEvent } from './surface-host.ts'
 export type { StatusBadge, StatusHandle, StatusItem, StatusState, StatusView } from './status-rules.ts'
-export type { ProcActOptions, ProcAttachment, ProcsChange } from './procs-store.ts'
+export type { ProcActOptions, ProcAttachment, ProcCreateOptions, ProcsChange } from './procs-store.ts'
+export type { ContributedProcRecipe } from './proc-recipes.ts'
 export type { FrameDeskGroup, FrameFilter, FramePane, FrameSnapshot, PanelFrameRow, PanelFrameTree } from './panel-frames.ts'
 export type { ExtObjectChange, ExtObjects } from '../shared/api.ts'
 
@@ -704,6 +706,17 @@ export interface PickSpec<T> {
    * list is drawn as virtual rows. Absent: the whole list comes from `items`.
    */
   page?: (q: PickPageQuery) => Promise<{ items: readonly PickItem<T>[]; next?: string }>
+  /**
+   * The row's own menu: a row for which it gives rows draws a "⋯" at its right end; the "⋯", Shift+F10 and the context-menu
+   * key on the row under the cursor, and the right button on a row, open those rows in the app's context menu over the box.
+   * Choosing one of its rows closes the box first (it answers as closed, as Esc) and then runs the row, so what the row opens
+   * (a pane, a card, a dialog, another box) is not under the box; Esc closes only the menu and leaves the box as it was. Asked
+   * when the row is drawn (no `at`) and again when the menu opens, with the point it opens at (`at`, for rows that open a
+   * popover there). Absent: no "⋯" and no menu.
+   */
+  rowMenu?: (item: PickItem<T>, at?: { x: number; y: number }) => readonly ContextMenuRow[]
+  /** The surface of `rowMenu` (whose marks the person's menu state holds). Absent: the extension's `context`. */
+  rowMenuSurface?: ContextMenuSurface
 }
 
 /**
@@ -720,6 +733,11 @@ export interface PickManySpec<T> extends PickSpec<T> {
    * counted on the button nor answered; unmarking one changes nothing. Absent: every row starts unmarked.
    */
   held?: readonly T[]
+  /**
+   * Rows that start marked and ARE answered (a target to adjust): unmarking one leaves it out. They need not be in the first page:
+   * the box knows their items from here. Absent: none.
+   */
+  marked?: readonly PickItem<T>[]
 }
 
 export interface TetherUi {
@@ -1292,7 +1310,11 @@ export interface TetherUi {
      * `recipe.env` go to tetherd in this request only: nothing in the app keeps, logs or shows them, and every process the
      * app holds (the list, the reply, `info`) carries the variables' names only.
      */
-    create(name: string, recipe: ProcRecipe): Promise<Reply>
+    create(name: string, recipe: ProcRecipe, opts?: ProcCreateOptions): Promise<Reply>
+    /** The background process recipes the active extensions contribute (`contributes.procRecipes`), in declaration order. */
+    recipes(): readonly ContributedProcRecipe[]
+    /** An extension's recipes came or went. */
+    onDidChangeRecipes(listener: () => void): IDisposable
     stop(name: string, opts?: ProcActOptions): Promise<Reply>
     restart(name: string, opts?: ProcActOptions): Promise<Reply>
     forget(name: string, opts?: ProcActOptions): Promise<Reply>

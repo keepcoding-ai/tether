@@ -240,7 +240,7 @@ test('computer pad: sessions by agent, the replay, export, release and the Lixei
     await win.locator(`${PAD} .pad-head .ab-act[data-label="Retomar"]`).click()
     await until('resumed', async () => (await pad()).mode === 'agent')
     assert.equal((await status()).control, 'agent')
-    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.webContents.send('ext:computer:pause') })
+    await app.evaluate(() => (globalThis as unknown as { __computerControl: { pause(): Promise<void> } }).__computerControl.pause())
     await until('paused by main', async () => (await status()).control === 'paused')
     await until('the pad follows', async () => (await pad()).mode === 'paused')
     await win.locator(`${PAD} .pad-head .ab-act[data-label="Retomar"]`).click()

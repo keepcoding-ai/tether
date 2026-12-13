@@ -7,6 +7,8 @@ import * as claude from './claude/daemon.ts'
 import * as soul from './soul/daemon.ts'
 import * as hands from './hands/daemon.ts'
 import * as codex from './codex/daemon.ts'
+import * as codewhale from './codewhale/daemon.ts'
+import * as hermes from './hermes/daemon.ts'
 import * as skills from './skills/daemon.ts'
 import * as browser from './browser/daemon.ts'
 import * as computer from './computer/daemon.ts'
@@ -27,12 +29,16 @@ import * as regency from './regency/daemon.ts'
 import * as pause from './pause/daemon.ts'
 import * as context from './context/daemon.ts'
 import * as tetherDev from './tether-dev/daemon.ts'
+import * as processes from './processes/daemon.ts'
+import * as openclaw from './openclaw/daemon.ts'
 
 export const extensions: readonly ExtensionEntry<TetherDaemon>[] = [
   { manifest: claude.manifest, activate: claude.activate },
   { manifest: soul.manifest, activate: soul.activate },
   { manifest: hands.manifest, activate: hands.activate },
   { manifest: codex.manifest, activate: codex.activate },
+  { manifest: codewhale.manifest, activate: codewhale.activate },
+  { manifest: hermes.manifest, activate: hermes.activate },
   { manifest: skills.manifest, activate: skills.activate },
   { manifest: webBridge.manifest, activate: webBridge.activate },
   { manifest: browser.manifest, activate: browser.activate },
@@ -53,4 +59,6 @@ export const extensions: readonly ExtensionEntry<TetherDaemon>[] = [
   { manifest: pause.manifest, activate: pause.activate },
   { manifest: context.manifest, activate: context.activate },
   { manifest: tetherDev.manifest, activate: tetherDev.activate },
+  { manifest: processes.manifest, activate: processes.activate },
+  { manifest: openclaw.manifest, activate: openclaw.activate },
 ]

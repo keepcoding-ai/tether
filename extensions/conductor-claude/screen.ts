@@ -62,6 +62,24 @@ const PLACEHOLDER = /^Try ".*"$/
 
 const isBlank = (l: string): boolean => l.trim() === ''
 
+/** The columns a char takes on the screen: 2 for a wide one (CJK, fullwidth, emoji), 0 for a combining mark or a joiner, else 1. */
+function charWidth(cp: number): number {
+  if (cp === 0x200d || (cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0x0300 && cp <= 0x036f) || (cp >= 0x20d0 && cp <= 0x20ff)) return 0
+  const wide =
+    (cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0x303e) || (cp >= 0x3041 && cp <= 0x33ff) || (cp >= 0x3400 && cp <= 0x4dbf) ||
+    (cp >= 0x4e00 && cp <= 0x9fff) || (cp >= 0xa000 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) || (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe30 && cp <= 0xfe6f) || (cp >= 0xff00 && cp <= 0xff60) || (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x1f300 && cp <= 0x1f64f) || (cp >= 0x1f900 && cp <= 0x1f9ff) || (cp >= 0x20000 && cp <= 0x3fffd)
+  return wide ? 2 : 1
+}
+/** The columns of a text on the screen (what Claude's wrap measures), not its length in UTF-16 units. */
+export function displayWidth(text: string): number {
+  let n = 0
+  for (const c of text) n += charWidth(c.codePointAt(0)!)
+  return n
+}
+const firstCols = (text: string): number => (text === '' ? 1 : charWidth(text.codePointAt(0)!) || 1)
+
 function roleOf(label: string): Role | undefined {
   if (/auto[ -]mode/i.test(label)) return undefined
   if (/^Yes, and (?:don.t ask again|always allow|allow)/i.test(label)) return 'always'
@@ -162,7 +180,7 @@ function boxOf(rows: readonly string[], last: number, ghost?: readonly boolean[]
     if (i === top + 1 && cut === undefined) continue
     if (!row.startsWith('  ') && !isBlank(row)) return { fail: 'row-not-indented' }
   }
-  const width = (rows[bottom] ?? rows[top]!).trim().length - 4
+  const width = displayWidth((rows[bottom] ?? rows[top]!).trim()) - 4
   const lines = rows.slice(top + 1, bottom).map((r, i) => (i === 0 ? r.replace(/^❯[  ]?/, '') : r.slice(2)))
   let text = lines[0] ?? ''
   // The columns the row above took before its text: Claude wraps like wrap-ansi with `trim: false` and trims only when it
@@ -173,13 +191,13 @@ function boxOf(rows: readonly string[], last: number, ghost?: readonly boolean[]
     const line = lines[i]!
     const head = /^\S*/.exec(line)![0]
     const tail = /\S*$/.exec(prev)![0]
-    const used = lead + prev.length
-    if (head !== '' && used + 1 + head.length > width) {
+    const used = lead + displayWidth(prev)
+    if (head !== '' && used + 1 + displayWidth(head) > width) {
       // A wrap: one word split hard is glued; a word that moved down took a space. A split fills its row to the last column
       // and its two pieces could not fit one row; a row cut short ended at a space, whatever its last word's length.
-      const split = used >= width && tail.length + head.length > width
+      const split = used + firstCols(head) > width && displayWidth(tail) + displayWidth(head) > width
       text += split ? line : ` ${line}`
-      lead = !split && used >= width ? 1 : 0
+      lead = !split && used + 1 > width ? 1 : 0
     } else {
       text += `\n${line}`
       lead = 0

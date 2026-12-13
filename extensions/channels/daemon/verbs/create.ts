@@ -1,14 +1,14 @@
 // `channels create`: a channel I own. Each of `members` joins as in `join` by the owner; the ones that fail go in `failed` and
 // the channel is born anyway.
-import { refOf, ok, optString, optStrings, resolveAgent, settle, wantString, type VerbDef } from './common.ts'
+import { refOf, ok, optString, optStrings, refuse, resolveAgent, settle, wantString, type VerbDef } from './common.ts'
 
 export const createVerb: VerbDef = {
   name: 'create',
-  description: 'Create a channel you own and join it. `name`: lowercase letters, digits and hyphens (1 to 40), unique among the open channels. `members`: agents to join at once (slot ids or pane names); one that fails is reported in `failed` and the channel is created anyway.',
+  description: 'Create a channel you own and join it. `name`: lowercase letters, digits and hyphens (1 to 40), unique among the open channels. `members`: agents to join at once (slot ids or pane names); one that fails is reported in `failed` and the channel is created anyway. `kind: "broadcast"` makes a broadcast (`!`): no fixed members (no `members`); each of your messages names its `target` and the agents reply only to you.',
   help: 'Cria um canal de que você é dono (--title, --members A --members B).',
   input: {
     type: 'object',
-    properties: { name: { type: 'string' }, title: { type: 'string' }, members: { type: 'array', items: { type: 'string' } } },
+    properties: { name: { type: 'string' }, title: { type: 'string' }, members: { type: 'array', items: { type: 'string' } }, kind: { type: 'string', enum: ['broadcast'] } },
     required: ['name'],
   },
   positional: ['name'],
@@ -16,7 +16,10 @@ export const createVerb: VerbDef = {
     const name = wantString(args, 'name')
     const title = optString(args, 'title')
     const members = optStrings(args, 'members') ?? []
-    const made = settle(await deps.channels.create(caller.slotId, { name, ...(title !== undefined ? { title } : {}) }))
+    const kind = optString(args, 'kind')
+    if (kind !== undefined && kind !== 'broadcast') refuse('bad-request', 'kind: só "broadcast"')
+    if (kind === 'broadcast' && members.length) refuse('broadcast', 'um broadcast não tem membros fixos: cada mensagem escolhe quem atinge (target)')
+    const made = settle(await deps.channels.create(caller.slotId, { name, ...(title !== undefined ? { title } : {}), ...(kind ? { kind } : {}) }))
     const joined: { id: string; name: string }[] = []
     const failed: { agent: string; error: string }[] = []
     for (const ref of members) {
@@ -29,7 +32,7 @@ export const createVerb: VerbDef = {
         failed.push({ agent: ref, error: (e as { code?: string }).code ?? 'internal' })
       }
     }
-    const text = `Canal #${made.channel.name} criado.${joined.length ? ` Juntou: ${joined.map((j) => j.name).join(', ')}.` : ''}${failed.length ? ` Falhou: ${failed.map((f) => `${f.agent} (${f.error})`).join(', ')}.` : ''}`
+    const text = `${kind ? `Broadcast !${made.channel.name}` : `Canal #${made.channel.name}`} criado.${joined.length ? ` Juntou: ${joined.map((j) => j.name).join(', ')}.` : ''}${failed.length ? ` Falhou: ${failed.map((f) => `${f.agent} (${f.error})`).join(', ')}.` : ''}`
     return ok(text, { channel: refOf(made.channel), joined, ...(failed.length ? { failed } : {}) })
   },
 }

@@ -57,6 +57,8 @@ export interface Channel {
   createdBy: Who
   /** Closed: nobody speaks; the history stays readable and the owner or the moderator may reopen it (a desk channel only follows its desk). */
   closed?: { at: string; by: Who }
+  /** Quiet: the whole channel is muted, only the moderator (the person) speaks; members still hear. Absent: no. Taking it away removes the field. */
+  quiet?: { since: string; by: Who }
   /** The person's star (a favourite). Absent means no star; taking the star away removes the field. Kept across close and reopen. */
   starred?: true
   /** The speeches the person pinned (their seqs, in the order they were pinned; at most PINS_MAX). Absent: none. See `foldPins`. */
@@ -88,6 +90,12 @@ export interface Channel {
    * Absent: 0.
    */
   audRev?: number
+  /**
+   * `broadcast` (`!` on the screen, P8b): a room of one owner with no fixed members. `members` holds only the agent owner (none
+   * when the person owns it); each message of the owner or the person picks whom it reaches (`Line.target`), and the others
+   * speak only as a reply to a round that asked them (`broadcastSayRefusal`). Absent: a common channel.
+   */
+  kind?: 'broadcast'
 }
 
 export interface Member {
@@ -148,7 +156,7 @@ export const readersOf = (ch: Pick<Channel, 'members'>): ReaderCursor[] =>
 /** A role in a channel. The envelope carries 'member' for an owner who speaks (deliveryRoleOf). */
 export type ChannelRole = 'owner' | 'member' | 'moderator'
 
-export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'rename' | 'owner-ended' | 'owner-changed' | 'poll-close' | 'edit' | 'delete' | 'pin' | 'unpin' | 'reserve' | 'unreserve' | 'share'
+export type LineEventType = 'create' | 'join' | 'leave' | 'remove' | 'mute' | 'unmute' | 'close' | 'reopen' | 'rename' | 'owner-ended' | 'owner-changed' | 'poll-close' | 'edit' | 'delete' | 'pin' | 'unpin' | 'reserve' | 'unreserve' | 'share' | 'quiet' | 'unquiet' | 'round-close'
 
 /** One line of a channel's record (<home>/channels/<channelId>/NNNNNN.jsonl, 500 lines per file). */
 export interface Line {
@@ -199,6 +207,17 @@ export interface Line {
   afar?: true
   /** Said while a reserved conversation lasted: only the person and its `heard` hear it. Written by the tether, never from a body. */
   reserved?: true
+  /**
+   * Only in a broadcast: whom the owner's message or poll reached (the agent ids resolved once, when it was said, and the filter
+   * it was said with), or, on the summary of an open round (`event.type: 'round-close'`), who got it. Written by the tether.
+   */
+  target?: LineTarget
+  /** Only on an owner's message in a broadcast: a quick question (answer in one line). */
+  quick?: true
+  /** Only on an owner's message in a broadcast: the open mode (each target gets the others' replies in one summary when the round closes). Absent: closed. */
+  mode?: 'open'
+  /** Only on the summary of an open round (`event.type: 'round-close'`): the round's seq. */
+  round?: { seq: number }
 }
 
 /** One file of a speech, as the line keeps it: the name shown, its absolute path in the channel's folder, its size and type. */
@@ -360,7 +379,8 @@ export function parseVoteOption(options: readonly string[], vote: unknown): numb
 export function isCalled(ch: Channel, p: OpenPoll, who: Who): boolean {
   // An agent author is never called; the person who opens a poll may include herself ("incluir você") and then votes by the card.
   if ((who === p.author.id && who !== USER) || !p.to.some((t) => t.id === who)) return false
-  return who === USER || hears(ch, who)
+  // A broadcast has no members to hear it: the poll's own `to` (its target, resolved when it opened) is who is called.
+  return who === USER || isBroadcast(ch) || hears(ch, who)
 }
 
 /** Those `p` still calls: who left the channel, or is deafened, does not count. */
@@ -383,7 +403,7 @@ export function owedPolls(ch: Channel, who: Who): OpenPoll[] {
  * speaks (a member not muted). Who owes a vote in the channel votes first. `opensLastHour`: how many `who` opened there in the
  * last hour.
  */
-export function pollOpenRefusal(who: Who, ch: Channel, opensLastHour: number): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'muted' | 'vote-first' | 'limit' | 'slow-down' | undefined {
+export function pollOpenRefusal(who: Who, ch: Channel, opensLastHour: number): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'muted' | 'quiet' | 'vote-first' | 'limit' | 'slow-down' | undefined {
   const say = sayRefusal(who, ch)
   if (say) return say
   if (owedPolls(ch, who).length) return 'vote-first'
@@ -792,6 +812,11 @@ export function isDeskChannel(ch: Channel): boolean {
   return ch.desk !== undefined
 }
 
+/** A broadcast (`!`, P8b): one owner, no fixed members, a target per message. */
+export function isBroadcast(ch: Pick<Channel, 'kind'>): boolean {
+  return ch.kind === 'broadcast'
+}
+
 export function deskChannelId(deskId: string): ChannelId {
   return DESK_CHANNEL_PREFIX + deskId
 }
@@ -966,7 +991,9 @@ export function targetOf(l: Line): number | undefined {
  * a line the viewer does not see is never shown to it (and one on a line it sees is, whenever it was made); any other line, its
  * own seq.
  */
-export function lineVisibleTo(viewer: Viewer, l: Line, ch: Pick<Channel, 'members' | 'reserved'>, closed: readonly Span[] = []): boolean {
+export function lineVisibleTo(viewer: Viewer, l: Line, ch: Pick<Channel, 'members' | 'reserved'> & Partial<Pick<Channel, 'kind'>>, closed: readonly Span[] = []): boolean {
+  // In a broadcast an agent that does not hear it (any but its owner) sees by the line itself (broadcastSees), not by a window.
+  if (viewer !== 'all' && ch.kind === 'broadcast' && !hears(ch, viewer)) return broadcastSees(viewer, l)
   return visibleTo(viewer, targetOf(l) ?? l.seq, ch, closed)
 }
 
@@ -974,15 +1001,18 @@ export function lineVisibleTo(viewer: Viewer, l: Line, ch: Pick<Channel, 'member
  * The seqs an agent sees among 1..last, as spans (ascending, disjoint): its closed windows and, while it hears, [from, last]
  * merged in. What a read walks to skip the gaps without reading them. Empty: it sees nothing.
  */
-export function windowsOf(agent: AgentId, ch: Pick<Channel, 'members' | 'reserved'>, closed: readonly Span[], last: number): Span[] {
+export function windowsOf(agent: AgentId, ch: Pick<Channel, 'members' | 'reserved'> & Partial<Pick<Channel, 'kind'>>, closed: readonly Span[], last: number): Span[] {
+  // A broadcast's target has no window: every seq is walked and each line says whether it is its own (broadcastSees).
+  if (ch.kind === 'broadcast' && !hears(ch, agent)) return last >= 1 ? [[1, last]] : []
   const spans = closed.filter((s) => s[0] <= last).map((s): Span => [s[0], Math.min(s[1], last)])
   return hears(ch, agent) ? addSpan(spans, ch.members[agent]!.from ?? 1, last, Infinity) : spans
 }
 
 /** Why `who` may not speak in the channel, or undefined when it may. The moderator speaks in every open channel; a muted member hears only. */
-export function sayRefusal(who: Who, ch: Channel): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'muted' | undefined {
+export function sayRefusal(who: Who, ch: Channel): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'muted' | 'quiet' | undefined {
   if (ch.closed) return 'closed'
   if (isModerator(who)) return undefined
+  if (ch.quiet) return 'quiet'
   if (!isMember(ch, who)) return 'not-member'
   const out = outOf(ch, who)
   if (out) return out
@@ -1115,4 +1145,51 @@ export function isPlainDeskRoomName(name: string, deskName: string): boolean {
 /** The room a desk channel's first line says it was born with (`#<room> nasceu com a mesa…`), or undefined when the line is not that. */
 export function bornRoomOf(firstLine: string): string | undefined {
   return /^#([a-z0-9-]+) nasceu com a mesa/.exec(firstLine)?.[1]
+}
+
+// ---- broadcast (`!`, P8b) ----------------------------------------------------------------------
+
+/** The state of an agent as a target filter reads it: running or about to, suspended by the app, or hibernated (it or its desk). */
+export type TargetState = 'live' | 'suspended' | 'asleep'
+export const TARGET_STATES: readonly TargetState[] = ['live', 'suspended', 'asleep']
+
+/**
+ * Whom one owner's message (or poll) of a broadcast reaches. The kinds combine as AND, the entries of one kind as OR; no kind
+ * at all is every agent. `from`: the agents of an earlier round of the same channel: a poll's voters of `options`, and/or who
+ * replied (`replied`) or did not (`notReplied`); none of the three is every target of that round.
+ */
+export interface BroadcastTarget {
+  /** Desk ids or names. */
+  desks?: string[]
+  states?: TargetState[]
+  /** Agent ids or pane names. */
+  names?: string[]
+  from?: { seq: number; options?: number[]; replied?: boolean; notReplied?: boolean }
+}
+
+/** `Line.target`: the agent ids resolved once, at send time, and the filter they came from (absent on a round's summary). */
+export interface LineTarget { ids: AgentId[]; spec?: BroadcastTarget }
+
+/** Who starts messages and polls in a broadcast: the person, or its agent owner. */
+export function isBroadcastAuthor(who: Who, ch: Channel): boolean {
+  return isModerator(who) || agentOwnerOf(ch) === who
+}
+
+/**
+ * Why `who` may not speak in the broadcast, or undefined when it may. Its author (the person, the owner) as in any channel;
+ * anyone else only as a reply to an open round that targets it (`asked`, which the daemon knows: the rounds are not in the index).
+ */
+export function broadcastSayRefusal(who: Who, ch: Channel, asked: boolean): 'closed' | 'not-member' | 'deafened' | 'reserved' | 'quiet' | 'muted' | 'broadcast-not-asked' | undefined {
+  if (ch.closed) return 'closed'
+  if (isBroadcastAuthor(who, ch)) return sayRefusal(who, ch)
+  return asked ? undefined : 'broadcast-not-asked'
+}
+
+/**
+ * Whether a target of a broadcast (an agent that does not hear it) sees the line: what the owner said to it (a message or a poll
+ * whose `target` has it, the summary it got), and its own lines (its replies, votes, reactions). Nothing of another member.
+ */
+export function broadcastSees(agent: AgentId, l: Line): boolean {
+  if (l.from.id === agent) return true
+  return l.target?.ids.includes(agent) === true
 }

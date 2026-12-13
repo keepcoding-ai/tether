@@ -4,7 +4,7 @@
 import { toDisposable, type DisposableStore, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { SlotMeta } from '../../core/event.ts'
 import { parseSlotExt } from '../../core/slot-ext.ts'
-import type { SlotState } from '../protocol.ts'
+import type { DeskMap, SlotState } from '../protocol.ts'
 import { DoorError, doorUnavailable, type DoorReplyBody, type DoorRequestHandler, type SlotPort } from './port.ts'
 import { keyBytes } from './keys.ts'
 import type { InputOrigin } from './port.ts'
@@ -15,7 +15,15 @@ import type { DoorSlots, KeyName, SlotCreate, SlotHold } from './types.ts'
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** What the desks service (D2) offers `create`: the pane request for a desk, or `bad-request` when the map is known and the desk is not. */
-export interface PaneRequester { paneRequestFor(deskId: string): { deskId: string } }
+export interface PaneRequester {
+  paneRequestFor(deskId: string): { deskId: string }
+  /** The desk map the app last told (kept on disk, so it answers with the app closed): `slots.sleep` reads `noSuspend` there. */
+  map?(): DeskMap | undefined
+}
+
+/** Whether the person marked the pane "Não suspender" in the map (desks or drawer). */
+const noSuspendIn = (map: DeskMap | undefined, paneId: string): boolean =>
+  map !== undefined && (map.desks.some((d) => d.panes.some((p) => p.id === paneId && p.noSuspend === true)) || map.drawer.some((p) => p.id === paneId && p.noSuspend === true))
 
 /** What `userFree` reads: the delivery's user interlock (UserPresence), for the person alone, at the present moment. */
 export interface UserFreeness {
@@ -86,6 +94,15 @@ export class SlotsService {
       readScreen: (slotId, opts) => live('slots.readScreen').readScreen(slotId, opts?.since),
       start: (slotId, choice) => act('slots.start', (port) => port.start(slotId, choice)),
       stop: (slotId) => act('slots.stop', (port) => port.stop(slotId)),
+      sleep: (slotId, want) => act('slots.sleep', (port) => {
+        const state = port.stateOf(slotId)
+        if (!state) throw new DoorError('unknown-slot', `slot ${slotId} desconhecido`)
+        if (want !== 'asleep' && want !== 'suspended') throw new DoorError('bad-request', 'sleep: want deve ser asleep ou suspended')
+        if (state.kind === 'shell') throw new DoorError('not-agent', `o slot ${slotId} é um terminal (shell): não há sessão para retomar`)
+        if (this.presence()?.isFree(slotId) === false) throw new DoorError('with-user', 'a pessoa está usando esta guia agora')
+        if (want === 'suspended' && noSuspendIn(this.desks()?.map?.(), slotId)) throw new DoorError('no-suspend', `a guia ${slotId} está marcada "Não suspender" pela pessoa`)
+        return port.sleep(slotId, want)
+      }),
       restart: (slotId) => act('slots.restart', (port) => port.restart(slotId)),
       forget: (slotId) => act('slots.forget', (port) => port.forget(slotId)),
       rename: (slotId, name) => act('slots.rename', (port) => port.rename(slotId, name)),

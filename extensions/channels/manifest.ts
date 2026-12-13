@@ -21,6 +21,7 @@ export const channelIdOfPane = (paneId: string): string => paneId.slice(CHANNEL_
 export const CMD = {
   open: 'channels.open',
   create: 'channels.create',
+  createBroadcast: 'channels.create-broadcast',
   join: 'channels.join',
   remove: 'channels.remove',
   mute: 'channels.mute',
@@ -57,6 +58,7 @@ export const manifest: ExtensionManifest = {
     commands: [
       { command: CMD.open, title: 'Abrir canal…', category: CATEGORY, icon: 'chats-circle' },
       { command: CMD.create, title: 'Criar canal…', category: CATEGORY, icon: 'chats-circle' },
+      { command: CMD.createBroadcast, title: 'Criar broadcast…', category: CATEGORY, icon: 'chats-circle' },
       { command: CMD.join, title: 'Chamar agente a um canal…', category: CATEGORY, icon: 'user-plus' },
       { command: CMD.remove, title: 'Tirar agente de um canal…', category: CATEGORY, icon: 'user-minus' },
       { command: CMD.mute, title: 'Calar agente num canal…', category: CATEGORY, icon: 'speaker-slash' },

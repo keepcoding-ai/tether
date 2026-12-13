@@ -34,6 +34,7 @@
     "src/core/paths-sync.ts": 1,
     "src/core/profile-sync.ts": 6,
     "src/core/user-settings-sync.ts": 1,
+    "src/agents/cli-kit/doctor.ts": 1,
     "src/doctor-hands.ts": 7,
     "src/doctor.ts": 25,
     "src/trace/timeline.ts": 7

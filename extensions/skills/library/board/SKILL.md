@@ -11,7 +11,7 @@ Um quadro é um recorte salvo das issues: um nome, um filtro (quais issues entra
 
 ## As ferramentas
 
-São as `boards_*` do servidor `tether` (em Claude Code, `mcp__tether__boards_create`, `..._list`, `..._read`, `..._set`). Podem estar adiadas: se uma não estiver carregada, carregue-a pela busca de ferramentas antes de concluir que não existe. Fora do MCP, a CLI faz o mesmo: `node "$TETHER_CLI" boards <verbo> …`. O quadro se nomeia pelo id (`b_…`) ou pelo link (`tether://board/<id>`).
+São as `boards_*` do servidor `tether` (em Claude Code, `mcp__tether__boards_create`, `..._list`, `..._read`, `..._set`, `..._order`, `..._hand`). Podem estar adiadas: se uma não estiver carregada, carregue-a pela busca de ferramentas antes de concluir que não existe. Fora do MCP, a CLI faz o mesmo: `node "$TETHER_CLI" boards <verbo> …`. O quadro se nomeia pelo id (`b_…`) ou pelo link (`tether://board/<id>`).
 
 ## Quando fazer um quadro
 
@@ -35,6 +35,25 @@ boards_set {"board": "b_ab12cd3", "name": "Em andamento", "view": "list", "group
 - A ordem das colunas é da tela: a pessoa ordena ali, e não há argumento para isso.
 - `desk` fixa o quadro numa mesa (o id da mesa); `desk: ""` solta. Sem fixar, o quadro segue a mesa do lugar onde está aberto: um quadro aberto na prancheta de mesa já mostra o que é daquela mesa.
 - Filtrar por mesa funciona: a issue carrega a mesa dela. `desk: ["here"]` mostra as issues da mesa do lugar do quadro (a mesa fixada, senão a da prancheta ou da guia, senão a mesa ativa) e troca sozinho quando a mesa troca; fixar o quadro numa mesa o prende a ela.
+
+## A lista, por fala
+
+A pessoa digita para você, ou numa sala, e cada frase faz o mesmo que o gesto dela e responde em uma linha dizendo o que foi feito. O quadro é o último em que ela mexeu na tela (deixe `board` de fora; a resposta diz qual foi). Se não houve nenhum, pergunte qual.
+
+```
+boards_order {"ids": ["#12", "#7"]}               # "põe o som do terminal em primeiro": ache a issue em issues_list e ponha o número
+boards_set   {"group": "agent"}                    # "agrupa por agente" (none, agent, tag, tidy)
+boards_hand  {"agent": "knot", "all": true}        # "knot, faz essa lista"
+boards_hand  {"agent": "knot"}                     # "knot, faz essas, nesta ordem": essas = o que ela escolheu na tela
+boards_read  {}                                    # "quantas já foram?": a linha "Entrega: Com knot: 2 de 7 já foram"
+```
+
+- "Põe a tag teclado nessas": `boards_read {}` mostra a linha "Escolhidas: #12, #7" (as que a pessoa escolheu na tela). Para cada uma, leia a issue (`issues_read`) e chame `issues_set {"issue": "#12", "tags": [...as que ela já tem, "teclado"]}`: `tags` troca todas, então leve as antigas junto. Sem a linha, nada está escolhido: pergunte quais. "Escolhidas: 34 (peça para ela confirmar)": pergunte antes.
+- Entregar passa para o agente só as issues sem dono ou ainda em planejamento. As que já andam com outro ficam com ele e entram na entrega do mesmo jeito: a resposta diz quantas passam e quantas ficam. O agente que recebe é avisado uma vez, com a lista em ordem.
+- Quem tem uma lista entregue é avisado de novo quando a ordem muda, uma vez, 2 s depois do último movimento, e só se a ordem terminou diferente. O aviso diz a nova ordem e que o que você já tem em mãos não se interrompe: termine o que está fazendo e siga a nova ordem.
+- "Essas" é o que a pessoa escolheu na tela. Se não há nada escolhido, a ferramenta responde isso: pergunte a ela quais. Com mais de 20, pergunte também antes de entregar.
+- "Vamos passar uma por uma" é da tela: a pessoa abre pelo botão do quadro (Uma por uma). Não há ferramenta para isso; diga a ela onde clicar.
+- "Desfaz" não é por fala: diga que o desfazer está na própria nota da tela.
 
 ## Abrir na tela
 

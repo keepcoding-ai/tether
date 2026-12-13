@@ -23,6 +23,7 @@ import { TO_PERSON, type Channels, type Outcome } from './fanout.ts'
 import { onlyRemoteUploads, parseSources } from './files.ts'
 import { allMarks, pendingOf } from './marks.ts'
 import { PAGE } from './store.ts'
+import { ROUND_FILTERS, ROUND_PAGE_MAX, type RoundFilter } from '../broadcast.ts'
 import { membersPage, pageArgsOf, type MemberFacts } from './members-page.ts'
 import { paneStateOf } from '../../../app/shared/pane-state.ts'
 
@@ -44,6 +45,8 @@ export interface ChannelSummary {
   owner: { kind: 'user' } | { kind: 'agent'; id: string; name: string }
   ownerEnded?: Channel['ownerEnded']
   closed?: Channel['closed']
+  /** The whole channel is muted: only the person speaks. Absent: no. */
+  quiet?: Channel['quiet']
   /** How many members. */
   members: number
   seenByUser: number
@@ -56,6 +59,8 @@ export interface ChannelSummary {
   reserved?: { since: string; heard: string[] }
   /** `Channel.audRev` (0 when absent): the person's speech in a reserved conversation carries it back. Absent: 0. */
   audRev?: number
+  /** `broadcast` (`!`): one owner, a target per message. Absent: a common channel. */
+  kind?: 'broadcast'
 }
 
 export interface MemberInfo {
@@ -88,9 +93,11 @@ export function summaryOf(ch: Channel): ChannelSummary {
   return {
     id: ch.id, name: ch.name, title: ch.title, ...(ch.desk !== undefined ? { desk: ch.desk } : {}),
     owner: ch.owner, ...(ch.ownerEnded ? { ownerEnded: ch.ownerEnded } : {}), ...(ch.closed ? { closed: ch.closed } : {}),
+    ...(ch.quiet ? { quiet: ch.quiet } : {}),
     ...(ch.starred === true ? { starred: true as const } : {}),
     ...(ch.reserved ? { reserved: { since: ch.reserved.since, heard: [...ch.reserved.heard] } } : {}),
     ...(ch.audRev ? { audRev: ch.audRev } : {}),
+    ...(ch.kind === 'broadcast' ? { kind: 'broadcast' as const } : {}),
     members: Object.keys(ch.members).length, seenByUser: ch.seenByUser, createdAt: ch.createdAt,
   }
 }
@@ -304,8 +311,12 @@ export function registerChannelRequests(
       const options = names(a, 'options')
       const to = names(a, 'to')
       const timeoutMs = int(a, 'timeoutMs')
+      if (a.mode !== undefined && a.mode !== 'closed' && a.mode !== 'open') throw refuse('bad-request', 'o argumento mode é closed ou open')
+      // A broadcast's poll names its target (checked by the fan-out, broadcast.ts `parseTarget`).
       const r = done(await c.poll(USER, ch.id, {
         question, ...(options?.length ? { options } : {}), ...(to ? { to } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        ...(a.target !== undefined ? { target: a.target as never } : {}),
+        ...(a.mode !== undefined ? { mode: a.mode as 'closed' | 'open' } : {}),
         ...(ctx.client === 'remote' ? { fromAfar: true } : {}),
       }))
       return { seq: r.line.seq, poll: openView(r.poll), closesAt: r.poll.closesAt, deaf: r.deaf.map((d) => ({ id: d.id, name: d.name, why: d.why })) }
@@ -360,7 +371,11 @@ export function registerChannelRequests(
         throw refuse('bad-request', 'de longe, só vão arquivos enviados para este canal')
       const body = text(a, 'text', files.length > 0)
       const audRev = int(a, 'audRev')
-      const r = await c.say(USER, ch.id, { body, ...(audRev !== undefined ? { audRev } : {}), ...(to ? { to } : {}), ...(reply !== undefined ? { replyTo: reply } : {}), ...(files.length ? { files } : {}), ...(ctx.client === 'remote' ? { fromAfar: true } : {}) })
+      // A broadcast: the target (checked by the fan-out), the quick question and the mode of the round.
+      if (a.quick !== undefined && typeof a.quick !== 'boolean') throw refuse('bad-request', 'o argumento quick é verdadeiro ou falso')
+      if (a.mode !== undefined && a.mode !== 'closed' && a.mode !== 'open') throw refuse('bad-request', 'o argumento mode é closed ou open')
+      const cast = { ...(a.target !== undefined ? { target: a.target as never } : {}), ...(a.quick === true ? { quick: true } : {}), ...(a.mode !== undefined ? { mode: a.mode as 'closed' | 'open' } : {}) }
+      const r = await c.say(USER, ch.id, { ...cast, body, ...(audRev !== undefined ? { audRev } : {}), ...(to ? { to } : {}), ...(reply !== undefined ? { replyTo: reply } : {}), ...(files.length ? { files } : {}), ...(ctx.client === 'remote' ? { fromAfar: true } : {}) })
       if (!r.ok && r.file !== undefined) throw refuse(r.error, (({ lead, rest }) => `${lead} ${rest}`)(refusalText(r.error as FileRefusal, r.file)))
       const said = done(r)
       return { line: said.line, receipts: said.receipts }
@@ -370,6 +385,8 @@ export function registerChannelRequests(
       const afar = manager(ctx)
       const title = typeof a.title === 'string' && a.title !== '' ? a.title : undefined
       const name = text(a, 'name')
+      if (a.kind !== undefined && a.kind !== 'broadcast') throw refuse('bad-request', 'o argumento kind é broadcast')
+      const kind = a.kind === 'broadcast' ? { kind: 'broadcast' as const } : {}
       // From afar (RR5 M-2): the ceilings of channels, the hour and the ones standing (src/daemon/afar-caps.ts), counted and
       // taken with nothing awaited between; the person on the machine is never counted.
       let end: ((id?: string) => void) | undefined
@@ -379,10 +396,30 @@ export function registerChannelRequests(
       }
       let made: string | undefined
       try {
-        const r = done(await c.create(USER, { name, ...(title !== undefined ? { title } : {}), ...afar }))
+        const r = done(await c.create(USER, { name, ...(title !== undefined ? { title } : {}), ...kind, ...afar }))
         made = r.channel.id
         return { channel: summaryOf(r.channel) }
       } finally { end?.(made) }
+    }],
+
+    // A round of a broadcast (its counters and a page of its targets with their state): the person's, who owns every channel's
+    // record; `close` closes an open one (managing). `state` filters (`not-replied`: who is missing), `cursor` goes on.
+    ['round', async (c, a, ctx) => {
+      if (a.close === true) manager(ctx)
+      else reader(ctx)
+      const ch = channelOf(c, a)
+      const seq = int(a, 'seq')
+      if (seq === undefined) throw refuse('bad-request', 'o argumento seq é um inteiro')
+      const state = a.state
+      if (state !== undefined && (typeof state !== 'string' || !(ROUND_FILTERS as readonly string[]).includes(state))) throw refuse('bad-request', 'o argumento state é um estado da rodada (ou waking, back, not-replied)')
+      const limit = int(a, 'limit')
+      if (limit !== undefined && (limit < 1 || limit > ROUND_PAGE_MAX)) throw refuse('bad-request', `o argumento limit vai de 1 a ${ROUND_PAGE_MAX}`)
+      if (a.cursor !== undefined && typeof a.cursor !== 'string') throw refuse('bad-request', 'o argumento cursor é um texto')
+      const r = done(await c.round(USER, ch.id, {
+        seq, ...(state !== undefined ? { state: state as RoundFilter } : {}), ...(typeof a.cursor === 'string' ? { cursor: a.cursor } : {}),
+        ...(limit !== undefined ? { limit } : {}), ...(a.close === true ? { close: true } : {}),
+      }))
+      return { round: r.round, open: r.open, items: r.page.items, total: r.page.total, ...(r.page.next !== undefined ? { next: r.page.next } : {}) }
     }],
 
     ['join', async (c, a, ctx) => {
@@ -402,6 +439,15 @@ export function registerChannelRequests(
       const afar = manager(ctx)
       const ch = channelOf(c, a)
       const r = done(await c.mute(USER, ch.id, agentOf(a), afar))
+      return { channel: summaryOf(r.channel), already: !r.changed }
+    }],
+
+    // Quiet: the person's gesture in the app; the fan-out decides who may (the moderator, or the channel's agent owner). No pair in EXT_WRITES.
+    ['quiet', async (c, a, ctx) => {
+      if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, cala o canal inteiro')
+      const ch = channelOf(c, a)
+      if (typeof a.on !== 'boolean') throw refuse('bad-request', 'o argumento on é verdadeiro ou falso')
+      const r = done(await c.quiet(USER, ch.id, a.on))
       return { channel: summaryOf(r.channel), already: !r.changed }
     }],
 

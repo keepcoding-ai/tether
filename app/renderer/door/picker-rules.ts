@@ -1,7 +1,7 @@
 // The list picker's rules (the `pick` block of TetherUi), free of the DOM: which rows a query leaves and in what order, where the
 // selection goes on a key, and how one or two asks turn into an answer (Esc in the second goes back to the first, in the first
 // closes). picker.ts draws; this file decides, so the unit tests load it.
-import type { PickItem, PickManySpec, PickSpec, PickTag } from '../ext-api.ts'
+import type { ContextMenuRow, PickItem, PickManySpec, PickSpec, PickTag } from '../ext-api.ts'
 import { fuzzyMatch, highlightRuns } from '../fuzzy.ts'
 import { engineOf as pickEngine } from '../agent-ui.ts'
 import { PANE_STATE_TEXT, type PaneState } from '../../shared/pane-state.ts'
@@ -398,6 +398,24 @@ export function manyOptions(spec: PickManySpec<unknown>): ManyOptions {
 /** The footer of a `pick.many` box: the keys, said in writing. */
 export function manyFooter(o: ManyOptions): string {
   return `Espaço marca vários · Enter ${o.confirmHint} · Esc fecha`
+}
+
+/**
+ * A row menu's rows as the box opens them (`PickSpec.rowMenu`): each row's `run` first calls `leave` (the box closes) and then
+ * runs the row's own, a submenu's rows too. Headings, separators and the rest of a row stay as given.
+ */
+export function leavingRows(rows: readonly ContextMenuRow[], leave: (run: () => void) => void): ContextMenuRow[] {
+  return rows.map((r): ContextMenuRow => {
+    if (r === 'sep' || 'heading' in r) return r
+    const run = r.run
+    return { ...r, run: () => leave(() => run.call(r)), ...(r.children ? { children: leavingRows(r.children, leave) } : {}) }
+  })
+}
+
+/** The keys that open the menu of the row under the cursor (`PickSpec.rowMenu`): Shift+F10 and the context-menu key. */
+export function isRowMenuKey(ev: { key: string; shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean }): boolean {
+  if (ev.ctrlKey || ev.altKey || ev.metaKey) return false
+  return ev.key === 'ContextMenu' || (ev.key === 'F10' && ev.shiftKey)
 }
 
 /** The marks after Space (or a click) on `value`: a new set, the mark added or taken away. */

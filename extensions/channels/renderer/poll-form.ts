@@ -19,6 +19,8 @@ export interface PollFormOptions {
   closed(): void
   /** Where the form says what it has and what it is doing. */
   work: WorkLog
+  /** A broadcast's poll: its voters are the message's target, so the form has no "Quem vota" (read each time it opens). */
+  targeted?(): boolean
 }
 
 /** What a test reads of the form. */
@@ -55,6 +57,8 @@ export interface PollForm {
   readonly element: HTMLElement
   /** Opens the form (a question may come typed after `/enquete`). Already open: keeps what is there and takes the focus. */
   show(question?: string): void
+  /** The form is open (out of sight too, while the box is off): a broadcast's target row shows the poll as the type. */
+  isOpen(): boolean
   /** The box went on or off: with it off, an open form is out of sight and keeps what it has. */
   setEnabled(on: boolean): void
   /** The members may be known now: the voters of a form put back (or back in sight) who are not among them go. */
@@ -71,6 +75,7 @@ export interface PollForm {
 export function createPollForm(opts: PollFormOptions): PollForm {
   const id = `ch-pf-${++formSeq}`
   const root = el('div', 'ch-pf')
+  let targeted = false
   root.hidden = true
   // Shown, it freezes the native pages (app/renderer/overlay-freeze.ts FREEZES_ATTR): over the docked card it would sit under one.
   root.dataset.freezes = ''
@@ -253,7 +258,7 @@ export function createPollForm(opts: PollFormOptions): PollForm {
   }
 
   const paintErrors = (): void => {
-    const errors = tried ? validateDraft(draft).errors : {}
+    const errors = tried ? validateDraft(draft, targeted).errors : {}
     const put = (box: HTMLElement, msg: string | undefined): void => { box.textContent = msg ?? ''; box.hidden = msg === undefined }
     put(qErr, errors.question)
     put(oErr, errors.options)
@@ -264,9 +269,9 @@ export function createPollForm(opts: PollFormOptions): PollForm {
 
   const paintFoot = (): void => {
     const ms = deadlineMs(draft)
-    const voters = draft.called.length + (draft.includeYou ? 1 : 0)
+    const voters = targeted ? 0 : draft.called.length + (draft.includeYou ? 1 : 0)
     footText_.textContent = footText(Date.now(), ms, voters)
-    const gone = deafText(deafOf(members, draft.called), Date.now(), ms)
+    const gone = targeted ? '' : deafText(deafOf(members, draft.called), Date.now(), ms)
     deaf.textContent = gone
     deaf.hidden = gone === ''
     err.textContent = error
@@ -309,13 +314,19 @@ export function createPollForm(opts: PollFormOptions): PollForm {
     unchecked = false
   }
 
+  /** Whether this is a broadcast's poll (its voters are the target): read when the form opens or is given back. */
+  const readTarget = (): void => {
+    targeted = opts.targeted?.() === true
+    wRow.line.hidden = targeted
+  }
+
   const changed = (): boolean => pollChanged(draft, opening ?? base)
 
   const submit = async (): Promise<void> => {
     if (busy) return
     tried = true
     error = ''
-    const { errors, args } = validateDraft(draft)
+    const { errors, args } = validateDraft(draft, targeted)
     if (!args) {
       paintErrors()
       paintFoot()
@@ -366,6 +377,7 @@ export function createPollForm(opts: PollFormOptions): PollForm {
   return {
     element: root,
     show(question) {
+      readTarget()
       if (!open) {
         members = opts.members()
         draft = base = emptyDraft(members.map(m => m.id))
@@ -405,11 +417,13 @@ export function createPollForm(opts: PollFormOptions): PollForm {
       unchecked = true
       error = ''
       tried = false
+      readTarget()
       checkMembers()
       q.value = draft.question
       paintOpen()
       paint()
     },
+    isOpen: () => open,
     snapshot: () => ({
       open: !root.hidden, question: q.value, kind: draft.kind, options: [...draft.options], includeYou: draft.includeYou,
       called: members.filter(m => draft.called.includes(m.id)).map(m => m.name), deadline: draft.deadline, other: draft.other,

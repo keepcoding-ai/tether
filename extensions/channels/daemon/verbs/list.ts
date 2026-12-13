@@ -27,6 +27,7 @@ export const listVerb: VerbDef = {
         ...(last ? { last: { seq: last.seq, at: last.at, from: last.from.name } } : {}),
         ...(mine ? { since: mine.since, as: deps.channels.nameOf(caller.slotId) } : {}),
         ...(ch.closed ? { closed: ch.closed.at } : {}),
+        ...(ch.quiet ? { quiet: ch.quiet.since } : {}),
       }
     }))
     rows.sort((a, b) => (b.last?.at ?? '').localeCompare(a.last?.at ?? ''))

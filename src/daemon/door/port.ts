@@ -51,6 +51,8 @@ export interface SlotPort {
   create(input: SlotCreateInput): Promise<SlotState>
   start(slotId: string, choice?: 'resume' | 'new'): Promise<SlotState>
   stop(slotId: string): Promise<SlotState>
+  /** The stop with an intent (the pipe's `stop` with `why: 'hibernate' | 'suspend'`): `want` on disk before the kill. */
+  sleep(slotId: string, want: 'suspended' | 'asleep'): Promise<SlotState>
   restart(slotId: string): Promise<SlotState>
   forget(slotId: string): Promise<void>
   rename(slotId: string, name: string): Promise<SlotState>
