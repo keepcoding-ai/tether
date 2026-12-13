@@ -359,6 +359,8 @@ export const PIN_TEXT = {
   pin: 'Fixar mensagem',
   unpin: 'Desafixar',
   btnAria: (n: number): string => `${n} ${n === 1 ? 'fala fixada' : 'falas fixadas'}: abrir a lista`,
+  /** The channel menu's row (and the bar's pin) that opens the list. */
+  row: (n: number): string => `Mensagens fixadas (${n})`,
   boxTitle: 'Fixadas',
   count: (n: number, max: number): string => `${n} de ${max}`,
   search: 'Pesquisar nas fixadas',
@@ -662,11 +664,11 @@ export const MEMBER_MENU_ROW_ID: Record<Exclude<MemberMenuEntry, 'sep' | { headi
   go: 'channels.go-tab', peek: 'channels.peek-tab', identity: 'channels.identity', copy: 'channels.copy-pane-link',
 }
 
-export type ChannelMenuId = 'quiet' | 'deafen' | 'join' | 'members' | 'toEnd' | 'star' | 'notifyAll' | 'notifyMine' | 'notifyOff' | 'mute' | 'unmute' | 'remove' | 'poll' | 'link' | 'channelLink' | 'move' | 'rename' | 'give' | 'closePane' | 'close' | 'reopen'
+export type ChannelMenuId = 'quiet' | 'deafen' | 'join' | 'members' | 'toEnd' | 'find' | 'pins' | 'reserve' | 'star' | 'notifyAll' | 'notifyMine' | 'notifyOff' | 'mute' | 'unmute' | 'remove' | 'poll' | 'link' | 'channelLink' | 'move' | 'rename' | 'give' | 'closePane' | 'close' | 'reopen'
 
 /** The stable menu-row id of each row of the channel's menu (a row that runs a command of the extension has its id). */
 export const CHANNEL_MENU_ROW_ID: Record<ChannelMenuId, string> = {
-  join: 'channels.join', members: 'channels.members', toEnd: 'channels.to-end', star: 'channels.star', notifyAll: 'channels.notify-all', notifyMine: 'channels.notify-mine', notifyOff: 'channels.notify-off', mute: 'channels.mute', quiet: 'channels.quiet', deafen: 'channels.deafen-all',
+  join: 'channels.join', members: 'channels.members', toEnd: 'channels.to-end', find: 'channels.find', pins: 'channels.pins', reserve: 'channels.reserve', star: 'channels.star', notifyAll: 'channels.notify-all', notifyMine: 'channels.notify-mine', notifyOff: 'channels.notify-off', mute: 'channels.mute', quiet: 'channels.quiet', deafen: 'channels.deafen-all',
   unmute: 'channels.unmute', remove: 'channels.remove', poll: 'channels.poll', link: 'channels.copy-pane-link',
   channelLink: 'channels.copy-channel-link', move: 'channels.move', rename: 'channels.rename', give: 'channels.give', closePane: 'channels.close-pane', close: 'channels.close', reopen: 'channels.reopen',
 }
@@ -675,7 +677,16 @@ export const CHANNEL_MENU_ROW_ID: Record<ChannelMenuId, string> = {
 export type ChannelMenuEntry =
   | { heading: string }
   | 'sep'
-  | { id: ChannelMenuId; icon: string; label: string; danger?: boolean; checked?: boolean; disabled?: boolean; group?: 'agent' | 'new' | 'folder' | 'settings' }
+  | { id: ChannelMenuId; icon: string; label: string; danger?: boolean; checked?: boolean; disabled?: boolean; group?: 'agent' | 'new' | 'folder' | 'settings'; pin?: 'icon' | 'highlight'; pinAt?: number; tip?: string; hint?: string }
+
+/**
+ * The rows the tab's bar shows pinned while the person wrote no pins there, and where each stands (left to right): every icon of
+ * the bar is one of these rows, so each has its item in the "⋯" and the person can unpin it. Join and reopen share one place.
+ */
+export const CHANNEL_BAR_PINS: Partial<Record<ChannelMenuId, { pin: 'icon' | 'highlight'; at: number }>> = {
+  pins: { pin: 'icon', at: 1 }, reserve: { pin: 'icon', at: 2 }, join: { pin: 'highlight', at: 3 }, reopen: { pin: 'highlight', at: 3 },
+  members: { pin: 'icon', at: 4 }, toEnd: { pin: 'icon', at: 5 }, find: { pin: 'icon', at: 6 },
+}
 
 /** The core's own row each of the channel's rows stands for: the core then adds no copy of it ("Copiar link do painel", "Mover…", the close) and its rename leads the identity block. */
 export const CHANNEL_MENU_SAME_AS: Partial<Record<ChannelMenuId, 'pane.copy-link' | 'pane.move' | 'pane.rename' | 'pane.close'>> = {
@@ -686,7 +697,15 @@ export const CHANNEL_MENU_SAME_AS: Partial<Record<ChannelMenuId, 'pane.copy-link
  * What the pane knows that the daemon does not: whether the members column is open now, and the star: `star` is present only
  * where the host can star (`on` is the channel's CURRENT state); without it the menu has no star row.
  */
-export interface ChannelMenuView { flip?: boolean; membersOpen?: boolean; star?: { on: boolean }; notify?: NotifyLevel }
+export interface ChannelMenuView {
+  flip?: boolean; membersOpen?: boolean; star?: { on: boolean }; notify?: NotifyLevel
+  /** How many speeches are pinned: the row that opens their list is there only with some. */
+  pins?: number
+  /** The reserved conversation's row, where the view can start one; `why` disables it and says why (RESERVE_TEXT.why). */
+  reserve?: { why?: keyof typeof RESERVE_TEXT.why }
+  /** The search in the conversation is open now (its row is checked). */
+  findOpen?: boolean
+}
 
 /** The star's rows of the channel's menu and the words of its buttons (the popover's too). */
 export const STAR_TEXT = {
@@ -713,9 +732,16 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
   const nobody = count === 0
   const rows: ChannelMenuEntry[] = [{ heading: info }, ...(kind !== undefined ? [{ heading: kind }] : [])]
   if (!closed) rows.push({ id: 'join', icon: ICON.join, label: PANE_TEXT.joinMenu, group: 'agent' })
-  // A column a host holds is a toggle (checked); the pane's own members open in the box (a plain row that opens it).
-  if (count > 0) rows.push(view.membersOpen !== undefined ? { id: 'members', icon: 'sidebar-simple', label: PANE_TEXT.members, checked: view.membersOpen } : { id: 'members', icon: 'users', label: `${PANE_TEXT.members}…` })
+  // A column a host holds is a toggle (checked); the pane's own members open in the box (a plain row that opens it). Always there
+  // (an empty channel too): it is a pin of the bar, and a pin does not come and go.
+  rows.push(view.membersOpen !== undefined ? { id: 'members', icon: 'sidebar-simple', label: PANE_TEXT.members, checked: view.membersOpen } : { id: 'members', icon: 'users', label: `${PANE_TEXT.members}…` })
   rows.push({ id: 'toEnd', icon: 'arrow-line-down', label: PANE_TEXT.toEnd })
+  rows.push({ id: 'find', icon: 'magnifying-glass', label: FIND_TEXT.label, hint: 'Ctrl+F', ...(view.findOpen !== undefined ? { checked: view.findOpen } : {}) })
+  if ((view.pins ?? 0) > 0) rows.push({ id: 'pins', icon: 'push-pin', label: PIN_TEXT.row(view.pins!), tip: PIN_TEXT.btnAria(view.pins!) })
+  if (view.reserve) {
+    const why = view.reserve.why
+    rows.push({ id: 'reserve', icon: 'lock-key', label: RESERVE_TEXT.btn, tip: why === undefined ? RESERVE_TEXT.btnTip : RESERVE_TEXT.why[why], ...(why !== undefined ? { disabled: true } : {}) })
+  }
   if (view.star) rows.push(view.star.on ? { id: 'star', icon: 'star-fill', label: STAR_TEXT.take, group: 'settings' } : { id: 'star', icon: 'star', label: STAR_TEXT.put, group: 'settings' })
   // The desktop notification of this channel (window-local): three rows, the current one checked. Only where the host can notify.
   if (view.notify) {
@@ -739,7 +765,10 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
     ...(closed || desk ? [] : [{ id: 'give' as const, icon: 'crown-simple', label: MENU.give, group: 'agent' as const }]),
     { id: 'closePane', icon: 'x', label: 'Fechar painel' })
   if (!desk) rows.push('sep', closed ? { id: 'reopen', icon: ICON.reopen, label: MENU.reopen } : { id: 'close', icon: ICON.close, label: MENU.close, danger: true })
-  return rows
+  return rows.map(r => {
+    const p = r === 'sep' || 'heading' in r ? undefined : CHANNEL_BAR_PINS[r.id]
+    return p ? { ...(r as Extract<ChannelMenuEntry, { id: ChannelMenuId }>), pin: p.pin, pinAt: p.at } : r
+  })
 }
 
 export const MENU = {

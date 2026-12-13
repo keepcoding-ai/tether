@@ -172,7 +172,7 @@ test('engine icon: the agent lists show it in a fixed column, the members and th
     await picker.waitFor({ state: 'detached' })
 
     // ---- 3. "Juntar agente…": the same box with every agent, in the same column ----
-    await pane.locator('.ch-bar .ch-join').click()
+    await pane.locator('.ch-bar [data-id="channels.join"]').click()
     await picker.waitFor()
     await rows.first().waitFor()
     assert.equal(await rows.count(), 4, 'every agent is listed (the two members marked)')

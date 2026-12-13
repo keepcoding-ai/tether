@@ -116,7 +116,7 @@ test('channel pane: start a reserved conversation, its bands and mark, and end i
     await pane.locator('.ch-sub button.ch-count', { hasText: '2 membros' }).waitFor()
 
     // 1. the button, and the choice with nobody ticked.
-    const btn = pane.locator('.ch-head .ch-reserve-btn')
+    const btn = pane.locator('.ch-head [data-id="channels.reserve"]')
     await btn.waitFor({ state: 'visible' })
     await btn.click()
     const box = pane.locator('.ch-reservebox')
@@ -133,7 +133,7 @@ test('channel pane: start a reserved conversation, its bands and mark, and end i
     assert.match(await band.innerText(), /Conversa reservada: só você e conferente ouvem/)
     const sayBand = pane.locator('.ch-say-reserved')
     await sayBand.waitFor({ state: 'visible' })
-    await pane.locator('.ch-head .ch-reserve-btn:disabled').waitFor({ state: 'visible' })
+    await pane.locator('.ch-head [data-id="channels.reserve"]:disabled').waitFor({ state: 'visible' })
     await box.waitFor({ state: 'detached' })
     assert.deepEqual(ch.store.get(hz)!.reserved?.heard, [a], 'the one left out (b) is not among who hears')
     assert.equal(ch.store.get(hz)!.members[b]?.deafened, undefined, 'left out only by the reserve, not deafened on its own')
@@ -152,7 +152,7 @@ test('channel pane: start a reserved conversation, its bands and mark, and end i
     await waitUntil(() => ch.store.get(hz)!.reserved === undefined, 10_000, 'ended')
     await band.waitFor({ state: 'hidden' })
     await sayBand.waitFor({ state: 'hidden' })
-    await pane.locator('.ch-head .ch-reserve-btn:enabled').waitFor({ state: 'visible' })
+    await pane.locator('.ch-head [data-id="channels.reserve"]:enabled').waitFor({ state: 'visible' })
     assert.equal(ch.store.get(hz)!.reserved, undefined, 'the one left out hears again')
   } finally {
     contribution.channels = savedChannels

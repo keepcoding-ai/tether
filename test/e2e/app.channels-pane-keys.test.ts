@@ -152,7 +152,7 @@ test('channel pane: the whole management by keyboard, with the attributes of the
         : e.closest('.ch-bar') ? 'toolbar' : e.closest('.ch-msgs') ? 'log'
         : e.closest('.ch-say') ? 'composer' : e === document.body ? 'body' : 'other'
       return {
-        region, cls: e?.className ?? '', act: e?.dataset?.act ?? '', choice: e?.dataset?.choice ?? '',
+        region, cls: e?.className ?? '', id: e?.dataset?.id ?? '', act: e?.dataset?.act ?? '', choice: e?.dataset?.choice ?? '',
         text: (e?.textContent ?? '').trim(),
         label: e?.getAttribute('aria-label') ?? '', tag: e?.tagName ?? '',
       }
@@ -184,7 +184,7 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     assert.deepEqual(v0.aria.toolbar, { role: 'toolbar', label: 'Ações do canal' })
     assert.deepEqual(v0.aria.log, { role: 'log', live: 'polite', label: 'Conversa do canal', relevant: 'additions', tabindex: '0' })
     assert.equal(v0.aria.moreMenu, 'menu')
-    assert.equal(v0.aria.membersBtn.hidden, true, 'no members, no "Membros" button')
+    assert.equal(v0.aria.membersBtn.hidden, false, '"Membros" is a pin of the bar: there with nobody in the channel too (a pin does not come and go)')
     // The box that is off says it: its name carries the reason and a live note announces the switch (a disabled field cannot take the focus to say it).
     assert.equal(v0.composer?.enabled, false)
     assert.equal(v0.composer?.label, 'Mensagem para o canal, desligada: ninguém ouve ainda')
@@ -195,8 +195,8 @@ test('channel pane: the whole management by keyboard, with the attributes of the
 
     // ---- 2. juntar, by keys ----
     console.log('step 2: juntar')
-    await pane(hz).locator('.ch-bar .ch-join').evaluate(e => (e as HTMLElement).focus()) // arriving at the pane: the only thing not done by a key
-    assert.equal((await where()).cls.includes('ch-join'), true)
+    await pane(hz).locator('.ch-bar [data-id="channels.join"]').evaluate(e => (e as HTMLElement).focus()) // arriving at the pane: the only thing not done by a key
+    assert.equal((await where()).id, 'channels.join')
     await page.keyboard.press('Enter')
     await picker.waitFor()
     // The box is a "many": Space marks the row, the filter keeps the marks, Enter joins the marked.
@@ -210,7 +210,7 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     await picker.waitFor({ state: 'detached' })
     await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.composer?.enabled === true, hz)
     // The focus is back where the picker was opened from.
-    await page.waitForFunction(() => document.activeElement?.classList.contains('ch-join') === true)
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-id') === 'channels.join')
     await pane(hz).locator('.ch-sub button.ch-count', { hasText: '2 membros' }).waitFor()
     await pane(hz).locator('.ch-sys', { hasText: /entrou em #teclado/ }).first().waitFor()
 
@@ -218,7 +218,7 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     console.log('step 3: atributos, ordem do Tab e a caixa dos membros')
     const v1 = await view(hz)
     assert.equal(await pane(hz).locator('.ch-members').count(), 0, 'the app pane has no members column: the count opens their box')
-    assert.equal(v1.aria.membersBtn.hidden, true, 'no "Membros" button in the bar')
+    assert.equal(v1.aria.membersBtn.hidden, false, '"Membros" is a pin of the bar (it opens the members\' box)')
     assert.equal(v1.composer?.label, 'Mensagem para o canal')
     assert.equal(v1.composer?.note, '')
     // The header's count (it opens the members' box) and the owner's name are stops before the bar.
@@ -331,14 +331,14 @@ test('channel pane: the whole management by keyboard, with the attributes of the
 
     // ---- 9. reabrir, by keys: the accent swaps its face and the focus follows it ----
     console.log('step 9: reabrir')
-    await tabTo('Reabrir', x => x.region === 'toolbar' && x.cls.includes('ch-reopen'), 'Shift+Tab')
+    await tabTo('Reabrir', x => x.region === 'toolbar' && x.id === 'channels.reopen', 'Shift+Tab')
     await page.keyboard.press('Enter')
     await ask('channels.reopen').waitFor()
     assert.equal((await where()).choice, 'reopen')
     await page.keyboard.press('Enter')
     await waitUntil(() => ch.store.get(hz)!.closed === undefined, 10_000, 'reopened')
     await pane(hz).locator('.ch-closed').waitFor({ state: 'detached' })
-    await page.waitForFunction(() => document.activeElement?.classList.contains('ch-join') === true)
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-id') === 'channels.join')
 
     // ---- 10. a member that does not hear now: the warning beside the count (what the old narrow strip said) ----
     console.log('step 10: não ouve')

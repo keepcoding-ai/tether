@@ -132,7 +132,7 @@ test('channels: an agent with no guia joins a channel (picker "Sem mesa", name p
 
     // ---- 1. the box lists every agent, the loose ones among them ----
     console.log('step 1')
-    await pane.locator('.ch-bar .ch-join').click()
+    await pane.locator('.ch-bar [data-id="channels.join"]').click()
     await picker.waitFor()
     assert.equal(await page.locator('dialog.picker li.pk-item').count(), 3, 'every agent is listed: the member and the two loose ones')
     const nRow = page.locator('dialog.picker li.pk-item', { hasText: 'solto' })
