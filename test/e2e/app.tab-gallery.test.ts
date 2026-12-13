@@ -579,7 +579,8 @@ test('tab gallery: the tab of every type of pane is the same tab', { timeout: 90
           for (const w of what) if (!parts.includes(w)) problems.add(`${tab(id).type} lacks ${w}`, `it shows ${parts.join(', ')}`, g.where('marcas'))
         }
         shows(marked, 'unsafe', 'ronda-mark', 'pin-mark', 'afar-mark')
-        shows(waiting, 'emb-chip', 'attn')
+        // The seal (`.attn`) sits on the corner of `.lead` and takes no width: it is no part of the tab, `seal` reads it.
+        shows(waiting, 'emb-chip')
         assert.match(tab(waiting).seal, /waiting/)
         assert.match(tab(busy).seal, /busy/)
         assert.match(tab(routed).seal, /routed/)
