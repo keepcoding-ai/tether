@@ -11,7 +11,7 @@ This skill is for whoever programs the tether or creates extensions for it. Path
 
 ## Before planning: read
 
-1. `docs/inventory/core.md`: what the core already offers with zero extensions on (command palette, shortcuts, settings, bars and menus, notices, asking the person, tabs, boards, desks, pads and the rest), with the API and where each piece lives.
+1. `docs/inventory/core.md`: what the core already offers with zero extensions on, nothing of any extension (command palette, shortcuts, settings, bars and menus, notices, asking the person, tabs, boards, desks, pads and the rest), with the API and where each piece lives.
 2. The docs of the delicate concepts, every one the feature touches:
    - `docs/barras-e-menus.md`: the tab bar, the ⋯ menu, the pin and the star.
    - `docs/como-fazer-uma-guia.md`: how a tab (pane type) is made.
@@ -34,3 +34,5 @@ Keep the delicate concepts as their docs describe them. A change that would bend
 ## At delivery
 
 Update `docs/inventory/core.md` only when the core itself gained something (a new surface, API or concept every extension can use). A feature built on what the core already offers leaves the inventory as it is.
+
+The inventory speaks only of the core: what exists with zero extensions, as API, mechanism and where it lives. The detail of an extension never enters `core.md`; it goes in that extension's own doc (`extensions/<id>/README.md` or `docs/<id>/`), and `core.md` at most lists its name under "Fora do núcleo". A core mechanism (the CLI kit, say) is described by its API, without the story of each engine that uses it. Ask of each line: does it exist with zero extensions? If not, it is not there. The test `test/unit/arch.inventory-core.test.ts` fails when a numbered section names an extension.
