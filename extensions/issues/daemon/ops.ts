@@ -521,7 +521,8 @@ export async function workflowOp(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>)
       const open = await Promise.all(found.open.map(async (s) => {
         const doc = (await ctx.store.get(s.id)).doc
         const { add, cut: cuts } = ruleChanges(doc.wf?.base ?? [], doc.workflow.map((r) => r.text))
-        return { id: s.id, number: s.number, title: s.title, ...(s.owner === undefined ? {} : { owner: s.owner, ownerName: s.ownerName ?? '' }), stage: s.stage, add, cut: cuts }
+        // `by` is who made the copy as it stands now (the one who applied it) and `froms` how many models it follows: what the screen needs to say who changed it and whether "Trazer" can act (bring takes exactly one model).
+        return { id: s.id, number: s.number, title: s.title, ...(s.owner === undefined ? {} : { owner: s.owner, ownerName: s.ownerName ?? '' }), stage: s.stage, add, cut: cuts, froms: asList(doc.wf?.from).length, ...(doc.wf?.by === undefined ? {} : { by: doc.wf.by }) }
       }))
       const closed = found.closed ?? 0
       const lines = open.map((u) => `issue#${u.number} ${quoted(u.title)}${u.ownerName ? ` (${u.ownerName})` : ''}: ${u.add.length} a mais, ${u.cut.length} a menos`)

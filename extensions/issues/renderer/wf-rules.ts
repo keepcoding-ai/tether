@@ -95,7 +95,7 @@ export function saveKind(text: string, doc: Pick<IssueDocument, 'workflow'>): 'e
 }
 
 /** A shared workflow as the picker lists it: by name, with how many rules it has. */
-export interface SharedInfo { id: string; name: string; line: string; rules: number }
+export interface SharedInfo { id: string; name: string; line: string; rules: number; /** Open issues that follow it (the daemon's list says it; absent where it was not asked). */ uses?: number }
 export const sharedDetail = (w: Pick<SharedInfo, 'rules'>): string => plural(w.rules, 'regra', 'regras')
 
 /** What applying a model to the issue asks. `have`: the issue's rules now. */

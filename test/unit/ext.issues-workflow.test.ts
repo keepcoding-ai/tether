@@ -366,7 +366,7 @@ describe('block on a rule and on a deviation', () => {
 
 describe('the pad: uses, bring, rename, duplicate', () => {
   const idOf = (r: { data: Record<string, unknown> }): string => (r.data.workflow as { id: string }).id
-  type Use = { number: number; add: string[]; cut: string[]; owner?: string }
+  type Use = { number: number; add: string[]; cut: string[]; owner?: string; froms: number; by?: string }
 
   test('list says how many open issues follow each model; no closed issue is read for it', async () => {
     const { open, wf, ctx, reads } = await bench()
@@ -398,6 +398,8 @@ describe('the pad: uses, bring, rename, duplicate', () => {
     assert.deepEqual([ua.add, ua.cut, ua.owner], [['Pedir revisão'], ['Conferir o log depois'], 'a1'])
     assert.deepEqual(open2.find((u) => u.number === b.number)!.add, [])
     assert.equal(r.data.closed, 1)
+    // The screen says who made the copy and whether "Trazer" can act (one model only): both come with each use.
+    assert.deepEqual(open2.map((u) => [u.froms, u.by]), [[1, 'a1'], [1, 'a1']])
     await assert.rejects(wf(ANA, { op: 'uses' }), code('bad-arg', /shared/))
   })
   test('bring: the copy changes go to the model, the model is saved (one event) and the copy counts as equal; what entered the model meanwhile stays', async () => {
