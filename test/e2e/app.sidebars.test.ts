@@ -439,7 +439,7 @@ test('frame pads in the focus (F10b-2): one focused frame, new panes, Ctrl+K, Mo
     await sleep(500)
     for (const scheme of ['light', 'dark'] as const) {
       await setTheme(page, scheme)
-      await page.locator('#pads .pad.shown .monaco-editor').first().click()
+      await page.locator('#pads .pad.shown .cm-content').first().click()
       await page.waitForFunction(() => !!document.querySelector('#pads .frame.kbd-focused'))
       await sleep(300)
       await page.screenshot({ path: join(shots, `pad-note-${scheme}.png`) })
