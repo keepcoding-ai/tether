@@ -391,8 +391,12 @@ export function activate(ui: TetherUi): Disposable[] {
     now: () => Date.now(),
   }
 
+  /** The pad's view while it is made (the tests' door; cleared when the view is disposed). */
+  let padLive: IssuesPad | undefined
+  ui.test.expose('issuesPad', () => padLive?.testView())
+
   return [
-    ui.pads.register({ id: PAD_ID, create: (padHost) => new IssuesPad(padHost, padDeps) }),
+    ui.pads.register({ id: PAD_ID, create: (padHost) => { const pad = new IssuesPad(padHost, padDeps, () => { if (padLive === pad) padLive = undefined }); padLive = pad; return pad } }),
     ui.commands.registerCommand(PAD_OPEN_COMMAND, () => ui.pads.open(PAD_ID)),
     { dispose: () => { held?.dispose(); held = undefined } },
     summaries, heard, closedHeard, presence, placed, chooser, stripHandle, quotesHandle,

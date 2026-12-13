@@ -211,9 +211,12 @@ export class IssuesPad implements PadView {
   private terms: Term[] = []
   private readonly env: RowEnv
 
-  constructor(host: PadHost, deps: PadDeps) {
+  private readonly onDispose: (() => void) | undefined
+
+  constructor(host: PadHost, deps: PadDeps, onDispose?: () => void) {
     this.host = host
     this.deps = deps
+    this.onDispose = onDispose
     const saved = savedOf(host.state)
     this.by = saved.by
     this.order = saved.order
@@ -882,6 +885,7 @@ export class IssuesPad implements PadView {
     this.detail.setVisible(this.visible)
     this.paintMode()
     this.paintCrumb()
+    if (this.visible) this.focus()
   }
 
   openClosed(): void {
@@ -896,6 +900,8 @@ export class IssuesPad implements PadView {
     this.ctotal = 0
     this.paintMode()
     this.paintCrumb()
+    // The footer button that opened this view is hidden now: the keyboard goes into the view, or Esc would never reach the pad.
+    if (this.visible) this.focus()
     void this.loadClosed(false)
   }
 
@@ -1039,8 +1045,9 @@ export class IssuesPad implements PadView {
   }
 
   /** What the tests read. */
-  testView(): { mode: Mode; side: Side; by: By; order: Order; q: string; filters: Filter[]; open: number; closedHeld: number; foundHeld: number; rows: string[]; items: string[]; strip: string; crumb: string | undefined; stats: ResourcePadStats } {
+  testView(): { mode: Mode; side: Side; by: By; order: Order; q: string; filters: Filter[]; open: number; closedHeld: number; foundHeld: number; closedTotal: number; rows: string[]; items: string[]; strip: string; crumb: string | undefined; stats: ResourcePadStats } {
     return {
+      closedTotal: this.closedTotal,
       mode: this.mode, side: this.side, by: this.by, order: this.order, q: this.q, filters: [...this.filters], open: this.open.size, closedHeld: this.closed.size, foundHeld: this.found.size,
       rows: this.list.rows.keys(), items: this.list.items.map((i) => i.key), strip: this.strip.hidden ? '' : this.stripText.textContent ?? '', crumb: this.crumb, stats: { ...this.stats },
     }
@@ -1070,6 +1077,7 @@ export class IssuesPad implements PadView {
     this.closed.clear()
     this.found.clear()
     this.element.remove()
+    this.onDispose?.()
   }
 }
 
