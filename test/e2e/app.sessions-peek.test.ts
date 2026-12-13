@@ -22,6 +22,7 @@ import { killElectron } from './electron.ts'
 
 type Hooks = {
   panelIds(): string[]
+  activate(slotId: string): void
   runCommand(id: string): Promise<string>
   slots(): SlotState[]
   connection(): { connected: boolean; pid?: number } | undefined
