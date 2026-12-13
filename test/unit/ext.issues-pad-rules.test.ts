@@ -141,6 +141,15 @@ test('the cut keeps the first N of an ordered list and says how many it leaves o
   assert.equal(TOP, 5)
 })
 
+test('the cut by age keeps the oldest N, shown in the order the group already has, and what stays keeps its row', () => {
+  // Newest first: the ages (times) are the numbers themselves, so the 5 oldest are 1..5 wherever they sit.
+  const xs = [9, 7, 5, 3, 1, 2, 4, 6, 8]
+  assert.deepEqual(cutOldest(xs, TOP, false, undefined, (n) => n), { shown: [5, 3, 1, 2, 4], extra: 4, cut: true })
+  assert.deepEqual(cutOldest(xs, TOP, true, undefined, (n) => n), { shown: xs, extra: 4, cut: true })
+  assert.deepEqual(cutOldest(xs, TOP, false, (n) => n === 9, (n) => n), { shown: [9, 5, 3, 1, 2, 4], extra: 3, cut: true })
+  assert.deepEqual(cutOldest([2, 1, 3], TOP, false, undefined, (n) => n), { shown: [2, 1, 3], extra: 0, cut: false })
+})
+
 test('the words of a row: the ask first, else what is stuck or goes on', () => {
   assert.equal(askWords(asksOf(issue({ questions: 2, delivered: 1 }))), '2 perguntas e 1 entrega')
   assert.equal(askWords(asksOf(issue({ questions: 1 }))), '1 pergunta')

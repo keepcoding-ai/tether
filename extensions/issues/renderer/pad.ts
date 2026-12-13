@@ -32,7 +32,7 @@ import {
   type BatchAct, type UndoStep,
 } from './pad-batch-rules.ts'
 import {
-  askWords, BYS, chipName, contextOf, cutOldest, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, ORDERS, outcomeOf, parseTerms,
+  askWords, BYS, chipName, contextOf, closedAt, cutOldest, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, ORDERS, outcomeOf, parseTerms,
   passes, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, type By, type Filter, type Names, type Order, type Suggestion, type Term,
 } from './pad-rules.ts'
 
@@ -195,7 +195,8 @@ export class IssuesPad implements PadView {
   private q = ''
   private filters: Filter[] = []
   private qfolds: Record<string, boolean> = {}
-  private more = false
+  /** The groups whose "mais N" the person opened (key `gkey|more`), while the pad lives. */
+  private readonly moreOpen = new Set<string>()
   /** A search of the list also reaches the closed ones: they are here only while it lasts. */
   private found = new Map<string, Summary>()
   private foundTotal = 0
@@ -602,7 +603,9 @@ export class IssuesPad implements PadView {
       const gkey = `${this.by}.${g.key}`
       const isOpened = isOpen(this.foldsNow, gkey, this.by === 'moment' && SHUT.has(g.key), filt)
       const you = this.by === 'moment' && g.key === 'you'
-      const cut = you && !filt ? cutOldest(g.items, TOP, this.more, (s) => this.pinned(s.id)) : { shown: g.items, extra: 0, cut: false }
+      const mkey = `${gkey}|more`
+      const opened = this.moreOpen.has(mkey)
+      const cut = !filt ? cutOldest(g.items, TOP, opened, (s) => this.pinned(s.id), you ? waitAt : touchedAt) : { shown: g.items, extra: 0, cut: false }
       let q = 0, d = 0, blocked = 0
       for (const s of g.items) { q += s.questions; d += s.delivered; if (s.counts.blocked > 0 && s.counts.doing === 0 && !s.pause) blocked++ }
       const note = you ? askWords({ q, d }) || 'tudo resolvido' : this.by === 'moment' && g.key === 'stale' ? 'sem mudança há 5 dias ou mais' : ''
@@ -617,7 +620,7 @@ export class IssuesPad implements PadView {
         const rz = you ? this.resolving.get(s.id) : undefined
         if (rz) items.push({ kind: 'box', key: this.boxKey(s.id), id: s.id, done: rz.phase === 'done' } satisfies BoxItem)
       }
-      if (cut.cut) items.push({ kind: 'more', key: `${gkey}|more`, gkey: `${gkey}|more`, open: this.more, extra: cut.extra, keep: TOP } satisfies MoreItem)
+      if (cut.cut) items.push({ kind: 'more', key: mkey, gkey: mkey, open: opened, extra: cut.extra, keep: TOP } satisfies MoreItem)
     }
     // The closed ones a search reached: a group of their own at the end.
     if (filt && this.found.size > 0) {
@@ -650,7 +653,12 @@ export class IssuesPad implements PadView {
       const gkey = `m.${m.key}`
       const isOpened = monthOpen(this.cfolds, gkey, i, searching)
       items.push({ kind: 'group', key: gkey, gkey, title: m.title, count: m.items.length, open: isOpened, you: false, asks: 0, blocked: 0, note: '', owner: undefined })
-      if (isOpened) for (const s of m.items) items.push({ kind: 'issue', key: `${gkey}|${s.id}`, id: s.id, you: false, closed: true })
+      if (!isOpened) return
+      const mkey = `${gkey}|more`
+      const opened = this.moreOpen.has(mkey)
+      const cut = searching ? { shown: m.items, extra: 0, cut: false } : cutOldest(m.items, TOP, opened, undefined, closedAt)
+      for (const s of cut.shown) items.push({ kind: 'issue', key: `${gkey}|${s.id}`, id: s.id, you: false, closed: true })
+      if (cut.cut) items.push({ kind: 'more', key: mkey, gkey: mkey, open: opened, extra: cut.extra, keep: TOP })
     })
     this.clist.set(items)
     this.closedShown = all.length
@@ -857,7 +865,7 @@ export class IssuesPad implements PadView {
       case 'menu': if (id) this.rowMenu(id, t); break
       case 'reopen': if (id) void this.reopen(id, row?.dataset.key); break
       case 'fold': this.fold(t.dataset.g ?? row?.dataset.g ?? ''); break
-      case 'more': this.more = !this.more; this.listDirty = true; this.schedule(); break
+      case 'more': this.toggleMore(row?.dataset.g ?? ""); break
       case 'side': this.setSide(t.dataset.v === 'workflows' ? 'workflows' : 'issues'); break
       case 'by': this.setBy(t.dataset.v as By); break
       case 'delf': this.filters.splice(Number(t.dataset.n), 1); this.filtersChanged(); break
@@ -877,6 +885,13 @@ export class IssuesPad implements PadView {
 
   private dropLastWord(q: string): string { return q.trim().split(/\s+/).slice(0, -1).join(' ') }
 
+  private toggleMore(key: string): void {
+    if (!key) return
+    if (!this.moreOpen.delete(key)) this.moreOpen.add(key)
+    if (this.mode === 'closed') this.closedDirty = true; else this.listDirty = true
+    this.schedule()
+  }
+
   private fold(gkey: string): void {
     if (!gkey) return
     const closed = this.mode === 'closed'
@@ -891,7 +906,6 @@ export class IssuesPad implements PadView {
   private setBy(by: By): void {
     if (!BYS.some((b) => b[0] === by) || this.by === by) return
     this.by = by
-    this.more = false
     this.sigs.clear()
     this.listDirty = true
     this.chromeDirty = true
@@ -920,7 +934,6 @@ export class IssuesPad implements PadView {
   private filtersChanged(): void {
     this.listDirty = true
     this.chromeDirty = true
-    this.more = false
     this.askFound()
     this.askHits()
     this.schedule()
@@ -1012,7 +1025,6 @@ export class IssuesPad implements PadView {
     this.q = ''
     this.input.value = ''
     this.filters = []
-    this.more = false
     this.askFound()
     this.askHits()
     this.listDirty = true

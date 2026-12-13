@@ -208,12 +208,15 @@ export function isOpen(folds: Readonly<Record<string, boolean>>, key: string, sh
  * The cut of a long group: the first `keep` of `items` (already in order) while it is not `expanded`. `extra` is how many the cut
  * leaves out (what "mais N" says; with the group expanded it is the same number, for "só as N mais antigas"). Any list may use it.
  */
-export function cutOldest<T>(items: readonly T[], keep: number, expanded: boolean, stays?: (item: T) => boolean): { shown: readonly T[]; extra: number; cut: boolean } {
+export function cutOldest<T>(items: readonly T[], keep: number, expanded: boolean, stays?: (item: T) => boolean, age?: (item: T) => number): { shown: readonly T[]; extra: number; cut: boolean } {
   const cut = items.length > keep
   if (!cut || expanded) return { shown: items, extra: cut ? items.length - keep : 0, cut }
+  // With `age` (a time: smaller is older) the kept ones are the `keep` oldest, shown in the order the group already has.
+  let kept: Set<T> | undefined
+  if (age) kept = new Set([...items].sort((a, b) => age(a) - age(b)).slice(0, keep))
   // The ones past the cut that `stays` (being answered) keep their rows; the rest stay cut.
   let n = 0
-  const shown = stays ? items.filter((it) => n++ < keep || stays(it)) : items.slice(0, keep)
+  const shown = items.filter((it) => (kept ? kept.has(it) : n++ < keep) || (stays?.(it) ?? false))
   return { shown, extra: items.length - shown.length, cut }
 }
 
@@ -267,7 +270,7 @@ export const waitedFor = (s: Summary, now: number): string => `há ${ago(waitAt(
 
 /** What the closing said, or who approved it. */
 export const outcomeOf = (s: Pick<Summary, 'outcome' | 'toName'>): string => s.outcome || `aprovada por ${s.toName}`
-const closedAt = (s: Summary): number => (s.closedAt ? Date.parse(s.closedAt) : touchedAt(s))
+export const closedAt = (s: Summary): number => (s.closedAt ? Date.parse(s.closedAt) : touchedAt(s))
 
 export interface Month { key: string; title: string; items: Summary[] }
 /** The closed issues by month of closing, the newest month and the newest issue first; a month of another year says the year. */
