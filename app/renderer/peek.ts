@@ -279,9 +279,9 @@ export class PeekCard {
   /** The click that ends a drag is the drag's, not the pressed button's. */
   private swallowClick = false
   private readonly qvFoot = make('footer', 'qv-foot')
-  /** The footer's "⋯" (the base's more button, built in the constructor): the pane's own menu. */
-  private readonly qvMenu: HTMLButtonElement
-  private readonly qvMenuBar: HTMLElement
+  /** The footer's "⋯" (the base's more button, built in `buildPaneChrome`): the pane's own menu. */
+  private qvMenu!: HTMLButtonElement
+  private qvMenuBar!: HTMLElement
   private readonly qvHint = make('span', 'qv-hint')
   private readonly qvNote = make('span', 'qv-note')
   private readonly qvWake = make('button', 'qv-wake')
