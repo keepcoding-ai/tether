@@ -22,6 +22,7 @@ import {
   connectingScreen, elsewhereScreen, hardScreen, idleScreen, isPairNotice, listScreen, offlineScreen, pairFailedScreen, pairScreen,
   pairWaitScreen, retryText, unsupportedScreen, type Guard, type Lock, type PairNotice,
 } from './screens.ts'
+import { signOut, SIGN_OUT_TEXT } from './sign-out.ts'
 import { deleteHouse, loadHouse, saveHouse, type HouseRecord } from './store.ts'
 import { watchUpdates } from './update.ts'
 import { paramsOfUrlState, parseUrlState, urlStateOf, writeUrlState } from './url-state.ts'
@@ -181,6 +182,8 @@ function show(v: View): void {
   }
   view = v
   root.dataset.view = v.s
+  // The page's ground follows the screen (app.css): the Regency's strip and the system's bars share one colour.
+  document.documentElement.dataset.view = v.s
   document.title = `${TITLE[v.s]} · Tether`
   render()
 }
@@ -205,6 +208,7 @@ function render(): void {
         list, nowMs: Date.now() + skewMs, houseName: record?.houseName ?? '', ...(v.notice ? { notice: v.notice } : {}), ...(v.problem ? { problem: v.problem } : {}),
         guard: record?.credentialId ? { s: 'protected' } : guard, ...(lock ? { lock } : {}),
         onProtect: () => void protect(), onUnlock: () => void unlock(), onSkip: endPairingSession,
+        ...(record ? { onSignOut: () => { if (confirm(`${SIGN_OUT_TEXT.action}?\n\n${SIGN_OUT_TEXT.lead(record?.houseName ?? '')}`)) void signOutHere() } } : {}),
       }))
       return
     case 'regency': {
@@ -301,7 +305,7 @@ function offerOver(): void {
 function casing(): RemoteRegency {
   const talk = talkerFor(record)
   regency ??= mountRegency(root, {
-    houseName: record?.houseName ?? '', onRetry: retryNow,
+    houseName: record?.houseName ?? '', onRetry: retryNow, onSignOut: () => void signOutHere(),
     ...(talk ? { talk, onLock: () => void lockHere(), push: devicePush } : {}),
     ...(talk && managerFor(record) ? { manage: managerFor(record)!, ...(peekerFor(record) ? { peek: peekerFor(record)! } : {}) } : {}),
     layout: {
@@ -454,6 +458,11 @@ async function reconnect(o: { afterPair?: boolean } = {}): Promise<void> {
   const rec = record
   try {
     const r = await connect(rec)
+    if (r.ok && record !== rec && record?.id !== rec.id) {
+      // The person left this device ("Sair deste aparelho") while it was dialling: the record is gone.
+      void r.live.close(CLOSE.normal)
+      return
+    }
     if (r.ok && !holdsHouse) {
       // The lock went to another window while this one was dialling.
       void r.live.close(CLOSE.normal)
@@ -489,27 +498,54 @@ async function ended(e: Ended): Promise<void> {
   if (e.by === 'peer' && code === CLOSE.revoked) {
     // Spec 4.7: CLOSE(0x04) erases this house from the device, keys included, and the person's text kept for it.
     if (record) await deleteHouse(record.id).catch(() => undefined)
-    talker?.forget()
-    talker?.dispose()
-    talker = undefined
-    talkerOf = ''
-    manager?.dispose()
-    manager = undefined
-    managerOf = ''
-    peeker?.run?.close()
-    peeker = undefined
-    peekerOf = ''
-    record = undefined
-    dropHouseLock()
-    list = { items: [], more: 0 }
-    endPairingSession()
-    guard = { s: 'read-only' }
+    dropHouse()
     show({ s: 'pair', notice: 'revoked' })
     return
   }
   if (e.by === 'peer' && code === CLOSE.idle) { show({ s: 'idle' }); return }
   if (code === CLOSE.rekey) { void reconnect(); return }
   scheduleRetry('offline')
+}
+
+/** What this page holds of the house, let go once its record left the device (revoked here or on the machine). */
+function dropHouse(): void {
+  talker?.forget()
+  talker?.dispose()
+  talker = undefined
+  talkerOf = ''
+  manager?.dispose()
+  manager = undefined
+  managerOf = ''
+  peeker?.run?.close()
+  peeker = undefined
+  peekerOf = ''
+  record = undefined
+  dropHouseLock()
+  list = { items: [], more: 0 }
+  endPairingSession()
+  guard = { s: 'read-only' }
+}
+
+/**
+ * "Sair deste aparelho" (sign-out.ts): the house is asked to revoke this device over the session, when there is one, and the
+ * record and its keys leave this device whatever it answered. The session is let go first, so its close is not a cut to retry.
+ */
+async function signOutHere(): Promise<void> {
+  const rec = record
+  if (!rec) return
+  clearRetry()
+  talker?.detach()
+  manager?.detach()
+  peeker?.detach()
+  const l = live
+  live = undefined
+  lock = undefined
+  show({ s: 'connecting' })
+  await signOut({ session: l, houseId: rec.id, forget: id => deleteHouse(id).catch(() => undefined) })
+  // A push subscription of this browser has no house to send it anything any more.
+  void navigator.serviceWorker?.getRegistration().then(r => r?.pushManager.getSubscription()).then(s => s?.unsubscribe()).catch(() => undefined)
+  dropHouse()
+  show({ s: 'pair', notice: 'signed-out' })
 }
 
 function clearRetry(): void {

@@ -144,6 +144,7 @@ import funnel from '@phosphor-icons/core/assets/regular/funnel.svg'
 import flag from '@phosphor-icons/core/assets/regular/flag.svg'
 import caretRight from '@phosphor-icons/core/assets/regular/caret-right.svg'
 import arrowLeft from '@phosphor-icons/core/assets/regular/arrow-left.svg'
+import signOut from '@phosphor-icons/core/assets/regular/sign-out.svg'
 import arrowRight from '@phosphor-icons/core/assets/regular/arrow-right.svg'
 import arrowUp from '@phosphor-icons/core/assets/regular/arrow-up.svg'
 import arrowDown from '@phosphor-icons/core/assets/regular/arrow-down.svg'
@@ -307,6 +308,7 @@ const SVG = {
   flag,
   'caret-right': caretRight,
   'arrow-left': arrowLeft,
+  'sign-out': signOut,
   'arrow-right': arrowRight,
   'arrow-up': arrowUp,
   'arrow-down': arrowDown,

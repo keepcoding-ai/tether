@@ -4,16 +4,18 @@ import { kindLabel, waitedFor, type WaitingList } from './attention.ts'
 import { h, type Child } from './dom.ts'
 import type { PairFailKind } from './pair.ts'
 import type { PresenceFail } from './presence.ts'
+import { SIGN_OUT_TEXT } from './sign-out.ts'
 
-export type PairNotice = 'bad-code' | 'used-code' | 'unreachable' | 'not-accepted' | 'revoked' | 'pending-failed'
+export type PairNotice = 'bad-code' | 'used-code' | 'unreachable' | 'not-accepted' | 'revoked' | 'pending-failed' | 'signed-out'
 
-const PAIR_NOTICE: Record<PairNotice, { tone: 'warn' | 'err'; text: string }> = {
+const PAIR_NOTICE: Record<PairNotice, { tone: 'ok' | 'warn' | 'err'; text: string }> = {
   'bad-code': { tone: 'warn', text: 'O código tem 15 dígitos. Confira e digite de novo.' },
   'used-code': { tone: 'warn', text: 'Este código já foi usado. Peça um código novo na máquina.' },
   unreachable: { tone: 'warn', text: 'Não consegui chegar ao serviço de conexão. Confira a internet e tente de novo.' },
   'not-accepted': { tone: 'warn', text: 'A máquina não reconheceu este código: ele pode estar errado ou ter expirado, ou a máquina pode estar offline.' },
   revoked: { tone: 'err', text: 'Este aparelho foi desconectado na máquina. Para usar de novo, pareie outra vez.' },
   'pending-failed': { tone: 'warn', text: 'O pareamento não se completou na máquina. Peça um código novo.' },
+  'signed-out': { tone: 'ok', text: 'Você saiu deste aparelho. A chave dele foi apagada daqui; para usar de novo, pareie outra vez.' },
 }
 
 const PAIR_FAIL: Record<Exclude<PairFailKind, PairNotice>, { title: string; text: string }> = {
@@ -210,6 +212,8 @@ export function listScreen(o: {
   guard: Guard; lock?: Lock; onProtect: () => void; onUnlock: () => void
   /** "Agora não" on the offer to protect: the device stays reading only and goes on to the Regency. */
   onSkip?: () => void
+  /** "Sair deste aparelho" (sign-out.ts): also here, so a device that cannot unlock can still leave. */
+  onSignOut?: () => void
 }): HTMLElement {
   const where = o.houseName ? `Conectado a ${o.houseName}` : 'Conectado'
   const items = o.list.items.map((w) =>
@@ -234,5 +238,6 @@ export function listScreen(o: {
     guardPanel(o.guard, o.onProtect, o.onSkip),
     body,
     o.list.more > 0 && h('p', { class: 'fine more' }, `e mais ${o.list.more} esperando`),
+    o.onSignOut && button(SIGN_OUT_TEXT.action, o.onSignOut, 'quiet'),
   )
 }

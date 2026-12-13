@@ -24,6 +24,7 @@ import { ManageUi } from './manage-view.ts'
 import { ChannelAfar } from './channel-afar.ts'
 import { channelAfarOf } from './channel-afar-rules.ts'
 import { createMenu } from './menu.ts'
+import { SIGN_OUT_TEXT } from './sign-out.ts'
 import { setSelectMenu } from '../../../app/renderer/select-button.ts'
 import type { Peeker } from './peek.ts'
 import { offersTerminal } from './peek-rules.ts'
@@ -119,6 +120,8 @@ export interface RegencyOptions {
   houseName: string
   /** "Tentar agora". */
   onRetry(): void
+  /** "Sair deste aparelho" (sign-out.ts), in the menu of the strip's mark; runs once the person confirmed. */
+  onSignOut?(): void
   now?: () => number
   /** The layout kept in the address: where a first session starts (the pane's parameters) and what to tell when it changes. */
   layout?: {
@@ -305,8 +308,31 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
   const top = el('header', 'rr-top')
   /** Paints "Avisos" again (its state, or the tier changed). */
   let paintPush: (() => void) | undefined
-  const brand = el('span', 'rr-brand')
+  // The mark opens the device's own menu: who this device is paired with, and "Sair deste aparelho".
+  const brand = el(o.onSignOut ? 'button' : 'span', 'rr-brand')
   brand.append(glyph('columns'))
+  if (brand instanceof HTMLButtonElement) {
+    brand.type = 'button'
+    brand.title = SIGN_OUT_TEXT.menu
+    brand.setAttribute('aria-label', SIGN_OUT_TEXT.menu)
+    brand.setAttribute('aria-haspopup', 'menu')
+    const at = (): { x: number; y: number } => { const r = brand.getBoundingClientRect(); return { x: r.left, y: r.bottom + 6 } }
+    brand.addEventListener('click', () => {
+      const p = at()
+      menu.open(p.x, p.y, [
+        { heading: o.houseName ? `Pareado com ${o.houseName}` : SIGN_OUT_TEXT.menu },
+        { icon: 'sign-out', label: SIGN_OUT_TEXT.action, danger: true, run: () => {
+          // A second step: leaving is not undone here (a new pairing is), so the menu asks once more.
+          const q = at()
+          menu.open(q.x, q.y, [
+            { heading: SIGN_OUT_TEXT.lead(o.houseName) },
+            { icon: 'sign-out', label: SIGN_OUT_TEXT.confirm, danger: true, run: () => o.onSignOut?.() },
+            { icon: 'x', label: SIGN_OUT_TEXT.cancel, run: () => undefined },
+          ])
+        } },
+      ])
+    })
+  }
   // The phone's strip is short: there the house's name stands alone (the sheet hides the prefix).
   const houseName = el('b', 'rr-house-n')
   if (o.houseName) houseName.append(el('span', 'rr-house-p', 'Regência · '), o.houseName)
