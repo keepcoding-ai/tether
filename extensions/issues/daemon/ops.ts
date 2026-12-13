@@ -13,10 +13,12 @@ import { isSecretName, sizeLabel } from '../../channels/attachments.ts'
 import { applyItem, approve, askQuestion, BLOCK_MAX, deliver, resolveQuestion, returnDeliverable } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, openWork, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, USER, type BackIn, type OpenWork, type Who } from '../rules.ts'
-import { SECTIONS, type ActivityEntry, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary } from '../schema.ts'
+import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, openWork, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
+import { LISTS, type ActivityEntry, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
 import type { Notifier } from './notify.ts'
+import { deviate, modelWords, parseRules, parseWf, setRules, wfText } from '../workflow-rules.ts'
 import { pauseLine, type ReadExtras } from './read-view.ts'
+import type { SharedWorkflow, Workflows } from './workflows.ts'
 import type { Acted, ActivityRead, IssuesStore, ItemsRule, ListPage } from './store.ts'
 
 /** What the issues use of the channels: the names, one lookup in memory, the owner's own join and the tether's line. */
@@ -32,6 +34,8 @@ export interface IssuesCtx {
   desks?: { map(): DeskMap | undefined }
   /** The clock of a read's words ("há 3 dias"); the store keeps its own. Default: the system's. */
   now?: () => number
+  /** The shared workflows' folder; absent where workflows are not wired (a ctx of a test that does not use them). */
+  workflows?: Workflows
 }
 
 // ---- who ---------------------------------------------------------------------------------------
@@ -107,13 +111,13 @@ export async function channelLine(ctx: IssuesCtx, channel: string | undefined): 
 }
 
 /** The whole issue; `item` is the one a link pointed to. What of it an agent sees is the verb's to choose. */
-type SectionKey = (typeof SECTIONS)[number]
+type SectionKey = (typeof LISTS)[number]
 
 export async function readDocument(ctx: IssuesCtx, ref: Ref): Promise<IssueDocument & { item?: string }> {
   const { id, item } = await resolveIssue(ctx, ref)
-  const { summary, description, doc: { rev, questions, plan, yours, deliverables } } = await ctx.store.get(id)
+  const { summary, description, doc: { rev, questions, plan, yours, deliverables, workflow, dev, wf } } = await ctx.store.get(id)
   const attachments = await ctx.store.attachments(id)
-  return { summary, description, rev, questions, plan, yours, deliverables, attachments, ...(item === undefined ? {} : { item }) }
+  return { summary, description, rev, questions, plan, yours, deliverables, workflow, dev, ...(wf === undefined ? {} : { wf }), attachments, ...(item === undefined ? {} : { item }) }
 }
 
 export async function readActivity(ctx: IssuesCtx, a: ArgsOf<'activity'>): Promise<ActivityRead[]> {
@@ -125,7 +129,7 @@ export async function linkTo(ctx: IssuesCtx, a: ArgsOf<'link'>): Promise<{ id: s
   const ref = await resolveIssue(ctx, a.issue)
   const item = a.item ?? ref.item
   const { issue, doc } = await ctx.store.get(ref.id)
-  if (item !== undefined && !SECTIONS.some((s) => doc[s].some((i) => i.id === item))) throw new IssueError('no-item', `${item} não existe na issue#${issue.number}; veja os ids com \`read\``)
+  if (item !== undefined && !LISTS.some((s) => doc[s].some((i) => i.id === item))) throw new IssueError('no-item', `${item} não existe na issue#${issue.number}; veja os ids com \`read\``)
   return { id: issue.id, number: issue.number, ...(item === undefined ? {} : { item }), url: issueUrl(issue.id, item) }
 }
 
@@ -170,14 +174,16 @@ export async function linkDesk(ctx: IssuesCtx, by: Who, a: ArgsOf<'desk'>): Prom
   return finish(ctx, await ctx.store.actOnIssue(id, by, ({ issue }, stamp) => setDesk(issue, target, (d) => deskName(ctx, d), stamp)))
 }
 
-export async function createIssue(ctx: IssuesCtx, by: Who, { owner, to, channel, desk, ...rest }: ArgsOf<'create'>): Promise<ActOutcome> {
+export async function createIssue(ctx: IssuesCtx, by: Who, { owner, to, channel, desk, workflow, ...rest }: ArgsOf<'create'>): Promise<ActOutcome> {
+  // The shared workflow is read before anything is written: a name that is none refuses the creation, with no issue left behind.
+  const shared = workflow === undefined || workflow.trim() === '' ? undefined : await sharedOf(ctx).get(workflow)
   // The channel is checked before anything is written: a refusal leaves no issue behind.
   const tied = channel ? await channelOfRef(ctx, channel) : undefined
   // The desk is taken once, here: the one asked for, else the one the creating agent's pane is in. It is never derived again.
   const deskId = desk === undefined ? deskOfAuthor(ctx, by) : deskOfRef(ctx, desk)
   const r = await ctx.store.create({
     ...rest, person: await personOf(ctx), ...(owner ? { owner: resolveAgent(ctx, owner) } : {}), ...(to ? { to: await resolveTo(ctx, to) } : {}),
-    ...(tied ? { channel: tied.id } : {}), ...(deskId ? { desk: deskId } : {}),
+    ...(tied ? { channel: tied.id } : {}), ...(deskId ? { desk: deskId } : {}), ...(shared ? { workflow: { rules: shared.rules, wf: wfOf(shared, by) } } : {}),
   }, by)
   if (tied) await tieChannel(ctx, by, r.summary, tied.id)
   return finish(ctx, r)
@@ -400,8 +406,12 @@ export async function resumeIssues(ctx: IssuesCtx, by: Who, a: ArgsOf<'resume'>)
 export const backIssueNumber = (ctx: IssuesCtx, id: string): string => String(ctx.store.numberOf(id) ?? id)
 
 /** What a read says besides the document, from the daemon's side: the desk by its name (from the desk map; the id when the map does not know it) and the pause in words. */
-export async function readExtras(ctx: IssuesCtx, s: Summary): Promise<ReadExtras> {
+export async function readExtras(ctx: IssuesCtx, s: Summary, flow?: { wf?: Wf; workflow?: { text: string }[] }): Promise<ReadExtras> {
+  // The model's file is looked at (one stat) only when the issue follows one; "já apagado" when it is gone.
+  const model = flow?.wf?.fromName === undefined ? undefined
+    : modelWords(flow.wf, (flow.workflow ?? []).map((r) => r.text), flow.wf.from !== undefined && ctx.workflows !== undefined && !(await ctx.workflows.exists(flow.wf.from)))
   return {
+    ...(model ? { model } : {}),
     ...(s.desk ? { desk: deskName(ctx, s.desk) } : {}),
     ...(s.pause ? { pause: pauseLine(s.pause, s.pause.back?.issue === undefined ? undefined : backIssueNumber(ctx, s.pause.back.issue), (ctx.now ?? Date.now)()) } : {}),
   }
@@ -460,6 +470,99 @@ export async function attachmentPath(ctx: IssuesCtx, a: ArgsOf<'path'>): Promise
 /** The text of the block of `item`, read now and only because it was asked for (`read` with an item); undefined when the item has none. */
 export async function blockOf(ctx: IssuesCtx, doc: Pick<IssueDocument, 'summary' | SectionKey>, item: string | undefined): Promise<string | undefined> {
   if (item === undefined) return undefined
-  const found = SECTIONS.flatMap((s) => doc[s] as ReadonlyArray<{ id: string; block?: true }>).find((i) => i.id === item)
+  const found = LISTS.flatMap((s) => (doc[s] ?? []) as ReadonlyArray<{ id: string; block?: true }>).find((i) => i.id === item)
   return found?.block ? ctx.store.readBlock(doc.summary.id, item) : undefined
+}
+
+// ---- workflows -----------------------------------------------------------------------------------
+
+const sharedOf = (ctx: IssuesCtx): Workflows => {
+  if (!ctx.workflows) throw new IssueError('no-workflow', 'os workflows compartilhados não estão abertos neste tether; o registro das issues ainda não subiu, repita em instantes')
+  return ctx.workflows
+}
+
+/** Where an issue's rules come from, as the act that copies them says. */
+const wfOf = (w: SharedWorkflow, by: Who, at: string = new Date().toISOString()): Wf => ({ from: w.id, fromName: w.name, base: [...w.rules], by: by.id, at })
+
+/** The shared workflow in a line: name, id, what it is for, how many rules. */
+export const sharedLine = (w: SharedWorkflow): string => `${w.name} (${w.id})${w.line ? ` · ${cut(w.line, 120)}` : ''} · ${w.rules.length} ${w.rules.length === 1 ? 'regra' : 'regras'}`
+
+/** What the verb `workflow` did: an act on an issue (with the words of what it did), or a reading or a write of the shared ones. */
+export interface WorkflowOutcome { act?: ActOutcome; text?: string; data: Record<string, unknown> }
+
+const need = (op: string, what: string, value: unknown): void => {
+  if (value === undefined || (typeof value === 'string' && value.trim() === '')) throw new IssueError('bad-arg', `workflow ${op}: falta ${what}`)
+}
+
+/** Every act of the verb `workflow`; the screen's request is the same, with the person as the author. */
+export async function workflowOp(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>): Promise<WorkflowOutcome> {
+  const forbid = (op: string, ...names: (keyof ArgsOf<'workflow'>)[]): void => {
+    const given = names.filter((n) => a[n] !== undefined)
+    if (given.length > 0) throw new IssueError('bad-arg', `workflow ${op}: não usa ${given.join(', ')}; tire-os e repita`)
+  }
+  switch (a.op) {
+    case 'list': {
+      forbid('list', 'issue', 'shared', 'text', 'name', 'line', 'rule', 'why')
+      const list = await sharedOf(ctx).list()
+      return { text: list.length === 0 ? '(nenhum workflow compartilhado)' : list.map(sharedLine).join('\n'), data: { workflows: list.map((w) => ({ id: w.id, name: w.name, line: w.line, rules: w.rules.length })) } }
+    }
+    case 'read': {
+      need('read', 'shared (o nome ou o id)', a.shared)
+      const w = await sharedOf(ctx).get(a.shared!)
+      return { text: `${wfText(w)}\n(${w.id}, por ${w.by}; ${workflowUrl(w.id)})`, data: { workflow: w, url: workflowUrl(w.id) } }
+    }
+    case 'remove': {
+      need('remove', 'shared (o nome ou o id)', a.shared)
+      const w = await sharedOf(ctx).remove(a.shared!)
+      return { text: `workflow ${JSON.stringify(w.name)} (${w.id}) tirado; o arquivo ficou em workflows/.removed. As issues que o copiaram continuam com as regras delas.`, data: { removed: w.id } }
+    }
+    case 'save': {
+      if (a.issue !== undefined) return saveFromIssue(ctx, by, a)
+      need('save', 'text (# nome, uma linha do que é, e as regras em linhas "- ") ou issue com name', a.text)
+      forbid('save', 'rule', 'why')
+      const w = parseWf(a.text!)
+      const saved = await sharedOf(ctx).save({ ...(a.shared === undefined ? {} : { id: a.shared }), name: a.name ?? w.name, line: w.line, rules: w.rules }, by)
+      return { text: `workflow ${JSON.stringify(saved.workflow.name)} (${saved.workflow.id}) ${saved.created ? 'criado' : 'atualizado'}, ${saved.workflow.rules.length} regras. As issues que o copiaram não mudam. Link: ${workflowUrl(saved.workflow.id)}`, data: { workflow: saved.workflow, created: saved.created, url: workflowUrl(saved.workflow.id) } }
+    }
+    case 'set': {
+      need('set', 'issue', a.issue); need('set', 'text (as regras, uma por linha)', a.text)
+      forbid('set', 'shared', 'name', 'line', 'rule', 'why')
+      const texts = parseRules(a.text!)
+      const { id } = await resolveIssue(ctx, a.issue!)
+      return { act: await actOnItems(ctx, by, id, (doc, stamp) => setRules(doc, texts, stamp, { said: 'mudou o workflow' })), data: {} }
+    }
+    case 'apply': {
+      need('apply', 'issue', a.issue); need('apply', 'shared (o nome ou o id do modelo)', a.shared)
+      forbid('apply', 'text', 'name', 'line', 'rule', 'why')
+      const w = await sharedOf(ctx).get(a.shared!)
+      const { id } = await resolveIssue(ctx, a.issue!)
+      let replaced = 0
+      const act = await actOnItems(ctx, by, id, (doc, stamp) => {
+        replaced = doc.workflow.length
+        const said = replaced > 0 ? `aplicou o workflow ${JSON.stringify(w.name)} no lugar das ${replaced} regras que a issue tinha` : `aplicou o workflow ${JSON.stringify(w.name)}`
+        return setRules(doc, w.rules, stamp, { wf: wfOf(w, by, stamp.at), said })
+      })
+      return { act, data: { workflow: w.id, replaced } }
+    }
+    case 'deviate': {
+      need('deviate', 'issue', a.issue); need('deviate', 'text (o que fez diferente)', a.text); need('deviate', 'why (o porquê)', a.why)
+      forbid('deviate', 'shared', 'name', 'line')
+      const { id } = await resolveIssue(ctx, a.issue!)
+      const act = await actOnItems(ctx, by, id, (doc, stamp, issue) => deviate(doc, { ...(a.rule === undefined ? {} : { rule: a.rule }), text: a.text!, why: a.why! }, stamp, { ...(issue.owner === undefined ? {} : { id: issue.owner }), ...(issue.ownerName === undefined ? {} : { name: issue.ownerName }) }))
+      return { act, data: {} }
+    }
+  }
+}
+
+/** "Salvar como compartilhado": the issue's rules become a shared workflow (created, or the one of that name updated) and the issue then follows it. */
+async function saveFromIssue(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>): Promise<WorkflowOutcome> {
+  need('save', 'name (o nome do workflow compartilhado)', a.name)
+  const { id } = await resolveIssue(ctx, a.issue!)
+  const { doc } = await ctx.store.get(id)
+  const rules = doc.workflow.map((r) => r.text)
+  if (rules.length === 0) throw new IssueError('bad-workflow', 'a issue não tem regras de workflow para salvar; escreva-as antes com workflow op set')
+  const saved = await sharedOf(ctx).save({ ...(a.shared === undefined ? {} : { id: a.shared }), name: wantLine(a.name!, 'name', 200), line: a.line?.trim() ?? '', rules }, by)
+  const w = saved.workflow
+  const act = await actOnItems(ctx, by, id, (cur, stamp) => setRules(cur, rules, stamp, { wf: wfOf(w, by, stamp.at), said: `salvou o workflow como compartilhado ${JSON.stringify(w.name)} e passou a segui-lo` }))
+  return { act, data: { workflow: w.id, created: saved.created, url: workflowUrl(w.id) } }
 }

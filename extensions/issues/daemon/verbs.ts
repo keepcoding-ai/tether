@@ -116,10 +116,10 @@ function listAnswer(page: ListPage): VerbResult {
 async function readVerb(ctx: ops.IssuesCtx, a: ArgsOf<'read'>): Promise<VerbResult> {
   const doc = await ops.readDocument(ctx, a.issue)
   const item = a.item ?? doc.item
-  const extras = await ops.readExtras(ctx, doc.summary)
+  const extras = await ops.readExtras(ctx, doc.summary, doc)
   const channel = await ops.channelLine(ctx, doc.summary.channel)
   if (a.all) {
-    return ok(fullRead(doc, channel, extras), { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables, ...doc.attachments?.length ? { attachments: doc.attachments } : {} })
+    return ok(fullRead(doc, channel, extras), { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables, workflow: doc.workflow, dev: doc.dev, ...doc.wf ? { wf: doc.wf } : {}, ...doc.attachments?.length ? { attachments: doc.attachments } : {} })
   }
   const parts: string[] = []
   const data: Record<string, unknown> = { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, ...doc.attachments?.length ? { attachments: doc.attachments } : {} }
@@ -157,7 +157,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     docs: {
       title: 'One line, what the issue is about.', description: 'Markdown: what is wanted and why, in your words.',
       owner: 'The agent that carries it: slot id or the unique name of a live agent. Default: you.', to: 'Who it is for and checks the deliverables: `user` (the person, the default) or an agent.',
-      tags: 'Short labels.', channel: 'A channel to tie it to: the room name (`obra`, `#obra`) or its id. When the request came in a channel, pass that room; the owner joins it.', desk: 'The desk (its id) the issue lives in. Default: the desk your own pane is in, taken once, now; the person\'s own issues have none. See the ids with `agents_list`.', plan: `The first plan, as an outline: ${OUTLINE_HELP}.`, deliverables: 'What will be delivered: `[{text, how, why?, milestone?}]`; `how` says how to check it.',
+      tags: 'Short labels.', channel: 'A channel to tie it to: the room name (`obra`, `#obra`) or its id. When the request came in a channel, pass that room; the owner joins it.', workflow: 'A shared workflow (name or id): the issue starts with its rules (`issues_workflow` op list shows them).', desk: 'The desk (its id) the issue lives in. Default: the desk your own pane is in, taken once, now; the person\'s own issues have none. See the ids with `agents_list`.', plan: `The first plan, as an outline: ${OUTLINE_HELP}.`, deliverables: 'What will be delivered: `[{text, how, why?, milestone?}]`; `how` says how to check it.',
     },
     positional: ['title'],
     async run(ctx, by, a) {
@@ -343,6 +343,25 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     docs: { issue: REF, item: `The item that gets the block. ${IDS}`, text: 'The markdown. "" takes the block out.' },
     positional: ['issue', 'item', 'text'],
     async run(ctx, by, a) { return answer(await ops.setBlock(ctx, by, a)) },
+  }),
+  verb({
+    name: 'workflow',
+    description: 'The workflow of an issue: the rules the owner follows (r1, r2…), and the shared workflows they are copied from. `op`: `set` (rules of an `issue`, from `text`, one per line), `apply` (copy the shared `shared` into an `issue`, replacing its rules; the answer says it replaced), `deviate` (the owner records having done differently: `text`, always with `why`, optionally the `rule`), `save` (a shared workflow from `text` "# name / what it is for / - rule", or from the rules of an `issue` with `name`: the issue then follows it), `list`, `read` (the text of `shared`), `remove` (`shared`: the file is kept in workflows/.removed). A shared workflow is a model: changing it never changes an issue that copied it. Say the link of a shared one in the channel as `tether://workflow/<id>`. The owner is told when someone else changes the rules.',
+    help: 'Workflow: <op> (set|apply|deviate|save|list|read|remove) com --issue, --shared, --text, --name, --line, --rule, --why.',
+    docs: {
+      op: 'set, apply, deviate, save, list, read or remove.', issue: REF, shared: 'A shared workflow: its name (case and accents do not matter) or id `w_…`.',
+      text: 'set: the rules, one per line. deviate: what you did differently. save: the workflow as text ("# name", a line that says what it is for, "- rule" lines).',
+      name: 'save from an issue: the name of the shared workflow (an existing name updates that one).', line: 'save from an issue: what the workflow is for, one line.',
+      rule: 'deviate: the rule it departs from (r3).', why: 'deviate: why you did differently. Required.',
+    },
+    positional: ['op', 'issue'],
+    async run(ctx, by, a) {
+      const o = await ops.workflowOp(ctx, by, a)
+      if (o.act === undefined) return ok(o.text ?? '', o.data)
+      const r = answer(o.act, o.data)
+      const replaced = typeof o.data.replaced === 'number' && o.data.replaced > 0 ? `\nSubstituiu as ${o.data.replaced} regras que a issue tinha.` : ''
+      return { ...r, text: `${r.text}${replaced}` }
+    },
   }),
   verb({
     name: 'attach',

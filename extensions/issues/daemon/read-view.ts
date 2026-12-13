@@ -8,7 +8,7 @@ import { DELIVERABLE_STATE_NAME } from '../item-rules.ts'
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
 import { backWords, cut, PAUSE_NAME, quoted } from '../rules.ts'
 import type { ActivityRead } from './store.ts'
-import type { Deliverable, IssueDocument, PlanState, Question, Section, Stage, Summary, Yours } from '../schema.ts'
+import type { Deliverable, Deviation, IssueDocument, List, PlanState, Question, Stage, Summary, WfRule, Yours } from '../schema.ts'
 
 /** Items of one kind the default read lists before "and N more". */
 export const DEFAULT_LISTED = 10
@@ -35,7 +35,7 @@ export const toText = (s: Pick<Summary, 'to' | 'toName'>): string => s.to === 'u
 export const PLAN_LEGEND = `marcas: ${(['done', 'doing', 'blocked', 'planned', 'parked'] as const).map((k) => `${MARK[k]} ${PLAN_STATE_NAME[k]}`).join(', ')}`
 
 /** Whether the text of `read` with these arguments has plan lines (and so wants the legend, once). */
-export function hasPlanLines(doc: IssueDocument, item: string | undefined, section: Section | undefined): boolean {
+export function hasPlanLines(doc: IssueDocument, item: string | undefined, section: List | undefined): boolean {
   if (doc.plan.length === 0) return false
   if (section === 'plan') return true
   return item !== undefined && doc.plan.some((p) => p.id === item)
@@ -70,6 +70,26 @@ const deliverableLine = (d: Deliverable, full: boolean): string[] => {
   return [`${d.id}${blk(d)} [${bits.join(', ')}] ${text}`, ...how, ...note, ...decided]
 }
 
+const ruleLine = (r: WfRule): string => `${r.id}${blk(r)} ${r.text}`
+const devLine = (v: Deviation): string => `${v.id}${blk(v)}${v.rule ? ` (de ${v.rule})` : ''} fez diferente: ${v.text} | porque: ${v.why}`
+
+/** Rules the default read lists before "and N more": they are what the owner follows, so many are shown. */
+export const DEFAULT_RULES = 30
+
+/** The workflow in a read: the rules (the model they came from and what changed here), and the deviations counted; all of both with `full`. */
+export function workflowLines(doc: IssueDocument, extras: ReadExtras = {}, full = false): string[] {
+  const rules = doc.workflow ?? []
+  const devs = doc.dev ?? []
+  if (rules.length === 0 && devs.length === 0 && !extras.model) return []
+  const shown = full ? rules : rules.slice(0, DEFAULT_RULES)
+  return [
+    `Workflow: ${say(rules.length, 'regra', 'regras')}, ${say(devs.length, 'desvio', 'desvios')}${extras.model ? ` · ${extras.model}` : ''}`,
+    ...shown.map((r) => `  ${ruleLine(r)}`),
+    ...rules.length > shown.length ? [`  … e mais ${rules.length - shown.length}; \`read\` com \`section\` workflow`] : [],
+    ...full ? devs.map((v) => `  ${devLine(v)}`) : devs.length > 0 ? ['  Desvios: `read` com `section` dev'] : [],
+  ]
+}
+
 /** `    p3 > text | why`, indented by depth from `base` (the depth of the first line shown). */
 const planLine = (n: PlanNode, base: number, full: boolean): string => {
   const { item } = n
@@ -97,13 +117,15 @@ function capped<T>(items: readonly T[], cap: number, line: (i: T) => string[], w
 }
 
 /** One section whole (up to SECTION_LINES lines, none with `all`). */
-export function sectionText(doc: IssueDocument, section: Section, all = false): string {
+export function sectionText(doc: IssueDocument, section: List, all = false): string {
   const cap = all ? Infinity : SECTION_LINES
   const none = (what: string): string => `(sem ${what})`
   switch (section) {
     case 'questions': return doc.questions.length === 0 ? none('perguntas') : capped(doc.questions, cap, (q) => questionLine(q, true), 'perguntas')
     case 'yours': return doc.yours.length === 0 ? none('itens da pessoa') : capped(doc.yours, cap, (y) => [yoursLine(y)], 'itens da pessoa')
     case 'deliverables': return doc.deliverables.length === 0 ? none('entregáveis') : capped(doc.deliverables, cap, (d) => deliverableLine(d, true), 'entregáveis')
+    case 'workflow': return (doc.workflow ?? []).length === 0 ? none('regras de workflow') : capped(doc.workflow ?? [], cap, (r) => [ruleLine(r)], 'regras')
+    case 'dev': return (doc.dev ?? []).length === 0 ? none('desvios do workflow') : capped(doc.dev ?? [], cap, (v) => [devLine(v)], 'desvios')
     case 'plan': {
       if (doc.plan.length === 0) return none('plano')
       const view = derivePlan(doc.plan)
@@ -120,6 +142,10 @@ export function itemText(doc: IssueDocument, id: string): string {
   if (y) return `${yoursLine(y)}\npor ${y.byName} em ${day(y.at)}`
   const d = doc.deliverables.find((i) => i.id === id)
   if (d) return deliverableLine(d, true).join('\n')
+  const r = doc.workflow?.find((i) => i.id === id)
+  if (r) return `${ruleLine(r)}\nregra do workflow, por ${r.byName} em ${day(r.at)}`
+  const v = doc.dev?.find((i) => i.id === id)
+  if (v) return `${devLine(v)}\npor ${v.byName} em ${day(v.at)}`
   const view = derivePlan(doc.plan)
   const at = view.at.get(id)
   if (at === undefined) return `${id}: não existe na issue#${doc.summary.number}; veja os ids com \`read\``
@@ -137,7 +163,7 @@ export function activityText(entries: readonly ActivityRead[]): string {
 // ---- pause and desk ----------------------------------------------------------------------------
 
 /** What the read says besides the document: the desk by its name (the id is the machine's), and the pause in words. Both come from the daemon's side. */
-export interface ReadExtras { desk?: string; pause?: string }
+export interface ReadExtras { desk?: string; pause?: string; /** "modelo X. Mudou aqui: …", when the rules came from a shared workflow. */ model?: string }
 
 const DAY_MS = 86_400_000
 
@@ -228,6 +254,7 @@ export function defaultRead(doc: IssueDocument, channel?: string, extras: ReadEx
     ...listed('Espera pela pessoa (perguntas)', open, (q) => questionLine(q, false)),
     ...listed(`Entregues, ${doc.summary.to === 'user' ? 'esperando a conferência dela' : 'esperando quem recebe'}`, delivered, (d) => deliverableLine(d, false)),
     ...listed('Devolvidos (refazer)', returned, (d) => deliverableLine(d, false)),
+    ...workflowLines(doc, extras),
     ...planNow(doc),
     `Resto: ${say(done, 'pergunta respondida', 'perguntas respondidas')}; ${say(doc.yours.length, 'item da pessoa', 'itens da pessoa')} (${yoursOpen.length} a fazer); ${say(doc.deliverables.length, 'entregável', 'entregáveis')} (${approved} aprovados, ${delivered.length} entregues, ${returned.length} devolvidos, ${waiting} por entregar ou parados)`,
     ...attachmentLines(doc.attachments),
@@ -240,11 +267,12 @@ export function defaultRead(doc: IssueDocument, channel?: string, extras: ReadEx
 export function fullRead(doc: IssueDocument, channel?: string, extras: ReadExtras = {}): string {
   const s = doc.summary
   const text = doc.description.trim()
-  const part = (title: string, section: Section): string => `${title}:\n${sectionText(doc, section, true)}`
+  const part = (title: string, section: List): string => `${title}:\n${sectionText(doc, section, true)}`
   return [
     ...withChannel(header(doc, extras).slice(0, extras.pause ? 3 : 2), channel), ...text !== '' ? [`Descrição:\n${text}`] : [],
     part(`Perguntas (${doc.questions.length})`, 'questions'), part(`Plano (${doc.plan.length})`, 'plan'),
     part(`Itens da pessoa (${doc.yours.length})`, 'yours'), part(`Entregáveis (${doc.deliverables.length})`, 'deliverables'),
+    ...workflowLines(doc, extras, true),
     ...doc.plan.length > 0 ? [PLAN_LEGEND] : [],
     ...attachmentLines(doc.attachments),
     `(issue#${s.number}, rev ${doc.rev})`,
