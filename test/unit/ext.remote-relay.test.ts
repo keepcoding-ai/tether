@@ -181,7 +181,11 @@ describe('remote: the relay chosen, off by default', () => {
     const c = config(h)
     assert.deepEqual([c.mode, c.last, c.relayUrl, c.webUrl, c.accepted], ['own', 'own', OWN, 'https://pwa.example/', undefined])
     const s = await status(b.svc)
-    assert.deepEqual(s.own, { relay: 'localhost:9', webUrl: 'https://pwa.example/' })
+    // The screen fills the field again with the whole address ("Ligar de novo" and "Trocar servidor" never start empty);
+    // anything but the app sees the host alone (a query string may carry what only the person typed).
+    assert.deepEqual(s.own, { relay: 'localhost:9', relayUrl: OWN, webUrl: 'https://pwa.example/' })
+    const byCli = (await b.svc.handle('remote.status', {}, { client: 'cli', conn: 2 })) as Record<string, unknown>
+    assert.deepEqual(byCli.own, { relay: 'localhost:9', webUrl: 'https://pwa.example/' })
     await b.svc.dispose()
     assert.ok(lines(h, 'audit-security.jsonl').some((l) => l.act === 'remote.relay' && l.result === 'own:localhost:9'))
     assert.ok(!lines(h, 'audit.jsonl').some((l) => l.act === 'remote.accept'))
