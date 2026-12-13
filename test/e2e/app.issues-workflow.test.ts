@@ -128,7 +128,10 @@ test('issue workflows: the section and its origin, a shared edit that does not r
 
     let page: Page, errors: string[]
     ;({ app, page, errors } = await launch(home, pipe))
-    await page.waitForFunction(() => typeof window.__tether.ext?.channels?.run === 'function' && typeof window.__tether.ext?.issues?.issue === 'function')
+    await page.waitForFunction(() => typeof window.__tether.ext?.channels?.run === 'function' && typeof window.__tether.ext?.issues?.issue === 'function').catch(async (e: unknown) => {
+      const seen = await page.evaluate(() => Object.keys(window.__tether.ext ?? {}).map(k => `${k}:${Object.keys((window.__tether.ext as Record<string, object>)[k]!).join('|')}`)).catch(() => ['(page unreadable)'])
+      throw new Error(`the extensions' test hooks never appeared (hooks seen: ${seen.join(', ') || 'none'}; page errors: ${errors.join(' // ') || 'none'}); next step: read the first page error. ${String(e)}`)
+    })
     await page.waitForFunction(p => window.__tether.panelIds().includes(p), dona)
     await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w?.unmaximize(); w?.setContentSize(1500, 800) })
 
