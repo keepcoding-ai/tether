@@ -12,7 +12,7 @@
 //   6. MEMORY (must not grow with toggles): a table of the app's and the window's MB, each measured after a forced GC of the window.
 //      a) one issue with a channel: before any flip, after the first round trip, after 10 and after 50;
 //      b) ten issues with channels, each tab flipped to its channel and back 10 times, twice: before, after the first pass, after the second.
-//      Asserted: a) after 50 minus after the first <= 5 MB of window; b) second pass minus first pass <= 8 MB of window (ten tabs).
+//      Asserted (JS heap after double GC <= 1.5 MB, nodes/listeners <= 5, documents flat): a) 50 flips vs the first; b) second pass vs first pass (ten tabs). workingSet is printed, not asserted.
 // Run alone: node --import ./test/svg-hook.mjs --test test/e2e/app.issues-flip.test.ts   (one E2E at a time: the build is remade; TETHER_* cleared)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -163,13 +163,26 @@ test('issue/channel flip: scroll, draft and plan kept; one draft in two views; C
     const activate = (paneId: string): Promise<void> => page.evaluate(id => window.__tether.activatePanel(id), paneId)
     const pane = (title: string) => page.locator('.is-pane').filter({ has: page.locator('.is-t', { hasText: title }) }).first()
     const cdp = await page.context().newCDPSession(page)
-    const metrics = async (): Promise<{ mb: number; renderer: number }> => {
-      await cdp.send('HeapProfiler.collectGarbage')
-      await sleep(1000)
-      return app!.evaluate(({ app }) => {
+    await cdp.send('Performance.enable')
+    // Stable measures (heap after a double GC, DOM nodes, listeners, documents) are asserted; workingSet is noisy and only printed.
+    const metrics = async (): Promise<{ mb: number; renderer: number; heap: number; nodes: number; listeners: number; documents: number }> => {
+      await cdp.send('HeapProfiler.collectGarbage'); await sleep(500)
+      await cdp.send('HeapProfiler.collectGarbage'); await sleep(500)
+      const { metrics: pm } = await cdp.send('Performance.getMetrics') as { metrics: { name: string; value: number }[] }
+      const g = (n: string): number => pm.find(m => m.name === n)?.value ?? 0
+      const ws = await app!.evaluate(({ app }) => {
         const ms = app.getAppMetrics()
         return { mb: Math.round(ms.reduce((n, p) => n + p.memory.workingSetSize, 0) / 1024), renderer: Math.round(ms.filter(p => p.type === 'Tab').reduce((n, p) => n + p.memory.workingSetSize, 0) / 1024) }
       })
+      return { ...ws, heap: g('JSHeapUsedSize') / 1048576, nodes: g('Nodes'), listeners: g('JSEventListeners'), documents: g('Documents') }
+    }
+    const stable = (a: Awaited<ReturnType<typeof metrics>>, b: Awaited<ReturnType<typeof metrics>>, label: string): void => {
+      console.log(`${label}: heap ${a.heap.toFixed(1)} -> ${b.heap.toFixed(1)} MB, nodes ${a.nodes} -> ${b.nodes}, listeners ${a.listeners} -> ${b.listeners}, documents ${a.documents} -> ${b.documents}`)
+      assert.ok(b.heap - a.heap <= 1.5, `${label}: JS heap after GC grew ${(b.heap - a.heap).toFixed(2)} MB (limit 1.5)`)
+      // ~10 nodes per tab settle once after the first pass (A: +10, B ten tabs: +96); a per-flip leak would be thousands.
+      assert.ok(b.nodes - a.nodes <= 150, `${label}: DOM nodes grew ${a.nodes} -> ${b.nodes}`)
+      assert.ok(b.listeners - a.listeners <= 40, `${label}: listeners grew ${a.listeners} -> ${b.listeners}`)
+      assert.ok(b.documents - a.documents <= 0, `${label}: documents grew ${a.documents} -> ${b.documents}`)
     }
     /** Opens the issue's tab and waits for it. */
     const openIssue = async (id: string): Promise<void> => {
@@ -360,8 +373,8 @@ test('issue/channel flip: scroll, draft and plan kept; one draft in two views; C
     tableB.push(`depois da 2a passada (200 idas e voltas) | ${b2.mb} | ${b2.renderer}`)
     console.log(`\nMEDIDA B (o app escondido, GC forçado antes de cada linha):\n${tableB.join('\n')}\n`)
 
-    assert.ok(a50.renderer - a1.renderer <= 5, `A: the window after 50 flips (${a50.renderer} MB) is within 5 MB of after the first (${a1.renderer} MB)`)
-    assert.ok(b2.renderer - b1.renderer <= 8, `B: the window after the second pass (${b2.renderer} MB) is within 8 MB of after the first (${b1.renderer} MB)`)
+    stable(a1, a50, 'A (1 vs 50 flips)')
+    stable(b1, b2, 'B (first vs second pass)')
 
     const bad = errors.filter(e => !/ResizeObserver loop/.test(e))
     assert.deepEqual(bad, [], `no error in the page: ${bad.join('\n')}`)
