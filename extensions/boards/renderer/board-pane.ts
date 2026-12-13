@@ -1702,7 +1702,8 @@ export class BoardPane {
   private applyFit(): void {
     const kb = this.kanban
     if (!kb || this.width <= 0) return
-    this.narrowNow = isNarrow(this.width, this.order.length)
+    const narrow = isNarrow(this.width, this.order.length)
+    if (narrow !== this.narrowNow) { this.narrowNow = narrow; this.headBar?.changed() } // the header's ⋯ offers the choice only while narrow
     const mode = knNow(this.width, this.order.length, this.knChoice())
     const open = mode === 'horizontal' ? openStages(this.width, this.order) : new Set(this.order.slice(0, 1))
     if (mode !== this.fitMode) {
