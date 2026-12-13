@@ -180,7 +180,7 @@ test('agents move: panes change desks, what sleeps keeps sleeping and the person
     }
 
     // ---- the person types in B; the owner moves everything there ----
-    await page.locator(`[data-note-id="${note}"] .monaco-editor`).first().click()
+    await page.locator(`[data-note-id="${note}"] .cm-content`).first().click()
     await page.keyboard.press('Control+End')
     await page.keyboard.type('texto novo')
     await show(B)
