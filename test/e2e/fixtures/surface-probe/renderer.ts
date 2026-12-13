@@ -60,5 +60,6 @@ export function activate(ui: TetherUi): IDisposable[] {
     id: 'surface-probe', idPrefix: PANEL_PREFIX, component: PANEL_COMPONENT, tabComponent: PANEL_TAB, hasSlot: false, icon: 'question',
     optionsOf: p => ({ id: p.id, component: PANEL_COMPONENT, tabComponent: PANEL_TAB, title: p.title ?? 'Superfície', params: p.params ?? {} }),
     create: () => new Panel(), has: id => mounted.has(id),
+    work: { none: 'a probe of the surfaces; nothing is typed in it' },
   })]
 }
