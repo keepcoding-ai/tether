@@ -314,8 +314,7 @@ describe('remote module purity', () => {
     for (const file of sources) {
       const src = readFileSync(join(REMOTE_DIR, file), 'utf8')
       const imports = [...src.matchAll(/from\s+'([^']+)'/g)].map(m => m[1]!)
-      // The one import outside src/remote is the channels rules: a module with no imports at all, read by both hosts (the poll limits).
-      for (const spec of imports) if (spec !== '../../extensions/channels/rules.ts') assert.match(spec, /^\.\/[a-z-]+\.ts$/, `${file} imports ${spec}`)
+      for (const spec of imports) assert.match(spec, /^\.\/[a-z-]+\.ts$/, `${file} imports ${spec}`)
       assert.equal(/\bimport\s*\(/.test(src), false, `${file}: dynamic import`)
       const codeOnly = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
       for (const banned of [/\bBuffer\b/, /\bprocess\./, /\brequire\s*\(/, /\bdocument\./, /\bwindow\./, /\bnavigator\./, /\blocalStorage\b/, /\bindexedDB\b/, /\bsetTimeout\b/, /\bsetInterval\b/, /\bDate\.now\b/, /\bnew Date\b/, /\bWebSocket\b/, /\bfetch\s*\(/])
