@@ -57,6 +57,7 @@ export const TEXT = {
   retry: 'Tentar agora',
   noDesks: 'As mesas não aparecem: este aparelho não tem permissão para ver a Regência.',
   bigDesks: 'As mesas não chegaram: são grandes demais para ver daqui agora.',
+  regencyOff: 'Ligue a Regência para ver as mesas.',
   noChannels: 'Os canais não aparecem: este aparelho não tem permissão para ler os canais.',
 } as const
 
@@ -586,6 +587,7 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
     const lines: string[] = []
     if (s?.house.treeProblem === 'no-scope') lines.push(TEXT.noDesks)
     else if (s?.house.treeProblem === 'too-large') lines.push(TEXT.bigDesks)
+    else if (s?.house.treeProblem === 'extension-off') lines.push(TEXT.regencyOff)
     if (s?.house.channelsProblem === 'no-scope') lines.push(TEXT.noChannels)
     const said = lines.join('\n')
     if (why.dataset.said === said) return

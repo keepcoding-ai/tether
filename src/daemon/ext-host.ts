@@ -7,7 +7,7 @@
 import { DisposableStore, toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { activationOrder, failedRequirement } from '../../app/shared/ext-activation.ts'
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../../app/shared/ext-product.ts'
-import { resolveExtensions, type ExtensionNode } from '../../app/shared/ext-state.ts'
+import { resolveExtensions, type ExtensionNode, type ExtensionStatus } from '../../app/shared/ext-state.ts'
 import { extensions as daemonExtensions } from '../../extensions/index.daemon.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
 import type { DaemonCheck, SlotEventKind, TetherDaemon, TraceSource } from './ext-api.ts'
@@ -69,6 +69,22 @@ export interface DaemonHostOptions {
   context?: ContextQuery
 }
 
+/**
+ * The states the daemon host activates by: the catalog's, except an entry whose manifest names `daemonWhen` (extensions/types.ts)
+ * and is off while that extension is on and every requirement of its own is on: that one daemon entry is on.
+ */
+export function daemonStates<A>(list: readonly ExtensionEntry<A>[], states: ReadonlyMap<string, ExtensionStatus>): ReadonlyMap<string, ExtensionStatus> {
+  let out: Map<string, ExtensionStatus> | undefined
+  const isOn = (id: string): boolean => states.get(id)?.state === 'on'
+  for (const { manifest: m } of list) {
+    const status = states.get(m.id)
+    if (!m.daemonWhen || status?.state !== 'off' || !isOn(m.daemonWhen) || !(m.requires ?? []).every(isOn)) continue
+    out ??= new Map(states)
+    out.set(m.id, { ...status, state: 'on' })
+  }
+  return out ?? states
+}
+
 export class DaemonExtensionHost implements IDisposable {
   private readonly store = new DisposableStore()
   private readonly middlewares: LaunchStep[] = []
@@ -96,7 +112,8 @@ export class DaemonExtensionHost implements IDisposable {
     if (!this.opts.extensions && !this.opts.agents) agentRegistry.markLoaded()
     const list = this.opts.extensions ?? daemonExtensions
     const { catalog = manifests, product = PRODUCT_EXTENSIONS, enabled = [], disabled = [], fromSource = true } = this.opts
-    const { ordered, failed } = activationOrder(list, resolveExtensions(catalog, { enabled: [...enabled], disabled: [...disabled] }, product, { fromSource }))
+    const states = daemonStates(list, resolveExtensions(catalog, { enabled: [...enabled], disabled: [...disabled] }, product, { fromSource }))
+    const { ordered, failed } = activationOrder(list, states)
     const fail = (id: string, error: string): void => {
       this.failed.push({ id, error })
       this.opts.log(`extension ${id}: ${error}`)

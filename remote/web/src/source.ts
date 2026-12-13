@@ -188,7 +188,7 @@ export function sessionSource(session: SourceSession, o: SessionSourceOptions = 
       case RES_STATUS.notFound: return 'not-found'
       case RES_STATUS.limit: return 'limit'
       case RES_STATUS.badRequest: return 'malformed'
-      default: return r.body.error === 'too-large' ? 'too-large' : 'failed'
+      default: return r.body.error === 'too-large' ? 'too-large' : r.body.error === 'extension-off' ? 'extension-off' : 'failed'
     }
   }
 

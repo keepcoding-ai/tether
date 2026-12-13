@@ -33,6 +33,9 @@ export const manifest: ExtensionManifest = {
   description: 'Uma mesa para reger o trabalho: quem espera você, os canais, o canal escolhido e todas as mesas com as guias.',
   hosts: ['renderer', 'daemon'],
   requires: ['channels'],
+  // The remote screen's tree (tree.read) comes from here: with `remote` on, the daemon half serves it even with the Regency off,
+  // built from the slots and desks.json (publish-rules.ts regencyViewOf, no tree kept).
+  daemonWhen: 'remote',
   contributes: {
     paneTypes: [REGENCY_LAYOUT],
     commands: [

@@ -251,6 +251,12 @@ export interface ExtensionManifest {
    * product's list leaves out (app/shared/ext-product.ts).
    */
   devOnly?: true
+  /**
+   * The one exception to "off is off", for the daemon host only: this extension's daemon entry also activates while it is
+   * off, when the extension named here is on and its own requirements are (src/daemon/ext-host.ts daemonStates). Its other
+   * hosts follow its state as usual. The Regency's daemon half serves the remote screen's tree for `remote`.
+   */
+  daemonWhen?: string
   /** What the core needs before activation. */
   contributes?: {
     /** Pane types this extension registers: the layout knows they exist, even with the extension off. */

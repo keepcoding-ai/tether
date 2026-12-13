@@ -103,7 +103,8 @@ export type RemoteNotice = { what: 'regency' } | { what: 'channels'; channels: r
  * the channel is not known; `malformed`: the body did not have the contract's shape and was thrown away; `gone`: the
  * session ended before the answer; `failed`: anything else.
  */
-export type RefusedWhy = 'no-scope' | 'too-large' | 'locked' | 'limit' | 'not-found' | 'malformed' | 'failed' | 'gone'
+/** `extension-off`: the extension that answers the reading is off on the machine (an old house, or the Regency off with `remote` off). */
+export type RefusedWhy = 'no-scope' | 'too-large' | 'locked' | 'limit' | 'not-found' | 'malformed' | 'failed' | 'gone' | 'extension-off'
 
 /** What a source throws when a reading does not come. */
 export class SourceRefused extends Error {
@@ -148,6 +149,9 @@ export class RemoteHouse {
   private treeAnswer: TreeAnswer | undefined
   private readonly marks = new Map<string, MarkRow>()
   private marksLoaded = false
+  /** Bumped whenever `marks` changes: the key of `mergedChannels`. */
+  private marksVersion = 0
+  private mergedChannels: { of: readonly ChannelSummary[]; marks: number; list: ChannelSummary[] } | undefined
   /** The person's name in the channels (`''`: not said). */
   private moderator = ''
   /** Who is in each channel, from its last page read (the members are the channel's, not the page's). */
@@ -165,9 +169,10 @@ export class RemoteHouse {
   failed = false
   /**
    * Why the desks are not shown: the device lacks `regency:read` (the tree never comes; the channels stand on the marks), or
-   * the tree is too big to come (the last one read, if any, stays).
+   * the tree is too big to come (the last one read, if any, stays), or the extension that serves it is off on the machine
+   * (the channels stand on the marks, as without the scope).
    */
-  treeProblem: 'no-scope' | 'too-large' | undefined
+  treeProblem: 'no-scope' | 'too-large' | 'extension-off' | undefined
   /** The device lacks `channels`: the channels' part goes (no channel, no mark, no page). */
   channelsProblem: 'no-scope' | undefined
 
@@ -211,13 +216,30 @@ export class RemoteHouse {
   /** The model's entry: the house's tree with the marks the house counts now over the ones the app last published. */
   input(): RegencyInput {
     if (this.channelsProblem === 'no-scope') return { ...(this.treeAnswer?.input ?? EMPTY_INPUT), channels: [], channelMarks: {} }
-    const base = this.treeAnswer?.input ?? (this.treeProblem === 'no-scope' ? this.channelsOfMarks() : EMPTY_INPUT)
+    const tree = this.treeAnswer?.input
+    const base = tree ?? (this.treeProblem === 'no-scope' || this.treeProblem === 'extension-off' ? this.channelsOfMarks() : EMPTY_INPUT)
     if (!this.marksLoaded) return base
+    const channels = tree ? this.withMarkedChannels(tree.channels) : base.channels
     const channelMarks: RegencyInput['channelMarks'] = { ...base.channelMarks }
     for (const [id, m] of this.marks) {
       channelMarks[id] = { unread: m.unread, toMe: m.toMe, asks: m.asks, owed: m.owed, ...(m.firstCall ? { first: m.firstCall } : {}) }
     }
-    return { ...base, channelMarks }
+    return { ...base, channels, channelMarks }
+  }
+
+  /**
+   * The tree's channels and, after them, the open ones only the marks name: a tree the house built without the app (the
+   * Regency off, or the app never published) carries no channels.
+   */
+  private withMarkedChannels(channels: readonly ChannelSummary[]): ChannelSummary[] {
+    // input() is read per item (a channel, an agent): the join is kept until the tree's list or the marks change.
+    const memo = this.mergedChannels
+    if (memo && memo.of === channels && memo.marks === this.marksVersion) return memo.list
+    const known = new Set(channels.map(c => c.id))
+    const extra = this.channelsOfMarks().channels.filter(c => !known.has(c.id))
+    const list = extra.length === 0 ? channels as ChannelSummary[] : [...channels, ...extra]
+    this.mergedChannels = { of: channels, marks: this.marksVersion, list }
+    return list
   }
 
   /** Without the tree (no `regency:read`), the open channels are the ones the marks name. */
@@ -306,7 +328,7 @@ export class RemoteHouse {
       } while (this.treeAgain)
     } catch (e) {
       const why = refusedWhy(e)
-      if (why === 'no-scope') { this.treeAnswer = undefined; this.treeProblem = 'no-scope' } else if (why === 'too-large') this.treeProblem = 'too-large'
+      if (why === 'no-scope' || why === 'extension-off') { this.treeAnswer = undefined; this.treeProblem = why } else if (why === 'too-large') this.treeProblem = 'too-large'
       this.failed = true
       this.notify()
     } finally { this.readingTree = false }
@@ -316,6 +338,7 @@ export class RemoteHouse {
     if (refusedWhy(e) !== 'no-scope' || this.channelsProblem) return
     this.channelsProblem = 'no-scope'
     this.marks.clear()
+    this.marksVersion++
     this.marksLoaded = false
     this.pageMembers.clear()
     this.moderator = ''
@@ -331,6 +354,7 @@ export class RemoteHouse {
         const answer = await this.source.marks()
         this.marks.clear()
         for (const row of answer.channels) this.marks.set(row.channel, row)
+        this.marksVersion++
         this.moderator = answer.moderator.name
         this.marksLoaded = true
         this.channelsProblem = undefined
