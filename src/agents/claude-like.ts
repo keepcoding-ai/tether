@@ -15,6 +15,7 @@ import type { Executor } from '../exec/executor.ts'
 import { agentExecutor } from './agent-exec.ts'
 import { perf } from '../core/perf.ts'
 import { canonicalDir } from '../core/paths.ts'
+import type { ChannelConfirm } from './registry.ts'
 import { ENV_AGENT, ENV_HOME, ENV_SLOT, type AgentAdapter, type LaunchPlan, type LookupOptions, type PlanInput } from './types.ts'
 
 /** The data that tells one Claude-like CLI from another. */
@@ -417,4 +418,35 @@ export function claudeLikeAdapter(spec: ClaudeLikeSpec): AgentAdapter {
       return watchTitleFrom(source, binding, onTitle, intervalMs, opts)
     },
   }
+}
+
+// ---- the data of the agent contribution (claude-like-agent.ts) ----
+
+const RESUME_REASON = 'o tether escolhe a sessão que o slot retoma'
+const FORK_REASON = 'bifurcar é uma ação por retomada, não uma propriedade do perfil (o slot perderia a sessão a cada reinício)'
+
+/** The args every Claude-like CLI leaves to the tether. */
+export const CLAUDE_RESERVED_ARGS: Readonly<Record<string, string>> = {
+  '--resume': RESUME_REASON,
+  '-r': RESUME_REASON,
+  '--continue': RESUME_REASON,
+  '-c': RESUME_REASON,
+  '--session-id': 'o tether gera o id de cada sessão nova',
+  '--settings': 'o tether injeta as configurações com os hooks que registram a sessão',
+  '--fork-session': FORK_REASON,
+}
+
+/** The development channels' flag, as `channel` and `channelPlan` put it. */
+export const DEV_CHANNELS_FLAG = '--dangerously-load-development-channels'
+
+/** The start dialog of that flag (Claude Code 2.1.322), option 1 already selected. */
+export const DEV_CHANNELS_CONFIRM: ChannelConfirm = {
+  screen: [
+    'WARNING: Loading development channels',
+    '--dangerously-load-development-channels is for local channel development only.',
+    '❯ 1. I am using this for local development',
+    '2. Exit',
+    'Enter to confirm',
+  ],
+  keys: '\r',
 }

@@ -1,41 +1,16 @@
 // The agent contribution of a Claude-like CLI (src/agents/claude-like.ts): what claude and its forks register. Apart from
 // claude-like.ts because it reads core/profile.ts, which loads the extensions while it loads: claude.ts must not reach it.
-import { UNSAFE_ARG } from '../core/profile.ts'
-import { SETTINGS_FLAG } from './claude-like.ts'
+// core/profile.ts comes last and nothing here is a top-level value read at load: a host that enters through this module
+// reaches the extensions (claude's daemon.ts calls claudeLikeAgent) while it is still loading.
+import { CLAUDE_RESERVED_ARGS, DEV_CHANNELS_CONFIRM, DEV_CHANNELS_FLAG, SETTINGS_FLAG } from './claude-like.ts'
 import { cliProfiles, envArgsVarOf } from './cli-kit/define.ts'
 import { withMcpConfigFlag } from './mcp.ts'
-import type { AgentContribution, ChannelConfirm } from './registry.ts'
+import type { AgentContribution } from './registry.ts'
 import { withLeadingArgs, type AgentSkills } from './skills.ts'
 import type { AgentAdapter, LaunchPlan } from './types.ts'
+import { UNSAFE_ARG } from '../core/profile.ts'
 
-const RESUME_REASON = 'o tether escolhe a sessão que o slot retoma'
-const FORK_REASON = 'bifurcar é uma ação por retomada, não uma propriedade do perfil (o slot perderia a sessão a cada reinício)'
-
-/** The args every Claude-like CLI leaves to the tether. */
-export const CLAUDE_RESERVED_ARGS: Readonly<Record<string, string>> = {
-  '--resume': RESUME_REASON,
-  '-r': RESUME_REASON,
-  '--continue': RESUME_REASON,
-  '-c': RESUME_REASON,
-  '--session-id': 'o tether gera o id de cada sessão nova',
-  '--settings': 'o tether injeta as configurações com os hooks que registram a sessão',
-  '--fork-session': FORK_REASON,
-}
-
-/** The development channels' flag, as `channel` and `channelPlan` put it. */
-export const DEV_CHANNELS_FLAG = '--dangerously-load-development-channels'
-
-/** The start dialog of that flag (Claude Code 2.1.322), option 1 already selected. */
-export const DEV_CHANNELS_CONFIRM: ChannelConfirm = {
-  screen: [
-    'WARNING: Loading development channels',
-    '--dangerously-load-development-channels is for local channel development only.',
-    '❯ 1. I am using this for local development',
-    '2. Exit',
-    'Enter to confirm',
-  ],
-  keys: '\r',
-}
+export { CLAUDE_RESERVED_ARGS, DEV_CHANNELS_CONFIRM, DEV_CHANNELS_FLAG } from './claude-like.ts'
 
 /** `args` inserted where a Claude-like plan's own args begin (after the command's prefix: an npm shim's script). */
 export function afterPrefix(plan: LaunchPlan, args: readonly string[]): LaunchPlan {
