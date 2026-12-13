@@ -344,24 +344,26 @@ test('app signals: line, folder border and dim are independent and combinable (F
     await setTheme(page, 'light')
     await setModes(page, { line: true, border: false, dim: false })
 
-    // 5. The drawer is desk-like with its own Foco (`.drawer-focused`, never the desk's `.focused`): the folder border in the neutral --drawer-line, 2px.
+    // 5. The drawer is a desk (a popup desk): it paints the Foco de Mesa like any desk (`.focused`, in its own colour), never the pad's keyboard marker; the folder border is 2px.
     await setModes(page, { line: true, border: true, dim: false })
     await page.click('#btn-drawer')
+    await page.waitForFunction(() => window.__tether.drawer().open)
+    // An empty drawer shows the placeholder (four fixed drawers: no shell is born alone); the quick shell fills it.
+    await page.evaluate(() => window.__tether.runCommand('drawer.quick-terminal'))
     await page.waitForFunction(() => window.__tether.drawer().open && window.__tether.drawer().panes.length === 1, undefined, { timeout: 20_000 })
     await sleep(800)
     const drawerFrame = await page.evaluate(() => {
-      const tab = document.querySelector('.drawer-card .frame.drawer-focused .dv-groupview.dv-active-group .dv-tab.dv-active-tab') as Q | null
+      const tab = document.querySelector('.desk-layer.popup[data-desk="drawer"] .frame.focused .dv-groupview.dv-active-group .dv-tab.dv-active-tab') as Q | null
       const line = (window.getComputedStyle(document.querySelector('#workbench') as Q as never, '::before') as unknown as { height: string }).height
       const b = tab ? window.getComputedStyle(tab as never, '::before') : undefined
-      return { tab: b ? `${b.borderTopColor} ${b.borderTopWidth}` : '', foco: document.querySelectorAll('.drawer-card .frame.focused').length, kbd: document.querySelectorAll('.drawer-card .frame.kbd-focused').length, line }
+      return { tab: b ? `${b.borderTopColor} ${b.borderTopWidth}` : '', foco: document.querySelectorAll('.desk-layer.popup[data-desk="drawer"] .frame.focused').length, kbd: document.querySelectorAll('.desk-layer.popup[data-desk="drawer"] .frame.kbd-focused').length, line }
     })
-    assert.equal(drawerFrame.foco, 0, 'no Foco de Mesa in the drawer')
+    assert.equal(drawerFrame.foco, 1, 'the drawer is a desk: its frame carries the Foco de Mesa')
     assert.equal(drawerFrame.kbd, 0, 'the drawer never wears the pad keyboard marker')
-    assert.match(drawerFrame.tab, /^rgb\((61, 61, 61|208, 208, 208)\) 2px$/, 'the drawer active tab has the folder border in --drawer-line at 2px')
-    assert.ok(!drawerFrame.tab.includes(fill), 'the drawer does not use the desk colour')
+    assert.match(drawerFrame.tab, /^(rgb|oklch)\(.*\) 2px$/, 'the drawer active tab has the folder border at 2px')
     assert.equal(drawerFrame.line, '2px', 'the top line is as thick as the border (--desk-line-width)')
     await shot(app, 'drawer-border')
-    await page.click('#drawer-pill')
+    await page.click('#btn-drawer')
     await page.waitForFunction(() => !window.__tether.drawer().open)
     await sleep(500)
     await setModes(page, { line: true, border: false, dim: false })
