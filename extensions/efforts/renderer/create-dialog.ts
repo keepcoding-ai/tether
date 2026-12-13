@@ -1,7 +1,6 @@
 // "Novo effort": a card over the pane with Title (required), Owner (a live agent of the tether, by its tab's name; required),
 // Desk (optional, the current one by default) and Labels (optional). The creation itself is the caller's: `submit` answers with
 // the words of a refusal, or undefined when it was created.
-import { OWNER_STATE_LABEL } from './workbench-rules.ts'
 import type { Label } from '../rules.ts'
 import { labelChip } from './card.ts'
 import { createSelect, type SelectButton, type SelectOption } from '../../../app/renderer/select-button.ts'
@@ -51,6 +50,9 @@ export interface CreateKeep {
   /** Called at once. */
   opened(form: CreateForm): void
 }
+
+/** An owner chosen whose tab has closed since. */
+const OWNER_GONE_TEXT = 'guia encerrada'
 
 interface Ref { id: string; name: string }
 
@@ -103,7 +105,7 @@ export function openCreateDialog(host: HTMLElement, input: CreateInput, opener: 
     const placeholder = ownerHint()
     const owner = createSelect({ label: 'Dono', className: 'ef-input', rows: [], value: '', placeholder })
     owner.element.setAttribute('aria-required', 'true')
-    const ownerRef = refSelect(owner, OWNER_STATE_LABEL.ended, typed?.owner)
+    const ownerRef = refSelect(owner, OWNER_GONE_TEXT, typed?.owner)
     const desk = createSelect({ label: 'Mesa', className: 'ef-input', rows: [], value: '' })
     const deskRef = refSelect(desk, DESK_GONE_TEXT, typed ? typed.desk : input.desks.find(d => d.id === input.desk))
     const openedWith = typed ? typed.openedWith : deskRef.chosen?.id ?? ''

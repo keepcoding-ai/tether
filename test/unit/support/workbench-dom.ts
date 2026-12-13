@@ -80,6 +80,7 @@ export class BenchHouse {
       panes: {
         register: (t: PaneType) => { if (t.id === 'efforts-workbench') this.type = t; return none },
         find: () => undefined, close() {},
+        agent: () => undefined, personEmblem: () => undefined, onDidChangeEmblems: () => none, moderatorName: () => undefined,
         open: (spec: { id: string }) => { this.opened.push(spec.id) },
         reveal: (id: string) => { this.opened.push(id) },
         peekNew: (_type: string, spec: { id: string }) => { this.opened.push(spec.id) },
