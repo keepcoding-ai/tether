@@ -357,7 +357,7 @@ test('channel pane: reactions by keyboard (arrows, 1-5, R, picker, menu key, pal
     for (const r of ['seen', 'agree', 'done']) assert.ok((await ch.react(a, id, { seq: s1, reaction: r })).ok)
     for (const r of ['question', 'disagree', '🔥']) assert.ok((await ch.react(b, id, { seq: s1, reaction: r })).ok)
     await pillIs(s1, '❌', 1, false)
-    await msg(s1).locator('.ch-pill-more').waitFor() // the 7th (🔥) is behind "+1"
+    await msg(s1).locator('.ch-pill-more').waitFor() // the 7th in the pills' order (count, then name) is behind "+1"
     await onMsg(s2) // the palette gave the focus back to the speech it acted on
     await key('ArrowUp'); await onMsg(s1)
     assert.equal(await msg(s1).locator('.ch-pill:not(.ch-pill-more):not(.ch-pill-add)').count(), 6, 'six pills fit in a wide pane')
@@ -367,7 +367,12 @@ test('channel pane: reactions by keyboard (arrows, 1-5, R, picker, menu key, pal
     await key('Enter')
     await menu.waitFor({ state: 'visible' })
     const more = (await menu.locator('li').allTextContents()).map(t => t.replace(/\s+/g, ' ').trim())
-    assert.ok(more.includes('Outras reações') && more.some(t => t.startsWith('🔥 1') && t.includes(nameB)), JSON.stringify(more))
+    // The one behind "+1" is whichever of the seven the pills did not show; the menu names it and who put it.
+    const shownRx = await msg(s1).locator('.ch-pill:not(.ch-pill-more):not(.ch-pill-add)').evaluateAll(l => l.map(e => (e as HTMLElement).dataset.emoji))
+    const byWho: Record<string, string> = { '🎉': 'Você', '👀': nameA, '👍': nameA, '✅': nameA, '❓': nameB, '❌': nameB, '🔥': nameB }
+    const behind = Object.keys(byWho).filter(e => !shownRx.includes(e))
+    assert.equal(behind.length, 1, JSON.stringify(shownRx))
+    assert.ok(more.includes('Outras reações') && more.some(t => t.startsWith(`${behind[0]} 1`) && t.includes(byWho[behind[0]!]!)), JSON.stringify(more))
     await key('Escape')
     await menu.waitFor({ state: 'detached' })
     await until('the "+N" has the focus back', async () => (await where()).cls.includes('ch-pill-more'))
