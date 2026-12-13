@@ -10,6 +10,8 @@ import * as codex from './codex/daemon.ts'
 import * as codewhale from './codewhale/daemon.ts'
 import * as hermes from './hermes/daemon.ts'
 import * as omp from './omp/daemon.ts'
+import * as opencode from './opencode/daemon.ts'
+import * as openclaude from './openclaude/daemon.ts'
 import * as skills from './skills/daemon.ts'
 import * as browser from './browser/daemon.ts'
 import * as computer from './computer/daemon.ts'
@@ -41,6 +43,8 @@ export const extensions: readonly ExtensionEntry<TetherDaemon>[] = [
   { manifest: codewhale.manifest, activate: codewhale.activate },
   { manifest: hermes.manifest, activate: hermes.activate },
   { manifest: omp.manifest, activate: omp.activate },
+  { manifest: opencode.manifest, activate: opencode.activate },
+  { manifest: openclaude.manifest, activate: openclaude.activate },
   { manifest: skills.manifest, activate: skills.activate },
   { manifest: webBridge.manifest, activate: webBridge.activate },
   { manifest: browser.manifest, activate: browser.activate },

@@ -6,10 +6,10 @@ import type { Binding } from '../core/event.ts'
 import { CHUNK, claudeConfigDir, encodeProjectDir, titleOf } from './claude.ts'
 import type { LookupOptions } from './types.ts'
 
-/** Path of the session's transcript, or undefined when it is not on disk. */
-export function findTranscript(binding: Pick<Binding, 'sessionId' | 'cwd'>, opts?: LookupOptions): string | undefined {
+/** Path of the session's transcript, or undefined when it is not on disk. `configDir`: a Claude-like fork's (default Claude's). */
+export function findTranscript(binding: Pick<Binding, 'sessionId' | 'cwd'>, opts?: LookupOptions, configDir: string = claudeConfigDir(opts)): string | undefined {
   if (!/^[A-Za-z0-9-]+$/.test(binding.sessionId)) return undefined
-  const projects = join(claudeConfigDir(opts), 'projects')
+  const projects = join(configDir, 'projects')
   const file = `${binding.sessionId}.jsonl`
   const direct = join(projects, encodeProjectDir(binding.cwd), file)
   if (existsSync(direct)) return direct

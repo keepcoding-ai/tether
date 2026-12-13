@@ -15,7 +15,7 @@ export interface ProductExtensions {
 export const PRODUCT_EXTENSIONS: ProductExtensions = {
   builtin: ['pause', 'settings-screen', 'keybindings-screen', 'quick-actions', 'perf-screen', 'note', 'skills'],
   default: [
-    'claude', 'codex', 'codewhale', 'hermes', 'omp', 'openclaw', 'soul', 'hands', 'explorer', 'search', 'quick-open', 'frame-pads', 'panel-pad-manager', 'processes',
+    'claude', 'codex', 'codewhale', 'hermes', 'omp', 'opencode', 'openclaude', 'openclaw', 'soul', 'hands', 'explorer', 'search', 'quick-open', 'frame-pads', 'panel-pad-manager', 'processes',
     'context', 'for-agents', 'channels', 'browser', 'web-bridge', 'computer', 'remote', 'sync',
   ],
   companions: {

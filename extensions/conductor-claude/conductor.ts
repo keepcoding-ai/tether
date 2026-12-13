@@ -217,9 +217,16 @@ function targetAnswerFile(ctx: ConductorContext): string {
   return slotAnswerPath(ctx.home, ctx.target.paneId)
 }
 
-export const claudeConductor: Conductor = {
-  id: CLAUDE_CONDUCTOR_ID,
-  match: (t: ConductorTarget) => (t.type === 'terminal' && t.slot?.kind === 'claude' ? 10 : undefined),
+/**
+ * The conductor of a Claude-like CLI's panes (slot kind `kind`, conductor id `kind`). The screen reader, the box's submit and the
+ * trust dialog are Claude Code's (sondas above). OpenClaude (`openclaude`) reuses them as they are: a fork of the same Ink TUI,
+ * with its own banner, footer and colors, and NO sonda ran on it yet; they still need calibration there.
+ */
+export function claudeLikeConductor(kind: string): Conductor {
+  return { ...claudeConductorBase, id: kind, match: (t: ConductorTarget) => (t.type === 'terminal' && t.slot?.kind === kind ? 10 : undefined) }
+}
+
+const claudeConductorBase: Omit<Conductor, 'id' | 'match'> = {
   capabilities: [
     { id: 'send', label: 'Enviar texto digitado' },
     { id: 'interrupt', label: 'Interromper' },
@@ -336,3 +343,9 @@ export const claudeConductor: Conductor = {
     }
   },
 }
+
+export const claudeConductor: Conductor = claudeLikeConductor(CLAUDE_CONDUCTOR_ID)
+
+/** OpenClaude's panes, with Claude Code's screen reading and TUI calibration (unproven there, see claudeLikeConductor). */
+export const OPENCLAUDE_CONDUCTOR_ID = 'openclaude'
+export const openclaudeConductor: Conductor = claudeLikeConductor(OPENCLAUDE_CONDUCTOR_ID)
