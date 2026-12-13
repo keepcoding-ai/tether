@@ -191,7 +191,7 @@ test('drag tabs between frames: reorder, into a frame, its edge, a note, a pad a
   const home = mkdtempSync(join(tmpdir(), 'tether-frame-drag-'))
   // The browser extension adds a system desk and a left pad of its own (its own E2E); this one counts without them.
   writeFileSync(join(home, 'settings.json'), JSON.stringify({ extensions: { disabled: ['browser'] } }))
-  const work = mkdtempSync(join(tmpdir(), 'tether-frame-drag-work-'))
+  const work = mkdtempSync(join(tmpdir(), 'fd-'))  // short, so two tabs fit a frame: the strip hides the tab used longest ago when titles do not fit, and a hidden tab cannot be dragged
   const daemons: Owned[] = []
   let app: ElectronApplication | undefined
   try {
@@ -256,7 +256,7 @@ test('drag tabs between frames: reorder, into a frame, its edge, a note, a pad a
     await page.waitForFunction(() => window.__tether.notes().length === 1)
     const note = (await page.evaluate(() => window.__tether.notes()))[0]!
     assert.equal(await h.frameOf(page, note.id), 'frame-2')
-    await page.locator(`.note-panel[data-note-id="${note.id}"] .monaco-editor`).click()
+    await page.locator(`.note-panel[data-note-id="${note.id}"] .md-editor .cm-content`).click()
     await page.keyboard.type('texto que viaja')
     await page.waitForFunction(id => window.__tether.note(id)?.text === 'texto que viaja', note.id)
     await drag(page, await point(page, tab(note.id)), await point(page, groupContent(c)))

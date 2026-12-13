@@ -2,7 +2,7 @@
 // away, a column all collapsed becomes a rail, never every column of a row, and a board alone keeps its size ("stuck").
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { BOARD_RAIL_SIZE, BOARD_STRIP_SIZE, boardChanges, boardKey, boardLeaves, boardPlan, frameOfBoardKey, pillCount, pillMap, readCollapsedBoards, reopenSize, type BoardNode } from '../../app/renderer/board-rules.ts'
+import { BOARD_RAIL_SIZE, BOARD_STRIP_SIZE, boardChanges, boardKey, boardLeaves, boardPlan, frameOfBoardKey, pillCount, pillDodge, pillMap, readCollapsedBoards, reopenSize, type BoardNode } from '../../app/renderer/board-rules.ts'
 
 const leaf = (id: string): BoardNode => ({ leaf: id })
 const col = (...ids: string[]): BoardNode => ({ orientation: 'VERTICAL', children: ids.map(leaf) })
@@ -106,4 +106,13 @@ test('the builder pill counts boards and collapsed ones in Portuguese', () => {
   assert.equal(pillCount(3, 0), '3 quadros')
   assert.equal(pillCount(3, 1), '3 quadros · 1 recolhido')
   assert.equal(pillCount(4, 2), '4 quadros · 2 recolhidos')
+})
+
+test('pillDodge: the pill steps down below a top "+" it would cover, and stays when none overlaps', () => {
+  const pill = { x: 1000, y: 40, width: 250, height: 60 }
+  assert.equal(pillDodge(pill, [], 6), 0)
+  assert.equal(pillDodge(pill, [{ x: 700, y: 50, width: 20, height: 20 }], 6), 0)
+  assert.equal(pillDodge(pill, [{ x: 0, y: 0, width: 0, height: 0 }], 6), 0)
+  assert.equal(pillDodge(pill, [{ x: 1130, y: 50, width: 20, height: 20 }], 6), 36)
+  assert.equal(pillDodge(pill, [{ x: 1130, y: 50, width: 20, height: 20 }, { x: 1240, y: 80, width: 20, height: 20 }], 6), 66)
 })

@@ -237,7 +237,7 @@ test('Foco de Mesa: a pad with the keyboard keeps the aura on the desk, files op
     await page.waitForFunction(() => window.__tether.notes().length === 1)
     const padNote = (await page.evaluate(() => window.__tether.notes()))[0]!
     assert.ok((await h.pads(page)).some(p => p.panes.includes(padNote.id)), 'the new note is in the pad (the keyboard was there)')
-    await page.locator(`.pad-frames .note-panel[data-note-id="${padNote.id}"] .monaco-editor`).click()
+    await page.locator(`.pad-frames .note-panel[data-note-id="${padNote.id}"] .md-editor .cm-content`).click()
     await page.keyboard.type('digitando na prancheta')
     await page.waitForFunction(id => window.__tether.note(id)?.text === 'digitando na prancheta', padNote.id)
     // Each hidden desk (the system desks are always there) keeps its own Foco de Mesa: what counts is everything outside them, pads included.
@@ -286,6 +286,7 @@ test('Foco de Mesa: a pad with the keyboard keeps the aura on the desk, files op
     await page.waitForSelector('.pad.shown .pad-frames .empty-panel[data-blank="true"] .blank-action')
     assert.equal(await padFrameCount(), 1, 'an empty pad is one frame with the blank view')
     await page.screenshot({ path: join(shots, 'b-pad-empty.png') })
+    await page.evaluate(id => window.__tether.activate(id), b) // the strip hides the tab used longest ago in the +N: using it brings it back
     const seed1 = (await shownPanes())[0]!
     await drag(page, await point(page, tab(b)), await point(page, groupContent(seed1, '.pad-frames')), join(shots, 'b-drop-hint.png'))
     await page.waitForFunction(b => window.__tether.padFrames().some(p => p.shown && p.panes.includes(b)), b)

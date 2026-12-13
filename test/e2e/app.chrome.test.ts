@@ -46,6 +46,7 @@ type Hooks = {
   switchState(): { visible: string[]; hidden: string[]; active: string }
   deskLine(): boolean
   drawer(): { open: boolean; panes: string[] }
+  runCommand(id: string): Promise<string>
   builder(): boolean
 }
 type Rect = { left: number; top: number; right: number; bottom: number; width: number; height: number }
@@ -240,7 +241,7 @@ async function toolbarChecks(page: Page): Promise<void> {
     assert.ok(b.label.length > 0, `aria-label: ${JSON.stringify(b)}`)
   }
   assert.equal(await page.locator('#brand, #desk-strip, #theme-select').count(), 0, 'old toolbar pieces are gone')
-  assert.equal(await page.locator('#desk-switch #btn-drawer #drawer-badge').count(), 1, 'the drawer pill lives in the capsule')
+  assert.equal(await page.locator('#desk-switch #btn-drawer .drawer-badge').count(), 1, 'the drawer pill lives in the capsule')
 }
 
 /** The capsule's centre is the window's centre (±2 px), and it overlaps neither side. */
@@ -824,12 +825,12 @@ test('app chrome: pane status bar (phase 4, slice 5)', async () => {
   }
 })
 
-// Slice 6 (the drawer as a full-window card, PLAN.md "Fatia 6"): the card sits 16 px from every edge, over the
-// toolbar, with no backdrop; its own slim bar has the toolbar's height, icon-only "Novo painel"/"Duplicar" on the
-// left, the pressed "Gaveta" pill on the true centre and the X on the right; the pill, the X, Esc and the 16 px
-// margin close it; the cards behind fade while it is open (opacity < 1) and are back to 1 after; when the last
-// pane leaves, the invitation shows. Screenshots chrome-drawer-{light,dark}.png and chrome-drawer-empty-dark.png.
-test('app chrome: the drawer is a full-window card with its own bar and an empty state (phase 4, slice 6)', async () => {
+// Slice 6 (the drawer, PLAN.md "Fatia 6"; since adb571f7 and cb23d28f it is a popup desk, special-desk-rules.ts): a rounded
+// frame over the desk the person is on, with the slim header "‹ <desk below> · <name> · key" in place of the old card's bar;
+// the desk below stays on screen, inert and faded (opacity < 1) while it is open and is back to 1 after; the ⚡, "‹ <desk>"
+// and Esc close it; when the last pane leaves, the "Nenhum painel aberto" placeholder shows. Screenshots
+// chrome-drawer-{light,dark}.png and chrome-drawer-empty-dark.png.
+test('app chrome: the drawer is a popup desk with its own header and an empty state (phase 4, slice 6)', async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   mkdirSync(artifacts, { recursive: true })
@@ -845,46 +846,37 @@ test('app chrome: the drawer is a full-window card with its own bar and an empty
     await createShell(page, root)
     await sleep(500)
 
-    const opacityBehind = () => page.locator('.desk-set .frame-dock').first().evaluate(el => Number(window.getComputedStyle(el).opacity))
-    const drawerOpen = (open: boolean) => page.waitForFunction(o => (window.getComputedStyle(document.querySelector('#drawer')).visibility === 'visible') === o, open)
+    const LAYER = '.desk-layer.popup[data-desk="drawer"]'
+    const desk0 = await page.evaluate(() => window.__tether.activeDesk())
+    const opacityBehind = () => page.locator(`.desk-layer[data-desk="${desk0}"]`).evaluate(el => Number(window.getComputedStyle(el).opacity))
+    const drawerOpen = (open: boolean) => page.waitForFunction(o => (window.getComputedStyle(document.querySelector('.desk-layer.popup[data-desk="drawer"]')).visibility === 'visible') === o, open)
     const drawerIsOpen = () => page.evaluate(() => window.__tether.drawer().open)
+    const quick = () => page.evaluate(() => window.__tether.runCommand('drawer.quick-terminal'))
     assert.equal(await opacityBehind(), 1)
 
     await page.keyboard.press('Control+Backquote')
     await drawerOpen(true)
-    await page.waitForFunction(() => document.querySelectorAll('.drawer .tether-tab').length === 1) // the quick shell
-    await sleep(500) // the 160 ms entrance and the fade behind are done
+    assert.equal(await page.locator(`${LAYER} .empty-desk`).count(), 1, 'an empty drawer shows the placeholder')
+    await quick()
+    await page.waitForFunction(() => document.querySelectorAll('.desk-layer.popup[data-desk="drawer"] .tether-tab').length === 1) // the quick shell
+    await sleep(500) // the entrance and the fade behind are done
 
-    // The card: 16 px from every edge, over the toolbar (which has the same height as the bar).
-    const card = (await rects(page, '.drawer-card'))[0]!
+    // The popup: a rounded frame inside the window, under the toolbar, with its slim header.
+    const card = (await rects(page, LAYER))[0]!
     const vp = { width: await page.evaluate(() => window.innerWidth), height: await page.evaluate(() => (window as unknown as { innerHeight: number }).innerHeight) }
-    assert.deepEqual([card.left, card.top, vp.width - card.right, vp.height - card.bottom], [16, 16, 16, 16])
-    const bar = (await rects(page, '.drawer-bar'))[0]!
     const toolbar = (await rects(page, '#toolbar'))[0]!
-    assert.ok(Math.abs(bar.height - toolbar.height) <= 1, `the bar is the toolbar's height: ${bar.height} vs ${toolbar.height}`)
-    assert.equal(await page.evaluate(() => window.getComputedStyle(document.querySelector('.drawer-card')).boxShadow !== 'none'), true, 'the card is elevated')
-    assert.equal(await page.locator('.drawer-backdrop').count(), 0, 'no backdrop')
+    assert.ok(card.left > 0 && card.top >= toolbar.bottom - 1 && card.right < vp.width && card.bottom < vp.height, `the frame sits inside the window, under the toolbar: ${JSON.stringify(card)}`)
+    const head = (await page.locator(`${LAYER} .popup-head`).textContent()) ?? ''
+    assert.match(head, /^‹ .*Gaveta 1/, 'the header says the way back and the name')
+    assert.equal(await page.locator(`${LAYER} .popup-back`).getAttribute('title') !== null, true, 'the way back has a title')
+    assert.equal(await page.locator('#btn-drawer').getAttribute('aria-pressed'), 'true', 'the ⚡ is pressed')
+    assert.equal(await page.locator('.drawer-head, .drawer-note, .drawer-backdrop').count(), 0, 'no old header, note or backdrop')
 
-    // The bar: icon-only buttons with labels, the pressed pill on the window's true centre, the X on the right.
-    for (const id of ['drawer-new', 'drawer-duplicate', 'drawer-close']) {
-      assert.ok(await page.locator(`#${id}`).getAttribute('aria-label'), `${id} has an aria-label`)
-      assert.equal(((await page.locator(`#${id}`).textContent()) ?? '').trim(), '', `${id} is icon-only`)
-    }
-    assert.equal(await page.locator('.drawer-bar .db-left button').count(), 2)
-    assert.equal(await page.locator('#drawer-pill').getAttribute('aria-pressed'), 'true')
-    assert.equal(await page.locator('#drawer-pill').getAttribute('title'), 'Fechar gaveta (Esc)')
-    assert.equal(((await page.locator('#drawer-pill').textContent()) ?? '').trim(), 'Gaveta')
-    const pill = (await rects(page, '.drawer-bar .db-mid'))[0]!
-    assert.ok(Math.abs((pill.left + pill.right) / 2 - vp.width / 2) <= 2, `the pill is centred: ${(pill.left + pill.right) / 2} vs ${vp.width / 2}`)
-    const x = (await rects(page, '#drawer-close'))[0]!
-    assert.ok(x.right <= card.right && card.right - x.right <= 12, 'the X is at the right end')
-    assert.equal(await page.locator('.drawer-head, .drawer-note').count(), 0, 'the old header and its note are gone')
+    // The desk below fades while it is open; the drawer's own cards do not.
+    assert.ok(await opacityBehind() < 1, 'the desk below is faded')
+    assert.equal(await page.locator(`${LAYER} .frame-dock`).first().evaluate(el => Number(window.getComputedStyle(el).opacity)), 1, 'the drawer\'s own cards are not')
 
-    // The cards behind fade while it is open; the drawer's own cards do not.
-    assert.ok(await opacityBehind() < 1, 'the cards behind are faded')
-    assert.equal(await page.locator('.drawer .frame-dock').first().evaluate(el => Number(window.getComputedStyle(el).opacity)), 1, 'the drawer\'s own cards are not')
-
-    // Light and dark shots (compare with the preview's .dcard/.dbar/.ddesk).
+    // Light and dark shots.
     for (const scheme of ['light', 'dark'] as const) {
       await page.keyboard.press('Control+Backquote')
       await drawerOpen(false)
@@ -896,40 +888,41 @@ test('app chrome: the drawer is a full-window card with its own bar and an empty
       await shot(app, `chrome-drawer-${scheme}`)
     }
 
-    // Closing: the pill, the X, the 16 px margin; the cards behind are back to full.
-    for (const how of ['pill', 'x', 'margin'] as const) {
-      if (how === 'pill') await page.click('#drawer-pill')
-      else if (how === 'x') await page.click('#drawer-close')
-      else await page.mouse.click(8, 400)
+    // Closing: the ⚡, "‹ <desk>"; the desk below is back to full.
+    for (const how of ['bolt', 'back'] as const) {
+      if (how === 'bolt') await page.click('#btn-drawer')
+      else await page.click(`${LAYER} .popup-back`)
       await drawerOpen(false)
       await sleep(300)
-      assert.equal(await opacityBehind(), 1, `${how}: the cards behind are back to full`)
+      assert.equal(await opacityBehind(), 1, `${how}: the desk below is back to full`)
       assert.equal(await drawerIsOpen(), false)
       await page.keyboard.press('Control+Backquote')
       await drawerOpen(true)
       await sleep(250)
     }
-    await page.mouse.click(600, 400) // a click inside the card does not close it
+    await page.locator(`${LAYER} .panel-term`).first().click() // a click inside the frame does not close it
     await sleep(300)
     assert.equal(await drawerIsOpen(), true)
 
-    // The empty state: closing the last pane keeps the drawer open and shows the invitation.
-    await page.locator('.drawer .tether-tab').first().hover()
-    await page.locator('.drawer .tether-tab .close').first().click()
+    // The empty state: closing the last pane keeps the drawer open and shows the placeholder.
+    await page.locator(`${LAYER} .tether-tab`).first().hover()
+    await page.locator(`${LAYER} .tether-tab .close`).first().click()
     await page.locator('dialog[open] button.choice[data-choice="detach"]').click()
-    await page.waitForSelector('.drawer[data-empty="true"] .drawer-empty .de-btn')
+    await page.waitForSelector(`${LAYER} .empty-desk .empty-desk-action`)
     assert.equal(await drawerIsOpen(), true)
-    assert.deepEqual(await page.locator('.drawer-empty .de-btn').allTextContents(), ['Novo painel…', 'Terminal rápidoCtrl+`'])
+    assert.match((await page.locator(`${LAYER} .empty-desk`).textContent()) ?? '', /Nenhum painel aberto/)
     await sleep(400) // the theme is still dark from the shots above
     await shot(app, 'chrome-drawer-empty-dark')
-    await page.click('#drawer-empty-new')
-    await page.waitForSelector('#dlg-new[open]')
-    await page.keyboard.press('Escape')
-    await page.waitForFunction(() => document.querySelectorAll('#dlg-new[open]').length === 0)
-    assert.equal(await drawerIsOpen(), true, 'the chooser\'s Esc was the chooser\'s')
-    await page.click('#drawer-empty-quick')
-    await page.waitForFunction(() => document.querySelectorAll('.drawer .tether-tab').length === 1)
-    await page.waitForSelector('.drawer[data-empty="false"]')
+    await page.click(`${LAYER} .empty-desk-action`)
+    await page.waitForFunction(() => document.querySelectorAll('.desk-layer.popup[data-desk="drawer"] .tether-tab').length === 1 || document.querySelectorAll('#dlg-new[open]').length === 1)
+    if (await page.locator('#dlg-new[open]').count()) {
+      await page.keyboard.press('Escape')
+      await page.waitForFunction(() => document.querySelectorAll('#dlg-new[open]').length === 0)
+      assert.equal(await drawerIsOpen(), true, 'the chooser\'s Esc was the chooser\'s')
+    }
+    await quick()
+    await page.waitForFunction(() => document.querySelectorAll('.desk-layer.popup[data-desk="drawer"] .tether-tab').length >= 1)
+    await page.waitForFunction(() => document.querySelectorAll('.desk-layer.popup[data-desk="drawer"] .empty-desk').length === 0)
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))
     for (const d of daemons) {
@@ -984,16 +977,15 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
     assert.equal(await attr(page, '#conn', 'aria-haspopup'), 'dialog')
     assert.equal(await attr(page, '#conn', 'aria-expanded'), 'false')
     assert.equal(await attr(page, '#conn', 'aria-controls'), 'conn-pop')
-    assert.equal(await attr(page, '#btn-drawer', 'aria-controls'), 'drawer')
-    assert.equal(await attr(page, '#btn-drawer', 'aria-expanded'), 'false')
+    // The drawer is a popup desk, not a panel with an id: the ⚡ is a toggle button (paintDrawerBolt).
+    assert.equal(await attr(page, '#btn-drawer', 'aria-pressed'), 'false')
     assert.equal(await attr(page, '.tab-actions [data-action="status-bar"]', 'aria-pressed'), 'false')
     assert.equal(await attr(page, '.tab-actions [data-action="pane-menu"]', 'aria-haspopup'), 'menu')
     assert.equal(await attr(page, '.tab-actions [data-action="pane-menu"]', 'aria-expanded'), 'false')
     assert.equal(await attr(page, '.status-bar', 'role'), 'group')
     assert.equal(await attr(page, '.status-bar', 'aria-label'), 'Barra de status')
-    assert.equal(await attr(page, '#drawer-pill', 'aria-pressed'), 'true')
     // Every rendered control without text carries a name (hidden ones get their text when they show).
-    assert.deepEqual(await probe<string[]>(page, `return [...document.querySelectorAll('button')].filter(b => b.getClientRects().length && !b.textContent.trim() && !b.getAttribute('aria-label') && !b.getAttribute('aria-labelledby')).map(b => b.id || b.className)`), [], 'every icon-only button has an aria-label')
+    assert.deepEqual(await probe<string[]>(page, `return [...document.querySelectorAll('button')].filter(b => b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden' && !b.textContent.trim() && !b.getAttribute('aria-label') && !b.getAttribute('aria-labelledby')).map(b => b.id || b.className)`), [], 'every icon-only button has an aria-label')
 
     // ---- Tab order: bar -> capsule (the pill, then the active tab) -> right side ----
     await page.locator('#btn-sessions').focus()
@@ -1002,16 +994,17 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
     const statusIcons = await page.locator('#status-area button.status-btn').count()
     // The system desks' pills (the browser extension's "Browser") sit right after the Drawer's, each a Tab stop.
     const sysPills = await page.locator('#desk-switch .seg.sys').count()
-    for (let i = 0; i < 7 + sysPills + statusIcons; i++) { await press(page, 'Tab'); stops.push(await focusId(page)) }
+    for (let i = 0; i < 8 + sysPills + statusIcons; i++) { await press(page, 'Tab'); stops.push(await focusId(page)) }
     assert.equal(stops[0], '#btn-drawer')
-    for (let i = 0; i < sysPills; i++) assert.equal(stops[1 + i], 'button.seg.gav.sys', `system pill ${i + 1} is a Tab stop: ${JSON.stringify(stops)}`)
-    assert.match(stops[1 + sysPills]!, /^div\.seg\.on$/, `the active capsule tab is a Tab stop: ${JSON.stringify(stops)}`)
-    assert.equal(stops[2 + sysPills], 'button.seg.desk-add', 'the capsule plus button (new desk) is the next stop')
-    assert.equal(stops[3 + sysPills], 'button.seg.desk-options', 'the desk options button follows the plus')
-    assert.equal(stops[4 + sysPills], '#ss-open', 'the session search (magnifier) is next')
-    assert.equal(stops[5 + sysPills], '#btn-bell', 'the bell is next')
-    for (let i = 0; i < statusIcons; i++) assert.equal(stops[6 + sysPills + i], 'button.ib.status-btn', `status icon ${i + 1} is a Tab stop: ${JSON.stringify(stops)}`)
-    assert.equal(stops[6 + sysPills + statusIcons], '#conn')
+    assert.equal(stops[1], '#btn-drawer-menu', 'the arrow of the drawers\' menu follows the ⚡')
+    for (let i = 0; i < sysPills; i++) assert.equal(stops[2 + i], 'button.seg.gav.sys', `system pill ${i + 1} is a Tab stop: ${JSON.stringify(stops)}`)
+    assert.match(stops[2 + sysPills]!, /^div\.seg\.on$/, `the active capsule tab is a Tab stop: ${JSON.stringify(stops)}`)
+    assert.equal(stops[3 + sysPills], 'button.seg.desk-add', 'the capsule plus button (new desk) is the next stop')
+    assert.equal(stops[4 + sysPills], 'button.seg.desk-options', 'the desk options button follows the plus')
+    assert.equal(stops[5 + sysPills], '#ss-open', 'the session search (magnifier) is next')
+    assert.equal(stops[6 + sysPills], '#btn-bell', 'the bell is next')
+    for (let i = 0; i < statusIcons; i++) assert.equal(stops[7 + sysPills + i], 'button.ib.status-btn', `status icon ${i + 1} is a Tab stop: ${JSON.stringify(stops)}`)
+    assert.equal(stops[7 + sysPills + statusIcons], '#conn')
 
     // ---- Theme menu: keys and focus return ----
     await page.locator('#btn-theme').focus()
@@ -1212,9 +1205,9 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
       await page.waitForFunction(id => (window as unknown as { __tether: { inDrawer(id: string): boolean } }).__tether.inDrawer(id), id)
     }
     const gaps = async (): Promise<void> => {
-      const body = (await rects(page, '.drawer-body'))[0]!
-      const bar = (await rects(page, '.drawer-bar'))[0]!
-      const docks = await rects(page, '.drawer .frame-dock')
+      const body = (await rects(page, '.desk-layer.popup[data-desk="drawer"] .popup-body'))[0]!
+      const bar = { bottom: body.top } // the popup's header sits above the body: the first gap is read from the body's own top
+      const docks = await rects(page, '.desk-layer.popup[data-desk="drawer"] .frame-dock')
       assert.equal(docks.length, 2, 'two frames in the drawer')
       const near = (a: number, b: number, what: string): void => assert.ok(Math.abs(a - b) <= 1.5, `${what}: ${a} vs ${b}`)
       near(Math.min(...docks.map(d => d.left)) - body.left, 8, 'left gap')
@@ -1224,17 +1217,17 @@ test('app chrome: aria, keyboard in the new menus, focus return, FLIP, drawer fr
       const [a, b] = [...docks].sort((p, q) => p.left - q.left || p.top - q.top) as [Rect, Rect]
       const between = Math.max(b.left - a.right, b.top - a.bottom)
       near(between, 8, 'gap between the frames')
-      const s = await probe<{ radius: string; border: string; frame: string; deskBg: string; bodyBg: string }>(page, `const d = document.querySelector('.drawer .frame-dock'); const c = getComputedStyle(d); return { radius: c.borderTopLeftRadius, border: c.borderTopWidth, frame: c.backgroundColor, deskBg: getComputedStyle(document.querySelector('.drawer-desk')).backgroundColor, bodyBg: getComputedStyle(document.querySelector('.drawer-card')).backgroundColor }`)
+      const s = await probe<{ radius: string; border: string; frame: string; deskBg: string; bodyBg: string }>(page, `const d = document.querySelector('.desk-layer.popup[data-desk="drawer"] .frame-dock'); const c = getComputedStyle(d); return { radius: c.borderTopLeftRadius, border: c.borderTopWidth, frame: c.backgroundColor, deskBg: getComputedStyle(document.querySelector('.desk-layer.popup[data-desk=\"drawer\"] .popup-body')).backgroundColor, bodyBg: getComputedStyle(document.querySelector('.desk-layer.popup[data-desk=\"drawer\"]')).backgroundColor }`)
       assert.equal(s.radius, '10px', 'cards are rounded')
       assert.equal(s.border, '1px')
       assert.notEqual(s.frame, s.deskBg, 'the card is not the surface it sits on')
       assert.equal(s.deskBg, s.bodyBg, 'the surface is the desk colour')
     }
-    const drawerOpen = (open: boolean) => page.waitForFunction(o => (window.getComputedStyle(document.querySelector('#drawer')).visibility === 'visible') === o, open)
+    const drawerOpen = (open: boolean) => page.waitForFunction(o => (window.getComputedStyle(document.querySelector('.desk-layer.popup[data-desk="drawer"]')).visibility === 'visible') === o, open)
     await press(page, 'Control+Backquote')
     await drawerOpen(true)
     await sleep(600)
-    assert.equal(await attr(page, '#btn-drawer', 'aria-expanded'), 'true')
+    assert.equal(await attr(page, '#btn-drawer', 'aria-pressed'), 'true')
     await gaps()
     for (const scheme of ['light', 'dark'] as const) {
       await press(page, 'Control+Backquote'); await drawerOpen(false)

@@ -97,7 +97,7 @@ test('desk owner: the emblem alone, the state badge, the card on hover and focus
     await card.waitFor()
     const text = await card.innerText()
     for (const part of ['tether-god', 'Deploy', 'dono da mesa', 'Clique para ir para tether-god']) assert.ok(text.includes(part), `the card says "${part}": ${text}`)
-    assert.equal(await card.locator('.arow-seal[data-seal="state"]').count(), 1, 'with the agent\'s state')
+    assert.equal(await card.locator('.aid-badge[data-state]').count(), 1, 'with the agent\'s state')
     if (process.env.TETHER_OWNER_PRINTS) {
       mkdirSync(process.env.TETHER_OWNER_PRINTS, { recursive: true })
       await page.screenshot({ path: join(process.env.TETHER_OWNER_PRINTS, 'card.png'), clip: { x: 0, y: 0, width: 1500, height: 260 } })

@@ -130,8 +130,8 @@ test('app chooser: popup, strip "+", Ctrl+N, origins, digits, focus mode, edge "
     assert.ok(snap.shown.some(s => s.id === 'kind:note-new') && snap.shown.some(s => s.id === 'kind:empty'), 'notes and the empty pane are offered in the popup')
     assert.ok(snap.focused, 'the search has the keyboard')
     // The bands: one per agent of the extensions on (claude, soul, then hands since 84b08a6c and codex since d0e7ec75, each with its own default
-    // profile whatever the machine), the shell, the note extension's group, the empty pane.
-    assert.deepEqual(await page.locator('#dlg-new .ch-sep').allInnerTexts().then(l => l.map(s => s.trim().toLowerCase())), ['claude', 'soul', 'hands', 'codex', 'shell', 'nota', 'vazio'])
+    // profile whatever the machine), the shell, the note extension's group, the sections the extensions add (Abrir for the file and browser, Novo for the channel), the empty pane. Every engine on by default has its band (PRODUCT_EXTENSIONS.default).
+    assert.deepEqual(await page.locator('#dlg-new .ch-sep').allInnerTexts().then(l => l.map(s => s.trim().toLowerCase())), ['claude', 'soul', 'hands', 'codex', 'codewhale', 'hermes', 'oh-my-pi', 'opencode', 'openclaude', 'shell', 'nota', 'abrir', 'abrir', 'novo', 'vazio'])
     assert.equal(await page.locator('#dlg-new .btn.primary .go-l').innerText(), 'Abrir')
     await page.fill('#dlg-new .ch-path-input', work)
     await page.click('#dlg-new .ch-item[data-id="powershell"]')

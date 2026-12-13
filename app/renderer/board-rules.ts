@@ -129,6 +129,21 @@ export function pillMap(desk: BoardRect, boards: readonly BoardRect[], box: { wi
   })
 }
 
+/**
+ * How far (px, downwards) the builder's pill must sit from its natural place so it covers none of the `blocked` rects
+ * (the top "+" of the frames): under the lowest one it overlaps, plus `gap`; 0 when none overlaps. `pill` is the
+ * natural rect (no dodge applied). Hidden rects (no size) never block.
+ */
+export function pillDodge(pill: BoardRect, blocked: readonly BoardRect[], gap: number): number {
+  let bottom = pill.y
+  for (const r of blocked) {
+    if (r.width <= 0 || r.height <= 0) continue
+    const hit = r.x < pill.x + pill.width && r.x + r.width > pill.x && r.y < pill.y + pill.height && r.y + r.height > pill.y
+    if (hit) bottom = Math.max(bottom, r.y + r.height + gap)
+  }
+  return bottom - pill.y
+}
+
 /** The pill's count: "3 quadros · 1 recolhido"; with none collapsed only the boards. */
 export function pillCount(boards: number, collapsed: number): string {
   const b = `${boards} ${boards === 1 ? 'quadro' : 'quadros'}`

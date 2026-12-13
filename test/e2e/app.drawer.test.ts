@@ -1,17 +1,17 @@
 // E2E of phase D (the drawer), with shells only (hidden window, private home/pipe, real tetherd, CLAUDE* stripped):
-//   1. Ctrl+` opens the drawer; being empty it opens a shell in the folder of the pane it came from; the desks
-//      behind are inert and the shell has the keyboard; Ctrl+` closes it and the focus goes back to the pane;
+//   1. Ctrl+` opens the drawer (a popup desk over the desk the person is on); "Terminal rápido na gaveta" opens a shell in
+//      the folder of the pane it came from; the desk below is inert and the shell has the keyboard; Ctrl+` closes it and the
+//      focus goes back to the pane;
 //   2. a shell in the closed drawer keeps printing (same PID, same size: nothing resized);
 //   3. the Esc rule: one Esc on the chrome closes; in a shell at its prompt only a double Esc closes; on the
 //      alternate screen (vim) never; a dialog's Esc is the dialog's;
-//   4. a press on the 16 px margin (no backdrop any more) closes, clicking inside does not; Ctrl+Tab stays quiet;
+//   4. clicking inside does not close it; opening mounts no desk; its header's "‹ <desk>" closes it;
 //   5. moving work: pane desk → drawer → current desk by the tab's "Mover…" (same PID, screen kept), a whole
 //      frame by the app's hooks, and the drawer is the same one from every desk;
-//   6. attention of a drawer pane shows on the toolbar button; the tray's "Abrir gaveta" opens it;
+//   6. attention of a drawer pane shows on the toolbar button (.drawer-badge); the tray's "Abrir gaveta" opens it;
 //   7. window kill + relaunch: the drawer's panes come back in the drawer (closed), same PIDs, output flowing;
-//   8. the empty state (last pane leaves): the invitation shows, "Terminal rápido" opens a shell, the pill closes
-//      and the focus goes back to where it was.
-// The card itself (a full-window card over the toolbar, its own slim bar, the fading cards) is also in app.chrome.
+//   8. the empty state (last pane leaves): the "Nenhum painel aberto" placeholder shows (a shell is born only by the
+//      person's act: 1d4eb1b4), "Terminal rápido na gaveta" opens one.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -40,6 +40,7 @@ type Hooks = {
   inDrawer(slotId: string): boolean
   moveFrameToDrawer(slotId: string): void
   moveFrameFromDrawer(slotId: string): void
+  runCommand(id: string): Promise<string>
   layout(): { drawer: { frames: { views: Record<string, { panels: Record<string, unknown> }> } } | null }
 }
 type Doc = {
@@ -82,7 +83,8 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
 
 const h = {
   drawer: (page: Page) => page.evaluate(() => window.__tether.drawer()),
-  ids: (page: Page) => page.evaluate(() => window.__tether.panelIds()),
+  /** The panes of the person's desks: the drawer is a desk too (panelIds lists every desk's), its panes are `drawer()`'s. */
+  ids: (page: Page) => page.evaluate(() => { const inDrawer = window.__tether.drawer().panes; return window.__tether.panelIds().filter(id => !inDrawer.includes(id)) }),
   slots: (page: Page) => page.evaluate(() => window.__tether.slots()),
   text: (page: Page, id: string) => page.evaluate(id => window.__tether.text(id), id),
   daemonPid: async (page: Page) => (await page.evaluate(() => window.__tether.connection()))?.pid,
@@ -93,10 +95,17 @@ const h = {
   inert: (page: Page, selector: string) => page.evaluate(sel => document.querySelector(sel)?.hasAttribute('inert') ?? false, selector),
 }
 
+/** The drawer's layer: a popup desk (special-desk-rules.ts), mounted once and hidden between openings. */
+const DRAWER_LAYER = '.desk-layer.popup[data-desk="drawer"]'
+
+async function quickShell(page: Page): Promise<void> {
+  await page.evaluate(() => window.__tether.runCommand('drawer.quick-terminal'))
+}
+
 async function waitDrawer(page: Page, open: boolean): Promise<void> {
   await page.waitForFunction(open => window.__tether.drawer().open === open, open)
   // The panel is on screen only while open (the slide takes 200 ms; the visibility flips at its end when closing).
-  await page.waitForFunction(([open]) => (window.getComputedStyle(document.querySelector('#drawer')).visibility === 'visible') === open, [open] as const)
+  await page.waitForFunction(([open]) => (window.getComputedStyle(document.querySelector('.desk-layer.popup[data-desk="drawer"]')).visibility === 'visible') === open, [open] as const)
 }
 
 async function pidsOf(page: Page, ids: string[]): Promise<Record<string, number>> {
@@ -115,7 +124,7 @@ async function createShell(page: Page, cwd: string): Promise<string> {
   await page.click('#dlg-new .ch-item[data-id=\"powershell\"]')
   await page.click('#dlg-new .btn.primary.go') // two steps: the click selects, the button opens
   await page.waitForFunction(() => document.querySelectorAll('#dlg-new[open]').length === 0)
-  await page.waitForFunction(n => window.__tether.panelIds().length === n, before.length + 1)
+  await page.waitForFunction(n => { const inDrawer = window.__tether.drawer().panes; return window.__tether.panelIds().filter(id => !inDrawer.includes(id)).length === n }, before.length + 1)
   const added = (await h.ids(page)).filter(id => !before.includes(id))
   assert.equal(added.length, 1)
   return added[0]!
@@ -159,33 +168,38 @@ test('drawer: toggle, quick shell, output while closed, Esc rule, backdrop, move
     // ---- 1. toggle, quick shell, focus ----
     console.log('step 1')
     assert.deepEqual(await h.drawer(page), { open: false, panes: [], frames: ['frame-1'], attention: { done: 0, waiting: 0 } })
-    assert.equal(await h.visibility(page, '#drawer'), 'hidden')
-    assert.equal(await h.inert(page, '#drawer'), true, 'a closed drawer takes no focus and no clicks')
+    assert.equal(await h.visibility(page, DRAWER_LAYER), 'hidden')
+    assert.equal(await h.inert(page, DRAWER_LAYER), true, 'a closed drawer takes no focus and no clicks')
     const a = await createShell(page, root)
     await pidsOf(page, [a])
     await page.locator(`.panel[data-slot-id="${a}"] .panel-term`).click()
     await expectFocus(page, a)
 
+    const desk0 = await page.evaluate(() => window.__tether.activeDesk())
     await openDrawer(page)
-    assert.equal(await h.inert(page, '#dock'), true, 'the desks behind are inert while it is open')
-    assert.equal(await h.inert(page, '#toolbar'), true)
+    assert.equal(await h.inert(page, `.desk-layer[data-desk="${desk0}"]`), true, 'the desk below is inert while it is open')
+    await page.waitForFunction(() => window.__tether.drawer().open)
+    await sleep(500)
+    assert.equal((await h.drawer(page)).panes.length, 0, 'an empty drawer shows the placeholder: no shell is born alone')
+    assert.equal(await page.locator(`${DRAWER_LAYER} .empty-desk`).count(), 1)
+    await quickShell(page)
     await page.waitForFunction(() => window.__tether.drawer().panes.length === 1)
     const [d] = (await h.drawer(page)).panes as [string]
     const dSlot = (await h.slots(page)).find(s => s.slotId === d)!
-    assert.equal(dSlot.kind, 'shell', 'an empty drawer opens a shell')
+    assert.equal(dSlot.kind, 'shell', 'the quick shell is a shell')
     assert.equal(dSlot.cwd.toLowerCase(), root.toLowerCase(), 'in the folder of the pane it came from')
     const pids = await pidsOf(page, [a, d])
     await expectFocus(page, d)
     await sleep(800)
     assert.equal((await h.drawer(page)).panes.length, 1, 'one quick shell, not more')
     assert.deepEqual(await h.ids(page), [a], 'the desk still holds only its own pane')
-    // the card: 16 px from every edge, over the toolbar; its bar replaces the old header (no "compartilhada…" note)
-    const card = await page.locator('.drawer-card').evaluate(el => { const r = (el as unknown as { getBoundingClientRect(): { left: number; top: number; right: number; bottom: number } }).getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom } })
+    // the popup: a frame over the desk below, with the slim header "‹ <desk below> · <name> · key"
+    const frame = await page.locator(DRAWER_LAYER).evaluate(el => { const r = (el as unknown as { getBoundingClientRect(): { left: number; top: number; right: number; bottom: number } }).getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom } })
     const vp = await page.evaluate(() => ({ w: (window as unknown as { innerWidth: number }).innerWidth, h: (window as unknown as { innerHeight: number }).innerHeight }))
-    assert.deepEqual([card.left, card.top, vp.w - card.right, vp.h - card.bottom], [16, 16, 16, 16], 'the card sits 16 px from every edge')
-    assert.equal(await page.locator('.drawer-head, .drawer-note, .drawer-backdrop').count(), 0, 'no old header, no backdrop')
-    assert.equal(await page.locator('.drawer-bar #drawer-pill[aria-pressed="true"]').count(), 1, 'the pill is pressed')
-    assert.equal(await page.locator('.drawer[data-empty="true"]').count(), 0, 'a quick shell is on its way: no invitation')
+    assert.ok(frame.left > 0 && frame.top > 0 && frame.right < vp.w && frame.bottom < vp.h, 'the frame sits inside the window')
+    assert.match((await page.locator(`${DRAWER_LAYER} .popup-head`).textContent())!, /^‹ .*Gaveta 1/, 'the header says the way back and the name')
+    assert.equal(await page.locator('#btn-drawer[aria-pressed="true"]').count(), 1, 'the ⚡ is pressed')
+    assert.equal(await page.locator(`${DRAWER_LAYER} .empty-desk`).count(), 0, 'a shell is in: no placeholder')
     await page.screenshot({ path: join(artifacts, 'drawer-open.png') })
     const sizeOpen = await h.sizeOf(page, d)
     await typeInto(page, d, 'Write-Host marca-gaveta\r')
@@ -196,12 +210,20 @@ test('drawer: toggle, quick shell, output while closed, Esc rule, backdrop, move
     await typeInto(page, d, '1..40 | % { Write-Host "gaveta-tick-$_"; Start-Sleep -Milliseconds 150 }\r')
     await closeDrawerByShortcut(page)
     await expectFocus(page, a)
-    assert.equal(await h.inert(page, '#dock'), false)
-    assert.equal(await h.visibility(page, '#drawer'), 'hidden')
-    await page.waitForFunction(id => window.__tether.text(id).includes('gaveta-tick-40'), d, { timeout: 30_000 })
+    assert.equal(await h.inert(page, `.desk-layer[data-desk="${desk0}"]`), false)
+    assert.equal(await h.visibility(page, DRAWER_LAYER), 'hidden')
+    // A hidden terminal receives no output (performance.hiddenPanes, on by default): the shell keeps running and the missing
+    // output is delivered, complete and in order, when the drawer is shown again (as for a hidden desk, app.desks).
+    await sleep(8_000) // the loop runs ~6 s
     assert.deepEqual(await h.sizeOf(page, d), sizeOpen, 'the closed drawer keeps its pane size (no resize sent to the shell)')
     assert.equal((await pidsOf(page, [d]))[d], pids[d], 'same shell')
     await page.screenshot({ path: join(artifacts, 'drawer-closed.png') })
+    await openDrawer(page)
+    await page.waitForFunction(id => window.__tether.text(id).includes('gaveta-tick-40'), d, { timeout: 30_000 })
+    const shown = await h.text(page, d)
+    assert.ok(shown.includes('gaveta-tick-2') && shown.indexOf('gaveta-tick-2') < shown.lastIndexOf('gaveta-tick-40'), 'the output arrives from the start, in order')
+    await closeDrawerByShortcut(page)
+    await expectFocus(page, a)
 
     // ---- 3. the Esc rule ----
     console.log('step 3')
@@ -230,34 +252,33 @@ test('drawer: toggle, quick shell, output while closed, Esc rule, backdrop, move
     assert.equal((await h.drawer(page)).open, true, 'on the alternate screen Esc is the program\'s')
     await page.evaluate(id => window.__tether.inject(id, '\x1b[?1049l'), d)
     await sleep(800)
-    // a dialog's Esc is the dialog's
-    await page.click('#drawer-new')
-    await page.waitForSelector('#dlg-new[open]')
+    // a menu's Esc is the menu's (the context menu of the drawer's tab)
+    await page.locator(`${DRAWER_LAYER} .tether-tab`).first().click({ button: 'right' })
+    await page.waitForSelector('#ctx-menu')
     await page.keyboard.press('Escape')
-    await page.waitForFunction(() => document.querySelectorAll('#dlg-new[open]').length === 0)
-    assert.equal((await h.drawer(page)).open, true, 'Esc closed the chooser, not the drawer')
+    await page.waitForFunction(() => document.querySelectorAll('#ctx-menu').length === 0)
+    assert.equal((await h.drawer(page)).open, true, 'Esc closed the menu, not the drawer')
     // on the chrome one Esc is enough
-    await page.focus('#drawer-new')
+    await page.focus(`${DRAWER_LAYER} .popup-back`)
     await page.keyboard.press('Escape')
     await waitDrawer(page, false)
     await expectFocus(page, a)
 
-    // ---- 4. backdrop; desk shortcuts stay quiet behind the drawer ----
+    // ---- 4. the header's way back; opening mounts no desk ----
     console.log('step 4')
     await openDrawer(page)
-    const desk1 = await page.evaluate(() => window.__tether.activeDesk())
+    const desk1 = desk0 // the desk the person is on (the open popup is the active one while it is up)
     // Every mounted desk: the one the person has and the system desks the active extensions declare (the Regency's, when it is on), which are always there.
     const layers = (): Promise<(string | null)[]> => page.locator('.desk-layer').evaluateAll(els => els.map(e => e.getAttribute('data-desk')))
     const layersBefore = await layers()
     assert.deepEqual(await page.evaluate(() => window.__tether.desks().map(d => d.id)), [desk1], 'the person has one desk')
-    await page.keyboard.press('Control+Shift+N')
-    await page.keyboard.press('Control+Tab')
-    await sleep(200)
-    assert.deepEqual([await page.evaluate(() => window.__tether.activeDesk()), await page.evaluate(() => window.__tether.desks().map(d => d.id)), await layers()], [desk1, [desk1], layersBefore], 'no desk was created or switched behind the drawer')
-    await page.mouse.click(300, 300) // inside the panel
+    // The popup is not modal (the toolbar stays live over it, the desk below is only inert): a desk shortcut is the person's
+    // act and leaves it (special-desk-rules.ts), so this step does not press one; it checks that opening changed no desk.
+    assert.deepEqual([await page.evaluate(() => window.__tether.activeDesk()), await layers()], ['drawer', layersBefore], 'opening mounted or switched no desk')
+    await page.locator(`${DRAWER_LAYER} .panel-term`).first().click() // inside the panel
     await sleep(300)
     assert.equal((await h.drawer(page)).open, true, 'a click inside does not close it')
-    await page.mouse.click(8, 300) // the 16 px margin, where the backdrop used to be
+    await page.click(`${DRAWER_LAYER} .popup-back`)
     await waitDrawer(page, false)
     await expectFocus(page, a)
 
@@ -281,25 +302,27 @@ test('drawer: toggle, quick shell, output while closed, Esc rule, backdrop, move
     // the drawer is the same from every desk
     await page.keyboard.press('Control+Shift+N')
     await page.waitForFunction(() => window.__tether.activeDesk() !== 'desk-1')
+    const here = await page.evaluate(() => window.__tether.activeDesk()) // the desk below the drawer, once it is open
     await openDrawer(page)
     assert.deepEqual([...(await h.drawer(page)).panes].sort(), [d, b].sort(), 'the same drawer from desk 2')
-    await page.locator('.drawer .tether-tab').nth(1).click({ button: 'right' }) // b: the second tab
+    await page.locator(`${DRAWER_LAYER} .tether-tab`).nth(1).click({ button: 'right' }) // b: the second tab
     const items = await page.locator('#ctx-menu li').allTextContents()
     assert.ok(items.some(t => t.includes('Mover…')), 'the drawer\'s tab offers the way out')
     await page.keyboard.press('Escape') // closes the menu only
     await page.waitForFunction(() => document.querySelectorAll('#ctx-menu').length === 0)
     assert.equal((await h.drawer(page)).open, true)
-    await page.locator('.drawer .tether-tab').nth(1).click({ button: 'right' })
+    await page.locator(`${DRAWER_LAYER} .tether-tab`).nth(1).click({ button: 'right' })
     await page.click('#ctx-menu li:has-text("Mover…")')
     await page.waitForSelector('dialog.move[open]')
-    const here = await page.evaluate(() => window.__tether.activeDesk())
     await page.click(`dialog.move .mv-row[data-scope="${here}"]:not(.f)`)
     await page.click('dialog.move .oz.right')
     await page.click('#mv-go')
-    await waitDrawer(page, false)
-    assert.equal(await page.evaluate(id => window.__tether.deskOf(id), b), await page.evaluate(() => window.__tether.activeDesk()), 'it lands on the desk the user is on')
+    // The popup stays up over the desk it was opened on (no longer closed by the move: adb571f7); the pane is on that desk below.
+    await page.waitForFunction(id => !window.__tether.drawer().panes.includes(id), b)
+    assert.equal((await h.drawer(page)).open, true, 'the move does not close the popup')
+    await closeDrawerByShortcut(page)
+    assert.equal(await page.evaluate(id => window.__tether.deskOf(id), b), here, 'it lands on the desk the user is on')
     assert.ok(!(await h.drawer(page)).panes.includes(b))
-    await expectFocus(page, b)
     assert.equal((await pidsOf(page, [b]))[b], bPid)
     // a whole frame, by the hooks (desk 2 holds only b's frame)
     await page.evaluate(id => window.__tether.moveFrameToDrawer(id), b)
@@ -315,18 +338,18 @@ test('drawer: toggle, quick shell, output while closed, Esc rule, backdrop, move
     console.log('step 6')
     const dState = (await h.slots(page)).find(s => s.slotId === d)!
     await page.evaluate(s => window.__tether.applyState(s), { ...dState, attention: 'done' } as SlotState)
-    await page.waitForFunction(() => { const b = document.querySelector('#drawer-badge'); return !!b && !b.hidden && b.textContent === '1' && b.getAttribute('class')!.includes('done') })
+    await page.waitForFunction(() => { const b = document.querySelector('#btn-drawer .drawer-badge'); return !!b && !b.hidden && b.textContent === '1' && b.getAttribute('class')!.includes('done') })
     assert.deepEqual((await h.drawer(page)).attention, { done: 1, waiting: 0 })
     // The count is the desks' badge (same component), not text in the label.
-    // The label lives in its own span (.pill-name, since d216e67d); the button itself carries no loose text beside it.
-    assert.equal(await page.locator('#btn-drawer .pill-name').textContent(), 'Gaveta')
+    // The ⚡ shows the drawer's number in its own span; the button itself carries no loose text beside it.
+    assert.equal(await page.locator('#btn-drawer .sel').textContent(), '1')
     assert.equal(await page.locator('#btn-drawer').evaluate(el => [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim()), '', 'the count is not text in the label')
-    assert.equal(await page.locator('#drawer-badge').evaluate(el => el.classList.contains('cnt') && el.classList.contains('desk-badge')), true)
+    assert.equal(await page.locator('#btn-drawer .drawer-badge').evaluate(el => el.classList.contains('cnt') && el.classList.contains('desk-badge')), true)
     if (process.env.TETHER_SHOT_BADGE) await page.screenshot({ path: process.env.TETHER_SHOT_BADGE, clip: { x: 0, y: 0, width: 1200, height: 60 } })
     await page.evaluate(s => window.__tether.applyState(s), { ...dState, attention: 'waiting' } as SlotState)
-    await page.waitForFunction(() => document.querySelector('#drawer-badge')!.getAttribute('class')!.includes('waiting'))
+    await page.waitForFunction(() => document.querySelector('#btn-drawer .drawer-badge')!.getAttribute('class')!.includes('waiting'))
     await page.evaluate(s => window.__tether.applyState(s), { ...dState, attention: undefined } as SlotState)
-    await page.waitForFunction(() => document.querySelector('#drawer-badge')!.hidden)
+    await page.waitForFunction(() => document.querySelector('#btn-drawer .drawer-badge')!.hidden)
     type G = { __tetherTray: TrayHook }
     const model = await app.evaluate(() => (globalThis as unknown as G).__tetherTray.model())
     assert.ok(model.items.some(i => i.kind === 'command' && i.id === 'open-drawer' && i.label === 'Abrir gaveta'), 'the tray has "Abrir gaveta"')
@@ -335,15 +358,15 @@ test('drawer: toggle, quick shell, output while closed, Esc rule, backdrop, move
     await closeDrawerByShortcut(page)
     await page.click('#btn-drawer')
     await waitDrawer(page, true)
-    await page.click('#drawer-close')
+    await page.click(`${DRAWER_LAYER} .popup-back`)
     await waitDrawer(page, false)
-    // the pill closes it too, and the keyboard goes back to the pane it came from
+    // the ⚡ closes it too, and the keyboard goes back to the pane it came from
     await page.waitForFunction(() => window.__tether.drawer().open === false)
     const before = await h.focused(page)
     assert.ok(before, 'the keyboard is in a pane of the desks')
     await page.click('#btn-drawer')
     await waitDrawer(page, true)
-    await page.click('#drawer-pill')
+    await page.click('#btn-drawer')
     await waitDrawer(page, false)
     await expectFocus(page, before!)
 
@@ -374,18 +397,17 @@ test('drawer: toggle, quick shell, output while closed, Esc rule, backdrop, move
     console.log('step 8')
     await openDrawer(page)
     await expectFocus(page, d)
-    await page.locator('.drawer .tether-tab').first().hover()
-    await page.locator('.drawer .tether-tab .close').first().click()
+    await page.locator(`${DRAWER_LAYER} .tether-tab`).first().hover()
+    await page.locator(`${DRAWER_LAYER} .tether-tab .close`).first().click()
     await page.locator('dialog[open] button.choice[data-choice="detach"]').click()
     await page.waitForFunction(() => window.__tether.drawer().panes.length === 0)
-    await page.waitForSelector('.drawer[data-empty="true"] .drawer-empty .de-btn')
+    await page.waitForSelector(`${DRAWER_LAYER} .empty-desk`)
     assert.equal((await h.drawer(page)).open, true, 'closing the last pane does not close the drawer')
-    assert.match((await page.locator('.drawer-empty').textContent())!, /A gaveta está vazia/)
-    assert.deepEqual(await page.locator('.drawer-empty .de-btn').allTextContents(), ['Novo painel…', 'Terminal rápidoCtrl+`'])
+    assert.match((await page.locator(`${DRAWER_LAYER} .empty-desk`).textContent())!, /Nenhum painel aberto/)
     await page.screenshot({ path: join(artifacts, 'drawer-empty.png') })
-    await page.click('#drawer-empty-quick')
+    await quickShell(page)
     await page.waitForFunction(() => window.__tether.drawer().panes.length === 1)
-    assert.equal(await page.locator('.drawer[data-empty="true"]').count(), 0, 'the invitation is gone with a pane in')
+    assert.equal(await page.locator(`${DRAWER_LAYER} .empty-desk`).count(), 0, 'the placeholder is gone with a pane in')
     await page.keyboard.press('Control+Backquote')
     await waitDrawer(page, false)
   } finally {

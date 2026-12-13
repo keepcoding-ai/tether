@@ -145,7 +145,7 @@ test('channel bar: the fixed icons keep their place while pins, the lock and the
       const bar = head.querySelector<HTMLElement>('.ch-bar')!
       const name = (e: HTMLElement): string => e.classList.contains('ch-pins-btn') ? 'pins' : e.classList.contains('ch-reserve-btn') ? 'lock'
         : e.classList.contains('ch-primary') ? 'add' : e.classList.contains('ch-end') ? 'end'
-        : e.classList.contains('ch-find-btn') ? 'find' : e.classList.contains('ch-more') ? 'menu' : `?${e.className}`
+        : e.classList.contains('ch-find-btn') ? 'find' : e.classList.contains('ch-more') || e.classList.contains('action-bar') ? 'menu' : `?${e.className}`
       const boxes = [...bar.children].filter((e): e is HTMLElement => e instanceof HTMLElement && !e.hidden && e.getClientRects().length > 0)
         .map(e => ({ n: name(e), r: e.getBoundingClientRect() })).sort((p, q) => p.r.left - q.r.left)
       const overlaps: string[] = []
