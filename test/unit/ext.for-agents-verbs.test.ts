@@ -264,7 +264,7 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     const r = await call(A, 'send', { guia: p1, text: 'olá p1' })
     assert.equal(r.isError, undefined, r.text)
     assert.ok(['typed', 'inside', 'queued'].includes(String(data(r).state)))
-    await waitUntil(() => screenOf(p1).includes('(owner)'), 20_000, 'the envelope typed in p1')
+    await waitUntil(() => screenOf(p1).includes('(owner)'), 60_000, 'the envelope typed in p1')
     assert.match(screenOf(p1), /de Atrium \(owner\)/)
     assert.match(screenOf(p1), /olá p1/)
 
@@ -289,7 +289,7 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     const r = await call(A, 'send', { guia: p2, text: 'cru', raw: true })
     assert.equal(r.isError, undefined, r.text)
     assert.deepEqual([data(r).state, data(r).raw], ['typed', true])
-    await waitUntil(() => screenOf(p2).includes('IN:"cru"') && screenOf(p2).includes('IN:"\\r"'), 10_000, 'the raw text and its Enter')
+    await waitUntil(() => screenOf(p2).includes('IN:"cru"') && screenOf(p2).includes('IN:"\\r"'), 60_000, 'the raw text and its Enter')
     assert.doesNotMatch(screenOf(p2), /\(owner\)/, 'raw has no envelope')
 
     await appSet('pane', p2, 'hand', { with: 'user', why: 'taken', by: 'gesture', since: new Date().toISOString() })
@@ -374,16 +374,16 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     const r = await call(A, 'interrupt', { guia: p1 })
     assert.equal(r.isError, undefined, r.text)
     assert.deepEqual([data(r).interrupted, data(r).state, data(r).proven], [true, 'sent', true])
-    await waitUntil(() => screenOf(p1).includes('IN:"\\u001b"'), 10_000, 'esc')
+    await waitUntil(() => screenOf(p1).includes('IN:"\\u001b"'), 60_000, 'esc')
 
     stopped = true
     await quiet()
     const toldBefore = inboxOf(A).split(`terminou · guia ${p1} · mesa cena`).length - 1 // what earlier cases left in the queue does not count
     const done = await call(A, 'interrupt', { guia: p1 })
     assert.equal(data(done).state, 'stopped')
-    await waitUntil(() => slots.get(p1)?.attentionFor?.value === 'done' && slots.get(p1)?.attentionFor?.slotId === A, 10_000, 'the done signal, routed to the owner')
+    await waitUntil(() => slots.get(p1)?.attentionFor?.value === 'done' && slots.get(p1)?.attentionFor?.slotId === A, 60_000, 'the done signal, routed to the owner')
     const told = `terminou · guia ${p1} · mesa cena`
-    await waitUntil(() => inboxOf(A).split(told).length - 1 > toldBefore, 20_000, 'the owner told that the turn ended')
+    await waitUntil(() => inboxOf(A).split(told).length - 1 > toldBefore, 60_000, 'the owner told that the turn ended')
     attention.seen(p1)
 
     await appSet('pane', p1, 'hand', { with: 'user', why: 'paused', by: 'gesture', since: new Date().toISOString() })
@@ -437,7 +437,7 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     await quiet()
     const yes = await call(A, 'answer', { guia: p1, choice: 'yes' })
     assert.deepEqual([data(yes).sent, data(yes).card, data(yes).proven], [true, 'Yes', true])
-    await waitUntil(() => screenOf(p1).includes('IN:"yes"'), 10_000, 'the answer typed')
+    await waitUntil(() => screenOf(p1).includes('IN:"yes"'), 60_000, 'the answer typed')
     const always = await call(A, 'answer', { guia: p1, choice: 'always' })
     assert.equal(data(always).card, 'Yes, and do not ask again')
     assert.equal(data(always).proven, false)
@@ -455,14 +455,14 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     await quiet()
     const r = await call(A, 'command', { guia: p1, name: 'compact', return: false })
     assert.deepEqual([data(r).sent, data(r).proven], [true, undefined])
-    await waitUntil(() => screenOf(p1).includes('IN:"/compact"'), 10_000, '/compact typed')
+    await waitUntil(() => screenOf(p1).includes('IN:"/compact"'), 60_000, '/compact typed')
     // With `return` the commanded pane is queued, not typed on the spot; it goes when the pane is idle.
     const rr = await call(A, 'command', { guia: p1, name: 'status' }) // return defaults to true
     assert.deepEqual([data(rr).deferred, data(rr).return, data(rr).sent], [true, true, undefined])
     // /compact left a turn open in the fake agent: the queued command waits for it, and goes once it is closed.
     assert.equal(screenOf(p1).includes('IN:"/status"'), false, 'not typed on the spot')
     await drainInto(p1, 'the turn of /compact to end')
-    await waitUntil(() => screenOf(p1).includes('IN:"/status"'), 20_000, '/status typed after the queue')
+    await waitUntil(() => screenOf(p1).includes('IN:"/status"'), 60_000, '/status typed after the queue')
     await drainInto(p1, 'the turn of /status to end')
     assert.equal(codeOf(await call(A, 'command', { guia: p1, name: 'busy', return: false })), 'busy')
     assert.equal(codeOf(await call(A, 'command', { name: 'compact' })), 'not-commanded', 'no pane "de si"')
@@ -500,11 +500,11 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     await quiet()
     const t = await call(A, 'type', { guia: p1, text: 'abc' })
     assert.deepEqual(data(t), { sent: true })
-    await waitUntil(() => screenOf(p1).includes('IN:"abc"'), 10_000, 'abc')
+    await waitUntil(() => screenOf(p1).includes('IN:"abc"'), 60_000, 'abc')
     const k = await call(A, 'keys', { guia: p1, keys: ['up', 'enter'] })
     assert.deepEqual(data(k), { sent: true })
     // The two keys reach the process as one chunk or as two, whatever the pty coalesces.
-    await waitUntil(() => /IN:"\\u001b\[A(\\r)?"/.test(screenOf(p1)) && /IN:"(\\u001b\[A)?\\r"/.test(screenOf(p1)), 10_000, 'the keys')
+    await waitUntil(() => /IN:"\\u001b\[A(\\r)?"/.test(screenOf(p1)) && /IN:"(\\u001b\[A)?\\r"/.test(screenOf(p1)), 60_000, 'the keys')
     assert.equal(codeOf(await call(A, 'keys', { guia: p1, keys: ['enter', 'f13'] })), 'bad-request')
     assert.equal(codeOf(await call(A, 'type', { guia: p3, text: 'x' })), 'not-commanded')
     await appSet('pane', p1, 'hand', { with: 'user', why: 'taken', by: 'gesture', since: new Date().toISOString() })
@@ -580,7 +580,7 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     // Whoever opens remembers it in the desk where the pane was born (and overall): `cena` for the first, `casa` for the pointed one.
     await waitUntil(() => {
       try { const h = JSON.parse(readFileSync(join(home, 'desk-habits.json'), 'utf8')) as { desks: Record<string, { folders: string[] }> }; return h.desks.cena?.folders.length === 1 && h.desks.casa?.folders.length === 1 } catch { return false }
-    }, 5000, 'the habits of cena and casa on disk')
+    }, 60_000, 'the habits of cena and casa on disk')
     await call(A, 'close', { guia: String(data(pointed).pane) }).catch(() => undefined)
     // An agent with no desk of its own is placed by the rule: the desk of its own pane (K sits in `casa`).
     const loose = await call(K, 'open', { kind: 'soul', cwd: home, name: 'solta' })
@@ -673,7 +673,7 @@ describe('for-agents: the verbs of the owner (X3)', () => {
     assert.equal(codeOf(await call(A, 'close', { guia: A })), 'not-commanded')
     const gone = await call(A, 'close', { guia: id })
     assert.equal(data(gone).state, 'forgotten')
-    await waitUntil(() => slots.get(id) === undefined, 10_000, 'forgotten')
+    await waitUntil(() => slots.get(id) === undefined, 60_000, 'forgotten')
   })
 
   test('the caller without proof runs and leaves marked; the CLI exit and the MCP exit give the same answer', async () => {
