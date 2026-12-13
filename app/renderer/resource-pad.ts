@@ -263,8 +263,9 @@ export interface ResourcePad {
   dispose(): void
 }
 
-type RowKind = 'group' | 'item' | 'closed'
-type RowEl = HTMLElement & { _i?: number; _top?: number; _kind?: RowKind; _key?: string; _acts?: string; _icon?: string }
+/** The kinds of row a virtual list holds (a pad that has its own kinds, like Issues, names them as it likes: the list only pools by kind). */
+export type RowKind = string
+export type RowEl = HTMLElement & { _i?: number; _top?: number; _kind?: RowKind; _key?: string; _acts?: string; _icon?: string }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
@@ -278,7 +279,7 @@ const btn = (className: string, text: string): HTMLButtonElement => {
   return b
 }
 
-interface VirtualSource {
+export interface VirtualSource {
   count(): number
   keyAt(i: number): string
   kindAt(i: number): RowKind
@@ -289,7 +290,7 @@ interface VirtualSource {
 }
 
 /** A virtual list of fixed-height rows inside `scroller`, keyed: a row is created or bound only when it enters or changes. */
-class VirtualRows {
+export class VirtualRows {
   readonly spacer: HTMLDivElement
   scrollTop = 0
   viewport = 0
