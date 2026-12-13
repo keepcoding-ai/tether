@@ -41,7 +41,11 @@ type Tabs = { registry: { list(): { tabId: string; ownerSlotId: string; url: str
 
 const shots = process.env.N2_SHOTS_DIR ?? 'C:/atrium/.tmp/tether-agents/onda-3/navegador-pessoa/n2'
 const PLAIN = 'Abrir fora do tether [botão do meio]'
-const TETHER_ROWS = ['Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', 'Abrir ao lado']
+// The menu of a link is a surface's menu: the strip of pins on top (none pinned: no text), the rows, the settings block. With the
+// browser on, an address is grouped by where it opens (link-menu-rules.ts addressPlan): this desk, the Browser desk, outside.
+const surface = (rows: string[]): string[] => ['', '-', ...rows, '-', 'Ações rápidas…']
+const ADDRESS_MENU = surface(['Nesta mesa', 'Abrir em guia [Ctrl+clique]', 'Abrir ao lado', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', '-',
+  'Na mesa Browser', 'Abrir na mesa Browser', '-', 'Fora do tether', 'Navegador do sistema [botão do meio]', '-', 'Copiar link'])
 
 function servePage(): Promise<{ server: Server; base: string; hits: Record<string, number> }> {
   const hits: Record<string, number> = {}
@@ -161,12 +165,12 @@ test('menu de link http: duas linhas do navegador do tether, abrem guia da pesso
 
     console.log('step 1: the menu')
     const rows = await rightClick(win, await pointOf(win, host, url))
-    assert.deepEqual(rows, [...TETHER_ROWS, PLAIN, '-', 'Copiar link'])
+    assert.deepEqual(rows, ADDRESS_MENU)
     await sleep(300)
     await win.screenshot({ path: join(shots, 'menu.png') })
 
     console.log('step 2: in the Browser desk')
-    await win.locator('#ctx-menu li', { hasText: /^Abrir em guia/ }).first().click()
+    await win.locator('#ctx-menu li', { hasText: /^Abrir na mesa Browser/ }).first().click()
     const first = await until('her first tab', async () => (await tabs()).find(t => t.ownerSlotId === 'person' && t.url.includes('/n2/primeira')))
     const firstPane = await until('her first pane', async () => (await panes()).find(p => p.tabId === first.tabId))
     assert.equal(firstPane.owner, 'person')
@@ -180,7 +184,7 @@ test('menu de link http: duas linhas do navegador do tether, abrem guia da pesso
     await win.evaluate(() => window.__tether.runCommand('desk.system.browser.desk')) // the Browser desk is in front: back to the terminal's
     await focusPane(win, host)
     const url2 = await print(win, host, 'http://local', `host:${pages.base.split(':').pop()}/n2/segunda`)
-    assert.deepEqual((await rightClick(win, await pointOf(win, host, url2)))[3], 'Abrir ao lado')
+    assert.deepEqual((await rightClick(win, await pointOf(win, host, url2)))[4], 'Abrir ao lado')
     await win.locator('#ctx-menu li', { hasText: /^Abrir ao lado/ }).first().click()
     const second = await until('her second tab', async () => (await tabs()).find(t => t.ownerSlotId === 'person' && t.url.includes('/n2/segunda')))
     const secondPane = await until('her second pane', async () => (await panes()).find(p => p.tabId === second.tabId))
@@ -202,7 +206,7 @@ test('menu de link http: duas linhas do navegador do tether, abrem guia da pesso
     const host2 = await createShell(win, base)
     await focusPane(win, host2)
     const url3 = await print(win, host2, 'http://local', `host:${pages.base.split(':').pop()}/n2/terceira`)
-    assert.deepEqual(await rightClick(win, await pointOf(win, host2, url3)), [PLAIN, '-', 'Copiar link'])
+    assert.deepEqual(await rightClick(win, await pointOf(win, host2, url3)), surface([PLAIN, '-', 'Copiar link']))
     await closeMenu(win)
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))

@@ -42,8 +42,10 @@ const electronPath = require('electron') as string
 const mainPath = join(root, 'app', 'dist', 'main.cjs')
 const daemonMain = join(root, 'src', 'daemon', 'main.ts')
 const pipe = `\\\\.\\pipe\\tether-linkbridge-${process.pid}`
-// The rows of an http link with the browser extension on (link-menu-rules.ts linkMenuPlan), before the Bridge row and the copy.
-const TETHER_ROWS = ['Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', 'Abrir ao lado', 'Abrir fora do tether [botão do meio]']
+// The menu of an http link with the browser extension on (link-menu-rules.ts addressPlan): the surface's strip of pins on top,
+// three groups by where the address opens (the Bridge row ends the last one, only with a browser connected), the copy, the settings block.
+const menuOf = (...bridge: string[]): string[] => ['', '-', 'Nesta mesa', 'Abrir em guia [Ctrl+clique]', 'Abrir ao lado', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', '-',
+  'Na mesa Browser', 'Abrir na mesa Browser', '-', 'Fora do tether', 'Navegador do sistema [botão do meio]', ...bridge, '-', 'Copiar link', '-', 'Ações rápidas…']
 const STATUS ='.status-wrap[data-status="web-bridge.status"]'
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
@@ -210,7 +212,7 @@ test('menu de link http: "Abrir no Chrome pelo Bridge" só com navegador conecta
     await snapshotUntil(page, s => s.daemon === 'up' && s.browsers.length === 1, 'one browser connected')
     await focusPane(page, host)
     const rows = await rightClick(page, await pointOf(page, host, url))
-    assert.deepEqual(rows, [...TETHER_ROWS, 'Abrir no Chrome pelo Bridge', '-', 'Copiar link'])
+    assert.deepEqual(rows, menuOf('Chrome, pelo Bridge'))
     await sleep(300)
     await page.screenshot({ path: join(shots, 'l5-menu-bridge.png') })
     await page.locator('#ctx-menu li', { hasText: 'pelo Bridge' }).first().click()
@@ -225,7 +227,7 @@ test('menu de link http: "Abrir no Chrome pelo Bridge" só com navegador conecta
     fake.state.browsers = []
     await snapshotUntil(page, s => s.daemon === 'up' && s.browsers.length === 0, 'no browser')
     await focusPane(page, host)
-    assert.deepEqual(await rightClick(page, await pointOf(page, host, url)), [...TETHER_ROWS, '-', 'Copiar link'])
+    assert.deepEqual(await rightClick(page, await pointOf(page, host, url)), menuOf())
     await closeMenu(page)
 
     // ---- 3. the daemon down ----
@@ -234,7 +236,7 @@ test('menu de link http: "Abrir no Chrome pelo Bridge" só com navegador conecta
     fake.up = false
     await snapshotUntil(page, s => s.daemon !== 'up', 'daemon down')
     await focusPane(page, host)
-    assert.deepEqual(await rightClick(page, await pointOf(page, host, url)), [...TETHER_ROWS, '-', 'Copiar link'])
+    assert.deepEqual(await rightClick(page, await pointOf(page, host, url)), menuOf())
     await closeMenu(page)
   } finally {
     if (app) await killElectron(app, root).catch(e => console.error(String(e)))
