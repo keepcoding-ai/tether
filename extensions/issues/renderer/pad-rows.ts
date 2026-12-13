@@ -175,16 +175,17 @@ function bindGroup(r: Row, g: GroupItem, env: RowEnv): void {
   r.classList.toggle('you', g.you)
   r.classList.toggle('open', g.open)
   r.setAttribute('aria-expanded', String(g.open))
-  const [, t, n, cnt, blocked, note] = Array.from(r.children) as HTMLElement[]
-  const title = t!
-  // An owner's group carries the agent's mark before its name.
+  // An owner's group carries the agent's mark before its name: the mark is taken out (or put in) first, and only then are the parts counted, or a row that
+  // stood for an owner would read the mark as the title.
   const own = g.owner ? env.chip(g.owner.slot, g.owner.name, true) : undefined
   if ((own?.key ?? '') !== (r._own ?? '')) {
     r._own = own?.key ?? ''
     r.querySelector('.ip-go')?.remove()
     const mark = own?.build()
-    if (mark) { const box = el('span', 'ip-go'); box.append(mark); title.before(box) }
+    if (mark) { const box = el('span', 'ip-go'); box.append(mark); r.querySelector('.ip-gt')!.before(box) }
   }
+  const [, t, n, cnt, blocked, note] = Array.from(r.children).filter((c) => !c.classList.contains('ip-go')) as HTMLElement[]
+  const title = t!
   setText(title, g.title)
   setText(n!, String(g.count))
   const showAsks = !g.open && g.asks > 0 && !g.you
