@@ -17,6 +17,8 @@ let daemon: Daemon
 let cwd: string
 
 before(async () => {
+  // TETHER_<AGENT>_ARGS (the dev's own shell may pin e.g. --dangerously-skip-permissions) would make every plain slot "unsafe".
+  for (const k of Object.keys(process.env)) if (/^TETHER_[A-Z_]+_ARGS$/.test(k)) delete process.env[k]
   home = tempHome()
   cwd = join(home, 'work')
   mkdirSync(cwd)
