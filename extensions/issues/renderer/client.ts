@@ -198,12 +198,12 @@ export class IssuesClient {
   /** One reading of an issue by number or id (the closed ones too), kept nowhere: for whoever caches it itself (the speech quotes). */
   readOnce(ref: string | number): Promise<IssueDocument> { return this.call<IssueDocument>('read', typeof ref === 'string' ? ref : undefined, { issue: ref }) }
 
-  /** The daemon's list (filters of the verb `list`); what comes is kept in the cache. */
-  async list(args: ListArgs = {}): Promise<IssueListPage> {
+  /** The daemon's list (filters of the verb `list`); what comes is kept in the cache, unless `keep` is false (the closed ones the pad lists are never kept). */
+  async list(args: ListArgs = {}, o: { keep?: boolean } = {}): Promise<IssueListPage> {
     this.listsOut++
     try {
       const page = await this.call<IssueListPage>('list', undefined, args)
-      for (const s of page.issues) if (!this.goneMeanwhile.has(s.id)) this.keep(s)
+      if (o.keep !== false) for (const s of page.issues) if (!this.goneMeanwhile.has(s.id)) this.keep(s)
       return page
     } finally {
       if (--this.listsOut === 0) this.goneMeanwhile.clear()
