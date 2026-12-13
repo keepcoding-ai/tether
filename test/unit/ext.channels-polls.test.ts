@@ -143,7 +143,7 @@ describe('polls: the fan-out, the clock and the verbs over the real store', () =
         pending: () => queued, cancel: () => false, routeOf: () => 'inside', hasTools: () => true,
       },
       attention: { seen: () => { throw new Error('attention must not be touched') } },
-      events: { emit: (name: string, payload: unknown) => { events.push({ name, payload }) } },
+      events: { emit: (name: string, payload: unknown) => { if (name !== 'read') events.push({ name, payload }) } },
       settings: { get: () => undefined }, log: () => {},
       verbs: { register: () => none, instructions: () => none },
     } as unknown as ChannelsApi & VerbDeps['api']

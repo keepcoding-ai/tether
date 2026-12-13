@@ -53,7 +53,18 @@ export type Done<T> = ({ ok: true } & T) | Failure
  * does not see included: `end` is what the next page forward passes as `since`, `start` what the next one back passes as
  * `before`. `more`: the viewer sees lines past the page in its direction. `lines` is empty only when nothing is left there.
  */
-export interface Page { lines: Line[]; start: number; end: number; more: boolean; last: number }
+export interface Page {
+  lines: Line[]; start: number; end: number; more: boolean; last: number
+  /** Only a broadcast target's read: how many seqs the call went through (at most SCAN_CAP, one chunk over). `start` and `end` say where it stopped. */
+  examined?: number
+}
+
+/**
+ * A broadcast target's read goes through at most this many seqs per call (the target has no window: each line says whether it is
+ * its own, so a gap costs as much as a line). When the cap ends the call, `more` is true and `end` (forward) or `start`
+ * (backward, pass it as `before`) is where the next call goes on.
+ */
+export const SCAN_CAP = 2000
 
 /** A line to append: the store gives it `seq` and, unless given, `at`. */
 export type NewLine = Omit<Line, 'seq' | 'at'> & { at?: string }
@@ -1102,13 +1113,18 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
         const sees = (l: Line): boolean => (ch ? lineVisibleTo(viewer, l, ch, closed) : lineVisibleTo(viewer, l, { members: {} }, closed))
         // Ranges of the windows, CHUNK seqs at a time, until the page has a line or the windows end in that direction. A chunk
         // never reads a seq of a gap; the lines of a window it does not see (a derived line on a line outside) are dropped.
-        const chunk = Math.max(limit, 64)
+        // A broadcast's target fills its page (its lines are few among the others') within SCAN_CAP seqs; any other agent stops at the first chunk with a line.
+        const capped = ch !== undefined && ch.kind === 'broadcast' && !hears(ch, viewer)
+        const chunk = capped ? PAGE : Math.max(limit, 64)
         const out: Line[] = []
+        let examined = 0
+        const done = (): boolean => (capped ? out.length >= limit || examined >= SCAN_CAP : out.length > 0)
+        const withExamined = (p: Page): Page => (capped ? { ...p, examined } : p)
         if (at.since !== undefined) {
           let from = Math.max(1, at.since + 1)
           let end = at.since
           let wi = 0
-          while (out.length === 0) {
+          while (!done()) {
             let want = chunk
             const ranges: Array<[number, number]> = []
             for (; wi < wins.length && want > 0; ) {
@@ -1122,16 +1138,16 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
               if (b === w[1]) wi++
             }
             if (ranges.length === 0) break
-            for (const [a, b] of ranges) for (const l of await fold(a, b)) if (sees(l)) out.push(l)
+            for (const [a, b] of ranges) { examined += b - a + 1; for (const l of await fold(a, b)) if (sees(l)) out.push(l) }
             end = ranges[ranges.length - 1]![1]
           }
           if (out.length > limit) { out.length = limit; end = out[limit - 1]!.seq }
-          return { lines: named(id, out), start: Math.max(1, at.since + 1), end, more: wins.some((w) => w[1] > end), last }
+          return withExamined({ lines: named(id, out), start: Math.max(1, at.since + 1), end, more: wins.some((w) => w[1] > end), last })
         }
         let top = at.before === undefined ? last : Math.min(at.before - 1, last)
         let start = top + 1
         let wi = wins.length - 1
-        while (out.length === 0) {
+        while (!done()) {
           let want = chunk
           const ranges: Array<[number, number]> = []
           for (; wi >= 0 && want > 0; ) {
@@ -1146,13 +1162,13 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
           }
           if (ranges.length === 0) break
           const got: Line[] = []
-          for (const [a, b] of ranges) for (const l of await fold(a, b)) if (sees(l)) got.push(l)
+          for (const [a, b] of ranges) { examined += b - a + 1; for (const l of await fold(a, b)) if (sees(l)) got.push(l) }
           out.unshift(...got)
           start = ranges[0]![0]
         }
         if (out.length > limit) { out.splice(0, out.length - limit); start = out[0]!.seq }
         const end = at.before === undefined ? last : Math.min(at.before - 1, last)
-        return { lines: named(id, out), start, end, more: wins.some((w) => w[0] < start), last }
+        return withExamined({ lines: named(id, out), start, end, more: wins.some((w) => w[0] < start), last })
       })
     },
 
