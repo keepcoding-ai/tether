@@ -5,6 +5,7 @@ import { icon } from '../../../app/renderer/icons.ts'
 import type { RowEl } from '../../../app/renderer/resource-pad.ts'
 import type { Summary } from '../schema.ts'
 import { packageMark } from './marks.ts'
+import { headCount } from './pad-cut-rules.ts'
 import { askWords, asksOf, highlight, momentOf, outcomeOf, sayOf, stateOf, valueOf, waitedFor, type Term } from './pad-rules.ts'
 
 /** The rows' heights (px): a group's header, an issue's row, the row of an issue that waits for the person (two lines of text), the row "mais N". */
@@ -15,6 +16,8 @@ export interface GroupItem {
   /** The fold key (`by.group`, `m.<month>`). */
   gkey: string
   title: string; count: number; open: boolean; you: boolean
+  /** The list is cut: the group may hold more than the pad knows ("N+"). */
+  more?: boolean
   /** What waits for the person inside, shown while folded. */
   asks: number; blocked: number
   /** The line at the end ("2 perguntas · 1 entrega"). */
@@ -166,7 +169,7 @@ export function bindRow(row: RowEl, item: PadItem, env: RowEnv): void {
 
 function bindGroup(r: Row, g: GroupItem, env: RowEnv): void {
   const all = env.groupPicked(g.gkey)
-  const sig = [g.gkey, g.title, g.count, g.open, g.you, g.asks, g.blocked, g.note, all, g.owner ? env.chip(g.owner.slot, g.owner.name, true).key : ''].join('\u0001')
+  const sig = [g.gkey, g.title, g.count, g.more === true, g.open, g.you, g.asks, g.blocked, g.note, all, g.owner ? env.chip(g.owner.slot, g.owner.name, true).key : ''].join('\u0001')
   if (r._sig === sig) return
   r._sig = sig
   r.dataset.g = g.gkey
@@ -187,7 +190,7 @@ function bindGroup(r: Row, g: GroupItem, env: RowEnv): void {
   const [, t, n, cnt, blocked, note] = Array.from(r.children).filter((c) => !c.classList.contains('ip-go')) as HTMLElement[]
   const title = t!
   setText(title, g.title)
-  setText(n!, String(g.count))
+  setText(n!, headCount(g.count, g.more === true))
   const showAsks = !g.open && g.asks > 0 && !g.you
   setHidden(cnt!, !showAsks)
   if (showAsks) { setText(cnt!, String(g.asks)); setTitle(cnt!, `${g.asks} aqui dentro ${g.asks === 1 ? 'espera' : 'esperam'} você`) }
