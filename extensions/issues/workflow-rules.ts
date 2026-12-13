@@ -6,6 +6,7 @@
 import { appendItem, commit, openDraft, record, setList, takeId, type ActResult } from './plan-rules.ts'
 import { cut, IssueError, LIMITS, longText, quoted, wantLine, type Stamp } from './rules.ts'
 import type { ItemsDoc, Wf, WfRule } from './schema.ts'
+import { asList, diffFromBase } from './wf-origin.ts'
 
 /** A rule's text may be a little longer than an item's line: it is what the agent follows. */
 const RULE_MAX = LIMITS.text
@@ -37,20 +38,7 @@ export function parseWf(text: string): WfText {
 /** The text form of a shared workflow: what `parseWf` reads back. */
 export const wfText = (w: WfText): string => [`# ${w.name}`, ...w.line === '' ? [] : [w.line], ...w.rules.map((r) => `- ${r}`)].join('\n')
 
-/** How the issue's rules differ from the model's at the time: rules it has that the model had not, and rules of the model it no longer has. */
-export function diffFromBase(base: readonly string[], now: readonly string[]): { more: number; less: number } {
-  const left = new Map<string, number>()
-  for (const r of base) left.set(r, (left.get(r) ?? 0) + 1)
-  let more = 0
-  for (const r of now) {
-    const n = left.get(r) ?? 0
-    if (n > 0) left.set(r, n - 1)
-    else more++
-  }
-  let less = 0
-  for (const n of left.values()) less += n
-  return { more, less }
-}
+export { asList, diffFromBase }
 
 /** "modelo X. Mudou aqui: 2 a mais, 1 a menos" (or "igual ao modelo"); `gone`: the shared file does not exist any more. */
 export function modelWords(wf: Wf, now: readonly string[], gone: boolean): string | undefined {
@@ -61,9 +49,6 @@ export function modelWords(wf: Wf, now: readonly string[], gone: boolean): strin
   const named = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}`
   return `modelo ${named}${gone ? ', já apagado' : ''}. ${changed}`
 }
-
-/** `wf.from` / `wf.fromName` are a list; a file written before "Juntar" holds one string, read as a one-item list. */
-export const asList = (v: string | readonly string[] | undefined): string[] => v === undefined ? [] : typeof v === 'string' ? [v] : [...v]
 
 /** The origin after a "Juntar": the previous origins and the new one (no repeats), `base` the union of the rules the models gave. */
 export function joinWf(prev: Wf | undefined, next: { id: string; name: string; rules: readonly string[] }, by: string, at: string): Wf {

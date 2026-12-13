@@ -2,7 +2,7 @@
 // says, and what applying a shared workflow asks. No DOM, no clock (`now` comes from the caller), no requests.
 import { LIMITS } from '../rules.ts'
 import type { Deviation, IssueDocument, WfRule } from '../schema.ts'
-import { asList, diffFromBase } from '../workflow-rules.ts'
+import { asList, diffFromBase } from '../wf-origin.ts'
 import { plural, whenText } from './view-rules.ts'
 
 /** What of the document the workflow reads. */
