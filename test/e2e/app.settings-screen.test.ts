@@ -123,7 +123,7 @@ test('app settings screen: Ctrl+, and ≡ open it; a switch writes one key with 
     await page.waitForSelector('.st-pane .st-item[data-key="ui.deskLine"]')
     await until('the tab\'s page is listed', async () => !!(await snap(page)))
     let s = (await snap(page))!
-    assert.ok(s.toc.includes('core/Janela') && s.toc.includes('note/Nota'), `the TOC: ${s.toc.join(', ')}`)
+    assert.ok(s.toc.includes('core/Janela') && s.toc.includes('note/Geral'), `the TOC: ${s.toc.join(', ')}`)
     assert.ok(s.sections.includes('core/Confirmações'), 'the confirmations action section')
     assert.equal((await row(page, 'theme'))?.modifiedBar, true, 'the seeded theme is modified')
     assert.equal((await row(page, 'ui.deskLine'))?.modifiedBar, false)
