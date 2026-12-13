@@ -2,7 +2,7 @@
 // One menu for every surface (terminal, markdown preview, channel): right-click on a link opens it. The rows that a gesture
 // also does carry that gesture as the hint on their right (link-gesture-rules.ts: Ctrl is the link key).
 import type { LinkTarget } from '../shared/links.ts'
-import { boardUrl, channelUrl, issueUrl, parseTetherUrl, tabUrl } from '../shared/tether-url.ts'
+import { boardUrl, channelUrl, issueUrl, parseTetherUrl, tabUrl, workflowUrl } from '../shared/tether-url.ts'
 import { PLAIN_CLICK_DEFAULT, normalizePlainClick } from '../shared/link-settings.ts'
 import { EXTERNAL_HINT, openHint, peekHint, viewHint } from './link-gesture-rules.ts'
 
@@ -93,6 +93,7 @@ export function linkCopyText(target: LinkTarget): string | undefined {
   if (target.kind === 'effort') return target.id
   if (target.kind === 'issue') return issueUrl(target.id, target.item)
   if (target.kind === 'board') return boardUrl(target.id)
+  if (target.kind === 'workflow') return workflowUrl(target.id)
   return undefined
 }
 
@@ -206,6 +207,7 @@ export function linkMenuPlan(target: LinkTarget, facts: LinkMenuFacts): LinkMenu
     case 'effort':
     case 'issue':
     case 'board':
+    case 'workflow':
       return facts.registered ? [open, ...peeks, 'sep', { action: 'copy', label: 'Copiar link', icon: 'copy' }] : []
     case 'external':
       // With the tether's browser the menu is grouped by where the address opens: in this desk (Ctrl+click), in the Browser

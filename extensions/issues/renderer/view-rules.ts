@@ -331,8 +331,10 @@ export function rowOf(doc: IssueDocument, id: string, walk?: PlanView): RowView 
 }
 
 /** Whether the item carries the flag of a markdown block. */
-export function hasBlock(doc: Pick<IssueDocument, 'questions' | 'plan' | 'yours' | 'deliverables'>, id: string): boolean {
-  const list = id[0] === 'q' ? doc.questions : id[0] === 'p' ? doc.plan : id[0] === 'y' ? doc.yours : id[0] === 'd' ? doc.deliverables : []
+export function hasBlock(doc: Pick<IssueDocument, 'questions' | 'plan' | 'yours' | 'deliverables'> & Partial<Pick<IssueDocument, 'workflow' | 'dev'>>, id: string): boolean {
+  // A deviation is `dev3` and a deliverable `d3`: the letters alone do not tell them apart.
+  const list = id.startsWith('dev') ? doc.dev ?? [] : id[0] === 'r' ? doc.workflow ?? []
+    : id[0] === 'q' ? doc.questions : id[0] === 'p' ? doc.plan : id[0] === 'y' ? doc.yours : id[0] === 'd' ? doc.deliverables : []
   return (list as { id: string; block?: true }[]).find((x) => x.id === id)?.block === true
 }
 

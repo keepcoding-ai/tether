@@ -1,7 +1,7 @@
 // The tether:// link (app/shared/tether-url.ts): build, parse, refuse what is unsafe.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { askerOf, channelUrl, isSyncNowUrl, boardUrl, issueUrl, linkBringsWindow, linkManner, noteUrl, parseTetherUrl, SYNC_NOW_URL, tabUrl, tetherUrlInArgv } from '../../app/shared/tether-url.ts'
+import { askerOf, channelUrl, isSyncNowUrl, boardUrl, issueUrl, linkBringsWindow, linkManner, noteUrl, parseTetherUrl, SYNC_NOW_URL, tabUrl, tetherUrlInArgv, workflowUrl } from '../../app/shared/tether-url.ts'
 import { SYNC_LINK } from '../../src/cli/sync.ts'
 
 describe('tether:// links', () => {
@@ -178,6 +178,29 @@ describe('tether:// links: front, and what an agent opens quietly', () => {
       assert.equal(linkBringsWindow(boardUrl(id, undefined, '1a2b3c4d')), false)
       assert.equal(linkBringsWindow(boardUrl(id, undefined, '1a2b3c4d', true)), true)
       assert.equal(linkBringsWindow(boardUrl(id)), true)
+    })
+  })
+
+  describe('workflow links', () => {
+    const id = 'w_ab12cd3'
+    test('workflowUrl: the plain address, and the round trip with slot and front', () => {
+      assert.equal(workflowUrl(id), 'tether://workflow/w_ab12cd3')
+      assert.deepEqual(parseTetherUrl(workflowUrl(id)), { kind: 'workflow', id })
+      assert.deepEqual(parseTetherUrl(workflowUrl(id, '1a2b3c4d', true)), { kind: 'workflow', id, slot: '1a2b3c4d', front: true })
+      assert.equal(workflowUrl(id, 'a1', true), 'tether://workflow/w_ab12cd3?slot=a1&front=1')
+    })
+    test('refused: a malformed id, another kind of id, an unsafe slot', () => {
+      for (const bad of ['tether://workflow/', 'tether://workflow/12', 'tether://workflow/W_AB12CD3', 'tether://workflow/w_ab12cd', 'tether://workflow/w_ab12cd34', 'tether://workflow/i_ab12cd3', 'tether://workflow/w_ab12cd3/x']) {
+        assert.equal(parseTetherUrl(bad), undefined, bad)
+      }
+      assert.equal(parseTetherUrl(`tether://issue/${id}`), undefined)
+      assert.equal(parseTetherUrl(`tether://workflow/${id}?slot=a/b`), undefined)
+    })
+    test('who asked, and whether the window comes forward', () => {
+      assert.equal(askerOf(parseTetherUrl(workflowUrl(id, 'a1'))!), 'a1')
+      assert.equal(linkBringsWindow(workflowUrl(id, '1a2b3c4d')), false)
+      assert.equal(linkBringsWindow(workflowUrl(id, '1a2b3c4d', true)), true)
+      assert.equal(linkBringsWindow(workflowUrl(id)), true)
     })
   })
 

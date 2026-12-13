@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { boardUrl, channelUrl, issueUrl, noteUrl, PAD_SCOPES, parseTetherUrl, type PadScopeName } from '../../app/shared/tether-url.ts'
+import { boardUrl, channelUrl, issueUrl, noteUrl, PAD_SCOPES, parseTetherUrl, workflowUrl, type PadScopeName } from '../../app/shared/tether-url.ts'
 import { ENV_SLOT } from '../agents/types.ts'
 import { ENV_OPEN_CWD, ENV_TAB_URL } from '../core/tab-env.ts'
 import { UsageError } from './args.ts'
@@ -86,6 +86,7 @@ function withAsker(link: string, parsed: ReturnType<typeof parseTetherUrl>, env:
     : parsed.kind === 'issue' ? issueUrl(parsed.id, parsed.item, parsed.pad, undefined, front || parsed.front === true)
     : parsed.kind === 'board' && !parsed.pad ? boardUrl(parsed.id, undefined, parsed.slot ?? slot, front || parsed.front === true)
     : parsed.kind === 'board' ? boardUrl(parsed.id, parsed.pad, undefined, front || parsed.front === true)
+    : parsed.kind === 'workflow' ? workflowUrl(parsed.id, parsed.slot ?? slot, front || parsed.front === true)
     : undefined
   return next && parseTetherUrl(next) ? next : link
 }

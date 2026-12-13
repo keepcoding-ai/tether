@@ -9,8 +9,9 @@
 import type { OfflineRetry } from '../../../app/renderer/door/ext-requests.ts'
 import { isOffline } from '../../../app/renderer/door/ext-requests.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import type { ArgsOf, ChangedItem, Deliverable, IssueDocument, IssueEvent, PlanItem, Question, Stage, Summary } from '../schema.ts'
+import type { ArgsOf, ChangedItem, Deliverable, IssueDocument, IssueEvent, PlanItem, Question, Stage, Summary, WorkflowEvent } from '../schema.ts'
 import { applyEvent, newerSummary, reconcile } from './doc-rules.ts'
+import type { SharedInfo } from './wf-rules.ts'
 
 /** What the client needs of the app: `TetherUi.daemon`. */
 export interface IssuesDaemon {
@@ -37,6 +38,8 @@ export interface ActResult { acted: boolean; summary: Summary; rev: number; item
 export interface CloseResult extends ActResult { open: { questions: Question[]; plan: PlanItem[]; deliverables: Deliverable[] } }
 export interface ActivityLine { at: string; by: string; byName: string; act: string; item?: string; text: string; n: number }
 export interface IssueLink { id: string; number: number; item?: string; url: string }
+/** What the verb `workflow` answers to the screen: words (a note, as when the issue already had the rules) and the data of the act. */
+export interface WorkflowDone { text?: string; data?: { workflows?: SharedInfo[]; workflow?: { id: string; name: string; line?: string; rules: string[] }; unchanged?: boolean } }
 
 // ---- errors ----------------------------------------------------------------------------------
 
@@ -62,7 +65,7 @@ const WHAT: Record<string, string> = {
   resolve: 'resolver a pergunta', approve: 'aprovar', return: 'devolver', close: 'fechar a issue', reopen: 'reabrir a issue', link: 'copiar o link',
   activity: 'ler o histórico', channel: 'ligar a issue ao canal', desk: 'levar a issue para uma mesa',
   suspend: 'suspender a issue', hibernate: 'hibernar a issue', resume: 'retomar a issue', seen: 'marcar a pausa como vista',
-  block: 'gravar o trecho do item', attach: 'anexar o arquivo', detach: 'tirar o anexo', path: 'achar a pasta dos anexos',
+  block: 'gravar o trecho do item', workflow: 'mudar o workflow', 'workflow-list': 'ler os workflows compartilhados', 'workflow-save': 'salvar o workflow como compartilhado', 'workflow-remove': 'apagar o workflow compartilhado', attach: 'anexar o arquivo', detach: 'tirar o anexo', path: 'achar a pasta dos anexos',
 }
 
 /** The daemon's refusal already names cause, data and what to do; the client adds what was being done and to which issue. */
@@ -133,7 +136,10 @@ export class IssuesClient {
   private readonly cache = new Map<string, Summary>()
   private readonly summaryListeners = new Set<(id: string, summary: Summary | undefined) => void>()
   private readonly seenListeners = new Set<(id: string, summary: Summary | undefined) => void>()
+  /** Told after a write of THIS window to the shared workflows (a save, a removal): the daemon announces no event for them. */
+  private readonly workflowListeners = new Set<() => void>()
   private sub: IDisposable | undefined
+  private wfSub: IDisposable | undefined
   /** Issues gone while a `list` was out: the page may still carry them. */
   private readonly goneMeanwhile = new Set<string>()
   private listsOut = 0
@@ -144,17 +150,30 @@ export class IssuesClient {
   start(): void {
     if (this.sub) return
     this.sub = this.daemon.onEvent<IssueEvent>('issue', (e) => { this.onEvent(e) })
+    // The daemon says each save or removal of a shared workflow (whoever made it, an agent too): the listeners read again what is in sight.
+    this.wfSub = this.daemon.onEvent<WorkflowEvent>('workflow', () => { this.workflowsChanged() })
   }
 
   dispose(): void {
     this.sub?.dispose()
     this.sub = undefined
+    this.wfSub?.dispose()
+    this.wfSub = undefined
     for (const entry of this.docs.values()) entry.retry?.dispose()
     this.docs.clear()
     this.cache.clear()
     this.summaryListeners.clear()
     this.seenListeners.clear()
+    this.workflowListeners.clear()
   }
+
+  /** The shared workflows changed (the daemon's event `workflow`: a save or removal by anyone). One hearing per listener; the handle stops it. */
+  onWorkflowsChanged(listener: () => void): IDisposable {
+    this.workflowListeners.add(listener)
+    return { dispose: () => { this.workflowListeners.delete(listener) } }
+  }
+
+  private workflowsChanged(): void { for (const l of [...this.workflowListeners]) l() }
 
   // ---- summaries -----------------------------------------------------------------------------
 
@@ -406,6 +425,26 @@ export class IssuesClient {
   }
   /** Writes the item's block; "" takes it out (the daemon keeps the file apart). */
   setBlock(issue: string, item: string, text: string): Promise<ActResult> { return this.call('block', issue, { issue, item, text }) }
+  /** Writes the issue's rules from the person's text, one per line (the daemon keeps the id of a rule whose text stays). */
+  workflowSet(issue: string, text: string): Promise<WorkflowDone> { return this.call('workflow', issue, { op: 'set', issue, text }) }
+  /** Copies a shared workflow (name or id) into the issue: `merge` only adds the model's missing rules. */
+  workflowApply(issue: string, shared: string, merge = false): Promise<WorkflowDone> { return this.call('workflow', issue, { op: 'apply', issue, shared, ...(merge ? { merge: true } : {}) }) }
+  /** The issue's rules become a shared workflow named `name` (an existing name is a refusal, `name-taken`). */
+  async workflowSave(issue: string, name: string): Promise<WorkflowDone> {
+    return this.call<WorkflowDone>('workflow-save', issue, { op: 'save', issue, name }, 'workflow')
+  }
+  /** Writes a shared workflow from its text form (`# name`, a line, `- rule`): `shared` (an id) updates that one, none creates one. A name that is taken is a refusal, `name-taken`. */
+  async workflowSaveText(text: string, shared?: string): Promise<WorkflowDone> {
+    return this.call<WorkflowDone>('workflow-save', undefined, { op: 'save', text, ...(shared !== undefined ? { shared } : {}) }, 'workflow')
+  }
+  /** Takes a shared workflow away (the file goes to .removed; the issues that copied it keep their rules). */
+  async workflowRemove(shared: string): Promise<WorkflowDone> {
+    return this.call<WorkflowDone>('workflow-remove', undefined, { op: 'remove', shared }, 'workflow')
+  }
+  /** One shared workflow with its rules (name or id), read now. */
+  workflowRead(shared: string): Promise<WorkflowDone> { return this.call('workflow-list', undefined, { op: 'read', shared }, 'workflow') }
+  /** The shared workflows, read now: asked only when a menu or picker that lists them opens. */
+  async workflowList(): Promise<SharedInfo[]> { return (await this.call<WorkflowDone>('workflow-list', undefined, { op: 'list' }, 'workflow')).data?.workflows ?? [] }
   /** A file of this machine (`path`) or held bytes (`content` in base64 with its `name`) onto the issue; answers the name it got. */
   attach(issue: string, what: { path: string } | { content: string; name: string }): Promise<ActResult & { name: string }> { return this.call('attach', issue, { issue, ...what }) }
   detach(issue: string, name: string): Promise<ActResult> { return this.call('detach', issue, { issue, name }) }

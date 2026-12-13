@@ -42,6 +42,7 @@ export const ISSUE_REQUESTS: ReadonlyArray<readonly [ArgsName, Handler]> = [
   ['seen', (c, by, a) => ops.seePauseOf(c, by, readArgs('seen', a))],
   ['link', (c, _by, a) => ops.linkTo(c, readArgs('link', a))],
   ['block', (c, by, a) => ops.setBlock(c, by, readArgs('block', a))],
+  ['workflow', (c, by, a) => ops.workflowOp(c, by, readArgs('workflow', a))],
   ['attach', (c, by, a) => ops.attachAny(c, by, readArgs('attach', a))],
   ['detach', (c, by, a) => ops.detachFile(c, by, readArgs('detach', a))],
   ['path', (c, _by, a) => ops.attachmentPath(c, readArgs('path', a))],

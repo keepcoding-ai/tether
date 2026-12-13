@@ -22,6 +22,9 @@ import type { PlanViewOptions } from './plan-view.ts'
 import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
 import { issueUrl } from '../rules.ts'
 import { deskWord, headerOf, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart } from './view-rules.ts'
+import { WorkflowActs } from './workflow-acts.ts'
+import { WorkflowSection } from './workflow-section.ts'
+import { propText as workflowProp } from './wf-rules.ts'
 
 /** The app's markdown for reading, in a frame (description.ts). */
 export interface MarkdownReader { element: HTMLElement; set(text: string): void; dispose(): void }
@@ -31,7 +34,7 @@ export interface IssueBar { element: HTMLElement; dispose(): void; /** The rows 
 
 /** What the tab asks of the app. */
 export interface IssueHost {
-  client: Pick<IssuesClient, 'open' | 'activity' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf'> & ActsClient
+  client: Pick<IssuesClient, 'open' | 'activity' | 'seePause' | 'block' | 'setBlock' | 'attach' | 'detach' | 'pathOf' | 'workflowSet' | 'workflowApply' | 'workflowSave' | 'workflowList' | 'workflowRead'> & ActsClient
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
   /** Copies the link of the issue (or of one item) and says so. */
@@ -56,6 +59,8 @@ export interface IssueHost {
   agents(): readonly { id: string; name: string; kind: string }[]
   /** A passing notice. */
   say(text: string): void
+  /** The shared workflows' tabs: one workflow's (the model's name in the origin line) and the list of all of them ("Ver todos"). */
+  workflows?: { open(id: string): void; openAll(): void }
   mountPlan(options: PlanViewOptions): PlanLike
   /** Mounts the issue's channel view in `host` (the channels' embed); undefined while the channels are off. Absent: the tab offers no flip. */
   mountChannel?(host: HTMLElement, channelId: string): EmbeddedChannel | undefined
@@ -179,6 +184,9 @@ export class IssuePane {
   private blocks: Blocks | undefined
   private attach: AttachSection | undefined
   private attachDrawn: IssueDocument['attachments']
+  /** The workflow's section (made the first time the issue has rules or the person writes them) and its gestures. */
+  private wf: WorkflowSection | undefined
+  private wfActs: WorkflowActs | undefined
   private descEdit: Edit | undefined
   private acts: Acts | undefined
   private bar: IssueBar | undefined
@@ -247,6 +255,11 @@ export class IssuePane {
       showDescription: () => { this.wantDescription() },
       itemRows: (id) => this.blocks?.menuRows(id) ?? [],
       ...(this.host.files ? { pickAttachment: () => { void this.attach?.pick() } } : {}),
+      workflowRows: () => this.wfActs?.issueRows() ?? [],
+    })
+    this.wfActs = new WorkflowActs({
+      issue: this.issueId, doc: () => this.ref?.state().doc, client: this.host.client, pick: (spec) => this.host.pick(spec),
+      say: (text) => { this.host.say(text) }, note: (text) => { this.paintHeadNote(text) }, write: () => { this.writeWorkflow() }, openAll: () => { this.host.workflows?.openAll() }, disposed: () => this.disposed,
     })
     this.makeBlocks()
     this.acts = acts
@@ -311,6 +324,7 @@ export class IssuePane {
     this.blocks?.dispose()
     void this.descEdit?.finish().finally(() => { this.descEdit?.end() })
     this.attach?.dispose()
+    this.wf?.dispose()
     this.sections?.dispose()
     this.acts?.dispose()
     this.bar?.dispose()
@@ -325,8 +339,13 @@ export class IssuePane {
     this.show(item)
   }
 
-  /** A field holds text the person wrote: the tab must not be closed by someone else (the type's `settle`). */
-  hasDraft(): boolean { return this.acts?.hasDraft() ?? false }
+  /** A field holds text the person wrote: the tab must not be closed by someone else (the content's `pending`). */
+  hasDraft(): boolean { return (this.acts?.hasDraft() ?? false) || (this.wf?.hasDraft ?? false) }
+
+  /** What the tests read of the workflow's section. */
+  workflowState(): { made: boolean; shown: boolean; ids: string[]; editing: boolean } {
+    return { made: this.wf !== undefined, shown: this.wf !== undefined && !this.wf.element.hidden, ids: this.wf?.ids ?? [], editing: this.wf?.editing ?? false }
+  }
 
   /** The issue's own acts, as the tab's menu shows them. */
   menuRows(): ActMenuRow[] {
@@ -419,6 +438,7 @@ export class IssuePane {
       this.drawn = doc
       this.drawnSummary = doc.summary
       if (doc.attachments !== this.attachDrawn) { this.attachDrawn = doc.attachments; this.attach?.update(doc.attachments) }
+      this.paintWorkflow(doc)
       this.acts?.sync(doc)
     }
     this.ackPause(doc)
@@ -479,6 +499,8 @@ export class IssuePane {
         bar.push(e)
       } else if (p.key === 'tags' && p.value.kind === 'tags') for (const tag of p.value.tags) bar.push(make('span', 'is-pr is-tag', tag))
     }
+    const flow = workflowProp(doc)
+    if (flow !== undefined) bar.push(make('span', 'is-pr is-wfp', flow))
     const paused = s.pause ? pauseView(s.pause, now) : undefined
     if (paused) {
       const e = make('span', 'is-pr is-pause', paused.text)
@@ -753,6 +775,45 @@ export class IssuePane {
     this.element.addEventListener('dragover', over)
     this.element.addEventListener('drop', drop)
     this.subs.push({ dispose: () => { this.element.removeEventListener('dragover', over); this.element.removeEventListener('drop', drop) } })
+  }
+
+  // ---- the workflow --------------------------------------------------------------------------
+
+  /** Nothing is made while the issue has no rules or deviations; the section is made the first time it has, or is wanted. */
+  private paintWorkflow(doc: IssueDocument): void {
+    if (!this.wf && (doc.workflow?.length ?? 0) + (doc.dev?.length ?? 0) === 0) return
+    const wf = this.wf ?? this.makeWorkflow()
+    wf.update(doc)
+  }
+
+  private makeWorkflow(): WorkflowSection {
+    const h = this.host
+    const wf = new WorkflowSection({
+      linkify: (t) => h.linkify(t),
+      onCopyLink: (id) => { h.copyLink(this.issueId, id) },
+      onMenu: (id, at) => { this.acts?.itemMenu(id, at) },
+      onRow: (row) => { this.blocks?.decorate(row) },
+      bar: () => h.bar({ label: 'Ações do workflow', entries: () => this.wfActs?.sectionRows() ?? [], openMenu: (x, y, opener, rows) => { h.menu(x, y, rows ?? this.wfActs?.sectionRows() ?? [], opener) } }),
+      now: () => h.now(),
+      folded: () => this.folds['s:workflow'] ?? false,
+      toggle: () => { this.folds = { ...this.folds, 's:workflow': !(this.folds['s:workflow'] ?? false) }; this.keep(); this.wf?.refold() },
+      save: (text) => this.wfActs!.write(text),
+      say: (text) => { this.paintHeadNote(text) },
+      openModel: (id) => { h.workflows?.open(id) },
+    })
+    this.wf = wf
+    this.secs.after(wf.element)
+    return wf
+  }
+
+  /** The field for the rules: the section is made if it is not there yet, and opened if it was folded. */
+  private writeWorkflow(): void {
+    const doc = this.drawn ?? this.ref?.state().doc
+    if (!doc || this.disposed) return
+    if (this.folds['s:workflow'] === true) { this.folds = { ...this.folds, 's:workflow': false }; this.keep() }
+    const wf = this.wf ?? this.makeWorkflow()
+    wf.update(doc)
+    wf.write()
   }
 
   /** Files of this machine by path (what the picker answers): the tests use it as the person's pick. */

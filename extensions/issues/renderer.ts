@@ -7,7 +7,12 @@ import { openLink } from '../../app/renderer/link-open.ts'
 import { offsetOf } from './renderer/block-rules.ts'
 import { EditorSlot, type EditorFactory } from './renderer/blocks.ts'
 import type { Disposable, PendingItem, TetherUi } from '../../app/renderer/ext-api.ts'
-import { ISSUE_COMPONENT, ISSUE_LAYOUT, ISSUE_TAB, ISSUE_TYPE } from './manifest.ts'
+import { ISSUE_COMPONENT, ISSUE_LAYOUT, ISSUE_TAB, ISSUE_TYPE, WORKFLOW_COMPONENT, WORKFLOW_LAYOUT, WORKFLOW_LIST_ID, WORKFLOW_TAB, WORKFLOW_TYPE } from './manifest.ts'
+import { CLOSE_LABEL } from './renderer/tabs.ts'
+import { isListPane, LIST_TITLE, tabTitle, workflowIdOf, workflowPaneId, workflowParams } from './renderer/swf-rules.ts'
+import { WorkflowNames } from './renderer/workflow-names.ts'
+import { WorkflowChips } from './renderer/workflow-chips.ts'
+import { WorkflowListPane, WorkflowPane, type WorkflowHost } from './renderer/workflow-pane.ts'
 import { IssuesClient } from './renderer/client.ts'
 import { IssuePane, type IssueHost } from './renderer/issue-pane.ts'
 import { issueChooser } from './renderer/chooser.ts'
@@ -15,7 +20,7 @@ import { issueIdOf, issueParams, issuePaneId, paneTitle } from './renderer/pane-
 import { PlanAccordion } from './renderer/plan-view.ts'
 import { IssueSeals } from './renderer/seal.ts'
 import { issueTab, TabWatch } from './renderer/tabs.ts'
-import { issueUrl } from './rules.ts'
+import { issueUrl, workflowUrl } from './rules.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
 import { discussIn, issueQuote } from './renderer/channel-rules.ts'
 import { ChannelDirectory } from './renderer/channel-directory.ts'
@@ -95,6 +100,46 @@ class IssuePaneShell implements IContentRenderer {
   }
 }
 
+type WorkflowLive = WorkflowPane | WorkflowListPane
+
+/** The content the core creates before it knows the pane: a shared workflow's tab, or the list of them (`workflow:all`). */
+class WorkflowPaneShell implements IContentRenderer {
+  readonly element = document.createElement('div')
+  private pane: WorkflowLive | undefined
+  private readonly host: WorkflowHost
+  private readonly live: Map<string, WorkflowLive>
+
+  constructor(host: WorkflowHost, live: Map<string, WorkflowLive>) {
+    this.host = host
+    this.live = live
+    this.element.className = 'is-shell'
+  }
+
+  init(p: GroupPanelPartInitParameters): void {
+    const id = workflowIdOf(p.params, p.api.id)
+    if (isListPane(p.api.id)) this.pane = new WorkflowListPane(this.host)
+    else if (id) this.pane = new WorkflowPane(this.host, id)
+    if (!this.pane) return
+    this.live.set(p.api.id, this.pane)
+    this.element.append(this.pane.element)
+    this.pane.init(p)
+  }
+
+  /** What closing or moving the workflow would lose (pane-work.ts): a name or a rule being edited. */
+  pending(): readonly PendingItem[] {
+    return this.pane?.hasDraft() ? [{ id: 'workflow:draft', label: 'edição não salva', movable: false }] : []
+  }
+
+  dispose(): void {
+    if (this.pane) {
+      for (const [k, v] of this.live) if (v === this.pane) this.live.delete(k)
+      this.pane.dispose()
+    }
+    this.pane = undefined
+    this.element.remove()
+  }
+}
+
 export function activate(ui: TetherUi): Disposable[] {
   const client = new IssuesClient(ui.daemon)
   const watch = new TabWatch()
@@ -142,6 +187,7 @@ export function activate(ui: TetherUi): Disposable[] {
     },
     agents: () => ui.agents.list().map((a) => ({ id: a.slotId, name: a.name, kind: a.kind })),
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
+    workflows: { open: (id) => { openWorkflow(id) }, openAll: () => { openWorkflowList() } },
     mountPlan: (options) => new PlanAccordion(options),
     markdown: (onPress) => import('./renderer/description.ts').then((m) => m.createMarkdownReader(ui.theme, onPress)),
     editors: { slot, factory: blockEditor },
@@ -164,6 +210,43 @@ export function activate(ui: TetherUi): Disposable[] {
     if (ui.panes.find(s.id)) ui.panes.reveal(s.id)
     else ui.panes.open(s)
   }
+
+  // ---- the shared workflows: their tabs, the one small name map, the chips in channels ------------
+
+  /** The names of the shared workflows, read lazily and kept old-marked by this window's writes and by the issue events (renderer/workflow-names.ts). */
+  const names = new WorkflowNames(() => client.workflowList())
+  const wlive = new Map<string, WorkflowLive>()
+  const workflowSpec = (id: string): { id: string; component: string; tabComponent: string; title: string; params: Record<string, unknown> } =>
+    ({ id: workflowPaneId(id), component: WORKFLOW_COMPONENT, tabComponent: WORKFLOW_TAB, title: tabTitle(names.nameOf(id)), params: workflowParams(id) })
+  const listSpec = { id: WORKFLOW_LIST_ID, component: WORKFLOW_COMPONENT, tabComponent: WORKFLOW_TAB, title: LIST_TITLE, params: {} as Record<string, unknown> }
+  const openSpec = (s: { id: string }, make: () => Parameters<typeof ui.panes.open>[0]): void => {
+    if (ui.panes.find(s.id)) ui.panes.reveal(s.id)
+    else ui.panes.open(make())
+  }
+  const openWorkflow = (id: string): void => { openSpec({ id: workflowPaneId(id) }, () => workflowSpec(id)) }
+  const openWorkflowList = (): void => { openSpec(listSpec, () => listSpec) }
+  const workflowHost: WorkflowHost = {
+    client,
+    bar: (o) => createActionBar({
+      entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações do workflow',
+      openMenu: (x, y, opener, rows) => { ui.menus.context(x, y, rows ?? o.entries(), opener, ISSUE_MENU) },
+    }),
+    menu: (x, y, rows, opener) => { ui.menus.context(x, y, rows, opener, opener ? ISSUE_MENU : undefined) },
+    tabRows: (paneId) => ui.panes.tabMenuEntries(paneId),
+    pick: (spec) => ui.pick.list(spec),
+    ask: (spec) => ui.dialogs.ask(spec).then((a) => a.choice, () => undefined),
+    channels: { list: () => channelEmbeds.list(), peek: (channel, quote) => channelEmbeds.peek(channel, quote) },
+    say: (text) => { ui.toast.show({ text, ms: 4000 }) },
+    copyLink: (id) => { ui.shell.writeClipboard(workflowUrl(id)); ui.toast.show({ text: 'Link copiado', ms: 2500 }) },
+    open: openWorkflow,
+    openAll: openWorkflowList,
+  }
+  // A write of this window to the shared workflows: the map is old, and the names in sight (a tab's title) are read again. An issue event only marks it old.
+  const wfWrites = client.onWorkflowsChanged(() => { names.invalidate(); if (wlive.size > 0) void names.refresh() })
+  const wfSeen = client.onSeen(() => { names.invalidate() })
+  const chips = new WorkflowChips(names, pageEnv(), { open: (id) => { ui.links.follow({ kind: 'workflow', id }) } })
+  const chipsHandle = channelEmbeds.provideSpeechBits(chips)
+  ui.test.expose('workflowPane', (id: string) => { const p = wlive.get(id); return p instanceof WorkflowPane ? p.snapshot() : undefined })
 
   /** Brings the item into view in the pane: now when the pane is alive, else when it is born. */
   const reveal = (paneId: string, item: string | undefined): void => {
@@ -221,6 +304,11 @@ export function activate(ui: TetherUi): Disposable[] {
       title: 'Nova issue', placeholder: 'Título da issue', emptyText: 'Digite o título da issue.', items: [],
       create: (q) => { const t = q.trim(); return t === '' ? undefined : { value: t, label: `Criar issue: "${t}"`, icon: 'flag' } },
     }),
+    workflows: () => client.workflowList(),
+    pickWorkflow: (rows) => host.pick<string>({
+      title: 'Workflow, se quiser', placeholder: 'Escolha um workflow', emptyText: 'Nenhum workflow.',
+      items: rows.map((r) => ({ value: r.value, label: r.label, ...(r.detail ? { detail: r.detail } : {}), icon: 'flag' })),
+    }),
     reveal: (issue) => { const id = issuePaneId(issue); if (!ui.panes.find(id)) return false; ui.panes.reveal(id); return true },
     pickIssue: (title, rows) => host.pick<string>({ title, placeholder: 'Escolha uma issue', emptyText: 'Nenhuma issue aqui.', items: rows.map((r) => ({ value: r.id, label: r.label, detail: r.detail, icon: 'flag' })) }),
     now: () => Date.now(),
@@ -232,6 +320,33 @@ export function activate(ui: TetherUi): Disposable[] {
     { dispose: () => { strips.dispose(); directory.dispose() } },
     { dispose: () => { seals.dispose() } },
     { dispose: () => { client.dispose() } },
+    wfWrites, wfSeen, chipsHandle,
+    { dispose: () => { chips.dispose(); names.dispose() } },
+    // A link only opens: the core places the pane (as for an issue); this is the way when it cannot.
+    ui.links.registerKind('workflow', {
+      open: (id) => { openWorkflow(id) },
+      pane: (id) => { const s = workflowSpec(id); return { type: WORKFLOW_TYPE, id: s.id, title: s.title, params: s.params } },
+      label: (id) => names.nameOf(id),
+      copy: (id) => workflowUrl(id),
+    }),
+    ui.panes.register({
+      ...WORKFLOW_LAYOUT, hasSlot: false, icon: 'checks', peek: 'fresh',
+      create: () => new WorkflowPaneShell(workflowHost, wlive) as unknown as IContentRenderer,
+      tab: {
+        describe: (pane) => ({ icon: 'checks', title: isListPane(pane.id) ? LIST_TITLE : tabTitle(names.nameOf(workflowIdOf(pane.params, pane.id) ?? '') ?? pane.title) }),
+        onDidChange: (_id, changed) => names.onDidChange(changed),
+        close: { label: CLOSE_LABEL, run: (id) => { ui.panes.close(id) } },
+      },
+      has: (id) => wlive.has(id),
+      focus: (id) => { wlive.get(id)?.focus() },
+      tabMenu: (id, x, y) => {
+        const rows = wlive.get(id)?.menuRows()
+        const wf = workflowIdOf(undefined, id)
+        ui.menus.context(x, y, rows && rows.length > 0 ? rows : wf ? [{ id: 'issues.swf-copy', icon: 'link', label: 'Copiar link', run: () => { workflowHost.copyLink(wf) } }] : [])
+      },
+      // A half-written name or rule is not lost by someone else closing the tab (its content's `pending`).
+      work: 'content',
+    }),
     ui.links.registerKind('issue', {
       // The core places the pane (pad, the asking agent's desk, the quiet sign); this is only the way when it cannot.
       open: (id, _origin, item) => {

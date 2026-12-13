@@ -6,7 +6,7 @@
 // What it keeps, and where:
 //  - the drafts live in their fields (an input or a textarea built when the person opens it) and the fields live HERE, by item, not in
 //    the rows: a row redone, a folded group, another item changing or the tab hidden leave the text alone;
-//  - while a field has text it counts in `hasDraft()` (the pane's `settle` refuses to close it);
+//  - while a field has text it counts in `hasDraft()` (the tab's `pending` asks before it closes);
 //  - while a request runs the item is `busy`: its links and its field's button are disabled and a second gesture does nothing;
 //  - a refusal (or no connection) is a note beside the line, with cause and next step in the words; the draft stays;
 //  - the item resolved by someone else while the person wrote: the line says so and the field keeps the text.
@@ -72,6 +72,8 @@ export interface ActsHost {
   itemRows?(id: string): ActMenuRow[]
   /** The picker of a file to attach (the menu's "Anexar um arquivo…"). */
   pickAttachment?(): void
+  /** The issue's menu rows for the workflow (write, apply a shared one); absent: the tab has none. */
+  workflowRows?(): ActMenuRow[]
 }
 
 /** `d`: the newborn screen's own field (what the person wants); it belongs to the issue, not to an item. */
@@ -693,7 +695,9 @@ export class Acts implements RowActs {
         ...this.deskRows(doc.summary.desk !== undefined),
         ...this.pauseRows(doc.summary),
       )
-      if (!closed) rows.push('sep', { id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })
+      const flow = this.host.workflowRows?.() ?? []
+      if (!closed) rows.push('sep', ...flow, { id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })
+      else if (flow.length > 0) rows.push('sep', ...flow)
       if (this.host.pickAttachment) rows.push({ id: 'issues.attach', icon: 'paperclip', label: 'Anexar um arquivo…', run: () => { this.host.pickAttachment!() } })
       rows.push('sep')
     }
