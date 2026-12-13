@@ -41,10 +41,17 @@ function str(v) {
   return typeof v === 'string' && v !== '' ? v : undefined
 }
 
+/** The agent the events name: TETHER_AGENT, set by the plan of every Claude-like CLI (claude, openclaude); `claude` without it.
+ * @param {NodeJS.ProcessEnv} [env] @returns {string} */
+export function agentOf(env = process.env) {
+  const a = env.TETHER_AGENT
+  return a && /^[a-z][a-z0-9-]*$/.test(a) ? a : 'claude'
+}
+
 /** Maps a Claude hook payload to a v1 event; undefined when it is not one we record.
- * @param {string} hookName @param {Payload} payload @param {string} slotId @param {string} ts
+ * @param {string} hookName @param {Payload} payload @param {string} slotId @param {string} ts @param {string} [agent]
  * @returns {TetherEvent | undefined} */
-export function toEvent(hookName, payload, slotId, ts) {
+export function toEvent(hookName, payload, slotId, ts, agent = 'claude') {
   const sessionId = str(payload.session_id)
   if (!sessionId) return undefined
   const cwd = str(payload.cwd)
@@ -54,7 +61,7 @@ export function toEvent(hookName, payload, slotId, ts) {
       v: 1,
       ts,
       slotId,
-      agent: 'claude',
+      agent,
       kind: 'start',
       source: str(payload.source) ?? 'unknown',
       sessionId,
@@ -74,7 +81,7 @@ export function toEvent(hookName, payload, slotId, ts) {
       v: 1,
       ts,
       slotId,
-      agent: 'claude',
+      agent,
       kind: 'end',
       source: str(payload.reason) ?? 'unknown',
       sessionId,
@@ -281,7 +288,7 @@ function record(stdin) {
       renameSync(tmp, path)
       return
     }
-    const ev = toEvent(hookName, payload, slotId, ts)
+    const ev = toEvent(hookName, payload, slotId, ts, agentOf())
     if (!ev) {
       log(home, `slot ${slotId}: ignored hook ${JSON.stringify(hookName)}`)
       return

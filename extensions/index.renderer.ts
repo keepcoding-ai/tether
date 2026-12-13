@@ -8,6 +8,8 @@ import * as codex from './codex/renderer.ts'
 import * as codewhale from './codewhale/renderer.ts'
 import * as hermes from './hermes/renderer.ts'
 import * as omp from './omp/renderer.ts'
+import * as opencode from './opencode/renderer.ts'
+import * as openclaude from './openclaude/renderer.ts'
 import * as openclaw from './openclaw/renderer.ts'
 import * as note from './note/renderer.ts'
 import * as framePads from './frame-pads/renderer.ts'
@@ -48,6 +50,8 @@ export const extensions: readonly ExtensionEntry<TetherUi>[] = [
   { manifest: codewhale.manifest, activate: codewhale.activate },
   { manifest: hermes.manifest, activate: hermes.activate },
   { manifest: omp.manifest, activate: omp.activate },
+  { manifest: opencode.manifest, activate: opencode.activate },
+  { manifest: openclaude.manifest, activate: openclaude.activate },
   { manifest: openclaw.manifest, activate: openclaw.activate },
   { manifest: note.manifest, activate: note.activate },
   { manifest: quickOpen.manifest, activate: quickOpen.activate },

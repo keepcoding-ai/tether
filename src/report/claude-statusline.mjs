@@ -123,15 +123,28 @@ export function persistContext(payload, home = tetherHome(), slotId = process.en
   } catch { /* the status line must never fail */ }
 }
 
+/** Where a Claude-like CLI keeps its settings: Claude Code's by default; a fork's from the script's args
+ * (`<config env> <config dir under home> <project dir>`, src/agents/claude-like.ts statusLineArgs).
+ * @typedef {{ env: string, dir: string, project: string }} SettingsDirs */
+/** @type {SettingsDirs} */
+export const CLAUDE_DIRS = { env: 'CLAUDE_CONFIG_DIR', dir: '.claude', project: '.claude' }
+
+/** The settings folders named by the script's args, or Claude Code's when they are absent or partial.
+ * @param {readonly string[]} args @returns {SettingsDirs} */
+export function dirsOf(args) {
+  const [env, dir, project] = args
+  return env && dir && project ? { env, dir, project } : CLAUDE_DIRS
+}
+
 /** The user's own `statusLine.command`: user settings (CLAUDE_CONFIG_DIR or ~/.claude), then the project's settings.json and
  * settings.local.json; the last one that defines a command wins, as in Claude. Undefined when none.
- * @param {unknown} payload @param {NodeJS.ProcessEnv} [env] @returns {string | undefined} */
-export function userStatusLineCommand(payload, env = process.env) {
+ * @param {unknown} payload @param {NodeJS.ProcessEnv} [env] @param {SettingsDirs} [dirs] @returns {string | undefined} */
+export function userStatusLineCommand(payload, env = process.env, dirs = CLAUDE_DIRS) {
   const j = isObj(payload) ? payload : {}
   const ws = isObj(j.workspace) ? j.workspace : {}
   const cwd = typeof ws.current_dir === 'string' && ws.current_dir ? ws.current_dir : typeof j.cwd === 'string' ? j.cwd : ''
-  const files = [join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json')]
-  if (cwd) files.push(join(cwd, '.claude', 'settings.json'), join(cwd, '.claude', 'settings.local.json'))
+  const files = [join(env[dirs.env] || join(homedir(), dirs.dir), 'settings.json')]
+  if (cwd) files.push(join(cwd, dirs.project, 'settings.json'), join(cwd, dirs.project, 'settings.local.json'))
   /** @type {string | undefined} */
   let command
   for (const f of files) {
@@ -191,7 +204,7 @@ function main() {
     try { out = formatStatusLine(payload) } catch { /* nothing to show */ }
     persistContext(payload)
     try {
-      const chained = await runUserStatusLine(userStatusLineCommand(payload), data)
+      const chained = await runUserStatusLine(userStatusLineCommand(payload, process.env, dirsOf(process.argv.slice(2))), data)
       if (chained) out += '  ' + chained.split(/\r?\n/).filter(Boolean).join(' · ')
     } catch { /* ours alone */ }
     // exit once flushed: a timed-out command's orphan pipe must not keep us alive
