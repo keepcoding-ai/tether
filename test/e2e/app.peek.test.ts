@@ -33,6 +33,7 @@ type Hooks = {
   peekState(): { open: boolean; slotId?: string; routed: boolean }
   runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
   openDrawer(): void
+  drawer(): { open: boolean }
   inDrawer(slotId: string): boolean
   freeze(): { reasons: string[] }
 }
