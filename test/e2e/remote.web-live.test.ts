@@ -610,7 +610,8 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
   test('13. falar pelo navegador a 390 px: "enviando" na hora, confirmada com o seq, e o canal a tem da moderadora, para quem o "@" disse', async () => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.waitForSelector('.rr[data-tier="mobile"]', { timeout: 10_000 })
-    await page.click('.rg-tab[data-tab="conversation"]')
+    // On the phone the list of channels comes first; the channel tapped opens its conversation on the whole screen.
+    await openChannel(channelId)
     await page.waitForSelector('.ch-say textarea.ch-field', { timeout: 15_000 })
     // Every state the speech on its way goes through, as the page draws it.
     await page.evaluate(() => {
@@ -672,7 +673,7 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     const errors = pageErrors.length
     await page.setViewportSize({ width: 390, height: 844 })
     await page.waitForSelector('.rr[data-tier="mobile"]', { timeout: 10_000 })
-    await tap('.rg-tab[data-tab="conversation"]')
+    await openChannel(channelId)
     await page.waitForSelector('.ch-say .ch-clip', { timeout: 15_000 })
     // The clip sits beside "Enquete" (the remote's box).
     assert.equal(await page.evaluate(() => document.querySelector('.ch-say .ch-clip')?.nextElementSibling?.classList.contains('ch-pollbtn')), true)
@@ -725,7 +726,7 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     for (const [w, h, tier] of [[390, 844, 'mobile'], [1024, 768, 'tablet'], [1440, 900, 'desktop'], [2560, 1440, 'wide']] as const) {
       await page.setViewportSize({ width: w, height: h })
       await page.waitForSelector(`.rr[data-tier="${tier}"]`, { timeout: 10_000 })
-      if (tier === 'mobile') await tap('.rg-tab[data-tab="conversation"]')
+      if (tier === 'mobile') await openChannel(channelId)
       await page.waitForSelector('.ch-say textarea.ch-field', { timeout: 10_000 })
       await page.fill('.ch-field', 'Combinado: subimos às 21h.')
       await page.locator('.ch-poll[data-state="open"]', { hasText: 'Subimos hoje à noite?' }).scrollIntoViewIfNeeded()
