@@ -46,6 +46,8 @@ asarUnpack:
   - brand/assets/app/mask.json
   - node_modules/node-pty/**
   - node_modules/jsonc-parser/**
+  # The tetherd (system node, from app.asar.unpacked) validates with zod: it cannot read inside the asar.
+  - node_modules/zod/**
   # koffi (user32 for the browser process's embedded windows) is a native module: it loads from outside the asar.
   - node_modules/koffi/**
   - src/**
