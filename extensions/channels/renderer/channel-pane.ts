@@ -20,7 +20,13 @@ import { detectUrlLinks, linkTargetOfUrl, type LinkTarget } from '../../../app/s
 import { cachedPathResolver, candidateOnDisk, MAX_PATHS_PER_SPEECH, pathCandidates, pathTarget } from './speech-paths.ts'
 import { linkDisguise, linkTip, markdownNodes, markdownPlain } from './speech-markdown.ts'
 import { channelUrl } from '../../../app/shared/tether-url.ts'
-import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent, ReadEvent } from '../daemon/fanout.ts'
+import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent, ReadEvent, RoundEvent } from '../daemon/fanout.ts'
+import { ROUND_PAGE_MAX, type Round, type RoundMember } from '../broadcast.ts'
+import {
+  addSeal, channelLabel, BROADCAST_TEXT, ownerView, packLabel, quickReplySeqs, quickRows, removeSeal, resolveSeals, sealKey, sealsOfSpec, specOf, tallyOn,
+  tallyRows, toggleTally, type BoxPack, type BroadcastAgent, type Seal, type TallyRow,
+} from './broadcast-rules.ts'
+import { ownerExtrasEl, quickListEl, targetRowEl, type BroadcastKind, type BroadcastMode } from './broadcast-view.ts'
 import { amendOf, foldPins, pinOf, pinViewOf, PINS_MAX, reactionKey, spokeAfter, USER, type Line, type PinView, type PollMissingWhy } from '../rules.ts'
 import {
   applyPoll, cardAria, cardOf, closePollDialog, isNoOption, POLL_REASON_MAX, pollRefusalText, countdown, voteAnnounce,
@@ -63,7 +69,7 @@ import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
 import { FLIP_TEXT, flipKey, flipRequest, flipStrip, isDeaf } from './flip-rules.ts'
 import {
   agentLinkOf, applyLine, applyPage, membersCount, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
-  MODERATOR_ARIA, hearWarn, muteBar, lineAt, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
+  MODERATOR_ARIA, hearWarn, muteBar, lineAt, viewFile, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
 } from './view-model.ts'
 
 /** This window's storage, or nothing when it is unavailable. */
@@ -125,6 +131,13 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
 /** The strip with the speech `l` pinned last (a speech already there keeps its place). */
 const foldPinViews = (pins: readonly PinView[], l: Line): PinView[] => (pins.some(p => p.seq === l.seq) ? [...pins] : [...pins, pinViewOf(l)])
 const hueStyle = (e: HTMLElement, hue: number | undefined): void => { if (hue !== undefined) e.style.setProperty('--oh', String(hue)) }
+
+/** A target of a round as the person's `round` request pages it. */
+type RoundItem = { id: string } & RoundMember
+/** The person's `round` answer (requests.ts). */
+interface RoundAnswer { round: Omit<Round, 'members'>; open: boolean; items: RoundItem[]; total: number; next?: string }
+/** What the pane holds of one owner's message's round. */
+interface RoundInfo { head?: Omit<Round, 'members'> & { open: boolean }; members?: RoundItem[]; busy?: boolean; again?: boolean; stale?: boolean; failed?: boolean }
 
 /** What a test reads of a pane: text and flags, never elements. */
 export interface PaneSnapshot {
@@ -364,6 +377,18 @@ export function createChannelViews(host: ChannelHost) {
     /** The `seq` the separator "novas para você" was last drawn before. */
     private separatorAt: number | undefined
     private wasVisible = false
+    // ---------- the broadcast (P8b): the next message's target, and the rounds of the owner's messages ----------
+    private bcSeals: Seal[] = []
+    private bcKind: BroadcastKind = 'question'
+    private bcMode: BroadcastMode = 'closed'
+    /** Each owner's message's round as last read: its head (counters), its targets (in pages), and whether a read is due. */
+    private readonly rounds = new Map<number, RoundInfo>()
+    /** The quick lists' replies opened whole ("ver inteira"), as `seq:agent`. */
+    private readonly quickOpen = new Set<string>()
+    /** The lines of the last paint by seq (a broadcast only): the owner's rows and the quick lists find theirs without a scan. */
+    private bcLines = new Map<number, Line>()
+    /** The agents with desk and state, read once per paint (a broadcast only). */
+    private bcAgents = new Map<string, BroadcastAgent>()
     /** Lines heard before the first page came. */
     private early: Line[] = []
     /** The scroll the person left it at, as of the last scroll event seen while shown. */
@@ -529,13 +554,15 @@ export function createChannelViews(host: ChannelHost) {
       ...(tabs && host.actionBar ? { menu: { bar: (o: HostBarOptions) => host.actionBar!(o), open: (x: number, y: number, rows: ContextMenuRow[], opener: HTMLElement) => host.menu(x, y, rows as ContextMenuEntry[], opener, composeSurface(false)) } } : {}),
       poll: {
         members: () => (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name, muted: m.muted, path: m.path })),
-        open: async args => { await this.ask('poll', { ...args }) },
+        open: async args => { await this.ask('poll', this.isBroadcast() ? { ...args, target: specOf(this.bcSeals) } : { ...args }) },
       },
+      pollClosed: () => { if (this.isBroadcast()) this.paintTarget() },
       channels: () => channelChoices(openChannels(), this.channelId),
       changed: () => this.draftSeat?.changed(),
       ...(board ? {
         pending: {
-          hold: (h: HeldSpeech) => { if (this.inert() || board.hold(this.channelId, h) === undefined) return false; this.toEnd(); return true },
+          // A broadcast's message carries the target of its seals when it goes: it is never held (the seals may change meanwhile).
+          hold: (h: HeldSpeech) => { if (this.inert() || this.isBroadcast() || board.hold(this.channelId, h) === undefined) return false; this.toEnd(); return true },
           count: () => board.count(this.channelId),
           popLast: () => board.popLast(this.channelId),
           sendNow: () => board.sendNow(this.channelId),
@@ -1529,7 +1556,8 @@ export function createChannelViews(host: ChannelHost) {
       const pending = this.pollInput.get(seq)?.pending
       const card = cardOf(line, this.pollStates.get(seq), {
         now: Date.now(), readOnly: this.inert(),
-        ...(this.answer ? { members: new Set(this.answer.members.map(m => m.id)) } : {}),
+        // A broadcast has no fixed members: its poll's voters are its target, nobody is taken for gone.
+        ...(this.answer && !this.isBroadcast() ? { members: new Set(this.answer.members.map(m => m.id)) } : {}),
         ...(pending !== undefined ? { pending } : {}),
         whyOf: id => this.deafWhy(id),
       })
@@ -2006,6 +2034,7 @@ export function createChannelViews(host: ChannelHost) {
       if (vis && this.stripStale) this.paintStrip()
       if (!vis) return
       if (shown && this.loaded && this.armDivider()) this.paintMsgs()
+      if (shown) this.readStaleRounds()
       // First time it has a size (the tab was hidden, or the pane was just rebuilt): put it where the person left it.
       if (this.pendingScroll !== undefined) {
         // Not before there is something to scroll: a fresh pane waits for its first page.
@@ -2101,7 +2130,7 @@ export function createChannelViews(host: ChannelHost) {
 
     private syncTitle(): void {
       if (!this.answer) return
-      const title = `#${this.answer.channel.name}`
+      const title = channelLabel(this.answer.channel)
       if (this.frame && this.frame.title() !== title) this.frame.setTitle(title)
     }
 
@@ -2636,13 +2665,21 @@ export function createChannelViews(host: ChannelHost) {
         m.muted ? [[m.name, MENTION_TEXT.muted]] : m.tone === 'wait' ? [[m.name, MENTION_TEXT.deaf]] : [])))
       // The "@" list draws the pair of every member (also homonyms: the pair is what tells them apart).
       this.composer.setIdentities(talkable.map(m => identityOfAgent(m.id, m.name)))
-      this.composer.setAudience(this.answer.members.length)
+      // A broadcast has no fixed members: its box speaks to the target of the seals (only where the host draws them).
+      this.composer.setAudience(this.isBroadcast() ? (host.broadcast ? 1 : 0) : this.answer.members.length)
+      this.paintTarget()
       if (this.composerSlot.firstChild !== this.composer.element) this.composerSlot.replaceChildren(this.composer.element)
     }
 
     private async say(text: string, to: string[], files?: FileSource[], reply?: number): Promise<void> {
       // In a reserved conversation the speech carries the audience the screen shows: the daemon refuses it when that changed.
       const c = this.answer?.channel
+      if (c?.kind === 'broadcast') {
+        // The target is the seals' (resolved by the daemon now); the type and the mode go with it. "para" has no place here.
+        await this.ask('say', { text, target: specOf(this.bcSeals), ...(this.bcKind === 'quick' ? { quick: true } : {}), mode: this.bcMode, ...(files?.length ? { files } : {}), ...(reply !== undefined ? { reply } : {}) })
+        this.toEnd()
+        return
+      }
       const audRev = c?.reserved ? c.audRev ?? 0 : undefined
       try {
         await this.ask('say', { text, ...(audRev !== undefined ? { audRev } : {}), ...(to.length > 0 ? { to } : {}), ...(files?.length ? { files } : {}), ...(reply !== undefined ? { reply } : {}) })
@@ -2657,7 +2694,10 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     private rows(): Row[] {
-      return rowsOf(this.timeline.lines, {
+      // A quick question's replies are its list under the owner's message, not speeches of the timeline.
+      const hidden = this.isBroadcast() ? quickReplySeqs(this.timeline.lines) : undefined
+      const lines = hidden?.size ? this.timeline.lines.filter(l => !hidden.has(l.seq)) : this.timeline.lines
+      return rowsOf(lines, {
         moderatorName: moderatorName(),
         ...(this.dividerAt !== undefined ? { newFrom: this.dividerAt } : {}),
         ...(marks.of(this.channelId).firstToMe !== undefined ? { firstToMe: marks.of(this.channelId).firstToMe! } : {}),
@@ -2808,6 +2848,10 @@ export function createChannelViews(host: ChannelHost) {
         m.append(older)
       }
       this.placeReaders()
+      if (this.isBroadcast()) {
+        this.bcLines = new Map(this.timeline.lines.map(l => [l.seq, l] as const))
+        this.bcAgents = new Map((host.broadcast?.agents() ?? []).map(a => [a.id, a] as const))
+      }
       const all = this.rows()
       // While the search holds something to look for, only the speeches that match are drawn (each under its day).
       const rows = filtering ? this.find.filter(all) : all
@@ -2905,6 +2949,205 @@ export function createChannelViews(host: ChannelHost) {
       this.draftSeat?.flush()
     }
 
+    // ---------- the broadcast (P8b): the target row, the owner's message, the quick list ----------
+
+    private isBroadcast(): boolean { return this.answer?.channel.kind === 'broadcast' }
+
+    /** The owner's message (or poll) of a broadcast with this seq: it carries a target. */
+    private ownerLine(seq: number): Line | undefined {
+      if (!this.isBroadcast()) return undefined
+      const l = this.bcLines.get(seq)
+      return l?.target && (l.kind === 'message' || l.kind === 'poll') ? l : undefined
+    }
+
+    private agentOwner(): string | undefined { const o = this.answer?.channel.owner; return o?.kind === 'agent' ? o.id : undefined }
+
+    /** The agents of a pack, or undefined while its round's targets are not read yet (the read starts). */
+    private packIds(p: Extract<Seal, { kind: 'pack' }>): ReadonlySet<string> | undefined {
+      if (p.what === 'option') {
+        const o = this.cardFor(p.seq)?.options.find(x => x.n === p.n)
+        return new Set(o?.voters.map(v => v.id) ?? [])
+      }
+      const r = this.rounds.get(p.seq)
+      if (!r?.members) { this.readRound(p.seq); return undefined }
+      return new Set(r.members.filter(m => (m.state === 'replied') === (p.what === 'replied')).map(m => m.id))
+    }
+
+    /** The agents the seals reach now (the agents read once per gesture); undefined while a pack is not known. */
+    private targetIds(agents: readonly BroadcastAgent[]): string[] | undefined {
+      const owner = this.agentOwner()
+      return resolveSeals(this.bcSeals, agents, p => this.packIds(p))?.filter(id => id !== owner)
+    }
+
+    /** The target row over the box: drawn again on every change of the seals, the type, the mode or a pack's round. */
+    private paintTarget(): void {
+      if (!this.isBroadcast() || !host.broadcast || this.inert()) { this.composer.setTarget(undefined); return }
+      const ids = this.targetIds(host.broadcast.agents())
+      this.composer.setTarget(targetRowEl({ seals: this.bcSeals, count: ids?.length, kind: this.bcKind, mode: this.bcMode, pollOpen: this.composer.pollOpen() }, {
+        sum: () => void this.openTargetBox(),
+        seal: key => { const s = this.bcSeals.find(x => sealKey(x) === key); void this.openTargetBox(undefined, s?.kind === 'pack' ? key : undefined) },
+        unseal: key => { this.bcSeals = removeSeal(this.bcSeals, key); this.paintTarget(); this.paintRounds() },
+        add: () => void host.broadcast?.pickSeal(host.broadcast.agents()).then(s => { if (s && !this.disposed) { this.bcSeals = addSeal(this.bcSeals, s); this.paintTarget() } }),
+        kind: k => {
+          if (k === 'poll') { this.composer.openPoll(); this.paintTarget(); return }
+          this.bcKind = k
+          this.paintTarget()
+        },
+        mode: m => { this.bcMode = m; this.paintTarget() },
+      }))
+    }
+
+    /**
+     * The rich box of the next message's target, the target marked to adjust it. Its chips: desks, states and the packs (the seals'
+     * and, from an owner's message, its boxes and its whole target); `packOn` starts one on. What she confirms is the target by hand.
+     */
+    private async openTargetBox(from?: Line, packOn?: string): Promise<void> {
+      const b = host.broadcast
+      if (!b || !this.answer) return
+      const agents = b.agents()
+      const packs: BoxPack[] = []
+      for (const s of this.bcSeals) if (s.kind === 'pack') { const ids = this.packIds(s); if (ids) packs.push({ key: sealKey(s), label: s.label, ids: [...ids] }) }
+      if (from?.target) {
+        packs.push({ key: `alvo:${from.seq}`, label: `msg ${from.seq} · alvo`, ids: from.target.ids })
+        for (const row of this.tallyOf(from)) {
+          const pack: Seal = { kind: 'pack', seq: from.seq, what: row.what, ...(row.n !== undefined ? { n: row.n } : {}), label: packLabel(from.seq, row.what, row.label, from.kind === 'poll') }
+          if (packs.some(p => p.key === sealKey(pack))) continue
+          const ids = row.ids ? new Set(row.ids) : this.packIds(pack as Extract<Seal, { kind: 'pack' }>)
+          if (ids) packs.push({ key: sealKey(pack), label: pack.label, ids: [...ids] })
+        }
+      }
+      const before = this.targetIds(agents) ?? []
+      const chosen = await b.pickTarget({ title: BROADCAST_TEXT.boxTitle(this.answer.channel.name), agents, marked: before, packs, ...(packOn !== undefined && packs.some(p => p.key === packOn) ? { packOn } : {}) })
+      if (!chosen || this.disposed) return
+      const same = chosen.length === before.length && chosen.every(id => before.includes(id))
+      if (!same) { this.bcSeals = addSeal(this.bcSeals, { kind: 'chosen', ids: chosen }); this.paintTarget(); this.paintRounds() }
+    }
+
+    /** "para N agentes" on the owner's message: opens the box with that message's target as a chip. */
+    private targetButton(l: Line): HTMLElement {
+      const b = el('button', 'ch-oname bc-to', BROADCAST_TEXT.agents(l.target?.ids.length ?? 0))
+      b.setAttribute('type', 'button')
+      b.title = BROADCAST_TEXT.sumTitle
+      b.addEventListener('click', ev => { ev.stopPropagation(); void this.openTargetBox(l, `alvo:${l.seq}`) })
+      return b
+    }
+
+    private tallyOf(l: Line): TallyRow[] {
+      const card = l.kind === 'poll' ? this.cardFor(l.seq) : undefined
+      return tallyRows({ ...(card ? { poll: card.options.map(o => ({ n: o.n, text: o.text, voters: o.voters.map(v => v.id) })) } : {}), counts: this.rounds.get(l.seq)?.head?.counts, targets: l.target?.ids.length ?? 0 })
+    }
+
+    /** The owner's message gets, after its words, what the broadcast adds; a quick question also its list. */
+    private decorateOwner(e: HTMLElement, seq: number): void {
+      const l = this.ownerLine(seq)
+      if (!l) return
+      if (l.quick) e.append(el('div', 'bc-ask', BROADCAST_TEXT.quickAsk))
+      e.append(this.extrasEl(l))
+      if (l.quick) e.append(this.quickEl(l))
+      const r = this.rounds.get(seq)
+      if (!r || (r.stale && !r.failed)) this.readRound(seq)
+    }
+
+    private extrasEl(l: Line): HTMLElement {
+      const r = this.rounds.get(l.seq)
+      const view = ownerView(l.target?.ids.length ?? 0, r?.head?.counts, r?.members)
+      const deskName = (id: string): string | undefined => { for (const a of this.bcAgents.values()) if (a.desk?.id === id) return a.desk.name; return undefined }
+      return ownerExtrasEl({
+        seq: l.seq, seals: sealsOfSpec(l.target?.spec, deskName), kind: l.kind === 'poll' ? 'poll' : l.quick ? 'quick' : 'message',
+        mode: l.mode === 'open' ? 'open' : 'closed', view, tally: this.tallyOf(l), marked: row => tallyOn(this.bcSeals, l.seq, row.what, row.n),
+        round: r?.head ? (r.head.closed ? 'closed' : 'open') : undefined,
+      }, {
+        box: row => void this.openTargetBox(l, row ? sealKey({ kind: 'pack', seq: l.seq, what: row.what, ...(row.n !== undefined ? { n: row.n } : {}), label: '' }) : `alvo:${l.seq}`),
+        mark: row => {
+          this.bcSeals = toggleTally(this.bcSeals, { kind: 'pack', seq: l.seq, what: row.what, ...(row.n !== undefined ? { n: row.n } : {}), label: packLabel(l.seq, row.what, row.label, l.kind === 'poll') })
+          this.paintRounds()
+          this.paintTarget()
+        },
+        close: () => { void this.ask('round', { seq: l.seq, close: true }).catch(() => undefined) },
+      })
+    }
+
+    private quickEl(l: Line): HTMLElement {
+      const members = this.rounds.get(l.seq)?.members ?? []
+      return quickListEl({
+        seq: l.seq, rows: quickRows(members, this.bcAgents, seq => this.bcLines.get(seq)),
+        cells: (id, name) => { const ident = identityOfAgent(id, name); return [engineCell(ident, false), markCell(ident)] },
+        speech: seq => {
+          const reply = this.bcLines.get(seq)
+          if (!reply) return undefined
+          const box = el('div', 'bc-full')
+          box.append(this.speech(reply.body, reply.files?.length ?? 0))
+          if (reply.files?.length) box.append(fileViews.block(reply.files.map((f, i) => viewFile(f, i + 1))))
+          return box
+        },
+        isOpen: id => this.quickOpen.has(`${l.seq}:${id}`),
+        toggle: id => { const k = `${l.seq}:${id}`; if (!this.quickOpen.delete(k)) this.quickOpen.add(k); this.paintRound(l.seq) },
+      })
+    }
+
+    /** Paints one owner's message's additions in place: no other row is touched. */
+    private paintRound(seq: number): void {
+      const l = this.ownerLine(seq)
+      if (!l) return
+      const x = this.msgs.querySelector<HTMLElement>(`.bc-x[data-seq="${seq}"]`)
+      if (x) x.replaceWith(this.extrasEl(l))
+      const roll = this.msgs.querySelector<HTMLElement>(`.bc-roll[data-seq="${seq}"]`)
+      if (roll) roll.replaceWith(this.quickEl(l))
+    }
+
+    /** The boxes' marks follow the seals: every owner's row on screen is painted again (a gesture, never per line). */
+    private paintRounds(): void {
+      for (const x of this.msgs.querySelectorAll<HTMLElement>('.bc-x')) this.paintRound(Number(x.dataset.seq))
+    }
+
+    /** The daemon's `round` (counters only): painted at once; the targets are read again only while the pane is seen. */
+    onRound(ev: RoundEvent): void {
+      if (this.disposed) return
+      const r = this.rounds.get(ev.seq)
+      if (r?.head) r.head = { ...r.head, counts: ev.counts, ...(ev.closed ? { closed: ev.closed } : {}) }
+      const info = r ?? {}
+      info.stale = true
+      this.rounds.set(ev.seq, info)
+      if (!this.visible()) return
+      this.paintRound(ev.seq)
+      if (this.msgs.querySelector(`.bc-x[data-seq="${ev.seq}"]`)) this.readRound(ev.seq)
+    }
+
+    /** The pane came into view: the rounds that moved while it was hidden and are on screen are read again. */
+    private readStaleRounds(): void {
+      for (const [seq, r] of this.rounds) if (r.stale && !r.failed && this.msgs.querySelector(`.bc-x[data-seq="${seq}"]`)) this.readRound(seq)
+    }
+
+    /** Reads a round's head and its targets (pages of ROUND_PAGE_MAX); one read at a time per round, a later ask runs once after it. */
+    private readRound(seq: number): void {
+      const r = this.rounds.get(seq) ?? {}
+      this.rounds.set(seq, r)
+      if (r.busy) { r.again = true; return }
+      r.busy = true
+      r.stale = false
+      void (async () => {
+        try {
+          const items: RoundItem[] = []
+          let cursor: string | undefined
+          let head: RoundInfo['head']
+          do {
+            const a = await this.ask<RoundAnswer>('round', { seq, limit: ROUND_PAGE_MAX, ...(cursor !== undefined ? { cursor } : {}) })
+            head = { ...a.round, open: a.open }
+            items.push(...a.items)
+            cursor = a.next
+          } while (cursor !== undefined && !this.disposed)
+          r.head = head
+          r.members = items
+          r.failed = false
+        } catch { r.failed = true }
+        r.busy = false
+        if (this.disposed) return
+        if (r.again) { r.again = false; this.readRound(seq); return }
+        this.paintRound(seq)
+        if (this.bcSeals.some(s => s.kind === 'pack' && s.seq === seq)) this.paintTarget()
+      })()
+    }
+
     private rowEl(r: Row): HTMLElement {
       if (r.kind === 'day') return el('div', 'ch-day', r.label)
       if (r.kind === 'new') {
@@ -2945,6 +3188,8 @@ export function createChannelViews(host: ChannelHost) {
             dest.append(n)
           })
         }
+        const cast = this.ownerLine(r.seq)
+        if (cast) dest.replaceChildren(glyph('arrow-bend-down-right'), 'para ', this.targetButton(cast))
         const mark = r.reserved ? el('span', 'ch-role mute ch-reserved-mark') : undefined
         if (mark) { mark.title = RESERVE_TEXT.markTip; mark.append(glyph('lock-key'), RESERVE_TEXT.mark) }
         who.append(...em, this.agentName(r.authorId, 'ch-author', r.name), ...(role ? [role] : []), ...(r.afar ? [el('span', 'ch-role mute ch-afar', 'de longe')] : []), ...(mark ? [mark] : []), dest, el('time', '', r.time))
@@ -2973,6 +3218,7 @@ export function createChannelViews(host: ChannelHost) {
       } else if (mark) e.append(mark)
       // The speech's files: thumbnails for the images, cards for the rest (A2).
       if (r.files?.length) e.append(fileViews.block(r.files))
+      this.decorateOwner(e, r.seq)
       // The speech is a stop of its own for the arrows (the log stays the one Tab stop) and reads as a whole: author, time, text, reactions.
       e.tabIndex = -1
       e.setAttribute('role', 'article')
@@ -3046,6 +3292,7 @@ export function createChannelViews(host: ChannelHost) {
       e.append(who)
       const card = this.cardFor(r.seq)
       if (card) { e.append(this.pollCardEl(card)); this.nameRow(e, card) }
+      this.decorateOwner(e, r.seq)
       return e
     }
 
@@ -4516,6 +4763,7 @@ export function createChannelViews(host: ChannelHost) {
     host.onEvent<ChannelEvent>('channel', ev => { for (const p of live) if (p.channelId === ev.channel.id) p.onChannel() }),
     host.onEvent<ReactionEvent>('reaction', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onReaction(ev) }),
     host.onEvent<PollEvent>('poll', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onPoll(ev) }),
+    host.onEvent<RoundEvent>('round', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onRound(ev) }),
     // The read cursors that rose (the app's daemon half only: a device never gets this one).
     host.onEvent<ReadEvent>('read', ev => { for (const p of live) if (p.channelId === ev.channelId) p.onRead(ev) }),
     // Only a host with thin notices sends this one (the app's daemon half never does: it sends the four above).

@@ -11,6 +11,7 @@ import { createMenus } from './renderer/menus.ts'
 import { createNotifier } from './renderer/notify.ts'
 import { createStatus } from './renderer/status.ts'
 import { failedDialog, refusalWords } from './renderer/texts.ts'
+import { BROADCAST_TEXT, channelLabel } from './renderer/broadcast-rules.ts'
 
 import { channelPaneId, CMD } from './manifest.ts'
 
@@ -87,16 +88,19 @@ export function activate(ui: TetherUi): Disposable[] {
         const unread = marks.of(c.id).unread
         const owner = c.owner.kind === 'user' ? 'você' : c.owner.name
         return {
-          id: c.id, name: `#${c.name}`, icon: 'chats-circle', section: { label: 'Canais', icon: 'chats-circle' },
-          hint: unread ? `${unread} ${unread === 1 ? 'mensagem nova' : 'mensagens novas'}` : `dono: ${owner} · ${c.members} ${c.members === 1 ? 'membro' : 'membros'}`,
-          ...(unread ? { badge: String(unread) } : {}), keywords: ['canal', 'channel', 'sala', c.name, c.title].filter(Boolean),
-          button: { verb: 'open' as const, name: `#${c.name}` },
+          id: c.id, name: channelLabel(c), icon: 'chats-circle', section: { label: 'Canais', icon: 'chats-circle' },
+          ...(c.kind === 'broadcast' ? { tag: BROADCAST_TEXT.seal } : {}),
+          hint: unread ? `${unread} ${unread === 1 ? 'mensagem nova' : 'mensagens novas'}` : c.kind === 'broadcast' ? `dono: ${owner} · sem membros fixos` : `dono: ${owner} · ${c.members} ${c.members === 1 ? 'membro' : 'membros'}`,
+          ...(unread ? { badge: String(unread) } : {}), keywords: ['canal', 'channel', 'sala', c.name, c.title, ...(c.kind === 'broadcast' ? ['broadcast'] : [])].filter(Boolean),
+          button: { verb: 'open' as const, name: channelLabel(c) },
         }
       }),
       { id: 'new', name: 'Criar canal…', hint: 'uma sala nova; você escolhe o dono e os membros', icon: 'plus', section: { label: 'Novo', icon: 'plus' }, primary: true, keywords: ['canal', 'channel', 'criar', 'novo', 'sala'], button: { verb: 'create', name: 'canal…' } },
+      { id: 'new-broadcast', name: 'Criar broadcast…', hint: 'um dono fala; cada mensagem escolhe quem atinge', icon: 'plus', section: { label: 'Novo', icon: 'plus' }, keywords: ['broadcast', 'criar', 'novo', 'todos', 'aviso'], button: { verb: 'create', name: 'broadcast…' } },
     ],
     open: async id => {
       if (id === 'new') { await ui.commands.run(CMD.create); return { done: true } }
+      if (id === 'new-broadcast') { await ui.commands.run(CMD.createBroadcast); return { done: true } }
       const c = directory.list().find(x => x.id === id)
       if (!c) return { error: 'Esse canal não existe mais.' }
       // A channel has one tab: an open one is brought forward.

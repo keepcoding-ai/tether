@@ -7,6 +7,7 @@ import type { ChannelSummary, MemberInfo, MembersPageAnswer } from '../daemon/re
 import type { MemberFacts } from '../daemon/members-page.ts'
 import { affects, doneText, failureText, OWNER_BLOCKS_REMOVE, removeBatchDialog, undoPlan, type BatchAct, type BatchFailure } from './batch-rules.ts'
 import { memberSurface } from './member-menu.ts'
+import { BROADCAST_NAME_PICK, broadcastCreateRow } from './broadcast-rules.ts'
 import { agentBoxItem, agentsPage, boxTags, chipsOf, MEMBERS_PACK, membersArgs, membersDesks, noDeskRow, type BoxAgent } from './members-box.ts'
 import { CHANNEL_PANE_PREFIX, CMD, channelIdOfPane } from '../manifest.ts'
 import { paneStateOf, type PaneStateFacts } from '../../../app/shared/pane-state.ts'
@@ -110,8 +111,8 @@ export interface Refused { code: string; reason?: string }
 const refusedOf = (e: unknown): Refused => ({ code: codeOf(e), ...(e instanceof Error ? { reason: e.message } : {}) })
 
 /** The one place a channel is created from the app: the commands and the feed both ask here. */
-export async function createChannel(ui: TetherUi, name: string, title?: string): Promise<{ channel: ChannelSummary } | Refused> {
-  try { return await ui.daemon.request<{ channel: ChannelSummary }>('create', { name, ...(title !== undefined ? { title } : {}) }) } catch (e) { return refusedOf(e) }
+export async function createChannel(ui: TetherUi, name: string, title?: string, kind?: 'broadcast'): Promise<{ channel: ChannelSummary } | Refused> {
+  try { return await ui.daemon.request<{ channel: ChannelSummary }>('create', { name, ...(title !== undefined ? { title } : {}), ...(kind ? { kind } : {}) }) } catch (e) { return refusedOf(e) }
 }
 
 /** The one place an agent is joined to a channel from the app. */
@@ -190,6 +191,15 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     const r = await createChannel(ui, name, arg.title)
     if ('channel' in r) { await dir.refresh().catch(() => {}); deps.open(r.channel.id, r.channel.name) }
     else await ui.dialogs.ask(failedDialog('Criar canal', r.code, r.reason)).catch(() => undefined)
+  }
+
+  /** "Criar broadcast…": the name with the `!` and the room's rules under the field; then the room opens. */
+  const createBroadcast = async (arg: ChannelArg): Promise<void> => {
+    const name = arg.name ?? await ui.pick.list<string>({ title: BROADCAST_NAME_PICK.title, placeholder: BROADCAST_NAME_PICK.placeholder, emptyText: BROADCAST_NAME_PICK.empty, items: [], create: broadcastCreateRow })
+    if (name === undefined) return
+    const r = await createChannel(ui, name, arg.title, 'broadcast')
+    if ('channel' in r) { await dir.refresh().catch(() => {}); deps.open(r.channel.id, r.channel.name) }
+    else await ui.dialogs.ask(failedDialog('Criar broadcast', r.code, r.reason)).catch(() => undefined)
   }
 
   // ---------- the gestures on an agent: channel, then agent ----------
@@ -512,7 +522,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
   }
 
   const handlers: Array<[string, (arg: ChannelArg) => Promise<void>]> = [
-    [CMD.open, open], [CMD.create, create],
+    [CMD.open, open], [CMD.create, create], [CMD.createBroadcast, createBroadcast],
     [CMD.join, a => gesture('join', a)], [CMD.remove, a => gesture('remove', a)],
     [CMD.mute, a => gesture('mute', a)], [CMD.unmute, a => gesture('unmute', a)],
     [CMD.deafen, a => gesture('deafen', a)], [CMD.undeafen, a => gesture('undeafen', a)], [CMD.members, members],

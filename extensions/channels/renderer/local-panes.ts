@@ -3,16 +3,20 @@
 // hooks. The view itself (channel-pane.ts) knows only the `ChannelHost`.
 import { delayMsOf, SEND_DELAY_DEFAULT, SEND_DELAY_KEY } from './send-delay.ts'
 import type { AddPanelOptions, IContentRenderer } from 'dockview-core'
-import type { ContextMenuEntry, ContextMenuRow, Disposable, PaneTabSpec, TetherUi } from '../../../app/renderer/ext-api.ts'
+import type { ContextMenuEntry, ContextMenuRow, Disposable, PaneTabSpec, PickItem, TetherUi } from '../../../app/renderer/ext-api.ts'
+import { hueOf } from '../../../app/renderer/agent-hue.ts'
+import { paneStateOf, type PaneState } from '../../../app/shared/pane-state.ts'
+import type { TargetState } from '../rules.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import type { ChannelsIpc } from '../ipc.ts'
 import { CHANNEL_COMPONENT, CHANNEL_PANE_PREFIX, CHANNEL_TAB, channelIdOfPane, channelPaneId, manifest } from '../manifest.ts'
 import { POLL_COMMAND_ID, REACT_COMMAND, createChannelViews, type ChannelView, type PaneSnapshot } from './channel-pane.ts'
 import { channelTabMarks } from './channel-tab-rules.ts'
+import { BROADCAST_TEXT, channelLabel, packTagId, sealKey, STATE_WORDS, targetPage, targetTags, WAVES, type BroadcastAgent, type Seal } from './broadcast-rules.ts'
 import { channelEmbeds, type EmbeddedChannel, type EmbedOptions, type OutsideQuote } from './embed.ts'
 import { createBusyBoard } from './busy-board.ts'
 import { createActionBar } from '../../../app/renderer/action-bar.ts'
-import type { ChannelHost } from './host.ts'
+import type { ChannelHost, ChannelHostBroadcast } from './host.ts'
 import type { Marks } from './marks.ts'
 import { readNotifyLevel, writeNotifyLevel } from './notify-rules.ts'
 import { FIVE } from './reactions.ts'
@@ -47,11 +51,62 @@ export interface ChannelPanes {
 
 const windowStorage = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
 
+/** The broadcast's part of the host: the tree read once per call, the core's rich box and list. */
+function broadcastHost(ui: TetherUi): ChannelHostBroadcast {
+  const agents = (): BroadcastAgent[] => {
+    const at = new Map<string, { desk: { id: string; name: string }; state: TargetState | undefined }>()
+    for (const d of ui.desks.tree().desks) {
+      for (const p of d.panes) {
+        const v = paneStateOf({ attention: p.attention, busy: p.busy, asleep: p.asleep, suspended: p.suspended, exited: p.exited, deskAsleep: d.asleep })
+        at.set(p.id, { desk: { id: d.id, name: d.name }, state: v.mark === 'ended' ? undefined : v.state === 'asleep' ? 'asleep' : v.state === 'suspended' ? 'suspended' : 'live' })
+      }
+    }
+    return ui.agents.list().map((a): BroadcastAgent => {
+      const f = at.get(a.slotId)
+      const state = f ? f.state : a.alive ? 'live' : undefined
+      return { id: a.slotId, name: a.name, kind: a.kind, ...(f ? { desk: f.desk } : {}), ...(state ? { state } : {}) }
+    })
+  }
+  const PANE_OF: Record<TargetState, PaneState> = { live: 'idle', suspended: 'suspended', asleep: 'asleep' }
+  const itemOf = (a: BroadcastAgent): PickItem<string> => {
+    const emblem = ui.panes.personEmblem(a.id)
+    return {
+      value: a.id, label: `${a.name} · ${a.kind}`, engine: a.kind, letter: a.name.charAt(0).toUpperCase() || '?', hue: hueOf(a.id),
+      detail: a.desk ? BROADCAST_TEXT.desk(a.desk.name) : BROADCAST_TEXT.noDesk, ...(a.state ? { state: PANE_OF[a.state] } : {}), ...(emblem ? { emblem } : {}),
+    }
+  }
+  return {
+    agents,
+    pickTarget: o => {
+      const byId = new Map(o.agents.map(a => [a.id, a] as const))
+      return ui.pick.many<string>({
+        title: o.title, placeholder: BROADCAST_TEXT.boxPlaceholder, emptyText: BROADCAST_TEXT.boxEmpty, items: [],
+        confirmLabel: BROADCAST_TEXT.boxUse, confirmHint: BROADCAST_TEXT.boxUseHint,
+        tags: targetTags(o.agents, o.packs), ...(o.packOn !== undefined ? { tagsOn: [packTagId(o.packOn)] } : {}),
+        marked: o.marked.flatMap(id => { const a = byId.get(id); return a ? [itemOf(a)] : [] }),
+        page: q => { const r = targetPage(o.agents, o.packs, q); return Promise.resolve({ items: r.items.map(itemOf), ...(r.next !== undefined ? { next: r.next } : {}) }) },
+      })
+    },
+    pickSeal: async list => {
+      const desks = new Map<string, string>()
+      for (const a of list) if (a.desk && !desks.has(a.desk.id)) desks.set(a.desk.id, a.desk.name)
+      const seals = new Map<string, Seal>()
+      const items: PickItem<string>[] = []
+      for (const [id, name] of desks) { const s: Seal = { kind: 'desk', id, name }; seals.set(sealKey(s), s); items.push({ value: sealKey(s), label: BROADCAST_TEXT.desk(name), icon: 'squares-four', group: BROADCAST_TEXT.sealGroups.desk }) }
+      for (const st of WAVES) { const s: Seal = { kind: 'state', state: st }; seals.set(sealKey(s), s); items.push({ value: sealKey(s), label: STATE_WORDS[st], state: PANE_OF[st], group: BROADCAST_TEXT.sealGroups.state }) }
+      for (const a of list) { const s: Seal = { kind: 'name', id: a.id, name: a.name }; seals.set(sealKey(s), s); items.push({ ...itemOf(a), value: sealKey(s), group: BROADCAST_TEXT.sealGroups.agent }) }
+      const key = await ui.pick.list<string>({ title: BROADCAST_TEXT.sealPick.title, placeholder: BROADCAST_TEXT.sealPick.placeholder, emptyText: BROADCAST_TEXT.sealPick.empty, items })
+      return key === undefined ? undefined : seals.get(key)
+    },
+  }
+}
+
 /** The app as the channel's view sees it: every member is the app's own call, unchanged. */
 export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => readonly ChannelSummary[]): ChannelHost {
   // Attaching files (A1): main looks at the files and stages a pasted print; the daemon copies them on `say`.
   const filesIpc = ui.ipc<ChannelsIpc>()
   return {
+    broadcast: broadcastHost(ui),
     request: (name, args) => ui.daemon.request(name, args),
     retrier: again => ui.daemon.retrier(again),
     onEvent: (name, listener) => ui.daemon.onEvent(name, listener),
@@ -126,8 +181,13 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
     close: { label: 'Fechar painel', run: id => { ui.panes.close(id) } },
   }
 
+  // The tab says `!nome` for a broadcast and `#nome` for the rest (the directory knows the kind; one lookup per opening).
+  const titleOf = (channelId: string, name?: string): string => {
+    const c = channelList().find(x => x.id === channelId)
+    return c ? channelLabel(c) : `#${name ?? channelId}`
+  }
   const paneOptions = (channelId: string, name?: string) =>
-    ({ id: channelPaneId(channelId), component: CHANNEL_COMPONENT, tabComponent: CHANNEL_TAB, title: `#${name ?? channelId}`, params: { channelId } })
+    ({ id: channelPaneId(channelId), component: CHANNEL_COMPONENT, tabComponent: CHANNEL_TAB, title: titleOf(channelId, name), params: { channelId } })
   const open = (channelId: string, name?: string): void => {
     const id = channelPaneId(channelId)
     if (ui.panes.find(id)) { ui.panes.reveal(id); return }
@@ -198,7 +258,7 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
   ui.test.expose('loadOlder', (channelId: string): Promise<void> => paneOf(channelId)?.olderNow() ?? Promise.resolve())
 
   /** The quick view's view of a channel: built for the card (no tab), or the one the card already shows. */
-  const peekView = (c: ChannelSummary): boolean => ui.panes.peekNew(type.id, { id: channelPaneId(c.id), title: `#${c.name}`, params: { channelId: c.id } }) !== undefined
+  const peekView = (c: ChannelSummary): boolean => ui.panes.peekNew(type.id, { id: channelPaneId(c.id), title: channelLabel(c), params: { channelId: c.id } }) !== undefined
   return { disposables, open, optionsOf: paneOptions, openOn, openAtDesk, snapshot: channelId => paneOf(channelId)?.snapshot(), mountEmbed: views.mountEmbed, openSpeech: views.openSpeech, openWithQuote: views.openWithQuote,
     peekSpeech: (channel, seq) => views.peekSpeech(channel, seq, peekView),
     peek: (channel, quote) => views.peek(channel, quote, id => ui.panes.find(channelPaneId(id)) !== undefined, peekView),

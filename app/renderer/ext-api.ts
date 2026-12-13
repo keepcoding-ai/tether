@@ -730,6 +730,11 @@ export interface PickManySpec<T> extends PickSpec<T> {
    * counted on the button nor answered; unmarking one changes nothing. Absent: every row starts unmarked.
    */
   held?: readonly T[]
+  /**
+   * Rows that start marked and ARE answered (a target to adjust): unmarking one leaves it out. They need not be in the first page:
+   * the box knows their items from here. Absent: none.
+   */
+  marked?: readonly PickItem<T>[]
 }
 
 export interface TetherUi {

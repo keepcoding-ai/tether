@@ -116,14 +116,15 @@ export class Picker {
     const confirmBtn = d.querySelector<HTMLButtonElement>('.pk-confirm')!
     const many = ctx.many
     // `pick.many`: the marks live here, by the item's value; a filter, a chip or a new page hides rows but never drops a mark.
-    let marks: ReadonlySet<unknown> = new Set(many?.held ?? [])
+    const premarked = many ? ((spec as PickManySpec<T>).marked ?? []) : []
+    let marks: ReadonlySet<unknown> = new Set([...(many?.held ?? []), ...premarked.map(i => i.value)])
     const held: ReadonlySet<unknown> = many?.held ?? new Set()
     const ac = new AbortController()
     const { signal } = ac
     return new Promise(resolve => {
       let items: readonly PickItem<T>[] = []
       // Every item seen in this ask, by value: a paged list forgets the rows of an older text, a mark keeps its item here.
-      const known = new Map<unknown, PickItem<T>>()
+      const known = new Map<unknown, PickItem<T>>(premarked.map(i => [i.value, i] as const))
       // `rows` are the visible items; `lines` are what the selection walks: the same items, plus the headings that fold.
       // `shown` is the list as drawn (lines, plain headings, the rule) and `at[line]` the place of each line in it. `els` holds
       // the drawn element of each line by its index: every line, or in a virtual list only those in the window.
@@ -173,7 +174,7 @@ export class Picker {
       d.querySelector('.pk-hint')!.textContent = many ? manyFooter(many) : ''
       const confirm = (): void => {
         if (!many) return
-        const ordered = orderedItems(spec.featured, page ? [...known.values()] : items)
+        const ordered = orderedItems(spec.featured, page ? [...known.values()] : [...items, ...premarked.filter(i => !items.some(x => x.value === i.value))])
         const chosen = manyChosen(ordered, marks, rows[selected]?.item, held)
         if (chosen.length > 0) settle({ kind: 'many', items: chosen, query: input.value })
       }

@@ -56,7 +56,8 @@ export const filledOptions = (options: readonly string[]): string[] => options.m
 const foldText = (s: string): string => oneLine(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 
 /** Every limit, before asking. No errors: the poll may be asked (`args`). */
-export function validateDraft(d: PollDraft): { errors: PollErrors; args?: PollArgs } {
+/** `targeted`: a broadcast's poll, whose voters are the message's target (the seals), not the ones ticked: no `to`, no "called" check. */
+export function validateDraft(d: PollDraft, targeted = false): { errors: PollErrors; args?: PollArgs } {
   const errors: PollErrors = {}
   const question = oneLine(d.question)
   if (question === '') errors.question = 'Escreva a pergunta.'
@@ -68,12 +69,12 @@ export function validateDraft(d: PollDraft): { errors: PollErrors; args?: PollAr
     else if (options.some(o => o.length > POLL_OPTION_MAX)) errors.options = `Cada opção tem até ${POLL_OPTION_MAX} caracteres.`
     else if (new Set(options.map(foldText)).size !== options.length) errors.options = 'Há opções repetidas.'
   }
-  if (d.called.length === 0 && !d.includeYou) errors.called = 'Chame ao menos um voto: marque um agente ou "incluir você".'
+  if (!targeted && d.called.length === 0 && !d.includeYou) errors.called = 'Chame ao menos um voto: marque um agente ou "incluir você".'
   const ms = deadlineMs(d)
   if (ms === undefined) errors.deadline = 'O prazo vai de 1 min a 24 h (ex.: 15, 90m, 2h).'
   if (Object.keys(errors).length > 0 || ms === undefined) return { errors }
   const to = [...d.called, ...(d.includeYou ? [USER] : [])]
-  return { errors, args: { question, ...(d.kind === 'choice' ? { options } : {}), to, timeoutMs: ms } }
+  return { errors, args: { question, ...(d.kind === 'choice' ? { options } : {}), ...(targeted ? {} : { to }), timeoutMs: ms } }
 }
 
 /** What the box's text asks: `/enquete` alone (or with a question after it) opens the form; any other text is a speech. */
