@@ -2615,6 +2615,12 @@ export function createChannelViews(host: ChannelHost) {
     /** The view draws a members' column: in a host that holds it, or from afar (where the app's members box is not); the app's pane does not. */
     private columned(): boolean { return this.membersHost !== undefined || !tabs }
 
+    /** Whether the person sees the "Membros" button: in the bar (the app's pane has none), not hidden and not holding its place. */
+    private membersBtnShown(): boolean {
+      const b = this.membersBtn
+      return b !== undefined && this.bar.contains(b) && !b.hidden && !b.classList.contains('ch-held')
+    }
+
     /** Nobody is in the channel, open or closed: the column and the "Membros" button have nothing to say. */
     private nobodyListed(): boolean { return this.answer !== undefined && this.answer.members.length === 0 }
 
@@ -4767,7 +4773,7 @@ export function createChannelViews(host: ChannelHost) {
     private ariaSnapshot(): PaneSnapshot['aria'] {
       const at = (e: Element | null | undefined, n: string): string => e?.getAttribute(n) ?? ''
       const region = (e: HTMLElement): string =>
-        this.bar.contains(e) ? 'toolbar' : this.fold.contains(e) ? 'strip' : this.side.contains(e) ? 'members'
+        this.bar.contains(e) ? 'toolbar' : this.titleBox.contains(e) ? 'header' : this.fold.contains(e) ? 'strip' : this.side.contains(e) ? 'members'
           : this.msgs.contains(e) ? 'log' : this.newBar.contains(e) ? 'newbar' : this.composerSlot.contains(e) ? 'composer' : 'other'
       const stops = [...this.element.querySelectorAll<HTMLElement>('button, select, textarea, input, [tabindex="0"]')]
         .filter(e => !(e as HTMLButtonElement).disabled && e.tabIndex >= 0 && e.getClientRects().length > 0)
@@ -4775,7 +4781,7 @@ export function createChannelViews(host: ChannelHost) {
       const list = this.side.querySelector('[role="list"]')
       return {
         toolbar: { role: at(this.bar, 'role'), label: at(this.bar, 'aria-label') },
-        membersBtn: { pressed: at(this.membersBtn, 'aria-pressed'), controls: at(this.membersBtn, 'aria-controls'), hidden: this.membersBtn?.hidden ?? true },
+        membersBtn: { pressed: at(this.membersBtn, 'aria-pressed'), controls: at(this.membersBtn, 'aria-controls'), hidden: !this.membersBtnShown() },
         fold: { expanded: at(this.fold, 'aria-expanded'), label: at(this.fold, 'aria-label'), controls: at(this.fold, 'aria-controls') },
         list: {
           role: at(list, 'role'), label: at(list, 'aria-label'),
@@ -4824,7 +4830,7 @@ export function createChannelViews(host: ChannelHost) {
         bar: this.newBar.hidden ? '' : (this.newBar.textContent ?? ''), barMe: this.newBar.classList.contains('me'), toMe: marks.of(this.channelId).toMe, asks: marks.asksOf(this.channelId).length,
         actions: this.barState(),
         empty: this.noMembers(),
-        column: { shown: !this.side.hidden, button: this.membersBtn !== undefined && !this.membersBtn.hidden },
+        column: { shown: !this.side.hidden, button: this.membersBtnShown() },
         fold: this.answer
           ? { count: this.answer.members.length, muted: this.answer.members.filter(x => x.muted).length, open: this.isNarrow() && this.sideShown() }
           : { count: 0, muted: 0, open: false },

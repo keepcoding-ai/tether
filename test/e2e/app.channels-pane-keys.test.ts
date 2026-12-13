@@ -221,7 +221,8 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     assert.equal(v1.aria.membersBtn.hidden, true, 'no "Membros" button in the bar')
     assert.equal(v1.composer?.label, 'Mensagem para o canal')
     assert.equal(v1.composer?.note, '')
-    assert.deepEqual(v1.aria.tabs, ['toolbar', 'log', 'composer'], 'the DOM order is the Tab order')
+    // The header's count (it opens the members' box) and the owner's name are stops before the bar.
+    assert.deepEqual(v1.aria.tabs, ['header', 'toolbar', 'log', 'composer'], 'the DOM order is the Tab order')
     // The same, walked with the real Tab from the accent to the box.
     const walked: string[] = []
     for (let i = 0; i < 40; i++) {
