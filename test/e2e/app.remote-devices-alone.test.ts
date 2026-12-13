@@ -115,7 +115,7 @@ test('remote devices without the Regency: the icon opens "Aparelhos", own relay 
     await page.evaluate(() => window.__tether.runCommand('remote.devices.show'))
     await until('one screen, shown again', async () => (await screens()).length === 1 && await page.locator('.rr-screen .rr-dev').isVisible())
   } finally {
-    if (app) await killElectron(app)
+    if (app) await killElectron(app, root)
     await cli.close?.()
     await daemon.close()
     extHost.dispose?.()
