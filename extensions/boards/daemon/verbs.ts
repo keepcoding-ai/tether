@@ -48,7 +48,7 @@ const boardOf = (c: ops.BoardsCtx, ref: string | undefined): BoardRecord => ops.
 
 const head = (c: ops.BoardsCtx, b: BoardRecord): string => `quadro ${b.id} ${JSON.stringify(b.name)} · ${b.view}${b.pinDesk ? ` · fixado na mesa ${b.pinDesk}` : ''} · rev ${b.rev}`
 const dataOf = (c: ops.BoardsCtx, b: BoardRecord): Record<string, unknown> => ({
-  board: b.id, name: b.name, view: b.view, filter: b.filter, filterText: filterLine(c, b), group: b.grp ?? 'none', ...b.pinDesk ? { desk: b.pinDesk } : {}, rev: b.rev, url: linkOf(b.id),
+  board: b.id, name: b.name, view: b.view, filter: b.filter, filterText: filterLine(c, b), group: b.grp ?? 'none', narrow: b.kn ?? 'horizontal', ...b.pinDesk ? { desk: b.pinDesk } : {}, rev: b.rev, url: linkOf(b.id),
 })
 
 const verb = <N extends VerbArgsName>(def: BoardVerbDef<N>): BoardVerbDef => def as unknown as BoardVerbDef
@@ -110,14 +110,14 @@ export const BOARD_VERBS: readonly BoardVerbDef[] = [
   }),
   verb({
     name: 'set',
-    description: 'Change a board: name, view, filter, grouping of the list, desk pin. What you leave out stays. A `filter` replaces the whole filter (read the board first to change one condition). Sorting the columns is the screen\'s, not a field.',
-    help: 'Muda um quadro: <quadro> (--name, --view, --filter JSON, --group none|agent|tag|tidy, --desk <mesa> ou "" para soltar).',
-    docs: { board: REF, name: 'The new name.', view: 'kanban, list or panel.', filter: `The new filter, whole. ${FILTER}`, group: 'How the list groups its rows: none, agent, tag or tidy.', desk: `${DESK} "" takes the pin away.` },
+    description: 'Change a board: name, view, filter, grouping of the list, how a narrow kanban shows its columns, desk pin. What you leave out stays. A `filter` replaces the whole filter (read the board first to change one condition). Sorting the columns is the screen\'s, not a field.',
+    help: 'Muda um quadro: <quadro> (--name, --view, --filter JSON, --group none|agent|tag|tidy, --narrow tabs|vertical|horizontal, --desk <mesa> ou "" para soltar).',
+    docs: { board: REF, name: 'The new name.', view: 'kanban, list or panel.', filter: `The new filter, whole. ${FILTER}`, group: 'How the list groups its rows: none, agent, tag or tidy.', narrow: 'How a kanban too narrow for all its columns shows them: horizontal (sanfona horizontal, the default: closed columns as thin rails), vertical (sanfona vertical: one open column between bars) or tabs (guias).', desk: `${DESK} "" takes the pin away.` },
     positional: ['board'],
     async run(c, a) {
       const id = boardIdOf(c, a.board)
       const before = c.store.get(id)
-      const raw = { id, ...a.name !== undefined ? { name: a.name } : {}, ...a.view ? { view: a.view } : {}, ...a.filter ? { filter: a.filter } : {}, ...a.group ? { grp: a.group } : {}, ...a.desk !== undefined ? { pinDesk: a.desk === '' ? null : a.desk } : {} }
+      const raw = { id, ...a.name !== undefined ? { name: a.name } : {}, ...a.view ? { view: a.view } : {}, ...a.filter ? { filter: a.filter } : {}, ...a.group ? { grp: a.group } : {}, ...a.narrow ? { kn: a.narrow } : {}, ...a.desk !== undefined ? { pinDesk: a.desk === '' ? null : a.desk } : {} }
       const b = await ops.setBoard(c, raw)
       const changed = b.rev !== before?.rev
       const lines = [`${changed ? 'Mudei o' : 'Nada mudou no'} ${head(c, b)}.${changed ? ` Mostra: ${filterLine(c, b)}.` : ' Já estava assim.'}`]

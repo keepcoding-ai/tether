@@ -32,6 +32,7 @@ boards_set {"board": "b_ab12cd3", "name": "Em andamento", "view": "list", "group
 - `filter` diz quais issues entram, todas as condições juntas: `me` (`any`, `q`, `d`: o que espera a pessoa), `agent` (`{role, not, v: [ids de agente]}`), `tags` (`{how, v}`), `mom` (os momentos: `planning`, `doing`, `presenting`, `closed`), `date`, `text`, `dir` (pastas), `desk` (mesas: `"here"` é a mesa do lugar onde o quadro está aberto, `"none"` são as issues sem mesa, ou ids de mesa). Sem filtro, o quadro novo mostra as issues em aberto.
 - Em `boards_set`, o `filter` troca o filtro inteiro: leia o quadro antes para mudar só uma condição. O que você não disser fica como está.
 - `view` é `kanban` (o padrão), `list` ou `panel`; `group` agrupa a lista (`none`, `agent`, `tag`, `tidy`).
+- `narrow` diz como um kanban estreito mostra as colunas: `horizontal` (o padrão, trilhos finos), `vertical` (sanfona, uma coluna aberta) ou `tabs` (guias).
 - A ordem das colunas é da tela: a pessoa ordena ali, e não há argumento para isso.
 - `desk` fixa o quadro numa mesa (o id da mesa); `desk: ""` solta. Sem fixar, o quadro segue a mesa do lugar onde está aberto: um quadro aberto na prancheta de mesa já mostra o que é daquela mesa.
 - Filtrar por mesa funciona: a issue carrega a mesa dela. `desk: ["here"]` mostra as issues da mesa do lugar do quadro (a mesa fixada, senão a da prancheta ou da guia, senão a mesa ativa) e troca sozinho quando a mesa troca; fixar o quadro numa mesa o prende a ela.
