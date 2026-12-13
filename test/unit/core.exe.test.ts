@@ -102,8 +102,13 @@ describe('ensureRenamedNode refresh and failure paths (a fake source: a copy of 
   // and in both the running process goes on and the target is a sane executable afterwards.
   test('target in use (running): the running process is never disturbed; replaced now or kept with a log line', async () => {
     const target = exePath(home, 'tether-soul')
-    running = spawn(target, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true })
-    await sleep(500)
+    // The copy says it is up (its first line) instead of the test guessing how long a start takes under load.
+    running = spawn(target, ['-e', "console.log('up'); setTimeout(() => {}, 60000)"], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+    await new Promise<void>((res, rej) => {
+      running!.stdout!.once('data', () => res())
+      running!.once('error', rej)
+      running!.once('exit', () => rej(new Error('the copy exited before it said it was up')))
+    })
     assert.equal(running.exitCode, null, 'the copy is running')
     const t = new Date(Date.now() - 120_000)
     utimesSync(source, t, t)
@@ -127,8 +132,12 @@ describe('ensureRenamedNode refresh and failure paths (a fake source: a copy of 
 
     running.kill()
     await new Promise((res) => running!.once('exit', res))
-    await sleep(300)
-    const after = ensureRenamedNode(home, 'tether-soul', source)
+    // The OS may take a moment to release the image after the exit: retry until the replace goes through, with a generous deadline.
+    let after = ensureRenamedNode(home, 'tether-soul', source)
+    for (const deadline = Date.now() + 60_000; after.state === 'stale' && Date.now() < deadline;) {
+      await sleep(200)
+      after = ensureRenamedNode(home, 'tether-soul', source)
+    }
     assert.ok(after.state === 'fresh' || after.state === 'current', `sane after exit: ${JSON.stringify(after)}`)
     assert.ok(!inspectRenamedNode(home, 'tether-soul').outdated)
   })

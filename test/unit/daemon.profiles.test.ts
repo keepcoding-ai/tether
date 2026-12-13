@@ -17,6 +17,8 @@ let daemon: Daemon
 let cwd: string
 
 before(async () => {
+  // TETHER_<AGENT>_ARGS (the dev's own shell may pin e.g. --dangerously-skip-permissions) would make every plain slot "unsafe".
+  for (const k of Object.keys(process.env)) if (/^TETHER_[A-Z_]+_ARGS$/.test(k)) delete process.env[k]
   home = tempHome()
   cwd = join(home, 'work')
   mkdirSync(cwd)
@@ -42,7 +44,7 @@ describe('profiles over the protocol', () => {
     const c = await Recorder.connect(daemon.pipe)
     const { profiles, problem } = await c.client.request({ t: 'profiles-list' })
     assert.equal(problem, undefined)
-    assert.deepEqual(profiles!.filter((p) => p.agent !== 'shell').map((p) => p.id), ['claude', 'claude-dev', 'soul', 'hands', 'codex', 'codex-dev'])
+    assert.deepEqual(profiles!.filter((p) => p.agent !== 'shell').map((p) => p.id), ['claude', 'claude-dev', 'soul', 'hands', 'codex', 'codex-dev', 'codewhale', 'codewhale-dev', 'hermes', 'hermes-dev'])
     assert.deepEqual(JSON.parse(readFileSync(profilesPath(home), 'utf8')).profiles, profiles)
     c.close()
   })

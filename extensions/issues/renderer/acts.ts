@@ -6,7 +6,7 @@
 // What it keeps, and where:
 //  - the drafts live in their fields (an input or a textarea built when the person opens it) and the fields live HERE, by item, not in
 //    the rows: a row redone, a folded group, another item changing or the tab hidden leave the text alone;
-//  - while a field has text it counts in `hasDraft()` (the pane's `settle` refuses to close it);
+//  - while a field has text it counts in `hasDraft()` (the tab's `pending` asks before it closes);
 //  - while a request runs the item is `busy`: its links and its field's button are disabled and a second gesture does nothing;
 //  - a refusal (or no connection) is a note beside the line, with cause and next step in the words; the draft stays;
 //  - the item resolved by someone else while the person wrote: the line says so and the field keeps the text.

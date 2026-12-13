@@ -63,6 +63,7 @@ export type LooseCause = 'closed' | 'lost'
 
 export type { IDisposable as Disposable } from '../shared/vscode-lifecycle.ts'
 export type { PaneType } from './pane-registry.ts'
+export type { PaneWork, PaneWorkDeclaration, Pending, PendingItem } from './pane-work.ts'
 export type { PaneTabMark, PaneTabPane, PaneTabRename, PaneTabSpec, PaneTabStatus, PaneTabView } from './pane-tab-rules.ts'
 export type { PaletteModeProvider, PaletteSearch } from './palette.ts'
 export type { ProjectFolder } from './workspace.ts'
@@ -759,7 +760,11 @@ export interface TetherUi {
     focus(id: string): void
     /** Brings a pane to the front wherever it lives (its desk comes forward, the drawer or its pad opens, its tab is activated) and focuses it. */
     reveal(id: string): void
-    /** Moves a pane to a queue desk, as the "Mover…" dialog does; false when refused (unknown pane or desk, same desk, the add failed). */
+    /**
+     * Moves a pane to a queue desk, as the "Mover…" dialog does, with no question: only when nothing it holds would be lost
+     * (nothing pending, or all of it travels with it). False when refused (unknown pane or desk, same desk, the add failed,
+     * something would be lost or is still saving).
+     */
     moveToDesk(paneId: string, deskId: string): boolean
     /**
      * The desk a pane is in: a queue desk, a system desk or the drawer's own desk. A pane of a frames pad answers with the desk
@@ -918,7 +923,8 @@ export interface TetherUi {
     closeGuide(paneId: string, opts?: { process?: 'keep' | 'stop' }): Promise<void>
     /**
      * Closes a pane with no slot (a note, a preview, a channel's tab), as an extension acting for an owner: what its tab's ×
-     * does, with no question and nothing brought forward, once `PaneType.settle` has its content safe. Resolves with
+     * does, with no question and nothing brought forward, once its content is safe (its type's `work`:
+     * what saves by itself is saved, and nothing else may be pending). Resolves with
      * 'closed', 'no-pane' (no such pane, or one with a slot) or 'unsaved' (the content could not be saved: it stays open).
      */
     closeSlotless(paneId: string): Promise<'closed' | 'no-pane' | 'unsaved'>
@@ -1005,9 +1011,10 @@ export interface TetherUi {
     /**
      * "Fechar mesa…" with the answer already given (a gesture confirmed elsewhere), so no dialog: its panes go to the
      * neighbour desk (`move`) or stop and close (`stop`). The desk in view is never closed ('in-view': closing it would switch
-     * the person's desk), nor the last one ('last-desk'). 'refused': the desk is still there after the close.
+     * the person's desk), nor the last one ('last-desk'). 'unsaved': a pane would lose what is typed in it (nothing was
+     * done, the desk stays). 'refused': the desk is still there after the close.
      */
-    close(deskId: string, opts: { panes: 'move' | 'stop' }): Promise<'closed' | 'no-desk' | 'last-desk' | 'in-view' | 'refused'>
+    close(deskId: string, opts: { panes: 'move' | 'stop' }): Promise<'closed' | 'no-desk' | 'last-desk' | 'in-view' | 'unsaved' | 'refused'>
   }
   /**
    * Making panes in a desk the person is not looking at ("+ Novo" of a manager): the same rows and the same resolution as

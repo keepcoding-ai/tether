@@ -9,6 +9,7 @@
 //   - The view asks everything of a `ChannelHost` (host.ts) and of nothing else: the app's host and its tab are
 //     local-panes.ts, the remote web client has its own.
 import type { ContextMenuEntry, ContextMenuRow } from '../../../app/renderer/ext-api.ts'
+import type { PaneWork, PendingItem } from '../../../app/renderer/pane-work.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { ChannelFrame, ChannelHost, ChannelTabApi, HostBar, HostBarOptions, HostDisposable, OfflineRetry } from './host.ts'
 import { PICK_TIP, batchActions, clickGesture, doneText, keyGesture, openTip, zoneOf, failureText, membersHeading, removeBatchDialog, selectedLabel, undoPlan, type BatchAct, type BatchFailure, type BatchMember } from './batch-rules.ts'
@@ -41,6 +42,7 @@ import { CMD, channelIdOfPane, channelPaneId } from '../manifest.ts'
 import { readHistory, rememberSent } from './own-history.ts'
 import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
 import { stillSpoke, thinkingLabel, thinkingNames } from './thinking-rules.ts'
+import { ChannelDraft, reasonChanged, WorkLog, type ReasonDraft, type TargetDraft } from './channel-work.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
 import { createDraftRegistry, draftKey, parseDraft, serializeDraft, type DraftSeat } from './draft-store.ts'
 import { createSendBoard, joinBack, progressOf, secondsLeft, SEND_DELAY_TEXT, type HeldSpeech, type PendingSpeech, type SendBoard } from './send-delay.ts'
@@ -117,6 +119,8 @@ interface PollInput {
   /** The reason's field is open: for the option voted (1-based), or 0 while she still has to pick one. */
   reasonFor?: number
   text: string
+  /** The text the field opened with. */
+  base: string
   /** The vote not answered yet. */
   pending?: number
 }
@@ -348,7 +352,7 @@ export function createChannelViews(host: ChannelHost) {
     ...(host.files.viewer ? { action: host.files.viewer.openApp } : {}),
   })
 
-  class ChannelPane {
+  class ChannelPane implements PaneWork {
     readonly element = el('div', 'ch-pane')
     channelId = ''
     private frame: ChannelFrame | undefined
@@ -460,7 +464,7 @@ export function createChannelViews(host: ChannelHost) {
     /** The sum of the reactions of each message held (apart from the timeline: a reaction is no line of the conversation). */
     private tallies: Tallies = new Map()
     /** The person's gestures the daemon has not answered yet, by message. */
-    private readonly pending = new Map<number, Map<string, 'add' | 'remove'>>()
+    private readonly reacting = new Map<number, Map<string, 'add' | 'remove'>>()
     /** `seq`s of reactions heard live above the timeline's last line: they take a number and are no hole in the conversation. */
     private readonly quiet = new Set<number>()
     private earlyReactions: Line[] = []
@@ -546,6 +550,11 @@ export function createChannelViews(host: ChannelHost) {
     private overlays: MutationObserver | undefined
     /** When the keyboard last opened a member's menu (the `contextmenu` event it may raise too is ignored for a moment). */
     private keyMenuAt = 0
+    private readonly work = new WorkLog()
+    /** The last draft given back to this view. */
+    private taken: ChannelDraft | undefined
+    /** What the channel's shared draft last put in the box (serialized: storage or another view), while the box may still hold just that. */
+    private stored: string | undefined
     private readonly composer = createComposer({
       send: (text, to, files, reply) => this.say(text, to, files, reply),
       ...(attaches ? { attach } : {}),
@@ -561,6 +570,7 @@ export function createChannelViews(host: ChannelHost) {
       pollClosed: () => { if (this.isBroadcast()) this.paintTarget() },
       channels: () => channelChoices(openChannels(), this.channelId),
       changed: () => this.draftSeat?.changed(),
+      textKept: () => this.draftSeat?.kept() === true,
       ...(board ? {
         pending: {
           // A broadcast's message carries the target of its seals when it goes: it is never held (the seals may change meanwhile).
@@ -584,6 +594,7 @@ export function createChannelViews(host: ChannelHost) {
         // The command acts on this channel; the argument is the agent (join, remove, mute, unmute). Confirmations are the commands' own.
         run: (id, arg) => { void host.run(CMD[id], { channel: this.channelId, ...(arg !== '' && id === 'rename' ? { name: arg } : arg !== '' && id !== 'close' ? { agent: arg } : {}) }) },
       },
+      work: this.work,
     })
     /** Keeps the box's draft in this window's storage (draft-store.ts); made when the channel is known. */
     private draftSeat: DraftSeat | undefined
@@ -686,9 +697,10 @@ export function createChannelViews(host: ChannelHost) {
       try { this.recents = readRecents(localStorage.getItem(RECENTS_KEY)) } catch { this.recents = [] }
       // The box's draft: what a restart left is put back, and what is typed from now on is kept (flushed when the window closes).
       this.draftSeat?.leave()
-      this.draftSeat = drafts.join(channelId, { read: () => this.composer.draft(), paint: d => this.composer.restore(d), focused: () => this.composer.element.contains(document.activeElement) })
+      this.draftSeat = drafts.join(channelId, { read: () => this.composer.draft(), paint: d => { this.composer.restore(d); this.stored = serializeDraft(this.composer.draft()) }, focused: () => this.composer.element.contains(document.activeElement) })
       const keptDraft = this.draftSeat.initial
       if (keptDraft) this.composer.restore(keptDraft)
+      this.stored = keptDraft ? serializeDraft(this.composer.draft()) : undefined
       // An outside quote this view was born for: it joins the kept text (taking the place of a speech answered), and is kept.
       if (tabs && wantedQuote?.channelId === channelId) {
         this.composer.restore({ text: keptDraft?.text ?? '', quote: wantedQuote.quote })
@@ -859,6 +871,67 @@ export function createChannelViews(host: ChannelHost) {
       this.paint()
       void this.load()
       marks.paneChanged(this.channelId)
+    }
+
+    // ---------- what would be lost with this view (pane-work.ts) ----------
+
+    pending(): PendingItem[] {
+      return [
+        ...this.work.operations(),
+        ...this.composer.pending(),
+        ...[...this.pollInput].flatMap(([seq, i]) =>
+          this.work.field(`reason:${seq}`, i.text, i.reasonFor !== undefined && reasonChanged(i) ? 'motivo do voto não enviado' : undefined)),
+      ]
+    }
+
+    /**
+     * The box holds only what the channel's shared draft gave it (draft-store.ts: the storage, or another live view), untouched:
+     * that is the channel's draft, not something typed here, so a draft given back may take its place.
+     */
+    private onlyStored(): boolean {
+      if (this.stored === undefined || this.work.operations().length > 0) return false
+      const c = this.composer.capture()
+      if (c.picked !== '' || this.targetDraft() || c.files.length > 0 || c.poll || c.edit || [...this.pollInput.values()].some(i => i.reasonFor !== undefined && reasonChanged(i))) return false
+      return serializeDraft(this.composer.draft()) === this.stored
+    }
+
+    capture(): ChannelDraft | undefined {
+      const reasons = [...this.pollInput].flatMap(([seq, { reasonFor, text, base }]): Array<[number, ReasonDraft]> =>
+        reasonFor === undefined ? [] : [[seq, { reasonFor, text, base }]])
+      const draft = new ChannelDraft(this.channelId, this.composer.capture(), reasons, this.targetDraft())
+      return draft.empty ? undefined : draft
+    }
+
+    /** A broadcast's next-message target as the person set it (seals, type, mode); undefined while it is the one a view starts with. */
+    private targetDraft(): TargetDraft | undefined {
+      if (this.bcSeals.length === 0 && this.bcKind === 'question' && this.bcMode === 'closed') return undefined
+      return { seals: [...this.bcSeals], kind: this.bcKind, mode: this.bcMode }
+    }
+
+    /**
+     * All or nothing, and at once, loaded or not: the box and the fields are the place of the draft, and the paintings only read
+     * them. What the person has here is never covered: the draft then waits with who has it.
+     */
+    restore(draft: unknown): boolean {
+      if (!(draft instanceof ChannelDraft) || this.disposed || draft.channelId !== this.channelId) return false
+      if (draft === this.taken) return true
+      if ((this.pending().length > 0 && !this.onlyStored()) || !this.composer.putBack(draft.composer)) return false
+      this.taken = draft
+      this.stored = undefined
+      this.draftSeat?.changed()
+      if (draft.target) {
+        this.bcSeals = [...draft.target.seals]
+        this.bcKind = draft.target.kind
+        this.bcMode = draft.target.mode
+        this.paintRounds()
+      }
+      // The target row shows the seals and whether the poll is the type (a poll form may have come back).
+      this.paintTarget()
+      for (const [seq, reason] of draft.reasons) {
+        Object.assign(this.inputOf(seq), reason)
+        this.paintPoll(seq)
+      }
+      return true
     }
 
     private readonly onWatch = (): void => this.checkSeen()
@@ -1639,8 +1712,20 @@ export function createChannelViews(host: ChannelHost) {
 
     private inputOf(seq: number): PollInput {
       let i = this.pollInput.get(seq)
-      if (!i) this.pollInput.set(seq, (i = { text: '' }))
+      if (!i) this.pollInput.set(seq, (i = { text: '', base: '' }))
       return i
+    }
+
+    /** Opens the reason's field, with the text it starts from (absent: shuts it). */
+    private setReason(input: PollInput, reasonFor?: number, text = ''): void {
+      if (reasonFor === undefined) delete input.reasonFor
+      else input.reasonFor = reasonFor
+      input.text = input.base = text
+    }
+
+    /** What the field has, to put back if the vote that takes it fails; none when it is shut or empty. */
+    private reasonOf({ reasonFor, text, base }: PollInput): ReasonDraft | undefined {
+      return reasonFor !== undefined && text.trim() !== '' ? { reasonFor, text, base } : undefined
     }
 
     /** The person picks an option: it votes at once; the "não ok" asks its reason (highlighted, optional); a reason typed goes with it. */
@@ -1648,10 +1733,10 @@ export function createChannelViews(host: ChannelHost) {
       const c = this.cardFor(seq)
       if (!c?.canVote) return
       const input = this.inputOf(seq)
-      const typed = input.reasonFor !== undefined ? input.text.trim() : ''
-      if (c.mineOption === n && typed === '' && !isNoOption(c.kind, n)) return
-      void this.votePoll(seq, n, typed === '' ? undefined : typed)
-      if (isNoOption(c.kind, n) && typed === '') { input.reasonFor = n; input.text = '' } else { delete input.reasonFor; input.text = '' }
+      const reason = this.reasonOf(input)
+      if (c.mineOption === n && !reason && !isNoOption(c.kind, n)) return
+      void this.votePoll(seq, n, reason)
+      this.setReason(input, isNoOption(c.kind, n) && !reason ? n : undefined)
       this.paintPoll(seq)
       if (input.reasonFor !== undefined) this.msgs.querySelector<HTMLInputElement>(`.ch-prow[data-seq="${seq}"] .ch-pr-in`)?.focus({ preventScroll: true })
     }
@@ -1661,19 +1746,22 @@ export function createChannelViews(host: ChannelHost) {
       const c = this.cardFor(seq)
       if (!c?.canVote) return
       const input = this.inputOf(seq)
-      input.reasonFor = c.mineOption ?? 0
-      input.text = c.mineReason ?? ''
+      // A reason already being written stays.
+      if (input.reasonFor === undefined || !reasonChanged(input)) this.setReason(input, c.mineOption ?? 0, c.mineReason)
       this.paintPoll(seq)
       this.msgs.querySelector<HTMLInputElement>(`.ch-prow[data-seq="${seq}"] .ch-pr-in`)?.focus({ preventScroll: true })
     }
 
-    private async votePoll(seq: number, option: number, reason?: string): Promise<void> {
+    /** Votes, with the reason taken out of its field; it goes back there when the vote fails. */
+    private async votePoll(seq: number, option: number, reason?: ReasonDraft): Promise<void> {
       if (this.inert() || this.disposed) return
       const input = this.inputOf(seq)
+      const done = this.work.begin('vote', 'voto em andamento')
       input.pending = option
       this.paintPoll(seq)
       try {
-        const r = await this.ask<{ poll: PollOpenView; result?: PollState['result']; closedAt?: string }>('vote', { poll: seq, vote: option, ...(reason !== undefined ? { reason } : {}) })
+        const r = await this.ask<{ poll: PollOpenView; result?: PollState['result']; closedAt?: string }>('vote', { poll: seq, vote: option, ...(reason ? { reason: reason.text.trim() } : {}) })
+        if (this.disposed) return
         // The answer may come before the event: the card already shows it (the event repeats it, which changes nothing).
         const held = this.pollStates.get(seq)
         if (!held?.result) this.pollStates.set(seq, r.result ? { seq, result: r.result, ...(r.closedAt ? { closedAt: r.closedAt } : {}) } : { seq, open: r.poll })
@@ -1681,8 +1769,12 @@ export function createChannelViews(host: ChannelHost) {
         const text = c?.options.find(o => o.n === option)?.text
         if (text !== undefined) this.announce(`Você votou em ${text}.`)
       } catch (e) {
+        if (this.disposed) return
+        // Another one typed meanwhile joins it: neither is lost.
+        if (reason) Object.assign(input, reason, input.reasonFor !== undefined && reasonChanged(input) ? { text: `${reason.text} ${input.text}` } : {})
         this.toast(pollRefusalText((e as { code?: string }).code))
       } finally {
+        done()
         delete input.pending
         if (!this.disposed) { this.paintPoll(seq); this.syncPollTimer() }
       }
@@ -1694,16 +1786,13 @@ export function createChannelViews(host: ChannelHost) {
       const input = this.inputOf(seq)
       const n = input.reasonFor || c?.mineOption
       if (!c?.canVote || n === undefined || n === 0) { this.toast('Escolha uma opção para votar com o motivo.'); return }
-      const text = input.text.trim()
-      delete input.reasonFor
-      input.text = ''
-      void this.votePoll(seq, n, text === '' ? undefined : text)
+      const reason = this.reasonOf(input)
+      this.setReason(input)
+      void this.votePoll(seq, n, reason)
     }
 
     private closeReason(seq: number): void {
-      const input = this.inputOf(seq)
-      delete input.reasonFor
-      input.text = ''
+      this.setReason(this.inputOf(seq))
       this.paintPoll(seq)
     }
 
@@ -1781,7 +1870,9 @@ export function createChannelViews(host: ChannelHost) {
       more.dataset.key = 'more'
       ph.append(clock, more)
       box.append(ph, el('p', 'q', c.question))
-      if (c.unknown) { box.append(el('div', 'ch-pmiss', 'Esta enquete fechou há muito tempo: o resultado não está mais à mão.')); return box }
+      const input = this.pollInput.get(c.seq)
+      const unsent = !c.canVote && input?.reasonFor !== undefined && reasonChanged(input) ? [this.unsentReasonEl(c, input)] : []
+      if (c.unknown) { box.append(el('div', 'ch-pmiss', 'Esta enquete fechou há muito tempo: o resultado não está mais à mão.'), ...unsent); return box }
       const list = el('div', 'ch-popts')
       list.setAttribute('role', 'group')
       list.setAttribute('aria-label', c.canVote ? 'Opções: teclas 1 a ' + c.options.length + ' votam' : 'Opções')
@@ -1813,8 +1904,8 @@ export function createChannelViews(host: ChannelHost) {
       // Open voting: who voted for what and why, in words (the faces are only the count's company; narrow hides them).
       const whys = c.options.flatMap(o => o.voters.filter(v => v.reason).map(v => ({ o, v })))
       for (const { o, v } of whys) box.append(el('div', 'ch-why', `${v.name} (${o.text}): "${v.reason}"`))
-      const input = this.pollInput.get(c.seq)
       if (c.canVote && input?.reasonFor !== undefined) box.append(this.reasonEl(c, input))
+      box.append(...unsent)
       const prog = el('div', 'ch-prog')
       const track = el('span', 'track')
       const fill = el('i', '')
@@ -1859,6 +1950,25 @@ export function createChannelViews(host: ChannelHost) {
       send.dataset.key = 'send'
       send.addEventListener('click', ev => { ev.stopPropagation(); this.sendReason(c.seq) })
       box.append(field, count, send)
+      return box
+    }
+
+    /** A reason that can no longer go (the poll or the channel closed): the person still reads it, copies it or lets it go. */
+    private unsentReasonEl(c: PollCard, input: PollInput): HTMLElement {
+      const box = el('div', 'ch-reason')
+      const field = el('input', 'ch-pr-in')
+      field.type = 'text'
+      field.readOnly = true
+      field.value = input.text
+      field.dataset.key = 'reason'
+      field.title = 'Este motivo não foi enviado'
+      field.setAttribute('aria-label', 'Motivo do voto que não foi enviado')
+      field.addEventListener('keydown', ev => ev.stopPropagation()) // the card's own keys
+      const drop = el('button', 'ch-btn', 'Descartar')
+      drop.type = 'button'
+      drop.dataset.key = 'drop'
+      drop.addEventListener('click', ev => { ev.stopPropagation(); this.closeReason(c.seq) })
+      box.append(field, el('small', '', 'não enviado'), drop)
       return box
     }
 
@@ -2691,6 +2801,7 @@ export function createChannelViews(host: ChannelHost) {
         throw new Error(RESERVE_TEXT.audienceChanged)
       }
       // She spoke: what was new is read.
+      if (this.disposed) return
       if (this.dividerAt !== undefined) { this.dividerAt = undefined; this.paintMsgs() }
       this.toEnd()
     }
@@ -3311,7 +3422,7 @@ export function createChannelViews(host: ChannelHost) {
 
     /** The pills of a message, or nothing: a speech with no reaction takes no room. A closed channel's are plain text (read only). */
     private rxEl(seq: number): HTMLElement | undefined {
-      const pills = pillsOf(this.tallies.get(seq), this.pending.get(seq))
+      const pills = pillsOf(this.tallies.get(seq), this.reacting.get(seq))
       if (pills.length === 0) return undefined
       const box = el('div', 'ch-rx')
       box.setAttribute('role', 'group')
@@ -3384,7 +3495,7 @@ export function createChannelViews(host: ChannelHost) {
       this.syncBar()
     }
 
-    private pendingOf(seq: number): Pending | undefined { return this.pending.get(seq) }
+    private pendingOf(seq: number): Pending | undefined { return this.reacting.get(seq) }
 
     /** Puts the person's reaction on a message or takes it back, whichever the pill, the bar or the menu is for. */
     private reactTo(seq: number, emoji: string): void {
@@ -3398,8 +3509,8 @@ export function createChannelViews(host: ChannelHost) {
       const key = reactionKey(emoji)
       const held = this.tallies.get(seq) ?? []
       const limit = { mine: held.filter(t => t.by.some(b => b.id === USER)).length, kinds: held.length }
-      let per = this.pending.get(seq)
-      if (!per) this.pending.set(seq, (per = new Map()))
+      let per = this.reacting.get(seq)
+      if (!per) this.reacting.set(seq, (per = new Map()))
       per.set(key, remove ? 'remove' : 'add')
       this.paintRx(seq)
       try {
@@ -3418,7 +3529,7 @@ export function createChannelViews(host: ChannelHost) {
         this.toast(refusalText((e as { code?: string }).code, limit))
       } finally {
         per.delete(key)
-        if (per.size === 0) this.pending.delete(seq)
+        if (per.size === 0) this.reacting.delete(seq)
         if (!this.disposed) this.paintRx(seq)
       }
     }
@@ -4743,6 +4854,7 @@ export function createChannelViews(host: ChannelHost) {
       members: () => view.memberList(),
       onDidChangeMembers: listener => view.onDidChangeMembers(listener),
       focus: () => view.focusView(),
+      work: view,
       dispose: () => {
         if (gone) return
         gone = true

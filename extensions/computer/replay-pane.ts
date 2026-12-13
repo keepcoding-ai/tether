@@ -65,6 +65,7 @@ export function registerReplayPane(ui: TetherUi, host: ReplayPaneHost): { dispos
     ...REPLAY_LAYOUT, hasSlot: false, icon: 'monitor',
     create: () => new ReplayPanel(host, id => { ui.panes.close(id) }, (id, p) => { if (p) panels.set(id, p); else panels.delete(id) }),
     has: id => panels.has(id),
+    work: { none: 'a player of a recorded session; the step it ends on goes back to the pad' },
     tab: {
       describe: pane => ({ title: host.title(String(pane.params.sessionId ?? pane.id.slice(REPLAY_PANE_PREFIX.length))) }),
       close: { label: 'Fechar replay', run: id => { ui.panes.close(id) } },

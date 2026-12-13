@@ -50,6 +50,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     create: () => tracked(new PerfPanel(host)),
     tab: perfTab(id => { ui.panes.close(id) }),
     has: id => panels.has(id),
+    work: { none: 'read-only measurements, asked again while it is seen' },
     contextFlags: () => ['perf.screen'],
     tabMenu,
     focus: id => panels.get(id)?.focus(),

@@ -6,7 +6,7 @@ import { createActionBar } from '../../app/renderer/action-bar.ts'
 import { openLink } from '../../app/renderer/link-open.ts'
 import { offsetOf } from './renderer/block-rules.ts'
 import { EditorSlot, type EditorFactory } from './renderer/blocks.ts'
-import type { Disposable, TetherUi } from '../../app/renderer/ext-api.ts'
+import type { Disposable, PendingItem, TetherUi } from '../../app/renderer/ext-api.ts'
 import { ISSUE_COMPONENT, ISSUE_LAYOUT, ISSUE_TAB, ISSUE_TYPE, PAD_ID, PAD_OPEN_COMMAND, WORKFLOW_COMPONENT, WORKFLOW_LAYOUT, WORKFLOW_LIST_ID, WORKFLOW_TAB, WORKFLOW_TYPE } from './manifest.ts'
 import { CLOSE_LABEL } from './renderer/tabs.ts'
 import { isListPane, LIST_TITLE, tabTitle, workflowIdOf, workflowPaneId, workflowParams } from './renderer/swf-rules.ts'
@@ -88,6 +88,11 @@ class IssuePaneShell implements IContentRenderer {
     if (this.asked.has(p.api.id)) { const item = this.asked.get(p.api.id); this.asked.delete(p.api.id); this.pane.reveal(item) }
   }
 
+  /** What closing or moving the issue would lose (pane-work.ts): an answer or a note being written in one of its fields. */
+  pending(): readonly PendingItem[] {
+    return this.pane?.hasDraft() ? [{ id: 'issue:draft', label: 'texto não enviado', movable: false }] : []
+  }
+
   dispose(): void {
     if (this.pane) {
       for (const [k, v] of this.live) if (v === this.pane) this.live.delete(k)
@@ -121,6 +126,11 @@ class WorkflowPaneShell implements IContentRenderer {
     this.live.set(p.api.id, this.pane)
     this.element.append(this.pane.element)
     this.pane.init(p)
+  }
+
+  /** What closing or moving the workflow would lose (pane-work.ts): a name or a rule being edited. */
+  pending(): readonly PendingItem[] {
+    return this.pane?.hasDraft() ? [{ id: 'workflow:draft', label: 'edição não salva', movable: false }] : []
   }
 
   dispose(): void {
@@ -428,8 +438,8 @@ export function activate(ui: TetherUi): Disposable[] {
         const wf = workflowIdOf(undefined, id)
         ui.menus.context(x, y, rows && rows.length > 0 ? rows : wf ? [{ id: 'issues.swf-copy', icon: 'link', label: 'Copiar link', run: () => { workflowHost.copyLink(wf) } }] : [])
       },
-      // A half-written text is not lost by someone else closing the tab.
-      settle: (id) => !(wlive.get(id)?.hasDraft() ?? false),
+      // A half-written name or rule is not lost by someone else closing the tab (its content's `pending`).
+      work: 'content',
     }),
     ui.links.registerKind('issue', {
       // The core places the pane (pad, the asking agent's desk, the quiet sign); this is only the way when it cannot.
@@ -455,8 +465,8 @@ export function activate(ui: TetherUi): Disposable[] {
         const rows = live.get(id)?.menuRows()
         ui.menus.context(x, y, rows && rows.length > 0 ? rows : [{ id: 'issues.copy-link', icon: 'link', label: 'Copiar link', run: () => { copy(issue, undefined) } }])
       },
-      // A half-written answer or return note is not lost by someone else closing the tab.
-      settle: (id) => !(live.get(id)?.hasDraft() ?? false),
+      // A half-written answer or return note is not lost by someone else closing the tab (its content's `pending`).
+      work: 'content',
     }),
   ]
 }

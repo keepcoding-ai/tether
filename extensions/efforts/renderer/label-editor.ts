@@ -23,15 +23,27 @@ export interface LabelEditorInput {
   remove(): Promise<string | undefined>
 }
 
+/**
+ * For who answers for what is being written. With it, the editor neither changes nor closes by a gesture while it is being
+ * sent, so a refusal finds it as it was.
+ */
+export interface LabelEditorKeep {
+  /** What had been chosen: the editor starts with it, over the same original, and the focus stays where it is. */
+  typed: LabelValues | undefined
+  /** Called at once with how to read what is chosen, while that is not the original and is not being sent. */
+  opened(read: () => LabelValues | undefined): void
+}
+
 const MAX_TEXT = 24
 
 /** Opens the editor in `host`; resolves when it closes. Esc and "Cancelar" close it; the focus goes back to `opener`. */
-export function openLabelEditor(host: HTMLElement, input: LabelEditorInput, opener: HTMLElement | undefined): Promise<void> {
+export function openLabelEditor(host: HTMLElement, input: LabelEditorInput, opener: HTMLElement | undefined, keep?: LabelEditorKeep): Promise<void> {
   return new Promise(done => {
     const editing = input.label !== undefined
-    const draft: LabelValues = {
+    const original: LabelValues = {
       text: input.label?.text ?? '', icon: input.label?.icon, fg: input.label?.fg ?? DEFAULT_FG, bg: input.label?.bg ?? DEFAULT_BG,
     }
+    const draft: LabelValues = { ...(keep?.typed ?? original) }
     const veil = el('div', 'ef-veil')
     const box = el('form', 'ef-dialog ef-led')
     box.setAttribute('role', 'dialog')
@@ -216,31 +228,42 @@ export function openLabelEditor(host: HTMLElement, input: LabelEditorInput, open
     paint()
 
     // ---- closing and saving
+    let closed = false
     const close = (): void => {
+      closed = true
       veil.remove()
       opener?.focus()
       done()
     }
-    cancel.addEventListener('click', close)
-    veil.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.stopPropagation(); close() } })
-    veil.addEventListener('pointerdown', ev => { if (ev.target === veil) close() })
+    const dismiss = (): void => { if (!keep || !busy) close() }
+    cancel.addEventListener('click', dismiss)
+    veil.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.stopPropagation(); dismiss() } })
+    veil.addEventListener('pointerdown', ev => { if (ev.target === veil) dismiss() })
+    const setBusy = (on: boolean): void => {
+      busy = on
+      for (const b of [save, del, yes, no]) b.disabled = on
+      if (!keep) return
+      text.readOnly = hexInputs.fg.readOnly = hexInputs.bg.readOnly = cancel.disabled = on
+      for (const choices of [iconGrid, swatchRows.fg, swatchRows.bg]) choices.inert = on
+    }
     const run = (act: () => Promise<string | undefined>): void => {
       if (busy) return
-      busy = true
-      for (const b of [save, del, yes, no]) b.disabled = true
+      setBusy(true)
       act().then(refusal => {
         if (refusal === undefined) { close(); return }
-        busy = false
-        for (const b of [save, del, yes, no]) b.disabled = false
+        setBusy(false)
         footer(false)
         say(refusal)
       }, (e: unknown) => {
-        busy = false
-        for (const b of [save, del, yes, no]) b.disabled = false
+        setBusy(false)
         footer(false)
         say((e as Error).message)
       })
     }
+    keep?.opened(() => {
+      const same = draft.text.trim() === original.text.trim() && draft.icon === original.icon && draft.fg === original.fg && draft.bg === original.bg
+      return closed || busy || same ? undefined : { ...draft }
+    })
     box.addEventListener('submit', ev => {
       ev.preventDefault()
       const t = draft.text.trim()
@@ -250,7 +273,7 @@ export function openLabelEditor(host: HTMLElement, input: LabelEditorInput, open
     del.addEventListener('click', () => { footer(true); yes.focus() })
     no.addEventListener('click', () => { footer(false); del.focus() })
     yes.addEventListener('click', () => { run(() => input.remove()) })
-    text.focus()
+    if (!keep?.typed) text.focus()
     text.setSelectionRange(text.value.length, text.value.length)
   })
 }

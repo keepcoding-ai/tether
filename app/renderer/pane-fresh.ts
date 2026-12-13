@@ -11,7 +11,7 @@
 // Closing the card disposes the copy; the tab going away (closed, moved, the window going) disposes it too and tells the card.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { freshCopyOf, type FreshSource } from './pane-loan-rules.ts'
-import type { ShellLoan } from './pane-shell.ts'
+import { letGoStep, type ShellLoan } from './pane-shell.ts'
 
 type Listener<T> = (event: T) => void
 interface Disposable { dispose(): void }
@@ -21,19 +21,23 @@ function emitter<T>(): { on: (l: Listener<T>) => Disposable; fire: (e: T) => voi
   const ls = new Set<Listener<T>>()
   return {
     on: l => { ls.add(l); return { dispose: () => { ls.delete(l) } } },
-    fire: e => { for (const l of [...ls]) { try { l(e) } catch (err) { console.error('pane-fresh event', err) } } },
+    fire: e => { for (const l of [...ls]) letGoStep('pane-fresh: a listener', () => { l(e) }) },
   }
 }
 
-/** The stand-in for dockview's panel api a copy outside dockview is initialised with (the members the pane types read). */
-export function standInApi(copy: { id: string; title: string; params: Record<string, unknown> }): unknown {
-  let title = copy.title
-  let params = copy.params
+/**
+ * The stand-in for dockview's panel api a content outside dockview (a copy, or the card's screen) is initialised with: the
+ * members the pane types read. `title` and `getParameters()` are the content's as it changed them; the ones given stay as
+ * they were, nothing goes to the layout, and no one is told but who listens to this api (the content itself).
+ */
+export function standInApi(pane: { id: string; title: string; params: Record<string, unknown> }) {
+  let title = pane.title
+  let params = pane.params
   const titleE = emitter<{ title: string }>()
   const paramsE = emitter<Record<string, unknown>>()
   const never = (): Disposable => ({ dispose: () => {} })
   return {
-    id: copy.id,
+    id: pane.id,
     get title() { return title },
     get isVisible() { return true },
     get isActive() { return true },
@@ -54,7 +58,12 @@ export function standInApi(copy: { id: string; title: string; params: Record<str
     onDidTitleChange: titleE.on,
     onDidParametersChange: paramsE.on,
     setTitle: (t: string) => { title = t; titleE.fire({ title: t }) },
-    updateParameters: (p: Record<string, unknown>) => { params = { ...params, ...p }; paramsE.fire(params) },
+    // As dockview joins them (DockviewPanel.update): the first level only, an undefined takes its key out, a null stays.
+    updateParameters: (p: Record<string, unknown>) => {
+      params = { ...params, ...p }
+      for (const key of Object.keys(p)) if (p[key] === undefined) delete params[key]
+      paramsE.fire(params)
+    },
     getParameters: () => params,
     setActive: () => {},
     setVisible: () => {},
@@ -71,6 +80,7 @@ export function standInApi(copy: { id: string; title: string; params: Record<str
 export interface FreshRequest {
   /** The tab's pane: its id, title and params, as the copy starts from them. */
   source: FreshSource
+  typeId: string
   /** The type's own `create()`. */
   create(): IContentRenderer
   /** Where the copy goes (the card's body holder). */
@@ -83,29 +93,42 @@ export interface FreshRequest {
 
 let copies = 0
 
-/** Builds the copy into `req.host` and returns it as a loan: `giveBack` disposes it, `focus` gives it the keyboard. */
+/**
+ * Builds the copy into `req.host` and returns it as a loan: `giveBack` disposes it, `focus` gives it the keyboard. One that
+ * fails before it is there is disposed and taken off the page here, and its error goes on to the caller.
+ */
 export function lendFresh(req: FreshRequest): ShellLoan {
   const copy = freshCopyOf(req.source, ++copies)
   const content = req.create()
-  content.init({ params: copy.params, api: standInApi(copy), title: copy.title } as unknown as GroupPanelPartInitParameters)
-  req.host.append(content.element)
-  content.onShow?.()
   let done = false
   let ro: ResizeObserver | undefined
-  if (content.layout) {
-    const fit = (): void => { if (!done) content.layout?.(req.host.clientWidth, req.host.clientHeight) }
-    ro = new ResizeObserver(fit)
-    ro.observe(req.host)
-    fit()
-  }
   let forget = (): void => {}
   const end = (): void => {
     if (done) return
     done = true
     ro?.disconnect()
-    forget()
-    try { content.dispose?.() } finally { content.element.remove() }
+    letGoStep('pane-fresh: forgetting the pane', () => { forget() })
+    letGoStep('pane-fresh: copy dispose', () => { content.dispose?.() })
+    letGoStep('pane-fresh: taking the copy off the page', () => { content.element.remove() })
   }
-  forget = req.whenGone(() => { if (done) return; end(); req.lost() })
-  return { part: content.element, fresh: true, focus: () => content.focus?.(), giveBack: end }
+  const api = standInApi(copy)
+  try {
+    content.init({ params: copy.params, api, title: copy.title } as unknown as GroupPanelPartInitParameters)
+    req.host.append(content.element)
+    content.onShow?.()
+    if (content.layout) {
+      const fit = (): void => { if (!done) content.layout?.(req.host.clientWidth, req.host.clientHeight) }
+      ro = new ResizeObserver(fit)
+      ro.observe(req.host)
+      fit()
+    }
+    forget = req.whenGone(() => { if (done) return; end(); req.lost() })
+  } catch (e) {
+    end()
+    throw e
+  }
+  return {
+    part: content.element, id: copy.id, typeId: req.typeId, get content() { return done ? undefined : content },
+    fresh: true, own: api, focus: () => content.focus?.(), giveBack: end,
+  }
 }

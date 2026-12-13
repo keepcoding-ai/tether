@@ -110,13 +110,16 @@ import { createConnectionGate } from './connection-gate.ts'
 import { remeasureTabStrips, TabStripActions } from './tab-strip.ts'
 import { HEADER_PEEK_OPTIONS, headerPeekOffered, menuPeekRun } from './peek-header-rules.ts'
 import { liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
+import { moveKeepingWork, settleForOwner } from './pane-work.ts'
+import { createGuideExits, deskUnits, frameUnit, paneUnit } from './guide-exits.ts'
+import { leaveNoticeSituation, leaveSituation } from './situations.ts'
 import { PaneTab, type PaneTabHost } from './pane-tab.ts'
 import { hasOwnRename, ownsPress, renameRoute } from './pane-tab-rules.ts'
 import { slotTabLetter, terminalTab } from './terminal-tab.ts'
 import { tabMark, tabMarkTip } from './turn-rules.ts'
 import { lendRefusal, paneLendPlan, type LendRefusal, type LoanState } from './pane-loan-rules.ts'
 import { lentNoticeElement, PaneShell, type ShellLoan } from './pane-shell.ts'
-import { lendFresh } from './pane-fresh.ts'
+import { lendFresh, standInApi } from './pane-fresh.ts'
 import { emptyLayout as emptyPaneLayout, extensionsLayout, terminalLayout, TERMINAL_COMPONENT, TERMINAL_TAB } from './core-pane-layouts.ts'
 import { activateExtensions, type ActivationResult, type ExtensionStates } from '../shared/ext-activation.ts'
 import { PRODUCT_EXTENSIONS } from '../shared/ext-product.ts'
@@ -192,7 +195,6 @@ import { associateLinksFailedSituation, associateLinksSituation, closedTabSituat
 import { askerOf, linkManner, noteUrl, parseTetherUrl, tabUrl } from '../shared/tether-url.ts'
 import { markKeyboardTab, pulseTab, tabCell } from './tab-marks.ts'
 import { closeDeskSituation, closePanelSituation, hibernateSituation, suspendSituation, folderName, moveFailedSituation, NO_PROFILE, restartFailedSituation, quitAllSituation, relaunchFailedSituation, reloadAllSituation, switchProfileFailedSituation, switchProfileSituation, switchProfileUnconfirmedSituation, unseenFailedSituation } from './situations.ts'
-import { choiceToRemember, rememberedClose } from '../shared/dialog.ts'
 import { loadTerminalFonts, TerminalThemeDialog, terminalFontsLoaded } from './terminal-theme.ts'
 import { restartDaemonSituation, trayFirstCloseSituation } from './tray-situations.ts'
 import { ALLOW_SUSPEND_LABEL, AUTO_SUSPEND_OFF, canSuspendNow, DEFAULT_SUSPEND, isBusyTurn, NO_SUSPEND_LABEL, normalizeSuspend, SUSPEND_SWEEP_MS, SuspendBook, sweepSuspend, type SuspendCandidate, type SuspendOutcome, type SuspendSettings } from './suspend.ts'
@@ -811,6 +813,8 @@ function deskHost(scope: 'desk' | FramesPad = 'desk', deskId?: () => string): De
     // the keyboard paints a neutral outline on its frame instead, never the desk colour.
     focusKind: () => scope instanceof FramesPad ? (focusedPad === scope ? 'keyboard' : 'none') : 'foco',
     paneOptions: panel => paneTypes.optionsOf(panel),
+    // A tab dragged here from another frame is the person's move: what it holds goes with it (guide-exits.ts).
+    carryPanes: (unit, moved) => { void guideExits.carry(() => [unit]).then(result => { if (result.ok) moved() }) },
     isBlankPane: id => empties.get(id)?.blank === true,
     // A panel pad never takes its own panel in (it would leave every desk).
     ...(scope instanceof FramesPad && scope.panelId !== undefined ? { refusePane: (id: string) => selfPadRefusal(id, scope) } : {}),
@@ -1308,21 +1312,48 @@ function paneCwdOf(id: string | undefined): string | undefined {
 }
 
 /**
- * Closing a panel puts the situation to the user (app/renderer/situations.ts) unless an answer was
- * remembered for it. `ask: false` is for the overlay's own "Fechar painel" card, whose consequence is
- * already written on it: nothing is running, so the panel just goes (the slot stays in "Slots fechados").
+ * The person closes a tab (its ×, "Fechar", closeGuide): guide-exits.ts asks first what the tab would lose (pane-leave.ts),
+ * then a slot's process question (app/renderer/situations.ts) unless an answer was remembered for it. `ask: false` is for
+ * the overlay's own "Fechar painel" card, whose consequence is already written on it: nothing is running, so the panel just
+ * goes (the slot stays in "Slots fechados").
  */
 async function closePanel(slotId: string, opts: { ask?: boolean } = {}): Promise<void> {
-  const panel = findPanel(slotId)
-  if (!panel) return
-  const slot = slots.get(slotId)
-  rememberClosed(slotId)
-  if (!slot) { closedByPerson.add(slotId); removeAnyPanel(panel); return }
-  closedByPerson.add(slotId) // before the daemon's answer: 'forget' may take the panel before settleClose returns
-  if (!await settleClose(slot, opts)) { closedByPerson.delete(slotId); return }
-  const still = findPanel(slotId) // `forget` makes the daemon say `removed`, which may already have taken the panel
-  if (still) removeAnyPanel(still)
+  await guideExits.close(slotId, opts)
 }
+
+/** The live content of a pane (the object its type created), whatever map holds it. */
+function paneContentOf(id: string): object | undefined {
+  return paneShells.get(id)?.content ?? panels.get(id) ?? empties.get(id) ?? extensionsPanels.get(id) ?? placeholders.get(id)
+}
+
+/**
+ * How the person's close and move reach the panes, the daemon and the dialogs (guide-exits.ts). The owner path (door/host.ts:
+ * closeGuideQuiet, closeSlotlessSettled, movePaneQuiet) does not pass here: it refuses with 'unsaved' (settleForOwner).
+ */
+const guideExits = createGuideExits({
+  find: id => findPanel(id),
+  repeated: id => allPanels().filter(p => p.id === id).length > 1,
+  content: id => paneContentOf(id),
+  work: id => liveTypeOf(paneTypes, id)?.work,
+  ownerOf: id => framePadOf(id)?.panelId,
+  slot: id => slots.get(id),
+  closing: id => closingRecord(id),
+  remove: panel => { removeAnyPanel(panel) },
+  mark: (id, closing) => { if (closing) closedByPerson.add(id); else closedByPerson.delete(id) },
+  closeSituation: closePanelSituation,
+  leaveSituation,
+  noticeSituation: leaveNoticeSituation,
+  confirmation: situation => confirmations[situation],
+  rememberConfirmation: (situation, choice) => {
+    confirmations = { ...confirmations, [situation]: choice }
+    window.tether.rememberConfirmation(situation, choice)
+  },
+  ask: spec => askDialog(spec),
+  request: body => window.tether.request(body),
+  scopeDesk: scope => scopeDesk(scope),
+  paneOptions: panel => desks.paneOptions(panel),
+  refusedNext: SELF_PAD_NEXT.gesture,
+})
 
 /**
  * Closes a pane for an extension that already asked the person: no dialog. The process is left running (`keep`) or stopped
@@ -1336,30 +1367,6 @@ async function closeGuideQuiet(slotId: string, process: 'keep' | 'stop'): Promis
   if (slots.has(slotId) && process === 'stop') await window.tether.request({ t: 'stop', slotId })
   const still = findPanel(slotId)
   if (still) removeAnyPanel(still)
-}
-
-/**
- * The close dialog's answer for a slot (or the remembered one), carried out on the daemon: 'stop' stops it, 'forget'
- * forgets it, 'detach' leaves it running. False when the person cancelled.
- */
-async function settleClose(slot: SlotState, opts: { ask?: boolean } = {}): Promise<boolean> {
-  const { slotId } = slot
-  const spec = closePanelSituation(slot)
-  // Only an answer the dialog offers to remember is honoured ('stop' only where the person ticked it); 'forget' always asks.
-  let choice: string | undefined = opts.ask === false ? 'detach' : rememberedClose(spec, confirmations[spec.situation])
-  if (!choice) {
-    const answer = await askDialog(spec)
-    choice = answer.choice
-    const remembered = choiceToRemember(spec, answer)
-    if (remembered) {
-      confirmations = { ...confirmations, [spec.situation]: remembered }
-      window.tether.rememberConfirmation(spec.situation, remembered)
-    }
-  }
-  if (choice === 'cancel') return false
-  if (choice === 'stop') await window.tether.request({ t: 'stop', slotId })
-  if (choice === 'forget') await window.tether.request({ t: 'forget', slotId })
-  return true
 }
 
 /** Main asks for a situation to be put to the user (menu items live in main; the dialog lives here). */
@@ -1733,10 +1740,12 @@ function isLiveSlot(s: SlotState): boolean {
 
 /**
  * Closing a desk. An empty desk just closes. With panes, the app's dialog asks: move them to the neighbour
- * desk (safe, default), or stop what runs and close the panes (their slots stay under "Slots fechados"). `decided`: the
- * answer already given elsewhere (a gesture from afar, confirmed on the device), so no dialog comes forward.
+ * desk (safe, default), or stop what runs and close the panes (their slots stay under "Slots fechados"); the tabs that
+ * would lose something are asked about first, as the × does, and a cancel keeps the desk. `decided`: the answer already
+ * given elsewhere (a gesture from afar, confirmed on the device), so no dialog comes forward: as for an owner, what saves by
+ * itself is saved, and a pane that would still lose something keeps the desk open ('unsaved').
  */
-async function closeDesk(id: string, decided?: 'move' | 'stop'): Promise<void> {
+async function closeDesk(id: string, decided?: 'move' | 'stop'): Promise<'unsaved' | undefined> {
   if (desks.desks.length <= 1 || desks.isSystem(id)) return
   // The desk's pads go with it: their panes are the desk's panes for this question (same dialog, same answers).
   const deskPads = [...framePads].filter(p => p.deskId === id)
@@ -1747,9 +1756,15 @@ async function closeDesk(id: string, decided?: 'move' | 'stop'): Promise<void> {
   if (panes.length > 0) {
     const neighbour = neighbourDesk(desks.desks, id)!
     const states = panes.map(p => slots.get(p.id)).filter((s): s is SlotState => s !== undefined)
+    if (decided) {
+      const safe = await Promise.all(panes.map(p => settledContent(p.id)))
+      if (safe.includes(false)) return 'unsaved'
+    }
     const answer = decided ? { choice: decided } : await askDialog(closeDeskSituation(deskName(id), states, deskName(neighbour)))
-    if (answer.choice === 'move') {
-      // Frame by frame, so the split layouts travel along; whatever is left goes pane by pane.
+    if (answer.choice === 'move' && !decided) {
+      if (!(await carryDesk(id, neighbour, deskPads))) return
+    } else if (answer.choice === 'move') {
+      // A gesture from afar (remote-acts.ts): frame by frame, so the split layouts travel along; whatever is left goes pane by pane.
       for (const frameId of [...(desks.desk(id)?.frameIds ?? [])]) desks.moveFrame(id, frameId, neighbour)
       for (const p of [...(desks.desk(id)?.panels ?? [])]) desks.movePanel(p.id, neighbour)
       // A desk pad's frames go into the neighbour's same pad (created for it if it never showed).
@@ -1760,11 +1775,31 @@ async function closeDesk(id: string, decided?: 'move' | 'stop'): Promise<void> {
         for (const p of [...pad.desk.panels]) transferPanel(pad.desk, target.desk, p.id, paneTypes.optionsOf(p))
       }
     } else if (answer.choice === 'stop') {
+      if (!decided && !(await guideExits.closeDesk(panes.map(p => p.id)))) return
       await Promise.all(states.filter(isLiveSlot).map(s => window.tether.request({ t: 'stop', slotId: s.slotId })))
     } else return
   }
   desks.remove(id)
   refreshSessions()
+}
+
+/**
+ * The person closes a desk and its work goes to the neighbour, through guide-exits.ts: frame by frame (the split layouts
+ * travel along), and a desk pad's frames into the neighbour's same pad (created for it if it never showed). What the tabs
+ * hold goes with them, or is asked about. False: something stayed (cancelled, refused, failed), and so does the desk.
+ */
+async function carryDesk(id: string, neighbour: string, pads: readonly FramesPad[]): Promise<boolean> {
+  const source = desks.desk(id)
+  const target = desks.desk(neighbour)
+  if (!source || !target) return false
+  const places: Array<[Desk, Desk]> = [[source, target]]
+  for (const pad of pads) {
+    const view = sidebars?.viewOf(pad.padId, neighbour)
+    if (view instanceof FramesPad) places.push([pad.desk, view.desk])
+  }
+  const result = await guideExits.carry(() => places.flatMap(([from, to]) => deskUnits(from, to)))
+  afterDrawerMove()
+  return result.ok || (result.stop?.reason === 'no-pane' && result.done.length === 0 && result.kept.length === 0)
 }
 
 /**
@@ -2702,12 +2737,6 @@ function createPeekPanel(slotId: string): TerminalPanel {
   return panel
 }
 
-/** The same minimal api as the card's terminal: always active, parameters that never change; a title set is let go (the card has no tab). */
-function peekApi(id: string): unknown {
-  const none = { dispose: () => {} }
-  return { id, isActive: true, onDidActiveChange: () => none, onDidParametersChange: () => none, setTitle: () => {} }
-}
-
 /**
  * A system screen (a pane type without a slot: Configurações, Atalhos de teclado, Extensões) in the peek card, ONE instance:
  * a live tab of the type is brought forward instead (the card closes); the one already in the card gets the keyboard; else
@@ -2761,10 +2790,13 @@ function peekNew(typeId: string, spec?: PeekNewSpec, from?: HTMLElement): string
     ? { typeId, ...(id !== undefined ? { id } : {}), ...(spec.title !== undefined ? { title: spec.title } : {}), ...(spec.params !== undefined ? { params: spec.params } : {}) }
     : undefined
   const content = type.create()
-  content.init({ params: options.params ?? {}, api: peekApi(options.id), title: options.title } as unknown as GroupPanelPartInitParameters)
+  const params = options.params ?? {}
+  // What it changes in its title and params stays in this api: the card's header, and the tab made from it, keep the spec's.
+  const api = standInApi({ id: options.id, title: options.title ?? typeId, params })
+  content.init({ params, api, title: options.title } as unknown as GroupPanelPartInitParameters)
   const paneId = options.id
   peekCard.openScreen({
-    paneId, typeId, title: options.title ?? typeId, icon: type.icon as IconName, element: content.element,
+    paneId, typeId, title: options.title ?? typeId, icon: type.icon as IconName, element: content.element, content, own: api,
     focus: () => type.focus?.(paneId),
     dispose: () => content.dispose?.(),
   }, from ?? menuRunOwner, spec?.over, spec?.over && spec.quick ? { frame: spec.quick, ...(spec.size ? { size: spec.size } : {}), ...(spec.onSize ? { onSize: spec.onSize } : {}) } : undefined)
@@ -2910,14 +2942,14 @@ function lendPane(paneId: string, host: HTMLElement, lost: () => void): ShellLoa
   if (!shell || !type) return 'unknown'
   if (plan === 'fresh') {
     const tab = findPanel(paneId)
-    return lendFresh({ source: { id: paneId, title: tab?.api.title, params: tab?.params }, create: () => type.create(), host, lost, whenGone: g => shell.whenGone(g) })
+    return lendFresh({ source: { id: paneId, title: tab?.api.title, params: tab?.params }, typeId: type.id, create: () => type.create(), host, lost, whenGone: g => shell.whenGone(g) })
   }
   const hooks = plan === 'custom' && type.lend && type.takeBack
     ? { lend: (notice: HTMLElement, gone: () => void) => type.lend!(paneId, notice, gone), takeBack: () => type.takeBack!(paneId) }
     : undefined
   const notice = lentNoticeElement(paneLentNotice(findPanel(paneId)?.api.title ?? paneId))
   // A terminal whose body the peek card holds already refuses (TerminalPanel.lend throws): it counts as lent.
-  try { return shell.lend({ host, notice, lost, hooks }) ?? 'lent' } catch { return 'lent' }
+  try { return shell.lend({ typeId: type.id, host, notice, lost, hooks }) ?? 'lent' } catch { return 'lent' }
 }
 
 /** The tab's own terminal of a slot (its shell's content), not the peek card's (which is in `panels` while the slot has no tab). */
@@ -2935,16 +2967,29 @@ function afterDrawerMove(): void {
   scheduleSave()
 }
 
+/**
+ * The person takes a pane (or its frame) from `source` to `target`, as transferPanel / transferFrame (desk.ts) do, through
+ * guide-exits.ts: what the tab holds goes with it. `then` runs once it is there.
+ */
+function carryTo(source: Desk | undefined, target: Desk | undefined, slotId: string, whole: 'pane' | 'frame', then: () => void): void {
+  if (!source || !target || source === target) return
+  const units = (): ReturnType<typeof paneUnit>[] => {
+    const panel = source.getPanel(slotId)
+    const frame = source.frameOf(slotId)
+    if (!panel || !frame) return []
+    return whole === 'pane'
+      ? [paneUnit(source, slotId, desks.paneOptions(panel), options => { target.addPanel(options) })]
+      : [frameUnit(source, frame.id, view => { target.putFrame(view) })]
+  }
+  void guideExits.carry(units).then(result => { if (result.ok) then() })
+}
+
 function movePaneToDrawer(slotId: string): void {
-  const source = desks.desk(desks.deskOf(slotId) ?? '')
-  const panel = source?.getPanel(slotId)
-  if (source && panel && transferPanel(source, drawer.desk, slotId, desks.paneOptions(panel))) afterDrawerMove()
+  carryTo(desks.desk(desks.deskOf(slotId) ?? ''), drawer.desk, slotId, 'pane', afterDrawerMove)
 }
 
 function moveFrameToDrawer(slotId: string): void {
-  const source = desks.desk(desks.deskOf(slotId) ?? '')
-  const frame = source?.frameOf(slotId)
-  if (source && frame && transferFrame(source, drawer.desk, frame.id)) afterDrawerMove()
+  carryTo(desks.desk(desks.deskOf(slotId) ?? ''), drawer.desk, slotId, 'frame', afterDrawerMove)
 }
 
 /**
@@ -2962,15 +3007,11 @@ function deskOutOfDrawer(): Desk | undefined {
 }
 
 function movePaneFromDrawer(slotId: string): void {
-  const panel = drawer.desk.getPanel(slotId)
-  const to = deskOutOfDrawer()
-  if (panel && to && transferPanel(drawer.desk, to, slotId, desks.paneOptions(panel))) surfaceFromDrawer(slotId)
+  carryTo(drawer.desk, deskOutOfDrawer(), slotId, 'pane', () => { surfaceFromDrawer(slotId) })
 }
 
 function moveFrameFromDrawer(slotId: string): void {
-  const frame = drawer.desk.frameOf(slotId)
-  const to = deskOutOfDrawer()
-  if (frame && to && transferFrame(drawer.desk, to, frame.id)) surfaceFromDrawer(slotId)
+  carryTo(drawer.desk, deskOutOfDrawer(), slotId, 'frame', () => { surfaceFromDrawer(slotId) })
 }
 
 // ---------- "Mover…" (app/renderer/move-dialog.ts draws it, move-rules.ts maps the placement to an op) ----------
@@ -3222,8 +3263,7 @@ function focusGuide(id: string, opts: { start?: boolean; shown?: () => void } = 
 
 /** "Fechar guia": the pane closes the way its tab's × closes it (a slot's pane asks what to do with the process). */
 function closeGuide(id: string): void {
-  if (slots.has(id)) void closePanel(id)
-  else closeSlotless(id)
+  void guideExits.close(id)
 }
 
 /** Brings a live frame forward: its panel comes to the front and its pad opens. A loose frame has nowhere to go. */
@@ -3288,30 +3328,20 @@ async function openMove(slotId: string, mode?: MoveMode, target?: string): Promi
   if (op) await runMove(op, slotId)
 }
 
-const DOCK_POSITION = { left: 'left', right: 'right', above: 'top', below: 'bottom', within: 'center' } as const
-
 /**
- * Runs a move. A pane is removed and re-added (its terminal detaches and attaches again: same slot, process, PID
- * and scrollback; the daemon is never asked to do anything), or moved by dockview inside its own frame; a frame is
- * taken (its dockview JSON) and loaded elsewhere. Any failure puts things back where they were; whatever happens,
- * every pane that was open is still open afterwards (a lost one is re-added to where it came from). The result is
- * saved as a person's change.
+ * Runs a move the person asked for ("Mover…", a tab dropped on a desk, a pad link). guide-exits.ts takes it: a pane is
+ * removed and built again elsewhere (its terminal detaches and attaches again: same slot, process, PID and scrollback),
+ * or moved by dockview inside its own frame; a frame is taken (its dockview JSON) and loaded elsewhere. What the tab holds
+ * goes with it (capture, then restore); what cannot go is asked about first (pane-leave.ts). A failure puts things back
+ * and the person is told there; a refusal of the place is told here. The result is saved as a person's change.
  */
 async function runMove(op: MoveOp, slotId: string): Promise<boolean> {
-  const before = allPanels().map(p => ({ id: p.id, options: desks.paneOptions(p), scope: scopeOf(p.id) }))
-  let error: string | undefined
-  try { applyMove(op) } catch (err) { error = err instanceof Error ? err.message : String(err) }
-  for (const p of before) {
-    if (findPanel(p.id)) continue
-    console.error(`mover: o painel ${p.id} sumiu; reaberto onde estava`)
-    try { (scopeDesk(p.scope ?? '') ?? desks.active).addPanel(p.options) } catch (err) { console.error(`mover: não foi possível reabrir ${p.id}`, err) }
-    error ??= 'Um painel não chegou ao destino.'
-  }
+  const result = await guideExits.move(op)
   refreshSessions()
   renderStrip()
   scheduleSave()
-  if (error) {
-    await askDialog(moveFailedSituation(error))
+  if (!result.ok) {
+    if (result.stop?.reason === 'refused' && result.stop.refusal) await askDialog(moveFailedSituation(result.stop.refusal))
     return false
   }
   // Into a pad: it opens on its side bar, so the pane is seen where it went (on any desk, the drawer too).
@@ -3321,71 +3351,6 @@ async function runMove(op: MoveOp, slotId: string): Promise<boolean> {
   const visible = (op.scope === DRAWER_SCOPE ? drawer.id : op.scope) === desks.activeDeskId || !!pad
   if (visible && op.op.startsWith('pane')) { findPanel(slotId)?.api.setActive(); focusPane(slotId) }
   return true
-}
-
-/** One move (throws, having put things back, when it cannot be done). */
-function applyMove(op: MoveOp): void {
-  const source = scopeDesk(op.from)
-  const target = scopeDesk(op.scope)
-  if (!source || !target) throw new Error('A mesa de destino não existe mais.')
-  const entering = op.op === 'pane-beside' || op.op === 'pane-new-frame' ? [op.slotId] : source.frames.get(op.frameId)?.dock.panels.map(p => p.id) ?? []
-  const refused = target.refusal(entering)
-  if (refused) throw new Error(`${refused} ${SELF_PAD_NEXT.gesture}`)
-  if (op.op === 'pane-beside' || op.op === 'pane-new-frame') {
-    const panel = source.getPanel(op.slotId)
-    const srcFrame = source.frameOf(op.slotId)
-    if (!panel || !srcFrame) throw new Error('O painel não está mais lá.')
-    if (op.op === 'pane-beside') {
-      const frame = target.frames.get(op.frameId)
-      const ref = frame?.dock.getPanel(op.reference)
-      if (!frame || !ref) throw new Error('O quadro de destino mudou; abra o Mover… de novo.')
-      if (frame === srcFrame) {
-        // Same frame: dockview moves the pane itself (nothing is re-created).
-        panel.api.moveTo({ group: ref.group, position: DOCK_POSITION[op.direction] })
-      } else {
-        const direction = op.direction
-        movePaneOut(source, srcFrame, panel, options => { frame.dock.addPanel(Object.assign({}, options, { position: { referencePanel: op.reference, direction } }) as AddPanelOptions) })
-      }
-      target.focusFrame(frame.id)
-    } else {
-      movePaneOut(source, srcFrame, panel, options => {
-        const frame = target.frameForNew(op.direction)
-        frame.dock.addPanel(options)
-        target.focusFrame(frame.id)
-      })
-    }
-    return
-  }
-  if (!source.frames.has(op.frameId)) throw new Error('O quadro não está mais lá.')
-  if (op.op === 'frame-beside' && !target.frames.has(op.referenceFrame)) throw new Error('O quadro de destino mudou; abra o Mover… de novo.')
-  const view = source.takeFrame(op.frameId)!
-  try {
-    const frame = op.op === 'frame-beside' ? target.addFrameBeside(op.referenceFrame, op.direction) : target.frameForNew(op.direction)
-    target.loadView(frame, view)
-    target.focusFrame(frame.id)
-  } catch (err) {
-    console.error(`mover quadro ${op.frameId}: falhou, voltando ao lugar de origem`, err)
-    // The emptied frame is still there (it goes in a microtask): the frame comes back into it, else at the edge.
-    const back = source.frames.get(op.frameId)
-    if (back && back.dock.panels.length === 0) source.loadView(back, view)
-    else source.putFrame(view)
-    throw err
-  }
-}
-
-/** Removes a pane and runs `add` elsewhere; if that throws, the pane goes back to its group (or its frame, or its desk). */
-function movePaneOut(source: Desk, srcFrame: NonNullable<ReturnType<Desk['frameOf']>>, panel: IDockviewPanel, add: (options: AddPanelOptions) => void): void {
-  const options = desks.paneOptions(panel)
-  const groupId = panel.group.id
-  source.removePanel(panel)
-  try { add(options) } catch (err) {
-    console.error(`mover painel ${panel.id}: falhou, voltando ao lugar de origem`, err)
-    const group = srcFrame.dock.groups.find(g => g.id === groupId)
-    if (group) srcFrame.dock.addPanel(Object.assign({}, options, { position: { referenceGroup: group } }) as AddPanelOptions)
-    else if (source.frames.has(srcFrame.id)) srcFrame.dock.addPanel(options)
-    else source.addPanel(options)
-    throw err
-  }
 }
 
 /** Custom name of a slot (empty removes it): the daemon stores it in the slot's meta and broadcasts the state. */
@@ -5976,11 +5941,11 @@ function closeSlotless(id: string): void {
 /** How long a pane's content has to be saved; shorter than the daemon's wait (SLEEP_ANSWER_MS), so no pane closes after 'no-app'. */
 const SETTLE_MS = 5_000
 
-/** Whether what is typed in a pane is safe now (saved in time, or nothing to lose). */
+/** Whether what is typed in a pane is safe now (saved in time, or nothing to lose), as its type's `work` says (pane-work.ts). */
 async function settledContent(id: string): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), SETTLE_MS) })
-  const safe = await Promise.race([liveTypeOf(paneTypes, id)?.settle?.(id) ?? true, late])
+  const safe = await Promise.race([settleForOwner(liveTypeOf(paneTypes, id)?.work, paneShells.get(id)?.content), late])
   clearTimeout(timer)
   return safe
 }
@@ -6007,14 +5972,21 @@ async function closeSlotlessSettled(id: string): Promise<'closed' | 'no-pane' | 
 const closedPanes: Array<ClosedEntry & { paneId: string }> = []
 
 function rememberClosed(id: string): void {
+  closingRecord(id)()
+}
+
+/** What closing pane `id` leaves (its desk, its way back), read while it is open; the function registers it once it closed. */
+function closingRecord(id: string): () => void {
   const from = rememberedDesk(desks.deskOf(id), deskInfos())
-  if (from) { closedFrom.delete(id); closedFrom.set(id, from); if (closedFrom.size > 200) closedFrom.delete(closedFrom.keys().next().value!) }
   const entry = liveTypeOf(paneTypes, id)?.closedEntry?.(id)
-  if (!entry) return
-  const i = closedPanes.findIndex(c => c.key === entry.key)
-  if (i !== -1) closedPanes.splice(i, 1)
-  closedPanes.push({ ...entry, paneId: id })
-  if (closedPanes.length > 50) closedPanes.shift()
+  return () => {
+    if (from) { closedFrom.delete(id); closedFrom.set(id, from); if (closedFrom.size > 200) closedFrom.delete(closedFrom.keys().next().value!) }
+    if (!entry) return
+    const i = closedPanes.findIndex(c => c.key === entry.key)
+    if (i !== -1) closedPanes.splice(i, 1)
+    closedPanes.push({ ...entry, paneId: id })
+    if (closedPanes.length > 50) closedPanes.shift()
+  }
 }
 
 function reopenClosed(): void {
@@ -6118,7 +6090,7 @@ async function openNewDialog(opts: NewPanelOptions = {}): Promise<void> {
     state: ctx ? ctx.state : { ...(wanted ? { highlight: wanted.id } : {}), touched: !!opts.cwd },
     onOpen: async (choice, cwd, where, destination) => {
       if (ctx) {
-        const error = await emptyHost.fill(ctx.panel, choice, cwd, destination)
+        const error = await ctx.panel.fill(choice, cwd, destination)
         if (error) return error
         closeNewDialog()
         return undefined
@@ -6156,7 +6128,7 @@ async function openNewDialog(opts: NewPanelOptions = {}): Promise<void> {
       const state = popupChooser?.snapshot()
       closeNewDialog()
       // Back to the pane's own chooser, where it was.
-      if (ctx && state && findPanel(ctx.panel.id)) { ctx.panel.setState({ query: state.query, highlight: state.highlight, folder: state.folder, touched: state.touched, scope: state.scope ?? 'all' }); findPanel(ctx.panel.id)?.api.setActive(); ctx.panel.focus() }
+      if (ctx && state && findPanel(ctx.panel.id)) { ctx.panel.setState({ query: state.query, highlight: state.highlight, folder: state.folder, touched: state.touched, scope: state.scope ?? 'all', folderEdit: state.folderEdit }); findPanel(ctx.panel.id)?.api.setActive(); ctx.panel.focus() }
     },
   })
   popupChooser = chooser
@@ -7370,6 +7342,7 @@ function registerCorePaneTypes(): void {
   paneTypes.register(live(emptyPaneLayout, {
     icon: 'plus',
     create: () => { const p: EmptyPanel = tracked(new EmptyPanel(emptyHost), empties, () => p.id); return p },
+    work: 'content',
     tab: emptyTab(id => { const p = findPanel(id); if (p) removeAnyPanel(p) }),
     has: id => empties.has(id),
     cwdOf: id => empties.get(id)?.cwd || undefined,
@@ -7377,12 +7350,14 @@ function registerCorePaneTypes(): void {
   paneTypes.register(live(extensionsLayout, {
     icon: 'puzzle-piece',
     create: () => { const p: ExtensionsPanel = tracked(new ExtensionsPanel(extensionsHost), extensionsPanels, () => p.id); return p },
+    work: { none: 'each switch is written as soon as it is clicked' },
     tab: extensionsTab(id => { void closePanel(id) }),
     has: id => extensionsPanels.has(id),
   }))
   paneTypes.register(live(terminalLayout, {
     icon: 'terminal',
     create: () => { const p: TerminalPanel = peekYieldsTo(tracked(new TerminalPanel(host), panels, () => p.slotId)); return p },
+    work: { none: 'what runs in it lives in the daemon, and the terminal asks its own question before it stops' },
     tab: terminalTab({
       stateOf: id => ({ slot: slots.get(id), daemonReady: daemonIsReady, asleep: asleepPanes.has(id), suspended: isSuspendedPane(id), noSuspend: suspended.isNoSuspend(id) }),
       close: id => { void closePanel(id) },
@@ -7494,7 +7469,8 @@ function registerPlaceholders(manifest: ExtensionManifest, failed: boolean): voi
     paneTypes.register({
       ...t, hasSlot: false, icon: 'puzzle-piece',
       create: () => { const p: DisabledPane = tracked(new DisabledPane(placeholderHost), placeholders, () => p.id); return p },
-      tab: disabledTab(id => closeSlotless(id)),
+      work: { none: 'a message and a button, with no fields; the saved id and params stay as they are' },
+      tab: disabledTab(id => closeGuide(id)),
       has: id => placeholders.has(id) && (!t.owns || paneTypes.bySaved({ id, params: findPanel(id)?.params }) === paneTypes.get(t.id)),
       focus: id => placeholders.get(id)?.focus(),
       tabMenu: (id, x, y) => showContextMenu(x, y, [
@@ -7502,7 +7478,7 @@ function registerPlaceholders(manifest: ExtensionManifest, failed: boolean): voi
         SEP,
         { id: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => { void openMove(id) } },
         SEP,
-        { id: TAB_CLOSE_ID, icon: 'x', label: 'Fechar', run: () => closeSlotless(id) },
+        { id: TAB_CLOSE_ID, icon: 'x', label: 'Fechar', run: () => closeGuide(id) },
       ]),
     })
   }
@@ -7551,7 +7527,7 @@ function activateRendererExtensions(): void {
         cwdOf: paneId => paneCwdOf(paneId),
         focus: paneId => focusPane(paneId),
         reveal: paneId => revealPane(paneId),
-        moveToDesk: (paneId, deskId) => movePaneToDesk(paneId, deskId),
+        moveToDesk: (paneId, deskId) => moveKeepingWork(liveTypeOf(paneTypes, paneId)?.work, () => paneContentOf(paneId), () => movePaneToDesk(paneId, deskId)),
         deskOf: paneId => { const pad = framePadOf(paneId); return pad ? padOwnerDesk(pad, id => desks.deskOf(id)) : desks.deskOf(paneId) },
         // A queue desk, or a system desk this extension declares (as systemDesks.addPane); never another extension's.
         openOnDesk: (options, deskId, opts) => {
@@ -7570,7 +7546,7 @@ function activateRendererExtensions(): void {
         copyLink: paneId => copyPaneLink(paneId),
         attention: paneId => drawAttention(paneId),
         // The screen in the peek card has no tab: closing it closes the card's screen, its menu is the card's "⋯".
-        close: paneId => { if (peekCard?.screenId === paneId) peekCard.dismiss(); else closeSlotless(paneId) },
+        close: paneId => { if (peekCard?.screenId === paneId) peekCard.dismiss(); else closeGuide(paneId) },
         showTabMenu: (paneId, x, y, opener, opts) => {
           if (peekCard?.screenId === paneId) peekCard.showMenuAt(x, y)
           else if (opts?.from) showPaneMenu(paneId, x, y, opener, opts)
@@ -7637,7 +7613,7 @@ function activateRendererExtensions(): void {
           if (!desks.desks.some(d => d.id === deskId)) return 'no-desk'
           if (desks.desks.length <= 1) return 'last-desk'
           if (desks.activeDeskId === deskId) return 'in-view'
-          await closeDesk(deskId, opts.panes)
+          if ((await closeDesk(deskId, opts.panes)) === 'unsaved') return 'unsaved'
           return desks.desks.some(d => d.id === deskId) ? 'refused' : 'closed'
         },
       },

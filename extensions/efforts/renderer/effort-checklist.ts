@@ -149,7 +149,7 @@ export function createChecklist(deps: ChecklistDeps): ChecklistSection {
     a.want = nextState(a.want)
     asked.set(id, a)
     paint()
-    if (!a.busy) void send(id, a)
+    if (!a.busy) void deps.acts.work.run('check', 'passo sendo salvo', () => send(id, a))
   }
 
   /** One request at a time for a step: clicks meanwhile only move `want`, and the last one is sent after the answer (unless the

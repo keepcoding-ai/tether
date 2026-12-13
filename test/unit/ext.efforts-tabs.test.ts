@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { WORKBENCH_FIXED_TIP, effortTab, effortTabView, workbenchTab, workbenchTabView } from '../../extensions/efforts/renderer/tabs.ts'
+import { WORKBENCH_FIXED_TIP, effortTab, effortTabMenu, effortTabView, workbenchTab, workbenchTabView } from '../../extensions/efforts/renderer/tabs.ts'
 
 test('workbenchTabView: a fixed title, and the pin only while the Regency hosts it', () => {
   assert.deepEqual(workbenchTabView(false), { icon: 'squares-four', title: 'Bancada' })
@@ -28,4 +28,15 @@ test('the × closes the pane through the host', () => {
   effortTab({ close: id => closed.push(id) }).close?.run('b')
   assert.deepEqual(closed, ['a', 'b'])
   assert.equal(effortTab({ close: () => {} }).close?.label, 'Fechar painel')
+})
+
+test('the effort tab menu has "Mover…" (the core move flow) and choosing it calls the host', () => {
+  const calls: string[] = []
+  const rows = effortTabMenu({ copyPath: () => calls.push('path'), move: () => calls.push('move') })
+  const items = rows.filter((r): r is Exclude<typeof r, 'sep'> => r !== 'sep')
+  const move = items.find(r => r.label === 'Mover…')
+  assert.equal(move?.sameAs, 'pane.move')
+  move?.run()
+  items.find(r => r.label === 'Copiar caminho')?.run()
+  assert.deepEqual(calls, ['move', 'path'])
 })
