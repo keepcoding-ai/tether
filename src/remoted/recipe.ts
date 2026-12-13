@@ -4,7 +4,7 @@
 // command is split as the Regency's form splits it (app/renderer/args.ts), and what looks like a secret is the repo's one
 // rule (src/core/redact-args.ts), the same the form asks about; from afar it is refused, never asked. The shape and the
 // ceilings are src/remote/procs-new.ts. Pure (no node:*): tetherd loads this file through ./reach.ts.
-import { parseArgs } from '../../app/renderer/args.ts'
+import { parseArgs } from '../../app/shared/args.ts'
 import { looksSecretName, looksSecretValue, redactArgs } from '../core/redact-args.ts'
 import { sanitizeDeclaredName } from '../remote/content.ts'
 import { FOLDER_ID_RE } from '../remote/create.ts'

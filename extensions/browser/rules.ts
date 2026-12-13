@@ -1,5 +1,5 @@
 // The browser extension's texts (design §5.3 and §12a), pure so the unit test and the views share them.
-import { hueOf } from '../../app/renderer/agent-hue.ts'
+import { hueOf } from '../../app/shared/agent-hue.ts'
 import { PANE_MARK_TEXT } from '../../app/shared/pane-state.ts'
 
 export const EMPTY_TITLE = 'Nenhuma guia aberta'
@@ -97,7 +97,7 @@ export function ownerChip(agent: { name: string; alive: boolean } | undefined): 
   return agent.alive ? { text: shortName(agent.name), ended: false, known: true } : { text: `${shortName(agent.name)} ${PANE_MARK_TEXT.ended}`, ended: true, known: true }
 }
 
-/** The owner's hue is the agent's hue: one colour function for every host (app/renderer/agent-hue.ts: the one the person chose, else the automatic). */
+/** The owner's hue is the agent's hue: one colour function for every host (app/shared/agent-hue.ts: the one the person chose, else the automatic). */
 export const ownerHue = hueOf
 
 /**

@@ -17,15 +17,20 @@
 //   4. an agent's tab the agent drove with its real tools (the vendored MCP server), then taken by her, same field.
 // What it counts, for each: the characters that reached the page's field and those that reached the interface's box.
 // Windows only.
+//
+// TETHER_E2E_EXE=<path to tether.exe of an unpacked package (win-unpacked)> runs the same flow against the PACKAGED app instead
+// of the checkout's Electron (the build step is skipped; the package must carry the test hooks, i.e. be built with
+// TETHER_TEST_EXTENSIONS=1). Same private home and pipe. Only tabs 1 and 2 run (the agent tabs need the checkout's MCP server and a
+// fake soul on the checkout's Electron). TETHER_E2E_LOG=<file> keeps the packaged app's stdout/stderr, to look for koffi errors.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, createWriteStream, mkdirSync, readdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
@@ -138,8 +143,11 @@ function user32() {
 }
 
 test('browser: a click on a field of the page gives it the keyboard, the field in a frame of another site too', { skip: process.platform !== 'win32', timeout: 300_000 }, async () => {
-  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
-  assert.equal(build.status, 0, 'app build failed')
+  const exe = process.env.TETHER_E2E_EXE
+  if (!exe) {
+    const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
+    assert.equal(build.status, 0, 'app build failed')
+  }
   const os = user32()
   const pages = await servePages()
   mkdirSync(tmpdir(), { recursive: true })
@@ -162,13 +170,19 @@ test('browser: a click on a field of the page gives it the keyboard, the field i
     env.TETHER_HOME = home
     env.TETHER_BROWSER_EAGER = '1'
     delete env.TETHER_CLAUDE_ARGS
-    app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
+    console.log(`[keyboard-focus] app: ${exe ?? electronPath}\n[keyboard-focus] TETHER_HOME=${env.TETHER_HOME}\n[keyboard-focus] TETHER_PIPE=${env.TETHER_PIPE}`)
+    app = await _electron.launch({ executablePath: exe ?? electronPath, args: exe ? [] : [mainPath], env })
+    if (process.env.TETHER_E2E_LOG) {
+      const log = createWriteStream(process.env.TETHER_E2E_LOG)
+      app.process().stdout?.pipe(log, { end: false })
+      app.process().stderr?.pipe(log, { end: false })
+    }
     app.context().on('dialog', () => {})
     const win: Page = await app.firstWindow()
     win.setDefaultTimeout(10_000)
     await win.waitForSelector('#conn.on', { timeout: 30_000 })
     await confirmComputerOff(home)
-    daemons.push(await claim((await win.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: daemonMain, what: 'tetherd' }))
+    daemons.push(await claim((await win.evaluate(() => window.__tether.connection()))!.pid!, { cmdIncludes: exe ? join(dirname(exe), 'resources', 'app.asar.unpacked', 'src', 'daemon', 'main.ts') : daemonMain, what: 'tetherd' }))
     const T = app
     const B = <R>(fn: (t: Tabs, a: any) => R, arg?: unknown): Promise<Awaited<R>> =>
       inBrowser(T, new Function('_e', 'a', `return (${fn.toString()})(globalThis.__browserTabs, a)`), arg) as Promise<Awaited<R>>
@@ -261,6 +275,13 @@ test('browser: a click on a field of the page gives it the keyboard, the field i
     assert.ok(mineFramed, 'her second tab opened')
     const framed = await clickAndType('her tab, field in a frame of another site', mineFramed)
 
+    const want = { page: TYPED, box: '' }
+    if (exe) {
+      assert.deepEqual(plain, want, 'packaged: her tab: what she typed after the click is in the field, nothing in the box')
+      assert.deepEqual(framed, want, 'packaged: her tab, the field in a frame of another site: what she typed is in the field, nothing in the box')
+      return
+    }
+
     // ---- 3. an agent's tab she took ("Com você") ----
     const agentTab = (await B((t, a) => t.create(a.owner, a.url, 'granted'), { owner: AGENT, url: `${pages.base}/framed-agent` })).tabId
     await until('the agent\'s pane', () => pane(agentTab))
@@ -288,7 +309,6 @@ test('browser: a click on a field of the page gives it the keyboard, the field i
     await until('she holds the driven tab', async () => (await B((t, id) => t.control.view(id).holder, driven)) === 'user')
     const drove = await clickAndType('agent\'s tab it drove, taken by her, field in a frame', driven)
 
-    const want = { page: TYPED, box: '' }
     assert.deepEqual(plain, want, 'her tab: what she typed after the click is in the field, nothing in the box')
     assert.deepEqual(framed, want, 'her tab, the field in a frame of another site: what she typed is in the field, nothing in the box')
     assert.deepEqual(taken, want, 'the agent\'s tab she took: what she typed is in the field, nothing in the box')
@@ -298,10 +318,12 @@ test('browser: a click on a field of the page gives it the keyboard, the field i
     server?.child.kill()
     if (soulBefore === undefined) delete process.env.TETHER_SOUL_CMD
     else process.env.TETHER_SOUL_CMD = soulBefore
-    if (app) await killElectron(app, root).catch(() => {})
+    if (app) await killElectron(app, exe ? dirname(exe) : root).catch(() => {})
     for (const d of daemons) await killOwned(d, { tree: true })
     for (let i = 0; i < 20 && daemons.some(d => pidAlive(d.pid)); i++) await sleep(500)
     pages.server.close()
+    // The home's own logs (the daemon's, the browser's) next to the child's output: what a failed launch leaves to read.
+    if (process.env.TETHER_E2E_LOG) for (const f of readdirSync(home).filter(n => n.endsWith('.log'))) copyFileSync(join(home, f), `${process.env.TETHER_E2E_LOG}.${f}`)
     for (let i = 0; i < 5; i++) {
       try { rmSync(home, { recursive: true, force: true }); break } catch { await sleep(300) }
     }

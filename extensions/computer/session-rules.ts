@@ -2,7 +2,7 @@
 // mold's record, the adapter over the sessions' lifecycle on the pipe (wire.ts: resources, sessions {reserved}, restore, empty,
 // release, close, reopen), and the rules of the replay (replay.ts): which screen each step shows, where the keys move, what the action list
 // keeps in view. Pure: the unit tests run these as they are.
-import { CLOSE_ACTION, type PadCounts, type PadRequest, type RequestKind, type ResourceAdapter, type ResourceRecord, type RowAction } from '../../app/renderer/resource-pad-rules.ts'
+import { CLOSE_ACTION, type PadCounts, type PadRequest, type RequestKind, type ResourceAdapter, type ResourceRecord, type RowAction } from '../../app/shared/resource-pad-rules.ts'
 import type { ResourceCounts } from '../../app/shared/resource-life.ts'
 import { CLOSE_REASON_TEXT } from '../../app/shared/resource-lease.ts'
 import type { JournalEntry } from './journal.ts'
