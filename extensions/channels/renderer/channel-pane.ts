@@ -36,7 +36,7 @@ import { readHistory, rememberSent } from './own-history.ts'
 import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
 import { stillSpoke, thinkingLabel, thinkingNames } from './thinking-rules.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
-import { createDraftSaver, draftKey, parseDraft, serializeDraft, type BoxDraft, type DraftSaver } from './draft-store.ts'
+import { createDraftRegistry, draftKey, parseDraft, serializeDraft, type DraftSeat } from './draft-store.ts'
 import { createSendBoard, joinBack, progressOf, secondsLeft, SEND_DELAY_TEXT, type HeldSpeech, type PendingSpeech, type SendBoard } from './send-delay.ts'
 import { createFileViews } from './files.ts'
 import type { AttachDeps } from './attach-box.ts'
@@ -60,6 +60,7 @@ import { COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, spe
 import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, memberBarEntries, memberMenu, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry, type MemberMenuInput } from './texts.ts'
 import type { ChannelStrip, EmbeddedChannel, EmbedOptions } from './embed.ts'
 import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
+import { FLIP_TEXT, flipKey, flipRequest, flipStrip, isDeaf } from './flip-rules.ts'
 import {
   agentLinkOf, applyLine, applyPage, membersCount, DEFAULT_MODERATOR_NAME, emptyTimeline, foldAria, foldedTimeline, foldOf, forYouLabel, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest,
   MODERATOR_ARIA, muteBar, lineAt, olderCursor, readerChips, readersBySpeech, readPlace, renamedTimeline, rowShown, rowsOf, seenProbes, seenUpTo, unreadLabel, waitsLabel, type HistoryPage, type MemberRow, type MembersAnswer, type Row, type Timeline,
@@ -249,6 +250,8 @@ export function createChannelViews(host: ChannelHost) {
   const tabOf = (channelId: string): ChannelPane | undefined => [...live].find(p => p.channelId === channelId && p.kind === 'pane')
   const paneHolding = (node: Node): ChannelPane | undefined => [...live].find(p => p.element.contains(node))
   const draftStorage = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
+  /** One draft per channel id shared by every live view of it (draft-store.ts): a tab and an embedded view never overwrite each other. */
+  const drafts = createDraftRegistry({ storage: draftStorage })
   /**
    * The person's delayed send (send-delay.ts): one queue and one clock per host, outside the views, so a held speech keeps its
    * counter when its view hides, moves or closes, and goes on time. A failed delivery, and everything still held when the window
@@ -392,6 +395,9 @@ export function createChannelViews(host: ChannelHost) {
      * A change while the view is hidden only marks `stripStale`, drawn when the view is shown again (onResize).
      */
     private readonly stripEl = el('div', 'ch-strip')
+    /** The strip of the person's two gestures ("calado", "surdo"): drawn from the channel's summary, only when it changes. */
+    private readonly flipEl = el('div', 'ch-flip-strip')
+    private flipDrawn = ''
     private strip: ChannelStrip | undefined
     private stripDrawn = ''
     private stripStale = false
@@ -526,7 +532,7 @@ export function createChannelViews(host: ChannelHost) {
         open: async args => { await this.ask('poll', { ...args }) },
       },
       channels: () => channelChoices(openChannels(), this.channelId),
-      changed: () => this.draftSaver?.schedule(),
+      changed: () => this.draftSeat?.changed(),
       ...(board ? {
         pending: {
           hold: (h: HeldSpeech) => { if (this.inert() || board.hold(this.channelId, h) === undefined) return false; this.toEnd(); return true },
@@ -551,8 +557,8 @@ export function createChannelViews(host: ChannelHost) {
       },
     })
     /** Keeps the box's draft in this window's storage (draft-store.ts); made when the channel is known. */
-    private draftSaver: DraftSaver | undefined
-    private readonly onUnload = (): void => this.draftSaver?.flush()
+    private draftSeat: DraftSeat | undefined
+    private readonly onUnload = (): void => this.draftSeat?.flush()
     /** The image viewer over the pane (A3): its images are the thumbnails of the conversation, in order. */
     private readonly viewer = createViewer({
       host: this.element,
@@ -650,17 +656,15 @@ export function createChannelViews(host: ChannelHost) {
       else this.pendingScroll = 'end'
       try { this.recents = readRecents(localStorage.getItem(RECENTS_KEY)) } catch { this.recents = [] }
       // The box's draft: what a restart left is put back, and what is typed from now on is kept (flushed when the window closes).
-      const storage = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
-      const key = draftKey(channelId)
-      this.draftSaver?.flush()
-      this.draftSaver = createDraftSaver({ key: () => key, read: () => this.composer.draft(), storage })
-      let keptDraft: BoxDraft | undefined
-      try { keptDraft = parseDraft(storage()?.getItem(key)); if (keptDraft) this.composer.restore(keptDraft) } catch { /* no storage: no draft to put back */ }
+      this.draftSeat?.leave()
+      this.draftSeat = drafts.join(channelId, { read: () => this.composer.draft(), paint: d => this.composer.restore(d), focused: () => this.composer.element.contains(document.activeElement) })
+      const keptDraft = this.draftSeat.initial
+      if (keptDraft) this.composer.restore(keptDraft)
       // An outside quote this view was born for: it joins the kept text (taking the place of a speech answered), and is kept.
       if (tabs && wantedQuote?.channelId === channelId) {
         this.composer.restore({ text: keptDraft?.text ?? '', quote: wantedQuote.quote })
         wantedQuote = undefined
-        this.draftSaver?.schedule()
+        this.draftSeat?.changed()
       }
       this.composer.pendingChanged()
       window.addEventListener('beforeunload', this.onUnload)
@@ -768,7 +772,9 @@ export function createChannelViews(host: ChannelHost) {
       if (peekLayer) this.overlays.observe(peekLayer, { attributes: true, attributeFilter: ['data-open', 'data-mode', 'hidden'] })
       this.band.hidden = true
       this.band.setAttribute('role', 'status')
-      this.head.append(this.titleBox, this.bar, this.band)
+      this.flipEl.hidden = true
+      this.flipEl.setAttribute('role', 'status')
+      this.head.append(this.titleBox, this.bar, this.band, this.flipEl)
       if (host.strip) {
         this.subs.push(host.strip.onDidChange(channelId, () => {
           if (this.disposed) return
@@ -846,7 +852,7 @@ export function createChannelViews(host: ChannelHost) {
       this.element.removeEventListener('mouseleave', this.onThinkLeave)
       window.removeEventListener('focus', this.onWatch)
       window.removeEventListener('beforeunload', this.onUnload)
-      this.draftSaver?.flush()
+      this.draftSeat?.leave()
       document.removeEventListener('visibilitychange', this.onWatch)
       document.removeEventListener('focusin', this.onFocusMove)
       if (this.membersTimer) clearTimeout(this.membersTimer)
@@ -1003,7 +1009,7 @@ export function createChannelViews(host: ChannelHost) {
     /** The keyboard in the speaking box (an outside quote just came in). */
     focusBox(): void { this.composer.focus() }
     /** Writes the box's draft now (another view of the channel is about to read it). */
-    flushDraft(): void { this.draftSaver?.flush() }
+    flushDraft(): void { this.draftSeat?.flush() }
 
     /** The box quotes something from outside the channel (composer `quote`); says why not when the box cannot. */
     quoteIn(q: OutsideQuote): boolean {
@@ -2279,9 +2285,12 @@ export function createChannelViews(host: ChannelHost) {
     private paintBand(): void {
       const r = this.answer?.channel.reserved
       const on = r !== undefined && this.answer?.channel.closed === undefined
-      this.band.hidden = !on
+      // A reserve nobody hears is the "surdo" strip's (paintFlip); the band is for the one with agents who hear.
+      this.paintFlip()
+      const band = on && r.heard.length > 0
+      this.band.hidden = !band
       this.element.classList.toggle('reserved', on)
-      if (!on) { this.band.replaceChildren(); return }
+      if (!band) { this.band.replaceChildren(); return }
       const readers = this.screenReaders(r.heard)
       const kids: Array<Node | string> = [glyph('lock-key'), el('span', 'ch-reserve-band-t', RESERVE_TEXT.band(this.heardNames()))]
       if (readers.length) {
@@ -2297,6 +2306,33 @@ export function createChannelViews(host: ChannelHost) {
       end.addEventListener('click', () => this.endReserve())
       kids.push(end)
       this.band.replaceChildren(...kids)
+    }
+
+    /** The strip under the header while the channel is calado or surdo: one click undoes each. Drawn again only when what it shows changed. */
+    private paintFlip(): void {
+      const c = this.answer?.channel
+      const items = c ? flipStrip(c) : []
+      const key = flipKey(items)
+      if (key === this.flipDrawn) return
+      this.flipDrawn = key
+      this.flipEl.hidden = items.length === 0
+      this.flipEl.replaceChildren(...items.map(i => {
+        const row = el('div', 'ch-flip-row')
+        const undo = el('button', 'ch-flip-undo', i.undo)
+        undo.type = 'button'
+        undo.addEventListener('click', () => this.flip(i.id))
+        row.append(glyph(i.id === 'quiet' ? 'speaker-slash' : 'ear-slash'), el('span', 'ch-flip-t', i.text), undo)
+        return row
+      }))
+    }
+
+    /** "Calar" / "Ensurdecer" and their undo: the request each state asks for; a refusal shows the daemon's own sentence. */
+    private flip(id: 'quiet' | 'deafen'): void {
+      const c = this.answer?.channel
+      if (!c) return
+      const req = flipRequest(id, id === 'quiet' ? c.quiet !== undefined : isDeaf(c))
+      const failed = id === 'quiet' ? FLIP_TEXT.quietFailed : FLIP_TEXT.deafenFailed
+      void this.ask(req.name, req.args).then(() => this.refreshMembers(), (e: unknown) => this.toast((e as { message?: string }).message || failed))
     }
 
     private endReserve(): void {
@@ -2633,6 +2669,7 @@ export function createChannelViews(host: ChannelHost) {
         star: () => { if (star) void this.starChannel(!star.on) },
         notifyAll: () => host.notify?.set(channel, 'all'), notifyMine: () => host.notify?.set(channel, 'mine'), notifyOff: () => host.notify?.set(channel, 'off'),
         poll: () => this.openPollForm(),
+        quiet: () => this.flip('quiet'), deafen: () => this.flip('deafen'),
         mute: ask(CMD.mute), unmute: ask(CMD.unmute), remove: ask(CMD.remove), close: ask(CMD.close), reopen: ask(CMD.reopen), rename: ask(CMD.rename), give: ask(CMD.give),
         link: () => host.copyLink(paneId),
         channelLink: () => host.writeClipboard(channelUrl(channel)),
@@ -2642,7 +2679,7 @@ export function createChannelViews(host: ChannelHost) {
       const rowOf = (e: ChannelMenuEntry): ContextMenuRow =>
         e === 'sep' || 'heading' in e ? e
           : { id: CHANNEL_MENU_ROW_ID[e.id], ...(CHANNEL_MENU_SAME_AS[e.id] ? { sameAs: CHANNEL_MENU_SAME_AS[e.id]! } : {}), ...(e.group ? { group: e.group } : {}), icon: e.icon, label: e.label, run: run[e.id], ...(e.danger ? { danger: true } : {}), ...(e.checked !== undefined ? { checked: e.checked } : {}), ...(e.disabled ? { disabled: true } : {}) }
-      const entries = channelMenu(answer.channel, answer, { ...(this.columned() ? { membersOpen: this.sideShown() } : {}), ...(star ? { star } : {}), ...(host.notify ? { notify: host.notify.get(channel) } : {}) })
+      const entries = channelMenu(answer.channel, answer, { flip: manages() && host.actionBar !== undefined, ...(this.columned() ? { membersOpen: this.sideShown() } : {}), ...(star ? { star } : {}), ...(host.notify ? { notify: host.notify.get(channel) } : {}) })
       if (this.kind === 'pane') return entries.map(rowOf)
       // Embedded: no tab to link, move or close (and no members' toggle when the column lives in the host); "Abrir como guia"
       // opens the channel's tab, or brings the one that exists forward (P3).
@@ -2851,7 +2888,7 @@ export function createChannelViews(host: ChannelHost) {
     takeBack(held: readonly PendingSpeech[], why?: string): void {
       for (let i = held.length - 1; i >= 0; i--) this.composer.takeBack(held[i]!)
       if (why !== undefined) this.toast(SEND_DELAY_TEXT.failed(why))
-      this.draftSaver?.flush()
+      this.draftSeat?.flush()
     }
 
     private rowEl(r: Row): HTMLElement {

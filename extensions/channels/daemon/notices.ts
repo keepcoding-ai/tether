@@ -82,6 +82,8 @@ export const forgottenLine = (room: string, who: string): string => `${who} saiu
 export const removedLine = (room: string, who: string): string => `${who} foi tirado de #${room}`
 export const mutedLine = (room: string, who: string, by: string): string => `${who} foi calado em #${room} por ${by}`
 export const unmutedLine = (room: string, who: string): string => `${who} pode falar de novo em #${room}`
+export const quietLine = (room: string, by: string): string => `Canal calado por ${by}: só a pessoa fala.`
+export const unquietLine = (_room: string): string => 'O canal volta a aceitar falas.'
 export const closedLine = (room: string, by: string): string => `#${room} foi encerrado por ${by}`
 export const reopenedLine = (room: string, by: string): string => `#${room} foi reaberto por ${by}`
 /** The person started a reserved conversation: only those who hear it read this line (the others' windows closed before it). */

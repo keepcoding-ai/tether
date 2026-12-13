@@ -298,7 +298,23 @@ test('issue blocks and attachments: the block under an item, one live editor, th
       table.push(`${n} | ${ms} ms | ${m.mb} | ${m.renderer}`)
     }
     assert.equal((await editors()).dom, 0, 'reading only: no live editor')
+    // Close all 20 again (the same gesture): the readers go, and the window comes back near where it was with them closed.
+    const tc = Date.now()
+    for (let n = 1; n <= 20; n++) await page.evaluate(([i, item]) => window.__tether.ext!.issues!.issueBlock(i, item, 'toggle'), [big.summary.id, `p${n}`] as const)
+    await until(async () => (await snap(big.summary.id)).blocks.frames === 0, 60_000, 'the 20 readers to go')
+    assert.equal(await bp.locator('.is-blk').count(), 0, 'closed: nothing mounted again')
+    await sleep(1000)
+    const closed = await metrics()
+    table.push(`20 fechados de novo | ${Date.now() - tc} ms | ${closed.mb} | ${closed.renderer}`)
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('HeapProfiler.collectGarbage')
+    await sleep(1000)
+    const closedGc = await metrics()
+    table.push(`20 fechados de novo, depois do GC | - | ${closedGc.mb} | ${closedGc.renderer}`)
     console.log(`\nMEDIDA (o app escondido):\n${table.join('\n')}\n`)
+    // Tolerance: the window with the 20 closed again (after a GC) is within 25 MB of the closed baseline read before any block was opened
+    // (the baseline was read with no GC; what stays after closing is the warmed-up markdown engine and caches, 13 MB in the measured run).
+    assert.ok(closedGc.renderer <= base.renderer + 25, `the window comes back near the closed baseline: ${closedGc.renderer} MB vs ${base.renderer} MB (+25 allowed)`)
 
     const bad = errors.filter(e => !/ResizeObserver loop/.test(e))
     assert.deepEqual(bad, [], `no error in the page: ${bad.join('\n')}`)

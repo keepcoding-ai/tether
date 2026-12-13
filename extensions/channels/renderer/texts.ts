@@ -8,6 +8,7 @@ import type { PaneEmblem, PickItem, PickSpec } from '../../../app/renderer/ext-a
 import type { ChannelSummary, MemberInfo } from '../daemon/requests.ts'
 import { GROUP_IDS, GROUP_LABELS, channelGroupFolds, createGroupFolds, groupChannels, type GroupFolds, type GroupId } from './channel-groups.ts'
 import { isRoomName } from '../rules.ts'
+import { flipRows } from './flip-rules.ts'
 import { compareNamed } from './names.ts'
 import { NOTIFY_LABEL, type NotifyLevel } from './notify-rules.ts'
 import { membersCount, silent, type EmblemReader, type MembersAnswer } from './view-model.ts'
@@ -661,11 +662,11 @@ export const MEMBER_MENU_ROW_ID: Record<Exclude<MemberMenuEntry, 'sep' | { headi
   go: 'channels.go-tab', peek: 'channels.peek-tab', identity: 'channels.identity', copy: 'channels.copy-pane-link',
 }
 
-export type ChannelMenuId = 'join' | 'members' | 'toEnd' | 'star' | 'notifyAll' | 'notifyMine' | 'notifyOff' | 'mute' | 'unmute' | 'remove' | 'poll' | 'link' | 'channelLink' | 'move' | 'rename' | 'give' | 'closePane' | 'close' | 'reopen'
+export type ChannelMenuId = 'quiet' | 'deafen' | 'join' | 'members' | 'toEnd' | 'star' | 'notifyAll' | 'notifyMine' | 'notifyOff' | 'mute' | 'unmute' | 'remove' | 'poll' | 'link' | 'channelLink' | 'move' | 'rename' | 'give' | 'closePane' | 'close' | 'reopen'
 
 /** The stable menu-row id of each row of the channel's menu (a row that runs a command of the extension has its id). */
 export const CHANNEL_MENU_ROW_ID: Record<ChannelMenuId, string> = {
-  join: 'channels.join', members: 'channels.members', toEnd: 'channels.to-end', star: 'channels.star', notifyAll: 'channels.notify-all', notifyMine: 'channels.notify-mine', notifyOff: 'channels.notify-off', mute: 'channels.mute',
+  join: 'channels.join', members: 'channels.members', toEnd: 'channels.to-end', star: 'channels.star', notifyAll: 'channels.notify-all', notifyMine: 'channels.notify-mine', notifyOff: 'channels.notify-off', mute: 'channels.mute', quiet: 'channels.quiet', deafen: 'channels.deafen-all',
   unmute: 'channels.unmute', remove: 'channels.remove', poll: 'channels.poll', link: 'channels.copy-pane-link',
   channelLink: 'channels.copy-channel-link', move: 'channels.move', rename: 'channels.rename', give: 'channels.give', closePane: 'channels.close-pane', close: 'channels.close', reopen: 'channels.reopen',
 }
@@ -685,7 +686,7 @@ export const CHANNEL_MENU_SAME_AS: Partial<Record<ChannelMenuId, 'pane.copy-link
  * What the pane knows that the daemon does not: whether the members column is open now, and the star: `star` is present only
  * where the host can star (`on` is the channel's CURRENT state); without it the menu has no star row.
  */
-export interface ChannelMenuView { membersOpen?: boolean; star?: { on: boolean }; notify?: NotifyLevel }
+export interface ChannelMenuView { flip?: boolean; membersOpen?: boolean; star?: { on: boolean }; notify?: NotifyLevel }
 
 /** The star's rows of the channel's menu and the words of its buttons (the popover's too). */
 export const STAR_TEXT = {
@@ -725,6 +726,8 @@ export function channelMenu(c: ChannelSummary, answer: MembersAnswer | undefined
     rows.push({ id: 'mute', icon: ICON.mute, label: 'Calar agente…', group: 'agent', ...(nobody ? { disabled: true } : {}) })
     if (muted > 0) rows.push({ id: 'unmute', icon: ICON.unmute, label: 'Devolver a voz…', group: 'agent' })
     rows.push({ id: 'remove', icon: ICON.remove, label: 'Tirar agente…', group: 'agent', ...(nobody ? { disabled: true } : {}) })
+    // The person's two gestures on the whole channel (only where she manages it); the pane's strip undoes each in one click.
+    if (view.flip) for (const f of flipRows({ ...c, ...(answer ? { members: answer.members.length } : {}) })) rows.push({ id: f.id, icon: f.id === 'quiet' ? 'speaker-slash' : 'ear-slash', label: f.label, group: 'agent' })
     // What has a key has a menu: the poll form also opens by the box's button and by `/enquete`.
     rows.push({ id: 'poll', icon: 'plus', label: 'Abrir enquete…', group: 'new', ...(nobody ? { disabled: true } : {}) })
   }

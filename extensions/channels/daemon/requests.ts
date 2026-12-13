@@ -45,6 +45,8 @@ export interface ChannelSummary {
   owner: { kind: 'user' } | { kind: 'agent'; id: string; name: string }
   ownerEnded?: Channel['ownerEnded']
   closed?: Channel['closed']
+  /** The whole channel is muted: only the person speaks. Absent: no. */
+  quiet?: Channel['quiet']
   /** How many members. */
   members: number
   seenByUser: number
@@ -91,6 +93,7 @@ export function summaryOf(ch: Channel): ChannelSummary {
   return {
     id: ch.id, name: ch.name, title: ch.title, ...(ch.desk !== undefined ? { desk: ch.desk } : {}),
     owner: ch.owner, ...(ch.ownerEnded ? { ownerEnded: ch.ownerEnded } : {}), ...(ch.closed ? { closed: ch.closed } : {}),
+    ...(ch.quiet ? { quiet: ch.quiet } : {}),
     ...(ch.starred === true ? { starred: true as const } : {}),
     ...(ch.reserved ? { reserved: { since: ch.reserved.since, heard: [...ch.reserved.heard] } } : {}),
     ...(ch.audRev ? { audRev: ch.audRev } : {}),
@@ -434,6 +437,15 @@ export function registerChannelRequests(
       const afar = manager(ctx)
       const ch = channelOf(c, a)
       const r = done(await c.mute(USER, ch.id, agentOf(a), afar))
+      return { channel: summaryOf(r.channel), already: !r.changed }
+    }],
+
+    // Quiet: the person's gesture in the app; the fan-out decides who may (the moderator, or the channel's agent owner). No pair in EXT_WRITES.
+    ['quiet', async (c, a, ctx) => {
+      if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, cala o canal inteiro')
+      const ch = channelOf(c, a)
+      if (typeof a.on !== 'boolean') throw refuse('bad-request', 'o argumento on é verdadeiro ou falso')
+      const r = done(await c.quiet(USER, ch.id, a.on))
       return { channel: summaryOf(r.channel), already: !r.changed }
     }],
 

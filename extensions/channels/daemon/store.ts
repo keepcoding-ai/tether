@@ -158,6 +158,8 @@ export interface ChannelStore {
   reopen(id: ChannelId): Promise<Done<{ channel: Channel; changed: boolean }>>
   /** The person's star: written (or removed) at once; `changed: false` and nothing written when it is already so. Closed channels too. */
   setStarred(id: ChannelId, on: boolean): Promise<Done<{ channel: Channel; changed: boolean }>>
+  /** Quiet (the whole channel muted): written (or removed) at once; `changed: false` and nothing written when it is already so. */
+  setQuiet(id: ChannelId, on: boolean, by: Who): Promise<Done<{ channel: Channel; changed: boolean }>>
   /** The person's pinned speeches (the channel's `pins`): written at once; `changed: false` and nothing written when it is already so. */
   setPinned(id: ChannelId, seq: number, on: boolean): Promise<Done<{ channel: Channel; changed: boolean }>>
   /** A desk channel's new owner (from the desk): clears `ownerEnded`. */
@@ -877,6 +879,16 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       if (!ch.closed) return { ok: true, channel: ch, changed: false }
       if (findOpen(ch.name)) return failure('name-taken')
       delete ch.closed
+      await persist()
+      return { ok: true, channel: ch, changed: true }
+    },
+
+    async setQuiet(id, on, by) {
+      const ch = need(id)
+      if (!ch) return failure('unknown-channel')
+      if ((ch.quiet !== undefined) === on) return { ok: true, channel: ch, changed: false }
+      if (on) ch.quiet = { since: stamp(), by }
+      else delete ch.quiet
       await persist()
       return { ok: true, channel: ch, changed: true }
     },

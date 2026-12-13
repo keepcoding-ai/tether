@@ -75,7 +75,7 @@ import { TAIL_LINES, type ChannelStore, type NewLine, type StoreError } from './
 import {
   clockText, closedLine, createdLine, createdNotice, deletedLine, DESK_JOINER, pinnedLine, unpinnedLine, deskClosedLine, deskCreatedLine, deskRenamedLine, deskReopenedLine, editedLine, forgottenLine,
   AFAR_MARK, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine,
-  removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
+  quietLine, unquietLine, removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
   deafenedNotice, gapText, undeafenedNotice, reservedLine, unreservedLine, sharedLine, sharedMoreNotice,
   roundSummaryText, withBroadcastHint,
 } from './notices.ts'
@@ -97,7 +97,7 @@ export type LineReceipt = 'inside' | 'typed' | 'queued' | 'away'
 
 export type Refusal =
   | StoreError
-  | 'closed' | 'not-member' | 'muted' | 'not-owner' | 'removed' | 'desk' | 'not-closed' | 'deafened' | 'not-moderator' | 'reserved' | 'already-reserved' | 'audience-changed'
+  | 'closed' | 'not-member' | 'muted' | 'quiet' | 'not-owner' | 'removed' | 'desk' | 'not-closed' | 'deafened' | 'not-moderator' | 'reserved' | 'already-reserved' | 'audience-changed'
   | 'unknown-agent' | 'bad-request'
   | 'unknown-line' | 'not-a-message' | 'too-old' | 'not-own' | 'answered' | 'deleted' | 'already-pinned' | 'not-pinned' | 'too-many-pins' | 'bad-reaction' | 'limit' | 'slow-down'
   | 'too-long' | 'vote-first' | 'nobody-called' | 'poll-closed' | 'not-called' | 'bad-option' | 'not-author'
@@ -263,6 +263,8 @@ export interface Channels {
   /** `changed: false` (and no line) when it was muted already. */
   mute(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   unmute(who: Who, id: ChannelId, agent: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
+  /** Quiet (or not) the whole channel: only the moderator speaks while it is. The owner or the moderator; one system line per change, `changed: false` (no line) when it already was. */
+  quiet(who: Who, id: ChannelId, on: boolean, opts?: FromAfar): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   /**
    * The person puts a member out of the conversation (only `USER`, v1): its window closes, what waited in the queue for it in the
    * channel is taken out, a poll it held may close without it, and it gets one notice. No line in the record: the `channel`
@@ -2005,6 +2007,21 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         emitChannel(ch)
         // P9: the line is in the conversation for everyone; the notice goes to the one muted.
         await tell(agent, ch, mutedNotice(ch.name, nameOf(who), opts?.fromAfar === true), line)
+        return { ok: true as const, channel: ch, changed: true, line }
+      })
+    },
+
+    quiet(who, id, on, opts) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        const may = moderateRefusal(who, ch)
+        if (may) return fail(may)
+        const done = await store.setQuiet(id, on, who)
+        if (!done.ok) return done
+        if (!done.changed) return { ok: true as const, channel: ch, changed: false }
+        const line = await notice(ch, on ? quietLine(ch.name, nameOf(who)) : unquietLine(ch.name), on ? 'quiet' : 'unquiet', undefined, who, opts)
+        emitChannel(ch)
         return { ok: true as const, channel: ch, changed: true, line }
       })
     },
