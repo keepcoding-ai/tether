@@ -12,7 +12,9 @@ export const GROUPS = ['none', 'agent', 'tag', 'desk', 'tidy'] as const
 export const FOLD_MAX = 400
 /** The most issue ids the board's own order keeps (the screen trims to ORDER_KEEP before it writes). */
 export const ORDER_MAX = 2000
-export const NARROWS = ['side', 'stack', 'tabs'] as const
+/** How a narrow kanban shows its columns, as the record keeps it: horizontal (the default) is absent. A request may also say `horizontal`, which takes the field away. */
+export const KN_MODES = ['tabs', 'vertical'] as const
+export const KN_INPUT = ['tabs', 'vertical', 'horizontal'] as const
 export const NAME_MAX = 120
 export const PER_DEFAULT = 20
 export const PER_MAX = 200
@@ -77,8 +79,8 @@ export const Board = z.object({
   hands: Hands.optional(),
   /** The desk the board is pinned to ("esta mesa" then means this one, wherever the place is); absent: the place's own desk. Slice Q3. */
   pinDesk: DeskId.optional(),
-  /** Reserved: how the kanban gives way when narrow (slice Q7). */
-  narrow: z.enum(NARROWS).optional(),
+  /** How the kanban shows its columns where they do not all fit (slice Q7): guias or sanfona vertical; absent is the sanfona horizontal. */
+  kn: z.enum(KN_MODES).optional(),
   created: At,
   updated: At,
   rev: z.number().int().min(1),
@@ -99,7 +101,7 @@ export const ARGS = {
   create: z.object({ name: Name, filter: FilterSchema.optional(), view: z.enum(VIEWS).optional(), pinDesk: DeskId.optional() }).strict(),
   list: z.object({}).strict(),
   read: z.object({ id: Id }).strict(),
-  set: z.object({ id: Id, name: Name.optional(), view: z.enum(VIEWS).optional(), filter: FilterSchema.optional(), grp: z.enum(GROUPS).optional(), fold: Fold.optional(), order: Order.refine((o) => new Set(o).size === o.length, 'ids sem repetição').optional(), pinDesk: DeskId.nullable().optional() }).strict(),
+  set: z.object({ id: Id, name: Name.optional(), view: z.enum(VIEWS).optional(), filter: FilterSchema.optional(), grp: z.enum(GROUPS).optional(), fold: Fold.optional(), order: Order.refine((o) => new Set(o).size === o.length, 'ids sem repetição').optional(), pinDesk: DeskId.nullable().optional(), kn: z.enum(KN_INPUT).optional() }).strict(),
   remove: z.object({ id: Id }).strict(),
   issues: z.object({ id: Id, per: z.number().int().min(1).max(PER_MAX).optional() }).strict(),
   more: z.object({ id: Id, stage: z.enum(STAGES), after: z.string().min(1), per: z.number().int().min(1).max(PER_MAX).optional() }).strict(),
@@ -187,7 +189,7 @@ export const VERB_ARGS = {
   create: z.object({ name: Name, filter: FilterSchema.optional(), view: z.enum(VIEWS).optional(), desk: DeskId.optional() }).strict(),
   list: z.object({}).strict(),
   read: z.object({ board: RefOrLast }).strict(),
-  set: z.object({ board: RefOrLast, name: Name.optional(), view: z.enum(VIEWS).optional(), filter: FilterSchema.optional(), group: z.enum(GROUPS).optional(), desk: z.string().max(200).optional() }).strict(),
+  set: z.object({ board: RefOrLast, name: Name.optional(), view: z.enum(VIEWS).optional(), filter: FilterSchema.optional(), group: z.enum(GROUPS).optional(), desk: z.string().max(200).optional(), narrow: z.enum(KN_INPUT).optional() }).strict(),
   /** The board's list in this order: the issues named first, in that order, the rest after, in the order they had. */
   order: z.object({ board: RefOrLast, ids: z.array(z.string().min(1).max(200)).min(1).max(HAND_IDS_MAX) }).strict(),
   /** The list (or the issues named, or what the person has chosen) handed to an agent, as the screen's "Entregar a…" does. */

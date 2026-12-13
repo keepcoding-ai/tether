@@ -17,7 +17,7 @@ import type { BoardViewKind, BoardsClient, BoardView, GroupKind, SetPatch } from
 import { el, reconcile } from './dom.ts'
 import { BoardFeed, MORE_PER, type FeedChange } from './feed.ts'
 import { ADD_TITLE, COND_NAME, COND_TIP, EDITABLE, addRows, clearAll, dropCond, editorRows, keepWord, missing, sameFilter, type EditorCtx } from './filter-edit.ts'
-import { choose, openStages, railWidth, readingOrder } from './fit.ts'
+import { choose, isNarrow, KN_CHOICES, KN_LABEL, knIcon, knNow, knOf, openStages, readingOrder, type KnMode } from './fit.ts'
 import { followsPlace, passesDesk } from '../desk-rules.ts'
 import { boardParams, boardTitle, noticeOf } from './pane-rules.ts'
 import type { PlaceDesks } from './place-desks.ts'
@@ -72,14 +72,24 @@ interface Column {
   section: HTMLElement
   rail: HTMLElement
   railCount: HTMLElement
-  ticks: HTMLElement
+  /** The orange sign of the rail (and of the bar of the vertical accordion): how many issues wait for the person here. */
+  railWait: WaitSign
+  /** The tab of the guias mode: built the first time that mode is on, and never for a board that does not use it. */
+  tab?: { button: HTMLElement; count: HTMLElement; wait: WaitSign }
   count: HTMLElement
   cards: HTMLElement
   empty: HTMLElement
   more: HTMLButtonElement
-  tickSig: string
-  slim: boolean
+  /** What the rail and the tab say now (so a repaint with the same words writes nothing). */
+  said: string
+  n: number
+  w: number
+  /** How the column stands: a rail (`slim`), the one open (`on`) or plain. */
+  st: '' | 'slim' | 'on'
 }
+
+/** The orange sign "espera você" with its number. */
+interface WaitSign { root: HTMLElement; num: HTMLElement; n: number }
 
 type NoteKind = 'empty' | 'nothing'
 
@@ -87,13 +97,28 @@ type NoteKind = 'empty' | 'nothing'
 interface PickState { kind: 'tag' | 'owner' | 'desk'; ids: string[]; query: string; hl: number; opener: HTMLElement | undefined; batch: boolean; join: boolean; one: boolean; hand?: boolean }
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+const waitSign = (): WaitSign => {
+  const root = el('span', 'bd-kw')
+  root.hidden = true
+  const num = el('span', 'bd-kwn', '0')
+  root.append(el('span', 'bd-dotm'), num)
+  return { root, num, n: 0 }
+}
+const setWait = (w: WaitSign, n: number): void => {
+  if (n === w.n) return
+  w.n = n
+  w.root.hidden = n <= 0
+  w.num.textContent = String(n)
+  w.root.title = `${n} com você`
+}
+const tabLabel = (stage: Stage, n: number, w: number): string => `${stage}, ${plural(n, 'issue', 'issues')}${w > 0 ? `, ${w} com você` : ''}`
 
 const VIEWS: readonly { key: BoardViewKind; icon: 'columns' | 'list-bullets' | 'squares-four'; label: string }[] = [
   { key: 'kanban', icon: 'columns', label: 'kanban' }, { key: 'list', icon: 'list-bullets', label: 'lista' }, { key: 'panel', icon: 'squares-four', label: 'painel' },
 ]
 
 /** How the board is looked at: the record's, until the person changes it here and the daemon has it (then the record says it). */
-interface Layout { view?: BoardViewKind; grp?: GroupKind; fold?: string[] }
+interface Layout { view?: BoardViewKind; grp?: GroupKind; fold?: string[]; kn?: KnMode }
 
 export interface BoardSnapshot {
   boardId: string
@@ -166,7 +191,11 @@ export class BoardPane {
   private railChosen: Stage[] = []
   private order: Stage[] = []
   private width = 0
-  private rail = 0
+  /** The strip of tabs of the guias mode (built the first time it is on) and how the kanban is laid out now (the classes written last). */
+  private ktabs: HTMLElement | undefined
+  private fitMode = ''
+  /** The board is too narrow for all its columns: only then the menu offers "Mostrar colunas como". */
+  private narrowNow = false
   /** The filter the person just made, until the daemon's record has it (so the line answers at once). */
   private local: Filter | undefined
   private saving = false
@@ -302,6 +331,7 @@ export class BoardPane {
     this.subs.push({ dispose: () => { ro.disconnect() } })
     this.subs.push(new ViewWatcher(this.element, (v) => {
       this.feed.setVisible(v)
+      if (v && this.kanban && this.view() === 'kanban') this.applyFit() // a change of the way made while it was out of sight is drawn now (classes, and only if it differs)
       // The desk changed while the board was out of sight: it was only marked old, and pays now.
       if (v && this.deskOld) { this.deskOld = false; if (this.feed.data.loaded) { this.syncDeskPass(); this.paintBody(); this.paintBar() } }
     }))
@@ -342,11 +372,25 @@ export class BoardPane {
     return [
       { id: 'boards.copy-link', icon: 'link', label: 'Copiar link', run: () => { this.host.copyLink(this.boardId) } },
       { id: 'boards.rename', icon: 'pencil-simple', label: 'Renomear', run: () => { this.beginRename() } },
+      ...this.knRows(),
       ...this.handRows(),
       'sep',
       { id: 'boards.remove', icon: 'trash', label: 'Apagar o quadro', danger: true, dynamic: true, run: () => { this.removeBoard() } },
     ]
   }
+
+  /** "Mostrar colunas como": the panes' three choices (same names, same icons), only while the kanban is too narrow for all its columns. */
+  private knRows(): ContextMenuEntry[] {
+    if (!this.narrowNow || this.view() !== 'kanban') return []
+    const now = this.knChoice()
+    const children: ContextMenuEntry[] = KN_CHOICES.map((c) => ({
+      id: `boards.kn-${c.view}`, icon: knIcon(c.view), label: c.label, checked: now === c.view, radio: true, run: () => { this.commitLayout({ kn: c.view }) },
+    }))
+    return [{ id: 'boards.kn', icon: 'rows', label: KN_LABEL, run: () => {}, children }]
+  }
+
+  /** The mode the board keeps: what the person just chose here, else the record's. */
+  private knChoice(): KnMode { return this.lay?.kn ?? knOf(this.record()?.kn) }
 
   /** "Entregar a…" for the whole list in sight, in its order: only while the list shows an open issue and there is an agent to give it to. */
   private handRows(): ContextMenuEntry[] {
@@ -636,7 +680,7 @@ export class BoardPane {
   /** Only the active view is kept: the other two are let go when the way of looking changes (their nodes cost memory, never time). */
   private dropOthers(): void {
     const v = this.view()
-    if (v !== 'kanban' && this.kanban) { this.kanban.remove(); this.kanban = undefined; this.cols = new Map() }
+    if (v !== 'kanban' && this.kanban) { this.kanban.remove(); this.kanban = undefined; this.cols = new Map(); this.dropTabs(); this.fitMode = ''; this.narrowNow = false }
     if (v !== 'list' && this.listV) { this.flow.stop(); this.resetMany(); this.viewBuilt += this.listV.built; this.listV.dispose(); this.listV.element.remove(); this.listV = undefined }
     if (v !== 'panel' && this.panelV) { this.viewBuilt += this.panelV.built; this.panelV.element.remove(); this.panelV = undefined }
   }
@@ -1437,6 +1481,7 @@ export class BoardPane {
   private layoutChanged(): void {
     this.paintFlip()
     if (!this.feed.data.loaded) return
+    if (this.feed.visible && this.view() === 'kanban') this.applyFit() // the columns' way may have changed: classes only, and only when it did
     const ordChanged = this.view() === 'list' && !sameOrder(this.drawnOrder, this.orderNow())
     if (this.layKey() === this.drawnLay && !ordChanged) return
     const was = this.drawnLay.split('|', 1)[0]
@@ -1449,7 +1494,10 @@ export class BoardPane {
     if (this.disposed) return
     this.lay = { ...this.lay, ...patch }
     this.paintFlip()
-    if (this.feed.visible && this.feed.data.loaded) {
+    if (patch.kn !== undefined && patch.view === undefined && patch.grp === undefined && patch.fold === undefined) {
+      // Only the way the columns give way: the kanban's classes change, nothing is drawn again.
+      if (this.feed.visible && this.view() === 'kanban') this.applyFit()
+    } else if (this.feed.visible && this.feed.data.loaded) {
       const was = this.drawnLay.split('|', 1)[0]
       this.paintBody()
       if (was !== this.view()) this.feed.widen()
@@ -1462,7 +1510,7 @@ export class BoardPane {
     const p = this.lay
     if (!p) return
     this.layBusy = true
-    const patch: SetPatch = { ...(p.view ? { view: p.view } : {}), ...(p.grp ? { grp: p.grp } : {}), ...(p.fold ? { fold: p.fold } : {}) }
+    const patch: SetPatch = { ...(p.view ? { view: p.view } : {}), ...(p.grp ? { grp: p.grp } : {}), ...(p.fold ? { fold: p.fold } : {}), ...(p.kn ? { kn: p.kn } : {}) }
     this.host.client.set(this.boardId, patch).then((b) => {
       this.layBusy = false
       if (this.layAgain) { this.layAgain = false; this.saveLayout(); return }
@@ -1558,7 +1606,8 @@ export class BoardPane {
         if (kb.children[i] !== c.section) kb.insertBefore(c.section, kb.children[i] ?? null)
       })
       if (!this.kanban) { this.kanban = kb; this.body.append(kb) }
-      this.rail = 0
+      this.fitMode = ''
+      if (this.ktabs) this.syncTabs()
     }
     this.order = readingOrder(stages, (s) => this.feed.data.stage(s)?.total ?? 0, this.railChosen)
     if (this.kanban) this.kanban.hidden = false
@@ -1573,9 +1622,8 @@ export class BoardPane {
     const railCount = el('b', '', '0')
     const rl = el('span', 'bd-rl')
     rl.append(el('span', `bd-md ${stage}`), el('span', '', stage))
-    const ticks = el('span', 'bd-tk')
-    ticks.setAttribute('aria-hidden', 'true')
-    rail.append(railCount, rl, ticks)
+    const railWait = waitSign()
+    rail.append(railCount, rl, railWait.root)
     const h = el('h3', 'bd-kh')
     const count = el('span', 'bd-kn', '0')
     h.append(el('span', `bd-md ${stage}`), stage, count)
@@ -1587,7 +1635,7 @@ export class BoardPane {
     more.hidden = true
     scroll.append(cards, empty, more)
     section.append(rail, h, scroll)
-    return { stage, section, rail, railCount, ticks, count, cards, empty, more, tickSig: '', slim: false }
+    return { stage, section, rail, railCount, railWait, count, cards, empty, more, said: '', n: 0, w: 0, st: '' }
   }
 
   private paintStages(t: Touched): void {
@@ -1624,12 +1672,20 @@ export class BoardPane {
       c.more.replaceChildren(icon('caret-down'), el('span', '', left > MORE_PER ? `mais ${MORE_PER} de ${left}` : `mais ${left}`))
       c.more.disabled = this.feed.loadingMore(stage)
     }
-    const sig = shown.slice(0, 16).map((s) => (s.withYou > 0 ? '1' : '0')).join('')
-    if (sig !== c.tickSig) {
-      c.tickSig = sig
-      c.ticks.replaceChildren(...[...sig].map((w) => el('i', w === '1' ? 'w' : '')))
-    }
-    c.rail.title = `Abrir ${stage}: ${plural(n, 'issue', 'issues')}`
+    let w = 0
+    for (const x of shown) if (x.withYou > 0) w++
+    c.n = n; c.w = w
+    this.paintSigns(c)
+  }
+
+  /** The rail's (and the tab's) count and orange sign, written only when what they say changed. */
+  private paintSigns(c: Column): void {
+    const said = `${c.n}|${c.w}`
+    if (said === c.said) return
+    c.said = said
+    setWait(c.railWait, c.w)
+    c.rail.title = `Abrir ${c.stage}: ${plural(c.n, 'issue', 'issues')}${c.w > 0 ? `, ${c.w} com você` : ''}`
+    if (c.tab) { c.tab.count.textContent = String(c.n); setWait(c.tab.wait, c.w); c.tab.button.setAttribute('aria-label', tabLabel(c.stage, c.n, c.w)) }
   }
 
   private resized(width: number): void {
@@ -1638,18 +1694,99 @@ export class BoardPane {
     if (this.feed.visible) this.applyFit()
   }
 
-  /** Which columns stay open in this width: writes only (classes); the width came from the observer. */
+  /**
+   * How the columns stand in this width: writes only (classes); the width came from the observer and nothing is read from the DOM.
+   * Wide enough for all: every column open, whatever the board keeps. Too narrow: the board's choice (fit.ts `knNow`): rails (the
+   * first columns open), one open column between thin bars, or one column behind tabs.
+   */
   private applyFit(): void {
-    if (!this.kanban || this.width <= 0) return
-    const open = openStages(this.width, this.order)
-    const rail = railWidth(this.width)
-    if (rail !== this.rail) { this.rail = rail; this.kanban.style.setProperty('--rw', `${rail}px`) }
-    for (const [s, c] of this.cols) {
-      const slim = !open.has(s)
-      if (slim === c.slim) continue
-      c.slim = slim
-      c.section.classList.toggle('slim', slim)
+    const kb = this.kanban
+    if (!kb || this.width <= 0) return
+    const narrow = isNarrow(this.width, this.order.length)
+    if (narrow !== this.narrowNow) { this.narrowNow = narrow; this.headBar?.changed() } // the header's ⋯ offers the choice only while narrow
+    const mode = knNow(this.width, this.order.length, this.knChoice())
+    const open = mode === 'horizontal' ? openStages(this.width, this.order) : new Set(this.order.slice(0, 1))
+    if (mode !== this.fitMode) {
+      this.fitMode = mode
+      kb.classList.toggle('vert', mode === 'vertical')
+      kb.classList.toggle('tabs', mode === 'tabs')
+      this.body.classList.toggle('bd-kt', mode === 'tabs')
+      if (mode === 'tabs') { if (!this.ktabs) this.syncTabs(); else this.ktabs.hidden = false } else if (this.ktabs) this.ktabs.hidden = true
     }
+    for (const [s, c] of this.cols) {
+      const st = mode === 'horizontal' ? (open.has(s) ? '' : 'slim') : (open.has(s) ? 'on' : '')
+      if (st === c.st) continue
+      c.st = st
+      c.section.classList.toggle('slim', st === 'slim')
+      c.section.classList.toggle('on', st === 'on')
+      if (mode === 'vertical') c.rail.setAttribute('aria-expanded', String(st === 'on'))
+      else c.rail.removeAttribute('aria-expanded')
+      if (c.tab) { c.tab.button.setAttribute('aria-selected', String(st === 'on')); c.tab.button.tabIndex = st === 'on' ? 0 : -1 }
+    }
+  }
+
+  // ---- the guias of a narrow kanban --------------------------------------------------------
+
+  /** The strip of tabs, one per stage in the kanban's order: built the first time the guias mode is on (never for a board that does not use it). */
+  private syncTabs(): void {
+    const kb = this.kanban
+    if (!kb) return
+    const strip = this.ktabs ?? el('div', 'bd-ktabs')
+    if (!this.ktabs) {
+      strip.setAttribute('role', 'tablist'); strip.setAttribute('aria-label', 'Colunas do quadro')
+      this.ktabs = strip
+      this.body.insertBefore(strip, kb)
+    }
+    strip.hidden = this.fitMode !== 'tabs'
+    const tabs: HTMLElement[] = []
+    for (const s of this.feed.data.stages) {
+      const c = this.cols.get(s)
+      if (!c) continue
+      if (!c.tab) {
+        const button = el('button', 'bd-ktb')
+        button.type = 'button'; button.dataset.act = 'rail'; button.dataset.stage = s
+        button.setAttribute('role', 'tab')
+        const count = el('span', 'bd-kn', '0')
+        const wait = waitSign()
+        button.append(el('span', `bd-md ${s}`), el('span', 'bd-kl', s), count, wait.root)
+        c.tab = { button, count, wait }
+        c.st = ''
+        c.said = ''
+        this.paintSigns(c)
+      }
+      tabs.push(c.tab.button)
+    }
+    strip.replaceChildren(...tabs)
+    this.applyFit()
+  }
+
+  private dropTabs(): void {
+    this.ktabs?.remove()
+    this.ktabs = undefined
+    this.body.classList.remove('bd-kt')
+    for (const c of this.cols.values()) delete c.tab
+  }
+
+  /** Arrows move along the tabs (and open the one reached), as in any tab strip. */
+  private ktabKey(e: KeyboardEvent, t: HTMLElement | null): boolean {
+    const cur = t?.closest<HTMLElement>('.bd-ktb')
+    if (!cur || !this.ktabs || !/^(ArrowLeft|ArrowRight|Home|End)$/.test(e.key) || e.altKey || e.ctrlKey || e.metaKey) return false
+    const all = [...this.ktabs.querySelectorAll<HTMLElement>('.bd-ktb')]
+    const at = all.indexOf(cur)
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : (at + (e.key === 'ArrowRight' ? 1 : -1) + all.length) % all.length
+    const next = all[to]
+    if (!next?.dataset.stage) return false
+    e.preventDefault()
+    this.openStage(next.dataset.stage as Stage)
+    next.focus({ preventScroll: true })
+    return true
+  }
+
+  /** The person opened a rail, a bar or a tab: that stage goes first. */
+  private openStage(stage: Stage): void {
+    this.railChosen = choose(this.railChosen, stage)
+    this.order = readingOrder(this.feed.data.stages, (x) => this.feed.data.stage(x)?.total ?? 0, this.railChosen)
+    this.applyFit()
   }
 
   // ---- gestures --------------------------------------------------------------------------
@@ -1716,11 +1853,7 @@ export class BoardPane {
       case 'keep': this.keepWord(); break
       case 'more': if (stage) { this.feed.loadMore(stage); this.paintStage(stage) } break
       case 'rail':
-        if (stage) {
-          this.railChosen = choose(this.railChosen, stage)
-          this.order = readingOrder(this.feed.data.stages, (x) => this.feed.data.stage(x)?.total ?? 0, this.railChosen)
-          this.applyFit()
-        }
+        if (stage) this.openStage(stage)
         break
       case 'retry': this.feed.retryNow(); break
       case 'close': this.host.close(this.api?.id ?? ''); break
@@ -1736,6 +1869,7 @@ export class BoardPane {
       } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.keepWord() }
       return
     }
+    if (this.ktabKey(e, t)) return
     if (this.pickKey(e, t)) return
     if (this.sureKey(e, t)) return
     if (this.askKey(e, t)) return

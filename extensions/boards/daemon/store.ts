@@ -28,7 +28,7 @@ export interface StoreOptions {
 export interface BrokenBoard { id: string; file: string; reason: string }
 export interface CreateInput { name: string; view?: BoardRecord['view']; filter?: Filter; pinDesk?: string }
 /** `pinDesk` null: take the field away. */
-export interface SetInput { name?: string; view?: BoardRecord['view']; filter?: Filter; grp?: BoardRecord['grp']; fold?: BoardRecord['fold']; order?: BoardRecord['order']; pinDesk?: string | null }
+export interface SetInput { name?: string; view?: BoardRecord['view']; filter?: Filter; grp?: BoardRecord['grp']; fold?: BoardRecord['fold']; order?: BoardRecord['order']; pinDesk?: string | null; kn?: 'tabs' | 'vertical' | 'horizontal' }
 /** `board` absent: it is gone. */
 export type BoardListener = (id: string, board: BoardRecord | undefined) => void
 
@@ -139,6 +139,8 @@ export function openBoardsStore(opts: StoreOptions): BoardsStore {
         ...(patch.pinDesk ? { pinDesk: patch.pinDesk } : {}),
       }
       if (patch.pinDesk === null) delete next.pinDesk
+      if (patch.kn === 'horizontal') delete next.kn
+      else if (patch.kn !== undefined) next.kn = patch.kn
       if (JSON.stringify(next) === JSON.stringify(cur)) return cur
       const saved: BoardRecord = { ...next, updated: now().toISOString(), rev: cur.rev + 1 }
       await write(saved)
