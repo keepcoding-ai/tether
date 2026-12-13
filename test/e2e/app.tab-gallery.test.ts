@@ -472,9 +472,16 @@ test('tab gallery: the tab of every type of pane is the same tab', { timeout: 90
     await page.evaluate(() => window.__tether.processesOpenPad())
     for (const name of ['servidor', 'parado', 'falha']) {
       await open(`processo ${name}`, 'process', async () => {
+        if (name !== 'servidor') {
+          // An ended process lives in "Fechados", whose rows have only "Saída": the pad's own gesture for the tab is the menu action.
+          await page.evaluate(n => (window as unknown as { __tether: { processesMenuRun(n: string, a: string): void } }).__tether.processesMenuRun(n, 'pane'), name)
+          return
+        }
         // "Abrir em guia" (the row's ⋯): the process as a tab.
         await page.evaluate(() => (window as unknown as { __tether: { processesPadExpand(): void } }).__tether.processesPadExpand())
-        await page.locator(`#pads div[data-pad="processes.list"] .pr-r[data-proc="${name}"] button[data-action="more"]`).click()
+        const row = page.locator('#pads div[data-pad="processes.list"] .rpad-row[data-key="r:servidor"]')
+        await row.hover() // the row's actions show on hover (the pads' mold)
+        await row.locator('button[data-ract="more"]').click()
         await page.locator('#ctx-menu li[data-row-id="processes.pane"]').click()
       })
     }
@@ -524,7 +531,7 @@ test('tab gallery: the tab of every type of pane is the same tab', { timeout: 90
       await g.step(`emblema da pessoa ${id ?? ''}`, async () => {
         assert.ok(id)
         await menu(id, 'Emblema…')
-        await page.locator('#ctx-menu.emb-menu li[role=menuitemradio]', { hasText: 'Cliente' }).click()
+        await page.locator('#ctx-menu li[role=menuitemcheckbox]', { hasText: 'Cliente' }).click()
         await page.locator('#ctx-menu').waitFor({ state: 'detached' })
       })
     }
