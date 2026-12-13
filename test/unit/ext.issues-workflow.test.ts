@@ -174,6 +174,21 @@ describe('shared workflows', () => {
     assert.equal(d.workflow!.length, 3)
     assert.match((await ops.readExtras(ctx, d.summary, d)).model!, /modelo Deploy, já apagado/)
   })
+  test('one event per write: a save (create or update) emits one, a remove emits one with removed', async () => {
+    const events: object[] = []
+    const dir = await mkdtemp(join(tmpdir(), 'tether-issues-workflow-'))
+    homes.push(dir)
+    const w = openWorkflows({ io: fsIo, home: dir, onChange: (e) => { events.push(e) } })
+    const a = await w.save({ name: 'Deploy', line: '', rules: ['x'] }, { id: 'u', name: 'ana' } as never)
+    assert.deepEqual(events, [{ workflow: a.workflow.id }])
+    await w.save({ id: a.workflow.id, name: 'Deploy', line: 'l', rules: ['y'] }, { id: 'u', name: 'ana' } as never)
+    assert.equal(events.length, 2)
+    await w.remove(a.workflow.id)
+    assert.deepEqual(events.slice(2), [{ workflow: a.workflow.id, removed: true }])
+    await w.list()
+    await assert.rejects(w.get('nao existe'))
+    assert.equal(events.length, 3, 'reads and refusals emit nothing')
+  })
   test('nothing of the shared folder is read until a workflow op asks (creating and reading issues, none)', async () => {
     const { open, doc, reads } = await bench()
     const s = await open('Deploy')

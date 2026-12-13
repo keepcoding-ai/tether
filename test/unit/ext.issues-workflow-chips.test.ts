@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { doc as fakeDoc, FNode } from './issues-pane-rig.ts'
-import { MISS_AGAIN_MS, WorkflowNames } from '../../extensions/issues/renderer/workflow-names.ts'
+import { WorkflowNames } from '../../extensions/issues/renderer/workflow-names.ts'
 import { WorkflowChips } from '../../extensions/issues/renderer/workflow-chips.ts'
 import type { QuoteEnv } from '../../extensions/issues/renderer/speech-quote.ts'
 import type { SharedInfo } from '../../extensions/issues/renderer/wf-rules.ts'
@@ -17,11 +17,10 @@ class Rig {
   list: SharedInfo[] = [info('w_aaaaaaa', 'Entrega', 3)]
   reads = 0
   failing = false
-  clock = 1000
   opened: string[] = []
   view = new Map<FNode, (v: boolean) => void>()
   gone = new Set<FNode>()
-  names = new WorkflowNames(async () => { this.reads++; if (this.failing) throw new Error('sem conexão'); return this.list }, () => this.clock)
+  names = new WorkflowNames(async () => { this.reads++; if (this.failing) throw new Error('sem conexão'); return this.list })
   env: QuoteEnv = {
     make: (tag) => fakeDoc.createElement(tag) as unknown as HTMLElement,
     watch: (el, cb) => { this.view.set(el as unknown as FNode, cb); return { dispose: () => { this.view.delete(el as unknown as FNode) } } },
@@ -109,14 +108,19 @@ describe('a workflow that is gone', () => {
     assert.equal(text(c), 'Esse workflow não existe mais')
   })
 
-  test('after the window an unknown id reads once more, and finds a workflow an agent made meanwhile', async () => {
+  test('the event `workflow` drops the cache: the next ask reads again and finds a workflow an agent made meanwhile', async () => {
     const r = new Rig()
     const a = r.slot('tether://workflow/w_bbbbbbb')
     r.see(a)
     await tick()
     assert.equal(text(a), 'Esse workflow não existe mais')
     r.list = [...r.list, info('w_bbbbbbb', 'Novo', 1)]
-    r.clock += MISS_AGAIN_MS
+    const before = r.reads
+    const same = r.slot('tether://workflow/w_bbbbbbb')
+    r.see(same)
+    await tick()
+    assert.equal(r.reads, before, 'no event, no second reading: no timer')
+    r.names.invalidate()
     const b = r.slot('tether://workflow/w_bbbbbbb')
     r.see(b)
     await tick()
@@ -131,7 +135,6 @@ describe('a workflow that is gone', () => {
     await tick()
     assert.equal(text(a), 'tether://workflow/w_aaaaaaa')
     r.failing = false
-    r.clock += MISS_AGAIN_MS
     const b = r.slot('tether://workflow/w_aaaaaaa')
     r.see(b)
     await tick()

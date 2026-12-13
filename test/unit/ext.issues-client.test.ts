@@ -39,11 +39,18 @@ class Fake implements IssuesDaemon {
     try { return Promise.resolve(this.handlers.get(name)?.(args) as T) } catch (e) { return Promise.reject(e) }
   }
   onEvent<T>(name: string, listener: (payload: T) => void): { dispose(): void } {
+    if (name === 'workflow') {
+      const w = listener as unknown as () => void
+      this.wfListeners.add(w)
+      return { dispose: () => { this.wfListeners.delete(w) } }
+    }
     assert.equal(name, 'issue')
     const l = listener as unknown as (e: IssueEvent) => void
     this.listeners.add(l)
     return { dispose: () => { this.listeners.delete(l) } }
   }
+  private readonly wfListeners = new Set<() => void>()
+  emitWorkflow(): void { for (const l of [...this.wfListeners]) l() }
   retrier(again: () => void): OfflineRetry {
     return {
       failed: (e) => { if (!isOffline(e)) return false; this.retried.push(again); this.retryEvents.push('failed'); return true },
@@ -250,6 +257,17 @@ describe('events', () => {
     assert.equal(ref.state().status, 'gone')
     assert.equal(ref.state().doc, doc)
     assert.deepEqual(heard, [[ISSUE_ID, undefined]])
+  })
+
+  test('the daemon event `workflow` (an agent saved or removed one) tells the listeners of the shared workflows, and stops with dispose', () => {
+    const { fake, client } = setup()
+    let told = 0
+    client.onWorkflowsChanged(() => { told++ })
+    fake.emitWorkflow()
+    assert.equal(told, 1)
+    client.dispose()
+    fake.emitWorkflow()
+    assert.equal(told, 1)
   })
 
   test('dispose stops hearing the daemon', async () => {

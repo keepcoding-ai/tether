@@ -95,7 +95,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
       if (disposed) return
       const store = openIssuesStore({ io: api.io, home: api.home, log: (m) => api.log(m) })
       const notifier: Notifier = createNotifier(api.delivery, (m) => api.log(m))
-      const ctx: IssuesCtx = { store, slots: api.slots, channels: channelsReady, notifier, desks: api.desks, workflows: openWorkflows({ io: api.io, home: api.home }) }
+      const ctx: IssuesCtx = { store, slots: api.slots, channels: channelsReady, notifier, desks: api.desks, workflows: openWorkflows({ io: api.io, home: api.home, onChange: (e) => { api.events.emit('workflow', e) } }) }
       stop = emitChanges(api, store)
       // What is pending is told, then the index is written: the next start reads only what differs from it.
       closing = async () => { await notifier.settled(); await store.dispose() }

@@ -1,19 +1,13 @@
 // The one small map of the shared workflows (id → name, line, rule count) behind the chips in channels and the names on the tabs.
 // Read lazily, when something that is IN SIGHT asks (a chip scrolled into view, a tab drawn); never at rest, never on a timer. It is
-// marked old (not dropped) by the extension's own signs: a write of this window to the shared workflows and any issue event; the next
-// ask reads it again. The daemon says nothing when an agent saves a workflow, so an id the map does not know reads once more, at
-// most once per `MISS_AGAIN_MS` — a link to a workflow made a moment ago is found, and a link to a removed one costs one read, not one per chip.
+// marked old (not dropped) by the daemon's event `workflow` (each save or removal, by anyone) and any issue event; the next ask reads
+// it again. An id the map does not know on a map that is not old is gone: no timer, no second reading until an event.
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { SharedInfo } from './wf-rules.ts'
 
-/** The shortest time between two readings forced by an id the map does not know. */
-export const MISS_AGAIN_MS = 5000
-
 export class WorkflowNames {
   private readonly read: () => Promise<readonly SharedInfo[]>
-  private readonly now: () => number
   private map: Map<string, SharedInfo> | undefined
-  private at = 0
   private old = false
   /** The last reading failed (offline): what the map says may be old. */
   private failed = false
@@ -21,9 +15,8 @@ export class WorkflowNames {
   private readonly listeners = new Set<() => void>()
   private reads = 0
 
-  constructor(read: () => Promise<readonly SharedInfo[]>, now: () => number) {
+  constructor(read: () => Promise<readonly SharedInfo[]>) {
     this.read = read
-    this.now = now
   }
 
   /** How many readings of the list were made (for the tests). */
@@ -34,14 +27,10 @@ export class WorkflowNames {
 
   /** The workflow's entry, reading the list when the map is missing or old, or the id is not in it. `gone`: it does not exist; `failed`: the list could not be read (offline), nothing is known. */
   async get(id: string): Promise<SharedInfo | 'gone' | 'failed'> {
-    const recent = (): boolean => this.now() - this.at < MISS_AGAIN_MS
-    // A reading that failed is not repeated for every chip: the next one is tried after MISS_AGAIN_MS.
-    if ((this.map === undefined || this.old) && !(this.failed && recent())) await this.load()
+    // Read when the map is missing or old (an unknown id on a map that is not old is gone: the daemon's event marks it old at each save).
+    if (this.map === undefined || this.old) await this.load()
     const found = this.map?.get(id)
     if (found !== undefined) return found
-    if (!this.failed && !recent()) await this.load()
-    const again = this.map?.get(id)
-    if (again !== undefined) return again
     return this.failed || this.map === undefined ? 'failed' : 'gone'
   }
 
@@ -70,11 +59,10 @@ export class WorkflowNames {
     this.reading = this.read().then(
       (list) => {
         this.map = new Map(list.map((w) => [w.id, w]))
-        this.at = this.now()
         this.failed = false
         for (const l of [...this.listeners]) l()
       },
-      () => { this.old = true; this.failed = true; this.at = this.now() },
+      () => { this.old = true; this.failed = true },
     ).then(() => { this.reading = undefined })
     return this.reading
   }

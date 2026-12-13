@@ -204,7 +204,7 @@ export function activate(ui: TetherUi): Disposable[] {
   // ---- the shared workflows: their tabs, the one small name map, the chips in channels ------------
 
   /** The names of the shared workflows, read lazily and kept old-marked by this window's writes and by the issue events (renderer/workflow-names.ts). */
-  const names = new WorkflowNames(() => client.workflowList(), () => Date.now())
+  const names = new WorkflowNames(() => client.workflowList())
   const wlive = new Map<string, WorkflowLive>()
   const workflowSpec = (id: string): { id: string; component: string; tabComponent: string; title: string; params: Record<string, unknown> } =>
     ({ id: workflowPaneId(id), component: WORKFLOW_COMPONENT, tabComponent: WORKFLOW_TAB, title: tabTitle(names.nameOf(id)), params: workflowParams(id) })

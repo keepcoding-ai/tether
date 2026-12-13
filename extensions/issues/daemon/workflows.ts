@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { moveToRemoved } from '../../../src/daemon/attachment-files.ts'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { IssueError, type Who } from '../rules.ts'
-import { readStored, SharedWorkflow } from '../schema.ts'
+import { readStored, SharedWorkflow, type WorkflowEvent } from '../schema.ts'
 
 export type { SharedWorkflow }
 
@@ -30,7 +30,8 @@ export interface Workflows {
   remove(ref: string): Promise<SharedWorkflow>
 }
 
-export function openWorkflows(opts: { io: DaemonIo; home: string; now?: () => Date; random?: () => string }): Workflows {
+/** `onChange` hears each write of this module: one call per save or remove (the daemon turns it into the event `workflow`). */
+export function openWorkflows(opts: { io: DaemonIo; home: string; now?: () => Date; random?: () => string; onChange?: (e: WorkflowEvent) => void }): Workflows {
   const { io } = opts
   const dir = join(opts.home, 'issues', 'workflows')
   const now = opts.now ?? ((): Date => new Date())
@@ -94,6 +95,7 @@ export function openWorkflows(opts: { io: DaemonIo; home: string; now?: () => Da
       await io.writeTextAtomic(pathOf(id), `${JSON.stringify(workflow, null, 2)}\n`)
       if (old) names?.delete(fold(old.name))
       names?.set(fold(workflow.name), id)
+      opts.onChange?.({ workflow: id })
       return { workflow, created: old === undefined }
     },
     async remove(ref) {
@@ -101,6 +103,7 @@ export function openWorkflows(opts: { io: DaemonIo; home: string; now?: () => Da
       if (!w) throw missing(ref)
       await moveToRemoved(io, dir, `${w.id}.json`)
       names?.delete(fold(w.name))
+      opts.onChange?.({ workflow: w.id, removed: true })
       return w
     },
   }

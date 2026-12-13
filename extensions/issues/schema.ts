@@ -249,6 +249,9 @@ export const IssueEvent = z.object({
   attachments: z.literal(true).optional(),
 })
 
+/** The event `workflow`: a shared workflow was saved (created or changed) or, with `removed`, taken away. One per write; the id only, the screen reads the list again when it needs it. */
+export const WorkflowEvent = z.object({ workflow: z.string(), removed: z.literal(true).optional() })
+
 /** A file in the issue's attachments folder, as `read` lists it: read from the folder at read time. `by` is empty for a file put there by hand. */
 export const IssueAttachment = z.object({ name: z.string(), size: Count, at: At, by: z.string().optional(), byName: z.string().optional() })
 
@@ -449,6 +452,7 @@ export type IndexFile = z.infer<typeof IndexFile>
 export type ClosedFile = z.infer<typeof ClosedFile>
 export type ChangedItem = z.infer<typeof ChangedItem>
 export type IssueEvent = z.infer<typeof IssueEvent>
+export type WorkflowEvent = z.infer<typeof WorkflowEvent>
 export type IssueDocument = z.infer<typeof IssueDocument>
 export type IssueAttachment = z.infer<typeof IssueAttachment>
 export type Move = z.infer<typeof Move>

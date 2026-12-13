@@ -9,7 +9,7 @@
 import type { OfflineRetry } from '../../../app/renderer/door/ext-requests.ts'
 import { isOffline } from '../../../app/renderer/door/ext-requests.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import type { ArgsOf, ChangedItem, Deliverable, IssueDocument, IssueEvent, PlanItem, Question, Stage, Summary } from '../schema.ts'
+import type { ArgsOf, ChangedItem, Deliverable, IssueDocument, IssueEvent, PlanItem, Question, Stage, Summary, WorkflowEvent } from '../schema.ts'
 import { applyEvent, newerSummary, reconcile } from './doc-rules.ts'
 import type { SharedInfo } from './wf-rules.ts'
 
@@ -139,6 +139,7 @@ export class IssuesClient {
   /** Told after a write of THIS window to the shared workflows (a save, a removal): the daemon announces no event for them. */
   private readonly workflowListeners = new Set<() => void>()
   private sub: IDisposable | undefined
+  private wfSub: IDisposable | undefined
   /** Issues gone while a `list` was out: the page may still carry them. */
   private readonly goneMeanwhile = new Set<string>()
   private listsOut = 0
@@ -149,11 +150,15 @@ export class IssuesClient {
   start(): void {
     if (this.sub) return
     this.sub = this.daemon.onEvent<IssueEvent>('issue', (e) => { this.onEvent(e) })
+    // The daemon says each save or removal of a shared workflow (whoever made it, an agent too): the listeners read again what is in sight.
+    this.wfSub = this.daemon.onEvent<WorkflowEvent>('workflow', () => { this.workflowsChanged() })
   }
 
   dispose(): void {
     this.sub?.dispose()
     this.sub = undefined
+    this.wfSub?.dispose()
+    this.wfSub = undefined
     for (const entry of this.docs.values()) entry.retry?.dispose()
     this.docs.clear()
     this.cache.clear()
@@ -162,7 +167,7 @@ export class IssuesClient {
     this.workflowListeners.clear()
   }
 
-  /** The shared workflows changed by a write of this window (save, remove, save from an issue). One hearing per listener; the handle stops it. */
+  /** The shared workflows changed (the daemon's event `workflow`: a save or removal by anyone). One hearing per listener; the handle stops it. */
   onWorkflowsChanged(listener: () => void): IDisposable {
     this.workflowListeners.add(listener)
     return { dispose: () => { this.workflowListeners.delete(listener) } }
@@ -426,21 +431,15 @@ export class IssuesClient {
   workflowApply(issue: string, shared: string, merge = false): Promise<WorkflowDone> { return this.call('workflow', issue, { op: 'apply', issue, shared, ...(merge ? { merge: true } : {}) }) }
   /** The issue's rules become a shared workflow named `name` (an existing name is a refusal, `name-taken`). */
   async workflowSave(issue: string, name: string): Promise<WorkflowDone> {
-    const done = await this.call<WorkflowDone>('workflow-save', issue, { op: 'save', issue, name }, 'workflow')
-    this.workflowsChanged()
-    return done
+    return this.call<WorkflowDone>('workflow-save', issue, { op: 'save', issue, name }, 'workflow')
   }
   /** Writes a shared workflow from its text form (`# name`, a line, `- rule`): `shared` (an id) updates that one, none creates one. A name that is taken is a refusal, `name-taken`. */
   async workflowSaveText(text: string, shared?: string): Promise<WorkflowDone> {
-    const done = await this.call<WorkflowDone>('workflow-save', undefined, { op: 'save', text, ...(shared !== undefined ? { shared } : {}) }, 'workflow')
-    this.workflowsChanged()
-    return done
+    return this.call<WorkflowDone>('workflow-save', undefined, { op: 'save', text, ...(shared !== undefined ? { shared } : {}) }, 'workflow')
   }
   /** Takes a shared workflow away (the file goes to .removed; the issues that copied it keep their rules). */
   async workflowRemove(shared: string): Promise<WorkflowDone> {
-    const done = await this.call<WorkflowDone>('workflow-remove', undefined, { op: 'remove', shared }, 'workflow')
-    this.workflowsChanged()
-    return done
+    return this.call<WorkflowDone>('workflow-remove', undefined, { op: 'remove', shared }, 'workflow')
   }
   /** One shared workflow with its rules (name or id), read now. */
   workflowRead(shared: string): Promise<WorkflowDone> { return this.call('workflow-list', undefined, { op: 'read', shared }, 'workflow') }
