@@ -3,7 +3,7 @@
 // the real app on the same pipe, hidden window. Nothing touches the person's tether. Proven here (what only the app shows):
 //   1. an agent saves the shared workflow "deploy" (5 rules) and creates "Chamado de deploy" with it: the tab shows the section with the
 //      5 rules and the origin line "modelo deploy";
-//   2. the person edits the shared "deploy" in its own tab (Editar, one rule out, one in, Salvar): the issue's rules do not change and its
+//   2. the link tether://workflow/<id> opens the pad on the workflow's detail (no tab); the person edits the shared "deploy" there (Editar, one rule out, one in, Salvar): the issue's rules do not change and its
 //      origin line is the same;
 //   3. the person edits the issue's rules (⋯ Editar o workflow, Salvar): the owner gets ONE notice to reread, its read has the new rules,
 //      the origin line says "Mudou aqui: ..."; the header's ⋯ "Escrever o workflow" opens the field on an issue with no rules;
@@ -11,7 +11,7 @@
 //   5. the owner records a deviation with why: the row says "fez diferente ... Porque: ...";
 //   6. "Salvar como compartilhado" from the issue makes a new shared workflow, listed in "Ver todos";
 //   7. a channel line with tether://workflow/<id> draws the chip "workflow compartilhado · deploy · 5 regras"; pressing it opens the
-//      workflow's tab; after Apagar the chip says "Esse workflow não existe mais" and an issue that copied it keeps its rules ("deploy, já apagado");
+//      workflow in the pad ("Ver todos" opens the pad's workflows side); after Apagar the chip says "Esse workflow não existe mais" and an issue that copied it keeps its rules ("deploy, já apagado");
 //   8. no error in the page; one memory line (window MB with the workflow tab open and closed), printed and not asserted.
 // Run alone: node --import ./test/svg-hook.mjs --test test/e2e/app.issues-workflow.test.ts   (one E2E at a time: the build is remade; TETHER_* cleared)
 import { test } from 'node:test'
@@ -172,7 +172,14 @@ test('issue workflows: the section and its origin, a shared edit that does not r
     const activate = (paneId: string): Promise<void> => page.evaluate(id => window.__tether.activatePanel(id), paneId)
     const pane = (title: string): Locator => page.locator('.is-pane').filter({ has: page.locator('.is-t', { hasText: title }) }).first()
     const wfPane = (id: string): Locator => page.locator(`.sw-pane[data-workflow="${id}"]`)
-    const rulesOnScreen = (p: Locator): Promise<string[]> => p.locator('.wf .wf-it[data-k="rule"] .is-ti').allInnerTexts().then(a => a.map(t => t.trim()))
+    const padView = (): Promise<any> => page.evaluate(() => window.__tether.ext.issues!.issuesPad!())
+    /** The link, the chip and "Ver todos" open the pad (its own detail), never a tab: the pad is the way, the tab only where the pad cannot be made. */
+    const openedInPad = async (id: string): Promise<void> => {
+      await until(async () => (await padView())?.detail?.id === id, 15_000, `the pad to show the workflow ${id} as its detail`)
+      assert.equal((await padView()).detail.kind, 'workflow')
+      assert.equal(await page.evaluate(i => window.__tether.panelIds().includes(`workflow:${i}`), id), false, 'no workflow tab was opened for it')
+    }
+    const rulesOnScreen =(p: Locator): Promise<string[]> => p.locator('.wf .wf-it[data-k="rule"] .is-ti').allInnerTexts().then(a => a.map(t => t.trim()))
     const originOf = async (p: Locator): Promise<string> => (await p.locator('.wf .is-wf-from').innerText()).replace(/\s+/g, ' ').trim()
     const rulesOfRead = async (number: number): Promise<string[]> => {
       const read = await asDona('read', { issue: number, all: true })
@@ -234,16 +241,16 @@ test('issue workflows: the section and its origin, a shared edit that does not r
 
     // ---- 2. the person edits the shared "deploy" in its tab: the issue does not change ---------------------------------------------
     await follow(`tether://workflow/${deployId}`)
-    await page.waitForFunction(i => window.__tether.panelIds().includes(`workflow:${i}`), deployId)
+    await openedInPad(deployId)
     const sw = wfPane(deployId)
-    await until(async () => (await sw.locator('.sw-rule').count()) === 5, 15_000, 'the workflow tab to list 5 rules')
-    await pressRow(sw, 'issues.swf-edit')
+    await until(async () => (await sw.locator('.sw-rule').count()) === 5, 15_000, 'the workflow detail to list 5 rules')
+    await sw.locator('.ab-act[data-id="issues.swf-edit"]').click()
     const field = sw.locator('textarea.sw-in')
     await field.waitFor()
     const NEW_RULE = 'Fazer rollback se falhar'
     const edited = (await field.inputValue()).split('\n').filter(l => !l.includes('Anotar o que mudou')).concat(`- ${NEW_RULE}`).join('\n')
     await field.fill(edited)
-    await sw.locator('[data-sw="save"]').click()
+    await sw.locator('.ab-act[data-id="issues.swf-save"]').click()
     await until(async () => (await sw.locator('.sw-rule').allInnerTexts()).includes(NEW_RULE), 15_000, 'the saved shared workflow to show the new rule')
     assert.equal(await sw.locator('.sw-rule').count(), 5, 'one out, one in: still 5')
     await activate(`issue:${made.issue}`)
@@ -307,10 +314,10 @@ test('issue workflows: the section and its origin, a shared edit that does not r
     await until(async () => ((await asDona('workflow', { op: 'list' })).workflows as { name: string }[]).some(w => w.name === 'Chamado de deploy'), 15_000, 'the new shared workflow to be listed')
     await pressRow(p.locator('.wf'), 'issues.wf-apply-shared')
     await pick(undefined, 'Ver todos')
-    await page.waitForFunction(() => window.__tether.panelIds().includes('workflow:all'))
-    const list = page.locator('.sw-pane:has(.sw-li)')
-    await list.first().waitFor()
-    const listed = await list.first().locator('.sw-li-n').allInnerTexts()
+    await until(async () => { const v = await padView(); return v?.mode === 'list' && v.side === 'workflows' }, 15_000, 'the pad to show its workflows side')
+    assert.equal(await page.evaluate(() => window.__tether.panelIds().includes('workflow:all')), false, 'no list tab was opened')
+    await page.locator('.ip-wi').first().waitFor()
+    const listed = (await page.locator('.ip-wi .ip-wt').allInnerTexts()).map(t => t.trim())
     assert.ok(['deploy', 'revisão', 'Chamado de deploy'].every(n => listed.includes(n)), `"Ver todos" lists them all: ${listed.join(', ')}`)
 
     // ---- 7. the channel chip, the tab it opens, Apagar -------------------------------------------------------------------------------
@@ -336,17 +343,20 @@ test('issue workflows: the section and its origin, a shared edit that does not r
       return
     }
     await chip.click()
-    await until(() => page.evaluate(i => window.__tether.activeId() === `workflow:${i}`, deployId), 15_000, 'the chip to open the workflow tab')
-    await until(async () => (await wfPane(deployId).locator('.sw-rule').count()) === 5, 15_000, 'the tab to list the rules')
+    await openedInPad(deployId)
+    await until(async () => (await wfPane(deployId).locator('.sw-rule').count()) === 5, 15_000, 'the pad detail to list the rules')
     await sleep(1000)
-    await deep('WORKFLOW A (tab open)')
+    await deep('WORKFLOW A (pad detail open)')
     const open = await metrics()
     await pressRow(wfPane(deployId), 'issues.swf-remove')
     await page.getByRole('button', { name: /^\s*Apagar/ }).first().click()
     await wfPane(deployId).locator('.sw-gone').waitFor()
     assert.match(await wfPane(deployId).locator('.sw-gone').innerText(), /Esse workflow não existe mais/)
     await activate(`channel:${hz}`)
-    await tabPane.locator('.is-quote-miss').waitFor()
+    await tabPane.locator('.is-quote-miss').waitFor().catch(async (e: unknown) => {
+      const seen = await tabPane.locator('[data-workflow], .is-quote-miss').evaluateAll(es => es.map(x => `${(x as any).className}|${(x as any).hidden}|${(x as any).innerText.replace(/\s+/g, ' ').slice(0, 80)}`)).catch(() => ['(unreadable)'])
+      throw new Error(`no "workflow gone" chip in the channel tab after Apagar in the pad; chips seen: ${seen.join(' // ') || 'none'}; active ${await page.evaluate(() => window.__tether.activeId())}; ${String(e).slice(0, 80)}`)
+    })
     assert.match(await tabPane.locator('.is-quote-miss').first().innerText(), /Esse workflow não existe mais/, 'the chip says the workflow is gone')
     await openIssue(second.issue)
     const p2 = pane('Segundo chamado')
@@ -356,28 +366,26 @@ test('issue workflows: the section and its origin, a shared edit that does not r
     assert.deepEqual(await rulesOfRead(second.number), (await rulesOnScreen(p2)), 'and the owner reads the same')
 
     // ---- 8. memory line: the window with the workflow tab open and closed -----------------------------------------------------------
-    await activate(`workflow:${deployId}`)
-    const closer = page.locator(`.tether-tab[data-slot="workflow:${deployId}"] .close`)
-    await closer.first().waitFor({ state: 'attached' })
-    await closer.first().dispatchEvent('click')
-    await until(() => page.evaluate(i => !window.__tether.panelIds().includes(`workflow:${i}`), deployId), 15_000, 'the workflow tab to close')
+    /** Leaves the pad's detail the way the person does: the ‹ of the pad bar's trail, back to the list. */
+    const leaveDetail = async (): Promise<void> => {
+      await page.locator('.pad-crumb-back').first().click()
+      await until(async () => (await padView())?.mode !== 'detail', 15_000, 'the ‹ to take the pad out of the detail')
+    }
+    await leaveDetail()
     await sleep(1500)
-    await deep('WORKFLOW B (tab closed)')
+    await deep('WORKFLOW B (pad detail left)')
     const closedNow = await metrics()
-    // Repeat: open and close another workflow tab 5 more times; if the renderer's heap/nodes/listeners climb, it is ours.
+    // Repeat: open and leave another workflow's detail 5 more times; if the renderer's heap/nodes/listeners climb, it is ours.
     for (let k = 0; k < 5; k++) {
       await follow(`tether://workflow/${reviewId}`)
-      await until(() => page.evaluate(i => window.__tether.panelIds().includes(`workflow:${i}`), reviewId), 15_000, 'the review tab to open')
-      await until(async () => (await wfPane(reviewId).locator('.sw-rule').count()) > 0, 15_000, 'the review tab to list rules')
+      await openedInPad(reviewId)
+      await until(async () => (await wfPane(reviewId).locator('.sw-rule').count()) > 0, 15_000, 'the review detail to list rules')
       await sleep(500)
-      const c = page.locator(`.tether-tab[data-slot="workflow:${reviewId}"] .close`)
-      await c.first().waitFor({ state: 'attached' })
-      await c.first().dispatchEvent('click')
-      await until(() => page.evaluate(i => !window.__tether.panelIds().includes(`workflow:${i}`), reviewId), 15_000, 'the review tab to close')
+      await leaveDetail()
     }
     await sleep(1500)
-    await deep('WORKFLOW C (after 5 more open/close)')
-    console.log(`\nMEDIDA (o app escondido): janela com a guia do workflow aberta ${open.renderer} MB, depois de fechar (sobra a lista "Ver todos": guias workflow:* abertas:${(await page.evaluate(() => window.__tether.panelIds())).filter(i => i.startsWith('workflow:')).length}) ${closedNow.renderer} MB; app inteiro ${open.mb} -> ${closedNow.mb} MB\n`)
+    await deep('WORKFLOW C (after 5 more open/leave)')
+    console.log(`\nMEDIDA (o app escondido): janela com o detalhe do workflow aberto ${open.renderer} MB, depois de sair ${closedNow.renderer} MB; app inteiro ${open.mb} -> ${closedNow.mb} MB\n`)
 
     const bad = errors.filter(e => !/ResizeObserver loop/.test(e))
     assert.deepEqual(bad, [], `no error in the page: ${bad.join('\n')}`)

@@ -78,10 +78,21 @@ export const editDiffers = (text: string, saved: string): boolean => text !== sa
 
 export type SwfState = 'loading' | 'ready' | 'gone' | 'failed'
 
-export interface SwfRowSpec { id: string; icon: string; label: string; danger?: true; disabled?: true }
+export interface SwfRowSpec { id: string; icon: string; label: string; danger?: true; disabled?: true; pin?: 'primary' }
 
-/** The ids of the tab's rows (stable: the person pins them in the bar). */
-export const SWF_ROW = { edit: 'issues.swf-edit', apply: 'issues.swf-apply', discuss: 'issues.swf-discuss', copy: 'issues.swf-copy', remove: 'issues.swf-remove', new: 'issues.swf-new' } as const
+/** The ids of the tab's rows (stable: the person pins them in the bar). Save and cancel are rows only while the editor is open. */
+export const SWF_ROW = {
+  edit: 'issues.swf-edit', apply: 'issues.swf-apply', discuss: 'issues.swf-discuss', copy: 'issues.swf-copy', remove: 'issues.swf-remove', new: 'issues.swf-new',
+  save: 'issues.swf-save', cancel: 'issues.swf-cancel',
+} as const
+
+/** The editor's two rows (pinned: they are the bar's buttons while it is open); the save is off while it is being written. */
+export function editRows(writing: boolean): SwfRowSpec[] {
+  return [
+    { id: SWF_ROW.save, icon: 'floppy-disk', label: 'Salvar', pin: 'primary', ...(writing ? { disabled: true as const } : {}) },
+    { id: SWF_ROW.cancel, icon: 'x', label: 'Cancelar', pin: 'primary' },
+  ]
+}
 
 /**
  * The ⋯ of a workflow's tab. While it is being read, or gone, or the editor is open, there is nothing to act on (the rows stay, so the
@@ -90,12 +101,12 @@ export const SWF_ROW = { edit: 'issues.swf-edit', apply: 'issues.swf-apply', dis
 export function swfRows(state: SwfState, editing: boolean, busy: boolean): SwfRowSpec[] {
   if (state === 'gone') return []
   const off = state !== 'ready' || editing || busy
-  const row = (id: string, icon: string, label: string, extra: { danger?: true; always?: true } = {}): SwfRowSpec => ({
-    id, icon, label, ...(extra.danger ? { danger: true as const } : {}), ...(off && !extra.always ? { disabled: true as const } : {}),
+  const row = (id: string, icon: string, label: string, extra: { danger?: true; always?: true; pin?: true } = {}): SwfRowSpec => ({
+    id, icon, label, ...(extra.danger ? { danger: true as const } : {}), ...(extra.pin ? { pin: 'primary' as const } : {}), ...(off && !extra.always ? { disabled: true as const } : {}),
   })
   return [
-    row(SWF_ROW.edit, 'pencil-simple', 'Editar'),
-    row(SWF_ROW.apply, 'checks', 'Aplicar numa issue'),
+    row(SWF_ROW.edit, 'pencil-simple', 'Editar', { pin: true }),
+    row(SWF_ROW.apply, 'checks', 'Aplicar numa issue', { pin: true }),
     row(SWF_ROW.discuss, 'chats-circle', 'Discutir'),
     row(SWF_ROW.copy, 'link', 'Copiar link', { always: true }),
     row(SWF_ROW.remove, 'trash', 'Apagar', { danger: true }),
@@ -105,6 +116,11 @@ export function swfRows(state: SwfState, editing: boolean, busy: boolean): SwfRo
 /** The ⋯ of the list's tab: only the new workflow. */
 export function listRows(editing: boolean): SwfRowSpec[] {
   return [{ id: SWF_ROW.new, icon: 'plus', label: 'Novo workflow', ...(editing ? { disabled: true as const } : {}) }]
+}
+
+/** The list's rows while the editor of a new workflow is open: the same two as one workflow's editor. */
+export function listEditRows(writing: boolean): SwfRowSpec[] {
+  return [...listRows(true), ...editRows(writing)]
 }
 
 // ---- the list ----------------------------------------------------------------------------------

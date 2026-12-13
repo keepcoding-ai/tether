@@ -21,6 +21,7 @@ Abra uma issue só quando a pessoa pedir. Se já existe uma para o trabalho, man
 
 ```
 issues_list {"text": "relatório"}              # abertas, a mais recente primeiro; "closed": true inclui as fechadas
+issues_list {"workflow": "<id do fluxo>", "closed": true}   # só as que seguem esse fluxo compartilhado
 issues_read {"issue": 12}                      # leitura curta; veja o passo 2
 issues_set  {"issue": 12, "owner": "<seu nome ou slot>"}   # se o trabalho agora é seu
 ```
@@ -136,6 +137,7 @@ O workflow é o "jeito de fazer" da issue: regras curtas (`r1`, `r2`…) que o d
 - **Desvio.** Fez diferente de uma regra? Registre na hora e **sempre com o porquê**: `{"op": "deviate", "issue": 12, "rule": "r1", "text": "testei depois do deploy", "why": "o ambiente de teste estava fora"}`. Só o dono registra desvio. O desvio não muda a regra: ele conta o que aconteceu.
 - **Da conversa para um modelo.** Se a conversa acertou um jeito que vai se repetir: escreva-o como texto (`# Nome`, uma linha dizendo para que serve, uma linha `- regra` por regra) e salve com `{"op": "save", "text": "…"}`; ou, se as regras já estão numa issue, `{"op": "save", "issue": 12, "name": "Deploy", "line": "para subir o site"}` (a issue passa a seguir o modelo novo). Nome repetido (maiúscula e acento não contam) atualiza o que já existe. Fale o modelo no canal pelo link `tether://workflow/<id>`, que a resposta traz.
 - **Remover.** `{"op": "remove", "shared": "deploy"}` tira o modelo (o arquivo é guardado à parte); as issues que o copiaram ficam como estão.
+- **Quem usa, trazer, renomear, duplicar.** `{"op": "uses", "shared": "deploy"}` diz quais issues abertas copiaram o modelo (e o que cada cópia pôs ou tirou) e quantas fechadas o usaram; `list` já traz quantas abertas usam cada um. `{"op": "bring", "issue": 12}` leva ao modelo o que a cópia da issue mudou (as regras que ela pôs e as que tirou; vale só se ela segue um único modelo que ainda existe e a cópia difere dele) e passa a cópia a valer como igual. `{"op": "rename", "shared": "deploy", "name": "Deploy do site"}` muda o nome e mantém o id (nome em uso é recusado); `{"op": "duplicate", "shared": "deploy"}` faz "Deploy (cópia)", ou o `name` dado.
 
 ## Erros comuns
 

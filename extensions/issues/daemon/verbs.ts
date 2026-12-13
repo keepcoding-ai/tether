@@ -168,12 +168,12 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   verb({
     name: 'list',
     description: 'List issues, newest change first: the open ones by default (`closed: true` adds the closed ones, `stage` picks stages). `text` searches title, tags, owner and number. Answers the total, the count by stage (with the same filters) and a page; `cursor` is the `next` of the previous answer.',
-    help: 'Lista issues: [texto] (--stage, --owner, --to, --tag, --with-you, --channel, --desk, --pause, --batch, --can-return, --closed, --limit, --cursor).',
+    help: 'Lista issues: [texto] (--stage, --owner, --to, --tag, --with-you, --channel, --desk, --workflow, --pause, --batch, --can-return, --closed, --limit, --cursor).',
     docs: {
       pause: 'Only paused ones: `suspended`, `hibernated` or `any` (both). Hibernated issues are left out of the default list and counts; this asks for them.', batch: 'Only the ones a single call with a filter paused: the batch id it answered.',
       canReturn: 'true: only paused ones that may come back now (the issue they wait for closed, or their date passed); false: paused ones that may not.',
       text: 'Words that all appear in the title, tags, owner or number (`issue#12`); accents and case do not matter.', stage: 'Only these stages: planning, doing, presenting, closed.',
-      owner: 'An agent: slot id or unique name.', to: 'An agent or `user`: who the issue is for.', tag: 'One tag.', with_you: 'Only those with something waiting for the person.', channel: 'Only those tied to this channel: room name or id.', desk: 'Only those that live in this desk: its id.',
+      owner: 'An agent: slot id or unique name.', to: 'An agent or `user`: who the issue is for.', tag: 'One tag.', with_you: 'Only those with something waiting for the person.', channel: 'Only those tied to this channel: room name or id.', desk: 'Only those that live in this desk: its id.', workflow: 'Only those that follow this shared workflow: its id (open and closed ones).',
       closed: 'Include the closed ones (default: only open).', limit: 'Page size, 1 to 200 (default 50).', cursor: 'The `next` of the previous page.',
     },
     positional: ['text'],
@@ -346,12 +346,12 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'workflow',
-    description: 'The workflow of an issue: the rules the owner follows (r1, r2…), and the shared workflows they are copied from. `op`: `set` (rules of an `issue`, from `text`, one per line), `apply` (copy the shared `shared` into an `issue`, replacing its rules; the answer says it replaced; with `merge: true` it only adds the missing rules of the model and keeps the ones the issue has, and says how many it added), `deviate` (the owner records having done differently: `text`, always with `why`, optionally the `rule`), `save` (a shared workflow from `text` "# name / what it is for / - rule", or from the rules of an `issue` with `name`: the issue then follows it), `list`, `read` (the text of `shared`), `remove` (`shared`: the file is kept in workflows/.removed). A shared workflow is a model: changing it never changes an issue that copied it. Say the link of a shared one in the channel as `tether://workflow/<id>`. The owner is told when someone else changes the rules.',
-    help: 'Workflow: <op> (set|apply|deviate|save|list|read|remove) com --issue, --shared, --text, --name, --line, --rule, --why, --merge (apply: juntar em vez de trocar).',
+    description: 'The workflow of an issue: the rules the owner follows (r1, r2…), and the shared workflows they are copied from. `op`: `set` (rules of an `issue`, from `text`, one per line), `apply` (copy the shared `shared` into an `issue`, replacing its rules; the answer says it replaced; with `merge: true` it only adds the missing rules of the model and keeps the ones the issue has, and says how many it added), `deviate` (the owner records having done differently: `text`, always with `why`, optionally the `rule`), `save` (a shared workflow from `text` "# name / what it is for / - rule", or from the rules of an `issue` with `name`: the issue then follows it), `list`, `read` (the text of `shared`), `remove` (`shared`: the file is kept in workflows/.removed), `uses` (`shared`: the open issues that copied it, with what each copy added and took against the model, and how many closed ones did), `bring` (`issue`: the issue follows exactly one model and its copy differs from it; what the copy added and took is done to the model, which is saved, and the copy then counts as equal), `rename` (`shared`, `name`: same id), `duplicate` (`shared`, optional `name`; default "<name> (cópia)"). A shared workflow is a model: changing it never changes an issue that copied it. Say the link of a shared one in the channel as `tether://workflow/<id>`. The owner is told when someone else changes the rules.',
+    help: 'Workflow: <op> (set|apply|deviate|save|list|read|remove|uses|bring|rename|duplicate) com --issue, --shared, --text, --name, --line, --rule, --why, --merge (apply: juntar em vez de trocar).',
     docs: {
-      op: 'set, apply, deviate, save, list, read or remove.', issue: REF, shared: 'A shared workflow: its name (case and accents do not matter) or id `w_…`.',
+      op: 'set, apply, deviate, save, list, read, remove, uses, bring, rename or duplicate.', issue: REF, shared: 'A shared workflow: its name (case and accents do not matter) or id `w_…`.',
       text: 'set: the rules, one per line. deviate: what you did differently. save: the workflow as text ("# name", a line that says what it is for, "- rule" lines).',
-      name: 'save from an issue: the name of the shared workflow (an existing name updates that one).', line: 'save from an issue: what the workflow is for, one line.',
+      name: 'save from an issue: the name of the shared workflow (an existing name updates that one). rename: the new name (a name in use is refused). duplicate: the name of the copy.', line: 'save from an issue: what the workflow is for, one line.',
       merge: 'apply: true adds the model\'s missing rules to the issue\'s own ("Juntar"), keeping the old ones; absent or false replaces them ("Trocar").',
       rule: 'deviate: the rule it departs from (r3).', why: 'deviate: why you did differently. Required.',
     },

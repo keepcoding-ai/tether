@@ -1,0 +1,206 @@
+/* The pad "Issues" (renderer/pad.ts, pad-rows.ts): the list of the open issues, the closed view and the issue inside the pad. Classes carry
+   the prefix ip-; only the app's tokens, so both themes follow. No :has(): the view and the folds are classes and attributes set by the
+   code that knows them. The look is the validated page's (prancheta): same names, order and words. */
+.ip-pad { height: 100%; min-height: 0; display: flex; flex-direction: column; position: relative; color: var(--fg); font: 13px var(--ui); }
+.ip-pad [hidden] { display: none !important; }
+.ip-pad button { font: inherit; color: inherit; cursor: pointer; }
+.ip-pad button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ip-pad svg.ph { width: 1em; height: 1em; flex: none; fill: currentColor; }
+.ip-pad mark { background: color-mix(in srgb, var(--accent) 26%, transparent); color: inherit; border-radius: 2px; }
+.ip-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ip-empty { margin: 16px 12px; color: var(--fg-dim); line-height: 1.5; }
+
+/* The strip: what waits for the person, when the first group does not already say it. */
+.ip-strip { flex: none; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px 0 12px; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--x-alert) 35%, transparent); background: color-mix(in srgb, var(--x-alert) 13%, transparent); color: var(--fg); font-size: 12.5px; text-align: left; }
+.ip-strip:hover { background: color-mix(in srgb, var(--x-alert) 20%, transparent); }
+.ip-st-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+
+/* The top: the flip (issues | workflows) beside the search. */
+.ip-top { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 8px 4px; }
+.ip-flip { flex: none; display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.ip-flip button { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px 0 7px; border: 0; background: var(--bg); color: var(--fg-dim); font-size: 12px; }
+.ip-flip button + button { border-left: 1px solid var(--border); }
+.ip-flip button:hover { color: var(--fg); }
+.ip-flip button.on { background: color-mix(in srgb, var(--accent) 16%, var(--bg-2)); color: var(--accent); font-weight: 600; }
+.ip-srch { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 4px 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg-dim); cursor: text; }
+.ip-srch:focus-within { border-color: var(--accent); }
+.ip-q { flex: 1; min-width: 0; border: 0; background: none; outline: none; padding: 0; font: inherit; font-size: 12.5px; color: var(--fg); }
+.ip-srch kbd { font: 11px var(--ui); color: var(--fg-dim); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; line-height: 15px; }
+.ip-qx { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--fg-dim); }
+.ip-qx:hover { background: var(--bg-hover); color: var(--fg); }
+.ip-qx svg.ph { width: 11px; height: 11px; }
+
+/* The list: the group-by, the filter chips, the window of rows, the footer. */
+.ip-list, .ip-closed { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ip-by { flex: none; display: flex; gap: 1px; padding: 0 8px 4px; }
+.ip-by button { height: 22px; padding: 0 9px; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font-size: 12px; }
+.ip-by button:hover { background: var(--bg-hover); color: var(--fg); }
+.ip-by button[aria-checked="true"] { background: var(--bg-hover); color: var(--fg); font-weight: 600; }
+.ip-flt { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 0 9px 7px; font-size: 12px; color: var(--fg-dim); }
+.ip-lnk { border: 0; background: none; padding: 0 2px; color: var(--accent); font-size: 12px; }
+.ip-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 21px; padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; background: none; color: var(--fg-dim); font-size: 11.5px; white-space: nowrap; }
+.ip-chip b { font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
+.ip-chip i { font-style: normal; font-variant-numeric: tabular-nums; }
+.ip-chip:hover { background: var(--bg-hover); }
+.ip-chip.dash { border-style: dashed; border-color: color-mix(in srgb, var(--fg-dim) 60%, transparent); }
+.ip-chip.on { padding-right: 5px; border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); background: color-mix(in srgb, var(--accent) 13%, transparent); }
+.ip-chip svg.ph { width: 10px; height: 10px; }
+.ip-out { white-space: nowrap; }
+.ip-out b, .ip-cst b { color: var(--fg); }
+.ip-cst { flex: none; padding: 0 10px 7px; font-size: 12px; color: var(--fg-dim); }
+.ip-scroll { position: relative; flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 4px 0 10px; scrollbar-width: thin; scrollbar-color: var(--bg-hover-2) transparent; outline: none; }
+.rpad-spacer { position: relative; }
+.ip-scroll > .rpad-spacer > * { position: absolute; left: 0; right: 0; top: 0; }
+
+/* A row: two lines. The gutter on the left holds the caret of a group. */
+.ip-row { display: flex; align-items: center; padding: 0 10px 0 28px; cursor: pointer; border-radius: 7px; user-select: none; box-sizing: border-box; height: 48px; }
+.ip-row.you { height: 64px; }
+.ip-row:hover { background: var(--bg-hover); }
+.ip-rm { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ip-l1, .ip-l2 { display: flex; align-items: center; gap: 6px; min-width: 0; height: 18px; }
+.ip-rt { flex: 1; min-width: 0; border: 0; background: none; padding: 0; outline: none; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; line-height: 18px; color: var(--fg); }
+/* The global `button:hover` paints a button; the title is text on the row, so its own hover keeps the row's color. */
+.ip-rt:hover { background: none; }
+.ip-row:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ip-l2 { font-size: 12px; color: var(--fg-dim); }
+.ip-ro { flex: none; display: inline-flex; }
+.ip-rs { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 17px; }
+.ip-al { font-weight: 600; color: var(--fg); margin-right: 3px; }
+.ip-rv { flex: none; font-size: 11.5px; color: var(--fg-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ip-row.you .ip-l2 { height: 33px; align-items: flex-start; }
+.ip-row.you .ip-rs { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 16px; }
+.ip-row.you .ip-rv { align-self: flex-end; line-height: 17px; }
+.ip-st { flex: none; font-weight: 500; font-size: 12px; color: var(--fg-dim); }
+.ip-st.doing { color: var(--ok-text, var(--ok)); }
+.ip-st.blocked { color: var(--warn-text, var(--warn)); font-weight: 600; }
+.ip-ask { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 16px; padding: 0 5px; border-radius: 8px; background: var(--x-alert); color: var(--x-alert-foreground); font-size: 11px; font-weight: 700; }
+.ip-ak { display: inline-flex; align-items: center; gap: 2px; }
+.ip-ask svg.ph { width: 11px; height: 11px; stroke: currentColor; stroke-width: 10; }
+.ip-acts { flex: none; display: none; align-items: center; gap: 1px; margin: -3px -4px -3px 0; }
+.ip-row:hover .ip-acts, .ip-row:focus-within .ip-acts { display: flex; }
+.ip-row:hover .ip-rv, .ip-row:focus-within .ip-rv { display: none; }
+.ip-row.you:hover .ip-rv, .ip-row.you:focus-within .ip-rv { display: block; visibility: hidden; }
+.ip-row.you .ip-acts { position: absolute; right: 8px; bottom: 7px; margin: 0; padding-left: 20px; background: linear-gradient(90deg, transparent, var(--bg-hover) 18px); }
+.ip-ic { display: inline-grid; grid-auto-flow: column; gap: 4px; place-items: center; height: 22px; min-width: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); }
+.ip-ic:hover { background: var(--bg-hover-2); color: var(--fg); }
+.ip-ic.tx { padding: 0 6px; font-size: 11.5px; color: var(--fg); }
+
+/* A group's header and the row "mais N". */
+.ip-g { display: flex; align-items: center; width: 100%; height: 34px; padding: 6px 10px 0 8px; gap: 6px; border: 0; border-radius: 7px; background: none; text-align: left; font-size: 12.5px; color: var(--fg-dim); box-sizing: border-box; }
+.ip-g:hover { color: var(--fg); }
+.ip-gc { flex: none; display: grid; place-items: center; width: 14px; }
+.ip-gc svg.ph { width: 11px; height: 11px; transition: transform var(--motion-fast, 120ms); }
+.ip-g.open .ip-gc svg.ph { transform: rotate(90deg); }
+.ip-gt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--fg); }
+.ip-g.you .ip-gt { color: color-mix(in srgb, var(--x-alert) 72%, var(--fg)); }
+.ip-go { display: inline-flex; }
+.ip-gn { flex: none; padding: 0 7px; border-radius: 9px; background: var(--bg-hover); font-size: 11px; line-height: 16px; color: var(--fg-dim); font-weight: 400; font-variant-numeric: tabular-nums; }
+.ip-g.you .ip-gn { background: var(--x-alert); color: var(--x-alert-foreground); font-weight: 700; }
+.ip-cnt { display: inline-block; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; font: 700 10.5px/16px var(--ui); text-align: center; background: var(--x-alert); color: var(--x-alert-foreground); flex: none; }
+.ip-gs { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.ip-m { display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0 10px 0 28px; border: 0; border-radius: 7px; background: none; font-size: 12px; color: var(--fg-dim); box-sizing: border-box; }
+.ip-m:hover { color: var(--fg); background: var(--bg-hover); }
+.ip-m .ip-gc { width: 12px; }
+.ip-m .ip-gc svg.ph { transform: rotate(90deg); }
+.ip-m.open .ip-gc svg.ph { transform: rotate(-90deg); }
+
+/* The footer: the closed ones. */
+.ip-foot { flex: none; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 10px 0 12px; border: 0; border-top: 1px solid var(--border); background: var(--bg-2); color: var(--fg-dim); font-size: 12px; text-align: left; }
+.ip-foot:hover { color: var(--fg); }
+.ip-sp { flex: 1; }
+/* The cut: one line under the list says how many are shown of how many there are. */
+.ip-cut { flex: none; padding: 6px 12px; border-top: 1px solid var(--border); color: var(--fg-dim); font-size: 12px; line-height: 1.4; }
+.ip-cmore { flex: none; height: 30px; margin: 0 10px 8px; border: 1px solid var(--border); border-radius: 6px; background: none; color: var(--fg-dim); font-size: 12px; }
+.ip-cmore:hover { background: var(--bg-hover); color: var(--fg); }
+
+/* Nothing to show. */
+.ip-nil { display: grid; justify-items: center; gap: 8px; padding: 44px 22px 20px; text-align: center; color: var(--fg-dim); line-height: 1.5; }
+.ip-nil > svg.ph { width: 24px; height: 24px; }
+.ip-nil h4 { margin: 0; font-size: 14px; font-weight: 600; color: var(--fg); overflow-wrap: anywhere; }
+.ip-nil p { margin: 0 0 4px; max-width: 32ch; text-wrap: pretty; }
+.ip-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-2); font-size: 12.5px; }
+.ip-btn:hover { background: var(--bg-hover); }
+.ip-btn.quiet { background: none; }
+
+/* The issue inside the pad takes the whole pad: the bar's trail says where it is. */
+.ip-detail { flex: 1; min-height: 0; }
+.ip-pad[data-mode="detail"] > .ip-top, .ip-pad[data-mode="closed"] > .ip-top { display: none; }
+.ip-wf { flex: 1; min-height: 0; }
+
+/* The button of a row that waits for the person, and the box that opens under it (fixed height: the list is a window). */
+.ip-res { flex: none; height: 20px; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--x-alert) 55%, var(--border)); border-radius: 5px; background: none; font-size: 11.5px; color: var(--fg); }
+.ip-res:hover { background: var(--bg-hover-2); }
+.ip-bx { box-sizing: border-box; height: 116px; margin: 0 8px 0 28px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-2); overflow: hidden; }
+.ip-bx[data-mode="done"] { height: 38px; flex-direction: row; align-items: center; gap: 8px; border-style: dashed; }
+.ip-bx-s { margin: 0; height: 32px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 12px; line-height: 16px; color: var(--fg-dim); }
+.ip-bx-s b { color: var(--fg); margin-right: 4px; }
+.ip-bx[data-mode="done"] .ip-bx-s { height: auto; flex: 1; min-width: 0; color: var(--fg); }
+.ip-bx-in { flex: none; height: 26px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12.5px; outline: none; }
+.ip-bx-in:focus { border-color: var(--accent); }
+.ip-bx-n { margin: 0; font-size: 11.5px; line-height: 14px; color: var(--warn-text, var(--warn)); }
+.ip-bx-b { display: flex; gap: 6px; margin-top: auto; }
+.ip-bx-b .ip-btn { height: 24px; padding: 0 10px; font-size: 12px; }
+.ip-btn.pri { background: var(--accent); border-color: var(--accent); color: var(--accent-foreground, #fff); }
+.ip-btn.pri:hover { filter: brightness(1.08); }
+.ip-btn:disabled { opacity: .55; cursor: default; }
+
+/* The multi-select: a chosen row, the group head's "escolher grupo", and the bar that takes the footer's place. */
+.ip-row.sel { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+.ip-gsel { display: none; flex: none; margin-left: auto; padding: 0 6px; border-radius: 5px; font-size: 11.5px; color: var(--accent); }
+.ip-gsel:hover { background: var(--bg-hover-2); }
+.ip-g:hover .ip-gsel, .ip-pad.picking .ip-gsel { display: inline; }
+.ip-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 10px; border-top: 1px solid var(--border); background: var(--bg-2); font-size: 12px; color: var(--fg-dim); }
+.ip-bh { display: flex; align-items: center; gap: 8px; flex: 1 1 100%; }
+.ip-bn { color: var(--fg); }
+.ip-bo { color: var(--fg-dim); }
+.ip-bh .ip-lnk { margin-left: auto; }
+.ip-ba { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 100%; }
+.ip-bb { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); font-size: 12px; }
+.ip-bb:hover:not(:disabled) { background: var(--bg-hover); }
+.ip-bb:disabled { opacity: .45; cursor: default; }
+.ip-bk { font-style: normal; font-size: 11px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+.ip-bk:empty { display: none; }
+.ip-bnote { display: flex; align-items: center; gap: 10px; flex: 1 1 100%; }
+.ip-bt { color: var(--fg); font-weight: 600; flex: 1; }
+
+/* The workflows side: a short list of rows (name, what it is for, how many rules and uses), the search over all of it, and the actions on hover. */
+.ip-wside { height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.ip-wside > .ip-top { padding-top: 4px; }
+.ip-wlist { padding: 4px 6px 10px; }
+.ip-wi { display: grid; gap: 2px; padding: 7px 10px 7px 12px; border-radius: 7px; cursor: pointer; min-width: 0; }
+.ip-wi:hover, .ip-wi:focus-within { background: var(--bg-hover); }
+.ip-wl1 { display: flex; align-items: center; gap: 6px; min-width: 0; height: 22px; }
+.ip-pad .ip-wt { flex: 1; min-width: 0; padding: 0; border: 0; background: none; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--fg); outline: none; }
+.ip-pad .ip-wt:hover { background: none; }
+.ip-wacts { flex: none; display: none; align-items: center; gap: 1px; }
+.ip-wi:hover .ip-wacts, .ip-wi:focus-within .ip-wacts, .ip-use:hover .ip-wacts, .ip-use:focus-within .ip-wacts { display: flex; }
+.ip-wlt, .ip-wn, .ip-wh { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--fg); }
+.ip-wlt.dim, .ip-wn, .ip-wh, .ip-dim { color: var(--fg-dim); }
+.ip-wh { font-style: italic; }
+.ip-wren { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ip-wren-in { box-sizing: border-box; width: 100%; height: 22px; padding: 0 7px; border: 1px solid var(--accent); border-radius: 5px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12.5px; outline: none; }
+.ip-wbad { margin: 0; font-size: 11.5px; line-height: 14px; color: var(--warn-text, var(--warn)); white-space: normal; }
+.ip-wbad:empty { display: none; }
+.ip-wi.renaming { height: auto; }
+.ip-wlist > .sw-ed { margin: 4px 6px 10px; }
+.ip-btn.pri svg.ph { margin-right: 2px; }
+
+/* A workflow inside the pad: its text (the tab's own pane) and, under it, who uses it. */
+.ip-detail > .ip-wdet { height: 100%; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--bg-hover-2) transparent; }
+.ip-wdet > .is-shell { height: auto; }
+.ip-wdet > .is-shell > .is-pane { height: auto; overflow: visible; }
+.ip-uses { display: grid; gap: 4px; padding: 10px 12px 16px; border-top: 1px solid var(--border); }
+.ip-uh { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--fg); }
+.ip-un { margin: 0 0 4px; font-size: 12px; line-height: 16px; color: var(--fg-dim); }
+.ip-ul { display: grid; gap: 2px; }
+.ip-use { position: relative; display: flex; align-items: flex-start; gap: 6px; border-radius: 7px; }
+.ip-use:hover, .ip-use:focus-within { background: var(--bg-hover); }
+.ip-um { flex: 1; min-width: 0; display: grid; gap: 1px; padding: 6px 8px; border: 0; border-radius: 7px; background: none; text-align: left; cursor: pointer; }
+.ip-um:hover { background: none; }
+.ip-ut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.ip-us { font-size: 12px; color: var(--fg-dim); }
+.ip-us .ip-st { margin-right: 4px; }
+.ip-ud { font-size: 12px; line-height: 16px; color: var(--fg-dim); white-space: normal; overflow-wrap: anywhere; }
+.ip-use.changed .ip-ud { color: var(--fg); }
+.ip-use .ip-wacts { margin: 5px 6px 0 0; }
+.ip-ucl { justify-self: start; padding: 4px 8px; }

@@ -128,6 +128,10 @@ export interface IssuesStore {
   /** Newest first. */
   activity(id: string, q?: { limit?: number; before?: number }): Promise<ActivityRead[]>
   idOfNumber(number: number): string | undefined
+  /** The open issues (memory only) whose rules were copied from a shared workflow; with `closed` not false, also how many closed ones were (closed.json read now, for this call only). */
+  usesOf(workflow: string, o?: { closed?: boolean }): Promise<{ open: Summary[]; closed?: number }>
+  /** How many open issues follow each shared workflow, in one pass over memory; no closed issue is read. */
+  useCounts(): Promise<Map<string, number>>
   /** The number of an issue that exists (open or closed), from memory. */
   numberOf(id: string): number | undefined
   /** The issues tied to a channel. */
@@ -160,8 +164,8 @@ const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').t
 const haystackOf = (s: Summary): string => fold([`issue#${s.number}`, s.title, ...s.tags, s.ownerName ?? ''].join('\n'))
 const sameTimes = (a: Times, b: Times): boolean => a.issue === b.issue && a.items === b.items
 const hashOf = (text: string): string => createHash('sha1').update(text).digest('base64url').slice(0, 16)
-/** The entry's marks, or undefined for an entry of the old format (it has to be read again). */
-const marksOf = (e: IndexEntry): Marks | undefined => (e.sizes && e.hashes ? { mtimes: e.mtimes, sizes: e.sizes, hashes: e.hashes } : undefined)
+/** The entry's marks, or undefined for an entry of the old format or of an older shape of summary (it has to be read again). */
+const marksOf = (e: IndexEntry): Marks | undefined => (e.sizes && e.hashes && e.shape === 2 ?{ mtimes: e.mtimes, sizes: e.sizes, hashes: e.hashes } : undefined)
 const pauseAsked = (q: ListQuery): boolean => q.pause !== undefined || q.batch !== undefined || q.canReturn !== undefined
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
@@ -230,7 +234,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
   // ---- the index -----------------------------------------------------------------------------
 
   const entryOf = (summary: Summary, marks: Marks): Entry => ({ summary, marks, haystack: haystackOf(summary) })
-  const stored = (e: Entry): IndexFile['issues'][number] => ({ ...e.summary, ...e.marks })
+  const stored = (e: Entry): IndexFile['issues'][number] => ({ ...e.summary, ...e.marks, shape: 2 })
 
   /** The entries of closed.json as they are on disk; a file that does not validate is logged and counts as empty. */
   async function readClosedFile(): Promise<ClosedFile['issues']> {
@@ -454,7 +458,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
         for (const { entry, from } of tried) {
           const kept = marksOf(entry)
           if (kept && stats && sameTimes(kept.mtimes, stats.mtimes) && sameTimes(kept.sizes, stats.sizes)) {
-            const { mtimes, sizes, hashes, ...summary } = entry
+            const { mtimes, sizes, hashes, shape, ...summary } = entry
             return { summary, marks: kept, from }
           }
         }
@@ -498,7 +502,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     const out = new Map<string, Summary>()
     for (const e of onDisk) {
       if (!closedIds.has(e.id) || closedUnsaved.has(e.id)) continue
-      const { mtimes, sizes, hashes, ...summary } = e
+      const { mtimes, sizes, hashes, shape, ...summary } = e
       out.set(e.id, summary)
     }
     for (const [id, e] of closedUnsaved) if (e !== null && closedIds.has(id)) out.set(id, e.summary)
@@ -545,6 +549,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
         if (q.to !== undefined && s.to !== q.to) return
         if (q.channel !== undefined && s.channel !== q.channel) return
         if (q.desk !== undefined && s.desk !== q.desk) return
+        if (q.workflow !== undefined && s.wfFrom?.includes(q.workflow) !== true) return
         if (q.with_you && s.withYou === 0) return
         if (tag !== undefined && !s.tags.some((t) => fold(t) === tag)) return
         if (!words.every((w) => haystack.includes(w))) return
@@ -557,7 +562,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
         if (wanted(s.stage)) hits.push(s)
       }
       // The closed ones are read from disk only when they are listed, or when a filter decides how many of them count.
-      const filtered = q.owner !== undefined || q.to !== undefined || q.channel !== undefined || q.desk !== undefined || q.with_you === true || tag !== undefined || words.length > 0 || asked
+      const filtered = q.owner !== undefined || q.to !== undefined || q.channel !== undefined || q.desk !== undefined || q.workflow !== undefined || q.with_you === true || tag !== undefined || words.length > 0 || asked
       const read = wanted('closed') || filtered ? await closedSummaries() : undefined
       // From here on nothing awaits: the open and the closed are taken in the same instant, whatever an act did meanwhile.
       for (const { summary, haystack } of index.values()) take(summary, haystack)
@@ -704,6 +709,22 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       return out
     },
 
+    async usesOf(workflow, o = {}) {
+      await ready
+      const open = [...index.values()].map((e) => e.summary).filter((s) => s.wfFrom?.includes(workflow)).sort(byNewest)
+      if (o.closed === false) return { open }
+      // The closed ones are read (closed.json) only here, for this request, and only counted.
+      const read = await closedSummaries()
+      let closed = 0
+      for (const id of closedIds.keys()) if ((closedUnsaved.get(id)?.summary ?? read.get(id))?.wfFrom?.includes(workflow)) closed++
+      return { open, closed }
+    },
+    async useCounts() {
+      await ready
+      const counts = new Map<string, number>()
+      for (const { summary } of index.values()) for (const w of summary.wfFrom ?? []) counts.set(w, (counts.get(w) ?? 0) + 1)
+      return counts
+    },
     idOfNumber: (number) => byNumber.get(number),
     numberOf: (id) => index.get(id)?.summary.number ?? closedIds.get(id)?.number,
     issuesOfChannel: (channel) => [...byChannel.get(channel) ?? []],

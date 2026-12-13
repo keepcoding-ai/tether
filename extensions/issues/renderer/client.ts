@@ -44,6 +44,10 @@ export interface WorkflowDone { text?: string; data?: { workflows?: SharedInfo[]
 // ---- errors ----------------------------------------------------------------------------------
 
 /** Every request of the client fails with this: the cause, the issue and the act it hit, and what to do next. */
+/** What the verb `workflow` answers to `uses`. */
+export interface WorkflowUse { id: string; number: number; title: string; owner?: string; ownerName?: string; stage: Stage; add: string[]; cut: string[]; froms: number; by?: string }
+export interface WorkflowUses { workflow: string; open: WorkflowUse[]; closed: number }
+
 export class IssueRequestError extends Error {
   /** The daemon's code (`broken-file`, `no-issue`, `bad-state`…), or `offline`. */
   readonly code: string
@@ -65,7 +69,7 @@ const WHAT: Record<string, string> = {
   resolve: 'resolver a pergunta', approve: 'aprovar', return: 'devolver', close: 'fechar a issue', reopen: 'reabrir a issue', link: 'copiar o link',
   activity: 'ler o histórico', channel: 'ligar a issue ao canal', desk: 'levar a issue para uma mesa',
   suspend: 'suspender a issue', hibernate: 'hibernar a issue', resume: 'retomar a issue', seen: 'marcar a pausa como vista',
-  block: 'gravar o trecho do item', workflow: 'mudar o workflow', 'workflow-list': 'ler os workflows compartilhados', 'workflow-save': 'salvar o workflow como compartilhado', 'workflow-remove': 'apagar o workflow compartilhado', attach: 'anexar o arquivo', detach: 'tirar o anexo', path: 'achar a pasta dos anexos',
+  block: 'gravar o trecho do item', workflow: 'mudar o workflow', 'workflow-list': 'ler os workflows compartilhados', 'workflow-save': 'salvar o workflow como compartilhado', 'workflow-remove': 'apagar o workflow compartilhado', 'workflow-uses': 'ler quem usa o workflow', 'workflow-rename': 'renomear o workflow compartilhado', 'workflow-duplicate': 'duplicar o workflow compartilhado', 'workflow-bring': 'trazer a mudança da cópia para o modelo', attach: 'anexar o arquivo', detach: 'tirar o anexo', path: 'achar a pasta dos anexos',
 }
 
 /** The daemon's refusal already names cause, data and what to do; the client adds what was being done and to which issue. */
@@ -198,12 +202,12 @@ export class IssuesClient {
   /** One reading of an issue by number or id (the closed ones too), kept nowhere: for whoever caches it itself (the speech quotes). */
   readOnce(ref: string | number): Promise<IssueDocument> { return this.call<IssueDocument>('read', typeof ref === 'string' ? ref : undefined, { issue: ref }) }
 
-  /** The daemon's list (filters of the verb `list`); what comes is kept in the cache. */
-  async list(args: ListArgs = {}): Promise<IssueListPage> {
+  /** The daemon's list (filters of the verb `list`); what comes is kept in the cache, unless `keep` is false (the closed ones the pad lists are never kept). */
+  async list(args: ListArgs = {}, o: { keep?: boolean } = {}): Promise<IssueListPage> {
     this.listsOut++
     try {
       const page = await this.call<IssueListPage>('list', undefined, args)
-      for (const s of page.issues) if (!this.goneMeanwhile.has(s.id)) this.keep(s)
+      if (o.keep !== false) for (const s of page.issues) if (!this.goneMeanwhile.has(s.id)) this.keep(s)
       return page
     } finally {
       if (--this.listsOut === 0) this.goneMeanwhile.clear()
@@ -441,6 +445,14 @@ export class IssuesClient {
   async workflowRemove(shared: string): Promise<WorkflowDone> {
     return this.call<WorkflowDone>('workflow-remove', undefined, { op: 'remove', shared }, 'workflow')
   }
+  /** The open issues that follow a shared workflow, each with what its copy added and took, and how many closed ones followed it (read from disk now). */
+  workflowUses(shared: string): Promise<WorkflowUses> { return this.call<WorkflowDone>('workflow-uses', undefined, { op: 'uses', shared }, 'workflow').then((d) => d.data as unknown as WorkflowUses) }
+  /** A new name for a shared workflow (a name taken is a refusal, `name-taken`, in the daemon's words). */
+  workflowRename(shared: string, name: string): Promise<WorkflowDone> { return this.call('workflow-rename', undefined, { op: 'rename', shared, name }, 'workflow') }
+  /** A copy of a shared workflow under a new name (none given: the daemon numbers it). */
+  workflowDuplicate(shared: string, name?: string): Promise<WorkflowDone> { return this.call('workflow-duplicate', undefined, { op: 'duplicate', shared, ...(name === undefined ? {} : { name }) }, 'workflow') }
+  /** Puts what the issue's copy added and took into the model it follows. */
+  workflowBring(issue: string): Promise<WorkflowDone> { return this.call('workflow-bring', issue, { op: 'bring', issue }, 'workflow') }
   /** One shared workflow with its rules (name or id), read now. */
   workflowRead(shared: string): Promise<WorkflowDone> { return this.call('workflow-list', undefined, { op: 'read', shared }, 'workflow') }
   /** The shared workflows, read now: asked only when a menu or picker that lists them opens. */

@@ -13,10 +13,11 @@ import { isSecretName, sizeLabel } from '../../channels/attachments.ts'
 import { applyItem, approve, askQuestion, BLOCK_MAX, deliver, resolveQuestion, returnDeliverable } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
-import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, openWork, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
+import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, openWork, parseIssueRef, pauseIssue, quoted, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
 import { LISTS, type ActivityEntry, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
 import type { Notifier } from './notify.ts'
 import { asList, deviate, joinWf, modelWords, parseRules, parseWf, setRules, wfText } from '../workflow-rules.ts'
+import { ruleChanges } from '../wf-origin.ts'
 import { pauseLine, type ReadExtras } from './read-view.ts'
 import type { SharedWorkflow, Workflows } from './workflows.ts'
 import type { Acted, ActivityRead, IssuesStore, ItemsRule, ListPage } from './store.ts'
@@ -508,8 +509,48 @@ export async function workflowOp(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>)
     case 'list': {
       forbid('list', 'issue', 'shared', 'text', 'name', 'line', 'rule', 'why')
       const list = await sharedOf(ctx).list()
-      return { text: list.length === 0 ? '(nenhum workflow compartilhado)' : list.map(sharedLine).join('\n'), data: { workflows: list.map((w) => ({ id: w.id, name: w.name, line: w.line, rules: w.rules.length })) } }
+      // Open uses are counted now, in one pass over memory; no closed issue is read for a list.
+      const uses = await ctx.store.useCounts()
+      return { text: list.length === 0 ? '(nenhum workflow compartilhado)' : list.map((w) => `${sharedLine(w)}${uses.get(w.id) ? ` · ${uses.get(w.id)} em uso` : ''}`).join('\n'), data: { workflows: list.map((w) => ({ id: w.id, name: w.name, line: w.line, rules: w.rules.length, uses: uses.get(w.id) ?? 0 })) } }
     }
+    case 'uses': {
+      need('uses', 'shared (o nome ou o id)', a.shared)
+      forbid('uses', 'issue', 'text', 'name', 'line', 'rule', 'why')
+      const w = await sharedOf(ctx).get(a.shared!)
+      const found = await ctx.store.usesOf(w.id)
+      const open = await Promise.all(found.open.map(async (s) => {
+        const doc = (await ctx.store.get(s.id)).doc
+        const { add, cut: cuts } = ruleChanges(doc.wf?.base ?? [], doc.workflow.map((r) => r.text))
+        // `by` is who made the copy as it stands now (the one who applied it) and `froms` how many models it follows: what the screen needs to say who changed it and whether "Trazer" can act (bring takes exactly one model).
+        return { id: s.id, number: s.number, title: s.title, ...(s.owner === undefined ? {} : { owner: s.owner, ownerName: s.ownerName ?? '' }), stage: s.stage, add, cut: cuts, froms: asList(doc.wf?.from).length, ...(doc.wf?.by === undefined ? {} : { by: doc.wf.by }) }
+      }))
+      const closed = found.closed ?? 0
+      const lines = open.map((u) => `issue#${u.number} ${quoted(u.title)}${u.ownerName ? ` (${u.ownerName})` : ''}: ${u.add.length} a mais, ${u.cut.length} a menos`)
+      return { text: `${w.name} (${w.id}): ${open.length} ${open.length === 1 ? 'issue aberta usa' : 'issues abertas usam'}, ${closed} ${closed === 1 ? 'fechada usou' : 'fechadas usaram'}${lines.length > 0 ? `\n${lines.join('\n')}` : ''}`, data: { workflow: w.id, open, closed } }
+    }
+    case 'rename': {
+      need('rename', 'shared (o nome ou o id)', a.shared); need('rename', 'name (o nome novo)', a.name)
+      forbid('rename', 'issue', 'text', 'line', 'rule', 'why')
+      const w = await sharedOf(ctx).get(a.shared!)
+      const name = wantLine(a.name!, 'name', 200)
+      const saved = await sharedOf(ctx).save({ id: w.id, name, line: w.line, rules: w.rules }, by)
+      return { text: `workflow ${JSON.stringify(w.name)} passou a se chamar ${JSON.stringify(name)} (${w.id}). As issues que o copiaram não mudam.`, data: { workflow: saved.workflow, renamed: true } }
+    }
+    case 'duplicate': {
+      need('duplicate', 'shared (o nome ou o id)', a.shared)
+      forbid('duplicate', 'issue', 'text', 'line', 'rule', 'why')
+      const w = await sharedOf(ctx).get(a.shared!)
+      let name = a.name === undefined ? `${w.name} (cópia)` : wantLine(a.name, 'name', 200)
+      // A save under a name in use would update that workflow; a duplicate never does. With no name given a copy of a copy is numbered;
+      // a name the person gave that is taken is refused.
+      const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+      const taken = new Map((await sharedOf(ctx).list()).map((x) => [fold(x.name), x.id]))
+      if (a.name === undefined) { for (let n = 2; taken.has(fold(name)); n++) name = `${w.name} (cópia ${n})` }
+      else if (taken.has(fold(name))) throw new IssueError('name-taken', `já existe um workflow compartilhado chamado ${JSON.stringify(name)} (${taken.get(fold(name))}); escolha outro nome para a cópia`)
+      const saved = await sharedOf(ctx).save({ name, line: w.line, rules: w.rules }, by)
+      return { text: `workflow ${JSON.stringify(w.name)} duplicado como ${JSON.stringify(name)} (${saved.workflow.id}). Link: ${workflowUrl(saved.workflow.id)}`, data: { workflow: saved.workflow, from: w.id, created: true, url: workflowUrl(saved.workflow.id) } }
+    }
+    case 'bring': return bringToModel(ctx, by, a)
     case 'read': {
       need('read', 'shared (o nome ou o id)', a.shared)
       const w = await sharedOf(ctx).get(a.shared!)
@@ -568,6 +609,46 @@ export async function workflowOp(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>)
       return { act, data: {} }
     }
   }
+}
+
+/**
+ * "Trazer para o modelo": what the issue's copy added to and took from the model's rules (against `wf.base`) is done to the model, which
+ * is saved (the event `workflow`), and the copy then counts as equal to what it is now. Only what the model lacks (adds) or still has
+ * (cuts) is touched, so what entered the model meanwhile stays.
+ */
+async function bringToModel(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>): Promise<WorkflowOutcome> {
+  need('bring', 'issue', a.issue)
+  if (a.shared !== undefined || a.text !== undefined || a.name !== undefined || a.line !== undefined || a.rule !== undefined || a.why !== undefined) {
+    throw new IssueError('bad-arg', 'workflow bring: só usa issue (o modelo é o que ela copiou); tire os outros campos e repita')
+  }
+  const { id } = await resolveIssue(ctx, a.issue!)
+  const { issue, doc } = await ctx.store.get(id)
+  const refuse = (cause: string, next: string): IssueError => new IssueError('bad-workflow', `workflow bring: issue#${issue.number} ${cause}; ${next}`)
+  if (issue.closedAt !== undefined) throw refuse('está fechada', 'só uma issue aberta traz mudanças ao modelo; reabra-a com `reopen` ou salve as regras dela com workflow op save')
+  const from = asList(doc.wf?.from)
+  if (from.length !== 1) throw refuse(from.length === 0 ? 'não segue nenhum modelo compartilhado' : `segue ${from.length} modelos (${from.join(', ')}) e não há um só para receber a mudança`, 'salve as regras dela como modelo com workflow op save (issue e name)')
+  const rules = doc.workflow.map((r) => r.text)
+  const { add, cut: cuts } = ruleChanges(doc.wf?.base ?? [], rules)
+  if (add.length + cuts.length === 0) throw refuse('não mudou nada em relação ao modelo', 'não há o que trazer; mude as regras dela com workflow op set antes')
+  const model = await sharedOf(ctx).get(from[0]!).catch((e: unknown) => {
+    if (e instanceof IssueError && e.code === 'no-workflow') throw refuse(`copiou o modelo ${from[0]}, que não existe mais`, 'salve as regras dela como um modelo novo com workflow op save (issue e name)')
+    throw e
+  })
+  const next = model.rules.filter((r) => !cuts.includes(r))
+  const put: string[] = []
+  for (const r of add) {
+    if (next.includes(r)) continue
+    // After the rule that came before it in the copy, when the model has it; at the end otherwise.
+    const before = rules[rules.indexOf(r) - 1]
+    const at = before === undefined ? -1 : next.lastIndexOf(before)
+    if (before !== undefined && at >= 0) next.splice(at + 1, 0, r); else next.push(r)
+    put.push(r)
+  }
+  const removed = cuts.filter((r) => model.rules.includes(r))
+  const saved = await sharedOf(ctx).save({ id: model.id, name: model.name, line: model.line, rules: next }, by)
+  const words = [put.length > 0 && `pôs ${put.length} ${put.length === 1 ? 'regra' : 'regras'}`, removed.length > 0 && `tirou ${removed.length} ${removed.length === 1 ? 'regra' : 'regras'}`].filter(Boolean).join(' e ') || 'já tinha o mesmo'
+  const act = await actOnItems(ctx, by, id, (cur, stamp) => setRules(cur, rules, stamp, { wf: { from: [model.id], fromName: [model.name], base: [...rules], by: by.id, at: stamp.at }, said: `trouxe a mudança para o modelo ${JSON.stringify(model.name)}: ${words}` }))
+  return { act, data: { workflow: saved.workflow.id, added: put.length, removed: removed.length } }
 }
 
 /** "Salvar como compartilhado": the issue's rules become a shared workflow (created, or the one of that name updated) and the issue then follows it. */

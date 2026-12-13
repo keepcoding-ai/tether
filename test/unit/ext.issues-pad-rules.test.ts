@@ -1,0 +1,210 @@
+// The pure rules of the pad "Issues": the moment, the groups and their order, the search terms, the filters and their suggestions, the
+// cut of a long group, the words of a row, the closed months and the strip.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { Summary } from '../../extensions/issues/schema.ts'
+import {
+  ago, askWords, asksOf, BYS, chipName, contextOf, cutOldest, DAY, groupsOf, highlight, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, nowOf, outcomeOf,
+  parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, suggest, valueOf, waitedFor, TOP, type Filter, type Names,
+} from '../../extensions/issues/renderer/pad-rules.ts'
+
+const NOW = Date.parse('2026-12-12T14:00:00Z')
+const iso = (msAgo: number): string => new Date(NOW - msAgo).toISOString()
+const counts = { planned: 0, doing: 0, blocked: 0, done: 0, parked: 0 }
+
+let n = 0
+function issue(o: Partial<Summary> = {}): Summary {
+  n++
+  return {
+    id: `i_${n}`, number: n, title: `Issue ${n}`, stage: 'doing', owner: 'a1', ownerName: 'Ana', to: 'user', toName: 'você', openedBy: 'user', openedByName: 'você',
+    tags: [], created: iso(9 * DAY), updated: iso(60_000 * 30), withYou: 0, questions: 0, delivered: 0, approved: 0, deliverables: 0, counts: { ...counts }, ...o,
+  } as Summary
+}
+const names: Names & { owner(id: string): string } = { desk: (d) => ({ d1: 'Atrium', d2: 'Tether' })[d ?? ''] ?? '', owner: (id) => ({ a1: 'Ana', a2: 'Beto' })[id] ?? id }
+
+test('the moment: what waits for the person first, then a pause, then days without change, then the stage', () => {
+  assert.equal(momentOf(issue({ withYou: 1, questions: 1 }), NOW), 'you')
+  assert.equal(momentOf(issue({ withYou: 1, pause: { kind: 'suspended', by: 'a1', byName: 'Ana', at: iso(DAY) } }), NOW), 'you')
+  assert.equal(momentOf(issue({ pause: { kind: 'suspended', by: 'a1', byName: 'Ana', at: iso(DAY), seen: true } }), NOW), 'suspended')
+  assert.equal(momentOf(issue({ pause: { kind: 'hibernated', by: 'a1', byName: 'Ana', at: iso(DAY), seen: true } }), NOW), 'hibernated')
+  assert.equal(momentOf(issue({ updated: iso(5 * DAY) }), NOW), 'stale')
+  assert.equal(momentOf(issue({ updated: iso(5 * DAY - 1000) }), NOW), 'doing')
+  assert.equal(momentOf(issue({ stage: 'planning' }), NOW), 'planning')
+  assert.equal(momentOf(issue({ stage: 'presenting' }), NOW), 'presenting')
+})
+
+test('blocked: only when something is blocked and nothing is being done; a pause says its kind first', () => {
+  assert.equal(stateOf(issue({ counts: { ...counts, blocked: 1 } })), 'blocked')
+  assert.equal(stateOf(issue({ counts: { ...counts, blocked: 1, doing: 1 } })), 'doing')
+  assert.equal(isBlocked(issue({ stage: 'planning', counts: { ...counts, blocked: 2 } })), true)
+  assert.equal(stateOf(issue({ counts: { ...counts, blocked: 1 }, pause: { kind: 'suspended', by: 'a1', byName: 'Ana', at: iso(DAY) } })), 'suspended')
+  assert.equal(stateOf(issue({ stage: 'closed' })), 'closed')
+})
+
+test('search terms: plain words and the fields; accents and case do not count', () => {
+  assert.deepEqual(parseTerms('Ação  #Menu dono:ana @beto mesa:Tether ※Atrium tag:x'), [
+    { w: 'acao' }, { k: 'tag', w: 'menu' }, { k: 'owner', w: 'ana' }, { k: 'owner', w: 'beto' }, { k: 'desk', w: 'tether' }, { k: 'desk', w: 'atrium' }, { k: 'tag', w: 'x' },
+  ])
+  assert.deepEqual(parseTerms('   '), [])
+  const s = issue({ title: 'Menu de ações', tags: ['ui-menu'], desk: 'd1' })
+  const t = (q: string): boolean => passes(s, parseTerms(q), [], names)
+  assert.equal(t('acoes'), true)
+  assert.equal(t('ana'), true)
+  assert.equal(t('atrium'), true)
+  assert.equal(t('tag:ui'), true)
+  assert.equal(t('#menu'), false, 'a tag is matched from its start')
+  assert.equal(t('tag:acoes'), false, 'a field term looks only at its field')
+  assert.equal(t('menu zzz'), false, 'every word must hold')
+})
+
+test('filters: an owner and a tag are both, two owners are either; "espera você" and "blocked" are filters too', () => {
+  const a = issue({ owner: 'a1', tags: ['x'] }), b = issue({ owner: 'a2', ownerName: 'Beto', tags: ['x'] }), c = issue({ owner: 'a2', ownerName: 'Beto', tags: ['y'], withYou: 1, questions: 1 })
+  const f = (...fs: Filter[]): string[] => [a, b, c].filter((s) => passes(s, [], fs, names)).map((s) => s.id)
+  assert.deepEqual(f({ k: 'owner', v: 'a1' }, { k: 'owner', v: 'a2' }), [a.id, b.id, c.id])
+  assert.deepEqual(f({ k: 'owner', v: 'a2' }, { k: 'tag', v: 'x' }), [b.id])
+  assert.deepEqual(f({ k: 'ask', v: '' }), [c.id])
+  assert.equal(isFiltering('  ', []), false)
+  assert.equal(isFiltering('x', []), true)
+  assert.equal(isFiltering('', [{ k: 'ask', v: '' }]), true)
+  assert.equal(chipName({ k: 'owner', v: 'a2' }, names), 'Beto')
+  assert.equal(chipName({ k: 'desk', v: 'd1' }, names), 'Atrium')
+  assert.equal(chipName({ k: 'desk', v: '' }, names), 'fora de mesa')
+  assert.equal(chipName({ k: 'ask', v: '' }, names), 'espera você')
+})
+
+test('suggestions: the last word starts an owner, a desk or a tag; each with its count; at most 3; the ones already a filter are left out', () => {
+  const items = [issue({ owner: 'a1', tags: ['menu', 'mesa-nova'], desk: 'd1' }), issue({ owner: 'a1', tags: ['menu'], desk: 'd2' }), issue({ owner: 'a2', ownerName: 'Beto', tags: [] })]
+  const pool = { owners: new Map([['a1', 'Ana'], ['a2', 'Beto']]), desks: new Map([['d1', 'Atrium'], ['d2', 'Tether']]), tags: ['menu', 'mesa-nova', 'zzz'] }
+  assert.deepEqual(suggest('x', items, pool, []), [], 'one letter suggests nothing')
+  assert.deepEqual(suggest('me', items, pool, []).map((s) => [s.k, s.v, s.c]), [['tag', 'menu', 2], ['tag', 'mesa-nova', 1]])
+  assert.deepEqual(suggest('foo an', items, pool, []).map((s) => [s.k, s.v, s.c]), [['owner', 'a1', 2]], 'only the last word counts')
+  assert.deepEqual(suggest('nova', items, pool, []).map((s) => s.v), ['mesa-nova'], 'a word inside a hyphenated name starts it')
+  assert.deepEqual(suggest('me', items, pool, [{ k: 'tag', v: 'menu' }]).map((s) => s.v), ['mesa-nova'])
+  assert.deepEqual(suggest('tag:me', items, pool, []).map((s) => s.k), ['tag', 'tag'], 'a field word looks only at its field')
+  assert.deepEqual(suggest('te', items, pool, []).map((s) => [s.k, s.v]), [['desk', 'd2']])
+  assert.equal(suggest('zzz', items, pool, []).length, 0, 'a tag no issue has is not offered')
+})
+
+test('highlight: the plain words of the search mark the title; a field term does not', () => {
+  assert.deepEqual(highlight('Menu de ações', parseTerms('acoes me')), [{ text: 'Me', on: true }, { text: 'nu de ', on: false }, { text: 'ações', on: true }])
+  assert.deepEqual(highlight('Menu', parseTerms('#menu')), [{ text: 'Menu', on: false }])
+  assert.deepEqual(highlight('Menu', []), [{ text: 'Menu', on: false }])
+})
+
+test('groups by moment: the page order, empty groups kept for the pad to drop', () => {
+  const items = [issue({ withYou: 1, questions: 1 }), issue(), issue({ stage: 'planning' }), issue({ updated: iso(6 * DAY) })]
+  const g = groupsOf('moment', items, NOW, names)
+  assert.deepEqual(g.map((x) => x.key), ['you', 'doing', 'presenting', 'stale', 'planning', 'suspended', 'hibernated'])
+  assert.deepEqual(g.map((x) => x.items.length), [1, 1, 0, 1, 1, 0, 0])
+  assert.equal(g[0]!.title, 'Esperam você')
+})
+
+test('groups by owner, desk and tag: the biggest first, the nameless last; an issue with two tags is in both', () => {
+  const items = [issue({ owner: 'a1', tags: ['x', 'y'], desk: 'd1' }), issue({ owner: 'a2', ownerName: 'Beto', tags: ['x'] }), issue({ owner: 'a2', ownerName: 'Beto', tags: [], desk: 'd1' }), issue({ owner: undefined, ownerName: undefined })]
+  const o = groupsOf('owner', items, NOW, names)
+  assert.deepEqual(o.map((x) => [x.title, x.items.length]), [['Beto', 2], ['Ana', 1], ['sem dono', 1]])
+  const d = groupsOf('desk', items, NOW, names)
+  assert.deepEqual(d.map((x) => [x.title, x.items.length]), [['Atrium', 2], ['fora de mesa', 2]])
+  const t = groupsOf('tag', items, NOW, names)
+  assert.deepEqual(t.map((x) => [x.title, x.items.length]), [['x', 2], ['y', 1], ['sem tag', 2]])
+  assert.deepEqual(BYS.map((b) => b[0]), ['moment', 'desk', 'owner', 'tag'])
+})
+
+test('order inside a group: whoever waits longest first in "Esperam você"; the chosen order elsewhere', () => {
+  const a = issue({ withYou: 1, questions: 1, askSince: iso(10 * 60_000), title: 'b' }), b = issue({ withYou: 1, delivered: 1, askSince: iso(3 * 3600_000), title: 'a' })
+  assert.deepEqual(sortGroup('moment', 'you', [a, b], 'recent').map((s) => s.id), [b.id, a.id])
+  const x = issue({ updated: iso(60_000), title: 'zeta' }), y = issue({ updated: iso(3600_000), title: 'alfa' })
+  assert.deepEqual(sortGroup('owner', 'a1', [y, x], 'recent').map((s) => s.title), ['zeta', 'alfa'])
+  assert.deepEqual(sortGroup('owner', 'a1', [x, y], 'old').map((s) => s.title), ['alfa', 'zeta'])
+  assert.deepEqual(sortGroup('owner', 'a1', [x, y], 'name').map((s) => s.title), ['alfa', 'zeta'])
+  const p = issue({ updated: iso(9 * DAY) }), q = issue({ updated: iso(7 * DAY), withYou: 1, questions: 1 }), r = issue({ updated: iso(6 * DAY) })
+  assert.deepEqual(sortGroup('moment', 'stale', [p, r, q], 'ask').map((s) => s.id), [q.id, p.id, r.id], 'asks first, then the longest still')
+})
+
+test('a group is open unless it is shut and nothing is searched; the person\'s fold wins', () => {
+  assert.equal(isOpen({}, 'moment.you', false, false), true)
+  assert.equal(isOpen({}, 'moment.suspended', true, false), false)
+  assert.equal(isOpen({}, 'moment.suspended', true, true), true)
+  assert.equal(isOpen({ 'moment.you': false }, 'moment.you', false, false), false)
+  assert.equal(isOpen({ 'moment.suspended': true }, 'moment.suspended', true, false), true)
+})
+
+test('the cut keeps the first N of an ordered list and says how many it leaves out; N is the caller\'s', () => {
+  const xs = [1, 2, 3, 4, 5, 6, 7]
+  assert.deepEqual(cutOldest(xs, TOP, false), { shown: [1, 2, 3, 4, 5], extra: 2, cut: true })
+  assert.deepEqual(cutOldest(xs, TOP, true), { shown: xs, extra: 2, cut: true })
+  assert.deepEqual(cutOldest(xs, 3, false), { shown: [1, 2, 3], extra: 4, cut: true })
+  assert.deepEqual(cutOldest([1, 2, 3, 4, 5], TOP, false), { shown: [1, 2, 3, 4, 5], extra: 0, cut: false })
+  assert.deepEqual(cutOldest([], 2, false), { shown: [], extra: 0, cut: false })
+  // A row being answered past the cut keeps its place; the rest stay cut ("mais N" counts only those).
+  assert.deepEqual(cutOldest(xs, TOP, false, (n) => n === 7), { shown: [1, 2, 3, 4, 5, 7], extra: 1, cut: true })
+  assert.equal(TOP, 5)
+})
+
+test('the words of a row: the ask first, else what is stuck or goes on', () => {
+  assert.equal(askWords(asksOf(issue({ questions: 2, delivered: 1 }))), '2 perguntas e 1 entrega')
+  assert.equal(askWords(asksOf(issue({ questions: 1 }))), '1 pergunta')
+  assert.deepEqual(sayOf(issue({ withYou: 1, questions: 1, question: 'Qual ícone?' }), NOW), { lead: 'Pergunta', text: 'Qual ícone?' })
+  assert.deepEqual(sayOf(issue({ withYou: 1, delivered: 2 }), NOW), { lead: 'Entrega', text: '2 para conferir' })
+  assert.deepEqual(sayOf(issue({ withYou: 1, delivered: 1 }), NOW), { lead: 'Entrega', text: 'uma para conferir' })
+  assert.equal(sayOf(issue({ withYou: 1, pause: { kind: 'suspended', by: 'a1', byName: 'Ana', at: iso(DAY), reason: 'sem dados' } }), NOW).text, 'Ana suspendeu: sem dados')
+  assert.equal(sayOf(issue({ now: 'Medir o menu' }), NOW).text, 'Medir o menu')
+  assert.equal(nowOf(issue({ pause: { kind: 'hibernated', by: 'a1', byName: 'Ana', at: iso(DAY), seen: true } })), 'dormindo até você chamar')
+  assert.equal(nowOf(issue({ pause: { kind: 'suspended', by: 'a1', byName: 'Ana', at: iso(DAY), seen: true } })), 'parada até voltar')
+  assert.equal(nowOf(issue({ delivered: 2, toName: 'Guga' })), 'Guga confere 2 entregas')
+  assert.equal(nowOf(issue({ counts: { ...counts, planned: 1 } })), '1 tarefa planejada')
+  assert.equal(nowOf(issue({ counts: { ...counts, done: 3 } })), 'tudo feito')
+  assert.equal(nowOf(issue()), 'ainda se decide o que fazer')
+})
+
+test('the end of a row: ago, done/live tasks, "há N" for the stale, the close date for a closed one', () => {
+  assert.equal(valueOf(issue({ updated: iso(20_000) }), NOW).text, 'agora')
+  assert.equal(valueOf(issue({ updated: iso(12 * 60_000) }), NOW).text, '12 min')
+  assert.equal(valueOf(issue({ counts: { ...counts, done: 2, planned: 3 }, updated: iso(3600_000) }), NOW).text, '2/5')
+  assert.equal(valueOf(issue({ counts: { ...counts, done: 2, planned: 3 }, updated: iso(6 * DAY) }), NOW).text, 'há 6 d')
+  assert.equal(valueOf(issue({ pause: { kind: 'suspended', by: 'a1', byName: 'Ana', at: iso(DAY), seen: true }, updated: iso(2 * 3600_000) }), NOW).text, 'há 2 h')
+  const c = valueOf(issue({ stage: 'closed', closedAt: '2026-12-10T12:00:00Z' }), NOW)
+  assert.equal(c.text, '10 dez')
+  assert.equal(c.tip, 'Fechada em 10 dez')
+  assert.equal(waitedFor(issue({ withYou: 1, askSince: iso(3 * 3600_000) }), NOW), 'há 3 h')
+  assert.equal(ago(NOW - 90 * DAY, NOW), '3 meses')
+  assert.equal(since(NOW - 10, NOW), 'agora')
+})
+
+test('the closed ones: the outcome, else "aprovada por"; by month, newest first; the two newest months open', () => {
+  assert.equal(outcomeOf(issue({ outcome: 'entregue em dobro', toName: 'Guga' })), 'entregue em dobro')
+  assert.equal(outcomeOf(issue({ toName: 'Guga' })), 'aprovada por Guga')
+  const at = (d: string): Partial<Summary> => ({ stage: 'closed', closedAt: `${d}T12:00:00Z`, updated: `${d}T12:00:00Z` })
+  const items = [issue(at('2026-12-01')), issue(at('2026-10-20')), issue(at('2026-12-10')), issue(at('2026-11-02')), issue(at('2025-12-30'))]
+  const m = monthsOf(items, NOW)
+  assert.deepEqual(m.map((x) => [x.key, x.title, x.items.length]), [['2026-12', 'dezembro', 2], ['2026-11', 'novembro', 1], ['2026-10', 'outubro', 1], ['2025-12', 'dezembro de 2025', 1]])
+  assert.equal(m[0]!.items[0]!.closedAt, '2026-12-10T12:00:00Z')
+  assert.deepEqual(m.map((x, i) => monthOpen({}, x.key, i, false)), [true, true, false, false])
+  assert.equal(monthOpen({ '2026-12': false }, '2026-12', 0, false), false)
+  assert.equal(monthOpen({}, '2025-12', 3, true), true, 'a search opens them all')
+})
+
+test('the window: tops are the running sum of the heights; the row at a pixel is found by search and clamped', () => {
+  const tops = topsOf([34, 64, 48, 30])
+  assert.deepEqual(tops, [0, 34, 98, 146, 176])
+  assert.deepEqual([0, 33, 34, 97, 98, 145, 146, 175, 176, 999, -5].map((px) => rowAt(tops, px)), [0, 0, 1, 1, 2, 2, 3, 3, 3, 3, 0])
+  assert.deepEqual(topsOf([]), [0])
+  assert.equal(rowAt([0], 10), 0)
+})
+
+test('the strip and the bar: how many wait, and when the strip shows', () => {
+  const items = [issue({ withYou: 2, questions: 1, delivered: 1 }), issue({ withYou: 1, delivered: 2 }), issue()]
+  const s = stripOf(items)
+  assert.deepEqual([s.n, s.q, s.d], [2, 1, 3])
+  assert.equal(s.text, '2 esperam você · 1 pergunta · 3 entregas')
+  assert.equal(stripOf([issue({ withYou: 1, questions: 1 })]).text, '1 espera você · 1 pergunta')
+  assert.equal(stripOf([issue()]).text, '')
+  assert.equal(contextOf(0), '')
+  assert.equal(contextOf(1), '1 espera você')
+  assert.equal(contextOf(4), '4 esperam você')
+  assert.equal(stripShows(2, 'moment', false, false), false, 'the default view says it in its first group')
+  assert.equal(stripShows(2, 'moment', true, false), true)
+  assert.equal(stripShows(2, 'owner', false, false), true)
+  assert.equal(stripShows(2, 'owner', false, true), false, 'not inside an issue or the closed view')
+  assert.equal(stripShows(0, 'owner', false, false), false)
+})

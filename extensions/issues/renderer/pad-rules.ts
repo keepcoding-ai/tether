@@ -1,0 +1,331 @@
+// The pure rules of the pad "Issues" (renderer/pad.ts): the moment an issue is in, the groups and their order, the search terms and
+// the filter chips with their suggestions, the cut of a long group, the words of a row, the months of the closed view and the strip.
+// No DOM, no clock (`now` comes in), no requests; the names and words are the ones of the validated page (tether-issue-concept).
+// A rule that looks at an issue reads its Summary only: the pad never holds a document.
+import type { Summary } from '../schema.ts'
+import { waitingPause } from './view-rules.ts'
+
+export const DAY = 864e5
+/** An open issue with no change for this many days is "parada". */
+export const STALE_DAYS = 5
+/** How many of "Espera você" show before the row "mais N". */
+export const TOP = 5
+
+// ---- words ---------------------------------------------------------------------------------
+
+/** Lower case without accents: what a search compares. */
+export const fold = (s: string): string => [...String(s)].map((c) => c.normalize('NFD')[0]!.toLowerCase()).join('')
+export const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+
+/** How long ago, as the page says it: "instantes", "12 min", "3 h", "4 d", "2 meses". */
+export function ago(at: number, now: number): string {
+  const m = (now - at) / 6e4
+  if (m < 1) return 'instantes'
+  if (m < 60) return `${Math.round(m)} min`
+  if (m < 1440) return `${Math.round(m / 60)} h`
+  const d = Math.round(m / 1440)
+  return d < 60 ? `${d} d` : `${Math.round(d / 30)} meses`
+}
+/** "agora" in the first minute, else `ago`. */
+export const since = (at: number, now: number): string => (now - at < 6e4 ? 'agora' : ago(at, now))
+
+export const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'] as const
+/** "12 dez". */
+export function dayWords(at: number): string {
+  const d = new Date(at)
+  return `${d.getDate()} ${MONTHS[d.getMonth()]!.slice(0, 3)}`
+}
+
+/** When the issue last changed (ms). */
+export const touchedAt = (s: Pick<Summary, 'updated'>): number => Date.parse(s.updated)
+/** Since when the person is waited for (ms): `askSince`, else the last change. */
+export const waitAt = (s: Pick<Summary, 'askSince' | 'updated'>): number => Date.parse(s.askSince ?? s.updated)
+
+// ---- the moment ----------------------------------------------------------------------------
+
+export type Moment = 'you' | 'doing' | 'presenting' | 'stale' | 'planning' | 'suspended' | 'hibernated'
+/** The groups of "momento", in the page's order. */
+export const MOMENTS: readonly (readonly [Moment, string])[] = [
+  ['you', 'Esperam você'], ['doing', 'Andando'], ['presenting', 'Apresentando'], ['stale', 'Paradas'], ['planning', 'Planejando'], ['suspended', 'Suspensas'], ['hibernated', 'Hibernadas'],
+]
+/** Groups that start folded while nothing is searched. */
+export const SHUT: ReadonlySet<string> = new Set(['suspended', 'hibernated'])
+
+/** The group an open issue is in: what waits for the person first, then a pause, then no change for days, then the stage. */
+export function momentOf(s: Summary, now: number): Moment {
+  if (s.withYou > 0) return 'you'
+  if (s.pause) return s.pause.kind
+  if (now - touchedAt(s) >= STALE_DAYS * DAY) return 'stale'
+  return s.stage === 'closed' ? 'planning' : s.stage
+}
+
+/** The state word beside the title: "blocked" when everything left is blocked, a pause, else the stage. */
+export function stateOf(s: Summary): string {
+  if (s.stage === 'closed') return 'closed'
+  if (s.pause) return s.pause.kind
+  return s.counts.blocked > 0 && s.counts.doing === 0 ? 'blocked' : s.stage
+}
+export const isBlocked = (s: Summary): boolean => stateOf(s) === 'blocked'
+
+// ---- search terms and filters --------------------------------------------------------------
+
+export type TermKind = 'tag' | 'owner' | 'desk'
+export interface Term { k?: TermKind; w: string }
+const PREFIX: Record<string, TermKind> = { tag: 'tag', '#': 'tag', dono: 'owner', '@': 'owner', mesa: 'desk', '※': 'desk' }
+/** The words of the search; `tag:x`, `#x`, `dono:x`, `@x`, `mesa:x` and `※x` look only at that field. */
+export function parseTerms(q: string): Term[] {
+  return fold(q).split(/\s+/).filter(Boolean).map((w) => {
+    const m = /^(tag:|dono:|mesa:|[#@※])(.+)$/.exec(w)
+    return m ? { k: PREFIX[m[1]!.replace(':', '')]!, w: m[2]! } : { w }
+  })
+}
+
+/** What the rules need to know of the world: the name of a desk (`''` or absent: out of every desk). */
+export interface Names { desk(id: string | undefined): string }
+const ownerName = (s: Summary): string => s.ownerName ?? ''
+
+/** Does the term hold for the issue? A term with no field looks at title, owner, tags and desk. */
+export function hit(s: Summary, t: Term, names: Names): boolean {
+  const o = fold(ownerName(s)), d = fold(names.desk(s.desk)), g = s.tags.map(fold)
+  if (t.k === 'tag') return g.some((x) => x.startsWith(t.w))
+  if (t.k === 'owner') return o.includes(t.w)
+  if (t.k === 'desk') return d.startsWith(t.w)
+  return fold(s.title).includes(t.w) || o.includes(t.w) || g.some((x) => x.startsWith(t.w)) || d.startsWith(t.w)
+}
+
+export type FilterKind = TermKind | 'ask' | 'blocked'
+export interface Filter { k: FilterKind; v: string }
+export const FILTER_WORD: Record<FilterKind, string> = { tag: 'tag', owner: 'dono', desk: 'mesa', ask: '', blocked: '' }
+
+export function filterHolds(s: Summary, f: Filter): boolean {
+  if (f.k === 'tag') return s.tags.includes(f.v)
+  if (f.k === 'owner') return s.owner === f.v
+  if (f.k === 'desk') return (s.desk ?? '') === f.v
+  if (f.k === 'ask') return s.withYou > 0
+  return isBlocked(s)
+}
+/** Every term holds, and for each kind of filter at least one of that kind holds (two owners are "either"; an owner and a tag are "both"). */
+export function passes(s: Summary, terms: readonly Term[], filters: readonly Filter[], names: Names): boolean {
+  if (!terms.every((t) => hit(s, t, names))) return false
+  const kinds = new Set(filters.map((f) => f.k))
+  for (const k of kinds) if (!filters.some((f) => f.k === k && filterHolds(s, f))) return false
+  return true
+}
+export const isFiltering = (q: string, filters: readonly Filter[]): boolean => q.trim() !== '' || filters.length > 0
+
+/** The words on a chip. */
+export function chipName(f: Filter, names: Names & { owner(id: string): string }): string {
+  if (f.k === 'owner') return names.owner(f.v)
+  if (f.k === 'desk') return names.desk(f.v) || 'fora de mesa'
+  if (f.k === 'ask') return 'espera você'
+  if (f.k === 'blocked') return 'blocked'
+  return f.v
+}
+
+export interface Suggestion { k: TermKind; v: string; c: number; name: string }
+/** The owners, desks and tags the last word of the search starts (a prefix of any of its words), with how many issues each would leave. At most 3. */
+export function suggest(q: string, items: readonly Summary[], pool: { owners: ReadonlyMap<string, string>; desks: ReadonlyMap<string, string>; tags: readonly string[] }, have: readonly Filter[]): Suggestion[] {
+  const t = parseTerms(q).pop()
+  if (!t || (t.w.length < 2 && !t.k)) return []
+  const out: Suggestion[] = []
+  const starts = (name: string): boolean => fold(name).split(/[-\s]/).some((p) => p.startsWith(t.w))
+  const sources: [TermKind, [string, string][]][] = [
+    ['owner', [...pool.owners]], ['desk', [...pool.desks]], ['tag', pool.tags.map((x) => [x, x] as [string, string])],
+  ]
+  for (const [k, entries] of sources) {
+    if (t.k && t.k !== k) continue
+    for (const [v, name] of entries) {
+      if (!starts(name) || have.some((f) => f.k === k && f.v === v)) continue
+      const c = items.reduce((n, s) => n + (filterHolds(s, { k, v }) ? 1 : 0), 0)
+      if (c > 0) out.push({ k, v, c, name })
+    }
+  }
+  return out.slice(0, 3)
+}
+
+/** The title cut in runs, the ones a plain word of the search matches marked (the pad builds spans from text, never HTML). */
+export function highlight(title: string, terms: readonly Term[]): { text: string; on: boolean }[] {
+  const f = fold(title)
+  if (f.length !== title.length) return [{ text: title, on: false }]
+  const on = new Uint8Array(title.length)
+  for (const t of terms) {
+    if (t.k) continue
+    let p = f.indexOf(t.w)
+    while (p >= 0) { on.fill(1, p, p + t.w.length); p = f.indexOf(t.w, p + t.w.length) }
+  }
+  const out: { text: string; on: boolean }[] = []
+  for (let k = 0; k < title.length;) {
+    let e = k
+    while (e < title.length && on[e] === on[k]) e++
+    out.push({ text: title.slice(k, e), on: on[k] === 1 })
+    k = e
+  }
+  return out
+}
+
+// ---- groups and order ----------------------------------------------------------------------
+
+export type By = 'moment' | 'desk' | 'owner' | 'tag'
+export const BYS: readonly (readonly [By, string])[] = [['moment', 'momento'], ['desk', 'mesa'], ['owner', 'dono'], ['tag', 'tag']]
+export type Order = 'ask' | 'recent' | 'old' | 'name'
+export const ORDERS: readonly (readonly [Order, string])[] = [['ask', 'O que espera você primeiro'], ['recent', 'Mexidas há pouco'], ['old', 'Paradas há mais tempo'], ['name', 'Nome']]
+
+export interface Group { key: string; title: string; items: Summary[] }
+
+/** "momento" keeps every group in the page's order (empty ones included: the pad drops them); the others order by size, the nameless last. */
+export function groupsOf(by: By, items: readonly Summary[], now: number, names: Names): Group[] {
+  if (by === 'moment') return MOMENTS.map(([k, title]) => ({ key: k, title, items: items.filter((s) => momentOf(s, now) === k) }))
+  const m = new Map<string, Summary[]>()
+  const put = (k: string, s: Summary): void => { const l = m.get(k); if (l) l.push(s); else m.set(k, [s]) }
+  for (const s of items) {
+    if (by === 'tag') { if (s.tags.length > 0) for (const t of s.tags) put(t, s); else put('', s) }
+    else put(by === 'desk' ? s.desk ?? '' : s.owner ?? '', s)
+  }
+  const title = (k: string, list: Summary[]): string => (by === 'tag' ? k || 'sem tag' : by === 'desk' ? names.desk(k || undefined) || 'fora de mesa' : k === '' ? 'sem dono' : ownerName(list[0]!) || k)
+  return [...m].map(([key, list]) => ({ key, title: title(key, list), items: list }))
+    .sort((a, b) => Number(a.key === '') - Number(b.key === '') || b.items.length - a.items.length || a.title.localeCompare(b.title, 'pt'))
+}
+
+const ORDER: Record<Order, (a: Summary, b: Summary) => number> = {
+  ask: (a, b) => Number(b.withYou > 0) - Number(a.withYou > 0) || touchedAt(b) - touchedAt(a),
+  recent: (a, b) => touchedAt(b) - touchedAt(a),
+  old: (a, b) => touchedAt(a) - touchedAt(b),
+  name: (a, b) => a.title.localeCompare(b.title, 'pt'),
+}
+/** The order inside a group: who waits for the person goes oldest-wait first; "Paradas" with an ask puts the asks first, the longest still first. */
+export function sortGroup(by: By, key: string, items: Summary[], order: Order): Summary[] {
+  if (by === 'moment' && key === 'you') return items.sort((a, b) => waitAt(a) - waitAt(b))
+  if (by === 'moment' && key === 'stale' && order === 'ask') return items.sort((a, b) => Number(b.withYou > 0) - Number(a.withYou > 0) || touchedAt(a) - touchedAt(b))
+  return items.sort(ORDER[order])
+}
+
+/** Is the group open? The person's fold wins; else a shut group starts folded, unless the list is searched. */
+export function isOpen(folds: Readonly<Record<string, boolean>>, key: string, shut: boolean, filtering: boolean): boolean {
+  return folds[key] ?? !(shut && !filtering)
+}
+
+/**
+ * The cut of a long group: the first `keep` of `items` (already in order) while it is not `expanded`. `extra` is how many the cut
+ * leaves out (what "mais N" says; with the group expanded it is the same number, for "só as N mais antigas"). Any list may use it.
+ */
+export function cutOldest<T>(items: readonly T[], keep: number, expanded: boolean, stays?: (item: T) => boolean): { shown: readonly T[]; extra: number; cut: boolean } {
+  const cut = items.length > keep
+  if (!cut || expanded) return { shown: items, extra: cut ? items.length - keep : 0, cut }
+  // The ones past the cut that `stays` (being answered) keep their rows; the rest stay cut.
+  let n = 0
+  const shown = stays ? items.filter((it) => n++ < keep || stays(it)) : items.slice(0, keep)
+  return { shown, extra: items.length - shown.length, cut }
+}
+
+// ---- a row ---------------------------------------------------------------------------------
+
+export interface Asks { q: number; d: number }
+export const asksOf = (s: Pick<Summary, 'questions' | 'delivered'>): Asks => ({ q: s.questions, d: s.delivered })
+/** "2 perguntas e 1 entrega" (the pill's words). */
+export function askWords(a: Asks): string {
+  return [a.q > 0 ? plural(a.q, 'pergunta', 'perguntas') : '', a.d > 0 ? plural(a.d, 'entrega', 'entregas') : ''].filter(Boolean).join(' e ')
+}
+
+export interface Say { lead: string; text: string }
+/** What the second line says: what waits (for the person), else what is stuck or goes on. `lead` is the bold word ("Pergunta"), may be empty. */
+export function sayOf(s: Summary, now: number): Say {
+  if (s.stage === 'closed') return { lead: '', text: outcomeOf(s) }
+  if (s.withYou > 0) {
+    if (s.questions > 0 && s.question) return { lead: 'Pergunta', text: s.question }
+    if (s.delivered > 0) return { lead: 'Entrega', text: s.delivered === 1 ? 'uma para conferir' : `${s.delivered} para conferir` }
+    const wait = waitingPause(s)
+    if (wait) return { lead: '', text: wait }
+  }
+  return { lead: '', text: nowOf(s) }
+}
+
+/** What goes on: the pause, else the task being done, else who checks the deliveries, else what is left. */
+export function nowOf(s: Summary): string {
+  if (s.pause) return s.pause.kind === 'suspended' ? 'parada até voltar' : 'dormindo até você chamar'
+  if (s.now) return s.now
+  if (s.delivered > 0) return `${s.toName} confere ${plural(s.delivered, 'entrega', 'entregas')}`
+  if (s.counts.planned > 0) return `${plural(s.counts.planned, 'tarefa planejada', 'tarefas planejadas')}`
+  return s.counts.done > 0 ? 'tudo feito' : 'ainda se decide o que fazer'
+}
+
+/** The end of a row: when it closed, or "há N" for a stale or paused one, or "done/live" tasks, else how long ago it moved. */
+export function valueOf(s: Summary, now: number): { text: string; tip: string } {
+  const at = touchedAt(s)
+  if (s.stage === 'closed') { const c = s.closedAt ? Date.parse(s.closedAt) : at; return { text: dayWords(c), tip: `Fechada em ${dayWords(c)}` } }
+  const live = s.counts.done + s.counts.doing + s.counts.blocked + s.counts.planned
+  const old = momentOf(s, now) === 'stale' || s.pause !== undefined
+  const tasks = s.counts.done > 0 && !old ? ` ${s.counts.done} de ${live} tarefas feitas` : ''
+  return {
+    text: old ? `há ${ago(at, now)}` : s.counts.done > 0 ? `${s.counts.done}/${live}` : since(at, now),
+    tip: `${old ? 'Sem mudança' : 'Mexida'} há ${ago(at, now)}${tasks ? `.${tasks}` : ''}`,
+  }
+}
+/** How long the person has been waited for ("há 12 min"). */
+export const waitedFor = (s: Summary, now: number): string => `há ${ago(waitAt(s), now)}`
+
+// ---- the closed ones -----------------------------------------------------------------------
+
+/** What the closing said, or who approved it. */
+export const outcomeOf = (s: Pick<Summary, 'outcome' | 'toName'>): string => s.outcome || `aprovada por ${s.toName}`
+const closedAt = (s: Summary): number => (s.closedAt ? Date.parse(s.closedAt) : touchedAt(s))
+
+export interface Month { key: string; title: string; items: Summary[] }
+/** The closed issues by month of closing, the newest month and the newest issue first; a month of another year says the year. */
+export function monthsOf(items: readonly Summary[], now: number): Month[] {
+  const year = new Date(now).getFullYear()
+  const m = new Map<string, Summary[]>()
+  for (const s of [...items].sort((a, b) => closedAt(b) - closedAt(a))) {
+    const d = new Date(closedAt(s))
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+    const l = m.get(key)
+    if (l) l.push(s); else m.set(key, [s])
+  }
+  return [...m].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([key, list]) => {
+    const [y, mo] = key.split('-').map(Number) as [number, number]
+    return { key, title: y === year ? MONTHS[mo - 1]! : `${MONTHS[mo - 1]!} de ${y}`, items: list }
+  })
+}
+/** The two most recent months start open; the others folded (a search opens them all). */
+export const monthOpen = (folds: Readonly<Record<string, boolean>>, key: string, index: number, searching: boolean): boolean => searching || (folds[key] ?? index < 2)
+
+// ---- the window of the list ----------------------------------------------------------------
+
+/** Where each row starts, from the heights of the rows (`n + 1` numbers: the last is the list's height). Rows have a fixed height each, so the window is arithmetic. */
+export function topsOf(heights: readonly number[]): number[] {
+  const tops = new Array<number>(heights.length + 1)
+  tops[0] = 0
+  for (let i = 0; i < heights.length; i++) tops[i + 1] = tops[i]! + heights[i]!
+  return tops
+}
+/** The row that covers `px` (clamped to the rows there are), by binary search. */
+export function rowAt(tops: readonly number[], px: number): number {
+  const n = tops.length - 1
+  if (n <= 0) return 0
+  let lo = 0, hi = n - 1
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >>> 1
+    if (tops[mid]! <= px) lo = mid
+    else hi = mid - 1
+  }
+  return lo
+}
+
+// ---- the strip and the bar ------------------------------------------------------------------
+
+export interface Strip { n: number; q: number; d: number; text: string }
+/** "3 esperam você · 2 perguntas · 1 entrega"; empty when nobody waits. */
+export function stripOf(items: Iterable<Summary>): Strip {
+  let n = 0, q = 0, d = 0
+  for (const s of items) { if (s.withYou > 0) n++; q += s.questions; d += s.delivered }
+  return { n, q, d, text: stripWords(n, q, d) }
+}
+/** The strip's words from the counts (the pad keeps them per event, so it never scans the list for them). */
+export const stripWords = (n: number, q: number, d: number): string =>
+  n === 0 ? '' : `${n} ${n === 1 ? 'espera' : 'esperam'} você${q ? ` · ${plural(q, 'pergunta', 'perguntas')}` : ''}${d ? ` · ${plural(d, 'entrega', 'entregas')}` : ''}`
+/** The strip shows when someone waits and the first group does not already say it (the default view). */
+export const stripShows = (n: number, by: By, filtering: boolean, inner: boolean): boolean => n > 0 && !inner && !(by === 'moment' && !filtering)
+/** The bar's context: "3 esperam você" (nothing at zero). */
+export const contextOf = (n: number): string => (n > 0 ? `${n} ${n === 1 ? 'espera' : 'esperam'} você` : '')
+
+/** "N à vista, M de fora" (`all`: the open issues there are). */
+export const outWords = (shown: number, all: number): string => `${shown} à vista, ${all - shown} de fora`

@@ -16,5 +16,23 @@ export function diffFromBase(base: readonly string[], now: readonly string[]): {
   return { more, less }
 }
 
-/** `wf.from` / `wf.fromName` are a list; a file written before "Juntar" holds one string, read as a one-item list. */
+/** The rules themselves behind `diffFromBase`: what the copy added to the model's rules at the time, and what it took out (repeats count one by one). */
+export function ruleChanges(base: readonly string[], now: readonly string[]): { add: string[]; cut: string[] } {
+  const left = new Map<string, number>()
+  for (const r of base) left.set(r, (left.get(r) ?? 0) + 1)
+  const add: string[] = []
+  for (const r of now) {
+    const n = left.get(r) ?? 0
+    if (n > 0) left.set(r, n - 1)
+    else add.push(r)
+  }
+  const cut: string[] = []
+  for (const r of base) {
+    const n = left.get(r) ?? 0
+    if (n > 0) { cut.push(r); left.set(r, n - 1) }
+  }
+  return { add, cut }
+}
+
+/** `wf.from` /`wf.fromName` are a list; a file written before "Juntar" holds one string, read as a one-item list. */
 export const asList = (v: string | readonly string[] | undefined): string[] => v === undefined ? [] : typeof v === 'string' ? [v] : [...v]

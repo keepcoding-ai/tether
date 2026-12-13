@@ -7,16 +7,21 @@ import { openLink } from '../../app/renderer/link-open.ts'
 import { offsetOf } from './renderer/block-rules.ts'
 import { EditorSlot, type EditorFactory } from './renderer/blocks.ts'
 import type { Disposable, PendingItem, TetherUi } from '../../app/renderer/ext-api.ts'
-import { ISSUE_COMPONENT, ISSUE_LAYOUT, ISSUE_TAB, ISSUE_TYPE, WORKFLOW_COMPONENT, WORKFLOW_LAYOUT, WORKFLOW_LIST_ID, WORKFLOW_TAB, WORKFLOW_TYPE } from './manifest.ts'
+import { ISSUE_COMPONENT, ISSUE_LAYOUT, ISSUE_TAB, ISSUE_TYPE, PAD_ID, PAD_OPEN_COMMAND, WORKFLOW_COMPONENT, WORKFLOW_LAYOUT, WORKFLOW_LIST_ID, WORKFLOW_TAB } from './manifest.ts'
 import { CLOSE_LABEL } from './renderer/tabs.ts'
-import { isListPane, LIST_TITLE, tabTitle, workflowIdOf, workflowPaneId, workflowParams } from './renderer/swf-rules.ts'
+import { isListPane, LIST_TITLE, REMOVE_GO, removeDialog, tabTitle, workflowIdOf, workflowPaneId, workflowParams } from './renderer/swf-rules.ts'
+import { applyPicked } from './renderer/workflow-acts.ts'
 import { WorkflowNames } from './renderer/workflow-names.ts'
 import { WorkflowChips } from './renderer/workflow-chips.ts'
 import { WorkflowListPane, WorkflowPane, type WorkflowHost } from './renderer/workflow-pane.ts'
 import { IssuesClient } from './renderer/client.ts'
 import { IssuePane, type IssueHost } from './renderer/issue-pane.ts'
-import { issueChooser } from './renderer/chooser.ts'
+import { createIssue, issueChooser, neighbourAgent, type ChooserHost } from './renderer/chooser.ts'
 import { issueIdOf, issueParams, issuePaneId, paneTitle } from './renderer/pane-rules.ts'
+import type { ActMenuRow } from './renderer/acts.ts'
+import { askPause } from './renderer/pause-flow.ts'
+import { IssuesPad, type OwnerChip, type PadDeps, type PadDetail } from './renderer/pad.ts'
+import { identityMark, identityOf } from '../../app/renderer/agent-identity.ts'
 import { PlanAccordion } from './renderer/plan-view.ts'
 import { IssueSeals } from './renderer/seal.ts'
 import { issueTab, TabWatch } from './renderer/tabs.ts'
@@ -187,7 +192,7 @@ export function activate(ui: TetherUi): Disposable[] {
     },
     agents: () => ui.agents.list().map((a) => ({ id: a.slotId, name: a.name, kind: a.kind })),
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
-    workflows: { open: (id) => { openWorkflow(id) }, openAll: () => { openWorkflowList() } },
+    workflows: { open: (id) => { openWorkflowInPad(id) }, openAll: () => { openWorkflowsInPad() } },
     mountPlan: (options) => new PlanAccordion(options),
     markdown: (onPress) => import('./renderer/description.ts').then((m) => m.createMarkdownReader(ui.theme, onPress)),
     editors: { slot, factory: blockEditor },
@@ -295,7 +300,7 @@ export function activate(ui: TetherUi): Disposable[] {
   const quotesHandle = channelEmbeds.provideSpeechBits(quotes)
 
   // The `+` (the chooser's type Issues, prefix `!`): create from the typed text, or open one that exists.
-  const chooser = ui.chooser.source('issue', issueChooser({
+  const chooserHost: ChooserHost = {
     list: (args) => client.list(args),
     create: (args) => client.create(args),
     agentOf: (paneId) => { const a = ui.agents.get(paneId); return a && a.kind !== 'shell' ? a.slotId : undefined },
@@ -312,9 +317,137 @@ export function activate(ui: TetherUi): Disposable[] {
     reveal: (issue) => { const id = issuePaneId(issue); if (!ui.panes.find(id)) return false; ui.panes.reveal(id); return true },
     pickIssue: (title, rows) => host.pick<string>({ title, placeholder: 'Escolha uma issue', emptyText: 'Nenhuma issue aqui.', items: rows.map((r) => ({ value: r.id, label: r.label, detail: r.detail, icon: 'flag' })) }),
     now: () => Date.now(),
-  }, (id) => client.summary(id)?.title))
+  }
+  const chooser = ui.chooser.source('issue', issueChooser(chooserHost, (id) => client.summary(id)?.title))
+
+  // ---- the pad "Issues": the list on the left bar, an issue inside the pad (renderer/pad.ts) ------------
+
+  /** The host of an issue inside the pad: the same as the tab's, with no tab menu (the pad has no tab). */
+  const padIssueHost: IssueHost = { ...host, tabRows: () => [] }
+  /** What a pane the core did not make is given for `init`: the issue, and a way to tell the title. */
+  const paneInit = (id: string, visible: boolean, title: string, onTitle?: (t: string) => void): GroupPanelPartInitParameters =>
+    ({ params: issueParams(id), api: { id: `${PAD_ID}:${id}`, title, isVisible: visible, setTitle: (t: string) => { onTitle?.(t) }, updateParameters: () => {} } }) as unknown as GroupPanelPartInitParameters
+  const padDetail = (id: string, box: HTMLElement, onTitle: (t: string) => void): PadDetail => {
+    const shell = document.createElement('div')
+    shell.className = 'is-shell'
+    const pane = new IssuePane(padIssueHost, id)
+    shell.append(pane.element)
+    box.append(shell)
+    pane.init(paneInit(id, true, paneTitle(client.summary(id)?.title), onTitle))
+    return { setVisible: (v) => { pane.setVisible(v) }, dispose: () => { pane.dispose(); shell.remove() } }
+  }
+
+  /** A shared workflow inside the pad: the tab's own pane (text, Editar / Salvar / Cancelar, Aplicar, ⋯), with no tab menu and the pad's way to open another workflow. */
+  const padWorkflowDetail = (id: string, box: HTMLElement, hooks: { onTitle(title: string): void; openAll(): void }): PadDetail => {
+    const shell = document.createElement('div')
+    shell.className = 'is-shell'
+    const pane = new WorkflowPane({ ...workflowHost, tabRows: () => [], learned: (_id, name) => { hooks.onTitle(name) }, open: (w) => { padLive?.openWorkflow(w) }, openAll: hooks.openAll }, id)
+    shell.append(pane.element)
+    box.append(shell)
+    // A pane in sight shows names: a write to the shared workflows reads the name map again (wfWrites), as it does for a tab. The key is not a workflow id: no tab's lookup meets it.
+    const key = `${PAD_ID}:workflow:${id}`
+    wlive.set(key, pane)
+    pane.init({ params: workflowParams(id), api: { id: key, title: tabTitle(names.nameOf(id)), isVisible: true, setTitle: (t: string) => { hooks.onTitle(t) }, updateParameters: () => {} } } as unknown as GroupPanelPartInitParameters)
+    return { setVisible: (v) => { pane.setVisible(v) }, dispose: () => { if (wlive.get(key) === pane) wlive.delete(key); pane.dispose(); shell.remove() } }
+  }
+
+  // The issue's menu from a row of the list: the tab's own rows when the issue has a tab; else an unseen pane (no DOM drawn) built from the
+  // document the daemon sends, kept until the next menu so an act that is still asking is not cut off.
+  let held: IssuePane | undefined
+  const heldRows = async (id: string): Promise<ActMenuRow[]> => {
+    const ref = client.open(id)
+    try {
+      const ready = (): boolean => ref.state().doc !== undefined || ref.state().status !== 'loading'
+      if (!ready()) await new Promise<void>((resolve) => { const sub = ref.onDidChange(() => { if (ready()) { sub.dispose(); resolve() } }) })
+      held?.dispose()
+      held = new IssuePane(padIssueHost, id)
+      held.init(paneInit(id, false, paneTitle(client.summary(id)?.title)))
+      return held.menuRows()
+    } finally { ref.dispose() }
+  }
+  const padMenu = async (id: string, x: number, y: number, opener: HTMLElement, extra: readonly ActMenuRow[]): Promise<void> => {
+    const rows = live.get(issuePaneId(id))?.menuRows() ?? await heldRows(id)
+    host.menu(x, y, [...extra, ...rows], opener)
+  }
+
+  /** "Nova issue" from the pad: the same gesture as the `+`'s (the title, the workflow, the request), the owner the agent beside the active pane. */
+  const padCreate = async (given: string | undefined): Promise<string | undefined> => {
+    const title = given?.trim() || await chooserHost.ask()
+    if (!title) return undefined
+    const active = ui.panes.activeId()
+    const owner = neighbourAgent(active, active ? chooserHost.groupOf(active) : [], (pane) => chooserHost.agentOf(pane))
+    const r = await createIssue(chooserHost, title, owner)
+    if ('error' in r) { ui.toast.show({ text: r.error, ms: 6000 }); return undefined }
+    return r.id
+  }
+
+  /** The owner's mark and name as the pad's rows draw them (the name is read by screen readers; the list shows the mark). */
+  const ownerChip: OwnerChip = (slot, name, bare) => {
+    if (!slot) return { key: '', build: () => undefined }
+    const pane = ui.agents.get(slot)
+    const shown = pane ? ui.agents.nameOf(slot) : name ?? slot
+    const identity = pane ? identityOf({ kind: pane.kind, name: shown, seed: slot, emblem: ui.panes.personEmblem(slot) }) : undefined
+    const mark = identity?.mark
+    const key = identity && mark ? `${identity.kind}|${mark.type === 'emblem' ? `e${mark.emblem.name}${mark.emblem.color}${mark.emblem.icon}` : `l${mark.letter}${mark.hue}`}|${shown}` : `x|${shown}`
+    return {
+      key,
+      build: () => {
+        const box = document.createElement('span')
+        box.className = 'aid-view'
+        box.title = shown
+        if (identity) box.append(identityMark(identity))
+        const label = document.createElement('span')
+        label.className = bare && identity ? 'ip-vh' : 'aid-name'
+        label.textContent = shown
+        box.append(label)
+        return box
+      },
+    }
+  }
+  const padDeps: PadDeps = {
+    client,
+    desks: { list: () => ui.desks.list().map((d) => ({ id: d.id, name: d.name })), nameOf: (id) => host.desks.nameOf(id), onDidChange: (l) => host.desks.onDidChange(l) },
+    agents: { onDidChange: (l) => ui.agents.onDidChange((pane) => { l(pane.slotId) }), chip: ownerChip },
+    ...(ui.daemon.onConnected ? { onConnected: (l: () => void) => ui.daemon.onConnected!(l) } : {}),
+    openTab: openIssue,
+    menu: (id, x, y, opener, extra) => { void padMenu(id, x, y, opener, extra) },
+    create: padCreate,
+    askPause: (kind, title) => askPause({
+      pick: (spec) => ui.pick.list(spec),
+      issues: async () => (await client.list({ limit: 50 })).issues.map((i) => ({ id: i.id, label: i.title, detail: `#${i.number}` })),
+    }, kind, title),
+    menuAt: (x, y, rows, opener) => { ui.menus.context(x, y, rows, opener, ISSUE_MENU) },
+    detail: padDetail,
+    workflows: {
+      detail: padWorkflowDetail,
+      apply: (w) => {
+        const say = (text: string): void => { ui.toast.show({ text, ms: 5000 }) }
+        void applyPicked({ client, pick: (spec) => ui.pick.list(spec), say, disposed: () => false }, w).catch((e: unknown) => { say(e instanceof Error ? e.message : String(e)) })
+      },
+      confirmRemove: (name) => ui.dialogs.ask(removeDialog(name)).then((a) => a.choice === REMOVE_GO, () => false),
+    },
+    say: (text) => { ui.toast.show({ text, ms: 5000 }) },
+    now: () => Date.now(),
+  }
+
+  /** The pad's view while it is made (the tests' door; cleared when the view is disposed). */
+  let padLive: IssuesPad | undefined
+  /** A workflow in the pad (the link, a chip, the origin of an issue's rules): the pad opens on it; where the pad cannot be made, the tab opens as it always did. */
+  const openWorkflowInPad = (id: string): void => {
+    ui.pads.open(PAD_ID)
+    if (padLive) padLive.showWorkflow(id); else openWorkflow(id)
+  }
+  /** "Ver todos": the pad on its workflows side, or the list tab where the pad cannot be made. */
+  const openWorkflowsInPad = (): void => {
+    ui.pads.open(PAD_ID)
+    if (padLive) padLive.showWorkflows(); else openWorkflowList()
+  }
+  ui.test.expose('issuesPad', () => padLive?.testView())
 
   return [
+    ui.pads.register({ id: PAD_ID, create: (padHost) => { const pad = new IssuesPad(padHost, padDeps, () => { if (padLive === pad) padLive = undefined }); padLive = pad; return pad } }),
+    ui.commands.registerCommand(PAD_OPEN_COMMAND, () => ui.pads.open(PAD_ID)),
+    { dispose: () => { held?.dispose(); held = undefined } },
     summaries, heard, closedHeard, presence, placed, chooser, stripHandle, quotesHandle,
     { dispose: () => { quotes.dispose() } },
     { dispose: () => { strips.dispose(); directory.dispose() } },
@@ -322,10 +455,9 @@ export function activate(ui: TetherUi): Disposable[] {
     { dispose: () => { client.dispose() } },
     wfWrites, wfSeen, chipsHandle,
     { dispose: () => { chips.dispose(); names.dispose() } },
-    // A link only opens: the core places the pane (as for an issue); this is the way when it cannot.
+    // A link opens the workflow in the pad (the pad's own detail); the tab is the way where the pad cannot be made.
     ui.links.registerKind('workflow', {
-      open: (id) => { openWorkflow(id) },
-      pane: (id) => { const s = workflowSpec(id); return { type: WORKFLOW_TYPE, id: s.id, title: s.title, params: s.params } },
+      open: (id) => { openWorkflowInPad(id) },
       label: (id) => names.nameOf(id),
       copy: (id) => workflowUrl(id),
     }),

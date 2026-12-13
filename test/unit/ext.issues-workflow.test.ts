@@ -45,8 +45,8 @@ function fakeDelivery() {
 async function bench() {
   const dir = await mkdtemp(join(tmpdir(), 'tether-issues-workflow-'))
   homes.push(dir)
-  const reads = { workflows: 0 }
-  const io: DaemonIo = { ...fsIo, tryReadText: (p) => { if (p.includes('workflows')) reads.workflows++; return fsIo.tryReadText(p) } }
+  const reads = { workflows: 0, closed: 0 }
+  const io: DaemonIo = { ...fsIo, tryReadText: (p) => { if (p.includes('workflows')) reads.workflows++; if (p.endsWith('closed.json')) reads.closed++; return fsIo.tryReadText(p) } }
   let n = 0
   const delivery = fakeDelivery()
   const notifier = createNotifier(delivery.port, () => {})
@@ -173,6 +173,22 @@ describe('shared workflows', () => {
     const d = await doc(s.number)
     assert.equal(d.workflow!.length, 3)
     assert.match((await ops.readExtras(ctx, d.summary, d)).model!, /modelo Deploy, já apagado/)
+  })
+  test('list filters by the shared workflow an issue follows, open and closed; the closed ones are read only when asked', async () => {
+    const { open, wf, ctx, reads } = await bench()
+    const id = (await wf(ANA, { op: 'save', text: DEPLOY })).data.workflow as { id: string }
+    const a = await open('segue aberta')
+    const b = await open('segue fechada')
+    await open('sem fluxo')
+    await wf(ANA, { op: 'apply', issue: a.number, shared: id.id })
+    await wf(ANA, { op: 'apply', issue: b.number, shared: id.id })
+    await ops.close(ctx, GUGA, { issue: b.number })
+    const numbers = (p: { issues: { number: number }[] }): number[] => p.issues.map((s) => s.number).sort()
+    reads.closed = 0
+    assert.deepEqual(numbers(await ops.listIssues(ctx, ARGS.list.parse({ workflow: id.id }))), [a.number], 'open only by default')
+    assert.deepEqual(numbers(await ops.listIssues(ctx, ARGS.list.parse({ workflow: id.id, closed: true }))), [a.number, b.number].sort())
+    assert.deepEqual(numbers(await ops.listIssues(ctx, ARGS.list.parse({ workflow: id.id, stage: ['closed'] }))), [b.number])
+    assert.deepEqual(numbers(await ops.listIssues(ctx, ARGS.list.parse({ workflow: 'nenhum', closed: true }))), [])
   })
   test('one event per write: a save (create or update) emits one, a remove emits one with removed', async () => {
     const events: object[] = []
@@ -361,6 +377,144 @@ describe('block on a rule and on a deviation', () => {
     const s = await open('Deploy')
     await wf(ANA, { op: 'set', issue: s.number, text: 'a' })
     await assert.rejects(ops.changeItems(ctx, ANA, { issue: s.number, ids: ['r1'], text: 'b' }), code('bad-arg', /verbo `workflow`/))
+  })
+})
+
+describe('the pad: uses, bring, rename, duplicate', () => {
+  const idOf = (r: { data: Record<string, unknown> }): string => (r.data.workflow as { id: string }).id
+  type Use = { number: number; add: string[]; cut: string[]; owner?: string; froms: number; by?: string }
+
+  test('list says how many open issues follow each model; no closed issue is read for it', async () => {
+    const { open, wf, ctx, reads } = await bench()
+    const m = idOf(await wf(ANA, { op: 'save', text: DEPLOY }))
+    await wf(ANA, { op: 'save', text: '# Outro\n- x' })
+    const a = await open('A'); const b = await open('B'); const c = await open('C')
+    for (const s of [a, b, c]) await wf(ANA, { op: 'apply', issue: s.number, shared: m })
+    await ops.close(ctx, GUGA, { issue: c.number })
+    await ctx.store.flush()
+    const before = reads.closed
+    const r = await wf(ANA, { op: 'list' })
+    assert.deepEqual((r.data.workflows as { name: string; uses: number }[]).map((w) => [w.name, w.uses]), [['Deploy', 2], ['Outro', 0]])
+    assert.match(r.text!, /Deploy .* · 2 em uso/)
+    assert.equal(reads.closed, before, 'list of workflows did not touch closed.json')
+  })
+  test('uses: the open ones with what each copy added and took, and the count of closed ones read from disk only now', async () => {
+    const { open, wf, ctx, reads } = await bench()
+    const m = idOf(await wf(ANA, { op: 'save', text: DEPLOY }))
+    const a = await open('A'); const b = await open('B'); const c = await open('C')
+    for (const s of [a, b, c]) await wf(ANA, { op: 'apply', issue: s.number, shared: m })
+    await wf(ANA, { op: 'set', issue: a.number, text: 'Rodar os testes antes\nAvisar no canal\nPedir revisão' })
+    await ops.close(ctx, GUGA, { issue: c.number })
+    const before = reads.closed
+    const r = await wf(ANA, { op: 'uses', shared: 'deploy' })
+    assert.ok(reads.closed > before, 'the closed ones were read for this request')
+    const open2 = r.data.open as Use[]
+    assert.deepEqual(open2.map((u) => u.number).sort(), [a.number, b.number])
+    const ua = open2.find((u) => u.number === a.number)!
+    assert.deepEqual([ua.add, ua.cut, ua.owner], [['Pedir revisão'], ['Conferir o log depois'], 'a1'])
+    assert.deepEqual(open2.find((u) => u.number === b.number)!.add, [])
+    assert.equal(r.data.closed, 1)
+    // The screen says who made the copy and whether "Trazer" can act (one model only): both come with each use.
+    assert.deepEqual(open2.map((u) => [u.froms, u.by]), [[1, 'a1'], [1, 'a1']])
+    await assert.rejects(wf(ANA, { op: 'uses' }), code('bad-arg', /shared/))
+  })
+  test('bring: the copy changes go to the model, the model is saved (one event) and the copy counts as equal; what entered the model meanwhile stays', async () => {
+    const { open, wf, doc, ctx } = await bench()
+    const m = idOf(await wf(ANA, { op: 'save', text: DEPLOY }))
+    const s = await open('A')
+    await wf(ANA, { op: 'apply', issue: s.number, shared: m })
+    await wf(ANA, { op: 'set', issue: s.number, text: 'Rodar os testes antes\nPedir revisão\nAvisar no canal' })
+    await wf(ANA, { op: 'save', text: '# Deploy\n- Rodar os testes antes\n- Avisar no canal\n- Conferir o log depois\n- Regra nova do modelo' })
+    const r = await wf(ANA, { op: 'bring', issue: s.number })
+    assert.deepEqual([r.data.added, r.data.removed], [1, 1])
+    assert.deepEqual((await ctx.workflows!.get(m)).rules, ['Rodar os testes antes', 'Pedir revisão', 'Avisar no canal', 'Regra nova do modelo'])
+    const d = await doc(s.number)
+    assert.deepEqual(d.wf!.base, d.workflow!.map((x) => x.text))
+    assert.deepEqual(d.wf!.from, [m])
+    assert.match(r.act!.entries[0]!.text, /trouxe a mudança para o modelo "Deploy": pôs 1 regra e tirou 1 regra/)
+    await assert.rejects(wf(ANA, { op: 'bring', issue: s.number }), code('bad-workflow', /não mudou nada.*workflow op set/))
+  })
+  test('bring is refused with cause and next step: no model, two models, model gone, closed issue', async () => {
+    const { open, wf, ctx } = await bench()
+    const m = idOf(await wf(ANA, { op: 'save', text: DEPLOY }))
+    const o = idOf(await wf(ANA, { op: 'save', text: '# Outro\n- x' }))
+    const none = await open('sem')
+    await assert.rejects(wf(ANA, { op: 'bring', issue: none.number }), code('bad-workflow', /não segue nenhum modelo.*op save/))
+    const two = await open('dois')
+    await wf(ANA, { op: 'apply', issue: two.number, shared: m })
+    await wf(ANA, { op: 'apply', issue: two.number, shared: o, merge: true })
+    await wf(ANA, { op: 'set', issue: two.number, text: 'só uma' })
+    await assert.rejects(wf(ANA, { op: 'bring', issue: two.number }), code('bad-workflow', /segue 2 modelos/))
+    const gone = await open('sumiu')
+    await wf(ANA, { op: 'apply', issue: gone.number, shared: o })
+    await wf(ANA, { op: 'set', issue: gone.number, text: 'y' })
+    await wf(ANA, { op: 'remove', shared: o })
+    await assert.rejects(wf(ANA, { op: 'bring', issue: gone.number }), code('bad-workflow', /não existe mais.*op save/))
+    const shut = await open('fechada')
+    await wf(ANA, { op: 'apply', issue: shut.number, shared: m })
+    await wf(ANA, { op: 'set', issue: shut.number, text: 'z' })
+    await ops.close(ctx, GUGA, { issue: shut.number })
+    await assert.rejects(wf(ANA, { op: 'bring', issue: shut.number }), code('bad-workflow', /fechada.*reopen/))
+  })
+  test('rename keeps the id and the rules; a name in use is refused', async () => {
+    const { wf } = await bench()
+    const m = idOf(await wf(ANA, { op: 'save', text: DEPLOY }))
+    await wf(ANA, { op: 'save', text: '# Outro\n- x' })
+    const r = await wf(ANA, { op: 'rename', shared: 'deploy', name: 'Deploy do site' })
+    assert.equal(idOf(r), m)
+    const read = await wf(ANA, { op: 'read', shared: m })
+    assert.match(read.text!, /^# Deploy do site\n/)
+    assert.equal((read.data.workflow as { rules: string[] }).rules.length, 3)
+    await assert.rejects(wf(ANA, { op: 'rename', shared: m, name: 'outro' }), code('name-taken', /outro.*escolha outro nome/))
+    await assert.rejects(wf(ANA, { op: 'rename', shared: m }), code('bad-arg', /name/))
+  })
+  test('duplicate makes a new id with "<name> (cópia)", numbered when taken, or with the given name', async () => {
+    const { wf } = await bench()
+    const m = idOf(await wf(ANA, { op: 'save', text: DEPLOY }))
+    const c1 = await wf(ANA, { op: 'duplicate', shared: m })
+    assert.notEqual(idOf(c1), m)
+    assert.equal((c1.data.workflow as { name: string; rules: string[] }).name, 'Deploy (cópia)')
+    assert.equal((c1.data.workflow as { rules: string[] }).rules.length, 3)
+    assert.equal((await wf(ANA, { op: 'duplicate', shared: m })).data.workflow !== undefined, true)
+    const names = ((await wf(ANA, { op: 'list' })).data.workflows as { name: string }[]).map((w) => w.name)
+    assert.deepEqual(names, ['Deploy', 'Deploy (cópia 2)', 'Deploy (cópia)'].sort((a, b) => a.localeCompare(b)))
+    assert.equal(((await wf(ANA, { op: 'duplicate', shared: m, name: 'Meu' })).data.workflow as { name: string }).name, 'Meu')
+    await assert.rejects(wf(ANA, { op: 'duplicate', shared: m, name: 'meu' }), code('name-taken'))
+  })
+})
+
+describe('the summary carries what the list of the pad needs', () => {
+  test('askSince is the oldest thing waiting for the person; absent when nothing waits', async () => {
+    const { open, ctx } = await bench()
+    const s = await open('A')
+    assert.equal(s.askSince, undefined)
+    const q = await ops.ask(ctx, ANA, { issue: s.number, question: 'qual?' })
+    assert.equal(q.summary.askSince, q.entries[0]!.at)
+    await ops.ask(ctx, ANA, { issue: s.number, question: 'e agora?' })
+    const listed = (await ops.listIssues(ctx, ARGS.list.parse({}))).issues[0]!
+    assert.equal(listed.askSince, q.entries[0]!.at, 'the first question, not the last')
+    assert.equal(listed.questions, 2)
+  })
+  test('a closed issue carries closedAt and the first line of the note as outcome; reopening drops it', async () => {
+    const { open, ctx } = await bench()
+    const s = await open('A')
+    const c = await ops.close(ctx, GUGA, { issue: s.number, note: 'Aprovada por Guga\ncom ressalvas' })
+    assert.equal(c.summary.outcome, 'Aprovada por Guga')
+    assert.ok(c.summary.closedAt)
+    const listed = (await ops.listIssues(ctx, ARGS.list.parse({ closed: true }))).issues[0]!
+    assert.deepEqual([listed.outcome, listed.askSince], ['Aprovada por Guga', undefined])
+    assert.equal((await ops.reopen(ctx, GUGA, { issue: s.number })).summary.outcome, undefined)
+    const silent = await ops.close(ctx, GUGA, { issue: s.number })
+    assert.equal(silent.summary.outcome, undefined)
+  })
+  test('wfFrom lists the models the rules came from; tags and updated were already there', async () => {
+    const { open, wf, doc } = await bench()
+    const m = ((await wf(ANA, { op: 'save', text: DEPLOY })).data.workflow as { id: string }).id
+    const s = await open('A', { tags: ['x'] })
+    assert.equal(s.wfFrom, undefined)
+    await wf(ANA, { op: 'apply', issue: s.number, shared: m })
+    const d = await doc(s.number)
+    assert.deepEqual([d.summary.wfFrom, d.summary.tags], [[m], ['x']])
   })
 })
 

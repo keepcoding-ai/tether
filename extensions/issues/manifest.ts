@@ -35,6 +35,10 @@ export const WORKFLOW_LAYOUT: PaneTypeContribution = {
   optionsOf: p => ({ id: p.id, component: WORKFLOW_COMPONENT, tabComponent: WORKFLOW_TAB, title: p.title ?? 'Workflow', params: p.params ?? {} }),
 }
 
+/** The pad "Issues" on the left bar: the list of the open issues, the closed ones and an issue inside the pad. Saved in layout.json: the id never changes. */
+export const PAD_ID = 'issues.list'
+export const PAD_OPEN_COMMAND = 'issues.pad-open'
+
 export const manifest: ExtensionManifest = {
   id: EXT_ID,
   version: '0.1.0',
@@ -43,5 +47,10 @@ export const manifest: ExtensionManifest = {
   // The daemon enters with daemon.ts, the screen with renderer.ts. Off unless the settings turn it on (not in the factory list).
   hosts: ['daemon', 'renderer'],
   requires: ['channels'],
-  contributes: { paneTypes: [ISSUE_LAYOUT, WORKFLOW_LAYOUT] },
+  contributes: {
+    paneTypes: [ISSUE_LAYOUT, WORKFLOW_LAYOUT],
+    commands: [{ command: PAD_OPEN_COMMAND, title: 'Issues: abrir a prancheta', category: 'Issues', icon: 'flag' }],
+    // Below the Processos' pad (order 30) on the left bar.
+    pads: [{ id: PAD_ID, title: 'Issues', icon: 'flag', defaultSide: 'left', scope: 'global', order: 40 }],
+  },
 }

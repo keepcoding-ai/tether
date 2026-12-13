@@ -126,6 +126,21 @@ export function paneOptionsOf(issue: string, title: string | undefined): { id: s
   return { id: issuePaneId(issue), component: ISSUE_COMPONENT, tabComponent: ISSUE_TAB, title: paneTitle(title), params: issueParams(issue) }
 }
 
+/**
+ * The creation after the title, the one gesture of the `+` and of the pad: the workflow is asked now, only when the screen offers it
+ * (Esc or "Nenhum" still creates the issue); the issue made, or the refusal in words (nothing was made).
+ */
+export async function createIssue(host: Pick<ChooserHost, 'create' | 'workflows' | 'pickWorkflow'>, title: string, owner: string | undefined): Promise<{ id: string; title: string } | { error: string }> {
+  try {
+    const wfRows = host.workflows && host.pickWorkflow ? workflowRows(await host.workflows()) : []
+    const workflow = wfRows.length === 0 ? NO_WORKFLOW : (await host.pickWorkflow!(wfRows)) ?? NO_WORKFLOW
+    const r = await host.create({ title, ...(owner ? { owner } : {}), ...(workflow === NO_WORKFLOW ? {} : { workflow }) })
+    return { id: r.summary.id, title: r.summary.title }
+  } catch (e) {
+    return { error: refusalWords(e) }
+  }
+}
+
 export function issueChooser(host: ChooserHost, titleOf: (issue: string) => string | undefined): ChooserSource {
   let failure = ''
   const rows = async (query: string | undefined): Promise<readonly ChooserSourceItem[]> => {
@@ -156,15 +171,8 @@ export function issueChooser(host: ChooserHost, titleOf: (issue: string) => stri
 
   const make = async (title: string, place: ChooserPlace): Promise<ChoiceResolution> => {
     const owner = neighbourAgent(place.reference, place.reference ? host.groupOf(place.reference) : [], (id) => host.agentOf(id))
-    try {
-      // Asked now, after the title, and only when the screen offers it; Esc or "Nenhum" still creates the issue.
-      const wfRows = host.workflows && host.pickWorkflow ? workflowRows(await host.workflows()) : []
-      const workflow = wfRows.length === 0 ? NO_WORKFLOW : (await host.pickWorkflow!(wfRows)) ?? NO_WORKFLOW
-      const r = await host.create({ title, ...(owner ? { owner } : {}), ...(workflow === NO_WORKFLOW ? {} : { workflow }) })
-      return { options: paneOptionsOf(r.summary.id, r.summary.title) } as ChoiceResolution
-    } catch (e) {
-      return { error: refusalWords(e) }
-    }
+    const r = await createIssue(host, title, owner)
+    return ('error' in r ? { error: r.error } : { options: paneOptionsOf(r.id, r.title) }) as ChoiceResolution
   }
 
   return {

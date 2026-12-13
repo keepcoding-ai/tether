@@ -120,6 +120,8 @@ export const Issue = z.object({
   owner: Text.optional(), ownerName: z.string().optional(), to: Text, toName: z.string(),
   openedBy: Text, openedByName: z.string(), tags: z.array(Text), channel: Text.optional(), desk: Text.optional(),
   created: At, updated: At, closedAt: At.optional(), closedBy: Text.optional(), closedByName: z.string().optional(),
+  /** What the closing said (the first line of its note, short): the outcome the list shows on a closed row. Gone when the issue reopens. */
+  closedNote: Text.optional(),
   pause: Pause.optional(),
   /** Keys of the front matter the model does not know, written back as they came. */
   extra: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
@@ -132,7 +134,7 @@ export type FrontMatter = Record<string, string | string[]>
 const KEY: Record<Exclude<keyof Issue, 'extra' | 'pause'>, string> = {
   id: 'id', number: 'number', title: 'title', owner: 'owner', ownerName: 'owner_name', to: 'to', toName: 'to_name',
   openedBy: 'opened_by', openedByName: 'opened_by_name', tags: 'tags', channel: 'channel', desk: 'desk', created: 'created', updated: 'updated',
-  closedAt: 'closed', closedBy: 'closed_by', closedByName: 'closed_by_name',
+  closedAt: 'closed', closedBy: 'closed_by', closedByName: 'closed_by_name', closedNote: 'closed_note',
 }
 const PROPS = Object.keys(KEY) as (keyof typeof KEY)[]
 
@@ -220,6 +222,12 @@ export const Summary = z.object({
   counts: PlanCounts,
   /** The first leaf being done, and the first open question. */
   now: z.string().optional(), question: z.string().optional(),
+  /** Since when the oldest thing waits for the person (an open question, a delivery to check, a pause she has not seen); absent when `withYou` is 0. */
+  askSince: At.optional(),
+  /** What the closing said, when it said anything (closed issues only). */
+  outcome: z.string().optional(),
+  /** The ids of the shared workflows the issue's rules were copied from (`wf.from`); absent when it follows none. */
+  wfFrom: z.array(Text).optional(),
 })
 
 /**
@@ -231,6 +239,8 @@ export const IndexEntry = Summary.extend({
   mtimes: z.object({ issue: z.number(), items: z.number() }),
   sizes: z.object({ issue: z.number(), items: z.number() }).optional(),
   hashes: z.object({ issue: z.string(), items: z.string() }).optional(),
+  /** The version of what a summary carries; an entry of an older one is read again from its folder at boot. */
+  shape: z.literal(2).optional(),
 })
 export const IndexFile = z.object({ version: z.literal(1), nextNumber: z.number().int().min(1), issues: z.array(IndexEntry) })
 /** closed.json: the closed issues' entries, kept out of memory; read only when a list asks for closed issues. */
@@ -294,6 +304,7 @@ const filter = {
   text: z.string().optional(), stage: z.array(z.enum(STAGES)).optional(), owner: z.string().optional(), to: z.string().optional(), tag: z.string().optional(),
   with_you: z.boolean().optional(), channel: z.string().optional(), desk: z.string().optional(),
   pause: z.enum([...PAUSES, 'any']).optional(), batch: z.string().optional(), canReturn: z.boolean().optional(),
+  workflow: z.string().optional(),
 }
 export const ListFilter = z.object(filter).strict()
 /** When a paused issue may come back: an issue (any reference), a date, or words that are only shown. */
@@ -302,7 +313,7 @@ const BackArg = z.object({ issue: Ref.optional(), date: z.string().optional(), p
 const pauseArgs = { issue: Ref.optional(), filter: ListFilter.optional(), reason: z.string().optional(), back: BackArg.optional() }
 
 /** The acts of the verb `workflow`: rules of an issue (set, apply, deviate) and the shared workflows (save, list, read, remove). */
-export const WORKFLOW_OPS = ['set', 'apply', 'deviate', 'save', 'list', 'read', 'remove'] as const
+export const WORKFLOW_OPS = ['set', 'apply', 'deviate', 'save', 'list', 'read', 'remove', 'uses', 'bring', 'rename', 'duplicate'] as const
 
 /** The arguments of each verb, by its name. */
 export const ARGS = {
