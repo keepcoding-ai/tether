@@ -310,7 +310,12 @@
 }
 .html-preview .hp-kind, .note-panel .hp-kind { display: inline-flex; flex: none; }
 .html-preview .hp-kind .ph, .note-panel .hp-kind .ph { width: 15px; height: 15px; }
-.html-preview .hp-name, .note-panel .hp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+/* The name gives way before the strip's pins do. The bar fits against the width it is left (action-bar.ts), so it must not
+   shrink along with the name: its shrink factor is a sliver (the pad header's trick, mirrored), so it loses less than a pixel
+   until the name is down to its least (48px) and only then drops texts and pins; the name takes back what they free. The
+   folder (note strip) still gives before the name. */
+.html-preview .hp-name, .note-panel .hp-name { flex: 0 100 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.html-preview .hp-strip > .action-bar, .note-panel .hp-strip > .action-bar, .image-preview .ip-strip > .action-bar { flex-shrink: .01; }
 .html-preview .hp-spacer, .note-panel .hp-spacer { flex: 1 1 auto; }
 .html-preview .hp-blocked { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--x-alert, var(--fg-dim)); cursor: help; }
 .html-preview .hp-blocked[hidden] { display: none; }
@@ -354,7 +359,7 @@
 }
 .image-preview .ip-kind { display: inline-flex; flex: none; }
 .image-preview .ip-kind .ph { width: 15px; height: 15px; }
-.image-preview .ip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.image-preview .ip-name { flex: 0 100 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
 .image-preview .ip-spacer { flex: 1 1 auto; }
 .image-preview .ip-stage {
   position: relative;
