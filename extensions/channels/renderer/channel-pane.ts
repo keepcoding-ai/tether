@@ -134,6 +134,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
 
 /** The strip with the speech `l` pinned last (a speech already there keeps its place). */
 const foldPinViews = (pins: readonly PinView[], l: Line): PinView[] => (pins.some(p => p.seq === l.seq) ? [...pins] : [...pins, pinViewOf(l)])
+/** The rows without the separators that open them (a heading put over them governs their first row). */
+const dropLeadingSeps = <E,>(rows: readonly E[]): E[] => { let i = 0; while (rows[i] === 'sep') i++; return rows.slice(i) }
 const hueStyle = (e: HTMLElement, hue: number | undefined): void => { if (hue !== undefined) e.style.setProperty('--oh', String(hue)) }
 
 /** A target of a round as the person's `round` request pages it. */
@@ -2318,7 +2320,8 @@ export function createChannelViews(host: ChannelHost) {
         moreClass: 'ch-act ch-more',
         entries: () => [],
         tabRows: () => host.tabRows?.(paneId) ?? [],
-        openMenu: (x, y, opener, rows) => host.menu(x, y, (rows ?? []).filter((r): r is ContextMenuEntry => typeof r === 'string' || !('heading' in r)), opener, PANE_BAR_SURFACE),
+        // The core's bar rows leave the headings out; the channel's own lines (owner, count, kind) head its "⋯" as they head the tab's menu.
+        openMenu: (x, y, opener, rows) => host.menu(x, y, [...this.menuHeadings(paneId), ...dropLeadingSeps(rows ?? [])] as ContextMenuEntry[], opener, PANE_BAR_SURFACE),
       }) : undefined
       this.tabBar = tabBar
       const more = tabBar?.element ?? this.actionBtn('ch-act ch-more', PANE_TEXT.more, 'dots-three', () => this.openMenu(more))
@@ -2826,6 +2829,12 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     rowsView(): Row[] { return this.rows() }
+    /** The headings of the channel's menu (owner and count, the kind): the lines over its first row. */
+    private menuHeadings(paneId: string): ContextMenuRow[] {
+      const out: ContextMenuRow[] = []
+      for (const e of this.menuRows(paneId)) { if (e === 'sep' || !('heading' in e)) break; out.push(e) }
+      return out
+    }
     /** The channel's one menu (the tab's and the bar's "⋯"): `channelMenu` is the only place that says which rows there are. */
     menuRows(paneId: string): ContextMenuRow[] {
       const answer = this.answer
