@@ -117,7 +117,9 @@ export async function readDocument(ctx: IssuesCtx, ref: Ref): Promise<IssueDocum
   const { id, item } = await resolveIssue(ctx, ref)
   const { summary, description, doc: { rev, questions, plan, yours, deliverables, workflow, dev, wf } } = await ctx.store.get(id)
   const attachments = await ctx.store.attachments(id)
-  return { summary, description, rev, questions, plan, yours, deliverables, workflow, dev, ...(wf === undefined ? {} : { wf }), attachments, ...(item === undefined ? {} : { item }) }
+  const origins = asList(wf?.from)
+  const gone = ctx.workflows !== undefined && origins.length > 0 && (await Promise.all(origins.map((o) => ctx.workflows!.exists(o)))).some((x) => !x)
+  return { summary, description, rev, questions, plan, yours, deliverables, workflow, dev, ...(wf === undefined ? {} : { wf }), ...(gone ? { modelGone: true as const } : {}), attachments, ...(item === undefined ? {} : { item }) }
 }
 
 export async function readActivity(ctx: IssuesCtx, a: ArgsOf<'activity'>): Promise<ActivityRead[]> {

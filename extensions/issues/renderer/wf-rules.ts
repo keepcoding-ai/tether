@@ -1,0 +1,106 @@
+// The pure rules of the workflow on the issue's tab: the words of the section, of its rows and of the model's line, what the person's text
+// says, and what applying a shared workflow asks. No DOM, no clock (`now` comes from the caller), no requests.
+import { LIMITS } from '../rules.ts'
+import type { Deviation, IssueDocument, WfRule } from '../schema.ts'
+import { asList, diffFromBase } from '../workflow-rules.ts'
+import { plural, whenText } from './view-rules.ts'
+
+/** What of the document the workflow reads. */
+export type WfDoc = Pick<IssueDocument, 'workflow' | 'dev' | 'wf' | 'modelGone'>
+
+/** The rules and the deviations a document holds (a document written before workflows has neither). */
+export const rulesOf = (doc: Pick<IssueDocument, 'workflow'>): readonly WfRule[] => doc.workflow ?? []
+export const devsOf = (doc: Pick<IssueDocument, 'dev'>): readonly Deviation[] => doc.dev ?? []
+
+/** "3 regras, 1 desvio"; the deviations are left out while there are none. */
+export function countWords(rules: number, devs: number): string {
+  return `${plural(rules, 'regra', 'regras')}${devs > 0 ? `, ${plural(devs, 'desvio', 'desvios')}` : ''}`
+}
+
+/** The head's count for the section. */
+export const headCount = (doc: WfDoc): string => countWords(rulesOf(doc).length, devsOf(doc).length)
+
+/** The properties row: "workflow: 3 regras, 1 desvio"; none while the issue has neither rules nor deviations. */
+export function propText(doc: WfDoc): string | undefined {
+  const r = rulesOf(doc).length
+  const d = devsOf(doc).length
+  return r + d === 0 ? undefined : `workflow: ${countWords(r, d)}`
+}
+
+/** The section is drawn when the issue has rules or deviations, or while the person is writing them. */
+export const showsWorkflow = (doc: WfDoc, editing: boolean): boolean => editing || rulesOf(doc).length + devsOf(doc).length > 0
+
+export interface RuleLine { kind: 'rule'; id: string; text: string; block: boolean; sig: string }
+export interface DevLine { kind: 'dev'; id: string; head: string; text: string; why: string; rule: string | undefined; block: boolean; sig: string }
+
+export function ruleLine(r: WfRule): RuleLine {
+  return { kind: 'rule', id: r.id, text: r.text, block: r.block === true, sig: `r|${r.id}|${r.text}|${r.block === true}` }
+}
+
+/** "<quem> fez diferente, <quando>" over the text and "Porque: <why>"; `rule` is the rule it departs from, when it names one. */
+export function devLine(d: Deviation, now: number): DevLine {
+  const head = `${d.byName} fez diferente, ${whenText(d.at, now)}`
+  const why = d.why ?? ''
+  return { kind: 'dev', id: d.id, head, text: d.text, why, rule: d.rule, block: d.block === true, sig: `d|${d.id}|${head}|${d.text}|${why}|${d.rule ?? ''}|${d.block === true}` }
+}
+
+/**
+ * Where the rules came from, in words: "modelo X e Y. Mudou aqui: 2 regras a mais, 1 a menos". A model that is no shared workflow
+ * any more reads "X, já apagado". Undefined for an issue whose rules were written by hand.
+ */
+export function originWords(doc: WfDoc): string | undefined {
+  const names = asList(doc.wf?.fromName)
+  if (names.length === 0 || doc.wf === undefined) return undefined
+  const { more, less } = diffFromBase(doc.wf.base ?? [], rulesOf(doc).map((r) => r.text))
+  const parts = [more > 0 ? `${plural(more, 'regra', 'regras')} a mais` : '', less > 0 ? `${more > 0 ? less : plural(less, 'regra', 'regras')} a menos` : ''].filter(Boolean)
+  const named = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}`
+  return `modelo ${named}${doc.modelGone === true ? ', já apagado' : ''}. ${parts.length > 0 ? `Mudou aqui: ${parts.join(', ')}` : 'Igual ao modelo'}`
+}
+
+const BULLET = /^(?:[-*+]|\d+[.)])\s+/
+
+/** The rules of the person's text: one per line, a bullet or a number before it dropped, empty lines gone (the daemon reads it the same way). */
+export function ruleLines(text: string): string[] {
+  return text.replace(/\r\n/g, '\n').split('\n').map((l) => l.trim().replace(BULLET, '')).filter((l) => l !== '')
+}
+
+/** The text the editor starts with: the rules, one per line. */
+export const editText = (doc: Pick<IssueDocument, 'workflow'>): string => rulesOf(doc).map((r) => r.text).join('\n')
+
+/** What saving the editor does: nothing to say (no rules written), nothing to change, or write. */
+export function saveKind(text: string, doc: Pick<IssueDocument, 'workflow'>): 'empty' | 'same' | 'write' {
+  const lines = ruleLines(text)
+  if (lines.length === 0) return 'empty'
+  const have = rulesOf(doc).map((r) => r.text)
+  return lines.length === have.length && lines.every((l, i) => l === have[i]) ? 'same' : 'write'
+}
+
+/** A shared workflow as the picker lists it: by name, with how many rules it has. */
+export interface SharedInfo { id: string; name: string; line: string; rules: number }
+export const sharedDetail = (w: Pick<SharedInfo, 'rules'>): string => plural(w.rules, 'regra', 'regras')
+
+/** What applying a model to the issue asks. `have`: the issue's rules now. */
+export type ApplyAsk =
+  | { kind: 'apply' }
+  | { kind: 'same' }
+  | { kind: 'ask'; have: number; take: number; missing: number; merge: boolean }
+
+/** An issue with no rules takes the model at once; the same rules need no act; otherwise the person chooses (Juntar only when something is missing). */
+export function applyAsk(have: readonly string[], model: readonly string[]): ApplyAsk {
+  if (have.length === 0) return { kind: 'apply' }
+  const missing = [...new Set(model)].filter((r) => !have.includes(r)).length
+  if (missing === 0 && have.length === model.length) return { kind: 'same' }
+  return { kind: 'ask', have: have.length, take: model.length, missing, merge: missing > 0 }
+}
+
+/** The words of the question that appears when the issue already has rules. */
+export const askTitle = (have: number): string => `A issue já tem ${plural(have, 'regra', 'regras')}`
+export const SAME_NOTE = 'A issue já tem essas regras.'
+export const replaceHint = (take: number, name: string): string => `ficam só as ${take} de ${name}`
+export const mergeHint = (missing: number, have: number): string => `soma ${missing} às ${have}`
+
+/** The name a shared workflow starts with when it is saved from an issue: the issue's title. */
+export const saveName = (title: string): string => {
+  const one = title.replace(/\s+/g, ' ').trim()
+  return one.length > LIMITS.title ? one.slice(0, LIMITS.title).trim() : one
+}

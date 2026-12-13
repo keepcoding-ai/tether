@@ -180,8 +180,32 @@ export function reconcile(old: IssueDocument, fresh: IssueDocument): Reconciled 
     for (const gone of before) if (!inIds.has(gone.id)) { ids.push(gone.id); identical = false }
     lists[section] = (identical ? old[section] : out) as never
   }
+  // The workflow's rules and deviations (r1…, dev1…) are lists of their own: an event that names one is always read again, so this is
+  // where they change. Where they came from (`wf`, `modelGone`) is the section's and moves with them: a change marks `wf`.
+  const flow: Pick<IssueDocument, 'workflow' | 'dev' | 'wf' | 'modelGone'> = {}
+  for (const key of ['workflow', 'dev'] as const) {
+    const before = (old[key] ?? []) as { id: string }[]
+    const incoming = (fresh[key] ?? []) as { id: string }[]
+    const byId = new Map(before.map((item, i) => [item.id, i]))
+    let identical = before.length === incoming.length
+    const out = incoming.map((item, i) => {
+      const was = byId.get(item.id)
+      if (was !== undefined && sameData(before[was], item)) { if (was !== i) identical = false; return before[was]! }
+      identical = false
+      ids.push(item.id)
+      return item
+    })
+    const inIds = new Set(incoming.map((item) => item.id))
+    for (const gone of before) if (!inIds.has(gone.id)) { ids.push(gone.id); identical = false }
+    if (identical) { if (old[key] !== undefined) flow[key] = old[key] as never } else flow[key] = out as never
+  }
+  const origin = sameData(old.wf, fresh.wf) && old.modelGone === fresh.modelGone
+  if (!origin) ids.push('wf')
+  if (origin ? old.wf !== undefined : fresh.wf !== undefined) flow.wf = origin ? old.wf! : fresh.wf!
+  if (origin ? old.modelGone === true : fresh.modelGone === true) flow.modelGone = true
   const summary = !sameData(old.summary, fresh.summary)
-  const doc: IssueDocument = { ...fresh, ...lists, summary: summary ? fresh.summary : old.summary }
+  const { workflow: _w, dev: _d, wf: _f, modelGone: _g, ...rest } = fresh
+  const doc: IssueDocument = { ...rest, ...lists, ...flow, summary: summary ? fresh.summary : old.summary }
   return { doc, ids, summary }
 }
 

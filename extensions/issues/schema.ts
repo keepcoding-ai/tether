@@ -258,6 +258,8 @@ export const IssueDocument = z.object({
   questions: z.array(Question), plan: z.array(PlanItem), yours: z.array(Yours), deliverables: z.array(Deliverable),
   /** The workflow, its deviations and where it came from; absent when a document has none. */
   workflow: z.array(WfRule).optional(), dev: z.array(Deviation).optional(), wf: Wf.optional(),
+  /** True when a model the rules were copied from (`wf.from`) is no shared workflow any more: the screen says "já apagado". Looked at (one stat per model) only when a read is made of an issue that follows one. */
+  modelGone: z.literal(true).optional(),
   /** The attachments folder at read time; absent when a read did not look. */
   attachments: z.array(IssueAttachment).optional(),
 })
