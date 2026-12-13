@@ -7,7 +7,9 @@
 //   - mcpSlotConfig(...):    ONE config file of the slot's own, rewritten with every server injected so far and handed to the
 //                            CLI by a flag (`--config <file>`) or an env var: for CLIs that read a single config (code-whale,
 //                            opencode). It lives under <TETHER_HOME>/mcp/<agent>/<slot>.<ext>, never in the user's config.
-import { join } from 'node:path'
+//                            A CLI that takes a config FOLDER (hermes' HERMES_MANAGED_DIR) gets `deliver: { envDir, file }`:
+//                            the file is <TETHER_HOME>/mcp/<agent>/<slot>/<file> and the env var names that folder.
+import { dirname, join } from 'node:path'
 import type { Executor } from '../../exec/executor.ts'
 import { agentExecutor } from '../agent-exec.ts'
 import { mcpServerOverrides, tomlKey, tomlString } from '../codex.ts'
@@ -107,8 +109,11 @@ export function mcpOverrides(opts: McpOverridesOptions = {}): AgentMcp {
 export interface McpSlotConfigOptions extends McpStrategyOptions {
   /** The agent's name: the file goes to <TETHER_HOME>/mcp/<agent>/<slot>.<ext>. */
   agent: string
-  /** How the CLI is told the file: a flag before it (`--config`) or an env var holding its path. */
-  deliver: { flag: string } | { env: string }
+  /**
+   * How the CLI is told the file: a flag before it (`--config`), an env var holding its path, or an env var holding the slot's
+   * own folder with the file named `file` inside it (`ext` is then ignored).
+   */
+  deliver: { flag: string } | { env: string } | { envDir: string; file: string }
   /** The file's text from every server injected so far (default: `{ "mcpServers": ... }` as JSON). */
   render?: (servers: McpServers) => string
   /** The file's extension (default `json`). */
@@ -119,12 +124,23 @@ export interface McpSlotConfigOptions extends McpStrategyOptions {
   exec?: Executor
 }
 
-/** The slot's config file for `agent`: needs TETHER_HOME and TETHER_SLOT_ID in the plan's env (every adapter sets them). */
-export function slotConfigPath(plan: LaunchPlan, agent: string, ext = 'json'): string {
+function slotParts(plan: LaunchPlan, agent: string): { home: string; slot: string } {
   const home = plan.env[ENV_HOME]
   const slot = plan.env[ENV_SLOT]
   if (!home || !slot) throw new Error(`plano do ${agent} sem ${ENV_HOME}/${ENV_SLOT}: não há onde gravar a configuração MCP do slot`)
+  return { home, slot }
+}
+
+/** The slot's config file for `agent`: needs TETHER_HOME and TETHER_SLOT_ID in the plan's env (every adapter sets them). */
+export function slotConfigPath(plan: LaunchPlan, agent: string, ext = 'json'): string {
+  const { home, slot } = slotParts(plan, agent)
   return join(home, 'mcp', agent, `${slot}.${ext}`)
+}
+
+/** The slot's own config folder for `agent`, <TETHER_HOME>/mcp/<agent>/<slot> (same needs as slotConfigPath). */
+export function slotConfigDir(plan: LaunchPlan, agent: string): string {
+  const { home, slot } = slotParts(plan, agent)
+  return join(home, 'mcp', agent, slot)
 }
 
 export const jsonMcpConfig = (servers: McpServers): string => JSON.stringify({ mcpServers: servers }, null, 2) + '\n'
@@ -147,14 +163,16 @@ export function mcpSlotConfig(opts: McpSlotConfigOptions): AgentMcp {
       const merged: McpServers = {}
       for (const f of earlier) Object.assign(merged, parseMcpServers(await read(f)))
       Object.assign(merged, own)
-      const file = slotConfigPath(plan, opts.agent, ext)
+      const deliver = opts.deliver
+      const file = 'envDir' in deliver ? join(slotConfigDir(plan, opts.agent), deliver.file) : slotConfigPath(plan, opts.agent, ext)
       await write(file, render(merged))
       const next: LaunchPlan = { ...plan, mcpServers }
-      if ('flag' in opts.deliver) {
-        const { flag } = opts.deliver
+      if ('flag' in deliver) {
+        const { flag } = deliver
         const named = plan.args.some((a, i) => a === flag && plan.args[i + 1] === file)
         if (!named) next.args = [...plan.args, flag, file]
-      } else next.env = { ...plan.env, [opts.deliver.env]: file }
+      } else if ('envDir' in deliver) next.env = { ...plan.env, [deliver.envDir]: dirname(file) }
+      else next.env = { ...plan.env, [deliver.env]: file }
       return next
     },
   }, opts)
