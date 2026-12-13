@@ -765,9 +765,10 @@ body:not([data-builder="true"]) .edge-plus { display: none; }
 .edge-plus.desk[data-side="top"] { top: calc(var(--gap) / 2 - 6px); }
 .edge-plus.desk[data-side="bottom"] { bottom: calc(var(--gap) / 2 - 6px); }
 /* The builder's pill (builder-pill.ts): mounted only in the mode, in the desk's top right corner, under the strip of the
-   board there (its pins and "⋯" stay reachable) and clear of the "+" at the edges' middles. */
+   board there (its pins and "⋯" stay reachable) and clear of the "+" at the edges' middles: where a frame's top "+" would sit under it (narrow frames), the pill
+   steps down below that "+" (--pill-dodge, set by builder-pill.ts), so both stay clickable. */
 .builder-pill {
-  position: absolute; z-index: 45; top: calc(var(--gap) + var(--dv-tabs-and-actions-container-height, 32px) + 6px); right: calc(var(--gap) + 6px);
+  position: absolute; z-index: 45; top: calc(var(--gap) + var(--dv-tabs-and-actions-container-height, 32px) + 6px + var(--pill-dodge, 0px)); right: calc(var(--gap) + 6px);
   display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 8px;
   border: 1px solid var(--border); border-radius: 10px; background: var(--bg-2); color: var(--fg); box-shadow: var(--shadow); font-size: 12px;
 }

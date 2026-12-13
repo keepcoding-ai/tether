@@ -6226,7 +6226,7 @@ let builderPill: BuilderPill | undefined
 let boardPillTargets: { desk: Desk; frameId: string; groupId: string; el: HTMLElement; panel: IDockviewPanel | undefined }[] = []
 
 /** One read pass over the visible desk's boards for the pill: each group as seen (clipped by its frame's card). */
-function readPillBoards(): { desk: { x: number; y: number; width: number; height: number }; boards: PillBoard[] } | undefined {
+function readPillBoards(): { desk: { x: number; y: number; width: number; height: number }; boards: PillBoard[]; blocked: { x: number; y: number; width: number; height: number }[] } | undefined {
   const desk = desks.active
   const d = desk.element.getBoundingClientRect()
   boardPillTargets = []
@@ -6251,7 +6251,8 @@ function readPillBoards(): { desk: { x: number; y: number; width: number; height
       })
     }
   }
-  return { desk: { x: d.x, y: d.y, width: d.width, height: d.height }, boards }
+  const blocked = [...desk.element.querySelectorAll('.edge-plus.frame[data-side="top"]')].map(e => e.getBoundingClientRect())
+  return { desk: { x: d.x, y: d.y, width: d.width, height: d.height }, boards, blocked }
 }
 
 /** Leaves the builder mode; the keyboard goes back to the current place's active pane. */
