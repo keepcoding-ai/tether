@@ -34,4 +34,7 @@ test('markFromThisRun: only a mark written during the run counts', () => {
   assert.equal(markFromThisRun({ at: '2026-12-13T10:00:05Z' }, { startMs, markAtStart: old }), true, 'restamped during the run')
   assert.equal(markFromThisRun(old, { startMs, markAtStart: undefined }), true, 'appeared during the run')
   assert.equal(markFromThisRun({ at: 'garbage' }, { startMs, markAtStart: old }), true, 'unreadable time counts')
+  assert.equal(markFromThisRun({ at: startMs - 60_000 }, { startMs, markAtStart: { at: startMs - 60_000 } }), false, 'numeric ms before the run')
+  assert.equal(markFromThisRun({ at: startMs + 5_000 }, { startMs, markAtStart: old }), true, 'numeric ms after the run')
+  assert.equal(markFromThisRun({ at: '2026-12-12T10:00:00Z' }, { startMs, markAtStart: old }), false, 'ISO string before the run')
 })

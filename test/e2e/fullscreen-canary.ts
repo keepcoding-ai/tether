@@ -26,8 +26,10 @@ export function startCanaryRun(): CanaryRun {
 export function markFromThisRun(mark: FullscreenMark | undefined, run: CanaryRun): boolean {
   if (!mark) return false
   if (!run.markAtStart) return true
-  const at = Date.parse(String(mark.at))
-  return Number.isNaN(at) || at > run.startMs
+  const raw = mark.at
+  // Claude Code stores epoch milliseconds (number); older/other writers may use a date string.
+  const at = typeof raw === 'number' ? raw : typeof raw === 'string' ? Date.parse(raw) : Number.NaN
+  return !Number.isFinite(at) || at > run.startMs
 }
 
 /** The canary assertion: fails only on a mark from this run; an older one is logged and not counted. */
