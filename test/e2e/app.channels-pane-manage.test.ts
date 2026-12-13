@@ -227,7 +227,8 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     assert.match(readRoot.find(t => t !== '—') ?? '',/^# Dono: .+ · \d+ membros?/, `channel root: ${readRoot.join(' | ')}`)
     assert.deepEqual(shape.root, ['Agente', 'Renomear canal…', 'Espiar', 'Mover…', 'Membros…', 'Ir para o fim', 'Abrir enquete…', 'Pasta e link', 'Ajustes', 'Encerrar canal…', 'Fechar painel'], `more menu: ${JSON.stringify(shape)}`)
     assert.deepEqual(shape.subs, {
-      Agente: ['Chamar agente…', 'Calar agente…', 'Tirar agente…', 'Dar canal…'],
+      // The person's two gestures on the whole channel (quiet, deafen) sit with the gestures on its agents.
+      Agente: ['Chamar agente…', 'Calar agente…', 'Tirar agente…', 'Calar o canal', 'Ensurdecer o canal', 'Dar canal…'],
       'Pasta e link': ['Copiar link do painel', 'Copiar link do canal'],
       Ajustes: ['Pôr nos favoritos', 'Notificar: tudo', 'Notificar: só o que é para mim', 'Notificar: nada'],
     })
@@ -268,7 +269,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await page.waitForSelector('#ctx-menu li')
     const muted = await menuShape(page)
     assert.deepEqual(muted.root.slice(0, 7), ['Agente', 'Renomear canal…', 'Espiar', 'Mover…', 'Membros…', 'Ir para o fim', 'Abrir enquete…'])
-    assert.deepEqual(muted.subs.Agente, ['Chamar agente…', 'Calar agente…', 'Devolver a voz…', 'Tirar agente…', 'Dar canal…'])
+    assert.deepEqual(muted.subs.Agente, ['Chamar agente…', 'Calar agente…', 'Devolver a voz…', 'Tirar agente…', 'Calar o canal', 'Ensurdecer o canal', 'Dar canal…'])
     await page.screenshot({ path: join(SHOTS, 'g4-menu.png') })
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
@@ -422,6 +423,8 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await resize(1650, 760)
     await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"]`)?.classList.contains('narrow') === true, of)
     assert.equal(await ofWarn.isVisible(), true)
+    // The header settles a frame after the narrow switch: wait for it, then hold it to the two lines.
+    await page.waitForFunction(id => (document.querySelector<HTMLElement>(`.ch-pane[data-channel="${id}"] .ch-head`)?.clientHeight ?? 99) < 72, of, { timeout: 5_000 }).catch(() => {})
     assert.ok((await pane(of).locator('.ch-head').evaluate(e => e.clientHeight)) < 72, 'two-line header at most')
     await pane(of).screenshot({ path: join(SHOTS, 'g7-nao-ouve.png') })
     await resize(1900, 760)

@@ -132,7 +132,8 @@ test('channel pane: the box grows with its text, Enter sends, the "+", emoji and
     assert.equal(await send.isDisabled(), true, 'nothing to send')
     assert.match(await send.getAttribute('class') ?? '', /round/)
     assert.equal(await field.getAttribute('title'), 'Enter envia · Shift+Enter quebra linha')
-    assert.equal(await pane.locator('.ch-say-hint').count(), 0, 'no visible hint in the app')
+    // The hint of the held speeches (Esc/Enter) lives in the box hidden, shown only while a speech waits.
+    assert.equal(await pane.locator('.ch-say-hint:visible').count(), 0, 'no visible hint in the app')
     assert.ok(await pane.locator('.ch-say-to .ch-dsel').isVisible(), 'the recipient pill')
     await pane.locator('.ch-say').screenshot({ path: join(SHOTS, '1-uma-linha.png') })
 

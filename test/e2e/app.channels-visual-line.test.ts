@@ -128,7 +128,7 @@ test('channel box: ↑/↓ walk the own speeches by visual line, not by line bre
     await page.waitForFunction(i => window.__tether.ext.channels.view(i)?.composer?.enabled === true, id)
     await field.waitFor({ state: 'visible' })
 
-    const para = 'esta é uma fala longa de um parágrafo só, sem nenhuma quebra de linha, que apenas quebra por largura dentro da caixa de fala e por isso ocupa várias linhas visuais '.repeat(2).trim()
+    const para = 'esta é uma fala longa de um parágrafo só, sem nenhuma quebra de linha, que apenas quebra por largura dentro da caixa de fala e por isso ocupa várias linhas visuais '.repeat(4).trim()
     assert.ok(!para.includes('\n'))
     const text = (): Promise<string> => field.inputValue()
     const caret = (): Promise<number> => field.evaluate(e => (e as HTMLTextAreaElement).selectionStart)
@@ -146,7 +146,8 @@ test('channel box: ↑/↓ walk the own speeches by visual line, not by line bre
     // ---- 1. a draft paragraph: the arrows are the caret's, the speech stays ----
     const draft = `rascunho: ${para}`
     await field.fill(draft)
-    assert.ok(await field.evaluate(e => e.scrollHeight) > lineH * 2.5, 'the paragraph wraps over several visual lines')
+    // Three visual lines at least, whatever the width of the box: the caret needs a middle line to stand on.
+    assert.ok(await field.evaluate(e => e.scrollHeight) > lineH * 3.5, 'the paragraph wraps over three visual lines or more')
     await setCaret(draft.length)
     await page.keyboard.press('ArrowUp')
     assert.equal(await text(), draft, 'last visual line: ↑ did not walk')

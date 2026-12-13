@@ -131,6 +131,12 @@ test('channel pane: "@" in the speaking box opens the members list and addresses
     await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.composer?.enabled === true, hz)
     const view = async (): Promise<NonNullable<Snap['composer']>> => (await page.evaluate(i => window.__tether.ext.channels.view(i), hz))!.composer!
     const lines = async () => (await ch.store.history(hz)).filter(l => l.kind === 'message')
+    // A speech waits in the conversation for the send delay (3 s by default) before it reaches the channel: wait for it to land.
+    const landed = async (n: number) => {
+      let got = await lines()
+      for (let i = 0; got.length < n && i < 60; i++) { await page.waitForTimeout(250); got = await lines() }
+      return got
+    }
     // Counts the Escapes that reach the page (a bubble listener on the window): the list must keep its own.
     await page.evaluate(() => { window.escapes = 0; window.addEventListener('keydown', e => { if (e.key === 'Escape') window.escapes = (window.escapes ?? 0) + 1 }) })
 
@@ -168,7 +174,7 @@ test('channel pane: "@" in the speaking box opens the members list and addresses
     await page.keyboard.type('pode subir?')
     await page.keyboard.press('Enter')
     await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.composer?.text === '', hz)
-    const sent = await lines()
+    const sent = await landed(1)
     assert.equal(sent.length, 1)
     assert.equal(sent[0]!.body, `@${token} pode subir?`)
     assert.deepEqual(sent[0]!.to, [nameA], 'the mention became the recipient')
@@ -222,12 +228,12 @@ test('channel pane: "@" in the speaking box opens the members list and addresses
     await page.keyboard.type('oi')
     await page.keyboard.press('Enter')
     await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.composer?.text === '', hz)
-    assert.deepEqual((await lines())[1]!.to ?? [], [])
+    assert.deepEqual((await landed(2))[1]!.to ?? [], [])
     await field.fill(`@${token} ola`)
     await field.fill('ola')
     await page.keyboard.press('Enter')
     await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.composer?.text === '', hz)
-    assert.deepEqual((await lines())[2]!.to ?? [], [], 'a mention erased before sending is not a recipient')
+    assert.deepEqual((await landed(3))[2]!.to ?? [], [], 'a mention erased before sending is not a recipient')
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})

@@ -128,12 +128,12 @@ test('channel pane: deafen and call back from the member menu', { timeout: 300_0
     assert.equal(await page.locator('dialog.ask[open]').count(), 0, 'no confirmation')
     await page.getByText(`${ch.nameOf(a)} ensurdecido.`).first().waitFor()
 
-    // 3. the box of the way back lists the deafened one (said so in its row); one confirm and it hears again.
+    // 3. the list of the way back has the deafened one (said so in its row); one click and it hears again.
     await page.evaluate(id => window.__tether.ext.channels.run('channels.undeafen', { channel: id }), hz)
     await picker.waitFor()
     assert.equal(await picker.locator('.pk-title').innerText(), 'Devolver a audição em #horizontes')
+    // The way back is a plain list (as Devolver a voz): a click on the row gives the hearing back.
     await rows.filter({ hasText: 'ensurdecido' }).click()
-    await picker.locator('.pk-confirm').click()
     await waitUntil(() => member()?.deafened === undefined, 10_000, 'heard again')
   } finally {
     contribution.channels = savedChannels

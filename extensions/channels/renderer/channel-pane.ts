@@ -134,6 +134,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
 
 /** The strip with the speech `l` pinned last (a speech already there keeps its place). */
 const foldPinViews = (pins: readonly PinView[], l: Line): PinView[] => (pins.some(p => p.seq === l.seq) ? [...pins] : [...pins, pinViewOf(l)])
+/** The rows without the separators that open them (a heading put over them governs their first row). */
+const dropLeadingSeps = <E,>(rows: readonly E[]): E[] => { let i = 0; while (rows[i] === 'sep') i++; return rows.slice(i) }
 const hueStyle = (e: HTMLElement, hue: number | undefined): void => { if (hue !== undefined) e.style.setProperty('--oh', String(hue)) }
 
 /** A target of a round as the person's `round` request pages it. */
@@ -867,6 +869,8 @@ export function createChannelViews(host: ChannelHost) {
       this.subs.push(host.onDidChangeEmblems(paneId => {
         if (this.disposed || !this.answer) return
         if (paneId === undefined || this.answer.members.some(m => m.id === paneId)) { this.paintMembers(); this.membersChanged() }
+        // The authors' marks in the conversation (and the owner's in the header) show it too, swapped in place: no redraw of the speeches.
+        this.repaintMarks(paneId)
       }))
       this.paint()
       void this.load()
@@ -1100,6 +1104,18 @@ export function createChannelViews(host: ChannelHost) {
     onDidChangeMembers(listener: () => void): { dispose(): void } {
       this.memberListeners.add(listener)
       return { dispose: () => { this.memberListeners.delete(listener) } }
+    }
+
+    /** The emblem-or-letter cell before each name of `id` (every agent when undefined) in the conversation and the header, drawn anew. */
+    private repaintMarks(id: string | undefined): void {
+      const sel = id === undefined ? '.ch-who .ch-agent[data-agent]' : `.ch-who .ch-agent[data-agent="${CSS.escape(id)}"]`
+      for (const name of this.msgs.querySelectorAll<HTMLElement>(sel)) {
+        const cell = name.previousElementSibling
+        const agent = name.dataset.agent
+        if (!cell || agent === undefined || !(cell.classList.contains('ch-emblem') || cell.classList.contains('aid-letter'))) continue
+        cell.replaceWith(markCell(identityOfAgent(agent, name.textContent ?? '')))
+      }
+      if (id === undefined || this.answer?.channel.owner.kind === 'agent' && this.answer.channel.owner.id === id) this.paintHead()
     }
 
     private membersChanged(): void {
@@ -2318,7 +2334,8 @@ export function createChannelViews(host: ChannelHost) {
         moreClass: 'ch-act ch-more',
         entries: () => [],
         tabRows: () => host.tabRows?.(paneId) ?? [],
-        openMenu: (x, y, opener, rows) => host.menu(x, y, (rows ?? []).filter((r): r is ContextMenuEntry => typeof r === 'string' || !('heading' in r)), opener, PANE_BAR_SURFACE),
+        // The core's bar rows leave the headings out; the channel's own lines (owner, count, kind) head its "⋯" as they head the tab's menu.
+        openMenu: (x, y, opener, rows) => host.menu(x, y, [...this.menuHeadings(paneId), ...dropLeadingSeps(rows ?? [])] as ContextMenuEntry[], opener, PANE_BAR_SURFACE),
       }) : undefined
       this.tabBar = tabBar
       const more = tabBar?.element ?? this.actionBtn('ch-act ch-more', PANE_TEXT.more, 'dots-three', () => this.openMenu(more))
@@ -2562,6 +2579,14 @@ export function createChannelViews(host: ChannelHost) {
     private paintHead(): void {
       this.paintBar()
       this.paintBand()
+      // The header is drawn anew: a stop of it that had the focus (the count, the owner's name) gets it back, or the keyboard falls to the body.
+      const active = document.activeElement
+      const focused = active instanceof HTMLElement && this.titleBox.contains(active) ? (active.classList.contains('ch-count') ? '.ch-count' : '.ch-oname') : undefined
+      this.paintTitle()
+      if (focused) this.titleBox.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true })
+    }
+
+    private paintTitle(): void {
       this.titleBox.replaceChildren()
       if (!this.answer) { this.titleBox.append(glyph('chats-circle'), el('span', 'ch-name-title', this.frame?.title() ?? '')); return }
       const h = headerOf(this.answer)
@@ -2614,6 +2639,12 @@ export function createChannelViews(host: ChannelHost) {
 
     /** The view draws a members' column: in a host that holds it, or from afar (where the app's members box is not); the app's pane does not. */
     private columned(): boolean { return this.membersHost !== undefined || !tabs }
+
+    /** Whether the person sees the "Membros" button: in the bar (the app's pane has none), not hidden and not holding its place. */
+    private membersBtnShown(): boolean {
+      const b = this.membersBtn
+      return b !== undefined && this.bar.contains(b) && !b.hidden && !b.classList.contains('ch-held')
+    }
 
     /** Nobody is in the channel, open or closed: the column and the "Membros" button have nothing to say. */
     private nobodyListed(): boolean { return this.answer !== undefined && this.answer.members.length === 0 }
@@ -2820,6 +2851,12 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     rowsView(): Row[] { return this.rows() }
+    /** The headings of the channel's menu (owner and count, the kind): the lines over its first row. */
+    private menuHeadings(paneId: string): ContextMenuRow[] {
+      const out: ContextMenuRow[] = []
+      for (const e of this.menuRows(paneId)) { if (e === 'sep' || !('heading' in e)) break; out.push(e) }
+      return out
+    }
     /** The channel's one menu (the tab's and the bar's "⋯"): `channelMenu` is the only place that says which rows there are. */
     menuRows(paneId: string): ContextMenuRow[] {
       const answer = this.answer
@@ -4767,7 +4804,7 @@ export function createChannelViews(host: ChannelHost) {
     private ariaSnapshot(): PaneSnapshot['aria'] {
       const at = (e: Element | null | undefined, n: string): string => e?.getAttribute(n) ?? ''
       const region = (e: HTMLElement): string =>
-        this.bar.contains(e) ? 'toolbar' : this.fold.contains(e) ? 'strip' : this.side.contains(e) ? 'members'
+        this.bar.contains(e) ? 'toolbar' : this.titleBox.contains(e) ? 'header' : this.fold.contains(e) ? 'strip' : this.side.contains(e) ? 'members'
           : this.msgs.contains(e) ? 'log' : this.newBar.contains(e) ? 'newbar' : this.composerSlot.contains(e) ? 'composer' : 'other'
       const stops = [...this.element.querySelectorAll<HTMLElement>('button, select, textarea, input, [tabindex="0"]')]
         .filter(e => !(e as HTMLButtonElement).disabled && e.tabIndex >= 0 && e.getClientRects().length > 0)
@@ -4775,7 +4812,7 @@ export function createChannelViews(host: ChannelHost) {
       const list = this.side.querySelector('[role="list"]')
       return {
         toolbar: { role: at(this.bar, 'role'), label: at(this.bar, 'aria-label') },
-        membersBtn: { pressed: at(this.membersBtn, 'aria-pressed'), controls: at(this.membersBtn, 'aria-controls'), hidden: this.membersBtn?.hidden ?? true },
+        membersBtn: { pressed: at(this.membersBtn, 'aria-pressed'), controls: at(this.membersBtn, 'aria-controls'), hidden: !this.membersBtnShown() },
         fold: { expanded: at(this.fold, 'aria-expanded'), label: at(this.fold, 'aria-label'), controls: at(this.fold, 'aria-controls') },
         list: {
           role: at(list, 'role'), label: at(list, 'aria-label'),
@@ -4824,7 +4861,7 @@ export function createChannelViews(host: ChannelHost) {
         bar: this.newBar.hidden ? '' : (this.newBar.textContent ?? ''), barMe: this.newBar.classList.contains('me'), toMe: marks.of(this.channelId).toMe, asks: marks.asksOf(this.channelId).length,
         actions: this.barState(),
         empty: this.noMembers(),
-        column: { shown: !this.side.hidden, button: this.membersBtn !== undefined && !this.membersBtn.hidden },
+        column: { shown: !this.side.hidden, button: this.membersBtnShown() },
         fold: this.answer
           ? { count: this.answer.members.length, muted: this.answer.members.filter(x => x.muted).length, open: this.isNarrow() && this.sideShown() }
           : { count: 0, muted: 0, open: false },
