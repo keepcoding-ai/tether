@@ -126,7 +126,21 @@ O texto de um item cabe numa linha. O que não cabe (um desenho, uma tabela, um 
 
 Arquivo pronto (uma captura, uma planilha, um log) vai como **anexo**: `issues_attach {"issue": 12, "path": "C:/…/relatorio.pdf"}` copia o arquivo para a issue (o original fica onde está; um nome repetido ganha número). Sem arquivo em disco, mande `content` em base64 com `name`. `issues_read` lista os anexos (nome, tamanho, quem pôs); `issues_detach {"issue": 12, "name": "relatorio.pdf"}` tira um, guardado à parte. **Arquivo de credencial é recusado** (`.env`, chaves, certificados): diga onde ele está, sem o conteúdo.
 
+## 9. Workflow
+
+O workflow é o "jeito de fazer" da issue: regras curtas (`r1`, `r2`…) que o dono segue. A issue guarda uma **cópia** das regras; o modelo compartilhado fica à parte e mudar um não muda o outro.
+
+- **Quando aplicar.** A pessoa diz o tipo do trabalho ("abra um chamado de deploy"): veja os modelos com `issues_workflow {"op": "list"}`; se há um modelo que serve, abra já com ele (`issues_create {"title": "…", "workflow": "deploy"}`) ou aplique numa issue aberta (`{"op": "apply", "issue": 12, "shared": "deploy"}`). Aplicar em issue que já tem regras **substitui** as regras; a resposta diz quantas foram trocadas, então confira antes (`issues_read`) e avise a pessoa. Para manter as regras da issue e só acrescentar as que faltam do modelo ("Juntar"), use `"merge": true`: a resposta diz quantas entraram, e a issue passa a citar os dois modelos; se ela já tem essas regras, nada muda.
+- **Quando escrever regras.** Quando a pessoa dita como quer o trabalho feito, ou você e ela combinam um jeito na conversa: `{"op": "set", "issue": 12, "text": "Rodar os testes antes\nAvisar no canal\nConferir o log depois"}`, uma regra por linha, curtas. Regra que precisa de passo a passo ganha um bloco (`issues_block` no `r3`).
+- **Ler e seguir.** `issues_read` mostra as regras e, se vieram de um modelo, "modelo X. Mudou aqui: N a mais, M a menos". Quando um aviso disser "releia o workflow", a pessoa mudou as regras: leia de novo antes do próximo passo. A sua própria mudança não avisa você.
+- **Desvio.** Fez diferente de uma regra? Registre na hora e **sempre com o porquê**: `{"op": "deviate", "issue": 12, "rule": "r1", "text": "testei depois do deploy", "why": "o ambiente de teste estava fora"}`. Só o dono registra desvio. O desvio não muda a regra: ele conta o que aconteceu.
+- **Da conversa para um modelo.** Se a conversa acertou um jeito que vai se repetir: escreva-o como texto (`# Nome`, uma linha dizendo para que serve, uma linha `- regra` por regra) e salve com `{"op": "save", "text": "…"}`; ou, se as regras já estão numa issue, `{"op": "save", "issue": 12, "name": "Deploy", "line": "para subir o site"}` (a issue passa a seguir o modelo novo). Nome repetido (maiúscula e acento não contam) atualiza o que já existe. Fale o modelo no canal pelo link `tether://workflow/<id>`, que a resposta traz.
+- **Remover.** `{"op": "remove", "shared": "deploy"}` tira o modelo (o arquivo é guardado à parte); as issues que o copiaram ficam como estão.
+
 ## Erros comuns
+
+- **Aplicar um modelo por cima de regras que a pessoa escreveu** sem avisar: a troca é total.
+- **Desvio sem porquê**, ou desvio de regra que você não registrou: o porquê é o que a pessoa lê.
 
 - **Abrir issue para o que é rápido** ou sem a pessoa pedir. Resposta curta ou tarefa de um passo não precisa de issue.
 - **Criar issue duplicada.** `issues_list` antes de `issues_create`.

@@ -35,12 +35,13 @@ import { listAttachmentFiles, moveToRemoved, putAttachment, removeAttachment } f
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { addDeliverables, applyBlock } from '../item-rules.ts'
 import { applyOutline } from '../outline-rules.ts'
+import { setRules } from '../workflow-rules.ts'
 import type { ActResult } from '../plan-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { canReturn, entryOf as activityEntry, ISSUE_ID_RE, IssueError, ITEM_ID_RE, newIssueId, openIssue, summaryOf, type IssueResult, type Stamp, type Who } from '../rules.ts'
 import {
   ActivityEntry, ClosedFile, emptyItems, IndexFile, issueFrontMatter, ItemsDoc, readIssue, readStoredJson,
-  type ArgsOf, type ChangedItem, type IndexEntry, type Issue, type IssueAttachment, type IssueEvent, type Stage, type Summary,
+  type ArgsOf, type ChangedItem, type IndexEntry, type Issue, type IssueAttachment, type IssueEvent, type Stage, type Summary, type Wf,
 } from '../schema.ts'
 
 /** The index is written at most this long after the first change it does not have yet. */
@@ -86,6 +87,8 @@ export interface ListPage {
 export interface CreateInput {
   title: string; person: Who; owner?: Who; to?: Who; tags?: readonly string[]; channel?: string; desk?: string
   description?: string; plan?: string; deliverables?: NonNullable<ArgsOf<'create'>['deliverables']>
+  /** The rules the issue starts with, and where they come from. */
+  workflow?: { rules: string[]; wf: Wf }
 }
 /** An issue as its files are now. */
 export interface IssueRecord { issue: Issue; description: string; doc: ItemsDoc; summary: Summary }
@@ -588,9 +591,10 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       const empty = emptyItems(stamp)
       const planned = input.plan === undefined ? undefined : applyOutline(empty, { outline: input.plan }, stamp)
       const full = input.deliverables?.length ? addDeliverables(planned?.doc ?? empty, input.deliverables, stamp) : undefined
+      const flowed = input.workflow ? setRules((full ?? planned)?.doc ?? empty, input.workflow.rules, stamp, { wf: input.workflow.wf, said: `começou com o workflow "${input.workflow.wf.fromName}"` }) : undefined
       // Several rules, one write: the first.
-      const doc: ItemsDoc = { ...(full ?? planned)?.doc ?? empty, rev: 1 }
-      const entries = [...opened, ...planned?.entries ?? [], ...full?.entries ?? []]
+      const doc: ItemsDoc = { ...(flowed ?? full ?? planned)?.doc ?? empty, rev: 1 }
+      const entries = [...opened, ...planned?.entries ?? [], ...full?.entries ?? [], ...flowed?.entries ?? []]
       const description = input.description ?? ''
       nextNumber++
       const itemsText = await writeItems(id, doc)
@@ -601,7 +605,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       indexChanged()
       // Nobody has it open yet: the items are not worth sending.
       emit({ id, rev: doc.rev, summary })
-      return { issue, description, doc, summary: shown(summary), changed: [...planned?.changed ?? [], ...full?.changed ?? []], removed: [], entries }
+      return { issue, description, doc, summary: shown(summary), changed: [...planned?.changed ?? [], ...full?.changed ?? [], ...flowed?.changed ?? []], removed: [], entries }
     }),
 
     actOnItems: (id, who, rule) => act(id, ({ issue, description, doc }) => {

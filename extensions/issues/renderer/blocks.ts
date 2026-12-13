@@ -458,7 +458,7 @@ export class Blocks {
 }
 
 function itemUpdated(doc: IssueDocument, id: string): string | undefined {
-  const list = (id[0] === 'q' ? doc.questions : id[0] === 'p' ? doc.plan : id[0] === 'y' ? doc.yours : doc.deliverables) as { id: string; updated: string }[]
+  const list = (id.startsWith('dev') ? doc.dev ?? [] : id[0] === 'r' ? doc.workflow ?? [] : id[0] === 'q' ? doc.questions : id[0] === 'p' ? doc.plan : id[0] === 'y' ? doc.yours : doc.deliverables) as { id: string; updated: string }[]
   return list.find((x) => x.id === id)?.updated
 }
 

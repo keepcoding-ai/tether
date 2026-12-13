@@ -7,6 +7,9 @@ import { z } from 'zod'
 import { cut, ISSUE_ID_RE, IssueError, ITEM_ID_RE } from './rules.ts'
 
 export const SECTIONS = ['questions', 'plan', 'yours', 'deliverables'] as const
+/** The issue's workflow: its rules (ids r1, r2…) and the deviations from them (dev1…). Lists of items like the sections, but written only by the verb `workflow`. */
+export const WORKFLOW_LISTS = ['workflow', 'dev'] as const
+export const LISTS = [...SECTIONS, ...WORKFLOW_LISTS] as const
 export const PLAN_STATES = ['planned', 'doing', 'blocked', 'done', 'parked'] as const
 export const DELIVERABLE_STATES = ['planned', 'delivered', 'approved', 'returned', 'parked'] as const
 export const STAGES = ['planning', 'doing', 'presenting', 'closed'] as const
@@ -23,6 +26,7 @@ const idOf = (letter: string, example: string) => z.string().regex(new RegExp(`^
 const PlanId = idOf('p', 'p3')
 const DeliverableId = idOf('d', 'd3')
 const ItemId = z.string().regex(ITEM_ID_RE, 'id de item, como p3')
+const RuleId = idOf('r', 'r3')
 const Count = z.number().int().nonnegative()
 
 // ---- items.json ------------------------------------------------------------------------------
@@ -56,6 +60,20 @@ export const Deliverable = z.object({
   decidedAt: At.optional(), decidedBy: Text.optional(), decidedByName: z.string().optional(),
 }).strict()
 
+/** A rule of the issue's workflow: `text` is the rule. */
+export const WfRule = z.object({ id: RuleId, ...common }).strict()
+
+/** A deviation: the owner did it differently (`text`, what) and says why; `rule` is the one it departs from. */
+export const Deviation = z.object({ id: z.string().regex(/^dev[1-9]\d*$/, 'id de desvio, como dev3'), ...common, why: Text, rule: RuleId.optional() }).strict()
+
+/** Where the rules came from: a shared workflow (its id and the name it had) and the model's rules as applied, to say what changed here. */
+const OneOrMany = z.union([Text, z.array(Text)])
+export const Wf = z.object({ from: OneOrMany.optional(), fromName: OneOrMany.optional(), base: z.array(Text).optional(), by: Text.optional(), at: At.optional() }).strict()
+
+/** A shared workflow's file (<home>/issues/workflows/<id>.json): a model the issues copy, never follow live. `by` is the name of who saved it last. */
+export const SharedWorkflow = z.object({ id: z.string().regex(/^w_[0-9a-z]{7}$/), name: Text, line: z.string(), rules: z.array(Text), by: z.string(), at: At }).strict()
+export type SharedWorkflow = z.infer<typeof SharedWorkflow>
+
 /**
  * items.json. Strict at every level: a key this version does not know is refused, never dropped by the next write. `next` is
  * the number of the next item of any section. The plan is flat, in the order it reads: a parent, then its whole branch.
@@ -63,13 +81,15 @@ export const Deliverable = z.object({
 export const ItemsDoc = z.object({
   version: z.literal(1), rev: Count, next: z.number().int().min(1), updated: At, updatedBy: Text, updatedByName: z.string(),
   questions: z.array(Question), plan: z.array(PlanItem), yours: z.array(Yours), deliverables: z.array(Deliverable),
+  /** Absent in the files older than workflows: read as empty. */
+  workflow: z.array(WfRule).default([]), dev: z.array(Deviation).default([]), wf: Wf.optional(),
 }).strict().superRefine((doc, ctx) => {
   const seen = new Set<string>()
-  for (const section of SECTIONS) {
+  for (const section of LISTS) {
     doc[section].forEach((item, i) => {
       const path = [section, i, 'id']
       if (seen.has(item.id)) ctx.addIssue({ code: 'custom', path, message: 'um id que nenhum outro item tenha' })
-      if (Number(item.id.slice(1)) >= doc.next) ctx.addIssue({ code: 'custom', path, message: `um id menor que o contador next (${doc.next})` })
+      if (Number(/\d+$/.exec(item.id)![0]) >= doc.next) ctx.addIssue({ code: 'custom', path, message: `um id menor que o contador next (${doc.next})` })
       seen.add(item.id)
     })
   }
@@ -220,7 +240,7 @@ export const ClosedFile = z.object({ version: z.literal(1), issues: z.array(Inde
  * A changed item, whole. A plan item also says the sibling it comes after (`prev`; absent: the first under its parent). They
  * come in the order of the plan: taking each with its branch and putting it after `prev`, one by one, gives the new plan.
  */
-export const ChangedItem = z.union([Question, PlanItem.extend({ prev: PlanId.optional() }), Yours, Deliverable])
+export const ChangedItem = z.union([Question, PlanItem.extend({ prev: PlanId.optional() }), Yours, Deliverable, WfRule, Deviation])
 
 /** The event `issue`. No `summary`: the issue is gone. `description`: the body changed, read it again if it is in view. */
 export const IssueEvent = z.object({
@@ -229,6 +249,9 @@ export const IssueEvent = z.object({
   attachments: z.literal(true).optional(),
 })
 
+/** The event `workflow`: a shared workflow was saved (created or changed) or, with `removed`, taken away. One per write; the id only, the screen reads the list again when it needs it. */
+export const WorkflowEvent = z.object({ workflow: z.string(), removed: z.literal(true).optional() })
+
 /** A file in the issue's attachments folder, as `read` lists it: read from the folder at read time. `by` is empty for a file put there by hand. */
 export const IssueAttachment = z.object({ name: z.string(), size: Count, at: At, by: z.string().optional(), byName: z.string().optional() })
 
@@ -236,6 +259,10 @@ export const IssueAttachment = z.object({ name: z.string(), size: Count, at: At,
 export const IssueDocument = z.object({
   summary: Summary, description: z.string(), rev: Count,
   questions: z.array(Question), plan: z.array(PlanItem), yours: z.array(Yours), deliverables: z.array(Deliverable),
+  /** The workflow, its deviations and where it came from; absent when a document has none. */
+  workflow: z.array(WfRule).optional(), dev: z.array(Deviation).optional(), wf: Wf.optional(),
+  /** True when a model the rules were copied from (`wf.from`) is no shared workflow any more: the screen says "já apagado". Looked at (one stat per model) only when a read is made of an issue that follows one. */
+  modelGone: z.literal(true).optional(),
   /** The attachments folder at read time; absent when a read did not look. */
   attachments: z.array(IssueAttachment).optional(),
 })
@@ -274,14 +301,19 @@ const BackArg = z.object({ issue: Ref.optional(), date: z.string().optional(), p
 /** The arguments of `suspend` and `hibernate`: one issue or a filter, never both. */
 const pauseArgs = { issue: Ref.optional(), filter: ListFilter.optional(), reason: z.string().optional(), back: BackArg.optional() }
 
+/** The acts of the verb `workflow`: rules of an issue (set, apply, deviate) and the shared workflows (save, list, read, remove). */
+export const WORKFLOW_OPS = ['set', 'apply', 'deviate', 'save', 'list', 'read', 'remove'] as const
+
 /** The arguments of each verb, by its name. */
 export const ARGS = {
   create: z.object({
     title: z.string(), description: z.string().optional(), owner: z.string().optional(), to: z.string().optional(),
     tags: z.array(z.string()).optional(), plan: z.string().optional(), deliverables: z.array(NewDeliverable).optional(), channel: z.string().optional(), desk: z.string().optional(),
+    /** A shared workflow (name or id): the new issue starts with its rules. */
+    workflow: z.string().optional(),
   }).strict(),
   list: z.object({ ...filter, closed: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional(), cursor: z.string().optional() }).strict(),
-  read: z.object({ issue: Ref, item: ItemId.optional(), section: z.enum(SECTIONS).optional(), activity: z.boolean().optional(), all: z.boolean().optional() }).strict(),
+  read: z.object({ issue: Ref, item: ItemId.optional(), section: z.enum(LISTS).optional(), activity: z.boolean().optional(), all: z.boolean().optional() }).strict(),
   set: z.object({ issue: Ref, title: z.string().optional(), description: z.string().optional(), owner: z.string().optional(), to: z.string().optional(), tags: z.array(z.string()).optional() }).strict(),
   /** The channel the issue is tied to: a room name or a channel id; "" unties it. */
   channel: z.object({ issue: Ref, channel: z.string() }).strict(),
@@ -308,6 +340,11 @@ export const ARGS = {
   link: z.object({ issue: Ref, item: ItemId.optional() }).strict(),
   /** The markdown block of an item: "" takes it out (the file is kept apart in blocks/.removed/). */
   block: z.object({ issue: Ref, item: ItemId, text: z.string() }).strict(),
+  /** The issue's workflow and the shared ones: `op` says which act (WORKFLOW_OPS). */
+  workflow: z.object({
+    op: z.enum(WORKFLOW_OPS), issue: Ref.optional(), shared: z.string().optional(), text: z.string().optional(), name: z.string().optional(), line: z.string().optional(),
+    rule: RuleId.optional(), why: z.string().optional(), merge: z.boolean().optional(),
+  }).strict(),
   /** A file onto the issue: `path` (a file of this machine, copied in) or `content` (base64) with its `name`. */
   attach: z.object({ issue: Ref, path: z.string().optional(), content: z.string().optional(), name: z.string().optional() }).strict(),
   detach: z.object({ issue: Ref, name: z.string() }).strict(),
@@ -390,6 +427,10 @@ export function readArgs<N extends ArgsName>(verb: N, raw: unknown): ArgsOf<N> {
 }
 
 export type Section = (typeof SECTIONS)[number]
+export type List = (typeof LISTS)[number]
+export type WfRule = z.infer<typeof WfRule>
+export type Deviation = z.infer<typeof Deviation>
+export type Wf = z.infer<typeof Wf>
 export type PlanState = (typeof PLAN_STATES)[number]
 export type DeliverableState = (typeof DELIVERABLE_STATES)[number]
 export type Stage = (typeof STAGES)[number]
@@ -411,6 +452,7 @@ export type IndexFile = z.infer<typeof IndexFile>
 export type ClosedFile = z.infer<typeof ClosedFile>
 export type ChangedItem = z.infer<typeof ChangedItem>
 export type IssueEvent = z.infer<typeof IssueEvent>
+export type WorkflowEvent = z.infer<typeof WorkflowEvent>
 export type IssueDocument = z.infer<typeof IssueDocument>
 export type IssueAttachment = z.infer<typeof IssueAttachment>
 export type Move = z.infer<typeof Move>
@@ -419,4 +461,4 @@ export type ItemArgs = Omit<ArgsOf<'item'>, 'issue'>
 
 /** The items of an issue that has none yet. */
 export const emptyItems = (stamp: { by: string; byName: string; at: string }): ItemsDoc =>
-  ({ version: 1, rev: 0, next: 1, updated: stamp.at, updatedBy: stamp.by, updatedByName: stamp.byName, questions: [], plan: [], yours: [], deliverables: [] })
+  ({ version: 1, rev: 0, next: 1, updated: stamp.at, updatedBy: stamp.by, updatedByName: stamp.byName, questions: [], plan: [], yours: [], deliverables: [], workflow: [], dev: [] })
