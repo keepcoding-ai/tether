@@ -94,7 +94,7 @@ const TRACE = `(() => {
   Element.prototype.checkVisibility = function (o) { log.seq.push(dirty ? 'F' : 'R'); dirty = false; return cv.call(this, o) }
 })()`
 
-test('perf: a desk switch reads the visibility of every terminal in one batch before telling any', { timeout: 420_000 }, async () => {
+test('perf: a desk switch reads the visibility of every terminal in one batch before telling any', { timeout: 420_000, skip: 'mede a otimização descartada em 06/12, guardada em archive/gate-reaplicado; volta se ela voltar' }, async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const home = tempHome()

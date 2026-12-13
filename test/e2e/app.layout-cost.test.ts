@@ -15,7 +15,7 @@ import { confirmComputerOff, turnComputerOff } from './computer-off.ts'
 import { killElectron } from './electron.ts'
 import { ptydEnv, stopPtyd } from './ptyd-driver.ts'
 
-type Hooks = { text(slotId: string): string; panelIds(): string[]; slots(): SlotState[]; connection(): { connected: boolean; pid?: number } | undefined; desks(): { id: string }[] }
+type Hooks = { currentPane(): string | undefined; text(slotId: string): string; panelIds(): string[]; slots(): SlotState[]; connection(): { connected: boolean; pid?: number } | undefined; desks(): { id: string }[] }
 declare const window: { __tether: Hooks; __geo: Record<string, number>; requestAnimationFrame(cb: () => void): number; getComputedStyle: unknown }
 declare const document: { querySelectorAll(selector: string): { length: number } }
 declare const Element: { prototype: object }
@@ -87,11 +87,18 @@ test('layout: a state event or an output chunk that changes nothing on screen re
     daemons.push(await claim(daemonPid, { cmdIncludes: daemonMain, what: 'tetherd' }))
     for (let i = 1; i < DESKS; i++) await page.keyboard.press('Control+Shift+N')
     await page.waitForFunction(n => window.__tether.desks().length === n, DESKS)
-    // The shell goes into the last desk, the active one: its terminal is on screen and receives the output.
-    const shell = await createShell(page, root)
-    for (let i = 0; i < 3; i++) await createShell(page, root) // tabs of one frame: the tab strip and the agents' panes have work to do
+    // The shells go into the last desk, the active one, as tabs of one frame (the tab strip and the agents' panes have work to do).
+    for (let i = 0; i < 4; i++) await createShell(page, root)
+    // The one that receives the output is the tab on screen (the last one opened): a background tab keeps its xterm mounted off
+    // the DOM (panel.ts syncMount: a live pane mounts even as a hidden tab) and its DOM renderer measures there.
+    const shell = (await page.evaluate(() => window.__tether.currentPane()))!
     await page.waitForFunction(id => window.__tether.slots().filter(s => s.status === 'running').length >= 4 && window.__tether.slots().some(s => s.slotId === id), shell)
     await page.waitForFunction(id => window.__tether.slots().some(s => s.slotId === id && s.status === 'running'), shell, { timeout: 20_000 })
+    // The shells' own start-up output (PowerShell's prompt, its re-draws on the first resizes) is real traffic the test must not
+    // measure, and it moves the terminal under the fake chunks: wait for the prompt of the one on screen, then for every screen to stay still.
+    const screens = (): Promise<string> => page.evaluate(() => window.__tether.panelIds().filter(id => !id.startsWith('empty')).map(id => window.__tether.text(id).length).join(','))
+    await page.waitForFunction(id => /PS [^\n]*>/.test(window.__tether.text(id)), shell, { timeout: 30_000 })
+    for (let still = 0, last = ''; still < 6;) { const now = await screens(); still = now === last ? still + 1 : 0; last = now; await new Promise(r => setTimeout(r, 250)) }
     const slot = (await page.evaluate(() => window.__tether.slots())).find(s => s.slotId === shell)!
     await page.evaluate(() => {
       window.__geo = {}
@@ -128,6 +135,10 @@ test('layout: a state event or an output chunk that changes nothing on screen re
     // Fields the daemon refreshes all the time that no pixel shows.
     const noise = await measure(page, i => send({ t: 'state', slot: { ...slot, memoryMB: 100 + i, idleSince: new Date(Date.now() + i).toISOString() } } as { t: string }))
     const out = await measure(page, i => send({ t: 'data', slotId: shell, data: `line ${i}\r\n` }))
+    // Right after them, before the steps below: a resize makes the shell redraw and the screen is rebuilt from tetherd's ring,
+    // which never saw these chunks.
+    // The chunks reached the visible terminal (so the zero is not an artefact of a hidden or detached pane).
+    await page.waitForFunction(({ id, last }: { id: string; last: number }) => window.__tether.text(id).includes(`line ${last}`), { id: shell, last: EVENTS - 1 }, { timeout: 10_000 })
     // Sanity of the instrumentation: changes that DO alter the screen (busy dot, window resize) read geometry.
     const busy = await measure(page, i => send({ t: 'state', slot: { ...slot, turn: i % 2 ? 'busy' : 'idle' } } as { t: string }))
     const resized = await measure(page, async i => { await app!.evaluate(({ BrowserWindow }, w) => { BrowserWindow.getAllWindows()[0]!.setSize(w, 700) }, 1000 + (i % 2) * 120) })
@@ -137,8 +148,6 @@ test('layout: a state event or an output chunk that changes nothing on screen re
     show('unchanged state events', same)
     show('state events refreshing memoryMB/idleSince', noise)
     show('terminal output chunks', out)
-    // The chunks reached the visible terminal (so the zero is not an artefact of a hidden or detached pane).
-    await page.waitForFunction(({ id, last }: { id: string; last: number }) => window.__tether.text(id).includes(`line ${last}`), { id: shell, last: EVENTS - 1 }, { timeout: 10_000 })
     // The real daemon keeps talking while we measure (a tooltip's idle time, a status): such a real change may cost one
     // coalesced toolbar pass (about a dozen reads, once per frame at most). Everything else must stay at zero.
     const outsideToolbar = (r: Record<string, number>): number => total(Object.fromEntries(Object.entries(r).filter(([k]) => !/ pass \(/.test(k))))

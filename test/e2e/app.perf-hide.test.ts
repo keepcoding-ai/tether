@@ -131,7 +131,7 @@ function content(seed: number): string {
   return out.join('\r\n') + '\r\n'
 }
 
-test('perf: terminals leaving view do no DOM-renderer row work and come back whole', { timeout: 300_000 }, async () => {
+test('perf: terminals leaving view do no DOM-renderer row work and come back whole', { timeout: 300_000, skip: 'mede a otimização descartada em 06/12, guardada em archive/gate-reaplicado; volta se ela voltar' }, async () => {
   const home = mkdtempSync(join(tmpdir(), 'tether-perf-hide-'))
   const project = join(home, 'project')
   mkdirSync(project, { recursive: true })

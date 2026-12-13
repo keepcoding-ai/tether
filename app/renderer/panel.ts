@@ -1197,7 +1197,14 @@ export class TerminalPanel implements IContentRenderer {
       }
       // In view, the ring is the whole screen up to now: nothing missed is still to come (a mark sent before the attach was dropped).
       if (this.inView) this.shownMark()
-      if (reply.scrollback) { term.write(reply.scrollback); this.rebuilt = true; this.markReady() }
+      if (reply.scrollback) {
+        term.write(reply.scrollback)
+        // Asked to redraw only when it is on screen: a pane attached out of view takes, once shown, the output it missed (the
+        // host's delta, made at the old size, with the program's own erases and repaints); a size flick landing with that delta
+        // in a live program swallowed paragraphs at its seam (app.print-hidden: a reload with the program writing in a hidden tab).
+        this.rebuilt = this.inView
+        this.markReady()
+      }
       else {
         // An empty scrollback: wait for the first output; a running process that stays silent shows its terminal anyway.
         this.graceTimer = setTimeout(() => {

@@ -120,14 +120,14 @@ const padHas = async (page: Page, panelId: string, paneId: string): Promise<bool
 /** How many groups the desk's frame has. */
 const groups = async (page: Page): Promise<number> => page.evaluate(() => window.__tether.frameIds().reduce((n, id) => n + (JSON.stringify(window.__tether.frameLayout(id)).match(/"type":"leaf"/g) ?? []).length, 0))
 
-/** The card's foot bar, exactly: [Focar guia] [Fechar guia] as primaries, then 🔗 ↗ as icons, the ⋯ last. */
+/** The card's foot bar, exactly: [Focar guia] [Fechar guia] as primaries, then 🔗 and Espiar as icons (every tab's bar pins Espiar; Mover… is in the ⋯, checked below), the ⋯ last. */
 async function barShape(page: Page, paneId: string): Promise<void> {
   const acts = await page.locator(`${card(paneId)} :is(.pf-r-bar, .pf-r-bar > .action-bar) > button`).evaluateAll(bs => bs.map(b => ({ pin: (b as HTMLElement).dataset.pin ?? (b.classList.contains('more') ? 'more' : ''), label: (b as HTMLElement).dataset.label ?? '' })))
   assert.deepEqual(acts, [
     { pin: 'primary', label: 'Focar guia' },
     { pin: 'primary', label: 'Fechar guia' },
     { pin: 'icon', label: 'Copiar link do painel' },
-    { pin: 'icon', label: 'Mover…' },
+    { pin: 'icon', label: 'Espiar' },
     { pin: 'more', label: '' },
   ], `the bar's shape: ${JSON.stringify(acts)}`)
   assert.deepEqual(await page.locator(`${card(paneId)} .pf-act.pin-primary span`).allInnerTexts(), ['Focar guia', 'Fechar guia'])

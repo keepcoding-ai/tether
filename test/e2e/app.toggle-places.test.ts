@@ -229,7 +229,7 @@ test('toggle places: Regency, Workbench and Browser open, and again go back to t
       [CMD_REGENCY, 'Abrir ou fechar a Regência', 'Regência'],
       [CMD_BENCH, 'Abrir ou fechar a Bancada', 'Bancada'],
       [CMD_BROWSER, 'Abrir ou fechar o Navegador', 'Navegador'],
-      [CMD_DRAWER, 'Abrir ou fechar a gaveta', 'Gaveta'],
+      [CMD_DRAWER, 'Abrir ou fechar a gaveta padrão', 'Gaveta'],
     ]
     await page.waitForFunction(ids => ids.every(id => window.__tether.palette().shown.includes(id)), wanted.map(w => w[0]!))
     for (const [id, title, group] of wanted) {

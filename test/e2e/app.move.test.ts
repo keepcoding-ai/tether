@@ -202,7 +202,7 @@ test('move dialog: pane beside / as a tab / drawer in and out / whole frame, sam
     console.log('step 5')
     await page.keyboard.press('Control+Backquote')
     await page.waitForFunction(() => window.__tether.drawer().open)
-    await page.locator('.drawer .tether-tab').first().click({ button: 'right' })
+    await page.locator('.desk-layer.popup[data-desk="drawer"] .tether-tab').first().click({ button: 'right' })
     await page.click('#ctx-menu li:has-text("Mover…")')
     await dialogOpen(page)
     await page.click('dialog.move .mv-row.d[data-scope="desk-1"]')
