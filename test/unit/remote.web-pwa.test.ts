@@ -33,7 +33,7 @@ describe('the service worker of the shell', () => {
     const sw = readFileSync(join(out, 'sw.js'), 'utf8')
     const files = listOf(sw)
     assert.deepEqual([...files].sort(), walk(out).filter(f => f !== 'sw.js').sort())
-    assert.deepEqual(files, ['app.css', 'app.js', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/icon.svg', 'index.html', 'manifest.webmanifest', 'term.js'])
+    assert.deepEqual(files, ['app.css', 'app.js', 'icons/apple-touch-icon.png', 'icons/favicon.svg', 'icons/icon-192.png', 'icons/icon-512.png','icons/icon-maskable-512.png', 'icons/icon.svg', 'index.html', 'manifest.webmanifest', 'term.js'])
     for (const f of files) assert.doesNotMatch(f, /bench|^\/|\.\./)
   })
 
@@ -101,8 +101,8 @@ describe('the manifest and the install', () => {
     assert.equal(m.scope, './')
     assert.match(String(m.theme_color), /^#[0-9a-f]{6}$/i)
     assert.match(String(m.background_color), /^#[0-9a-f]{6}$/i)
-    // The colours are the screen's dark theme (app/renderer/tokens.css: --bg).
-    assert.equal(m.theme_color, '#1b1b1f')
+    // The colours are the Regency's ground in the dark theme (app/renderer/tokens.css: --desk-bg), the strip of the house's.
+    assert.equal(m.theme_color, '#141418')
     const icons = m.icons as { src: string; sizes: string; type: string; purpose: string }[]
     const has = (sizes: string, purpose: string): boolean => icons.some(i => i.sizes === sizes && i.purpose === purpose && i.type === 'image/png')
     assert.ok(has('192x192', 'any') && has('512x512', 'any') && has('512x512', 'maskable'))
