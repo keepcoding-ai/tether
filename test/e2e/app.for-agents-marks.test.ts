@@ -223,7 +223,12 @@ test('for-agents marks: the four pills, the seven tabs and the status bar line, 
     await tabOf(page, waiting).click({ button: 'right' })
     await clickCtxItem(page, 'Mostrar barra de status')
     await page.waitForFunction(id => document.querySelector(`.panel[data-slot-id="${id}"]`)?.getAttribute('data-details') === 'true', waiting)
-    await page.waitForFunction(id => !document.querySelector(`.panel[data-slot-id="${id}"]`)?.textContent?.includes('Na fila'), waiting, { timeout: 60_000 })
+    // The queue's stage is over when the loading skeleton no longer shows it: a skeleton that faded keeps its last text in a
+    // hidden node (panel.ts renderLoading), so the panel's whole textContent is not what the person sees.
+    await page.waitForFunction(id => {
+      const loading = document.querySelector<HTMLElement>(`.panel[data-slot-id="${id}"] .panel-loading`)
+      return !!loading && (loading.hidden || !loading.textContent?.includes('Na fila'))
+    }, waiting, { timeout: 60_000 })
     await page.waitForTimeout(400)
     const item = bar.locator('.ext-head > .ext-head-item')
     await item.waitFor()
