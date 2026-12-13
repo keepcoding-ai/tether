@@ -184,24 +184,24 @@ test('quick view V1: any live pane is lent out of its tab and given back whole',
     await page.evaluate(p => window.__tether.openNote(p), notePath)
     await page.waitForFunction(() => window.__tether.notes().length === 1)
     const noteId = await page.evaluate(() => window.__tether.notes()[0]!.id)
-    await page.waitForSelector(`${shellOf(noteId)} > .note-panel .monaco-editor`)
+    await page.waitForSelector(`${shellOf(noteId)} > .note-panel .md-editor`)
     await frames()
     const noteBox = await box(`${shellOf(noteId)} > .note-panel`)
     const noteView = (await page.evaluate(id => window.__tether.note(id), noteId))!.viewport
     await switchTo(homeDesk)
 
     assert.equal(await lend(noteId), 'ok')
-    await page.waitForSelector(`${HOST} > .note-panel .monaco-editor`)
+    await page.waitForSelector(`${HOST} > .note-panel .md-editor`)
     assert.equal(await count(`${shellOf(noteId)} > .note-panel`), 0, 'the editor left the tab')
     assert.equal(await count(`${shellOf(noteId)} > .peek-lent`), 1, 'the tab shows the notice')
     assert.equal(await page.evaluate(s => document.querySelector(s)?.textContent ?? '', `${shellOf(noteId)} > .peek-lent .t`), 'Esta guia está sendo espiada')
     assert.deepEqual(await loan(noteId), { state: 'lent', held: true, lost: 0 })
     assert.equal(await lend(noteId), 'lent', 'lending twice is refused')
     assert.equal(await count(HOST), 1, 'the refused lend leaves no second host')
-    // Monaco follows the host's size (automaticLayout).
+    // The editor follows the host's size.
     await page.waitForFunction(id => (window.__tether.note(id)?.viewport.width ?? 9999) <= 640, noteId)
 
-    await page.locator(`${HOST} .monaco-editor .view-lines`).click()
+    await page.locator(`${HOST} .md-editor .cm-content`).click()
     await page.keyboard.press('Control+End')
     await page.keyboard.type('\nescrito no cartão')
     await page.waitForFunction(id => window.__tether.note(id)?.text.includes('escrito no cartão') === true, noteId)
@@ -226,7 +226,7 @@ test('quick view V1: any live pane is lent out of its tab and given back whole',
     await page.waitForFunction(([id, w]) => window.__tether.note(id)?.viewport.width === w, [noteId, noteView.width] as const)
     sameBox(await box(`${shellOf(noteId)} > .note-panel`), noteBox, 'the note at its size')
     assert.deepEqual((await page.evaluate(id => window.__tether.note(id), noteId))!.viewport, noteView, 'the editor at its size')
-    await page.locator(`${shellOf(noteId)} .monaco-editor .view-lines`).click()
+    await page.locator(`${shellOf(noteId)} .md-editor .cm-content`).click()
     await page.keyboard.press('Control+End')
     await page.keyboard.type(' e na guia')
     await page.waitForFunction(id => window.__tether.note(id)?.text.includes('escrito no cartão e na guia') === true, noteId)
@@ -333,7 +333,7 @@ test('quick view V1: any live pane is lent out of its tab and given back whole',
     await page.evaluate(p => window.__tether.openNote(p), notePath)
     await page.waitForFunction(() => window.__tether.notes().length === 1)
     const note2 = await page.evaluate(() => window.__tether.notes()[0]!.id)
-    await page.waitForSelector(`${shellOf(note2)} > .note-panel .monaco-editor`)
+    await page.waitForSelector(`${shellOf(note2)} > .note-panel .md-editor`)
     const preview = (await page.evaluate(() => window.__tether.ext.note.openPreview(true)))!
     assert.ok(preview, 'the markdown preview opened beside the note')
     await page.waitForSelector(`${shellOf(preview)} > .preview-panel`)
@@ -347,13 +347,13 @@ test('quick view V1: any live pane is lent out of its tab and given back whole',
     await page.evaluate(p => window.__tether.openNote(p), belowPath)
     await page.waitForFunction(() => window.__tether.notes().length === 2)
     const below = await page.evaluate(p => window.__tether.notes().find(n => n.path.endsWith(p))!.id, 'de-baixo.md')
-    await page.waitForSelector(`${shellOf(below)} > .note-panel .monaco-editor`)
+    await page.waitForSelector(`${shellOf(below)} > .note-panel .md-editor`)
     assert.equal(await page.evaluate(() => window.__tether.currentPane()), below)
     assert.equal(await page.evaluate(() => window.__tether.commandPane()), below, 'no card: the target is the desk\'s active tab')
 
     await peekPane(note2)
     await page.waitForSelector(`${CARD}[data-mode="modal"] .peek-card[data-content="pane"]`)
-    await page.waitForSelector(`${PANE} > .note-panel .monaco-editor`)
+    await page.waitForSelector(`${PANE} > .note-panel .md-editor`)
     assert.deepEqual(await peekState(), { open: true, routed: false, lent: false, pane: note2, paneLent: true, mode: 'modal' })
     // (The note is a background tab of its frame now, the channel opened over it: dockview keeps its shell out of the DOM.)
     assert.equal((await loan(note2)).state, 'lent', 'the tab holds "sendo espiada" in its place')
@@ -369,7 +369,7 @@ test('quick view V1: any live pane is lent out of its tab and given back whole',
     assert.equal(await count('#peek .peek-head:not(.qv-head)'), 0, 'the slot\'s header is not in the card')
     const noteChrome = await chrome()
     // Alive and editable; Esc in the editor is the editor's.
-    await page.locator(`${PANE} .monaco-editor .view-lines`).click()
+    await page.locator(`${PANE} .md-editor .cm-content`).click()
     await page.keyboard.press('Control+End')
     await page.keyboard.type('\nescrito na visão rápida')
     await page.waitForFunction(id => window.__tether.note(id)?.text.includes('escrito na visão rápida') === true, note2)
@@ -408,11 +408,11 @@ test('quick view V1: any live pane is lent out of its tab and given back whole',
     }
     // Find in the tab: the editor's own find opens inside the card.
     await page.keyboard.press('Control+f')
-    await page.waitForSelector(`${PANE} .monaco-editor .find-widget.visible`)
+    await page.waitForSelector(`${PANE} .nf-bar:not([hidden])`)
     await page.keyboard.press('Escape')
-    await page.waitForFunction(() => !document.querySelector('#peek .peek-pane .monaco-editor .find-widget.visible'))
+    await page.waitForFunction(() => !document.querySelector('#peek .peek-pane .nf-bar:not([hidden])'))
     assert.equal((await peekState()).open, true, 'Esc closed the find only')
-    await page.locator(`${PANE} .monaco-editor .view-lines`).click()
+    await page.locator(`${PANE} .md-editor .cm-content`).click()
 
     // The tab's menu at the foot: the manager's menu aimed at the pane, "Ir até a guia" last; Esc closes the menu, then (on the foot) the card.
     await page.click('#peek .qv-menu')
@@ -434,15 +434,15 @@ test('quick view V1: any live pane is lent out of its tab and given back whole',
     // ---- 6c (V3). docked: the target follows the keyboard in and out of the card ----
     console.log('step 6c')
     await page.evaluate(([id, over]) => window.__tether.peekPane(id, over), [note2, shellOf(below)] as const)
-    await page.waitForSelector(`${CARD}[data-mode="docked"] .peek-pane > .note-panel .monaco-editor`)
-    await page.locator(`${PANE} .monaco-editor .view-lines`).click()
+    await page.waitForSelector(`${CARD}[data-mode="docked"] .peek-pane > .note-panel .md-editor`)
+    await page.locator(`${PANE} .md-editor .cm-content`).click()
     assert.equal(await page.evaluate(() => window.__tether.commandPane()), note2, 'docked, the keyboard in the card: the card\'s note')
     // Out of the card, on the note below (the part the card leaves uncovered): the desk's tab again.
     const belowBox = (await page.evaluate(s => { const r = document.querySelector(s)!.getBoundingClientRect() as unknown as { left: number; top: number; height: number }; return { left: r.left, top: r.top, height: r.height } }, shellOf(below)))
     await page.mouse.click(belowBox.left + 40, belowBox.top + belowBox.height - 30)
     await page.waitForFunction(b => window.__tether.commandPane() === b, below)
     assert.equal((await peekState()).open, true, 'the docked card stays')
-    await page.locator(`${PANE} .monaco-editor .view-lines`).click()
+    await page.locator(`${PANE} .md-editor .cm-content`).click()
     await page.waitForFunction(n => window.__tether.commandPane() === n, note2)
     await closeCard()
     assert.equal((await loan(note2)).state, 'home')

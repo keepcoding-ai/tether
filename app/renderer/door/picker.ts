@@ -544,7 +544,8 @@ export class Picker {
           case 'Tab': ev.preventDefault(); break // the field is the only stop
           default: {
             if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.isComposing) break
-            const n = numberedRow(ev.key, input.value, rows.length)
+            // The digits choose a row only where the rows wear numbers; a many box draws none, so a digit there is text.
+            const n = many ? undefined : numberedRow(ev.key, input.value, rows.length)
             if (n !== undefined) { ev.preventDefault(); choose(n) }
           }
         }

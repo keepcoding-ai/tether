@@ -23,6 +23,7 @@ import { registerChannelRequests } from '../../extensions/channels/daemon/reques
 import { openStore } from '../../extensions/channels/daemon/store.ts'
 import { USER } from '../../extensions/channels/rules.ts'
 import { removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
+import { clickCtxItem, revealCtxItem } from './ctx-menu-helpers.ts'
 import { killElectron } from './electron.ts'
 
 type Hooks = {
@@ -223,7 +224,7 @@ test('canal como link: #nome de canal existente no terminal e na nota, tether://
     }
 
     const rows = await rightClick(page, await pointOf(page, host, ref, 1))
-    assert.deepEqual(rows, CHANNEL_ROWS)
+    assert.deepEqual(rows, ['', '-', ...CHANNEL_ROWS, '-', 'Ações rápidas…'], "a surface's menu: the strip of pins, the link's rows, the settings block")
     await page.screenshot({ path: join(SHOTS, 'canal-menu-terminal.png') })
     await page.locator('#ctx-menu li', { hasText: 'Copiar link' }).first().click()
     for (let i = 0; i < 30 && (await clip()) !== `tether://channel/${obra.channel.id}`; i++) await sleep(100)
@@ -243,15 +244,15 @@ test('canal como link: #nome de canal existente no terminal e na nota, tether://
     console.log('step 4')
     await page.locator('.tether-tab[data-pane-type="channel"]', { hasText: '#velho' }).first().click({ button: 'right' })
     await page.waitForSelector('#ctx-menu')
-    const tabRows = await menuRows(page)
-    assert.ok(tabRows.includes('Copiar link do canal'), `tab menu: ${tabRows.join(' | ')}`)
-    await page.locator('#ctx-menu li', { hasText: 'Copiar link do canal' }).first().click()
+    // The tab menu is grouped (tab-menu-groups.ts): the link rows live in the "Pasta e link" submenu.
+    assert.equal(await (await revealCtxItem(page, 'Copiar link do canal')).count(), 1, `tab menu: ${(await menuRows(page)).join(' | ')}`)
+    await clickCtxItem(page, 'Copiar link do canal')
     for (let i = 0; i < 30 && (await clip()) !== `tether://channel/${velho.channel.id}`; i++) await sleep(100)
     assert.equal(await clip(), `tether://channel/${velho.channel.id}`)
 
     // ---- 3. in a note ----
     console.log('step 3')
-    const mdPath = join(home, 'canais.md')
+    const mdPath = join(home, 'canais.txt') // Monaco's menu and links: a .md note has its own engine (65702f24)
     writeFileSync(mdPath, `Texto simples sem ligacao\n\nendereco tether://channel/${outra.channel.id} fim\n\ncitado #conferencia aqui e #inexistente la\n`)
     await page.evaluate(path => window.__tether.openNote(path), mdPath)
     await page.waitForFunction(() => window.__tether.notes().length === 1 && window.__tether.notes()[0]!.text.length > 0)

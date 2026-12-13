@@ -153,7 +153,9 @@ const PEEK_ROWS_OPEN = ['Abrir em guia [Ctrl+clique]', 'Espiar [Ctrl+Alt+clique]
 // A link's menu is a surface's menu ('link'): the strip of pins on top (no pin yet: no text of its own), then the rows, then
 // the settings block ("Ações rápidas…"); a link closes nothing, so no close block.
 const linkMenu = (rows: string[]): string[] => ['', '-', ...rows, '-', 'Ações rápidas…']
-const URL_MENU = linkMenu([...PEEK_ROWS_OPEN, 'Abrir ao lado', 'Abrir fora do tether [botão do meio]', '-', 'Copiar link'])
+// An address, with the tether's browser on, is grouped by where it opens (linkMenuPlan addressPlan); in a terminal or a note the plain
+// click belongs to the text, so no stars and no footer.
+const URL_MENU = linkMenu(['Nesta mesa', 'Abrir em guia [Ctrl+clique]', 'Abrir ao lado', 'Espiar [Ctrl+Alt+clique]', 'Visualizar [Ctrl+Shift+clique]', '-', 'Na mesa Browser', 'Abrir na mesa Browser', '-', 'Fora do tether', 'Navegador do sistema [botão do meio]', '-', 'Copiar link'])
 const TAB_MENU = linkMenu([...PEEK_ROWS_OPEN, '-', 'Copiar link'])
 const pick = (page: Page, label: string): Promise<void> => page.locator('#ctx-menu li', { hasText: label }).first().click()
 const waitClosed = (page: Page): Promise<unknown> => page.waitForSelector('#peek', { state: 'hidden' })
@@ -255,7 +257,7 @@ test('menu de link: botão direito no terminal (http, guia, arquivo), Alt+clique
     await page.evaluate(path => window.__tether.openNote(path), mdPath)
     await page.waitForFunction(() => window.__tether.notes().length === 1 && window.__tether.notes()[0]!.text.length > 0)
     const note = (await page.evaluate(() => window.__tether.notes()))[0]!
-    await page.locator(`.note-panel[data-note-id="${note.id}"] .monaco-editor`).click()
+    await page.locator(`.note-panel[data-note-id="${note.id}"] .cm-content`).click() // a markdown note is drawn by the markdown editor (CodeMirror), not Monaco
     await page.keyboard.press('Control+Shift+V')
     await page.waitForFunction(() => window.__tether.previews().length === 1)
     const pid = (await page.evaluate(() => window.__tether.previews()))[0]!.id

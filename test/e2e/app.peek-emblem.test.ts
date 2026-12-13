@@ -108,7 +108,7 @@ test('espiar: "Emblema…" no ⋯ do cartão (por cima do cartão, foco de volta
     await page.waitForFunction(() => !!document.activeElement?.closest('#peek .xterm'))
     await page.click('#peek .peek-menu')
     await page.waitForSelector('#ctx-menu li')
-    assert.deepEqual(await menuRows(page), ['Ir para a guia', 'Emblema…', 'Copiar link do painel', 'Fechar Ctrl+Shift+O'])
+    assert.deepEqual(await menuRows(page), ['Ir para a guia', 'Renomear…', 'Emblema…', 'Cor…', 'Copiar link do painel', 'Fechar Ctrl+Shift+O'])
 
     // ---- 2. the popover opens over the card; the pick shows on the tab; the keyboard stays in the card ----
     console.log('step 2')
