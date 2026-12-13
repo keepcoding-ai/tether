@@ -167,7 +167,11 @@ test('fixed pills: a click always goes to its pane, and only the active one is l
     await go('efforts.workbench', bench)
 
     console.log('step 3: Browser')
-    for (let n = 0; n < 2; n++) await go('browser.desk', { desk: 'browser.desk', lit: ['browser.desk'] })
+    // The Browser is a popup over the desk below (special-desk-rules.ts POPUP_SYSTEM_DESK_IDS): its pill opens it and the
+    // same pill again closes it, back to the desk the person was on (the popup is the only thing lit while it is open).
+    await go('browser.desk', { desk: 'browser.desk', lit: ['browser.desk'] })
+    await go('browser.desk', { desk: 'desk-1', lit: [] })
+    await go('browser.desk', { desk: 'browser.desk', lit: ['browser.desk'] })
     await go('efforts.workbench', bench)
 
     console.log('step 4: narrow')
