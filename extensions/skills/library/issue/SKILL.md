@@ -21,6 +21,7 @@ Abra uma issue só quando a pessoa pedir. Se já existe uma para o trabalho, man
 
 ```
 issues_list {"text": "relatório"}              # abertas, a mais recente primeiro; "closed": true inclui as fechadas
+issues_list {"workflow": "<id do fluxo>", "closed": true}   # só as que seguem esse fluxo compartilhado
 issues_read {"issue": 12}                      # leitura curta; veja o passo 2
 issues_set  {"issue": 12, "owner": "<seu nome ou slot>"}   # se o trabalho agora é seu
 ```

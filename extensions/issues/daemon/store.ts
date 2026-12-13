@@ -549,6 +549,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
         if (q.to !== undefined && s.to !== q.to) return
         if (q.channel !== undefined && s.channel !== q.channel) return
         if (q.desk !== undefined && s.desk !== q.desk) return
+        if (q.workflow !== undefined && s.wfFrom?.includes(q.workflow) !== true) return
         if (q.with_you && s.withYou === 0) return
         if (tag !== undefined && !s.tags.some((t) => fold(t) === tag)) return
         if (!words.every((w) => haystack.includes(w))) return
@@ -561,7 +562,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
         if (wanted(s.stage)) hits.push(s)
       }
       // The closed ones are read from disk only when they are listed, or when a filter decides how many of them count.
-      const filtered = q.owner !== undefined || q.to !== undefined || q.channel !== undefined || q.desk !== undefined || q.with_you === true || tag !== undefined || words.length > 0 || asked
+      const filtered = q.owner !== undefined || q.to !== undefined || q.channel !== undefined || q.desk !== undefined || q.workflow !== undefined || q.with_you === true || tag !== undefined || words.length > 0 || asked
       const read = wanted('closed') || filtered ? await closedSummaries() : undefined
       // From here on nothing awaits: the open and the closed are taken in the same instant, whatever an act did meanwhile.
       for (const { summary, haystack } of index.values()) take(summary, haystack)

@@ -174,6 +174,22 @@ describe('shared workflows', () => {
     assert.equal(d.workflow!.length, 3)
     assert.match((await ops.readExtras(ctx, d.summary, d)).model!, /modelo Deploy, já apagado/)
   })
+  test('list filters by the shared workflow an issue follows, open and closed; the closed ones are read only when asked', async () => {
+    const { open, wf, ctx, reads } = await bench()
+    const id = (await wf(ANA, { op: 'save', text: DEPLOY })).data.workflow as { id: string }
+    const a = await open('segue aberta')
+    const b = await open('segue fechada')
+    await open('sem fluxo')
+    await wf(ANA, { op: 'apply', issue: a.number, shared: id.id })
+    await wf(ANA, { op: 'apply', issue: b.number, shared: id.id })
+    await ops.close(ctx, GUGA, { issue: b.number })
+    const numbers = (p: { issues: { number: number }[] }): number[] => p.issues.map((s) => s.number).sort()
+    reads.closed = 0
+    assert.deepEqual(numbers(await ops.listIssues(ctx, ARGS.list.parse({ workflow: id.id }))), [a.number], 'open only by default')
+    assert.deepEqual(numbers(await ops.listIssues(ctx, ARGS.list.parse({ workflow: id.id, closed: true }))), [a.number, b.number].sort())
+    assert.deepEqual(numbers(await ops.listIssues(ctx, ARGS.list.parse({ workflow: id.id, stage: ['closed'] }))), [b.number])
+    assert.deepEqual(numbers(await ops.listIssues(ctx, ARGS.list.parse({ workflow: 'nenhum', closed: true }))), [])
+  })
   test('one event per write: a save (create or update) emits one, a remove emits one with removed', async () => {
     const events: object[] = []
     const dir = await mkdtemp(join(tmpdir(), 'tether-issues-workflow-'))

@@ -22,7 +22,7 @@ import type { PauseKind, Summary } from '../schema.ts'
 import { newerSummary } from './doc-rules.ts'
 import type { IssueListPage, IssuesClient, ListArgs, PauseAsk } from './client.ts'
 import { WorkflowSide } from './pad-wf.ts'
-import { closedChip, followed } from './pad-wf-rules.ts'
+import { closedChip } from './pad-wf-rules.ts'
 import { WorkflowUses } from './workflow-uses.ts'
 import { bindRow, createRow, heightOf, type BoxItem, type BoxView, type GroupItem, type IssueItem, type MoreItem, type PadItem, type RowEnv } from './pad-rows.ts'
 import {
@@ -1545,19 +1545,12 @@ export class IssuesPad implements PadView {
       const words = parseTerms(this.cq).filter((t) => !t.k).map((t) => t.w).join(' ')
       const wf = this.cwf?.id
       let cursor = more ? this.cnext : undefined
-      let page: IssueListPage
-      let kept = 0
-      // The list has no filter by workflow: with one, pages are read (at most MAX_PAGES) until a page's worth of the ones that followed it, and only those are held.
-      for (let n = 0; ; n++) {
-        const args: ListArgs = { closed: true, stage: ['closed'], limit: PAGE, ...(words ? { text: words } : {}), ...(cursor ? { cursor } : {}) }
-        page = await this.deps.client.list(args, { keep: false })
-        if (seq !== this.cseq || this.disposed || this.mode === 'list') return
-        for (const s of page.issues) if (wf === undefined || followed(s, wf)) { this.closed.set(s.id, s); kept++ }
-        cursor = page.next
-        if (wf === undefined || !cursor || kept >= PAGE || n + 1 >= MAX_PAGES) break
-      }
+      const args: ListArgs = { closed: true, stage: ['closed'], limit: PAGE, ...(words ? { text: words } : {}), ...(wf !== undefined ? { workflow: wf } : {}), ...(cursor ? { cursor } : {}) }
+      const page: IssueListPage = await this.deps.client.list(args, { keep: false })
+      if (seq !== this.cseq || this.disposed || this.mode === 'list') return
+      for (const s of page.issues) this.closed.set(s.id, s)
       this.cnext = page.next
-      this.ctotal = wf === undefined ? page.total : this.closed.size
+      this.ctotal = page.total
       if (!words && wf === undefined) this.closedTotal = page.counts.closed
       this.closedDirty = true
     } catch (e) {

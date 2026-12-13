@@ -304,6 +304,7 @@ const filter = {
   text: z.string().optional(), stage: z.array(z.enum(STAGES)).optional(), owner: z.string().optional(), to: z.string().optional(), tag: z.string().optional(),
   with_you: z.boolean().optional(), channel: z.string().optional(), desk: z.string().optional(),
   pause: z.enum([...PAUSES, 'any']).optional(), batch: z.string().optional(), canReturn: z.boolean().optional(),
+  workflow: z.string().optional(),
 }
 export const ListFilter = z.object(filter).strict()
 /** When a paused issue may come back: an issue (any reference), a date, or words that are only shown. */
