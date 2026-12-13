@@ -31,6 +31,7 @@ const SHELL: Record<string, { file: string; type: string }> = {
   '/sw.js': { file: 'sw.js', type: 'text/javascript; charset=utf-8' },
   '/manifest.webmanifest': { file: 'manifest.webmanifest', type: 'application/manifest+json' },
   '/icons/icon.svg': { file: 'icons/icon.svg', type: 'image/svg+xml' },
+  '/icons/favicon.svg': { file: 'icons/favicon.svg', type: 'image/svg+xml' },
   // A signed build's release (RELEASE.md); an unsigned build has neither, and they answer 404.
   '/release.json': { file: 'release.json', type: 'application/json' },
   '/release.sig': { file: 'release.sig', type: 'application/octet-stream' },
