@@ -2565,6 +2565,14 @@ export function createChannelViews(host: ChannelHost) {
     private paintHead(): void {
       this.paintBar()
       this.paintBand()
+      // The header is drawn anew: a stop of it that had the focus (the count, the owner's name) gets it back, or the keyboard falls to the body.
+      const active = document.activeElement
+      const focused = active instanceof HTMLElement && this.titleBox.contains(active) ? (active.classList.contains('ch-count') ? '.ch-count' : '.ch-oname') : undefined
+      this.paintTitle()
+      if (focused) this.titleBox.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true })
+    }
+
+    private paintTitle(): void {
       this.titleBox.replaceChildren()
       if (!this.answer) { this.titleBox.append(glyph('chats-circle'), el('span', 'ch-name-title', this.frame?.title() ?? '')); return }
       const h = headerOf(this.answer)

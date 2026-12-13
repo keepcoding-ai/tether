@@ -312,7 +312,8 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     await page.waitForFunction(() => document.querySelector('.ch-sub button.ch-count')?.textContent === '1 membro')
     // ---- 8. encerrar (from the bar's "⋯"), by keys; the focus returns to the "⋯" ----
     console.log('step 8: encerrar')
-    await tabTo('⋯ of the bar', x => x.region === 'toolbar' && x.cls.includes('ch-more'), 'Shift+Tab')
+    // The box gave the focus back to the count in the header, which comes before the bar: the person walks forward to it.
+    await tabTo('⋯ of the bar', x => x.region === 'toolbar' && x.cls.includes('ch-more'))
     await page.keyboard.press('Enter')
     await page.waitForSelector('#ctx-menu li')
     assert.equal(await pane(hz).locator('.ch-bar .ch-more').getAttribute('aria-expanded'), 'true')
