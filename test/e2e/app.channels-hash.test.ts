@@ -127,6 +127,12 @@ test('channel pane: "#" lists the open channels and a "#name" in a speech opens 
     await page.waitForFunction(c => window.__tether.ext.channels.view(c)?.composer?.enabled === true, hz)
     const view = async (): Promise<NonNullable<Snap['composer']>> => (await page.evaluate(i => window.__tether.ext.channels.view(i), hz))!.composer!
     const lines = async () => (await ch.store.history(hz)).filter(l => l.kind === 'message')
+    // A speech waits in the conversation for the send delay (3 s by default) before it reaches the channel: wait for it to land.
+    const landed = async (n: number) => {
+      let got = await lines()
+      for (let i = 0; got.length < n && i < 60; i++) { await page.waitForTimeout(250); got = await lines() }
+      return got
+    }
 
     // ---- 1. "#" opens the list of open channels ----
     await field.click()
@@ -151,7 +157,7 @@ test('channel pane: "#" lists the open channels and a "#name" in a speech opens 
     await page.keyboard.type('continua la, ver #nada e #velho')
     await page.keyboard.press('Enter')
     await page.waitForFunction(c => window.__tether.ext.channels.view(c)?.composer?.text === '', hz)
-    const sent = await lines()
+    const sent = await landed(1)
     assert.equal(sent.length, 1)
     assert.equal(sent[0]!.body, '#conferencia continua la, ver #nada e #velho', 'agents get the plain text with the #name')
     assert.deepEqual(sent[0]!.to ?? [], [], '"#" does not touch the recipients')
@@ -183,7 +189,7 @@ test('channel pane: "#" lists the open channels and a "#name" in a speech opens 
     await page.keyboard.type('oi')
     await page.keyboard.press('Enter')
     await page.waitForFunction(c => window.__tether.ext.channels.view(c)?.composer?.text === '', hz)
-    const all = await lines()
+    const all = await landed(2)
     assert.deepEqual(all[1]!.to, [nameA], 'the mention still addresses the member')
   } finally {
     contribution.channels = savedChannels
