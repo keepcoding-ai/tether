@@ -197,7 +197,7 @@ export class FakeElement extends FakeNode {
   querySelector(selectors: string): FakeElement | null { return this.querySelectorAll(selectors)[0] ?? null }
 }
 
-class FakeObserver { observe(): void {} disconnect(): void {} }
+class FakeObserver { observe(): void {} unobserve(): void {} disconnect(): void {} }
 
 /** The one page of the process. */
 export const page: {
