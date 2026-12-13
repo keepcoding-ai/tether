@@ -194,7 +194,7 @@ test('channel pane: the members in the rich box over the conversation, in pages;
 
     // ---- 4. "Chamar agente…" opens the same box with the pack off ----
     console.log('step 4')
-    await pane.locator('.ch-bar .ch-join').click()
+    await pane.locator('.ch-bar [data-id="channels.join"]').click()
     await picker.waitFor()
     assert.equal(await picker.locator('.pk-title').innerText(), 'Chamar para #obra')
     assert.equal(await chip('pack:members').getAttribute('aria-pressed'), 'false')

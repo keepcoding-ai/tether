@@ -169,20 +169,20 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await pane(hz).locator('.ch-nobody').waitFor()
     assert.match(await pane(hz).locator('.ch-nobody').innerText(), /Ninguém aqui ainda\./)
     assert.match(await pane(hz).locator('.ch-nobody').innerText(), /Chame um agente para a conversa começar/)
-    // G2: no members, no column and no "Membros" button; the speaking box is off with its own words until someone hears.
+    // G2: no members, no column; "Membros" stays a pin of the bar (a pin does not come and go); the speaking box is off with its own words until someone hears.
     const empty = (await view(hz))!
     assert.equal(empty.empty, true)
-    assert.deepEqual(empty.column, { shown: false, button: false })
+    assert.deepEqual(empty.column, { shown: false, button: true })
     assert.equal(empty.composer?.enabled, false)
     assert.equal(empty.composer?.placeholder, 'Escreva para o canal… ninguém ouve ainda')
     assert.equal(await pane(hz).locator('.ch-composer-slot textarea').isDisabled(), true)
     assert.equal(await pane(hz).locator('.ch-composer-slot .ch-send').isDisabled(), true)
-    assert.equal(await pane(hz).locator('.ch-bar button[aria-label="Membros"]').isVisible(), false)
-    assert.equal(await pane(hz).locator('.ch-bar .ch-join').getAttribute('aria-label'), 'Chamar agente…')
-    assert.equal(await pane(hz).locator('.ch-bar .ch-join').getAttribute('title'), 'Chamar agente…')
+    assert.equal(await pane(hz).locator('.ch-bar [data-id="channels.members"]').isVisible(), true)
+    assert.equal(await pane(hz).locator('.ch-bar [data-id="channels.join"]').getAttribute('aria-label'), 'Chamar agente…')
+    assert.equal(await pane(hz).locator('.ch-bar [data-id="channels.join"]').getAttribute('title'), 'Chamar agente…')
     // The empty state says the words once, in the body: the accent of the bar is only an icon here, and the column has no "+".
     assert.deepEqual((await view(hz))!.actions, { primary: 'join', labeled: false, more: true, toEnd: true })
-    assert.equal(await pane(hz).locator('.ch-bar .ch-join .ch-lbl').isVisible(), false)
+    assert.equal(await pane(hz).locator('.ch-bar [data-id="channels.join"] .pin-text').isVisible(), false)
     assert.equal(await pane(hz).locator('.ch-sec-add').count(), 0)
     await page.screenshot({ path: join(SHOTS, 'canal-vazio.png') })
 
@@ -193,25 +193,26 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     assert.equal(await pickTitle(), 'Chamar para #horizontes')
     await page.keyboard.press('Escape')
     await picker.waitFor({ state: 'detached' })
-    await pane(hz).locator('.ch-bar .ch-join').click()
+    await pane(hz).locator('.ch-bar [data-id="channels.join"]').click()
     await picker.waitFor()
     assert.equal(await pickTitle(), 'Chamar para #horizontes')
     await page.locator('dialog.picker li.pk-item', { hasText: nameA }).click() // a click marks in the many box
     await page.keyboard.press('Enter')
     await waitUntil(() => a in members(hz), 10_000, 'a joined by the header button')
     await pane(hz).locator('.ch-nobody').waitFor({ state: 'detached' })
-    // A member came: the box is on again and there is no column nor "Membros" button (the count in the header opens the box).
+    // A member came: the box is on again and there is no column (the count in the header and the "Membros" pin open the box).
     await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.composer?.enabled === true, hz)
     assert.equal((await view(hz))!.composer?.placeholder, 'Escreva para o canal…')
     assert.equal(await pane(hz).locator('.ch-composer-slot textarea').isDisabled(), false)
-    assert.equal((await view(hz))!.column.button, false, 'no column and no button: the count in the header opens the box')
+    assert.equal((await view(hz))!.column.shown, false, 'no column: the count in the header and the "Membros" pin open the box')
     await pane(hz).locator('.ch-sub button.ch-count', { hasText: '1 membro' }).waitFor()
     await page.screenshot({ path: join(SHOTS, 'canal-com-membro.png') })
 
-    // With a member the accent carries its text in the wide composition and only the icon in the narrow one; the column has no "+".
-    const narrow = await isNarrow(hz)
-    assert.deepEqual((await view(hz))!.actions, { primary: 'join', labeled: !narrow, more: true, toEnd: true })
-    assert.equal(await pane(hz).locator('.ch-bar .ch-join .ch-lbl').isVisible(), !narrow)
+    // With a member the accent carries its text while the bar has room (the action bar gives it up first when short); the column has no "+".
+    const labeled = (await view(hz))!.actions.labeled
+    assert.deepEqual((await view(hz))!.actions, { primary: 'join', labeled, more: true, toEnd: true })
+    assert.equal(await pane(hz).locator('.ch-bar [data-id="channels.join"] .pin-text').isVisible(), labeled)
+    if (!(await isNarrow(hz))) assert.equal(labeled, true, 'wide: the accent carries its text')
     assert.equal(await pane(hz).locator('.ch-sec-add').count(), 0)
 
     // The "⋯" opens the tab's menu: the same rows, with "Ir para o fim" (the narrow bar keeps its own icon too).
@@ -225,7 +226,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     // The channel's heading is the menu's first line (the strip of pins above it is the core's, read as an empty row).
     const readRoot = await ctxRows(page, '#ctx-menu > li:not(.ctx-strip)')
     assert.match(readRoot.find(t => t !== '—') ?? '',/^# Dono: .+ · \d+ membros?/, `channel root: ${readRoot.join(' | ')}`)
-    assert.deepEqual(shape.root, ['Agente', 'Renomear canal…', 'Espiar', 'Mover…', 'Membros…', 'Ir para o fim', 'Abrir enquete…', 'Pasta e link', 'Ajustes', 'Encerrar canal…', 'Fechar painel'], `more menu: ${JSON.stringify(shape)}`)
+    assert.deepEqual(shape.root, ['Agente', 'Renomear canal…', 'Espiar', 'Mover…', 'Membros…', 'Ir para o fim', 'Buscar na conversa', 'Conversa reservada', 'Abrir enquete…', 'Pasta e link', 'Ajustes', 'Encerrar canal…', 'Fechar painel'], `more menu: ${JSON.stringify(shape)}`)
     assert.deepEqual(shape.subs, {
       // The person's two gestures on the whole channel (quiet, deafen) sit with the gestures on its agents.
       Agente: ['Chamar agente…', 'Calar agente…', 'Tirar agente…', 'Calar o canal', 'Ensurdecer o canal', 'Dar canal…'],
@@ -268,7 +269,7 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await pane(hz).locator('.ch-bar .ch-more').click()
     await page.waitForSelector('#ctx-menu li')
     const muted = await menuShape(page)
-    assert.deepEqual(muted.root.slice(0, 7), ['Agente', 'Renomear canal…', 'Espiar', 'Mover…', 'Membros…', 'Ir para o fim', 'Abrir enquete…'])
+    assert.deepEqual(muted.root.slice(0, 9), ['Agente', 'Renomear canal…', 'Espiar', 'Mover…', 'Membros…', 'Ir para o fim', 'Buscar na conversa', 'Conversa reservada', 'Abrir enquete…'])
     assert.deepEqual(muted.subs.Agente, ['Chamar agente…', 'Calar agente…', 'Devolver a voz…', 'Tirar agente…', 'Calar o canal', 'Ensurdecer o canal', 'Dar canal…'])
     await page.screenshot({ path: join(SHOTS, 'g4-menu.png') })
     await page.keyboard.press('Escape')
@@ -334,18 +335,18 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await run('channels.open', { channel: old.channel.id })
     await pane(old.channel.id).waitFor()
     await pane(old.channel.id).locator('.ch-closed').waitFor()
-    assert.equal(await pane(old.channel.id).locator('.ch-bar .ch-join').isHidden(), true)
+    assert.equal(await pane(old.channel.id).locator('.ch-bar [data-id="channels.join"]').isHidden(), true)
     assert.equal(await pane(old.channel.id).locator('.ch-nobody').count(), 0)
     assert.equal(await pane(old.channel.id).locator('.ch-sec-add').count(), 0)
     // A closed common channel has "Reabrir canal" as its accent, with text; the "⋯" stays.
     assert.deepEqual((await view(old.channel.id))!.actions, { primary: 'reopen', labeled: true, more: true, toEnd: true })
-    assert.equal((await pane(old.channel.id).locator('.ch-bar .ch-reopen').innerText()).trim(), 'Reabrir canal')
+    assert.equal((await pane(old.channel.id).locator('.ch-bar [data-id="channels.reopen"]').innerText()).trim(), 'Reabrir canal')
     await page.screenshot({ path: join(SHOTS, 'encerrado-larga.png') })
     // The click asks first (G8); the confirmation reopens it and the accent turns into "Juntar agente…".
-    await pane(old.channel.id).locator('.ch-bar .ch-reopen').click()
+    await pane(old.channel.id).locator('.ch-bar [data-id="channels.reopen"]').click()
     await ask('channels.reopen').waitFor()
-    // A closed channel with nobody: no column, no "Membros" button; "encerrado" once (chip only in the narrow composition).
-    assert.deepEqual((await view(old.channel.id))!.column, { shown: false, button: false })
+    // A closed channel with nobody: no column ("Membros" stays a pin); "encerrado" once (chip only in the narrow composition).
+    assert.deepEqual((await view(old.channel.id))!.column, { shown: false, button: true })
     const chipShown = await pane(old.channel.id).locator('.ch-closed-chip').isVisible()
     assert.equal(chipShown, await isNarrow(old.channel.id))
     await page.screenshot({ path: join(SHOTS, 'g8-reabrir.png') })
@@ -363,8 +364,8 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await pane(mesa.channel.id).waitFor()
     await pane(mesa.channel.id).locator('.ch-closed').waitFor()
     assert.deepEqual((await view(mesa.channel.id))!.actions, { primary: 'none', labeled: false, more: true, toEnd: true })
-    assert.equal(await pane(mesa.channel.id).locator('.ch-bar .ch-join').isHidden(), true)
-    assert.equal(await pane(mesa.channel.id).locator('.ch-bar .ch-reopen').isHidden(), true)
+    assert.equal(await pane(mesa.channel.id).locator('.ch-bar [data-id="channels.join"]').isHidden(), true)
+    assert.equal(await pane(mesa.channel.id).locator('.ch-bar [data-id="channels.reopen"]').isHidden(), true)
 
     // ---- 6. the wide and the narrow composition (the pictures of the slice) ----
     console.log('step 6')
@@ -378,8 +379,8 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await pane(hz).screenshot({ path: join(SHOTS, 'g1-larga.png') })
     await resize(1650, 760)
     await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"]`)?.classList.contains('narrow') === true, hz)
-    assert.deepEqual((await view(hz))!.actions, { primary: 'join', labeled: false, more: true, toEnd: true })
-    assert.equal(await pane(hz).locator('.ch-bar .ch-end').isVisible(), true, '"Ir para o fim" stays, as an icon with a hint')
+    assert.equal((await view(hz))!.actions.primary, 'join')
+    assert.equal(await pane(hz).locator('.ch-bar [data-id="channels.to-end"]').isVisible(), true, '"Ir para o fim" stays, as an icon with a hint')
     assert.equal(await pane(hz).locator('.ch-sub').isVisible(), true, 'the count and the owner stay in the narrow header')
     await pane(hz).screenshot({ path: join(SHOTS, 'g1-estreita.png') })
 
@@ -393,12 +394,12 @@ test('channel pane: join, mute and remove from the pane itself', { timeout: 420_
     await resize(1900, 760)
     await page.waitForFunction(id => (document.querySelector(`.ch-pane[data-channel="${id}"]`)?.clientWidth ?? 0) >= 560, vz)
     const wide = (await view(vz))!
-    assert.deepEqual(wide.column, { shown: false, button: false })
+    assert.deepEqual(wide.column, { shown: false, button: true })
     assert.equal(wide.actions.labeled, false, 'the words live in the body once')
     await pane(vz).screenshot({ path: join(SHOTS, 'g2-vazio-larga.png') })
     await resize(1650, 760)
     await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"]`)?.classList.contains('narrow') === true, vz)
-    assert.deepEqual((await view(vz))!.column, { shown: false, button: false })
+    assert.equal((await view(vz))!.column.shown, false)
     await pane(vz).screenshot({ path: join(SHOTS, 'g2-vazio-estreita.png') })
 
     // ---- 8. the owner of a desk's channel: taking him out keeps the dialog that says he gives up the channel (the box's Tirar) ----
