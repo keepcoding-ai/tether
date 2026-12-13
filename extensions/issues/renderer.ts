@@ -7,9 +7,10 @@ import { openLink } from '../../app/renderer/link-open.ts'
 import { offsetOf } from './renderer/block-rules.ts'
 import { EditorSlot, type EditorFactory } from './renderer/blocks.ts'
 import type { Disposable, PendingItem, TetherUi } from '../../app/renderer/ext-api.ts'
-import { ISSUE_COMPONENT, ISSUE_LAYOUT, ISSUE_TAB, ISSUE_TYPE, PAD_ID, PAD_OPEN_COMMAND, WORKFLOW_COMPONENT, WORKFLOW_LAYOUT, WORKFLOW_LIST_ID, WORKFLOW_TAB, WORKFLOW_TYPE } from './manifest.ts'
+import { ISSUE_COMPONENT, ISSUE_LAYOUT, ISSUE_TAB, ISSUE_TYPE, PAD_ID, PAD_OPEN_COMMAND, WORKFLOW_COMPONENT, WORKFLOW_LAYOUT, WORKFLOW_LIST_ID, WORKFLOW_TAB } from './manifest.ts'
 import { CLOSE_LABEL } from './renderer/tabs.ts'
-import { isListPane, LIST_TITLE, tabTitle, workflowIdOf, workflowPaneId, workflowParams } from './renderer/swf-rules.ts'
+import { isListPane, LIST_TITLE, REMOVE_GO, removeDialog, tabTitle, workflowIdOf, workflowPaneId, workflowParams } from './renderer/swf-rules.ts'
+import { applyPicked } from './renderer/workflow-acts.ts'
 import { WorkflowNames } from './renderer/workflow-names.ts'
 import { WorkflowChips } from './renderer/workflow-chips.ts'
 import { WorkflowListPane, WorkflowPane, type WorkflowHost } from './renderer/workflow-pane.ts'
@@ -191,7 +192,7 @@ export function activate(ui: TetherUi): Disposable[] {
     },
     agents: () => ui.agents.list().map((a) => ({ id: a.slotId, name: a.name, kind: a.kind })),
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
-    workflows: { open: (id) => { openWorkflow(id) }, openAll: () => { openWorkflowList() } },
+    workflows: { open: (id) => { openWorkflowInPad(id) }, openAll: () => { openWorkflowsInPad() } },
     mountPlan: (options) => new PlanAccordion(options),
     markdown: (onPress) => import('./renderer/description.ts').then((m) => m.createMarkdownReader(ui.theme, onPress)),
     editors: { slot, factory: blockEditor },
@@ -336,6 +337,17 @@ export function activate(ui: TetherUi): Disposable[] {
     return { setVisible: (v) => { pane.setVisible(v) }, dispose: () => { pane.dispose(); shell.remove() } }
   }
 
+  /** A shared workflow inside the pad: the tab's own pane (text, Editar / Salvar / Cancelar, Aplicar, ⋯), with no tab menu and the pad's way to open another workflow. */
+  const padWorkflowDetail = (id: string, box: HTMLElement, hooks: { onTitle(title: string): void; openAll(): void }): PadDetail => {
+    const shell = document.createElement('div')
+    shell.className = 'is-shell'
+    const pane = new WorkflowPane({ ...workflowHost, tabRows: () => [], learned: (_id, name) => { hooks.onTitle(name) }, open: (w) => { padLive?.openWorkflow(w) }, openAll: hooks.openAll }, id, { quick: true })
+    shell.append(pane.element)
+    box.append(shell)
+    pane.init({ params: workflowParams(id), api: { id: `${PAD_ID}:workflow:${id}`, title: tabTitle(names.nameOf(id)), isVisible: true, setTitle: (t: string) => { hooks.onTitle(t) }, updateParameters: () => {} } } as unknown as GroupPanelPartInitParameters)
+    return { setVisible: (v) => { pane.setVisible(v) }, dispose: () => { pane.dispose(); shell.remove() } }
+  }
+
   // The issue's menu from a row of the list: the tab's own rows when the issue has a tab; else an unseen pane (no DOM drawn) built from the
   // document the daemon sends, kept until the next menu so an act that is still asking is not cut off.
   let held: IssuePane | undefined
@@ -403,12 +415,30 @@ export function activate(ui: TetherUi): Disposable[] {
     }, kind, title),
     menuAt: (x, y, rows, opener) => { ui.menus.context(x, y, rows, opener, ISSUE_MENU) },
     detail: padDetail,
+    workflows: {
+      detail: padWorkflowDetail,
+      apply: (w) => {
+        const say = (text: string): void => { ui.toast.show({ text, ms: 5000 }) }
+        void applyPicked({ client, pick: (spec) => ui.pick.list(spec), say, disposed: () => false }, w).catch((e: unknown) => { say(e instanceof Error ? e.message : String(e)) })
+      },
+      confirmRemove: (name) => ui.dialogs.ask(removeDialog(name)).then((a) => a.choice === REMOVE_GO, () => false),
+    },
     say: (text) => { ui.toast.show({ text, ms: 5000 }) },
     now: () => Date.now(),
   }
 
   /** The pad's view while it is made (the tests' door; cleared when the view is disposed). */
   let padLive: IssuesPad | undefined
+  /** A workflow in the pad (the link, a chip, the origin of an issue's rules): the pad opens on it; where the pad cannot be made, the tab opens as it always did. */
+  const openWorkflowInPad = (id: string): void => {
+    ui.pads.open(PAD_ID)
+    if (padLive) padLive.showWorkflow(id); else openWorkflow(id)
+  }
+  /** "Ver todos": the pad on its workflows side, or the list tab where the pad cannot be made. */
+  const openWorkflowsInPad = (): void => {
+    ui.pads.open(PAD_ID)
+    if (padLive) padLive.showWorkflows(); else openWorkflowList()
+  }
   ui.test.expose('issuesPad', () => padLive?.testView())
 
   return [
@@ -422,10 +452,9 @@ export function activate(ui: TetherUi): Disposable[] {
     { dispose: () => { client.dispose() } },
     wfWrites, wfSeen, chipsHandle,
     { dispose: () => { chips.dispose(); names.dispose() } },
-    // A link only opens: the core places the pane (as for an issue); this is the way when it cannot.
+    // A link opens the workflow in the pad (the pad's own detail); the tab is the way where the pad cannot be made.
     ui.links.registerKind('workflow', {
-      open: (id) => { openWorkflow(id) },
-      pane: (id) => { const s = workflowSpec(id); return { type: WORKFLOW_TYPE, id: s.id, title: s.title, params: s.params } },
+      open: (id) => { openWorkflowInPad(id) },
       label: (id) => names.nameOf(id),
       copy: (id) => workflowUrl(id),
     }),

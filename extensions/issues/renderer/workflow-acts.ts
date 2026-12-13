@@ -6,6 +6,7 @@ import type { PickItem, PickSpec } from '../../../app/renderer/ext-api.ts'
 import type { IssueDocument } from '../schema.ts'
 import type { ActMenuRow } from './acts.ts'
 import type { IssuesClient } from './client.ts'
+import { APPLY_EMPTY, issueChoice } from './swf-rules.ts'
 import { applyAsk, askTitle, mergeHint, replaceHint, rulesOf, SAME_NOTE, saveName, sharedDetail, type SharedInfo } from './wf-rules.ts'
 
 /** The last row of the apply pick: opens the list of the shared workflows. */
@@ -47,6 +48,28 @@ export async function applyShared(p: ApplyPorts, issue: string, have: readonly s
   const done = await p.client.workflowApply(issue, w.id, merge)
   if (done.data?.unchanged === true) { p.say(SAME_NOTE); return 'same' }
   return 'done'
+}
+
+/** What "Aplicar" on a shared workflow asks of the screen (the tab's and the pad's are the same gesture). */
+export interface ApplyPickPorts extends ApplyPorts {
+  client: Pick<IssuesClient, 'workflowApply' | 'workflowRead' | 'list' | 'readOnce'>
+}
+
+/**
+ * Picks an open issue and puts the rules of `w` in it (an issue that has rules gets the Trocar / Juntar question first), then says it was done.
+ * Rejects with the daemon's sentence; the caller says it where it can.
+ */
+export async function applyPicked(p: ApplyPickPorts, w: Pick<SharedInfo, 'id' | 'name'>): Promise<void> {
+  const page = await p.client.list({ limit: 50 })
+  const issue = await p.pick<string>({
+    title: `Aplicar “${w.name}” em qual issue?`, placeholder: 'Escolha uma issue', emptyText: APPLY_EMPTY,
+    items: page.issues.map((s) => ({ ...issueChoice(s), icon: 'flag' })),
+  })
+  if (issue === undefined || p.disposed()) return
+  const have = ((await p.client.readOnce(issue)).workflow ?? []).map((r) => r.text)
+  const title = page.issues.find((s) => s.id === issue)?.title ?? issue
+  const result = await applyShared(p, issue, have, w)
+  if (result === 'done') p.say(`Workflow “${w.name}” aplicado em “${title}”.`)
 }
 
 export interface WfActsHost {

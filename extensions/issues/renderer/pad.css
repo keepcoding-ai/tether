@@ -160,3 +160,46 @@
 .ip-bk:empty { display: none; }
 .ip-bnote { display: flex; align-items: center; gap: 10px; flex: 1 1 100%; }
 .ip-bt { color: var(--fg); font-weight: 600; flex: 1; }
+
+/* The workflows side: a short list of rows (name, what it is for, how many rules and uses), the search over all of it, and the actions on hover. */
+.ip-wside { height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.ip-wside > .ip-top { padding-top: 4px; }
+.ip-wlist { padding: 4px 6px 10px; }
+.ip-wi { display: grid; gap: 2px; padding: 7px 10px 7px 12px; border-radius: 7px; cursor: pointer; min-width: 0; }
+.ip-wi:hover, .ip-wi:focus-within { background: var(--bg-hover); }
+.ip-wl1 { display: flex; align-items: center; gap: 6px; min-width: 0; height: 22px; }
+.ip-pad .ip-wt { flex: 1; min-width: 0; padding: 0; border: 0; background: none; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--fg); outline: none; }
+.ip-pad .ip-wt:hover { background: none; }
+.ip-wacts { flex: none; display: none; align-items: center; gap: 1px; }
+.ip-wi:hover .ip-wacts, .ip-wi:focus-within .ip-wacts, .ip-use:hover .ip-wacts, .ip-use:focus-within .ip-wacts { display: flex; }
+.ip-wlt, .ip-wn, .ip-wh { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--fg); }
+.ip-wlt.dim, .ip-wn, .ip-wh, .ip-dim { color: var(--fg-dim); }
+.ip-wh { font-style: italic; }
+.ip-wren { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ip-wren-in { box-sizing: border-box; width: 100%; height: 22px; padding: 0 7px; border: 1px solid var(--accent); border-radius: 5px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12.5px; outline: none; }
+.ip-wbad { margin: 0; font-size: 11.5px; line-height: 14px; color: var(--warn-text, var(--warn)); white-space: normal; }
+.ip-wbad:empty { display: none; }
+.ip-wi.renaming { height: auto; }
+.ip-wlist > .sw-ed { margin: 4px 6px 10px; }
+.ip-btn.pri svg.ph { margin-right: 2px; }
+
+/* A workflow inside the pad: its text (the tab's own pane) and, under it, who uses it. */
+.ip-detail > .ip-wdet { height: 100%; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--bg-hover-2) transparent; }
+.ip-wdet > .is-shell { height: auto; }
+.ip-wdet > .is-shell > .is-pane { height: auto; overflow: visible; }
+.ip-wdet .sw-quick { padding-top: 2px; }
+.ip-uses { display: grid; gap: 4px; padding: 10px 12px 16px; border-top: 1px solid var(--border); }
+.ip-uh { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--fg); }
+.ip-un { margin: 0 0 4px; font-size: 12px; line-height: 16px; color: var(--fg-dim); }
+.ip-ul { display: grid; gap: 2px; }
+.ip-use { position: relative; display: flex; align-items: flex-start; gap: 6px; border-radius: 7px; }
+.ip-use:hover, .ip-use:focus-within { background: var(--bg-hover); }
+.ip-um { flex: 1; min-width: 0; display: grid; gap: 1px; padding: 6px 8px; border: 0; border-radius: 7px; background: none; text-align: left; cursor: pointer; }
+.ip-um:hover { background: none; }
+.ip-ut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.ip-us { font-size: 12px; color: var(--fg-dim); }
+.ip-us .ip-st { margin-right: 4px; }
+.ip-ud { font-size: 12px; line-height: 16px; color: var(--fg-dim); white-space: normal; overflow-wrap: anywhere; }
+.ip-use.changed .ip-ud { color: var(--fg); }
+.ip-use .ip-wacts { margin: 5px 6px 0 0; }
+.ip-ucl { justify-self: start; padding: 4px 8px; }

@@ -21,6 +21,9 @@ import type { RowLayout } from '../../../app/renderer/resource-pad-rules.ts'
 import type { PauseKind, Summary } from '../schema.ts'
 import { newerSummary } from './doc-rules.ts'
 import type { IssueListPage, IssuesClient, ListArgs, PauseAsk } from './client.ts'
+import { WorkflowSide } from './pad-wf.ts'
+import { closedChip, followed } from './pad-wf-rules.ts'
+import { WorkflowUses } from './workflow-uses.ts'
 import { bindRow, createRow, heightOf, type BoxItem, type BoxView, type GroupItem, type IssueItem, type MoreItem, type PadItem, type RowEnv } from './pad-rows.ts'
 import {
   applies, BATCH_ACTS, BATCH_LABEL, chosenWords, doneWords, groupToggle, groupAllChosen, ownerFollows, rangeIds, reachOf, reachTitle, reachWords, suggests, undoPlan,
@@ -60,6 +63,12 @@ export interface PadDeps {
   menuAt(x: number, y: number, rows: ContextMenuEntry[], opener: HTMLElement): void
   /** The issue inside `host`; `onTitle` is told when its title is read or changes. */
   detail(id: string, host: HTMLElement, onTitle: (title: string) => void): PadDetail
+  /** The shared workflows inside the pad: one workflow's text (the tab's own pane), the pick that applies one to an issue, and the question "Apagar" asks. */
+  workflows: {
+    detail(id: string, host: HTMLElement, hooks: { onTitle(title: string): void; openAll(): void }): PadDetail
+    apply(w: { id: string; name: string }): void
+    confirmRemove(name: string): Promise<boolean>
+  }
   say(text: string): void
   now(): number
 }
@@ -72,7 +81,7 @@ const TYPE_PAUSE_MS = 250
 
 type Mode = 'list' | 'closed' | 'detail'
 type Side = 'issues' | 'workflows'
-interface Back { mode: Mode; scroll: number; focus: string | undefined; id: string | undefined }
+interface Back { mode: Mode; scroll: number; focus: string | undefined; id: string | undefined; /** The workflow open as the detail when the view was left (it is made again on the way back). */ wf: string | undefined }
 interface Saved { by: By; order: Order; folds: Record<string, boolean>; side: Side }
 /** The box under a row of "Esperam você": reading, ready, writing, or done (the note stays until the list is left). */
 interface Resolve {
@@ -208,7 +217,13 @@ export class IssuesPad implements PadView {
   private readonly stack: Back[] = []
   private detail: PadDetail | undefined
   private detailId: string | undefined
+  /** What the detail holds: an issue, or a shared workflow (with its "Em uso" under the text). */
+  private detailKind: 'issue' | 'workflow' = 'issue'
   private detailTitle = ''
+  private uses: WorkflowUses | undefined
+  /** The closed view lists only the issues that followed this workflow (its id and name), until it is left. */
+  private cwf: { id: string; name: string } | undefined
+  private readonly wf: WorkflowSide
   private crumb: string | undefined
   private readonly stats: ResourcePadStats = { renders: 0, created: 0, bound: 0, moved: 0, released: 0 }
   private readonly list: ListView
@@ -277,6 +292,7 @@ export class IssuesPad implements PadView {
     this.order = saved.order
     this.folds = saved.folds
     this.side = saved.side
+    this.menuWf = saved.side === 'workflows'
     this.env = {
       summary: (id) => this.open.get(id) ?? this.found.get(id) ?? this.closed.get(id),
       now: () => deps.now(),
@@ -289,9 +305,14 @@ export class IssuesPad implements PadView {
     }
     this.list = new ListView(this.env, this.stats)
     this.clist = new ListView(this.env, this.stats)
+    this.wf = new WorkflowSide({
+      client: deps.client, open: (id) => { this.openWorkflow(id) }, apply: (w) => { deps.workflows.apply(w) }, confirmRemove: (name) => deps.workflows.confirmRemove(name),
+      menuAt: (x, y, rows, opener) => { deps.menuAt(x, y, rows, opener) }, say: (t) => { deps.say(t) },
+    })
     this.build()
     this.subs.push(
       deps.client.onSeen((id, s) => { this.seen(id, s) }),
+      deps.client.onWorkflowsChanged(() => { this.wf.workflowsChanged() }),
       deps.desks.onDidChange(() => { this.listDirty = true; this.chromeDirty = true; this.schedule() }),
       deps.agents.onDidChange((slot) => { this.agentChanged(slot) }),
     )
@@ -364,7 +385,7 @@ export class IssuesPad implements PadView {
     this.closedBox.append(cfind, this.cst, this.clist.scroller, this.cnil, this.cmore)
     this.detailBox.hidden = true
     this.wfBox.hidden = true
-    this.wfBox.append(el('p', 'ip-empty', 'Os workflows compartilhados entram aqui, ao lado das issues.'))
+    this.wfBox.append(this.wf.element)
     root.append(this.strip, this.top, this.listBox, this.closedBox, this.detailBox, this.wfBox)
 
     root.addEventListener('click', this.onClick)
@@ -450,6 +471,10 @@ export class IssuesPad implements PadView {
   private seen(id: string, s: Summary | undefined): void {
     if (this.disposed) return
     if (this.sel.has(id)) { this.barDirty = true; this.schedule() }
+    // An issue that joined or left a shared workflow (or closed) changes the counts of uses: the list of workflows is read again when it is in sight.
+    const was = this.open.get(id)?.wfFrom?.join('\u0001') ?? ''
+    const now = s && s.stage !== 'closed' ? s.wfFrom?.join('\u0001') ?? '' : ''
+    if (was !== now) this.wf.mark()
     const heldClosed = this.closed.has(id) || this.found.has(id)
     this.touchClosed(id, s)
     if (this.loading) { this.pending.set(id, s); return }
@@ -726,12 +751,19 @@ export class IssuesPad implements PadView {
   private paintClosed(): void {
     const q = this.cq.trim()
     const all = this.closedTotal
-    const n = q ? this.ctotal : all
-    const rest = q ? ` à vista, ${Math.max(0, all - n)} de fora` : ' ao todo. Nenhuma se apaga sozinha.'
-    const sig = `${n}|${rest}`
+    const wf = this.cwf
+    const n = wf ? this.closed.size : q ? this.ctotal : all
+    const rest = wf ? ' ' : q ? ` à vista, ${Math.max(0, all - n)} de fora` : ' ao todo. Nenhuma se apaga sozinha.'
+    const sig = `${n}|${rest}|${wf?.name ?? ''}${wf && this.cnext !== undefined ? '+' : ''}`
     if (this.cst.dataset.t !== sig) {
       this.cst.dataset.t = sig
-      this.cst.replaceChildren(el('b', '', String(n)), document.createTextNode(rest))
+      const kids: Node[] = [el('b', '', `${n}${wf && this.cnext !== undefined ? '+' : ''}`), document.createTextNode(rest)]
+      if (wf) {
+        const chip = btn('ip-chip on', 'cwf-off', undefined, 'Ver todas as fechadas')
+        chip.append(document.createTextNode(`${closedChip('').trim()} `), el('b', '', wf.name), icon('x'))
+        kids.push(chip)
+      }
+      this.cst.replaceChildren(...kids)
     }
     if (this.cclear.hidden === (this.cq !== '')) { this.cclear.hidden = this.cq === ''; this.ckbd.hidden = this.cq !== '' }
     const more = this.cnext !== undefined
@@ -780,6 +812,7 @@ export class IssuesPad implements PadView {
       case 'clearq': this.q = ''; this.input.value = ''; this.filtersChanged(); this.input.focus({ preventScroll: true }); break
       case 'clearc': this.cq = ''; this.cinput.value = ''; this.askClosed(true); this.cinput.focus({ preventScroll: true }); break
       case 'cmore': void this.loadClosed(true); break
+      case 'cwf-off': this.cwf = undefined; this.askClosed(true); break
       case 'strip': this.goToYou(); break
       case 'closed': this.openClosed(); break
       case 'new': { const title = t.dataset.v; void this.newIssue(title); break }
@@ -826,6 +859,7 @@ export class IssuesPad implements PadView {
     this.chromeDirty = true
     this.listDirty = true
     this.host.persist()
+    this.syncWf()
     this.schedule()
   }
 
@@ -1266,8 +1300,13 @@ export class IssuesPad implements PadView {
       return
     }
     if (e.defaultPrevented || typing || e.altKey || e.metaKey) return
-    if (e.key === '/' && !e.ctrlKey) { e.preventDefault(); (this.mode === 'closed' ? this.cinput : this.input).focus(); return }
-    if (this.mode === 'detail') return
+    if (e.key === '/' && !e.ctrlKey) {
+      e.preventDefault()
+      if (this.mode === 'list' && this.side === 'workflows') this.wf.focus()
+      else if (this.mode !== 'detail') (this.mode === 'closed' ? this.cinput : this.input).focus()
+      return
+    }
+    if (this.mode === 'detail' || (this.mode === 'list' && this.side === 'workflows')) return
     const row = t.closest<HTMLElement>('[data-key]')
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); this.moveFocus(row?.dataset.key, e.key === 'ArrowDown' ? 1 : -1); return }
     const id = row?.dataset.id
@@ -1314,14 +1353,16 @@ export class IssuesPad implements PadView {
     this.dropWork()
     const view = this.mode === 'closed' ? this.clist : this.list
     const focus = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-key]')?.dataset.key
-    this.stack.push({ mode: this.mode, scroll: this.mode === 'detail' ? 0 : view.rows.scrollTop, focus, id: this.detailId })
+    this.stack.push({ mode: this.mode, scroll: this.mode === 'detail' ? 0 : view.rows.scrollTop, focus, id: this.detailId, wf: this.mode === 'detail' && this.detailKind === 'workflow' ? this.detailId : undefined })
   }
 
   openIssue(id: string): void {
-    if (this.mode === 'detail' && this.detailId === id) return
-    if (this.mode !== 'detail') this.push()
-    else this.disposeDetail()
+    if (this.mode === 'detail' && this.detailKind === 'issue' && this.detailId === id) return
+    // From one issue to another the way back stays where it was; from a workflow the workflow is what comes back.
+    if (this.mode === 'detail' && this.detailKind === 'issue') this.disposeDetail()
+    else { this.push(); if (this.mode === 'detail') this.disposeDetail() }
     this.mode = 'detail'
+    this.detailKind = 'issue'
     this.detailId = id
     this.detailTitle = this.env.summary(id)?.title ?? 'Issue'
     this.detail = this.deps.detail(id, this.detailBox, (t) => { if (t && t !== this.detailTitle) { this.detailTitle = t; this.paintCrumb() } })
@@ -1331,10 +1372,45 @@ export class IssuesPad implements PadView {
     if (this.visible) this.focus()
   }
 
-  openClosed(): void {
+  /** A shared workflow as the detail: its text (the tab's own pane) and, under it, who uses it. */
+  openWorkflow(id: string): void {
+    if (this.mode === 'detail' && this.detailKind === 'workflow' && this.detailId === id) return
+    if (this.mode !== 'detail') this.push()
+    else this.disposeDetail()
+    this.mountWorkflow(id)
+  }
+
+  private mountWorkflow(id: string): void {
+    this.mode = 'detail'
+    this.detailKind = 'workflow'
+    this.detailId = id
+    this.detailTitle = ''
+    const box = el('div', 'ip-wdet')
+    this.detailBox.append(box)
+    this.detail = this.deps.workflows.detail(id, box, {
+      onTitle: (t) => { if (t && t !== this.detailTitle) { this.detailTitle = t; this.paintCrumb() } },
+      openAll: () => { this.showWorkflows() },
+    })
+    this.uses = new WorkflowUses(id, {
+      client: this.deps.client, say: (t) => { this.deps.say(t) },
+      openIssue: (issue) => { this.openIssue(issue) },
+      openClosed: (wf) => { this.openClosed({ id: wf, name: this.detailTitle || wf }) },
+    })
+    box.append(this.uses.element)
+    this.detail.setVisible(this.visible)
+    this.uses.setVisible(this.visible)
+    this.paintMode()
+    this.paintCrumb()
+    if (this.visible) this.focus()
+  }
+
+  /** The closed view; with `workflow`, only the closed issues that followed it (a chip says so and takes the filter away). */
+  openClosed(workflow?: { id: string; name: string }): void {
     if (this.mode === 'closed') return
     this.push()
+    if (this.mode === 'detail') this.disposeDetail()
     this.mode = 'closed'
+    this.cwf = workflow
     this.cq = ''
     this.cinput.value = ''
     this.cfolds = {}
@@ -1354,8 +1430,10 @@ export class IssuesPad implements PadView {
     if (!z) return
     if (this.mode === 'detail') this.disposeDetail()
     const from = this.mode
+    if (from === 'closed' && z.mode !== 'closed') this.dropClosed()
+    // The workflow that was open (its text, its uses) is made again: nothing of it was kept while the view was elsewhere.
+    if (z.wf !== undefined) { this.mountWorkflow(z.wf); return }
     this.mode = z.mode
-    if (this.mode === 'list' && from === 'closed') this.dropClosed()
     this.paintMode()
     this.paintCrumb()
     const view = this.mode === 'closed' ? this.clist : this.list
@@ -1374,6 +1452,8 @@ export class IssuesPad implements PadView {
   }
 
   private disposeDetail(): void {
+    this.uses?.dispose()
+    this.uses = undefined
     this.detail?.dispose()
     this.detail = undefined
     this.detailId = undefined
@@ -1386,6 +1466,7 @@ export class IssuesPad implements PadView {
     this.cnext = undefined
     this.ctotal = 0
     this.cq = ''
+    this.cwf = undefined
     this.cinput.value = ''
     clearTimeout(this.ctimer)
     this.cseq++
@@ -1405,10 +1486,42 @@ export class IssuesPad implements PadView {
     if (this.bar.parentElement !== home) home.append(this.bar)
     if (m !== 'list') this.strip.hidden = true
     this.chromeDirty = true
+    this.syncWf()
+  }
+
+  /** The workflows side reads (and listens for what makes it old) only while it is the view on screen. */
+  private syncWf(): void {
+    const on = this.mode === 'list' && this.side === 'workflows'
+    this.wf.setActive(this.visible && on)
+    // The header's menu has "Novo workflow" only there.
+    if (on !== this.menuWf) { this.menuWf = on; this.host.menuChanged() }
+  }
+  private menuWf = false
+
+  /** The pad on the workflows side, in its list (a link, "Ver todos", the end of a workflow that was removed). */
+  showWorkflows(): void {
+    if (this.disposed) return
+    if (this.mode === 'detail') this.disposeDetail()
+    if (this.mode === 'closed') this.dropClosed()
+    this.stack.length = 0
+    this.mode = 'list'
+    this.side = 'workflows'
+    this.listDirty = true
+    this.host.persist()
+    this.paintMode()
+    this.paintCrumb()
+    if (this.visible) this.focus()
+    this.schedule()
+  }
+
+  /** The pad on this workflow, with "workflows" behind it (Esc and ‹ come back to the list). */
+  showWorkflow(id: string): void {
+    this.showWorkflows()
+    this.openWorkflow(id)
   }
 
   private paintCrumb(): void {
-    const item = this.mode === 'closed' ? 'fechadas' : this.mode === 'detail' ? this.detailTitle || '…' : undefined
+    const item = this.mode === 'closed' ? 'fechadas' : this.mode === 'detail' ? (this.detailKind === 'workflow' ? `workflows / ${this.detailTitle || '…'}` : this.detailTitle || '…') : undefined
     if (item === this.crumb) return
     this.crumb = item
     const c: PadCrumb | undefined = item === undefined ? undefined : { item, back: () => { this.back() } }
@@ -1430,13 +1543,22 @@ export class IssuesPad implements PadView {
     this.chromeDirty = true
     try {
       const words = parseTerms(this.cq).filter((t) => !t.k).map((t) => t.w).join(' ')
-      const args: ListArgs = { closed: true, stage: ['closed'], limit: PAGE, ...(words ? { text: words } : {}), ...(more && this.cnext ? { cursor: this.cnext } : {}) }
-      const page = await this.deps.client.list(args, { keep: false })
-      if (seq !== this.cseq || this.disposed || this.mode === 'list') return
-      for (const s of page.issues) this.closed.set(s.id, s)
+      const wf = this.cwf?.id
+      let cursor = more ? this.cnext : undefined
+      let page: IssueListPage
+      let kept = 0
+      // The list has no filter by workflow: with one, pages are read (at most MAX_PAGES) until a page's worth of the ones that followed it, and only those are held.
+      for (let n = 0; ; n++) {
+        const args: ListArgs = { closed: true, stage: ['closed'], limit: PAGE, ...(words ? { text: words } : {}), ...(cursor ? { cursor } : {}) }
+        page = await this.deps.client.list(args, { keep: false })
+        if (seq !== this.cseq || this.disposed || this.mode === 'list') return
+        for (const s of page.issues) if (wf === undefined || followed(s, wf)) { this.closed.set(s.id, s); kept++ }
+        cursor = page.next
+        if (wf === undefined || !cursor || kept >= PAGE || n + 1 >= MAX_PAGES) break
+      }
       this.cnext = page.next
-      this.ctotal = page.total
-      if (!words) this.closedTotal = page.counts.closed
+      this.ctotal = wf === undefined ? page.total : this.closed.size
+      if (!words && wf === undefined) this.closedTotal = page.counts.closed
       this.closedDirty = true
     } catch (e) {
       this.deps.say(e instanceof Error ? e.message : String(e))
@@ -1450,7 +1572,7 @@ export class IssuesPad implements PadView {
   focus(): void {
     if (this.mode === 'detail') this.detailBox.querySelector<HTMLElement>('.is-pane')?.focus({ preventScroll: true })
     else if (this.mode === 'closed') this.clist.scroller.focus({ preventScroll: true })
-    else if (this.side === 'workflows') this.flip.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
+    else if (this.side === 'workflows') this.wf.focus()
     else this.list.scroller.focus({ preventScroll: true })
   }
 
@@ -1460,6 +1582,13 @@ export class IssuesPad implements PadView {
   }
 
   menu(): ContextMenuEntry[] {
+    // On the workflows side the one thing to make is a workflow; the grouping and the order are the issues'.
+    if (this.side === 'workflows' && this.mode === 'list') {
+      return [
+        { id: 'issues.pad-wf-new', icon: 'plus', label: 'Novo workflow', tip: 'Escrever um workflow compartilhado', pin: 'primary', run: () => { this.wf.startCreate() } },
+        { id: 'issues.pad-new', icon: 'plus', label: 'Nova issue', tip: 'Criar uma issue', run: () => { this.create() } },
+      ]
+    }
     const rows: ContextMenuEntry[] = [{ id: 'issues.pad-new', icon: 'plus', label: 'Nova issue', tip: 'Criar uma issue', pin: 'primary', run: () => { this.create() } }, 'sep']
     for (const [k, t] of BYS) rows.push({ id: `issues.pad-by-${k}`, icon: 'rows', label: `Agrupar por ${t}`, checked: this.by === k, radio: true, run: () => { this.setBy(k) } })
     rows.push('sep')
@@ -1473,6 +1602,8 @@ export class IssuesPad implements PadView {
     if (!visible) {
       if (this.frame) { cancelAnimationFrame(this.frame); this.frame = 0 }
       this.detail?.setVisible(false)
+      this.uses?.setVisible(false)
+      this.syncWf()
       return
     }
     if (!this.loaded) void this.load()
@@ -1486,16 +1617,19 @@ export class IssuesPad implements PadView {
     this.closedDirty = this.mode === 'closed'
     this.chromeDirty = true
     this.detail?.setVisible(true)
+    this.uses?.setVisible(true)
+    this.syncWf()
     this.schedule()
   }
 
   /** What the tests read. */
-  testView(): { picked: string[]; note: string | undefined; resolving: string[]; mode: Mode; side: Side; by: By; order: Order; q: string; filters: Filter[]; open: number; closedHeld: number; foundHeld: number; closedTotal: number; rows: string[]; items: string[]; strip: string; crumb: string | undefined; stats: ResourcePadStats } {
+  testView(): { picked: string[]; note: string | undefined; resolving: string[]; mode: Mode; side: Side; by: By; order: Order; q: string; filters: Filter[]; open: number; closedHeld: number; foundHeld: number; closedTotal: number; rows: string[]; items: string[]; strip: string; crumb: string | undefined; stats: ResourcePadStats; wf: ReturnType<WorkflowSide['view']>; uses: ReturnType<WorkflowUses['view']> | undefined; detail: { kind: 'issue' | 'workflow'; id: string | undefined } | undefined; closedWf: string | undefined } {
     return {
       picked: [...this.sel], note: this.note?.text, resolving: [...this.resolving.keys()],
       closedTotal: this.closedTotal,
       mode: this.mode, side: this.side, by: this.by, order: this.order, q: this.q, filters: [...this.filters], open: this.open.size, closedHeld: this.closed.size, foundHeld: this.found.size,
       rows: this.list.rows.keys(), items: this.list.items.map((i) => i.key), strip: this.strip.hidden ? '' : this.stripText.textContent ?? '', crumb: this.crumb, stats: { ...this.stats },
+      wf: this.wf.view(), uses: this.uses?.view(), detail: this.mode === 'detail' ? { kind: this.detailKind, id: this.detailId } : undefined, closedWf: this.cwf?.name,
     }
   }
 
@@ -1517,6 +1651,7 @@ export class IssuesPad implements PadView {
     for (const s of this.subs) s.dispose()
     this.subs.length = 0
     this.disposeDetail()
+    this.wf.dispose()
     if (this.crumb !== undefined) this.host.setCrumb?.(undefined)
     this.list.dispose()
     this.clist.dispose()

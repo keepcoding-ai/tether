@@ -11,10 +11,10 @@ import { discussIn } from './channel-rules.ts'
 import type { IssuesClient } from './client.ts'
 import type { IssueBar } from './issue-pane.ts'
 import {
-  APPLY_EMPTY, EMPTY_LIST, GONE_NEXT, GONE_TEXT, issueChoice, LIST_TITLE, listRow, listRows, NEW_TEXT, readEdit, REMOVE_GO, removeDialog, rulesWord, sharedText, SWF_ROW,
+  EMPTY_LIST, GONE_NEXT, GONE_TEXT, LIST_TITLE, listRow, listRows, NEW_TEXT, readEdit, REMOVE_GO, removeDialog, rulesWord, sharedText, SWF_ROW,
   swfRows, tabTitle, workflowQuote, type SharedView, type SwfRowSpec, type SwfState,
 } from './swf-rules.ts'
-import { applyShared } from './workflow-acts.ts'
+import { applyPicked } from './workflow-acts.ts'
 
 /** What the tabs ask of the app. */
 export interface WorkflowHost {
@@ -108,7 +108,7 @@ abstract class Frame {
 
   protected holdsEdit(): boolean { return false }
 
-  private setVisible(v: boolean): void {
+  setVisible(v: boolean): void {
     this.visible = v
     if (v && this.stale && !this.disposed) void this.load()
   }
@@ -135,7 +135,7 @@ abstract class Frame {
 }
 
 /** An editor over the text form: a textarea, Salvar and Cancelar, and the line that says what is wrong. */
-class TextEdit {
+export class TextEdit {
   readonly box = make('div', 'sw-ed')
   readonly input = make('textarea', 'sw-in')
   readonly note = make('p', 'sw-ed-note', HELP)
@@ -174,14 +174,39 @@ export class WorkflowPane extends Frame {
   private edit: TextEdit | undefined
   private drawn = ''
   private run = 0
+  /** Inside the pad: Editar and Aplicar are buttons under the line (in a tab they are the ⋯'s rows). */
+  private readonly quick: { edit: HTMLButtonElement; apply: HTMLButtonElement } | undefined
 
-  constructor(host: WorkflowHost, id: string) {
+  constructor(host: WorkflowHost, id: string, opts: { quick?: boolean } = {}) {
     super(host)
     this.workflowId = id
     this.element.dataset.workflow = id
     this.title.textContent = tabTitle(undefined)
     this.element.addEventListener('click', this.click)
+    if (opts.quick) {
+      const edit = make('button', 'is-ac', 'Editar')
+      const apply = make('button', 'is-ac', 'Aplicar')
+      for (const [b, k] of [[edit, 'edit'], [apply, 'apply']] as const) { b.type = 'button'; b.dataset.sw = k }
+      apply.title = 'Dar este workflow a uma issue'
+      const box = make('div', 'is-fb sw-quick')
+      box.append(edit, apply)
+      this.head.append(box)
+      this.quick = { edit, apply }
+    }
   }
+
+  /** Editar and Aplicar follow the same rule as the ⋯'s rows: off while the workflow is read, gone, being edited or busy. */
+  private syncQuick(): void {
+    const q = this.quick
+    if (!q) return
+    const off = this.state !== 'ready' || this.edit !== undefined || this.busy
+    if (q.edit.disabled !== off) q.edit.disabled = off
+    if (q.apply.disabled !== off) q.apply.disabled = off
+    const gone = this.state === 'gone'
+    if (q.edit.parentElement!.hidden !== gone) q.edit.parentElement!.hidden = gone
+  }
+
+  protected override barChanged(): void { super.barChanged(); this.syncQuick() }
 
   init(p: GroupPanelPartInitParameters): void { this.start(p, 'Ações do workflow'); this.paint() }
 
@@ -234,8 +259,13 @@ export class WorkflowPane extends Frame {
 
   // ---- drawing -----------------------------------------------------------------------------
 
-  /** Redone only when what it says changed. */
   private paint(): void {
+    this.paintBody()
+    this.syncQuick()
+  }
+
+  /** Redone only when what it says changed. */
+  private paintBody(): void {
     if (this.disposed) return
     const w = this.w
     const sig = `${this.state}|${this.edit !== undefined}|${w ? `${w.name}|${w.line}|${w.rules.join('\n')}` : ''}`
@@ -266,6 +296,8 @@ export class WorkflowPane extends Frame {
     if (kind === 'save') void this.submit()
     else if (kind === 'cancel') this.closeEdit()
     else if (kind === 'all') this.host.openAll()
+    else if (kind === 'edit') this.startEdit()
+    else if (kind === 'apply') void this.apply()
   }
 
   private startEdit(): void {
@@ -312,20 +344,10 @@ export class WorkflowPane extends Frame {
     const w = this.w
     if (!w || this.busy) return
     this.say(undefined)
-    let page
-    try { page = await this.host.client.list({ limit: 50 }) } catch (e) { this.fail(e); return }
-    const issue = await this.host.pick<string>({
-      title: `Aplicar “${w.name}” em qual issue?`, placeholder: 'Escolha uma issue', emptyText: APPLY_EMPTY,
-      items: page.issues.map((s) => ({ ...issueChoice(s), icon: 'flag' })),
-    })
-    if (issue === undefined || this.disposed) return
     this.busy = true
     this.barChanged()
     try {
-      const have = ((await this.host.client.readOnce(issue)).workflow ?? []).map((r) => r.text)
-      const title = page.issues.find((s) => s.id === issue)?.title ?? issue
-      const result = await applyShared({ client: this.host.client, pick: (spec) => this.host.pick(spec), say: (t) => { this.host.say(t) }, disposed: () => this.disposed }, issue, have, w)
-      if (result === 'done') this.host.say(`Workflow “${w.name}” aplicado em “${title}”.`)
+      await applyPicked({ client: this.host.client, pick: (spec) => this.host.pick(spec), say: (t) => { this.host.say(t) }, disposed: () => this.disposed }, w)
     } catch (e) {
       this.fail(e)
     } finally {
