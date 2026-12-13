@@ -298,7 +298,7 @@ export class TabStripActions implements IHeaderActionsRenderer {
     // A pad's bar: the pad's own group after the pane's rows, pinned by the app (the row's `pin`); it says which pad this is.
     const group = this.host.pad?.group()
     // The rows that lead the "⋯" are rows of the bar too: what the "⋯" lists it can pin, and the bar draws every pin it offers.
-    const lead = this.leadRows(id)
+    const lead = this.leadRows(id).filter((r): r is ContextMenuEntry => typeof r === 'string' || !('heading' in r))
     return [...own, 'sep', ...(lead.length ? [...lead, 'sep' as const] : []), ...withoutRows(this.host.paneEntries(id), new Set([PREVIEW_SIDE_ID, DETAILS_ID, PEEK_HEADER_ID])), ...(group ? ['sep' as const, group] : [])]
   }
 
