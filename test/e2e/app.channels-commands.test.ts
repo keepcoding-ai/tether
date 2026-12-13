@@ -187,8 +187,10 @@ test('channel commands: picker, two steps, confirmations and menus', { timeout: 
     await page.locator('dialog.picker li.pk-item', { hasText: '#conferencia' }).click()
     await page.waitForFunction(() => document.querySelector('dialog.picker .pk-title')?.textContent === 'Chamar para #conferencia')
     const second = await rows.allInnerTexts()
-    assert.equal(second.length, 2, 'only the agents outside the channel')
-    assert.ok(second.every(t => !t.includes('bancada')), 'bancada is in already')
+    // The members' box with the pack off: every agent of the tether, the members marked "no canal" (they are in already).
+    assert.equal(second.length, 3, 'every agent, members included')
+    assert.ok(second.find(t => t.includes('bancada'))?.includes('no canal'), 'bancada is in already')
+    assert.ok(second.filter(t => !t.includes('bancada')).every(t => !t.includes('no canal')), 'the others are outside')
     await page.locator('dialog.picker li.pk-item', { hasText: nameA }).click() // in the many box a click marks
     await page.keyboard.press('Enter')
     await waitUntil(() => a in members(conf), 10_000, 'a joined by the picker')
@@ -219,7 +221,8 @@ test('channel commands: picker, two steps, confirmations and menus', { timeout: 
     await page.locator('dialog.picker li.pk-item', { hasText: '#conferencia' }).click()
     await page.waitForFunction(() => document.querySelector('dialog.picker .pk-title')?.textContent === 'Tirar de #conferencia')
     assert.equal((await rows.allInnerTexts()).length, 3, 'every member of the channel')
-    await page.locator('dialog.picker li.pk-item', { hasText: nameC }).click()
+    await page.locator('dialog.picker li.pk-item', { hasText: nameC }).click() // the members' box: a click marks, Enter confirms
+    await page.keyboard.press('Enter')
     await ask('channels.remove').waitFor()
     assert.match(await ask('channels.remove').innerText(), new RegExp(`Tirar ${nameC.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} de #conferencia\\?`))
     assert.match(await ask('channels.remove').innerText(), /recebe um aviso da sala/)
@@ -250,26 +253,22 @@ test('channel commands: picker, two steps, confirmations and menus', { timeout: 
     await page.waitForFunction(() => window.__tether.activeDesk() === 'desk-1')
     await run('channels.join', { channel: conf })
     await picker.waitFor()
-    await page.waitForFunction(() => document.querySelectorAll('dialog.picker li.pk-item').length >= 2, undefined, { timeout: 10_000 })
+    // The members' box with the pack off: every agent of the tether (the other desk's too), the members marked "no canal".
+    await page.waitForFunction(() => document.querySelectorAll('dialog.picker li.pk-item').length >= 4, undefined, { timeout: 10_000 })
     assert.equal(await title(), 'Chamar para #conferencia')
-    const groups = await page.locator('dialog.picker li.pk-group').allInnerTexts()
-    assert.match(groups[0]!, /^nesta mesa · /i, `the active desk first: ${groups.join(' | ')}`)
-    assert.match(groups[1]!, /^mesa · /i, `then the other desk: ${groups.join(' | ')}`)
     const joinRows = await rows.allInnerTexts()
-    assert.ok(joinRows[0]!.includes('tirado deste canal'), `the one taken out is marked: ${joinRows.join(' | ')}`)
+    assert.equal(joinRows.length, 4, `every agent: ${joinRows.join(' | ')}`)
+    assert.ok(joinRows.find(t => t.includes('pesquisa'))?.includes('no canal') === false, `the other desk's agent is offered: ${joinRows.join(' | ')}`)
+    assert.ok(joinRows.find(t => t.includes(nameC))?.includes('no canal') === false, `the one taken out is offered again: ${joinRows.join(' | ')}`)
     await page.waitForTimeout(400) // the picker's opening fade
-    await page.screenshot({ path: 'C:/atrium/.tmp/tether-agents/onda-3/gestao/g5-juntar.png' })
+    await page.screenshot({ path: join('C:/atrium/.tmp/tether-agents', 'onda-3', 'gestao', 'g5-juntar.png') })
 
-    // ---- 4a2. G6: mark two with Space and join both at once; one request each, no dialog when all go through ----
+    // ---- 4a2. G6: mark two and join both at once; one request each, no dialog when all go through ----
     console.log('step 4a2')
-    const outsiders = joinRows.length
-    assert.ok(outsiders >= 2, 'two agents outside the channel')
-    await page.keyboard.press('Space')
-    await page.keyboard.press('ArrowDown')
-    await page.keyboard.press('Space')
-    assert.equal(await page.locator('dialog.picker li.pk-item.marked').count(), 2, 'two rows marked')
-    await page.screenshot({ path: 'C:/atrium/.tmp/tether-agents/onda-3/gestao/g6-juntar-varios.png' })
     const before = Object.keys(members(conf)).length
+    await page.locator('dialog.picker li.pk-item', { hasText: nameC }).click()
+    await page.locator('dialog.picker li.pk-item', { hasText: 'pesquisa' }).click()
+    await page.screenshot({ path: join('C:/atrium/.tmp/tether-agents', 'onda-3', 'gestao', 'g6-juntar-varios.png') })
     await page.keyboard.press('Enter')
     await picker.waitFor({ state: 'detached' })
     await waitUntil(() => Object.keys(members(conf)).length === before + 2, 10_000, 'two joined at once')
