@@ -192,7 +192,8 @@ export function slotIdentityChanged(slotId: string): void {
 /** Puts the emblem chip right after the tab's `.kind` icon; the returned function unmounts it (the tab's dispose). */
 export function mountTabEmblem(kind: HTMLElement, api: { id: string }): () => void {
   const el = newChip()
-  kind.after(el)
+  // Beside the avatar's wrapper (`.lead`, which also holds the state seal), not inside it: there it would sit against the icon and stretch it off centre.
+  ;(kind.closest('.lead') ?? kind).after(el)
   const id = api.id
   let set = chips.get(id)
   if (!set) chips.set(id, set = new Set())

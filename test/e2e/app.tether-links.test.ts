@@ -24,6 +24,7 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { noteUrl, tabUrl } from '../../app/shared/tether-url.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
+import { clickCtxItem } from './ctx-menu-helpers.ts'
 
 type Note = { id: string; path: string; text: string }
 type Hooks = {
@@ -277,7 +278,7 @@ test('tether:// links: a pane comes up wherever it lives (desk, pad, drawer, not
     assert.equal(await clipboardText(app), tabUrl(b), 'the palette command copies the pane\'s link')
     await app.evaluate(({ clipboard }) => clipboard.writeText(''))
     await page.locator(`.tether-tab[data-slot="${b}"]`).click({ button: 'right' })
-    await page.getByText('Copiar link do painel', { exact: true }).click()
+    await clickCtxItem(page, 'Copiar link do painel')
     for (let i = 0; i < 20 && (await clipboardText(app)) !== tabUrl(b); i++) await sleep(100)
     assert.equal(await clipboardText(app), tabUrl(b), 'the tab menu copies the pane\'s link')
     await follow(app, noteUrl(fileA))

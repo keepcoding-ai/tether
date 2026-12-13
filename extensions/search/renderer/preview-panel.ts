@@ -271,7 +271,9 @@ export class ReplacePreview {
       create: () => new PreviewPanel(this),
       work: { none: 'a read-only diff, built again from the search results' },
       tab: previewTab(this),
-      has: id => id.startsWith(PREVIEW_PREFIX) && (this.panel?.id === id || this.paneId === id),
+      // Any pane of this type that is open: a preview restored from layout.json (not this one's `paneId`) is the type's too, so its
+      // own closing (attachPanel) finds `work` and closes without the "Fechar sem salvar?" a typeless pane would ask.
+      has: id => id.startsWith(PREVIEW_PREFIX) && this.ui.panes.find(id) !== undefined,
       contextFlags: () => ['search.replacePreview'],
     }
   }

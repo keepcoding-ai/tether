@@ -253,7 +253,7 @@ test('app terminal links: Ctrl+click opens the printed path (opening folder, tab
     await focusPane(page, shell!)
     const exe = await print(page, shell!, 'bi', 'n/tool.exe')
     await ctrlClick(page, await pointOf(page, shell!, exe))
-    await page.waitForSelector('text=/executável/')
+    await page.waitForSelector('dialog[open] >> text=/executável/')
     assert.equal((await opened()).length, 2, 'the executable was not handed to the system')
     await page.click('button.choice[data-choice="ok"]')
 
