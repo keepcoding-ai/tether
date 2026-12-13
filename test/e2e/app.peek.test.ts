@@ -102,7 +102,7 @@ async function detachPane(page: Page, slotId: string): Promise<void> {
 /** Which element has the keyboard: the slot of the terminal it sits in (if any) and whether it is inside the drawer / the card. */
 const focusIs = (page: Page) => page.evaluate(() => {
   const a = document.activeElement
-  return { slot: a?.closest('.panel')?.dataset.slotId, xterm: !!a?.closest('.xterm'), drawer: !!a?.closest('#drawer'), peek: !!a?.closest('#peek') }
+  return { slot: a?.closest('.panel')?.dataset.slotId, xterm: !!a?.closest('.xterm'), drawer: !!a?.closest('.desk-layer[data-desk="drawer"]'), peek: !!a?.closest('#peek') }
 })
 
 async function openPeek(page: Page, slotId: string): Promise<void> {
@@ -209,21 +209,22 @@ test('cartão de espiar: slot sem guia, terminal vivo, Esc, fechar e foco, gavet
     console.log('step 4')
     const known = (await slotsOf(page)).map(s => s.slotId)
     await page.evaluate(() => window.__tether.openDrawer())
-    await page.waitForSelector('#drawer[data-open="true"]')
+    await page.waitForFunction(() => window.__tether.drawer().open)
+    // An empty drawer no longer opens a shell by itself (1d4eb1b4): the person asks for the quick terminal.
+    assert.equal(await page.evaluate(() => window.__tether.runCommand('drawer.quick-terminal')), 'ran')
     await page.waitForFunction(ids => window.__tether.slots().some(s => !ids.includes(s.slotId) && window.__tether.inDrawer(s.slotId)), known, { timeout: 20_000 })
     const quick = (await slotsOf(page)).find(s => !known.includes(s.slotId))!.slotId
     await page.waitForFunction(id => document.activeElement?.closest('.panel')?.dataset.slotId === id, quick, { timeout: 15_000 })
     await openPeek(page, b)
-    assert.equal(await page.getAttribute('#drawer', 'data-open'), 'true', 'the drawer stays open under the card')
-    assert.equal(await page.evaluate(() => document.getElementById('drawer')!.hasAttribute('inert')), true, 'the drawer is inert behind the card')
+    assert.equal((await page.evaluate(() => window.__tether.drawer())).open, true, 'the drawer stays open under the card')
+    assert.equal(await page.evaluate(() => document.getElementById('dock')!.hasAttribute('inert')), true, 'the drawer (a desk of the dock) is inert behind the card')
     await page.screenshot({ path: join(shots, 'e1a-cartao-gaveta.png') })
     await page.click('#peek .peek-close')
     await waitClosed(page)
     assert.deepEqual(await focusIs(page), { slot: quick, xterm: true, drawer: true, peek: false }, 'the keyboard is back in the drawer')
-    assert.equal(await page.evaluate(() => document.getElementById('drawer')!.hasAttribute('inert')), false, 'the drawer is live again')
-    assert.equal(await page.evaluate(() => document.getElementById('dock')!.hasAttribute('inert')), true, 'the desks stay behind the open drawer')
+    assert.equal(await page.evaluate(() => document.getElementById('dock')!.hasAttribute('inert')), false, 'the drawer is live again')
     await page.keyboard.press('Control+Backquote')
-    await page.waitForSelector('#drawer[data-open="false"]')
+    await page.waitForFunction(() => !window.__tether.drawer().open)
 
     // ---- 5. another slot swaps the content ----
     console.log('step 5')
