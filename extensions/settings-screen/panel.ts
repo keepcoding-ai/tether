@@ -325,6 +325,7 @@ export class SettingsPanel implements IContentRenderer, PaneWork {
 
   pending(): PendingItem[] { return this.work.pending() }
   settle(): Promise<boolean> { return this.work.settle() }
+  savePending(): Promise<boolean> { return this.work.savePending() }
   capture(): unknown { return this.work.capture() }
   restore(draft: unknown): boolean { return this.work.restore(draft) }
   leaving(): () => void { return this.work.leaving() }

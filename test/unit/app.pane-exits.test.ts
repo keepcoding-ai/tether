@@ -28,6 +28,7 @@ interface Bundle {
   leaveSituation(q: unknown): DialogSpec
   leaveNoticeSituation(n: unknown): DialogSpec
   LEAVE_CHOICE: string
+  SAVE_CHOICE: string
 }
 
 let lib: Bundle
@@ -70,17 +71,27 @@ class Content implements PaneWork {
   element = {}
   text = ''
   saves?: () => Promise<boolean>
+  /** The text can be saved at the person's choice (`savePending`), and cannot travel; `saveAnswer` is what saving answers. */
+  savable = false
+  saveAnswer = true
+  saved: string[] = []
   readonly id: string
   constructor(id: string) { this.id = id }
   init(): void { log.push(`init ${this.id}`) }
   dispose(): void { log.push(`dispose ${this.id}`) }
   pending(): PendingItem[] {
     const items: PendingItem[] = []
-    if (this.text) items.push({ id: `t:${this.text}`, label: 'texto não salvo', movable: true })
+    if (this.text) items.push({ id: `t:${this.text}`, label: 'texto não salvo', movable: !this.savable, ...(this.savable ? { saves: true as const } : {}) })
     if (this.saves) items.push({ id: 'save', label: 'nota não salva', movable: true, mustSave: true })
     return items
   }
   settle(): Promise<boolean> { return this.saves ? this.saves() : Promise.resolve(true) }
+  async savePending(): Promise<boolean> {
+    if (!this.saveAnswer) return false
+    this.saved.push(this.text)
+    this.text = ''
+    return true
+  }
   capture(): unknown { return this.text ? { text: this.text } : undefined }
   restore(draft: unknown): boolean { this.text = (draft as { text: string }).text; return true }
 }
@@ -442,5 +453,69 @@ describe('carry (the drawer, a drag between frames)', () => {
     assert.equal(result.ok, true)
     assert.equal(d1.getPanel('a'), undefined)
     assert.equal(contentOf(drawer, 'a')!.text, 'rascunho')
+  })
+})
+
+describe('save, discard or cancel', () => {
+  const LEAVE = (kind: 'close' | 'move'): string => lib.leaveSituation({ kind, title: '', message: '', guides: [], cancel: '', confirm: '' }).situation
+  const choices = (spec: DialogSpec | undefined): string[] => (spec?.choices ?? []).map(c => `${c.id}:${c.label}`)
+
+  test('closing what can be saved: "Salvar e fechar" saves, then the process question, then it goes', async () => {
+    const d = deskOf('d', { f: ['a', 'b'] })
+    const r = rig({ d }, { slots: [slotOf('a')] })
+    const c = contentOf(d, 'a')!
+    c.savable = true
+    c.text = 'rascunho'
+    r.answers[LEAVE('close')] = { choice: lib.SAVE_CHOICE, remember: false } as DialogAnswer
+    r.answers['close-panel-live'] = { choice: 'detach', remember: false } as DialogAnswer
+    assert.equal((await r.exits.close('a')).ok, true)
+    assert.deepEqual(choices(r.specs[0]), ['save:Salvar e fechar', 'leave:Descartar e fechar'])
+    assert.equal(r.specs[0]!.cancelLabel, 'Cancelar')
+    assert.equal(JSON.stringify(r.specs[0]).includes('rascunho'), false, 'what was typed never shows')
+    assert.deepEqual(r.specs.map(s => s.situation).slice(1), ['close-panel-live'])
+    assert.deepEqual(c.saved, ['rascunho'])
+    assert.equal(d.getPanel('a'), undefined)
+  })
+
+  test('saving fails: the tab stays with its text, and the notice says why', async () => {
+    const d = deskOf('d', { f: ['a', 'b'] })
+    const r = rig({ d })
+    const c = contentOf(d, 'a')!
+    c.savable = true
+    c.saveAnswer = false
+    c.text = 'rascunho'
+    r.answers[LEAVE('close')] = { choice: lib.SAVE_CHOICE, remember: false } as DialogAnswer
+    const result = await r.exits.close('a')
+    assert.deepEqual([result.stop?.reason, result.stop?.step], ['unsaved', 'save'])
+    assert.equal(contentOf(d, 'a'), c)
+    assert.equal(c.text, 'rascunho')
+    await settle()
+    const notice = r.specs.at(-1)!
+    assert.equal(notice.situation, lib.leaveNoticeSituation({ message: '', ids: [], retry: false }).situation)
+    assert.equal(notice.message, 'Não deu para salvar: texto não salvo. A guia continua aberta.')
+    assert.deepEqual(r.registered, [])
+  })
+
+  test('moving what can be saved and cannot travel: "Salvar e mover" saves, then it goes', async () => {
+    const d1 = deskOf('d1', { f1: ['a', 'b'] })
+    const d2 = deskOf('d2', { f1: ['c'] })
+    const r = rig({ d1, d2 })
+    const c = contentOf(d1, 'a')!
+    c.savable = true
+    c.text = 'rascunho'
+    r.answers[LEAVE('move')] = { choice: lib.SAVE_CHOICE, remember: false } as DialogAnswer
+    assert.equal((await r.exits.move({ op: 'pane-new-frame', slotId: 'a', from: 'd1', scope: 'd2', direction: 'right' })).ok, true)
+    assert.deepEqual(choices(r.specs[0]), ['save:Salvar e mover', 'leave:Mover mesmo assim'])
+    assert.deepEqual(c.saved, ['rascunho'])
+    assert.ok(d2.getPanel('a'))
+  })
+
+  test('something that cannot be saved: only cancel and discard', async () => {
+    const d = deskOf('d', { f: ['a', 'b'] })
+    const r = rig({ d })
+    contentOf(d, 'a')!.text = 'um'
+    assert.equal((await r.exits.close('a')).stop?.reason, 'cancelled')
+    assert.deepEqual(choices(r.specs[0]), ['leave:Descartar e fechar'])
+    assert.ok(d.getPanel('a'))
   })
 })

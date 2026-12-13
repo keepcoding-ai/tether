@@ -88,6 +88,19 @@ describe('a draft', () => {
   }
 })
 
+describe('a message not sent is never saved', () => {
+  for (const { name, guide } of GUIDES) {
+    test(`closing ${name}: the question offers cancel and discard, never save`, async () => {
+      await typed(guide)
+      await house.close(guide)
+      afterwards()
+      const asked = house.questions as Array<{ choices?: Array<{ id: string }> }>
+      assert.equal(asked.length, 1, lost())
+      assert.deepEqual(asked[0]!.choices?.map(c => c.id), ['leave'])
+    })
+  }
+})
+
 describe('the controls', () => {
   for (const { name, guide, other } of GUIDES) {
     const pane = name.split(',')[0]

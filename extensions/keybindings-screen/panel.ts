@@ -441,7 +441,8 @@ export class KeybindingsPanel implements IContentRenderer, PaneWork {
 
   // ---------- PaneWork: what closing or moving this screen would lose (app/renderer/pane-work.ts) ----------
   // Only the record dialog with something in it. Nothing here saves by itself or on blur (a shortcut is written only by
-  // Atribuir, by a chip or by ↺, each an act of hers, at once), so there is no `settle` and no `leaving`. The write itself
+  // Atribuir, by a chip or by ↺, each an act of hers, at once), so there is no `settle` and no `leaving`. "Salvar e fechar"
+  // is her Atribuir, offered only when it takes the shortcut from nobody (that one she confirms in the dialog itself). The write itself
   // belongs to the extension (renderer.ts `change`), not to this tab: it goes on whatever happens to the tab, and the table is
   // in force before it starts.
 
@@ -454,7 +455,20 @@ export class KeybindingsPanel implements IContentRenderer, PaneWork {
   pending(): PendingItem[] {
     const rec = this.rec
     if (this.disposed || !rec || !this.isDraft(rec)) return []
-    return [{ id: `record:${rec.rev}`, label: `atalho não atribuído: ${rec.title}`, movable: this.carries(rec.command, rec.original) }]
+    return [{ id: `record:${rec.rev}`, label: `atalho não atribuído: ${rec.title}`, movable: this.carries(rec.command, rec.original), ...(this.assignable(rec) ? { saves: true as const } : {}) }]
+  }
+
+  /** Atribuir would write the shortcut as the dialog shows it, taking it from no other command. */
+  private assignable(rec: Recording): boolean {
+    return rec.chord.length > 0 && !this.changed(rec) && this.usersSignature(rec) === rec.shown && this.table.usersOf(rec.chord, rec.where, rec.command).length === 0
+  }
+
+  /** Her Atribuir, from the question about closing or moving: true once the dialog closed with the shortcut in the table. */
+  savePending(): Promise<boolean> {
+    const rec = this.rec
+    if (this.disposed || !rec || !this.assignable(rec)) return Promise.resolve(false)
+    this.commit()
+    return Promise.resolve(this.rec === undefined)
   }
 
   /**

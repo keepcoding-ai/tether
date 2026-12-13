@@ -4,7 +4,7 @@
 // The first group is what was wrong before the screen answered; the rest is what it answers and how it behaves.
 import { afterEach, before, beforeEach, describe, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { PaneLeave, type LeaveActor, type LeaveNotice, type LeaveQuestion, type LeaveResult, type LeaveView, type MoveUnit } from '../../app/renderer/pane-leave.ts'
+import { PaneLeave, type LeaveActor, type LeaveAnswer, type LeaveNotice, type LeaveQuestion, type LeaveResult, type LeaveView, type MoveUnit } from '../../app/renderer/pane-leave.ts'
 import { captureWork, readPending, restoreWork, workOf, type PendingItem } from '../../app/renderer/pane-work.ts'
 import {
   ALPHA, bind, BETA, cancelButton, cap, dialogOpen, GAMMA, KeysHouse, list, loadKeybindings, okButton, openDialog, page, plain, press,
@@ -553,7 +553,7 @@ class Leaving {
   readonly screens = new Map<string, Screen>()
   questions: LeaveQuestion[] = []
   notices: LeaveNotice[] = []
-  confirm = false
+  confirm: LeaveAnswer = false
   readonly leave = new PaneLeave({
     view: (id): LeaveView | undefined => { const s = this.screens.get(id); return s ? { id, title: 'Atalhos de teclado', instance: s, work: house.type.work } : undefined },
     isPinned: () => false,
@@ -587,6 +587,41 @@ class Leaving {
 }
 
 describe('keybindings work: closing and moving for real', () => {
+  test('a combination typed: "Salvar e fechar" is her Atribuir, then it closes', async () => {
+    const l = new Leaving()
+    const s = await l.add('p')
+    openDialog(s, ALPHA, 'edit', 1)
+    press(s, 'KeyX')
+    l.confirm = 'save'
+    assert.equal((await l.close(['p'])).ok, true)
+    assert.deepEqual(l.questions.map(q => q.save), ['Salvar e fechar'])
+    assert.deepEqual([l.screens.size, house.applied.length, codesOf(ALPHA)], [0, 1, ['Digit1', 'KeyX']])
+  })
+
+  test('a combination another command uses: not offered (she confirms that in the dialog), nothing written', async () => {
+    const l = new Leaving()
+    const s = await l.add('p')
+    openDialog(s, ALPHA, 'edit', 1)
+    press(s, 'Digit3')
+    l.confirm = 'save'
+    assert.equal((await l.close(['p'])).stop?.reason, 'cancelled')
+    assert.equal(l.questions[0]!.save, undefined)
+    assert.deepEqual([l.screens.get('p'), house.applied.length, dialogOpen(s)], [s, 0, true])
+  })
+
+  test('the table does not take it: the screen stays with the keys, and is told', async () => {
+    const l = new Leaving()
+    const s = await l.add('p')
+    openDialog(s, ALPHA, 'edit', 1)
+    press(s, 'KeyX')
+    house.applyThrows = true
+    l.confirm = 'save'
+    const result = await l.close(['p'])
+    assert.deepEqual([result.stop?.reason, result.stop?.step], ['unsaved', 'save'])
+    assert.deepEqual([l.screens.get('p'), keys(s)], [s, X])
+    assert.deepEqual(l.notices.map(n => n.message), [`Não deu para salvar: ${LABEL_ALPHA}. A guia continua aberta.`])
+  })
+
   test('nothing changed: closes with no question', async () => {
     const l = new Leaving()
     const s = await l.add('p')

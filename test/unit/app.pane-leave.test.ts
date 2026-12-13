@@ -4,7 +4,7 @@
 // these prove the rules, not the app.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { PaneLeave, SETTLE_MS, type CloseHook, type LeaveNotice, type LeaveQuestion, type LeaveResult, type LeaveView, type MoveUnit } from '../../app/renderer/pane-leave.ts'
+import { PaneLeave, SETTLE_MS, type CloseHook, type LeaveAnswer, type LeaveNotice, type LeaveQuestion, type LeaveResult, type LeaveView, type MoveUnit } from '../../app/renderer/pane-leave.ts'
 import { sumWork, type PaneWork, type PaneWorkDeclaration, type PendingItem } from '../../app/renderer/pane-work.ts'
 
 /** What is "typed" in every test: it must never show in a question, a notice or a result. */
@@ -48,7 +48,7 @@ class World {
   hooks: CloseHook[] = []
   timers: Array<{ ms: number; fn: () => void; on: boolean }> = []
   /** The person's answers, in order; with none left the question stays open. */
-  answer: (q: LeaveQuestion) => Promise<boolean> | boolean = () => { throw new Error('asked') }
+  answer: (q: LeaveQuestion) => Promise<LeaveAnswer> | LeaveAnswer = () => { throw new Error('asked') }
   removing: (view: LeaveView) => void = v => { this.panes.delete(v.id) }
   readonly leave = new PaneLeave({
     view: id => this.panes.get(id),
@@ -360,6 +360,51 @@ describe('closing: what saves by itself', () => {
       assert.equal(w.timers.length, timers)
       assert.ok(w.timers.every(t => !t.on))
     }
+  })
+})
+
+describe('saving at the person\'s choice', () => {
+  /** A content whose field the person may save from the question. */
+  const saving = (save: () => Promise<boolean>): Content => {
+    const c = new Content(SECRET)
+    c.movable = false
+    c.pending = () => (c.text ? [{ id: `field@${c.rev}`, label: 'campo não salvo', movable: false, saves: true }] : [])
+    Object.assign(c, { savePending: save })
+    return c
+  }
+
+  for (const [name, save] of [
+    ['false', async () => false],
+    ['an error', async () => { throw new Error(SECRET) }],
+    ['an error at once', () => { throw new Error(SECRET) }],
+    ['something else than true', async () => 1 as unknown as boolean],
+  ] as Array<[string, () => Promise<boolean>]>) {
+    test(`${name}: nothing is removed, and it is told without what was typed`, async () => {
+      const w = new World()
+      w.open('a', saving(save))
+      w.answer = () => 'save'
+      const r = await w.close(['a'])
+      assert.deepEqual([r.stop?.reason, r.stop?.step, r.kept, w.log], ['unsaved', 'save', ['a'], []])
+      assert.equal(w.notices.length, 1)
+      w.noSecret(r)
+    })
+  }
+
+  test('past the deadline: nothing is removed; an answer after it changes nothing', async () => {
+    const w = new World()
+    const answer = deferred<boolean>()
+    w.open('a', saving(() => answer.promise))
+    w.answer = () => 'save'
+    const closing = w.close(['a'])
+    await tick()
+    assert.deepEqual(w.timers.filter(t => t.on).map(t => t.ms), [SETTLE_MS])
+    w.expire()
+    const r = await closing
+    assert.deepEqual([r.stop?.reason, r.stop?.step, r.kept], ['unsaved', 'save', ['a']])
+    answer.resolve(true)
+    await tick()
+    assert.deepEqual([w.log, w.registered], [[], []])
+    w.noSecret(r)
   })
 })
 

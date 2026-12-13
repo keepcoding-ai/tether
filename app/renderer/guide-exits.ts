@@ -18,6 +18,8 @@ import type { PaneWorkDeclaration } from './pane-work.ts'
 
 /** The choice of the question about a loss that goes ahead (situations.ts `leaveSituation`). */
 export const LEAVE_CHOICE = 'leave'
+/** The choice of the same question that saves first, offered only when everything listed can be saved. */
+export const SAVE_CHOICE = 'save'
 /** The choice of a notice that tries to put a draft (or a tab) back again (situations.ts `leaveNoticeSituation`). */
 export const RETRY_CHOICE = 'retry'
 
@@ -109,7 +111,10 @@ export function createGuideExits(host: GuideExitsHost): GuideExits {
       return { id, title: panel.api.title ?? '', instance: host.content(id) ?? panel, work: host.work(id), ...(owner !== undefined ? { owner } : {}) }
     },
     isPinned: () => false,
-    ask: async question => (await host.ask(host.leaveSituation(question))).choice === LEAVE_CHOICE,
+    ask: async question => {
+      const { choice } = await host.ask(host.leaveSituation(question))
+      return choice === LEAVE_CHOICE || (choice === SAVE_CHOICE && question.save !== undefined ? 'save' : false)
+    },
     notify: notice => { tell(notice) },
     remove: view => {
       const panel = host.find(view.id)

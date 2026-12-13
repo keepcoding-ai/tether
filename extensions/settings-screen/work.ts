@@ -181,8 +181,13 @@ export class SettingsWork implements Required<PaneWork> {
     if (this.disposed) return []
     return [...this.fields.values()].flatMap(f => [
       ...f.ops.map(o => ({ id: `op:${f.key}:${o.seq}`, label: `${o.value === undefined ? 'restaurando' : 'salvando'}: ${f.title}`, movable: false })),
-      ...(this.isDraft(f) ? [{ id: `text:${f.key}:${f.rev}`, label: `não salvo: ${f.title}`, movable: true }] : []),
+      ...(this.isDraft(f) ? [{ id: `text:${f.key}:${f.rev}`, label: `não salvo: ${f.title}`, movable: true, ...(this.savable(f) ? { saves: true as const } : {}) }] : []),
     ])
+  }
+
+  /** What Enter would write: a listed, valid text that was not refused. */
+  private savable(f: Field): boolean {
+    return f.listed && f.entry !== undefined && isText(f.entry.schema) && !f.invalid && !f.refusal
   }
 
   /**
@@ -192,18 +197,37 @@ export class SettingsWork implements Required<PaneWork> {
    */
   async settle(): Promise<boolean> {
     if (this.disposed) return true
+    await this.write(f => f.due)
+    return true
+  }
+
+  /**
+   * "Salvar e fechar": writes every text `savable` says, as Enter does (a text given back included), and waits for the
+   * answers, up to `SETTLE_LIMIT`. True only when none of them is a draft any more: one refused keeps its message, and the
+   * pane stays.
+   */
+  async savePending(): Promise<boolean> {
+    if (this.disposed) return false
+    const owed = [...this.fields.values()].filter(f => this.isDraft(f) && this.savable(f))
+    await this.write(f => owed.includes(f), true)
+    return !this.disposed && owed.every(f => !this.isDraft(f))
+  }
+
+  /** Writes the fields `which` picks and waits for everything in progress, up to `SETTLE_LIMIT` in all. */
+  private async write(which: (f: Field) => boolean, byHand = false): Promise<void> {
     let over = false
     let end = (): void => {}
     const ended = new Promise<void>(resolve => { end = () => { over = true; resolve() } })
     const limit = setTimeout(end, SETTLE_LIMIT)
     this.waits.add(end)
     try {
+      let first = true
       while (!over) {
-        for (const f of this.fields.values()) if (f.due) this.flush(f)
+        for (const f of this.fields.values()) if (f.due || (first && which(f))) this.flush(f, byHand && first && which(f))
+        first = false
         if (this.ops().length === 0) break
         for (let ops = this.ops(); ops.length > 0 && !over; ops = this.ops()) await Promise.race([Promise.all(ops.map(o => o.done)), ended])
       }
-      return true
     } finally {
       clearTimeout(limit)
       this.waits.delete(end)

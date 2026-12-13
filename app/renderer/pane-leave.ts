@@ -11,6 +11,10 @@
 // What saves by itself (`mustSave`) is never in the question: if it shows up after saving, it is saved again, and if it
 // does not go away nothing else closes or moves ('unsaved').
 //
+// The question offers to save ("Salvar e fechar") only when every item in it can be saved (`saves`). Saving runs before
+// anything is removed; what is still there afterwards keeps every pane where it is ('unsaved' at step 'save'), and what
+// shows up new is asked about again.
+//
 // Requests that meet:
 //   - the same one (same panes, close or move, actor and `how`) joins the one in course and gets its result;
 //   - any other with a pane in common is refused whole ('busy'): it asks nothing and changes nothing. It does not wait in
@@ -19,7 +23,7 @@
 //
 // No error of a content or of a hook is reported or logged (its text could quote what was typed): a result names the step
 // and the panes.
-import { captureWork, readPending, restoreWork, suspendWork, UNKNOWN_LABEL, workOf, type PaneWorkDeclaration, type Pending, type PendingItem } from './pane-work.ts'
+import { captureWork, readPending, restoreWork, saveWork, suspendWork, UNKNOWN_LABEL, workOf, type PaneWorkDeclaration, type Pending, type PendingItem } from './pane-work.ts'
 
 /**
  * Who asked: only the person is asked back. 'app' is the core moving a pane by itself, with the agent's rules; no extension,
@@ -55,7 +59,12 @@ export interface LeaveQuestion {
   /** The default, with the focus. */
   cancel: string
   confirm: string
+  /** Present only when every item in it can be saved: the choice that saves, then goes on. */
+  save?: string
 }
+
+/** The person's answer: `true` goes on and loses what is listed, 'save' saves it first, anything else cancels. */
+export type LeaveAnswer = boolean | 'save'
 
 export interface LeaveNotice {
   message: string
@@ -68,8 +77,8 @@ export interface PaneLeaveDeps {
   /** The live pane with this id now. */
   view(id: string): LeaveView | undefined
   isPinned(id: string): boolean
-  /** True only when the person confirmed. */
-  ask(question: LeaveQuestion): Promise<boolean>
+  /** `true` only when the person confirmed the loss; 'save' only when the question offered it. */
+  ask(question: LeaveQuestion): Promise<LeaveAnswer>
   notify(notice: LeaveNotice): void
   /** Removes a pane that closes (a move removes through its units). */
   remove(view: LeaveView): void
@@ -121,7 +130,7 @@ export interface MoveRequest extends LeaveRequest {
  */
 export type LeaveReason = 'pinned' | 'busy' | 'unsaved' | 'cancelled' | 'changed' | 'refused' | 'no-pane' | 'failed'
 
-export type LeaveStep = 'prepare' | 'ask' | 'hook' | 'capture' | 'leaving' | 'remove' | 'register' | 'add' | 'restore'
+export type LeaveStep = 'prepare' | 'ask' | 'save' | 'hook' | 'capture' | 'leaving' | 'remove' | 'register' | 'add' | 'restore'
 
 interface Stop {
   reason: LeaveReason
@@ -311,9 +320,15 @@ export class PaneLeave {
         const losing = now.filter(s => s.items.length > 0)
         const labels = labelsOf(losing)
         if (op.actor !== 'person') return stopOf(op, 'unsaved', losing.map(s => s.view.id), { labels })
-        let confirmed: boolean
-        try { confirmed = await this.deps.ask(questionOf(op.kind, losing)) === true } catch { return stopOf(op, 'failed', losing.map(s => s.view.id), { step: 'ask' }) }
-        if (!confirmed) return stopOf(op, 'cancelled', losing.map(s => s.view.id))
+        const question = questionOf(op.kind, losing)
+        let answer: LeaveAnswer
+        try { answer = await this.deps.ask(question) } catch { return stopOf(op, 'failed', losing.map(s => s.view.id), { step: 'ask' }) }
+        if (answer === 'save' && question.save !== undefined) {
+          const unsaved = await this.save(op, losing)
+          if (unsaved) return unsaved
+          continue // what is left (or new) is read again, and asked about if it must be
+        }
+        if (answer !== true) return stopOf(op, 'cancelled', losing.map(s => s.view.id))
         rounds = 0
       }
       for (const s of now) op.accepted.set(s.view.instance, s.items)
@@ -367,6 +382,30 @@ export class PaneLeave {
     }
     if (!op.deadline) deadline.cancel()
     return owed.filter(o => !safe.has(o.id)).map(o => o.id)
+  }
+
+  /**
+   * Saves, at the person's choice, what the question listed, all at once and within `SETTLE_MS`. A pane fails when its
+   * `save` does not say true in time or when an item that was listed is still pending in the same instance; then nothing
+   * closes or moves. An instance replaced meanwhile is read again by the next round.
+   */
+  private async save(op: Op, losing: readonly Seat[]): Promise<Stop | undefined> {
+    const deadline = this.startDeadline()
+    const saved = new Set<string>()
+    await Promise.race([
+      Promise.all(losing.map(async ({ view }) => { if (await saveWork(workOf(view.work, view.instance))) saved.add(view.id) })),
+      deadline.expired,
+    ])
+    deadline.cancel()
+    const failed = losing.filter(({ view, items }) => {
+      if (!this.isOpen(view)) return false
+      if (!saved.has(view.id)) return true
+      let now: readonly PendingItem[]
+      try { now = contentItems(readPending(view.work, view.instance)) } catch { return true }
+      return items.some(i => now.some(n => n.id === i.id))
+    })
+    if (failed.length === 0) return undefined
+    return stopOf(op, 'unsaved', failed.map(s => s.view.id), { step: 'save', labels: labelsOf(failed) })
   }
 
   private startDeadline(): Deadline {
@@ -571,7 +610,7 @@ function isUnknown(item: PendingItem): boolean { return item.id === UNKNOWN_ID }
 
 /** One entry per item, repeated ones included, so a second item with the same id is still something new. */
 function keysOf(items: readonly PendingItem[]): string[] {
-  return items.map(i => JSON.stringify([i.id, i.label, i.movable, i.mustSave === true])).sort()
+  return items.map(i => JSON.stringify([i.id, i.label, i.movable, i.mustSave === true, i.saves === true])).sort()
 }
 
 /** Whether something here must still be saved. It stops the round, so such an item never gets to be asked about or accepted. */
@@ -612,9 +651,10 @@ function quietly(fn: () => void): void {
 
 function questionOf(kind: Op['kind'], losing: readonly Seat[]): LeaveQuestion {
   const guides = losing.map(s => ({ id: s.view.id, title: s.view.title, labels: labelsOf([s]) }))
+  const saves = losing.every(s => s.items.every(i => i.saves === true))
   return kind === 'close'
-    ? { kind, title: 'Fechar sem salvar?', message: 'Ao fechar, isto pode se perder:', guides, cancel: 'Cancelar', confirm: 'Descartar e fechar' }
-    : { kind, title: 'Mover mesmo assim?', message: 'Ao mover, isto pode se perder:', guides, cancel: 'Cancelar', confirm: 'Mover mesmo assim' }
+    ? { kind, title: 'Fechar sem salvar?', message: 'Ao fechar, isto pode se perder:', guides, cancel: 'Cancelar', confirm: 'Descartar e fechar', ...(saves ? { save: 'Salvar e fechar' } : {}) }
+    : { kind, title: 'Mover mesmo assim?', message: 'Ao mover, isto pode se perder:', guides, cancel: 'Cancelar', confirm: 'Mover mesmo assim', ...(saves ? { save: 'Salvar e mover' } : {}) }
 }
 
 /** 'busy' has its own (`PaneLeave.busy`). */
@@ -622,14 +662,16 @@ type PlainReason = Exclude<LeaveReason, 'busy'>
 
 function stopOf(op: Op, reason: PlainReason,at: readonly string[], more: { step?: LeaveStep; refusal?: string; labels?: readonly string[] } = {}): Stop {
   const { labels, ...rest } = more
-  return { reason, at, ...rest, message: messageOf(op, reason, labels) }
+  return { reason, at, ...rest, message: messageOf(op, reason, labels, more.step) }
 }
 
-function messageOf(op: Op, reason: PlainReason, labels: readonly string[] | undefined): string {
+function messageOf(op: Op, reason: PlainReason, labels: readonly string[] | undefined, step?: LeaveStep): string {
   const close = op.kind === 'close'
   switch (reason) {
     case 'pinned': return close ? 'Há uma guia fixa aqui. Ela não pode ser fechada.' : 'Há uma guia fixa aqui. Ela não pode ser movida.'
-    case 'unsaved': return labels
+    case 'unsaved': return labels && step === 'save'
+      ? `Não deu para salvar: ${labels.join(', ')}. ${close ? 'A guia continua aberta.' : 'A guia continua onde estava.'}`
+      : labels
       ? `Isto pode se perder: ${labels.join(', ')}. Decida no computador.`
       : `Não deu para salvar. ${close ? 'Nada mais foi fechado.' : 'Nada mais foi movido.'}`
     case 'cancelled': return close ? 'O fechamento foi cancelado.' : 'A mudança de lugar foi cancelada.'

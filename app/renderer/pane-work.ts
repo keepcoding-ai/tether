@@ -12,13 +12,15 @@
  * what was typed ("mensagem não enviada"). `movable: false`: it cannot be given back, so moving asks first (an operation
  * in progress, an answer to a page's `prompt()`, an environment variable's value). `mustSave`: it saves by itself (through
  * `settle`), so the person is never asked to discard it: until it is saved the pane neither closes nor moves, whatever
- * `movable` says.
+ * `movable` says. `saves`: the content's `savePending` writes it when the person chooses to save in the question (a text given
+ * back, a dialog with something in it); without a `savePending`, it is dropped.
  */
 export interface PendingItem {
   id: string
   label: string
   movable: boolean
   mustSave?: true
+  saves?: true
 }
 
 /** What is pending, or that there is no way to know (which always asks). */
@@ -30,6 +32,13 @@ export interface PaneWork {
   pending(): Pending
   /** Only for what saves by itself (a note). False: it could not be saved, the pane stays open. */
   settle?(): Promise<boolean>
+  /**
+   * Only at the person's choice ("Salvar e fechar", "Salvar e mover"): writes every item it marked `saves`, as the content's
+   * own save would (the same checks, the same answer). True once all of them are written; false (or an error) keeps the pane
+   * where it is. It bounds its own wait under the core's `SETTLE_MS`. What is not saved here is never `saves`: a message
+   * not sent, an answer not given travels or is discarded.
+   */
+  savePending?(): Promise<boolean>
   /** Synchronous and in memory only (it may hold a File, a Blob, the base). Comes with `restore`, or nothing is movable. */
   capture?(): unknown
   /**
@@ -70,11 +79,12 @@ export function pendingOf(work: PaneWork | undefined): Pending {
     const answer: unknown = work.pending()
     if (!Array.isArray(answer)) return 'unknown'
     const carries = canCarry(work)
+    const saves = typeof work.savePending === 'function'
     const out: PendingItem[] = []
     for (const item of answer as Array<Partial<PendingItem> | null | undefined>) {
       const { id, label, movable, mustSave } = item ?? {}
       if (typeof id !== 'string' || id === '' || typeof label !== 'string') return 'unknown'
-      out.push({ id, label, movable: movable === true && carries, ...(mustSave === true ? { mustSave } : {}) })
+      out.push({ id, label, movable: movable === true && carries, ...(mustSave === true ? { mustSave } : {}), ...(item?.saves === true && saves ? { saves: true as const } : {}) })
     }
     return out
   } catch { return 'unknown' }
@@ -105,6 +115,12 @@ export function captureWork(work: PaneWork | undefined, pending: Pending): { rea
     throw new Error('pane work: capture must be synchronous')
   }
   return { value }
+}
+
+/** Saves at the person's choice; only a plain `true` counts as saved. */
+export async function saveWork(work: PaneWork | undefined): Promise<boolean> {
+  if (typeof work?.savePending !== 'function') return false
+  try { return await work.savePending() === true } catch { return false }
 }
 
 /** Gives a draft back; only a plain `true` counts as given back. */
@@ -171,6 +187,12 @@ export function sumWork(parts: () => readonly WorkPart[]): PaneWork {
       const answers = await Promise.all(parts().map(async ({ work }) => {
         try { return typeof work.settle !== 'function' || await work.settle() === true } catch { return false }
       }))
+      return answers.every(Boolean)
+    },
+    // Only the parts with something to save: one that has nothing is not asked (and has no say).
+    savePending: async () => {
+      const owed = distinct().filter(({ work }) => { const p = pendingOf(work); return p !== 'unknown' && p.some(i => i.saves) })
+      const answers = await Promise.all(owed.map(({ work }) => saveWork(work)))
       return answers.every(Boolean)
     },
     capture: () => {

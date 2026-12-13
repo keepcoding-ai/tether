@@ -340,7 +340,8 @@ export function moveFailedSituation(message: string): DialogSpec {
 
 /**
  * The person closes or moves tabs that would lose something (pane-leave.ts asks). What it communicates: "this, in these
- * tabs, would be lost; cancel keeps everything as it is, so you can save it first". Never what was typed: only the labels
+ * tabs, would be lost; save it, discard it, or cancel and keep everything as it is". Saving is offered only when everything
+ * listed can be saved (`q.save`); otherwise cancelling is the way to save it first. Never what was typed: only the labels
  * the tab gives. Cancel is Esc and the default; the keys typed in transit are dropped.
  */
 export function leaveSituation(q: LeaveQuestion): DialogSpec {
@@ -354,10 +355,20 @@ export function leaveSituation(q: LeaveQuestion): DialogSpec {
     title: q.title,
     message: q.message,
     context: { icon: 'note-pencil', name: one ? (one.title.trim() || 'guia sem título') : `${q.guides.length} guias`, lines },
-    choices: [{
-      id: 'leave', icon: close ? 'trash' : 'arrow-square-out', label: q.confirm, tone: 'destructive',
-      consequence: close ? 'O que está acima se perde. Para salvar antes, cancele.' : 'O que está acima se perde no caminho. Para salvar antes, cancele.',
-    }],
+    choices: [
+      ...(q.save !== undefined
+        ? [{
+            id: 'save', icon: 'floppy-disk', label: q.save, tone: 'safe' as const,
+            consequence: close ? 'Salva o que está acima e fecha. Se não der para salvar, a guia fica aberta.' : 'Salva o que está acima e move. Se não der para salvar, a guia fica onde está.',
+          }]
+        : []),
+      {
+        id: 'leave', icon: close ? 'trash' : 'arrow-square-out', label: q.confirm, tone: 'destructive',
+        consequence: q.save !== undefined
+          ? (close ? 'O que está acima se perde.' : 'O que está acima se perde no caminho.')
+          : (close ? 'O que está acima se perde. Para salvar antes, cancele.' : 'O que está acima se perde no caminho. Para salvar antes, cancele.'),
+      },
+    ],
     cancelLabel: q.cancel,
     guardTyping: true,
   }

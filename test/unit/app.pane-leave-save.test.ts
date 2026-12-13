@@ -3,8 +3,8 @@
 // of panes; the notes are stand-ins that, like the real one, write whatever is still unsaved when they go away.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { PaneLeave, type CloseHook, type LeaveActor, type LeaveNotice, type LeaveQuestion, type LeaveResult, type LeaveView, type MoveUnit } from '../../app/renderer/pane-leave.ts'
-import { sumWork, type PaneWork, type PendingItem } from '../../app/renderer/pane-work.ts'
+import { PaneLeave, type CloseHook, type LeaveActor, type LeaveAnswer, type LeaveNotice, type LeaveQuestion, type LeaveResult, type LeaveView, type MoveUnit } from '../../app/renderer/pane-leave.ts'
+import { pendingOf, sumWork, type PaneWork, type PendingItem } from '../../app/renderer/pane-work.ts'
 
 const ACTORS: readonly LeaveActor[] = ['person', 'agent', 'remote']
 const KINDS = ['close', 'move'] as const
@@ -55,7 +55,7 @@ class World {
   notices: LeaveNotice[] = []
   removed: string[] = []
   hooks: CloseHook[] = []
-  answer: (q: LeaveQuestion) => boolean | Promise<boolean> = () => { throw new Error('asked') }
+  answer: (q: LeaveQuestion) => LeaveAnswer | Promise<LeaveAnswer> = () => { throw new Error('asked') }
   viewing = (id: string): LeaveView | undefined => this.panes.get(id)
   notifying = (n: LeaveNotice): void => { this.notices.push(n) }
   cancelling = (): void => {}
@@ -348,4 +348,128 @@ describe('busy: the message says what is in course, and with which panes', () =>
       assert.equal(r.stop?.message, 'Outro fechamento já está em andamento com: guia sem título.')
     }
   })
+})
+
+/** A content whose draft the person may save from the question (a settings text given back, a shortcut being recorded). */
+class Form implements PaneWork {
+  text = ''
+  rev = 0
+  saved: string[] = []
+  /** What `savePending` answers; 'keep': true, but the draft is still there. */
+  outcome: boolean | 'keep' = true
+  constructor(text = '') { if (text) this.type(text) }
+  type(text: string): void { this.text = text; this.rev++ }
+  pending(): PendingItem[] { return this.text ? [{ id: `form@${this.rev}`, label: 'campo não salvo', movable: false, saves: true }] : [] }
+  async savePending(): Promise<boolean> {
+    if (this.outcome === false) return false
+    if (this.outcome === true) { this.saved.push(this.text); this.text = '' }
+    return true
+  }
+}
+
+const SAVE_LABEL: Record<Kind, string> = { close: 'Salvar e fechar', move: 'Salvar e mover' }
+
+describe('the person may save, discard or cancel', () => {
+  test('`saves` is kept only from a content that has `savePending`', () => {
+    const items = pendingOf(new Form('x'))
+    assert.ok(items !== 'unknown' && items[0]!.saves === true)
+    const bare: PaneWork = { pending: () => [{ id: 'x', label: 'campo', movable: false, saves: true }] }
+    const without = pendingOf(bare)
+    assert.ok(without !== 'unknown' && without[0]!.saves === undefined)
+  })
+
+  for (const kind of KINDS) {
+    test(`everything listed can be saved: "${SAVE_LABEL[kind]}" is offered, saves, then goes (${kind})`, async () => {
+      const w = new World()
+      const a = new Form('x')
+      const b = new Form('y')
+      w.open('a', a)
+      w.open('b', b)
+      w.answer = () => 'save'
+      const r = await w.go(kind, ['a', 'b'])
+      assert.equal(r.ok, true)
+      assert.equal(w.questions.length, 1)
+      assert.equal(w.questions[0]!.save, SAVE_LABEL[kind])
+      assert.deepEqual([a.saved, b.saved], [['x'], ['y']])
+      assert.deepEqual(w.removed, ['a', 'b'])
+    })
+
+    test(`one item that cannot be saved: only cancel and discard; a 'save' answer cancels (${kind})`, async () => {
+      const w = new World()
+      const a = new Form('x')
+      w.open('a', a)
+      w.open('b', new Field('y'))
+      w.answer = () => 'save'
+      const r = await w.go(kind, ['a', 'b'])
+      assert.equal(r.stop?.reason, 'cancelled')
+      assert.equal(w.questions[0]!.save, undefined)
+      assert.deepEqual([a.saved, w.removed], [[], []])
+    })
+
+    for (const outcome of [false, 'keep'] as const) {
+      test(`saving fails (${outcome === false ? 'it says so' : 'the draft is still there'}): every pane stays, the notice says why (${kind})`, async () => {
+        const w = new World()
+        const a = new Form('x')
+        a.outcome = outcome
+        w.open('a', a)
+        w.open('b', new Form('y'))
+        w.answer = () => 'save'
+        const r = await w.go(kind, ['a', 'b'])
+        assert.equal(r.stop?.reason, 'unsaved')
+        assert.equal(r.stop?.step, 'save')
+        assert.deepEqual(r.stop?.at, ['a'])
+        assert.equal(r.stop?.message, kind === 'close' ? 'Não deu para salvar: campo não salvo. A guia continua aberta.' : 'Não deu para salvar: campo não salvo. A guia continua onde estava.')
+        assert.deepEqual([r.kept, w.removed, w.questions.length], [['a', 'b'], [], 1])
+        assert.deepEqual(w.notices.map(n => n.message), [r.stop!.message])
+      })
+    }
+
+    test(`what saves by itself stays out of the question, and saving there does not offer it for discard (${kind})`, async () => {
+      const w = new World()
+      const note = new Note()
+      note.edit()
+      w.notes.push(note)
+      const form = new Form('x')
+      w.open('n', sumWork(() => [{ key: 'note', work: note }, { key: 'form', work: form }]))
+      w.answer = () => 'save'
+      const r = await w.go(kind, ['n'])
+      assert.equal(r.ok, true)
+      assert.deepEqual(w.questions.map(q => [q.save, q.guides.flatMap(g => g.labels)]), [[SAVE_LABEL[kind], ['campo não salvo']]])
+      assert.deepEqual([note.dirty, form.saved], [false, ['x']])
+    })
+
+    test(`a sum offers saving only when every part with something listed can save (${kind})`, async () => {
+      const w = new World()
+      const form = new Form('x')
+      w.open('s', sumWork(() => [{ key: 'form', work: form }, { key: 'channel', work: new Field('y') }]))
+      w.answer = () => false
+      await w.go(kind, ['s'])
+      assert.equal(w.questions[0]!.save, undefined)
+    })
+
+    test(`something new that cannot be saved, while saving: asked again, without the save (${kind})`, async () => {
+      const w = new World()
+      const form = new Form('x')
+      const field = new Field()
+      w.open('a', form)
+      w.open('b', field)
+      const answers: LeaveAnswer[] = ['save', false]
+      w.answer = () => { if (w.questions.length === 1) field.type('z'); return answers.shift()! }
+      const r = await w.go(kind, ['a', 'b'])
+      assert.equal(r.stop?.reason, 'cancelled')
+      assert.deepEqual(w.questions.map(q => q.save), [SAVE_LABEL[kind], undefined])
+      assert.deepEqual([form.saved, w.removed], [['x'], []])
+    })
+  }
+
+  for (const actor of ['agent', 'remote'] as const) {
+    test(`${actor}: never asked, refused with 'unsaved' even when it could be saved`, async () => {
+      const w = new World()
+      const form = new Form('x')
+      w.open('a', form)
+      const r = await w.go('close', ['a'], actor)
+      assert.equal(r.stop?.reason, 'unsaved')
+      assert.deepEqual([w.questions, form.saved, w.removed], [[], [], []])
+    })
+  }
 })

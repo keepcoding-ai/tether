@@ -3,7 +3,7 @@
 // (support/settings-dom.ts), with the clock in the test's hands. Read as the core reads it (app/renderer/pane-work.ts).
 import { afterEach, before, beforeEach, describe, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { PaneLeave, SETTLE_MS as CORE_LIMIT, type LeaveActor, type LeaveNotice, type LeaveQuestion, type LeaveResult, type LeaveView } from '../../app/renderer/pane-leave.ts'
+import { PaneLeave, SETTLE_MS as CORE_LIMIT, type LeaveActor, type LeaveAnswer, type LeaveNotice, type LeaveQuestion, type LeaveResult, type LeaveView } from '../../app/renderer/pane-leave.ts'
 import { captureWork, readPending, restoreWork, workOf, type PendingItem } from '../../app/renderer/pane-work.ts'
 import {
   control, entry, error, FLAG, hasRow, loadSettings, MODE, NAME, page, reset, settle, SettingsHouse, SIZE, sizeSchema, text, type,
@@ -617,7 +617,7 @@ class Leaving {
   open = true
   questions: LeaveQuestion[] = []
   notices: LeaveNotice[] = []
-  confirm = false
+  confirm: LeaveAnswer = false
   readonly leave = new PaneLeave({
     view: (): LeaveView | undefined => (this.open ? { id: 'p', title: 'Configurações', instance: this.screen, work: house.type.work } : undefined),
     isPinned: () => false,
@@ -651,6 +651,46 @@ class Leaving {
 }
 
 describe('settings work: closing and moving for real', () => {
+  /** A page with a text given back (not saved by itself: she did not type it here). */
+  const givenBack = async (key: string, value: string): Promise<Leaving> => {
+    const draft = await draftOf(key, value)
+    const l = new Leaving(await house.open())
+    assert.equal(restore(l.screen, draft), true)
+    return l
+  }
+
+  test('a text given back: "Salvar e fechar" writes it as Enter would, then closes', async () => {
+    const l = await givenBack(NAME, 'A')
+    l.confirm = 'save'
+    const closing = l.close()
+    await settle()
+    assert.deepEqual(l.questions.map(q => q.save), ['Salvar e fechar'])
+    assert.equal(l.open, true, 'nothing goes before the answer')
+    await house.calls[0]!.ok()
+    assert.equal((await closing).ok, true)
+    assert.deepEqual([l.open, house.sent, l.notices], [false, [`${NAME}=A`], []])
+  })
+
+  test('a text given back, refused when saved: the page stays with the text and its error, and is told', async () => {
+    const l = await givenBack(NAME, 'A')
+    l.confirm = 'save'
+    const closing = l.close()
+    await settle()
+    await house.calls[0]!.refuse()
+    const result = await closing
+    assert.deepEqual([result.stop?.reason, result.stop?.step], ['unsaved', 'save'])
+    assert.deepEqual([l.open, text(l.screen, NAME), error(l.screen, NAME)], [true, 'A', 'Recusado.'])
+    assert.deepEqual(l.notices.map(n => n.message), ['Não deu para salvar: não salvo: Nome. A guia continua aberta.'])
+  })
+
+  test('an invalid text cannot be saved: only cancel and discard', async () => {
+    const l = await givenBack(NAME, 'A')
+    type(l.screen, SIZE, '999')
+    assert.equal((await l.close()).stop?.reason, 'cancelled')
+    assert.equal(l.questions[0]!.save, undefined)
+    assert.deepEqual(house.sent, [])
+  })
+
   test('a valid text that waits: saved once, closed with no question', async () => {
     const l = new Leaving(await house.open())
     type(l.screen, SIZE, '20')
