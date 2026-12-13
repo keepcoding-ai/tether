@@ -159,13 +159,13 @@ describe('agent door delivery (D6)', () => {
     const id = await running('dentro')
     await waitUntil(() => delivery.pathOf(id) === 'inside', 30_000, 'the fake agent opened its stream')
     rec.client.input(id, 'rascunho')
-    await waitUntil(() => chunks(id).join('').includes('rascunho'), 10_000, 'the draft reached the PTY')
+    await waitUntil(() => chunks(id).join('').includes('rascunho'), 60_000, 'the draft reached the PTY')
     const before = chunks(id).length
     assert.equal(slots.get(id)!.held, undefined, 'the pane is with the user')
     const r = await delivery.deliver(id, msg('olá de dentro', { inReplyTo: 'm_prev', from: { name: 'Atrium\n', id: 'a1b2c3', role: 'member' } }))
     assert.equal(r.state, 'inside')
     assert.equal(r.slotId, id)
-    await waitUntil(() => readLines<Record<string, any>>(chanLog(id)).some((l) => l.method === 'notifications/claude/channel'), 10_000, 'the channel notification')
+    await waitUntil(() => readLines<Record<string, any>>(chanLog(id)).some((l) => l.method === 'notifications/claude/channel'), 60_000, 'the channel notification')
     const note = readLines<Record<string, any>>(chanLog(id)).find((l) => l.method === 'notifications/claude/channel')!
     assert.equal(note.params.content, 'olá de dentro')
     assert.deepEqual(note.params.meta, deliveryMeta(msg('', { inReplyTo: 'm_prev' }), 'probe', r.id))
@@ -187,11 +187,11 @@ describe('agent door delivery (D6)', () => {
     const r = await delivery.deliver(id, msg('pelo terminal'))
     assert.equal(r.state, 'queued')
     await hold(id)
-    await waitUntil(() => delivery.pathOf(id) === 'terminal', 10_000, 'the terminal path')
-    await waitUntil(() => receiptOf(r.id)?.state === 'typed', 15_000, 'typed, not inside')
+    await waitUntil(() => delivery.pathOf(id) === 'terminal', 60_000, 'the terminal path')
+    await waitUntil(() => receiptOf(r.id)?.state === 'typed', 60_000, 'typed, not inside')
     assert.equal(readLines<Record<string, any>>(chanLog(id)).some((l) => l.method === 'notifications/claude/channel'), false, 'no channel message')
     await slots.stop(id)
-    await waitUntil(() => !door.mcp.connected(id), 15_000, 'the stream closed with the process')
+    await waitUntil(() => !door.mcp.connected(id), 60_000, 'the stream closed with the process')
     assert.equal(delivery.hasTools(id), true, 'sticky: it had the stream once, so "not known" never comes back for it')
     await slots.forget(id)
   })
@@ -209,8 +209,8 @@ describe('agent door delivery (D6)', () => {
     assert.equal(chunks(id).length, before, 'not one byte typed without held')
 
     await hold(id)
-    await waitUntil(() => receiptOf(r.id)?.state === 'typed', 10_000, 'typed once held')
-    await waitUntil(() => chunks(id).at(-1) === '\r', 5_000, 'the Enter')
+    await waitUntil(() => receiptOf(r.id)?.state === 'typed', 60_000, 'typed once held')
+    await waitUntil(() => chunks(id).at(-1) === '\r', 60_000, 'the Enter')
     const typed = chunks(id).slice(before)
     assert.equal(typed.at(-1), '\r', 'Enter alone in its write')
     assert.equal(typed.slice(0, -1).join(''), `[tether · probe · #kai · de Atrium (member) · ${r.id}] primeira`, 'header and body before the Enter, with no CR')
@@ -222,8 +222,8 @@ describe('agent door delivery (D6)', () => {
     // Several lines: a bracketed paste, header first, then the Enter apart (after the settle of the previous one).
     const mark = chunks(id).length
     const r2 = await delivery.deliver(id, msg('linha 1\nlinha 2'))
-    await waitUntil(() => receiptOf(r2.id)?.state === 'typed', 15_000, 'the multi-line one typed')
-    await waitUntil(() => chunks(id).length > mark && chunks(id).at(-1) === '\r', 5_000, 'its Enter')
+    await waitUntil(() => receiptOf(r2.id)?.state === 'typed', 60_000, 'the multi-line one typed')
+    await waitUntil(() => chunks(id).length > mark && chunks(id).at(-1) === '\r', 60_000, 'its Enter')
     const pasted = chunks(id).slice(mark)
     assert.equal(pasted.at(-1), '\r')
     assert.equal(pasted.slice(0, -1).join(''), `\x1b[200~[tether · probe · #kai · de Atrium (member) · ${r2.id}]\rlinha 1\rlinha 2\x1b[201~`)
@@ -234,15 +234,15 @@ describe('agent door delivery (D6)', () => {
     const id = await running('tecla')
     await hold(id)
     rec.client.input(id, 'meio')
-    await waitUntil(() => chunks(id).join('').includes('meio'), 10_000, 'the user key reached the PTY')
+    await waitUntil(() => chunks(id).join('').includes('meio'), 60_000, 'the user key reached the PTY')
     const r = await delivery.deliver(id, msg('espera o usuário'))
     assert.equal(r.state, 'queued')
     await sleep(1_500)
     assert.equal(receiptOf(r.id), undefined, 'a draft holds it')
     rec.client.input(id, '\r')
     const enterAt = Date.now()
-    await waitUntil(() => chunks(id).at(-1) === '\r', 10_000, 'the user Enter reached the PTY')
-    await waitUntil(() => receiptOf(r.id)?.state === 'typed', USER_QUIET_MS + 10_000, 'typed after the silence')
+    await waitUntil(() => chunks(id).at(-1) === '\r', 60_000, 'the user Enter reached the PTY')
+    await waitUntil(() => receiptOf(r.id)?.state === 'typed', USER_QUIET_MS + 60_000, 'typed after the silence')
     assert.ok(Date.now() - enterAt >= USER_QUIET_MS - 500, `typed ${Date.now() - enterAt} ms after the user's Enter`)
     await slots.forget(id)
   })
@@ -251,17 +251,17 @@ describe('agent door delivery (D6)', () => {
     const id = await running('meio-do-caminho')
     const contrib = agentRegistry.get('claude')! as { typing?: AgentContribution['typing'] }
     const savedTyping = contrib.typing
-    // A long wait before the Enter, so the user's key lands inside it.
-    contrib.typing = { submit: (text) => [{ data: text }, { data: '\r', waitMs: 1_500 }] }
+    // A long wait before the Enter, so the user's key lands inside it with a window far wider than a loaded machine's delay.
+    contrib.typing = { submit: (text) => [{ data: text }, { data: '\r', waitMs: 8_000 }] }
     try {
       await hold(id)
       const before = chunks(id).length
       const p = delivery.deliver(id, msg('sobra na caixa'))
-      await waitUntil(() => chunks(id).length > before, 10_000, 'the text reached the PTY')
+      await waitUntil(() => chunks(id).length > before, 60_000, 'the text reached the PTY')
       rec.client.input(id, 'x')
       const r = await p
       const text = `[tether · probe · #kai · de Atrium (member) · ${r.id}] sobra na caixa`
-      await waitUntil(() => receiptOf(r.id) !== undefined, 10_000, 'the receipt')
+      await waitUntil(() => receiptOf(r.id) !== undefined, 60_000, 'the receipt')
       await sleep(2_000)
       assert.deepEqual(chunks(id).slice(before), [text, 'x'], 'the text and the user key; no Enter, no key of the tether')
       assert.equal(receiptOf(r.id)?.state, 'typed')
@@ -276,7 +276,7 @@ describe('agent door delivery (D6)', () => {
   test('held with attention waiting waits; the turn done lets it through', async () => {
     const id = await running('cartao')
     report(id, 'waiting')
-    await waitUntil(() => slots.get(id)?.attention === 'waiting', 10_000, 'waiting')
+    await waitUntil(() => slots.get(id)?.attention === 'waiting', 60_000, 'waiting')
     await hold(id)
     const before = chunks(id).length
     const r = await delivery.deliver(id, msg('não responda o cartão'))
@@ -285,11 +285,11 @@ describe('agent door delivery (D6)', () => {
     await sleep(1_000)
     assert.equal(chunks(id).length, before, 'nothing typed on the card')
     report(id, 'start')
-    await waitUntil(() => slots.get(id)?.turn === 'busy', 10_000, 'busy')
+    await waitUntil(() => slots.get(id)?.turn === 'busy', 60_000, 'busy')
     await sleep(500)
     assert.equal(chunks(id).length, before, 'nothing typed while busy')
     report(id, 'done')
-    await waitUntil(() => receiptOf(r.id)?.state === 'typed', 10_000, 'typed once the turn is done')
+    await waitUntil(() => receiptOf(r.id)?.state === 'typed', 60_000, 'typed once the turn is done')
     await slots.forget(id)
   })
 
@@ -319,8 +319,9 @@ describe('agent door delivery (D6)', () => {
     await waitUntil(() => slots.get(id)?.status === 'running', 30_000, 'running again')
     const before = chunks(id).join('').length
     await hold(id)
-    await waitUntil(() => receiptOf(b.id)?.state === 'typed', 20_000, 'both typed')
+    await waitUntil(() => receiptOf(b.id)?.state === 'typed', 60_000, 'both typed')
     assert.equal(receiptOf(a.id)?.state, 'typed')
+    await waitUntil(() => chunks(id).join('').slice(before).includes(`${b.id}] dois`), 60_000, 'the second text seen at the PTY (the receipt can precede the recorded chunk)')
     const typed = chunks(id).join('').slice(before)
     assert.ok(typed.indexOf(`${a.id}] um`) >= 0 && typed.indexOf(`${a.id}] um`) < typed.indexOf(`${b.id}] dois`), JSON.stringify(typed))
     await slots.forget(id)

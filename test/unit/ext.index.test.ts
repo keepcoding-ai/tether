@@ -14,6 +14,8 @@ import type { ProductExtensions } from '../../app/shared/ext-product.ts'
 import { resolveExtensions, type ExtensionChoices } from '../../app/shared/ext-state.ts'
 import { DisposableStore, toDisposable } from '../../app/shared/vscode-lifecycle.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
+import * as pollRules from '../../extensions/channels/rules.ts'
+import * as remoteProjection from '../../src/remote/projection.ts'
 import { HOSTS, type ExtensionEntry, type Host } from '../../extensions/types.ts'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -186,5 +188,11 @@ describe('extension activation', () => {
     } finally { console.error = orig }
     store.dispose()
     assert.deepEqual(log.sort(), ['deactivate dep', 'off api:ok'])
+  })
+})
+
+describe('poll limits copied into src/remote', () => {
+  test('projection.ts keeps the same poll caps as channels/rules.ts', () => {
+    for (const k of ['POLL_QUESTION_MAX', 'POLL_OPTION_MAX', 'POLL_REASON_MAX'] as const) assert.equal(remoteProjection[k], pollRules[k], k)
   })
 })

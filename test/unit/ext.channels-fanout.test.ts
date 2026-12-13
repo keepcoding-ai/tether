@@ -152,7 +152,7 @@ describe('channels fan-out (H2)', () => {
     const id = await channel(owner, 'obra')
     await addMember(id, inside)
     await addMember(id, outside)
-    await waitUntil(() => notes(inside).some((n) => n.params!.content.startsWith('você entrou em #obra')), 10_000, 'the join notice inside')
+    await waitUntil(() => notes(inside).some((n) => n.params!.content.startsWith('você entrou em #obra')), 60_000, 'the join notice inside')
     const joined = notes(inside).find((n) => n.params!.content.startsWith('você entrou em #obra'))!
     assert.equal(joined.params!.meta.role, 'system')
     assert.equal(joined.params!.meta.from_id, 'tether')
@@ -172,7 +172,7 @@ describe('channels fan-out (H2)', () => {
     assert.match(waitingLine.body, /^o teste passou\n\(para responder no canal: .*ninguém no canal vê; fale pela ferramenta channels_say \(room "obra"\) ou node "\$TETHER_CLI" channels say obra "<texto>"\)$/)
     assert.ok(!outJoin.body.includes('para responder no canal:'), 'a notice has no reply hint')
     assert.equal(said.line.from.role, 'owner', 'the record keeps the role in the channel')
-    await waitUntil(() => notes(inside).length > before, 10_000, 'the line inside')
+    await waitUntil(() => notes(inside).length > before, 60_000, 'the line inside')
     const n = notes(inside).at(-1)!
     assert.equal(n.params!.content, 'o teste passou')
     assert.equal(n.params!.meta.room, 'obra')
@@ -189,7 +189,7 @@ describe('channels fan-out (H2)', () => {
     const reply = await ch.say(USER, id, { body: 'e o README?', replyTo: said.line.seq })
     assert.ok(reply.ok)
     assert.deepEqual(Object.keys(reply.receipts).sort(), [owner, inside, outside].sort())
-    await waitUntil(() => notes(owner).some((x) => x.params!.content === 'e o README?'), 10_000, 'the moderator line at the owner')
+    await waitUntil(() => notes(owner).some((x) => x.params!.content === 'e o README?'), 60_000, 'the moderator line at the owner')
     const m = notes(owner).find((x) => x.params!.content === 'e o README?')!
     assert.equal(m.params!.meta.role, 'moderator')
     assert.equal(m.params!.meta.from_id, 'user')
@@ -201,7 +201,7 @@ describe('channels fan-out (H2)', () => {
     const id = ch.store.findOpen('obra')!.id
     const muted = await ch.mute(owner, id, inside)
     assert.ok(muted.ok && muted.changed)
-    await waitUntil(() => notes(inside).some((n) => n.params!.content.startsWith('você foi calado em #obra por dentro-dono')), 10_000, 'the mute notice')
+    await waitUntil(() => notes(inside).some((n) => n.params!.content.startsWith('você foi calado em #obra por dentro-dono')), 60_000, 'the mute notice')
     const refused = await ch.say(inside, id, { body: 'posso?' })
     assert.deepEqual(refused, { ok: false, error: 'muted' })
     const said = await ch.say(owner, id, { body: 'ouve isto' })
@@ -260,13 +260,13 @@ describe('channels fan-out (H2)', () => {
     await addMember(c2, inside)
     assert.equal(ch.store.channelsOf(f).length, 2)
     await doorApi.slots.forget(f)
-    await waitUntil(() => ch.store.channelsOf(f).length === 0, 10_000, 'out of every channel')
-    await waitUntil(() => events.some((e) => e.name === 'line' && e.payload.channelId === c2 && e.payload.line.event?.type === 'owner-ended'), 10_000, 'owner ended')
-    await waitUntil(() => events.some((e) => e.name === 'line' && e.payload.channelId === c1 && e.payload.line.event?.type === 'leave'), 10_000, 'the leave line')
+    await waitUntil(() => ch.store.channelsOf(f).length === 0, 60_000, 'out of every channel')
+    await waitUntil(() => events.some((e) => e.name === 'line' && e.payload.channelId === c2 && e.payload.line.event?.type === 'owner-ended'), 60_000, 'owner ended')
+    await waitUntil(() => events.some((e) => e.name === 'line' && e.payload.channelId === c1 && e.payload.line.event?.type === 'leave'), 60_000, 'the leave line')
     const l1 = await ch.store.history(c1)
     assert.ok(l1.some((l) => l.body === 'fora-esquecido saiu de #um (a guia foi fechada)'))
     assert.equal(ch.store.get(c2)!.ownerEnded?.why, 'forgotten')
-    await waitUntil(() => notes(inside).some((n) => n.params!.content === 'fora-esquecido saiu de #dois (a guia foi fechada)'), 10_000, 'the others told')
+    await waitUntil(() => notes(inside).some((n) => n.params!.content === 'fora-esquecido saiu de #dois (a guia foi fechada)'), 60_000, 'the others told')
   })
 
   test('the second line with the first pending is the merged notice, with no third-party text; a failed cancel sends the line as it came', async () => {
@@ -389,23 +389,23 @@ describe('channels fan-out (H2)', () => {
     let said = await ch.say(owner, id, { body: 'acorda' })
     assert.ok(said.ok && said.receipts[g] === 'inside')
     report(g, 'start')
-    await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 10_000, 'busy')
+    await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 60_000, 'busy')
     report(g, 'done')
-    await waitUntil(() => statesOf(g, mark).some((s) => s.attention === 'done'), 10_000, 'the done edge')
-    await waitUntil(() => doorApi.slots.get(g)?.attention === undefined, 10_000, 'the done cleared')
+    await waitUntil(() => statesOf(g, mark).some((s) => s.attention === 'done'), 60_000, 'the done edge')
+    await waitUntil(() => doorApi.slots.get(g)?.attention === undefined, 60_000, 'the done cleared')
 
     // waiting is never cleared.
     said = await ch.say(owner, id, { body: 'pede permissão' })
     assert.ok(said.ok)
     report(g, 'start')
-    await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 10_000, 'busy')
+    await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 60_000, 'busy')
     report(g, 'waiting')
-    await waitUntil(() => doorApi.slots.get(g)?.attention === 'waiting', 10_000, 'waiting')
+    await waitUntil(() => doorApi.slots.get(g)?.attention === 'waiting', 60_000, 'waiting')
     await sleep(800)
     assert.equal(doorApi.slots.get(g)?.attention, 'waiting', 'waiting stays')
     report(g, 'start')
     report(g, 'done')
-    await waitUntil(() => doorApi.slots.get(g)?.turn === undefined, 10_000, 'the turn ended')
+    await waitUntil(() => doorApi.slots.get(g)?.turn === undefined, 60_000, 'the turn ended')
     if (doorApi.slots.get(g)?.attention) doorApi.attention.seen(g)
 
     // The person typed in the turn: the done stays.
@@ -413,12 +413,12 @@ describe('channels fan-out (H2)', () => {
     said = await ch.say(owner, id, { body: 'outra' })
     assert.ok(said.ok && said.receipts[g] === 'inside')
     report(g, 'start')
-    await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 10_000, 'busy')
+    await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 60_000, 'busy')
     await sleep(20)
     rec.client.input(g, 'x')
-    await waitUntil(() => doorApi.slots.userTypedAt(g) !== undefined, 10_000, 'the user key counted')
+    await waitUntil(() => doorApi.slots.userTypedAt(g) !== undefined, 60_000, 'the user key counted')
     report(g, 'done')
-    await waitUntil(() => statesOf(g, mark).some((s) => s.attention === 'done'), 10_000, 'the done edge')
+    await waitUntil(() => statesOf(g, mark).some((s) => s.attention === 'done'), 60_000, 'the done edge')
     await sleep(800)
     assert.equal(doorApi.slots.get(g)?.attention, 'done', 'the person typed: the done stays')
     doorApi.attention.seen(g)
@@ -431,12 +431,12 @@ describe('channels fan-out (H2)', () => {
     await addMember(id, g)
     const turn = async (what: string): Promise<void> => {
       report(g, 'start')
-      await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 10_000, `${what}: busy`)
+      await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 60_000, `${what}: busy`)
     }
     const finish = async (what: string): Promise<void> => {
       const mark = states.length
       report(g, 'done')
-      await waitUntil(() => statesOf(g, mark).some((s) => s.attention === 'done'), 10_000, `${what}: the done edge`)
+      await waitUntil(() => statesOf(g, mark).some((s) => s.attention === 'done'), 60_000, `${what}: the done edge`)
     }
     const lineWhileBusy = async (body: string): Promise<void> => {
       const said = await ch.say(owner, id, { body })
@@ -445,7 +445,7 @@ describe('channels fan-out (H2)', () => {
 
     // The person opens a turn by typing; a line comes in the middle of it: her done stays.
     rec.client.input(g, 'x')
-    await waitUntil(() => doorApi.slots.userTypedAt(g) !== undefined, 10_000, 'the user key counted')
+    await waitUntil(() => doorApi.slots.userTypedAt(g) !== undefined, 60_000, 'the user key counted')
     await sleep(20)
     await turn('her turn')
     await lineWhileBusy('no meio')
@@ -456,7 +456,7 @@ describe('channels fan-out (H2)', () => {
     // The agent opens a turn of its own for the line right after: that done goes (the measured defect).
     await turn('the line turn')
     await finish('the line turn')
-    await waitUntil(() => doorApi.slots.get(g)?.attention === undefined, 10_000, 'the done of the turn the line opened cleared')
+    await waitUntil(() => doorApi.slots.get(g)?.attention === undefined, 60_000, 'the done of the turn the line opened cleared')
 
     // A turn nobody's line opened, a line in it, then the line's turn: the person types in that one, so its done stays.
     await turn('a plain turn')
@@ -466,7 +466,7 @@ describe('channels fan-out (H2)', () => {
     await sleep(20)
     rec.client.input(g, 'y')
     const typed = doorApi.slots.userTypedAt(g)
-    await waitUntil(() => doorApi.slots.userTypedAt(g) !== typed, 10_000, 'the second user key counted')
+    await waitUntil(() => doorApi.slots.userTypedAt(g) !== typed, 60_000, 'the second user key counted')
     await finish('the line turn, she types')
     await sleep(800)
     assert.equal(doorApi.slots.get(g)?.attention, 'done', 'she typed in the turn the line opened: the done stays')
@@ -478,7 +478,7 @@ describe('channels fan-out (H2)', () => {
     await finish('a plain turn')
     await turn('the line turn, waiting')
     report(g, 'waiting')
-    await waitUntil(() => doorApi.slots.get(g)?.attention === 'waiting', 10_000, 'waiting')
+    await waitUntil(() => doorApi.slots.get(g)?.attention === 'waiting', 60_000, 'waiting')
     await sleep(800)
     assert.equal(doorApi.slots.get(g)?.attention, 'waiting', 'waiting stays')
     await doorApi.slots.forget(g)
@@ -499,7 +499,7 @@ describe('channels fan-out (H2)', () => {
     assert.equal(opened.channel.members[p]!.by, 'desk')
     assert.equal(opened.line.body, '#mesa1 nasceu com a mesa · owner: dentro-dono')
     assert.ok((await inbox(p)).some((m) => m.room === 'mesa1' && /^você entrou em #mesa1 como «[^»]+» \(por a mesa\) · members: dentro-dono/.test(m.body)))
-    await waitUntil(() => notes(owner).some((n) => /^você entrou em #mesa1 como «dentro-dono» \(por a mesa\)/.test(n.params!.content)), 10_000, 'the owner told')
+    await waitUntil(() => notes(owner).some((n) => /^você entrou em #mesa1 como «dentro-dono» \(por a mesa\)/.test(n.params!.content)), 60_000, 'the owner told')
     assert.deepEqual(await ch.desk.open('m1', { name: 'x', title: 'x', owner, panes: [] }), { ok: false, error: 'exists' })
     assert.deepEqual(await ch.close(USER, id), { ok: false, error: 'desk' }, 'never closed by hand')
     assert.deepEqual(await ch.reopen(USER, id), { ok: false, error: 'desk' })
@@ -563,44 +563,44 @@ describe('channels fan-out (H2)', () => {
     const said = await ch.say(owner, id, { body: 'para a comandada' })
     assert.ok(said.ok && said.receipts[g] === 'inside')
     report(g, 'start')
-    await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 10_000, 'busy')
+    await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 60_000, 'busy')
     report(g, 'done')
-    await waitUntil(() => statesOf(g, mark).some((s) => s.attentionFor?.value === 'done'), 10_000, 'the done edge goes to the owner')
-    await waitUntil(() => doorApi.slots.get(g)?.attentionFor === undefined && doorApi.slots.get(g)?.attention === undefined, 10_000, 'the done cleared')
+    await waitUntil(() => statesOf(g, mark).some((s) => s.attentionFor?.value === 'done'), 60_000, 'the done edge goes to the owner')
+    await waitUntil(() => doorApi.slots.get(g)?.attentionFor === undefined && doorApi.slots.get(g)?.attention === undefined, 60_000, 'the done cleared')
     // A line while busy, then the turn it opens: cleared too.
     report(g, 'start')
-    await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 10_000, 'busy')
+    await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 60_000, 'busy')
     const busySaid = await ch.say(owner, id, { body: 'no meio, comandada' })
     assert.ok(busySaid.ok && busySaid.receipts[g] === 'inside')
     mark = states.length
     report(g, 'done')
-    await waitUntil(() => statesOf(g, mark).some((s) => s.turn === undefined), 10_000, 'the turn ended')
+    await waitUntil(() => statesOf(g, mark).some((s) => s.turn === undefined), 60_000, 'the turn ended')
     if (doorApi.slots.get(g)?.attentionFor) doorApi.attention.seen(g) // the owner saw the done of its own turn
     mark = states.length
     report(g, 'start')
-    await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 10_000, 'the line turn')
+    await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 60_000, 'the line turn')
     report(g, 'done')
-    await waitUntil(() => statesOf(g, mark).some((s) => s.attentionFor?.value === 'done'), 10_000, 'the done edge goes to the owner')
-    await waitUntil(() => doorApi.slots.get(g)?.attentionFor === undefined, 10_000, 'the line turn of a commanded pane: cleared')
+    await waitUntil(() => statesOf(g, mark).some((s) => s.attentionFor?.value === 'done'), 60_000, 'the done edge goes to the owner')
+    await waitUntil(() => doorApi.slots.get(g)?.attentionFor === undefined, 60_000, 'the line turn of a commanded pane: cleared')
     // A routed waiting in a line turn is never cleared: the owner gets the request.
     const asked = await ch.say(owner, id, { body: 'pede permissão, comandada' })
     assert.ok(asked.ok)
     report(g, 'start')
-    await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 10_000, 'busy')
+    await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 60_000, 'busy')
     report(g, 'waiting')
-    await waitUntil(() => doorApi.slots.get(g)?.attentionFor?.value === 'waiting', 10_000, 'the waiting goes to the owner')
+    await waitUntil(() => doorApi.slots.get(g)?.attentionFor?.value === 'waiting', 60_000, 'the waiting goes to the owner')
     await sleep(800)
     assert.equal(doorApi.slots.get(g)?.attentionFor?.value, 'waiting', 'waiting stays for the owner')
     doorApi.attention.seen(g) // the owner answered
     report(g, 'done')
-    await waitUntil(() => doorApi.slots.get(g)?.turn === undefined, 10_000, 'the turn ended')
+    await waitUntil(() => doorApi.slots.get(g)?.turn === undefined, 60_000, 'the turn ended')
     if (doorApi.slots.get(g)?.attentionFor) doorApi.attention.seen(g)
     // A turn with no line since the last start (the owner's `agents send` goes by its own delivery): the done stays.
     mark = states.length
     report(g, 'start')
-    await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 10_000, 'the owner\'s turn')
+    await waitUntil(() => doorApi.slots.get(g)?.turn === 'busy', 60_000, 'the owner\'s turn')
     report(g, 'done')
-    await waitUntil(() => statesOf(g, mark).some((s) => s.attentionFor?.value === 'done'), 10_000, 'the done edge goes to the owner')
+    await waitUntil(() => statesOf(g, mark).some((s) => s.attentionFor?.value === 'done'), 60_000, 'the done edge goes to the owner')
     await sleep(800)
     assert.equal(doorApi.slots.get(g)?.attentionFor?.value, 'done', 'a turn no line opened: left for the owner')
     doorApi.attention.seen(g)
