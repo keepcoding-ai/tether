@@ -7,6 +7,7 @@ import type { ArgsOf, Summary } from '../schema.ts'
 import type { ActResult, IssueListPage, ListArgs } from './client.ts'
 import { issueParams, issuePaneId, paneTitle } from './pane-rules.ts'
 import { pauseView, STAGE_NAME, waitingPause } from './view-rules.ts'
+import { sharedDetail, type SharedInfo } from './wf-rules.ts'
 import { ISSUE_COMPONENT, ISSUE_TAB } from '../manifest.ts'
 
 /** The most issues the `+` lists. */
@@ -33,6 +34,19 @@ export interface ChooserHost {
   pickIssue(title: string, rows: readonly { id: string; label: string; detail: string }[]): Promise<string | undefined>
   /** The clock of the pause's age. */
   now(): number
+  /** The shared workflows, read only now (after the title): absent where the screen does not offer them. */
+  workflows?(): Promise<readonly SharedInfo[]>
+  /** The app's picker over `workflowRows`: the value of the row picked (NO_WORKFLOW or a name), undefined on Esc. */
+  pickWorkflow?(rows: readonly WorkflowRow[]): Promise<string | undefined>
+}
+
+export const NO_WORKFLOW = ''
+export interface WorkflowRow { value: string; label: string; detail?: string }
+
+/** The second pick of a creation: "Nenhum" first, then each shared workflow by name with its rule count; no workflows, no rows (no pick). */
+export function workflowRows(shared: readonly SharedInfo[]): WorkflowRow[] {
+  if (shared.length === 0) return []
+  return [{ value: NO_WORKFLOW, label: 'Nenhum' }, ...shared.map((w) => ({ value: w.name, label: w.name, detail: sharedDetail(w) }))]
 }
 
 /** The words the person types, as one trimmed line (the daemon folds the rest). */
@@ -143,7 +157,10 @@ export function issueChooser(host: ChooserHost, titleOf: (issue: string) => stri
   const make = async (title: string, place: ChooserPlace): Promise<ChoiceResolution> => {
     const owner = neighbourAgent(place.reference, place.reference ? host.groupOf(place.reference) : [], (id) => host.agentOf(id))
     try {
-      const r = await host.create({ title, ...(owner ? { owner } : {}) })
+      // Asked now, after the title, and only when the screen offers it; Esc or "Nenhum" still creates the issue.
+      const wfRows = host.workflows && host.pickWorkflow ? workflowRows(await host.workflows()) : []
+      const workflow = wfRows.length === 0 ? NO_WORKFLOW : (await host.pickWorkflow!(wfRows)) ?? NO_WORKFLOW
+      const r = await host.create({ title, ...(owner ? { owner } : {}), ...(workflow === NO_WORKFLOW ? {} : { workflow }) })
       return { options: paneOptionsOf(r.summary.id, r.summary.title) } as ChoiceResolution
     } catch (e) {
       return { error: refusalWords(e) }

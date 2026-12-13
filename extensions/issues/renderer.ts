@@ -216,6 +216,11 @@ export function activate(ui: TetherUi): Disposable[] {
       title: 'Nova issue', placeholder: 'Título da issue', emptyText: 'Digite o título da issue.', items: [],
       create: (q) => { const t = q.trim(); return t === '' ? undefined : { value: t, label: `Criar issue: "${t}"`, icon: 'flag' } },
     }),
+    workflows: () => client.workflowList(),
+    pickWorkflow: (rows) => host.pick<string>({
+      title: 'Workflow, se quiser', placeholder: 'Escolha um workflow', emptyText: 'Nenhum workflow.',
+      items: rows.map((r) => ({ value: r.value, label: r.label, ...(r.detail ? { detail: r.detail } : {}), icon: 'flag' })),
+    }),
     reveal: (issue) => { const id = issuePaneId(issue); if (!ui.panes.find(id)) return false; ui.panes.reveal(id); return true },
     pickIssue: (title, rows) => host.pick<string>({ title, placeholder: 'Escolha uma issue', emptyText: 'Nenhuma issue aqui.', items: rows.map((r) => ({ value: r.id, label: r.label, detail: r.detail, icon: 'flag' })) }),
     now: () => Date.now(),
