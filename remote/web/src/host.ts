@@ -685,6 +685,8 @@ export function remoteRegencyHost(house: RemoteHouse, parts: RemoteRegencyParts)
   const manage = parts.manage
   return {
     readOnly: manage === undefined,
+    // On a phone the list of channels and the conversation take the whole screen in turns, with a way back.
+    phoneTurns: true,
     view,
     quickView: target => parts.quick.open(target),
     toggleQuick: target => parts.quick.toggle(target),

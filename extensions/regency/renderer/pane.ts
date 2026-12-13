@@ -78,6 +78,12 @@ export interface RegencyHost {
    */
   readonly readOnly?: boolean
   /**
+   * The phone takes the channels' list and the conversation in turns, each on the whole screen (the remote on a phone): the
+   * list first; a channel chosen opens its conversation, whose head goes back to the list. Absent: the list sits over the
+   * conversation and folds into one line (the app's narrow pane). The element carries `data-convs="list|conv"` on the phone.
+   */
+  readonly phoneTurns?: boolean
+  /**
    * The width the tier is read from, when it is not the pane's own: a host that frames the pane (a margin, a border) gives
    * the width of what it frames, so the ruler's breaks stay the screen's. Absent: the pane's width.
    */
@@ -374,6 +380,7 @@ export class RegencyPane implements PaneWork {
     this.element.setAttribute('aria-label', 'Regência')
     this.element.dataset.tier = 'desktop'
     if (host.readOnly) this.element.dataset.readonly = ''
+    if (host.phoneTurns) this.element.dataset.phoneTurns = ''
     this.sysView = new SystemView(host.system, {
       back: () => this.closeSystem(true),
       select: section => this.setSystemSection(section),
@@ -902,6 +909,10 @@ export class RegencyPane implements PaneWork {
       if (tab !== this.state.narrowTab) this.setTab(tab)
     }
     this.paintTools(counts)
+    if (this.host.phoneTurns) {
+      const convs = ctx.convsOpen === false ? 'conv' : 'list'
+      if (this.element.dataset.convs !== convs) this.element.dataset.convs = convs
+    }
     const view = this.state.view
     // The minute is in the signature while "Fechadas" shows lines: their "há 5 min" ages.
     const minute = model.closed.rows.length > 0 ? Math.floor(Date.now() / 60_000) : 0
@@ -1641,7 +1652,7 @@ export class RegencyPane implements PaneWork {
       groupClosed: id => channelGroupFolds.isClosed(id),
       ...(this.tier !== 'mobile' ? { waitingFolded: this.state.waitingFolded === true } : {}),
       loading: this.host.loading(),
-      ...(this.tier === 'mobile' ? { convsOpen: this.convsOpen || !this.state.channelId } : {}),
+      ...(this.tier === 'mobile' ? { convsOpen: this.convsOpen || !this.state.channelId, ...(this.host.phoneTurns ? { convsTurns: true } : {}) } : {}),
       stalledOpen: this.stalledOpen,
       channelsFolded: (this.state.effortFolds ?? []).includes('channels'),
       canStar: this.host.star !== undefined,
@@ -2087,7 +2098,17 @@ export class RegencyPane implements PaneWork {
     if (action.startsWith('new-in:')) { this.openCreate({ deskId: action.slice(7) }); return }
     if (action === 'search') { if (this.searchOpen && this.query === '') this.closeSearch(); else this.openSearch(); return }
     if (action === 'convs') { this.convsOpen = !this.convsOpen; this.repaint(); return }
-    if (action.startsWith('tab:')) { this.setTab(action.slice(4) as NarrowTab); return }
+    if (action.startsWith('tab:')) {
+      const tab = action.slice(4) as NarrowTab
+      // Taking the phone's place it is already on, in turns: the conversation goes back to the list (as a tab bar does).
+      if (this.host.phoneTurns && this.tier === 'mobile' && tab === 'conversation' && this.state.narrowTab === tab && !this.convsOpen) {
+        this.convsOpen = true
+        this.repaint()
+        return
+      }
+      this.setTab(tab)
+      return
+    }
     if (action.startsWith('side:')) { this.setSide(action.slice(5) === 'tether' ? 'tether' : 'waiting'); return }
     if (action === 'sheet') { this.setSheet(!this.sheetOpen, true); return }
     if (action.startsWith('sys:')) {

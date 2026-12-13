@@ -40,6 +40,11 @@ export interface ColumnsContext {
   loading: boolean
   /** On the phone the list sits over the conversation and folds: whether it is open (absent: it does not fold). */
   convsOpen?: boolean | undefined
+  /**
+   * The phone's list and conversation take the screen in turns (RegencyHost.phoneTurns): open, the list stands alone under a
+   * plain title; folded, its head is the way back to the list.
+   */
+  convsTurns?: boolean
   /** "N guias paradas" open (with efforts on). */
   stalledOpen?: boolean
   /** The host puts the star: each line of a channel has its button (else a line with a star only shows the sign). */
@@ -593,11 +598,22 @@ function convsToggle(model: RegencyModel, ctx: ColumnsContext): HTMLElement {
   const listed = listedConversations(model).open
   const on = ctx.convsOpen === true
   const count = listed.length + (on ? 0 : model.favorites.length)
+  if (ctx.convsTurns && on) {
+    const title = el('div', 'rg-tg rg-convs-tg rg-convs-title')
+    title.append(el('span', '', `Canais ·${count}`))
+    return title
+  }
   const tg = el('button', 'rg-tg rg-convs-tg')
   tg.type = 'button'
   tg.dataset.action = 'convs'
-  tg.setAttribute('aria-expanded', String(on))
-  tg.append(glyph(on ? 'caret-down' : 'caret-right', on ? 'Recolher os canais' : 'Mostrar os canais'), el('span', '', `Canais ·${count}`))
+  if (ctx.convsTurns) {
+    tg.classList.add('rg-convs-back')
+    tg.setAttribute('aria-label', 'Voltar aos canais')
+    tg.append(glyph('arrow-left', 'Voltar aos canais'), el('span', '', 'Canais'))
+  } else {
+    tg.setAttribute('aria-expanded', String(on))
+    tg.append(glyph(on ? 'caret-down' : 'caret-right', on ? 'Recolher os canais' : 'Mostrar os canais'), el('span', '', `Canais ·${count}`))
+  }
   const chosen = [...open, ...closed].find(c => c.target.id === ctx.selected)
   if (chosen && !on) tg.append(el('span', 'rg-convs-now', `#${chosen.name}`))
   if (!on) tg.append(...hiddenBox(hiddenMarksOf(hiddenMarks([...listed, ...model.favorites.map(favoriteMarks)]))))
