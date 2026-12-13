@@ -3336,7 +3336,12 @@ async function openMove(slotId: string, mode?: MoveMode, target?: string): Promi
  * and the person is told there; a refusal of the place is told here. The result is saved as a person's change.
  */
 async function runMove(op: MoveOp, slotId: string): Promise<boolean> {
+  // A pad holding only blank panes (never opened, or just seeded) gives its place to what arrives: the blank goes once the move is done.
+  // The pad is looked up before the move, which is asked and carried in steps: its seeded pane comes back in a microtask in between.
+  const into = op.scope.startsWith('pad:') ? scopePad(op.scope) : undefined
+  const onlyBlank = !!into && into.desk.panels.every(p => empties.get(p.id)?.blank === true)
   const result = await guideExits.move(op)
+  if (result.ok && into && onlyBlank) for (const p of [...into.desk.panels]) if (p.id !== slotId && empties.get(p.id)?.blank === true) into.desk.removePanel(p)
   refreshSessions()
   renderStrip()
   scheduleSave()
