@@ -106,3 +106,4 @@
 /* The wide tier: the card keeps a reading width instead of stretching. */
 .rg[data-tier="wide"] .rr-pair { max-width: 760px; }
 .rg[data-tier="wide"] .rr-qr { width: 240px; height: 240px; }
+.rr-screen { height: 100%; overflow: auto; }

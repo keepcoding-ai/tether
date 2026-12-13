@@ -1,5 +1,5 @@
 // The remote extension in the app (RR2.2): the state icon of the top bar (off / on with nobody / N devices connected; a
-// click brings the Regency's "Sistema › Aparelhos" forward), and the "Aparelhos" view the Regency embeds through the feed
+// click brings "Aparelhos" forward: the Regency's Sistema when it is on, else the extension's own screen), and the "Aparelhos" view the Regency embeds through the feed
 // (renderer/embed.ts). The status is asked of the daemon half (`remote.status`): every few seconds, faster while the view
 // is on screen, and right after each act. The pairing requests (pair.*) go only from this screen (E-7): the daemon refuses
 // them from anything but the app.
@@ -9,6 +9,9 @@ import { liveCount, remoteIcon, type RemoteIcon, type RemoteStatusInput } from '
 import { afarIcon, type AfarIcon, type AfarPane } from './renderer/afar-icon.ts'
 import { DevicesView } from './renderer/devices-view.ts'
 import { remoteEmbeds } from './renderer/embed.ts'
+import { DevicesPane, devicesTab } from './renderer/devices-pane.ts'
+import { DEVICES_LAYOUT } from './layouts.ts'
+import { SHOW_DEVICES } from './manifest.ts'
 
 export { manifest } from './manifest.ts'
 
@@ -100,7 +103,7 @@ export function activate(ui: TetherUi): Disposable[] {
     state: () => { const s = face(); return s.afar.kind === 'typing' ? 'warn' : s.icon.state },
     badge: () => { const s = face(); return s.afar.kind === 'typing' ? 'dot' : s.icon.badge },
     // A click goes to the one pane afar when there is exactly one; with several (or none) it goes to "Aparelhos" (the
-    // Regency's Sistema); without the Regency, the popover says the state.
+    // Regency's Sistema when it is on, else the extension's own screen in the peek card).
     render: pop => {
       const s = face()
       pop.replaceChildren()
@@ -109,20 +112,51 @@ export function activate(ui: TetherUi): Disposable[] {
       p.textContent = s.afar.kind === 'none' ? s.icon.title : `${s.afar.tip}. ${s.icon.title}`
       pop.append(p)
       if (s.afar.target !== undefined) { ui.panes.reveal(s.afar.target); queueMicrotask(closePopover); return }
-      if (remoteEmbeds.reveal()) queueMicrotask(closePopover)
+      // The popover closes first: its Escape would close the peek card the screen opens in.
+      queueMicrotask(() => { closePopover(); showDevices() })
     },
   })
+  // "Aparelhos": the Regency's Sistema when it is on (it answers the reveal), else the extension's own screen in the peek
+  // card, one at a time (a tab of it already open is brought forward; the card's "Abrir nesta mesa" makes it a tab).
+  const panes = new Map<string, DevicesPane>()
+  const showDevices = (): void => {
+    if (remoteEmbeds.reveal()) return
+    const id = ui.panes.peekScreen(DEVICES_LAYOUT.id)
+    if (id) requestAnimationFrame(() => ui.panes.focus(id))
+  }
+  const paneHost = { element: () => source.element(), setShown: (on: boolean) => source.setShown(on) }
+  const tracked = (pane: DevicesPane): DevicesPane => {
+    const init = pane.init.bind(pane)
+    pane.init = params => { init(params); panes.set(pane.id, pane) }
+    const dispose = pane.dispose.bind(pane)
+    pane.dispose = () => { const k = pane.id; dispose(); if (panes.get(k) === pane) panes.delete(k) }
+    return pane
+  }
+  const paneType = ui.panes.register({
+    ...DEVICES_LAYOUT, hasSlot: false, icon: 'device-mobile',
+    create: () => tracked(new DevicesPane(paneHost)),
+    tab: devicesTab(id => { ui.panes.close(id) }),
+    has: id => panes.has(id),
+    work: { none: 'the pairing state lives in tetherd; the screen only shows it' },
+    focus: id => panes.get(id)?.focus(),
+  })
+  const showCmd = ui.commands.registerCommand(SHOW_DEVICES, () => showDevices())
+
   const marks = ui.panes.onDidChangeMarks(() => { handle.update(); armAfar() })
 
   ui.test.expose('devices', () => view?.snapshot())
   ui.test.expose('icon', () => remoteIcon(status))
   ui.test.expose('refresh', () => refresh())
   ui.test.expose('reveal', () => remoteEmbeds.reveal())
+  ui.test.expose('showDevices', () => showDevices())
+  ui.test.expose('devicesScreen', () => [...panes.keys()])
 
   void refresh().finally(loop)
   return [
     handle,
     marks,
+    paneType,
+    showCmd,
     { dispose: () => { disposed = true; clearTimeout(timer); clearTimeout(afarTimer); feed?.dispose(); view?.dispose() } },
   ]
 }

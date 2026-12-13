@@ -4,9 +4,12 @@
 // the pairing screen with the six digits typed on the machine. Ids never change.
 import type { ExtensionManifest } from '../types.ts'
 import { EXT_ID } from './rules.ts'
+import { DEVICES_LAYOUT } from './layouts.ts'
 
 /** The top bar icon (`contributes.status`), never renamed. */
 export const STATUS_ID = 'remote.status'
+/** Opens "Aparelhos" (the Regency's Sistema when on, else the extension's own screen). */
+export const SHOW_DEVICES = 'remote.devices.show'
 
 export const manifest: ExtensionManifest = {
   id: EXT_ID,
@@ -16,5 +19,7 @@ export const manifest: ExtensionManifest = {
   hosts: ['daemon', 'renderer'],
   contributes: {
     status: [{ id: STATUS_ID, icon: 'device-mobile', order: 55 }],
+    paneTypes: [DEVICES_LAYOUT],
+    commands: [{ command: SHOW_DEVICES, title: 'Aparelhos', category: 'Acesso remoto', icon: 'device-mobile' }],
   },
 }

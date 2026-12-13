@@ -24,6 +24,7 @@ const NOTHING_TO_LOSE = [
   'extensions/perf-screen/renderer.ts PERF_SCREEN_LAYOUT',
   'extensions/processes/renderer.ts process',
   'extensions/quick-actions/renderer.ts QUICK_ACTIONS_LAYOUT',
+  'extensions/remote/renderer.ts DEVICES_LAYOUT',
   'extensions/search/renderer/preview-panel.ts REPLACE_PREVIEW_LAYOUT',
 ]
 /** The only type that may ignore content that can be lost. Nothing else enters here. */
