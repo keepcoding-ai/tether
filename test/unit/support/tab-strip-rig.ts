@@ -64,6 +64,7 @@ class El extends Node {
 
   override contains(n: unknown): boolean { return n === this || this.childNodes.some(c => c.contains(n)) }
   append(...nodes: Node[]): void { for (const n of nodes) this.put(n, this.childNodes.length) }
+  replaceChildren(...nodes: Node[]): void { this.childNodes.length = 0; this.append(...nodes) }
   after(...nodes: Node[]): void {
     const parent = this.parentElement!
     for (const n of nodes) if (n instanceof El) n.remove()
@@ -210,6 +211,8 @@ export class StripRig {
     head.append(this.list, this.strip.element)
     const rig = this
     const group = {
+      // The element the board and view classes live on (a strip of a board listens through it).
+      element: new El('div'),
       get activePanel() { return { id: rig.active, params: {}, api: { onDidParametersChange: () => ({ dispose() {} }) } } },
       get panels() { return rig.list.tabs().map(t => ({ id: t.id })) },
     }

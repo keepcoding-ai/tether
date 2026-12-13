@@ -60,3 +60,20 @@ test('the header\'s "⋯" gives the menu the bar\'s preset, so nothing is lit th
   assert.match(main, /preset: bar\.preset \?\? true/, 'the header\'s menu takes it')
   assert.match(main, /preset = givenPreset \? \[\.\.\.givenPreset\] : withPreset \? presetPins\(given\) : undefined/, 'a given preset wins over the rows\' own pins')
 })
+
+test('the header: the rows that lead the "⋯" (the board\'s collapse and maximize) are rows of the bar, so a pin of one is drawn', async () => {
+  const menus: unknown[][] = []
+  await StripRig.open(400, 'a', [['a', 80, 40]], {
+    paneEntries: () => PANE_ROWS,
+    paneMenu: (...a: unknown[]) => { menus.push(a) },
+    toggleDetails: () => {},
+    peek: { offered: () => true, open: () => {} },
+    board: { act: () => {}, peek: () => undefined, view: () => undefined },
+  })
+  const o = barSeen.options as { entries: () => ContextMenuEntry[]; openMenu: (...a: unknown[]) => void }
+  o.openMenu(0, 0, {})
+  const lead = (menus.at(-1)?.[5] as { id: string }[] | undefined)?.map(r => r.id) ?? []
+  assert.ok(lead.includes('frame.toggle-collapse') && lead.includes('frame.toggle-maximize'), `the "⋯" leads with the board's rows (${lead.join(', ')})`)
+  const pinned = ids(barStrip(o.entries(), written(['frame.toggle-collapse', 'frame.toggle-maximize']), SURFACE).strip)
+  assert.deepEqual(pinned, ['frame.toggle-collapse', 'frame.toggle-maximize'], 'every lead row the "⋯" offers to pin is a button once pinned')
+})
