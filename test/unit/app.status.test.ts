@@ -75,7 +75,7 @@ describe('status views', () => {
   })
 
   test('state: the five states, anything else is normal', () => {
-    for (const s of ['idle', 'normal', 'busy', 'warn', 'error'] as const) assert.equal(stateView(s), s)
+    for (const s of ['idle', 'normal', 'ok', 'busy', 'warn', 'error'] as const) assert.equal(stateView(s), s)
     assert.equal(stateView(undefined), 'normal')
     assert.equal(stateView('purple' as never), 'normal')
   })

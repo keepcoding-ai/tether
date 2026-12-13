@@ -361,7 +361,7 @@ const ago = (iso: string | undefined, now: number): string | undefined => {
 export interface RemoteIcon {
   kind: 'unknown' | 'off' | 'idle' | 'live' | 'trouble'
   /** The core's colour state of a status icon. */
-  state: 'idle' | 'normal' | 'busy' | 'warn' | 'error'
+  state: 'idle' | 'normal' | 'ok' | 'busy' | 'warn' | 'error'
   badge?: number
   /** The tooltip: the state in one sentence. */
   title: string
@@ -379,8 +379,8 @@ export function remoteIcon(s: RemoteStatusInput | undefined): RemoteIcon {
   if (s.portal.state === 'refused') return { kind: 'trouble', state: 'error', title: `Acesso remoto ligado, mas recusado: ${s.portal.reason ?? 'o portal não sobe'}` }
   if (s.portal.state !== 'up' || s.link !== 'up') return { kind: 'trouble', state: 'warn', title: 'Acesso remoto ligado, mas sem conexão agora: os aparelhos não alcançam este tether' }
   const n = liveCount(s)
-  if (n === 0) return { kind: 'idle', state: 'normal', title: 'Acesso remoto ligado: nenhum aparelho conectado agora' }
-  return { kind: 'live', state: 'busy', badge: n, title: `Acesso remoto ligado: ${plural(n, 'aparelho conectado', 'aparelhos conectados')} agora` }
+  if (n === 0) return { kind: 'idle', state: 'ok', title: 'Acesso remoto ligado: nenhum aparelho conectado agora' }
+  return { kind: 'live', state: 'ok', badge: n, title: `Acesso remoto ligado: ${plural(n, 'aparelho conectado', 'aparelhos conectados')} agora` }
 }
 
 /** What a paired device may do (the scopes of fio-spec 7), in the person's words, in the order the screen lists them. */

@@ -211,6 +211,7 @@ body.fixed-icon-only .seg.gav { padding: 0 9px; }
 /* The status area (status-bar.ts): extension icons left of the connection icon; the state colours the icon, the popover pins open. */
 .status-area { display: flex; align-items: center; gap: 2px; }
 .status-btn[data-state="idle"] { color: var(--fg-dim); opacity: .55; }
+.status-btn[data-state="ok"] { color: var(--ok); }
 .status-btn[data-state="busy"] { color: var(--accent); }
 .status-btn[data-state="warn"] { color: var(--warn); }
 .status-btn[data-state="error"] { color: var(--err); }

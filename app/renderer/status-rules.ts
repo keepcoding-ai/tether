@@ -3,9 +3,9 @@
 // An icon is drawn only while both halves exist: a disabled extension declares nothing, a failed one never registers.
 import { toDisposable, type IDisposable } from '../shared/vscode-lifecycle.ts'
 
-/** `idle` grey (nothing to do), `normal`, `busy` accent (something is happening now), `warn` amber, `error` red. */
-export type StatusState = 'idle' | 'normal' | 'busy' | 'warn' | 'error'
-export const STATUS_STATES: readonly StatusState[] = ['idle', 'normal', 'busy', 'warn', 'error']
+/** `idle` grey (nothing to do), `normal`, `ok` green (healthy and connected), `busy` accent (something is happening now), `warn` amber, `error` red. */
+export type StatusState = 'idle' | 'normal' | 'ok' | 'busy' | 'warn' | 'error'
+export const STATUS_STATES: readonly StatusState[] = ['idle', 'normal', 'ok', 'busy', 'warn', 'error']
 
 /** A number on the icon, a plain dot, or nothing. A zero or a negative number is no badge. */
 export type StatusBadge = number | 'dot' | undefined
