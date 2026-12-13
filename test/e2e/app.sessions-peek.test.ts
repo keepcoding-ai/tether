@@ -85,6 +85,9 @@ async function createShell(page: Page, cwd: string): Promise<string> {
 
 async function detachPane(page: Page, slotId: string): Promise<void> {
   const tab = page.locator(`.tether-tab[data-slot="${slotId}"]`)
+  // A crowded strip hides the tab used longest ago in its "+N"; using it brings it back.
+  await page.evaluate(id => window.__tether.activate(id), slotId)
+  await tab.waitFor({ state: 'visible' })
   await tab.hover()
   await tab.locator('.close').click()
   await page.locator('dialog[open] button.choice[data-choice="detach"]').click()
