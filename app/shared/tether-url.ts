@@ -7,6 +7,7 @@
 //   tether://issue/<issue id>       an issue's pane (the issues extension serves it: opened or brought forward)
 //       ?item=<item id>            the item to reveal in it (q3, p12, y1, d2: the letter names the list)
 //       &pad=…&slot=…&front=1      as for a note (pad: opened INSIDE it) and a channel (slot: the agent that asks)
+//   tether://workflow/<id>          a shared workflow's pane (the issues extension serves it: opened or brought forward)
 //   tether://note?path=<abs path>   a file: the note open on it is revealed, or the file is opened as a note
 //       &pad=panel|desk|global     opened INSIDE that pad (a note already open elsewhere MOVES into it, never duplicated)
 //       &slot=<pane id>            with a pad: the pane the pad belongs to (panel pad: that panel; desk pad: that panel's desk).
@@ -34,6 +35,10 @@ export type TetherLink =
   | { kind: 'issue'; id: string; item?: string; pad?: NotePad; slot?: string; front?: true }
   /** A board of the boards extension, by its id. `pad` / `slot` / `front` mean what they mean for a note. */
   | { kind: 'board'; id: string; pad?: NotePad; slot?: string; front?: true }
+  | WorkflowLink
+
+/** A shared workflow of the issues extension, by its id (`w_` + 7 base36): its pane. `slot` / `front` mean what they mean for a channel. */
+export type WorkflowLink = { kind: 'workflow'; id: string; slot?: string; front?: true }
 
 /** Pane ids the link accepts: slot ids (8 hex) and the app's panel ids (`note-…`, `empty-…`), never anything with a path or a query in it. */
 const PANE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
@@ -44,6 +49,8 @@ export const ISSUE_ID_RE = /^i_[0-9a-z]{7}$/
 export const ITEM_ID_RE = /^(dev|[qpydr])([1-9]\d*)$/
 /** A board's id (`b_` + 7 base36), the same shape as an issue's. */
 export const BOARD_ID_RE = /^b_[0-9a-z]{7}$/
+/** A shared workflow's id (`w_` + 7 base36), the shape extensions/issues/daemon/workflows.ts writes. */
+export const WORKFLOW_ID_RE = /^w_[0-9a-z]{7}$/
 
 export function tabUrl(id: string): string {
   return `${TETHER_SCHEME}://tab/${encodeURIComponent(id)}`
@@ -87,6 +94,12 @@ export function boardUrl(id: string, pad?: NotePad, slot?: string, front?: boole
     ...(front ? ['front=1'] : []),
   ].join('&')
   return `${TETHER_SCHEME}://board/${id}${query ? `?${query}` : ''}`
+}
+
+/** `tether://workflow/<id>`: a shared workflow's address (it only opens its pane). `slot` is the agent that asks. */
+export function workflowUrl(id: string, slot?: string, front?: boolean): string {
+  const query = [...(slot ? [`slot=${encodeURIComponent(slot)}`] : []), ...(front ? ['front=1'] : [])].join('&')
+  return `${TETHER_SCHEME}://workflow/${id}${query ? `?${query}` : ''}`
 }
 
 function askedFront(url: URL): { front: true } | Record<string, never> {
@@ -164,6 +177,14 @@ export function parseTetherUrl(text: string): TetherLink | undefined {
     if (scope === null) return { kind: 'board', id, ...(slot !== null ? { slot } : {}), ...front }
     if (!(PAD_SCOPES as readonly string[]).includes(scope)) return undefined
     return { kind: 'board', id, pad: { scope: scope as PadScopeName, ...(slot ? { slot } : {}) }, ...front }
+  }
+  if (host === 'workflow') {
+    let id: string
+    try { id = decodeURIComponent(url.pathname.replace(/^\/+|\/+$/g, '')) } catch { return undefined }
+    if (!WORKFLOW_ID_RE.test(id)) return undefined
+    const slot = url.searchParams.get('slot')
+    if (slot !== null && !PANE_ID.test(slot)) return undefined
+    return { kind: 'workflow', id, ...(slot !== null ? { slot } : {}), ...askedFront(url) }
   }
   if (host === 'note') {
     const path = url.searchParams.get('path')

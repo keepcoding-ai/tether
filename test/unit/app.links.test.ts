@@ -48,6 +48,13 @@ describe('links core', () => {
     assert.equal(parsePositionFragment('L0'), undefined)
     assert.equal(parsePositionFragment('x'), undefined)
   })
+  test('a workflow link is its own target, with no item', () => {
+    assert.deepEqual(linkTargetOfUrl('tether://workflow/w_ab12cd3'), { kind: 'workflow', id: 'w_ab12cd3' })
+    assert.deepEqual(linkTargetOfUrl('tether://workflow/w_ab12cd3?slot=1a2b3c4d&front=1'), { kind: 'workflow', id: 'w_ab12cd3' })
+    assert.deepEqual(linkTargetOfUrl('tether://workflow/oops'), { kind: 'ignore' })
+    assert.deepEqual(registeredKindOf({ kind: 'workflow', id: 'w_ab12cd3' }), { kind: 'workflow', id: 'w_ab12cd3' })
+  })
+
   test('a board link is its own target, with no item', () => {
     assert.deepEqual(linkTargetOfUrl('tether://board/b_ab12cd3'), { kind: 'board', id: 'b_ab12cd3' })
     assert.deepEqual(linkTargetOfUrl('tether://board/b_ab12cd3?pad=desk&slot=1a2b3c4d&front=1'), { kind: 'board', id: 'b_ab12cd3' })

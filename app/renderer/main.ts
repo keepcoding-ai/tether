@@ -4369,6 +4369,10 @@ async function followTetherLink(url: string, side = false): Promise<void> {
     await followRegisteredLink('issue', link.id, link.item, { ...(link.pad ? { pad: link.pad } : {}), ...(link.slot ? { slot: link.slot } : {}), ...(link.front ? { front: true } : {}) })
     return
   }
+  if (link.kind === 'workflow') {
+    await followRegisteredLink('workflow', link.id, undefined, { ...(link.slot ? { slot: link.slot } : {}), ...(link.front ? { front: true } : {}) })
+    return
+  }
   if (link.kind === 'board') {
     await followRegisteredLink('board', link.id, undefined, { ...(link.pad ? { pad: link.pad } : {}), ...(link.slot ? { slot: link.slot } : {}), ...(link.front ? { front: true } : {}) })
     return
@@ -4387,7 +4391,7 @@ async function followTetherLink(url: string, side = false): Promise<void> {
 const AS_TODAY: LinkBirth = { at: 'as-today' }
 
 /** What a kind of target an extension serves is called to the person, and the extension's name, for the dialog of a link whose extension is off. */
-const REGISTERED_KIND_OFF: Record<string, { what: string; extension: string }> = { issue: { what: 'uma issue', extension: 'Issues' }, board: { what: 'um quadro', extension: 'Quadros' } }
+const REGISTERED_KIND_OFF: Record<string, { what: string; extension: string }> = { issue: { what: 'uma issue', extension: 'Issues' }, board: { what: 'um quadro', extension: 'Quadros' }, workflow: { what: 'um workflow', extension: 'Issues' } }
 
 /** Who asked for a registered target and how it comes in: the pad, the asking agent, and `front` (the same words as a note's link). */
 interface RegisteredAsk { pad?: { scope: 'panel' | 'desk' | 'global'; slot?: string }; slot?: string; front?: boolean }
@@ -4398,7 +4402,7 @@ interface RegisteredAsk { pad?: { scope: 'panel' | 'desk' | 'global'; slot?: str
  * and a channel's links use (the pad, the asking agent's desk, the quiet sign). With no handler registered (the extension is off)
  * a dialog says so and how to turn it on. A link only opens or focuses; it never runs an act.
  */
-async function followRegisteredLink(kind: 'issue' | 'board', id: string, item: string | undefined, ask: RegisteredAsk, origin: LinkOrigin = {}): Promise<void> {
+async function followRegisteredLink(kind: 'issue' | 'board' | 'workflow', id: string, item: string | undefined, ask: RegisteredAsk, origin: LinkOrigin = {}): Promise<void> {
   const handler = linkKindHandler(kind)
   if (!handler) { const off = REGISTERED_KIND_OFF[kind]!; void askDialog(linkKindOffSituation(off.what, off.extension)); return }
   const spec = handler.pane?.(id)
@@ -5743,6 +5747,7 @@ function openLinkInTab(target: LinkTarget, origin: LinkOrigin): void {
   // An issue goes through the one door of the kinds an extension serves; an effort stays as it was (its handler opens it, none: plain text).
   if (registered?.kind === 'issue') { void followRegisteredLink('issue', registered.id, registered.item, {}, origin); return }
   if (registered?.kind === 'board') { void followRegisteredLink('board', registered.id, undefined, {}, origin); return }
+  if (registered?.kind === 'workflow') { void followRegisteredLink('workflow', registered.id, undefined, {}, origin); return }
   if (registered) { linkKindHandler(registered.kind)?.open(registered.id, origin); return }
   if (target.kind !== 'file') return
   if (target.isDirectory) {

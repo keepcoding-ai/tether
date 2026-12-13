@@ -57,7 +57,7 @@ export function linkPreviewOf(target: LinkTarget, facts: LinkPreviewFacts): Link
       if (!link) return undefined
       if (link.kind === 'tab') return facts.paneLive(link.id) ? { kind: 'pane', paneId: link.id } : undefined
       if (link.kind === 'note') return { kind: 'file', path: link.path }
-      if (link.kind === 'issue' || link.kind === 'board') return undefined // an issue or a board is a registered target (links.ts linkTargetOfUrl), never a plain tether one
+      if (link.kind === 'issue' || link.kind === 'board' || link.kind === 'workflow') return undefined // an issue, a board or a workflow is a registered target (links.ts linkTargetOfUrl), never a plain tether one
       return facts.channels ? { kind: 'channel', channelId: link.id } : undefined
     }
     default:
