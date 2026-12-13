@@ -677,7 +677,7 @@ export class DevicesView {
     // 1. the camera
     if (w.link) {
       const v = val()
-      v.append(this.qrSvg(w.link))
+      v.append(this.qrSvg(w.link), el('span', 'rr-way-none', 'Abra o app Câmera do celular e aponte aqui'))
       box.append(way('qr', 'qr-code', 'Câmera do celular', v))
     } else box.append(way('qr', 'qr-code', 'Câmera do celular', none()))
     // 2. the browser of this machine

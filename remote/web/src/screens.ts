@@ -64,6 +64,7 @@ export function pairScreen(o: { notice?: PairNotice; value?: string; onSubmit: (
     n && notice(n.tone, n.text),
     h('p', { class: 'lead', id: 'pair-help' }, 'Na máquina, peça no tether um código de pareamento e digite aqui os 15 dígitos que aparecem, com ou sem os espaços.'),
     form,
+    h('p', { class: 'fine' }, 'Tem um QR? Abra o app Câmera e aponte para ele.'),
   )
 }
 
