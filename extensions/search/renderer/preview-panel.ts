@@ -246,6 +246,8 @@ export class ReplacePreview {
   /** The pane this controller opened (a pane of the type with another id came from layout.json). */
   private paneId: string | undefined
   private panel: PreviewPanel | undefined
+  /** Panes of the type that came from layout.json and are about to close themselves: the type still answers for them (its `work`), so the close asks nothing. */
+  private readonly restored = new Set<string>()
   /** The file and the activated line shown; `reveal`: the next build brings the line into view. */
   private current: { path: string; line: number; reveal: boolean } | undefined
   /** previewSignature of what is shown (undefined: build it at the next chance). */
@@ -271,7 +273,7 @@ export class ReplacePreview {
       create: () => new PreviewPanel(this),
       work: { none: 'a read-only diff, built again from the search results' },
       tab: previewTab(this),
-      has: id => id.startsWith(PREVIEW_PREFIX) && (this.panel?.id === id || this.paneId === id),
+      has: id => id.startsWith(PREVIEW_PREFIX) && (this.panel?.id === id || this.paneId === id || this.restored.has(id)),
       contextFlags: () => ['search.replacePreview'],
     }
   }
@@ -359,6 +361,8 @@ export class ReplacePreview {
   attachPanel(panel: PreviewPanel): void {
     if (panel.id !== this.paneId) {
       // Restored from layout.json: the preview has nothing to show there, the pane goes at once.
+      // `restored` keeps the type claiming it until it is gone: a close that cannot tell what the pane holds asks ("Fechar sem salvar?").
+      this.restored.add(panel.id)
       setTimeout(() => { if (this.ui.panes.find(panel.id)) this.ui.panes.close(panel.id) }, 0)
       return
     }
@@ -367,6 +371,7 @@ export class ReplacePreview {
   }
 
   detachPanel(panel: PreviewPanel): void {
+    this.restored.delete(panel.id)
     if (this.panel !== panel) return
     this.panel = undefined
     if (this.paneId === panel.id) {
