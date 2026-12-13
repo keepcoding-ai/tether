@@ -311,10 +311,12 @@ export function registerChannelRequests(
       const options = names(a, 'options')
       const to = names(a, 'to')
       const timeoutMs = int(a, 'timeoutMs')
+      if (a.mode !== undefined && a.mode !== 'closed' && a.mode !== 'open') throw refuse('bad-request', 'o argumento mode é closed ou open')
       // A broadcast's poll names its target (checked by the fan-out, broadcast.ts `parseTarget`).
       const r = done(await c.poll(USER, ch.id, {
         question, ...(options?.length ? { options } : {}), ...(to ? { to } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         ...(a.target !== undefined ? { target: a.target as never } : {}),
+        ...(a.mode !== undefined ? { mode: a.mode as 'closed' | 'open' } : {}),
         ...(ctx.client === 'remote' ? { fromAfar: true } : {}),
       }))
       return { seq: r.line.seq, poll: openView(r.poll), closesAt: r.poll.closesAt, deaf: r.deaf.map((d) => ({ id: d.id, name: d.name, why: d.why })) }

@@ -2,11 +2,13 @@
 // fake `claude` agents (test/fixtures/channels/agent.cjs, no LLM), the real app on the same pipe, hidden window. Nothing touches the
 // person's tether. It proves:
 //   1. "Criar broadcast…" asks the name with the `!` and the room's rules, and opens the room: the tab says `!todos`;
-//   2. a message to a seal target (a "+ selo" agent): the daemon's line carries that target, and the owner's row shows "0/1";
+//   2. a message to a seal target (the "+ selo" row inline under the seals: a desk chip, a state chip with its dot): the daemon's
+//      line carries that target, the owner's row shows "0/1", and a second owner message keeps its own header (rounds never join);
 //   3. a poll (the type Enquete): the agents vote, marking an option makes the seal of the next target, and the next message
 //      goes to the voters of that option (`from`);
 //   4. a quick question: the reply is not a speech of the timeline but a row of "RESPONDERAM · 1", its first line as written, and
-//      "ver inteira" opens it whole.
+//      "ver inteira" opens it whole;
+//   5. the chooser's "Criar broadcast…" row (section Novo) carries the "novo" seal.
 // Run alone: node --test test/e2e/app.channels-broadcast-screen.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -103,7 +105,7 @@ test('broadcast: create, a seal target, poll → marked option → next target, 
       return id
     }
     const a = await running('alfa', 'desk-1')
-    const b = await running('beta', 'desk-1')
+    const b = await running('beta', 'desk-2')
 
     let page: Page
     ;({ app, page } = await launch(home, pipe))
@@ -134,13 +136,28 @@ test('broadcast: create, a seal target, poll → marked option → next target, 
 
     // ---- 2. a message to a seal target ----
     console.log('step 2')
-    await row.locator('.bc-add').click()
-    await picker.waitFor()
-    await page.keyboard.type('alfa')
-    await page.keyboard.press('Enter')
-    await picker.waitFor({ state: 'detached' })
-    await row.locator('.bc-seal', { hasText: 'alfa' }).waitFor()
+    const add = row.locator('.bc-add')
+    assert.equal(await add.getAttribute('aria-expanded'), 'false')
+    await add.click()
+    const sealRow = row.locator('.bc-seal-row')
+    await sealRow.waitFor()
+    assert.equal(await row.locator('.bc-add').getAttribute('aria-expanded'), 'true')
+    assert.equal(await picker.count(), 0, 'no picker list: the row is inline')
+    assert.deepEqual(await sealRow.locator('.bc-lb').allInnerTexts(), ['mesa', 'estado'])
+    assert.deepEqual(await sealRow.locator('.bc-fchip[data-st]').allInnerTexts(), ['vivo', 'suspenso', 'hibernando'])
+    assert.equal(await sealRow.locator('.bc-fchip[data-st] > .bc-wdot').count(), 3, 'each state chip has its dot')
+    // A state chip on and off: the seal comes and goes.
+    await sealRow.locator('.bc-fchip[data-st="live"]').click()
+    await row.locator('.bc-seal[data-seal="state:live"]').waitFor()
+    assert.equal(await row.locator('.bc-seal-row .bc-fchip[data-st="live"]').getAttribute('aria-pressed'), 'true')
+    await row.locator('.bc-seal-row .bc-fchip[data-st="live"]').click()
+    await row.locator('.bc-seal[data-seal="state:live"]').waitFor({ state: 'detached' })
+    // alfa's desk (the first, in the agents' order): the target is alfa alone.
+    await row.locator('.bc-seal-row .bc-fchip[data-seal^="desk:"]').first().click()
     await row.locator('.bc-sum', { hasText: '1 agente' }).waitFor()
+    await row.locator('.bc-add').click()
+    await row.locator('.bc-seal-row').waitFor({ state: 'detached' })
+    assert.equal(await row.locator('.bc-add').getAttribute('aria-expanded'), 'false')
     await pane.locator('.ch-field').fill('qual o objetivo de vocês?')
     await pane.locator('.ch-field').press('Enter')
     await until(async () => (await ch.store.peek(bc.id, 1, 50)).some(l => l.body === 'qual o objetivo de vocês?'), 10_000, 'the message went')
@@ -150,6 +167,15 @@ test('broadcast: create, a seal target, poll → marked option → next target, 
     await firstRow.locator('.bc-x .bc-big', { hasText: '0' }).waitFor()
     assert.match(await firstRow.locator('.bc-x .bc-big').innerText(), /0\s*\/1/)
     assert.match(await firstRow.locator('.ch-dest').innerText(), /para 1 agente/)
+    // A second owner message right after: its own round, its own header (never "continued").
+    await pane.locator('.ch-field').fill('e o prazo?')
+    await pane.locator('.ch-field').press('Enter')
+    await until(async () => (await ch.store.peek(bc.id, 1, 50)).some(l => l.body === 'e o prazo?'), 10_000, 'the second message went')
+    const second = (await ch.store.peek(bc.id, 1, 50)).find(l => l.body === 'e o prazo?')!
+    const secondRow = pane.locator(`.ch-msg[data-seq="${second.seq}"]`)
+    await secondRow.waitFor()
+    assert.equal(await secondRow.evaluate(e => e.classList.contains('continued')), false, 'a broadcast round never joins the one before')
+    assert.match(await secondRow.locator('.ch-dest').innerText(), /para 1 agente/)
 
     // ---- 3. poll → marked option → next target ----
     console.log('step 3')
@@ -199,6 +225,16 @@ test('broadcast: create, a seal target, poll → marked option → next target, 
     assert.equal(await pane.locator(`.ch-msg[data-seq="${replySeq}"]`).count(), 0, 'the quick reply is not a speech of the timeline')
     await mine.locator('.bc-more').click()
     await mine.locator('.bc-full', { hasText: 'com os detalhes todos' }).waitFor()
+
+    // ---- 5. the chooser's "Criar broadcast…" row carries the "novo" seal ----
+    console.log('step 5')
+    await page.click('#btn-new')
+    await page.waitForSelector('#dlg-new[open]')
+    await page.fill('#dlg-new .ch-q', 'broadcast')
+    const create = page.locator('#dlg-new .ch-item[data-id="src:channel:new-broadcast"]')
+    await create.waitFor()
+    assert.equal(await create.locator('.ch-name .selo').innerText(), 'novo')
+    await page.keyboard.press('Escape')
   } catch (e) {
     console.error(`daemon log:\n${logs.slice(-25).join('\n')}`)
     throw e

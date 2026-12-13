@@ -87,17 +87,6 @@ function broadcastHost(ui: TetherUi): ChannelHostBroadcast {
         page: q => { const r = targetPage(o.agents, o.packs, q); return Promise.resolve({ items: r.items.map(itemOf), ...(r.next !== undefined ? { next: r.next } : {}) }) },
       })
     },
-    pickSeal: async list => {
-      const desks = new Map<string, string>()
-      for (const a of list) if (a.desk && !desks.has(a.desk.id)) desks.set(a.desk.id, a.desk.name)
-      const seals = new Map<string, Seal>()
-      const items: PickItem<string>[] = []
-      for (const [id, name] of desks) { const s: Seal = { kind: 'desk', id, name }; seals.set(sealKey(s), s); items.push({ value: sealKey(s), label: BROADCAST_TEXT.desk(name), icon: 'squares-four', group: BROADCAST_TEXT.sealGroups.desk }) }
-      for (const st of WAVES) { const s: Seal = { kind: 'state', state: st }; seals.set(sealKey(s), s); items.push({ value: sealKey(s), label: STATE_WORDS[st], state: PANE_OF[st], group: BROADCAST_TEXT.sealGroups.state }) }
-      for (const a of list) { const s: Seal = { kind: 'name', id: a.id, name: a.name }; seals.set(sealKey(s), s); items.push({ ...itemOf(a), value: sealKey(s), group: BROADCAST_TEXT.sealGroups.agent }) }
-      const key = await ui.pick.list<string>({ title: BROADCAST_TEXT.sealPick.title, placeholder: BROADCAST_TEXT.sealPick.placeholder, emptyText: BROADCAST_TEXT.sealPick.empty, items })
-      return key === undefined ? undefined : seals.get(key)
-    },
   }
 }
 

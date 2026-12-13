@@ -326,7 +326,8 @@ export function rowsOf(lines: readonly Line[], opts: RowsOptions = {}): Row[] {
       ...(l.editedAt !== undefined ? { edited: true as const } : {}),
       ...(l.deletedAt !== undefined ? { deleted: true as const } : {}),
       authorId: mine ? 'user' : l.from.id,
-      continued: prev !== undefined && prev.afar === (l.afar ? true : undefined) && prev.authorId === (mine ? 'user' : l.from.id) && prev.to.map(t => t.name).join('\u0000') === toKey,
+      // A broadcast owner's message (it carries its target) is a round of its own: it never joins the one before under a header.
+      continued: l.target === undefined && prev !== undefined && prev.afar === (l.afar ? true : undefined) && prev.authorId === (mine ? 'user' : l.from.id) && prev.to.map(t => t.name).join('\u0000') === toKey,
     }
     rows.push(row)
     prev = row

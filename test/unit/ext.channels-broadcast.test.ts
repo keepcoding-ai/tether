@@ -293,6 +293,31 @@ describe('broadcast: the fan-out over the real store', () => {
     assert.deepEqual(delivered, [])
   })
 
+  test('a poll in open mode: the mode is accepted and kept; at close each target gets ONE summary of the others\' votes', async () => {
+    assert.deepEqual(await ch.poll('O', bc, { question: 'x?', target: { names: ['B'] }, mode: 'aberto' as never }), { ok: false, error: 'bad-request' })
+    const p = await ch.poll('O', bc, { question: 'qual motor?', options: ['opus', 'fable'], target: { names: ['B', 'C', 'D'] }, mode: 'open' })
+    assert.ok(p.ok)
+    assert.equal(p.line.mode, 'open')
+    const v = await ch.round('O', bc, { seq: p.line.seq })
+    assert.ok(v.ok)
+    assert.equal(v.round.mode, 'open')
+    assert.ok((await ch.vote('B', bc, { poll: p.line.seq, vote: 1 })).ok)
+    assert.ok((await ch.vote('C', bc, { poll: p.line.seq, vote: 2, reason: 'mais rápido' })).ok)
+    delivered.length = 0
+    assert.ok((await ch.vote('D', bc, { poll: p.line.seq, vote: 1 })).ok, 'the last vote closes the poll and its round')
+    const head = `Rodada !avisos#${p.line.seq} fechou. Respostas (2):\n`
+    assert.deepEqual(to('B').map((d) => d.msg.body), [`${head}- charlie: fable — mais rápido\n- delta: opus`])
+    assert.deepEqual(to('C').map((d) => d.msg.body), [`${head}- bravo: opus\n- delta: opus`])
+    assert.deepEqual(to('D').map((d) => d.msg.body), [`${head}- bravo: opus\n- charlie: fable — mais rápido`])
+    // Closed (the default): no summary to anyone.
+    const q = await ch.poll('O', bc, { question: 'ok?', target: { names: ['B'] } })
+    assert.ok(q.ok)
+    assert.equal(q.line.mode, undefined)
+    delivered.length = 0
+    assert.ok((await ch.vote('B', bc, { poll: q.line.seq, vote: 1 })).ok)
+    assert.deepEqual(to('B'), [])
+  })
+
   test('the deadline: a round closes by itself at 10 min on the one clock; the target from an earlier poll and round', async () => {
     const r = await ch.say('O', bc, { body: 'ping', target: { names: ['B', 'C'] } })
     assert.ok(r.ok)
@@ -384,6 +409,7 @@ describe('broadcast: the fan-out over the real store', () => {
       assert.equal(shut.round.closed?.by, 'owner')
       const polled = await handlers.get('poll')!({ channel: made.channel.id, question: 'ok?', target: { states: ['suspended'] } }, app) as { poll: { to: Array<{ id: string }> } }
       assert.deepEqual(polled.poll.to.map((t) => t.id), ['D'])
+      await assert.rejects(handlers.get('poll')!({ channel: made.channel.id, question: 'e?', target: { names: ['B'] }, mode: 'aberto' }, app), /mode/)
     } finally { for (const d of own) d.dispose() }
   })
 

@@ -11,7 +11,7 @@ import { createMenus } from './renderer/menus.ts'
 import { createNotifier } from './renderer/notify.ts'
 import { createStatus } from './renderer/status.ts'
 import { failedDialog, refusalWords } from './renderer/texts.ts'
-import { BROADCAST_TEXT, channelLabel } from './renderer/broadcast-rules.ts'
+import { NEW_BROADCAST_ROW, BROADCAST_TEXT, channelLabel } from './renderer/broadcast-rules.ts'
 
 import { channelPaneId, CMD } from './manifest.ts'
 
@@ -96,7 +96,7 @@ export function activate(ui: TetherUi): Disposable[] {
         }
       }),
       { id: 'new', name: 'Criar canal…', hint: 'uma sala nova; você escolhe o dono e os membros', icon: 'plus', section: { label: 'Novo', icon: 'plus' }, primary: true, keywords: ['canal', 'channel', 'criar', 'novo', 'sala'], button: { verb: 'create', name: 'canal…' } },
-      { id: 'new-broadcast', name: 'Criar broadcast…', hint: 'um dono fala; cada mensagem escolhe quem atinge', icon: 'plus', section: { label: 'Novo', icon: 'plus' }, keywords: ['broadcast', 'criar', 'novo', 'todos', 'aviso'], button: { verb: 'create', name: 'broadcast…' } },
+      NEW_BROADCAST_ROW,
     ],
     open: async id => {
       if (id === 'new') { await ui.commands.run(CMD.create); return { done: true } }

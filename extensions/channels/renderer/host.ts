@@ -65,14 +65,12 @@ export interface ChannelHostBits {
   draw(token: string, slot: HTMLElement): boolean
 }
 
-/** The broadcast's screen (P8b), what only the app has: the agents' desks and states, the rich box and the "+ selo" list. */
+/** The broadcast's screen (P8b), what only the app has: the agents' desks and states, and the rich box (the "+ selo" row is the pane's own). */
 export interface ChannelHostBroadcast {
   /** Every agent with its desk and state: one walk over the tree per call (a gesture, a paint), never per row. */
   agents(): BroadcastAgent[]
   /** The rich box of the next message's target, the target marked (to adjust it); the packs are chips. The ids, or undefined (Esc). */
   pickTarget(o: { title: string; agents: readonly BroadcastAgent[]; marked: readonly string[]; packs: readonly BoxPack[]; packOn?: string }): Promise<string[] | undefined>
-  /** The "+ selo" list: a desk, a state or an agent. */
-  pickSeal(agents: readonly BroadcastAgent[]): Promise<Seal | undefined>
 }
 
 export interface ChannelHost {

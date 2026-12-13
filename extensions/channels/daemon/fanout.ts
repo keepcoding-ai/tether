@@ -126,6 +126,8 @@ export interface PollInput {
   fromAfar?: boolean
   /** Only in a broadcast, and required there: whom it calls (rules.ts `BroadcastTarget`), in place of `to`. */
   target?: BroadcastTarget
+  /** Only in a broadcast: `open` sends each target the others' votes in one summary when the poll closes. Default closed. */
+  mode?: 'closed' | 'open'
 }
 
 export interface VoteInput {
@@ -1154,15 +1156,17 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
    * Closes the open round `seq`: written and out of memory; what of it still waits in the queue is cancelled (a closed round asks
    * nobody); in the open mode, each target gets the others' replies in ONE summary (one line in the record). Inside the lane.
    */
-  async function closeRound(ch: Channel, seq: number, by: RoundClosedBy): Promise<Round | undefined> {
+  async function closeRound(ch: Channel, seq: number, by: RoundClosedBy, poll?: OpenPoll): Promise<Round | undefined> {
     const open = book.get(ch.id, seq)
     if (open) wavesAtClose(ch.id, open)
     const round = await book.close(ch.id, seq, by)
     if (!round) return undefined
     for (const [receipt, c] of roundReceipts) if (c.id === ch.id && c.seq === seq) { roundReceipts.delete(receipt); if (round.kind === 'message') api.delivery.cancel(receipt) }
-    if (round.mode === 'open' && round.kind === 'message') {
+    if (round.mode === 'open' && (round.kind === 'message' || poll !== undefined)) {
       const replies: Array<{ agent: AgentId; name: string; body: string }> = []
-      for (const [agent, m] of Object.entries(round.members)) {
+      // A poll's round: the replies are the targets' votes (the option, and the reason when there is one).
+      if (poll) for (const [agent, v] of Object.entries(poll.votes)) if (Object.hasOwn(round.members, agent)) replies.push({ agent, name: v.name, body: `${poll.options[v.option - 1] ?? String(v.option)}${v.reason ? ` — ${v.reason}` : ''}` })
+      if (round.kind === 'message') for (const [agent, m] of Object.entries(round.members)) {
         for (const r of m.replies ?? []) {
           const [l] = await store.peek(ch.id, r, r)
           if (l?.seq === r && l.kind === 'message' && l.deletedAt === undefined) replies.push({ agent, name: l.from.name, body: withFiles(l.body, l.files) })
@@ -1255,7 +1259,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       else if (hears(ch, p.author.id) && await sees(ch, p.author.id, p.seq)) await send(p.author.id, resultNotice(ch, line, result))
     }
     // A broadcast's poll is a round too: it closes with the poll.
-    if (isBroadcast(ch)) await closeRound(ch, p.seq, 'poll')
+    if (isBroadcast(ch)) await closeRound(ch, p.seq, 'poll', p)
     return { line, result }
   }
   /** The result notice of a closed poll as its author gets it: the close line's text, the poll's parts as attributes. */
@@ -1821,7 +1825,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (isBroadcast(ch)) {
           if (!isBroadcastAuthor(who, ch)) return fail(ch.closed ? 'closed' : 'not-owner')
           if (input.to?.length) return fail('bad-request')
-        } else if (input.target !== undefined) return fail('bad-request')
+          if (input.mode !== undefined && input.mode !== 'closed' && input.mode !== 'open') return fail('bad-request')
+        } else if (input.target !== undefined || input.mode !== undefined) return fail('bad-request')
         const refusal = pollOpenRefusal(who, ch, recent.length)
         if (refusal) return fail(refusal)
         if (isBroadcast(ch)) {
@@ -1845,10 +1850,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (called.length === 0) return fail('nobody-called')
         recent.push(now)
         const spec = { ...kind, question, to: called.map(personOf), closesAt: new Date(now + timeout).toISOString() }
-        const line = await store.append(id, { kind: 'poll', from: { id: who, name: nameOf(who), role: roleIn(who, ch)! }, body: '', poll: spec, ...(input.fromAfar === true ? { afar: true as const } : {}), ...(cast ? { target: cast } : {}) })
+        const line = await store.append(id, { kind: 'poll', from: { id: who, name: nameOf(who), role: roleIn(who, ch)! }, body: '', poll: spec, ...(input.fromAfar === true ? { afar: true as const } : {}), ...(cast ? { target: cast, ...(input.mode === 'open' ? { mode: 'open' as const } : {}) } : {}) })
         const poll: OpenPoll = { ...spec, seq: line.seq, author: personOf(who), votes: {}, ...(input.fromAfar === true ? { afar: true as const } : {}) }
         await store.openPoll(id, poll)
-        if (cast) await book.open(id, newRound({ seq: line.seq, kind: 'poll', author: who, openedAt: isoNow(), closesAt: spec.closesAt, targets: spec.to.filter((t) => t.id !== USER).map((t) => ({ id: t.id, name: t.name })) }))
+        if (cast) await book.open(id, newRound({ seq: line.seq, kind: 'poll', author: who, mode: input.mode === 'open' ? 'open' : 'closed', openedAt: isoNow(), closesAt: spec.closesAt, targets: spec.to.filter((t) => t.id !== USER).map((t) => ({ id: t.id, name: t.name })) }))
         pollEvent(ch, line, poll)
         arm()
         const deaf = spec.to.flatMap((t) => { const why = t.id === USER ? undefined : deafWhy(t.id); return why ? [{ ...t, why }] : [] })

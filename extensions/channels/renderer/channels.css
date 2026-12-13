@@ -842,6 +842,12 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .bc-add { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 8px; border-radius: 999px; border: 1px dashed var(--border); background: none; color: var(--fg-dim); font: inherit; font-size: 12px; cursor: pointer; }
 .bc-add:hover { color: var(--fg); }
 .bc-add svg.ph { width: 12px; height: 12px; }
+/* The "+ selo" row under the seals (inline, opened by the button): "mesa" and a toggle chip per desk, "estado" and a chip per state with its dot. */
+.bc-seal-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 11.5px; color: var(--fg-dim); }
+.bc-seal-row > .bc-lb { margin-left: 6px; }
+.bc-fchip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); color: var(--fg-dim); font: 11.5px var(--ui); cursor: pointer; }
+.bc-fchip:hover { background: var(--bg-hover); color: var(--fg); }
+.bc-fchip[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--bg)); color: var(--fg); font-weight: 600; }
 .bc-wdot { width: 7px; height: 7px; border-radius: 50%; background: var(--wc, var(--fg-dim)); flex: none; }
 [data-st="live"] > .bc-wdot, .bc-wv[data-w="live"] { --wc: var(--bc-vivo); }
 [data-st="suspended"] > .bc-wdot, .bc-wv[data-w="suspended"] { --wc: var(--bc-susp); }

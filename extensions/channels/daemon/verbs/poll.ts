@@ -18,6 +18,7 @@ export const pollVerb: VerbDef = {
       to: { type: 'array', items: { type: 'string' }, description: 'Who is called: member names or ids, `usuário` for the person.' },
       timeout: { type: 'string', description: 'The deadline from now: 90s, 10m, 1h (1m to 24h). Default 10m.' },
       target: TARGET_PROP,
+      mode: { type: 'string', enum: ['closed', 'open'], description: 'Only in a broadcast: `open` sends each target the others\' votes in one summary when the poll closes; default closed (each sees only its own vote).' },
     },
     required: ['canal', 'question'],
   },
@@ -37,7 +38,10 @@ export const pollVerb: VerbDef = {
     if (isBroadcast(ch) && refs?.length) refuse('bad-request', 'num broadcast quem a enquete chama é o target, não to')
     const to = refs?.length ? [...new Set(refs.map((r) => whoByRef(deps, ch, r)))] : undefined
     const target = args.target
-    const done = settle(await deps.channels.poll(caller.slotId, ch.id, { question, ...(options ? { options } : {}), ...(to ? { to } : {}), ...(target !== undefined ? { target: target as never } : {}), timeoutMs }), {
+    const mode = args.mode === undefined || args.mode === null || args.mode === '' ? undefined : args.mode
+    if (mode !== undefined && mode !== 'closed' && mode !== 'open') refuse('bad-request', 'mode: closed ou open')
+    if (mode !== undefined && !isBroadcast(ch)) refuse('bad-request', 'mode é só de um broadcast')
+    const done = settle(await deps.channels.poll(caller.slotId, ch.id, { question, ...(options ? { options } : {}), ...(to ? { to } : {}), ...(target !== undefined ? { target: target as never } : {}), ...(mode !== undefined ? { mode: mode as 'closed' | 'open' } : {}), timeoutMs }), {
       limit: 'enquetes abertas demais: 1 por autor e 3 por canal; espere uma fechar',
       'slow-down': 'enquetes demais em pouco tempo: 5 por hora neste canal',
       'bad-request': 'pergunta vazia, opções fora de 2 a 6 (vazias ou repetidas) ou prazo fora de 1m a 24h',

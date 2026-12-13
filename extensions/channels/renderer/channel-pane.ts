@@ -23,7 +23,7 @@ import { channelUrl } from '../../../app/shared/tether-url.ts'
 import type { ChannelEvent, LineEvent, PollEvent, ReactionEvent, ReadEvent, RoundEvent } from '../daemon/fanout.ts'
 import { ROUND_PAGE_MAX, type Round, type RoundMember } from '../broadcast.ts'
 import {
-  addSeal, channelLabel, BROADCAST_TEXT, ownerView, packLabel, quickReplySeqs, quickRows, removeSeal, resolveSeals, sealKey, sealsOfSpec, specOf, tallyOn,
+  addSeal, channelLabel, desksOf, toggleSeal, BROADCAST_TEXT, ownerView, packLabel, quickReplySeqs, quickRows, removeSeal, resolveSeals, sealKey, sealsOfSpec, specOf, tallyOn,
   tallyRows, toggleTally, type BoxPack, type BroadcastAgent, type Seal, type TallyRow,
 } from './broadcast-rules.ts'
 import { ownerExtrasEl, quickListEl, targetRowEl, type BroadcastKind, type BroadcastMode } from './broadcast-view.ts'
@@ -381,6 +381,8 @@ export function createChannelViews(host: ChannelHost) {
     private bcSeals: Seal[] = []
     private bcKind: BroadcastKind = 'question'
     private bcMode: BroadcastMode = 'closed'
+    /** The "+ selo" row is open under the seals. */
+    private bcAdding = false
     /** Each owner's message's round as last read: its head (counters), its targets (in pages), and whether a read is due. */
     private readonly rounds = new Map<number, RoundInfo>()
     /** The quick lists' replies opened whole ("ver inteira"), as `seq:agent`. */
@@ -554,7 +556,7 @@ export function createChannelViews(host: ChannelHost) {
       ...(tabs && host.actionBar ? { menu: { bar: (o: HostBarOptions) => host.actionBar!(o), open: (x: number, y: number, rows: ContextMenuRow[], opener: HTMLElement) => host.menu(x, y, rows as ContextMenuEntry[], opener, composeSurface(false)) } } : {}),
       poll: {
         members: () => (this.answer?.members ?? []).map(m => ({ id: m.id, name: m.name, muted: m.muted, path: m.path })),
-        open: async args => { await this.ask('poll', this.isBroadcast() ? { ...args, target: specOf(this.bcSeals) } : { ...args }) },
+        open: async args => { await this.ask('poll', this.isBroadcast() ? { ...args, target: specOf(this.bcSeals), mode: this.bcMode } : { ...args }) },
       },
       pollClosed: () => { if (this.isBroadcast()) this.paintTarget() },
       channels: () => channelChoices(openChannels(), this.channelId),
@@ -2982,12 +2984,14 @@ export function createChannelViews(host: ChannelHost) {
     /** The target row over the box: drawn again on every change of the seals, the type, the mode or a pack's round. */
     private paintTarget(): void {
       if (!this.isBroadcast() || !host.broadcast || this.inert()) { this.composer.setTarget(undefined); return }
-      const ids = this.targetIds(host.broadcast.agents())
-      this.composer.setTarget(targetRowEl({ seals: this.bcSeals, count: ids?.length, kind: this.bcKind, mode: this.bcMode, pollOpen: this.composer.pollOpen() }, {
+      const agents = host.broadcast.agents()
+      const ids = this.targetIds(agents)
+      this.composer.setTarget(targetRowEl({ seals: this.bcSeals, count: ids?.length, kind: this.bcKind, mode: this.bcMode, pollOpen: this.composer.pollOpen(), adding: this.bcAdding, ...(this.bcAdding ? { desks: desksOf(agents) } : {}) }, {
         sum: () => void this.openTargetBox(),
         seal: key => { const s = this.bcSeals.find(x => sealKey(x) === key); void this.openTargetBox(undefined, s?.kind === 'pack' ? key : undefined) },
         unseal: key => { this.bcSeals = removeSeal(this.bcSeals, key); this.paintTarget(); this.paintRounds() },
-        add: () => void host.broadcast?.pickSeal(host.broadcast.agents()).then(s => { if (s && !this.disposed) { this.bcSeals = addSeal(this.bcSeals, s); this.paintTarget() } }),
+        add: () => { this.bcAdding = !this.bcAdding; this.paintTarget() },
+        toggle: s => { this.bcSeals = toggleSeal(this.bcSeals, s); this.paintTarget(); this.paintRounds() },
         kind: k => {
           if (k === 'poll') { this.composer.openPoll(); this.paintTarget(); return }
           this.bcKind = k

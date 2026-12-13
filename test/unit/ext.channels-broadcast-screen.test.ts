@@ -4,10 +4,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  addSeal, breakdownOf, broadcastCreateRow, BROADCAST_NAME_PICK, channelLabel, firstLine, ownerView, packLabel, quickReplySeqs, quickRows,
+  addSeal, breakdownOf, desksOf, NEW_BROADCAST_ROW, toggleSeal, BROADCAST_TEXT, broadcastCreateRow, BROADCAST_NAME_PICK, channelLabel, firstLine, ownerView, packLabel, quickReplySeqs, quickRows,
   removeSeal, resolveSeals, roundDot, sealKey, sealsOfSpec, specOf, tallyOn, tallyRows, targetPage, targetTags, toggleTally, wavesOf,
   type BroadcastAgent, type Seal,
 } from '../../extensions/channels/renderer/broadcast-rules.ts'
+import { rowsOf } from '../../extensions/channels/renderer/view-model.ts'
 import { manifest, CMD } from '../../extensions/channels/manifest.ts'
 import type { Line } from '../../extensions/channels/rules.ts'
 import type { RoundMember } from '../../extensions/channels/broadcast.ts'
@@ -156,4 +157,33 @@ test('create: "Criar broadcast…" in Canais, the name with the ! and the rules 
   assert.match(BROADCAST_NAME_PICK.empty, /ninguém fala com ninguém/)
   assert.equal(channelLabel({ name: 'todos', kind: 'broadcast' }), '!todos')
   assert.equal(channelLabel({ name: 'obra' }), '#obra')
+})
+
+test('consecutive owner messages of a broadcast never join under one header; in a common channel they still do', () => {
+  const at = '2026-12-12T10:00:00'
+  const say = (seq: number, cast: boolean): Line => ({ seq, at, kind: 'message', from: { id: 'o', name: 'dono', role: 'owner' }, body: `fala ${seq}`, ...(cast ? { target: { ids: ['a', 'b'], spec: {} } } : {}) }) as Line
+  const continued = (lines: Line[]) => rowsOf(lines, { now: new Date('2026-12-12T12:00:00') }).flatMap(r => (r.kind === 'say' ? [r.continued] : []))
+  assert.deepEqual(continued([say(1, true), say(2, true), say(3, true)]), [false, false, false])
+  assert.deepEqual(continued([say(1, false), say(2, false), say(3, false)]), [false, true, true])
+})
+
+test('the "+ selo" row: a desk or state chip toggles its seal in the target; the desks come once each, in the agents order', () => {
+  assert.deepEqual(desksOf(agents), [{ id: 'd1', name: 'kai' }, { id: 'd2', name: 'tether' }])
+  let seals: Seal[] = []
+  seals = toggleSeal(seals, { kind: 'desk', id: 'd2', name: 'tether' })
+  seals = toggleSeal(seals, { kind: 'state', state: 'live' })
+  assert.deepEqual(specOf(seals), { desks: ['d2'], states: ['live'] })
+  assert.deepEqual(resolveSeals(seals, agents, () => undefined), ['d'])
+  seals = toggleSeal(seals, { kind: 'desk', id: 'd2', name: 'tether' })
+  assert.deepEqual(specOf(seals), { states: ['live'] })
+  assert.deepEqual(resolveSeals(seals, agents, () => undefined), ['a', 'd'])
+  // A chip over a seal by hand starts over from the filters, as addSeal.
+  assert.deepEqual(toggleSeal([{ kind: 'chosen', ids: ['a'] }], { kind: 'state', state: 'asleep' }), [{ kind: 'state', state: 'asleep' }])
+  assert.deepEqual(Object.values(BROADCAST_TEXT.sealRow.states), ['vivo', 'suspenso', 'hibernando'])
+})
+
+test('the chooser row "Criar broadcast…" carries the "novo" seal, in the Novo section', () => {
+  assert.equal(NEW_BROADCAST_ROW.name, 'Criar broadcast…')
+  assert.equal(NEW_BROADCAST_ROW.seal, 'novo')
+  assert.equal(NEW_BROADCAST_ROW.section.label, 'Novo')
 })

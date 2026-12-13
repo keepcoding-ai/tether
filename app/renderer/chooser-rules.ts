@@ -128,6 +128,8 @@ export interface ChooserItem {
   primary?: boolean
   /** A short tag on the row: the viewer a file opens in ("Navegador"). */
   tag?: string
+  /** A seal beside the name, in the accent ("novo"). */
+  seal?: string
   /** A count on the row (a channel's unread lines). */
   badge?: string
   /** Shown with a dashed border: recognized from the field's text. */

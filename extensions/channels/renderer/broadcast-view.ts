@@ -4,7 +4,7 @@
 // to the owner's row. No daemon: the pane gives the data and the gestures; every builder makes a fresh element, painted in place.
 import { glyph, type GlyphName } from './glyphs.ts'
 import {
-  BROADCAST_TEXT, DOT_TEXT, sealKey, sealLabel, STATE_SEAL, type IdentityDot, type OwnerView, type QuickRow, type Seal, type TallyRow,
+  BROADCAST_TEXT, DOT_TEXT, sealKey, WAVES, sealLabel, STATE_SEAL, type IdentityDot, type OwnerView, type QuickRow, type Seal, type TallyRow,
 } from './broadcast-rules.ts'
 
 export type BroadcastKind = 'question' | 'quick' | 'poll'
@@ -45,6 +45,9 @@ export interface TargetRowState {
   mode: BroadcastMode
   /** The poll form is open (the type says Enquete). */
   pollOpen: boolean
+  /** The "+ selo" row is open under the seals, with these desks. */
+  adding?: boolean
+  desks?: ReadonlyArray<{ id: string; name: string }>
 }
 
 export interface TargetRowActs {
@@ -52,6 +55,8 @@ export interface TargetRowActs {
   seal(key: string): void
   unseal(key: string): void
   add(): void
+  /** A chip of the "+ selo" row: its seal on or off. */
+  toggle(seal: Seal): void
   kind(k: BroadcastKind): void
   mode(m: BroadcastMode): void
 }
@@ -91,9 +96,12 @@ export function targetRowEl(s: TargetRowState, on: TargetRowActs): HTMLElement {
   sum.addEventListener('click', () => on.sum())
   const add = button('bc-add')
   add.title = BROADCAST_TEXT.addSealTitle
+  add.setAttribute('aria-expanded', String(s.adding === true))
   add.append(glyph('plus'), BROADCAST_TEXT.addSeal)
   add.addEventListener('click', () => on.add())
   seals.append(sum, add)
+  root.append(seals)
+  if (s.adding) root.append(sealRowEl(s.seals, s.desks ?? [], on.toggle))
 
   const kinds = el('div', 'bc-kinds')
   const kindGroup = el('span', 'bc-group')
@@ -123,7 +131,7 @@ export function targetRowEl(s: TargetRowState, on: TargetRowActs): HTMLElement {
   kinds.append(el('span', 'bc-lb', BROADCAST_TEXT.kindLabel.toLowerCase()), kindGroup, el('span', 'bc-lb', BROADCAST_TEXT.modeLabel.toLowerCase()), modeGroup)
   const hint = el('div', 'bc-hint')
   hint.append(el('b', '', `${BROADCAST_TEXT.kinds[shown]}, ${BROADCAST_TEXT.modes[s.mode]}: `), `${BROADCAST_TEXT.hint[shown]} ${BROADCAST_TEXT.hint[s.mode]}`)
-  root.append(seals, kinds, hint)
+  root.append(kinds, hint)
   return root
 }
 
@@ -144,6 +152,24 @@ export interface OwnerActs {
   box(row?: TallyRow): void
   mark(row: TallyRow): void
   close(): void
+}
+
+/** The "+ selo" row: "mesa" and a toggle chip per desk, then "estado" and a chip per state with its dot; pressed = a seal. */
+function sealRowEl(seals: readonly Seal[], desks: ReadonlyArray<{ id: string; name: string }>, toggle: (s: Seal) => void): HTMLElement {
+  const row = el('div', 'bc-seal-row')
+  const on = new Set(seals.map(sealKey))
+  const chip = (seal: Seal, text: string): HTMLButtonElement => {
+    const b = button('bc-fchip')
+    b.dataset.seal = sealKey(seal)
+    b.setAttribute('aria-pressed', String(on.has(sealKey(seal))))
+    if (seal.kind === 'state') { b.dataset.st = seal.state; b.append(el('span', 'bc-wdot')) }
+    b.append(text)
+    b.addEventListener('click', () => toggle(seal))
+    return b
+  }
+  if (desks.length) row.append(el('span', 'bc-lb', BROADCAST_TEXT.sealRow.desk), ...desks.map(d => chip({ kind: 'desk', id: d.id, name: d.name }, d.name)))
+  row.append(el('span', 'bc-lb', BROADCAST_TEXT.sealRow.state), ...WAVES.map(st => chip({ kind: 'state', state: st }, BROADCAST_TEXT.sealRow.states[st])))
+  return row
 }
 
 /** What the broadcast puts on the owner's message: the target's seals, kind and mode, n/m, "leram", the breakdown, the waves, the boxes. */

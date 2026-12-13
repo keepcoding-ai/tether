@@ -37,6 +37,8 @@ export const BROADCAST_TEXT = {
   everyone: 'todos os agentes',
   agents: (n: number | undefined): string => (n === undefined ? '… agentes' : `${n} ${n === 1 ? 'agente' : 'agentes'}`),
   addSeal: 'selo',
+  /** The seal of the chooser's "Criar broadcast…" row. */
+  newSeal: 'novo',
   addSealTitle: 'Acrescentar um selo ao alvo: mesa, estado ou agente',
   sumTitle: 'Ver e ajustar o alvo na caixa',
   sealTitle: 'Ver na caixa',
@@ -79,11 +81,14 @@ export const BROADCAST_TEXT = {
   boxUseHint: 'usa',
   boxPlaceholder: 'Buscar agente',
   boxEmpty: 'Nenhum agente com esses filtros.',
-  sealPick: { title: 'Acrescentar selo', placeholder: 'Mesa, estado ou agente', empty: 'Nada com esse nome.' },
-  sealGroups: { desk: 'Mesa', state: 'Estado', agent: 'Agente' },
+  /** The inline row the "+ selo" opens under the seals: its two labels and the words of the state chips. */
+  sealRow: { desk: 'mesa', state: 'estado', states: { live: 'vivo', suspended: 'suspenso', asleep: 'hibernando' } as Readonly<Record<TargetState, string>> },
   chosen: (n: number): string => `escolhidos · ${n}`,
   wave: { live: '1 · vivos', suspended: '2 · suspensos', asleep: '3 · hibernados' },
 } as const
+
+/** The chooser's "Criar broadcast…" row (section Novo), with the "novo" seal beside its name. */
+export const NEW_BROADCAST_ROW = { id: 'new-broadcast', name: 'Criar broadcast…', hint: 'um dono fala; cada mensagem escolhe quem atinge', icon: 'plus', section: { label: 'Novo', icon: 'plus' }, seal: BROADCAST_TEXT.newSeal, keywords: ['broadcast', 'criar', 'novo', 'todos', 'aviso'], button: { verb: 'create' as const, name: 'broadcast…' } }
 
 /** The words of the create flow ("Criar broadcast…"): the name with the `!` and the rules of the room. */
 export const BROADCAST_NAME_PICK = {
@@ -132,6 +137,16 @@ export function addSeal(seals: readonly Seal[], s: Seal): Seal[] {
 }
 
 export const removeSeal = (seals: readonly Seal[], key: string): Seal[] => seals.filter(s => sealKey(s) !== key)
+
+/** A chip of the "+ selo" row: on, its seal goes; off, it comes (as `addSeal`). */
+export const toggleSeal = (seals: readonly Seal[], s: Seal): Seal[] => (seals.some(x => sealKey(x) === sealKey(s)) ? removeSeal(seals, sealKey(s)) : addSeal(seals, s))
+
+/** The desks of the "+ selo" row: each desk of the agents once, in the agents' order. */
+export function desksOf(agents: readonly BroadcastAgent[]): Array<{ id: string; name: string }> {
+  const out = new Map<string, string>()
+  for (const a of agents) if (a.desk && !out.has(a.desk.id)) out.set(a.desk.id, a.desk.name)
+  return [...out].map(([id, name]) => ({ id, name }))
+}
 
 /**
  * Marking a box under an earlier message: on, its pack becomes a seal (the packs of another message go: a target comes from one
