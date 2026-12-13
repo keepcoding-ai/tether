@@ -261,8 +261,9 @@ test('explorer 3: the tree follows the disk; reads only what is open; one handle
       await page.waitForSelector('#ctx-menu')
       return page.evaluate(() => [...document.querySelectorAll('#ctx-menu li[role^=menuitem]')].map(li => li.textContent ?? ''))
     }
-    // "Recolher tudo" is a pin of the core header; the menu keeps "Atualizar", before the core's quick-actions line.
-    assert.deepEqual((await menu()).slice(-2), ['Atualizar', 'Ações rápidas…'])
+    // "Recolher tudo" is a pin of the core header; the menu keeps "Atualizar", then the core's rows: the desk's own
+    // arrangement switch (with its hint), the dock row and the quick-actions line.
+    assert.deepEqual((await menu()).slice(-4), ['Atualizar', 'Arranjo próprio nesta mesaSegue o arranjo geral das mesas', 'Deixar flutuar', 'Ações rápidas…'])
     const r6 = (await snap(page)).reads
     await page.click('#ctx-menu li:has-text("Atualizar")')
     await page.waitForSelector('#ctx-menu', { state: 'detached' })
