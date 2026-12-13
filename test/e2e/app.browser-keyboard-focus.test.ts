@@ -282,6 +282,8 @@ test('browser: a click on a field of the page gives it the keyboard, the field i
     assert.equal(nav.isError, false, `the agent acts: ${nav.text}`)
     assert.equal((await server.tool('WebSnapshot')).isError, false, 'the agent reads the page')
     await until('the driven tab\'s pane', () => pane(driven))
+    await win.evaluate(id => window.__tether.browserReveal(`web:${id}`), driven) // the bar of a pane out of sight is not painted until it appears
+    await win.waitForSelector(`.br-web[data-tab="${driven}"] .br-web-actions .ab-act[data-pin="highlight"]`, { state: 'visible' })
     await win.evaluate(id => window.__tether.browserClick(id, 'bar'), driven) // "Assumir"
     await until('she holds the driven tab', async () => (await B((t, id) => t.control.view(id).holder, driven)) === 'user')
     const drove = await clickAndType('agent\'s tab it drove, taken by her, field in a frame', driven)

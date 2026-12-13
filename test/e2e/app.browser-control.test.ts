@@ -215,6 +215,8 @@ test('browser control: take, pause, shield, help request with the clean hand-off
     assert.equal(await B((t, a) => t.shield(a), tabId), true, 'the shield is on while the agent has the tab')
     assert.equal((await pane()).controlText.endsWith(' usando'), true, 'the bar: "‹Agente› usando"')
 
+    await win.evaluate(id => window.__tether.browserReveal(`web:${id}`), tabId) // the bar of a pane out of sight is not painted until it appears
+    await win.waitForSelector(`.br-web[data-tab="${tabId}"] .br-web-actions .ab-act[data-pin="highlight"]`, { state: 'visible' })
     await win.evaluate(id => window.__tether.browserClick(id, 'bar'), tabId) // "Assumir"
     await until('taken', async () => (await control()) === 'user')
     await until('tabStateChanged user', async () => states().includes('user'))
@@ -233,6 +235,8 @@ test('browser control: take, pause, shield, help request with the clean hand-off
     assert.match(p.action, /^Devolver ao /)
     assert.equal(p.noticeKind, 'scripts')
     assert.equal(p.noticeAction, '', 'the clean reload is pinned on the bar, not on the notice')
+    await win.evaluate(id => window.__tether.browserReveal(`web:${id}`), tabId) // the bar of a pane out of sight is not painted until it appears
+    await win.waitForSelector(`.br-web[data-tab="${tabId}"] .br-web-actions .ab-act[data-pin="highlight"]`, { state: 'visible' })
     await win.evaluate(id => window.__tether.browserClick(id, 'bar'), tabId) // "Devolver ao ‹agente›"
     await until('given back', async () => (await control()) === 'agent')
     const back = await tool('WebSnapshot')
@@ -322,10 +326,14 @@ test('browser control: take, pause, shield, help request with the clean hand-off
     const short = await spy.call('Tether.askUser', { targetId: target, message: 'olhe aqui', kind: 'other', timeoutMs: 1500 }, bs, 20_000)
     assert.deepEqual(short.result, { outcome: 'timeout' })
     assert.equal(await control(), 'user', 'the tab stays with the person')
+    await win.evaluate(id => window.__tether.browserReveal(`web:${id}`), tabId) // a bar out of sight is repainted when it appears
+    await win.waitForSelector(`.br-web[data-tab="${tabId}"] .br-web-actions .ab-act[data-pin="highlight"][data-label="Devolver mesmo assim"]`, { state: 'visible' }) // repainted once seen
     p = await until('expired pill', async () => { const x = await pane(); return / desistiu de esperar$/.test(x.controlText) && x })
     assert.match(p.controlText, /^Com você · .+ desistiu de esperar$/)
     assert.equal(p.action, 'Devolver mesmo assim')
     assert.equal(p.ask, null, 'no card once the request ran out')
+    await win.evaluate(id => window.__tether.browserReveal(`web:${id}`), tabId) // the bar of a pane out of sight is not painted until it appears
+    await win.waitForSelector(`.br-web[data-tab="${tabId}"] .br-web-actions .ab-act[data-pin="highlight"]`, { state: 'visible' })
     await win.evaluate(id => window.__tether.browserClick(id, 'bar'), tabId)
     await until('given back after timeout', async () => (await control()) === 'agent')
     assert.equal((await win.evaluate(() => window.__tether.browserSeals())).length, 0)
@@ -342,6 +350,8 @@ test('browser control: take, pause, shield, help request with the clean hand-off
     assert.match(String(late.error?.message), /^TAB_WITH_USER/, `the answer in flight is the held error: ${JSON.stringify(late)}`)
     assert.ok(!JSON.stringify(spy.events).includes('SECRET-H1B') && !JSON.stringify(late).includes('SECRET-H1B'), 'the value of her turn never reaches the agent')
     await sleep(500)
+    await win.evaluate(id => window.__tether.browserReveal(`web:${id}`), tabId) // the bar of a pane out of sight is not painted until it appears
+    await win.waitForSelector(`.br-web[data-tab="${tabId}"] .br-web-actions .ab-act[data-pin="highlight"]`, { state: 'visible' })
     await win.evaluate(id => window.__tether.browserClick(id, 'bar'), tabId) // manual take: handed back without a reload
     await until('given back (6)', async () => (await control()) === 'agent')
     await sleep(1200) // the resync's Runtime.disable/enable
