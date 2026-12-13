@@ -250,7 +250,12 @@ test('profiles in the app: Novo painel by profile, unsafe badge, Git Bash, manag
     await page.click('#btn-new')
     await page.waitForSelector('#dlg-new[open]')
     const groups = await page.locator('#dlg-new .ch-sep').allInnerTexts().then(l => l.map(s => s.trim().toLowerCase()))
-    assert.deepEqual(groups, ['claude', 'soul', 'shell', 'nota', 'vazio'], 'one group per agent, in that order, then the notes and the empty pane')
+    // The built-in agent extensions (hands, codex, hermes, ...) each bring a group of their own: Claude and Soul stay first,
+    // then the others, the shell, the notes, the open/new rows and the empty pane at the end.
+    assert.deepEqual(groups.slice(0, 2), ['claude', 'soul'], 'Claude and Soul groups come first')
+    assert.equal(new Set(groups.filter(g => g !== 'abrir')).size, groups.filter(g => g !== 'abrir').length, 'one group per agent')
+    const at = (g: string): number => groups.indexOf(g)
+    assert.ok(at('shell') > 1 && at('shell') < at('nota') && at('nota') < at('vazio') && at('vazio') === groups.length - 1, `the shell, the notes and the empty pane close the list: ${groups.join(',')}`)
     assert.equal((await page.evaluate(() => window.__tether.chooser()))?.highlight, 'claude', 'the Claude default profile is highlighted')
     const dev = page.locator('#dlg-new .ch-item[data-id="claude-dev"]')
     assert.equal(await dev.locator('.ch-hint').textContent(), UNSAFE, 'the args are shown on the item')
@@ -298,9 +303,10 @@ test('profiles in the app: Novo painel by profile, unsafe badge, Git Bash, manag
     assert.ok(self?.cmd, `command line of claude pid ${running.pid}`)
     assert.ok(self.cmd.includes(UNSAFE), `claude got ${UNSAFE}: ${self.cmd}`)
     assert.ok(self.cmd.includes('--model haiku'), `claude got TETHER_CLAUDE_ARGS too: ${self.cmd}`)
+    // The oldest tab may sit in the "+N" overflow of the bar (wider tabs); the active one is always drawn: bring Claude's forward first.
+    await hooks.activate(page, idClaude)
     const tab = page.locator(`.tether-tab:has(.text)`).filter({ has: page.locator('.unsafe:visible') })
     assert.equal(await tab.count(), 1, 'exactly one tab shows the unsafe badge')
-    await hooks.activate(page, idClaude)
     const head = page.locator(`.panel[data-slot-id="${idClaude}"] .status-bar`)
     assert.ok(await head.locator('.unsafe').isVisible(), 'the header shows the unsafe badge')
     assert.equal(await head.locator('.info-profile').textContent(), 'Claude modo dev', 'the header names the profile')
