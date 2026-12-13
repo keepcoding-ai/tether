@@ -202,6 +202,16 @@ test('issue workflows: the section and its origin, a shared edit that does not r
       const ms = app.getAppMetrics()
       return { mb: Math.round(ms.reduce((n, p) => n + p.memory.workingSetSize, 0) / 1024), renderer: Math.round(ms.filter(p => p.type === 'Tab').reduce((n, p) => n + p.memory.workingSetSize, 0) / 1024) }
     })
+    /** Diagnosis of the memory line: per process (type, pid, workingSet, private) and the window's own counters after a double GC. */
+    const cdp = await page.context().newCDPSession(page)
+    const deep = async (label: string): Promise<void> => {
+      await cdp.send('HeapProfiler.collectGarbage'); await cdp.send('HeapProfiler.collectGarbage')
+      const m = Object.fromEntries(((await cdp.send('Performance.getMetrics')) as { metrics: { name: string; value: number }[] }).metrics.map(x => [x.name, x.value]))
+      const dom = (await cdp.send('Memory.getDOMCounters')) as { documents: number; nodes: number; jsEventListeners: number }
+      const procs = await app!.evaluate(({ app }) => app.getAppMetrics().map(p => `${p.type}#${p.pid}:ws${Math.round(p.memory.workingSetSize / 1024)}/pv${Math.round((p.memory.privateBytes ?? 0) / 1024)}`))
+      console.log(`MEMDIAG ${label} heapUsedMB=${Math.round(m.JSHeapUsedSize! / 1048576 * 10) / 10} nodes=${dom.nodes} listeners=${dom.jsEventListeners} documents=${dom.documents} | ${procs.join(' ')}`)
+    }
+    await cdp.send('Performance.enable')
     const ensureOpen = async (p: Locator): Promise<void> => {
       await p.locator('.wf').waitFor()
       if ((await p.locator('.wf .wf-it').count()) === 0) await p.locator('.wf [data-wf="head"]').click()
@@ -268,7 +278,7 @@ test('issue workflows: the section and its origin, a shared edit that does not r
     await activate(`issue:${made.issue}`)
 
     // ---- 4. a second shared workflow: Trocar / Juntar --------------------------------------------------------------------------------
-    await saveShared(sharedText('revisão', 'Antes de entregar.', REVIEW_RULES))
+    const reviewId = await saveShared(sharedText('revisão', 'Antes de entregar.', REVIEW_RULES))
     await pressRow(p, 'issues.wf-apply')
     await pick('revis', 'revisão')
     await page.locator('.picker .pk-item', { hasText: 'Trocar' }).first().waitFor()
@@ -315,10 +325,18 @@ test('issue workflows: the section and its origin, a shared edit that does not r
     await chip.waitFor()
     const chipText = (await chip.innerText()).replace(/\s+/g, ' ')
     assert.ok(chipText.includes('workflow compartilhado') && chipText.includes('deploy') && chipText.includes('5 regras'), `the chip: ${chipText}`)
+    if (process.env.WF_MEM_CONTROL === '1') {
+      // Control: same time and same tabs, no workflow gesture.
+      await sleep(1000); await deep('CONTROL A'); const a = await metrics()
+      await sleep(14_000); await deep('CONTROL B'); const b = await metrics()
+      console.log(`MEDIDA CONTROLE: app inteiro ${a.mb} -> ${b.mb} MB`)
+      return
+    }
     await chip.click()
     await until(() => page.evaluate(i => window.__tether.activeId() === `workflow:${i}`, deployId), 15_000, 'the chip to open the workflow tab')
     await until(async () => (await wfPane(deployId).locator('.sw-rule').count()) === 5, 15_000, 'the tab to list the rules')
     await sleep(1000)
+    await deep('WORKFLOW A (tab open)')
     const open = await metrics()
     await pressRow(wfPane(deployId), 'issues.swf-remove')
     await page.getByRole('button', { name: /^\s*Apagar/ }).first().click()
@@ -341,7 +359,21 @@ test('issue workflows: the section and its origin, a shared edit that does not r
     await closer.first().dispatchEvent('click')
     await until(() => page.evaluate(i => !window.__tether.panelIds().includes(`workflow:${i}`), deployId), 15_000, 'the workflow tab to close')
     await sleep(1500)
+    await deep('WORKFLOW B (tab closed)')
     const closedNow = await metrics()
+    // Repeat: open and close another workflow tab 5 more times; if the renderer's heap/nodes/listeners climb, it is ours.
+    for (let k = 0; k < 5; k++) {
+      await follow(`tether://workflow/${reviewId}`)
+      await until(() => page.evaluate(i => window.__tether.panelIds().includes(`workflow:${i}`), reviewId), 15_000, 'the review tab to open')
+      await until(async () => (await wfPane(reviewId).locator('.sw-rule').count()) > 0, 15_000, 'the review tab to list rules')
+      await sleep(500)
+      const c = page.locator(`.tether-tab[data-slot="workflow:${reviewId}"] .close`)
+      await c.first().waitFor({ state: 'attached' })
+      await c.first().dispatchEvent('click')
+      await until(() => page.evaluate(i => !window.__tether.panelIds().includes(`workflow:${i}`), reviewId), 15_000, 'the review tab to close')
+    }
+    await sleep(1500)
+    await deep('WORKFLOW C (after 5 more open/close)')
     console.log(`\nMEDIDA (o app escondido): janela com a guia do workflow aberta ${open.renderer} MB, depois de fechar (sobra a lista "Ver todos": guias workflow:* abertas:${(await page.evaluate(() => window.__tether.panelIds())).filter(i => i.startsWith('workflow:')).length}) ${closedNow.renderer} MB; app inteiro ${open.mb} -> ${closedNow.mb} MB\n`)
 
     const bad = errors.filter(e => !/ResizeObserver loop/.test(e))
