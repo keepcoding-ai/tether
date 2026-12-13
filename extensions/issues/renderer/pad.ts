@@ -533,7 +533,7 @@ export class IssuesPad implements PadView {
       const gkey = `${this.by}.${g.key}`
       const isOpened = isOpen(this.foldsNow, gkey, this.by === 'moment' && SHUT.has(g.key), filt)
       const you = this.by === 'moment' && g.key === 'you'
-      const cut = you && !filt ? cutOldest(g.items, TOP, this.more || this.kept.size > 0 || this.resolving.size > 0) : { shown: g.items, extra: 0, cut: false }
+      const cut = you && !filt ? cutOldest(g.items, TOP, this.more, (s) => this.pinned(s.id)) : { shown: g.items, extra: 0, cut: false }
       let q = 0, d = 0, blocked = 0
       for (const s of g.items) { q += s.questions; d += s.delivered; if (s.counts.blocked > 0 && s.counts.doing === 0 && !s.pause) blocked++ }
       const note = you ? askWords({ q, d }) || 'tudo resolvido' : this.by === 'moment' && g.key === 'stale' ? 'sem mudança há 5 dias ou mais' : ''

@@ -208,9 +208,13 @@ export function isOpen(folds: Readonly<Record<string, boolean>>, key: string, sh
  * The cut of a long group: the first `keep` of `items` (already in order) while it is not `expanded`. `extra` is how many the cut
  * leaves out (what "mais N" says; with the group expanded it is the same number, for "só as N mais antigas"). Any list may use it.
  */
-export function cutOldest<T>(items: readonly T[], keep: number, expanded: boolean): { shown: readonly T[]; extra: number; cut: boolean } {
+export function cutOldest<T>(items: readonly T[], keep: number, expanded: boolean, stays?: (item: T) => boolean): { shown: readonly T[]; extra: number; cut: boolean } {
   const cut = items.length > keep
-  return { shown: cut && !expanded ? items.slice(0, keep) : items, extra: cut ? items.length - keep : 0, cut }
+  if (!cut || expanded) return { shown: items, extra: cut ? items.length - keep : 0, cut }
+  // The ones past the cut that `stays` (being answered) keep their rows; the rest stay cut.
+  let n = 0
+  const shown = stays ? items.filter((it) => n++ < keep || stays(it)) : items.slice(0, keep)
+  return { shown, extra: items.length - shown.length, cut }
 }
 
 // ---- a row ---------------------------------------------------------------------------------

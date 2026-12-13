@@ -136,6 +136,8 @@ test('the cut keeps the first N of an ordered list and says how many it leaves o
   assert.deepEqual(cutOldest(xs, 3, false), { shown: [1, 2, 3], extra: 4, cut: true })
   assert.deepEqual(cutOldest([1, 2, 3, 4, 5], TOP, false), { shown: [1, 2, 3, 4, 5], extra: 0, cut: false })
   assert.deepEqual(cutOldest([], 2, false), { shown: [], extra: 0, cut: false })
+  // A row being answered past the cut keeps its place; the rest stay cut ("mais N" counts only those).
+  assert.deepEqual(cutOldest(xs, TOP, false, (n) => n === 7), { shown: [1, 2, 3, 4, 5, 7], extra: 1, cut: true })
   assert.equal(TOP, 5)
 })
 
