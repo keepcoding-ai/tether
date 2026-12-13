@@ -659,6 +659,7 @@ export class Chooser {
     row.append(el('span', 'ch-i', iconEl(it.icon)), el('span', 'ch-t', name, hint))
     if (it.unsafe) { const u = el('span', 'ch-unsafe', iconEl('shield-warning'), UNSAFE_LABEL); u.title = UNSAFE_TOOLTIP; row.append(u) }
     if (it.detected) row.classList.add('det')
+    if (it.seal) name.append(el('span', 'selo', it.seal))
     if (it.badge) { const b = el('span', 'selo badge', it.badge); b.title = it.badge; name.append(b) }
     if (it.tag) { const t = el('span', 'ch-vtag', it.tag); t.title = `Abre em: ${it.tag}`; row.append(t) }
     if (adjustable) { const b = button('ib ch-adj-btn', 'Abrir com ajuste: a linha de comando no campo, só desta vez (Tab)'); b.tabIndex = -1; b.append(iconEl('sliders-horizontal')); row.append(b) }

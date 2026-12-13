@@ -4,8 +4,8 @@
 //   1. "Dar esta guia a um agente…": every row has the engine's icon (title and aria-label "Claude" / "soul") in a fixed column,
 //      and the icon, the avatar and the name sit at the same x in a row with an emblem and in one without; the emblem's slot is
 //      the same x too; typing the engine's name filters by it;
-//   2. the channel's member list shows each member's engine in the place the generic robot was;
-//   3. "Juntar agente…" (the many box) has the same column; the "@" list of the speaking box too.
+//   2. the channel's members' box (the count in the header) shows each member's engine in the place the generic robot was;
+//   3. "Juntar agente…" (the same box, every agent listed) has the same column; the "@" list of the speaking box too.
 // Pictures go to C:/atrium/.tmp/tether-agents/onda-3/espiar/. Run alone: node --test test/e2e/app.pick-engine-icon.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -156,23 +156,27 @@ test('engine icon: the agent lists show it in a fixed column, the members and th
     await page.evaluate(i => window.__tether.ext.channels.run('channels.open', { channel: i }), hz)
     const pane = page.locator(`.ch-pane[data-channel="${hz}"]`)
     await pane.waitFor()
-    if (!(await pane.locator('.ch-members').isVisible())) await pane.locator('.ch-bar button[aria-label="Membros"]').click()
-    const em = (id: string) => pane.locator(`.ch-mrow[data-member="${id}"] .ch-em`)
-    await em(kaiClaude).waitFor()
-    assert.equal(await em(kaiClaude).getAttribute('title'), 'Claude')
-    assert.equal(await em(leidaSoul).getAttribute('title'), 'soul')
-    assert.equal(await em(kaiClaude).getAttribute('aria-label'), 'Claude')
-    const mx = await pane.locator('.ch-mrow[data-member] .ch-em').evaluateAll(es => es.map(e => Math.round(e.getBoundingClientRect().left * 10) / 10))
+    await pane.locator('.ch-sub button.ch-count', { hasText: '2 membros' }).click()
+    await picker.waitFor()
+    await page.waitForFunction(() => document.querySelectorAll('dialog.picker[open] li.pk-item').length === 2)
+    const em = (name: string) => rows.filter({ hasText: name }).locator('.pk-engine')
+    await em('kai').waitFor()
+    assert.equal(await em('kai').getAttribute('title'), 'Claude')
+    assert.equal(await em('leida').getAttribute('title'), 'soul')
+    assert.equal(await em('kai').getAttribute('aria-label'), 'Claude')
+    const mx = await rows.locator('.pk-engine').evaluateAll(es => es.map(e => Math.round(e.getBoundingClientRect().left * 10) / 10))
     assert.equal(new Set(mx).size, 1, `the engine icon sits at the same x in every member row (${mx.join(', ')})`)
-    assert.notEqual(await em(kaiClaude).innerHTML(), await em(leidaSoul).innerHTML(), 'the two engines draw two different icons')
-    await pane.screenshot({ path: join(SHOTS, 'icone-motor-membros.png') })
+    assert.notEqual(await em('kai').innerHTML(), await em('leida').innerHTML(), 'the two engines draw two different icons')
+    await page.screenshot({ path: join(SHOTS, 'icone-motor-membros.png') })
+    await page.keyboard.press('Escape')
+    await picker.waitFor({ state: 'detached' })
 
-    // ---- 3. "Juntar agente…": the many box, with the same column ----
+    // ---- 3. "Juntar agente…": the same box with every agent, in the same column ----
     await pane.locator('.ch-bar .ch-join').click()
     await picker.waitFor()
     await rows.first().waitFor()
-    assert.equal(await rows.count(), 2)
-    assert.deepEqual((await rows.evaluateAll(lis => lis.map(li => li.querySelector('.pk-engine')?.getAttribute('title') ?? ''))).sort(), ['Claude', 'soul'])
+    assert.equal(await rows.count(), 4, 'every agent is listed (the two members marked)')
+    assert.deepEqual((await rows.evaluateAll(lis => lis.map(li => li.querySelector('.pk-engine')?.getAttribute('title') ?? ''))).sort(), ['Claude', 'Claude', 'soul', 'soul'])
     allSame(await rect(rows, '.pk-engine'), 'join: engine icon')
     allSame(await rect(rows, '.pk-label'), 'join: name')
     await page.keyboard.press('Escape')

@@ -15,6 +15,8 @@ export interface PollFormOptions {
   open(args: PollArgs): Promise<void>
   /** The form closed (Esc, cancel, or the poll opened): the box takes the focus back. */
   closed(): void
+  /** A broadcast's poll: its voters are the message's target, so the form has no "Quem vota" (read each time it opens). */
+  targeted?(): boolean
 }
 
 /** What a test reads of the form. */
@@ -59,6 +61,7 @@ export interface PollForm {
 export function createPollForm(opts: PollFormOptions): PollForm {
   const id = `ch-pf-${++formSeq}`
   const root = el('div', 'ch-pf')
+  let targeted = false
   root.hidden = true
   // Shown, it freezes the native pages (app/renderer/overlay-freeze.ts FREEZES_ATTR): over the docked card it would sit under one.
   root.dataset.freezes = ''
@@ -233,7 +236,7 @@ export function createPollForm(opts: PollFormOptions): PollForm {
   }
 
   const paintErrors = (): void => {
-    const errors = tried ? validateDraft(draft).errors : {}
+    const errors = tried ? validateDraft(draft, targeted).errors : {}
     const put = (box: HTMLElement, msg: string | undefined): void => { box.textContent = msg ?? ''; box.hidden = msg === undefined }
     put(qErr, errors.question)
     put(oErr, errors.options)
@@ -244,9 +247,9 @@ export function createPollForm(opts: PollFormOptions): PollForm {
 
   const paintFoot = (): void => {
     const ms = deadlineMs(draft)
-    const voters = draft.called.length + (draft.includeYou ? 1 : 0)
+    const voters = targeted ? 0 : draft.called.length + (draft.includeYou ? 1 : 0)
     footText_.textContent = footText(Date.now(), ms, voters)
-    const gone = deafText(deafOf(members, draft.called), Date.now(), ms)
+    const gone = targeted ? '' : deafText(deafOf(members, draft.called), Date.now(), ms)
     deaf.textContent = gone
     deaf.hidden = gone === ''
     err.textContent = error
@@ -279,7 +282,7 @@ export function createPollForm(opts: PollFormOptions): PollForm {
     if (busy) return
     tried = true
     error = ''
-    const { errors, args } = validateDraft(draft)
+    const { errors, args } = validateDraft(draft, targeted)
     if (!args) {
       paintErrors()
       paintFoot()
@@ -326,6 +329,8 @@ export function createPollForm(opts: PollFormOptions): PollForm {
     element: root,
     show(question) {
       members = opts.members()
+      targeted = opts.targeted?.() === true
+      wRow.line.hidden = targeted
       if (root.hidden) {
         draft = emptyDraft(members.map(m => m.id))
         error = ''

@@ -267,6 +267,8 @@ export type ErrorCode =
   | 'too-many'          // a creation from afar over its ceiling (RR5 M-2, afar-caps.ts): per device or house, hourly or live
   | 'door-unavailable'  // the agent door is not live in this process (a satellite), or the owning extension left
   | 'door-no-pty'       // a door write to a slot with no process
+  | 'no-suspend'        // the door's slots.sleep(suspended) of a pane the person marked "Não suspender" (layout noSuspendPanes)
+  | 'not-agent'         // the door's slots.sleep of a shell: no session to resume, nothing to put to sleep
   | 'door-denied'       // the caller's identity does not match
   | 'unknown-verb'      // no contributed verb by that namespace and name
   | 'unknown-request'   // ext-request: no handler by that extension and name

@@ -123,7 +123,7 @@ import { resolveExtensions, type ExtensionChoices } from '../shared/ext-state.ts
 import { registerAgentUi } from './agent-ui.ts'
 import { registerProfileOption } from './profile-options.ts'
 import { ProcsStore } from './procs-store.ts'
-import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ChooserPlace, ChooserSource, ChooserSourceScope, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
+import type { ChoiceResolution, ChooserDestination, ChooserDestinations, ChooserPlace, ChooserSource, ChooserSourceScope, ContextMenuEntry, ContextMenuItem, CoreRowId, ContextMenuRow, ContextMenuSurface, FileOpener, FilePane, LooseCause, ManagerMenuOptions, MenuPin, PadHost, PadType, TabMenuOptions, TetherUi, WakeAnswer } from './ext-api.ts'
 import { DESK_PLACE_LABEL, GO_DESK_LABEL, GO_PANE_LABEL, WAKE_DESK_LABEL, WAKE_PANE_LABEL, managerDeskItems, managerDeskTail, managerGroupedEntries, managerPaneEntries } from './manager-menu-rules.ts'
 import { DisabledPane, disabledTab, type DisabledPaneHost } from './disabled-pane.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
@@ -7523,6 +7523,12 @@ function activateRendererExtensions(): void {
     const ownSystemDesk = (deskId: string): void => {
       if (!manifest.contributes?.systemDesks?.some(d => d.id === deskId)) throw new Error(`mesa de sistema não declarada no manifesto de ${id}: ${deskId}`)
     }
+    /** This extension's floating menu (`menus.context`, and a row's menu in its boxes). */
+    const extContextMenu = (x: number, y: number, entries: readonly ContextMenuRow[], opener?: HTMLElement, menu?: ContextMenuSurface): void => {
+      showContextMenu(x, y, fromExtMenu(entries, manifest.id), opener, undefined, menu
+        ? { id: `ext:${manifest.id}:${menu.menu}`, label: menu.label ?? `${manifest.displayName}: menu`, ...(menu.strip === false ? { strip: false } : {}), ...(menu.preset ? { preset: true } : {}) }
+        : { id: `ext:${manifest.id}:context`, label: `${manifest.displayName}: menu` })
+    }
     return {
       id,
       brand: BRAND,
@@ -7632,10 +7638,11 @@ function activateRendererExtensions(): void {
         slot: spec => createSlotOn(spec),
         item: spec => createItemOn(spec),
       },
+      // A row's menu in a box (`PickSpec.rowMenu`) is this extension's context menu, opened inside the box.
       pick: {
-        list: spec => door.pickList(spec),
-        steps: (first, second) => door.pickSteps(first, second),
-        many: spec => door.pickMany(spec),
+        list: spec => door.pickList(spec, extContextMenu),
+        steps: (first, second) => door.pickSteps(first, second, extContextMenu),
+        many: spec => door.pickMany(spec, extContextMenu),
       },
       objects: door.objectsFor(id),
       daemon: door.daemonFor(id),
@@ -7715,9 +7722,7 @@ function activateRendererExtensions(): void {
       },
       menus: {
         app: (item: RegistryMenuItem<CommandContext>) => add(menuRegistry.appendMenuItem(MenuId.App, item as RegistryMenuItem)),
-        context: (x, y, entries: readonly ContextMenuRow[], opener, menu) => showContextMenu(x, y, fromExtMenu(entries, manifest.id), opener, undefined, menu
-          ? { id: `ext:${manifest.id}:${menu.menu}`, label: menu.label ?? `${manifest.displayName}: menu`, ...(menu.strip === false ? { strip: false } : {}), ...(menu.preset ? { preset: true } : {}) }
-          : { id: `ext:${manifest.id}:context`, label: `${manifest.displayName}: menu` }),
+        context: extContextMenu,
       },
       links: {
         follow: (target, origin) => openLink(target, origin),

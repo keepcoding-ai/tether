@@ -38,10 +38,28 @@
 //     queued request carries `until` = the deadline (the core drops it then, a restart included) and is cancelled when the
 //     poll closes before its time: a closed poll is never asked.
 //   - the RESULT, to the author alone (an agent), once, after the poll left the index. The result line is delivered to no one.
+// Broadcasts (P8b, rules.ts `isBroadcast`): `members` holds only the owner. Each message or poll of the owner (or the person) names
+// its target, resolved to agent ids ONCE when it is said (one enumeration of the panes) and kept on the line; it is delivered to
+// those ids alone, never through `pending` (no merge: each one is a question of its own) nor `missed` (no return notice, no gap).
+// It opens a round (broadcast.ts, daemon/rounds.ts): one mechanical state per target moved by the events we already get (the
+// receipt or `onDidDeliver` -> delivered, its text in the pane or a `channels read` past it -> read, a turn starting after it ->
+// thinking, its reply or vote -> replied), with counters moved one step at a time. Only open rounds are in memory; they live in
+// files of their own, written by ONE timer for the whole tether, and close by their deadline (the polls' one clock) or by the
+// owner. A target replies only to an open round that asked it, and its reply goes to the owner alone; in the open mode each target
+// gets the others' replies in ONE summary when the round closes. A target whose process does not run stays `queued`.
+// The waves (`reachLater`): a suspended or hibernated target is woken to get its line, the live ones first (at once), then
+// each round's suspended (wave 2), then its hibernated (wave 3). Event-driven, no timer per agent: at most WAKE_CAP targets of
+// the whole tether are woken and not back at once, the next one starts when one goes back. Waking is the core's `slots.start`;
+// when the slot runs (`spawned`) the ORIGINAL lines of its open rounds go (never a notice); on its busy -> idle edge after them
+// it goes back as it was (`slots.sleep`, the core's stop with the intent, no app), and the round records `prev`, `woke` and
+// `wake` (`waking`, `back`). A round that closes puts back an idle woken target and drops one still waiting. The person's pane
+// (`with-user`) is not woken: it waits with that reason. `waking` is on disk, so a restart puts those back.
 import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
 import { DisposableStore, toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { DeliveryMessage, DeliveryReceipt, TetherDaemon } from '../../../src/daemon/ext-api.ts'
-import type { SlotState } from '../../../src/daemon/protocol.ts'
+import type { DeskMapDesk, DeskMapPane, SlotState } from '../../../src/daemon/protocol.ts'
+import { newRound, parseTarget, repliedOf, resolveTarget, roundPage, ROUND_TIMEOUT_DEFAULT_MS, type AgentFacts, type Round, type RoundClosedBy, type RoundMember, type RoundCounts, type RoundFilter, type RoundPage } from '../broadcast.ts'
+import { createRoundBook, type WavePatch } from './rounds.ts'
 import {
   agentOwnerOf, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
   nextPollDeadline, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
@@ -49,6 +67,7 @@ import {
   giveRefusal, reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, roleIn, sayRefusal, slugOf, sumReactions, tallyText, USER,
   type AgentId, type Channel, type ChannelId, type Line, type LineEventType, type OpenPoll, type PollClosedBy, type PollMissingWhy, type PollPerson,
   type PollResult, type Reaction, type ReactionRide, type Who,
+  broadcastSayRefusal, isBroadcast, isBroadcastAuthor, lineVisibleTo, type BroadcastTarget, type TargetState,
 } from '../rules.ts'
 import { withFiles, type FileRefusal } from '../attachments.ts'
 import { storeFiles, type FileSource } from './files.ts'
@@ -58,6 +77,7 @@ import {
   AFAR_MARK, joinedLine, joinedNotice, leftLine, mergedNotice, MODERATOR_NAME, mutedLine, mutedNotice, ownerChangedLine, ownerEndedLine,
   quietLine, unquietLine, removedLine, removedNotice, renamedLine, reopenedLine, returnNotice, SYSTEM_FROM, unmutedLine, unmutedNotice, withReplyHint, withVoteHint, type DeskClosedWhy, type Tally,
   deafenedNotice, gapText, undeafenedNotice, reservedLine, unreservedLine, sharedLine, sharedMoreNotice,
+  roundSummaryText, withBroadcastHint,
 } from './notices.ts'
 
 /** What the fan-out uses of the daemon API (`desks` tells a sleeping desk from a stopped process; without it, "parado"). */
@@ -65,6 +85,9 @@ import {
 export const TO_PERSON = { to: 'person' } as const
 
 export type ChannelsApi = Pick<TetherDaemon, 'slots' | 'delivery' | 'attention' | 'events' | 'settings' | 'log'> & Partial<Pick<TetherDaemon, 'desks'>>
+
+/** At most this many broadcast targets of the whole tether woken by the waves and not put back to sleep yet. */
+export const WAKE_CAP = 8
 
 /** The moderator's name setting. */
 export const MODERATOR_NAME_KEY = 'extensions.channels.moderatorName'
@@ -78,6 +101,7 @@ export type Refusal =
   | 'unknown-agent' | 'bad-request'
   | 'unknown-line' | 'not-a-message' | 'too-old' | 'not-own' | 'answered' | 'deleted' | 'already-pinned' | 'not-pinned' | 'too-many-pins' | 'bad-reaction' | 'limit' | 'slow-down'
   | 'too-long' | 'vote-first' | 'nobody-called' | 'poll-closed' | 'not-called' | 'bad-option' | 'not-author'
+  | 'broadcast-not-asked' | 'no-target' | 'nobody-targeted' | 'unknown-round' | 'broadcast'
   | FileRefusal
 
 export type Outcome<T> = ({ ok: true } & T) | { ok: false; error: Refusal }
@@ -100,6 +124,10 @@ export interface PollInput {
   timeoutMs?: number
   /** The poll was opened from a device (the pipe's client is `remote`). */
   fromAfar?: boolean
+  /** Only in a broadcast, and required there: whom it calls (rules.ts `BroadcastTarget`), in place of `to`. */
+  target?: BroadcastTarget
+  /** Only in a broadcast: `open` sends each target the others' votes in one summary when the poll closes. Default closed. */
+  mode?: 'closed' | 'open'
 }
 
 export interface VoteInput {
@@ -150,7 +178,20 @@ export interface SayInput {
    * hears changed since, so she never says to more (or other) agents than the screen showed. Absent: not checked.
    */
   audRev?: number
+  /** Only in a broadcast, and required of its owner (or the person) there: whom the message reaches (rules.ts `BroadcastTarget`). */
+  target?: BroadcastTarget
+  /** Only an owner's message in a broadcast: a quick question (the delivered text asks for ONE line). */
+  quick?: boolean
+  /** Only an owner's message in a broadcast: `open` sends each target the others' replies in one summary when the round closes. Default closed. */
+  mode?: 'closed' | 'open'
 }
+
+/** `channels round`: a page of the targets of the round `seq` with their state, and its counters; `close` closes it first. */
+export interface RoundInput { seq: number; state?: RoundFilter; cursor?: string; limit?: number; close?: boolean }
+/** A round as its owner sees it: everything but the targets, which come in `page`. */
+export interface RoundView { round: Omit<Round, 'members'>; open: boolean; page: RoundPage }
+/** Event `round`: a round opened, moved (batched: one timer for the whole tether) or closed. Counters only, never who. */
+export interface RoundEvent { channelId: ChannelId; seq: number; counts: RoundCounts; closed?: Round['closed'] }
 
 export interface ReactInput {
   /** The seq of the message reacted to. */
@@ -176,7 +217,7 @@ export interface Channels {
    */
   noteRead(id: ChannelId, agent: AgentId, seq: number): void
   /** A common channel. An agent creator joins as its member and owner; the person creates a channel she owns. */
-  create(who: Who, input: { name: string; title?: string } & FromAfar): Promise<Outcome<{ channel: Channel; line: Line }>>
+  create(who: Who, input: { name: string; title?: string; kind?: Channel['kind'] } & FromAfar): Promise<Outcome<{ channel: Channel; line: Line }>>
   /** A line from a member (role `member`, the owner too) or the moderator (`who: 'user'`). Delivered to every member but the speaker. */
   say(who: Who, id: ChannelId, input: SayInput): Promise<Outcome<{ line: Line; receipts: Record<AgentId, LineReceipt> }> & { file?: string }>
   /**
@@ -215,6 +256,8 @@ export interface Channels {
   pollClose(who: Who, id: ChannelId, poll: number, opts?: FromAfar): Promise<Outcome<PollClosed>>
   /** The one clock of the polls: armed or not, and for when (ms since the epoch). For tests and diagnosis. */
   pollClock(): { armed: boolean; at?: number }
+  /** A round of a broadcast, for its owner or the person: its counters and a page of its targets; `close` closes an open one. */
+  round(who: Who, id: ChannelId, input: RoundInput): Promise<Outcome<RoundView>>
   /** `agent` absent: `who` joins itself. `already: true` (and no line) when it was a member. */
   join(who: Who, id: ChannelId, agent?: AgentId, opts?: FromAfar): Promise<Outcome<{ channel: Channel; already: boolean; line?: Line }>>
   leave(agent: AgentId, id: ChannelId): Promise<Outcome<{ channel: Channel; line: Line }>>
@@ -527,6 +570,12 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
    */
   async function sees(ch: Channel, who: Who, seq: number): Promise<boolean> {
     if (who === USER || visibleTo(who, seq, ch)) return true
+    // A broadcast's target sees by the line (rules.ts `broadcastSees`): an open round that asked it, else the line itself.
+    if (isBroadcast(ch) && !hears(ch, who)) {
+      if (Object.hasOwn(book.get(ch.id, seq)?.members ?? {}, who)) return true
+      const [l] = await store.peek(ch.id, seq, seq)
+      return l?.seq === seq && lineVisibleTo(who, l, ch)
+    }
     return visibleTo(who, seq, ch, (await store.audience(ch.id))[who] ?? [])
   }
   /** Whether a line goes to `agent` now: it hears the channel and, a derived line (an edit, a pin), it sees the line it is about. */
@@ -685,16 +734,25 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     // Out of the conversation (deafened, or out of a reserved one): nothing of the channel reaches it, not even a notice about
     // itself (deafen and undeafen send their own; one who joins during a reservation learns it at its end, by the gap).
     if (isMember(ch, agent) && !hears(ch, agent)) return
-    if (isAway(agent)) { remember(agent, ch.id, line); return }
+    if (isAway(agent)) {
+      // A broadcast's target is never remembered (no return notice, no gap): it waits for the waves.
+      if (isBroadcast(ch) && !isMember(ch, agent)) reachLater(ch, line.seq, agent)
+      else remember(agent, ch.id, line)
+      return
+    }
     await send(agent, noticeOf(ch, body, line.seq))
   }
 
-  /** Every member but `except` gets the line; `personal` gives some of them their own text instead. */
-  async function fanout(ch: Channel, line: Line, except?: AgentId, personal?: ReadonlyMap<AgentId, string>): Promise<Record<AgentId, LineReceipt>> {
+  /**
+   * Every member but `except` gets the line; `personal` gives some of them their own text instead. `audience`: agents that are no
+   * members (a broadcast's targets) that get it too, each by its `personal` text.
+   */
+  async function fanout(ch: Channel, line: Line, except?: AgentId, personal?: ReadonlyMap<AgentId, string>, audience?: readonly AgentId[]): Promise<Record<AgentId, LineReceipt>> {
     const out: Record<AgentId, LineReceipt> = {}
     // Reactions ride only on a message (a line that is delivered anyway), never on a notice or a reaction.
     const tail = line.kind === 'message' ? tailOnce(ch.id, line.seq) : undefined
-    await Promise.all(Object.keys(ch.members).map(async (agent) => {
+    const who = audience?.length ? [...new Set([...Object.keys(ch.members), ...audience])] : Object.keys(ch.members)
+    await Promise.all(who.map(async (agent) => {
       if (agent === except) return
       const text = personal?.get(agent)
       if (text !== undefined) { await tell(agent, ch, text, line); return }
@@ -734,7 +792,14 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     raised.clear()
   }
   function noteRead(id: ChannelId, agent: AgentId, seq: number): void {
-    if (disposed || !store.markRead(id, agent, seq)) return
+    if (disposed) return
+    // A broadcast's target has no cursor in the index: its open rounds up to `seq` are read.
+    const bc = store.get(id)
+    if (bc && isBroadcast(bc) && !hears(bc, agent)) {
+      for (const r of book.ofAgent(agent)) if (r.id === id && r.round.seq <= seq) book.move(id, r.round.seq, agent, 'read')
+      return
+    }
+    if (!store.markRead(id, agent, seq)) return
     const at = store.get(id)?.members[agent]?.readUpTo
     if (at === undefined) return
     let per = raised.get(id)
@@ -776,6 +841,11 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     try { api.attention.seen(s.slotId) } catch (e) { api.log(`attention.seen ${s.slotId}: ${(e as Error).message}`) }
   }
   own.add(api.delivery.onDidDeliver((r) => {
+    const cast = roundReceipts.get(r.id)
+    if (cast) {
+      roundReceipts.delete(r.id)
+      if (r.state === 'inside' || r.state === 'typed') book.move(cast.id, cast.seq, cast.agent, reachedPane(r) ? 'read' : 'delivered')
+    }
     const key = byReceipt.get(r.id)
     const waited = key !== undefined && pending.get(key)?.receipt === r.id ? untrack(key) : undefined
     // What waited in the queue and was let go with its own text has been read (a merged notice has no `reads`).
@@ -795,9 +865,323 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   own.add(api.slots.onState((s) => {
     const w = turns.get(s.slotId)
     if (w) observe(s, w)
+    followWoken(s)
+    // A turn that started after a round's message reached the target: it is thinking (its open rounds, from the reverse index).
+    if (s.turn === 'busy' && s.busySince) {
+      const since = Date.parse(s.busySince)
+      for (const { id, round } of book.ofAgent(s.slotId)) {
+        const m = round.members[s.slotId]!
+        if ((m.state === 'delivered' || m.state === 'read') && m.at !== undefined && since >= Date.parse(m.at)) book.move(id, round.seq, s.slotId, 'thinking')
+      }
+    }
   }))
 
   const fail = (error: Refusal): { ok: false; error: Refusal } => ({ ok: false, error })
+
+  // ---- broadcasts (see the header) ----
+  const isoNow = (): string => new Date(clock.now()).toISOString()
+  const book = createRoundBook(store, {
+    clock: readClock, now: isoNow, log: (m) => api.log(m),
+    changed: (channelId, r) => api.events.emit('round', { channelId, seq: r.seq, counts: { ...r.counts }, ...(r.closed ? { closed: r.closed } : {}) } satisfies RoundEvent, TO_PERSON),
+  })
+  /** The deliveries of a round still in the core's queue: receipt -> the round and the target (bounded by the open rounds' targets). */
+  const roundReceipts = new Map<string, { id: ChannelId; seq: number; agent: AgentId }>()
+
+  // ---- the waves (see the header): the sleeping targets woken a few at a time, each put back as it was ----
+  type Prev = 'suspended' | 'asleep'
+  /** The rounds waiting to wake targets, in the order they asked: each one's suspended (wave 2) before its hibernated (wave 3). */
+  const waves = new Map<string, Record<Prev, AgentId[]>>()
+  /** The targets in some wave, with how they slept: one wake per agent, however many rounds wait for it. */
+  const sleepers = new Map<AgentId, Prev>()
+  /** Targets whose turn came while the person held the pane: not woken, tried again at the next pump. */
+  const heldBack = new Map<AgentId, Prev>()
+  /** Woken and not back (at most WAKE_CAP): `delivered` once its rounds' lines went, `busy` once a turn started after them. */
+  const woken = new Map<AgentId, { prev: Prev; delivered: boolean; busy: boolean; live: boolean }>()
+  let pumpArmed = false
+
+  /** How the target sleeps now (the slot's intent, else the desk map), or undefined when it runs or just stopped. */
+  function sleepOf(agent: AgentId): Prev | undefined {
+    const s = slotOf(agent)
+    if (!s || slotIsLive(s)) return undefined
+    const d = api.desks?.deskOf(agent)
+    const p = d?.panes.find((x) => x.id === agent)
+    if (s.want === 'asleep' || d?.asleep === true || p?.asleep === true) return 'asleep'
+    if (s.want === 'suspended' || p?.suspended === true) return 'suspended'
+    return undefined
+  }
+  /** The open rounds that still owe `agent` their line (it never got it). */
+  const owedRounds = (agent: AgentId): Array<{ id: ChannelId; round: Round }> =>
+    book.ofAgent(agent).filter((r) => r.round.members[agent]!.state === 'queued')
+  /** Writes `patch` on `agent` in each of its open rounds that `pick` chooses. */
+  function markRounds(agent: AgentId, patch: WavePatch, pick: (m: RoundMember) => boolean): void {
+    for (const { id, round } of book.ofAgent(agent)) if (pick(round.members[agent]!)) book.mark(id, round.seq, agent, patch)
+  }
+
+  /**
+   * THE SEAM OF THE WAVES: a target of the round `seq` whose process does not run now. A suspended or hibernated one joins the
+   * round's wave (its `prev` on the round); one that only stopped stays `queued` until it runs again. Nothing is remembered for
+   * it (no return notice, no gap). A line that is no round (an open round's summary) waits for nothing.
+   */
+  function reachLater(ch: Channel, seq: number, agent: AgentId): void {
+    if (disposed) return
+    const round = book.get(ch.id, seq)
+    if (!round || !Object.hasOwn(round.members, agent) || woken.has(agent)) return
+    const prev = round.members[agent]!.prev ?? sleepOf(agent)
+    if (!prev) return
+    if (round.members[agent]!.prev !== prev) book.mark(ch.id, seq, agent, { prev })
+    if (sleepers.has(agent) || heldBack.has(agent)) return
+    const key = `${ch.id} ${seq}`
+    let wave = waves.get(key)
+    if (!wave) waves.set(key, (wave = { suspended: [], asleep: [] }))
+    wave[prev].push(agent)
+    sleepers.set(agent, prev)
+    schedulePump()
+  }
+
+  /** One pump per tick: every target a round's fan-out queued is in its wave before the first one is woken. */
+  function schedulePump(): void {
+    if (pumpArmed || disposed) return
+    pumpArmed = true
+    queueMicrotask(() => { pumpArmed = false; pump() })
+  }
+  /** The next sleeper in wave order, out of its wave. */
+  function nextSleeper(): AgentId | undefined {
+    for (const [key, wave] of waves) {
+      for (const list of [wave.suspended, wave.asleep]) {
+        while (list.length) {
+          const agent = list.shift()!
+          if (sleepers.has(agent)) return agent
+        }
+      }
+      waves.delete(key)
+    }
+    return undefined
+  }
+  /**
+   * Wakes sleepers while fewer than WAKE_CAP are woken and not back: the held ones first (their turn came already). The `woke`
+   * marks of the whole batch go to disk in ONE write before any of them starts.
+   */
+  function pump(): void {
+    if (disposed) return
+    const batch: AgentId[] = []
+    for (const [agent, prev] of [...heldBack]) {
+      if (woken.size >= WAKE_CAP) break
+      if (!owedRounds(agent).length || !sleepOf(agent)) { heldBack.delete(agent); continue }
+      if (!api.slots.userFree(agent)) continue
+      heldBack.delete(agent)
+      if (wake(agent, prev)) batch.push(agent)
+    }
+    while (woken.size < WAKE_CAP) {
+      const agent = nextSleeper()
+      if (agent === undefined) break
+      const prev = sleepers.get(agent)!
+      sleepers.delete(agent)
+      if (wake(agent, prev)) batch.push(agent)
+    }
+    if (!batch.length) return
+    void book.flush().then(() => Promise.all(batch.map((agent) => api.slots.start(agent).catch((e: unknown) => {
+      api.log(`canais: acordar ${agent} para o broadcast falhou: ${(e as Error).message}`)
+      putBack(agent)
+    }))))
+  }
+  /** Takes the target into the woken (its rounds marked `waking`); whether it is to be started. */
+  function wake(agent: AgentId, prev: Prev): boolean {
+    if (!owedRounds(agent).length || !sleepOf(agent)) return false // it came back on its own, or nothing is owed any more
+    if (!api.slots.userFree(agent)) {
+      heldBack.set(agent, prev)
+      markRounds(agent, { why: 'with-user' }, (m) => m.state === 'queued')
+      return false
+    }
+    woken.set(agent, { prev, delivered: false, busy: false, live: false })
+    markRounds(agent, { prev, woke: true, wake: 'waking', why: undefined }, (m) => m.state === 'queued')
+    return true
+  }
+  /** The woken target goes back to sleep as it was (`slots.sleep`, no app); its rounds say `back`; the next sleeper is woken. */
+  function putBack(agent: AgentId): void {
+    const w = woken.get(agent)
+    if (!w) return
+    woken.delete(agent)
+    markRounds(agent, { wake: 'back' }, (m) => m.wake === 'waking')
+    void api.slots.sleep(agent, w.prev).catch((e: unknown) => {
+      // Refused (the person took the pane, or marked it "Não suspender"): it stays awake, and its rounds say so.
+      api.log(`canais: devolver ${agent} ao sono (${w.prev}) recusado: ${(e as Error).message}`)
+      markRounds(agent, { wake: undefined }, (m) => m.wake === 'back')
+    })
+    schedulePump()
+  }
+  /**
+   * The target runs again (`spawned`): the ORIGINAL lines of its open rounds that never reached it go now (the owner's message, a
+   * poll's request), never a notice. Out of any wave; a woken one with nothing left goes back at once.
+   */
+  async function reachReturned(agent: AgentId): Promise<void> {
+    sleepers.delete(agent)
+    heldBack.delete(agent)
+    const w = woken.get(agent)
+    const owed = owedRounds(agent)
+    if (w) { w.delivered = true; w.live = true }
+    if (!owed.length) { if (w) putBack(agent); return }
+    await Promise.all(owed.map(({ id, round }) => lane(id, async () => {
+      const c = store.get(id)
+      if (!c || !book.get(id, round.seq)) return
+      if (round.kind === 'poll') {
+        const p = openPolls(c).find((x) => x.seq === round.seq)
+        if (p) await ask(c, p, [agent])
+        return
+      }
+      const [l] = await store.peek(id, round.seq, round.seq)
+      if (l?.seq === round.seq) await castTo(c, l, agent)
+    })))
+  }
+  /** A state of a woken target: back to sleep on the busy -> idle edge after its lines; a start that died gives the slot back. */
+  function followWoken(s: SlotState): void {
+    const w = woken.get(s.slotId)
+    if (!w) return
+    if (slotIsLive(s)) {
+      w.live = true
+      if (!w.delivered) return
+      if (s.turn === 'busy') w.busy = true
+      else if (w.busy) putBack(s.slotId)
+      return
+    }
+    // It was up and stopped (an error, an exit, the person): the waves let it go and give it its intent back.
+    if (w.live) putBack(s.slotId)
+  }
+  /**
+   * The round closes: a woken target that is idle and owed nothing else goes back now (a busy one at its idle edge); a target
+   * still waiting for its wave and owed nothing else leaves the wave. Before the round is written, so it is written `back`.
+   */
+  function wavesAtClose(id: ChannelId, round: Round): void {
+    waves.delete(`${id} ${round.seq}`)
+    for (const agent of Object.keys(round.members)) {
+      const others = owedRounds(agent).some((r) => !(r.id === id && r.round.seq === round.seq))
+      if (others) continue
+      sleepers.delete(agent)
+      heldBack.delete(agent)
+      const w = woken.get(agent)
+      const s = slotOf(agent)
+      if (w && w.live && s?.turn !== 'busy') putBack(agent)
+    }
+  }
+  /**
+   * After a restart: a target woken and not back (`waking` on disk) goes back to sleep; a sleeper still owed its line joins
+   * its round's wave again.
+   */
+  function resumeWaves(): void {
+    for (const c of store.channels()) {
+      if (!isBroadcast(c)) continue
+      for (const round of book.openOf(c.id)) {
+        for (const [agent, m] of Object.entries(round.members)) {
+          if (m.woke && m.wake === 'waking' && m.prev) {
+            if (woken.has(agent)) continue
+            woken.set(agent, { prev: m.prev, delivered: true, busy: false, live: true })
+            putBack(agent)
+          } else if (m.state === 'queued' && !m.woke && isAway(agent)) reachLater(c, round.seq, agent)
+        }
+      }
+    }
+  }
+
+  /** A target's delivery: queued, it waits for `onDidDeliver`; handed to the pane, the round moves now. */
+  function roundReceipt(id: ChannelId, seq: number, agent: AgentId, r: DeliveryReceipt): void {
+    if (r.state === 'queued') { roundReceipts.set(r.id, { id, seq, agent }); return }
+    if (r.state === 'inside' || r.state === 'typed') book.move(id, seq, agent, reachedPane(r) ? 'read' : 'delivered')
+  }
+
+  /** Every agent pane with its name, desk and state: ONE enumeration of the slots and one of the desk map, per message. */
+  function agentFacts(): AgentFacts[] {
+    const where = new Map<string, { desk: DeskMapDesk; pane: DeskMapPane }>()
+    for (const d of api.desks?.map()?.desks ?? []) for (const p of d.panes) if (p.type === 'terminal') where.set(p.id, { desk: d, pane: p })
+    return api.slots.list().filter((s) => s.kind !== 'shell').map((s) => {
+      const w = where.get(s.slotId)
+      const state: TargetState | undefined = w?.desk.asleep || w?.pane.asleep || s.want === 'asleep' ? 'asleep'
+        : w?.pane.suspended || s.want === 'suspended' ? 'suspended' : slotIsLive(s) ? 'live' : undefined
+      return { id: s.slotId, name: slotTitle(s), ...(w ? { desk: { id: w.desk.id, name: w.desk.name } } : {}), ...(state ? { state } : {}) }
+    })
+  }
+
+  /** The agents of an earlier round of the channel that `from` picks (a poll's voters of options, who replied or not). */
+  async function fromSet(ch: Channel, from: NonNullable<BroadcastTarget['from']>): Promise<Set<AgentId> | Refusal> {
+    const out = new Set<AgentId>()
+    const add = (id: Who): void => { if (id !== USER) out.add(id) }
+    const pick = from.options !== undefined || from.replied === true || from.notReplied === true
+    const p = ch.polls?.[String(from.seq)]
+    if (p) {
+      const called = p.to.map((t) => t.id)
+      for (const [id, v] of Object.entries(p.votes)) if (!pick || from.replied || from.options?.includes(v.option)) add(id)
+      if (!pick || from.notReplied) for (const id of called) if (!Object.hasOwn(p.votes, id)) add(id)
+      return out
+    }
+    const closedAt = ch.pollsClosed?.find((c) => c.poll === from.seq)?.line
+    if (closedAt !== undefined) {
+      const [l] = await store.peek(ch.id, closedAt, closedAt)
+      if (l?.seq !== closedAt || !l.result) return 'unknown-round'
+      for (const t of l.result.tally) if (!pick || from.replied || from.options?.includes(t.option)) for (const v of t.voters) add(v.id)
+      if (!pick || from.notReplied) for (const m of l.result.missing) add(m.id)
+      return out
+    }
+    const round = await book.load(ch.id, from.seq)
+    if (!round) return 'unknown-round'
+    if (from.options !== undefined) return 'bad-request'
+    if (!pick || from.replied) for (const id of repliedOf(round, true)) add(id)
+    if (!pick || from.notReplied) for (const id of repliedOf(round, false)) add(id)
+    return out
+  }
+
+  /** The agent ids `raw` reaches in the broadcast, resolved now; never its author nor the owner. */
+  async function resolveIds(ch: Channel, raw: unknown, who: Who): Promise<{ ids: AgentId[]; spec: BroadcastTarget } | Refusal> {
+    if (raw === undefined) return 'no-target'
+    const spec = parseTarget(raw)
+    if (spec === 'bad-request') return spec
+    const from = spec.from ? await fromSet(ch, spec.from) : undefined
+    if (typeof from === 'string') return from
+    const owner = agentOwnerOf(ch)
+    const ids = resolveTarget(spec, agentFacts(), from).filter((a) => a !== who && a !== owner)
+    return ids.length ? { ids, spec } : 'nobody-targeted'
+  }
+
+  /** The owner's line to one target: its text as written and how to reply; nothing remembered when it does not run. */
+  async function castTo(ch: Channel, line: Line, agent: AgentId): Promise<LineReceipt> {
+    if (isAway(agent)) { reachLater(ch, line.seq, agent); return 'away' }
+    const route = api.delivery.routeOf(agent)
+    const tools = api.delivery.hasTools(agent)
+    const msg = envelopeOf(ch, line, route, tools)
+    msg.body = withBroadcastHint(withFiles(line.body, line.files), ch.name, line.seq, { quick: line.quick === true, open: line.mode === 'open', tools })
+    const r = await send(agent, msg)
+    if (!r || r.state === 'dropped') return 'away'
+    roundReceipt(ch.id, line.seq, agent, r)
+    return receiptState(r)
+  }
+
+  /**
+   * Closes the open round `seq`: written and out of memory; what of it still waits in the queue is cancelled (a closed round asks
+   * nobody); in the open mode, each target gets the others' replies in ONE summary (one line in the record). Inside the lane.
+   */
+  async function closeRound(ch: Channel, seq: number, by: RoundClosedBy, poll?: OpenPoll): Promise<Round | undefined> {
+    const open = book.get(ch.id, seq)
+    if (open) wavesAtClose(ch.id, open)
+    const round = await book.close(ch.id, seq, by)
+    if (!round) return undefined
+    for (const [receipt, c] of roundReceipts) if (c.id === ch.id && c.seq === seq) { roundReceipts.delete(receipt); if (round.kind === 'message') api.delivery.cancel(receipt) }
+    if (round.mode === 'open' && (round.kind === 'message' || poll !== undefined)) {
+      const replies: Array<{ agent: AgentId; name: string; body: string }> = []
+      // A poll's round: the replies are the targets' votes (the option, and the reason when there is one).
+      if (poll) for (const [agent, v] of Object.entries(poll.votes)) if (Object.hasOwn(round.members, agent)) replies.push({ agent, name: v.name, body: `${poll.options[v.option - 1] ?? String(v.option)}${v.reason ? ` — ${v.reason}` : ''}` })
+      if (round.kind === 'message') for (const [agent, m] of Object.entries(round.members)) {
+        for (const r of m.replies ?? []) {
+          const [l] = await store.peek(ch.id, r, r)
+          if (l?.seq === r && l.kind === 'message' && l.deletedAt === undefined) replies.push({ agent, name: l.from.name, body: withFiles(l.body, l.files) })
+        }
+      }
+      const ids = Object.keys(round.members)
+      const line = await append(ch, {
+        kind: 'notice', from: { ...SYSTEM_FROM }, body: roundSummaryText(ch.name, seq, replies),
+        event: { type: 'round-close' }, round: { seq }, target: { ids },
+      })
+      const personal = new Map(ids.map((a) => [a, roundSummaryText(ch.name, seq, replies.filter((r) => r.agent !== a))]))
+      await fanout(ch, line, undefined, personal, ids)
+    }
+    return round
+  }
 
   // ---- polls: lines of their own, the open ones in the index, ONE clock for every channel ----
   // No line of a poll is a `line` event (the event is `poll`); only the request and the result are delivered (see the header).
@@ -836,10 +1220,16 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   async function ask(ch: Channel, p: OpenPoll, agents: readonly AgentId[]): Promise<void> {
     if (Date.parse(p.closesAt) <= clock.now()) return
     const asked: Record<AgentId, string> = {}
+    const cast = isBroadcast(ch)
     await Promise.all(agents.map(async (agent) => {
-      if (!owesRequest(ch, p, agent) || isAway(agent) || !hears(ch, agent)) return
+      if (!owesRequest(ch, p, agent)) return
+      if (isAway(agent)) { if (cast) reachLater(ch, p.seq, agent); return }
+      if (!cast && !hears(ch, agent)) return
       const r = await send(agent, requestOf(ch, p, agent), p.closesAt)
-      if (r && r.state !== 'dropped') asked[agent] = r.id
+      if (r && r.state !== 'dropped') {
+        asked[agent] = r.id
+        if (cast) roundReceipt(ch.id, p.seq, agent, r)
+      }
     }))
     if (Object.keys(asked).length) await store.setAsked(ch.id, p.seq, asked)
   }
@@ -868,6 +1258,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       else if (isMember(ch, p.author.id) && !hears(ch, p.author.id)) await store.holdResult(ch.id, p.author.id, line.seq)
       else if (hears(ch, p.author.id) && await sees(ch, p.author.id, p.seq)) await send(p.author.id, resultNotice(ch, line, result))
     }
+    // A broadcast's poll is a round too: it closes with the poll.
+    if (isBroadcast(ch)) await closeRound(ch, p.seq, 'poll', p)
     return { line, result }
   }
   /** The result notice of a closed poll as its author gets it: the close line's text, the poll's parts as attributes. */
@@ -902,7 +1294,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
    */
   function arm(): void {
     if (disposed) return
-    const at = nextPollDeadline(store.channels())
+    const polls = nextPollDeadline(store.channels())
+    const rounds = book.nextDeadline()
+    const at = polls === undefined ? rounds : rounds === undefined ? polls : Math.min(polls, rounds)
     if (at === clockAt && (at === undefined) === (clockTimer === undefined)) return
     if (clockTimer !== undefined) clock.clear(clockTimer)
     clockTimer = undefined
@@ -922,6 +1316,10 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const at = Date.parse(p.closesAt)
         if (at <= clock.now()) await closePoll(ch, p, { by: 'timeout', ...(at < bootAt ? { away: true } : {}) })
       }
+    })))
+    // The rounds of the broadcasts whose deadline passed (a poll's round closed with its poll above).
+    await Promise.all(store.channels().filter((ch) => isBroadcast(ch) && book.openOf(ch.id).some((r) => Date.parse(r.closesAt) <= now)).map((ch) => lane(ch.id, async () => {
+      for (const r of book.openOf(ch.id)) if (Date.parse(r.closesAt) <= clock.now()) await closeRound(ch, r.seq, 'timeout')
     })))
     arm()
   }
@@ -1199,6 +1597,63 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     },
   }
 
+  /**
+   * `say` in a broadcast (P8b). Its author (the person, the owner) opens a round: the line carries the target resolved now and goes
+   * to those agents alone. Anyone else speaks only as the reply (`replyTo`) to an open round that asked it, and the reply goes to
+   * the agent owner alone (the person reads the record). Inside the lane.
+   */
+  async function castSay(who: Who, ch: Channel, input: SayInput): Promise<Outcome<{ line: Line; receipts: Record<AgentId, LineReceipt> }> & { file?: string }> {
+    const author = isBroadcastAuthor(who, ch)
+    let cast: { ids: AgentId[]; spec: BroadcastTarget } | undefined
+    let round: Round | undefined
+    if (author) {
+      const refusal = broadcastSayRefusal(who, ch, false)
+      if (refusal) return fail(refusal)
+      if (input.mode !== undefined && input.mode !== 'closed' && input.mode !== 'open') return fail('bad-request')
+      if (input.replyTo !== undefined) {
+        const r = input.replyTo
+        if (!Number.isInteger(r) || r < 1 || r > await store.lastSeq(ch.id)) return fail('unknown-line')
+      }
+      const got = await resolveIds(ch, input.target, who)
+      if (typeof got === 'string') return fail(got)
+      cast = got
+    } else {
+      if (ch.closed) return fail('closed')
+      if (input.target !== undefined || input.quick !== undefined || input.mode !== undefined) return fail('not-owner')
+      round = input.replyTo !== undefined ? book.get(ch.id, input.replyTo) : undefined
+      const refusal = broadcastSayRefusal(who, ch, round !== undefined && round.kind === 'message' && Object.hasOwn(round.members, who))
+      if (refusal) return fail(refusal)
+    }
+    const sources = input.files ?? []
+    const stored = sources.length ? await storeFiles(store.filesDir(ch.id), sources, undefined, { fromAfar: input.fromAfar === true }) : undefined
+    if (stored && !stored.ok) return { ok: false as const, error: stored.error, file: stored.file }
+    const files = stored?.ok ? stored.files : []
+    const owner = agentOwnerOf(ch)
+    const line = await append(ch, {
+      ...(files.length ? { files } : {}),
+      kind: 'message', from: { id: who, name: nameOf(who), role: roleIn(who, ch) ?? 'member' }, body: input.body,
+      ...(input.replyTo !== undefined ? { replyTo: input.replyTo } : {}),
+      ...(input.fromAfar === true ? { afar: true as const } : {}),
+      ...(cast
+        ? { target: { ids: cast.ids, spec: cast.spec }, ...(input.quick === true ? { quick: true as const } : {}), ...(input.mode === 'open' ? { mode: 'open' as const } : {}) }
+        : { to: [nameOf(owner ?? USER)] }),
+    })
+    const receipts: Record<AgentId, LineReceipt> = {}
+    if (cast) {
+      const targets = cast.ids
+      await book.open(ch.id, newRound({
+        seq: line.seq, kind: 'message', author: who, mode: input.mode === 'open' ? 'open' : 'closed', quick: input.quick === true,
+        openedAt: isoNow(), closesAt: new Date(clock.now() + ROUND_TIMEOUT_DEFAULT_MS).toISOString(), targets: targets.map((a) => ({ id: a, name: nameOf(a) })),
+      }))
+      arm()
+      await Promise.all(targets.map(async (a) => { receipts[a] = await castTo(ch, line, a) }))
+    } else {
+      book.move(ch.id, round!.seq, who, 'replied', line.seq)
+      if (owner !== undefined && owner !== who) receipts[owner] = await deliverLine(owner, ch, line)
+    }
+    return { ok: true as const, line, receipts }
+  }
+
   const channels: Channels = {
     store,
     noteRead,
@@ -1209,8 +1664,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
 
     async create(who, input) {
       if (who !== USER && !isAgent(who)) return fail('unknown-agent')
+      if (input.kind !== undefined && input.kind !== 'broadcast') return fail('bad-request')
       const owner = who === USER ? { kind: 'user' as const } : { kind: 'agent' as const, id: who, name: nameOf(who) }
-      const made = await store.create({ name: input.name, ...(input.title !== undefined ? { title: input.title } : {}), owner, createdBy: who })
+      const made = await store.create({ name: input.name, ...(input.title !== undefined ? { title: input.title } : {}), owner, createdBy: who, ...(input.kind ? { kind: input.kind } : {}) })
       if (!made.ok) return made
       const ch = made.channel
       return lane(ch.id, async () => {
@@ -1227,6 +1683,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!ch) return fail('unknown-channel')
         const sources = input.files ?? []
         if (typeof input.body !== 'string' || (input.body.trim() === '' && sources.length === 0)) return fail('bad-request')
+        if (isBroadcast(ch)) return castSay(who, ch, input)
+        if (input.target !== undefined || input.quick !== undefined || input.mode !== undefined) return fail('bad-request')
         const refusal = sayRefusal(who, ch)
         if (refusal) return fail(refusal)
         // The person said it to the audience her screen showed: if who hears changed since, she sees the new one first.
@@ -1257,12 +1715,14 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        // Who may react comes first, so a stranger learns `not-member` and nothing about the line.
-        const first = reactRefusal(who, ch)
+        // Who may react comes first, so a stranger learns `not-member` and nothing about the line. A broadcast's target reacts
+        // only on the open round that asked it (P8b: it does not speak unasked).
+        const asTarget = isBroadcast(ch) && !isBroadcastAuthor(who, ch)
+        const first = asTarget ? (ch.closed ? 'closed' : Object.hasOwn(book.get(id, input.seq)?.members ?? {}, who) ? undefined : 'broadcast-not-asked') : reactRefusal(who, ch)
         if (first) return fail(first)
         const reaction = parseReaction(input.reaction)
         if (!reaction) return fail('bad-reaction')
-        const muted = reactRefusal(who, ch, reaction)
+        const muted = asTarget ? undefined : reactRefusal(who, ch, reaction)
         if (muted) return fail(muted)
         // A line the reactor does not see answers as one that does not exist, before anything else is said of it.
         if (!Number.isInteger(input.seq) || input.seq < 1 || !(await sees(ch, who, input.seq))) return fail('unknown-line')
@@ -1291,7 +1751,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         rates.set(rateKey, recent)
         // A line of its own and nothing more: no fan-out, no `line` event, no change to the channel's index.
         const line = await store.append(id, {
-          kind: 'reaction', from: { id: who, name: nameOf(who), role: roleIn(who, ch)! }, body: '',
+          kind: 'reaction', from: { id: who, name: nameOf(who), role: roleIn(who, ch) ?? 'member' }, body: '',
           react: { seq: input.seq, emoji: reaction.emoji, op },
         })
         api.events.emit('reaction', { channelId: id, room: ch.name, line } satisfies ReactionEvent, TO_PERSON)
@@ -1360,8 +1820,20 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const rateKey = `${keyOf(who, id)} poll`
         const recent = (rates.get(rateKey) ?? []).filter((t) => now - t < 3_600_000)
         rates.set(rateKey, recent)
+        // A broadcast's poll: only its author opens one, with a target in place of `to` (resolved once, now).
+        let cast: { ids: AgentId[]; spec: BroadcastTarget } | undefined
+        if (isBroadcast(ch)) {
+          if (!isBroadcastAuthor(who, ch)) return fail(ch.closed ? 'closed' : 'not-owner')
+          if (input.to?.length) return fail('bad-request')
+          if (input.mode !== undefined && input.mode !== 'closed' && input.mode !== 'open') return fail('bad-request')
+        } else if (input.target !== undefined || input.mode !== undefined) return fail('bad-request')
         const refusal = pollOpenRefusal(who, ch, recent.length)
         if (refusal) return fail(refusal)
+        if (isBroadcast(ch)) {
+          const got = await resolveIds(ch, input.target, who)
+          if (typeof got === 'string') return fail(got)
+          cast = got
+        }
         const question = typeof input.question === 'string' ? oneLine(input.question) : ''
         if (question === '') return fail('bad-request')
         if (question.length > POLL_QUESTION_MAX) return fail('too-long')
@@ -1374,13 +1846,14 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const outCalled = input.to?.map((w) => outOf(ch, w)).find((o) => o !== undefined)
         if (outCalled) return fail(outCalled)
         // The author is never called; by default every agent member that hears but the author, the person only when named.
-        const called = [...new Set(input.to?.length ? input.to : Object.keys(ch.members).filter((m) => hears(ch, m)))].filter((w) => w !== who || w === USER)
+        const called = cast ? cast.ids : [...new Set(input.to?.length ? input.to : Object.keys(ch.members).filter((m) => hears(ch, m)))].filter((w) => w !== who || w === USER)
         if (called.length === 0) return fail('nobody-called')
         recent.push(now)
         const spec = { ...kind, question, to: called.map(personOf), closesAt: new Date(now + timeout).toISOString() }
-        const line = await store.append(id, { kind: 'poll', from: { id: who, name: nameOf(who), role: roleIn(who, ch)! }, body: '', poll: spec, ...(input.fromAfar === true ? { afar: true as const } : {}) })
+        const line = await store.append(id, { kind: 'poll', from: { id: who, name: nameOf(who), role: roleIn(who, ch)! }, body: '', poll: spec, ...(input.fromAfar === true ? { afar: true as const } : {}), ...(cast ? { target: cast, ...(input.mode === 'open' ? { mode: 'open' as const } : {}) } : {}) })
         const poll: OpenPoll = { ...spec, seq: line.seq, author: personOf(who), votes: {}, ...(input.fromAfar === true ? { afar: true as const } : {}) }
         await store.openPoll(id, poll)
+        if (cast) await book.open(id, newRound({ seq: line.seq, kind: 'poll', author: who, mode: input.mode === 'open' ? 'open' : 'closed', openedAt: isoNow(), closesAt: spec.closesAt, targets: spec.to.filter((t) => t.id !== USER).map((t) => ({ id: t.id, name: t.name })) }))
         pollEvent(ch, line, poll)
         arm()
         const deaf = spec.to.flatMap((t) => { const why = t.id === USER ? undefined : deafWhy(t.id); return why ? [{ ...t, why }] : [] })
@@ -1410,10 +1883,11 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (prev && prev.option === option && prev.reason === reason) return { ok: true as const, changed: false, option, poll: p }
         if (prev && (p.changes?.[who] ?? 0) >= POLL_VOTE_CHANGES) return fail('slow-down')
         const line = await store.append(id, {
-          kind: 'vote', from: { id: who, name: nameOf(who), role: roleIn(who, ch)! }, body: '',
+          kind: 'vote', from: { id: who, name: nameOf(who), role: roleIn(who, ch) ?? 'member' }, body: '',
           vote: { poll: p.seq, option, ...(reason !== undefined ? { reason } : {}) },
         })
         await store.setVote(id, p.seq, who, { option, ...(reason !== undefined ? { reason } : {}), at: line.at, name: nameOf(who) }, prev !== undefined)
+        if (who !== USER && isBroadcast(ch)) book.move(id, p.seq, who, 'replied')
         pollEvent(ch, line, p)
         if (!allVoted(ch, p)) return { ok: true as const, changed: true, option, poll: p, line }
         const closed = await closePoll(ch, p, { by: 'all-voted' })
@@ -1440,6 +1914,27 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
 
     pollClock: () => ({ armed: clockTimer !== undefined, ...(clockAt !== undefined ? { at: clockAt } : {}) }),
 
+    round(who, id, input) {
+      return lane(id, async () => {
+        const ch = store.get(id)
+        if (!ch) return fail('unknown-channel')
+        if (!isBroadcast(ch)) return fail('bad-request')
+        if (!isBroadcastAuthor(who, ch)) return fail('not-owner')
+        if (!Number.isInteger(input.seq) || input.seq < 1) return fail('unknown-round')
+        let round = await book.load(id, input.seq)
+        if (!round) return fail('unknown-round')
+        if (input.close === true && !round.closed) {
+          round = (await closeRound(ch, input.seq, 'owner')) ?? round
+          // A poll's round: its poll closes with it, by its author's hand.
+          const p = ch.polls?.[String(input.seq)]
+          if (p) await closePoll(ch, p, { by: 'author', closer: personOf(who) })
+          arm()
+        }
+        const { members: _targets, ...head } = round
+        return { ok: true as const, round: head, open: round.closed === undefined, page: roundPage(round, input) }
+      })
+    },
+
     join(who, id, agent, opts) {
       return lane(id, async () => {
         const ch = store.get(id)
@@ -1447,6 +1942,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const target = agent ?? who
         if (target === USER) return fail('bad-request')
         if (!isAgent(target)) return fail('unknown-agent')
+        // A broadcast has no members to join: each message picks whom it reaches.
+        if (isBroadcast(ch)) return fail('broadcast')
         const refusal = joinRefusal(who, ch, target)
         if (refusal) return fail(refusal)
         const by = who === target ? 'self' as const : who === USER ? 'user' as const : who
@@ -1674,6 +2171,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!done.ok) return done
         for (const agent of Object.keys(ch.members)) { cancelWaiting(agent, id); forgetMissed(agent, id) }
         await closeAllPolls(ch)
+        for (const r of book.openOf(id)) await closeRound(ch, r.seq, 'channel-closed')
         const line = await notice(ch, closedLine(ch.name, nameOf(who)), 'close', undefined, who, opts)
         emitChannel(ch)
         await fanout(ch, line, who === USER ? undefined : who)
@@ -1771,6 +2269,8 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
     },
 
     async spawned(agent) {
+      // A broadcast's target: the lines of its open rounds that never reached it (woken by the waves, or back on its own).
+      await reachReturned(agent)
       // What it was owed on return (the notice with the gap, the results of its polls) goes first.
       await Promise.all(store.channelsOf(agent).filter((c) => c.members[agent]?.owed)
         .map((c) => lane(c.id, async () => { await deliverOwed(c, agent) })))
@@ -1814,6 +2314,13 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       if (clockTimer !== undefined) clock.clear(clockTimer)
       clockTimer = undefined
       clockAt = undefined
+      // A round moved and not written yet is lost with the process (at most ROUND_FLUSH_MS of moves); open and close were written.
+      book.dispose()
+      roundReceipts.clear()
+      waves.clear()
+      sleepers.clear()
+      heldBack.clear()
+      woken.clear()
       own.dispose()
       pending.clear()
       byReceipt.clear()
@@ -1824,6 +2331,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
   }
   // A deadline that passed while the tether was down rings at once.
   arm()
+  // The broadcasts' open rounds come back from their files; their deadlines join the one clock.
+  void book.restore(store.channels().filter(isBroadcast).map((c) => c.id)).then(() => { arm(); resumeWaves() })
+    .catch((e: unknown) => api.log(`canais: rodadas na volta: ${(e as Error).message}`))
   // A called that runs and was never asked (it came back while the tether was down) is asked now; `asked` keeps the others.
   void Promise.all(store.channels().filter((c) => openPolls(c).length).map((c) => lane(c.id, async () => {
     for (const p of openPolls(c)) await ask(c, p, p.to.map((t) => t.id))

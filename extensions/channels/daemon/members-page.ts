@@ -1,4 +1,5 @@
-// The members of a channel in pages (the rich box of the app asks them this way): a stable order (display name, then id), the
+// The members of a channel in pages (the rich box of the app asks them this way): a stable order (the members the app lists last after
+// the others, then display name, then id), the
 // filters applied here (a text, desks, states) and a cursor that names the last row of the page before. Pure: the caller gives the
 // names and, only when asked, the facts of a member (its desk and state), so a page with no desk or state filter reads the facts
 // of its own rows alone.
@@ -23,6 +24,8 @@ export interface MembersPageArgs {
   query?: string
   desks?: readonly string[]
   states?: readonly MemberStateTag[]
+  /** Members the app lists last, under their own heading ("Sem mesa": live agents no pane shows); the order stays by name inside. */
+  last?: readonly string[]
 }
 
 /** What a member is, for the filters: its desk (absent: none known) and its pane's state (absent: no pane says it). */
@@ -33,10 +36,11 @@ export interface MemberFacts { desk?: string; state?: PaneState; ended?: boolean
  * answers the whole list as before). Unknown states and non-text entries are dropped; the limit is kept between 1 and the ceiling.
  */
 export function pageArgsOf(a: Record<string, unknown>): MembersPageArgs | undefined {
-  if (!['cursor', 'limit', 'query', 'desks', 'states'].some(k => a[k] !== undefined)) return undefined
+  if (!['cursor', 'limit', 'query', 'desks', 'states', 'last'].some(k => a[k] !== undefined)) return undefined
   const texts = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x !== '') : undefined)
   const desks = texts(a.desks)
   const states = texts(a.states)?.filter((s): s is MemberStateTag => (MEMBER_STATE_TAGS as readonly string[]).includes(s))
+  const last = texts(a.last)
   const raw = typeof a.limit === 'number' && Number.isFinite(a.limit) ? Math.floor(a.limit) : MEMBERS_PAGE
   return {
     limit: Math.min(Math.max(raw, 1), MEMBERS_PAGE_MAX),
@@ -44,6 +48,7 @@ export function pageArgsOf(a: Record<string, unknown>): MembersPageArgs | undefi
     ...(typeof a.query === 'string' && a.query.trim() !== '' ? { query: a.query.trim() } : {}),
     ...(desks && desks.length > 0 ? { desks } : {}),
     ...(states && states.length > 0 ? { states } : {}),
+    ...(last && last.length > 0 ? { last } : {}),
   }
 }
 
@@ -62,11 +67,15 @@ export function matchesQuery(m: { id: string; name: string }, query: string | un
   return fold(m.name).includes(q) || m.id.toLowerCase().includes(q)
 }
 
-const cursorOf = (m: { id: string; name: string }): string => JSON.stringify([m.name, m.id])
-const afterCursor = (cursor: string): { id: string; name: string } | undefined => {
+/** A member's place in the order: the band (0, or 1 for the members listed last) and then the name. */
+interface Placed { id: string; name: string; band: number }
+const comparePlaced = (a: Placed, b: Placed): number => a.band - b.band || compareNamed(a, b)
+// The cursor names the last row of the page before; a cursor of two (before the band existed) reads as the first band.
+const cursorOf = (m: Placed): string => JSON.stringify(m.band === 0 ? [m.name, m.id] : [m.name, m.id, m.band])
+const afterCursor = (cursor: string): Placed | undefined => {
   try {
     const v: unknown = JSON.parse(cursor)
-    return Array.isArray(v) && typeof v[0] === 'string' && typeof v[1] === 'string' ? { name: v[0], id: v[1] } : undefined
+    return Array.isArray(v) && typeof v[0] === 'string' && typeof v[1] === 'string' ? { name: v[0], id: v[1], band: v[2] === 1 ? 1 : 0 } : undefined
   } catch { return undefined }
 }
 
@@ -83,10 +92,12 @@ export function membersPage<M extends { id: string; name: string }>(members: rea
     if (args.states) { const t = stateTagOf(f); if (t === undefined || !args.states.includes(t)) return false }
     return true
   })
-  const sorted = [...kept].sort(compareNamed)
+  const last = args.last !== undefined ? new Set(args.last) : undefined
+  const placed = kept.map(m => ({ m, p: { id: m.id, name: m.name, band: last?.has(m.id) ? 1 : 0 } }))
+  const sorted = placed.sort((a, b) => comparePlaced(a.p, b.p))
   const from = args.cursor !== undefined ? afterCursor(args.cursor) : undefined
-  const start = from ? sorted.findIndex(m => compareNamed(m, from) > 0) : 0
+  const start = from ? sorted.findIndex(x => comparePlaced(x.p, from) > 0) : 0
   const rest = start < 0 ? [] : sorted.slice(start)
-  const items = rest.slice(0, args.limit)
-  return { items, ...(rest.length > args.limit ? { next: cursorOf(items[items.length - 1]!) } : {}), total: sorted.length }
+  const page = rest.slice(0, args.limit)
+  return { items: page.map(x => x.m), ...(rest.length > args.limit ? { next: cursorOf(page[page.length - 1]!.p) } : {}), total: sorted.length }
 }

@@ -56,7 +56,7 @@ test('joinResultDialog: tells who came in and who did not, each refusal in plain
 
 test('manifest: the commands, category Canais, ids never change', () => {
   const cmds = manifest.contributes!.commands!
-  assert.deepEqual(cmds.map(c => c.command), ['channels.open', 'channels.create', 'channels.join', 'channels.remove', 'channels.mute', 'channels.unmute', 'channels.deafen', 'channels.undeafen', 'channels.members', 'channels.close', 'channels.reopen', 'channels.rename', 'channels.give'])
+  assert.deepEqual(cmds.map(c => c.command), ['channels.open', 'channels.create', 'channels.createBroadcast', 'channels.join', 'channels.remove', 'channels.mute', 'channels.unmute', 'channels.deafen', 'channels.undeafen', 'channels.members', 'channels.close', 'channels.reopen', 'channels.rename', 'channels.give'])
   assert.equal(cmds.find(c => c.command === CMD.deafen)!.title, 'Ensurdecer agente…')
   assert.equal(cmds.find(c => c.command === CMD.undeafen)!.title, 'Devolver a audição…')
   assert.deepEqual(Object.values(CMD).sort(), cmds.map(c => c.command).sort())

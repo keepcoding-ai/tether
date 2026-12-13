@@ -168,6 +168,8 @@ export interface ChooserSourceItem {
   keywords?: readonly string[]
   primary?: boolean
   tag?: string
+  /** A seal beside the name, in the accent ("novo"). */
+  seal?: string
   badge?: string
   /** What the open button says ("Abrir guia", "Criar canal…"); default "Abrir <name>". */
   button?: { verb: 'create' | 'open'; name: string }
@@ -185,7 +187,7 @@ export function sourceItemOf(scope: Exclude<ChooserScope, 'all'>, s: ChooserSour
   return {
     id: `src:${scope}:${s.id}`, kind: `src:${scope}`, group: `src:${scope}:${s.section.label}`, name: s.name, hint: s.hint, hintNone: false,
     icon: s.icon, keywords: [...new Set(words.map(fold))], unsafe: false, default: false, button: s.button ?? { verb: 'open', name: s.name },
-    section: s.section, ...(s.primary ? { primary: true } : {}), ...(s.tag ? { tag: s.tag } : {}), ...(s.badge ? { badge: s.badge } : {}),
+    section: s.section, ...(s.primary ? { primary: true } : {}), ...(s.tag ? { tag: s.tag } : {}), ...(s.seal ? { seal: s.seal } : {}), ...(s.badge ? { badge: s.badge } : {}),
   }
 }
 

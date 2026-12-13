@@ -4,6 +4,8 @@
 //   <home>/channels/index.json           { version: 1, channels }   atomic, rewritten only when the structure changes
 //   <home>/channels/<channelId>/000001.jsonl   lines 1..500; 000002.jsonl lines 501..1000, and so on
 //   <home>/channels/<channelId>/audience.json  { version: 1, members: { <agent>: [[lo, hi], ...] } }   the closed windows
+//   <home>/channels/<channelId>/rounds/<seq>.json   one round of a broadcast (broadcast.ts `Round`), never in the index
+//   <home>/channels/<channelId>/rounds/open.json    { version: 1, open: [seq, ...] }   the rounds still open, read at start
 //
 // Who sees which lines (rules.ts `visibleTo`): a member's open window starts at `Member.from` (written when it joins: the line
 // after the last one; absent on members from before, meaning since the seq 1). When it leaves, is removed or is forgotten, the
@@ -26,6 +28,7 @@
 import { randomInt } from 'node:crypto'
 import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { FILES_DIR } from '../attachments.ts'
+import type { Round } from '../broadcast.ts'
 import {
   addSpan, AMEND_WINDOW, endsOwnership, foldAmends, hears, isOutOfReserve, isRoomName, lineVisibleTo, POLLS_CLOSED_KEPT, windowsOf, type AgentId, type Channel, type ChannelId, type ChannelOwner, type Line, type Member, type NameBy, type OpenPoll, type Span, type Viewer, type Who,
   USER, deskChannelId,
@@ -50,7 +53,18 @@ export type Done<T> = ({ ok: true } & T) | Failure
  * does not see included: `end` is what the next page forward passes as `since`, `start` what the next one back passes as
  * `before`. `more`: the viewer sees lines past the page in its direction. `lines` is empty only when nothing is left there.
  */
-export interface Page { lines: Line[]; start: number; end: number; more: boolean; last: number }
+export interface Page {
+  lines: Line[]; start: number; end: number; more: boolean; last: number
+  /** Only a broadcast target's read: how many seqs the call went through (at most SCAN_CAP, one chunk over). `start` and `end` say where it stopped. */
+  examined?: number
+}
+
+/**
+ * A broadcast target's read goes through at most this many seqs per call (the target has no window: each line says whether it is
+ * its own, so a gap costs as much as a line). When the cap ends the call, `more` is true and `end` (forward) or `start`
+ * (backward, pass it as `before`) is where the next call goes on.
+ */
+export const SCAN_CAP = 2000
 
 /** A line to append: the store gives it `seq` and, unless given, `at`. */
 export type NewLine = Omit<Line, 'seq' | 'at'> & { at?: string }
@@ -74,6 +88,8 @@ export interface CreateInput {
   desk?: string
   /** Only with `desk`: who chose the name; the tether, from the desk's name, by default. */
   nameBy?: NameBy
+  /** A broadcast (`Channel.kind`); never with `desk`. */
+  kind?: Channel['kind']
 }
 
 export interface ChannelStore {
@@ -219,6 +235,13 @@ export interface ChannelStore {
   audience(id: ChannelId): Promise<Readonly<Record<AgentId, readonly Span[]>>>
   /** The channel's folder of files (attachments): `<home>/channels/<id>/files`, made when the first file comes. */
   filesDir(id: ChannelId): string
+  /** One round of a broadcast as its file keeps it; undefined when there is none (or it is unreadable). */
+  readRound(id: ChannelId, seq: number): Promise<Round | undefined>
+  /** Writes one round's file whole (atomic). */
+  writeRound(id: ChannelId, round: Round): Promise<void>
+  /** The seqs of the broadcast's open rounds (`rounds/open.json`); [] when none. */
+  readOpenRounds(id: ChannelId): Promise<number[]>
+  writeOpenRounds(id: ChannelId, seqs: readonly number[]): Promise<void>
 }
 
 interface IndexFile {
@@ -238,6 +261,8 @@ interface AudienceFile {
 }
 const AUDIENCE_VERSION = 1
 const AUDIENCE_FILE = 'audience.json'
+const ROUNDS_DIR = 'rounds'
+const ROUNDS_VERSION = 1
 
 const fileName = (n: number): string => `${String(n).padStart(6, '0')}.jsonl`
 const FILE_RE = /^(\d{6})\.jsonl$/
@@ -579,6 +604,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
         ch.desk = input.desk
         ch.nameBy = input.nameBy ?? 'desk'
       }
+      if (input.kind === 'broadcast' && input.desk === undefined) ch.kind = 'broadcast'
       if (input.owner.kind === 'agent') {
         ch.members[input.owner.id] = { since: at, by: input.createdBy === input.owner.id ? 'self' : input.createdBy === USER ? 'user' : input.createdBy, name: input.owner.name }
         indexAdd(input.owner.id, id)
@@ -1087,13 +1113,18 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
         const sees = (l: Line): boolean => (ch ? lineVisibleTo(viewer, l, ch, closed) : lineVisibleTo(viewer, l, { members: {} }, closed))
         // Ranges of the windows, CHUNK seqs at a time, until the page has a line or the windows end in that direction. A chunk
         // never reads a seq of a gap; the lines of a window it does not see (a derived line on a line outside) are dropped.
-        const chunk = Math.max(limit, 64)
+        // A broadcast's target fills its page (its lines are few among the others') within SCAN_CAP seqs; any other agent stops at the first chunk with a line.
+        const capped = ch !== undefined && ch.kind === 'broadcast' && !hears(ch, viewer)
+        const chunk = capped ? PAGE : Math.max(limit, 64)
         const out: Line[] = []
+        let examined = 0
+        const done = (): boolean => (capped ? out.length >= limit || examined >= SCAN_CAP : out.length > 0)
+        const withExamined = (p: Page): Page => (capped ? { ...p, examined } : p)
         if (at.since !== undefined) {
           let from = Math.max(1, at.since + 1)
           let end = at.since
           let wi = 0
-          while (out.length === 0) {
+          while (!done()) {
             let want = chunk
             const ranges: Array<[number, number]> = []
             for (; wi < wins.length && want > 0; ) {
@@ -1107,16 +1138,16 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
               if (b === w[1]) wi++
             }
             if (ranges.length === 0) break
-            for (const [a, b] of ranges) for (const l of await fold(a, b)) if (sees(l)) out.push(l)
+            for (const [a, b] of ranges) { examined += b - a + 1; for (const l of await fold(a, b)) if (sees(l)) out.push(l) }
             end = ranges[ranges.length - 1]![1]
           }
           if (out.length > limit) { out.length = limit; end = out[limit - 1]!.seq }
-          return { lines: named(id, out), start: Math.max(1, at.since + 1), end, more: wins.some((w) => w[1] > end), last }
+          return withExamined({ lines: named(id, out), start: Math.max(1, at.since + 1), end, more: wins.some((w) => w[1] > end), last })
         }
         let top = at.before === undefined ? last : Math.min(at.before - 1, last)
         let start = top + 1
         let wi = wins.length - 1
-        while (out.length === 0) {
+        while (!done()) {
           let want = chunk
           const ranges: Array<[number, number]> = []
           for (; wi >= 0 && want > 0; ) {
@@ -1131,13 +1162,13 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
           }
           if (ranges.length === 0) break
           const got: Line[] = []
-          for (const [a, b] of ranges) for (const l of await fold(a, b)) if (sees(l)) got.push(l)
+          for (const [a, b] of ranges) { examined += b - a + 1; for (const l of await fold(a, b)) if (sees(l)) got.push(l) }
           out.unshift(...got)
           start = ranges[0]![0]
         }
         if (out.length > limit) { out.splice(0, out.length - limit); start = out[0]!.seq }
         const end = at.before === undefined ? last : Math.min(at.before - 1, last)
-        return { lines: named(id, out), start, end, more: wins.some((w) => w[0] < start), last }
+        return withExamined({ lines: named(id, out), start, end, more: wins.some((w) => w[0] < start), last })
       })
     },
 
@@ -1174,6 +1205,25 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
 
     cachedChannels: () => [...tails.keys()],
     filesDir: (id) => `${dirOf(id)}/${FILES_DIR}`,
+
+    async readRound(id, seq) {
+      const text = await io.tryReadText(`${dirOf(id)}/${ROUNDS_DIR}/${seq}.json`)
+      if (text === undefined) return undefined
+      try {
+        const v = JSON.parse(text) as { version?: number; round?: Round }
+        return v?.version === ROUNDS_VERSION && v.round && v.round.seq === seq ? v.round : undefined
+      } catch { log(`round ${id}#${seq} unreadable`); return undefined }
+    },
+    writeRound: (id, round) => io.writeTextAtomic(`${dirOf(id)}/${ROUNDS_DIR}/${round.seq}.json`, JSON.stringify({ version: ROUNDS_VERSION, round })),
+    async readOpenRounds(id) {
+      const text = await io.tryReadText(`${dirOf(id)}/${ROUNDS_DIR}/open.json`)
+      if (text === undefined) return []
+      try {
+        const v = JSON.parse(text) as { version?: number; open?: unknown }
+        return v?.version === ROUNDS_VERSION && Array.isArray(v.open) ? v.open.filter((n): n is number => Number.isInteger(n)) : []
+      } catch { log(`rounds/open.json of ${id} unreadable`); return [] }
+    },
+    writeOpenRounds: (id, seqs) => io.writeTextAtomic(`${dirOf(id)}/${ROUNDS_DIR}/open.json`, JSON.stringify({ version: ROUNDS_VERSION, open: [...seqs] })),
   }
   return store
 }

@@ -1,10 +1,13 @@
 // E2E of G9, the channel's pane read and run by the keyboard alone: a tetherd in this process on a private home and pipe, two fake
 // `claude` agents (test/fixtures/channels/agent.cjs, no LLM), the real app on the same pipe, hidden window. Nothing touches the person's tether.
-//   1. the attributes of the plan's section 3 (toolbar, "Membros" pressed, list and listitem names, log, the box off and why);
-//   2. the five gestures with KEYS ONLY, no click: juntar, calar, devolver a voz, tirar, encerrar (and reabrir), with the focus going back
-//      to who opened the picker, the menu or the dialog (to the neighbour row when the member is gone);
-//   3. the Tab order (bar, members, conversation, box) and Shift+F10 / the menu key on a member's row;
-//   4. the narrow strip open: a member that does not hear says "não ouve" beside its dot (picture in onda-3/gestao).
+//   1. the attributes of the plan's section 3 (toolbar, log, list and listitem names, the box off and why);
+//   2. the gestures with KEYS ONLY, no click: juntar, calar, devolver a voz, tirar (the members' box: filter, Space, Enter), encerrar (and
+//      reabrir), with the focus going back to who opened the picker, the menu or the dialog;
+//   3. the Tab order (bar, conversation, box) and the count of members in the header, which opens their box by Enter; in the box,
+//      Shift+F10 and the menu key on the row under the cursor, and its "⋯", open the member's menu (the old row's), Esc gives the box back;
+//   10. a member that does not hear says so beside the count ("não ouve", and the count's name), wide and narrow; a deafened channel
+//      leaves it to its own strip ("Canal surdo").
+//   The app's pane has no members column (the count's box lists them).
 // The only thing done without keys is to put the focus at the start of the pane (the person arrives there by its tab or the palette).
 // Run alone: node --test test/e2e/app.channels-pane-keys.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
@@ -146,11 +149,11 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     const where = () => page.evaluate(() => {
       const e = document.activeElement as HTMLElement | null
       const region = e === null ? '' : e.closest('dialog.ask') ? 'dialog' : e.closest('#ctx-menu') ? 'menu' : e.closest('dialog.picker') ? 'picker'
-        : e.closest('.ch-bar') ? 'toolbar' : e.closest('.ch-fold') ? 'strip' : e.closest('.ch-members') ? 'members' : e.closest('.ch-msgs') ? 'log'
+        : e.closest('.ch-bar') ? 'toolbar' : e.closest('.ch-msgs') ? 'log'
         : e.closest('.ch-say') ? 'composer' : e === document.body ? 'body' : 'other'
       return {
         region, cls: e?.className ?? '', act: e?.dataset?.act ?? '', choice: e?.dataset?.choice ?? '',
-        member: e?.closest<HTMLElement>('.ch-mrow')?.dataset.member ?? '', text: (e?.textContent ?? '').trim(),
+        text: (e?.textContent ?? '').trim(),
         label: e?.getAttribute('aria-label') ?? '', tag: e?.tagName ?? '',
       }
     })
@@ -163,12 +166,6 @@ test('channel pane: the whole management by keyboard, with the attributes of the
       }
       assert.fail(`${what}: the keyboard did not reach it (focus is ${JSON.stringify(await where())})`)
     }
-    /** Which way the member's row lies from where the focus is now (the list's order is the daemon's). */
-    const dirTo = async (id: string): Promise<'Tab' | 'Shift+Tab'> => {
-      const order = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.ch-mrow[data-member]')].map(r => r.dataset.member!))
-      const here = order.indexOf((await where()).member)
-      return here < 0 || order.indexOf(id) >= here ? 'Tab' : 'Shift+Tab'
-    }
     const menuItem = async (text: string): Promise<void> => {
       for (let i = 0; i < 30; i++) {
         if ((await where()).text === text) return
@@ -176,7 +173,6 @@ test('channel pane: the whole management by keyboard, with the attributes of the
       }
       assert.fail(`menu row ${text} not reached`)
     }
-    const mrow = (id: string) => `.ch-mrow[data-member="${id}"]`
 
     // ---- 1. the empty channel: attributes, the box off and why ----
     console.log('step 1')
@@ -215,24 +211,17 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.composer?.enabled === true, hz)
     // The focus is back where the picker was opened from.
     await page.waitForFunction(() => document.activeElement?.classList.contains('ch-join') === true)
-    await pane(hz).locator(mrow(a)).waitFor()
+    await pane(hz).locator('.ch-sub button.ch-count', { hasText: '2 membros' }).waitFor()
     await pane(hz).locator('.ch-sys', { hasText: /entrou em #teclado/ }).first().waitFor()
 
-    // ---- 3. the attributes with two members, and the Tab order ----
-    console.log('step 3: atributos e ordem do Tab')
+    // ---- 3. the attributes with two members, the Tab order and the count's box by keys ----
+    console.log('step 3: atributos, ordem do Tab e a caixa dos membros')
     const v1 = await view(hz)
-    assert.deepEqual(v1.aria.membersBtn, { pressed: 'true', controls: `ch-members-${hz}`, hidden: false })
-    assert.equal(await pane(hz).locator('.ch-members').getAttribute('id'), `ch-members-${hz}`)
-    assert.equal(v1.aria.list.role, 'list')
-    assert.equal(v1.aria.list.label, 'Membros')
-    assert.deepEqual(v1.aria.list.items.map(i => i.role), ['listitem', 'listitem', 'listitem'])
-    const labels = v1.aria.list.items.map(i => i.label)
-    assert.ok(labels.includes(`${nameA}, ouvindo`), labels.join(' | '))
-    assert.ok(labels.includes(`${nameB}, ouvindo`), labels.join(' | '))
-    assert.ok(labels.includes('Você lê tudo e fala em qualquer canal'), labels.join(' | '))
+    assert.equal(await pane(hz).locator('.ch-members').count(), 0, 'the app pane has no members column: the count opens their box')
+    assert.equal(v1.aria.membersBtn.hidden, true, 'no "Membros" button in the bar')
     assert.equal(v1.composer?.label, 'Mensagem para o canal')
     assert.equal(v1.composer?.note, '')
-    assert.deepEqual(v1.aria.tabs, ['toolbar', 'members', 'log', 'composer'], 'the DOM order is the Tab order')
+    assert.deepEqual(v1.aria.tabs, ['toolbar', 'log', 'composer'], 'the DOM order is the Tab order')
     // The same, walked with the real Tab from the accent to the box.
     const walked: string[] = []
     for (let i = 0; i < 40; i++) {
@@ -241,87 +230,85 @@ test('channel pane: the whole management by keyboard, with the attributes of the
       if (w.region === 'composer' && w.tag === 'TEXTAREA') break
       await page.keyboard.press('Tab')
     }
-    assert.deepEqual(walked, ['toolbar', 'members', 'log', 'composer'])
-    // "Membros" is a toggle with its state said.
-    await tabTo('Membros', w => w.cls.includes('ch-act') && w.label === 'Membros', 'Shift+Tab')
+    assert.deepEqual(walked, ['toolbar', 'log', 'composer'])
+    // The count in the header is a button: Enter opens "Membros de #teclado" and Esc closes it.
+    await pane(hz).locator('.ch-sub button.ch-count').focus()
     await page.keyboard.press('Enter')
-    await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.aria.membersBtn.pressed === 'false', hz)
-    assert.equal((await view(hz)).column.shown, false)
-    await page.keyboard.press('Enter')
-    await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.aria.membersBtn.pressed === 'true', hz)
-    await pane(hz).locator(mrow(a)).waitFor()
+    await picker.waitFor()
+    assert.equal(await picker.locator('.pk-title').innerText(), 'Membros de #teclado')
+    await page.keyboard.press('Escape')
+    await picker.waitFor({ state: 'detached' })
 
-    // ---- 4. Shift+F10 and the menu key on a member's row; Esc gives the focus back ----
-    console.log('step 4: Shift+F10 e tecla de menu')
-    await tabTo('name of A', w => w.region === 'members' && w.member === a && w.cls.includes('ch-link'))
-    await page.keyboard.press('Shift+F10')
-    await page.waitForSelector('#ctx-menu li')
-    assert.match((await page.locator('#ctx-menu > li:not(.ctx-strip):not(.sep)').first().innerText()).trim(), new RegExp(nameA.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
-    assert.equal((await where()).region, 'menu')
-    await page.keyboard.press('Escape')
-    await page.waitForSelector('#ctx-menu li', { state: 'detached' })
-    let w = await where()
-    assert.equal(w.region === 'members' && w.member === a && w.cls.includes('ch-link'), true, `focus back on the name: ${JSON.stringify(w)}`)
-    await page.keyboard.press('ContextMenu')
-    await page.waitForSelector('#ctx-menu li')
-    await page.keyboard.press('Escape')
-    await page.waitForSelector('#ctx-menu li', { state: 'detached' })
-    w = await where()
-    assert.equal(w.region === 'members' && w.member === a && w.cls.includes('ch-link'), true, `focus back on the name after the menu key: ${JSON.stringify(w)}`)
-    // The "⋯" of the row: Enter opens the menu, Esc gives the focus back to it (the plan's pending item).
-    await tabTo('⋯ of B', x => x.region === 'members' && x.member === b && x.act === 'more', await dirTo(b))
-    assert.equal(await pane(hz).locator(`${mrow(b)} .ch-mmore`).getAttribute('aria-expanded'), 'false')
+    // ---- 3b. the member's menu on its row in the box: Shift+F10, the menu key and the "⋯"; Esc closes only the menu ----
+    console.log('step 3b: menu da linha na caixa')
+    await pane(hz).locator('.ch-sub button.ch-count').focus()
     await page.keyboard.press('Enter')
-    await page.waitForSelector('#ctx-menu li')
-    assert.equal(await pane(hz).locator(`${mrow(b)} .ch-mmore`).getAttribute('aria-expanded'), 'true')
+    await picker.waitFor()
+    const field = picker.locator('input')
+    const rowA = picker.locator('li.pk-item', { hasText: nameA })
+    await rowA.waitFor()
+    await page.keyboard.type(nameA)
+    await page.waitForFunction(n => document.querySelector('dialog.picker[open] li.pk-item.selected')?.textContent?.includes(n) === true, nameA)
+    const menuIds = async (): Promise<string[]> => page.locator('#ctx-menu li[data-row-id]').evaluateAll(ls => ls.map(l => (l as HTMLElement).dataset.rowId!))
+    const inField = (): Promise<boolean> => page.evaluate(() => document.activeElement === document.querySelector('dialog.picker[open] input'))
+    for (const k of ['Shift+F10', 'ContextMenu']) {
+      await page.keyboard.press(k)
+      await page.waitForSelector('dialog.picker #ctx-menu li')
+      assert.match((await page.locator('#ctx-menu > li:not(.ctx-strip):not(.sep)').first().innerText()).trim(), new RegExp(nameA.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+      const ids = await menuIds()
+      for (const id of ['channels.go-tab', 'channels.peek-tab', 'channels.talk', 'channels.mute', 'channels.deafen', 'channels.remove']) assert.ok(ids.includes(id), `${k}: ${id} in ${ids.join(' ')}`)
+      assert.equal(await rowA.locator('.pk-more').getAttribute('aria-expanded'), 'true')
+      assert.equal((await where()).region, 'menu', 'the keys are in the menu, which lives inside the box')
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('#ctx-menu li', { state: 'detached' })
+      assert.equal(await picker.count(), 1, `${k}: Esc closes only the menu`)
+      await page.waitForFunction(() => document.activeElement === document.querySelector('dialog.picker[open] input'))
+      assert.equal(await rowA.locator('.pk-more').getAttribute('aria-expanded'), 'false')
+    }
+    // The row's "⋯": the same menu; Esc gives the keys back to the field.
+    assert.equal(await rowA.locator('.pk-more').getAttribute('aria-haspopup'), 'menu')
+    await rowA.locator('.pk-more').click()
+    await page.waitForSelector('dialog.picker #ctx-menu li')
+    assert.ok((await menuIds()).includes('channels.mute'))
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
-    w = await where()
-    assert.equal(w.region === 'members' && w.member === b && w.act === 'more', true, `focus back on the ⋯: ${JSON.stringify(w)}`)
-    assert.equal(await pane(hz).locator(`${mrow(b)} .ch-mmore`).getAttribute('aria-expanded'), 'false')
+    assert.equal(await inField(), true, 'focus back in the box\'s field')
+    await field.press('Escape')
+    await picker.waitFor({ state: 'detached' })
 
-    // ---- 5. calar (acts at once, no dialog), by keys; the focus stays on the row's button ----
-    console.log('step 5: calar')
-    await tabTo('Calar B', x => x.region === 'members' && x.member === b && x.act === 'mute', 'Shift+Tab')
-    assert.equal((await where()).label, `Calar ${nameB}`)
-    await page.keyboard.press('Enter')
+    // The gestures on members are boxes too: the filter, Space marks, Enter confirms; no click.
+    const boxKeys = async (cmd: string, title: string, name: string): Promise<void> => {
+      await run(cmd, { channel: hz })
+      await picker.waitFor()
+      assert.equal(await picker.locator('.pk-title').innerText(), title)
+      await page.keyboard.type(name)
+      await page.keyboard.press('Space')
+      await page.keyboard.press('Enter')
+    }
+
+    // ---- 4. calar (acts at once, no dialog), by keys in the box ----
+    console.log('step 4: calar')
+    await boxKeys('channels.mute', 'Calar em #teclado', nameB)
     await waitUntil(() => members(hz)[b]?.muted !== undefined, 10_000, 'b muted')
-    assert.equal(await ask('channels.mute').count(), 0, 'Calar from the row asks nothing')
-    await pane(hz).locator(`${mrow(b)} [data-act="unmute"]`).waitFor()
+    await picker.waitFor({ state: 'detached' })
+    assert.equal(await ask('channels.mute').count(), 0, 'Calar from the box asks nothing')
     await pane(hz).locator('.ch-sys', { hasText: /foi calado em #teclado/ }).first().waitFor()
-    // The row was redrawn (a muted chip, the other icon): the focus is on the same stop, now "Devolver a voz".
-    await page.waitForFunction(([id]) => {
-      const e = document.activeElement as HTMLElement | null
-      return e?.dataset.act === 'unmute' && e.closest<HTMLElement>('.ch-mrow')?.dataset.member === id
-    }, [b])
-    assert.equal((await view(hz)).aria.list.items.some(i => i.label === `${nameB}, calado, ouvindo`), true)
 
-    // ---- 6. devolver a voz (no question), by keys ----
-    console.log('step 6: devolver a voz')
-    assert.equal((await where()).label, `Devolver a voz ${nameB}`)
-    await page.keyboard.press('Enter')
+    // ---- 5. devolver a voz (no question), by keys in the box ----
+    console.log('step 5: devolver a voz')
+    await boxKeys('channels.unmute', 'Devolver a voz em #teclado', nameB)
     await waitUntil(() => members(hz)[b]?.muted === undefined, 10_000, 'b has the voice back')
-    await page.waitForFunction(([id]) => {
-      const e = document.activeElement as HTMLElement | null
-      return e?.dataset.act === 'mute' && e.closest<HTMLElement>('.ch-mrow')?.dataset.member === id
-    }, [b])
+    await picker.waitFor({ state: 'detached' })
 
-    // ---- 7. tirar (acts at once, the notice offers "Desfazer"): the focus goes to the neighbour row ----
-    console.log('step 7: tirar')
-    await page.keyboard.press('Tab')
-    w = await where()
-    assert.deepEqual([w.member, w.act], [b, 'remove'])
+    // ---- 6. tirar (one member: the dialog asks first), by keys in the box ----
+    console.log('step 6: tirar')
+    await boxKeys('channels.remove', 'Tirar de #teclado', nameB)
+    await ask('channels.remove').waitFor()
+    assert.equal((await where()).choice, 'remove')
     await page.keyboard.press('Enter')
     await waitUntil(() => !(b in members(hz)), 10_000, 'b removed')
-    assert.equal(await ask('channels.remove').count(), 0, 'Tirar from the row asks nothing')
-    await page.locator('.ask-card .ask-action', { hasText: 'Desfazer' }).waitFor()
-    await pane(hz).locator(mrow(b)).waitFor({ state: 'detached' })
-    await page.waitForFunction(([id]) => {
-      const e = document.activeElement as HTMLElement | null
-      return e?.dataset.act === 'more' && e.closest<HTMLElement>('.ch-mrow')?.dataset.member === id
-    }, [a])
     await pane(hz).locator('.ch-sys', { hasText: /foi tirado de #teclado/ }).first().waitFor()
-
+    await page.waitForFunction(() => document.querySelector('.ch-sub button.ch-count')?.textContent === '1 membro')
     // ---- 8. encerrar (from the bar's "⋯"), by keys; the focus returns to the "⋯" ----
     console.log('step 8: encerrar')
     await tabTo('⋯ of the bar', x => x.region === 'toolbar' && x.cls.includes('ch-more'), 'Shift+Tab')
@@ -351,45 +338,30 @@ test('channel pane: the whole management by keyboard, with the attributes of the
     await pane(hz).locator('.ch-closed').waitFor({ state: 'detached' })
     await page.waitForFunction(() => document.activeElement?.classList.contains('ch-join') === true)
 
-    // ---- 10. the narrow strip open: "não ouve" beside the dot (G9's addition) ----
-    console.log('step 10: faixa estreita')
+    // ---- 10. a member that does not hear now: the warning beside the count (what the old narrow strip said) ----
+    console.log('step 10: não ouve')
     const s = await running('surdo')
     assert.ok((await ch.join(USER, hz, s)).ok)
+    const count = pane(hz).locator('.ch-sub button.ch-count')
+    await page.waitForFunction(() => /1 não ouve agora\. Mostrar membros$/.test(document.querySelector('.ch-sub button.ch-count')?.getAttribute('aria-label') ?? ''))
+    const warn = pane(hz).locator('.ch-sub .ch-count-warn')
+    assert.equal(await warn.isVisible(), true)
+    assert.equal((await warn.innerText()).trim(), '1 não ouve')
+    assert.equal(await warn.getAttribute('aria-hidden'), 'true')
+    assert.ok((await warn.getAttribute('title'))!.startsWith(`1 não ouve agora: ${ch.nameOf(s)}.`))
+    // Narrow: the header keeps the subtitle as its second line, and the warning on it.
     await resize(1650, 760)
     await page.waitForFunction(id => document.querySelector(`.ch-pane[data-channel="${id}"]`)?.classList.contains('narrow') === true, hz)
-    await pane(hz).locator('.ch-fold').waitFor()
-    await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.members.length === 2, hz)
-    // The strip is a button of the Tab order, before the members and the conversation.
-    await tabTo('the strip', x => x.region === 'strip')
-    // (The person opened the column earlier in this pane, so the strip may come down already: fold it first, by key.)
-    if ((await view(hz)).aria.fold.expanded === 'true') await page.keyboard.press('Enter')
-    await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.aria.fold.expanded === 'false', hz)
-    const nv = await view(hz)
-    assert.match(nv.aria.fold.label, /1 não ouve agora\. Mostrar membros$/)
-    assert.equal(nv.aria.fold.controls, `ch-members-${hz}`)
-    await page.keyboard.press('Enter')
-    await pane(hz).locator(mrow(s)).waitFor()
-    const open = await view(hz)
-    assert.equal(open.aria.fold.expanded, 'true')
-    assert.match(open.aria.fold.label, /Recolher membros$/)
-    assert.deepEqual(open.aria.tabs, ['toolbar', 'strip', 'members', 'log', 'composer'])
-    const deafRow = pane(hz).locator(mrow(s))
-    const lbl = deafRow.locator('.ch-warnlbl')
-    assert.equal(await lbl.isVisible(), true)
-    assert.equal(await lbl.innerText(), 'não ouve')
-    assert.equal(await lbl.getAttribute('aria-hidden'), 'true')
-    assert.equal(await deafRow.getAttribute('aria-label'), `${ch.nameOf(s)}, não ouve agora · falas em espera`)
-    // On one line, in the warning tone, beside the dot; the row of a member that hears has no label.
-    assert.ok((await deafRow.boundingBox())!.height < 36, 'one-line row')
-    const dotBox = (await deafRow.locator('.ch-dot').boundingBox())!
-    const lblBox = (await lbl.boundingBox())!
-    assert.ok(lblBox.x >= dotBox.x + dotBox.width - 1 && Math.abs((lblBox.y + lblBox.height / 2) - (dotBox.y + dotBox.height / 2)) < 8, 'the words sit beside the dot')
-    const dotColor = await deafRow.locator('.ch-dot').evaluate(e => getComputedStyle(e).backgroundColor)
-    assert.equal(await lbl.evaluate(e => getComputedStyle(e).color), dotColor, 'the label is in the dot\'s warning tone')
-    assert.equal(await pane(hz).locator(`${mrow(a)} .ch-warnlbl`).isVisible(), false)
+    assert.equal(await warn.isVisible(), true)
+    assert.match((await count.getAttribute('aria-label'))!, /1 não ouve agora\. Mostrar membros$/)
     await pane(hz).screenshot({ path: join(SHOTS, 'g9-nao-ouve-estreita.png') })
-    await page.keyboard.press('Enter') // back on the strip: it folds again
-    await page.waitForFunction(id => window.__tether.ext.channels.view(id)?.fold.open === false, hz)
+    // A deafened channel (a reserve nobody hears): its strip says "Canal surdo" and the count's warning goes.
+    assert.ok((await ch.reserve(USER, hz, [])).ok)
+    await pane(hz).locator('.ch-flip-strip .ch-flip-t', { hasText: /Canal surdo/ }).waitFor()
+    await warn.waitFor({ state: 'detached' })
+    assert.ok((await ch.unreserve(USER, hz)).ok)
+    await warn.waitFor()
+
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})

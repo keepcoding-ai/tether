@@ -1,8 +1,8 @@
-// E2E of the deafen gesture in the channel pane: a tetherd in this process on a private home and pipe, one fake `claude` agent
+// E2E of the deafen gesture in the channel pane (by its commands, through the members' box): a tetherd in this process on a private home and pipe, one fake `claude` agent
 // (test/fixtures/channels/agent.cjs, no LLM), the real app on the same pipe, hidden window. Nothing touches the person's tether.
-//   1. the member's "⋯" menu has "Ensurdecer" (available to pin, not pinned: the bar keeps Calar, Tirar and the "⋯");
-//   2. one click deafens at once (no dialog): the row wears the "surdo" seal without hover, and only it (deaf implies muted);
-//   3. the menu now says "Fazer ouvir de novo": one click and the seal goes.
+//   1. "Ensurdecer agente…" opens the members' box (no column in the pane): mark the member and confirm;
+//   2. it deafens at once (no dialog) and the notice says so;
+//   3. "Devolver a audição…" lists the deafened one: one confirm and it hears again.
 // Run alone: node --test --test-concurrency=1 test/e2e/app.channels-deafen.test.ts   (the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -109,38 +109,32 @@ test('channel pane: deafen and call back from the member menu', { timeout: 300_0
     await page.evaluate(id => window.__tether.ext.channels.run('channels.open', { channel: id }), hz)
     await pane.waitFor()
     await page.waitForFunction(id => (document.querySelector(`.ch-pane[data-channel="${id}"]`)?.clientWidth ?? 0) >= 560, hz)
-    const row = pane.locator(`.ch-mrow[data-member="${a}"]`)
-    await row.waitFor()
+    const picker = page.locator('dialog.picker[open]')
+    const rows = picker.locator('li.pk-item')
+    await pane.locator('.ch-sub button.ch-count', { hasText: '1 membro' }).waitFor()
+    assert.equal(await pane.locator('.ch-members').count(), 0, 'the pane has no members column: the gesture is the box\'s')
     await page.mouse.move(2, 2)
 
-    // 1. the bar is unchanged: Deafen is in the menu, available to pin, never pinned by default.
-    assert.equal(await row.locator('[data-act="deafen"]').count(), 0)
-    assert.equal(await row.locator('.ch-deaf-chip').count(), 0)
-    const deafenRow = page.locator('#ctx-menu li', { hasText: /^Ensurdecer$/ })
-    await row.locator('.ch-mmore').click()
-    await deafenRow.waitFor()
+    // 1. Deafen is a command (the palette's): the box lists the members, marks one and acts at once (no dialog).
+    assert.equal(member()?.deafened, undefined)
+    await page.evaluate(id => window.__tether.ext.channels.run('channels.deafen', { channel: id }), hz)
+    await picker.waitFor()
+    assert.equal(await picker.locator('.pk-title').innerText(), 'Ensurdecer em #horizontes')
+    await rows.filter({ hasText: ch.nameOf(a) }).click()
+    await picker.locator('.pk-confirm').click()
 
-    // 2. one click deafens at once; the seal shows with the mouse away, and the "calado" seal does not (deaf implies muted).
-    await deafenRow.click()
+    // 2. one confirm deafens at once; the notice offers the way back.
     await waitUntil(() => member()?.deafened !== undefined, 10_000, 'deafened')
-    // Both compositions carry the seal (the narrow row's and the wide row's second line); the width shows one of them.
-    await row.locator('.ch-deaf-chip').first().waitFor({ state: 'attached' })
-    await page.mouse.move(2, 2)
-    const shown = row.locator('.ch-deaf-chip:visible')
-    assert.equal(await shown.count(), 1, 'the seal shows without hover')
-    assert.equal(await shown.innerText(), 'surdo')
-    assert.equal(await row.locator('.ch-muted-chip:not(.ch-deaf-chip)').count(), 0, 'only "surdo", not "calado" too')
-    assert.match((await row.getAttribute('aria-label')) ?? '', /surdo/)
     assert.equal(await page.locator('dialog.ask[open]').count(), 0, 'no confirmation')
+    await page.getByText(`${ch.nameOf(a)} ensurdecido.`).first().waitFor()
 
-    // 3. the menu offers the way back; one click and the seal goes.
-    await row.locator('.ch-mmore').click()
-    const back = page.locator('#ctx-menu li', { hasText: /^Fazer ouvir de novo$/ })
-    await back.waitFor()
-    assert.equal(await page.locator('#ctx-menu li', { hasText: /^Ensurdecer$/ }).count(), 0)
-    await back.click()
+    // 3. the box of the way back lists the deafened one (said so in its row); one confirm and it hears again.
+    await page.evaluate(id => window.__tether.ext.channels.run('channels.undeafen', { channel: id }), hz)
+    await picker.waitFor()
+    assert.equal(await picker.locator('.pk-title').innerText(), 'Devolver a audição em #horizontes')
+    await rows.filter({ hasText: 'ensurdecido' }).click()
+    await picker.locator('.pk-confirm').click()
     await waitUntil(() => member()?.deafened === undefined, 10_000, 'heard again')
-    await row.locator('.ch-deaf-chip').first().waitFor({ state: 'detached' })
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})

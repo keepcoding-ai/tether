@@ -2,8 +2,8 @@
 // the delivery: the result says what became of the line for each member.
 import { isAbsolute, resolve } from 'node:path'
 import { ATTACH_MAX_PER_SAY, refusalText, type FileRefusal, type FileSource } from '../../attachments.ts'
-import { sayRefusal } from '../../rules.ts'
-import { CANAL_PROP, ok, optInt, optString, optStrings, refOf, refuse, resolveChannel, settle, wantString, whoByRef, type VerbDef, type VerbDeps } from './common.ts'
+import { isBroadcast, sayRefusal } from '../../rules.ts'
+import { CANAL_PROP, optFlag, ok, optInt, optString, optStrings, refOf, refuse, resolveChannel, settle, TARGET_PROP, wantString, whoByRef, type VerbDef, type VerbDeps } from './common.ts'
 import type { Channel, Line } from '../../rules.ts'
 import type { LineReceipt, Refusal } from '../fanout.ts'
 
@@ -21,11 +21,11 @@ function addressees(deps: VerbDeps, ch: Channel, refs: readonly string[]): strin
 
 export const sayVerb: VerbDef = {
   name: 'say',
-  description: 'Speak in a channel you are in. Every member hears it; `to` (a list of member names or ids, or `usuário` for the person) only marks whom it addresses; `reply` is the seq of the line it answers; `files` attaches files by path (at most 10, 20 MB each; no folders, no secrets such as .env or keys): they are copied into the channel and every member gets their paths in the `anexos:` line; `[imagem N]` (an image) or `[anexo N]` (any other file) in `text` cites the N-th of `files`. Returns at once with what became of the line for each member (`inside`, `typed`, `queued`, `away`). A muted member does not speak (`muted`).',
+  description: 'Speak in a channel you are in. Every member hears it; `to` (a list of member names or ids, or `usuário` for the person) only marks whom it addresses; `reply` is the seq of the line it answers; `files` attaches files by path (at most 10, 20 MB each; no folders, no secrets such as .env or keys): they are copied into the channel and every member gets their paths in the `anexos:` line; `[imagem N]` (an image) or `[anexo N]` (any other file) in `text` cites the N-th of `files`. Returns at once with what became of the line for each member (`inside`, `typed`, `queued`, `away`). A muted member does not speak (`muted`). In a broadcast (`!`) its owner names `target` (who it reaches; `quick` asks for a one-line answer; `mode: "open"` sends each one the others\' replies in one summary when the round closes) and anyone else speaks only with `reply` = the owner\'s message that asked it.',
   help: 'Fala num canal em que você está (--to A --to usuário, --reply N, --files caminho).',
   input: {
     type: 'object',
-    properties: { canal: CANAL_PROP, text: { type: 'string' }, to: { type: 'array', items: { type: 'string' } }, reply: { type: 'integer' }, files: { type: 'array', items: { type: 'string' }, description: 'Paths of the files to attach (absolute, or relative to the agent\'s folder).' } },
+    properties: { canal: CANAL_PROP, text: { type: 'string' }, to: { type: 'array', items: { type: 'string' } }, reply: { type: 'integer' }, target: TARGET_PROP, quick: { type: 'boolean' }, mode: { type: 'string', enum: ['closed', 'open'] }, files: { type: 'array', items: { type: 'string' }, description: 'Paths of the files to attach (absolute, or relative to the agent\'s folder).' } },
     required: ['canal'],
   },
   positional: ['canal', 'text'],
@@ -36,16 +36,25 @@ export const sayVerb: VerbDef = {
     if (text.trim() === '' && paths.length === 0) refuse('bad-request', 'text: texto obrigatório (ou files)')
     const refs = optStrings(args, 'to')
     const reply = optInt(args, 'reply')
-    // Who may speak comes first, so a stranger learns `not-member` and not something about the members.
-    const refusal = sayRefusal(caller.slotId, ch)
-    if (refusal) settle({ ok: false, error: refusal })
-    const to = refs?.length ? addressees(deps, ch, refs) : undefined
+    // Who may speak comes first, so a stranger learns `not-member` and not something about the members. A broadcast has its own
+    // rule (rules.ts `broadcastSayRefusal`), which the fan-out asks: its targets are no members.
+    const cast = isBroadcast(ch)
+    if (!cast) {
+      const refusal = sayRefusal(caller.slotId, ch)
+      if (refusal) settle({ ok: false, error: refusal })
+    }
+    const target = args.target
+    const quick = optFlag(args, 'quick')
+    const mode = optString(args, 'mode')
+    if (mode !== undefined && mode !== 'closed' && mode !== 'open') refuse('bad-request', 'mode: closed ou open')
+    if (!cast && (target !== undefined || quick || mode !== undefined)) refuse('bad-request', 'target, quick e mode são só de um broadcast')
+    const to = refs?.length && !cast ? addressees(deps, ch, refs) : undefined
     // The same check and copy as the person's: the daemon's, never the caller's word. A relative path is the agent's own folder's.
     if (paths.length > ATTACH_MAX_PER_SAY) refuse('too-many', refusalText('too-many', '', { accepted: 0, tried: paths.length }).rest)
     const cwd = deps.api.slots.get(caller.slotId)?.cwd
     const files: FileSource[] = paths.map((p) => ({ path: isAbsolute(p) ? p : cwd ? resolve(cwd, p) : p }))
     if (files.some((f) => !isAbsolute(f.path))) refuse('bad-request', 'files: use caminhos absolutos')
-    const r = await deps.channels.say(caller.slotId, ch.id, { body: text, ...(to ? { to } : {}), ...(reply !== undefined ? { replyTo: reply } : {}), ...(files.length ? { files } : {}) })
+    const r = await deps.channels.say(caller.slotId, ch.id, { body: text, ...(to ? { to } : {}), ...(target !== undefined ? { target: target as never } : {}), ...(quick ? { quick } : {}), ...(mode !== undefined ? { mode: mode as 'closed' | 'open' } : {}), ...(reply !== undefined ? { replyTo: reply } : {}), ...(files.length ? { files } : {}) })
     const why = !r.ok && r.file !== undefined && FILE_REFUSALS.has(r.error) ? refusalText(r.error as FileRefusal, r.file) : undefined
     const done = settle<{ ok: true; line: Line; receipts: Record<string, LineReceipt> }>(r, why && !r.ok ? { [r.error as Refusal]: `${why.lead} ${why.rest}` } : undefined)
     const delivered = Object.entries(done.receipts).map(([id, state]) => ({ id, name: deps.channels.nameOf(id), state }))

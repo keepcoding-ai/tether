@@ -12,7 +12,6 @@ import { DeliveryService } from '../../src/daemon/door/delivery.ts'
 import type { SlotPort } from '../../src/daemon/door/port.ts'
 import { terminalText } from '../../src/daemon/door/terminal-text.ts'
 import type { DeliveryMessage, DeliveryReceipt, VerbCaller } from '../../src/daemon/ext-api.ts'
-import { fsIo } from '../../src/daemon/ext-io.ts'
 import { createChannels, type Channels, type ChannelsApi, type PollClock } from '../../extensions/channels/daemon/fanout.ts'
 import { withVoteHint } from '../../extensions/channels/daemon/notices.ts'
 import { openStore } from '../../extensions/channels/daemon/store.ts'
@@ -20,6 +19,7 @@ import { failOf, type VerbDeps } from '../../extensions/channels/daemon/verbs/co
 import { pollVerb } from '../../extensions/channels/daemon/verbs/poll.ts'
 import { USER } from '../../extensions/channels/rules.ts'
 import { removeHome, tempHome } from './daemon.basics.ts'
+import { idleIo } from './channels.idle-io.ts'
 
 const T0 = Date.parse('2026-11-24T10:00:00Z')
 
@@ -73,7 +73,9 @@ describe('poll delivery: the fan-out over the real store', () => {
     set: (fn, ms) => { const t = { fn, at: nowMs + ms }; timers.add(t); return t },
     clear: (t) => { timers.delete(t as { fn: () => void; at: number }) },
   }
-  const flush = async (): Promise<void> => { await new Promise((r) => setTimeout(r, 20)) }
+  // Nothing waits on a fixed delay: the work left is file operations and the promise chains that follow them, so idle is exact.
+  const files = idleIo()
+  const flush = (): Promise<void> => files.idle()
   async function advance(ms: number): Promise<void> {
     nowMs += ms
     for (const t of [...timers]) if (t.at <= nowMs) { timers.delete(t); t.fn() }
@@ -136,7 +138,7 @@ describe('poll delivery: the fan-out over the real store', () => {
       settings: { get: () => undefined }, log: () => {},
       verbs: { register: () => none, instructions: () => none },
     } as unknown as ChannelsApi & VerbDeps['api']
-    ch = createChannels(api, await openStore(fsIo, home), clock)
+    ch = createChannels(api, await openStore(files.io, home), clock)
     const made = await ch.create('A', { name: 'obra' })
     assert.ok(made.ok)
     obra = made.channel.id
@@ -147,7 +149,7 @@ describe('poll delivery: the fan-out over the real store', () => {
     for (const a of ['B', 'C']) assert.ok((await ch.join(a, sala)).ok)
     await flush()
   })
-  after(async () => { ch?.dispose(); await removeHome(home) })
+  after(async () => { await flush(); ch?.dispose(); await removeHome(home) })
 
   test('opening: ONE request to each agent called that runs (the one with the person queued); none to the stopped nor the sleeping', async () => {
     const before = sent.length
@@ -251,8 +253,9 @@ describe('poll delivery: the fan-out over the real store', () => {
     const seq = p.poll.seq
     assert.equal(requests().filter((x) => x.msg.ref === `sala#${seq}`).length, 2)
     // tetherd goes down and comes back: the record and the core's queue stay, the fan-out's memory is lost.
+    await flush()
     ch.dispose()
-    ch = createChannels(api, await openStore(fsIo, home), clock)
+    ch = createChannels(api, await openStore(files.io, home), clock)
     await flush()
     await ch.spawned('B')
     await ch.spawned('C')
@@ -273,8 +276,9 @@ describe('poll delivery: the fan-out over the real store', () => {
     assert.ok(res[0]!.msg.body.includes('bravo ("\\") · ok 5 (\\"")'), 'the reason is quoted and escaped')
     assert.equal(requests().length, reqs, 'the result asks no one')
     // The author woken by the result may open again (it owes nothing); that is a new poll, bounded by the hourly limit.
+    await flush()
     ch.dispose()
-    ch = createChannels(api, await openStore(fsIo, home), clock)
+    ch = createChannels(api, await openStore(files.io, home), clock)
     await flush()
     assert.equal(results().filter((x) => x.msg.poll?.poll === `sala#${seq}`).length, 1, 'a restart after the close delivers no second result')
   })

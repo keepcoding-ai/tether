@@ -5,7 +5,7 @@
 //   2. right-click on the author of a speech opens the member's menu with "Ir para a guia" [Clique] and "Espiar" [Alt+clique] on top,
 //      then the member's rows (capture e3-menu-nome.png);
 //   3. Alt+click on the name of a member whose guia is on another desk opens the peek card (and nothing else moves);
-//   4. a plain click on a member's name in the column brings that member's tab forward;
+//   4. a plain click on a member's name in the conversation brings that member's tab forward;
 //   5. an author that is no longer a member has only "Ir para a guia", "Espiar" and "Copiar link".
 // Run alone: node --test test/e2e/app.channels-pane-peek.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
@@ -142,7 +142,7 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     await page.evaluate(id => window.__tether.ext.channels.run('channels.open', { channel: id }), hz)
     await pane(hz).waitFor()
     await page.waitForFunction(id => (document.querySelector(`.ch-pane[data-channel="${id}"]`)?.clientWidth ?? 0) >= 560, hz)
-    await pane(hz).locator('.ch-members').waitFor()
+    await pane(hz).locator('.ch-sub button.ch-count', { hasText: '2 membros' }).waitFor()
     await pane(hz).locator('.ch-msg', { hasText: 'fala do B' }).waitFor()
 
     // ---- 1. who is clickable ----
@@ -154,7 +154,7 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     const authorB = pane(hz).locator('.ch-msg:not(.mod) .ch-who button.ch-agent', { hasText: nameB }).first()
     assert.equal(await authorA.getAttribute('title'), 'Clique: ir para a guia · Alt+clique ou botão direito: espiar')
     assert.equal(await authorA.evaluate(e => getComputedStyle(e).textDecorationLine), 'none', 'the name does not look like a link')
-    assert.equal(await pane(hz).locator(`.ch-mrow[data-member="${a}"] button.ch-agent`).count(), 1, 'the member row name is a button')
+    assert.equal(await pane(hz).locator('.ch-members').count(), 0, 'the app pane has no members column')
     assert.equal(await pane(hz).locator('.ch-sub button.ch-agent').count() <= 1, true)
 
     // ---- 2. the menu of the name (right click on the author) ----
@@ -167,16 +167,10 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     await page.screenshot({ path: join(SHOTS, 'e3-menu-nome.png') })
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
-    // The member's row opens the very same menu from its name.
-    await pane(hz).locator(`.ch-mrow[data-member="${a}"] button.ch-agent`).click({ button: 'right' })
-    await page.waitForSelector('#ctx-menu li')
-    assert.deepEqual((await menuRows()).slice(0, 4), [nameA, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…'])
-    await page.keyboard.press('Escape')
-    await page.waitForSelector('#ctx-menu li', { state: 'detached' })
 
     // ---- 3. Alt+click on the name of a member whose guia is on another desk: the card ----
     console.log('step 3')
-    await pane(hz).locator(`.ch-mrow[data-member="${b}"] button.ch-agent`).click({ modifiers: ['Alt'] })
+    await authorB.click({ modifiers: ['Alt'] })
     await page.waitForSelector('#peek[data-open="true"]')
     // (b has a tab, on another desk: the card is the quick view's card of that tab, not the agent's own.)
     await page.waitForFunction(id => window.__tether.peekState().pane === id, b)
@@ -185,9 +179,9 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     await page.click('#peek .peek-close')
     await page.waitForSelector('#peek', { state: 'hidden' })
 
-    // ---- 4. a plain click on the name in the column brings the member's tab forward ----
+    // ---- 4. a plain click on the name in the conversation brings the member's tab forward ----
     console.log('step 4')
-    await pane(hz).locator(`.ch-mrow[data-member="${a}"] button.ch-agent`).click()
+    await authorA.click()
     await page.waitForFunction(id => document.querySelector(`.tether-tab[data-slot="${id}"]`)?.closest('.dv-tab')?.classList.contains('dv-active-tab') === true, a)
     assert.equal(await isActiveTab(a), true)
     assert.equal((await page.evaluate(() => window.__tether.peekState())).open, false, 'a plain click opens no card')
@@ -216,7 +210,6 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     await page.evaluate(id => window.__tether.ext.channels.run('channels.open', { channel: id }), hz)
     await pane(hz).waitFor()
     await waitUntil(() => !(b in ch.store.get(hz)!.members), 10_000, 'b removed')
-    await pane(hz).locator(`.ch-mrow[data-member="${b}"]`).waitFor({ state: 'detached' })
     const oldB = pane(hz).locator('.ch-msg:not(.mod) .ch-who button.ch-agent', { hasText: nameB }).first()
     await oldB.click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
@@ -225,7 +218,7 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
 
     // ---- 6. "Emblema…" in the name's menu is the tab's own popover: the pick shows on the tab and on the member's row ----
     console.log('step 6')
-    const rowChip = pane(hz).locator(`.ch-mrow[data-member="${a}"] .ch-emblem`)
+    const rowChip = pane(hz).locator('.ch-msg:not(.mod)', { hasText: 'fala do A' }).locator('.ch-who .ch-emblem')
     assert.equal(await rowChip.count(), 0, 'no emblem yet')
     await authorA.click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
@@ -235,10 +228,9 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     await page.locator('#ctx-menu li[role=menuitemcheckbox]', { hasText: 'Cliente' }).click()
     await page.waitForSelector(`.tether-tab[data-slot="${a}"] .emb-chip:not([hidden])`)
     await rowChip.waitFor()
-    assert.equal(await rowChip.getAttribute('aria-label'), 'Cliente', 'the member\'s row shows the emblem at once')
-    // The same popover, from the "⋯" of the row: back to "Nenhum" clears the row.
-    await pane(hz).locator(`.ch-mrow[data-member="${a}"]`).hover()
-    await pane(hz).locator(`.ch-mrow[data-member="${a}"] .ch-mmore`).click()
+    assert.equal(await rowChip.getAttribute('title'), 'Cliente', 'the author\'s mark in the conversation shows the emblem at once')
+    // The same popover, from the name again: back to "Nenhum" clears the chip.
+    await authorA.click({ button: 'right' })
     await page.locator('#ctx-menu li[role^=menuitem]', { hasText: 'Emblema…' }).click()
     assert.equal(await page.locator('#ctx-menu li[aria-checked="true"]').innerText(), 'Cliente')
     await page.locator('#ctx-menu li[role=menuitemcheckbox]', { hasText: 'Nenhum' }).click()

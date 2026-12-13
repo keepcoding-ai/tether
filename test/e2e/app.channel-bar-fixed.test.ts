@@ -2,8 +2,8 @@
 // agents, the real app on the same pipe, hidden window. The icons that are always there never leave their place:
 //   a. a pin appearing and going (the dynamic one, at the left) moves neither the add ("Juntar agente") nor the lock;
 //   b. the lock changing state (can start a reserved conversation -> cannot) is still there, disabled, saying why, and moves nothing;
-//   c. a closed channel keeps the lock (disabled, "encerrado") and the right edge of the add's place and the members' button;
-//   d. the order on screen, left to right by getBoundingClientRect, is [dynamic] lock add members [others] menu, on one row, flush
+//   c. a closed channel keeps the lock (disabled, "encerrado") and the right edge of the add's place;
+//   d. the order on screen, left to right by getBoundingClientRect, is [dynamic] lock add [others] menu, on one row, flush
 //      right, with and without a pin, in a wide pane and in a narrow one.
 // Run alone: node --test --test-concurrency=1 test/e2e/app.channel-bar-fixed.test.ts   (the build is remade)
 import { test } from 'node:test'
@@ -113,19 +113,18 @@ test('channel bar: the fixed icons keep their place while pins, the lock and the
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1900, 760) })
     await page.evaluate(id => window.__tether.ext.channels.run('channels.open', { channel: id }), hz)
     await pane.waitFor()
-    await pane.locator(`.ch-mrow[data-member="${b}"]`).waitFor()
+    await pane.locator('.ch-sub button.ch-count', { hasText: '2 membros' }).waitFor()
 
     // The place of each icon, as the person sees it: the left edge of the lock, the right edge of the add's place (join and
-    // reopen share it, and their widths differ), the left edge of the members' button.
-    type Places = { lock: number; addRight: number; members: number }
+    // reopen share it, and their widths differ), (the members' count is in the header, not in the bar).
+    type Places = { lock: number; addRight: number }
     const places = async (): Promise<Places> => pane.evaluate(root => {
       const bar = root.querySelector('.ch-head .ch-bar')!
       const vis = (sel: string): HTMLElement | undefined => [...bar.querySelectorAll<HTMLElement>(sel)].find(e => !e.hidden)
       const lock = bar.querySelector<HTMLElement>('.ch-reserve-btn')
       const add = vis('.ch-join') ?? vis('.ch-reopen')
-      const members = bar.querySelector<HTMLElement>('button[aria-controls]')
       const x = (e: HTMLElement | null | undefined): number => (e ? Math.round(e.getBoundingClientRect().x) : NaN)
-      return { lock: x(lock), addRight: add ? Math.round(add.getBoundingClientRect().right) : NaN, members: x(members) }
+      return { lock: x(lock), addRight: add ? Math.round(add.getBoundingClientRect().right) : NaN }
     })
     const same = (before: Places, after: Places, keys: Array<keyof Places>, what: string): void => {
       for (const k of keys) assert.equal(after[k], before[k], `${k} moved ${before[k]}\u2192${after[k]} when ${what}; the fixed icons of the channel bar must keep their place (channel-pane.ts buildBar/paintBar)`)
@@ -145,7 +144,7 @@ test('channel bar: the fixed icons keep their place while pins, the lock and the
       const head = root.querySelector<HTMLElement>('.ch-head')!
       const bar = head.querySelector<HTMLElement>('.ch-bar')!
       const name = (e: HTMLElement): string => e.classList.contains('ch-pins-btn') ? 'pins' : e.classList.contains('ch-reserve-btn') ? 'lock'
-        : e.classList.contains('ch-primary') ? 'add' : e.hasAttribute('aria-controls') ? 'members' : e.classList.contains('ch-end') ? 'end'
+        : e.classList.contains('ch-primary') ? 'add' : e.classList.contains('ch-end') ? 'end'
         : e.classList.contains('ch-find-btn') ? 'find' : e.classList.contains('ch-more') ? 'menu' : `?${e.className}`
       const boxes = [...bar.children].filter((e): e is HTMLElement => e instanceof HTMLElement && !e.hidden && e.getClientRects().length > 0)
         .map(e => ({ n: name(e), r: e.getBoundingClientRect() })).sort((p, q) => p.r.left - q.r.left)
@@ -158,12 +157,12 @@ test('channel bar: the fixed icons keep their place while pins, the lock and the
         narrow: root.classList.contains('narrow'),
       }
     })
-    const FIXED = ['lock', 'add', 'members', 'end', 'find', 'menu']
+    const FIXED = ['lock', 'add', 'end', 'find', 'menu']
     const inOrder = async (pin: boolean, mode: 'wide' | 'narrow'): Promise<void> => {
       const s = await seen()
       const where = `${mode} pane, ${pin ? 'with' : 'without'} a pin`
       assert.equal(s.narrow, mode === 'narrow', `${where}: the pane is ${s.narrow ? 'narrow' : 'wide'}; resize the window so the case runs where it says`)
-      assert.deepEqual(s.names, pin ? ['pins', ...FIXED] : FIXED, `${where}: the bar reads ${s.names.join(' ')} left to right; it must be [dynamic] lock add members [others] menu (channel-pane.ts buildBar, channels.css .ch-bar)`)
+      assert.deepEqual(s.names, pin ? ['pins', ...FIXED] : FIXED, `${where}: the bar reads ${s.names.join(' ')} left to right; it must be [dynamic] lock add [others] menu (channel-pane.ts buildBar, channels.css .ch-bar)`)
       assert.deepEqual(s.overlaps, [], `${where}: buttons overlap (${s.overlaps.join(', ')}); each place needs its own box`)
       assert.ok(Math.max(...s.rows) - Math.min(...s.rows) <= 2, `${where}: the bar broke into rows (tops ${s.rows.join(',')}); its buttons stay on one line`)
       assert.ok(Math.abs(s.barRightGap) <= 1, `${where}: the bar ends ${s.barRightGap}px before the head's right edge; the fixed icons stay flush right`)
@@ -185,27 +184,27 @@ test('channel bar: the fixed icons keep their place while pins, the lock and the
     assert.ok(said.ok)
     assert.ok((await ch.pin(USER, hz, said.line.seq, true)).ok)
     await pinsBtn.waitFor({ state: 'visible' })
-    same(base, await places(), ['lock', 'addRight', 'members'], 'a pin appeared')
+    same(base, await places(), ['lock', 'addRight'], 'a pin appeared')
     await inOrder(true, 'wide')
     await resize(900, true)
     await inOrder(true, 'narrow')
     const narrowPlaces = await places()
     assert.ok((await ch.pin(USER, hz, said.line.seq, false)).ok)
     await pinsBtn.waitFor({ state: 'hidden' })
-    same(narrowPlaces, await places(), ['lock', 'addRight', 'members'], 'the pin went in a narrow pane')
+    same(narrowPlaces, await places(), ['lock', 'addRight'], 'the pin went in a narrow pane')
     await inOrder(false, 'narrow')
     await resize(1900, false)
-    same(base, await places(), ['lock', 'addRight', 'members'], 'the pin went')
+    same(base, await places(), ['lock', 'addRight'], 'the pin went')
 
     // b. the lock goes from "can" to "cannot" (a reserved conversation starts): still there, disabled, with the reason.
     assert.ok((await ch.reserve(USER, hz, [a])).ok)
     await pane.locator('.ch-head .ch-reserve-btn:disabled').waitFor({ state: 'visible' })
     const reservedTip = (await lock.getAttribute('title')) ?? ''
     assert.match(reservedTip, /reservad/i, `the disabled lock's title must say the cause (already reserved) and the next step; got "${reservedTip}"`)
-    same(base, await places(), ['lock', 'addRight', 'members'], 'the lock went from can to cannot (reserved)')
+    same(base, await places(), ['lock', 'addRight'], 'the lock went from can to cannot (reserved)')
     assert.ok((await ch.unreserve(USER, hz)).ok)
     await pane.locator('.ch-head .ch-reserve-btn:enabled').waitFor({ state: 'visible' })
-    same(base, await places(), ['lock', 'addRight', 'members'], 'the lock came back to can')
+    same(base, await places(), ['lock', 'addRight'], 'the lock came back to can')
 
     // c. closed: the lock stays, disabled, saying "encerrado", and every fixed icon keeps its place (join and reopen share one width).
     assert.ok((await ch.close(USER, hz)).ok)
@@ -213,7 +212,7 @@ test('channel bar: the fixed icons keep their place while pins, the lock and the
     await pane.locator('.ch-head .ch-reserve-btn:disabled').waitFor({ state: 'visible' })
     const closedTip = (await lock.getAttribute('title')) ?? ''
     assert.match(closedTip, /encerrad/i, `the disabled lock's title must say the channel is closed and what to do (reopen it); got "${closedTip}"`)
-    same(base, await places(), ['lock', 'addRight', 'members'], 'the channel closed (join became reopen: the add keeps one width)')
+    same(base, await places(), ['lock', 'addRight'], 'the channel closed (join became reopen: the add keeps one width)')
   } finally {
     contribution.channels = savedChannels
     if (app) await killElectron(app, root).catch(() => {})

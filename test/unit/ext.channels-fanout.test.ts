@@ -298,6 +298,8 @@ describe('channels fan-out (H2)', () => {
     // Held: what waits is typed, the merged notice and the line, in order.
     await hold(q)
     await waitUntil(() => doorApi.delivery.pending(q).length === 0, 30_000, 'typed once held')
+    // The agent logs what it gets asynchronously: wait for the typed text, not for the queue alone.
+    await waitUntil(() => chunks(q).join('').includes('#fusao: 3 falas novas'), 30_000, 'the merged notice typed')
     const typed = chunks(q).join('')
     assert.ok(typed.includes('#fusao: 3 falas novas'), typed)
     assert.ok(!typed.includes('secreta'))

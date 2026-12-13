@@ -2,11 +2,13 @@
 // channels (the desk's own on top, with the members' count) and, for the gestures on an agent, a second step (join: agents
 // outside the channel; remove, mute, unmute: its members). Remove, mute and close say their consequence in a dialog first.
 // Every act is a request of the moderator to tetherd (`join`, `remove`...); a refusal comes back as a dialog in plain words.
-import type { Disposable, PickItem, PickPageQuery, PickSpec, TetherUi } from '../../../app/renderer/ext-api.ts'
+import type { ContextMenuRow, Disposable, PickItem, PickPageQuery, PickSpec, TetherUi } from '../../../app/renderer/ext-api.ts'
 import type { ChannelSummary, MemberInfo, MembersPageAnswer } from '../daemon/requests.ts'
 import type { MemberFacts } from '../daemon/members-page.ts'
 import { affects, doneText, failureText, OWNER_BLOCKS_REMOVE, removeBatchDialog, undoPlan, type BatchAct, type BatchFailure } from './batch-rules.ts'
-import { agentBoxItem, agentsPage, boxTags, chipsOf, MEMBERS_PACK, membersArgs, membersDesks, type BoxAgent } from './members-box.ts'
+import { memberSurface } from './member-menu.ts'
+import { BROADCAST_NAME_PICK, broadcastCreateRow } from './broadcast-rules.ts'
+import { agentBoxItem, agentsPage, boxTags, chipsOf, MEMBERS_PACK, membersArgs, membersDesks, noDeskRow, type BoxAgent } from './members-box.ts'
 import { CHANNEL_PANE_PREFIX, CMD, channelIdOfPane } from '../manifest.ts'
 import { paneStateOf, type PaneStateFacts } from '../../../app/shared/pane-state.ts'
 import {
@@ -109,8 +111,8 @@ export interface Refused { code: string; reason?: string }
 const refusedOf = (e: unknown): Refused => ({ code: codeOf(e), ...(e instanceof Error ? { reason: e.message } : {}) })
 
 /** The one place a channel is created from the app: the commands and the feed both ask here. */
-export async function createChannel(ui: TetherUi, name: string, title?: string): Promise<{ channel: ChannelSummary } | Refused> {
-  try { return await ui.daemon.request<{ channel: ChannelSummary }>('create', { name, ...(title !== undefined ? { title } : {}) }) } catch (e) { return refusedOf(e) }
+export async function createChannel(ui: TetherUi, name: string, title?: string, kind?: 'broadcast'): Promise<{ channel: ChannelSummary } | Refused> {
+  try { return await ui.daemon.request<{ channel: ChannelSummary }>('create', { name, ...(title !== undefined ? { title } : {}), ...(kind ? { kind } : {}) }) } catch (e) { return refusedOf(e) }
 }
 
 /** The one place an agent is joined to a channel from the app. */
@@ -130,6 +132,8 @@ export interface CommandDeps {
   /** Opens the channel's pane or brings the one that exists forward (P3). */
   open(channelId: string, name?: string): void
   directory: Directory
+  /** The member's menu of the channel's view (local-panes.ts `memberMenu`): the rows of the members' box take it as their "⋯". */
+  memberMenu?(channelId: string): ((memberId: string, at?: { x: number; y: number }) => ContextMenuRow[] | undefined) | undefined
 }
 
 export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
@@ -189,6 +193,15 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     else await ui.dialogs.ask(failedDialog('Criar canal', r.code, r.reason)).catch(() => undefined)
   }
 
+  /** "Criar broadcast…": the name with the `!` and the room's rules under the field; then the room opens. */
+  const createBroadcast = async (arg: ChannelArg): Promise<void> => {
+    const name = arg.name ?? await ui.pick.list<string>({ title: BROADCAST_NAME_PICK.title, placeholder: BROADCAST_NAME_PICK.placeholder, emptyText: BROADCAST_NAME_PICK.empty, items: [], create: broadcastCreateRow })
+    if (name === undefined) return
+    const r = await createChannel(ui, name, arg.title, 'broadcast')
+    if ('channel' in r) { await dir.refresh().catch(() => {}); deps.open(r.channel.id, r.channel.name) }
+    else await ui.dialogs.ask(failedDialog('Criar broadcast', r.code, r.reason)).catch(() => undefined)
+  }
+
   // ---------- the gestures on an agent: channel, then agent ----------
 
   const SCOPE_TEXT = { join: PICK.join, remove: PICK.remove, mute: PICK.mute, unmute: PICK.unmute, deafen: PICK.deafen, undeafen: PICK.undeafen } as const
@@ -221,10 +234,13 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     const ownerId = channel.owner.kind === 'agent' ? channel.owner.id : undefined
     const emblemOf = (id: string) => ui.panes.personEmblem(id)
     const kindOf = (id: string) => ui.agents.get(id)?.kind
+    // The members with no desk (live sessions no pane shows), read once per opening: the daemon lists them last, under "Sem mesa".
+    const loose = ids.filter(id => ui.agents.get(id)?.placed === false)
+    const looseSet = new Set(loose)
     const memberPage = async (q: PickPageQuery): Promise<{ items: PickItem<string>[]; next?: string }> => {
-      const r = await ui.daemon.request<MembersPageAnswer>('members', membersArgs(channel.id, q))
+      const r = await ui.daemon.request<MembersPageAnswer>('members', membersArgs(channel.id, q, undefined, loose))
       for (const m of r.items) o.seen?.set(m.id, m)
-      const items = r.items.map(m => memberItem(m, ownerId, emblemOf, kindOf, () => (m.ended ? undefined : m.state)))
+      const items = r.items.map(m => noDeskRow(memberItem(m, ownerId, emblemOf, kindOf, () => (m.ended ? undefined : m.state)), looseSet.has(m.id)))
       return { items, ...(r.next !== undefined ? { next: r.next } : {}) }
     }
     let everyone: BoxAgent[] | undefined
@@ -232,13 +248,16 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
       everyone ??= ui.agents.list().map((a): BoxAgent => {
         const f = facts.get(a.slotId)
         const v = f ? paneStateOf(f.facts) : undefined
-        return { id: a.slotId, name: a.name, kind: a.kind, ...(f ? { desk: f.desk } : a.deskId !== undefined ? { desk: a.deskId } : {}), ...(v ? { state: v.state } : {}), ...(!a.alive || v?.mark === 'ended' ? { ended: true } : {}) }
+        return { id: a.slotId, name: a.name, kind: a.kind, ...(f ? { desk: f.desk } : a.deskId !== undefined ? { desk: a.deskId } : {}), ...(v ? { state: v.state } : {}), ...(!a.alive || v?.mark === 'ended' ? { ended: true } : {}), ...(a.placed === false && a.alive ? { noDesk: true } : {}) }
       })
       const r = agentsPage(everyone, q)
       return { items: r.items.map(a => agentBoxItem(a, inside.has(a.id), emblemOf)), ...(r.next !== undefined ? { next: r.next } : {}) }
     }
+    // The box of the members (the count's, "Juntar agente…"): each member's row has the member's menu of the channel's view.
+    const menuOf = o.pack ? deps.memberMenu?.(channel.id) : undefined
     const chosen = await ui.pick.many<string>({
       title: o.title, placeholder: o.placeholder, emptyText: o.empty, items: [],
+      ...(menuOf ? { rowMenu: (item: PickItem<string>, at?: { x: number; y: number }) => menuOf(item.value, at) ?? [], rowMenuSurface: memberSurface(true) } : {}),
       confirmLabel: o.confirmLabel, confirmHint: o.confirmHint,
       tags: boxTags(membersDesks(tree, inside), o.pack ? ids.length : undefined),
       ...(o.pack ? { held: ids, ...(o.pack.on ? { tagsOn: [MEMBERS_PACK] } : {}) } : {}),
@@ -503,7 +522,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
   }
 
   const handlers: Array<[string, (arg: ChannelArg) => Promise<void>]> = [
-    [CMD.open, open], [CMD.create, create],
+    [CMD.open, open], [CMD.create, create], [CMD.createBroadcast, createBroadcast],
     [CMD.join, a => gesture('join', a)], [CMD.remove, a => gesture('remove', a)],
     [CMD.mute, a => gesture('mute', a)], [CMD.unmute, a => gesture('unmute', a)],
     [CMD.deafen, a => gesture('deafen', a)], [CMD.undeafen, a => gesture('undeafen', a)], [CMD.members, members],

@@ -3,7 +3,7 @@
 // window. Nothing touches the person's tether.
 //   1. the keyboard was in the channel's speech box when the card opened (a peek asked from outside the box: the hook): the chord
 //      Ctrl+Shift+O closes the card and the speech box has the keyboard again;
-//   2. a member's name menu (right click), its "Espiar" row picked by keys: the card opens over the pane, and on close the keyboard is
+//   2. a member's name menu (right click on the name in the conversation: the pane has no members column), its "Espiar" row picked by keys: the card opens over the pane, and on close the keyboard is
 //      back inside the channel's pane (where the menu was opened from), not lost on the body.
 // Run alone: node --test test/e2e/app.peek-keys-channel.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
@@ -156,7 +156,7 @@ test('cartão de espiar: o foco volta à caixa de fala do canal e a quem abriu o
 
     // ---- 2. a context menu item ----
     console.log('step 2')
-    await pane(hz).locator(`.ch-mrow[data-member="${b}"] button.ch-agent`).click({ button: 'right' })
+    await pane(hz).locator(`.ch-msg:has-text("fala do B") .ch-author.ch-agent[data-agent="${b}"]`).first().click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     await page.locator('#ctx-menu li[role^=menuitem]', { hasText: /^\s*Espiar/ }).first().focus()
     await page.keyboard.press('Enter')

@@ -46,6 +46,13 @@ export interface DoorSlots {
   readScreen(slotId: string, opts?: { since?: number }): ScreenRead
   start(slotId: string, choice?: 'resume' | 'new'): Promise<SlotState>
   stop(slotId: string): Promise<SlotState>
+  /**
+   * Puts the slot back to sleep without the app: the same stop as the app's hibernation (`asleep`) or suspension (`suspended`),
+   * the intent on disk before the kill; the app, when open, follows the intent into its layout (slot-want.ts). A stopped slot
+   * only gets the intent. Refused: `with-user` (the person is typing in it), `not-agent` (a shell), `no-suspend` (`suspended`
+   * of a pane the person marked "Não suspender"; hibernation stays allowed), `unknown-slot`.
+   */
+  sleep(slotId: string, want: 'suspended' | 'asleep'): Promise<SlotState>
   restart(slotId: string): Promise<SlotState>
   /** Stops and removes the slot and its pane (today's `forget`). */
   forget(slotId: string): Promise<void>
