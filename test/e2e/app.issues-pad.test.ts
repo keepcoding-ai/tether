@@ -50,7 +50,7 @@ test('issues pad: list by moment, search and chip, by dono, inline answer, batch
   const wfIssues: number[] = []
   for (const t of ['Publicar a versão nova', 'Corrigir o menu', 'Medir o tempo de abertura', 'Antiga já entregue']) wfIssues.push((await made(t, ana, [])).number)
   const closedIds: string[] = []
-  for (const t of ['Fechada de outubro', 'Fechada de outubro dois', 'Fechada de novembro', 'Fechada de novembro dois']) {
+  for (const t of ['Fechada de outubro', 'Fechada de outubro dois', 'Fechada de novembro', 'Fechada de novembro dois', 'Fechada de novembro três', 'Fechada de novembro quatro', 'Fechada de novembro cinco', 'Fechada de novembro seis']) {
     const { id } = await made(t, beto, ['velha'])
     await store.actOnIssue(id, person, ({ issue }, stamp) => closeIssue(issue, 'resolvida na semeadura', stamp))
     closedIds.push(id)
@@ -120,6 +120,13 @@ test('issues pad: list by moment, search and chip, by dono, inline answer, batch
     await page.click('.ip-by [data-v="owner"]')
     await until(async () => (await view()).by === 'owner', 10_000, 'the list to group by dono')
     await until(async () => { const g = (await groups()).join('|'); return g.includes('ana') && g.includes('beto') }, 10_000, async () => `groups ana and beto (seen: ${(await groups()).join(' | ')})`)
+    // Every group is cut at 5 with "mais N", not only "Esperam você": the group of ana holds 12 open issues.
+    await until(async () => (await page.locator('.ip-list .ip-m').count()) >= 1, 10_000, 'the group of ana to be cut with a row "mais N"')
+    assert.match(await page.locator('.ip-list .ip-m').first().innerText(), /^\s*mais \d+/, 'the cut group says "mais N"')
+    const cutRows = (await rowTexts()).length
+    await page.locator('.ip-list .ip-m').first().click()
+    await until(async () => (await rowTexts()).length > cutRows, 10_000, 'the row "mais N" to show the rest of the group')
+    assert.match(await page.locator('.ip-list .ip-m').first().innerText(), /só as 5 mais antigas/, 'the opened row says it can go back to the 5 oldest')
     await page.click('.ip-by [data-v="moment"]')
     await until(async () => (await view()).by === 'moment' && (await groups()).includes('Esperam você'), 10_000, async () => `the moment grouping back (by ${(await view()).by}; groups: ${(await groups()).join(' | ')})`)
 
@@ -156,6 +163,12 @@ test('issues pad: list by moment, search and chip, by dono, inline answer, batch
     await page.waitForSelector('.ip-closed .ip-row')
     const months = await groups('.ip-closed')
     assert.ok(new Set(months).size >= 2, `the closed view groups by month: ${months.join(' | ')}`)
+    // A closed month with 6 is cut at 5 with "mais 1"; opening it shows the sixth.
+    await until(async () => (await page.locator('.ip-closed .ip-m').count()) === 1, 10_000, 'the month of 6 closed to be cut with one row "mais N"')
+    assert.match(await page.locator('.ip-closed .ip-m').first().innerText(), /mais 1/, 'the month says "mais 1"')
+    const cutClosed = (await rowTexts('.ip-closed')).length
+    await page.locator('.ip-closed .ip-m').first().click()
+    await until(async () => (await rowTexts('.ip-closed')).length === cutClosed + 1, 10_000, 'the month to show its sixth closed issue')
     const before = (await rowTexts('.ip-closed')).length
     const first = page.locator('.ip-closed .ip-row').first()
     await first.hover()
