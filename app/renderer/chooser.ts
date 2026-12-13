@@ -63,6 +63,8 @@ export interface ChooserState {
   where: Target
   /** The type chosen on the rail ("Tudo" when absent). */
   scope?: ChooserScope
+  /** What the person typed in the folder field (the only proof the folder is theirs); it travels with the state to the popup and back. */
+  folderEdit?: FolderEdit | undefined
 }
 
 export interface ChooserOptions {
@@ -119,14 +121,8 @@ const button = (className: string, title?: string): HTMLButtonElement => { const
  */
 export interface FolderEdit { readonly text: string; readonly base: string; readonly rev: number }
 
-/** The popups by the state object their pane gave out (`onExpand`): how a pane reads what was typed in its popup. */
-const popups = new WeakMap<object, Chooser>()
-
-/** The folder edit of the popup made from `state`, even after it closed; `known` is false when no popup was made from it. */
-export function popupFolderEdit(state: object): { known: boolean; edit: FolderEdit | undefined } {
-  const popup = popups.get(state)
-  return { known: popup !== undefined, edit: popup?.folderEdit() }
-}
+/** One counter for every chooser (a pane's and its popup): a revision is never given twice, so an old answer never fits new text. */
+let editRevs = 0
 
 export class Chooser {
   readonly element: HTMLElement
@@ -163,9 +159,6 @@ export class Chooser {
   private readonly feed = new SourceFeed({ settle: () => { if (!this.disposed) this.render() } })
   /** Keeps the folder field's tail in view as its width changes; disconnected on dispose. */
   private readonly folderResize: ResizeObserver
-  /** What the person typed in the folder field (see `FolderEdit`); the only proof that the folder is theirs. */
-  private edit: FolderEdit | undefined
-  private editRev = 0
   /** The item a single click on its row just selected: the row a double click opens (cleared by the next first press). */
   private pressedRow: string | undefined
   private readonly dest: HTMLElement
@@ -200,7 +193,6 @@ export class Chooser {
     this.types = host.types?.() ?? CHOOSER_TYPES
     // A type no longer present (its source was withdrawn while the state travelled between pane and popup) falls back to Tudo.
     this.type = setType(scope && this.types.some(t => t.scope === scope) ? scope : 'all', 'key')
-    if (opts.mode === 'popup' && opts.state) popups.set(opts.state, this)
     const root = el('div', 'ch')
     root.tabIndex = -1
     root.dataset.mode = opts.mode
@@ -382,7 +374,7 @@ export class Chooser {
     this.folderInput.addEventListener('input', () => {
       if (this.disposed) return
       // What the field showed before this edit is read first: the first edit's is the folder the person started from.
-      this.edit = { text: this.folderInput.value, base: this.edit?.base ?? this.effective().folder, rev: ++this.editRev }
+      this.state.folderEdit = { text: this.folderInput.value, base: this.state.folderEdit?.base ?? this.effective().folder, rev: ++editRevs }
       this.state.folder = this.folderInput.value; this.state.touched = true; this.openRecents(this.folderInput.value); this.paintFolderTag(); this.paintSuffix()
     })
     this.folderInput.addEventListener('focus', () => { if (!this.fixedOption()) { this.folderInput.value = this.effective().folder; this.paintSuffix() } })
@@ -411,7 +403,7 @@ export class Chooser {
         this.habits = h
         this.recentFolders = mergeFolders(h)
         // Nothing pointed at: the desk's habit, then the overall one (the profile's own folder comes before them: effectiveFolder).
-        if (!this.state.folder.trim()) { const f = suggestFolder({ habits: h }); if (f) { this.state.folder = f; this.paintFolder() } }
+        if (!this.state.folder.trim()) { const f = suggestFolder({ habits: h }); if (f) { this.state.folder = f; this.state.folderEdit = undefined; this.paintFolder() } }
         // The profile highlighted on its own follows the habits; one the person picked stays.
         if (this.autoPick !== undefined && this.state.highlight === this.autoPick) this.state.highlight = undefined
         this.render()
@@ -439,7 +431,15 @@ export class Chooser {
   /** Puts a state (from the popup) back: text, highlight, folder, where, type. */
   setState(state: Partial<ChooserState>): void {
     const { scope, ...rest } = state
+    // A field that is absent keeps what is here; one that is present (even `undefined`) replaces it.
     Object.assign(this.state, rest)
+    // The typed text and the folder are one thing: the text the person typed wins when both come, and a folder that comes alone ends it.
+    const edit = this.state.folderEdit
+    if (edit && edit.text !== this.state.folder) {
+      if ('folderEdit' in state) this.state.folder = edit.text
+      else this.state.folderEdit = undefined
+    }
+    if (this.state.folderEdit) this.state.touched = true
     if (scope !== undefined) this.type = setType(scope === 'all' || this.types.some(t => t.scope === scope) ? scope : 'all', 'key')
     this.query.value = this.state.query
     this.paintType()
@@ -604,7 +604,7 @@ export class Chooser {
   }
 
   /** What the person typed in the folder field; undefined once a folder is picked from a list, or before any typing. */
-  folderEdit(): FolderEdit | undefined { return this.edit }
+  folderEdit(): FolderEdit | undefined { return this.state.folderEdit }
 
   /** The folder field is a fixed one (read only): what was typed is not what would open. */
   folderLocked(): boolean { return !!this.fixedOption() }
@@ -616,8 +616,8 @@ export class Chooser {
    */
   setFolderEdit(edit: { text: string; base: string } | undefined): void {
     if (this.disposed) return
-    if (!edit) { this.edit = undefined; return }
-    this.edit = { ...edit, rev: ++this.editRev }
+    if (!edit) { this.state.folderEdit = undefined; return }
+    this.state.folderEdit = { ...edit, rev: ++editRevs }
     this.state.folder = edit.text
     this.state.touched = true
     if (!this.fixedOption()) this.folderInput.value = edit.text
@@ -961,7 +961,7 @@ export class Chooser {
   private pickFolder(folder: string): void {
     this.state.folder = folder
     this.state.touched = true
-    this.edit = undefined // a folder chosen from a list is not typed text
+    this.state.folderEdit = undefined // a folder chosen from a list is not typed text
     this.closeRecents()
     this.folderInput.value = folder
     this.paintFolder()

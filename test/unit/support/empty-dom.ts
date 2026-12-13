@@ -22,9 +22,11 @@ export interface Pane extends Partial<PaneWork> {
   init(p: unknown): void
   dispose(): void
   setState(s: Record<string, unknown>): void
+  /** What the popup calls when the person opens from it (main.ts: `ctx.panel.fill`). */
+  fill(choice: FakeChoice, cwd: string, destination?: string): Promise<string | undefined>
   renderProfiles(): void
   focus(): void
-  snapshot(): { folder: string; touched: boolean; query: string; highlight: string | undefined; where: unknown; busy: boolean; error: string | undefined; blank: boolean; recentsOpen: boolean }
+  snapshot(): { folder: string; touched: boolean; query: string; highlight: string | undefined; where: unknown; folderEdit: { text: string; base: string; rev: number } | undefined; busy: boolean; error: string | undefined; blank: boolean; recentsOpen: boolean }
 }
 interface Bundle {
   EmptyPanel: new (host: unknown) => Pane
