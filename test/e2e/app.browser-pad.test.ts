@@ -240,6 +240,8 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     v = await until('all again', async () => { const x = await pad(); return x.filter === '' && x.rows.filter(r => r.kind === 'group').length === 3 ? x : undefined })
 
     // ---- 3. taken: "com você", counted; a click on a row goes where the tab is ----
+    await win.evaluate(id => window.__tether.browserReveal(`web:${id}`), a1) // the bar of a pane out of sight is not painted until it appears
+    await win.waitForSelector(`.br-web[data-tab="${a1}"] .br-web-actions .ab-act[data-pin="highlight"]`, { state: 'visible' })
     await win.evaluate(id => window.__tether.browserClick(id, 'bar'), a1) // "Assumir"
     await until('taken', async () => (await control(a1)) === 'user')
     await until('the row says "com você"', async () => item(await pad(), `open:${a1}`)?.sub?.includes(' · com você') === true)
@@ -340,7 +342,8 @@ test('browser pad: tabs by agent, filter, taken, pause, ended, closed and reopen
     await until('the header offers the brake', async () => (await header()).some(h => h.label === 'Pausar'))
     await headerClick('Pausar')
     await until('the unloaded tab is paused in main', async () => (await control(a2)) === 'paused')
-    await until('and its bar says so', async () => { const p = (await panes()).find(q => q.tabId === a2)!; return p.controlText === 'Pausada' && p.action === 'Retomar' && p.state === 'not-loaded' })
+    await win.evaluate(id => window.__tether.browserReveal(`web:${id}`), a2) // seen, the pane loads and its bar is painted (out of sight it is not)
+    await until('and its bar says so', async () => { const p = (await panes()).find(q => q.tabId === a2)!; return p.controlText === 'Pausada' && p.action === 'Retomar' })
     await headerClick('Retomar')
     await until('resumed while not loaded', async () => (await control(a2)) === 'agent')
 

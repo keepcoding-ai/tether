@@ -128,7 +128,7 @@ test('browser: the person opens, types and closes a tab of her own; no agent see
     assert.equal(first.controlText, 'Você')
     assert.equal(first.person, true, 'the pill carries the person mark (fixed colour)')
     assert.deepEqual(first.notices.map(n => [n.kind, n.text]), [['logins', 'Contas em que você entrar aqui ficam disponíveis aos agentes.']])
-    assert.deepEqual(first.actions.filter(a => a.pin), [], 'nothing to hand back, pause or clean on the bar')
+    assert.deepEqual(first.actions.filter(a => a.pin).map(a => [a.label, a.pin]), [['Espiar', 'icon']], 'only Espiar is pinned by default: nothing to hand back, pause or clean on the bar')
     assert.equal(first.addressField.value, '', 'the blank page leaves the field empty')
     assert.equal(await win.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.role), 'address-input', 'the field has the focus')
     const view = await inBrowser(T, (_e, id) => (globalThis as unknown as { __browserTabs: Tabs }).__browserTabs.control.view(id), mine.tabId)
@@ -177,6 +177,10 @@ test('browser: the person opens, types and closes a tab of her own; no agent see
     assert.ok((await tabs()).some(t => t.tabId === mine.tabId), 'her tab is still open')
 
     // ---- 4. Ctrl+T in the Browser desk: another tab of hers; the pad lists hers in her own group ("Suas"), first ----
+    // The agent's localhost tab asks her; the question holds the focus until she answers it ("Não permitir", Esc).
+    await until('the agent\'s local-network question', async () => (await dialogs()).includes('browser.localNetwork'))
+    await win.keyboard.press('Escape')
+    await until('the question answered', async () => !(await dialogs()).includes('browser.localNetwork'))
     await win.keyboard.press('Control+T')
     const second = await until('Ctrl+T opened a tab of hers', async () => (await tabs()).find(t => t.ownerSlotId === 'person' && t.tabId !== mine.tabId))
     await until('its field in focus', async () => (await pane(second.tabId))?.addressField.editing)
