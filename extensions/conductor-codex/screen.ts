@@ -8,6 +8,9 @@
 //       the update dialog: `Update available · 0.169.0 → 0.171.0`, `1. Update now`, `2. Skip`, `3. Skip until next version`, footer
 //       `enter continue · esc skip` (Enter there RUNS `npm install -g`: only Esc skips);
 //       the new-conversation dialog (`/new` in a git repository): footer `enter select · esc back`;
+//       the folder-trust dialog of the onboarding (`Do you trust the contents of this directory?`, `› 1. Yes, continue`,
+//       `2. No, quit`): footer `Press enter to continue` (Enter there TRUSTS the folder: only the person decides, so it is a
+//       card, and nothing is typed over it);
 //   - `esc to interrupt` in the last rows ("Working (3s • esc to interrupt)", "Compacting context (...)", the queued-messages notice) = a
 //     turn is running (the line is not always on the screen while the text streams: the conductor also reads the slot's `turn`);
 //   - `■ Conversation interrupted` just above the composer = the agent was stopped;
@@ -32,7 +35,7 @@ export type Seen =
 
 // The MCP tool card (`Field 1/1`, `Allow the <server> MCP server to run tool "<tool>"?`) is a list with no key per option: the
 // selected row is marked `›` and the footer is `enter to submit | esc to cancel`; options are chosen by moving the selection.
-const FOOTER = /press enter to confirm or esc to cancel|enter (?:select|continue)\s*·\s*esc (?:back|skip)|enter to submit\s*\|\s*esc to cancel/i
+const FOOTER = /press enter to confirm or esc to cancel|enter (?:select|continue)\s*·\s*esc (?:back|skip)|^\s*press enter to continue\s*$|enter to submit\s*\|\s*esc to cancel/i
 const LIST_FOOTER = /enter to submit\s*\|\s*esc to cancel/i
 const OPTION = /^\s*(?:›\s*)?(\d+)\.\s+(\S.*)$/
 const KEY_SUFFIX = /\s\((y|p|esc)\)\s*$/

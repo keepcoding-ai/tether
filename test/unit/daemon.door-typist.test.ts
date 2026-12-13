@@ -166,8 +166,14 @@ class FakeCodex {
   private readStuck = false
   /** Codex never takes an Enter (to see the typist give up). */
   deaf = false
+  /** The folder-trust dialog is up (SYNTHETIC, from Codex's onboarding text): Enter confirms it and any text is lost. */
+  trustDialog = false
 
   write(data: string): void {
+    if (this.trustDialog) {
+      if (data === '\r') this.trustDialog = false
+      return
+    }
     if (data === '\r') {
       this.enters++
       this.log.push({ draftBefore: this.box !== '', seenStuck: this.readStuck })
@@ -184,6 +190,10 @@ class FakeCodex {
   }
 
   screen(): ScreenText {
+    if (this.trustDialog) {
+      const screen = ['', `> You are running Codex in ${WORK}`, '', '  Do you trust the contents of this directory? Working with untrusted contents comes with higher risk of prompt injection.', '', '› 1. Yes, continue', '  2. No, quit', '', '  Press enter to continue']
+      return { screen, history: [], cols: 400, rows: screen.length, end: 0 }
+    }
     const rows = this.box.split('\n')
     if (this.box !== '') this.readStuck = true
     const composer = this.box === '' ? ['› Ask Codex to do anything'] : [`› ${rows[0]}`, ...rows.slice(1).map((l) => `  ${l}`)]
@@ -249,5 +259,21 @@ describe('the Codex typist (conductor-codex) through the delivery', () => {
     assert.equal(a.unsent, true)
     assert.equal(codex.enters, 4)
     assert.ok(codex.box.length > 0)
+  })
+
+  test('the trust dialog on the screen: the delivery waits queued, types nothing, and goes complete (text + Enter) once the person confirmed it', async () => {
+    codex.trustDialog = true
+    const a = await r.delivery.deliver(SLOT, msg('E3T01 · depois do diálogo'))
+    assert.equal(a.state, 'queued')
+    assert.deepEqual(r.writes, [])
+    assert.equal(codex.trustDialog, true)
+    // The person confirms (her Enter is her own act, not the delivery's); the queue is looked at again at its next edge.
+    codex.trustDialog = false
+    r.service.stateChanged({ ...r.state })
+    await r.service.flush()
+    assert.equal(codex.enters, 1)
+    assert.equal(codex.box, '')
+    assert.match(codex.transcript.join('\n'), /E3T01 · depois do diálogo/)
+    assert.deepEqual(r.delivery.pending(SLOT), [])
   })
 })

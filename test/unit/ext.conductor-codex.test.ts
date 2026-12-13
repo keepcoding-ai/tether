@@ -36,6 +36,9 @@ const LONG = 'Use the shell to create the file probe-c3.txt containing the word 
 // The Enter 300 ms after a 137-character line was not taken (C3 diagnostic): the text stays in the box, wrapped over two rows.
 const STUCK = [...HEAD, '› Reply only with: alfa-ok', '', '• alfa-ok', '', '› Use the shell to create the file probe-c3.txt containing the word x (for example with: cmd /c echo x> probe-c3.txt).', '  Then reply only: pronto', '', `  GPT-5.6-Luna low · ${WORK}`]
 const UPDATE = ['', '  Update available · 0.169.0 → 0.171.0', '  Release notes: https://github.com/openai/codex/releases/latest', '', '› 1. Update now (runs `npm install -g @openai/codex`)', '  2. Skip', '  3. Skip until next version', '', '  enter continue · esc skip']
+// SYNTHETIC: the folder-trust dialog of Codex's onboarding, written from its source text (no real capture in the repository):
+// the title, a numbered list with the selected row marked `›`, and the footer `Press enter to continue`.
+const TRUST = ['', '> You are running Codex in D:\\bench\\work', '', '  Do you trust the contents of this directory? Working with untrusted contents comes with higher risk of prompt injection.', '', '› 1. Yes, continue', '  2. No, quit', '', '  Press enter to continue']
 const NEW_DIALOG = [...HEAD, '• Context compacted · 3s', '', '  Where should the new conversation run?', '› 1. Use current Git worktree  Keep using the current working directory', '  2. Create new Git worktree   Create a separate checkout of this repository in another directory', '', '  enter select · esc back']
 
 describe('conductor-codex: the screens of the sonda', () => {
@@ -69,6 +72,12 @@ describe('conductor-codex: the screens of the sonda', () => {
     const n = readCodexScreen(NEW_DIALOG)
     assert.equal(n.kind, 'dialog')
     if (n.kind === 'dialog') assert.equal(n.card.title, 'Where should the new conversation run?')
+  })
+
+  test('the folder-trust dialog is a dialog (not ready for text), with its two numbered options', () => {
+    const seen = readCodexScreen(TRUST)
+    assert.equal(seen.kind, 'dialog')
+    assert.deepEqual((seen as { card: { options: { id: string }[] } }).card.options.map((o) => o.id), ['1', '2'])
   })
 
   test('busy (working, compacting, a queued message), idle, interrupted, a fresh screen, and a text it does not know', () => {
@@ -258,6 +267,10 @@ describe('conductor-codex: the acts', () => {
     assert.equal(await codeOf(codexConductor.command!(f.ctx, 'compact')), 'busy')
     assert.deepEqual(f.writes, [])
     assert.equal(await codeOf(codexConductor.send!(fakeCtx([UPDATE]).ctx, 'oi')), 'busy')
+    // The trust dialog takes Enter as "Yes, continue": trusting a folder is the person's, so nothing is typed over it.
+    const trust = fakeCtx([TRUST])
+    assert.equal(await codeOf(codexConductor.send!(trust.ctx, 'oi')), 'busy')
+    assert.deepEqual(trust.writes, [])
   })
 
   test('answer: yes is `y`, always is `p`, no is Esc; a number is the key of that option; no card is no-request', async () => {
