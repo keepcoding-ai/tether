@@ -73,7 +73,7 @@ async function launch(home: string): Promise<{ app: ElectronApplication; win: Pa
 }
 
 test('computer pad: sessions by agent, the replay, export, release and the Lixeira, pause and resume', { timeout: 300_000 }, async () => {
-  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
+  const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, TETHER_TEST_EXTENSIONS: '1' } })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-cupad-'))
   const daemons: Owned[] = []
