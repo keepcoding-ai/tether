@@ -20,7 +20,7 @@ const TAB_ROWS: ContextMenuEntry[] = [
   'sep',
   { id: 'tab.close', icon: 'x', label: 'Fechar nota', pin: 'primary', run },
 ]
-const written = (surface: string, ids: string[]) => ({ version: 1 as const, menus: { [surface]: { pins: ids.map(id => ({ id })) } } })
+const written = (surface: string, ids: string[], unpinned?: string[]) => ({ version: 1 as const, menus: { [surface]: { pins: ids.map(id => ({ id })), ...(unpinned ? { unpinned } : {}) } } })
 const ids = (rows: readonly { id: string }[]): string[] => rows.map(r => r.id)
 
 let rig: Rig
@@ -33,7 +33,7 @@ test('a note: Renomear… and Espiar pinned in the strip\'s "⋮" become buttons
   const bar = liveBarList().at(-1)!
   const entries = bar.entries() as ContextMenuEntry[]
   const pins = ids(barStrip(entries, written(NOTE_STRIP_SURFACE, ['note.strip-language', 'pane.rename', 'tab.peek']), NOTE_STRIP_SURFACE).strip)
-  assert.deepEqual(pins.sort(), ['note.strip-language', 'pane.rename', 'tab.peek'])
+  assert.deepEqual(pins.sort(), ['note.strip-language', 'note.strip-prefs', 'note.strip-toc', 'pane.rename', 'tab.peek'], 'the preset pins never taken off still show')
 })
 
 test('a note: the "⋮" lists the very rows the bar resolves its pins against', async () => {
@@ -58,18 +58,21 @@ test('with nothing written, the note\'s bar shows its own preset and Espiar; Lin
   assert.ok(!pins.includes('pane.copy-link') && !pins.includes('tab.close'), `Link and the close are not pinned: ${pins.join(', ')}`)
 })
 
-test('a written pin list wins over the preset: Espiar left out stays out', async () => {
+test('a preset pin the person unpinned stays out, whatever else is written; the ones never touched still show', async () => {
   rig.disk.set(rig.path, '# título\n\ntexto')
   await rig.note()
   const entries = liveBarList().at(-1)!.entries() as ContextMenuEntry[]
-  assert.deepEqual(ids(barStrip(entries, written(NOTE_STRIP_SURFACE, ['pane.rename']), NOTE_STRIP_SURFACE).strip), ['pane.rename'])
+  const strip = (doc: ReturnType<typeof written>) => ids(barStrip(entries, doc, NOTE_STRIP_SURFACE).strip)
+  assert.deepEqual(strip(written(NOTE_STRIP_SURFACE, ['pane.rename'], ['tab.peek'])), ['pane.rename', 'note.strip-language', 'note.strip-toc', 'note.strip-prefs'])
+  assert.deepEqual(strip(written(NOTE_STRIP_SURFACE, ['pane.rename'])), ['pane.rename', 'note.strip-language', 'note.strip-toc', 'note.strip-prefs', 'tab.peek'], 'Espiar never unpinned: it shows')
+  assert.deepEqual(strip(written(NOTE_STRIP_SURFACE, ['pane.rename'], ['tab.peek', 'note.strip-language', 'note.strip-toc', 'note.strip-prefs'])), ['pane.rename'])
 })
 
 test('any bar built on barMenuRows draws any pinned tab row (the previews\' strips)', () => {
   const own: ContextMenuEntry[] = [{ id: 'note.html-reload', icon: 'arrow-clockwise', label: 'Recarregar a página', pin: 'icon', run }]
   const rows = barMenuRows(own, TAB_ROWS)
   const surface = 'ext:note:html-preview'
-  assert.deepEqual(ids(barStrip(rows, written(surface, ['pane.rename', 'tab.emblem', 'pane.move']), surface).strip).sort(), ['pane.move', 'pane.rename', 'tab.emblem'])
+  assert.deepEqual(ids(barStrip(rows, written(surface, ['pane.rename', 'tab.emblem', 'pane.move'], ['note.html-reload', 'tab.peek']), surface).strip).sort(), ['pane.move', 'pane.rename', 'tab.emblem'])
   assert.deepEqual(ids(barStrip(rows, { version: 1 }, surface).strip).sort(), ['note.html-reload', 'tab.peek'], 'the preview\'s own preset and Espiar')
 })
 

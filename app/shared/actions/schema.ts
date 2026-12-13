@@ -30,6 +30,8 @@ export const MenuState = z.object({
     .optional(),
   starred: z.array(ActionId).refine(unique, 'an action is starred at most once').optional(),
   hidden: z.array(ActionId).refine(unique, 'an action is hidden at most once').optional(),
+  // Preset pins the person took off: they stay off even when the surface writes other pins (see `stateFor`).
+  unpinned: z.array(ActionId).refine(unique, 'an action is unpinned at most once').optional(),
 })
 
 /** The surface whose marks every other surface inherits. */
@@ -108,14 +110,19 @@ export function fullPin(p: PinInput): Pin {
 /**
  * The marks a surface shows: each list comes from the named surface when it writes one, from '*' otherwise, and is
  * empty when neither does. Unknown ids are kept: they are ignored later, where the action does not exist.
- * `preset`: the app's pins for the surface (preset.ts), the layer under the person's: they count when neither the surface
- * nor '*' writes pins.
+ * `preset`: the app's pins for the surface (preset.ts), the layer under the person's. Written pins come first, in their
+ * order; then every preset pin whose id is neither written nor in `unpinned` is appended, in preset order. So a preset pin
+ * added later still shows for anyone who never took that id off. `unpinned` resolves like the other lists.
  */
 export function stateFor(doc: MenuStateDocInput, surface: string, preset?: readonly PinInput[]): ResolvedMenuState {
   const all = doc.menus?.[ALL_SURFACES]
   const own = surface === ALL_SURFACES ? undefined : doc.menus?.[surface]
+  const written = own?.pins ?? all?.pins
+  const off = new Set(own?.unpinned ?? all?.unpinned ?? [])
+  const have = new Set((written ?? []).map(p => p.id))
+  const fromPreset = (preset ?? []).filter(p => !have.has(p.id) && !off.has(p.id))
   return {
-    pins: (own?.pins ?? all?.pins ?? preset ?? []).map(fullPin),
+    pins: [...(written ?? []), ...fromPreset].map(fullPin),
     starred: [...(own?.starred ?? all?.starred ?? [])],
     hidden: [...(own?.hidden ?? all?.hidden ?? [])],
   }

@@ -75,7 +75,7 @@ for (const c of CASES) {
     const preset = barStrip(rows, { version: 1 }, SURFACE).strip.map(p => p.id)
     for (const id of preset) {
       const kept = preset.filter(x => x !== id)
-      const written = { version: 1 as const, menus: { [SURFACE]: { pins: kept.map(x => ({ id: x })) } } }
+      const written = { version: 1 as const, menus: { [SURFACE]: { pins: kept.map(x => ({ id: x })), unpinned: [id] } } }
       const strip = barStrip(rows, written, SURFACE).strip.map(p => p.id)
       assert.ok(!strip.includes(id), `${id} unpinned is not drawn`)
       assert.deepEqual(strip.sort(), [...kept].sort())

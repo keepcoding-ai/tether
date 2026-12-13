@@ -4,8 +4,9 @@
 //
 // A change made on a named surface is written on that surface: the list it changes is copied from '*' when the surface
 // had none, and from then on that list overrides '*' there. A change made on '*' reaches every surface that inherits.
-// `preset`: the app's pins for the surface (preset.ts), which a surface's pins inherit when '*' writes none: a change on a
-// surface that shows the preset starts from it, and the pins are dropped from the surface when they come back to it.
+// `preset`: the app's pins for the surface (preset.ts), the layer under the written pins: the shown list is the written pins
+// plus the preset pins the person never took off (`unpinned`). Unpinning a preset pin records its id in `unpinned`; pinning
+// it again clears it. The pins are dropped from the surface when the shown list comes back to what the layer above gives.
 import { ALL_SURFACES, fullPin, stateFor, type MenuStateDocInput, type MenuStateInput, type Pin, type PinInput, type PinSide } from './schema.ts'
 
 export type Mark = 'hide' | 'star' | 'pin'
@@ -21,7 +22,7 @@ export function minimalPin(p: PinInput): PinInput {
   return out
 }
 
-type ListKey = 'pins' | 'starred' | 'hidden'
+type ListKey = 'pins' | 'starred' | 'hidden' | 'unpinned'
 
 const samePins = (a: readonly PinInput[], b: readonly PinInput[]) =>
   a.length === b.length && a.every((p, i) => JSON.stringify(fullPin(p)) === JSON.stringify(fullPin(b[i]!)))
@@ -39,13 +40,19 @@ function writeList(doc: MenuStateDocInput, surface: string, key: ListKey, list: 
     const above = stateFor(doc, ALL_SURFACES, preset)
     inherited = key === 'pins'
       ? samePins(value as PinInput[], above.pins)
-      : sameIds(value as string[], above[key])
+      : sameIds(value as string[], key === 'unpinned' ? (doc.menus?.[ALL_SURFACES]?.unpinned ?? []) : above[key])
   }
   if (inherited) delete entry[key]
   else (entry as Record<ListKey, unknown>)[key] = value
   if (Object.keys(entry).length === 0) delete menus[surface]
   else menus[surface] = entry
   return { ...doc, menus }
+}
+
+/** The unpinned ids a surface shows: its own list when written, else the one of '*'. */
+function surfaceUnpinned(doc: MenuStateDocInput, surface: string): string[] {
+  const own = surface === ALL_SURFACES ? undefined : doc.menus?.[surface]
+  return [...(own?.unpinned ?? doc.menus?.[ALL_SURFACES]?.unpinned ?? [])]
 }
 
 function toggle(list: readonly string[], id: string): string[] {
@@ -69,7 +76,13 @@ export function setMark(doc: MenuStateDocInput, surface: string, id: string, mar
   const state = stateFor(doc, surface, preset)
   if (mark === 'pin') {
     const pinned = state.pins.some(p => p.id === id)
-    return writeList(doc, surface, 'pins', pinned ? state.pins.filter(p => p.id !== id) : [...state.pins, { id }], preset)
+    const wasOff = surfaceUnpinned(doc, surface)
+    // Only a preset pin needs remembering: any other id simply leaves the written list.
+    const off = pinned
+      ? ((preset ?? []).some(p => p.id === id) && !wasOff.includes(id) ? [...wasOff, id] : wasOff)
+      : wasOff.filter(x => x !== id)
+    const withPins = writeList(doc, surface, 'pins', pinned ? state.pins.filter(p => p.id !== id) : [...state.pins, { id }], preset)
+    return writeList(withPins, surface, 'unpinned', off)
   }
   const key = mark === 'star' ? 'starred' : 'hidden'
   return writeList(doc, surface, key, toggle(state[key], id))

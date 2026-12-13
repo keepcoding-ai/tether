@@ -10,7 +10,7 @@ import type { ContextMenuEntry } from '../../app/renderer/ext-api.ts'
 
 const run = (): void => {}
 const SURFACE = 'pane-header'
-const written = (ids: string[]) => ({ version: 1 as const, menus: { [SURFACE]: { pins: ids.map(id => ({ id })) } } })
+const written = (ids: string[], unpinned?: string[]) => ({ version: 1 as const, menus: { [SURFACE]: { pins: ids.map(id => ({ id })), ...(unpinned ? { unpinned } : {}) } } })
 const ids = (rows: readonly { id: string }[]): string[] => rows.map(r => r.id).sort()
 const src = (p: string): string => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8')
 
@@ -37,7 +37,7 @@ const header = async (): Promise<{ entries: () => ContextMenuEntry[]; openMenu: 
 
 test('the header: a row pinned in the "⋯" becomes a button, with the row\'s icon', async () => {
   const { entries } = await header()
-  const strip = barStrip(entries(), written(['pane.rename']), SURFACE).strip
+  const strip = barStrip(entries(), written(['pane.rename'], ['pane.details', 'tab.peek']), SURFACE).strip
   assert.deepEqual(ids(strip), ['pane.rename'])
   assert.equal(strip[0]!.item.icon, 'pencil-simple')
 })
@@ -74,6 +74,6 @@ test('the header: the rows that lead the "⋯" (the board\'s collapse and maximi
   o.openMenu(0, 0, {})
   const lead = (menus.at(-1)?.[5] as { id: string }[] | undefined)?.map(r => r.id) ?? []
   assert.ok(lead.includes('frame.toggle-collapse') && lead.includes('frame.toggle-maximize'), `the "⋯" leads with the board's rows (${lead.join(', ')})`)
-  const pinned = ids(barStrip(o.entries(), written(['frame.toggle-collapse', 'frame.toggle-maximize']), SURFACE).strip)
+  const pinned = ids(barStrip(o.entries(), written(['frame.toggle-collapse', 'frame.toggle-maximize'], ['pane.details', 'tab.peek']), SURFACE).strip)
   assert.deepEqual(pinned, ['frame.toggle-collapse', 'frame.toggle-maximize'], 'every lead row the "⋯" offers to pin is a button once pinned')
 })

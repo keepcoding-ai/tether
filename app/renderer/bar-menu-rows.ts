@@ -6,7 +6,8 @@
 // status bar, a board's, an issue's, a process's): the bar's own rows, then the tab menu's. A tab-menu row with
 // the id of a bar row is the same action (one id, one icon, one label): it is shown once, in the bar's place. The tab
 // menu's rows come without their pins (they show in the bar once the person pins them), but for Espiar: every tab's bar
-// shows it pinned by default, as the header's bar does (tab-strip.ts). A written pin list wins over any preset.
+// shows it pinned by default, as the header's bar does (tab-strip.ts).
+// A preset pin shows unless the person unpinned that id (`unpinned`); written pins come first.
 import { presetPins, stateFor, type MenuStateDocInput, type Pin } from '../shared/actions/index.ts'
 import type { ContextMenuEntry, ContextMenuItem } from './ext-api.ts'
 import { PEEK_ID } from './tab-menu-basics.ts'

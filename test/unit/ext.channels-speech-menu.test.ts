@@ -113,7 +113,7 @@ test('Apagar is a risk that is never pinned: it takes no mark, even when the sta
   assert.equal(remove.danger, true)
   assert.equal(remove.dynamic, true)
   assert.equal(remove.pin, undefined, 'no preset pin')
-  const doc = { version: 1 as const, menus: { [SPEECH_SURFACE_ID]: { pins: [{ id: 'channels.remove-speech' }, { id: 'channels.reply' }], starred: ['channels.remove-speech'], hidden: ['channels.remove-speech'] } } }
+  const doc = { version: 1 as const, menus: { [SPEECH_SURFACE_ID]: { pins: [{ id: 'channels.remove-speech' }, { id: 'channels.reply' }], unpinned: presetPins(list).map(p => p.id), starred: ['channels.remove-speech'], hidden: ['channels.remove-speech'] } } }
   const t = treeOf(list, doc)
   assert.deepEqual(t.strip.map(p => p.id), ['channels.reply'])
   assert.equal(t.marksOf(remove), undefined)

@@ -79,9 +79,12 @@ const GUIDES = [
 for (const g of GUIDES) {
   test(`${g.name}: a row pinned in the "⋮" becomes a button of the bar, with the row's icon and action`, () => {
     const strip = barStrip(g.rows, written(g.surface, ['pane.rename']), g.surface).strip
-    assert.deepEqual(ids(strip), ['pane.rename'])
-    assert.equal(strip[0]!.item.icon, 'pencil-simple')
-    assert.equal(strip[0]!.item.run, rename.run, 'the very action of the menu\'s row')
+    assert.deepEqual(ids(strip), ['pane.rename', ...g.preset, 'tab.peek'].sort(), 'the written pin, plus the preset pins the person never unpinned')
+    const pinned = strip.find(r => r.id === 'pane.rename')!
+    assert.equal(pinned.item.icon, 'pencil-simple')
+    assert.equal(pinned.item.run, rename.run, 'the very action of the menu\'s row')
+    const only = barStrip(g.rows, { version: 1 as const, menus: { [g.surface]: { pins: [{ id: 'pane.rename' }], unpinned: [...g.preset, 'tab.peek'] } } }, g.surface).strip
+    assert.deepEqual(ids(only), ['pane.rename'], 'with the preset ids unpinned, only the written pin is left')
   })
 
   test(`${g.name}: with nothing written the bar shows its own preset and Espiar; the tab menu's Link and close are not pinned`, () => {
