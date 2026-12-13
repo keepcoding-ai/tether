@@ -132,6 +132,11 @@ export interface ResourcePadOptions {
   icons?: boolean
   /** An owner whose group comes first after the person's (the Processos' "Pedem atenção"). */
   firstOwner?: string
+  /**
+   * An owner whose group comes last and holds no resources (the Processos' "Receitas"): it never makes the list non-empty
+   * (the empty line shows above it), never counts in the bar's context and has no group action.
+   */
+  lastOwner?: string
   /** A closed row's own actions, before its ✕; their clicks call onClosedAction. */
   closedActions?(record: ResourceRecord): readonly ClosedAction[]
   /** What the pad says a closed row was, in place of the record's `sub` (the Computador adds the duration); undefined: `sub`. */
@@ -536,7 +541,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   const ownerOpen = (owner: string): boolean => (opensByDefault(owner) ? !folded.has(owner) : expanded.has(owner))
   const isOpen = (g: Group): boolean => ownerOpen(g.owner) || isFiltering(view)
   const nameOf = (owner: string): string => (owner === opts.personOwner ? PERSON_GROUP : opts.ownerLabel(owner))
-  const rank = (owner: string): number => (owner === opts.personOwner ? 3 : owner === opts.firstOwner ? 2 : asking.has(owner) ? 1 : 0)
+  const rank = (owner: string): number => (owner === opts.personOwner ? 3 : owner === opts.firstOwner ? 2 : asking.has(owner) ? 1 : owner === opts.lastOwner ? -1 : 0)
 
   function groupOf(owner: string): Group {
     let g = groups.get(owner)
@@ -560,7 +565,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     const shown = g.shown === g.items || matchesView(r, view)
     if (g.shown !== g.items && shown) insertSorted(g.shown, r, cmp)
     tally(g, r, 1, shown)
-    active++
+    if (r.owner !== opts.lastOwner) active++
     chromeDirty = true
     rowsList.markDirty(`g:${g.owner}`)
   }
@@ -573,7 +578,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     if (!g || removeSorted(g.items, r, cmp) < 0) return
     const shown = g.shown === g.items || removeSorted(g.shown, r, cmp) >= 0
     tally(g, r, -1, shown)
-    active--
+    if (r.owner !== opts.lastOwner) active--
     chromeDirty = true
     if (g.items.length === 0) groups.delete(g.owner)
     else rowsList.markDirty(`g:${g.owner}`)
@@ -827,7 +832,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       rowsList.render()
       // The row that held the keyboard may be gone (closed, forgotten, scrolled out): the list keeps it.
       if (held && !scroller.contains(document.activeElement)) scroller.focus({ preventScroll: true })
-      const none = order.length === 0
+      const none = order.length === 0 || (order.length === 1 && order[0]!.owner === opts.lastOwner)
       if (emptyEl.hidden !== !none) emptyEl.hidden = !none
       if (none) writeEmpty()
       if (flashKey) {
@@ -861,7 +866,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
 
   /** The empty list's line: a filter that hides all, nothing open with closed ones in the footer, or nothing at all. */
   function writeEmpty(): void {
-    const text = groups.size > 0 ? LIST_NO_MATCH : closed.length > 0 ? opts.emptyOpenText ?? LIST_NONE_OPEN : opts.emptyText ?? LIST_EMPTY
+    const text = groups.size > (opts.lastOwner !== undefined && groups.has(opts.lastOwner) ? 1 : 0) ? LIST_NO_MATCH : closed.length > 0 ? opts.emptyOpenText ?? LIST_NONE_OPEN : opts.emptyText ?? LIST_EMPTY
     if (emptyEl.textContent !== text) emptyEl.textContent = text
   }
 
@@ -1085,7 +1090,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   }
   async function closeAll(owner: string): Promise<void> {
     const g = groups.get(owner)
-    if (!g || !manage) return
+    if (!g || !manage || owner === opts.lastOwner) return
     await runPlan(planOwnerClose(g.items, owner, manage))
   }
   async function cleanAll(): Promise<void> {
@@ -1287,7 +1292,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       const g = groupOf(r.owner)
       g.items.push(r)
       if (abandonedOf(r)) g.ab++
-      active++
+      if (r.owner !== opts.lastOwner) active++
     }
     for (const g of groups.values()) g.items.sort(cmp)
     closed.sort(compareClosed)
@@ -1428,7 +1433,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
       tip: 'Fecha os abandonados de todos os agentes (terminaram, caíram ou o prazo venceu), dentro do filtro; nada em uso ou livre',
       run: () => { void cleanAll() },
     }] : [])],
-    groupMenuEntries: owner => (canClose() && groups.has(owner)
+    groupMenuEntries: owner => (canClose() && groups.has(owner) && owner !== opts.lastOwner
       ? [{ id: 'resource-pad.close-all', icon: 'x', label: CLOSE_ALL, danger: true, dynamic: true, run: () => { void closeAll(owner) } }]
       : []),
     closeItem,

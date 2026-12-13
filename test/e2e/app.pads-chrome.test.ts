@@ -172,7 +172,7 @@ test('pads chrome: activity-bar icons, one --gap to the desks, content that abso
       assert.ok(s.glyph?.endsWith('-fill'), `${pad} open: fill weight (${s.glyph})`)
       assert.ok(s.bar, `${pad} open: a bar`)
       assert.equal(side === 'left' ? s.bar!.left : s.bar!.right, '0px', `${pad}: the bar on the outer edge (${side})`)
-      assert.equal(side === 'left' ? s.bar!.right : s.bar!.left, `${Math.round(s.width) - 2}px`, `${pad}: a 2px bar, only on that edge`)
+      assert.equal(side === 'left' ? s.bar!.right : s.bar!.left, `${Math.round(s.width) - 3}px`, `${pad}: a 3px bar, only on that edge`)
       assert.ok(accentRgb.trim().length > 0)
     }
     const deskTip = (await iconState(page, DESK_PAD)).title

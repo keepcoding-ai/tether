@@ -45,7 +45,7 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
 
 const menuRows = (page: Page): Promise<string[]> => page.$$eval('#ctx-menu li[data-row-id]', ls => ls.map(l => (l as unknown as El).dataset.rowId!))
 const strip = (page: Page): Promise<string[]> => page.$$eval('#ctx-menu .ctx-pins button[data-id]', bs => bs.map(b => (b as unknown as El).dataset.id!))
-const CORE = new Set(['pad.toggle', 'pad.move-to-other-side', 'pad.reset-location', 'pad.dock'])
+const CORE = new Set(['pad.toggle', 'pad.move-to-other-side', 'pad.reset-location', 'pad.dock', 'pad.desk-own'])
 
 test('pad icon menu: always the short menu, one surface for every pad; the header keeps its own', { timeout: 300_000 }, async () => {
   const home = tempHome()

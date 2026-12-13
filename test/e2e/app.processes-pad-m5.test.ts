@@ -125,9 +125,11 @@ test('Processos M5: groups by owner, port conflict as a request, the problem det
     // ---- the list groups by owner (the CLI's runs are the shell user's, an agent's group per label): each with its summary ----
     // tetherd's first memory sample comes ~5 s after a spawn (MEMORY_INTERVAL_MS): the summary gains its MB then.
     const snap = await until("kai's summary with its memory", async () => { const p = await pad(); return p.groups.find(g => g.title === 'kai')?.summary.includes('MB') ? p : undefined })
-    assert.equal(snap.groups.length, 2)
-    const kai = snap.groups.find(g => g.title === 'kai')!
-    const shell = snap.groups.find(g => g.title !== 'kai')!
+    // The "Receitas" group (the contributed recipes, extensions/processes/pad-recipes.ts RECIPES) is no owner's: it is left out.
+    const owners = snap.groups.filter(g => g.owner !== '!recipes')
+    assert.equal(owners.length, 2)
+    const kai = owners.find(g => g.title === 'kai')!
+    const shell = owners.find(g => g.title !== 'kai')!
     assert.match(kai.summary, /^1 rodando · \d+ MB( · \d+%)?$/)
     assert.match(shell.summary, /^1 rodando/)
     assert.deepEqual(shell.rows.map(r => r.name).sort(), ['hold', 'late'])
@@ -153,7 +155,7 @@ test('Processos M5: groups by owner, port conflict as a request, the problem det
       await wide.evaluate(e => { (e as HTMLElement).style.width = ''; (e as HTMLElement).style.maxWidth = '' })
     }
     await narrow('list-330')
-    await win.locator(`${PAD} .pr-gend`).first().click()
+    await win.locator(`${PAD} .pr-gend:not([hidden])`).first().click()
     await until('the closed view', async () => (await pad()).mode === 'closed')
     const quickLine = await until('quick in Fechados', async () => { const t = await win.locator(`${PAD} .rpad-closed .rpad-row[data-key="c:quick"] .rpad-sub`).textContent().catch(() => null); return t || undefined })
     assert.match(quickLine, /caiu \(2\)/)
