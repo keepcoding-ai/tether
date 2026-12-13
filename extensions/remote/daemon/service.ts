@@ -458,7 +458,7 @@ export class RemoteService {
     await this.#load()
     const a = (typeof args === 'object' && args !== null ? args : {}) as Record<string, unknown>
     switch (name) {
-      case 'remote.status': return this.#status()
+      case 'remote.status': return this.#status(ctx.client === 'app')
       case 'device.list': return { devices: this.#devices.map((d) => this.#view(d)) }
       case 'remote.off':
         return this.#serial(async () => {
@@ -617,18 +617,20 @@ export class RemoteService {
     })
   }
 
-  async #status(): Promise<unknown> {
+  /** `screen`: the app's screen asks, and gets the own relay's whole address to fill its field again (others, the host alone). */
+  async #status(screen = false): Promise<unknown> {
     let portal: PortalStatus | undefined
     if (this.#portal && this.#portalState.kind === 'up') portal = await this.#command({ cmd: 'status' }).catch(() => undefined) as PortalStatus | undefined
     const st = this.#portalState
     const c = this.#config
     const ownRelay = relayAud(c.relayUrl)
+    const ownUrl = screen && ownRelay ? { relayUrl: c.relayUrl } : {}
     return {
       on: this.#on,
       mode: c.mode,
       ...(c.last ? { last: c.last } : {}),
       relay: relayAud((this.#served(c) ?? pairedRelay(c))?.relayUrl),
-      ...(ownRelay || c.webUrl ? { own: { ...(ownRelay ? { relay: ownRelay } : {}), ...(c.webUrl ? { webUrl: c.webUrl } : {}) } } : {}),
+      ...(ownRelay || c.webUrl ? { own: { ...(ownRelay ? { relay: ownRelay } : {}), ...ownUrl, ...(c.webUrl ? { webUrl: c.webUrl } : {}) } } : {}),
       ...(c.accepted ? { accepted: c.accepted } : {}),
       keepTerms: { version: this.#terms.version, text: this.#terms.text },
       portal: st.kind === 'refused' || st.kind === 'down' ? { state: st.kind, reason: st.reason, ...(this.#portal?.pid ? { pid: this.#portal.pid } : {}) } : { state: st.kind, ...(this.#portal?.pid ? { pid: this.#portal.pid } : {}) },
