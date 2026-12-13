@@ -3,6 +3,8 @@
 // of it goes to the place kept of each channel. Pure: channel-pane.ts, composer.ts, attach-box.ts and poll-form.ts use it.
 import type { PendingItem } from '../../../app/renderer/pane-work.ts'
 import type { AttachInfo } from '../ipc.ts'
+import type { Seal } from './broadcast-rules.ts'
+import type { BroadcastKind, BroadcastMode } from './broadcast-view.ts'
 import { dropRef } from './file-refs.ts'
 import type { PollDraft } from './poll-form-rules.ts'
 import type { OutsideQuote, ReplyDraft } from './speech-refs.ts'
@@ -54,21 +56,29 @@ export interface ComposerDraft {
 /** A reason being written on a poll's card: for the option voted (0: still to pick), and the text it opened with. */
 export interface ReasonDraft { reasonFor: number; text: string; base: string }
 
+/**
+ * A broadcast's next-message target as the person set it in the view. Part of what the next message is, but nothing to lose by
+ * itself (as whom a speech is to): it travels with the draft and raises no warning alone.
+ */
+export interface TargetDraft { seals: readonly Seal[]; kind: BroadcastKind; mode: BroadcastMode }
+
 /** All that one view gives to the one that takes its place. Its own class, so nothing else is taken for a draft. */
 export class ChannelDraft {
   readonly channelId: string
   readonly composer: ComposerDraft
   readonly reasons: ReadonlyArray<readonly [seq: number, reason: ReasonDraft]>
+  readonly target: TargetDraft | undefined
 
-  constructor(channelId: string, composer: ComposerDraft, reasons: ChannelDraft['reasons']) {
+  constructor(channelId: string, composer: ComposerDraft, reasons: ChannelDraft['reasons'], target?: TargetDraft) {
     this.channelId = channelId
     this.composer = composer
     this.reasons = reasons
+    this.target = target
   }
 
   get empty(): boolean {
     const { text, picked, reply, quote, files, poll, edit } = this.composer
-    return text === '' && picked === '' && !reply && !quote && files.length === 0 && !poll && !edit && this.reasons.length === 0
+    return text === '' && picked === '' && !reply && !quote && files.length === 0 && !poll && !edit && this.reasons.length === 0 && !this.target
   }
 }
 

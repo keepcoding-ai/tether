@@ -4,7 +4,7 @@
 import { afterEach, before, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { captureWork, readPending, restoreWork, sumWork, workOf, type PaneWork, type PendingItem } from '../../app/renderer/pane-work.ts'
-import { pollChanged, textLeft, WorkLog } from '../../extensions/channels/renderer/channel-work.ts'
+import { ChannelDraft, pollChanged, textLeft, WorkLog, type ComposerDraft } from '../../extensions/channels/renderer/channel-work.ts'
 import { emptyDraft, type PollDraft } from '../../extensions/channels/renderer/poll-form-rules.ts'
 import { FakeElement, loadChannelViews, page } from './support/channel-dom.ts'
 import { neverLost, noGap } from './support/gap-rig.ts'
@@ -188,6 +188,15 @@ describe('channel work: the rules', () => {
     const log = new WorkLog()
     const read = (value: string): string | undefined => log.field('text', value, value === '' ? undefined : 'x')[0]?.id
     assert.deepEqual(['a', 'a', 'b', 'a', '', 'a'].map(read), ['text:1', 'text:1', 'text:2', 'text:3', undefined, 'text:5'])
+  })
+
+  test("a broadcast's target goes along with the draft: alone, the draft is not empty", () => {
+    const box: ComposerDraft = { text: '', picked: '', reply: undefined, quote: undefined, files: [], poll: undefined, edit: undefined }
+    assert.equal(new ChannelDraft('c1', box, []).empty, true)
+    const target = { seals: [{ kind: 'state' as const, state: 'live' as const }], kind: 'quick' as const, mode: 'open' as const }
+    const d = new ChannelDraft('c1', box, [], target)
+    assert.equal(d.empty, false)
+    assert.deepEqual(d.target, target)
   })
 })
 

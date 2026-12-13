@@ -42,7 +42,7 @@ import { CMD, channelIdOfPane, channelPaneId } from '../manifest.ts'
 import { readHistory, rememberSent } from './own-history.ts'
 import { lastOtherSpeech, type SlashId } from './composer-rules.ts'
 import { stillSpoke, thinkingLabel, thinkingNames } from './thinking-rules.ts'
-import { ChannelDraft, reasonChanged, WorkLog, type ReasonDraft } from './channel-work.ts'
+import { ChannelDraft, reasonChanged, WorkLog, type ReasonDraft, type TargetDraft } from './channel-work.ts'
 import { createComposer, type ComposerSnapshot } from './composer.ts'
 import { createDraftRegistry, draftKey, parseDraft, serializeDraft, type DraftSeat } from './draft-store.ts'
 import { createSendBoard, joinBack, progressOf, secondsLeft, SEND_DELAY_TEXT, type HeldSpeech, type PendingSpeech, type SendBoard } from './send-delay.ts'
@@ -890,15 +890,21 @@ export function createChannelViews(host: ChannelHost) {
     private onlyStored(): boolean {
       if (this.stored === undefined || this.work.operations().length > 0) return false
       const c = this.composer.capture()
-      if (c.picked !== '' || c.files.length > 0 || c.poll || c.edit || [...this.pollInput.values()].some(i => i.reasonFor !== undefined && reasonChanged(i))) return false
+      if (c.picked !== '' || this.targetDraft() || c.files.length > 0 || c.poll || c.edit || [...this.pollInput.values()].some(i => i.reasonFor !== undefined && reasonChanged(i))) return false
       return serializeDraft(this.composer.draft()) === this.stored
     }
 
     capture(): ChannelDraft | undefined {
       const reasons = [...this.pollInput].flatMap(([seq, { reasonFor, text, base }]): Array<[number, ReasonDraft]> =>
         reasonFor === undefined ? [] : [[seq, { reasonFor, text, base }]])
-      const draft = new ChannelDraft(this.channelId, this.composer.capture(), reasons)
+      const draft = new ChannelDraft(this.channelId, this.composer.capture(), reasons, this.targetDraft())
       return draft.empty ? undefined : draft
+    }
+
+    /** A broadcast's next-message target as the person set it (seals, type, mode); undefined while it is the one a view starts with. */
+    private targetDraft(): TargetDraft | undefined {
+      if (this.bcSeals.length === 0 && this.bcKind === 'question' && this.bcMode === 'closed') return undefined
+      return { seals: [...this.bcSeals], kind: this.bcKind, mode: this.bcMode }
     }
 
     /**
@@ -912,6 +918,14 @@ export function createChannelViews(host: ChannelHost) {
       this.taken = draft
       this.stored = undefined
       this.draftSeat?.changed()
+      if (draft.target) {
+        this.bcSeals = [...draft.target.seals]
+        this.bcKind = draft.target.kind
+        this.bcMode = draft.target.mode
+        this.paintRounds()
+      }
+      // The target row shows the seals and whether the poll is the type (a poll form may have come back).
+      this.paintTarget()
       for (const [seq, reason] of draft.reasons) {
         Object.assign(this.inputOf(seq), reason)
         this.paintPoll(seq)
