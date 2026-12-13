@@ -16,7 +16,7 @@ import { derivePlan } from '../plan-walk.ts'
 import { approvalFacts, closeIssue, cut, entryOf, IssueError, issueUrl, openWork, parseIssueRef, pauseIssue, reopenIssue, resumeIssue, seePause, setChannel, setDesk, setIssue, USER, wantLine, workflowUrl, type BackIn, type OpenWork, type Who } from '../rules.ts'
 import { LISTS, type ActivityEntry, type ArgsOf, type ChangedItem, type IssueDocument, type ListFilter, type PauseKind, type Summary, type Wf } from '../schema.ts'
 import type { Notifier } from './notify.ts'
-import { deviate, modelWords, parseRules, parseWf, setRules, wfText } from '../workflow-rules.ts'
+import { asList, deviate, joinWf, modelWords, parseRules, parseWf, setRules, wfText } from '../workflow-rules.ts'
 import { pauseLine, type ReadExtras } from './read-view.ts'
 import type { SharedWorkflow, Workflows } from './workflows.ts'
 import type { Acted, ActivityRead, IssuesStore, ItemsRule, ListPage } from './store.ts'
@@ -408,8 +408,9 @@ export const backIssueNumber = (ctx: IssuesCtx, id: string): string => String(ct
 /** What a read says besides the document, from the daemon's side: the desk by its name (from the desk map; the id when the map does not know it) and the pause in words. */
 export async function readExtras(ctx: IssuesCtx, s: Summary, flow?: { wf?: Wf; workflow?: { text: string }[] }): Promise<ReadExtras> {
   // The model's file is looked at (one stat) only when the issue follows one; "já apagado" when it is gone.
-  const model = flow?.wf?.fromName === undefined ? undefined
-    : modelWords(flow.wf, (flow.workflow ?? []).map((r) => r.text), flow.wf.from !== undefined && ctx.workflows !== undefined && !(await ctx.workflows.exists(flow.wf.from)))
+  const origins = asList(flow?.wf?.from)
+  const gone = ctx.workflows !== undefined && origins.length > 0 && (await Promise.all(origins.map((o) => ctx.workflows!.exists(o)))).some((x) => !x)
+  const model = flow?.wf?.fromName === undefined ? undefined : modelWords(flow.wf, (flow.workflow ?? []).map((r) => r.text), gone)
   return {
     ...(model ? { model } : {}),
     ...(s.desk ? { desk: deskName(ctx, s.desk) } : {}),
@@ -482,7 +483,7 @@ const sharedOf = (ctx: IssuesCtx): Workflows => {
 }
 
 /** Where an issue's rules come from, as the act that copies them says. */
-const wfOf = (w: SharedWorkflow, by: Who, at: string = new Date().toISOString()): Wf => ({ from: w.id, fromName: w.name, base: [...w.rules], by: by.id, at })
+const wfOf = (w: SharedWorkflow, by: Who, at: string = new Date().toISOString()): Wf => ({ from: [w.id], fromName: [w.name], base: [...w.rules], by: by.id, at })
 
 /** The shared workflow in a line: name, id, what it is for, how many rules. */
 export const sharedLine = (w: SharedWorkflow): string => `${w.name} (${w.id})${w.line ? ` · ${cut(w.line, 120)}` : ''} · ${w.rules.length} ${w.rules.length === 1 ? 'regra' : 'regras'}`
@@ -500,6 +501,7 @@ export async function workflowOp(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>)
     const given = names.filter((n) => a[n] !== undefined)
     if (given.length > 0) throw new IssueError('bad-arg', `workflow ${op}: não usa ${given.join(', ')}; tire-os e repita`)
   }
+  if (a.merge !== undefined && a.op !== 'apply') throw new IssueError('bad-arg', `workflow ${a.op}: merge só vale em apply (juntar as regras do modelo às da issue); tire merge e repita`)
   switch (a.op) {
     case 'list': {
       forbid('list', 'issue', 'shared', 'text', 'name', 'line', 'rule', 'why')
@@ -536,13 +538,25 @@ export async function workflowOp(ctx: IssuesCtx, by: Who, a: ArgsOf<'workflow'>)
       forbid('apply', 'text', 'name', 'line', 'rule', 'why')
       const w = await sharedOf(ctx).get(a.shared!)
       const { id } = await resolveIssue(ctx, a.issue!)
+      const merge = a.merge === true
+      const have = (await ctx.store.get(id)).doc.workflow.map((r) => r.text)
+      const missing = w.rules.filter((r, i) => !have.includes(r) && w.rules.indexOf(r) === i)
+      // Nothing to change: the issue has all of the model's rules (Juntar) or exactly its rules, in order (Trocar).
+      if (merge ? missing.length === 0 : (have.length === w.rules.length && have.every((r, i) => r === w.rules[i]))) {
+        return { text: `a issue já tem essas regras (modelo ${JSON.stringify(w.name)}); nada mudou`, data: { workflow: w.id, replaced: 0, added: 0, unchanged: true } }
+      }
       let replaced = 0
       const act = await actOnItems(ctx, by, id, (doc, stamp) => {
+        if (merge) {
+          const add = w.rules.filter((r, i) => !doc.workflow.some((x) => x.text === r) && w.rules.indexOf(r) === i)
+          const said = `juntou ${add.length} ${add.length === 1 ? 'regra' : 'regras'} do workflow ${JSON.stringify(w.name)} às que a issue já tinha`
+          return setRules(doc, [...doc.workflow.map((r) => r.text), ...add], stamp, { wf: joinWf(doc.wf, w, by.id, stamp.at), said })
+        }
         replaced = doc.workflow.length
         const said = replaced > 0 ? `aplicou o workflow ${JSON.stringify(w.name)} no lugar das ${replaced} regras que a issue tinha` : `aplicou o workflow ${JSON.stringify(w.name)}`
         return setRules(doc, w.rules, stamp, { wf: wfOf(w, by, stamp.at), said })
       })
-      return { act, data: { workflow: w.id, replaced } }
+      return { act, data: { workflow: w.id, replaced, ...merge ? { added: missing.length } : {} } }
     }
     case 'deviate': {
       need('deviate', 'issue', a.issue); need('deviate', 'text (o que fez diferente)', a.text); need('deviate', 'why (o porquê)', a.why)

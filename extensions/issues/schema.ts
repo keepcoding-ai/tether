@@ -67,7 +67,8 @@ export const WfRule = z.object({ id: RuleId, ...common }).strict()
 export const Deviation = z.object({ id: z.string().regex(/^dev[1-9]\d*$/, 'id de desvio, como dev3'), ...common, why: Text, rule: RuleId.optional() }).strict()
 
 /** Where the rules came from: a shared workflow (its id and the name it had) and the model's rules as applied, to say what changed here. */
-export const Wf = z.object({ from: Text.optional(), fromName: Text.optional(), base: z.array(Text).optional(), by: Text.optional(), at: At.optional() }).strict()
+const OneOrMany = z.union([Text, z.array(Text)])
+export const Wf = z.object({ from: OneOrMany.optional(), fromName: OneOrMany.optional(), base: z.array(Text).optional(), by: Text.optional(), at: At.optional() }).strict()
 
 /** A shared workflow's file (<home>/issues/workflows/<id>.json): a model the issues copy, never follow live. `by` is the name of who saved it last. */
 export const SharedWorkflow = z.object({ id: z.string().regex(/^w_[0-9a-z]{7}$/), name: Text, line: z.string(), rules: z.array(Text), by: z.string(), at: At }).strict()
@@ -337,7 +338,7 @@ export const ARGS = {
   /** The issue's workflow and the shared ones: `op` says which act (WORKFLOW_OPS). */
   workflow: z.object({
     op: z.enum(WORKFLOW_OPS), issue: Ref.optional(), shared: z.string().optional(), text: z.string().optional(), name: z.string().optional(), line: z.string().optional(),
-    rule: RuleId.optional(), why: z.string().optional(),
+    rule: RuleId.optional(), why: z.string().optional(), merge: z.boolean().optional(),
   }).strict(),
   /** A file onto the issue: `path` (a file of this machine, copied in) or `content` (base64) with its `name`. */
   attach: z.object({ issue: Ref, path: z.string().optional(), content: z.string().optional(), name: z.string().optional() }).strict(),

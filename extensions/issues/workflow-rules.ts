@@ -54,10 +54,24 @@ export function diffFromBase(base: readonly string[], now: readonly string[]): {
 
 /** "modelo X. Mudou aqui: 2 a mais, 1 a menos" (or "igual ao modelo"); `gone`: the shared file does not exist any more. */
 export function modelWords(wf: Wf, now: readonly string[], gone: boolean): string | undefined {
-  if (wf.fromName === undefined) return undefined
+  const names = asList(wf.fromName)
+  if (names.length === 0) return undefined
   const { more, less } = diffFromBase(wf.base ?? [], now)
   const changed = more + less === 0 ? 'igual ao modelo' : `Mudou aqui: ${more} a mais, ${less} a menos`
-  return `modelo ${wf.fromName}${gone ? ', já apagado' : ''}. ${changed}`
+  const named = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}`
+  return `modelo ${named}${gone ? ', já apagado' : ''}. ${changed}`
+}
+
+/** `wf.from` / `wf.fromName` are a list; a file written before "Juntar" holds one string, read as a one-item list. */
+export const asList = (v: string | readonly string[] | undefined): string[] => v === undefined ? [] : typeof v === 'string' ? [v] : [...v]
+
+/** The origin after a "Juntar": the previous origins and the new one (no repeats), `base` the union of the rules the models gave. */
+export function joinWf(prev: Wf | undefined, next: { id: string; name: string; rules: readonly string[] }, by: string, at: string): Wf {
+  const uniq = (xs: string[]): string[] => [...new Set(xs)]
+  return {
+    from: uniq([...asList(prev?.from), next.id]), fromName: uniq([...asList(prev?.fromName), next.name]),
+    base: uniq([...prev?.base ?? [], ...next.rules]), by, at,
+  }
 }
 
 const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i])

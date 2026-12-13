@@ -16,7 +16,7 @@ import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
 import { openWorkflows } from '../../extensions/issues/daemon/workflows.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
-import { ARGS, ItemsDoc } from '../../extensions/issues/schema.ts'
+import { ARGS, ItemsDoc, Wf } from '../../extensions/issues/schema.ts'
 import { diffFromBase, parseRules, parseWf, wfText } from '../../extensions/issues/workflow-rules.ts'
 
 const homes: string[] = []
@@ -182,6 +182,62 @@ describe('shared workflows', () => {
   })
 })
 
+describe('apply with merge (Juntar)', () => {
+  const OTHER = '# Revisão\n- Avisar no canal\n- Pedir revisão'
+  test('adds only the missing rules, keeps the old ones, lists both origins and says how many it added', async () => {
+    const { open, wf, doc, ctx } = await bench()
+    const s = await open('Deploy')
+    await wf(ANA, { op: 'save', text: DEPLOY })
+    await wf(ANA, { op: 'save', text: OTHER })
+    await wf(ANA, { op: 'set', issue: s.number, text: 'minha regra' })
+    await wf(ANA, { op: 'apply', issue: s.number, shared: 'deploy', merge: true })
+    const r = await wf(ANA, { op: 'apply', issue: s.number, shared: 'Revisão', merge: true })
+    assert.equal(r.data.added, 1)
+    const d = await doc(s.number)
+    assert.deepEqual(d.workflow!.map((x) => x.text), ['minha regra', 'Rodar os testes antes', 'Avisar no canal', 'Conferir o log depois', 'Pedir revisão'])
+    assert.deepEqual(d.wf!.fromName, ['Deploy', 'Revisão'])
+    assert.equal(d.wf!.from!.length, 2)
+    assert.match((await ops.readExtras(ctx, d.summary, d)).model!, /^modelo Deploy e Revisão\. Mudou aqui: 1 a mais, 0 a menos$/)
+    const text = (await verb('workflow').run(ctx, ANA, { op: 'apply', issue: s.number, shared: 'Revisão', merge: true } as never)).text
+    assert.match(text, /já tem essas regras/)
+  })
+  test('the verb answer says how many were added', async () => {
+    const { open, wf, ctx } = await bench()
+    const s = await open('Deploy')
+    await wf(ANA, { op: 'save', text: DEPLOY })
+    const text = (await verb('workflow').run(ctx, ANA, { op: 'apply', issue: s.number, shared: 'deploy', merge: true } as never)).text
+    assert.match(text, /Juntou 3 regras/)
+  })
+  test('an issue that already has the rules answers so and changes nothing (rev kept)', async () => {
+    const { open, wf, doc } = await bench()
+    const s = await open('Deploy')
+    await wf(ANA, { op: 'save', text: DEPLOY })
+    await wf(ANA, { op: 'apply', issue: s.number, shared: 'deploy' })
+    const rev = (await doc(s.number)).rev
+    for (const merge of [false, true]) {
+      const r = await wf(ANA, { op: 'apply', issue: s.number, shared: 'deploy', merge })
+      assert.equal(r.act, undefined)
+      assert.match(r.text!, /a issue já tem essas regras/)
+    }
+    assert.equal((await doc(s.number)).rev, rev)
+  })
+  test('merge outside apply is refused naming the cause', async () => {
+    const { wf } = await bench()
+    await assert.rejects(wf(ANA, { op: 'list', merge: true }), code('bad-arg', /merge só vale em apply/))
+  })
+  test('a file written with one string as origin still reads as a one-item list', async () => {
+    const { open, wf, doc, ctx } = await bench()
+    const s = await open('Deploy')
+    await wf(ANA, { op: 'save', text: DEPLOY })
+    await wf(ANA, { op: 'apply', issue: s.number, shared: 'deploy' })
+    const old = { from: 'w_xxxxxxx', fromName: 'Antigo', base: ['a'] }
+    assert.equal(Wf.parse(old).from, 'w_xxxxxxx')
+    const d = await doc(s.number)
+    const words = (await ops.readExtras(ctx, d.summary, { wf: old as never, workflow: [{ text: 'a' }] })).model
+    assert.match(words!, /^modelo Antigo, já apagado\. igual ao modelo$/)
+  })
+})
+
 describe('apply: a copy, not a link', () => {
   test('copies the rules with their origin; changing the shared one afterwards does not touch the issue', async () => {
     const { open, wf, doc } = await bench()
@@ -191,8 +247,8 @@ describe('apply: a copy, not a link', () => {
     assert.equal(r.data.replaced, 0)
     const d = await doc(s.number)
     assert.deepEqual(d.workflow!.map((x) => x.text), ['Rodar os testes antes', 'Avisar no canal', 'Conferir o log depois'])
-    assert.equal(d.wf!.fromName, 'Deploy')
-    assert.equal(d.wf!.from, (saved.data.workflow as { id: string }).id)
+    assert.deepEqual(d.wf!.fromName, ['Deploy'])
+    assert.deepEqual(d.wf!.from, [(saved.data.workflow as { id: string }).id])
     await wf(ANA, { op: 'save', text: '# Deploy\n- outra regra' })
     assert.equal((await doc(s.number)).workflow!.length, 3, 'the issue kept its copy')
   })
@@ -232,7 +288,7 @@ describe('save from an issue', () => {
     const r = await wf(ANA, { op: 'save', issue: s.number, name: 'Meu fluxo', line: 'para o que eu faço' })
     assert.equal(r.data.created, true)
     const d = await doc(s.number)
-    assert.equal(d.wf!.from, r.data.workflow)
+    assert.deepEqual(d.wf!.from, [r.data.workflow])
     assert.deepEqual(d.wf!.base, ['a', 'b'])
     assert.equal((await wf(ANA, { op: 'read', shared: 'meu fluxo' })).text!.split('\n')[1], 'para o que eu faço')
   })
@@ -301,7 +357,7 @@ describe('create with a workflow', () => {
     const d = await doc(s.number)
     assert.equal(d.rev, 1)
     assert.equal(d.workflow!.length, 3)
-    assert.equal(d.wf!.fromName, 'Deploy')
+    assert.deepEqual(d.wf!.fromName, ['Deploy'])
   })
   test('a name that is none refuses the creation and leaves no issue behind', async () => {
     const { open, ctx } = await bench()

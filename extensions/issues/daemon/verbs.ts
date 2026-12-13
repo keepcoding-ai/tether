@@ -346,12 +346,13 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
   }),
   verb({
     name: 'workflow',
-    description: 'The workflow of an issue: the rules the owner follows (r1, r2…), and the shared workflows they are copied from. `op`: `set` (rules of an `issue`, from `text`, one per line), `apply` (copy the shared `shared` into an `issue`, replacing its rules; the answer says it replaced), `deviate` (the owner records having done differently: `text`, always with `why`, optionally the `rule`), `save` (a shared workflow from `text` "# name / what it is for / - rule", or from the rules of an `issue` with `name`: the issue then follows it), `list`, `read` (the text of `shared`), `remove` (`shared`: the file is kept in workflows/.removed). A shared workflow is a model: changing it never changes an issue that copied it. Say the link of a shared one in the channel as `tether://workflow/<id>`. The owner is told when someone else changes the rules.',
-    help: 'Workflow: <op> (set|apply|deviate|save|list|read|remove) com --issue, --shared, --text, --name, --line, --rule, --why.',
+    description: 'The workflow of an issue: the rules the owner follows (r1, r2…), and the shared workflows they are copied from. `op`: `set` (rules of an `issue`, from `text`, one per line), `apply` (copy the shared `shared` into an `issue`, replacing its rules; the answer says it replaced; with `merge: true` it only adds the missing rules of the model and keeps the ones the issue has, and says how many it added), `deviate` (the owner records having done differently: `text`, always with `why`, optionally the `rule`), `save` (a shared workflow from `text` "# name / what it is for / - rule", or from the rules of an `issue` with `name`: the issue then follows it), `list`, `read` (the text of `shared`), `remove` (`shared`: the file is kept in workflows/.removed). A shared workflow is a model: changing it never changes an issue that copied it. Say the link of a shared one in the channel as `tether://workflow/<id>`. The owner is told when someone else changes the rules.',
+    help: 'Workflow: <op> (set|apply|deviate|save|list|read|remove) com --issue, --shared, --text, --name, --line, --rule, --why, --merge (apply: juntar em vez de trocar).',
     docs: {
       op: 'set, apply, deviate, save, list, read or remove.', issue: REF, shared: 'A shared workflow: its name (case and accents do not matter) or id `w_…`.',
       text: 'set: the rules, one per line. deviate: what you did differently. save: the workflow as text ("# name", a line that says what it is for, "- rule" lines).',
       name: 'save from an issue: the name of the shared workflow (an existing name updates that one).', line: 'save from an issue: what the workflow is for, one line.',
+      merge: 'apply: true adds the model\'s missing rules to the issue\'s own ("Juntar"), keeping the old ones; absent or false replaces them ("Trocar").',
       rule: 'deviate: the rule it departs from (r3).', why: 'deviate: why you did differently. Required.',
     },
     positional: ['op', 'issue'],
@@ -359,8 +360,9 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
       const o = await ops.workflowOp(ctx, by, a)
       if (o.act === undefined) return ok(o.text ?? '', o.data)
       const r = answer(o.act, o.data)
+      const added = typeof o.data.added === 'number' ? `\nJuntou ${o.data.added} ${o.data.added === 1 ? 'regra' : 'regras'} às que a issue já tinha.` : ''
       const replaced = typeof o.data.replaced === 'number' && o.data.replaced > 0 ? `\nSubstituiu as ${o.data.replaced} regras que a issue tinha.` : ''
-      return { ...r, text: `${r.text}${replaced}` }
+      return { ...r, text: `${r.text}${replaced}${added}` }
     },
   }),
   verb({
