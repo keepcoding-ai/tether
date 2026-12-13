@@ -9,13 +9,15 @@ export const PROCESS_PANE_PREFIX = 'process:'
 export const PROCESS_COMPONENT = 'processes-output'
 export const PROCESS_TAB = 'processes-output-tab'
 export const OPEN_COMMAND = 'processes.open'
+/** The daemon half's request: the tether's home, for a recipe's `${home}`. */
+export const REQUEST_HOME = 'home'
 
 export const manifest: ExtensionManifest = {
   id: 'processes',
   version: '0.1.0',
   displayName: 'Processos',
   description: 'Os processos de fundo que os agentes iniciam pelo Tether: quem roda, quem iniciou, portas, saída e histórico.',
-  hosts: ['renderer'],
+  hosts: ['renderer', 'daemon'],
   contributes: {
     paneTypes: [{
       id: 'process', idPrefix: PROCESS_PANE_PREFIX, component: PROCESS_COMPONENT, tabComponent: PROCESS_TAB,

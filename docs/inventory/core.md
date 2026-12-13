@@ -135,6 +135,7 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 
 - **O que é:** servidores, workers e loops que rodam fora do terminal do agente, sobrevivem ao painel, têm log limpo em disco, histórico, uso declarado com prazo e propósito, portas e problemas.
 - **Como se usa:** `ui.procs.list/get/start/create/stop/restart/forget/use/release/info/ports/memory/attach/problems/onDidChange`; CLI `tether proc`.
+- **Receitas de extensão:** `contributes.procRecipes` (`ProcRecipeContribution`: `id`, `label`, `command`, `args`, `env`, `cwd`, `port`, `lease`), dados com os marcadores `${port}` e `${home}`; o núcleo valida e guarda (`app/renderer/proc-recipes.ts`, `ui.procs.recipes/onDidChangeRecipes`), a prancheta Processos lista em "Receitas" e o processo só nasce no "Ligar" (`ui.procs.create(name, recipe, { lease })`). Exemplo: `extensions/openclaw`.
 - **Onde mora:** `src/procd/` (o hospedeiro dos PTYs), `app/renderer/procs-store.ts`, `src/cli/proc.ts`.
 - **A guia e a prancheta de processos** são da extensão `extensions/processes` (dúvida: o motor é núcleo, a tela é extensão).
 
