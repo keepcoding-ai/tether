@@ -11,7 +11,7 @@ This skill is for whoever programs the tether or creates extensions for it. Path
 
 ## Before planning: read
 
-1. `docs/inventory/core.md`: what the core already offers with zero extensions on (command palette, shortcuts, settings, bars and menus, notices, asking the person, tabs, boards, desks, pads and the rest), with the API and where each piece lives.
+1. `docs/inventory/core.md`: what the core already offers with zero extensions on, nothing of any extension (command palette, shortcuts, settings, bars and menus, notices, asking the person, tabs, boards, desks, pads and the rest), with the API and where each piece lives.
 2. The docs of the delicate concepts, every one the feature touches:
    - `docs/barras-e-menus.md`: the tab bar, the ⋯ menu, the pin and the star.
    - `docs/como-fazer-uma-guia.md`: how a tab (pane type) is made.
@@ -31,6 +31,22 @@ Call the general skills `engineer` (go down to the problem before building) and 
 
 Keep the delicate concepts as their docs describe them. A change that would bend one of them stops and goes to the person with the reason, before any code.
 
+## The inventory (`docs/inventory/core.md`)
+
+**What it is.** The map of the core with zero extensions: the API, the mechanism and where it lives. You read it to plan; the core changes rarely, so it changes rarely.
+
+**One question before writing a line in it:** "does this exist with every extension turned off?" Yes: it belongs in `core.md`. No: it belongs in the extension's own doc, never in `core.md`.
+
+**When to update.** Only when the task changes the core (`app/` and `src/`, outside `extensions/`): a new surface, API or concept every extension can use. A new extension, a change inside one, or a feature built on what the core already offers leaves `core.md` as it is.
+
+**Where extension detail goes.** `extensions/<id>/README.md` (or `docs/<id>/` when there is a lot). `core.md` may name an extension only in its last section, "Fora do núcleo", as a name and a pointer.
+
+**A core mechanism is described by its API,** not by the story of each extension that uses it.
+
+**Example (CodeWhale).** The core owns the CLI kit (`src/agents/cli-kit/`). Wrong: a paragraph in section 14 of `core.md` telling how CodeWhale, Hermes, OMP and OpenCode each use the kit (their config files, variables, flags). Right: section 14 lists the kit's API (`defineCliAgent`, `resolveCliCommand`, `mcpSlotConfig`, `turnByReport`…) and where it lives; the CodeWhale story goes in `extensions/codewhale/README.md`; `core.md` lists `codewhale` by name under "Fora do núcleo". Adding a new engine touches no line of `core.md`.
+
+**The guard.** `test/unit/arch.inventory-core.test.ts` fails when a numbered section of `core.md` names an extension.
+
 ## At delivery
 
-Update `docs/inventory/core.md` only when the core itself gained something (a new surface, API or concept every extension can use). A feature built on what the core already offers leaves the inventory as it is.
+Check the inventory rule above: update `core.md` only if the core itself gained something.

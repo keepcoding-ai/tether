@@ -2,7 +2,9 @@
 
 > **Ao planejar, leia; ao entregar, só atualize se o núcleo ganhou algo.**
 
-Este é o mapa do que existe com **zero extensões ativas**: o que um dev tem à mão antes de escrever uma linha. Não é a documentação das extensões (`extensions/*`) e não se mantém em dia a cada tarefa: muda só quando o núcleo muda.
+Este é o mapa do que existe com **zero extensões ativas**: o que um dev tem à mão antes de escrever uma linha. Não é a documentação das extensões e não se mantém em dia a cada tarefa: muda só quando o núcleo muda.
+
+**Regra de entrada:** a pergunta de cada linha é "existe com zero extensões?". Se não, o detalhe vai para o doc da própria extensão (`extensions/<id>/README.md` ou `docs/<id>/`) e aqui, no máximo, aparece o nome na seção "Fora do núcleo". O teste `test/unit/arch.inventory-core.test.ts` falha se uma seção numerada citar uma extensão.
 
 Como ler cada item: **o que é**, **como se usa** (a API), **onde mora** e o **doc** de referência, quando há. Uma extensão recebe a API por três portas, uma por processo:
 
@@ -35,7 +37,6 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 - **O que é:** a tabela única de teclas, por id de comando; sequências de uma ou duas teclas (estilo VS Code); escopo `window`, `terminal` ou `note`. A pessoa sobrescreve em `<TETHER_HOME>/keybindings.json`.
 - **Como se usa:** `contributes.keybindings` (`KeybindingContribution`: `key`, `command`, `where`, `literal`). Teclas fixas que não se rebatem: `ui.keybindings.fixedBindings(provider)`. Leitura da tabela e do arquivo: `ui.keybindings.table()`, `.commands()`, `.defaults()`, `.file()`, `.onDidChangeFile`.
 - **Onde mora:** `app/renderer/shortcuts.ts`, `app/renderer/keybindings-rules.ts`, `app/renderer/chord-dispatch.ts`, `app/shared/keybindings.ts`.
-- **A tela "Atalhos de teclado"** é a extensão `extensions/keybindings-screen` (dúvida: é extensão, mas o núcleo a trata como tela de sistema; com ela desligada o arquivo e a tabela continuam valendo).
 - **Doc:** `docs/keybindings-preview.html`.
 
 ## 3. Configuração (área de configuração)
@@ -43,7 +44,6 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 - **O que é:** `settings.json` com um registro de esquemas (do VS Code): as chaves do núcleo (`theme`, `ui.*`, `notifications.os`…) e as de cada extensão em `extensions.<id>.<chave>`. O main é o único escritor; valor inválido é recusado.
 - **Como se usa:** declarar em `contributes.settings` (`SettingSchema`: tipo, default, título, descrição). Ler e gravar o próprio: `ui.settings.get/set/onChange` (renderer), `main.settings` (main), `daemon.settings.get(key)` (daemon). Todas as chaves, como a página de configuração as vê: `ui.configuration.all/set/reset/onDidChange/reveal`. Um interruptor do menu ⋯ ligado a uma configuração: `MenuItemContribution.toggled` ou `ContextMenuItem.control` (`app/renderer/menu-control.ts`).
 - **Onde mora:** `app/shared/vscode-configuration-registry.ts`, `app/shared/core-settings.ts`, `app/shared/settings-schema.ts`, `app/shared/settings-file.ts`, `app/main/settings-store.ts`.
-- **A tela de configuração** é a extensão `extensions/settings-screen` (dúvida: mesma situação da tela de atalhos).
 
 ## 4. Menus e barras: menu ⋯, alfinete e estrela
 
@@ -51,7 +51,6 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 - **Como se usa:** linhas `ContextMenuItem` (`id` estável `<ext>.<verbo>`, `icon`, `label`, `run`, `pin` = `'icon' | 'primary' | 'highlight'` como padrão do app, `slot` para pares Pausar↔Retomar, `group`, `children` para submenu, `control` para interruptor, `dynamic` para linha que não aceita marca, `sameAs` para ocupar o lugar de uma ação do núcleo). Contribuir para o menu da guia: `ui.panes.tabMenu(provider)` e, na guia de agente, `ui.agents.tabMenu(provider)`; para o da mesa: `ui.desks.menu(provider)`; para o menu ≡ do app: `contributes.menus.app` (`MenuItemContribution`) ou `ui.menus.app(item)`. Abrir um menu numa superfície própria, com marcas: `ui.menus.context(x, y, rows, opener, { menu: '<id da superfície>', strip, preset, label })`.
 - **Onde mora:** `app/renderer/tab-strip.ts` (o "+", "+N" e "⋯" de cada quadro), `app/renderer/action-bar.ts`, `app/renderer/pin-button.ts`, `app/renderer/pin-menu.ts`, `app/renderer/menu-tree.ts`, `app/renderer/menu-state.ts`, `app/renderer/menu-row-ids.ts`, `app/renderer/menu-submenus.ts`, `app/renderer/tab-menu-groups.ts`, `app/renderer/link-menu-star.ts`, `app/renderer/toolbar-overflow.ts`, `app/shared/actions/` (esquema das marcas, preset, colapso da barra).
 - **Conceito delicado:** linha sem id estável perde as marcas da pessoa; não duplique uma ação do núcleo (use `sameAs`). Doc: `docs/inventory/peek.md` (um exemplo de linha do cabeçalho que vem do menu); o doc de barras e menus entra ao lado deste inventário.
-- **A tela "Ações rápidas"** (editar alfinetes por superfície) é a extensão `extensions/quick-actions` (dúvida: extensão; as marcas em si são núcleo).
 
 ## 5. Aviso à pessoa: toast, notificação do sistema, sino, bandeja
 
@@ -72,7 +71,6 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 - **Onde mora:** `app/shared/dialog.ts`, `app/renderer/dialog.ts`, `app/renderer/situations.ts`, `app/renderer/dialog-window.ts`; o seletor em `app/renderer/door/picker.ts`, `picker-rules.ts` e `picker.css`.
 - **Pergunta de agente:** o agente pergunta com `person_ask` (não espera: devolve um `id`; a resposta, a recusa ou o descarte voltam depois como aviso no canal dele). É um pedido pendente que nunca expira, no mesmo cartão e carrossel do aviso, com opções ou ações, "Recusar" e "Ampliar" (opções avançadas). Fila em memória no daemon, no máximo 3 itens abertos por agente.
 - **Onde mora (pergunta de agente):** `src/daemon/ask.ts` (`AskQueue`: o pedido pendente com resposta, e os verbos `person_notify` e `person_ask`, registrados sob `core` na porta do próprio tetherd, em `src/daemon/door/host.ts`, para todo agente), `app/renderer/ask-card.ts`, `app/renderer/ask-agents.ts`, `app/shared/ask-rules.ts` (eventos `ask:items` e `ask:answer`).
-- **Fora do núcleo:** o cartão de pergunta do navegador (`WebAskUser`) é da extensão `extensions/browser`; a pausa de agentes é `extensions/pause`.
 
 ## 7. Guia (aba, tipo de guia)
 
@@ -99,7 +97,7 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 - **Como se usa:** `contributes.pads` (`PadContribution`: `id`, `title`, `icon`, `defaultSide`, `scope`, `frames`, `order`) + `ui.pads.register(type: PadType)` (o `create(host: PadHost)` devolve um `PadView`); `ui.pads.open(id)`, `ui.pads.setBadge(id, badge)`.
 - **Onde mora:** `app/renderer/sidebars.ts`, `app/renderer/sidebar-rules.ts`, `app/renderer/pad-dock.ts`, `app/renderer/frames-pad.ts`, `app/renderer/resource-pad.ts` (pranchetas de recurso).
 - **Doc:** `docs/como-fazer-uma-prancheta.md`, `docs/pranchetas-de-gestao.md`.
-- **As três pranchetas de quadro** (do painel, da mesa, global) são declaradas pela extensão `extensions/frame-pads`; o núcleo as hospeda (dúvida: extensão de uma linha só, o motor é núcleo).
+- **Quadros em prancheta:** o motor (`PadContribution.frames`, `app/renderer/frames-pad.ts`) é núcleo; quais pranchetas o usam é de extensão.
 
 ## 11. Espiar (⤢) e prévias
 
@@ -117,18 +115,18 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 - **O que é:** um verbo registrado uma vez sai em dois lugares: na CLI (`tether <ns> <nome>`) e como ferramenta do servidor MCP `tether`, um por slot. O handler roda no tetherd e sabe quem chamou (`VerbCaller`: `slotId`, `via`, `proven`). A mesma porta entrega mensagens ao agente "por dentro" (canal).
 - **Como se usa:** `daemon.verbs.register(verb: VerbContribution)` (`ns`, `name`, `description`, `help`, `input` em JSON Schema, `outputSchema`, `positional`, `exits: ['mcp' | 'cli']`, `run`); instruções do servidor: `daemon.verbs.instructions(text)`. Entregar mensagem: `daemon.delivery.enable()` e `daemon.delivery.deliver(slotId, msg)`.
 - **Onde mora:** `src/daemon/door/types.ts`, `src/daemon/door/verbs.ts`, `src/daemon/door/mcp.ts`, `src/daemon/mcp-http.ts`, `src/daemon/door/delivery.ts`, `src/cli/verb.ts`.
-- **Os verbos em si** (`agents`, `channels`, `pause`…) vêm das extensões (`for-agents`, `channels`, `pause`, `efforts`, `issues`); a porta é núcleo.
+- **Os verbos em si** vêm de extensões; com zero extensões a porta existe e não oferece verbo nenhum além dos `person_*` da seção 5 e 6.
 
 ## 14. Agentes e skills entregues a eles
 
-- **Agentes:** o núcleo tem o registro e o terminal de shell; cada motor de IA (Claude, Codex, Soul…) é uma extensão que contribui um `AgentContribution` (`daemon.agents.register`, `src/agents/registry.ts`) e o desenho na janela (`ui.agents.register(ui: AgentUi)`). Plano de lançamento: `daemon.launch.use(middleware)`. Leitura: `ui.agents.list/get/nameOf/onDidChange/focus`. Com zero extensões, só há shell (dúvida: o núcleo não abre agente de IA sozinho).
-- **Kit de CLI de agente:** para um motor novo ser quase só dados, `src/agents/cli-kit/` (importe de `index.ts`): `resolveCliCommand` (PATH, shim npm vira `node <script>`, Scoop, binário, PATH do git bash), MCP (`mcpConfigFlag`, `mcpOverrides`, `mcpSlotConfig` com arquivo do slot por flag ou variável, ou pasta do slot por variável com `deliver: { envDir, file }`), skills (`pluginDirSkills`, `sharedFolderSkills`, `skillsDirSkills`, `promptSkills`), fim de turno e digitação (`turnByScreen`, `turnByReport`, `cliTyping`) e `defineCliAgent`. O doctor (`cliDoctor`) vem de `cli-kit/doctor.ts`, à parte, porque roda `--version` síncrono. Os motores existentes guardam o código próprio. Exemplo vivo: `extensions/codewhale/daemon.ts` (CodeWhale, primeiro motor feito só com o kit). `extensions/hermes/daemon.ts` (Hermes) mostra a camada extra de config: o MCP vai num `config.yaml` da pasta do slot, apontada por `HERMES_MANAGED_DIR`, que o hermes mescla por cima do `config.yaml` do usuário sem tocar a casa dele; skills ficam de fora porque a lista do managed substituiria a do usuário. `extensions/omp/daemon.ts` (oh-my-pi) mostra o fim de turno por reporte do próprio CLI: a pasta do slot vira um pacote de extensão passado com `-e`, com um `index.js` que grava `<slot>.attention` e `<slot>.answer.json` como o hook do Claude, e um `.mcp.json` com os servidores do tether (`turnByReport`). `extensions/opencode/daemon.ts` (OpenCode v2) mostra a camada de config por variável: tudo do tether (servidores MCP em `mcp.servers`, a pasta de skills, a pasta do plugin do slot que reporta o turno das sessões raiz) entra em `OPENCODE_CONFIG_CONTENT`, somado ao valor que o usuário já tenha sem trocar nada dele, e o `--standalone` faz o servidor do painel herdar esse ambiente.
-- **Fábrica do Claude Code e dos forks dele:** `src/agents/claude-like.ts` (`claudeLikeAdapter(spec)`: plano com `--settings` dos hooks, retomada por `--resume`/`--session-id`, transcript e título em `<config>/projects`) e `src/agents/claude-like-agent.ts` (`claudeLikeAgent`: perfis `<nome>` e `<nome>-dev`, args reservados, `TETHER_<NOME>_ARGS`, MCP por `--mcp-config`, canais de desenvolvimento com o diálogo de início). Um fork muda só os dados do `ClaudeLikeSpec`: executável, pasta de config e a variável dela, pasta do projeto (o status line encadeia o do usuário dali) e as variáveis `CLAUDE*` que sobrevivem à limpeza. O hook e o status line são os mesmos scripts; o hook grava no evento o agente de `TETHER_AGENT`. `claude` é `claudeLikeAdapter(CLAUDE)` (`src/agents/claude.ts`); `extensions/openclaude/daemon.ts` (OpenClaude) é o exemplo de fork: `OPENCLAUDE_CONFIG_DIR`/`~/.openclaude`, mantém `CLAUDE_CODE_USE_*` do provedor, reserva `--bare`, e como roda como `node <script>` no Windows põe skills e o canal da porta depois do script (`channels: 'after-prefix'`, sem ronda). O condutor do OpenClaude (`conductor-claude`, `claudeLikeConductor`) usa a leitura de tela e a calibração da TUI do Claude Code, ainda sem sonda no OpenClaude: o doctor avisa.
-- **Skills:** instruções escritas uma vez (`SKILL.md` com `name`, `description`, `agents:` e `extension:`), entregues a todo agente que o tether lança, no formato de cada CLI (plugin `tether` no Claude, pasta compartilhada no Soul, prompt do sistema nos outros). Uma skill com `extension: <id>` só vai enquanto a extensão está ativa. O mecanismo (`TetherSkill`, `AgentSkills`) mora em `src/agents/skills.ts`; a biblioteca e a entrega são da extensão `extensions/skills` (`library/<nome>/SKILL.md`) (dúvida: núcleo de fato, mas vive como extensão).
+- **Agentes:** o núcleo tem o registro e o terminal de shell; cada motor de IA é uma extensão que contribui um `AgentContribution` (`daemon.agents.register`, `src/agents/registry.ts`) e o desenho na janela (`ui.agents.register(ui: AgentUi)`). Plano de lançamento: `daemon.launch.use(middleware)`. Leitura: `ui.agents.list/get/nameOf/onDidChange/focus`. Com zero extensões só há shell: o núcleo não abre agente de IA sozinho.
+- **Kit de CLI de agente** (`src/agents/cli-kit/`, importe de `index.ts`): para um motor novo ser quase só dados. API: `defineCliAgent`; `resolveCliCommand` (PATH, shim npm vira `node <script>`, Scoop, binário, PATH do git bash); MCP (`mcpConfigFlag`, `mcpOverrides`, `mcpSlotConfig`: arquivo do slot por flag ou variável, ou pasta do slot por variável com `deliver: { envDir, file }`); skills (`pluginDirSkills`, `sharedFolderSkills`, `skillsDirSkills`, `promptSkills`); fim de turno e digitação (`turnByScreen`, `turnByReport`, `cliTyping`). O doctor (`cliDoctor`) vem de `cli-kit/doctor.ts`, à parte, porque roda `--version` síncrono. Cada motor guarda o código próprio e o seu doc na extensão dele.
+- **Fábrica do Claude Code e dos forks dele:** `src/agents/claude-like.ts` (`claudeLikeAdapter(spec)`: plano com `--settings` dos hooks, retomada por `--resume`/`--session-id`, transcript e título em `<config>/projects`) e `src/agents/claude-like-agent.ts` (`claudeLikeAgent`: perfis `<nome>` e `<nome>-dev`, args reservados, `TETHER_<NOME>_ARGS`, MCP por `--mcp-config`, canais de desenvolvimento com o diálogo de início). Um fork muda só os dados do `ClaudeLikeSpec`: executável, pasta de config e a variável dela, pasta do projeto (o status line encadeia o do usuário dali) e as variáveis `CLAUDE*` que sobrevivem à limpeza; quando o fork roda como `node <script>` no Windows, `channels: 'after-prefix'` põe skills e o canal da porta depois do script. O hook e o status line são os mesmos scripts; o hook grava no evento o agente de `TETHER_AGENT`. O condutor `claudeLikeConductor` usa a leitura de tela e a calibração da TUI do Claude Code.
+- **Skills:** instruções escritas uma vez (`SKILL.md` com `name`, `description`, `agents:` e `extension:`), entregues a todo agente que o tether lança, no formato de cada CLI (plugin `tether` no Claude, pasta compartilhada no Soul, prompt do sistema nos outros). Uma skill com `extension: <id>` só vai enquanto a extensão está ativa. O mecanismo (`TetherSkill`, `AgentSkills`) mora em `src/agents/skills.ts`; a biblioteca de skills é de extensão.
 
 ## 15. CLI `tether`
 
-- **O que é:** cliente do tetherd, em português, com códigos de saída 0/1/2. Comandos do núcleo: `ls`, `show`, `new`, `open`, `add`, `attach`, `stop`, `restart`, `rm`, `rename`, `set`, `edit`, `status`, `focus`, `link`, `context`, `usage`, `trace`, `doctor`, `daemon`, `proc`, `profile`/`profiles`, `patrol`/`ronda`, `pause`, `sync`, `remote`, mais todo verbo contribuído (`tether <ns> <nome>`).
+- **O que é:** cliente do tetherd, em português, com códigos de saída 0/1/2. Comandos do núcleo: `ls`, `show`, `new`, `open`, `add`, `attach`, `stop`, `restart`, `rm`, `rename`, `set`, `edit`, `status`, `focus`, `link`, `context`, `usage`, `trace`, `doctor`, `daemon`, `proc`, `profile`/`profiles`, `patrol`/`ronda`, mais os comandos de `src/cli/*.ts` que só falam com uma extensão (são clientes dela) e todo verbo contribuído (`tether <ns> <nome>`).
 - **Como se usa:** verbos pela seção 13; checagem própria no `tether doctor`: `daemon.doctor.register(check)`; log próprio no `tether trace`: `daemon.traces.register(source)`.
 - **Onde mora:** `bin/tether.mjs`, `src/cli/main.ts`, `src/cli/*.ts`.
 
@@ -136,9 +134,8 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 
 - **O que é:** servidores, workers e loops que rodam fora do terminal do agente, sobrevivem ao painel, têm log limpo em disco, histórico, uso declarado com prazo e propósito, portas e problemas.
 - **Como se usa:** `ui.procs.list/get/start/create/stop/restart/forget/use/release/info/ports/memory/attach/problems/onDidChange`; CLI `tether proc`.
-- **Receitas de extensão:** `contributes.procRecipes` (`ProcRecipeContribution`: `id`, `label`, `command`, `args`, `env`, `cwd`, `port`, `lease`), dados com os marcadores `${port}` e `${home}`; o núcleo valida e guarda (`app/renderer/proc-recipes.ts`, `ui.procs.recipes/onDidChangeRecipes`), a prancheta Processos lista em "Receitas" e o processo só nasce no "Ligar" (`ui.procs.create(name, recipe, { lease })`). Exemplo: `extensions/openclaw`.
+- **Receitas de extensão:** `contributes.procRecipes` (`ProcRecipeContribution`: `id`, `label`, `command`, `args`, `env`, `cwd`, `port`, `lease`), dados com os marcadores `${port}` e `${home}`; o núcleo valida e guarda (`app/renderer/proc-recipes.ts`, `ui.procs.recipes/onDidChangeRecipes`), a prancheta Processos lista em "Receitas" e o processo só nasce no "Ligar" (`ui.procs.create(name, recipe, { lease })`).
 - **Onde mora:** `src/procd/` (o hospedeiro dos PTYs), `app/renderer/procs-store.ts`, `src/cli/proc.ts`.
-- **A guia e a prancheta de processos** são da extensão `extensions/processes` (dúvida: o motor é núcleo, a tela é extensão).
 
 ## 17. Emblema
 
@@ -195,11 +192,16 @@ O que o núcleo precisa saber antes de ativar a extensão vai como dado no manif
 - **Área de transferência e shell do sistema:** `ui.shell.writeClipboard/openPath/openExternal`, `main.shell.trash`.
 - **Arquivos renomeados:** `ui.files.didRename/onDidRename`.
 - **Disco no daemon:** `daemon.io` (a única porta de leitura e escrita de arquivo de uma extensão no daemon), `daemon.log`.
-- **Contexto dos agentes:** `daemon.context` (quão cheia está a janela de cada slot), `src/daemon/context-service.ts` (dúvida: a guia e os verbos de contexto são da extensão `extensions/context`).
+- **Contexto dos agentes:** `daemon.context` (quão cheia está a janela de cada slot), `src/daemon/context-service.ts`.
 - **Gancho de testes:** `ui.test.expose(name, value)`.
 
 ---
 
 ## Fora do núcleo (não é este inventário)
 
-Canais, navegador, computer, frentes, issues, regência, pausa, explorer, busca, nota (o editor de notas), sincronização, remoto, ponte web, quick open (Ctrl+P) e cada motor de agente são extensões em `extensions/*`. Têm doc próprio quando têm (`docs/channels/`, `docs/for-agents/`, `docs/remote/`).
+Só nomes e ponteiros: o detalhe mora no doc da extensão (`extensions/<id>/README.md` ou `docs/<id>/`).
+
+- **Telas de sistema:** `keybindings-screen` (Atalhos de teclado), `settings-screen` (Configuração), `quick-actions` (Ações rápidas), `perf-screen`, `panel-pad-manager`, `frame-pads`.
+- **Superfícies e dados da casa:** `channels`, `browser`, `computer`, `web-bridge`, `efforts`, `issues`, `regency`, `pause`, `explorer`, `search`, `note`, `sync`, `remote`, `quick-open`, `processes`, `context`, `skills`, `for-agents`, `boards`, `openclaw`.
+- **Motores de agente:** `claude`, `codex`, `soul`, `hands`, `codewhale`, `hermes`, `omp`, `opencode`, `openclaude`, e os condutores `conductor-*`.
+- **Docs que já existem:** `docs/channels/`, `docs/for-agents/`, `docs/remote/`.
