@@ -7,7 +7,7 @@ import {
   type ActResult, type Draft,
 } from './plan-rules.ts'
 import { PLAN_STATE_NAME } from './plan-walk.ts'
-import { cut, IssueError, LIMITS, longText, quoted, SECTION_NAME, sectionOf, USER, wantLine, type Stamp } from './rules.ts'
+import { cut, IssueError, LIMITS, listOf, longText, quoted, SECTION_NAME, sectionOf, USER, wantLine, type Stamp } from './rules.ts'
 import type { Deliverable, DeliverableState, ItemArgs, ItemsDoc, NewItem, PlanState, Section } from './schema.ts'
 
 export const DELIVERABLE_STATE_NAME: Record<DeliverableState, string> = { planned: 'por entregar', delivered: 'entregue', approved: 'aprovado', returned: 'devolvido', parked: 'parado' }
@@ -348,7 +348,7 @@ export const BLOCK_MAX = 200_000
  */
 export function applyBlock(doc: ItemsDoc, args: { item: string; on: boolean; text?: string }, stamp: Stamp): ActResult {
   const d = openDraft(doc, stamp)
-  const section = sectionOf(args.item)
+  const section = listOf(args.item)
   const item = itemAt(d, section, args.item)
   if (!args.on && item.block !== true) return commit(d)
   const had = item.block === true

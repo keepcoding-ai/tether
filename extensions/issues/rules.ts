@@ -6,7 +6,7 @@
 import { base36, oneLine } from '../../app/shared/records/ids.ts'
 import { ISSUE_ID_RE, ITEM_ID_RE, issueUrl } from '../../app/shared/tether-url.ts'
 import type { PlanView } from './plan-walk.ts'
-import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, Pause, PauseKind, PlanItem, PlanState, Question, Section, Stage, Summary } from './schema.ts'
+import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, Pause, PauseKind, PlanItem, PlanState, Question, List, Section, Stage, Summary } from './schema.ts'
 
 /** The author id of the person; any other author is an agent's slot id. */
 export const USER = 'user'
@@ -38,6 +38,8 @@ export type IssueErrorCode =
   | 'no-reason' | 'bad-filter' | 'not-paused'
   /** Attachments and blocks: a secret's name, a name that is no file name, nothing at the path, a file that is not there, content that does not fit. */
   | 'secret-file' | 'bad-name' | 'no-source' | 'no-attachment' | 'bad-content' | 'empty-content' | 'too-large'
+  /** Workflows: no shared one with that name or id, a name already taken, a text that does not read as a workflow, workflows off the record, a deviation by who is not the owner. */
+  | 'no-workflow' | 'name-taken' | 'bad-workflow' | 'not-owner'
 
 /** A refusal. The message is for whoever asked: the cause, the data it hit and what to do next. */
 export class IssueError extends Error {
@@ -83,16 +85,26 @@ const ID_CHARS = 7
 /** `i_` + 7 base36 characters from `random()` chunks. */
 export const newIssueId = (random: () => string): string => `i_${base36(random, ID_CHARS)}`
 
-export const ID_LETTER: Record<Section, string> = { questions: 'q', plan: 'p', yours: 'y', deliverables: 'd' }
-const SECTION_OF: Record<string, Section> = { q: 'questions', p: 'plan', y: 'yours', d: 'deliverables' }
-export const SECTION_NAME: Record<Section, string> = { questions: 'perguntas', plan: 'plano', yours: 'seus itens', deliverables: 'entregáveis' }
+export const ID_LETTER: Record<List, string> = { questions: 'q', plan: 'p', yours: 'y', deliverables: 'd', workflow: 'r', dev: 'dev' }
+const LIST_OF: Record<string, List> = { q: 'questions', p: 'plan', y: 'yours', d: 'deliverables', r: 'workflow', dev: 'dev' }
+export const SECTION_NAME: Record<List, string> = { questions: 'perguntas', plan: 'plano', yours: 'seus itens', deliverables: 'entregáveis', workflow: 'regras do workflow', dev: 'desvios do workflow' }
 
-/** The section an item id belongs to: its letter says it. */
-export function sectionOf(id: string): Section {
+/** The list (a section, or the workflow's rules or deviations) an item id belongs to: its letters say it. */
+export function listOf(id: string): List {
   const m = ITEM_ID_RE.exec(id)
-  if (!m) throw new IssueError('no-item', `item "${id}" não é um id de item; use q3 (pergunta), p3 (plano), y3 (seu) ou d3 (entregável), como \`read\` mostra`)
-  return SECTION_OF[m[1]!]!
+  if (!m) throw new IssueError('no-item', `item "${id}" não é um id de item; use q3 (pergunta), p3 (plano), y3 (seu), d3 (entregável), r3 (regra do workflow) ou dev3 (desvio), como \`read\` mostra`)
+  return LIST_OF[m[1]!]!
 }
+
+/** The section an item id belongs to; a rule or a deviation of the workflow is not one: it is changed with the verb `workflow`. */
+export function sectionOf(id: string): Section {
+  const list = listOf(id)
+  if (list === 'workflow' || list === 'dev') throw new IssueError('bad-arg', `${id} é ${list === 'dev' ? 'um desvio' : 'uma regra'} do workflow, não um item das seções; mude com o verbo \`workflow\` (set, apply ou deviate)`)
+  return list
+}
+
+/** The address of a shared workflow, which the person opens on her screen and an agent reads with `workflow` (op read). */
+export const workflowUrl = (id: string): string => `tether://workflow/${id}`
 
 export type IssueRef = ({ id: string; number?: undefined } | { number: number; id?: undefined }) & { item?: string }
 
@@ -125,7 +137,7 @@ export function parseIssueRef(raw: string | number): IssueRef {
 export type Act =
   | 'create' | 'owner' | 'set' | 'describe' | 'close' | 'reopen' | 'channel' | 'desk' | 'suspend' | 'hibernate' | 'resume' | 'seen'
   | 'add' | 'edit' | 'state' | 'move' | 'remove'
-  | 'resolve' | 'reopen-question' | 'deliver' | 'approve' | 'return' | 'block' | 'attach' | 'detach'
+  | 'resolve' | 'reopen-question' | 'deliver' | 'approve' | 'return' | 'block' | 'attach' | 'detach' | 'workflow' | 'deviate'
 
 export const entryOf = (stamp: Stamp, act: Act, text: string, item?: string): ActivityEntry =>
   ({ at: stamp.at, by: stamp.by, byName: stamp.byName, act, ...(item ? { item } : {}), text })
@@ -393,7 +405,7 @@ export function openWorkLines(work: OpenWork): string[] {
 
 export const NOTICE_WORDS_MAX = 600
 /** The acts that wake the owner, and the one that wakes an agent the issue is for. */
-const OWNER_ACTS: ReadonlySet<string> = new Set<Act>(['resolve', 'approve', 'return', 'owner', 'describe', 'close', 'reopen', 'suspend', 'hibernate', 'resume'])
+const OWNER_ACTS: ReadonlySet<string> = new Set<Act>(['resolve', 'approve', 'return', 'owner', 'describe', 'close', 'reopen', 'suspend', 'hibernate', 'resume', 'workflow'])
 const TO_ACTS: ReadonlySet<string> = new Set<Act>(['deliver'])
 
 /** One fact for one agent. Lines of several facts, even of several issues, join as they are: each one names its issue and how to read it. */
@@ -420,7 +432,7 @@ export function noticesOf(issue: Pick<Issue, 'number' | 'title' | 'owner' | 'to'
     const slot = OWNER_ACTS.has(e.act) ? issue.owner : TO_ACTS.has(e.act) ? issue.to : undefined
     if (slot === undefined || slot === USER || slot === e.by) continue
     const read = `issues_read ${JSON.stringify({ issue: `issue#${issue.number}`, ...(e.item ? { item: e.item } : {}) })}${e.act === 'owner' ? '; siga a skill issue' : ''}`
-    const fact = e.act === 'owner' ? 'passou a issue para você' : cut(oneLine(e.text), NOTICE_WORDS_MAX)
+    const fact = e.act === 'owner' ? 'passou a issue para você' : e.act === 'workflow' ? 'mudou o workflow; releia o workflow' : cut(oneLine(e.text), NOTICE_WORDS_MAX)
     out.push({ slot, line: `issue#${issue.number} ${quoted(issue.title)}${e.item ? ` ${e.item}` : ''}: ${e.byName} ${fact} → ${read}` })
     if (e.act === 'approve') lastApprove = out.length - 1
   }

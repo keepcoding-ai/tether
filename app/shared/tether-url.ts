@@ -39,9 +39,9 @@ export type TetherLink =
 const PANE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
 const ABSOLUTE = /^(?:[a-zA-Z]:[\\/]|\/(?!\/))/
 
-/** An issue's id (`i_` + 7 base36) and an item's (`q`uestion, `p`lan, `y`ours, `d`eliverable + a counter): the contract of extensions/issues/rules.ts, which takes them from here. */
+/** An issue's id (`i_` + 7 base36) and an item's (`q`uestion, `p`lan, `y`ours, `d`eliverable, `r`ule of the workflow, `dev`iation + a counter): the contract of extensions/issues/rules.ts, which takes them from here. */
 export const ISSUE_ID_RE = /^i_[0-9a-z]{7}$/
-export const ITEM_ID_RE = /^([qpyd])([1-9]\d*)$/
+export const ITEM_ID_RE = /^(dev|[qpydr])([1-9]\d*)$/
 /** A board's id (`b_` + 7 base36), the same shape as an issue's. */
 export const BOARD_ID_RE = /^b_[0-9a-z]{7}$/
 
