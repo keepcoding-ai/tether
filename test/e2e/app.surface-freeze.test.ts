@@ -7,7 +7,7 @@
 //   3. nested (menu + extension hold): only the last release thaws;
 //   4. open-and-close fast (ten times, no wait): no picture left, the surface shown;
 //   5. a passing notice (role=status, the chord pill's kind of element) does not freeze;
-//   6. the drawer open: the desk's surface freezes, the drawer's own stays shown;
+//   6. the drawer open: the desk's surface goes hidden with its desk (no freeze), the drawer's own stays shown;
 //   7. a tab drag: frozen while the drag is on, back after the drop;
 //   8. a picture left behind (the main side made to fail the thaw): a click on it restores;
 //   8b. a float pad open over the page: the page freezes under it (reason float-pad), thaws when it closes;
@@ -239,9 +239,12 @@ test('surface freeze: overlays swap the shown surfaces for their picture and par
     await until('D hidden in the closed drawer', async () => (await surfaceState(sidD))?.visibility === 'hidden')
     await shown(A, 'A shown again')
     await page.evaluate(() => window.__tether.openDrawer())
-    await frozen(A, 'drawer open: the desk surface frozen')
+    // The drawer is a desk that opens as a popup (special-desk-rules.ts): the desk below is inert, so its surface is hidden (a desk
+    // switch, not an overlay: nothing freezes), and the drawer's own surface is alive.
+    await until('drawer open: the desk surface hidden', async () => (await surfaceState(sidA))?.visibility === 'hidden')
     await shown(D, 'drawer open: its own surface alive')
-    assert.deepEqual((await freeze()).reasons, ['drawer'])
+    assert.deepEqual((await freeze()).reasons, [], 'the drawer holds no freeze')
+    assert.equal((await freeze()).pictures, 0, 'and leaves no picture')
     await page.evaluate(() => window.__tether.closeDrawer())
     await thawed(A, 'drawer closed: A back')
     await until('D hidden again', async () => (await surfaceState(sidD))?.visibility === 'hidden')
