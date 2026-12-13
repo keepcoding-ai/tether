@@ -303,6 +303,37 @@ describe('the source over the session', () => {
     assert.deepEqual(h2.input().desks.desks.map(d => d.name), ['Obra'])
   })
 
+  test('the Regency off on the machine: the first tree refused as `extension-off` ends "loading", the channels stand on the marks', async () => {
+    const off = fakeSession(op => (op === 'tree' ? { status: RES_STATUS.failed, body: { error: 'extension-off' } } : answering(op)))
+    const src = sessionSource(off)
+    await assert.rejects(src.tree(), (e: unknown) => e instanceof SourceRefused && e.why === 'extension-off')
+    const house = new RemoteHouse(sessionSource(off))
+    house.start()
+    await settle()
+    assert.equal(house.loaded, true)
+    assert.equal(house.hasTree, false)
+    assert.equal(house.treeProblem, 'extension-off')
+    assert.deepEqual(house.input().channels.map(c => c.id), ['obra'])
+    assert.equal(house.input().channelMarks.obra?.toMe, 1)
+  })
+
+  test('a tree built by the house (no channels in it): the channels of the marks join it', async () => {
+    const built = treeBody({ live: false })
+    ;(built.input as Record<string, unknown>).channels = []
+    const s = fakeSession(op => (op === 'tree' ? ok(built) : answering(op)))
+    const house = new RemoteHouse(sessionSource(s))
+    house.start()
+    await settle()
+    assert.equal(house.treeProblem, undefined)
+    assert.deepEqual(house.input().desks.desks.map(d => d.name), ['Obra'])
+    assert.deepEqual(house.input().channels.map(c => c.id), ['obra'])
+    // A channel the tree already has is not doubled.
+    const full = new RemoteHouse(sessionSource(fakeSession(answering)))
+    full.start()
+    await settle()
+    assert.deepEqual(full.input().channels.map(c => c.id), ['obra'])
+  })
+
   test('the session falls: what waits fails as `gone`; the next session reads everything again', async () => {
     const first = fakeSession()
     const src1 = sessionSource(first)

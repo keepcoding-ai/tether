@@ -358,3 +358,110 @@ describe('remote reads end to end (RR3.4a): the tree, the marks and a channel pa
     assert.ok(spy.frames.length > 20, 'the spy did see the traffic')
   })
 })
+
+// ---- the Regency off on the machine ------------------------------------------------------------------------------
+
+describe('remote reads with the Regency off (remote and channels on): the house builds the tree from its slots and desks', () => {
+  const home = benchHome('tether-remote-read-off-')
+  const pipe = uniquePipe(home)
+  const logs: string[] = []
+  const relayLines: string[] = []
+  const env: NodeJS.ProcessEnv = {
+    ...process.env, TETHER_TEST_REMOTE: '1', TETHER_TEST_REMOTE_NOTICE: join(home, 'notices.txt'), TETHER_TEST_REMOTE_TICK_MS: '200',
+    TETHER_TEST_REMOTE_CHANNELS_GAP_MS: '300', TETHER_TEST_REMOTE_REGENCY_GAP_MS: '300',
+  }
+  const door = new DoorHost({ log: () => {} })
+  const spy = new Spy()
+  let daemon: Daemon
+  let extHost: DaemonExtensionHost
+  let app: DaemonClient
+  let cli: DaemonClient
+  let relay: ChildProcess | undefined
+  let s: DeviceSession
+  let channelId = ''
+  let memberId = ''
+
+  before(async () => {
+    const spyPort = await spy.start()
+    const aud = `localhost:${spyPort}`
+    const r = await spawnNode(['remote/relay/src/main.ts', 'serve', '--port', '0', '--aud', aud], 'relay.listening', relayLines)
+    relay = r.proc
+    spy.target = Number(r.line.port)
+
+    // No choice for the Regency: it has no product level, so it is off. Its daemon half comes up for `remote` all the same.
+    extHost = new DaemonExtensionHost({
+      home, log: (m) => logs.push(m), door,
+      extensions: [
+        { manifest: remoteManifest, activate: (api) => activateRemote(api, { env }).disposables },
+        { manifest: channelsManifest, activate: (api) => activateChannels(api) },
+        { manifest: regencyManifest, activate: (api) => activateRegency(api).disposables },
+      ],
+    })
+    extHost.activate()
+    daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0, door, log: (m) => logs.push(m) })
+    extHost.emitStarted()
+    app = await DaemonClient.open(pipe, 'app', { home })
+    cli = await DaemonClient.open(pipe, 'cli', { home })
+    assert.deepEqual(await ext(app, 'remote.on', { relayUrl: `ws://${aud}/v1/house` }), { on: true })
+    for (let i = 0; i < 100; i++) { if ((await ext(cli, 'remote.status')).link === 'up') break; await new Promise((res) => setTimeout(res, 200)) }
+    assert.equal((await ext(cli, 'remote.status')).link, 'up', `the house at the relay:\n${relayLines.join('\n')}`)
+
+    const made = await ext(app, 'create', { name: 'obra' }, 'channels')
+    channelId = (made.channel as { id: string }).id
+    const created = await cli.request({ t: 'create', kind: 'claude', cwd: home, name: 'conferente', start: false }) as { slot?: { slotId: string } }
+    memberId = created.slot!.slotId
+    await ext(app, 'join', { channel: channelId, agent: memberId }, 'channels')
+    // The desk map the app tells tetherd (kept in desks.json); the app never publishes a tree here.
+    await app.request({ t: 'desk-map', map: { desks: [{ id: 'desk-1', name: 'Obra', kind: 'queue', panes: [{ id: memberId, type: 'terminal' }] }], drawer: [] } })
+
+    const device = await TestDevice.make({ device: () => new WsLeg(`ws://${aud}/v1/device`), aud } as unknown as FakeRelay)
+    const begun = await ext(app, 'pair.begin')
+    const { sas, done } = await device.pair(String(begun.code), { name: 'Telefone sem Regência' })
+    const digits = await sas
+    for (let i = 0; i < 100 && (await ext(app, 'pair.state', { pairId: begun.pairId })).state !== 'waiting-sas'; i++) await new Promise((res) => setTimeout(res, 100))
+    await ext(app, 'pair.sas', { pairId: begun.pairId, digits })
+    const first = await done
+    assert.ok(!('failed' in first), `pairing: ${JSON.stringify(first)}`)
+    for (let i = 0; i < 100 && (await ext(app, 'pair.state', { pairId: begun.pairId })).state !== 'done'; i++) await new Promise((res) => setTimeout(res, 100))
+    first.leg.close()
+    const c = await device.connect()
+    assert.ok(!('failed' in c), `session: ${JSON.stringify(c)}`)
+    s = c
+  })
+
+  after(async () => {
+    s?.leg.close()
+    try { await ext(cli, 'remote.off') } catch { /* already off */ }
+    app?.close()
+    cli?.close()
+    extHost?.dispose()
+    await door?.mcp.close().catch(() => {})
+    await daemon?.close()
+    killTree(relay)
+    await spy.close()
+    await removeHome(home)
+  })
+
+  test("the Regency's daemon half is up although the Regency is off", () => {
+    assert.ok(extHost.activated.includes('regency'), `activated: ${extHost.activated.join(', ')}; failed: ${JSON.stringify(extHost.failed)}`)
+  })
+
+  test('regency.tree: a tree built by the house (not live), the slot in its desk', async () => {
+    const r = await s.request(OP_CODES['regency.tree'], {})
+    assert.equal(r.status, RES_STATUS.ok, JSON.stringify(r.body))
+    assert.equal(r.body.live, false)
+    const input = r.body.input as { desks: { desks: { name: string; panes: { id: string; title: string }[] }[] }; channels: unknown[] }
+    const desk = input.desks.desks.find((d) => d.name === 'Obra')
+    assert.ok(desk, `desks: ${JSON.stringify(input.desks.desks)}`)
+    assert.deepEqual(desk.panes.map((p) => p.id), [memberId])
+    assert.deepEqual(input.channels, [], 'the built tree carries no channels: the device takes them from the marks')
+  })
+
+  test('channels.marks: the open channel, with its member', async () => {
+    const r = await s.request(OP_CODES['channels.marks'], {})
+    assert.equal(r.status, RES_STATUS.ok, JSON.stringify(r.body))
+    const row = (r.body.channels as { channel: string; members: string[] }[]).find((c) => c.channel === channelId)
+    assert.ok(row, `marks: ${JSON.stringify(r.body.channels)}`)
+    assert.ok(row.members.includes(memberId))
+  })
+})
