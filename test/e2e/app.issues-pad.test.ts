@@ -4,8 +4,7 @@
 //   2. a search plus a chip ("filtrar por") narrows the list; Limpar brings it back; grouping by dono groups by agent;
 //   3. an inline answer under a row of "Esperam você", then Desfazer (the question waits again);
 //   4. Ctrl and Shift choose 3 rows; the batch Suspender asks a reason and moves them to Suspensas; Desfazer puts them back;
-//   5. the closed view groups by month; Reabrir takes an issue back to the list; the ‹ of the pad bar leaves the view (after Reabrir the keyboard is
-//      on the row that went away, so Esc does not reach the pad: known, reported);
+//   5. the closed view groups by month; Reabrir takes an issue back to the list and the keyboard goes to the next row, so Esc leaves the view;
 //   6. an issue opens inside the pad; Esc comes back to the same row, with the keyboard on it;
 //   7. the workflows side: a search hits a rule; a workflow opens with "Em uso" showing a changed copy; "Trazer para o modelo" brings it;
 //      "e N fechadas" opens the closed view filtered by that workflow; a tether://workflow link opens the pad on the workflow (no tab);
@@ -162,8 +161,10 @@ test('issues pad: list by moment, search and chip, by dono, inline answer, batch
     await first.hover()
     await first.locator('[data-a="reopen"]').click()
     await until(async () => (await rowTexts('.ip-closed')).length === before - 1, 15_000, 'the reopened issue to leave the closed view')
-    await page.locator('.pad-crumb-back').first().click()
-    await until(async () => (await view()).mode === 'list', 10_000, 'the ‹ to leave the closed view')
+    // The keyboard went to the next row when the reopened one left: Esc alone leaves the closed view.
+    await until(async () => page.evaluate(() => !!document.activeElement?.closest('.ip-closed [data-key]')), 10_000, 'the keyboard to be on the next closed row after Reabrir')
+    await page.keyboard.press('Escape')
+    await until(async () => (await view()).mode === 'list', 10_000, 'Esc to leave the closed view after Reabrir')
     await until(async () => (await view()).open === 14, 15_000, async () => `14 open after Reabrir (open: ${(await view()).open})`)
 
     // ---- 6. an issue inside the pad, Esc back to the same row ----------------------------------------------------------------------

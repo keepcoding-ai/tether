@@ -41,7 +41,8 @@ async function seed(home: string, open: number, closed: number): Promise<void> {
   const ids: string[] = []
   const t0 = Date.now()
   for (let i = 1; i <= open + closed; i++) {
-    const made = await store.create({ title: `Assunto ${i} da bateria de memória`, person, tags: [`t${i % 7}`], description: `Descrição da issue ${i}.\n\nUm segundo parágrafo.` }, person)
+    // The first one made is the oldest touched: when more than the pad holds are open it is out of the held ones; only the search reaches it.
+    const made = await store.create({ title: `Assunto ${i} da bateria de memória${i === 1 ? ' zumbibabel' : ''}`, person, tags: [`t${i % 7}`], description: `Descrição da issue ${i}.\n\nUm segundo parágrafo.` }, person)
     ids.push(made.issue.id)
   }
   for (const id of ids.slice(0, closed)) await store.actOnIssue(id, person, ({ issue }, stamp) => closeIssue(issue, 'fechada pela semeadura', stamp))
@@ -171,6 +172,30 @@ test('issues pad memory: never opened, open, closed again, 5,000 open scrolled, 
     const end = Date.now() + 60_000
     while (((await view())?.open ?? 0) < 2000) { if (Date.now() > end) throw new Error(`timed out waiting for the pad to hold its 2000 open (holds ${(await view())?.open})`); await sleep(200) }
     console.log(`D the pad holds ${(await view()).open} of the 5000 open issues`)
+    // The cut is said: one line with the shown count and the daemon's true total; the group heads do not claim a count they cannot know.
+    const cutLine = 'Mostrando as 2.000 mexidas por último de 5.000 abertas. A busca olha todas.'
+    const tCut = Date.now()
+    while ((await view()).cut !== cutLine) { if (Date.now() > tCut + 20_000) throw new Error(`timed out waiting for the cut line (is: "${(await view()).cut}")`); await sleep(100) }
+    const heads = (await view()).groupCounts as string[]
+    console.log(`D cut line: "${(await view()).cut}"; group heads: ${heads.join(' ')}`)
+    assert.ok(heads.length > 0 && heads.every(h => h.endsWith('+')), `a cut list's group heads say "N+": ${heads.join(' ')}`)
+    assert.equal(await page.locator('.ip-cut:visible').textContent(), cutLine, 'the line is on the screen')
+    // A search for a title only beyond the first 2,000 asks the daemon and finds it.
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll('.ip-list .ip-row')].some(r => /zumbibabel/.test(r.textContent ?? ''))), false, 'the title is not among the rows the pad holds')
+    await page.locator('.ip-pad .ip-q').first().fill('zumbibabel')
+    const tFind = Date.now()
+    for (;;) {
+      const found = await page.evaluate(() => [...document.querySelectorAll('.ip-list .ip-row')].some(r => /zumbibabel/.test(r.textContent ?? '')))
+      if (found) break
+      if (Date.now() > tFind + 20_000) throw new Error(`timed out waiting for the search to find the title beyond the first 2000 (holds ${(await view()).hitsHeld} answers)`)
+      await sleep(100)
+    }
+    const found = await view()
+    console.log(`D search "zumbibabel": found after ${Date.now() - tFind} ms, daemon answers held ${found.hitsHeld}, cut line "${found.cut}"`)
+    assert.equal(found.hitsHeld, 1, 'the daemon answered the one issue that has the word')
+    assert.equal(found.cut, '', 'a complete answer carries no cut line')
+    await page.locator('.ip-pad .ip-qx').first().click()
+    await sleep(300)
     // Scroll top -> bottom in steps of 80% of the viewport; the rows kept in the DOM are counted at each stop.
     const sc = await page.evaluate(async () => {
       const box = document.querySelector('.ip-list .ip-scroll') as any
