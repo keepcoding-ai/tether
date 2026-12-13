@@ -35,8 +35,9 @@
 /* The mode's switch: the pane's top right corner, the same place in "Gerir" and "Imersão". What sits under the corner makes room. */
 .rg { position: relative; }
 .rg > .rg-mode { position: absolute; z-index: 26; top: 6px; right: 9px; width: 24px; height: 24px; }
-.rg[data-tier="desktop"] .rg-right .rg-members-tg { margin-right: 38px; }
-.rg[data-tier="desktop"] .rg-right > .rg-members[hidden] + .rg-hd { padding-right: 38px; }
+/* On the desktop the corner is the tree column's: a bar as tall as the switch's box keeps the corner free of anything, and stays
+   (opaque) while the column scrolls, so no row, heading or "Por mesa · Por agente" ever lies under the switch. */
+.rg[data-tier="desktop"] > .rg-right::before { content: ""; flex: none; position: sticky; top: 0; z-index: 2; height: 32px; background: var(--bg-2); }
 .rg[data-mode="immersion"] > .rg-edge-r { padding-top: 42px; }
 .rg .rg-mode .rg-ic, .rg .rg-edge-b .rg-ic { color: inherit; }
 .rg .rg-mode .rg-ic svg { width: 14px; height: 14px; }
