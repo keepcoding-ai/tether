@@ -1186,10 +1186,10 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
   const openChannel = async (id: string): Promise<string> => {
     if (await page.isVisible('.rg-tab[data-tab="conversation"]')) await page.click('.rg-tab[data-tab="conversation"]')
     const conv = `.rg-conv[data-target="channel:${id}"]`
-    // On the phone "Canais" folds over the conversation once one was chosen: its head unfolds it again.
+    // On the phone the list and the conversation take the screen in turns: the conversation's head ("← Canais") goes back.
     await eventually(async () => {
       if (await page.isVisible(conv)) return true
-      if (await page.isVisible('.rg-convs-tg[aria-expanded="false"]')) await tap('.rg-convs-tg[aria-expanded="false"]')
+      if (await page.isVisible('.rg-convs-back')) await tap('.rg-convs-back')
       return undefined
     }, 15_000, `the channel ${id} in "Canais"`)
     await page.click(conv)
@@ -2046,5 +2046,34 @@ describe('remote web client live (RR3): the real PWA over the real relay, portal
     assert.equal(await page.locator('.rg-conv, .ch-msgs').count(), 0, 'no channel, no page')
     assert.doesNotMatch(await text('.rr'), /conferente|revisor|Obra|linha 0|rajada/, 'nothing of the desks or the channels')
     await shot('8-sem-escopo')
+  })
+
+  // After the last reading: the device leaves by itself ("Sair deste aparelho"), and can pair again.
+  test('19. sair deste aparelho: o menu da marca pede confirmação, a máquina revoga o aparelho, a chave sai daqui e a tela volta ao pareamento', async () => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.waitForSelector('button.rr-brand', { timeout: 20_000 })
+    assert.equal((await devices()).filter((d) => d.state !== 'revoked').length, 1, 'one device on the machine before')
+    await page.click('button.rr-brand')
+    await page.locator('#ctx-menu .rr-mi', { hasText: 'Sair deste aparelho' }).click()
+    assert.match(await text('#ctx-menu'), /pareie de novo/, 'the confirmation says what leaving means')
+    await shot('19-confirmar-saida')
+    await page.locator('#ctx-menu .rr-mi', { hasText: /^Sair$/ }).click()
+    await view('pair')
+    assert.match(await text('#app'), /Você saiu deste aparelho/)
+    await shot('19-saiu')
+    const kept = await page.evaluate(() => new Promise<number>((resolve, reject) => {
+      const req = indexedDB.open('tether-remote', 1)
+      req.onupgradeneeded = () => { req.result.createObjectStore('houses', { keyPath: 'id' }) }
+      req.onsuccess = () => { const all = req.result.transaction('houses').objectStore('houses').getAll(); all.onsuccess = () => { resolve(all.result.length); req.result.close() } }
+      req.onerror = () => reject(req.error)
+    }))
+    assert.equal(kept, 0, 'no house record (nor its keys) is left on the device')
+    await eventually(async () => (await devices()).every((d) => d.state === 'revoked') || undefined, 10_000, 'the machine revoked the device')
+    // A new pairing starts clean.
+    await page.reload()
+    await view('pair')
+    await pairHere()
+    await page.waitForSelector('[data-panel="guard"]', { timeout: 10_000 })
+    assert.equal((await devices()).filter((d) => d.state !== 'revoked').length, 1, 'paired again')
   })
 })
