@@ -11,7 +11,7 @@
 // Closing the card disposes the copy; the tab going away (closed, moved, the window going) disposes it too and tells the card.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { freshCopyOf, type FreshSource } from './pane-loan-rules.ts'
-import type { ShellLoan } from './pane-shell.ts'
+import { letGoStep, type ShellLoan } from './pane-shell.ts'
 
 type Listener<T> = (event: T) => void
 interface Disposable { dispose(): void }
@@ -21,7 +21,7 @@ function emitter<T>(): { on: (l: Listener<T>) => Disposable; fire: (e: T) => voi
   const ls = new Set<Listener<T>>()
   return {
     on: l => { ls.add(l); return { dispose: () => { ls.delete(l) } } },
-    fire: e => { for (const l of [...ls]) { try { l(e) } catch (err) { console.error('pane-fresh event', err) } } },
+    fire: e => { for (const l of [...ls]) letGoStep('pane-fresh: a listener', () => { l(e) }) },
   }
 }
 
@@ -93,31 +93,40 @@ export interface FreshRequest {
 
 let copies = 0
 
-/** Builds the copy into `req.host` and returns it as a loan: `giveBack` disposes it, `focus` gives it the keyboard. */
+/**
+ * Builds the copy into `req.host` and returns it as a loan: `giveBack` disposes it, `focus` gives it the keyboard. One that
+ * fails before it is there is disposed and taken off the page here, and its error goes on to the caller.
+ */
 export function lendFresh(req: FreshRequest): ShellLoan {
   const copy = freshCopyOf(req.source, ++copies)
   const content = req.create()
-  const api = standInApi(copy)
-  content.init({ params: copy.params, api, title: copy.title } as unknown as GroupPanelPartInitParameters)
-  req.host.append(content.element)
-  content.onShow?.()
   let done = false
   let ro: ResizeObserver | undefined
-  if (content.layout) {
-    const fit = (): void => { if (!done) content.layout?.(req.host.clientWidth, req.host.clientHeight) }
-    ro = new ResizeObserver(fit)
-    ro.observe(req.host)
-    fit()
-  }
   let forget = (): void => {}
   const end = (): void => {
     if (done) return
     done = true
     ro?.disconnect()
-    forget()
-    try { content.dispose?.() } finally { content.element.remove() }
+    letGoStep('pane-fresh: forgetting the pane', () => { forget() })
+    letGoStep('pane-fresh: copy dispose', () => { content.dispose?.() })
+    letGoStep('pane-fresh: taking the copy off the page', () => { content.element.remove() })
   }
-  forget = req.whenGone(() => { if (done) return; end(); req.lost() })
+  const api = standInApi(copy)
+  try {
+    content.init({ params: copy.params, api, title: copy.title } as unknown as GroupPanelPartInitParameters)
+    req.host.append(content.element)
+    content.onShow?.()
+    if (content.layout) {
+      const fit = (): void => { if (!done) content.layout?.(req.host.clientWidth, req.host.clientHeight) }
+      ro = new ResizeObserver(fit)
+      ro.observe(req.host)
+      fit()
+    }
+    forget = req.whenGone(() => { if (done) return; end(); req.lost() })
+  } catch (e) {
+    end()
+    throw e
+  }
   return {
     part: content.element, id: copy.id, typeId: req.typeId, get content() { return done ? undefined : content },
     fresh: true, own: api, focus: () => content.focus?.(), giveBack: end,

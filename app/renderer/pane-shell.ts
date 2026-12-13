@@ -67,9 +67,18 @@ export interface LendRequest {
   hooks?: PaneLendHooks | undefined
 }
 
+/**
+ * Runs one step of letting something go, so its failure stops none of the others. The log says only `step`, a fixed text:
+ * every field of the error (its `name` too) is the content's to write, and may hold what the person typed.
+ */
+export function letGoStep(step: string, run: () => void): boolean {
+  try { run(); return true } catch { console.error(`${step} failed`); return false }
+}
+
 interface Loan {
   host: HTMLElement
   part: HTMLElement
+  notice: HTMLElement
   lost: () => void
   hooks: PaneLendHooks | undefined
   observer: ResizeObserver | undefined
@@ -129,7 +138,8 @@ export class PaneShell implements IContentRenderer {
 
   /**
    * Lends the content to `req.host`; undefined when it is lent already or the pane is gone (the caller checks the plan
-   * first: pane-loan-rules.ts `lendRefusal`). The content is told it is shown and, when it takes `layout`, sized by the host.
+   * first: pane-loan-rules.ts `lendRefusal`). The content is told it is shown and, when it takes `layout`, sized by the host;
+   * one that fails at that goes home again, and its error goes on to the caller.
    */
   lend(req: LendRequest): ShellLoan | undefined {
     const step = loanStep(this.state, 'lend')
@@ -142,16 +152,22 @@ export class PaneShell implements IContentRenderer {
       this.element.replaceChildren(req.notice)
     }
     this.state = step.state
-    const loan: Loan = { host: req.host, part, lost: req.lost, hooks: req.hooks, observer: undefined }
+    const loan: Loan = { host: req.host, part, notice: req.notice, lost: req.lost, hooks: req.hooks, observer: undefined }
     this.loan = loan
     req.host.append(part)
     if (!req.hooks) {
-      this.tell(true)
-      if (this.content.layout) {
-        const fit = (): void => { if (this.loan === loan) this.content.layout?.(loan.host.clientWidth, loan.host.clientHeight) }
-        loan.observer = new ResizeObserver(fit)
-        loan.observer.observe(loan.host)
-        fit()
+      try {
+        this.tell(true)
+        // Being told it is shown may have ended the loan.
+        if (this.content.layout && this.loan === loan) {
+          const fit = (): void => { if (this.loan === loan) this.content.layout?.(loan.host.clientWidth, loan.host.clientHeight) }
+          loan.observer = new ResizeObserver(fit)
+          loan.observer.observe(loan.host)
+          fit()
+        }
+      } catch (e) {
+        if (this.loan === loan) this.giveBack()
+        throw e
       }
     }
     const live = (): IContentRenderer | undefined => (this.loan === loan ? this.content : undefined)
@@ -172,14 +188,14 @@ export class PaneShell implements IContentRenderer {
     loan?.observer?.disconnect()
     const gone = [...this.goneL]
     this.goneL.clear()
-    for (const g of gone) { try { g() } catch (e) { console.error('pane-shell.whenGone', e) } }
+    for (const g of gone) letGoStep('pane-shell: a listener of the pane going', g)
     try {
       this.content.dispose?.()
     } finally {
       // Disposed while lent: the content leaves the host with the pane (nothing is left behind there) and the borrower hears it.
       if (loan && step.act === 'drop') {
         loan.part.remove()
-        loan.lost()
+        letGoStep('pane-shell: telling the borrower', loan.lost)
       }
     }
   }
@@ -192,10 +208,17 @@ export class PaneShell implements IContentRenderer {
     this.state = step.state
     this.loan = undefined
     loan.observer?.disconnect()
-    if (loan.hooks) { loan.hooks.takeBack(); return }
+    const { hooks, part, notice, host } = loan
+    if (hooks) {
+      const taken = letGoStep('pane-shell: taking the part back', () => { hooks.takeBack() })
+      // The type failed before it moved its part: it goes where the notice stands.
+      if (!taken && part.parentNode === host && notice.parentNode) notice.replaceWith(part)
+      return
+    }
     this.element.replaceChildren(this.content.element)
-    if (this.size) this.content.layout?.(this.size.width, this.size.height)
-    this.tell(this.shown ?? false)
+    const { size } = this
+    if (size) letGoStep('pane-shell: sizing the content', () => { this.content.layout?.(size.width, size.height) })
+    letGoStep('pane-shell: telling the content', () => { this.tell(this.shown ?? false) })
   }
 
   /** The type's own part went away while lent (its hooks said so): the borrower hears it, nothing comes back. */
