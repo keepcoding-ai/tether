@@ -475,8 +475,10 @@ test('door picker: the rich box with 300 agents (virtual rows, keys, search, chi
     assert.ok(await page.locator('dialog.picker li.pk-item .pk-state.suspended').count() > 0, 'a suspended agent wears its mark')
 
     // ---- keys: End, Home, PageDown; the active row stays in view ----
+    // The last row is not agent 299: with nothing typed each desk lists the awake rows before the asleep ones (f4f89251), so desk 9
+    // ends on its asleep agents (every multiple of 11) and the last of them is 297.
     await page.keyboard.press('End')
-    assert.equal(await selectedText(page), 'agente 299')
+    assert.equal(await selectedText(page), 'agente 297')
     assert.ok(await activeInView(), 'End: the last row is drawn and in view')
     assert.ok(await drawn() < 60)
     await page.keyboard.press('Home')
@@ -495,13 +497,19 @@ test('door picker: the rich box with 300 agents (virtual rows, keys, search, chi
 
     // A scroll by hand draws the window there, still only a window.
     await list.evaluate(el => { el.scrollTop = 150 * 30 })
-    await page.waitForFunction(() => [...document.querySelectorAll('dialog.picker li.pk-item .pk-label')].some(l => l.textContent === 'agente 140'))
+    // Place 150 of the drawn list is the top (30px a place, 6 of overscan); the desk headings take places too, so it is a row in the
+    // 140s, not agent 150. The window is drawn there and the first rows are not.
+    await page.waitForFunction(() => {
+      const labels = [...document.querySelectorAll('dialog.picker li.pk-item .pk-label')].map(l => l.textContent ?? '')
+      return labels.some(t => { const n = Number(t.slice(7)); return n >= 140 && n < 180 }) && !labels.includes('agente 000')
+    })
     assert.ok(await drawn() < 60)
     await list.evaluate(el => { el.scrollTop = 0 })
     await page.waitForFunction(() => document.querySelectorAll('dialog.picker li.pk-item.marked').length === 2)
 
     // A search narrows the list; the marks stay.
-    await page.keyboard.type('agente 299')
+    // No space in the text: in a many box the Space key marks the row under the cursor, it does not type. The digits do type.
+    await page.keyboard.type('299')
     await page.waitForFunction(() => document.querySelector('dialog.picker li.pk-item .pk-label')?.textContent === 'agente 299')
     assert.equal(await box(page).locator('.pk-confirm').innerText(), 'Chamar 2', 'the marks outlive the search')
     await page.keyboard.press('Control+A')
@@ -533,14 +541,14 @@ test('door picker: the rich box with 300 agents (virtual rows, keys, search, chi
     await page.keyboard.press('End')
     await page.waitForFunction(() => (window.__tether.ext['door-probe']!.pickPageLog as () => unknown[])().length >= 2)
     assert.deepEqual((await pageLog())[1], { query: '', tags: [], cursor: '50' }, 'near the end: the next page')
-    await page.keyboard.type('agente 1')
+    await page.keyboard.type('1') // no space: Space marks in a many box
     await page.waitForFunction(() => {
       const log = (window.__tether.ext['door-probe']!.pickPageLog as () => { query: string; cursor?: string }[])()
-      return log.some(q => q.query === 'agente 1' && q.cursor === undefined)
+      return log.some(q => q.query === '1' && q.cursor === undefined)
     })
     await page.waitForFunction(() => {
       const labels = [...document.querySelectorAll('dialog.picker li.pk-item .pk-label')].map(l => l.textContent ?? '')
-      return labels.length > 0 && labels.every(l => l.includes('agente 1'))
+      return labels.length > 0 && labels.every(l => l.includes('1'))
     })
     // One request at a time: no two requests of the log ask the same page of the same text.
     const log = await pageLog()
