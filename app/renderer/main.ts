@@ -1328,6 +1328,7 @@ function paneContentOf(id: string): object | undefined {
  */
 const guideExits = createGuideExits({
   find: id => findPanel(id),
+  repeated: id => allPanels().filter(p => p.id === id).length > 1,
   content: id => paneContentOf(id),
   work: id => liveTypeOf(paneTypes, id)?.work,
   ownerOf: id => framePadOf(id)?.panelId,

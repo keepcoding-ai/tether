@@ -88,6 +88,7 @@ export class Rig {
     this.leave = new PaneLeave({
       view: id => this.views.view(id),
       isPinned: id => this.views.isPinned(id),
+      repeated: id => this.views.repeated([id]).length > 0,
       ask: async q => { this.questions.push(q); return this.answer(q) },
       notify: n => { this.notices.push(n) },
       remove: v => { this.remove(v.id) },

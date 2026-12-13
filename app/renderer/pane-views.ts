@@ -69,6 +69,9 @@ export interface PaneViews {
    * those of the pads of `desks`, each once. A pad kept only in the layout file has no pane here, and is not mounted. The
    * panes of an owner that is already gone are still here: closing it may take it before them. Moving an owner leaves its
    * pad where it is, so a move never uses this: `MoveUnit.ids` has the owner alone.
+   *
+   * It throws when a pane of a pad has an id that another panel has too: the id would find the other one, which the close
+   * would ask about and take, while the owner's removal took this one unasked. `PaneLeave` refuses the whole request then.
    */
   closingWith(ids: readonly string[], desks?: readonly string[]): readonly string[]
 }
@@ -82,6 +85,15 @@ const CARD_KEY = '~card:'
 export function cardKey(id: string): string { return CARD_KEY + id }
 
 const UNTITLED = 'Guia sem título'
+
+const PAD_ID_REPEATED = 'pane views: a pad pane has a repeated id'
+
+/** Which of `ids` more than one of `panels` has. */
+function repeatedOf(panels: readonly LivePanel[], ids: readonly string[]): string[] {
+  const times = new Map<string, number>()
+  for (const { id } of panels) times.set(id, (times.get(id) ?? 0) + 1)
+  return [...new Set(ids)].filter(id => (times.get(id) ?? 0) > 1)
+}
 
 export function createPaneViews<P extends LivePanel>(deps: PaneViewsDeps<P>): PaneViews {
   /** The instance of each tab, by its content. */
@@ -137,20 +149,18 @@ export function createPaneViews<P extends LivePanel>(deps: PaneViewsDeps<P>): Pa
       const panel = deps.panel(id)
       return panel !== undefined && saysFixed(() => deps.type(panel), panel) && deps.atHome(panel)
     },
-    repeated: ids => {
-      const times = new Map<string, number>()
-      for (const { id } of deps.panels()) times.set(id, (times.get(id) ?? 0) + 1)
-      return [...new Set(ids)].filter(id => (times.get(id) ?? 0) > 1)
-    },
+    repeated: ids => repeatedOf(deps.panels(), ids),
     closingWith: (ids, desks = []) => {
       const out = new Set<string>()
+      const inPads: string[] = []
       const add = (id: string): void => {
         if (out.has(id)) return // also ends a cycle of owners
         out.add(id)
-        for (const inner of deps.padPanes({ panelId: id })) add(inner)
+        for (const inner of deps.padPanes({ panelId: id })) { inPads.push(inner); add(inner) }
       }
       for (const id of ids) add(id)
-      for (const deskId of desks) for (const id of deps.padPanes({ deskId })) add(id)
+      for (const deskId of desks) for (const id of deps.padPanes({ deskId })) { inPads.push(id); add(id) }
+      if (inPads.length > 0 && repeatedOf(deps.panels(), inPads).length > 0) throw new Error(PAD_ID_REPEATED)
       return [...out]
     },
   }

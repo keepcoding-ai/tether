@@ -30,6 +30,8 @@ export interface GuideExitsHost {
   content(id: string): object | undefined
   /** Its type's `work`. */
   work(id: string): PaneWorkDeclaration | undefined
+  /** More than one open pane has this id (a layout of before). */
+  repeated?(id: string): boolean
   /** The pane whose pad holds this one. */
   ownerOf(id: string): string | undefined
   slot(id: string): SlotState | undefined
@@ -117,6 +119,7 @@ export function createGuideExits(host: GuideExitsHost): GuideExits {
       return { id, title: panel.api.title ?? '', instance: host.content(id) ?? panel, work: host.work(id), ...(owner !== undefined ? { owner } : {}) }
     },
     isPinned: () => false,
+    ...(host.repeated ? { repeated: host.repeated } : {}),
     ask: async question => {
       const { choice } = await host.ask(host.leaveSituation(question))
       return choice === LEAVE_CHOICE || (choice === SAVE_CHOICE && question.save !== undefined ? 'save' : false)

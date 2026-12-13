@@ -21,6 +21,10 @@
 //     line, or it would ask again about a pane the person has just answered for.
 // So a hook must never wait for a request about the panes it runs for.
 //
+// Two panes may have the same id (a layout of before): a pane is its instance, never its id. One whose instance is gone
+// has closed or left, even while another answers under its id; that other one is never closed, asked about or given a
+// draft in its place.
+//
 // No error of a content or of a hook is reported or logged (its text could quote what was typed): a result names the step
 // and the panes.
 import { captureWork, readPending, restoreWork, saveWork, suspendWork, UNKNOWN_LABEL, workOf, type PaneWorkDeclaration, type Pending, type PendingItem } from './pane-work.ts'
@@ -77,6 +81,11 @@ export interface PaneLeaveDeps {
   /** The live pane with this id now. */
   view(id: string): LeaveView | undefined
   isPinned(id: string): boolean
+  /**
+   * More than one pane has this id now (a layout of before). Of two, `view` answers for one; the other is never touched.
+   * Without it, an instance that shows under the id once a hook took the pane is taken for that pane's new instance.
+   */
+  repeated?(id: string): boolean
   /** `true` only when the person confirmed the loss; 'save' only when the question offered it. */
   ask(question: LeaveQuestion): Promise<LeaveAnswer>
   notify(notice: LeaveNotice): void
@@ -188,6 +197,8 @@ interface Held {
   delivering: boolean
   /** What the instance had pending when it did not take the draft: the same still there is not something new. */
   seen?: { instance: object; items: readonly PendingItem[] }
+  /** Another pane with the same id, there once this one was removed: the draft never goes to it. */
+  foreign?: object
 }
 
 interface Op {
@@ -238,7 +249,7 @@ export class PaneLeave {
     if (!held) return 'none'
     try {
       if (!this.deps.view(id)) held.back([id])
-      const view = this.deps.view(id)
+      const view = this.ours(held)
       if (!view) return 'failed'
       const items = contentItems(readPending(view.work, view.instance))
       const unchanged = held.seen?.instance === view.instance && sameItems(items, held.seen.items) && !items.some(isUnknown)
@@ -454,9 +465,12 @@ export class PaneLeave {
       }
       const { hook, seat: { view } } = next
       const register = this.deps.closing?.(view) // its hook may take the pane away (a slot forgotten in the daemon)
+      const twin = this.repeated(view.id)
       let answer: boolean | 'failed'
       try { answer = await hook.run(view, op.actor, op.how) === true } catch { answer = 'failed' }
-      const registered = answer === false || this.deps.view(view.id) !== undefined || this.closed(op, view.id, register)
+      // Under a repeated id, what shows once the hook took the pane is the other one; else it is this pane's new instance.
+      const stays = twin ? this.isOpen(view) : this.deps.view(view.id) !== undefined
+      const registered = answer === false || stays || this.closed(op, view.id, register)
       if (answer === 'failed') return stopOf(op, 'failed', [view.id], { step: 'hook' })
       if (!answer) return stopOf(op, 'cancelled', [view.id])
       if (!registered) return stopOf(op, 'failed', [view.id], { step: 'register' })
@@ -532,7 +546,10 @@ export class PaneLeave {
     let error: LeaveStep | undefined
     try { unit.remove() } catch { error = 'remove' }
     const out = leaving.filter(({ view, held, undo }) => {
-      if (!this.isOpen(view)) return true
+      if (!this.isOpen(view)) {
+        try { held.foreign = this.deps.view(view.id)?.instance } catch { /* none to keep apart */ }
+        return true
+      }
       error = 'remove'
       quietly(undo)
       this.held.delete(held)
@@ -540,7 +557,7 @@ export class PaneLeave {
     })
     const removed = error === undefined
     if (removed) { try { unit.add() } catch { error = 'add' } }
-    const absent = out.filter(({ view }) => !this.deps.view(view.id)).map(({ view }) => view.id)
+    const absent = out.filter(({ held }) => !this.ours(held)).map(({ view }) => view.id)
     if (removed) for (const { view } of out) if (!absent.includes(view.id)) op.done.add(view.id)
     if (absent.length > 0) {
       error ??= 'add'
@@ -549,7 +566,7 @@ export class PaneLeave {
     const undelivered: string[] = []
     for (const { view, held } of out) {
       held.delivering = false
-      if (!this.deps.view(view.id)) op.missing.add(view.id)
+      if (!this.ours(held)) op.missing.add(view.id)
       else if (!this.deliver(held)) undelivered.push(view.id)
     }
     if (error) return failed(error)
@@ -559,7 +576,7 @@ export class PaneLeave {
   /** Gives a draft to the live pane; it leaves the memory only once given back. A pane with no draft only had to be there. */
   private deliver(held: Held): boolean {
     if (!this.held.has(held)) return true
-    const view = this.deps.view(held.id)
+    const view = this.ours(held)
     if (!view || held.delivering) return false
     if (held.draft) {
       held.delivering = true
@@ -572,6 +589,16 @@ export class PaneLeave {
     }
     this.held.delete(held)
     return true
+  }
+
+  private repeated(id: string): boolean {
+    try { return this.deps.repeated?.(id) === true } catch { return false }
+  }
+
+  /** The live pane a held draft belongs to: never another one with the same id that was there when it left. */
+  private ours(held: Held): LeaveView | undefined {
+    const view = this.deps.view(held.id)
+    return view && view.instance !== held.foreign ? view : undefined
   }
 
   // ---------- the result ----------
