@@ -97,6 +97,7 @@ import { openSessionsDialog, refreshSessionsDialog } from './sessions-dialog.ts'
 import { buildTree, DRAWER_SCOPE, type FrameViewJSON, type MoveMode, type MoveOp, type ScopeModel } from './move-rules.ts'
 import { DRAWER_DESK_IDS, drawerDesksOf, emptyLayout, isPersonChange, type Layout, migrateLayout, orphanedPanels, planRestore, withDrawerDesks, withSystemDesk } from './layout.ts'
 import { ReturnPlaces, toggleStep, type Destination, type Place } from './return-place-rules.ts'
+import { ProcRecipeRegistry } from './proc-recipes.ts'
 import { goToPill, isInFront, litPill, PanePillRegistry, pillClick, pillTargets, type PillTarget } from './system-pill-rules.ts'
 import { SystemDeskRegistry, type SystemDeskDescriptor } from './system-desk-rules.ts'
 import { SideBars, type PadMenuOptions } from './sidebars.ts'
@@ -328,6 +329,8 @@ const systemDeskNewTab = new Map<string, () => void>()
 const systemToggleTitles = new Map<string, string>()
 /** The panes the extensions pin in the capsule (`contributes.panePills`). */
 const panePillRegistry = new PanePillRegistry(() => renderSystemPills())
+/** The background process recipes the extensions contribute (`contributes.procRecipes`), for TetherUi.procs.recipes. */
+const procRecipeRegistry = new ProcRecipeRegistry()
 let statusBar: StatusBar | undefined
 const padTypes = new Map<string, PadType>()
 let sidebars: SideBars | undefined
@@ -7462,6 +7465,7 @@ function contributeDeclared(manifest: ExtensionManifest, store: DisposableStore)
     store.add(systemDeskRegistry.declare({ ...d, extension: manifest.id }))
   }
   for (const p of c.panePills ?? []) store.add(panePillRegistry.declare(manifest.id, p))
+  if (c.procRecipes?.length) store.add(procRecipeRegistry.declare(manifest.id, c.procRecipes))
   for (const p of c.pads ?? []) {
     store.add(padRegistry.register({ ...p, extension: manifest.id }))
     store.add(toDisposable(commands.register({
@@ -7777,7 +7781,9 @@ function activateRendererExtensions(): void {
         get: name => procsStore.get(name),
         onDidChange: listener => add(procsStore.onDidChange(listener)),
         start: name => procsStore.start(name),
-        create: (name, recipe) => procsStore.create(name, recipe),
+        create: (name, recipe, opts) => procsStore.create(name, recipe, opts),
+        recipes: () => procRecipeRegistry.all(),
+        onDidChangeRecipes: listener => add(procRecipeRegistry.onDidChange(listener)),
         stop: (name, opts) => procsStore.stop(name, opts),
         restart: (name, opts) => procsStore.restart(name, opts),
         forget: (name, opts) => procsStore.forget(name, opts),

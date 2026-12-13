@@ -29,6 +29,10 @@
     "src/doctor-hands.ts": {
       "max": 7,
       "reason": "the hands extension's checks for `tether doctor` only; tetherd imports it statically through extensions/hands/daemon.ts but never runs it"
+    },
+    "src/agents/cli-kit/doctor.ts": {
+      "max": 1,
+      "reason": "the agent CLI kit's `--version` probe for `tether doctor` only; tetherd imports it statically through extensions/codewhale/daemon.ts, extensions/hermes/daemon.ts and extensions/openclaw/daemon.ts but never runs it"
     }
   },
   "vendor": {},
