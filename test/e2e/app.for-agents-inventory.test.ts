@@ -201,6 +201,14 @@ test('for-agents inventory pad: desk and pane lines, "herdar", other owners, "Li
 
     // ---- 3. by the tab: the pane's line opens, three states, "herdar" ----
     const beforeTab = await state()
+    // With the pad open the strip may not fit every tab: the one used longest ago waits in the "+N" (tab-strip.ts), and
+    // the person brings it back by picking it there before reaching its menu.
+    if (!(await tab(C1).isVisible())) {
+      await page.locator('.dv-tabs-and-actions-container .tab-more:not(.tab-sleep):not([hidden])').first().click()
+      await page.waitForSelector('#ctx-menu')
+      await page.locator('#ctx-menu li[role=menuitem]', { hasText: 'soul · testes' }).first().click()
+      await tab(C1).waitFor({ state: 'visible' })
+    }
     await tab(C1).click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     const inventoryRow = await revealCtxItem(page, 'O que Atrium pode nesta guia…')
