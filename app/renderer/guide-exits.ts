@@ -227,6 +227,16 @@ export function paneUnit(source: Desk, id: string, options: AddPanelOptions, put
   }
 }
 
+/**
+ * What closing a desk takes to its neighbour: every frame of `source` that has panes, each a frame at `target`'s edge (the
+ * split layouts travel along). Read again at every check, so a pane that came in meanwhile goes too.
+ */
+export function deskUnits(source: Desk, target: Desk): MoveUnit[] {
+  return source.frameIds
+    .filter(id => (source.frames.get(id)?.dock.panels.length ?? 0) > 0)
+    .map(id => frameUnit(source, id, view => { target.putFrame(view) }))
+}
+
 /** A whole frame of `source` (its split and its panes), loaded elsewhere by `place`. Back: into the emptied frame, else at the edge. */
 export function frameUnit(source: Desk, frameId: string, place: (view: SerializedDockview) => void): MoveUnit {
   const ids = source.frames.get(frameId)?.dock.panels.map(p => p.id) ?? []

@@ -110,7 +110,7 @@ import { remeasureTabStrips, TabStripActions } from './tab-strip.ts'
 import { HEADER_PEEK_OPTIONS, headerPeekOffered, menuPeekRun } from './peek-header-rules.ts'
 import { liveTypeOf, PaneRegistry, type ClosedEntry, type PaneLayout, type PaneType } from './pane-registry.ts'
 import { settleForOwner } from './pane-work.ts'
-import { createGuideExits, frameUnit, paneUnit } from './guide-exits.ts'
+import { createGuideExits, deskUnits, frameUnit, paneUnit } from './guide-exits.ts'
 import { leaveNoticeSituation, leaveSituation } from './situations.ts'
 import { PaneTab, type PaneTabHost } from './pane-tab.ts'
 import { hasOwnRename, ownsPress, renameRoute } from './pane-tab-rules.ts'
@@ -1750,8 +1750,10 @@ async function closeDesk(id: string, decided?: 'move' | 'stop'): Promise<void> {
     const neighbour = neighbourDesk(desks.desks, id)!
     const states = panes.map(p => slots.get(p.id)).filter((s): s is SlotState => s !== undefined)
     const answer = decided ? { choice: decided } : await askDialog(closeDeskSituation(deskName(id), states, deskName(neighbour)))
-    if (answer.choice === 'move') {
-      // Frame by frame, so the split layouts travel along; whatever is left goes pane by pane.
+    if (answer.choice === 'move' && !decided) {
+      if (!(await carryDesk(id, neighbour, deskPads))) return
+    } else if (answer.choice === 'move') {
+      // A gesture from afar (remote-acts.ts): frame by frame, so the split layouts travel along; whatever is left goes pane by pane.
       for (const frameId of [...(desks.desk(id)?.frameIds ?? [])]) desks.moveFrame(id, frameId, neighbour)
       for (const p of [...(desks.desk(id)?.panels ?? [])]) desks.movePanel(p.id, neighbour)
       // A desk pad's frames go into the neighbour's same pad (created for it if it never showed).
@@ -1767,6 +1769,25 @@ async function closeDesk(id: string, decided?: 'move' | 'stop'): Promise<void> {
   }
   desks.remove(id)
   refreshSessions()
+}
+
+/**
+ * The person closes a desk and its work goes to the neighbour, through guide-exits.ts: frame by frame (the split layouts
+ * travel along), and a desk pad's frames into the neighbour's same pad (created for it if it never showed). What the tabs
+ * hold goes with them, or is asked about. False: something stayed (cancelled, refused, failed), and so does the desk.
+ */
+async function carryDesk(id: string, neighbour: string, pads: readonly FramesPad[]): Promise<boolean> {
+  const source = desks.desk(id)
+  const target = desks.desk(neighbour)
+  if (!source || !target) return false
+  const places: Array<[Desk, Desk]> = [[source, target]]
+  for (const pad of pads) {
+    const view = sidebars?.viewOf(pad.padId, neighbour)
+    if (view instanceof FramesPad) places.push([pad.desk, view.desk])
+  }
+  const result = await guideExits.carry(() => places.flatMap(([from, to]) => deskUnits(from, to)))
+  afterDrawerMove()
+  return result.ok || (result.stop?.reason === 'no-pane' && result.done.length === 0 && result.kept.length === 0)
 }
 
 /**

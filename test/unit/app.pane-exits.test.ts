@@ -22,6 +22,7 @@ interface Exits {
 interface Bundle {
   createGuideExits(host: Record<string, unknown>): Exits
   paneUnit(source: Desk, id: string, options: object, put: (o: object) => void): MoveUnit
+  deskUnits(source: Desk, target: Desk): MoveUnit[]
   Desk: { prototype: object }
   PaneShell: new (content: unknown) => Shell
   closePanelSituation(s: SlotState): DialogSpec
@@ -453,6 +454,37 @@ describe('carry (the drawer, a drag between frames)', () => {
     assert.equal(result.ok, true)
     assert.equal(d1.getPanel('a'), undefined)
     assert.equal(contentOf(drawer, 'a')!.text, 'rascunho')
+  })
+})
+
+describe('closing a desk: its work goes to the neighbour', () => {
+  test('frame by frame, each draft with its pane, with no question', async () => {
+    const d1 = deskOf('d1', { f1: ['a', 'b'], f2: ['c'] })
+    const d2 = deskOf('d2', { f1: ['z'] })
+    const r = rig({ d1, d2 })
+    contentOf(d1, 'a')!.text = 'um'
+    contentOf(d1, 'c')!.text = 'dois'
+    const result = await r.exits.carry(() => lib.deskUnits(d1, d2))
+    assert.equal(result.ok, true)
+    assert.deepEqual(r.specs, [])
+    assert.deepEqual([d1.getPanel('a'), d1.getPanel('c')], [undefined, undefined])
+    assert.deepEqual([contentOf(d2, 'a')!.text, contentOf(d2, 'c')!.text], ['um', 'dois'])
+    assert.notEqual(d2.frameOf('a')?.id, d2.frameOf('c')?.id, 'the frames travel as frames')
+  })
+
+  test('what cannot travel is asked about first; cancelled, nothing leaves the desk', async () => {
+    const d1 = deskOf('d1', { f1: ['a', 'b'], f2: ['c'] })
+    const d2 = deskOf('d2', { f1: ['z'] })
+    const r = rig({ d1, d2 })
+    const c = contentOf(d1, 'c')!
+    c.savable = true
+    c.text = 'rascunho'
+    const result = await r.exits.carry(() => lib.deskUnits(d1, d2))
+    assert.equal(result.stop?.reason, 'cancelled')
+    assert.equal(r.specs[0]!.title, 'Mover mesmo assim?')
+    assert.deepEqual(r.specs[0]!.choices.map(ch => ch.id), ['save', 'leave'])
+    assert.deepEqual([d1.frameOf('a')?.id, d1.frameOf('c')?.id, d2.getPanel('a')], ['f1', 'f2', undefined])
+    assert.equal(contentOf(d1, 'c'), c)
   })
 })
 
