@@ -20,6 +20,21 @@ export const ISSUE_LAYOUT: PaneTypeContribution = {
   optionsOf: p => ({ id: p.id, component: ISSUE_COMPONENT, tabComponent: ISSUE_TAB, title: p.title ?? 'Issue', params: p.params ?? {} }),
 }
 
+/**
+ * The pane of a shared workflow: id `workflow:<w_id>`, one per workflow; the list of all of them is `workflow:all`. Saved in
+ * layout.json: the names never change. Params `{workflowId}` (the list has none).
+ */
+export const WORKFLOW_PREFIX = 'workflow:'
+export const WORKFLOW_LIST_ID = `${WORKFLOW_PREFIX}all`
+export const WORKFLOW_TYPE = 'issues-workflow'
+export const WORKFLOW_COMPONENT = 'issues-workflow'
+export const WORKFLOW_TAB = 'issues-workflow-tab'
+
+export const WORKFLOW_LAYOUT: PaneTypeContribution = {
+  id: WORKFLOW_TYPE, placement: 'main-area', idPrefix: WORKFLOW_PREFIX, component: WORKFLOW_COMPONENT, tabComponent: WORKFLOW_TAB,
+  optionsOf: p => ({ id: p.id, component: WORKFLOW_COMPONENT, tabComponent: WORKFLOW_TAB, title: p.title ?? 'Workflow', params: p.params ?? {} }),
+}
+
 export const manifest: ExtensionManifest = {
   id: EXT_ID,
   version: '0.1.0',
@@ -28,5 +43,5 @@ export const manifest: ExtensionManifest = {
   // The daemon enters with daemon.ts, the screen with renderer.ts. Off unless the settings turn it on (not in the factory list).
   hosts: ['daemon', 'renderer'],
   requires: ['channels'],
-  contributes: { paneTypes: [ISSUE_LAYOUT] },
+  contributes: { paneTypes: [ISSUE_LAYOUT, WORKFLOW_LAYOUT] },
 }

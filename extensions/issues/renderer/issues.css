@@ -270,3 +270,20 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-wf-in { width: 100%; box-sizing: border-box; min-height: 120px; resize: vertical; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; line-height: 1.5; }
 .is-wf-in:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .is-wf-note { margin: 0; font-size: 12px; color: var(--fg-dim); }
+.is-pane .is-wf-model { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.is-pane .is-wf-model:hover { text-decoration-style: solid; }
+/* The shared workflows' tabs: the header is the issue's; the body is the rules (or the list), the editor and the gone notice. */
+.sw-line { margin: 0; color: var(--fg-dim); font-size: 13px; }
+.sw-body { display: grid; gap: 8px; padding: 10px 14px; min-width: 0; }
+.sw-rules { margin: 0; padding-left: 22px; display: grid; gap: 5px; }
+.sw-dim { margin: 0; font-size: 12px; color: var(--fg-dim); }
+.sw-gone { margin: 0; font-weight: 600; }
+.sw-ed { display: grid; gap: 6px; min-width: 0; }
+.sw-in { width: 100%; box-sizing: border-box; min-height: 160px; resize: vertical; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; line-height: 1.5; }
+.sw-in:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.sw-ed-note { margin: 0; font-size: 12px; color: var(--fg-dim); }
+.is-pane .sw-li { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: none; text-align: left; cursor: pointer; }
+.is-pane .sw-li:hover { background: var(--bg-hover); }
+.sw-li-n { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw-li-l { grid-column: 1; color: var(--fg-dim); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw-li-c { grid-column: 2; grid-row: 1; color: var(--fg-dim); font-size: 11px; white-space: nowrap; }

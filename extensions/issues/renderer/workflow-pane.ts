@@ -1,0 +1,495 @@
+// The tabs of the SHARED workflows (the issues extension serves `tether://workflow/<id>`): one workflow's tab (its name, the line, the
+// rules; Editar, Aplicar numa issue, Discutir, Copiar link, Apagar in the header's ⋯) and the list of all of them (opened by "Ver todos").
+// A tab reads its workflow only when it is in sight: out of sight it marks itself old and pays when it comes back. No timer, no request
+// at rest: a write of this window (the client's `onWorkflowsChanged`) is the only sign it hears. The rows of the ⋯ are swf-rules.ts's.
+import type { GroupPanelPartInitParameters } from 'dockview-core'
+import type { ContextMenuEntry, PickSpec } from '../../../app/renderer/ext-api.ts'
+import type { DialogSpec } from '../../../app/shared/dialog.ts'
+import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import type { ActMenuRow, ActsChannels } from './acts.ts'
+import { discussIn } from './channel-rules.ts'
+import type { IssuesClient } from './client.ts'
+import type { IssueBar } from './issue-pane.ts'
+import {
+  APPLY_EMPTY, EMPTY_LIST, GONE_NEXT, GONE_TEXT, issueChoice, LIST_TITLE, listRow, listRows, NEW_TEXT, readEdit, REMOVE_GO, removeDialog, rulesWord, sharedText, SWF_ROW,
+  swfRows, tabTitle, workflowQuote, type SharedView, type SwfRowSpec, type SwfState,
+} from './swf-rules.ts'
+import { applyShared } from './workflow-acts.ts'
+
+/** What the tabs ask of the app. */
+export interface WorkflowHost {
+  client: Pick<IssuesClient, 'workflowRead' | 'workflowList' | 'workflowSaveText' | 'workflowRemove' | 'workflowApply' | 'list' | 'readOnce' | 'onWorkflowsChanged'>
+  /** The header's ⋯: the app's action bar, whose menu is the tab's own rows then the tab menu's. */
+  bar(o: { label: string; entries(): ActMenuRow[]; tabRows?(): readonly ContextMenuEntry[]; openMenu(x: number, y: number, opener: HTMLElement, rows?: readonly ActMenuRow[]): void }): IssueBar
+  menu(x: number, y: number, rows: readonly ActMenuRow[], opener?: HTMLElement): void
+  tabRows?(paneId: string): ContextMenuEntry[]
+  pick<T>(spec: PickSpec<T>): Promise<T | undefined>
+  /** The app's dialog: the id of the choice the person made, undefined when she left. */
+  ask(spec: DialogSpec): Promise<string | undefined>
+  channels: Pick<ActsChannels, 'list' | 'peek'>
+  say(text: string): void
+  copyLink(id: string): void
+  open(id: string): void
+  openAll(): void
+  /** The tab's saved params changed (never here), or its title: told to the core. */
+  learned?(id: string, name: string): void
+}
+
+const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
+  const e = document.createElement(tag)
+  e.className = className
+  if (text !== undefined) e.textContent = text
+  return e
+}
+
+const rowOf = (s: SwfRowSpec, run: () => void): ActMenuRow => ({ id: s.id, icon: s.icon, label: s.label, run, ...(s.danger ? { danger: true } : {}), ...(s.disabled ? { disabled: true } : {}) })
+
+/** What the tests read of a tab. */
+export interface WorkflowSnapshot { id: string | undefined; state: SwfState; name: string; rules: string[]; editing: boolean; visible: boolean; stale: boolean; reads: number; note: string }
+
+/** The part of a tab that is the same in both: the element, the header (title and ⋯), the line, the visibility and the sign of this window's writes. */
+abstract class Frame {
+  readonly element = make('div', 'is-pane sw-pane')
+  protected readonly head = make('header', 'is-head')
+  protected readonly title = make('h1', 'is-t')
+  protected readonly line = make('p', 'sw-line')
+  protected readonly note = make('p', 'is-anote')
+  protected readonly body = make('div', 'sw-body')
+  protected bar: IssueBar | undefined
+  /** The rows of the ⋯ now: the tab menu on a tab whose content is alive lists the same ones. */
+  menuRows(): ActMenuRow[] { return this.rows() }
+  protected visible = true
+  protected stale = true
+  protected disposed = false
+  protected reads = 0
+  protected busy = false
+  private readonly subs: IDisposable[] = []
+  protected readonly host: WorkflowHost
+
+  protected constructor(host: WorkflowHost) {
+    this.host = host
+    this.element.tabIndex = -1
+    const row = make('div', 'is-title')
+    row.append(this.title)
+    this.note.hidden = true
+    this.note.setAttribute('role', 'status')
+    this.head.append(row, this.line, this.note)
+    this.element.append(this.head, this.body)
+    this.titleRow = row
+  }
+
+  private readonly titleRow: HTMLElement
+
+  /** The rows of the ⋯, for the bar and for the tab menu. */
+  protected abstract rows(): ActMenuRow[]
+  /** Reads and draws; called only while the tab is in sight. */
+  protected abstract load(): Promise<void>
+
+  protected start(p: GroupPanelPartInitParameters, label: string): void {
+    const paneId = p.api.id
+    this.visible = p.api.isVisible !== false
+    this.bar = this.host.bar({
+      label, entries: () => this.rows(), tabRows: () => this.host.tabRows?.(paneId) ?? [],
+      openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? this.rows(), opener) },
+    })
+    this.titleRow.append(this.bar.element)
+    const vis = p.api.onDidVisibilityChange?.((e) => { this.setVisible(e.isVisible) })
+    if (vis) this.subs.push(vis)
+    this.subs.push(this.host.client.onWorkflowsChanged(() => { this.changed() }))
+    if (this.visible) void this.load(); else this.stale = true
+  }
+
+  /** A write of this window: a tab in sight reads again, one out of sight pays when it comes back. */
+  protected changed(): void {
+    if (this.disposed) return
+    this.stale = true
+    if (this.visible && !this.holdsEdit()) void this.load()
+  }
+
+  protected holdsEdit(): boolean { return false }
+
+  private setVisible(v: boolean): void {
+    this.visible = v
+    if (v && this.stale && !this.disposed) void this.load()
+  }
+
+  protected say(text: string | undefined): void {
+    this.note.hidden = text === undefined || text === ''
+    this.note.textContent = text ?? ''
+  }
+
+  protected barChanged(): void { this.bar?.changed?.() }
+
+  focus(): void { this.element.focus({ preventScroll: true }) }
+
+  /** A half-written text is not lost by someone else closing the tab. */
+  hasDraft(): boolean { return false }
+
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    for (const s of this.subs) s.dispose()
+    this.bar?.dispose()
+    this.element.remove()
+  }
+}
+
+/** An editor over the text form: a textarea, Salvar and Cancelar, and the line that says what is wrong. */
+class TextEdit {
+  readonly box = make('div', 'sw-ed')
+  readonly input = make('textarea', 'sw-in')
+  readonly note = make('p', 'sw-ed-note', HELP)
+  readonly save = make('button', 'is-ac', 'Salvar')
+  readonly cancel = make('button', 'is-ac', 'Cancelar')
+  readonly base: string
+  busy = false
+
+  constructor(text: string) {
+    this.base = text
+    this.input.value = text
+    this.input.rows = Math.max(8, text.split('\n').length + 2)
+    this.input.spellcheck = false
+    this.input.setAttribute('aria-label', 'Texto do workflow')
+    this.save.type = 'button'
+    this.save.dataset.sw = 'save'
+    this.cancel.type = 'button'
+    this.cancel.dataset.sw = 'cancel'
+    const buttons = make('div', 'is-fb')
+    buttons.append(this.save, this.cancel)
+    this.box.append(this.input, buttons, this.note)
+  }
+
+  get dirty(): boolean { return this.input.value !== this.base }
+  say(text: string): void { this.note.textContent = text }
+}
+
+const HELP = 'O título é o nome, a linha embaixo diz para que serve, e cada item da lista é uma regra. Mudar aqui não mexe nas issues que já usam.'
+
+// ---- one workflow ------------------------------------------------------------------------------
+
+export class WorkflowPane extends Frame {
+  readonly workflowId: string
+  private state: SwfState = 'loading'
+  private w: SharedView | undefined
+  private edit: TextEdit | undefined
+  private drawn = ''
+  private run = 0
+
+  constructor(host: WorkflowHost, id: string) {
+    super(host)
+    this.workflowId = id
+    this.element.dataset.workflow = id
+    this.title.textContent = tabTitle(undefined)
+    this.element.addEventListener('click', this.click)
+  }
+
+  init(p: GroupPanelPartInitParameters): void { this.start(p, 'Ações do workflow'); this.paint() }
+
+  override hasDraft(): boolean { return this.edit?.dirty ?? false }
+  protected override holdsEdit(): boolean { return this.edit !== undefined }
+
+  snapshot(): WorkflowSnapshot {
+    return { id: this.workflowId, state: this.state, name: this.w?.name ?? '', rules: [...this.w?.rules ?? []], editing: this.edit !== undefined, visible: this.visible, stale: this.stale, reads: this.reads, note: this.note.textContent ?? '' }
+  }
+
+  protected rows(): ActMenuRow[] {
+    return swfRows(this.state, this.edit !== undefined, this.busy).map((s) => rowOf(s, () => { this.act(s.id) }))
+  }
+
+  private act(id: string): void {
+    if (id === SWF_ROW.edit) this.startEdit()
+    else if (id === SWF_ROW.apply) void this.apply()
+    else if (id === SWF_ROW.discuss) void this.discuss()
+    else if (id === SWF_ROW.copy) this.host.copyLink(this.workflowId)
+    else if (id === SWF_ROW.remove) void this.remove()
+  }
+
+  protected async load(): Promise<void> {
+    if (this.disposed) return
+    const run = ++this.run
+    this.stale = false
+    this.reads++
+    try {
+      const done = await this.host.client.workflowRead(this.workflowId)
+      if (this.disposed || run !== this.run) return
+      const w = done.data?.workflow
+      if (w === undefined) throw new Error(`O tetherd não devolveu o workflow ${this.workflowId}; abra a guia de novo, ou veja a lista dos que existem.`)
+      this.w = { id: w.id, name: w.name, line: w.line ?? '', rules: w.rules }
+      this.state = 'ready'
+      this.say(undefined)
+      this.host.learned?.(w.id, w.name)
+    } catch (e) {
+      if (this.disposed || run !== this.run) return
+      const code = (e as { code?: unknown } | null)?.code
+      if (code === 'no-workflow') { this.state = 'gone'; this.w = undefined; this.say(undefined) } else {
+        // Offline or refused: what was on screen stays, and the next sight of the tab reads again.
+        this.state = this.w ? 'ready' : 'failed'
+        this.stale = true
+        this.say(e instanceof Error ? e.message : String(e))
+      }
+    }
+    this.paint()
+    this.barChanged()
+  }
+
+  // ---- drawing -----------------------------------------------------------------------------
+
+  /** Redone only when what it says changed. */
+  private paint(): void {
+    if (this.disposed) return
+    const w = this.w
+    const sig = `${this.state}|${this.edit !== undefined}|${w ? `${w.name}|${w.line}|${w.rules.join('\n')}` : ''}`
+    if (sig === this.drawn) return
+    this.drawn = sig
+    this.title.textContent = tabTitle(w?.name)
+    this.line.textContent = w?.line ?? ''
+    this.line.hidden = !w || w.line === ''
+    if (this.state === 'gone') { this.paintGone(); return }
+    if (this.state === 'loading' || (this.state === 'failed' && !w)) { this.body.replaceChildren(make('p', 'sw-dim', this.state === 'loading' ? 'Lendo o workflow…' : 'Não consegui ler o workflow; veja a linha acima e tente de novo pelo ⋯.')); return }
+    if (this.edit) { this.body.replaceChildren(this.edit.box); return }
+    const list = make('ol', 'sw-rules')
+    for (const r of w?.rules ?? []) list.append(make('li', 'sw-rule', r))
+    this.body.replaceChildren(list, make('p', 'sw-dim', w ? rulesWord(w.rules.length) : ''))
+  }
+
+  private paintGone(): void {
+    const open = make('button', 'is-ac', 'Ver todos os workflows')
+    open.type = 'button'
+    open.dataset.sw = 'all'
+    this.body.replaceChildren(make('p', 'sw-gone', GONE_TEXT), make('p', 'sw-dim', GONE_NEXT), open)
+  }
+
+  // ---- gestures ----------------------------------------------------------------------------
+
+  private readonly click = (e: Event): void => {
+    const kind = (e.target as HTMLElement).closest<HTMLElement>('[data-sw]')?.dataset.sw
+    if (kind === 'save') void this.submit()
+    else if (kind === 'cancel') this.closeEdit()
+    else if (kind === 'all') this.host.openAll()
+  }
+
+  private startEdit(): void {
+    const w = this.w
+    if (!w || this.edit) { this.edit?.input.focus(); return }
+    this.edit = new TextEdit(sharedText(w))
+    this.drawn = ''
+    this.paint()
+    this.barChanged()
+    this.edit.input.focus()
+  }
+
+  private closeEdit(): void {
+    this.edit = undefined
+    this.drawn = ''
+    this.paint()
+    this.barChanged()
+    if (this.stale && this.visible) void this.load()
+  }
+
+  /** Saves the text: the name taken, the missing name and the missing rules are said in the editor's own line (cause and next step), and nothing is written. */
+  private async submit(): Promise<void> {
+    const e = this.edit
+    if (!e || e.busy) return
+    const read = readEdit(e.input.value)
+    if (!read.ok) { e.say(read.say); return }
+    e.busy = true
+    e.save.disabled = true
+    try {
+      await this.host.client.workflowSaveText(e.input.value, this.workflowId)
+      if (this.edit === e) this.closeEdit()
+    } catch (err) {
+      e.say(err instanceof Error ? err.message : String(err))
+    } finally {
+      e.busy = false
+      e.save.disabled = false
+    }
+  }
+
+  private fail(e: unknown): void { if (!this.disposed) this.say(e instanceof Error ? e.message : String(e)) }
+
+  /** Picks an open issue and puts the rules in it; an issue that has rules gets the Trocar / Juntar question the issue's own screen asks. */
+  private async apply(): Promise<void> {
+    const w = this.w
+    if (!w || this.busy) return
+    this.say(undefined)
+    let page
+    try { page = await this.host.client.list({ limit: 50 }) } catch (e) { this.fail(e); return }
+    const issue = await this.host.pick<string>({
+      title: `Aplicar “${w.name}” em qual issue?`, placeholder: 'Escolha uma issue', emptyText: APPLY_EMPTY,
+      items: page.issues.map((s) => ({ ...issueChoice(s), icon: 'flag' })),
+    })
+    if (issue === undefined || this.disposed) return
+    this.busy = true
+    this.barChanged()
+    try {
+      const have = ((await this.host.client.readOnce(issue)).workflow ?? []).map((r) => r.text)
+      const title = page.issues.find((s) => s.id === issue)?.title ?? issue
+      const result = await applyShared({ client: this.host.client, pick: (spec) => this.host.pick(spec), say: (t) => { this.host.say(t) }, disposed: () => this.disposed }, issue, have, w)
+      if (result === 'done') this.host.say(`Workflow “${w.name}” aplicado em “${title}”.`)
+    } catch (e) {
+      this.fail(e)
+    } finally {
+      this.busy = false
+      this.barChanged()
+    }
+  }
+
+  /** The same gesture the items have: takes the workflow, quoted, to a channel (its tab, else the quick view). */
+  private async discuss(): Promise<void> {
+    const w = this.w
+    if (!w) return
+    const channels = this.host.channels.list().filter((c) => !c.closed)
+    const channel = await this.host.pick<string>({
+      title: 'Discutir com quem?', placeholder: 'Escolha um canal', emptyText: 'Nenhum canal aberto. Abra um canal e use Discutir de novo.',
+      items: channels.map((c) => ({ value: c.id, label: `#${c.name}`, icon: 'chats-circle' })),
+    })
+    if (channel === undefined || this.disposed) return
+    if (!discussIn(this.host.channels, channel, workflowQuote(w))) {
+      const room = channels.find((c) => c.id === channel)
+      this.host.say(`Não consegui abrir o canal ${room ? `#${room.name}` : channel}: ele pode estar fechado ou sem ninguém que ouça. Reabra o canal, ou escolha outro.`)
+    }
+  }
+
+  /** Asks first; the file goes to .removed and the issues that copied it keep their rules. */
+  private async remove(): Promise<void> {
+    const w = this.w
+    if (!w || this.busy) return
+    const choice = await this.host.ask(removeDialog(w.name))
+    if (choice !== REMOVE_GO || this.disposed) return
+    this.busy = true
+    this.barChanged()
+    try {
+      await this.host.client.workflowRemove(w.id)
+      this.host.say(`Workflow “${w.name}” apagado.`)
+    } catch (e) {
+      this.fail(e)
+    } finally {
+      this.busy = false
+      this.barChanged()
+    }
+  }
+
+  override dispose(): void {
+    if (this.disposed) return
+    this.element.removeEventListener('click', this.click)
+    super.dispose()
+  }
+}
+
+// ---- the list ----------------------------------------------------------------------------------
+
+export class WorkflowListPane extends Frame {
+  private items: readonly { id: string; name: string; line: string; rules: number }[] | undefined
+  private failed: string | undefined
+  private edit: TextEdit | undefined
+  private drawn = ''
+
+  constructor(host: WorkflowHost) {
+    super(host)
+    this.element.dataset.workflow = 'all'
+    this.title.textContent = LIST_TITLE
+    this.line.hidden = true
+    this.element.addEventListener('click', this.click)
+  }
+
+  init(p: GroupPanelPartInitParameters): void { this.start(p, 'Ações dos workflows'); this.paint() }
+
+  override hasDraft(): boolean { return this.edit?.dirty ?? false }
+  protected override holdsEdit(): boolean { return this.edit !== undefined }
+
+  /** The names in the list, in order (for the tests). */
+  get names(): string[] { return (this.items ?? []).map((w) => w.name) }
+  get editing(): boolean { return this.edit !== undefined }
+  get readings(): number { return this.reads }
+
+  protected rows(): ActMenuRow[] {
+    return listRows(this.edit !== undefined).map((s) => rowOf(s, () => { this.startEdit() }))
+  }
+
+  protected async load(): Promise<void> {
+    if (this.disposed) return
+    this.stale = false
+    this.reads++
+    try {
+      this.items = await this.host.client.workflowList()
+      this.failed = undefined
+    } catch (e) {
+      if (this.disposed) return
+      this.stale = true
+      this.failed = e instanceof Error ? e.message : String(e)
+    }
+    this.paint()
+  }
+
+  private paint(): void {
+    if (this.disposed) return
+    const sig = `${this.edit !== undefined}|${this.failed ?? ''}|${(this.items ?? []).map((w) => `${w.id}|${w.name}|${w.line}|${w.rules}`).join('\n')}|${this.items === undefined}`
+    if (sig === this.drawn) return
+    this.drawn = sig
+    this.say(this.failed)
+    if (this.edit) { this.body.replaceChildren(this.edit.box); return }
+    if (this.items === undefined) { this.body.replaceChildren(make('p', 'sw-dim', this.failed ? 'Não consegui ler os workflows; tente de novo quando a conexão voltar.' : 'Lendo os workflows…')); return }
+    if (this.items.length === 0) { this.body.replaceChildren(make('p', 'sw-dim', EMPTY_LIST)); return }
+    this.body.replaceChildren(...this.items.map((w) => {
+      const r = listRow(w)
+      const b = make('button', 'sw-li')
+      b.type = 'button'
+      b.dataset.open = r.id
+      b.append(make('span', 'sw-li-n', r.name), make('span', 'sw-li-l', r.line), make('span', 'sw-li-c', r.count))
+      return b
+    }))
+  }
+
+  private readonly click = (e: Event): void => {
+    const t = e.target as HTMLElement
+    const open = t.closest<HTMLElement>('[data-open]')?.dataset.open
+    if (open !== undefined) { this.host.open(open); return }
+    const kind = t.closest<HTMLElement>('[data-sw]')?.dataset.sw
+    if (kind === 'save') void this.submit()
+    else if (kind === 'cancel') this.closeEdit()
+  }
+
+  private startEdit(): void {
+    if (this.edit) { this.edit.input.focus(); return }
+    this.edit = new TextEdit(NEW_TEXT)
+    this.drawn = ''
+    this.paint()
+    this.barChanged()
+    this.edit.input.focus()
+  }
+
+  private closeEdit(): void {
+    this.edit = undefined
+    this.drawn = ''
+    this.paint()
+    this.barChanged()
+    if (this.stale && this.visible) void this.load()
+  }
+
+  /** Creates the workflow from the text and opens its tab; a name taken or a missing name or rule is said in the editor's line. */
+  private async submit(): Promise<void> {
+    const e = this.edit
+    if (!e || e.busy) return
+    const read = readEdit(e.input.value)
+    if (!read.ok) { e.say(read.say); return }
+    e.busy = true
+    e.save.disabled = true
+    try {
+      const done = await this.host.client.workflowSaveText(e.input.value)
+      if (this.edit === e) this.closeEdit()
+      const id = done.data?.workflow?.id
+      if (id !== undefined) this.host.open(id)
+    } catch (err) {
+      e.say(err instanceof Error ? err.message : String(err))
+    } finally {
+      e.busy = false
+      e.save.disabled = false
+    }
+  }
+
+  override dispose(): void {
+    if (this.disposed) return
+    this.element.removeEventListener('click', this.click)
+    super.dispose()
+  }
+}
