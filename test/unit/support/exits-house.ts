@@ -47,6 +47,8 @@ export async function loadHouse(): Promise<void> { lib = await loadView<Lib>('te
 export interface Guide { id: string; frame: string; field: string; loaded(content: FakeElement): boolean }
 const CHANNEL = 'c_1'
 const SPEECH = 'Posso subir?'
+/** extensions/channels/renderer/draft-store.ts */
+const CHANNEL_DRAFT_KEY = 'tether.channels.draft.'
 export const EFFORT_GUIDE: Guide = {
   id: `effort:${EFFORT}`, frame: 'f1', field: '.ef-ac-input',
   loaded: e => e.querySelector('.ef-ep-title')?.value === 'Obra',
@@ -98,7 +100,11 @@ export class House {
     }
     const keep = (how: string) => (...args: unknown[]): null => { this.sent.push([how, ...args]); return null }
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value: { getItem: () => null, setItem: keep('setItem'), removeItem: keep('removeItem') } })
+    // The menus' state (app/renderer/menu-state.ts) of a main that never answers: the bars keep their defaults.
+    Object.assign(globalThis.window, { tether: { onUi: () => () => {}, getUi: () => new Promise(() => {}) } })
     page.body.replaceChildren()
+    const doc = page as unknown as { querySelector?: (s: string) => unknown }
+    doc.querySelector ??= (selector: string) => page.body.querySelector(selector)
     page.activeElement = null
     this.handles = [
       ...lib.activateChannels(this.ui('channels', (name, args) => this.channels(name, args))),
@@ -178,7 +184,8 @@ export class House {
   /** Everywhere outside an instance where the text was put. */
   leaks(text: string): string[] {
     const places: Record<string, unknown> = {
-      sent: this.sent, efforts: this.efforts.asked.map(a => a.args), params: this.params, written: this.written, questions: this.questions,
+      // A channel keeps its box's draft in this window's storage, so it survives a restart (2df351e8): its own key, not a leak.
+      sent: this.sent.filter(s => !(Array.isArray(s) && s[0] === 'setItem' && String(s[1]).startsWith(CHANNEL_DRAFT_KEY))), efforts: this.efforts.asked.map(a => a.args), params: this.params, written: this.written, questions: this.questions,
       layout: this.desk.panels.map(p => this.optionsOf(p)), views: [...this.desk.frames.values()].map(f => f.dock.toJSON()),
     }
     return Object.keys(places).filter(k => JSON.stringify(places[k], (_k, v: unknown) => (v instanceof Error ? `${v.message} ${v.stack}` : v)).includes(text))
@@ -260,10 +267,11 @@ export class House {
   private ui(extension: string, answer: (name: string, args: Record<string, unknown>) => Promise<unknown>): object {
     const none = { dispose() {} }
     const on = (): Disposable => none
-    return {
+    return permissive({
       daemon: {
         request: (name: string, args: Record<string, unknown> = {}) => { this.sent.push([extension, name, structuredClone(args)]); return answer(name, args) },
         onEvent: on,
+        retrier: () => ({ failed: () => false, succeeded() {}, dispose() {} }),
       },
       ipc: () => ({ invoke: async (...args: unknown[]) => { this.sent.push([extension, 'ipc', ...args]); this.unexpected.push(`${extension} ipc`); return undefined } }),
       panes: {
@@ -280,8 +288,29 @@ export class House {
       settings: { get: () => undefined },
       keybindings: { table: () => ({ bindingsOf: () => [], hint: () => '' }) },
       test: { expose() {} },
-    }
+    })
   }
+}
+
+/**
+ * The parts of the app an extension only registers with while it starts (a source of the chooser, a status, a menu): what
+ * is not spelled out above answers with something that takes any call and gives back a disposable. Never a thenable.
+ */
+function permissive<T extends object>(known: T): T {
+  const stub = (): unknown => new Proxy(function () {}, {
+    get: (_t, key) => (key === 'then' ? undefined : key === Symbol.toPrimitive ? () => '' : stub()),
+    apply: () => stub(),
+  })
+  const wrap = (o: object): object => new Proxy(o, {
+    get: (t, key) => {
+      if (key in t) {
+        const v = (t as Record<string | symbol, unknown>)[key]
+        return v && typeof v === 'object' && !Array.isArray(v) ? wrap(v) : v
+      }
+      return key === 'then' ? undefined : stub()
+    },
+  })
+  return wrap(known) as T
 }
 
 // ---------- ASSEMBLY ----------

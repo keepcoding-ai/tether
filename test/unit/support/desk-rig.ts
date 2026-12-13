@@ -30,7 +30,7 @@ export interface Panel {
 export interface Shell { readonly content: object; init(p: unknown): void; dispose(): void }
 interface SavedView { id: string; title?: string | undefined; contentComponent?: string | undefined; tabComponent?: string | undefined; params: Record<string, unknown> }
 export interface View { panels: Record<string, SavedView>; group: string }
-export interface Frame { id: string; dock: Dock; element: { classList: { toggle(): void } } }
+export interface Frame { id: string; dock: Dock; element: { classList: { toggle(): void } }; dockEl: { classList: { toggle(): void } } }
 export interface Desk {
   frames: Map<string, Frame>
   readonly panels: Panel[]
@@ -139,6 +139,9 @@ export class Dock {
   onUnhandledDragOver(): void {}
   onDidDrop(): void {}
   onDidMovePanel(): void {}
+  onDidAddGroup(): void {}
+  onDidRemoveGroup(): void {}
+  onDidMaximizedGroupChange(): void {}
 }
 
 /** A real Desk (`proto`: the bundle's `Desk.prototype`) without its constructor, with these frames and panes. */
@@ -147,13 +150,15 @@ export function makeDesk(proto: object, host: DockHost, name: string, frames: Re
   const desk = Object.create(proto) as Desk
   const newFrame = (id: string): Frame => {
     host.log(`new frame ${name}/${id}`)
-    const f: Frame = { id, dock: new Dock(`${name}/${id}`, host), element: { classList: { toggle() {} } } }
+    const f: Frame = { id, dock: new Dock(`${name}/${id}`, host), element: { classList: { toggle() {} } }, dockEl: { classList: { toggle() {} } } }
     desk.wireFrame(f)
     return f
   }
   Object.assign(desk, {
     frames: map,
     pendingViews: {},
+    boards: { structureChanged() {}, syncMaximized() {} },
+    groupViews: { structureChanged() {} },
     host: { onPanelsChange: () => { host.log('panels changed') }, onLayoutChange() {} },
     grid: {
       get panels() { return [...map.values()] },

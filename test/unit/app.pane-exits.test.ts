@@ -52,8 +52,9 @@ before(async () => {
 
 beforeEach(() => {
   log = []
+  built = new Map()
   errors = mock.method(console, 'error', () => {})
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: { createElement: () => ({ className: '', dataset: {}, append() {} }) } })
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { createElement: () => ({ className: '', dataset: {}, append() {} }), body: { classList: { toggle() {} } }, querySelector: () => null } })
 })
 afterEach(() => {
   errors.mock.restore()
@@ -69,7 +70,8 @@ class Content implements PaneWork {
   element = {}
   text = ''
   saves?: () => Promise<boolean>
-  constructor(readonly id: string) {}
+  readonly id: string
+  constructor(id: string) { this.id = id }
   init(): void { log.push(`init ${this.id}`) }
   dispose(): void { log.push(`dispose ${this.id}`) }
   pending(): PendingItem[] {
@@ -84,7 +86,7 @@ class Content implements PaneWork {
 }
 
 /** Every content ever built for a pane id, newest last. */
-let built: Map<string, Content[]>
+let built = new Map<string, Content[]>()
 
 /** A desk of made-up contents: `frames` names the panes of each of its frames. */
 function deskOf(name: string, frames: Record<string, string[]>): Desk {
@@ -106,7 +108,6 @@ const slotOf = (slotId: string, status: SlotState['status'] = 'running'): SlotSt
 
 /** The host main.ts gives, over these places (`places` names them by move scope). */
 function rig(places: Record<string, Desk>, opts: { slots?: SlotState[] } = {}) {
-  built ??= new Map()
   const all = Object.values(places)
   const slots = new Map((opts.slots ?? []).map(s => [s.slotId, s]))
   const confirmations: Record<string, string> = {}
@@ -302,7 +303,7 @@ describe('closing', () => {
     const result = await r.exits.close('b')
     assert.equal(result.stop?.reason, 'unsaved')
     assert.ok(d.getPanel('b'))
-    assert.equal(r.specs.some(s => s.situation === lib.leaveSituation({ kind: 'close', title: '', message: '', guides: [], cancel: '', confirm: '' }).situation), false)
+    assert.equal((r.specs as DialogSpec[]).some(s => s.situation === lib.leaveSituation({ kind: 'close', title: '', message: '', guides: [], cancel: '', confirm: '' }).situation), false)
   })
 })
 
