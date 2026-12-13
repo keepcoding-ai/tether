@@ -164,8 +164,8 @@ describe('tetherd with an unregistered agent', () => {
 })
 
 describe('daemon extension host', () => {
-  test('the committed index holds the built-in agents, claude then soul (slice 4), hands, codex, codewhale and hermes, then skills, web-bridge (F7 C2), browser and computer, then for-agents and its conductors (terminal, claude, soul, codex), then channels, then efforts, then issues, then boards, then sync, then remote, then regency, then pause, context and tether-dev', () => {
-    assert.deepEqual(daemonIndex.map((e) => e.manifest.id), ['claude', 'soul', 'hands', 'codex', 'codewhale', 'hermes', 'skills', 'web-bridge', 'browser', 'computer', 'for-agents', 'conductor-terminal', 'conductor-claude', 'conductor-soul', 'conductor-hands', 'conductor-codex', 'channels', 'efforts', 'issues', 'boards', 'sync', 'remote', 'regency', 'pause', 'context', 'tether-dev'])
+  test('the committed index holds the built-in agents, claude then soul (slice 4), hands, codex, codewhale and hermes, then skills, web-bridge (F7 C2), browser and computer, then for-agents and its conductors (terminal, claude, soul, codex), then channels, then efforts, then issues, then boards, then sync, then remote, then regency, then pause, context and tether-dev, then processes (the home for its recipes) and openclaw (its doctor)', () => {
+    assert.deepEqual(daemonIndex.map((e) => e.manifest.id), ['claude', 'soul', 'hands', 'codex', 'codewhale', 'hermes', 'skills', 'web-bridge', 'browser', 'computer', 'for-agents', 'conductor-terminal', 'conductor-claude', 'conductor-soul', 'conductor-hands', 'conductor-codex', 'channels', 'efforts', 'issues', 'boards', 'sync', 'remote', 'regency', 'pause', 'context', 'tether-dev', 'processes', 'openclaw'])
   })
 
   test('an extension registers an agent, a launch middleware and a slot listener; dispose undoes them', async () => {
