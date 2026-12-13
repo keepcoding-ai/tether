@@ -10,4 +10,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'hands',
   description: 'Painéis do hands, o cliente dos agentes, que retomam a própria sessão.',
   hosts: ['renderer', 'daemon'],
+  // Its agents reach the remote app as conversations ("Direto").
+  contributes: { remote: [{ id: 'hands', use: 'direct', title: 'hands' }] },
 }

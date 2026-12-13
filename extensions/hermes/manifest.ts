@@ -9,4 +9,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Hermes',
   description: 'Painéis do Hermes Agent, o agente de terminal da Nous Research.',
   hosts: ['renderer', 'daemon'],
+  // Its agents reach the remote app as conversations ("Direto").
+  contributes: { remote: [{ id: 'hermes', use: 'direct', title: 'Hermes' }] },
 }

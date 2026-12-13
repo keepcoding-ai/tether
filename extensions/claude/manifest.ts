@@ -9,4 +9,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Claude',
   description: 'Painéis de Claude Code que retomam a própria sessão.',
   hosts: ['renderer', 'daemon'],
+  // Its agents reach the remote app as conversations ("Direto").
+  contributes: { remote: [{ id: 'claude', use: 'direct', title: 'Claude' }] },
 }

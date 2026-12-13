@@ -9,4 +9,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'soul',
   description: 'Painéis do soul-cli que retomam a própria sessão.',
   hosts: ['renderer', 'daemon'],
+  // Its agents reach the remote app as conversations ("Direto").
+  contributes: { remote: [{ id: 'soul', use: 'direct', title: 'soul' }] },
 }

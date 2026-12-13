@@ -9,4 +9,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'Codex',
   description: 'Painéis do Codex CLI (OpenAI) que retomam a própria sessão.',
   hosts: ['renderer', 'daemon'],
+  // Its agents reach the remote app as conversations ("Direto").
+  contributes: { remote: [{ id: 'codex', use: 'direct', title: 'Codex' }] },
 }

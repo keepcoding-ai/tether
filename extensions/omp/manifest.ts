@@ -9,4 +9,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'oh-my-pi',
   description: 'Painéis do oh-my-pi (omp), o agente de terminal derivado do pi.',
   hosts: ['renderer', 'daemon'],
+  // Its agents reach the remote app as conversations ("Direto").
+  contributes: { remote: [{ id: 'omp', use: 'direct', title: 'oh-my-pi' }] },
 }

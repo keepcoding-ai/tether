@@ -10,4 +10,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'OpenClaude',
   description: 'Painéis do OpenClaude, o Claude Code de outros provedores, que retomam a própria sessão.',
   hosts: ['renderer', 'daemon'],
+  // Its agents reach the remote app as conversations ("Direto").
+  contributes: { remote: [{ id: 'openclaude', use: 'direct', title: 'OpenClaude' }] },
 }

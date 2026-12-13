@@ -10,4 +10,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'OpenCode',
   description: 'Painéis do OpenCode (v2), o agente de terminal de código aberto.',
   hosts: ['renderer', 'daemon'],
+  // Its agents reach the remote app as conversations ("Direto").
+  contributes: { remote: [{ id: 'opencode', use: 'direct', title: 'OpenCode' }] },
 }

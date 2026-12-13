@@ -9,4 +9,6 @@ export const manifest: ExtensionManifest = {
   displayName: 'CodeWhale',
   description: 'Painéis do CodeWhale, o agente de terminal da família DeepSeek.',
   hosts: ['renderer', 'daemon'],
+  // Its agents reach the remote app as conversations ("Direto").
+  contributes: { remote: [{ id: 'codewhale', use: 'direct', title: 'CodeWhale' }] },
 }
