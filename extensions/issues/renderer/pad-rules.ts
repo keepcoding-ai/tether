@@ -284,6 +284,28 @@ export function monthsOf(items: readonly Summary[], now: number): Month[] {
 /** The two most recent months start open; the others folded (a search opens them all). */
 export const monthOpen = (folds: Readonly<Record<string, boolean>>, key: string, index: number, searching: boolean): boolean => searching || (folds[key] ?? index < 2)
 
+// ---- the window of the list ----------------------------------------------------------------
+
+/** Where each row starts, from the heights of the rows (`n + 1` numbers: the last is the list's height). Rows have a fixed height each, so the window is arithmetic. */
+export function topsOf(heights: readonly number[]): number[] {
+  const tops = new Array<number>(heights.length + 1)
+  tops[0] = 0
+  for (let i = 0; i < heights.length; i++) tops[i + 1] = tops[i]! + heights[i]!
+  return tops
+}
+/** The row that covers `px` (clamped to the rows there are), by binary search. */
+export function rowAt(tops: readonly number[], px: number): number {
+  const n = tops.length - 1
+  if (n <= 0) return 0
+  let lo = 0, hi = n - 1
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >>> 1
+    if (tops[mid]! <= px) lo = mid
+    else hi = mid - 1
+  }
+  return lo
+}
+
 // ---- the strip and the bar ------------------------------------------------------------------
 
 export interface Strip { n: number; q: number; d: number; text: string }
@@ -291,9 +313,11 @@ export interface Strip { n: number; q: number; d: number; text: string }
 export function stripOf(items: Iterable<Summary>): Strip {
   let n = 0, q = 0, d = 0
   for (const s of items) { if (s.withYou > 0) n++; q += s.questions; d += s.delivered }
-  const text = n === 0 ? '' : `${n} ${n === 1 ? 'espera' : 'esperam'} você${q ? ` · ${plural(q, 'pergunta', 'perguntas')}` : ''}${d ? ` · ${plural(d, 'entrega', 'entregas')}` : ''}`
-  return { n, q, d, text }
+  return { n, q, d, text: stripWords(n, q, d) }
 }
+/** The strip's words from the counts (the pad keeps them per event, so it never scans the list for them). */
+export const stripWords = (n: number, q: number, d: number): string =>
+  n === 0 ? '' : `${n} ${n === 1 ? 'espera' : 'esperam'} você${q ? ` · ${plural(q, 'pergunta', 'perguntas')}` : ''}${d ? ` · ${plural(d, 'entrega', 'entregas')}` : ''}`
 /** The strip shows when someone waits and the first group does not already say it (the default view). */
 export const stripShows = (n: number, by: By, filtering: boolean, inner: boolean): boolean => n > 0 && !inner && !(by === 'moment' && !filtering)
 /** The bar's context: "3 esperam você" (nothing at zero). */

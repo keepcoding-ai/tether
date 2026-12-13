@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import {
   ago, askWords, asksOf, BYS, chipName, contextOf, cutOldest, DAY, groupsOf, highlight, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, nowOf, outcomeOf,
-  parseTerms, passes, sayOf, since, sortGroup, stateOf, stripOf, stripShows, suggest, valueOf, waitedFor, TOP, type Filter, type Names,
+  parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, suggest, valueOf, waitedFor, TOP, type Filter, type Names,
 } from '../../extensions/issues/renderer/pad-rules.ts'
 
 const NOW = Date.parse('2026-12-12T14:00:00Z')
@@ -180,6 +180,14 @@ test('the closed ones: the outcome, else "aprovada por"; by month, newest first;
   assert.deepEqual(m.map((x, i) => monthOpen({}, x.key, i, false)), [true, true, false, false])
   assert.equal(monthOpen({ '2026-12': false }, '2026-12', 0, false), false)
   assert.equal(monthOpen({}, '2025-12', 3, true), true, 'a search opens them all')
+})
+
+test('the window: tops are the running sum of the heights; the row at a pixel is found by search and clamped', () => {
+  const tops = topsOf([34, 64, 48, 30])
+  assert.deepEqual(tops, [0, 34, 98, 146, 176])
+  assert.deepEqual([0, 33, 34, 97, 98, 145, 146, 175, 176, 999, -5].map((px) => rowAt(tops, px)), [0, 0, 1, 1, 2, 2, 3, 3, 3, 3, 0])
+  assert.deepEqual(topsOf([]), [0])
+  assert.equal(rowAt([0], 10), 0)
 })
 
 test('the strip and the bar: how many wait, and when the strip shows', () => {
