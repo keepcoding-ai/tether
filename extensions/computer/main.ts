@@ -1,49 +1,53 @@
 // The computer use extension's Electron-main side: the frame on every screen while an agent holds the turn of the cursor
-// (frame.ts, frame-rules.ts) and the global shortcut that pauses every agent. Main hears the daemon through the renderer
-// (ipc.ts): the renderer sends each snapshot of the control, main sends back "pause" (the frame's "Parar", the shortcut) and
-// "refresh" (a batch that holds the turn for long). One timer for the whole app (FrameDriver), never one per agent. When the
-// window goes (closed to the tray) nobody relays the daemon any more: the frame goes with it.
-import { globalShortcut, type BrowserWindow } from 'electron'
+// (frame.ts, frame-rules.ts) and the global shortcut that pauses every agent. Main hears and asks the daemon on its own
+// connection (TetherMain.daemon, main-link.ts), never through the window: closed to the tray, the app still shows the frame and
+// the shortcut and the frame's "Parar" still pause, with a system notification since the person sees no window. One timer for
+// the whole app (FrameDriver), never one per agent.
+import { globalShortcut } from 'electron'
 import type { TetherMain } from '../../app/main/ext-api.ts'
 import type { IDisposable } from '../../app/shared/vscode-lifecycle.ts'
-import type { ComputerState } from './control.ts'
 import { FrameWindows } from './frame.ts'
 import { FrameDriver, pickShortcut, SHORTCUT_CANDIDATES, shortcutLabel } from './frame-rules.ts'
 import type { ComputerChannels } from './ipc.ts'
+import { ComputerLink } from './main-link.ts'
+import { EVENT_STATE } from './wire.ts'
 
 export { manifest } from './manifest.ts'
 
-const isState = (v: unknown): v is ComputerState => {
-  if (typeof v !== 'object' || v === null) return false
-  const s = v as Record<string, unknown>
-  if ((s.control !== 'agent' && s.control !== 'paused') || typeof s.now !== 'number') return false
-  if (s.turn === null) return true
-  const t = s.turn as Record<string, unknown> | undefined
-  return !!t && typeof t.slotId === 'string' && typeof t.name === 'string' && (t.until === null || typeof t.until === 'number')
-}
+// Defined by app/build.mjs: true only in a build made with TETHER_TEST_EXTENSIONS=1 (the E2E).
+declare const __TETHER_TEST_EXTENSIONS__: boolean | undefined
 
 export function activate(main: TetherMain): IDisposable[] {
   const ipc = main.ipc<ComputerChannels>()
   const log = (msg: string): void => main.log(msg)
-  const shortcut = pickShortcut(SHORTCUT_CANDIDATES, a => globalShortcut.register(a, () => ipc.send('pause')))
+  const pause = (): void => { void link.pause() }
+  const shortcut = pickShortcut(SHORTCUT_CANDIDATES, a => globalShortcut.register(a, pause))
   if (shortcut) log(`atalho global ${shortcut} pausa os agentes`)
   else log(`o sistema recusou os atalhos globais (${SHORTCUT_CANDIDATES.join(', ')}): pausar só pelo pad e pela moldura`)
-  const frames = new FrameWindows({ shortcut: () => (shortcut ? shortcutLabel(shortcut) : null), onStop: () => ipc.send('pause'), log })
+  const frames = new FrameWindows({ shortcut: () => (shortcut ? shortcutLabel(shortcut) : null), onStop: pause, log })
   const driver = new FrameDriver({
     now: Date.now,
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: h => clearTimeout(h as ReturnType<typeof setTimeout>),
     show: name => frames.show(name),
     hide: () => frames.hide(),
-    refresh: () => ipc.send('refresh'),
+    refresh: () => { void link.status() },
   })
-  const watched = new WeakSet<BrowserWindow>()
+  const link = new ComputerLink({
+    request: name => main.daemon.request(name),
+    apply: s => driver.update(s),
+    windowOpen: () => { const w = main.window.current(); return !!w && !w.isDestroyed() },
+    toast: (title, body) => main.toast(title, body),
+    log,
+  })
+  if (typeof __TETHER_TEST_EXTENSIONS__ !== 'undefined' && __TETHER_TEST_EXTENSIONS__) {
+    // Test builds only: the e2e presses the shortcut (main's pause) and reads what the frame shows.
+    ;(globalThis as { __computerControl?: unknown }).__computerControl = { pause: () => link.pause(), frame: () => driver.showing() }
+  }
   return [
-    ipc.on('state', s => {
-      const win = main.window.current()
-      if (win && !watched.has(win)) { watched.add(win); win.once('closed', () => driver.update(null)) }
-      driver.update(isState(s) ? s : null)
-    }),
+    main.daemon.onEvent(EVENT_STATE, s => link.event(s)),
+    main.daemon.onConnected(() => link.connected()),
+    main.daemon.onLost(() => link.lost()),
     ipc.handle('shortcut', () => shortcut),
     { dispose: () => { driver.dispose(); frames.dispose(); if (shortcut) globalShortcut.unregister(shortcut) } },
   ]

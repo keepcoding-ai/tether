@@ -9,6 +9,7 @@ import type { Brand } from '../shared/brand.ts'
 import type { Rect, Size, Visibility } from './surface-rules.ts'
 import type { MainAgents } from './agents.ts'
 import type { MainNotices } from './tray-notices.ts'
+import type { MainDaemon } from './ext-daemon.ts'
 import type { RemoteSurfaceBridge } from './surface-bridge.ts'
 import type { ExtObjects } from '../shared/api.ts'
 
@@ -16,6 +17,7 @@ export type { Brand } from '../shared/brand.ts'
 export type { RemoteSurfaceBridge } from './surface-bridge.ts'
 export type { ExtObjectChange, ExtObjects } from '../shared/api.ts'
 export type { Rect, Size, Visibility } from './surface-rules.ts'
+export type { MainDaemon } from './ext-daemon.ts'
 export type { AgentExit, AgentExitReason, AgentInfo, AgentRemoval, MainAgents } from './agents.ts'
 
 export type { IDisposable as Disposable } from '../shared/vscode-lifecycle.ts'
@@ -177,6 +179,13 @@ export interface TetherMain {
    * (extensions/browser/process-child.ts) that does not relay it yet: there it reads empty and refuses writes.
    */
   objects: ExtObjects
+  /**
+   * The extension's daemon half, over main's own connection to tetherd: it works while the app sits in the tray with no window
+   * (app/main/ext-daemon.ts). The Browser's child process has none (inert).
+   */
+  daemon: MainDaemon
+  /** A system notification through the app's one door (icon, the bell's mute, none in e2e windows); a click opens the window. */
+  toast(title: string, body: string): void
   /** The operating system's file shell. `trash` moves a file or folder to the system's trash (Electron's shell.trashItem); it rejects when it cannot. */
   shell: { trash(path: string): Promise<void> }
   /** A line in tether-app.log, prefixed with the extension's id. */

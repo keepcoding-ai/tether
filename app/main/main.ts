@@ -79,6 +79,7 @@ import { isSyncNowUrl, linkBringsWindow, TETHER_SCHEME, tetherUrlInArgv } from '
 import { wireSyncRunner } from './sync-runner.ts'
 import type { LinkAssociation } from '../shared/api.ts'
 import { NO_DAEMON } from '../shared/api.ts'
+import { MainExtDaemon } from './ext-daemon.ts'
 import { type Association, commandLineFor, describeCommand, readAssociatedCommand, removeAssociation, sameCommand } from './protocol-association.ts'
 
 const home = tetherHome()
@@ -318,11 +319,12 @@ function connectDaemon(): Promise<void> {
       // Agent door: the desk map and the extensions' object data reach the renderer as they come; main's own mirror of the
       // object data is the extension host's (TetherMain.objects).
       client.on('desks', map => win?.webContents.send('tether:event', { t: 'desks', map }))
-      client.on('ext-event', e => win?.webContents.send('tether:event', { t: 'ext-event', ...e }))
+      client.on('ext-event', e => { extDaemon.event(e); win?.webContents.send('tether:event', { t: 'ext-event', ...e }) })
       client.on('object', e => { extensionHost.objectEvent(e); win?.webContents.send('tether:event', { t: 'object', ...e }) })
       client.on('close', () => {
         if (daemon !== client) return
         daemon = undefined
+        extDaemon.lost()
         slotStates.clear()
         panelRouter.reset()
         osNotifyRules.clear()
@@ -344,6 +346,7 @@ function connectDaemon(): Promise<void> {
       recovering = false
       if (recoverTimer) { clearTimeout(recoverTimer); recoverTimer = undefined }
       sendConnection(connectionState())
+      extDaemon.connected()
       void syncSlots(client)
       void syncPause(client)
       void doorObjects.reload()
@@ -670,6 +673,8 @@ type Settings = { theme?: unknown; terminal?: unknown; confirmations?: unknown; 
 const surfaces = new SurfaceManager({ dist: __dirname, window: () => win, ipc: ipcMain, log: msg => appLog(msg) })
 new SurfaceBridge({ surfaces: owner => surfaces.forOwner(owner), window: () => win, ipc: ipcMain, log: msg => appLog(msg), remote: owner => surfaces.remoteFor(owner) })
 const doorObjects = new DoorObjects(body => request(body))
+/** The extensions' main sides ask their daemon halves over main's own connection: it holds with no window (tray). */
+const extDaemon = new MainExtDaemon(body => request(body))
 const extensionHost = new MainExtensionHost(mainExtensions, {
   catalog: [...manifests, ...testManifests],
   fromSource: runsFromSource(__dirname),
@@ -690,6 +695,8 @@ const extensionHost = new MainExtensionHost(mainExtensions, {
   agents: agentTracker,
   notices: trayNotices,
   objects: doorObjects,
+  daemon: extDaemon,
+  toast: (ext, title, body) => displayToast(`extension ${ext}`, title, body, () => { void openWindow() }),
 })
 
 // ---------- settings registry (the settings page's channels) ----------
