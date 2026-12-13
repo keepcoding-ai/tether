@@ -71,7 +71,7 @@ const PROVIDER_ENV = {
 }
 
 const planOf = (patch: Record<string, string | undefined>, extra: Partial<Parameters<typeof openclaudeAdapter.plan>[0]> = {}) =>
-  withEnv(patch, () => openclaudeAdapter.plan({ slot: slot('openclaude', project), home, extraArgs: [], profile: { args: [], env: {} }, exec, ...extra }))
+  withEnv(patch, () => Promise.resolve(openclaudeAdapter.plan({ slot: slot('openclaude', project), home, extraArgs: [], profile: { args: [], env: {} }, exec, ...extra })))
 
 describe('openclaude launch plan', () => {
   test('profile openclaude: --settings of its own, a new session id, the slot args; TETHER_* env; the provider variables kept, the rest of CLAUDE* stripped', async () => {
@@ -253,7 +253,7 @@ describe('openclaude registration', () => {
 describe('claude on the factory: the same as before it', () => {
   test('the plan: --settings <home>/claude-settings.json, the session id, the profile and slot args; every CLAUDE* stripped', async () => {
     const fake = { ...exec, run: ((op: string, args: never) => (op === 'resolveClaude' ? Promise.resolve('C:/bin/claude.exe') : exec.run(op as never, args))) as typeof exec.run }
-    const p = await withEnv(PROVIDER_ENV, () => claudeAdapter.plan({ slot: slot('claude', project), home, extraArgs: ['-c'], profile: { args: [], env: {} }, exec: fake }))
+    const p = await withEnv(PROVIDER_ENV, () => Promise.resolve(claudeAdapter.plan({ slot: slot('claude', project), home, extraArgs: ['-c'], profile: { args: [], env: {} }, exec: fake as typeof exec })))
     assert.equal(p.command, 'C:/bin/claude.exe')
     assert.deepEqual(p.args, ['--settings', join(home, 'claude-settings.json'), '--model', 'x', '-c'])
     assert.equal(p.env[ENV_AGENT], 'claude')
