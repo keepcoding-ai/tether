@@ -19,9 +19,16 @@ body {
   margin: 0;
   min-height: 100dvh;
   background: var(--bg);
+  overscroll-behavior: none;
   color: var(--fg);
   font: 400 1rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
+
+/* The Regency's screen: the page's ground is the strip of the house's (and the theme-color's), so the system's bars over the
+   top and the bottom continue it instead of drawing a band of another grey across the strip. */
+html[data-view="regency"], html[data-view="regency"] body { background: var(--desk-bg); }
+/* Scroll bars of the skeleton's screens on the phone: thin, as the system's own. */
+@media (max-width: 767px) { html { scrollbar-width: thin; } }
 
 .app {
   width: min(var(--column), 100%);

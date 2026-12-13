@@ -27,6 +27,11 @@
 .rr-top { display: flex; align-items: center; gap: .6em; min-width: 0; padding: calc(var(--sat) + .45em) .85em .45em; min-height: calc(var(--sat) + 3.2em); border-bottom: 1px solid var(--border); background: var(--desk-bg); }
 .rr-brand { display: inline-grid; place-items: center; width: 2em; height: 2em; border-radius: .55em; flex: none; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg-2)); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border)); }
 .rr-brand .ph { width: 1.1em; height: 1.1em; }
+/* The mark is the device's menu ("Sair deste aparelho"): a 44 px target on the phone, with no look of a button of the shell. */
+button.rr-brand { padding: 0; font: inherit; cursor: pointer; }
+button.rr-brand:hover { background: color-mix(in srgb, var(--accent) 24%, var(--bg-2)); }
+button.rr-brand:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rr[data-tier="mobile"] button.rr-brand { width: 2.6em; height: 2.6em; margin: -.3em 0; }
 .rr-house { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
 .rr-house-n { font-size: 1.02em; font-weight: 650; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rr[data-tier="mobile"] .rr-house-p { display: none; }
@@ -212,8 +217,23 @@
 .rr .rg[data-tier="mobile"] .rg-right > .rg-hd { flex-wrap: wrap; row-gap: 6px; }
 .rr .rg[data-tier="mobile"] .rg-right > .rg-hd > .rg-seg { order: 9; flex: 1 1 100%; }
 .rr .rg[data-tier="mobile"] .rg-right > .rg-hd > .rg-seg > .rg-seg-b { flex: 1 1 0; justify-content: center; }
-/* The chips roll sideways under the finger: no bar is drawn for it. */
-.rr .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rg-chips { scrollbar-width: none; }
+/* The filter chips: on the phone they wrap onto as many lines as they need, all of them in view (rolling them sideways hid
+   the last ones past the edge with nothing to say so); on the tablet they still roll, with no bar drawn. */
+.rr .rg[data-tier="mobile"] .rg-chips { flex-wrap: wrap; overflow: visible; row-gap: 6px; margin: 0; padding: 0 0 6px; }
+.rr .rg[data-tier="tablet"] .rg-chips { scrollbar-width: none; }
+/* The channels on the phone, in turns (RegencyHost.phoneTurns, `data-convs` on the pane): the list alone on the whole screen,
+   then the conversation alone, its head ("← Canais") the way back. */
+.rr .rg[data-tier="mobile"][data-convs="list"] .rg-center > .rg-lists { flex: 1 1 auto; max-height: none; border-bottom: 0; }
+.rr .rg[data-tier="mobile"][data-convs="list"] .rg-center > :is(.rg-embed, .rg-closed-bar) { display: none; }
+.rr .rg[data-tier="mobile"][data-convs="conv"] .rg-center > .rg-lists { max-height: none; padding-bottom: 0; }
+.rr .rg[data-tier="mobile"] .rg-convs-title { cursor: default; }
+.rr .rg[data-tier="mobile"] .rg-convs-back { color: var(--fg); }
+.rr .rg[data-tier="mobile"] .rg-convs-back .rg-ic { color: var(--accent); }
+/* Scroll bars on the phone: thin and quiet, as the system's own (a desktop's wide bar would eat the narrow columns). */
+.rr[data-tier="mobile"], .rr[data-tier="mobile"] * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--fg) 28%, transparent) transparent; }
+@media (pointer: coarse) {
+  .rr, .rr * { scrollbar-width: none; }
+}
 /* The three places at the bottom, the icon over the word (side by side "Esperam você" was cut at 390 px), over the home
    indicator. */
 .rr .rg[data-tier="mobile"] > .rg-tabbar { padding-bottom: calc(4px + var(--sab) / 1.2); }

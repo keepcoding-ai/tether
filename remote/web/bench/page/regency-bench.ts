@@ -72,7 +72,7 @@ function benchManager(): Manager {
 
 const talk = q.get('fala') === '1' ? benchTalker() : undefined
 const manage = talk && q.get('gere') === '1' ? benchManager() : undefined
-const screen = mountRegency(root, { houseName: 'Máquina de casa', onRetry: () => { screen.retryIn(0) }, ...(talk ? { talk, onLock: () => {} } : {}), ...(manage ? { manage } : {}) })
+const screen = mountRegency(root, { houseName: 'Máquina de casa', onRetry: () => { screen.retryIn(0) }, onSignOut: () => { document.documentElement.dataset.signedOut = '' }, ...(talk ? { talk, onLock: () => {} } : {}), ...(manage ? { manage } : {}) })
 
 const settle = (ms: number): Promise<void> => new Promise(done => setTimeout(done, ms))
 const click = (selector: string): boolean => {
@@ -89,10 +89,19 @@ async function run(): Promise<void> {
     screen.online(fakeHouse({ appClosed: state === 'app-fechado' }))
     // The readings are promises and the pane paints on a frame: wait for the tree, then drive what the fragment asks.
     await settle(300)
-    const channel = q.get('canal')
-    if (channel) click(`.rg-conv[data-target="channel:${CSS.escape(channel)}"]`)
     const tab = ({ esperam: 'waiting', canal: 'conversation', mesas: 'tether' } as Record<string, string>)[q.get('aba') ?? '']
     if (tab) click(`.rg-tab[data-tab="${tab}"]`)
+    // The pane picks its opening tab once the channels came: ask again if it moved.
+    if (tab) { await settle(300); if (document.querySelector(`.rg-tab[data-tab="${tab}"]`)?.getAttribute('aria-selected') !== 'true') click(`.rg-tab[data-tab="${tab}"]`) }
+    // The channel after the tab: on the phone its list is on the tab "Canal" (a tap there opens its conversation).
+    const channel = q.get('canal')
+    if (channel) { click(`.rg-conv[data-target="channel:${CSS.escape(channel)}"]`); await settle(200) }
+    // `&aparelho=1`: the device's menu of the strip's mark; `&aparelho=2`: its confirmation of "Sair deste aparelho".
+    if (q.get('aparelho')) {
+      await settle(100)
+      click('button.rr-brand')
+      if (q.get('aparelho') === '2') { await settle(100); [...document.querySelectorAll<HTMLElement>('#ctx-menu .rr-mi')].find(b => b.textContent?.includes('Sair deste aparelho'))?.click() }
+    }
     const card = q.get('ficha')
     if (card) {
       await settle(100)
