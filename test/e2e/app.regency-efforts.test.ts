@@ -253,7 +253,7 @@ test('regency with efforts: the Workbench tab, the section, decisions and "Confe
     await request('set', { effort: e1, status: 'review' })
     const rev = page.locator(`.rg-waiting .rg-rev[data-target="effort:${e1}"]`)
     await rev.waitFor()
-    assert.match(await rev.innerText(), /Conferir/)
+    assert.match(await rev.innerText(), /conferir/)
     await page.screenshot({ path: join(SHOTS, 'regencia-conferir.png') })
     await rev.locator('.rg-accept').click()
     await until('done', async () => (await request('read', { effort: e1 })).effort.status === 'done')

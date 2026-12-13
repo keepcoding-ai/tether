@@ -1,7 +1,8 @@
 // E2E of "agents close" on panes with no process: a tetherd in this process on a private home and pipe (for-agents and
 // channels daemon sides, fake agents, no LLM) and the real app, hidden window. The desk's owner closes the desk channel's tab
 // and a note while another desk is in view: the tabs go, the view does not change, the note's text is on disk and the note can
-// be reopened, the channel stays open with its members. A speech being written keeps the channel's tab ("unsaved").
+// be reopened, the channel stays open with its members. A speech being written is the channel's draft: it survives the
+// closed tab and comes back in the reopened one.
 // Run alone (the build is remade). TETHER_E2E_KEEP_HOME=1 keeps the temp home.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -153,14 +154,15 @@ test('agents close: the owner closes a note and a channel tab; the file and the 
     const members = (): Promise<string[]> => page.evaluate(id => window.__tether.ext.channels.view(id)!.members.map(m => m.name).sort(), chId)
     const before = await members()
 
-    // ---- 1. a speech being written keeps the tab ----
+    // ---- 1. a speech being written is the channel's draft: the tab closes and the reopened one has it ----
     const field = page.locator(`.ch-pane[data-channel="${chId}"] .ch-composer-slot textarea`).first()
     await field.fill('rascunho da pessoa')
     await waitUntil(() => inMap(channel), 20_000, 'the channel in the desk map')
     const kept = await close(channel)
-    assert.equal((kept.data as { error?: string }).error, 'unsaved', kept.text)
-    assert.ok((await panes()).includes(channel))
-    assert.equal(await field.inputValue(), 'rascunho da pessoa')
+    assert.deepEqual(kept.data, { state: 'forgotten' }, kept.text)
+    assert.ok(!(await panes()).includes(channel))
+    assert.equal(await openChannel(), channel)
+    assert.equal(await field.inputValue(), 'rascunho da pessoa', 'the draft came back with the tab')
     await field.fill('')
 
     // ---- 2. the channel's tab, then a note with fresh text, each closed while another desk is in view ----
@@ -180,7 +182,7 @@ test('agents close: the owner closes a note and a channel tab; the file and the 
     assert.ok(!(await panes()).includes(channel))
 
     await page.evaluate(() => window.__tether.switchDesk('desk-1'))
-    await page.locator(`[data-note-id="${note}"] .monaco-editor`).first().click()
+    await page.locator(`[data-note-id="${note}"] .cm-content`).first().click()
     await page.keyboard.press('Control+End')
     await page.keyboard.type('texto novo')
     await page.evaluate(d => window.__tether.switchDesk(d), seen[0]!)

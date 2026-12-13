@@ -60,12 +60,19 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   return { app, page }
 }
 
-/** A menu's own rows as text: '—' a separator, '# …' a heading, a pin shows nothing (the pins are read apart). */
-const rowsOf = (page: Page, selector = '#ctx-menu > li'): Promise<string[]> => page.locator(selector).evaluateAll(lis => lis.map(li => {
+/** Every row of a menu as text, in DOM order: '—' a separator, '# …' a heading, a pin (or the strip of pins) shows nothing. */
+const allRowsOf = (page: Page, selector = '#ctx-menu > li'): Promise<string[]> => page.locator(selector).evaluateAll(lis => lis.map(li => {
   if (li.classList.contains('sep')) return '—'
   if (li.classList.contains('hd')) return `# ${li.textContent ?? ''}`
+  if (li.classList.contains('ctx-strip')) return ''
   return [...li.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent ?? '').join('').trim()
 }))
+/** A menu's own rows as text (the pins are read apart): the strip of pins on top (`li.ctx-strip`) and the separator under it are left out. */
+const rowsOf = async (page: Page, selector = '#ctx-menu > li'): Promise<string[]> => {
+  const rows = await allRowsOf(page, selector)
+  const strip = await page.locator(selector).first().evaluate(li => li.classList.contains('ctx-strip')).catch(() => false)
+  return strip ? rows.slice(rows[1] === '—' ? 2 : 1) : rows
+}
 const sliceAt = (rows: string[], expected: string[]): string[] => { const at = rows.indexOf(expected[0]!); return at < 0 ? rows : rows.slice(at, at + expected.length) }
 
 test('for-agents gestures: menus by state, giving with the picker and the dialog, taking, pausing, revoking, "Ir para", commands', { timeout: 600_000 }, async () => {
@@ -156,7 +163,7 @@ test('for-agents gestures: menus by state, giving with the picker and the dialog
     /** Clicks a row of the open menu by its own text, exactly (the agent's letter or emblem before it is aria-hidden, not the label). The gesture must change neither the active pane nor the visible desk. */
     const choose = async (label: string, keepsView = true): Promise<void> => {
       const before = await state()
-      const at = (await rowsOf(page)).flatMap((l, i) => (l === label ? [i] : []))
+      const at = (await allRowsOf(page)).flatMap((l, i) => (l === label ? [i] : []))
       if (at.length === 0) await clickCtxItem(page, label) // a row inside a submenu of the tab menu
       else {
         assert.equal(at.length, 1, `one row of the menu is exactly "${label}"`)
@@ -243,8 +250,8 @@ test('for-agents gestures: menus by state, giving with the picker and the dialog
 
     // ---- 3. the tab menu, state by state ----
     const commanded = await openTab(C1)
-    const commandedRows = ['# Comandada por Atrium, pela mesa', 'Assumir o comando', 'Pausar Atrium nesta guia', 'Dar esta guia a outro agente…', 'O que Atrium pode nesta guia…']
-    assert.deepEqual(commanded.slice(0, 5), commandedRows)
+    const commandedRows = ['# Comandada por Atrium, pela mesa', 'Assumir o comando', 'Pausar Atrium nesta guia', 'Dar esta guia a outro agente…', 'Dar esta guia ao próprio agente…', 'O que Atrium pode nesta guia…']
+    assert.deepEqual(commanded.slice(0, commandedRows.length), commandedRows)
     await shot('aba-comandada', '#ctx-menu', `.tether-tab[data-slot="${C1}"]`)
     await closeMenu()
 
@@ -267,8 +274,8 @@ test('for-agents gestures: menus by state, giving with the picker and the dialog
     await until(() => heldBy(G) === byK && routeOf(G) === K, 'the pane given to Kai is held by Kai and routed to Kai')
     assert.equal(heldBy(C1), byA, 'the others stay with Atrium')
     const givenMenu = await openTab(G)
-    const givenRows = ['# Dada a Kai · Atrium vê', 'Assumir o comando', 'Pausar Kai nesta guia', 'Ir para Kai', 'Dar a outro agente…', 'Voltar para a mesa (tira de Kai)', 'O que Kai pode nesta guia…']
-    assert.deepEqual(givenMenu.slice(0, 7), givenRows)
+    const givenRows = ['# Dada a Kai · Atrium vê', 'Assumir o comando', 'Pausar Kai nesta guia', 'Ir para Kai', 'Dar a outro agente…', 'Dar esta guia ao próprio agente…', 'Voltar para a mesa (tira de Kai)', 'O que Kai pode nesta guia…']
+    assert.deepEqual(givenMenu.slice(0, givenRows.length), givenRows)
     await shot('aba-dada', '#ctx-menu', `.tether-tab[data-slot="${G}"]`)
     await choose('Voltar para a mesa (tira de Kai)')
     await until(() => obj('pane', G, 'owner') === undefined && heldBy(G) === byA && routeOf(G) === A, 'revoked: back to the desk\'s owner')
@@ -398,7 +405,7 @@ test('for-agents gestures: menus by state, giving with the picker and the dialog
     await page.evaluate(id => window.__tether.switchDesk(id), D2)
     await page.waitForFunction(() => window.__tether.activeDesk() === 'desk-2')
     const endedTab = await openTab(PLAIN)
-    assert.deepEqual(endedTab.slice(0, 3), ['# Kai encerrou · voltou para você', 'Dar esta guia a um agente…', 'Ficar com a guia (tira a marca)'])
+    assert.deepEqual(endedTab.slice(0, 4), ['# Kai encerrou · voltou para você', 'Dar esta guia a um agente…', 'Dar esta guia ao próprio agente…', 'Ficar com a guia (tira a marca)'])
     await shot('aba-encerrou', '#ctx-menu', `.tether-tab[data-slot="${PLAIN}"]`)
     await closeMenu()
     await api.objects.set('pane', PLAIN, 'owner', undefined)
