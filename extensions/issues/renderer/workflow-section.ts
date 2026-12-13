@@ -7,7 +7,7 @@ import { icon } from '../../../app/renderer/icons.ts'
 import type { IssueDocument } from '../schema.ts'
 import type { IssueBar } from './issue-pane.ts'
 import type { PlanRowHook } from './plan-view.ts'
-import { devLine, devsOf, editText, headCount, originWords, ruleLine, rulesOf, saveKind, showsWorkflow, type DevLine, type RuleLine } from './wf-rules.ts'
+import { devLine, devsOf, editText, headCount, originParts, ruleLine, rulesOf, saveKind, showsWorkflow, type DevLine, type RuleLine } from './wf-rules.ts'
 
 export interface WfSectionPorts {
   linkify(text: string): Node
@@ -25,6 +25,8 @@ export interface WfSectionPorts {
   save(text: string): Promise<void>
   /** A line for what was refused or not needed. */
   say(text: string | undefined): void
+  /** The model's name in the origin line was pressed: opens that shared workflow's tab (a link only opens). */
+  openModel(id: string): void
 }
 
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -164,14 +166,21 @@ export class WorkflowSection {
     if (!open) { this.drawn = undefined; this.rows.clear(); this.body.replaceChildren(); return }
     const shut = this.p.folded() && this.edit === undefined
     const lines = this.lines(doc)
-    const origin = originWords(doc)
-    const sig = `${shut}|${this.edit !== undefined}|${headCount(doc)}|${origin ?? ''}|${lines.map((l) => l.sig).join('\n')}`
+    const origin = originParts(doc)
+    const sig = `${shut}|${this.edit !== undefined}|${headCount(doc)}|${origin ? origin.map((o) => `${o.workflow ?? ''}:${o.text}`).join('') : ''}|${lines.map((l) => l.sig).join('\n')}`
     if (sig === this.drawn) return
     this.drawn = sig
     this.head.setAttribute('aria-expanded', String(!shut))
     this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', 'workflow'), make('span', 'is-fh-n', headCount(doc)))
     this.from.hidden = origin === undefined || shut
-    this.from.textContent = origin ?? ''
+    this.from.replaceChildren(...(origin ?? []).map((o) => {
+      if (o.workflow === undefined) return document.createTextNode(o.text)
+      const link = make('button', 'is-wf-model', o.text)
+      link.type = 'button'
+      link.dataset.wfOpen = o.workflow
+      link.title = 'Abrir o workflow compartilhado'
+      return link
+    }))
     this.body.hidden = shut
     if (shut) { this.rows.clear(); this.body.replaceChildren(); return }
     if (this.edit) { this.rows.clear(); this.body.replaceChildren(this.edit.box); return }
@@ -226,6 +235,8 @@ export class WorkflowSection {
 
   private onClick(e: Event): void {
     const t = e.target as HTMLElement
+    const model = t.closest<HTMLElement>('[data-wf-open]')?.dataset.wfOpen
+    if (model !== undefined) { this.p.openModel(model); return }
     const kind = t.closest<HTMLElement>('[data-wf]')?.dataset.wf
     if (kind === 'head') { this.p.toggle(); return }
     if (kind === 'save') { void this.submit(); return }

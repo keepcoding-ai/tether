@@ -8,6 +8,47 @@ import type { ActMenuRow } from './acts.ts'
 import type { IssuesClient } from './client.ts'
 import { applyAsk, askTitle, mergeHint, replaceHint, rulesOf, SAME_NOTE, saveName, sharedDetail, type SharedInfo } from './wf-rules.ts'
 
+/** The last row of the apply pick: opens the list of the shared workflows. */
+export const SEE_ALL = 'see-all' as const
+const SEE_ALL_ITEM: PickItem<typeof SEE_ALL> = { value: SEE_ALL, label: 'Ver todos', icon: 'arrow-square-out' }
+
+/** What putting a shared workflow in an issue asks of the screen. */
+export interface ApplyPorts {
+  client: Pick<IssuesClient, 'workflowApply' | 'workflowRead'>
+  pick<T>(spec: PickSpec<T>): Promise<T | undefined>
+  say(text: string): void
+  disposed(): boolean
+}
+
+/**
+ * Puts the rules of the shared workflow `w` in `issue`, whose rules now are `have`: an issue with none takes them at once, the same
+ * rules need no act, and otherwise the person chooses Trocar or Juntar first (the one question the issue's own screen asks too).
+ * Rejects with the daemon's sentence; the caller says it where it can. Answers what happened: `done`, `same` (nothing to change, said) or `cancelled`.
+ */
+export async function applyShared(p: ApplyPorts, issue: string, have: readonly string[], w: Pick<SharedInfo, 'id' | 'name'>): Promise<'done' | 'same' | 'cancelled'> {
+  let merge = false
+  if (have.length > 0) {
+    const model = (await p.client.workflowRead(w.id)).data?.workflow
+    if (model === undefined) throw new Error(`O tetherd não devolveu as regras do workflow ${w.name}; abra o menu e tente de novo.`)
+    const ask = applyAsk(have, model.rules)
+    if (ask.kind === 'same') { p.say(SAME_NOTE); return 'same' }
+    if (ask.kind === 'ask') {
+      const choice = await p.pick<'replace' | 'merge'>({
+        title: askTitle(ask.have), placeholder: 'Trocar ou juntar', emptyText: '',
+        items: [
+          { value: 'replace', label: 'Trocar', detail: replaceHint(ask.take, w.name), icon: 'swap' },
+          ...(ask.merge ? [{ value: 'merge' as const, label: 'Juntar', detail: mergeHint(ask.missing, ask.have), icon: 'plus' }] : []),
+        ],
+      })
+      if (choice === undefined || p.disposed()) return 'cancelled'
+      merge = choice === 'merge'
+    }
+  }
+  const done = await p.client.workflowApply(issue, w.id, merge)
+  if (done.data?.unchanged === true) { p.say(SAME_NOTE); return 'same' }
+  return 'done'
+}
+
 export interface WfActsHost {
   issue: string
   doc(): IssueDocument | undefined
@@ -17,6 +58,8 @@ export interface WfActsHost {
   say(text: string): void
   /** The header's line for what was refused; undefined takes it away. */
   note(text: string | undefined): void
+  /** Opens the list tab of the shared workflows ("Ver todos"). */
+  openAll(): void
   /** Opens the section's field (the rules as they are). */
   write(): void
   disposed(): boolean
@@ -66,38 +109,20 @@ export class WorkflowActs {
     }
   }
 
-  /** Picks a shared workflow and puts its rules in the issue; with rules already there, asks Trocar or Juntar first. */
+  /** Picks a shared workflow and puts its rules in the issue; with rules already there, asks Trocar or Juntar first. The last row of the pick, "Ver todos", opens the list tab. */
   async apply(): Promise<void> {
     if (this.busy || this.h.disposed()) return
     this.h.note(undefined)
-    const w = await this.h.pick<SharedInfo>({
-      title: 'Aplicar um workflow', placeholder: 'Escolha um workflow compartilhado', items: this.sharedItems,
+    const picked = await this.h.pick<SharedInfo | typeof SEE_ALL>({
+      title: 'Aplicar um workflow', placeholder: 'Escolha um workflow compartilhado', items: async () => [...await this.sharedItems(), SEE_ALL_ITEM],
       emptyText: 'Nenhum workflow compartilhado ainda. Escreva as regras da issue e use "Salvar como compartilhado…".',
     })
-    if (w === undefined || this.h.disposed()) return
+    if (picked === undefined || this.h.disposed()) return
+    if (picked === SEE_ALL) { this.h.openAll(); return }
+    const w = picked
     this.busy = true
     try {
-      const have = rulesOf(this.h.doc() ?? { workflow: [] }).map((r) => r.text)
-      let merge = false
-      if (have.length > 0) {
-        const model = (await this.h.client.workflowRead(w.id)).data?.workflow
-        if (model === undefined) throw new Error(`O tetherd não devolveu as regras do workflow ${w.name}; abra o menu e tente de novo.`)
-        const ask = applyAsk(have, model.rules)
-        if (ask.kind === 'same') { this.h.say(SAME_NOTE); return }
-        if (ask.kind === 'ask') {
-          const choice = await this.h.pick<'replace' | 'merge'>({
-            title: askTitle(ask.have), placeholder: 'Trocar ou juntar', emptyText: '',
-            items: [
-              { value: 'replace', label: 'Trocar', detail: replaceHint(ask.take, w.name), icon: 'swap' },
-              ...(ask.merge ? [{ value: 'merge' as const, label: 'Juntar', detail: mergeHint(ask.missing, ask.have), icon: 'plus' }] : []),
-            ],
-          })
-          if (choice === undefined || this.h.disposed()) return
-          merge = choice === 'merge'
-        }
-      }
-      const done = await this.h.client.workflowApply(this.h.issue, w.id, merge)
-      if (done.data?.unchanged === true) this.h.say(SAME_NOTE)
+      await applyShared(this.h, this.h.issue, rulesOf(this.h.doc() ?? { workflow: [] }).map((r) => r.text), w)
     } catch (e) {
       this.fail(e)
     } finally {

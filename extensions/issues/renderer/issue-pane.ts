@@ -59,6 +59,8 @@ export interface IssueHost {
   agents(): readonly { id: string; name: string; kind: string }[]
   /** A passing notice. */
   say(text: string): void
+  /** The shared workflows' tabs: one workflow's (the model's name in the origin line) and the list of all of them ("Ver todos"). */
+  workflows?: { open(id: string): void; openAll(): void }
   mountPlan(options: PlanViewOptions): PlanLike
   /** Mounts the issue's channel view in `host` (the channels' embed); undefined while the channels are off. Absent: the tab offers no flip. */
   mountChannel?(host: HTMLElement, channelId: string): EmbeddedChannel | undefined
@@ -257,7 +259,7 @@ export class IssuePane {
     })
     this.wfActs = new WorkflowActs({
       issue: this.issueId, doc: () => this.ref?.state().doc, client: this.host.client, pick: (spec) => this.host.pick(spec),
-      say: (text) => { this.host.say(text) }, note: (text) => { this.paintHeadNote(text) }, write: () => { this.writeWorkflow() }, disposed: () => this.disposed,
+      say: (text) => { this.host.say(text) }, note: (text) => { this.paintHeadNote(text) }, write: () => { this.writeWorkflow() }, openAll: () => { this.host.workflows?.openAll() }, disposed: () => this.disposed,
     })
     this.makeBlocks()
     this.acts = acts
@@ -797,6 +799,7 @@ export class IssuePane {
       toggle: () => { this.folds = { ...this.folds, 's:workflow': !(this.folds['s:workflow'] ?? false) }; this.keep(); this.wf?.refold() },
       save: (text) => this.wfActs!.write(text),
       say: (text) => { this.paintHeadNote(text) },
+      openModel: (id) => { h.workflows?.open(id) },
     })
     this.wf = wf
     this.secs.after(wf.element)

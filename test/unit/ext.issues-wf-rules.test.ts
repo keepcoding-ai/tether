@@ -6,7 +6,7 @@ import { itemText } from '../../extensions/issues/renderer/channel-rules.ts'
 import { reconcile } from '../../extensions/issues/renderer/doc-rules.ts'
 import { hasBlock } from '../../extensions/issues/renderer/view-rules.ts'
 import {
-  applyAsk, askTitle, countWords, devLine, editText, headCount, mergeHint, originWords, propText, replaceHint, ruleLine, ruleLines, saveKind, saveName, sharedDetail, showsWorkflow,
+  applyAsk, askTitle, countWords, devLine, editText, headCount, mergeHint, originParts, originWords, propText, replaceHint, ruleLine, ruleLines, saveKind, saveName, sharedDetail, showsWorkflow,
 } from '../../extensions/issues/renderer/wf-rules.ts'
 import type { Deviation, IssueDocument, WfRule } from '../../extensions/issues/schema.ts'
 
@@ -73,6 +73,19 @@ describe('where the rules came from', () => {
   test('two models read joined, and a deleted one says so', () => {
     assert.equal(originWords(wf(['Entrega', 'Revisão'], ['a', 'b', 'c'])), 'modelo Entrega e Revisão. Igual ao modelo')
     assert.equal(originWords(wf(['Entrega'], ['a', 'b', 'c'], { modelGone: true })), 'modelo Entrega, já apagado. Igual ao modelo')
+  })
+
+  test('the model name is a link to its tab; a deleted single model is plain text', () => {
+    const parts = originParts(wf(['Entrega'], ['a', 'b', 'c']))!
+    assert.deepEqual(parts.filter((p) => p.workflow !== undefined), [{ text: 'Entrega', workflow: 'w_0000000' }])
+    assert.equal(parts.map((p) => p.text).join(''), originWords(wf(['Entrega'], ['a', 'b', 'c'])), 'the pieces say the same words')
+    const gone = originParts(wf(['Entrega'], ['a', 'b', 'c'], { modelGone: true }))!
+    assert.equal(gone.some((p) => p.workflow !== undefined), false, 'X, já apagado: no link')
+    assert.equal(gone.map((p) => p.text).join(''), 'modelo Entrega, já apagado. Igual ao modelo')
+    const two = originParts(wf(['Entrega', 'Revisão'], ['a', 'b', 'c']))!
+    assert.deepEqual(two.filter((p) => p.workflow !== undefined).map((p) => p.workflow), ['w_0000000', 'w_0000001'])
+    assert.equal(originParts({ workflow: [rule(1, 'a')] }), undefined)
+    assert.equal(originParts({ workflow: [rule(1, 'a')], wf: { from: [], fromName: ['Velho'], base: [] } })!.some((p) => p.workflow !== undefined), false, 'a name with no id stays plain')
   })
 })
 

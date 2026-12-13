@@ -49,12 +49,31 @@ export function devLine(d: Deviation, now: number): DevLine {
  * any more reads "X, já apagado". Undefined for an issue whose rules were written by hand.
  */
 export function originWords(doc: WfDoc): string | undefined {
+  return originParts(doc)?.map((p) => p.text).join('')
+}
+
+/** A piece of the origin line; `workflow` (a shared workflow's id) marks the piece that is the model's name and opens its tab. */
+export interface OriginPart { text: string; workflow?: string }
+
+/**
+ * The origin line in pieces: the same words as `originWords`, with each model's name carrying the id of the shared workflow it names, so the
+ * screen can make it a link. A model that is gone (the one model of the line, flagged by the daemon) stays plain text; with several models
+ * the daemon only says that some is gone, so every name links and the tab of the gone one says so. Names without ids (an old document) stay plain.
+ */
+export function originParts(doc: WfDoc): OriginPart[] | undefined {
   const names = asList(doc.wf?.fromName)
   if (names.length === 0 || doc.wf === undefined) return undefined
+  const ids = asList(doc.wf.from)
+  const linkable = ids.length === names.length && !(doc.modelGone === true && names.length === 1)
   const { more, less } = diffFromBase(doc.wf.base ?? [], rulesOf(doc).map((r) => r.text))
-  const parts = [more > 0 ? `${plural(more, 'regra', 'regras')} a mais` : '', less > 0 ? `${more > 0 ? less : plural(less, 'regra', 'regras')} a menos` : ''].filter(Boolean)
-  const named = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}`
-  return `modelo ${named}${doc.modelGone === true ? ', já apagado' : ''}. ${parts.length > 0 ? `Mudou aqui: ${parts.join(', ')}` : 'Igual ao modelo'}`
+  const changes = [more > 0 ? `${plural(more, 'regra', 'regras')} a mais` : '', less > 0 ? `${more > 0 ? less : plural(less, 'regra', 'regras')} a menos` : ''].filter(Boolean)
+  const out: OriginPart[] = [{ text: 'modelo ' }]
+  names.forEach((name, i) => {
+    if (i > 0) out.push({ text: i === names.length - 1 ? ' e ' : ', ' })
+    out.push(linkable ? { text: name, workflow: ids[i]! } : { text: name })
+  })
+  out.push({ text: `${doc.modelGone === true ? ', já apagado' : ''}. ${changes.length > 0 ? `Mudou aqui: ${changes.join(', ')}` : 'Igual ao modelo'}` })
+  return out
 }
 
 const BULLET = /^(?:[-*+]|\d+[.)])\s+/
