@@ -10,6 +10,7 @@ import type { ProcAuthor, ProcState } from '../../src/daemon/procs.ts'
 import { activeWait, statusText } from '../../src/daemon/proc-texts.ts'
 import { CLOSE_REASON_TEXT } from '../../app/shared/resource-lease.ts'
 import { leaseLine, portsLine } from './pad-problems.ts'
+import { procAfarBadge } from './proc-afar.ts'
 import { canFreeMemory, endedLine, endedNeeded, isLive, isNeeded, leaseExpired, memoryLabel, memoryOf, memoryText, rowMarkOf, type RowMark, waitingText, whenText } from './proc-rules.ts'
 
 /** The pad's words for the lifecycle: "3 rodando · 12 parados · 4 reservados"; a record is a "processo". */
@@ -148,6 +149,12 @@ export interface RowFacts { status: ProcState['status']; inUse: boolean; abandon
 const facts = new WeakMap<ResourceRecord, RowFacts>()
 export const factsOf = (r: ResourceRecord): RowFacts | undefined => facts.get(r)
 
+/** The sub line of a record read from afar leads with the word of the mark (proc-afar.ts): the mold's sub is plain text, and the signature already carries `afar`. */
+function afarPrefix(p: ProcState, sub: string): string {
+  const far = procAfarBadge(p)
+  return far ? (sub ? `${far.text} · ${sub}` : far.text) : sub
+}
+
 /** A process as the mold shows it. */
 export function procRecord(p: ProcState, row: RowState | undefined, name: (slotId: string) => string | undefined, now: number, problem = ''): ResourceRecord {
   const mb = memoryOf(p)
@@ -155,7 +162,7 @@ export function procRecord(p: ProcState, row: RowState | undefined, name: (slotI
   const keep = !isLive(p) && (endedNeeded(p) || !!problem)
   const rec: ResourceRecord = {
     id: p.name, owner: groupOwner(p), state: isLive(p) ? 'active' : 'closed', title: p.name,
-    sub: isLive(p) || keep ? detailOf(p, row, now, problem) : closedSub(p), at: procAt(p), sig: `${procSig(p, row, name, now)}${problem}${p.lease?.until ?? ''}:${p.lease?.reason ?? ''}`,
+    sub: afarPrefix(p, isLive(p) || keep ? detailOf(p, row, now, problem) : closedSub(p)), at: procAt(p), sig: `${procSig(p, row, name, now)}${problem}${p.lease?.until ?? ''}:${p.lease?.reason ?? ''}`,
     ...(mb !== undefined ? { bytes: mb * MB } : {}), ...(badge ? { badge } : {}), ...(isLive(p) ? {} : { closedNote: stopNote(p, name) }), ...(keep ? { keep: true } : {}),
   }
   facts.set(rec, {

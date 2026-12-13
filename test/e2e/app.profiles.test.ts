@@ -28,6 +28,10 @@ import type { Profile, SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, killTestPtyd, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { aliveProcs, CLAUDE_DIALECT, processTree, type Proc } from './harness.ts'
+import { showsDevChannels } from './startup-dialogs.ts'
+import { assertNoFullscreenMark, startCanaryRun } from './fullscreen-canary.ts'
+/** This file's own run start, for the fullscreen canary. */
+const canaryRun = startCanaryRun()
 
 type Hooks = {
   uiToast(): { text: string; action?: string } | undefined
@@ -173,12 +177,32 @@ async function acceptDialog(page: Page, id: string, yes: RegExp, what: string): 
   await page.keyboard.press('Enter')
 }
 
+/** "WARNING: Loading development channels": option 1 is preselected, Enter accepts (the daemon may have answered already). */
+async function acceptChannels(page: Page, id: string): Promise<void> {
+  while (showsDevChannels(await hooks.text(page, id))) {
+    await focusPanel(page, id)
+    await waitPanel(page, id, () => true, { quietMs: 500, what: 'development channels dialog to settle' })
+    if (!showsDevChannels(await hooks.text(page, id))) break
+    await page.keyboard.press('Enter')
+    await waitPanel(page, id, t => !showsDevChannels(t), { timeout: 5_000, what: 'development channels dialog gone' }).catch(() => {})
+  }
+}
+
 /** Waits for Claude's idle prompt in the panel, accepting the trust and bypass-permissions dialogs when they show up. Returns when the prompt first appeared. */
 async function awaitClaude(page: Page, id: string): Promise<number> {
+  try { return await awaitClaude0(page, id) } catch (e) {
+    // A blank or odd screen needs the process side too: slot state and the claude process tree.
+    const slot = await hooks.slot(page, id)
+    const tree = slot?.pid ? await processTree(slot.pid).catch(() => []) : []
+    throw new Error(`${(e as Error).message}\n--- slot ---\n${JSON.stringify(slot)}\n--- processes ---\n${tree.map(p => `${p.pid} ${p.cmd ?? ''}`).join('\n')}`)
+  }
+}
+async function awaitClaude0(page: Page, id: string): Promise<number> {
   let readyAt = Date.now()
-  for (let round = 0; round < 3; round++) {
-    await waitPanel(page, id, t => TRUST.test(t) || BYPASS.test(t) || hasPrompt(t), { timeout: 90_000, what: 'trust/bypass dialog or input prompt' })
+  for (let round = 0; round < 5; round++) {
+    await waitPanel(page, id, t => TRUST.test(t) || BYPASS.test(t) || showsDevChannels(t) || hasPrompt(t), { timeout: 90_000, what: 'trust/bypass/development channels dialog or input prompt' })
     const text = await hooks.text(page, id)
+    if (showsDevChannels(text)) { await acceptChannels(page, id); continue }
     if (TRUST.test(text)) { await acceptDialog(page, id, TRUST_YES, 'trust'); await waitPanel(page, id, t => !TRUST.test(t), { timeout: 90_000, what: 'trust dialog gone' }); readyAt = Date.now(); continue }
     if (BYPASS.test(text)) { await acceptDialog(page, id, BYPASS_YES, 'bypass'); await waitPanel(page, id, t => !BYPASS.test(t), { timeout: 90_000, what: 'bypass dialog gone' }); readyAt = Date.now(); continue }
     break
@@ -247,7 +271,12 @@ test('profiles in the app: Novo painel by profile, unsafe badge, Git Bash, manag
     await page.click('#btn-new')
     await page.waitForSelector('#dlg-new[open]')
     const groups = await page.locator('#dlg-new .ch-sep').allInnerTexts().then(l => l.map(s => s.trim().toLowerCase()))
-    assert.deepEqual(groups, ['claude', 'soul', 'shell', 'nota', 'vazio'], 'one group per agent, in that order, then the notes and the empty pane')
+    // The built-in agent extensions (hands, codex, hermes, ...) each bring a group of their own: Claude and Soul stay first,
+    // then the others, the shell, the notes, the open/new rows and the empty pane at the end.
+    assert.deepEqual(groups.slice(0, 2), ['claude', 'soul'], 'Claude and Soul groups come first')
+    assert.equal(new Set(groups.filter(g => g !== 'abrir')).size, groups.filter(g => g !== 'abrir').length, 'one group per agent')
+    const at = (g: string): number => groups.indexOf(g)
+    assert.ok(at('shell') > 1 && at('shell') < at('nota') && at('nota') < at('vazio') && at('vazio') === groups.length - 1, `the shell, the notes and the empty pane close the list: ${groups.join(',')}`)
     assert.equal((await page.evaluate(() => window.__tether.chooser()))?.highlight, 'claude', 'the Claude default profile is highlighted')
     const dev = page.locator('#dlg-new .ch-item[data-id="claude-dev"]')
     assert.equal(await dev.locator('.ch-hint').textContent(), UNSAFE, 'the args are shown on the item')
@@ -295,9 +324,10 @@ test('profiles in the app: Novo painel by profile, unsafe badge, Git Bash, manag
     assert.ok(self?.cmd, `command line of claude pid ${running.pid}`)
     assert.ok(self.cmd.includes(UNSAFE), `claude got ${UNSAFE}: ${self.cmd}`)
     assert.ok(self.cmd.includes('--model haiku'), `claude got TETHER_CLAUDE_ARGS too: ${self.cmd}`)
+    // The oldest tab may sit in the "+N" overflow of the bar (wider tabs); the active one is always drawn: bring Claude's forward first.
+    await hooks.activate(page, idClaude)
     const tab = page.locator(`.tether-tab:has(.text)`).filter({ has: page.locator('.unsafe:visible') })
     assert.equal(await tab.count(), 1, 'exactly one tab shows the unsafe badge')
-    await hooks.activate(page, idClaude)
     const head = page.locator(`.panel[data-slot-id="${idClaude}"] .status-bar`)
     assert.ok(await head.locator('.unsafe').isVisible(), 'the header shows the unsafe badge')
     assert.equal(await head.locator('.info-profile').textContent(), 'Claude modo dev', 'the header names the profile')
@@ -423,7 +453,5 @@ ${readFileSync(join(home, 'slots', f), 'utf8')}`) } catch { /* no slots */ }
 })
 
 test('fullscreen canary: ~/.claude.json has no fullscreenAutoDisabled after the profiles test', () => {
-  const p = join(homedir(), '.claude.json')
-  const cfg = existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown> : {}
-  assert.ok(!cfg.fullscreenAutoDisabled, 'fullscreenAutoDisabled is set: a Claude session died before 10 s of life; run /tui fullscreen')
+  assertNoFullscreenMark(canaryRun)
 })

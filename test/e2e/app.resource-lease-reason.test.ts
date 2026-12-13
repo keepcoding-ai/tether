@@ -82,6 +82,18 @@ test('a resource closed by its lease says "prazo vencido" in the closed view of 
       if (pad.id === 'browser.tabs') await win.evaluate(() => window.__tether.browserPadOpen())
       else if (pad.id === 'computer.control') await win.evaluate(() => window.__tether.computerPadOpen())
       else await win.click(`.sb-icon[data-pad="${pad.id}"]`)
+      if (pad.id === 'computer.control') {
+        // A computer session whose lease ran out ended by itself: it stays on the pad's list as abandoned (session-rules.ts, `keep`),
+        // saying why on its own row, instead of going to the closed view. Same reason, seen where the person now finds it.
+        await until(`${pad.title}: the agent's group`, async () => win.locator(`${P} .rpad-group`).isVisible())
+        await win.click(`${P} .rpad-group`)
+        const subs = await until(`${pad.title}: the abandoned row`, async () => {
+          const s = await win.locator(`${P} .rpad[data-mode="list"] .rpad-row:not(.rpad-group) .rpad-sub`).allTextContents()
+          return s.length ? s : undefined
+        })
+        assert.ok(subs.some(s => s.includes('prazo vencido')), `${pad.title}: the abandoned row says why (${JSON.stringify(subs)})`)
+        continue
+      }
       await until(`${pad.title}: the closed footer`, async () => win.locator(`${P} .rpad-foot`).isVisible())
       if (pad.id === 'processes.list') {
         const empty = await until('Processos: the empty line', async () => { const t = await win.textContent(`${P} .rpad-list .rpad-empty`); return t || undefined })

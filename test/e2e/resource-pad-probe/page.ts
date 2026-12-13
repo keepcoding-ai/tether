@@ -25,7 +25,7 @@ const pad = createResourcePad({
   words: { active: ['aberta', 'abertas'], closed: ['fechada', 'fechadas'], reserved: ['reservada', 'reservadas'] },
   initial: { expanded: owners },
   setCrumb: c => { crumb = c },
-  closedActions: () => [{ id: 'reopen', label: 'Reabrir' }],
+  closedActions: () => [{ id: 'detail', label: 'Detalhe' }],
   onClosedAction: (r, act) => { closedActs.push(`${act} ${r.id}`) },
   requestKinds: [
     { id: 'login', label: ['login', 'logins'], act: 'Entrar', actMerged: 'Entrar uma vez', batch: 'Abrir todos' },

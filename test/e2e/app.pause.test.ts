@@ -15,6 +15,9 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { CLAUDE_DIALECT } from './harness.ts'
+import { assertNoFullscreenMark, startCanaryRun } from './fullscreen-canary.ts'
+/** This file's own run start, for the fullscreen canary. */
+const canaryRun = startCanaryRun()
 
 type Hooks = {
   panelIds(): string[]
@@ -87,13 +90,12 @@ async function waitPanel(page: Page, id: string, cond: (t: string) => boolean, o
 const TASK = 'Faça este trabalho em 10 passos, UM de cada vez, cada passo numa chamada Bash separada e sequencial (nunca em paralelo, nunca junte passos): '
   + 'no passo N rode `sleep 6; echo passo-N` trocando N pelo número. Depois do passo 10 responda apenas: tudo-pronto.'
 
-async function openMenuIfClosed(page: Page): Promise<void> {
-  if (await page.locator('#sessions-list').isHidden()) await page.click('#btn-sessions')
-}
-
 async function setTheme(page: Page, scheme: 'light' | 'dark'): Promise<void> {
-  await page.click('#btn-theme')
-  await page.click(`#ctx-menu li[data-row-id="theme.${scheme}"]`)
+  // At 900 px the Tema button leaves the bar (toolbar-overflow.ts, kept in the ☰ menu): the command is the same.
+  if (await page.locator('#btn-theme').isVisible()) {
+    await page.click('#btn-theme')
+    await page.click(`#ctx-menu li[data-row-id="theme.${scheme}"]`)
+  } else assert.equal(await page.evaluate(s => window.__tether.runCommand(`theme.${s}`), scheme), 'ran')
   await page.waitForFunction(s => document.documentElement.dataset.theme === s, scheme)
 }
 
@@ -156,27 +158,31 @@ test('app pause: busy ball, Pausar button + counter, menu, pause.manage popup (l
     await page.screenshot({ path: join(shots, 'app-busy-ball.png') })
 
     // ---- Pausar: counter 0/1 then 1/1 when the agent stops itself ----
-    // The icon alone never pauses: open the menu, press Enter right away, nothing starts.
+    // The icon alone never pauses: it opens the quick menu (since 66a2ff9b), whose "Pausar todos…" opens the popup; the popup's
+    // Pausar is what starts the batch. Pressing Enter right away starts nothing.
     await page.click('#btn-sessions')
-    await page.waitForSelector('#sessions-list:not([hidden]) #pause-start:not([disabled])')
-    assert.match((await page.locator('#pause-start').textContent())!, /^Pedir pausa aos 1 em andamento$/)
+    await page.waitForSelector('#quick-menu:not([hidden]) .qm-fb[data-act="pause"]:not([disabled])')
+    assert.match((await page.locator('#quick-menu .qm-fb[data-act="pause"]').getAttribute('title'))!, /^Pedir pausa aos 1 que trabalham$/)
     await page.keyboard.press('Enter')
     await sleep(800)
     assert.equal(await page.locator('#sessions-count').isVisible(), false, 'clicking the icon and pressing Enter creates no batch')
-    assert.equal(await page.locator('#sessions-list .pz-row').count(), 0, 'no batch rows')
-    await page.click('#pause-start')
+    await page.keyboard.press('Escape')
+    await page.click('#btn-sessions')
+    await page.click('#quick-menu .qm-fb[data-act="pause"]')
+    await page.waitForSelector('dialog[data-dialog="sessions"][open] #pd-pause-start:not([disabled])')
+    assert.equal(await page.locator('dialog[data-dialog="sessions"] .pd-row.pz').count(), 0, 'no batch rows')
+    await page.click('#pd-pause-start')
     await page.waitForFunction(() => document.querySelector('#sessions-count')?.textContent === '0/1' || document.querySelector('#sessions-count')?.textContent === '1/1')
-    await page.waitForSelector('#sessions-list:not([hidden]) .pz-row')
-    console.log(`# app: counter after click = ${JSON.stringify(await page.locator('#sessions-count').textContent())}; row = ${JSON.stringify(await page.locator('#sessions-list .pz-row .cw').first().textContent())}`)
+    await page.waitForSelector('dialog[data-dialog="sessions"][open] .pd-row.pz')
+    console.log(`# app: counter after click = ${JSON.stringify(await page.locator('#sessions-count').textContent())}; row = ${JSON.stringify(await page.locator('dialog[data-dialog="sessions"] .pd-row.pz .cw').first().textContent())}`)
     await page.screenshot({ path: join(shots, 'app-menu-waiting.png') })
     await page.waitForFunction(() => document.querySelector('#sessions-count')?.textContent === '1/1', undefined, { timeout: 180_000 })
-    const rowText = await page.locator('#sessions-list .pz-row .cw').first().textContent()
+    const rowText = await page.locator('dialog[data-dialog="sessions"] .pd-row.pz .cw').first().textContent()
     console.log(`# app: counter = 1/1; row text = ${JSON.stringify(rowText)}`)
-    assert.equal(await page.locator('#sessions-list .sx-hd').count(), 1)
     assert.equal(await page.locator('#btn-sessions .i svg').count(), 1, 'one glyph; the pause glyph shows while the batch is on screen')
     assert.equal(await page.locator('#btn-sessions .i').getAttribute('data-icon'), 'pause')
     await page.screenshot({ path: join(shots, 'app-menu-stopped.png') })
-    assert.equal(await page.locator('#pause-resume:not([disabled])').count(), 1, 'Retomar is enabled once everybody stopped')
+    assert.equal(await page.locator('dialog[data-dialog="sessions"] .pd-resume:not([disabled])').count(), 1, 'Retomar is enabled once everybody stopped')
     await page.waitForFunction(id => window.__tether.slots().find(s => s.slotId === id)?.turn === undefined, id, { timeout: 60_000 })
     assert.equal(await page.locator('.tether-tab .attn[data-mark="busy"]').count(), 0, 'the ball is gone after the Stop')
 
@@ -184,6 +190,7 @@ test('app pause: busy ball, Pausar button + counter, menu, pause.manage popup (l
     await page.keyboard.press('Escape')
     for (const width of [1280, 900]) {
       await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]?.setContentSize(w, 800), width)
+      await sleep(600) // the bar re-flows (toolbar-overflow) before the Tema button is looked at
       for (const scheme of ['light', 'dark'] as const) {
         await setTheme(page, scheme)
         assert.equal(await page.evaluate(() => window.__tether.runCommand('pause.manage')), 'ran')
@@ -199,9 +206,9 @@ test('app pause: busy ball, Pausar button + counter, menu, pause.manage popup (l
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800))
 
     // ---- Retomar (from the menu): the turn comes back ----
-    await openMenuIfClosed(page)
-    await page.waitForSelector('#sessions-list:not([hidden]) #pause-resume:not([disabled])')
-    await page.click('#pause-resume')
+    await page.evaluate(() => window.__tether.runCommand('pause.manage'))
+    await page.waitForSelector('dialog[data-dialog="sessions"][open] .pd-resume:not([disabled])')
+    await page.click('dialog[data-dialog="sessions"] .pd-resume')
     await page.waitForFunction(id => window.__tether.slots().find(s => s.slotId === id)?.turn === 'busy', id, { timeout: 90_000 })
     console.log('# app: after Retomar the turn is busy again')
     await page.waitForFunction(() => document.querySelector('#sessions-count')?.hasAttribute('hidden') === true, undefined, { timeout: 60_000 })
@@ -217,6 +224,5 @@ test('app pause: busy ball, Pausar button + counter, menu, pause.manage popup (l
 })
 
 test('fullscreen canary: ~/.claude.json has no fullscreenAutoDisabled after the pause test', () => {
-  const cfg = JSON.parse(readFileSync(join(homedir(), '.claude.json'), 'utf8')) as { fullscreenAutoDisabled?: unknown }
-  assert.ok(!cfg.fullscreenAutoDisabled, 'fullscreenAutoDisabled is set: a Claude session died before 10 s of life')
+  assertNoFullscreenMark(canaryRun)
 })

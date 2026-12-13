@@ -285,12 +285,13 @@ test('remote afar: a process row in the board says its record is read from afar,
     await page.waitForSelector('#conn.on', { timeout: 30_000 })
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1440, 900) })
     await page.evaluate(() => (window as unknown as { __tether: { runCommand(id: string): void } }).__tether.runCommand('processes.open'))
-    const row = '#pads div[data-pad="processes.list"] .pr-r[data-proc="web"]'
+    const row = '#pads div[data-pad="processes.list"] .rpad-row[data-key="r:web"]'
     // The pad's groups (by agent) are folded by default: open them all to see the row.
     await page.evaluate(() => (window as unknown as { __tether: { processesPadExpand(): void } }).__tether.processesPadExpand())
     await page.waitForSelector(row)
-    const marks = (): Promise<{ text: string; label: string }[]> => page.evaluate((sel) =>
-      [...document.querySelectorAll(`${sel} .pr-afar:not([hidden])`)].map((m) => ({ text: m.textContent ?? '', label: m.getAttribute('aria-label') ?? '' })), row)
+    // The row's sub line (the mold's) leads with "visto de longe" while a device reads the record.
+    const marks = (): Promise<{ text: string }[]> => page.evaluate((sel) =>
+      [...document.querySelectorAll(`${sel} .rpad-sub`)].map((m) => m.textContent ?? '').filter((t) => t.startsWith('visto de longe')).map((text) => ({ text })), row)
     const until = async (what: string, fn: () => Promise<boolean>): Promise<void> => {
       const end = Date.now() + 20_000
       while (Date.now() < end) { if (await fn()) return; await page.waitForTimeout(150) }
@@ -299,10 +300,10 @@ test('remote afar: a process row in the board says its record is read from afar,
 
     // nobody afar: no mark on the row
     assert.deepEqual(await marks(), [])
-    // a device attaches to the process: the row wears the mark, its sentence is the accessible name
+    // a device attaches to the process: the row's sub line leads with the mark
     remote = await DaemonClient.open(pipe, 'remote', { home, cred: cred.toString('hex') })
     await remote.request({ t: 'proc-attach', name: 'web' })
-    await until('the row says "visto de longe"', async () => { const m = await marks(); return m.length === 1 && m[0]!.text === 'visto de longe' && /de longe/.test(m[0]!.label) })
+    await until('the row says "visto de longe"', async () => { const m = await marks(); return m.length === 1 })
     // it detaches: the mark goes
     await remote.request({ t: 'proc-detach', name: 'web' })
     await until('the row has no mark', async () => (await marks()).length === 0)

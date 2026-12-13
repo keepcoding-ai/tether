@@ -42,6 +42,14 @@ describe('processes pad: owners and groups', () => {
 })
 
 describe('processes pad: the record', () => {
+  test('a record read from afar leads its sub line with the mark\'s word, and the signature changes', () => {
+    const near = procRecord(proc('web', { card: card('web', { purpose: 'prévia' }) }), undefined, noNames, NOW)
+    const far = procRecord(proc('web', { afar: {}, card: card('web', { purpose: 'prévia' }) }), undefined, noNames, NOW)
+    assert.ok(far.sub!.startsWith('visto de longe · '), far.sub)
+    assert.ok(!near.sub!.includes('de longe'))
+    assert.notEqual(far.sig, near.sig)
+  })
+
   test('running is active, stopped closed; the memory is the record\'s size; the time is when it last changed state', () => {
     const r = procRecord(proc('web', { memoryMB: 300, card: card('web', { ports: [5173], purpose: 'prévia' }) }), undefined, noNames, NOW)
     assert.deepEqual([r.id, r.state, r.title, r.sub, r.badge, r.bytes], ['web', 'active', 'web', ':5173 · sem prazo · prévia', ':5173', 300 * 1_048_576])

@@ -231,8 +231,8 @@ test('D. fold a group; the footer opens the closed view: a row\'s action, ✕ re
   const row = `.rpad-closed .rpad-row[data-key="${firstRow}"]`
   assert.equal(await page.isVisible(`${row} .rpad-remove`), false, 'actions hidden until hover')
   await page.hover(row)
-  await page.click(`${row} [data-act="reopen"]`)
-  assert.deepEqual(await page.evaluate(() => window.__rpad.closedActs()), [`reopen ${firstRow.slice(2)}`])
+  await page.click(`${row} .rpad-own-acts [data-act="detail"]`)
+  assert.deepEqual(await page.evaluate(() => window.__rpad.closedActs()), [`detail ${firstRow.slice(2)}`])
   const c0 = await page.evaluate(() => window.__rpad.counts())
   await page.hover(row)
   await page.click(`${row} .rpad-remove`)
@@ -242,6 +242,7 @@ test('D. fold a group; the footer opens the closed view: a row\'s action, ✕ re
   assert.equal((await view()).closed, 3999)
 
   await page.click('.rpad-closed .rpad-clear')
+  await page.click('.rpad-confirm .rpad-confirm-act') // "Limpar" asks once (confirmClearClosed) before releasing for good
   await page.waitForFunction(() => window.__rpad.view().closed === 0)
   await frame()
   assert.equal((await page.evaluate(() => window.__rpad.counts())).closed, 0, '"Limpar": every closed one released')

@@ -16,6 +16,9 @@ import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { stopPtyd } from './ptyd-driver.ts'
 import { CLAUDE_DIALECT } from './harness.ts'
+import { assertNoFullscreenMark, startCanaryRun } from './fullscreen-canary.ts'
+/** This file's own run start, for the fullscreen canary. */
+const canaryRun = startCanaryRun()
 
 type Hooks = {
   panelIds(): string[]
@@ -184,6 +187,5 @@ test('attention: a finished Claude turn badges its hidden desk, its tab and the 
 })
 
 test('fullscreen canary: ~/.claude.json has no fullscreenAutoDisabled after the attention test', () => {
-  const cfg = JSON.parse(readFileSync(join(homedir(), '.claude.json'), 'utf8')) as { fullscreenAutoDisabled?: unknown }
-  assert.ok(!cfg.fullscreenAutoDisabled, 'fullscreenAutoDisabled is set: a Claude session died before 10 s of life')
+  assertNoFullscreenMark(canaryRun)
 })
