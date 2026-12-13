@@ -6,7 +6,7 @@
 //      OS hands a link to it: ONE board pane is born in the DESK pad of the desk of the agent's pane (not the active desk, not the
 //      global pad, not a tab) and it shows the issues of the filter (kanban columns and cards of the seeded issues);
 //   3. `boards set --view list` changes the open pane to the list; `boards read` carries the link; a filter with a desk condition
-//      answers the "ainda não filtra" warning.
+//      is an ordinary condition: the answer says it ("desta mesa") and carries no warning (Q5 step c2 made it filter).
 // No build here: the app runs what app/dist holds (run `npm run app:build` first when the renderer changed).
 // Run alone: node --test test/e2e/app.boards-agent.test.ts   (TETHER_* unset; one E2E at a time)
 import { test } from 'node:test'
@@ -148,9 +148,11 @@ setInterval(() => {}, 1000)
     assert.ok(read.text.includes(`tether://board/${bid}`), `boards read carries the link:\n${read.text}`)
     assert.ok(read.text.includes('planejando 2') && read.text.includes('fazendo 1'), `and the count of each column:\n${read.text}`)
     const deskMade = await agent('create', { name: 'Por mesa', filter: { mom: ['planning'], desk: ['here'] } }, false)
-    assert.match(deskMade.text, /ainda não filtra/, `a desk condition answers the warning:\n${deskMade.text}`)
+    assert.doesNotMatch(deskMade.text, /ainda não filtra/, `a desk condition filters now: no warning:\n${deskMade.text}`)
+    assert.match(deskMade.text, /desta mesa/, `the answer says the condition in a sentence:\n${deskMade.text}`)
     const deskSet = await agent('set', { board: bid, filter: { mom: ['planning', 'doing'], desk: ['here'] } }, false)
-    assert.match(deskSet.text, /ainda não filtra/, 'boards set with a desk condition warns too')
+    assert.doesNotMatch(deskSet.text, /ainda não filtra/, 'boards set with a desk condition does not warn either')
+    assert.match(deskSet.text, /desta mesa/, 'and says it')
     assert.deepEqual(errors, [], 'no error in the console')
   } finally {
     await own.stop()

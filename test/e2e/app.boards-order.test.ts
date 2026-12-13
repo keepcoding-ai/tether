@@ -69,10 +69,14 @@ test('boards order: Alt+arrows and the grip move rows, the order is the board\'s
     const focusRow = (id: string) => pane.locator(`.bd-lr[data-key="${id}"] .bd-lt`).first().focus()
     const focused = (): Promise<string | undefined> => page.evaluate(() => (document.activeElement as HTMLElement | null)?.closest?.('.bd-lr')?.getAttribute('data-key') ?? undefined)
 
+    // The seeds are loose on purpose (one with no tag and no owner, two still for 5 days or more): the board offers "3 a arrumar" (Q5 step b), the
+    // quiet line of what is to tidy. This test is about the order, so "quiet" here is the line without that standing offer.
+    const says = async (): Promise<string[]> => (await pane.locator('.bd-lq:not([hidden]) .bd-lqt').allInnerTexts()).filter(t => !/a arrumar/.test(t))
     const own0 = await order()
     assert.equal(own0.length, 8)
     assert.equal((await record()).order, undefined, 'nobody placed a row: the record has no order and the rows go newest first')
-    assert.equal(await pane.locator('.bd-lq:not([hidden])').count(), 0, 'calm at rest: no quiet line when there is nothing to say')
+    assert.deepEqual(await says(), [], 'calm at rest: no quiet line about the order when there is nothing to say')
+    assert.match(await pane.locator('.bd-lq:not([hidden])').innerText(), /\d+ a arrumar/, 'only the standing offer to tidy up: some seeds are loose')
     assert.equal(await pane.locator('.bd-ln:not([hidden])').count(), 0, 'and no undo note')
 
     // ---- 1. Alt+Down: one step, the focus stays; two presses are one undo ----
@@ -172,7 +176,7 @@ test('boards order: Alt+arrows and the grip move rows, the order is the board\'s
     assert.equal((await record()).rev, recBefore.rev, 'sorting writes nothing, nor does the refused move')
     await pane.locator('[data-act="lback"]').click()
     await waitOrder(o4)
-    assert.equal(await pane.locator('.bd-lq:not([hidden])').count(), 0, 'back to my order: the line is gone')
+    assert.deepEqual(await says(), [], 'back to my order: the line is gone')
     await pane.locator('[data-act="sort"][data-k="title"]').click()
     await waitOrder(byTitle)
     await pane.locator(`.bd-lr[data-key="${byTitle[0]}"]`).hover()
@@ -180,7 +184,7 @@ test('boards order: Alt+arrows and the grip move rows, the order is the board\'s
     await page.locator('#ctx-menu li[data-row-id="boards.keep-sort"]').click()
     await waitOrder(byTitle)
     await page.waitForFunction(async ([b, w]) => (await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } })).result.board.order?.join() === (w as string[]).join(), [bid, byTitle] as const)
-    assert.equal(await pane.locator('.bd-lq:not([hidden])').count(), 0, 'kept: the sort state is over')
+    assert.deepEqual(await says(), [], 'kept: the sort state is over')
     await pane.locator('.bd-ln [data-act="lundo"]').click()
     await page.waitForFunction(([b, w]) => Object.values(window.__tether.ext.boards.board(b).listRows).flat().join() === (w as string[]).join(), [bid, byTitle] as const)
     await page.waitForFunction(async ([b, w]) => (await window.tether.request({ t: 'ext-request', ext: 'boards', name: 'read', args: { id: b } })).result.board.order?.join() === (w as string[]).join(), [bid, o4] as const)
@@ -227,7 +231,8 @@ test('boards order: Alt+arrows and the grip move rows, the order is the board\'s
     assert.equal((await order()).at(-1), newId, 'what entered is at the end, not at the top')
     assert.match(await pane.locator('.bd-lq:not([hidden])').innerText(), /1 nova no fim/)
     await pane.locator('[data-act="lnew"]').click()
-    await pane.locator('.bd-lq:not([hidden])').waitFor({ state: 'detached' })
+    for (let t = 0; (await says()).length > 0 && t < 60; t++) await sleep(250)
+    assert.deepEqual(await says(), [], 'the click on "Ir até lá" ends the news')
     assert.equal((await order()).at(-1), newId, 'still at the end')
     // leaves with the filter and comes back: its place is the old one
     const muro = seeds[7]!.id
@@ -237,7 +242,7 @@ test('boards order: Alt+arrows and the grip move rows, the order is the board\'s
     await ask(page, 'boards', 'set', { id: bid, filter: {} })
     await page.waitForFunction(([b, m]) => (Object.values(window.__tether.ext.boards.board(b).listRows).flat() as string[]).includes(m), [bid, muro] as const, { timeout: 15_000 })
     assert.equal((await order()).indexOf(muro), at, 'it comes back to its old place')
-    assert.equal(await pane.locator('.bd-lq:not([hidden])').count(), 0, 'and says nothing: what comes with the filter is not news')
+    assert.deepEqual(await says(), [], 'and says nothing: what comes with the filter is not news')
 
     // ---- 7. no issue changed ----
     for (const s of seeds) {

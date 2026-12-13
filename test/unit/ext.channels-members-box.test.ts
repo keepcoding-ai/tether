@@ -61,3 +61,29 @@ test('the members a gesture offers: Ensurdecer the ones that hear, Devolver a au
   const back = memberItems(m, undefined, 'undeafen')
   assert.deepEqual(back.map(i => [i.value, i.detail]), [['b', 'ensurdecido']])
 })
+
+test('the box with every agent groups by desk as the join did, and marks who the channel took out', () => {
+  const all: BoxAgent[] = [
+    { id: 'p', name: 'parado', kind: 'claude', desk: 'd1', deskTitle: 'Obra', ended: true },
+    { id: 'z', name: 'zz', kind: 'claude', desk: 'd2', deskTitle: 'Dois', deskAsleep: true },
+    { id: 'n', name: 'solto', kind: 'soul', noDesk: true },
+    { id: 'g', name: 'gaveta', kind: 'claude' },
+    { id: 'o', name: 'outra', kind: 'codex', desk: 'd3', deskTitle: 'Tres', removed: true },
+    { id: 'a', name: 'aqui', kind: 'claude', desk: 'd1', deskTitle: 'Obra' },
+    { id: 'b', name: 'bi', kind: 'claude', desk: 'd2', deskTitle: 'Dois' },
+  ]
+  const order = { active: 'd1', desks: ['d1', 'd3', 'd2'] }
+  const page = agentsPage(all, { query: '', tags: [] }, 50, order)
+  assert.deepEqual(page.items.map(a => a.id), ['a', 'o', 'b', 'g', 'n', 'p', 'z'])
+  const items = page.items.map(a => agentBoxItem(a, a.id === 'a', undefined, order))
+  assert.deepEqual(items.map(i => i.group), ['Nesta mesa · Obra', 'Mesa · Tres', 'Mesa · Dois', 'Gaveta e blocos', 'Sem mesa', 'Parados', 'Parados'])
+  assert.equal(items[0]!.detail, 'no canal')
+  assert.equal(items[1]!.detail, 'tirado deste canal')
+  assert.equal(items[4]!.detail, 'sem mesa')
+  assert.equal(items[5]!.detail, 'parado')
+  assert.match(items[6]!.detail!, /^mesa /)
+  // A page boundary keeps each group one run.
+  const p1 = agentsPage(all, { query: '', tags: [] }, 3, order)
+  const p2 = agentsPage(all, { query: '', tags: [], cursor: p1.next! }, 3, order)
+  assert.deepEqual([...p1.items, ...p2.items].map(a => a.id), ['a', 'o', 'b', 'g', 'n', 'p'])
+})

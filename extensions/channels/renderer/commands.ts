@@ -243,15 +243,30 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
       const items = r.items.map(m => noDeskRow(memberItem(m, ownerId, emblemOf, kindOf, () => (m.ended ? undefined : m.state)), looseSet.has(m.id)))
       return { items, ...(r.next !== undefined ? { next: r.next } : {}) }
     }
+    // Every agent, grouped as the join's list was (the active desk, the other desks, the drawer, "Sem mesa", "Parados"), and who the
+    // channel took out marked: read once per opening (the removed ids are one `members` request, asked at the first page).
     let everyone: BoxAgent[] | undefined
-    const agentPage = (q: PickPageQuery): { items: PickItem<string>[]; next?: string } => {
-      everyone ??= ui.agents.list().map((a): BoxAgent => {
-        const f = facts.get(a.slotId)
-        const v = f ? paneStateOf(f.facts) : undefined
-        return { id: a.slotId, name: a.name, kind: a.kind, ...(f ? { desk: f.desk } : a.deskId !== undefined ? { desk: a.deskId } : {}), ...(v ? { state: v.state } : {}), ...(!a.alive || v?.mark === 'ended' ? { ended: true } : {}), ...(a.placed === false && a.alive ? { noDesk: true } : {}) }
-      })
-      const r = agentsPage(everyone, q)
-      return { items: r.items.map(a => agentBoxItem(a, inside.has(a.id), emblemOf)), ...(r.next !== undefined ? { next: r.next } : {}) }
+    const deskList = ui.desks.list()
+    const order = { active: ui.desks.activeId(), desks: deskList.map(d => d.id) }
+    const asleepDesks = new Set(deskList.filter(d => d.asleep).map(d => d.id))
+    const deskTitles = new Map(tree.map(d => [d.id, d.name]))
+    const agentPage = async (q: PickPageQuery): Promise<{ items: PickItem<string>[]; next?: string }> => {
+      if (!everyone) {
+        const removed = new Set(await membersOf(channel.id).then(r => r.removed ?? [], () => [] as string[]))
+        everyone = ui.agents.list().map((a): BoxAgent => {
+          const f = facts.get(a.slotId)
+          const v = f ? paneStateOf(f.facts) : undefined
+          const desk = f ? f.desk : a.deskId
+          const title = desk !== undefined ? (a.deskTitle ?? deskTitles.get(desk)) : undefined
+          return {
+            id: a.slotId, name: a.name, kind: a.kind, ...(desk !== undefined ? { desk } : {}), ...(title !== undefined ? { deskTitle: title } : {}),
+            ...(v ? { state: v.state } : {}), ...(!a.alive || v?.mark === 'ended' ? { ended: true } : {}), ...(a.placed === false && a.alive ? { noDesk: true } : {}),
+            ...(f?.facts.deskAsleep || (desk !== undefined && asleepDesks.has(desk)) ? { deskAsleep: true } : {}), ...(removed.has(a.slotId) ? { removed: true } : {}),
+          }
+        })
+      }
+      const r = agentsPage(everyone, q, undefined, order)
+      return { items: r.items.map(a => agentBoxItem(a, inside.has(a.id), emblemOf, order)), ...(r.next !== undefined ? { next: r.next } : {}) }
     }
     // The box of the members (the count's, "Juntar agente…"): each member's row has the member's menu of the channel's view.
     const menuOf = o.pack ? deps.memberMenu?.(channel.id) : undefined
@@ -261,7 +276,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
       confirmLabel: o.confirmLabel, confirmHint: o.confirmHint,
       tags: boxTags(membersDesks(tree, inside), o.pack ? ids.length : undefined),
       ...(o.pack ? { held: ids, ...(o.pack.on ? { tagsOn: [MEMBERS_PACK] } : {}) } : {}),
-      page: q => (!o.pack || chipsOf(q.tags).pack ? memberPage(q) : Promise.resolve(agentPage(q))),
+      page: q => (!o.pack || chipsOf(q.tags).pack ? memberPage(q) : agentPage(q)),
     })
     return chosen
   }
