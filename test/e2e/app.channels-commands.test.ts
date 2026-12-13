@@ -191,6 +191,10 @@ test('channel commands: picker, two steps, confirmations and menus', { timeout: 
     assert.equal(second.length, 3, 'every agent, members included')
     assert.ok(second.find(t => t.includes('bancada'))?.includes('no canal'), 'bancada is in already')
     assert.ok(second.filter(t => !t.includes('bancada')).every(t => !t.includes('no canal')), 'the others are outside')
+    // Grouped by desk as the join's list was: the three are in the active desk, under one heading.
+    const heads2 = await page.locator('dialog.picker li.pk-group').allInnerTexts()
+    assert.equal(heads2.length, 1, `one group: ${heads2.join(' | ')}`)
+    assert.match(heads2[0]!, /^Nesta mesa · /i, `the active desk's group: ${heads2.join(' | ')}`)
     await page.locator('dialog.picker li.pk-item', { hasText: nameA }).click() // in the many box a click marks
     await page.keyboard.press('Enter')
     await waitUntil(() => a in members(conf), 10_000, 'a joined by the picker')
@@ -260,6 +264,13 @@ test('channel commands: picker, two steps, confirmations and menus', { timeout: 
     assert.equal(joinRows.length, 4, `every agent: ${joinRows.join(' | ')}`)
     assert.ok(joinRows.find(t => t.includes('pesquisa'))?.includes('no canal') === false, `the other desk's agent is offered: ${joinRows.join(' | ')}`)
     assert.ok(joinRows.find(t => t.includes(nameC))?.includes('no canal') === false, `the one taken out is offered again: ${joinRows.join(' | ')}`)
+    assert.ok(joinRows.find(t => t.includes(nameC))?.includes('tirado deste canal'), `the one taken out says so: ${joinRows.join(' | ')}`)
+    assert.ok(joinRows.filter(t => !t.includes(nameC)).every(t => !t.includes('tirado deste canal')), `only the one taken out: ${joinRows.join(' | ')}`)
+    // The groups in order: the active desk, then the other desk (each heading a line of the list).
+    const heads = (await page.locator('dialog.picker li.pk-group').allInnerTexts()).map(t => t.trim())
+    assert.equal(heads.length, 2, `two groups: ${heads.join(' | ')}`)
+    assert.match(heads[0]!, /^Nesta mesa · /i, `the active desk first: ${heads.join(' | ')}`)
+    assert.match(heads[1]!, /^Mesa · /i, `the other desk after: ${heads.join(' | ')}`)
     await page.waitForTimeout(400) // the picker's opening fade
     await page.screenshot({ path: join('C:/atrium/.tmp/tether-agents', 'onda-3', 'gestao', 'g5-juntar.png') })
 
