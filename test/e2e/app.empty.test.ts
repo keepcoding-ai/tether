@@ -121,11 +121,11 @@ test('app empty: chooser offers Vazio/Nota, empty panes by chord/command/dialog,
     assert.ok(daemonPid && pidAlive(daemonPid), 'the app spawned a tetherd')
     daemons.push(await claim(daemonPid, { cmdIncludes: daemonMain, what: 'tetherd' }))
 
-    // 1. The popup: the profiles, then Nota and Vazio; a PowerShell is opened from it by a click.
+    // 1. The popup: the profiles, then the Novo section (Nota, Criar canal) and Vazio; a PowerShell is opened from it by a click.
     await page.click('#btn-new')
     await page.waitForSelector('#dlg-new[open]')
     const groupLabels = await page.locator('#dlg-new .ch-sep').allInnerTexts()
-    assert.deepEqual(groupLabels.slice(-2).map(s => s.trim().toLowerCase()), ['nota', 'vazio'], groupLabels.join(' | ')) // innerText carries the CSS uppercase
+    assert.deepEqual(groupLabels.slice(-2).map(s => s.trim().toLowerCase()), ['novo', 'vazio'], groupLabels.join(' | ')) // innerText carries the CSS uppercase
     assert.equal(await page.locator('#dlg-new .ch-item[data-kind="empty"] .ch-name').innerText(), 'Vazio — escolher depois')
     assert.equal(await page.locator('#dlg-new .ch-item[data-kind="note-new"]').count(), 1)
     assert.equal(await page.locator('#dlg-new .ch-item[data-kind="note-open"]').count(), 1)
