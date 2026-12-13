@@ -2209,7 +2209,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ui.profiles.registerOption({ key: PROFILE_OPTION, label: PROFILE_OPTION_LABEL, hint: PROFILE_OPTION_HINT }),
     ui.pads.register({ id: PAD_ID, create: host => new Pad(host) }),
     ui.panes.register({
-      id: 'web', idPrefix: WEB_PANE_PREFIX, component: WEB_COMPONENT, tabComponent: WEB_TAB, hasSlot: false, icon: 'globe-simple',
+      id: 'web', idPrefix: WEB_PANE_PREFIX, component: WEB_COMPONENT, tabComponent: WEB_TAB, hasSlot: false, icon: 'globe-simple', remote: manifest.contributes!.paneTypes![0]!.remote,
       optionsOf: p => ({ id: p.id, component: WEB_COMPONENT, tabComponent: WEB_TAB, title: p.title ?? 'Guia', params: p.params ?? {} }),
       create: () => new Panel(), tab: tabSpec, has: id => panels.has(id),
       // What is typed in the page lives only in it; its content does not answer for it yet (pane-work.ts).

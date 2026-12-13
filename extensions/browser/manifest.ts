@@ -30,7 +30,7 @@ export const manifest: ExtensionManifest = {
       { command: REOPEN_LAST_COMMAND_ID, title: 'Navegador: reabrir a última guia sua', category: 'Navegador', icon: 'arrow-counter-clockwise' },
     ],
     paneTypes: [{
-      id: 'web', idPrefix: WEB_PANE_PREFIX, component: WEB_COMPONENT, tabComponent: WEB_TAB,
+      id: 'web', idPrefix: WEB_PANE_PREFIX, component: WEB_COMPONENT, tabComponent: WEB_TAB, remote: 'pc-only',
       optionsOf: p => ({ id: p.id, component: WEB_COMPONENT, tabComponent: WEB_TAB, title: p.title ?? 'Guia', params: p.params ?? {} }),
     }],
     settings: {

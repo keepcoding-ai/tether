@@ -16,22 +16,22 @@ export function previewPaneOptions(id: string, path: string, kind: 'md' | 'html'
 const previewOptionsOf = (p: SavedPaneShape): PaneOptionsShape => previewPaneOptions(p.id, previewParams(p.params)?.path ?? '', previewKindOf(p.params), p.params, p.title ?? undefined)
 
 export const noteLayout: PaneTypeContribution = {
-  id: 'note', idPrefix: NOTE_PANEL_PREFIX, component: NOTE_COMPONENT, tabComponent: NOTE_TAB,
+  id: 'note', idPrefix: NOTE_PANEL_PREFIX, component: NOTE_COMPONENT, tabComponent: NOTE_TAB, remote: 'item',
   optionsOf: p => ({ id: p.id, component: NOTE_COMPONENT, tabComponent: NOTE_TAB, title: p.title ?? p.id, params: p.params ?? {} }),
 }
 
 export const mdPreviewLayout: PaneTypeContribution = {
-  id: 'md-preview', idPrefix: PREVIEW_PANEL_PREFIX, component: PREVIEW_COMPONENT, tabComponent: PREVIEW_TAB,
+  id: 'md-preview', idPrefix: PREVIEW_PANEL_PREFIX, component: PREVIEW_COMPONENT, tabComponent: PREVIEW_TAB, remote: 'item',
   owns: p => previewKindOf(p.params) === 'md', optionsOf: previewOptionsOf,
 }
 
 export const htmlPreviewLayout: PaneTypeContribution = {
-  id: 'html-preview', idPrefix: PREVIEW_PANEL_PREFIX, component: HTML_PREVIEW_COMPONENT, tabComponent: PREVIEW_TAB,
+  id: 'html-preview', idPrefix: PREVIEW_PANEL_PREFIX, component: HTML_PREVIEW_COMPONENT, tabComponent: PREVIEW_TAB, remote: 'item',
   owns: p => previewKindOf(p.params) === 'html', optionsOf: previewOptionsOf,
 }
 
 export const imagePreviewLayout: PaneTypeContribution = {
-  id: 'image-preview', idPrefix: PREVIEW_PANEL_PREFIX, component: IMAGE_PREVIEW_COMPONENT, tabComponent: PREVIEW_TAB,
+  id: 'image-preview', idPrefix: PREVIEW_PANEL_PREFIX, component: IMAGE_PREVIEW_COMPONENT, tabComponent: PREVIEW_TAB, remote: 'item',
   owns: p => previewKindOf(p.params) === 'image', optionsOf: previewOptionsOf,
 }
 

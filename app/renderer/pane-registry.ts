@@ -15,6 +15,7 @@ import type { Chord, KeyLike } from './shortcuts.ts'
 import type { PeekMode } from './pane-loan-rules.ts'
 import type { PaneTabSpec } from './pane-tab-rules.ts'
 import type { PaneWorkDeclaration } from './pane-work.ts'
+import type { RemoteUse } from '../../extensions/types.ts'
 
 export type Disposable = IDisposable
 
@@ -40,6 +41,8 @@ export interface PaneLayout {
   placement?: 'main-area'
   /** @deprecated use `placement: 'main-area'`. Still read from outside extensions: the registry normalizes it on register. */
   affinity?: 'desk'
+  /** How its panes reach the remote app (extensions/types.ts RemoteUse). Required: the core's types and the extensions' answer alike. */
+  remote: RemoteUse
   /** Among types sharing a prefix, whether this one owns the saved pane (the previews tell md from html by their params). */
   owns?(pane: SavedPane): boolean
   /** The dockview options of a pane from its saved state (moving a pane between desks rebuilds it from these). */

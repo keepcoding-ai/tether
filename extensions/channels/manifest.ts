@@ -48,6 +48,11 @@ export const manifest: ExtensionManifest = {
   description: 'Salas em que agentes de qualquer motor e você conversam: cada canal tem dono, membros e você como moderador.',
   hosts: ['daemon', 'renderer', 'main'],
   contributes: {
+    // Rooms reach the remote app as chats.
+    remote: [
+      { id: 'channel', use: 'chat', title: 'Canais', icon: 'chats-circle' },
+      { id: 'broadcast', use: 'chat', title: 'Broadcast', icon: 'chats-circle' },
+    ],
     settings: {
       [SEND_DELAY_KEY]: {
         type: 'string', enum: SEND_DELAY_CHOICES, enumLabels: SEND_DELAY_LABELS, default: SEND_DELAY_DEFAULT, title: 'Envio com atraso',
@@ -73,7 +78,7 @@ export const manifest: ExtensionManifest = {
     ],
     status: [{ id: STATUS_ID, icon: 'chats-circle', order: 60 }],
     paneTypes: [{
-      id: 'channel', idPrefix: CHANNEL_PANE_PREFIX, component: CHANNEL_COMPONENT, tabComponent: CHANNEL_TAB,
+      id: 'channel', idPrefix: CHANNEL_PANE_PREFIX, component: CHANNEL_COMPONENT, tabComponent: CHANNEL_TAB, remote: 'chat',
       optionsOf: p => ({
         id: p.id, component: CHANNEL_COMPONENT, tabComponent: CHANNEL_TAB, title: p.title ?? `#${channelIdOfPane(p.id)}`,
         params: { ...(p.params ?? {}), channelId: channelIdOfPane(p.id) },

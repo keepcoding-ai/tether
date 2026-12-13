@@ -11,7 +11,7 @@ export const PAD_ID = 'computer.control'
 export const REPLAY_PANE_PREFIX = 'computer-replay:'
 /** The quick view of a session's replay (replay-pane.ts). Ids end up in layout.json and never change. */
 export const REPLAY_LAYOUT: PaneTypeContribution = {
-  id: 'computer-replay', placement: 'main-area', idPrefix: REPLAY_PANE_PREFIX, component: 'computer-replay', tabComponent: 'computer-replay-tab',
+  id: 'computer-replay', placement: 'main-area', idPrefix: REPLAY_PANE_PREFIX, component: 'computer-replay', tabComponent: 'computer-replay-tab', remote: 'pc-only',
   optionsOf: p => ({ id: p.id, component: 'computer-replay', tabComponent: 'computer-replay-tab', title: p.title ?? 'Replay', params: p.params ?? {} }),
 }
 

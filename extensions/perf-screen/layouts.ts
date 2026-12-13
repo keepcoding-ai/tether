@@ -4,6 +4,6 @@ import { PERF_COMPONENT, PERF_PANEL_PREFIX, PERF_TAB, PERF_TITLE } from '../../a
 import type { PaneTypeContribution } from '../types.ts'
 
 export const PERF_SCREEN_LAYOUT: PaneTypeContribution = {
-  id: 'perf', placement: 'main-area', idPrefix: PERF_PANEL_PREFIX, component: PERF_COMPONENT, tabComponent: PERF_TAB,
+  id: 'perf', placement: 'main-area', idPrefix: PERF_PANEL_PREFIX, component: PERF_COMPONENT, tabComponent: PERF_TAB, remote: 'pc-only',
   optionsOf: p => ({ id: p.id, component: PERF_COMPONENT, tabComponent: PERF_TAB, title: PERF_TITLE, params: {} }),
 }

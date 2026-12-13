@@ -9,6 +9,6 @@ export const DEVICES_PREFIX = 'remote-devices:'
 export const DEVICES_TITLE = 'Aparelhos'
 
 export const DEVICES_LAYOUT: PaneTypeContribution = {
-  id: 'remote.devices', placement: 'main-area', idPrefix: DEVICES_PREFIX, component: DEVICES_COMPONENT, tabComponent: DEVICES_TAB,
+  id: 'remote.devices', placement: 'main-area', idPrefix: DEVICES_PREFIX, component: DEVICES_COMPONENT, tabComponent: DEVICES_TAB, remote: 'item',
   optionsOf: p => ({ id: p.id, component: DEVICES_COMPONENT, tabComponent: DEVICES_TAB, title: DEVICES_TITLE, params: {} }),
 }

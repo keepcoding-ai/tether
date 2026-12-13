@@ -4,6 +4,6 @@ import { QUICK_ACTIONS_COMPONENT, QUICK_ACTIONS_PANEL_PREFIX, QUICK_ACTIONS_TAB,
 import type { PaneTypeContribution } from '../types.ts'
 
 export const QUICK_ACTIONS_LAYOUT: PaneTypeContribution = {
-  id: 'quick-actions', placement: 'main-area', idPrefix: QUICK_ACTIONS_PANEL_PREFIX, component: QUICK_ACTIONS_COMPONENT, tabComponent: QUICK_ACTIONS_TAB,
+  id: 'quick-actions', placement: 'main-area', idPrefix: QUICK_ACTIONS_PANEL_PREFIX, component: QUICK_ACTIONS_COMPONENT, tabComponent: QUICK_ACTIONS_TAB, remote: 'pc-only',
   optionsOf: p => ({ id: p.id, component: QUICK_ACTIONS_COMPONENT, tabComponent: QUICK_ACTIONS_TAB, title: QUICK_ACTIONS_TITLE, params: {} }),
 }

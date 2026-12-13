@@ -14,7 +14,7 @@ export const manifest: ExtensionManifest = {
   hosts: ['main', 'renderer'],
   contributes: {
     paneTypes: [{
-      id: 'surface-probe', idPrefix: PANEL_PREFIX, component: PANEL_COMPONENT, tabComponent: PANEL_TAB,
+      id: 'surface-probe', idPrefix: PANEL_PREFIX, component: PANEL_COMPONENT, tabComponent: PANEL_TAB, remote: 'pc-only',
       optionsOf: p => ({ id: p.id, component: PANEL_COMPONENT, tabComponent: PANEL_TAB, title: p.title ?? 'Superfície', params: p.params ?? {} }),
     }],
   },

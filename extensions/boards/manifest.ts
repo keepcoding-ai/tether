@@ -15,7 +15,7 @@ export const BOARD_TAB = 'boards-board-tab'
 
 /** The board's tab as layout.json knows it; everything is rebuilt from the params `{boardId}`. A board lives in pads too, so it has no placement (anywhere). */
 export const BOARD_LAYOUT: PaneTypeContribution = {
-  id: BOARD_TYPE, idPrefix: BOARD_PREFIX, component: BOARD_COMPONENT, tabComponent: BOARD_TAB,
+  id: BOARD_TYPE, idPrefix: BOARD_PREFIX, component: BOARD_COMPONENT, tabComponent: BOARD_TAB, remote: 'item',
   optionsOf: p => ({ id: p.id, component: BOARD_COMPONENT, tabComponent: BOARD_TAB, title: p.title ?? 'Quadro', params: p.params ?? {} }),
 }
 

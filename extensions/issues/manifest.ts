@@ -16,7 +16,7 @@ export const ISSUE_TAB = 'issues-issue-tab'
 
 /** The issue's tab as layout.json knows it; everything is rebuilt from the params `{issueId}` (the title is read again on load). */
 export const ISSUE_LAYOUT: PaneTypeContribution = {
-  id: ISSUE_TYPE, placement: 'main-area', idPrefix: ISSUE_PREFIX, component: ISSUE_COMPONENT, tabComponent: ISSUE_TAB,
+  id: ISSUE_TYPE, placement: 'main-area', idPrefix: ISSUE_PREFIX, component: ISSUE_COMPONENT, tabComponent: ISSUE_TAB, remote: 'item',
   optionsOf: p => ({ id: p.id, component: ISSUE_COMPONENT, tabComponent: ISSUE_TAB, title: p.title ?? 'Issue', params: p.params ?? {} }),
 }
 
@@ -31,7 +31,7 @@ export const WORKFLOW_COMPONENT = 'issues-workflow'
 export const WORKFLOW_TAB = 'issues-workflow-tab'
 
 export const WORKFLOW_LAYOUT: PaneTypeContribution = {
-  id: WORKFLOW_TYPE, placement: 'main-area', idPrefix: WORKFLOW_PREFIX, component: WORKFLOW_COMPONENT, tabComponent: WORKFLOW_TAB,
+  id: WORKFLOW_TYPE, placement: 'main-area', idPrefix: WORKFLOW_PREFIX, component: WORKFLOW_COMPONENT, tabComponent: WORKFLOW_TAB, remote: 'item',
   optionsOf: p => ({ id: p.id, component: WORKFLOW_COMPONENT, tabComponent: WORKFLOW_TAB, title: p.title ?? 'Workflow', params: p.params ?? {} }),
 }
 

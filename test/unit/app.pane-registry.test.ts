@@ -77,7 +77,7 @@ describe('pane registry: layout.json compatibility', () => {
     assert.equal(registry.bySaved({ id: 'gone:1', title: 'Antiga', params: { gone: { any: 1 } } })?.id, 'terminal')
     assert.equal(registry.bySaved({ id: 'gone:1' })?.id, 'terminal')
     const r = coreRegistry()
-    const removed = r.register({ id: 'demo', idPrefix: 'demo:', component: 'demo', tabComponent: 'demo-tab', hasSlot: false, owns: () => true, optionsOf: p => ({ id: p.id, component: 'demo' }) })
+    const removed = r.register({ id: 'demo', idPrefix: 'demo:', component: 'demo', tabComponent: 'demo-tab', hasSlot: false, remote: 'pc-only', owns: () => true, optionsOf: p => ({ id: p.id, component: 'demo' }) })
     assert.equal(r.bySaved({ id: 'demo:1', params: {} })?.id, 'demo')
     removed.dispose()
     assert.equal(r.bySaved({ id: 'demo:1', params: {} })?.id, 'terminal')
@@ -153,7 +153,7 @@ describe('pane registry: a board in several places (ids `board:<id>` and `board:
 describe('pane registry: registration', () => {
   test('a duplicate id is refused; dispose unregisters', () => {
     const r = new PaneRegistry<PaneLayout>()
-    const extra: PaneLayout = { id: 'demo', idPrefix: 'demo:', component: 'demo', tabComponent: 'demo-tab', hasSlot: false, optionsOf: p => ({ id: p.id, component: 'demo' }) }
+    const extra: PaneLayout = { id: 'demo', idPrefix: 'demo:', component: 'demo', tabComponent: 'demo-tab', hasSlot: false, remote: 'pc-only', optionsOf: p => ({ id: p.id, component: 'demo' }) }
     const d = r.register(extra)
     assert.throws(() => r.register(extra))
     assert.equal(r.byId('demo:1')?.id, 'demo')
@@ -165,7 +165,7 @@ describe('pane registry: registration', () => {
 
   test('the longest prefix wins; `owns` picks among types sharing a prefix', () => {
     const r = coreRegistry()
-    r.register({ id: 'deep', idPrefix: 'note:deep:', component: 'deep', tabComponent: 'deep-tab', hasSlot: true, optionsOf: p => ({ id: p.id, component: 'deep' }) })
+    r.register({ id: 'deep', idPrefix: 'note:deep:', component: 'deep', tabComponent: 'deep-tab', hasSlot: true, remote: 'pc-only', optionsOf: p => ({ id: p.id, component: 'deep' }) })
     assert.equal(r.byId('note:deep:1')?.id, 'deep')
     assert.equal(r.byId('note:1')?.id, 'note')
     assert.equal(r.bySaved({ id: 'preview:1', params: { preview: { path: 'a.html', kind: 'html' } } })?.id, 'html-preview')

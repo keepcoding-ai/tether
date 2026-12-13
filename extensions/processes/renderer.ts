@@ -425,7 +425,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     feed,
     ...pads.register(),
     ui.panes.register({
-      id: 'process', idPrefix: PROCESS_PANE_PREFIX, component: PROCESS_COMPONENT, tabComponent: PROCESS_TAB, hasSlot: false, icon: 'pulse',
+      id: 'process', idPrefix: PROCESS_PANE_PREFIX, component: PROCESS_COMPONENT, tabComponent: PROCESS_TAB, hasSlot: false, icon: 'pulse', remote: manifest.contributes!.paneTypes![0]!.remote,
       optionsOf: p => ({ id: p.id, component: PROCESS_COMPONENT, tabComponent: PROCESS_TAB, title: p.title ?? p.id.slice(PROCESS_PANE_PREFIX.length), params: p.params ?? {} }),
       create: () => new OutputPanel(), has: id => outputs.has(id),
       work: { none: 'read-only output; the process and the actions on it do not depend on the pane' },

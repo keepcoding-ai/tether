@@ -78,6 +78,26 @@ export interface PaneOptionsShape {
 }
 
 /**
+ * How a feature reaches the remote app (phone, tablet), made of chats and items:
+ *   'direct'   an agent of the terminal, seen there as a conversation ("Direto");
+ *   'chat'     a room where agents and the person talk (channels, broadcast);
+ *   'item'     content without geometry, shown there as an item (a note, an issue, a board, a preview);
+ *   'pc-only'  stays on the PC: it needs the screen's geometry or is the PC's own (a raw shell, the browser, a settings screen).
+ */
+export type RemoteUse = 'direct' | 'chat' | 'item' | 'pc-only'
+
+/** What reaches the remote app and is not a pane type (`contributes.remote`): an agent engine, a kind of room. */
+export interface RemoteFeatureContribution {
+  /** Unique within the extension. */
+  id: string
+  use: RemoteUse
+  /** The name the remote app shows. */
+  title: string
+  /** An icon name of app/renderer/icons.ts; an unknown one draws the default. */
+  icon?: string
+}
+
+/**
  * A pane type's identity in layout.json (VS Code `contributes.customEditors`: the view type is declared, the provider is
  * registered on activation). The core reads it even when the extension is off, so a saved pane of the type keeps its
  * place, id and params (a placeholder stands in) instead of being taken for a slot. Never renamed once released.
@@ -97,6 +117,8 @@ export interface PaneTypeContribution {
   placement?: 'main-area'
   /** @deprecated use `placement: 'main-area'`. Still read from outside extensions: the registry normalizes it on register. */
   affinity?: 'desk'
+  /** How its panes reach the remote app (RemoteUse). Required: a new type answers before it compiles. */
+  remote: RemoteUse
 }
 
 /** A group of the chooser (the "Novo painel" list and the empty pane): a heading with its items. */
@@ -278,6 +300,8 @@ export interface ExtensionManifest {
     panePills?: readonly PanePillContribution[]
     /** Background process recipes the person turns on from the Processos pad ("Receitas" → "Ligar"). */
     procRecipes?: readonly ProcRecipeContribution[]
+    /** What reaches the remote app and is not a pane type: an agent engine declares 'direct', a kind of room 'chat'. */
+    remote?: readonly RemoteFeatureContribution[]
   }
 }
 

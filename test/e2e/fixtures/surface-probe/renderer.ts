@@ -57,7 +57,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   ui.test.expose('unfreeze', (n: number) => { holds.get(n)?.dispose(); holds.delete(n) })
 
   return [ui.panes.register({
-    id: 'surface-probe', idPrefix: PANEL_PREFIX, component: PANEL_COMPONENT, tabComponent: PANEL_TAB, hasSlot: false, icon: 'question',
+    id: 'surface-probe', idPrefix: PANEL_PREFIX, component: PANEL_COMPONENT, tabComponent: PANEL_TAB, hasSlot: false, icon: 'question', remote: manifest.contributes!.paneTypes![0]!.remote,
     optionsOf: p => ({ id: p.id, component: PANEL_COMPONENT, tabComponent: PANEL_TAB, title: p.title ?? 'Superfície', params: p.params ?? {} }),
     create: () => new Panel(), has: id => mounted.has(id),
     work: { none: 'a probe of the surfaces; nothing is typed in it' },
