@@ -339,7 +339,7 @@ export class IssuePane {
     this.show(item)
   }
 
-  /** A field holds text the person wrote: the tab must not be closed by someone else (the type's `settle`). */
+  /** A field holds text the person wrote: the tab must not be closed by someone else (the content's `pending`). */
   hasDraft(): boolean { return (this.acts?.hasDraft() ?? false) || (this.wf?.hasDraft ?? false) }
 
   /** What the tests read of the workflow's section. */

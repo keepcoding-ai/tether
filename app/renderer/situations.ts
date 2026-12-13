@@ -6,6 +6,7 @@ import { agentTable } from './agent-ui.ts'
 import { folderNameOf, slotIsLive } from '../shared/agent-info.ts'
 import type { Profile, SlotKind, SlotState } from '../../src/daemon/protocol.ts'
 import type { DialogContext, DialogSpec } from '../shared/dialog.ts'
+import type { LeaveNotice, LeaveQuestion } from './pane-leave.ts'
 import type { LinkAssociation } from '../shared/api.ts'
 import { isUnsafe } from '../../src/core/unsafe.ts'
 import { KIND_ICON } from './icons.ts'
@@ -333,6 +334,60 @@ export function moveFailedSituation(message: string): DialogSpec {
     title: 'Não foi possível mover',
     message: `${message} Tudo continua onde estava.`,
     choices: [{ id: 'ok', icon: 'check', label: 'Entendi', consequence: 'Os painéis seguem rodando, no mesmo lugar.', tone: 'neutral' }],
+    escChoice: 'ok',
+  }
+}
+
+/**
+ * The person closes or moves tabs that would lose something (pane-leave.ts asks). What it communicates: "this, in these
+ * tabs, would be lost; save it, discard it, or cancel and keep everything as it is". Saving is offered only when everything
+ * listed can be saved (`q.save`); otherwise cancelling is the way to save it first. Never what was typed: only the labels
+ * the tab gives. Cancel is Esc and the default; the keys typed in transit are dropped.
+ */
+export function leaveSituation(q: LeaveQuestion): DialogSpec {
+  const close = q.kind === 'close'
+  const one = q.guides.length === 1 ? q.guides[0] : undefined
+  const lines = one ? one.labels.map(l => `• ${l}`) : q.guides.map(g => `${g.title.trim() || 'guia sem título'}: ${g.labels.join(', ')}`)
+  return {
+    situation: close ? 'leave-close' : 'leave-move',
+    tone: 'warn',
+    icon: 'warning',
+    title: q.title,
+    message: q.message,
+    context: { icon: 'note-pencil', name: one ? (one.title.trim() || 'guia sem título') : `${q.guides.length} guias`, lines },
+    choices: [
+      ...(q.save !== undefined
+        ? [{
+            id: 'save', icon: 'floppy-disk', label: q.save, tone: 'safe' as const,
+            consequence: close ? 'Salva o que está acima e fecha. Se não der para salvar, a guia fica aberta.' : 'Salva o que está acima e move. Se não der para salvar, a guia fica onde está.',
+          }]
+        : []),
+      {
+        id: 'leave', icon: close ? 'trash' : 'arrow-square-out', label: q.confirm, tone: 'destructive',
+        consequence: q.save !== undefined
+          ? (close ? 'O que está acima se perde.' : 'O que está acima se perde no caminho.')
+          : (close ? 'O que está acima se perde. Para salvar antes, cancele.' : 'O que está acima se perde no caminho. Para salvar antes, cancele.'),
+      },
+    ],
+    cancelLabel: q.cancel,
+    guardTyping: true,
+  }
+}
+
+/** Something about closing or moving tabs the person should know (pane-leave.ts `notify`); with `retry`, a way to try again. */
+export function leaveNoticeSituation(notice: LeaveNotice): DialogSpec {
+  return {
+    situation: 'leave-notice',
+    tone: 'warn',
+    icon: 'warning',
+    title: 'Guia não fechou ou não mudou de lugar',
+    message: notice.message,
+    choices: notice.retry
+      ? [
+          { id: 'retry', icon: 'arrow-clockwise', label: 'Tentar de novo', consequence: 'Abre a guia outra vez e devolve o que estava escrito.', tone: 'safe' },
+          { id: 'ok', icon: 'check', label: 'Depois', consequence: 'Fica guardado até fechar o app.', tone: 'neutral' },
+        ]
+      : [{ id: 'ok', icon: 'check', label: 'Entendi', consequence: 'Nada mais muda.', tone: 'neutral' }],
     escChoice: 'ok',
   }
 }

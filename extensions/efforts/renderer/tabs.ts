@@ -1,5 +1,5 @@
 // The tabs of the efforts extension's pane types (PaneType.tab): data and actions only, the core draws them (pane-tab.ts).
-import type { PaneTabSpec, PaneTabView } from '../../../app/renderer/ext-api.ts'
+import type { ContextMenuEntry, PaneTabSpec, PaneTabView } from '../../../app/renderer/ext-api.ts'
 import { WORKBENCH_TITLE } from '../manifest.ts'
 import { paneTitle } from './effort-rules.ts'
 
@@ -40,4 +40,13 @@ export function effortTab(host: { close(id: string): void }): PaneTabSpec {
     describe: pane => effortTabView(pane.title),
     close: { label: CLOSE_LABEL, run: id => { host.close(id) } },
   }
+}
+
+/** The effort tab's own rows: where its EFFORT.md is, and the core's move flow (`sameAs` lets the core add no second copy). */
+export function effortTabMenu(host: { copyPath(): void; move(): void }): ContextMenuEntry[] {
+  return [
+    { id: 'efforts.copy-path', icon: 'copy', label: 'Copiar caminho', run: () => { host.copyPath() } },
+    'sep',
+    { id: 'efforts.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => { host.move() } },
+  ]
 }

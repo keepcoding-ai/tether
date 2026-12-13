@@ -63,6 +63,8 @@ export interface ChooserState {
   where: Target
   /** The type chosen on the rail ("Tudo" when absent). */
   scope?: ChooserScope
+  /** What the person typed in the folder field (the only proof the folder is theirs); it travels with the state to the popup and back. */
+  folderEdit?: FolderEdit | undefined
 }
 
 export interface ChooserOptions {
@@ -112,6 +114,15 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, .
 }
 const kbd = (text: string): HTMLElement => el('kbd', undefined, text)
 const button = (className: string, title?: string): HTMLButtonElement => { const b = el('button', className); b.type = 'button'; if (title) { b.title = title; b.setAttribute('aria-label', title) } return b }
+
+/**
+ * What the person typed in the folder field, and what the field showed before the first edit (`base`). `rev` goes up on every
+ * edit. Only typing makes one: a suggested, remembered or fixed folder, and one picked from the list or "Procurar…", never do.
+ */
+export interface FolderEdit { readonly text: string; readonly base: string; readonly rev: number }
+
+/** One counter for every chooser (a pane's and its popup): a revision is never given twice, so an old answer never fits new text. */
+let editRevs = 0
 
 export class Chooser {
   readonly element: HTMLElement
@@ -360,7 +371,12 @@ export class Chooser {
     })
     this.folderResize = new ResizeObserver(() => this.showTail())
     this.folderResize.observe(this.folderInput)
-    this.folderInput.addEventListener('input', () => { this.state.folder = this.folderInput.value; this.state.touched = true; this.openRecents(this.folderInput.value); this.paintFolderTag(); this.paintSuffix() })
+    this.folderInput.addEventListener('input', () => {
+      if (this.disposed) return
+      // What the field showed before this edit is read first: the first edit's is the folder the person started from.
+      this.state.folderEdit = { text: this.folderInput.value, base: this.state.folderEdit?.base ?? this.effective().folder, rev: ++editRevs }
+      this.state.folder = this.folderInput.value; this.state.touched = true; this.openRecents(this.folderInput.value); this.paintFolderTag(); this.paintSuffix()
+    })
     this.folderInput.addEventListener('focus', () => { if (!this.fixedOption()) { this.folderInput.value = this.effective().folder; this.paintSuffix() } })
     this.folderInput.addEventListener('blur', () => { setTimeout(() => { if (this.disposed) return; if (!this.recentsList.contains(document.activeElement)) { this.closeRecents(); this.paintFolder() } }, 120) })
     this.folderInput.addEventListener('keydown', ev => this.onFolderKey(ev))
@@ -387,7 +403,7 @@ export class Chooser {
         this.habits = h
         this.recentFolders = mergeFolders(h)
         // Nothing pointed at: the desk's habit, then the overall one (the profile's own folder comes before them: effectiveFolder).
-        if (!this.state.folder.trim()) { const f = suggestFolder({ habits: h }); if (f) { this.state.folder = f; this.paintFolder() } }
+        if (!this.state.folder.trim()) { const f = suggestFolder({ habits: h }); if (f) { this.state.folder = f; this.state.folderEdit = undefined; this.paintFolder() } }
         // The profile highlighted on its own follows the habits; one the person picked stays.
         if (this.autoPick !== undefined && this.state.highlight === this.autoPick) this.state.highlight = undefined
         this.render()
@@ -415,7 +431,15 @@ export class Chooser {
   /** Puts a state (from the popup) back: text, highlight, folder, where, type. */
   setState(state: Partial<ChooserState>): void {
     const { scope, ...rest } = state
+    // A field that is absent keeps what is here; one that is present (even `undefined`) replaces it.
     Object.assign(this.state, rest)
+    // The typed text and the folder are one thing: the text the person typed wins when both come, and a folder that comes alone ends it.
+    const edit = this.state.folderEdit
+    if (edit && edit.text !== this.state.folder) {
+      if ('folderEdit' in state) this.state.folder = edit.text
+      else this.state.folderEdit = undefined
+    }
+    if (this.state.folderEdit) this.state.touched = true
     if (scope !== undefined) this.type = setType(scope === 'all' || this.types.some(t => t.scope === scope) ? scope : 'all', 'key')
     this.query.value = this.state.query
     this.paintType()
@@ -577,6 +601,27 @@ export class Chooser {
     if (this.disposed) return
     this.query.focus()
     this.query.select()
+  }
+
+  /** What the person typed in the folder field; undefined once a folder is picked from a list, or before any typing. */
+  folderEdit(): FolderEdit | undefined { return this.state.folderEdit }
+
+  /** The folder field is a fixed one (read only): what was typed is not what would open. */
+  folderLocked(): boolean { return !!this.fixedOption() }
+
+  /**
+   * Puts a typed folder in the field (a draft given back, a text typed in the popup), or forgets that one was typed (undefined,
+   * the folder itself stays). It shows the text, keeps it as the person's (`touched`) and moves nothing else: no focus, no
+   * search, no item, no destination.
+   */
+  setFolderEdit(edit: { text: string; base: string } | undefined): void {
+    if (this.disposed) return
+    if (!edit) { this.state.folderEdit = undefined; return }
+    this.state.folderEdit = { ...edit, rev: ++editRevs }
+    this.state.folder = edit.text
+    this.state.touched = true
+    if (!this.fixedOption()) this.folderInput.value = edit.text
+    this.paintFolder()
   }
 
   setBusy(busy: boolean): void {
@@ -917,6 +962,7 @@ export class Chooser {
   private pickFolder(folder: string): void {
     this.state.folder = folder
     this.state.touched = true
+    this.state.folderEdit = undefined // a folder chosen from a list is not typed text
     this.closeRecents()
     this.folderInput.value = folder
     this.paintFolder()

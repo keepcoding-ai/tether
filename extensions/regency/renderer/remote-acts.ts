@@ -112,7 +112,7 @@ export function remoteActRunner(ui: RemoteActsUi, deps: RemoteActsDeps): (a: App
         const r = await ui.desks.close(a.deskId, { panes: a.panes })
         if (r === 'no-desk') return no('unknown-desk')
         if (r === 'closed') return done(`mesa ${name} fechada`)
-        return no(r === 'in-view' || r === 'last-desk' ? r : 'refused')
+        return no(r === 'in-view' || r === 'last-desk' || r === 'unsaved' ? r : 'refused')
       }
       case 'panes.hibernate': {
         if (!inDesk(a.deskId, a.paneId)) return no('unknown-pane')

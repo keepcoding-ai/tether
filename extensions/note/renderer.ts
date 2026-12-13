@@ -468,6 +468,8 @@ export function activate(ui: TetherUi): IDisposable[] {
     // leaves the tab's page running as it was (app/renderer/pane-fresh.ts).
     peek: 'fresh',
     create: () => tracked(new HtmlPreviewPanel(htmlPreviewHost), previews),
+    // The only type allowed to ignore content that can be lost.
+    work: { none: 'accepted exception: what is typed in the previewed page may be lost' },
     has: id => previews.get(id) instanceof HtmlPreviewPanel,
     cwdOf: previewCwd,
     fileOf: previewFile,
@@ -480,6 +482,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     ...imagePreviewLayout, hasSlot: false, icon: 'file-image',
     tab: previewTab('image', closePane),
     create: () => tracked(new ImagePreviewPanel(imagePreviewHost), previews),
+    work: { none: 'only shows the image file' },
     has: id => previews.get(id) instanceof ImagePreviewPanel,
     cwdOf: previewCwd,
     fileOf: previewFile,
@@ -491,6 +494,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   const mdType: PaneType = {
     ...mdPreviewLayout, hasSlot: false, icon: 'eye',
     create: () => tracked(new PreviewPanel(previewHost), previews),
+    work: { none: 'only shows the file; the text belongs to its note' },
     tab: previewTab('md', closePane),
     has: id => { const p = previews.get(id); return !!p && p.kind === 'md' },
     cwdOf: previewCwd,
@@ -503,6 +507,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   const noteType: PaneType = {
     ...noteLayout, hasSlot: false, icon: 'note-pencil',
     create: () => tracked(new NotePanel(noteHost), notes),
+    work: 'content',
     tab: noteTab({
       isDirty: id => notes.get(id)?.dirty ?? false,
       nameOf: id => { const n = notes.get(id); return n ? noteTitle(n.path) : undefined },
@@ -513,7 +518,6 @@ export function activate(ui: TetherUi): IDisposable[] {
     cwdOf: id => { const n = notes.get(id); return n ? n.cwd ?? paneCwdOfNote(n.path) : undefined },
     fileOf: id => notes.get(id)?.path,
     folderOf: id => { const n = notes.get(id); return n ? noteDirOf(n.path) : undefined },
-    settle: id => notes.get(id)?.settle() ?? true,
     focus: id => notes.get(id)?.focus(),
     // The preview family's commands act on a note whose file can be previewed (markdown or HTML).
     // 'note.markdown': the tab is drawn by the markdown editor (its three modes apply); 'note.modes': the file offers more than one mode.

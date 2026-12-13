@@ -16,6 +16,7 @@ function fakeApp() {
     { id: 'desk-2', name: 'Casa', color: 'green', asleep: false, panes: ['s_2'] },
   ]
   let active = 'desk-1'
+  const unsaved = new Set<string>()
   const requests: [string, unknown][] = []
   const listeners = new Map<string, (p: unknown) => void>()
   let takeOk = true
@@ -32,7 +33,7 @@ function fakeApp() {
       create: (spec) => { calls.push(['create', spec]); desks.push({ id: 'desk-9', name: spec?.name ?? '', color: 'red', asleep: false, panes: [] }); return 'desk-9' },
       rename: (id, name) => { calls.push(['rename', id, name]); return true },
       recolor: (id, color) => { calls.push(['recolor', id, color]); return true },
-      close: async (id, opts) => { calls.push(['close', id, opts]); return id === active ? 'in-view' : 'closed' },
+      close: async (id, opts) => { calls.push(['close', id, opts]); return id === active ? 'in-view' : unsaved.has(id) ? 'unsaved' : 'closed' },
     },
     panes: {
       find: () => undefined,
@@ -68,7 +69,7 @@ function fakeApp() {
       onEvent: (name: string, l: (p: never) => void) => { listeners.set(name, l as (p: unknown) => void); return { dispose: () => listeners.delete(name) } },
     },
   }
-  return { ui, calls, requests, board, setActive: (id: string) => { active = id }, emit: (p: AppActEvent) => listeners.get('act')!(p), refuseTake: () => { takeOk = false } }
+  return { ui, calls, requests, board, setActive: (id: string) => { active = id }, emit: (p: AppActEvent) => listeners.get('act')!(p), refuseTake: () => { takeOk = false }, unsaved }
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 20))
@@ -82,6 +83,15 @@ describe('the app does an act from afar with its own rules', () => {
     assert.equal((await run({ act: 'desks.hibernate', deskId: 'desk-2' })).ok, true)
     assert.deepEqual(await run({ act: 'desks.close', deskId: 'desk-2', seen: 'Casa', panes: 'stop' }), { ok: true, state: 'done', said: 'mesa Casa fechada' })
     assert.deepEqual(f.calls.at(-1), ['close', 'desk-2', { panes: 'stop' }], 'the answer of the dialog comes in the act')
+  })
+
+  test('a desk closed from afar whose pane would lose what is typed: unsaved, and the desk stays', async () => {
+    const f = fakeApp()
+    const run = remoteActRunner(f.ui, { owners: f.board, notice: () => {} })
+    f.unsaved.add('desk-2')
+    for (const panes of ['move', 'stop'] as const) {
+      assert.deepEqual(await run({ act: 'desks.close', deskId: 'desk-2', seen: 'Casa', panes }), { ok: false, code: 'unsaved' }, panes)
+    }
   })
 
   test('RR5 M-1: the desk is checked by the name the device saw; another desk under that id is stale and nothing is done', async () => {

@@ -124,6 +124,11 @@ export interface DraftSeat {
   changed(): void
   /** Writes now what is pending (the shared saver, so any view may ask). */
   flush(): void
+  /**
+   * The view's box holds the channel's draft and it survives the view: another live view of the channel holds it, or the storage
+   * has it (what is pending is written first). Read at a leave gesture, not per keystroke.
+   */
+  kept(): boolean
   /** The view is gone: the draft is written; the last view out frees the channel's entry. Idempotent. */
   leave(): void
 }
@@ -176,6 +181,15 @@ export function createDraftRegistry(opts: {
           entry.saver.schedule()
         },
         flush() { entry.saver.flush() },
+        kept() {
+          if (left) return false
+          const mine = serializeDraft(view.read())
+          if (mine !== serializeDraft(entry.draft)) return false
+          if (mine === undefined) return true
+          for (const v of entry.views) if (v !== view) return true
+          entry.saver.flush()
+          try { return opts.storage()?.getItem(draftKey(channelId)) === mine } catch { return false }
+        },
         leave() {
           if (left) return
           left = true

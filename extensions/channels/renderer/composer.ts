@@ -4,6 +4,8 @@
 import { bareMark, engineSeal } from '../../../app/renderer/agent-identity.ts'
 import type { Identity } from '../../../app/renderer/agent-identity-rules.ts'
 import { createSelect } from '../../../app/renderer/select-button.ts'
+import type { PendingItem } from '../../../app/renderer/pane-work.ts'
+import { textLeft, WorkLog, type ComposerDraft } from './channel-work.ts'
 import { glyph } from './glyphs.ts'
 import { openEmojiPicker, type EmojiPicker } from './emoji-picker.ts'
 import { createHistoryWalker, type CaretPlace } from './own-history.ts'
@@ -47,6 +49,8 @@ export interface ComposerOptions {
   channels?(): readonly ChannelChoice[]
   /** The text or the speech answered changed (typing, a pick, a send, giving up): the host keeps the draft. */
   changed?(): void
+  /** The box's text (with its answer or quote) survives this box elsewhere (the channel's shared draft): it is nothing to lose here. */
+  textKept?(): boolean
   /** The own speeches already sent in this channel (oldest first) for ↑/↓ in the field; read when a walk starts. Absent: no walk. */
   history?(): readonly string[]
   /** A speech went out (its text): the host remembers it for `history`. */
@@ -72,6 +76,8 @@ export interface ComposerOptions {
    * empty Enter delivers them now. Absent, or `hold` false (the delay is off): the box sends as always.
    */
   pending?: { hold(s: HeldSpeech): boolean; count(): number; popLast(): HeldSpeech | undefined; sendNow(): void }
+  /** Where the box says what it has and what it is doing. Absent: a log of its own (a box nobody asks). */
+  work?: WorkLog
 }
 
 /** One row of whichever list is open: its text, the discreet mark and what goes after the mark when it is picked. */
@@ -190,6 +196,15 @@ export interface Composer {
   pendingChanged(): void
   /** A held speech comes back into the box (Esc, "Cancelar", a failed delivery): its words above the text, its "para" and its reply. */
   takeBack(s: HeldSpeech): void
+  /** What would be lost with the box, apart from the operations in progress. */
+  pending(): PendingItem[]
+  /** What the box holds, without what is on its way to the daemon. */
+  capture(): ComposerDraft
+  /**
+   * Puts a draft in the box, without taking the focus; what is there goes (the caller looks first). The members may not be
+   * known yet. False, with nothing changed: this box has no place for a part of it.
+   */
+  putBack(draft: ComposerDraft): boolean
 }
 
 let composerSeq = 0
@@ -285,6 +300,7 @@ function caretPlace(field: HTMLTextAreaElement): CaretPlace {
 
 export function createComposer(opts: ComposerOptions): Composer {
   const compact = opts.compact === true
+  const work = opts.work ?? new WorkLog()
   const element = el('div', compact ? 'ch-say mn' : 'ch-say')
   const head = el('div', 'ch-say-to')
   const pick = createSelect({ label: 'Destinatário', className: 'ch-dsel', rows: [], value: '' })
@@ -321,6 +337,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     open: args => opts.poll!.open(args),
     closed: () => { opts.pollClosed?.(); if (enabled) field.focus() },
     targeted: () => targetRow !== undefined,
+    work,
   })
   /** A broadcast's target row (the seals, the type and the mode), in place of "para [todos]"; undefined in a common channel. */
   let targetRow: HTMLElement | undefined
@@ -338,7 +355,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   emojiBtn.append(glyph('smiley'))
   let emojiPicker: EmojiPicker | undefined
   // The chips' references (file-refs.ts): a paste or a click on a chip writes them at the caret; a chip taken out renumbers them.
-  const box = opts.attach ? createAttachBox(opts.attach, () => paintFiles(), {
+  const box = opts.attach ? createAttachBox(opts.attach, () => paintFiles(), work, {
     cite(refs) {
       if (!enabled) return
       const next = insertRefs(field.value, field.selectionStart, field.selectionEnd, refs)
@@ -433,14 +450,24 @@ export function createComposer(opts: ComposerOptions): Composer {
   let dismissedAt = -1
   let busy = false
   let enabled = true
+  /** The recipient while the box lists no member (not loaded yet, or nobody there): the select takes it once it lists some. */
+  let waiting = ''
+  const picked = (): string => (waiting !== '' ? waiting : pick.value)
+  /** A name nobody has any more falls back to everyone. */
+  const setPicked = (name: string): void => {
+    pick.value = names.includes(name) ? name : ''
+    waiting = names.length === 0 ? name : ''
+  }
+  /** The speech on its way, as the box had it (its files are the attach box's first ones). */
+  let sending: { text: string; picked: string; reply: ReplyDraft | undefined; quote: OutsideQuote | undefined; files: number } | undefined
   /** What the pins on the "para" row were drawn for (enabled, editing). */
   let pinSig = ''
   /** The speech the box answers, until it is sent or given up. */
   let replying: ReplyDraft | undefined
   /** The outside quote the box carries, until it is sent or given up; never at the same time as `replying` (one bar). */
   let quoting: OutsideQuote | undefined
-  /** The speech of her own the box edits, with what the box held before (its text and the answer), until it is saved or given up. */
-  let editing: { seq: number; kept: BoxDraft } | undefined
+  /** The speech of her own the box edits, with what the box held before (its text and the answer) and the text it had, until it is saved or given up. */
+  let editing: { seq: number; kept: BoxDraft; from: string } | undefined
 
   const paintEdit = (): void => {
     editBar.hidden = editing === undefined
@@ -474,7 +501,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   }
 
   const paintReply = (): void => {
-    replyBar.hidden = replying === undefined && quoting === undefined
+    replyBar.hidden = (replying === undefined && quoting === undefined) || !enabled
     replyBar.classList.toggle('quote', quoting !== undefined)
     replyWho.textContent = replying ? REF_TEXT.replying(replying.who) : quoting ? REF_TEXT.quoting(quoting.label) : ''
     const snip = replying?.snippet ?? quoting?.text ?? ''
@@ -502,12 +529,13 @@ export function createComposer(opts: ComposerOptions): Composer {
   /** The compact field's height: one line, then the content's, up to FIELD_MAX, then it scrolls inside. */
   function grow(): void {
     if (!compact) return
+    // What there is to send needs no measure: it holds also while the box is hidden.
+    if (!busy) sendBtn.disabled = !enabled || emptySend()
     field.style.height = `${FIELD_MIN}px`
     const h = field.scrollHeight
     if (h === 0) return // hidden: the width observer repeats this when the box shows
     field.style.height = `${Math.min(h, FIELD_MAX)}px`
     field.style.overflowY = h > FIELD_MAX ? 'auto' : 'hidden'
-    if (!busy) sendBtn.disabled = !enabled || emptySend()
   }
   /** Every write of the field's text goes through here: the height follows it. */
   function setText(v: string): void { field.value = v; grow() }
@@ -528,7 +556,8 @@ export function createComposer(opts: ComposerOptions): Composer {
     sendBtn.disabled = !enabled || busy || emptySend()
     pollBtn.disabled = !enabled
     clipBtn.disabled = !enabled
-    if (!enabled) { form.hide(); dropReply() }
+    form.setEnabled(enabled)
+    paintReply()
     paintEdit()
     field.placeholder = !enabled ? SAY_PLACEHOLDER.off : box && box.count() > 0 ? SAY_PLACEHOLDER_FILES : targetRow ? BROADCAST_PLACEHOLDER : SAY_PLACEHOLDER.on
     field.setAttribute('aria-label', enabled ? SAY_LABEL.on : SAY_LABEL.off)
@@ -538,9 +567,8 @@ export function createComposer(opts: ComposerOptions): Composer {
   }
 
   const paintPick = (): void => {
-    const was = pick.value
     pick.setOptions([{ value: '', label: 'todos' }, ...names.map(n => ({ value: n, label: n }))])
-    pick.value = names.includes(was) ? was : ''
+    setPicked(picked())
   }
   paintPick()
   // The compact box starts with nothing to send: the round button is off from the first frame, not only after the first size read.
@@ -549,10 +577,28 @@ export function createComposer(opts: ComposerOptions): Composer {
   /** The chips changed: the placeholder says the text is optional while there is a file. */
   function paintFiles(): void { if (enabled) paintEnabled() }
 
+  /** What the box holds; during a send, what it will hold if that goes through. While it edits, the draft it keeps and the edit. */
+  const capture = (): ComposerDraft => {
+    const files = box?.unsent() ?? []
+    const poll = form.capture()
+    if (editing) {
+      const { text, reply, quote } = editing.kept
+      return { text, picked: picked(), reply, quote, files, poll, edit: { seq: editing.seq, text: field.value, from: editing.from } }
+    }
+    return {
+      text: sending ? textLeft(sending.text, field.value, sending.files) : field.value,
+      picked: sending?.picked === picked() ? '' : picked(),
+      reply: sending && sending.reply === replying ? undefined : replying,
+      quote: sending && sending.quote === quoting ? undefined : quoting,
+      files, poll, edit: undefined,
+    }
+  }
+
   /** Enter while editing: the new text is asked of the daemon; `answered` turns the edit into a correction, any other refusal stays in the box. */
   const saveEdit = async (): Promise<void> => {
     const e = editing
     if (!e || !opts.edit || busy || !enabled) return
+    const done = work.begin('edit', 'edição sendo salva')
     const text = field.value.trim()
     busy = true
     sendBtn.disabled = true
@@ -569,7 +615,7 @@ export function createComposer(opts: ComposerOptions): Composer {
         error.textContent = AMEND_TEXT.failed(amendWhy((err as { code?: string }).code, (err as Error).message))
         error.hidden = false
       }
-    }
+    } finally { done() }
     busy = false
     paintEnabled()
     if (enabled) field.focus()
@@ -599,23 +645,40 @@ export function createComposer(opts: ComposerOptions): Composer {
     text = quotedBody(text, quoted)
     // The delayed send: a speech without files waits in the conversation (files go at once: a staged print is deleted when the box lets go of it).
     // Holding never makes the box busy (the next Enter must be accepted); only the send to the daemon does (holdOrSend).
+    // What is sent is what the box had when Enter was pressed; what changes meanwhile is the next speech's, and stays.
+    const to = pick.value
+    sending = { text: field.value, picked: to, reply: answering, quote: quoted, files: files.length }
+    const done = work.begin('send', 'envio em andamento')
+    box?.sending()
+    let outcome: 'held' | 'sent' | undefined
+    let failed: Error | undefined
     try {
-      const outcome = await holdOrSend(
+      outcome = await holdOrSend(
         b => { busy = b; if (b) sendBtn.disabled = true },
-        () => files.length === 0 && (opts.pending?.hold({ text, to: addresseesOf(pick.value, text, names), pick: pick.value, ...(answering ? { reply: answering } : {}) }) ?? false),
-        async () => { await opts.send(text, addresseesOf(pick.value, text, names), files.length ? files : undefined, answering?.seq) },
+        () => files.length === 0 && (opts.pending?.hold({ text, to: addresseesOf(to, text, names), pick: to, ...(answering ? { reply: answering } : {}) }) ?? false),
+        async () => { await opts.send(text, addresseesOf(to, text, names), files.length ? files : undefined, answering?.seq) },
       )
+    } catch (e) { failed = e as Error }
+    const left = capture()
+    sending = undefined
+    done()
+    if (failed) {
+      box?.unsend()
+      error.textContent = `Não consegui enviar: ${failed.message}`
+      error.hidden = false
+    } else {
       if (typed !== '') opts.sent?.(typed)
       walker.reset()
-      setText('')
-      pick.value = ''
-      if (outcome === 'sent') box?.sent()
-      if (replying === answering && quoting === quoted) dropReply()
+      const caret = Math.max(0, field.selectionStart - (field.value.length - left.text.length))
+      setText(left.text)
+      field.setSelectionRange(caret, caret)
+      setPicked(left.picked)
+      replying = left.reply
+      quoting = left.quote
+      paintReply()
+      if (outcome === 'sent') box?.sent(); else box?.unsend()
       opts.changed?.()
       if (outcome === 'held') { field.focus(); return }
-    } catch (e) {
-      error.textContent = `Não consegui enviar: ${(e as Error).message}`
-      error.hidden = false
     }
     paintEnabled()
     if (enabled) field.focus()
@@ -842,6 +905,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   const api: Composer = {
     element,
     setMembers(next) {
+      form.membersChanged() // by id: it may have something to check even with the same names
       if (next.length === names.length && next.every((n, i) => n === names[i])) return
       names = next
       paintPick()
@@ -916,7 +980,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       replying = undefined
       quoting = undefined
       paintReply()
-      editing = { seq, kept }
+      editing = { seq, kept, from: text }
       setText(text)
       field.setSelectionRange(text.length, text.length)
       paintEdit()
@@ -970,6 +1034,42 @@ export function createComposer(opts: ComposerOptions): Composer {
       if (!enabled || !names.includes(name)) return
       pick.value = name
       field.focus()
+    },
+    pending() {
+      const { text, picked: to, reply, quote, files, edit } = capture()
+      const said = text.trim() !== ''
+      // Whom it is to and what it answers or quotes are part of it, but nothing to lose by themselves.
+      const about = [to, reply?.seq, quote?.link]
+      return [
+        ...work.field('text', JSON.stringify([text, ...about]), said && opts.textKept?.() !== true ? 'mensagem não enviada' : undefined),
+        ...work.field('files', JSON.stringify([files.map(f => f.path), ...(said ? [] : about)]),
+          files.length === 0 ? undefined : files.length === 1 ? 'anexo não enviado' : 'anexos não enviados'),
+        ...work.field('edit', JSON.stringify(edit ? [edit.seq, edit.text] : []),
+          edit && edit.text.trim() !== edit.from.trim() ? 'edição não salva' : undefined),
+        ...form.pending(),
+      ]
+    },
+    capture,
+    putBack(draft) {
+      if ((draft.files.length > 0 && !box) || (draft.poll && !opts.poll) || (draft.edit && !opts.edit)) return false
+      editing = undefined
+      walker.reset()
+      setText(draft.text)
+      setPicked(draft.picked)
+      replying = draft.reply
+      quoting = draft.reply ? undefined : draft.quote
+      paintReply()
+      box?.restore(draft.files)
+      if (draft.poll) form.restore(draft.poll)
+      if (draft.edit) {
+        editing = { seq: draft.edit.seq, kept: { text: draft.text, ...answerOf() }, from: draft.edit.from }
+        replying = undefined
+        quoting = undefined
+        paintReply()
+        setText(draft.edit.text)
+      }
+      paintEnabled()
+      return true
     },
   }
   return api

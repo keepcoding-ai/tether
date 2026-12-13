@@ -16,6 +16,7 @@ import { readCollapsedBoards } from './board-rules.ts'
 import { GroupViews } from './group-views.ts'
 import { readGroupViews, type GroupView } from './group-view-rules.ts'
 import { type DeskLayout, emptyDesk, FRAME_COMPONENT, frameInsertion, isLayoutV1, nextFrameId, panelIdsOf } from './layout.ts'
+import type { MoveUnit } from './pane-leave.ts'
 
 type Side = 'left' | 'right' | 'top' | 'bottom'
 /** The desk grid's component (dockview-core keeps it private): what the boards use, and its maximize event. */
@@ -50,6 +51,11 @@ export interface DeskHost {
   focusKind?(): 'foco' | 'keyboard' | 'drawer' | 'none'
   /** The options to re-create a pane in another frame (a tab dragged out of its frame is rebuilt from them). */
   paneOptions?(panel: IDockviewPanel): AddPanelOptions
+  /**
+   * The person dragged tabs from another frame into this Desk: the move goes through what keeps what the tabs hold
+   * (guide-exits.ts `carry`), which runs `unit` and calls `moved` once they are here. Absent: the unit runs at once.
+   */
+  carryPanes?(unit: MoveUnit, moved: () => void): void
   /** A tab dragged from another frame (of this or another Desk) landed in this Desk as `id`: it is the active pane of its frame now. */
   onPaneDropped?(id: string): void
   /** The pane is the blank view ("Vazio"): a place kept for what comes next, which gives way to a tab that arrives in its group. */
@@ -400,31 +406,58 @@ export class Desk {
       done = true
       document.removeEventListener('dragend', run, true)
       LocalSelectionTransfer.getInstance<PanelTransfer>().clearData(PanelTransfer.prototype)
-      const frame = target()
+      // What leaves, with how to build it again; read when the unit runs (it may run after a question).
+      let taken: Array<{ id: string; options: AddPanelOptions; index: number }> = []
+      let frame: Frame | undefined
       let last: IDockviewPanel | undefined
-      ids.forEach((id, i) => {
-        const panel = source.frame.dock.getPanel(id)
-        if (!panel) return
-        const options = this.host.paneOptions!(panel)
-        source.frame.dock.removePanel(panel)
-        const at = placements?.[i]
-        // The reference group (or the first moved pane) may be gone by now (the frame emptied meanwhile): then a tab of the frame.
-        const valid = !at ? false : 'referenceGroup' in at ? !!frame.dock.getGroup(at.referenceGroup) : !!frame.dock.getPanel(at.referencePanel)
-        try {
-          // `edge`: the first pane opens a new group on that edge of the frame (its root), the others join it as tabs.
-          const position = valid ? at : edge && frame.dock.panels.length > 0 ? (last ? { referencePanel: last.id, direction: 'within' } : { direction: edge }) : undefined
-          last = frame.dock.addPanel({ ...options, ...(position ? { position } : {}) } as AddPanelOptions)
-        } catch (err) {
-          console.error(`arrastar painel ${id}: falhou, voltando ao quadro de origem`, err)
-          source.frame.dock.addPanel(options)
-        }
-      })
-      if (!last) return
-      this.dropBlanksIn(frame, last.id)
-      last.api.setActive()
-      this.activeFrameId = frame.id
-      this.host.onPaneDropped?.(last.id)
-      if (source.desk !== this) source.desk.paintFocus()
+      const unit: MoveUnit = {
+        ids,
+        remove: () => {
+          taken = []
+          ids.forEach((id, index) => {
+            const panel = source.frame.dock.getPanel(id)
+            if (!panel) return
+            taken.push({ id, options: this.host.paneOptions!(panel), index })
+            source.frame.dock.removePanel(panel)
+          })
+        },
+        add: () => {
+          const into = frame = target()
+          last = undefined
+          for (const { options, index } of taken) {
+            const at = placements?.[index]
+            // The reference group (or the first moved pane) may be gone by now (the frame emptied meanwhile): then a tab of the frame.
+            const valid = !at ? false : 'referenceGroup' in at ? !!into.dock.getGroup(at.referenceGroup) : !!into.dock.getPanel(at.referencePanel)
+            // `edge`: the first pane opens a new group on that edge of the frame (its root), the others join it as tabs.
+            const position = valid ? at : edge && into.dock.panels.length > 0 ? (last ? { referencePanel: last.id, direction: 'within' } : { direction: edge }) : undefined
+            const added: IDockviewPanel = into.dock.addPanel({ ...options, ...(position ? { position } : {}) } as AddPanelOptions)
+            last = added
+          }
+        },
+        back: missing => {
+          for (const { id, options } of taken) {
+            if (!missing.includes(id)) continue
+            if (source.desk.frames.get(source.frame.id) === source.frame) source.frame.dock.addPanel(options)
+            else source.desk.addPanel(options)
+          }
+        },
+      }
+      const moved = (): void => {
+        if (!last || !frame || !frame.dock.getPanel(last.id)) return
+        this.dropBlanksIn(frame, last.id)
+        last.api.setActive()
+        this.activeFrameId = frame.id
+        this.host.onPaneDropped?.(last.id)
+        if (source.desk !== this) source.desk.paintFocus()
+      }
+      if (this.host.carryPanes) { this.host.carryPanes(unit, moved); return }
+      unit.remove()
+      try { unit.add() } catch (err) {
+        console.error(`arrastar para ${this.meta.id}: falhou, voltando ao quadro de origem`, err)
+        unit.back(taken.map(t => t.id).filter(id => !this.getPanel(id) && !source.desk.getPanel(id)))
+        return
+      }
+      moved()
     }
     document.addEventListener('dragend', run, true)
     setTimeout(run, 100) // no dragend (the source left the page): move anyway

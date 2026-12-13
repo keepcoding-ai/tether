@@ -224,6 +224,8 @@ export const APP_ACT_REFUSALS = {
   'owners-off': RES_STATUS.failed,
   'unconfirmed': RES_STATUS.failed,
   'no-answer': RES_STATUS.failed,
+  // A pane would lose what is typed in it (a desk closed from afar): nothing was done.
+  'unsaved': RES_STATUS.failed,
   'refused': RES_STATUS.failed,
 } as const satisfies Record<string, ResStatus>
 export type AppActCode = keyof typeof APP_ACT_REFUSALS
@@ -232,13 +234,13 @@ export const isAppActRefusal = (code: unknown): code is AppActCode => typeof cod
 /** The codes the app may answer with (tetherd's own, `no-app`, `busy`, `no-answer`, are not the app's to say). Any other: `refused`. */
 export const APP_ANSWER_CODES: readonly AppActCode[] = [
   'unknown-desk', 'unknown-pane', 'unknown-slot', 'unknown-agent', 'unknown-folder', 'stale', 'with-user', 'in-view', 'last-desk', 'same-desk', 'not-closed',
-  'not-given', 'cannot', 'owners-off', 'unconfirmed', 'refused',
+  'not-given', 'cannot', 'owners-off', 'unconfirmed', 'unsaved', 'refused',
 ]
 
 /** The codes this module adds to what a body may carry (the others are in the lists of src/remote/projection.ts already). */
 export const APP_ACT_ERROR_CODES = [
   'no-app', 'unknown-desk', 'unknown-pane', 'unknown-agent', 'unknown-folder', 'stale', 'with-user', 'in-view', 'last-desk', 'same-desk', 'not-closed',
-  'not-given', 'cannot', 'owners-off', 'no-answer',
+  'not-given', 'cannot', 'owners-off', 'no-answer', 'unsaved',
 ] as const
 
 /** The event tetherd emits to the app: one ask, its act, and until when it may be claimed (epoch ms; past it, not done). */
