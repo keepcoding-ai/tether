@@ -18,6 +18,9 @@ import { DaemonError } from '../../src/daemon/client.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { attachSlot, openSlot, pidAlive, SuiteDaemon } from './daemon-driver.ts'
 import { aliveProcs, type Proc, type Terminal } from './harness.ts'
+import { assertNoFullscreenMark, startCanaryRun } from './fullscreen-canary.ts'
+/** This file's own run start, for the fullscreen canary. */
+const canaryRun = startCanaryRun()
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
@@ -405,7 +408,5 @@ test('C18: the process ran but never reported (no start event) → unconfirmed, 
 }))
 
 test('fullscreen canary: ~/.claude.json has no fullscreenAutoDisabled after the suite', () => {
-  const p = join(homedir(), '.claude.json')
-  const cfg = existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown> : {}
-  assert.ok(!cfg.fullscreenAutoDisabled, 'fullscreenAutoDisabled is set: a Claude session died before 10 s of life; run /tui fullscreen')
+  assertNoFullscreenMark(canaryRun)
 })

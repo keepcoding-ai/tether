@@ -27,6 +27,9 @@ import { killElectron } from './electron.ts'
 import { clickCtxItem } from './ctx-menu-helpers.ts'
 import { clickMenuItem } from './menu-helpers.ts'
 import { aliveProcs, CLAUDE_DIALECT, processTree, type Proc } from './harness.ts'
+import { assertNoFullscreenMark, startCanaryRun } from './fullscreen-canary.ts'
+/** This file's own run start, for the fullscreen canary. */
+const canaryRun = startCanaryRun()
 
 type Hooks = {
   panelIds(): string[]
@@ -376,7 +379,5 @@ test('switch profile: a Claude panel without a profile gets "Claude modo dev" no
 })
 
 test('fullscreen canary: ~/.claude.json has no fullscreenAutoDisabled after the switch-profile test', () => {
-  const p = join(homedir(), '.claude.json')
-  const cfg = existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown> : {}
-  assert.ok(!cfg.fullscreenAutoDisabled, 'fullscreenAutoDisabled is set: a Claude session died before 10 s of life; run /tui fullscreen')
+  assertNoFullscreenMark(canaryRun)
 })

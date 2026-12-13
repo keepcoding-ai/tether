@@ -5,6 +5,7 @@
 import { execFile } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { basename, dirname, resolve } from 'node:path'
+import { MIN_AGENT_AGE_MS } from '../src/daemon/protocol.ts'
 
 /** A process identity captured while the process was known to be the test's own. */
 export interface Owned {
@@ -126,10 +127,59 @@ export async function killTestPtyd(home: string): Promise<Owned[]> {
   const killed: Owned[] = []
   for (const name of process.platform === 'win32' ? ['tether-ptyd.exe'] : ['node']) {
     for (const h of await findProcesses({ name, cmdIncludes: home }).catch(() => [])) {
+      await waitForYoungClaudes(h.pid) // the tree kill bypasses the daemon's own MIN_AGENT_AGE_MS guard
       if (await killOwnedProcess(h, { tree: true }) === 'killed') killed.push(h)
     }
   }
   return killed
+}
+
+/** A process in a tree snapshot: its parent, image/command and age in ms. */
+export interface TreeProc { pid: number; ppid: number; name: string; cmd: string; ageMs: number }
+
+/** The Claude Code processes under `root` (descendants only): `claude[.exe]`, or a node whose command line runs claude. */
+export function claudesUnder(root: number, procs: TreeProc[]): TreeProc[] {
+  const kids = new Map<number, TreeProc[]>()
+  for (const p of procs) { if (p.pid !== p.ppid) { const l = kids.get(p.ppid); if (l) l.push(p); else kids.set(p.ppid, [p]) } }
+  const out: TreeProc[] = []; const seen = new Set<number>([root]); const stack = [root]
+  while (stack.length) {
+    for (const c of kids.get(stack.pop()!) ?? []) {
+      if (seen.has(c.pid)) continue
+      seen.add(c.pid); stack.push(c.pid)
+      const name = c.name.toLowerCase()
+      if (/^claude(\.exe)?$/.test(name) || (/^node(\.exe)?$/.test(name) && /claude/i.test(c.cmd))) out.push(c)
+    }
+  }
+  return out
+}
+
+/** How long to wait so the youngest Claude reaches `minAgeMs` (0 when there is none or all are old enough; never more than `minAgeMs`). */
+export function youngClaudeWaitMs(ages: number[], minAgeMs = MIN_AGENT_AGE_MS): number {
+  if (!ages.length) return 0
+  return Math.min(minAgeMs, Math.max(0, minAgeMs - Math.min(...ages)))
+}
+
+/** One snapshot of every process with parent and age (ms). */
+async function processSnapshot(): Promise<TreeProc[]> {
+  if (process.platform === 'win32') {
+    const out = await ps(`$n=Get-Date; @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,@{n='Age';e={if($_.CreationDate){[long]($n-$_.CreationDate).TotalMilliseconds}else{0}}}) | ConvertTo-Json -Compress`)
+    if (!out.trim()) return []
+    const raw = JSON.parse(out) as { ProcessId: number; ParentProcessId: number; Name: string; CommandLine: string | null; Age: number }[] | { ProcessId: number; ParentProcessId: number; Name: string; CommandLine: string | null; Age: number }
+    return (Array.isArray(raw) ? raw : [raw]).map((p) => ({ pid: p.ProcessId, ppid: p.ParentProcessId, name: p.Name ?? '', cmd: p.CommandLine ?? '', ageMs: p.Age ?? 0 }))
+  }
+  const out = await new Promise<string>((res, rej) => execFile('ps', ['-eo', 'pid=,ppid=,etimes=,args='], (e, so) => (e ? rej(e) : res(so))))
+  const list: TreeProc[] = []
+  for (const line of out.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line)
+    if (m) list.push({ pid: Number(m[1]), ppid: Number(m[2]), name: m[4]!.split(' ')[0]!.split('/').pop()!, cmd: m[4]!, ageMs: Number(m[3]) * 1000 })
+  }
+  return list
+}
+
+/** Waits, once and only the missing time, until every Claude under `root` is MIN_AGENT_AGE_MS old: killing a younger one is a boot strike. */
+async function waitForYoungClaudes(root: number): Promise<void> {
+  const ms = youngClaudeWaitMs(claudesUnder(root, await processSnapshot().catch(() => [])).map((c) => c.ageMs))
+  if (ms > 0) await new Promise((r) => setTimeout(r, ms))
 }
 
 async function killOwnedProcess(p: Owned, opts: { tree?: boolean } = {}): Promise<KillOutcome> {

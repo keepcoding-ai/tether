@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { readEvents } from '../../src/core/store.ts'
@@ -27,6 +27,7 @@ import { killElectron } from './electron.ts'
 import { panelHostOn, ptydEnv, stopPtyd } from './ptyd-driver.ts'
 import { aliveProcs, CLAUDE_DIALECT, processTree, type Proc } from './harness.ts'
 import { showsDevChannels } from './startup-dialogs.ts'
+import { assertNoFullscreenMark, startCanaryRun } from './fullscreen-canary.ts'
 
 // Browser-side globals used inside page.evaluate callbacks (this tsconfig has no DOM lib).
 type Hooks = {
@@ -51,16 +52,8 @@ const MIN_UPTIME_MS = 11_000
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 
-/** The fullscreen mark Claude Code keeps in the global ~/.claude.json: `{ at, strikes, ... }`, or undefined. */
-type FullscreenMark = { at?: string } & Record<string, unknown>
-function readFullscreenMark(): FullscreenMark | undefined {
-  const p = join(homedir(), '.claude.json')
-  const cfg = existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown> : {}
-  return cfg.fullscreenAutoDisabled as FullscreenMark | undefined
-}
 /** Start of this run, and the mark as it was then: the global file is shared, so only a mark written during this run counts. */
-const runStartMs = Date.now()
-const markAtStart = readFullscreenMark()
+const canaryRun = startCanaryRun()
 
 function pidAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' }
@@ -372,11 +365,5 @@ async function waitGone(procs: Proc[], ms: number): Promise<Proc[]> {
 }
 
 test('fullscreen canary: no fullscreenAutoDisabled mark written during this run', () => {
-  const mark = readFullscreenMark()
-  if (!mark) return
-  const at = Date.parse(String(mark.at))
-  if (!markAtStart) assert.fail(`fullscreenAutoDisabled appeared during this run (at ${mark.at}): a Claude session died before 10 s of life; run /tui fullscreen`)
-  if (Number.isNaN(at) || at > runStartMs) assert.fail(`fullscreenAutoDisabled was set during this run (at ${mark.at}): a Claude session died before 10 s of life; run /tui fullscreen`)
-  // Older mark from another run: informational only, it does not fail this one.
-  console.log(`fullscreenAutoDisabled predates this run (at ${mark.at}); not counted`)
+  assertNoFullscreenMark(canaryRun)
 })

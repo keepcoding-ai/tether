@@ -28,6 +28,9 @@ import type { Profile, SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, killTestPtyd, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { aliveProcs, CLAUDE_DIALECT, processTree, type Proc } from './harness.ts'
+import { assertNoFullscreenMark, startCanaryRun } from './fullscreen-canary.ts'
+/** This file's own run start, for the fullscreen canary. */
+const canaryRun = startCanaryRun()
 
 type Hooks = {
   uiToast(): { text: string; action?: string } | undefined
@@ -423,7 +426,5 @@ ${readFileSync(join(home, 'slots', f), 'utf8')}`) } catch { /* no slots */ }
 })
 
 test('fullscreen canary: ~/.claude.json has no fullscreenAutoDisabled after the profiles test', () => {
-  const p = join(homedir(), '.claude.json')
-  const cfg = existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown> : {}
-  assert.ok(!cfg.fullscreenAutoDisabled, 'fullscreenAutoDisabled is set: a Claude session died before 10 s of life; run /tui fullscreen')
+  assertNoFullscreenMark(canaryRun)
 })

@@ -15,6 +15,9 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { CLAUDE_DIALECT } from './harness.ts'
+import { assertNoFullscreenMark, startCanaryRun } from './fullscreen-canary.ts'
+/** This file's own run start, for the fullscreen canary. */
+const canaryRun = startCanaryRun()
 
 type Hooks = {
   panelIds(): string[]
@@ -217,6 +220,5 @@ test('app pause: busy ball, Pausar button + counter, menu, pause.manage popup (l
 })
 
 test('fullscreen canary: ~/.claude.json has no fullscreenAutoDisabled after the pause test', () => {
-  const cfg = JSON.parse(readFileSync(join(homedir(), '.claude.json'), 'utf8')) as { fullscreenAutoDisabled?: unknown }
-  assert.ok(!cfg.fullscreenAutoDisabled, 'fullscreenAutoDisabled is set: a Claude session died before 10 s of life')
+  assertNoFullscreenMark(canaryRun)
 })
