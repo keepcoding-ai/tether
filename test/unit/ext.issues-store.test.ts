@@ -195,6 +195,27 @@ describe('after a restart', () => {
     }
   })
 
+  test('an index entry of an older shape of summary (no `shape`) is read again at boot; one of the current shape is trusted', async () => {
+    const home = await newHome()
+    const a = open(home)
+    const one = await create(a.s, 'um')
+    await askIn(a.s, one.issue.id, 'quando?')
+    await a.s.dispose()
+    const trusted = open(home)
+    await sorted(trusted.s)
+    assert.equal(count(trusted.calls, 'tryReadText items.json'), 0, 'a current entry reads no folder')
+    await trusted.s.dispose()
+    const index = join(home, 'issues', 'index.json')
+    const file = JSON.parse((await fsIo.tryReadText(index))!) as { issues: Record<string, unknown>[] }
+    for (const e of file.issues) delete e.shape
+    await fsIo.writeTextAtomic(index, JSON.stringify(file))
+    const b = open(home)
+    const [read] = await sorted(b.s)
+    assert.equal(count(b.calls, 'tryReadText items.json'), 1, 'the old shape is read again once')
+    assert.ok(read!.askSince, 'and now carries what the pad needs')
+    await b.s.dispose()
+  })
+
   test('only what changed after the last write of the index is read again; what is new comes in, what is gone goes out', async () => {
     const home = await newHome()
     const a = open(home)

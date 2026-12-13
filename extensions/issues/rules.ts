@@ -6,6 +6,7 @@
 import { base36, oneLine } from '../../app/shared/records/ids.ts'
 import { ISSUE_ID_RE, ITEM_ID_RE, issueUrl } from '../../app/shared/tether-url.ts'
 import type { PlanView } from './plan-walk.ts'
+import { asList } from './wf-origin.ts'
 import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, Pause, PauseKind, PlanItem, PlanState, Question, List, Section, Stage, Summary } from './schema.ts'
 
 /** The author id of the person; any other author is an agent's slot id. */
@@ -231,8 +232,9 @@ export function closeIssue(issue: Issue, note: string | undefined, stamp: Stamp)
   const words = longText(note, 'note')
   // A closed issue is not paused: closing settles it.
   const { pause: _paused, ...kept } = issue
+  const outcome = words?.split('\n')[0]?.trim()
   return {
-    issue: { ...kept, closedAt: stamp.at, closedBy: stamp.by, closedByName: stamp.byName, updated: stamp.at },
+    issue: { ...kept, closedAt: stamp.at, closedBy: stamp.by, closedByName: stamp.byName, ...(outcome ? { closedNote: cut(outcome, LIMITS.title) } : {}), updated: stamp.at },
     entries: [entryOf(stamp, 'close', `fechou a issue${words ? `: ${words}` : ''}`)],
   }
 }
@@ -240,7 +242,7 @@ export function closeIssue(issue: Issue, note: string | undefined, stamp: Stamp)
 export function reopenIssue(issue: Issue, note: string | undefined, stamp: Stamp): IssueResult {
   if (issue.closedAt === undefined) throw new IssueError('bad-state', `issue#${issue.number} já está aberta; para encerrá-la use \`close\``)
   const words = longText(note, 'note')
-  const { closedAt: _at, closedBy: _by, closedByName: _name, ...open } = issue
+  const { closedAt: _at, closedBy: _by, closedByName: _name, closedNote: _note, ...open } = issue
   return { issue: { ...open, updated: stamp.at }, entries: [entryOf(stamp, 'reopen', `reabriu a issue${words ? `: ${words}` : ''}`)] }
 }
 
@@ -352,9 +354,22 @@ export function shownDeliverable(d: Deliverable, view: PlanView): DeliverableSta
   return state === 'done' ? 'doing' : state
 }
 
+/** The oldest moment something waits for the person, by the same rule as `withYouOf`; undefined when nothing does. */
+export function askSinceOf(issue: Open, doc: ItemsDoc): string | undefined {
+  if (withYouOf(issue, doc) === 0) return undefined
+  if (issue.pause !== undefined) return issue.pause.at
+  const times = [
+    ...doc.questions.filter((q) => q.state === 'open').map((q) => q.at),
+    ...(issue.to === USER ? doc.deliverables.filter((d) => d.state === 'delivered').map((d) => d.deliveredAt ?? d.updated) : []),
+  ]
+  return times.reduce<string | undefined>((min, t) => (min === undefined || t < min ? t : min), undefined)
+}
+
 /** The issue as the list, the index and the event carry it: constant size, whatever the plan holds. */
 export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary {
   const open = doc.questions.filter((q) => q.state === 'open')
+  const since = issue.closedAt === undefined ? askSinceOf(issue, doc) : undefined
+  const from = asList(doc.wf?.from)
   const count = (s: DeliverableState): number => doc.deliverables.filter((d) => d.state === s).length
   return {
     id: issue.id, number: issue.number, title: issue.title, stage: stageOf(issue, doc, view),
@@ -370,6 +385,9 @@ export function summaryOf(issue: Issue, doc: ItemsDoc, view: PlanView): Summary 
     counts: { ...view.counts },
     ...(view.now ? { now: view.now.text } : {}),
     ...(open[0] ? { question: open[0].text } : {}),
+    ...(since ? { askSince: since } : {}),
+    ...(issue.closedAt && issue.closedNote ? { outcome: issue.closedNote } : {}),
+    ...(from.length > 0 ? { wfFrom: from } : {}),
   }
 }
 
