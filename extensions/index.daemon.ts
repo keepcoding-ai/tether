@@ -30,6 +30,7 @@ import * as pause from './pause/daemon.ts'
 import * as context from './context/daemon.ts'
 import * as tetherDev from './tether-dev/daemon.ts'
 import * as processes from './processes/daemon.ts'
+import * as openclaw from './openclaw/daemon.ts'
 
 export const extensions: readonly ExtensionEntry<TetherDaemon>[] = [
   { manifest: claude.manifest, activate: claude.activate },
@@ -59,4 +60,5 @@ export const extensions: readonly ExtensionEntry<TetherDaemon>[] = [
   { manifest: context.manifest, activate: context.activate },
   { manifest: tetherDev.manifest, activate: tetherDev.activate },
   { manifest: processes.manifest, activate: processes.activate },
+  { manifest: openclaw.manifest, activate: openclaw.activate },
 ]

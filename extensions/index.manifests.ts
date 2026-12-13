@@ -26,6 +26,7 @@ import { manifest as boards } from './boards/manifest.ts'
 import { manifest as keybindingsScreen } from './keybindings-screen/manifest.ts'
 import { manifest as perfScreen } from './perf-screen/manifest.ts'
 import { manifest as note } from './note/manifest.ts'
+import { manifest as openclaw } from './openclaw/manifest.ts'
 import { manifest as panelPadManager } from './panel-pad-manager/manifest.ts'
 import { manifest as pause } from './pause/manifest.ts'
 import { manifest as processes } from './processes/manifest.ts'
@@ -65,6 +66,7 @@ export const manifests: readonly ExtensionManifest[] = [
   keybindingsScreen,
   perfScreen,
   note,
+  openclaw,
   panelPadManager,
   pause,
   processes,
