@@ -15,6 +15,7 @@ import { app, BaseWindow, ipcMain, protocol, type BrowserWindow, type IpcMainEve
 import { LOCAL_PAGE_PRIVILEGES, LOCAL_PAGE_SCHEME } from '../../app/main/local-page/address.ts'
 import { Wire } from '../../app/main/browser-wire.ts'
 import { startCrashReports } from '../../app/main/crash-report.ts'
+import { installScrollbarLaf } from '../../app/main/scrollbar-main.ts'
 import { type SurfaceStage, SurfaceManager } from '../../app/main/surfaces.ts'
 import { SurfaceBridge } from '../../app/main/surface-bridge.ts'
 import type { Rect, Size } from '../../app/main/surface-rules.ts'
@@ -75,6 +76,8 @@ startCrashReports(home, 'tether-browser', log)
 protocol.registerSchemesAsPrivileged([{ scheme: LOCAL_PAGE_SCHEME, privileges: { ...LOCAL_PAGE_PRIVILEGES } }])
 // No window of this process is the app's: closing them all is not a reason to leave. The app ends this process.
 app.on('window-all-closed', () => {})
+// Every page of this process is a guest the app does not author (tabs, panels): none carries the app's styles.css.
+installScrollbarLaf()
 
 class Listeners<A extends unknown[]> {
   private readonly set = new Set<(...args: A) => void>()

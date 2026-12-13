@@ -36,6 +36,7 @@ import { migrateUserFiles, SettingsStore } from './settings-store.ts'
 import { registerFileOpen } from './file-open-main.ts'
 import { registerTerminalLinks } from './terminal-links-main.ts'
 import { registerPreviewScheme } from './html-preview-main.ts'
+import { installScrollbarLaf } from './scrollbar-main.ts'
 import { KEYBINDINGS_FILE, type KeybindingsFileState } from '../shared/keybindings.ts'
 import type { AskRequest, Confirmations, DialogAnswer, MainSituation } from '../shared/dialog.ts'
 import { normalizeWindowState, resolveWindowState, type WindowState } from '../shared/window-state.ts'
@@ -1577,6 +1578,7 @@ async function start(): Promise<void> {
   }
   if (outcome === 'focused-other') { app.quit(); return }
   app.on('second-instance', bringToFront)
+  installScrollbarLaf(c => c === win?.webContents) // the app window has it from styles.css; every other page gets it injected
   await app.whenReady()
   void panelLink.start()
   void registerTetherScheme()

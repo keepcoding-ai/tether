@@ -2,6 +2,7 @@
 // (styles.css), so the same document follows the light/dark switch. The preview lives in its own frame (a separate
 // document: nothing of the app's CSS reaches it), so the tokens are copied in as variables on every scheme change.
 import type { ColorScheme } from '../shared/theme.ts'
+import { scrollbarRulesVars } from '../shared/scrollbar-laf.ts'
 
 /** The app tokens the preview uses, read from the page's computed style (monaco.ts `readTokens` gives hex only; here any CSS value is fine). */
 export const PREVIEW_TOKENS = ['--bg', '--bg-2', '--bg-3', '--bg-hover', '--fg', '--fg-dim', '--accent', '--accent-hover', '--border', '--frame-bg', '--err', '--warn', '--ok', '--ui', '--mono'] as const
@@ -67,9 +68,7 @@ del, s { color: var(--fg-dim); }
 .task-list-item-checkbox { margin: 0 .5em 0 -1.2em; vertical-align: middle; }
 :target, .flash { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
-::-webkit-scrollbar { width: 12px; height: 12px; }
-::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--fg-dim) 35%, transparent); border-radius: 6px; border: 3px solid transparent; background-clip: content-box; }
-::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--fg-dim) 55%, transparent); background-clip: content-box; }
+${scrollbarRulesVars()}
 .mtki { font-style: italic; } .mtkb { font-weight: 600; } .mtku { text-decoration: underline; }
 `
 
