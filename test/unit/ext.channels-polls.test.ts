@@ -7,7 +7,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import type { DeliveryMessage, VerbCaller } from '../../src/daemon/ext-api.ts'
-import { fsIo } from '../../src/daemon/ext-io.ts'
 import { createChannels, type Channels, type ChannelsApi, type PollClock } from '../../extensions/channels/daemon/fanout.ts'
 import { openStore } from '../../extensions/channels/daemon/store.ts'
 import { registerChannelRequests } from '../../extensions/channels/daemon/requests.ts'
@@ -21,6 +20,7 @@ import {
   USER, type Channel, type Line, type OpenPoll,
 } from '../../extensions/channels/rules.ts'
 import { removeHome, tempHome } from './daemon.basics.ts'
+import { idleIo } from './channels.idle-io.ts'
 
 const T0 = Date.parse('2026-11-24T10:00:00Z')
 
@@ -111,7 +111,9 @@ describe('polls: the fan-out, the clock and the verbs over the real store', () =
     try { return await def.run(deps, caller(who), args) } catch (e) { return failOf(e) }
   }
   const codeOf = (r: { ok: boolean; error?: string } | { data?: unknown }): unknown => ('ok' in r ? (r as { error?: string }).error : (r.data as { error?: string }).error)
-  const flush = async (): Promise<void> => { await new Promise((r) => setTimeout(r, 20)) }
+  // Nothing waits on a fixed delay: the work left is file operations and the promise chains that follow them, so idle is exact.
+  const files = idleIo()
+  const flush = (): Promise<void> => files.idle()
 
   // The fake clock: every timer it holds, so the test sees there is never more than one.
   let nowMs = T0
@@ -145,7 +147,7 @@ describe('polls: the fan-out, the clock and the verbs over the real store', () =
       settings: { get: () => undefined }, log: () => {},
       verbs: { register: () => none, instructions: () => none },
     } as unknown as ChannelsApi & VerbDeps['api']
-    ch = createChannels(api, await openStore(fsIo, home), clock)
+    ch = createChannels(api, await openStore(files.io, home), clock)
     deps = { api, channels: ch }
     const made = await ch.create('A', { name: 'obra' })
     assert.ok(made.ok)
@@ -158,7 +160,7 @@ describe('polls: the fan-out, the clock and the verbs over the real store', () =
     for (const a of ['A', 'C', 'S']) assert.ok((await ch.join(a, sala)).ok)
     await flush()
   })
-  after(async () => { ch?.dispose(); await removeHome(home) })
+  after(async () => { await flush(); ch?.dispose(); await removeHome(home) })
 
   test('poll: one line of its own, no earlier line touched, the muted is called, nothing delivered, no line event, no turn', async () => {
     const before = iron()
@@ -370,10 +372,11 @@ describe('polls: the fan-out, the clock and the verbs over the real store', () =
   test('a deadline passed while the tether was down: it closes as soon as the record opens again, marked away', async () => {
     const open = Object.values(ch.store.get(obra)!.polls ?? {})
     assert.equal(open.length, 1)
+    await flush()
     ch.dispose()
     assert.equal(timers.size, 0, 'dispose clears the clock')
     nowMs += 2 * 3_600_000
-    ch = createChannels(api, await openStore(fsIo, home), clock)
+    ch = createChannels(api, await openStore(files.io, home), clock)
     deps = { api, channels: ch }
     assert.equal(timers.size, 1)
     await advance(0)

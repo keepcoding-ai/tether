@@ -7,11 +7,11 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, describe, test } from 'node:test'
 import type { DeliveryMessage, DeliveryReceipt } from '../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
-import { fsIo } from '../../src/daemon/ext-io.ts'
 import { createChannels, WAKE_CAP, type Channels, type ChannelsApi, type PollClock } from '../../extensions/channels/daemon/fanout.ts'
 import { openStore, type ChannelStore } from '../../extensions/channels/daemon/store.ts'
 import { USER } from '../../extensions/channels/rules.ts'
 import { removeHome, tempHome } from './daemon.basics.ts'
+import { idleIo } from './channels.idle-io.ts'
 
 const T0 = Date.parse('2026-12-12T10:00:00Z')
 
@@ -55,7 +55,9 @@ describe('broadcast: the waves wake the sleeping targets and put each one back',
     set: (fn, ms) => { const t = { fn, at: nowMs + ms }; timers.add(t); return t },
     clear: (t) => { timers.delete(t as { fn: () => void; at: number }) },
   }
-  const settle = async (): Promise<void> => { await new Promise((r) => setTimeout(r, 30)) }
+  // Nothing waits on a fixed delay: the work left is file operations and the promise chains that follow them, so idle is exact.
+  const files = idleIo()
+  const settle = (): Promise<void> => files.idle()
   let n = 0
 
   before(async () => {
@@ -91,13 +93,13 @@ describe('broadcast: the waves wake the sleeping targets and put each one back',
       events: { emit: () => {} },
       settings: { get: () => undefined }, log: () => {},
     } as unknown as ChannelsApi
-    store = await openStore(fsIo, home)
+    store = await openStore(files.io, home)
     ch = createChannels(api, store, clock, clock)
     const r = await ch.create('O', { name: 'avisos', kind: 'broadcast' })
     assert.ok(r.ok)
     bc = r.channel.id
   })
-  after(async () => { ch?.dispose(); await removeHome(home) })
+  after(async () => { await settle(); ch?.dispose(); await removeHome(home) })
   beforeEach(() => { delivered.length = 0; starts.length = 0; sleeps.length = 0; maxWoken = 0 })
 
   const member = async (seq: number, id: string) => {
@@ -219,8 +221,9 @@ describe('broadcast: the waves wake the sleeping targets and put each one back',
     await settle()
     assert.deepEqual(starts, ['R'])
     await runs('R') // it runs and got the line; tetherd falls before its turn ends
+    await settle()
     ch.dispose()
-    const again = createChannels(api, await openStore(fsIo, home), clock, clock)
+    const again = createChannels(api, await openStore(files.io, home), clock, clock)
     ch = again
     await settle()
     assert.deepEqual(sleeps, [{ id: 'R', want: 'asleep' }])

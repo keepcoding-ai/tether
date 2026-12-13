@@ -19,6 +19,7 @@ import { failOf, type VerbDef, type VerbDeps } from '../../extensions/channels/d
 import { advance, newRound, parseTarget, resolveTarget, roundPage, type AgentFacts } from '../../extensions/channels/broadcast.ts'
 import { broadcastSayRefusal, broadcastSees, lineVisibleTo, USER, windowsOf, type Channel, type Line } from '../../extensions/channels/rules.ts'
 import { removeHome, tempHome } from './daemon.basics.ts'
+import { idleIo } from './channels.idle-io.ts'
 
 const T0 = Date.parse('2026-12-12T10:00:00Z')
 
@@ -118,7 +119,9 @@ describe('broadcast: the fan-out over the real store', () => {
     set: (fn, ms) => { const t = { fn, at: nowMs + ms }; timers.add(t); return t },
     clear: (t) => { timers.delete(t as { fn: () => void; at: number }) },
   }
-  const settle = async (): Promise<void> => { await new Promise((r) => setTimeout(r, 20)) }
+  // Nothing waits on a fixed delay: the work left is file operations and the promise chains that follow them, so idle is exact.
+  const files = idleIo()
+  const settle = (): Promise<void> => files.idle()
   async function tick(ms: number): Promise<void> {
     nowMs += ms
     for (const t of [...timers]) if (t.at <= nowMs) { timers.delete(t); t.fn() }
@@ -151,11 +154,11 @@ describe('broadcast: the fan-out over the real store', () => {
       settings: { get: () => undefined }, log: () => {},
       verbs: { register: () => none, instructions: () => none },
     } as unknown as ChannelsApi & VerbDeps['api']
-    store = await openStore(fsIo, home)
+    store = await openStore(files.io, home)
     ch = createChannels(api, store, clock, clock)
     deps = { api, channels: ch }
   })
-  after(async () => { ch?.dispose(); await removeHome(home) })
+  after(async () => { await settle(); ch?.dispose(); await removeHome(home) })
 
   test('create with kind: a broadcast holds only its owner; nobody joins; the verb refuses members with it', async () => {
     const r = await run(createVerb, 'O', { name: 'avisos', kind: 'broadcast' })
@@ -387,8 +390,9 @@ describe('broadcast: the fan-out over the real store', () => {
   test('a restart: the open rounds come back from their files, with their deadline on the clock', async () => {
     const r = await ch.say('O', bc, { body: 'antes de cair', target: { names: ['B'] } })
     assert.ok(r.ok)
+    await settle()
     ch.dispose()
-    const again = createChannels(api, await openStore(fsIo, home), clock, clock)
+    const again = createChannels(api, await openStore(files.io, home), clock, clock)
     try {
       await settle()
       const v = await again.round('O', bc, { seq: r.line.seq })
@@ -396,6 +400,6 @@ describe('broadcast: the fan-out over the real store', () => {
       assert.equal(v.open, true)
       assert.ok((await again.say('B', bc, { body: 'voltei', replyTo: r.line.seq })).ok, 'the round still asks bravo')
       assert.ok(again.pollClock().armed)
-    } finally { again.dispose() }
+    } finally { await settle(); again.dispose() }
   })
 })
