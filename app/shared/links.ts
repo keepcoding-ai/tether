@@ -38,15 +38,17 @@ export type LinkTarget =
   | { kind: 'issue'; id: string; item?: string }
   /** A board (`b_…`) of the boards extension: served through the same registry, like an issue (without an item). */
   | { kind: 'board'; id: string }
+  /** A shared workflow (`w_…`) of the issues extension: served through the same registry, like a board. */
+  | { kind: 'workflow'; id: string }
   | { kind: 'ignore' }
 
 /** The kinds of target an extension serves (link-kinds.ts): the core opens them only through what the extension registered. */
-export type RegisteredLinkKind = 'effort' | 'issue' | 'board'
+export type RegisteredLinkKind = 'effort' | 'issue' | 'board' | 'workflow'
 
 /** The kind, id and (an issue's) item of a target an extension serves; undefined for the core's own kinds. */
 export function registeredKindOf(target: LinkTarget): { kind: RegisteredLinkKind; id: string; item?: string } | undefined {
   if (target.kind === 'effort') return { kind: target.kind, id: target.id }
-  if (target.kind === 'board') return { kind: target.kind, id: target.id }
+  if (target.kind === 'board' || target.kind === 'workflow') return { kind: target.kind, id: target.id }
   if (target.kind === 'issue') return { kind: target.kind, id: target.id, ...(target.item !== undefined ? { item: target.item } : {}) }
   return undefined
 }
@@ -63,7 +65,7 @@ export interface TextLink { start: number; end: number; url: string }
 const URL_LINK = /(?:https?|tether):\/\/[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>]/gi
 
 /** The targets a URL may lead to (an agent, a speech or an effort is never written as a URL of its own; an issue is: tether://issue/<id>). */
-export type UrlLinkTarget = Extract<LinkTarget, { kind: 'external' | 'channel' | 'issue' | 'board' | 'tether' | 'ignore' }>
+export type UrlLinkTarget = Extract<LinkTarget, { kind: 'external' | 'channel' | 'issue' | 'board' | 'workflow' | 'tether' | 'ignore' }>
 
 /** What following a URL means: http(s) to the browser, a valid tether:// link to that place in the app, anything else nothing. */
 export function linkTargetOfUrl(url: string): UrlLinkTarget {
@@ -72,6 +74,7 @@ export function linkTargetOfUrl(url: string): UrlLinkTarget {
   if (link?.kind === 'channel') return { kind: 'channel', id: link.id }
   if (link?.kind === 'issue') return { kind: 'issue', id: link.id, ...(link.item !== undefined ? { item: link.item } : {}) }
   if (link?.kind === 'board') return { kind: 'board', id: link.id }
+  if (link?.kind === 'workflow') return { kind: 'workflow', id: link.id }
   if (link) return { kind: 'tether', url }
   return { kind: 'ignore' }
 }

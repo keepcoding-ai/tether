@@ -62,6 +62,7 @@ export function channelNameFor(s: Pick<Summary, 'number' | 'title'>): string {
 export function itemText(doc: IssueDocument, id: string): string | undefined {
   return doc.questions.find((x) => x.id === id)?.text ?? doc.deliverables.find((x) => x.id === id)?.text
     ?? doc.plan.find((x) => x.id === id)?.text ?? doc.yours.find((x) => x.id === id)?.text
+    ?? doc.workflow?.find((x) => x.id === id)?.text ?? doc.dev?.find((x) => x.id === id)?.text
 }
 
 const shorten = (t: string): string => { const one = t.replace(/\s+/g, ' ').trim(); return one.length > LABEL_TEXT_MAX ? `${one.slice(0, LABEL_TEXT_MAX - 1)}…` : one }

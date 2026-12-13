@@ -3,16 +3,16 @@
 // and counts for the whole plan: the rules, the summary and the screen all read it, so no one disagrees and no one searches.
 // An act opens a draft of the document, changes it and commits: any refusal on the way throws and the given document is as it
 // was. Every act costs one pass over the plan, however many items it names.
-import { entryOf, ID_LETTER, IssueError, LIMITS, longText, quoted, sectionOf, SECTION_NAME, USER, wantLine, type Act, type Stamp } from './rules.ts'
+import { entryOf, ID_LETTER, IssueError, LIMITS, listOf, longText, quoted, sectionOf, SECTION_NAME, USER, wantLine, type Act, type Stamp } from './rules.ts'
 import { derivePlan, PLAN_STATE_NAME, type PlanNode, type PlanView } from './plan-walk.ts'
-import { SECTIONS, type ActivityEntry, type ChangedItem, type ItemsDoc, type Move, type PlanCounts, type PlanItem, type PlanState, type Section } from './schema.ts'
+import { LISTS, type ActivityEntry, type ChangedItem, type ItemsDoc, type Move, type PlanCounts, type PlanItem, type PlanState, type List } from './schema.ts'
 
 // ---- the draft an act works on ---------------------------------------------------------------
 
 /** What an act gives back. An act that changes nothing gives the same document, with nothing changed, removed or recorded. */
 export interface ActResult { doc: ItemsDoc; changed: ChangedItem[]; removed: string[]; entries: ActivityEntry[] }
 
-type ItemOf<S extends Section> = ItemsDoc[S][number]
+type ItemOf<S extends List> = ItemsDoc[S][number]
 
 /** A copy of the document an act may change. The lists are copied; an item is copied the first time it is touched. */
 export interface Draft {
@@ -28,23 +28,23 @@ export interface Draft {
 }
 
 export function openDraft(before: ItemsDoc, stamp: Stamp): Draft {
-  const doc: ItemsDoc = { ...before, questions: [...before.questions], plan: [...before.plan], yours: [...before.yours], deliverables: [...before.deliverables] }
+  const doc: ItemsDoc = { ...before, questions: [...before.questions], plan: [...before.plan], yours: [...before.yours], deliverables: [...before.deliverables], workflow: [...before.workflow], dev: [...before.dev] }
   const at = new Map<string, number>()
-  for (const s of SECTIONS) doc[s].forEach((item, i) => at.set(item.id, i))
+  for (const s of LISTS) doc[s].forEach((item, i) => at.set(item.id, i))
   return { before, doc, view: derivePlan(before.plan), stamp, at, touched: new Set(), removed: [], entries: [] }
 }
 
 export const record = (d: Draft, act: Act, text: string, item?: string): void => { d.entries.push(entryOf(d.stamp, act, text, item)) }
 
 /** The item of an id, in the section its letter says. */
-export function itemAt<S extends Section>(d: Draft, section: S, id: string): ItemOf<S> {
-  const i = sectionOf(id) === section ? d.at.get(id) : undefined
-  if (i === undefined) throw new IssueError('no-item', `${id} não existe ${section === 'plan' ? 'no plano' : `entre ${section === 'yours' ? 'os seus itens' : section === 'questions' ? 'as perguntas' : 'os entregáveis'}`} desta issue; veja os ids com \`read\``)
+export function itemAt<S extends List>(d: Draft, section: S, id: string): ItemOf<S> {
+  const i = listOf(id) === section ? d.at.get(id) : undefined
+  if (i === undefined) throw new IssueError('no-item', `${id} não existe ${section === 'plan' ? 'no plano' : `entre ${section === 'yours' ? 'os seus itens' : section === 'questions' ? 'as perguntas' : section === 'workflow' ? 'as regras do workflow' : section === 'dev' ? 'os desvios do workflow' : 'os entregáveis'}`} desta issue; veja os ids com \`read\``)
   return d.doc[section][i] as ItemOf<S>
 }
 
 /** Changes an item: `patch` over it, an `undefined` value taking the field away. */
-export function patchItem<S extends Section>(d: Draft, section: S, id: string, patch: { [K in keyof ItemOf<S>]?: ItemOf<S>[K] | undefined }): void {
+export function patchItem<S extends List>(d: Draft, section: S, id: string, patch: { [K in keyof ItemOf<S>]?: ItemOf<S>[K] | undefined }): void {
   const merged: Record<string, unknown> = { ...itemAt(d, section, id), ...patch, updated: d.stamp.at }
   for (const key of Object.keys(merged)) if (merged[key] === undefined) delete merged[key]
   const list = d.doc[section] as ItemOf<S>[]
@@ -53,10 +53,10 @@ export function patchItem<S extends Section>(d: Draft, section: S, id: string, p
 }
 
 /** The id of the next item: one counter for the whole issue, so an id is never used twice. */
-export const takeId = (d: Draft, section: Section): string => `${ID_LETTER[section]}${d.doc.next++}`
+export const takeId = (d: Draft, section: List): string => `${ID_LETTER[section]}${d.doc.next++}`
 
 /** Adds an item at the end of a list other than the plan. */
-export function appendItem<S extends Exclude<Section, 'plan'>>(d: Draft, section: S, item: ItemOf<S>): void {
+export function appendItem<S extends Exclude<List, 'plan'>>(d: Draft, section: S, item: ItemOf<S>): void {
   const list = d.doc[section] as ItemOf<S>[]
   if (list.length >= LIMITS.list) throw new IssueError('too-many', `${SECTION_NAME[section]}: já são ${list.length} e o máximo é ${LIMITS.list}; remova os que não servem mais`)
   d.at.set(item.id, list.length)
@@ -65,7 +65,7 @@ export function appendItem<S extends Exclude<Section, 'plan'>>(d: Draft, section
 }
 
 /** Puts a whole new list in a section: what is not in it any more is out of the document. */
-export function setList<S extends Section>(d: Draft, section: S, list: ItemsDoc[S]): void {
+export function setList<S extends List>(d: Draft, section: S, list: ItemsDoc[S]): void {
   for (const item of d.doc[section]) d.at.delete(item.id)
   d.doc[section] = list
   list.forEach((item, i) => d.at.set(item.id, i))
@@ -78,7 +78,7 @@ export function commit(d: Draft): ActResult {
   d.doc.updatedBy = d.stamp.by
   d.doc.updatedByName = d.stamp.byName
   const changed: ChangedItem[] = []
-  for (const s of SECTIONS) {
+  for (const s of LISTS) {
     if (s === 'plan') {
       for (const { item, prev } of derivePlan(d.doc.plan).nodes) if (d.touched.has(item.id)) changed.push({ ...item, ...(prev ? { prev } : {}) })
     } else for (const item of d.doc[s]) if (d.touched.has(item.id)) changed.push(item)

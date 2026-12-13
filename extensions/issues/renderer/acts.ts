@@ -72,6 +72,8 @@ export interface ActsHost {
   itemRows?(id: string): ActMenuRow[]
   /** The picker of a file to attach (the menu's "Anexar um arquivo…"). */
   pickAttachment?(): void
+  /** The issue's menu rows for the workflow (write, apply a shared one); absent: the tab has none. */
+  workflowRows?(): ActMenuRow[]
 }
 
 /** `d`: the newborn screen's own field (what the person wants); it belongs to the issue, not to an item. */
@@ -693,7 +695,9 @@ export class Acts implements RowActs {
         ...this.deskRows(doc.summary.desk !== undefined),
         ...this.pauseRows(doc.summary),
       )
-      if (!closed) rows.push('sep', { id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })
+      const flow = this.host.workflowRows?.() ?? []
+      if (!closed) rows.push('sep', ...flow, { id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })
+      else if (flow.length > 0) rows.push('sep', ...flow)
       if (this.host.pickAttachment) rows.push({ id: 'issues.attach', icon: 'paperclip', label: 'Anexar um arquivo…', run: () => { this.host.pickAttachment!() } })
       rows.push('sep')
     }
