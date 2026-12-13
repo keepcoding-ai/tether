@@ -14,6 +14,9 @@
 .ch-count-warn { display: inline-flex; align-items: center; gap: 3px; vertical-align: middle; padding: 0 5px; font-size: 11px; line-height: 16px; }
 .ch-count-warn svg.ph { width: 11px; height: 11px; }
 .ch-bar { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+/* In the app's tab the bar is the app's action bar: its width follows the header (what is left beside the name, or a line of its
+   own), never its own pins, so the pins it gave up come back when the room does (action-bar.ts fits on its host's width). */
+.ch-bar:has(> .action-bar) { flex: 1 1 auto; min-width: 0; justify-content: flex-end; }
 .ch-act { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; min-width: 28px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font: 12px var(--ui); cursor: pointer; }
 .ch-act svg.ph { width: 15px; height: 15px; }
 .ch-act:hover { background: var(--bg-hover); color: var(--fg); }
@@ -27,6 +30,12 @@
 .ch-pane.narrow .ch-act.ch-primary { width: 28px; }
 .ch-primary .ch-lbl { display: none; white-space: nowrap; }
 .ch-primary.labeled .ch-lbl { display: inline; }
+/* In the app's tab the accent is the action bar's highlight pin (join or reopen): one width for both while it shows its text, so the lock at its left never moves when the channel closes. */
+.ch-bar .ab-act[data-pin="highlight"]:not(.ab-compact) { box-sizing: border-box; width: 128px; overflow: hidden; justify-content: flex-start; }
+/* The accent shows only its icon in the empty state (the body says "Chamar agente" once) and in the narrow composition (one
+   small place, so nothing beside it moves when the room changes). */
+.ch-pane.empty-channel .ch-bar .ab-act[data-pin="highlight"] .pin-text, .ch-pane.narrow .ch-bar .ab-act[data-pin="highlight"] .pin-text { display: none; }
+.ch-pane.narrow .ch-bar .ab-act[data-pin="highlight"] { width: 28px; padding: 0; justify-content: center; }
 .ch-pane button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .ch-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 276px; }
@@ -78,6 +87,10 @@
 .ch-pane.narrow .ch-name-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ch-pane.narrow .ch-role.ch-closed-chip { display: inline-flex; }
 .ch-pane.narrow .ch-bar { flex: none; }
+/* The narrow app's tab: the name and the bar share the line, the name keeping at least a third of it (its lines stay two); the bar fits its pins
+   (texts first, then whole pins) in the rest, and both grow with the pane, so the pins come back when the room does. */
+.ch-pane.narrow .ch-head:has(> .ch-bar > .action-bar) > .ch-title { flex: 1 1 0; min-width: 35%; }
+.ch-pane.narrow .ch-bar:has(> .action-bar) { flex: 1 1 auto; }
 .ch-msgs { overflow-anchor: none; font-size: calc(13px * var(--ch-text-scale, 1)); flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
 
 .ch-day { display: flex; align-items: center; gap: 10px; font-size: .846em; font-weight: 600; color: var(--fg-dim); }
@@ -631,6 +644,8 @@ button.ch-opt:hover { background: var(--bg-hover); }
 
 /* The strip of the pinned speeches over the conversation, and the pin on the speech. */
 .ch-pins-btn { position: relative; width: auto; padding: 0 6px; }
+/* The tab bar's pin of the pinned speeches carries the same count beside its icon. */
+.ch-bar .ab-act[data-id="channels.pins"] { padding: 0 6px; }
 .ch-pins-badge { min-width: 14px; padding: 0 4px; border-radius: 7px; background: var(--accent); color: var(--accent-fg, #fff); font: 600 10px/14px var(--ui); text-align: center; }
 .ch-pinbox { position: absolute; z-index: 7; width: 340px; max-width: calc(100% - 12px); display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-3); box-shadow: var(--shadow); overflow: hidden; }
 .ch-pane.narrow .ch-pinbox { left: 6px; width: auto; }

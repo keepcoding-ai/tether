@@ -58,7 +58,7 @@ const NOTE_SURFACE = 'ext:note:note-strip'
 const noteOwn: ContextMenuEntry[] = [{ id: 'note.strip-language', icon: 'translate', label: 'Linguagem', pin: 'icon', run }]
 const noteTab: ContextMenuEntry[] = [rename, peek, link, 'sep', { id: 'tab.close', icon: 'x', label: 'Fechar nota', pin: 'primary', run }]
 
-/** A channel's tab: its bar has no rows of its own (its buttons are the view's), the tab menu is all its "⋯" carries. */
+/** A channel's tab before its channel loads: no pinned rows of its own yet (ext.channels-bar-pins.test.ts has them), the tab menu is all its "⋯" carries. */
 const CHANNEL_SURFACE = 'ext:channels:pane-bar'
 const channelTab: ContextMenuEntry[] = [
   rename,
@@ -107,7 +107,7 @@ test('every guide\'s bar with a "⋮" declares the guide\'s tab menu', () => {
   assert.match(src('extensions/issues/renderer/issue-pane.ts'), /tabRows: \(\) => /)
   assert.match(src('extensions/processes/renderer.ts'), /tabRows: /)
   const channel = src('extensions/channels/renderer/channel-pane.ts')
-  assert.match(channel, /moreClass: 'ch-act ch-more',\s*entries: \(\) => \[\],\s*tabRows: \(\) => host\.tabRows\?\.\(paneId\) \?\? \[\],/, 'the channel tab\'s "⋯" is an action bar with the tab menu')
+  assert.match(channel, /moreClass: 'ch-act ch-more',\s*entries: \(\) => this\.barRows\(paneId\)[^\n]*,\s*tabRows: \(\) => host\.tabRows\?\.\(paneId\) \?\? \[\],/, 'the channel tab\'s "⋯" is an action bar with its pinned rows and the tab menu')
   assert.match(src('extensions/channels/renderer/local-panes.ts'), /tabRows: paneId => ui\.panes\.tabMenuEntries\(paneId\)/)
 })
 

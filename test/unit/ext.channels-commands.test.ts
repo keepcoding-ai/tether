@@ -139,7 +139,7 @@ test('channelMenu: the star row only where the host can star, by the current sta
   assert.deepEqual([off.label, off.icon], ['Pôr nos favoritos', 'star'])
   const on = star(channelMenu(CONF, ans(CONF), { membersOpen: false, star: { on: true } }))!
   assert.deepEqual([on.label, on.icon], ['Tirar dos favoritos', 'star-fill'])
-  assert.deepEqual(ids(channelMenu(CONF, ans(CONF), { membersOpen: false, star: { on: false } })).slice(0, 3), ['join', 'toEnd', 'star'])
+  assert.deepEqual(ids(channelMenu(CONF, ans(CONF), { membersOpen: false, star: { on: false } })).slice(0, 5), ['join', 'members', 'toEnd', 'find', 'star'])
   assert.ok(star(channelMenu(OLD, ans(OLD), { membersOpen: false, star: { on: true } })), 'a closed channel keeps its row')
   assert.ok(star(channelMenu(OBRA, ans(OBRA), { membersOpen: false, star: { on: false } })), 'the desk\'s channel too')
 })
@@ -352,7 +352,7 @@ test('channelMenu: open channel, with a muted member, desk channel and closed ch
   // Open, loose, nobody muted: no "Devolver a voz…"; "Encerrar canal…" last.
   const open = ans(CONF, [member('a', false), member('b', false)])
   assert.deepEqual(ids(channelMenu(CONF, open)),
-    ['# Dono: Você · 2 membros', 'join', 'members', 'toEnd', 'mute', 'remove', 'poll', '-', 'link', 'channelLink', 'move', 'rename', 'give', 'closePane', '-', 'close'])
+    ['# Dono: Você · 2 membros', 'join', 'members', 'toEnd', 'find', 'mute', 'remove', 'poll', '-', 'link', 'channelLink', 'move', 'rename', 'give', 'closePane', '-', 'close'])
   const close = channelMenu(CONF, open).at(-1) as { label: string; danger?: boolean }
   assert.deepEqual([close.label, close.danger], ['Encerrar canal…', true])
 
@@ -360,7 +360,7 @@ test('channelMenu: open channel, with a muted member, desk channel and closed ch
   const muted = ans(CONF, [member('a', false), member('b', true)])
   const withMuted = channelMenu(CONF, muted, { membersOpen: true })
   assert.equal((withMuted[0] as { heading: string }).heading, 'Dono: Você · 2 membros · 1 calado')
-  assert.deepEqual(ids(withMuted).slice(4, 7), ['mute', 'unmute', 'remove'])
+  assert.deepEqual(ids(withMuted).slice(5, 8), ['mute', 'unmute', 'remove'])
   assert.equal((withMuted.find(e => e !== 'sep' && 'id' in e && e.id === 'unmute') as { label: string }).label, 'Devolver a voz…')
   assert.equal((withMuted.find(e => e !== 'sep' && 'id' in e && e.id === 'members') as { checked?: boolean }).checked, true)
 
@@ -376,11 +376,11 @@ test('channelMenu: open channel, with a muted member, desk channel and closed ch
 
   // Closed loose channel: the gestures go, reading stays, "Reabrir canal" takes the last place.
   const closed = channelMenu(OLD, ans(OLD, [member('a', true)]))
-  assert.deepEqual(ids(closed), ['# Dono: Você · 1 membro · 1 calado', '# encerrado', 'members', 'toEnd', '-', 'link', 'channelLink', 'move', 'closePane', '-', 'reopen'])
+  assert.deepEqual(ids(closed), ['# Dono: Você · 1 membro · 1 calado', '# encerrado', 'members', 'toEnd', 'find', '-', 'link', 'channelLink', 'move', 'closePane', '-', 'reopen'])
 
-  // Empty open channel: nothing to mute or take out (disabled), no "Membros" (no column).
+  // Empty open channel: nothing to mute or take out (disabled); "Membros" stays (it is a pin of the bar, and a pin does not come and go).
   const empty = channelMenu(CONF, ans(CONF, []))
-  assert.ok(!ids(empty).includes('members'))
+  assert.ok(ids(empty).includes('members'))
   assert.equal((empty.find(e => e !== 'sep' && 'id' in e && e.id === 'remove') as { disabled?: boolean }).disabled, true)
 })
 

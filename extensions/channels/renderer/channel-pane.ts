@@ -55,6 +55,7 @@ import { bareMark, engineSeal } from '../../../app/renderer/agent-identity.ts'
 import { identityOf, type Identity } from '../../../app/renderer/agent-identity-rules.ts'
 import { glyph, NOTICE_ICON } from './glyphs.ts'
 import { isPeekModifier } from '../../../app/renderer/link-open.ts'
+import { PEEK_ID } from '../../../app/renderer/tab-menu-basics.ts'
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import { channelChoices, channelSpans, HASH_TEXT, mentionSpans } from './mentions.ts'
@@ -521,7 +522,7 @@ export function createChannelViews(host: ChannelHost) {
       position: () => ({ scrollTop: this.visible() ? this.msgs.scrollTop : this.lastTop, stick: this.stick }),
       repaint: anchor => this.paintFound(anchor),
       leave: plan => this.leaveFind(plan),
-      changed: open => { this.findBtn?.classList.toggle('on', open); this.findBtn?.setAttribute('aria-pressed', String(open)) },
+      changed: open => { this.findBtn?.classList.toggle('on', open); this.findBtn?.setAttribute('aria-pressed', String(open)); this.refreshTabBar() },
       fallbackFocus: () => { if (!this.isClosed() && this.composerSlot.contains(this.composer.element)) this.composer.focus(); else this.msgs.focus({ preventScroll: true }) },
     })
     private readonly side = el('div', 'ch-members')
@@ -539,6 +540,8 @@ export function createChannelViews(host: ChannelHost) {
     private moreBtn: HTMLElement | undefined
     /** In a tab of the app, the action bar that holds the "⋯" and the tab menu's pins (`moreBtn` is its element). */
     private tabBar: HostBar | undefined
+    /** What the tab bar's pins showed at its last refresh (refreshTabBar draws them again only when it changes). */
+    private tabBarSig = ''
     /** Whether the empty state ("Ninguém no canal ainda.") was drawn last, to repaint the conversation when it flips. */
     private drewNoMembers = false
     /** Whether the pills were drawn as read only (a closed channel) last: the conversation is repainted when it flips. */
@@ -1329,8 +1332,24 @@ export function createChannelViews(host: ChannelHost) {
         this.pinsBtn.title = PIN_TEXT.btnAria(n)
       }
       if (this.pinsCount) this.pinsCount.textContent = String(n)
+      this.refreshTabBar()
       if (n === 0) { this.closePinBox(true); return }
       if (this.pinBox) this.paintPinBox()
+    }
+
+    /**
+     * The bar's button of a row: in the app's tab, the action bar's pin with the row's id (none when the person unpinned it);
+     * elsewhere the view's own button.
+     */
+    private barPin(id: ChannelMenuId): HTMLElement | undefined {
+      if (!this.tabBar) return undefined
+      const b = this.bar.querySelector<HTMLElement>(`[data-id="${CHANNEL_MENU_ROW_ID[id]}"]`)
+      return b && !b.hidden ? b : undefined
+    }
+
+    /** Where the pinned speeches' box hangs: their button, else the "⋯" whose row opened it. */
+    private pinsAnchor(): HTMLElement | undefined {
+      return this.tabBar ? this.barPin('pins') ?? this.moreBtn : this.pinsBtn
     }
 
     private togglePinBox(): void {
@@ -1340,7 +1359,8 @@ export function createChannelViews(host: ChannelHost) {
 
     /** Opens the box under the header's button: floating over the conversation (it keeps its height), closed by Esc, a press outside or its x. */
     private openPinBox(): void {
-      if (this.pinBox || this.disposed || this.pins.length === 0 || !this.pinsBtn) return
+      const anchor = this.pinsAnchor()
+      if (this.pinBox || this.disposed || this.pins.length === 0 || !anchor) return
       this.closePicker(false)
       const box = el('div', 'ch-pinbox')
       box.setAttribute('role', 'dialog')
@@ -1400,20 +1420,20 @@ export function createChannelViews(host: ChannelHost) {
         if (field.hidden && k.length === 1 && k !== ' ' && !(ev.target instanceof HTMLInputElement)) showField()
       })
       const onDown = (ev: Event): void => {
-        if (!(ev.target instanceof Node) || box.contains(ev.target) || this.pinsBtn?.contains(ev.target)) return
+        if (!(ev.target instanceof Node) || box.contains(ev.target) || this.pinsAnchor()?.contains(ev.target)) return
         this.closePinBox(false)
       }
       document.addEventListener('pointerdown', onDown, true)
       // Where it sits is read once, before it is drawn: under the button, right-aligned with it, never taller than what is left of the pane.
       const pr = this.element.getBoundingClientRect()
-      const br = this.pinsBtn.getBoundingClientRect()
+      const br = anchor.getBoundingClientRect()
       const top = Math.max(0, br.bottom - pr.top + 4)
       box.style.top = `${top}px`
       box.style.right = `${Math.max(6, pr.right - br.right - 4)}px`
       box.style.maxHeight = `${Math.max(120, pr.height - top - 10)}px`
       this.element.append(box)
-      this.pinsBtn.setAttribute('aria-expanded', 'true')
-      this.pinsBtn.classList.add('on')
+      anchor.setAttribute('aria-expanded', 'true')
+      anchor.classList.add('on')
       this.pinBox = { box, list, count, field, input, off: () => document.removeEventListener('pointerdown', onDown, true) }
       this.paintPinBox()
       list.querySelector<HTMLElement>('.ch-pb-go')?.focus()
@@ -1438,9 +1458,10 @@ export function createChannelViews(host: ChannelHost) {
       p.off()
       const had = p.box.contains(document.activeElement)
       p.box.remove()
-      this.pinsBtn?.setAttribute('aria-expanded', 'false')
-      this.pinsBtn?.classList.remove('on')
-      if ((back || had) && this.pinsBtn && !this.pinsBtn.hidden) this.pinsBtn.focus({ preventScroll: true })
+      const anchor = this.pinsAnchor()
+      anchor?.setAttribute('aria-expanded', 'false')
+      anchor?.classList.remove('on')
+      if ((back || had) && anchor && !anchor.hidden) anchor.focus({ preventScroll: true })
     }
 
     /** The box's count and list as the set and the filter say now; the row that held the focus keeps it. */
@@ -2293,7 +2314,86 @@ export function createChannelViews(host: ChannelHost) {
       return b
     }
 
+    /** The accent "Chamar agente…" of the bar: the view's own button, or the tab bar's pin. */
+    private joinAnchor(): HTMLElement | undefined { return this.tabBar ? this.barPin('join') : this.joinBtn }
+
+    /** The rows of the channel's menu the tab's bar shows pinned while the person wrote no pins (channelMenu's `pin`). */
+    private barRows(paneId: string): ContextMenuRow[] {
+      return this.menuRows(paneId).filter(r => r !== 'sep' && !('heading' in r) && r.pin !== undefined)
+    }
+
+    /**
+     * The tab bar's "⋯": the tab menu (`tabRows`) whole, its rows keeping the pin only where the bar has it by default (the
+     * channel's pinned rows and Espiar; the core's link and close are rows here, not pins).
+     */
+    private barMenu(paneId: string): ContextMenuEntry[] {
+      const own = new Set(this.barRows(paneId).flatMap(r => (r !== 'sep' && !('heading' in r) && r.id !== undefined ? [r.id] : [])))
+      const keep = (rows: readonly ContextMenuEntry[]): ContextMenuEntry[] => rows.map((r): ContextMenuEntry => {
+        if (r === 'sep') return r
+        const { pin, ...rest } = r
+        const children = Array.isArray(r.children) ? { children: keep(r.children as ContextMenuEntry[]) } : {}
+        return { ...rest, ...(pin !== undefined && r.id !== undefined && (own.has(r.id) || r.id === PEEK_ID) ? { pin } : {}), ...children } as ContextMenuEntry
+      })
+      return keep(host.tabRows?.(paneId) ?? [])
+    }
+
+    /** What the tab bar's pins show changed (a count, a disabled lock, the search open, join or reopen): draw them again, once per change. */
+    private refreshTabBar(): void {
+      const bar = this.tabBar
+      const paneId = this.frame?.kind === 'pane' ? this.frame.id : undefined
+      if (!bar || paneId === undefined) return
+      const sig = JSON.stringify(this.barRows(paneId).map(r => r !== 'sep' && !('heading' in r) ? [r.id, r.label, r.disabled, r.checked, r.tip] : r))
+      if (sig === this.tabBarSig) return
+      this.tabBarSig = sig
+      const held = document.activeElement instanceof HTMLElement && this.bar.contains(document.activeElement) ? document.activeElement.dataset.id : undefined
+      bar.refresh()
+      // The accent changes face when the channel closes or reopens: the focus follows it (the pin that held it just went away).
+      if (held === CHANNEL_MENU_ROW_ID.join && !this.barPin('join')) this.barPin('reopen')?.focus()
+      else if (held === CHANNEL_MENU_ROW_ID.reopen && !this.barPin('reopen')) this.barPin('join')?.focus()
+    }
+
+    /** After the tab bar drew its pins: the pinned speeches' count on their pin, and the open boxes' state on theirs. */
+    private decorateTabBar(): void {
+      const pins = this.barPin('pins')
+      if (pins) {
+        pins.setAttribute('aria-haspopup', 'dialog')
+        pins.setAttribute('aria-expanded', String(this.pinBox !== undefined))
+        pins.classList.toggle('on', this.pinBox !== undefined)
+        pins.append(el('span', 'ch-pins-badge', String(this.pins.length)))
+      }
+      const lock = this.barPin('reserve')
+      if (lock) { lock.setAttribute('aria-haspopup', 'dialog'); lock.setAttribute('aria-expanded', String(this.reserveBox !== undefined)) }
+    }
+
     private buildBar(): void {
+      this.bar.setAttribute('role', 'toolbar')
+      this.bar.setAttribute('aria-label', 'Ações do canal')
+      // The same menu as the tab's (right click): the bar shows what is frequent, the "⋯" opens the whole list. In a tab of the
+      // app the bar is the app's action bar: every icon of it is a row of the channel's menu pinned there (channelMenu's `pin`,
+      // CHANNEL_BAR_PINS), the person may unpin any, and the "⋯" holds them all with the tab menu (`tabRows`; Espiar pinned by the core).
+      const paneId = this.frame?.kind === 'pane' ? this.frame.id : undefined
+      const tabBar = paneId !== undefined && host.actionBar && host.tabRows ? host.actionBar({
+        surface: { id: PANE_BAR_SURFACE_ID, label: PANE_BAR_SURFACE_LABEL },
+        label: 'Ações da guia do canal',
+        moreLabel: PANE_TEXT.more,
+        moreClass: 'ch-act ch-more',
+        entries: () => this.barRows(paneId) as ContextMenuEntry[],
+        tabRows: () => host.tabRows?.(paneId) ?? [],
+        // The core's bar rows leave the headings out; the channel's own lines (owner, count, kind) head its "⋯" as they head the tab's menu.
+        // The "⋯" lists the tab menu in its own order and groups, as the tab's right click does; the pins it marks are the bar's
+        // (the channel's pinned rows and Espiar), so it lights no pin the bar does not draw. A pinned group opens its own rows.
+        openMenu: (x, y, opener, rows) => host.menu(x, y, [...this.menuHeadings(paneId), ...dropLeadingSeps(opener.classList.contains('ch-more') ? this.barMenu(paneId) : rows ?? [])] as ContextMenuEntry[], opener, PANE_BAR_SURFACE),
+        onRefresh: () => this.decorateTabBar(),
+      }) : undefined
+      this.tabBar = tabBar
+      if (tabBar) {
+        this.moreBtn = tabBar.element
+        this.bar.append(tabBar.element)
+        this.paintBar()
+        return
+      }
+      // Embedded, or where the app is not (the remote web client): the view's own buttons and the plain "⋯" of the frame's menu,
+      // which lists the same channelMenu rows.
       this.joinBtn = this.primaryBtn('ch-join', PANE_TEXT.joinMenu, 'user-plus', () => this.joinAgent())
       this.reopenBtn = this.primaryBtn('ch-reopen', PANE_TEXT.reopen, 'arrow-counter-clockwise', () => { void host.run(CMD.reopen, { channel: this.channelId }) })
       const members = el('button', 'ch-act on')
@@ -2317,44 +2417,29 @@ export function createChannelViews(host: ChannelHost) {
       pins.addEventListener('click', ev => { ev.stopPropagation(); this.togglePinBox() })
       this.pinsBtn = pins
       this.pinsCount = pinsCount
-      const find = this.actionBtn('ch-act ch-find-btn', FIND_TEXT.headBtn, 'magnifying-glass', () => { if (this.find.isOpen()) this.find.close(); else this.find.open() })
+      const find = this.actionBtn('ch-act ch-find-btn', FIND_TEXT.headBtn, 'magnifying-glass', () => this.toggleFind())
       find.setAttribute('aria-pressed', String(this.find.isOpen()))
       find.classList.toggle('on', this.find.isOpen())
       this.findBtn = find
       const end = this.actionBtn('ch-act ch-end', PANE_TEXT.toEnd, 'arrow-line-down', () => this.toEnd())
       this.endBtn = end
-      // The same menu as the tab's (right click): the bar shows what is frequent, the "⋯" opens the whole list. In a tab of the
-      // app the "⋯" is the app's action bar with the tab menu (`tabRows`): a row pinned there is a button here, Espiar by default.
-      // Embedded, or where the app is not (the remote web client), it stays the plain "⋯" of the frame's menu.
-      const paneId = this.frame?.kind === 'pane' ? this.frame.id : undefined
-      const tabBar = paneId !== undefined && host.actionBar && host.tabRows ? host.actionBar({
-        surface: { id: PANE_BAR_SURFACE_ID, label: PANE_BAR_SURFACE_LABEL },
-        label: 'Ações da guia do canal',
-        moreLabel: PANE_TEXT.more,
-        moreClass: 'ch-act ch-more',
-        entries: () => [],
-        tabRows: () => host.tabRows?.(paneId) ?? [],
-        // The core's bar rows leave the headings out; the channel's own lines (owner, count, kind) head its "⋯" as they head the tab's menu.
-        openMenu: (x, y, opener, rows) => host.menu(x, y, [...this.menuHeadings(paneId), ...dropLeadingSeps(rows ?? [])] as ContextMenuEntry[], opener, PANE_BAR_SURFACE),
-      }) : undefined
-      this.tabBar = tabBar
-      const more = tabBar?.element ?? this.actionBtn('ch-act ch-more', PANE_TEXT.more, 'dots-three', () => this.openMenu(more))
-      if (!tabBar) more.setAttribute('aria-haspopup', 'menu')
+      const more = this.actionBtn('ch-act ch-more', PANE_TEXT.more, 'dots-three', () => this.openMenu(more))
+      more.setAttribute('aria-haspopup', 'menu')
       // A view that only reads, or only converses, has no menu of the channel (its rows are gestures of managing it).
       more.hidden = !manages()
       this.moreBtn = more
-      this.bar.setAttribute('role', 'toolbar')
-      this.bar.setAttribute('aria-label', 'Ações do canal')
       this.reserveBtn = this.actionBtn('ch-act ch-reserve-btn', RESERVE_TEXT.btn, 'lock-key', () => this.toggleReserveBox())
       this.reserveBtn.title = RESERVE_TEXT.btnTip
       this.reserveBtn.setAttribute('aria-haspopup', 'dialog')
       this.reserveBtn.setAttribute('aria-expanded', 'false')
       // Fixed places, left to right: the dynamic one (pins) first, then the lock, the add (join and reopen share one place: never both
       // drawn), the members, the others, the menu. The bar is right-anchored: what appears or goes at the left never moves what is right of it.
-      // The members' toggle only where the view keeps a column; in the app's pane the count in the header opens their box.
+      // The members' toggle only where the view keeps a column.
       this.bar.append(pins, this.reserveBtn, this.joinBtn, this.reopenBtn, ...(this.columned() ? [members] : []), end, find, more)
       this.paintBar()
     }
+
+    private toggleFind(): void { if (this.find.isOpen()) this.find.close(); else this.find.open() }
 
     private openMenu(opener: HTMLElement): void {
       if (!this.frame) return
@@ -2370,7 +2455,7 @@ export function createChannelViews(host: ChannelHost) {
       this.joinFocusUntil = 0
       const a = document.activeElement
       // Only when the focus is lost or still in this pane: never take it from something the person went to.
-      if (a === null || a === document.body || this.element.contains(a)) this.joinBtn?.focus()
+      if (a === null || a === document.body || this.element.contains(a)) this.joinAnchor()?.focus()
     }
 
     private isNarrow(): boolean { return this.element.classList.contains('narrow') }
@@ -2382,7 +2467,11 @@ export function createChannelViews(host: ChannelHost) {
         : !this.isClosed() ? 'join'
         : this.answer!.channel.desk === undefined ? 'reopen' : 'none'
       // The add's place has one width per mode (CSS), the same for join and reopen, so the lock beside it never moves when the channel closes.
-      const labeled = !this.isNarrow() && (primary === 'reopen' || (primary === 'join' && !this.noMembers()))
+      // In the app's tab the accent is the bar's highlight pin: it carries its text in the wide composition with somebody in the
+      // channel (channels.css), until the bar, short of room, gives it up.
+      const pin = this.tabBar && primary !== 'none' ? this.barPin(primary) : undefined
+      const labeled = this.tabBar ? pin !== undefined && pin.dataset.text === 'true' && !pin.classList.contains('ab-compact') && !this.noMembers() && !this.isNarrow()
+        : !this.isNarrow() && (primary === 'reopen' || (primary === 'join' && !this.noMembers()))
       return { primary, labeled, more: true, toEnd: true }
     }
 
@@ -2393,7 +2482,11 @@ export function createChannelViews(host: ChannelHost) {
       if (this.reopenBtn) { this.reopenBtn.hidden = s.primary !== 'reopen'; this.reopenBtn.classList.toggle('labeled', s.labeled) }
       if (this.endBtn) this.endBtn.hidden = !s.toEnd
       if (this.moreBtn) this.moreBtn.hidden = !manages()
+      // The empty state says "Chamar agente" once, in the body: the bar's accent keeps its place but shows only its icon (channels.css).
+      this.element.classList.toggle('empty-channel', this.noMembers())
       if (this.reserveBtn) this.paintReserveBtn()
+      else if (this.reserveWhy() !== undefined && this.reserveBox) this.closeReserveBox(false)
+      this.refreshTabBar()
       // The accent changes face when the channel closes or reopens: the focus follows it (the button that held it just went away).
       if (held && held === this.joinBtn && this.joinBtn.hidden && this.reopenBtn && !this.reopenBtn.hidden) this.reopenBtn.focus()
       else if (held && held === this.reopenBtn && this.reopenBtn.hidden && this.joinBtn && !this.joinBtn.hidden) this.joinBtn.focus()
@@ -2555,12 +2648,12 @@ export function createChannelViews(host: ChannelHost) {
         this.closeReserveBox(true)
       })
       const onDown = (ev: Event): void => {
-        if (!(ev.target instanceof Node) || box.contains(ev.target) || this.reserveBtn?.contains(ev.target)) return
+        if (!(ev.target instanceof Node) || box.contains(ev.target) || this.reserveAnchor()?.contains(ev.target)) return
         this.closeReserveBox(false)
       }
       document.addEventListener('pointerdown', onDown, true)
       this.reserveBox = { box, off: () => document.removeEventListener('pointerdown', onDown, true) }
-      this.reserveBtn?.setAttribute('aria-expanded', 'true')
+      this.reserveAnchor()?.setAttribute('aria-expanded', 'true')
       this.body.append(box)
       ;(list.querySelector<HTMLInputElement>('input.ch-rb-tick:not(:disabled)') ?? start).focus()
     }
@@ -2572,8 +2665,14 @@ export function createChannelViews(host: ChannelHost) {
       this.reserveBox = undefined
       r.off()
       r.box.remove()
-      this.reserveBtn?.setAttribute('aria-expanded', 'false')
-      if (back) this.reserveBtn?.focus()
+      const anchor = this.reserveAnchor()
+      anchor?.setAttribute('aria-expanded', 'false')
+      if (back) anchor?.focus()
+    }
+
+    /** The lock the reserve box belongs to: the bar's pin in the app's tab (else its "⋯"), the view's own button elsewhere. */
+    private reserveAnchor(): HTMLElement | undefined {
+      return this.tabBar ? this.barPin('reserve') ?? this.moreBtn : this.reserveBtn
     }
 
     private paintHead(): void {
@@ -2642,6 +2741,7 @@ export function createChannelViews(host: ChannelHost) {
 
     /** Whether the person sees the "Membros" button: in the bar (the app's pane has none), not hidden and not holding its place. */
     private membersBtnShown(): boolean {
+      if (this.tabBar) return this.barPin('members') !== undefined
       const b = this.membersBtn
       return b !== undefined && this.bar.contains(b) && !b.hidden && !b.classList.contains('ch-held')
     }
@@ -2870,6 +2970,9 @@ export function createChannelViews(host: ChannelHost) {
         join: () => this.joinAgent(),
         members: () => (this.columned() ? this.toggleMembers() : this.openMembers()),
         toEnd: () => this.toEnd(),
+        find: () => this.toggleFind(),
+        pins: () => this.togglePinBox(),
+        reserve: () => this.toggleReserveBox(),
         star: () => { if (star) void this.starChannel(!star.on) },
         notifyAll: () => host.notify?.set(channel, 'all'), notifyMine: () => host.notify?.set(channel, 'mine'), notifyOff: () => host.notify?.set(channel, 'off'),
         poll: () => this.openPollForm(),
@@ -2882,8 +2985,14 @@ export function createChannelViews(host: ChannelHost) {
       }
       const rowOf = (e: ChannelMenuEntry): ContextMenuRow =>
         e === 'sep' || 'heading' in e ? e
-          : { id: CHANNEL_MENU_ROW_ID[e.id], ...(CHANNEL_MENU_SAME_AS[e.id] ? { sameAs: CHANNEL_MENU_SAME_AS[e.id]! } : {}), ...(e.group ? { group: e.group } : {}), icon: e.icon, label: e.label, run: run[e.id], ...(e.danger ? { danger: true } : {}), ...(e.checked !== undefined ? { checked: e.checked } : {}), ...(e.disabled ? { disabled: true } : {}) }
-      const entries = channelMenu(answer.channel, answer, { flip: manages() && host.actionBar !== undefined, ...(this.columned() ? { membersOpen: this.sideShown() } : {}), ...(star ? { star } : {}), ...(host.notify ? { notify: host.notify.get(channel) } : {}) })
+          : { id: CHANNEL_MENU_ROW_ID[e.id], ...(CHANNEL_MENU_SAME_AS[e.id] ? { sameAs: CHANNEL_MENU_SAME_AS[e.id]! } : {}), ...(e.group ? { group: e.group } : {}), icon: e.icon, label: e.label, run: run[e.id], ...(e.danger ? { danger: true } : {}), ...(e.checked !== undefined ? { checked: e.checked } : {}), ...(e.disabled ? { disabled: true } : {}),
+            ...(e.pin ? { pin: e.pin } : {}), ...(e.pinAt !== undefined ? { pinAt: e.pinAt } : {}), ...(e.tip ? { tip: e.tip } : {}), ...(e.hint ? { hint: e.hint } : {}) }
+      const entries = channelMenu(answer.channel, answer, {
+        flip: manages() && host.actionBar !== undefined, ...(this.columned() ? { membersOpen: this.sideShown() } : {}), ...(star ? { star } : {}), ...(host.notify ? { notify: host.notify.get(channel) } : {}),
+        pins: this.pins.length, findOpen: this.find.isOpen(),
+        // The lock is where the bar has actions (the app's view), disabled with its cause while she cannot start one.
+        ...(manages() && host.actionBar !== undefined ? { reserve: (() => { const why = this.reserveWhy(); return why === undefined ? {} : { why } })() } : {}),
+      })
       if (this.kind === 'pane') return entries.map(rowOf)
       // Embedded: no tab to link, move or close (and no members' toggle when the column lives in the host); "Abrir como guia"
       // opens the channel's tab, or brings the one that exists forward (P3).
@@ -4348,10 +4457,10 @@ export function createChannelViews(host: ChannelHost) {
       if (Date.now() > r.until) { this.memberReturn = undefined; return }
       const a = document.activeElement
       if (a !== null && a !== document.body) return
-      if (!this.sideShown()) { (this.isNarrow() ? this.fold : this.membersBtn)?.focus(); return }
+      if (!this.sideShown()) { (this.isNarrow() ? this.fold : this.membersBtn ?? this.barPin('members'))?.focus(); return }
       if (this.focusMember(r.id, r.act)) return
       for (const id of r.next) if (this.focusMember(id, 'more')) return
-      if (this.noMembers()) this.joinBtn?.focus()
+      if (this.noMembers()) this.joinAnchor()?.focus()
     }
 
     /** The channel can be given: open and not a desk's (the desk's owner is the desk's). */
@@ -4812,7 +4921,7 @@ export function createChannelViews(host: ChannelHost) {
       const list = this.side.querySelector('[role="list"]')
       return {
         toolbar: { role: at(this.bar, 'role'), label: at(this.bar, 'aria-label') },
-        membersBtn: { pressed: at(this.membersBtn, 'aria-pressed'), controls: at(this.membersBtn, 'aria-controls'), hidden: !this.membersBtnShown() },
+        membersBtn: { pressed: at(this.membersBtn ?? this.barPin('members'), 'aria-pressed'), controls: at(this.membersBtn ?? this.barPin('members'), 'aria-controls'), hidden: !this.membersBtnShown() },
         fold: { expanded: at(this.fold, 'aria-expanded'), label: at(this.fold, 'aria-label'), controls: at(this.fold, 'aria-controls') },
         list: {
           role: at(list, 'role'), label: at(list, 'aria-label'),
