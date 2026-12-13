@@ -462,7 +462,7 @@ export class Pad implements PadView {
       adapter: pads.adapter, ownerLabel: o => pads.ownerLabel(o), ownerMark: ownerMarkOf(o => pads.ownerIdentity(o)), words: PROC_WORDS, sorts: PROC_SORTS, className: 'pr-rpad',
       // An old board's sort ('memory') is the mold's 'size'.
       initial: { ...state, sort: state.sort === 'memory' ? 'size' : state.sort },
-      overscan: 6, personOwner: YOU, emptyText: EMPTY_TEXT, emptyOpenText: EMPTY_OPEN_TEXT,
+      overscan: 6, personOwner: YOU, lastOwner: RECIPES, emptyText: EMPTY_TEXT, emptyOpenText: EMPTY_OPEN_TEXT,
       onStateChange: () => host.persist(),
       manage: {
         ...manage,
