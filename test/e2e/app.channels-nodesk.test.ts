@@ -136,8 +136,8 @@ test('channels: an agent with no guia joins a channel (picker "Sem mesa", name p
     await picker.waitFor()
     assert.equal(await page.locator('dialog.picker li.pk-item').count(), 3, 'every agent is listed: the member and the two loose ones')
     const nRow = page.locator('dialog.picker li.pk-item', { hasText: 'solto' })
-    // The loose agents go last, under "Sem mesa", each marked "sem mesa"; the member with a place has no heading.
-    assert.deepEqual(await page.locator('dialog.picker li.pk-group').allTextContents(), ['Sem mesa'])
+    // The join's groups: the member with a place under its desk ("Nesta mesa · Mesa 1"), the loose agents last under "Sem mesa", each marked "sem mesa".
+    assert.deepEqual(await page.locator('dialog.picker li.pk-group').allTextContents(), ['Nesta mesa · Mesa 1', 'Sem mesa'])
     assert.match(await nRow.innerText(), /sem mesa/, 'the row says "sem mesa"')
     assert.match(await page.locator('dialog.picker li.pk-item', { hasText: 'ocioso' }).innerText(), /sem mesa/)
     assert.doesNotMatch(await page.locator('dialog.picker li.pk-item', { hasText: 'conferente' }).innerText(), /sem mesa/)
