@@ -354,7 +354,8 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     // Empty, Browser and the drawer fold into the shelf at the tree's foot (queue first, then system, then drawer).
     assert.deepEqual(shelf.map(s => [s.target.id, s.kind]), [['browser.desk', 'system'], [shelf.at(-1)!.target.id, 'drawer']], 'the empty Browser and drawer are on the shelf')
     assert.ok(!tree.some(d => d.kind !== 'queue'), 'not desk rows')
-    assert.deepEqual(await page.locator('.rg-shelf .rg-shelf-b span:not(.rg-ic)').allTextContents(), [DESK_TITLE, 'Gaveta'])
+    // the drawers are four fixed ones now (0c2a3c12): the empty one is named "Gaveta N"
+    assert.deepEqual(await page.locator('.rg-shelf .rg-shelf-b span:not(.rg-ic)').allTextContents(), [DESK_TITLE, 'Gaveta 1'])
     const q1 = tree.find(d => d.target.id === queueDesk)!
     const ra = q1.panes.find(p => p.target.id === a)!
     assert.deepEqual(ra.target, { kind: 'agent', id: a })
@@ -544,7 +545,7 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     assert.ok(!ga.panes.some(p => p.target.id === b), 'and not a child of a')
     assert.ok(byAgent[byAgent.length - 1]!.panes.every(p => p.target.kind !== 'agent'), 'no agent under "Você"')
     assert.match((await page.locator(`${headB} .rg-dsk`).textContent()) ?? '', new RegExp(desk2Name), 'the head carries the desk\'s badge')
-    assert.equal(await page.locator(`${headB} .rg-own`).textContent(), ga.name, 'and says whose desk (the crown)')
+    assert.equal(await page.locator(`${headB} .rg-own > span:last-child`).textContent(), ga.name, 'and says whose desk (the crown)')
     assert.equal(await page.locator(`${headB} .rg-own`).getAttribute('title'), `Esta guia está numa mesa de ${ga.name}`, 'whole in the tooltip')
     assert.equal(await page.locator(`${headA} .aid`).count(), 1, 'the head draws its identity')
     assert.match((await page.locator('.rg-agent[data-key="group:you"]').textContent()) ?? '', /Você/)
@@ -579,8 +580,8 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     await until('the chips count as the model', chipsMatch)
     const counts0 = (await shown()).counts
     assert.ok(counts0.waiting >= 2, `a and b wait (${JSON.stringify(counts0)})`)
-    assert.equal(counts0.waiting + counts0.busy + counts0.idle + counts0.asleep, counts0.all, 'the four chips cover every pane, each once')
-    assert.deepEqual(await page.locator('.rg-chip .rg-chip-t').allTextContents(), ['Acordadas', 'Todos', 'Esperam você', 'Trabalhando', 'Livre', 'Hibernando'])
+    assert.equal(counts0.waiting + counts0.busy + counts0.idle + (counts0.suspended ?? 0) + counts0.asleep, counts0.all, 'the five chips cover every pane, each once')
+    assert.deepEqual(await page.locator('.rg-chip .rg-chip-t').allTextContents(), ['Acordadas', 'Todos', 'Esperam você', 'Trabalhando', 'Livre', 'Suspenso', 'Hibernando'])
     assert.match((await page.locator('.rg-chip[data-filter="waiting"]').getAttribute('class')) ?? '', /\bal\b/, 'orange: someone waits')
     assert.doesNotMatch((await page.locator('.rg-chip[data-filter="busy"]').getAttribute('class')) ?? '', /\bal\b/, 'the orange only on "Esperam você"')
     await page.click('.rg-chip[data-filter="waiting"]')
@@ -922,7 +923,7 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     // Browser (empty, on the shelf) has the short menu.
     await page.locator('.rg-shelf-b[data-target="desk:browser.desk"]').click()
     await menu.waitFor()
-    assert.deepEqual(await labels(), ['Ir até a mesa'])
+    assert.deepEqual(await labels(), ['Ir até a mesa', 'Ações rápidas…'])
     await closeMenu()
     await stays('Browser menu')
 
@@ -1135,7 +1136,7 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
       const r = page.locator(`.rg-cl[data-session="${id}"]`)
       await r.click({ button: 'right' })
       await menu.waitFor()
-      assert.deepEqual((await labels()).filter(l => l !== ''), ['Reabrir em…', 'Esquecer…'])
+      assert.deepEqual((await labels()).filter(l => l !== ''), ['Reabrir em…', 'Esquecer…', 'Ações rápidas…'])
       await pick('Esquecer…')
       const dlg = page.locator('dialog[open]', { hasText: 'Esquecer a sessão de' })
       await dlg.waitFor()
@@ -1444,7 +1445,7 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     await until('the note in the tree', async () => (await countOf(`.rg-tree [data-key="${nKey}"]`)) === 1)
     await page.locator(`.rg-tree [data-key="${nKey}"]`).focus()
     await page.keyboard.press(' ')
-    await page.waitForSelector('#peek[data-mode="docked"] .peek-pane > .note-panel .monaco-editor')
+    await page.waitForSelector('#peek[data-mode="docked"] .peek-pane > .note-panel .md-editor')
     assert.equal(await page.locator('#peek .qv-head .qv-type').textContent(), 'nota')
     await page.waitForTimeout(300)
     await page.screenshot({ path: join(SHOTS, 'r3-cartao-regencia-nota.png') })
