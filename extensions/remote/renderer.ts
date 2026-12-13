@@ -51,6 +51,8 @@ export function activate(ui: TetherUi): Disposable[] {
       request: (name, args) => ui.daemon.request(name, args),
       refresh,
       webUrl: () => status?.webUrl,
+      openExternal: url => { ui.shell.openExternal(url) },
+      copy: text => { ui.shell.writeClipboard(text) },
       now: () => Date.now(),
       pairTickMs: PAIR_TICK_MS,
     })

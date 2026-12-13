@@ -1,27 +1,32 @@
-// "Aparelhos" (RR2.2), the view the Regency's "Sistema" embeds: the remote's state with "Desligar a remota", the relay
-// (RR8: "Desligada", "Relay da Keep" with its text to accept, "Relay próprio" with its two addresses; switching relays with
-// paired devices says first that they will not get in any more), the
-// paired devices (declared name, last use, on now since when and doing what, or off) with "Encerrar sessão" and "Revogar aparelho", and
-// the pairing card: QR and the 12-digit code with the 2-minute clock, then, when a device arrives, its declared name, what it
-// will be able to do and the field where the person TYPES the six digits the device shows (never a "they match" button).
-// Every destructive act asks first, under its row, in the house's panel. The words and states are rules.ts; what the
-// daemon and the portal decide (origin, tries, burning, the SAS) is never decided here.
+// "Aparelhos" (proposal v3), the view the Regency's "Sistema" embeds and the extension's own screen shows: the state first, in
+// one coloured sentence with its one or two buttons ("Ligar de novo" remembers the server; "Desligar" asks first); the
+// devices ("N de até 32"), each with a "⋯" that opens what it may do, "Encerrar sessão" and "Desconectar" (asked first);
+// the server under "Avançado" ("Trocar servidor…" opens the form, filled with the address in force). "Adicionar aparelho"
+// opens a sheet over the screen with four ways of the same weight (QR, the browser, the link, the 15-digit code), and only
+// once the device arrived the steps to check it and the field where the person TYPES the six digits the device shows (never
+// a "they match" button). When it pairs, the sheet closes by itself and the list shows the new device. The words and states
+// are devices-screen.ts and rules.ts; what the daemon and the portal decide (origin, tries, burning, the SAS) is never
+// decided here.
 import { ICON_NAMES, icon, type IconName } from '../../../app/renderer/icons.ts'
+import { devicesModel, pairScreen, sasDigits, scopeWords, PAIR_SCOPES, SAS_WARNING, type DeviceRow, type DevicesModel, type PairScreen, type PairViewInput } from '../rules.ts'
 import {
-  codeGroups, confirmOf, devicesModel, pairScreen, qrPayload, qrStepWords, relayDraft, relayPanel, RELAY_OPTIONS, sasDigits, type DeviceRow, type DevicesModel,
-  type PairScreen, type PairViewInput, type RelayDraft, type RelayMode, type RelayPanel, type RemoteStatusInput,
-} from '../rules.ts'
+  ARRIVED_STEPS, askOf, canWords, deviceLine, devicesTitle, pairWays, screenState, serverDraft, serverPlan,
+  type ScreenState, type ScreenStatus, type ServerDraft,
+} from './devices-screen.ts'
 import { encodeQr, qrPath } from './qr.ts'
 import { scopeSection, scopesAfterFlip } from './scopes-rules.ts'
 
 export interface DevicesHost {
-  status(): RemoteStatusInput | undefined
+  status(): ScreenStatus | undefined
   /** Asks the daemon half; rejects with an error whose `message` is the daemon's sentence (pt-BR) and `code` its code. */
   request<T = unknown>(name: string, args?: Record<string, unknown>): Promise<T>
   /** Status asked again now (after an act). */
   refresh(): Promise<void>
-  /** The PWA's address for the QR, when one is known. */
+  /** The phone page's address, when one is known: the QR, the link and "Abrir no navegador" carry it. */
   webUrl(): string | undefined
+  /** Opens an address in the machine's default browser. */
+  openExternal(url: string): void
+  copy(text: string): void
   now(): number
   /** How often the open pairing is asked about (ms). */
   pairTickMs: number
@@ -42,22 +47,29 @@ function glyph(name: string, tip?: string): HTMLElement {
   return cell
 }
 
-function button(id: string, iconName: string, tip: string, label?: string, danger = false): HTMLButtonElement {
-  const b = el('button', label ? 'rg-sys-btn' : 'rg-sys-ib')
+type Look = 'sec' | 'pri' | 'danger' | 'link'
+
+/** A button of its own size (never stretched): its words, a tooltip that says what it does, a look. */
+function button(id: string, label: string, tip: string, look: Look = 'sec', key?: string): HTMLButtonElement {
+  const b = el('button', look === 'link' ? 'rr-link' : `rg-sys-btn rr-btn${look === 'pri' ? ' pri' : look === 'danger' ? ' danger' : ''}`)
   b.type = 'button'
   b.dataset.rr = id
+  b.dataset.key = key ?? id
   b.title = tip
-  b.setAttribute('aria-label', label && label !== tip ? `${label}: ${tip}` : tip)
-  if (danger) b.classList.add('danger')
-  b.append(glyph(iconName))
-  if (label) b.append(el('span', '', label))
+  b.append(el('span', '', label))
   return b
 }
 
-function chip(text: string, cls = '', tip?: string): HTMLElement {
-  const c = el('span', `rg-sr-c${cls ? ` ${cls}` : ''}`, text)
-  c.title = tip ?? text
-  return c
+/** A button with an icon alone: its name is the tooltip. */
+function iconButton(id: string, iconName: string, tip: string, key?: string): HTMLButtonElement {
+  const b = el('button', 'rr-ib')
+  b.type = 'button'
+  b.dataset.rr = id
+  b.dataset.key = key ?? id
+  b.title = tip
+  b.setAttribute('aria-label', tip)
+  b.append(glyph(iconName))
+  return b
 }
 
 const errText = (e: unknown): string => {
@@ -71,45 +83,57 @@ interface Pairing {
   sasSince?: number
   error?: string
   busy: boolean
-  /** The card is closed by the person once the pairing is over. */
+  /** The devices listed when it began: the one that arrives is the one not among them. */
+  before: Set<string>
+  /** The last thing copied, said in the sheet's status line. */
+  copied?: string
 }
+
+type Ask = { act: 'off' | 'revoke' | 'end' | 'server'; device?: string; name?: string; opener?: string }
 
 export class DevicesView {
   readonly element: HTMLElement
   private readonly host: DevicesHost
-  private readonly head = el('div', 'rr-head')
-  /** The relay section: the options and the two fields are built once (typing never redraws them); `relayDyn` follows the draft. */
-  private readonly relay = el('section', 'rr-relay')
-  private readonly relayOpts = el('div', 'rr-relay-opts')
-  private readonly relayFields = el('div', 'rr-relay-fields')
-  private readonly relayUrlIn = el('input')
-  private readonly relayWebIn = el('input')
-  private readonly relayDyn = el('div', 'rr-relay-dyn')
-  /** What the person picked and typed, not sent yet; undefined follows the status. */
-  private draft: RelayDraft | undefined
-  /** The warning of a relay change is open, waiting for "Trocar de relay". */
-  private relayAsk = false
-  private relayError = ''
-  private relaySig = ''
-  private relayPanelNow: RelayPanel | undefined
-  private readonly ask = el('div', 'rr-ask')
-  private readonly card = el('section', 'rr-pair')
+  /** Everything but the sheet and the dialog: made inert while the dialog asks. */
+  private readonly main = el('div', 'rr-main')
+  private readonly head = el('section', 'rr-head')
+  /** The server form: its two fields are built once (typing never redraws them); `serverDyn` follows the draft. */
+  private readonly server = el('section', 'rr-server')
+  private readonly serverUrlIn = el('input')
+  private readonly serverWebIn = el('input')
+  private readonly serverDyn = el('div', 'rr-server-dyn')
+  private readonly devices = el('section', 'rr-devices')
   private readonly list = el('div', 'rr-list')
-  private readonly foot = el('div', 'rg-sys-foot rr-foot')
+  private readonly adv = el('section', 'rr-adv')
+  private readonly foot = el('div', 'rr-foot')
+  private readonly sheet = el('section', 'rr-sheet')
+  private readonly dialog = el('div', 'rr-dialog')
   private model: DevicesModel | undefined
+  private state: ScreenState | undefined
   private signature = ''
+  private serverSig = ''
+  /** The server form is open ("Trocar servidor…"); the first time it is open by itself. */
+  private editing = false
+  /** What is typed in the server form, not sent yet; undefined follows the status. */
+  private draft: ServerDraft | undefined
+  private serverError = ''
+  /** Switched on the first time: "Adicionar aparelho" opens by itself once the server answers. */
+  private pairWhenUp = false
   private pairing: Pairing | undefined
-  /** The confirmation open under the head ('off') or under a device's row. */
-  private asking: { act: 'off' | 'revoke' | 'end'; device?: string } | undefined
+  private asking: Ask | undefined
   private busy = new Set<string>()
-  /** Devices whose "O que este aparelho pode" is open: lives only in this view, never saved. */
+  /** Devices whose "⋯" is open, and those whose "O que ele pode fazer" is open: only in this view, never saved. */
+  private openMore = new Set<string>()
   private openScopes = new Set<string>()
-  /** The daemon's sentence for the last refused change of a device's scopes. */
   private scopeErrors = new Map<string, string>()
   private headError = ''
+  /** The device that just arrived: highlighted, with the toast, until the toast goes. */
+  private fresh: { ids: string[]; text: string } | undefined
+  private freshTimer: ReturnType<typeof setTimeout> | undefined
   private clock: ReturnType<typeof setInterval> | undefined
   private poll: ReturnType<typeof setTimeout> | undefined
-  private cardSig = ''
+  private sheetSig = ''
+  private dialogSig = ''
   private sasInput: HTMLInputElement | undefined
   /** What the QR on screen carries (for the E2E's snapshot). */
   private qrText: string | undefined
@@ -118,278 +142,206 @@ export class DevicesView {
   constructor(host: DevicesHost) {
     this.host = host
     this.element = el('div', 'rr-dev')
-    this.element.setAttribute('aria-label', 'Aparelhos')
-    this.card.hidden = true
-    this.card.setAttribute('aria-label', 'Parear um aparelho')
+    this.element.setAttribute('aria-label', 'Acesso pelo celular')
+    this.sheet.hidden = true
+    this.sheet.setAttribute('aria-label', 'Adicionar aparelho')
+    this.dialog.hidden = true
     this.list.setAttribute('role', 'list')
-    this.list.setAttribute('aria-label', 'Aparelhos pareados')
-    this.buildRelay()
-    this.element.append(this.head, this.ask, this.relay, this.card, this.list, this.foot)
+    this.list.setAttribute('aria-label', 'Seus aparelhos')
+    this.buildServer()
+    this.main.append(this.head, this.server, this.devices, this.adv, this.foot)
+    this.element.append(this.main, this.sheet, this.dialog)
     this.element.addEventListener('click', ev => this.onClick(ev))
     this.element.addEventListener('keydown', ev => this.onKey(ev))
     this.element.addEventListener('input', ev => this.onInput(ev))
-    this.element.addEventListener('change', ev => this.onChange(ev))
-  }
-
-  // ---------------------------------------------------------------- the relay
-
-  private buildRelay(): void {
-    this.relay.setAttribute('aria-label', 'Relay')
-    const hd = el('div', 'rr-relay-hd')
-    hd.append(glyph('plugs','Por onde os aparelhos alcançam este tether quando estão fora daqui'), el('b', '', 'Relay'))
-    this.relayOpts.setAttribute('role', 'radiogroup')
-    this.relayOpts.setAttribute('aria-label', 'Relay da remota')
-    for (const o of RELAY_OPTIONS) {
-      const row = el('label', 'rg-cr-opt')
-      row.dataset.opt = o.id
-      const r = el('input')
-      r.type = 'radio'
-      r.name = 'rr-relay'
-      r.value = o.id
-      r.dataset.field = 'relay-choice'
-      const why = el('span', 'rr-relay-why')
-      why.dataset.role = 'opt-why'
-      why.hidden = true
-      row.append(r, el('span', '', o.label), why, glyph('info', o.hint))
-      this.relayOpts.append(row)
-    }
-    const field = (input: HTMLInputElement, key: string, label: string, placeholder: string, tip: string): HTMLElement => {
-      const wrap = el('label', 'rr-relay-field')
-      const head = el('span', '', label)
-      head.append(glyph('info', tip))
-      const box = el('span', 'rg-cr-in')
-      input.type = 'url'
-      input.autocomplete = 'off'
-      input.spellcheck = false
-      input.placeholder = placeholder
-      input.dataset.field = key
-      box.append(input)
-      wrap.append(head, box)
-      return wrap
-    }
-    this.relayFields.append(
-      field(this.relayUrlIn, 'relay-url', 'Endereço do relay', 'wss://…', 'O endereço do seu relay: wss://, ou ws:// só para localhost'),
-      field(this.relayWebIn, 'relay-web', 'Endereço do app do celular', 'https://…', 'O app web que o aparelho abre pelo QR: https://, ou http:// só para localhost'),
-    )
-    this.relay.append(hd, this.relayOpts, this.relayFields, this.relayDyn)
-  }
-
-  private currentDraft(): RelayDraft { return this.draft ?? relayDraft(this.host.status()) }
-
-  /** The options and the fields follow the draft in place; the rest is drawn again only when it changed. */
-  private paintRelay(): void {
-    const s = this.host.status()
-    this.relay.hidden = s === undefined
-    let d = this.currentDraft()
-    let p = relayPanel(s, d)
-    // Nothing pending (the draft says what is in force, or picks what cannot be picked): the section follows the status again.
-    if (this.draft !== undefined && p.action === 'none' && !this.relayAsk) {
-      this.draft = undefined
-      d = this.currentDraft()
-      p = relayPanel(s, d)
-    }
-    this.relayPanelNow = p
-    for (const r of this.relayOpts.querySelectorAll<HTMLInputElement>('input[type="radio"]')) {
-      const o = p.options.find(x => x.id === r.value)
-      r.checked = r.value === d.choice
-      r.disabled = this.busy.has('relay') || o?.disabled === true
-      const row = r.closest('label')
-      row?.classList.toggle('on', r.checked)
-      if (o?.disabled) row?.setAttribute('aria-disabled', 'true')
-      else row?.removeAttribute('aria-disabled')
-      const why = row?.querySelector<HTMLElement>('[data-role="opt-why"]')
-      if (why) { why.textContent = o?.why ?? ''; why.hidden = !o?.why }
-    }
-    this.relayFields.hidden = d.choice !== 'own'
-    this.relayUrlIn.placeholder = p.ownRelay ? `wss://… (agora: ${p.ownRelay})` : 'wss://…'
-    if (document.activeElement !== this.relayUrlIn && this.relayUrlIn.value !== d.relayUrl) this.relayUrlIn.value = d.relayUrl
-    if (document.activeElement !== this.relayWebIn && this.relayWebIn.value !== d.webUrl) this.relayWebIn.value = d.webUrl
-    const sig = JSON.stringify([p, this.relayAsk, this.relayError, this.busy.has('relay')])
-    if (sig === this.relaySig) return
-    this.relaySig = sig
-    const parts: HTMLElement[] = []
-    if (p.notice) { const n = el('p', 'rr-relay-note', p.notice); n.setAttribute('role', 'status'); parts.push(n) }
-    if (p.terms) {
-      const t = el('blockquote', 'rr-relay-note rr-terms', p.terms)
-      t.dataset.role = 'terms'
-      parts.push(t)
-    }
-    if (p.trust) parts.push(el('p', 'rr-trust', p.trust))
-    if (p.error) { const e = el('p', 'rr-relay-why', p.error); e.dataset.role = 'relay-why'; parts.push(e) }
-    if (this.relayError) { const e = el('p', 'rg-sr-err', this.relayError); e.setAttribute('role', 'alert'); parts.push(e) }
-    if (this.relayAsk && p.warn) {
-      const x = el('div', 'rg-sr-x ask')
-      x.setAttribute('role', 'alertdialog')
-      x.setAttribute('aria-label', p.warn)
-      x.dataset.act = 'relay'
-      x.append(el('p', 'rg-sr-msg', p.warn))
-      const btns = el('div', 'rg-sr-btns')
-      const go = button('relay-confirm', 'swap', 'Revoga os aparelhos pareados e passa a usar o relay escolhido', 'Trocar de relay', true)
-      go.dataset.key = 'ask:relay:go'
-      go.disabled = this.busy.has('relay')
-      const no = button('relay-cancel', 'x', 'Cancelar: nada muda', 'Cancelar')
-      no.dataset.key = 'ask:relay:cancel'
-      btns.append(go, no)
-      x.append(btns)
-      parts.push(x)
-    } else if (p.action !== 'none' && p.goLabel) {
-      const btns = el('div', 'rg-sr-btns')
-      const go = button('relay-go', p.action === 'off' ? 'power' : p.action === 'on' ? 'power' : 'check', p.goHint ?? p.goLabel, p.goLabel, p.action === 'off')
-      go.dataset.key = 'relay:go'
-      go.disabled = p.error !== undefined || this.busy.has('relay')
-      btns.append(go)
-      parts.push(btns)
-    }
-    this.relayDyn.replaceChildren(...parts)
-  }
-
-  private async relayGo(confirmed: boolean): Promise<void> {
-    const p = this.relayPanelNow
-    if (!p || p.error !== undefined) return
-    if (p.action === 'off') { this.asking = { act: 'off' }; this.paint(); this.focusAsk('off'); return }
-    if (!p.args) return
-    if (p.warn && !confirmed) { this.relayAsk = true; this.paint(); this.element.querySelector<HTMLElement>('[data-key="ask:relay:cancel"]')?.focus({ preventScroll: true }); return }
-    this.relayAsk = false
-    this.relayError = ''
-    this.busy.add('relay')
-    this.paint()
-    try {
-      await this.host.request('remote.on', p.args)
-      this.draft = undefined
-      this.relayUrlIn.value = ''
-    } catch (e) { this.relayError = errText(e) } finally {
-      this.busy.delete('relay')
-      await this.host.refresh().catch(() => undefined)
-      this.paint()
-    }
-  }
-
-  private onChange(ev: Event): void {
-    const t = ev.target
-    if (!(t instanceof HTMLInputElement) || t.dataset.field !== 'relay-choice' || !t.checked) return
-    this.draft = { ...this.currentDraft(), choice: t.value as RelayMode }
-    this.relayAsk = false
-    this.relayError = ''
-    this.paint()
   }
 
   dispose(): void {
     clearInterval(this.clock)
     clearTimeout(this.poll)
+    clearTimeout(this.freshTimer)
   }
 
-  /** Draws the head and the rows from the status; nothing changes on screen when the model did not. */
+  // ---------------------------------------------------------------- the server form
+
+  private buildServer(): void {
+    this.server.setAttribute('aria-label', 'Servidor')
+    const field = (input: HTMLInputElement, key: string, label: string, placeholder: string): HTMLElement => {
+      const wrap = el('label', 'rr-field')
+      input.type = 'url'
+      input.autocomplete = 'off'
+      input.spellcheck = false
+      input.placeholder = placeholder
+      input.dataset.field = key
+      wrap.append(el('span', '', label), input)
+      return wrap
+    }
+    const web = el('details', 'rr-more-web')
+    web.append(el('summary', '', 'Avançado: página aberta no celular'), field(this.serverWebIn, 'server-web', 'Endereço da página do celular', 'https://…'))
+    this.server.append(field(this.serverUrlIn, 'server-url', 'Endereço do servidor', 'wss://…'), web, this.serverDyn)
+  }
+
+  private currentDraft(): ServerDraft { return this.draft ?? serverDraft(this.host.status()) }
+
+  private paintServer(st: ScreenState): void {
+    const open = st.kind === 'first' || this.editing
+    this.server.hidden = !open
+    if (!open) { this.serverSig = ''; return }
+    const d = this.currentDraft()
+    // The fields follow what is in force until the person types; the one with the caret is never rewritten.
+    if (document.activeElement !== this.serverUrlIn && this.serverUrlIn.value !== d.relayUrl) this.serverUrlIn.value = d.relayUrl
+    if (document.activeElement !== this.serverWebIn && this.serverWebIn.value !== d.webUrl) this.serverWebIn.value = d.webUrl
+    const plan = serverPlan(this.host.status(), d)
+    // A sentence of why only once something is typed (an empty field the first time is not a mistake yet).
+    const why = this.serverError || (d.relayUrl.trim() !== '' ? plan.error ?? '' : '')
+    const sig = JSON.stringify([st.kind, why, this.busy.has('server')])
+    if (sig === this.serverSig) return
+    this.serverSig = sig
+    const parts: HTMLElement[] = []
+    if (why) { const e = el('p', 'rr-err', why); e.setAttribute('role', 'alert'); e.dataset.role = 'server-why'; parts.push(e) }
+    parts.push(el('p', 'rr-note', 'O servidor é seu: a confiança fica com quem o hospeda.'))
+    const btns = el('div', 'rr-acts')
+    const label = st.kind === 'first' ? 'Testar e ligar' : st.kind === 'on' ? 'Salvar' : 'Salvar e ligar'
+    const go = button('server-go', label, st.kind === 'on' ? 'Passa a usar este servidor' : 'Liga o acesso pelo celular por este servidor', 'pri')
+    go.disabled = this.busy.has('server')
+    btns.append(go)
+    if (st.kind !== 'first') btns.append(button('server-cancel', 'Cancelar', 'Fecha sem mudar nada'))
+    parts.push(btns)
+    if (st.kind === 'first') parts.push(el('p', 'rr-note', 'Ao ligar, a tela de adicionar aparelho abre sozinha.'))
+    this.serverDyn.replaceChildren(...parts)
+  }
+
+  private async serverGo(confirmed: boolean): Promise<void> {
+    const s = this.host.status()
+    const plan = serverPlan(s, this.currentDraft())
+    if (plan.error || !plan.args) { this.serverError = plan.error ?? ''; this.paint(); this.serverUrlIn.focus({ preventScroll: true }); return }
+    if (plan.voids && !confirmed) { this.openAsk({ act: 'server', opener: 'server-go' }); return }
+    const first = this.state?.kind === 'first'
+    this.serverError = ''
+    this.busy.add('server')
+    this.paint()
+    try {
+      await this.host.request('remote.on', plan.args)
+      this.editing = false
+      this.draft = undefined
+      if (first) this.pairWhenUp = true
+    } catch (e) { this.serverError = errText(e) } finally {
+      this.busy.delete('server')
+      await this.host.refresh().catch(() => undefined)
+      this.paint()
+    }
+  }
+
+  // ---------------------------------------------------------------- the screen
+
+  /** Draws the head, the list and "Avançado" from the status; nothing changes on screen when the model did not. */
   paint(): void {
-    this.paintRelay()
-    const m = devicesModel(this.host.status(), this.host.now())
+    const s = this.host.status()
+    const st = screenState(s)
+    this.state = st
+    this.paintServer(st)
+    const m = devicesModel(s as Parameters<typeof devicesModel>[0], this.host.now())
     this.model = m
-    const sig = JSON.stringify([m, this.asking, [...this.busy], [...this.openScopes], [...this.scopeErrors], this.headError, this.pairing !== undefined])
+    if (this.pairWhenUp && st.kind === 'on' && !this.pairing && !this.busy.has('pair')) { this.pairWhenUp = false; queueMicrotask(() => { void this.beginPair() }) }
+    if (st.kind === 'off' || st.kind === 'unknown') this.pairWhenUp = false
+    const sig = JSON.stringify([st, m.rows, m.revoked, m.fingerprint, this.editing, [...this.busy], [...this.openMore], [...this.openScopes], [...this.scopeErrors], this.headError, this.fresh, this.asking])
     if (sig === this.signature) return
     this.signature = sig
     this.paints++
-    const focusKey = document.activeElement instanceof HTMLElement && this.element.contains(document.activeElement) && !this.card.contains(document.activeElement)
-      ? document.activeElement.dataset.key : undefined
-    this.paintHead(m)
-    this.paintAsk(m)
-    this.paintRows(m)
-    const notes: (HTMLElement | string)[] = []
-    if (m.revoked > 0) notes.push(el('span', 'rg-sys-note', m.revoked === 1 ? '1 aparelho revogado (some da lista quando a admissão dele vencer).' : `${m.revoked} aparelhos revogados (somem da lista quando a admissão deles vencer).`))
-    notes.push(el('span', 'rg-sys-note', 'Um aparelho só se pareia por esta tela, com os números dele digitados aqui.'))
-    this.foot.replaceChildren(...notes)
-    if (focusKey) [...this.element.querySelectorAll<HTMLElement>('[data-key]')].find(e => e.dataset.key === focusKey && !this.card.contains(e))?.focus({ preventScroll: true })
+    const active = document.activeElement
+    const focusKey = active instanceof HTMLElement && this.main.contains(active) && !this.server.contains(active) ? active.dataset.key : undefined
+    this.paintHead(st)
+    this.paintDevices(st, m)
+    this.paintAdv(st, m)
+    this.foot.replaceChildren(...(m.revoked > 0 ? [el('p', 'rr-note', m.revoked === 1 ? '1 aparelho desconectado some da lista quando a admissão dele vencer.' : `${m.revoked} aparelhos desconectados somem da lista quando a admissão deles vencer.`)] : []))
+    this.paintDialog()
+    if (focusKey) [...this.main.querySelectorAll<HTMLElement>('[data-key]')].find(e => e.dataset.key === focusKey)?.focus({ preventScroll: true })
   }
 
-  private paintHead(m: DevicesModel): void {
+  private paintHead(st: ScreenState): void {
     const line = el('div', 'rr-state')
-    const st = chip(m.headText, `st ${m.headIntent} wrap`)
-    st.prepend(el('i', 'rg-sr-dot'))
-    st.dataset.role = 'state'
-    line.append(glyph('device-mobile', 'Acesso remoto'), st)
-    const acts = el('div', 'rg-sr-btns rr-acts')
-    const pair = button('pair', 'qr-code', m.can.pair ? 'Mostra um QR e um código para o aparelho; depois você digita aqui os números que ele mostrar' : m.pairWhy ?? 'Indisponível agora', 'Parear um aparelho')
-    pair.dataset.key = 'head:pair'
-    pair.disabled = !m.can.pair || this.pairing !== undefined || this.busy.has('pair')
-    acts.append(pair)
-    // Switching on is the relay section's (the relay is chosen there, and the Keep's text accepted).
-    if (m.can.off) {
-      const off = button('off', 'power', 'Derruba todos os aparelhos agora; os pareamentos continuam', 'Desligar a remota', true)
-      off.dataset.key = 'head:off'
-      off.disabled = this.busy.has('off')
-      acts.append(off)
-    }
+    line.dataset.kind = st.kind
+    const dot = el('i', `rr-dot ${st.intent}`)
+    dot.setAttribute('aria-hidden', 'true')
+    const words = el('div', 'rr-state-w')
+    const h = el('h2', 'rr-title', st.title)
+    h.dataset.role = 'state'
+    const p = el('p', 'rr-text', st.text)
+    p.dataset.role = 'state-text'
+    words.append(h, p)
+    line.append(dot, words)
     const parts: HTMLElement[] = [line]
-    if (m.fingerprint) {
-      const fp = el('p', 'rr-fp')
-      fp.title = 'O aparelho mostra a mesma impressão ao parear: é assim que ele sabe que chegou a este tether'
-      fp.append(el('span', '', 'Impressão deste tether: '), el('code', '', m.fingerprint))
-      parts.push(fp)
+    const acts = el('div', 'rr-acts')
+    const busy = this.busy.has('on') || this.busy.has('off')
+    const add = (b: HTMLButtonElement): void => { b.disabled = busy; acts.append(b) }
+    if (st.kind === 'off') add(button('on-again', 'Ligar de novo', st.server ? `Liga pelo servidor ${st.server}, sem digitar nada` : 'Liga pelo servidor de antes', 'pri'))
+    if (st.kind === 'down') add(button('retry', 'Tentar agora', 'Tenta alcançar o servidor agora', 'pri'))
+    if ((st.kind === 'down' || st.kind === 'refused') && !this.editing) add(button('server-edit', 'Trocar servidor…', 'Escolhe outro servidor'))
+    if (st.kind === 'on' || st.kind === 'down' || st.kind === 'refused') add(button('off', 'Desligar', 'Derruba todos os aparelhos agora; os pareamentos continuam'))
+    if (acts.childElementCount > 0) parts.push(acts)
+    if (st.kind === 'off' && st.server && !this.editing) {
+      const n = el('p', 'rr-note rr-srv')
+      n.append(el('span', '', `Usa o servidor ${st.server} · `), button('server-edit', 'Trocar', 'Escolhe outro servidor', 'link'))
+      parts.push(n)
     }
-    parts.push(acts)
-    if (this.headError) { const e = el('p', 'rg-sr-err', this.headError); e.setAttribute('role', 'alert'); parts.push(e) }
+    if (this.headError) { const e = el('p', 'rr-err', this.headError); e.setAttribute('role', 'alert'); parts.push(e) }
     this.head.replaceChildren(...parts)
   }
 
-  private paintAsk(m: DevicesModel): void {
-    const a = this.asking
-    if (!a || a.act !== 'off' || !m.can.off) { this.ask.replaceChildren(); this.ask.hidden = true; return }
-    this.ask.hidden = false
-    this.ask.replaceChildren(this.confirmPanel('off'))
-  }
-
-  private confirmPanel(act: 'off' | 'revoke' | 'end', row?: DeviceRow): HTMLElement {
-    const c = confirmOf(act, row?.name)
-    const p = el('div', 'rg-sr-x ask')
-    p.setAttribute('role', 'alertdialog')
-    p.setAttribute('aria-label', c.sentence)
-    p.dataset.act = act
-    p.append(el('p', 'rg-sr-msg', c.sentence))
-    const btns = el('div', 'rg-sr-btns')
-    const go = button(`${act}-go`, act === 'off' ? 'power' : act === 'revoke' ? 'prohibit' : 'x-circle', c.hint, c.go, true)
-    const no = button('cancel-ask', 'x', 'Cancelar: nada muda', 'Cancelar')
-    no.dataset.key = `ask:${act}:cancel`
-    go.dataset.key = `ask:${act}:go`
-    btns.append(go, no)
-    p.append(btns)
-    return p
-  }
-
-  private paintRows(m: DevicesModel): void {
-    const rows: HTMLElement[] = []
-    for (const r of m.rows) {
-      const row = el('div', `rg-sr device${r.live ? ' live' : ''}`)
-      row.setAttribute('role', 'listitem')
-      row.dataset.key = `device:${r.id}`
-      row.dataset.device = r.id
-      row.dataset.state = r.live ? 'ok' : r.state === 'pending' ? 'warn' : 'off'
-      const h = el('div', 'rg-sr-h')
-      const main = el('div', 'rg-sr-m')
-      const name = el('span', 'rg-sr-n', r.name)
-      name.title = r.nameTip
-      const line = el('div', 'rg-sr-l')
-      const st = chip(r.liveText, `st ${r.live ? 'ok' : 'off'} wrap`)
-      st.prepend(el('i', 'rg-sr-dot'))
-      st.dataset.role = 'live'
-      line.append(st)
-      if (r.state === 'pending') line.append(chip(r.stateText, 'warn'))
-      line.append(chip(r.lastText, 'who', `Último uso: ${r.lastText}`), chip(r.pairedText, 'who'))
-      main.append(name, line)
-      const acts = el('span', 'rg-sr-a')
-      const off = this.busy.has(r.id)
-      if (r.can.end) { const b = button('end', 'x-circle', `Encerrar sessão de ${r.name}: ele cai agora e pode voltar`); b.dataset.key = `device:${r.id}:end`; b.disabled = off; acts.append(b) }
-      if (r.can.revoke) { const b = button('revoke', 'prohibit', `Revogar ${r.name}: ele perde o acesso de vez`, undefined, true); b.dataset.key = `device:${r.id}:revoke`; b.disabled = off; acts.append(b) }
-      h.append(glyph('device-mobile', r.live ? 'Aparelho ligado agora' : 'Aparelho pareado'), main, acts)
-      row.append(h)
-      const scopes = this.scopesBlock(r)
-      if (scopes) row.append(scopes)
-      const a = this.asking
-      if (a && a.device === r.id && (a.act === 'revoke' || a.act === 'end')) row.append(this.confirmPanel(a.act, r))
-      rows.push(row)
+  private paintDevices(st: ScreenState, m: DevicesModel): void {
+    if (st.kind === 'first' || st.kind === 'unknown') { this.devices.hidden = true; this.devices.replaceChildren(); return }
+    this.devices.hidden = false
+    const sh = el('div', 'rr-sh')
+    const t = el('h3', '', devicesTitle(st.paired, st.kind === 'on'))
+    t.dataset.role = 'count'
+    sh.append(t)
+    if (st.kind === 'on') {
+      const b = button('pair', '+ Adicionar aparelho', 'Mostra um QR, um link e um código para o celular chegar aqui', 'link')
+      b.disabled = this.busy.has('pair')
+      sh.append(b)
     }
-    if (m.empty) rows.push(el('p', 'rg-empty rg-sys-empty', m.empty))
+    const parts: HTMLElement[] = [sh]
+    if (this.fresh) { const n = el('p', 'rr-toast', this.fresh.text); n.setAttribute('role', 'status'); parts.push(n) }
+    if (st.kind === 'down' || st.kind === 'refused') parts.push(el('p', 'rr-note', 'Nenhum alcança o tether enquanto o servidor estiver fora.'))
+    const rows = m.rows.map(r => this.deviceRow(r))
+    if (rows.length === 0) rows.push(el('p', 'rr-note', st.kind === 'on' ? 'Nenhum aparelho ainda. Use "+ Adicionar aparelho".' : 'Nenhum aparelho pareado.'))
     this.list.replaceChildren(...rows)
+    parts.push(this.list)
+    this.devices.replaceChildren(...parts)
   }
 
-  /** "O que este aparelho pode": a closed section with one switch per scope; nothing when the daemon did not say them. */
+  private deviceRow(r: DeviceRow): HTMLElement {
+    const row = el('div', `rr-device${r.live ? ' live' : ''}${this.fresh?.ids.includes(r.id) ? ' fresh' : ''}`)
+    row.setAttribute('role', 'listitem')
+    row.dataset.device = r.id
+    row.dataset.state = r.live ? 'ok' : r.state === 'pending' ? 'warn' : 'off'
+    const h = el('div', 'rr-device-h')
+    const main = el('div', 'rr-device-m')
+    const name = el('b', 'rr-device-n', r.name)
+    name.title = r.nameTip
+    const line = el('span', 'rr-device-l', deviceLine(r))
+    line.title = `${r.liveText} · ${r.lastText} · ${r.pairedText}`
+    main.append(name, line)
+    const open = this.openMore.has(r.id)
+    const more = iconButton('device-more', 'dots-three', `Mais sobre ${r.name}: o que ele pode, encerrar, desconectar`, `device:${r.id}:more`)
+    more.setAttribute('aria-expanded', String(open))
+    h.append(glyph('device-mobile', r.live ? 'Conectado agora' : 'Pareado'), main, more)
+    row.append(h)
+    if (open) {
+      const box = el('div', 'rr-device-more')
+      const scopes = this.scopesBlock(r)
+      if (scopes) box.append(scopes)
+      const acts = el('div', 'rr-acts')
+      const busy = this.busy.has(r.id)
+      if (r.can.end) { const b = button('end', 'Encerrar sessão', `${r.name} cai agora e pode voltar sozinho`, 'sec', `device:${r.id}:end`); b.disabled = busy; acts.append(b) }
+      if (r.can.revoke) { const b = button('revoke', 'Desconectar…', `${r.name} perde o acesso; para voltar, adicione de novo`, 'danger', `device:${r.id}:revoke`); b.disabled = busy; acts.append(b) }
+      box.append(acts)
+      row.append(box)
+    }
+    return row
+  }
+
+  /** "O que ele pode fazer": a closed section with one switch per scope; nothing when the daemon did not say them. */
   private scopesBlock(r: DeviceRow): HTMLElement | undefined {
     const s = scopeSection(r)
     if (!s) return undefined
@@ -403,7 +355,7 @@ export class DevicesView {
     tg.dataset.key = `device:${r.id}:scopes`
     tg.setAttribute('aria-expanded', String(open))
     tg.setAttribute('aria-controls', bodyId)
-    tg.append(glyph(open ? 'caret-down' : 'caret-right'), el('span', 'rr-can-t', s.title), el('span', 'rr-can-sum', s.summary))
+    tg.append(glyph(open ? 'caret-down' : 'caret-right'), el('span', 'rr-can-t', 'O que ele pode fazer'), el('span', 'rr-can-sum', canWords(r) ?? s.summary))
     box.append(tg)
     const body = el('div', 'rr-can-body')
     body.id = bodyId
@@ -434,7 +386,7 @@ export class DevicesView {
       }
       body.append(ul)
       const err = this.scopeErrors.get(r.id)
-      if (err) { const e = el('p', 'rg-sr-err', err); e.setAttribute('role', 'alert'); body.append(e) }
+      if (err) { const e = el('p', 'rr-err', err); e.setAttribute('role', 'alert'); body.append(e) }
     }
     box.append(body)
     return box
@@ -457,7 +409,90 @@ export class DevicesView {
     }
   }
 
-  // ---------------------------------------------------------------- the pairing card
+  /** "Avançado": the server and its state, the code to check this tether, "Trocar servidor…". Closed by default. */
+  private paintAdv(st: ScreenState, m: DevicesModel): void {
+    if (st.kind !== 'on' || this.editing) { this.adv.hidden = true; this.adv.replaceChildren(); return }
+    this.adv.hidden = false
+    const wasOpen = this.adv.querySelector('details')?.open === true
+    const d = el('details', 'rr-adv-d')
+    d.open = wasOpen
+    d.append(el('summary', '', `Avançado: servidor ${st.server ?? ''}`.trim()))
+    const kv = (k: string, v: string, role?: string): HTMLElement => {
+      const row = el('div', 'rr-kv')
+      const val = el('span', 'rr-kv-v', v)
+      if (role) val.dataset.role = role
+      row.append(el('span', '', k), val)
+      return row
+    }
+    d.append(kv('Servidor', `${st.server ?? '?'} · conectado`))
+    if (m.fingerprint) {
+      const fp = kv('Código de conferência', m.fingerprint, 'fingerprint')
+      fp.title = 'O celular mostra o mesmo código ao chegar: é assim que ele sabe que chegou a este tether'
+      d.append(fp)
+    }
+    d.append(el('p', 'rr-note', 'O servidor é seu: a confiança fica com quem o hospeda.'))
+    const acts = el('div', 'rr-acts')
+    acts.append(button('server-edit', 'Trocar servidor…', 'Escolhe outro servidor'))
+    d.append(acts)
+    this.adv.replaceChildren(d)
+  }
+
+  // ---------------------------------------------------------------- the dialog
+
+  private openAsk(a: Ask): void {
+    this.asking = a
+    this.signature = ''
+    this.paint()
+    this.dialog.querySelector<HTMLElement>('[data-rr="ask-cancel"]')?.focus()
+  }
+
+  private closeAsk(): void {
+    const a = this.asking
+    this.asking = undefined
+    this.signature = ''
+    this.paint()
+    if (a?.opener) this.element.querySelector<HTMLElement>(`[data-key="${a.opener}"]`)?.focus({ preventScroll: true })
+  }
+
+  private paintDialog(): void {
+    const a = this.asking
+    this.main.inert = a !== undefined
+    this.sheet.inert = a !== undefined
+    const sig = a ? JSON.stringify(a) : ''
+    if (sig === this.dialogSig) return
+    this.dialogSig = sig
+    if (!a) { this.dialog.hidden = true; this.dialog.replaceChildren(); return }
+    const c = askOf(a.act, a.name)
+    this.dialog.hidden = false
+    const box = el('div', 'rr-dialog-box')
+    box.setAttribute('role', 'alertdialog')
+    box.setAttribute('aria-modal', 'true')
+    box.id = 'rr-ask'
+    const t = el('h4', '', c.title)
+    t.id = 'rr-ask-t'
+    const p = el('p', '', c.text)
+    p.id = 'rr-ask-p'
+    box.setAttribute('aria-labelledby', t.id)
+    box.setAttribute('aria-describedby', p.id)
+    const btns = el('div', 'rr-acts end')
+    btns.append(button('ask-cancel', 'Cancelar', 'Nada muda'), button('ask-go', c.go, c.text, 'danger'))
+    box.append(t, p, btns)
+    this.dialog.replaceChildren(box)
+  }
+
+  private askGo(): void {
+    const a = this.asking
+    if (!a) return
+    this.asking = undefined
+    switch (a.act) {
+      case 'off': void this.act('off', () => this.host.request('remote.off')); return
+      case 'revoke': if (a.device) { this.openMore.delete(a.device); void this.act(a.device, () => this.host.request('device.revoke', { device: a.device })) } return
+      case 'end': if (a.device) void this.act(a.device, () => this.host.request('session.end', { device: a.device })); return
+      case 'server': this.signature = ''; void this.serverGo(true); return
+    }
+  }
+
+  // ---------------------------------------------------------------- the sheet: adding a device
 
   private async beginPair(): Promise<void> {
     this.headError = ''
@@ -465,7 +500,7 @@ export class DevicesView {
     this.paint()
     try {
       const v = await this.host.request<PairViewInput>('pair.begin')
-      this.pairing = { view: v, busy: false }
+      this.pairing = { view: v, busy: false, before: new Set((this.host.status()?.devices ?? []).map(d => d.id)) }
       this.startClock()
       this.schedulePoll()
     } catch (e) {
@@ -473,14 +508,14 @@ export class DevicesView {
     } finally {
       this.busy.delete('pair')
       this.paint()
-      this.paintCard()
+      this.paintSheet()
     }
-    this.card.querySelector<HTMLElement>('[data-rr="pair-cancel"]')?.focus({ preventScroll: true })
+    this.sheet.querySelector<HTMLElement>('[data-rr="pair-cancel"]')?.focus({ preventScroll: true })
   }
 
   private startClock(): void {
     clearInterval(this.clock)
-    this.clock = setInterval(() => this.paintCard(), 1000)
+    this.clock = setInterval(() => this.paintSheet(), 1000)
   }
 
   private schedulePoll(): void {
@@ -499,11 +534,11 @@ export class DevicesView {
       this.adopt(v)
     } catch (e) {
       if (this.pairing !== p) return
-      // The portal forgot the ticket (it restarted, or another pairing replaced this one): the card says so and stops.
+      // The portal forgot the ticket (it restarted, or another pairing replaced this one): the sheet says so and stops.
       p.view = { ...p.view, state: 'burned', burnReason: 'gone' }
       p.error = errText(e)
     }
-    this.paintCard()
+    if (this.pairing === p) this.paintSheet()
     this.schedulePoll()
   }
 
@@ -513,8 +548,21 @@ export class DevicesView {
     const prev = p.view
     p.view = { ...v, ...(prev.code ? { code: prev.code } : {}), ...(prev.qr ? { qr: prev.qr } : {}), ...(prev.fingerprint ? { fingerprint: prev.fingerprint } : {}) }
     if (v.state === 'waiting-sas' && p.sasSince === undefined) p.sasSince = this.host.now()
-    if (v.state === 'done') void this.host.refresh().then(() => this.paint())
     if (v.state === 'done' || v.state === 'burned') clearTimeout(this.poll)
+    if (v.state === 'done') void this.arrived(p, v.device?.declaredName)
+  }
+
+  /** Paired: the sheet closes by itself, and the list shows the new device highlighted with a toast for a while. */
+  private async arrived(p: Pairing, name: string | undefined): Promise<void> {
+    await this.host.refresh().catch(() => undefined)
+    if (this.pairing !== p) return
+    const ids = (this.host.status()?.devices ?? []).filter(d => d.state !== 'revoked' && !p.before.has(d.id)).map(d => d.id)
+    this.fresh = { ids, text: `✓ ${name || 'Aparelho'} adicionado.` }
+    clearTimeout(this.freshTimer)
+    this.freshTimer = setTimeout(() => { this.fresh = undefined; this.paint() }, 10_000)
+    this.closePair(false)
+    const first = ids[0]
+    ;(first ? this.list.querySelector<HTMLElement>(`[data-key="device:${first}:more"]`) : null)?.focus({ preventScroll: true })
   }
 
   private async sendSas(): Promise<void> {
@@ -522,18 +570,17 @@ export class DevicesView {
     const input = this.sasInput
     if (!p || !input || p.busy) return
     const { digits, complete } = sasDigits(input.value)
-    if (!complete) { p.error = 'Digite os 6 números que o aparelho mostra.'; this.paintCard(true); input.focus(); return }
+    if (!complete) { p.error = 'Digite os 6 números que o celular mostra.'; this.paintSheet(true); input.focus(); return }
     p.busy = true
     p.error = undefined
-    this.paintCard(true)
+    this.paintSheet(true)
     try {
       const before = p.view.triesLeft
       const v = await this.host.request<PairViewInput>('pair.sas', { pairId: p.view.pairId, digits })
       if (this.pairing !== p) return
       this.adopt(v)
       if (v.state === 'waiting-sas' && (v.triesLeft ?? 0) < (before ?? 3)) {
-        p.error = 'Esses não são os números do aparelho.'
-        // The field may have been drawn again meanwhile (a poll): the one on screen is cleared.
+        p.error = 'Esses não são os números do celular.'
         if (this.sasInput) this.sasInput.value = ''
       }
     } catch (e) {
@@ -541,140 +588,172 @@ export class DevicesView {
     } finally {
       p.busy = false
     }
-    this.paintCard(true)
+    if (this.pairing !== p) return
+    this.paintSheet(true)
     this.schedulePoll()
     if (p.view.state === 'waiting-sas') this.sasInput?.focus({ preventScroll: true })
-    else this.card.querySelector<HTMLElement>('[data-rr="pair-close"], [data-rr="pair-cancel"]')?.focus({ preventScroll: true })
+    else this.sheet.querySelector<HTMLElement>('[data-rr="pair-cancel"], [data-rr="pair-close"]')?.focus({ preventScroll: true })
   }
 
   private async cancelPair(): Promise<void> {
     const p = this.pairing
     if (!p) return
     p.busy = true
-    this.paintCard(true)
-    try {
-      const v = await this.host.request<PairViewInput>('pair.cancel', { pairId: p.view.pairId })
-      if (this.pairing === p) this.adopt(v)
-    } catch { /* the ticket is gone: closing is all that is left */ }
+    this.paintSheet(true)
+    try { await this.host.request<PairViewInput>('pair.cancel', { pairId: p.view.pairId }) } catch { /* the ticket is gone: closing is all that is left */ }
     p.busy = false
-    this.closePair()
+    this.closePair(true)
   }
 
-  private closePair(): void {
+  private closePair(refocus: boolean): void {
     this.pairing = undefined
     clearInterval(this.clock)
     clearTimeout(this.poll)
     this.clock = undefined
     this.sasInput = undefined
     this.qrText = undefined
-    this.paintCard(true)
+    this.paintSheet(true)
     this.signature = ''
     this.paint()
-    this.head.querySelector<HTMLElement>('[data-rr="pair"]')?.focus({ preventScroll: true })
+    if (refocus) this.devices.querySelector<HTMLElement>('[data-rr="pair"]')?.focus({ preventScroll: true })
   }
 
-  /** The card from the ticket. Only the clock's text changes each second; the field is the same element while confirming. */
-  private paintCard(force = false): void {
+  /** The sheet from the ticket. Only the clock's text changes each second; the field is the same element while confirming. */
+  private paintSheet(force = false): void {
     const p = this.pairing
-    if (!p) { this.card.hidden = true; this.card.replaceChildren(); this.cardSig = ''; return }
+    this.main.hidden = p !== undefined
+    if (!p) { this.sheet.hidden = true; this.sheet.replaceChildren(); this.sheetSig = ''; return }
     const s = pairScreen(p.view, this.host.now(), p.sasSince)
     if (s.phase === 'done' || s.phase === 'over') clearInterval(this.clock)
-    const sig = JSON.stringify([s.phase, s.code, s.deviceName, s.triesText, s.outcome, p.error, p.busy, s.canType, p.view.qr, this.host.webUrl()])
-    if (!force && sig === this.cardSig) { this.tickClock(s); return }
-    this.cardSig = sig
-    this.card.hidden = false
-    this.card.dataset.phase = s.phase
+    const sig = JSON.stringify([s.phase, s.code, s.deviceName, s.triesText, s.outcome, p.error, p.busy, s.canType, p.view.qr, p.copied, this.host.webUrl()])
+    if (!force && sig === this.sheetSig) { this.tickClock(s); return }
+    this.sheetSig = sig
+    this.sheet.hidden = false
+    this.sheet.dataset.phase = s.phase
     const typed = this.sasInput?.value ?? ''
-    const parts: HTMLElement[] = []
-    const hd = el('div', 'rr-pair-hd')
-    hd.append(glyph(s.phase === 'confirm' ? 'shield-warning' : 'qr-code'), el('h4', 'rr-pair-t', s.title))
+    const hd = el('div', 'rr-sheet-hd')
+    const title = s.phase === 'code' ? 'Adicionar aparelho' : s.phase === 'arriving' ? 'Um aparelho está chegando…' : s.phase === 'confirm' ? 'Aparelho chegou' : s.title
+    hd.append(glyph('device-mobile'), el('h4', 'rr-sheet-t', title))
     if (s.clockText) { const c = el('span', 'rr-clock', s.clock); c.title = s.clockText; c.setAttribute('aria-label', s.clockText); c.dataset.role = 'clock'; hd.append(c) }
-    parts.push(hd)
-    if (s.phase === 'code' || s.phase === 'arriving') parts.push(this.codeBlock(p, s))
+    const x = s.canCancel ? iconButton('pair-cancel', 'x', 'Cancelar: o código deixa de valer') : iconButton('pair-close', 'x', 'Fechar')
+    x.disabled = p.busy
+    hd.append(x)
+    const parts: HTMLElement[] = [hd]
+    if (s.phase === 'code' || s.phase === 'arriving') parts.push(this.waysBlock(p, s))
     if (s.phase === 'confirm') parts.push(this.confirmBlock(s, typed))
-    if (s.outcome) {
-      const o = el('p', `rr-outcome ${s.outcomeIntent ?? ''}`, s.outcome)
-      o.setAttribute('role', 'status')
-      parts.push(o)
+    if (s.outcome) { const o = el('p', `rr-outcome ${s.outcomeIntent ?? ''}`, s.outcome); o.setAttribute('role', 'status'); parts.push(o) }
+    if (p.error && s.phase !== 'confirm') { const e = el('p', 'rr-err', p.error); e.setAttribute('role', 'alert'); parts.push(e) }
+    if (s.phase === 'over') {
+      const acts = el('div', 'rr-acts')
+      acts.append(button('pair-again', 'Gerar outro código', 'Começa de novo, com um código novo'), button('pair-close', 'Fechar', 'Volta para a lista'))
+      parts.push(acts)
     }
-    if (p.error && s.phase !== 'confirm') { const e = el('p', 'rg-sr-err', p.error); e.setAttribute('role', 'alert'); parts.push(e) }
-    const btns = el('div', 'rg-sr-btns')
-    if (s.canCancel) { const b = button('pair-cancel', 'x', 'Cancela o pareamento: o código deixa de valer', 'Cancelar'); b.disabled = p.busy; btns.append(b) }
-    else if (s.phase === 'done' || s.phase === 'over') btns.append(button('pair-close', 'check', 'Fechar este cartão', s.phase === 'done' ? 'Pronto' : 'Fechar'))
-    if (s.phase === 'over') btns.append(button('pair-again', 'qr-code', 'Gera um código novo', 'Gerar outro código'))
-    parts.push(btns)
     const hadFocus = this.sasInput !== undefined && document.activeElement === this.sasInput
-    this.card.replaceChildren(...parts)
+    const focusKey = document.activeElement instanceof HTMLElement && this.sheet.contains(document.activeElement) ? document.activeElement.dataset.key : undefined
+    this.sheet.replaceChildren(...parts)
     if (hadFocus) this.sasInput?.focus({ preventScroll: true })
+    else if (focusKey) this.sheet.querySelector<HTMLElement>(`[data-key="${focusKey}"]`)?.focus({ preventScroll: true })
   }
 
   private tickClock(s: PairScreen): void {
-    const c = this.card.querySelector<HTMLElement>('[data-role="clock"]')
+    const c = this.sheet.querySelector<HTMLElement>('[data-role="clock"]')
     if (c && s.clock && c.textContent !== s.clock) { c.textContent = s.clock; c.title = s.clockText ?? ''; c.setAttribute('aria-label', s.clockText ?? '') }
   }
 
-  private codeBlock(p: Pairing, s: PairScreen): HTMLElement {
-    const box = el('div', 'rr-code-box')
-    const qrText = p.view.qr ? qrPayload(p.view.qr, this.host.webUrl()) : undefined
-    this.qrText = qrText
-    if (qrText) {
-      const m = encodeQr(qrText, { level: 'M' })
-      const side = m.size + 8
-      const ns = 'http://www.w3.org/2000/svg'
-      const svg = document.createElementNS(ns, 'svg')
-      svg.setAttribute('viewBox', `0 0 ${side} ${side}`)
-      svg.setAttribute('class', 'rr-qr')
-      svg.setAttribute('role', 'img')
-      svg.setAttribute('aria-label', 'QR para parear: aponte a câmera do aparelho')
-      svg.setAttribute('shape-rendering', 'crispEdges')
-      const title = document.createElementNS(ns, 'title')
-      title.textContent = 'QR para parear: aponte a câmera do aparelho'
-      const bg = document.createElementNS(ns, 'rect')
-      bg.setAttribute('width', String(side))
-      bg.setAttribute('height', String(side))
-      bg.setAttribute('class', 'rr-qr-bg')
-      const path = document.createElementNS(ns, 'path')
-      path.setAttribute('d', qrPath(m))
-      path.setAttribute('class', 'rr-qr-fg')
-      svg.append(title, bg, path)
-      svg.dataset.version = String(m.version)
-      box.append(svg)
+  /** The four ways, the same weight each: the camera (QR), the browser, the link, the code. Copy shows on hover or focus. */
+  private waysBlock(p: Pairing, s: PairScreen): HTMLElement {
+    const w = pairWays(p.view, this.host.webUrl())
+    this.qrText = w.link ? w.qrText : undefined
+    const box = el('div', 'rr-ways')
+    box.append(el('p', 'rr-note', 'Use um destes jeitos. Vale por 2 min, uma vez só.'))
+    const way = (id: string, iconName: string, name: string, value: HTMLElement): HTMLElement => {
+      const row = el('div', 'rr-way')
+      row.dataset.way = id
+      row.append(glyph(iconName), el('span', 'rr-way-n', name), value)
+      return row
     }
-    const side = el('div', 'rr-code-side')
-    const step = el('p', 'rr-step', qrStepWords(this.host.webUrl()))
-    step.dataset.role = 'qr-step'
-    side.append(step)
-    const code = el('p', 'rr-code')
-    code.setAttribute('aria-label', `Código: ${(s.code ?? '').split('').join(' ')}`)
+    const val = (): HTMLElement => el('div', 'rr-way-v')
+    const none = (): HTMLElement => { const v = val(); v.append(el('span', 'rr-way-none', 'precisa da página do celular')); return v }
+    // 1. the camera
+    if (w.link) {
+      const v = val()
+      v.append(this.qrSvg(w.link))
+      box.append(way('qr', 'qr-code', 'Câmera do celular', v))
+    } else box.append(way('qr', 'qr-code', 'Câmera do celular', none()))
+    // 2. the browser of this machine
+    if (w.link) {
+      const v = val()
+      v.append(button('pair-open', 'Abrir ↗', 'Abre a página de adicionar aparelho no navegador deste computador'))
+      box.append(way('open', 'globe-simple', 'Abrir no navegador', v))
+    } else box.append(way('open', 'globe-simple', 'Abrir no navegador', none()))
+    // 3. the link
+    if (w.link) {
+      const v = val()
+      const t = el('span', 'rr-way-tr', w.link)
+      t.title = w.link
+      t.dataset.role = 'link'
+      v.append(t, iconButton('copy-link', 'copy', 'Copiar link'))
+      box.append(way('link', 'link', 'Link', v))
+    } else box.append(way('link', 'link', 'Link', none()))
+    // 4. the code
+    const v = val()
+    const code = el('span', 'rr-way-code', w.codeText)
     code.dataset.role = 'code'
-    for (const g of codeGroups(s.code ?? '')) code.append(el('span', '', g))
-    side.append(code)
-    if (p.view.fingerprint) {
-      const fp = el('p', 'rr-fp')
-      fp.title = 'O aparelho mostra esta mesma impressão: confira antes de seguir'
-      fp.append(el('span', '', 'O aparelho vai mostrar a impressão '), el('code', '', p.view.fingerprint))
-      side.append(fp)
-    }
-    side.append(el('p', 'rr-step dim', s.phase === 'arriving' ? 'O aparelho chegou e está provando quem é…' : 'Quando o aparelho chegar, ele mostra 6 números: você os digita aqui.'))
-    box.append(side)
+    code.setAttribute('aria-label', `Código: ${w.code.split('').join(' ')}`)
+    v.append(code, iconButton('copy-code', 'copy', 'Copiar código'))
+    box.append(way('code', 'list-numbers', 'Código', v))
+    if (w.noLink) box.append(el('p', 'rr-note', w.noLink))
+    const st = el('div', 'rr-ways-st')
+    const wait = el('span', '', p.copied ?? (s.phase === 'arriving' ? 'O aparelho chegou e está provando quem é…' : 'Esperando o aparelho…'))
+    wait.setAttribute('role', 'status')
+    st.append(wait, el('span', '', 'Não envie a ninguém.'))
+    box.append(st)
     return box
   }
 
+  private qrSvg(text: string): SVGSVGElement {
+    const m = encodeQr(text, { level: 'M' })
+    const side = m.size + 8
+    const ns = 'http://www.w3.org/2000/svg'
+    const svg = document.createElementNS(ns, 'svg')
+    svg.setAttribute('viewBox', `0 0 ${side} ${side}`)
+    svg.setAttribute('class', 'rr-qr')
+    svg.setAttribute('role', 'img')
+    svg.setAttribute('aria-label', 'QR para adicionar: aponte a câmera do celular')
+    svg.setAttribute('shape-rendering', 'crispEdges')
+    const title = document.createElementNS(ns, 'title')
+    title.textContent = 'QR para adicionar: aponte a câmera do celular'
+    const bg = document.createElementNS(ns, 'rect')
+    bg.setAttribute('width', String(side))
+    bg.setAttribute('height', String(side))
+    bg.setAttribute('class', 'rr-qr-bg')
+    const path = document.createElementNS(ns, 'path')
+    path.setAttribute('d', qrPath(m))
+    path.setAttribute('class', 'rr-qr-fg')
+    svg.append(title, bg, path)
+    svg.dataset.version = String(m.version)
+    return svg
+  }
+
+  /** Quadro 2b: the device arrived. The steps, who it says it is, what it may do, and the field for its six digits. */
   private confirmBlock(s: PairScreen, typed: string): HTMLElement {
     const p = this.pairing!
     const box = el('div', 'rr-confirm')
+    const ol = el('ol', 'rr-steps')
+    for (const t of ARRIVED_STEPS) ol.append(el('li', '', t))
+    box.append(ol)
     const who = el('p', 'rr-who')
     who.append(el('span', '', 'Aparelho que se declara '), el('b', 'rr-who-n', `«${s.deviceName ?? ''}»`))
     who.title = 'O nome vem do próprio aparelho: não prova quem ele é. A prova são os números.'
     box.append(who)
     const can = el('div', 'rr-scopes')
-    can.append(el('p', 'rr-step', 'Ele poderá:'))
-    const ul = el('ul', 'rg-sr-uses')
-    for (const w of s.scopes ?? []) ul.append(el('li', '', w))
+    can.append(el('p', 'rr-note', 'Ele poderá:'))
+    const ul = el('ul', 'rr-uses')
+    for (const w of s.scopes ?? scopeWords(PAIR_SCOPES)) ul.append(el('li', '', w))
     can.append(ul)
     box.append(can)
     const label = el('label', 'rr-sas')
-    label.append(el('span', '', 'Digite os 6 números que o aparelho mostra'))
+    label.append(el('span', '', 'Os 6 números que aparecem no celular'))
     const input = el('input', 'rr-sas-in')
     input.type = 'text'
     input.inputMode = 'numeric'
@@ -690,16 +769,29 @@ export class DevicesView {
     label.append(input)
     box.append(label)
     this.sasInput = input
-    const warn = el('p', 'rr-warn', s.warning ?? '')
+    const warn = el('p', 'rr-warn', s.warning ?? SAS_WARNING)
     warn.id = 'rr-sas-warn'
     box.append(warn)
     if (s.triesText) box.append(el('p', 'rr-tries', s.triesText))
-    if (p.error) { const e = el('p', 'rg-sr-err', p.error); e.setAttribute('role', 'alert'); box.append(e) }
-    const go = button('sas-go', 'check', 'Envia os números digitados; errados, o tether recusa', 'Confirmar números')
+    if (p.error) { const e = el('p', 'rr-err', p.error); e.setAttribute('role', 'alert'); box.append(e) }
+    const acts = el('div', 'rr-acts')
+    const go = button('sas-go', 'Confirmar números', 'Envia os números digitados; errados, o tether recusa', 'pri')
     go.disabled = !s.canType || p.busy || !sasDigits(typed).complete
-    box.append(go)
-    if (!s.canType) box.append(el('p', 'rg-sr-err', 'O tempo para digitar acabou: gere outro código.'))
+    acts.append(go)
+    box.append(acts)
+    if (!s.canType) box.append(el('p', 'rr-err', 'O tempo para digitar acabou: gere outro código.'))
     return box
+  }
+
+  private copy(what: 'link' | 'code'): void {
+    const p = this.pairing
+    if (!p) return
+    const w = pairWays(p.view, this.host.webUrl())
+    const text = what === 'link' ? w.link : w.code
+    if (!text) return
+    this.host.copy(text)
+    p.copied = what === 'link' ? 'Link copiado.' : 'Código copiado.'
+    this.paintSheet(true)
   }
 
   // ---------------------------------------------------------------- acts
@@ -719,102 +811,88 @@ export class DevicesView {
     const b = ev.target instanceof Element ? ev.target.closest<HTMLButtonElement>('button[data-rr]') : null
     if (!b || b.disabled || !this.element.contains(b)) return
     const id = b.dataset.rr!
-    const device = b.closest<HTMLElement>('.rg-sr.device')?.dataset.device
+    const device = b.closest<HTMLElement>('.rr-device')?.dataset.device
+    const row = device ? this.model?.rows.find(r => r.id === device) : undefined
     switch (id) {
       case 'pair': case 'pair-again': this.pairing = undefined; void this.beginPair(); return
       case 'pair-cancel': void this.cancelPair(); return
-      case 'pair-close': this.closePair(); return
+      case 'pair-close': this.closePair(true); return
+      case 'pair-open': { const l = this.pairing ? pairWays(this.pairing.view, this.host.webUrl()).link : undefined; if (l) this.host.openExternal(l); return }
+      case 'copy-link': this.copy('link'); return
+      case 'copy-code': this.copy('code'); return
       case 'sas-go': void this.sendSas(); return
+      case 'device-more': if (device) { if (!this.openMore.delete(device)) this.openMore.add(device); this.paint() } return
       case 'scopes-toggle': if (device) { if (!this.openScopes.delete(device)) this.openScopes.add(device); this.paint() } return
       case 'scope': if (device && b.dataset.scope) void this.flipScope(device, b.dataset.scope); return
-      case 'relay-go': void this.relayGo(false); return
-      case 'relay-confirm': void this.relayGo(true); return
-      case 'relay-cancel': this.relayAsk = false; this.paint(); this.relay.querySelector<HTMLElement>('[data-key="relay:go"]')?.focus({ preventScroll: true }); return
-      case 'off': this.asking = { act: 'off' }; this.paint(); this.focusAsk('off'); return
-      case 'revoke': case 'end': this.asking = { act: id, device: device! }; this.paint(); this.focusAsk(id); return
-      case 'cancel-ask': { const a = this.asking; this.asking = undefined; this.paint(); this.refocus(a); return }
-      case 'off-go': this.asking = undefined; this.draft = undefined; void this.act('off', () => this.host.request('remote.off')); return
-      case 'revoke-go': { const d = this.asking?.device; this.asking = undefined; if (d) void this.act(d, () => this.host.request('device.revoke', { device: d })); return }
-      case 'end-go': { const d = this.asking?.device; this.asking = undefined; if (d) void this.act(d, () => this.host.request('session.end', { device: d })); return }
+      case 'on-again': void this.act('on', () => this.host.request('remote.on', {})); return
+      case 'retry': void this.act('on', () => this.host.request('remote.on', {})); return
+      case 'server-edit': this.editing = true; this.draft = undefined; this.serverError = ''; this.paint(); this.serverUrlIn.focus({ preventScroll: true }); return
+      case 'server-cancel': this.editing = false; this.draft = undefined; this.serverError = ''; this.paint(); return
+      case 'server-go': void this.serverGo(false); return
+      case 'off': this.openAsk({ act: 'off', opener: 'off' }); return
+      case 'revoke': case 'end': if (device) this.openAsk({ act: id, device, ...(row ? { name: row.name } : {}), opener: `device:${device}:${id}` }); return
+      case 'ask-cancel': this.closeAsk(); return
+      case 'ask-go': this.askGo(); return
     }
   }
 
-  private focusAsk(act: string): void {
-    this.element.querySelector<HTMLElement>(`[data-key="ask:${act}:cancel"]`)?.focus({ preventScroll: true })
-  }
-
-  private refocus(a: { act: string; device?: string } | undefined): void {
-    if (!a) return
-    const key = a.device ? `device:${a.device}:${a.act}` : `head:${a.act}`
-    this.element.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus({ preventScroll: true })
-  }
-
   private onInput(ev: Event): void {
-    if (ev.target === this.relayUrlIn || ev.target === this.relayWebIn) {
-      this.draft = { ...this.currentDraft(), relayUrl: this.relayUrlIn.value, webUrl: this.relayWebIn.value }
-      this.relayAsk = false
-      this.paintRelay()
+    if (ev.target === this.serverUrlIn || ev.target === this.serverWebIn) {
+      this.draft = { relayUrl: this.serverUrlIn.value, webUrl: this.serverWebIn.value }
+      this.serverError = ''
+      this.paintServer(this.state ?? screenState(this.host.status()))
       return
     }
     if (ev.target !== this.sasInput || !this.sasInput) return
     const { digits, complete } = sasDigits(this.sasInput.value)
     if (this.sasInput.value !== digits) this.sasInput.value = digits
-    const go = this.card.querySelector<HTMLButtonElement>('[data-rr="sas-go"]')
+    const go = this.sheet.querySelector<HTMLButtonElement>('[data-rr="sas-go"]')
     if (go) go.disabled = !complete || this.pairing?.busy === true
   }
 
   private onKey(ev: KeyboardEvent): void {
     if (ev.key === 'Enter' && ev.target === this.sasInput) { ev.preventDefault(); void this.sendSas(); return }
-    if (ev.key === 'Escape' && this.relayAsk) {
-      ev.preventDefault()
-      ev.stopPropagation()
-      this.relayAsk = false
-      this.paint()
-      this.relay.querySelector<HTMLElement>('[data-key="relay:go"]')?.focus({ preventScroll: true })
-      return
-    }
-    if (ev.key === 'Escape' && this.asking) {
-      ev.preventDefault()
-      ev.stopPropagation()
-      const a = this.asking
-      this.asking = undefined
-      this.paint()
-      this.refocus(a)
-    }
+    if (ev.key === 'Enter' && (ev.target === this.serverUrlIn || ev.target === this.serverWebIn)) { ev.preventDefault(); void this.serverGo(false); return }
+    if (ev.key === 'Escape' && this.asking) { ev.preventDefault(); ev.stopPropagation(); this.closeAsk() }
   }
 
-  /** What the E2E reads: the head, the rows as drawn, the open confirmation and the pairing card. */
+  /** What the E2E reads: the state, the buttons, the list, the server form, the dialog and the sheet. */
   snapshot(): {
-    head: string; acts: string[]; ask?: string; paints: number
-    /** The relay section: the option picked, the mode in force, its words and buttons. */
-    relay: { choice: string; current: string; text: string; acts: string[]; fields: boolean }
-    rows: { id: string; text: string; state?: string; acts: string[]; panel?: string }[]
-    pair?: { phase: string; title: string; code: string; clock: string; qr: boolean; qrText?: string; text: string; typing: boolean }
+    kind: string; head: string; text: string; acts: string[]; count: string; paints: number
+    server: { open: boolean; url: string; web: string; text: string; acts: string[] }
+    adv?: string
+    dialog?: { title: string; text: string }
+    toast?: string
+    rows: { id: string; text: string; state?: string; fresh: boolean; acts: string[] }[]
+    pair?: { phase: string; title: string; code: string; clock: string; qr: boolean; qrText?: string; link?: string; ways: string[]; text: string; typing: boolean }
   } {
-    const cardOn = !this.card.hidden
+    const on = (root: Element): string[] => [...root.querySelectorAll<HTMLButtonElement>('button[data-rr]')].filter(b => !b.disabled).map(b => b.dataset.rr!)
+    const sheetOn = !this.sheet.hidden
+    const dlg = this.dialog.hidden ? undefined : this.dialog.querySelector('.rr-dialog-box')
+    const toast = this.devices.querySelector('.rr-toast')?.textContent
     return {
+      kind: this.state?.kind ?? 'unknown',
       head: this.head.querySelector('[data-role="state"]')?.textContent ?? '',
-      acts: [...this.head.querySelectorAll<HTMLButtonElement>('button[data-rr]')].filter(b => !b.disabled).map(b => b.dataset.rr!),
-      ...(!this.ask.hidden && this.ask.textContent ? { ask: this.ask.textContent } : {}),
+      text: this.head.querySelector('[data-role="state-text"]')?.textContent ?? '',
+      acts: on(this.head),
+      count: this.devices.hidden ? '' : this.devices.querySelector('[data-role="count"]')?.textContent ?? '',
       paints: this.paints,
-      relay: {
-        choice: this.currentDraft().choice, current: this.relayPanelNow?.current ?? 'off', text: this.relayDyn.textContent ?? '',
-        acts: [...this.relayDyn.querySelectorAll<HTMLButtonElement>('button[data-rr]')].filter(b => !b.disabled).map(b => b.dataset.rr!),
-        fields: !this.relayFields.hidden,
-      },
-      rows: [...this.list.querySelectorAll<HTMLElement>('.rg-sr.device')].map(r => {
-        const panel = r.querySelector('.rg-sr-x')
-        return {
-          id: r.dataset.device ?? '', text: r.querySelector('.rg-sr-h')?.textContent ?? '', ...(r.dataset.state ? { state: r.dataset.state } : {}),
-          acts: [...r.querySelectorAll<HTMLElement>('.rg-sr-h button[data-rr]')].map(b => b.dataset.rr!),
-          ...(panel ? { panel: panel.textContent ?? '' } : {}),
-        }
-      }),
-      ...(cardOn ? {
+      server: { open: !this.server.hidden, url: this.serverUrlIn.value, web: this.serverWebIn.value, text: this.server.hidden ? '' : this.serverDyn.textContent ?? '', acts: this.server.hidden ? [] : on(this.serverDyn) },
+      ...(this.adv.hidden ? {} : { adv: this.adv.textContent ?? '' }),
+      ...(dlg ? { dialog: { title: dlg.querySelector('h4')?.textContent ?? '', text: dlg.querySelector('p')?.textContent ?? '' } } : {}),
+      ...(toast ? { toast } : {}),
+      rows: [...this.list.querySelectorAll<HTMLElement>('.rr-device')].map(r => ({
+        id: r.dataset.device ?? '', text: r.querySelector('.rr-device-h')?.textContent ?? '', ...(r.dataset.state ? { state: r.dataset.state } : {}),
+        fresh: r.classList.contains('fresh'), acts: on(r),
+      })),
+      ...(sheetOn ? {
         pair: {
-          phase: this.card.dataset.phase ?? '', title: this.card.querySelector('.rr-pair-t')?.textContent ?? '',
-          code: this.card.querySelector('[data-role="code"]')?.textContent ?? '', clock: this.card.querySelector('[data-role="clock"]')?.textContent ?? '',
-          qr: this.card.querySelector('svg.rr-qr') !== null, ...(this.qrText ? { qrText: this.qrText } : {}), text: this.card.textContent ?? '', typing: this.sasInput !== undefined && !this.sasInput.disabled,
+          phase: this.sheet.dataset.phase ?? '', title: this.sheet.querySelector('.rr-sheet-t')?.textContent ?? '',
+          code: (this.sheet.querySelector('[data-role="code"]')?.textContent ?? '').replace(/\D/g, ''), clock: this.sheet.querySelector('[data-role="clock"]')?.textContent ?? '',
+          qr: this.sheet.querySelector('svg.rr-qr') !== null, ...(this.qrText ? { qrText: this.qrText } : {}),
+          ...(this.sheet.querySelector('[data-role="link"]') ? { link: this.sheet.querySelector('[data-role="link"]')!.textContent ?? '' } : {}),
+          ways: [...this.sheet.querySelectorAll<HTMLElement>('.rr-way')].map(w => w.dataset.way ?? ''),
+          text: this.sheet.textContent ?? '', typing: this.sasInput !== undefined && !this.sasInput.disabled,
         },
       } : {}),
     }

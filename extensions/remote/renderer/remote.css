@@ -1,45 +1,79 @@
-/* "Aparelhos" (extensions/remote/renderer/devices-view.ts), mounted in the Regency's "Sistema": the rows reuse the
-   Regency's (.rg-sr, .rg-sys-btn, .rg-sr-x), so the four tiers' 44 px targets come with them. Colours by token only; the QR is
-   always dark modules on a light plate (light-dark() follows the color-scheme the theme sets on :root). */
-.rr-dev { display: flex; flex-direction: column; min-height: 100%; }
-.rr-head { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-.rr-state { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; }
-.rr-state > .rg-ic { margin-top: 1px; }
-.rr-state .rg-sr-c.st { white-space: normal; }
-.rg-sr-c.wrap { white-space: normal; }
-.rr-fp { margin: 0; font-size: 11px; color: var(--fg-dim); }
-.rr-fp code { font-family: var(--mono, monospace); color: var(--fg); letter-spacing: .02em; }
-.rr-acts { align-items: center; }
-.rr-ask:empty, .rr-ask[hidden] { display: none; }
+/* "Aparelhos" (extensions/remote/renderer/devices-view.ts), proposal v3: the state first (a dot of colour and a sentence),
+   the devices, the server under "Avançado". It lives in the Regency's "Sistema" and in the extension's own screen, so it
+   reuses only the Regency's button (.rg-sys-btn, 44 px on phone and tablet) and the toggle (.rg-tg). Buttons keep their own
+   width: no rule here stretches them. Colours by token only; the QR is always dark modules on a light plate (light-dark()
+   follows the color-scheme the theme sets on :root). No :has(): states go by classes and attributes the view sets. */
+.rr-dev { position: relative; display: flex; flex-direction: column; min-height: 100%; font-size: 12.5px; }
+.rr-main { display: flex; flex-direction: column; flex: 1 0 auto; }
+.rr-main[hidden], .rr-sheet[hidden], .rr-dialog[hidden], .rr-server[hidden], .rr-devices[hidden], .rr-adv[hidden] { display: none; }
+.rr-head { display: flex; flex-direction: column; gap: 10px; padding: 14px 14px 12px; }
+.rr-state { display: flex; align-items: flex-start; gap: 10px; }
+.rr-dot { flex: none; width: 10px; height: 10px; margin-top: 4px; border-radius: 50%; background: var(--fg-dim); }
+.rr-dot.ok { background: var(--ok); }
+.rr-dot.warn { background: var(--warn); }
+.rr-dot.bad { background: var(--err); }
+.rr-state-w { min-width: 0; }
+.rr-title { margin: 0; font-size: 14px; line-height: 1.3; }
+.rr-text { margin: 2px 0 0; color: var(--fg-dim); line-height: 1.4; overflow-wrap: anywhere; }
+.rr-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rr-acts.end { justify-content: flex-end; }
+.rr-btn { flex: none; width: auto; }
+.rr-btn.pri { border-color: var(--accent); background: var(--accent); color: var(--bg); }
+.rr-btn.pri:hover { background: color-mix(in srgb, var(--accent) 85%, var(--fg)); }
+.rr-link { padding: 2px 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
+.rr-link:hover { text-decoration: underline; }
+.rr-link:disabled { color: var(--fg-dim); cursor: default; text-decoration: none; }
+.rr-link:focus-visible, .rr-ib:focus-visible, .rr-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.rr-ib { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fg-dim); cursor: pointer; }
+.rr-ib:hover { background: var(--bg-hover); color: var(--fg); }
+.rr-ib[aria-expanded="true"] { background: var(--bg-hover); color: var(--fg); }
+.rr-note { margin: 0; color: var(--fg-dim); font-size: 11.5px; line-height: 1.4; }
+.rr-srv { display: flex; flex-wrap: wrap; align-items: baseline; }
+.rr-err { margin: 0; color: var(--err); font-size: 11.5px; line-height: 1.4; }
 
-/* The relay (RR8): the options are the Regency's radio rows (.rg-cr-opt), the fields its input box (.rg-cr-in); the hint of
-   each option is an icon with a tooltip. Buttons keep their own width: nothing here stretches them. */
-/* Classes of its own (never the head's), so a selector of the head or its fingerprint never matches this section. */
-.rr-relay { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-.rr-relay[hidden], .rr-relay-fields[hidden] { display: none; }
-.rr-relay-hd { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; }
-.rr-relay-hd > .rg-ic { margin-top: 1px; }
-.rr-relay-opts { display: flex; flex-direction: column; gap: 2px; }
-.rr-relay-opts .rg-cr-opt > .rg-ic { margin-left: auto; color: var(--fg-dim); }
-.rr-relay-opts .rg-cr-opt[aria-disabled="true"] { cursor: default; color: var(--fg-dim); }
-.rr-relay-opts .rg-cr-opt[aria-disabled="true"]:hover { background: none; }
-.rr-relay-fields { display: flex; flex-direction: column; gap: 8px; }
-.rr-relay-field { display: flex; flex-direction: column; gap: 4px; font-weight: 600; font-size: 12px; }
-.rr-relay-field > span:first-child { display: inline-flex; align-items: center; gap: 4px; }
-.rr-relay-dyn { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.rr-relay-dyn:empty { display: none; }
-.rr-relay-dyn > :is(p, blockquote, .rg-sr-x) { align-self: stretch; }
-.rr-relay-note { margin: 0; padding: 6px 8px; border-radius: 6px; font-size: 11.5px; line-height: 1.4;
-  color: var(--fg); background: color-mix(in srgb, var(--warn) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border)); }
-.rr-trust { margin: 0; font-size: 11px; color: var(--fg-dim); }
-.rr-relay-why { margin: 0; line-height: 1.4; color: var(--fg-dim); font-size: 11.5px; }
-.rr-ask { padding-top: 8px; }
-.rr-list { display: flex; flex-direction: column; }
-.rr-foot { margin-top: auto; flex-direction: column; align-items: flex-start; }
-.rg-sr.device .rg-sr-h { cursor: default; }
-.rg-sr.device.live .rg-sr-h > .rg-ic { color: color-mix(in srgb, var(--ok) 80%, var(--fg)); }
+/* The server form: the first time, and "Trocar servidor…". */
+.rr-server { display: flex; flex-direction: column; gap: 8px; padding: 0 14px 14px; }
+.rr-field { display: flex; flex-direction: column; gap: 4px; color: var(--fg-dim); font-size: 11.5px; }
+.rr-field input { box-sizing: border-box; width: 100%; height: 30px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg); font-family: var(--mono, monospace); font-size: 12px; }
+.rr-field input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.rr-server-dyn { display: flex; flex-direction: column; gap: 8px; }
+.rr-server summary, .rr-adv summary { cursor: pointer; color: var(--fg-dim); }
+.rr-more-web[open] > summary { margin-bottom: 6px; }
+
+/* The devices. */
+.rr-devices { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-top: 1px solid var(--border); }
+.rr-sh { display: flex; align-items: center; gap: 8px; }
+.rr-sh h3 { flex: 1; margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-dim); }
+.rr-list { display: flex; flex-direction: column; gap: 6px; }
+.rr-device { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-2); }
+.rr-device.fresh { border-color: var(--ok); box-shadow: inset 0 0 0 1px var(--ok); }
+.rr-device-h { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 10px; }
+.rr-device-h > .rg-ic { flex: none; color: var(--fg-dim); }
+.rr-device.live .rr-device-h > .rg-ic { color: color-mix(in srgb, var(--ok) 80%, var(--fg)); }
+.rr-device-m { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.rr-device-n { overflow-wrap: anywhere; }
+.rr-device-l { color: var(--fg-dim); font-size: 11.5px; }
+.rr-device.live .rr-device-l::before { content: '● '; color: var(--ok); }
+.rr-device-more { display: flex; flex-direction: column; gap: 8px; padding: 0 10px 10px 38px; }
+.rr-toast { margin: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+
+/* "Avançado". */
+.rr-adv { padding: 10px 14px; border-top: 1px solid var(--border); }
+.rr-adv-d[open] { display: flex; flex-direction: column; gap: 6px; }
+.rr-adv-d[open] > summary { margin-bottom: 2px; }
+.rr-kv { display: flex; justify-content: space-between; gap: 12px; }
+.rr-kv-v { color: var(--fg-dim); text-align: right; overflow-wrap: anywhere; font-family: var(--mono, monospace); font-size: 11.5px; }
+.rr-foot { margin-top: auto; padding: 8px 14px; }
+.rr-foot:empty { display: none; }
+
+/* The dialog: over the screen, the rest inert behind it. */
+.rr-dialog { position: absolute; inset: 0; z-index: 2; display: flex; align-items: flex-start; justify-content: center; padding: 56px 12px 12px; background: color-mix(in srgb, var(--bg) 55%, transparent); }
+.rr-dialog-box { width: min(340px, 100%); box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg-2); box-shadow: var(--shadow); }
+.rr-dialog-box h4 { margin: 0; font-size: 13.5px; }
+.rr-dialog-box p { margin: 0 0 6px; color: var(--fg-dim); line-height: 1.4; }
+
 /* "O que este aparelho pode": a closed section under each row, one switch per scope (role="switch", the words are its name). */
-.rr-can { margin: 0 10px 8px 38px; min-width: 0; }
+.rr-can { min-width: 0; }
 .rr-can-tg { width: auto; max-width: 100%; margin: 0; min-height: 36px; text-transform: none; letter-spacing: normal; font-size: 12px; font-weight: 600; flex-wrap: wrap; }
 .rr-can-t { color: var(--fg); }
 .rr-can-sum { font-weight: 400; color: var(--fg-dim); }
@@ -61,26 +95,32 @@
 @media (prefers-reduced-motion: reduce) { .rr-sw-track, .rr-sw-track::after { transition: none; } }
 .rr-pop { margin: 0; padding: 8px 10px; max-width: 280px; font-size: 12px; line-height: 1.4; }
 
-/* The pairing card: above the list, never modal (the list stays reachable behind it). */
-.rr-pair { display: flex; flex-direction: column; gap: 10px; margin: 8px; padding: 12px; border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--bg); font-size: 12.5px; }
-.rr-pair[hidden] { display: none; }
-.rr-pair[data-phase="confirm"] { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); }
-.rr-pair-hd { display: flex; align-items: center; gap: 8px; }
-.rr-pair-t { margin: 0; font-size: 13.5px; }
-.rr-clock { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--fg-dim); }
-.rr-code-box { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
-.rr-qr { width: 184px; height: 184px; flex: none; border-radius: 6px; }
+/* The sheet "Adicionar aparelho": over the screen (the main part is hidden while it is open); the four ways, one per row. */
+.rr-sheet { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; }
+.rr-sheet-hd { display: flex; align-items: center; gap: 8px; }
+.rr-sheet-t { flex: 1; margin: 0; font-size: 13.5px; }
+.rr-clock { font-variant-numeric: tabular-nums; font-weight: 600; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--fg-dim); }
+.rr-ways { display: flex; flex-direction: column; }
+.rr-ways > .rr-note { margin-bottom: 6px; }
+.rr-way { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 0; border-top: 1px solid var(--border); }
+.rr-way > .rg-ic { flex: none; color: var(--fg-dim); }
+.rr-way-n { flex: none; width: 128px; font-weight: 600; }
+.rr-way-v { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.rr-way-tr { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono, monospace); font-size: 11.5px; color: var(--fg-dim); }
+.rr-way-code { font-family: var(--mono, monospace); font-size: 14px; font-weight: 700; letter-spacing: .06em; font-variant-numeric: tabular-nums; user-select: all; }
+.rr-way-none { color: var(--fg-dim); font-size: 11.5px; }
+/* Copy shows on hover and on focus (the row's own pseudo-classes, low in the tree). */
+.rr-way .rr-ib[data-rr^="copy-"] { opacity: 0; }
+.rr-way:hover .rr-ib[data-rr^="copy-"], .rr-way:focus-within .rr-ib[data-rr^="copy-"] { opacity: 1; }
+.rr-ways-st { display: flex; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--fg-dim); font-size: 11.5px; }
+.rr-qr { width: 148px; height: 148px; flex: none; border-radius: 6px; }
 .rr-qr-bg { fill: light-dark(var(--bg), var(--fg)); }
 .rr-qr-fg { fill: light-dark(var(--fg), var(--bg)); }
-.rr-code-side { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-.rr-step { margin: 0; line-height: 1.4; }
-.rr-step.dim { color: var(--fg-dim); font-size: 11.5px; }
-.rr-code { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; font-family: var(--mono, monospace); font-size: 22px; font-weight: 700; letter-spacing: .06em; font-variant-numeric: tabular-nums; user-select: all; }
 .rr-confirm { display: flex; flex-direction: column; gap: 8px; }
+.rr-steps { margin: 0; padding-left: 18px; line-height: 1.5; }
 .rr-who { margin: 0; line-height: 1.4; }
 .rr-who-n { overflow-wrap: anywhere; }
-.rr-scopes .rr-step { color: var(--fg-dim); font-size: 11.5px; }
+.rr-uses { margin: 2px 0 0; padding-left: 18px; color: var(--fg-dim); font-size: 11.5px; }
 .rr-sas { display: flex; flex-direction: column; gap: 4px; font-weight: 600; }
 .rr-sas-in { width: 11ch; height: 40px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-2); color: var(--fg);
   font-family: var(--mono, monospace); font-size: 22px; letter-spacing: .25em; font-variant-numeric: tabular-nums; }
@@ -94,16 +134,14 @@
 .rr-outcome.bad { color: var(--err); }
 .rr-outcome.off { color: var(--fg-dim); }
 
-/* Phone and tablet: 44 px for the field and the buttons (the Regency's rule covers .rg-sys-btn), the QR centred. */
+/* Phone and tablet: 44 px targets (the Regency's rule covers .rg-sys-btn), the field taller, the QR centred. */
+.rg:is([data-tier="mobile"], [data-tier="tablet"]) :is(.rr-ib, .rr-link) { min-width: 44px; min-height: 44px; }
 .rg:is([data-tier="mobile"], [data-tier="tablet"]) .rr-sas-in { height: 48px; width: 100%; max-width: 14ch; }
-.rg:is([data-tier="mobile"], [data-tier="tablet"]) .rr-relay .rg-cr-opt { min-height: 44px; }
-.rg:is([data-tier="mobile"], [data-tier="tablet"]) .rr-relay .rg-cr-in { height: 44px; }
-.rg:is([data-tier="mobile"], [data-tier="tablet"]) .rr-relay .rg-cr-in input { font-size: 15px; }
-.rg[data-tier="mobile"] .rr-code-box { flex-direction: column; align-items: center; }
+.rg:is([data-tier="mobile"], [data-tier="tablet"]) .rr-field input { height: 44px; font-size: 15px; }
+.rg[data-tier="mobile"] .rr-way[data-way="qr"] { flex-wrap: wrap; }
+.rg[data-tier="mobile"] .rr-way[data-way="qr"] .rr-way-v { flex-basis: 100%; justify-content: center; }
 .rg[data-tier="mobile"] .rr-qr { width: min(240px, 70vw); height: min(240px, 70vw); }
-.rg[data-tier="mobile"] .rr-code { justify-content: center; }
-.rg[data-tier="mobile"] .rr-pair { margin: 8px 0; border-radius: 0; border-left: 0; border-right: 0; }
-/* The wide tier: the card keeps a reading width instead of stretching. */
-.rg[data-tier="wide"] .rr-pair { max-width: 760px; }
-.rg[data-tier="wide"] .rr-qr { width: 240px; height: 240px; }
+.rg[data-tier="mobile"] .rr-way-n { width: auto; }
+/* The wide tier: a reading width instead of stretching. */
+.rg[data-tier="wide"] .rr-dev { max-width: 760px; }
 .rr-screen { height: 100%; overflow: auto; }
