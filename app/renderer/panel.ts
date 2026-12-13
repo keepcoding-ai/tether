@@ -7,7 +7,8 @@ import { Terminal } from '@xterm/xterm'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import type { LinkTarget } from '../shared/links.ts'
 import { FOLLOW_LINK_TIP, terminalLinkProvider } from './terminal-links.ts'
-import { isModifierDown, isPeekModifier, openLink } from './link-open.ts'
+import { IS_MAC, isModifierDown, isPeekModifier, openLink } from './link-open.ts'
+import { linkGesture } from './link-gesture-rules.ts'
 import { showLinkMenu } from './link-menu.ts'
 import { paneOfLink } from './link-menu-rules.ts'
 import { linkTargetOfUrl } from '../shared/links.ts'
@@ -525,8 +526,9 @@ export class TerminalPanel implements IContentRenderer {
     this.element.append(details, body)
     this.setDetails(false)
 
-    // Right-click on a link opens the link's menu (link-menu.ts); Alt+click on a link to a pane peeks at it (xterm would take
-    // the Alt+click to move the cursor, so it never sees that press). Anywhere else both are left to the terminal as before.
+    // Right-click on a link opens the link's menu (link-menu.ts); Ctrl+Alt+click peeks and Ctrl+Shift+click views it (the table
+    // of link-gesture-rules.ts, the hints of the menu), and Alt+click alone still peeks at a link to a pane (xterm would take the
+    // Alt+click to move the cursor, so it never sees that press). Anywhere else all are left to the terminal as before.
     this.termHost.addEventListener('contextmenu', ev => {
       const target = this.hoveredLink
       if (!target || !this.slotId) return
@@ -534,9 +536,12 @@ export class TerminalPanel implements IContentRenderer {
     })
     this.termHost.addEventListener('mousedown', ev => {
       const target = this.hoveredLink
-      if (ev.button !== 0 || !target || !this.slotId || !isPeekModifier(ev) || !paneOfLink(target)) return
+      if (ev.button !== 0 || !target || !this.slotId) return
+      const act = linkGesture(ev, { mac: IS_MAC })
+      const how = act === 'peek' || act === 'view' ? act : isPeekModifier(ev) && paneOfLink(target) ? 'peek' : undefined
+      if (!how) return
       ev.preventDefault(); ev.stopPropagation()
-      openLink(target, { slotId: this.slotId, peek: true })
+      openLink(target, { slotId: this.slotId, how })
     }, true)
   }
 
