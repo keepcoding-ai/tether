@@ -94,7 +94,7 @@ describe('PendingCommands: the box of a Claude pane', () => {
     assert.equal(dirty.has(PANE), true)
     assert.equal(delivered.length, 1)
     assert.equal(delivered[0]!.owner, OWNER)
-    assert.equal(delivered[0]!.body, 'comando /compact não rodou: not-echoed')
+    assert.match(delivered[0]!.body, /^comando \/compact não rodou: not-echoed \(a caixa da guia não mostrou o comando/)
     await new Promise((r) => setTimeout(r, 20))
     assert.equal(delivered.filter((d) => /terminou/.test(d.body)).length, 0)
   })
@@ -104,7 +104,7 @@ describe('PendingCommands: the box of a Claude pane', () => {
     pending.add(PANE, OWNER, 'compact', undefined, false)
     await pending.flush()
     assert.equal(dirty.has(PANE), false)
-    assert.match(delivered[0]!.body, /comando \/compact não rodou: unreadable/)
+    assert.match(delivered[0]!.body, /comando \/compact não rodou: unreadable \(.*nada foi digitado\. Aumente a guia/)
   })
 
   test('proven: unchanged, nothing to tell without return', async () => {
