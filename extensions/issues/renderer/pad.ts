@@ -18,10 +18,14 @@ import type { ContextMenuEntry, PadCrumb, PadHost, PadView } from '../../../app/
 import { icon } from '../../../app/renderer/icons.ts'
 import { VirtualRows, type ResourcePadStats } from '../../../app/renderer/resource-pad.ts'
 import type { RowLayout } from '../../../app/renderer/resource-pad-rules.ts'
-import type { Summary } from '../schema.ts'
+import type { PauseKind, Summary } from '../schema.ts'
 import { newerSummary } from './doc-rules.ts'
-import type { IssueListPage, IssuesClient, ListArgs } from './client.ts'
-import { bindRow, createRow, heightOf, type GroupItem, type IssueItem, type MoreItem, type PadItem, type RowEnv } from './pad-rows.ts'
+import type { IssueListPage, IssuesClient, ListArgs, PauseAsk } from './client.ts'
+import { bindRow, createRow, heightOf, type BoxItem, type BoxView, type GroupItem, type IssueItem, type MoreItem, type PadItem, type RowEnv } from './pad-rows.ts'
+import {
+  applies, BATCH_ACTS, BATCH_LABEL, chosenWords, doneWords, groupToggle, groupAllChosen, ownerFollows, rangeIds, reachOf, reachTitle, reachWords, suggests, undoPlan,
+  type BatchAct, type UndoStep,
+} from './pad-batch-rules.ts'
 import {
   askWords, BYS, chipName, contextOf, cutOldest, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, ORDERS, outcomeOf, parseTerms,
   passes, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, type By, type Filter, type Names, type Order, type Suggestion, type Term,
@@ -50,6 +54,10 @@ export interface PadDeps {
   menu(id: string, x: number, y: number, opener: HTMLElement): void
   /** The creation gesture ("Nova issue"): the title (asked unless given), the workflow pick, the request. Answers the issue made, or undefined when the person left. */
   create(title?: string): Promise<string | undefined>
+  /** The form of "Suspender…" / "Hibernar…" (the reason, when it may come back); undefined when the person left. */
+  askPause(kind: PauseKind, title: string): Promise<PauseAsk | undefined>
+  /** A menu of the app under `opener` (the batch bar's "Levar para"). */
+  menuAt(x: number, y: number, rows: ContextMenuEntry[], opener: HTMLElement): void
   /** The issue inside `host`; `onTitle` is told when its title is read or changes. */
   detail(id: string, host: HTMLElement, onTitle: (title: string) => void): PadDetail
   say(text: string): void
@@ -66,6 +74,22 @@ type Mode = 'list' | 'closed' | 'detail'
 type Side = 'issues' | 'workflows'
 interface Back { mode: Mode; scroll: number; focus: string | undefined; id: string | undefined }
 interface Saved { by: By; order: Order; folds: Record<string, boolean>; side: Side }
+/** The box under a row of "Esperam você": reading, ready, writing, or done (the note stays until the list is left). */
+interface Resolve {
+  kind: 'q' | 'd'
+  phase: 'loading' | 'ready' | 'busy' | 'done'
+  item: string | undefined
+  /** The suggestion of a question, or the text of the delivery. */
+  suggestion: string | undefined
+  text: string
+  draft: string
+  ver: number
+  note: string
+  undoItem: string | undefined
+}
+/** The note that follows a batch: what it did, and the plan that reverses exactly that. */
+interface BatchNote { text: string; plan: UndoStep[]; busy: boolean }
+const BOX_GROUP = 'moment.you'
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
@@ -90,6 +114,9 @@ class ListView {
   private readonly index = new Map<string, number>()
   /** The keys that show an issue, by issue id (a tag puts one issue in several groups). */
   readonly keysOf = new Map<string, string[]>()
+  /** The issue ids of each group, in order (what "escolher grupo" takes), and the group of each issue row. */
+  readonly groupIds = new Map<string, string[]>()
+  readonly groupOf = new Map<string, string>()
 
   constructor(env: RowEnv, stats: ResourcePadStats) {
     this.scroller.tabIndex = -1
@@ -109,9 +136,18 @@ class ListView {
     this.tops = topsOf(items.map(heightOf))
     this.index.clear()
     this.keysOf.clear()
+    this.groupIds.clear()
+    this.groupOf.clear()
+    let gkey = ''
     items.forEach((it, i) => {
       this.index.set(it.key, i)
-      if (it.kind === 'issue') { const l = this.keysOf.get(it.id); if (l) l.push(it.key); else this.keysOf.set(it.id, [it.key]) }
+      if (it.kind === 'group') { gkey = it.gkey; this.groupIds.set(gkey, []) }
+      if (it.kind === 'issue') {
+        const l = this.keysOf.get(it.id)
+        if (l) l.push(it.key); else this.keysOf.set(it.id, [it.key])
+        this.groupOf.set(it.key, gkey)
+        this.groupIds.get(gkey)?.push(it.id)
+      }
     })
     this.rows.markAllDirty()
   }
@@ -202,6 +238,25 @@ export class IssuesPad implements PadView {
   private readonly detailBox = el('div', 'ip-detail')
   private readonly wfBox = el('div', 'ip-wf')
 
+  // ---- the multi-select and the box (nothing here is made until the person chooses a row or opens a box)
+  private readonly sel = new Set<string>()
+  private anchor: string | undefined
+  private note: BatchNote | undefined
+  private batching = false
+  private barDirty = false
+  private readonly bar = el('div', 'ip-bar')
+  private readonly barHead = el('span', 'ip-bh')
+  private readonly barN = el('b', 'ip-bn')
+  private readonly barOut = el('span', 'ip-bo')
+  private readonly barActs = el('span', 'ip-ba')
+  private readonly barNote = el('span', 'ip-bnote')
+  private readonly resolving = new Map<string, Resolve>()
+  /** The issues whose row keeps its room in "Esperam você" after the act, until the list is left. */
+  private readonly kept = new Set<string>()
+  private focusBox: string | undefined
+  private resolveVer = 0
+  private lastDone: string | undefined
+
   private frame = 0
   private listDirty = true
   private closedDirty = false
@@ -228,6 +283,9 @@ export class IssuesPad implements PadView {
       terms: () => this.terms,
       loose: () => this.by !== 'moment',
       chip: (slot, name, bare) => deps.agents.chip(slot, name, bare),
+      picked: (id) => this.sel.has(id),
+      groupPicked: (gkey) => this.sel.size > 0 && groupAllChosen((this.mode === 'closed' ? this.clist : this.list).groupIds.get(gkey) ?? [], this.sel),
+      box: (id) => this.boxView(id),
     }
     this.list = new ListView(this.env, this.stats)
     this.clist = new ListView(this.env, this.stats)
@@ -275,6 +333,19 @@ export class IssuesPad implements PadView {
     this.foot.append(icon('check'), el('span', '', 'Fechadas'), this.footCount, el('span', 'ip-sp'), icon('caret-right'))
     this.foot.hidden = true
     this.listBox.append(this.byBar, this.flt, this.list.scroller, this.nil, this.foot)
+    // The batch bar: takes the footer's place while some row is chosen, then holds the note that undoes the batch.
+    const release = btn('ip-lnk', 'unsel', 'Soltar', 'Soltar a escolha (Esc)')
+    this.barHead.append(this.barN, this.barOut, release)
+    for (const act of BATCH_ACTS) {
+      const b = btn('ip-bb', `ba-${act}`)
+      b.append(el('span', 'ip-bl', BATCH_LABEL[act]), el('i', 'ip-bk'))
+      this.barActs.append(b)
+    }
+    const undo = btn('ip-lnk', 'bundo', 'Desfazer', 'Desfazer este lote (Ctrl+Z)')
+    this.barNote.append(el('span', 'ip-bt'), undo, btn('ip-lnk', 'bnote-x', 'Fechar'))
+    this.bar.hidden = true
+    this.bar.append(this.barHead, this.barActs, this.barNote)
+    this.listBox.append(this.bar)
     // The closed view.
     this.cinput.type = 'text'
     this.cinput.setAttribute('role', 'searchbox')
@@ -298,6 +369,7 @@ export class IssuesPad implements PadView {
 
     root.addEventListener('click', this.onClick)
     root.addEventListener('keydown', this.onKey)
+    root.addEventListener('input', this.onBoxInput)
     this.input.addEventListener('input', this.onInput)
     this.cinput.addEventListener('input', this.onClosedInput)
     this.list.scroller.addEventListener('scroll', this.onScroll, { passive: true })
@@ -377,6 +449,7 @@ export class IssuesPad implements PadView {
   /** An event of the daemon: the summary of an issue (undefined: it is gone). */
   private seen(id: string, s: Summary | undefined): void {
     if (this.disposed) return
+    if (this.sel.has(id)) { this.barDirty = true; this.schedule() }
     const heldClosed = this.closed.has(id) || this.found.has(id)
     this.touchClosed(id, s)
     if (this.loading) { this.pending.set(id, s); return }
@@ -450,7 +523,9 @@ export class IssuesPad implements PadView {
     const now = this.deps.now()
     const filt = this.filtering
     this.terms = parseTerms(this.q)
+    // An issue the person is answering, or just answered, keeps its place in "Esperam você" until the list is left.
     const open = [...this.open.values()].filter((s) => !filt || passes(s, this.terms, this.filters, this.names))
+      .map((s) => (s.withYou === 0 && this.pinned(s.id) ? { ...s, withYou: 1 } : s))
     const items: PadItem[] = []
     for (const g of groupsOf(this.by, open, now, this.names)) {
       if (g.items.length === 0) continue
@@ -458,7 +533,7 @@ export class IssuesPad implements PadView {
       const gkey = `${this.by}.${g.key}`
       const isOpened = isOpen(this.foldsNow, gkey, this.by === 'moment' && SHUT.has(g.key), filt)
       const you = this.by === 'moment' && g.key === 'you'
-      const cut = you && !filt ? cutOldest(g.items, TOP, this.more) : { shown: g.items, extra: 0, cut: false }
+      const cut = you && !filt ? cutOldest(g.items, TOP, this.more || this.kept.size > 0 || this.resolving.size > 0) : { shown: g.items, extra: 0, cut: false }
       let q = 0, d = 0, blocked = 0
       for (const s of g.items) { q += s.questions; d += s.delivered; if (s.counts.blocked > 0 && s.counts.doing === 0 && !s.pause) blocked++ }
       const note = you ? askWords({ q, d }) || 'tudo resolvido' : this.by === 'moment' && g.key === 'stale' ? 'sem mudança há 5 dias ou mais' : ''
@@ -468,7 +543,11 @@ export class IssuesPad implements PadView {
       }
       items.push(head)
       if (!isOpened) continue
-      for (const s of cut.shown) items.push({ kind: 'issue', key: `${gkey}|${s.id}`, id: s.id, you, closed: false } satisfies IssueItem)
+      for (const s of cut.shown) {
+        items.push({ kind: 'issue', key: `${gkey}|${s.id}`, id: s.id, you, closed: false } satisfies IssueItem)
+        const rz = you ? this.resolving.get(s.id) : undefined
+        if (rz) items.push({ kind: 'box', key: this.boxKey(s.id), id: s.id, done: rz.phase === 'done' } satisfies BoxItem)
+      }
       if (cut.cut) items.push({ kind: 'more', key: `${gkey}|more`, gkey: `${gkey}|more`, open: this.more, extra: cut.extra, keep: TOP } satisfies MoreItem)
     }
     // The closed ones a search reached: a group of their own at the end.
@@ -519,6 +598,7 @@ export class IssuesPad implements PadView {
         this.listDirty = false
         const held = this.list.scroller.contains(document.activeElement) && document.activeElement !== this.list.scroller
         this.rebuildList()
+        if (this.sel.size > 0) this.barDirty = true
         this.dirtyKeys.clear()
         this.rendering = false
         this.list.rows.render()
@@ -533,7 +613,7 @@ export class IssuesPad implements PadView {
       }
     }
     if (this.mode === 'closed' && (this.closedDirty || this.dirtyKeys.size > 0 || this.rendering)) {
-      if (this.closedDirty) { this.closedDirty = false; this.rebuildClosed() }
+      if (this.closedDirty) { this.closedDirty = false; this.rebuildClosed(); if (this.sel.size > 0) this.barDirty = true }
       for (const k of this.dirtyKeys) this.clist.rows.markDirty(k)
       this.dirtyKeys.clear()
       this.rendering = false
@@ -541,6 +621,8 @@ export class IssuesPad implements PadView {
       this.chromeDirty = true
     }
     if (this.chromeDirty) { this.chromeDirty = false; this.paintChrome() }
+    if (this.barDirty) { this.barDirty = false; this.paintBar() }
+    if (this.focusBox) this.takeFocusBox()
   }
   private rendering = false
 
@@ -581,7 +663,7 @@ export class IssuesPad implements PadView {
     if (none) this.paintNil(filt)
     // The footer: the closed ones, one line (only a count here: the list of them is not read until it is asked).
     const closedN = this.closedTotal
-    const showFoot = closedN > 0 && this.loaded
+    const showFoot = closedN > 0 && this.loaded && this.bar.hidden
     if (this.foot.hidden === showFoot) this.foot.hidden = !showFoot
     if (showFoot && this.footCount.textContent !== String(closedN)) this.footCount.textContent = String(closedN)
   }
@@ -670,7 +752,21 @@ export class IssuesPad implements PadView {
     const row = t.closest<HTMLElement>('[data-key]')
     const id = row?.dataset.id
     switch (t.dataset.a) {
-      case 'row': if (id) this.openIssue(id); break
+      case 'row':
+        if (!id) break
+        if (e.ctrlKey || e.metaKey) this.pickToggle(id)
+        else if (e.shiftKey) this.pickRange(id)
+        else this.openIssue(id)
+        break
+      case 'selgrp': this.pickGroup(row?.dataset.g ?? ''); break
+      case 'unsel': this.unpickAll(); break
+      case 'resolve': if (id) this.openResolve(id); break
+      case 'bxok': { const bid = row?.dataset.id; if (bid) void this.submitBox(bid, 'ok'); break }
+      case 'bxback': { const bid = row?.dataset.id; if (bid) void this.submitBox(bid, 'back'); break }
+      case 'bxundo': { const bid = row?.dataset.id; if (bid) void this.undoBox(bid); break }
+      case 'bxx': { const bid = row?.dataset.id; if (bid) this.closeBox(bid); break }
+      case 'bundo': void this.undoBatch(); break
+      case 'bnote-x': this.note = undefined; this.barDirty = true; this.schedule(); break
       case 'tab': if (id) this.deps.openTab(id); break
       case 'menu': if (id) { const r = t.getBoundingClientRect(); this.deps.menu(id, r.left, r.bottom, t) } break
       case 'reopen': if (id) void this.reopen(id); break
@@ -687,6 +783,8 @@ export class IssuesPad implements PadView {
       case 'strip': this.goToYou(); break
       case 'closed': this.openClosed(); break
       case 'new': { const title = t.dataset.v; void this.newIssue(title); break }
+      default:
+        if (t.dataset.a?.startsWith('ba-')) void this.runBatch(t.dataset.a.slice(3) as BatchAct, t)
     }
   }
 
@@ -813,11 +911,353 @@ export class IssuesPad implements PadView {
   /** "Nova issue" for the pad's bar. */
   create(): void { void this.newIssue() }
 
+  // ---- the multi-select and the batch bar ----------------------------------------------------
+
+  private get view(): ListView { return this.mode === 'closed' ? this.clist : this.list }
+
+  /** A change of the choice draws again only the rows it reaches (their issue rows and group heads) and the bar. */
+  private pickChanged(ids: Iterable<string>): void {
+    const view = this.view
+    for (const id of ids) {
+      for (const k of view.keysOf.get(id) ?? []) {
+        this.dirtyKeys.add(k)
+        const g = view.groupOf.get(k)
+        if (g) this.dirtyKeys.add(g)
+      }
+    }
+    this.barDirty = true
+    this.schedule()
+  }
+
+  private pickToggle(id: string): void {
+    if (this.mode === 'detail') return
+    this.note = undefined
+    if (this.sel.has(id)) this.sel.delete(id); else this.sel.add(id)
+    this.anchor = id
+    this.pickChanged([id])
+  }
+
+  private pickRange(id: string): void {
+    if (this.mode === 'detail') return
+    this.note = undefined
+    const order = [...new Set(this.view.items.flatMap((it) => (it.kind === 'issue' ? [it.id] : [])))]
+    const added: string[] = []
+    for (const x of rangeIds(order, this.anchor, id)) if (!this.sel.has(x)) { this.sel.add(x); added.push(x) }
+    this.anchor ??= id
+    this.pickChanged(added)
+  }
+
+  private pickGroup(gkey: string): void {
+    const ids = this.view.groupIds.get(gkey) ?? []
+    const { add, drop } = groupToggle(ids, this.sel)
+    this.note = undefined
+    for (const id of add) this.sel.add(id)
+    for (const id of drop) this.sel.delete(id)
+    this.anchor = ids[ids.length - 1]
+    this.pickChanged([...add, ...drop])
+  }
+
+  private unpickAll(): void {
+    if (this.sel.size === 0) return
+    const ids = [...this.sel]
+    this.sel.clear()
+    this.anchor = undefined
+    this.pickChanged(ids)
+  }
+
+  private chosen(): Summary[] {
+    const out: Summary[] = []
+    for (const id of this.sel) { const s = this.env.summary(id); if (s) out.push(s) }
+    return out
+  }
+
+  /** The bar: how many are chosen (and how many are out of view), what each act reaches; or the note that follows a batch. */
+  private paintBar(): void {
+    for (const id of [...this.sel]) if (!this.env.summary(id)) this.sel.delete(id)
+    const n = this.sel.size
+    const picking = n > 0
+    const noting = !picking && this.note !== undefined
+    const show = picking || noting
+    if (this.bar.hidden === show) { this.bar.hidden = !show; this.chromeDirty = true; this.schedule() }
+    this.element.classList.toggle('picking', picking)
+    this.barHead.hidden = !picking
+    this.barActs.hidden = !picking
+    this.barNote.hidden = !noting
+    if (picking) {
+      const view = this.view
+      let out = 0
+      for (const id of this.sel) if (!view.keysOf.has(id)) out++
+      const w = chosenWords(n, out)
+      if (this.barN.textContent !== w.head) this.barN.textContent = w.head
+      if (this.barOut.textContent !== w.out) { this.barOut.textContent = w.out; this.barOut.hidden = w.out === '' }
+      const chosen = this.chosen()
+      const buttons = Array.from(this.barActs.children) as HTMLButtonElement[]
+      BATCH_ACTS.forEach((act, i) => {
+        const b = buttons[i]!
+        const r = reachOf(act, chosen)
+        const [, count] = Array.from(b.children) as HTMLElement[]
+        const words = reachWords(r)
+        if (count!.textContent !== words) count!.textContent = words
+        const title = reachTitle(act, r)
+        if (b.title !== title) { b.title = title; b.setAttribute('aria-label', `${BATCH_LABEL[act]}. ${title}`) }
+        b.disabled = r.c === 0
+      })
+    } else if (noting) {
+      const [text, undo] = Array.from(this.barNote.children) as HTMLElement[]
+      if (text!.textContent !== this.note!.text) text!.textContent = this.note!.text
+      ;(undo as HTMLButtonElement).disabled = this.note!.busy
+    }
+  }
+
+  private apply(act: BatchAct, id: string, ask?: PauseAsk, desk?: string): Promise<unknown> {
+    const c = this.deps.client
+    switch (act) {
+      case 'resume': return c.resume(id)
+      case 'suspend': return c.suspend(id, ask ?? {})
+      case 'hibernate': return c.hibernate(id, ask ?? {})
+      case 'close': return c.close(id)
+      case 'reopen': return c.reopen(id)
+      case 'desk': return c.setDesk(id, desk ?? '')
+    }
+  }
+
+  /** The desk menu of "Levar para": the pick, or undefined when the menu closes without one. */
+  private askDesk(opener: HTMLElement): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      const rows: ContextMenuEntry[] = this.deps.desks.list().map((d) => ({ id: `issues.batch-desk-${d.id}`, icon: 'squares-four', label: d.name, run: () => { resolve(d.id) } }))
+      rows.push('sep', { id: 'issues.batch-desk-none', icon: 'x', label: 'Sem mesa', run: () => { resolve('') } })
+      const r = opener.getBoundingClientRect()
+      this.deps.menuAt(r.left, r.top, rows, opener)
+    })
+  }
+
+  /** One act over the chosen it reaches; the others stay as they are. A refusal of one never stops the rest. */
+  private async runBatch(act: BatchAct, opener: HTMLElement): Promise<void> {
+    if (this.batching || !(BATCH_ACTS as readonly string[]).includes(act)) return
+    const chosen = this.chosen()
+    let target: string | undefined
+    if (act === 'desk') {
+      target = await this.askDesk(opener)
+      if (target === undefined || this.disposed) return
+    }
+    const hit = chosen.filter((s) => applies(act, s, target))
+    if (hit.length === 0) { this.deps.say(`${BATCH_LABEL[act]}: nenhuma das ${chosen.length} escolhidas se aplica.`); return }
+    let ask: PauseAsk | undefined
+    if (act === 'suspend' || act === 'hibernate') {
+      ask = await this.deps.askPause(act === 'suspend' ? 'suspended' : 'hibernated', hit.length === 1 ? hit[0]!.title : `${hit.length} issues`)
+      if (ask === undefined || this.disposed) return
+    }
+    this.batching = true
+    const results = await Promise.allSettled(hit.map((s) => this.apply(act, s.id, ask, target)))
+    this.batching = false
+    if (this.disposed) return
+    const done = hit.filter((_, i) => results[i]!.status === 'fulfilled')
+    const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+    if (failed.length > 0) {
+      const why = failed[0]!.reason
+      this.deps.say(`${BATCH_LABEL[act]}: ${failed.length} de ${hit.length} não foram. ${why instanceof Error ? why.message : String(why)}`)
+    }
+    if (done.length === 0) return
+    const plan = undoPlan(act, done, target)
+    const ids = [...this.sel]
+    this.sel.clear()
+    this.anchor = undefined
+    this.note = { text: doneWords(act, done.length), plan, busy: false }
+    this.pickChanged(ids)
+  }
+
+  /** Reverses exactly the last batch: each issue goes back to what it was before it. */
+  private async undoBatch(): Promise<void> {
+    const note = this.note
+    if (!note || note.busy || this.batching) return
+    note.busy = true
+    this.barDirty = true
+    this.schedule()
+    const results = await Promise.allSettled(note.plan.map((st) => this.apply(st.act, st.id, st.act === 'suspend' || st.act === 'hibernate' ? st.ask : undefined, st.act === 'desk' ? st.desk : undefined)))
+    if (this.disposed) return
+    const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+    if (failed.length > 0) {
+      const why = failed[0]!.reason
+      this.deps.say(`Desfazer: ${failed.length} de ${note.plan.length} não voltaram. ${why instanceof Error ? why.message : String(why)}`)
+    } else this.deps.say(`Desfeito: ${note.plan.length === 1 ? '1 issue voltou' : `${note.plan.length} issues voltaram`} ao que era.`)
+    if (this.note === note) this.note = undefined
+    this.barDirty = true
+    this.schedule()
+  }
+
+  /** What the person chose and what follows is let go once the list is left. */
+  private dropWork(): void {
+    this.sel.clear()
+    this.anchor = undefined
+    this.note = undefined
+    this.resolving.clear()
+    this.kept.clear()
+    this.focusBox = undefined
+    this.lastDone = undefined
+    this.barDirty = true
+    this.schedule()
+  }
+
+  // ---- the answer inside the list ------------------------------------------------------------
+
+  private boxKey(id: string): string { return `${BOX_GROUP}|${id}|box` }
+  private pinned(id: string): boolean { return this.resolving.has(id) || this.kept.has(id) }
+
+  private boxView(id: string): BoxView | undefined {
+    const r = this.resolving.get(id)
+    if (!r) return undefined
+    const owner = this.env.summary(id)?.ownerName
+    const typed = r.draft.trim() !== ''
+    const base = { typed, draft: r.draft, ver: r.ver, undo: false, busy: false, note: r.note }
+    if (r.phase === 'done') return { ...base, mode: 'done', lead: '', text: r.note, placeholder: '', ok: '', typed: false, draft: '', undo: r.undoItem !== undefined, note: '' }
+    const busy = r.phase !== 'ready'
+    if (r.kind === 'q') {
+      const sug = r.suggestion
+      return {
+        ...base, mode: 'q', busy, lead: r.phase === 'loading' ? '' : sug ? suggests(owner) : 'Pergunta:', text: r.phase === 'loading' ? 'Lendo a issue…' : sug ?? r.text,
+        placeholder: 'Sua resposta', ok: typed || !sug ? 'Responder' : 'Seguir a sugestão',
+      }
+    }
+    return {
+      ...base, mode: 'd', busy, lead: r.phase === 'loading' ? '' : 'Entrega:', text: r.phase === 'loading' ? 'Lendo a issue…' : r.text,
+      placeholder: 'Se for devolver, diga o que falta', ok: 'Aprovar',
+    }
+  }
+
+  private touchBox(id: string): void { this.dirtyKeys.add(this.boxKey(id)); this.schedule() }
+
+  /** Opens the box under a row of "Esperam você": the issue's own acts (resolve, approve, return) are the ones the box runs. */
+  private openResolve(id: string): void {
+    const s = this.env.summary(id)
+    if (!s || this.mode !== 'list' || this.by !== 'moment' || !(this.list.keysOf.get(id) ?? []).some((k) => k.startsWith(`${BOX_GROUP}|`))) return
+    if (s.questions === 0 && s.delivered === 0) return
+    if (this.resolving.has(id)) { this.focusBox = id; this.schedule(); return }
+    const kind = s.questions > 0 ? 'q' : 'd'
+    this.resolving.set(id, { kind, phase: 'loading', item: undefined, suggestion: undefined, text: '', draft: '', ver: ++this.resolveVer, note: '', undoItem: undefined })
+    this.focusBox = id
+    this.listDirty = true
+    this.schedule()
+    void (async () => {
+      try {
+        const doc = await this.deps.client.readOnce(id)
+        const r = this.resolving.get(id)
+        if (!r || r.phase !== 'loading' || this.disposed) return
+        if (kind === 'q') { const q = doc.questions.find((x) => x.state === 'open'); if (q) { r.item = q.id; r.text = q.text; r.suggestion = q.suggestion } }
+        else { const d = doc.deliverables.find((x) => x.state === 'delivered'); if (d) { r.item = d.id; r.text = d.text } }
+        if (r.item === undefined) { this.deps.say('Nada espera você nesta issue agora.'); this.resolving.delete(id); this.focusBox = undefined; this.listDirty = true; this.schedule(); return }
+        r.phase = 'ready'
+        this.touchBox(id)
+      } catch (e) {
+        if (this.resolving.delete(id)) { this.focusBox = undefined; this.listDirty = true; this.schedule() }
+        this.deps.say(e instanceof Error ? e.message : String(e))
+      }
+    })()
+  }
+
+  private closeBox(id: string, refocus = false): void {
+    this.resolving.delete(id)
+    this.kept.delete(id)
+    if (this.lastDone === id) this.lastDone = undefined
+    this.focusBox = undefined
+    this.listDirty = true
+    this.schedule()
+    if (refocus) this.list.scroller.focus({ preventScroll: true })
+  }
+
+  /** The box's act: a question is answered (the text, else the suggestion); a delivery is approved, or returned with what is missing. */
+  private async submitBox(id: string, how: 'ok' | 'back'): Promise<void> {
+    const r = this.resolving.get(id)
+    if (!r || r.phase !== 'ready' || r.item === undefined) return
+    const owner = this.env.summary(id)?.ownerName
+    const draft = r.draft.trim()
+    if (r.kind === 'd' && how === 'back' && draft === '') {
+      r.note = 'Escreva o que falta ou está errado: sem isso quem entregou não sabe o que refazer.'
+      this.focusBox = id
+      this.touchBox(id)
+      return
+    }
+    r.phase = 'busy'
+    r.note = ''
+    this.touchBox(id)
+    const c = this.deps.client
+    try {
+      let said: string
+      if (r.kind === 'q') { await c.resolve(id, r.item, draft || r.suggestion || undefined); r.undoItem = r.item; said = 'Respondida.' }
+      else if (how === 'ok') { await c.approve(id, [r.item]); said = 'Aprovada.' }
+      else { await c.returnDeliverable(id, r.item, draft); said = 'Devolvida.' }
+      if (this.resolving.get(id) !== r || this.disposed) return
+      r.phase = 'done'
+      r.note = `${said} ${ownerFollows(owner)}`
+      r.draft = ''
+      this.kept.add(id)
+      if (r.undoItem !== undefined) this.lastDone = id
+      this.listDirty = true
+      this.schedule()
+      if (this.visible) this.list.scroller.focus({ preventScroll: true })
+    } catch (e) {
+      if (this.resolving.get(id) !== r || this.disposed) return
+      r.phase = 'ready'
+      r.note = e instanceof Error ? e.message : String(e)
+      this.focusBox = id
+      this.touchBox(id)
+    }
+  }
+
+  /** "Desfazer" of an answered question: it is open again, and the row is as it was. */
+  private async undoBox(id: string): Promise<void> {
+    const r = this.resolving.get(id)
+    if (!r || r.phase !== 'done' || r.undoItem === undefined) return
+    try {
+      await this.deps.client.reopenQuestion(id, r.undoItem)
+      if (this.resolving.get(id) !== r) return
+      this.resolving.delete(id)
+      this.kept.delete(id)
+      if (this.lastDone === id) this.lastDone = undefined
+      this.listDirty = true
+      this.schedule()
+    } catch (e) { this.deps.say(e instanceof Error ? e.message : String(e)) }
+  }
+
+  private readonly onBoxInput = (e: Event): void => {
+    const t = e.target as HTMLInputElement
+    if (!t.classList.contains('ip-bx-in')) return
+    const id = t.closest<HTMLElement>('[data-key]')?.dataset.id
+    const r = id ? this.resolving.get(id) : undefined
+    if (!id || !r) return
+    const before = r.draft.trim() !== ''
+    r.draft = t.value
+    if ((r.draft.trim() !== '') !== before) this.touchBox(id)
+  }
+
+  /** Once the box is in the list, the keyboard goes into its field (scrolled to first if the window does not hold it). */
+  private takeFocusBox(): void {
+    const id = this.focusBox
+    if (!id || this.mode !== 'list') return
+    const key = this.boxKey(id)
+    const i = this.list.indexOf(key)
+    if (i === undefined) return
+    const row = this.list.rows.rowOf(key)
+    if (!row) { this.keepInView(this.list, i); this.list.rows.render() }
+    const input = this.list.rows.rowOf(key)?.querySelector<HTMLInputElement>('.ip-bx-in')
+    if (input && !input.hidden && !input.disabled) { input.focus({ preventScroll: true }); this.focusBox = undefined }
+  }
+
   // ---- keyboard -----------------------------------------------------------------------------
 
   private readonly onKey = (e: KeyboardEvent): void => {
     const t = e.target as HTMLElement
     const typing = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t.isContentEditable
+    if (t.classList.contains('ip-bx-in')) {
+      const bid = t.closest<HTMLElement>('[data-key]')?.dataset.id
+      if (bid && e.key === 'Enter') { e.preventDefault(); void this.submitBox(bid, 'ok') }
+      else if (bid && e.key === 'Escape') { e.preventDefault(); this.closeBox(bid, true) }
+      return
+    }
+    if (e.key === 'Escape' && !e.defaultPrevented && !typing && this.sel.size > 0) { e.preventDefault(); this.unpickAll(); return }
+    if ((e.key === 'z' || e.key === 'Z') && e.ctrlKey && !e.shiftKey && !e.altKey && !typing) {
+      if (this.note || this.lastDone) { e.preventDefault(); if (this.note) void this.undoBatch(); else if (this.lastDone) void this.undoBox(this.lastDone) }
+      return
+    }
     if (e.key === 'Escape' && !e.defaultPrevented) {
       if (t === this.input && (this.q !== '' || this.filters.length > 0)) { e.preventDefault(); this.q = ''; this.input.value = ''; this.filters = []; this.filtersChanged(); return }
       if (t === this.cinput && this.cq !== '') { e.preventDefault(); this.cq = ''; this.cinput.value = ''; this.askClosed(true); return }
@@ -833,6 +1273,8 @@ export class IssuesPad implements PadView {
     const id = row?.dataset.id
     if (!id) return
     if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); this.deps.openTab(id); return }
+    if (e.key.toLowerCase() === 'r' && !e.ctrlKey && this.mode === 'list') { e.preventDefault(); this.openResolve(id); return }
+    if (e.key === ' ' && e.ctrlKey) { e.preventDefault(); this.pickToggle(id); return }
     if (e.key.toLowerCase() === 'm' && !e.ctrlKey) {
       e.preventDefault()
       const b = row!.querySelector<HTMLElement>('[data-a="menu"]')!
@@ -869,6 +1311,7 @@ export class IssuesPad implements PadView {
   // ---- inner views --------------------------------------------------------------------------
 
   private push(): void {
+    this.dropWork()
     const view = this.mode === 'closed' ? this.clist : this.list
     const focus = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-key]')?.dataset.key
     this.stack.push({ mode: this.mode, scroll: this.mode === 'detail' ? 0 : view.rows.scrollTop, focus, id: this.detailId })
@@ -958,6 +1401,8 @@ export class IssuesPad implements PadView {
     this.closedBox.hidden = m !== 'closed'
     this.detailBox.hidden = m !== 'detail'
     this.wfBox.hidden = m !== 'list' || this.side !== 'workflows'
+    const home = m === 'closed' ? this.closedBox : this.listBox
+    if (this.bar.parentElement !== home) home.append(this.bar)
     if (m !== 'list') this.strip.hidden = true
     this.chromeDirty = true
   }
@@ -1045,8 +1490,9 @@ export class IssuesPad implements PadView {
   }
 
   /** What the tests read. */
-  testView(): { mode: Mode; side: Side; by: By; order: Order; q: string; filters: Filter[]; open: number; closedHeld: number; foundHeld: number; closedTotal: number; rows: string[]; items: string[]; strip: string; crumb: string | undefined; stats: ResourcePadStats } {
+  testView(): { picked: string[]; note: string | undefined; resolving: string[]; mode: Mode; side: Side; by: By; order: Order; q: string; filters: Filter[]; open: number; closedHeld: number; foundHeld: number; closedTotal: number; rows: string[]; items: string[]; strip: string; crumb: string | undefined; stats: ResourcePadStats } {
     return {
+      picked: [...this.sel], note: this.note?.text, resolving: [...this.resolving.keys()],
       closedTotal: this.closedTotal,
       mode: this.mode, side: this.side, by: this.by, order: this.order, q: this.q, filters: [...this.filters], open: this.open.size, closedHeld: this.closed.size, foundHeld: this.found.size,
       rows: this.list.rows.keys(), items: this.list.items.map((i) => i.key), strip: this.strip.hidden ? '' : this.stripText.textContent ?? '', crumb: this.crumb, stats: { ...this.stats },
@@ -1063,6 +1509,7 @@ export class IssuesPad implements PadView {
     this.resize.disconnect()
     this.element.removeEventListener('click', this.onClick)
     this.element.removeEventListener('keydown', this.onKey)
+    this.element.removeEventListener('input', this.onBoxInput)
     this.input.removeEventListener('input', this.onInput)
     this.cinput.removeEventListener('input', this.onClosedInput)
     this.list.scroller.removeEventListener('scroll', this.onScroll)

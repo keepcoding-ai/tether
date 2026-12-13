@@ -18,6 +18,7 @@ import { IssuePane, type IssueHost } from './renderer/issue-pane.ts'
 import { createIssue, issueChooser, neighbourAgent, type ChooserHost } from './renderer/chooser.ts'
 import { issueIdOf, issueParams, issuePaneId, paneTitle } from './renderer/pane-rules.ts'
 import type { ActMenuRow } from './renderer/acts.ts'
+import { askPause } from './renderer/pause-flow.ts'
 import { IssuesPad, type OwnerChip, type PadDeps, type PadDetail } from './renderer/pad.ts'
 import { identityMark, identityOf } from '../../app/renderer/agent-identity.ts'
 import { PlanAccordion } from './renderer/plan-view.ts'
@@ -396,6 +397,11 @@ export function activate(ui: TetherUi): Disposable[] {
     openTab: openIssue,
     menu: (id, x, y, opener) => { void padMenu(id, x, y, opener) },
     create: padCreate,
+    askPause: (kind, title) => askPause({
+      pick: (spec) => ui.pick.list(spec),
+      issues: async () => (await client.list({ limit: 50 })).issues.map((i) => ({ id: i.id, label: i.title, detail: `#${i.number}` })),
+    }, kind, title),
+    menuAt: (x, y, rows, opener) => { ui.menus.context(x, y, rows, opener, ISSUE_MENU) },
     detail: padDetail,
     say: (text) => { ui.toast.show({ text, ms: 5000 }) },
     now: () => Date.now(),

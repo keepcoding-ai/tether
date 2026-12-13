@@ -122,3 +122,39 @@
 .ip-detail { flex: 1; min-height: 0; }
 .ip-pad[data-mode="detail"] > .ip-top, .ip-pad[data-mode="closed"] > .ip-top { display: none; }
 .ip-wf { flex: 1; min-height: 0; }
+
+/* The button of a row that waits for the person, and the box that opens under it (fixed height: the list is a window). */
+.ip-res { flex: none; height: 20px; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--x-alert) 55%, var(--border)); border-radius: 5px; background: none; font-size: 11.5px; color: var(--fg); }
+.ip-res:hover { background: var(--bg-hover-2); }
+.ip-bx { box-sizing: border-box; height: 116px; margin: 0 8px 0 28px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-2); overflow: hidden; }
+.ip-bx[data-mode="done"] { height: 38px; flex-direction: row; align-items: center; gap: 8px; border-style: dashed; }
+.ip-bx-s { margin: 0; height: 32px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 12px; line-height: 16px; color: var(--fg-dim); }
+.ip-bx-s b { color: var(--fg); margin-right: 4px; }
+.ip-bx[data-mode="done"] .ip-bx-s { height: auto; flex: 1; min-width: 0; color: var(--fg); }
+.ip-bx-in { flex: none; height: 26px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12.5px; outline: none; }
+.ip-bx-in:focus { border-color: var(--accent); }
+.ip-bx-n { margin: 0; font-size: 11.5px; line-height: 14px; color: var(--warn-text, var(--warn)); }
+.ip-bx-b { display: flex; gap: 6px; margin-top: auto; }
+.ip-bx-b .ip-btn { height: 24px; padding: 0 10px; font-size: 12px; }
+.ip-btn.pri { background: var(--accent); border-color: var(--accent); color: var(--accent-foreground, #fff); }
+.ip-btn.pri:hover { filter: brightness(1.08); }
+.ip-btn:disabled { opacity: .55; cursor: default; }
+
+/* The multi-select: a chosen row, the group head's "escolher grupo", and the bar that takes the footer's place. */
+.ip-row.sel { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+.ip-gsel { display: none; flex: none; margin-left: auto; padding: 0 6px; border-radius: 5px; font-size: 11.5px; color: var(--accent); }
+.ip-gsel:hover { background: var(--bg-hover-2); }
+.ip-g:hover .ip-gsel, .ip-pad.picking .ip-gsel { display: inline; }
+.ip-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 10px; border-top: 1px solid var(--border); background: var(--bg-2); font-size: 12px; color: var(--fg-dim); }
+.ip-bh { display: flex; align-items: center; gap: 8px; flex: 1 1 100%; }
+.ip-bn { color: var(--fg); }
+.ip-bo { color: var(--fg-dim); }
+.ip-bh .ip-lnk { margin-left: auto; }
+.ip-ba { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 100%; }
+.ip-bb { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); font-size: 12px; }
+.ip-bb:hover:not(:disabled) { background: var(--bg-hover); }
+.ip-bb:disabled { opacity: .45; cursor: default; }
+.ip-bk { font-style: normal; font-size: 11px; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+.ip-bk:empty { display: none; }
+.ip-bnote { display: flex; align-items: center; gap: 10px; flex: 1 1 100%; }
+.ip-bt { color: var(--fg); font-weight: 600; flex: 1; }

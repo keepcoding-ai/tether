@@ -8,7 +8,7 @@ import { packageMark } from './marks.ts'
 import { askWords, asksOf, highlight, momentOf, outcomeOf, sayOf, stateOf, valueOf, waitedFor, type Term } from './pad-rules.ts'
 
 /** The rows' heights (px): a group's header, an issue's row, the row of an issue that waits for the person (two lines of text), the row "mais N". */
-export const HEIGHT = { group: 34, issue: 48, you: 64, more: 30 } as const
+export const HEIGHT = { group: 34, issue: 48, you: 64, more: 30, ask: 116, done: 38 } as const
 
 export interface GroupItem {
   kind: 'group'; key: string
@@ -25,9 +25,30 @@ export interface GroupItem {
 export interface IssueItem { kind: 'issue'; key: string; id: string; you: boolean; closed: boolean }
 /** The row "mais N" (`open`: the group shows all, and the row says "só as `keep` mais antigas"). */
 export interface MoreItem { kind: 'more'; key: string; gkey: string; open: boolean; extra: number; keep: number }
-export type PadItem = GroupItem | IssueItem | MoreItem
+/** The box under a row that waits for the person (the answer, or the check of a delivery), and, after the act, the note that keeps its room. */
+export interface BoxItem { kind: 'box'; key: string; id: string; done: boolean }
+export type PadItem = GroupItem | IssueItem | MoreItem | BoxItem
 
-export const heightOf = (it: PadItem): number => (it.kind === 'group' ? HEIGHT.group : it.kind === 'more' ? HEIGHT.more : it.you ? HEIGHT.you : HEIGHT.issue)
+export const heightOf = (it: PadItem): number =>
+  (it.kind === 'group' ? HEIGHT.group : it.kind === 'more' ? HEIGHT.more : it.kind === 'box' ? (it.done ? HEIGHT.done : HEIGHT.ask) : it.you ? HEIGHT.you : HEIGHT.issue)
+
+/** What a box says now (the pad's state of that issue's resolving; a bind reads it, and writes only what changed). */
+export interface BoxView {
+  /** `q`: a question; `d`: a delivery; `done`: the act is done and the note stays. */
+  mode: 'q' | 'd' | 'done'
+  lead: string
+  text: string
+  placeholder: string
+  ok: string
+  /** True when the field has text (the button then says "Responder"). */
+  typed: boolean
+  draft: string
+  /** Bumped when the field must take `draft` again (a box opened); typing does not bump it. */
+  ver: number
+  undo: boolean
+  busy: boolean
+  note: string
+}
 
 /** What binding needs of the pad. */
 export interface RowEnv {
@@ -38,9 +59,15 @@ export interface RowEnv {
   loose(): boolean
   /** The agent's mark and name as the list draws it; `key` says when it must be drawn again. */
   chip(slot: string | undefined, name: string | undefined, bare: boolean): { key: string; build(): HTMLElement | undefined }
+  /** The issue is chosen (multi-select). */
+  picked(id: string): boolean
+  /** Every issue of the group is chosen. */
+  groupPicked(gkey: string): boolean
+  /** The box of the issue, or undefined when it has none. */
+  box(id: string): BoxView | undefined
 }
 
-type Row = RowEl & { _sig?: string; _ask?: string; _own?: string; _terms?: string }
+type Row = RowEl & { _sig?: string; _ask?: string; _own?: string; _terms?: string; _ver?: number }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
@@ -66,8 +93,33 @@ export function createRow(kind: string): RowEl {
     const b = button('ip-g', 'fold')
     const caret = el('span', 'ip-gc')
     caret.append(icon('caret-right'))
-    b.append(caret, el('span', 'ip-gt'), el('span', 'ip-gn'), el('span', 'ip-cnt'), el('b', 'ip-st blocked'), el('span', 'ip-gs'))
+    const sel = el('span', 'ip-gsel')
+    sel.dataset.a = 'selgrp'
+    sel.setAttribute('role', 'button')
+    b.append(caret, el('span', 'ip-gt'), el('span', 'ip-gn'), el('span', 'ip-cnt'), el('b', 'ip-st blocked'), el('span', 'ip-gs'), sel)
     return b
+  }
+  if (kind === 'box') {
+    const box = el('div', 'ip-bx')
+    box.dataset.a = 'bx'
+    const line = el('p', 'ip-bx-s')
+    line.append(el('b', ''), el('span', ''))
+    const field = el('input', 'ip-bx-in')
+    field.type = 'text'
+    field.autocomplete = 'off'
+    field.spellcheck = false
+    const buttons = el('div', 'ip-bx-b')
+    const ok = button('ip-btn pri', 'bxok')
+    const back = button('ip-btn', 'bxback')
+    back.textContent = 'Devolver'
+    const undo = button('ip-btn quiet', 'bxundo')
+    undo.textContent = 'Desfazer'
+    undo.title = 'Desfazer (Ctrl+Z)'
+    const cancel = button('ip-btn quiet', 'bxx')
+    cancel.textContent = 'Fechar'
+    buttons.append(ok, back, undo, cancel)
+    box.append(line, field, el('p', 'ip-bx-n'), buttons)
+    return box
   }
   if (kind === 'more') {
     const b = button('ip-m', 'more')
@@ -82,7 +134,8 @@ export function createRow(kind: string): RowEl {
   const main = el('span', 'ip-rm')
   const l1 = el('span', 'ip-l1')
   const title = button('ip-rt', 'row')
-  l1.append(title, el('span', 'ip-ask'))
+  const res = button('ip-res', 'resolve')
+  l1.append(title, el('span', 'ip-ask'), res)
   const l2 = el('span', 'ip-l2')
   const say = el('span', 'ip-rs')
   say.append(el('b', 'ip-al'), el('span', 'ip-rst'))
@@ -107,14 +160,18 @@ export function bindRow(row: RowEl, item: PadItem, env: RowEnv): void {
   const r = row as Row
   if (item.kind === 'group') bindGroup(r, item, env)
   else if (item.kind === 'more') bindMore(r, item)
+  else if (item.kind === 'box') bindBox(r, item, env)
   else bindIssue(r, item, env)
 }
 
 function bindGroup(r: Row, g: GroupItem, env: RowEnv): void {
-  const sig = [g.gkey, g.title, g.count, g.open, g.you, g.asks, g.blocked, g.note, g.owner ? env.chip(g.owner.slot, g.owner.name, true).key : ''].join('\u0001')
+  const all = env.groupPicked(g.gkey)
+  const sig = [g.gkey, g.title, g.count, g.open, g.you, g.asks, g.blocked, g.note, all, g.owner ? env.chip(g.owner.slot, g.owner.name, true).key : ''].join('\u0001')
   if (r._sig === sig) return
   r._sig = sig
   r.dataset.g = g.gkey
+  const sel = r.lastElementChild as HTMLElement
+  setText(sel, all ? 'soltar grupo' : 'escolher grupo')
   r.classList.toggle('you', g.you)
   r.classList.toggle('open', g.open)
   r.setAttribute('aria-expanded', String(g.open))
@@ -149,6 +206,37 @@ function bindMore(r: Row, m: MoreItem): void {
   setText(r.lastElementChild as HTMLElement, m.open ? `só as ${m.keep} mais antigas` : `mais ${m.extra}`)
 }
 
+function bindBox(r: Row, b: BoxItem, env: RowEnv): void {
+  const v = env.box(b.id)
+  if (!v) return
+  const sig = [b.key, v.mode, v.lead, v.text, v.placeholder, v.ok, v.typed, v.undo, v.busy, v.note].join('\u0001')
+  const [line, field, note, buttons] = Array.from(r.children) as HTMLElement[]
+  const input = field as HTMLInputElement
+  // The field takes the draft again only when the box was opened anew (a recycled row shows the draft its issue holds).
+  if (r._ver !== v.ver || r.dataset.id !== b.id) { r._ver = v.ver; if (input.value !== v.draft) input.value = v.draft }
+  r.dataset.id = b.id
+  if (r._sig === sig) return
+  r._sig = sig
+  r.dataset.mode = v.mode
+  const [lead, text] = Array.from(line!.children) as HTMLElement[]
+  setText(lead!, v.lead)
+  setText(text!, v.text)
+  setHidden(input, v.mode === 'done')
+  if (input.placeholder !== v.placeholder) input.placeholder = v.placeholder
+  input.disabled = v.busy
+  setText(note!, v.note)
+  setHidden(note!, v.note === '')
+  const [ok, back, undo, cancel] = Array.from(buttons!.children) as HTMLButtonElement[]
+  setText(ok!, v.ok)
+  setHidden(ok!, v.mode === 'done')
+  ok!.disabled = v.busy
+  setHidden(back!, v.mode !== 'd')
+  back!.disabled = v.busy
+  setHidden(undo!, !v.undo)
+  setHidden(cancel!, false)
+  setText(cancel!, v.mode === 'done' ? 'Fechar' : 'Cancelar')
+}
+
 function pill(s: Summary): HTMLElement[] {
   const a = asksOf(s)
   const out: HTMLElement[] = []
@@ -175,15 +263,22 @@ function bindIssue(r: Row, item: IssueItem, env: RowEnv): void {
   const owner = env.chip(s.owner, s.ownerName, true)
   // The state word shows for a blocked issue, and for every row when the list is not grouped by moment (the group no longer says it).
   const showState = item.closed ? false : state === 'blocked' || env.loose()
-  const sig = [item.key, item.you, item.closed, s.title, s.questions, s.delivered, say.lead, say.text, value.text, value.tip, showState ? state : '', owner.key, termsSig, momentOf(s, now)].join('\u0001')
+  const picked = env.picked(item.id)
+  const resolving = env.box(item.id) !== undefined
+  const resWord = item.you && !item.closed && !resolving ? (s.questions > 0 ? 'Responder' : s.delivered > 0 ? 'Conferir' : '') : ''
+  const sig = [item.key, item.you, item.closed, picked, resWord, s.title, s.questions, s.delivered, say.lead, say.text, value.text, value.tip, showState ? state : '', owner.key, termsSig, momentOf(s, now)].join('\u0001')
   if (r._sig === sig) return
   r._sig = sig
   r.dataset.id = item.id
   r.classList.toggle('you', item.you)
   r.classList.toggle('closed', item.closed)
+  r.classList.toggle('sel', picked)
+  r.setAttribute('aria-selected', String(picked))
   const [main, acts] = Array.from(r.children) as HTMLElement[]
   const [l1, l2] = Array.from(main!.children) as HTMLElement[]
-  const [title, ask] = Array.from(l1!.children) as HTMLElement[]
+  const [title, ask, res] = Array.from(l1!.children) as HTMLElement[]
+  setHidden(res!, resWord === '')
+  if (resWord) setText(res!, resWord)
   if (r._terms !== `${s.title}\u0001${termsSig}`) {
     r._terms = `${s.title}\u0001${termsSig}`
     const runs = highlight(s.title, terms)
