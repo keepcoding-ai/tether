@@ -203,8 +203,9 @@ test('explorer 1b: the file tree under a root; excludes; expand; open; keyboard;
     assert.ok(same((await noteOf()).find(n => /readme/.test(n.path))!.path, join(F, 'docs', 'readme.md')), 'Enter opens a file')
     // "Abrir ao lado" from the row menu
     await page.click(rowSel('notes.md'), { button: 'right' })
+    // (the last row is the core's door to the marks' editor: menu-tree.ts closes every customizable surface with it)
     const labels = await page.evaluate(() => [...document.querySelectorAll('#ctx-menu li[role=menuitem]')].map(li => li.textContent ?? ''))
-    assert.deepEqual(labels, ['Abrir', 'Abrir ao lado', 'Renomear…', 'Mover para a lixeira', 'Copiar caminho', 'Copiar caminho relativo', 'Mostrar no explorador de arquivos'])
+    assert.deepEqual(labels, ['Abrir', 'Abrir ao lado', 'Renomear…', 'Mover para a lixeira', 'Copiar caminho', 'Copiar caminho relativo', 'Mostrar no explorador de arquivos', 'Ações rápidas…'])
     await page.click('#ctx-menu li:has-text("Abrir ao lado")')
     await page.waitForFunction(() => window.__tether.notes().length === 3)
     const ns = await noteOf()
