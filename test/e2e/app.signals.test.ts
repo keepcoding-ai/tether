@@ -349,7 +349,7 @@ test('app signals: line, folder border and dim are independent and combinable (F
     await page.click('#btn-drawer')
     await page.waitForFunction(() => window.__tether.drawer().open)
     // An empty drawer shows the placeholder (four fixed drawers: no shell is born alone); the quick shell fills it.
-    await page.evaluate(() => window.__tether.runCommand('drawer.quick-terminal'))
+    await page.evaluate(() => (globalThis as unknown as { __tether: { runCommand(id: string): Promise<unknown> } }).__tether.runCommand('drawer.quick-terminal'))
     await page.waitForFunction(() => window.__tether.drawer().open && window.__tether.drawer().panes.length === 1, undefined, { timeout: 20_000 })
     await sleep(800)
     const drawerFrame = await page.evaluate(() => {
