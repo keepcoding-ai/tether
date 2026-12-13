@@ -869,6 +869,8 @@ export function createChannelViews(host: ChannelHost) {
       this.subs.push(host.onDidChangeEmblems(paneId => {
         if (this.disposed || !this.answer) return
         if (paneId === undefined || this.answer.members.some(m => m.id === paneId)) { this.paintMembers(); this.membersChanged() }
+        // The authors' marks in the conversation (and the owner's in the header) show it too, swapped in place: no redraw of the speeches.
+        this.repaintMarks(paneId)
       }))
       this.paint()
       void this.load()
@@ -1102,6 +1104,18 @@ export function createChannelViews(host: ChannelHost) {
     onDidChangeMembers(listener: () => void): { dispose(): void } {
       this.memberListeners.add(listener)
       return { dispose: () => { this.memberListeners.delete(listener) } }
+    }
+
+    /** The emblem-or-letter cell before each name of `id` (every agent when undefined) in the conversation and the header, drawn anew. */
+    private repaintMarks(id: string | undefined): void {
+      const sel = id === undefined ? '.ch-who .ch-agent[data-agent]' : `.ch-who .ch-agent[data-agent="${CSS.escape(id)}"]`
+      for (const name of this.msgs.querySelectorAll<HTMLElement>(sel)) {
+        const cell = name.previousElementSibling
+        const agent = name.dataset.agent
+        if (!cell || agent === undefined || !(cell.classList.contains('ch-emblem') || cell.classList.contains('aid-letter'))) continue
+        cell.replaceWith(markCell(identityOfAgent(agent, name.textContent ?? '')))
+      }
+      if (id === undefined || this.answer?.channel.owner.kind === 'agent' && this.answer.channel.owner.id === id) this.paintHead()
     }
 
     private membersChanged(): void {
