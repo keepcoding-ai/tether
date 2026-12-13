@@ -28,6 +28,7 @@ import type { Profile, SlotState } from '../../src/daemon/protocol.ts'
 import { claim, killOwned, killTestPtyd, type Owned } from '../kill.ts'
 import { killElectron } from './electron.ts'
 import { aliveProcs, CLAUDE_DIALECT, processTree, type Proc } from './harness.ts'
+import { showsDevChannels } from './startup-dialogs.ts'
 import { assertNoFullscreenMark, startCanaryRun } from './fullscreen-canary.ts'
 /** This file's own run start, for the fullscreen canary. */
 const canaryRun = startCanaryRun()
@@ -176,12 +177,32 @@ async function acceptDialog(page: Page, id: string, yes: RegExp, what: string): 
   await page.keyboard.press('Enter')
 }
 
+/** "WARNING: Loading development channels": option 1 is preselected, Enter accepts (the daemon may have answered already). */
+async function acceptChannels(page: Page, id: string): Promise<void> {
+  while (showsDevChannels(await hooks.text(page, id))) {
+    await focusPanel(page, id)
+    await waitPanel(page, id, () => true, { quietMs: 500, what: 'development channels dialog to settle' })
+    if (!showsDevChannels(await hooks.text(page, id))) break
+    await page.keyboard.press('Enter')
+    await waitPanel(page, id, t => !showsDevChannels(t), { timeout: 5_000, what: 'development channels dialog gone' }).catch(() => {})
+  }
+}
+
 /** Waits for Claude's idle prompt in the panel, accepting the trust and bypass-permissions dialogs when they show up. Returns when the prompt first appeared. */
 async function awaitClaude(page: Page, id: string): Promise<number> {
+  try { return await awaitClaude0(page, id) } catch (e) {
+    // A blank or odd screen needs the process side too: slot state and the claude process tree.
+    const slot = await hooks.slot(page, id)
+    const tree = slot?.pid ? await processTree(slot.pid).catch(() => []) : []
+    throw new Error(`${(e as Error).message}\n--- slot ---\n${JSON.stringify(slot)}\n--- processes ---\n${tree.map(p => `${p.pid} ${p.cmd ?? ''}`).join('\n')}`)
+  }
+}
+async function awaitClaude0(page: Page, id: string): Promise<number> {
   let readyAt = Date.now()
-  for (let round = 0; round < 3; round++) {
-    await waitPanel(page, id, t => TRUST.test(t) || BYPASS.test(t) || hasPrompt(t), { timeout: 90_000, what: 'trust/bypass dialog or input prompt' })
+  for (let round = 0; round < 5; round++) {
+    await waitPanel(page, id, t => TRUST.test(t) || BYPASS.test(t) || showsDevChannels(t) || hasPrompt(t), { timeout: 90_000, what: 'trust/bypass/development channels dialog or input prompt' })
     const text = await hooks.text(page, id)
+    if (showsDevChannels(text)) { await acceptChannels(page, id); continue }
     if (TRUST.test(text)) { await acceptDialog(page, id, TRUST_YES, 'trust'); await waitPanel(page, id, t => !TRUST.test(t), { timeout: 90_000, what: 'trust dialog gone' }); readyAt = Date.now(); continue }
     if (BYPASS.test(text)) { await acceptDialog(page, id, BYPASS_YES, 'bypass'); await waitPanel(page, id, t => !BYPASS.test(t), { timeout: 90_000, what: 'bypass dialog gone' }); readyAt = Date.now(); continue }
     break
