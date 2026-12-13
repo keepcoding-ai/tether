@@ -254,20 +254,25 @@ describe('opencode contribution', () => {
     assert.deepEqual(opencodeAgent.attention, { idle: false, bel: false })
     assert.deepEqual(Object.keys(opencodeAgent.reservedArgs).sort(), ['--continue', '--server', '--session', '-c', '-s'])
     assert.equal(opencodeAgent.envArgsVar, 'TETHER_OPENCODE_ARGS')
-    assert.equal(opencodeAgent.mcp!.http, undefined)
+    assert.equal(opencodeAgent.mcp!.http, true)
     assert.equal(opencodeAgent.channel, undefined)
   })
 
   test('MCP: every server into OPENCODE_CONFIG_CONTENT mcp.servers; no file, args unchanged; collisions refused; no secret', async () => {
     const A = 'C:/h/a.json'
     const B = 'C:/h/b.json'
+    const T = 'C:/h/t.json'
     const files: Record<string, unknown> = {
       [A]: { mcpServers: { 'tether-browser': { command: 'node', args: ['browser.js'], env: { TETHER_SLOT_ID: 's1' } } } },
       [B]: { mcpServers: { 'tether-computer': { command: 'node', args: ['computer.js'] } } },
+      [T]: { mcpServers: { tether: { type: 'http', url: 'http://localhost:9/mcp/s1', headers: { Authorization: 'Bearer ${TETHER_MCP_KEY}' } } } },
     }
     const m = opencodeMcp({ read: async (f) => JSON.stringify(files[f]) })
     const base: LaunchPlan = { command: 'opencode', args: ['--standalone'], cwd: '.', env: { [ENV_HOME]: 'C:/th', [ENV_SLOT]: 's1', [ENV_OPENCODE_CONFIG_CONTENT]: JSON.stringify({ plugins: ['C:/th/mcp/opencode/s1'] }) } }
     const two = await m.inject(await m.inject(base, A, ['tether-browser']), B, ['tether-computer'])
+    const three = await m.inject(two, T, ['tether'])
+    assert.deepEqual((content(three).mcp as any).servers.tether, { type: 'remote', url: 'http://localhost:9/mcp/s1', headers: { Authorization: 'Bearer {env:TETHER_MCP_KEY}' }, oauth: false })
+    assert.doesNotMatch(three.env[ENV_OPENCODE_CONFIG_CONTENT]!, /dummy|\$\{/)
     assert.deepEqual(two.args, base.args)
     assert.deepEqual(content(two), {
       plugins: ['C:/th/mcp/opencode/s1'],

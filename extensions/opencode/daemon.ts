@@ -19,11 +19,12 @@ const LABEL = 'OpenCode'
 /**
  * The tether's MCP servers in OPENCODE_CONFIG_CONTENT (`mcp.servers.<name>`, v2 shape), merged over what the variable already
  * holds: nothing is written in the project or in ~/.config/opencode, and a server name the user already set there keeps the
- * user's. Stdio only, as the other kit engines: the extensions hand their stdio files.
+ * user's. Stdio files from the extensions and, as claude and codex, the tether's own HTTP servers (`tether`, channels and agents_*): they arrive as `remote` with the Bearer header as `{env:VAR}`, so no secret is written in the content.
  */
 export function opencodeMcp(io: { read?: (file: string) => Promise<string> } = {}): AgentMcp {
   const read = io.read ?? ((file: string) => agentExecutor().run('readText', [file]))
   return {
+    http: true,
     async inject(plan, configFile, servers) {
       if (servers) claimServers(plan.mcpServers, configFile, servers) // a declared collision is refused before any read
       const own = parseMcpServers(await read(configFile))
