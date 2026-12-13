@@ -34,7 +34,7 @@ describe('menuRowIdentity', () => {
 })
 
 describe('main.ts draws the row mark from the slot', () => {
-  const main = readFileSync(join(root, 'app', 'renderer', 'main.ts'), 'utf8')
+  const main = readFileSync(join(root, 'app', 'renderer', 'main.ts'), 'utf8').replace(/\r\n/g, '\n')
   test('the mark of a row about an agent does not read the pane\'s tab title, and has no fallback to the slot id', () => {
     const from = main.indexOf('function fromExtMenu')
     const body = main.slice(from, main.indexOf('\n}\n', from))
