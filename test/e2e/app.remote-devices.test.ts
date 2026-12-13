@@ -1,26 +1,25 @@
-// E2E of "Aparelhos" (RR2.2): a tetherd of the bench in this process (home under TETHER_BENCH_DIR or the system temp, never
-// the person's) with the `remote` extension and its REAL portal (src/remoted/main.ts), a fake relay in this process that
-// checks the house for real (test/unit/remoted.helpers.ts), test devices made of DevicePairing / DeviceHandshake, and the real
-// app on the same pipe, hidden window. Played in order:
-//   1. the top bar's state icon says "off"; a click brings the Regency's "Sistema › Aparelhos" forward;
-//   2. the relay section (RR8): "Relay próprio" without a relay, or with one the transport rules refuse, says why in words and
-//      cannot go; with the bench relay typed, "Ligar" switches it on and the icon says nobody is connected;
-//   3. pairing at 1440 px: QR and the 12-digit code with the 2-minute clock; without the phone app's address the card says
-//      the code has to be typed and the QR carries the fragment alone; the device arrives, the card shows its declared
-//      name, what it may do and the field; wrong digits count (the portal refuses), the right ones pair it; its row says
-//      "Ligado agora há…" with "Encerrar sessão", and the icon counts it;
-//   3b. "Relay da Keep" is not up yet: its option disabled with "Ainda não disponível.", no text to accept, no button. With a
-//      device paired, another own relay (another localhost port) opens the warning that the paired devices will not get in
-//      any more, with "Trocar de relay"; "Cancelar" changes nothing (the device still active and connected, the own relay
-//      still served). No other relay is ever reached;
-//   4. pairing at 390 px (phone tier), with the phone app's address configured: the QR carries `<webUrl>#pair=…`; the same
-//      card, 44 px targets, no horizontal scroll, the "Aparelhos" tab whole; the icon counts DEVICES (one has 2 sessions);
-//   5. cancel: a code begun and cancelled closes the card;
-//   6. "Encerrar sessão" asks first; then only that device falls (CLOSE 0x01), its row says "Desligado", it is not revoked
-//      and it connects again;
-//   7. "Revogar aparelho" asks first; then the device's session falls and its row goes;
-//   8. "Desligar a remota" asks first; then every session falls and the icon says off; "Relay próprio" (its relay remembered,
-//      nothing to type) and "Ligar" bring it back, the pairings kept.
+// E2E of "Aparelhos" (proposal v3): a tetherd of the bench in this process (home under TETHER_BENCH_DIR or the system temp,
+// never the person's) with the `remote` extension and its REAL portal (src/remoted/main.ts), a fake relay in this process
+// that checks the house for real (test/unit/remoted.helpers.ts), test devices made of DevicePairing / DeviceHandshake, and the
+// real app on the same pipe, hidden window. Played in order:
+//   1. the top bar's state icon says "off"; a click brings the Regency's "Sistema › Aparelhos" forward: the first time;
+//   2. the server: one the transport rules refuse says why in words; the bench relay typed, "Testar e ligar" switches it on and
+//      "Adicionar aparelho" opens by itself (closed here with ✕); the state is green, "Desligar" is its one button, and
+//      "Avançado" names the server and the code to check this tether;
+//   3. adding at 1440 px without the phone page: the code and the 2-minute clock, the QR, browser and link ways saying why they
+//      are not there; the steps of an arrived device only once it arrives; the device's declared name, what it may do and the
+//      field; wrong digits count (the portal refuses), the right ones pair it; the sheet closes by itself and the list shows
+//      the device highlighted with "✓ … adicionado.", "conectado agora", and the icon counts it;
+//   3b. "Trocar servidor…" starts from the address in force; another server with a device paired asks first ("Trocar de
+//      servidor?"); "Cancelar" changes nothing (the device still active and connected, the server still served);
+//   4. adding at 390 px (phone tier), with the phone page configured: the QR and the link carry `<webUrl>#pair=…`; 44 px
+//      targets, no horizontal scroll, the "Aparelhos" tab whole; the icon counts DEVICES (one has 2 sessions);
+//   5. ✕ on a code begun closes the sheet;
+//   6. "⋯ › Encerrar sessão" asks first; then only that device falls (CLOSE 0x01), it is not revoked and connects again;
+//   6b. "⋯ › O que ele pode fazer": one switch per scope, the dependent follows its mother;
+//   7. "⋯ › Desconectar…" asks first (Esc closes the question); then the device's session falls and its row goes;
+//   8. "Desligar" asks first; then every session falls and the icon says off; "Ligar de novo" (nothing to type) brings it
+//      back, the pairings kept.
 // Captures: C:/atrium/.tmp/tether-agents/onda-3/regencia-remota/capturas/rr22b-*.png.
 // Run: npm run app:build && env -u TETHER_USER_DIR node --test --test-force-exit --test-concurrency=1 test/e2e/app.remote-devices.test.ts
 import assert from 'node:assert/strict'
@@ -35,16 +34,18 @@ import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { startDaemon } from '../../src/daemon/server.ts'
 import { activateWith } from '../../extensions/remote/daemon.ts'
 import { manifest } from '../../extensions/remote/manifest.ts'
-import { KEEP_RELAY, RELAY_CHANGE_WARNING } from '../../extensions/remote/rules.ts'
 import { removeHome, uniquePipe } from '../unit/daemon.helpers.ts'
 import { benchHome, FakeRelay, TestDevice, until as untilSync, type DeviceSession } from '../unit/remoted.helpers.ts'
 import { killElectron } from './electron.ts'
 
 type Snap = {
-  head: string; acts: string[]; ask?: string; paints: number
-  relay: { choice: string; current: string; text: string; acts: string[]; fields: boolean }
-  rows:{ id: string; text: string; state?: string; acts: string[]; panel?: string }[]
-  pair?: { phase: string; title: string; code: string; clock: string; qr: boolean; qrText?: string; text: string; typing: boolean }
+  kind: string; head: string; text: string; acts: string[]; count: string; paints: number
+  server: { open: boolean; url: string; web: string; text: string; acts: string[] }
+  adv?: string
+  dialog?: { title: string; text: string }
+  toast?: string
+  rows: { id: string; text: string; state?: string; fresh: boolean; acts: string[] }[]
+  pair?: { phase: string; title: string; code: string; clock: string; qr: boolean; qrText?: string; link?: string; ways: string[]; text: string; typing: boolean }
 }
 const WEB = 'https://remota.exemplo/app/'
 type Icon = { kind: string; state: string; badge?: number; title: string }
@@ -118,149 +119,148 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
     const icon = (): Promise<Icon> => page.evaluate(() => window.__tether.ext.remote.icon())
     const refresh = (): Promise<void> => page.evaluate(() => window.__tether.ext.remote.refresh())
     const sys = (): Promise<{ column: string; section: string } | undefined> => page.evaluate(() => window.__tether.ext.regency.system())
-    const card = page.locator('.rr-pair')
+    const sheet = page.locator('.rr-sheet')
     const shot = async (name: string): Promise<void> => { await page.waitForTimeout(250); await page.screenshot({ path: join(SHOTS, `rr22b-${name}.png`) }) }
     const row = async (id: string): Promise<Snap['rows'][number] | undefined> => (await snap()).rows.find(r => r.id === id)
-    const head = (id: string) => page.locator(`.rr-head button[data-rr="${id}"]`)
-    const rowAct = (id: string, act: string) => page.locator(`.rg-sr.device[data-device="${id}"] .rg-sr-h button[data-rr="${act}"]`)
-    const askGo = (act: string) => page.locator(`.rg-sr-x button[data-rr="${act}-go"]`)
-    const relayOpt = (id: 'off' | 'keep' | 'own') => page.locator(`.rr-relay input[value="${id}"]`)
-    const relayBtn = (id: string) => page.locator(`.rr-relay button[data-rr="${id}"]`)
+    const btn = (id: string) => page.locator(`.rr-dev button[data-rr="${id}"]`)
+    const more = (id: string) => page.locator(`.rr-device[data-device="${id}"] button[data-rr="device-more"]`)
+    const rowAct = (id: string, act: string) => page.locator(`.rr-device[data-device="${id}"] .rr-device-more button[data-rr="${act}"]`)
     const regDevices = (): { deviceId: string; state: string; name: string }[] =>
       (JSON.parse(readFileSync(join(home, 'remote', 'devices.json'), 'utf8')) as { devices: { deviceId: string; state: string; name: string }[] }).devices
+    const openMore = async (id: string): Promise<void> => {
+      if ((await more(id).getAttribute('aria-expanded')) !== 'true') await more(id).click()
+      await until('the device\'s ⋯ open', async () => (await more(id).getAttribute('aria-expanded')) === 'true')
+    }
 
-    /** Pairs one test device through the screen: the code read from the card, the device's SAS typed on the machine. */
+    /** Adds one test device through the screen: the code read from the sheet, the device's SAS typed on the machine. */
     const pairOne = async (name: string, width: number, web?: string): Promise<{ id: string; session: DeviceSession; device: TestDevice }> => {
-      await head('pair').click()
-      await until('the card with the QR and the code', async () => { const p = (await snap()).pair; return p?.phase === 'code' && p.qr && /^\d{15}$/.test(p.code) })
+      await btn('pair').click()
+      await until('the sheet with the code', async () => { const p = (await snap()).pair; return p?.phase === 'code' && /^\d{15}$/.test(p.code) })
       const p = (await snap()).pair!
       assert.match(p.clock, /^(2:00|1:5\d)$/, `the 2-minute clock (${p.clock})`)
+      assert.deepEqual(p.ways, ['qr', 'open', 'link', 'code'], 'four ways, always')
+      assert.match(p.text, /Use um destes jeitos\. Vale por 2 min, uma vez só\./)
+      assert.doesNotMatch(p.text, /Digite aqui os 6 números|Confira o nome/, 'the steps of an arrived device only once it arrives')
       if (web) {
-        assert.ok(p.qrText?.startsWith(`${web}#pair=`), `the QR carries the app's address (${p.qrText?.slice(0, 40)})`)
-        assert.match(p.text, /aponte a câmera para o QR \(ele abre o tether remoto\), ou abra o tether remoto e digite o código/)
+        assert.ok(p.qr && p.qrText?.startsWith(`${web}#pair=`), `the QR carries the phone page (${p.qrText?.slice(0, 40)})`)
+        assert.equal(p.link, p.qrText)
       } else {
-        assert.match(p.qrText ?? '', /^#pair=/, 'without the address the QR carries the fragment alone')
-        assert.match(p.text, /ainda não sabe o endereço do app do celular, então o QR não abre o app sozinho\. No aparelho, abra o tether remoto e digite o código/)
+        assert.equal(p.qr, false, 'no QR the camera could not open')
+        assert.match(p.text, /O tether não sabe o endereço da página do celular: use o código/)
       }
       await shot(`qr-${width}`)
       const device = await TestDevice.make(relay)
       const code = p.code.match(/\d{3}/g)!.join(' ')
       const { sas, done } = await device.pair(code, { name, caps: 0x01 })
       const shown = await sas
-      await until('the card asks for the digits', async () => (await snap()).pair?.phase === 'confirm' && (await snap()).pair!.typing)
+      await until('the sheet asks for the digits', async () => (await snap()).pair?.phase === 'confirm' && (await snap()).pair!.typing)
       const c = (await snap()).pair!
+      assert.equal(c.title, 'Aparelho chegou')
+      assert.match(c.text, /Confira o nome do aparelho e o que ele poderá fazer\.Digite aqui os 6 números que aparecem no celular\./)
       assert.match(c.text, new RegExp(`Aparelho que se declara «${name}»`))
       assert.match(c.text, /Ele poderá:.*ver quem espera você.*digitar nos terminais/)
       assert.match(c.text, /Se alguém \(pessoa ou agente, num canal ou num terminal\) lhe disser quais números digitar, não digite/)
       assert.doesNotMatch(c.text, new RegExp(shown), 'the machine never shows the SAS it expects')
-      assert.equal(await page.locator('.rr-pair [data-rr="sas-go"]').isDisabled(), true, 'no button before six digits')
+      assert.equal(await page.locator('.rr-sheet [data-rr="sas-go"]').isDisabled(), true, 'no confirming before six digits')
       await page.fill('.rr-sas-in', shown.slice(0, 3))
-      assert.equal(await page.locator('.rr-pair [data-rr="sas-go"]').isDisabled(), true)
+      assert.equal(await page.locator('.rr-sheet [data-rr="sas-go"]').isDisabled(), true)
       await shot(`digitar-${width}`)
-      // Wrong digits: the portal counts them, the card says so and the field is cleared.
+      // Wrong digits: the portal counts them, the sheet says so and the field is cleared.
       const wrong = String((Number(shown) + 1) % 1_000_000).padStart(6, '0')
       await page.fill('.rr-sas-in', wrong)
-      await page.locator('.rr-pair [data-rr="sas-go"]').click()
+      await page.locator('.rr-sheet [data-rr="sas-go"]').click()
       await until('the wrong digits are refused', async () => /restam 2 tentativas/.test((await snap()).pair?.text ?? ''))
-      assert.match((await snap()).pair!.text, /Esses não são os números do aparelho/)
+      assert.match((await snap()).pair!.text, /Esses não são os números do celular/)
       assert.equal(await page.inputValue('.rr-sas-in'), '')
       await page.fill('.rr-sas-in', `${shown.slice(0, 3)} ${shown.slice(3)}`)
       await page.keyboard.press('Enter')
       const r = await done
       assert.ok(!('failed' in r), `the device paired (${JSON.stringify(r)})`)
       sessions.push(r as DeviceSession)
-      await until('the card says paired', async () => (await snap()).pair?.phase === 'done', 20_000)
-      const id = regDevices().find(d => d.name === name)!.deviceId
-      assert.equal(regDevices().find(d => d.deviceId === id)!.state, 'active')
-      await page.locator('.rr-pair [data-rr="pair-close"]').click()
-      await until('the card closed and the device listed', async () => { const s = await snap(); return s.pair === undefined && s.rows.some(x => x.id === id) })
+      const id = await (async () => { await untilSync(() => regDevices().some(d => d.name === name && d.state === 'active'), 20_000, 'the device active'); return regDevices().find(d => d.name === name)!.deviceId })()
+      await until('the sheet closed by itself, the device listed and highlighted', async () => { const s = await snap(); return s.pair === undefined && s.rows.some(x => x.id === id && x.fresh) && s.toast === `✓ ${name} adicionado.` }, 20_000)
+      await shot(`novo-${width}`)
       return { id, session: r as DeviceSession, device }
     }
 
-    // ---- 1. the icon says off; a click brings "Aparelhos" ----
+    // ---- 1. the icon says off; a click brings "Aparelhos": the first time ----
     console.log('step 1')
     await until('the icon has news of the daemon', async () => (await icon()).kind === 'off')
     assert.match((await icon()).title, /desligado/)
-    const btn = page.locator('.status-wrap[data-status="remote.status"] .status-btn')
-    assert.match((await btn.getAttribute('title')) ?? (await btn.getAttribute('aria-label')) ?? '', /Acesso remoto desligado/)
-    await btn.click()
+    const status = page.locator('.status-wrap[data-status="remote.status"] .status-btn')
+    assert.match((await status.getAttribute('title')) ?? (await status.getAttribute('aria-label')) ?? '', /Acesso remoto desligado/)
+    await status.click()
     await until('the Regency shows Sistema › Aparelhos', async () => { const s = await sys(); return (await page.evaluate(() => window.__tether.activeDesk())) === DESK && s?.column === 'system' && s.section === 'devices' })
     await until('the devices view drawn', async () => (await snap()).head !== '')
-    assert.match((await snap()).head, /^Desligada/)
-    assert.deepEqual((await snap()).acts, [], 'pairing waits for the remote to be on; switching on is the relay section\'s')
-    assert.deepEqual([(await snap()).relay.choice, (await snap()).relay.current, (await snap()).relay.acts], ['off', 'off', []], 'off by default, nothing to do')
-    assert.equal(await relayOpt('off').isChecked(), true)
+    assert.deepEqual([(await snap()).kind, (await snap()).head], ['first', 'Use este tether pelo celular'])
+    assert.deepEqual((await snap()).acts, [], 'the first time, the server form is the way')
     assert.equal(await page.locator('.rg-sys-tab[data-section="devices"]').isVisible(), true)
     assert.match((await page.locator('.rg-sys-tab[data-section="devices"]').getAttribute('title')) ?? '', /^Aparelhos/)
+    await shot('primeira-1440')
 
-    // ---- 2. an own relay: without one (or with one the transport rules refuse) it says why; with the bench relay, on ----
+    // ---- 2. the server: a refused one says why; the bench relay, "Testar e ligar"; the sheet opens by itself ----
     console.log('step 2')
-    await relayOpt('own').check()
-    await until('the own relay\'s fields and why it cannot go yet', async () => {
-      const r = (await snap()).relay
-      return r.fields && /Digite o endereço do relay/.test(r.text) && r.acts.length === 0
-    })
-    assert.equal(await relayBtn('relay-go').isDisabled(), true, 'no going ahead without a relay')
-    assert.match((await snap()).relay.text, /O relay é seu: a confiança fica com quem hospeda o relay/, 'the trust sentence, no terms to accept')
-    await page.fill('.rr-relay input[data-field="relay-url"]', 'ws://relay.exemplo/v1/house')
-    await until('the refusal in words', async () => /Endereço do relay inválido: wss:\/\/, ou ws:\/\/ só para localhost/.test((await snap()).relay.text))
-    assert.equal(await relayBtn('relay-go').isDisabled(), true)
-    await page.fill('.rr-relay input[data-field="relay-url"]', relay.url) // the relay of the test (ws:// to localhost)
-    await until('"Ligar" can go', async () => (await snap()).relay.acts.join() === 'relay-go')
-    assert.match(await relayBtn('relay-go').innerText(), /Ligar/)
-    await relayBtn('relay-go').click()
+    assert.equal((await snap()).server.open, true)
+    await btn('server-go').click()
+    await until('why it cannot go, in words', async () => /Digite o endereço do servidor/.test((await snap()).server.text))
+    await page.fill('.rr-dev input[data-field="server-url"]', 'ws://relay.exemplo/v1/house')
+    await until('the refusal in words', async () => /Endereço do servidor inválido: wss:\/\/, ou ws:\/\/ só para localhost/.test((await snap()).server.text))
+    assert.equal((await ext(cli, 'remote.status')).on, false, 'nothing switched on')
+    await page.fill('.rr-dev input[data-field="server-url"]', relay.url) // the relay of the test (ws:// to localhost)
+    await until('no sentence of refusal', async () => !/inválido/.test((await snap()).server.text))
+    const goBox = await btn('server-go').boundingBox()
+    assert.ok(goBox && goBox.width < 220, `"Testar e ligar" of its own size, not stretched (${JSON.stringify(goBox)})`)
+    await btn('server-go').click()
     await untilSync(() => relay.linkUp, 20_000, 'the house at the relay')
     assert.equal((await ext(cli, 'remote.status')).mode, 'own')
-    await refresh()
+    await until('"Adicionar aparelho" opened by itself', async () => (await snap()).pair?.phase === 'code', 20_000)
+    await btn('pair-cancel').click()
+    await until('the sheet closed', async () => (await snap()).pair === undefined)
     await until('on, nobody connected', async () => (await icon()).kind === 'idle')
-    assert.match((await snap()).head, /^Ligada pelo relay localhost:\d+ · nenhum aparelho conectado$/)
-    assert.deepEqual((await snap()).acts, ['pair', 'off'])
-    assert.match(await page.locator('.rr-head .rr-fp').innerText(), /Impressão deste tether: [a-z2-7]{4}( [a-z2-7]{4}){4}/)
-    await shot('vazio-1440')
+    assert.deepEqual([(await snap()).kind, (await snap()).head, (await snap()).text], ['on', 'Seu tether está acessível pelo celular', 'Nenhum aparelho conectado agora.'])
+    assert.deepEqual((await snap()).acts, ['off'])
+    assert.equal((await snap()).count, 'Seus aparelhos · 0 de até 32')
+    assert.match((await snap()).adv ?? '', /Avançado: servidor localhost:\d+/)
+    await page.locator('.rr-adv summary').click()
+    assert.match(await page.locator('.rr-adv [data-role="fingerprint"]').innerText(), /^[a-z2-7]{4}( [a-z2-7]{4}){4}$/)
+    await shot('ligada-1440')
 
-    // ---- 3. pairing at 1440 ----
+    // ---- 3. adding at 1440, without the phone page ----
     console.log('step 3')
     const one = await pairOne('Telefone do teste', 1440)
     assert.match(readFileSync(noticeFile, 'utf8'), /pareamento de aparelho foi iniciado/, 'the native notice of pair.begin')
     await until('the icon counts the live session', async () => (await icon()).badge === 1)
     assert.match((await icon()).title, /1 aparelho conectado agora/)
-    await until('the row of the device says it is on', async () => /Ligado agora há menos de 1 min/.test((await row(one.id))?.text ?? ''))
+    await until('the row of the device says it is connected', async () => /conectado agora/.test((await row(one.id))?.text ?? ''))
     const row1 = (await row(one.id))!
     assert.match(row1.text, /Telefone do teste/)
-    assert.match(row1.text, /pareado .* pelo código/)
+    assert.match(row1.text, /pode tudo/)
     assert.equal(row1.state, 'ok')
-    assert.deepEqual(row1.acts, ['end', 'revoke'], '"Encerrar sessão" for a device that is on')
-    assert.doesNotMatch(row1.text, /ainda não diz qual aparelho/)
+    assert.equal((await snap()).text, 'Telefone do teste conectado agora.')
+    assert.equal((await snap()).count, 'Seus aparelhos · 1 de até 32')
     assert.equal(await page.locator('.status-wrap[data-status="remote.status"] .status-badge').innerText(), '1')
-    assert.ok(Array.isArray((await ext(cli, 'remote.status')).live), 'the status says the live devices')
 
-    // ---- 3b. the Keep's relay is not up yet: its option is disabled with the sentence, and nothing happens. With a device
-    // paired, another own relay (another localhost port, never reached) warns first; "Cancelar" changes nothing ----
+    // ---- 3b. "Trocar servidor…": filled with the address in force; another one with a device paired asks first ----
     console.log('step 3b')
-    assert.equal(KEEP_RELAY.available, false, 'this step proves the state of today; it changes when the Keep\'s relay is up')
-    assert.equal(await relayOpt('keep').isDisabled(), true, '"Relay da Keep" cannot be picked')
-    assert.match(await page.locator('.rr-relay [data-opt="keep"]').innerText(), /Relay da Keep\s*Ainda não disponível\./)
-    assert.equal(await relayOpt('own').isChecked(), true)
-    assert.doesNotMatch((await snap()).relay.text, /cifrado de ponta a ponta|Aceitar e ligar/, 'no text to accept, no button')
-    await shot('relay-keep-1440')
+    await page.locator('.rr-adv button[data-rr="server-edit"]').click()
+    await until('the form with the address in force', async () => { const s = (await snap()).server; return s.open && s.url === relay.url })
     const other = `ws://localhost:${Number(new URL(relay.url).port) + 1}/v1/house`
-    await page.fill('.rr-relay input[data-field="relay-url"]', other)
-    await until('"Salvar" for the other relay', async () => (await snap()).relay.acts.join() === 'relay-go')
-    assert.match(await relayBtn('relay-go').innerText(), /Salvar/)
-    await relayBtn('relay-go').click()
-    await until('the warning before the change', async () => { const r = (await snap()).relay; return r.text.includes(RELAY_CHANGE_WARNING) && r.acts.join() === 'relay-confirm,relay-cancel' })
-    assert.match(await relayBtn('relay-confirm').innerText(), /Trocar de relay/)
-    await shot('relay-troca-1440')
-    await relayBtn('relay-cancel').click()
-    await until('the warning closed', async () => !(await snap()).relay.text.includes(RELAY_CHANGE_WARNING))
+    await page.fill('.rr-dev input[data-field="server-url"]', other)
+    assert.match(await btn('server-go').innerText(), /Salvar/)
+    await btn('server-go').click()
+    await until('the question before the change', async () => (await snap()).dialog?.title === 'Trocar de servidor?')
+    assert.match((await snap()).dialog!.text, /os aparelhos pareados deixam de entrar/)
+    await shot('servidor-troca-1440')
+    await btn('ask-cancel').click()
+    await until('the question closed', async () => (await snap()).dialog === undefined)
     const still = await ext(cli, 'remote.status')
-    assert.deepEqual([still.mode, still.relay, still.accepted], ['own', new URL(relay.url).host, undefined], 'the own relay still served, nothing accepted')
+    assert.deepEqual([still.mode, still.relay], ['own', new URL(relay.url).host], 'the server still served')
     assert.equal(regDevices().find(d => d.deviceId === one.id)!.state, 'active', 'the device still paired')
     assert.equal(one.session.closed, undefined, 'and still connected')
-    await page.fill('.rr-relay input[data-field="relay-url"]', '')
-    await until('back to the relay in force: nothing to do', async () => { const r = (await snap()).relay; return r.choice === 'own' && r.acts.length === 0 })
+    await btn('server-cancel').click()
+    await until('the form closed', async () => !(await snap()).server.open)
 
-    // ---- 4. pairing at 390 (the phone tier), with the phone app's address configured ----
+    // ---- 4. adding at 390 (the phone tier), with the phone page configured ----
     console.log('step 4')
     assert.deepEqual(await ext(cli, 'remote.on', { relayUrl: relay.url, webUrl: WEB }), { on: true }) // same relay: the portal stays up
     await refresh()
@@ -272,14 +272,14 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
     // The state icon brings "Aparelhos" on the phone too ("Sistema" lives in "Mesas" there).
     await page.locator('.rg-tabbar [data-tab="waiting"]').click()
     await page.evaluate(() => window.__tether.ext.remote.reveal())
-    await until('Aparelhos on the phone', async () => head('pair').isVisible())
+    await until('Aparelhos on the phone', async () => btn('pair').isVisible())
     const two = await pairOne('Tablet da sala', 390, WEB)
-    const box = await rowAct(two.id, 'revoke').boundingBox()
-    assert.ok(box && box.height >= 44 && box.width >= 44, `a 44 px target on the phone (${JSON.stringify(box)})`)
-    const endBox = await rowAct(two.id, 'end').boundingBox()
-    assert.ok(endBox && endBox.height >= 44 && endBox.width >= 44, `"Encerrar sessão" is 44 px on the phone (${JSON.stringify(endBox)})`)
-    const pairBox = await head('pair').boundingBox()
-    assert.ok(pairBox && pairBox.height >= 44, 'the pairing button is 44 px on the phone')
+    const box = await more(two.id).boundingBox()
+    assert.ok(box && box.height >= 44 && box.width >= 44, `a 44 px "⋯" on the phone (${JSON.stringify(box)})`)
+    const pairBox = await btn('pair').boundingBox()
+    assert.ok(pairBox && pairBox.height >= 44, '"+ Adicionar aparelho" is 44 px on the phone')
+    const offBox = await page.locator('.rr-head button[data-rr="off"]').boundingBox()
+    assert.ok(offBox && offBox.height >= 44 && offBox.width < 200, `"Desligar" 44 px tall, of its own width (${JSON.stringify(offBox)})`)
     const over = await page.evaluate(() => { const d = (globalThis as unknown as { document: { querySelector(s: string): { scrollWidth: number; clientWidth: number } | null } }).document.querySelector('.rr-dev'); return d ? d.scrollWidth - d.clientWidth : -1 })
     assert.ok(over === 0, `no horizontal scroll in Aparelhos (${over})`)
     // Every tab of Sistema says its whole word on the phone ("Aparelhos", not "Aparel…").
@@ -295,31 +295,34 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
     extra.leg.close()
     await shot('lista-390')
 
-    // ---- 5. cancel ----
+    // ---- 5. ✕ on a code begun ----
     console.log('step 5')
-    await head('pair').click()
-    await until('a new card', async () => (await snap()).pair?.phase === 'code')
-    await page.locator('.rr-pair [data-rr="pair-cancel"]').click()
-    await until('the card closed', async () => (await snap()).pair === undefined)
-    assert.equal(await card.isHidden(), true)
+    await btn('pair').click()
+    await until('a new sheet', async () => (await snap()).pair?.phase === 'code')
+    await btn('pair-cancel').click()
+    await until('the sheet closed', async () => (await snap()).pair === undefined)
+    assert.equal(await sheet.isHidden(), true)
 
     // ---- 6. end the session of one device, with the question first; it is not revoked and comes back ----
     console.log('step 6')
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]!.setSize(1440, 900) })
     await until('the desktop tier', async () => (await page.evaluate(() => window.__tether.ext.regency.tier())) !== 'mobile')
     await page.evaluate(() => window.__tether.ext.regency.openSystem('devices'))
-    await until('both devices listed and on', async () => { const s = await snap(); return s.rows.length === 2 && s.rows.every(r => /Ligado agora/.test(r.text)) })
+    await until('both devices listed and on', async () => { const s = await snap(); return s.rows.length === 2 && s.rows.every(r => /conectado agora/.test(r.text)) })
     await shot('lista-1440')
+    await openMore(one.id)
+    assert.deepEqual((await row(one.id))!.acts, ['device-more', 'scopes-toggle', 'end', 'revoke'])
+    await shot('mais-1440')
     await rowAct(one.id, 'end').click()
-    await until('the question under the row', async () => /^Encerrar a sessão de Telefone do teste\? Ele cai agora e pode se conectar de novo\./.test((await row(one.id))?.panel ?? ''))
+    await until('the question', async () => (await snap()).dialog?.title === 'Encerrar a sessão de Telefone do teste?')
     assert.equal(one.session.closed, undefined, 'nothing happens before the answer')
     await shot('encerrar-1440')
-    await askGo('end').click()
+    await btn('ask-go').click()
     await untilSync(() => one.session.closed, 5_000, 'the session of that device falls')
     assert.deepEqual(one.session.closed, { by: 'peer', code: 0x01 })
     assert.equal(two.session.closed, undefined, 'the other device stays')
-    await until('its row says off, without "Encerrar sessão"', async () => { const r = await row(one.id); return r?.text.includes('Desligado') === true && r.acts.join() === 'revoke' })
-    assert.match((await row(two.id))!.text, /Ligado agora/)
+    await until('its row says not connected, without "Encerrar sessão"', async () => { const r = await row(one.id); return r !== undefined && !/conectado agora/.test(r.text) && !r.acts.includes('end') })
+    assert.match((await row(two.id))!.text, /conectado agora/)
     await until('the icon counts the one left', async () => (await icon()).badge === 1)
     assert.equal(regDevices().find(d => d.deviceId === one.id)!.state, 'active', 'ending a session revokes nothing')
     await until('the audit line says who ended it', async () => readFileSync(join(home, 'remote', 'audit.jsonl'), 'utf8').split('\n').filter(Boolean)
@@ -329,12 +332,13 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
     assert.ok(!('failed' in back), `the device comes back (${JSON.stringify(back)})`)
     one.session = back as DeviceSession
     sessions.push(one.session)
-    await until('its row says on again', async () => { await refresh(); return /Ligado agora/.test((await row(one.id))?.text ?? '') })
+    await until('its row says connected again', async () => { await refresh(); return /conectado agora/.test((await row(one.id))?.text ?? '') })
 
-    // ---- 6b. "O que este aparelho pode": a closed section per device, one switch per scope, the dependent follows its mother ----
+    // ---- 6b. "O que ele pode fazer": one switch per scope, the dependent follows its mother ----
     console.log('step 6b')
     const heldScopes = (id: string): string[] =>
       (JSON.parse(readFileSync(join(home, 'remote', 'devices.json'), 'utf8')) as { devices: { deviceId: string; scopes: string[] }[] }).devices.find(d => d.deviceId === id)!.scopes
+    await openMore(two.id)
     const can = page.locator(`.rr-can[data-can="${two.id}"]`)
     const canToggle = can.locator('button[data-rr="scopes-toggle"]')
     const sw = (name: string) => can.getByRole('switch', { name, exact: true })
@@ -351,6 +355,7 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
     await until('the switch is off', async () => (await sw(PERSON).getAttribute('aria-checked')) === 'false')
     assert.ok(!heldScopes(two.id).includes('peek:browser:person'), 'the registry follows the switch')
     assert.ok(heldScopes(two.id).includes('peek:browser'), 'the mother stays')
+    await until('the row says it may not do everything any more', async () => /pode 10 de 11 coisas/.test((await row(two.id))?.text ?? ''))
     await sw(AGENTS_TABS).click()
     await until('the dependent is off and disabled, saying what it needs', async () =>
       (await sw(AGENTS_TABS).getAttribute('aria-checked')) === 'false' && await sw(PERSON).isDisabled())
@@ -368,41 +373,35 @@ test('remote devices: icon, Aparelhos, pairing with the six digits typed, revoke
       .some(l => l.act === 'device.scopes' && l.result === 'by:app' && l.device === two.id))
     assert.equal(await page.locator(`.rr-can[data-can="${one.id}"] button[data-rr="scopes-toggle"]`).getAttribute('aria-expanded'), 'false', 'another device\'s section stays closed')
 
-    // ---- 7. revoke, with the question first ----
+    // ---- 7. "Desconectar", with the question first ----
     console.log('step 7')
     await rowAct(one.id, 'revoke').click()
-    await until('the question under the row', async () => /^Revogar Telefone do teste\?/.test((await snap()).rows.find(r => r.id === one.id)?.panel ?? ''))
+    await until('the question', async () => (await snap()).dialog?.title === 'Desconectar Telefone do teste?')
+    assert.equal((await snap()).dialog!.text, 'Ele perde o acesso na hora. Para voltar, será preciso adicioná-lo de novo.')
     assert.equal(regDevices().find(d => d.deviceId === one.id)!.state, 'active', 'nothing happens before the answer')
-    await shot('revogar-1440')
+    await shot('desconectar-1440')
     await page.keyboard.press('Escape')
-    await until('Esc closes the question', async () => (await snap()).rows.find(r => r.id === one.id)?.panel === undefined)
+    await until('Esc closes the question', async () => (await snap()).dialog === undefined)
     await rowAct(one.id, 'revoke').click()
-    await askGo('revoke').click()
-    await untilSync(() => one.session.closed, 5_000, 'the revoked device\'s session falls')
-    await until('the revoked row goes', async () => !(await snap()).rows.some(r => r.id === one.id))
+    await btn('ask-go').click()
+    await untilSync(() => one.session.closed, 5_000, 'the disconnected device\'s session falls')
+    await until('its row goes', async () => !(await snap()).rows.some(r => r.id === one.id))
     assert.equal(regDevices().find(d => d.deviceId === one.id)!.state, 'revoked')
-    assert.match(await page.locator('.rr-foot').innerText(), /1 aparelho revogado/)
+    assert.match(await page.locator('.rr-foot').innerText(), /1 aparelho desconectado/)
     assert.equal(two.session.closed, undefined, 'the other device stays')
 
-    // ---- 8. off, with the question first; on again ----
+    // ---- 8. off, with the question first; "Ligar de novo" ----
     console.log('step 8')
-    await head('off').click()
-    await until('the question under the head', async () => /^Desligar a remota\?/.test((await snap()).ask ?? ''))
-    await askGo('off').click()
+    await page.locator('.rr-head button[data-rr="off"]').click()
+    await until('the question', async () => (await snap()).dialog?.title === 'Desligar o acesso pelo celular?')
+    await btn('ask-go').click()
     await untilSync(() => two.session.closed, 10_000, 'every session falls when the remote goes off')
     await until('the icon says off', async () => (await icon()).kind === 'off')
-    assert.match((await snap()).head, /^Desligada/)
+    assert.deepEqual([(await snap()).kind, (await snap()).head, (await snap()).text], ['off', 'Acesso pelo celular desligado', 'Seu aparelho continua pareado e volta sozinho quando você ligar.'])
     assert.equal((await ext(cli, 'remote.status')).on, false)
+    assert.deepEqual((await snap()).acts, ['on-again', 'server-edit'])
     await shot('desligada-1440')
-    assert.equal(await relayOpt('off').isChecked(), true, 'off: "Desligada" picked')
-    await relayOpt('own').check()
-    await until('the own relay remembered: "Ligar" with nothing to type', async () => {
-      const r = (await snap()).relay
-      return r.fields && r.acts.join() === 'relay-go' && !r.text.includes(RELAY_CHANGE_WARNING)
-    })
-    assert.match(await page.locator('.rr-relay input[data-field="relay-url"]').getAttribute('placeholder') ?? '', /agora: localhost:\d+/)
-    assert.equal(await page.inputValue('.rr-relay input[data-field="relay-web"]'), WEB, 'the phone app\'s address kept with it')
-    await relayBtn('relay-go').click()
+    await btn('on-again').click()
     await untilSync(() => relay.linkUp, 20_000, 'the house back at the relay')
     await until('on again', async () => (await icon()).kind === 'idle', 20_000)
     assert.equal(regDevices().find(d => d.deviceId === two.id)!.state, 'active', 'off kept the pairings')
