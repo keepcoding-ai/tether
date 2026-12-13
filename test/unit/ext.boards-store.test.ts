@@ -16,6 +16,20 @@ const home = async (): Promise<string> => { const h = await mkdtemp(join(tmpdir(
 const open = (h: string, io = fsIo) => openBoardsStore({ io, home: h })
 
 describe('boards store', () => {
+  test('kn: the way a narrow kanban shows its columns; horizontal is the default and takes the field away; an old record reads as horizontal', async () => {
+    const h = await home()
+    const s = open(h)
+    const b = await s.create({ name: 'Estreito' })
+    assert.equal(b.kn, undefined, 'a new board writes nothing')
+    const v = await s.set(b.id, { kn: 'vertical' })
+    assert.equal(v.kn, 'vertical')
+    assert.equal((await s.set(b.id, { kn: 'vertical' })).rev, v.rev, 'the same mode writes nothing')
+    assert.equal((await s.set(b.id, { kn: 'tabs' })).kn, 'tabs')
+    const back = await s.set(b.id, { kn: 'horizontal' })
+    assert.equal('kn' in back, false, 'horizontal is the absence of the field')
+    assert.equal(readBoard(await readFile(join(h, 'boards', `${b.id}.json`), 'utf8'), 'x').kn, undefined)
+    assert.throws(() => ARGS.set.parse({ id: b.id, kn: 'stack' }))
+  })
   test('create: an id in the shape, the default filter, kanban, rev 1, a file', async () => {
     const h = await home()
     const s = open(h)
