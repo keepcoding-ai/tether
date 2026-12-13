@@ -5,6 +5,7 @@ import * as claude from './claude/renderer.ts'
 import * as soul from './soul/renderer.ts'
 import * as hands from './hands/renderer.ts'
 import * as codex from './codex/renderer.ts'
+import * as codewhale from './codewhale/renderer.ts'
 import * as note from './note/renderer.ts'
 import * as framePads from './frame-pads/renderer.ts'
 import * as panelPadManager from './panel-pad-manager/renderer.ts'
@@ -41,6 +42,7 @@ export const extensions: readonly ExtensionEntry<TetherUi>[] = [
   { manifest: soul.manifest, activate: soul.activate },
   { manifest: hands.manifest, activate: hands.activate },
   { manifest: codex.manifest, activate: codex.activate },
+  { manifest: codewhale.manifest, activate: codewhale.activate },
   { manifest: note.manifest, activate: note.activate },
   { manifest: quickOpen.manifest, activate: quickOpen.activate },
   { manifest: framePads.manifest, activate: framePads.activate },

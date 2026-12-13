@@ -7,6 +7,7 @@ import { manifest as browser } from './browser/manifest.ts'
 import { manifest as channels } from './channels/manifest.ts'
 import { manifest as claude } from './claude/manifest.ts'
 import { manifest as codex } from './codex/manifest.ts'
+import { manifest as codewhale } from './codewhale/manifest.ts'
 import { manifest as computer } from './computer/manifest.ts'
 import { manifest as conductorClaude } from './conductor-claude/manifest.ts'
 import { manifest as conductorCodex } from './conductor-codex/manifest.ts'
@@ -44,6 +45,7 @@ export const manifests: readonly ExtensionManifest[] = [
   channels,
   claude,
   codex,
+  codewhale,
   computer,
   conductorClaude,
   conductorCodex,

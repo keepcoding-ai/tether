@@ -7,6 +7,7 @@ import * as claude from './claude/daemon.ts'
 import * as soul from './soul/daemon.ts'
 import * as hands from './hands/daemon.ts'
 import * as codex from './codex/daemon.ts'
+import * as codewhale from './codewhale/daemon.ts'
 import * as skills from './skills/daemon.ts'
 import * as browser from './browser/daemon.ts'
 import * as computer from './computer/daemon.ts'
@@ -33,6 +34,7 @@ export const extensions: readonly ExtensionEntry<TetherDaemon>[] = [
   { manifest: soul.manifest, activate: soul.activate },
   { manifest: hands.manifest, activate: hands.activate },
   { manifest: codex.manifest, activate: codex.activate },
+  { manifest: codewhale.manifest, activate: codewhale.activate },
   { manifest: skills.manifest, activate: skills.activate },
   { manifest: webBridge.manifest, activate: webBridge.activate },
   { manifest: browser.manifest, activate: browser.activate },
