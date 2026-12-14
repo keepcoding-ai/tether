@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { readArgs } from '../../extensions/boards/schema.ts'
-import { conds, defaultFilter, dirName, emptyFilter, fold, lineOf, passes, stagesOf, type Env, type Filter } from '../../extensions/boards/filter-rules.ts'
+import { conds, defaultFilter, dirName, emptyFilter, fold, lineOf, newBoardFilter, onlyThisDesk, passes, stagesOf, type Env, type Filter } from '../../extensions/boards/filter-rules.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
 
 const NOW = new Date(2026, 11, 12, 15, 0, 0).getTime()
@@ -25,6 +25,16 @@ describe('conds, empty and default', () => {
     assert.deepEqual(defaultFilter().mom, ['planning', 'doing', 'presenting'])
     assert.equal(lineOf(defaultFilter(), names), 'em aberto')
     assert.equal(lineOf(emptyFilter(), names), 'todas as issues, sem filtro')
+  })
+  test('a new board is born "desta mesa" alone in a desk, "em aberto" outside one; the default stays', () => {
+    assert.deepEqual(newBoardFilter(true), { desk: ['here'] })
+    assert.equal(lineOf(newBoardFilter(true), names), 'desta mesa')
+    assert.deepEqual(newBoardFilter(false), defaultFilter())
+    assert.equal(onlyThisDesk(newBoardFilter(true)), true)
+    assert.equal(onlyThisDesk({ desk: ['here'], mom: ['doing'] }), false)
+    assert.equal(onlyThisDesk({ desk: ['here', 'none'] }), false)
+    assert.equal(onlyThisDesk({ desk: ['d_1'] }), false)
+    assert.equal(onlyThisDesk(defaultFilter()), false)
   })
   test('a condition with nothing in it is not a condition', () => {
     const f: Filter = { agent: { role: 'any', not: false, v: [] }, tags: { how: 'any', v: [] }, mom: [], text: '  ', date: { by: 'changed', k: 'range' } }

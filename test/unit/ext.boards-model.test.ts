@@ -115,3 +115,40 @@ describe('more pages and the word', () => {
     assert.equal(d.hits('issue', NOW), 4, 'the haystack has issue#N')
   })
 })
+
+describe('empty: with the desk cut the daemon\'s totals of other desks do not count', () => {
+  const none = (): boolean => false
+  const mine = (s: Summary): boolean => s.number === 9
+  test('no desk cut: empty only when the daemon counts none', () => {
+    const d = new BoardData()
+    d.read(answer())
+    assert.equal(d.isEmpty(NOW, 2000), false)
+    d.read({ id: 'b_a', rev: 1, stages: [{ stage: 'doing', issues: [], total: 0 }] })
+    assert.equal(d.isEmpty(NOW, 2000), true)
+  })
+  test('other desks have issues and this one none, all read: empty', () => {
+    const d = new BoardData()
+    d.read({ id: 'b_a', rev: 1, stages: [{ stage: 'doing', issues: [sum(1), sum(2)], total: 2 }, { stage: 'planning', issues: [sum(3, { stage: 'planning' })], total: 1 }] })
+    d.deskPass = none
+    assert.equal(d.isEmpty(NOW, 2000), true)
+  })
+  test('the same with pages still to come: not empty yet; empty once the stage is read whole or reaches the cap', () => {
+    const d = new BoardData()
+    d.read({ id: 'b_a', rev: 1, stages: [{ stage: 'doing', issues: [sum(1), sum(2)], total: 5, next: 'x' }] })
+    d.deskPass = none
+    assert.equal(d.isEmpty(NOW, 2000), false)
+    assert.equal(d.isEmpty(NOW, 2), true, 'the cap stops the wait')
+    d.addMore('doing', [sum(3), sum(4), sum(5)], undefined)
+    assert.equal(d.isEmpty(NOW, 2000), true)
+  })
+  test('an issue of this desk arrives: not empty; the last one leaves: empty again', () => {
+    const d = new BoardData()
+    d.read({ id: 'b_a', rev: 1, stages: [{ stage: 'doing', issues: [sum(1)], total: 1 }] })
+    d.deskPass = mine
+    assert.equal(d.isEmpty(NOW, 2000), true)
+    d.apply(ev(sum(9)))
+    assert.equal(d.isEmpty(NOW, 2000), false)
+    d.apply(ev(undefined, sum(9).id, 'doing'))
+    assert.equal(d.isEmpty(NOW, 2000), true)
+  })
+})
