@@ -560,6 +560,20 @@ describe('someone else resolved it while the person wrote', () => {
     assert.equal(fa(r, q1, 'submit').disabled, false)
   })
 
+  test('Esc only takes the focus out of the field: her text stays, also through the next event; open again, Esc cancels as ever', async () => {
+    const { r, q1, input, other } = await overtaken()
+    assert.equal(input.fire('keydown', { key: 'Escape' }).defaultPrevented, true)
+    assert.equal(doc.activeElement, r.row(q1), 'the focus is on the row')
+    other({ answer: 'outra', reopen: true }, PERSON)
+    assert.equal(r.input(q1), input)
+    assert.equal(input.value, 'a nova')
+    assert.equal(r.pane.hasDraft(), true)
+    assert.equal(r.daemon.calls.length, 0)
+    other({ reopen: true })
+    r.press(input, 'Escape')
+    assert.equal(r.field(q1), undefined)
+  })
+
   test('a refused answer over: the cause by the line, the text in the field, and a new try works', async () => {
     const { r, q1 } = await overtaken()
     r.daemon.handler = () => { throw new Error(NO_DAEMON) }

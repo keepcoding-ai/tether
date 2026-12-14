@@ -604,8 +604,13 @@ export class Acts implements RowActs {
       if (e.isComposing) return true
       const f = this.fields.get(inField.dataset.f ?? '')
       if (!f) return true
-      // The newborn field has nothing to close: Esc takes the focus out and the text stays.
-      if (e.key === 'Escape') { e.preventDefault(); if (f.kind === 'd') this.host.focusPane(); else this.close(f.key, true) }
+      // The newborn field has nothing to close, and over somebody's answer only "Descartar" takes her text: there Esc takes the focus out and the text stays.
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        if (f.kind === 'd') this.host.focusPane()
+        else if (f.over?.taken === undefined) this.close(f.key, true)
+        else if (!this.sections?.focusRow(f.id)) this.host.focusPane()
+      }
       else if (e.key === 'Enter' && !((f.kind === 'a' || f.kind === 'r' || f.kind === 'd') && e.shiftKey)) { e.preventDefault(); if (!f.submit.hidden) void this.submit(f) }
       return true
     }
