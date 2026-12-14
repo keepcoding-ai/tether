@@ -625,7 +625,8 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
       const body = r.description ?? description
       return {
         issue: r.issue, description: body, doc, changed: [], removed: [], entries: r.entries,
-        ...(body === description ? {} : { newBody: true as const }), file: 'issue', write: () => writeIssue(r.issue, body),
+        // The mark of a changed vision goes in the document, not in the summary: an open screen reads it again.
+        ...(body === description && r.issue.visionChange === issue.visionChange ? {} : { newBody: true as const }), file: 'issue', write: () => writeIssue(r.issue, body),
       }
     }),
 

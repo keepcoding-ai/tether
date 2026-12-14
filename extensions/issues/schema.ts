@@ -114,6 +114,9 @@ export const Pause = z.object({
   seen: z.literal(true).optional(),
 }).strict()
 
+/** An agent changed a vision that is not its own and the vision's owner has not seen it yet: who, when, why, and the block as that owner last saw it, title included. */
+export const VisionChange = z.object({ by: Text, byName: z.string(), at: At, why: Text, before: Text }).strict()
+
 /** The issue's own properties, as the rules use them. The description is the body of the file and goes apart. */
 export const Issue = z.object({
   id: IssueId, number: z.number().int().min(1), title: Text,
@@ -123,6 +126,7 @@ export const Issue = z.object({
   /** What the closing said (the first line of its note, short): the outcome the list shows on a closed row. Gone when the issue reopens. */
   closedNote: Text.optional(),
   pause: Pause.optional(),
+  visionChange: VisionChange.optional(),
   /** Keys of the front matter the model does not know, written back as they came. */
   extra: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
 }).strict()
@@ -131,7 +135,7 @@ export const Issue = z.object({
 export type FrontMatter = Record<string, string | string[]>
 
 /** The front matter's key of each property, in the order they are written. */
-const KEY: Record<Exclude<keyof Issue, 'extra' | 'pause'>, string> = {
+const KEY: Record<Exclude<keyof Issue, 'extra' | 'pause' | 'visionChange'>, string> = {
   id: 'id', number: 'number', title: 'title', owner: 'owner', ownerName: 'owner_name', to: 'to', toName: 'to_name',
   openedBy: 'opened_by', openedByName: 'opened_by_name', tags: 'tags', channel: 'channel', desk: 'desk', created: 'created', updated: 'updated',
   closedAt: 'closed', closedBy: 'closed_by', closedByName: 'closed_by_name', closedNote: 'closed_note',
@@ -145,9 +149,14 @@ const PAUSE_KEY = {
 } as const
 const PAUSE_KEYS = Object.values(PAUSE_KEY) as string[]
 
+/** The same for the change of the vision. An older tether keeps these keys as unknown ones. */
+const VISION_KEY = { by: 'vision_changed_by', byName: 'vision_changed_by_name', at: 'vision_changed_at', why: 'vision_changed_why', before: 'vision_before' } as const
+const VISION_FIELDS = Object.keys(VISION_KEY) as (keyof VisionChange)[]
+
 /** The key in the file a path of the model means, for the words of a refusal. */
 function keyOfPath(path: readonly (string | number)[]): string {
   if (path[0] === 'pause') return PAUSE_KEY[path.slice(1).join('.') as keyof typeof PAUSE_KEY] ?? path.join('.')
+  if (path[0] === 'visionChange') return VISION_KEY[path[1] as keyof VisionChange] ?? path.join('.')
   return KEY[path[0] as keyof typeof KEY] ?? path.join('.')
 }
 
@@ -172,12 +181,21 @@ function pauseFrontMatter(pause: Pause): FrontMatter {
   return out
 }
 
+/** The mark, when it is whole: with a key missing (an older tether may lose one as it writes) there is nothing to go back to, and the issue still opens. */
+function readVisionChange(meta: FrontMatter): Record<string, unknown> | undefined {
+  const raw: Record<string, unknown> = Object.fromEntries(VISION_FIELDS.map((f) => [f, meta[VISION_KEY[f]] || undefined]))
+  raw.byName ??= raw.by
+  return VISION_FIELDS.some((f) => raw[f] === undefined) ? undefined : raw
+}
+
 /** The issue in the front matter of `file`. An empty value is an absent one; an absent name is the id it names. */
 export function readIssue(meta: FrontMatter, file: string): Issue {
   const raw: Record<string, unknown> = {}
-  const known = new Set<string>([...Object.values(KEY), ...PAUSE_KEYS])
+  const known = new Set<string>([...Object.values(KEY), ...PAUSE_KEYS, ...Object.values(VISION_KEY)])
   const pause = readPause(meta)
   if (pause) raw.pause = Object.fromEntries(Object.entries(pause).filter(([, v]) => v !== undefined))
+  const change = readVisionChange(meta)
+  if (change) raw.visionChange = change
   for (const prop of PROPS) {
     const value = meta[KEY[prop]]
     if (value === undefined || value === '') continue
@@ -197,7 +215,7 @@ export function issueFrontMatter(issue: Issue): FrontMatter {
     const value = issue[prop]
     if (value !== undefined) meta[KEY[prop]] = typeof value === 'number' ? String(value) : value
   }
-  return { ...meta, ...issue.pause ? pauseFrontMatter(issue.pause) : {}, ...issue.extra }
+  return { ...meta, ...issue.pause ? pauseFrontMatter(issue.pause) : {}, ...issue.visionChange ? Object.fromEntries(VISION_FIELDS.map((f) => [VISION_KEY[f], issue.visionChange![f]])) : {}, ...issue.extra }
 }
 
 // ---- activity.jsonl, summary, index.json, event ----------------------------------------------
@@ -268,6 +286,8 @@ export const IssueAttachment = z.object({ name: z.string(), size: Count, at: At,
 /** What the screen's `read` answers. */
 export const IssueDocument = z.object({
   summary: Summary, description: z.string(), rev: Count,
+  /** An agent changed the vision and its owner has not seen it yet; absent when there is nothing to see. */
+  visionChange: VisionChange.optional(),
   questions: z.array(Question), plan: z.array(PlanItem), yours: z.array(Yours), deliverables: z.array(Deliverable),
   /** The workflow, its deviations and where it came from; absent when a document has none. */
   workflow: z.array(WfRule).optional(), dev: z.array(Deviation).optional(), wf: Wf.optional(),
@@ -328,7 +348,7 @@ export const ARGS = {
   }).strict(),
   list: z.object({ ...filter, closed: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional(), cursor: z.string().optional() }).strict(),
   read: z.object({ issue: Ref, item: ItemId.optional(), section: z.enum(LISTS).optional(), activity: z.boolean().optional(), all: z.boolean().optional() }).strict(),
-  /** `vision`: the whole vision ("" takes it away); `why`: why it changed. */
+  /** `vision`: the whole vision ("" takes it away); `why`: why it changed, required of an agent that changes the vision of another. */
   set: z.object({ issue: Ref, title: z.string().optional(), vision: z.string().optional(), description: z.string().optional(), why: z.string().optional(), owner: z.string().optional(), to: z.string().optional(), tags: z.array(z.string()).optional() }).strict(),
   /** The channel the issue is tied to: a room name or a channel id; "" unties it. */
   channel: z.object({ issue: Ref, channel: z.string() }).strict(),
@@ -353,6 +373,9 @@ export const ARGS = {
   resume: z.object({ issue: Ref.optional(), filter: ListFilter.optional(), batch: z.string().optional(), note: z.string().optional() }).strict(),
   /** Request only: the person opened an issue an agent paused; the pause stops waiting for her. */
   seen: z.object({ issue: Ref }).strict(),
+  /** Request only: the person saw that an agent changed the vision, or puts it back as it was. */
+  'vision-seen': z.object({ issue: Ref }).strict(),
+  'vision-restore': z.object({ issue: Ref }).strict(),
   link: z.object({ issue: Ref, item: ItemId.optional() }).strict(),
   /** Request only: the person's word about the issue, or an item of it (an attachment by its key), straight to an agent's pane. */
   discuss: z.object({ issue: Ref, item: z.string().optional(), agent: z.string(), text: z.string().optional() }).strict(),
@@ -460,6 +483,7 @@ export type ItemsDoc = z.infer<typeof ItemsDoc>
 export type Issue = z.infer<typeof Issue>
 export type SummaryPause = z.infer<typeof SummaryPause>
 export type Pause = z.infer<typeof Pause>
+export type VisionChange = z.infer<typeof VisionChange>
 export type PauseKind = (typeof PAUSES)[number]
 export type ListFilter = z.infer<typeof ListFilter>
 export type ActivityEntry = z.infer<typeof ActivityEntry>

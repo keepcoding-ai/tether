@@ -437,6 +437,10 @@ export class IssuesClient {
   resume(issue: string): Promise<ActResult> { return this.call('resume', issue, { issue }) }
   /** The person opened an issue an agent paused: it stops waiting for her. */
   seePause(issue: string): Promise<ActResult> { return this.call('seen', issue, { issue }) }
+  /** The person saw that an agent changed the vision: the document's `visionChange` goes. */
+  seeVisionChange(issue: string): Promise<ActResult> { return this.call('vision-seen', issue, { issue }) }
+  /** Puts the vision back as it was before that change; refused (`bad-state`) when there is none. */
+  restoreVision(issue: string): Promise<ActResult> { return this.call('vision-restore', issue, { issue }) }
   /** The markdown block of an item, read now (the item's own `read`); "" when it has none. Asked only when the person opens it. */
   async block(issue: string, item: string): Promise<string> {
     const r = await this.call<{ block?: string }>('read', issue, { issue, item })
