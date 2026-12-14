@@ -181,11 +181,11 @@ function pauseFrontMatter(pause: Pause): FrontMatter {
   return out
 }
 
+/** The mark, when it is whole: with a key missing (an older tether may lose one as it writes) there is nothing to go back to, and the issue still opens. */
 function readVisionChange(meta: FrontMatter): Record<string, unknown> | undefined {
-  const given = VISION_FIELDS.map((f) => [f, meta[VISION_KEY[f]]] as const).filter(([, v]) => v !== undefined && v !== '')
-  if (given.length === 0) return undefined
-  const raw: Record<string, unknown> = Object.fromEntries(given)
-  return { ...raw, byName: raw.byName ?? raw.by }
+  const raw: Record<string, unknown> = Object.fromEntries(VISION_FIELDS.map((f) => [f, meta[VISION_KEY[f]] || undefined]))
+  raw.byName ??= raw.by
+  return VISION_FIELDS.some((f) => raw[f] === undefined) ? undefined : raw
 }
 
 /** The issue in the front matter of `file`. An empty value is an absent one; an absent name is the id it names. */

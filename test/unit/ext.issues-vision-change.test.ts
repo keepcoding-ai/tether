@@ -229,6 +229,14 @@ describe('on disk', () => {
     assert.throws(() => readIssue({ ...meta, vision_changed_at: 'ontem' }, 'ISSUE.md'), /vision_changed_at: veio "ontem"/)
   })
 
+  test('a mark that lost a key is none, and the issue still opens', () => {
+    const { meta } = parseFrontmatter(fileOf(marked(hard[0]!)))
+    for (const key of ['vision_changed_by', 'vision_changed_at', 'vision_changed_why', 'vision_before']) {
+      const { [key]: _gone, ...rest } = meta
+      assert.deepEqual(readIssue(rest, 'ISSUE.md'), issue, key)
+    }
+  })
+
   test('CRLF through the whole way: the mark keeps it and the vision comes back with it', async () => {
     const description = `${BLOCK}\n\n## Pedido\n\ntexto\n`.replace(/\n/g, '\r\n')
     const b = await bench({ description })
