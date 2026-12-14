@@ -3,6 +3,8 @@
 // (the binding's recipe, verbatim: the client knows the flags that find the session: -a, -H, -g, -P...).
 // Sessions live on the soul server, so nothing about them can be read locally: sessionExists is 'unknown'
 // and the title is whatever the rename events put in the binding.
+// The one thing read locally is the conversation of a session whose engine runs in this process (no `-H` in the recipe): the
+// engine writes it under the agent's own folder, in Claude Code's jsonl (findSoulTranscript). The Direto reads it from there.
 // The same file also carries the client's `turn` lines (busy|idle, written on every change): the daemon feeds them to
 // the attention turn (daemon/attention.ts `signal`), and from the first one the Enter / quiet heuristic stands down.
 // The polite pause request (<slot>.pause-request.json) is read by the client itself, which answers in <slot>.pause.jsonl
@@ -23,13 +25,15 @@
 //   5. Elsewhere, or when nothing is found: the bare `soul` (spawn resolves it).
 // Whichever node the command ends up with runs as <home>/bin/tether-soul.exe (core/exe.ts): a panel of the
 // soul survives a "kill every node.exe" and shows its own name in the Task Manager.
+import { access, readdir } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
 import { withColorSupport } from './termenv.ts'
 import type { Binding } from '../core/event.ts'
 import { exeLog } from '../core/exe.ts'
 import type { Executor } from '../exec/executor.ts'
 import { canonicalDir, slotEventsPath } from '../core/paths.ts'
 import { agentExecutor, plainEnv } from './agent-exec.ts'
-import { ENV_AGENT, ENV_HOME, ENV_SLOT, type AgentAdapter, type LaunchPlan, type PlanInput } from './types.ts'
+import { ENV_AGENT, ENV_HOME, ENV_SLOT, type AgentAdapter, type LaunchPlan, type PlanInput, type TranscriptRef } from './types.ts'
 
 export const ENV_SOUL_CMD = 'TETHER_SOUL_CMD'
 export const ENV_SOUL_REPORT = 'SOUL_SESSION_REPORT'
@@ -142,4 +146,51 @@ async function title(binding: Binding): Promise<string | undefined> {
   return binding.title
 }
 
-export const soulAdapter: AgentAdapter = { name: 'soul', resumes: true, plan, sessionExists, title }
+/** The value of the first of `flags` in a recipe's args (`-a <value>`), if any. */
+const flagValue = (args: readonly string[], ...flags: string[]): string | undefined => {
+  const i = args.findIndex((a) => flags.includes(a))
+  return i >= 0 ? args[i + 1] : undefined
+}
+
+/** The format of a conversation kept on a soul server: no parser reads it, so the Direto answers `degraded` (and says so). */
+export const SOUL_REMOTE_FORMAT = 'soul-server'
+
+const exists = (p: string): Promise<boolean> => access(p).then(() => true, () => false)
+
+/**
+ * Where an in-process soul keeps a session's conversation (soul-sdk utils/sessionPaths.ts and sessionRawPath.ts, 12/2026):
+ *   <agent root>/.soul/profiles/<profile>/sessions/<session id>/session.jsonl     every session today, Claude Code's jsonl
+ *   <agent root>/.soul/profiles/<profile>/sessions/<session id>/raw/<nnnnnn>.jsonl   the segmented layout: the same lines cut
+ *     in numbered files (each opens with a `raw-segment` header line, noise to the reader); only the last one grows, and it
+ *     is the one answered, so the Direto of a segmented session starts at its newest segment.
+ * The agent root is the recipe's `-a` when it is a folder, else the folder the session ran in. The profile is the recipe's
+ * `-P`, tried first; otherwise the profiles are listed (a few folders) and each asked for the session.
+ * A session over `-H` is on the server: SOUL_REMOTE_FORMAT, with no file. Undefined when nothing is on disk (yet).
+ */
+export async function findSoulTranscript(binding: Pick<Binding, 'sessionId' | 'cwd' | 'resume'>): Promise<TranscriptRef | undefined> {
+  const args = binding.resume?.args ?? []
+  if (flagValue(args, '-H', '--host') !== undefined) return { file: '', format: SOUL_REMOTE_FORMAT }
+  if (!/^[A-Za-z0-9-]+$/.test(binding.sessionId)) return undefined
+  const agent = flagValue(args, '-a', '--agent')
+  const root = agent !== undefined && isAbsolute(agent) ? agent : binding.resume?.cwd ?? binding.cwd
+  const profiles = join(root, '.soul', 'profiles')
+  const named = flagValue(args, '-P', '--profile')
+  let names: string[]
+  try { names = await readdir(profiles) } catch { return undefined }
+  if (named !== undefined) names = [named, ...names.filter((n) => n !== named)]
+  for (const name of names) {
+    const dir = join(profiles, name, 'sessions', binding.sessionId)
+    const single = join(dir, 'session.jsonl')
+    if (await exists(single)) return { file: single, format: 'claude' }
+    let segments: string[]
+    try { segments = (await readdir(join(dir, 'raw'))).filter((f) => /^\d{6,}\.jsonl$/.test(f)).sort((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10)) } catch { continue }
+    if (segments.length) return { file: join(dir, 'raw', segments[segments.length - 1]!), format: 'claude' }
+  }
+  return undefined
+}
+
+async function transcript(binding: Binding): Promise<TranscriptRef | undefined> {
+  return findSoulTranscript(binding)
+}
+
+export const soulAdapter: AgentAdapter = { name: 'soul', resumes: true, plan, sessionExists, title, transcript }
