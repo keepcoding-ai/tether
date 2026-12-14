@@ -4,6 +4,7 @@
 import type { OutsideQuote } from '../../channels/renderer/embed.ts'
 import { issueUrl, USER } from '../rules.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
+import { issueTitled } from '../words.ts'
 import { itemFacts } from './quote-rules.ts'
 
 /** A channel as the issue's screen needs it: its room, whether it is closed and how many agents are in it (the feed's `list`). */
@@ -66,7 +67,7 @@ const addressee = (s: Pick<Summary, 'owner'>): { to: string } | Record<string, n
 
 /** The issue itself, quoted: `issue#12`, the address "Copiar link" gives and the title. */
 export const issueQuote = (s: Pick<Summary, 'id' | 'number' | 'title' | 'owner'>, state?: { state: string; tone?: 'good' | 'warn' }): OutsideQuote =>
-  ({ label: issueRef(s), link: issueUrl(s.id), text: s.title, card: { title: s.title, part: '', ...state, ...addressee(s) } })
+  ({ label: issueRef(s), link: issueUrl(s.id), text: s.title, card: { title: issueTitled(s), part: '', ...state, ...addressee(s) } })
 
 /** What "Discutir esse assunto" puts in the channel's box: the issue or one of its items, as the document has it now, with the address "Copiar link" gives. */
 export function quoteOf(doc: IssueDocument, item?: string): OutsideQuote | undefined {
@@ -75,7 +76,7 @@ export function quoteOf(doc: IssueDocument, item?: string): OutsideQuote | undef
   if (!f) return undefined
   const state = { state: f.state, ...(f.tone ? { tone: f.tone } : {}) }
   if (item === undefined) return issueQuote(s, state)
-  return { label: `${issueRef(s)} · ${shorten(f.text)}`, link: issueUrl(s.id, item), text: f.text, card: { title: s.title, part: f.part, ...state, ...addressee(s) } }
+  return { label: `${issueRef(s)} · ${shorten(f.text)}`, link: issueUrl(s.id, item), text: f.text, card: { title: issueTitled(s), part: f.part, ...state, ...addressee(s) } }
 }
 
 /** "Discutir com quem?": the open channels but the issue's own, each with how many are in it (the person is one of them). */

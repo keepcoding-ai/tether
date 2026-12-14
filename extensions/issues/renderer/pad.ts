@@ -19,7 +19,9 @@ import { icon } from '../../../app/renderer/icons.ts'
 import { VirtualRows, type ResourcePadStats } from '../../../app/renderer/resource-pad.ts'
 import type { RowLayout } from '../../../app/renderer/resource-pad-rules.ts'
 import type { PauseKind, Summary } from '../schema.ts'
+import { issueTitled } from '../words.ts'
 import { newerSummary } from './doc-rules.ts'
+import { paneTitle } from './pane-rules.ts'
 import type { IssueListPage, IssuesClient, ListArgs, PauseAsk } from './client.ts'
 import type { ActMenuRow } from './acts.ts'
 import { dragHold, dragIssue } from './drag-hold.ts'
@@ -1302,7 +1304,7 @@ export class IssuesPad implements PadView {
     if (hit.length === 0) { this.deps.say(`${BATCH_LABEL[act]}: nenhuma das ${chosen.length} escolhidas se aplica.`); return }
     let ask: PauseAsk | undefined
     if (act === 'suspend' || act === 'hibernate') {
-      ask = await this.deps.askPause(act === 'suspend' ? 'suspended' : 'hibernated', hit.length === 1 ? hit[0]!.title : `${hit.length} issues`)
+      ask = await this.deps.askPause(act === 'suspend' ? 'suspended' : 'hibernated', hit.length === 1 ? issueTitled(hit[0]!) : `${hit.length} issues`)
       if (ask === undefined || this.disposed) return
     }
     this.batching = true
@@ -1642,7 +1644,8 @@ export class IssuesPad implements PadView {
     this.mode = 'detail'
     this.detailKind = 'issue'
     this.detailId = id
-    this.detailTitle = this.env.summary(id)?.title ?? 'Issue'
+    const s = this.env.summary(id)
+    this.detailTitle = paneTitle(s?.title, s?.number)
     this.detail = this.deps.detail(id, this.detailBox, (t) => { if (t && t !== this.detailTitle) { this.detailTitle = t; this.paintCrumb() } })
     this.detail.setVisible(this.visible)
     this.paintMode()

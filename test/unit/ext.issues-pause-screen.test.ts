@@ -69,7 +69,7 @@ describe('what waits for the person (the daemon\'s rule the screen reads)', () =
     assert.deepEqual(tab.marks, [{ kind: 'count', count: 1, tip: 'ana suspendeu: espera o contrato' }])
     const w = waitingOf(s)!
     assert.equal(w.owner, 'a1')
-    assert.equal(sealMessage(w), 'Levantar a planta: ana suspendeu: espera o contrato')
+    assert.equal(sealMessage(w), '#1 Levantar a planta: ana suspendeu: espera o contrato')
     assert.equal(waitingOf({ ...s, withYou: 0 }), undefined)
   })
 })
@@ -100,6 +100,7 @@ describe('the list marks', () => {
     const r = await source.open!(HIBERNATED_ID, { cwd: '' } as never)
     assert.deepEqual(lists.at(-1), { pause: 'hibernated', limit: 50 })
     assert.equal(picks[0]!.title, 'Issues hibernadas')
+    assert.match((picks[0]!.rows[0] as { label: string }).label, /^#\d+ Velha$/)
     assert.match((r as { options: { id: string } }).options.id, /i_h/)
   })
 })
@@ -107,7 +108,7 @@ describe('the list marks', () => {
 describe('the form', () => {
   const host = (answers: unknown[]): PauseFlowHost & { titles: string[] } => {
     const titles: string[] = []
-    return { titles, pick: async (spec) => { titles.push(spec.title); return answers.shift() as never }, issues: async () => [{ id: 'i_2', label: 'Outra', detail: '#2' }] }
+    return { titles, pick: async (spec) => { titles.push(spec.title); return answers.shift() as never }, issues: async () => [{ id: 'i_2', label: '#2 Outra' }] }
   }
   test('reason and way back, all optional: "Sem motivo" and "Pronto" ask for nothing', async () => {
     const none = (askPause as (h: PauseFlowHost, k: 'suspended', t: string) => Promise<unknown>)

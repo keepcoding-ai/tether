@@ -9,6 +9,7 @@
 import type { ChannelStrip, ChannelStripProvider } from '../../channels/renderer/embed.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { Summary } from '../schema.ts'
+import { issueTitled } from '../words.ts'
 import { currentOf } from './channel-rules.ts'
 import type { IssueListPage, ListArgs } from './client.ts'
 import { nowOf, STAGE_NAME } from './view-rules.ts'
@@ -86,10 +87,10 @@ export class ChannelStrips implements ChannelStripProvider {
     const now = nowText(current)
     return {
       flag: STAGE_NAME[current.stage],
-      title: current.title,
+      title: issueTitled(current),
       open: () => { this.host.open(current.id) },
       ...(now !== undefined ? { now } : {}),
-      ...(others.length > 0 ? { others: others.map((o) => ({ id: o.id, title: o.title, ...(o.withYou > 0 ? { hot: true } : {}) })) } : {}),
+      ...(others.length > 0 ? { others: others.map((o) => ({ id: o.id, title: issueTitled(o), ...(o.withYou > 0 ? { hot: true } : {}) })) } : {}),
       switchTo: (id) => {
         if (!others.some((o) => o.id === id)) return
         this.chosen.set(channelId, id)

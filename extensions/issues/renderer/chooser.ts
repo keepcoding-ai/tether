@@ -5,6 +5,8 @@ import type { ChoiceResolution, ChooserPlace, ChooserSource } from '../../../app
 import type { ChooserSourceItem } from '../../../app/renderer/chooser-types.ts'
 import type { ArgsOf, Summary } from '../schema.ts'
 import type { ActResult, IssueListPage, ListArgs } from './client.ts'
+import { issueNo, issueTitled } from '../words.ts'
+import { fold } from './pad-rules.ts'
 import { issueParams, issuePaneId, paneTitle } from './pane-rules.ts'
 import { pauseView, STAGE_NAME, waitingPause } from './view-rules.ts'
 import { sharedDetail, type SharedInfo } from './wf-rules.ts'
@@ -61,18 +63,18 @@ export function createRow(typed: string): ChooserSourceItem {
   return { ...base, id: `${NEW_ID}:${typed}`, name: `Criar issue: ${typed}`, hint: 'com este título; o dono é o agente ao lado, se houver', primary: true, button: { verb: 'create', name: `issue: ${typed}` } }
 }
 
-/** One open issue: its title, who owns it and in which state (the screen's English names), and how many things wait for the person. */
+/** One open issue: its number and title, who owns it and in which state (the screen's English names), and how many things wait for the person. */
 export function issueRow(s: Summary, typed: string, now: number = Date.now()): ChooserSourceItem {
   const pause = s.pause ? pauseView(s.pause, now) : undefined
   const hint = `${s.ownerName ?? 'sem dono'} · ${STAGE_NAME[s.stage]}`
   // The daemon decided that this issue answers the text (it also reads tags, owner and body): the words stay as keywords so the chooser's own filter keeps it.
   return {
-    id: s.id, name: s.title, icon: 'flag', section: SECTION,
+    id: s.id, name: issueTitled(s), icon: 'flag', section: SECTION,
     // A paused issue says so in its hint: what the person waits for is the pause an agent made and she has not seen.
     hint: pause ? `${hint} · ${waitingPause(s) ?? pause.text}${pause.canReturn ? ' · pode voltar' : ''}` : hint,
-    keywords: [`#${s.number}`, String(s.number), ...s.tags, ...(s.ownerName ? [s.ownerName] : []), ...words(typed)],
+    keywords: [issueNo(s.number), String(s.number), ...s.tags, ...(s.ownerName ? [s.ownerName] : []), ...words(typed)],
     ...(s.withYou > 0 ? { badge: String(s.withYou) } : {}),
-    button: { verb: 'open', name: s.title },
+    button: { verb: 'open', name: issueTitled(s) },
   }
 }
 
@@ -121,7 +123,7 @@ export const refusalWords = (e: unknown): string => {
   return `${cause}${/[.!?…]$/.test(cause) ? '' : '.'} Nada foi criado; o que você digitou continua no campo.`
 }
 
-/** The tab to open for an issue (the same the link opens). */
+/** The tab to open for an issue (the same the link opens); `title` as `issueTitled` writes it. */
 export function paneOptionsOf(issue: string, title: string | undefined): { id: string; component: string; tabComponent: string; title: string; params: Record<string, unknown> } {
   return { id: issuePaneId(issue), component: ISSUE_COMPONENT, tabComponent: ISSUE_TAB, title: paneTitle(title), params: issueParams(issue) }
 }
@@ -130,17 +132,18 @@ export function paneOptionsOf(issue: string, title: string | undefined): { id: s
  * The creation after the title, the one gesture of the `+` and of the pad: the workflow is asked now, only when the screen offers it
  * (Esc or "Nenhum" still creates the issue); the issue made, or the refusal in words (nothing was made).
  */
-export async function createIssue(host: Pick<ChooserHost, 'create' | 'workflows' | 'pickWorkflow'>, title: string, owner: string | undefined): Promise<{ id: string; title: string } | { error: string }> {
+export async function createIssue(host: Pick<ChooserHost, 'create' | 'workflows' | 'pickWorkflow'>, title: string, owner: string | undefined): Promise<{ id: string; number: number; title: string } | { error: string }> {
   try {
     const wfRows = host.workflows && host.pickWorkflow ? workflowRows(await host.workflows()) : []
     const workflow = wfRows.length === 0 ? NO_WORKFLOW : (await host.pickWorkflow!(wfRows)) ?? NO_WORKFLOW
     const r = await host.create({ title, ...(owner ? { owner } : {}), ...(workflow === NO_WORKFLOW ? {} : { workflow }) })
-    return { id: r.summary.id, title: r.summary.title }
+    return { id: r.summary.id, number: r.summary.number, title: r.summary.title }
   } catch (e) {
     return { error: refusalWords(e) }
   }
 }
 
+/** `titleOf`: the number and title of an issue the screen already knows. */
 export function issueChooser(host: ChooserHost, titleOf: (issue: string) => string | undefined): ChooserSource {
   let failure = ''
   const rows = async (query: string | undefined): Promise<readonly ChooserSourceItem[]> => {
@@ -154,9 +157,11 @@ export function issueChooser(host: ChooserHost, titleOf: (issue: string) => stri
       failure = ''
       const now = host.now()
       const ordered = orderIssues(waiting.issues, rest.issues)
+      // The name starts with the number, so the chooser ranks a title that starts with the text as high as the create row: the order given here keeps it first.
+      const starts = (s: Summary): boolean => typed !== '' && fold(s.title).startsWith(fold(typed))
       const back = ordered.filter((s) => s.pause?.canReturn === true).length
       return [
-        createRow(typed), ...ordered.map((s) => issueRow(s, typed, now)),
+        ...ordered.filter(starts).map((s) => issueRow(s, typed, now)), createRow(typed), ...ordered.filter((s) => !starts(s)).map((s) => issueRow(s, typed, now)),
         ...(back > 0 ? [returnRow(back, typed)] : []), ...((rest.hibernated ?? 0) > 0 ? [hibernatedRow(rest.hibernated!, typed)] : []),
       ]
     } catch (e) {
@@ -172,7 +177,7 @@ export function issueChooser(host: ChooserHost, titleOf: (issue: string) => stri
   const make = async (title: string, place: ChooserPlace): Promise<ChoiceResolution> => {
     const owner = neighbourAgent(place.reference, place.reference ? host.groupOf(place.reference) : [], (id) => host.agentOf(id))
     const r = await createIssue(host, title, owner)
-    return ('error' in r ? { error: r.error } : { options: paneOptionsOf(r.id, r.title) }) as ChoiceResolution
+    return ('error' in r ? { error: r.error } : { options: paneOptionsOf(r.id, issueTitled(r)) }) as ChoiceResolution
   }
 
   return {
@@ -185,10 +190,11 @@ export function issueChooser(host: ChooserHost, titleOf: (issue: string) => stri
         try {
           const page = await host.list(hibernated ? { pause: 'hibernated', limit: ROWS_MAX } : { canReturn: true, limit: ROWS_MAX })
           const now = host.now()
-          const picked = await host.pickIssue(hibernated ? 'Issues hibernadas' : 'Issues que podem voltar', page.issues.map((s) => ({ id: s.id, label: s.title, detail: s.pause ? pauseView(s.pause, now).text : '' })))
+          const picked = await host.pickIssue(hibernated ? 'Issues hibernadas' : 'Issues que podem voltar', page.issues.map((s) => ({ id: s.id, label: issueTitled(s), detail: s.pause ? pauseView(s.pause, now).text : '' })))
           if (picked === undefined) return undefined
           if (host.reveal(picked)) return { done: true }
-          return { options: paneOptionsOf(picked, page.issues.find((s) => s.id === picked)?.title ?? titleOf(picked)) } as ChoiceResolution
+          const found = page.issues.find((s) => s.id === picked)
+          return { options: paneOptionsOf(picked, found ? issueTitled(found) : titleOf(picked)) } as ChoiceResolution
         } catch (e) { return { error: `${e instanceof Error ? e.message : String(e)} Confira o tetherd e abra o + de novo.` } }
       }
       if (id === NEW_ID) {

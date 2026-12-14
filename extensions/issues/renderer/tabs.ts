@@ -9,11 +9,11 @@ import { plural, tabCount, waitingPause } from './view-rules.ts'
 
 export const CLOSE_LABEL = 'Fechar painel'
 
-/** An issue's tab: the flag (the channel's icon while it shows the channel), the title and, when anything waits for the person, how many. */
-export function issueTabView(title: string | undefined, summary: Pick<Summary, 'withYou' | 'pause'> | undefined, view: PaneView = 'issue'): PaneTabView {
+/** An issue's tab: the flag (the channel's icon while it shows the channel), the number and title (the pane's own title while the issue was not read) and, when anything waits for the person, how many. */
+export function issueTabView(title: string | undefined, summary: (Pick<Summary, 'withYou' | 'pause'> & Partial<Pick<Summary, 'number' | 'title'>>) | undefined, view: PaneView = 'issue'): PaneTabView {
   const count = summary ? tabCount(summary) : 0
   return {
-    icon: view === 'channel' ? 'chats-circle' : 'flag', title: paneTitle(title),
+    icon: view === 'channel' ? 'chats-circle' : 'flag', title: summary?.title === undefined ? paneTitle(title) : paneTitle(summary.title, summary.number),
     ...(count > 0 ? { marks: [{ kind: 'count' as const, count, tip: (summary ? waitingPause(summary) : undefined) ?? `com você: ${plural(count, 'coisa espera', 'coisas esperam')}` }] } : {}),
   }
 }
