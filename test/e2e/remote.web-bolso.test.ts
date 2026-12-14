@@ -38,6 +38,7 @@ import { removeHome, uniquePipe } from '../unit/daemon.helpers.ts'
 import { benchHome, until } from '../unit/remoted.helpers.ts'
 import { guardAppEnv } from './app-env.ts'
 import { Screen } from './harness.ts'
+import { keyedAgent, slotKeyOf } from './slot-key.ts'
 
 const root = resolve(import.meta.dirname, '..', '..')
 const shots = resolve(process.env.REMOTE_SHOTS_DIR ?? join(root, 'test', 'e2e', 'artifacts'))
@@ -169,9 +170,9 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
   const turnsOnTerminal = async (): Promise<number> => ((await terminal()).match(/● /g) ?? []).length
   const appendAgent = (uuid: string, said: string): void =>
     appendFileSync(transcript, JSON.stringify({ type: 'assistant', uuid, timestamp: new Date().toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: said }] } }) + '\n')
-  /** The agent of the bench speaks in a channel by the CLI's road (the pipe's `verb` request). */
+  /** The agent of the bench speaks in a channel by the CLI's road (the pipe's `verb` request, with the key of its own pane). */
   const agentSays = async (args: Record<string, unknown>): Promise<void> => {
-    const r = (await cli.request({ t: 'verb', ns: 'channels', name: 'say', slotId, args })) as unknown as { verb: VerbResult }
+    const r = (await cli.request({ t: 'verb', ns: 'channels', name: 'say', slotId, args, key: slotKeyOf(shim, slotId) })) as unknown as { verb: VerbResult }
     assert.notEqual(r.verb.isError, true, `say: ${r.verb.text}`)
   }
   /** Writes in the Direto's box and sends, again while the agent's pane is still taking the last message in ("busy"). */
@@ -214,8 +215,9 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     mkdirSync(work, { recursive: true })
     mkdirSync(join(cfg, 'projects', encodeProjectDir(work)), { recursive: true })
     copyFileSync(FIXTURE, transcript)
-    if (process.platform === 'win32') writeFileSync(join(shim, 'claude.cmd'), `@echo off\r\n"${process.execPath}" "${FAKE}" %*\r\n`)
-    else writeFileSync(join(shim, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`, { mode: 0o755 })
+    const agentPath = keyedAgent(shim, FAKE)
+    if (process.platform === 'win32') writeFileSync(join(shim, 'claude.cmd'), `@echo off\r\n"${process.execPath}" "${agentPath}" %*\r\n`)
+    else writeFileSync(join(shim, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${agentPath}" "$@"\n`, { mode: 0o755 })
     const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
     saved[pathKey] = process.env[pathKey]
     process.env[pathKey] = `${shim}${process.platform === 'win32' ? ';' : ':'}${process.env[pathKey] ?? ''}`

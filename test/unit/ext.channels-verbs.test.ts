@@ -107,7 +107,7 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
   /** The CLI exit: the pipe's `verb` request (no slot key: the identity is not proven). */
   const cli = async (caller: string, name: string, args: Record<string, unknown> = {}, key?: string): Promise<VerbResult> =>
     ((await rec.client.request({ t: 'verb', ns: 'channels', name, slotId: caller, args, ...(key ? { key } : {}) })) as unknown as { verb: VerbResult }).verb
-  /** The CLI exit with the slot's key, as a pane runs it: what manages a channel asks for it. */
+  /** The CLI exit with the slot's key, as a pane runs it: what manages a channel, speaks or leaves asks for it. */
   const provenCli = (caller: string, name: string, args: Record<string, unknown> = {}): Promise<VerbResult> => cli(caller, name, args, door.slotKeys.issue(caller))
 
   let A: string, B: string, C: string, D: string
@@ -588,20 +588,20 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
       assert.equal(data(await call(F, 'list')).channels.find((c: { id: string }) => c.id === b).muted, false)
     })
 
-    test('proven: false runs and leaves marked; the CLI exit gives the same errors and results as the MCP exit', async () => {
+    test('speech without proof is refused; with the key the CLI exit gives the same errors and results as the MCP exit', async () => {
       const id = data(await call(E, 'create', { name: 'duas-saidas', members: [F] })).channel.id
       const unproven = await call(F, 'say', { canal: id, text: 'sem prova' }, { proven: false })
-      assert.equal(unproven.isError, undefined)
+      assert.equal(codeOf(unproven), 'not-proven')
       assert.equal(data(unproven).proven, false)
-      assert.match(unproven.text, /sem prova de identidade/)
+      assert.equal(codeOf(await cli(F, 'say', { canal: id, text: 'sem chave' })), 'not-proven')
       assert.equal(data(await call(F, 'say', { canal: id, text: 'com prova' })).proven, undefined)
 
-      const viaPipe = await cli(F, 'say', { canal: id, text: 'pelo pipe', to: ['h-dona'] })
+      const viaPipe = await provenCli(F, 'say', { canal: id, text: 'pelo pipe', to: ['h-dona'] })
       assert.equal(viaPipe.isError, undefined, viaPipe.text)
-      assert.equal(data(viaPipe).proven, false)
+      assert.equal(data(viaPipe).proven, undefined)
       assert.deepEqual(Object.keys(clean(viaPipe) as object).sort(), Object.keys(clean(await call(F, 'say', { canal: id, text: 'pelo mcp', to: ['h-dona'] })) as object).sort())
 
-      assert.equal(codeOf(await cli(F, 'say', { canal: id, text: 'x', to: ['ninguem'] })), 'unknown-member')
+      assert.equal(codeOf(await provenCli(F, 'say', { canal: id, text: 'x', to: ['ninguem'] })), 'unknown-member')
       assert.equal(codeOf(await call(F, 'say', { canal: id, text: 'x', to: ['ninguem'] })), 'unknown-member')
       assert.equal(codeOf(await provenCli(F, 'remove', { canal: id, agent: E })), 'not-owner')
       assert.equal(codeOf(await provenCli(F, 'mute', { canal: id, agent: E })), 'not-owner')
@@ -610,8 +610,8 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
       assert.deepEqual([data(muted).changed, data(muted).already], [[{ id: F, name: 'h-fala' }], []])
       assert.deepEqual(clean(await provenCli(E, 'mute', { canal: id, agent: F })), { ...(clean(await call(E, 'mute', { canal: id, agent: F })) as object) })
       assert.deepEqual(clean(await provenCli(E, 'unmute', { canal: id, agent: F })), { channel: { id, name: 'duas-saidas' }, changed: [{ id: F, name: 'h-fala' }], already: [], failed: [], proven: undefined })
-      assert.deepEqual(clean(await cli(F, 'leave', { canal: id })), { channel: { id, name: 'duas-saidas' }, left: true, proven: undefined })
-      assert.equal(codeOf(await cli(F, 'leave', { canal: id })), 'not-member')
+      assert.deepEqual(clean(await provenCli(F, 'leave', { canal: id })), { channel: { id, name: 'duas-saidas' }, left: true, proven: undefined })
+      assert.equal(codeOf(await provenCli(F, 'leave', { canal: id })), 'not-member')
       assert.equal(data(await cli(F, 'join', { canal: id })).already, false)
     })
   })

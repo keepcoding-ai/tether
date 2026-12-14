@@ -8,7 +8,7 @@ const pinning = (name: 'pin' | 'unpin', description: string, help: string, did: 
   name, description, help,
   input: { type: 'object', properties: { canal: CANAL_PROP, seq: { type: 'integer', description: 'The seq of the message.' } }, required: ['canal', 'seq'] },
   positional: ['canal', 'seq'],
-  manages: true,
+  needsProof: true,
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'))
     const seq = optInt(args, 'seq')
@@ -27,7 +27,7 @@ export const pinsVerb: VerbDef = {
   help: 'Lista as falas fixadas de um canal seu.',
   input: { type: 'object', properties: { canal: CANAL_PROP }, required: ['canal'] },
   positional: ['canal'],
-  manages: true,
+  needsProof: true,
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'))
     const may = moderateRefusal(caller.slotId, ch)

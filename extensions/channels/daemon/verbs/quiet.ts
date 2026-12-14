@@ -7,7 +7,7 @@ export const quietVerb: VerbDef = {
   help: 'Cala o canal inteiro (só a pessoa fala) ou o reabre (on: false).',
   input: { type: 'object', properties: { canal: CANAL_PROP, on: { type: 'boolean', description: 'true cala o canal (padrão); false o reabre' } }, required: ['canal'] },
   positional: ['canal'],
-  manages: true,
+  needsProof: true,
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'))
     const on = args.on === undefined ? true : args.on === true

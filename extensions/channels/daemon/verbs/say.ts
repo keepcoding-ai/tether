@@ -29,7 +29,7 @@ export const sayVerb: VerbDef = {
     required: ['canal'],
   },
   positional: ['canal', 'text'],
-  manages: false,
+  needsProof: true,
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'))
     const paths = optStrings(args, 'files') ?? []

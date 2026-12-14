@@ -37,6 +37,7 @@ import { USER, type Line } from '../../extensions/channels/rules.ts'
 import type { PaneSnapshot } from '../../extensions/channels/renderer/channel-pane.ts'
 import { Recorder, removeHome, tempHome, uniquePipe, waitUntil } from '../unit/daemon.helpers.ts'
 import { killElectron } from './electron.ts'
+import { keyedAgent, slotKeyOf } from './slot-key.ts'
 
 type Hooks = { ext: { channels: { open(channelId: string, name?: string): void; view(channelId: string): PaneSnapshot | undefined } } }
 declare const window: { __tether: Hooks }
@@ -101,6 +102,7 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
   const door = new DoorHost({ log: m => logs.push(m) })
   const own = new DisposableStore()
 
+  const agentPath = keyedAgent(home, AGENT)
   const fake: AgentAdapter = {
     name: 'claude',
     plan: (input): LaunchPlan => {
@@ -110,7 +112,7 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
       env.ECHO_LOG = join(home, `echo-${input.slot.slotId}.log`)
       env.CHAN_LOG = join(home, `chan-${input.slot.slotId}.log`)
       env.OPEN_STREAM = '0'
-      return { command: process.execPath, args: [AGENT], cwd: input.slot.cwd, env }
+      return { command: process.execPath, args: [agentPath], cwd: input.slot.cwd, env }
     },
     sessionExists: async () => 'unknown',
     title: async b => b.title,
@@ -151,9 +153,9 @@ test('channel pane: attachments in the conversation (thumbnails, cards, open, me
     assert.ok((await ch.join(USER, id, agent)).ok)
     const filesDir = resolve(home, 'channels', id, 'files')
     const lastLine = async (): Promise<Line> => (await ch.store.history(id, undefined, 1))[0]!
-    /** The agent's `channels say` by the CLI's road (the pipe's verb request, without the slot key). */
+    /** The agent's `channels say` by the CLI's road (the pipe's verb request, with the key of its own pane). */
     const cliSay = async (args: Record<string, unknown>): Promise<VerbResult> =>
-      ((await rec.client.request({ t: 'verb', ns: 'channels', name: 'say', slotId: agent, args: { canal: id, ...args } })) as unknown as { verb: VerbResult }).verb
+      ((await rec.client.request({ t: 'verb', ns: 'channels', name: 'say', slotId: agent, args: { canal: id, ...args }, key: slotKeyOf(home, agent) })) as unknown as { verb: VerbResult }).verb
 
     let page: Page
     ;({ app, page } = await launch(home, pipe))

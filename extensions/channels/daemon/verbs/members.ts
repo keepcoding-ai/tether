@@ -8,7 +8,7 @@ export const membersVerb: VerbDef = {
   help: 'Mostra quem está no canal e por onde cada um ouve.',
   input: { type: 'object', properties: { canal: CANAL_PROP, closed: { type: 'boolean' } }, required: ['canal'] },
   positional: ['canal'],
-  manages: false,
+  needsProof: false,
   async run(deps, _caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'), { closed: optFlag(args, 'closed') })
     const rows = Object.entries(ch.members).map(([id, m]) => {

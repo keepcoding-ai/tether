@@ -189,9 +189,9 @@ describe('the pocket app live: the real PWA over the real relay, portal and teth
     throw new Error(`the house never came up at the relay:\n${relayLines.join('\n')}`)
   }
 
-  /** An agent of the bench speaks or acts by the CLI's road (the pipe's `verb` request). */
+  /** An agent of the bench speaks or acts by the CLI's road (the pipe's `verb` request). Its slot never runs: the door issues the key a launch would carry. */
   const agent = async (name: string, args: Record<string, unknown>): Promise<VerbResult> => {
-    const r = (await cli.request({ t: 'verb', ns: 'channels', name, slotId: memberId, args })) as unknown as { verb: VerbResult }
+    const r = (await cli.request({ t: 'verb', ns: 'channels', name, slotId: memberId, args, key: door!.slotKeys.issue(memberId) })) as unknown as { verb: VerbResult }
     assert.notEqual(r.verb.isError, true, `${name}: ${r.verb.text}`)
     return r.verb
   }

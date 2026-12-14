@@ -12,7 +12,7 @@ export const createVerb: VerbDef = {
     required: ['name'],
   },
   positional: ['name'],
-  manages: false,
+  needsProof: false,
   async run(deps, caller, args) {
     const name = wantString(args, 'name')
     const title = optString(args, 'title')

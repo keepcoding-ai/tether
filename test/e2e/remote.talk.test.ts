@@ -27,6 +27,7 @@ import { b64url, decodeOuter, OP_CODES, RES_STATUS, toHex, WS_SUBPROTOCOL, type 
 import { EVT } from '../../src/remote/scopes.ts'
 import { noticeTag, verifyVapid, webPushDecrypt, type PushNotice } from '../../src/remote/webpush.ts'
 import { removeHome, uniquePipe } from '../unit/daemon.helpers.ts'
+import { keyedAgent, slotKeyOf } from './slot-key.ts'
 import { actId, ORIGIN, present, registerAndUnlock, type SoftAuthenticator } from '../unit/remoted.authenticator.ts'
 import { benchHome, TestDevice, until, type DeviceSession, type FakeRelay } from '../unit/remoted.helpers.ts'
 
@@ -230,8 +231,9 @@ describe('remote talk end to end (RR4.2a): the person speaks, reacts, votes, ope
       TETHER_TEST_REMOTE_PUSH_ORIGIN: pushService.origin, TETHER_TEST_REMOTE_PUSH_GAP_MS: '300',
     })
     mkdirSync(shim, { recursive: true })
-    if (process.platform === 'win32') writeFileSync(join(shim, 'claude.cmd'), `@echo off\r\n"${process.execPath}" "${AGENT}" %*\r\n`)
-    else writeFileSync(join(shim, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${AGENT}" "$@"\n`, { mode: 0o755 })
+    const agentPath = keyedAgent(shim, AGENT)
+    if (process.platform === 'win32') writeFileSync(join(shim, 'claude.cmd'), `@echo off\r\n"${process.execPath}" "${agentPath}" %*\r\n`)
+    else writeFileSync(join(shim, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${agentPath}" "$@"\n`, { mode: 0o755 })
     const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
     process.env[pathKey] = `${shim}${process.platform === 'win32' ? ';' : ':'}${process.env[pathKey] ?? ''}`
   }
@@ -296,8 +298,9 @@ describe('remote talk end to end (RR4.2a): the person speaks, reacts, votes, ope
       .filter((n) => n.method === 'notifications/claude/channel').map((n) => n.params!)
   }
   const history = async (): Promise<Record<string, any>> => ext(app, 'history', { channel: channelId }, 'channels')
+  /** The agent acts on the pipe, as the CLI does, with the key of its own pane. */
   const agent = async (name: string, args: Record<string, unknown>): Promise<Record<string, any>> => {
-    const r = (await cli.request({ t: 'verb', ns: 'channels', name, slotId: memberId, args })) as unknown as { verb: { isError?: boolean; text: string; data: Record<string, any> } }
+    const r = (await cli.request({ t: 'verb', ns: 'channels', name, slotId: memberId, args, key: slotKeyOf(shim, memberId) })) as unknown as { verb: { isError?: boolean; text: string; data: Record<string, any> } }
     assert.notEqual(r.verb.isError, true, `${name}: ${r.verb.text}`)
     return r.verb.data
   }

@@ -12,7 +12,7 @@ export const pollCloseVerb: VerbDef = {
     required: ['canal', 'poll'],
   },
   positional: ['canal', 'poll'],
-  manages: true,
+  needsProof: true,
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'))
     const seq = optInt(args, 'poll')

@@ -12,7 +12,7 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DaemonClient } from '../../src/daemon/client.ts'
@@ -20,6 +20,7 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import { HostClient } from '../../src/procd/client.ts'
 import { claim, killOwned } from '../kill.ts'
 import { pidAlive } from './daemon-driver.ts'
+import { keyedAgent, slotKeyOf } from './slot-key.ts'
 
 const MAIN = resolve(import.meta.dirname, '../../src/daemon/main.ts')
 const AGENT = resolve(import.meta.dirname, '../fixtures/channels/agent-live.cjs')
@@ -62,8 +63,9 @@ class Rig {
   }
 
   async connect(): Promise<void> {
-    if (process.platform === 'win32') writeFileSync(join(this.shim, 'claude.cmd'), `@echo off\r\n"${process.execPath}" "${AGENT}" %*\r\n`)
-    else writeFileSync(join(this.shim, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${AGENT}" "$@"\n`, { mode: 0o755 })
+    const agent = keyedAgent(this.root, AGENT)
+    if (process.platform === 'win32') writeFileSync(join(this.shim, 'claude.cmd'), `@echo off\r\n"${process.execPath}" "${agent}" %*\r\n`)
+    else writeFileSync(join(this.shim, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${agent}" "$@"\n`, { mode: 0o755 })
     const off = ['web-bridge', 'browser', 'for-agents']
     writeFileSync(join(this.home, 'settings.json'), JSON.stringify({ extensions: { disabled: off } }))
     const env = cleanDaemonEnv({ TETHER_PANEL_HOST: '1', TETHER_PTYD_PIPE: this.ptydPipe }, this.shim)
@@ -113,6 +115,21 @@ class Rig {
     return slot
   }
 
+  /** A pane that did not outlive a tetherd restart has no key any more: it runs again, with a new one. */
+  async revive(slot: string): Promise<void> {
+    if ((await this.state(slot))?.status === 'running') return
+    const was = slotKeyOf(this.root, slot)
+    // The fake reads its commands file from the start: a new process would run the old commands again.
+    const cmds = this.bench(slot, 'cmd.jsonl')
+    if (existsSync(cmds)) renameSync(cmds, `${cmds}.${Date.now()}`)
+    await this.client.request({ t: 'start', slotId: slot, choice: 'new' })
+    await this.waitFor(`${slot} running again with its key`, async () => {
+      const s = await this.state(slot)
+      if (s?.pid) this.seen.add(s.pid)
+      return s?.status === 'running' && slotKeyOf(this.root, slot) !== was
+    }, 45_000)
+  }
+
   private async command(slot: string, c: Record<string, unknown>): Promise<Record<string, any>> {
     const id = this.nextId++
     mkdirSync(join(this.home, 'bench'), { recursive: true })
@@ -131,9 +148,9 @@ class Rig {
     const data = r.structuredContent ?? {}
     return r.isError ? { ok: false, data, code: data.error } : { ok: true, data }
   }
-  /** The channels verb straight on the pipe (what the CLI sends), with the identity of `slot`. */
+  /** The channels verb straight on the pipe (what the CLI sends), with the identity and the key of `slot`'s own pane. */
   async verb(slot: string, name: string, args: Record<string, unknown>): Promise<Record<string, any>> {
-    const r = (await this.client.request({ t: 'verb', ns: 'channels', name, slotId: slot, args } as never)) as unknown as { verb: { data: Record<string, any>; text: string } }
+    const r = (await this.client.request({ t: 'verb', ns: 'channels', name, slotId: slot, args, key: slotKeyOf(this.root, slot) } as never)) as unknown as { verb: { data: Record<string, any>; text: string } }
     return { ...r.verb.data, text: r.verb.text }
   }
   async ask<T = any>(name: string, args?: unknown): Promise<T> {
@@ -341,7 +358,8 @@ test('channels polls: open, vote by CLI and MCP, close by all, by author, by dea
   assert.equal(rig.asks(B, 'horizontes', S5).length + rig.asks(D, 'horizontes', S5).length, 2, 'no request again')
 
   // 4. C opens one of 1 min and tetherd stops before its deadline; it comes back after it and closes the poll at once.
-  // On the pipe with C's identity: C's own process may not have outlived the restarts of step 5.
+  // On the pipe with C's identity: C's own process may not have outlived the restarts of step 5, so it runs again if need be.
+  await rig.revive(C)
   const p4 = await rig.verb(C, 'poll', { canal: 'horizontes', question: 'Fecha com o tether parado?', timeout: '1m', to: ['bancada'] })
   assert.equal(p4.error, undefined, JSON.stringify(p4))
   const S4: number = p4.seq

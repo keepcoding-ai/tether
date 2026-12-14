@@ -1,6 +1,7 @@
-// Who does not prove its identity does not manage a channel: the CLI runs a verb in the name of any slot it is told, so a verb that
-// manages is refused before it runs (`not-proven`), while speaking and reading go on, marked. By the door's real registry over the
-// real store. Which verbs manage is read from what each one does to the fan-out, not from a list of names.
+// Who does not prove its identity neither manages a channel nor speaks, opens a poll or leaves in another's name: the CLI runs a
+// verb in the name of any slot it is told, so such a verb is refused before it runs (`not-proven`), while reading, voting, reacting,
+// creating and joining by itself go on, marked. By the door's real registry over the real store. Which verbs need the proof is read
+// from what each one does to the fan-out, not from a list of names.
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import type { VerbResult } from '../../src/daemon/ext-api.ts'
@@ -15,19 +16,20 @@ import { removeHome, tempHome } from './daemon.basics.ts'
 
 type Args = Record<string, unknown>
 
-/** What a call without proof may ask of the fan-out; anything else, a gesture still to be written included, is managing. */
-const FREE = new Set(['say', 'react', 'poll', 'vote', 'create', 'noteRead', 'nameOf', 'pollClock'])
+/** What a call without proof may ask of the fan-out; anything else, a gesture still to be written included, needs the proof. */
+const FREE = new Set(['react', 'vote', 'create', 'noteRead', 'nameOf', 'pollClock'])
 
-describe('a verb that manages the channel needs the proof of identity', () => {
+describe('a verb that manages the channel, speaks or leaves needs the proof of identity', () => {
   let home: string
   let ch: Channels
   let obra: string
   let logs: string[]
+  let delivered: number
   let registry: VerbRegistry
   let api: VerbApi
 
   const registryOver = (channels: Channels): VerbRegistry => {
-    const reg = new VerbRegistry({ keys: { verify: (_s: string, k?: string) => k === 'good' }, stateOf: (s: string) => api.slots.get(s) } as never)
+    const reg = new VerbRegistry({ keys: { verify: (s: string, k?: string) => k === 'good' || k === `key-${s}` }, stateOf: (s: string) => api.slots.get(s) } as never)
     registerVerbs({ ...api, verbs: { register: (v: { ns: string }) => reg.register(v.ns, v as never), instructions: () => ({ dispose: () => {} }) } } as unknown as VerbApi, Promise.resolve(channels))
     return reg
   }
@@ -35,15 +37,15 @@ describe('a verb that manages the channel needs the proof of identity', () => {
   beforeEach(async () => {
     home = tempHome()
     logs = []
+    delivered = 0
     const slots: Record<string, unknown> = {}
     for (const [id, name] of [['A', 'alfa'], ['B', 'bravo'], ['C', 'charlie'], ['X', 'xis']]) slots[id!] = { slotId: id, kind: 'claude', status: 'running', name, cwd: '/x' }
     const none = { dispose: () => {} }
-    let n = 0
     api = {
       slots: { get: (s: string) => slots[s], list: () => Object.values(slots), onState: () => none, userTypedAt: () => undefined },
       delivery: {
         onDidDeliver: () => none, pending: () => [], cancel: () => false, routeOf: () => 'inside', hasTools: () => true,
-        deliver: async (slotId: string) => ({ id: `r${++n}`, slotId, state: 'inside', at: '' }),
+        deliver: async (slotId: string) => ({ id: `r${++delivered}`, slotId, state: 'inside', at: '' }),
       },
       attention: { seen: () => {} }, events: { emit: () => {} }, settings: { get: () => undefined }, log: (m: string) => { logs.push(m) },
     } as unknown as VerbApi
@@ -60,10 +62,10 @@ describe('a verb that manages the channel needs the proof of identity', () => {
     ((await reg.handleRun({ ns: 'channels', name, slotId: who, args, ...(key ? { key } : {}) } as never, undefined as never)) as unknown as { verb: VerbResult }).verb
   const data = (r: VerbResult): any => r.data
   const codeOf = (r: VerbResult): unknown => (r.isError ? data(r).error : 'ok')
-  const snapshot = async (): Promise<string> => JSON.stringify([ch.store.channels(), await ch.store.lastSeq(obra)])
+  const snapshot = async (): Promise<string> => JSON.stringify([ch.store.channels(), await ch.store.lastSeq(obra), delivered])
   const say = async (body: string): Promise<number> => { const r = await ch.say(USER, obra, { body }); assert.ok(r.ok); return r.line.seq }
 
-  /** Refused, and nothing written: neither the index nor a line. */
+  /** Refused, and nothing done: neither the index, nor a line, nor a delivery. */
   const refused = async (who: string, name: string, args: Args, key?: string): Promise<void> => {
     const was = await snapshot()
     const r = await run(who, name, args, key)
@@ -75,16 +77,15 @@ describe('a verb that manages the channel needs the proof of identity', () => {
     assert.ok(logs.some((l) => l.includes(`channels ${name} recusado a ${who}`)), what)
   }
 
-  test('every verb says whether it manages', () => {
-    for (const v of CHANNEL_VERBS) assert.ok(typeof v.manages === 'boolean' || typeof v.manages === 'function', `${v.name}: declare \`manages\``)
+  test('every verb says whether it needs the proof', () => {
+    for (const v of CHANNEL_VERBS) assert.ok(typeof v.needsProof === 'boolean' || typeof v.needsProof === 'function', `${v.name}: declare \`needsProof\``)
   })
 
-  test('no verb reaches a managing gesture without proof, whatever arguments its schema takes', async () => {
+  test('no verb reaches a guarded gesture without proof, whatever arguments its schema takes', async () => {
     const reached: string[] = []
-    const managing = (name: string, a: any[]): boolean => {
+    const guarded = (name: string, a: any[]): boolean => {
       if (FREE.has(name)) return false
       if (name === 'join') return a[2] !== undefined && a[2] !== a[0] && a[1] === obra // not the first members of a channel just created
-      if (name === 'leave') return a[0] === 'A'
       if (name === 'round') return a[2].close === true
       return true
     }
@@ -93,7 +94,7 @@ describe('a verb that manages the channel needs the proof of identity', () => {
         const v = (t as any)[name]
         if (typeof v !== 'function') return v
         return (...a: any[]) => {
-          if (!managing(name, a)) return v.apply(t, a)
+          if (!guarded(name, a)) return v.apply(t, a)
           reached.push(name)
           return Promise.resolve({ ok: false, error: 'bad-request' })
         }
@@ -125,7 +126,7 @@ describe('a verb that manages the channel needs the proof of identity', () => {
     }
     assert.deepEqual(unguarded, [])
     // The arguments above do get to the gestures: otherwise the check would pass by reaching nothing.
-    for (const g of ['remove', 'mute', 'unmute', 'deafen', 'undeafen', 'quiet', 'close', 'reopen', 'rename', 'give', 'pin', 'pollClose', 'join', 'leave', 'round']) assert.ok(gestures.has(g), `no verb reached ${g}`)
+    for (const g of ['remove', 'mute', 'unmute', 'deafen', 'undeafen', 'quiet', 'close', 'reopen', 'rename', 'give', 'pin', 'pollClose', 'join', 'leave', 'round', 'say', 'poll']) assert.ok(gestures.has(g), `no verb reached ${g}`)
   })
 
   test('in the owner\'s name with no key or a wrong one: refused, nothing changes; with the key it works', async () => {
@@ -176,24 +177,35 @@ describe('a verb that manages the channel needs the proof of identity', () => {
     assert.equal(data(r).open, false, r.text)
   })
 
-  test('leave: the owner is refused, by id and by name, and keeps the channel; a plain member leaves marked', async () => {
-    for (const canal of [obra, 'obra']) await refused('A', 'leave', { canal })
-    assert.ok(ch.store.get(obra)!.members.A)
-    assert.equal(codeOf(await run('A', 'leave', { canal: 'nenhum' })), 'unknown-channel')
-    const b = await run('B', 'leave', { canal: 'obra' })
-    assert.equal(codeOf(b), 'ok')
-    assert.equal(data(b).proven, false)
-    assert.equal(ch.store.get(obra)!.members.B, undefined)
-    assert.equal(codeOf(await run('A', 'leave', { canal: 'obra' }, 'good')), 'ok')
-    assert.equal(ch.store.get(obra)!.members.A, undefined)
+  test('say, poll and leave: the owner and a plain member are refused with no key or a wrong one, by id and by name; with the key they go', async () => {
+    for (const who of ['B', 'A']) {
+      for (const [name, rest] of [['say', { text: 'oi' }], ['poll', { question: 'q?', timeout: '1m' }], ['leave', {}]] as Array<[string, Args]>) {
+        for (const canal of [obra, 'obra']) for (const key of [undefined, 'wrong']) await refused(who, name, { canal, ...rest }, key)
+        const was = delivered
+        const r = await run(who, name, { canal: 'obra', ...rest }, 'good')
+        assert.equal(codeOf(r), 'ok', `${who} ${name}: ${r.text}`)
+        assert.equal(data(r).proven, undefined)
+        if (name !== 'leave') assert.ok(delivered > was, `${who} ${name} is delivered`)
+        if (name === 'poll') assert.ok((await ch.pollClose(USER, obra, data(r).seq)).ok)
+      }
+      assert.equal(ch.store.get(obra)!.members[who], undefined)
+    }
+    assert.equal(codeOf(await run('A', 'leave', { canal: 'nenhum' })), 'not-proven', 'refused before the channel is looked for')
   })
 
-  test('speaking and reading without proof run and leave marked', async () => {
+  test('the muted does not speak with the owner\'s id: no key, a wrong one and its own are all refused', async () => {
+    assert.ok((await ch.mute('A', obra, 'B')).ok)
+    assert.equal(codeOf(await run('B', 'say', { canal: obra, text: 'x' }, 'key-B')), 'muted')
+    for (const key of [undefined, 'wrong', 'key-B']) await refused('A', 'say', { canal: obra, text: 'x' }, key)
+    assert.equal(codeOf(await run('A', 'say', { canal: obra, text: 'x' }, 'key-A')), 'ok')
+  })
+
+  test('reading, voting, reacting and creating without proof run and leave marked', async () => {
     const seq = await say('fala')
     const poll = await ch.poll(USER, obra, { question: 'q?', options: ['a', 'b'], to: ['B'] })
     assert.ok(poll.ok)
     const steps: Array<[string, Args]> = [
-      ['say', { canal: obra, text: 'oi' }], ['read', { canal: obra }], ['vote', { canal: obra, poll: poll.line.seq, vote: '1' }],
+      ['read', { canal: obra }], ['vote', { canal: obra, poll: poll.line.seq, vote: '1' }],
       ['react', { canal: obra, seq, reaction: 'seen' }], ['list', {}], ['members', { canal: obra }], ['create', { name: 'nova', members: ['C'] }],
     ]
     for (const [name, args] of steps) {

@@ -79,7 +79,7 @@ export const readVerb: VerbDef = {
     required: ['canal'],
   },
   positional: ['canal'],
-  manages: false,
+  needsProof: false,
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'), { closed: optFlag(args, 'closed') })
     const since = optInt(args, 'since')

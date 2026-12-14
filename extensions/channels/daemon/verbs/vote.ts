@@ -19,7 +19,7 @@ export const voteVerb: VerbDef = {
     required: ['canal', 'poll', 'vote'],
   },
   positional: ['canal', 'poll', 'vote'],
-  manages: false,
+  needsProof: false,
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'))
     const seq = optInt(args, 'poll')
