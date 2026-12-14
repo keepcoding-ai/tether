@@ -64,7 +64,7 @@ export interface PadDeps {
   beginDrag(id: string, ev: DragEvent): boolean
   /** The issue's own menu under `opener` (the same rows as the tab's ⋯). */
   menu(id: string, x: number, y: number, opener: HTMLElement, extra: readonly ActMenuRow[]): void
-  /** The creation gesture ("Nova issue"): the title (asked unless given), the workflow pick, the request. Answers the issue made, or undefined when the person left. */
+  /** The creation gesture ("Nova issue"): the dialog, which starts with the title given, and the request. Answers the issue made, or undefined when the person left. */
   create(title?: string): Promise<string | undefined>
   /** The form of "Suspender…" / "Hibernar…" (the reason, when it may come back); undefined when the person left. */
   askPause(kind: PauseKind, title: string): Promise<PauseAsk | undefined>

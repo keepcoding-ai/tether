@@ -18,7 +18,8 @@ import { WorkflowChips } from './renderer/workflow-chips.ts'
 import { WorkflowListPane, WorkflowPane, type WorkflowHost } from './renderer/workflow-pane.ts'
 import { IssuesClient } from './renderer/client.ts'
 import { IssuePane, type IssueHost } from './renderer/issue-pane.ts'
-import { createIssue, issueChooser, neighbourAgent, type ChooserHost } from './renderer/chooser.ts'
+import { issueChooser, neighbourAgent, type ChooserHost } from './renderer/chooser.ts'
+import { closeNewIssue, openNewIssue, type NewIssueHost } from './renderer/new-issue.ts'
 import { chipView } from './renderer/flip-rules.ts'
 import { createPropMemory } from './renderer/prop-memory.ts'
 import { issueTitled, TAB_MENU_NAME } from './words.ts'
@@ -376,6 +377,8 @@ export function activate(ui: TetherUi): Disposable[] {
   /** What a pane the core did not make is given for `init`: the issue, and a way to tell the title. */
   const paneInit = (id: string, visible: boolean, title: string, onTitle?: (t: string) => void): GroupPanelPartInitParameters =>
     ({ params: issueParams(id), api: { id: `${PAD_ID}:${id}`, title, isVisible: visible, setTitle: (t: string) => { onTitle?.(t) }, updateParameters: () => {} } }) as unknown as GroupPanelPartInitParameters
+  /** The issue inside the pad, by its id. */
+  const padPanes = new Map<string, IssuePane>()
   const padDetail = (id: string, box: HTMLElement, onTitle: (t: string) => void): PadDetail => {
     const shell = document.createElement('div')
     shell.className = 'is-shell in-pad'
@@ -383,7 +386,8 @@ export function activate(ui: TetherUi): Disposable[] {
     shell.append(pane.element)
     box.append(shell)
     pane.init(paneInit(id, true, paneTitle(titledOf(id)), onTitle))
-    return { setVisible: (v) => { pane.setVisible(v) }, dispose: () => { pane.dispose(); shell.remove() } }
+    padPanes.set(id, pane)
+    return { setVisible: (v) => { pane.setVisible(v) }, dispose: () => { if (padPanes.get(id) === pane) padPanes.delete(id); pane.dispose(); shell.remove() } }
   }
 
   /** A shared workflow inside the pad: the tab's own pane (text, Editar / Salvar / Cancelar, Aplicar, ⋯), with no tab menu and the pad's way to open another workflow. */
@@ -403,17 +407,22 @@ export function activate(ui: TetherUi): Disposable[] {
   // The issue's menu from a row of the list: the tab's own rows when the issue has a tab; else an unseen pane (no DOM drawn) built from the
   // document the daemon sends, kept until the next menu so an act that is still asking is not cut off.
   let held: IssuePane | undefined
-  const heldRows = async (id: string): Promise<ActMenuEntry[]> => {
+  const hold = (id: string): IssuePane => {
+    held?.dispose()
+    held = new IssuePane(padIssueHost, id)
+    held.init(paneInit(id, false, paneTitle(titledOf(id))))
+    return held
+  }
+  /** `then`, once the issue was read (`read` is false when it could not be); its document is kept until `then` is through. */
+  const onceRead = async <T>(id: string, then: (read: boolean) => T): Promise<T> => {
     const ref = client.open(id)
     try {
       const ready = (): boolean => ref.state().doc !== undefined || ref.state().status !== 'loading'
       if (!ready()) await new Promise<void>((resolve) => { const sub = ref.onDidChange(() => { if (ready()) { sub.dispose(); resolve() } }) })
-      held?.dispose()
-      held = new IssuePane(padIssueHost, id)
-      held.init(paneInit(id, false, paneTitle(titledOf(id))))
-      return held.menuRows({ tab: false })
+      return then(ref.state().doc !== undefined)
     } finally { ref.dispose() }
   }
+  const heldRows = (id: string): Promise<ActMenuEntry[]> => onceRead(id, () => hold(id).menuRows({ tab: false }))
   const padMenu = async (id: string, x: number, y: number, opener: HTMLElement, extra: readonly ActMenuRow[]): Promise<void> => {
     // The issue's own rows, gathered as a tab's menu gathers them (no tab here: no core rows, no "Mover…"). The row's own "Reabrir"
     // is in `extra` already: the issue's "Reabrir a issue" would be the same act twice.
@@ -430,15 +439,37 @@ export function activate(ui: TetherUi): Disposable[] {
     host.menu(x, y, [...top, ...gathered(own)], opener)
   }
 
-  /** "Nova issue" from the pad: the same gesture as the `+`'s (the title, the workflow, the request), the owner the agent beside the active pane. */
-  const padCreate = async (given: string | undefined): Promise<string | undefined> => {
-    const title = given?.trim() || await chooserHost.ask()
-    if (!title) return undefined
+  /**
+   * The conversation about an issue just made, with the request for a draft of its vision written in the box. Who made the issue opens it
+   * first (hence the turn of the loop): the pane that shows it is the place to talk. Opened nowhere, an unseen pane takes it to the quick view.
+   */
+  const askDraft = async (id: string, at: HTMLElement): Promise<void> => {
+    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await onceRead(id, (read) => {
+      const shown = live.get(issuePaneId(id)) ?? padPanes.get(id)
+      if (!read) ui.toast.show({ text: 'A issue foi criada, mas não consegui abrir a conversa. Abra a issue e use "Pedir um rascunho".', ms: 6000 })
+      else if (shown) void shown.askDraft()
+      else void hold(id).askDraft(at)
+    })
+  }
+
+  /** What the dialog "Nova issue" needs of the app: a way in calls `openNewIssue(newIssueHost, …)` and decides where the issue opens. */
+  const newIssueHost: NewIssueHost = {
+    create: (args) => client.create(args),
+    agents: () => host.agents(),
+    channels: () => channelEmbeds.list(),
+    workflows: () => client.workflowList(),
+    pick: (spec) => ui.pick.list(spec),
+    chip: (id, name) => ownerChip(id, name, false, true).build() ?? document.createElement('span'),
+    freeze: () => ui.surfaces.freezeWhile('new-issue'),
+    askDraft: (issue, at) => { void askDraft(issue, at) },
+  }
+
+  /** "Nova issue" from the pad: the dialog, with the agent beside the active pane as the owner. */
+  const padCreate = async (title: string | undefined): Promise<string | undefined> => {
     const active = ui.panes.activeId()
     const owner = neighbourAgent(active, active ? chooserHost.groupOf(active) : [], (pane) => chooserHost.agentOf(pane))
-    const r = await createIssue(chooserHost, title, owner)
-    if ('error' in r) { ui.toast.show({ text: r.error, ms: 6000 }); return undefined }
-    return r.id
+    return (await openNewIssue(newIssueHost, { title, owner }))?.id
   }
 
   /** The owner's mark and name as the pad's rows draw them (the name is read by screen readers; the list shows the mark). */
@@ -512,7 +543,7 @@ export function activate(ui: TetherUi): Disposable[] {
   return [
     ui.pads.register({ id: PAD_ID, create: (padHost) => { const pad = new IssuesPad(padHost, padDeps, () => { if (padLive === pad) padLive = undefined }); padLive = pad; return pad } }),
     ui.commands.registerCommand(PAD_OPEN_COMMAND, () => ui.pads.open(PAD_ID)),
-    { dispose: () => { held?.dispose(); held = undefined } },
+    { dispose: () => { closeNewIssue(); held?.dispose(); held = undefined } },
     { dispose: () => { openTabs.dispose() } },
     summaries, heard, closedHeard, presence, placed, chooser, stripHandle, quotesHandle,
     { dispose: () => { quotes.dispose() } },

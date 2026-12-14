@@ -138,7 +138,7 @@ export function paneOptionsOf(issue: string, title: string | undefined): { id: s
 }
 
 /**
- * The creation after the title, the one gesture of the `+` and of the pad: the workflow is asked now, only when the screen offers it
+ * The creation after the title, the gesture of the `+` (the pad has the dialog, new-issue.ts): the workflow is asked now, only when the screen offers it
  * (Esc or "Nenhum" still creates the issue); the issue made, or the refusal in words (nothing was made).
  */
 export async function createIssue(host: Pick<ChooserHost, 'create' | 'workflows' | 'pickWorkflow'>, title: string, owner: string | undefined): Promise<{ id: string; number: number; title: string } | { error: string }> {
