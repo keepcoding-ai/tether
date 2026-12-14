@@ -94,7 +94,7 @@ describe('the attachments of an issue', () => {
     assert.deepEqual((await readdir(dir)).sort(), ['.by.json', '.removed'])
     await ops.attachAny(ctx, ANA, { issue: id, path: src })
     await ops.detachFile(ctx, ANA, { issue: id, name: 'relatorio.txt' })
-    assert.deepEqual((await readdir(join(dir, '.removed'))).sort(), ['relatorio (2).txt', 'relatorio.txt'])
+    assert.deepEqual((await readdir(join(dir, '.removed'))).sort(), ['.by.json', 'relatorio (2).txt', 'relatorio.txt'])
     assert.equal(await readFile(join(dir, '.removed', 'relatorio.txt'), 'utf8'), 'conteúdo do relatório')
     await assert.rejects(ops.detachFile(ctx, ANA, { issue: id, name: 'relatorio.txt' }), code('no-attachment', /`read`/))
     await assert.rejects(ops.detachFile(ctx, ANA, { issue: id, name: '../x' }), code('bad-name'))
@@ -307,14 +307,14 @@ function withBlocks(list: IssueAttachment[], texts: Record<string, string> = {})
   after(() => { document.createElement = born })
   const root = new BNode('div')
   const doc = { attachments: list } as unknown as IssueDocument
-  const state = { doc, texts, reads: [] as string[], saves: [] as string[], painted: [] as string[], refuse: false, visible: true }
+  const state = { doc, texts, reads: [] as string[], saves: [] as string[], asked: 0, fileIds: [] as (string | undefined)[], code: '', painted: [] as string[], refuse: false, visible: true }
   const editors: { text: string; cursor: number; focused: number; live: boolean; options: EditorOptions }[] = []
   const slot = new EditorSlot()
   const blocks = new Blocks({
     issue: 'i1', root: root as never, doc: () => state.doc, slot, say: () => {}, visible: () => state.visible, attachImages: async () => [],
     client: {
       block: async (_i, item) => { state.reads.push(item); return state.texts[item] ?? '' },
-      setBlock: async (_i, item, text) => { if (state.refuse) throw new Error('a issue não tem esse anexo'); state.saves.push(`${item}=${text}`); state.texts[item] = text; return { items: [] } as never },
+      setBlock: async (_i, item, text, fileId) => { state.asked++; state.fileIds.push(fileId); if (state.code) throw Object.assign(new Error('recusado'), { code: state.code }); if (state.refuse) throw new Error('a issue não tem esse anexo'); state.saves.push(`${item}=${text}`); state.texts[item] = text; return { items: [] } as never },
     },
     reader: async () => ({ element: new BNode('iframe') as never, set: (t) => { state.painted.push(t) }, dispose: () => {} }),
     editor: async (_parent, options) => {
@@ -334,7 +334,8 @@ function withBlocks(list: IssueAttachment[], texts: Record<string, string> = {})
   /** The body as names, an open block as "[name]". */
   const order = (): string[] => t.el.querySelector('.is-fbd')!.children.map((n) => n.dataset.name ?? (n.dataset.block ? `[${n.dataset.block.slice(5)}]` : 'mais'))
   const write = async (name: string, text: string): Promise<void> => { blocks.write(`file:${name}`); await flush(); await flush(); const e = editors.at(-1)!; e.text = text; e.cursor = text.length }
-  return { ...t, blocks, st: state, editors, arrive, row, sign, blk, order, write, fold: () => { t.el.querySelector('.is-fh')!.fire('click', mouse()); t.sec.refold() }, more: () => { t.el.querySelector('.is-at-more')!.fire('click', mouse()) } }
+  const gone = (): BNode[] => t.el.querySelectorAll('.is-blk').filter((b) => b.querySelector('.is-blk-gone') !== null) as BNode[]
+  return { ...t, blocks, slot, gone, st: state, editors, arrive, row, sign, blk, order, write, fold: () => { t.el.querySelector('.is-fh')!.fire('click', mouse()); t.sec.refold() }, more: () => { t.el.querySelector('.is-at-more')!.fire('click', mouse()) } }
 }
 const blocked = (a: IssueAttachment, mark?: string): IssueAttachment => ({ ...a, block: true, ...(mark ? { mark } : {}) })
 
@@ -422,16 +423,117 @@ describe('the mark and the block of an attachment on its row', () => {
     assert.deepEqual(t.st.saves, ['file:f1.md=um, pela metade'])
   })
 
-  test('the file is taken out: a block in reading closes; one being written keeps its text, as an item removed does', async () => {
-    const t = withBlocks([blocked(att('a.md', 3)), blocked(att('b.md', 2))], { 'file:a.md': 'A', 'file:b.md': 'B' })
+  test('the file is taken out: a block in reading closes; the one being written stays where it was, untouched, with the words over it and "Fechar"', async () => {
+    const t = withBlocks([blocked(att('a.md', 5)), blocked(att('b.md', 4)), att('c.md', 3)], { 'file:a.md': 'A', 'file:b.md': 'B' })
     t.blocks.show('file:a.md'); await flush()
     await t.write('b.md', 'B, pela metade')
-    t.st.refuse = true
+    const el = t.blk('b.md')!
+    const moves = el.moves
+    t.arrive([blocked(att('a.md', 5)), att('c.md', 3)])
+    assert.deepEqual(t.order(), ['a.md', '[a.md]', '[b.md]', 'c.md'])
+    assert.equal(el.querySelector('.is-blk-gone-t')!.textContent, 'b.md foi tirado da issue. O que você escreveu continua aqui: copie antes de fechar.')
+    assert.equal(el.querySelector('.is-blk-shut')!.textContent, 'Fechar')
+    t.arrive([att('novo.md', 9), att('c.md', 3)])
+    assert.deepEqual(t.order(), ['novo.md', '[b.md]', 'c.md'], 'the reading of a.md closed with its file')
+    t.fold(); t.fold()
+    assert.deepEqual(t.order(), ['novo.md', '[b.md]', 'c.md'])
+    assert.equal(t.blk('b.md') === el && el.moves === moves, true, 'the same element, never taken out of the page')
+    assert.deepEqual([t.editors.length, t.editors[0]!.live, t.editors[0]!.text, t.editors[0]!.cursor, t.editors[0]!.focused], [1, true, 'B, pela metade', 14, 1])
+  })
+
+  test('the last file is taken out: the section stays while there is the text, and goes with "Fechar"; a name is text, never HTML', async () => {
+    const name = '<b>x</b>.md'
+    const t = withBlocks([blocked(att(name, 5))], { [`file:${name}`]: 'A' })
+    await t.write(name, 'meu')
     t.arrive([])
-    assert.deepEqual(t.order(), [])
-    assert.deepEqual(t.blocks.open, ['file:b.md'])
+    assert.equal(t.el.hidden, false)
+    assert.deepEqual(t.order(), [`[${name}]`])
+    assert.equal(t.gone()[0]!.querySelector('.is-blk-gone-t')!.children.length, 0)
+    t.gone()[0]!.querySelector('.is-blk-shut')!.fire('click', mouse()); await flush()
+    assert.deepEqual([t.order(), t.el.hidden, t.editors[0]!.live, t.blocks.editing, t.st.asked], [[], true, false, undefined, 0])
+  })
+
+  test('no setBlock once the file is out: not by the clock of typing (one already ticking too), leaving the field, folding, hiding, "Fechar" or the tab going', async (c) => {
+    c.mock.timers.enable({ apis: ['setTimeout'] })
+    const tick = async (): Promise<void> => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+    const t = withBlocks([blocked(att('a.md', 5)), blocked(att('b.md', 4))], { 'file:a.md': 'A', 'file:b.md': 'B' })
+    const start = async (n: string): Promise<(typeof t.editors)[number]> => { t.blocks.write(`file:${n}`); await tick(); const e = t.editors.at(-1)!; e.text = 'meu'; e.options.onChange(); return e }
+    const a = await start('a.md')
+    t.arrive([blocked(att('b.md', 4))])
+    c.mock.timers.tick(5000); await tick()
+    a.options.onChange(); c.mock.timers.tick(5000); await tick()
+    a.options.onBlur(); await tick()
+    t.blocks.setVisible(false); t.blocks.setVisible(true)
     await t.blocks.settle()
-    assert.deepEqual([t.editors[0]!.live, t.editors[0]!.text], [true, 'B, pela metade'], 'what could not be saved is not thrown away')
+    assert.deepEqual([t.st.asked, a.live, a.text], [0, true, 'meu'])
+    t.gone()[0]!.querySelector('.is-blk-shut')!.fire('click', mouse()); await tick()
+    assert.deepEqual([t.st.asked, a.live], [0, false])
+    const b = await start('b.md')
+    t.arrive([])
+    t.blocks.dispose(); await tick()
+    c.mock.timers.tick(5000); await tick()
+    assert.deepEqual([t.st.asked, b.live], [0, false])
+  })
+
+  test('the same name, another file (an identical copy: same size, time and author): it has its own row, sign and block, beside the text left behind', async () => {
+    const first = { ...blocked(att('a.md', 5, 'ana')), id: 'um' }
+    const t = withBlocks([att('z.md', 8), first], { 'file:a.md': 'A' })
+    await t.write('a.md', 'meu')
+    t.st.texts['file:a.md'] = 'do novo'
+    t.arrive([att('z.md', 8), { ...first, id: 'dois' }])
+    assert.deepEqual(t.names(), ['z.md', 'a.md'])
+    assert.deepEqual(t.order(), ['z.md', '[a.md]', 'a.md'])
+    assert.equal(t.sign('a.md')!.getAttribute('aria-expanded'), 'false')
+    assert.deepEqual(t.blocks.open, [])
+    await t.write('a.md', 'do novo, mais')
+    assert.deepEqual(t.order(), ['z.md', '[a.md]', 'a.md', '[a.md]'])
+    assert.deepEqual(t.editors.map((e) => [e.live, e.text]), [[true, 'meu'], [true, 'do novo, mais']])
+    t.editors[0]!.options.onBlur(); t.editors[1]!.options.onBlur(); await flush()
+    assert.deepEqual([t.st.saves, t.st.fileIds], [['file:a.md=do novo, mais'], ['dois']])
+    // Closing the old one does not take the window's editor from the new one.
+    t.gone()[0]!.querySelector('.is-blk-shut')!.fire('click', mouse()); await flush()
+    assert.deepEqual([t.order(), t.editors.map((e) => e.live), t.slot.holder], [['z.md', 'a.md', '[a.md]'], [false, true], 'i1|file:a.md'])
+  })
+
+  test('an id that came or went is another file; with none on either side the name holds, whatever the size and the time', async () => {
+    const base = blocked(att('a.md', 5))
+    for (const [was, is, other] of [[undefined, 'x', true], ['x', undefined, true], ['x', 'x', false], [undefined, undefined, false]] as const) {
+      const of = (id: string | undefined, more: object = {}): IssueAttachment => ({ ...base, ...(id === undefined ? {} : { id }), ...more })
+      const t = withBlocks([of(was)], { 'file:a.md': 'A' })
+      await t.write('a.md', 'meu')
+      t.arrive([of(is, { size: 9, at: '2026-12-14T11:00:00' })])
+      assert.deepEqual([t.gone().length, t.blocks.open.length], other ? [1, 0] : [0, 1], `${was} -> ${is}`)
+    }
+  })
+
+  test('a reading on a file that is another one now closes', async () => {
+    const t = withBlocks([{ ...blocked(att('a.md', 5)), id: 'um' }], { 'file:a.md': 'A' })
+    t.blocks.show('file:a.md'); await flush()
+    t.arrive([{ ...blocked(att('a.md', 5)), id: 'dois' }])
+    assert.deepEqual([t.order(), t.gone().length], [['a.md'], 0])
+  })
+
+  test('the daemon refuses the write before the list says it: the text is left behind at once, and no more is sent', async () => {
+    for (const code of ['other-file', 'no-attachment']) {
+      const t = withBlocks([{ ...blocked(att('a.md', 5)), id: 'um' }], { 'file:a.md': 'A' })
+      await t.write('a.md', 'meu')
+      t.st.code = code
+      t.editors[0]!.options.onBlur(); await flush()
+      assert.deepEqual([t.gone().length, t.editors[0]!.live, t.editors[0]!.text, t.st.fileIds], [1, true, 'meu', ['um']])
+      assert.equal(t.gone()[0]!.querySelector('.is-blk-note')!.hidden, true)
+      t.editors[0]!.text = 'meu, mais'
+      t.editors[0]!.options.onBlur(); await t.blocks.settle()
+      t.arrive([])
+      assert.deepEqual([t.st.asked, t.gone().length, t.editors[0]!.live], [1, 1, true])
+    }
+  })
+
+  test('any other refusal says why and keeps the block tied to its file', async () => {
+    const t = withBlocks([blocked(att('a.md', 5))], { 'file:a.md': 'A' })
+    await t.write('a.md', 'meu')
+    t.st.refuse = true
+    t.editors[0]!.options.onBlur(); await flush()
+    assert.deepEqual([t.gone().length, t.blocks.open, t.blk('a.md')!.querySelector('.is-blk-note')!.hidden], [0, ['file:a.md'], false])
   })
 
   test('someone else writes the block: in reading it is read again, painted only when it differs; in writing it is left alone; out of sight it waits', async () => {

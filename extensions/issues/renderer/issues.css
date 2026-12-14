@@ -445,6 +445,12 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .pa-m > .is-blk { margin: 0; padding: 6px 12px 6px 14px; border-left: 0; border-bottom: 1px solid var(--border); }
 .is-blk-body { min-width: 0; }
 .is-blk-note { margin: 2px 0; font-size: 12px; color: var(--fg-dim); }
+/* Over a text whose attachment was taken out while it was being written. */
+.is-blk-gone { display: flex; align-items: center; gap: 10px; margin: 2px 0 6px; font-size: 12px; color: var(--fg); cursor: default; }
+.is-blk-gone-t { flex: 1; min-width: 0; }
+.is-pane .is-blk-shut { flex: none; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--fg); font: 12px var(--ui); cursor: pointer; }
+.is-blk-shut:hover { background: var(--bg-hover); }
+.is-blk-shut:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .is-blk-ed, .is-desc-ed { min-width: 0; }
 .is-desc-ed { margin: 0; }
 

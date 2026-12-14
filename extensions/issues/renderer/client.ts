@@ -442,8 +442,8 @@ export class IssuesClient {
     const r = await this.call<{ block?: string }>('read', issue, { issue, item })
     return r.block ?? ''
   }
-  /** Writes the item's block; "" takes it out (the daemon keeps the file apart). */
-  setBlock(issue: string, item: string, text: string): Promise<ActResult> { return this.call('block', issue, { issue, item, text }) }
+  /** Writes the item's block; "" takes it out (the daemon keeps the file apart). `fileId`: the attachment it was opened on; another one under that name is refused (`other-file`). */
+  setBlock(issue: string, item: string, text: string, fileId?: string): Promise<ActResult> { return this.call('block', issue, { issue, item, text, ...(fileId === undefined ? {} : { fileId }) }) }
   /** Writes the issue's rules from the person's text, one per line (the daemon keeps the id of a rule whose text stays). */
   workflowSet(issue: string, text: string): Promise<WorkflowDone> { return this.call('workflow', issue, { op: 'set', issue, text }) }
   /** Copies a shared workflow (name or id) into the issue: `merge` only adds the model's missing rules. */

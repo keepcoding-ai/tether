@@ -239,6 +239,78 @@ describe('the file and what goes with it', () => {
   })
 })
 
+describe('the id of an attachment: which file it is, beyond its name', () => {
+  const write = (b: Awaited<ReturnType<typeof bench>>, fileId: string | undefined, text = 'x') =>
+    ops.setBlock(b.ctx, GUGA, { issue: b.id, item: 'file:r.pdf', text, ...(fileId === undefined ? {} : { fileId }) })
+
+  test('an identical copy put back has another id; the mark and the block keep it; detach takes it along', async () => {
+    const b = await bench()
+    const src = join(b.allBlocks, '..', 'origem.pdf')
+    await writeFile(src, 'abc')
+    const put = () => ops.attachAny(b.ctx, ANA, { issue: b.id, path: src, name: 'r.pdf' })
+    await put()
+    const first = await b.one('r.pdf')
+    assert.match(first.id!, /^[0-9a-z]{7}$/)
+    await ops.attachAny(b.ctx, GUGA, { issue: b.id, name: 'r.pdf', mark: 'pronto' })
+    await write(b, first.id, 'antigo')
+    assert.equal((await b.one('r.pdf')).id, first.id)
+    await ops.detachFile(b.ctx, ANA, { issue: b.id, name: 'r.pdf' })
+    const kept = JSON.parse(await readFile(join(b.files, '.removed', '.by.json'), 'utf8')) as Record<string, { id: string }>
+    assert.equal(kept['r.pdf']!.id, first.id)
+    await put()
+    const again = await b.one('r.pdf')
+    assert.equal(again.size, first.size)
+    assert.notEqual(again.id, first.id)
+  })
+
+  test('a write for another file, or one that is gone, is refused and writes nothing; with no fileId it is as ever', async () => {
+    const b = await bench()
+    await b.put('r.pdf')
+    const { id: old } = await b.one('r.pdf')
+    await ops.detachFile(b.ctx, ANA, { issue: b.id, name: 'r.pdf' })
+    b.events.length = 0
+    await assert.rejects(write(b, old), code('other-file', /nada foi gravado/))
+    await assert.rejects(write(b, undefined), code('no-attachment'))
+    await b.put('r.pdf')
+    await b.block('r.pdf', 'do novo')
+    b.events.length = 0
+    const acts = (await ops.readActivity(b.ctx, { issue: b.id })).length
+    for (const text of ['velho', '']) await assert.rejects(write(b, old, text), code('other-file', /já é outro arquivo/))
+    assert.equal(await b.textOf('r.pdf'), 'do novo')
+    assert.equal(b.events.length, 0)
+    assert.equal((await ops.readActivity(b.ctx, { issue: b.id })).length, acts)
+    assert.equal((await write(b, (await b.one('r.pdf')).id, 'certo')).acted, true)
+    await assert.rejects(ops.setBlock(b.ctx, ANA, { issue: b.id, item: 'p1', text: 'x', fileId: 'x' }), code('bad-arg', /fileId/))
+  })
+
+  test('the look is in the issue\'s queue: a write asked right after the swap, with nothing awaited between, is refused', async () => {
+    const b = await bench()
+    await b.put('r.pdf')
+    const { id: old } = await b.one('r.pdf')
+    const store = b.ctx.store
+    const [, , late] = await Promise.allSettled([
+      store.detach(b.id, ANA, 'r.pdf'), store.attach(b.id, ANA, { name: 'r.pdf', bytes: Buffer.from('abc') }), store.setBlock(b.id, GUGA, 'file:r.pdf', 'velho', old),
+    ])
+    assert.equal(late.status === 'rejected' && code('other-file')(late.reason), true)
+    assert.equal(await b.textOf('r.pdf'), undefined)
+  })
+
+  test('an old .by.json and a file put by hand have no id, get none from a mark, and no reading writes', async () => {
+    const b = await bench()
+    await mkdir(b.files, { recursive: true })
+    await writeFile(join(b.files, 'r.pdf'), 'abc')
+    await writeFile(join(b.files, 'mao.txt'), 'abc')
+    const text = '{"r.pdf":{"by":"a9","byName":"bia"}}\n'
+    await writeFile(join(b.files, '.by.json'), text)
+    assert.deepEqual((await b.list()).map((a) => 'id' in a), [false, false])
+    assert.equal(await readFile(join(b.files, '.by.json'), 'utf8'), text)
+    await ops.attachAny(b.ctx, ANA, { issue: b.id, name: 'r.pdf', mark: 'ok' })
+    assert.equal('id' in (await b.one('r.pdf')), false)
+    await assert.rejects(write(b, 'qualquer'), code('other-file'))
+    assert.equal((await write(b, undefined)).acted, true)
+  })
+})
+
 describe('the verbs and the request', () => {
   const run = (b: Awaited<ReturnType<typeof bench>>, name: 'block' | 'attach' | 'read', args: object) =>
     ISSUE_VERBS.find((v) => v.name === name)!.run(b.ctx, ANA, readArgs(name, { issue: b.id, ...args }) as never)

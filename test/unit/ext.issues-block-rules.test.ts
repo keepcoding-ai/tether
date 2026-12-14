@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { applyEvent } from '../../extensions/issues/renderer/doc-rules.ts'
 import {
-  carriesBlock, attachGesture, attachHead, attachLine, attachLink, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, editorKey, hasPreview, howFor, handover, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS,
+  carriesBlock, isOtherFile, orphanText, otherFile, attachGesture, attachHead, attachLine, attachLink, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, editorKey, hasPreview, howFor, handover, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS,
 } from '../../extensions/issues/renderer/block-rules.ts'
 import { Edit, EditorSlot, type EditorOptions, type LiveEditor } from '../../extensions/issues/renderer/blocks.ts'
 import { rowOf } from '../../extensions/issues/renderer/view-rules.ts'
@@ -128,6 +128,15 @@ describe('the row and the event carry what the screen needs', () => {
     const now = Date.parse('2026-12-12T15:00:00')
     assert.deepEqual([attachLine(a, now).mark, attachLine({ ...a, mark: 'pronto' }, now).mark], ['', 'pronto'])
     assert.notEqual(attachLine(a, now).sig, attachLine({ ...a, mark: 'pronto' }, now).sig)
+  })
+
+  test('another file under the name: gone, or an id that differs, came or went; an item never is; with no id the name holds', () => {
+    const a = { name: 'r.md', size: 1, at: '2026-12-14T10:00:00Z' }
+    const now = (id?: string): Parameters<typeof otherFile>[0] => ({ attachments: [id === undefined ? a : { ...a, id }] })
+    assert.deepEqual([otherFile(now('x'), 'file:r.md', 'x'), otherFile(now(), 'file:r.md', undefined), otherFile(now(), 'p1', undefined)], [false, false, false])
+    assert.deepEqual([otherFile(now('y'), 'file:r.md', 'x'), otherFile(now(), 'file:r.md', 'x'), otherFile(now('x'), 'file:r.md', undefined), otherFile({}, 'file:r.md', undefined)], [true, true, true, true])
+    assert.deepEqual([{ code: 'other-file' }, { code: 'no-attachment' }, { code: 'offline' }, new Error('x'), undefined].map(isOtherFile), [true, true, false, false, false])
+    assert.equal(orphanText('relatorio.pdf'), 'relatorio.pdf foi tirado da issue. O que você escreveu continua aqui: copie antes de fechar.')
   })
 
   test('an item with a block says so in its row, and an event of the attachments asks for a reading', () => {

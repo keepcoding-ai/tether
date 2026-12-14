@@ -16,6 +16,20 @@ export function carriesBlock(doc: IssueDocument, key: string): boolean {
   return file === undefined ? hasBlock(doc, key) : doc.attachments?.find((a) => a.name === file)?.block === true
 }
 
+/** Whether the attachment `key` names is no more the one that had `fileId`: gone, or another file under its name. With no id on either side the name is what there is (the time and the size change when the same file is edited in its folder). */
+export function otherFile(doc: Pick<IssueDocument, 'attachments'>, key: string, fileId: string | undefined): boolean {
+  const name = attachmentName(key)
+  if (name === undefined) return false
+  const now = doc.attachments?.find((a) => a.name === name)
+  return now === undefined || now.id !== fileId
+}
+
+/** The daemon's refusals of a write that say the attachment is gone or is another file. */
+export const isOtherFile = (e: unknown): boolean => ['other-file', 'no-attachment'].includes(String((e as { code?: unknown } | null)?.code))
+
+/** What stands over a text whose attachment was taken out while it was being written. */
+export const orphanText = (name: string): string => `${name} foi tirado da issue. O que você escreveu continua aqui: copie antes de fechar.`
+
 /** The id the issue's description answers to in the one-editor slot and in the notes of the tab (an item id never has it). */
 export const DESCRIPTION_KEY = '#descricao'
 

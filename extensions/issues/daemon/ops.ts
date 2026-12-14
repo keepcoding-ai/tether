@@ -552,8 +552,9 @@ function markText(raw: string): string {
 /** Writes the markdown block of an item or of an attachment (`file:<name>`), replaces it, or takes it out (`text: ""`: the file is kept apart in a .removed/ folder). */
 export async function setBlock(ctx: IssuesCtx, by: Who, a: ArgsOf<'block'>): Promise<ActOutcome> {
   if (a.text.length > BLOCK_MAX) throw new IssueError('long-text', `block: tem ${a.text.length} caracteres e o máximo é ${BLOCK_MAX}; divida o texto em arquivos e anexe-os com \`attach\``)
+  if (a.fileId !== undefined && attachmentName(a.item) === undefined) throw new IssueError('bad-arg', 'block: fileId só vale com um anexo em item (file:<nome>); tire o fileId')
   const { id } = await resolveIssue(ctx, a.issue)
-  return finish(ctx, await ctx.store.setBlock(id, by, a.item, a.text))
+  return finish(ctx, await ctx.store.setBlock(id, by, a.item, a.text, a.fileId))
 }
 
 

@@ -353,7 +353,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     name: 'block',
     description: 'Give an item, or an attachment (`item: "file:<name>"`), a markdown block: the details that are too long for its one-line text (a design, a table, steps, a long report). It is written once and read only when someone asks: `issues_read` marks the item or the attachment `[bloco]`, and `read` with that `item` brings the text. Writing again replaces it; `text: ""` takes it out (the file is kept apart, never deleted). Never put a secret in it.',
     help: 'Dá um bloco de markdown a um item ou a um anexo (file:<nome>): <issue> <item> <texto> ("" tira o bloco).',
-    docs: { issue: REF, item: `What gets the block. ${IDS} An attachment is \`file:\` and its name, as in \`file:relatorio.pdf\`.`, text: 'The markdown. "" takes the block out.' },
+    docs: { issue: REF, item: `What gets the block. ${IDS} An attachment is \`file:\` and its name, as in \`file:relatorio.pdf\`.`, text: 'The markdown. "" takes the block out.', fileId: 'Optional, attachments only: write only if the file still has this id.' },
     positional: ['issue', 'item', 'text'],
     async run(ctx, by, a) { return answer(await ops.setBlock(ctx, by, a)) },
   }),

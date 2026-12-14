@@ -11,7 +11,7 @@
 import type { IssueDocument } from '../schema.ts'
 import type { ActResult } from './client.ts'
 import type { ActMenuRow } from './acts.ts'
-import { attachLink, carriesBlock, DESCRIPTION_KEY, editorKey, handover, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS, type PastedFile } from './block-rules.ts'
+import { attachLink, carriesBlock, DESCRIPTION_KEY, editorKey, handover, insertionOf, isOtherFile, offsetOf, orphanText, otherFile, signTitle, splitFiles, TYPING_MS, type PastedFile } from './block-rules.ts'
 import type { MarkdownReader } from './issue-pane.ts'
 import type { PlanRowHook } from './plan-view.ts'
 import { isTopicId } from '../rules.ts'
@@ -77,6 +77,7 @@ export class Edit {
   private base: string
   private timer: ReturnType<typeof setTimeout> | undefined
   private ended = false
+  private cut = false
   private saving: Promise<void> = Promise.resolve()
   readonly started: Promise<void>
   private readonly onPaste = (ev: Event): void => { void this.pasted(ev as ClipboardEvent) }
@@ -90,6 +91,14 @@ export class Edit {
   get live(): boolean { return this.ed !== undefined }
   get done(): boolean { return this.ended }
 
+  /** What was being written about is gone: nothing is saved from here on, and the editor stays with its text until `end`. Another editor may open meanwhile. */
+  sever(): void {
+    if (this.ended || this.cut) return
+    this.cut = true
+    if (this.timer !== undefined) { clearTimeout(this.timer); this.timer = undefined }
+    this.p.slot.release(this.p.key)
+  }
+
   private async begin(): Promise<void> {
     const { p } = this
     await p.slot.take(p.key, () => this.finish())
@@ -102,6 +111,7 @@ export class Edit {
   }
 
   private typed(): void {
+    if (this.cut) return
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = setTimeout(() => { this.timer = undefined; void this.flush() }, TYPING_MS)
   }
@@ -110,11 +120,12 @@ export class Edit {
   flush(): Promise<void> {
     if (this.timer !== undefined) { clearTimeout(this.timer); this.timer = undefined }
     const ed = this.ed
-    if (!ed) return this.saving
+    if (!ed || this.cut) return this.saving
     const text = ed.text()
     if (text === this.base) return this.saving
     this.saving = this.saving.then(async () => {
-      try { await this.p.save(text); this.base = text } catch (e) { this.p.say(e instanceof Error ? e.message : String(e)) }
+      if (this.cut) return
+      try { await this.p.save(text); this.base = text } catch (e) { if (!this.cut) this.p.say(e instanceof Error ? e.message : String(e)) }
     })
     return this.saving
   }
@@ -125,6 +136,7 @@ export class Edit {
     await this.started.catch(() => undefined)
     if (this.ended) return
     await this.flush()
+    if (this.ended || this.cut) return
     if (this.ed && this.ed.text() !== this.base) return
     this.end()
   }
@@ -138,14 +150,15 @@ export class Edit {
     this.ed?.dispose()
     this.ed = undefined
     this.p.container.replaceChildren()
-    this.p.slot.release(this.p.key)
+    // Severed, it gave the slot back already: the key may be another editor's now.
+    if (!this.cut) this.p.slot.release(this.p.key)
     this.p.onEnd()
   }
 
   private async pasted(ev: ClipboardEvent): Promise<void> {
     const files = Array.from(ev.clipboardData?.files ?? [])
     const { p } = this
-    if (files.length === 0 || !p.paste) return
+    if (files.length === 0 || !p.paste || this.cut) return
     const split = splitFiles<File & PastedFile>(files, () => '')
     if (split.images.length === 0) return
     ev.preventDefault()
@@ -175,7 +188,7 @@ export interface BlocksPorts {
   doc(): IssueDocument | undefined
   client: {
     block(issue: string, item: string): Promise<string>
-    setBlock(issue: string, item: string, text: string): Promise<ActResult>
+    setBlock(issue: string, item: string, text: string, fileId?: string): Promise<ActResult>
   }
   /** The reading piece; `onPress` is told when the person presses the text (to edit it). */
   reader(onPress: () => void): Promise<MarkdownReader>
@@ -205,6 +218,8 @@ interface Entry {
   stale: boolean
   /** The `updated` of the item as our own save left it: the event of it is ours and changes nothing. */
   mine: string | undefined
+  /** The id of the attachment it was opened on (see `otherFile`). */
+  fileId: string | undefined
 }
 
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -217,6 +232,8 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
 export class Blocks {
   private readonly p: BlocksPorts
   private readonly entries = new Map<string, Entry>()
+  /** Texts being written whose attachment is gone or is another file now: out of `entries`, so the name is free for the new one; on the page until the person closes them. */
+  private readonly lost = new Set<Entry>()
   private disposed = false
   /** The attachments as the last change had them: every reading of the issue brings a new list (see `changed`). */
   private files: IssueDocument['attachments']
@@ -225,7 +242,12 @@ export class Blocks {
 
   /** The ids with a block open (reading or writing), for the tests. */
   get open(): string[] { return [...this.entries.keys()] }
-  get editing(): string | undefined { for (const [id, e] of this.entries) if (e.edit && !e.edit.done) return id; return undefined }
+  get editing(): string | undefined { return this.writer?.id }
+  /** The element being written in (an item's or attachment's own first, then one whose attachment is gone). */
+  get writingElement(): HTMLElement | undefined { return this.writer?.el }
+  private get writer(): Entry | undefined { for (const e of [...this.entries.values(), ...this.lost]) if (writing(e)) return e; return undefined }
+  /** The texts whose attachment is gone, the oldest first. */
+  get orphans(): { name: string; element: HTMLElement }[] { return [...this.lost].map((e) => ({ name: attachmentName(e.id)!, element: e.el })) }
   /** The element of an open block: the attachments' list keeps it in place while it redraws the rows around it. */
   elementOf(id: string): HTMLElement | undefined { return this.entries.get(id)?.el }
   get frames(): number { let n = 0; for (const e of this.entries.values()) if (e.reader) n++; return n }
@@ -338,6 +360,35 @@ export class Blocks {
     this.repaintSign(id)
   }
 
+  /** The attachment under what is being written is gone, or is another file: the text stays on the page, tied to nothing. The editor is not touched. */
+  private orphan(e: Entry): void {
+    if (this.entries.get(e.id) !== e) return
+    this.entries.delete(e.id)
+    this.lost.add(e)
+    e.run++
+    e.edit?.sever()
+    this.say(e, undefined)
+    const note = make('div', 'is-blk-gone')
+    note.setAttribute('role', 'status')
+    const shut = make('button', 'is-blk-shut', 'Fechar')
+    shut.type = 'button'
+    shut.dataset.files = 'orphan-close'
+    note.append(make('span', 'is-blk-gone-t', orphanText(attachmentName(e.id)!)), shut)
+    e.el.insertBefore(note, e.body)
+    this.repaintSign(e.id)
+  }
+
+  /** "Fechar" on a text whose attachment is gone: off the page, nothing sent. */
+  dismiss(element: HTMLElement): void {
+    for (const e of this.lost) if (e.el.contains(element)) { this.lost.delete(e); this.drop(e) }
+  }
+
+  private drop(e: Entry): void {
+    e.edit?.end()
+    e.reader?.dispose()
+    e.el.remove()
+  }
+
   private make(id: string, withBlock: boolean): Entry {
     const el = make('div', 'is-blk')
     el.dataset.own = 'blk'
@@ -349,7 +400,7 @@ export class Blocks {
     el.append(body, note)
     // The row is not touched by what happens inside the block: its keys, typing and menu are the block's.
     for (const type of ['keydown', 'input', 'contextmenu']) el.addEventListener(type, (ev) => { ev.stopPropagation() })
-    const e: Entry = { id, el, body, note, text: withBlock ? undefined : '', reader: undefined, edit: undefined, editBox: undefined, loading: Promise.resolve(), run: 0, stale: false, mine: undefined }
+    const e: Entry = { id, el, body, note, text: withBlock ? undefined : '', reader: undefined, edit: undefined, editBox: undefined, loading: Promise.resolve(), run: 0, stale: false, mine: undefined, fileId: this.p.doc()?.attachments?.find((a) => a.name === attachmentName(id))?.id }
     e.loading = withBlock ? this.load(e) : Promise.resolve()
     return e
   }
@@ -415,7 +466,11 @@ export class Blocks {
     e.edit = new Edit({
       key: editorKey(this.p.issue, id), slot: this.p.slot, factory: this.p.editor, container: box, host: e.el, text: e.text,
       save: async (text) => {
-        const r = await this.p.client.setBlock(this.p.issue, id, text)
+        let r: ActResult
+        try { r = await this.p.client.setBlock(this.p.issue, id, text, e.fileId) } catch (err) {
+          if (attachmentName(id) !== undefined && isOtherFile(err)) this.orphan(e)
+          throw err
+        }
         e.mine = r.items.find((i) => i.id === id)?.updated
         e.text = text
       },
@@ -440,7 +495,8 @@ export class Blocks {
   /**
    * The items an event changed: an open block whose item has no block anymore (or is gone) closes; one the agent wrote is read again.
    * An attachment has no `updated` and no event names it: what says it may have changed is a new `attachments` list (one per reading of
-   * the issue), and then the open ones are read again, in silence, and painted only when the text differs.
+   * the issue), and then the open ones are read again, in silence, and painted only when the text differs. One that is gone, or is
+   * another file under the same name, closes the reading; what is being written stays, tied to nothing (`orphan`).
    */
   changed(ids: readonly string[], doc: IssueDocument): void {
     const listed = doc.attachments !== this.files
@@ -450,6 +506,7 @@ export class Blocks {
     for (const id of [...ids, ...files]) {
       const e = this.entries.get(id)
       if (!e) continue
+      if (otherFile(doc, id, e.fileId)) { if (writing(e)) this.orphan(e); else void this.close(id); continue }
       if (!carriesBlock(doc, id) && e.text !== '' && !(e.edit && !e.edit.done)) { void this.close(id); continue }
       const updated = itemUpdated(doc, id)
       if (updated !== undefined && updated === e.mine) continue
@@ -474,7 +531,9 @@ export class Blocks {
     if (this.disposed) return
     void this.settle().finally(() => {
       for (const e of this.entries.values()) { e.edit?.end(); e.reader?.dispose() }
+      for (const e of this.lost) this.drop(e)
       this.entries.clear()
+      this.lost.clear()
     })
     this.disposed = true
   }

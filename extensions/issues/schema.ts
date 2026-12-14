@@ -271,6 +271,8 @@ export const IssueAttachment = z.object({ name: z.string(), size: Count, at: At,
   mark: z.string().optional(),
   /** It has a markdown block, read with `read` and the item `file:<name>`. */
   block: z.literal(true).optional(),
+  /** Which file this is, beyond its name: each `attach` gives a new one. Absent for a file put there by hand or attached before the ids. */
+  id: z.string().optional(),
 })
 
 /** What the screen's `read` answers. */
@@ -364,8 +366,8 @@ export const ARGS = {
   link: z.object({ issue: Ref, item: ItemId.optional() }).strict(),
   /** Request only: the person's word about the issue, or an item of it (an attachment by its key), straight to an agent's pane. */
   discuss: z.object({ issue: Ref, item: z.string().optional(), agent: z.string(), text: z.string().optional() }).strict(),
-  /** The markdown block of an item or of an attachment (`file:<name>`): "" takes it out (the file is kept apart in a .removed/ folder). */
-  block: z.object({ issue: Ref, item: BlockKey, text: z.string() }).strict(),
+  /** The markdown block of an item or of an attachment (`file:<name>`): "" takes it out (the file is kept apart in a .removed/ folder). `fileId`: write only if the attachment is still the one with this id. */
+  block: z.object({ issue: Ref, item: BlockKey, text: z.string(), fileId: z.string().optional() }).strict(),
   /** The issue's workflow and the shared ones: `op` says which act (WORKFLOW_OPS). */
   workflow: z.object({
     op: z.enum(WORKFLOW_OPS), issue: Ref.optional(), shared: z.string().optional(), text: z.string().optional(), name: z.string().optional(), line: z.string().optional(),

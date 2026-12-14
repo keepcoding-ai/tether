@@ -1,6 +1,7 @@
 // The issue's attachments ("Anexos"): the files of its folder, the newest first, one row each (icon by kind, the name, its short mark,
 // who put it and when; the size is in the name's tip). An attachment with a markdown block has the items' sign and opens it under its row
-// (blocks.ts); a row with its block open never leaves the list while the file is there: behind "mais N" it stays, and a shut section hides it whole. The name takes the app's link gestures (link-gesture-rules.ts): a click peeks, Ctrl+click opens
+// (blocks.ts); a row with its block open never leaves the list while the file is there: behind "mais N" it stays, and a shut section hides it whole. What is being written about a file that was taken out stays where it was, with
+// its own "Fechar", and keeps the section on show. The name takes the app's link gestures (link-gesture-rules.ts): a click peeks, Ctrl+click opens
 // in a tab, Ctrl+Shift+click views, the middle button opens outside the tether; a file with no preview opens outside at a click. Past
 // six files five show and a "mais N" line holds the rest. The ⋯ takes it out of the issue (the daemon moves it to the hidden folder,
 // nothing is deleted) or opens the folder. Files come in by the `+` (the system's picker), by dropping them on the tab, and by an image pasted
@@ -41,7 +42,7 @@ export interface AttachPorts {
   /** The signs at the end of every row: discuss it, copy its link, and what the person pinned. */
   strips: ItemStrips
   /** The markdown blocks of the tab, the items' own; absent when the app gave no editor. */
-  blocks?: Pick<Blocks, 'decorate' | 'toggle' | 'menuRows' | 'elementOf' | 'editing'>
+  blocks?: Pick<Blocks, 'decorate' | 'toggle' | 'menuRows' | 'elementOf' | 'writingElement' | 'orphans' | 'dismiss'>
   /** The line under the header for what was refused. */
   say(text: string | undefined): void
   now(): number
@@ -77,6 +78,8 @@ export class AttachSection {
   private readonly body = make('div', 'is-fbd')
   private readonly rows = new Map<string, { el: HTMLElement; strip: HTMLElement; sig: string }>()
   private list: readonly IssueAttachment[] = []
+  /** Of each text whose file is gone: the files that were over and under it, the nearest first. It goes under the first one over it on show, else over the first one under it. */
+  private readonly beside = new WeakMap<HTMLElement, { over: string[]; under: string[] }>()
   /** "mais N" opened: every row shows. Not kept: a new tab starts short. */
   private all = false
   /** Names just attached: the first draw that has them brings the row into view. */
@@ -113,16 +116,22 @@ export class AttachSection {
   /** The list as the last reading has it. Drawn only when it differs from what is on show (and the caller calls this only while the tab is in sight). */
   update(list: readonly IssueAttachment[] | undefined): void {
     if (this.disposed) return
+    const orphans = this.p.blocks?.orphans ?? []
+    for (const o of orphans) {
+      if (this.beside.has(o.element)) continue
+      const at = this.names.indexOf(o.name)
+      this.beside.set(o.element, { over: this.names.slice(0, Math.max(0, at)).reverse(), under: this.names.slice(at + 1) })
+    }
     this.list = attachOrder(list ?? [])
     const shut = this.p.folded()
     const { shown } = attachSplit(this.list.length, this.all)
     const lines = this.list.map((a) => attachLine(a, this.p.now()))
     const marks = this.list.map((a) => (a.byName !== undefined && a.by ? this.p.markKey(a.by, a.byName) : ''))
     const open = this.list.map((a) => this.p.blocks?.elementOf(attachmentItem(a.name)))
-    const sig = `${shut}|${this.all}|${shown}|${lines.map((l, i) => `${l.sig}|${marks[i]}|${this.list[i]!.block === true}|${open[i] !== undefined}`).join('\n')}`
+    const sig = `${shut}|${this.all}|${shown}|${lines.map((l, i) => `${l.sig}|${marks[i]}|${this.list[i]!.block === true}|${open[i] !== undefined}`).join('\n')}|${orphans.map((o) => o.name).join('\n')}`
     if (sig === this.drawn) return
     this.drawn = sig
-    this.element.hidden = this.list.length === 0
+    this.element.hidden = this.list.length === 0 && orphans.length === 0
     this.head.setAttribute('aria-expanded', String(!shut))
     this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', SECTION_TITLE.attachments), make('span', 'is-fh-n', attachHead(this.list.length)))
     this.body.hidden = shut
@@ -137,6 +146,15 @@ export class AttachSection {
       if (!r || r.sig !== rsig) { r = { ...this.row(l, this.list[i]!), sig: rsig }; this.rows.set(l.name, r) }
       nodes.push(r.el)
       if (open[i]) nodes.push(open[i])
+    }
+    for (const o of [...orphans].reverse()) {
+      const { over, under } = this.beside.get(o.element)!
+      const above = over.find((n) => keep.has(n))
+      const below = under.find((n) => keep.has(n))
+      let at = 0
+      if (above !== undefined) at = nodes.indexOf(this.p.blocks?.elementOf(attachmentItem(above)) ?? this.rows.get(above)!.el) + 1
+      else if (below !== undefined) at = nodes.indexOf(this.rows.get(below)!.el)
+      nodes.splice(at, 0, o.element)
     }
     for (const k of [...this.rows.keys()]) if (!keep.has(k)) this.rows.delete(k)
     const hidden = this.list.length - keep.size
@@ -161,7 +179,7 @@ export class AttachSection {
   }
 
   /**
-   * The body holds exactly `nodes`, in order. The block being written (else the first open one) is never moved: a moved editor loses
+   * The body holds exactly `nodes`, in order. The block with the focus (else the one being written, else the first open) is never moved: a moved editor loses
    * the focus and the cursor, and a moved reading frame loads again. The rest is put around it, and only what is out of place moves.
    */
   private place(nodes: readonly HTMLElement[]): void {
@@ -169,10 +187,10 @@ export class AttachSection {
     const want = new Set<Node>(nodes)
     for (const n of [...body.childNodes]) if (!want.has(n)) n.remove()
     if (nodes.length === 0) return
-    const item = this.p.blocks?.editing
-    const writing = item === undefined ? undefined : this.p.blocks?.elementOf(item)
+    const writing = this.p.blocks?.writingElement
     const there = (n: HTMLElement): boolean => body.contains(n)
-    let pin = nodes.findIndex((n) => n === writing && there(n))
+    let pin = nodes.findIndex((n) => n.dataset.block !== undefined && there(n) && n.contains(document.activeElement))
+    if (pin < 0) pin = nodes.findIndex((n) => n === writing && there(n))
     if (pin < 0) pin = nodes.findIndex((n) => n.dataset.block !== undefined && there(n))
     if (pin < 0) { pin = 0; if (body.childNodes[0] !== nodes[0]) body.insertBefore(nodes[0]!, body.childNodes[0] ?? null) }
     for (let i = pin - 1; i >= 0; i--) if (nodes[i]!.nextSibling !== nodes[i + 1]) body.insertBefore(nodes[i]!, nodes[i + 1]!)
@@ -218,6 +236,7 @@ export class AttachSection {
     const kind = t.closest<HTMLElement>('[data-files]')?.dataset.files
     if (kind === 'head') { this.p.toggle(); return }
     if (kind === 'add') { void this.pick(); return }
+    if (kind === 'orphan-close') { this.p.blocks?.dismiss(t); this.refold(); return }
     if (kind === 'more') { this.all = !this.all; this.refold(); return }
     if (this.p.strips.click(t)) return
     const name = this.nameOf(t)
