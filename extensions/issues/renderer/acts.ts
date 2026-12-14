@@ -16,6 +16,7 @@ import { icon } from '../../../app/renderer/icons.ts'
 import { USER } from '../rules.ts'
 import { channelNameFor, channelRowIds, discussIn, membersWord, otherChannels, quoteOf, type ChannelInfo, type DiscussFeed } from './channel-rules.ts'
 import { DISCUSS_ROW, LINK_ROW, OTHER_ROW, TALK_TEXT } from './item-strip.ts'
+import { grouped, inBlocks } from './menu-groups.ts'
 import { itemFacts } from './quote-rules.ts'
 import type { OutsideQuote } from '../../channels/renderer/embed.ts'
 import type { Deliverable, IssueDocument, PauseKind, Question, Summary, Yours } from '../schema.ts'
@@ -25,7 +26,7 @@ import type { RowActs, SectionsPort } from './sections.ts'
 import { nameOf, plural, type EmptyView, type RowView } from './view-rules.ts'
 
 /** A row of a menu, as the app's `ui.menus.context` takes it (the host passes it through). */
-export type ActMenuRow = 'sep' | { id: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean; pin?: 'icon' | 'primary' | 'highlight'; hint?: string; /** A submenu. */ children?: readonly ActMenuEntry[]; /** A row of a live list (a channel, an agent): it takes no marks. */ dynamic?: boolean; /** The agent the row is about: the menu draws its emblem. */ agent?: string }
+export type ActMenuRow = 'sep' | { id: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean; pin?: 'icon' | 'primary' | 'highlight'; hint?: string; /** A submenu. */ children?: readonly ActMenuEntry[]; /** A row of a live list (a channel, an agent): it takes no marks. */ dynamic?: boolean; /** The agent the row is about: the menu draws its emblem. */ agent?: string; /** The core's group the row asks for in a tab's menu (menu-groups.ts). */ group?: 'new' | 'sleep' | 'folder'; /** The core's action the row is the issue's own form of. */ sameAs?: 'pane.rename' | 'pane.move' }
 /** A line of plain text naming what the rows under it are about. */
 export interface ActMenuHead { heading: string }
 export type ActMenuEntry = ActMenuRow | ActMenuHead
@@ -128,6 +129,13 @@ interface Own { box?: HTMLInputElement; links: HTMLButtonElement[]; linksSig: st
 
 /** The most open channels a menu lists itself (the one of an issue with no channel, and "Discutir com quem?"). */
 const CHANNELS_IN_MENU = 12
+
+/** A submenu of the issue's menu: its rows under one line (none: nothing; one: that row in the line, a submenu of one is a detour). */
+function submenu(id: string, iconName: string, label: string, children: readonly ActMenuRow[]): ActMenuRow[] {
+  const rows = children.filter((r) => r !== 'sep')
+  if (rows.length <= 1) return rows
+  return [{ id, icon: iconName, label, children: rows as ActMenuEntry[], run: () => {} }]
+}
 
 /** The most agents "Discutir com quem?" lists itself. */
 const AGENTS_IN_MENU = 12
@@ -860,35 +868,39 @@ export class Acts implements RowActs {
 
   // ---- the issue's own acts ----------------------------------------------------------------------
 
-  /** The ⋯ menu of the header and the tab's menu: the same rows. */
-  issueRows(): ActMenuRow[] {
+  /**
+   * The ⋯ menu of the header, the tab's menu and the pad's row: the same rows, in the blocks of the table (menu-groups.ts). The tab
+   * adds its own: `identity` (Mover…) and `set` (the description, the flip). The core adds Emblema…, Espiar, "Ações rápidas…" and
+   * the close; "Novo ›", "Dormir ›" and "Pasta e link ›" are the rows' `group`, gathered there.
+   */
+  issueRows(own: { identity?: readonly ActMenuRow[]; set?: readonly ActMenuRow[] } = {}): ActMenuRow[] {
     const doc = this.host.doc()
-    const rows: ActMenuRow[] = []
-    if (doc) {
-      const closed = doc.summary.closedAt !== undefined
-      rows.push(
-        { id: 'issues.rename', icon: 'pencil-simple', label: 'Renomear…', run: () => { void this.rename() } },
+    const link: ActMenuRow = grouped({ id: LINK_ROW, icon: 'link-simple', label: TALK_TEXT.link, run: () => { this.host.copyLink(undefined) } })
+    if (!doc) return [link]
+    const closed = doc.summary.closedAt !== undefined
+    const flow = this.host.workflowRows?.() ?? []
+    const rows: ActMenuRow[] = [
+      { id: 'issues.rename', sameAs: 'pane.rename', icon: 'pencil-simple', label: 'Renomear…', run: () => { void this.rename() } },
+      ...(own.identity ?? []),
+      ...this.talkRows(),
+      ...(closed ? [{ id: 'issues.reopen', icon: 'arrow-counter-clockwise', label: 'Reabrir a issue', run: () => { void this.reopen() }, disabled: this.running('reopen') }] : []),
+      { id: 'issues.tags', icon: 'tag', label: 'Etiquetas…', run: () => { void this.tags() } },
+      ...(own.set ?? []),
+      ...submenu('issues.people', 'users', 'Pessoas', [
         { id: 'issues.owner', icon: 'user-plus', label: 'Dono…', run: () => { void this.choose('owner') } },
         { id: 'issues.to', icon: 'arrow-right', label: 'Para quem…', run: () => { void this.choose('to') } },
-        { id: 'issues.tags', icon: 'tag', label: 'Etiquetas…', run: () => { void this.tags() } },
-        ...this.channelRows(doc.summary.channel !== undefined),
-        ...this.deskRows(doc.summary.desk !== undefined),
-        ...this.pauseRows(doc.summary),
-      )
-      const flow = this.host.workflowRows?.() ?? []
-      if (!closed) rows.push('sep', ...flow, { id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })
-      else if (flow.length > 0) rows.push('sep', ...flow)
-      if (this.host.pickAttachment) rows.push({ id: 'issues.attach', icon: 'paperclip', label: 'Anexar um arquivo…', run: () => { this.host.pickAttachment!() } })
-      rows.push('sep')
-    }
-    rows.push({ id: LINK_ROW, icon: 'link-simple', label: TALK_TEXT.link, run: () => { this.host.copyLink(undefined) } })
-    if (doc) {
-      rows.push({ id: 'issues.activity', icon: 'clock-counter-clockwise', label: 'Atividade', run: () => { this.host.openActivity() } }, 'sep')
-      rows.push(doc.summary.closedAt !== undefined
-        ? { id: 'issues.reopen', icon: 'arrow-counter-clockwise', label: 'Reabrir a issue', run: () => { void this.reopen() }, disabled: this.running('reopen') }
-        : { id: 'issues.close', icon: 'check', label: 'Fechar a issue', run: () => { void this.closeIssue() }, disabled: this.running('close') })
-    }
-    return rows
+      ]),
+      ...submenu('issues.channel', 'chats-circle', 'Canal', this.channelRows(doc.summary.channel !== undefined)),
+      ...submenu('issues.desk', 'squares-four', 'Mesa', this.deskRows(doc.summary.desk !== undefined)),
+      ...submenu('issues.workflow', 'checks', 'Workflow', flow),
+      ...(closed ? [] : [grouped<ActMenuRow>({ id: 'issues.mine', icon: 'plus', label: 'Nova tarefa minha', run: () => { this.open('n', '') } })]),
+      ...(this.host.pickAttachment ? [grouped<ActMenuRow>({ id: 'issues.attach', icon: 'paperclip', label: 'Anexar um arquivo…', run: () => { this.host.pickAttachment!() } })] : []),
+      ...this.pauseRows(doc.summary),
+      link,
+      grouped({ id: 'issues.activity', icon: 'clock-counter-clockwise', label: 'Atividade', run: () => { this.host.openActivity() } }),
+      ...(closed ? [] : [{ id: 'issues.close', icon: 'check', label: 'Fechar a issue', run: () => { void this.closeIssue() }, danger: true, disabled: this.running('close') }]),
+    ]
+    return inBlocks(rows)
   }
 
   /**
@@ -944,9 +956,9 @@ export class Acts implements RowActs {
     if (s.closedAt !== undefined) return []
     const busy = this.running('pause')
     const rows: ActMenuRow[] = []
-    if (s.pause?.kind !== 'suspended') rows.push({ id: 'issues.suspend', icon: 'pause', label: 'Suspender…', run: () => { void this.pause('suspended') }, disabled: busy })
-    if (s.pause?.kind !== 'hibernated') rows.push({ id: 'issues.hibernate', icon: 'moon', label: 'Hibernar…', run: () => { void this.pause('hibernated') }, disabled: busy })
-    if (s.pause) rows.push({ id: 'issues.resume', icon: 'play', label: 'Retomar', run: () => { void this.resume() }, disabled: busy })
+    if (s.pause?.kind !== 'suspended') rows.push(grouped({ id: 'issues.suspend', icon: 'pause', label: 'Suspender…', run: () => { void this.pause('suspended') }, disabled: busy }))
+    if (s.pause?.kind !== 'hibernated') rows.push(grouped({ id: 'issues.hibernate', icon: 'moon', label: 'Hibernar…', run: () => { void this.pause('hibernated') }, disabled: busy }))
+    if (s.pause) rows.push(grouped({ id: 'issues.resume', icon: 'play', label: 'Retomar', run: () => { void this.resume() }, disabled: busy }))
     return rows
   }
 

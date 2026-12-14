@@ -12,12 +12,13 @@ import type { ContextMenuEntry, PickSpec } from '../../../app/renderer/ext-api.t
 import { AttachSection } from './attachments.ts'
 import { Blocks, Edit, type EditorFactory, type EditorSlot } from './blocks.ts'
 import { DESCRIPTION_KEY, editorKey } from './block-rules.ts'
-import { Acts, type ActMenuEntry, type ActMenuRow, type ActsChannels, type ActsClient, type ActsDesks } from './acts.ts'
+import { Acts, type ActMenuHead, type ActMenuEntry, type ActMenuRow, type ActsChannels, type ActsClient, type ActsDesks } from './acts.ts'
 import type { ChannelInfo } from './channel-rules.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
 import type { EmbeddedChannel, OutsideQuote } from '../../channels/renderer/embed.ts'
 import { DISCUSS_ROW, ItemStrips, LINK_ROW, OTHER_ROW, TALK_TEXT, type ItemPins } from './item-strip.ts'
 import { groupId } from '../../../app/shared/actions/types.ts'
+import { gathered, headingOf } from './menu-groups.ts'
 import { signVars } from './marks.ts'
 import type { ActivityLine, DocChange, DocRef, DocState, IssuesClient } from './client.ts'
 import { effectiveView, FLIP_WORD, flipChannel, flipRow, flipTips, headTabRows, otherView, viewOf, wishAfter, type PaneView } from './flip-rules.ts'
@@ -87,7 +88,9 @@ export interface IssueHost {
   /** The files: the system's picker, the path of a dropped File, opening a file and a folder. Absent, the tab takes no attachments. */
   files?: { pickFile(): Promise<string | null>; pathOf(file: File): string; open(path: string): void; openFolder(path: string): Promise<{ ok: true } | { ok: false; message: string }> }
   /** The right button on the header: the same rows as its ⋯, with the strip of pins on top. Absent, the header has no menu of its own. */
-  headMenu?(x: number, y: number, entries: ActMenuRow[], tabRows: readonly ContextMenuEntry[]): void
+  headMenu?(x: number, y: number, rows: readonly ContextMenuEntry[]): void
+  /** The app's "Mover…" of a pane (`ui.panes.move`); absent, the menu has no such row. */
+  move?(paneId: string): void
   /** The identity badge of an agent and its name, as the app draws it (compact, as the drawing's header); absent, the name alone. */
   chip?(id: string, name: string): HTMLElement
   /** What that badge shows now (emblem, letter, name): it is drawn again only when this changes. */
@@ -113,6 +116,20 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
 const ACTIVITY_PAGE = 30
 /** The pin of the submenu "Discutir com outro canal ou agente" (a submenu is pinned by its label). */
 const OTHER_PIN = groupId(TALK_TEXT.other)
+/**
+ * The pins a header has before the person writes any: to discuss (its row), its caret and the link (the "copied" look for a moment),
+ * whose buttons stand beside the title. Every other row loses the pin the core's menu gave it (a bar's pins are the person's).
+ */
+export function withDefaultPins(rows: readonly ActMenuEntry[], copied: boolean): ActMenuEntry[] {
+  return rows.map((r): ActMenuEntry => {
+    if (r === 'sep' || 'heading' in r) return r
+    const { pin: _pin, ...bare } = r
+    const kids = bare.children === undefined ? {} : { children: withDefaultPins(bare.children, copied) }
+    if (r.id === DISCUSS_ROW || r.id === OTHER_ROW) return { ...bare, ...kids, pin: 'icon' }
+    if (r.id === LINK_ROW) return { ...bare, ...kids, pin: 'icon', ...(copied ? { icon: 'check', label: TALK_TEXT.copied } : {}) }
+    return { ...bare, ...kids }
+  })
+}
 /** For how long the link's sign beside the title says the link was copied. */
 const COPIED_MS = 2000
 
@@ -354,12 +371,15 @@ export class IssuePane {
     })
     acts.attach(this.sections)
     const paneId = p.api.id
-    this.bar = this.host.bar({ label: 'Ações da issue', entries: () => this.headRows(), tabRows: () => headTabRows(this.host.tabRows?.(paneId) ?? []), homes: { [DISCUSS_ROW]: this.links, [OTHER_PIN]: this.links, [LINK_ROW]: this.links }, groupRows: (id) => (id === OTHER_PIN ? this.acts?.otherRows() : undefined), openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? this.headRows(), opener) } })
+    // The bar and its ⋯ read ONE list, the tab's menu (barRows): the core strips the pins of the rows it joins (bar-menu-rows.ts), and
+    // the three default pins here (discuss, its caret, the link) live on the issue's own rows, so the list is the bar's own rows and the
+    // tab rows join nothing.
+    this.bar = this.host.bar({ label: 'Ações da issue', entries: () => this.barRows(paneId), tabRows: () => [], homes: { [DISCUSS_ROW]: this.links, [OTHER_PIN]: this.links, [LINK_ROW]: this.links }, groupRows: (id) => (id === OTHER_PIN ? this.acts?.otherRows() : undefined), openMenu: (x, y, opener, rows) => { this.host.menu(x, y, rows ?? this.barRows(paneId), opener) } })
     this.right.append(this.bar.element)
     const context = (e: MouseEvent): void => {
       if (!this.host.headMenu) return
       e.preventDefault()
-      this.host.headMenu(e.clientX, e.clientY, this.headRows(), headTabRows(this.host.tabRows?.(paneId) ?? []))
+      this.host.headMenu(e.clientX, e.clientY, this.barRows(paneId))
     }
     this.head.addEventListener('contextmenu', context)
     this.subs.push({ dispose: () => { this.head.removeEventListener('contextmenu', context) } })
@@ -428,22 +448,33 @@ export class IssuePane {
     return { made: this.wf !== undefined, shown: this.wf !== undefined && !this.wf.element.hidden, ids: this.wf?.ids ?? [], editing: this.wf?.editing ?? false }
   }
 
-  /** The issue's own acts, as the tab's menu shows them. */
-  menuRows(): ActMenuRow[] {
-    const rows = this.acts?.issueRows() ?? []
-    const talk = this.ref?.state().doc ? this.acts?.talkRows() ?? [] : []
+  /**
+   * The issue's menu rows as the tab's menu takes them (the core gathers them: its rows and the groups, see menu-groups.ts): the line
+   * of who runs it, Renomear…, Mover…, to discuss, what is set on it, "Novo ›", "Dormir ›", "Pasta e link ›", the close. `tab: false`
+   * (the pad's row, the pane held with no tab) leaves out what needs a tab to act on (Mover…).
+   */
+  menuRows(o: { tab?: boolean } = {}): ActMenuEntry[] {
+    const doc = this.ref?.state().doc
     const go = otherView(this.view)
-    const own: ActMenuRow[] = [
-      ...(this.flipRoom ? [{ ...flipRow(this.view), run: () => { this.flipTo(go) } }] : []),
+    const move: ActMenuRow[] = o.tab === false || !this.host.move || !this.api ? [] : [{ id: 'issues.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => { this.host.move?.(this.api!.id) } }]
+    const set: ActMenuRow[] = [
       // Over the channel the description has no place on the tab.
       ...(this.sign.hidden || this.view === 'channel' ? [] : [{ id: 'issues.description', icon: 'text-align-left', label: this.descWord(), run: () => { this.toggleDescription() } }]),
+      ...(this.flipRoom ? [{ ...flipRow(this.view), run: () => { this.flipTo(go) } }] : []),
     ]
-    return [talk, own, rows].flatMap((block, i, all) => (block.length > 0 && all.slice(0, i).some((b) => b.length > 0) ? ['sep' as const, ...block] : block))
+    const rows = this.acts?.issueRows({ identity: move, set }) ?? []
+    return doc ? [{ heading: headingOf(doc.summary) } satisfies ActMenuHead, ...rows] : rows
   }
 
-  /** The rows of the header's bar and of its ⋯: the same acts; to discuss, its caret and the link are pinned by default (their buttons stand beside the title). */
-  private headRows(): ActMenuRow[] {
-    return this.menuRows().map((r) => (r === 'sep' || (r.id !== LINK_ROW && r.id !== OTHER_ROW) ? r : r.id === OTHER_ROW ? { ...r, pin: 'icon' } : { ...r, pin: 'icon', ...(this.copied === undefined ? {} : { icon: 'check', label: 'Link copiado' }) }))
+  /**
+   * The rows of the header's bar and of its ⋯ and right click: the tab's menu as the core gathers it (tabRows), or, with no tab (the
+   * pad's held pane), the same rows gathered here. Their pins are the three default ones, as before: to discuss, its caret and the
+   * link, whose buttons stand beside the title; every other pin is the person's.
+   */
+  private barRows(paneId: string): ActMenuRow[] {
+    const tab = this.host.tabRows ? headTabRows(this.host.tabRows(paneId)) : []
+    const rows = tab.length > 0 ? tab as ActMenuRow[] : gathered(this.menuRows({ tab: false }).filter((r): r is ActMenuRow => r === 'sep' || !('heading' in r)))
+    return withDefaultPins(rows, this.copied !== undefined) as ActMenuRow[]
   }
 
   /** The link's sign says it was copied, for a moment. */
