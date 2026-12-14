@@ -35,7 +35,7 @@ import {
   type BatchAct, type UndoStep,
 } from './pad-batch-rules.ts'
 import {
-  askWords, BYS, chipName, contextOf, closedAt, cutOldest, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, ORDERS, outcomeOf, parseTerms,
+  askWords, BYS, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms,
   passes, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, type By, type Filter, type Names, type Order, type Suggestion, type Term,
 } from './pad-rules.ts'
 
@@ -658,9 +658,9 @@ export class IssuesPad implements PadView {
     const open = [...(hitsMode ? this.hits : this.open).values()].filter((s) => !filt || passes(s, this.terms, this.filters, this.names))
       .map((s) => (s.withYou === 0 && this.pinned(s.id) ? { ...s, withYou: 1 } : s))
     const items: PadItem[] = []
-    for (const g of groupsOf(this.by, open, now, this.names)) {
-      if (g.items.length === 0) continue
-      sortGroup(this.by, g.key, g.items, this.order)
+    const groups = groupsOf(this.by, open, now, this.names).filter((g) => g.items.length > 0)
+    for (const g of groups) sortGroup(this.by, g.key, g.items, this.order)
+    for (const g of numberFirst(groups, this.terms)) {
       const gkey = `${this.by}.${g.key}`
       const isOpened = isOpen(this.foldsNow, gkey, this.by === 'moment' && SHUT.has(g.key), filt)
       const you = this.by === 'moment' && g.key === 'you'
@@ -1045,7 +1045,8 @@ export class IssuesPad implements PadView {
   private askFound(): void {
     clearTimeout(this.foundTimer)
     const seq = ++this.foundSeq
-    const words = parseTerms(this.q).filter((t) => !t.k).map((t) => t.w)
+    const asked = parseTerms(this.q)
+    const words = daemonWords(asked), number = numberAsked(asked)
     const closedOk = !this.filters.some((f) => f.k === 'ask' || f.k === 'blocked')
     if (!this.filtering || !closedOk) {
       if (this.found.size > 0 || this.foundTotal > 0) { this.found.clear(); this.foundTotal = 0; this.listDirty = true }
@@ -1054,12 +1055,13 @@ export class IssuesPad implements PadView {
     this.foundTimer = setTimeout(() => {
       void (async () => {
         try {
-          const page = await this.deps.client.list(this.closedArgs(words.join(' '), SEARCH_CLOSED), { keep: false })
+          // `#16` names one issue: it is read by its number, for a page of the words may be cut before it.
+          const page = number === undefined ? await this.deps.client.list(this.closedArgs(words.join(' '), SEARCH_CLOSED), { keep: false }) : await this.closedNumbered(number)
           if (seq !== this.foundSeq || this.disposed) return
           const terms = parseTerms(this.q)
           this.found.clear()
           for (const s of page.issues) if (passes(s, terms, this.filters, this.names)) this.found.set(s.id, s)
-          this.foundTotal = page.total
+          this.foundTotal = number === undefined ? page.total : this.found.size
           this.listDirty = true
           this.chromeDirty = true
           this.schedule()
@@ -1079,7 +1081,7 @@ export class IssuesPad implements PadView {
       if (this.hitsReady || this.hits.size > 0) { this.hits.clear(); this.hitsReady = false; this.hitsTotal = 0; this.listDirty = true; this.chromeDirty = true }
       return
     }
-    const args = searchArgs(parseTerms(this.q).filter((t) => !t.k).map((t) => t.w), this.filters)
+    const args = searchArgs(daemonWords(parseTerms(this.q)), this.filters)
     this.hitsTimer = setTimeout(() => {
       void (async () => {
         try {
@@ -1104,6 +1106,12 @@ export class IssuesPad implements PadView {
         } catch (e) { if (seq === this.hitsSeq) this.deps.say(e instanceof Error ? e.message : String(e)) }
       })()
     }, TYPE_PAUSE_MS)
+  }
+
+  /** The closed issue of that number, as a page of it alone. */
+  private async closedNumbered(number: number): Promise<Pick<IssueListPage, 'issues' | 'total'>> {
+    const s = await this.deps.client.readNumber(number)
+    return s?.stage === 'closed' ? { issues: [s], total: 1 } : { issues: [], total: 0 }
   }
 
   /** The daemon's filters for the closed ones: the words, and the owner, desk and tag a single chip names. */
@@ -1844,7 +1852,7 @@ export class IssuesPad implements PadView {
     this.cloading = true
     this.chromeDirty = true
     try {
-      const words = parseTerms(this.cq).filter((t) => !t.k).map((t) => t.w).join(' ')
+      const words = daemonWords(parseTerms(this.cq)).join(' ')
       const wf = this.cwf?.id
       let cursor = more ? this.cnext : undefined
       const args: ListArgs = { closed: true, stage: ['closed'], limit: PAGE, ...(words ? { text: words } : {}), ...(wf !== undefined ? { workflow: wf } : {}), ...(cursor ? { cursor } : {}) }

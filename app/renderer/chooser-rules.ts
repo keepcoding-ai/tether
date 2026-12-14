@@ -132,6 +132,8 @@ export interface ChooserItem {
   seal?: string
   /** A count on the row (a channel's unread lines). */
   badge?: string
+  /** The texts that name this row and no other ("#16", "16"), folded: typed whole, the row comes first. */
+  exact?: readonly string[]
   /** Shown with a dashed border: recognized from the field's text. */
   detected?: boolean
 }
@@ -217,8 +219,8 @@ export type ChooserRow =
 
 /**
  * The rows the list shows. Without a query: Recentes (the last profiles opened, up to 3, profiles only, not
- * repeated below) then the groups in order. With a query: the matches by rank, recents first among equals, no
- * separators. Items are numbered 1–9 in the order shown (what the person sees is what the digit opens).
+ * repeated below) then the groups in order. With a query: the row it names exactly (`exact`), then the matches by rank, recents first
+ * among equals, no separators. Items are numbered 1–9 in the order shown (what the person sees is what the digit opens).
  */
 export function chooserRows(items: readonly ChooserItem[], query: string, recentIds: readonly string[]): ChooserRow[] {
   const rows: ChooserRow[] = []
@@ -238,7 +240,9 @@ export function chooserRows(items: readonly ChooserItem[], query: string, recent
     }
   } else {
     const hits = items.map((item, order) => ({ item, order, m: matchItem(item, query) })).filter((h): h is { item: ChooserItem; order: number; m: ItemMatch } => !!h.m)
-    hits.sort((a, b) => a.m.score - b.m.score || recentRank(a.item.id) - recentRank(b.item.id) || a.order - b.order)
+    const asked = fold(query.trim())
+    const other = (it: ChooserItem): number => (it.exact?.includes(asked) ? 0 : 1)
+    hits.sort((a, b) => other(a.item) - other(b.item) || a.m.score - b.m.score || recentRank(a.item.id) - recentRank(b.item.id) || a.order - b.order)
     for (const h of hits) rows.push({ kind: 'item', item: h.item, positions: h.m.positions, recent: recentIds.includes(h.item.id), n: undefined })
   }
   let n = 0
@@ -253,6 +257,11 @@ export function withDetectedRow(rows: readonly ChooserRow[], item: ChooserItem |
   let n = 0
   for (const r of out) if (r.kind === 'item') { n++; r.n = n <= 9 ? n : undefined }
   return out
+}
+
+/** The rows with no digit of their own: where a digit is text to search (chooser-types.ts digitsAreText). */
+export function withoutDigits(rows: readonly ChooserRow[]): ChooserRow[] {
+  return rows.map(r => (r.kind === 'item' ? { ...r, n: undefined } : r))
 }
 
 /** The items of the rows, in order (what ↑/↓ and the digits walk). */

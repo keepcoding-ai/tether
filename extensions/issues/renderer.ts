@@ -336,7 +336,7 @@ export function activate(ui: TetherUi): Disposable[] {
   })
   const stripHandle = channelEmbeds.provideStrip(strips)
 
-  // `issue#12` and the issue or item links in a channel's speeches, as a quote with the current state (renderer/speech-quote.ts). The click
+  // `#12`, `issue#12` and the issue or item links in a channel's speeches, as a quote with the current state (renderer/speech-quote.ts). The click
   // is the app's own link: the core places the pane and asks `reveal`, which unfolds the way to the item and scrolls to it.
   const quotes = new SpeechQuotes({ read: (ref) => client.readOnce(ref), onSeen: (l) => client.onSeen(l), resolve: (issue, item, answer) => client.resolve(issue, item, answer) }, pageEnv(), {
     open: (issue, item) => { ui.links.follow({ kind: 'issue', id: issue, ...(item ? { item } : {}) }) },
@@ -348,6 +348,7 @@ export function activate(ui: TetherUi): Disposable[] {
   // The `+` (the chooser's type Issues, prefix `!`): create from the typed text, or open one that exists.
   const chooserHost: ChooserHost = {
     list: (args) => client.list(args),
+    byNumber: (n) => client.readNumber(n),
     create: (args) => client.create(args),
     agentOf: (paneId) => { const a = ui.agents.get(paneId); return a && a.kind !== 'shell' ? a.slotId : undefined },
     groupOf: (paneId) => ui.panes.find(paneId)?.group.panels.map((p) => p.id) ?? [],

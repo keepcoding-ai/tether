@@ -5,10 +5,10 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { chooserRows } from '../../app/renderer/chooser-rules.ts'
 import { SourceFeed } from '../../app/renderer/chooser-feed.ts'
-import { sourceItemOf } from '../../app/renderer/chooser-types.ts'
+import { scopeItems, sourceItemOf, type ChooserScope } from '../../app/renderer/chooser-types.ts'
 import type { ChooserSourceItem } from '../../app/renderer/chooser-types.ts'
 import { IssueRequestError, type ActResult, type IssueListPage, type ListArgs } from '../../extensions/issues/renderer/client.ts'
-import { createRow, issueChooser, issueRow, neighbourAgent, orderIssues, refusalWords, ROWS_MAX, type ChooserHost } from '../../extensions/issues/renderer/chooser.ts'
+import { createRow, issueChooser, issueRow, neighbourAgent, numberOf, orderIssues, refusalWords, ROWS_MAX, type ChooserHost } from '../../extensions/issues/renderer/chooser.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import { Scene } from './issues-screen-fixture.ts'
 
@@ -104,6 +104,44 @@ describe('rows and order', () => {
     const items = [...await source(h).items('paleta')].map((r) => sourceItemOf('issue', r))
     const shown = chooserRows(items, 'paleta', []).flatMap((r) => (r.kind === 'item' ? [r.item.name] : []))
     assert.deepEqual(shown, ['#2 Paleta com prefixos', 'Criar issue: paleta', '#1 Seletor de guia'])
+  })
+})
+
+describe('by number', () => {
+  class Numbered extends Host {
+    asked16: number[] = []
+    async byNumber(n: number): Promise<Summary | undefined> { this.asked16.push(n); return n === 16 ? sum('i_16', { title: 'Ligar a faixa', stage: 'closed' }) : undefined }
+  }
+  const channels = ['regencia', 'sala-16', '2026'].map((name) => sourceItemOf('channel', { id: name, name: `#${name}`, hint: '', icon: 'x', section: { label: 'Canais', icon: 'x' } }))
+  const shown = async (scope: ChooserScope, q: string, h: Host = new Numbered()): Promise<string[]> => {
+    h.issues = [sum('i_7', { title: 'Meta 16' }), sum('i_160', { title: 'Meta 16 de novo' })]
+    const items = [...channels, ...(await source(h).items(q)).map((r) => sourceItemOf('issue', r))]
+    return chooserRows(scopeItems(items, scope, q), q, []).flatMap((r) => (r.kind === 'item' ? [r.item.name] : []))
+  }
+
+  test('numberOf: digits alone, with or without the #', () => {
+    assert.deepEqual(['16', '#16', '16 x', '#reg', '', '0', '##16'].map(numberOf), [16, 16, undefined, undefined, undefined, undefined, undefined])
+  })
+
+  test('"#16" and "16" bring the issue 16 first, a closed one too, and once', async () => {
+    for (const q of ['16', '#16']) {
+      const rows = await shown('all', q)
+      assert.equal(rows[0], '#16 Ligar a faixa', q)
+      assert.equal(rows.filter((n) => n === '#16 Ligar a faixa').length, 1)
+    }
+    assert.equal((await shown('issue', '16'))[0], '#16 Ligar a faixa')
+  })
+
+  test('in Canais (#): a number shows the issue first, then the channels; a name shows only channels; no such issue, only channels', async () => {
+    assert.deepEqual(await shown('channel', '16'), ['#16 Ligar a faixa', '#sala-16'])
+    assert.deepEqual(await shown('channel', 'reg'), ['#regencia'])
+    assert.deepEqual(await shown('channel', '2026'), ['#2026'])
+  })
+
+  test('a text that is no number asks nothing by number', async () => {
+    const h = new Numbered()
+    await shown('all', 'meta 16', h)
+    assert.deepEqual(h.asked16, [])
   })
 })
 

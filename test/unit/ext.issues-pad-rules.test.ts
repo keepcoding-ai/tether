@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import {
+  daemonWords, numberAsked, numberFirst,
   ago, askWords, asksOf, BYS, chipName, contextOf, cutOldest, DAY, groupsOf, highlight, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, nowOf, outcomeOf,
   parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, suggest, valueOf, waitedFor, TOP, type Filter, type Names,
 } from '../../extensions/issues/renderer/pad-rules.ts'
@@ -39,6 +40,20 @@ test('blocked: only when something is blocked and nothing is being done; a pause
   assert.equal(isBlocked(issue({ stage: 'planning', counts: { ...counts, blocked: 2 } })), true)
   assert.equal(stateOf(issue({ counts: { ...counts, blocked: 1 }, pause: { kind: 'suspended', by: 'a1', byName: 'Ana', at: iso(DAY) } })), 'suspended')
   assert.equal(stateOf(issue({ stage: 'closed' })), 'closed')
+})
+
+test('a number in the search: "#16" is the issue 16 and nothing else; "16" finds it too, and puts it first; a tag of digits is etiqueta:16', () => {
+  assert.deepEqual(parseTerms('#16 #16a etiqueta:16'), [{ k: 'no', w: '16' }, { k: 'tag', w: '16a' }, { k: 'tag', w: '16' }])
+  const it = issue({ number: 16, title: 'Faixa' }), other = issue({ number: 160, title: 'Meta 16' }), tagged = issue({ number: 3, title: 'Outra', tags: ['16'] })
+  const t = (s: typeof it, q: string): boolean => passes(s, parseTerms(q), [], names)
+  assert.deepEqual([it, other, tagged].map((s) => t(s, '#16')), [true, false, false])
+  assert.deepEqual([it, other, tagged].map((s) => t(s, '16')), [true, true, true])
+  assert.deepEqual([it, other, tagged].map((s) => t(s, 'etiqueta:16')), [false, false, true])
+  assert.deepEqual(daemonWords(parseTerms('faixa #16 @ana')), ['faixa', '#16'])
+  assert.deepEqual([numberAsked(parseTerms('#16')), numberAsked(parseTerms('16'))], [16, undefined])
+  const groups = [{ key: 'a', title: 'a', items: [tagged] }, { key: 'b', title: 'b', items: [other, it] }]
+  assert.deepEqual(numberFirst(groups, parseTerms('16')).map((g) => [g.key, g.items.map((s) => s.number)]), [['b', [16, 160]], ['a', [3]]])
+  assert.ok(numberFirst(groups, parseTerms('meta')) === groups, 'any other search keeps the order')
 })
 
 test('search terms: plain words and the fields; accents and case do not count', () => {

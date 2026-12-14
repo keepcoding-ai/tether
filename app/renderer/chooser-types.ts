@@ -145,11 +145,22 @@ export function scopeOfItem(item: ChooserItem): ChooserScope {
 }
 
 /**
+ * Whether the digits 1–9 are text in this type instead of marking the numbered row: in Canais a "#" may be followed by a
+ * number ("#16", an issue), so its rows carry no digit.
+ */
+export const digitsAreText = (scope: ChooserScope): boolean => scope === 'channel'
+
+/**
  * The items a type lists. Tudo lists everything when searched; without a query it keeps the sources' rows out except
  * their "começar algo novo" ones (`primary`), so the profiles keep the digits 1–9.
  */
 export function scopeItems(items: readonly ChooserItem[], scope: ChooserScope, query = ''): ChooserItem[] {
-  if (scope !== 'all') return items.filter(i => scopeOfItem(i) === scope)
+  if (scope !== 'all') {
+    // The prefix and the text together may name a row of another type: "#16" in Canais is also the issue 16.
+    const typed = query.trim(), prefix = prefixOf(scope)
+    const whole = typed.startsWith(prefix) ? typed : prefix + typed
+    return items.filter(i => scopeOfItem(i) === scope || i.exact?.includes(whole))
+  }
   if (query.trim()) return [...items]
   return items.filter(i => !i.kind.startsWith('src:') || i.primary)
 }
@@ -166,6 +177,8 @@ export interface ChooserSourceItem {
   /** The heading the row is listed under ("Guias recentes", "Canais"). */
   section: { label: string; icon: string }
   keywords?: readonly string[]
+  /** The texts that name this row and no other ("#16", "16"): typed whole, the row comes first. */
+  exact?: readonly string[]
   primary?: boolean
   tag?: string
   /** A seal beside the name, in the accent ("novo"). */
@@ -187,7 +200,7 @@ export function sourceItemOf(scope: Exclude<ChooserScope, 'all'>, s: ChooserSour
   return {
     id: `src:${scope}:${s.id}`, kind: `src:${scope}`, group: `src:${scope}:${s.section.label}`, name: s.name, hint: s.hint, hintNone: false,
     icon: s.icon, keywords: [...new Set(words.map(fold))], unsafe: false, default: false, button: s.button ?? { verb: 'open', name: s.name },
-    section: s.section, ...(s.primary ? { primary: true } : {}), ...(s.tag ? { tag: s.tag } : {}), ...(s.seal ? { seal: s.seal } : {}), ...(s.badge ? { badge: s.badge } : {}),
+    section: s.section, ...(s.exact ? { exact: s.exact.map(fold) } : {}), ...(s.primary ? { primary: true } : {}), ...(s.tag ? { tag: s.tag } : {}), ...(s.seal ? { seal: s.seal } : {}), ...(s.badge ? { badge: s.badge } : {}),
   }
 }
 
