@@ -496,7 +496,8 @@ export function activate(ui: TetherUi): Disposable[] {
     }
   }
   // The quick view builds the same shell with no tab: `hasTab` decides, shells are not counted.
-  const openTabs = new OpenTabs({ hasTab: (id) => ui.panes.find(issuePaneId(id)) !== undefined, later: queueMicrotask })
+  // OpenTabs calls `later` as a method of its deps: called as `this.deps.later`, the browser refuses the native queueMicrotask ("Illegal invocation"), so it gets a plain arrow.
+  const openTabs = new OpenTabs({ hasTab: (id) => ui.panes.find(issuePaneId(id)) !== undefined, later: (fn) => queueMicrotask(fn) })
   const padDeps: PadDeps = {
     client,
     openTabs: { isOpen: (id) => openTabs.isOpen(id), onDidChange: (l) => openTabs.onDidChange(l) },
