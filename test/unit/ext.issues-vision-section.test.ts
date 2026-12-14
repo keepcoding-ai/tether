@@ -50,11 +50,15 @@ describe('the section', () => {
     assert.deepEqual(r.copied.map((c) => c.item), ['v3'])
   })
 
-  test('no vision: no section, and the deliverables say nothing of topics', async () => {
+  test('no vision: the section only offers to write it, and the deliverables say nothing of topics', async () => {
     const r = await setupActs(ready('# Só a descrição'))
-    assert.equal(vision(r), undefined)
+    assert.equal(vision(r)!.querySelector('.is-sh')!.textContent, 'Visãoainda não escrita')
     assert.equal(r.el.querySelectorAll('.is-sv').length, 0)
-    assert.equal(r.el.querySelector('.is-secs')!.classList.contains('has-vision'), false)
+    const closed = ready('# Só a descrição')
+    closed.close()
+    const c = await setupActs(closed)
+    assert.equal(vision(c), undefined)
+    assert.equal(c.el.querySelector('.is-secs')!.classList.contains('has-vision'), false)
   })
 
   test('a vision with no topics: the phrase has the whole width, there are no counts and no line under the deliverables', async () => {
@@ -170,7 +174,7 @@ describe('between a topic and its deliverables', () => {
   test('the topic has the menu of an item, with no block to write', async () => {
     const r = await setupActs(ready(VISION), { host: { editors: { slot: new EditorSlot(), factory: () => Promise.reject(new Error('unused')) } } })
     r.row('v1').fire('contextmenu', { clientX: 1, clientY: 2 })
-    assert.deepEqual(r.menuIds(), ['issues.discuss', 'issues.discuss-other', '-', 'issues.copy-link'])
+    assert.deepEqual(r.menuIds(), ['issues.vision-edit', '-', 'issues.discuss', 'issues.discuss-other', '-', 'issues.copy-link'])
   })
 })
 
@@ -198,7 +202,8 @@ describe('what a change redoes', () => {
     assert.match(r.row(did(r, 0)).textContent, /fora dos tópicos da visão/)
     r.daemon.emit(describeAs(r.scene, 'sem visão'))
     await tick()
-    assert.equal(vision(r), undefined)
+    assert.equal(vision(r)!.querySelectorAll('.is-it').length, 0)
+    assert.equal(vision(r)!.querySelector('.is-v0')!.hidden, false)
     assert.equal(r.el.querySelectorAll('.is-sv').length, 0)
   })
 
