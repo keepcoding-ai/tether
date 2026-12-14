@@ -92,15 +92,18 @@ describe('the input schemas come from ARGS', () => {
     assert.doesNotMatch(INSTRUCTIONS, /WITHOUT BEING ASKED|ALWAYS|MUST/)
   })
 
-  test('the plain read of an open issue ends with the line of the conductor for its owner only; item, section, activity and a closed issue do not', async () => {
+  test('the plain read and the whole-issue read (`all`) of an open issue end with the line of the conductor for its owner only; item, section, activity and a closed issue do not', async () => {
     const LINE = 'Você é o regente desta issue: carregue a skill conduct-issue.'
     const { call } = await bench()
     await call('create', { title: 'A', plan: 'Marco\n  um', deliverables: [{ text: 'x', how: 'y' }] })
     assert.equal(lines(await call('read', { issue: 1 })).at(-1), LINE)
     assert.doesNotMatch((await call('read', { issue: 1 }, BIA)).text, /conduct-issue/)
+    assert.equal(lines(await call('read', { issue: 1, all: true })).at(-1), LINE)
+    assert.doesNotMatch((await call('read', { issue: 1, all: true }, BIA)).text, /conduct-issue/)
     for (const args of [{ item: 'p1' }, { section: 'plan' }, { activity: true }]) assert.doesNotMatch((await call('read', { issue: 1, ...args })).text, /conduct-issue/, JSON.stringify(args))
     await call('close', { issue: 1 })
     assert.doesNotMatch((await call('read', { issue: 1 })).text, /conduct-issue/)
+    assert.doesNotMatch((await call('read', { issue: 1, all: true })).text, /conduct-issue/)
   })
 
   test('the summary line of the door says the owner is the conductor, names `tether:conduct-issue` before the manual `tether:issue`, and fits its 200 characters', () => {

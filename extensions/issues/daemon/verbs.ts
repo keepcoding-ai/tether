@@ -117,13 +117,16 @@ function listAnswer(page: ListPage): VerbResult {
   return ok(lines.join('\n'), { total: page.total, counts: c, issues: page.issues.map(rowOf), ...page.next ? { next: page.next } : {}, hibernated: page.hibernated ?? 0, broken: page.broken })
 }
 
+/** The line that brings the role back, for the owner of an open issue, at the end of the plain read and of the whole-issue read only. */
+const conductorTail = (s: Pick<Summary, 'owner' | 'stage'>, by: Who): string => (s.owner === by.id && s.stage !== 'closed' ? `\n${CONDUCTOR_LINE}` : '')
+
 async function readVerb(ctx: ops.IssuesCtx, by: Who, a: ArgsOf<'read'>): Promise<VerbResult> {
   const doc = await ops.readDocument(ctx, a.issue)
   const item = a.item ?? doc.item
   const extras = await ops.readExtras(ctx, doc.summary, doc)
   const channel = await ops.channelLine(ctx, doc.summary.channel)
   if (a.all) {
-    return ok(fullRead(doc, channel, extras), { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables, workflow: doc.workflow, dev: doc.dev, ...doc.wf ? { wf: doc.wf } : {}, ...doc.attachments?.length ? { attachments: doc.attachments } : {} })
+    return ok(`${fullRead(doc, channel, extras)}${conductorTail(doc.summary, by)}`, { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, questions: doc.questions, plan: doc.plan, yours: doc.yours, deliverables: doc.deliverables, workflow: doc.workflow, dev: doc.dev, ...doc.wf ? { wf: doc.wf } : {}, ...doc.attachments?.length ? { attachments: doc.attachments } : {} })
   }
   const parts: string[] = []
   const data: Record<string, unknown> = { issue: doc.summary.id, number: doc.summary.number, rev: doc.rev, summary: doc.summary, ...doc.attachments?.length ? { attachments: doc.attachments } : {} }
@@ -144,7 +147,7 @@ async function readVerb(ctx: ops.IssuesCtx, by: Who, a: ArgsOf<'read'>): Promise
     data.activity = entries
   }
   // The plain read is what an owner makes when it comes back (after a compaction): the role comes with it.
-  if (parts.length === 0) return ok(`${defaultRead(doc, channel, extras)}${doc.summary.owner === by.id && doc.summary.stage !== 'closed' ? `\n${CONDUCTOR_LINE}` : ''}`, data)
+  if (parts.length === 0) return ok(`${defaultRead(doc, channel, extras)}${conductorTail(doc.summary, by)}`, data)
   if (hasPlanLines(doc, item, a.section)) parts.push(PLAN_LEGEND)
   return ok(`issue#${doc.summary.number} ${JSON.stringify(doc.summary.title)} (${doc.summary.id}) · rev ${doc.rev}\n${parts.join('\n\n')}`, data)
 }
