@@ -24,11 +24,12 @@
 // them "attention is not `waiting`" holds even on a card; only Claude's `waiting` is reliable. The `held` owner is the guard
 // there until a screen reading exists.
 import { randomBytes } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { toDisposable, type DisposableStore, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { agentRegistry } from '../../agents/registry.ts'
 import { slotsDir } from '../../core/paths.ts'
+import { errorCode, realAsyncAtomicFs, removeBusy, writeAtomic, type AsyncAtomicFs } from '../../exec/atomic-write-async.ts'
 import { PAUSE_EXT } from '../pause.ts'
 import type { SlotState } from '../protocol.ts'
 import { deliveryMeta } from './channel-meta.ts'
@@ -76,12 +77,16 @@ export interface DeliveryOptions {
   /** The typing of a slot's agent (tests override); default: the agent contribution's, else the core's. */
   typingFor?(agent: string): Typing
   now?(): number
+  /** The file operations of the inbox files (tests inject failures and a fast clock); default: the real ones. */
+  fs?: AsyncAtomicFs
   /**
    * A delivery had to wait: the slot's pane may be suspended by the app (an idle agent stopped to save resources), and then
    * it is resumed; the queue goes on its own once the agent is up (the `stateChanged` and stream edges).
    */
   wake?(slotId: string): void
 }
+
+const codeSuffix = (e: unknown): string => { const c = errorCode(e); return c === undefined ? '' : ` (${c})` }
 
 export function inboxPath(home: string, slotId: string): string {
   return join(slotsDir(home), `${slotId}${INBOX_SUFFIX}`)
@@ -678,16 +683,17 @@ export class DeliveryService {
     const text = items.map((i) => JSON.stringify(i)).join('\n')
     if (items.length > 0) this.filed.add(slotId)
     else this.filed.delete(slotId)
+    const fs = this.opts.fs ?? realAsyncAtomicFs
     const op = items.length > 0
       ? async (): Promise<void> => {
         await mkdir(slotsDir(home), { recursive: true })
         const tmp = `${file}.${randomBytes(4).toString('hex')}.tmp`
-        await writeFile(tmp, text + '\n', 'utf8')
-        await rename(tmp, file)
+        // The retry stays inside the op: a later write of this file waits for it, so the order is kept.
+        await writeAtomic(tmp, file, text + '\n', fs)
       }
-      : (): Promise<void> => rm(file, { force: true })
+      : (): Promise<void> => removeBusy(file, fs)
     const prev = this.fileOps.get(file) ?? Promise.resolve()
-    const mine = prev.then(op).catch((e: unknown) => this.opts.log(`door: entrega: não gravei ${file}: ${message(e)}`))
+    const mine = prev.then(op).catch((e: unknown) => this.opts.log(`door: entrega: não gravei ${file}${codeSuffix(e)}: ${message(e)}`))
     this.fileOps.set(file, mine)
     void mine.then(() => { if (this.fileOps.get(file) === mine) this.fileOps.delete(file) })
     return mine
