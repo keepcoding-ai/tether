@@ -27,7 +27,7 @@ describe('dragHold', () => {
     assert.equal(r.hold.active, false)
     r.hold.begin()
     assert.equal(r.hold.active, true)
-    assert.deepEqual(r.doc.heard(), ['dragend', 'drop', 'mousemove'])
+    assert.deepEqual(r.doc.heard(), ['dragend', 'mousemove'])
     assert.equal(r.released(), 0)
     r.doc.fire('dragend')
     r.doc.fire('dragend')
@@ -37,13 +37,25 @@ describe('dragHold', () => {
   })
 
   test('each way of ending lets go', () => {
-    for (const [type, ev] of [['dragend', {}], ['drop', {}], ['mousemove', { buttons: 0 }]] as const) {
+    for (const [type, ev] of [['dragend', {}], ['mousemove', { buttons: 0 }]] as const) {
       const r = rig()
       r.hold.begin()
       r.doc.fire(type, ev)
       assert.equal(`${type} ${r.hold.active} ${r.released()}`, `${type} false 1`)
       assert.deepEqual(r.doc.heard(), [])
     }
+  })
+
+  test('a drop does not let go and draws nothing; the dragend after it lets go and draws once', () => {
+    const r = rig()
+    r.hold.begin()
+    assert.equal(r.doc.heard().includes('drop'), false, 'no drop listener is ever added')
+    r.doc.fire('drop')
+    assert.equal(r.hold.active, true)
+    assert.equal(r.released(), 0)
+    r.doc.fire('dragend')
+    assert.equal(r.hold.active, false)
+    assert.equal(r.released(), 1)
   })
 
   test('a mouse move with a button pressed does not end it', () => {
@@ -60,8 +72,8 @@ describe('dragHold', () => {
     r.doc.fire('dragend')
     r.hold.begin()
     assert.equal(r.hold.active, true)
-    assert.deepEqual(r.doc.heard(), ['dragend', 'drop', 'mousemove'])
-    r.doc.fire('drop')
+    assert.deepEqual(r.doc.heard(), ['dragend', 'mousemove'])
+    r.doc.fire('dragend')
     assert.equal(r.released(), 2)
   })
 

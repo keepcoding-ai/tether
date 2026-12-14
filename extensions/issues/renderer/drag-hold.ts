@@ -1,7 +1,9 @@
 // While a drag of an issue's row is on, the pad holds its drawing: the list is virtual, and a redraw reuses the row the drag started
 // on (it leaves the page, and `dragend` never reaches the document). The core clears the drag of an existing tab only on `dragend`.
-// The end is: dragend, or, when it does not come, a drop, or a mouse move with no button pressed (none fires during an HTML5 drag,
-// as app/renderer/unborn-drag.ts has it). At rest nothing listens: no listener, no timer.
+// The end is `dragend`, or, when it does not come, a mouse move with no button pressed (none fires during an HTML5 drag, as
+// app/renderer/unborn-drag.ts has it). Never `drop`: the browser sends `drop` first and `dragend` after it, on its own turn; a frame
+// drawn in between could take the row out and lose `dragend`. While the hold is on the row stays in the page, so `dragend` arrives.
+// At rest nothing listens: no listener, no timer.
 
 /** The part of the document the hold listens to, injected so a unit test drives it. */
 export interface DragEvents {
@@ -25,7 +27,6 @@ export function dragHold(doc: DragEvents, onRelease: () => void): DragHold {
   const onMove = (ev: Event): void => { if ((ev as { buttons?: number }).buttons === 0) end() }
   const unlisten = (): void => {
     doc.removeEventListener('dragend', onEnd, true)
-    doc.removeEventListener('drop', onEnd, true)
     doc.removeEventListener('mousemove', onMove, true)
   }
   const end = (): void => {
@@ -40,7 +41,6 @@ export function dragHold(doc: DragEvents, onRelease: () => void): DragHold {
       if (on) unlisten()
       on = true
       doc.addEventListener('dragend', onEnd, true)
-      doc.addEventListener('drop', onEnd, true)
       doc.addEventListener('mousemove', onMove, true)
     },
     end,
