@@ -29,6 +29,8 @@ export interface WindowExtension {
   former?: unknown
   /** It was taken out: the manifest has the identity of its panes alone, for a saved one to keep its place. It is not in the catalog. */
   removed?: true
+  /** It was left out for using what is the product's (an id, a pane's name): as `removed`, with its row in "Extensões" saying the cause. */
+  apart?: true
 }
 
 /** An extension that stays in the catalog, with the manifest of its registry, and runs nothing: `blocked` says why. */

@@ -1,4 +1,4 @@
-// The stand-in for a pane whose extension is off, failed to activate, was taken out or no longer has that pane: layout.json still has the pane (its
+// The stand-in for a pane whose extension is off, failed to activate, was taken out, was left out or no longer has that pane: layout.json still has the pane (its
 // component, id and params), so it keeps its place with this inside instead of being dropped or taken for a slot.
 // The params are never touched: when the extension is back on, the pane opens as it was. Built from the manifest's
 // `contributes.paneTypes` (extensions/types.ts), registered by main.ts for every extension that is not active.
@@ -19,14 +19,17 @@ const TITLE: Readonly<Record<StandInWhy, (name: string) => string>> = {
   failed: name => `A extensão ${name} não conseguiu iniciar.`,
   removed: name => `A extensão ${name} foi tirada.`,
   former: name => `A versão instalada da extensão ${name} não tem mais esta guia.`,
+  apart: name => `A extensão ${name} ficou de fora.`,
 }
+const RESTART = 'e use "Reiniciar o app" para abri-lo de novo.'
 const WAY: Readonly<Record<StandInWhy, string>> = {
-  off: 'Ligue a extensão em Extensões',
-  failed: 'Ligue a extensão em Extensões',
-  removed: 'Instale a extensão de novo em Extensões',
-  former: 'Em Extensões, volte à versão anterior ou instale uma que tenha esta guia,',
+  off: `Ligue a extensão em Extensões ${RESTART}`,
+  failed: `Ligue a extensão em Extensões ${RESTART}`,
+  removed: `Instale a extensão de novo em Extensões ${RESTART}`,
+  former: `Em Extensões, volte à versão anterior ou instale uma que tenha esta guia, ${RESTART}`,
+  apart: 'O motivo está em Extensões.',
 }
-const TAB: Readonly<Record<StandInWhy, string>> = { off: 'extensão desligada', failed: 'extensão desligada', removed: 'extensão tirada', former: 'fora desta versão da extensão' }
+const TAB: Readonly<Record<StandInWhy, string>> = { off: 'extensão desligada', failed: 'extensão desligada', removed: 'extensão tirada', former: 'fora desta versão da extensão', apart: 'extensão que ficou de fora' }
 
 export class DisabledPane implements IContentRenderer {
   readonly element: HTMLElement
@@ -43,7 +46,7 @@ export class DisabledPane implements IContentRenderer {
     title.textContent = TITLE[why](name)
     const text = document.createElement('p')
     text.className = 'ext-off-text'
-    text.textContent = `Este painel continua guardado no lugar. ${WAY[why]} e use "Reiniciar o app" para abri-lo de novo.`
+    text.textContent = `Este painel continua guardado no lugar. ${WAY[why]}`
     this.button = document.createElement('button')
     this.button.type = 'button'
     this.button.className = 'ext-off-open'

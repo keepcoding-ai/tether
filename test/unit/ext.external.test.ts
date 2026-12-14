@@ -196,7 +196,7 @@ describe('installed on disk', () => {
   })
 
   test('main: the installed one activates after the index, and the window gets its data', async () => {
-    const run = async (extensions: unknown, installed: InstalledExtension = probe) => {
+    const run = async (extensions: unknown, installed: InstalledExtension = probe, removed?: ExtensionManifest[], apart?: ExtensionManifest[]) => {
       const own: ExtensionEntry<TetherMain> = { manifest: { id: 'own', version: '1', displayName: 'Own', hosts: ['main'] }, activate: () => {} }
       const sync = new Map<string, (e: { returnValue?: unknown }) => void>()
       const handlers = new Map<string, (...a: unknown[]) => unknown>()
@@ -209,7 +209,7 @@ describe('installed on disk', () => {
       catalog.push(installed.manifest)
       const { entries, loaded } = externalEntries<TetherMain, InstalledExtension>([installed], 'main', id => host.isOn(id), importInstalled)
       await loaded
-      const result = host.activate([installed], entries)
+      const result = host.activate([installed], entries, removed, apart)
       const e: { returnValue?: unknown } = {}
       sync.get('extensions:external-sync')!(e)
       return { result, settings: host.configuration.getConfigurationNodes().map(n => n.title), waited: loaded !== undefined, toWindow: structuredClone(e.returnValue), hello: handlers.get('ext:external-probe:hello')?.({}) }
@@ -221,6 +221,9 @@ describe('installed on disk', () => {
     const former = registeredManifest({ ...probe.manifest, paneTypes: [{ id: 'external-probe', idPrefix: 'external-probe:', component: 'external-probe', tabComponent: 'external-probe' }] })
     const sent = (await run({ enabled: ['external-probe'] }, { ...probe, former })).toWindow as WindowExtension[]
     assert.deepEqual(wholeManifest(sent[0]!.former).contributes!.paneTypes!.map(t => t.idPrefix), ['external-probe:'], 'the panes of its other builds go to the window')
+    const gone = { ...former, id: 'gone' }, left = { ...former, id: 'left' }
+    const all = (await run({ enabled: ['external-probe'] }, probe, [gone], [left])).toWindow as WindowExtension[]
+    assert.deepEqual(all.map(x => [wholeManifest(x.manifest).id, x.removed, x.apart]), [['external-probe', undefined, undefined], ['gone', true, undefined], ['left', undefined, true]], 'the one taken out and the one left out are told apart')
     const blank: ExtensionManifest = { ...probe.manifest, displayName: '\u3164', contributes: { ...probe.manifest.contributes, settings: { loud: { type: 'boolean', title: 'Alto', default: false } } } }
     assert.deepEqual((await run({ enabled: ['external-probe'] }, { ...probe, manifest: blank })).settings, ['external-probe'], 'its settings are under a name that can be read')
     const off = await run({})

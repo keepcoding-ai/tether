@@ -19,7 +19,7 @@ import { ExternalBoot, type ExternalBootDeps } from '../../app/main/external-boo
 import { CORE_PANE_LAYOUTS } from '../../app/renderer/core-pane-layouts.ts'
 import { extensionRows, stateText, type ExtensionRow } from '../../app/renderer/extensions-list.ts'
 import { allPanelIds, planRestore, type Layout, type LayoutV2 } from '../../app/renderer/layout.ts'
-import { PaneRegistry, standInTypes, type PaneLayout } from '../../app/renderer/pane-registry.ts'
+import { PaneRegistry, standInTypes, type PaneLayout, type StandInWhy } from '../../app/renderer/pane-registry.ts'
 import { activateExtensions } from '../../app/shared/ext-activation.ts'
 import { EXTENSION_API, wholeManifest } from '../../app/shared/ext-manifest.ts'
 import type { ProductExtensions } from '../../app/shared/ext-product.ts'
@@ -93,14 +93,15 @@ const marksOf = (home: string): string[] => readdirSync(join(home, EXTENSIONS_DI
 interface Tetherd { builds: Record<string, string>; activated: string[]; failed: ReportedFailure[]; marks: string[] }
 const TETHERD = `
 import { readdirSync } from 'node:fs'
-const { api, home, choices } = JSON.parse(process.argv[1])
+const { api, home, choices, more } = JSON.parse(process.argv[1])
 const from = file => import(new URL(file, ${JSON.stringify(`${pathToFileURL(ROOT).href}/`)}).href)
 Object.assign((await from('app/shared/ext-manifest.ts')).EXTENSION_API, api)
 const { Executor } = await from('src/exec/executor.ts')
 const { startExternals } = await from('src/daemon/external-boot.ts')
 const { DaemonExtensionHost } = await from('src/daemon/ext-host.ts')
 const { AgentRegistry } = await from('src/agents/registry.ts')
-const { extensionCatalog } = await from('app/shared/ext-catalog.ts')
+const { addToCatalog, extensionCatalog } = await from('app/shared/ext-catalog.ts')
+addToCatalog(more)
 const exec = new Executor({ mode: 'inline' })
 const r = await startExternals({ home, exec, log: () => {}, choices, fromSource: true, env: {}, answered: async () => false })
 const marks = readdirSync(home + '/${EXTENSIONS_DIR}').filter(f => f.startsWith('boot-'))
@@ -112,10 +113,10 @@ await exec.close()
 console.log(JSON.stringify({ builds: r.builds, activated: host.activated, failed: host.failed, marks }))
 `
 
-/** tetherd's start over `home`, in a process of its own (the catalog is the process'), with the API of now. */
-async function tetherd(home: string, choices: ExtensionChoices): Promise<Tetherd> {
+/** tetherd's start over `home`, in a process of its own (the catalog is the process'), with the API of now. `more`: what this tether's catalog has besides. */
+async function tetherd(home: string, choices: ExtensionChoices, more: readonly ExtensionManifest[]): Promise<Tetherd> {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:TETHER|NODE)_/i.test(k)))
-  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', TETHERD, JSON.stringify({ api: EXTENSION_API, home, choices })], { env, windowsHide: true })
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', TETHERD, JSON.stringify({ api: EXTENSION_API, home, choices, more })], { env, windowsHide: true })
   return JSON.parse(stdout) as Tetherd
 }
 
@@ -126,8 +127,9 @@ const settingsText = (home: string): string => readFileSync(settingsPath(home), 
 /** What settings.json has on disk of the extensions. */
 const saved = (home: string) => readExtensionsSettings((JSON.parse(settingsText(home)) as Record<string, unknown>).extensions)
 
-/** The app and its window started over `home`, and tetherd too unless told not to (it takes most of the time), until nothing of the start is under way. */
-async function open(home: string, withTetherd = true) {
+/** The app and its window started over `home`, and tetherd too unless told not to (it takes most of the time), until nothing of the start is under way. `more`: the product's extensions besides `house`. */
+async function open(home: string, withTetherd = true, more: readonly ExtensionManifest[] = []) {
+  const ours = [HOUSE, ...more]
   const handlers = new Map<string, (e: unknown, ...a: unknown[]) => unknown>()
   const listeners = new Map<string, (e: { returnValue?: unknown }, ...a: unknown[]) => void>()
   const ipc = {
@@ -139,7 +141,7 @@ async function open(home: string, withTetherd = true) {
 
   const readFile = (): Record<string, unknown> => (existsSync(settingsPath(home)) ? JSON.parse(settingsText(home)) as Record<string, unknown> : {})
   const writeFile = (file: Record<string, unknown>): void => { writeFileSync(settingsPath(home), JSON.stringify(file, null, 2)) }
-  const catalog: ExtensionManifest[] = [HOUSE]
+  const catalog: ExtensionManifest[] = [...ours]
   const log = (): void => {}
   const trashed: string[] = []
   /** The host files of theirs that were asked for in main and in the window. */
@@ -151,14 +153,14 @@ async function open(home: string, withTetherd = true) {
     home, exec, ipc, log, isOn: id => host.isOnNext(id), turnOff: id => { host.setEnabled(id, false) }, discard: (id, error) => { host.discard(id, error) },
     settled: async () => {}, reloadWindow: () => assert.fail('the window was loaded again'), aliveMs: 1,
   })
-  const host: MainExtensionHost = new MainExtensionHost([{ manifest: HOUSE, activate: () => {} }], {
+  const host: MainExtensionHost = new MainExtensionHost(ours.map(manifest => ({ manifest, activate: () => {} })), {
     catalog, get nextCatalog() { return install.nextCatalog(catalog) }, product: PRODUCT, home, userDir: home, dist: home, ipc, log, external: boot,
     broadcast: () => {}, window: () => undefined, readFile, writeFile,
     readSettings: () => readExtensionsSettings(readFile().extensions), writeSettings: s => { writeFile({ ...readFile(), extensions: writeExtensionsSettings(s) }) },
   })
   const choices = (): ExtensionChoices => { const { enabled, disabled } = readExtensionsSettings(readFile().extensions); return { enabled, disabled } }
   const install: ExtensionInstall = new ExtensionInstall({
-    home, exec, ipc, log, taken: [HOUSE.id], guard: { hold: async () => ({ live: () => true, release: () => {} }) },
+    home, exec, ipc, log, taken: ours.map(m => m.id), guard: { hold: async () => ({ live: () => true, release: () => {} }) },
     trash: async path => { trashed.push(path) },
     choose: (id, on) => { const c = host.setEnabled(id, on); if (on) boot.turnedOn(c.enabled); return on === (c.enabled.includes(id) && !c.disabled.includes(id)) },
     choices: () => ({ catalog, choices: choices(), product: PRODUCT, faults: boot.report()?.faults.map(f => f.id) ?? [] }),
@@ -166,7 +168,7 @@ async function open(home: string, withTetherd = true) {
   })
 
   // Electron main (startExtensions).
-  const installed = await readInstalledExtensions(home, [HOUSE.id])
+  const installed = await readInstalledExtensions(home, ours.map(m => m.id))
   const list = installed.extensions
   catalog.push(...list.map(x => x.manifest))
   install.begin(installed)
@@ -176,13 +178,14 @@ async function open(home: string, withTetherd = true) {
     step: async (phase, ids) => { await boot.step(phase, ids); marked() },
   })
   if (main.loaded) await main.loaded
-  const { failed: mainFailed } = host.activate(list, main.entries, installed.removed)
+  const { failed: mainFailed } = host.activate(list, main.entries, installed.removed, installed.apart)
   if (list.length) boot.activated(mainFailed)
 
   // The window (prepareRendererExtensions, activateRendererExtensions and registerPlaceholders).
-  const theirs = (send('extensions:external-sync') as WindowExtension[]).filter(x => !x.removed)
+  const sources = send('extensions:external-sync') as WindowExtension[]
+  const theirs = sources.filter(x => !x.removed && !x.apart)
     .map(source => ({ manifest: wholeManifest(source.manifest), source, ...(source.blocked !== undefined ? { blocked: source.blocked } : {}) }))
-  const states = resolveExtensions([HOUSE, ...theirs.map(x => x.manifest)], choices(), PRODUCT)
+  const states = resolveExtensions([...ours, ...theirs.map(x => x.manifest)], choices(), PRODUCT)
   const runsHere = (id: string): boolean => states.get(id)?.state === 'on'
   const ui = externalEntries<WindowApi, typeof theirs[number]>(theirs, 'renderer', runsHere, (x, file) => {
     loads.push(`window ${x.manifest.id}`)
@@ -194,15 +197,18 @@ async function open(home: string, withTetherd = true) {
   const inWindow = activateExtensions(ui.entries, (): WindowApi => ({ panes: { register: t => types.register(t) } }), new DisposableStore(), states)
   /** The pane types a stand-in answers for. */
   const standIns: string[] = []
+  const standIn = (manifest: ExtensionManifest, why: StandInWhy): void => {
+    for (const t of standInTypes(types, manifest.contributes?.paneTypes ?? [], why)) { types.register({ ...t, hasSlot: false }); standIns.push(t.id) }
+  }
   for (const { manifest } of ui.entries) {
     const failed = inWindow.failed.some(f => f.id === manifest.id)
-    if (!failed && !inWindow.disabled.includes(manifest.id)) continue
-    for (const t of standInTypes(types, manifest.contributes?.paneTypes ?? [], failed ? 'failed' : 'off')) { types.register({ ...t, hasSlot: false }); standIns.push(t.id) }
+    if (failed || inWindow.disabled.includes(manifest.id)) standIn(manifest, failed ? 'failed' : 'off')
   }
+  for (const x of sources) if (x.removed || x.apart) standIn(wholeManifest(x.manifest), x.apart ? 'apart' : 'removed')
   if (ui.loaded) send('extensions:external-ready', ownFaults(theirs, runsHere, inWindow.failed))
 
   // tetherd, and the app told by its hello.
-  const daemon: Tetherd | undefined = withTetherd ? await tetherd(home, choices()) : undefined
+  const daemon: Tetherd | undefined = withTetherd ? await tetherd(home, choices(), more) : undefined
   if (daemon) {
     for (const m of daemon.marks) marks.add(m)
     boot.daemonTold(daemon.failed)
@@ -213,7 +219,7 @@ async function open(home: string, withTetherd = true) {
   await exec.drain()
 
   return {
-    installed, states, types, standIns, daemon, loads, trashed, invoke, send,
+    installed, sources, states, types, standIns, daemon, loads, trashed, invoke, send,
     /** The marks that were on disk at some point of this start. */
     marks: [...marks].sort(),
     put: async (folder: string): Promise<void> => {
@@ -221,12 +227,12 @@ async function open(home: string, withTetherd = true) {
       if (r.kind !== 'card') throw new Error(JSON.stringify(r))
       assert.deepEqual(await invoke('extensions:outside-confirm', r.token), { ok: true })
     },
-    /** Its row in "Extensões", from what main answers the screen. */
-    row: async (id: string): Promise<ExtensionRow | undefined> => {
+    /** Its row in "Extensões", from what main answers the screen; `key` tells two of one id apart. */
+    row: async (id: string, key = id): Promise<ExtensionRow | undefined> => {
       const told = await invoke<MainExtensionsList>('extensions:list')
       const at = (c: ExtensionChoices) => resolveExtensions(catalog, c, PRODUCT)
       const failed = [...inWindow.failed, ...told.failed, ...daemon?.failed ?? []]
-      return extensionRows(catalog, failed, at(told.choices), states, told.activeChoices && at(told.activeChoices), told.external, await invoke<OutsideList>('extensions:outside-list')).find(r => r.id === id)
+      return extensionRows(catalog, failed, at(told.choices), states, told.activeChoices && at(told.activeChoices), told.external, await invoke<OutsideList>('extensions:outside-list')).find(r => r.id === id && r.key === key)
     },
   }
 }
@@ -543,5 +549,43 @@ describe('a tether with another version of the extension API', () => {
     const back = await under([1, 1], () => open(other))
     assert.deepEqual([back.installed.extensions[0]!.blocked, back.daemon!.activated], [undefined, ['gauge']])
     assert.deepEqual(ran(other), ['main gauge 1.0.0 size 1', 'tetherd imported gauge', 'tetherd gauge 1.0.0'])
+  })
+})
+
+// ---------- the product's names ----------
+
+describe('a tether that brings an extension with the id of one from outside', () => {
+  /** The product's, with no pane of its own. */
+  const OURS: ExtensionManifest = { id: 'gauge', version: '1', displayName: 'Medidor do Tether', hosts: ['main'] }
+
+  test('hers stays out and runs nothing, its saved pane keeps its place, and the row says the cause; without the clash it runs again', async () => {
+    const home = await made()
+    const before = snapshot(home), file = layoutWithPane()
+    const written = await under([1, 0], async () => {
+      const app = await open(home, true, [OURS])
+      assert.deepEqual(app.installed.extensions.map(x => x.manifest.id), ['quiet'])
+      assert.deepEqual([app.loads, ran(home), app.marks, app.daemon!.activated, Object.keys(app.daemon!.builds)], [[], [], [], [], ['quiet']])
+      assert.deepEqual(app.sources.filter(x => x.apart).map(x => [wholeManifest(x.manifest).displayName, x.removed]), [['Medidor', undefined]])
+      const { types } = app
+      assert.ok(app.standIns.includes('gauge-pane'))
+      assert.deepEqual([types.bySaved(PANEL)?.id, types.byComponent(PANEL.contentComponent)?.id, types.isSlotless(PANEL.id)], ['gauge-pane', 'gauge-pane', true], 'no terminal')
+      const out = rewritten(types, file)
+      assert.deepEqual(out.desks, file.desks, 'the desks as they were, with the pane in its place')
+      assert.deepEqual(panelOf(out), PANEL)
+      const row = (await app.row('gauge', 'apart-0'))!
+      assert.deepEqual([row.displayName, row.state, row.reason, row.outside], ['Medidor', 'unloaded', 'Motivo: este id já é de uma extensão do Tether', { update: false, remove: true }])
+      assert.equal((await app.row('gauge'))!.displayName, 'Medidor do Tether', 'the product\'s has its own')
+      const { removed, apart } = await app.invoke<OutsideList>('extensions:outside-list')
+      assert.deepEqual([removed, apart], [[], ['gauge']])
+      return out
+    })
+    await under([1, 0], async () => {
+      const app = await open(home)
+      assert.equal(app.installed.apart, undefined)
+      assert.deepEqual([app.loads, ran(home)], [['main gauge', 'window gauge'], RUNS])
+      assert.deepEqual([app.standIns.includes('gauge-pane'), app.types.bySaved(PANEL)?.id], [false, 'gauge-pane'], 'the pane is its own again')
+      assert.deepEqual(panelOf(rewritten(app.types, written)), PANEL)
+    })
+    assert.deepEqual(snapshot(home), before)
   })
 })
