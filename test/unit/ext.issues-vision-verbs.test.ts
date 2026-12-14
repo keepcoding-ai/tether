@@ -159,6 +159,20 @@ describe('writing the vision', () => {
     assert.equal(changeBody(BLOCK, { vision: '', description: 'outra' }, []).words, 'tirou a visão e mudou a descrição')
   })
 
+  test('the person takes the phrase out by leaving it out; an agent that leaves it out keeps it', async () => {
+    const before = `${BLOCK}\n\n### Notas\n\nficam\n\n## Pedido\n\nresto\n`
+    const own = changeBody(before, { vision: '- v1: ler tudo' }, [], true)
+    assert.deepEqual([own.description, own.words], ['## Visão\n\n- v1: ler tudo\n\n### Notas\n\nficam\n\n## Pedido\n\nresto\n', 'mudou a visão'])
+    assert.doesNotMatch(own.notes.join('\n'), /A frase/)
+    const { ctx, ok, body } = await bench()
+    const { setProperties } = await import('../../extensions/issues/daemon/ops.ts')
+    await ok('create', { title: 'A', vision: VISION })
+    await ok('set', { issue: 1, vision: '- v1: ler tudo' })
+    assert.equal(readVision(await body())!.phrase, 'Como Guga eu quero ver a visão:')
+    await setProperties(ctx, { id: 'user', name: 'Guga' }, { issue: 1, vision: '- v1: ler tudo\n- nova' })
+    assert.deepEqual([readVision(await body())!.phrase, topics(await body())], ['', ['v1 ler tudo', 'v2 nova']])
+  })
+
   test('CRLF: the file keeps its line ends, in the vision and around it', () => {
     const before = `${BLOCK}\n\n## Pedido\n\nresto\n`.replace(/\n/g, '\r\n')
     const r = set(before, 'frase\n- ler inteira\n- nova')

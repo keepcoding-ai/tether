@@ -58,13 +58,13 @@ function readGiven(raw: string): { block: string; given: Vision } {
 /**
  * The description with `raw` as its whole vision; "" takes the vision away. `used`: the topics the deliverables name, whose numbers
  * no new topic takes. `kept`: the paragraphs the old vision had besides the phrase and the topics stayed, for `raw` brought none.
- * The phrase is of whom asked: a text without one keeps it.
+ * The phrase is of whom asked: a text without one keeps it, unless it is the person who wrote it so (`own`).
  */
-export function putVision(description: string, raw: string, used: readonly string[] = []): { description: string; kept: boolean } {
+export function putVision(description: string, raw: string, used: readonly string[] = [], own = false): { description: string; kept: boolean } {
   if (raw.trim() === '') return { description: withoutVision(description), kept: false }
   const { block, given } = readGiven(raw)
   const was = readVision(description)
-  const phrase = given.phrase || (was?.phrase ?? '')
+  const phrase = given.phrase || (own ? '' : was?.phrase ?? '')
   const ids = idsFor(given.topics, was?.topics ?? [], used)
   const topics = given.topics.map((t, i) => ({ id: ids[i]!, text: t.text }))
   if (was && given.rest === '') return { description: writeTopics(description, phrase, topics, new Set(was.topics.map((t) => t.id))), kept: was.rest !== '' }
@@ -91,7 +91,8 @@ type Serving = readonly { id: string; why?: string | undefined }[]
 /** What `set` does to the description. `words`: what the activity says of it, absent when nothing changed. `notes`: what who asked must know. */
 export interface BodyChange { description: string; words?: string; notes: string[] }
 
-export function changeBody(before: string, a: { description?: string; vision?: string; why?: string }, deliverables: Serving): BodyChange {
+/** `own`: the person herself asks; a vision she gives without the phrase has none, while an agent's most likely forgot it. */
+export function changeBody(before: string, a: { description?: string; vision?: string; why?: string }, deliverables: Serving, own = false): BodyChange {
   const notes: string[] = []
   const used = deliverables.flatMap((d) => readWhy(d.why).topics)
   const was = readVision(before)
@@ -106,9 +107,9 @@ export function changeBody(before: string, a: { description?: string; vision?: s
   }
   if (a.vision === undefined && lacksPhrase(was, readVision(after))) { after = writeVision(after, { phrase: was!.phrase }); phraseKept = true }
   let kept = false
-  if (a.vision !== undefined) ({ description: after, kept } = a.description !== undefined && a.vision.trim() === '' ? { description: withoutVision(a.description), kept } : putVision(after, a.vision, used))
+  if (a.vision !== undefined) ({ description: after, kept } = a.description !== undefined && a.vision.trim() === '' ? { description: withoutVision(a.description), kept } : putVision(after, a.vision, used, own))
 
-  if (a.vision !== undefined && a.vision.trim() !== '' && lacksPhrase(was, readGiven(a.vision).given)) phraseKept = true
+  if (!own && a.vision !== undefined && a.vision.trim() !== '' && lacksPhrase(was, readGiven(a.vision).given)) phraseKept = true
   if (phraseKept) notes.push('A frase da visão foi mantida, porque o texto veio sem ela; para tirá-la, tire a visão com `vision: ""` e escreva-a de novo sem a frase.')
 
   const moved = !same(visionText(before) ?? '', visionText(after) ?? '')
