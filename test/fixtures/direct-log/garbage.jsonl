@@ -1,0 +1,7 @@
+{"parentUuid":null,"isSidechain":false,"type":"user","uuid":"g-01","timestamp":"2026-12-03T08:00:00.000Z","userType":"external","entrypoint":"cli","cwd":"C:\\proj","sessionId":"00000000-0000-4000-8000-000000000000","version":"2.1.0","gitBranch":"main","message":{"role":"user","content":"primeira"}}
+isto não é json {"type":"user"
+{"type":"user","message":"sem lista"}
+[1,2,3]
+
+{"parentUuid":"g-01","isSidechain":false,"type":"assistant","uuid":"g-02","timestamp":"2026-12-03T08:00:01.000Z","userType":"external","entrypoint":"cli","cwd":"C:\\proj","sessionId":"00000000-0000-4000-8000-000000000000","version":"2.1.0","gitBranch":"main","message":{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"FerramentaNova","input":null},{"type":"text","text":"segunda"}]}}
+{"parentUuid":"g-02","type":"assistant","uuid":"g-03","message":{"role":"assistant","content":[{"type":"text","text":"linha sendo escrita
