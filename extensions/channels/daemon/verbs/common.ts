@@ -6,7 +6,7 @@
 import { slotIsLive, slotTitle } from '../../../../app/shared/agent-info.ts'
 import type { VerbCaller, VerbResult } from '../../../../src/daemon/ext-api.ts'
 import type { SlotState } from '../../../../src/daemon/protocol.ts'
-import { isMember, ownerOf, USER, type AgentId, type Channel, type Who } from '../../rules.ts'
+import { isMember, isNumberName, NUMBER_NAME_TEXT, ownerOf, USER, type AgentId, type Channel, type Who } from '../../rules.ts'
 import type { Channels, ChannelsApi, Refusal } from '../fanout.ts'
 import { clockText } from '../notices.ts'
 import type { TetherDaemon } from '../../../../src/daemon/ext-api.ts'
@@ -216,6 +216,9 @@ export function settle<T extends { ok: true }>(r: T | { ok: false; error: Refusa
   if (!r.ok) refuse(r.error, messages?.[r.error] ?? REFUSALS[r.error] ?? r.error)
   return r
 }
+
+/** The words of `bad-name` for this name, when the general ones would not tell why (digits alone). */
+export const badNameWords = (name: string): { 'bad-name'?: string } => (isNumberName(name) ? { 'bad-name': NUMBER_NAME_TEXT } : {})
 
 export { clockText }
 

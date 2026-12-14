@@ -17,7 +17,7 @@ import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import { deskOwnerFeed, type DeskOwnerFeed } from '../../for-agents/desk-owners.ts'
-import { isOutOfReserve, pinViewOf, readersOf, REACTION_WINDOW, sumReactions, USER, type Channel, type PinView, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
+import { isNumberName, isOutOfReserve, NUMBER_NAME_TEXT, pinViewOf, readersOf, REACTION_WINDOW, sumReactions, USER, type Channel, type PinView, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
 import { refusalText, type FileRefusal } from '../attachments.ts'
 import { TO_PERSON, type Channels, type Outcome } from './fanout.ts'
 import { onlyRemoteUploads, parseSources } from './files.ts'
@@ -236,8 +236,9 @@ export function registerChannelRequests(
     if (!ch) throw refuse('unknown-channel', 'não há canal com esse id')
     return ch
   }
-  const done = <T extends object>(r: Outcome<T>): { ok: true } & T => {
-    if (!r.ok) throw refuse(r.error, `recusado: ${r.error}`)
+  /** `name`: the one the request asked for, whose refusal may have a reason of its own (digits alone). */
+  const done = <T extends object>(r: Outcome<T>, name?: string): { ok: true } & T => {
+    if (!r.ok) throw refuse(r.error, r.error === 'bad-name' && name !== undefined && isNumberName(name) ? NUMBER_NAME_TEXT : `recusado: ${r.error}`)
     return r
   }
   const agentOf = (a: Record<string, unknown>): string => text(a, 'agent')
@@ -396,7 +397,7 @@ export function registerChannelRequests(
       }
       let made: string | undefined
       try {
-        const r = done(await c.create(USER, { name, ...(title !== undefined ? { title } : {}), ...kind, ...afar }))
+        const r = done(await c.create(USER, { name, ...(title !== undefined ? { title } : {}), ...kind, ...afar }), name)
         made = r.channel.id
         return { channel: summaryOf(r.channel) }
       } finally { end?.(made) }
@@ -522,7 +523,8 @@ export function registerChannelRequests(
     ['rename', async (c, a, ctx) => {
       const afar = manager(ctx)
       const ch = channelOf(c, a)
-      const r = done(await c.rename(USER, ch.id, text(a, 'name'), afar))
+      const name = text(a, 'name')
+      const r = done(await c.rename(USER, ch.id, name, afar), name)
       return { channel: summaryOf(r.channel), changed: r.changed, was: r.was }
     }],
 

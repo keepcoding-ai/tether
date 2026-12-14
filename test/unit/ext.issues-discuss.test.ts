@@ -49,7 +49,7 @@ describe('the note beside a cited question', () => {
   test('the owner of an open question gets one line under the citation; the rest of the speech stays', async () => {
     const { ctx, q1 } = await bench()
     const note = settleNote(1, 'q1', true)
-    assert.match(note, /^\(do tether: .*q1.*issue#1.*issues_resolve.*não peça para a pessoa preencher a caixa\.\)$/)
+    assert.match(note, /^\(do tether: .*q1.*issue #1.*issues_resolve.*não peça para a pessoa preencher a caixa\.\)$/)
     assert.equal(note.includes('\n'), false)
     assert.equal(await withQuestionNotes(ctx, 'a1', `${q1}\n\nvai na 8080`, true), `${q1}\n${note}\n\nvai na 8080`)
     assert.equal((await withQuestionNotes(ctx, 'a1', `${q1}\n${q1}`, true)).split(note).length, 2, 'once, cited twice')
@@ -76,9 +76,9 @@ describe('the line of an aggregate notice', () => {
     const cites = [q1, q1, ...['q4', 'q5', 'q6', 'q7', 'q2'].map((i) => issueUrl(id, i))]
     assert.equal(citedQuestions(cites.join('\n')).length, 6, 'q1 once')
     const line = (await digestNote(ctx, 'a1', cites, true))!
-    assert.equal(line, 'Nelas há pergunta aberta da sua issue: issue#1 q1, issue#1 q4, issue#1 q5 e +2. Quando combinarem, resolva você com issues_resolve; não peça para a pessoa preencher a caixa.')
+    assert.equal(line, 'Nelas há pergunta aberta da sua issue: #1 q1, #1 q4, #1 q5 e +2. Quando combinarem, resolva você com issues_resolve; não peça para a pessoa preencher a caixa.')
     assert.equal(line.includes('q2'), false)
-    assert.match((await digestNote(ctx, 'a1', [q1], false))!, /issue#1 q1\. .*issues_resolve \(ou node "\$TETHER_CLI" issues resolve <issue> <item> "<o combinado>"\);/)
+    assert.match((await digestNote(ctx, 'a1', [q1], false))!, /#1 q1\. .*issues_resolve \(ou node "\$TETHER_CLI" issues resolve <issue> <item> "<o combinado>"\);/)
     assert.equal(citedQuestions(`${q1} ${q1}`).length, 1, 'the same question cited twice is kept once')
   })
 

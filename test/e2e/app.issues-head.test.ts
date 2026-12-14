@@ -223,7 +223,7 @@ test('the issue header: what waits, Propriedades folded and open, its live value
     await asGod('deliver', { issue: SEL, item: did('O trilho de ícones na guia estreita') })
     await req('approve', { issue: SEL, items: [did('O trilho de ícones na guia estreita')] })
     await asGod('deliver', { issue: SEL, item: did('A barra lateral com os sete tipos') })
-    // needs-you: three answered, two open.
+    // "Precisa de você" (needs): three answered, two open.
     for (const [q, opts] of [
       ['Ícones da barra: os do tether ou os do Phosphor?', ['os do tether', 'Phosphor']],
       ['A paleta abre com Ctrl+K ou com Ctrl+P?', ['Ctrl+K', 'Ctrl+P']],
@@ -264,9 +264,9 @@ test('the issue header: what waits, Propriedades folded and open, its live value
     assert.equal(await head.locator('.is-wy .is-short').isVisible(), false, 'wide: the words, not the count alone')
     assert.match((await head.locator('.is-doing').innerText()).replace(/\s+/g, ' '), /tether-god.*faz: Contar o que você mais abre/)
     await secHead('needs').click()
-    await until(async () => (await secHead('needs').getAttribute('aria-expanded')) === 'false', 5_000, 'needs-you to fold')
+    await until(async () => (await secHead('needs').getAttribute('aria-expanded')) === 'false', 5_000, 'the questions to fold')
     await head.locator('.is-wy').click()
-    await until(async () => (await secHead('needs').getAttribute('aria-expanded')) === 'true', 5_000, 'the click to open needs-you')
+    await until(async () => (await secHead('needs').getAttribute('aria-expanded')) === 'true', 5_000, 'the click to open the questions')
     const open1 = doc.questions.length // ids are the daemon's: the first open question is read again, with the answers given
     assert.equal(open1, 5)
     const waiting = (await read(SEL)).questions.find((q: any) => q.state === 'open').id as string
@@ -279,14 +279,16 @@ test('the issue header: what waits, Propriedades folded and open, its live value
     assert.equal((await snap()).props.open, false)
     assert.equal(await tableParts(), 0, 'folded: the table does not exist')
     // An agent's badge carries its mark too (a letter, when it has no emblem): its name is what is read.
-    assert.deepEqual(await head.locator('.is-pv:visible').evaluateAll((l: any[]) => l.map(e => (e.querySelector('.aid-name') ?? e).innerText.trim())), ['doing', 'tether-god', 'você', '#seletor-de-guia'])
+    assert.deepEqual(await head.locator('.is-pv:visible').evaluateAll((l: any[]) => l.map(e => (e.querySelector('.aid-name') ?? e).innerText.trim())), ['andando', 'tether-god', 'você', '#seletor-de-guia'])
 
     // ---- 3. open: every property with its live value ------------------------------------------------------------------------------------
     await head.locator('.is-pb-x').click()
-    const rows = await head.locator('.is-prr').evaluateAll((l: any[]) => l.map(e => [e.querySelector('dt').textContent, (e.querySelector('dd .aid-name') ?? e.querySelector('dd')).innerText.replace(/\s+/g, ' ').trim()]))
-    assert.deepEqual(rows.map(r => r[0]), ['state', 'owner', 'to', 'channel', 'opened-by', 'tags', 'opened', 'changed', 'workflow'])
+    const rows = await head.locator('.is-prr').evaluateAll((l: any[]) => l.map(e => [e.dataset.pr, (e.querySelector('dd .aid-name') ?? e.querySelector('dd')).innerText.replace(/\s+/g, ' ').trim()]))
+    assert.deepEqual(rows.map(r => r[0]), ['state', 'owner', 'to', 'channel', 'openedBy', 'tags', 'opened', 'changed', 'workflow'])
+    // the names the person reads (found by the row's data-pr, said in Portuguese)
+    assert.deepEqual(await head.locator('.is-prr dt').evaluateAll((l: any[]) => l.map(e => e.textContent)), ['momento', 'dono', 'para', 'canal', 'aberta por', 'etiquetas', 'aberta em', 'mudou em', 'workflow'])
     const value = Object.fromEntries(rows) as Record<string, string>
-    assert.deepEqual([value.state, value.owner, value.to, value.channel, value['opened-by'], value.tags, value.workflow], ['doing', 'tether-god', 'você', '#seletor-de-guia', 'você', 'tether guias', '3 regras, 1 desvio'])
+    assert.deepEqual([value.state, value.owner, value.to, value.channel, value.openedBy, value.tags, value.workflow], ['andando', 'tether-god', 'você', '#seletor-de-guia', 'você', 'tether guias', '3 regras, 1 desvio'])
     assert.equal((await head.locator('.is-pb').innerText()).replace(/\s+/g, ' ').trim(), '▾ Propriedades 9')
 
     // ---- 4. the live values -------------------------------------------------------------------------------------------------------------

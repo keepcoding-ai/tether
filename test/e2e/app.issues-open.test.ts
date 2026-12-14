@@ -246,7 +246,7 @@ test('issues open: the + creates and finds, the pads place, the seal appears and
     assert.ok(!shown.includes(`src:issue:${OTHER}`), 'the other issue does not answer the text')
     const rowText = await page.locator(`${find} .ch-item[data-id="src:issue:${WAITING}"] .ch-hint`).textContent() ?? ''
     assert.match(rowText, /powershell/, 'the row names the owner')
-    assert.match(rowText, /doing|planning|presenting/, 'and the state, in English')
+    assert.match(rowText, /andando|planejando|apresentando/, 'and the state, in Portuguese')
     await page.keyboard.press('Escape')
     await page.keyboard.press('Backspace')
     await page.keyboard.type('!')

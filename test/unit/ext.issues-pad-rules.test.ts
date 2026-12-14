@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import {
+  daemonWords, namedNext, numberAsked, numberFirst, placeNamed, stateWord,
   ago, askWords, asksOf, BYS, chipName, contextOf, cutOldest, DAY, groupsOf, highlight, isBlocked, isFiltering, isOpen, momentOf, monthOpen, monthsOf, nowOf, outcomeOf,
   parseTerms, passes, rowAt, sayOf, since, sortGroup, topsOf, stateOf, stripOf, stripShows, suggest, valueOf, waitedFor, TOP, type Filter, type Names,
 } from '../../extensions/issues/renderer/pad-rules.ts'
@@ -41,10 +42,25 @@ test('blocked: only when something is blocked and nothing is being done; a pause
   assert.equal(stateOf(issue({ stage: 'closed' })), 'closed')
 })
 
+test('a number in the search: "#16" is the issue 16 and nothing else; "16" finds it too, and puts it first; a tag of digits is etiqueta:16', () => {
+  assert.deepEqual(parseTerms('#16 #16a etiqueta:16'), [{ k: 'no', w: '16' }, { k: 'tag', w: '16a' }, { k: 'tag', w: '16' }])
+  const it = issue({ number: 16, title: 'Faixa' }), other = issue({ number: 160, title: 'Meta 16' }), tagged = issue({ number: 3, title: 'Outra', tags: ['16'] })
+  const t = (s: typeof it, q: string): boolean => passes(s, parseTerms(q), [], names)
+  assert.deepEqual([it, other, tagged].map((s) => t(s, '#16')), [true, false, false])
+  assert.deepEqual([it, other, tagged].map((s) => t(s, '16')), [true, true, true])
+  assert.deepEqual([it, other, tagged].map((s) => t(s, 'etiqueta:16')), [false, false, true])
+  assert.deepEqual(daemonWords(parseTerms('faixa #16 @ana')), ['faixa', '#16'])
+  assert.deepEqual([numberAsked(parseTerms('#16')), numberAsked(parseTerms('16'))], [16, undefined])
+  const groups = [{ key: 'a', title: 'a', items: [tagged] }, { key: 'b', title: 'b', items: [other, it] }]
+  assert.deepEqual(numberFirst(groups, parseTerms('16')).map((g) => [g.key, g.items.map((s) => s.number)]), [['b', [16, 160]], ['a', [3]]])
+  assert.ok(numberFirst(groups, parseTerms('meta')) === groups, 'any other search keeps the order')
+})
+
 test('search terms: plain words and the fields; accents and case do not count', () => {
   assert.deepEqual(parseTerms('Ação  #Menu dono:ana @beto mesa:Tether ※Atrium tag:x'), [
     { w: 'acao' }, { k: 'tag', w: 'menu' }, { k: 'owner', w: 'ana' }, { k: 'owner', w: 'beto' }, { k: 'desk', w: 'tether' }, { k: 'desk', w: 'atrium' }, { k: 'tag', w: 'x' },
   ])
+  assert.deepEqual(parseTerms('etiqueta:x'), [{ k: 'tag', w: 'x' }], 'the Portuguese word names the field too')
   assert.deepEqual(parseTerms('   '), [])
   const s = issue({ title: 'Menu de ações', tags: ['ui-menu'], desk: 'd1' })
   const t = (q: string): boolean => passes(s, parseTerms(q), [], names)
@@ -106,7 +122,7 @@ test('groups by owner, desk and tag: the biggest first, the nameless last; an is
   const d = groupsOf('desk', items, NOW, names)
   assert.deepEqual(d.map((x) => [x.title, x.items.length]), [['Atrium', 2], ['fora de mesa', 2]])
   const t = groupsOf('tag', items, NOW, names)
-  assert.deepEqual(t.map((x) => [x.title, x.items.length]), [['x', 2], ['y', 1], ['sem tag', 2]])
+  assert.deepEqual(t.map((x) => [x.title, x.items.length]), [['x', 2], ['y', 1], ['sem etiqueta', 2]])
   assert.deepEqual(BYS.map((b) => b[0]), ['moment', 'desk', 'owner', 'tag'])
 })
 
@@ -174,7 +190,7 @@ test('the end of a row: ago, done/live tasks, "há N" for the stale, the close d
   assert.equal(valueOf(issue({ pause: { kind: 'suspended', by: 'a1', byName: 'Ana', at: iso(DAY), seen: true }, updated: iso(2 * 3600_000) }), NOW).text, 'há 2 h')
   const c = valueOf(issue({ stage: 'closed', closedAt: '2026-12-10T12:00:00Z' }), NOW)
   assert.equal(c.text, '10 dez')
-  assert.equal(c.tip, 'Fechada em 10 dez')
+  assert.equal(c.tip, 'Encerrada em 10 dez')
   assert.equal(waitedFor(issue({ withYou: 1, askSince: iso(3 * 3600_000) }), NOW), 'há 3 h')
   assert.equal(ago(NOW - 90 * DAY, NOW), '3 meses')
   assert.equal(since(NOW - 10, NOW), 'agora')
@@ -216,4 +232,43 @@ test('the strip and the bar: how many wait, and when the strip shows', () => {
   assert.equal(stripShows(2, 'owner', false, false), true)
   assert.equal(stripShows(2, 'owner', false, true), false, 'not inside an issue or the closed view')
   assert.equal(stripShows(0, 'owner', false, false), false)
+})
+
+const asleep = { kind: 'hibernated', by: 'a1', byName: 'Ana', at: iso(DAY), seen: true } as const
+/** The groups that show the named issue, as the pad places it: "Encerradas" for the closed one. */
+function shownIn(named: Summary | undefined, held: readonly Summary[], q = '#16', filters: readonly Filter[] = []): string[] {
+  const terms = parseTerms(q)
+  const at = placeNamed(named, held.filter((s) => passes(s, terms, filters, names)), terms, filters, names)
+  return [...groupsOf('moment', at.open, NOW, names).flatMap((g) => g.items.map((s) => `${g.title}: ${s.id} ${stateWord(stateOf(s))}`)), ...(at.closed ? [`Encerradas: ${at.closed.id}`] : [])]
+}
+
+test('"#16" shows the issue 16 in any moment, once, in the group of its moment', () => {
+  const at = (o: Partial<Summary>): Summary => issue({ id: 'x', number: 16, ...o })
+  const other = issue({ number: 7 })
+  const open = at({}), suspended = at({ pause: { ...asleep, kind: 'suspended' } }), hibernated = at({ pause: asleep }), closed = at({ stage: 'closed' })
+  assert.deepEqual(shownIn(open, [other, open]), [`${groupsOf('moment', [open], NOW, names).find((g) => g.items.length > 0)!.title}: x ${stateWord('doing')}`])
+  assert.deepEqual(shownIn(suspended, [other, suspended]), ['Suspensas: x suspensa'])
+  assert.deepEqual(shownIn(hibernated, [other]), ['Hibernadas: x hibernada'])
+  assert.deepEqual(shownIn(hibernated, [hibernated]), ['Hibernadas: x hibernada'], 'already at sight: not twice')
+  assert.deepEqual(shownIn(closed, [other]), ['Encerradas: x'])
+  assert.equal(isOpen({}, 'moment.hibernated', true, true), true, 'the group comes open')
+  assert.deepEqual([hibernated, open, closed].map((s) => placeNamed(s, [], parseTerms('#16'), [], names).uncounted), [1, 0, 0])
+  // The chips still hold, and no other search brings it.
+  assert.deepEqual(shownIn(hibernated, [], '#16', [{ k: 'owner', v: 'a2' }]), [])
+  assert.deepEqual(shownIn(hibernated, [], '#16', [{ k: 'owner', v: 'a1' }]), ['Hibernadas: x hibernada'])
+  for (const q of ['16', 'issue', '', '#17']) assert.deepEqual(shownIn(hibernated, [], q), [], q)
+})
+
+test('"#16" live: hibernated, resumed and closed, the issue stays in sight once; an older state and another issue change nothing', () => {
+  const at = (min: number, o: Partial<Summary> = {}): Summary => issue({ id: 'x', number: 16, updated: iso(min * 60_000), ...o })
+  let named = namedNext(undefined, 16, at(40))
+  const steps: [Summary, string][] = [[at(30, { pause: asleep }), 'Hibernadas: x hibernada'], [at(20, { pause: { ...asleep, kind: 'suspended' } }), 'Suspensas: x suspensa'], [at(10, { stage: 'closed' }), 'Encerradas: x']]
+  for (const [s, want] of steps) {
+    named = namedNext(named, 16, s)
+    // The open ones hold it only while it is open and awake.
+    assert.deepEqual(shownIn(named, s.stage === 'closed' || s.pause?.kind === 'hibernated' ? [] : [s]), [want])
+  }
+  assert.equal(namedNext(named, 16, at(35))?.stage, 'closed', 'a late reading does not undo the event')
+  assert.equal(namedNext(named, 16, issue({ number: 7 }))?.id, 'x')
+  assert.equal(namedNext(undefined, undefined, at(1)), undefined, 'no number in the search: nothing is held')
 })

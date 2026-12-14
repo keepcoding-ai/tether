@@ -2,6 +2,7 @@
 // changed a copy, and when "Trazer para o modelo" may act. No DOM, no clock, no requests: the callers hand in the data and draw what
 // these say (unit-tested in test/unit/ext.issues-pad-wf-rules.test.ts).
 import { fold, plural } from './pad-rules.ts'
+import { STAGE_NAME } from '../words.ts'
 
 /** The part of a shared workflow the search reads; the rules come apart (they are asked from the daemon only when a search is typed). */
 export interface WfCard { id: string; name: string; line: string; rules: number; uses?: number }
@@ -78,15 +79,15 @@ export const useOrder = <T extends Pick<UseView, 'add' | 'cut'>>(open: readonly 
   open.map((u, i) => ({ u, i })).sort((a, b) => Number(changed(b.u)) - Number(changed(a.u)) || a.i - b.i).map((x) => x.u)
 
 /** The state of an open issue in a word, as the pad's groups name it. */
-export const stageWord = (stage: string): string => (stage === 'doing' ? 'andando' : stage === 'presenting' ? 'apresentando' : stage === 'planning' ? 'planejando' : stage)
+export const stageWord = (stage: string): string => STAGE_NAME[stage as keyof typeof STAGE_NAME] ?? stage
 
 /** The head of "Em uso": "2 issues abertas", or none. */
 export const useHead = (open: number): string => (open === 0 ? 'Nenhuma issue aberta usa este.' : plural(open, 'issue aberta', 'issues abertas'))
 
-/** The link to the closed ones that followed it: "e 3 fechadas", or, when no open one uses it, "3 fechadas usaram". */
+/** The link to the closed ones that followed it: "e 3 encerradas", or, when no open one uses it, "3 encerradas usaram". */
 export function closedLink(open: number, closed: number): string {
   if (closed === 0) return ''
-  return open > 0 ? `e ${plural(closed, 'fechada', 'fechadas')}` : plural(closed, 'fechada usou', 'fechadas usaram')
+  return open > 0 ? `e ${plural(closed, 'encerrada', 'encerradas')}` : plural(closed, 'encerrada usou', 'encerradas usaram')
 }
 
 /** The chip over the closed view: "com o workflow X". */

@@ -5,10 +5,10 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { chooserRows } from '../../app/renderer/chooser-rules.ts'
 import { SourceFeed } from '../../app/renderer/chooser-feed.ts'
-import { sourceItemOf } from '../../app/renderer/chooser-types.ts'
+import { scopeItems, sourceItemOf, type ChooserScope } from '../../app/renderer/chooser-types.ts'
 import type { ChooserSourceItem } from '../../app/renderer/chooser-types.ts'
 import { IssueRequestError, type ActResult, type IssueListPage, type ListArgs } from '../../extensions/issues/renderer/client.ts'
-import { createRow, issueChooser, issueRow, neighbourAgent, orderIssues, refusalWords, ROWS_MAX, type ChooserHost } from '../../extensions/issues/renderer/chooser.ts'
+import { createRow, issueChooser, issueRow, neighbourAgent, numberOf, orderIssues, refusalWords, ROWS_MAX, type ChooserHost } from '../../extensions/issues/renderer/chooser.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import { Scene } from './issues-screen-fixture.ts'
 
@@ -80,10 +80,10 @@ describe('rows and order', () => {
     ]
     const rows = await rowsOf(h, '')
     assert.deepEqual(rows.slice(1).map((r) => r.id), ['i_2', 'i_1', 'i_3'])
-    assert.equal(rows[1]!.hint, 'ana · presenting')
+    assert.equal(rows[1]!.hint, 'ana · apresentando')
     assert.equal(rows[1]!.badge, '2')
-    assert.equal(rows[2]!.hint, 'knot · doing')
-    assert.equal(rows[3]!.hint, 'sem dono · planning')
+    assert.equal(rows[2]!.hint, 'knot · andando')
+    assert.equal(rows[3]!.hint, 'sem dono · planejando')
     await rowsOf(h, 'issue')
     assert.ok(h.lists.some((a) => a.text === 'issue' && a.with_you === true), 'the waiting ones are searched in the daemon with the text')
     assert.ok(h.lists.some((a) => a.text === 'issue' && a.with_you === undefined), 'and the others')
@@ -99,13 +99,49 @@ describe('rows and order', () => {
   })
 
   test('through the chooser\'s own filter: an issue the daemon found by body, not by title, stays; the create row stays; a title that starts with the text goes first', async () => {
-    const items = [
-      sourceItemOf('issue', createRow('paleta')),
-      sourceItemOf('issue', issueRow(sum('i_1', { title: 'Seletor de guia' }), 'paleta')),
-      sourceItemOf('issue', issueRow(sum('i_2', { title: 'Paleta com prefixos' }), 'paleta')),
-    ]
+    const h = new Host()
+    h.list = async () => ({ issues: [sum('i_1', { title: 'Seletor de guia' }), sum('i_2', { title: 'Paleta com prefixos' })], total: 2, counts: { planning: 0, doing: 2, presenting: 0, closed: 0 }, broken: 0 })
+    const items = [...await source(h).items('paleta')].map((r) => sourceItemOf('issue', r))
     const shown = chooserRows(items, 'paleta', []).flatMap((r) => (r.kind === 'item' ? [r.item.name] : []))
-    assert.deepEqual(shown, ['Paleta com prefixos', 'Criar issue: paleta', 'Seletor de guia'])
+    assert.deepEqual(shown, ['#2 Paleta com prefixos', 'Criar issue: paleta', '#1 Seletor de guia'])
+  })
+})
+
+describe('by number', () => {
+  class Numbered extends Host {
+    asked16: number[] = []
+    async byNumber(n: number): Promise<Summary | undefined> { this.asked16.push(n); return n === 16 ? sum('i_16', { title: 'Ligar a faixa', stage: 'closed' }) : undefined }
+  }
+  const channels = ['regencia', 'sala-16', '2026'].map((name) => sourceItemOf('channel', { id: name, name: `#${name}`, hint: '', icon: 'x', section: { label: 'Canais', icon: 'x' } }))
+  const shown = async (scope: ChooserScope, q: string, h: Host = new Numbered()): Promise<string[]> => {
+    h.issues = [sum('i_7', { title: 'Meta 16' }), sum('i_160', { title: 'Meta 16 de novo' })]
+    const items = [...channels, ...(await source(h).items(q)).map((r) => sourceItemOf('issue', r))]
+    return chooserRows(scopeItems(items, scope, q), q, []).flatMap((r) => (r.kind === 'item' ? [r.item.name] : []))
+  }
+
+  test('numberOf: digits alone, with or without the #', () => {
+    assert.deepEqual(['16', '#16', '16 x', '#reg', '', '0', '##16'].map(numberOf), [16, 16, undefined, undefined, undefined, undefined, undefined])
+  })
+
+  test('"#16" and "16" bring the issue 16 first, a closed one too, and once', async () => {
+    for (const q of ['16', '#16']) {
+      const rows = await shown('all', q)
+      assert.equal(rows[0], '#16 Ligar a faixa', q)
+      assert.equal(rows.filter((n) => n === '#16 Ligar a faixa').length, 1)
+    }
+    assert.equal((await shown('issue', '16'))[0], '#16 Ligar a faixa')
+  })
+
+  test('in Canais (#): a number shows the issue first, then the channels; a name shows only channels; no such issue, only channels', async () => {
+    assert.deepEqual(await shown('channel', '16'), ['#16 Ligar a faixa', '#sala-16'])
+    assert.deepEqual(await shown('channel', 'reg'), ['#regencia'])
+    assert.deepEqual(await shown('channel', '2026'), ['#2026'])
+  })
+
+  test('a text that is no number asks nothing by number', async () => {
+    const h = new Numbered()
+    await shown('all', 'meta 16', h)
+    assert.deepEqual(h.asked16, [])
   })
 })
 
@@ -115,7 +151,7 @@ describe('creating', () => {
     const r = await source(h).open!('new:Trocar o ícone', place('p1')) as { options: { id: string; title: string; params: unknown } }
     assert.deepEqual(h.created, [{ title: 'Trocar o ícone' }])
     assert.equal(r.options.id, 'issue:i_new1')
-    assert.equal(r.options.title, 'Trocar o ícone')
+    assert.equal(r.options.title, '#1 Trocar o ícone')
     assert.deepEqual(r.options.params, { issueId: 'i_new1' })
   })
 
@@ -139,7 +175,7 @@ describe('creating', () => {
     const r = await source(h).open!('new', place()) as { options: { title: string } }
     assert.equal(h.asked, 1)
     assert.deepEqual(h.created, [{ title: 'Um nome' }])
-    assert.equal(r.options.title, 'Um nome')
+    assert.equal(r.options.title, '#1 Um nome')
     const g = new Host()
     g.answer = undefined
     assert.equal(await source(g).open!('new', place()), undefined, 'cancelled: nothing to resolve')
@@ -164,9 +200,9 @@ describe('opening an existing issue', () => {
     h.open.add('i_1')
     assert.deepEqual(await source(h).open!('i_1', place()), { done: true })
     assert.deepEqual(h.revealed, ['i_1'])
-    const r = await issueChooser(h, () => 'Seletor').open!('i_2', place()) as { options: { id: string; title: string } }
+    const r = await issueChooser(h, () => '#2 Seletor').open!('i_2', place()) as { options: { id: string; title: string } }
     assert.equal(r.options.id, 'issue:i_2')
-    assert.equal(r.options.title, 'Seletor')
+    assert.equal(r.options.title, '#2 Seletor')
   })
 })
 

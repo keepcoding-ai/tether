@@ -3,6 +3,7 @@
 // workflow is open in sight (never for a list); an event of an issue that follows it, or of the workflow, marks it old and a reading
 // is made when it is in sight, one at a time. Hidden, it only marks. No timer, no polling.
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
+import { issueNo } from '../words.ts'
 import type { IssuesClient, WorkflowUse, WorkflowUses as UsesAnswer } from './client.ts'
 import { canBring, changeSay, closedLink, stageWord, useHead, useOrder } from './pad-wf-rules.ts'
 
@@ -162,13 +163,13 @@ export class WorkflowUses {
   private bind(r: UseRow, u: WorkflowUse): void {
     const bring = canBring(u)
     const say = changeSay(u)
-    const sig = [u.title, u.stage, u.ownerName ?? '', say, bring, this.busy].join('\u0001')
+    const sig = [u.number, u.title, u.stage, u.ownerName ?? '', say, bring, this.busy].join('\u0001')
     if (r._sig === sig) return
     r._sig = sig
     this.stats.bound++
     const [main, acts] = Array.from(r.children) as HTMLElement[]
     const [t, s, d] = Array.from(main!.children) as HTMLElement[]
-    t!.textContent = u.title
+    t!.replaceChildren(el('span', 'ip-no', issueNo(u.number)), document.createTextNode(` ${u.title}`))
     s!.replaceChildren(el('b', `ip-st ${u.stage}`, stageWord(u.stage)), document.createTextNode(u.ownerName ? ` ${u.ownerName}` : ''))
     d!.hidden = say === ''
     d!.textContent = say

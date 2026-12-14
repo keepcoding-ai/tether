@@ -124,7 +124,7 @@ describe('who is told', () => {
     await wf(GUGA, { op: 'set', issue: s.number, text: 'a\nb' })
     const lines = await told('a1')
     assert.equal(lines.length, 1)
-    assert.match(lines[0]!, /issue#1 "Deploy".*Guga mudou o workflow; releia o workflow/)
+    assert.match(lines[0]!, /#1 "Deploy".*Guga mudou o workflow; releia o workflow/)
   })
   test('applying or saving from the issue by the person tells the owner too', async () => {
     const { open, wf, told } = await bench()

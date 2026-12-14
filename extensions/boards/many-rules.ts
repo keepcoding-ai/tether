@@ -5,6 +5,7 @@
 // The suspend is the person's too (one request per issue: the filter of the issues cannot name chosen ids); hand-over is hand-rules.ts.
 // The mesa is one: the issue carries its desk.
 import type { Summary } from '../issues/schema.ts'
+import { issueTitled } from '../issues/words.ts'
 import { fold } from './filter-rules.ts'
 import type { Place } from './order-rules.ts'
 import { TIDY_LABEL, isLive, tidyOf, type TidyKey } from './view-rules.ts'
@@ -132,7 +133,7 @@ export function batchView(xs: readonly Summary[], hidden: number, canHand = true
 export const asksFirst = (n: number): boolean => n > ASK_ABOVE
 
 const whoOf = (ys: readonly Summary[], of: number): string =>
-  ys.length === 1 ? `“${ys[0]!.title}”` : ys.length < of ? `${ys.length} de ${of} issues` : `${ys.length} issues`
+  ys.length === 1 ? `“${issueTitled(ys[0]!)}”` : ys.length < of ? `${ys.length} de ${of} issues` : `${ys.length} issues`
 
 /**
  * The mesa: the open issues that are not in this desk yet go to it (`desk` empty takes them out of every desk); each goes back to its

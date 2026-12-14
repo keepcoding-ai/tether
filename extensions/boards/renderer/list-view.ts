@@ -6,14 +6,15 @@
 // drag (list-drag.ts) lives only while a gesture is on. The list is in the board's own order unless a header sorts it (then there is no grip).
 import { icon } from '../../../app/renderer/icons.ts'
 import type { Summary } from '../../issues/schema.ts'
+
 import {
-  GROUP_LABEL, LIST_FIRST, MORE_STEP, SORT_KEYS, daysStill, foldKey, groupsOf, nextSort, sortItems, tokenOf,
+  GROUP_LABEL, LIST_FIRST, MORE_STEP, SORT_KEYS, daysStill, foldKey, groupsOf, nextSort, sortItems, tokenName, tokenOf,
   type Grouping, type SortKey, type SortState, type Token,
 } from '../view-rules.ts'
 import { orderItems, unknownIds, type Place } from '../order-rules.ts'
 import { gapOf, type BatchView } from '../many-rules.ts'
 import { answerSig, buildAnswer, type AnswerView } from './answer-view.ts'
-import { cardView, type CardView } from './card.ts'
+import { cardView, titleButton, type CardView } from './card.ts'
 import { el, reconcile, setHidden } from './dom.ts'
 import { ListDrag } from './list-drag.ts'
 
@@ -82,12 +83,10 @@ export function buildRow(v: RowView): HTMLElement {
   rm.setAttribute('aria-label', 'Mais ações da issue')
   rm.append(icon('dots-three'))
   const t = el('span', 'bd-l-t')
-  const b = el('button', 'bd-lt', v.title)
-  b.type = 'button'
-  b.title = `${v.title}\nClique: abrir a issue`
+  const b = titleButton('bd-lt', v)
   t.append(b)
   const m = el('span', 'bd-l-m')
-  m.append(el('span', `bd-md ${v.token}`), el('span', 'bd-lmt', v.token))
+  m.append(el('span', `bd-md ${v.token}`), el('span', 'bd-lmt', tokenName(v.token)))
   const y = el('span', 'bd-l-y')
   if (v.waits) {
     const w = el('span', 'bd-cm')

@@ -201,6 +201,13 @@ export class IssuesClient {
     return { dispose: () => { this.seenListeners.delete(listener) } }
   }
 
+  /** The issue of that number, whatever its state; undefined when there is none. */
+  async readNumber(number: number): Promise<Summary | undefined> {
+    try { return (await this.readOnce(number)).summary } catch (e) {
+      if (e instanceof IssueRequestError && e.code === 'no-issue') return undefined
+      throw e
+    }
+  }
   /** One reading of an issue by number or id (the closed ones too), kept nowhere: for whoever caches it itself (the speech quotes). */
   readOnce(ref: string | number): Promise<IssueDocument> { return this.call<IssueDocument>('read', typeof ref === 'string' ? ref : undefined, { issue: ref }) }
 

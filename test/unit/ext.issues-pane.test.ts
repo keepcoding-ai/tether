@@ -212,7 +212,7 @@ describe('a tab out of sight', () => {
     assert.equal(r.plan.mounted, 0)
     assert.equal(r.pane.snapshot().stale, true)
     r.fake.emit(scene.set({ title: 'Outro nome' }))
-    assert.equal(r.api.title, 'Outro nome', 'the title is cheap and follows')
+    assert.equal(r.api.title, '#1 Outro nome', 'the title is cheap and follows')
     assert.equal(r.pane.snapshot().paints, 0)
     r.show(true)
     const snap = r.pane.snapshot()
@@ -406,11 +406,28 @@ describe('folds and the tab', () => {
   })
 })
 
+describe('the number in the header', () => {
+  test('it stands before the title, in the full form and the light one; the title is only the title and its name says the number once', async () => {
+    const full = new Scene('a\nb')
+    for (let i = 1; i <= 6; i++) full.item({ add: { section: 'yours', text: `item ${i}` } })
+    for (const scene of [full, new Scene('a')]) {
+      const r = await setup(scene)
+      assert.equal(r.pane.snapshot().light, scene !== full)
+      const row = (r.pane.element as unknown as FNode).querySelector('.is-title')!
+      assert.deepEqual(row.children.slice(0, 2).map((c) => c.textContent), ['#1', 'Levantar a planta'])
+      assert.equal(row.children[0]!.getAttribute('aria-hidden'), 'true')
+      assert.equal(row.children[1]!.getAttribute('aria-label'), 'issue 1: Levantar a planta')
+      assert.equal(r.api.title, '#1 Levantar a planta')
+    }
+  })
+})
+
 describe('the tab strip', () => {
   test('the count is what waits for the person; none, no mark', () => {
     assert.deepEqual(issueTabView('Planta', { withYou: 2 }).marks, [{ kind: 'count', count: 2, tip: 'com você: 2 coisas esperam' }])
     assert.equal(issueTabView('Planta', { withYou: 0 }).marks, undefined)
     assert.equal(issueTabView(undefined, undefined).title, 'Issue')
+    assert.equal(issueTabView('Velho', { withYou: 0, number: 16, title: 'Planta' }).title, '#16 Planta', 'the number first: a cut takes the end of the title')
     assert.equal(issueTabView('x', undefined).icon, 'flag')
     assert.equal(issueTabView('x', undefined, 'channel').icon, 'chats-circle', 'the chip follows the flip')
   })

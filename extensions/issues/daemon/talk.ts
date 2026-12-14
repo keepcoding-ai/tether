@@ -5,21 +5,22 @@ import { slotIsLive } from '../../../app/shared/agent-info.ts'
 import type { DeliveryReceipt } from '../../../src/daemon/door/types.ts'
 import { linkify } from '../../../app/shared/linkify.ts'
 import { attachmentName } from '../../../app/shared/tether-url.ts'
-import { IssueError, issueUrl, ITEM_ID_RE, listOf, USER, type Who } from '../rules.ts'
+import { IssueError, isTopicId, issueUrl, ITEM_ID_RE, listOf, USER, type Who } from '../rules.ts'
 import type { ArgsOf } from '../schema.ts'
+import { issueNo } from '../words.ts'
 import { linkTo, resolveAgent, resolveIssue, type IssuesCtx } from './ops.ts'
 
 /** The questions a line links to, as a citation carries them. */
 const questionsIn = (line: string): { id: string; item: string }[] =>
   !line.includes('tether://issue/') ? [] : linkify(line, { os: 'windows', find: ['url'] }).flatMap((p) =>
-    (p.kind === 'link' && p.target.kind === 'issue' && p.target.item !== undefined && ITEM_ID_RE.test(p.target.item) && listOf(p.target.item) === 'questions' ? [{ id: p.target.id, item: p.target.item }] : []))
+    (p.kind === 'link' && p.target.kind === 'issue' && p.target.item !== undefined && ITEM_ID_RE.test(p.target.item) && !isTopicId(p.target.item) && listOf(p.target.item) === 'questions' ? [{ id: p.target.id, item: p.target.item }] : []))
 /** The most questions of one speech that get their note. */
 const MOST_NOTED = 3
 
 /** The line for the owner: which question, and that closing it with what is agreed is its own act. `tools` false: it may have only the CLI. */
 export function settleNote(number: number, item: string, tools: boolean): string {
   const cli = tools ? '' : ` ou node "$TETHER_CLI" issues resolve ${number} ${item} "<o combinado>"`
-  return `(do tether: é a pergunta aberta ${item} da sua issue#${number}. Quando vocês combinarem, resolva você com issues_resolve (issue ${number}, item "${item}", answer: o combinado)${cli}; não peça para a pessoa preencher a caixa.)`
+  return `(do tether: é a pergunta aberta ${item} da sua issue ${issueNo(number)}. Quando vocês combinarem, resolva você com issues_resolve (issue ${number}, item "${item}", answer: o combinado)${cli}; não peça para a pessoa preencher a caixa.)`
 }
 
 /** The links of the questions a speech cites (what the channel keeps of it until the aggregate goes out), in the order cited, once each. */
@@ -27,7 +28,7 @@ export const citedQuestions = (body: string): string[] => [...new Set(questionsI
 
 /**
  * The line an aggregate notice ("N falas novas") gets for `agent`: of the questions its speeches cited, those still open now in an issue
- * this agent owns, the first MOST_NOTED named (`issue#N qM`) and the rest as "+N". Nothing when none is. Only the owner costs a reading.
+ * this agent owns, the first MOST_NOTED named (`#N qM`) and the rest as "+N". Nothing when none is. Only the owner costs a reading.
  */
 export async function digestNote(ctx: IssuesCtx, agent: string, cites: readonly string[], tools: boolean): Promise<string | undefined> {
   const cited = new Map(cites.flatMap((url) => questionsIn(url)).map((q) => [issueUrl(q.id, q.item), q]))
@@ -40,7 +41,7 @@ export async function digestNote(ctx: IssuesCtx, agent: string, cites: readonly 
     if (doc.questions.some((q) => q.id === item && q.state === 'open')) open.push({ number: issue.number, item })
   }
   if (open.length === 0) return undefined
-  const named = open.slice(0, MOST_NOTED).map((q) => `issue#${q.number} ${q.item}`).join(', ')
+  const named = open.slice(0, MOST_NOTED).map((q) => `${issueNo(q.number)} ${q.item}`).join(', ')
   const more = open.length > MOST_NOTED ? ` e +${open.length - MOST_NOTED}` : ''
   const cli = tools ? '' : ` (ou node "$TETHER_CLI" issues resolve <issue> <item> "<o combinado>")`
   return `Nelas há pergunta aberta da sua issue: ${named}${more}. Quando combinarem, resolva você com issues_resolve${cli}; não peça para a pessoa preencher a caixa.`

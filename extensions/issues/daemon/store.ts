@@ -15,7 +15,7 @@
 // is on disk afterwards; only the mtime comes from a stat, and it is 0 (never matches) when the size found is not ours.
 // What remains: an edit of the same size, in the same instant as the last write, that nobody reads before a restart.
 //
-// Closed issues do not live in memory: only what `issue#N`, the channels, the count and an act need of them (number, channel, the
+// Closed issues do not live in memory: only what `#N`, the channels, the count and an act need of them (number, channel, the
 // hashes of the two files). Their summaries live in closed.json, rewritten in the index's batch only when an issue closes, reopens or
 // changes while closed; a `list` that asks for closed issues, or that filters them to count them, reads it for that call and drops it.
 // An index.json of an older version, closed issues included, is split at boot: they move to closed.json without reading their folders.
@@ -39,6 +39,7 @@ import { setRules } from '../workflow-rules.ts'
 import type { ActResult } from '../plan-rules.ts'
 import { derivePlan } from '../plan-walk.ts'
 import { canReturn, entryOf as activityEntry, ISSUE_ID_RE, IssueError, ITEM_ID_RE, newIssueId, openIssue, summaryOf, type IssueResult, type Stamp, type Who } from '../rules.ts'
+import { issueNo } from '../words.ts'
 import {
   ActivityEntry, ClosedFile, emptyItems, IndexFile, issueFrontMatter, ItemsDoc, readIssue, readStoredJson,
   type ArgsOf, type ChangedItem, type IndexEntry, type Issue, type IssueAttachment, type IssueEvent, type Stage, type Summary, type Wf,
@@ -98,9 +99,9 @@ export interface Acted extends IssueRecord { changed: ChangedItem[]; removed: st
 export type ActivityRead = ActivityEntry & { n: number }
 export interface BrokenFolder { id: string; reason: string }
 
-export type ItemsRule = (doc: ItemsDoc, stamp: Stamp, issue: Issue) => ActResult
+export type ItemsRule = (doc: ItemsDoc, stamp: Stamp, issue: Issue, description: string) => ActResult
 /** `description`: the new body, when the act changes it. */
-export type IssueRule = (cur: { issue: Issue; description: string }, stamp: Stamp) => IssueResult & { description?: string }
+export type IssueRule = (cur: { issue: Issue; description: string; doc: ItemsDoc }, stamp: Stamp) => IssueResult & { description?: string }
 
 export interface IssuesStore {
   ready: Promise<void>
@@ -152,7 +153,7 @@ type Hashes = { issue: string; items: string }
 interface Marks { mtimes: Times; sizes: Times; hashes: Hashes }
 type File = 'issue' | 'items'
 interface Entry { summary: Summary; marks: Marks; /** What `text` searches, folded. */ haystack: string }
-/** What memory keeps of a closed issue: what `issue#N` and the channels need, and the hashes an act compares. */
+/** What memory keeps of a closed issue: what `#N` and the channels need, and the hashes an act compares. */
 interface ClosedMark { number: number; channel?: string; hashes: Hashes }
 interface Loaded extends IssueRecord { marks: Marks }
 /** What an act leaves to write: `write` gives the text it put in `file`. */
@@ -161,7 +162,7 @@ interface Step { issue: Issue; description: string; doc: ItemsDoc; changed: Chan
 const isMissing = (e: unknown): boolean => (e as { code?: string } | undefined)?.code === 'ENOENT'
 const reasonOf = (e: unknown): string => (e as Error | null)?.message ?? String(e)
 const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
-const haystackOf = (s: Summary): string => fold([`issue#${s.number}`, s.title, ...s.tags, s.ownerName ?? ''].join('\n'))
+const haystackOf = (s: Summary): string => fold([`${issueNo(s.number)} ${s.number} issue#${s.number}`, s.title, ...s.tags, s.ownerName ?? ''].join('\n'))
 const sameTimes = (a: Times, b: Times): boolean => a.issue === b.issue && a.items === b.items
 const hashOf = (text: string): string => createHash('sha1').update(text).digest('base64url').slice(0, 16)
 /** The entry's marks, or undefined for an entry of the old format or of an older shape of summary (it has to be read again). Shape 2 had another stage rule: it still holds for a closed issue, whose stage never changed. */
@@ -311,7 +312,7 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     nextNumber = Math.max(nextNumber, number + 1)
     const holder = byNumber.get(number)
     if (holder === undefined) byNumber.set(number, id)
-    else log(`issues: ${issuePath(id)} tem o mesmo number (${number}) de ${holder}, e issue#${number} abre ${holder}; dê a ${id} um número livre, como ${nextNumber}`)
+    else log(`issues: ${issuePath(id)} tem o mesmo number (${number}) de ${holder}, e ${issueNo(number)} abre ${holder}; dê a ${id} um número livre, como ${nextNumber}`)
     if (channel !== undefined) byChannel.set(channel, (byChannel.get(channel) ?? new Set()).add(id))
   }
 
@@ -614,12 +615,12 @@ export function openIssuesStore(opts: StoreOptions): IssuesStore {
     }),
 
     actOnItems: (id, who, rule) => act(id, ({ issue, description, doc }) => {
-      const r = rule(doc, stampOf(who), issue)
+      const r = rule(doc, stampOf(who), issue, description)
       return r.doc === doc ? undefined : { issue, description, ...r, file: 'items', write: () => writeItems(id, r.doc) }
     }),
 
     actOnIssue: (id, who, rule) => act(id, ({ issue, description, doc }) => {
-      const r = rule({ issue, description }, stampOf(who))
+      const r = rule({ issue, description, doc }, stampOf(who))
       if (r.entries.length === 0) return undefined
       const body = r.description ?? description
       return {

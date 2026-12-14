@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, writeFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from 'playwright-core'
 import { removeHome, tempHome, uniquePipe } from '../unit/daemon.helpers.ts'
-import { ask, build, createBoardByPlus, follow, freeRamGB, launch, Owner, seedIssue, sleep, snap, stageNow, writeSettings, type Seed } from './boards-kit.ts'
+import { ask, build, createBoardByPlus, follow, freeRamGB, launch, OPEN_CUT, Owner, seedIssue, sleep, snap, stageNow, writeSettings, type Seed } from './boards-kit.ts'
 
 declare const window: any
 declare const document: any
@@ -32,7 +32,7 @@ async function look(page: Page, board: string): Promise<Look> {
   return page.evaluate(b => {
     const pane = [...document.querySelectorAll('.bd-pane')].find((p: any) => p.clientWidth > 0)
     const columns: Record<string, { total: string; titles: string[] }> = {}
-    for (const c of pane.querySelectorAll('.bd-kc')) columns[c.dataset.stage] = { total: c.querySelector('.bd-kn').textContent, titles: [...c.querySelectorAll('.bd-card .bd-t')].map((t: any) => t.textContent as string).sort() }
+    for (const c of pane.querySelectorAll('.bd-kc')) columns[c.dataset.stage] = { total: c.querySelector('.bd-kn').textContent, titles: [...c.querySelectorAll('.bd-card .bd-t')].map((t: any) => (t.textContent as string).slice(t.querySelector('.bd-no').textContent.length + 1)).sort() }
     const tab = document.querySelector(`.tether-tab[data-slot="board:${b}"]`)
     return {
       name: pane.querySelector('.bd-name').textContent, tab: tab?.textContent ?? '', line: pane.querySelector('.bd-pv').innerText.replace(/\s+/g, ' ').trim(),
@@ -92,9 +92,13 @@ test('boards live: create by the +, change the filter, close, reopen by the link
     // ---- the issues are in their stages as the daemon reads them ----
     assert.deepEqual(await Promise.all(Object.values(seeds).map(x => stageNow(page, x.id))), ['planning', 'planning', 'planning', 'doing', 'presenting', 'closed'], 'the issues are in their stages')
 
-    // ---- 1. the `+` creates the board; it opens "em aberto" ----
-    const bid = await createBoardByPlus(page, BOARD_NAME)
+    // ---- 1. the `+` creates the board (born "desta mesa"); the old "em aberto" cut is put back ----
+    const bid = await createBoardByPlus(page, BOARD_NAME, { asBorn: true })
     console.log(`board ${bid} created through the +`)
+    // Born where the `+` was opened: in a desk it is "desta mesa" alone, never "em aberto" with it. Then the old cut, and on as it was.
+    const born = (await ask<any>(page, 'boards', 'read', { id: bid })).board
+    assert.deepEqual(born.filter, { desk: ['here'] }, `the board is born "desta mesa" (${JSON.stringify(born.filter)})`)
+    await ask(page, 'boards', 'set', { id: bid, filter: { mom: [...OPEN_CUT] } })
     assert.ok(existsSync(join(home, 'boards')) && readdirSync(join(home, 'boards')).length > 0, 'the record is on disk, in the daemon\'s home')
     await page.waitForFunction(b => { const s = window.__tether.ext.boards.board(b); return s?.visible && !s.stale && Object.keys(s.stages).length > 0 }, bid)
     const first = await look(page, bid)

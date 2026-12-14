@@ -11,7 +11,9 @@ export class LongAnswers {
   private readonly opened = new Set<string>()
   private observer: ResizeObserver | undefined
 
-  constructor(linkify: (text: string) => Node) { this.linkify = linkify }
+  private readonly words: { more: string; less: string }
+
+  constructor(linkify: (text: string) => Node, words = { more: 'ver tudo', less: 'ver menos' }) { this.linkify = linkify; this.words = words }
 
   /** The block of the item's answer and its button, in the place of the ones it had. */
   make(id: string, answer: string, className: string, tab: number): HTMLElement[] {
@@ -59,7 +61,7 @@ export class LongAnswers {
   private draw(id: string, { text, more }: Part): void {
     const open = this.opened.has(id)
     text.classList.toggle('all', open)
-    more.textContent = open ? 'ver menos' : 'ver tudo'
+    more.textContent = open ? this.words.less : this.words.more
     more.setAttribute('aria-expanded', String(open))
   }
 

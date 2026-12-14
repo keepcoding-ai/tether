@@ -1,6 +1,7 @@
 // The tab's pure rules: which issue a pane holds, what is saved in its params, and the words of the states in which the tab has no
 // issue to show (reading, gone, broken file, tetherd away). No DOM, no clock, no requests; the shell draws what these say.
 import { ISSUE_PREFIX } from '../manifest.ts'
+import { issueTitled } from '../words.ts'
 import type { DocState } from './client.ts'
 
 /** What a tab saves of itself: the issue, the folded sections and the plan's open milestones. Nothing else: the issue is read again. */
@@ -17,8 +18,11 @@ export function issueIdOf(params: unknown, paneId: string): string | undefined {
 
 export const issueParams = (issue: string): Record<string, unknown> => ({ issueId: issue })
 
-/** The tab's title while the issue has not been read (or has no title). */
-export const paneTitle = (title: string | undefined): string => title?.trim() || 'Issue'
+/** The tab's title: "#16 Título" (the number first, so a cut takes the end of the title); "Issue" while it has not been read. */
+export const paneTitle = (title: string | undefined, number?: number): string => {
+  const t = title?.trim() || 'Issue'
+  return number === undefined ? t : issueTitled({ number, title: t })
+}
 
 /** The folds a pane restored from its params; anything that is not a map of booleans is dropped. */
 export function foldsOf(raw: unknown): SavedFolds {

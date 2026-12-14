@@ -141,7 +141,7 @@ describe('a filter: how many it took, one batch', () => {
     assert.deepEqual(all.issues.filter((s) => s.pause).map((s) => [s.number, s.pause!.batch]).sort(), [[1, r.batch], [2, r.batch]])
     assert.deepEqual(numbers(await listed(ctx, { batch: r.batch })), [1, 2])
     const text = (await verb('suspend').run(ctx, GUGA, { filter: { tag: 'outra' }, reason: 'x' })).text
-    assert.match(text, /^1 issue suspensas no lote b_[0-9a-f]{8}: issue#3\./)
+    assert.match(text, /^1 issue suspensas no lote b_[0-9a-f]{8}: #3\./)
     assert.match(text, /issues_resume/)
   })
 
@@ -217,8 +217,8 @@ describe('who gives a reason, and who is told', () => {
     await notifier.settled()
     const told = delivery.waiting('a1')
     assert.equal(told.length, 1, 'coalesced: one notice')
-    assert.match(told[0]!, /issue#1 .*Guga suspendeu a issue: congelado pelo Guga/)
-    assert.match(told[0]!, /issue#2 /)
+    assert.match(told[0]!, /#1 .*Guga suspendeu a issue: congelado pelo Guga/)
+    assert.match(told[0]!, /#2 /)
     await ops.resumeIssues(ctx, GUGA, { filter: { tag: 't' } })
     await notifier.settled()
     assert.match(delivery.waiting('a1')[0]!, /retomou a issue \(estava suspensa\)/)
@@ -244,7 +244,7 @@ describe('what is in sight', () => {
     const text = (await verb('list').run(ctx, GUGA, {})).text
     assert.match(text, /2 issues/)
     assert.match(text, /1 hibernada\(s\) fora desta lista/)
-    assert.match(text, /issue#2 .*suspensa/)
+    assert.match(text, /#2 .*suspensa/)
   })
 
   test('a text search does not bring a hibernated issue either, and the pause filters name no closed issue', async () => {
@@ -288,7 +288,7 @@ describe('the read says the pause and the desk by its name', () => {
     let text = (await verb('read').run(ctx, GUGA, { issue: 1 })).text
     assert.match(text, /mesa: Obra/)
     assert.doesNotMatch(text, /d_obra/)
-    assert.match(text, /Pausa: suspensa por ana há 3 dias: sem acesso ao servidor; volta quando issue#2 fechar; ou antes\n/)
+    assert.match(text, /Pausa: suspensa por ana há 3 dias: sem acesso ao servidor; volta quando #2 fechar; ou antes\n/)
     assert.doesNotMatch(text, /pode voltar/)
     await ops.close(ctx, GUGA, { issue: 2 })
     text = (await verb('read').run(ctx, GUGA, { issue: 1, all: true })).text

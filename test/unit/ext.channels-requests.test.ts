@@ -207,6 +207,13 @@ describe('channels moderator requests (H4)', () => {
     const other = (await ask(app, 'create', { name: 'ocupado' })).channel.id
     await assert.rejects(ask(app, 'rename', { channel: other, name: 'obra-nova' }), rejectsWith('name-taken'))
     await assert.rejects(ask(app, 'rename', { channel: other, name: 'Nome Ruim!' }), rejectsWith('bad-name'))
+    await assert.rejects(ask(app, 'rename', { channel: other, name: '16' }), /só números no nome: #16 é a issue 16/)
+    await assert.rejects(ask(app, 'create', { name: '16' }), /só números no nome: #16 é a issue 16/)
+    // A channel that already has such a name (before the rule) opens, is spoken to and is listed as ever.
+    ch.store.get(other)!.name = '2026'
+    await ask(app, 'say', { channel: other, text: 'ainda aqui' })
+    assert.equal((await ask(app, 'rename', { channel: other, name: '2026' })).changed, false)
+    assert.ok((await ask(app, 'list')).channels.some((c: { name: string }) => c.name === '2026'))
     await assert.rejects(ask(app, 'rename', { channel: other }), rejectsWith('bad-request'))
     await assert.rejects(ask(app, 'rename', { channel: 'ghost', name: 'x' }), rejectsWith('unknown-channel'))
     await ask(app, 'close', { channel: other })

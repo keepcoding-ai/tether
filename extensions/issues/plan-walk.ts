@@ -2,7 +2,8 @@
 // rules and the renderer's screen both read it. It must not load zod: from the schema, types only.
 import type { PlanCounts, PlanItem, PlanState } from './schema.ts'
 
-export const PLAN_STATE_NAME: Record<PlanState, string> = { planned: 'a fazer', doing: 'fazendo', blocked: 'travado', done: 'feito', parked: 'parado' }
+// The words of the states are words.ts's; this name stays for the daemon's rules that read it.
+export { STATE_WORD as PLAN_STATE_NAME } from './words.ts'
 
 // ---- the walk --------------------------------------------------------------------------------
 

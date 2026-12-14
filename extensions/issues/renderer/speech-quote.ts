@@ -1,4 +1,4 @@
-// `issue#12` and an issue or item link in a channel's speech, drawn as a quote with the CURRENT state (the channels'
+// `#12`, `issue#12` and an issue or item link in a channel's speech, drawn as a quote with the CURRENT state (the channels'
 // `provideSpeechBits`, embed.ts). Cost follows what is seen:
 //  - a quote asks the daemon only once its slot is in view (`env.watch`): a speech scrolled away, or a channel view hidden, reads nothing;
 //  - the reading is kept per issue (`cache`), shared by every quote of it, and dropped on the issue's own event; the quotes in view
@@ -6,6 +6,8 @@
 //  - there is no polling: the only subscription is the daemon's events, taken with the first quote and given back with the last;
 //  - a link to a question alone in its line is the citation of that question: while it is open the person resolves it right there, and
 //    once resolved it says with what (the issue's event redraws it, whoever resolved it);
+//  - a `#12` is plain text until its issue is read, and stays so when there is none (it may be anything else with a number): no mark,
+//    no repaint; the same key as `issue#12`, so it shares the reading, the bound and the event of an issue born later;
 //  - a slot that left the page (`env.live` says no) is let go the next time something touches it.
 import type { SpeechBitProvider } from '../../channels/renderer/embed.ts'
 import { icon } from '../../../app/renderer/icons.ts'
@@ -283,6 +285,7 @@ export class SpeechQuotes implements SpeechBitProvider {
 
   /** Not found: the token as it was written, with a quiet mark (never an error box). A link still opens: the tab says what it knows. */
   private paintMissing(bit: Bit, fromLink: boolean): void {
+    if (bit.ref.bare) { this.paintPlain(bit); return }
     bit.slot.dataset.state = 'missing'
     const mark = this.env.make('span')
     mark.className = 'is-quote-miss'
@@ -293,6 +296,11 @@ export class SpeechQuotes implements SpeechBitProvider {
 
   /** Before the reading (or when it could not be made): the token as a plain link. */
   private paintPlain(bit: Bit): void {
+    if (bit.ref.bare) {
+      if (bit.slot.dataset.state !== 'plain') bit.slot.replaceChildren(bit.token)
+      bit.slot.dataset.state = 'plain'
+      return
+    }
     bit.slot.dataset.state = 'plain'
     const issue = typeof bit.ref.ref === 'string' ? bit.ref.ref : undefined
     bit.slot.replaceChildren(this.plain(bit, bit.ref.fromLink ? issue : undefined))

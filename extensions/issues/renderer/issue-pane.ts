@@ -22,14 +22,17 @@ import { gathered, headingOf } from './menu-groups.ts'
 import { signVars } from './marks.ts'
 import type { ActivityLine, DocChange, DocRef, DocState, IssuesClient } from './client.ts'
 import { effectiveView, FLIP_WORD, flipChannel, flipRow, flipTips, headTabRows, otherView, viewOf, wishAfter, type PaneView } from './flip-rules.ts'
+import { issueNo, issueSpoken } from '../words.ts'
 import { foldsOf, issueParams, noticeOf, paneTitle, type Notice } from './pane-rules.ts'
 import type { PlanFolds } from './plan-rows.ts'
 import type { PlanViewOptions } from './plan-view.ts'
 import { Sections, type PlanLike, type SectionFolds } from './sections.ts'
-import { issueUrl } from '../rules.ts'
+import { issueUrl, USER } from '../rules.ts'
 import { deskWord, firstWaiting, headerOf, layoutOf, nameOf, pauseView, propsOf, waitingPause, whenText, type HeaderPart, type StripView } from './view-rules.ts'
-import { PropBar } from './prop-bar.ts'
+import { personMark, PropBar } from './prop-bar.ts'
 import { createPropMemory, propKey, type PropMemory } from './prop-memory.ts'
+import { VisionSection } from './vision-section.ts'
+import { visionOf } from './vision-view-rules.ts'
 import { WorkflowActs } from './workflow-acts.ts'
 import { WorkflowSection } from './workflow-section.ts'
 import { headCount, propText as workflowProp } from './wf-rules.ts'
@@ -112,6 +115,9 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
   if (text !== undefined) e.textContent = text
   return e
 }
+
+/** The description as its panel reads and writes it, without the vision: that one has its own section, and the daemon keeps it when the new text comes without one. */
+const descriptionOf = (doc: IssueDocument): string => visionOf(doc.description).body
 
 const ACTIVITY_PAGE = 30
 /** The pin of the submenu "Discutir com outro canal ou agente" (a submenu is pinned by its label). */
@@ -219,6 +225,8 @@ export class IssuePane {
   private readonly notice = make('div', 'is-notice')
   private readonly miss = make('p', 'is-miss')
   private readonly head = make('header', 'is-head')
+  /** The issue's number, drawn apart from the title; the title's accessible name says it. */
+  private readonly no = make('span', 'is-no')
   private readonly title = make('h1', 'is-t')
   private readonly sign = make('button', 'is-dsc')
   /** The properties bar (made in `init`, where the saved open state is read) and the row under the title: the line, then the flip and the ⋯. */
@@ -276,7 +284,8 @@ export class IssuePane {
     this.flip.setAttribute('aria-label', 'Alternar entre issue e canal')
     this.flip.hidden = true
     this.signs.append(this.sign, this.links)
-    titleRow.append(this.title, this.signs)
+    this.no.setAttribute('aria-hidden', 'true')
+    titleRow.append(this.no, this.title, this.signs)
     this.titleRow = titleRow
     this.right.append(this.flip)
     this.nl.append(this.line, this.right)
@@ -362,6 +371,10 @@ export class IssuePane {
       strips: this.strips,
       onMenu: (id, at) => { acts.itemMenu(id, at) },
       onRow: (row) => { this.blocks?.decorate(row) },
+      vision: new VisionSection({
+        linkify: (t) => this.host.linkify(t), strips: this.strips,
+        who: (id, name) => (id === USER ? { key: '', build: () => personMark(name) } : { key: this.host.chipKey?.(id, name) ?? name, build: () => this.chip(id, name) }),
+      }),
       mountPlan: (root) => this.host.mountPlan({
         root, scroller: this.element, linkify: (t) => this.host.linkify(t),
         strips: this.strips, onMenu: (id, at) => { acts.itemMenu(id, at) },
@@ -463,7 +476,7 @@ export class IssuePane {
       ...(this.sign.hidden || this.view === 'channel' ? [] : [{ id: 'issues.description', icon: 'text-align-left', label: this.descWord(), run: () => { this.toggleDescription() } }]),
       ...(this.flipRoom ? [{ ...flipRow(this.view), run: () => { this.flipTo(go) } }] : []),
     ]
-    return [...this.menuHeading(), ...(this.acts?.issueRows({ identity: move, set }) ?? [])]
+    return [...this.menuHeading(), ...(this.acts?.issueRows({ identity: move, set, ...(o.tab === false ? { noTab: true } : {}) }) ?? [])]
   }
 
   /** The line over the issue's menus (who runs it, for whom): the tab's right click, the header's ⋯ and right click, as the channel's own. Not a bar row: no pin. */
@@ -514,7 +527,7 @@ export class IssuePane {
     if (this.disposed) return
     const doc = this.ref?.state().doc
     // The title costs nothing and the tab shows it even when the content is not in sight.
-    if (doc && (c.summary || c.first)) this.api?.setTitle?.(paneTitle(doc.summary.title))
+    if (doc && (c.summary || c.first)) this.api?.setTitle?.(paneTitle(doc.summary.title, doc.summary.number))
     if (c.first || this.drawn === undefined) this.pending.all = true
     for (const id of c.ids) this.pending.ids.add(id)
     if (doc) this.blocks?.changed(c.ids, doc)
@@ -579,7 +592,7 @@ export class IssuePane {
     if (this.headDirty) { this.headDirty = false; this.paintHead(doc); this.drawnSummary = doc.summary }
     if (doc !== this.drawn) {
       if (doc.summary !== this.drawnSummary) this.paintHead(doc)
-      if (this.descWanted && doc.description.trim() !== '') this.openDescription()
+      if (this.descWanted && descriptionOf(doc).trim() !== '') this.openDescription()
       this.paintDescription(doc)
       if (this.walk?.plan !== doc.plan) this.walk = { plan: doc.plan, view: derivePlan(doc.plan) }
       const layout = layoutOf(doc, this.walk.view)
@@ -633,7 +646,10 @@ export class IssuePane {
     const head = headerOf(doc, now)
     const s = doc.summary
     this.title.textContent = head.title
-    this.title.title = head.title
+    this.no.textContent = issueNo(s.number)
+    const spoken = issueSpoken(s)
+    this.title.title = spoken
+    this.title.setAttribute('aria-label', spoken)
     this.sign.hidden = !head.hasDescription
     if (!head.hasDescription && this.descOpen) { this.descOpen = false; this.desc.hidden = true; this.paintSign() }
     const flow = workflowProp(doc) === undefined ? undefined : headCount(doc)
@@ -984,7 +1000,7 @@ export class IssuePane {
     this.desc.append(box)
     reader.element.hidden = true
     this.descEdit = new Edit({
-      key: editorKey(this.issueId, DESCRIPTION_KEY), slot: h.editors.slot, factory: h.editors.factory, container: box, host: this.desc, text: doc.description,
+      key: editorKey(this.issueId, DESCRIPTION_KEY), slot: h.editors.slot, factory: h.editors.factory, container: box, host: this.desc, text: descriptionOf(doc),
       save: async (text) => { await h.client.setDescription(this.issueId, text) },
       say: (text) => { this.paintHeadNote(text) },
       paste: (files) => this.attach?.attachImages(files) ?? Promise.resolve([]),
@@ -1010,7 +1026,7 @@ export class IssuePane {
   /** The description was just written from the empty screen: its panel opens as soon as the document has it (the answer may come before the event). */
   private wantDescription(): void {
     this.descWanted = true
-    if (this.drawn && this.drawn.description.trim() !== '') { this.openDescription(); this.paintDescription(this.drawn) }
+    if (this.drawn && descriptionOf(this.drawn).trim() !== '') { this.openDescription(); this.paintDescription(this.drawn) }
   }
 
   private openDescription(): void {
@@ -1168,7 +1184,8 @@ export class IssuePane {
       void this.loadReader()
       return
     }
-    if (this.descShown !== doc.description) { this.descShown = doc.description; this.reader.set(doc.description) }
+    const text = descriptionOf(doc)
+    if (this.descShown !== text) { this.descShown = text; this.reader.set(text) }
   }
 
   // ---- the line under the title ---------------------------------------------------------------

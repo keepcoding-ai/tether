@@ -3,9 +3,10 @@
 // the three waves, the boxes to mark), the list of a quick question, the identity's state and the create flow's words. No DOM, no
 // daemon. Nothing here reads a reply's text but to show its first line as written: a reply is never grouped nor interpreted.
 import type { RoundCounts, RoundMember, RoundState } from '../broadcast.ts'
-import { isRoomName, type BroadcastTarget, type Line, type TargetState } from '../rules.ts'
+import { type BroadcastTarget, type Line, type TargetState } from '../rules.ts'
 import type { PickItem, PickPageQuery, PickTag } from '../../../app/renderer/ext-api.ts'
 import { compareNamed } from './names.ts'
+import { roomNameProblem } from './texts.ts'
 
 /** An agent as the broadcast's screen reads it: one walk over the tree per gesture (never per row). */
 export interface BroadcastAgent {
@@ -103,7 +104,7 @@ export function broadcastCreateRow(query: string): PickItem<string> | undefined 
   if (name === '') return undefined
   return {
     value: name, label: `Criar !${name}`, icon: 'plus',
-    detail: isRoomName(name) ? 'um dono fala; cada mensagem escolhe quem atinge' : 'Só letras minúsculas, números e hífen (1 a 40)',
+    detail: roomNameProblem(name) ?? 'um dono fala; cada mensagem escolhe quem atinge',
   }
 }
 

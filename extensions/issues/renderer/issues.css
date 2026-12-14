@@ -25,6 +25,9 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-title { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .is-head.light .is-title { align-items: center; }
 .is-t { flex: 1 1 8em; min-width: 0; margin: 0; font-size: 16px; font-weight: 650; line-height: 1.35; overflow-wrap: break-word; text-wrap: balance; }
+/* The issue's number before the title, on the title's first line: quiet, and whole at any width. */
+.is-no { flex: none; margin-right: -2px; font-size: 16px; font-weight: 400; line-height: 1.35; color: var(--fg-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.is-no:empty { display: none; }
 .is-head.light .is-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .is-signs, .is-signs-p { display: inline-flex; align-items: center; flex: none; }
 .is-pane .is-dsc, .is-pane .is-signs-p .ab-act { display: grid; place-items: center; width: 22px; min-width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--is-dim-sign); cursor: pointer; flex: none; }
@@ -220,11 +223,61 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-secs.light .is-dt { display: block; margin-left: 0; }
 .is-secs.light .is-dt ~ .is-p { margin-left: 0; }
 
+/* The vision (vision-section.ts), over every column and the same in both forms: the phrase is the largest text of the body; a topic has the
+   number of its id, dashed while no deliverable serves it (never the attention colour: it waits for nobody). */
+.is-secs > .is-sec.vision { grid-column: 1 / -1; border-bottom: 1px solid var(--border); }
+.is-secs.light > .is-sec.vision { margin: -6px -8px 6px -10px; }
+.is-secs > .is-sec.vision > .is-sb { grid-template-columns: minmax(0, 1fr); gap: 5px 0; padding: 0 12px 11px 14px; }
+.is-vwho { display: inline-flex; align-items: center; gap: 6px; flex: none; padding-right: 6px; font-size: 12px; color: var(--fg-dim); }
+.is-vwho .aid-view { gap: 6px; color: var(--fg); font-weight: 500; white-space: nowrap; }
+.is-vf { margin: 0; padding: 1px 0 2px; max-width: 60ch; font-size: 15px; font-weight: 500; line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; }
+.is-sb.solo > .is-vf { max-width: none; }
+.is-pane .is-v1 { display: block; width: 100%; margin: -3px 0 0; padding: 0 14px 9px 28px; border: 0; background: none; line-height: 1.4; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.is-pane .is-v1:hover { color: var(--accent); }
+.is-vts { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.is-secs > .is-sec.vision .is-it { display: flex; align-items: flex-start; gap: 8px; padding: 3px calc(var(--is-sw, 58px) + 6px) 3px 0; }
+.is-vn { flex: none; display: inline-grid; place-items: center; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 3px; border: 1px solid color-mix(in srgb, var(--fg-dim) 60%, transparent); border-radius: 9px; color: var(--fg); font-size: 11px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.is-vn.no { border-style: dashed; color: var(--fg-dim); font-weight: 400; }
+.is-vn.sm { min-width: 15px; height: 15px; font-size: 10px; }
+.is-vx { flex: 1 1 auto; min-width: 0; white-space: pre-line; }
+.is-pane .is-vs { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 20px; margin: -1px 0; padding: 0 5px; border: 0; border-radius: 4px; background: none; color: var(--fg-dim); font-size: 11.5px; white-space: nowrap; cursor: pointer; }
+.is-vs svg.ph { width: 9px; height: 9px; }
+.is-pane .is-vs:is(:hover, [aria-expanded="true"]) { color: var(--fg); }
+.is-pane .is-vs:hover { background: var(--bg-hover); }
+.is-vd { display: grid; margin: 1px 0 6px 8px; padding: 1px 0 1px 13px; border-left: 1px solid var(--border); }
+.is-pane .is-vd-d { display: flex; align-items: flex-start; gap: 7px; min-height: 24px; min-width: 0; padding: 3px 6px 3px 4px; border: 0; border-radius: 5px; background: none; font-size: 12.5px; line-height: 1.4; text-align: left; cursor: pointer; }
+.is-pane .is-vd-d:hover { background: var(--bg-hover); }
+.is-vd-d > svg.ph { width: 14px; height: 14px; margin-top: 2px; color: var(--fg-dim); }
+.is-vd-t { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.is-vd-w { flex: none; padding-left: 8px; font-size: 11.5px; line-height: 18px; color: var(--fg-dim); }
+.is-vd-d[data-st="doing"] > :is(svg.ph, .is-vd-w) { color: color-mix(in srgb, var(--ok) 82%, var(--fg)); }
+.is-vd-0 { margin: 0; padding: 3px 4px; font-size: 12.5px; line-height: 1.45; color: var(--fg-dim); }
+.is-vr { min-width: 0; }
+.is-vrt.is-cl { display: block; max-width: 70ch; font-size: 12.5px; font-weight: 400; line-height: 1.5; color: var(--fg-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
+.is-vrt.is-cl:not(.all) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.is-pane :is(.is-vs, .is-vd-d, .is-v1, .is-svb):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+/* Which topics a deliverable serves, under its name: the number at a glance, the words for who does not remember; then the rest of its reason. */
+.is-sv { display: flex; flex-wrap: wrap; gap: 1px 12px; min-width: 0; margin-top: 1px; }
+.is-pane .is-svb, .is-svo { display: inline-flex; align-items: flex-start; gap: 5px; min-width: 0; min-height: 20px; padding: 2px 4px 2px 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); font-size: 12px; font-weight: 400; line-height: 16px; text-align: left; }
+.is-pane .is-svb { cursor: pointer; }
+.is-pane .is-svb:hover { color: var(--fg); }
+.is-svb:hover > .is-sv-t { text-decoration: underline; }
+.is-sv-t { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.is-sv-w { display: block; max-width: 70ch; font-size: 12px; line-height: 1.45; color: var(--fg-dim); white-space: pre-line; overflow-wrap: anywhere; }
+
 /* Wide: what is only the person's goes to a column of its own, with the divider between them. */
 @container pane (min-width: 860px) {
   .is-secs.two { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); min-height: 100%; padding: 0; }
   .is-secs.two > .is-sec:nth-last-child(2) { border-bottom: 0; }
   .is-secs.two > .is-sec.yours { grid-column: 2; grid-row: 1 / span 4; border-bottom: 0; border-left: 1px solid var(--border); padding: 2px 0 22px; }
+  /* The vision takes the first row, which keeps its own height when the columns stretch. */
+  .is-secs.two.has-vision { grid-template-rows: max-content; }
+  .is-secs.two.has-vision > .is-sec.yours { grid-row: 2 / span 4; }
+  .is-secs.two.has-vision > .is-sec.vision { border-bottom: 1px solid var(--border); }
+  .is-secs > .is-sec.vision > .is-sb:not(.solo) { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 26px; padding-bottom: 14px; }
+  .is-sb:not(.solo) > .is-vts { grid-column: 2; grid-row: 1 / span 2; }
+  .is-sb:not(.solo) > :is(.is-vf, .is-vr) { grid-column: 1; }
+  .is-vf { max-width: 46ch; font-size: 18px; }
 }
 /* Narrow (and in the pad): the title in one line, the count alone, the doer's mark without the name, the flip without its words. */
 @container pane (max-width: 470px) {
@@ -233,6 +286,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
   .is-short { display: inline; }
   .is-tight .aid-name { display: none; }
   .is-sum, .is-as { display: none; }
+  .is-sec.vision .is-sum { display: inline-flex; }
+  .is-sv { flex-direction: column; flex-wrap: nowrap; }
   .is-w { position: static; display: block; max-width: none; }
   .is-secs.light .is-w { display: inline; margin-left: 6px; }
 }

@@ -19,9 +19,12 @@ import { icon } from '../../../app/renderer/icons.ts'
 import { VirtualRows, type ResourcePadStats } from '../../../app/renderer/resource-pad.ts'
 import type { RowLayout } from '../../../app/renderer/resource-pad-rules.ts'
 import type { PauseKind, Summary } from '../schema.ts'
+import { issueTitled } from '../words.ts'
 import { newerSummary } from './doc-rules.ts'
+import { paneTitle } from './pane-rules.ts'
 import type { IssueListPage, IssuesClient, ListArgs, PauseAsk } from './client.ts'
 import type { ActMenuRow } from './acts.ts'
+import { dragHold, dragIssue } from './drag-hold.ts'
 import { WorkflowSide } from './pad-wf.ts'
 import { closedChip } from './pad-wf-rules.ts'
 import { WorkflowUses } from './workflow-uses.ts'
@@ -32,8 +35,8 @@ import {
   type BatchAct, type UndoStep,
 } from './pad-batch-rules.ts'
 import {
-  askWords, BYS, chipName, contextOf, closedAt, cutOldest, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, ORDERS, outcomeOf, parseTerms,
-  passes, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, type By, type Filter, type Names, type Order, type Suggestion, type Term,
+  askWords, BYS, chipName, contextOf, closedAt, cutOldest, daemonWords, FILTER_WORD, fold, groupsOf, hit, isFiltering, isOpen, momentOf, monthOpen, monthsOf, namedNext, numberAsked, numberFirst, ORDERS, outcomeOf, parseTerms,
+  passes, placeNamed, rowAt, SHUT, sortGroup, stripShows, stripWords, suggest, TOP, topsOf, touchedAt, waitAt, type By, type Filter, type Names, type Order, type Suggestion, type Term,
 } from './pad-rules.ts'
 
 /** The agent's mark and name as a list draws it (`bare`: the mark alone, for a group's header). */
@@ -51,10 +54,14 @@ export interface PadDeps {
   desks: { list(): readonly { id: string; name: string }[]; nameOf(id: string): string | undefined; onDidChange(listener: () => void): IDisposable }
   /** The agents: a change of one's name or mark (the slot), and how to draw the mark. */
   agents: { onDidChange(listener: (slot: string) => void): IDisposable; chip: OwnerChip }
+  /** Which issues have their tab open, and when that changes for some (the ids). */
+  openTabs: { isOpen(id: string): boolean; onDidChange(listener: (issues: readonly string[]) => void): () => void }
   /** Told at the first connection and on every reconnection to tetherd. */
   onConnected?(listener: () => void): IDisposable
   /** The issue as a tab. */
   openTab(id: string): void
+  /** From a `dragstart`: the drag of the issue's tab (`ui.panes.beginDragOf`); false when it cannot start. */
+  beginDrag(id: string, ev: DragEvent): boolean
   /** The issue's own menu under `opener` (the same rows as the tab's ⋯). */
   menu(id: string, x: number, y: number, opener: HTMLElement, extra: readonly ActMenuRow[]): void
   /** The creation gesture ("Nova issue"): the title (asked unless given), the workflow pick, the request. Answers the issue made, or undefined when the person left. */
@@ -143,7 +150,8 @@ class ListView {
     }
     this.rows = new VirtualRows(this.scroller, {
       count: () => this.items.length, keyAt: (i) => this.items[i]!.key, kindAt: (i) => this.items[i]!.kind,
-      create: (kind) => createRow(kind), bind: (row, i) => { bindRow(row, this.items[i]!, env) },
+      // Only an issue's row is dragged (a header, "mais N" and the answer box are not).
+      create: (kind) => { const r = createRow(kind); if (kind === 'issue') r.draggable = true; return r }, bind: (row, i) => { bindRow(row, this.items[i]!, env) },
     }, layout, 6, stats)
   }
 
@@ -238,6 +246,11 @@ export class IssuesPad implements PadView {
   private foundTotal = 0
   private foundSeq = 0
   private foundTimer: ReturnType<typeof setTimeout> | undefined
+  /** The number a `#16` search names, and that issue whatever its moment (hibernated and closed too), followed by the events while the search lasts. */
+  private number: number | undefined
+  private named: Summary | undefined
+  /** How many at sight are out of the totals (the named one, when hibernated). */
+  private uncounted = 0
   /** How many open issues the daemon counted that the first read left out (the list holds the CAP touched last). */
   private beyond = 0
   /** While the list is cut and the person searches, the daemon's answer (open issues only; paged, at most CAP), asked once the typing pauses. */
@@ -296,7 +309,7 @@ export class IssuesPad implements PadView {
   private readonly cclear = btn('ip-qx', 'clearc', undefined, 'Limpar a busca (Esc)')
   private readonly ckbd = el('kbd', '', '/')
   private readonly cst = el('div', 'ip-cst')
-  private readonly cmore = btn('ip-cmore', 'cmore', 'Mais fechadas')
+  private readonly cmore = btn('ip-cmore', 'cmore', 'Mais encerradas')
   private readonly cnil = el('div', 'ip-nil')
   private readonly detailBox = el('div', 'ip-detail')
   private readonly wfBox = el('div', 'ip-wf')
@@ -344,12 +357,13 @@ export class IssuesPad implements PadView {
     this.side = saved.side
     this.menuWf = saved.side === 'workflows'
     this.env = {
-      summary: (id) => this.open.get(id) ?? this.hits.get(id) ?? this.found.get(id) ?? this.closed.get(id),
+      summary: (id) => this.open.get(id) ?? this.hits.get(id) ?? (this.named?.id === id ? this.named : undefined) ?? this.found.get(id) ?? this.closed.get(id),
       now: () => deps.now(),
       terms: () => this.terms,
-      loose: () => this.by !== 'moment',
+      loose: () => this.by !== 'moment' || this.number !== undefined,
       chip: (slot, name, bare) => deps.agents.chip(slot, name, bare),
       picked: (id) => this.sel.has(id),
+      tabOpen: (id) => deps.openTabs.isOpen(id),
       groupPicked: (gkey) => this.sel.size > 0 && groupAllChosen((this.mode === 'closed' ? this.clist : this.list).groupIds.get(gkey) ?? [], this.sel),
       box: (id) => this.boxView(id),
       linkify: (t) => deps.linkify(t),
@@ -366,6 +380,7 @@ export class IssuesPad implements PadView {
       deps.client.onWorkflowsChanged(() => { this.wf.workflowsChanged() }),
       deps.desks.onDidChange(() => { this.listDirty = true; this.chromeDirty = true; this.schedule() }),
       deps.agents.onDidChange((slot) => { this.agentChanged(slot) }),
+      { dispose: deps.openTabs.onDidChange((ids) => { this.tabsChanged(ids) }) },
     )
     if (deps.onConnected) this.subs.push(deps.onConnected(() => { if (this.loaded || this.loading) { this.loaded = false; if (this.visible) void this.load() } }))
     this.paintMode()
@@ -390,7 +405,7 @@ export class IssuesPad implements PadView {
     this.input.autocomplete = 'off'
     this.input.spellcheck = false
     this.input.placeholder = 'Buscar em todas'
-    this.input.setAttribute('aria-label', 'Buscar nas abertas e nas fechadas')
+    this.input.setAttribute('aria-label', 'Buscar nas abertas e nas encerradas')
     this.clear.append(icon('x'))
     this.clear.hidden = true
     this.search.append(icon('magnifying-glass'), this.input, this.kbd, this.clear)
@@ -402,7 +417,7 @@ export class IssuesPad implements PadView {
     this.strip.hidden = true
     this.strip.append(this.stripText, icon('caret-right'))
     this.nil.hidden = true
-    this.foot.append(icon('check'), el('span', '', 'Fechadas'), this.footCount, el('span', 'ip-sp'), icon('caret-right'))
+    this.foot.append(icon('check'), el('span', '', 'Encerradas'), this.footCount, el('span', 'ip-sp'), icon('caret-right'))
     this.foot.hidden = true
     this.cutLine.hidden = true
     this.cutLine.setAttribute('role', 'note')
@@ -425,8 +440,8 @@ export class IssuesPad implements PadView {
     this.cinput.setAttribute('role', 'searchbox')
     this.cinput.autocomplete = 'off'
     this.cinput.spellcheck = false
-    this.cinput.placeholder = 'Buscar nas fechadas'
-    this.cinput.setAttribute('aria-label', 'Buscar nas fechadas')
+    this.cinput.placeholder = 'Buscar nas encerradas'
+    this.cinput.setAttribute('aria-label', 'Buscar nas encerradas')
     this.cclear.append(icon('x'))
     this.cclear.hidden = true
     const csrch = el('label', 'ip-srch')
@@ -444,6 +459,7 @@ export class IssuesPad implements PadView {
     root.addEventListener('click', this.onClick)
     root.addEventListener('keydown', this.onKey)
     root.addEventListener('contextmenu', this.onContext)
+    root.addEventListener('dragstart', this.onDragStart)
     root.addEventListener('input', this.onBoxInput)
     this.input.addEventListener('input', this.onInput)
     this.cinput.addEventListener('input', this.onClosedInput)
@@ -496,6 +512,8 @@ export class IssuesPad implements PadView {
       this.hits.clear()
       this.hitsReady = false
       this.askHits()
+      // A new connection: what happened to the named issue meanwhile was not heard.
+      if (this.named) this.askFound()
       this.closedTotal = counts?.closed ?? 0
       this.retally()
       this.loaded = true
@@ -535,14 +553,20 @@ export class IssuesPad implements PadView {
     const was = this.open.get(id)?.wfFrom?.join('\u0001') ?? ''
     const now = s && s.stage !== 'closed' ? s.wfFrom?.join('\u0001') ?? '' : ''
     if (was !== now) this.wf.mark()
-    const heldClosed = this.closed.has(id) || this.found.has(id)
+    const named = this.named?.id === id ? this.named : undefined
+    const heldClosed = this.closed.has(id) || this.found.has(id) || named?.stage === 'closed'
+    this.touchNamed(id, s)
     this.touchClosed(id, s)
     this.touchHits(id, s)
     if (this.loading) { this.pending.set(id, s); return }
     if (!this.loaded) return
     const prev = this.open.get(id)
     if (!s || s.stage === 'closed' || hibernated(s)) {
-      if (!prev) return
+      if (!prev) {
+        // A hibernated one the search shows was closed: the footer's count follows.
+        if (s?.stage === 'closed' && named && named.stage !== 'closed') { this.closedTotal++; this.chromeDirty = true; this.schedule() }
+        return
+      }
       this.count(prev, -1)
       this.open.delete(id)
       this.sigs.delete(id)
@@ -565,6 +589,16 @@ export class IssuesPad implements PadView {
     this.schedule()
   }
 
+  /** A tab of these issues opened or closed: only their rows (in both lists, in every group they stand in) are drawn again. */
+  private tabsChanged(ids: readonly string[]): void {
+    if (this.disposed) return
+    for (const id of ids) {
+      for (const k of this.list.keysOf.get(id) ?? []) this.dirtyKeys.add(k)
+      for (const k of this.clist.keysOf.get(id) ?? []) this.dirtyKeys.add(k)
+    }
+    this.schedule()
+  }
+
   /** An issue of the closed view or the search changed: its row follows; one reopened leaves. */
   private touchClosed(id: string, s: Summary | undefined): void {
     if (this.closed.has(id)) {
@@ -582,6 +616,15 @@ export class IssuesPad implements PadView {
       else { this.found.delete(id); this.foundTotal = Math.max(0, this.foundTotal - 1); this.listDirty = true }
       this.schedule()
     }
+  }
+
+  /** The issue a `#16` search names changed: it stays in sight in its new moment; one that is gone leaves. */
+  private touchNamed(id: string, s: Summary | undefined): void {
+    const next = s ? namedNext(this.named, this.number, s) : this.named?.id === id ? undefined : this.named
+    if (next === this.named) return
+    this.named = next
+    this.listDirty = true
+    this.schedule()
   }
 
   /** An issue of the daemon's answer to a search changed: its row follows, one that closed leaves, one that now fits joins. */
@@ -634,12 +677,14 @@ export class IssuesPad implements PadView {
     // An issue the person is answering, or just answered, keeps its place in "Esperam você" until the list is left.
     // A cut list that is searched shows the daemon's answer (all the open ones), not only the ones it holds.
     const hitsMode = this.hitsMode
-    const open = [...(hitsMode ? this.hits : this.open).values()].filter((s) => !filt || passes(s, this.terms, this.filters, this.names))
+    const listed = [...(hitsMode ? this.hits : this.open).values()].filter((s) => !filt || passes(s, this.terms, this.filters, this.names))
+    const placed = placeNamed(this.named, listed, this.terms, this.filters, this.names)
+    const open = placed.open
       .map((s) => (s.withYou === 0 && this.pinned(s.id) ? { ...s, withYou: 1 } : s))
     const items: PadItem[] = []
-    for (const g of groupsOf(this.by, open, now, this.names)) {
-      if (g.items.length === 0) continue
-      sortGroup(this.by, g.key, g.items, this.order)
+    const groups = groupsOf(this.by, open, now, this.names).filter((g) => g.items.length > 0)
+    for (const g of groups) sortGroup(this.by, g.key, g.items, this.order)
+    for (const g of numberFirst(groups, this.terms)) {
       const gkey = `${this.by}.${g.key}`
       const isOpened = isOpen(this.foldsNow, gkey, this.by === 'moment' && SHUT.has(g.key), filt)
       const you = this.by === 'moment' && g.key === 'you'
@@ -663,18 +708,20 @@ export class IssuesPad implements PadView {
       if (cut.cut) items.push({ kind: 'more', key: mkey, gkey: mkey, open: opened, extra: cut.extra, keep: TOP } satisfies MoreItem)
     }
     // The closed ones a search reached: a group of their own at the end.
-    if (filt && this.found.size > 0) {
+    const found = placed.closed ? [placed.closed] : [...this.found.values()]
+    if (filt && found.length > 0) {
       const gkey = 'x.closed'
-      const list = [...this.found.values()].sort((a, b) => touchedAt(b) - touchedAt(a))
+      const list = found.sort((a, b) => touchedAt(b) - touchedAt(a))
       const isOpened = isOpen(this.qfolds, gkey, false, true)
-      items.push({ kind: 'group', key: gkey, gkey, title: 'Fechadas', count: this.foundTotal, open: isOpened, you: false, asks: 0, blocked: 0, note: '', owner: undefined })
+      items.push({ kind: 'group', key: gkey, gkey, title: 'Encerradas', count: placed.closed ? 1 : this.foundTotal, open: isOpened, you: false, asks: 0, blocked: 0, note: '', owner: undefined })
       if (isOpened) for (const s of list) items.push({ kind: 'issue', key: `${gkey}|${s.id}`, id: s.id, you: false, closed: true })
     }
     this.list.set(items)
     // Where every open issue stands now, to tell later whether an event moves it (a scan once per rebuild, never per event).
     this.sigs.clear()
     for (const s of this.open.values()) this.sigs.set(s.id, this.sigOf(s))
-    this.shownCount = open.length + (hitsMode ? Math.max(0, this.hitsTotal - this.hits.size) : 0)
+    this.shownCount = open.length + (hitsMode ? Math.max(0, this.hitsTotal - this.hits.size) : 0) + (placed.closed ? 1 : 0)
+    this.uncounted = placed.uncounted
   }
   private shownCount = 0
 
@@ -707,14 +754,38 @@ export class IssuesPad implements PadView {
 
   // ---- the frame ----------------------------------------------------------------------------
 
+  // While a drag of a row is on the lists are not drawn (see drag-hold.ts): what is due stays marked, and the end draws once.
+  private readonly drag = dragHold(document, () => {
+    for (const r of this.element.querySelectorAll('.ip-row.dragging')) r.classList.remove('dragging')
+    this.schedule()
+  })
+
+  /** From the pad's root: a drag of an issue's row carries that one issue, even with a batch chosen. */
+  private readonly onDragStart = (e: DragEvent): void => {
+    const t = e.target
+    const el = t instanceof HTMLElement ? t : undefined
+    const row = el?.closest<HTMLElement>('.ip-row')
+    const mine = row && (this.list.scroller.contains(row) || this.clist.scroller.contains(row)) ? row : undefined
+    const id = dragIssue({
+      element: el !== undefined,
+      field: el?.closest('input, textarea, select, [contenteditable], .ip-bx') != null,
+      link: el?.closest('a[href]') != null,
+      id: mine?.dataset.id,
+    })
+    if (id === undefined || !mine) return
+    if (!this.deps.beginDrag(id, e)) { e.preventDefault(); return }
+    this.drag.begin()
+    mine.classList.add('dragging')
+  }
+
   private schedule(): void {
-    if (this.frame || this.disposed || !this.visible) return
+    if (this.frame || this.disposed || !this.visible || this.drag.active) return
     this.frame = requestAnimationFrame(() => { this.flush() })
   }
 
   private flush(): void {
     this.frame = 0
-    if (this.disposed || !this.visible) return
+    if (this.disposed || !this.visible || this.drag.active) return
     if (this.mode === 'list' && this.side === 'issues') {
       if (this.listDirty && this.loaded) {
         this.listDirty = false
@@ -803,7 +874,7 @@ export class IssuesPad implements PadView {
 
   private paintChips(filt: boolean): void {
     const sg: Suggestion[] = this.q.trim() ? suggest(this.q, [...this.open.values()], this.pool(), this.filters) : []
-    const all = this.open.size + this.beyond + this.closedTotal
+    const all = this.open.size + this.beyond + this.closedTotal + this.uncounted
     const shown = this.shownCount + (filt ? this.foundTotal : 0)
     const sig = [filt, this.filters.map((f) => `${f.k}:${f.v}`).join(','), shown, all, sg.map((s) => `${s.k}:${s.v}:${s.c}`).join(',')].join('|')
     if (sig === this.chipSig) return
@@ -847,8 +918,8 @@ export class IssuesPad implements PadView {
     const q = this.q.trim()
     const box = this.nil
     box.replaceChildren()
-    const h = el('h4', '', filt ? (q ? `Nada com “${q}”` : 'Nada com estes filtros') : 'Tudo fechado')
-    const p = el('p', '', filt ? `Procurei em ${this.open.size + this.beyond} ${this.open.size + this.beyond === 1 ? 'aberta' : 'abertas'} e ${this.closedTotal} ${this.closedTotal === 1 ? 'fechada' : 'fechadas'}${this.filters.length ? ', com os filtros de cima' : ': título, tag, dono e mesa'}.` : 'Nenhuma issue aberta. As antigas estão no rodapé.')
+    const h = el('h4', '', filt ? (q ? `Nada com “${q}”` : 'Nada com estes filtros') : 'Tudo encerrado')
+    const p = el('p', '', filt ? `Procurei em ${this.open.size + this.beyond} ${this.open.size + this.beyond === 1 ? 'aberta' : 'abertas'} e ${this.closedTotal} ${this.closedTotal === 1 ? 'encerrada' : 'encerradas'}${this.filters.length ? ', com os filtros de cima' : ': título, etiqueta, dono e mesa'}.` : 'Nenhuma issue aberta. As antigas estão no rodapé.')
     box.append(icon(filt ? 'magnifying-glass' : 'check'), h, p)
     if (filt) {
       box.append(btn('ip-btn', 'clear', 'Limpar'))
@@ -867,7 +938,7 @@ export class IssuesPad implements PadView {
       this.cst.dataset.t = sig
       const kids: Node[] = [el('b', '', `${n}${wf && this.cnext !== undefined ? '+' : ''}`), document.createTextNode(rest)]
       if (wf) {
-        const chip = btn('ip-chip on', 'cwf-off', undefined, 'Ver todas as fechadas')
+        const chip = btn('ip-chip on', 'cwf-off', undefined, 'Ver todas as encerradas')
         chip.append(document.createTextNode(`${closedChip('').trim()} `), el('b', '', wf.name), icon('x'))
         kids.push(chip)
       }
@@ -879,7 +950,7 @@ export class IssuesPad implements PadView {
     const none = this.clist.items.length === 0 && !this.cloading
     if (this.cnil.hidden === none) this.cnil.hidden = !none
     if (none) {
-      this.cnil.replaceChildren(icon('magnifying-glass'), el('h4', '', q ? `Nada com “${q}”` : 'Nenhuma fechada'))
+      this.cnil.replaceChildren(icon('magnifying-glass'), el('h4', '', q ? `Nada com “${q}”` : 'Nenhuma encerrada'))
       if (q) this.cnil.append(btn('ip-btn', 'clearc', 'Limpar'))
     }
   }
@@ -996,12 +1067,21 @@ export class IssuesPad implements PadView {
     this.askClosed(false)
   }
 
-  /** A search of the list reaches the closed ones too: asked once the typing pauses, an old answer dropped, and let go when the search ends. */
+  /** A search of the list reaches the closed ones too (and `#16` the issue 16, whatever its moment): asked once the typing pauses, an old answer dropped, and let go when the search ends. */
   private askFound(): void {
     clearTimeout(this.foundTimer)
     const seq = ++this.foundSeq
-    const words = parseTerms(this.q).filter((t) => !t.k).map((t) => t.w)
-    const closedOk = !this.filters.some((f) => f.k === 'ask' || f.k === 'blocked')
+    const asked = parseTerms(this.q)
+    const words = daemonWords(asked), number = numberAsked(asked)
+    const closedOk = number !== undefined || !this.filters.some((f) => f.k === 'ask' || f.k === 'blocked')
+    if (number !== this.number) {
+      this.number = number
+      this.named = undefined
+      this.listDirty = true
+      // The group the number brings shows open, even one she folded in another search.
+      if (number !== undefined) this.qfolds = {}
+    }
+    if (number !== undefined && this.found.size + this.foundTotal > 0) { this.found.clear(); this.foundTotal = 0; this.listDirty = true }
     if (!this.filtering || !closedOk) {
       if (this.found.size > 0 || this.foundTotal > 0) { this.found.clear(); this.foundTotal = 0; this.listDirty = true }
       return
@@ -1009,6 +1089,15 @@ export class IssuesPad implements PadView {
     this.foundTimer = setTimeout(() => {
       void (async () => {
         try {
+          // `#16` names one issue: it is read by its number, for a page of the words may be cut before it.
+          if (number !== undefined) {
+            const s = await this.deps.client.readNumber(number)
+            if (seq !== this.foundSeq || this.disposed) return
+            this.named = s && namedNext(this.named, number, s)
+            this.listDirty = true
+            this.schedule()
+            return
+          }
           const page = await this.deps.client.list(this.closedArgs(words.join(' '), SEARCH_CLOSED), { keep: false })
           if (seq !== this.foundSeq || this.disposed) return
           const terms = parseTerms(this.q)
@@ -1034,7 +1123,7 @@ export class IssuesPad implements PadView {
       if (this.hitsReady || this.hits.size > 0) { this.hits.clear(); this.hitsReady = false; this.hitsTotal = 0; this.listDirty = true; this.chromeDirty = true }
       return
     }
-    const args = searchArgs(parseTerms(this.q).filter((t) => !t.k).map((t) => t.w), this.filters)
+    const args = searchArgs(daemonWords(parseTerms(this.q)), this.filters)
     this.hitsTimer = setTimeout(() => {
       void (async () => {
         try {
@@ -1259,7 +1348,7 @@ export class IssuesPad implements PadView {
     if (hit.length === 0) { this.deps.say(`${BATCH_LABEL[act]}: nenhuma das ${chosen.length} escolhidas se aplica.`); return }
     let ask: PauseAsk | undefined
     if (act === 'suspend' || act === 'hibernate') {
-      ask = await this.deps.askPause(act === 'suspend' ? 'suspended' : 'hibernated', hit.length === 1 ? hit[0]!.title : `${hit.length} issues`)
+      ask = await this.deps.askPause(act === 'suspend' ? 'suspended' : 'hibernated', hit.length === 1 ? issueTitled(hit[0]!) : `${hit.length} issues`)
       if (ask === undefined || this.disposed) return
     }
     this.batching = true
@@ -1563,7 +1652,7 @@ export class IssuesPad implements PadView {
   }
   private focusAt(view: ListView, next: number): void {
     const item = view.items[next]
-    if (!item) return
+    if (!item || this.drag.active) return
     const row = view.rows.rowOf(item.key)
     if (!row) {
       // Out of the window: scroll to it, draw, then take it.
@@ -1599,7 +1688,8 @@ export class IssuesPad implements PadView {
     this.mode = 'detail'
     this.detailKind = 'issue'
     this.detailId = id
-    this.detailTitle = this.env.summary(id)?.title ?? 'Issue'
+    const s = this.env.summary(id)
+    this.detailTitle = paneTitle(s?.title, s?.number)
     this.detail = this.deps.detail(id, this.detailBox, (t) => { if (t && t !== this.detailTitle) { this.detailTitle = t; this.paintCrumb() } })
     this.detail.setVisible(this.visible)
     this.paintMode()
@@ -1777,7 +1867,7 @@ export class IssuesPad implements PadView {
   }
 
   private paintCrumb(): void {
-    const item = this.mode === 'closed' ? 'fechadas' : this.mode === 'detail' ? (this.detailKind === 'workflow' ? `workflows / ${this.detailTitle || '…'}` : this.detailTitle || '…') : undefined
+    const item = this.mode === 'closed' ? 'encerradas' : this.mode === 'detail' ? (this.detailKind === 'workflow' ? `workflows / ${this.detailTitle || '…'}` : this.detailTitle || '…') : undefined
     if (item === this.crumb) return
     this.crumb = item
     const c: PadCrumb | undefined = item === undefined ? undefined : { item, back: () => { this.back() } }
@@ -1798,7 +1888,7 @@ export class IssuesPad implements PadView {
     this.cloading = true
     this.chromeDirty = true
     try {
-      const words = parseTerms(this.cq).filter((t) => !t.k).map((t) => t.w).join(' ')
+      const words = daemonWords(parseTerms(this.cq)).join(' ')
       const wf = this.cwf?.id
       let cursor = more ? this.cnext : undefined
       const args: ListArgs = { closed: true, stage: ['closed'], limit: PAGE, ...(words ? { text: words } : {}), ...(wf !== undefined ? { workflow: wf } : {}), ...(cursor ? { cursor } : {}) }
@@ -1849,6 +1939,7 @@ export class IssuesPad implements PadView {
     if (this.visible === visible) return
     this.visible = visible
     if (!visible) {
+      this.drag.end()
       if (this.frame) { cancelAnimationFrame(this.frame); this.frame = 0 }
       this.detail?.setVisible(false)
       this.uses?.setVisible(false)
@@ -1877,7 +1968,7 @@ export class IssuesPad implements PadView {
       picked: [...this.sel], note: this.note?.text, resolving: [...this.resolving.keys()],
       closedTotal: this.closedTotal, cut: this.cutLine.hidden ? '' : this.cutLine.textContent ?? '', hitsHeld: this.hits.size,
       groupCounts: this.list.items.flatMap((i) => (i.kind === 'group' ? [headCount(i.count, i.more === true)] : [])),
-      mode: this.mode, side: this.side, by: this.by, order: this.order, q: this.q, filters: [...this.filters], open: this.open.size, closedHeld: this.closed.size, foundHeld: this.found.size,
+      mode: this.mode, side: this.side, by: this.by, order: this.order, q: this.q, filters: [...this.filters], open: this.open.size, closedHeld: this.closed.size, foundHeld: this.found.size + (this.named?.stage === 'closed' ? 1 : 0),
       rows: this.list.rows.keys(), items: this.list.items.map((i) => i.key), strip: this.strip.hidden ? '' : this.stripText.textContent ?? '', crumb: this.crumb, stats: { ...this.stats },
       wf: this.wf.view(), uses: this.uses?.view(), detail: this.mode === 'detail' ? { kind: this.detailKind, id: this.detailId } : undefined, closedWf: this.cwf?.name,
     }
@@ -1895,6 +1986,8 @@ export class IssuesPad implements PadView {
     this.element.removeEventListener('click', this.onClick)
     this.element.removeEventListener('keydown', this.onKey)
     this.element.removeEventListener('contextmenu', this.onContext)
+    this.element.removeEventListener('dragstart', this.onDragStart)
+    this.drag.dispose()
     this.element.removeEventListener('input', this.onBoxInput)
     this.input.removeEventListener('input', this.onInput)
     this.cinput.removeEventListener('input', this.onClosedInput)
@@ -1910,6 +2003,7 @@ export class IssuesPad implements PadView {
     this.open.clear()
     this.closed.clear()
     this.found.clear()
+    this.named = undefined
     this.hits.clear()
     this.element.remove()
     this.onDispose?.()

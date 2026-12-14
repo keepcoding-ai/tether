@@ -773,7 +773,7 @@ describe('channel work: giving back', () => {
 
 describe('a citation of an issue in the box', () => {
   const card = (item: string, to = 'a1'): OutsideQuote => ({
-    label: `issue#4 · ${item}`, link: `tether://issue/i_abc1234?item=${item}`, text: `texto de ${item}`,
+    label: `#4 · ${item}`, link: `tether://issue/i_abc1234?item=${item}`, text: `texto de ${item}`,
     card: { title: 'Levantar a planta', part: 'plano', state: 'fazendo', tone: 'good', to },
   })
   type Where = { element: FakeElement }
