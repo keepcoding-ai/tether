@@ -63,7 +63,7 @@ export class ExtensionInstall {
   constructor(deps: ExtensionInstallDeps) {
     this.deps = deps
     this.taken = new Set(deps.taken)
-    this.folder = new ExtensionFolder({ home: deps.home, exec: deps.exec, taken: this.taken, ...(deps.now ? { now: deps.now } : {}) })
+    this.folder = new ExtensionFolder({ home: deps.home, exec: deps.exec, taken: this.taken, trash: path => deps.trash(path), log: msg => { deps.log(msg) }, ...(deps.now ? { now: deps.now } : {}) })
     const on = (name: string, fn: (arg: unknown) => unknown): void => { deps.ipc.handle(`extensions:outside-${name}`, (_e, arg: unknown) => fn(arg)) }
     on('list', () => this.list())
     on('inspect', ask => this.inspect(ask))
@@ -77,7 +77,7 @@ export class ExtensionInstall {
   begin(installed: InstalledExtensions): void {
     for (const x of installed.extensions) this.session.set(x.manifest.id, x.digest)
     this.begun = true
-    void this.inOrder(() => this.folder.sweep())
+    void this.inOrder(() => this.folder.sweep()).catch((e: unknown) => { this.deps.log(`extensões de fora: as cópias à espera não foram limpas: ${installMessage(e)}`) })
     this.clean()
   }
 
@@ -221,7 +221,7 @@ export class ExtensionInstall {
   private remove(id: unknown): Promise<InstallOutcome> {
     return this.act('tirar', async () => {
       if (!isExternalId(id)) throw new InstallError('Extensão desconhecida.')
-      await this.folder.remove(id, this.deps.trash)
+      await this.folder.remove(id)
       this.deps.log(`extensão ${id}: tirada; a pasta foi para a Lixeira`)
       if (this.taken.has(id)) return { ok: true } // the switch of that id is the product's
       // Off, so a window loaded again before the next start keeps the place of its panes instead of asking for files that went.

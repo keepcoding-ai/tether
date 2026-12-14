@@ -3,10 +3,13 @@
 // everything is checked on that copy, and installing is moving it to `<id>/<digest>/` and writing the registry
 // (app/shared/installed-extensions.ts). What was shown is what gets installed, whatever happens to the folder meanwhile.
 // A registry with something this tether does not understand is kept beside it before it is written over.
+// What was installed may hold changes of the person's, so it is never deleted: it goes to the trash, or stays while that refuses.
+// A build in the way of the same one waits in `.staging/<token>-old/<id>/<digest>/`, a path that says where it goes back to
+// if the process falls before the new one is in its place. Only the copies not installed yet are deleted.
 // Asynchronous fs only. An InstallError's message is for the person to read.
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, createReadStream, type Stats } from 'node:fs'
-import { copyFile, lstat, mkdir, readdir, readFile, rename, rm } from 'node:fs/promises'
+import { lstat, mkdir, open, readdir, readFile, rename, rm, rmdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import type { ExtensionManifest } from '../../extensions/types.ts'
@@ -14,7 +17,7 @@ import { productPaneIdentities } from '../../app/shared/ext-catalog.ts'
 import { manifestProblems, productClashes, wholeManifest, type ManifestProblem } from '../../app/shared/ext-manifest.ts'
 import { HOST_FILE } from '../../app/shared/external-ext.ts'
 import {
-  EXTENSIONS_DIR, formerPanesOf, INSTALLED_FILE, isDigest, isFilePath, isHosts, isPlainObject, MANIFEST_FILE, readRegistry, registryText, reservedPartText, withoutPrevious,
+  EXTENSIONS_DIR, formerPanesOf, INSTALLED_FILE, isDigest, isExternalId, isFilePath, isHosts, isPlainObject, MANIFEST_FILE, readRegistry, registryText, reservedPartText, withoutPrevious,
   type InstalledEntry, type PaneIdentity, type RegistryContent, type RemovedEntry,
 } from '../../app/shared/installed-extensions.ts'
 import type { Executor } from '../exec/executor.ts'
@@ -25,6 +28,10 @@ export const STAGING_DIR = '.staging'
 export const MAX_FILES = 2_000
 export const MAX_BYTES = 50 * 1024 * 1024
 const MAX_MANIFEST_BYTES = 1024 * 1024
+/** The names in the staging area: a copy, and what an install put aside. Anything else there is not ours to touch. */
+const TOKEN = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
+const ASIDE = '-old'
+const COPY_CHUNK = 64 * 1024
 /** Never part of an extension, whatever they are in the folder (`node_modules` is often a link). */
 const SKIPPED: readonly string[] = ['.git', 'node_modules']
 /** Its files are ESM, whatever a package.json above the tether's home says. */
@@ -102,6 +109,27 @@ async function sumsOf(root: string): Promise<Record<string, string>> {
   return Object.fromEntries(out)
 }
 
+/**
+ * Copies the content of a file to a new one, and nothing else of it: a copy made by the system would bring the NTFS alternate
+ * streams along, which no sum sees. Outside Windows it stays executable. A link put in its place after the folder was read is refused.
+ */
+async function copyContent(from: string, to: string): Promise<void> {
+  const input = await open(from, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)) // no such flag on Windows: hence the look below
+  try {
+    const [opened, named] = [await input.stat({ bigint: true }), await lstat(from, { bigint: true })]
+    if (!opened.isFile() || !named.isFile() || opened.ino !== named.ino || opened.dev !== named.dev) throw new InstallError('A pasta mudou durante a cópia. Tente de novo.')
+    const output = await open(to, 'wx', 0o666 | (Number(opened.mode) & 0o111))
+    try {
+      const chunk = Buffer.allocUnsafe(COPY_CHUNK)
+      for (;;) {
+        const { bytesRead } = await input.read(chunk, 0, chunk.length, null)
+        if (bytesRead === 0) break
+        await output.writeFile(chunk.subarray(0, bytesRead)) // all of it, from where the last one ended
+      }
+    } finally { await output.close() }
+  } finally { await input.close() }
+}
+
 async function move(from: string, to: string): Promise<void> {
   for (let tried = 0; ; tried++) {
     try { await rename(from, to); return } catch (e) {
@@ -116,6 +144,9 @@ export interface ExtensionFolderDeps {
   exec: Pick<Executor, 'run'>
   /** The ids that are not theirs to use: the product's. */
   taken: ReadonlySet<string>
+  /** Takes a folder to the trash; a refusal throws and leaves it whole. */
+  trash(path: string): Promise<void>
+  log(msg: string): void
   now?(): number
 }
 
@@ -169,7 +200,7 @@ export class ExtensionFolder {
       for (const file of files) {
         const to = join(dir, file)
         if (!made.has(dirname(to))) { made.add(dirname(to)); await mkdir(dirname(to), { recursive: true }) }
-        await copyFile(join(source, file), to, constants.COPYFILE_EXCL)
+        await copyContent(join(source, file), to)
       }
       const sums = await sumsOf(dir)
       const read = await this.check(dir, sums, as)
@@ -204,9 +235,74 @@ export class ExtensionFolder {
   /** Drops a copy. One that stays (a file in use) goes at the next start. */
   async discard(token: string): Promise<void> { await this.drop(join(this.staging, token)) }
 
-  /** Drops every copy a process that fell left behind; nothing else may be staging. */
-  async sweep(): Promise<void> { await this.drop(this.staging) }
+  /**
+   * What a process that fell left behind; nothing else may be staging. A build put aside goes back when its place is empty, or
+   * to the trash when another took it; the copies go. What has another name, or is a link, stays.
+   */
+  async sweep(): Promise<void> {
+    const area = await statOf(this.staging)
+    if (!area) return
+    if (!area.isDirectory()) { this.deps.log(`extensões de fora: ${this.staging} não é uma pasta de verdade; não mexi nela`); return }
+    const found = await readdir(this.staging, { withFileTypes: true })
+    const aside: { id: string; digest: string; path: string; at: number }[] = []
+    for (const e of found) {
+      if (!e.isDirectory() || !e.name.endsWith(ASIDE) || !TOKEN.test(e.name.slice(0, -ASIDE.length))) continue
+      const top = join(this.staging, e.name)
+      for (const x of await readdir(top, { withFileTypes: true })) {
+        if (!x.isDirectory() || !isExternalId(x.name)) continue
+        const at = (await lstat(join(top, x.name))).mtimeMs // when the build came in
+        for (const d of await readdir(join(top, x.name), { withFileTypes: true })) {
+          if (d.isDirectory() && isDigest(d.name)) aside.push({ id: x.name, digest: d.name, path: join(top, x.name, d.name), at })
+        }
+        await this.dropEmpty(join(top, x.name))
+      }
+      await this.dropEmpty(top)
+    }
+    // Two of the same build: the one put aside last is the one that was in place.
+    for (const { id, digest, path } of aside.sort((a, b) => b.at - a.at)) await this.settleAside(id, digest, path)
+    for (const e of found) if (TOKEN.test(e.name)) await this.drop(join(this.staging, e.name))
+  }
 
+  private async settleAside(id: string, digest: string, path: string): Promise<void> {
+    const dir = this.folderOf({ id, digest })
+    try {
+      const parent = await statOf(dirname(dir))
+      if (parent && !parent.isDirectory()) throw new Error(`${dirname(dir)} não é uma pasta de verdade`)
+      if (await statOf(dir)) { await this.trashAside(path); return }
+      await mkdir(dirname(dir), { recursive: true })
+      await move(path, dir)
+      this.deps.log(`extensão ${id}: a instalação parou no meio; os arquivos de antes voltaram ao lugar (${digest})`)
+    } catch (e) {
+      this.deps.log(`extensão ${id}: os arquivos de antes não voltaram ao lugar e continuam em ${path}: ${installMessage(e)}`)
+      return
+    }
+    await this.dropAsideFolders(path)
+  }
+
+  /** Takes a folder that was installed to the trash; one it refuses stays for the next start. Answers whether it went. */
+  private async toTrash(path: string): Promise<boolean> {
+    try {
+      if (!(await lstat(path)).isDirectory()) throw new Error('não é uma pasta de verdade')
+      await this.deps.trash(path)
+      return true
+    } catch (e) {
+      this.deps.log(`extensões de fora: ${path} não foi para a Lixeira e ficou onde está: ${installMessage(e)}`)
+      return false
+    }
+  }
+
+  private async trashAside(path: string): Promise<void> { if (await this.toTrash(path)) await this.dropAsideFolders(path) }
+
+  /** The `<token>-old/<id>/` a build left. */
+  private async dropAsideFolders(path: string): Promise<void> {
+    await this.dropEmpty(dirname(path))
+    await this.dropEmpty(dirname(dirname(path)))
+  }
+
+  /** Only an empty folder goes. */
+  private async dropEmpty(path: string): Promise<void> { await rmdir(path).catch(() => { /* something is in it */ }) }
+
+  /** Deletes for good: only for a copy that was never installed. */
   private async drop(path: string): Promise<void> { await rm(path, { recursive: true, force: true }).catch(() => { /* tried again at the next start */ }) }
 
   // ---------- what is installed ----------
@@ -253,16 +349,20 @@ export class ExtensionFolder {
     if (previous && previous.digest !== digest) entry.previous = previous
     await mkdir(join(this.base, id), { recursive: true })
     const dir = this.folderOf(entry)
-    const aside = join(this.staging, `${token}-old`)
+    const aside = join(this.staging, `${token}${ASIDE}`, id, digest)
     // The same build may be there already: what the previous version left, or files that changed since.
     const there = (await statOf(dir)) !== undefined
-    if (there) await move(dir, aside)
+    if (there) {
+      await mkdir(dirname(aside), { recursive: true })
+      try { await move(dir, aside) } catch (e) { await this.dropAsideFolders(aside); throw e }
+    }
     try { await move(copy, dir) } catch (e) {
-      if (there) await move(aside, dir)
+      if (there) await this.settleAside(id, digest, aside)
       throw e
     }
+    // A fall or an error from here on leaves the new build in place and the old one aside, for the next start to take to the trash.
     await this.put(reg, id, entry)
-    if (there) await this.drop(aside)
+    if (there) await this.trashAside(aside)
     return entry
   }
 
@@ -284,13 +384,13 @@ export class ExtensionFolder {
   }
 
   /** Takes an extension out: its folder to the trash first, so a refusal loses nothing, then the registry. */
-  async remove(id: string, trash: (path: string) => Promise<void>): Promise<void> {
+  async remove(id: string): Promise<void> {
     const reg = await this.registry()
     const entry = reg.entries.find(e => e.id === id)
     if (!entry && !reg.unread.some(raw => isPlainObject(raw) && raw.id === id)) throw new InstallError('Esta extensão não está mais instalada.')
     const dir = join(this.base, id)
     if (await statOf(dir)) {
-      try { await trash(dir) } catch { throw new InstallError('O Windows não deixou levar a pasta dela para a Lixeira. Nada foi tirado: feche o que usa a pasta e tente de novo.') }
+      try { await this.deps.trash(dir) } catch { throw new InstallError('O Windows não deixou levar a pasta dela para a Lixeira. Nada foi tirado: feche o que usa a pasta e tente de novo.') }
     }
     // Panes of an id that is the product's are the product's.
     const left: RemovedEntry | undefined = entry && !this.deps.taken.has(id)
@@ -314,7 +414,7 @@ export class ExtensionFolder {
     await this.deps.exec.run('writeTextAtomicDir', [join(this.base, INSTALLED_FILE), text])
   }
 
-  /** Drops the builds of the installed extensions that are neither the one installed, the one before it, nor `inUse` (`<id>/<digest>`). */
+  /** Takes to the trash the builds of the installed extensions that are neither the one installed, the one before it, nor `inUse` (`<id>/<digest>`). */
   async clean(inUse: ReadonlySet<string>): Promise<void> {
     const { entries } = await this.registry()
     for (const e of entries) {
@@ -322,7 +422,7 @@ export class ExtensionFolder {
       if (!(await statOf(dir))?.isDirectory()) continue
       for (const d of await readdir(dir, { withFileTypes: true })) {
         if (!d.isDirectory() || !isDigest(d.name) || d.name === e.digest || d.name === e.previous?.digest || inUse.has(`${e.id}/${d.name}`)) continue
-        await this.drop(join(dir, d.name))
+        await this.toTrash(join(dir, d.name))
       }
     }
   }
