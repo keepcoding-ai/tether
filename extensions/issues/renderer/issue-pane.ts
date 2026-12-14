@@ -78,8 +78,8 @@ export interface IssueHost {
   /** The shared workflows' tabs: one workflow's (the model's name in the origin line) and the list of all of them ("Ver todos"). */
   workflows?: { open(id: string): void; openAll(): void }
   mountPlan(options: PlanViewOptions): PlanLike
-  /** Mounts the issue's channel view in `host` (the channels' embed); undefined while the channels are off. Absent: the tab offers no flip. */
-  mountChannel?(host: HTMLElement, channelId: string): EmbeddedChannel | undefined
+  /** Mounts the channel view of `issue` in `host` (the channels' embed), whose header leaves that issue out: it is this tab's; undefined while the channels are off. Absent: the tab offers no flip. */
+  mountChannel?(host: HTMLElement, channelId: string, issue: string): EmbeddedChannel | undefined
   /** The reading piece for the description (and for a block); asked the first time the person opens it. `onPress`: the person pressed the text, to write it. */
   markdown(onPress?: () => void): Promise<MarkdownReader>
   /** The one editor of the window and its maker; absent, nothing on the tab is written in place. */
@@ -753,7 +753,7 @@ export class IssuePane {
     if (channel === undefined || !this.host.mountChannel) return false
     const host = make('div', 'is-chost')
     this.element.append(host)
-    const embed = this.host.mountChannel(host, channel)
+    const embed = this.host.mountChannel(host, channel, this.issueId)
     if (!embed) {
       host.remove()
       this.host.say(`Não consegui abrir o canal ${channel} nesta guia: os canais estão desligados. Ligue-os nos ajustes ou use "Discutir".`)

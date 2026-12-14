@@ -54,7 +54,8 @@ export interface HostKeyTable {
 
 /** The strips of other extensions in the header (embed.ts): the app's host only; a remote host draws none. */
 export interface ChannelHostStrips {
-  of(channelId: string): ChannelStrip | undefined
+  /** `within`: the record whose own tab the view is in (embed.ts `EmbedOptions`), left out of the strip. */
+  of(channelId: string, within?: string): ChannelStrip | undefined
   /** Told when this channel's strip may have changed. */
   onDidChange(channelId: string, listener: () => void): HostDisposable
 }

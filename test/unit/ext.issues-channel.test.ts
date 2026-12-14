@@ -102,6 +102,19 @@ describe('the strip provider', () => {
     assert.deepEqual(r.strips.stripOf('c1')?.others, [{ id: 'a', title: 'Issue a', hot: true }])
   })
 
+  test('inside the issue\'s own tab its strip is gone: the others alone, and the "+N" counts them alone', async () => {
+    const r = rig({ c1: [sum('a', { channel: 'c1', updated: at(1) })] })
+    r.strips.stripOf('c1', 'a'); await tick()
+    assert.equal(r.strips.stripOf('c1', 'a'), undefined, 'the only issue of the channel: nothing to show')
+    r.emit('b', sum('b', { channel: 'c1', updated: at(4) }))
+    assert.deepEqual([r.strips.stripOf('c1', 'a')?.title, r.strips.stripOf('c1', 'a')?.others], ['Issue b', undefined])
+    r.emit('c', sum('c', { channel: 'c1', updated: at(3) }))
+    assert.deepEqual(r.strips.stripOf('c1', 'a')?.others, [{ id: 'c', title: 'Issue c' }])
+    assert.deepEqual(r.strips.stripOf('c1')?.others, [{ id: 'c', title: 'Issue c' }, { id: 'a', title: 'Issue a' }], 'anywhere else it is as it was')
+    r.strips.stripOf('c1')!.switchTo!('a')
+    assert.deepEqual([r.strips.stripOf('c1')?.title, r.strips.stripOf('c1', 'a')?.title], ['Issue a', 'Issue b'], 'chosen in the channel, it still does not come back to its own tab')
+  })
+
   test('an event of a held channel tells that channel only; an event of a channel nobody asked about costs nothing (no list, no tell)', async () => {
     const r = rig({ c1: [sum('a', { channel: 'c1', updated: at(1) })], c2: [sum('x', { channel: 'c2' })] })
     r.strips.stripOf('c1'); await tick(); r.told.length = 0
