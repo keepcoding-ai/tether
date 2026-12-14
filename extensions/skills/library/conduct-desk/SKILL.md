@@ -26,7 +26,7 @@ Os atos são as ferramentas `agents_*` do tether. Sem elas, `node "$TETHER_CLI" 
 
 Um lugar só, que a pessoa abre e entende: cada tarefa, quem a faz, o estado, o que trava, o que depende dela.
 
-- Você trabalha com issues do tether e tem a skill `conduct-issue`: o quadro é a sua issue, e cada tarefa grande ganha a própria, com a guia como dona (`owner`) e você como quem confere (`to`).
+- Se você trabalha com issues do tether e tem a skill `conduct-issue`, o quadro é a sua issue, e cada tarefa grande ganha a própria, com a guia como dona (`owner`) e você como quem confere (`to`).
 - Senão, um todo em markdown (skill `todo`), com uma linha por tarefa.
 
 A tarefa entra no quadro **antes** de a guia começar. O quadro também guarda a nota de retomada: quem você é aqui, onde está cada coisa, as decisões e os próximos passos, para você voltar depois de compactar.
