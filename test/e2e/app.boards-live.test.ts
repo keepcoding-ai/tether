@@ -92,7 +92,7 @@ test('boards live: create by the +, change the filter, close, reopen by the link
     // ---- the issues are in their stages as the daemon reads them ----
     assert.deepEqual(await Promise.all(Object.values(seeds).map(x => stageNow(page, x.id))), ['planning', 'planning', 'planning', 'doing', 'presenting', 'closed'], 'the issues are in their stages')
 
-    // ---- 1. the `+` creates the board; it opens "em aberto" ----
+    // ---- 1. the `+` creates the board (born "desta mesa"); the old "em aberto" cut is put back ----
     const bid = await createBoardByPlus(page, BOARD_NAME, { asBorn: true })
     console.log(`board ${bid} created through the +`)
     // Born where the `+` was opened: in a desk it is "desta mesa" alone, never "em aberto" with it. Then the old cut, and on as it was.
