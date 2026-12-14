@@ -5,10 +5,11 @@
 //   menu of the issue's row in the pad), issue-item (a deliverable's menu), issue-closed, issue-channel, workflow-more (the pad's detail).
 // What it asserts, by row id (never by a word), and prints to the log:
 //   1. the ⋯, the header's right click and the tab's right click start with the heading "Dono: … · para …" and then read the same rows:
-//      Renomear…, Emblema…, Espiar, Mover… | Discutir, Discutir com outro… › | Etiquetas…, Pessoas ›, Canal ›, Mesa ›, Workflow › |
+//      Renomear…, Emblema…, Espiar, Mover… | Discutir, Discutir com outro… › | Etiquetas…, Pessoas ›, Canal ›, Mesa ›, Workflow (a group of one row is drawn as that row) |
 //      Novo ›, Dormir ›, Pasta e link › | Ações rápidas… | Fechar a issue, Fechar; the close is last, no separator leads, trails or doubles;
 //   2. a shared workflow's ⋯ in the pad's detail (a link opens it there, never as a tab): Editar, Aplicar numa issue, Discutir | Pasta e link › | Apagar;
-//   3. the pad's row: its own rows on top, then the same groups, and no Mover…; the closed issue has Reabrir and no Fechar a issue.
+//   3. the pad's row: its own rows on top, then the same groups, and no Mover…; "Ações rápidas…" before "Fechar a issue", the last row; the closed issue has Reabrir and no Fechar a issue.
+// The collapsed groups are drawn with the id `group:<label>` (Pessoas, Canal, Mesa, Workflow, Novo, Dormir, Pasta e link, Guia); one with a single row is that row.
 // Run alone: node --test test/e2e/app.issues-menu-groups.test.ts   (TETHER_* unset; one E2E at a time; BOARDS_NO_BUILD=1 skips the build)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -34,6 +35,9 @@ const kidsOf = (page: Page, rowId: string): Promise<string[]> => page.evaluate((
   const li = [...document.querySelectorAll('#ctx-menu > li.sub')].find((l: any) => l.dataset.rowId === id) as any
   return li ? [...li.querySelectorAll(':scope > ul.submenu > li')].map((k: any) => (k.classList.contains('sep') || k.getAttribute('role') === 'separator' ? '|' : k.classList.contains('hd') ? `# ${k.textContent}` : (k.dataset.rowId ?? k.className))) : []
 }, rowId)
+
+/** A right click menu starts with its strip of pinned actions ('ctx-strip', '|'): left out, to read it as the ⋯ reads. */
+const noStrip = (rows: readonly string[]): string[] => (rows[0] === 'ctx-strip' ? rows.slice(rows[1] === SEP ? 2 : 1) : [...rows])
 
 /** The rows cut in blocks at each separator. */
 const blocks = (rows: readonly string[]): string[][] => rows.reduce<string[][]>((out, r) => { if (r === SEP) out.push([]); else out[out.length - 1]!.push(r); return out }, [[]])
@@ -96,7 +100,7 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
     const ISSUE_BLOCKS = [
       ['issues.rename', 'tab.emblem', 'tab.peek', 'issues.move'],
       ['issues.discuss', 'issues.discuss-other'],
-      ['issues.tags', 'issues.people', 'issues.channel', 'issues.desk', 'issues.workflow'],
+      ['issues.tags', 'group:Pessoas', 'group:Canal', 'group:Mesa', 'issues.wf-apply'],
       ['group:Novo', 'group:Dormir', 'group:Pasta e link'],
       ['menu.quick-actions'],
       ['issues.close', 'tab.close'],
@@ -126,7 +130,8 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
     }
     const soft = (what: string, fn: () => void): void => { try { fn() } catch (e) { failures.push(`[${theme}] ${what}: ${(e as Error).message.split('\n').slice(0, 6).join(' / ')}`) } }
     // In the pad the workflow's menu has no tab rows (no emblem, peek or close of a tab).
-    const WF_BLOCKS = [['issues.swf-edit', 'issues.swf-apply', 'issues.swf-discuss'], ['group:Pasta e link'], ['issues.swf-remove']]
+    // (the group of one, Pasta e link, is its row: Copiar link.)
+    const WF_BLOCKS = [['issues.swf-edit', 'issues.swf-apply', 'issues.swf-discuss'], ['issues.swf-copy'], ['issues.swf-remove']]
 
     for (const t of ['dark', 'light'] as const) {
       theme = t
@@ -145,11 +150,11 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
         console.log(`${theme} ⋯: ${more.join(' ')}`)
         soft('⋯', () => checkOpenIssue(more, '⋯'))
         for (const [sub, shot, kids] of [
-          ['issues.people', 'issue-people', ['issues.owner', 'issues.to']],
+          ['group:Pessoas', 'issue-people', ['issues.owner', 'issues.to']],
           ['group:Dormir', 'issue-sleep', ['issues.suspend', 'issues.hibernate']],
           ['group:Pasta e link', 'issue-folder', ['issues.copy-link', 'issues.activity']],
           ['group:Novo', undefined, ['issues.mine', 'issues.attach']],
-          ['issues.channel', undefined, ['issues.channel-swap', 'issues.channel-unlink']],
+          ['group:Canal', undefined, ['issues.channel-swap', 'issues.channel-unlink']],
         ] as const) {
           await hoverSub(sub)
           const inside = await kidsOf(page, sub)
@@ -163,14 +168,14 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
       let head: string[] = []
       await step('header right click', async () => {
         await pane.locator('.is-head .is-t').first().click({ button: 'right', timeout: 10_000 })
-        head = await menu()
+        head = noStrip(await menu())
         console.log(`${theme} header right: ${head.join(' ')}`)
         soft('header right click', () => checkOpenIssue(head, 'header right click'))
         soft('header right click = ⋯', () => assert.deepEqual(head, more))
       })
       await step('tab right click', async () => {
         await tabOf(`issue:${open.id}`).click({ button: 'right', timeout: 10_000 })
-        const right = await menu()
+        const right = noStrip(await menu())
         await shoot('issue-right', theme)
         console.log(`${theme} tab right: ${right.join(' ')}`)
         soft('tab right click', () => checkOpenIssue(right, 'tab right click'))
@@ -183,7 +188,7 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
         await item.waitFor({ timeout: 10_000 })
         await item.scrollIntoViewIfNeeded()
         await item.click({ button: 'right', position: { x: 8, y: 8 }, timeout: 10_000 })
-        const itemRows = await menu()
+        const itemRows = noStrip(await menu())
         await shoot('issue-item', theme)
         console.log(`${theme} item (deliverable): ${itemRows.join(' ')}`)
         soft('item menu', () => {
@@ -213,6 +218,8 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
       // ---- 5. the issue's row in the pad ----
       await step('pad row', async () => {
         if ((await page.locator('.ip-pad').count()) === 0) await page.click('button.sb-icon[data-pad="issues.list"]', { timeout: 10_000 })
+        // Leaving the workflow's detail (the light round) goes back to the "workflows" view: the issues' rows are hidden until "issues" is chosen.
+        await page.locator('.ip-pad .ip-flip [data-a="side"][data-v="issues"]').click({ timeout: 10_000 })
         await page.locator('.ip-pad .ip-row').first().waitFor({ timeout: 10_000 })
         const row = page.locator('.ip-list .ip-row').filter({ hasText: OPEN_TITLE }).first()
         await row.hover()
@@ -225,8 +232,10 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
           assert.ok(padRows.includes('issues.pad-open-tab'), 'the pad row has its own Abrir em guia')
           assert.ok(padRows.indexOf('issues.pad-open-tab') < padRows.indexOf('issues.rename'), 'its own rows are on top, the issue\'s after')
           assert.equal(padRows.includes('issues.move'), false, 'no Mover… in the pad\'s row')
-          for (const id of ['issues.tags', 'issues.people', 'issues.channel', 'issues.workflow', 'group:Novo', 'group:Dormir', 'group:Pasta e link', 'issues.close']) assert.ok(padRows.includes(id), `pad row: ${id}`)
+          for (const id of ['issues.tags', 'group:Pessoas', 'group:Canal', 'issues.wf-apply', 'group:Novo', 'group:Dormir', 'group:Pasta e link', 'group:Guia', 'issues.close']) assert.ok(padRows.includes(id), `pad row: ${id}`)
+          assert.ok(padRows.indexOf('group:Guia') === padRows.indexOf('issues.pad-open-tab') + 1, 'pad row: Guia › right below Abrir em guia')
           assert.equal(padRows.at(-1), 'issues.close', 'pad row: Fechar a issue is last')
+          assert.ok(padRows.indexOf('menu.quick-actions') < padRows.indexOf('issues.close'), 'pad row: Ações rápidas… before Fechar a issue')
         })
       })
 
@@ -251,6 +260,8 @@ test('issue menus in groups: the ⋯, the right clicks, the pad row and the work
         soft('workflow ⋯', () => {
           tidy(rows, 'workflow ⋯')
           assert.deepEqual(blocks(rows.filter(r => !r.startsWith('# ') && r !== 'menu.quick-actions')).filter(b => b.length > 0), WF_BLOCKS, 'workflow ⋯: the blocks')
+          assert.equal(rows.at(-1), 'issues.swf-remove', 'workflow ⋯: Apagar is last')
+          assert.ok(rows.indexOf('menu.quick-actions') < rows.indexOf('issues.swf-remove'), 'workflow ⋯: Ações rápidas… before Apagar')
         })
         await close()
         await page.locator('.pad-crumb-back').first().click({ timeout: 10_000 })
