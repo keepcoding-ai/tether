@@ -774,7 +774,7 @@ async function startExtensions(installed: InstalledExtensions): Promise<void> {
   }
   const { entries, loaded } = externalEntries<TetherMain, InstalledExtension>(list, 'main', isOn, importInstalled, { step: externalBoot.step })
   if (loaded) await loaded
-  const { failed } = extensionHost.activate(list, entries, installed.removed)
+  const { failed } = extensionHost.activate(list, entries, installed.removed, installed.apart)
   if (list.length) externalBoot.activated(failed)
   extensionsActive = true
 }

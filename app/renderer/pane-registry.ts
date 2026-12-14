@@ -163,21 +163,24 @@ export class PaneRegistry<T extends PaneLayout = PaneType> {
   private fallback(): T | undefined { return this.types.find(t => t.idPrefix === '') }
 }
 
-/** Why panes are kept by a stand-in: their extension is off, failed, was taken out, or is of a build that no longer has them. */
-export type StandInWhy = 'off' | 'failed' | 'removed' | 'former'
+/** Why panes are kept by a stand-in: their extension is off, failed, was taken out, is of a build that no longer has them, or was left out for using what is the product's. */
+export type StandInWhy = 'off' | 'failed' | 'removed' | 'former' | 'apart'
 
 /**
- * The types a stand-in has to be registered for. What other builds declared (all that is left of one taken out, what an
- * installed one no longer has) may repeat the id of a type in use, with another prefix or component: it gets an id of its own.
+ * The types a stand-in has to be registered for. What is not in the catalog (all that is left of one taken out, what an installed
+ * one no longer has, one left out) may repeat the id of a type in use, with another prefix or component: it gets an id of its own.
+ * A prefix that goes on from one in use would win over it (the longest does): it takes that one, so the type in use, registered
+ * first, keeps answering for the pane ids, and the stand-in only for its component (an unknown one would be a terminal).
  */
-export function standInTypes<T extends { id: string }>(registry: { get(id: string): unknown }, types: readonly T[], why: StandInWhy): T[] {
+export function standInTypes<T extends { id: string; idPrefix: string }>(registry: { get(id: string): unknown; all(): readonly { idPrefix: string }[] }, types: readonly T[], why: StandInWhy): T[] {
   if (why === 'off' || why === 'failed') return types.filter(t => !registry.get(t.id))
   const taken = new Set<string>()
   return types.map(t => {
     let id = t.id
     for (let n = 2; taken.has(id) || registry.get(id); n++) id = `${t.id}~${n}`
     taken.add(id)
-    return id === t.id ? t : { ...t, id }
+    const idPrefix = registry.all().find(u => u.idPrefix !== '' && t.idPrefix.startsWith(u.idPrefix))?.idPrefix ?? t.idPrefix
+    return id === t.id && idPrefix === t.idPrefix ? t : { ...t, id, idPrefix }
   })
 }
 

@@ -7578,7 +7578,7 @@ function contributeDeclared(manifest: ExtensionManifest, store: DisposableStore)
 }
 
 /**
- * The pane types of an extension that is off, failed or was taken out, or that its installed build no longer has: a placeholder
+ * The pane types of an extension that is off, failed, was taken out or left out, or that its installed build no longer has: a placeholder
  * keeps each saved pane of them in its place, with its id and params untouched, so the layout loses nothing and the pane comes back when the extension is on again.
  */
 function registerPlaceholders(manifest: ExtensionManifest, why: StandInWhy): void {
@@ -7611,8 +7611,8 @@ let uiExtensions: readonly ExtensionEntry<TetherUi>[] = extensions
 interface InstalledInWindow extends Blockable { source: WindowExtension }
 /** The installed extensions, on or off, as main read them. */
 let installedExtensions: readonly InstalledInWindow[] = []
-/** What stays of the ones taken out: the identity of their panes. They are in no catalog. */
-let removedExtensions: readonly ExtensionManifest[] = []
+/** What stays of the ones taken out, and of the ones left out: the identity of their panes. They are in no catalog. */
+let absentExtensions: readonly { manifest: ExtensionManifest; why: StandInWhy }[] = []
 const runsHere = (id: string): boolean => runningStates.get(id)?.state === 'on'
 
 /** Imports a host file of an installed extension from main's scheme; its style.css goes to the page once the code loaded. */
@@ -7633,8 +7633,9 @@ async function importExternal({ manifest, source }: InstalledInWindow, file: str
  */
 function prepareRendererExtensions(): Promise<void> | undefined {
   const sources = window.tether.externalExtensionsSync()
-  removedExtensions = sources.filter(x => x.removed).map(x => wholeManifest(x.manifest))
-  const installed = sources.filter(x => !x.removed).map((source): InstalledInWindow => ({ manifest: wholeManifest(source.manifest), source, ...(source.blocked !== undefined ? { blocked: source.blocked } : {}) }))
+  const isAbsent = (x: WindowExtension): boolean => x.removed === true || x.apart === true
+  absentExtensions = sources.filter(isAbsent).map(x => ({ manifest: wholeManifest(x.manifest), why: x.apart ? 'apart' : 'removed' }))
+  const installed = sources.filter(x => !isAbsent(x)).map((source): InstalledInWindow => ({ manifest: wholeManifest(source.manifest), source, ...(source.blocked !== undefined ? { blocked: source.blocked } : {}) }))
   installedExtensions = installed
   addToCatalog([...testManifests, ...installed.map(x => x.manifest)])
   // main hands over the parsed settings; reading them back through the file's own shape keeps the values (not just the choices).
@@ -8121,7 +8122,7 @@ function activateRendererExtensions(): void {
     const failed = rendererActivation.failed.some(f => f.id === e.manifest.id)
     if (failed || rendererActivation.disabled.includes(e.manifest.id)) registerPlaceholders(e.manifest, failed ? 'failed' : 'off')
   }
-  for (const manifest of removedExtensions) registerPlaceholders(manifest, 'removed')
+  for (const { manifest, why } of absentExtensions) registerPlaceholders(manifest, why)
   for (const { source } of installedExtensions) if (source.former !== undefined) registerPlaceholders(wholeManifest(source.former), 'former')
 }
 

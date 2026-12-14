@@ -69,4 +69,6 @@ win:
 nsis:
   oneClick: false
   perMachine: false
-  allowToChangeInstallationDirectory: true
+  # A folder picked by hand can be the tether's home, and an update deletes the folder it was installed in.
+  allowToChangeInstallationDirectory: false # secret-guard:allow (the name of an option)
+  include: scripts/installer.nsh

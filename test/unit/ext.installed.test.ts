@@ -106,6 +106,7 @@ describe('reading the installed extensions', () => {
     const r = await read(home)
     assert.deepEqual(r.extensions.map(x => x.manifest.id), ['other-probe'])
     assert.deepEqual(r.failed, [{ id: 'note', error: 'este id já é de uma extensão do Tether', displayName: 'Outra' }])
+    assert.deepEqual([r.apart?.map(m => m.id), r.removed], [['note'], undefined])
   })
 
   test('a wrong manifest, another id in it, a missing host file or folder: each with its reason', async () => {
@@ -196,6 +197,19 @@ describe('names Windows keeps, and names the product uses', () => {
     assert.deepEqual(r.failed.map(f => f.id).sort(), ['quick', 'terminal'])
     assert.match(r.failed.find(f => f.id === 'quick')!.error, /"quick-actions:" já é de uma guia do Tether/)
     assert.match(r.failed.find(f => f.id === 'terminal')!.error, /"terminal" já é nome de uma guia do Tether/)
+  })
+
+  test('one left out gives the identity of its panes, of any build, whichever the clash; a tether without it gives the extension back', async () => {
+    const identity = (name: string) => ({ id: name, idPrefix: `${name}:`, component: name, tabComponent: `${name}-tab` })
+    const former = (names: string[]) => (e: InstalledEntry): InstalledEntry => ({ ...e, formerPanes: names.map(identity) })
+    const home = newHome()
+    installExternal(home, variant({ id: 'fine', displayName: 'Fina', contributes: { paneTypes: [{ ...identity('fine'), remote: 'pc-only' }] } }), former(['fine-old']))
+    installExternal(home, variant({ id: 'quick', contributes: { paneTypes: [{ ...identity('quick'), idPrefix: 'quick-actions:', remote: 'pc-only' }] } }), former(['quick-old']))
+    const r = await readInstalledExtensions(home, ['fine'])
+    assert.deepEqual([r.extensions, r.failed.map(f => f.id).sort(), r.removed], [[], ['fine', 'quick'], undefined])
+    assert.deepEqual(r.apart!.map(m => [m.id, m.displayName, m.contributes!.paneTypes!.map(t => t.idPrefix)]), [['fine', 'Fina', ['fine:', 'fine-old:']], ['quick', 'Outra', ['quick-actions:', 'quick-old:']]])
+    const back = await readInstalledExtensions(home, [])
+    assert.deepEqual([back.extensions.map(x => [x.manifest.id, x.blocked]), back.apart!.map(m => m.id)], [[['fine', undefined]], ['quick']])
   })
 
   test('the panes an older build declared are not read against the product: they only keep their place', async () => {

@@ -119,6 +119,7 @@ export class MainExtensionHost {
   private list: readonly ExtensionEntry<TetherMain>[]
   private installed: readonly InstalledExtension[] = []
   private removed: readonly ExtensionManifest[] = []
+  private apart: readonly ExtensionManifest[] = []
 
   constructor(list: readonly ExtensionEntry<TetherMain>[], deps: MainHostDeps) {
     this.list = list
@@ -129,6 +130,7 @@ export class MainExtensionHost {
       e.returnValue = [
         ...this.installed.map((x): WindowExtension => ({ manifest: manifestData(x.manifest), digest: x.digest, style: Object.hasOwn(x.files, STYLE_FILE), ...(x.blocked !== undefined ? { blocked: x.blocked } : {}), ...(x.former ? { former: manifestData(x.former) } : {}) })),
         ...this.removed.map((m): WindowExtension => ({ manifest: manifestData(m), digest: '', style: false, removed: true })),
+        ...this.apart.map((m): WindowExtension => ({ manifest: manifestData(m), digest: '', style: false, apart: true })),
       ]
       deps.external?.windowAsked()
     })
@@ -153,12 +155,13 @@ export class MainExtensionHost {
   /**
    * Activates the index, then the `entries` of the `installed` extensions (called once, when the app is ready). The moves of
    * values are the index's alone: a key the core kept is not for an extension from outside to take. `removed`: what stays of
-   * the ones taken out, for the window to keep the place of their panes.
+   * the ones taken out, and `apart`: of the ones left out for using what is the product's, for the window to keep the place of their panes.
    */
-  activate(installed: readonly InstalledExtension[] = [], entries: readonly ExtensionEntry<TetherMain>[] = [], removed: readonly ExtensionManifest[] = []): ActivationResult {
+  activate(installed: readonly InstalledExtension[] = [], entries: readonly ExtensionEntry<TetherMain>[] = [], removed: readonly ExtensionManifest[] = [], apart: readonly ExtensionManifest[] = []): ActivationResult {
     this.migrate()
     this.installed = installed
     this.removed = removed
+    this.apart = apart
     this.list = [...this.list, ...entries]
     this.activeChoices = this.choices()
     const states = this.states(this.activeChoices)

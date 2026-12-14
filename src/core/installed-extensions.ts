@@ -27,6 +27,8 @@ export interface InstalledExtensions {
   failed: ExtensionFailure[]
   /** What stays of the ones taken out (the identity of their panes); absent when there is none. */
   removed?: ExtensionManifest[]
+  /** The identity of the panes (of any build) of the ones in `failed` for using what is the product's; absent when there is none. */
+  apart?: ExtensionManifest[]
 }
 
 /** The real path of a file of the folder `dir` (itself a real path); undefined when it does not exist or a link takes it outside. */
@@ -77,17 +79,19 @@ export async function readInstalledExtensions(home: string, taken: Iterable<stri
     const root = await realpath(base)
     const ids = new Set(taken)
     const product = productPaneIdentities()
+    const apart: ExtensionManifest[] = []
     const own = entries.filter(entry => {
       const clash = ids.has(entry.id) ? [] : productClashes({ id: entry.id, contributes: { paneTypes: entry.paneTypes } }, product)
       if (!ids.has(entry.id) && !clash.length) return true
       failed.push({ id: entry.id, error: clash.length ? `usa o que já é de uma guia do Tether (${problemsText(clash)})` : 'este id já é de uma extensão do Tether', displayName: entry.displayName })
+      apart.push(registeredManifest({ ...entry, paneTypes: [...entry.paneTypes, ...entry.formerPanes ?? []] }))
       return false
     })
     const extensions = await Promise.all(own.map(async (entry): Promise<InstalledExtension> => {
       const ext = without === undefined ? await readOne(root, entry).catch((e: unknown) => blocked(entry, (e as Error).message)) : blocked(entry, without)
       return entry.formerPanes?.length ? { ...ext, former: registeredManifest({ ...entry, paneTypes: entry.formerPanes }) } : ext
     }))
-    return { extensions, failed, ...(removed ? { removed: removed.map(registeredManifest) } : {}) }
+    return { extensions, failed, ...(removed ? { removed: removed.map(registeredManifest) } : {}), ...(apart.length ? { apart } : {}) }
   } catch (e) {
     const err = e as NodeJS.ErrnoException
     return { extensions: [], failed: err.code === 'ENOENT' ? [] : [{ id: INSTALLED_FILE, error: err.message }] }
