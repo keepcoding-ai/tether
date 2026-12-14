@@ -106,3 +106,11 @@ test('spans: only mentions of known members, with the @', () => {
   assert.deepEqual(mentionSpans(text, NAMES), [{ start: 3, end: 8, name: 'soul · bancada' }])
   assert.equal(text.slice(3, 8), '@soul')
 })
+
+test('"#" list: a term of digits only is an issue number and offers no channel', () => {
+  const chans = [{ name: 'sala-16', current: false }, { name: '16-norte', current: false }]
+  assert.deepEqual(filterChannelOptions('16', chans), [])
+  assert.deepEqual(filterChannelOptions('sala-1', chans).map(c => c.name), ['sala-16'])
+  assert.deepEqual(filterChannelOptions('sa', chans).map(c => c.name), ['sala-16'])
+  assert.equal(filterChannelOptions('', chans).length, 2)
+})
