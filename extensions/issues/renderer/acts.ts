@@ -58,6 +58,8 @@ export interface ActsHost {
   client: ActsClient
   /** The document as it is now. */
   doc(): IssueDocument | undefined
+  /** A field went away (closed, or its item left the issue): the pane may settle the form it held while the field was open. */
+  ended?(): void
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
   /** The app's context menu at page coordinates; `item`: the menu of an item, whose pins are the signs of its row (item-strip.ts). */
@@ -212,6 +214,9 @@ export class Acts implements RowActs {
     }
     return false
   }
+
+  /** A field is open, empty or not (the form of the screen stays while one is). */
+  editing(): boolean { return this.fields.size > 0 }
 
   /** Whether an issue-level act is running (for the strip's and the ⋯ button's own look). */
   running(name: string): boolean { return this.busy.has(`i:${name}`) }
@@ -525,6 +530,7 @@ export class Acts implements RowActs {
     f.el.remove()
     if (f.kind === 'n') this.sections?.relayout()
     else { this.touch(f.id); this.sections?.relayout() }
+    this.host.ended?.()
   }
 
   // ---- the list's listeners ----------------------------------------------------------------------
@@ -776,6 +782,7 @@ export class Acts implements RowActs {
       this.sections?.relayout()
       if (text.trim() !== '' && text !== f.base) this.host.headNote(`O item ${f.id} saiu da issue enquanto você escrevia. O seu texto: ${quoted(text)}. Copie-o se quiser.`)
     }
+    if (this.fields.size === 0) this.host.ended?.()
     for (const id of [...this.notes.keys()]) if (id !== '' && id !== BORN && ![...doc.questions, ...doc.deliverables, ...doc.yours].some((x) => x.id === id)) this.notes.delete(id)
   }
 
