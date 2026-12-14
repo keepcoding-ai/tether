@@ -706,7 +706,7 @@ describe('someone else resolved it while the person wrote', () => {
 })
 
 describe('the focus after an act', () => {
-  test('goes to the next thing waiting, round the list; with none left, stays inside the tab', async () => {
+  test('goes to the next thing waiting, else to the one before it; with none left, stays inside the tab', async () => {
     const scene = busyScene()
     const r = await setupActs(scene)
     r.daemon.handler = (name, a) => {
@@ -716,7 +716,7 @@ describe('the focus after an act', () => {
     }
     act(r.row('d4'), 'approve').fire('click')
     await tick()
-    assert.ok(doc.activeElement === r.row('q2'), 'the next waiting after d1, round the list, is q1')
+    assert.ok(doc.activeElement === r.row('q3'), 'nothing waits after the delivery: the question right before it')
     act(r.row('q2'), 'resolve').fire('click')
     r.press(r.input('q2'), 'Enter')
     await tick()
