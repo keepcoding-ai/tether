@@ -3,9 +3,9 @@
 //   "Conversas"  the Diretos of the agents that run now and the rooms (channels, broadcasts), from `chats.list`, live by
 //                the thin notice `chats.changed` (chats.ts);
 //   "Itens"      what the house declares as an item, read from `chats.catalog`: a row appears only when the catalog brings
-//                it (bolso-rules.ts itemRowsOf). The issues, the boards and the efforts (5b1) open their own list in this
-//                same column (items-lists.ts), and one of them opens at the right (items-view.ts); the other rows say
-//                "em breve".
+//                it (bolso-rules.ts itemRowsOf). The issues, the boards and the efforts (5b1), the notes, the previews
+//                and the processes (5b2) open their own list in this same column (items-lists.ts), and one of them opens
+//                at the right (items-view.ts, notes-view.ts, procs-view.ts); the other rows say "em breve".
 // On a phone (under 768 px) one thing takes the screen at a time: the list, then the conversation, with a way back (the
 // system's back gesture included). From the tablet on, the list stays at the left and what is open at the right.
 //
@@ -31,10 +31,14 @@ import { channelAfarOf } from './channel-afar-rules.ts'
 import { createChats, type ChatsSession, type ChatsStore } from './chats.ts'
 import { createItemLists, type ItemLists } from './items-lists.ts'
 import {
-  effortSub, isItemKind, isThingKind, ISSUE_FILTERS, issueSub, itemChangedOf, ITEMS_TEXT, THING_OF,
+  effortSub, isThingKind, ISSUE_FILTERS, issueSub, itemChangedOf, ITEMS_TEXT, kindOfRow, kindOfThing, ROW_OF_KIND,
   type IssueFilter, type ItemKind, type ThingKind,
 } from './items-rules.ts'
 import { mountThing, type ItemsSession, type ThingScreen } from './items-view.ts'
+import { NOTES_TEXT, noteSub, rowsOfList } from './notes-rules.ts'
+import { mountNote, mountPreview } from './notes-view.ts'
+import { PROCS_TEXT, procSub } from './procs-rules.ts'
+import { mountProc } from './procs-view.ts'
 import { mountDirect, type DirectAfar, type DirectSession } from './direct-afar.ts'
 import { remoteFiles } from './files.ts'
 import { EVT } from '../../../src/remote/index.ts'
@@ -96,7 +100,7 @@ export interface Bolso {
   snapshot(): {
     link: 'live' | 'offline' | 'loading'; layout: Layout; tab: 'chats' | 'items'; pane: 'list' | 'detail'; open: string | undefined
     /** The items' list shown in "Itens" (issues, boards, efforts), and how many times each list was read. */
-    itemKind: ItemKind | undefined; itemReads: Record<ItemKind, number>
+    itemKind: ItemKind | undefined; itemReads: ReturnType<ItemLists['reads']>
     thing?: ReturnType<ThingScreen['probe']>
     /** How many times the list was read in this session, and how many rows were built since the shell was mounted. */
     listReads: number; rowsBuilt: number
@@ -432,7 +436,7 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     if (tab === 'items' && itemKind && up) {
       const kind = itemKind
       const lists = up.lists
-      const row = itemRowsOf(chats.catalog).find(r => r.key === `item:${kind}`)
+      const row = itemRowsOf(chats.catalog).find(r => r.key === ROW_OF_KIND[kind])
       const title = row?.title ?? kind
       out.push({ key: 'up', said: title, build: () => {
         const bar = el('div', 'bl-up')
@@ -453,15 +457,25 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
           return bar
         } })
       }
-      const st = lists[kind]
-      const empty = kind === 'issues' ? ITEMS_TEXT.noIssues : kind === 'boards' ? ITEMS_TEXT.noBoards : ITEMS_TEXT.noEfforts
+      const st = kind === 'previews' ? lists.notes : lists[kind]
+      const empty = kind === 'issues' ? ITEMS_TEXT.noIssues : kind === 'boards' ? ITEMS_TEXT.noBoards : kind === 'efforts' ? ITEMS_TEXT.noEfforts
+        : kind === 'notes' ? NOTES_TEXT.noNotes : kind === 'previews' ? NOTES_TEXT.noPreviews : PROCS_TEXT.noProcs
+      const noteRows = kind === 'notes' || kind === 'previews' ? rowsOfList(lists.notes.rows, kind) : []
+      const shown = kind === 'notes' || kind === 'previews' ? noteRows.length : st.rows.length
       if (st.problem) note('n:problem', st.problem)
       else if (!st.loaded) note('n:load', TEXT.loading)
-      else if (st.rows.length === 0) note('n:empty', empty)
+      else if (shown === 0) note('n:empty', empty)
       const ic = row?.icon ?? 'squares-four'
       if (kind === 'issues') for (const r of lists.issues.rows) out.push({ key: `issue:${r.id}`, said: JSON.stringify(r), build: () => thingRow('issue', r.id, r.title, issueSub(r), r.withYou > 0, ic) })
       if (kind === 'boards') for (const r of lists.boards.rows) out.push({ key: `board:${r.id}`, said: JSON.stringify(r), build: () => thingRow('board', r.id, r.name, '', false, ic) })
       if (kind === 'efforts') for (const r of lists.efforts.rows) out.push({ key: `effort:${r.id}`, said: JSON.stringify(r), build: () => thingRow('effort', r.id, r.title, effortSub(r), r.openDecisions > 0, ic) })
+      const thing = kind === 'notes' ? 'note' : 'preview'
+      for (const r of noteRows) out.push({ key: `${thing}:${r.id}`, said: JSON.stringify(r), build: () => thingRow(thing, r.id, r.title, noteSub(r), false, ic) })
+      if (kind === 'procs') {
+        for (const r of lists.procs.rows) out.push({ key: `proc:${r.name}`, said: JSON.stringify(r), build: () => thingRow('proc', r.name, r.name, procSub(r), r.attention, ic) })
+        const beyond = lists.procs.beyond ?? 0
+        if (beyond > 0 && !st.problem) note('n:beyond', PROCS_TEXT.more(beyond))
+      }
       if (st.next) out.push({ key: 'more', said: 'more', build: () => actBtn('more', ITEMS_TEXT.more, 'bl-btn bl-more') })
       return out
     }
@@ -547,8 +561,7 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     if (d.thing) {
       title = d.thing.title()
       sub = d.thing.sub()
-      const kind = Object.entries(THING_OF).find(([, t]) => t === d.thing!.kind)?.[0]
-      const row = itemRowsOf(chats?.catalog ?? []).find(r => r.key === `item:${kind}`)
+      const row = itemRowsOf(chats?.catalog ?? []).find(r => r.key === ROW_OF_KIND[kindOfThing(d.thing!.kind)])
       mark = el('span', 'bl-av item')
       mark.append(glyphOf(row?.icon ?? '', 'squares-four'))
     } else if (d.open.kind === 'item') {
@@ -651,13 +664,17 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
   const mountThingOf = (u: Up, kind: ThingKind, id: string, from: Open | undefined): Detail => {
     const place = el('div', 'bl-thing')
     dbody.replaceChildren(place)
-    const thing = mountThing(place, kind, id, {
+    const deps = {
       session: u.session.live,
       canWrite: () => o.manage?.caps.items === true,
       onLocked: o.onLocked,
-      openIssue: issue => openDetail({ kind: 'issue', id: issue }, detail?.open),
+      openIssue: (issue: string) => openDetail({ kind: 'issue', id: issue }, detail?.open),
       named: schedule,
-    })
+      canManageProcs: () => o.manage?.caps.procs === true,
+      ...(o.manage ? { procAct: (name: 'procs.start' | 'procs.stop' | 'procs.restart', body: Record<string, unknown>) => o.manage!.act(name, body) } : {}),
+    }
+    const thing = kind === 'note' ? mountNote(place, id, deps) : kind === 'preview' ? mountPreview(place, id, deps)
+      : kind === 'proc' ? mountProc(place, id, deps) : mountThing(place, kind, id, deps)
     return { open: { kind, id }, thing, ...(from ? { from } : {}), dispose: () => { thing.dispose(); place.remove() } }
   }
 
@@ -704,6 +721,8 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
   const enterKind = (kind: ItemKind | undefined): void => {
     if (itemKind === kind) return
     itemKind = kind
+    // A list no notice keeps fresh (notes, previews, processes) is read again each time the person enters it.
+    if (kind) up?.lists.entered(kind)
     paintList()
   }
 
@@ -718,7 +737,8 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     const kind = b?.dataset.kind
     if (!key || !kind) return
     const id = key.slice(kind === 'room' ? 5 : kind.length + 1)
-    if (kind === 'item' && isItemKind(id)) { enterKind(id); return }
+    const listKind = kind === 'item' ? kindOfRow(key) : undefined
+    if (listKind) { enterKind(listKind); return }
     if (kind === 'direct' || kind === 'room' || kind === 'item' || isThingKind(kind)) openDetail({ kind, id })
   })
   /** The way back: to what opened this (a board's card opened its issue), else to the list. */
@@ -861,7 +881,7 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     snapshot: () => ({
       link, layout, tab, pane: detail ? 'detail' : 'list', open: detail ? openKey(detail.open) : undefined,
       listReads: up?.chats.reads ?? 0, rowsBuilt,
-      itemKind, itemReads: { issues: up?.lists.issues.reads ?? 0, boards: up?.lists.boards.reads ?? 0, efforts: up?.lists.efforts.reads ?? 0 },
+      itemKind, itemReads: up?.lists.reads() ?? { issues: 0, boards: 0, efforts: 0, notes: 0, procs: 0 },
       ...(detail?.thing ? { thing: detail.thing.probe() } : {}),
       ...(detail?.direct ? { direct: detail.direct.probe() } : {}),
     }),

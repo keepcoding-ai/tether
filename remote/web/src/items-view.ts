@@ -31,6 +31,10 @@ export interface ThingDeps {
   onLocked(): void
   /** A board's card opens its issue. */
   openIssue(id: string): void
+  /** The device holds `manage:procs`: a process's acts are drawn (5b2). */
+  canManageProcs?(): boolean
+  /** A process's act, through the manager (its actId kept until the answer, resent on a fall). */
+  procAct?(name: 'procs.start' | 'procs.stop' | 'procs.restart', body: Record<string, unknown>): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; code: string }>
   /** The head's words (title, second line) changed. */
   named(): void
 }
@@ -56,7 +60,7 @@ const OK_MS = 4_000
 
 // ---------------------------------------------------------------- the parts every screen shares
 
-interface Base {
+export interface Base {
   root: HTMLElement
   /** One request; a refusal shows its words and gives undefined. */
   read(name: string, body: Record<string, unknown>): Promise<Record<string, unknown> | undefined>
@@ -71,16 +75,27 @@ interface Base {
   part(slot: HTMLElement, said: string, build: () => Node[]): void
   disposed(): boolean
   counts: { reads: number; acts: Record<string, number> }
+  /** The body of the last refusal (a screen that reacts to a code, as a note's conflict). */
+  refused(): Record<string, unknown> | undefined
   dispose(): void
 }
 
-function base(place: HTMLElement, d: ThingDeps, cls: string, load: () => Promise<void>): Base {
+export interface BaseOptions {
+  /** A refusal in this screen's words (else items-rules.ts refusalOf). */
+  words?(status: number, body: Record<string, unknown>): string
+  /** The read-only line: its words, and whether it shows now (a preview has none: it only reads). */
+  readOnly?: { text: string; shows(): boolean } | false
+}
+
+export function base(place: HTMLElement, d: ThingDeps, cls: string, load: () => Promise<void>, o: BaseOptions = {}): Base {
   const root = el('div', `it ${cls}`)
   const status = el('p', 'it-note')
   status.setAttribute('role', 'status')
   status.hidden = true
-  const ro = el('p', 'it-ro', T.readOnly)
-  ro.hidden = d.canWrite()
+  const ro = el('p', 'it-ro', o.readOnly ? o.readOnly.text : T.readOnly)
+  ro.hidden = o.readOnly === false ? true : o.readOnly ? !o.readOnly.shows() : d.canWrite()
+  const words = o.words ?? refusalOf
+  let lastRefusal: Record<string, unknown> | undefined
   root.append(status, ro)
   place.replaceChildren(root)
   let gone = false
@@ -107,15 +122,17 @@ function base(place: HTMLElement, d: ThingDeps, cls: string, load: () => Promise
 
   return {
     root, note, counts,
+    refused: () => lastRefusal,
     disposed: () => gone,
     busy: () => acting,
     read: async (name, body) => {
       counts.reads++
       const r = await d.session.request(code(name), body)
       if (gone) return undefined
-      if (r.status === RES_STATUS.ok) return r.body
+      if (r.status === RES_STATUS.ok) { lastRefusal = undefined; return r.body }
       if (r.status === RES_STATUS.locked) d.onLocked()
-      note(refusalOf(r.status, r.body))
+      lastRefusal = r.body
+      note(words(r.status, r.body))
       return undefined
     },
     act: async (name, body) => {
@@ -126,9 +143,10 @@ function base(place: HTMLElement, d: ThingDeps, cls: string, load: () => Promise
       try {
         const r = await d.session.request(code(name), body, { actId: randomBytes(16) })
         if (gone) return undefined
-        if (r.status === RES_STATUS.ok) { note(T.saved, 'ok'); return r.body }
+        if (r.status === RES_STATUS.ok) { lastRefusal = undefined; note(T.saved, 'ok'); return r.body }
         if (r.status === RES_STATUS.locked) d.onLocked()
-        note(refusalOf(r.status, r.body))
+        lastRefusal = r.body
+        note(words(r.status, r.body))
         return undefined
       } finally { acting = false; root.removeAttribute('aria-busy') }
     },
@@ -142,9 +160,9 @@ function base(place: HTMLElement, d: ThingDeps, cls: string, load: () => Promise
   }
 }
 
-const slot = (cls: string): HTMLElement => el('section', `it-sec ${cls}`)
+export const slot = (cls: string): HTMLElement => el('section', `it-sec ${cls}`)
 
-function button(label: string, cls: string, run: () => void): HTMLButtonElement {
+export function button(label: string, cls: string, run: () => void): HTMLButtonElement {
   const b = el('button', cls, label)
   b.type = 'button'
   b.addEventListener('click', run)
@@ -163,7 +181,7 @@ function box(drafts: Map<string, string>, key: string, placeholder: string, rows
 }
 
 /** Markdown as the Direto draws it: the channels' renderer, text nodes only; a link of the web opens in another tab. */
-function markdown(text: string): HTMLElement {
+export function markdown(text: string): HTMLElement {
   const m = el('div', 'it-md md')
   m.append(markdownNodes(text, {
     leaf: (t, parent) => { parent.append(t) },
@@ -179,10 +197,10 @@ function markdown(text: string): HTMLElement {
   return m
 }
 
-const heading = (text: string): HTMLElement => el('h2', 'it-h', text)
-const chip = (text: string, cls = ''): HTMLElement => el('span', `it-chip ${cls}`.trim(), text)
+export const heading = (text: string): HTMLElement => el('h2', 'it-h', text)
+export const chip = (text: string, cls = ''): HTMLElement => el('span', `it-chip ${cls}`.trim(), text)
 
-function fields(rows: readonly [string, string | undefined][]): HTMLElement {
+export function fields(rows: readonly [string, string | undefined][]): HTMLElement {
   const dl = el('dl', 'it-fields')
   for (const [k, v] of rows) if (v) dl.append(el('dt', '', k), el('dd', '', v))
   return dl

@@ -254,3 +254,11 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
 .it-tags { flex: 1 1 auto; min-width: 0; }
 .bl[data-layout="tablet"] .it { padding-left: 1.5rem; padding-right: 1.5rem; }
 .bl[data-layout="tablet"] .it-board { padding-right: 0; }
+/* Notes, previews and processes (5b2). */
+.bl .it-note-in { width: 100%; min-height: 16rem; font-family: ui-monospace, Consolas, monospace; font-size: .9375rem; line-height: 1.45; resize: vertical; }
+.it-dirty { font-size: .8125rem; }
+.it-warn, .it-conflict { margin: 0 0 .75rem; padding: .625rem .75rem; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--x-alert) 60%, var(--border)); background: var(--bg-2); }
+.it-conflict p { margin: 0 0 .5rem; overflow-wrap: anywhere; }
+.it-frame { display: block; width: 100%; height: min(70vh, 40rem); border: 1px solid var(--border); border-radius: var(--radius); background: #fff; color-scheme: light; }
+.it-img { display: block; max-width: 100%; height: auto; border-radius: var(--radius); }
+.it-chip.warn { color: var(--x-alert); }
