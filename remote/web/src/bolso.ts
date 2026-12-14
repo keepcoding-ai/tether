@@ -3,7 +3,9 @@
 //   "Conversas"  the Diretos of the agents that run now and the rooms (channels, broadcasts), from `chats.list`, live by
 //                the thin notice `chats.changed` (chats.ts);
 //   "Itens"      what the house declares as an item, read from `chats.catalog`: a row appears only when the catalog brings
-//                it (bolso-rules.ts itemRowsOf). Opening one says "em breve" in this cut.
+//                it (bolso-rules.ts itemRowsOf). The issues, the boards and the efforts (5b1) open their own list in this
+//                same column (items-lists.ts), and one of them opens at the right (items-view.ts); the other rows say
+//                "em breve".
 // On a phone (under 768 px) one thing takes the screen at a time: the list, then the conversation, with a way back (the
 // system's back gesture included). From the tablet on, the list stays at the left and what is open at the right.
 //
@@ -27,8 +29,15 @@ import {
 import { ChannelAfar } from './channel-afar.ts'
 import { channelAfarOf } from './channel-afar-rules.ts'
 import { createChats, type ChatsSession, type ChatsStore } from './chats.ts'
+import { createItemLists, type ItemLists } from './items-lists.ts'
+import {
+  effortSub, isItemKind, isThingKind, ISSUE_FILTERS, issueSub, itemChangedOf, ITEMS_TEXT, THING_OF,
+  type IssueFilter, type ItemKind, type ThingKind,
+} from './items-rules.ts'
+import { mountThing, type ItemsSession, type ThingScreen } from './items-view.ts'
 import { mountDirect, type DirectAfar, type DirectSession } from './direct-afar.ts'
 import { remoteFiles } from './files.ts'
+import { EVT } from '../../../src/remote/index.ts'
 import { bindHouseHues, RemoteHouse, remoteChannelHost, type RemoteSource } from './host.ts'
 import type { Manager } from './manage.ts'
 import { createMenu } from './menu.ts'
@@ -47,7 +56,7 @@ export interface OfflineState {
 
 /** What the shell reads a session through: its requests, and the channels' source over it (source.ts, the tree off). */
 export interface BolsoSession {
-  live: ChatsSession & DirectSession
+  live: ChatsSession & DirectSession & ItemsSession
   source: RemoteSource
 }
 
@@ -86,6 +95,9 @@ export interface Bolso {
   /** What a capture or a test reads of the screen: text and flags, never elements. */
   snapshot(): {
     link: 'live' | 'offline' | 'loading'; layout: Layout; tab: 'chats' | 'items'; pane: 'list' | 'detail'; open: string | undefined
+    /** The items' list shown in "Itens" (issues, boards, efforts), and how many times each list was read. */
+    itemKind: ItemKind | undefined; itemReads: Record<ItemKind, number>
+    thing?: ReturnType<ThingScreen['probe']>
     /** How many times the list was read in this session, and how many rows were built since the shell was mounted. */
     listReads: number; rowsBuilt: number
     direct?: ReturnType<DirectAfar['probe']>
@@ -108,6 +120,8 @@ const glyphOf = (name: string, fallback: IconName): SVGSVGElement => glyph((ICON
 interface Up {
   session: BolsoSession
   chats: ChatsStore
+  /** The issues', boards' and efforts' lists of "Itens". */
+  lists: ItemLists
   kit: RoomKit | undefined
   /** The Diretos as agents (the channel's view names and draws who speaks by them): the same array while the list is. */
   agents(): AgentRef[]
@@ -122,7 +136,11 @@ interface RoomKit {
 }
 
 /** What is open at the right (or over the list, on the phone). */
-interface Detail { open: Open; dispose(): void; direct?: DirectAfar; wrap?: HTMLElement }
+interface Detail {
+  open: Open; dispose(): void; direct?: DirectAfar; wrap?: HTMLElement; thing?: ThingScreen
+  /** What was open before it (a board, when its card opened the issue): the way back returns there. */
+  from?: Open
+}
 
 /** A row of the list as drawn: its element and what it said when it was built. */
 interface Drawn { element: HTMLElement; said: string }
@@ -134,6 +152,8 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
   let layout: Layout = layoutOf(window.innerWidth)
   let link: 'loading' | 'live' | 'offline' = 'loading'
   let tab: 'chats' | 'items' = 'chats'
+  /** The items' list "Itens" shows (an issue's, a board's, an effort's), or the rows of the catalog. */
+  let itemKind: ItemKind | undefined
   let up: Up | undefined
   let detail: Detail | undefined
   let offlineState: OfflineState = {}
@@ -374,6 +394,32 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     return b
   }
 
+  /** A row of an items' list: an issue, a board, an effort. */
+  const thingRow = (kind: ThingKind, id: string, title: string, sub: string, calls: boolean, ic: string): HTMLElement => {
+    const b = el('button', 'bl-row')
+    b.type = 'button'
+    b.dataset.key = `${kind}:${id}`
+    b.dataset.kind = kind
+    if (calls) b.dataset.calls = ''
+    const a = el('span', 'bl-av item')
+    a.setAttribute('aria-hidden', 'true')
+    a.append(glyphOf(ic, 'squares-four'))
+    const names = el('span', 'bl-rn')
+    names.append(el('span', 'bl-rt', title))
+    if (sub) { const s2 = el('span', 'bl-rs'); s2.append(el('span', 'bl-rs-w', sub)); names.append(s2) }
+    b.append(a, names)
+    return b
+  }
+  /** A gesture of the list that is not a row: back to "Itens", a filter, the next page. */
+  const actBtn = (act: string, label: string, cls: string, icn?: IconName): HTMLButtonElement => {
+    const b = el('button', cls)
+    b.type = 'button'
+    b.dataset.act = act
+    if (icn) b.append(glyph(icn))
+    b.append(el('span', '', label))
+    return b
+  }
+
   const heading = (text: string): HTMLElement => { const h = el('h2', 'bl-h', text); return h }
   const line = (text: string, cls = 'bl-note'): HTMLElement => el('p', cls, text)
 
@@ -383,6 +429,42 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     const note = (key: string, text: string): void => { out.push({ key, said: text, build: () => line(text) }) }
     const chats = up?.chats
     if (!chats) return out
+    if (tab === 'items' && itemKind && up) {
+      const kind = itemKind
+      const lists = up.lists
+      const row = itemRowsOf(chats.catalog).find(r => r.key === `item:${kind}`)
+      const title = row?.title ?? kind
+      out.push({ key: 'up', said: title, build: () => {
+        const bar = el('div', 'bl-up')
+        bar.append(actBtn('up', ITEMS_TEXT.back, 'bl-upb', 'arrow-left'), el('b', 'bl-up-t', title))
+        return bar
+      } })
+      if (kind === 'issues') {
+        const f = lists.filter
+        out.push({ key: 'filters', said: f, build: () => {
+          const bar = el('div', 'bl-filters')
+          bar.setAttribute('role', 'radiogroup')
+          for (const x of ISSUE_FILTERS) {
+            const b = actBtn(`filter:${x.id}`, x.label, 'bl-chip')
+            b.setAttribute('role', 'radio')
+            b.setAttribute('aria-checked', String(x.id === f))
+            bar.append(b)
+          }
+          return bar
+        } })
+      }
+      const st = lists[kind]
+      const empty = kind === 'issues' ? ITEMS_TEXT.noIssues : kind === 'boards' ? ITEMS_TEXT.noBoards : ITEMS_TEXT.noEfforts
+      if (st.problem) note('n:problem', st.problem)
+      else if (!st.loaded) note('n:load', TEXT.loading)
+      else if (st.rows.length === 0) note('n:empty', empty)
+      const ic = row?.icon ?? 'squares-four'
+      if (kind === 'issues') for (const r of lists.issues.rows) out.push({ key: `issue:${r.id}`, said: JSON.stringify(r), build: () => thingRow('issue', r.id, r.title, issueSub(r), r.withYou > 0, ic) })
+      if (kind === 'boards') for (const r of lists.boards.rows) out.push({ key: `board:${r.id}`, said: JSON.stringify(r), build: () => thingRow('board', r.id, r.name, '', false, ic) })
+      if (kind === 'efforts') for (const r of lists.efforts.rows) out.push({ key: `effort:${r.id}`, said: JSON.stringify(r), build: () => thingRow('effort', r.id, r.title, effortSub(r), r.openDecisions > 0, ic) })
+      if (st.next) out.push({ key: 'more', said: 'more', build: () => actBtn('more', ITEMS_TEXT.more, 'bl-btn bl-more') })
+      return out
+    }
     if (tab === 'items') {
       const rows = itemRowsOf(chats.catalog)
       if (rows.length === 0) note('n:items', chats.loaded ? TEXT.noItems : TEXT.loading)
@@ -409,6 +491,8 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
   const paintList = (): void => {
     if (layout === 'phone' && detail) { listStale = true; return }
     listStale = false
+    // The items' list on screen is read when it was never read, or changed at the house while out of sight.
+    if (tab === 'items' && itemKind) up?.lists.show(itemKind)
     const want = wanted()
     const keep = new Set(want.map(w => w.key))
     for (const [key, d] of drawn) if (!keep.has(key)) { d.element.remove(); drawn.delete(key) }
@@ -449,6 +533,7 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     if (empty.hidden !== !!d) empty.hidden = !!d
     set(main, 'kind', d?.open.kind ?? 'none')
     if (!d) {
+      if (main.dataset.trail !== undefined) delete main.dataset.trail
       // Nothing open: the head keeps no name of what was (offline, nothing of the house stays in the page).
       if (dtitle.textContent !== '') dtitle.textContent = ''
       if (dsub.textContent !== '') dsub.textContent = ''
@@ -459,7 +544,14 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     let title = ''
     let sub = ''
     let mark: HTMLElement | undefined
-    if (d.open.kind === 'item') {
+    if (d.thing) {
+      title = d.thing.title()
+      sub = d.thing.sub()
+      const kind = Object.entries(THING_OF).find(([, t]) => t === d.thing!.kind)?.[0]
+      const row = itemRowsOf(chats?.catalog ?? []).find(r => r.key === `item:${kind}`)
+      mark = el('span', 'bl-av item')
+      mark.append(glyphOf(row?.icon ?? '', 'squares-four'))
+    } else if (d.open.kind === 'item') {
       const row = itemRowsOf(chats?.catalog ?? []).find(r => r.key === openKey(d.open))
       title = row?.title ?? TEXT.items
     } else {
@@ -471,7 +563,8 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     }
     if (dtitle.textContent !== title) dtitle.textContent = title
     if (dsub.textContent !== sub) dsub.textContent = sub
-    const said = mark ? `${mark.className}|${mark.textContent}|${mark.style.getPropertyValue('--bl-hue')}` : ''
+    const said = mark ? `${mark.className}|${mark.textContent}|${mark.style.getPropertyValue('--bl-hue')}|${d.thing?.kind ?? ''}` : ''
+    if (d.from) set(main, 'trail', ''); else if (main.dataset.trail !== undefined) delete main.dataset.trail
     if (dmark.dataset.said !== said) { dmark.dataset.said = said; dmark.replaceChildren(...(mark ? [mark] : [])) }
   }
 
@@ -555,6 +648,19 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     return { open, dispose: () => box.remove() }
   }
 
+  const mountThingOf = (u: Up, kind: ThingKind, id: string, from: Open | undefined): Detail => {
+    const place = el('div', 'bl-thing')
+    dbody.replaceChildren(place)
+    const thing = mountThing(place, kind, id, {
+      session: u.session.live,
+      canWrite: () => o.manage?.caps.items === true,
+      onLocked: o.onLocked,
+      openIssue: issue => openDetail({ kind: 'issue', id: issue }, detail?.open),
+      named: schedule,
+    })
+    return { open: { kind, id }, thing, ...(from ? { from } : {}), dispose: () => { thing.dispose(); place.remove() } }
+  }
+
   const mountDirectOf = (u: Up, id: string): Detail => {
     const place = el('div', 'bl-direct')
     dbody.replaceChildren(place)
@@ -566,13 +672,14 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     return { open: { kind: 'direct', id }, direct, dispose: () => { direct.dispose(); place.remove() } }
   }
 
-  function openDetail(open: Open): void {
+  function openDetail(open: Open, from?: Open): void {
     const u = up
     if (!u || disposed) return
     if (detail && openKey(detail.open) === openKey(open)) return
     const had = detail !== undefined
     detail?.dispose()
-    detail = open.kind === 'direct' ? mountDirectOf(u, open.id) : open.kind === 'room' ? mountRoom(u, open.id) : mountItem(open)
+    detail = open.kind === 'direct' ? mountDirectOf(u, open.id) : open.kind === 'room' ? mountRoom(u, open.id)
+      : open.kind === 'item' ? mountItem(open) : mountThingOf(u, open.kind, open.id, from)
     // The phone's back gesture (and the browser's) closes what is open instead of leaving the app.
     if (!had && !pushed) { try { history.pushState({ bolso: 'detail' }, '') ; pushed = true } catch { /* no history here */ } }
     paintTop()
@@ -593,14 +700,30 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     else paintCurrent()
   }
 
+  /** "Itens" shows an items' list, or the catalog's rows again. */
+  const enterKind = (kind: ItemKind | undefined): void => {
+    if (itemKind === kind) return
+    itemKind = kind
+    paintList()
+  }
+
   list.addEventListener('click', ev => {
-    const b = ev.target instanceof Element ? ev.target.closest<HTMLElement>('.bl-row') : null
+    const t = ev.target instanceof Element ? ev.target : null
+    const act = t?.closest<HTMLElement>('[data-act]')?.dataset.act
+    if (act === 'up') { enterKind(undefined); return }
+    if (act === 'more') { if (itemKind) up?.lists.more(itemKind); return }
+    if (act?.startsWith('filter:')) { up?.lists.setFilter(act.slice(7) as IssueFilter); return }
+    const b = t?.closest<HTMLElement>('.bl-row')
     const key = b?.dataset.key
     const kind = b?.dataset.kind
-    if (!key || (kind !== 'direct' && kind !== 'room' && kind !== 'item')) return
-    openDetail({ kind, id: key.slice(kind === 'room' ? 5 : kind.length + 1) })
+    if (!key || !kind) return
+    const id = key.slice(kind === 'room' ? 5 : kind.length + 1)
+    if (kind === 'item' && isItemKind(id)) { enterKind(id); return }
+    if (kind === 'direct' || kind === 'room' || kind === 'item' || isThingKind(kind)) openDetail({ kind, id })
   })
-  back.addEventListener('click', () => closeDetail(false))
+  /** The way back: to what opened this (a board's card opened its issue), else to the list. */
+  const goBack = (): void => { if (detail?.from) openDetail(detail.from); else closeDetail(false) }
+  back.addEventListener('click', goBack)
   // Landing on the entry this page pushed is no way back (a close and an open crossed): only the entry under it closes.
   const onPop = (ev: PopStateEvent): void => {
     const at = ev.state as { bolso?: unknown } | null
@@ -611,7 +734,7 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     if (ev.key !== 'Escape' || ev.defaultPrevented || !detail || menu.isOpen()) return
     // Esc in a box that holds text is the box's (it never throws the conversation away).
     if (ev.target instanceof HTMLTextAreaElement || ev.target instanceof HTMLInputElement) return
-    closeDetail(false)
+    goBack()
   }
   shell.addEventListener('keydown', onKey)
 
@@ -639,18 +762,20 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     off.hidden = true
     body.hidden = false
     const chats = createChats(session.live, { onLocked: o.onLocked, ...(o.onContact ? { onContact: o.onContact } : {}) })
+    const lists = createItemLists(session.live, { onLocked: o.onLocked })
     let agentsOf: Chats | undefined
     let agents: AgentRef[] = []
     const u: Up = {
-      session, chats, kit: undefined,
+      session, chats, lists, kit: undefined,
       agents: () => {
         const l = chats.list
         if (l !== agentsOf) { agentsOf = l; agents = (l?.directs ?? []).map(d => ({ id: d.id, kind: d.engine, name: d.name })) }
         return agents
       },
-      dispose: () => { sub.dispose(); chats.dispose(); u.kit?.dispose() },
+      dispose: () => { sub.dispose(); subItems.dispose(); chats.dispose(); lists.dispose(); u.kit?.dispose() },
     }
     const sub = chats.onChange(schedule)
+    const subItems = lists.onChange(schedule)
     up = u
     link = 'loading'
     chats.start()
@@ -678,6 +803,8 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
   // What the device may do in a room came (or changed) with the session's scopes: the open views read again.
   if (o.manage) {
     o.manage.onChange = () => {
+      // The items' acts follow `items:write` (they are drawn or not).
+      detail?.thing?.caps()
       const afar = JSON.stringify(channelAfarOf(o.manage!.caps) ?? null)
       if (afar === lastAfar) return
       lastAfar = afar
@@ -719,10 +846,23 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     online,
     offline,
     retryIn: seconds => { offlineState = { ...offlineState, retryInS: seconds }; if (link === 'offline') paintOffline() },
-    heard: (evt, b) => (up?.chats.heard(evt, b) ?? false) || (detail?.direct?.heard(evt, b) ?? false),
+    heard: (evt, b) => {
+      if (evt === EVT.itemsChanged.code) {
+        const c = itemChangedOf(b)
+        if (c && up) {
+          const shown = tab === 'items' && !(layout === 'phone' && detail) ? itemKind : undefined
+          up.lists.changed(c, shown)
+          detail?.thing?.changed(c)
+        }
+        return true
+      }
+      return (up?.chats.heard(evt, b) ?? false) || (detail?.direct?.heard(evt, b) ?? false)
+    },
     snapshot: () => ({
       link, layout, tab, pane: detail ? 'detail' : 'list', open: detail ? openKey(detail.open) : undefined,
       listReads: up?.chats.reads ?? 0, rowsBuilt,
+      itemKind, itemReads: { issues: up?.lists.issues.reads ?? 0, boards: up?.lists.boards.reads ?? 0, efforts: up?.lists.efforts.reads ?? 0 },
+      ...(detail?.thing ? { thing: detail.thing.probe() } : {}),
       ...(detail?.direct ? { direct: detail.direct.probe() } : {}),
     }),
     dispose: () => {
