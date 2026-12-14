@@ -5,6 +5,7 @@
 import { randomBytes } from 'node:crypto'
 import { oneLine } from '../../../app/shared/records/ids.ts'
 import { slotIsLive, slotTitle } from '../../../app/shared/agent-info.ts'
+import { attachmentName } from '../../../app/shared/tether-url.ts'
 import type { DoorDelivery } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { DeskMap, SlotState } from '../../../src/daemon/protocol.ts'
@@ -536,7 +537,19 @@ export async function seePauseOf(ctx: IssuesCtx, by: Who, a: ArgsOf<'seen'>): Pr
 const baseName = (p: string): string => p.split(/[\\/]/).pop() ?? p
 const SECRET_NAME = 'arquivo com nome de segredo (.env, chaves, certificados, credenciais) não é anexado; guarde-o fora da issue e diga onde ele está, sem o conteúdo'
 
-/** Writes the markdown block of an item, replaces it, or takes it out (`text: ""`: the file is kept apart in blocks/.removed/). */
+/** The most a mark has: a word or two beside the attachment's name. */
+const MARK_MAX = 24
+
+/** The mark as it is kept ("" for none), or the refusal of one that is not a word or two. */
+function markText(raw: string): string {
+  const mark = raw.trim()
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x1f\x7f\u0085\u2028\u2029]/.test(mark)) throw new IssueError('bad-line', 'mark: a marca é uma linha só; o que não cabe nela vai no bloco do anexo, com `block` e o item file:<nome>')
+  if (mark.length > MARK_MAX) throw new IssueError('long-text', `mark: tem ${mark.length} caracteres e o máximo é ${MARK_MAX}; use uma ou duas palavras ("pronto", "6 decisões") e ponha o resto no bloco do anexo, com \`block\` e o item file:<nome>`)
+  return mark
+}
+
+/** Writes the markdown block of an item or of an attachment (`file:<name>`), replaces it, or takes it out (`text: ""`: the file is kept apart in a .removed/ folder). */
 export async function setBlock(ctx: IssuesCtx, by: Who, a: ArgsOf<'block'>): Promise<ActOutcome> {
   if (a.text.length > BLOCK_MAX) throw new IssueError('long-text', `block: tem ${a.text.length} caracteres e o máximo é ${BLOCK_MAX}; divida o texto em arquivos e anexe-os com \`attach\``)
   const { id } = await resolveIssue(ctx, a.issue)
@@ -544,10 +557,15 @@ export async function setBlock(ctx: IssuesCtx, by: Who, a: ArgsOf<'block'>): Pro
 }
 
 
-/** The one door of `attach` (verb and request): a `path` is copied in, a `content` (base64, with its `name`) is written in. A secret's name is refused. */
+/** The one door of `attach` (verb and request): a `path` is copied in, a `content` (base64, with its `name`) is written in. A secret's name is refused. A `mark` with only the `name` marks an attachment that is there, and says nothing in the channel. */
 export async function attachAny(ctx: IssuesCtx, by: Who, a: ArgsOf<'attach'>): Promise<ActOutcome & { name: string }> {
   if (a.content !== undefined && a.path !== undefined) throw new IssueError('bad-arg', 'attach: passe path ou content, não os dois')
-  if (a.content === undefined && a.path === undefined) throw new IssueError('bad-arg', 'attach: passe path (um arquivo desta máquina) ou content (base64) com name')
+  const mark = a.mark === undefined ? undefined : markText(a.mark)
+  if (a.content === undefined && a.path === undefined) {
+    if (mark === undefined || a.name === undefined) throw new IssueError('bad-arg', 'attach: passe path (um arquivo desta máquina) ou content (base64) com name; para marcar um anexo que já existe, passe name e mark')
+    const r = await ctx.store.markAttachment((await resolveIssue(ctx, a.issue)).id, by, a.name, mark)
+    return { ...finish(ctx, r), name: r.name }
+  }
   if ((a.path !== undefined && isSecretName(baseName(a.path))) || (a.name !== undefined && isSecretName(a.name))) throw new IssueError('secret-file', SECRET_NAME)
   let bytes: Buffer | undefined
   if (a.content !== undefined) {
@@ -559,12 +577,12 @@ export async function attachAny(ctx: IssuesCtx, by: Who, a: ArgsOf<'attach'>): P
     bytes = Buffer.from(a.content, 'base64')
   }
   const { id } = await resolveIssue(ctx, a.issue)
-  const r = await ctx.store.attach(id, by, { ...a.name !== undefined ? { name: a.name } : {}, ...a.path !== undefined ? { sourcePath: a.path } : {}, ...bytes ? { bytes } : {} })
+  const r = await ctx.store.attach(id, by, { ...a.name !== undefined ? { name: a.name } : {}, ...a.path !== undefined ? { sourcePath: a.path } : {}, ...bytes ? { bytes } : {}, ...mark ? { mark } : {} })
   await personSays(ctx, by, r, { attached: r.name })
   return { ...finish(ctx, r), name: r.name }
 }
 
-/** Moves an attachment to attachments/.removed/ (never deletes). */
+/** Moves an attachment to attachments/.removed/, with its block and its mark (never deletes). */
 export async function detachFile(ctx: IssuesCtx, by: Who, a: ArgsOf<'detach'>): Promise<ActOutcome> {
   const { id } = await resolveIssue(ctx, a.issue)
   return finish(ctx, await ctx.store.detach(id, by, a.name))
@@ -577,8 +595,10 @@ export async function attachmentPath(ctx: IssuesCtx, a: ArgsOf<'path'>): Promise
 }
 
 /** The text of the block of `item`, read now and only because it was asked for (`read` with an item); undefined when the item has none. */
-export async function blockOf(ctx: IssuesCtx, doc: Pick<IssueDocument, 'summary' | SectionKey>, item: string | undefined): Promise<string | undefined> {
+export async function blockOf(ctx: IssuesCtx, doc: Pick<IssueDocument, 'summary' | 'attachments' | SectionKey>, item: string | undefined): Promise<string | undefined> {
   if (item === undefined) return undefined
+  const file = attachmentName(item)
+  if (file !== undefined) return doc.attachments?.find((x) => x.name === file)?.block ? ctx.store.readBlock(doc.summary.id, item) : undefined
   const found = LISTS.flatMap((s) => (doc[s] ?? []) as ReadonlyArray<{ id: string; block?: true }>).find((i) => i.id === item)
   return found?.block ? ctx.store.readBlock(doc.summary.id, item) : undefined
 }

@@ -3,6 +3,7 @@
 // every cut says how to get what it left out. Whatever the plan's size, the default read is bounded by the constants below.
 // Pure: it takes the document as the screen's `read` gives it.
 import { oneLine } from '../../../app/shared/records/ids.ts'
+import { attachmentName } from '../../../app/shared/tether-url.ts'
 import { sizeLabel } from '../../channels/attachments.ts'
 import { DELIVERABLE_STATE_NAME, STAGE_NAME, deliveryState, issueNo, planStateCount } from '../words.ts'
 import { PLAN_STATE_NAME, derivePlan, type PlanNode, type PlanView } from '../plan-walk.ts'
@@ -10,7 +11,7 @@ import { backWords, cut, isTopicId, PAUSE_NAME, quoted } from '../rules.ts'
 import { bodyOf } from '../vision-acts.ts'
 import { servesLines, topicText, visionLines } from './vision-view.ts'
 import type { ActivityRead } from './store.ts'
-import type { Deliverable, Deviation, IssueDocument, List, PlanState, Question, Stage, Summary, WfRule, Yours } from '../schema.ts'
+import type { Deliverable, Deviation, IssueAttachment, IssueDocument, List, PlanState, Question, Stage, Summary, WfRule, Yours } from '../schema.ts'
 
 /** Items of one kind the default read lists before "and N more". */
 export const DEFAULT_LISTED = 10
@@ -137,6 +138,11 @@ export function sectionText(doc: IssueDocument, section: List, all = false): str
 
 /** One item, whole; a plan item that has a branch brings it. */
 export function itemText(doc: IssueDocument, id: string): string {
+  const file = attachmentName(id)
+  if (file !== undefined) {
+    const a = doc.attachments?.find((x) => x.name === file)
+    return a ? `Anexo ${attachmentLine(a)}` : `${id}: não há anexo com esse nome na issue ${issueNo(doc.summary.number)}; veja os nomes com \`read\``
+  }
   if (isTopicId(id)) return topicText(doc, id, (d) => deliverableLine(d, true))
   const q = doc.questions.find((i) => i.id === id)
   if (q) return questionLine(q, true).join('\n')
@@ -286,9 +292,12 @@ export function fullRead(doc: IssueDocument, channel?: string, extras: ReadExtra
 
 const ATTACHMENTS_SHOWN = 10
 
-/** The attachments in a line: name, size and who put it (`read` lists them from the folder; the whole list is in the data). */
+/** One attachment: name, short mark, `[bloco]` when it has one, size, who put it and when. */
+const attachmentLine = (a: IssueAttachment): string => `${a.name}${a.mark ? ` · ${a.mark}` : ''}${a.block ? ' [bloco]' : ''} (${sizeLabel(a.size)}${a.byName ? `, por ${a.byName}` : ''}, ${day(a.at)})`
+
+/** The attachments in a line (`read` lists them from the folder; the whole list is in the data). */
 export function attachmentLines(list: IssueDocument['attachments']): string[] {
   if (!list || list.length === 0) return []
-  const shown = list.slice(0, ATTACHMENTS_SHOWN).map((a) => `${a.name} (${sizeLabel(a.size)}${a.byName ? `, por ${a.byName}` : ''}, ${day(a.at)})`)
+  const shown = list.slice(0, ATTACHMENTS_SHOWN).map(attachmentLine)
   return [`Anexos (${list.length}): ${shown.join('; ')}${list.length > shown.length ? `; e mais ${list.length - shown.length}` : ''}`]
 }

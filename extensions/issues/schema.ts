@@ -4,6 +4,7 @@
 // that fit and who may do what are the rules' (rules.ts, plan-rules.ts, item-rules.ts). `readStored` and `readArgs` are the two
 // doors: what does not fit becomes an IssueError that names the file or the verb, the field, the value seen and what to do.
 import { z } from 'zod'
+import { ATTACHMENT_PREFIX } from '../../app/shared/tether-url.ts'
 import { cut, ISSUE_ID_RE, IssueError, ITEM_ID_RE } from './rules.ts'
 
 export const SECTIONS = ['questions', 'plan', 'yours', 'deliverables'] as const
@@ -26,6 +27,8 @@ const idOf = (letter: string, example: string) => z.string().regex(new RegExp(`^
 const PlanId = idOf('p', 'p3')
 const DeliverableId = idOf('d', 'd3')
 const ItemId = z.string().regex(ITEM_ID_RE, 'id de item, como p3')
+/** What can have a block: an item, or an attachment by the key the links use (`file:<name>`); whether the name serves is the store's to say. */
+const BlockKey = z.string().regex(new RegExp(`${ITEM_ID_RE.source}|^${ATTACHMENT_PREFIX}`), 'id de item, como p3, ou um anexo, como file:relatorio.pdf')
 const RuleId = idOf('r', 'r3')
 const Count = z.number().int().nonnegative()
 
@@ -255,7 +258,7 @@ export const ChangedItem = z.union([Question, PlanItem.extend({ prev: PlanId.opt
 /** The event `issue`. No `summary`: the issue is gone. `description`: the body changed, read it again if it is in view. */
 export const IssueEvent = z.object({
   id: IssueId, rev: Count, summary: Summary.optional(), items: z.array(ChangedItem).optional(), removed: z.array(ItemId).optional(), description: z.literal(true).optional(),
-  /** The attachments folder changed (a file came or went): the list is not in the event, read it again if it is in view. */
+  /** The attachments folder changed (a file came or went, or the block or the mark of one changed): the list is not in the event, read it again if it is in view. */
   attachments: z.literal(true).optional(),
 })
 
@@ -263,7 +266,12 @@ export const IssueEvent = z.object({
 export const WorkflowEvent = z.object({ workflow: z.string(), removed: z.literal(true).optional() })
 
 /** A file in the issue's attachments folder, as `read` lists it: read from the folder at read time. `by` is empty for a file put there by hand. */
-export const IssueAttachment = z.object({ name: z.string(), size: Count, at: At, by: z.string().optional(), byName: z.string().optional() })
+export const IssueAttachment = z.object({ name: z.string(), size: Count, at: At, by: z.string().optional(), byName: z.string().optional(),
+  /** A word or two beside the name ("pronto"); absent when it has none. */
+  mark: z.string().optional(),
+  /** It has a markdown block, read with `read` and the item `file:<name>`. */
+  block: z.literal(true).optional(),
+})
 
 /** What the screen's `read` answers. */
 export const IssueDocument = z.object({
@@ -327,7 +335,7 @@ export const ARGS = {
     workflow: z.string().optional(),
   }).strict(),
   list: z.object({ ...filter, closed: z.boolean().optional(), limit: z.number().int().min(1).max(200).optional(), cursor: z.string().optional() }).strict(),
-  read: z.object({ issue: Ref, item: ItemId.optional(), section: z.enum(LISTS).optional(), activity: z.boolean().optional(), all: z.boolean().optional() }).strict(),
+  read: z.object({ issue: Ref, item: BlockKey.optional(), section: z.enum(LISTS).optional(), activity: z.boolean().optional(), all: z.boolean().optional() }).strict(),
   /** `vision`: the whole vision ("" takes it away); `why`: why it changed. */
   set: z.object({ issue: Ref, title: z.string().optional(), vision: z.string().optional(), description: z.string().optional(), why: z.string().optional(), owner: z.string().optional(), to: z.string().optional(), tags: z.array(z.string()).optional() }).strict(),
   /** The channel the issue is tied to: a room name or a channel id; "" unties it. */
@@ -356,15 +364,15 @@ export const ARGS = {
   link: z.object({ issue: Ref, item: ItemId.optional() }).strict(),
   /** Request only: the person's word about the issue, or an item of it (an attachment by its key), straight to an agent's pane. */
   discuss: z.object({ issue: Ref, item: z.string().optional(), agent: z.string(), text: z.string().optional() }).strict(),
-  /** The markdown block of an item: "" takes it out (the file is kept apart in blocks/.removed/). */
-  block: z.object({ issue: Ref, item: ItemId, text: z.string() }).strict(),
+  /** The markdown block of an item or of an attachment (`file:<name>`): "" takes it out (the file is kept apart in a .removed/ folder). */
+  block: z.object({ issue: Ref, item: BlockKey, text: z.string() }).strict(),
   /** The issue's workflow and the shared ones: `op` says which act (WORKFLOW_OPS). */
   workflow: z.object({
     op: z.enum(WORKFLOW_OPS), issue: Ref.optional(), shared: z.string().optional(), text: z.string().optional(), name: z.string().optional(), line: z.string().optional(),
     rule: RuleId.optional(), why: z.string().optional(), merge: z.boolean().optional(),
   }).strict(),
-  /** A file onto the issue: `path` (a file of this machine, copied in) or `content` (base64) with its `name`. */
-  attach: z.object({ issue: Ref, path: z.string().optional(), content: z.string().optional(), name: z.string().optional() }).strict(),
+  /** A file onto the issue: `path` (a file of this machine, copied in) or `content` (base64) with its `name`. `mark`: its short mark; with `name` alone, the mark of an attachment that is there ("" takes it out). */
+  attach: z.object({ issue: Ref, path: z.string().optional(), content: z.string().optional(), name: z.string().optional(), mark: z.string().optional() }).strict(),
   detach: z.object({ issue: Ref, name: z.string() }).strict(),
   /** Request only: where the issue's attachments are on disk, for the screen to open a file: the folder, or one attachment by `name`. */
   path: z.object({ issue: Ref, name: z.string().optional() }).strict(),
