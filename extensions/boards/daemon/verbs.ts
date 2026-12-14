@@ -8,7 +8,7 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon, VerbResult } from '../../../src/daemon/ext-api.ts'
 import { failOf, ok } from '../../channels/daemon/verbs/common.ts'
 import { inputSchemaOf } from '../../issues/daemon/json-schema.ts'
-import { lineOf, STAGES, type Filter } from '../filter-rules.ts'
+import { lineOf, newBoardFilter, STAGES, type Filter } from '../filter-rules.ts'
 import { VERB_NS } from '../manifest.ts'
 import { readVerbArgs, VERB_ARGS, type BoardRecord, type VerbArgsName, type VerbArgsOf } from '../schema.ts'
 import * as ops from './ops.ts'
@@ -23,11 +23,13 @@ export interface BoardVerbDef<N extends VerbArgsName = VerbArgsName> {
   positional?: readonly string[]
   /** The text carries everything the agent needs: the MCP door omits the data block. */
   textComplete?: boolean
-  run(ctx: ops.BoardsCtx, args: VerbArgsOf<N>): Promise<VerbResult>
+  /** `callerDesk`: the desk the calling agent's pane is in (absent: in the drawer or in no desk). Only `create` reads it. */
+  run(ctx: ops.BoardsCtx, args: VerbArgsOf<N>, callerDesk?: string): Promise<VerbResult>
 }
 
 const REF = 'The board: its id (`b_ab12cd3`) or its `tether://board/…` link. Left out, it is the board the person touched last on her screen, and the answer names it.'
-const FILTER = 'The cut of the issues, all conditions together: `{me?: any|q|d, agent?: {role: any|owner|to|opened, not, v: [slot ids]}, tags?: {how: any|all|none, v: [tags]}, mom?: [planning|doing|presenting|closed|suspended|hibernated] (suspended stay in their column; hibernated are out of the default list and come in only when named), date?: {by: changed|opened, k: 0|7|30|>7|>30|range, a?, b?}, text?, dir?: [folders], desk?: ["here" (the desk of the place where the board is open) | "none" (issues in no desk) | desk ids]}`. Without it a new board shows the open issues.'
+const FILTER = 'The cut of the issues, all conditions together: `{me?: any|q|d, agent?: {role: any|owner|to|opened, not, v: [slot ids]}, tags?: {how: any|all|none, v: [tags]}, mom?: [planning|doing|presenting|closed|suspended|hibernated] (suspended stay in their column; hibernated are out of the default list and come in only when named), date?: {by: changed|opened, k: 0|7|30|>7|>30|range, a?, b?}, text?, dir?: [folders], desk?: ["here" (the desk of the place where the board is open) | "none" (issues in no desk) | desk ids]}`.'
+const BORN = 'Without a filter, a new board shows the issues of the desk you are in (or the one you pin it to), and the open ones when there is no desk.'
 const DESK = 'Pin the board to a desk (the desk id): "this desk" then means that one wherever the board opens. Without it the board follows the desk of the place it is open in.'
 
 const STAGE_NAME = { planning: 'planejando', doing: 'fazendo', presenting: 'apresentando', closed: 'fechadas' } as const
@@ -56,12 +58,14 @@ const verb = <N extends VerbArgsName>(def: BoardVerbDef<N>): BoardVerbDef => def
 export const BOARD_VERBS: readonly BoardVerbDef[] = [
   verb({
     name: 'create',
-    description: `Make a board: a saved cut of the issues (a name, a filter, a way of looking) the person opens on her screen, in a tab or in a pad. Make one only when she asks, and check \`boards_list\` first for one that already does it. Answers the id and the link; open it with \`tether focus <link> --pad desk|panel|global\`. The board only reads the issues. Sorting the columns is the screen's, not a field.`,
+    description: `Make a board: a saved cut of the issues (a name, a filter, a way of looking) the person opens on her screen, in a tab or in a pad. Make one only when she asks, and check \`boards_list\` first for one that already does it. Answers the id and the link; open it with \`tether focus <link> --pad desk|panel|global\`. The board only reads the issues. Sorting the columns is the screen's, not a field. ${BORN}`,
     help: 'Cria um quadro: <nome> (--filter JSON, --view kanban|list|panel, --desk <mesa>).',
-    docs: { name: 'The name of the board, one short line.', filter: FILTER, view: 'How it looks: kanban (default), list or panel.', desk: DESK },
+    docs: { name: 'The name of the board, one short line.', filter: `${FILTER} ${BORN}`, view: 'How it looks: kanban (default), list or panel.', desk: DESK },
     positional: ['name'],
-    async run(c, a) {
-      const b = await ops.createBoard(c, { name: a.name, ...a.filter ? { filter: a.filter } : {}, ...a.view ? { view: a.view } : {}, ...a.desk ? { pinDesk: a.desk } : {} })
+    async run(c, a, callerDesk) {
+      // No filter asked: the same rule as the person's `+` (desta mesa when born in a desk). One asked, `{}` included, is kept as it came.
+      const filter = a.filter ?? newBoardFilter((a.desk ?? callerDesk) !== undefined)
+      const b = await ops.createBoard(c, { name: a.name, filter, ...a.view ? { view: a.view } : {}, ...a.desk ? { pinDesk: a.desk } : {} })
       const lines = [`Criei o ${head(c, b)}. Mostra: ${filterLine(c, b)}.`, OPEN_HOW(b.id)]
       return ok(lines.join('\n'), { ...dataOf(c, b) })
     },
@@ -176,10 +180,10 @@ export function registerBoardVerbs(api: Pick<TetherDaemon, 'verbs' | 'log'>, rea
   for (const def of BOARD_VERBS) {
     out.push(api.verbs.register({
       ns: VERB_NS, name: def.name, description: def.description, help: def.help, input: inputOf(def), ...def.textComplete ? { textComplete: true } : {}, ...def.positional ? { positional: def.positional } : {},
-      run: async (_caller, raw) => {
+      run: async (caller, raw) => {
         try {
           const ctx = await ready
-          return await def.run(ctx, readVerbArgs(def.name, raw))
+          return await def.run(ctx, readVerbArgs(def.name, raw), caller.state.desk?.id)
         } catch (e) {
           const r = failOf(e)
           if ((r.data as { error?: string }).error === 'internal') api.log(`boards ${def.name}: ${(e as Error).stack ?? (e as Error).message}`)

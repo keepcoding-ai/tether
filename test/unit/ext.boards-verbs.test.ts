@@ -50,7 +50,7 @@ async function bench(items: Summary[] = [], before?: (home: string) => Promise<v
   const logs: string[] = []
   const instructions: string[] = []
   registerBoardVerbs({ verbs: { register: (v: VerbContribution) => { verbs.set(v.name, v); return { dispose: () => {} } }, instructions: (t: string) => { instructions.push(t); return { dispose: () => {} } } }, log: (m: string) => logs.push(m) } as never, Promise.resolve(ctx))
-  const call = (name: string, args: Record<string, unknown> = {}): Promise<VerbResult> => Promise.resolve(verbs.get(name)!.run(CALLER, args))
+  const call = (name: string, args: Record<string, unknown> = {}, caller: VerbCaller = CALLER): Promise<VerbResult> => Promise.resolve(verbs.get(name)!.run(caller, args))
   return { home, store, verbs, call, logs, instructions }
 }
 const data = (r: VerbResult): Record<string, any> => r.data as Record<string, any>
@@ -121,6 +121,44 @@ describe('create, list, read, set', () => {
     assert.match(s.text, /sem mesa/)
   })
 
+  describe('the filter a new board is born with (the agent\'s desk)', () => {
+    const inDesk: VerbCaller = { ...CALLER, state: { ...slot, desk: { id: 'd_mine', name: 'Minha' } } as unknown as SlotState }
+    const filterOf = async (args: Record<string, unknown>, caller?: VerbCaller): Promise<unknown> => {
+      const t = await bench()
+      await t.call('create', { name: 'Q', ...args }, caller)
+      return t.store.get(ID)!.filter
+    }
+    test('an agent in a desk, asking nothing: "desta mesa" alone', async () => {
+      assert.deepEqual(await filterOf({}, inDesk), { desk: ['here'] })
+    })
+    test('with --desk the desk is the one asked, even if the agent is in no desk', async () => {
+      assert.deepEqual(await filterOf({ desk: 'd_other' }), { desk: ['here'] })
+    })
+    test('an agent in no desk or in the drawer: "em aberto" as before', async () => {
+      assert.deepEqual(await filterOf({}), { mom: ['planning', 'doing', 'presenting'] })
+      const drawer: VerbCaller = { ...CALLER, state: { ...slot, inDrawer: true } as unknown as SlotState }
+      assert.deepEqual(await filterOf({}, drawer), { mom: ['planning', 'doing', 'presenting'] })
+    })
+    test('a filter asked is kept as it came, an empty one included', async () => {
+      assert.deepEqual(await filterOf({ filter: { me: 'q' } }, inDesk), { me: 'q' })
+      assert.deepEqual(await filterOf({ filter: {} }, inDesk), {})
+    })
+    test('a board already stored is never rewritten by a later create', async () => {
+      const t = await bench()
+      await t.call('create', { name: 'Velho' })
+      const before = JSON.stringify(t.store.get(ID))
+      await t.call('create', { name: 'Novo' }, inDesk)
+      assert.equal(JSON.stringify(t.store.get(ID)), before)
+      assert.deepEqual(t.store.get('b_0000001')!.filter, { desk: ['here'] })
+    })
+    test('the other verbs are told nothing of the desk', async () => {
+      const t = await bench()
+      await t.call('create', { name: 'Q' })
+      await t.call('set', { board: ID, name: 'R' }, inDesk)
+      assert.deepEqual(t.store.get(ID)!.filter, { mom: ['planning', 'doing', 'presenting'] })
+    })
+  })
+
   test('list: id, name, view and the filter in a line; empty says so', async () => {
     const t = await bench()
     assert.equal((await t.call('list')).text, 'Nenhum quadro.')
@@ -130,7 +168,7 @@ describe('create, list, read, set', () => {
     const ls = r.text.split('\n')
     assert.equal(ls[0], '2 quadros:')
     assert.equal(ls[1], 'b_0000000 "A" · kanban · que esperam por você, dirigidas por Ana')
-    assert.equal(ls[2], 'b_0000001 "B" · panel · mesa dk · em aberto')
+    assert.equal(ls[2], 'b_0000001 "B" · panel · mesa dk · desta mesa')
     assert.equal(data(r).total, 2)
     assert.deepEqual(data(r).boards.map((b: any) => b.board), [ID, 'b_0000001'])
   })
