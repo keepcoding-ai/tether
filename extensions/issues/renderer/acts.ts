@@ -24,6 +24,7 @@ import type { Deliverable, IssueDocument, PauseKind, Question, Summary, Yours } 
 import { askPause } from './pause-flow.ts'
 import type { CloseResult, IssuesClient } from './client.ts'
 import type { RowActs, SectionsPort } from './sections.ts'
+import { issueTitled } from '../words.ts'
 import { nameOf, plural, takenOf, type EmptyView, type HeldView, type RowView } from './view-rules.ts'
 
 /** A row of a menu, as the app's `ui.menus.context` takes it (the host passes it through). */
@@ -1035,8 +1036,8 @@ export class Acts implements RowActs {
     if (!doc || this.disposed) return
     const asked = await askPause({
       pick: (spec) => this.host.pick(spec),
-      issues: async () => (await this.host.client.list({ limit: 50 })).issues.filter((i) => i.id !== this.host.issue).map((i) => ({ id: i.id, label: i.title, detail: `#${i.number}` })),
-    }, kind, doc.summary.title)
+      issues: async () => (await this.host.client.list({ limit: 50 })).issues.filter((i) => i.id !== this.host.issue).map((i) => ({ id: i.id, label: issueTitled(i) })),
+    }, kind, issueTitled(doc.summary))
     if (asked === undefined || this.disposed) return
     await this.issueAct('pause', () => (kind === 'suspended' ? this.host.client.suspend(this.host.issue, asked) : this.host.client.hibernate(this.host.issue, asked)))
   }

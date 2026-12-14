@@ -6,6 +6,7 @@ import type { PickItem, PickSpec } from '../../../app/renderer/ext-api.ts'
 import type { IssueDocument } from '../schema.ts'
 import type { ActMenuRow } from './acts.ts'
 import type { IssuesClient } from './client.ts'
+import { issueTitled } from '../words.ts'
 import { APPLY_EMPTY, issueChoice } from './swf-rules.ts'
 import { applyAsk, askTitle, mergeHint, replaceHint, rulesOf, SAME_NOTE, saveName, sharedDetail, type SharedInfo } from './wf-rules.ts'
 
@@ -67,7 +68,8 @@ export async function applyPicked(p: ApplyPickPorts, w: Pick<SharedInfo, 'id' | 
   })
   if (issue === undefined || p.disposed()) return
   const have = ((await p.client.readOnce(issue)).workflow ?? []).map((r) => r.text)
-  const title = page.issues.find((s) => s.id === issue)?.title ?? issue
+  const found = page.issues.find((s) => s.id === issue)
+  const title = found ? issueTitled(found) : issue
   const result = await applyShared(p, issue, have, w)
   if (result === 'done') p.say(`Workflow “${w.name}” aplicado em “${title}”.`)
 }

@@ -12,12 +12,10 @@ import type { ListArgs } from '../../extensions/issues/renderer/client.ts'
 import { propsOf } from '../../extensions/issues/renderer/view-rules.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
 
-let n = 0
 /** A summary by hand: only what the strip reads is named. */
 function sum(id: string, o: Partial<Summary> = {}): Summary {
-  n++
   return {
-    id, number: n, title: `Issue ${id}`, stage: 'doing', to: 'user', toName: 'Você', openedBy: 'user', openedByName: 'Você', tags: [],
+    id, number: id.charCodeAt(0) - 96, title: `Issue ${id}`, stage: 'doing', to: 'user', toName: 'Você', openedBy: 'user', openedByName: 'Você', tags: [],
     created: '2026-12-12T09:00:00.000Z', updated: '2026-12-12T10:00:00.000Z', withYou: 0, questions: 0, delivered: 0, approved: 0, deliverables: 0,
     counts: { planned: 0, doing: 0, blocked: 0, done: 0, parked: 0 }, ...o,
   }
@@ -86,9 +84,9 @@ describe('the strip provider', () => {
     assert.deepEqual(r.told, [['c1']])
     const s = r.strips.stripOf('c1')!
     assert.equal(s.flag, 'andando')
-    assert.equal(s.title, 'Issue b')
+    assert.equal(s.title, '#2 Issue b')
     assert.equal(s.now, 'ana faz: passo 2')
-    assert.deepEqual(s.others, [{ id: 'a', title: 'Issue a' }])
+    assert.deepEqual(s.others, [{ id: 'a', title: '#1 Issue a' }])
     s.open()
     s.discuss?.()
     assert.deepEqual(r.opened, ['b'])
@@ -99,7 +97,7 @@ describe('the strip provider', () => {
   test('an issue with something waiting for the person is hot in the +N', async () => {
     const r = rig({ c1: [sum('a', { channel: 'c1', updated: at(1), withYou: 1 }), sum('b', { channel: 'c1', updated: at(5) })] })
     r.strips.stripOf('c1'); await tick()
-    assert.deepEqual(r.strips.stripOf('c1')?.others, [{ id: 'a', title: 'Issue a', hot: true }])
+    assert.deepEqual(r.strips.stripOf('c1')?.others, [{ id: 'a', title: '#1 Issue a', hot: true }])
   })
 
   test('inside the issue\'s own tab its strip is gone: the others alone, and the "+N" counts them alone', async () => {
@@ -107,12 +105,12 @@ describe('the strip provider', () => {
     r.strips.stripOf('c1', 'a'); await tick()
     assert.equal(r.strips.stripOf('c1', 'a'), undefined, 'the only issue of the channel: nothing to show')
     r.emit('b', sum('b', { channel: 'c1', updated: at(4) }))
-    assert.deepEqual([r.strips.stripOf('c1', 'a')?.title, r.strips.stripOf('c1', 'a')?.others], ['Issue b', undefined])
+    assert.deepEqual([r.strips.stripOf('c1', 'a')?.title, r.strips.stripOf('c1', 'a')?.others], ['#2 Issue b', undefined])
     r.emit('c', sum('c', { channel: 'c1', updated: at(3) }))
-    assert.deepEqual(r.strips.stripOf('c1', 'a')?.others, [{ id: 'c', title: 'Issue c' }])
-    assert.deepEqual(r.strips.stripOf('c1')?.others, [{ id: 'c', title: 'Issue c' }, { id: 'a', title: 'Issue a' }], 'anywhere else it is as it was')
+    assert.deepEqual(r.strips.stripOf('c1', 'a')?.others, [{ id: 'c', title: '#3 Issue c' }])
+    assert.deepEqual(r.strips.stripOf('c1')?.others, [{ id: 'c', title: '#3 Issue c' }, { id: 'a', title: '#1 Issue a' }], 'anywhere else it is as it was')
     r.strips.stripOf('c1')!.switchTo!('a')
-    assert.deepEqual([r.strips.stripOf('c1')?.title, r.strips.stripOf('c1', 'a')?.title], ['Issue a', 'Issue b'], 'chosen in the channel, it still does not come back to its own tab')
+    assert.deepEqual([r.strips.stripOf('c1')?.title, r.strips.stripOf('c1', 'a')?.title], ['#1 Issue a', '#2 Issue b'], 'chosen in the channel, it still does not come back to its own tab')
   })
 
   test('an event of a held channel tells that channel only; an event of a channel nobody asked about costs nothing (no list, no tell)', async () => {
@@ -120,7 +118,7 @@ describe('the strip provider', () => {
     r.strips.stripOf('c1'); await tick(); r.told.length = 0
     r.emit('a', sum('a', { channel: 'c1', updated: at(7), title: 'Novo título' }))
     assert.deepEqual(r.told, [['c1']])
-    assert.equal(r.strips.stripOf('c1')?.title, 'Novo título')
+    assert.equal(r.strips.stripOf('c1')?.title, '#1 Novo título')
     r.told.length = 0
     r.emit('x', sum('x', { channel: 'c2', updated: at(8) }))
     r.emit('z', sum('z', { updated: at(8) }))
@@ -134,9 +132,9 @@ describe('the strip provider', () => {
     const r = rig({ c1: [sum('a', { channel: 'c1', updated: at(1) })] })
     r.strips.stripOf('c1'); await tick(); r.told.length = 0
     r.emit('b', sum('b', { channel: 'c1', updated: at(4) }))
-    assert.equal(r.strips.stripOf('c1')?.title, 'Issue b')
+    assert.equal(r.strips.stripOf('c1')?.title, '#2 Issue b')
     r.emit('b', sum('b', { channel: 'c1', updated: at(6), stage: 'closed', closedAt: at(6) }))
-    assert.equal(r.strips.stripOf('c1')?.title, 'Issue a')
+    assert.equal(r.strips.stripOf('c1')?.title, '#1 Issue a')
     r.emit('a', undefined)
     assert.equal(r.strips.stripOf('c1'), undefined, 'no open issue left')
     assert.deepEqual(r.told, [['c1'], ['c1'], ['c1']])
@@ -148,11 +146,11 @@ describe('the strip provider', () => {
     r.emit('a', sum('a', { channel: 'c2', updated: at(9) }))
     assert.deepEqual(r.told.map((t) => [...(t ?? [])].sort()), [['c1', 'c2']])
     assert.equal(r.strips.stripOf('c1'), undefined)
-    assert.equal(r.strips.stripOf('c2')?.title, 'Issue a')
+    assert.equal(r.strips.stripOf('c2')?.title, '#1 Issue a')
     r.told.length = 0
     r.emit('a', sum('a', { updated: at(10) }))
     assert.deepEqual(r.told, [['c2']])
-    assert.equal(r.strips.stripOf('c2')?.title, 'Issue b')
+    assert.equal(r.strips.stripOf('c2')?.title, '#2 Issue b')
   })
 
   test('an event that comes while the reading is out is not lost: it is laid over the answer', async () => {
@@ -163,7 +161,7 @@ describe('the strip provider', () => {
     r.emit('b', sum('b', { channel: 'c1', updated: at(3) }))
     r.release(); await tick()
     const s = r.strips.stripOf('c1')!
-    assert.equal(s.title, 'Novo')
+    assert.equal(s.title, '#1 Novo')
     assert.deepEqual(s.others?.map((o) => o.id), ['b'])
   })
 
@@ -175,7 +173,7 @@ describe('the strip provider', () => {
     r.strips.stripOf('c1')!.switchTo?.('a')
     assert.deepEqual(r.told, [['c1']])
     const s = r.strips.stripOf('c1')!
-    assert.equal(s.title, 'Issue a')
+    assert.equal(s.title, '#1 Issue a')
     assert.deepEqual(s.others?.map((o) => o.id), ['b'])
   })
 
@@ -207,7 +205,7 @@ describe('the strip provider', () => {
     assert.match(said[0]!, /c1.*sem conexão/)
     fail = false
     strips.stripOf('c1'); await tick()
-    assert.equal(strips.stripOf('c1')?.title, 'Issue a')
+    assert.equal(strips.stripOf('c1')?.title, '#1 Issue a')
   })
 })
 
@@ -339,7 +337,7 @@ describe('the issue tab and its channel', () => {
     const first = r.chan.quotes[0]!
     assert.equal(first.how, 'peek')
     assert.equal(first.channel, 'c_1')
-    assert.deepEqual(first.quote, { label: 'issue#1', link: `tether://issue/${ISSUE_ID}`, text: 'Levantar a planta', card: { title: 'Levantar a planta', part: '', state: 'planejando', to: 'a1' } })
+    assert.deepEqual(first.quote, { label: 'issue#1', link: `tether://issue/${ISSUE_ID}`, text: 'Levantar a planta', card: { title: '#1 Levantar a planta', part: '', state: 'planejando', to: 'a1' } })
     const item = scene.items.plan[0]!
     await r.pane.discuss(item.id)
     const second = r.chan.quotes[1]!
@@ -415,7 +413,7 @@ describe('the issue tab and its channel', () => {
 
   test('the quotes are the ones the rules make (the address is the one "Copiar link" gives)', () => {
     const s = sum('i_x1', { number: 12, title: 'Seletor' })
-    assert.deepEqual(issueQuote(s), { label: 'issue#12', link: 'tether://issue/i_x1', text: 'Seletor', card: { title: 'Seletor', part: '' } })
+    assert.deepEqual(issueQuote(s), { label: 'issue#12', link: 'tether://issue/i_x1', text: 'Seletor', card: { title: '#12 Seletor', part: '' } })
     const calls: string[] = []
     assert.equal(discussIn({ openWithQuote: () => { calls.push('o'); return true }, peek: () => { calls.push('p'); return true } } as never, 'c', issueQuote(s)), true)
     assert.deepEqual(calls, ['p'], 'the quick view is the only door: the new tab is not opened first')

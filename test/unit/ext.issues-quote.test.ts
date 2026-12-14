@@ -106,6 +106,7 @@ describe('the live quote', () => {
     await tick()
     assert.deepEqual(r.reads, [12], 'one reading for both')
     assert.match(text(a), /#12.*Ligar a faixa ao canal.*andando/)
+    assert.equal(text(a).split('#12').length, 2, 'the number once')
     assert.equal(text(a), text(b))
   })
 
