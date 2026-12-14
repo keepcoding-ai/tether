@@ -1,13 +1,33 @@
 # Release assinado do aplicativo web
 
 O aplicativo web da Regência remota só se instala no aparelho de outra pessoa se o release estiver assinado pela chave de
-release do Guga. Essa chave mora fora da máquina e fora do CI. O service worker traz embutida a metade pública da chave.
+release do Guga. Essa chave mora cifrada no cofre da casa (`TETHER_WEB_RELEASE_KEY`, decisão do Guga em 14/12/2026), nunca
+no repositório, no CI, no servidor ou numa mensagem. O service worker traz embutida a metade pública da chave.
 Ao instalar uma versão nova, ele confere a assinatura do manifesto (`release.json` + `release.sig`) e o SHA-256 de cada
 arquivo antes de guardar qualquer coisa. Se algo não conferir, a instalação é recusada, a versão anterior segue servindo e
 o motivo aparece no console (`tether: a versão … do aplicativo foi recusada (…)`).
 
 Sem `--release-key`, o build sai **sem assinatura**. Esse é o caso do desenvolvimento, da bancada e do E2E, e o build avisa
 numa linha. Um build sem assinatura não se publica para outras pessoas.
+
+## O caminho da casa: a chave no cofre
+
+A ferramenta é a `tether-web-release.mjs`, em `.systems/tools/` do repositório da casa. Ela cria a chave em memória, grava-a
+cifrada no cofre e assina a pasta de um build, sem nunca mostrar a privada. Os comandos estão no cabeçalho dela. As regras:
+
+- **Cada versão só se assina com o "pode publicar" do Guga para aquela versão**, por escrito.
+- A chave nasce uma vez. A ferramenta recusa criar outra por cima.
+- Ninguém lê nem copia a privada, e ela não passa por argumento de comando, arquivo, log ou conversa. Só a pública sai.
+- Quem controla esta máquina pode assinar. É o preço de não usar um meio removível.
+- O `.env.keys` abre o cofre: perdê-lo é perder a chave. O Guga guarda uma cópia dele fora da máquina.
+
+**Se a chave se perder:** crie outro par, com outro nome no cofre, faça o build com a pública nova e publique. O `sw.js` novo
+chega pela rede, sem passar pelo antigo, e os aparelhos passam a aceitar a chave nova. O pareamento não muda.
+
+**Se a chave vazar, ou houver suspeita:** troque-a do mesmo jeito, logo, e rode o `verify` contra o endereço publicado para
+saber se a origem serve o que foi assinado. Até a troca, uma versão falsa com lacre válido passa na conferência.
+
+As seções 1 e 3 descrevem o outro caminho, com a chave num meio removível. Ele continua valendo para quem preferir.
 
 ## 1. Gerar o par (uma vez)
 
