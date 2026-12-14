@@ -246,7 +246,7 @@ export class Sections implements SectionsPort {
     this.steadying = true
     try {
       draw()
-      const kept = anchors.find((a) => scroller.contains(a.el) && a.el.dataset.st === a.st)
+      const kept = anchors.find((a) => scroller.contains(a.el) && !a.el.hidden && a.el.dataset.st === a.st)
       const moved = kept ? kept.el.getBoundingClientRect().top - kept.top : 0
       if (Math.abs(moved) >= 0.5) scroller.scrollTop += moved
     } finally {

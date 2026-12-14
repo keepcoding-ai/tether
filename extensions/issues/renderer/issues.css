@@ -233,7 +233,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-secs.light > .is-sec.vision { margin: -6px -8px 6px -10px; }
 .is-secs > .is-sec.vision > .is-sb { grid-template-columns: minmax(0, 1fr); gap: 5px 0; padding: 0 12px 11px 14px; }
 .is-vwho { display: inline-flex; align-items: center; gap: 6px; flex: none; padding-right: 6px; font-size: 12px; color: var(--fg-dim); }
-.is-vwho .aid-view { gap: 6px; color: var(--fg); font-weight: 500; white-space: nowrap; }
+:is(.is-vwho, .is-vc) .aid-view { gap: 6px; color: var(--fg); font-weight: 500; white-space: nowrap; }
 .is-vf { margin: 0; padding: 1px 0 2px; max-width: 60ch; font-size: 15px; font-weight: 500; line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; }
 .is-sb.solo > .is-vf { max-width: none; }
 .is-pane .is-v1 { display: block; width: 100%; margin: -3px 0 0; padding: 0 14px 9px 28px; border: 0; background: none; line-height: 1.4; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
@@ -262,6 +262,24 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-vrt.is-cl { display: block; max-width: 70ch; font-size: 12.5px; font-weight: 400; line-height: 1.5; color: var(--fg-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
 .is-vrt.is-cl:not(.all) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .is-pane :is(.is-vs, .is-vd-d, .is-v1, .is-svb):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+/* An agent changed it (vision-change-view.ts): a neutral strip over the reading, never the attention colour; the before comes in the phrase and the topics. */
+.is-vc { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; margin: 0 0 4px; padding: 6px 10px 8px; border-radius: 7px; background: color-mix(in srgb, var(--fg) 5%, transparent); font-size: 12.5px; line-height: 1.45; }
+.is-vc-h { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-width: 0; }
+.is-vc-s { flex: 0 1 auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 5px; min-width: 0; overflow-wrap: anywhere; }
+.is-vc-s::before, .is-vnw::before { content: ""; flex: none; box-sizing: border-box; width: 8px; height: 8px; border: 1.5px solid var(--fg-dim); border-radius: 50%; }
+.is-vc-d { color: var(--fg-dim); white-space: nowrap; }
+.is-vc-h > .is-ve-lk { margin-left: auto; }
+.is-vc-y { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.is-vc :is(.is-vc-t, .is-vc-e) { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.is-vc-t { color: var(--fg-dim); }
+.is-vc > .is-fb { margin-top: 2px; }
+.is-vw { display: block; font-size: 12px; font-weight: 400; line-height: 1.45; color: var(--fg-dim); overflow-wrap: anywhere; }
+:is(.is-vw, .is-vg) s { text-decoration-color: color-mix(in srgb, var(--fg-dim) 70%, transparent); }
+.is-vtag { display: inline-block; margin-left: 4px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; color: var(--fg-dim); font-size: 11px; line-height: 15px; white-space: nowrap; }
+.is-vg { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 3px 6px 3px 0; color: var(--fg-dim); overflow-wrap: anywhere; }
+.is-vg-w { flex: none; font-size: 12px; }
+.is-vnw { position: relative; flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--fg-dim); white-space: nowrap; }
+.is-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* No vision yet (vision-section.ts): one line that offers to write it; the small issue has it with no head. */
 .is-v0 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; padding: 0 2px 2px 0; color: var(--fg-dim); line-height: 1.45; }
 .is-v0-t { flex: 1 1 230px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
@@ -324,6 +342,10 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
   .is-secs > .is-sec.vision > .is-sb:not(.solo) { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 26px; padding-bottom: 14px; }
   .is-sb:not(.solo) > .is-vts { grid-column: 2; grid-row: 1 / span 2; }
   .is-sb:not(.solo) > :is(.is-vf, .is-vr) { grid-column: 1; }
+  /* The strip takes the first row, over both columns. */
+  .is-secs > .is-sec.vision > .is-sb.marked:not(.solo) { grid-template-rows: auto auto 1fr; }
+  .is-sb.marked:not(.solo) > .is-vc { grid-row: 1; }
+  .is-sb.marked:not(.solo) > .is-vts { grid-row: 2 / span 2; }
   .is-vf { max-width: 46ch; font-size: 18px; }
   .is-ve { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); column-gap: 26px; }
   .is-ve > :is(.is-ve-r, .is-ve-n, .is-ve-go) { grid-column: 1 / -1; }

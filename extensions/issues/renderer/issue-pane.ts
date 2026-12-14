@@ -953,12 +953,17 @@ export class IssuePane {
 
   private makeVision(acts: Acts): VisionSection {
     const { client } = this.host
+    // Refused or done, what the issue says now is read before the strip answers.
+    const andRead = async (act: Promise<unknown>): Promise<void> => { try { await act } finally { await this.ref?.reload() } }
     return new VisionSection({
       linkify: (t) => this.host.linkify(t), strips: this.strips,
       who: (id, name) => (id === USER ? { key: '', build: () => personMark(name) } : { key: this.host.chipKey?.(id, name) ?? name, build: () => this.chip(id, name) }),
       // The answer may come before the event: what was written is read before its fields go, so the old words are never on the screen again.
       save: async (vision) => { await client.set(this.issueId, { vision }); await this.ref?.reload() },
       changedBy: async () => takerOf(await client.activity(this.issueId, { limit: ACTIVITY_PAGE })),
+      seen: (at) => andRead(client.seeVisionChange(this.issueId, at)),
+      restore: (at) => andRead(client.restoreVision(this.issueId, at)),
+      now: () => this.host.now(),
       redraw: (run) => { this.sections?.redrawVision(run) },
       visible: () => this.visible,
       alive: (id) => this.host.agents().some((a) => a.id === id && a.alive !== false),
