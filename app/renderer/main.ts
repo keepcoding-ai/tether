@@ -168,6 +168,7 @@ import type { CreateResult, DeskTree, DeskView, PaneBanner, PaneFace, PaneInfo, 
 import { deskTreeOf, type TreePaneFacts } from './desk-tree-rules.ts'
 import type { DeskInfo } from './desks.ts'
 import { DoorHost, withDeskMenuGroup, withPaneMenuItems, withPaneMenuTop, type DeskSleep, type PaneMove } from './door/host.ts'
+import type { PickRowMenus } from './door/picker.ts'
 import { ExtensionsPanel, extensionsTab, type ExtensionsHost } from './extensions-panel.ts'
 import { type EmblemHost, emblemOfPanel, initEmblems, openEmblemMenu, openHueMenu, slotIdentityChanged } from './tab-emblems.ts'
 import { IDENTITY_ICONS, IDENTITY_IDS, IDENTITY_LABELS, identityKinds, withIdentityBlock, type IdentityKind } from './identity-menu-rules.ts'
@@ -7552,12 +7553,15 @@ function activateRendererExtensions(): void {
     const ownSystemDesk = (deskId: string): void => {
       if (!manifest.contributes?.systemDesks?.some(d => d.id === deskId)) throw new Error(`mesa de sistema não declarada no manifesto de ${id}: ${deskId}`)
     }
+    /** The surface of a menu of this extension, as the core keeps it; none given: its plain floating menu. */
+    const extSurface = (menu?: ContextMenuSurface): { id: string; label: string } =>
+      ({ id: `ext:${manifest.id}:${menu?.menu ?? 'context'}`, label: menu?.label ?? `${manifest.displayName}: menu` })
     /** This extension's floating menu (`menus.context`, and a row's menu in its boxes). */
     const extContextMenu = (x: number, y: number, entries: readonly ContextMenuRow[], opener?: HTMLElement, menu?: ContextMenuSurface): void => {
-      showContextMenu(x, y, fromExtMenu(entries, manifest.id), opener, undefined, menu
-        ? { id: `ext:${manifest.id}:${menu.menu}`, label: menu.label ?? `${manifest.displayName}: menu`, ...(menu.strip === false ? { strip: false } : {}), ...(menu.preset ? { preset: true } : {}) }
-        : { id: `ext:${manifest.id}:context`, label: `${manifest.displayName}: menu` })
+      showContextMenu(x, y, fromExtMenu(entries, manifest.id), opener, undefined, { ...extSurface(menu), ...(menu?.strip === false ? { strip: false } : {}), ...(menu?.preset ? { preset: true } : {}) })
     }
+    /** The bar and the menu of a row in a box of this extension (`PickSpec.rowMenu`): its context menu, opened inside the box, on its surfaces. */
+    const extRowMenus: PickRowMenus = { open: extContextMenu, surface: extSurface }
     return {
       id,
       brand: BRAND,
@@ -7670,11 +7674,10 @@ function activateRendererExtensions(): void {
         slot: spec => createSlotOn(spec),
         item: spec => createItemOn(spec),
       },
-      // A row's menu in a box (`PickSpec.rowMenu`) is this extension's context menu, opened inside the box.
       pick: {
-        list: spec => door.pickList(spec, extContextMenu),
-        steps: (first, second) => door.pickSteps(first, second, extContextMenu),
-        many: spec => door.pickMany(spec, extContextMenu),
+        list: spec => door.pickList(spec, extRowMenus),
+        steps: (first, second) => door.pickSteps(first, second, extRowMenus),
+        many: spec => door.pickMany(spec, extRowMenus),
       },
       objects: door.objectsFor(id),
       daemon: door.daemonFor(id),
