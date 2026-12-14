@@ -303,6 +303,27 @@ describe('opencode contribution', () => {
     assert.ok(!existsSync(join(skillsDir, 'only-claude')))
   })
 
+  test('skills with agents: agents.<name> in the content; the own agent of the user with that name prevails', async () => {
+    const lib = join(dir, 'lib-ag')
+    mkdirSync(join(lib, 'dev', 'agents'), { recursive: true })
+    writeFileSync(join(lib, 'dev', 'SKILL.md'), '---\nname: dev\ndescription: d\n---\nbody\n')
+    writeFileSync(join(lib, 'dev', 'agents', 'knot.md'), '---\nname: knot\ndescription: the "engineer" of x\n---\n\nYou are Knot.\n')
+    mkdirSync(join(lib, 'gated'), { recursive: true })
+    writeFileSync(join(lib, 'gated', 'SKILL.md'), '---\nname: gated\ndescription: d\nagents: claude\n---\nbody\n')
+    mkdirSync(join(lib, 'gated', 'agents'))
+    writeFileSync(join(lib, 'gated', 'agents', 'hidden.md'), '---\nname: hidden\ndescription: h\n---\nx\n')
+    const skills = loadSkills(lib)
+    const bundle: SkillBundle = { skills, home: join(dir, 'home-ag'), version: skillsVersion(skills), exec }
+    const out = await opencodeAgent.skills!.inject({ command: 'opencode', args: [], cwd: '.', env: {} }, bundle)
+    assert.deepEqual(content(out).agents, { knot: { description: 'the "engineer" of x', mode: 'all', system: 'You are Knot.' } })
+    assert.equal(Object.keys(content(out).agents as object).length, 1, 'a skill for another engine brings no agent')
+    const mine = { agents: { knot: { description: 'mine', mode: 'primary' }, other: { description: 'o' } } }
+    const kept = await opencodeAgent.skills!.inject({ command: 'opencode', args: [], cwd: '.', env: { [ENV_OPENCODE_CONFIG_CONTENT]: JSON.stringify(mine) } }, bundle)
+    assert.deepEqual(content(kept).agents, mine.agents)
+    assert.deepEqual(mergeOpencodeContent(JSON.stringify(mine), { agents: { knot: { description: 'x', mode: 'all', system: 's' } } }).kept, ['agents.knot'])
+    assert.deepEqual(mergeOpencodeContent('{"agents":"x"}', { agents: { knot: { description: 'x', mode: 'all', system: 's' } } }).kept, ['agents'])
+  })
+
   test('doctor: npm install hint, version ≥ 2 (v1 is an ERRO), turn by the slot plugin', async () => {
     assert.equal(OPENCODE_INSTALL_HINT, 'npm i -g @opencode/cli@latest')
     const found = { resolve: async () => ({ command: 'node', prefix: ['C:/npm/opencode.cjs'], found: true, via: 'npm-shim' as const }) }

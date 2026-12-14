@@ -22,8 +22,19 @@ export interface CommandLine { command: string; args: string[] }
 export interface CodexCmd { command: string; prefix: string[] }
 export interface SkillRef { name: string; description: string; dir: string; text: string }
 export interface SkillsLoad { skills: SkillRef[]; version: string; logs: string[] }
+/** The shape of the skills' own agents in a `shared` copy: `files` = `<target>/agents/<name>.md`, `folders` = `<target>/agents/<name>/AGENT.md`. */
+export type SubagentsFormat = 'files' | 'folders'
 /** How to write an agent's copy of the skills: a Claude plugin (plugin.json + skills/) or a plain shared folder (skills/). */
-export interface MaterializeSpec { target: string; version: string; layout: 'claude-plugin' | 'shared'; skills: { name: string; dir: string }[]; pluginJson?: string }
+export interface MaterializeSpec {
+  target: string
+  version: string
+  layout: 'claude-plugin' | 'shared'
+  /** `subagents`: the names of the skill's valid `agents/<name>.md` files (see TetherSkill.subagents). */
+  skills: { name: string; dir: string; subagents?: string[] }[]
+  pluginJson?: string
+  /** `shared` layout only: write the skills' agents in this shape. Absent = none written (the claude-plugin layout always carries them). */
+  agents?: SubagentsFormat
+}
 export type StartTimeMethod = 'helper' | 'one-shot' | 'ps' | 'none'
 export interface StartTimeInfo { method: StartTimeMethod; stats: { helper: number; oneShot: number; helperRestarts: number }; helperPid: number | null }
 export interface ProcPlanRecipe { command: string; args: string[]; cwd: string; env: Record<string, string> }
