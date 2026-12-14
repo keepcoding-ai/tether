@@ -108,7 +108,7 @@ function proves(r: Talk, c: Case): void {
   assert.deepEqual([q.channel, q.quote?.link], ['c_1', issueUrl(ISSUE_ID, c.id)], `${c.name}: its citation`)
   const card = (q.quote as OutsideQuote).card!
   assert.ok(card.part !== '' && card.state, `${c.name}: the part and the state word of its card`)
-  assert.equal(card.title, 'Levantar a planta')
+  assert.equal(card.title, '#1 Levantar a planta')
 }
 /** This tab is never turned here: the quick view records the quote, whatever the item. */
 const elsewhere = { host: { channelInSight: () => undefined } }

@@ -99,13 +99,11 @@ describe('rows and order', () => {
   })
 
   test('through the chooser\'s own filter: an issue the daemon found by body, not by title, stays; the create row stays; a title that starts with the text goes first', async () => {
-    const items = [
-      sourceItemOf('issue', createRow('paleta')),
-      sourceItemOf('issue', issueRow(sum('i_1', { title: 'Seletor de guia' }), 'paleta')),
-      sourceItemOf('issue', issueRow(sum('i_2', { title: 'Paleta com prefixos' }), 'paleta')),
-    ]
+    const h = new Host()
+    h.list = async () => ({ issues: [sum('i_1', { title: 'Seletor de guia' }), sum('i_2', { title: 'Paleta com prefixos' })], total: 2, counts: { planning: 0, doing: 2, presenting: 0, closed: 0 }, broken: 0 })
+    const items = [...await source(h).items('paleta')].map((r) => sourceItemOf('issue', r))
     const shown = chooserRows(items, 'paleta', []).flatMap((r) => (r.kind === 'item' ? [r.item.name] : []))
-    assert.deepEqual(shown, ['Paleta com prefixos', 'Criar issue: paleta', 'Seletor de guia'])
+    assert.deepEqual(shown, ['#2 Paleta com prefixos', 'Criar issue: paleta', '#1 Seletor de guia'])
   })
 })
 
@@ -115,7 +113,7 @@ describe('creating', () => {
     const r = await source(h).open!('new:Trocar o ícone', place('p1')) as { options: { id: string; title: string; params: unknown } }
     assert.deepEqual(h.created, [{ title: 'Trocar o ícone' }])
     assert.equal(r.options.id, 'issue:i_new1')
-    assert.equal(r.options.title, 'Trocar o ícone')
+    assert.equal(r.options.title, '#1 Trocar o ícone')
     assert.deepEqual(r.options.params, { issueId: 'i_new1' })
   })
 
@@ -139,7 +137,7 @@ describe('creating', () => {
     const r = await source(h).open!('new', place()) as { options: { title: string } }
     assert.equal(h.asked, 1)
     assert.deepEqual(h.created, [{ title: 'Um nome' }])
-    assert.equal(r.options.title, 'Um nome')
+    assert.equal(r.options.title, '#1 Um nome')
     const g = new Host()
     g.answer = undefined
     assert.equal(await source(g).open!('new', place()), undefined, 'cancelled: nothing to resolve')
@@ -164,9 +162,9 @@ describe('opening an existing issue', () => {
     h.open.add('i_1')
     assert.deepEqual(await source(h).open!('i_1', place()), { done: true })
     assert.deepEqual(h.revealed, ['i_1'])
-    const r = await issueChooser(h, () => 'Seletor').open!('i_2', place()) as { options: { id: string; title: string } }
+    const r = await issueChooser(h, () => '#2 Seletor').open!('i_2', place()) as { options: { id: string; title: string } }
     assert.equal(r.options.id, 'issue:i_2')
-    assert.equal(r.options.title, 'Seletor')
+    assert.equal(r.options.title, '#2 Seletor')
   })
 })
 

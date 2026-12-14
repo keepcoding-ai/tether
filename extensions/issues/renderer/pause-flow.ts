@@ -8,8 +8,8 @@ import type { PauseAsk } from './client.ts'
 
 export interface PauseFlowHost {
   pick<T>(spec: PickSpec<T>): Promise<T | undefined>
-  /** The issues this one may wait for (open ones, not itself): id, title and a detail. */
-  issues(): Promise<readonly { id: string; label: string; detail: string }[]>
+  /** The issues this one may wait for (open ones, not itself): id, and number with title. */
+  issues(): Promise<readonly { id: string; label: string }[]>
 }
 
 const VERB: Record<PauseKind, string> = { suspended: 'Suspender', hibernated: 'Hibernar' }
@@ -59,7 +59,7 @@ export async function askPause(host: PauseFlowHost, kind: PauseKind, issueTitle:
       titles = new Map([...titles, ...rows.map((r) => [r.id, r.label] as [string, string])])
       const id = await host.pick<string>({
         title: 'Volta quando esta issue fechar', placeholder: 'Escolha a issue', emptyText: 'Nenhuma outra issue aberta.',
-        items: rows.map((r) => ({ value: r.id, label: r.label, detail: r.detail, icon: 'flag' })),
+        items: rows.map((r) => ({ value: r.id, label: r.label, icon: 'flag' })),
       })
       if (id !== undefined) back.issue = id
     } else if (step === 'date') {

@@ -8,6 +8,7 @@ import { NO_DAEMON } from '../../../app/shared/api.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { Summary } from '../schema.ts'
 import type { IssueListPage, ListArgs } from './client.ts'
+import { issueTitled } from '../words.ts'
 import { plural, waitingPause } from './view-rules.ts'
 
 /** The seal the core gave: its words can change, and it goes. */
@@ -21,7 +22,7 @@ export interface SealHost {
 }
 
 /** What an issue that asks for the person is, as far as the seal is concerned. */
-export interface Waiting { owner: string; title: string; count: number; /** An agent's pause the person has not seen: what it says ("<agente> suspendeu: <motivo>"). */ text?: string }
+export interface Waiting { owner: string; /** The number and the title. */ title: string; count: number; /** An agent's pause the person has not seen: what it says ("<agente> suspendeu: <motivo>"). */ text?: string }
 
 /** The issue waits for the person and has an owner to warn: its seal's data. Closed, or nothing waiting, or no owner: none. */
 export function waitingOf(s: Summary): Waiting | undefined {
@@ -30,7 +31,7 @@ export function waitingOf(s: Summary): Waiting | undefined {
   // A pause with no owner to warn goes to the agent that paused.
   const owner = s.owner ?? (text === undefined ? undefined : s.pause!.by)
   if (owner === undefined) return undefined
-  return { owner, title: s.title, count: s.withYou, ...(text === undefined ? {} : { text }) }
+  return { owner, title: issueTitled(s), count: s.withYou, ...(text === undefined ? {} : { text }) }
 }
 
 export const sealMessage = (w: Waiting): string => `${w.title}: ${w.text ?? plural(w.count, 'coisa espera por você', 'coisas esperam por você')}`

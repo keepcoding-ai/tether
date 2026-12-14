@@ -130,7 +130,7 @@ describe('after the app starts again', () => {
       return page([waiting, other])
     })
     assert.deepEqual(calls, [{ with_you: true, limit: 200 }])
-    assert.deepEqual(r.live.map((u) => u.message.split(':')[0]), [waiting.title])
+    assert.deepEqual(r.live.map((u) => u.message.split(':')[0]), [`#${waiting.number} ${waiting.title}`])
   })
 
   test('pages are followed; a failure while tetherd is away is retried by the core, nothing else is read', async () => {
