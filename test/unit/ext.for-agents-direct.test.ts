@@ -17,6 +17,7 @@ import { claudeAdapter } from '../../src/agents/claude.ts'
 import { codexAdapter } from '../../src/agents/codex.ts'
 import { readDirectTail } from '../../src/agents/direct-log.ts'
 import type { TranscriptRef } from '../../src/agents/types.ts'
+import type { Binding } from '../../src/core/event.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 
 const SLOT = 'd1r3c7a1'
@@ -107,7 +108,7 @@ describe('the Direto service', () => {
     const tFile = join(claudeDir, 'projects', encodeProjectDir(cwd), `${SESSION}.jsonl`)
     mkdirSync(join(claudeDir, 'projects', encodeProjectDir(cwd)), { recursive: true })
     writeFileSync(tFile, userLine(1, 'oi'))
-    const binding = { slotId: SLOT, agent: 'claude', sessionId: SESSION, cwd, since: '', confirmed: true }
+    const binding: Binding = { slotId: SLOT, agent: 'claude', sessionId: SESSION, cwd, since: '', confirmed: true, ended: false }
     assert.deepEqual(await claudeAdapter.transcript!(binding, { env: { CLAUDE_CONFIG_DIR: claudeDir } }), { file: tFile, format: 'claude' })
     const codexHome = join(root, 'codex-home')
     const day = join(codexHome, 'sessions', '2026', '12', '13')
@@ -149,7 +150,7 @@ describe('the Direto service', () => {
 
     await service.openFor(SLOT, 3)
     assert.equal(live(), 1)
-    slot = { ...slot, status: 'stopped' } as SlotState
+    slot = { ...slot, status: 'exited' } as SlotState
     service.stateChanged(slot)
     assert.equal(live(), 0, 'a stopped slot keeps no watcher')
     slot = { ...slot, status: 'running' } as SlotState
