@@ -168,7 +168,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-pane .is-ia > button:hover { background: var(--bg-hover); }
 .is-pane .is-ia > .is-lk.ok { color: var(--ok); }
 .is-ia > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-.is-it[data-form="full"][data-st="delivered"] > .is-ia { top: 7px; }
+.is-it[data-form="full"][data-st="delivered"] + .is-it[data-st="delivered"] > .is-ia { top: 7px; }
 .is-it:focus { outline: none; }
 .is-it:focus-visible, .is-sh:focus-visible, .is-fl:focus-visible, .is-dsc:focus-visible, .is-pl:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 
