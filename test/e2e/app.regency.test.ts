@@ -1341,7 +1341,7 @@ test('regency: the desk, its three columns, its layout kept', { timeout: 480_000
     await sizeBtn.click()
     await until('the card is docked again', async () => (await sizeOf()) === 'docked')
     assert.deepEqual(await card17(), docked17, 'reduced: back to its place')
-    assert.match(await hint17(), /^Esc aqui fecha/, 'the docked card\'s foot: "Esc aqui fecha"')
+    assert.equal(await hint17(), '', 'the docked card\'s foot no longer says the key: it lives in the header button')
     assert.match((await page.locator('#peek .qv-close').getAttribute('title')) ?? '', /Esc/, 'the docked ✕ says Esc again')
     assert.ok(await sameTerm(), 'reduced: the same live terminal')
     // Esc in the large card's header reduces (it does not close); Esc again closes nothing yet: we keep it open below.

@@ -1,8 +1,8 @@
 // E2E of the visible ✕ on the overlay screens (docs/inventory/telas-fechar.md): the key chip alone is not a way out a person
 // finds, so each screen shows a close button beside it. Against the real tetherd on a private home/pipe, hidden window:
 //   1. the palette (Ctrl+P: quick open; Ctrl+Shift+P: commands) shows the ✕ beside the Esc chip, and a click on it closes the box;
-//   2. the drawer (the "F3" popup, its key chip in the header: `.popup-key`) shows the ✕ beside the chip and closes by it;
-//   3. the quick view card (the peek of a pane, via `peek`) shows its ✕ in the header, and a click on it closes the card.
+//   2. every popup of the quick-view family wears the one button (popup-head.ts: <kbd>key</kbd> + ✕, the key first) and a click on it closes it:
+//      the drawer (with and without its own key, F3), the docked quick view, the modal peek of a slot, a system screen in the card.
 // Every kill goes through test/kill.ts (pid + creation time).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -21,6 +21,8 @@ type Hooks = {
   palette(): { open: boolean }
   peek(slotId: string): void
   peekState(): { open: boolean; slotId?: string; routed: boolean }
+  peekPane(paneId: string, over?: string): void
+  runCommand(id: string): Promise<'ran' | 'unknown' | 'unavailable'>
 }
 declare const window: { __tether: Hooks }
 
@@ -66,7 +68,7 @@ async function createShell(page: Page, cwd: string): Promise<string> {
 
 const paletteOpen = (page: Page, open: boolean): Promise<unknown> => page.waitForFunction(o => window.__tether.palette().open === o, open)
 
-test('telas sobrepostas: a paleta e o cartão do quickview mostram um ✕ e fecham por ele', { timeout: 300_000 }, async () => {
+test('telas sobrepostas: a paleta e os popups de vista fecham pelo botão único (tecla + ✕)', { timeout: 300_000 }, async () => {
   const build = spawnSync(process.execPath, [join(root, 'app', 'build.mjs')], { cwd: root, stdio: 'inherit' })
   assert.equal(build.status, 0, 'app build failed')
   const home = mkdtempSync(join(tmpdir(), 'tether-close-btn-'))
@@ -81,6 +83,7 @@ test('telas sobrepostas: a paleta e o cartão do quickview mostram um ✕ e fech
     assert.ok(daemonPid && pidAlive(daemonPid), 'the app spawned a tetherd')
     daemons.push(await claim(daemonPid, { cmdIncludes: daemonMain, what: 'tetherd' }))
     const shell = await createShell(page, root)
+    await createShell(page, root) // the second tab is in view: the first is out of view, so its quick view is a card
 
     // 1. the palette, both modes: the ✕ sits in the field's row, beside the Esc chip, and closes the box.
     for (const chord of ['Control+P', 'Control+Shift+P']) {
@@ -95,26 +98,45 @@ test('telas sobrepostas: a paleta e o cartão do quickview mostram um ✕ e fech
       await paletteOpen(page, false)
     }
 
-    // 2. a drawer popup: the header's chip names the key; the ✕ beside it closes the popup.
+    // The one popup button (popup-head.ts): <kbd>key</kbd> then the ✕, inside a single button; a click and the key close the same.
+    const oneButton = async (btn: ReturnType<Page['locator']>, key: string): Promise<void> => {
+      await btn.waitFor({ state: 'visible' })
+      assert.ok(await btn.locator('.pop-x svg').count() > 0, 'the ✕ is drawn inside the button')
+      assert.equal(await btn.locator('.pop-key:visible').count(), 1, 'a key is shown inside the button')
+      if (key !== '*') assert.equal(await btn.locator('.pop-key').innerText(), key, 'the key is inside the button')
+      assert.deepEqual(await btn.evaluate(el => [...el.children].map(c => c.className)), ['pop-key', 'pop-x'], 'the key comes before the ✕')
+    }
+
+    // 2. a drawer popup (Ctrl+`): the key it toggles with is inside the button.
     await page.keyboard.press('Control+Backquote')
     const popup = '.desk-layer.popup:not(.inactive)'
     await page.waitForSelector(popup)
-    const px = page.locator(`${popup} .popup-head .popup-x`)
-    await px.waitFor({ state: 'visible' })
-    assert.ok(await px.locator('svg').count() > 0, 'the popup\'s ✕ is drawn')
-    assert.equal(await page.locator(`${popup} .popup-head .popup-key`).count(), 1, 'the key chip stays beside it')
-    await px.click()
+    assert.equal(await page.locator(`${popup} .popup-head .popup-name`).count(), 1)
+    await oneButton(page.locator(`${popup} .popup-head .pop-close`), '*')
+    await page.locator(`${popup} .popup-head .pop-close`).click()
     await page.waitForFunction(() => !document.querySelector('.desk-layer.popup:not(.inactive)'))
 
-    // 2b. drawer 3 by its own key F3: the chip reads "F3" and the ✕ beside it closes the popup.
+    // 2b. drawer 3 by its own key F3: the chip reads "F3", inside the button, and a click closes it as the key does.
     await page.keyboard.press('F3')
     await page.waitForSelector(popup)
-    assert.equal(await page.locator(`${popup} .popup-head .popup-key`).innerText(), 'F3')
-    await page.locator(`${popup} .popup-head .popup-x`).click()
+    await oneButton(page.locator(`${popup} .popup-head .pop-close`), 'F3')
+    await page.locator(`${popup} .popup-head .pop-close`).click()
+    await page.waitForFunction(() => !document.querySelector('.desk-layer.popup:not(.inactive)'))
+    await page.keyboard.press('F3')
+    await page.waitForSelector(popup)
+    await page.keyboard.press('F3')
     await page.waitForFunction(() => !document.querySelector('.desk-layer.popup:not(.inactive)'))
 
-    // 3. the quick view card: the ✕ in its header closes it.
-    // A shell closed with "só fechar" keeps running without a tab: that slot is what the card shows (as app.peek does).
+    // 3. the quick view card of a pane docked over an element: the key Esc inside the button.
+    await page.evaluate(id => window.__tether.peekPane(id, '#dock'), shell)
+    await page.waitForSelector('#peek[data-open="true"]')
+    const docked = page.locator('#peek .qv-head .pop-close')
+    await oneButton(docked, 'Esc')
+    assert.equal(await page.locator('#peek .qv-hint').innerText(), '', 'the foot does not repeat the key')
+    await docked.click()
+    await page.waitForSelector('#peek', { state: 'hidden' })
+
+    // 4. the modal card of a slot with no tab ("Espiar"): the chord inside the button; no blue "Fechar" any more.
     const tab = page.locator(`.tether-tab[data-slot="${shell}"]`)
     await tab.hover()
     await tab.locator('.close').click()
@@ -122,10 +144,20 @@ test('telas sobrepostas: a paleta e o cartão do quickview mostram um ✕ e fech
     await page.waitForFunction(id => !window.__tether.panelIds().includes(id), shell)
     await page.evaluate(id => window.__tether.peek(id), shell)
     await page.waitForSelector('#peek[data-open="true"]')
-    const close = page.locator('#peek .peek-close, #peek .qv-close').first()
-    await close.waitFor({ state: 'visible' })
-    assert.ok(await close.locator('svg').count() > 0, 'the card\'s ✕ is drawn')
-    await close.click()
+    const modal = page.locator('#peek .peek-head .pop-close')
+    await modal.waitFor({ state: 'visible' })
+    assert.ok(await modal.locator('.pop-x svg').count() > 0)
+    assert.equal(await page.locator('#peek .peek-close.primary').count(), 0, 'the blue "Fechar" is gone')
+    assert.doesNotMatch(await page.locator('#peek .peek-foot').innerText(), /Ctrl/, 'the foot does not repeat the key')
+    await modal.click()
+    await page.waitForSelector('#peek', { state: 'hidden' })
+
+    // 5. a system screen in the card (Configurações): same button.
+    await page.evaluate(() => window.__tether.runCommand('settings.show'))
+    await page.waitForSelector('#peek[data-open="true"]')
+    const screen = page.locator('#peek .peek-head .pop-close')
+    await screen.waitFor({ state: 'visible' })
+    await screen.click()
     await page.waitForSelector('#peek', { state: 'hidden' })
     assert.equal((await page.evaluate(() => window.__tether.peekState())).open, false)
   } finally {

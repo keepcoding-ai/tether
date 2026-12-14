@@ -206,12 +206,13 @@ test('cartão de espiar pelo teclado: comandos, chords quietas, foco preso, foco
     assert.match((await card.getAttribute('aria-label'))!, /^Espiando .+/)
     for (const sel of ['.peek-close', '.peek-open-more', '.peek-menu']) assert.ok(((await page.locator(`#peek ${sel}`).getAttribute('aria-label')) ?? '').length > 0, `${sel} has a name`)
     assert.equal(await page.locator('#peek .peek-state').getAttribute('aria-live'), 'polite')
-    // the top: "Fechar" is the accent button at the right end, the ways of opening are neutral
-    assert.equal((await page.locator('#peek .peek-close').textContent())!.trim(), 'Fechar')
-    assert.match((await page.locator('#peek .peek-close').getAttribute('class'))!, /primary/)
+    // the top: the one popup button at the right end (the key inside, then the ✕), the ways of opening are neutral
+    assert.equal((await page.locator('#peek .peek-head .peek-close .pop-key').textContent())!.trim(), 'Ctrl+`')
+    assert.ok(await page.locator('#peek .peek-head .peek-close .pop-x svg').count() > 0)
+    assert.doesNotMatch((await page.locator('#peek .peek-close').getAttribute('class'))!, /primary/)
     assert.doesNotMatch((await page.locator('#peek .peek-open').getAttribute('class'))!, /primary/)
     assert.match((await page.locator('#peek .peek-close').getAttribute('title'))!, /^Fechar \(Ctrl\+` ou Ctrl\+Shift\+O\)$/)
-    assert.match((await page.locator('#peek .peek-foot').textContent())!, /^Feche pelo botão, pela margem ou por Ctrl\+` ou Ctrl\+Shift\+O\. O Esc fica com o terminal\.$/)
+    assert.match((await page.locator('#peek .peek-foot').textContent())!, /^Feche pelo botão ou pela margem\. O Esc fica com o terminal\.$/)
     const closeBox = (await page.locator('#peek .peek-close').boundingBox())!
     const menuBox = (await page.locator('#peek .peek-menu').boundingBox())!
     assert.ok(menuBox.x < closeBox.x, '"⋯" sits left of "Fechar"')
