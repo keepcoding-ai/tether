@@ -47,6 +47,8 @@ export interface ComposerDraft {
   reply: ReplyDraft | undefined
   /** The outside quote it carries; never with `reply`. */
   quote: OutsideQuote | undefined
+  /** The recipient `picked` took the place of, when the quote addressed the speech by itself: it comes back with the quote's end. */
+  pickedBefore?: string
   files: readonly AttachInfo[]
   poll: PollFormDraft | undefined
   /** The person's own speech being edited: its new text and the text it had. Text, reply and quote are then what the box keeps. */

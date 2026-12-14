@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { captureWork, readPending, restoreWork, sumWork, workOf, type PaneWork, type PendingItem } from '../../app/renderer/pane-work.ts'
 import { ChannelDraft, pollChanged, textLeft, WorkLog, type ComposerDraft } from '../../extensions/channels/renderer/channel-work.ts'
 import { emptyDraft, type PollDraft } from '../../extensions/channels/renderer/poll-form-rules.ts'
+import type { OutsideQuote } from '../../extensions/channels/renderer/embed.ts'
 import { FakeElement, loadChannelViews, page } from './support/channel-dom.ts'
 import { neverLost, noGap } from './support/gap-rig.ts'
 
@@ -16,7 +17,7 @@ interface View {
   replyTo(seq: number): void
   openPollForm(): void
 }
-interface Embedded { readonly element: FakeElement; readonly work: PaneWork; dispose(): void }
+interface Embedded { readonly element: FakeElement; readonly work: PaneWork; quote(q: OutsideQuote): boolean; dispose(): void }
 interface Views { View: new () => View; mountEmbed(place: FakeElement, channelId: string): Embedded }
 interface File { path: string; name: string; size: number; isDirectory: boolean; missing: boolean; staged?: true }
 interface Asked { name: string; args: Record<string, unknown>; resolve(v: unknown): void; reject(e: Error): void }
@@ -766,5 +767,88 @@ describe('channel work: giving back', () => {
     await tick()
     assert.deepEqual([textOf(view), picked(view), formOpen(view), at(view, '.ch-reply').hidden], [SECRET, 'bia', true, false])
     assert.deepEqual(capture(view), draft)
+  })
+})
+
+describe('a citation of an issue in the box', () => {
+  const card = (item: string, to = 'a1'): OutsideQuote => ({
+    label: `issue#4 · ${item}`, link: `tether://issue/i_abc1234?item=${item}`, text: `texto de ${item}`,
+    card: { title: 'Levantar a planta', part: 'plano', state: 'fazendo', tone: 'good', to },
+  })
+  type Where = { element: FakeElement }
+  const who = (v: Where): string => at(v, '.ch-dsel').value
+  const drop = (v: Where): void => { at(v, '.ch-reply-x').click() }
+  const cite = (v: View, q: OutsideQuote): boolean => (v as unknown as { quoteIn(q: OutsideQuote): boolean }).quoteIn(q)
+  beforeEach(() => { page.activeElement = null })
+
+  test('it is the card, the box asks and has the keyboard, and "para" goes to who runs the issue', async () => {
+    const v = await embed()
+    assert.equal(v.quote(card('p1')), true)
+    assert.equal(at(v, '.ch-cite-ti').textContent, 'Levantar a planta')
+    assert.equal(at(v, '.ch-cite-pt').textContent, 'plano')
+    assert.equal(at(v, '.ch-cite-q').textContent, 'texto de p1')
+    assert.equal(at(v, '.ch-cite-st').textContent, 'fazendo')
+    assert.equal((at(v, '.ch-reply-x') as unknown as HTMLElement).title, 'Tirar a citação')
+    assert.equal((at(v, '.ch-field') as unknown as HTMLTextAreaElement).placeholder, 'O que você quer dizer sobre isso?')
+    assert.equal(page.activeElement, at(v, '.ch-field'))
+    assert.equal(who(v), 'ana')
+  })
+
+  test('dropped, the recipient is what the person had; one she picks during the citation stays', async () => {
+    const v = await open()
+    address(v, 'bia')
+    cite(v, card('p1'))
+    assert.equal(who(v), 'ana')
+    cite(v, card('p2'))
+    assert.equal(who(v), 'ana', 'another item of the same issue')
+    drop(v)
+    assert.deepEqual([who(v), at(v, '.ch-reply').hidden, (at(v, '.ch-field') as unknown as HTMLTextAreaElement).placeholder], ['bia', true, 'Escreva para o canal…'])
+    const w = await open()
+    cite(w, card('p1'))
+    address(w, 'bia')
+    drop(w)
+    assert.equal(who(w), 'bia', 'her later choice is hers')
+  })
+
+  test('an owner who is not in the channel, or none, leaves the recipient alone', async () => {
+    const v = await open()
+    address(v, 'bia')
+    cite(v, card('p1', 'fora'))
+    assert.equal(who(v), 'bia')
+    const none = card('p2')
+    delete none.card!.to
+    cite(v, none)
+    assert.equal(who(v), 'bia')
+  })
+
+  test('asked before the members and the messages arrived, it waits for them', async () => {
+    loading = true
+    const view = views.mountEmbed(page.body, CHANNEL)
+    alive.add(view)
+    assert.equal(view.quote(card('p1')), true)
+    loading = false
+    for (const a of asked.splice(0)) a.resolve(undefined)
+    await tick(); await tick()
+    assert.equal(at(view, '.ch-cite-q').textContent, 'texto de p1')
+    assert.equal(who(view), 'ana')
+    assert.equal(page.activeElement, at(view, '.ch-field'))
+  })
+
+  test('a citation alone goes; once sent, the recipient is the person\'s again', async () => {
+    const v = await embed()
+    v.quote(card('p1'))
+    assert.equal((at(v, '.ch-send') as unknown as { disabled: boolean }).disabled, false)
+    at(v, '.ch-send').click()
+    const said = asked.findLast(a => a.name === 'say')!
+    assert.deepEqual([said.args.text, said.args.to], ['tether://issue/i_abc1234?item=p1', ['ana']])
+    said.resolve({})
+    await tick()
+    assert.deepEqual([who(v), at(v, '.ch-reply').hidden], ['', true])
+  })
+
+  test('a closed channel takes no citation', async () => {
+    closed = true
+    const v = await embed()
+    assert.equal(v.quote(card('p1')), false)
   })
 })

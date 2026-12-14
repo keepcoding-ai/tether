@@ -40,13 +40,40 @@ export interface ReplyDraft { seq: number; who: string; snippet: string }
  * Something from outside the channel the box quotes (an item of another extension's record): the label the bar shows ("Issue
  * Seletor · passo 2"), the link the speech carries and the text shown beside the label. The box keeps it until it is sent or given up.
  */
-export interface OutsideQuote { label: string; link: string; text: string }
+export interface OutsideQuote {
+  label: string
+  link: string
+  text: string
+  /** What the box draws as a card: absent, the quote is the one line ("citando <label> · <text>"). */
+  card?: QuoteCard
+}
+
+/**
+ * The quote as a card: where it is from (`title`, and `part` of it: '' when the quote is the whole record), the state's word as it
+ * was when quoted, and `to`, the agent (id) the speech is addressed to by itself while the box carries the quote and the agent is a member.
+ */
+export interface QuoteCard { title: string; part: string; state?: string; tone?: 'good' | 'warn'; to?: string }
 
 /** Whether a value is a well-formed outside quote (what a kept draft or another extension hands in). */
 export const isOutsideQuote = (v: unknown): v is OutsideQuote => {
   if (typeof v !== 'object' || v === null) return false
   const o = v as Record<string, unknown>
   return typeof o.label === 'string' && typeof o.link === 'string' && o.link.trim() !== '' && typeof o.text === 'string'
+}
+
+const isCard = (v: unknown): v is QuoteCard => {
+  if (typeof v !== 'object' || v === null) return false
+  const o = v as Record<string, unknown>
+  return typeof o.title === 'string' && typeof o.part === 'string' && [o.state, o.to].every(x => x === undefined || typeof x === 'string')
+}
+
+/** A copy with only what a quote has: a card that is not well formed is left out and the quote is its one line. */
+export function cleanQuote(q: OutsideQuote): OutsideQuote {
+  const c: unknown = q.card
+  return {
+    label: q.label, link: q.link, text: q.text,
+    ...(isCard(c) ? { card: { title: c.title, part: c.part, ...(c.state !== undefined ? { state: c.state } : {}), ...(c.tone === 'good' || c.tone === 'warn' ? { tone: c.tone } : {}), ...(c.to !== undefined ? { to: c.to } : {}) } } : {}),
+  }
 }
 
 /**
@@ -87,6 +114,7 @@ export const REF_TEXT = {
   /** The box's line while it answers a speech. */
   replying: (who: string): string => `respondendo a ${who}`,
   cancelReply: 'Desistir de responder (Esc)',
+  cancelQuote: 'Tirar a citação',
   /** The box's line while it quotes something from outside the channel. */
   quoting: (label: string): string => `citando ${label}`,
   quotingAria: (q: { label: string; text: string }): string => (q.text === '' ? `Citando ${q.label}` : `Citando ${q.label}: ${q.text}`),

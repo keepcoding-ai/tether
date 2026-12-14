@@ -5,9 +5,9 @@
 import type { PaneWork } from '../../../app/renderer/pane-work.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import type { MemberRow } from './view-model.ts'
-import type { OutsideQuote } from './speech-refs.ts'
+import type { OutsideQuote, QuoteCard } from './speech-refs.ts'
 
-export type { OutsideQuote }
+export type { OutsideQuote, QuoteCard }
 
 /** The marks of one channel, as counts: unseen lines, the ones to the person, reactions that ask her, polls owing her vote. */
 export interface EmbedMarks {
@@ -33,6 +33,11 @@ export interface EmbeddedChannel {
   onDidChangeMembers(listener: () => void): { dispose(): void }
   /** Puts the keyboard in the conversation. */
   focus(): void
+  /**
+   * Puts `quote` in this view's speaking box and the keyboard in it, the person's draft kept; a view still loading takes it and gives
+   * the box the keyboard when it draws it. False (and the view says why) when the box cannot take it.
+   */
+  quote(quote: OutsideQuote): boolean
   /** What this very view would lose: who embeds it adds it to its own (pane-work.ts `sumWork`, with the channel's id in the key). */
   readonly work: PaneWork
   /** Takes the view (and the members' column) out of the page; its reading place is kept like a closed tab's. */

@@ -31,6 +31,12 @@ test('the draft keeps the quote with the text; a quote alone is a draft worth ke
   assert.deepEqual(parseDraft(serializeDraft({ text: '', quote: q })), { text: '', quote: q })
 })
 
+test('the card goes with the draft; one that is not well formed is dropped and the citation stays', () => {
+  const card = { title: 'Seletor', part: 'plano', state: 'fazendo', tone: 'good' as const, to: 'a1' }
+  assert.deepEqual(parseDraft(serializeDraft({ text: '', quote: { ...q, card } })), { text: '', quote: { ...q, card } })
+  assert.deepEqual(parseDraft(JSON.stringify({ text: '', quote: { ...q, card: { title: 3 } } })), { text: '', quote: q })
+})
+
 test('a quote that is not well formed is dropped alone: the text and the answer stay', () => {
   const raw = JSON.stringify({ text: 'meu rascunho', reply: { seq: 3, who: 'Atrium', snippet: 'oi' }, quote: { label: 'x' } })
   assert.deepEqual(parseDraft(raw), { text: 'meu rascunho', reply: { seq: 3, who: 'Atrium', snippet: 'oi' } })

@@ -18,7 +18,7 @@ import { CLIP_TITLE, createAttachBox, type AttachDeps, type AttachSnapshot } fro
 import { dropRef, insertRefs } from './file-refs.ts'
 import { holdOrSend } from './composer-rules.ts'
 import { backslashBreak } from './break-rules.ts'
-import { quotedBody, REF_TEXT, type OutsideQuote, type ReplyDraft } from './speech-refs.ts'
+import { cleanQuote, quotedBody, REF_TEXT, type OutsideQuote, type QuoteCard, type ReplyDraft } from './speech-refs.ts'
 import type { BoxDraft } from './draft-store.ts'
 import { joinBack, SEND_DELAY_TEXT, type HeldSpeech } from './send-delay.ts'
 import type { ContextMenuRow } from '../../../app/renderer/ext-api.ts'
@@ -45,6 +45,8 @@ export interface ComposerOptions {
    * "+" is the clip, the emoji sits in the box and "Enquete" in a bar below.
    */
   menu?: { bar(o: HostBarOptions): HostBar; open(x: number, y: number, rows: ContextMenuRow[], opener: HTMLElement): void }
+  /** The name a member goes by here, by the agent's id: whom a quote addresses (QuoteCard.to). Undefined: not a member the box can address. */
+  memberName?(id: string): string | undefined
   /** The open channels the "#" list offers, read when the list opens (the current one is marked). */
   channels?(): readonly ChannelChoice[]
   /** The text or the speech answered changed (typing, a pick, a send, giving up): the host keeps the draft. */
@@ -110,6 +112,9 @@ export interface ComposerSnapshot {
 /** The field's placeholder while the speech has a file: the text is optional then. */
 export const SAY_PLACEHOLDER_FILES = 'Escreva para o canal… (opcional com anexo)'
 
+/** The field's placeholder while the box carries an outside quote: the text is about it, and optional. */
+export const SAY_PLACEHOLDER_QUOTE = 'O que você quer dizer sobre isso?'
+
 /** The field's placeholders: the usual one, and the one while nobody is in the channel to hear. */
 export const SAY_PLACEHOLDER = { on: 'Escreva para o canal…', off: 'Escreva para o canal… ninguém ouve ainda' } as const
 /** The field's accessible name, and what is announced when it goes off (a disabled field cannot take the focus to say it itself). */
@@ -172,10 +177,10 @@ export interface Composer {
    */
   reply(draft: ReplyDraft, text?: string): boolean
   /**
-   * The box quotes something from outside the channel (another extension's item): "citando <label> · <text>" on the reply's bar,
-   * with the same x and Esc to give up, and the focus in the field; the next speech sent carries the quote's link in its body
-   * (speech-refs.ts quotedBody). It takes the place of a speech answered; the text in the field stays as it is. False while the
-   * box is off (nobody hears).
+   * The box quotes something from outside the channel (another extension's item): its card (or, without one, "citando <label> ·
+   * <text>") on the reply's bar, with the same x and Esc to give up, and the focus in the field; the next speech sent carries the
+   * quote's link in its body (speech-refs.ts quotedBody). It takes the place of a speech answered; the text in the field stays as it
+   * is. The card's `to`, when a member, becomes the recipient until the quote ends. False while the box is off (nobody hears).
    */
   quote(q: OutsideQuote): boolean
   /**
@@ -415,6 +420,8 @@ export function createComposer(opts: ComposerOptions): Composer {
   replyX.title = REF_TEXT.cancelReply
   replyX.setAttribute('aria-label', REF_TEXT.cancelReply)
   replyX.append(glyph('x'))
+  // The quote's card, in place of the line: made with the first one.
+  let cite: HTMLElement | undefined
   replyBar.append(glyph('arrow-u-up-left'), replyWho, replySnip, replyX)
   // "editando #12": over the head while the box edits a speech of the person's own; the x (and Esc in the field) gives up.
   const editBar = el('div', 'ch-reply ch-editbar')
@@ -470,6 +477,28 @@ export function createComposer(opts: ComposerOptions): Composer {
   let quoting: OutsideQuote | undefined
   /** The speech of her own the box edits, with what the box held before (its text and the answer) and the text it had, until it is saved or given up. */
   let editing: { seq: number; kept: BoxDraft; from: string } | undefined
+  /**
+   * The recipient the quote set by itself (`set`, once the agent is among the members) and the person's own from before it. It holds
+   * while the quote does; once `done` the box does not set it again, so a recipient the person picks meanwhile stays hers.
+   */
+  let addressed: { link: string; before: string; set: string; done: boolean } | undefined
+  const addressQuote = (): void => {
+    const to = quoting?.card?.to
+    if (!quoting || to === undefined) return
+    if (addressed?.link !== quoting.link) addressed = { link: quoting.link, before: picked(), set: '', done: false }
+    if (addressed.done || names.length === 0) return
+    const name = opts.memberName?.(to)
+    if (name === undefined || !names.includes(name)) return
+    addressed.done = true
+    addressed.set = name
+    setPicked(name)
+  }
+  /** The quote ended: the recipient it set gives its place back; one the person picked since then stays. */
+  const unaddress = (): void => {
+    const a = addressed
+    addressed = undefined
+    if (a?.done && picked() === a.set) setPicked(a.before)
+  }
 
   const paintEdit = (): void => {
     editBar.hidden = editing === undefined
@@ -502,11 +531,34 @@ export function createComposer(opts: ComposerOptions): Composer {
     close()
   }
 
+  /** The quote's card: its source (the flag, the record's title and the part of it), the words and the state's word. */
+  const paintCite = (card: QuoteCard | undefined, text: string): void => {
+    replyBar.classList.toggle('cite', card !== undefined)
+    if (!card) { cite?.remove(); return }
+    if (!cite) cite = el('span', 'ch-cite')
+    const src = el('span', 'ch-cite-src')
+    src.append(glyph('flag'), el('span', 'ch-cite-ti', card.title), ...(card.part !== '' ? [el('span', 'ch-cite-pt', card.part)] : []))
+    const state = card.state !== undefined ? [el('span', `ch-cite-st${card.tone ? ` ${card.tone}` : ''}`, card.state)] : []
+    // The whole record quoted: its title is the words, so the source's line says it all.
+    if (card.part === '') { src.append(...state); cite.replaceChildren(src) } else cite.replaceChildren(src, el('span', 'ch-cite-q', text), ...state)
+    if (cite.parentNode !== replyBar) replyBar.insertBefore(cite, replyX)
+  }
+  const paintPlaceholder = (): void => {
+    field.placeholder = !enabled ? SAY_PLACEHOLDER.off : quoting ? SAY_PLACEHOLDER_QUOTE : box && box.count() > 0 ? SAY_PLACEHOLDER_FILES : targetRow ? BROADCAST_PLACEHOLDER : SAY_PLACEHOLDER.on
+  }
+
   const paintReply = (): void => {
     replyBar.hidden = (replying === undefined && quoting === undefined) || !enabled
     replyBar.classList.toggle('quote', quoting !== undefined)
-    replyWho.textContent = replying ? REF_TEXT.replying(replying.who) : quoting ? REF_TEXT.quoting(quoting.label) : ''
-    const snip = replying?.snippet ?? quoting?.text ?? ''
+    const card = replying ? undefined : quoting?.card
+    paintCite(card, quoting?.text ?? '')
+    replyWho.textContent = replying ? REF_TEXT.replying(replying.who) : quoting && !card ? REF_TEXT.quoting(quoting.label) : ''
+    const snip = card ? '' : replying?.snippet ?? quoting?.text ?? ''
+    const drop = quoting ? REF_TEXT.cancelQuote : REF_TEXT.cancelReply
+    if (replyX.title !== drop) { replyX.title = drop; replyX.setAttribute('aria-label', drop) }
+    paintPlaceholder()
+    // A quote alone is something to send: the round button follows it.
+    if (compact && !busy) sendBtn.disabled = !enabled || emptySend()
     replySnip.textContent = snip !== '' ? ` · ${snip}` : ''
     replyBar.title = replying ? REF_TEXT.replyingAria(replying) : quoting ? REF_TEXT.quotingAria(quoting) : ''
     if (replying) replyBar.dataset.seq = String(replying.seq)
@@ -518,6 +570,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     if (!replying && !quoting) return false
     replying = undefined
     quoting = undefined
+    unaddress()
     paintReply()
     return true
   }
@@ -527,7 +580,7 @@ export function createComposer(opts: ComposerOptions): Composer {
   const cancelEdit = (): void => { if (editing) { leaveEdit(); opts.changed?.() } }
 
   /** The compact box's send button stays off while there is nothing to send (no text, no file). */
-  const emptySend = (): boolean => compact && !editing && field.value.trim() === '' && !(box && box.count() > 0)
+  const emptySend = (): boolean => compact && !editing && field.value.trim() === '' && !quoting && !(box && box.count() > 0)
   /** The compact field's height: one line, then the content's, up to FIELD_MAX, then it scrolls inside. */
   function grow(): void {
     if (!compact) return
@@ -561,7 +614,6 @@ export function createComposer(opts: ComposerOptions): Composer {
     form.setEnabled(enabled)
     paintReply()
     paintEdit()
-    field.placeholder = !enabled ? SAY_PLACEHOLDER.off : box && box.count() > 0 ? SAY_PLACEHOLDER_FILES : targetRow ? BROADCAST_PLACEHOLDER : SAY_PLACEHOLDER.on
     field.setAttribute('aria-label', enabled ? SAY_LABEL.on : SAY_LABEL.off)
     note.textContent = enabled ? '' : SAY_OFF_NOTE
     sendBtn.title = enabled ? '' : 'Ninguém ouve ainda'
@@ -583,15 +635,17 @@ export function createComposer(opts: ComposerOptions): Composer {
   const capture = (): ComposerDraft => {
     const files = box?.unsent() ?? []
     const poll = form.capture()
+    const before = addressed?.done && picked() === addressed.set ? { pickedBefore: addressed.before } : {}
     if (editing) {
       const { text, reply, quote } = editing.kept
-      return { text, picked: picked(), reply, quote, files, poll, edit: { seq: editing.seq, text: field.value, from: editing.from } }
+      return { text, picked: picked(), reply, quote, ...before, files, poll, edit: { seq: editing.seq, text: field.value, from: editing.from } }
     }
     return {
       text: sending ? textLeft(sending.text, field.value, sending.files) : field.value,
       picked: sending?.picked === picked() ? '' : picked(),
       reply: sending && sending.reply === replying ? undefined : replying,
       quote: sending && sending.quote === quoting ? undefined : quoting,
+      ...before,
       files, poll, edit: undefined,
     }
   }
@@ -628,7 +682,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     let text = field.value.trim()
     const files = box?.sources() ?? []
     // An empty Enter with held speeches delivers them now.
-    if (text === '' && files.length === 0 && !busy && enabled && (opts.pending?.count() ?? 0) > 0) { opts.pending!.sendNow(); return }
+    if (text === '' && files.length === 0 && !quoting && !busy && enabled && (opts.pending?.count() ?? 0) > 0) { opts.pending!.sendNow(); return }
     if ((text === '' && files.length === 0 && !quoting) || !enabled) return
     // The speech before is still on its way (its line may already show): this Enter is kept, not dropped, and goes after it.
     if (busy) { if (sending) sendAfter = true; return }
@@ -678,7 +732,12 @@ export function createComposer(opts: ComposerOptions): Composer {
       const caret = Math.max(0, field.selectionStart - (field.value.length - left.text.length))
       setText(left.text)
       field.setSelectionRange(caret, caret)
-      setPicked(left.picked)
+      // What the sent quote had set goes with it, and the person's own recipient from before it comes back.
+      // A quote that came in meanwhile is the next speech's, and keeps the recipient it set.
+      const own = addressed?.done ? addressed : undefined
+      const next = left.picked !== '' || !own ? left.picked : left.quote !== undefined ? own.set : quoted && to === own.set ? own.before : ''
+      if (left.quote === undefined) addressed = undefined
+      setPicked(next)
       replying = left.reply
       quoting = left.quote
       paintReply()
@@ -689,7 +748,7 @@ export function createComposer(opts: ComposerOptions): Composer {
     paintEnabled()
     if (enabled) field.focus()
     // The Enter kept meanwhile sends what the box holds now (the guards above run again: an emptied box sends nothing).
-    if (again && !editing && (field.value.trim() !== '' || (box?.sources().length ?? 0) > 0)) void submit()
+    if (again && !editing && (field.value.trim() !== '' || quoting || (box?.sources().length ?? 0) > 0)) void submit()
   }
 
   const isOpen = (): boolean => !list.hidden
@@ -917,6 +976,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       if (next.length === names.length && next.every((n, i) => n === names[i])) return
       names = next
       paintPick()
+      addressQuote()
     },
     setMarks(next) { marks = next },
     setIdentities(next) { identities = next },
@@ -956,6 +1016,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       if (editing) leaveEdit()
       replying = draft
       quoting = undefined
+      unaddress()
       paintReply()
       if (text !== undefined) {
         walker.reset()
@@ -970,8 +1031,10 @@ export function createComposer(opts: ComposerOptions): Composer {
     quote(q) {
       if (!enabled) return false
       if (editing) leaveEdit()
-      quoting = { label: q.label, link: q.link, text: q.text }
+      if (quoting?.link !== q.link) unaddress()
+      quoting = cleanQuote(q)
       replying = undefined
+      addressQuote()
       paintReply()
       error.hidden = true
       field.focus()
@@ -1005,7 +1068,10 @@ export function createComposer(opts: ComposerOptions): Composer {
       setText(d.text)
       field.setSelectionRange(d.text.length, d.text.length)
       replying = d.reply
-      quoting = d.reply ? undefined : d.quote
+      const next = d.reply ? undefined : d.quote
+      if (next?.link !== quoting?.link) unaddress()
+      quoting = next
+      addressQuote()
       paintReply()
     },
     pendingChanged() { pendHint.hidden = (opts.pending?.count() ?? 0) === 0 },
@@ -1016,7 +1082,7 @@ export function createComposer(opts: ComposerOptions): Composer {
       setText(text)
       field.setSelectionRange(text.length, text.length)
       if (s.pick === '' || names.includes(s.pick)) pick.value = s.pick
-      if (s.reply) { replying = s.reply; quoting = undefined; paintReply() }
+      if (s.reply) { replying = s.reply; quoting = undefined; unaddress(); paintReply() }
       error.hidden = true
       opts.changed?.()
       if (enabled) field.focus()
@@ -1066,6 +1132,8 @@ export function createComposer(opts: ComposerOptions): Composer {
       setPicked(draft.picked)
       replying = draft.reply
       quoting = draft.reply ? undefined : draft.quote
+      // The recipient came with the draft: the quote does not set it again, and gives back what it had taken the place of.
+      addressed = quoting?.card?.to === undefined ? undefined : { link: quoting.link, before: draft.pickedBefore ?? '', set: draft.pickedBefore === undefined ? '' : draft.picked, done: true }
       paintReply()
       box?.restore(draft.files)
       if (draft.poll) form.restore(draft.poll)
