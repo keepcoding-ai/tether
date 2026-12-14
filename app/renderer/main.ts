@@ -1683,7 +1683,7 @@ function renderSystemPills(): void {
     if (t.kind === 'pane') return { id: t.id, title: t.title, icon: t.icon as IconName, active: t.id === lit }
     const icon = systemIcons.get(t.id)
     const badge = badges.get(t.id)
-    return { id: t.id, title: deskName(t.id), ...(icon ? { icon } : {}), active: t.id === lit, attention: deskAttention(t.id), ...(badge ? { badge } : {}) }
+    return { id: t.id, title: deskName(t.id), desk: true, ...(icon ? { icon } : {}), active: t.id === lit, attention: deskAttention(t.id), ...(badge ? { badge } : {}) }
   }))
 }
 
@@ -2272,6 +2272,7 @@ function renderDrawerButtons(): void {
       el.type = 'button'
       el.className = 'seg gav drawer-bolt'
       el.dataset.drawer = b.id
+      el.dataset.dropDesk = b.id
       // The first ⚡ keeps the id the one drawer's button always had.
       if (i === 0) el.id = 'btn-drawer'
       el.setAttribute('aria-pressed', 'false')
@@ -3280,12 +3281,11 @@ function showFrame(key: string): void {
 }
 
 function scopeDesk(scope: string): Desk | undefined {
-  return scope === DRAWER_SCOPE ? drawer.desk : scope.startsWith('pad:') ? scopePad(scope)?.desk : desks.desk(scope)
+  // Every drawer is a scope of its own, by its desk id (the first one's is DRAWER_SCOPE), as is each system desk.
+  return scope.startsWith('pad:') ? scopePad(scope)?.desk : desks.desk(scope)
 }
 
 function scopeOf(slotId: string): string | undefined {
-  // The dialog has one drawer scope: the active drawer's (a pane in another drawer is reached by its desk id).
-  if (inDrawer(slotId) && desks.deskOf(slotId) === drawer.id) return DRAWER_SCOPE
   const pad = framePadOf(slotId)
   return pad ? padScope(pad.padId, pad.deskId ?? pad.panelId) : desks.deskOf(slotId)
 }
@@ -3308,9 +3308,12 @@ function moveTree(paneId?: string): ScopeModel[] {
   const framesOf = (d: Desk | undefined): { id: string; view: FrameViewJSON }[] =>
     (d?.frameIds ?? []).flatMap(id => { const f = d!.frames.get(id); return f ? [{ id, view: f.dock.toJSON() as unknown as FrameViewJSON }] : [] })
   return buildTree({
-    drawer: { frames: framesOf(drawer.desk) },
+    // Every desk the strip shows is a destination, and the strip's drop takes them from this same tree: the drawers (each
+    // by its own id), the queue desks and the system desks (the Browser).
+    drawer: { name: deskName(DRAWER_SCOPE), frames: framesOf(desks.desk(DRAWER_SCOPE)) },
+    moreDrawers: desks.drawerDesks.filter(d => d.id !== DRAWER_SCOPE).map(d => ({ id: d.id, name: d.name, frames: framesOf(desks.desk(d.id)) })),
     pads: (paneId && deskOnly(paneId) ? [] : movePads(paneId)).map(p => ({ id: p.id, name: p.name, icon: p.icon, frames: framesOf(p.desk) })),
-    desks: [...desks.desks, ...desks.systemDesks].map(d => ({ id: d.id, name: d.name, color: d.color, frames: framesOf(desks.desk(d.id)) })),
+    desks: [...desks.systemDesks, ...desks.desks].map(d => ({ id: d.id, name: d.name, color: d.color, frames: framesOf(desks.desk(d.id)) })),
     currentDesk: desks.activeDeskId,
     titleOf: id => findPanel(id)?.api.title,
   })
@@ -3356,8 +3359,8 @@ async function runMove(op: MoveOp, slotId: string): Promise<boolean> {
   // Into a pad: it opens on its side bar, so the pane is seen where it went (on any desk, the drawer too).
   const pad = scopePad(op.scope)
   if (pad) sidebars?.open(pad.padId, false)
-  // The drawer's scope is its desk id (DRAWER_SCOPE === DRAWER_DESK_ID): in view when it is the desk on screen.
-  const visible = (op.scope === DRAWER_SCOPE ? drawer.id : op.scope) === desks.activeDeskId || !!pad
+  // A drawer's scope is its desk id (DRAWER_SCOPE === DRAWER_DESK_ID): in view when it is the desk on screen.
+  const visible = op.scope === desks.activeDeskId || !!pad
   if (visible && op.op.startsWith('pane')) { findPanel(slotId)?.api.setActive(); focusPane(slotId) }
   return true
 }

@@ -89,7 +89,7 @@ interface Press {
 }
 
 /** What a fixed pill (a system desk's or a pinned pane's) shows. */
-export interface SystemPill { id: string; title: string; icon?: IconName; active: boolean; hint?: string; attention?: DeskAttention; badge?: Badge }
+export interface SystemPill { id: string; title: string; /** The pill is a desk (not a pinned pane): a tab dropped on it goes there. */ desk?: boolean; icon?: IconName; active: boolean; hint?: string; attention?: DeskAttention; badge?: Badge }
 
 export class DeskSwitch {
   readonly element: HTMLElement
@@ -136,9 +136,11 @@ export class DeskSwitch {
     this.segs.addEventListener('keydown', ev => this.onSegKey(ev))
     // A pane's tab dragged over a desk's segment: the segment lights up and takes the drop. Delegated on the row (the
     // segments are rebuilt on every layout); a dragover only finds the segment and toggles one class, it reads no geometry.
-    this.segs.addEventListener('dragover', ev => this.onPaneDragOver(ev))
-    this.segs.addEventListener('dragleave', ev => { if (!this.dropSeg?.contains(ev.relatedTarget as Node | null)) this.lightDrop(undefined) })
-    this.segs.addEventListener('drop', ev => this.onPaneDrop(ev))
+    // Every desk the capsule shows takes the drop, whichever row draws it (queue segment, ⚡, a system desk's pill): each one
+    // carries `data-drop-desk`, so the listeners sit on the capsule itself.
+    element.addEventListener('dragover', ev => this.onPaneDragOver(ev))
+    element.addEventListener('dragleave',ev => { if (!this.dropSeg?.contains(ev.relatedTarget as Node | null)) this.lightDrop(undefined) })
+    element.addEventListener('drop', ev => this.onPaneDrop(ev))
     this.more = document.createElement('button')
     this.more.type = 'button'
     this.more.className = 'seg desk-more'
@@ -243,6 +245,7 @@ export class DeskSwitch {
       b.type = 'button'
       b.className = 'seg gav sys'
       b.dataset.system = p.id
+      if (p.desk) b.dataset.dropDesk = p.id
       b.setAttribute('aria-current', String(p.active))
       b.title = `${p.title}${p.hint ? ` (${p.hint})` : ''}${p.active ? ' — ativa' : ''}`
       b.setAttribute('aria-label', p.title) // the name may be hidden (icon-only pills): it stays for the screen reader
@@ -390,9 +393,9 @@ export class DeskSwitch {
 
   /** The desk segment under a drag event, when the drag is a pane's tab. */
   private paneDropTarget(ev: DragEvent): { seg: HTMLElement; deskId: string; pane: string } | undefined {
-    const seg = (ev.target as Element | null)?.closest?.<HTMLElement>('.seg[data-desk]')
-    const deskId = seg?.dataset.desk
-    if (!seg || !deskId || !this.segs.contains(seg)) return undefined
+    const seg = (ev.target as Element | null)?.closest?.<HTMLElement>('.seg[data-drop-desk]')
+    const deskId = seg?.dataset.dropDesk
+    if (!seg || !deskId || !this.element.contains(seg)) return undefined
     const pane = this.host.draggedPane?.()
     return pane ? { seg, deskId, pane } : undefined
   }
@@ -427,6 +430,7 @@ export class DeskSwitch {
     seg.className = 'seg'
     seg.classList.toggle('on', active)
     seg.dataset.desk = d.id
+    seg.dataset.dropDesk = d.id
     const t = deskTokens(d.color)
     seg.style.setProperty('--seg-fill', t.fill)
     seg.style.setProperty('--seg-fg', t.foreground)
