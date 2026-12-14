@@ -65,7 +65,7 @@ test('a change of one item repaints its row and the groups above it; the others 
   r.view.update(change(plan, 'g1', { state: 'doing' }), ['g1'])
   assert.deepEqual([...new Set(r.painted)].sort(), ['texto g', 'texto g1', 'texto m'])
   assert.deepEqual(r.drawn(), [...before.keys()])
-  const redone = [...before].filter(([k, e]) => { assert.equal(r.row(k), e, `${k} is the same element`); return e.children[0]!.children[0] !== main.get(k) }).map(([k]) => k)
+  const redone = [...before].filter(([k, e]) => { assert.ok(r.row(k) === e, `${k} is the same element`); return e.children[0]!.children[0] !== main.get(k) }).map(([k]) => k)
   console.log(`  rows repainted: ${redone.join(', ')} (${redone.length} of ${before.size})`)
   assert.deepEqual(redone, ['m', 'g', 'g1'])
   // Ids of other sections: no row is looked at.
