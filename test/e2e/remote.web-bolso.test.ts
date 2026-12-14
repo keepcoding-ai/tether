@@ -7,9 +7,12 @@
 //
 // At 390 px: pair, protect and unlock; the house opens on "Conversas" with the agent's Direto and the channel, and nothing
 // of the Regency; the Direto opens with its events, follows the transcript live, takes what the person writes (the agent
-// receives it), shows the question card and answers it with one tap; the way back closes the Direto at tetherd; a line in
-// the channel repaints one row of the list and reads the list once; "Itens" lists what the catalog declares and an item
-// says "em breve"; the channel opens in the web's own conversation. At 1024 px: the list and what is open side by side.
+// receives it, and the agent's own terminal, the one the PC shows, takes the same turns), shows the question card and
+// answers it with one tap; the way back closes the Direto at tetherd; a line in the channel repaints one row of the list and
+// reads the list once; "Itens" lists what the catalog declares, a feature of the bench the web app has never heard of
+// included (pronto 7), and a row with no screen of its own (Aparelhos, the bench's feature) opens the generic screen; the
+// channel opens in the web's own conversation. At 1024 px: the list and what is open side by side, and the Direto written
+// and its card answered there too.
 // Captures go to REMOTE_SHOTS_DIR (else test/e2e/artifacts) as bolso-*.png.
 // Run alone: node --import ./test/svg-hook.mjs --test --test-concurrency=1 test/e2e/remote.web-bolso.test.ts
 import assert from 'node:assert/strict'
@@ -22,6 +25,8 @@ import { after, before, describe, test } from 'node:test'
 import { chromium, type Browser, type CDPSession, type Page } from 'playwright-core'
 import { encodeProjectDir } from '../../src/agents/claude-like.ts'
 import { DaemonClient } from '../../src/daemon/client.ts'
+import { manifests } from '../../extensions/index.manifests.ts'
+import type { ExtensionManifest } from '../../extensions/types.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import type { VerbResult } from '../../src/daemon/door/types.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
@@ -32,6 +37,7 @@ import { hostStore } from '../../src/procd/run-store.ts'
 import { removeHome, uniquePipe } from '../unit/daemon.helpers.ts'
 import { benchHome, until } from '../unit/remoted.helpers.ts'
 import { guardAppEnv } from './app-env.ts'
+import { Screen } from './harness.ts'
 
 const root = resolve(import.meta.dirname, '..', '..')
 const shots = resolve(process.env.REMOTE_SHOTS_DIR ?? join(root, 'test', 'e2e', 'artifacts'))
@@ -40,6 +46,14 @@ const FIXTURE = resolve(import.meta.dirname, '../fixtures/direct-log/claude.json
 const SESSION = '0d1ec7a0-0000-4000-8000-000000000005'
 /** The daemon's extensions that only add noise here. */
 const OFF = ['web-bridge', 'browser']
+/**
+ * A feature the web app has never heard of (pronto 7): it declares, in its manifest only, that it goes to the app as an
+ * item, with its title and icon. It runs nowhere: the bench's catalog carries it, as the product's would.
+ */
+const SHEETS = {
+  id: 'time-sheets', name: 'Planilhas', version: '0.0.0',
+  contributes: { paneTypes: [{ id: 'time-sheet', idPrefix: 'sheet:', component: 'sheet', tabComponent: 'sheet-tab', remote: 'item', remoteTitle: 'Planilhas', remoteIcon: 'chart-bar' }] },
+} as unknown as ExtensionManifest
 
 const ext = async (c: DaemonClient, name: string, args?: Record<string, unknown>, extName = 'remote'): Promise<Record<string, any>> =>
   (await c.request({ t: 'ext-request', ext: extName, name, ...(args ? { args } : {}) })).result as Record<string, any>
@@ -143,6 +157,16 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     await ext(app, 'direct.close', { slot: slotId }, 'for-agents')
     return (opened.readers as number) - 1
   }
+  /** What the agent's own terminal shows now: the screen the PC draws for its pane. */
+  const terminal = async (): Promise<string> => {
+    const r = (await app.request({ t: 'read-screen', slotId })).screen
+    if (!r) return ''
+    const sc = new Screen(r.cols, r.rows)
+    sc.write(r.data)
+    return sc.text()
+  }
+  /** The turns the agent's terminal counts (the fake draws one `● …` line per turn it took). */
+  const turnsOnTerminal = async (): Promise<number> => ((await terminal()).match(/● /g) ?? []).length
   const appendAgent = (uuid: string, said: string): void =>
     appendFileSync(transcript, JSON.stringify({ type: 'assistant', uuid, timestamp: new Date().toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: said }] } }) + '\n')
   /** The agent of the bench speaks in a channel by the CLI's road (the pipe's `verb` request). */
@@ -202,7 +226,7 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     await procHost.listen()
     door = new DoorHost({ log: (m) => logs.push(m) })
     // Issues and boards are on, as a person who uses them has them; efforts stay off: what is off declares nothing.
-    extHost = new DaemonExtensionHost({ home, log: (m) => logs.push(m), door, disabled: OFF, enabled: ['issues', 'boards'] })
+    extHost = new DaemonExtensionHost({ home, log: (m) => logs.push(m), door, disabled: OFF, enabled: ['issues', 'boards', SHEETS.id], catalog: [...manifests, SHEETS] })
     extHost.activate()
     daemon = await startDaemon({
       home, pipe, memoryIntervalMs: 0, door, log: (m) => logs.push(m), panelHost: false,
@@ -332,9 +356,12 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     await shot('390-2-direto')
   })
 
-  test('390 px: escrever no Direto chega ao agente; a pergunta dele vira um cartão e um toque responde', async () => {
+  test('390 px: escrever no Direto chega ao agente e ao terminal dele no PC; a pergunta dele vira um cartão e um toque responde', async () => {
+    const turns = await turnsOnTerminal()
     await sendDirect('olá do celular')
     await eventually(async () => readFileSync(transcript, 'utf8').includes('"content":"olá do celular"'), 15_000, 'the agent received the text (its transcript has it)')
+    // The same conversation on the PC: the agent's pane took the line as typed there (its terminal counts one more turn).
+    await eventually(async () => (await turnsOnTerminal()) === turns + 1, 15_000, 'one more turn on the terminal')
     await eventually(async () => (await bubbles()).some((b) => b.kind === 'me' && b.text.includes('olá do celular')), 15_000, 'the text in the conversation, as the person\'s')
 
     await sendDirect('pergunta: qual cor?')
@@ -351,6 +378,9 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     await page.locator('.bl-direct .fa-dr-opt', { hasText: 'Verde' }).click()
     await eventually(async () => (await bubbles()).some((b) => b.kind === 'agent' && b.text.includes('Verde')), 20_000, 'the choice, said by the agent')
     await eventually(async () => !(await page.isVisible('.bl-direct .fa-dr-card')), 10_000, 'the card gone')
+    // The tap answered the card on the agent's own screen: the PC's terminal shows the choice, and the card is gone there too.
+    await eventually(async () => /escolheu Verde/.test(await terminal()), 10_000, 'the choice on the terminal')
+    assert.doesNotMatch(await terminal(), /Enter to select/)
     await shot('390-4-respondido')
   })
 
@@ -383,25 +413,29 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     await shot('390-5-chamado')
   })
 
-  test('390 px: Itens lista o que o catálogo declara, e um item diz "em breve"', async () => {
+  test('390 px: Itens lista o que o catálogo declara, até uma feature que o app web não conhece; o que não tem tela abre a tela genérica', async () => {
     await page.click('.bl-tab[data-tab="items"]')
     await page.waitForSelector('.bl-row[data-kind="item"]', { timeout: 10_000 })
     const items = await page.locator('.bl-row[data-kind="item"] .bl-rt').allTextContents()
     // What the product's extensions declare as items today; the list is the catalog's, not the app's.
-    for (const name of ['Issues', 'Quadros', 'Notas', 'Prévias', 'Processos', 'Aparelhos']) assert.ok(items.includes(name), `Itens shows ${name}: ${items.join(' | ')}`)
+    for (const name of ['Issues', 'Quadros', 'Notas', 'Prévias', 'Processos', 'Aparelhos', 'Planilhas']) assert.ok(items.includes(name), `Itens shows ${name}: ${items.join(' | ')}`)
     assert.ok(!items.includes('Frentes'), `an extension that is off on the machine declares nothing, and nothing of it shows: ${items.join(' | ')}`)
     assert.ok(!items.some((n) => /^(note|channel|web|terminal)$/i.test(n)), `no raw type as a name: ${items.join(' | ')}`)
     assert.equal(new Set(items).size, items.length, 'each once')
     await shot('390-6-itens')
     // Issues, boards, efforts, notes, previews and processes open their own screens (remote.web-items, remote.web-notes);
-    // the other rows (Aparelhos) still say "em breve".
-    await page.locator('.bl-row[data-kind="item"]', { hasText: 'Aparelhos' }).click()
-    await page.waitForSelector('.bl[data-pane="detail"] .bl-soon', { timeout: 5_000 })
-    assert.equal(await text('.bl-dt'), 'Aparelhos')
-    assert.match(await text('.bl-soon'), /Em breve/)
-    await shot('390-7-item-em-breve')
-    await page.click('.bl-back')
-    await page.waitForSelector('.bl[data-pane="list"]', { timeout: 5_000 })
+    // any other row opens the generic screen: its name as declared, and that it opens on the PC.
+    for (const [name, png] of [['Planilhas', '390-7-generica-planilhas'], ['Aparelhos', '390-7-generica-aparelhos']] as const) {
+      await page.locator('.bl-row[data-kind="item"]', { hasText: name }).click()
+      await page.waitForSelector('.bl[data-pane="detail"] .bl-gen', { timeout: 5_000 })
+      assert.equal(await text('.bl-dt'), name)
+      assert.equal(await text('.bl-gen h1'), name)
+      assert.match(await text('.bl-gen p'), /tether do computador/)
+      assert.equal(await page.locator('.bl-gen svg').count(), 1, 'its icon')
+      await shot(png)
+      await page.click('.bl-back')
+      await page.waitForSelector('.bl[data-pane="list"]', { timeout: 5_000 })
+    }
     await page.click('.bl-tab[data-tab="chats"]')
     await page.waitForSelector(directRow(), { timeout: 5_000 })
   })
@@ -460,15 +494,49 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     await shot('1024-3-canal')
 
     await page.click('.bl-tab[data-tab="items"]')
+    await page.waitForSelector('.bl-row[data-kind="item"]', { timeout: 10_000 })
+    const items = await page.locator('.bl-row[data-kind="item"] .bl-rt').allTextContents()
+    for (const name of ['Issues', 'Quadros', 'Notas', 'Prévias', 'Processos', 'Aparelhos', 'Planilhas']) assert.ok(items.includes(name), `Itens shows ${name} at 1024: ${items.join(' | ')}`)
+    await page.locator('.bl-row[data-kind="item"]', { hasText: 'Planilhas' }).click()
+    await page.waitForSelector('.bl-main .bl-gen', { timeout: 5_000 })
+    assert.equal(await text('.bl-gen h1'), 'Planilhas')
+    assert.match(await text('.bl-gen p'), /tether do computador/)
+    assert.equal(await page.isVisible('.bl-side'), true, 'the list stays at the left')
+    await shot('1024-4-generica-planilhas')
     await page.locator('.bl-row[data-kind="item"]', { hasText: 'Aparelhos' }).click()
-    await page.waitForSelector('.bl-main .bl-soon', { timeout: 5_000 })
-    await shot('1024-4-itens')
+    await eventually(async () => (await text('.bl-gen h1')) === 'Aparelhos' || undefined, 5_000, 'Aparelhos on the generic screen')
+    await shot('1024-4-generica-aparelhos')
 
     // Back to the phone with something open: it takes the whole screen, with its way back.
     await page.setViewportSize({ width: 390, height: 844 })
     await page.waitForSelector('.bl[data-layout="phone"][data-pane="detail"]', { timeout: 10_000 })
     assert.equal(await page.isVisible('.bl-side'), false)
     assert.equal(await page.isVisible('.bl-back'), true)
+  })
+
+  test('1024 px: escrever no Direto ao lado da lista chega ao agente e ao terminal dele; o cartão responde com um toque', async () => {
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await page.waitForSelector('.bl[data-layout="tablet"]', { timeout: 10_000 })
+    await page.click('.bl-tab[data-tab="chats"]')
+    await page.click(directRow())
+    await page.waitForSelector('.bl-main .bl-direct .fa-dr-row', { timeout: 20_000 })
+    assert.equal(await page.isVisible('.bl-side'), true, 'the list stays at the left')
+    const turns = await turnsOnTerminal()
+    await sendDirect('agora do tablet')
+    await eventually(async () => readFileSync(transcript, 'utf8').includes('"content":"agora do tablet"'), 15_000, 'the agent received the text')
+    await eventually(async () => (await turnsOnTerminal()) === turns + 1, 15_000, 'one more turn on the terminal')
+    await eventually(async () => (await bubbles()).some((b) => b.kind === 'me' && b.text.includes('agora do tablet')), 15_000, 'the text in the conversation')
+
+    await sendDirect('pergunta: e no tablet?')
+    await page.waitForSelector('.bl-main .bl-direct .fa-dr-card:not([hidden]) .fa-dr-opt', { timeout: 20_000 })
+    const box = await page.locator('.bl-direct .fa-dr-opt').first().boundingBox()
+    assert.ok(box !== null && box.height >= 44, `the option is ${box?.height} px tall`)
+    await shot('1024-5-cartao')
+    await page.locator('.bl-direct .fa-dr-opt', { hasText: 'Azul' }).click()
+    await eventually(async () => (await bubbles()).some((b) => b.kind === 'agent' && b.text.includes('Azul')), 20_000, 'the choice, said by the agent')
+    await eventually(async () => /escolheu Azul/.test(await terminal()), 10_000, 'the choice on the terminal')
+    await eventually(async () => !(await page.isVisible('.bl-direct .fa-dr-card')), 10_000, 'the card gone')
+    await shot('1024-6-respondido')
   })
 
   test('nenhum erro de página nem recusa da CSP no caminho todo', () => {

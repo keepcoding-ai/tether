@@ -24,7 +24,7 @@ const TEXT_MAX = 64 * 1024
 
 /**
  * The lists the pocket app opens in "Itens": the issues, the boards, the efforts (5b1), the notes, the previews and the
- * processes (5b2). Every other row of "Itens" still says "em breve".
+ * processes (5b2). Every other row of "Itens" opens the generic screen.
  */
 export const ITEM_KINDS = ['issues', 'boards', 'efforts', 'notes', 'previews', 'procs'] as const
 export type ItemKind = (typeof ITEM_KINDS)[number]
@@ -37,7 +37,7 @@ export const isItemKind = (v: string): v is ItemKind => (ITEM_KINDS as readonly 
 export const ROW_OF_KIND: Readonly<Record<ItemKind, string>> = {
   issues: 'item:issues', boards: 'item:boards', efforts: 'item:efforts', notes: 'item:note', previews: 'item:note.previews', procs: 'item:processes',
 }
-/** The list a row of "Itens" opens; undefined for a row with no screen yet (its "em breve"). */
+/** The list a row of "Itens" opens; undefined for a row with no screen of its own (the generic one). */
 export function kindOfRow(key: string): ItemKind | undefined {
   return ITEM_KINDS.find((k) => ROW_OF_KIND[k] === key)
 }

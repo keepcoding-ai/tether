@@ -2,9 +2,9 @@
 // screen reads it (`chats.catalog`, `chats.list`, `chats.changed`), the rows of "Conversas" and of "Itens" made from them,
 // the layout by width, what stays open when the lists change, and whether the agent of a Direto is working. No DOM, no wire.
 //
-// Every name on screen comes from a title the house sent (a slot's name, a channel's name, a declaration's title). The one
-// table of names here (ITEM_NAMES) only stands in while the catalog carries no title for a pane type; a title the catalog
-// brings wins over it, and an extension the table does not know shows by its id, so a new declaration is never hidden.
+// Every name on screen comes from a title the house sent (a slot's name, a channel's name, a declaration's title): the app
+// keeps no table of names or icons. A declaration with no title shows by its extension's id, and a row the app has no screen
+// for opens the generic one (its name, and that it opens on the PC), so a new declaration is never hidden.
 
 import type { ThingKind } from './items-rules.ts'
 
@@ -96,8 +96,7 @@ export const TEXT = {
   failed: 'Não consegui ler as conversas. Tento de novo quando algo mudar.',
   noDirect: 'sem permissão para abrir',
   pick: 'Escolha uma conversa ou um item.',
-  soonTitle: 'Em breve',
-  soon: (name: string) => `${name} chega a este app em breve. Por enquanto, abra no tether do computador.`,
+  onPc: 'Abre no tether do computador: este app ainda não tem uma tela para isto.',
   gone: 'Esta conversa terminou no tether.',
   thinking: 'pensando…',
   directBox: 'Mensagem',
@@ -181,20 +180,7 @@ export interface ItemRow {
   types: string[]
 }
 
-/**
- * The name and the icon of an extension's items while the catalog brings no title for a pane type. A stand-in: a title in
- * the catalog wins, and an extension not listed here shows by its id.
- */
-export const ITEM_NAMES: Readonly<Record<string, { title: string; icon: string }>> = {
-  issues: { title: 'Issues', icon: 'clipboard-text' },
-  boards: { title: 'Quadros', icon: 'columns' },
-  efforts: { title: 'Frentes', icon: 'flag' },
-  note: { title: 'Notas', icon: 'note-pencil' },
-  'note.previews': { title: 'Prévias', icon: 'eye' },
-  processes: { title: 'Processos', icon: 'gear-six' },
-  search: { title: 'Busca', icon: 'magnifying-glass' },
-  remote: { title: 'Aparelhos', icon: 'device-mobile' },
-}
+/** The icon of a row whose declarations bring none (or one this app does not draw). */
 const DEFAULT_ITEM_ICON = 'squares-four'
 
 /**
@@ -217,10 +203,10 @@ export function itemRowsOf(entries: readonly CatalogEntry[]): ItemRow[] {
     if (e.use !== 'item') continue
     const part = SPLIT_ROWS[e.extension]?.[e.id]
     const id = part ? `${e.extension}.${part}` : e.extension
-    const known = ITEM_NAMES[id]
     let row = rows.get(id)
     if (!row) {
-      row = { key: `item:${id}`, title: known?.title ?? capital(e.extension.replace(/[-_.]+/g, ' ')), icon: known?.icon ?? DEFAULT_ITEM_ICON, types: [], named: false }
+      // Until a declaration of the row brings a title, the extension's id names it.
+      row = { key: `item:${id}`, title: capital(e.extension.replace(/[-_.]+/g, ' ')), icon: DEFAULT_ITEM_ICON, types: [], named: false }
       rows.set(id, row)
     }
     row.types.push(e.id)
@@ -232,7 +218,7 @@ export function itemRowsOf(entries: readonly CatalogEntry[]): ItemRow[] {
 
 // ---------------------------------------------------------------- what is open
 
-/** A Direto, a room, a row of "Itens" (its em breve), or one issue, board, effort, note, preview or process (items-view.ts). */
+/** A Direto, a room, a row of "Itens" with no screen of its own (the generic one), or one issue, board, effort, note, preview or process (items-view.ts). */
 export type Open = { kind: 'direct' | 'room' | 'item' | ThingKind; id: string }
 export const openKey = (o: Open): string => `${o.kind}:${o.id}`
 

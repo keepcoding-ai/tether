@@ -92,10 +92,10 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
 .bl-ds { font-size: .8125rem; color: var(--bl-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bl-ds:empty { display: none; }
 .bl-dbody { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; position: relative; }
-.bl-soon { margin: auto; padding: 2rem; max-width: 26rem; display: flex; flex-direction: column; align-items: center; gap: .5rem; text-align: center; color: var(--bl-dim); }
-.bl-soon h1 { color: var(--fg); font-size: 1.25rem; }
-.bl-soon p { margin: 0; }
-.bl-soon-ic { font-size: 2.5rem; color: var(--accent); }
+.bl-gen { margin: auto; padding: 2rem; max-width: 26rem; display: flex; flex-direction: column; align-items: center; gap: .5rem; text-align: center; color: var(--bl-dim); }
+.bl-gen h1 { color: var(--fg); font-size: 1.25rem; }
+.bl-gen p { margin: 0; }
+.bl-gen-ic { font-size: 2.5rem; color: var(--accent); }
 
 /* ---- the Direto: the app's face (extensions/for-agents/renderer/direct.css), at the size of a hand */
 .bl-direct { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }

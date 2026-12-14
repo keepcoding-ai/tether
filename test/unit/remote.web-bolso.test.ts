@@ -15,6 +15,9 @@ import {
   type CatalogEntry, type Chats,
 } from '../../remote/web/src/bolso-rules.ts'
 import { createChats } from '../../remote/web/src/chats.ts'
+import { kindOfRow } from '../../remote/web/src/items-rules.ts'
+import { manifests } from '../../extensions/index.manifests.ts'
+import type { ExtensionManifest } from '../../extensions/types.ts'
 
 const entry = (extension: string, id: string, use: CatalogEntry['use'], more: Partial<CatalogEntry> = {}): CatalogEntry =>
   ({ extension, kind: 'paneType', id, use, ...more })
@@ -96,9 +99,10 @@ describe('pocket app: "Itens"', () => {
   test('one row per extension that declares an item, in the catalog\'s order; nothing declared, nothing shown', () => {
     assert.deepEqual(itemRowsOf([]), [])
     assert.deepEqual(itemRowsOf([entry('claude', 'claude', 'direct'), entry('channels', 'channel', 'chat')]), [])
+    const t = (title: string): Partial<CatalogEntry> => ({ title })
     const rows = itemRowsOf([
-      entry('boards', 'board', 'item'), entry('issues', 'issues-issue', 'item'), entry('issues', 'issues-workflow', 'item'),
-      entry('note', 'note', 'item'), entry('note', 'md-preview', 'item'),
+      entry('boards', 'board', 'item', t('Quadros')), entry('issues', 'issues-issue', 'item', t('Issues')), entry('issues', 'issues-workflow', 'item', t('Fluxos')),
+      entry('note', 'note', 'item', t('Notas')), entry('note', 'md-preview', 'item', t('Prévias')),
     ])
     assert.deepEqual(rows.map(r => [r.key, r.title, r.types]), [
       ['item:boards', 'Quadros', ['board']], ['item:issues', 'Issues', ['issues-issue', 'issues-workflow']], ['item:note', 'Notas', ['note']],
@@ -107,13 +111,38 @@ describe('pocket app: "Itens"', () => {
     ])
   })
 
-  test('the real catalog of the product gives its items; the title of the catalog wins over the stand-in; a new extension shows without a change here', () => {
+  test('the real catalog of the product gives its items, each named and drawn by its own declaration', () => {
     const real = catalogOf(chatsCatalog({ entries: remoteCatalog([claudeManifest, channelsManifest, issuesManifest, boardsManifest]) }) as unknown as Record<string, unknown>)!
-    assert.deepEqual(itemRowsOf(real).map(r => r.title), ['Quadros', 'Issues'])
-    const titled = itemRowsOf([entry('issues', 'issues-issue', 'item'), entry('issues', 'issues-list', 'item', { title: 'Pendências', icon: 'target' })])
-    assert.deepEqual(titled.map(r => [r.title, r.icon]), [['Pendências', 'target']])
+    assert.deepEqual(itemRowsOf(real).map(r => [r.title, r.icon]), [['Quadros', 'columns'], ['Issues', 'clipboard-text']])
+    // Every product extension: each row of "Itens" carries the title and the icon a declaration of its own brought.
+    const all = catalogOf(chatsCatalog({ entries: remoteCatalog(manifests as unknown as readonly ExtensionManifest[]) }) as unknown as Record<string, unknown>)!
+    for (const r of itemRowsOf(all)) {
+      const own = all.filter(e => e.use === 'item' && r.types.includes(e.id))
+      assert.ok(own.some(e => e.title === r.title), `${r.key}: the title "${r.title}" is a declaration's`)
+      assert.ok(own.some(e => e.icon === r.icon), `${r.key}: the icon "${r.icon}" is a declaration's`)
+    }
+  })
+
+  test('pronto 7: a new feature declares `remote: \'item\'` in its manifest and "Itens" shows it, by its title and icon, with the generic screen', () => {
+    // A feature the app has never heard of, as a pane type and as a feature that is not a pane type.
+    const sheets = {
+      id: 'time-sheets', name: 'Planilhas', version: '0.0.0',
+      contributes: {
+        paneTypes: [{ id: 'time-sheet', idPrefix: 'sheet:', component: 'sheet', tabComponent: 'sheet-tab', remote: 'item', remoteTitle: 'Planilhas', remoteIcon: 'chart-bar' }],
+        remote: [{ id: 'time-report', use: 'item', title: 'Relatórios de horas', icon: 'timer' }],
+      },
+    } as unknown as ExtensionManifest
+    const before = itemRowsOf(catalogOf(chatsCatalog({ entries: remoteCatalog(manifests as unknown as readonly ExtensionManifest[]) }) as unknown as Record<string, unknown>)!)
+    const wire = chatsCatalog({ entries: remoteCatalog([...(manifests as unknown as readonly ExtensionManifest[]), sheets]) })
+    const after = itemRowsOf(catalogOf(wire as unknown as Record<string, unknown>)!)
+    const added = after.filter(r => !before.some(b => b.key === r.key))
+    assert.deepEqual(added, [{ key: 'item:time-sheets', title: 'Planilhas', icon: 'chart-bar', types: ['time-sheet', 'time-report'] }])
+    // No list of its own in this app: the row opens the generic screen (bolso.ts mountItem), never a list.
+    assert.equal(kindOfRow('item:time-sheets'), undefined)
+    assert.equal(openNow({ kind: 'item', id: 'time-sheets' }, undefined, after), 'there')
+    // A declaration with no title shows by its extension's id; nothing is hidden.
     const fresh = itemRowsOf([entry('time-sheets', 'sheet', 'item')])
-    assert.deepEqual(fresh.map(r => [r.key, r.title]), [['item:time-sheets', 'Time sheets']])
+    assert.deepEqual(fresh.map(r => [r.key, r.title, r.icon]), [['item:time-sheets', 'Time sheets', 'squares-four']])
   })
 })
 

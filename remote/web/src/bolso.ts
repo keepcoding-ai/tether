@@ -5,7 +5,8 @@
 //   "Itens"      what the house declares as an item, read from `chats.catalog`: a row appears only when the catalog brings
 //                it (bolso-rules.ts itemRowsOf). The issues, the boards and the efforts (5b1), the notes, the previews
 //                and the processes (5b2) open their own list in this same column (items-lists.ts), and one of them opens
-//                at the right (items-view.ts, notes-view.ts, procs-view.ts); the other rows say "em breve".
+//                at the right (items-view.ts, notes-view.ts, procs-view.ts); any other row opens the
+//                generic screen (its name, and that it opens on the PC).
 // On a phone (under 768 px) one thing takes the screen at a time: the list, then the conversation, with a way back (the
 // system's back gesture included). From the tablet on, the list stays at the left and what is open at the right.
 //
@@ -651,12 +652,13 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     }
   }
 
+  /** The generic screen of a row of "Itens" this app has no screen for: its icon, its name as declared, and where it opens. */
   const mountItem = (open: Open): Detail => {
     const row = itemRowsOf(up?.chats.catalog ?? []).find(r => r.key === openKey(open))
-    const box = el('div', 'bl-soon')
-    const ic = el('span', 'bl-soon-ic')
+    const box = el('div', 'bl-gen')
+    const ic = el('span', 'bl-gen-ic')
     ic.append(glyphOf(row?.icon ?? '', 'squares-four'))
-    box.append(ic, el('h1', '', TEXT.soonTitle), el('p', '', TEXT.soon(row?.title ?? TEXT.items)))
+    box.append(ic, el('h1', '', row?.title ?? TEXT.items), el('p', '', TEXT.onPc))
     dbody.replaceChildren(box)
     return { open, dispose: () => box.remove() }
   }
