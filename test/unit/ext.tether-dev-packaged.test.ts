@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { forActiveExtensions } from '../../extensions/skills/daemon.ts'
 import { skillsPromptText } from '../../src/agents/skills.ts'
@@ -102,7 +102,7 @@ describe('tether-dev without the clone', () => {
       // The shared layout has no agents folder: the library copy's knot.md stands in for it.
       const knot = name === 'claude-plugin' ? join(dir, '..', '..', 'agents', 'knot.md') : join(library, SKILL, 'agents', 'knot.md')
       const citedFiles = cited(readFileSync(join(dir, 'SKILL.md'), 'utf8') + '\n' + readFileSync(knot, 'utf8'))
-      assert.ok(citedFiles.includes('core.md') && citedFiles.includes('janela-leve.md'), `cited: ${citedFiles.join(', ')}`)
+      assert.ok(['core.md', 'janela-leve.md', 'menu-e-barra-conceito.md'].every(f => citedFiles.includes(f)), `cited: ${citedFiles.join(', ')}`)
       for (const f of citedFiles) assert.ok(existsSync(join(dir, 'references', f)), `references/${f} exists`)
 
       for (const file of filesUnder(join(dir, 'references')).filter(f => f.endsWith('.md'))) {
@@ -113,9 +113,23 @@ describe('tether-dev without the clone', () => {
         }
       }
 
+      // No orphan reference: each one is cited by SKILL.md or linked from another reference.
+      const refs = filesUnder(join(dir, 'references')).filter(f => f.endsWith('.md'))
+      const skillText = readFileSync(join(dir, 'SKILL.md'), 'utf8')
+      const linked = new Set<string>()
+      for (const file of refs) {
+        for (const m of readFileSync(file, 'utf8').matchAll(/\]\((?!https?:|mailto:|#)([^)\s#]+)(?:#[^)\s]*)?\)/g)) {
+          const to = resolve(dirname(file), m[1]!)
+          if (to !== file) linked.add(to)
+        }
+      }
+      for (const file of refs) {
+        assert.ok(cited(skillText).includes(basename(file)) || linked.has(file), `${relative(dir, file)} is an orphan reference`)
+      }
+
       for (const file of [...filesUnder(dir), knot]) {
         const text = readFileSync(file, 'utf8')
-        assert.ok(!/\bmind\/|\.systems\/|atrium/i.test(text), `${relative(dir, file)} cites the author's own tree`)
+        assert.ok(!/\bmind\/|\.systems\/|atrium|core-ui/i.test(text), `${relative(dir, file)} cites the author's own tree`)
       }
     })
 

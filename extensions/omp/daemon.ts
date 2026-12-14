@@ -37,7 +37,10 @@ export const ompAgent: AgentContribution = defineCliAgent({
   mcp: ompMcp(),
   // The SKILL.md folders under <TETHER_HOME>/skills/omp/skills, loaded with `--skill <dir>` after the slot's args (a flag
   // first would sit before TETHER_OMP_CMD's script in the args).
-  skills: skillsDirSkills({ agent: OMP, deliver: { flag: '--skill', leading: false } }),
+  // The skills' own agents are `<TETHER_HOME>/skills/omp/agents/<name>.md`: omp finds `agents/` in an extension root, so that root
+  // goes with `-e` (a folder with no module in it loads nothing). The root also holds `skills/`, which `-e` exposes as well:
+  // the same SKILL.md files reach omp twice and it keeps one (identical copies collapse), so `--skill` stays as it is.
+  skills: skillsDirSkills({ agent: OMP, deliver: { flag: '--skill', leading: false }, subagents: { format: 'files', deliver: { flag: '-e', leading: false } } }),
   // No channel notifications: the ronda and the door's channel are unavailable to it; the door types into the pane.
 })
 

@@ -347,11 +347,29 @@ export async function withCodexMcpOverrides(plan: LaunchPlan, configFile: string
  * it copies into <CODEX_HOME>/plugins/cache): `skills.config` entries only toggle skills it already found. Nothing loads a
  * folder for one launch without touching the user's home, so the skills go in as text through `developer_instructions`
  * (the systemPromptSkills fallback). This replaces a `developer_instructions` of the user's config for these sessions.
+ *
+ * The skills' own agents (TetherSkill.subagents) become codex roles for this launch: a TOML file per agent under
+ * <home>/skills/codex/agents/ (`name`, `description`, `developer_instructions`) and `-c agents.<name>.description=…` +
+ * `-c agents.<name>.config_file=<file>`; the prompt stays in the file, off the command line. A role's
+ * `developer_instructions` replaces the parent session's, where codex gets the skills' text, so the prompt ends with a line
+ * naming where the skill that brought the agent lives.
  */
 export const codexSkills: AgentSkills = {
-  inject(plan, bundle) {
+  async inject(plan, bundle) {
     const skills = skillsFor('codex', bundle.skills)
     if (!skills.length) return plan
-    return { ...plan, args: [...plan.args, '-c', `developer_instructions=${tomlString(skillsPromptText(skills))}`] }
+    const args = [...plan.args, '-c', `developer_instructions=${tomlString(skillsPromptText(skills))}`]
+    for (const s of skills) {
+      for (const a of s.subagents ?? []) {
+        const file = join(bundle.home, 'skills', 'codex', 'agents', `${a.name}.toml`).replace(/\\/g, '/')
+        const skillFile = join(s.dir, 'SKILL.md').replace(/\\/g, '/')
+        const prompt = `${a.prompt}\n\nThe \`${s.name}\` skill is the file ${skillFile}; its other files are in that folder.\n`
+        const toml = `name = ${tomlString(a.name)}\ndescription = ${tomlString(a.description)}\ndeveloper_instructions = ${tomlString(prompt)}\n`
+        await bundle.exec.run('writeTextAtomicDir', [file, toml])
+        const p = `agents.${tomlKey(a.name)}`
+        args.push('-c', `${p}.description=${tomlString(a.description)}`, '-c', `${p}.config_file=${tomlString(file)}`)
+      }
+    }
+    return { ...plan, args }
   },
 }

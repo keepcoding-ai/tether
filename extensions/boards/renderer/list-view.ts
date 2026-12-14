@@ -37,7 +37,7 @@ export const rowSig = (v: RowView): string => JSON.stringify(v)
 /** The columns of the header, in order. `tags` has no order of its own. */
 export const COLUMNS: readonly { key: SortKey | 'tags' | 'desk'; cls: string; label: string }[] = [
   { key: 'title', cls: 'bd-l-t', label: 'issue' }, { key: 'moment', cls: 'bd-l-m', label: 'momento' }, { key: 'me', cls: 'bd-l-y', label: 'agora' },
-  { key: 'owner', cls: 'bd-l-o', label: 'owner' }, { key: 'tags', cls: 'bd-l-g', label: 'tags' }, { key: 'desk', cls: 'bd-l-d', label: 'mesa' }, { key: 'changed', cls: 'bd-l-w', label: 'mexida' },
+  { key: 'owner', cls: 'bd-l-o', label: 'dono' }, { key: 'tags', cls: 'bd-l-g', label: 'etiquetas' }, { key: 'desk', cls: 'bd-l-d', label: 'mesa' }, { key: 'changed', cls: 'bd-l-w', label: 'mexida' },
 ]
 
 const ALL = '\0all'
@@ -123,12 +123,12 @@ export function buildRow(v: RowView): HTMLElement {
   const g = el('span', 'bd-l-g')
   const tg = el('button', v.tags.length === 0 && v.gap !== 'tag' ? 'bd-tg bd-tg0' : 'bd-tg')
   tg.type = 'button'; tg.dataset.act = 'pickat'; tg.dataset.fd = 'tag'
-  tg.title = v.tags.length === 0 ? 'Pôr uma tag (T)' : 'Mudar as tags (T)'
-  tg.setAttribute('aria-label', v.tags.length === 0 ? 'Pôr uma tag' : 'Mudar as tags')
+  tg.title = v.tags.length === 0 ? 'Pôr uma etiqueta (T)' : 'Mudar as etiquetas (T)'
+  tg.setAttribute('aria-label', v.tags.length === 0 ? 'Pôr uma etiqueta' : 'Mudar as etiquetas')
   tg.setAttribute('aria-haspopup', 'listbox')
   for (const tag of v.tags) tg.append(el('span', 'bd-tag', tag))
   if (v.moreTags > 0) tg.append(el('span', 'bd-dim', `+${v.moreTags}`))
-  if (v.tags.length === 0) tg.append(icon('plus'), el('span', '', v.gap === 'tag' ? 'pôr tag' : 'tag'))
+  if (v.tags.length === 0) tg.append(icon('plus'), el('span', '', v.gap === 'tag' ? 'pôr etiqueta' : 'etiqueta'))
   g.append(tg)
   const d = el('span', 'bd-l-d')
   const dc = el('button', v.desk === '' ? 'bd-dk bd-dk0' : 'bd-dk')

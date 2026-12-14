@@ -6,9 +6,10 @@ import { cliDoctor, firstSemver, type CliDoctorDeps } from '../../src/agents/cli
 import { agentExecutor } from '../../src/agents/agent-exec.ts'
 import {
   ENV_OPENCODE_CONFIG_CONTENT, OPENCODE, OPENCODE_INSTALL_HINT, OPENCODE_UNSAFE_ARG, mergeOpencodeContent, opencodeAdapter,
-  opencodeResolveSpec, withOpencodeContent,
+  opencodeResolveSpec, opencodeSkillAgents, withOpencodeContent,
 } from '../../src/agents/opencode.ts'
 import type { AgentMcp } from '../../src/agents/registry.ts'
+import { skillsFor, type AgentSkills } from '../../src/agents/skills.ts'
 import type { AgentContribution, TetherDaemon } from '../../src/daemon/ext-api.ts'
 import type { CheckResult } from '../../src/doctor.ts'
 export { manifest } from './manifest.ts'
@@ -34,6 +35,22 @@ export function opencodeMcp(io: { read?: (file: string) => Promise<string> } = {
   }
 }
 
+/**
+ * The SKILL.md folders under <TETHER_HOME>/skills/opencode/skills, added to OPENCODE_CONFIG_CONTENT's `skills` list (the lists
+ * of every config layer add up, so the user's own skills stay), and the skills' own agents as `agents.<name>` of the same
+ * content (an agent of that name the user already has prevails).
+ */
+export function opencodeSkills(): AgentSkills {
+  const dirs = skillsDirSkills({ agent: OPENCODE, deliver: { custom: (plan, dir) => withOpencodeContent(plan, { skills: [dir] }) } })
+  return {
+    async inject(plan, bundle) {
+      const out = await dirs.inject(plan, bundle)
+      const agents = opencodeSkillAgents(skillsFor(OPENCODE, bundle.skills))
+      return Object.keys(agents).length ? withOpencodeContent(out, { agents }) : out
+    },
+  }
+}
+
 export const opencodeAgent: AgentContribution = defineCliAgent({
   adapter: opencodeAdapter,
   label: LABEL,
@@ -49,9 +66,7 @@ export const opencodeAgent: AgentContribution = defineCliAgent({
     '--server': 'o tether lança o opencode com servidor próprio (--standalone), para valer o ambiente do painel',
   },
   mcp: opencodeMcp(),
-  // The SKILL.md folders under <TETHER_HOME>/skills/opencode/skills, added to OPENCODE_CONFIG_CONTENT's `skills` list (the
-  // lists of every config layer add up, so the user's own skills stay).
-  skills: skillsDirSkills({ agent: OPENCODE, deliver: { custom: (plan, dir) => withOpencodeContent(plan, { skills: [dir] }) } }),
+  skills: opencodeSkills(),
   // No channel notifications: the ronda and the door's channel are unavailable to it; the door types into the pane.
 })
 

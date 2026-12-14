@@ -61,7 +61,7 @@ describe('the changes', () => {
     assert.deepEqual(missing({ me: 'any', mom: ['doing'] }), ['agent', 'tags', 'dir', 'desk', 'date', 'text'])
     const opened: string[] = []
     const rows = addRows({ me: 'any' }, (k) => opened.push(k))
-    assert.equal(rows.length, 7)
+    assert.equal(rows.filter((r) => r !== 'sep').length, 7, 'the seven conditions, in blocks apart by a separator')
     item(rows, 'boards.add.tags').run()
     assert.deepEqual(opened, ['tags'])
   })
