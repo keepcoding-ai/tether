@@ -1,17 +1,19 @@
-// `channels unmute`: the owner gives a muted member its voice back.
-import { AGENT_PROP, CANAL_PROP, nameOfAgent, ok, refOf, resolveAgent, resolveChannel, settle, wantString, type VerbDef } from './common.ts'
+// `channels unmute`: the owner gives muted members their voice back.
+import { AGENTS_PROP, runBatch } from './batch.ts'
+import { CANAL_PROP, resolveChannel, wantString, type VerbDef } from './common.ts'
 
 export const unmuteVerb: VerbDef = {
   name: 'unmute',
-  description: 'Give a muted member of a channel you own its voice back. `already: true` when it was not muted.',
-  help: 'Devolve a voz a um membro calado de um canal seu.',
-  input: { type: 'object', properties: { canal: CANAL_PROP, agent: AGENT_PROP }, required: ['canal', 'agent'] },
-  positional: ['canal', 'agent'],
+  description: 'Give muted members of a channel you own their voice back. Answers one by one: `changed`, `already` (was not muted) and `failed`.',
+  help: 'Devolve a voz a membros calados de um canal seu.',
+  input: { type: 'object', properties: { canal: CANAL_PROP, agents: AGENTS_PROP }, required: ['canal', 'agents'] },
+  positional: ['canal', 'agents'],
   async run(deps, caller, args) {
     const ch = resolveChannel(deps, wantString(args, 'canal'))
-    const id = resolveAgent(deps, wantString(args, 'agent'))
-    const name = nameOfAgent(deps, id)
-    const done = settle(await deps.channels.unmute(caller.slotId, ch.id, id))
-    return ok(done.changed ? `${name} pode falar de novo em #${ch.name}.` : `${name} já podia falar em #${ch.name}.`, { channel: refOf(done.channel), unmuted: { id, name }, already: !done.changed })
+    return runBatch(deps, caller.slotId, ch, args, {
+      act: (id) => deps.channels.unmute(caller.slotId, ch.id, id),
+      text: { changed: 'Pode falar de novo', already: 'Já podia falar' },
+      person: 'a pessoa nunca é calada, então não há voz a devolver',
+    })
   },
 }

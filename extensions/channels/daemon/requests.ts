@@ -17,7 +17,7 @@ import type { ExtRequestContext } from '../../../src/daemon/door/types.ts'
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import { deskOwnerFeed, type DeskOwnerFeed } from '../../for-agents/desk-owners.ts'
-import { isNumberName, isOutOfReserve, NUMBER_NAME_TEXT, pinViewOf, readersOf, REACTION_WINDOW, sumReactions, USER, type Channel, type PinView, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
+import { isNumberName, isOutOfReserve, lineVisibleTo, NUMBER_NAME_TEXT, pinViewOf, readersOf, REACTION_WINDOW, sumReactions, USER, type Channel, type PinView, type Viewer, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
 import { refusalText, type FileRefusal } from '../attachments.ts'
 import { TO_PERSON, type Channels, type Outcome } from './fanout.ts'
 import { onlyRemoteUploads, parseSources } from './files.ts'
@@ -104,12 +104,15 @@ export function summaryOf(ch: Channel): ChannelSummary {
 
 export type { PinView }
 
-/** The strip of a channel: its pinned speeches, one small read each (at most PINS_MAX); one deleted meanwhile is left out. */
-export async function pinsOf(c: Channels, ch: Channel): Promise<PinView[]> {
+/** The strip of a channel: its pinned speeches, one small read each (at most PINS_MAX); one deleted meanwhile is left out,
+ * and so is, with no sign of it, one `viewer` does not see. */
+export async function pinsOf(c: Channels, ch: Channel, viewer: Viewer = 'all'): Promise<PinView[]> {
   const out: PinView[] = []
+  if (!ch.pins?.length) return out
+  const closed = viewer === 'all' ? [] : (await c.store.audience(ch.id))[viewer] ?? []
   for (const seq of ch.pins ?? []) {
     const [l] = await c.store.peek(ch.id, seq, seq)
-    if (!l || l.seq !== seq || l.kind !== 'message' || l.deletedAt !== undefined) continue
+    if (!l || l.seq !== seq || l.kind !== 'message' || l.deletedAt !== undefined || !lineVisibleTo(viewer, l, ch, closed)) continue
     out.push(pinViewOf(l))
   }
   return out
@@ -558,7 +561,7 @@ export function registerChannelRequests(
       return { changed: r.changed, ...(r.line ? { seq: r.line.seq } : {}) }
     }],
 
-    // Pin and unpin: the person's gesture of the app (no pair in EXT_WRITES). The answer is the pinned strip as the pane draws it.
+    // Pin and unpin through the pipe: only the app (no pair in EXT_WRITES); an agent owner does it by its verbs. The answer is the pinned strip as the pane draws it.
     ['pin', async (c, a, ctx) => {
       if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, fixa uma fala')
       const ch = channelOf(c, a)

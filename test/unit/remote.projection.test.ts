@@ -328,6 +328,12 @@ describe('the reads of an extension, by allow list', () => {
     assert.equal('lines' in regencyTree({ view: view(false), channels: true }).input.desks.desks[0]!.panes[0]!, false)
   })
 
+  test('channels.page: the lines of deafen and undeafen keep their event', () => {
+    const at = (seq: number, type: string) => hostileLine(seq, { kind: 'notice', from: { id: 'tether', name: 'tether', role: 'system' }, body: 'aviso', event: { type, who: 'a1b2c3d4', by: 'user' }, files: undefined })
+    const page = channelsPage({ answer: { channel: { id: 'c_1' }, lines: [at(1, 'deafen'), at(2, 'undeafen')], last: 2 }, limit: 10 })
+    assert.deepEqual(page.lines.map(l => l.event), ['deafen', 'undeafen'].map(type => ({ type, who: 'a1b2c3d4', by: 'user' })))
+  })
+
   test('channels.page: lines field by field; attachments by name, size and type, never the path; a long body is cut and says so', () => {
     const answer = {
       channel: { id: 'c_1', name: 'obra', title: 'Obra', members: 2, seenByUser: 0, createdAt: ISO, closed: { at: ISO, by: 'user' }, ...later() },

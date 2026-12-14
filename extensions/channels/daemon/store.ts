@@ -30,7 +30,7 @@ import type { DaemonIo } from '../../../src/daemon/ext-api.ts'
 import { FILES_DIR } from '../attachments.ts'
 import type { Round } from '../broadcast.ts'
 import {
-  addSpan, AMEND_WINDOW, endsOwnership, foldAmends, hears, isOutOfReserve, isRoomName, lineVisibleTo, POLLS_CLOSED_KEPT, windowsOf, type AgentId, type Channel, type ChannelId, type ChannelOwner, type Line, type Member, type NameBy, type OpenPoll, type Span, type Viewer, type Who,
+  addSpan, AMEND_WINDOW, endsOwnership, foldAmends, hears, isOutOfReserve, isRoomName, lineVisibleTo, POLLS_CLOSED_KEPT, windowsOf, type AgentId, type Channel, type ChannelId, type ChannelOwner, type LeftMarks, type Line, type Member, type NameBy, type OpenPoll, type Span, type Viewer, type Who,
   USER, deskChannelId,
 } from '../rules.ts'
 
@@ -171,7 +171,7 @@ export interface ChannelStore {
   setStarred(id: ChannelId, on: boolean): Promise<Done<{ channel: Channel; changed: boolean }>>
   /** Quiet (the whole channel muted): written (or removed) at once; `changed: false` and nothing written when it is already so. */
   setQuiet(id: ChannelId, on: boolean, by: Who): Promise<Done<{ channel: Channel; changed: boolean }>>
-  /** The person's pinned speeches (the channel's `pins`): written at once; `changed: false` and nothing written when it is already so. */
+  /** The pinned speeches (the channel's `pins`): written at once; `changed: false` and nothing written when it is already so. */
   setPinned(id: ChannelId, seq: number, on: boolean): Promise<Done<{ channel: Channel; changed: boolean }>>
   /** A desk channel's new owner (from the desk): clears `ownerEnded`. */
   setOwner(id: ChannelId, owner: ChannelOwner): Promise<Done<{ channel: Channel }>>
@@ -550,6 +550,15 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     return back
   }
 
+  /** Takes the marks kept for `agent` out of the channel and returns them. */
+  function takeMarks(ch: Channel, agent: AgentId): LeftMarks | undefined {
+    if (!ch.leftMarks || !Object.hasOwn(ch.leftMarks, agent)) return undefined
+    const { [agent]: marks, ...rest } = ch.leftMarks
+    if (Object.keys(rest).length) ch.leftMarks = rest
+    else delete ch.leftMarks
+    return marks
+  }
+
   /** Takes `agent` out of the members; returns whether it gave the channel up. */
   function drop(ch: Channel, agent: AgentId, why: 'left' | 'removed' | 'forgotten'): boolean {
     const ended = endsOwnership(ch, agent)
@@ -557,6 +566,11 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
     if (hears(ch, agent)) bump(ch)
     // One who comes back during the reservation comes as one who joins: it does not hear until the end.
     if (ch.reserved?.heard.includes(agent)) ch.reserved.heard = ch.reserved.heard.filter((a) => a !== agent)
+    const { muted, deafened } = ch.members[agent]!
+    // A mute or a deafening outlives the leaving: `join` gives it back.
+    if (why !== 'forgotten' && (muted || deafened)) {
+      ch.leftMarks = { ...ch.leftMarks, [agent]: { ...(muted ? { muted } : {}), ...(deafened ? { deafened: { since: deafened.since, by: deafened.by } } : {}) } }
+    }
     delete ch.members[agent]
     indexDrop(agent, ch.id)
     if (ended) ch.ownerEnded = { at: stamp(), name, why }
@@ -621,7 +635,8 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       // Its window opens after the last line: what was said before it came is not its to see (rules.ts `visibleTo`).
       const from = (await lane(id, () => lastOf(id))) + 1
       if (Object.hasOwn(ch.members, agent)) return { ok: true, channel: ch, already: true }
-      ch.members[agent] = { since: stamp(), by, name, from }
+      // Who left deafened comes back deafened: `hears` is false from the first moment, so it has no open window (`from` waits for `undeafen`).
+      ch.members[agent] = { since: stamp(), by, name, from, ...takeMarks(ch, agent) }
       indexAdd(agent, id)
       // During a reserved conversation one who joins is not of its `heard`: it hears nothing until it ends, and who hears is the same.
       if (hears(ch, agent)) bump(ch)
@@ -664,7 +679,10 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
         await closeWindow(id, agent, ch.members[agent]!)
         if (Object.hasOwn(ch.members, agent)) out.push({ channel: ch, endedOwner: drop(ch, agent, 'forgotten') })
       }
-      if (out.length) await persist()
+      // Marks kept in the channels it had left go with it (the reverse index only knows members).
+      let cleared = false
+      for (const ch of channels.values()) if (takeMarks(ch, agent)) cleared = true
+      if (out.length || cleared) await persist()
       return out
     },
 
@@ -807,6 +825,7 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       if (ch.closed) return { ok: true, channel: ch, changed: false }
       const back = endReserve(ch, last)
       ch.closed = { at: stamp(), by }
+      delete ch.leftMarks
       await persist()
       return { ok: true, channel: ch, changed: true, ...(back.length ? { back } : {}) }
     },

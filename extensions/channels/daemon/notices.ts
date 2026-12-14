@@ -102,7 +102,7 @@ export const sharedMoreNotice = (room: string, n: number): string =>
 /** The person edited or deleted one of her own speeches: the line every member reads, and the notice the agents get (one text). */
 export const editedLine = (who: string, seq: number): string => `${who} editou a fala #${seq}`
 export const deletedLine = (who: string, seq: number): string => `${who} apagou a fala #${seq}`
-/** The person pinned or unpinned a speech: the line every member reads, and the notice the agents get (one text). */
+/** The person or the owner pinned or unpinned a speech: the line every member reads, and the notice the agents get (one text). */
 export const pinnedLine = (who: string, seq: number): string => `${who} fixou a fala #${seq}`
 export const unpinnedLine = (who: string, seq: number): string => `${who} desafixou a fala #${seq}`
 export const renamedLine = (was: string, room: string, by: string): string => `#${was} agora é #${room}, por ${by}`
@@ -138,13 +138,19 @@ export const createdNotice = (room: string, name?: string): string => `você abr
 export const AFAR_MARK = ' (de longe)'
 
 /** `afar`: the person put the agent in from a device (RR5 B-1): the agent's own notice says so, as the channel's line does. */
-export function joinedNotice(room: string, by: string | undefined, members: readonly string[], path: 'inside' | 'terminal' | 'wait', tools = false, name?: string, afar = false): string {
+export function joinedNotice(room: string, by: string | undefined, members: readonly string[], path: 'inside' | 'terminal' | 'wait', tools = false, name?: string, afar = false, mutedBy?: string): string {
   let text = `você entrou em #${room}${name ? ` como ${asName(name)}` : ''}${by ? ` (por ${by}${afar ? ', de longe' : ''})` : ''} · members: ${namesOf(members, 12) || 'só você'} · você vê a conversa a partir de agora`
   if (path === 'inside') text += ` · para responder no canal chame a ferramenta ${claudeToolName('say')} (se ela não estiver carregada, carregue-a antes pela busca de ferramentas); o texto do seu turno não vai ao canal`
   else text += ` · ${cliHint(room, tools)}; o texto do seu turno não vai ao canal`
   if (path === 'wait') text += ' · agora esta guia não ouve as falas: elas esperam até ela poder ouvir, juntadas num aviso só'
+  if (mutedBy !== undefined) text += ` · você ${stillMutedText(mutedBy)}`
   return text
 }
+
+/** One that left muted or deafened comes back so: what the join's answer and its own notice say. */
+export const stillMutedText = (by: string): string => `segue calado por ${by}: ouve, mas não fala`
+export const stillDeafenedText = (by: string): string => `segue ensurdecido por ${by}: não recebe nem lê o que for dito, e não fala, até ser chamado de volta`
+export const rejoinedDeafNotice = (room: string, by: string): string => `você voltou a #${room}, mas ${stillDeafenedText(by)}`
 
 // `afar`: done by the person from a device (RR5 B-1): "(de longe)" after who did it, as on the channel's line.
 const afarMark = (afar: boolean): string => (afar ? AFAR_MARK : '')

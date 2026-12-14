@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { agentHue } from '../../app/shared/agent-color.ts'
 import type { Line } from '../../extensions/channels/rules.ts'
 import type { ChannelSummary, MemberInfo } from '../../extensions/channels/daemon/requests.ts'
+import { NOTICE_ICON } from '../../extensions/channels/renderer/glyphs.ts'
 import { channelIdOfPane, channelPaneId, manifest } from '../../extensions/channels/manifest.ts'
 import {
   agentLinkOf, applyLine, applyPage, emptyTimeline, FOLD_MARKS, foldAria, foldOf, headerOf, idByName, isNearBottom, memberAria, memberRows, mergeNewest, muteBar, nameYou, olderCursor, rowsOf, dayLabel, NO_DESK_WAIT_HINT, WAIT_HINT,
@@ -83,6 +84,12 @@ test('rows: a say and a system notice are drawn apart; a day separator opens the
   assert.deepEqual(owner.to, [{ name: 'claude · conferente', you: false, hue: agentHue('b2') }])
   const me = rows[4] as SayRow
   assert.deepEqual([me.name, me.role, me.mine, me.crown, me.hue], ['Você', '', true, false, undefined])
+})
+
+test('rows: the lines of deafen and undeafen carry the ear icons of the menu', () => {
+  const rows = rowsOf([notice(1, 'deafen', 'codex foi ensurdecido em #obra por Atrium'), notice(2, 'undeafen', 'codex voltou a ouvir em #obra, por Atrium')])
+  const icons = rows.flatMap(r => (r.kind === 'notice' ? [NOTICE_ICON[r.glyph]] : []))
+  assert.deepEqual(icons, ['ear-slash', 'ear'])
 })
 
 test('rows: "para todos" has no addressee, "usuário" in `to` reads "você"; same author, same addressees: one header', () => {
