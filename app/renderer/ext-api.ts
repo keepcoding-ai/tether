@@ -34,6 +34,7 @@ import type { BrowserOpener } from './link-menu.ts'
 import type { ProjectFolder } from './workspace.ts'
 import type { AgentUi } from './agent-ui.ts'
 import type { TabMenuGroup } from './tab-menu-groups.ts'
+import type { ExtensionManifest } from '../../extensions/types.ts'
 import type { ChooserScope, ChooserSourceItem, ChooserSourceResult } from './chooser-types.ts'
 
 export type { ChooserSourceItem, ChooserSourceResult }
@@ -1163,6 +1164,11 @@ export interface TetherUi {
   }
   /** The extension's channels to its main side (`ext:<id>:<channel>`), typed by its channel map. */
   ipc<C extends ChannelMap>(): UiIpc<C>
+  /** The catalog as this window runs it. */
+  extensions: {
+    /** The manifests of the extensions that are on in this window (the product's and the installed ones), never the ones that are off or failed. */
+    on(): readonly ExtensionManifest[]
+  }
   /** The extension's settings (`extensions.<id>.<key>` of settings.json), normalized by its manifest's schema. */
   settings: {
     get<T extends SettingValue>(key: string): T | undefined

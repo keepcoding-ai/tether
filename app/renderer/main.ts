@@ -7852,6 +7852,7 @@ function activateRendererExtensions(): void {
         run: (commandId, arg) => commands.run(commandId, 'menu', arg),
       },
       ipc: () => uiIpc(id, window.tether.ext),
+      extensions: { on: () => extensionCatalog().filter(m => runsHere(m.id)) },
       settings: {
         get: <T extends SettingValue>(key: string) => configuration.read(extSettings, id, key) as T | undefined,
         set: (key, value) => {
