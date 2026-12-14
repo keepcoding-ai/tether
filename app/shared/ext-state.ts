@@ -138,3 +138,13 @@ export function turnedOnWith(catalog: readonly ExtensionNode[], choices: Extensi
   return [...after].filter(([x, s]) => x !== id && s.level !== 'companion' && s.wanted && !before.get(x)!.wanted)
     .map(([x]) => ({ id: x, refused: before.get(x)!.choice === false }))
 }
+
+/**
+ * What runs again when `id` is turned on: wanted already, and not on only for what it lacked. The other side of
+ * turnedOnWith, which tells the ones whose choice changes.
+ */
+export function wokenWith(catalog: readonly ExtensionNode[], choices: ExtensionChoices, product: ProductExtensions, id: string, ctx: ExtensionContext = {}): string[] {
+  const before = resolveExtensions(catalog, choices, product, ctx)
+  const after = resolveExtensions(catalog, chooseExtension(catalog, choices, product, id, true, ctx), product, ctx)
+  return [...after].filter(([x, s]) => x !== id && s.state === 'on' && before.get(x)!.wanted && before.get(x)!.state !== 'on').map(([x]) => x)
+}

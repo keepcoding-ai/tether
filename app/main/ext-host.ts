@@ -8,15 +8,16 @@
 //   extensions:list       the main-side manifests, the person's choices (now and at the activation) and what failed (here
 //                         and in tetherd, and why one from outside is off), for the "Extensões" screen
 //   extensions:set-enabled  the screen's toggle: the choices after turning an id on or off (chooseExtension; takes effect
-//                           at the next start, decision 3); answers the choices in force. One from outside is only turned off:
-//                           it goes on by the answer to a question (app/main/extension-install.ts)
+//                           at the next start, decision 3); answers the choices in force. One from outside is only turned off,
+//                           and one of the product that would make one from outside run again is not turned on (`asks`):
+//                           those go on by the answer to a question (app/main/extension-install.ts)
 // The extensions' own traffic goes on the bus (app/shared/ext-ipc.ts). No Electron import at runtime: main.ts passes
 // ipcMain and the window in, so this is unit-tested with fakes.
 import type { BrowserWindow, WebContents } from 'electron'
 import { summaryOf, type ExtensionEntry, type ExtensionManifest } from '../../extensions/types.ts'
 import { activateExtensions, type ActivationResult, type ExtensionStates } from '../shared/ext-activation.ts'
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../shared/ext-product.ts'
-import { chooseExtension, resolveExtensions, type ExtensionChoices } from '../shared/ext-state.ts'
+import { chooseExtension, resolveExtensions, wokenWith, type ExtensionChoices } from '../shared/ext-state.ts'
 import { applyMigrations, stateOf, withState } from '../shared/ext-migrations.ts'
 import { migrateRetention } from '../shared/resource-life.ts'
 import { mainIpc, type MainIpcTransport } from '../shared/ext-ipc.ts'
@@ -33,7 +34,7 @@ import { type MainNotices, TrayNotices } from './tray-notices.ts'
 import { inertMainDaemon, type MainExtDaemon } from './ext-daemon.ts'
 import { BRAND } from '../shared/brand.ts'
 
-import type { ExtObjects, ExtSettingChange, MainExtensionsList } from '../shared/api.ts'
+import type { ExtensionSwitched, ExtObjects, ExtSettingChange, MainExtensionsList } from '../shared/api.ts'
 import type { ObjectKind } from '../../src/daemon/protocol.ts'
 export type { ExtSettingChange, MainExtensionsList }
 
@@ -140,8 +141,9 @@ export class MainExtensionHost {
         ...(this.activeChoices ? { activeChoices: this.activeChoices } : {}), ...(daemonFailed ? { daemonFailed } : {}), ...(external ? { external } : {}),
       }
     })
-    deps.ipc.handle('extensions:set-enabled', (_e, id: unknown, on: unknown): ExtensionChoices => {
+    deps.ipc.handle('extensions:set-enabled', (_e, id: unknown, on: unknown): ExtensionSwitched => {
       if (typeof id !== 'string' || typeof on !== 'boolean' || (on && !this.ours.has(id))) return this.choices()
+      if (on && this.wakesOutside(id)) return { ...this.choices(), asks: true }
       const after = this.setEnabled(id, on)
       if (on) deps.external?.turnedOn(after.enabled)
       return after
@@ -211,6 +213,11 @@ export class MainExtensionHost {
 
   /** Whether it is on by settings.json as it is now: for the next process, or window, that reads it. */
   isOnNext(id: string): boolean { return this.states(this.choices(), this.nextCatalog).get(id)?.state === 'on' }
+
+  /** Whether turning it on makes one from outside run again at the next start. */
+  private wakesOutside(id: string): boolean {
+    return wokenWith(this.nextCatalog, this.choices(), this.deps.product ?? PRODUCT_EXTENSIONS, id, { fromSource: this.fromSource }).some(x => !this.ours.has(x))
+  }
 
   /** The person's choices in settings.json now. */
   private choices(): ExtensionChoices {

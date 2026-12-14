@@ -8,6 +8,7 @@ import { after, test } from 'node:test'
 import type { DecisionHold } from '../../app/main/decision-hold.ts'
 import { ExtensionInstall } from '../../app/main/extension-install.ts'
 import type { ExtensionChoices } from '../../app/shared/ext-state.ts'
+import type { ExtensionManifest } from '../../extensions/types.ts'
 import type { InspectResult, InstallOutcome, OutsideList, Question, QuestionResult } from '../../app/shared/extension-install.ts'
 import { EXTENSIONS_DIR } from '../../app/shared/installed-extensions.ts'
 import { STAGING_DIR } from '../../src/core/extension-install.ts'
@@ -18,10 +19,11 @@ const exec = new Executor({ mode: 'inline' })
 after(async () => { await exec.close(); rmSync(base, { recursive: true, force: true }) })
 let dirs = 0
 
-function setup() {
+/** `ours`: the product's; `requires`: what the one of the folder needs. */
+function setup(ours: readonly ExtensionManifest[] = [], requires: readonly string[] = []) {
   const home = join(base, `h${dirs}`), source = join(base, `s${dirs++}`)
   mkdirSync(home); mkdirSync(source)
-  const write = (version: string, id = 'probe'): void => writeFileSync(join(source, 'manifest.json'), JSON.stringify({ id, version, displayName: 'Sonda', hosts: ['main'], engines: { tether: '^1.0' }, access: ['lê as notas'] }))
+  const write = (version: string, id = 'probe'): void => writeFileSync(join(source, 'manifest.json'), JSON.stringify({ id, version, displayName: 'Sonda', hosts: ['main'], engines: { tether: '^1.0' }, access: ['lê as notas'], requires }))
   write('1.0.0')
   writeFileSync(join(source, 'main.js'), 'export function activate() {}')
   const handlers = new Map<string, (e: unknown, arg?: unknown) => unknown>()
@@ -30,9 +32,9 @@ function setup() {
   const holds: { up: boolean; released: number }[] = []
   const state = { refuse: false, gate: undefined as Promise<void> | undefined, trash: async (): Promise<void> => {}, choices: { enabled: [], disabled: [] } as ExtensionChoices, chosen: [] as string[] }
   const install = new ExtensionInstall({
-    home, exec, ipc: { handle: (ch, fn) => { handlers.set(ch, fn as never) } }, log: m => { log.push(m) }, taken: [],
+    home, exec, ipc: { handle: (ch, fn) => { handlers.set(ch, fn as never) } }, log: m => { log.push(m) }, taken: ours.map(m => m.id),
     trash: () => state.trash(), choose: (id, on) => { state.chosen.push(`${id} ${on}`); return true }, replaced: () => false,
-    choices: () => ({ catalog: [], choices: state.choices, product: { builtin: [], default: [], companions: {} }, faults: [] }),
+    choices: () => ({ catalog: ours, choices: state.choices, product: { builtin: [], default: [], companions: {} }, faults: [] }),
     guard: {
       hold: async (): Promise<DecisionHold> => {
         await state.gate
@@ -62,15 +64,15 @@ test('the hold stands before the card does; without one there is no card, the co
   let take!: () => void
   t.state.gate = new Promise(r => { take = r })
   let seen: InspectResult | undefined
-  const asked = t.inspect().then(r => { seen = r })
+  const asked = t.inspect().then(r => { seen = r; return r })
   while (!t.copies()) await new Promise(r => setTimeout(r, 5))
   await new Promise(r => setTimeout(r, 50))
   assert.equal(seen, undefined)
   t.state.refuse = true
   take()
-  await asked
-  assert.equal(seen!.kind, 'error')
-  assert.match((seen as { message: string }).message, /tente de novo.*Reiniciar o tetherd/)
+  const answer = await asked
+  assert.ok(answer.kind === 'error', JSON.stringify(answer))
+  assert.match(answer.message, /tente de novo.*Reiniciar o tetherd/)
   assert.deepEqual([t.copies(), t.up()], [0, 0])
   t.state.refuse = false
   await t.card()
@@ -207,6 +209,29 @@ for (const [act, nothing, done] of [
     assert.deepEqual(await t.now(), BEFORE)
   })
 }
+
+test('turning on one of the product that makes one from outside run again: only under a hold, which every way out lets go of', async () => {
+  const t = setup([{ id: 'note', version: '1', displayName: 'Nota', hosts: ['renderer'] }], ['note'])
+  t.state.choices = { enabled: ['note', 'probe'], disabled: [] }
+  assert.deepEqual(await t.confirm(await t.card()), { ok: true })
+  t.state.choices = { enabled: ['probe'], disabled: ['note'] }
+  t.state.chosen.length = 0
+  const open = async (): Promise<string> => { const r = await t.open('turn-on', 'note'); assert.ok(r.ok, JSON.stringify(r)); return r.token }
+  t.state.refuse = true
+  assert.match((await t.open('turn-on', 'note') as { message: string }).message, /Não abri a confirmação/)
+  t.state.refuse = false
+  assert.deepEqual([t.state.chosen, t.up()], [[], 0])
+  const dropped = await open()
+  assert.equal(t.up(), 1)
+  await t.ask('cancel', dropped)
+  assert.equal((await t.confirm(dropped)).ok, false)
+  const fell = await open()
+  t.holds.at(-1)!.up = false
+  assert.equal((await t.confirm(fell)).ok, false)
+  assert.deepEqual([t.state.chosen, t.up()], [[], 0])
+  assert.deepEqual(await t.confirm(await open()), { ok: true })
+  assert.deepEqual([t.state.chosen, t.up()], [['note true'], 0])
+})
 
 test('an act that fails lets go of the hold', async () => {
   const t = await withTwo()

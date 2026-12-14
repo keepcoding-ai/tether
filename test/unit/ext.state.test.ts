@@ -1,7 +1,7 @@
 // Which extensions are on and what a choice writes (app/shared/ext-state.ts), over small catalogs and the real one.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chooseExtension, resolveExtensions, turnedOnWith, type ExtensionChoices, type ExtensionNode } from '../../app/shared/ext-state.ts'
+import { chooseExtension, resolveExtensions, turnedOnWith, wokenWith, type ExtensionChoices, type ExtensionNode } from '../../app/shared/ext-state.ts'
 import { PRODUCT_EXTENSIONS, type ProductExtensions } from '../../app/shared/ext-product.ts'
 import { manifests } from '../../extensions/index.manifests.ts'
 import { HOSTS } from '../../extensions/types.ts'
@@ -144,6 +144,34 @@ describe('turnedOnWith', () => {
     assert.deepEqual(turnedOnWith(catalog, choices([], ['def']), list, 'top'), [{ id: 'def', refused: true }, { id: 'mid', refused: false }])
     assert.deepEqual(turnedOnWith(catalog, choices(), list, 'top'), [{ id: 'mid', refused: false }])
     assert.deepEqual(turnedOnWith(catalog, choices(['mid']), list, 'top'), [])
+  })
+})
+
+describe('wokenWith', () => {
+  const catalog = [node('far', 'base'), node('deep', 'far'), node('both', 'base', 'other'), node('base'), node('other')]
+  const woken = (c: ExtensionChoices, id = 'base') => wokenWith(catalog, c, product(), id).sort()
+
+  test('what is wanted and was stopped for lack of it, however deep', () => {
+    assert.deepEqual(woken(choices(['far'])), ['far'])
+    assert.deepEqual(woken(choices(['far', 'deep'])), ['deep', 'far'])
+  })
+
+  test('not what still lacks something else, what the person has off, nor what is on already', () => {
+    assert.deepEqual(woken(choices(['both'])), [])
+    assert.deepEqual(woken(choices(['both', 'other'])), ['both'])
+    assert.deepEqual(woken(choices([], ['far'])), [])
+    assert.deepEqual(woken(choices(['deep'])), [], 'what it needs is off by itself')
+    assert.deepEqual(woken(choices(['base', 'far'])), [])
+  })
+
+  test('also by what goes on with it; what goes on with it is not woken', () => {
+    assert.deepEqual(woken(choices(['both', 'other']), 'far'), ['both'])
+    assert.deepEqual(turnedOnWith(catalog, choices(['both', 'other']), product(), 'far').map(x => x.id), ['base'])
+  })
+
+  test('an id that takes no choice wakes nothing', () => {
+    assert.deepEqual(woken(choices(['far']), 'nowhere'), [])
+    assert.deepEqual(wokenWith([node('core', 'x'), node('far', 'core')], choices(['far']), product({ builtin: ['core'] }), 'core'), [])
   })
 })
 

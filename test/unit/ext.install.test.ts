@@ -11,6 +11,7 @@ import { PaneRegistry, standInTypes, type PaneLayout, type StandInWhy } from '..
 import type { InspectResult, InstallOutcome, OutsideList, Question, QuestionResult } from '../../app/shared/extension-install.ts'
 import { EXTENSIONS_DIR, INSTALLED_FILE, readRegistry, type InstalledRegistry } from '../../app/shared/installed-extensions.ts'
 import { chooseExtension, resolveExtensions, type ExtensionChoices } from '../../app/shared/ext-state.ts'
+import type { ProductExtensions } from '../../app/shared/ext-product.ts'
 import { MAX_BYTES, MAX_FILES, STAGING_DIR } from '../../src/core/extension-install.ts'
 import { readInstalledExtensions, type InstalledExtensions } from '../../src/core/installed-extensions.ts'
 import { Executor } from '../../src/exec/executor.ts'
@@ -38,13 +39,13 @@ function source(dir: string, change: Record<string, unknown> = {}, files: Record
 type Card = Extract<InspectResult, { kind: 'card' }>
 
 /** An app started over `home`, with the choices of its settings.json. */
-async function start(home: string, choices: ExtensionChoices = { enabled: [], disabled: [] }, opts: { settingsBroken?: boolean; ours?: readonly ExtensionManifest[] } = {}) {
+async function start(home: string, choices: ExtensionChoices = { enabled: [], disabled: [] }, opts: { settingsBroken?: boolean; ours?: readonly ExtensionManifest[]; product?: ProductExtensions } = {}) {
   const handlers = new Map<string, (e: unknown, ...a: unknown[]) => unknown>()
   const ipc = { handle: (ch: string, fn: unknown) => { handlers.set(ch, fn as never) }, on: () => {} }
   const ours = [OURS, ...opts.ours ?? []]
   const installed: InstalledExtensions = await readInstalledExtensions(home, ours.map(m => m.id))
   const catalog = [...ours, ...installed.extensions.map(x => x.manifest)]
-  const product = { builtin: [], default: ['note'], companions: {} }
+  const product: ProductExtensions = opts.product ?? { builtin: [], default: ['note'], companions: {} }
   const state = { choices, refuse: false, trashed: [] as string[] }
   const lines: string[] = []
   const setEnabled = (id: string, on: boolean): void => { if (!opts.settingsBroken) state.choices = chooseExtension(install.nextCatalog(catalog), state.choices, product, id, on) }
@@ -399,9 +400,56 @@ describe('what an extension needs goes on only as the card said', () => {
     assert.match((await broken.act('turn-on', 'probe') as { message: string }).message, /^Nada foi ligado: o settings\.json tem erros/)
   })
 
-  test('turning on is asked only for one from outside that is installed', async () => {
+  test('turning on one of the product names the ones from outside that run again, and its yes turns it on', async () => {
+    const home = newHome()
+    await (await start(home, undefined, { ours })).put({ folder: source(newDir(), { requires: ['note'] }) })
+    const stopped = { enabled: ['probe'], disabled: ['note'] }
+    const app = await start(home, stopped, { ours })
+    const wakes = [{ id: 'probe', displayName: 'Sonda' }]
+    const { token, question } = await app.open('turn-on', 'note')
+    assert.deepEqual(question, { act: 'turn-on', outside: false, alsoOn: [], wakes })
+    await app.ask('cancel', token)
+    assert.equal((await app.act('confirm', token)).ok, false)
+    assert.deepEqual([app.state.choices, app.isOn('probe')], [stopped, false], 'cancelled: nothing goes on')
+    assert.deepEqual((await app.open('turn-on', 'far')).question, { act: 'turn-on', outside: false, alsoOn: [NOTE_OFF], wakes }, 'also by what goes on with it')
+    assert.deepEqual(await app.act('turn-on', 'note'), { ok: true })
+    assert.deepEqual([app.state.choices, app.isOn('note'), app.isOn('probe')], [{ enabled: ['probe', 'note'], disabled: [] }, true, true])
+  })
+
+  test('turning on one from outside names another from outside that runs again, also one installed now; not one taken out', async () => {
+    const { app } = await withOne({ enabled: ['probe'], disabled: [] })
+    await app.put({ folder: source(newDir(), { id: 'user', displayName: 'Usa', contributes: undefined, requires: ['probe'] }) })
+    app.state.choices = { enabled: ['user'], disabled: ['probe'] }
+    assert.deepEqual((await app.open('turn-on', 'probe')).question, { act: 'turn-on', outside: true, alsoOn: [], wakes: [{ id: 'user', displayName: 'Usa' }] })
+    assert.deepEqual(await app.act('remove', 'user'), { ok: true })
+    app.state.choices = { enabled: ['user'], disabled: ['probe'] }
+    assert.deepEqual((await app.open('turn-on', 'probe')).question.wakes, [])
+  })
+
+  test('turning on one of the product: who runs again changed while she looked, so nothing goes on', async () => {
+    const home = newHome()
+    await (await start(home)).put({ folder: source(newDir(), { requires: ['note'] }) })
+    for (const [before, after] of [[['probe'], []], [[], ['probe']]] as const) {
+      const app = await start(home, { enabled: [...before], disabled: ['note'] })
+      const { token } = await app.open('turn-on', 'note')
+      const changed = { enabled: [...after], disabled: ['note'] }
+      app.state.choices = changed
+      assert.match((await app.act('confirm', token) as { message: string }).message, /^Nada foi ligado: o que está ligado ou desligado.*mudou/)
+      assert.deepEqual(app.state.choices, changed)
+    }
+  })
+
+  test('one of the product that takes no choice is refused with the reason, and none of them goes back or is taken out', async () => {
+    const product = { builtin: ['far'], default: ['note'], companions: { comp: 'note' } }
+    const app = await start(newHome(), { enabled: [], disabled: ['note'] }, { ours: [...ours, { ...FAR, id: 'comp' }], product })
+    for (const id of ['far', 'comp']) assert.match((await app.act('turn-on', id) as { message: string }).message, /faz parte do Tether/, id)
+    for (const act of ['revert', 'remove'] as const) assert.match((await app.act(act, 'note') as { message: string }).message, /não está mais instalada/, act)
+    assert.deepEqual([app.state.choices, app.state.trashed], [{ enabled: [], disabled: ['note'] }, []])
+  })
+
+  test('turning on is asked only for one that exists', async () => {
     const { app } = await withOne({ enabled: [], disabled: ['probe', 'note'] })
-    for (const id of ['note', 'far', 'nowhere', 7]) assert.equal((await app.act('turn-on', id)).ok, false, String(id))
+    for (const id of ['nowhere', 7]) assert.equal((await app.act('turn-on', id)).ok, false, String(id))
     assert.equal((await app.ask<QuestionResult>('ask', { act: 'apagar', id: 'probe' })).ok, false)
     await app.act('remove', 'probe')
     assert.match((await app.act('turn-on', 'probe') as { message: string }).message, /não está mais instalada/)
