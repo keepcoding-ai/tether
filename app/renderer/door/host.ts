@@ -26,7 +26,7 @@ export interface DoorPort extends Omit<PaneRequestPort, 'resendMap'> {
   layout(): Layout
   /** The type a pane of that component reports in the desk map ('terminal' for a slot's pane). */
   paneType(component: string): string
-  /** The file a pane of that component shows, read off its params by its type (PaneLayout `fileOf`); undefined for any other. */
+  /** The file a pane of that component shows, read off its params by its type (PaneLayout `fileOfParams`); undefined for any other. */
   paneFile?(component: string, params: unknown): string | undefined
   systemDeskName(deskId: string): string | undefined
   sendDeskMap(map: DeskMap): void

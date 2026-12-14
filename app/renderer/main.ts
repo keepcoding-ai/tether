@@ -234,11 +234,7 @@ const door = new DoorHost({
   },
   layout: () => layoutJSON(),
   paneType: component => (component === COMPONENT ? 'terminal' : paneTypes.byComponent(component)?.id ?? component),
-  paneFile: (component, params) => {
-    if (component === COMPONENT) return undefined
-    const layout: PaneLayout | undefined = paneTypes.byComponent(component) // the layout side: its `fileOf` reads params, not an id
-    return layout?.fileOf?.(params)
-  },
+  paneFile: (component, params) => (component === COMPONENT ? undefined : paneTypes.byComponent(component)?.fileOfParams?.(params)),
   systemDeskName: id => desks.systemDesks.find(d => d.id === id)?.name,
   sendDeskMap: map => { void window.tether.request({ t: 'desk-map', map }) },
   slots: () => slots.values(),

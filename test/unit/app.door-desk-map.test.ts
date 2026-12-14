@@ -165,7 +165,7 @@ describe('the title and the file of each pane (tether de bolso, item 6)', () => 
   const fileOf = (component: string, params: unknown): string | undefined =>
     component === 'note-pane' ? ((params as { note?: { path?: string } } | undefined)?.note?.path) : undefined
 
-  test('every pane says its tab\'s title; only the types that show a file say it, read off the params by their fileOf', () => {
+  test('every pane says its tab\'s title; only the types that show a file say it, read off the params by their fileOfParams', () => {
     const layout = layoutOf([deskWith('d1', {
       t1: ['terminal', 'knot'],
       n1: ['note-pane', 'plano.md', { note: { path: 'C:/obra/plano.md' } }],
@@ -184,9 +184,9 @@ describe('the title and the file of each pane (tether de bolso, item 6)', () => 
 
   test('the note\'s layouts read the file of a note and of every preview, nothing else', async () => {
     const { noteLayout, mdPreviewLayout, htmlPreviewLayout, imagePreviewLayout } = await import('../../extensions/note/layouts.ts')
-    assert.equal(noteLayout.fileOf!({ note: { path: 'C:/a.md' } }), 'C:/a.md')
-    assert.equal(noteLayout.fileOf!({}), undefined)
-    for (const l of [mdPreviewLayout, htmlPreviewLayout, imagePreviewLayout]) assert.equal(l.fileOf!({ preview: { path: 'C:/b.png', kind: 'image' } }), 'C:/b.png')
+    assert.equal(noteLayout.fileOfParams!({ note: { path: 'C:/a.md' } }), 'C:/a.md')
+    assert.equal(noteLayout.fileOfParams!({}), undefined)
+    for (const l of [mdPreviewLayout, htmlPreviewLayout, imagePreviewLayout]) assert.equal(l.fileOfParams!({ preview: { path: 'C:/b.png', kind: 'image' } }), 'C:/b.png')
   })
 
   test('the daemon keeps title and file (text within their ceilings) and drops anything else of a pane', () => {

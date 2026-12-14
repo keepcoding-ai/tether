@@ -5,7 +5,7 @@ import type { DeskLayout, DrawerLayout, Layout } from '../layout.ts'
 
 /** The type a pane reports: 'terminal' for a slot's pane, else the id of its pane type. */
 export type PaneTypeOf = (component: string) => string
-/** The file a pane shows, read off its params by its type (PaneLayout `fileOf`: the note's and the previews'); else undefined. */
+/** The file a pane shows, read off its params by its type (PaneLayout `fileOfParams`: the note's and the previews'); else undefined. */
 export type PaneFileOf = (component: string, params: unknown) => string | undefined
 
 interface FramePanels { panels?: Record<string, { contentComponent?: string; title?: unknown; params?: unknown } | undefined> }
