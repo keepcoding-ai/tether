@@ -33,11 +33,20 @@ export interface InstalledEntry {
   installedAt: string
   /** Every file of the folder: its relative path, with `/`, and the sha256 of its content in hex. A file that is not here is never served. */
   files: Readonly<Record<string, string>>
+  /** The build this one took the place of, with its folder still on disk. It has no `previous` of its own. */
+  previous?: InstalledEntry
+}
+
+/** What stays of an extension that was taken out: who its saved panes are, so each keeps its place in the layout. */
+export interface RemovedEntry extends Pick<InstalledEntry, 'id' | 'displayName' | 'version' | 'hosts' | 'paneTypes'> {
+  /** ISO 8601. */
+  removedAt: string
 }
 
 export interface InstalledRegistry {
   v: typeof INSTALLED_FORMAT
   extensions: readonly InstalledEntry[]
+  removed?: readonly RemovedEntry[]
 }
 
 /** An extension that was left out, and why (as the person reads it). */
@@ -73,16 +82,24 @@ export function paneIdentityProblem(ext: string, t: Record<string, unknown>): { 
   return undefined
 }
 
-function entryProblem(e: Record<string, unknown>): string | undefined {
+/** What is wrong with the fields an entry and what stays of a removed one share. */
+function identityProblem(e: Record<string, unknown>): string | undefined {
   if (!isExternalId(e.id)) return 'id inválido no registro'
-  if (!isDigest(e.digest)) return 'resumo inválido no registro'
-  for (const k of ['version', 'source', 'installedAt', 'displayName'] as const) if (typeof e[k] !== 'string') return `registro sem ${k}`
+  for (const k of ['version', 'displayName'] as const) if (typeof e[k] !== 'string') return `registro sem ${k}`
   if (!isHosts(e.hosts)) return 'registro sem os lugares onde ela roda'
   if (!Array.isArray(e.paneTypes) || !e.paneTypes.every(isPlainObject)) return 'registro sem a lista de guias'
   for (const t of e.paneTypes) {
     const problem = paneIdentityProblem(e.id, t)
     if (problem) return `guia inválida no registro: ${problem.field} ${problem.cause}`
   }
+  return undefined
+}
+
+function entryProblem(e: Record<string, unknown>): string | undefined {
+  const problem = identityProblem(e)
+  if (problem) return problem
+  if (!isDigest(e.digest)) return 'resumo inválido no registro'
+  for (const k of ['source', 'installedAt'] as const) if (typeof e[k] !== 'string') return `registro sem ${k}`
   if (!isPlainObject(e.files)) return 'registro sem a lista de arquivos'
   for (const [path, sum] of Object.entries(e.files)) {
     if (!isFilePath(path)) return `caminho recusado: ${path}`
@@ -91,21 +108,69 @@ function entryProblem(e: Record<string, unknown>): string | undefined {
   return undefined
 }
 
-/** The registry's text: the entries whose fields hold, and what was left out. Never throws. */
-export function parseInstalled(text: string): { entries: InstalledEntry[]; failed: ExtensionFailure[] } {
-  const broken = (error: string): { entries: InstalledEntry[]; failed: ExtensionFailure[] } => ({ entries: [], failed: [{ id: INSTALLED_FILE, error }] })
+/** The entry with no `previous`. */
+export function withoutPrevious(e: InstalledEntry): InstalledEntry {
+  const { previous: _previous, ...own } = e
+  return own
+}
+
+/** The registry's content, for who writes it back. */
+export interface RegistryContent {
+  entries: InstalledEntry[]
+  removed: RemovedEntry[]
+  failed: ExtensionFailure[]
+  /** The items of `extensions` that did not hold, as they are: they go back to the file (`registryText`). */
+  unread: unknown[]
+  /** Something of the file would be lost when it is written back: the original has to be kept first. */
+  lossy: boolean
+}
+
+const KNOWN_FIELDS: readonly string[] = ['v', 'extensions', 'removed']
+
+/** Everything the registry's text says. Never throws. */
+export function readRegistry(text: string): RegistryContent {
+  const broken = (error: string): RegistryContent => ({ entries: [], removed: [], failed: [{ id: INSTALLED_FILE, error }], unread: [], lossy: true })
   let file: unknown
   try { file = JSON.parse(text) } catch (e) { return broken(`não é um JSON válido: ${(e as Error).message}`) }
   if (!isPlainObject(file)) return broken('formato inesperado')
   if (file.v !== INSTALLED_FORMAT) return broken(`formato ${String(file.v)} desconhecido (este Tether lê o ${INSTALLED_FORMAT})`)
   if (!Array.isArray(file.extensions)) return broken('sem a lista de extensões')
+  let lossy = Object.keys(file).some(k => !KNOWN_FIELDS.includes(k))
   const entries = new Map<string, InstalledEntry>()
   const failed: ExtensionFailure[] = []
+  const unread: unknown[] = []
   for (const raw of file.extensions as unknown[]) {
     const e = isPlainObject(raw) ? raw : {}
     const problem = entryProblem(e) ?? (entries.has(e.id as string) ? 'aparece duas vezes no registro' : undefined)
-    if (problem) failed.push({ id: typeof e.id === 'string' ? e.id : '?', error: problem, ...(typeof e.displayName === 'string' ? { displayName: e.displayName } : {}) })
-    else entries.set(e.id as string, e as unknown as InstalledEntry)
+    if (problem) {
+      failed.push({ id: typeof e.id === 'string' ? e.id : '?', error: problem, ...(typeof e.displayName === 'string' ? { displayName: e.displayName } : {}) })
+      unread.push(raw)
+      continue
+    }
+    let entry = e as unknown as InstalledEntry
+    if (e.previous !== undefined) {
+      const p = e.previous
+      const holds = isPlainObject(p) && entryProblem(p) === undefined && p.id === e.id && p.digest !== e.digest
+      if (!holds) lossy = true
+      entry = { ...withoutPrevious(entry), ...(holds ? { previous: withoutPrevious(p as unknown as InstalledEntry) } : {}) }
+    }
+    entries.set(entry.id, entry)
   }
-  return { entries: [...entries.values()], failed }
+  const removed = new Map<string, RemovedEntry>()
+  if (file.removed !== undefined && !Array.isArray(file.removed)) lossy = true
+  for (const raw of Array.isArray(file.removed) ? file.removed as unknown[] : []) {
+    if (!isPlainObject(raw) || identityProblem(raw) || typeof raw.removedAt !== 'string' || removed.has(raw.id as string)) lossy = true
+    else if (!entries.has(raw.id as string)) removed.set(raw.id as string, raw as unknown as RemovedEntry)
+  }
+  return { entries: [...entries.values()], removed: [...removed.values()], failed, unread, lossy }
+}
+
+export function registryText({ entries, removed, unread }: Pick<RegistryContent, 'entries' | 'removed' | 'unread'>): string {
+  return JSON.stringify({ v: INSTALLED_FORMAT, extensions: [...entries, ...unread], ...(removed.length ? { removed } : {}) }, null, 2)
+}
+
+/** The registry's text: the entries whose fields hold, what stays of the removed ones, and what was left out. Never throws. */
+export function parseInstalled(text: string): { entries: InstalledEntry[]; failed: ExtensionFailure[]; removed?: RemovedEntry[] } {
+  const { entries, failed, removed } = readRegistry(text)
+  return { entries, failed, ...(removed.length ? { removed } : {}) }
 }

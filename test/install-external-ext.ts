@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ExtensionManifest } from '../extensions/types.ts'
+import { digestOf } from '../src/core/extension-install.ts'
 import { EXTENSIONS_DIR, INSTALLED_FILE, INSTALLED_FORMAT, MANIFEST_FILE, type InstalledEntry, type InstalledRegistry } from '../app/shared/installed-extensions.ts'
 
 export const EXTERNAL_PROBE = join(import.meta.dirname, 'fixtures', 'external-ext')
@@ -16,7 +17,7 @@ export function installExternal(home: string, source: string, change: (entry: In
   const paneTypes = (contributes?.paneTypes ?? []).map(({ id, idPrefix, component, tabComponent }) => ({ id, idPrefix, component, tabComponent }))
   const names = readdirSync(source, { recursive: true, encoding: 'utf8' }).filter(f => statSync(join(source, f)).isFile()).sort()
   const files = Object.fromEntries(names.map(f => [f.replaceAll('\\', '/'), sha256(readFileSync(join(source, f)))]))
-  const digest = sha256(JSON.stringify(files)).slice(0, 16)
+  const digest = digestOf(files)
   const base = join(home, EXTENSIONS_DIR)
   const dir = join(base, id, digest)
   mkdirSync(dir, { recursive: true })

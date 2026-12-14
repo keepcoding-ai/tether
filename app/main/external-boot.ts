@@ -58,6 +58,8 @@ export class ExternalBoot {
   private readonly marks: Readonly<Record<Exclude<BootProcess, 'daemon'>, BootMarkFile>>
   private installed: InstalledExtensions = { extensions: [], failed: [] }
   private faults: Faults = NO_FAULTS
+  /** The build the next start has of the ones that changed since this one; undefined: none. */
+  private readonly next = new Map<string, string | undefined>()
   /** The window's start under way: what it said last that it was about to run. */
   private window: { timer: NodeJS.Timeout; phase?: LoadPhase; ids: readonly string[] } | undefined
 
@@ -187,6 +189,17 @@ export class ExternalBoot {
     if (next !== this.faults) { this.faults = next; void this.save() }
   }
 
+  /**
+   * The next start runs the build `digest` of `id`, or none: its cause goes, and what the build that still runs here does from
+   * now on is not the other one's fault. Answers whether the tether had turned it off.
+   */
+  replaced(id: string, digest: string | undefined): boolean {
+    this.next.set(id, digest)
+    const wasOff = Object.hasOwn(this.faults.faults, id)
+    this.turnedOn([id])
+    return wasOff
+  }
+
   /** For the "Extensões" screen; undefined with nothing installed. */
   report(): ExternalReport | undefined {
     const { extensions, failed } = this.installed
@@ -212,6 +225,11 @@ export class ExternalBoot {
   private async fault(process: FaultProcess, id: string, error: string, at = new Date(this.now()).toISOString(), digest?: string): Promise<void> {
     const x = this.find(id)
     if (!x || (digest !== undefined && digest !== x.digest)) return
+    // A page that loads again still runs the old build: there it goes off whatever comes next, or it would hang each time.
+    if (process !== 'window' && this.next.has(id) && this.next.get(id) !== x.digest) {
+      this.deps.log(`extensão ${id}: a versão que saiu falhou (${process}): ${error}`)
+      return
+    }
     const next = withFault(this.faults, id, { digest: x.digest, process, error, at })
     if (next === this.faults) return
     this.faults = next

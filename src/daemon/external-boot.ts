@@ -44,6 +44,8 @@ export interface TetherdExternals {
   /** The person's choices, with the ones left out of this start off. */
   choices: ExtensionChoices
   ids: ReadonlySet<string>
+  /** The build of each one (id → digest), on or off. */
+  builds: Record<string, string>
   /** The host activated: their own failures, and the ones left out, are told as faults. */
   activated(host: DaemonExtensionHost): void
   /** The server is up: the mark goes once the loop has turned for a while. */
@@ -120,6 +122,7 @@ export async function startExternals(o: TetherdExternalsOptions): Promise<Tether
     entries,
     choices,
     ids: new Set(list.map((x) => x.manifest.id)),
+    builds: Object.fromEntries(list.map((x) => [x.manifest.id, x.digest])),
     activated(host) {
       for (const f of ownFaults(list, isOn, host.failed)) Object.assign(f, fault(list.find((x) => x.manifest.id === f.id)!, f.error))
       host.failed.push(...held)

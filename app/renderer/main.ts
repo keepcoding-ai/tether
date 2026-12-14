@@ -171,7 +171,7 @@ import type { CreateResult, DeskTree, DeskView, PaneBanner, PaneFace, PaneInfo, 
 import { deskTreeOf, type TreePaneFacts } from './desk-tree-rules.ts'
 import type { DeskInfo } from './desks.ts'
 import { DoorHost, withDeskMenuGroup, withPaneMenuItems, withPaneMenuTop, type DeskSleep, type PaneMove } from './door/host.ts'
-import { ExtensionsPanel, extensionsTab, type ExtensionsHost } from './extensions-panel.ts'
+import { ExtensionsPanel, extensionsTab, OUTSIDE_SURFACE, type ExtensionsHost } from './extensions-panel.ts'
 import { type EmblemHost, emblemOfPanel, initEmblems, openEmblemMenu, openHueMenu, slotIdentityChanged } from './tab-emblems.ts'
 import { IDENTITY_ICONS, IDENTITY_IDS, IDENTITY_LABELS, identityKinds, withIdentityBlock, type IdentityKind } from './identity-menu-rules.ts'
 import { chosenHueOf, emblemIdOf, emblemParam, planEmblemMigration } from './slot-identity-rules.ts'
@@ -179,7 +179,7 @@ import { agentRowOf, identityOf, markOf, rowSeals, slotRowInput } from './agent-
 import { badgeOf, tabListRowOf } from './agent-row-rules.ts'
 import { letterOf, menuRowIdentity } from './agent-identity-rules.ts'
 import { menuRowName } from './menu-row-name.ts'
-import { extensionRows } from './extensions-list.ts'
+import { extensionRows, nextCatalog } from './extensions-list.ts'
 import { agentPaneChanges, agentPaneOf, loosePaneOf, rondaAnswerOf, rondaSetRequest, type AgentPane } from './agent-panes.ts'
 import { AgentNamesView } from './agent-names.ts'
 import { profileViewsOf } from './profile-views.ts'
@@ -6589,14 +6589,27 @@ function openExtensions(): void {
 
 const extensionsHost: ExtensionsHost = {
   rows: async () => {
-    const main = await window.tether.listMainExtensions()
+    const [main, outside] = await Promise.all([window.tether.listMainExtensions(), window.tether.outsideExtensions.list()])
     const failed = [...rendererActivation.failed, ...main.failed, ...(main.daemonFailed ?? [])]
     // A dev-only extension is offered only while the app runs from a clone of the source (ExtensionManifest.devOnly).
     const offered = extensionCatalog().filter(m => !m.devOnly || main.fromSource !== false)
-    return extensionRows(offered, failed, extensionStates(main.choices), runningStates, main.activeChoices && extensionStates(main.activeChoices), main.external)
+    const next = resolveExtensions(nextCatalog(extensionCatalog(), outside), main.choices, PRODUCT_EXTENSIONS)
+    return extensionRows(offered, failed, next, runningStates, main.activeChoices && extensionStates(main.activeChoices), main.external, outside)
   },
   setEnabled: async (id, on) => { await window.tether.setExtensionEnabled(id, on) },
   relaunch: () => window.tether.command('relaunch-app'),
+  install: { api: window.tether.outsideExtensions, pickFolder: initial => window.tether.pickFolder(initial), ask: spec => askDialog(spec) },
+  menu: (x, y, rows, opener, strip) => { showContextMenu(x, y, fromExtMenu(rows), opener, undefined, { ...OUTSIDE_SURFACE, strip, preset: true }) },
+}
+
+/**
+ * Shows the card that installs (or updates) the extension of a folder, in the "Extensões" screen: what a link or an agent may
+ * ask for. It never confirms: the answer is the person's, in the card.
+ */
+function proposeExtension(folder: string): void {
+  openExtensions()
+  const panel = [...extensionsPanels.values()][0]
+  if (panel) void panel.install(folder)
 }
 
 const dispatcher = new ChordDispatcher({
@@ -6907,6 +6920,8 @@ declare global {
       sidebars(): ReturnType<SideBars['snapshot']> | undefined
       toggleSideBar(side: 'left' | 'right'): void
       togglePad(id: string): void
+      /** Shows the card of the extension in a folder (what a link will ask for); it installs nothing. */
+      proposeExtension(folder: string): void
       /** Sets how a pad opens ('sticky' | 'float'); the menu that sets it comes later. */
       setPadMode(id: string, mode: 'sticky' | 'float'): void
       /** Opens a file the way the explorer and the extensions do (TetherUi.openers.open): the core's file opening. */
@@ -7124,6 +7139,7 @@ function setupTestHooks(): void {
     sidebars: () => sidebars?.snapshot(),
     toggleSideBar: side => sidebars?.toggleSide(side),
     togglePad: id => sidebars?.toggle(id),
+    proposeExtension,
     setPadMode: (id, mode) => sidebars?.setMode(id, mode),
     openFile: path => openFile(fileOpenHost, path, { side: false, root: '' }),
     padFrames: () => [...framePads].map(p => ({ pad: p.padId, ...(p.deskId ? { desk: p.deskId } : {}), panes: p.desk.panels.map(x => x.id), shown: p.isVisible })),
@@ -7504,12 +7520,12 @@ function contributeDeclared(manifest: ExtensionManifest, store: DisposableStore)
 }
 
 /**
- * A disabled (or failed) extension's pane types: a placeholder keeps each saved pane of them in its place, with its id
+ * The pane types of an extension that is off, failed or was taken out: a placeholder keeps each saved pane of them in its place, with its id
  * and params untouched, so the layout loses nothing and the pane comes back when the extension is on again.
  */
-function registerPlaceholders(manifest: ExtensionManifest, failed: boolean): void {
+function registerPlaceholders(manifest: ExtensionManifest, why: 'off' | 'failed' | 'removed'): void {
   const placeholderHost: DisabledPaneHost = {
-    extension: () => ({ name: manifest.displayName, failed }),
+    extension: () => ({ name: manifest.displayName, why }),
     showExtensions: () => openExtensions(),
   }
   for (const t of manifest.contributes?.paneTypes ?? []) {
@@ -7518,7 +7534,7 @@ function registerPlaceholders(manifest: ExtensionManifest, failed: boolean): voi
       ...t, hasSlot: false, icon: 'puzzle-piece',
       create: () => { const p: DisabledPane = tracked(new DisabledPane(placeholderHost), placeholders, () => p.id); return p },
       work: { none: 'a message and a button, with no fields; the saved id and params stay as they are' },
-      tab: disabledTab(id => closeGuide(id)),
+      tab: disabledTab(id => closeGuide(id), why === 'removed'),
       has: id => placeholders.has(id) && (!t.owns || paneTypes.bySaved({ id, params: findPanel(id)?.params }) === paneTypes.get(t.id)),
       focus: id => placeholders.get(id)?.focus(),
       tabMenu: (id, x, y) => showContextMenu(x, y, [
@@ -7538,6 +7554,8 @@ let uiExtensions: readonly ExtensionEntry<TetherUi>[] = extensions
 interface InstalledInWindow extends Blockable { source: WindowExtension }
 /** The installed extensions, on or off, as main read them. */
 let installedExtensions: readonly InstalledInWindow[] = []
+/** What stays of the ones taken out: the identity of their panes. They are in no catalog. */
+let removedExtensions: readonly ExtensionManifest[] = []
 const runsHere = (id: string): boolean => runningStates.get(id)?.state === 'on'
 
 /** Imports a host file of an installed extension from main's scheme; its style.css goes to the page once the code loaded. */
@@ -7557,7 +7575,9 @@ async function importExternal({ manifest, source }: InstalledInWindow, file: str
  * the installed extensions that are on, to wait for; nothing when there is none, so the start goes on in the same turn.
  */
 function prepareRendererExtensions(): Promise<void> | undefined {
-  const installed = window.tether.externalExtensionsSync().map((source): InstalledInWindow => ({ manifest: wholeManifest(source.manifest), source, ...(source.blocked !== undefined ? { blocked: source.blocked } : {}) }))
+  const sources = window.tether.externalExtensionsSync()
+  removedExtensions = sources.filter(x => x.removed).map(x => wholeManifest(x.manifest))
+  const installed = sources.filter(x => !x.removed).map((source): InstalledInWindow => ({ manifest: wholeManifest(source.manifest), source, ...(source.blocked !== undefined ? { blocked: source.blocked } : {}) }))
   installedExtensions = installed
   addToCatalog([...testManifests, ...installed.map(x => x.manifest)])
   // main hands over the parsed settings; reading them back through the file's own shape keeps the values (not just the choices).
@@ -8037,8 +8057,9 @@ function activateRendererExtensions(): void {
   for (const f of rendererActivation.failed) contributionStores.get(f.id)?.dispose()
   for (const e of uiExtensions) {
     const failed = rendererActivation.failed.some(f => f.id === e.manifest.id)
-    if (failed || rendererActivation.disabled.includes(e.manifest.id)) registerPlaceholders(e.manifest, failed)
+    if (failed || rendererActivation.disabled.includes(e.manifest.id)) registerPlaceholders(e.manifest, failed ? 'failed' : 'off')
   }
+  for (const manifest of removedExtensions) registerPlaceholders(manifest, 'removed')
 }
 
 registerCorePaneTypes()

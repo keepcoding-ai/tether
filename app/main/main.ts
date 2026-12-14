@@ -52,6 +52,7 @@ import { addToCatalog, extensionCatalog } from '../shared/ext-catalog.ts'
 import { EXTERNAL_EXT_SCHEME, externalEntries, NO_EXTERNAL, opensWithoutExternal } from '../shared/external-ext.ts'
 import { EXT_FAULT_EVENT } from '../shared/external-faults.ts'
 import { ExternalBoot, type ErrorSource, type ExternalBootDeps } from './external-boot.ts'
+import { ExtensionInstall, type ExtensionInstallDeps } from './extension-install.ts'
 import { importInstalled, readInstalledExtensions, type InstalledExtension, type InstalledExtensions } from '../../src/core/installed-extensions.ts'
 import { createExternalExtHandler } from './external-ext-scheme.ts'
 import type { TetherMain } from './ext-api.ts'
@@ -225,7 +226,7 @@ async function readJsonAsync<T>(path: string, fallback: T): Promise<T> {
 
 /** Waits (at most ms) for the log, the settings file and every executor request in flight: before the process leaves. */
 async function drainDisk(ms = 2000): Promise<void> {
-  const settled = Promise.allSettled([appLog.flush(), settingsStore.flush(), mainExec.drain()])
+  const settled = Promise.allSettled([extensionInstall.settled(), appLog.flush(), settingsStore.flush(), mainExec.drain()])
   await Promise.race([settled, sleep(ms)])
 }
 /** app.exit skips before-quit and will-quit: the disk work still in flight is drained first (bounded). */
@@ -355,6 +356,7 @@ function connectDaemon(): Promise<void> {
       sendConnection(connectionState())
       extDaemon.connected()
       externalBoot.daemonTold(client.hello.extFailed)
+      extensionInstall.tetherdUses(client.hello.extBuilds)
       void syncSlots(client)
       void syncPause(client)
       void doorObjects.reload()
@@ -704,6 +706,7 @@ const externalBoot: ExternalBoot = new ExternalBoot({
 extDaemon.apiFor('core').onEvent(EXT_FAULT_EVENT, failure => externalBoot.daemonTold([failure]))
 const extensionHost = new MainExtensionHost(mainExtensions, {
   get catalog() { return extensionCatalog() },
+  get nextCatalog() { return extensionInstall.nextCatalog(extensionCatalog()) },
   fromSource: runsFromSource(__dirname),
   home,
   userDir: userHome,
@@ -727,6 +730,22 @@ const extensionHost = new MainExtensionHost(mainExtensions, {
   toast: (ext, title, body) => displayToast(`extension ${ext}`, title, body, () => { void openWindow() }),
 })
 
+/** Installing, updating and taking out the extensions from outside (app/main/extension-install.ts), asked by the "Extensões" screen alone. */
+const extensionInstall: ExtensionInstall = new ExtensionInstall({
+  home,
+  exec: mainExec,
+  ipc: ipcMain as unknown as ExtensionInstallDeps['ipc'],
+  log: msg => appLog(msg),
+  taken: extensionCatalog().map(m => m.id), // before the installed ones join it
+  trash: path => shell.trashItem(path),
+  choose: (id, on) => {
+    const { enabled, disabled } = extensionHost.setEnabled(id, on)
+    if (on) externalBoot.turnedOn(enabled)
+    return on === (enabled.includes(id) && !disabled.includes(id))
+  },
+  replaced: (id, digest) => externalBoot.replaced(id, digest),
+})
+
 /** Set once the extensions are active: before that no window opens (its page would find no handler of theirs). */
 let extensionsActive = false
 
@@ -740,6 +759,7 @@ async function startExtensions(installed: InstalledExtensions): Promise<void> {
   for (const x of list) if (x.blocked !== undefined) appLog(`extensão instalada ${x.manifest.id}: ${x.blocked}`)
   const isOn = (id: string): boolean => extensionHost.isOn(id)
   if (list.length) addToCatalog(list.map(x => x.manifest))
+  extensionInstall.begin(installed)
   if (list.length || installed.failed.length) await externalBoot.begin(installed)
   if (list.length) {
     externalBoot.guardProcess(process as unknown as ErrorSource)
@@ -747,7 +767,7 @@ async function startExtensions(installed: InstalledExtensions): Promise<void> {
   }
   const { entries, loaded } = externalEntries<TetherMain, InstalledExtension>(list, 'main', isOn, importInstalled, { step: externalBoot.step })
   if (loaded) await loaded
-  const { failed } = extensionHost.activate(list, entries)
+  const { failed } = extensionHost.activate(list, entries, installed.removed)
   if (list.length) externalBoot.activated(failed)
   extensionsActive = true
 }

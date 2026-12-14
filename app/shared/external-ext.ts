@@ -25,6 +25,8 @@ export interface WindowExtension {
   style: boolean
   /** Why none of its code runs (Blockable). */
   blocked?: string
+  /** It was taken out: the manifest has the identity of its panes alone, for a saved one to keep its place. It is not in the catalog. */
+  removed?: true
 }
 
 /** An extension that stays in the catalog, with the manifest of its registry, and runs nothing: `blocked` says why. */

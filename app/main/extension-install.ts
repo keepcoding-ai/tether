@@ -1,0 +1,238 @@
+// Electron main's side of installing, updating, going back and taking out an extension from outside: the only door to it, and
+// the "Extensões" screen the only one who knocks (no command, CLI verb, agent tool or link gets here; a link may only have the
+// screen open its card). What is done on disk is src/core/extension-install.ts; everything takes effect at the next start.
+//   extensions:outside-list     what is installed on disk now, against what this app started with
+//   extensions:outside-inspect  copies a folder and answers the card of the copy with a token, or why it cannot be installed
+//   extensions:outside-confirm  installs the copy of a token, good for one use
+//   extensions:outside-cancel   drops it
+//   extensions:outside-revert   swaps the version installed and the one before it
+//   extensions:outside-remove   takes it out: its folder to the trash, its settings and the place of its panes kept
+// The acts run one at a time, in the order they came. Nothing runs while nobody asks, but for the cleaning of a start.
+// No Electron import: main.ts passes ipcMain and the trash in.
+import { isAbsolute, resolve } from 'node:path'
+import type { ExtensionManifest } from '../../extensions/types.ts'
+import { cardOf, type ExtensionCard, type InspectResult, type InstallOutcome, type OutsideList, type OutsideView } from '../shared/extension-install.ts'
+import { isExternalId, isPlainObject, type InstalledEntry } from '../shared/installed-extensions.ts'
+import { ExtensionFolder, InstallError, installMessage, type StagedExtension } from '../../src/core/extension-install.ts'
+import type { InstalledExtensions } from '../../src/core/installed-extensions.ts'
+import type { Executor } from '../../src/exec/executor.ts'
+
+export interface ExtensionInstallDeps {
+  home: string
+  exec: Pick<Executor, 'run'>
+  ipc: { handle(channel: string, fn: (event: unknown, ...args: never[]) => unknown): void }
+  log(msg: string): void
+  /** The ids of the product. */
+  taken: Iterable<string>
+  trash(path: string): Promise<void>
+  /** Turns it on or off for the next start as its switch does, over `nextCatalog`; answers whether it is as asked. */
+  choose(id: string, on: boolean): boolean
+  /**
+   * The next start runs another build of `id` (undefined: none). Its recorded fault goes; answers whether it was off for one.
+   * (ExternalBoot.replaced)
+   */
+  replaced(id: string, digest: string | undefined): boolean
+  now?(): number
+}
+
+const STALE = 'Esta confirmação já foi usada ou perdeu a validade. Escolha a pasta de novo.'
+const STILL_OFF = 'ela ficou desligada, porque o settings.json tem erros e não pôde ser gravado. Corrija-o e ligue a extensão aqui.'
+
+export class ExtensionInstall {
+  private readonly deps: ExtensionInstallDeps
+  private readonly folder: ExtensionFolder
+  private readonly taken: ReadonlySet<string>
+  /** What this app started with: id → digest. */
+  private readonly session = new Map<string, string>()
+  /** What changed since: the manifest the next start will have of it, or nothing. */
+  private readonly changed = new Map<string, ExtensionManifest | undefined>()
+  /** The copy on the person's screen, and the build it was compared with. */
+  private shown: { staged: StagedExtension; from?: string } | undefined
+  private last: Promise<unknown> = Promise.resolve()
+  private begun = false
+  /** What the connected tetherd started with; null once the cleaning it was waited for is done. */
+  private builds: Readonly<Record<string, string>> | null | undefined
+
+  constructor(deps: ExtensionInstallDeps) {
+    this.deps = deps
+    this.taken = new Set(deps.taken)
+    this.folder = new ExtensionFolder({ home: deps.home, exec: deps.exec, taken: this.taken, ...(deps.now ? { now: deps.now } : {}) })
+    const on = (name: string, fn: (arg: unknown) => unknown): void => { deps.ipc.handle(`extensions:outside-${name}`, (_e, arg: unknown) => fn(arg)) }
+    on('list', () => this.list())
+    on('inspect', ask => this.inspect(ask))
+    on('confirm', token => this.confirm(token))
+    on('cancel', token => this.cancel(token))
+    on('revert', id => this.revert(id))
+    on('remove', id => this.remove(id))
+  }
+
+  /** This app's start: what it runs, and the copies an earlier one left waiting go. */
+  begin(installed: InstalledExtensions): void {
+    for (const x of installed.extensions) this.session.set(x.manifest.id, x.digest)
+    this.begun = true
+    void this.inOrder(() => this.folder.sweep())
+    this.clean()
+  }
+
+  /**
+   * The connected tetherd said which builds it started with: once in this app's life, the ones nobody needs any more go.
+   * One that does not say (undefined) may be running any of them, so nothing goes.
+   */
+  tetherdUses(builds: Readonly<Record<string, string>> | undefined): void {
+    if (this.builds !== null) this.builds = builds
+    this.clean()
+  }
+
+  private clean(): void {
+    const { builds } = this
+    if (!this.begun || !builds) return
+    this.builds = null
+    if (!this.session.size) return
+    const inUse = new Set([...this.session, ...Object.entries(builds)].map(([id, digest]) => `${id}/${digest}`))
+    void this.inOrder(() => this.folder.clean(inUse)).catch((e: unknown) => { this.deps.log(`extensões de fora: as versões antigas não foram limpas: ${installMessage(e)}`) })
+  }
+
+  /** The catalog of the next start, as far as this app knows: `catalog` with what was installed, updated and taken out since. */
+  nextCatalog(catalog: readonly ExtensionManifest[]): readonly ExtensionManifest[] {
+    if (!this.changed.size) return catalog
+    return [...catalog.filter(m => !this.changed.has(m.id)), ...[...this.changed.values()].filter(m => m !== undefined)]
+  }
+
+  /** Resolves when nothing is under way. */
+  async settled(): Promise<void> { await this.last }
+
+  // ---------- what the screen asks ----------
+
+  private async list(): Promise<OutsideList> {
+    const reg = await this.folder.registry()
+    const own = reg.entries.filter(e => !this.taken.has(e.id))
+    return {
+      installed: own.map((e): OutsideView => {
+        const manifest = this.changed.get(e.id)
+        const ran = this.session.get(e.id)
+        return {
+          id: e.id, displayName: e.displayName, version: e.version, hosts: e.hosts, source: e.source,
+          ...(manifest?.description ? { description: manifest.description } : {}), ...(manifest?.requires ? { requires: manifest.requires } : {}),
+          ...(e.previous ? { previous: e.previous.version } : {}),
+          run: ran === undefined ? 'new' : ran === e.digest ? 'same' : 'changed',
+        }
+      }),
+      removed: reg.removed.map(r => r.id),
+      apart: [...reg.failed.map(f => f.id), ...reg.entries.filter(e => this.taken.has(e.id)).map(e => e.id)],
+    }
+  }
+
+  private async inspect(ask: unknown): Promise<InspectResult> {
+    const { folder, id } = isPlainObject(ask) ? ask : {}
+    if ((folder !== undefined && (typeof folder !== 'string' || !isAbsolute(folder))) || (id !== undefined && !isExternalId(id)) || (folder === undefined && id === undefined)) {
+      return { kind: 'error', message: 'Escolha uma pasta.' }
+    }
+    try { return await this.inOrder(() => this.look(folder, id)) } catch (e) { return { kind: 'error', message: installMessage(e) } }
+  }
+
+  private async look(folder: string | undefined, id: string | undefined): Promise<InspectResult> {
+    await this.dropShown()
+    let source = folder
+    if (source === undefined) {
+      const entry = (await this.folder.registry()).entries.find(e => e.id === id)
+      if (!entry) throw new InstallError('Esta extensão não está mais instalada.')
+      source = entry.source
+      if (!isAbsolute(source) || !(await this.folder.isFolder(source))) return { kind: 'gone', source }
+    }
+    source = resolve(source)
+    const stage = await this.folder.stage(source, id)
+    if ('problems' in stage) return { kind: 'problems', source, problems: stage.problems, ...(stage.name !== undefined ? { name: stage.name } : {}) }
+    const { staged } = stage
+    try {
+      const current = (await this.folder.registry()).entries.find(e => e.id === staged.manifest.id)
+      // The same build whose files changed or went is worth installing again.
+      if (current?.digest === staged.digest && await this.folder.isIntact(current)) {
+        await this.folder.discard(staged.token)
+        return { kind: 'same', source, name: current.displayName, version: current.version }
+      }
+      const card = cardOf(staged.manifest, source, current && await this.builtFrom(current))
+      this.shown = { staged, ...(current ? { from: current.digest } : {}) }
+      return { kind: 'card', token: staged.token, card }
+    } catch (e) {
+      await this.folder.discard(staged.token)
+      throw e
+    }
+  }
+
+  private async builtFrom(e: InstalledEntry): Promise<NonNullable<ExtensionCard['from']>> {
+    const access = (await this.folder.manifestOf(e))?.access
+    return { version: e.version, hosts: e.hosts, ...(access ? { access } : {}) }
+  }
+
+  private confirm(token: unknown): Promise<InstallOutcome> {
+    return this.act('instalar', async () => {
+      const shown = this.shown
+      if (!shown || token !== shown.staged.token) throw new InstallError(STALE)
+      this.shown = undefined
+      const { staged, from } = shown
+      const { id, displayName, version } = staged.manifest
+      try { await this.folder.install(staged, from) } catch (e) {
+        await this.folder.discard(staged.token)
+        throw e
+      }
+      this.deps.log(`extensão ${id}: ${from === undefined ? 'instalada' : 'atualizada'} (${version}, ${staged.digest}), de ${staged.source}`)
+      return this.installed(staged.manifest, staged.digest, from === undefined, `${displayName} foi instalada, mas ${STILL_OFF}`)
+    })
+  }
+
+  private async cancel(token: unknown): Promise<void> {
+    await this.inOrder(async () => { if (this.shown && token === this.shown.staged.token) await this.dropShown() })
+  }
+
+  private revert(id: unknown): Promise<InstallOutcome> {
+    return this.act('voltar à versão anterior', async () => {
+      if (!isExternalId(id)) throw new InstallError('Extensão desconhecida.')
+      const { entry, manifest } = await this.folder.revert(id)
+      this.deps.log(`extensão ${id}: voltou à versão ${entry.version} (${entry.digest})`)
+      return this.installed(manifest, entry.digest, false, `${entry.displayName} voltou à versão anterior, mas ${STILL_OFF}`)
+    })
+  }
+
+  private remove(id: unknown): Promise<InstallOutcome> {
+    return this.act('tirar', async () => {
+      if (!isExternalId(id)) throw new InstallError('Extensão desconhecida.')
+      await this.folder.remove(id, this.deps.trash)
+      this.deps.log(`extensão ${id}: tirada; a pasta foi para a Lixeira`)
+      if (this.taken.has(id)) return { ok: true } // the switch of that id is the product's
+      // Off, so a window loaded again before the next start keeps the place of its panes instead of asking for files that went.
+      this.deps.choose(id, false)
+      this.changed.set(id, undefined)
+      this.deps.replaced(id, undefined)
+      return { ok: true }
+    })
+  }
+
+  /** The next start has this build: a new one goes on, and so does one that only a fault had turned off. Any other keeps the person's choice. */
+  private installed(manifest: ExtensionManifest, digest: string, fresh: boolean, stillOff: string): InstallOutcome {
+    this.changed.set(manifest.id, manifest)
+    const wasFault = this.deps.replaced(manifest.id, digest)
+    if (!fresh && !wasFault) return { ok: true }
+    return this.deps.choose(manifest.id, true) ? { ok: true } : { ok: true, note: stillOff }
+  }
+
+  // ---------- one at a time ----------
+
+  private async act(what: string, run: () => Promise<InstallOutcome>): Promise<InstallOutcome> {
+    try { return await this.inOrder(run) } catch (e) {
+      if (!(e instanceof InstallError)) this.deps.log(`extensões de fora: ${what}: ${e instanceof Error ? e.stack ?? e.message : String(e)}`)
+      return { ok: false, message: installMessage(e) }
+    }
+  }
+
+  private async dropShown(): Promise<void> {
+    const shown = this.shown
+    this.shown = undefined
+    if (shown) await this.folder.discard(shown.staged.token)
+  }
+
+  private inOrder<T>(run: () => Promise<T>): Promise<T> {
+    const done = this.last.then(run)
+    this.last = done.catch(() => {})
+    return done
+  }
+}

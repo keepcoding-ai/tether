@@ -552,8 +552,9 @@ export type Reply =
       id: number
       /** `exec`: the executable the daemon runs as (tetherd.exe, or the plain node when the copy failed). */
       /** `client`: the kind this connection was granted (a `remote` without its credential is `cli`). Absent on older daemons. */
-      /** `extFailed`: the extensions that failed in tetherd, told only to the app (one that fails later on: the core event EXT_FAULT_EVENT). Absent on older daemons: not known. */
-      hello?: { v: number; pid: number; version: string; exec?: string; client?: string; extFailed?: ReportedFailure[] }
+      /** `extFailed`: the extensions that failed in tetherd, told only to the app (one that fails later on: the core event EXT_FAULT_EVENT). Absent on older daemons: not known.
+       *  `extBuilds`: the build (id → digest) of each installed extension tetherd started with, told only to the app. Absent: not known. */
+      hello?: { v: number; pid: number; version: string; exec?: string; client?: string; extFailed?: ReportedFailure[]; extBuilds?: Record<string, string> }
       /** auth: tetherd's nonce and its proof over both nonces (pipe-key.ts daemonProof). */
       auth?: { nonce: string; proof: string }
       slots?: SlotState[]

@@ -2,8 +2,11 @@
 // a companion has one only when it failed. The switch shows what the person wants (a choice in settings.json, or the
 // default; app/shared/ext-state.ts); what runs now is said only when it differs (stateText). A change takes effect at "Reiniciar o app"
 // (decision 3), so a row whose next start differs from what runs says so. One from outside that could not even join the catalog
-// has a row of its own, with no switch. Pure (rows and texts), unit-tested.
-import type { ExtensionSummary, Host } from '../../extensions/types.ts'
+// has a row of its own, with no switch; one installed since the app started has one too, and one taken out keeps its row only
+// while it still runs. Pure (rows and texts), unit-tested.
+import type { ExtensionManifest, ExtensionSummary, Host } from '../../extensions/types.ts'
+import { NOTHING_OUTSIDE, type OutsideList, type OutsideView } from '../shared/extension-install.ts'
+import { isExternalId } from '../shared/installed-extensions.ts'
 import type { ExtensionStates } from '../shared/ext-activation.ts'
 import type { ExtensionStatus } from '../shared/ext-state.ts'
 import type { ExternalReport } from '../shared/external-faults.ts'
@@ -29,6 +32,17 @@ export interface ExtensionRow {
   pending?: string
   /** Why it failed, or what it lacks to be on. */
   reason?: string
+  /** From outside the product: what can be done with it. */
+  outside?: OutsideActs
+}
+
+export interface OutsideActs {
+  /** The folder it was installed from; absent: the registry does not say it in a way that holds. */
+  source?: string
+  update: boolean
+  /** The version "Voltar à versão anterior" goes back to. */
+  previous?: string
+  remove: boolean
 }
 
 /** How it runs now, only when the switch does not already say it: it failed, or it runs otherwise than it is wanted. */
@@ -53,6 +67,36 @@ export function pendingLabel(state: ExtensionStatus['state'], hosts: readonly Ho
   return `${PENDING_VERB[state]} depois de ${restartsOf(hosts)}.`
 }
 
+const union = (a: readonly Host[], b: readonly Host[]): Host[] => [...new Set([...a, ...b])]
+
+/** The extensions the next start will have: `catalog` (this start's) with what the person installed, updated and took out since. */
+export function nextCatalog<M extends ExtensionSummary & Pick<ExtensionManifest, 'requires'>>(catalog: readonly M[], outside: OutsideList): (M | ExtensionSummary & Pick<ExtensionManifest, 'requires'>)[] {
+  const swapped = outside.installed.filter(o => o.run !== 'same')
+  const out = new Set([...outside.removed, ...swapped.map(o => o.id)])
+  return [...catalog.filter(m => !out.has(m.id)), ...swapped.map(summaryOfView)]
+}
+
+const summaryOfView = (o: OutsideView): ExtensionSummary & Pick<ExtensionManifest, 'requires'> => ({
+  id: o.id, version: o.version, displayName: o.displayName, hosts: [...o.hosts], ...(o.description ? { description: o.description } : {}), ...(o.requires ? { requires: o.requires } : {}),
+})
+
+const actsOf = (o: OutsideView): OutsideActs => ({ source: o.source, update: true, remove: true, ...(o.previous !== undefined ? { previous: o.previous } : {}) })
+
+/**
+ * The row of one whose build changed since the app started. What the old one did wrong says nothing of the new one: while the
+ * old one runs, the row says which version waits; with nothing of it running, the row is already the new one's.
+ */
+function swappedRow(row: ExtensionRow, o: OutsideView, then: ExtensionStatus, runs: boolean, names: (ids: readonly string[]) => string): ExtensionRow {
+  const hosts = union(row.hosts, o.hosts)
+  const { pending: _pending, reason: _reason, ...rest } = row
+  const next: ExtensionRow = { ...rest, state: runs ? 'enabled' : 'disabled' }
+  if (!runs) Object.assign(next, { version: o.version, displayName: o.displayName, hosts: [...o.hosts], ...(o.description ? { description: o.description } : {}) })
+  if (runs && then.state === 'on') next.pending = `A versão ${o.version} entra no lugar desta depois de ${restartsOf(hosts)}.`
+  else if (runs || then.state !== 'off') next.pending = pendingLabel(then.state, hosts)
+  if (then.error) next.reason = errorReason(then.error, names(then.error.ids))
+  return next
+}
+
 const listFormat = new Intl.ListFormat('pt-BR', { type: 'conjunction' })
 
 /** Why a state is in error. */
@@ -74,18 +118,34 @@ function blockedReason(names: string, many: boolean, later: boolean): string {
  * for now. `inWindow` and `inMain`: the ones each process activated with; main outlives the window, so they may differ.
  * An extension is compared only with the processes it runs in (main also runs the daemon side of the agents).
  * `external`: what main says of the ones from outside; its cause is the one to show, before what each process said.
+ * `outside`: the ones from outside as they are installed now; with one that changed, `next` is of `nextCatalog`.
  */
-export function extensionRows(catalog: readonly ExtensionSummary[], failed: readonly { id: string; error: string }[], next: ExtensionStates, inWindow: ExtensionStates = next, inMain: ExtensionStates = inWindow, external?: ExternalReport): ExtensionRow[] {
-  const names = new Map(catalog.map(m => [m.id, m.displayName]))
+export function extensionRows(catalog: readonly ExtensionSummary[], failed: readonly { id: string; error: string }[], next: ExtensionStates, inWindow: ExtensionStates = next, inMain: ExtensionStates = inWindow, external?: ExternalReport, outside: OutsideList = NOTHING_OUTSIDE): ExtensionRow[] {
+  const views = new Map(outside.installed.map(o => [o.id, o]))
+  const fresh = outside.installed.filter(o => o.run === 'new').map(summaryOfView)
+  const names = new Map([...catalog, ...fresh].map(m => [m.id, m.displayName]))
   const namesOf = (ids: readonly string[]): string => listFormat.format(ids.map(id => names.get(id) ?? id))
   const rows = new Map<string, ExtensionRow>()
-  for (const m of catalog) {
-    const then = next.get(m.id)
-    if (!then) continue
-    const running = [
+  const leaving: ExtensionRow[] = []
+  for (const m of [...catalog.filter(m => !fresh.some(f => f.id === m.id)), ...fresh]) {
+    const view = views.get(m.id)
+    const ranIn = [
       ...(m.hosts.includes('renderer') ? [inWindow.get(m.id)] : []),
       ...(m.hosts.some(h => h !== 'renderer') ? [inMain.get(m.id)] : []),
     ].filter(s => s !== undefined)
+    if (outside.removed.includes(m.id)) {
+      if (ranIn.some(s => s.state === 'on') && !external?.blocked.some(b => b.id === m.id)) {
+        leaving.push({
+          key: m.id, id: m.id, displayName: m.displayName, version: m.version, description: m.description ?? '', hosts: [...m.hosts],
+          choosable: false, state: 'enabled', wanted: false, pending: `Tirada. O que resta dela para depois de ${restartsOf(m.hosts)}.`,
+        })
+      }
+      continue
+    }
+    const then = next.get(m.id)
+    if (!then) continue
+    // One installed since the app started runs nowhere, whatever this window's states say of an id it did not know.
+    const running: ExtensionStatus[] = view?.run === 'new' ? [{ level: then.level, wanted: false, state: 'off' }] : ranIn
     // When the processes differ, the one the next start changes says how it runs.
     const changed = running.find(s => s.state !== then.state)
     const broken = running.find(s => s.state === 'error')
@@ -113,7 +173,8 @@ export function extensionRows(catalog: readonly ExtensionSummary[], failed: read
         else delete row.pending
       }
     } else if (failure && then.state === 'on' && external?.ids.includes(m.id)) row.pending = pendingLabel('on', m.hosts) // she turned it on again
-    rows.set(m.id, row)
+    if (view) row.outside = actsOf(view)
+    rows.set(m.id, view?.run === 'changed' ? swappedRow(row, view, then, running.some(s => s.state === 'on') && !failure && !blocked, namesOf) : row)
   }
   for (const row of rows.values()) {
     const missing = next.get(row.id)?.blockedBy
@@ -123,8 +184,10 @@ export function extensionRows(catalog: readonly ExtensionSummary[], failed: read
     const blocked = blockedReason(namesOf(missing), missing.length > 1, later)
     row.reason = row.reason ? `${row.reason.replace(/\.?$/, '.')} ${blocked}` : blocked
   }
-  const apart = (external?.apart ?? []).map((a, i): ExtensionRow => ({
+  // Told at the start of the app: one that was taken out or put right since has nothing more to say.
+  const apart = (external?.apart ?? []).filter(a => outside === NOTHING_OUTSIDE || outside.apart.includes(a.id)).map((a, i): ExtensionRow => ({
     key: `apart-${i}`, id: a.id, displayName: a.displayName ?? a.id, version: '', description: '', hosts: [], choosable: false, state: 'unloaded', wanted: true, reason: `Motivo: ${a.error}`,
+    ...(isExternalId(a.id) && !views.has(a.id) ? { outside: { update: false, remove: true } } : {}),
   }))
-  return [...[...rows.values()].filter(r => r.choosable || r.state === 'failed'), ...apart].sort((a, b) => a.displayName.localeCompare(b.displayName, 'pt-BR'))
+  return [...[...rows.values()].filter(r => r.choosable || r.state === 'failed'), ...leaving, ...apart].sort((a, b) => a.displayName.localeCompare(b.displayName, 'pt-BR'))
 }

@@ -190,6 +190,8 @@ export interface DaemonOptions {
   onSlot?: (kind: SlotEventKind, slot: SlotState) => void
   /** The extensions that failed, read at each hello: the app gets them. */
   extFailed?: ReportedFailure[]
+  /** The build of each installed extension this process started with (id → digest): the app keeps those folders. */
+  extBuilds?: Record<string, string>
   /** The registry of last names seen per slot (src/core/agent-names.ts): the daemon teaches it every tab title and answers `agent-names` from it. */
   agentNames?: AgentNames
   /** Overrides READY_FALLBACK_MS (tests). */
@@ -503,6 +505,7 @@ class DaemonImpl implements Daemon {
   private readonly log: (msg: string) => void
   private readonly onShutdown: (() => void) | undefined
   private readonly extFailed: DaemonOptions['extFailed']
+  private readonly extBuilds: DaemonOptions['extBuilds']
   private readonly server: Server
   private readonly clients = new Set<Client>()
   private connSeq = 0
@@ -598,6 +601,7 @@ class DaemonImpl implements Daemon {
     this.log = sink ? (msg: string) => perf.timed('log', () => sink(msg)) : () => {}
     this.onShutdown = opts.onShutdown
     this.extFailed = opts.extFailed
+    this.extBuilds = opts.extBuilds
     this.adapterOverrides = { ...opts.adapters }
     this.transformPlan = opts.transformPlan
     this.onSlot = opts.onSlot
@@ -2640,7 +2644,7 @@ class DaemonImpl implements Daemon {
         if (req.direct === true) client.direct = true
         client.greeted = true
         clearTimeout(client.helloTimer)
-        return { t: 'ok', id, hello: { v: PROTOCOL_VERSION, pid: this.pid, version: DAEMON_VERSION, exec: process.execPath, ...(client.kind ? { client: client.kind } : {}), ...(client.kind === 'app' && this.extFailed ? { extFailed: this.extFailed } : {}) } }
+        return { t: 'ok', id, hello: { v: PROTOCOL_VERSION, pid: this.pid, version: DAEMON_VERSION, exec: process.execPath, ...(client.kind ? { client: client.kind } : {}), ...(client.kind === 'app' && this.extFailed ? { extFailed: this.extFailed } : {}), ...(client.kind === 'app' && this.extBuilds ? { extBuilds: this.extBuilds } : {}) } }
       case 'list':
         return { t: 'ok', id, slots: this.slots() }
       case 'sessions-summary':

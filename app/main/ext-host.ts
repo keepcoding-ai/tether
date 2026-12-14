@@ -38,6 +38,8 @@ export type { ExtSettingChange, MainExtensionsList }
 export interface MainHostDeps {
   /** Every extension of every host (app/shared/ext-catalog.ts). Read each time: the installed ones join it before `activate`. */
   catalog: readonly ExtensionManifest[]
+  /** The catalog the next start will have, for what is chosen now (app/main/extension-install.ts nextCatalog). Default: `catalog`. */
+  nextCatalog?: readonly ExtensionManifest[]
   /** Defaults to the product's list. */
   product?: ProductExtensions
   /** Whether the app runs from a clone of the source (app/shared/unpacked-path.ts runsFromSource); a dev-only extension is neither listed nor on otherwise. Default: true. */
@@ -111,13 +113,17 @@ export class MainExtensionHost {
   private readonly deps: MainHostDeps
   private list: readonly ExtensionEntry<TetherMain>[]
   private installed: readonly InstalledExtension[] = []
+  private removed: readonly ExtensionManifest[] = []
 
   constructor(list: readonly ExtensionEntry<TetherMain>[], deps: MainHostDeps) {
     this.list = list
     this.deps = deps
     deps.ipc.on('extsettings:get-sync', (e: { returnValue?: unknown }) => { e.returnValue = deps.readSettings() })
     deps.ipc.on('extensions:external-sync', (e: { returnValue?: unknown }) => {
-      e.returnValue = this.installed.map((x): WindowExtension => ({ manifest: manifestData(x.manifest), digest: x.digest, style: Object.hasOwn(x.files, STYLE_FILE), ...(x.blocked !== undefined ? { blocked: x.blocked } : {}) }))
+      e.returnValue = [
+        ...this.installed.map((x): WindowExtension => ({ manifest: manifestData(x.manifest), digest: x.digest, style: Object.hasOwn(x.files, STYLE_FILE), ...(x.blocked !== undefined ? { blocked: x.blocked } : {}) })),
+        ...this.removed.map((m): WindowExtension => ({ manifest: manifestData(m), digest: '', style: false, removed: true })),
+      ]
       deps.external?.windowAsked()
     })
     deps.ipc.on('extsettings:set', (_e, id: unknown, key: unknown, value: unknown) => { if (typeof id === 'string' && typeof key === 'string') this.setSetting(id, key, value) })
@@ -139,11 +145,13 @@ export class MainExtensionHost {
 
   /**
    * Activates the index, then the `entries` of the `installed` extensions (called once, when the app is ready). The moves of
-   * values are the index's alone: a key the core kept is not for an extension from outside to take.
+   * values are the index's alone: a key the core kept is not for an extension from outside to take. `removed`: what stays of
+   * the ones taken out, for the window to keep the place of their panes.
    */
-  activate(installed: readonly InstalledExtension[] = [], entries: readonly ExtensionEntry<TetherMain>[] = []): ActivationResult {
+  activate(installed: readonly InstalledExtension[] = [], entries: readonly ExtensionEntry<TetherMain>[] = [], removed: readonly ExtensionManifest[] = []): ActivationResult {
     this.migrate()
     this.installed = installed
+    this.removed = removed
     this.list = [...this.list, ...entries]
     this.activeChoices = this.choices()
     const states = this.states(this.activeChoices)
@@ -185,8 +193,10 @@ export class MainExtensionHost {
 
   private get fromSource(): boolean { return this.deps.fromSource ?? true }
 
-  private states(choices: ExtensionChoices): ExtensionStates {
-    return resolveExtensions(this.deps.catalog, choices, this.deps.product ?? PRODUCT_EXTENSIONS, { fromSource: this.fromSource })
+  private get nextCatalog(): readonly ExtensionManifest[] { return this.deps.nextCatalog ?? this.deps.catalog }
+
+  private states(choices: ExtensionChoices, catalog = this.deps.catalog): ExtensionStates {
+    return resolveExtensions(catalog, choices, this.deps.product ?? PRODUCT_EXTENSIONS, { fromSource: this.fromSource })
   }
 
   /** Whether an extension is on for someone alive: main, which keeps the choices it activated with, or a window made now, which reads the file again. */
@@ -195,7 +205,7 @@ export class MainExtensionHost {
   }
 
   /** Whether it is on by settings.json as it is now: for the next process, or window, that reads it. */
-  isOnNext(id: string): boolean { return this.states(this.choices()).get(id)?.state === 'on' }
+  isOnNext(id: string): boolean { return this.states(this.choices(), this.nextCatalog).get(id)?.state === 'on' }
 
   /** The person's choices in settings.json now. */
   private choices(): ExtensionChoices {
@@ -204,12 +214,12 @@ export class MainExtensionHost {
   }
 
   /**
-   * Turns an extension on or off for the next start, over the whole catalog: an extension with no main entry (claude,
+   * Turns an extension on or off for the next start, over the whole catalog of it: an extension with no main entry (claude,
    * frame-pads) counts too. A builtin, a companion or an unknown id is refused. Writes only when the choices change.
    */
   setEnabled(id: string, on: boolean): ExtensionChoices {
     const before = this.choices()
-    const after = chooseExtension(this.deps.catalog, before, this.deps.product ?? PRODUCT_EXTENSIONS, id, on, { fromSource: this.fromSource })
+    const after = chooseExtension(this.nextCatalog, before, this.deps.product ?? PRODUCT_EXTENSIONS, id, on, { fromSource: this.fromSource })
     if (JSON.stringify([after.enabled, after.disabled]) === JSON.stringify([before.enabled, before.disabled])) return before
     this.deps.writeSettings({ ...this.deps.readSettings(), ...after })
     this.deps.log(`extensões: ${id} ${on ? 'ligada' : 'desligada'} (vale no próximo início)`)

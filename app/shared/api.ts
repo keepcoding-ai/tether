@@ -17,6 +17,7 @@ import type { KeybindingsFileState } from './keybindings.ts'
 import type { ResolvedPath } from './vscode-terminal-link-detector.ts'
 import type { ExtTransport } from './ext-ipc.ts'
 import type { LoadPhase, WindowExtension } from './external-ext.ts'
+import type { ExtensionInstallApi } from './extension-install.ts'
 import type { ExternalReport } from './external-faults.ts'
 import type { PlaceMessage, ReleaseMessage, SurfaceEvent } from './surface-panel-rules.ts'
 import type { ExtensionsSettings, SettingSchema, SettingValue } from './vscode-configuration-registry.ts'
@@ -259,6 +260,8 @@ export interface TetherApi {
   setExtSetting(id: string, key: string, value: SettingValue): void
   onExtSetting(listener: (change: ExtSettingChange) => void): () => void
   listMainExtensions(): Promise<MainExtensionsList>
+  /** Installing, updating and taking out the extensions from outside (app/main/extension-install.ts), for the "Extensões" screen. */
+  outsideExtensions: ExtensionInstallApi
   /** The "Extensões" toggle: on or off at the next start ("Reiniciar o app"); answers the choices in force. */
   setExtensionEnabled(id: string, on: boolean): Promise<ExtensionChoices>
   /** The configuration registry's settings (app/main/main.ts settings:*): list, write one key, remove one key, the file, and its ensure-then-path for "Abrir settings.json". */

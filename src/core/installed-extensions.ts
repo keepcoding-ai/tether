@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { readFile, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import type { ExtensionManifest } from '../../extensions/types.ts'
 import { manifestOf, registeredManifest } from '../../app/shared/ext-manifest.ts'
 import { HOST_FILE, type Blockable } from '../../app/shared/external-ext.ts'
 import { EXTENSIONS_DIR, INSTALLED_FILE, MANIFEST_FILE, parseInstalled, type ExtensionFailure, type InstalledEntry } from '../../app/shared/installed-extensions.ts'
@@ -21,6 +22,8 @@ export interface InstalledExtension extends Blockable {
 export interface InstalledExtensions {
   extensions: InstalledExtension[]
   failed: ExtensionFailure[]
+  /** What stays of the ones taken out (the identity of their panes); absent when there is none. */
+  removed?: ExtensionManifest[]
 }
 
 /** The real path of a file of the folder `dir` (itself a real path); undefined when it does not exist or a link takes it outside. */
@@ -67,7 +70,7 @@ export async function readInstalledExtensions(home: string, taken: Iterable<stri
   const base = join(home, EXTENSIONS_DIR)
   try {
     const text = await readFile(join(base, INSTALLED_FILE), 'utf8')
-    const { entries, failed } = parseInstalled(text)
+    const { entries, failed, removed } = parseInstalled(text)
     const root = await realpath(base)
     const ids = new Set(taken)
     const own = entries.filter(entry => {
@@ -76,7 +79,7 @@ export async function readInstalledExtensions(home: string, taken: Iterable<stri
       return false
     })
     const extensions = await Promise.all(own.map(entry => (without === undefined ? readOne(root, entry).catch((e: unknown) => blocked(entry, (e as Error).message)) : blocked(entry, without))))
-    return { extensions, failed }
+    return { extensions, failed, ...(removed ? { removed: removed.map(registeredManifest) } : {}) }
   } catch (e) {
     const err = e as NodeJS.ErrnoException
     return { extensions: [], failed: err.code === 'ENOENT' ? [] : [{ id: INSTALLED_FILE, error: err.message }] }

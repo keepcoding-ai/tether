@@ -197,3 +197,10 @@ test('a real error thrown by an imported extension carries its folder in the sta
   assert.match(out.stdout, /extension boot-throws: uncaught exception: Error: solto/, out.stderr)
   assert.match(out.stdout, /taken true/)
 })
+
+test('it says which build of each one it started with, on or off', async () => {
+  const home = newHome()
+  const on = install(home, 'built-on'), off = install(home, 'built-off')
+  const { r } = await start(home, ['built-on'])
+  assert.deepEqual(r.builds, { 'built-on': on, 'built-off': off })
+})
