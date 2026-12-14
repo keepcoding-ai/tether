@@ -908,6 +908,7 @@ function setupDock(): void {
     // A special desk opening as a popup (special-desk-rules.ts): its header's icon, and its way back.
     popupIcon: id => { const name = desks.isDrawer(id) ? 'lightning' : systemIcons.get(id); return name ? icon(name) : undefined },
     onPopupBack: () => { closePopupDesk() },
+    popupCloseIcon: () => icon('x'),
     popupKey: id => {
       const n = desks.isDrawer(id) ? drawerNumberOf(id) : undefined
       const command = n !== undefined ? drawerToggleCommand(n) : `desk.system.${id}`
