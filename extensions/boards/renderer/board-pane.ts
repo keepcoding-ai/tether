@@ -34,6 +34,8 @@ import { handAllLabel, handLine, handSay, lateOf, lateText, lookOf, planHand, sa
 import { PickView } from './pick-view.ts'
 import { PanelView } from './panel-view.ts'
 import { ViewWatcher } from './visibility.ts'
+import { grouped } from './menu-groups.ts'
+import { rowMenuRows } from './menu-rows.ts'
 import { GROUP_LABEL, MENU_MAX, foldKey, listOf, panelOf, type Grouping, type NumberKey, type SortKey, type SortState } from '../view-rules.ts'
 import { adoptSort, fullOrder, joinsRun, moveInOrder, positionText, sameOrder, stepOf, trimOrder, type Place } from '../order-rules.ts'
 
@@ -54,6 +56,8 @@ export interface BoardHost {
   /** Opens an issue (the app's own link, with its gestures). */
   follow(issue: string): void
   close(paneId: string): void
+  /** The app's "Mover…" of a pane (`ui.panes.move`). */
+  move(paneId: string): void
   now(): number
   /** The desk of each place (a tab, a pad); absent where the app gives none. */
   desks?: PlaceDesks
@@ -260,7 +264,9 @@ export class BoardPane {
     })
     this.element.tabIndex = -1
     const bar = host.bar({
-      label: 'Ações do quadro', entries: () => this.menuRows().filter((r): r is ContextMenuEntry => typeof r === 'string' || 'run' in r),
+      // The bar's ⋯ reads the tab's menu (tabRows) for these same rows, already in the core's groups: the own rows would come first and
+      // flat, so they are only the bar's until the pane is known (the same rows, never another list, for the pins).
+      label: 'Ações do quadro', entries: () => (this.api ? [] : this.menuRows().filter((r): r is ContextMenuEntry => typeof r === 'string' || 'run' in r)),
       tabRows: () => (this.api ? host.tabRows?.(this.api.id) ?? [] : []),
     })
     this.headBar = bar
@@ -285,7 +291,7 @@ export class BoardPane {
     this.qin.spellcheck = false
     this.qin.placeholder = 'Filtrar'
     this.qin.setAttribute('aria-label', 'Filtrar por palavra, só neste lugar')
-    this.qin.title = 'Acha no nome, na tarefa em curso, no agente e na tag do que está na tela'
+    this.qin.title = 'Acha no nome, na tarefa em curso, no agente e na etiqueta do que está na tela'
     this.qkeep.type = 'button'
     this.qkeep.dataset.act = 'keep'
     this.qkeep.title = 'Guardar no filtro deste quadro, em todo lugar onde ele aparece (Ctrl+Enter)'
@@ -367,14 +373,19 @@ export class BoardPane {
   /** The renaming field holds text that is not saved: the tab must not be closed by someone else (the type's `settle`). */
   hasDraft(): boolean { return this.renaming !== undefined && this.renaming.value.trim() !== (this.record()?.name ?? '') }
 
-  /** The same acts as the header's ⋯. */
+  /**
+   * The same acts as the header's ⋯ and the tab's right click. Each row's place is the table's (menu-groups.ts): the core lays them
+   * out with its own rows: Renomear, Emblema, Espiar, Mover, "Mostrar colunas como ›" | Entregar a… | "Pasta e link ›" | Apagar, Fechar.
+   */
   menuRows(): ContextMenuRow[] {
     return [
-      { id: 'boards.copy-link', icon: 'link', label: 'Copiar link', run: () => { this.host.copyLink(this.boardId) } },
-      { id: 'boards.rename', icon: 'pencil-simple', label: 'Renomear', run: () => { this.beginRename() } },
+      grouped({ id: 'boards.copy-link', icon: 'link', label: 'Copiar link', run: () => { this.host.copyLink(this.boardId) } }),
+      // The board's own form of the core's rename: one row, in the identity block.
+      { id: 'boards.rename', sameAs: 'pane.rename', icon: 'pencil-simple', label: 'Renomear…', run: () => { this.beginRename() } },
+      // "Mover…" is the core's row too (sameAs): the core adds none for a type, so the board gives its own.
+      { id: 'boards.move', sameAs: 'pane.move', icon: 'arrow-square-out', label: 'Mover…', run: () => { if (this.api) this.host.move(this.api.id) } },
       ...this.knRows(),
-      ...this.handRows(),
-      'sep',
+      ...this.handRows().map(grouped),
       { id: 'boards.remove', icon: 'trash', label: 'Apagar o quadro', danger: true, dynamic: true, run: () => { this.removeBoard() } },
     ]
   }
@@ -701,7 +712,7 @@ export class BoardPane {
     this.listV.paint({
       items, now, grouping: this.grouping(), shut: this.shutNow(), order, fresh: this.fresh, tidy: this.tidy !== undefined,
       deskName: this.deskName,
-      empty: this.tidy ? 'Nada mais a arrumar: todas têm tag e dono, e nenhuma está parada.' : 'nenhuma agora',
+      empty: this.tidy ? 'Nada mais a arrumar: todas têm etiqueta e dono, e nenhuma está parada.' : 'nenhuma agora',
     })
     this.drawnOrder = order
     this.shownById = new Map(items.map((x) => [x.id, x]))
@@ -745,7 +756,7 @@ export class BoardPane {
     }
     const n = lv.news.length
     if (n > 0) out.push({ kind: 'news', text: `${n} ${n === 1 ? 'nova' : 'novas'} no fim`, icon: 'arrow-line-down', acts: [{ act: 'lnew', label: 'Ir até lá' }], more: 0, run: () => { this.goNew() } })
-    if (!this.tidy && this.tidyN.issues > 0) out.push({ kind: 'tidy', text: tidyText(this.tidyN.issues), icon: 'broom', acts: [{ act: 'tidyon', label: 'Arrumar', title: 'Juntar as sem tag, as sem dono e as paradas' }], more: 0, run: () => { this.tidyOnNow() } })
+    if (!this.tidy && this.tidyN.issues > 0) out.push({ kind: 'tidy', text: tidyText(this.tidyN.issues), icon: 'broom', acts: [{ act: 'tidyon', label: 'Arrumar', title: 'Juntar as sem etiqueta, as sem dono e as paradas' }], more: 0, run: () => { this.tidyOnNow() } })
     return orderLine(out)
   }
 
@@ -1043,25 +1054,18 @@ export class BoardPane {
     if (!lv || !id) return
     const gk = lv.groupOfRow(row)
     const scope = lv.scopeOf(gk)
-    const rows: ContextMenuRow[] = []
     const waits = this.shownById.get(id)
-    if (waits && waitsForYou(waits)) rows.push({ id: 'boards.answer', icon: 'question', label: waits.questions > 0 ? 'Responder' : 'Conferir', dynamic: true, run: () => { this.flow.openSingle(id) } })
-    if (lv.sorted()) {
-      rows.push({ id: 'boards.keep-sort', icon: 'sort-ascending', label: 'Guardar como minha ordem', dynamic: true, run: () => { this.keepSort() } })
-      rows.push({ id: 'boards.back-own', icon: 'arrow-line-up', label: 'Voltar à minha ordem', dynamic: true, run: () => { lv.setSort(undefined); this.paintList() } })
-    } else {
-      if (stepOf(scope, id, 'top')) rows.push({ id: 'boards.put-first', icon: 'arrow-line-up', label: 'Pôr em primeiro', dynamic: true, run: () => { this.moveRows([id], { top: true }, gk) } })
-      if (stepOf(scope, id, 'end')) rows.push({ id: 'boards.put-last', icon: 'arrow-line-down', label: 'Pôr no fim', dynamic: true, run: () => { this.moveRows([id], { end: true }, gk) } })
-    }
     const batch = this.chosen.has(id)
-    const n = batch ? this.chosen.size : 1
-    rows.push('sep')
-    rows.push({ id: 'boards.choose', icon: 'check', label: batch ? 'Soltar' : 'Escolher', hint: 'Espaço', dynamic: true, run: () => { this.chooseRow(id, false) } })
-    rows.push({ id: 'boards.tags', icon: 'tag', label: n > 1 ? `Tags das ${n}…` : 'Tags…', hint: 'T', dynamic: true, run: () => { this.openPickFor('tag', id, a) } })
-    rows.push({ id: 'boards.desk', icon: 'monitor', label: n > 1 ? `Mesa das ${n}…` : 'Mesa…', hint: 'D', dynamic: true, run: () => { this.openPickFor('desk', id, a) } })
-    rows.push({ id: 'boards.owner', icon: 'robot', label: n > 1 ? `Quem dirige das ${n}…` : 'Quem dirige…', hint: 'O', dynamic: true, run: () => { this.openPickFor('owner', id, a) } })
     const together = batch ? [...this.chosen] : [id]
-    if (this.summariesOf(together).some(canSuspend)) rows.push({ id: 'boards.suspend', icon: 'pause', label: n > 1 ? `Suspender as ${n}…` : 'Suspender…', dynamic: true, run: () => { this.askSuspend(together) } })
+    const rows = rowMenuRows({
+      ...(waits && waitsForYou(waits) ? { waits: { questions: waits.questions } } : {}),
+      sorted: !!lv.sorted(), canTop: !!stepOf(scope, id, 'top'), canEnd: !!stepOf(scope, id, 'end'),
+      batch, n: batch ? this.chosen.size : 1, canSuspend: this.summariesOf(together).some(canSuspend),
+    }, {
+      answer: () => { this.flow.openSingle(id) }, keepSort: () => { this.keepSort() }, backOwn: () => { lv.setSort(undefined); this.paintList() },
+      putFirst: () => { this.moveRows([id], { top: true }, gk) }, putLast: () => { this.moveRows([id], { end: true }, gk) },
+      choose: () => { this.chooseRow(id, false) }, pick: (kind) => { this.openPickFor(kind, id, a) }, suspend: () => { this.askSuspend(together) },
+    })
     const at = e && (e.clientX || e.clientY) ? { x: e.clientX, y: e.clientY } : (() => { const r = a.getBoundingClientRect(); return { x: r.left, y: r.bottom } })()
     this.host.menu(at.x, at.y, rows, a)
   }
@@ -1322,8 +1326,8 @@ export class BoardPane {
     const rows = this.pickRowsFor(p, xs)
     p.hl = Math.max(0, Math.min(p.hl, rows.length - 1))
     this.pickV.draw({
-      kind: p.kind, title: p.kind === 'tag' ? 'Tags' : p.kind === 'desk' ? 'Mesa' : p.hand ? 'Entregar a' : 'Quem dirige', sub: xs.length === 1 ? xs[0]!.title : plural(xs.length, 'issue', 'issues'),
-      placeholder: p.kind === 'tag' ? 'Achar ou criar uma tag' : p.kind === 'desk' ? 'Achar uma mesa' : 'Achar um agente', rows, hl: p.hl, query: p.query,
+      kind: p.kind, title: p.kind === 'tag' ? 'Etiquetas' : p.kind === 'desk' ? 'Mesa' : p.hand ? 'Entregar a' : 'Quem dirige', sub: xs.length === 1 ? xs[0]!.title : plural(xs.length, 'issue', 'issues'),
+      placeholder: p.kind === 'tag' ? 'Achar ou criar uma etiqueta' : p.kind === 'desk' ? 'Achar uma mesa' : 'Achar um agente', rows, hl: p.hl, query: p.query,
     })
   }
 
@@ -1576,7 +1580,7 @@ export class BoardPane {
       head.append(el('b', '', `Nada com “${this.word.trim()}”`))
       const b = el('button', 'bd-btn', 'Limpar a palavra')
       b.type = 'button'; b.dataset.act = 'qoff'
-      box.append(icon('magnifying-glass'), head, el('p', 'bd-dim', `Procurei ${all === 1 ? 'na única issue' : `nas ${all} issues`} que estão na tela: nome, tarefa em curso, agente e tag.`), b)
+      box.append(icon('magnifying-glass'), head, el('p', 'bd-dim', `Procurei ${all === 1 ? 'na única issue' : `nas ${all} issues`} que estão na tela: nome, tarefa em curso, agente e etiqueta.`), b)
     } else {
       const head = el('p')
       head.append(el('b', '', 'Nenhuma issue cumpre tudo isso ao mesmo tempo.'))

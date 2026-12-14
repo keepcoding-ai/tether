@@ -111,7 +111,7 @@ export function localChannelHost(ui: TetherUi, marks: Marks, channelList: () => 
     channels: channelList,
     notify: { get: id => readNotifyLevel(windowStorage(), id), set: (id, level) => writeNotifyLevel(windowStorage(), id, level) },
     star: (channelId, on) => channelEmbeds.star(channelId, on),
-    strip: { of: id => channelEmbeds.stripOf(id), onDidChange: (id, listener) => channelEmbeds.onDidChangeStrip(id, listener) },
+    strip: { of: (id, within) => channelEmbeds.stripOf(id, within), onDidChange: (id, listener) => channelEmbeds.onDidChangeStrip(id, listener) },
     bits: { find: text => channelEmbeds.findBits(text), draw: (token, slot) => channelEmbeds.drawBit(token, slot) },
     agent: id => ui.agents.get(id),
     busy: createBusyBoard(ui),

@@ -99,7 +99,7 @@ async function title(binding: Binding): Promise<string | undefined> {
 
 export const handsAdapter: AgentAdapter = { name: 'hands', resumes: true, plan, sessionExists, title }
 
-/** The tether's skills meant for hands (unmarked, or marked `agents: hands`) as one shared folder, `<home>/skills/hands`, appended to what HANDS_SHARED_FOLDERS already holds. */
+/** The tether's skills meant for hands (unmarked, or marked `agents: hands`) as one shared folder, `<home>/skills/hands`, appended to what HANDS_SHARED_FOLDERS already holds. Only the skills are lent to the remote agent, so a skill's own agents (TetherSkill.subagents) are not delivered. */
 export const handsSkills: AgentSkills = {
   async inject(plan, bundle) {
     const skills = skillsFor('hands', bundle.skills)

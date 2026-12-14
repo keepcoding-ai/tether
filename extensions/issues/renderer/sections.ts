@@ -6,11 +6,13 @@
 // contextmenu, keydown) that finds the row by `closest`, and `fillRow` is the single place that decides what a row holds. A
 // gesture adds its text link or its sign there and its case to `onClick`; nothing else here changes.
 import { icon } from '../../../app/renderer/icons.ts'
+import type { ItemStrips } from './item-strip.ts'
 import { markVars } from './marks.ts'
 import type { PlanView } from '../plan-walk.ts'
 import type { IssueDocument } from '../schema.ts'
 import type { PlanAccordion, PlanRowHook } from './plan-view.ts'
-import { rowOf, SECTION_TITLE, type GroupView, type EmptyView, type LayoutView, type RowView, type SectionKey, type SectionView } from './view-rules.ts'
+import { LongAnswers } from './long-answer.ts'
+import { heldRow, isLongAnswer, rowOf, SECTION_TITLE, withHeld, type GroupView, type EmptyView, type HeldView, type LayoutView, type RowView, type SectionKey, type SectionView } from './view-rules.ts'
 
 /** What the sections ask of the plan's accordion. */
 export type PlanLike = Pick<PlanAccordion, 'update' | 'reveal' | 'setVisible' | 'dispose'>
@@ -21,7 +23,7 @@ export type SectionFolds = Record<string, boolean>
 /** What the gestures (acts.ts) add to the list: the row's own parts, the clicks and keys they take, the rows they keep in the page. */
 export interface RowActs {
   /** The row's own parts (text links, note, open field, the box of what is yours), made or updated in place. `tab`: the Tab stop it has now. */
-  mount(el: HTMLElement, view: RowView, copy: HTMLElement, tab: number): void
+  mount(el: HTMLElement, view: RowView, strip: HTMLElement, tab: number): void
   tabStop(el: HTMLElement, tab: number): void
   /** A click that is not the list's own; true when it was taken. */
   click(e: Event): boolean
@@ -31,6 +33,8 @@ export interface RowActs {
   input(e: Event): void
   /** An open field or a note keeps its row in the page, even in a folded group. */
   pinned(id: string): boolean
+  /** The resolved questions that stay among the open ones because the person is still writing on them, by id. */
+  held?(): ReadonlyMap<string, HeldView>
   /** The new-item field is open: the section `yours` exists for it. */
   adding(): boolean
   /** What closes a section's body (the new-item field of `yours`). */
@@ -60,8 +64,8 @@ export interface SectionsOptions {
   focusFallback?(): void
   /** The app's `ui.links.linkify`. */
   linkify(text: string): Node
-  /** The row's sign: copy the link of the item. */
-  onCopyLink(id: string): void
+  /** The signs at the end of every row: discuss it, copy its link, and what the person pinned. */
+  strips: ItemStrips
   /** Right click on a row, at page coordinates. */
   onMenu(id: string, at: { x: number; y: number }): void
   /** Draws the plan in the body it is given. */
@@ -73,7 +77,7 @@ export interface SectionsOptions {
   onRow?(row: PlanRowHook): void
 }
 
-interface Row { el: HTMLElement; copy: HTMLButtonElement; sig: string; view?: RowView }
+interface Row { el: HTMLElement; strip: HTMLElement; sig: string; view?: RowView; held?: HeldView }
 interface Sec { key: SectionKey; el: HTMLElement; body: HTMLElement; bar?: HTMLElement; head?: HTMLButtonElement; plus?: HTMLButtonElement; headSig: string; plan?: PlanLike }
 
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: (Node | string)[]): HTMLElementTagNameMap[K] => {
@@ -121,8 +125,11 @@ function place(parent: HTMLElement, nodes: readonly HTMLElement[]): void {
   nodes.forEach((n, i) => { const at = parent.children[i]; if (at !== n) parent.insertBefore(n, at ?? null) })
 }
 
+const NONE: ReadonlyMap<string, HeldView> = new Map()
+
 export class Sections implements SectionsPort {
   private readonly o: SectionsOptions
+  private readonly long: LongAnswers
   private readonly rows = new Map<string, Row>()
   private readonly secs = new Map<SectionKey, Sec>()
   private readonly lines = new Map<string, HTMLElement>()
@@ -140,6 +147,7 @@ export class Sections implements SectionsPort {
 
   constructor(options: SectionsOptions) {
     this.o = options
+    this.long = new LongAnswers((t) => options.linkify(t))
     this.folds = options.folds ?? {}
     this.visible = options.visible ?? true
     this.handlers = [
@@ -180,7 +188,7 @@ export class Sections implements SectionsPort {
   reveal(id: string): boolean {
     const last = this.last
     if (this.disposed || !last) return false
-    const found = this.where(id, last.layout)
+    const found = this.where(id, withHeld(last.layout, last.doc.questions, this.o.acts?.held?.() ?? NONE))
     if (!found) return false
     let changed = false
     const open = (key: string, folded: boolean): void => { if ((this.folds[key] ?? folded) !== false) { this.folds[key] = false; changed = true } }
@@ -212,6 +220,7 @@ export class Sections implements SectionsPort {
     this.disposed = true
     for (const [type, on] of this.handlers) this.o.root.removeEventListener(type, on)
     for (const s of this.secs.values()) s.plan?.dispose()
+    this.long.dispose()
     this.o.root.replaceChildren()
     this.rows.clear()
     this.secs.clear()
@@ -243,12 +252,13 @@ export class Sections implements SectionsPort {
   private render(want: ReadonlySet<string> | 'all'): void {
     let dirty = want
     const { doc, walk } = this.last!
-    const layout = this.withAdd(this.last!.layout)
+    const held = this.o.acts?.held?.() ?? NONE
+    const layout = withHeld(this.withAdd(this.last!.layout), doc.questions, held)
     // A row made for one form is not good for the other: all of them are looked at again.
     if (this.form !== layout.light) { this.form = layout.light; dirty = 'all' }
     const { root } = this.o
     // The row that holds the focus, and where it stood: if it leaves the page, the focus goes to a neighbour, never to nowhere.
-    const held = root.contains(document.activeElement) ? dataOf(document.activeElement as HTMLElement, '[data-id]')?.id : undefined
+    const focused = root.contains(document.activeElement) ? dataOf(document.activeElement as HTMLElement, '[data-id]')?.id : undefined
     const before = this.order
     const planTouched = dirty !== 'all' && [...dirty].some((id) => id[0] === 'p')
     const seen = new Set<string>()
@@ -278,7 +288,7 @@ export class Sections implements SectionsPort {
             for (const id of group.ids) {
               // A folded group shows only the rows something is open on (a field, a note): the person reads them there.
               if (!open && !this.o.acts?.pinned(id)) continue
-              const row = this.row(id, doc, walk, dirty, planTouched)
+              const row = this.row(id, doc, walk, dirty, planTouched, held.get(id))
               if (!row) continue
               seen.add(id)
               order.push(id)
@@ -297,13 +307,13 @@ export class Sections implements SectionsPort {
       sec.plan?.dispose()
       this.secs.delete(key)
     }
-    for (const id of [...this.rows.keys()]) if (!seen.has(id)) this.rows.delete(id)
+    for (const id of [...this.rows.keys()]) if (!seen.has(id)) { this.rows.delete(id); this.long.release(id) }
     this.empty.textContent = layout.empty?.line ?? ''
     const form = this.o.acts?.born?.(layout.empty)
     this.empty.classList.toggle('with-form', form !== undefined)
     place(root, layout.empty !== undefined ? [...els, this.empty, ...(form ? [form] : [])] : els)
     this.order = order
-    if (held !== undefined && !seen.has(held)) this.refocus(held, before, seen)
+    if (focused !== undefined && !seen.has(focused)) this.refocus(focused, before, seen)
     if (this.active === undefined || !this.rows.has(this.active)) this.active = undefined
     this.stopAt(this.active ?? order[0])
   }
@@ -370,21 +380,22 @@ export class Sections implements SectionsPort {
     return b
   }
 
-  private row(id: string, doc: IssueDocument, walk: PlanView, dirty: ReadonlySet<string> | 'all', planTouched: boolean): Row | undefined {
+  private row(id: string, doc: IssueDocument, walk: PlanView, dirty: ReadonlySet<string> | 'all', planTouched: boolean, held: HeldView | undefined): Row | undefined {
     let row = this.rows.get(id)
-    if (row && dirty !== 'all' && !dirty.has(id) && !(planTouched && id[0] === 'd')) return row
-    const view = rowOf(doc, id, walk)
-    if (!view) return undefined
+    if (row && row.held === held && dirty !== 'all' && !dirty.has(id) && !(planTouched && id[0] === 'd')) return row
+    const own = rowOf(doc, id, walk)
+    if (!own) return undefined
+    const view = held ? heldRow(own, held) : own
+    if (row) row.held = held
     const light = this.last?.layout.light ?? false
     const sig = JSON.stringify([view, light])
     if (row?.sig === sig) return row
     if (!row) {
-      const copy = btn('is-lk', 'Copiar link', icon('link'))
-      copy.tabIndex = -1
-      const el = make('div', 'is-it', copy)
+      const strip = this.o.strips.make(id)
+      const el = make('div', 'is-it', strip)
       el.dataset.id = id
       el.tabIndex = -1
-      row = { el, copy, sig }
+      row = { el, strip, sig, held }
       this.rows.set(id, row)
     }
     row.sig = sig
@@ -397,15 +408,16 @@ export class Sections implements SectionsPort {
    * one line, a mark and its words. The light form: one line for everything, the acts as text links in it. A row is at most a dozen nodes.
    */
   private fillRow(row: Row, view: RowView, light: boolean): void {
-    const { el, copy } = row
+    const { el, strip } = row
     row.view = view
+    this.o.strips.update(strip, view.id)
     // What acts.ts owns in the row (`data-own`) stays where it is: a field with the focus is never taken out and put back.
     const owned = (c: ChildNode): boolean => (c as HTMLElement).dataset?.own !== undefined
-    for (const c of [...el.childNodes]) if (c !== copy && !owned(c)) c.remove()
+    for (const c of [...el.childNodes]) if (!owned(c)) c.remove()
     el.dataset.k = view.kind
     delete el.dataset.mk
     el.dataset.form = light ? 'light' : 'full'
-    el.dataset.st = view.kind === 'question' ? (view.open ? 'open' : 'answered') : view.kind === 'yours' ? (view.done ? 'done' : 'todo') : view.state
+    el.dataset.st = view.kind === 'question' ? (view.taken ? 'taken' : view.open ? 'open' : 'answered') : view.kind === 'yours' ? (view.done ? 'done' : 'todo') : view.state
     el.title = view.kind === 'deliverable' && view.tip ? view.tip : ''
     const text = (cls: string, label: string | undefined, body: string): HTMLElement => {
       const s = make('span', cls)
@@ -413,14 +425,22 @@ export class Sections implements SectionsPort {
       return s
     }
     const out: Node[] = []
+    this.long.release(view.id)
+    const answer = (t: string, cls: string): HTMLElement[] => (isLongAnswer(t) ? this.long.make(view.id, t, cls, this.active === view.id ? 0 : -1) : [make('b', cls, this.o.linkify(t))])
     switch (view.kind) {
       case 'question':
         if (!view.open) {
-          out.push(make('span', 'is-ti', this.o.linkify(view.text)), make('b', 'is-an', this.o.linkify(view.answer ?? '')))
+          out.push(make('span', 'is-ti', this.o.linkify(view.text)), ...answer(view.answer ?? '', 'is-an'))
           break
         }
         if (light) el.dataset.mk = 'question'
         out.push(make('b', 'is-ti', this.o.linkify(view.text)))
+        if (view.taken) {
+          const line = make('span', 'is-tl', icon('check'), view.taken.line)
+          line.setAttribute('role', 'status')
+          out.push(line, ...(view.taken.answer ? answer(view.taken.answer, 'is-an') : []))
+          break
+        }
         if (view.why) out.push(text('is-p', undefined, view.why))
         if (view.detail && !light) out.push(text('is-p', undefined, view.detail))
         if (view.suggestion) out.push(text('is-p is-sg', undefined, view.suggestion))
@@ -447,10 +467,10 @@ export class Sections implements SectionsPort {
         out.push(make('span', 'is-ti', this.o.linkify(view.text)))
         break
     }
-    const stop = [...el.childNodes].find((c) => c === copy || (owned(c) && (c as HTMLElement).dataset.own !== 'box')) ?? copy
+    const stop = [...el.childNodes].find((c) => owned(c) && (c as HTMLElement).dataset.own !== 'box') ?? strip
     for (const n of out) el.insertBefore(n, stop)
-    this.o.acts?.mount(el, view, copy, this.active === view.id ? 0 : -1)
-    this.o.onRow?.({ id: view.id, element: el, actions: el, block: view.block === true, mount: (node) => { el.append(node) } })
+    this.o.acts?.mount(el, view, strip, this.active === view.id ? 0 : -1)
+    this.o.onRow?.({ id: view.id, element: el, actions: strip, block: view.block === true, mount: (node) => { el.append(node) } })
   }
 
   // ---- the one listener of each kind -------------------------------------------------------
@@ -462,11 +482,9 @@ export class Sections implements SectionsPort {
     if (target.closest('.is-pl')) { this.o.acts?.add(); return }
     const head = dataOf(target, '.is-sh')?.sec
     if (head) { this.toggle(`s:${head}`, false); return }
-    if (target.closest('.is-lk')) {
-      const id = dataOf(target, '[data-id]')?.id
-      if (id) this.o.onCopyLink(id)
-      return
-    }
+    const more = dataOf(target, '[data-more]')?.more
+    if (more) { this.long.toggle(more); return }
+    if (this.o.strips.click(target)) return
     this.o.acts?.click(e)
   }
 
@@ -506,7 +524,8 @@ export class Sections implements SectionsPort {
     const r = this.rows.get(id)
     if (!r) return
     r.el.tabIndex = tab
-    r.copy.tabIndex = tab
+    this.o.strips.tab(r.strip, tab)
+    this.long.tab(id, tab)
     this.o.acts?.tabStop(r.el, tab)
   }
 
@@ -514,7 +533,7 @@ export class Sections implements SectionsPort {
 
   refresh(id: string): void {
     const r = this.rows.get(id)
-    if (r?.view) this.o.acts?.mount(r.el, r.view, r.copy, this.active === id ? 0 : -1)
+    if (r?.view) this.o.acts?.mount(r.el, r.view, r.strip, this.active === id ? 0 : -1)
   }
 
   relayout(): void {

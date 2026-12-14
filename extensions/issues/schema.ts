@@ -336,6 +336,7 @@ export const ARGS = {
     milestone: z.string().optional(), done: z.boolean().optional(), move: Move.optional(), add: AddItem.optional(), remove: z.literal(true).optional(),
   }).strict(),
   ask: z.object({ issue: Ref, question: z.string(), detail: z.string().optional(), suggestion: z.string().optional(), options: z.array(z.string()).optional() }).strict(),
+  /** `reopen` with `answer`: the person answers again a question already resolved, in one write (item-rules.ts refuses it to an agent). */
   resolve: z.object({ issue: Ref, item: ItemId, answer: z.string().optional(), reopen: z.literal(true).optional() }).strict(),
   deliver: z.object({ issue: Ref, item: ItemId.optional(), text: z.string().optional(), how: z.string().optional(), milestone: z.string().optional() }).strict(),
   approve: z.object({ issue: Ref, items: Ids, said: z.string().optional() }).strict(),
@@ -349,6 +350,8 @@ export const ARGS = {
   /** Request only: the person opened an issue an agent paused; the pause stops waiting for her. */
   seen: z.object({ issue: Ref }).strict(),
   link: z.object({ issue: Ref, item: ItemId.optional() }).strict(),
+  /** Request only: the person's word about the issue, or an item of it (an attachment by its key), straight to an agent's pane. */
+  discuss: z.object({ issue: Ref, item: z.string().optional(), agent: z.string(), text: z.string().optional() }).strict(),
   /** The markdown block of an item: "" takes it out (the file is kept apart in blocks/.removed/). */
   block: z.object({ issue: Ref, item: ItemId, text: z.string() }).strict(),
   /** The issue's workflow and the shared ones: `op` says which act (WORKFLOW_OPS). */

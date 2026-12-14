@@ -3,7 +3,7 @@
 // issue or an item, quoted with its link, to the channel's door (the quick view when the door says no). Counts and calls, never time.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
+import { refusal, setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
 import { ISSUE_ID, Scene } from './issues-screen-fixture.ts'
 import { channelNameFor, channelRowIds, channelWord, currentOf, discussIn, issueQuote } from '../../extensions/issues/renderer/channel-rules.ts'
 import { ChannelDirectory } from '../../extensions/issues/renderer/channel-directory.ts'
@@ -100,6 +100,19 @@ describe('the strip provider', () => {
     const r = rig({ c1: [sum('a', { channel: 'c1', updated: at(1), withYou: 1 }), sum('b', { channel: 'c1', updated: at(5) })] })
     r.strips.stripOf('c1'); await tick()
     assert.deepEqual(r.strips.stripOf('c1')?.others, [{ id: 'a', title: 'Issue a', hot: true }])
+  })
+
+  test('inside the issue\'s own tab its strip is gone: the others alone, and the "+N" counts them alone', async () => {
+    const r = rig({ c1: [sum('a', { channel: 'c1', updated: at(1) })] })
+    r.strips.stripOf('c1', 'a'); await tick()
+    assert.equal(r.strips.stripOf('c1', 'a'), undefined, 'the only issue of the channel: nothing to show')
+    r.emit('b', sum('b', { channel: 'c1', updated: at(4) }))
+    assert.deepEqual([r.strips.stripOf('c1', 'a')?.title, r.strips.stripOf('c1', 'a')?.others], ['Issue b', undefined])
+    r.emit('c', sum('c', { channel: 'c1', updated: at(3) }))
+    assert.deepEqual(r.strips.stripOf('c1', 'a')?.others, [{ id: 'c', title: 'Issue c' }])
+    assert.deepEqual(r.strips.stripOf('c1')?.others, [{ id: 'c', title: 'Issue c' }, { id: 'a', title: 'Issue a' }], 'anywhere else it is as it was')
+    r.strips.stripOf('c1')!.switchTo!('a')
+    assert.deepEqual([r.strips.stripOf('c1')?.title, r.strips.stripOf('c1', 'a')?.title], ['Issue a', 'Issue b'], 'chosen in the channel, it still does not come back to its own tab')
   })
 
   test('an event of a held channel tells that channel only; an event of a channel nobody asked about costs nothing (no list, no tell)', async () => {
@@ -326,7 +339,7 @@ describe('the issue tab and its channel', () => {
     const first = r.chan.quotes[0]!
     assert.equal(first.how, 'peek')
     assert.equal(first.channel, 'c_1')
-    assert.deepEqual(first.quote, { label: 'issue#1', link: `tether://issue/${ISSUE_ID}`, text: 'Levantar a planta' })
+    assert.deepEqual(first.quote, { label: 'issue#1', link: `tether://issue/${ISSUE_ID}`, text: 'Levantar a planta', card: { title: 'Levantar a planta', part: '', state: 'planejando', to: 'a1' } })
     const item = scene.items.plan[0]!
     await r.pane.discuss(item.id)
     const second = r.chan.quotes[1]!
@@ -345,12 +358,33 @@ describe('the issue tab and its channel', () => {
     assert.match(r.said.at(-1) ?? '', /Não consegui abrir o canal #obra.*Trocar de canal/)
   })
 
-  test('with no channel, Discutir is the way to tie one: the picker opens and nothing is quoted', async () => {
+  test('with no channel, Discutir asks where to talk: to create one, then the open channels with how many issues each has', async () => {
     const r = await setupActs(new Scene('a'))
+    r.chan.list.push({ id: 'c_3', name: 'vazio' })
+    r.daemon.handler = (name) => (name === 'list' ? { issues: [{ channel: 'c_1' }, { channel: 'c_1' }, {}], total: 3 } : { acted: true })
     await r.pane.discuss()
-    assert.equal(r.picks.length, 1)
-    assert.equal(r.picks[0]!.title, 'Ligar a um canal')
+    assert.deepEqual(r.menus.at(-1)!.rows[0], { heading: 'Esta issue ainda não tem canal. Onde vocês conversam?' })
+    assert.deepEqual(r.menuIds(), ['issues.talk-create', '-', 'issues.talk-in:c_1', 'issues.talk-in:c_3'], 'a closed channel is not offered')
+    assert.deepEqual([r.menuRow('issues.talk-in:c_1').hint, r.menuRow('issues.talk-in:c_3').hint], ['2 issues', 'sem issue'])
     assert.deepEqual(r.chan.quotes, [])
+    assert.deepEqual(r.daemon.named('channel'), [], 'nothing is tied by opening it')
+  })
+
+  test('the choice ties the issue and the discussion goes on with the same item; a refused tie quotes nothing', async () => {
+    const scene = new Scene('a')
+    const r = await setupActs(scene)
+    const item = scene.items.plan[0]!
+    await r.pane.discuss(item.id)
+    r.menuRow('issues.talk-in:c_1').run()
+    await tick(); await tick()
+    assert.deepEqual(r.daemon.named('channel').map((c) => c.args), [{ issue: ISSUE_ID, channel: 'c_1' }])
+    assert.deepEqual(r.chan.quotes.map((q) => [q.how, q.channel, q.quote?.link]), [['peek', 'c_1', `tether://issue/${ISSUE_ID}?item=${item.id}`]])
+    r.daemon.handler = () => { throw refusal('closed-channel', 'o canal está encerrado') }
+    await r.pane.discuss()
+    r.menuRow('issues.talk-create').run()
+    await tick(); await tick()
+    assert.equal(r.chan.quotes.length, 1)
+    assert.match(r.el.querySelector('.is-ne-t')?.textContent ?? '', /encerrado/)
   })
 
   test('an item that is no longer in the issue says so and quotes nothing', async () => {
@@ -381,7 +415,7 @@ describe('the issue tab and its channel', () => {
 
   test('the quotes are the ones the rules make (the address is the one "Copiar link" gives)', () => {
     const s = sum('i_x1', { number: 12, title: 'Seletor' })
-    assert.deepEqual(issueQuote(s), { label: 'issue#12', link: 'tether://issue/i_x1', text: 'Seletor' })
+    assert.deepEqual(issueQuote(s), { label: 'issue#12', link: 'tether://issue/i_x1', text: 'Seletor', card: { title: 'Seletor', part: '' } })
     const calls: string[] = []
     assert.equal(discussIn({ openWithQuote: () => { calls.push('o'); return true }, peek: () => { calls.push('p'); return true } } as never, 'c', issueQuote(s)), true)
     assert.deepEqual(calls, ['p'], 'the quick view is the only door: the new tab is not opened first')

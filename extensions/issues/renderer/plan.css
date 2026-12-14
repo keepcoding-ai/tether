@@ -1,18 +1,13 @@
 /* The plan of an issue (plan-view.ts): milestones that open and close, each task a plain line. Only the app's tokens. The narrow
    forms ask the container `pane`, which the tab declares. `--pa-top`: what the tab keeps stuck above the plan, when it does.
    The gap of `.pa`, the padding of `.pa-b` and the border of `.pa-m` are also in plan-rows.ts (TOP_GAP, CARD_END). */
-.pa { --pa-ok: color-mix(in srgb, var(--ok) 78%, var(--fg)); --pa-warn: color-mix(in srgb, var(--warn) 78%, var(--fg)); --pa-x: 8px; --pa-acts: 34px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; font-size: 13px; color: var(--fg); }
+.pa { --pa-ok: color-mix(in srgb, var(--ok) 78%, var(--fg)); --pa-warn: color-mix(in srgb, var(--warn) 78%, var(--fg)); --pa-x: 8px; --pa-acts: calc(var(--is-sw, 58px) + 6px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; font-size: 13px; color: var(--fg); }
 .pa b { font-weight: 600; }
 
-/* Every row: what it says, and on the right the one sign (copy link), quiet until the row is looked at. */
+/* Every row: what it says, and on the right its signs (item-strip.ts, issues.css). */
 .pa-r { position: relative; min-width: 0; border-radius: 5px; padding-right: var(--pa-acts); scroll-margin: calc(var(--pa-top, 0px) + 40px) 0 4px; }
-.pa-ia { position: absolute; top: 1px; right: 2px; display: flex; align-items: center; height: 22px; }
-.pa-ia button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: color-mix(in srgb, var(--fg-dim) 78%, var(--frame-bg)); cursor: pointer; }
-.pa-ia button:hover { background: var(--bg-hover); }
-.pa-r:hover > .pa-ia button, .pa-r:focus-within > .pa-ia button { color: var(--accent); }
 .pa :is(.pa-r, .pa-f):focus { outline: none; }
 .pa :is(.pa-r, .pa-f):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-.pa-ia button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .pa .ph.pa-g { width: 15px; height: 15px; flex: none; color: var(--fg-dim); }
 .pa .ph.pa-car { width: 10px; height: 10px; flex: none; color: var(--fg-dim); }
 .pa-st { flex: none; margin-left: auto; padding-left: 8px; font-size: 11.5px; line-height: 18px; font-weight: 400; white-space: nowrap; color: var(--fg-dim); }
@@ -26,7 +21,8 @@
 /* The milestone: a band with its own ground, stuck to the edge while its tasks go by. */
 .pa-m { position: relative; min-width: 0; border: 1px solid var(--border); border-radius: 7px; }
 .pa-m > .pa-r { padding-top: 7px; padding-bottom: 7px; border-radius: 6px; background: var(--bg-2); }
-.pa-m > .pa-r > .pa-ia { top: 6px; }
+.pa-r > .is-ia { top: 1px; }
+.pa-m > .pa-r > .is-ia { top: 6px; }
 .pa-m > .pa-r:hover { background: var(--bg-3); }
 .pa-m.open > .pa-r { position: sticky; top: var(--pa-top, 0px); z-index: 2; border-radius: 6px 6px 0 0; border-bottom: 1px solid var(--border); }
 .pa-hd { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; align-items: start; padding-left: var(--pa-x); cursor: pointer; }

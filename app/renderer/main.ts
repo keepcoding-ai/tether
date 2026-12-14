@@ -160,7 +160,7 @@ import { type LinkTarget, registeredKindOf } from '../shared/links.ts'
 import { ConfigurationRegistry, readExtensionsSettings, withSetting, writeExtensionsSettings, type ExtensionsSettings, type SettingValue } from '../shared/vscode-configuration-registry.ts'
 import { MenuId, type MenuItem as RegistryMenuItem } from '../shared/vscode-menu-registry.ts'
 import { appMenuRows, coreMenuRegistry, menuItemOf, type AppMenuItem } from './app-menu.ts'
-import { attachSubmenus } from './menu-submenus.ts'
+import { attachSubmenus, followPointer } from './menu-submenus.ts'
 import { bindMenuControl, stepControl, type MenuControl, type MenuControlView } from './menu-control.ts'
 import { compareFolders, deriveFolders, EMPTY_WORKSPACE, folderOf, isEmptyChange, moveFolder, openFolder as openWorkspaceFolder, pathKey, pinnedInOrder, readWorkspace, togglePin, unpinFolder, workspaceCommands, type PaneSource, type ProjectFolder, type WorkspaceState } from './workspace.ts'
 import type { ToastTarget } from '../shared/toast-target.ts'
@@ -4920,6 +4920,7 @@ function showContextMenu(x: number, y: number, items: MenuEntry[], explicitOpene
     for (const item of rows) menu.append(rowOf(item, false))
   }
   draw()
+  followPointer(menu)
   const modal = opener?.closest('dialog:modal')
   ;(modal ?? document.body).append(menu)
   if (modal) { menu.popover = 'manual'; menu.showPopover() }

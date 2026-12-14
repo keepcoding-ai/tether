@@ -1,13 +1,13 @@
 // The gestures of the issue's tab (acts.ts): which request each one makes and with which data; that a draft survives an event, a hide
 // and show and another item changing; that a second click while a request runs does nothing; that a refusal shows beside the line with
-// the draft kept; that an item resolved by someone else says so by the line and keeps the text; where the focus goes after an act;
-// and that the light form's items stay within 12 nodes with the acts in them. Counts and calls, never time.
+// the draft kept; that an item resolved by someone else says so by the line and keeps the text, with the way to answer over it in one request; where the focus goes after an act;
+// and that the light form's items stay within 13 nodes with the acts and the three signs in them. Counts and calls, never time.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { doc, FNode, refusal, setupActs, tick, type ActsRig } from './issues-acts-rig.ts'
 import { NO_DAEMON } from '../../app/shared/api.ts'
 import { addDeliverables, askQuestion, deliver, resolveQuestion } from '../../extensions/issues/item-rules.ts'
-import { ISSUE_ID, Scene } from './issues-screen-fixture.ts'
+import { ANA, ISSUE_ID, PERSON, Scene } from './issues-screen-fixture.ts'
 
 const qid = (s: Scene, n = 0): string => s.items.questions[n]!.id
 const yid = (s: Scene, n = 0): string => s.items.yours[n]!.id
@@ -79,15 +79,41 @@ describe('a question: answer in place', () => {
     assert.equal(doc.activeElement, r.row(q1), 'the focus stays on the row')
   })
 
-  test('the suggestion is a chip when it is not among the options', async () => {
-    const scene = new Scene('a')
-    scene.act((d, st) => askQuestion(d, { question: 'Qual cor?', suggestion: 'azul' }, st))
+  test('the suggestion is never a button: it is the line above the options, in the order title, why, detail, suggestion, options, field, acts', async () => {
+    for (const light of [false, true]) {
+      const scene = light ? new Scene('a') : busyScene()
+      scene.act((d, st) => askQuestion(d, { question: 'Qual cor?', why: 'a tinta acaba', detail: 'só a sala', suggestion: 'azul', options: ['verde', 'cinza'] }, st))
+      const id = scene.items.questions.at(-1)!.id
+      const r = await setupActs(scene)
+      assert.equal(r.pane.snapshot().light, light)
+      act(r.row(id), 'resolve').fire('click')
+      const f = r.field(id)!
+      assert.deepEqual(f.querySelectorAll('.is-chip').map((c) => c.textContent), ['verde', 'cinza'])
+      assert.deepEqual(f.children.map((c) => c.className), ['is-fx', 'is-ch', 'is-in is-grow', 'is-fb'])
+      assert.deepEqual(f.querySelectorAll('.is-fxp').map((c) => c.textContent), ['a tinta acaba', 'só a sala', 'azul'])
+      // The full form has the three in the row, over the field, and its CSS hides the field's own.
+      if (!light) assert.deepEqual(r.row(id).children.slice(0, 5).map((c) => c.textContent === f.textContent ? 'field' : c.textContent), ['Qual cor?', 'a tinta acaba', 'só a sala', 'azul', 'field'])
+      assert.deepEqual(f.querySelectorAll('.is-ac').filter((b) => !b.hidden).map((b) => b.textContent), ['Marcar como resolvida', 'Cancelar'])
+    }
+  })
+
+  test('the field is a text area of one line that grows by the CSS; Shift+Enter breaks the line, a composition keeps its keys, Enter sends every line', async () => {
+    const scene = busyScene()
     const r = await setupActs(scene)
-    act(r.row(qid(scene)), 'resolve').fire('click')
-    const chip = r.field(qid(scene))!.querySelector('.is-chip')!
-    assert.equal(chip.textContent, 'Sugestão: azul')
-    chip.fire('click')
-    assert.equal(r.input(qid(scene)).value, 'azul')
+    const id = qid(scene)
+    act(r.row(id), 'resolve').fire('click')
+    const input = r.input(id)
+    assert.deepEqual([input.tag, input.rows, input.classList.contains('is-grow')], ['textarea', 1, true])
+    const key = (more: object): boolean => input.fire('keydown', { key: 'Enter', ...more }).defaultPrevented
+    assert.equal(key({ shiftKey: true }), false, 'the break is the text area\'s own')
+    assert.equal(key({ isComposing: true }), false, 'Enter ends the composition')
+    input.fire('keydown', { key: 'Escape', isComposing: true })
+    assert.ok(r.field(id), 'Esc leaves the composition, not the field')
+    assert.equal(r.daemon.calls.length, 0)
+    r.push(id, 'uma linha\noutra')
+    assert.equal(key({}), true)
+    await tick()
+    assert.deepEqual(r.daemon.calls.map((c) => c.args.answer), ['uma linha\noutra'])
   })
 
   test('a chip is selected only while the field text (trimmed) is its value; typing updates it', async () => {
@@ -204,7 +230,7 @@ describe('yours: mark, add, edit, remove', () => {
     const r = await setupActs(scene)
     const y1 = yid(scene), y2 = yid(scene, 1)
     r.row(y1).fire('contextmenu', { clientX: 1, clientY: 2 })
-    assert.deepEqual(r.menuIds(), ['issues.mark', 'issues.edit', 'issues.remove', '-', 'issues.copy-link'])
+    assert.deepEqual(r.menuIds(), ['issues.mark', 'issues.edit', 'issues.remove', '-', 'issues.discuss', 'issues.discuss-other', '-', 'issues.copy-link'])
     r.menuRow('issues.edit').run()
     assert.equal(r.input(y1).value, 'um', 'the field starts with the text')
     assert.equal(r.pane.hasDraft(), false, 'an edit untouched is not a draft')
@@ -225,7 +251,7 @@ describe('the issue: rename, owner, to, tags, close, reopen, activity', () => {
     const scene = busyScene()
     const r = await setupActs(scene)
     more(r)
-    assert.deepEqual(r.menuIds(), ['issues.rename', 'issues.owner', 'issues.to', 'issues.tags', 'issues.channel-link', 'issues.channel-create', 'issues.desk-move', 'issues.suspend', 'issues.hibernate', '-', 'issues.wf-write', 'issues.wf-apply', 'issues.mine', '-', 'issues.copy-link', 'issues.activity', '-', 'issues.close'])
+    assert.deepEqual(r.menuIds(), ['issues.discuss', 'issues.discuss-other', '-', 'issues.rename', 'issues.owner', 'issues.to', 'issues.tags', 'issues.channel-link', 'issues.channel-create', 'issues.desk-move', 'issues.suspend', 'issues.hibernate', '-', 'issues.wf-write', 'issues.wf-apply', 'issues.mine', '-', 'issues.copy-link', 'issues.activity', '-', 'issues.close'])
 
     r.picked.push({ value: 'Planta nova' })
     r.menuRow('issues.rename').run()
@@ -315,11 +341,11 @@ describe('the right click: only the acts that are valid now', () => {
     scene.act((d, st) => deliver(d, { item: 'd8', how: 'veja' }, st))
     const r = await setupActs(scene)
     const ids = (id: string): string[] => { r.row(id).fire('contextmenu', { clientX: 1, clientY: 1 }); return r.menuIds() }
-    assert.deepEqual(ids(qid(scene, 0)), ['issues.resolve', '-', 'issues.copy-link'])
+    assert.deepEqual(ids(qid(scene, 0)), ['issues.resolve', '-', 'issues.discuss', 'issues.discuss-other', '-', 'issues.copy-link'])
     r.menuRow('issues.copy-link').run()
     assert.deepEqual(r.copied, [{ issue: ISSUE_ID, item: qid(scene, 0) }])
-    assert.deepEqual(ids('d8'), ['issues.approve', 'issues.return', '-', 'issues.copy-link'])
-    assert.deepEqual(ids(yid(scene)), ['issues.mark', 'issues.edit', 'issues.remove', '-', 'issues.copy-link'])
+    assert.deepEqual(ids('d8'), ['issues.approve', 'issues.return', '-', 'issues.discuss', 'issues.discuss-other', '-', 'issues.copy-link'])
+    assert.deepEqual(ids(yid(scene)), ['issues.mark', 'issues.edit', 'issues.remove', '-', 'issues.discuss', 'issues.discuss-other', '-', 'issues.copy-link'])
   })
 })
 
@@ -467,23 +493,178 @@ describe('refused or offline: beside the line, the draft stays', () => {
 })
 
 describe('someone else resolved it while the person wrote', () => {
-  test('by an event: the line says who, the text stays, the row stays in the folded group; discard takes it away', async () => {
+  /** The person wrote `text` on q1 and ana answered it; the daemon then does what the rule does with what the tab asks. */
+  const overtaken = async (text = 'a nova', answer = 'a de 2024') => {
     const scene = busyScene()
+    // One more of hers: with a question less the issue still has its heads.
+    scene.item({ add: { section: 'yours', text: 'quatro' } })
+    scene.issue.channel = 'c_1'
     const r = await setupActs(scene)
     const q1 = qid(scene, 0)
     act(r.row(q1), 'resolve').fire('click')
-    r.push(q1, 'a nova')
+    r.push(q1, text)
     const input = r.input(q1)
-    r.daemon.emit(scene.act((d, st) => resolveQuestion(d, { item: q1, answer: 'a de 2024' }, st)))
-    assert.match(noteOf(r.row(q1)), /ana já resolveu esta pergunta: “a de 2024”.*copie-o/)
+    const other = (args: { answer?: string; reopen?: boolean }, by = ANA): void => { r.daemon.emit(scene.act((d, st) => resolveQuestion(d, { item: q1, ...args }, st), by)) }
+    other({ answer })
+    return { scene, r, q1, input, other }
+  }
+  const shown = (r: ActsRig, id: string): string[] => r.field(id)!.querySelectorAll('.is-ac').filter((b) => !b.hidden).map((b) => b.textContent)
+  const lineOf = (row: FNode): string => row.querySelector('.is-tl')?.textContent ?? ''
+  const times = (s: string, of: string): number => s.split(of).length - 1
+
+  test('by an event: the question stays where it was, says who and the answer once, and the field has her text and the three ways out', async () => {
+    const { r, q1, input } = await overtaken()
+    const row = r.row(q1)
+    assert.equal(r.rows()[0], row, 'still the first of the open ones')
+    assert.equal(row.dataset.st, 'taken')
+    assert.equal(r.el.querySelector('.is-cnt')!.textContent, '1', 'what waits for her is the daemon\'s count')
+    assert.equal(r.el.querySelectorAll('.is-fl').length, 0, 'it is not among the answered')
+    assert.equal(lineOf(row), 'respondida por ana enquanto você escrevia')
+    assert.equal(row.querySelector('.is-an')!.textContent, 'a de 2024')
+    assert.equal(noteOf(row), '', 'no box')
+    assert.equal(times(row.children.filter((c) => c !== r.field(q1)).map((c) => c.textContent).join('|'), 'a de 2024'), 1)
     assert.equal(r.input(q1), input)
     assert.equal(input.value, 'a nova')
-    assert.equal(fa(r, q1, 'submit').hidden, true, 'nothing to send: it is already resolved')
-    assert.equal(fa(r, q1, 'cancel').textContent, 'Descartar')
+    assert.equal(doc.activeElement, input, 'the focus did not move')
+    assert.ok(r.field(q1)!.querySelector('.is-ch')!.hidden, 'the options go')
+    assert.deepEqual(shown(r, q1), ['Responder assim mesmo', 'Conversar', 'Descartar'])
     assert.equal(r.pane.hasDraft(), true)
+  })
+
+  test('"Responder assim mesmo" is one request with reopen and her answer, locked while it runs; then the row is answered', async () => {
+    for (const how of ['click', 'Enter']) {
+      const { scene, r, q1 } = await overtaken()
+      r.daemon.handler = (_n, a) => { r.daemon.emit(scene.act((d, st) => resolveQuestion(d, a as never, st), PERSON)); return { acted: true } }
+      if (how === 'click') { fa(r, q1, 'submit').fire('click'); fa(r, q1, 'submit').fire('click') } else r.press(r.input(q1), 'Enter')
+      await tick()
+      assert.deepEqual(r.daemon.calls, [{ name: 'resolve', args: { issue: ISSUE_ID, item: q1, answer: 'a nova', reopen: true } }])
+      assert.equal(r.field(q1), undefined)
+      assert.equal(r.pane.hasDraft(), false)
+      assert.match(r.el.querySelector('.is-fl')!.textContent, /1 respondida.*Qual planta\? a nova/)
+    }
+  })
+
+  test('with the field emptied there is nothing to send, by the button or by Enter; she writes again and it is back', async () => {
+    const { r, q1, input, other } = await overtaken()
+    input.value = ' '
+    input.fire('input')
+    assert.equal(fa(r, q1, 'submit').disabled, true)
+    r.press(input, 'Enter')
+    await tick()
+    assert.equal(r.daemon.calls.length, 0)
+    other({ answer: 'outra', reopen: true }, PERSON)
+    assert.equal(r.input(q1), input, 'the field she is in does not leave under her')
+    assert.equal(fa(r, q1, 'submit').disabled, true)
+    input.value = 'a minha'
+    input.fire('input')
+    assert.equal(fa(r, q1, 'submit').disabled, false)
+  })
+
+  test('Esc only takes the focus out of the field: her text stays, also through the next event; open again, Esc cancels as ever', async () => {
+    const { r, q1, input, other } = await overtaken()
+    assert.equal(input.fire('keydown', { key: 'Escape' }).defaultPrevented, true)
+    assert.equal(doc.activeElement, r.row(q1), 'the focus is on the row')
+    other({ answer: 'outra', reopen: true }, PERSON)
+    assert.equal(r.input(q1), input)
+    assert.equal(input.value, 'a nova')
+    assert.equal(r.pane.hasDraft(), true)
+    assert.equal(r.daemon.calls.length, 0)
+    other({ reopen: true })
+    r.press(input, 'Escape')
+    assert.equal(r.field(q1), undefined)
+  })
+
+  test('a refused answer over: the cause by the line, the text in the field, and a new try works', async () => {
+    const { r, q1 } = await overtaken()
+    r.daemon.handler = () => { throw new Error(NO_DAEMON) }
+    fa(r, q1, 'submit').fire('click')
+    await tick()
+    assert.match(noteOf(r.row(q1)), /sem conexão com o tetherd.*O seu texto continua aqui/)
+    assert.equal(r.input(q1).value, 'a nova')
+    assert.deepEqual(shown(r, q1), ['Responder assim mesmo', 'Conversar', 'Descartar'])
+    r.daemon.handler = () => ({ acted: true })
+    fa(r, q1, 'submit').fire('click')
+    await tick()
+    assert.equal(r.daemon.calls.length, 2)
+    assert.equal(r.field(q1), undefined)
+  })
+
+  test('"Conversar" is the sign\'s own act, and her text stays', async () => {
+    const { r, q1 } = await overtaken()
+    r.by(r.row(q1), '.is-tk').fire('click')
+    await tick()
+    fa(r, q1, 'talk').fire('click')
+    await tick()
+    assert.equal(r.chan.quotes.length, 2)
+    assert.deepEqual(r.chan.quotes[1], r.chan.quotes[0])
+    assert.equal(r.input(q1).value, 'a nova')
+  })
+
+  test('her text lives through any run of events: another answer, open again, answered in another tab, other items, hidden and back', async () => {
+    const { scene, r, q1, input, other } = await overtaken()
+    const still = (where: string): void => { assert.equal(r.input(q1), input, where); assert.equal(input.value, 'a nova', where); assert.equal(r.rows()[0], r.row(q1), where) }
+    other({ reopen: true })
+    still('open again')
+    assert.equal(r.row(q1).dataset.st, 'open')
+    assert.deepEqual(shown(r, q1), ['Marcar como resolvida', 'Cancelar'])
+    assert.equal(r.field(q1)!.querySelector('.is-ch')!.hidden, false, 'the options are back')
+    other({ answer: 'nenhuma das duas' })
+    still('another answer')
+    assert.equal(r.row(q1).querySelector('.is-an')!.textContent, 'nenhuma das duas')
+    other({ answer: 'a velha', reopen: true }, PERSON)
+    still('answered in another tab')
+    assert.equal(lineOf(r.row(q1)), 'respondida por você noutra guia')
+    assert.equal(r.row(q1).querySelector('.is-an')!.textContent, 'a velha')
+    r.daemon.emit(scene.ask('Mais uma?'))
+    r.daemon.emit(scene.item({ ids: [yid(scene)], done: true }))
+    r.show(false)
+    other({ reopen: true }); other({})
+    r.show(true)
+    still('hidden and back')
+    assert.equal(lineOf(r.row(q1)), 'resolvida por ana enquanto você escrevia', 'resolved with no answer')
+    assert.equal(r.row(q1).querySelector('.is-an'), null)
+  })
+
+  test('her answer lost the race: the refusal and the event, in any order, end in the same row, with no box', async () => {
+    for (const first of ['event', 'refusal']) {
+      const scene = busyScene()
+      const r = await setupActs(scene)
+      const q1 = qid(scene, 0)
+      const event = scene.act((d, st) => resolveQuestion(d, { item: q1, answer: 'a de 2024' }, st))
+      r.daemon.handler = () => { if (first === 'event') r.daemon.emit(event); throw refusal('bad-state', 'já foi resolvida por ana') }
+      act(r.row(q1), 'resolve').fire('click')
+      r.push(q1, 'a nova')
+      r.press(r.input(q1), 'Enter')
+      await tick()
+      if (first === 'refusal') r.daemon.emit(event)
+      assert.equal(lineOf(r.row(q1)), 'respondida por ana enquanto você escrevia', first)
+      assert.equal(noteOf(r.row(q1)), '', first)
+      assert.equal(r.input(q1).value, 'a nova', first)
+      assert.equal(fa(r, q1, 'submit').disabled, false, first)
+    }
+  })
+
+  test('discard takes the text away and the row goes to the answered', async () => {
+    const { r, q1 } = await overtaken()
     fa(r, q1, 'cancel').fire('click')
     assert.equal(r.rows().some((e) => e.dataset.id === q1), false, 'the answered row folds back into its group')
     assert.equal(r.pane.hasDraft(), false)
+    assert.equal(r.daemon.calls.length, 0)
+  })
+
+  test('with nothing typed, or the very answer it got, there is nothing to keep: the row is resolved at once', async () => {
+    for (const typed of ['', 'a de 2024']) {
+      const scene = busyScene()
+      const r = await setupActs(scene)
+      const q1 = qid(scene, 0)
+      act(r.row(q1), 'resolve').fire('click')
+      r.push(q1, typed)
+      r.daemon.emit(scene.act((d, st) => resolveQuestion(d, { item: q1, answer: 'a de 2024' }, st)))
+      assert.equal(r.field(q1), undefined)
+      assert.equal(r.rows().some((e) => e.dataset.id === q1), false, 'it is in the group of the answered')
+      assert.match(r.el.textContent ?? '', /respondida.*a de 2024/)
+      assert.equal(r.pane.hasDraft(), false)
+    }
   })
 
   test('by the daemon\'s refusal when sending: the same words, the text kept', async () => {
@@ -558,7 +739,7 @@ describe('the focus after an act', () => {
 })
 
 describe('light form', () => {
-  test('with the acts in the line, no item of the light form passes 12 nodes', async () => {
+  test('with the acts in the line, no item of the light form passes 13 nodes', async () => {
     const scene = new Scene('a\nb')
     scene.act((d, s) => askQuestion(d, { question: 'Qual planta?', detail: 'a de 2024 ou a nova' }, s))
     scene.act((d, s) => addDeliverables(d, [{ text: 'Planta lida', how: 'abra o arquivo' }], s))
@@ -568,11 +749,92 @@ describe('light form', () => {
     assert.equal(r.pane.snapshot().light, true)
     const costs = r.rows().map(nodes)
     console.log(`  nodes per item with the acts (light form): ${costs.join(', ')}`)
-    for (const c of costs) assert.ok(c <= 12, `${c} nodes`)
+    for (const c of costs) assert.ok(c <= 13, `${c} nodes`)
     assert.deepEqual(acts(r.row('q3')), ['resolve'])
     assert.deepEqual(acts(r.row('d4')), ['approve', 'return'])
     assert.deepEqual(acts(r.row('y5')), ['mark'])
     assert.deepEqual(r.el.querySelector('.is-secs')!.listening, { click: 1, contextmenu: 1, keydown: 1, input: 1, focusin: 1, animationend: 1 }, 'still one listener per kind')
+  })
+})
+
+describe('an answered question with a long answer', () => {
+  const LONG = 'Retirada por mim: '.repeat(12).trim()
+  /** Sizes of the blocks, as the page would give them; the observer is told by hand. */
+  const withObserver = async (run: (o: { tell: (shown: number, whole: number) => void; watched: Set<unknown>; reads: () => number }) => Promise<void>): Promise<void> => {
+    let cb: (e: { target: unknown }[]) => void = () => {}
+    let reads = 0
+    const watched = new Set<unknown>()
+    class Observer { constructor(f: typeof cb) { cb = f } observe(e: unknown): void { watched.add(e) } unobserve(e: unknown): void { watched.delete(e) } disconnect(): void { watched.clear() } }
+    Object.assign(globalThis, { ResizeObserver: Observer })
+    try {
+      await run({ watched, reads: () => reads, tell: (shown, whole) => {
+        for (const e of watched) Object.defineProperties(e as object, { clientHeight: { configurable: true, get: () => { reads++; return shown } }, scrollHeight: { configurable: true, get: () => whole } })
+        cb([...watched].map((target) => ({ target })))
+      } })
+    } finally { delete (globalThis as { ResizeObserver?: unknown }).ResizeObserver }
+  }
+  const answered = async (answer: string): Promise<{ r: ActsRig; scene: Scene; q1: string }> => {
+    const scene = busyScene()
+    const q1 = qid(scene)
+    scene.resolve(q1, answer)
+    const r = await setupActs(scene)
+    r.el.querySelector('.is-fl')!.fire('click')
+    return { r, scene, q1 }
+  }
+
+  test('a short one follows the question in its line, as before', async () => {
+    const { r, q1 } = await answered('a nova')
+    assert.equal(r.row(q1).querySelector('.is-an')!.className, 'is-an')
+    assert.equal(r.row(q1).querySelector('.is-vt'), null)
+  })
+
+  test('a long one folds; "ver tudo" opens it and "ver menos" folds it; the text itself folds nothing and stays through events', async () => {
+    const { r, scene, q1 } = await answered(LONG)
+    const text = r.by(r.row(q1), '.is-an'), more = r.by(r.row(q1), '.is-vt')
+    assert.equal(text.className, 'is-an is-cl')
+    assert.equal(text.textContent, LONG, 'the whole text is in the page: it can be found and copied')
+    text.fire('click')
+    assert.equal(text.classList.contains('all'), false, 'a click on the text (a selection, a link) is not the button')
+    more.fire('click')
+    assert.deepEqual([text.classList.contains('all'), more.textContent, more.getAttribute('aria-expanded')], [true, 'ver menos', 'true'])
+    scene.item({ ids: [q1], text: 'Qual planta vale?' })
+    r.daemon.emit(scene.item({ ids: [q1], text: 'Qual planta vale agora?' }))
+    assert.equal(r.by(r.row(q1), '.is-an').classList.contains('all'), true, 'the row redone is as she left it')
+    r.by(r.row(q1), '.is-vt').fire('click')
+    assert.equal(r.by(r.row(q1), '.is-an').classList.contains('all'), false)
+  })
+
+  test('three lines hold it: no button; the width changes and they do not: the button comes. Typing reads no size, and a row that leaves is let go', async () => {
+    await withObserver(async ({ tell, watched, reads }) => {
+      const { r, q1 } = await answered(LONG)
+      const more = r.by(r.row(q1), '.is-vt')
+      assert.equal(more.hidden, true, 'not said before it is known')
+      tell(54, 54)
+      assert.equal(more.hidden, true)
+      tell(54, 90)
+      assert.equal(more.hidden, false)
+      tell(0, 0)
+      assert.equal(more.hidden, false, 'out of sight says nothing')
+      const before = reads()
+      act(r.row('q3'), 'resolve').fire('click')
+      r.push('q3', 'x')
+      r.input('q3').fire('input')
+      assert.equal(reads(), before)
+      r.el.querySelector('.is-fl')!.fire('click')
+      assert.equal([...watched].filter((e) => (e as FNode).classList.contains('is-cl')).length, 0)
+    })
+  })
+
+  test('the same fold serves the answer that overtook her text', async () => {
+    const scene = busyScene()
+    const r = await setupActs(scene)
+    const q1 = qid(scene)
+    act(r.row(q1), 'resolve').fire('click')
+    r.push(q1, 'a nova')
+    r.daemon.emit(scene.act((d, st) => resolveQuestion(d, { item: q1, answer: LONG }, st)))
+    r.by(r.row(q1), '.is-vt').fire('click')
+    assert.equal(r.by(r.row(q1), '.is-an').classList.contains('all'), true)
+    assert.equal(r.input(q1).value, 'a nova')
   })
 })
 

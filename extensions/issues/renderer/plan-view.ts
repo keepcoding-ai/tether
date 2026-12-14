@@ -12,6 +12,7 @@
 import { icon } from '../../../app/renderer/icons.ts'
 import type { PlanView } from '../plan-walk.ts'
 import { sameData } from './doc-rules.ts'
+import type { ItemStrips } from './item-strip.ts'
 import { STATE_ICON } from './marks.ts'
 import {
   extentKey, isFold, OVERSCAN, piecesOf, planRows, reveal, rowAfter, rowDescription, rowName, spanAt, toggleFold, topsOf, WINDOW_OVER,
@@ -25,8 +26,8 @@ export interface PlanViewOptions {
   scroller: HTMLElement
   /** The app's `ui.links.linkify`: a text as nodes, its links already with every gesture (following one included). */
   linkify(text: string): Node
-  /** The row's sign: copy the link of the item. */
-  onCopyLink(id: string): void
+  /** The signs at the end of every row: discuss it, copy its link, and what the person pinned. */
+  strips: ItemStrips
   /** Right click (or the menu key) on an item, at page coordinates. The menu is built by whoever answers. */
   onMenu(id: string, at: { x: number; y: number }): void
   /** The folds of a restored tab, and each time the person (or a link) changes them. */
@@ -51,7 +52,7 @@ const classed = (svg: SVGSVGElement, name: string): SVGSVGElement => { svg.class
 const caret = (open: boolean): SVGSVGElement => classed(icon(open ? 'caret-down' : 'caret-right'), 'pa-car')
 
 /** One row drawn. `card` (and its `body`) only for a milestone. */
-interface Drawn { row: PlanRow; element: HTMLElement; main: HTMLElement; copy?: HTMLButtonElement; actions?: HTMLElement; card?: HTMLElement; body?: HTMLElement; why?: HTMLElement }
+interface Drawn { row: PlanRow; element: HTMLElement; main: HTMLElement; actions?: HTMLElement; card?: HTMLElement; body?: HTMLElement; why?: HTMLElement }
 
 export class PlanAccordion {
   private readonly o: PlanViewOptions
@@ -329,21 +330,14 @@ export class PlanAccordion {
       element.dataset.key = row.key
       d = { row, element, main }
       if (row.kind !== 'run') {
-        const copy = el('button', '', icon('link')) as HTMLButtonElement
-        copy.type = 'button'
-        copy.tabIndex = -1
-        copy.title = 'Copiar link'
-        copy.setAttribute('aria-label', 'Copiar link')
-        copy.dataset.copy = ''
-        d.actions = el('span', 'pa-ia', copy)
+        d.actions = this.o.strips.make(row.key)
         element.append(d.actions)
-        d.copy = copy
       }
       if (row.kind === 'milestone') d.card = el('div', '', element)
       this.drawn.set(row.key, d)
       this.paint(d, row)
       touched = true
-    } else if (!sameData(d.row, row)) { this.paint(d, row, d.row); touched = true }
+    } else if (!sameData(d.row, row)) { this.paint(d, row, d.row); if (d.actions) this.o.strips.update(d.actions, row.key); touched = true }
     d.row = row
     if (touched && d.actions && this.o.onRow) {
       const { element, card } = d
@@ -433,7 +427,7 @@ export class PlanAccordion {
     for (const [k, d] of this.drawn) {
       const index = k === key ? 0 : -1
       if (d.element.tabIndex !== index) d.element.tabIndex = index
-      if (d.copy && d.copy.tabIndex !== index) d.copy.tabIndex = index
+      if (d.actions) this.o.strips.tab(d.actions, index)
     }
   }
 
@@ -462,7 +456,7 @@ export class PlanAccordion {
     const target = ev.target as HTMLElement
     const key = this.keyOf(target)
     if (key === undefined) return
-    if (target.closest('[data-copy]')) { this.o.onCopyLink(key); return }
+    if (this.o.strips.click(target)) return
     if (target.closest('a') || !target.closest('[data-fold]')) return
     const row = this.drawn.get(key)?.row
     if (row) this.toggle(row)

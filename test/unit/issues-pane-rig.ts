@@ -79,7 +79,10 @@ export class FNode {
   querySelector(selector: string): FNode | null { return this.querySelectorAll(selector)[0] ?? null }
   setAttribute(k: string, v: string): void { this.attrs.set(k, v) }
   getAttribute(k: string): string | null { return this.attrs.get(k) ?? null }
+  hasAttribute(k: string): boolean { return this.attrs.has(k) }
   removeAttribute(k: string): void { this.attrs.delete(k) }
+  after(...nodes: FNode[]): void { for (const n of [...nodes].reverse()) this.parent!.insertBefore(n, this.nextSibling) }
+  get nextElementSibling(): FNode | null { const all = this.parent?.children ?? []; return all[all.indexOf(this) + 1] ?? null }
   cloneNode(): FNode { const c = new FNode(this.tag, this.isText); c.className = this.className; c.data = this.data; for (const n of this.nodes) c.append(n.cloneNode()); return c }
   addEventListener(type: string, fn: Fn): void { let s = this.listeners.get(type); if (!s) this.listeners.set(type, (s = new Set())); s.add(fn) }
   removeEventListener(type: string, fn: Fn): void { this.listeners.get(type)?.delete(fn) }

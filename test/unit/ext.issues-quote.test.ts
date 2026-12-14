@@ -6,8 +6,8 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { doc as fakeDoc, FNode } from './issues-pane-rig.ts'
 import { findIssueTokens, quoteRef, quoteView } from '../../extensions/issues/renderer/quote-rules.ts'
-import { MOST_QUOTED, SpeechQuotes, type QuoteClient, type QuoteEnv } from '../../extensions/issues/renderer/speech-quote.ts'
-import type { IssueDocument, PlanItem, Summary } from '../../extensions/issues/schema.ts'
+import { MOST_QUOTED, SpeechQuotes, type QuoteClient, type SpeechEnv } from '../../extensions/issues/renderer/speech-quote.ts'
+import type { IssueDocument, PlanItem, Question, Summary } from '../../extensions/issues/schema.ts'
 
 const at = '2026-12-12T10:00:00.000Z'
 const common = { why: undefined, at, by: 'a1', byName: 'ana', updated: at }
@@ -38,14 +38,22 @@ class Rig {
       if (!d) throw Object.assign(new Error(`issue ${ref} não existe`), { code: 'no-issue' })
       return d
     },
+    resolve: async (issue, item, answer) => { this.resolved.push([issue, item, answer]); if (this.failWith) throw Object.assign(new Error('falhou'), this.failWith); return { acted: true } },
     onSeen: (l) => { this.seenListeners.add(l); return { dispose: () => { this.seenListeners.delete(l) } } },
   }
-  env: QuoteEnv = {
+  resolved: Array<[string, string, string | undefined]> = []
+  draft: string | undefined
+  said: string[] = []
+  /** The slots that share their line with words. */
+  inLine = new Set<FNode>()
+  env: SpeechEnv = {
+    alone: (el) => !this.inLine.has(el as unknown as FNode),
+    check: () => fakeDoc.createElement('i') as unknown as Node,
     make: (tag) => fakeDoc.createElement(tag) as unknown as HTMLElement,
     watch: (el, cb) => { this.view.set(el as unknown as FNode, cb); this.watching++; return { dispose: () => { this.view.delete(el as unknown as FNode); this.watching-- } } },
     live: (el) => !this.gone.has(el as unknown as FNode),
   }
-  quotes = new SpeechQuotes(this.client, this.env, { open: (i, item) => { this.opened.push([i, item]) } })
+  quotes = new SpeechQuotes(this.client, this.env, { open: (i, item) => { this.opened.push([i, item]) }, draft: () => this.draft, say: (t) => { this.said.push(t) } })
   slot(token: string): FNode {
     const s = fakeDoc.createElement('span')
     assert.equal(this.quotes.draw(token, s as unknown as HTMLElement), true, `${token} é de issue`)
@@ -163,6 +171,57 @@ describe('the live quote', () => {
     const r = new Rig()
     for (let n = 1; n <= MOST_QUOTED + 5; n++) { r.docs.set(n, docOf({ summary: summary({ id: `i_x${n}`, number: n }) })); const s = r.slot(`issue#${n}`); r.see(s); await tick() }
     assert.ok(r.quotes.cached <= MOST_QUOTED, `${r.quotes.cached} kept`)
+  })
+})
+
+describe('a question cited in a speech', () => {
+  const q = (o: Partial<Question> = {}): Question => ({ id: 'q1', text: 'Qual canal?', state: 'open', ...common, ...o }) as Question
+  const LINK = 'tether://issue/i_abc1234?item=q1'
+  const shown = async (r: Rig, d: IssueDocument, token = LINK, inLine = false): Promise<FNode> => {
+    r.docs.set('i_abc1234', d); r.docs.set(12, d)
+    const s = r.slot(token)
+    if (inLine) r.inLine.add(s)
+    r.see(s); await tick()
+    return s
+  }
+  const act = (s: FNode): FNode | null => s.querySelector('.is-quote-do')
+
+  test('while it is open it resolves right there; the event shows with what, whoever resolved it', async () => {
+    const r = new Rig()
+    const s = await shown(r, docOf({ questions: [q()] }))
+    assert.equal(text(act(s)!), 'Marcar como resolvida')
+    act(s)!.fire('click', { stopPropagation: () => {} })
+    act(s)!.fire('click', { stopPropagation: () => {} })
+    await tick()
+    assert.deepEqual(r.resolved, [['i_abc1234', 'q1', undefined]], 'once, with no answer when none was written in the issue')
+    assert.deepEqual(r.opened, [], 'and the issue does not open')
+    r.docs.set('i_abc1234', docOf({ questions: [q({ state: 'resolved', answer: 'o da obra' })] }))
+    r.event('i_abc1234', summary()); await tick()
+    assert.equal(act(s), null)
+    assert.equal(text(s.querySelector('.is-quote-done')!), 'resolvida: o da obra')
+    r.docs.set('i_abc1234', docOf({ questions: [q({ state: 'resolved' })] }))
+    r.event('i_abc1234', summary()); await tick()
+    assert.equal(text(s.querySelector('.is-quote-done')!), 'resolvida')
+  })
+
+  test('what she left written in the issue\'s field is the answer; a refusal is said and the act comes back', async () => {
+    const r = new Rig()
+    const s = await shown(r, docOf({ questions: [q()] }))
+    r.draft = 'o da obra'
+    r.failWith = { code: 'offline' }
+    act(s)!.fire('click', { stopPropagation: () => {} }); await tick()
+    assert.deepEqual(r.resolved, [['i_abc1234', 'q1', 'o da obra']])
+    assert.deepEqual([r.said, (act(s) as unknown as HTMLButtonElement).disabled], [['falhou'], false])
+  })
+
+  test('only its citation has the act: not a link among words, not another kind of item, not the issue', async () => {
+    const r = new Rig()
+    const d = docOf({ questions: [q()] })
+    for (const [token, inLine] of [[LINK, true], ['tether://issue/i_abc1234?item=p2', false], ['tether://issue/i_abc1234', false], ['issue#12', false]] as const) {
+      const s = await shown(r, d, token, inLine)
+      assert.equal(s.dataset.state, 'found', token)
+      assert.equal(s.querySelector('.is-quote-acts'), null, token)
+    }
   })
 })
 

@@ -9,23 +9,30 @@
 //  - while a field has text it counts in `hasDraft()` (the tab's `pending` asks before it closes);
 //  - while a request runs the item is `busy`: its links and its field's button are disabled and a second gesture does nothing;
 //  - a refusal (or no connection) is a note beside the line, with cause and next step in the words; the draft stays;
-//  - the item resolved by someone else while the person wrote: the line says so and the field keeps the text.
+//  - a question answered by someone else while the person wrote stays where it was (`held`): the row says who answered and what, and the
+//    field keeps her text with the way to answer over it, to talk, or to discard; only she takes her text away.
 // Nothing here measures, nothing is on a timer, and a hidden tab only marks the rows it must redo when it shows again.
 import type { PickSpec } from '../../../app/renderer/ext-api.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 import { USER } from '../rules.ts'
-import { channelNameFor, channelRowIds, discussIn, quoteOf, type ChannelInfo, type DiscussFeed } from './channel-rules.ts'
+import { channelNameFor, channelRowIds, discussIn, membersWord, otherChannels, quoteOf, type ChannelInfo, type DiscussFeed } from './channel-rules.ts'
+import { DISCUSS_ROW, LINK_ROW, OTHER_ROW, TALK_TEXT } from './item-strip.ts'
+import { itemFacts } from './quote-rules.ts'
+import type { OutsideQuote } from '../../channels/renderer/embed.ts'
 import type { Deliverable, IssueDocument, PauseKind, Question, Summary, Yours } from '../schema.ts'
 import { askPause } from './pause-flow.ts'
 import type { CloseResult, IssuesClient } from './client.ts'
 import type { RowActs, SectionsPort } from './sections.ts'
-import { nameOf, plural, type EmptyView, type RowView } from './view-rules.ts'
+import { nameOf, plural, takenOf, type EmptyView, type HeldView, type RowView } from './view-rules.ts'
 
 /** A row of a menu, as the app's `ui.menus.context` takes it (the host passes it through). */
-export type ActMenuRow = 'sep' | { id: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean; pin?: 'icon' | 'primary' | 'highlight'; hint?: string }
+export type ActMenuRow = 'sep' | { id: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean; pin?: 'icon' | 'primary' | 'highlight'; hint?: string; /** A submenu. */ children?: readonly ActMenuEntry[]; /** A row of a live list (a channel, an agent): it takes no marks. */ dynamic?: boolean; /** The agent the row is about: the menu draws its emblem. */ agent?: string }
+/** A line of plain text naming what the rows under it are about. */
+export interface ActMenuHead { heading: string }
+export type ActMenuEntry = ActMenuRow | ActMenuHead
 
 /** The requests of the person's gestures (the client's own methods). */
-export type ActsClient = Pick<IssuesClient, 'resolve' | 'approve' | 'returnDeliverable' | 'markYours' | 'addYours' | 'editYours' | 'removeYours' | 'rename' | 'setOwner' | 'setDescription' | 'setTo' | 'setTags' | 'setChannel' | 'setDesk' | 'close' | 'reopen' | 'list' | 'suspend' | 'hibernate' | 'resume'>
+export type ActsClient = Pick<IssuesClient, 'resolve' | 'answerAgain' | 'discuss' | 'approve' | 'returnDeliverable' | 'markYours' | 'addYours' | 'editYours' | 'removeYours' | 'rename' | 'setOwner' | 'setDescription' | 'setTo' | 'setTags' | 'setChannel' | 'setDesk' | 'close' | 'reopen' | 'list' | 'suspend' | 'hibernate' | 'resume'>
 
 /** The channels, as the issue's acts use them: the directory, the creation of one and the way to take a quote to one. */
 export interface ActsChannels extends DiscussFeed {
@@ -49,12 +56,14 @@ export interface ActsHost {
   client: ActsClient
   /** The document as it is now. */
   doc(): IssueDocument | undefined
-  /** The app's context menu at page coordinates. */
-  menu(x: number, y: number, rows: readonly ActMenuRow[]): void
+  /** The app's context menu at page coordinates; `item`: the menu of an item, whose pins are the signs of its row (item-strip.ts). */
+  menu(x: number, y: number, rows: readonly ActMenuEntry[], opener?: HTMLElement, surface?: 'item'): void
   /** The app's list picker, which also asks for a typed text (its `create` row). */
   pick<T>(spec: PickSpec<T>): Promise<T | undefined>
   /** The agents the person can name (owner, to). */
-  agents(): readonly { id: string; name: string; kind: string }[]
+  agents(): readonly { id: string; name: string; kind: string; /** False: it is not running. */ alive?: boolean }[]
+  /** Brings an agent's tab (or its quick view) to the front. */
+  showAgent?(id: string): void
   copyLink(item: string | undefined): void
   /** A passing notice (a toast). */
   say(text: string): void
@@ -68,7 +77,16 @@ export interface ActsHost {
   openActivity(): void
   /** The description's panel (the sign at the title) is left open, so the person sees what she wrote. */
   showDescription(): void
-  /** The rows an item's menu adds for its markdown block. */
+  /**
+   * Takes the quote to the issue's channel where the person is: this tab turned to the channel, or a place already in sight that shows
+   * it. True when it is in a box (or the view said why not); undefined: there is no such place, and the quick view is the way.
+   */
+  converse?(channel: string, quote: OutsideQuote): boolean | undefined
+  /** The same for a channel the issue was tied to a moment ago: where the tab will turn to it, the quote waits for the tie to be read. */
+  converseSoon?(channel: string, quote: OutsideQuote): boolean | undefined
+  /** The sign "Discutir esse assunto" of the item (none: of the issue), where the menu it opens hangs. */
+  talkAnchor?(item: string | undefined): HTMLElement | undefined
+  /** The rows an item's menu adds for its markdown block (an attachment's: what is the file's own). */
   itemRows?(id: string): ActMenuRow[]
   /** The picker of a file to attach (the menu's "Anexar um arquivo…"). */
   pickAttachment?(): void
@@ -100,6 +118,11 @@ interface Field {
   cancel: HTMLButtonElement
   /** The text the field started with (an edit): it is a draft only while it differs. */
   base: string
+  /** An answer's own parts: what the open question shows above the field (its context, its options), and "Conversar", there once it was answered by someone else. */
+  above?: HTMLElement[]
+  talk?: HTMLButtonElement
+  /** The question was resolved with this field open (settle). */
+  over?: HeldView
   /** The newborn form's own parts: the button that names who runs the issue, and the line of what was refused. */
   choose?: HTMLButtonElement
   note?: HTMLElement
@@ -109,8 +132,14 @@ const BORN = '~born'
 /** The nodes of a row this file owns: made once per row element, kept apart from what `fillRow` writes. */
 interface Own { box?: HTMLInputElement; links: HTMLButtonElement[]; linksSig: string; note?: HTMLElement; noteText: string }
 
-/** The most open channels the menu of an issue with no channel lists itself. */
+/** The most open channels a menu lists itself (the one of an issue with no channel, and "Discutir com quem?"). */
 const CHANNELS_IN_MENU = 12
+
+/** The most agents "Discutir com quem?" lists itself. */
+const AGENTS_IN_MENU = 12
+
+/** The most letters of an item's words over its menu. */
+const HEADING_MAX = 60
 
 const OWN = 'own'
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -125,6 +154,8 @@ const quoted = (s: string): string => `“${s}”`
 const tagged = (e: HTMLElement, own: string): HTMLElement => { e.dataset.own = own; return e }
 
 const SUBMIT: Record<Kind, string> = { a: 'Marcar como resolvida', r: 'Devolver', e: 'Salvar', n: 'Adicionar', d: 'Salvar' }
+/** The button of an answer field once someone else answered. */
+const OVER_SUBMIT = 'Responder assim mesmo'
 const PLACEHOLDER: Record<Kind, string> = { a: 'Como ficou? Pode deixar vazio.', r: 'O que falta ou está errado?', e: 'O texto da tarefa', n: 'O que você quer lembrar?', d: 'O que você quer?' }
 const ARIA: Record<Kind, string> = { a: 'Como ficou', r: 'O que falta ou está errado', e: 'Editar a tarefa', n: 'Nova tarefa sua', d: 'O que você quer' }
 
@@ -172,6 +203,12 @@ export class Acts implements RowActs {
   /** A row with an open field or a note beside it stays in the page, even inside a folded group. */
   pinned(id: string): boolean { return this.notes.has(id) || this.busy.has(id) || [...this.fields.values()].some((f) => f.id === id) }
 
+  held(): ReadonlyMap<string, HeldView> {
+    const out = new Map<string, HeldView>()
+    for (const f of this.fields.values()) if (f.over) out.set(f.id, f.over)
+    return out
+  }
+
   adding(): boolean { return this.fields.has('n:') }
 
   /** The `+` of the head of what is yours. */
@@ -195,7 +232,7 @@ export class Acts implements RowActs {
 
   // ---- the row's own parts ---------------------------------------------------------------------
 
-  mount(el: HTMLElement, view: RowView, copy: HTMLElement, tab: number): void {
+  mount(el: HTMLElement, view: RowView, strip: HTMLElement, tab: number): void {
     let own = this.own.get(el)
     if (!own) { own = { links: [], linksSig: '', noteText: '' }; this.own.set(el, own) }
     const id = view.id
@@ -268,15 +305,19 @@ export class Acts implements RowActs {
     }
     if (field) {
       field.input.readOnly = busy
-      field.submit.disabled = busy
+      const over = field.over?.taken !== undefined
+      this.syncSubmit(field)
       field.submit.hidden = taken !== undefined
-      field.cancel.textContent = taken !== undefined ? 'Descartar' : 'Cancelar'
+      field.submit.textContent = over ? OVER_SUBMIT : SUBMIT[field.kind]
+      field.cancel.textContent = over || taken !== undefined ? 'Descartar' : 'Cancelar'
+      for (const e of field.above ?? []) e.hidden = over
+      if (field.talk) field.talk.hidden = !over
       want.push(field.el)
     }
 
-    // Place: what is wanted, in order, just before the copy sign; what is not, out. Only what is out of place moves.
-    for (const c of [...el.childNodes] as HTMLElement[]) { const o = c.dataset?.own; if (o !== undefined && o !== 'box' && !want.includes(c)) c.remove() }
-    let anchor: HTMLElement = copy
+    // Place: what is wanted, in order, just before the strip; what is not, out. Only what is out of place moves.
+    for (const c of [...el.childNodes] as HTMLElement[]) { const o = c.dataset?.own; if (o !== undefined && o !== 'box' && c !== strip && !want.includes(c)) c.remove() }
+    let anchor: HTMLElement = strip
     for (let i = want.length - 1; i >= 0; i--) {
       const n = want[i]!
       if (n.nextSibling !== anchor) el.insertBefore(n, anchor)
@@ -291,15 +332,9 @@ export class Acts implements RowActs {
     if (own.box) own.box.tabIndex = tab
   }
 
-  /** The line a field of someone else's finished item says: who did it. The text of the field stays. */
+  /** The line the field of a delivery someone else decided says: who did it. The text of the field stays. */
   private takenText(view: RowView, f: Field): string | undefined {
     const doc = this.host.doc()
-    if (view.kind === 'question' && f.kind === 'a' && !view.open) {
-      const q = doc?.questions.find((x) => x.id === view.id)
-      if (this.busy.has(view.id) && q?.resolvedBy === USER) return undefined
-      const who = q?.resolvedBy === USER ? 'Você' : q?.resolvedByName || 'Alguém'
-      return `${who} já resolveu esta pergunta${q?.answer ? `: ${quoted(q.answer)}` : ''}. O seu texto continua aqui; copie-o se quiser e descarte quando terminar.`
-    }
     if (view.kind === 'deliverable' && f.kind === 'r' && view.state !== 'delivered') {
       const d = doc?.deliverables.find((x) => x.id === view.id)
       if (this.busy.has(view.id) && d?.decidedBy === USER) return undefined
@@ -414,38 +449,39 @@ export class Acts implements RowActs {
     const key = `${kind}:${id}`
     const el = tagged(make('div', 'is-fd'), 'field')
     el.dataset.fk = key
-    const input = kind === 'r' ? make('textarea', 'is-in') : make('input', 'is-in')
-    if (kind === 'r') (input as HTMLTextAreaElement).rows = 2
+    const input = kind === 'r' ? make('textarea', 'is-in') : kind === 'a' ? make('textarea', 'is-in is-grow') : make('input', 'is-in')
+    if (kind === 'r' || kind === 'a') (input as HTMLTextAreaElement).rows = kind === 'r' ? 2 : 1
     else (input as HTMLInputElement).type = 'text'
     input.placeholder = PLACEHOLDER[kind]
     input.setAttribute('aria-label', ARIA[kind])
     input.dataset.f = key
     input.value = text
+    const above: HTMLElement[] = []
     if (kind === 'a') {
       const q = this.host.doc()?.questions.find((x) => x.id === id)
-      const chips: string[] = [...(q?.options ?? [])]
-      const sug = q?.suggestion
-      // The light form shows neither `why` nor `detail` in its one line: the open field carries them above it (the full form has them in the row; CSS hides this there).
-      if (q && (q.why || q.detail)) {
+      // The light form says little of it in its one line: the open field carries it above, in the order of the full form's row (which has it itself; CSS hides this there).
+      if (q && (q.why || q.detail || q.suggestion)) {
         const ctx = make('div', 'is-fx')
         for (const t of [q.why, q.detail]) if (t) ctx.append(make('p', 'is-fxp', t))
-        el.append(ctx)
+        if (q.suggestion) ctx.append(make('p', 'is-fxp is-sg', q.suggestion))
+        above.push(ctx)
       }
       const row = make('div', 'is-ch')
-      for (const o of chips) { const c = button('is-chip', o); c.dataset.fa = 'chip'; c.dataset.fk = key; c.dataset.v = o; row.append(c) }
-      if (sug && !chips.includes(sug)) { const c = button('is-chip', `Sugestão: ${sug}`); c.title = sug; c.dataset.fa = 'chip'; c.dataset.fk = key; c.dataset.v = sug; row.append(c) }
-      if (row.childNodes.length > 0) { el.append(row); markChips(row, text) }
+      for (const o of q?.options ?? []) { const c = button('is-chip', o); c.dataset.fa = 'chip'; c.dataset.fk = key; c.dataset.v = o; row.append(c) }
+      if (row.childNodes.length > 0) { above.push(row); markChips(row, text) }
     }
     const bar = make('div', 'is-fb')
     const submit = button('is-ac pri', SUBMIT[kind])
     submit.dataset.fa = 'submit'
     submit.dataset.fk = key
-    const cancel = button('is-ac', 'Cancelar')
+    const cancel = button('is-ac quiet', 'Cancelar')
     cancel.dataset.fa = 'cancel'
     cancel.dataset.fk = key
-    bar.append(submit, cancel)
-    el.append(input, bar)
-    return { key, kind, id, el, input, submit, cancel, base: text }
+    const talk = kind === 'a' ? button('is-ac', 'Conversar') : undefined
+    if (talk) { talk.dataset.fa = 'talk'; talk.dataset.fk = key; talk.title = TALK_TEXT.discuss; talk.hidden = true }
+    bar.append(submit, ...(talk ? [talk] : []), cancel)
+    el.append(...above, input, bar)
+    return { key, kind, id, el, input, submit, cancel, base: text, above, ...(talk ? { talk } : {}) }
   }
 
   private open(kind: Kind, id: string): void {
@@ -488,6 +524,7 @@ export class Acts implements RowActs {
         case 'choose': void this.chooseBorn(f); break
         case 'dismiss': this.notes.delete(BORN); this.sections?.relayout(); break
         case 'cancel': this.close(key, true); break
+        case 'talk': void this.discuss(f.id); break
         case 'chip': f.input.value = fa.dataset.v ?? ''; this.syncChips(f); f.input.focus(); break
       }
       return true
@@ -509,11 +546,49 @@ export class Acts implements RowActs {
     return true
   }
 
-  /** The list's one `input` listener: typing in an answer's field says which chip is still the field's text. */
+  /** The list's one `input` listener: typing in an answer's field says which chip is still the field's text, and whether there is one to send. */
   input(e: Event): void {
     const inField = up(e.target as HTMLElement, '[data-f]')
     const f = inField ? this.fields.get(inField.dataset.f ?? '') : undefined
-    if (f) this.syncChips(f)
+    if (!f) return
+    this.syncChips(f)
+    this.syncSubmit(f)
+  }
+
+  /** To answer over somebody's answer asks for a text; every other button waits only for the request that runs. */
+  private syncSubmit(f: Field): void { f.submit.disabled = this.busy.has(f.id) || (f.over?.taken !== undefined && f.input.value.trim() === '') }
+
+  /** What the person typed in the answer field of a question, while it is open: its answer when she resolves it from somewhere else. */
+  answerDraft(id: string): string | undefined { return this.fields.get(`a:${id}`)?.input.value.trim() || undefined }
+
+  /**
+   * The document changed: what each open answer field is now. The question is open (or open again): the plain field. It was resolved and
+   * the field has nothing of its own to lose (empty, or the very answer the question got): the field goes away, so the row reads as
+   * resolved at once. It was resolved and there is a text of hers: the question is held where it was, with the answer it has now. A field
+   * she emptied to write again stays while it has the focus. Called before the list is laid out.
+   */
+  settle(doc: IssueDocument): void {
+    for (const f of [...this.fields.values()]) {
+      if (f.kind !== 'a') continue
+      const q = doc.questions.find((x) => x.id === f.id)
+      const was = f.over?.taken
+      // While her own request runs nothing moves: the answer that came may be hers.
+      if (this.busy.has(f.id)) { if (q?.state === 'resolved') f.over ??= {}; continue }
+      const text = f.input.value.trim()
+      const rewriting = was !== undefined && document.activeElement === f.input
+      if (q?.state !== 'resolved' || (text === '' ? rewriting : text !== q.answer)) {
+        f.over = q?.state === 'resolved' ? { taken: takenOf(q) } : undefined
+        if ((was === undefined) === (f.over === undefined)) continue
+        // The refusal that told of it is now what the row says; an option that had the focus gives it to the text.
+        this.notes.delete(f.id)
+        if (this.host.visible() && f.above?.some((e) => e.contains(document.activeElement))) f.input.focus()
+        continue
+      }
+      if (document.activeElement === f.input && this.host.visible()) this.host.focusPane()
+      this.fields.delete(f.key)
+      this.notes.delete(f.id)
+      f.el.remove()
+    }
   }
 
   private syncChips(f: Field): void {
@@ -529,9 +604,14 @@ export class Acts implements RowActs {
       if (e.isComposing) return true
       const f = this.fields.get(inField.dataset.f ?? '')
       if (!f) return true
-      // The newborn field has nothing to close: Esc takes the focus out and the text stays.
-      if (e.key === 'Escape') { e.preventDefault(); if (f.kind === 'd') this.host.focusPane(); else this.close(f.key, true) }
-      else if (e.key === 'Enter' && !((f.kind === 'r' || f.kind === 'd') && e.shiftKey)) { e.preventDefault(); if (!f.submit.hidden) void this.submit(f) }
+      // The newborn field has nothing to close, and over somebody's answer only "Descartar" takes her text: there Esc takes the focus out and the text stays.
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        if (f.kind === 'd') this.host.focusPane()
+        else if (f.over?.taken === undefined) this.close(f.key, true)
+        else if (!this.sections?.focusRow(f.id)) this.host.focusPane()
+      }
+      else if (e.key === 'Enter' && !((f.kind === 'a' || f.kind === 'r' || f.kind === 'd') && e.shiftKey)) { e.preventDefault(); if (!f.submit.hidden) void this.submit(f) }
       return true
     }
     const id = up(target, '[data-id]')?.dataset.id
@@ -590,8 +670,15 @@ export class Acts implements RowActs {
     const text = f.input.value.trim()
     const stay = (msg: string): void => { this.notes.set(f.id, msg); this.touch(f.id); this.sections?.relayout(); if (this.host.visible()) f.input.focus() }
     if (f.kind === 'a') {
-      const r = await this.run(f.id, () => client.resolve(issue, f.id, text || undefined))
-      if (r === undefined) return
+      const over = f.over?.taken !== undefined
+      if (over && text === '') return
+      const r = await this.run(f.id, () => (over ? client.answerAgain(issue, f.id, text) : client.resolve(issue, f.id, text || undefined)))
+      if (r === undefined) {
+        // An event that came while it ran was left for now.
+        const doc = this.disposed ? undefined : this.host.doc()
+        if (doc) { this.settle(doc); this.touch(f.id); this.sections?.relayout() }
+        return
+      }
       this.close(f.key, false)
       this.after(f.id)
     } else if (f.kind === 'r') {
@@ -657,10 +744,18 @@ export class Acts implements RowActs {
 
   // ---- menus -------------------------------------------------------------------------------------
 
-  /** The same acts as the row's, valid in the item's state now, and the link. Nothing else. */
+  /** The item's menu: its words on top, then its rows. */
   itemMenu(id: string, at: { x: number; y: number }): void {
     const doc = this.host.doc()
     if (!doc) return
+    const text = itemFacts(doc, id)?.text
+    this.host.menu(at.x, at.y, [...(text !== undefined ? [{ heading: text.length > HEADING_MAX ? `${text.slice(0, HEADING_MAX - 1)}…` : text }] : []), ...this.itemRows(id)], undefined, 'item')
+  }
+
+  /** The acts valid in the item's state now, to discuss it, its block, and its link: what its menu lists and its row's signs are pins of. */
+  itemRows(id: string): ActMenuRow[] {
+    const doc = this.host.doc()
+    if (!doc) return []
     const rows: ActMenuRow[] = []
     const busy = this.busy.has(id)
     const q: Question | undefined = id[0] === 'q' ? doc.questions.find((x) => x.id === id) : undefined
@@ -677,10 +772,134 @@ export class Acts implements RowActs {
       rows.push({ id: 'issues.remove', icon: 'trash', label: 'Remover', run: () => { void this.removeYours(id) }, danger: true, disabled: busy })
     }
     const block = this.host.itemRows?.(id) ?? []
-    rows.push(...(rows.length > 0 && block.length > 0 ? ['sep' as const] : []), ...block)
-    if (rows.length > 0) rows.push('sep')
-    rows.push({ id: 'issues.copy-link', icon: 'link', label: 'Copiar link', run: () => { this.host.copyLink(id) } })
-    this.host.menu(at.x, at.y, rows)
+    return [...rows, ...(rows.length > 0 ? ['sep' as const] : []), ...this.talkRows(id), 'sep', ...block, ...(block.length > 0 ? ['sep' as const] : []),
+      { id: LINK_ROW, icon: 'link-simple', label: TALK_TEXT.link, pin: 'icon', run: () => { this.host.copyLink(id) } }]
+  }
+
+  /** Every row an item's menu can have: what the pins of the items' surface are resolved against, once for the whole tab (only ids, icons and pins are read). */
+  itemTemplate(): ActMenuRow[] {
+    const row = (id: string, icon: string, label: string): ActMenuRow => ({ id, icon, label, run: () => {} })
+    return [
+      row('issues.resolve', 'check', 'Resolver'), row('issues.approve', 'check', 'Aprovar'), row('issues.return', 'arrow-u-up-left', 'Devolver…'),
+      row('issues.mark', 'check', 'Marcar como feita'), row('issues.edit', 'pencil-simple', 'Editar'), row('issues.remove', 'trash', 'Remover'),
+      row('issues.attach-open', 'file', 'Abrir'), row('issues.attach-folder', 'folder-open', 'Abrir a pasta'), row('issues.attach-out', 'trash', 'Tirar da issue'),
+      ...this.talkRows(''),
+      row('issues.block-write', 'text-align-left', 'Escrever um trecho'), row('issues.block-toggle', 'text-align-left', 'Abrir o trecho'), row('issues.block-edit', 'pencil-simple', 'Editar o trecho'),
+      { id: LINK_ROW, icon: 'link-simple', label: TALK_TEXT.link, pin: 'icon', run: () => {} },
+    ]
+  }
+
+  // ---- to discuss --------------------------------------------------------------------------------
+
+  /** "Discutir esse assunto" (in the issue's channel) and "Discutir com outro canal ou agente", of an item or (none given) of the issue. */
+  talkRows(item?: string): ActMenuRow[] {
+    const channel = this.host.doc()?.summary.channel
+    const name = channel === undefined ? undefined : this.host.channels.list().find((c) => c.id === channel)?.name
+    return [
+      { id: DISCUSS_ROW, icon: 'chat-circle-dots', label: TALK_TEXT.discuss, hint: channel === undefined ? 'escolher o canal' : `#${name ?? channel}`, pin: 'icon', run: () => { void this.discuss(item) } },
+      { id: OTHER_ROW, icon: 'users', label: TALK_TEXT.other, children: this.otherRows(item), run: () => {} },
+    ]
+  }
+
+  /**
+   * "Discutir com quem?": the other open channels, each with how many are in it, and the picker that searches them all; then the agents
+   * running now, who runs the issue and whom it is for first. The picker's row is always there: a submenu with a single row takes no pin
+   * (resolve.ts), and the caret beside the title is one.
+   */
+  otherRows(item?: string): ActMenuEntry[] {
+    const open = otherChannels(this.host.channels.list(), this.host.doc()?.summary.channel)
+    return [
+      { heading: TALK_TEXT.who },
+      ...(open.length === 0 ? [{ id: 'issues.discuss-none', icon: 'chats-circle', label: 'Nenhum outro canal aberto', run: () => {}, disabled: true, dynamic: true }] : []),
+      ...open.slice(0, CHANNELS_IN_MENU).map((c): ActMenuRow => ({
+        id: `issues.discuss-in:${c.id}`, icon: 'chats-circle', label: `#${c.name}`, ...(c.members !== undefined ? { hint: membersWord(c.members) } : {}), dynamic: true, run: () => { this.discussWith(c.id, item) },
+      })),
+      'sep',
+      { id: 'issues.discuss-more', icon: 'magnifying-glass', label: 'Procurar um canal…', dynamic: true, run: () => { void this.pickOther(open, item) } },
+      ...this.agentRows(item),
+    ]
+  }
+
+  /** The agents the person can talk to now, the owner and "para" first. */
+  private talkers(): { id: string; name: string; kind: string; mark?: string }[] {
+    const s = this.host.doc()?.summary
+    const rank = (id: string): number => (id === s?.owner ? 0 : id === s?.to ? 1 : 2)
+    return this.host.agents().filter((a) => a.kind !== 'shell' && a.alive !== false).map((a) => ({ ...a, ...(rank(a.id) < 2 ? { mark: rank(a.id) === 0 ? 'dono' : 'para quem' } : {}) }))
+      .sort((a, b) => rank(a.id) - rank(b.id))
+  }
+
+  private agentRows(item: string | undefined): ActMenuEntry[] {
+    const agents = this.talkers()
+    if (agents.length === 0) return []
+    return [
+      'sep',
+      ...agents.slice(0, AGENTS_IN_MENU).map((a): ActMenuRow => ({
+        id: `issues.discuss-agent:${a.id}`, icon: 'robot', label: a.name, agent: a.id, ...(a.mark ? { hint: a.mark } : {}), dynamic: true, run: () => { void this.tellAgent(a, item) },
+      })),
+      ...(agents.length > AGENTS_IN_MENU ? [{ id: 'issues.discuss-agents', icon: 'magnifying-glass', label: 'Procurar um agente…', dynamic: true, run: () => { void this.pickTalker(item) } }] : []),
+    ]
+  }
+
+  private async pickTalker(item: string | undefined): Promise<void> {
+    const agents = this.talkers()
+    const chosen = await this.host.pick<string>({
+      title: TALK_TEXT.who, placeholder: 'Escolha um agente', emptyText: 'Nenhum agente aberto.',
+      items: agents.map((a) => ({ value: a.id, label: a.name, engine: a.kind, letter: a.name.charAt(0).toUpperCase() || '?', ...(a.mark ? { detail: a.mark } : {}) })),
+    })
+    const agent = agents.find((a) => a.id === chosen)
+    if (agent && !this.disposed) await this.tellAgent(agent, item)
+  }
+
+  /**
+   * What the person says to one agent about the issue or the item: the app's box that asks a typed text, saying to whom and about what.
+   * It goes signed by her, with the address; the agent's tab comes to the front once it went, never under what she is typing.
+   */
+  private async tellAgent(agent: { id: string; name: string }, item: string | undefined): Promise<void> {
+    const quote = this.quoted(item)
+    if (!quote) return
+    const about = quote.text.length > HEADING_MAX ? `${quote.text.slice(0, HEADING_MAX - 1)}…` : quote.text
+    const text = await this.host.pick<string>({
+      title: `Para ${agent.name}, citando ${quoted(about)}`, placeholder: TALK_TEXT.ask, emptyText: 'Escreva e aperte Enter.',
+      items: [{ value: '', label: 'Enviar só a citação', icon: 'chat-circle-dots' }],
+      create: (q) => { const t = q.trim(); return t === '' ? undefined : { value: t, label: `Enviar: ${quoted(t)}`, icon: 'chat-circle-dots' } },
+    })
+    if (text === undefined || this.disposed) return
+    const told = await this.issueAct('discuss', () => this.host.client.discuss(this.host.issue, agent.id, item, text))
+    if (!told) return
+    this.host.showAgent?.(agent.id)
+    this.host.say(told.unsent ? `Ficou escrito na caixa de ${told.name}, sem enviar: aperte Enter lá` : told.state === 'queued' ? `${told.name} recebe assim que puder ouvir` : `${told.name} recebeu`)
+  }
+
+  /** The caret's menu, at its sign. */
+  otherMenu(item: string | undefined, opener: HTMLElement): void {
+    const r = opener.getBoundingClientRect()
+    this.host.menu(r.left, r.bottom + 4, this.otherRows(item), opener)
+  }
+
+  private async pickOther(open: readonly ChannelInfo[], item: string | undefined): Promise<void> {
+    const chosen = await this.host.pick<string>({
+      title: TALK_TEXT.who, placeholder: 'Escolha um canal', emptyText: 'Nenhum outro canal aberto.',
+      items: open.map((c) => ({ value: c.id, label: `#${c.name}`, icon: 'chats-circle', ...(c.members !== undefined ? { detail: membersWord(c.members) } : {}) })),
+    })
+    if (chosen !== undefined && !this.disposed) this.discussWith(chosen, item)
+  }
+
+  /** Takes the issue or the item, quoted, to another channel: its tab, else the quick view. */
+  private discussWith(channel: string, item: string | undefined): void {
+    const quote = this.quoted(item)
+    if (quote && !discussIn(this.host.channels, channel, quote)) this.refused(channel, 'Reabra o canal ou escolha outro.')
+  }
+
+  private quoted(item: string | undefined): OutsideQuote | undefined {
+    const doc = this.host.doc()
+    const quote = doc && quoteOf(doc, item)
+    if (doc && !quote) this.host.say(`O item ${item} não está mais nesta issue; não há o que citar no canal.`)
+    return quote
+  }
+
+  private refused(channel: string, next: string): void {
+    const room = this.host.channels.list().find((c) => c.id === channel)
+    this.host.say(`Não consegui abrir o canal ${room ? `#${room.name}` : channel}: ele pode estar fechado ou sem ninguém que ouça. ${next}`)
   }
 
   // ---- the issue's own acts ----------------------------------------------------------------------
@@ -706,7 +925,7 @@ export class Acts implements RowActs {
       if (this.host.pickAttachment) rows.push({ id: 'issues.attach', icon: 'paperclip', label: 'Anexar um arquivo…', run: () => { this.host.pickAttachment!() } })
       rows.push('sep')
     }
-    rows.push({ id: 'issues.copy-link', icon: 'link-simple', label: 'Copiar link', run: () => { this.host.copyLink(undefined) } })
+    rows.push({ id: LINK_ROW, icon: 'link-simple', label: TALK_TEXT.link, run: () => { this.host.copyLink(undefined) } })
     if (doc) {
       rows.push({ id: 'issues.activity', icon: 'clock-counter-clockwise', label: 'Atividade', run: () => { this.host.openActivity() } }, 'sep')
       rows.push(doc.summary.closedAt !== undefined
@@ -739,8 +958,9 @@ export class Acts implements RowActs {
     ])
   }
 
-  private async tieChannel(id: string): Promise<void> {
-    await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, id))
+  /** Ties the issue to the channel; answers it once the daemon took it. */
+  private async tieChannel(id: string): Promise<string | undefined> {
+    return (await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, id))) ? id : undefined
   }
 
   /** The rows about the channel: tied, to swap or untie; not tied, to tie or create one (made from the issue's title). */
@@ -847,7 +1067,7 @@ export class Acts implements RowActs {
   }
 
   /** The open channels in the picker (the daemon refuses a closed one); the one the issue is in says so. The pick is tied, moving the issue. */
-  async linkChannel(): Promise<void> {
+  async linkChannel(): Promise<string | undefined> {
     const current = this.host.doc()?.summary.channel
     const items = this.host.channels.list().filter((c) => !c.closed || c.id === current)
       .map((c) => ({ value: c.id, label: `#${c.name}`, icon: 'chats-circle', ...(c.id === current ? { detail: 'atual' } : {}) }))
@@ -855,8 +1075,8 @@ export class Acts implements RowActs {
       title: current ? 'Trocar de canal' : 'Ligar a um canal', placeholder: 'Escolha um canal',
       emptyText: 'Nenhum canal aberto. Use "Criar canal" para abrir um para esta issue.', items,
     })
-    if (chosen === undefined || this.disposed || chosen === current) return
-    await this.issueAct('channel', () => this.host.client.setChannel(this.host.issue, chosen))
+    if (chosen === undefined || this.disposed || chosen === current) return undefined
+    return this.tieChannel(chosen)
   }
 
   /** The desks in the picker; the one the issue is in says so. The pick moves the issue there. */
@@ -877,31 +1097,71 @@ export class Acts implements RowActs {
   }
 
   /** A channel named after the issue, and the issue tied to it. A refusal of the name (taken, invalid) stays in the header's line. */
-  async createChannel(): Promise<void> {
+  async createChannel(): Promise<string | undefined> {
     const s = this.host.doc()?.summary
-    if (!s) return
-    await this.issueAct('channel', async () => {
+    if (!s) return undefined
+    return this.issueAct('channel', async () => {
       const made = await this.host.channels.create(channelNameFor(s))
       if ('refusal' in made) throw new Error(`Não consegui criar o canal ${channelNameFor(s)}: ${made.refusal} Use "Ligar a um canal…" para escolher um que já existe.`)
-      return this.host.client.setChannel(this.host.issue, made.id)
+      await this.host.client.setChannel(this.host.issue, made.id)
+      return made.id
     })
   }
 
   /**
-   * "Discutir" on the issue (no `item`) or on one of its items: takes it, quoted, to the issue's channel (its tab, else the quick view).
-   * An issue with no channel has nobody to discuss with: the act is the one that ties it to one.
+   * "Discutir esse assunto" on the issue (no `item`) or on one of its items: takes it, quoted, to the issue's channel, where the person
+   * is when that is possible (`converse`), else in the quick view. An issue with no channel asks first where to talk, and goes on.
    */
   async discuss(item?: string): Promise<void> {
     const doc = this.host.doc()
     if (!doc || this.disposed) return
     const channel = doc.summary.channel
-    if (channel === undefined) { await this.linkChannel(); return }
-    const quote = quoteOf(doc, item)
-    if (!quote) { this.host.say(`O item ${item} não está mais nesta issue; não há o que citar no canal.`); return }
-    if (!discussIn(this.host.channels, channel, quote)) {
-      const room = this.host.channels.list().find((c) => c.id === channel)
-      this.host.say(`Não consegui abrir o canal ${room ? `#${room.name}` : channel}: ele pode estar fechado ou sem ninguém que ouça. Reabra o canal, ou ligue a issue a outro com "Trocar de canal…".`)
-    }
+    const quote = this.quoted(item)
+    if (!quote) return
+    if (channel === undefined) { await this.whereToTalk(item); return }
+    if (this.host.converse?.(channel, quote)) return
+    this.quickView(channel, quote)
+  }
+
+  /** The quote in the channel's quick view; a refusal says what to do. */
+  quickView(channel: string, quote: OutsideQuote): void {
+    if (!discussIn(this.host.channels, channel, quote)) this.refused(channel, 'Reabra o canal, ou ligue a issue a outro com "Trocar de canal…".')
+  }
+
+  /**
+   * The issue has no channel: the menu that gives it one, at the sign of what is being discussed. To create one, then the open channels
+   * with how many issues each has (at most CHANNELS_IN_MENU, then the picker). The discussion goes on by itself after the choice.
+   */
+  private async whereToTalk(item: string | undefined): Promise<void> {
+    const at = this.host.talkAnchor?.(item)
+    const box = at?.getBoundingClientRect()
+    // The counts come from the daemon's memory; without them the rows are only the names.
+    const issues = await this.host.client.list({ limit: 200 }).then((p) => (p.next === undefined ? p.issues : undefined), () => undefined)
+    if (this.disposed) return
+    if (this.host.doc()?.summary.channel !== undefined) { await this.discuss(item); return }
+    const count = new Map<string, number>()
+    for (const s of issues ?? []) if (s.channel !== undefined) count.set(s.channel, (count.get(s.channel) ?? 0) + 1)
+    const word = (id: string): string | undefined => { if (!issues) return undefined; const n = count.get(id) ?? 0; return n === 0 ? 'sem issue' : plural(n, 'issue', 'issues') }
+    const open = this.host.channels.list().filter((c) => !c.closed)
+    const busy = this.running('channel')
+    this.host.menu(box?.left ?? 0, (box?.bottom ?? 0) + 4, [
+      { heading: TALK_TEXT.where },
+      { id: 'issues.talk-create', icon: 'plus', label: 'Criar um canal', run: () => { void this.goOn(item, () => this.createChannel()) }, disabled: busy },
+      ...(open.length > 0 ? ['sep' as const] : []),
+      ...open.slice(0, CHANNELS_IN_MENU).map((c): ActMenuRow => {
+        const hint = word(c.id)
+        return { id: `issues.talk-in:${c.id}`, icon: 'chats-circle', label: `#${c.name}`, ...(hint ? { hint } : {}), dynamic: true, disabled: busy, run: () => { void this.goOn(item, () => this.tieChannel(c.id)) } }
+      }),
+      ...(open.length > CHANNELS_IN_MENU ? ['sep' as const, { id: 'issues.talk-more', icon: 'magnifying-glass', label: 'Procurar um canal…', dynamic: true, disabled: busy, run: () => { void this.goOn(item, () => this.linkChannel()) } }] : []),
+    ], at)
+  }
+
+  /** Ties the issue (`tie` answers the channel, or nothing when it did not) and goes on with the discussion that was waiting for one. */
+  private async goOn(item: string | undefined, tie: () => Promise<string | undefined>): Promise<void> {
+    const channel = await tie()
+    if (channel === undefined || this.disposed) return
+    const quote = this.quoted(item)
+    if (quote && !this.host.converseSoon?.(channel, quote)) this.quickView(channel, quote)
   }
 
   async tags(): Promise<void> {

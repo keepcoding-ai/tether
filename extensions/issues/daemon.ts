@@ -10,6 +10,7 @@ import * as ops from './daemon/ops.ts'
 import type { IssuesCtx } from './daemon/ops.ts'
 import { registerIssueRequests } from './daemon/requests.ts'
 import { openIssuesStore, type IssuesStore, type ListPage, type ListQuery } from './daemon/store.ts'
+import { citedQuestions, digestNote, withQuestionNotes } from './daemon/talk.ts'
 import { registerIssueVerbs } from './daemon/verbs.ts'
 import { openWorkflows } from './daemon/workflows.ts'
 import { USER } from './rules.ts'
@@ -81,6 +82,14 @@ export function issuesReady(): Promise<IssuesDoor> | undefined {
   return ready
 }
 
+/** The two ways a channel's speech tells the owner of a cited open question that closing it is its own act: under the link, and in the notice that joins speeches. */
+function hookSpeech(c: Awaited<ReturnType<typeof channelsReady>>, ctx: IssuesCtx): (() => void) | undefined {
+  if (!c) return undefined
+  const offOut = c.onSpeechOut(({ agent, body, tools }) => withQuestionNotes(ctx, agent, body, tools))
+  const offDigest = c.onDigest({ find: citedQuestions, note: ({ agent, cites, tools }) => digestNote(ctx, agent, cites, tools) })
+  return () => { offOut(); offDigest() }
+}
+
 export function activate(api: TetherDaemon): IDisposable[] {
   let resolve!: (c: IssuesCtx) => void
   let resolveDoor!: (d: IssuesDoor) => void
@@ -89,16 +98,19 @@ export function activate(api: TetherDaemon): IDisposable[] {
   ready = door
   let stop: (() => void) | undefined
   let closing: (() => Promise<void>) | undefined
+  let unhook: (() => void) | undefined
   let disposed = false
   return [
     api.onStarted(() => {
       if (disposed) return
       const store = openIssuesStore({ io: api.io, home: api.home, log: (m) => api.log(m) })
       const notifier: Notifier = createNotifier(api.delivery, (m) => api.log(m))
-      const ctx: IssuesCtx = { store, slots: api.slots, channels: channelsReady, notifier, desks: api.desks, workflows: openWorkflows({ io: api.io, home: api.home, onChange: (e) => { api.events.emit('workflow', e) } }) }
+      const ctx: IssuesCtx = { store, slots: api.slots, channels: channelsReady, notifier, delivery: api.delivery, desks: api.desks, workflows: openWorkflows({ io: api.io, home: api.home, onChange: (e) => { api.events.emit('workflow', e) } }) }
       stop = emitChanges(api, store)
       // What is pending is told, then the index is written: the next start reads only what differs from it.
       closing = async () => { await notifier.settled(); await store.dispose() }
+      // A channel's speech that cites an open question tells the issue's owner, on its way, that closing it is its own act.
+      store.ready.then(() => channelsReady()).then((c) => { if (!disposed) unhook = hookSpeech(c, ctx) }, () => undefined)
       store.ready.then(() => { resolve(ctx); resolveDoor(doorOver(ctx)) }, (e: unknown) => api.log(`o registro das issues não abriu: ${(e as Error).message}`))
     }),
     ...registerIssueVerbs(api, ctxReady),
@@ -107,6 +119,7 @@ export function activate(api: TetherDaemon): IDisposable[] {
       disposed = true
       if (ready === door) ready = undefined
       stop?.()
+      unhook?.()
       // The disposal is synchronous: the flush starts here and is left to finish; a cut one costs one reread at the next start.
       closing?.().catch((e: unknown) => api.log(`issues: o fim da gravação falhou: ${(e as Error).message}`))
     }),

@@ -185,6 +185,19 @@
 .ch-reply > svg.ph { flex: none; width: 13px; height: 13px; }
 .ch-reply-who { flex: none; font-weight: 600; color: var(--fg); }
 .ch-reply-snip { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* An outside quote as a card: where it is from, its words and its state; the x at the first line's end. */
+.ch-reply.cite { align-items: flex-start; max-width: 520px; padding: 5px 5px 6px 9px; background: var(--bg-3); }
+.ch-reply.cite > :is(svg.ph, .ch-reply-who, .ch-reply-snip) { display: none; }
+.ch-cite { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.ch-cite-src { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 11.5px; }
+.ch-cite-src svg.ph { flex: none; width: 12px; height: 12px; }
+.ch-cite-ti { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-cite-pt { flex: none; }
+.ch-cite-pt::before { content: "/ "; }
+.ch-cite-q { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-size: 12.5px; font-weight: 600; line-height: 1.4; color: var(--fg); overflow-wrap: anywhere; }
+.ch-cite-st { flex: none; font-size: 11.5px; }
+.ch-cite-st.good { color: color-mix(in srgb, var(--ok) 82%, var(--fg)); }
+.ch-cite-st.warn { color: color-mix(in srgb, var(--warn) 82%, var(--fg)); }
 .ch-reply-x { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; margin-left: auto; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; }
 .ch-reply-x:hover { background: var(--bg-hover); color: var(--fg); }
 .ch-reply-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -703,6 +716,9 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-say.mn .ch-say-to > .ch-dsel { flex: none; }
 .ch-say.mn .ch-dsel { height: 22px; padding: 0 9px; border-radius: 999px; font-size: 12px; }
 .ch-say-in { display: flex; align-items: flex-end; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); }
+.ch-say-in.cited { flex-wrap: wrap; }
+/* The card takes the first line whole, with the rest of it empty past the card's own width. */
+.ch-say-in > .ch-reply.cite { box-sizing: border-box; flex: 0 1 520px; margin: 2px max(2px, calc(100% - 522px)) 0 2px; }
 .ch-say-in:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ch-say.mn.off .ch-say-in { opacity: .6; }
 .ch-say.mn .ch-field { flex: 1; min-width: 0; min-height: 0; height: 32px; max-height: 200px; overflow-y: hidden; padding: 6px 4px; border: 0; border-radius: 0; background: transparent; line-height: 20px; }

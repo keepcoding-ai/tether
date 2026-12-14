@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { doc, FNode } from './issues-pane-rig.ts'
 import { IssuesClient, type IssuesDaemon } from '../../extensions/issues/renderer/client.ts'
 import { IssuePane, type IssueHost } from '../../extensions/issues/renderer/issue-pane.ts'
-import type { ActMenuRow } from '../../extensions/issues/renderer/acts.ts'
+import type { ActMenuEntry, ActMenuRow } from '../../extensions/issues/renderer/acts.ts'
 import type { PlanLike } from '../../extensions/issues/renderer/sections.ts'
 import type { IssueEvent } from '../../extensions/issues/schema.ts'
 import { ISSUE_ID, Scene } from './issues-screen-fixture.ts'
@@ -42,7 +42,7 @@ export const refusal = (code: string, message: string): Error => Object.assign(n
 
 export interface ActsRig {
   daemon: Daemon; scene: Scene; pane: IssuePane; client: IssuesClient
-  menus: { x: number; y: number; rows: ActMenuRow[] }[]
+  menus: { x: number; y: number; rows: ActMenuEntry[]; surface?: string }[]
   picks: { title: string; items: unknown[]; create?: (q: string) => { value: unknown; label: string } | undefined }[]
   /** What the next picker answers. */
   picked: { value: unknown }[]
@@ -79,7 +79,7 @@ export interface ActsRig {
 /** The queue desks the rig's app has. */
 export const DESKS = [{ id: 'd_obra', name: 'Obra' }, { id: 'd_casa', name: 'Casa' }]
 
-export async function setupActs(scene: Scene, o: { visible?: boolean } = {}): Promise<ActsRig> {
+export async function setupActs(scene: Scene, o: { visible?: boolean; host?: Partial<IssueHost> } = {}): Promise<ActsRig> {
   const daemon = new Daemon(scene)
   const client = new IssuesClient(daemon)
   client.start()
@@ -97,7 +97,7 @@ export async function setupActs(scene: Scene, o: { visible?: boolean } = {}): Pr
     client,
     linkify: (t) => doc.createTextNode(t) as never,
     copyLink: (issue, item) => { copied.push({ issue, item }) },
-    menu: (x, y, rows) => { menus.push({ x, y, rows: [...rows] }) },
+    menu: (x, y, rows, _opener, surface) => { menus.push({ x, y, rows: [...rows], ...(surface ? { surface } : {}) }) },
     bar: (o) => {
       const element = new FNode('button')
       element.className = 'is-more'
@@ -120,6 +120,7 @@ export async function setupActs(scene: Scene, o: { visible?: boolean } = {}): Pr
     markdown: () => { markdown.asked++; return markdown.fail ? Promise.reject(markdown.fail) : Promise.resolve({ element: new FNode('iframe') as never, set: () => {}, dispose: () => {} }) },
     saved: () => {},
     now: () => Date.parse('2026-12-12T12:00:00.000Z'),
+    ...o.host,
   }
   const pane = new IssuePane(host, ISSUE_ID)
   pane.init({
@@ -138,8 +139,8 @@ export async function setupActs(scene: Scene, o: { visible?: boolean } = {}): Pr
     show: (v) => { for (const cb of api.visibility) cb({ isVisible: v }) },
     rows: () => el.querySelectorAll('.is-it'),
     row: (id) => { const r = el.querySelectorAll('.is-it').find((e) => e.dataset.id === id); assert.ok(r, `row ${id}`); return r },
-    menuRow: (id) => { const m = menus[menus.length - 1]; assert.ok(m, 'a menu was opened'); const r = m.rows.find((x) => x !== 'sep' && x.id === id); assert.ok(r && r !== 'sep', `menu row ${id}`); return r },
-    menuIds: () => (menus[menus.length - 1]?.rows ?? []).map((r) => (r === 'sep' ? '-' : r.id)),
+    menuRow: (id) => { const m = menus[menus.length - 1]; assert.ok(m, 'a menu was opened'); const r = m.rows.find((x): x is Exclude<ActMenuRow, 'sep'> => x !== 'sep' && 'id' in x && x.id === id); assert.ok(r, `menu row ${id}`); return r },
+    menuIds: () => (menus[menus.length - 1]?.rows ?? []).flatMap((r) => (r === 'sep' ? ['-'] : 'id' in r ? [r.id] : [])),
     field: (id) => el.querySelectorAll('.is-fd').find((f) => f.dataset.fk?.endsWith(`:${id}`)),
     input: (id) => { const f = rig.field(id); assert.ok(f, `field of ${id}`); return f.querySelector('.is-in')! },
     push: (id, text) => { rig.input(id).value = text },

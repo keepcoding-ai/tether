@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { askQuestion, DELIVERABLE_STATE_NAME } from '../../extensions/issues/item-rules.ts'
 import {
-  firstWaiting, headerOf, valuesThatFit, questionRow, isLight, layoutOf, plural, propsOf, rowOf, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, STAGE_NAME,
+  firstWaiting, headerOf, heldRow, isLongAnswer, takenOf, withHeld, valuesThatFit, questionRow, isLight, layoutOf, plural, propsOf, rowOf, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, STAGE_NAME,
 } from '../../extensions/issues/renderer/view-rules.ts'
 import type { IssueDocument } from '../../extensions/issues/schema.ts'
 import { ANA, PERSON, Scene } from './issues-screen-fixture.ts'
@@ -12,6 +12,41 @@ import { ANA, PERSON, Scene } from './issues-screen-fixture.ts'
 const RITA = { id: 'r1', name: 'Rita' }
 const NOW = Date.parse('2026-12-12T12:00:00.000Z')
 const keys = (doc: IssueDocument): string[] => layoutOf(doc).sections.map((s) => s.key)
+
+describe('a question held where it was, answered while the person wrote', () => {
+  test('it stays in its place among the open ones; the count is still the daemon\'s; held is nothing, the layout is the same one', () => {
+    const scene = new Scene('a\n  b')
+    for (const q of ['um?', 'dois?', 'tres?']) scene.ask(q)
+    const [q1, q2, q3] = scene.items.questions.map((q) => q.id) as [string, string, string]
+    scene.resolve(q1, 'x')
+    scene.resolve(q2, 'y')
+    const doc = scene.document()
+    const layout = layoutOf(doc)
+    assert.equal(withHeld(layout, doc.questions, new Map()), layout)
+    const needs = withHeld(layout, doc.questions, new Map([[q2, {}]])).sections[0]!
+    assert.deepEqual(needs.groups.map((g) => [g.kind, g.ids, g.label]), [['open', [q2, q3], undefined], ['answered', [q1], '1 respondida']])
+    assert.equal(needs.count, 1)
+    scene.resolve(q3, 'z')
+    const all = withHeld(layoutOf(scene.document()), scene.items.questions, new Map([[q2, {}]])).sections[0]!
+    assert.deepEqual([all.count, all.summary], [0, ''], '"tudo respondido" is not said over a text of hers')
+  })
+
+  test('the words: who, herself in another tab, no answer, nobody named; the row keeps no second copy of the answer', () => {
+    assert.deepEqual(takenOf({ answer: 'x', resolvedBy: 'a1', resolvedByName: 'ana' }), { line: 'respondida por ana enquanto você escrevia', answer: 'x' })
+    assert.deepEqual(takenOf({ answer: 'x', resolvedBy: 'user', resolvedByName: 'Guga' }), { line: 'respondida por você noutra guia', answer: 'x' })
+    assert.deepEqual(takenOf({ resolvedBy: 'a1' }), { line: 'resolvida por alguém enquanto você escrevia' })
+    const scene = new Scene()
+    scene.ask('um?')
+    const id = scene.items.questions[0]!.id
+    scene.resolve(id, 'x')
+    const row = heldRow(rowOf(scene.document(), id)!, { taken: { line: 'l', answer: 'x' } })
+    assert.deepEqual([row.kind === 'question' && row.open, 'answer' in row, (row as { taken?: unknown }).taken], [true, false, { line: 'l', answer: 'x' }])
+  })
+
+  test('a long answer: by its length or its lines', () => {
+    assert.deepEqual([isLongAnswer('a'.repeat(120)), isLongAnswer('a'.repeat(121)), isLongAnswer('a\nb\nc'), isLongAnswer('a\nb\nc\nd')], [false, true, false, true])
+  })
+})
 
 describe('isLight: the boundaries', () => {
   const flat = (n: number): Scene => new Scene(Array.from({ length: n }, (_, i) => `t${i + 1}`).join('\n'))

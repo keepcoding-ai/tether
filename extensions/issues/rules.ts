@@ -31,6 +31,8 @@ export type IssueErrorCode =
   | 'agent-only' | 'not-to' | 'not-moderator' | 'no-agent'
   /** An agent's name that several live agents have, or none. */
   | 'ambiguous' | 'unknown-agent'
+  /** The person's word to an agent, where nothing delivers it. */
+  | 'no-delivery'
   /** The channel an issue is tied to: none with that name or id, one that is closed, or the channels are off. */
   | 'no-channel' | 'closed-channel' | 'channels-off'
   /** The desk an issue is put in: none with that id in the desk map. */

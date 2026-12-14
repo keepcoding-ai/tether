@@ -3,11 +3,12 @@
 // The gestures are renderer/acts.ts. Off unless the settings turn the extension on.
 import type { GroupPanelPartInitParameters, IContentRenderer } from 'dockview-core'
 import { createActionBar } from '../../app/renderer/action-bar.ts'
-import { barRowsOf } from '../../app/renderer/bar-menu-rows.ts'
+import { barRowsOf, barStrip } from '../../app/renderer/bar-menu-rows.ts'
+import { getMenuState, onMenuStateChange } from '../../app/renderer/menu-state.ts'
 import { openLink } from '../../app/renderer/link-open.ts'
 import { offsetOf } from './renderer/block-rules.ts'
 import { EditorSlot, type EditorFactory } from './renderer/blocks.ts'
-import type { Disposable, PendingItem, TetherUi } from '../../app/renderer/ext-api.ts'
+import type { ContextMenuEntry, ContextMenuRow, Disposable, PendingItem, TetherUi } from '../../app/renderer/ext-api.ts'
 import { ISSUE_COMPONENT, ISSUE_LAYOUT, ISSUE_TAB, ISSUE_TYPE, PAD_ID, PAD_OPEN_COMMAND, WORKFLOW_COMPONENT, WORKFLOW_LAYOUT, WORKFLOW_LIST_ID, WORKFLOW_TAB } from './manifest.ts'
 import { CLOSE_LABEL } from './renderer/tabs.ts'
 import { isListPane, LIST_TITLE, REMOVE_GO, removeDialog, tabTitle, workflowIdOf, workflowPaneId, workflowParams } from './renderer/swf-rules.ts'
@@ -29,6 +30,7 @@ import { PlanAccordion } from './renderer/plan-view.ts'
 import { IssueSeals } from './renderer/seal.ts'
 import { issueTab, TabWatch } from './renderer/tabs.ts'
 import { issueUrl, workflowUrl } from './rules.ts'
+import { channelPaneId } from '../channels/manifest.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
 import { discussIn, issueQuote } from './renderer/channel-rules.ts'
 import { ChannelDirectory } from './renderer/channel-directory.ts'
@@ -64,6 +66,9 @@ const blockEditor: EditorFactory = async (parent, o) => {
 
 /** The surface of the header's ⋯ (the action bar is the strip, so the menu has none). */
 const ISSUE_MENU = { menu: 'issue', label: 'Issue', strip: false, preset: true } as const
+/** The surface of an item's menu: its pins are the signs at the end of every item's row (renderer/item-strip.ts). */
+const ITEM_MENU = { menu: 'item', label: 'Item da issue', preset: true } as const
+const ITEM_SURFACE = 'ext:issues:item'
 
 /** The most reveals kept for panes the core has not initialised yet. */
 const MOST_ASKED = 20
@@ -174,13 +179,24 @@ export function activate(ui: TetherUi): Disposable[] {
     chipChanged: (paneId) => { ui.panes.refreshTab(paneId) },
     headMenu: (x, y, entries, tabRows) => { ui.menus.context(x, y, barRowsOf({ entries: () => entries, tabRows: () => tabRows }), undefined, { ...ISSUE_MENU, strip: true }) },
     tabRows: (paneId) => ui.panes.tabMenuEntries(paneId),
-    menu: (x, y, rows, opener) => { ui.menus.context(x, y, rows, opener, opener ? ISSUE_MENU : undefined) },
+    menu: (x, y, rows, opener, surface) => { ui.menus.context(x, y, rows, opener, surface === 'item' ? ITEM_MENU : opener ? ISSUE_MENU : undefined) },
+    itemPins: {
+      of: (rows) => barStrip(rows as ContextMenuEntry[], getMenuState(), ITEM_SURFACE).strip.map((p) => p.item.id ?? p.id),
+      onDidChange: (listener) => ({ dispose: onMenuStateChange((change) => { if (change.touches(ITEM_SURFACE)) listener() }) }),
+    },
+    channelInSight: (channel, quote, from) => {
+      const here = ui.desks.activeId()
+      const inSight = (paneId: string): boolean => ui.panes.find(paneId) !== undefined && ui.panes.deskOf(paneId) === here
+      if (inSight(channelPaneId(channel))) return channelEmbeds.openWithQuote(channel, quote)
+      for (const [id, pane] of live) if (id !== from && pane.shows(channel) && inSight(id)) { ui.panes.reveal(id); pane.quoteHere(quote); return true }
+      return undefined
+    },
     bar: (o) => createActionBar({
-      entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), ...(o.homes ? { homes: o.homes } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',
+      entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), ...(o.homes ? { homes: o.homes } : {}), ...(o.groupRows ? { groupRows: (id: string) => o.groupRows!(id) as ContextMenuRow[] | undefined } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',
       openMenu: (x, y, opener, rows) => { ui.menus.context(x, y, rows ?? o.entries(), opener, ISSUE_MENU) },
     }),
     pick: (spec) => ui.pick.list(spec),
-    mountChannel: (host, channel) => channelEmbeds.mount(host, channel),
+    mountChannel: (host, channel, issue) => channelEmbeds.mount(host, channel, { within: issue }),
     channels: {
       list: () => channelEmbeds.list(),
       create: (name) => channelEmbeds.create(name),
@@ -200,7 +216,8 @@ export function activate(ui: TetherUi): Disposable[] {
       set.add(listener)
       return { dispose: () => { set.delete(listener); if (set.size === 0) closing.delete(issue) } }
     },
-    agents: () => ui.agents.list().map((a) => ({ id: a.slotId, name: a.name, kind: a.kind })),
+    agents: () => ui.agents.list().map((a) => ({ id: a.slotId, name: a.name, kind: a.kind, alive: a.alive })),
+    showAgent: (id) => { ui.agents.focus(id) },
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
     workflows: { open: (id) => { openWorkflowInPad(id) }, openAll: () => { openWorkflowsInPad() } },
     mountPlan: (options) => new PlanAccordion(options),
@@ -306,7 +323,11 @@ export function activate(ui: TetherUi): Disposable[] {
 
   // `issue#12` and the issue or item links in a channel's speeches, as a quote with the current state (renderer/speech-quote.ts). The click
   // is the app's own link: the core places the pane and asks `reveal`, which unfolds the way to the item and scrolls to it.
-  const quotes = new SpeechQuotes({ read: (ref) => client.readOnce(ref), onSeen: (l) => client.onSeen(l) }, pageEnv(), { open: (issue, item) => { ui.links.follow({ kind: 'issue', id: issue, ...(item ? { item } : {}) }) } })
+  const quotes = new SpeechQuotes({ read: (ref) => client.readOnce(ref), onSeen: (l) => client.onSeen(l), resolve: (issue, item, answer) => client.resolve(issue, item, answer) }, pageEnv(), {
+    open: (issue, item) => { ui.links.follow({ kind: 'issue', id: issue, ...(item ? { item } : {}) }) },
+    draft: (issue, item) => { for (const p of live.values()) { const t = p.issueId === issue ? p.answerDraft(item) : undefined; if (t) return t } return undefined },
+    say: (text) => { ui.toast.show({ text, ms: 6000 }) },
+  })
   const quotesHandle = channelEmbeds.provideSpeechBits(quotes)
 
   // The `+` (the chooser's type Issues, prefix `!`): create from the typed text, or open one that exists.

@@ -2,6 +2,7 @@
 // what plan.css says in numbers (gaps, padding, borders, the strip stuck to the edge), with the height of each row given by the
 // test. It counts what the tests talk about: layouts done (a reading after a write), texts painted, listeners. Simulated here
 // and only proven in the app: real heights, the focus ring, the animation, the browser's own scroll anchoring.
+import { ItemStrips } from '../../extensions/issues/renderer/item-strip.ts'
 import { PlanAccordion, type PlanViewOptions } from '../../extensions/issues/renderer/plan-view.ts'
 
 type Fn = (ev: Ev) => void
@@ -63,7 +64,7 @@ export class El {
   contains(e: unknown): boolean { for (let x = e as El | undefined; x; x = x.parent) if (x === this) return true; return false }
   closest(selector: string): El | null {
     const data = /^\[data-([\w-]+)\]$/.exec(selector)
-    const is = (e: El): boolean => (data ? camel(data[1]!) in e.dataset : e.tag === selector)
+    const is = (e: El): boolean => (data ? camel(data[1]!) in e.dataset : selector.startsWith('.') ? e.classes.includes(selector.slice(1)) : e.tag === selector)
     for (let e: El | undefined = this; e; e = e.parent) if (is(e)) return e
     return null
   }
@@ -170,6 +171,8 @@ export interface Rig {
   root: El
   page: Scroller
   copied: string[]
+  /** The items whose "Discutir esse assunto" was pressed. */
+  talked: string[]
   menus: { id: string; x: number; y: number }[]
   /** Every text given to linkify: the rows painted. */
   painted: string[]
@@ -201,12 +204,13 @@ export function mount(o: Partial<PlanViewOptions> & { heights?: (key: string) =>
   around.above = 200
   let told = 0
   const copied: string[] = []
+  const talked: string[] = []
   const menus: Rig['menus'] = []
   const painted: string[] = []
   const view = new PlanAccordion({
     root: root as never, scroller: page as never,
     linkify: (text) => { painted.push(text); const e = new El('span'); e.append(text); return e as never },
-    onCopyLink: (id) => copied.push(id), onMenu: (id, at) => menus.push({ id, ...at }), ...options,
+    strips: new ItemStrips({ root: root as never, visible: () => true, template: () => [], rows: () => [], discuss: (id) => talked.push(id), other: () => {}, copy: (id) => copied.push(id) }), onMenu: (id, at) => menus.push({ id, ...at }), ...options,
   })
   const row = (key: string): El => {
     const e = root.all().find((x) => x.dataset.key === key)
@@ -214,7 +218,7 @@ export function mount(o: Partial<PlanViewOptions> & { heights?: (key: string) =>
     return e
   }
   const rig: Rig = {
-    view, root, page, copied, menus, painted, row,
+    view, root, page, copied, talked, menus, painted, row,
     drawn: () => root.all().flatMap((e) => (e.dataset.key ? [e.dataset.key] : [])),
     top: (key) => rectOf(row(key)).top,
     layouts: (run) => { layout(); const from = layouts; run(); layout(); return layouts - from },

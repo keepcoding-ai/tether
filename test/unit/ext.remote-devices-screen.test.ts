@@ -3,8 +3,8 @@
 // starts empty, and the four ways of adding a device.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { askOf, canWords, deviceLine, devicesTitle, pairWays, screenState, serverDraft, serverPlan, type ScreenStatus } from '../../extensions/remote/renderer/devices-screen.ts'
-import { devicesModel, type RemoteStatusInput } from '../../extensions/remote/rules.ts'
+import { askOf, canWords, deviceLine, devicesTitle, keepPlan, pairWays, screenState, serverDraft, serverPlan, type ScreenStatus } from '../../extensions/remote/renderer/devices-screen.ts'
+import { devicesModel, KEEP_RELAY, KEEP_TERMS, type RemoteStatusInput } from '../../extensions/remote/rules.ts'
 
 const NOW = Date.parse('2026-12-13T12:00:00Z')
 const OWN = 'ws://localhost:9/v1/house'
@@ -79,6 +79,35 @@ describe('remote screen: the server', () => {
     assert.equal(p.voids, true)
     assert.equal(p.args?.confirmRelayChange, true)
     assert.equal(serverPlan(s, { relayUrl: OWN, webUrl: '' }).voids, false, 'the same server asks nothing')
+  })
+})
+
+describe('remote screen: the Keep\'s relay', () => {
+  const KEEP_HOST = 'relay.tether.keepcoding.app'
+  const accepted = { version: KEEP_TERMS.version, at: '2026-12-13T11:00:00.000Z' }
+  test('the first time it is the choice: the text, "Aceitar e ligar", the version read in the request; accepted, "Ligar" alone', () => {
+    assert.equal(screenState(base()).kind, 'first')
+    assert.deepEqual(keepPlan(base()), { terms: KEEP_TERMS.text, label: 'Aceitar e ligar', voids: false, args: { relay: 'keep', accept: KEEP_TERMS.version } })
+    assert.deepEqual(keepPlan(base({ accepted })), { label: 'Ligar', voids: false, args: { relay: 'keep' } })
+    const newer = keepPlan(base({ accepted, keepTerms: { version: KEEP_TERMS.version + 1, text: 'Texto novo.' } }))
+    assert.deepEqual([newer?.terms, newer?.args.accept], ['Texto novo.', KEEP_TERMS.version + 1], 'the text of the daemon, asked again')
+    assert.equal(keepPlan(base(), false), undefined, 'withdrawn: not offered')
+  })
+  test('from an own server: the same host asks nothing, another one with devices paired asks first', () => {
+    const on = (relay: string): ScreenStatus => base({ on: true, mode: 'own', last: 'own', relay, devices: [dev('a', 'iPhone')] as never })
+    assert.deepEqual([keepPlan(on(KEEP_HOST))?.voids, keepPlan(on(KEEP_HOST))?.args], [false, { relay: 'keep', accept: KEEP_TERMS.version }])
+    assert.deepEqual([keepPlan(on('localhost:9'))?.voids, keepPlan(on('localhost:9'))?.args.confirmRelayChange], [true, true])
+    assert.equal(keepPlan({ ...on('localhost:9'), devices: [] })?.voids, false, 'nobody paired: nothing to lose')
+    assert.equal(new URL(KEEP_RELAY.relayUrl).host, KEEP_HOST)
+  })
+  test('on it, or off after it, the screen says its name and never its address', () => {
+    const up = screenState(base({ on: true, mode: 'keep', last: 'keep', relay: KEEP_HOST, accepted, portal: { state: 'up' }, link: 'up' }))
+    assert.deepEqual([up.kind, up.server, up.keep], ['on', 'Relay da Keep', true])
+    const off = screenState(base({ last: 'keep', relay: KEEP_HOST, accepted }))
+    assert.deepEqual([off.kind, off.server, off.keep], ['off', 'Relay da Keep', true])
+    const down = screenState(base({ on: true, mode: 'keep', last: 'keep', relay: KEEP_HOST, accepted, portal: { state: 'up' }, link: 'down' }))
+    assert.match(down.text, /^O Relay da Keep não responde agora/)
+    assert.equal(screenState(base({ on: true, mode: 'own', relay: KEEP_HOST, portal: { state: 'up' }, link: 'up' })).keep, undefined)
   })
 })
 

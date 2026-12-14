@@ -435,6 +435,8 @@ export function createChannelViews(host: ChannelHost) {
     private readonly flipEl = el('div', 'ch-flip-strip')
     private flipDrawn = ''
     private strip: ChannelStrip | undefined
+    /** The record whose own tab this view is in: its header is over the view, so the strip shows only the others. */
+    private within: string | undefined
     private stripDrawn = ''
     private stripStale = false
     /** The choice of who hears, while open: its box and how to let go of its listener. */
@@ -576,6 +578,8 @@ export function createChannelViews(host: ChannelHost) {
       },
       pollClosed: () => { if (this.isBroadcast()) this.paintTarget() },
       channels: () => channelChoices(openChannels(), this.channelId),
+      memberName: id => this.answer?.members.find(m => m.id === id)?.name,
+      ownerName: () => { const o = this.answer?.channel.owner; return o?.kind === 'agent' ? this.answer?.members.find(m => m.id === o.id)?.name : undefined },
       changed: () => this.draftSeat?.changed(),
       textKept: () => this.draftSeat?.kept() === true,
       ...(board ? {
@@ -696,6 +700,7 @@ export function createChannelViews(host: ChannelHost) {
     attach(frame: ChannelFrame, channelId: string, opts: EmbedOptions = {}): void {
       this.frame = frame
       this.membersHost = opts.membersHost
+      this.within = opts.within
       this.channelId = channelId
       this.element.dataset.channel = this.channelId
       const k = kept.get(this.channelId)
@@ -1130,13 +1135,19 @@ export function createChannelViews(host: ChannelHost) {
     /** The keyboard goes to the conversation. */
     focusView(): void { this.msgs.focus() }
     /** The keyboard in the speaking box (an outside quote just came in). */
-    focusBox(): void { this.composer.focus() }
+    focusBox(): void {
+      this.composer.focus()
+      // Still loading: the box is not on the page yet, and takes the keyboard when it is drawn.
+      this.boxWanted = !this.composerSlot.contains(this.composer.element)
+    }
+    private boxWanted = false
     /** Writes the box's draft now (another view of the channel is about to read it). */
     flushDraft(): void { this.draftSeat?.flush() }
 
     /** The box quotes something from outside the channel (composer `quote`); says why not when the box cannot. */
     quoteIn(q: OutsideQuote): boolean {
       if (!tabs || this.inert()) return false
+      if (!this.answer) return this.composer.quote(q)
       if (!this.composerSlot.contains(this.composer.element) || !this.composer.quote(q)) { this.toast(REF_TEXT.replyOff); return false }
       return true
     }
@@ -2207,7 +2218,7 @@ export function createChannelViews(host: ChannelHost) {
     private paintStrip(): void {
       this.stripStale = false
       let s: ChannelStrip | undefined
-      try { s = host.strip?.of(this.channelId) } catch (e) { console.error(`channel strip of ${this.channelId}: the provider failed; the header goes on without a strip`, e) }
+      try { s = host.strip?.of(this.channelId, this.within) } catch (e) { console.error(`channel strip of ${this.channelId}: the provider failed; the header goes on without a strip`, e) }
       this.strip = s
       const key = stripKey(s)
       if (key === this.stripDrawn) return
@@ -2914,6 +2925,11 @@ export function createChannelViews(host: ChannelHost) {
       this.composer.setAudience(this.isBroadcast() ? (host.broadcast ? 1 : 0) : this.answer.members.length)
       this.paintTarget()
       if (this.composerSlot.firstChild !== this.composer.element) this.composerSlot.replaceChildren(this.composer.element)
+      if (!this.boxWanted) return
+      this.boxWanted = false
+      // Only while the person is still here: the keyboard is never taken from another place.
+      const at = document.activeElement
+      if (at === null || at === document.body || this.element.contains(at)) this.composer.focus()
     }
 
     private async say(text: string, to: string[], files?: FileSource[], reply?: number): Promise<void> {
@@ -5004,6 +5020,11 @@ export function createChannelViews(host: ChannelHost) {
       members: () => view.memberList(),
       onDidChangeMembers: listener => view.onDidChangeMembers(listener),
       focus: () => view.focusView(),
+      quote: quote => {
+        const ok = view.quoteIn(quote)
+        if (ok) view.focusBox()
+        return ok
+      },
       work: view,
       dispose: () => {
         if (gone) return

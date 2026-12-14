@@ -4,8 +4,11 @@
 //  - the reading is kept per issue (`cache`), shared by every quote of it, and dropped on the issue's own event; the quotes in view
 //    then read again, the ones out of view only mark "stale" and pay when they come back;
 //  - there is no polling: the only subscription is the daemon's events, taken with the first quote and given back with the last;
+//  - a link to a question alone in its line is the citation of that question: while it is open the person resolves it right there, and
+//    once resolved it says with what (the issue's event redraws it, whoever resolved it);
 //  - a slot that left the page (`env.live` says no) is let go the next time something touches it.
 import type { SpeechBitProvider } from '../../channels/renderer/embed.ts'
+import { icon } from '../../../app/renderer/icons.ts'
 import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { IssueDocument, Summary } from '../schema.ts'
 import { findIssueTokens, QUOTE_TEXT, quoteRef, quoteView, type QuoteRef, type QuoteView } from './quote-rules.ts'
@@ -15,6 +18,8 @@ export interface QuoteClient {
   /** One reading of an issue by number or id, kept nowhere (the quotes cache it themselves). */
   read(ref: string | number): Promise<IssueDocument>
   onSeen(listener: (id: string, summary: Summary | undefined) => void): IDisposable
+  /** Resolves a question as the person; rejects with the reason in words. */
+  resolve(issue: string, item: string, answer: string | undefined): Promise<unknown>
 }
 
 /** The page under the quotes (a fake in the tests). */
@@ -26,9 +31,21 @@ export interface QuoteEnv {
   live(el: HTMLElement): boolean
 }
 
+/** What the quotes of the issues ask of the page besides. */
+export interface SpeechEnv extends QuoteEnv {
+  /** Whether the element is all there is in its line. */
+  alone(el: HTMLElement): boolean
+  /** The mark of a question resolved, or that is about to be. */
+  check(): Node
+}
+
 export interface QuoteHost {
   /** Opens (or brings forward) the issue's tab at the item, unfolding the way to it. */
   open(issue: string, item: string | undefined): void
+  /** What the person left written in the question's answer field in the issue's tab: the answer, when she resolves it here. */
+  draft(issue: string, item: string): string | undefined
+  /** A passing notice. */
+  say(text: string): void
 }
 
 interface Entry {
@@ -57,7 +74,7 @@ const isNoIssue = (e: unknown): boolean => (e as { code?: unknown } | null)?.cod
 
 export class SpeechQuotes implements SpeechBitProvider {
   private readonly client: QuoteClient
-  private readonly env: QuoteEnv
+  private readonly env: SpeechEnv
   private readonly host: QuoteHost
   private readonly cache = new Map<string, Entry>()
   /** Issue id → the keys of the cache that hold it (`i_x` and `#12` both). */
@@ -66,7 +83,7 @@ export class SpeechQuotes implements SpeechBitProvider {
   private sub: IDisposable | undefined
   private disposed = false
 
-  constructor(client: QuoteClient, env: QuoteEnv, host: QuoteHost) {
+  constructor(client: QuoteClient, env: SpeechEnv, host: QuoteHost) {
     this.client = client
     this.env = env
     this.host = host
@@ -212,10 +229,11 @@ export class SpeechQuotes implements SpeechBitProvider {
     if (!entry.doc) { this.paintMissing(bit, fromLink); return }
     const view = quoteView(entry.doc, item)
     if (!view) { this.paintMissing(bit, fromLink); return }
-    this.paintQuote(bit, view, entry.doc.summary.id, item)
+    this.paintQuote(bit, view, entry.doc, item)
   }
 
-  private paintQuote(bit: Bit, view: QuoteView, issue: string, item: string | undefined): void {
+  private paintQuote(bit: Bit, view: QuoteView, doc: IssueDocument, item: string | undefined): void {
+    const issue = doc.summary.id
     const b = this.env.make('button')
     b.className = 'is-quote-btn'
     b.title = `${view.tip}\n${QUOTE_TEXT.open(view.head)}`
@@ -229,7 +247,38 @@ export class SpeechQuotes implements SpeechBitProvider {
     }
     b.addEventListener('click', (ev) => { ev.stopPropagation(); ev.preventDefault(); this.host.open(issue, item) })
     bit.slot.dataset.state = 'found'
-    bit.slot.replaceChildren(b)
+    const acts = item !== undefined && bit.ref.fromLink && this.env.alone(bit.slot) ? this.questionActs(doc, item) : undefined
+    bit.slot.replaceChildren(...(acts ? [b, acts] : [b]))
+  }
+
+  /** Under the citation of a question: the act that resolves it while it is open, else with what it was resolved. Undefined: not a question. */
+  private questionActs(doc: IssueDocument, item: string): HTMLElement | undefined {
+    const q = doc.questions.find((x) => x.id === item)
+    if (!q) return undefined
+    const issue = doc.summary.id
+    const line = this.env.make('span')
+    line.className = 'is-quote-acts'
+    const e = this.env.make(q.state === 'open' ? 'button' : 'span')
+    const word = this.env.make('span')
+    word.textContent = q.state === 'open' ? QUOTE_TEXT.resolve : QUOTE_TEXT.resolved(q.answer)
+    e.append(this.env.check(), word)
+    e.className = q.state === 'open' ? 'is-quote-do' : 'is-quote-done'
+    if (q.state === 'open') {
+      const b = e as HTMLButtonElement
+      b.type = 'button'
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation(); ev.preventDefault()
+        if (b.disabled) return
+        b.disabled = true
+        // The issue's event draws it resolved; a refusal gives the button back.
+        this.client.resolve(issue, item, this.host.draft(issue, item)).catch((err: unknown) => {
+          b.disabled = false
+          this.host.say(err instanceof Error ? err.message : String(err))
+        })
+      })
+    }
+    line.append(e)
+    return line
   }
 
   /** Not found: the token as it was written, with a quiet mark (never an error box). A link still opens: the tab says what it knows. */
@@ -259,8 +308,11 @@ export class SpeechQuotes implements SpeechBitProvider {
   }
 }
 
+/** The line of an element ends at this neighbour: there is none, it is a break, or its text has nothing more in the line. */
+const ends = (n: Node | null, blank: RegExp): boolean => n === null || n.nodeName === 'BR' || (n.nodeType === Node.TEXT_NODE && blank.test(n.textContent ?? ''))
+
 /** The real page: elements of the document, visibility by IntersectionObserver (one observer for every quote). */
-export function pageEnv(): QuoteEnv {
+export function pageEnv(): SpeechEnv {
   const watchers = new Map<Element, (visible: boolean) => void>()
   let io: IntersectionObserver | undefined
   const observer = (): IntersectionObserver => (io ??= new IntersectionObserver((entries) => {
@@ -274,5 +326,7 @@ export function pageEnv(): QuoteEnv {
       return { dispose: () => { watchers.delete(el); io?.unobserve(el) } }
     },
     live: (el) => el.isConnected,
+    alone: (el) => ends(el.previousSibling, /(^|\n)\s*$/) && ends(el.nextSibling, /^\s*(\n|$)/),
+    check: () => icon('check'),
   }
 }

@@ -5,9 +5,9 @@
 import type { PaneWork } from '../../../app/renderer/pane-work.ts'
 import type { ChannelSummary } from '../daemon/requests.ts'
 import type { MemberRow } from './view-model.ts'
-import type { OutsideQuote } from './speech-refs.ts'
+import type { OutsideQuote, QuoteCard } from './speech-refs.ts'
 
-export type { OutsideQuote }
+export type { OutsideQuote, QuoteCard }
 
 /** The marks of one channel, as counts: unseen lines, the ones to the person, reactions that ask her, polls owing her vote. */
 export interface EmbedMarks {
@@ -22,6 +22,8 @@ export interface EmbedMarks {
 export interface EmbedOptions {
   /** Where the members' column goes (the Regency's "Neste canal"). Given, the narrow composition no longer folds it. */
   membersHost?: HTMLElement
+  /** The record (a strip's `others` id) whose own tab mounts the view: that tab's header already shows it, so the strip leaves it out. */
+  within?: string
 }
 
 /** A channel's view mounted outside the dockview. Changing channel is `dispose()` and a new `mount`. */
@@ -33,6 +35,11 @@ export interface EmbeddedChannel {
   onDidChangeMembers(listener: () => void): { dispose(): void }
   /** Puts the keyboard in the conversation. */
   focus(): void
+  /**
+   * Puts `quote` in this view's speaking box and the keyboard in it, the person's draft kept; a view still loading takes it and gives
+   * the box the keyboard when it draws it. False (and the view says why) when the box cannot take it.
+   */
+  quote(quote: OutsideQuote): boolean
   /** What this very view would lose: who embeds it adds it to its own (pane-work.ts `sumWork`, with the channel's id in the key). */
   readonly work: PaneWork
   /** Takes the view (and the members' column) out of the page; its reading place is kept like a closed tab's. */
@@ -98,8 +105,8 @@ export interface ChannelStrip {
 
 /** What another extension tells the channels: the strip of a channel, when it has one. */
 export interface ChannelStripProvider {
-  /** The strip of the channel now, or `undefined` (nothing drawn). Read when a view draws the header: keep it cheap (an index). */
-  stripOf(channelId: string): ChannelStrip | undefined
+  /** The strip of the channel now, or `undefined` (nothing drawn), without the record `within` (EmbedOptions). Read when a view draws the header: keep it cheap (an index). */
+  stripOf(channelId: string, within?: string): ChannelStrip | undefined
   /** The strips of these channels changed (none named: maybe all). Optional: a provider that never changes needs none. */
   onDidChange?(listener: (channelIds?: readonly string[]) => void): { dispose(): void }
 }
@@ -137,7 +144,7 @@ export interface ChannelEmbedFeed extends ChannelEmbedActs {
   /** Asks the providers, in order, to draw `token` into `slot`; true when one did. A provider that throws is logged and skipped. */
   drawBit(token: string, slot: HTMLElement): boolean
   /** The strip of a channel: the first provider that has one; `undefined` when none does. */
-  stripOf(channelId: string): ChannelStrip | undefined
+  stripOf(channelId: string, within?: string): ChannelStrip | undefined
   /** The strip of this channel (and only this one) may have changed: one listener per view, told only for its channel. */
   onDidChangeStrip(channelId: string, listener: () => void): { dispose(): void }
   marksOf(channelId: string): EmbedMarks
@@ -206,9 +213,9 @@ export function createChannelEmbeds(): ChannelEmbedPublisher {
     if (ids === undefined) { for (const set of [...stripListeners.values()]) for (const l of [...set]) stripTell(l); return }
     for (const id of new Set(ids)) for (const l of [...(stripListeners.get(id) ?? [])]) stripTell(l)
   }
-  const stripOf = (channelId: string): ChannelStrip | undefined => {
+  const stripOf = (channelId: string, within?: string): ChannelStrip | undefined => {
     for (const p of strips) {
-      try { const s = p.stripOf(channelId); if (s) return s } catch (e) { console.error(`channel strip provider failed for channel ${channelId}; the next provider is asked`, e) }
+      try { const s = p.stripOf(channelId, within); if (s) return s } catch (e) { console.error(`channel strip provider failed for channel ${channelId}; the next provider is asked`, e) }
     }
     return undefined
   }

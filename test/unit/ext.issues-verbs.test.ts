@@ -339,7 +339,7 @@ describe('the requests of the screen', () => {
     const { ctx, call } = await bench()
     registerIssueRequests(reqApi as never, Promise.resolve(ctx))
     assert.deepEqual([...handlers.keys()].sort(), ISSUE_REQUESTS.map(([n]) => n).sort())
-    assert.deepEqual([...handlers.keys()].sort(), [...ISSUE_VERBS.map((v) => v.name), 'activity', 'seen', 'path'].sort())
+    assert.deepEqual([...handlers.keys()].sort(), [...ISSUE_VERBS.map((v) => v.name), 'activity', 'seen', 'path', 'discuss'].sort())
 
     await call('create', { title: 'A', plan: 'um\ndois', deliverables: [{ text: 'o pdf', how: 'abra' }] })
     const doc = await ask('read', { issue: 1 })

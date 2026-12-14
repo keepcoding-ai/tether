@@ -21,6 +21,8 @@ export class Scene {
   issue: Issue
   items: ItemsDoc
   description = ''
+  /** The files in the issue's folder, which the reading lists. */
+  attachments: IssueDocument['attachments']
   private clock = 1
 
   constructor(outline = '', o: { to?: { id: string; name: string }; owner?: { id: string; name: string } | null } = {}) {
@@ -35,8 +37,11 @@ export class Scene {
 
   /** The document as `read` answers it. */
   document(): IssueDocument {
-    const { rev, questions, plan, yours, deliverables } = this.items
-    return { summary: summaryOf(this.issue, this.items, derivePlan(plan)), description: this.description, rev, questions, plan, yours, deliverables }
+    const { rev, questions, plan, yours, deliverables, workflow, dev } = this.items
+    return {
+      summary: summaryOf(this.issue, this.items, derivePlan(plan)), description: this.description, rev, questions, plan, yours, deliverables,
+      ...(workflow?.length ? { workflow } : {}), ...(dev?.length ? { dev } : {}), ...(this.attachments ? { attachments: this.attachments } : {}),
+    }
   }
 
   /** An act on the items; the event is what the daemon would emit. */

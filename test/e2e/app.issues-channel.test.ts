@@ -8,11 +8,11 @@
 //   4. through all of that the owner of every channel stays the one it had;
 //   3. a speech with `issue#N` and the link of an item that sits in a FOLDED milestone draws live quotes (with the state); a click on one
 //      opens the issue at the item with the milestone unfolded;
-//   6. captures of the issue beside the channel on a desk of their own (strip, live quote and the "citando" box in view), wide and
-//      narrow, light and dark;
-//   2. "Discutir" (the title and an item) with the channel hidden behind another tab, open nowhere (the quick view) and open on
-//      another desk: each time the box says "citando …" and the speech sent carries the link at the start of its body; the balloon
-//      (position: fixed inside the dockview) lands at the pointer;
+//   6. captures of the issue beside the channel on a desk of their own (strip, live quote and the box with its citation in view), wide
+//      and narrow, light and dark;
+//   2. "Discutir esse assunto" (the title and an item) with the channel hidden behind another tab of the desk (it comes forward), open
+//      nowhere and open on another desk (the issue's own tab turns to it): each time the box has the citation and the speech sent
+//      carries the link at the start of its body;
 //   5. an issue tab out of sight does not paint when the issue changes; it paints once when it comes back.
 // Captures (never in the repo): ISSUE_CHANNEL_SHOTS_DIR, default C:/atrium/.tmp/issue-real-shots.
 // Run alone: node --import ./test/svg-hook.mjs --test test/e2e/app.issues-channel.test.ts   (one E2E at a time: the build is remade; TETHER_* cleared)
@@ -79,12 +79,18 @@ async function launch(home: string, pipe: string): Promise<{ app: ElectronApplic
   delete env.NODE_TEST_CONTEXT
   const errors: string[] = []
   const app = await _electron.launch({ executablePath: electronPath, args: [mainPath], env })
-  const page = await app.firstWindow()
-  page.setDefaultTimeout(15_000)
-  page.on('pageerror', e => { errors.push(`pageerror: ${e.stack}`) })
-  page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
-  await page.waitForSelector('#conn.on', { timeout: 30_000 })
-  return { app, page, errors }
+  // An app that did not come up is nobody's: killed here, or it holds this process open and starts a tetherd of its own.
+  try {
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(15_000)
+    page.on('pageerror', e => { errors.push(`pageerror: ${e.stack}`) })
+    page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
+    await page.waitForSelector('#conn.on', { timeout: 90_000 }) // a busy machine is slow here; nothing of this test is measured by it
+    return { app, page, errors }
+  } catch (e) {
+    await killElectron(app, root).catch(() => {})
+    throw e
+  }
 }
 
 test('issue in the channel: strip, bar and menu, Discutir by the three doors, live quotes, hidden tab', { timeout: 900_000 }, async () => {
@@ -301,7 +307,15 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     const openMenu = async (): Promise<string[]> => {
       await i4.locator('.ab-more').first().click()
       await page.waitForSelector('#ctx-menu li')
-      return (await menuTexts()).filter(t => /canal/i.test(t) && !/^Alternar para/.test(t))
+      // The rows of the tie alone, by their ids: turning the tab and "Discutir" also speak of the channel.
+      return (await page.locator('#ctx-menu li[data-row-id^="issues.channel-"]').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim())
+    }
+    // The tie shows by the daemon's event, which may come before the answer of the act that made it; until that answer the menu opens with
+    // the rows of the tie off, and it is opened again.
+    const unlink = async (): Promise<void> => {
+      const row = page.locator('#ctx-menu li[data-row-id="issues.channel-unlink"]')
+      await until(async () => { await i4.locator('.ab-more').first().click(); await row.waitFor(); if ((await row.getAttribute('aria-disabled')) !== 'true') return true; await closeMenu(); return false }, 20_000, '"Desligar do canal" to be on again after the last act')
+      await row.click()
     }
     const pickChannel = async (label: string): Promise<void> => {
       await page.locator('dialog.picker[open] li.pk-item', { has: page.locator('.pk-label', { hasText: new RegExp(`^#${label}$`) }) }).click()
@@ -329,8 +343,7 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     await moreIs(DESK, '+1')
     sameOwners()
     // unlink
-    await i4.locator('.ab-more').first().click()
-    await page.locator('#ctx-menu li', { hasText: 'Desligar do canal' }).click()
+    await unlink()
     await page.waitForFunction(() => document.querySelector('.is-pane .is-pr.is-chan') === null)
     await moreIs(DESK, null)
     sameOwners()
@@ -349,8 +362,7 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     assert.equal(await strip(newId).locator('.ch-strip-t').innerText(), 'Trocar a fiação', 'the strip appears with the link')
     await activate(`issue:${I4.id}`)
     await i4.locator('.is-t').waitFor({ state: 'visible' })
-    await i4.locator('.ab-more').first().click()
-    await page.locator('#ctx-menu li', { hasText: 'Desligar do canal' }).click()
+    await unlink()
     await peekAt(newId, id => page.waitForFunction(c => document.querySelector(`.ch-pane[data-channel="${c}"] .ch-strip`) === null, id))
     sameOwners({ [newId]: newOwner })
     console.log(`owners unchanged: ${hz}, ${DESK}, ${newId}`)
@@ -462,38 +474,24 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     }
 
     // ================= 2. Discutir =====================================================================================================
-    const balloons: string[] = []
-    /** The pointer over the issue's title (or an item row) shows the balloon at it: its rect is measured against the pointer. */
-    const discuss = async (item: string | undefined): Promise<{ label: string; link: string }> => {
+    /** The issue's tab turned to its channel. */
+    const turned = i1.locator('xpath=self::*[contains(concat(" ", @class, " "), " is-flipped ")]')
+    const turnBack = async (): Promise<void> => { if ((await turned.count()) > 0) { await i1.locator('[data-flip="issue"]').click(); await turned.waitFor({ state: 'detached' }) } }
+    /** The sign "Discutir esse assunto" at the title, or at the end of an item's row. */
+    const discuss = async (item: string | undefined): Promise<{ link: string; words: string }> => {
       await activate(`issue:${I1.id}`)
+      await turnBack()
       const target = item === undefined ? i1.locator('.is-t') : i1.locator(`.pa [data-key="${item}"]`)
       for (let i = 0; i < 4 && item !== undefined && (await target.count()) === 0; i++) { await i1.locator('.pa-m:not(.open) .pa-hd').first().click(); await sleep(250) }
       await target.scrollIntoViewIfNeeded()
-      const box = (await target.boundingBox())!
-      const px = box.x + Math.min(box.width / 2, 60)
-      const py = box.y + box.height / 2
-      // The balloon comes up where the pointer FIRST meets the subject (it stays there so the pointer can reach it).
-      const ax = px - 30
-      await page.mouse.move(ax, py)
-      await page.mouse.move(px, py, { steps: 3 })
-      const balloon = i1.locator('.is-disc')
-      await balloon.waitFor({ state: 'visible' })
-      const r = (await balloon.boundingBox())!
-      const off = { dx: Math.round(r.x - (ax + 12)), dy: Math.round(r.y - (py + 8)) }
-      balloons.push(`${item === undefined ? 'title' : 'item'}: pointer entered at (${Math.round(ax)},${Math.round(py)}) balloon rect x=${Math.round(r.x)} y=${Math.round(r.y)} w=${Math.round(r.width)} h=${Math.round(r.height)} offset from the pointer+12/+8 = (${off.dx},${off.dy})`)
-      assert.ok(Math.abs(off.dx) <= 24 && Math.abs(off.dy) <= 24, `the balloon should land at the pointer; measured ${balloons.at(-1)}`)
-      assert.equal(await balloon.innerText(), 'Discutir')
-      await balloon.click()
-      const number = I1.number
-      return item === undefined
-        ? { label: `issue#${number}`, link: issueUrl(I1.id) }
-        : { label: `issue#${number} · Tarefa c`, link: issueUrl(I1.id, item) }
+      await (item === undefined ? i1.locator('.is-signs-p [data-id="issues.discuss"]') : target.locator('.is-ia > [data-do="issues.discuss"]')).first().click()
+      return item === undefined ? { link: issueUrl(I1.id), words: 'Levantar a planta' } : { link: issueUrl(I1.id, item), words: 'Tarefa c' }
     }
-    /** The box in `where` says "citando …"; what is sent carries the link at the start of the body. */
-    const boxSays = async (where: string, quote: { label: string; link: string }, word: string): Promise<void> => {
+    /** The box in `where` has the citation; what is sent carries the link at the start of the body. */
+    const boxSays = async (where: string, quote: { link: string; words: string }, word: string): Promise<void> => {
       const bar = page.locator(`${where} .ch-reply.quote`)
       await bar.waitFor({ state: 'visible' })
-      assert.ok((await bar.locator('.ch-reply-who').innerText()).startsWith(`citando ${quote.label}`), `the bar says "citando ${quote.label}"; it says ${await bar.innerText()}`)
+      assert.ok((await bar.locator('.ch-cite').innerText()).includes(quote.words), `the citation shows "${quote.words}"; it shows ${await bar.innerText()}`)
       assert.equal(await bar.getAttribute('data-link'), quote.link)
       const field = page.locator(`${where} .ch-field`)
       await field.fill(word)
@@ -556,19 +554,19 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     const q2 = await discuss(taskC)
     await boxSays(`.ch-pane[data-channel="${hz}"]`, q2, 'item pela aba escondida')
 
-    // 2c. the channel open nowhere: the quick view (peek) is the door, never a new tab; the box must carry the quote.
+    // 2c. the channel open nowhere: the issue's own tab turns to it, never a new tab; its box must carry the quote.
+    const HERE = `.is-pane.is-flipped .ch-pane[data-channel="${hz}"]`
     console.log('step 2c')
     await page.evaluate(id => window.__tether.closePanel(id), `channel:${hz}`)
     await page.waitForFunction(id => !window.__tether.panelIds().includes(id), `channel:${hz}`)
     for (const [item, word] of [[undefined, 'oi sem aba'], [taskC, 'item sem aba']] as const) {
       const q = await discuss(item)
-      await until(async () => (await page.evaluate(() => window.__tether.peekState() as { open: boolean }).then(p => p.open)), 15_000, 'the quick view to open for the channel')
-      assert.equal(await page.evaluate(id => window.__tether.panelIds().includes(id), `channel:${hz}`), false, 'Discutir with the channel open nowhere opens the quick view, not a new tab')
-      await boxSays(`#peek .ch-pane[data-channel="${hz}"]`, q, word)
-      await page.click('#peek .peek-close'); await page.waitForSelector('#peek', { state: 'hidden' })
+      await turned.waitFor()
+      assert.equal(await page.evaluate(id => window.__tether.panelIds().includes(id), `channel:${hz}`), false, 'Discutir with the channel open nowhere turns this tab, and opens no new one')
+      await boxSays(HERE, q, word)
     }
 
-    // 2a. the channel open on another desk
+    // 2a. the channel open on another desk: the person stays where she is
     console.log('step 2a')
     const desk1 = await page.evaluate(() => window.__tether.activeDesk())
     const desk2 = await page.evaluate(() => window.__tether.createDesk('after'))
@@ -586,20 +584,13 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     await page.waitForFunction(d => window.__tether.activeDesk() === d, desk1)
     await activate(`issue:${I1.id}`)
     const q5 = await discuss(undefined)
-    await page.waitForFunction(d => window.__tether.activeDesk() === d, desk2).catch(() => undefined)
-    const deskAfter = await page.evaluate(() => window.__tether.activeDesk())
-    console.log(`Discutir with the channel on another desk: desk before ${desk1}, channel on ${desk2}, desk after ${deskAfter}`)
-    assert.equal(deskAfter, desk2, 'the door of the channel takes the person to the desk where its tab is')
-    await until(() => tabActive(`channel:${hz}`), 10_000, 'the channel\'s tab, on its desk, to be the active one')
-    await boxSays(`.ch-pane[data-channel="${hz}"]`, q5, 'oi pela outra mesa')
-    const q6 = await (async () => {
-      await page.evaluate(id => window.__tether.switchDesk(id), desk1)
-      await page.waitForFunction(d => window.__tether.activeDesk() === d, desk1)
-      return discuss(taskC)
-    })()
-    await page.waitForFunction(d => window.__tether.activeDesk() === d, desk2)
-    await boxSays(`.ch-pane[data-channel="${hz}"]`, q6, 'item pela outra mesa')
-    console.log(`balloon rects:\n  ${balloons.join('\n  ')}`)
+    await turned.waitFor()
+    await boxSays(HERE, q5, 'oi pela outra mesa')
+    const q6 = await discuss(taskC)
+    await turned.waitFor()
+    await boxSays(HERE, q6, 'item pela outra mesa')
+    assert.equal(await page.evaluate(() => window.__tether.activeDesk()), desk1, 'the desk did not change')
+    await turnBack()
     sameOwners()
 
     // ================= 5. a hidden issue tab does not paint ===========================================================================

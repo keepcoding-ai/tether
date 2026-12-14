@@ -37,6 +37,8 @@ export interface ActResult { acted: boolean; summary: Summary; rev: number; item
 /** `close` never refuses: it answers what stays open. */
 export interface CloseResult extends ActResult { open: { questions: Question[]; plan: PlanItem[]; deliverables: Deliverable[] } }
 export interface ActivityLine { at: string; by: string; byName: string; act: string; item?: string; text: string; n: number }
+/** What became of the person's word to an agent: `unsent`, it is written in the agent's box and was not sent. */
+export interface Told { agent: string; name: string; state: 'inside' | 'typed' | 'queued' | 'dropped'; unsent?: true }
 export interface IssueLink { id: string; number: number; item?: string; url: string }
 /** What the verb `workflow` answers to the screen: words (a note, as when the issue already had the rules) and the data of the act. */
 export interface WorkflowDone { text?: string; data?: { workflows?: SharedInfo[]; workflow?: { id: string; name: string; line?: string; rules: string[] }; unchanged?: boolean } }
@@ -66,7 +68,7 @@ export class IssueRequestError extends Error {
 
 const WHAT: Record<string, string> = {
   list: 'ler a lista de issues', read: 'ler a issue', create: 'abrir a issue', set: 'mudar a issue', item: 'mudar o item', ask: 'perguntar',
-  resolve: 'resolver a pergunta', approve: 'aprovar', return: 'devolver', close: 'fechar a issue', reopen: 'reabrir a issue', link: 'copiar o link',
+  resolve: 'resolver a pergunta', discuss: 'falar com o agente', approve: 'aprovar', return: 'devolver', close: 'fechar a issue', reopen: 'reabrir a issue', link: 'copiar o link',
   activity: 'ler o histórico', channel: 'ligar a issue ao canal', desk: 'levar a issue para uma mesa',
   suspend: 'suspender a issue', hibernate: 'hibernar a issue', resume: 'retomar a issue', seen: 'marcar a pausa como vista',
   block: 'gravar o trecho do item', workflow: 'mudar o workflow', 'workflow-list': 'ler os workflows compartilhados', 'workflow-save': 'salvar o workflow como compartilhado', 'workflow-remove': 'apagar o workflow compartilhado', 'workflow-uses': 'ler quem usa o workflow', 'workflow-rename': 'renomear o workflow compartilhado', 'workflow-duplicate': 'duplicar o workflow compartilhado', 'workflow-bring': 'trazer a mudança da cópia para o modelo', attach: 'anexar o arquivo', detach: 'tirar o anexo', path: 'achar a pasta dos anexos',
@@ -408,7 +410,13 @@ export class IssuesClient {
   askQuestion(issue: string, question: string, rest: { detail?: string; suggestion?: string; options?: string[] } = {}): Promise<ActResult> {
     return this.call('ask', issue, { issue, question, ...rest })
   }
+  /** The person's word about the issue, or an item of it, straight to an agent. */
+  discuss(issue: string, agent: string, item: string | undefined, text: string): Promise<Told> {
+    return this.call('discuss', issue, { issue, agent, ...(item === undefined ? {} : { item }), ...(text ? { text } : {}) })
+  }
   resolve(issue: string, item: string, answer?: string): Promise<ActResult> { return this.call('resolve', issue, { issue, item, ...(answer ? { answer } : {}) }) }
+  /** The person's answer in the place of the one a resolved question has, in one write. */
+  answerAgain(issue: string, item: string, answer: string): Promise<ActResult> { return this.call('resolve', issue, { issue, item, answer, reopen: true }) }
   reopenQuestion(issue: string, item: string): Promise<ActResult> { return this.call('resolve', issue, { issue, item, reopen: true }) }
   approve(issue: string, items: string[]): Promise<ActResult> { return this.call('approve', issue, { issue, items }) }
   /** `note` is optional for the person. */

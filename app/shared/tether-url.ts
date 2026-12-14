@@ -6,6 +6,7 @@
 //       ?slot=<pane id>            the agent that asks (`tether focus` inside its pane): what is born goes where the daemon places it
 //   tether://issue/<issue id>       an issue's pane (the issues extension serves it: opened or brought forward)
 //       ?item=<item id>            the item to reveal in it (q3, p12, y1, d2: the letter names the list)
+//       ?attachment=<file name>    an attachment of it to reveal (`item` is then `file:<name>`)
 //       &pad=…&slot=…&front=1      as for a note (pad: opened INSIDE it) and a channel (slot: the agent that asks)
 //   tether://workflow/<id>          a shared workflow's pane (the issues extension serves it: opened or brought forward)
 //   tether://note?path=<abs path>   a file: the note open on it is revealed, or the file is opened as a note
@@ -47,6 +48,18 @@ const ABSOLUTE = /^(?:[a-zA-Z]:[\\/]|\/(?!\/))/
 /** An issue's id (`i_` + 7 base36) and an item's (`q`uestion, `p`lan, `y`ours, `d`eliverable, `r`ule of the workflow, `dev`iation + a counter): the contract of extensions/issues/rules.ts, which takes them from here. */
 export const ISSUE_ID_RE = /^i_[0-9a-z]{7}$/
 export const ITEM_ID_RE = /^(dev|[qpydr])([1-9]\d*)$/
+/**
+ * An attachment of an issue has no id: where an item is named, it is `file:<name>` (a name alone, never a path). In the link it is a
+ * parameter of its own, so whoever only knows the items still reads the issue.
+ */
+export const ATTACHMENT_PREFIX = 'file:'
+export const attachmentItem = (name: string): string => `${ATTACHMENT_PREFIX}${name}`
+/** The file's name in an item key that names an attachment; undefined for any other item. */
+export const attachmentName = (item: string): string | undefined => (item.startsWith(ATTACHMENT_PREFIX) ? item.slice(ATTACHMENT_PREFIX.length) : undefined)
+const isFileName = (name: string): boolean => name !== '' && name.length <= 255 && !/[\\/\u0000-\u001f]/.test(name)
+/** encodeURIComponent leaves the marks a text reader may take for the end of a link. */
+const encodeName = (name: string): string => encodeURIComponent(name).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+
 /** A board's id (`b_` + 7 base36), the same shape as an issue's. */
 export const BOARD_ID_RE = /^b_[0-9a-z]{7}$/
 /** A shared workflow's id (`w_` + 7 base36), the shape extensions/issues/daemon/workflows.ts writes. */
@@ -77,7 +90,7 @@ export function noteUrl(path: string, pad?: NotePad, slot?: string, front?: bool
 export function issueUrl(id: string, item?: string, pad?: NotePad, slot?: string, front?: boolean): string {
   const asker = pad ? pad.slot : slot
   const query = [
-    ...(item ? [`item=${encodeURIComponent(item)}`] : []),
+    ...(item ? [attachmentName(item) !== undefined ? `attachment=${encodeName(attachmentName(item)!)}` : `item=${encodeURIComponent(item)}`] : []),
     ...(pad ? [`pad=${pad.scope}`] : []),
     ...(asker ? [`slot=${encodeURIComponent(asker)}`] : []),
     ...(front ? ['front=1'] : []),
@@ -155,8 +168,11 @@ export function parseTetherUrl(text: string): TetherLink | undefined {
     let id: string
     try { id = decodeURIComponent(url.pathname.replace(/^\/+|\/+$/g, '')) } catch { return undefined }
     if (!ISSUE_ID_RE.test(id)) return undefined
-    const item = url.searchParams.get('item')
-    if (item !== null && !ITEM_ID_RE.test(item)) return undefined
+    const named = url.searchParams.get('item')
+    if (named !== null && !ITEM_ID_RE.test(named)) return undefined
+    const file = url.searchParams.get('attachment')
+    if (file !== null && !isFileName(file)) return undefined
+    const item = named ?? (file !== null ? attachmentItem(file) : null)
     const scope = url.searchParams.get('pad')
     const slot = url.searchParams.get('slot')
     if (slot !== null && !PANE_ID.test(slot)) return undefined

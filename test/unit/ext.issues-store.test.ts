@@ -1,6 +1,6 @@
 // The issues' record (extensions/issues/daemon/store.ts) over the real asynchronous io in temporary homes: what an act writes
 // and announces, what the index costs, and what is found again after a restart, a crash or a hand edit. `spy` counts the calls.
-import { after, describe, test } from 'node:test'
+import { after, describe, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -270,13 +270,26 @@ describe('after a restart', () => {
 
 describe('the index in memory', () => {
   test('many acts are one write of it, after the delay', async () => {
-    const { s, calls } = open(await newHome(), { flushMs: 400 })
-    const { issue: { id } } = await create(s)
-    for (let i = 0; i < 5; i++) await askIn(s, id, `${i}?`)
-    assert.equal(count(calls, 'writeTextAtomic index.json'), 0)
-    for (let i = 0; i < 100 && count(calls, 'writeTextAtomic index.json') === 0; i++) await new Promise((r) => setTimeout(r, 50))
-    await s.dispose()
-    assert.equal(count(calls, 'writeTextAtomic index.json'), 1)
+    // The delay runs by the test's hand: however slow the disk is, it ends only when the test says so.
+    mock.timers.enable({ apis: ['setTimeout'] })
+    try {
+      const home = await newHome()
+      let wrote = (): void => {}
+      const written = new Promise<void>((done) => { wrote = done })
+      const { s, calls } = open(home, { flushMs: 400, io: { writeTextAtomic: async (path, text) => { await fsIo.writeTextAtomic(path, text); if (path.endsWith('index.json')) wrote() } } })
+      const { issue: { id } } = await create(s)
+      for (let i = 0; i < 5; i++) await askIn(s, id, `${i}?`)
+      mock.timers.tick(399)
+      await new Promise((r) => setImmediate(r))
+      assert.equal(count(calls, 'writeTextAtomic index.json'), 0)
+      mock.timers.tick(1)
+      await written
+      const file = JSON.parse(await fsIo.readText(join(home, 'issues', 'index.json'))) as { issues: Summary[] }
+      assert.equal(file.issues[0]!.questions, 5, 'the one write has every act')
+      mock.timers.tick(4000)
+      await s.dispose()
+      assert.equal(count(calls, 'writeTextAtomic index.json'), 1)
+    } finally { mock.timers.reset() }
   })
 
   test('a hand edit is followed by whoever reads, and the screen is told to read again', async () => {

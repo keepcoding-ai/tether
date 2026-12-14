@@ -88,6 +88,7 @@ export function activate(ui: TetherUi): Disposable[] {
     say: (text) => { ui.toast.show({ text, ms: 4000 }) },
     follow: (issue) => { ui.links.follow({ kind: 'issue', id: issue }) },
     close: (paneId) => { ui.panes.close(paneId) },
+    move: (paneId) => { ui.panes.move(paneId) },
     now: () => Date.now(),
     desks,
     deskList: () => ui.desks.list().map((d) => ({ id: d.id, name: d.name })),

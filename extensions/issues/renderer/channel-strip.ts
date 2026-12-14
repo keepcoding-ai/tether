@@ -75,12 +75,12 @@ export class ChannelStrips implements ChannelStripProvider {
   /** How many channels are held (for tests). */
   get channels(): number { return this.held.size }
 
-  stripOf(channelId: string): ChannelStrip | undefined {
+  stripOf(channelId: string, within?: string): ChannelStrip | undefined {
     const issues = this.held.get(channelId)
     if (!issues) { this.read(channelId); return undefined }
     this.held.delete(channelId)
     this.held.set(channelId, issues)
-    const pick = currentOf([...issues.values()], this.chosen.get(channelId))
+    const pick = currentOf([...issues.values()].filter((s) => s.id !== within), this.chosen.get(channelId))
     if (!pick) return undefined
     const { current, others } = pick
     const now = nowText(current)

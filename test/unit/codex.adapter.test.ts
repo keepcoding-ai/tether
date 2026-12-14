@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import '../../src/doctor.ts'
 import { codexAgent } from '../../extensions/codex/daemon.ts'
 import { codexAdapter, codexSkills, findRollout, indexTitle, mcpServerOverrides, parseTopLevelNotify, uuidV7Time, withCodexMcpOverrides } from '../../src/agents/codex.ts'
-import { resolveCodexCommand } from '../../src/exec/ops-agents.ts'
+import { loadSkills, resolveCodexCommand } from '../../src/exec/ops-agents.ts'
 import { createExecutor } from '../../src/exec/executor.ts'
 import { McpNameCollisionError, httpMcpConfigOf } from '../../src/agents/mcp.ts'
 import type { SlotMeta } from '../../src/core/event.ts'
@@ -161,8 +161,32 @@ describe('codex MCP and skills', () => {
     const [key, ...rest] = p.args[1]!.split('=')
     assert.equal(key, 'developer_instructions')
     const text = JSON.parse(rest.join('=')) as string
-    assert.match(text, /<skill name="todo">\nfaça\n<\/skill>/)
+    assert.ok(text.includes(`<skill name="todo" folder="${dir.replace(/\\/g, '/')}">\nfaça\n</skill>`), text)
     assert.ok(!p.args[1]!.includes('\n'), 'no raw newline on the command line')
+  })
+
+  test('skills with agents: a role file per agent and -c agents.<name>.*, the prompt ending with where the skill lives', async () => {
+    const lib = join(dir, 'lib-ag')
+    mkdirSync(join(lib, 'dev', 'agents'), { recursive: true })
+    writeFileSync(join(lib, 'dev', 'SKILL.md'), '---\nname: dev\ndescription: d\n---\nbody\n')
+    writeFileSync(join(lib, 'dev', 'agents', 'knot.md'), '---\nname: knot\ndescription: the "engineer" of x\n---\n\nYou are Knot.\n')
+    mkdirSync(join(lib, 'gated', 'agents'), { recursive: true })
+    writeFileSync(join(lib, 'gated', 'SKILL.md'), '---\nname: gated\ndescription: d\nagents: claude\n---\nbody\n')
+    writeFileSync(join(lib, 'gated', 'agents', 'hidden.md'), '---\nname: hidden\ndescription: h\n---\nx\n')
+    const skills = loadSkills(lib)
+    const home = join(dir, 'home-ag')
+    const p = await codexSkills.inject({ command: 'c', args: ['--x'], cwd: dir, env: {} }, { home, version: 'v', exec: createExecutor({ mode: 'inline' }), skills })
+    const file = join(home, 'skills', 'codex', 'agents', 'knot.toml').replace(/\\/g, '/')
+    assert.deepEqual(p.args.slice(3), ['-c', 'agents.knot.description="the \\"engineer\\" of x"', '-c', `agents.knot.config_file=${JSON.stringify(file)}`])
+    assert.ok(!p.args.some((a) => a.includes('hidden')))
+    const toml = readFileSync(file, 'utf8')
+    assert.match(toml, /^name = "knot"$/m)
+    assert.match(toml, /^description = "the \\"engineer\\" of x"$/m)
+    const instr = JSON.parse(/^developer_instructions = (.*)$/m.exec(toml)![1]!) as string
+    const skillFile = join(lib, 'dev', 'SKILL.md').replace(/\\/g, '/')
+    assert.ok(instr.startsWith('You are Knot.'))
+    assert.ok(instr.trimEnd().endsWith(`The \`dev\` skill is the file ${skillFile}; its other files are in that folder.`))
+    assert.ok(!existsSync(join(home, 'skills', 'codex', 'agents', 'hidden.toml')))
   })
 
   test('contribution: name, http MCP, no channel, dev profile', () => {

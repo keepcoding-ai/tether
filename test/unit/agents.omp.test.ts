@@ -199,6 +199,29 @@ describe('omp contribution', () => {
     assert.ok(!existsSync(join(skillsDir, 'only-claude')))
   })
 
+  test('skills with agents: agents/<name>.md in the root, which goes with -e after --skill; no agent, no -e', async () => {
+    const lib = join(dir, 'lib-ag')
+    mkdirSync(join(lib, 'dev', 'agents'), { recursive: true })
+    writeFileSync(join(lib, 'dev', 'SKILL.md'), '---\nname: dev\ndescription: d\n---\nbody\n')
+    writeFileSync(join(lib, 'dev', 'agents', 'knot.md'), '---\nname: knot\ndescription: the "engineer"\n---\n\nYou are Knot.\n')
+    mkdirSync(join(lib, 'gated'), { recursive: true })
+    writeFileSync(join(lib, 'gated', 'SKILL.md'), '---\nname: gated\ndescription: d\nagents: claude\n---\nbody\n')
+    mkdirSync(join(lib, 'gated', 'agents'))
+    writeFileSync(join(lib, 'gated', 'agents', 'hidden.md'), '---\nname: hidden\ndescription: h\n---\nx\n')
+    mkdirSync(join(lib, 'plain'), { recursive: true })
+    writeFileSync(join(lib, 'plain', 'SKILL.md'), '---\nname: plain\ndescription: d\n---\nbody\n')
+    const skills = loadSkills(lib)
+    const bundle: SkillBundle = { skills, home: join(dir, 'home-ag'), version: skillsVersion(skills), exec }
+    const base: LaunchPlan = { command: 'bun', args: ['cli.js', '-e', 'x'], cwd: '.', env: {} }
+    const out = await ompAgent.skills!.inject(base, bundle)
+    const root = join(bundle.home, 'skills', 'omp')
+    assert.deepEqual(out.args, ['cli.js', '-e', 'x', '--skill', join(root, 'skills'), '-e', root])
+    assert.match(readFileSync(join(root, 'agents', 'knot.md'), 'utf8'), /^---\nname: knot/)
+    assert.ok(!existsSync(join(root, 'agents', 'hidden.md')), 'a skill for another engine brings no agent')
+    const plain = await ompAgent.skills!.inject(base, { ...bundle, home: join(dir, 'home-plain'), skills: skills.filter((s) => s.name !== 'dev') })
+    assert.equal(plain.args.length, 5)
+  })
+
   test('doctor: install hint by bun, omp/<version> parsed, turn reported by the slot extension', async () => {
     const spec = { ...ompResolveSpec, label: 'oh-my-pi', install: OMP_INSTALL_HINT, turnReport: { via: 'plugin' as const, detail: 'x' } }
     assert.equal(OMP_INSTALL_HINT, 'bun install -g @oh-my-pi/pi-coding-agent')

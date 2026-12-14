@@ -21,6 +21,7 @@ import arrowClockwise from '@phosphor-icons/core/assets/regular/arrow-clockwise.
 import arrowUUpLeft from '@phosphor-icons/core/assets/regular/arrow-u-up-left.svg'
 import handGrabbing from '@phosphor-icons/core/assets/regular/hand-grabbing.svg'
 import arrowSquareOut from '@phosphor-icons/core/assets/regular/arrow-square-out.svg'
+import chatCircleDots from '@phosphor-icons/core/assets/regular/chat-circle-dots.svg'
 import caretDown from '@phosphor-icons/core/assets/regular/caret-down.svg'
 import caretUp from '@phosphor-icons/core/assets/regular/caret-up.svg'
 import cornersOut from '@phosphor-icons/core/assets/regular/corners-out.svg'
@@ -213,6 +214,7 @@ const SVG = {
   'arrow-counter-clockwise': arrowCounterClockwise,
   link: linkIcon,
   'link-simple': linkSimple,
+  'chat-circle-dots': chatCircleDots,
   'check-circle': checkCircle,
   'pause-circle': pauseCircle,
   'link-break': linkBreak,
