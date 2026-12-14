@@ -358,7 +358,7 @@ export interface Channels {
 /**
  * What another extension does to a common channel it keeps tied to a record of its own (an effort's channel, one to one).
  * Channels does not know what the record is: nothing in the channel says so, the record keeps the channel's id. Each gesture
- * runs in the channel's lane, like every gesture; none asks the rules who may (the record locks nothing); each line credits
+ * runs in the channel's lane, like every gesture; only `setOwner` asks the rules who may (the record locks nothing); each line credits
  * `by`, whoever did the act in the record (the person or an agent's slot). On a desk channel: 'bad-request'.
  */
 export interface LinkedGestures {
@@ -369,7 +369,8 @@ export interface LinkedGestures {
   open(owner: AgentId, input: { name: string; title: string; by: Who }): Promise<Outcome<{ channel: Channel; line: Line }>>
   /**
    * `owner` owns the channel and joins when not a member (out of `removed`); the old owner stays a member. Line
-   * `owner-changed` to every member. `changed: false` (no line) when it owns it already.
+   * `owner-changed` to every member. `changed: false` (no line) when it owns it already. Only `by` who commands the channel
+   * (`moderateRefusal`: the person, or the agent owner while it hears) hands it over; refused, the channel is left as it was.
    */
   setOwner(id: ChannelId, owner: AgentId, by: Who): Promise<Outcome<{ channel: Channel; changed: boolean; line?: Line }>>
   /**
@@ -1580,6 +1581,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (ch.closed) return fail('closed')
         if (!isAgent(owner)) return fail('unknown-agent')
         if (ch.owner.kind === 'agent' && ch.owner.id === owner && !ch.ownerEnded && isMember(ch, owner)) return { ok: true as const, channel: ch, changed: false }
+        // The record locks nothing, the channel does: only who commands it hands it over.
+        const may = moderateRefusal(by, ch)
+        if (may) return fail(may)
         await store.setOwner(id, { kind: 'agent', id: owner, name: nameOf(owner) })
         const joined = await store.join(id, owner, nameOf(owner), by === owner ? 'self' : by)
         if (!joined.ok) return joined
