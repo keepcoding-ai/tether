@@ -75,14 +75,18 @@ function iconButton(id: string, iconName: string, tip: string, key?: string): HT
   return b
 }
 
-/** An error as a line: an old tetherd's refusal of the Keep's relay becomes the restart hint, with its button. */
+/**
+ * An error as a line. An old tetherd's refusal of the Keep's relay is not a break, only news (the screen is newer than the
+ * tetherd): it reads in the normal text colour, and its button ("Reiniciar o tetherd…") is the caller's, on the actions line.
+ */
 function errorBox(text: string): HTMLElement {
-  if (!staleDaemonRefusal(text)) { const e = el('p', 'rr-err', text); e.setAttribute('role', 'alert'); return e }
-  const box = el('div', 'rr-stale')
-  box.setAttribute('role', 'alert')
-  box.append(el('p', 'rr-err', STALE_DAEMON_HINT), button('restart-daemon', STALE_DAEMON_RESTART, 'Reinicia o tetherd com o código novo; pergunta antes de encerrar os agentes'))
-  return box
+  const stale = staleDaemonRefusal(text)
+  const e = el('p', stale ? 'rr-stale' : 'rr-err', stale ? STALE_DAEMON_HINT : text)
+  e.setAttribute('role', stale ? 'status' : 'alert')
+  return e
 }
+
+const restartButton = (): HTMLButtonElement => button('restart-daemon', STALE_DAEMON_RESTART, 'Reinicia o tetherd com o código novo; pergunta antes de encerrar os agentes', 'pri')
 
 const errText = (e: unknown): string => {
   const m = e instanceof Error ? e.message : String(e)
@@ -251,9 +255,13 @@ export class DevicesView {
     if (plan.terms) { const t = el('p', 'rr-note', plan.terms); t.dataset.role = 'keep-terms'; parts.push(t) }
     if (this.keepError) parts.push(errorBox(this.keepError))
     const acts = el('div', 'rr-acts')
-    const go = button('keep-go', plan.label, plan.terms ? `Grava que você aceitou este texto e liga o acesso pelo ${KEEP_NAME}` : `Liga o acesso pelo ${KEEP_NAME}`, 'pri')
-    go.disabled = this.busy.has('server')
-    acts.append(go)
+    // An old tetherd refused: clicking "Aceitar e ligar" again only repeats it, so the restart takes its place.
+    if (staleDaemonRefusal(this.keepError)) acts.append(restartButton())
+    else {
+      const go = button('keep-go', plan.label, plan.terms ? `Grava que você aceitou este texto e liga o acesso pelo ${KEEP_NAME}` : `Liga o acesso pelo ${KEEP_NAME}`, 'pri')
+      go.disabled = this.busy.has('server')
+      acts.append(go)
+    }
     if (!first) acts.append(button('keep-cancel', 'Cancelar', 'Fecha sem mudar nada'))
     parts.push(acts)
     if (first) {
@@ -371,7 +379,9 @@ export class DevicesView {
     const add = (b: HTMLButtonElement): void => { b.disabled = busy; acts.append(b) }
     const choosing = this.editing || this.keepOpen
     // With the Keep's new text open, "Aceitar e ligar" is the one way on.
-    if (st.kind === 'off' && !(this.keepOpen && st.keep)) add(button('on-again', 'Ligar de novo', st.server ? `Liga pelo ${st.keep ? '' : 'servidor '}${st.server}, sem digitar nada` : 'Liga pelo servidor de antes', 'pri'))
+    const stale = staleDaemonRefusal(this.headError)
+    if (stale) acts.append(restartButton())
+    if (st.kind === 'off' && !stale && !(this.keepOpen && st.keep)) add(button('on-again', 'Ligar de novo', st.server ? `Liga pelo ${st.keep ? '' : 'servidor '}${st.server}, sem digitar nada` : 'Liga pelo servidor de antes', 'pri'))
     if (st.kind === 'down') add(button('retry', 'Tentar agora', 'Tenta alcançar o servidor agora', 'pri'))
     if ((st.kind === 'down' || st.kind === 'refused') && !choosing) add(button('server-edit', 'Trocar servidor…', 'Escolhe outro servidor'))
     if (st.kind === 'on' || st.kind === 'down' || st.kind === 'refused') add(button('off', 'Desligar', 'Derruba todos os aparelhos agora; os pareamentos continuam'))

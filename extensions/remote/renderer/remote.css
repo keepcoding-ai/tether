@@ -29,7 +29,7 @@
 .rr-ib[aria-expanded="true"] { background: var(--bg-hover); color: var(--fg); }
 .rr-note { margin: 0; color: var(--fg-dim); font-size: 11.5px; line-height: 1.4; }
 .rr-srv { display: flex; flex-wrap: wrap; align-items: baseline; }
-.rr-stale { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.rr-stale { margin: 0; color: var(--fg); font-size: 11.5px; line-height: 1.4; text-wrap: balance; }
 .rr-err { margin: 0; color: var(--err); font-size: 11.5px; line-height: 1.4; }
 
 /* The server form: the first time, and "Trocar servidor…". */
@@ -114,7 +114,13 @@
    the value drops to its own full-width line, and inside it the hint drops under the QR. Flex wrap, no window media query. */
 .rr-way[data-way="qr"] { flex-wrap: wrap; }
 .rr-way[data-way="qr"] > .rr-way-v { flex: 1 1 314px; flex-wrap: wrap; }
-.rr-way[data-way="qr"] .rr-way-none { flex: 1 1 160px; text-align: end; }
+.rr-way[data-way="qr"] .rr-way-none { flex: 1 1 160px; text-align: end; text-wrap: balance; }
+/* Wrapped (the sheet is narrower than the camera row's 314 px + icon + name): QR and hint start at the left, the hint under the QR. */
+.rr-sheet { container-type: inline-size; }
+@container (max-width: 520px) {
+  .rr-way[data-way="qr"] > .rr-way-v { justify-content: flex-start; }
+  .rr-way[data-way="qr"] .rr-way-none { text-align: start; }
+}
 /* Copy shows on hover and on focus (the row's own pseudo-classes, low in the tree). */
 .rr-way .rr-ib[data-rr^="copy-"] { opacity: 0; }
 .rr-way:hover .rr-ib[data-rr^="copy-"], .rr-way:focus-within .rr-ib[data-rr^="copy-"] { opacity: 1; }
