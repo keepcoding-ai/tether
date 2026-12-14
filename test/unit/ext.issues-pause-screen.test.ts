@@ -131,7 +131,7 @@ describe('the form', () => {
 describe('the tab', () => {
   test('the bar shows the pause and "pode voltar"; the strip its reason, age and Retomar; the way back is a line', async () => {
     const r = await setupActs(paused({ seen: true, canReturn: true, back: { phrase: 'quando o cliente responder' } }))
-    assert.ok(barWords(r).includes('suspended'))
+    assert.ok(barWords(r).includes('suspensa'))
     assert.ok(barWords(r).includes('pode voltar'))
     const strip = r.el.querySelector('.is-strip')!
     assert.equal(strip.hidden, false)
@@ -145,7 +145,7 @@ describe('the tab', () => {
   })
   test('not paused: no pause word, no line', async () => {
     const r = await setupActs(new Scene('a'))
-    assert.ok(!barWords(r).some((w) => /suspended|hibernated|pode voltar/.test(w)))
+    assert.ok(!barWords(r).some((w) => /suspensa|hibernada|pode voltar/.test(w)))
     assert.equal(r.el.querySelector('.is-strip')!.hidden, true)
     assert.equal(r.el.querySelector('.is-pnote')!.hidden, true)
   })

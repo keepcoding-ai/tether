@@ -7,6 +7,7 @@ import { base36, oneLine } from '../../app/shared/records/ids.ts'
 import { ISSUE_ID_RE, ITEM_ID_RE, issueUrl } from '../../app/shared/tether-url.ts'
 import type { PlanView } from './plan-walk.ts'
 import { asList } from './wf-origin.ts'
+import { PAUSE_NAME } from './words.ts'
 import type { ActivityEntry, Deliverable, DeliverableState, Issue, ItemsDoc, Pause, PauseKind, PlanItem, PlanState, Question, List, Section, Stage, Summary } from './schema.ts'
 
 /** The author id of the person; any other author is an agent's slot id. */
@@ -250,7 +251,7 @@ export function reopenIssue(issue: Issue, note: string | undefined, stamp: Stamp
 
 // ---- pauses ----------------------------------------------------------------------------------
 
-export const PAUSE_NAME: Record<PauseKind, string> = { suspended: 'suspensa', hibernated: 'hibernada' }
+export { PAUSE_NAME }
 const PAUSE_VERB: Record<PauseKind, 'suspend' | 'hibernate'> = { suspended: 'suspend', hibernated: 'hibernate' }
 const PAUSE_DONE: Record<PauseKind, string> = { suspended: 'suspendeu', hibernated: 'hibernou' }
 
