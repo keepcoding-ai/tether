@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { DeskMapSender, deskMapOf, mapSignature, shouldSendMap } from '../../app/renderer/door/desk-map.ts'
 import { emptyLayout, type DeskLayout, type Layout } from '../../app/renderer/layout.ts'
 import type { DeskMap } from '../../src/daemon/protocol.ts'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DeskService, parseDeskMap } from '../../src/daemon/door/desks.ts'
@@ -152,6 +152,73 @@ describe('the desk on the screen', () => {
     await send(layoutOf([desk('d1', 'A', { f: { p1: 'terminal', p2: 'terminal' } }), two[1]!], { activeDesk: 'd2' }))
     assert.deepEqual([heard, broadcasts], [2, 2])
     assert.equal(svc.onScreen(), 'd2')
+    await svc.flush()
+  })
+})
+
+describe('the title and the file of each pane (tether de bolso, item 6)', () => {
+  /** A desk whose one frame holds panes with their saved title and params (pane id -> [component, title, params]). */
+  function deskWith(id: string, panes: Record<string, [string, string?, Record<string, unknown>?]>): DeskLayout {
+    const panels = Object.fromEntries(Object.entries(panes).map(([pid, [contentComponent, title, params]]) => [pid, { id: pid, contentComponent, ...(title !== undefined ? { title } : {}), ...(params ? { params } : {}) }]))
+    return { id, name: id, color: 'blue', frames: { grid: {}, views: { f: { grid: {}, panels, activeGroup: 'g' } } } } as unknown as DeskLayout
+  }
+  const fileOf = (component: string, params: unknown): string | undefined =>
+    component === 'note-pane' ? ((params as { note?: { path?: string } } | undefined)?.note?.path) : undefined
+
+  test('every pane says its tab\'s title; only the types that show a file say it, read off the params by their fileOf', () => {
+    const layout = layoutOf([deskWith('d1', {
+      t1: ['terminal', 'knot'],
+      n1: ['note-pane', 'plano.md', { note: { path: 'C:/obra/plano.md' } }],
+      n2: ['note-pane', ''],
+      b1: ['browser.tab', 'Site', { url: 'http://localhost:1', path: 'C:/não/é/arquivo' }],
+    })])
+    const map = deskMapOf(layout, typeOf, undefined, fileOf)
+    assert.deepEqual(map.desks[0]!.panes, [
+      { id: 'b1', type: 'browser.tab', title: 'Site' },
+      { id: 'n1', type: 'note', title: 'plano.md', file: 'C:/obra/plano.md' },
+      { id: 'n2', type: 'note' },
+      { id: 't1', type: 'terminal', title: 'knot' },
+    ])
+    assert.deepEqual(deskMapOf(layout, typeOf).desks[0]!.panes.find(p => p.id === 'n1'), { id: 'n1', type: 'note', title: 'plano.md' }, 'without fileOf no file')
+  })
+
+  test('the note\'s layouts read the file of a note and of every preview, nothing else', async () => {
+    const { noteLayout, mdPreviewLayout, htmlPreviewLayout, imagePreviewLayout } = await import('../../extensions/note/layouts.ts')
+    assert.equal(noteLayout.fileOf!({ note: { path: 'C:/a.md' } }), 'C:/a.md')
+    assert.equal(noteLayout.fileOf!({}), undefined)
+    for (const l of [mdPreviewLayout, htmlPreviewLayout, imagePreviewLayout]) assert.equal(l.fileOf!({ preview: { path: 'C:/b.png', kind: 'image' } }), 'C:/b.png')
+  })
+
+  test('the daemon keeps title and file (text within their ceilings) and drops anything else of a pane', () => {
+    const raw = { desks: [{ id: 'd1', name: 'A', kind: 'queue', panes: [
+      { id: 'n1', type: 'note', title: 'plano.md', file: 'C:/obra/plano.md', extra: 1 },
+      { id: 'n2', type: 'note', title: 7, file: '' },
+      { id: 'n3', type: 'note', title: 'x'.repeat(401), file: 'y'.repeat(4097) },
+    ] }], drawer: [{ id: 'n4', type: 'note', file: 'C:/g.md' }] }
+    const map = parseDeskMap(raw)!
+    assert.deepEqual(map.desks[0]!.panes, [{ id: 'n1', type: 'note', title: 'plano.md', file: 'C:/obra/plano.md' }, { id: 'n2', type: 'note' }, { id: 'n3', type: 'note' }])
+    assert.deepEqual(map.drawer, [{ id: 'n4', type: 'note', file: 'C:/g.md' }])
+  })
+
+  test('a map that differs only in titles or files is kept and written to disk, and tells nobody; a moved pane does', async () => {
+    const svc = new DeskService({ log: () => {} })
+    const home = mkdtempSync(join(tmpdir(), 'desk-labels-'))
+    let broadcasts = 0
+    let heard = 0
+    const port = { home, broadcast: () => { broadcasts++ }, list: () => [], meta: () => undefined } as never
+    ;(svc as unknown as { port: unknown }).port = port
+    ;(svc as unknown as { resolveReady(): void }).resolveReady()
+    svc.onDidChange(() => { heard++ })
+    const send = (layout: Layout) => svc.handleMap({ t: 'desk-map', map: deskMapOf(layout, typeOf, undefined, fileOf) } as never, undefined as never)
+    await send(layoutOf([deskWith('d1', { t1: ['terminal', '✳ knot'], n1: ['note-pane', 'a.md', { note: { path: 'C:/a.md' } }] })]))
+    assert.deepEqual([heard, broadcasts], [1, 1])
+    await send(layoutOf([deskWith('d1', { t1: ['terminal', '⠂ knot'], n1: ['note-pane', 'b.md', { note: { path: 'C:/b.md' } }] })]))
+    assert.deepEqual([heard, broadcasts], [1, 1], 'a title and a file changed: no listener, no broadcast')
+    assert.deepEqual(svc.map()!.desks[0]!.panes, [{ id: 'n1', type: 'note', title: 'b.md', file: 'C:/b.md' }, { id: 't1', type: 'terminal', title: '⠂ knot' }])
+    await svc.flush()
+    assert.equal(JSON.parse(readFileSync(join(home, 'desks.json'), 'utf8')).desks[0].panes[0].file, 'C:/b.md', 'the new file is on disk')
+    await send(layoutOf([deskWith('d1', { t1: ['terminal', '⠂ knot'] })]))
+    assert.deepEqual([heard, broadcasts], [2, 2], 'a pane closed: the listeners hear it')
     await svc.flush()
   })
 })
