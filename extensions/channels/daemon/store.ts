@@ -825,7 +825,6 @@ export async function openStore(io: DaemonIo, home: string, options: StoreOption
       if (ch.closed) return { ok: true, channel: ch, changed: false }
       const back = endReserve(ch, last)
       ch.closed = { at: stamp(), by }
-      delete ch.leftMarks
       await persist()
       return { ok: true, channel: ch, changed: true, ...(back.length ? { back } : {}) }
     },
