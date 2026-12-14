@@ -388,15 +388,16 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     await page.waitForSelector('.bl-row[data-kind="item"]', { timeout: 10_000 })
     const items = await page.locator('.bl-row[data-kind="item"] .bl-rt').allTextContents()
     // What the product's extensions declare as items today; the list is the catalog's, not the app's.
-    for (const name of ['Issues', 'Quadros', 'Prévias', 'Processos']) assert.ok(items.includes(name), `Itens shows ${name}: ${items.join(' | ')}`)
+    for (const name of ['Issues', 'Quadros', 'Notas', 'Prévias', 'Processos', 'Aparelhos']) assert.ok(items.includes(name), `Itens shows ${name}: ${items.join(' | ')}`)
     assert.ok(!items.includes('Frentes'), `an extension that is off on the machine declares nothing, and nothing of it shows: ${items.join(' | ')}`)
     assert.ok(!items.some((n) => /^(note|channel|web|terminal)$/i.test(n)), `no raw type as a name: ${items.join(' | ')}`)
     assert.equal(new Set(items).size, items.length, 'each once')
     await shot('390-6-itens')
-    // Issues, boards and efforts open their own screens (remote.web-items); the other rows still say "em breve".
-    await page.locator('.bl-row[data-kind="item"]', { hasText: 'Processos' }).click()
+    // Issues, boards, efforts, notes, previews and processes open their own screens (remote.web-items, remote.web-notes);
+    // the other rows (Aparelhos) still say "em breve".
+    await page.locator('.bl-row[data-kind="item"]', { hasText: 'Aparelhos' }).click()
     await page.waitForSelector('.bl[data-pane="detail"] .bl-soon', { timeout: 5_000 })
-    assert.equal(await text('.bl-dt'), 'Processos')
+    assert.equal(await text('.bl-dt'), 'Aparelhos')
     assert.match(await text('.bl-soon'), /Em breve/)
     await shot('390-7-item-em-breve')
     await page.click('.bl-back')
@@ -459,7 +460,7 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     await shot('1024-3-canal')
 
     await page.click('.bl-tab[data-tab="items"]')
-    await page.locator('.bl-row[data-kind="item"]', { hasText: 'Processos' }).click()
+    await page.locator('.bl-row[data-kind="item"]', { hasText: 'Aparelhos' }).click()
     await page.waitForSelector('.bl-main .bl-soon', { timeout: 5_000 })
     await shot('1024-4-itens')
 
