@@ -368,7 +368,7 @@ export class IssuePane {
     })
     this.makeBlocks()
     this.acts = acts
-    this.vision = this.makeVision(acts)
+    this.vision = this.makeVision()
     this.sections = new Sections({
       root: this.secs, scroller: this.element, linkify: (t) => this.host.linkify(t), acts,
       focusFallback: () => { this.element.focus({ preventScroll: true }) },
@@ -864,6 +864,12 @@ export class IssuePane {
   /** "Discutir esse assunto", of the issue (no item) or of an item: the same act as the signs'. */
   discuss(item?: string): Promise<void> { return this.acts?.discuss(item) ?? Promise.resolve() }
 
+  /** Asks the owner for a draft of the vision: the request goes written to the issue's conversation, for the person to send. `at`: where the menu that gives the issue a channel hangs. */
+  async askDraft(at: HTMLElement = this.talkAnchor(undefined)): Promise<void> {
+    const s = this.ref?.state().doc?.summary
+    if (s) await this.acts?.discuss(undefined, { draft: askDraftText(s.to, nameOf(s.to, s.toName)), at })
+  }
+
   /** Whether this pane is turned to this channel now. */
   shows(channel: string): boolean { return this.view === 'channel' && this.embedFor === channel }
 
@@ -951,7 +957,7 @@ export class IssuePane {
 
   // ---- the vision ----------------------------------------------------------------------------
 
-  private makeVision(acts: Acts): VisionSection {
+  private makeVision(): VisionSection {
     const { client } = this.host
     return new VisionSection({
       linkify: (t) => this.host.linkify(t), strips: this.strips,
@@ -962,10 +968,7 @@ export class IssuePane {
       redraw: (run) => { this.sections?.redrawVision(run) },
       visible: () => this.visible,
       alive: (id) => this.host.agents().some((a) => a.id === id && a.alive !== false),
-      askDraft: (at) => {
-        const s = this.ref?.state().doc?.summary
-        if (s) void acts.discuss(undefined, { draft: askDraftText(s.to, nameOf(s.to, s.toName)), at })
-      },
+      askDraft: (at) => { void this.askDraft(at) },
     })
   }
 
