@@ -99,7 +99,7 @@ export async function actOnIssue(c: Pick<BoardsCtx, 'door'>, raw: unknown): Prom
   }
   if (a.do === 'tags' || a.do === 'owner' || a.do === 'close' || a.do === 'reopen') {
     if (!d.set || !d.close || !d.reopen) return noActs()
-    if (a.do === 'tags' && a.tags === undefined) throw new BoardError('bad-arg', 'act tags: diga as tags que a issue deve ficar tendo')
+    if (a.do === 'tags' && a.tags === undefined) throw new BoardError('bad-arg', 'act tags: diga as etiquetas que a issue deve ficar tendo')
     if (a.do === 'owner' && a.owner === undefined) throw new BoardError('bad-arg', 'act owner: diga quem dirige (o id do painel do agente)')
     const r = a.do === 'tags' ? await d.set({ issue: a.issue, tags: a.tags ?? [] })
       : a.do === 'owner' ? await d.set({ issue: a.issue, owner: a.owner ?? '' })

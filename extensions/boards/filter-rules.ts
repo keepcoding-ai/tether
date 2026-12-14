@@ -148,7 +148,7 @@ const SAY: { [K in Cond]: Say<K> } = {
       ? { any: 'sem ', owner: 'não dirigidas por ', to: 'que não são para ', opened: 'não abertas por ' }[v.role] + n
       : { any: 'com ', owner: 'dirigidas por ', to: 'para ', opened: 'abertas por ' }[v.role] + n
   },
-  tags: (v) => `${v.how === 'none' ? 'sem ' : 'com '}${v.v.length > 1 ? 'as tags ' : 'a tag '}${(v.how === 'all' ? both : alt)(v.v)}`,
+  tags: (v) => `${v.how === 'none' ? 'sem ' : 'com '}${v.v.length > 1 ? 'as etiquetas ' : 'a etiqueta '}${(v.how === 'all' ? both : alt)(v.v)}`,
   dir: (v) => `${v.length > 1 ? 'dos projetos ' : 'do projeto '}${alt(v.map(dirName))}`,
   desk: (v, _name, deskName) => alt(v.map((d) => (d === HERE ? 'desta mesa' : d === NONE ? 'sem mesa' : `da mesa ${deskName(d)}`))),
   date: (v) => (v.k === 'range'
@@ -166,7 +166,7 @@ const SAY: { [K in Cond]: Say<K> } = {
   text: (v) => `com ${both(v.trim().split(/\s+/).map((w) => `“${w}”`))}`,
 }
 
-/** The filter as a sentence: "que esperam por você, com a tag x, em aberto". `names` gives the name of a slot id. */
+/** The filter as a sentence: "que esperam por você, com a etiqueta x, em aberto". `names` gives the name of a slot id. */
 export function lineOf(f: Filter, names: (slot: string) => string, deskName: (id: string) => string = (id) => id): string {
   const parts = conds(f).map((k) => (SAY[k] as Say<Cond>)(f[k] as never, names, deskName))
   return parts.join(', ') || 'todas as issues, sem filtro'

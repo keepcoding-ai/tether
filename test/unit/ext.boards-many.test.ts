@@ -147,14 +147,14 @@ describe('the plan of each act and its way back', () => {
     assert.deepEqual(p.steps[0]!.fwd, { issue: 'a', do: 'tags', tags: ['x', 'y'] })
     assert.deepEqual(p.steps[0]!.back, { issue: 'a', do: 'tags', tags: ['x'] })
     assert.deepEqual(p.steps[1]!.back, { issue: 'c', do: 'tags', tags: [] })
-    assert.equal(p.text, 'Tag “y” posta em 2 de 3 issues')
+    assert.equal(p.text, 'Etiqueta “y” posta em 2 de 3 issues')
   })
   test('a tag is taken off only where it is; one issue says its title', () => {
     const p = planTag([a, b, c], 'x', false)!
     assert.deepEqual(p.steps.map((s) => s.issue), ['a', 'b'])
     assert.deepEqual(p.steps[1]!.fwd.tags, ['y'])
     assert.deepEqual(p.steps[1]!.back.tags, ['x', 'y'])
-    assert.equal(planTag([c], 'x', true)!.text, 'Tag “x” posta em “T c”')
+    assert.equal(planTag([c], 'x', true)!.text, 'Etiqueta “x” posta em “T c”')
     assert.equal(planTag([a], 'x', true), undefined, 'nothing to do')
   })
   test('who directs: the open ones that another directs; the way back is each one\'s own owner, or none', () => {
@@ -178,7 +178,7 @@ describe('the plan of each act and its way back', () => {
     // as the screen sees it, the second reads the issues as the first left them
     const second = planTag([{ ...a, tags: ['x', 'y'] }, { ...c, tags: ['y'] }], 'z', true)!
     const j = joinPlans(one, second)
-    assert.equal(j.text, 'Tags mudadas: 2 issues')
+    assert.equal(j.text, 'Etiquetas mudadas: 2 issues')
     assert.deepEqual(j.steps.map((s) => [s.issue, s.back.tags]), [['a', ['x']], ['c', []]], 'each goes back to what it had before the first change')
     assert.deepEqual(j.steps.map((s) => s.fwd.tags), [['x', 'y', 'z'], ['y', 'z']])
     assert.ok(two)
