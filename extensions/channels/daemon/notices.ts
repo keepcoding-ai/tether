@@ -172,6 +172,18 @@ export interface Tally {
   speakers: string[]
   /** Lines of the moderator among `messages`. */
   fromUser: number
+  /** What another extension asked to keep of the speeches counted here (links, never text) for the line it adds to this aggregate; absent when none. */
+  cites?: string[]
+}
+
+/** The most marks one aggregate keeps: the memory of a notice never grows with what piled up. */
+export const MOST_CITES = 20
+/** Adds `marks` (once each, up to MOST_CITES) to what `t` keeps. */
+export function addCites(t: Tally, marks: readonly string[]): void {
+  for (const m of marks) {
+    if ((t.cites?.length ?? 0) >= MOST_CITES) return
+    if (!t.cites?.includes(m)) (t.cites ??= []).push(m)
+  }
 }
 
 function amount(t: Tally): string {

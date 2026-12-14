@@ -415,6 +415,8 @@ export class IssuesClient {
     return this.call('discuss', issue, { issue, agent, ...(item === undefined ? {} : { item }), ...(text ? { text } : {}) })
   }
   resolve(issue: string, item: string, answer?: string): Promise<ActResult> { return this.call('resolve', issue, { issue, item, ...(answer ? { answer } : {}) }) }
+  /** The person's answer in the place of the one a resolved question has, in one write. */
+  answerAgain(issue: string, item: string, answer: string): Promise<ActResult> { return this.call('resolve', issue, { issue, item, answer, reopen: true }) }
   reopenQuestion(issue: string, item: string): Promise<ActResult> { return this.call('resolve', issue, { issue, item, reopen: true }) }
   approve(issue: string, items: string[]): Promise<ActResult> { return this.call('approve', issue, { issue, items }) }
   /** `note` is optional for the person. */

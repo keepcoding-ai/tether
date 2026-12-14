@@ -40,23 +40,32 @@ export function askQuestion(doc: ItemsDoc, args: NewQuestion, stamp: Stamp): Act
   return commit(d)
 }
 
-/** Resolves a question, with an answer or without; `reopen` opens a resolved one again (the old answer stays in the activity). */
+/**
+ * Resolves a question, with an answer or without; `reopen` opens a resolved one again (the old answer stays in the activity). `reopen`
+ * with an answer is the person's alone: her word takes the place of the answer a question already got, in one act and one entry, so the
+ * owner hears of it once.
+ */
 export function resolveQuestion(doc: ItemsDoc, args: { item: string; answer?: string; reopen?: boolean }, stamp: Stamp): ActResult {
   const d = openDraft(doc, stamp)
   const q = itemAt(d, 'questions', args.item)
+  const answer = longText(args.answer, 'answer')
   if (args.reopen) {
-    if (args.answer !== undefined) throw new IssueError('bad-arg', `${q.id}: answer e reopen juntos se contradizem; reabra primeiro e responda depois`)
+    if (args.answer !== undefined && stamp.by !== USER) throw new IssueError('bad-arg', `${q.id}: answer e reopen juntos se contradizem; reabra primeiro e responda depois`)
     if (q.state === 'open') throw new IssueError('bad-state', `${q.id} ${quoted(q.text)} já está em aberto, de ${q.byName}; para respondê-la use \`resolve\` com answer`)
-    patchItem(d, 'questions', q.id, { state: 'open', answer: undefined, resolvedAt: undefined, resolvedBy: undefined, resolvedByName: undefined })
-    record(d, 'reopen-question', `reabriu a pergunta ${quoted(q.text)}`, q.id)
-    return commit(d)
-  }
-  if (q.state === 'resolved') {
+    if (args.answer === undefined) {
+      patchItem(d, 'questions', q.id, { state: 'open', answer: undefined, resolvedAt: undefined, resolvedBy: undefined, resolvedByName: undefined })
+      record(d, 'reopen-question', `reabriu a pergunta ${quoted(q.text)}`, q.id)
+      return commit(d)
+    }
+    if (!answer) throw new IssueError('empty-text', `answer: está vazio; escreva a resposta que fica no lugar da anterior de ${q.id}`)
+  } else if (q.state === 'resolved') {
     throw new IssueError('bad-state', `${q.id} ${quoted(q.text)} já foi resolvida por ${q.resolvedByName ?? 'alguém'}${q.answer ? `: ${quoted(q.answer)}` : ''}; para mudar a resposta use \`resolve\` com reopen e responda de novo`)
   }
-  const answer = longText(args.answer, 'answer')
+  const did = args.reopen
+    ? `respondeu de novo a pergunta ${quoted(q.text)}, no lugar da resposta ${q.resolvedBy === stamp.by ? 'anterior' : `de ${q.resolvedByName ?? 'alguém'}`}`
+    : `resolveu a pergunta ${quoted(q.text)}`
   patchItem(d, 'questions', q.id, { state: 'resolved', answer, resolvedAt: stamp.at, resolvedBy: stamp.by, resolvedByName: stamp.byName })
-  record(d, 'resolve', `resolveu a pergunta ${quoted(q.text)}${answer ? `: ${answer}` : ''}`, q.id)
+  record(d, 'resolve', `${did}${answer ? `: ${answer}` : ''}`, q.id)
   return commit(d)
 }
 

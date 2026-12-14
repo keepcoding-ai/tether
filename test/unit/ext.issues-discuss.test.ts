@@ -12,7 +12,7 @@ import type { SlotState } from '../../src/daemon/protocol.ts'
 import * as ops from '../../extensions/issues/daemon/ops.ts'
 import { ISSUE_REQUESTS } from '../../extensions/issues/daemon/requests.ts'
 import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
-import { settleNote, withQuestionNotes } from '../../extensions/issues/daemon/talk.ts'
+import { citedQuestions, digestNote, settleNote, withQuestionNotes } from '../../extensions/issues/daemon/talk.ts'
 import { IssueError, issueUrl } from '../../extensions/issues/rules.ts'
 
 const homes: string[] = []
@@ -65,6 +65,29 @@ describe('the note beside a cited question', () => {
     for (const [agent, body] of [['b1', q1], ['a1', q2], ['a1', p3], ['a1', 'sobre a q1 da issue#1'], ['a1', 'tether://issue/i_zzzzzzz?item=q1'], ['a1', q1.replace('q1', 'q99')]] as const) {
       assert.equal(await withQuestionNotes(ctx, agent, body, true), body, `${agent}: ${body}`)
     }
+  })
+})
+
+describe('the line of an aggregate notice', () => {
+  test('names the open questions of the owner, once each, at most three and the rest as +N; one resolved meanwhile is not cited', async () => {
+    const { ctx, id, q1, q2 } = await bench()
+    for (const t of ['a', 'b', 'c', 'd']) await ops.ask(ctx, ANA, { issue: 1, question: `mais ${t}?` })
+    // The ids come from one count: q1, q2, p3, then q4..q7. Open: q1 and q4..q7; q2 was resolved.
+    const cites = [q1, q1, ...['q4', 'q5', 'q6', 'q7', 'q2'].map((i) => issueUrl(id, i))]
+    assert.equal(citedQuestions(cites.join('\n')).length, 6, 'q1 once')
+    const line = (await digestNote(ctx, 'a1', cites, true))!
+    assert.equal(line, 'Nelas há pergunta aberta da sua issue: issue#1 q1, issue#1 q4, issue#1 q5 e +2. Quando combinarem, resolva você com issues_resolve; não peça para a pessoa preencher a caixa.')
+    assert.equal(line.includes('q2'), false)
+    assert.match((await digestNote(ctx, 'a1', [q1], false))!, /issue#1 q1\. .*issues_resolve \(ou node "\$TETHER_CLI" issues resolve <issue> <item> "<o combinado>"\);/)
+    assert.equal(citedQuestions(`${q1} ${q1}`).length, 1, 'the same question cited twice is kept once')
+  })
+
+  test('nothing for another agent, a question resolved, other items, no citation', async () => {
+    const { ctx, q1, q2, p3 } = await bench()
+    assert.equal(await digestNote(ctx, 'b1', [q1], true), undefined)
+    assert.equal(await digestNote(ctx, 'a1', [q2, p3], true), undefined)
+    assert.equal(await digestNote(ctx, 'a1', [], true), undefined)
+    assert.deepEqual(citedQuestions('sem link nenhum, só issue#1 q1'), [])
   })
 })
 
