@@ -36,6 +36,11 @@ const HANDLERS: Record<string, readonly string[]> = {
   // RR6 6.4: an agent's last answer, one read beside the verbs of the same extension, which stay outside the reach.
   // The agent's last answer, and the Direto from afar (the reads, then the person's text and her answer).
   'for-agents': ['last-answer', 'direct.open', 'direct.close', 'direct.read', 'direct.card', 'direct.send', 'direct.answer'],
+  // Issues, boards and efforts from afar (tether de bolso, item 5): the reads and the person's acts of the reach, and beside
+  // them the requests that create, remove, take or give a path, or hold the screen, which stay outside it.
+  issues: ['list', 'read', 'activity', 'set', 'resolve', 'approve', 'return', 'close', 'reopen', 'create', 'attach', 'detach', 'path', 'workflow', 'desk', 'suspend', 'hibernate'],
+  boards: ['list', 'read', 'issues', 'more', 'create', 'remove', 'set', 'act', 'hand', 'watch', 'folders'],
+  efforts: ['list', 'read', 'activity', 'answer', 'create', 'write', 'owner', 'attach', 'path', 'code_probe', 'label'],
 }
 const NEVER = Object.entries(PIPE_REACH).filter(([, r]) => r === 'never').map(([t]) => t as PipeType)
 const KEYSTROKES: readonly PipeType[] = ['input', 'typed']
@@ -61,7 +66,7 @@ describe('tetherd: the reach of the remote client (B-8)', () => {
         return []
       },
     }))
-    host = new DaemonExtensionHost({ home, log: () => {}, door, extensions: extensions as never, enabled: ['regency'] })
+    host = new DaemonExtensionHost({ home, log: () => {}, door, extensions: extensions as never, enabled: ['regency', 'issues', 'boards', 'efforts'] })
     host.activate()
     daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0, door, log: (m) => logs.push(m) })
     host.emitStarted()

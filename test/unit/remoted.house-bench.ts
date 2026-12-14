@@ -43,11 +43,13 @@ export interface HouseBenchOptions {
   /** The gestures the app does (RR5 5.1): the write path to `regency/act`; absent, those lines answer not-implemented. */
   appActs?: PipeWrites
   appActTimeoutMs?: number
-  noticeGapsMs?: Partial<{ channels: number; regency: number; chats: number }>
+  noticeGapsMs?: Partial<{ channels: number; regency: number; chats: number; items: number }>
   /** The catalog the extension sends the portal at start (M2, the chats); absent, none. */
   catalog?: HouseDeps['catalog']
   /** The Direto's open and close to tetherd (src/remoted/direct.ts); absent, `direct.open` answers not-implemented. */
   directRequest?: HouseDeps['directRequest']
+  /** The person's home folder the reads take out (`~`); absent, none. */
+  userHome?: string
   /** The files of a speech from afar (src/remoted/files.ts); absent, the file lines answer not-implemented. */
   files?: PortalFiles
   /** Web Push (src/remoted/push.ts) with this sender instead of fetch; absent, the push lines answer not-implemented. */
@@ -186,6 +188,7 @@ export async function startHouseBench(o: HouseBenchOptions = {}): Promise<HouseB
       ...(o.peek ? { peek: o.peek } : {}),
       ...(o.catalog ? { catalog: o.catalog } : {}),
       ...(o.directRequest ? { directRequest: o.directRequest } : {}),
+      ...(o.userHome ? { userHome: o.userHome } : {}),
     })
     await house.init(devices, [])
     current = house

@@ -120,6 +120,23 @@ describe('remote operations registry', () => {
       [0x0713, 'direct.card', 'direct', 'unlocked', false, false],
       [0x0714, 'direct.send', 'direct:write', 'unlocked', true, true],
       [0x0715, 'direct.answer', 'direct:write', 'unlocked', true, true],
+      [0x0800, 'issues.list', 'items', 'unlocked', false, false],
+      [0x0801, 'issues.read', 'items', 'unlocked', false, false],
+      [0x0802, 'issues.activity', 'items', 'unlocked', false, false],
+      [0x0803, 'issues.set', 'items:write', 'unlocked', true, true],
+      [0x0804, 'issues.resolve', 'items:write', 'unlocked', true, true],
+      [0x0805, 'issues.approve', 'items:write', 'unlocked', true, true],
+      [0x0806, 'issues.return', 'items:write', 'unlocked', true, true],
+      [0x0807, 'issues.close', 'items:write', 'unlocked', true, true],
+      [0x0808, 'issues.reopen', 'items:write', 'unlocked', true, true],
+      [0x0810, 'boards.list', 'items', 'unlocked', false, false],
+      [0x0811, 'boards.read', 'items', 'unlocked', false, false],
+      [0x0812, 'boards.issues', 'items', 'unlocked', false, false],
+      [0x0813, 'boards.more', 'items', 'unlocked', false, false],
+      [0x0820, 'efforts.list', 'items', 'unlocked', false, false],
+      [0x0821, 'efforts.read', 'items', 'unlocked', false, false],
+      [0x0822, 'efforts.activity', 'items', 'unlocked', false, false],
+      [0x0823, 'efforts.answer', 'items:write', 'unlocked', true, true],
     ])
   })
 
@@ -140,7 +157,7 @@ describe('remote operations registry', () => {
       else if (family === 5) assert.deepEqual([l.scope, l.presence], l.name === 'peek.terminal.input' ? ['peek:terminal:write', 'window'] : l.name.startsWith('peek.browser.') ? ['peek:browser', 'unlocked'] : ['peek:terminal:read', 'unlocked'], l.name)
       // Closing a channel from afar destroys (RR5, fio-spec 18): the channels' range reuses manage:destructive for it alone.
       else if (l.name === 'channels.close') assert.deepEqual([l.scope, l.presence], ['manage:destructive', 'per-act'])
-      else assert.equal(l.scope, family === 0 ? 'session' : family === 1 ? 'attention' : family === 2 ? 'channels' : family === 3 ? 'regency:read' : family === 7 ? (l.name.startsWith('direct.') ? (l.mutates ? 'direct:write' : 'direct') : 'chats') : 'manage:destructive', l.name)
+      else assert.equal(l.scope, family === 0 ? 'session' : family === 1 ? 'attention' : family === 2 ? 'channels' : family === 3 ? 'regency:read' : family === 7 ? (l.name.startsWith('direct.') ? (l.mutates ? 'direct:write' : 'direct') : 'chats') : family === 8 ? (l.mutates ? 'items:write' : 'items') : 'manage:destructive', l.name)
       // What destroys is manage:destructive with a proof per act (RR5 5.2); the one other act with a proof is running a new
       // command on the machine ("Novo processo", RR5 5.5), of manage:procs, and an agent born "sem restrições" (RR5 M-3).
       if (family === 4) assert.equal(l.presence === 'per-act', l.scope === 'manage:destructive' || l.name === 'procs.new' || l.name === 'create.agent-unrestricted', l.name)
@@ -162,6 +179,7 @@ describe('remote operations registry', () => {
       'peek.terminal.open', 'peek.terminal.close', 'peek.terminal.input', 'peek.proc.open', 'peek.proc.close',
       'device.revoke',
       'direct.send', 'direct.answer',
+      'issues.set', 'issues.resolve', 'issues.approve', 'issues.return', 'issues.close', 'issues.reopen', 'efforts.answer',
     ])
     assert.deepEqual(OPS.filter(l => l.allowedWithoutCredential).map(l => l.name), ['house.key-rotate.ack'])
     for (const l of OPS) if (l.gesture) assert.equal(l.mutates, true, `${l.name}: a gesture changes state`)

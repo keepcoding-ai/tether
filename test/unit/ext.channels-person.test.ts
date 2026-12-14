@@ -173,8 +173,14 @@ describe('channels requests: the person talks from afar', () => {
     assert.deepEqual(pairs, [...PERSON, ...MANAGE, 'star'].sort())
     // Besides the channels' pairs, only the Regency's writes (the bridge of acts, RR5 5.1; the creation, RR5 5.3) and the
     // Direto's two (the person's text and her answer, for-agents `direct.send` / `direct.answer`) are write pairs.
+    // Issues and efforts from afar (tether de bolso, item 5): the person's acts, by name.
     const direct = ['direct.send', 'direct.answer']
-    assert.equal((Object.values(EXT_WRITES) as { ext: string; name: string }[]).every((p) => p.ext === 'channels' || (p.ext === 'regency' && (p.name === 'act' || p.name === 'create')) || (p.ext === 'for-agents' && direct.includes(p.name))), true)
+    const issues = ['set', 'resolve', 'approve', 'return', 'close', 'reopen']
+    const efforts = ['answer']
+    assert.equal((Object.values(EXT_WRITES) as { ext: string; name: string }[]).every((p) => p.ext === 'channels' || (p.ext === 'regency' && (p.name === 'act' || p.name === 'create')) || (p.ext === 'for-agents' && direct.includes(p.name)) || (p.ext === 'issues' && issues.includes(p.name)) || (p.ext === 'efforts' && efforts.includes(p.name))), true)
+    assert.deepEqual((Object.values(EXT_WRITES) as { ext: string; name: string }[]).filter((p) => p.ext === 'issues').map((p) => p.name), issues)
+    assert.deepEqual((Object.values(EXT_WRITES) as { ext: string; name: string }[]).filter((p) => p.ext === 'efforts').map((p) => p.name), efforts)
+    assert.deepEqual((Object.values(EXT_WRITES) as { ext: string; name: string }[]).filter((p) => p.ext === 'boards').map((p) => p.name), [])
     assert.deepEqual((Object.values(EXT_WRITES) as { ext: string; name: string }[]).filter((p) => p.ext === 'for-agents').map((p) => p.name), direct)
     for (const name of MANAGE) assert.equal(REMOTE_EXT_PAIRS.some((p) => p.ext === 'channels' && p.name === name), true, `${name}: in the reach`)
   })

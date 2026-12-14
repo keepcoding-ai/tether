@@ -8,7 +8,7 @@ import { PAIR_TTL_MS, PAIR_SAS_WINDOW_MS } from '../../src/remote/constants.ts'
 import {
   burnWords, chosenScopes, clockWords, codeGroups, confirmOf, devicesModel, liveCount, migrateScopes, originAllowed, PAIR_SCOPES, pairScreen,
   parseConfig, parseRegistry, qrPayload, qrStepWords, remoteIcon, sanitizeLive, SAS_WARNING, SAS_WINDOW_MS, sasDigits, scopeBits,
-  SCOPE_MIGRATION_IDS, SCOPE_WORDS, scopeWords, serializeRegistry, webUrlAllowed, withScopes, type DeviceEntry, type RemoteStatusInput,
+  SCOPE_MIGRATION_IDS, SCOPE_NEEDS, SCOPE_WORDS, scopeWords, serializeRegistry, webUrlAllowed, withScopes, type DeviceEntry, type RemoteStatusInput,
 } from '../../extensions/remote/rules.ts'
 import { encodeQr, qrPath, versionFor } from '../../extensions/remote/renderer/qr.ts'
 import { systemModelOf, type SystemInput } from '../../extensions/regency/system-rules.ts'
@@ -250,47 +250,67 @@ describe('the registry: scope migrations, once per device, marked on the device 
   test('a device paired before, with peek:browser, gets peek:browser:person and the marker', () => {
     const r = migrateScopes([entry()])
     assert.equal(r.migrated, 1)
-    assert.deepEqual(r.devices[0]!.scopes, [...OLD, 'peek:browser:person', 'chats', 'direct'])
-    assert.deepEqual(r.devices[0]!.scopeMigrations, ['person-tab', 'chats', 'direct'])
-    assert.deepEqual([...SCOPE_MIGRATION_IDS], ['person-tab', 'chats', 'direct'])
+    assert.deepEqual(r.devices[0]!.scopes, [...OLD, 'peek:browser:person', 'chats', 'direct', 'items'])
+    assert.deepEqual(r.devices[0]!.scopeMigrations, ['person-tab', 'chats', 'direct', 'items'])
+    assert.deepEqual([...SCOPE_MIGRATION_IDS], ['person-tab', 'chats', 'direct', 'items'])
   })
 
   test('without peek:browser it does not get it, but is marked (turning peek:browser on later does not bring it back)', () => {
     const r = migrateScopes([entry({ scopes: ['attention'] })])
-    assert.deepEqual([r.migrated, r.devices[0]!.scopes, r.devices[0]!.scopeMigrations], [1, ['attention'], ['person-tab', 'chats', 'direct']])
+    assert.deepEqual([r.migrated, r.devices[0]!.scopes, r.devices[0]!.scopeMigrations], [1, ['attention'], ['person-tab', 'chats', 'direct', 'items']])
   })
 
   test('chats (M2): a device that could see the desks (regency:read) gets the chats once; one that could not, does not', () => {
     // Already given the person's tab: only the chats' migration runs.
     const seen = migrateScopes([entry({ scopeMigrations: ['person-tab'] })])
     assert.equal(seen.migrated, 1)
-    assert.deepEqual(seen.devices[0]!.scopes, [...OLD, 'chats', 'direct'])
-    assert.deepEqual(seen.devices[0]!.scopeMigrations, ['person-tab', 'chats', 'direct'])
+    assert.deepEqual(seen.devices[0]!.scopes, [...OLD, 'chats', 'direct', 'items'])
+    assert.deepEqual(seen.devices[0]!.scopeMigrations, ['person-tab', 'chats', 'direct', 'items'])
     const blind = migrateScopes([entry({ scopes: ['attention', 'channels'], scopeMigrations: ['person-tab'] })])
-    assert.deepEqual([blind.migrated, blind.devices[0]!.scopes, blind.devices[0]!.scopeMigrations], [1, ['attention', 'channels'], ['person-tab', 'chats', 'direct']])
+    assert.deepEqual([blind.migrated, blind.devices[0]!.scopes, blind.devices[0]!.scopeMigrations], [1, ['attention', 'channels'], ['person-tab', 'chats', 'direct', 'items']])
     // The person switched chats off after it: it stays off.
     const off = migrateScopes([{ ...seen.devices[0]!, scopes: [...OLD] }])
     assert.equal(off.migrated, 0)
     assert.ok(!off.devices[0]!.scopes.includes('chats'))
     // A device that already holds chats is not given it twice.
     const held = migrateScopes([entry({ scopes: [...OLD, 'chats'], scopeMigrations: ['person-tab'] })])
-    assert.deepEqual(held.devices[0]!.scopes, [...OLD, 'chats', 'direct'])
+    assert.deepEqual(held.devices[0]!.scopes, [...OLD, 'chats', 'direct', 'items'])
   })
 
   test('direct: who could see the terminals reads the Direto, who could type in them writes to it; once, and kept off after', () => {
     const marks = ['person-tab', 'chats']
     const both = migrateScopes([entry({ scopes: [...OLD, 'peek:terminal:write'], scopeMigrations: marks })])
-    assert.deepEqual([both.migrated, both.devices[0]!.scopes, both.devices[0]!.scopeMigrations], [1, [...OLD, 'peek:terminal:write', 'direct', 'direct:write'], [...marks, 'direct']])
+    assert.deepEqual([both.migrated, both.devices[0]!.scopes, both.devices[0]!.scopeMigrations], [1, [...OLD, 'peek:terminal:write', 'direct', 'direct:write', 'items'], [...marks, 'direct', 'items']])
     const reads = migrateScopes([entry({ scopeMigrations: marks })])
-    assert.deepEqual(reads.devices[0]!.scopes, [...OLD, 'direct'], 'peek:terminal:read alone: the Direto read only')
+    assert.deepEqual(reads.devices[0]!.scopes, [...OLD, 'direct', 'items'], 'peek:terminal:read alone: the Direto read only')
     const none = migrateScopes([entry({ scopes: ['attention', 'chats', 'regency:read'], scopeMigrations: marks })])
-    assert.deepEqual([none.devices[0]!.scopes, none.devices[0]!.scopeMigrations], [['attention', 'chats', 'regency:read'], [...marks, 'direct']], 'chats or the desks never bring the Direto')
+    assert.deepEqual([none.devices[0]!.scopes, none.devices[0]!.scopeMigrations], [['attention', 'chats', 'regency:read', 'items'], [...marks, 'direct', 'items']], 'chats or the desks never bring the Direto')
     const off = migrateScopes([{ ...both.devices[0]!, scopes: [...OLD] }])
     assert.equal(off.migrated, 0)
   })
 
+  test('items: who could see the desks reads issues, boards and efforts, who could manage agents acts on them; once, marked, kept off after', () => {
+    const marks = ['person-tab', 'chats', 'direct']
+    const both = migrateScopes([entry({ scopes: [...OLD, 'manage:agents'], scopeMigrations: marks })])
+    assert.deepEqual([both.migrated, both.devices[0]!.scopes, both.devices[0]!.scopeMigrations], [1, [...OLD, 'manage:agents', 'items', 'items:write'], [...marks, 'items']])
+    const reads = migrateScopes([entry({ scopeMigrations: marks })])
+    assert.deepEqual(reads.devices[0]!.scopes, [...OLD, 'items'], 'regency:read alone: reading only')
+    // manage:agents without regency:read: items:write needs items (SCOPE_NEEDS), so neither comes.
+    const blind = migrateScopes([entry({ scopes: ['attention', 'manage:agents'], scopeMigrations: marks })])
+    assert.deepEqual([blind.devices[0]!.scopes, blind.devices[0]!.scopeMigrations], [['attention', 'manage:agents'], [...marks, 'items']])
+    // Given once: the person switched them off after it, and they stay off; a second run changes nothing.
+    const off = migrateScopes([{ ...both.devices[0]!, scopes: [...OLD, 'manage:agents'] }])
+    assert.deepEqual([off.migrated, off.devices[0]!.scopes], [0, [...OLD, 'manage:agents']])
+    assert.deepEqual(migrateScopes(both.devices).migrated, 0)
+    // A device that already holds them is not given them twice.
+    const held = migrateScopes([entry({ scopes: [...OLD, 'manage:agents', 'items', 'items:write'], scopeMigrations: marks })])
+    assert.deepEqual(held.devices[0]!.scopes, [...OLD, 'manage:agents', 'items', 'items:write'])
+    assert.equal(SCOPE_NEEDS['items:write'], 'items')
+    assert.deepEqual(scopeWords(['items', 'items:write']), ['ver issues, quadros e frentes', 'mexer em issues e quadros e responder decisões'])
+  })
+
   test('marked and without the scope (the person switched it off): stays without; nothing to write', () => {
-    const d = entry({ scopeMigrations: ['person-tab', 'chats', 'direct'] })
+    const d = entry({ scopeMigrations: ['person-tab', 'chats', 'direct', 'items'] })
     const r = migrateScopes([d])
     assert.equal(r.migrated, 0)
     assert.equal(r.devices[0], d, 'the same row, untouched')
@@ -304,7 +324,7 @@ describe('the registry: scope migrations, once per device, marked on the device 
     assert.deepEqual(twice.devices, once.devices)
     assert.equal(once.devices[1]!.scopeMigrations, undefined)
     const odd = migrateScopes([entry({ scopeMigrations: 'person-tab' as unknown as string[] })])
-    assert.deepEqual([odd.migrated, odd.devices[0]!.scopes, odd.devices[0]!.scopeMigrations], [1, OLD, ['person-tab', 'chats', 'direct']])
+    assert.deepEqual([odd.migrated, odd.devices[0]!.scopes, odd.devices[0]!.scopeMigrations], [1, OLD, ['person-tab', 'chats', 'direct', 'items']])
   })
 
   test('fields the registry does not know, and an unknown applied id, survive the read, the migration and the write', () => {
@@ -315,8 +335,8 @@ describe('the registry: scope migrations, once per device, marked on the device 
     const back = JSON.parse(serializeRegistry(r.devices)) as { v: number; devices: Record<string, unknown>[] }
     assert.equal(back.v, 1)
     assert.deepEqual(back.devices[0]!.futureField, { x: 1 })
-    assert.deepEqual(back.devices[0]!.scopes, [...OLD, 'future:scope', 'peek:browser:person', 'chats', 'direct'])
-    assert.deepEqual(back.devices[0]!.scopeMigrations, ['future-one', 'person-tab', 'chats', 'direct'])
+    assert.deepEqual(back.devices[0]!.scopes, [...OLD, 'future:scope', 'peek:browser:person', 'chats', 'direct', 'items'])
+    assert.deepEqual(back.devices[0]!.scopeMigrations, ['future-one', 'person-tab', 'chats', 'direct', 'items'])
   })
 
   test('the person\'s choice: known families only (refused, never dropped), SCOPE_FAMILIES order, the hierarchy applied', () => {
@@ -332,7 +352,7 @@ describe('the registry: scope migrations, once per device, marked on the device 
 
   test('the choice written: foreign scopes of a newer version kept, every migration marked; the audit\'s bits', () => {
     const d = withScopes(entry({ scopes: [...OLD, 'future:scope'], scopeMigrations: ['future-one'] }), ['attention'])
-    assert.deepEqual([d.scopes, d.scopeMigrations], [['attention', 'future:scope'], ['future-one', 'person-tab', 'chats', 'direct']])
+    assert.deepEqual([d.scopes, d.scopeMigrations], [['attention', 'future:scope'], ['future-one', 'person-tab', 'chats', 'direct', 'items']])
     assert.equal(migrateScopes([d]).migrated, 0, 'no migration after the person chose')
     assert.equal(scopeBits(['attention']), '1')
     assert.equal(scopeBits(['peek:browser:person', 'future:scope']), (1 << 10).toString(16))

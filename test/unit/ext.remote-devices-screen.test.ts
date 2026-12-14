@@ -51,7 +51,7 @@ describe('remote screen: the devices', () => {
   test('a device\'s line: connected or seen, and what it may do', () => {
     const s = base({ on: true, mode: 'own', portal: { state: 'up' }, link: 'up', devices: [dev('a', 'iPhone', { scopes: ['attention', 'channels'] }), dev('b', 'Brave')] as never, live: [{ deviceId: 'a'.padEnd(32, '0'), since: '2026-12-13T11:59:00Z' }] })
     const rows = devicesModel(s as RemoteStatusInput, NOW).rows
-    assert.equal(deviceLine(rows.find(r => r.name === 'iPhone')!), 'conectado agora · pode 2 de 14 coisas')
+    assert.equal(deviceLine(rows.find(r => r.name === 'iPhone')!), 'conectado agora · pode 2 de 16 coisas')
     assert.equal(deviceLine(rows.find(r => r.name === 'Brave')!), 'visto há 3 min')
     assert.equal(canWords({ scopes: [] }), undefined)
   })

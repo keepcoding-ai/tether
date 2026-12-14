@@ -281,6 +281,17 @@ const ANSWERS: Record<ExtReadOp, unknown> = {
   'direct.close': { readers: 0 },
   'direct.read': { events: [{ id: 'u1', kind: 'me', text: `em C:\\Users\\${MARKER}`, ...later() }], cursor: null, degraded: false, ...later() },
   'direct.card': { state: 'idle', ...later() },
+  // Issues, boards and efforts from afar: proved in remoted.items.test.ts; here only so the table is whole.
+  'issues.list': { issues: [], total: 0, counts: {}, ...later() },
+  'issues.read': { summary: { id: 'i_abc1234', number: 1, title: 't', stage: 'doing' }, description: `em C:\\Users\\${MARKER}`, rev: 1, questions: [], plan: [], yours: [], deliverables: [], ...later() },
+  'issues.activity': [],
+  'boards.list': { boards: [], broken: [], ...later() },
+  'boards.read': { board: { id: 'b_abc1234', name: 'q', view: 'kanban', filter: {}, rev: 1, ...later() } },
+  'boards.issues': { id: 'b_abc1234', rev: 1, stages: [], ...later() },
+  'boards.more': { id: 'b_abc1234', stage: 'doing', issues: [], ...later() },
+  'efforts.list': { efforts: [], ...later() },
+  'efforts.read': {},
+  'efforts.activity': [],
 }
 
 describe('the three reads through a real House', () => {
