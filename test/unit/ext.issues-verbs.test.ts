@@ -218,7 +218,7 @@ describe('read', () => {
     assert.ok(dataBytes < 2_000, `data is ${dataBytes}`)
     assert.ok(lines(r).length < 100)
     assert.match(r.text, /p502 ! passo B0/, 'what is blocked comes before what only waits')
-    assert.match(r.text, /^issue#1 "Grande" \(i_0000000\) · fazendo · rev \d+\n/)
+    assert.match(r.text, /^issue#1 "Grande" \(i_0000000\) · andando · rev \d+\n/)
     assert.match(r.text, new RegExp(`Descrição: x{${DEFAULT_DESCRIPTION}}… \\(5000 caracteres`))
     assert.match(r.text, /Espera pela pessoa \(perguntas\):[\s\S]*… e mais 20/)
     assert.match(r.text, /… e mais \d+ linhas aqui; `read` com `item` p1 mostra o ramo/)
@@ -303,7 +303,7 @@ describe('list', () => {
     assert.deepEqual(a.ids, c.ids)
     const page = await b.call('list', { closed: true })
     assert.equal(lines(page).length, 1 + 50 + 1, 'the default page is 50 lines, the total and the way on')
-    assert.match(page.text, /^300 issues \(mostrando 50\)\. Por fase \(com os mesmos filtros\): planejando \d+, fazendo \d+, apresentando \d+, fechadas 250\./)
+    assert.match(page.text, /^300 issues \(mostrando 50\)\. Por fase \(com os mesmos filtros\): planejando \d+, andando \d+, apresentando \d+, encerradas 250\./)
     assert.match(lines(page).at(-1)!, /^Há mais: repita com cursor "/)
   })
 
@@ -387,7 +387,7 @@ describe('the requests of the screen', () => {
 })
 
 describe('the text is all the agent sees (textComplete)', () => {
-  const LEGEND = 'marcas: x feito, > fazendo, ! travado, . a fazer, - parado'
+  const LEGEND = 'marcas: x feito, > fazendo, ! travado, . a fazer, - deixado de lado'
 
   test('only list and read leave the data out of the MCP door; an act keeps text and JSON', async () => {
     const b = await bench()
@@ -411,8 +411,8 @@ describe('the text is all the agent sees (textComplete)', () => {
     await b.call('ask', { issue: 3, question: 'qual?' })
     await b.call('set', { issue: 2, owner: '' })
     const r = await b.call('list', { limit: 2 })
-    assert.match(r.text, /^3 issues \(mostrando 2\)\. Por fase \(com os mesmos filtros\): planejando 2, fazendo 1/)
-    assert.match(r.text, /issue#3 \(i_0000002\) "T2" · fazendo · dono ana \(a1\) · para bia \(b1\) · espera a pessoa: \d+ · x/)
+    assert.match(r.text, /^3 issues \(mostrando 2\)\. Por fase \(com os mesmos filtros\): planejando 2, andando 1/)
+    assert.match(r.text, /issue#3 \(i_0000002\) "T2" · andando · dono ana \(a1\) · para bia \(b1\) · espera a pessoa: \d+ · x/)
     assert.match(r.text, /issue#2 \(i_0000001\) "T1" · planejando · dono ninguém · para bia \(b1\)/)
     assert.match(r.text, new RegExp(`Há mais: repita com cursor "${data(r).next}"`))
     const noName = await b.call('list', {})
@@ -435,7 +435,7 @@ describe('the text is all the agent sees (textComplete)', () => {
     const yoursId = (data(await call('read', { issue: 1, section: 'yours' })).yours[0] as { id: string }).id
     for (const args of [{ item: yoursId }, { section: 'yours' }, { all: true }]) {
       const r = await call('read', { issue: 1, ...args })
-      assert.ok(r.text.includes(`${yoursId} [a fazer] ${long} | ${long}`), `yours whole in ${JSON.stringify(args)}`)
+      assert.ok(r.text.includes(`${yoursId} [por fazer] ${long} | ${long}`), `yours whole in ${JSON.stringify(args)}`)
     }
     const qs = await call('read', { issue: 1, section: 'questions' })
     assert.match(qs.text, /… e mais 5 perguntas; peça um item pelo id \(`item`\) para ver o resto, ou `all`/)

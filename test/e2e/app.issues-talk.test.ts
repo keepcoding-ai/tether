@@ -363,7 +363,7 @@ test('talking about an issue: the title and the items, a question closed by talk
     assert.match(await speech(A, 'por onde a gente começa').locator('.is-quote-btn:not(.is-quote-plain)').innerText(), /Seletor de nova guia/)
     await heard('por onde a gente começa')
     await discuss(A, p1)
-    await cited(A, issueUrl(A, p1), 'Contar o que você mais abre', 'plan')
+    await cited(A, issueUrl(A, p1), 'Contar o que você mais abre', 'plano')
     await send(A, room, issueUrl(A, p1), 'conta por semana')
     assert.equal((await heard('conta por semana')).includes('issues_resolve'), false, 'only about an open question')
     assert.match(await speech(A, 'conta por semana').locator('.is-quote-btn:not(.is-quote-plain)').innerText(), /Contar o que você mais abre/)
@@ -372,7 +372,7 @@ test('talking about an issue: the title and the items, a question closed by talk
     // ================= 2. a question closed by talking =====================================================================================
     console.log('step 2')
     await discuss(A, q1)
-    await cited(A, issueUrl(A, q1), 'Na guia estreita: barra inteira ou só ícones?', 'needs-you')
+    await cited(A, issueUrl(A, q1), 'Na guia estreita: barra inteira ou só ícones?', 'precisa de você')
     await shoot('box', async () => { await issuePane(A).locator('.ch-reply.quote').waitFor(); await unhovered() })
     await send(A, room, issueUrl(A, q1), 'só ícones, com o prefixo embaixo')
     const told = await heard('só ícones, com o prefixo embaixo')
@@ -392,7 +392,7 @@ test('talking about an issue: the title and the items, a question closed by talk
     await row(A, q2).locator('[data-act="resolve"]').click()
     await row(A, q2).locator('.is-in').fill('fica no alto')
     await discuss(A, q2)
-    await cited(A, issueUrl(A, q2), 'O “Hoje” continua no alto da lista?', 'needs-you')
+    await cited(A, issueUrl(A, q2), 'O “Hoje” continua no alto da lista?', 'precisa de você')
     await send(A, room, issueUrl(A, q2), 'fechamos assim')
     await speech(A, 'fechamos assim').locator('.is-quote-do').waitFor()
     await shoot('speech-open', unhovered)
@@ -416,7 +416,7 @@ test('talking about an issue: the title and the items, a question closed by talk
     assert.equal((await page.locator('#ctx-menu li.hd').first().innerText()).trim(), 'Esta issue ainda não tem canal. Onde vocês conversam?')
     assert.match((await page.locator(`#ctx-menu li[data-row-id="issues.talk-in:${room}"]`).innerText()).replace(/\s+/g, ' '), /#seletor-de-guia.*1 issue/)
     await page.locator('#ctx-menu li[data-row-id="issues.talk-create"]').click()
-    await cited(B, issueUrl(B, qb), 'Qual ícone vale no tema claro?', 'needs-you')
+    await cited(B, issueUrl(B, qb), 'Qual ícone vale no tema claro?', 'precisa de você')
     const roomB = (await doc(B)).summary.channel!
     assert.ok(ch.store.get(roomB)!.name.startsWith('issue-'), 'a channel named after the issue')
     await send(B, roomB, issueUrl(B, qb), 'o de contorno')
@@ -461,7 +461,7 @@ test('talking about an issue: the title and the items, a question closed by talk
     await show(C)
     for (const words of ['primeira enquanto trabalha', 'segunda enquanto trabalha']) {
       await discuss(C, qc)
-      await cited(C, issueUrl(C, qc), 'Conto por dia ou por semana?', 'needs-you', /kai/)
+      await cited(C, issueUrl(C, qc), 'Conto por dia ou por semana?', 'precisa de você', /kai/)
       await send(C, room, issueUrl(C, qc), words)
     }
     assert.equal(await issuePane(C).locator('.ch-strip-t').innerText(), titles[A], 'another issue of the channel still shows')

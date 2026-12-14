@@ -7,7 +7,7 @@
 //   5. the closed view groups by month; Reabrir takes an issue back to the list and the keyboard goes to the next row, so Esc leaves the view;
 //   6. an issue opens inside the pad; Esc comes back to the same row, with the keyboard on it;
 //   7. the workflows side: a search hits a rule; a workflow opens with "Em uso" showing a changed copy; "Trazer para o modelo" brings it;
-//      "e N fechadas" opens the closed view filtered by that workflow; a tether://workflow link opens the pad on the workflow (no tab);
+//      "e N encerradas" opens the closed view filtered by that workflow; a tether://workflow link opens the pad on the workflow (no tab);
 //   8. no error in the page.
 // Run alone: node --import ./test/svg-hook.mjs --test test/e2e/app.issues-pad.test.ts   (the build is made before: npm run app:build; TETHER_* cleared)
 import { test } from 'node:test'

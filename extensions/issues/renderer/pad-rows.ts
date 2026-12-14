@@ -6,7 +6,7 @@ import type { RowEl } from '../../../app/renderer/resource-pad.ts'
 import type { Summary } from '../schema.ts'
 import { packageMark } from './marks.ts'
 import { headCount } from './pad-cut-rules.ts'
-import { askWords, asksOf, highlight, momentOf, outcomeOf, sayOf, stateOf, valueOf, waitedFor, type Term } from './pad-rules.ts'
+import { askWords, asksOf, highlight, momentOf, outcomeOf, sayOf, stateOf, stateWord, valueOf, waitedFor, type Term } from './pad-rules.ts'
 
 /** The rows' heights (px): a group's header, an issue's row, the row of an issue that waits for the person (two lines of text), the row "mais N". */
 export const HEIGHT = { group: 34, issue: 48, you: 64, more: 30, ask: 116, done: 38 } as const
@@ -310,7 +310,7 @@ function bindIssue(r: Row, item: IssueItem, env: RowEnv): void {
     own!.replaceChildren(...(chip ? [chip] : []))
   }
   setHidden(st!, !showState)
-  if (showState) { setText(st!, state); st!.className = `ip-st ${state}` }
+  if (showState) { setText(st!, stateWord(state)); st!.className = `ip-st ${state}` }
   const [lead, text] = Array.from(sayBox!.children) as HTMLElement[]
   setText(lead!, say.lead ? `${say.lead}:` : '')
   setHidden(lead!, !say.lead)

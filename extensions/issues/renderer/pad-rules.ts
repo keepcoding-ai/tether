@@ -4,6 +4,7 @@
 // A rule that looks at an issue reads its Summary only: the pad never holds a document.
 import type { Summary } from '../schema.ts'
 import { waitingPause } from './view-rules.ts'
+import { PAUSE_MANY, PROP_LABEL, STAGE_MANY, TAG_WORD, STAGE_NAME, PAUSE_NAME } from '../words.ts'
 
 export const DAY = 864e5
 /** An open issue with no change for this many days is "parada". */
@@ -43,10 +44,11 @@ export const waitAt = (s: Pick<Summary, 'askSince' | 'updated'>): number => Date
 
 // ---- the moment ----------------------------------------------------------------------------
 
+const cap = (w: string): string => w.charAt(0).toUpperCase() + w.slice(1)
 export type Moment = 'you' | 'doing' | 'presenting' | 'stale' | 'planning' | 'suspended' | 'hibernated'
 /** The groups of "momento", in the page's order. */
 export const MOMENTS: readonly (readonly [Moment, string])[] = [
-  ['you', 'Esperam você'], ['doing', 'Andando'], ['presenting', 'Apresentando'], ['stale', 'Paradas'], ['planning', 'Planejando'], ['suspended', 'Suspensas'], ['hibernated', 'Hibernadas'],
+  ['you', 'Esperam você'], ['doing', cap(STAGE_MANY.doing)], ['presenting', cap(STAGE_MANY.presenting)], ['stale', 'Paradas'], ['planning', cap(STAGE_MANY.planning)], ['suspended', cap(PAUSE_MANY.suspended)], ['hibernated', cap(PAUSE_MANY.hibernated)],
 ]
 /** Groups that start folded while nothing is searched. */
 export const SHUT: ReadonlySet<string> = new Set(['suspended', 'hibernated'])
@@ -57,6 +59,13 @@ export function momentOf(s: Summary, now: number): Moment {
   if (s.pause) return s.pause.kind
   if (now - touchedAt(s) >= STALE_DAYS * DAY) return 'stale'
   return s.stage === 'closed' ? 'planning' : s.stage
+}
+
+/** The word of a `stateOf` key, as the pad shows it ("travada" when everything left is blocked). */
+export function stateWord(state: string): string {
+  if (state === 'blocked') return 'travada'
+  if (state === 'suspended' || state === 'hibernated') return PAUSE_NAME[state]
+  return STAGE_NAME[state as keyof typeof STAGE_NAME] ?? state
 }
 
 /** The state word beside the title: "blocked" when everything left is blocked, a pause, else the stage. */
@@ -71,11 +80,11 @@ export const isBlocked = (s: Summary): boolean => stateOf(s) === 'blocked'
 
 export type TermKind = 'tag' | 'owner' | 'desk'
 export interface Term { k?: TermKind; w: string }
-const PREFIX: Record<string, TermKind> = { tag: 'tag', '#': 'tag', dono: 'owner', '@': 'owner', mesa: 'desk', '※': 'desk' }
-/** The words of the search; `tag:x`, `#x`, `dono:x`, `@x`, `mesa:x` and `※x` look only at that field. */
+const PREFIX: Record<string, TermKind> = { tag: 'tag', etiqueta: 'tag', '#': 'tag', dono: 'owner', '@': 'owner', mesa: 'desk', '※': 'desk' }
+/** The words of the search; `etiqueta:x` (and `tag:x`, still), `#x`, `dono:x`, `@x`, `mesa:x` and `※x` look only at that field. */
 export function parseTerms(q: string): Term[] {
   return fold(q).split(/\s+/).filter(Boolean).map((w) => {
-    const m = /^(tag:|dono:|mesa:|[#@※])(.+)$/.exec(w)
+    const m = /^(tag:|etiqueta:|dono:|mesa:|[#@※])(.+)$/.exec(w)
     return m ? { k: PREFIX[m[1]!.replace(':', '')]!, w: m[2]! } : { w }
   })
 }
@@ -95,7 +104,7 @@ export function hit(s: Summary, t: Term, names: Names): boolean {
 
 export type FilterKind = TermKind | 'ask' | 'blocked'
 export interface Filter { k: FilterKind; v: string }
-export const FILTER_WORD: Record<FilterKind, string> = { tag: 'tag', owner: 'dono', desk: 'mesa', ask: '', blocked: '' }
+export const FILTER_WORD: Record<FilterKind, string> = { tag: TAG_WORD.one, owner: PROP_LABEL.owner, desk: PROP_LABEL.desk, ask: '', blocked: '' }
 
 export function filterHolds(s: Summary, f: Filter): boolean {
   if (f.k === 'tag') return s.tags.includes(f.v)
@@ -118,7 +127,7 @@ export function chipName(f: Filter, names: Names & { owner(id: string): string }
   if (f.k === 'owner') return names.owner(f.v)
   if (f.k === 'desk') return names.desk(f.v) || 'fora de mesa'
   if (f.k === 'ask') return 'espera você'
-  if (f.k === 'blocked') return 'blocked'
+  if (f.k === 'blocked') return 'travadas'
   return f.v
 }
 
@@ -166,7 +175,7 @@ export function highlight(title: string, terms: readonly Term[]): { text: string
 // ---- groups and order ----------------------------------------------------------------------
 
 export type By = 'moment' | 'desk' | 'owner' | 'tag'
-export const BYS: readonly (readonly [By, string])[] = [['moment', 'momento'], ['desk', 'mesa'], ['owner', 'dono'], ['tag', 'tag']]
+export const BYS: readonly (readonly [By, string])[] = [['moment', PROP_LABEL.state], ['desk', PROP_LABEL.desk], ['owner', PROP_LABEL.owner], ['tag', TAG_WORD.one]]
 export type Order = 'ask' | 'recent' | 'old' | 'name'
 export const ORDERS: readonly (readonly [Order, string])[] = [['ask', 'O que espera você primeiro'], ['recent', 'Mexidas há pouco'], ['old', 'Paradas há mais tempo'], ['name', 'Nome']]
 
@@ -181,7 +190,7 @@ export function groupsOf(by: By, items: readonly Summary[], now: number, names: 
     if (by === 'tag') { if (s.tags.length > 0) for (const t of s.tags) put(t, s); else put('', s) }
     else put(by === 'desk' ? s.desk ?? '' : s.owner ?? '', s)
   }
-  const title = (k: string, list: Summary[]): string => (by === 'tag' ? k || 'sem tag' : by === 'desk' ? names.desk(k || undefined) || 'fora de mesa' : k === '' ? 'sem dono' : ownerName(list[0]!) || k)
+  const title = (k: string, list: Summary[]): string => (by === 'tag' ? k || `sem ${TAG_WORD.one}` : by === 'desk' ? names.desk(k || undefined) || 'fora de mesa' : k === '' ? 'sem dono' : ownerName(list[0]!) || k)
   return [...m].map(([key, list]) => ({ key, title: title(key, list), items: list }))
     .sort((a, b) => Number(a.key === '') - Number(b.key === '') || b.items.length - a.items.length || a.title.localeCompare(b.title, 'pt'))
 }
@@ -254,7 +263,7 @@ export function nowOf(s: Summary): string {
 /** The end of a row: when it closed, or "há N" for a stale or paused one, or "done/live" tasks, else how long ago it moved. */
 export function valueOf(s: Summary, now: number): { text: string; tip: string } {
   const at = touchedAt(s)
-  if (s.stage === 'closed') { const c = s.closedAt ? Date.parse(s.closedAt) : at; return { text: dayWords(c), tip: `Fechada em ${dayWords(c)}` } }
+  if (s.stage === 'closed') { const c = s.closedAt ? Date.parse(s.closedAt) : at; return { text: dayWords(c), tip: `Encerrada em ${dayWords(c)}` } }
   const live = s.counts.done + s.counts.doing + s.counts.blocked + s.counts.planned
   const old = momentOf(s, now) === 'stale' || s.pause !== undefined
   const tasks = s.counts.done > 0 && !old ? ` ${s.counts.done} de ${live} tarefas feitas` : ''
