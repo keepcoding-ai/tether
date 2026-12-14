@@ -173,7 +173,7 @@ export function conversationRows(chats: Chats, entries: readonly CatalogEntry[])
 // ---------------------------------------------------------------- "Itens"
 
 export interface ItemRow {
-  /** `item:<extension>`. */
+  /** `item:<extension>`, or `item:<extension>.<part>` for the types SPLIT_ROWS gives a row of their own. */
   key: string
   title: string
   icon: string
@@ -189,25 +189,39 @@ export const ITEM_NAMES: Readonly<Record<string, { title: string; icon: string }
   issues: { title: 'Issues', icon: 'clipboard-text' },
   boards: { title: 'Quadros', icon: 'columns' },
   efforts: { title: 'Frentes', icon: 'flag' },
-  note: { title: 'Notas e prévias', icon: 'note-pencil' },
+  note: { title: 'Notas', icon: 'note-pencil' },
+  'note.previews': { title: 'Prévias', icon: 'eye' },
   processes: { title: 'Processos', icon: 'gear-six' },
   search: { title: 'Busca', icon: 'magnifying-glass' },
   remote: { title: 'Aparelhos', icon: 'device-mobile' },
 }
 const DEFAULT_ITEM_ICON = 'squares-four'
 
+/**
+ * The pane types that make a row of their own inside their extension's: the note's previews only read, the notes are
+ * written, so the person finds them apart (two rows, "Notas" and "Prévias", as the catalog names them).
+ */
+export const SPLIT_ROWS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  note: { 'md-preview': 'previews', 'html-preview': 'previews', 'image-preview': 'previews' },
+}
+
 const capital = (s: string): string => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s)
 
-/** The rows of "Itens": one per extension that declares an `item`, in the catalog's order. Nothing declared, nothing shown. */
+/**
+ * The rows of "Itens": one per extension that declares an `item` (and one per part SPLIT_ROWS names), in the catalog's order.
+ * Nothing declared, nothing shown.
+ */
 export function itemRowsOf(entries: readonly CatalogEntry[]): ItemRow[] {
   const rows = new Map<string, ItemRow & { named: boolean }>()
   for (const e of entries) {
     if (e.use !== 'item') continue
-    const known = ITEM_NAMES[e.extension]
-    let row = rows.get(e.extension)
+    const part = SPLIT_ROWS[e.extension]?.[e.id]
+    const id = part ? `${e.extension}.${part}` : e.extension
+    const known = ITEM_NAMES[id]
+    let row = rows.get(id)
     if (!row) {
-      row = { key: `item:${e.extension}`, title: known?.title ?? capital(e.extension.replace(/[-_.]+/g, ' ')), icon: known?.icon ?? DEFAULT_ITEM_ICON, types: [], named: false }
-      rows.set(e.extension, row)
+      row = { key: `item:${id}`, title: known?.title ?? capital(e.extension.replace(/[-_.]+/g, ' ')), icon: known?.icon ?? DEFAULT_ITEM_ICON, types: [], named: false }
+      rows.set(id, row)
     }
     row.types.push(e.id)
     // The first title the catalog brings for the extension names the row, and its icon draws it.
@@ -218,7 +232,7 @@ export function itemRowsOf(entries: readonly CatalogEntry[]): ItemRow[] {
 
 // ---------------------------------------------------------------- what is open
 
-/** A Direto, a room, a row of "Itens" (its em breve), or one issue, board or effort (items-view.ts). */
+/** A Direto, a room, a row of "Itens" (its em breve), or one issue, board, effort, note, preview or process (items-view.ts). */
 export type Open = { kind: 'direct' | 'room' | 'item' | ThingKind; id: string }
 export const openKey = (o: Open): string => `${o.kind}:${o.id}`
 
@@ -228,8 +242,8 @@ export const openKey = (o: Open): string => `${o.kind}:${o.id}`
  */
 export function openNow(open: Open | undefined, chats: Chats | undefined, items: readonly ItemRow[]): 'none' | 'there' | 'ended' | 'gone' {
   if (!open) return 'none'
-  // An issue, a board or an effort says itself when it is gone (its screen reads it).
-  if (open.kind === 'issue' || open.kind === 'board' || open.kind === 'effort') return 'there'
+  // An issue, a board, an effort, a note, a preview or a process says itself when it is gone (its screen reads it).
+  if (open.kind !== 'direct' && open.kind !== 'room' && open.kind !== 'item') return 'there'
   if (open.kind === 'item') return items.some(i => i.key === openKey(open)) ? 'there' : 'gone'
   if (!chats) return 'there'
   if (open.kind === 'direct') return chats.directs.some(d => d.id === open.id) ? 'there' : 'ended'

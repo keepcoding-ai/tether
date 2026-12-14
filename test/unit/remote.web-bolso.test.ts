@@ -101,7 +101,9 @@ describe('pocket app: "Itens"', () => {
       entry('note', 'note', 'item'), entry('note', 'md-preview', 'item'),
     ])
     assert.deepEqual(rows.map(r => [r.key, r.title, r.types]), [
-      ['item:boards', 'Quadros', ['board']], ['item:issues', 'Issues', ['issues-issue', 'issues-workflow']], ['item:note', 'Notas e prévias', ['note', 'md-preview']],
+      ['item:boards', 'Quadros', ['board']], ['item:issues', 'Issues', ['issues-issue', 'issues-workflow']], ['item:note', 'Notas', ['note']],
+      // The note's previews only read: a row of their own.
+      ['item:note.previews', 'Prévias', ['md-preview']],
     ])
   })
 

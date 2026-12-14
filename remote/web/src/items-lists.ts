@@ -3,11 +3,16 @@
 // shows and again when `items.changed` makes it old; a list out of sight is only marked old and read when it shows again
 // (the shell says what shows). One reading per list in flight; a change that comes meanwhile asks once more when it ends.
 // Nothing polls, nothing is kept on the device. Bodies are checked by items-rules.ts before the screen sees them.
+// The notes and the previews (5b2) are one list of the house (`notes.list`, the panes open in the app, split by type on
+// screen) and the processes another (`procs.list`): no notice says a pane opened or a process came, so each is read again
+// every time the person enters it (`entered`), and never while out of sight.
 import { opByName, RES_STATUS } from '../../../src/remote/index.ts'
 import {
   boardsOf, effortPageOf, issueListBody, issuePageOf, listsOfChange, refusalOf,
   type BoardRow, type EffortRow, type IssueFilter, type IssueRow, type ItemChanged, type ItemKind,
 } from './items-rules.ts'
+import { noteRefusal, notesOf, type NoteRow } from './notes-rules.ts'
+import { procsOf, procsRefusal, type ProcRow } from './procs-rules.ts'
 import type { Reply } from './live.ts'
 
 export interface ItemsListSession { request(op: number, body: Record<string, unknown>): Promise<Reply> }
@@ -23,17 +28,30 @@ export interface ListState<R> {
   stale: boolean
   /** How many times it was read (a test counts the readings a gesture costs). */
   reads: number
+  /** Rows the house holds past the page (the processes: past what one answer carries). */
+  beyond?: number
 }
+
+/** The list of the house behind each list of the screen: the notes and the previews share one. */
+type Source = 'issues' | 'boards' | 'efforts' | 'notes' | 'procs'
+const SOURCE: Readonly<Record<ItemKind, Source>> = { issues: 'issues', boards: 'boards', efforts: 'efforts', notes: 'notes', previews: 'notes', procs: 'procs' }
 
 export interface ItemLists {
   readonly issues: ListState<IssueRow>
   readonly boards: ListState<BoardRow>
   readonly efforts: ListState<EffortRow>
+  /** The note and preview panes open in the app. */
+  readonly notes: ListState<NoteRow>
+  readonly procs: ListState<ProcRow>
   readonly filter: IssueFilter
+  /** The person entered the list: one without a notice of its own (notes, previews, processes) is read again. */
+  entered(kind: ItemKind): void
   /** The list shows now: read it when it was never read or is old. */
   show(kind: ItemKind): void
   /** The next page (issues and efforts). */
   more(kind: ItemKind): void
+  /** How many times each list of the house was read. */
+  reads(): Record<Source, number>
   setFilter(f: IssueFilter): void
   /** A change at the house; `shown` is the list on screen now (the others are only marked old). */
   changed(c: ItemChanged, shown: ItemKind | undefined): void
@@ -41,7 +59,10 @@ export interface ItemLists {
   dispose(): void
 }
 
-const OP = { issues: opByName('issues.list')!.code, boards: opByName('boards.list')!.code, efforts: opByName('efforts.list')!.code }
+const OP: Readonly<Record<Source, number>> = {
+  issues: opByName('issues.list')!.code, boards: opByName('boards.list')!.code, efforts: opByName('efforts.list')!.code,
+  notes: opByName('notes.list')!.code, procs: opByName('procs.list')!.code,
+}
 /** A page of a list from afar (the portal's ceiling is 50). */
 export const LIST_PAGE = 30
 const PAGE_MAX = 50
@@ -50,11 +71,11 @@ const fresh = <R>(): ListState<R> => ({ rows: [], loaded: false, stale: false, r
 
 export function createItemLists(session: ItemsListSession, o: { onLocked?: () => void } = {}): ItemLists {
   const listeners = new Set<() => void>()
-  const state = { issues: fresh<IssueRow>(), boards: fresh<BoardRow>(), efforts: fresh<EffortRow>() }
+  const state = { issues: fresh<IssueRow>(), boards: fresh<BoardRow>(), efforts: fresh<EffortRow>(), notes: fresh<NoteRow>(), procs: fresh<ProcRow>() }
   let filter: IssueFilter = 'open'
   let disposed = false
-  const reading = new Set<ItemKind>()
-  const again = new Set<ItemKind>()
+  const reading = new Set<Source>()
+  const again = new Set<Source>()
   const notify = (): void => { for (const l of [...listeners]) { try { l() } catch (e) { console.error('items listener', e) } } }
 
   const ask = async (op: number, body: Record<string, unknown>): Promise<Reply | undefined> => {
@@ -65,7 +86,7 @@ export function createItemLists(session: ItemsListSession, o: { onLocked?: () =>
   }
 
   /** Reads the list from its start, as many rows as it held (within a page's ceiling): what was paged in stays in view. */
-  const read = async (kind: ItemKind): Promise<void> => {
+  const read = async (kind: Source): Promise<void> => {
     if (reading.has(kind)) { again.add(kind); return }
     reading.add(kind)
     try {
@@ -79,18 +100,29 @@ export function createItemLists(session: ItemsListSession, o: { onLocked?: () =>
         const r = await ask(OP[kind], kind === 'issues' ? issueListBody(filter, limit) : kind === 'efforts' ? { limit } : {})
         if (!r) return
         if (kind === 'issues' && usedFilter !== filter) { again.add(kind); continue }
-        const page = r.status === RES_STATUS.ok ? (kind === 'issues' ? issuePageOf(r.body) : kind === 'boards' ? boardsOf(r.body) : effortPageOf(r.body)) : undefined
-        if (page) { s.rows = page.rows; if (page.next) s.next = page.next; else delete s.next; delete s.problem }
-        else { s.problem = refusalOf(r.status, r.body); s.rows = []; delete s.next }
+        const ok = r.status === RES_STATUS.ok
+        const page: { rows: unknown[]; next?: string; more?: number } | undefined = !ok ? undefined
+          : kind === 'issues' ? issuePageOf(r.body) : kind === 'boards' ? boardsOf(r.body) : kind === 'efforts' ? effortPageOf(r.body)
+          : kind === 'notes' ? notesOf(r.body) : procsOf(r.body)
+        if (page) {
+          s.rows = page.rows
+          if (page.next) s.next = page.next; else delete s.next
+          if (page.more) s.beyond = page.more; else delete s.beyond
+          delete s.problem
+        } else {
+          s.problem = kind === 'notes' ? noteRefusal(r.status, r.body) : kind === 'procs' ? procsRefusal(r.status, r.body) : refusalOf(r.status, r.body)
+          s.rows = []; delete s.next
+        }
         s.loaded = true
         notify()
       } while (again.has(kind) && !disposed)
     } finally { reading.delete(kind) }
   }
 
-  const more = async (kind: ItemKind): Promise<void> => {
+  const more = async (kind: Source): Promise<void> => {
+    if (kind !== 'issues' && kind !== 'efforts') return
     const s = state[kind] as ListState<IssueRow | EffortRow>
-    if (!s.next || reading.has(kind) || kind === 'boards') return
+    if (!s.next || reading.has(kind)) return
     reading.add(kind)
     try {
       s.reads++
@@ -114,9 +146,13 @@ export function createItemLists(session: ItemsListSession, o: { onLocked?: () =>
     get issues() { return state.issues },
     get boards() { return state.boards },
     get efforts() { return state.efforts },
+    get notes() { return state.notes },
+    get procs() { return state.procs },
     get filter() { return filter },
-    show: (kind) => { const s = state[kind]; if (!disposed && (!s.loaded || s.stale)) void read(kind) },
-    more: (kind) => { if (!disposed) void more(kind) },
+    show: (kind) => { const src = SOURCE[kind]; const s = state[src]; if (!disposed && (!s.loaded || s.stale)) void read(src) },
+    entered: (kind) => { const src = SOURCE[kind]; if (src === 'notes' || src === 'procs') { if (state[src].loaded) state[src].stale = true } },
+    more: (kind) => { if (!disposed) void more(SOURCE[kind]) },
+    reads: () => ({ issues: state.issues.reads, boards: state.boards.reads, efforts: state.efforts.reads, notes: state.notes.reads, procs: state.procs.reads }),
     setFilter: (f) => {
       if (f === filter || disposed) return
       filter = f
@@ -129,9 +165,10 @@ export function createItemLists(session: ItemsListSession, o: { onLocked?: () =>
     changed: (c, shown) => {
       if (disposed) return
       for (const kind of listsOfChange(c)) {
-        const s = state[kind]
+        const src = SOURCE[kind]
+        const s = state[src]
         if (!s.loaded) continue
-        if (kind === shown) void read(kind)
+        if (shown && SOURCE[shown] === src) void read(src)
         else s.stale = true
       }
     },

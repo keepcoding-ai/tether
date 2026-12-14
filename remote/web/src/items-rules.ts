@@ -22,15 +22,33 @@ const TEXT_MAX = 64 * 1024
 
 // ---------------------------------------------------------------- what the screens are
 
-/** The extensions whose items the pocket app opens (5b1); every other row of "Itens" still says "em breve". */
-export const ITEM_KINDS = ['issues', 'boards', 'efforts'] as const
+/**
+ * The lists the pocket app opens in "Itens": the issues, the boards, the efforts (5b1), the notes, the previews and the
+ * processes (5b2). Every other row of "Itens" still says "em breve".
+ */
+export const ITEM_KINDS = ['issues', 'boards', 'efforts', 'notes', 'previews', 'procs'] as const
 export type ItemKind = (typeof ITEM_KINDS)[number]
 export const isItemKind = (v: string): v is ItemKind => (ITEM_KINDS as readonly string[]).includes(v)
 
-/** One thing open: an issue, a board, an effort. */
-export type ThingKind = 'issue' | 'board' | 'effort'
-export const THING_OF: Readonly<Record<ItemKind, ThingKind>> = { issues: 'issue', boards: 'board', efforts: 'effort' }
-export const isThingKind = (v: string): v is ThingKind => v === 'issue' || v === 'board' || v === 'effort'
+/**
+ * The row of "Itens" (bolso-rules.ts itemRowsOf: `item:<extension>`, or `item:<extension>.<part>` where an extension's
+ * types make rows of their own) that opens each list. The notes and the previews are one extension's, two rows.
+ */
+export const ROW_OF_KIND: Readonly<Record<ItemKind, string>> = {
+  issues: 'item:issues', boards: 'item:boards', efforts: 'item:efforts', notes: 'item:note', previews: 'item:note.previews', procs: 'item:processes',
+}
+/** The list a row of "Itens" opens; undefined for a row with no screen yet (its "em breve"). */
+export function kindOfRow(key: string): ItemKind | undefined {
+  return ITEM_KINDS.find((k) => ROW_OF_KIND[k] === key)
+}
+
+/** One thing open: an issue, a board, an effort, a note, a preview, a process. */
+export const THING_KINDS = ['issue', 'board', 'effort', 'note', 'preview', 'proc'] as const
+export type ThingKind = (typeof THING_KINDS)[number]
+export const THING_OF: Readonly<Record<ItemKind, ThingKind>> = { issues: 'issue', boards: 'board', efforts: 'effort', notes: 'note', previews: 'preview', procs: 'proc' }
+export const isThingKind = (v: string): v is ThingKind => (THING_KINDS as readonly string[]).includes(v)
+/** The list a thing belongs to (its head draws that row's icon). */
+export const kindOfThing = (t: ThingKind): ItemKind => ITEM_KINDS.find((k) => THING_OF[k] === t)!
 
 // ---------------------------------------------------------------- the thin notice
 
@@ -42,14 +60,22 @@ export function itemChangedOf(body: Record<string, unknown>): ItemChanged | unde
   return kind && i ? { kind, id: i } : undefined
 }
 
-/** Which lists a change makes old: an issue's change, the issues' list; a board's, the boards'; an effort's, the efforts'. */
+/**
+ * Which lists a change makes old: an issue's change, the issues' list; a board's, the boards'; an effort's, the efforts'.
+ * A note's change is its file written: the panes open in the app stay the same, so no list is old.
+ */
 export function listsOfChange(c: ItemChanged): ItemKind[] {
   return c.kind === 'issue' ? ['issues'] : c.kind === 'board' ? ['boards'] : c.kind === 'effort' ? ['efforts'] : []
 }
 
-/** Whether a change touches what is open: the issue itself; a board, its own change or any issue's (a card may be in it); the effort itself. */
+/**
+ * Whether a change touches what is open: the issue itself; a board, its own change or any issue's (a card may be in it); the
+ * effort itself; a note or a preview, the change of its own pane (`items.changed` names the pane, never the file). A process
+ * has no change notice.
+ */
 export function touches(open: { kind: ThingKind; id: string }, c: ItemChanged): boolean {
   if (open.kind === 'board') return c.kind === 'issue' || (c.kind === 'board' && c.id === open.id)
+  if (open.kind === 'note' || open.kind === 'preview') return c.kind === 'note' && c.id === open.id
   return c.kind === open.kind && c.id === open.id
 }
 
