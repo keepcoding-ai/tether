@@ -94,7 +94,7 @@ describe('the marks an aggregate keeps', () => {
   test('once each, bounded, and absent until there is one', () => {
     const t: Tally = { since: 1, at: '2026-01-01T19:05:00', messages: 1, notices: 0, speakers: [], fromUser: 0 }
     addCites(t, [])
-    assert.equal(t.cites, undefined)
+    assert.deepEqual([t.cites], [undefined])
     addCites(t, ['a', 'b', 'a'])
     assert.deepEqual(t.cites, ['a', 'b'])
     addCites(t, Array.from({ length: MOST_CITES * 2 }, (_, i) => `m${i}`))
