@@ -125,11 +125,11 @@ describe('tags', () => {
     assert.equal(ok({ tags: { how: 'none', v: ['x', 'perf'] } }), false)
   })
   test('phrases', () => {
-    assert.equal(lineOf({ tags: { how: 'any', v: ['x'] } }, names), 'com a tag x')
-    assert.equal(lineOf({ tags: { how: 'any', v: ['x', 'y', 'z'] } }, names), 'com as tags x, y ou z')
-    assert.equal(lineOf({ tags: { how: 'all', v: ['x', 'y'] } }, names), 'com as tags x e y')
-    assert.equal(lineOf({ tags: { how: 'none', v: ['x'] } }, names), 'sem a tag x')
-    assert.equal(lineOf({ tags: { how: 'none', v: ['x', 'y'] } }, names), 'sem as tags x ou y')
+    assert.equal(lineOf({ tags: { how: 'any', v: ['x'] } }, names), 'com a etiqueta x')
+    assert.equal(lineOf({ tags: { how: 'any', v: ['x', 'y', 'z'] } }, names), 'com as etiquetas x, y ou z')
+    assert.equal(lineOf({ tags: { how: 'all', v: ['x', 'y'] } }, names), 'com as etiquetas x e y')
+    assert.equal(lineOf({ tags: { how: 'none', v: ['x'] } }, names), 'sem a etiqueta x')
+    assert.equal(lineOf({ tags: { how: 'none', v: ['x', 'y'] } }, names), 'sem as etiquetas x ou y')
   })
 })
 
@@ -250,7 +250,7 @@ describe('all together', () => {
     assert.equal(ok(f, { withYou: 1, stage: 'closed' }), false)
     assert.equal(ok(f, { withYou: 1, tags: [] }), false)
     assert.equal(ok(f), false)
-    assert.equal(lineOf(f, names), 'que esperam por você, com a tag perf, em aberto')
+    assert.equal(lineOf(f, names), 'que esperam por você, com a etiqueta perf, em aberto')
   })
   test('skip leaves one condition out', () => {
     const f: Filter = { me: 'any', mom: ['doing'] }
