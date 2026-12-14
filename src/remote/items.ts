@@ -1,18 +1,22 @@
-// Issues, boards and efforts from afar (tether de bolso, item 5): the names of the extensions' requests a device may reach,
-// the arguments a device may send for each line, rebuilt field by field into the ONE request that line names
+// Issues, boards, efforts and the open notes from afar (tether de bolso, items 5 and 6): the names of the extensions' requests a
+// device may reach, the arguments a device may send for each line, rebuilt field by field into the ONE request that line names
 // (src/remoted/reach.ts), and the thin notice `items.changed` taken from the events the extensions already send the app. The
-// device names an issue, a board or an effort by its id; it never names the extension nor the request. Pure.
+// device names an issue, a board or an effort by its id, and a note by the id of the pane that shows it (never by its path:
+// the path stays in tetherd, extensions/note/daemon.ts); it never names the extension nor the request. Pure.
 //
 // The names live here, pure, so tetherd's reach (src/remoted/reach.ts) and the portal read the same ones without loading the
 // extensions.
 
-export const ITEMS_EXT = { issues: 'issues', boards: 'boards', efforts: 'efforts' } as const
+import { FILE_CHUNK_BYTES } from './files.ts'
+
+export const ITEMS_EXT = { issues: 'issues', boards: 'boards', efforts: 'efforts', notes: 'note' } as const
 
 export type ItemsReadOp =
   | 'issues.list' | 'issues.read' | 'issues.activity'
   | 'boards.list' | 'boards.read' | 'boards.issues' | 'boards.more'
   | 'efforts.list' | 'efforts.read' | 'efforts.activity'
-export type ItemsWriteOp = 'issues.set' | 'issues.resolve' | 'issues.approve' | 'issues.return' | 'issues.close' | 'issues.reopen' | 'boards.act' | 'efforts.answer'
+  | 'notes.list' | 'notes.read'
+export type ItemsWriteOp = 'issues.set' | 'issues.resolve' | 'issues.approve' | 'issues.return' | 'issues.close' | 'issues.reopen' | 'boards.act' | 'efforts.answer' | 'notes.write'
 export type ItemsOp = ItemsReadOp | ItemsWriteOp
 
 /** The extension and the request of each line: the line's name is `<extension>.<request>`. */
@@ -21,6 +25,7 @@ export const ITEMS_REQUEST = {
   'issues.set': 'set', 'issues.resolve': 'resolve', 'issues.approve': 'approve', 'issues.return': 'return', 'issues.close': 'close', 'issues.reopen': 'reopen',
   'boards.list': 'list', 'boards.read': 'read', 'boards.issues': 'issues', 'boards.more': 'more', 'boards.act': 'act',
   'efforts.list': 'list', 'efforts.read': 'read', 'efforts.activity': 'activity', 'efforts.answer': 'answer',
+  'notes.list': 'list', 'notes.read': 'read', 'notes.write': 'write',
 } as const satisfies Record<ItemsOp, string>
 export const ITEMS_OPS = Object.keys(ITEMS_REQUEST) as ItemsOp[]
 export const isItemsOp = (op: string): op is ItemsOp => Object.hasOwn(ITEMS_REQUEST, op)
@@ -31,6 +36,10 @@ export const ISSUE_ID_RE = /^i_[0-9a-z]{7}$/
 export const ITEM_ID_RE = /^(dev|[qpydr])([1-9]\d*)$/
 export const BOARD_ID_RE = /^b_[0-9a-z]{7}$/
 export const EFFORT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+/** A note's or a preview's pane (app/shared/notes.ts newNotePanelId, app/shared/preview.ts newPreviewPanelId). */
+export const NOTE_PANE_RE = /^(note|preview):[\w.#-]{1,190}$/
+/** The `base` of a note's read (extensions/note/daemon.ts): the SHA-256 of the file's bytes, in hex. */
+export const NOTE_BASE_RE = /^[0-9a-f]{64}$/
 const DECISION_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 /** A page's cursor as the extensions give them (an issue's list, a stage's `updated|id`, an effort's list): short, one line. */
 const CURSOR_RE = /^[^\u0000-\u001f\u007f]{1,200}$/
@@ -57,6 +66,14 @@ const TAG_MAX = 64
 export const BOARD_REMOTE_ACTS = ['close', 'reopen', 'answer', 'approve', 'return', 'tags'] as const
 /** Items one approval names. */
 const APPROVE_MAX = 50
+/**
+ * The most bytes of a note (or a previewed file) read or written from afar: one chunk of a file (files.ts FILE_CHUNK_BYTES,
+ * 160 KiB). Its base64url and the JSON around it fit one answer's READ_BODY_MAX (224 KiB) and one record of the relay; the
+ * whole 224 KiB cannot be the file's, since base64 adds a third. A bigger file answers `too-large`.
+ */
+export const NOTE_FILE_MAX = FILE_CHUNK_BYTES
+/** The types of pane whose file a device reaches: the note (read and write) and the three previews (read). */
+export const NOTE_PANE_TYPES = ['note', 'md-preview', 'html-preview', 'image-preview'] as const
 
 type Body = Readonly<Record<string, unknown>>
 type Args = Record<string, unknown>
@@ -203,25 +220,36 @@ export function itemsArgs(op: ItemsOp, body: Body): Args | 'bad-request' {
       if (rev !== undefined && !isInt(rev, 0, 1e6)) return bad
       return { effort, decision, ...(answer !== undefined ? { answer } : {}), ...(choice !== undefined ? { choice } : {}), ...(rev !== undefined ? { rev } : {}) }
     }
+    case 'notes.list': return {}
+    case 'notes.read':
+      return typeof body.paneId === 'string' && NOTE_PANE_RE.test(body.paneId) ? { paneId: body.paneId } : bad
+    case 'notes.write': {
+      const { paneId, text, base } = body
+      if (!(typeof paneId === 'string' && NOTE_PANE_RE.test(paneId)) || !(typeof base === 'string' && NOTE_BASE_RE.test(base))) return bad
+      // The bytes are counted again at tetherd (UTF-8); here the text cannot pass the ceiling in UTF-16 units either.
+      if (typeof text !== 'string' || text.length > NOTE_FILE_MAX) return bad
+      return { paneId, text, base }
+    }
   }
 }
 
-/** What the audit names as the act's target: the issue, the board or the effort (never a text). */
+/** What the audit names as the act's target: the issue, the board, the effort or the note's pane (never a text nor a path). */
 export function itemsTarget(args: Args): string {
-  const t = args.issue ?? args.id ?? args.effort
+  const t = args.issue ?? args.id ?? args.effort ?? args.paneId
   return typeof t === 'string' || typeof t === 'number' ? String(t) : ''
 }
 
 // ---- the thin notice `items.changed`
 
-export type ItemKind = 'issue' | 'board' | 'effort'
+export type ItemKind = 'issue' | 'board' | 'effort' | 'note'
 export interface ItemsChanged { kind: ItemKind; id: string }
 
 /**
  * The extensions' events to the app that say an issue, a board or an effort changed (or went): `issues`/`issue` (the issues'
  * store, extensions/issues/daemon.ts), `boards`/`board` (the boards' store, extensions/boards/daemon.ts), `efforts`/`effort`
- * (the efforts' store, extensions/efforts/daemon.ts). Only the kind and the id are taken from the payload; anything else, or
- * an id of an odd shape, makes no notice.
+ * (the efforts' store, extensions/efforts/daemon.ts), `note`/`note` (a note's file written by the app or from afar, by the
+ * pane that shows it, extensions/note/daemon.ts). Only the kind and the id are taken from the payload; anything else, or an id
+ * of an odd shape, makes no notice.
  */
 export function itemsChangedOf(ext: string, name: string, payload: unknown): ItemsChanged | undefined {
   const id = payload && typeof payload === 'object' ? (payload as { id?: unknown }).id : undefined
@@ -229,5 +257,6 @@ export function itemsChangedOf(ext: string, name: string, payload: unknown): Ite
   if (ext === ITEMS_EXT.issues && name === 'issue' && ISSUE_ID_RE.test(id)) return { kind: 'issue', id }
   if (ext === ITEMS_EXT.boards && name === 'board' && BOARD_ID_RE.test(id)) return { kind: 'board', id }
   if (ext === ITEMS_EXT.efforts && name === 'effort' && EFFORT_ID_RE.test(id)) return { kind: 'effort', id }
+  if (ext === ITEMS_EXT.notes && name === 'note' && NOTE_PANE_RE.test(id)) return { kind: 'note', id }
   return undefined
 }

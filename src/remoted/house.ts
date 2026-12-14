@@ -1215,6 +1215,8 @@ export class House {
       case 'efforts.list':
       case 'efforts.read':
       case 'efforts.activity':
+      case 'notes.list':
+      case 'notes.read':
         return this.#itemsRead(line.name, body)
       case 'issues.set':
       case 'issues.resolve':
@@ -1224,6 +1226,7 @@ export class House {
       case 'issues.reopen':
       case 'boards.act':
       case 'efforts.answer':
+      case 'notes.write':
         return this.#itemsWrite(s, line.name, req, body)
       case 'uv.challenge': return this.#uvChallenge(s, body)
       case 'uv.assert': return this.#uvAssert(s, line, req)
@@ -1513,6 +1516,8 @@ export class House {
       this.#d.log(`${op}: a extensão ${ext} está desligada neste tether e não responde de longe; ligue-a em Configurações > Extensões e tente de novo`)
       return { status: RES_STATUS.failed, bytes: errorBody('extension-off') }
     }
+    // A note (or a previewed file) over the ceiling from afar (src/remote/items.ts NOTE_FILE_MAX); a preview written to.
+    if (code === 'too-large' || code === 'read-only') return { status: RES_STATUS.failed, bytes: errorBody(code) }
     if ((ITEMS_ERROR_CODES as readonly (string | undefined)[]).includes(code)) return { status: RES_STATUS.failed, bytes: errorBody(code as ErrorCode) }
     this.#d.log(`${op}: refused ${code ?? '?'}`)
     return { status: RES_STATUS.failed, bytes: errorBody('failed') }

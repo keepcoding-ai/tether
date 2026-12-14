@@ -187,6 +187,10 @@ export const OP_CODES = {
   'efforts.read': 0x0821,
   'efforts.activity': 0x0822,
   'efforts.answer': 0x0823,
+  // The notes and previews open in a pane (tether de bolso, item 6) at 0x083x: by the pane's id, never by the file's path.
+  'notes.list': 0x0830,
+  'notes.read': 0x0831,
+  'notes.write': 0x0832,
 } as const
 export type OpName = keyof typeof OP_CODES
 
@@ -442,6 +446,13 @@ export const OP_TABLE = {
   'efforts.activity': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['effort', 'limit', 'before'], pipe: ['ext-request'] },
   // The person's answer to a decision the effort waits for (`rev`: the edit of the question she saw, so a stale answer is refused).
   'efforts.answer': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['effort', 'decision', 'answer', 'choice', 'rev'], pipe: ['ext-request'] },
+  // The notes and previews open in a pane (tether de bolso, item 6): the note extension's daemon half reaches only the file of
+  // a pane the app's desk map names, by the pane's id; the path stays in tetherd. `notes.read` gives the text (an image as
+  // bytes) and its `base`; `notes.write` replaces a note's text only when the file is still the one of that `base`
+  // (`conflict` otherwise). The previews are read only.
+  'notes.list': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: [], pipe: ['ext-request'] },
+  'notes.read': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['paneId'], pipe: ['ext-request'] },
+  'notes.write': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['paneId', 'text', 'base'], pipe: ['ext-request'] },
 } as const satisfies { readonly [K in OpName]: OpRule }
 
 /** One row of the table: its code, its name and its rule. */

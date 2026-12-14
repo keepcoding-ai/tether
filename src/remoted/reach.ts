@@ -141,6 +141,9 @@ export const EXT_READS = {
   'efforts.list': { ext: ITEMS_EXT.efforts, name: ITEMS_REQUEST['efforts.list'] },
   'efforts.read': { ext: ITEMS_EXT.efforts, name: ITEMS_REQUEST['efforts.read'] },
   'efforts.activity': { ext: ITEMS_EXT.efforts, name: ITEMS_REQUEST['efforts.activity'] },
+  // The notes and previews open in a pane (tether de bolso, item 6): the note's daemon half, by the pane's id (never a path).
+  'notes.list': { ext: ITEMS_EXT.notes, name: ITEMS_REQUEST['notes.list'] },
+  'notes.read': { ext: ITEMS_EXT.notes, name: ITEMS_REQUEST['notes.read'] },
 } as const satisfies { readonly [K in ExtReadOp]: ExtReadPair }
 
 /**
@@ -191,6 +194,8 @@ export const EXT_WRITES = {
   // A card moved on a board: the boards' `act`, whose `do` the daemon limits for `remote` (extensions/boards/daemon/requests.ts).
   'boards.act': { ext: ITEMS_EXT.boards, name: ITEMS_REQUEST['boards.act'] },
   'efforts.answer': { ext: ITEMS_EXT.efforts, name: ITEMS_REQUEST['efforts.answer'] },
+  // A note's text from afar, only over the `base` the device read (extensions/note/daemon.ts refuses `conflict` otherwise).
+  'notes.write': { ext: ITEMS_EXT.notes, name: ITEMS_REQUEST['notes.write'] },
 } as const satisfies { readonly [K in ExtWriteOp]: ExtPair }
 
 /** The pair of a read line, or undefined for a name that has none (every request outside the list stays `never`). */

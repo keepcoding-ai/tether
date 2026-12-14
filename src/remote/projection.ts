@@ -13,6 +13,8 @@ import { appActAnswer, APP_ACT_ERROR_CODES, type AppActAnswer } from './app-acts
 import { ENV_MAX, PROC_NEW_ERROR_CODES } from './procs-new.ts'
 import { CREATE_ERROR_CODES, createOptionsView, createSlotAnswer, type CreateOptions, type CreateSlotAnswer } from './create.ts'
 import { b64url, utf8, type Bytes } from './bytes.ts'
+import { IMAGE_TYPES, OTHER_TYPE } from './files.ts'
+import { NOTE_BASE_RE, NOTE_FILE_MAX, NOTE_PANE_RE, NOTE_PANE_TYPES } from './items.ts'
 import { PRESENCE, type Presence } from './constants.ts'
 import { sanitizeDeclaredName } from './content.ts'
 import { knownScopes, type EvtName, type OpName, type ScopeFamily } from './scopes.ts'
@@ -130,9 +132,12 @@ export const MANAGE_ERROR_CODES = MANAGE_ERROR_CODES_LIST
  * The refusals of the issues, boards and efforts from afar (src/remote/items.ts), by the extensions' own codes: what is not
  * there (status 0x06) and what the extension refused to do and why. Never the extension's message: it carries text and paths.
  */
-export const ITEMS_NOT_FOUND_CODES = ['no-issue', 'no-item', 'no-board', 'no-effort', 'no-decision'] as const
+export const ITEMS_NOT_FOUND_CODES = ['no-issue', 'no-item', 'no-board', 'no-effort', 'no-decision', 'no-pane', 'no-file'] as const
 export const ITEMS_ERROR_CODES = [
   ...ITEMS_NOT_FOUND_CODES, 'bad-state', 'settled', 'already-answered', 'not-answered', 'decision-changed', 'bad-answer', 'empty-text', 'long-text', 'not-to',
+  // A note from afar (extensions/note/daemon.ts): the file changed since the `base` the device read; the pane is no note nor
+  // preview. A preview written to is `read-only` and a file over the ceiling `too-large`, codes of the list already.
+  'conflict', 'wrong-type',
 ] as const
 export const ERROR_CODES = [
   'unknown-op', 'bad-request', 'not-implemented', 'failed', 'refused', 'too-large',
@@ -1525,10 +1530,63 @@ function effortAnswered(s: ItemsAnswerSource): { decision?: DecisionBody } {
   return d ? { decision: d } : {}
 }
 
+// -- the notes and previews open in a pane (tether de bolso, item 6)
+// The source is the note extension's daemon half (extensions/note/daemon.ts), which never puts the file's path in an answer;
+// even so each field is copied by its rule, so a path added there later would not go. The text of a note is the person's
+// own and goes as it is (a device writes it back): no path is taken out of it, nothing is cut (the daemon refuses a file
+// over NOTE_FILE_MAX). The title is a label, its paths out.
+
+const NOTE_TYPE_NAMES = NOTE_PANE_TYPES
+const NOTE_MIME_NAMES = [...IMAGE_TYPES, OTHER_TYPE] as const
+const NOTE_DATA_RE = /^[A-Za-z0-9_-]*$/
+/** The base64url of NOTE_FILE_MAX bytes, unpadded (the same as a file's chunk). */
+const NOTE_DATA_MAX = Math.ceil((NOTE_FILE_MAX * 4) / 3)
+const notePane = (v: unknown): string | undefined => (typeof v === 'string' && NOTE_PANE_RE.test(v) ? v : undefined)
+const noteBase = (v: unknown): string | undefined => (typeof v === 'string' && NOTE_BASE_RE.test(v) ? v : undefined)
+
+export interface NoteRowBody { paneId: string; type: (typeof NOTE_TYPE_NAMES)[number]; title: string; desk?: { id: string; name: string } }
+/** `notes.list`: the note and preview panes open in the app (no path), and how many there were. */
+function notesList(s: ItemsAnswerSource): { notes: NoteRowBody[]; total: number } {
+  const a = rec(s.answer)
+  const notes = arr(a.notes, ITEMS_ROWS_MAX).map(rec).flatMap((n): NoteRowBody[] => {
+    const paneId = notePane(n.paneId)
+    const type = oneOf(n.type, NOTE_TYPE_NAMES)
+    if (!paneId || !type) return []
+    const d = rec(n.desk)
+    const deskId = itemId(d.id)
+    return [opt<NoteRowBody>({ paneId, type, title: label(n.title, ITEM_TITLE_MAX, s.home) }, { desk: deskId ? { id: deskId, name: label(d.name, NAME_MAX, s.home) } : undefined })]
+  })
+  return { notes, total: int(a.total) ?? notes.length }
+}
+
+export type NoteReadBody =
+  | { paneId: string; type: (typeof NOTE_TYPE_NAMES)[number]; title: string; kind: 'text'; text: string; base: string; size: number }
+  | { paneId: string; type: (typeof NOTE_TYPE_NAMES)[number]; title: string; kind: 'image'; mime: (typeof NOTE_MIME_NAMES)[number]; data: string; base: string; size: number }
+/** `notes.read`: the pane's text (or an image's bytes in base64url), with the `base` a write must name. Never the path. */
+function noteRead(s: ItemsAnswerSource): NoteReadBody | Record<string, never> {
+  const a = rec(s.answer)
+  const paneId = notePane(a.paneId)
+  const type = oneOf(a.type, NOTE_TYPE_NAMES)
+  const base = noteBase(a.base)
+  if (!paneId || !type || !base) return {}
+  const head = { paneId, type, title: label(a.title, ITEM_TITLE_MAX, s.home), base, size: int(a.size) ?? 0 }
+  if (a.kind === 'image') {
+    const mime = oneOf(a.mime, NOTE_MIME_NAMES) ?? 'application/octet-stream'
+    const data = typeof a.data === 'string' && a.data.length <= NOTE_DATA_MAX && NOTE_DATA_RE.test(a.data) ? a.data : ''
+    return { ...head, kind: 'image', mime, data }
+  }
+  return { ...head, kind: 'text', text: typeof a.text === 'string' ? a.text : '' }
+}
+/** `notes.write`: the file's new `base` (the next write names it) and its size. */
+function noteWritten(s: ItemsAnswerSource): { paneId?: string; base?: string; size?: number } {
+  const a = rec(s.answer)
+  return opt<{ paneId?: string; base?: string; size?: number }>({}, { paneId: notePane(a.paneId), base: noteBase(a.base), size: int(a.size) })
+}
+
 /** `items.changed`: which kind, which id. Nothing else. */
-export interface ItemsChangedBody { kind: 'issue' | 'board' | 'effort'; id: string }
+export interface ItemsChangedBody { kind: 'issue' | 'board' | 'effort' | 'note'; id: string }
 export function itemsChanged(s: ItemsChangedBody): ItemsChangedBody {
-  return { kind: oneOf(s.kind, ['issue', 'board', 'effort'] as const) ?? 'issue', id: itemId(s.id) ?? '' }
+  return { kind: oneOf(s.kind, ['issue', 'board', 'effort', 'note'] as const) ?? 'issue', id: itemId(s.id) ?? '' }
 }
 
 // ---- Web Push (step 4.4)
@@ -1862,6 +1920,9 @@ export const RESULTS = {
   'efforts.read': effortRead,
   'efforts.activity': effortActivity,
   'efforts.answer': effortAnswered,
+  'notes.list': notesList,
+  'notes.read': noteRead,
+  'notes.write': noteWritten,
 } as const satisfies { readonly [K in OpName]: (src: never) => unknown }
 
 /** The body of each event. Total over the events. */
