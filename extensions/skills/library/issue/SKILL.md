@@ -9,6 +9,13 @@ description: >-
 
 Uma issue é um assunto que você e a pessoa resolvem juntos. Ela guarda dono (`owner`), para quem é (`to`, a pessoa por padrão), a descrição, e quatro listas: perguntas (`q1`…), o plano do agente (`p1`…), o que é da pessoa fazer (`y1`…) e os entregáveis que ela confere (`d1`…). A Atividade registra quem fez o quê. Não há trava entre agentes; a fase (planejando, fazendo, apresentando, fechada) vem dos itens, ninguém a escreve.
 
+- Apresentando: todos os entregáveis estão prontos e nada está pendente.
+- Fazendo: há um passo em `doing`, uma entrega devolvida ou uma pergunta aberta.
+- Planejando: todo o resto, o que falta começar ou está parado, mesmo com metade pronta.
+- Issue suspensa ou hibernada nunca está fazendo: ninguém a toca.
+
+Por isso marque `doing` só no que está sendo tocado agora, e tire a marca quando parar. Um passo `blocked` sem pergunta aberta conta como parado: se espera a pessoa, pergunte com `issues_ask`.
+
 A pessoa abre a issue para saber de tudo sem lhe perguntar. O que não está nela, para ela, não aconteceu: a issue nunca fica atrás da conversa.
 
 Se você é o dono desta issue, carregue antes a skill `conduct-issue`: é lá que está quem o dono é e como ele age (o regente da issue). Esta skill é o manual das ferramentas.
