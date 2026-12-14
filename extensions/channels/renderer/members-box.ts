@@ -3,7 +3,8 @@
 // a page of the daemon's `members` request, and the local pages of the agents outside the channel. No DOM, no daemon.
 import type { PickItem, PickPageQuery, PickTag } from '../../../app/renderer/ext-api.ts'
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
-import { MEMBER_STATE_TAGS, matchesQuery, type MemberStateTag } from '../daemon/members-page.ts'
+import { MEMBER_STATE_TAGS, matchesQuery, type MemberFacts, type MemberStateTag } from '../daemon/members-page.ts'
+import type { MemberInfo } from '../daemon/requests.ts'
 import { compareNamed } from './names.ts'
 import { JOIN_GROUP, JOIN_MARK } from './texts.ts'
 import type { EmblemReader } from './view-model.ts'
@@ -64,6 +65,20 @@ export function membersArgs(channel: string, q: PickPageQuery, limit = BOX_PAGE,
     ...(c.desks.length > 0 ? { desks: c.desks } : {}), ...(c.states.length > 0 ? { states: c.states } : {}),
     ...(last.length > 0 ? { last } : {}),
   }
+}
+
+/**
+ * A page of the daemon's `members` answer: the paged form (`items`, `next`) as it comes; from a daemon older than the pages (it
+ * ignores the page's arguments and answers the whole `members`), the whole list in one page, filtered by the text here (the chips
+ * of desk and state are not applied) and in name order. Anything else is an empty page: it never throws.
+ */
+export function memberPageOf(answer: unknown, query: string): { items: Array<MemberInfo & MemberFacts>; next?: string } {
+  const r = (typeof answer === 'object' && answer !== null ? answer : {}) as { items?: unknown; next?: unknown; members?: unknown }
+  const listed = (v: unknown): Array<MemberInfo & MemberFacts> =>
+    Array.isArray(v) ? v.filter((m): m is MemberInfo & MemberFacts => typeof m === 'object' && m !== null && typeof m.id === 'string' && typeof m.name === 'string') : []
+  if (Array.isArray(r.items)) return { items: listed(r.items), ...(typeof r.next === 'string' ? { next: r.next } : {}) }
+  const q = query.trim()
+  return { items: listed(r.members).filter(m => matchesQuery(m, q === '' ? undefined : q)).sort(compareNamed) }
 }
 
 /**

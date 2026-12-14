@@ -8,7 +8,7 @@ import type { MemberFacts } from '../daemon/members-page.ts'
 import { affects, doneText, failureText, OWNER_BLOCKS_REMOVE, removeBatchDialog, undoPlan, type BatchAct, type BatchFailure } from './batch-rules.ts'
 import { memberSurface } from './member-menu.ts'
 import { BROADCAST_NAME_PICK, broadcastCreateRow } from './broadcast-rules.ts'
-import { agentBoxItem, agentsPage, boxTags, chipsOf, MEMBERS_PACK, membersArgs, membersDesks, noDeskRow, type BoxAgent } from './members-box.ts'
+import { agentBoxItem, agentsPage, boxTags, chipsOf, MEMBERS_PACK, memberPageOf, membersArgs, membersDesks, noDeskRow, type BoxAgent } from './members-box.ts'
 import { CHANNEL_PANE_PREFIX, CMD, channelIdOfPane } from '../manifest.ts'
 import { paneStateOf, type PaneStateFacts } from '../../../app/shared/pane-state.ts'
 import {
@@ -134,6 +134,8 @@ export interface CommandDeps {
   directory: Directory
   /** The member's menu of the channel's view (local-panes.ts `memberMenu`): the rows of the members' box take it as their "⋯". */
   memberMenu?(channelId: string): ((memberId: string, at?: { x: number; y: number }) => ContextMenuRow[] | undefined) | undefined
+  /** Shows the members' column of the channel's tab (opened just before by `open`). */
+  showMembers?(channelId: string): void
 }
 
 export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
@@ -238,9 +240,17 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     const loose = ids.filter(id => ui.agents.get(id)?.placed === false)
     const looseSet = new Set(loose)
     const memberPage = async (q: PickPageQuery): Promise<{ items: PickItem<string>[]; next?: string }> => {
-      const r = await ui.daemon.request<MembersPageAnswer>('members', membersArgs(channel.id, q, undefined, loose))
+      const r = memberPageOf(await ui.daemon.request<unknown>('members', membersArgs(channel.id, q, undefined, loose)), q.query)
       for (const m of r.items) o.seen?.set(m.id, m)
-      const items = r.items.map(m => noDeskRow(memberItem(m, ownerId, emblemOf, kindOf, () => (m.ended ? undefined : m.state)), looseSet.has(m.id)))
+      // A daemon older than the pages answers no facts of the panes: the state is read from the app's own tree then.
+      const stateOf = (m: MemberFacts & { id: string }) => {
+        if (m.ended) return undefined
+        if (m.state !== undefined) return m.state
+        const f = facts.get(m.id)
+        const v = f ? paneStateOf(f.facts) : undefined
+        return v && v.mark !== 'ended' ? v.state : undefined
+      }
+      const items = r.items.map(m => noDeskRow(memberItem(m, ownerId, emblemOf, kindOf, () => stateOf(m)), looseSet.has(m.id)))
       return { items, ...(r.next !== undefined ? { next: r.next } : {}) }
     }
     // Every agent, grouped as the join's list was (the active desk, the other desks, the drawer, "Sem mesa", "Parados"), and who the
@@ -281,14 +291,12 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     return chosen
   }
 
-  /** "Membros de #canal": the box over the conversation with the members' pack on; marking agents outside and confirming calls them. */
+  /** "Membros do canal…": opens the channel (or brings its tab forward) with its members' column shown. */
   async function members(arg: ChannelArg): Promise<void> {
     const ch = await channelFor(arg, 'open', PICK.members, 'Membros do canal', activeChannel())
     if (!ch) return
-    await dir.refresh().catch(() => {})
-    const text = PICK.agentMembers(ch.name)
-    const chosen = await membersBox(ch, { ...text, confirmLabel: 'Chamar', confirmHint: 'chama', pack: { on: true } })
-    if (chosen && chosen.length > 0) await joinAll(ch, chosen)
+    deps.open(ch.id, ch.name)
+    deps.showMembers?.(ch.id)
   }
 
   /**

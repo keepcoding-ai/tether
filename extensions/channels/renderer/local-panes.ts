@@ -47,6 +47,8 @@ export interface ChannelPanes {
    * first), then asked per row. Undefined when the channel has no view here (the box then draws no "⋯").
    */
   memberMenu(channelId: string): ((memberId: string, at?: { x: number; y: number }) => ContextMenuRow[] | undefined) | undefined
+  /** Shows the members' column of the channel's tab, when it has one here. */
+  showMembers(channelId: string): void
 }
 
 const windowStorage = (): Storage | undefined => { try { return globalThis.localStorage } catch { return undefined } }
@@ -249,6 +251,7 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
   return { disposables, open, optionsOf: paneOptions, openOn, openAtDesk, snapshot: channelId => paneOf(channelId)?.snapshot(), mountEmbed: views.mountEmbed, openSpeech: views.openSpeech, openWithQuote: views.openWithQuote,
     peekSpeech: (channel, seq) => views.peekSpeech(channel, seq, peekView),
     peek: (channel, quote) => views.peek(channel, quote, id => ui.panes.find(channelPaneId(id)) !== undefined, peekView),
+    showMembers: channelId => { tabOf(channelId)?.showMembers() },
     memberMenu: channelId => {
       const view = paneOf(channelId)
       return view ? (memberId, at) => view.memberMenuRows(memberId, at) : undefined
