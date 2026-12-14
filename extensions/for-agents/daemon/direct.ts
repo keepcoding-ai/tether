@@ -10,7 +10,8 @@
 //   direct.open   { slot }                   -> { readers, degraded, found }       joins the feed (ref-counted per connection)
 //   direct.close  { slot }                   -> { readers }                        leaves it
 // Events (to the person's clients):
-//   direct.events { slot, events }   what was appended to the transcript since the last event (whole lines only)
+//   direct.events { slot, events }   what was appended to the transcript since the last event (whole lines only); an event
+//                                    whose id was already sent replaces that one (a message of the agent written in pieces grew)
 //   direct.card   { slot, card }     the detect result changed (state or card)
 //   direct.reset  { slot, degraded } the transcript changed file (new session, /clear): read the page again
 //
@@ -21,7 +22,7 @@
 import { watch as fsWatch } from 'node:fs'
 import { slotIsLive } from '../../../app/shared/agent-info.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
-import { readDirectLog, readDirectTail, DIRECT_LOG_PARSERS, type DirectEvent } from '../../../src/agents/direct-log.ts'
+import { readDirectLog, readDirectTail, DIRECT_LOG_PARSERS, type DirectCarry, type DirectEvent } from '../../../src/agents/direct-log.ts'
 import type { TranscriptRef } from '../../../src/agents/types.ts'
 import { DoorError } from '../../../src/daemon/door/port.ts'
 import type { ExtRequestContext, KeyName, TetherDaemon } from '../../../src/daemon/ext-api.ts'
@@ -73,6 +74,8 @@ interface Direto {
   ref?: TranscriptRef
   offset: number
   skipping: boolean
+  /** The message of the agent the feed ended on, while the engine may still write more of it (direct-log.ts `carry`). */
+  carry?: DirectCarry
   watcher?: IDisposable
   locating?: Promise<void>
   pumping?: Promise<void>
@@ -343,6 +346,7 @@ export class DirectService {
       d.watcher = undefined
       d.ref = ref
       d.skipping = false
+      d.carry = undefined
       d.offset = ref ? await this.sizeOf(ref.file) : 0
       if (d.closed || this.disposed) return
       const now = this.api.slots.get(d.slotId)
@@ -385,10 +389,11 @@ export class DirectService {
         d.pumpAgain = false
         const ref = d.ref
         if (!ref || d.closed || this.disposed) return
-        const t = await readDirectTail(ref.file, ref.format, d.offset, { skipping: d.skipping })
+        const t = await readDirectTail(ref.file, ref.format, d.offset, { skipping: d.skipping, ...(d.carry ? { carry: d.carry } : {}) })
         if (d.closed || this.disposed || d.ref !== ref) return
         d.offset = t.offset
         d.skipping = t.skipping
+        d.carry = t.reset ? undefined : t.carry
         if (t.reset) { this.opts.emit(DIRECT_EVENT.reset, { slot: d.slotId, degraded: false }); continue }
         if (t.events.length > 0) {
           this.opts.emit(DIRECT_EVENT.events, { slot: d.slotId, events: t.events })

@@ -6,9 +6,13 @@
 // and the cursor is the byte offset where the page began, so the next call goes on further back. The file is append-only,
 // so a byte offset is a stable place. Each page reads at most SCAN_BUDGET bytes and skips lines over MAX_LINE without
 // keeping them, so one call never holds more than about that in memory whatever the file is.
+//
+// A message the engine wrote over several lines is ONE event (direct-log-parse.ts joinEvents): a page never ends in the
+// middle of one (it reads a little further back to take the message whole), and the tail, which sees the pieces arrive one
+// call after the other, sends the message again under the SAME id with the text it has so far (`carry`).
 import { open } from 'node:fs/promises'
 import { claudeLine } from './direct-log-claude.ts'
-import type { DirectEvent, DirectLineParser, DirectPage } from './direct-log-parse.ts'
+import { continues, foldEvents, joinEvents, type DirectEvent, type DirectLineParser, type DirectPage, type ParsedEvent } from './direct-log-parse.ts'
 import { codexLine } from './direct-log-codex.ts'
 
 /** Parsers by engine name. An engine missing here answers `degraded`. */
@@ -23,6 +27,8 @@ export const CHUNK = 64 * 1024
 export const MAX_LINE = 4 * 1024 * 1024
 /** Bytes one page may read; a page that runs out of budget comes back short, with a cursor to go on. */
 export const SCAN_BUDGET = 16 * 1024 * 1024
+/** Lines with no event a page crosses, past its limit, looking for the rest of the message it would otherwise cut. */
+export const JOIN_LOOKBACK = 64
 
 export interface ReadOptions {
   cursor?: string | null
@@ -33,7 +39,7 @@ export interface ReadOptions {
   scanBudget?: number
 }
 
-export type { DirectEvent, DirectKind, DirectLineParser, DirectPage, LineRef } from './direct-log-parse.ts'
+export type { DirectEvent, DirectKind, DirectLineParser, DirectPage, LineRef, ParsedEvent } from './direct-log-parse.ts'
 
 const EMPTY: DirectPage = { events: [], cursor: null, degraded: false }
 
@@ -51,7 +57,7 @@ export async function readDirectLog(file: string, engine: string, opts: ReadOpti
     const size = (await fh.stat()).size
     const asked = opts.cursor == null ? NaN : Number(opts.cursor)
     const top = Number.isSafeInteger(asked) && asked >= 0 ? Math.min(asked, size) : size
-    const newestFirst: DirectEvent[][] = []
+    const newestFirst: ParsedEvent[][] = []
     let count = 0
     let pending: Buffer[] = [] // bytes of the line being gathered (after the newest newline not yet passed), oldest first
     let pendingLen = 0
@@ -59,12 +65,28 @@ export async function readDirectLog(file: string, engine: string, opts: ReadOpti
     let seenNewline = false // the bytes after the FIRST newline met are a line still being written (or empty): dropped
     let oldest = top // start of the oldest whole line passed so far: the cursor of the next page
     let scanned = 0
-    const take = (bytes: Buffer, start: number): void => {
+    const eventsOf = (bytes: Buffer, start: number): ParsedEvent[] => {
       const line = bytes.toString('utf8').trim()
-      if (!line) return
-      let evs: DirectEvent[]
-      try { evs = parse(line, { offset: start }) } catch { evs = [] }
-      if (evs.length) { newestFirst.push(evs); count += evs.length }
+      if (!line) return []
+      try { return parse(line, { offset: start }) } catch { return [] }
+    }
+    // Past the limit the page is `closing`: it only goes further back while the lines met are the rest of its oldest message.
+    let closing = false
+    let lookback = 0
+    let stopped = false
+    /** One whole line passed, going back (`bytes` undefined: a line too long to hold). False: the page ends before going on. */
+    const pass = (bytes: Buffer | undefined, start: number): boolean => {
+      const evs = bytes ? eventsOf(bytes, start) : []
+      const head = newestFirst[newestFirst.length - 1]?.[0]
+      if (!closing) {
+        if (evs.length) { newestFirst.push(evs); count += evs.length }
+        oldest = start
+        if (count < limit) return true
+        closing = true
+        return (evs[0] ?? head)?.join !== undefined
+      }
+      if (continues(evs[evs.length - 1], head)) { newestFirst.push(evs); oldest = start; lookback = 0; return newestFirst[newestFirst.length - 1]![0]!.join !== undefined }
+      return bytes !== undefined && evs.length === 0 && ++lookback <= JOIN_LOOKBACK
     }
     let end = top
     reading: while (end > 0) {
@@ -77,12 +99,11 @@ export async function readDirectLog(file: string, engine: string, opts: ReadOpti
       for (let i = buf.length - 1; i >= 0; i--) {
         if (buf[i] !== 0x0a) continue
         const lineStart = start + i + 1
-        if (seenNewline && !oversized) take(Buffer.concat([buf.subarray(i + 1, hi), ...pending]), lineStart)
-        if (seenNewline) oldest = lineStart
+        const go = !seenNewline || pass(oversized ? undefined : Buffer.concat([buf.subarray(i + 1, hi), ...pending]), lineStart)
         seenNewline = true
         pending = []; pendingLen = 0; oversized = false
         hi = i
-        if (count >= limit) break reading
+        if (!go) { stopped = true; break reading }
       }
       if (!oversized && hi > 0) {
         pending.unshift(buf.subarray(0, hi))
@@ -93,12 +114,12 @@ export async function readDirectLog(file: string, engine: string, opts: ReadOpti
       // Out of budget: stop on a line boundary already passed (an oversized line is always crossed whole, so pages move on).
       if (scanned >= budget && !oversized && oldest < top) break
     }
-    if (end === 0 && count < limit) {
+    if (end === 0 && !stopped) {
       // The first line of the file has no newline before it.
-      if (seenNewline && !oversized && pendingLen > 0) take(Buffer.concat(pending), 0)
-      oldest = 0
+      if (seenNewline && !oversized && pendingLen > 0) pass(Buffer.concat(pending), 0)
+      if (!closing) oldest = 0
     }
-    const events = newestFirst.reverse().flat()
+    const events = joinEvents(newestFirst.reverse().flat())
     return { events, cursor: oldest > 0 ? String(oldest) : null, degraded: false }
   } catch {
     return { ...EMPTY }
@@ -107,9 +128,14 @@ export async function readDirectLog(file: string, engine: string, opts: ReadOpti
   }
 }
 
+/** The message of the agent a tail ended on, when the engine may still write more of it. Opaque: pass it back. */
+export type DirectCarry = ParsedEvent
+
 export interface TailOptions {
   /** The previous tail ended inside a line over MAX_LINE: its bytes up to the next newline are dropped. */
   skipping?: boolean
+  /** The previous tail's `carry`: a line that goes on that message comes back as the message whole, under its id. */
+  carry?: DirectCarry
   /** Test seams. */
   chunk?: number
   maxLine?: number
@@ -117,8 +143,13 @@ export interface TailOptions {
 }
 
 export interface DirectTail {
-  /** The events of the whole lines between `offset` and the new offset, chronological. */
+  /**
+   * The events of the whole lines between `offset` and the new offset, chronological. An event whose id was already given
+   * (the message in `carry` grew) REPLACES the one given before: same id, the text so far.
+   */
   events: DirectEvent[]
+  /** Pass back as `TailOptions.carry` (absent: the last event cannot grow). */
+  carry?: DirectCarry
   /** Where the next tail starts: after the last whole line read (a line still being written is left for the next call). */
   offset: number
   /** Pass back as `TailOptions.skipping`. */
@@ -143,11 +174,11 @@ export async function readDirectTail(file: string, engine: string, offset: numbe
   const maxLine = opts.maxLine ?? MAX_LINE
   const budget = opts.scanBudget ?? SCAN_BUDGET
   let fh
-  try { fh = await open(file, 'r') } catch { return { events: [], offset: from, skipping: opts.skipping === true, degraded: false } }
+  try { fh = await open(file, 'r') } catch { return { events: [], offset: from, skipping: opts.skipping === true, degraded: false, ...(opts.carry ? { carry: opts.carry } : {}) } }
   try {
     const size = (await fh.stat()).size
     if (size < from) return { events: [], offset: size, skipping: false, reset: true, degraded: false }
-    const events: DirectEvent[] = []
+    const events: ParsedEvent[] = []
     let skipping = opts.skipping === true
     let pending: Buffer[] = []
     let pendingLen = 0
@@ -181,9 +212,17 @@ export async function readDirectTail(file: string, engine: string, offset: numbe
       pos += bytesRead
       if (skipping) done = pos
     }
-    return pos < size ? { events, offset: done, skipping, more: true, degraded: false } : { events, offset: done, skipping, degraded: false }
+    // The message the last tail ended on comes first when a new line goes on it, so the two fold into one event of its id.
+    const grew = opts.carry !== undefined && continues(opts.carry, events[0])
+    const folded = foldEvents(grew ? [opts.carry!, ...events] : events)
+    const last = folded[folded.length - 1]
+    const carry: DirectCarry | undefined = last === undefined ? opts.carry : last.kind === 'agent' && last.join !== undefined ? last : undefined
+    const out: DirectTail = { events: joinEvents(folded), offset: done, skipping, degraded: false }
+    if (pos < size) out.more = true
+    if (carry) out.carry = carry
+    return out
   } catch {
-    return { events: [], offset: from, skipping: opts.skipping === true, degraded: false }
+    return { events: [], offset: from, skipping: opts.skipping === true, degraded: false, ...(opts.carry ? { carry: opts.carry } : {}) }
   } finally {
     await fh.close().catch(() => {})
   }

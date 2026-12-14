@@ -2,13 +2,17 @@
 // conversation (messages and tool calls); `event_msg` repeats them (item_completed, user_message, agent_message) and is
 // read only for approval requests and the turn aborted. Harness injections (environment context, AGENTS.md, developer
 // messages) are not the person's words and are skipped. Tool outputs carry no error flag, so they are not told.
-import { isRecord, oneLine, str, withIds, type DirectEvent, type LineRef } from './direct-log-parse.ts'
+//
+// The turn: what the person sent opens it; the agent's message of `phase: "final_answer"` closes it (the ones before it in
+// the turn are `commentary`), and so does `turn_aborted`. A rollout older than `phase` marks no end. A message is always one
+// whole line, so nothing is joined. An image she sent is `input_image` between two wrapper texts (`<image ...>`, `</image>`).
+import { isRecord, oneLine, str, withIds, type EventDraft, type LineRef, type ParsedEvent } from './direct-log-parse.ts'
 
-type Ev = Omit<DirectEvent, 'id' | 'at'>
+type Ev = EventDraft
 
 const MARKERS = ['"type":"response_item"', '"type":"compacted"', '_approval_request"', '"type":"turn_aborted"']
 
-export function codexLine(line: string, ref: LineRef): DirectEvent[] {
+export function codexLine(line: string, ref: LineRef): ParsedEvent[] {
   if (!MARKERS.some((m) => line.includes(m))) return []
   let o: unknown
   try { o = JSON.parse(line) } catch { return [] }
@@ -24,7 +28,7 @@ export function codexLine(line: string, ref: LineRef): DirectEvent[] {
 
 function eventMsg(p: Record<string, unknown>): Ev[] {
   const type = str(p.type) ?? ''
-  if (type === 'turn_aborted') return [{ kind: 'activity', text: 'Interrompido' }]
+  if (type === 'turn_aborted') return [{ kind: 'activity', text: 'Interrompido', turn: 'end' }]
   if (type.endsWith('_approval_request')) {
     const cmd = commandText(p.command)
     const reason = str(p.reason)
@@ -34,8 +38,20 @@ function eventMsg(p: Record<string, unknown>): Ev[] {
   return []
 }
 
-const textOf = (content: unknown): string =>
-  Array.isArray(content) ? content.map((c) => (isRecord(c) && typeof c.text === 'string' ? c.text : '')).join('\n').trim() : ''
+const IMAGE_WRAPPER = /^\s*(<image\b[^>]*>|<\/image>)\s*$/
+
+/** The text of a message and how many images came with it (their wrapper texts are not her words). */
+function parts(content: unknown): { text: string; images: number } {
+  if (!Array.isArray(content)) return { text: '', images: 0 }
+  const texts: string[] = []
+  let images = 0
+  for (const c of content) {
+    if (!isRecord(c)) continue
+    if (c.type === 'input_image') images++
+    else if (typeof c.text === 'string' && !IMAGE_WRAPPER.test(c.text)) texts.push(c.text)
+  }
+  return { text: texts.join('\n').trim(), images }
+}
 
 const HARNESS_TEXT = /^(<environment_context>|<user_instructions>|<permissions|<turn_aborted>|# AGENTS\.md|<INSTRUCTIONS>)/
 
@@ -52,12 +68,12 @@ function isHarness(p: Record<string, unknown>, text: string): boolean {
 function responseItem(p: Record<string, unknown>): Ev[] {
   switch (p.type) {
     case 'message': {
-      const text = textOf(p.content)
-      if (!text) return []
-      if (p.role === 'assistant') return [{ kind: 'agent', text }]
-      if (p.role !== 'user' || isHarness(p, text)) return []
-      if (text.startsWith('[tether ')) return [{ kind: 'activity', text: oneLine(text, 120), detail: text }]
-      return [{ kind: 'me', text }]
+      const { text, images } = parts(p.content)
+      if (p.role === 'assistant') return text ? [{ kind: 'agent', text, ...(p.phase === 'final_answer' ? { turn: 'end' as const } : {}) }] : []
+      if (p.role !== 'user' || (!text && !images) || isHarness(p, text)) return []
+      if (text.startsWith('[tether ')) return [{ kind: 'activity', text: oneLine(text, 120), detail: text, turn: 'start' }]
+      const mark = images === 0 ? '' : images === 1 ? '[imagem]' : `[${images} imagens]`
+      return [{ kind: 'me', text: [text, mark].filter(Boolean).join(' '), turn: 'start' }]
     }
     case 'custom_tool_call': return [customCall(str(p.name) ?? '?', str(p.input) ?? '')]
     case 'function_call': {

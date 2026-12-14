@@ -1,14 +1,35 @@
-// Claude Code's transcript (<config>/projects/<cwd>/<session>.jsonl, also its forks') as Direto events. Only `user`,
-// `assistant` and the compaction boundary matter; the rest (api-request*, data-flow*, mode, titles, hooks summaries, meta and
-// sidechain lines, the compaction summary) is noise. A tool result is told only when it failed: the use already said it.
-import { isRecord, oneLine, str, withIds, type DirectEvent, type LineRef } from './direct-log-parse.ts'
+// Claude Code's transcript (<config>/projects/<cwd>/<session>.jsonl, also its forks' and the in-process soul's session.jsonl)
+// as Direto events. Only `user`, `assistant`, the compaction boundary and the prompts delivered in the middle of a turn (the
+// `queued_command` attachment) matter; the rest (api-request*, data-flow*, mode, titles, hooks summaries, sidechain lines, the
+// compaction summary, the other attachments) is noise. A tool result is told only when it failed: the use already said it.
+//
+// What the format says about a turn (read in real transcripts, 12/2026): each content block of a message of the agent is
+// its own line, all with the same `message.id` (so a reply written in pieces is joined by it); the text line that closes a
+// turn carries `stop_reason: "end_turn"`; a message that reaches an idle agent is a `user` line, one that arrives while it
+// works is a `queued_command` attachment. A message from a channel is a `user` line marked `isMeta` with `origin.kind`
+// "channel": it is told, the other meta lines (caveats, reminders, skill bodies) are not.
+import { isRecord, oneLine, str, withIds, type EventDraft, type LineRef, type ParsedEvent } from './direct-log-parse.ts'
 
-type Ev = Omit<DirectEvent, 'id' | 'at'>
+type Ev = EventDraft
 
 /** Cheap gate before JSON.parse: a quote inside a JSON string is escaped, so these markers are structure, never text. */
-const MARKERS = ['"type":"user"', '"type":"assistant"', '"subtype":"compact_boundary"']
+const MARKERS = ['"type":"user"', '"type":"assistant"', '"subtype":"compact_boundary"', '"type":"queued_command"']
 
-export function claudeLine(line: string, ref: LineRef): DirectEvent[] {
+/** Who a line that is not the person's came from (`origin.kind` and the name it carries). */
+interface Origin { kind: string; name?: string }
+
+function originOf(v: unknown): Origin | undefined {
+  if (!isRecord(v)) return undefined
+  const kind = str(v.kind)
+  if (!kind) return undefined
+  const name = str(v.name) ?? str(v.from) ?? str(v.server)
+  return name ? { kind, name } : { kind }
+}
+
+/** A stop reason that leaves the turn open: the agent goes on after the tool, or the API paused a long turn. */
+const OPEN_STOPS = new Set(['tool_use', 'pause_turn'])
+
+export function claudeLine(line: string, ref: LineRef): ParsedEvent[] {
   if (!MARKERS.some((m) => line.includes(m))) return []
   let o: unknown
   try { o = JSON.parse(line) } catch { return [] }
@@ -16,36 +37,64 @@ export function claudeLine(line: string, ref: LineRef): DirectEvent[] {
   const base = str(o.uuid) ?? `@${ref.offset}`
   const at = str(o.timestamp)
   if (o.type === 'system') return o.subtype === 'compact_boundary' ? withIds(base, at, [{ kind: 'activity', text: 'Conversa compactada' }]) : []
-  if (o.isMeta === true || o.isSidechain === true || o.isCompactSummary === true || o.isVisibleInTranscriptOnly === true) return []
+  if (o.isSidechain === true || o.isCompactSummary === true || o.isVisibleInTranscriptOnly === true) return []
+  if (o.type === 'attachment') {
+    // A prompt that arrived while the agent worked: it joins the turn in course, so it opens none.
+    const a = isRecord(o.attachment) && o.attachment.type === 'queued_command' ? o.attachment : undefined
+    if (!a) return []
+    return withIds(base, at, userEvents(a.prompt, originOf(a.origin)).map(({ turn: _turn, ...e }) => e))
+  }
+  const origin = originOf(o.origin)
+  if (o.isMeta === true && !(o.type === 'user' && (origin?.kind === 'channel' || origin?.kind === 'peer'))) return []
   const msg = isRecord(o.message) ? o.message : undefined
   if (!msg) return []
-  if (o.type === 'user') return withIds(base, at, userEvents(msg.content))
-  if (o.type === 'assistant') return withIds(base, at, assistantEvents(msg.content))
+  if (o.type === 'user') return withIds(base, at, userEvents(msg.content, origin))
+  if (o.type === 'assistant') {
+    const evs = assistantEvents(msg.content)
+    const id = str(msg.id)
+    const stop = str(msg.stop_reason)
+    let last: Ev | undefined
+    for (const e of evs) if (e.kind === 'agent') { if (id) e.join = id; last = e }
+    if (last && stop !== undefined && !OPEN_STOPS.has(stop)) last.turn = 'end'
+    return withIds(base, at, evs)
+  }
   return []
 }
 
-function userEvents(content: unknown): Ev[] {
-  if (typeof content === 'string') return userText(content)
+const plural = (n: number, one: string, many: string): string => (n === 1 ? `[${one}]` : `[${n} ${many}]`)
+
+function userEvents(content: unknown, origin?: Origin): Ev[] {
+  if (typeof content === 'string') return fromOrigin(userText(content), origin)
   if (!Array.isArray(content)) return []
   const out: Ev[] = []
   const texts: string[] = []
   let images = 0
+  let files = 0
   for (const b of content) {
     if (!isRecord(b)) continue
     if (b.type === 'text' && typeof b.text === 'string') texts.push(b.text)
     else if (b.type === 'image') images++
+    else if (b.type === 'document') files++
     else if (b.type === 'tool_result' && b.is_error === true) {
       const t = resultText(b.content)
       out.push({ kind: 'activity', text: `Falhou: ${oneLine(t || 'erro da ferramenta', 120)}`, ...(t ? { detail: t } : {}) })
     }
   }
-  if (texts.length || images) {
+  if (texts.length || images || files) {
     const said = userText(texts.join('\n\n'))
-    if (images && said.length === 0) said.push({ kind: 'me', text: images === 1 ? '[imagem]' : `[${images} imagens]` })
-    else if (images) for (const e of said) if (e.kind === 'me') e.text += images === 1 ? ' [imagem]' : ` [${images} imagens]`
-    out.unshift(...said)
+    // What she attached is one short mark beside her words: the bytes stay in the transcript.
+    const marks = [images ? plural(images, 'imagem', 'imagens') : '', files ? plural(files, 'anexo', 'anexos') : ''].filter(Boolean).join(' ')
+    if (marks && said.length === 0) said.push({ kind: 'me', text: marks, turn: 'start' })
+    else if (marks) for (const e of said) if (e.kind === 'me') e.text += ` ${marks}`
+    out.unshift(...fromOrigin(said, origin))
   }
   return out
+}
+
+/** A line that did not come from the person (a channel, another session, a task) is never her words. */
+function fromOrigin(evs: Ev[], origin: Origin | undefined): Ev[] {
+  if (!origin || origin.kind === 'human') return evs
+  return evs.map((e) => (e.kind === 'me' ? { kind: 'activity', text: `Mensagem de ${origin.name ?? 'outra sessão'}: ${oneLine(e.text, 90)}`, detail: e.text, ...(e.turn ? { turn: e.turn } : {}) } : e))
 }
 
 const tag = (s: string, name: string): string | undefined => {
@@ -53,7 +102,10 @@ const tag = (s: string, name: string): string | undefined => {
   return m ? m[1]!.trim() : undefined
 }
 
-/** What the person typed, or what the CLI/tether put in the user turn (told apart from her words). */
+/**
+ * What the person typed, or what the CLI/tether put in the user turn (told apart from her words). `turn: 'start'` goes on
+ * what puts the agent to work; a slash command and its output do not carry it (most run in the CLI and start no turn).
+ */
 function userText(raw: string): Ev[] {
   const s = raw.trim()
   if (!s) return []
@@ -69,16 +121,17 @@ function userText(raw: string): Ev[] {
   }
   if (s.startsWith('<task-notification>')) {
     const summary = tag(s, 'summary') ?? tag(s, 'status') ?? ''
-    return [{ kind: 'activity', text: summary ? `Aviso de tarefa: ${oneLine(summary, 100)}` : 'Aviso de tarefa', detail: s }]
+    return [{ kind: 'activity', text: summary ? `Aviso de tarefa: ${oneLine(summary, 100)}` : 'Aviso de tarefa', detail: s, turn: 'start' }]
   }
   if (s.startsWith('<channel ')) {
     const from = /\sfrom="([^"]*)"/.exec(s)?.[1] ?? /\ssource="([^"]*)"/.exec(s)?.[1] ?? 'canal'
-    return [{ kind: 'activity', text: `Mensagem de ${from}`, detail: s }]
+    const body = oneLine(s.replace(/^<channel [^>]*>/, '').replace(/<\/channel>\s*$/, ''), 90)
+    return [{ kind: 'activity', text: body ? `Mensagem de ${from}: ${body}` : `Mensagem de ${from}`, detail: s, turn: 'start' }]
   }
-  if (s.startsWith('[tether ')) return [{ kind: 'activity', text: oneLine(s, 120), detail: s }]
-  if (/^\[Request interrupted by user/.test(s)) return [{ kind: 'activity', text: 'Interrompido pela pessoa' }]
+  if (s.startsWith('[tether ')) return [{ kind: 'activity', text: oneLine(s, 120), detail: s, turn: 'start' }]
+  if (/^\[Request interrupted by user/.test(s)) return [{ kind: 'activity', text: 'Interrompido pela pessoa', turn: 'end' }]
   const clean = s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
-  return clean ? [{ kind: 'me', text: clean }] : []
+  return clean ? [{ kind: 'me', text: clean, turn: 'start' }] : []
 }
 
 function resultText(content: unknown): string {

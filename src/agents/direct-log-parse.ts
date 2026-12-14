@@ -10,9 +10,29 @@ export interface DirectEvent {
   text: string
   /** ISO time of the line, when the transcript has one. */
   at?: string
-  /** Longer text behind `text` (the full command, the question's options, ...). */
+  /** Longer text behind `text` (the full command, the question's options, ...). An activity's is cut at DETAIL_MAX. */
   detail?: string
+  /**
+   * A boundary of the agent's turn, when the transcript says it. `start`: this event reached an agent that was idle and put
+   * it to work (what the person sent, a message from a channel, a task's notice). `end`: the turn is over with this event
+   * (the agent's final answer, an interruption). Absent on everything in between, and on engines or versions that do not
+   * mark it: the newest event that carries `turn` says whether the conversation rests ("end") or the agent works ("start").
+   */
+  turn?: 'start' | 'end'
 }
+
+/**
+ * What a line parser gives: an event, plus `join` when the engine wrote ONE message of the agent over several lines (the
+ * message's id in the engine). The reader folds neighbouring `agent` events of the same `join` into one event, under the id
+ * of the first, and never lets `join` out (joinEvents).
+ */
+export type ParsedEvent = DirectEvent & { join?: string }
+
+/** A parser's event before its id and time (withIds puts them). */
+export type EventDraft = Omit<ParsedEvent, 'id' | 'at'>
+
+/** The longest `detail` an activity carries (a whole patch, a command's whole output stay in the transcript, not in the chat). */
+export const DETAIL_MAX = 4000
 
 export interface DirectPage {
   /** Chronological within the page. */
@@ -27,7 +47,7 @@ export interface DirectPage {
 export interface LineRef { offset: number }
 
 /** One transcript line -> its events (empty when the line is noise, unknown or malformed). Never throws. */
-export type DirectLineParser = (line: string, ref: LineRef) => DirectEvent[]
+export type DirectLineParser = (line: string, ref: LineRef) => ParsedEvent[]
 
 /** One line, whitespace collapsed, at most `max` characters (an ellipsis when cut). */
 export function oneLine(s: string, max = 140): string {
@@ -36,13 +56,42 @@ export function oneLine(s: string, max = 140): string {
 }
 
 /** The events of one transcript line, with ids `<base>` (a single event) or `<base>#n`. */
-export function withIds(base: string, at: string | undefined, evs: Omit<DirectEvent, 'id' | 'at'>[]): DirectEvent[] {
+export function withIds(base: string, at: string | undefined, evs: EventDraft[]): ParsedEvent[] {
   return evs.map((e, i) => {
-    const out: DirectEvent = { id: evs.length === 1 ? base : `${base}#${i}`, kind: e.kind, text: e.text }
+    const out: ParsedEvent = { id: evs.length === 1 ? base : `${base}#${i}`, kind: e.kind, text: e.text }
     if (at) out.at = at
-    if (e.detail) out.detail = e.detail
+    if (e.detail) out.detail = e.kind === 'activity' && e.detail.length > DETAIL_MAX ? `${e.detail.slice(0, DETAIL_MAX - 1)}…` : e.detail
+    if (e.turn) out.turn = e.turn
+    if (e.join) out.join = e.join
     return out
   })
+}
+
+/** Whether `next` goes on the message `prev` began: two neighbouring pieces of one message of the agent. */
+export const continues = (prev: ParsedEvent | undefined, next: ParsedEvent | undefined): boolean =>
+  prev !== undefined && next !== undefined && prev.kind === 'agent' && next.kind === 'agent' && prev.join !== undefined && prev.join === next.join
+
+/** `piece` added to the end of `head` (the same message): the head's id and time, the texts as paragraphs, the later turn mark. */
+export function joined(head: ParsedEvent, piece: ParsedEvent): ParsedEvent {
+  const out: ParsedEvent = { ...head, text: `${head.text}\n\n${piece.text}` }
+  if (piece.turn) out.turn = piece.turn
+  return out
+}
+
+/** Chronological events with the pieces of one message folded into one event (`join` kept: the last one may still grow). */
+export function foldEvents(events: ParsedEvent[]): ParsedEvent[] {
+  const out: ParsedEvent[] = []
+  for (const e of events) {
+    const last = out[out.length - 1]
+    if (continues(last, e)) out[out.length - 1] = joined(last!, e)
+    else out.push(e)
+  }
+  return out
+}
+
+/** Chronological events as the chat shows them: folded, `join` taken out. */
+export function joinEvents(events: ParsedEvent[]): DirectEvent[] {
+  return foldEvents(events).map(({ join: _join, ...e }) => e)
 }
 
 export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
