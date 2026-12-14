@@ -3,8 +3,8 @@
 // starts empty, and the four ways of adding a device.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { askOf, canWords, deviceLine, devicesTitle, keepPlan, pairWays, screenState, serverDraft, serverPlan, type ScreenStatus } from '../../extensions/remote/renderer/devices-screen.ts'
-import { devicesModel, KEEP_RELAY, KEEP_TERMS, type RemoteStatusInput } from '../../extensions/remote/rules.ts'
+import { askOf, canWords, deviceLine, devicesTitle, keepPlan, pairWays, screenState, serverDraft, serverPlan, STALE_DAEMON_HINT, staleDaemonRefusal, type ScreenStatus } from '../../extensions/remote/renderer/devices-screen.ts'
+import { devicesModel, KEEP_DOWN, KEEP_RELAY, KEEP_UNAVAILABLE, KEEP_TERMS, type RemoteStatusInput } from '../../extensions/remote/rules.ts'
 
 const NOW = Date.parse('2026-12-13T12:00:00Z')
 const OWN = 'ws://localhost:9/v1/house'
@@ -121,5 +121,29 @@ describe('remote screen: adding a device', () => {
     const w = pairWays(v, undefined)
     assert.equal(w.link, undefined)
     assert.match(w.noLink ?? '', /não sabe o endereço da página do celular/)
+  })
+})
+
+describe('remote screen: a tetherd older than the screen', () => {
+  test('the screen says the Keep is up and the tetherd refuses it as unavailable: the restart hint', () => {
+    assert.equal(staleDaemonRefusal(KEEP_UNAVAILABLE, true), true)
+    assert.equal(staleDaemonRefusal(KEEP_DOWN, true), true)
+    assert.equal(staleDaemonRefusal(`Erro: ${KEEP_UNAVAILABLE}`, true), true)
+  })
+  test('the sentence the tetherd of 8cbe6658 sends is still matched (it is fixed in that build)', () => {
+    assert.equal(staleDaemonRefusal('O relay da Keep ainda não está disponível.', true), true)
+    assert.equal(staleDaemonRefusal('O relay da Keep está indisponível: a remota não liga por ele. Escolha o seu relay ou espere ele voltar.', true), true)
+  })
+  test('the screen also says it is not available: the refusal stays as it is', () => {
+    assert.equal(staleDaemonRefusal(KEEP_UNAVAILABLE, false), false)
+    assert.equal(staleDaemonRefusal(KEEP_DOWN, false), false)
+  })
+  test('any other error, or none, is not it', () => {
+    assert.equal(staleDaemonRefusal('sem relay válido configurado', true), false)
+    assert.equal(staleDaemonRefusal('', true), false)
+    assert.equal(staleDaemonRefusal(undefined, true), false)
+  })
+  test('the words', () => {
+    assert.equal(STALE_DAEMON_HINT, 'O tether foi atualizado, mas uma parte dele ainda é a antiga. Reinicie o tetherd para ligar o Relay da Keep.')
   })
 })
