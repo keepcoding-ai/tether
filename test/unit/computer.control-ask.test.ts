@@ -105,6 +105,46 @@ describe('computer control: asking the person instead of refusing', () => {
     assert.equal(t.control.hasWindow('A'), false)
   })
 
+  test('declining one agent\'s card refuses only that request: the computer is not paused and another agent is admitted', async () => {
+    const t = setup()
+    const a = outcome(t.control.admit('A', t.h.probe))
+    await flush()
+    t.q.asked[0]!.answer({ outcome: 'declined' })
+    assert.equal(await a, REFUSAL_DECLINED)
+    // A decline is not a pause: the control stays with the agents.
+    assert.equal(t.control.state().control, 'agent')
+    // Her hands leave the mouse; the turn is free, so B passes without a question.
+    t.h.set(10 * 60_000)
+    await t.k.advance(1_000)
+    await t.control.admit('B', t.h.probe)
+    assert.equal(t.control.state().turn?.slotId, 'B')
+    assert.equal(t.q.asked.length, 1)
+    t.control.done('B')
+    // Once B's hold lapses, A (idle too) is let in as well.
+    await t.k.advance(60_000)
+    await t.control.admit('A', t.h.probe)
+    assert.equal(t.control.state().turn?.slotId, 'A')
+    t.control.done('A')
+  })
+
+  test('only the explicit pause refuses every agent with REFUSAL_PAUSED; resume lets them back in', async () => {
+    const t = setup()
+    t.h.set(10 * 60_000)
+    assert.equal(t.control.pause(), true)
+    assert.equal(t.control.state().control, 'paused')
+    for (const slot of ['A', 'B']) {
+      await assert.rejects(t.control.admit(slot, t.h.probe), (e: unknown) => e instanceof ControlRefusal && e.reason === 'paused' && e.message === REFUSAL_PAUSED)
+    }
+    assert.equal(t.q.asked.length, 0)
+    assert.equal(t.control.resume(), true)
+    assert.equal(t.control.state().control, 'agent')
+    await t.control.admit('A', t.h.probe)
+    t.control.done('A')
+    await t.k.advance(60_000)
+    await t.control.admit('B', t.h.probe)
+    t.control.done('B')
+  })
+
   test('no answer within the wait → "no answer"; the question stays, a late Liberar opens the window for the next attempt', async () => {
     const t = setup()
     const p = outcome(t.control.admit('A', t.h.probe))
