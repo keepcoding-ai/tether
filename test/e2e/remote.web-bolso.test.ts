@@ -418,6 +418,18 @@ describe('the pocket app in a browser: Conversas, the Direto, Itens, at 390 and 
     await page.waitForSelector('.bl[data-pane="list"]', { timeout: 5_000 })
   })
 
+  test('390 px: o canal aberto fica lido: a marca "para você" e a conta somem da lista e da aba', async () => {
+    // The channel was opened at its end in the step before: the house holds it seen, and the list says so.
+    const seenOf = async (): Promise<number> => ((await ext(app, 'list', {}, 'channels')).channels as { id: string; seenByUser: number }[]).find((c) => c.id === channelId)!.seenByUser
+    const last = Number((await ext(app, 'history', { channel: channelId }, 'channels')).last)
+    await eventually(async () => (await seenOf()) >= last, 15_000, `the house holds the channel seen (up to ${last})`)
+    await eventually(async () => (await page.locator(`${roomRow()}[data-calls]`).count()) === 0, 15_000, 'the "para você" mark gone from the row')
+    assert.doesNotMatch(await text(roomRow()), /para você/)
+    assert.equal(await page.locator(`${roomRow()} .bl-cnt`).count(), 0, 'no unread count on the row')
+    assert.equal(await page.isVisible('.bl-tab[data-tab="chats"] .bl-cnt'), false, 'nobody calls: no count on the tab')
+    await shot('390-9-lido')
+  })
+
   test('1024 px: duas colunas, a lista à esquerda e o Direto, o item ou o canal aberto à direita', async () => {
     await page.setViewportSize({ width: 1024, height: 768 })
     await page.waitForSelector('.bl[data-layout="tablet"]', { timeout: 10_000 })
