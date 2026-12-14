@@ -209,6 +209,18 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     const shown = (id: string): Promise<boolean> => page.evaluate(i => ((document.querySelector(`.ch-pane[data-channel="${i}"]`) as { clientWidth: number } | null)?.clientWidth ?? 0) > 0, id)
     const issuePane = (title: string) => page.locator('.is-pane').filter({ has: page.locator('.is-t', { hasText: title }) }).first()
     const menuTexts = async (): Promise<string[]> => (await page.locator('#ctx-menu li[role^=menuitem]:not([data-row-id="menu.quick-actions"])').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim())
+    // The ⋯ menu gathers rows in submenus (Canal ›, Mesa ›, Dormir ›): the rows are read by hovering each, and pressed where they are.
+    const deepTexts = async (): Promise<string[]> => {
+      const all = new Set(await menuTexts())
+      const subs = page.locator('#ctx-menu li.sub')
+      for (let k = 0; k < await subs.count(); k++) { await subs.nth(k).hover(); for (const t of await menuTexts()) all.add(t) }
+      return [...all]
+    }
+    const pressText = async (text: string): Promise<void> => {
+      const row = page.locator('#ctx-menu li:not(.sub)', { hasText: text }).first()
+      if (!(await row.isVisible())) { const subs = page.locator('#ctx-menu li.sub'); for (let k = 0; k < await subs.count(); k++) { await subs.nth(k).hover(); if (await row.isVisible()) break } }
+      await row.click()
+    }
     const closeMenu = async (): Promise<void> => { await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.getElementById('ctx-menu')) }
     const history = async (id: string): Promise<{ seq: number; body: string }[]> => await ch.store.history(id, undefined, 50)
     const ownerOf = (id: string): string => JSON.stringify(ch.store.get(id)!.owner)
@@ -301,7 +313,7 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     const openMenu = async (): Promise<string[]> => {
       await i4.locator('.ab-more').first().click()
       await page.waitForSelector('#ctx-menu li')
-      return (await menuTexts()).filter(t => /canal/i.test(t) && !/^Alternar para/.test(t))
+      return (await deepTexts()).filter(t => /canal/i.test(t) && !/^Alternar para/.test(t) && t !== 'Canal')
     }
     const pickChannel = async (label: string): Promise<void> => {
       await page.locator('dialog.picker[open] li.pk-item', { has: page.locator('.pk-label', { hasText: new RegExp(`^#${label}$`) }) }).click()
@@ -309,7 +321,7 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     const barWord = (): Promise<string | undefined> => i4.locator('.is-pr.is-chan').count().then(n => (n === 0 ? undefined : i4.locator('.is-pr.is-chan').innerText()))
     assert.equal(await barWord(), undefined, 'unlinked: no channel in the bar')
     assert.deepEqual(await openMenu(), ['Ligar a um canal…', 'Criar canal'], 'unlinked: Ligar and Criar canal, no Trocar/Desligar')
-    await page.locator('#ctx-menu li', { hasText: 'Ligar a um canal…' }).click()
+    await pressText('Ligar a um canal…')
     await page.locator('dialog.picker[open]').waitFor()
     await pickChannel(MEET)
     await page.waitForFunction(() => document.querySelector('.is-pane .is-pr.is-chan') !== null)
@@ -321,7 +333,7 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     sameOwners()
     // switch to the desk's channel
     await i4.locator('.ab-more').first().click()
-    await page.locator('#ctx-menu li', { hasText: 'Trocar de canal…' }).click()
+    await pressText('Trocar de canal…')
     await page.locator('dialog.picker[open]').waitFor()
     await pickChannel(deskName)
     await page.waitForFunction(w => document.querySelector('.is-pane .is-pr.is-chan')?.textContent === `#${w}`, deskName)
@@ -330,13 +342,13 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     sameOwners()
     // unlink
     await i4.locator('.ab-more').first().click()
-    await page.locator('#ctx-menu li', { hasText: 'Desligar do canal' }).click()
+    await pressText('Desligar do canal')
     await page.waitForFunction(() => document.querySelector('.is-pane .is-pr.is-chan') === null)
     await moreIs(DESK, null)
     sameOwners()
     // create: a channel named after the issue; its strip comes with the channel's tab and goes with the unlink
     assert.deepEqual(await openMenu(), ['Ligar a um canal…', 'Criar canal'])
-    await page.locator('#ctx-menu li', { hasText: 'Criar canal' }).click()
+    await pressText('Criar canal')
     await page.waitForFunction(() => /^#issue-\d+/.test(document.querySelector('.is-pane .is-pr.is-chan')?.textContent ?? ''))
     const newName = (await barWord())!.slice(1)
     const fresh = ch.store.findOpen(newName)
@@ -350,7 +362,7 @@ test('issue in the channel: strip, bar and menu, Discutir by the three doors, li
     await activate(`issue:${I4.id}`)
     await i4.locator('.is-t').waitFor({ state: 'visible' })
     await i4.locator('.ab-more').first().click()
-    await page.locator('#ctx-menu li', { hasText: 'Desligar do canal' }).click()
+    await pressText('Desligar do canal')
     await peekAt(newId, id => page.waitForFunction(c => document.querySelector(`.ch-pane[data-channel="${c}"] .ch-strip`) === null, id))
     sameOwners({ [newId]: newOwner })
     console.log(`owners unchanged: ${hz}, ${DESK}, ${newId}`)
