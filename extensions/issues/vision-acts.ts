@@ -33,8 +33,8 @@ function idsFor(given: readonly VisionTopic[], was: readonly VisionTopic[], used
 const PLACEHOLDER = 'v900000'
 
 /** `writeVision` with the id of every topic said, new ones included. `has`: the ids whose labels are already in `text`. */
-function writeTopics(text: string, phrase: string | undefined, topics: readonly { id: string; text: string }[], has: ReadonlySet<string>): string {
-  let out = writeVision(text, { ...(phrase === undefined ? {} : { phrase }), topics: topics.map((t) => (has.has(t.id) ? t : { text: t.text })) }, [PLACEHOLDER])
+function writeTopics(text: string, phrase: string, topics: readonly { id: string; text: string }[], has: ReadonlySet<string>): string {
+  let out = writeVision(text, { phrase, topics: topics.map((t) => (has.has(t.id) ? t : { text: t.text })) }, [PLACEHOLDER])
   const written = readVision(out)?.topics ?? []
   topics.forEach((t, i) => {
     const temp = written[i]?.id
@@ -58,17 +58,19 @@ function readGiven(raw: string): { block: string; given: Vision } {
 /**
  * The description with `raw` as its whole vision; "" takes the vision away. `used`: the topics the deliverables name, whose numbers
  * no new topic takes. `kept`: the paragraphs the old vision had besides the phrase and the topics stayed, for `raw` brought none.
+ * The phrase is of whom asked: a text without one keeps it.
  */
 export function putVision(description: string, raw: string, used: readonly string[] = []): { description: string; kept: boolean } {
   if (raw.trim() === '') return { description: withoutVision(description), kept: false }
   const { block, given } = readGiven(raw)
   const was = readVision(description)
+  const phrase = given.phrase || (was?.phrase ?? '')
   const ids = idsFor(given.topics, was?.topics ?? [], used)
   const topics = given.topics.map((t, i) => ({ id: ids[i]!, text: t.text }))
-  if (was && given.rest === '') return { description: writeTopics(description, given.phrase, topics, new Set(was.topics.map((t) => t.id))), kept: was.rest !== '' }
-  const alike = was !== undefined && was.phrase === given.phrase && same(was.rest, given.rest) && was.topics.length === topics.length && was.topics.every((t, i) => t.id === topics[i]!.id && t.text === topics[i]!.text)
+  if (was && given.rest === '') return { description: writeTopics(description, phrase, topics, new Set(was.topics.map((t) => t.id))), kept: was.rest !== '' }
+  const alike = was !== undefined && was.phrase === phrase && same(was.rest, given.rest) && was.topics.length === topics.length && was.topics.every((t, i) => t.id === topics[i]!.id && t.text === topics[i]!.text)
   if (alike) return { description, kept: false }
-  return { description: swapVisionText(description, writeTopics(block, undefined, topics, new Set(given.topics.filter((t) => !t.implicit).map((t) => t.id)))), kept: false }
+  return { description: swapVisionText(description, writeTopics(block, phrase, topics, new Set(given.topics.filter((t) => !t.implicit).map((t) => t.id)))), kept: false }
 }
 
 /** Swaps the description; without a vision in it the old one stays, and the same words under it change nothing. */
@@ -81,6 +83,9 @@ export function bornDescription(description: string | undefined, vision: string 
   return vision === undefined || vision.trim() === '' ? text : putVision(withoutVision(text), vision).description
 }
 
+/** Does a vision that takes the place of `was` come without its phrase? A blank one is no vision. */
+const lacksPhrase = (was: Vision | undefined, given: Vision | undefined): boolean => Boolean(was?.phrase) && given?.phrase === '' && !isBlankVision(given)
+
 type Serving = readonly { id: string; why?: string | undefined }[]
 
 /** What `set` does to the description. `words`: what the activity says of it, absent when nothing changed. `notes`: what who asked must know. */
@@ -89,22 +94,30 @@ export interface BodyChange { description: string; words?: string; notes: string
 export function changeBody(before: string, a: { description?: string; vision?: string; why?: string }, deliverables: Serving): BodyChange {
   const notes: string[] = []
   const used = deliverables.flatMap((d) => readWhy(d.why).topics)
+  const was = readVision(before)
+  let phraseKept = false
   let after = before
   if (a.description !== undefined) {
     // With both, the vision given is the one that counts: a block in the description is left out.
     after = swapBody(before, a.vision === undefined ? a.description : withoutVision(a.description))
     if (a.vision === undefined && visionText(before) !== undefined && visionText(a.description) === undefined) notes.push('A visão foi mantida, porque a descrição nova veio sem ela; para mudá-la use `vision`.')
   }
+  if (a.vision === undefined && lacksPhrase(was, readVision(after))) { after = writeVision(after, { phrase: was!.phrase }); phraseKept = true }
   let kept = false
   if (a.vision !== undefined) ({ description: after, kept } = a.description !== undefined && a.vision.trim() === '' ? { description: withoutVision(a.description), kept } : putVision(after, a.vision, used))
+
+  if (a.vision !== undefined && a.vision.trim() !== '' && lacksPhrase(was, readGiven(a.vision).given)) phraseKept = true
+  if (phraseKept) notes.push('A frase da visão foi mantida, porque o texto veio sem ela; para tirá-la, tire a visão com `vision: ""` e escreva-a de novo sem a frase.')
 
   const moved = !same(visionText(before) ?? '', visionText(after) ?? '')
   const why = longText(a.why, 'why')
   if (why !== undefined && a.vision === undefined && !moved) throw bad('set: why é o motivo de a visão mudar; mande-o com vision, ou com uma description que mude a visão')
   if (after === before) return { description: before, notes }
   const bodyMoved = a.description !== undefined && !same(bodyOf(before), bodyOf(after))
-  if (moved) notes.push(...movedNotes(readVision(before), readVision(after), deliverables, kept))
-  const words = !moved ? 'mudou a descrição' : `${bodyMoved ? 'mudou a visão e a descrição' : 'mudou a visão'}${why ? `: ${why}` : ''}`
+  const now = readVision(after)
+  if (moved) notes.push(...movedNotes(was, now, deliverables, kept))
+  const did = now === undefined ? (bodyMoved ? 'tirou a visão e mudou a descrição' : 'tirou a visão') : bodyMoved ? 'mudou a visão e a descrição' : 'mudou a visão'
+  const words = !moved ? 'mudou a descrição' : `${did}${why ? `: ${why}` : ''}`
   return { description: after, words, notes }
 }
 
@@ -118,7 +131,6 @@ function movedNotes(was: Vision | undefined, now: Vision | undefined, deliverabl
   return [
     ...now === undefined ? ['A issue ficou sem visão.'] : live.size > 0 ? [`Tópicos da visão: ${[...live].join(', ')}.`] : [],
     ...gone.length > 0 ? [`Saíram da visão: ${gone.join(', ')}.`] : [],
-    ...now !== undefined && was?.phrase && now.phrase === '' ? ['A frase da visão saiu, porque não veio no texto.'] : [],
     ...kept ? ['Os outros parágrafos da visão ficaram como estavam, porque o texto novo não trouxe nenhum.'] : [],
   ]
 }

@@ -207,7 +207,7 @@ export const ISSUE_VERBS: readonly IssueVerbDef[] = [
     description: 'Change the issue itself: title, vision, description, owner, who it is for, tags. What you leave out stays. A new owner is told. The vision belongs to whom the issue is for, written in that person\'s own words; if the issue has none, find it with whoever asked and write it before the deliverables.',
     help: 'Muda a issue: <issue> (--title, --vision, --description, --why, --owner, --to, --tags).',
     docs: {
-      issue: REF, title: 'The new title.', vision: 'The whole vision: the phrase and the topics in lines `- …`. A topic left out goes away; keep its `v1:` to reword it; one without a label gets a new id. "" takes the vision away.',
+      issue: REF, title: 'The new title.', vision: 'The whole vision: the phrase and the topics in lines `- …`. A phrase left out stays; a topic left out goes away; keep its `v1:` to reword it; one without a label gets a new id. "" takes the vision away.',
       description: 'The new description, in place of the old one. The vision stays unless this text brings its own `## Visão`.', why: 'Why the vision changed; only with a change of it.', owner: 'The agent that carries it (slot id or unique name); "" leaves it with nobody.',
       to: 'Who it is for: `user` (or "") or an agent.', tags: 'The new tags: they replace the old ones.',
     },

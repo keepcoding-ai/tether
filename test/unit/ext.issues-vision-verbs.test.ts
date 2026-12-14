@@ -101,7 +101,7 @@ describe('writing the vision', () => {
   test('the same vision changes nothing, whatever its labels, title and line ends; only "" takes it away', () => {
     for (const same of [BLOCK, VISION, BLOCK.replace(/\n/g, '\r\n'), `${BLOCK}\n\n`]) assert.deepEqual([set(`${BLOCK}\n\n## P\n\nx`, same).words, set(`${BLOCK}\n\n## P\n\nx`, same).description], [undefined, `${BLOCK}\n\n## P\n\nx`])
     const gone = set(`${BLOCK}\n\n## P\n\nx`, '')
-    assert.deepEqual([gone.description, gone.words], ['## P\n\nx', 'mudou a visão'])
+    assert.deepEqual([gone.description, gone.words], ['## P\n\nx', 'tirou a visão'])
     assert.match(gone.notes.join('\n'), /ficou sem visão/)
     for (const bad of ['## Visão', '## Visão\n\nf\n\n## Outra\n\nx', 'antes\n\n## Visão\n\nf', 'f\n- ok\n  ```\n  aberto']) assert.throws(() => set(`${BLOCK}\n\n## P\n\nx`, bad), /Nada foi gravado/, bad)
   })
@@ -117,6 +117,34 @@ describe('writing the vision', () => {
     const both = changeBody(before, { description: '## Visão\n\nignorada\n\n## Descrição\n\nnova', vision: 'a boa\n- v2: saber o que falta' }, [])
     assert.deepEqual([both.description, both.words], ['## Visão\n\na boa\n- v2: saber o que falta\n\n## Descrição\n\nnova', 'mudou a visão e a descrição'])
     assert.equal(changeBody(before, { description: 'só isto', vision: '' }, []).description, 'só isto')
+  })
+
+  test('a text with only the topics keeps the phrase and says so, with or without other paragraphs, and in a new description too', () => {
+    const before = `${BLOCK}\n\n## Pedido\n\nresto\n`
+    const says = /A frase da visão foi mantida, porque o texto veio sem ela; para tirá-la, tire a visão com `vision: ""` e escreva-a de novo sem a frase\./
+    const only = set(before, '- v1: ler tudo')
+    assert.deepEqual([only.description, only.words], ['## Visão\n\nComo Guga eu quero ver a visão:\n- v1: ler tudo\n\n## Pedido\n\nresto\n', 'mudou a visão'])
+    const more = set(before, '- v1: ler tudo\n\noutro parágrafo')
+    assert.deepEqual([readVision(more.description)!.phrase, topics(more.description), readVision(more.description)!.rest], ['Como Guga eu quero ver a visão:', ['v1 ler tudo'], 'outro parágrafo'])
+    const body = changeBody(before, { description: '## Visão\n\n- v1: ler tudo\n\n## Novo\n\nx' }, [])
+    assert.deepEqual([body.description, body.words], ['## Visão\n\nComo Guga eu quero ver a visão:\n\n- v1: ler tudo\n\n## Novo\n\nx', 'mudou a visão e a descrição'])
+    for (const r of [only, more, body]) assert.match(r.notes.join('\n'), says)
+    const same = set(before, '- ler inteira\n- saber o que falta')
+    assert.deepEqual([same.description, same.words], [before, undefined])
+    assert.match(same.notes.join('\n'), says)
+    assert.doesNotMatch(set(before, 'frase nova\n- ler inteira').notes.join('\n'), /A frase da visão/)
+  })
+
+  test('taking the vision away says so, with the reason; written again without the phrase, it has none', async () => {
+    const { ok, acts, body } = await bench()
+    await ok('create', { title: 'A', vision: VISION, description: 'o pedido' })
+    const kept = await ok('set', { issue: 1, vision: '- v1: ler tudo' })
+    assert.match(kept, /mudou a visão\.\nA frase da visão foi mantida/)
+    assert.match(await ok('set', { issue: 1, vision: '', why: 'ele quer só os tópicos' }), /tirou a visão: ele quer só os tópicos\.\nA issue ficou sem visão\./)
+    assert.equal((await acts())[0], 'tirou a visão: ele quer só os tópicos')
+    assert.doesNotMatch(await ok('set', { issue: 1, vision: '- ler tudo' }), /A frase/)
+    assert.deepEqual([readVision(await body())!.phrase, topics(await body())], ['', ['v1 ler tudo']])
+    assert.equal(changeBody(BLOCK, { vision: '', description: 'outra' }, []).words, 'tirou a visão e mudou a descrição')
   })
 
   test('CRLF: the file keeps its line ends, in the vision and around it', () => {
