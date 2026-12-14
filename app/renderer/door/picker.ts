@@ -93,12 +93,13 @@ export class Picker {
     const d = document.createElement('dialog')
     d.className = 'picker'
     d.innerHTML = `<div class="pk-head"><span class="pk-title"></span><span class="pk-step"></span></div>
-<div class="pk-field"><span class="pk-lens"></span><input type="text" role="combobox" aria-expanded="true" aria-autocomplete="list" spellcheck="false" autocomplete="off"><kbd>Esc</kbd></div>
+<div class="pk-field"><span class="pk-lens"></span><input type="text" role="combobox" aria-expanded="true" aria-autocomplete="list" spellcheck="false" autocomplete="off"><kbd>Esc</kbd><button type="button" class="ib pk-x" title="Fechar (Esc)" aria-label="Fechar"></button></div>
 <div class="pk-tags" role="group" aria-label="Filtros" hidden></div>
 <ul class="pk-list" role="listbox"></ul>
 <p class="pk-empty" hidden></p>
 <div class="pk-foot" hidden><span class="pk-hint"></span><button type="button" class="pk-confirm"></button></div>`
     d.querySelector('.pk-lens')!.append(icons('magnifying-glass') ?? '')
+    d.querySelector('.pk-x')!.append(icons('x') ?? '×')
     const list = d.querySelector('ul')!
     d.querySelector('input')!.setAttribute('aria-controls', (list.id = 'picker-list'))
     // One source for the virtual rows' height: the rules' number, read by picker.css.
@@ -554,6 +555,8 @@ export class Picker {
       d.addEventListener('cancel', ev => { ev.preventDefault(); settle(back()) }, { signal })
       // A click on the backdrop lands on the dialog element itself, never on a child.
       d.addEventListener('mousedown', ev => { if (ev.target === d) { ev.preventDefault(); settle({ kind: 'close' }) } }, { signal })
+      // The visible ✕ closes the whole card (as the backdrop does); Esc alone steps back first.
+      d.querySelector<HTMLButtonElement>('.pk-x')!.addEventListener('click', () => settle({ kind: 'close' }), { signal })
       // Choosing with the mouse must not move the focus out of the field.
       list.addEventListener('mousedown', ev => ev.preventDefault(), { signal })
       tagsBox.addEventListener('mousedown', ev => ev.preventDefault(), { signal })

@@ -85,6 +85,8 @@ export class CommandPalette {
     this.empty = dialog.querySelector<HTMLElement>('.pal-empty')!
     this.input.addEventListener('input', () => this.render())
     this.input.addEventListener('keydown', ev => this.onKey(ev))
+    // The visible ✕ beside the Esc chip: the same close, without the keyboard.
+    dialog.querySelector<HTMLButtonElement>('#palette-close')?.addEventListener('click', () => this.hide())
     // Esc: the browser raises `cancel` on a modal dialog; it is ours (the field keeps its text until the next opening).
     dialog.addEventListener('cancel', ev => { ev.preventDefault(); this.hide() })
     // The box closed (any way): the default mode's search session ends (quick open: main drops its list and cache).
