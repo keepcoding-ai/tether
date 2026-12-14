@@ -32,7 +32,7 @@ async function look(page: Page, board: string): Promise<Look> {
   return page.evaluate(b => {
     const pane = [...document.querySelectorAll('.bd-pane')].find((p: any) => p.clientWidth > 0)
     const columns: Record<string, { total: string; titles: string[] }> = {}
-    for (const c of pane.querySelectorAll('.bd-kc')) columns[c.dataset.stage] = { total: c.querySelector('.bd-kn').textContent, titles: [...c.querySelectorAll('.bd-card .bd-t')].map((t: any) => t.textContent as string).sort() }
+    for (const c of pane.querySelectorAll('.bd-kc')) columns[c.dataset.stage] = { total: c.querySelector('.bd-kn').textContent, titles: [...c.querySelectorAll('.bd-card .bd-t')].map((t: any) => (t.textContent as string).slice(t.querySelector('.bd-no').textContent.length + 1)).sort() }
     const tab = document.querySelector(`.tether-tab[data-slot="board:${b}"]`)
     return {
       name: pane.querySelector('.bd-name').textContent, tab: tab?.textContent ?? '', line: pane.querySelector('.bd-pv').innerText.replace(/\s+/g, ' ').trim(),

@@ -8,7 +8,7 @@ import type { Summary } from '../../issues/schema.ts'
 import { PAUSE_MANY, PAUSE_NAME, PLAN_STATE, STAGE_MANY, planStateCount } from '../../issues/words.ts'
 import { OPEN_STAGES, type Stage } from '../filter-rules.ts'
 import { PANEL_FIRST, MORE_STEP, tokenName, whyStill, type NumberKey, type Panel } from '../view-rules.ts'
-import { whenWord } from './card.ts'
+import { titleButton, whenWord } from './card.ts'
 import { el, reconcile, setHidden } from './dom.ts'
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
@@ -21,7 +21,7 @@ const SECTIONS: readonly { key: SectionKey; title: string; none: string; col: 0 
 ]
 
 interface NumView { key: NumberKey; n: number; label: string; cls: string; stage: Stage | undefined }
-interface LineView { id: string; title: string; when: string; whenTitle: string; icon: 'question' | 'check' | 'pause' | 'clock' | 'robot'; text: string; dim: string }
+interface LineView { id: string; number: number; title: string; when: string; whenTitle: string; icon: 'question' | 'check' | 'pause' | 'clock' | 'robot'; text: string; dim: string }
 
 /** The numbers, in order: com você, paradas, blocked and suspended when there are some, then the columns the board shows. */
 export function numbersOf(p: Panel, stages: readonly Stage[], totals: Partial<Record<Stage, number>>): NumView[] {
@@ -37,7 +37,7 @@ export function numbersOf(p: Panel, stages: readonly Stage[], totals: Partial<Re
 
 function lineOf(sec: SectionKey, s: Summary, now: number): LineView {
   const w = whenWord(s.updated, now)
-  const base = { id: s.id, title: s.title, when: w.text, whenTitle: w.title }
+  const base = { id: s.id, number: s.number, title: s.title, when: w.text, whenTitle: w.title }
   if (sec === 's-me') {
     const q = s.questions > 0
     const text = q ? (s.question ?? plural(s.questions, 'pergunta', 'perguntas')) : plural(s.delivered, 'entrega para conferir', 'entregas para conferir')
@@ -55,9 +55,7 @@ function lineOf(sec: SectionKey, s: Summary, now: number): LineView {
 const buildLine = (v: LineView): HTMLElement => {
   const row = el('div', 'bd-pr')
   row.dataset.open = v.id
-  const t = el('button', 'bd-lt', v.title)
-  t.type = 'button'
-  t.title = `${v.title}\nClique: abrir a issue`
+  const t = titleButton('bd-lt', v)
   const time = el('time', '', v.when)
   time.title = v.whenTitle
   const x = el('span', 'bd-pr-x')

@@ -106,7 +106,7 @@ describe('what a batch act fits', () => {
     assert.deepEqual(p.steps[0], { issue: 'a', fwd: { issue: 'a', do: 'suspend', text: 'espera o cliente' }, back: { issue: 'a', do: 'resume' } })
     assert.equal(p.text, '4 de 6 suspensas: espera o cliente')
     assert.deepEqual(planSuspend([xs[0]!], '')!.steps[0]!.fwd, { issue: 'a', do: 'suspend' }, 'no reason: none is sent')
-    assert.equal(planSuspend([xs[0]!], '')!.text, '“T a” suspensa')
+    assert.equal(planSuspend([xs[0]!], '')!.text, '“#1 T a” suspensa')
     assert.equal(planSuspend([xs[1]!, paused], ''), undefined, 'a closed one and a paused one: nothing fits')
   })
   test('above 20 the act asks first', () => {
@@ -154,7 +154,7 @@ describe('the plan of each act and its way back', () => {
     assert.deepEqual(p.steps.map((s) => s.issue), ['a', 'b'])
     assert.deepEqual(p.steps[1]!.fwd.tags, ['y'])
     assert.deepEqual(p.steps[1]!.back.tags, ['x', 'y'])
-    assert.equal(planTag([c], 'x', true)!.text, 'Etiqueta “x” posta em “T c”')
+    assert.equal(planTag([c], 'x', true)!.text, 'Etiqueta “x” posta em “#1 T c”')
     assert.equal(planTag([a], 'x', true), undefined, 'nothing to do')
   })
   test('who directs: the open ones that another directs; the way back is each one\'s own owner, or none', () => {
@@ -169,7 +169,7 @@ describe('the plan of each act and its way back', () => {
     const p = planClose([mk('a', { withYou: 2 }), mk('b', { withYou: 1 }), d])!
     assert.deepEqual(p.steps.map((s) => [s.fwd.do, s.back.do]), [['close', 'reopen'], ['close', 'reopen']])
     assert.equal(p.text, '2 de 3 fechadas; 3 pedidos saem da fila')
-    assert.equal(planClose([mk('a')])!.text, '“T a” fechada')
+    assert.equal(planClose([mk('a')])!.text, '“#1 T a” fechada')
     assert.equal(planClose([d]), undefined)
   })
   test('the changes of one opening of the chooser are one act: the way back is the first one of each issue', () => {

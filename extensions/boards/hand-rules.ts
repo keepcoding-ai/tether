@@ -23,10 +23,10 @@ const isOpen = (s: Pick<Summary, 'stage'>): boolean => s.stage !== 'closed'
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
 /** What the screen knows of a delivered issue now: in the cut, or as the daemon told it (`handstate`) when it left. */
-export interface HandLook { title: string; stage: Summary['stage']; owner?: string; withYou: number; paused: boolean }
+export interface HandLook { number: number; title: string; stage: Summary['stage']; owner?: string; withYou: number; paused: boolean }
 
-export const lookOf = (s: Pick<Summary, 'title' | 'stage' | 'owner' | 'withYou' | 'pause'>): HandLook =>
-  ({ title: s.title, stage: s.stage, ...(s.owner ? { owner: s.owner } : {}), withYou: s.withYou, paused: s.pause !== undefined })
+export const lookOf = (s: Pick<Summary, 'number' | 'title' | 'stage' | 'owner' | 'withYou' | 'pause'>): HandLook =>
+  ({ number: s.number, title: s.title, stage: s.stage, ...(s.owner ? { owner: s.owner } : {}), withYou: s.withYou, paused: s.pause !== undefined })
 
 // ---- what handing over does to each issue ---------------------------------------------------------
 

@@ -14,7 +14,7 @@ import {
 import { orderItems, unknownIds, type Place } from '../order-rules.ts'
 import { gapOf, type BatchView } from '../many-rules.ts'
 import { answerSig, buildAnswer, type AnswerView } from './answer-view.ts'
-import { cardView, type CardView } from './card.ts'
+import { cardView, titleButton, type CardView } from './card.ts'
 import { el, reconcile, setHidden } from './dom.ts'
 import { ListDrag } from './list-drag.ts'
 
@@ -83,9 +83,7 @@ export function buildRow(v: RowView): HTMLElement {
   rm.setAttribute('aria-label', 'Mais ações da issue')
   rm.append(icon('dots-three'))
   const t = el('span', 'bd-l-t')
-  const b = el('button', 'bd-lt', v.title)
-  b.type = 'button'
-  b.title = `${v.title}\nClique: abrir a issue`
+  const b = titleButton('bd-lt', v)
   t.append(b)
   const m = el('span', 'bd-l-m')
   m.append(el('span', `bd-md ${v.token}`), el('span', 'bd-lmt', tokenName(v.token)))
