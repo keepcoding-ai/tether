@@ -496,7 +496,7 @@ describe('as a field of another screen (no save, no end, no changedBy)', () => {
 
   test('written(): the text for the verb; blank is ""', () => {
     const { ve } = bare()
-    assert.deepEqual(ve.written(), { text: writeDraft(cleanDraft({ phrase: 'Anotar sem perder o que eu fazia.', topics: [{ id: 'v1', text: 'Abro de qualquer guia' }, { id: 'v3', text: 'Acho depois' }] })).text })
+    assert.deepEqual(ve.written(), { text: (writeDraft(cleanDraft({ phrase: 'Anotar sem perder o que eu fazia.', topics: [{ id: 'v1', text: 'Abro de qualquer guia' }, { id: 'v3', text: 'Acho depois' }] })) as { text: string }).text })
     const blank = new VisionEdit({ want: 'O que?', hint: 'Um tópico', steady: (d) => { d() }, focus: () => {} }, { vision: undefined, deliverables: [], closed: false })
     assert.deepEqual(blank.written(), { text: '' })
   })

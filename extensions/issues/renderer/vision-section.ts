@@ -23,8 +23,8 @@ export interface VisionPorts {
   strips: ItemStrips
   /** Whose vision it is: the badge the tab draws for a person or an agent. `key` changes when the badge does. */
   who(id: string, name: string): { key: string; build(): HTMLElement }
-  save: VisionEditPorts['save']
-  changedBy: VisionEditPorts['changedBy']
+  save: NonNullable<VisionEditPorts['save']>
+  changedBy: NonNullable<VisionEditPorts['changedBy']>
   /** The answers to a change an agent made, for the mark of that instant, and the clock its time is told by. */
   seen: VisionChangePorts['seen']
   restore: VisionChangePorts['restore']

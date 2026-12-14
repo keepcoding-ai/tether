@@ -47,7 +47,7 @@ async function open(given: NewIssueGiven = {}, o: { create?: Create; workflows?:
   const host: NewIssueHost = {
     create: (a) => { r.created.push(a); return (o.create ?? answer)(a) as never },
     agents: () => AGENTS, channels: () => CHANNELS, workflows: () => Promise.resolve(o.workflows ?? []),
-    pick: (spec) => { r.picks.push({ title: spec.title, values: (spec.items as { value: unknown }[]).map((i) => i.value) }); return Promise.resolve(r.picked.shift() as never) },
+    pick: (spec) => { r.picks.push({ title: spec.title, values: (spec.items as unknown as { value: unknown }[]).map((i) => i.value) }); return Promise.resolve(r.picked.shift() as never) },
     chip: (_id, name) => { const e = new FNode('span'); e.textContent = name; return e as never },
     freeze: () => { r.frozen.now++; return { dispose: () => { r.frozen.now-- } } },
     askDraft: (issue, at) => { r.asked.push({ issue, at: at as never }) },
