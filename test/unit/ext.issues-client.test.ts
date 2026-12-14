@@ -488,6 +488,7 @@ describe('the person\'s requests', () => {
     await client.resolve(I, 'q2', 'sexta')
     await client.resolve(I, 'q2')
     await client.reopenQuestion(I, 'q2')
+    await client.answerAgain(I, 'q2', 'sábado')
     await client.approve(I, ['d3', 'd4'])
     await client.returnDeliverable(I, 'd3', 'falta')
     await client.returnDeliverable(I, 'd3')
@@ -509,6 +510,7 @@ describe('the person\'s requests', () => {
       ['resolve', { issue: I, item: 'q2', answer: 'sexta' }],
       ['resolve', { issue: I, item: 'q2' }],
       ['resolve', { issue: I, item: 'q2', reopen: true }],
+      ['resolve', { issue: I, item: 'q2', answer: 'sábado', reopen: true }],
       ['approve', { issue: I, items: ['d3', 'd4'] }],
       ['return', { issue: I, item: 'd3', note: 'falta' }],
       ['return', { issue: I, item: 'd3' }],

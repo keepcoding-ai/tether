@@ -9,7 +9,8 @@
 //  - while a field has text it counts in `hasDraft()` (the tab's `pending` asks before it closes);
 //  - while a request runs the item is `busy`: its links and its field's button are disabled and a second gesture does nothing;
 //  - a refusal (or no connection) is a note beside the line, with cause and next step in the words; the draft stays;
-//  - the item resolved by someone else while the person wrote: the line says so and the field keeps the text.
+//  - a question answered by someone else while the person wrote stays where it was (`held`): the row says who answered and what, and the
+//    field keeps her text with the way to answer over it, to talk, or to discard; only she takes her text away.
 // Nothing here measures, nothing is on a timer, and a hidden tab only marks the rows it must redo when it shows again.
 import type { PickSpec } from '../../../app/renderer/ext-api.ts'
 import { icon } from '../../../app/renderer/icons.ts'
@@ -22,7 +23,7 @@ import type { Deliverable, IssueDocument, PauseKind, Question, Summary, Yours } 
 import { askPause } from './pause-flow.ts'
 import type { CloseResult, IssuesClient } from './client.ts'
 import type { RowActs, SectionsPort } from './sections.ts'
-import { nameOf, plural, type EmptyView, type RowView } from './view-rules.ts'
+import { nameOf, plural, takenOf, type EmptyView, type HeldView, type RowView } from './view-rules.ts'
 
 /** A row of a menu, as the app's `ui.menus.context` takes it (the host passes it through). */
 export type ActMenuRow = 'sep' | { id: string; icon: string; label: string; run(): void; danger?: boolean; disabled?: boolean; pin?: 'icon' | 'primary' | 'highlight'; hint?: string; /** A submenu. */ children?: readonly ActMenuEntry[]; /** A row of a live list (a channel, an agent): it takes no marks. */ dynamic?: boolean; /** The agent the row is about: the menu draws its emblem. */ agent?: string }
@@ -31,7 +32,7 @@ export interface ActMenuHead { heading: string }
 export type ActMenuEntry = ActMenuRow | ActMenuHead
 
 /** The requests of the person's gestures (the client's own methods). */
-export type ActsClient = Pick<IssuesClient, 'resolve' | 'discuss' | 'approve' | 'returnDeliverable' | 'markYours' | 'addYours' | 'editYours' | 'removeYours' | 'rename' | 'setOwner' | 'setDescription' | 'setTo' | 'setTags' | 'setChannel' | 'setDesk' | 'close' | 'reopen' | 'list' | 'suspend' | 'hibernate' | 'resume'>
+export type ActsClient = Pick<IssuesClient, 'resolve' | 'answerAgain' | 'discuss' | 'approve' | 'returnDeliverable' | 'markYours' | 'addYours' | 'editYours' | 'removeYours' | 'rename' | 'setOwner' | 'setDescription' | 'setTo' | 'setTags' | 'setChannel' | 'setDesk' | 'close' | 'reopen' | 'list' | 'suspend' | 'hibernate' | 'resume'>
 
 /** The channels, as the issue's acts use them: the directory, the creation of one and the way to take a quote to one. */
 export interface ActsChannels extends DiscussFeed {
@@ -117,6 +118,11 @@ interface Field {
   cancel: HTMLButtonElement
   /** The text the field started with (an edit): it is a draft only while it differs. */
   base: string
+  /** An answer's own parts: what the open question shows above the field (its context, its options), and "Conversar", there once it was answered by someone else. */
+  above?: HTMLElement[]
+  talk?: HTMLButtonElement
+  /** The question was resolved with this field open (settle). */
+  over?: HeldView
   /** The newborn form's own parts: the button that names who runs the issue, and the line of what was refused. */
   choose?: HTMLButtonElement
   note?: HTMLElement
@@ -148,6 +154,8 @@ const quoted = (s: string): string => `“${s}”`
 const tagged = (e: HTMLElement, own: string): HTMLElement => { e.dataset.own = own; return e }
 
 const SUBMIT: Record<Kind, string> = { a: 'Marcar como resolvida', r: 'Devolver', e: 'Salvar', n: 'Adicionar', d: 'Salvar' }
+/** The button of an answer field once someone else answered. */
+const OVER_SUBMIT = 'Responder assim mesmo'
 const PLACEHOLDER: Record<Kind, string> = { a: 'Como ficou? Pode deixar vazio.', r: 'O que falta ou está errado?', e: 'O texto da tarefa', n: 'O que você quer lembrar?', d: 'O que você quer?' }
 const ARIA: Record<Kind, string> = { a: 'Como ficou', r: 'O que falta ou está errado', e: 'Editar a tarefa', n: 'Nova tarefa sua', d: 'O que você quer' }
 
@@ -194,6 +202,12 @@ export class Acts implements RowActs {
 
   /** A row with an open field or a note beside it stays in the page, even inside a folded group. */
   pinned(id: string): boolean { return this.notes.has(id) || this.busy.has(id) || [...this.fields.values()].some((f) => f.id === id) }
+
+  held(): ReadonlyMap<string, HeldView> {
+    const out = new Map<string, HeldView>()
+    for (const f of this.fields.values()) if (f.over) out.set(f.id, f.over)
+    return out
+  }
 
   adding(): boolean { return this.fields.has('n:') }
 
@@ -291,9 +305,13 @@ export class Acts implements RowActs {
     }
     if (field) {
       field.input.readOnly = busy
-      field.submit.disabled = busy
+      const over = field.over?.taken !== undefined
+      this.syncSubmit(field)
       field.submit.hidden = taken !== undefined
-      field.cancel.textContent = taken !== undefined ? 'Descartar' : 'Cancelar'
+      field.submit.textContent = over ? OVER_SUBMIT : SUBMIT[field.kind]
+      field.cancel.textContent = over || taken !== undefined ? 'Descartar' : 'Cancelar'
+      for (const e of field.above ?? []) e.hidden = over
+      if (field.talk) field.talk.hidden = !over
       want.push(field.el)
     }
 
@@ -314,15 +332,9 @@ export class Acts implements RowActs {
     if (own.box) own.box.tabIndex = tab
   }
 
-  /** The line a field of someone else's finished item says: who did it. The text of the field stays. */
+  /** The line the field of a delivery someone else decided says: who did it. The text of the field stays. */
   private takenText(view: RowView, f: Field): string | undefined {
     const doc = this.host.doc()
-    if (view.kind === 'question' && f.kind === 'a' && !view.open) {
-      const q = doc?.questions.find((x) => x.id === view.id)
-      if (this.busy.has(view.id) && q?.resolvedBy === USER) return undefined
-      const who = q?.resolvedBy === USER ? 'Você' : q?.resolvedByName || 'Alguém'
-      return `${who} já resolveu esta pergunta${q?.answer ? `: ${quoted(q.answer)}` : ''}. O seu texto continua aqui; copie-o se quiser e descarte quando terminar.`
-    }
     if (view.kind === 'deliverable' && f.kind === 'r' && view.state !== 'delivered') {
       const d = doc?.deliverables.find((x) => x.id === view.id)
       if (this.busy.has(view.id) && d?.decidedBy === USER) return undefined
@@ -437,38 +449,39 @@ export class Acts implements RowActs {
     const key = `${kind}:${id}`
     const el = tagged(make('div', 'is-fd'), 'field')
     el.dataset.fk = key
-    const input = kind === 'r' ? make('textarea', 'is-in') : make('input', 'is-in')
-    if (kind === 'r') (input as HTMLTextAreaElement).rows = 2
+    const input = kind === 'r' ? make('textarea', 'is-in') : kind === 'a' ? make('textarea', 'is-in is-grow') : make('input', 'is-in')
+    if (kind === 'r' || kind === 'a') (input as HTMLTextAreaElement).rows = kind === 'r' ? 2 : 1
     else (input as HTMLInputElement).type = 'text'
     input.placeholder = PLACEHOLDER[kind]
     input.setAttribute('aria-label', ARIA[kind])
     input.dataset.f = key
     input.value = text
+    const above: HTMLElement[] = []
     if (kind === 'a') {
       const q = this.host.doc()?.questions.find((x) => x.id === id)
-      const chips: string[] = [...(q?.options ?? [])]
-      const sug = q?.suggestion
-      // The light form shows neither `why` nor `detail` in its one line: the open field carries them above it (the full form has them in the row; CSS hides this there).
-      if (q && (q.why || q.detail)) {
+      // The light form says little of it in its one line: the open field carries it above, in the order of the full form's row (which has it itself; CSS hides this there).
+      if (q && (q.why || q.detail || q.suggestion)) {
         const ctx = make('div', 'is-fx')
         for (const t of [q.why, q.detail]) if (t) ctx.append(make('p', 'is-fxp', t))
-        el.append(ctx)
+        if (q.suggestion) ctx.append(make('p', 'is-fxp is-sg', q.suggestion))
+        above.push(ctx)
       }
       const row = make('div', 'is-ch')
-      for (const o of chips) { const c = button('is-chip', o); c.dataset.fa = 'chip'; c.dataset.fk = key; c.dataset.v = o; row.append(c) }
-      if (sug && !chips.includes(sug)) { const c = button('is-chip', `Sugestão: ${sug}`); c.title = sug; c.dataset.fa = 'chip'; c.dataset.fk = key; c.dataset.v = sug; row.append(c) }
-      if (row.childNodes.length > 0) { el.append(row); markChips(row, text) }
+      for (const o of q?.options ?? []) { const c = button('is-chip', o); c.dataset.fa = 'chip'; c.dataset.fk = key; c.dataset.v = o; row.append(c) }
+      if (row.childNodes.length > 0) { above.push(row); markChips(row, text) }
     }
     const bar = make('div', 'is-fb')
     const submit = button('is-ac pri', SUBMIT[kind])
     submit.dataset.fa = 'submit'
     submit.dataset.fk = key
-    const cancel = button('is-ac', 'Cancelar')
+    const cancel = button('is-ac quiet', 'Cancelar')
     cancel.dataset.fa = 'cancel'
     cancel.dataset.fk = key
-    bar.append(submit, cancel)
-    el.append(input, bar)
-    return { key, kind, id, el, input, submit, cancel, base: text }
+    const talk = kind === 'a' ? button('is-ac', 'Conversar') : undefined
+    if (talk) { talk.dataset.fa = 'talk'; talk.dataset.fk = key; talk.title = TALK_TEXT.discuss; talk.hidden = true }
+    bar.append(submit, ...(talk ? [talk] : []), cancel)
+    el.append(...above, input, bar)
+    return { key, kind, id, el, input, submit, cancel, base: text, above, ...(talk ? { talk } : {}) }
   }
 
   private open(kind: Kind, id: string): void {
@@ -511,6 +524,7 @@ export class Acts implements RowActs {
         case 'choose': void this.chooseBorn(f); break
         case 'dismiss': this.notes.delete(BORN); this.sections?.relayout(); break
         case 'cancel': this.close(key, true); break
+        case 'talk': void this.discuss(f.id); break
         case 'chip': f.input.value = fa.dataset.v ?? ''; this.syncChips(f); f.input.focus(); break
       }
       return true
@@ -532,26 +546,44 @@ export class Acts implements RowActs {
     return true
   }
 
-  /** The list's one `input` listener: typing in an answer's field says which chip is still the field's text. */
+  /** The list's one `input` listener: typing in an answer's field says which chip is still the field's text, and whether there is one to send. */
   input(e: Event): void {
     const inField = up(e.target as HTMLElement, '[data-f]')
     const f = inField ? this.fields.get(inField.dataset.f ?? '') : undefined
-    if (f) this.syncChips(f)
+    if (!f) return
+    this.syncChips(f)
+    this.syncSubmit(f)
   }
+
+  /** To answer over somebody's answer asks for a text; every other button waits only for the request that runs. */
+  private syncSubmit(f: Field): void { f.submit.disabled = this.busy.has(f.id) || (f.over?.taken !== undefined && f.input.value.trim() === '') }
 
   /** What the person typed in the answer field of a question, while it is open: its answer when she resolves it from somewhere else. */
   answerDraft(id: string): string | undefined { return this.fields.get(`a:${id}`)?.input.value.trim() || undefined }
 
   /**
-   * The document changed: an answer field with nothing of its own to lose (empty, or the very answer the question got) goes away when the
-   * question was resolved elsewhere, so the row reads as resolved at once. Called before the list is laid out.
+   * The document changed: what each open answer field is now. The question is open (or open again): the plain field. It was resolved and
+   * the field has nothing of its own to lose (empty, or the very answer the question got): the field goes away, so the row reads as
+   * resolved at once. It was resolved and there is a text of hers: the question is held where it was, with the answer it has now. A field
+   * she emptied to write again stays while it has the focus. Called before the list is laid out.
    */
   settle(doc: IssueDocument): void {
     for (const f of [...this.fields.values()]) {
-      if (f.kind !== 'a' || this.busy.has(f.id)) continue
+      if (f.kind !== 'a') continue
       const q = doc.questions.find((x) => x.id === f.id)
+      const was = f.over?.taken
+      // While her own request runs nothing moves: the answer that came may be hers.
+      if (this.busy.has(f.id)) { if (q?.state === 'resolved') f.over ??= {}; continue }
       const text = f.input.value.trim()
-      if (q?.state !== 'resolved' || (text !== '' && text !== q.answer)) continue
+      const rewriting = was !== undefined && document.activeElement === f.input
+      if (q?.state !== 'resolved' || (text === '' ? rewriting : text !== q.answer)) {
+        f.over = q?.state === 'resolved' ? { taken: takenOf(q) } : undefined
+        if ((was === undefined) === (f.over === undefined)) continue
+        // The refusal that told of it is now what the row says; an option that had the focus gives it to the text.
+        this.notes.delete(f.id)
+        if (this.host.visible() && f.above?.some((e) => e.contains(document.activeElement))) f.input.focus()
+        continue
+      }
       if (document.activeElement === f.input && this.host.visible()) this.host.focusPane()
       this.fields.delete(f.key)
       this.notes.delete(f.id)
@@ -574,7 +606,7 @@ export class Acts implements RowActs {
       if (!f) return true
       // The newborn field has nothing to close: Esc takes the focus out and the text stays.
       if (e.key === 'Escape') { e.preventDefault(); if (f.kind === 'd') this.host.focusPane(); else this.close(f.key, true) }
-      else if (e.key === 'Enter' && !((f.kind === 'r' || f.kind === 'd') && e.shiftKey)) { e.preventDefault(); if (!f.submit.hidden) void this.submit(f) }
+      else if (e.key === 'Enter' && !((f.kind === 'a' || f.kind === 'r' || f.kind === 'd') && e.shiftKey)) { e.preventDefault(); if (!f.submit.hidden) void this.submit(f) }
       return true
     }
     const id = up(target, '[data-id]')?.dataset.id
@@ -633,8 +665,15 @@ export class Acts implements RowActs {
     const text = f.input.value.trim()
     const stay = (msg: string): void => { this.notes.set(f.id, msg); this.touch(f.id); this.sections?.relayout(); if (this.host.visible()) f.input.focus() }
     if (f.kind === 'a') {
-      const r = await this.run(f.id, () => client.resolve(issue, f.id, text || undefined))
-      if (r === undefined) return
+      const over = f.over?.taken !== undefined
+      if (over && text === '') return
+      const r = await this.run(f.id, () => (over ? client.answerAgain(issue, f.id, text) : client.resolve(issue, f.id, text || undefined)))
+      if (r === undefined) {
+        // An event that came while it ran was left for now.
+        const doc = this.disposed ? undefined : this.host.doc()
+        if (doc) { this.settle(doc); this.touch(f.id); this.sections?.relayout() }
+        return
+      }
       this.close(f.key, false)
       this.after(f.id)
     } else if (f.kind === 'r') {

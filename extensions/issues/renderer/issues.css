@@ -151,6 +151,20 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-dm { color: var(--fg-dim); }
 .is-an { font-weight: 500; color: var(--fg); }
 .is-an::before { content: " "; }
+/* A long answer is a block of its own, three lines of it until the person opens it (long-answer.ts). */
+.is-an.is-cl { display: block; max-width: 70ch; line-height: 1.5; white-space: pre-line; }
+.is-an.is-cl:not(.all) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.is-an.is-cl::before { content: none; }
+.is-pane .is-vt { justify-self: start; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--accent); font-size: 12px; cursor: pointer; }
+.is-vt[hidden] { display: none; }
+.is-vt:hover { text-decoration: underline; }
+.is-vt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* A question somebody answered while the person wrote: who, then the answer it got, over her own text. */
+.is-tl { display: flex; align-items: flex-start; gap: 5px; font-size: 12.5px; line-height: 1.5; color: var(--fg-dim); }
+.is-tl svg.ph { flex: none; width: 13px; height: 13px; margin-top: 3px; color: var(--ok); }
+.is-it[data-st="taken"] > .is-an { display: block; max-width: 70ch; font-weight: 400; line-height: 1.5; white-space: pre-line; }
+.is-it[data-st="taken"] > .is-an.is-cl:not(.all) { display: -webkit-box; }
+.is-it[data-st="taken"] > .is-an::before { content: none; }
 .is-w { position: absolute; right: calc(var(--is-sw, 58px) + 8px); top: 4px; max-width: 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fg-dim); }
 .is-it[data-st="doing"] > .is-w { color: color-mix(in srgb, var(--ok) 82%, var(--fg)); }
 .is-it[data-st="blocked"] > .is-w { color: color-mix(in srgb, var(--warn) 82%, var(--fg)); font-weight: 600; }
@@ -173,9 +187,9 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-it:focus-visible, .is-sh:focus-visible, .is-fl:focus-visible, .is-dsc:focus-visible, .is-pl:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 
 /* The full form's cards: a question that waits has the bar of the attention colour at its left; a delivery that waits has no mark and no bar. */
-.is-it[data-form="full"][data-k="question"][data-st="open"] { display: grid; grid-template-columns: repeat(2, max-content) 1fr; gap: 5px 6px; margin: 2px 0 10px 4px; padding: 4px calc(var(--is-sw, 58px) + 6px) 10px 12px; border-left: 2px solid var(--x-alert); border-radius: 0 5px 5px 0; }
+.is-it[data-form="full"][data-k="question"]:is([data-st="open"], [data-st="taken"]) { display: grid; grid-template-columns: repeat(2, max-content) 1fr; gap: 5px 6px; margin: 2px 0 10px 4px; padding: 4px calc(var(--is-sw, 58px) + 6px) 10px 12px; border-left: 2px solid var(--x-alert); border-radius: 0 5px 5px 0; }
 .is-it[data-form="full"][data-st="delivered"] { display: grid; grid-template-columns: repeat(2, max-content) 1fr; gap: 4px 6px; padding: 5px calc(var(--is-sw, 58px) + 6px) 10px 4px; }
-.is-it[data-form="full"]:is([data-st="open"], [data-st="delivered"]) > :not(.is-ac, .is-ia) { grid-column: 1 / -1; }
+.is-it[data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"]) > :not(.is-ac, .is-ia) { grid-column: 1 / -1; }
 .is-it[data-form="full"][data-st="delivered"] + .is-it[data-st="delivered"] { border-top: 1px dashed var(--border); border-radius: 0; padding-top: 9px; }
 .is-it[data-form="full"][data-st="returned"] { padding-left: 26px; }
 .is-it[data-st="answered"] { padding-left: 22px; color: var(--fg-dim); }
@@ -232,6 +246,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-ac:hover:not(:disabled) { background: var(--bg-hover); }
 .is-ac.pri { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .is-ac.pri:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 86%, var(--fg)); }
+.is-ac.quiet { border-color: transparent; background: none; color: var(--fg-dim); }
+.is-ac.quiet:hover:not(:disabled) { color: var(--fg); }
 .is-ac:disabled { opacity: .55; cursor: default; }
 .is-ac[hidden] { display: none; }
 .is-it[data-form="full"] > .is-ac { margin: 2px 0 0; justify-self: start; }
@@ -241,13 +257,18 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-it > .is-ac { vertical-align: baseline; }
 .is-fd { display: grid; gap: 6px; margin: 6px 0 2px; min-width: 0; }
 .is-pane .is-in { width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; resize: vertical; }
+/* An answer's field is as tall as its text, whatever it is. */
+.is-pane .is-in.is-grow { display: block; padding: 6px 9px; line-height: 1.45; resize: none; field-sizing: content; }
+/* The signs sit beside the title only: the field takes their room. */
+.is-it[data-k="question"] > .is-fd { margin-right: calc(-1 * var(--is-sw, 58px)); }
 .is-in:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .is-in:read-only { opacity: .7; }
 .is-ch, .is-fb { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .is-fb .is-ac { margin: 0; }
-.is-chip { max-width: 100%; padding: 2px 9px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-2); font-size: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.is-chip.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--bg-2)); }
-.is-chip:hover { background: var(--bg-hover); border-color: var(--accent); }
+.is-ch[hidden] { display: none; }
+.is-pane .is-chip { max-width: 100%; min-height: 24px; padding: 3px 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--frame-bg, var(--bg)); color: var(--fg); font-size: 12px; line-height: 1.35; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.is-pane .is-chip.on { border-color: var(--accent); color: var(--accent); }
+.is-chip:hover { background: var(--bg-hover); }
 .is-ne, .is-anote { display: flex; align-items: flex-start; gap: 8px; margin: 4px 0 0; padding: 4px 8px; border: 1px solid color-mix(in srgb, var(--warn) 60%, var(--border)); border-radius: 6px; background: var(--bg-2); font-size: 12.5px; }
 .is-anote { margin: 0; }
 .is-ne-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -283,11 +304,12 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-pane.is-flipped > :is(.is-desc, .is-actv, .is-miss, .is-secs, .is-fs) { display: none !important; }
 .is-chost { flex: 1 1 0; min-height: 0; position: relative; }
 
-/* The light form's open answer field shows the question's why and detail above it; the full form has them in the row. */
+/* The light form's open answer field shows the question's why, detail and suggestion above it; the full form has them in the row. */
 .is-fx { margin: 4px 0 2px; display: grid; gap: 3px; }
 .is-fxp { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--fg-dim); white-space: pre-line; max-width: 70ch; }
-.is-it[data-form="full"] .is-fx { display: none; }
-.is-secs.light .is-it[data-fx="open"] > .is-p:not(.is-sg) { display: none; }
+.is-fxp.is-sg { color: var(--fg); }
+.is-it[data-form="full"] .is-fx, .is-fx[hidden] { display: none; }
+.is-secs.light .is-it[data-fx="open"] > .is-p { display: none; }
 
 /* The quote of an issue or item in a channel's speech (speech-quote.ts): one quiet line, the state at its end; the missing one stays plain. */
 .is-quote { display: inline; }
