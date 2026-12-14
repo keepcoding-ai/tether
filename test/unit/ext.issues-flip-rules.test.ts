@@ -1,7 +1,7 @@
 // The tab's flip between the issue and its channel: the pure rules (flip-rules.ts). Counts and values, never time.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { effectiveView, flipChannel, flipRow, flipWords, otherView, viewOf, wishAfter } from '../../extensions/issues/renderer/flip-rules.ts'
+import { chipView, effectiveView, FLIP_WORD, flipChannel, flipRow, flipTips, otherView, viewOf, wishAfter } from '../../extensions/issues/renderer/flip-rules.ts'
 
 const list = [{ id: 'c_a', name: 'obra' }, { id: 'c_b', name: 'velho', closed: true }]
 
@@ -26,6 +26,15 @@ describe('flip rules', () => {
     assert.equal(effectiveView('issue', true), 'issue')
   })
 
+  test('the chip stands for the channel only while the saved tab wants it and the issue still takes the flip', () => {
+    assert.equal(chipView({ view: 'channel' }, { channel: 'c_a' }, list), 'channel')
+    assert.equal(chipView({ view: 'channel' }, { channel: 'c_b' }, list), 'issue', 'the channel closed')
+    assert.equal(chipView({ view: 'channel' }, {}, list), 'issue', 'the issue left the channel')
+    assert.equal(chipView({ view: 'channel' }, undefined, []), 'channel', 'not read yet: the wish is believed')
+    assert.equal(chipView({ view: 'channel' }, { channel: 'c_a' }, []), 'channel', 'the channels were not read yet')
+    assert.equal(chipView({}, { channel: 'c_a' }, list), 'issue')
+  })
+
   test('swapping or untying the channel takes the wish back to the issue; a first reading keeps a restored wish', () => {
     assert.equal(wishAfter('channel', false, undefined, 'c_a'), 'channel')
     assert.equal(wishAfter('channel', true, 'c_a', 'c_a'), 'channel')
@@ -35,7 +44,8 @@ describe('flip rules', () => {
   })
 
   test('the words and the ⋯ row say where the flip goes, with one stable id', () => {
-    assert.deepEqual(flipWords('obra'), { issue: 'Issue', channel: '#obra' })
+    assert.deepEqual(FLIP_WORD, { issue: 'issue', channel: 'canal' })
+    assert.deepEqual(flipTips('obra'), { issue: 'Ver a issue', channel: 'Ver o canal #obra' })
     assert.equal(flipRow('issue').label, 'Alternar para o canal')
     assert.equal(flipRow('channel').label, 'Alternar para a issue')
     assert.equal(flipRow('issue').id, flipRow('channel').id)

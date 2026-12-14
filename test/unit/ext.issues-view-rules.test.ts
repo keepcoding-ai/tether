@@ -4,12 +4,13 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { askQuestion, DELIVERABLE_STATE_NAME } from '../../extensions/issues/item-rules.ts'
 import {
-  headerOf, questionRow, isLight, layoutOf, plural, propsOf, rowOf, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, STAGE_NAME,
+  firstWaiting, headerOf, valuesThatFit, questionRow, isLight, layoutOf, plural, propsOf, rowOf, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, STAGE_NAME,
 } from '../../extensions/issues/renderer/view-rules.ts'
 import type { IssueDocument } from '../../extensions/issues/schema.ts'
 import { ANA, PERSON, Scene } from './issues-screen-fixture.ts'
 
 const RITA = { id: 'r1', name: 'Rita' }
+const NOW = Date.parse('2026-12-12T12:00:00.000Z')
 const keys = (doc: IssueDocument): string[] => layoutOf(doc).sections.map((s) => s.key)
 
 describe('isLight: the boundaries', () => {
@@ -285,11 +286,11 @@ describe('headerOf', () => {
     scene.ask('Outra?')
     scene.deliverables({ text: 'A' })
     scene.deliver('d7')
-    const head = headerOf(scene.document())
+    const head = headerOf(scene.document(), NOW)
     assert.equal(head.light, false)
     assert.deepEqual(head.parts, [
       { kind: 'with-you', text: 'com você: 2 perguntas, 1 entrega', count: 3 },
-      { kind: 'doing', who: 'ana', text: 'a', more: 1, title: 'ana faz: a' },
+      { kind: 'doing', who: 'ana', whoId: 'a1', text: 'a', more: 1, title: 'ana faz: a' },
     ])
   })
 
@@ -298,15 +299,15 @@ describe('headerOf', () => {
     scene.deliverables({ text: 'A' }, { text: 'B' })
     scene.deliver('d4')
     scene.deliver('d5')
-    const head = headerOf(scene.document())
-    assert.deepEqual(head.parts, [{ kind: 'checking', who: 'Rita', text: 'Rita confere 2 entregas' }])
+    const head = headerOf(scene.document(), NOW)
+    assert.deepEqual(head.parts, [{ kind: 'checking', who: 'Rita', whoId: RITA.id, text: 'Rita confere 2 entregas' }])
   })
 
   test('nothing in course, and the light form: no line at all', () => {
-    assert.deepEqual(headerOf(new Scene('M\n  a').document()).parts, [{ kind: 'idle', text: 'Nada em curso.' }])
+    assert.deepEqual(headerOf(new Scene('M\n  a').document(), NOW).parts, [{ kind: 'idle', text: 'Nada em curso.' }])
     const light = new Scene('a')
     light.ask('Qual?')
-    const head = headerOf(light.document())
+    const head = headerOf(light.document(), NOW)
     assert.equal(head.light, true)
     assert.deepEqual(head.parts, [])
   })
@@ -314,36 +315,85 @@ describe('headerOf', () => {
   test('closed: the strip with its way back, the line with whose aval', () => {
     const scene = new Scene('M\n  a')
     scene.close()
-    const head = headerOf(scene.document())
-    assert.deepEqual(head.strip, { text: 'Encerrada. Tudo continua aqui.', act: { id: 'reopen', label: 'Reabrir' } })
-    assert.deepEqual(head.parts, [{ kind: 'closed', text: 'Encerrada', aval: 'com o seu aval' }])
+    const head = headerOf(scene.document(), NOW)
+    assert.deepEqual(head.strip, { icon: 'check-circle', text: 'Encerrada. Tudo continua aqui.', act: { id: 'reopen', label: 'reopen' } })
+    assert.deepEqual(head.parts, [{ kind: 'closed', who: 'ana', whoId: 'a1', aval: 'com o seu aval' }])
     const other = new Scene('M\n  a', { to: RITA })
     other.close()
-    assert.equal((headerOf(other.document()).parts[0] as { aval: string }).aval, 'com o aval de Rita')
+    assert.equal((headerOf(other.document(), NOW).parts[0] as { aval: string }).aval, 'com o aval de Rita')
+  })
+
+  test('paused: the line says nobody moves it, the strip why, since when and the way back', () => {
+    const at = '2026-12-09T12:00:00.000Z'
+    const scene = new Scene('M\n  > a')
+    scene.issue.pause = { kind: 'suspended', reason: 'espera o contrato', by: 'user', byName: 'Guga', at }
+    const head = headerOf(scene.document(), NOW)
+    assert.deepEqual(head.parts, [{ kind: 'paused', text: 'Parada: ninguém mexe nela até voltar.' }])
+    assert.deepEqual(head.strip, { icon: 'pause-circle', text: 'Suspensa. O dono parou onde estava.', more: 'espera o contrato · há 3 dias', act: { id: 'resume', label: 'Retomar' } })
+    scene.issue.pause = { kind: 'hibernated', by: 'a1', byName: 'ana', at }
+    const asleep = headerOf(scene.document(), NOW)
+    assert.deepEqual(asleep.parts.map((p) => p.kind), ['with-you', 'paused'], 'an agent\'s pause she has not seen still waits for her')
+    assert.equal(asleep.strip?.icon, 'moon')
+    assert.equal(asleep.strip?.more, 'há 3 dias')
+    const light = new Scene('a')
+    light.issue.pause = { kind: 'suspended', by: 'user', byName: 'Guga', at }
+    assert.deepEqual(headerOf(light.document(), NOW).parts, [])
+    assert.equal(headerOf(light.document(), NOW).strip?.act.id, 'resume', 'the light form has the strip too')
+  })
+
+  test('firstWaiting: the first open question, then the first delivery she checks; nothing when it is for an agent', () => {
+    const scene = new Scene('M\n  a')
+    assert.equal(firstWaiting(scene.document()), undefined)
+    scene.deliverables({ text: 'A' })
+    const d = scene.items.deliverables[0]!.id
+    scene.deliver(d)
+    assert.equal(firstWaiting(scene.document()), d)
+    scene.ask('Primeira?')
+    scene.ask('Segunda?')
+    assert.equal(firstWaiting(scene.document()), scene.items.questions[0]!.id)
+    scene.resolve(scene.items.questions[0]!.id, 'sim')
+    assert.equal(firstWaiting(scene.document()), scene.items.questions[1]!.id)
+    const other = new Scene('M\n  a', { to: RITA })
+    other.deliverables({ text: 'A' })
+    other.deliver(other.items.deliverables[0]!.id)
+    assert.equal(firstWaiting(other.document()), undefined)
   })
 
   test('the description sign exists only with a description', () => {
     const scene = new Scene('a')
-    assert.equal(headerOf(scene.document()).hasDescription, false)
+    assert.equal(headerOf(scene.document(), NOW).hasDescription, false)
     scene.set({ description: true })
-    assert.equal(headerOf(scene.document()).hasDescription, true)
-    assert.equal(headerOf(scene.document()).title, 'Levantar a planta')
+    assert.equal(headerOf(scene.document(), NOW).hasDescription, true)
+    assert.equal(headerOf(scene.document(), NOW).title, 'Levantar a planta')
   })
 })
 
 describe('propsOf and the words', () => {
-  test('state, owner, para on the bar; the rest in the table; one with no value is not there', () => {
+  test('state, owner, to and channel on the folded bar; the rest in the table, in the drawing\'s order; one with no value is not there', () => {
     const props = propsOf(new Scene('a').document().summary)
-    assert.deepEqual(props.map((p) => p.key), ['state', 'owner', 'to', 'desk', 'openedBy', 'opened', 'changed'])
-    assert.deepEqual(props.filter((p) => p.main).map((p) => p.label), ['estado', 'dono', 'para', 'mesa'])
+    assert.deepEqual(props.map((p) => p.key), ['state', 'owner', 'to', 'channel', 'openedBy', 'opened', 'changed'])
+    assert.deepEqual(props.filter((p) => p.main).map((p) => p.label), ['state', 'owner', 'to', 'channel'])
     assert.deepEqual(props[2]!.value, { kind: 'agent', id: 'user', name: 'você' })
     assert.deepEqual(props[1]!.value, { kind: 'agent', id: 'a1', name: 'ana' })
     assert.equal((props[0]!.value as { word: string }).word, 'planning')
+    const full = new Scene('a')
+    full.set({ tags: ['obra'] })
+    full.issue.desk = 'd1'
+    assert.deepEqual(propsOf(full.document().summary, undefined, () => 'Obra', '3 regras, 1 desvio').map((p) => p.label), ['state', 'owner', 'to', 'channel', 'opened-by', 'tags', 'opened', 'changed', 'workflow', 'desk'])
     const noOwner = propsOf(new Scene('a', { owner: null }).document().summary)
     assert.equal(noOwner.some((p) => p.key === 'owner'), false)
     const scene = new Scene('a')
     scene.set({ tags: ['obra', 'planta'] })
     assert.deepEqual(propsOf(scene.document().summary).find((p) => p.key === 'tags')!.value, { kind: 'tags', tags: ['obra', 'planta'] })
+  })
+
+  test('valuesThatFit: whole values, from the last to the first; the "+N" takes its place; the first always stays', () => {
+    const w = [50, 100, 60, 90]
+    assert.equal(valuesThatFit(w, 339, 13, 20), 4, 'exactly all: 300 and three gaps')
+    assert.equal(valuesThatFit(w, 338, 13, 20), 3)
+    assert.equal(valuesThatFit(w, 269, 13, 20), 3, '236, a gap and the +N')
+    assert.equal(valuesThatFit(w, 268, 13, 20), 2)
+    assert.equal(valuesThatFit(w, 10, 13, 20), 1)
   })
 
   test('the stage words are the model\'s own names, in English', () => {

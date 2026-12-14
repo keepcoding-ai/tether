@@ -198,6 +198,15 @@ export class Sections implements SectionsPort {
     return true
   }
 
+  /** Opens a section and brings its head into view. False when the issue does not have it. */
+  revealSection(key: SectionKey): boolean {
+    const sec = this.secs.get(key)
+    if (this.disposed || !this.last || !sec) return false
+    if (this.shut(key)) { this.folds[`s:${key}`] = false; this.o.onFolds?.({ ...this.folds }); this.render(new Set()) }
+    sec.el.scrollIntoView({ block: 'start' })
+    return true
+  }
+
   dispose(): void {
     if (this.disposed) return
     this.disposed = true

@@ -18,40 +18,88 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-retry:hover { background: var(--bg-hover); }
 .is-miss { margin: 10px 14px; color: var(--fg-dim); }
 
-/* The header: its own ground and a rule below. Title, then what waits for the person and what is being done, then the strip of properties. */
-.is-head { display: grid; gap: 6px; padding: 10px 12px 9px; min-width: 0; background: var(--bg-2); border-bottom: 1px solid var(--border); }
+/* The header: its own ground and a rule below. The title with its signs; what waits for the person and what is being done, with the flip
+   and the ⋯ at the end; then the bar of properties. */
+.is-head { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 10px 12px 9px; min-width: 0; background: var(--bg-2); border-bottom: 1px solid var(--border); }
 .is-head.light { gap: 1px; padding: 8px 8px 5px 14px; }
-.is-title { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; min-width: 0; }
-.is-t { flex: 1 1 8em; min-width: 0; margin: 0; font-size: 16px; font-weight: 650; line-height: 1.35; overflow-wrap: break-word; }
+.is-title { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.is-head.light .is-title { align-items: center; }
+.is-t { flex: 1 1 8em; min-width: 0; margin: 0; font-size: 16px; font-weight: 650; line-height: 1.35; overflow-wrap: break-word; text-wrap: balance; }
 .is-head.light .is-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.is-pane .is-dsc { display: grid; place-items: center; width: 22px; height: 22px; margin-top: 1px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fg-dim); cursor: pointer; flex: none; }
-.is-dsc .ph { width: 15px; height: 15px; }
-.is-dsc:hover, .is-dsc[aria-expanded="true"] { background: var(--bg-hover); color: var(--accent); }
-.is-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-width: 0; font-size: 13px; line-height: 1.5; }
-.is-props { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; min-width: 0; min-height: 25px; padding: 3px 10px; box-sizing: border-box; border-radius: 8px; background: color-mix(in srgb, var(--fg) 4%, transparent); color: var(--fg-dim); font-size: 12px; }
-.is-head.light .is-props { padding-left: 0; background: none; }
-.is-state { display: inline-flex; align-items: center; gap: 5px; height: 18px; padding: 0 8px 0 7px; border: 1px solid var(--border); border-radius: 999px; font-size: 11.5px; white-space: nowrap; color: var(--fg); }
+.is-signs, .is-signs-p { display: inline-flex; align-items: center; flex: none; }
+.is-pane .is-dsc, .is-pane .is-signs-p .ab-act { display: grid; place-items: center; width: 22px; min-width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--is-dim-sign); cursor: pointer; flex: none; }
+.is-dsc .ph, .is-signs-p .ab-act svg { width: 14px; height: 14px; }
+.is-pane .is-title:is(:hover, :focus-within) :is(.is-dsc, .is-signs-p .ab-act) { color: var(--accent); }
+.is-pane :is(.is-dsc, .is-signs-p .ab-act):hover, .is-pane .is-dsc[aria-expanded="true"] { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
+.is-signs-p .pin-text { display: none; }
+.is-nl { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.is-nl > .is-line, .is-nl > .is-pb { flex: 1 1 0; }
+.is-right { display: flex; align-items: center; gap: 2px; flex: none; max-width: 70%; margin: -2px 0 -2px auto; }
+.is-line { display: flex; gap: 2px 14px; min-width: 0; overflow: hidden; font-size: 13px; line-height: 1.5; white-space: nowrap; }
+.is-part { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
+.is-part svg.ph { width: 14px; height: 14px; }
+.is-tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.is-part .aid-view, .is-pb .aid-view, .is-prt .aid-view { flex: none; gap: 8px; color: var(--fg); font-weight: 500; white-space: nowrap; }
+.is-you.aid-view { gap: 5px; }
+.is-pane .is-wy { flex: none; padding: 0 4px 0 0; border: 0; border-radius: 4px; background: none; color: var(--is-alert-text); font-weight: 600; cursor: pointer; }
+.is-wy::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--x-alert); flex: none; }
+.is-wy:hover { text-decoration: underline; }
+.is-dim { color: var(--fg-dim); }
+.is-short { display: none; }
+
+/* The properties: the bar is the notes' "Propriedades" (md-editor.css .md-fm-bar); open, the list is the box under it. */
+.is-pb { display: flex; align-items: center; gap: 8px; min-width: 0; height: 25px; box-sizing: border-box; padding: 0 10px; border-radius: 8px; background: color-mix(in srgb, var(--fg) 4%, transparent); color: var(--fg-dim); font-size: 12px; cursor: pointer; }
+.is-pb:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.is-pb.open { border-radius: 8px 8px 0 0; border-bottom: 1px solid color-mix(in srgb, var(--fg) 10%, transparent); }
+.is-pane .is-pb-x { flex: none; width: 12px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--fg-dim); font: 12px/1.5 var(--mono); cursor: pointer; }
+.is-pb-l { font-weight: 600; }
+.is-pb-n, .is-pb-more { flex: none; font-size: 11.5px; }
+.is-pb-more { font-weight: 600; }
+.is-pv-all { display: flex; align-items: center; flex: 0 1 auto; gap: 13px; min-width: 0; margin: -2px; padding: 2px; overflow: hidden; }
+.is-pv { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--fg); white-space: nowrap; cursor: default; }
+.is-pv-all.solo > .is-pv:first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.is-pv svg.is-pv-arrow { width: 12px; height: 12px; color: var(--fg-dim); }
+.is-pane .is-pv-b { display: inline-flex; padding: 0; border: 0; border-radius: 4px; background: none; cursor: pointer; }
+.is-pv-b:hover { text-decoration: underline; }
+.is-state { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; color: var(--fg); }
 .is-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--fg-dim); }
 .is-state[data-stage="doing"]::before { background: var(--ok); }
 .is-state[data-stage="presenting"]::before { background: var(--accent); }
 .is-state[data-stage="planning"]::before { background: none; border: 1.5px solid var(--fg-dim); box-sizing: border-box; }
 .is-state[data-stage="closed"] { color: var(--fg-dim); }
-.is-who { color: var(--fg); }
-.is-chan { color: var(--fg); font-weight: 500; }
-.is-pause { color: var(--fg); font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
-.is-pause[data-pause="hibernated"] { color: var(--fg-dim); }
+.is-pause { height: 18px; padding: 0 8px 0 7px; border: 1px dashed var(--border); border-radius: 999px; box-sizing: border-box; color: var(--fg-dim); font-size: 11.5px; }
+.is-pause::before { display: none; }
+.is-pause svg.ph { width: 11px; height: 11px; }
 .is-back { color: var(--ok); font-weight: 500; white-space: nowrap; }
+.is-pane .is-lnk { display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 0 2px; border: 0; border-radius: 4px; background: none; color: var(--fg); font-size: 12px; cursor: pointer; }
+.is-pane .is-lnk:hover { color: var(--accent); }
+.is-lnk svg.ph { width: 13px; height: 13px; color: var(--fg-dim); }
+.is-pane .is-pv-menu { display: grid; place-items: center; width: 18px; height: 20px; margin-left: -3px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--fg-dim); cursor: pointer; }
+.is-pane .is-pv-menu:hover { background: var(--bg-hover); color: var(--fg); }
+.is-pv-menu svg.ph { width: 9px; height: 9px; }
+.is-pane .is-tag { display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; background: none; color: var(--fg-dim); font-size: 11px; white-space: nowrap; cursor: pointer; }
+.is-pane .is-tag:hover { background: var(--bg-hover); color: var(--fg); }
+.is-pane :is(.is-wy, .is-pb-x, .is-pv-b, .is-lnk, .is-pv-menu, .is-tag):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+/* The table sits against the bar: it takes back the head's gap. */
+.is-prt { margin-top: -6px; animation: is-prt-in var(--motion-fast) ease-out; }
+.is-head.light > .is-prt { margin-top: -1px; }
+.is-prt-dl { margin: 0; padding: 5px 14px 6px 30px; border-radius: 0 0 8px 8px; background: color-mix(in srgb, var(--fg) 4%, transparent); font-size: 12px; }
+.is-prr { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 12px; align-items: center; min-height: 25px; }
+.is-prr dt { color: var(--fg-dim); }
+.is-prr dd { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; margin: 0; color: var(--fg); }
+@keyframes is-prt-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .is-prt { animation: none; } }
 .is-pnote { margin: 0; padding: 0 10px; font-size: 12px; color: var(--fg-dim); }
 /* "Discutir": one balloon per tab, at the pointer when it meets the title or an item. */
 .is-pane .is-disc { position: fixed; z-index: 5; padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-2); color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; box-shadow: 0 2px 8px color-mix(in srgb, var(--fg) 18%, transparent); }
 .is-pane .is-disc:hover { background: var(--bg-hover); }
 .is-pane .is-disc[hidden] { display: none; }
-.is-tag { display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; font-size: 11px; color: var(--fg-dim); white-space: nowrap; }
-.is-part { overflow-wrap: anywhere; }
-.is-wy { display: inline-flex; align-items: center; gap: 6px; color: var(--is-alert-text); font-weight: 600; }
-.is-wy::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--x-alert); flex: none; }
-.is-dim { color: var(--fg-dim); }
-.is-strip { margin: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-2); color: var(--fg-dim); }
+/* The strip of an issue that rests or is closed, under the header: what it is and the button that brings it back. */
+.is-strip { display: flex; align-items: center; gap: 8px; min-height: 32px; box-sizing: border-box; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--border); background: var(--bg-2); font-size: 12px; }
+.is-strip > svg.ph { width: 14px; height: 14px; color: var(--fg-dim); }
+.is-strip-t { flex: 1; min-width: 0; margin: 0; line-height: 1.4; }
+.is-strip-m { color: var(--fg-dim); }
+.is-strip .is-ac { flex: none; margin: 0; }
 /* The text starts where the sections' content does (24 + the frame's 2 = the content of a section); the same padding above and below. */
 .is-desc { margin: 0; padding: 10px 24px; border-bottom: 1px solid var(--border); }
 .is-md { display: block; width: 100%; border: 0; background: transparent; }
@@ -150,12 +198,21 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
   .is-secs.two > .is-sec:nth-last-child(2) { border-bottom: 0; }
   .is-secs.two > .is-sec.yours { grid-column: 2; grid-row: 1 / span 4; border-bottom: 0; border-left: 1px solid var(--border); padding: 2px 0 22px; }
 }
+/* Narrow (and in the pad): the title in one line, the count alone, the doer's mark without the name, the flip without its words. */
 @container pane (max-width: 470px) {
-  .is-t { font-size: 15px; }
+  .is-t { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .is-wide { display: none; }
+  .is-short { display: inline; }
+  .is-tight .aid-name { display: none; }
   .is-sum, .is-as { display: none; }
   .is-w { position: static; display: block; max-width: none; }
   .is-secs.light .is-w { display: inline; margin-left: 6px; }
 }
+
+.in-pad .is-t { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.in-pad .is-wide { display: none; }
+.in-pad .is-short { display: inline; }
+.in-pad .is-tight .aid-name { display: none; }
 
 /* The gestures (acts.ts). Text links in the line; in the full form the same controls are buttons with their glyph. Only the app's tokens. */
 .is-ac:focus-visible, .is-chip:focus-visible, .is-ne-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -188,9 +245,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 /* What is yours: a real box in the place of a mark. */
 .is-chk { position: absolute; left: 4px; top: 5px; margin: 0; width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; }
 .is-it[data-k="yours"] { padding-left: 26px; }
-/* The closed strip and the activity. */
-.is-strip { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.is-strip .is-ac { margin: 0; }
+/* The activity. */
 .is-actv { margin: 12px 14px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-2); display: grid; gap: 3px; }
 .is-av-h { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 650; letter-spacing: .02em; text-transform: uppercase; }
 .is-al { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 12.5px; min-width: 0; }
@@ -200,17 +255,20 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 
 /* The flip between the issue and its channel (the same two-ended switch as the board's): shown only while the issue has an open channel.
    Flipped, the issue's body steps out of the layout (it stays in the tab, with its scroll and open parts) and the channel's view fills the rest. */
-.is-flip { display: inline-flex; flex: none; margin-left: auto; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-.is-flip + .action-bar { margin-left: 0; }
+.is-flip { display: inline-flex; flex: none; margin-right: 4px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .is-flip-b { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px 0 7px; border: 0; background: var(--bg); color: var(--fg-dim); font-size: 12px; cursor: pointer; }
 .is-flip-b + .is-flip-b { border-left: 1px solid var(--border); }
 .is-flip-b:hover { color: var(--fg); }
 .is-flip-b.on { background: color-mix(in srgb, var(--accent) 16%, var(--bg-2)); color: var(--accent); font-weight: 600; }
 .is-flip-b:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-.is-flip-w { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@container pane (max-width: 470px) { .is-flip-b { padding: 0 7px; } }
+@container pane (max-width: 470px) { .is-flip-b { padding: 0 7px; } .is-flip-w { display: none; } }
 .is-pane.is-flipped { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
-.is-pane.is-flipped > .is-head { flex: none; }
+.is-pane.is-flipped > :is(.is-head, .is-strip) { flex: none; }
+/* Over the channel the table opens on top of the speeches; the description has no place there. */
+.is-pane.is-flipped > .is-head { z-index: 4; }
+.is-pane.is-flipped > .is-head > .is-prt { position: absolute; top: calc(100% - 9px); left: 12px; right: 12px; max-height: min(46vh, 380px); margin: 0; overflow-y: auto; border-radius: 0 0 8px 8px; background: var(--bg-2); box-shadow: var(--shadow); scrollbar-width: thin; }
+.is-pane.is-flipped > .is-head.light > .is-prt { top: calc(100% - 5px); left: 14px; right: 8px; }
+.is-pane.is-flipped .is-dsc { display: none; }
 .is-pane.is-flipped > :is(.is-desc, .is-actv, .is-miss, .is-secs) { display: none !important; }
 .is-chost { flex: 1 1 0; min-height: 0; position: relative; }
 

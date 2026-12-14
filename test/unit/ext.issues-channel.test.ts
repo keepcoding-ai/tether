@@ -227,12 +227,13 @@ describe('the channels the bar names', () => {
     assert.equal(channelWord('c_9', undefined), '#c_9')
   })
 
-  test('the bar value follows the mold of the others: present when tied, absent when not', () => {
+  test('the bar value follows the mold of the others: the channel when tied, the way to tie one when not', () => {
     const tied = propsOf(sum('a', { channel: 'c1' }), () => ({ id: 'c1', name: 'obra', closed: true }))
     const p = tied.find((x) => x.key === 'channel')
     assert.deepEqual(p?.value, { kind: 'channel', id: 'c1', word: '#obra (fechado)' })
     assert.equal(p?.main, true)
-    assert.equal(propsOf(sum('b')).some((x) => x.key === 'channel'), false)
+    const free = propsOf(sum('b')).find((x) => x.key === 'channel')
+    assert.deepEqual([free?.value, free?.main], [{ kind: 'channel', word: 'associar ou criar canal' }, true], 'tied to none: the row stays, to tie one')
   })
 
   test('which ⋯ rows exist for each state, and the name a created channel takes', () => {
