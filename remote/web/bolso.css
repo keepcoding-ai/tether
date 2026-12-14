@@ -234,6 +234,11 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
 .it-act li { display: flex; flex-direction: column; padding: .375rem 0; border-bottom: 1px solid var(--border); }
 .it-md { overflow-wrap: anywhere; }
 .it-md pre { overflow-x: auto; }
+/* The channels' renderer draws headings as `.ch-md-h<n>` (channels.css styles them only inside a speech). */
+.it-md .ch-md-h { display: block; margin: 1rem 0 .375rem; font-weight: 650; line-height: 1.3; }
+.it-md .ch-md-h1 { font-size: 1.375em; }
+.it-md .ch-md-h2 { font-size: 1.2em; }
+.it-md .ch-md-h3 { font-size: 1.08em; }
 .it-more { width: 100%; margin-top: .5rem; }
 
 /* A board: its stages side by side, each scrolled on its own; on the phone the columns slide sideways. */
@@ -262,3 +267,4 @@ html[data-view="home"], html[data-view="home"] body { background: var(--desk-bg)
 .it-frame { display: block; width: 100%; height: min(70vh, 40rem); border: 1px solid var(--border); border-radius: var(--radius); background: #fff; color-scheme: light; }
 .it-img { display: block; max-width: 100%; height: auto; border-radius: var(--radius); }
 .it-chip.warn { color: var(--x-alert); }
+.it-preview-s .it-headp .it-dim { margin-bottom: .75rem; }
