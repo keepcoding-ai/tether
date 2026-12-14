@@ -282,6 +282,7 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 .is-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* No vision yet (vision-section.ts): one line that offers to write it; the small issue has it with no head. */
 .is-v0 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; padding: 0 2px 2px 0; color: var(--fg-dim); line-height: 1.45; }
+.is-v0 > .is-ac:not(.quiet) { color: var(--fg); }
 .is-v0-t { flex: 1 1 230px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .is-secs.light > .is-sec.vision.bare { margin: 0 0 2px; border-bottom: 0; }
 .is-secs.light > .is-sec.vision.bare > .is-sb { padding: 2px 4px 4px; }
