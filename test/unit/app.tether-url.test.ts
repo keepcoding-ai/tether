@@ -1,7 +1,7 @@
 // The tether:// link (app/shared/tether-url.ts): build, parse, refuse what is unsafe.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { askerOf, channelUrl, isSyncNowUrl, boardUrl, issueUrl, linkBringsWindow, linkManner, noteUrl, parseTetherUrl, SYNC_NOW_URL, tabUrl, tetherUrlInArgv, workflowUrl } from '../../app/shared/tether-url.ts'
+import { askerOf, attachmentItem, attachmentName, channelUrl, isSyncNowUrl, boardUrl, issueUrl, linkBringsWindow, linkManner, noteUrl, parseTetherUrl, SYNC_NOW_URL, tabUrl, tetherUrlInArgv, workflowUrl } from '../../app/shared/tether-url.ts'
 import { SYNC_LINK } from '../../src/cli/sync.ts'
 
 describe('tether:// links', () => {
@@ -22,6 +22,18 @@ describe('tether:// links', () => {
     assert.deepEqual(parseTetherUrl(tabUrl('1a2b3c4d')), { kind: 'tab', id: '1a2b3c4d' })
     assert.deepEqual(parseTetherUrl(tabUrl('note-0abc-12xy')), { kind: 'tab', id: 'note-0abc-12xy' })
     assert.deepEqual(parseTetherUrl('TETHER://TAB/1a2b3c4d/'), { kind: 'tab', id: '1a2b3c4d' })
+  })
+
+  test('an attachment of an issue, round-trip by its name; a name that walks out of the folder names nothing', () => {
+    const url = issueUrl('i_abc1234', attachmentItem('planta 1 ção.pdf'))
+    assert.match(url, /^tether:\/\/issue\/i_abc1234\?attachment=/)
+    assert.deepEqual(parseTetherUrl(url), { kind: 'issue', id: 'i_abc1234', item: 'file:planta 1 ção.pdf' })
+    assert.equal(attachmentName('file:planta 1 ção.pdf'), 'planta 1 ção.pdf')
+    assert.equal(attachmentName('p3'), undefined)
+    for (const bad of ['../x', 'a/b', 'a\\b']) {
+      const r = parseTetherUrl(`tether://issue/i_abc1234?attachment=${encodeURIComponent(bad)}`)
+      assert.ok(r === undefined || (r.kind === 'issue' && r.item === undefined), bad)
+    }
   })
 
   test('a note, round-trip with spaces and accents', () => {
