@@ -7,7 +7,7 @@ description: >-
 
 # issue
 
-Uma issue é um assunto que você e a pessoa resolvem juntos. Ela guarda dono (`owner`), para quem é (`to`, a pessoa por padrão), a descrição, e quatro listas: perguntas (`q1`…), o plano do agente (`p1`…), o que é da pessoa fazer (`y1`…) e os entregáveis que ela confere (`d1`…). A Atividade registra quem fez o quê. Não há trava entre agentes; a fase (planejando, fazendo, apresentando, fechada) vem dos itens, ninguém a escreve.
+Uma issue é um assunto que você e a pessoa resolvem juntos. Ela guarda dono (`owner`), para quem é (`to`, a pessoa por padrão), a descrição (que começa pela visão de quem pediu) e quatro listas: perguntas (`q1`…), o plano do agente (`p1`…), o que é da pessoa fazer (`y1`…) e os entregáveis que ela confere (`d1`…). A Atividade registra quem fez o quê. Não há trava entre agentes; a fase (planejando, fazendo, apresentando, fechada) vem dos itens, ninguém a escreve.
 
 A pessoa abre a issue para saber de tudo sem lhe perguntar. O que não está nela, para ela, não aconteceu: a issue nunca fica atrás da conversa.
 
@@ -28,16 +28,16 @@ issues_read {"issue": 12}                      # leitura curta; veja o passo 2
 issues_set  {"issue": 12, "owner": "<seu nome ou slot>"}   # se o trabalho agora é seu
 ```
 
-**Recebeu uma issue?** Leia-a e, antes de começar ou de perguntar, escreva o plano com `issues_plan`, mesmo que sejam dois passos: é por ele que a pessoa vê o que você entendeu. Depois pergunte o que trava e toque o resto, marcando cada passo.
+**Recebeu uma issue?** Leia-a. Se a visão não está escrita, descubra-a antes de escrever entregáveis: na conversa de onde a issue veio, ou perguntando com `issues_ask`. Com a visão, escreva os entregáveis que a realizam e depois o plano com `issues_plan`: é por ele que a pessoa vê o que você entendeu. Pergunte o que trava e toque o resto, marcando cada passo.
 
 Só se nenhuma cobre, e a pessoa pediu:
 
 ```
 issues_create {
   "title": "Relatório de vendas de novembro",
-  "description": "O pedido, como foi feito, e o que a pessoa espera receber.",
+  "description": "## Visão\nComo Ana eu quero saber como foram as vendas de novembro:\n- v1: ver o total do mês e quanto cada região vendeu\n- v2: poder abrir o resumo sem pedir ajuda\n\nO pedido, como foi feito, e o que a pessoa espera receber.",
   "plan": "Levantar os números\n  Por região\n  Fechar o total\nMontar o resumo",
-  "deliverables": [{"text": "Relatório em PDF", "how": "Abra relatorio.pdf e confira o total de novembro na primeira página"}]
+  "deliverables": [{"text": "Relatório em PDF", "how": "Abra relatorio.pdf e confira o total de novembro na primeira página", "why": "v1"}]
 }
 ```
 
