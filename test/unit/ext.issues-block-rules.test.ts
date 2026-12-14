@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { applyEvent } from '../../extensions/issues/renderer/doc-rules.ts'
 import {
-  attachGesture, attachHead, attachLine, attachLink, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, editorKey, hasPreview, howFor, handover, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS,
+  carriesBlock, attachGesture, attachHead, attachLine, attachLink, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, editorKey, hasPreview, howFor, handover, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS,
 } from '../../extensions/issues/renderer/block-rules.ts'
 import { Edit, EditorSlot, type EditorOptions, type LiveEditor } from '../../extensions/issues/renderer/blocks.ts'
 import { rowOf } from '../../extensions/issues/renderer/view-rules.ts'
@@ -119,6 +119,17 @@ describe('the attachments as the section reads them', () => {
 })
 
 describe('the row and the event carry what the screen needs', () => {
+  test('an attachment carries a block by its own entry, whatever its name; an item by its flag; the mark is part of the row', () => {
+    const doc = new Scene('um').document()
+    const a = { name: 'p1', size: 1, at: '2026-12-12T14:10:00' }
+    const withFiles = { ...doc, attachments: [{ ...a, block: true as const }, { ...a, name: 'x"].md' }] }
+    assert.deepEqual(['file:p1', 'p1', 'file:x"].md', 'file:nao-tem'].map((k) => carriesBlock(withFiles, k)), [true, false, false, false])
+    assert.equal(carriesBlock(doc, 'file:p1'), false)
+    const now = Date.parse('2026-12-12T15:00:00')
+    assert.deepEqual([attachLine(a, now).mark, attachLine({ ...a, mark: 'pronto' }, now).mark], ['', 'pronto'])
+    assert.notEqual(attachLine(a, now).sig, attachLine({ ...a, mark: 'pronto' }, now).sig)
+  })
+
   test('an item with a block says so in its row, and an event of the attachments asks for a reading', () => {
     const scene = new Scene('um\ndois')
     assert.equal('block' in rowOf(scene.document(), 'p1')!, false)

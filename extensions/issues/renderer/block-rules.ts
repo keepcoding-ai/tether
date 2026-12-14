@@ -2,12 +2,19 @@
 // editor, where the cursor is in the text, what a pasted file becomes, and how an attachment reads in its row. No DOM, no clock.
 import { sizeLabel } from '../../channels/attachments.ts'
 import { contentName, isImageType } from '../../efforts/paste-rules.ts'
-import type { IssueAttachment } from '../schema.ts'
+import { attachmentName } from '../../../app/shared/tether-url.ts'
+import type { IssueAttachment, IssueDocument } from '../schema.ts'
 import { EXTERNAL_HINT, linkGesture, openHint, viewHint, type LinkGestureEvent, type LinkHow } from '../../../app/renderer/link-gesture-rules.ts'
-import { whenText } from './view-rules.ts'
+import { hasBlock, whenText } from './view-rules.ts'
 
 /** The sign on a row that has a block: its words say what the next press does. */
 export function signTitle(open: boolean): string { return open ? 'Recolher o trecho' : 'Abrir o trecho' }
+
+/** Whether what a key names carries a markdown block: an attachment (`file:<name>`) by its entry in the list, else an item by its own flag. */
+export function carriesBlock(doc: IssueDocument, key: string): boolean {
+  const file = attachmentName(key)
+  return file === undefined ? hasBlock(doc, key) : doc.attachments?.find((a) => a.name === file)?.block === true
+}
 
 /** The id the issue's description answers to in the one-editor slot and in the notes of the tab (an item id never has it). */
 export const DESCRIPTION_KEY = '#descricao'
@@ -71,18 +78,19 @@ export function attachSummary(done: number, refused: readonly string[]): string 
   return `${done > 0 ? `${done} anexado${done > 1 ? 's' : ''}. ` : ''}${refused.join(' ')}`
 }
 
-export interface AttachLine { name: string; size: string; who: string; whoId: string; when: string; whenShort: string; sig: string }
+export interface AttachLine { name: string; /** The word or two beside the name; "" when it has none. */ mark: string; size: string; who: string; whoId: string; when: string; whenShort: string; sig: string }
 
 /** The short time of a row: the hour for today, else the day ("ontem", "12 dez"). */
 const shortWhen = (when: string): string => (/^hoje/.test(when) ? when.slice(6) : (when.split(',')[0] ?? when))
 
-/** One attachment as its row reads: name, size, who put it (empty for a file put there by hand), and when. */
+/** One attachment as its row reads: name, its short mark, size, who put it (empty for a file put there by hand), and when. */
 export function attachLine(a: IssueAttachment, now: number): AttachLine {
   const who = a.byName ?? ''
   const whoId = a.by ?? ''
   const size = sizeLabel(a.size)
   const when = whenText(a.at, now)
-  return { name: a.name, size, who, whoId, when, whenShort: shortWhen(when), sig: `${a.name}|${a.size}|${a.at}|${whoId}|${who}|${when}` }
+  const mark = a.mark ?? ''
+  return { name: a.name, mark, size, who, whoId, when, whenShort: shortWhen(when), sig: `${a.name}|${mark}|${a.size}|${a.at}|${whoId}|${who}|${when}` }
 }
 
 /** The head's count: the number alone ("Anexos" is the title). */

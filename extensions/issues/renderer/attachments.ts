@@ -1,5 +1,6 @@
-// The issue's attachments ("Anexos"): the files of its folder, the newest first, one row each (icon by kind, the name, who put it and
-// when; the size is in the name's tip). The name takes the app's link gestures (link-gesture-rules.ts): a click peeks, Ctrl+click opens
+// The issue's attachments ("Anexos"): the files of its folder, the newest first, one row each (icon by kind, the name, its short mark,
+// who put it and when; the size is in the name's tip). An attachment with a markdown block has the items' sign and opens it under its row
+// (blocks.ts); a row with its block open never leaves the list while the file is there: behind "mais N" it stays, and a shut section hides it whole. The name takes the app's link gestures (link-gesture-rules.ts): a click peeks, Ctrl+click opens
 // in a tab, Ctrl+Shift+click views, the middle button opens outside the tether; a file with no preview opens outside at a click. Past
 // six files five show and a "mais N" line holds the rest. The ⋯ takes it out of the issue (the daemon moves it to the hidden folder,
 // nothing is deleted) or opens the folder. Files come in by the `+` (the system's picker), by dropping them on the tab, and by an image pasted
@@ -13,8 +14,10 @@ import { sizeLabel } from '../../channels/attachments.ts'
 import type { IssueAttachment } from '../schema.ts'
 import type { ActMenuRow } from './acts.ts'
 import { attachGesture, attachHead, attachLine, attachMoreText, attachOrder, attachSplit, attachSummary, attachTip, contentName, hasPreview, howFor, splitFiles, type PastedFile } from './block-rules.ts'
+import type { Blocks } from './blocks.ts'
 import type { IssuesClient } from './client.ts'
 import type { ItemStrips } from './item-strip.ts'
+import { inBlocks } from './menu-groups.ts'
 import { SECTION_TITLE } from '../words.ts'
 
 export interface AttachPorts {
@@ -37,6 +40,8 @@ export interface AttachPorts {
   onMenu(item: string, at: { x: number; y: number }): void
   /** The signs at the end of every row: discuss it, copy its link, and what the person pinned. */
   strips: ItemStrips
+  /** The markdown blocks of the tab, the items' own; absent when the app gave no editor. */
+  blocks?: Pick<Blocks, 'decorate' | 'toggle' | 'menuRows' | 'elementOf' | 'editing'>
   /** The line under the header for what was refused. */
   say(text: string | undefined): void
   now(): number
@@ -70,7 +75,7 @@ export class AttachSection {
   private readonly head = make('button', 'is-fh')
   private readonly plus = make('button', 'is-pl')
   private readonly body = make('div', 'is-fbd')
-  private readonly rows = new Map<string, { el: HTMLElement; sig: string }>()
+  private readonly rows = new Map<string, { el: HTMLElement; strip: HTMLElement; sig: string }>()
   private list: readonly IssueAttachment[] = []
   /** "mais N" opened: every row shows. Not kept: a new tab starts short. */
   private all = false
@@ -110,28 +115,32 @@ export class AttachSection {
     if (this.disposed) return
     this.list = attachOrder(list ?? [])
     const shut = this.p.folded()
-    const { shown, hidden } = attachSplit(this.list.length, this.all)
+    const { shown } = attachSplit(this.list.length, this.all)
     const lines = this.list.map((a) => attachLine(a, this.p.now()))
     const marks = this.list.map((a) => (a.byName !== undefined && a.by ? this.p.markKey(a.by, a.byName) : ''))
-    const sig = `${shut}|${this.all}|${shown}|${lines.map((l, i) => `${l.sig}|${marks[i]}`).join('\n')}`
+    const open = this.list.map((a) => this.p.blocks?.elementOf(attachmentItem(a.name)))
+    const sig = `${shut}|${this.all}|${shown}|${lines.map((l, i) => `${l.sig}|${marks[i]}|${this.list[i]!.block === true}|${open[i] !== undefined}`).join('\n')}`
     if (sig === this.drawn) return
     this.drawn = sig
     this.element.hidden = this.list.length === 0
     this.head.setAttribute('aria-expanded', String(!shut))
     this.head.replaceChildren(icon(shut ? 'caret-right' : 'caret-down', 'is-car'), make('h3', 'is-fh-t', SECTION_TITLE.attachments), make('span', 'is-fh-n', attachHead(this.list.length)))
     this.body.hidden = shut
-    if (shut) { this.rows.clear(); this.body.replaceChildren(); return }
     const keep = new Set<string>()
     const nodes: HTMLElement[] = []
-    for (const [i, l] of lines.slice(0, shown).entries()) {
+    for (const [i, l] of lines.entries()) {
+      // A row with its block open stays, whatever is folded: what is being written in it keeps its editor.
+      if (open[i] === undefined && (shut || i >= shown)) continue
       keep.add(l.name)
       let r = this.rows.get(l.name)
       const rsig = `${l.sig}|${marks[i]}`
-      if (!r || r.sig !== rsig) { r = { el: this.row(l, this.list[i]!), sig: rsig }; this.rows.set(l.name, r) }
+      if (!r || r.sig !== rsig) { r = { ...this.row(l, this.list[i]!), sig: rsig }; this.rows.set(l.name, r) }
       nodes.push(r.el)
+      if (open[i]) nodes.push(open[i])
     }
     for (const k of [...this.rows.keys()]) if (!keep.has(k)) this.rows.delete(k)
-    if (hidden > 0 || this.all) {
+    const hidden = this.list.length - keep.size
+    if (!shut && (hidden > 0 || this.all)) {
       const more = make('button', 'is-at-more')
       more.type = 'button'
       more.dataset.files = 'more'
@@ -139,15 +148,39 @@ export class AttachSection {
       more.append(icon(this.all ? 'caret-down' : 'caret-right', 'is-car'), make('span', 'is-at-more-t', attachMoreText(hidden, this.all)))
       nodes.push(more)
     }
-    this.body.replaceChildren(...nodes)
+    this.place(nodes)
+    for (const a of this.list) {
+      const r = this.rows.get(a.name)
+      if (r) this.p.blocks?.decorate({ id: attachmentItem(a.name), element: r.el, actions: r.strip, block: a.block === true, mount: (node) => { r.el.after(node) } })
+    }
+    if (shut) return
     for (const n of [...this.fresh]) {
       const el = this.rows.get(n)?.el
       if (el) { el.scrollIntoView({ block: 'nearest' }); this.fresh.delete(n) }
     }
   }
 
-  /** One row: the icon of its kind, the name (the button of the gestures), who put it and when, and the strip. */
-  private row(l: ReturnType<typeof attachLine>, a: IssueAttachment): HTMLElement {
+  /**
+   * The body holds exactly `nodes`, in order. The block being written (else the first open one) is never moved: a moved editor loses
+   * the focus and the cursor, and a moved reading frame loads again. The rest is put around it, and only what is out of place moves.
+   */
+  private place(nodes: readonly HTMLElement[]): void {
+    const { body } = this
+    const want = new Set<Node>(nodes)
+    for (const n of [...body.childNodes]) if (!want.has(n)) n.remove()
+    if (nodes.length === 0) return
+    const item = this.p.blocks?.editing
+    const writing = item === undefined ? undefined : this.p.blocks?.elementOf(item)
+    const there = (n: HTMLElement): boolean => body.contains(n)
+    let pin = nodes.findIndex((n) => n === writing && there(n))
+    if (pin < 0) pin = nodes.findIndex((n) => n.dataset.block !== undefined && there(n))
+    if (pin < 0) { pin = 0; if (body.childNodes[0] !== nodes[0]) body.insertBefore(nodes[0]!, body.childNodes[0] ?? null) }
+    for (let i = pin - 1; i >= 0; i--) if (nodes[i]!.nextSibling !== nodes[i + 1]) body.insertBefore(nodes[i]!, nodes[i + 1]!)
+    for (let i = pin + 1; i < nodes.length; i++) if (nodes[i - 1]!.nextSibling !== nodes[i]) body.insertBefore(nodes[i]!, nodes[i - 1]!.nextSibling)
+  }
+
+  /** One row: the icon of its kind, the name (the button of the gestures), its short mark, who put it and when, and the strip. */
+  private row(l: ReturnType<typeof attachLine>, a: IssueAttachment): { el: HTMLElement; strip: HTMLElement } {
     const el = make('div', 'is-at')
     el.dataset.name = l.name
     const ico = icon(fileIcon(l.name) as IconName, 'is-at-i')
@@ -162,8 +195,8 @@ export class AttachSection {
     by.append(when)
     const strip = this.p.strips.make(attachmentItem(l.name))
     this.p.strips.tab(strip, 0)
-    el.append(ico, name, by, strip)
-    return el
+    el.append(ico, name, ...(l.mark ? [make('span', 'is-at-m', l.mark)] : []), by, strip)
+    return { el, strip }
   }
 
   /** The folded state changed (the pane keeps it): drawn again. */
@@ -189,6 +222,7 @@ export class AttachSection {
     if (this.p.strips.click(t)) return
     const name = this.nameOf(t)
     if (name === undefined) return
+    if (t.closest('.is-bs')) { this.p.blocks?.toggle(attachmentItem(name)); return }
     if (kind === 'open') this.gesture(e as MouseEvent, name)
   }
 
@@ -213,7 +247,7 @@ export class AttachSection {
     this.p.onMenu(attachmentItem(name), { x: e.clientX, y: e.clientY })
   }
 
-  /** The file's own rows in its menu. */
+  /** The file's own rows in its menu, and those of its block (the items' own). */
   rowsOf(name: string): ActMenuRow[] {
     const mac = this.p.mac
     const way = (id: string, ic: string, label: string, how: LinkHow, hint: string): ActMenuRow => ({ id, icon: ic, label, hint, run: () => { void this.open(name, how) } })
@@ -226,11 +260,12 @@ export class AttachSection {
           way('issues.attach-external', 'arrow-square-out', 'Abrir fora do tether', 'external', EXTERNAL_HINT),
         ]
       : [way('issues.attach-external', 'arrow-square-out', 'Abrir fora do tether', 'external', 'Clique')]
-    return [
+    return inBlocks<ActMenuRow>([
       ...ways,
       { id: 'issues.attach-folder', icon: 'folder-open', label: 'Abrir a pasta', run: () => { void this.folder() } },
       { id: 'issues.attach-out', icon: 'trash', label: 'Tirar da issue', run: () => { void this.out(name) }, danger: true },
-    ]
+      ...(this.p.blocks?.menuRows(attachmentItem(name)) ?? []),
+    ])
   }
 
   /** A link named this file: the section opens, its row comes into view and is flashed. False when the issue has no such file. */

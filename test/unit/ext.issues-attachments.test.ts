@@ -12,7 +12,9 @@ import { openIssuesStore } from '../../extensions/issues/daemon/store.ts'
 import { ISSUE_VERBS } from '../../extensions/issues/daemon/verbs.ts'
 import { IssueError } from '../../extensions/issues/rules.ts'
 import { AttachSection, trackFileDrag, type AttachPorts } from '../../extensions/issues/renderer/attachments.ts'
-import type { IssueAttachment } from '../../extensions/issues/schema.ts'
+import { Blocks, EditorSlot, type EditorOptions } from '../../extensions/issues/renderer/blocks.ts'
+import { MAX_LOOSE, widestBlock } from '../../extensions/issues/renderer/menu-groups.ts'
+import type { IssueAttachment, IssueDocument } from '../../extensions/issues/schema.ts'
 import { FNode } from './issues-pane-rig.ts'
 
 const homes: string[] = []
@@ -129,7 +131,7 @@ describe('the attachments of an issue', () => {
 const NOW = Date.parse('2026-12-14T12:00:00')
 const att = (name: string, day: number, by?: string): IssueAttachment => ({ name, size: 2048, at: `2026-12-${String(day).padStart(2, '0')}T10:00:00`, ...(by ? { by, byName: by } : {}) })
 
-function section(opts: { folded?: boolean; mac?: boolean } = {}) {
+function section(opts: { folded?: boolean; mac?: boolean; blocks?: Blocks } = {}) {
   const opened: { path: string; how: string }[] = []
   const menus: string[] = []
   const said: (string | undefined)[] = []
@@ -140,7 +142,8 @@ function section(opts: { folded?: boolean; mac?: boolean } = {}) {
     pickFile: async () => '/tmp/novo.txt', pathOf: () => '', open: (path, how) => { opened.push({ path, how }) },
     mac: opts.mac ?? false, mark: (id, name) => { const e = new FNode('span'); e.className = 'aid-view'; e.dataset.by = id; e.append(new FNode('span')); e.title = name; return e as never }, markKey: (id) => id,
     openFolder: async () => ({ ok: true }), onMenu: (item) => { menus.push(item) },
-    strips: { make: () => new FNode('div') as never, tab: () => {}, click: () => false } as never,
+    ...(opts.blocks ? { blocks: opts.blocks } : {}),
+    strips: { make: () => document.createElement('span') as never, tab: () => {}, click: () => false } as never,
     say: (t) => { said.push(t) }, now: () => NOW,
     folded: () => state.folded, toggle: () => { state.toggles++; state.folded = !state.folded },
   }
@@ -284,6 +287,185 @@ describe('the attachments section on the tab', () => {
     const t = section()
     for (const r of t.sec.rowsOf('r.md').slice(0, 4)) if (r !== 'sep') { r.run(); await flush() }
     assert.deepEqual(t.opened.map((o) => o.how), ['peek', 'open', 'view', 'external'])
+  })
+})
+
+// ---- the mark and the block of an attachment (the real `Blocks` over the real section; the reader and the editor are fakes) ----
+
+/** What `Blocks` asks of a node and the shared DOM does not have. */
+class BNode extends FNode {
+  moves = 0
+  get parentElement(): FNode | null { return this.parent ?? null }
+  prepend(n: FNode): void { this.insertBefore(n, this.nodes[0] ?? null) }
+  override remove(): void { if (this.parent) this.moves++; super.remove() }
+  override querySelector(s: string): FNode | null { return super.querySelector(s.replace(':scope > ', '')) }
+}
+
+function withBlocks(list: IssueAttachment[], texts: Record<string, string> = {}) {
+  const born = document.createElement
+  document.createElement = ((tag: string) => new BNode(tag)) as never
+  after(() => { document.createElement = born })
+  const root = new BNode('div')
+  const doc = { attachments: list } as unknown as IssueDocument
+  const state = { doc, texts, reads: [] as string[], saves: [] as string[], painted: [] as string[], refuse: false, visible: true }
+  const editors: { text: string; cursor: number; focused: number; live: boolean; options: EditorOptions }[] = []
+  const slot = new EditorSlot()
+  const blocks = new Blocks({
+    issue: 'i1', root: root as never, doc: () => state.doc, slot, say: () => {}, visible: () => state.visible, attachImages: async () => [],
+    client: {
+      block: async (_i, item) => { state.reads.push(item); return state.texts[item] ?? '' },
+      setBlock: async (_i, item, text) => { if (state.refuse) throw new Error('a issue não tem esse anexo'); state.saves.push(`${item}=${text}`); state.texts[item] = text; return { items: [] } as never },
+    },
+    reader: async () => ({ element: new BNode('iframe') as never, set: (t) => { state.painted.push(t) }, dispose: () => {} }),
+    editor: async (_parent, options) => {
+      const e = { text: options.text, cursor: 0, focused: 0, live: true, options }
+      editors.push(e)
+      return { text: () => e.text, cursor: () => e.cursor, insert: () => {}, focus: () => { e.focused++ }, dispose: () => { e.live = false } }
+    },
+  })
+  const t = section({ blocks })
+  root.append(t.el)
+  /** What the pane does when a reading arrives: the blocks first, then the list. */
+  const arrive = (next: IssueAttachment[]): void => { state.doc = { attachments: next } as never; blocks.changed([], state.doc); t.sec.update(next) }
+  arrive(list)
+  const row = (name: string): FNode => t.el.querySelectorAll('.is-at').find((r) => r.dataset.name === name)!
+  const sign = (name: string): FNode | null => row(name).querySelector('.is-bs')
+  const blk = (name: string): BNode | undefined => t.el.querySelectorAll('.is-blk').find((b) => b.dataset.block === `file:${name}`) as BNode | undefined
+  /** The body as names, an open block as "[name]". */
+  const order = (): string[] => t.el.querySelector('.is-fbd')!.children.map((n) => n.dataset.name ?? (n.dataset.block ? `[${n.dataset.block.slice(5)}]` : 'mais'))
+  const write = async (name: string, text: string): Promise<void> => { blocks.write(`file:${name}`); await flush(); await flush(); const e = editors.at(-1)!; e.text = text; e.cursor = text.length }
+  return { ...t, blocks, st: state, editors, arrive, row, sign, blk, order, write, fold: () => { t.el.querySelector('.is-fh')!.fire('click', mouse()); t.sec.refold() }, more: () => { t.el.querySelector('.is-at-more')!.fire('click', mouse()) } }
+}
+const blocked = (a: IssueAttachment, mark?: string): IssueAttachment => ({ ...a, block: true, ...(mark ? { mark } : {}) })
+
+describe('the mark and the block of an attachment on its row', () => {
+  test('the mark comes right after the name, as text and never as HTML; without one there is nothing; a new one is drawn', () => {
+    const t = section()
+    t.sec.update([{ ...att('a.md', 3), mark: 'pronto' }, { ...att('b.md', 2), mark: '<b>x</b>' }, att('c.md', 1)])
+    const row = (n: string): FNode => t.el.querySelectorAll('.is-at').find((r) => r.dataset.name === n)!
+    assert.deepEqual(row('a.md').children.slice(1, 3).map((c) => c.className), ['is-at-n', 'is-at-m'])
+    assert.equal(row('a.md').querySelector('.is-at-m')!.textContent, 'pronto')
+    assert.equal(row('b.md').querySelector('.is-at-m')!.textContent, '<b>x</b>')
+    assert.equal(row('b.md').querySelector('.is-at-m')!.children.length, 0)
+    assert.equal(row('c.md').querySelectorAll('.is-at-m').length, 0)
+    t.sec.update([att('a.md', 3), { ...att('c.md', 1), mark: 'novo' }])
+    assert.equal(row('a.md').querySelectorAll('.is-at-m').length, 0)
+    assert.equal(row('c.md').querySelector('.is-at-m')!.textContent, 'novo')
+  })
+
+  test('the sign is there only with a block; it opens the text under the row and closes it', async () => {
+    const t = withBlocks([blocked(att('a.md', 3)), att('b.md', 2)], { 'file:a.md': 'corpo' })
+    assert.equal(t.sign('b.md') === null, true)
+    assert.equal(t.sign('a.md')!.title, 'Abrir o trecho')
+    t.sign('a.md')!.fire('click', mouse()); await flush()
+    assert.deepEqual(t.order(), ['a.md', '[a.md]', 'b.md'])
+    assert.deepEqual([t.sign('a.md')!.title, t.sign('a.md')!.getAttribute('aria-expanded')], ['Recolher o trecho', 'true'])
+    assert.deepEqual([t.st.reads, t.st.painted], [['file:a.md'], ['corpo']])
+    assert.equal(t.opened.length, 0, 'the sign is not a click on the name')
+    t.sign('a.md')!.fire('click', mouse()); await flush()
+    assert.deepEqual(t.order(), ['a.md', 'b.md'])
+    t.arrive([att('a.md', 3), att('b.md', 2)])
+    assert.equal(t.sign('a.md') === null, true, 'the block was taken out: so is the sign')
+  })
+
+  test('the menu has the rows of the block that an item has, in a block of their own; a first text is written and saved by the key of the file', async () => {
+    const t = withBlocks([att('a.md', 3)])
+    const labels = (): string[] => t.sec.rowsOf('a.md').map((r) => (r === 'sep' ? '|' : r.label))
+    assert.deepEqual(labels().slice(-3), ['Tirar da issue', '|', 'Escrever um trecho'])
+    assert.ok(widestBlock(t.sec.rowsOf('a.md')) <= MAX_LOOSE)
+    await t.write('a.md', 'novo')
+    assert.equal(t.blocks.editing, 'file:a.md')
+    t.editors[0]!.options.onBlur(); await flush()
+    assert.deepEqual(t.st.saves, ['file:a.md=novo'])
+    t.arrive([blocked(att('a.md', 3))])
+    assert.equal(t.row('a.md').querySelectorAll('.is-bs').length, 1)
+    assert.deepEqual(labels().slice(-3), ['|', 'Recolher o trecho', 'Editar o trecho'])
+    await t.blocks.close('file:a.md')
+    assert.deepEqual(labels().slice(-2), ['Abrir o trecho', 'Editar o trecho'])
+  })
+
+  test('the list redraws around a block being written: another file, a new mark, hour and author, a new order; the block never moves', async () => {
+    const t = withBlocks([blocked(att('a.md', 5)), blocked(att('b.md', 4)), att('c.md', 3)], { 'file:a.md': 'A', 'file:b.md': 'B' })
+    t.blocks.show('file:a.md'); await flush()
+    await t.write('b.md', 'B, pela metade')
+    const el = t.blk('b.md')!
+    const moves = el.moves
+    t.arrive([att('novo.md', 9), blocked(att('a.md', 5)), blocked(att('b.md', 4), 'pronto'), att('c.md', 3)])
+    assert.deepEqual(t.order(), ['novo.md', 'a.md', '[a.md]', 'b.md', '[b.md]', 'c.md'])
+    assert.equal(t.row('b.md').querySelector('.is-at-m')!.textContent, 'pronto')
+    t.arrive([blocked(att('b.md', 11, 'ana'), 'pronto'), att('novo.md', 9), att('c.md', 8), blocked(att('a.md', 5))])
+    assert.deepEqual(t.order(), ['b.md', '[b.md]', 'novo.md', 'c.md', 'a.md', '[a.md]'])
+    t.arrive([att('c.md', 12), blocked(att('a.md', 11)), blocked(att('b.md', 10))])
+    assert.deepEqual(t.order(), ['c.md', 'a.md', '[a.md]', 'b.md', '[b.md]'])
+    assert.equal(t.blk('b.md') === el && el.moves === moves, true, 'the same element, never taken out of the page')
+    assert.equal(t.row('b.md').querySelectorAll('.is-bs').length, 1)
+    assert.deepEqual([t.editors.length, t.editors[0]!.live, t.editors[0]!.text, t.editors[0]!.cursor, t.editors[0]!.focused], [1, true, 'B, pela metade', 14, 1])
+  })
+
+  test('folding the section, "mais N" and "Só os mais recentes" keep the row whose block is open, with what is being written', async () => {
+    const t = withBlocks(many(9).map((a) => (a.name === 'f1.md' ? blocked(a) : a)), { 'file:f1.md': 'um' })
+    t.more()
+    await t.write('f1.md', 'um, pela metade')
+    const el = t.blk('f1.md')!
+    const moves = el.moves
+    t.more()
+    assert.deepEqual(t.order(), ['f9.md', 'f8.md', 'f7.md', 'f6.md', 'f5.md', 'f1.md', '[f1.md]', 'mais'])
+    assert.equal(t.el.querySelector('.is-at-more')!.textContent, 'mais 3')
+    t.fold()
+    assert.equal(t.el.querySelector('.is-fbd')!.hidden, true)
+    assert.deepEqual(t.order(), ['f1.md', '[f1.md]'])
+    t.fold()
+    assert.equal(t.el.querySelector('.is-fbd')!.hidden, false)
+    assert.deepEqual(t.order(), ['f9.md', 'f8.md', 'f7.md', 'f6.md', 'f5.md', 'f1.md', '[f1.md]', 'mais'])
+    assert.deepEqual([el.moves === moves, t.editors.length, t.editors[0]!.live, t.editors[0]!.text], [true, 1, true, 'um, pela metade'])
+    await t.blocks.close('file:f1.md')
+    assert.deepEqual(t.st.saves, ['file:f1.md=um, pela metade'])
+  })
+
+  test('the file is taken out: a block in reading closes; one being written keeps its text, as an item removed does', async () => {
+    const t = withBlocks([blocked(att('a.md', 3)), blocked(att('b.md', 2))], { 'file:a.md': 'A', 'file:b.md': 'B' })
+    t.blocks.show('file:a.md'); await flush()
+    await t.write('b.md', 'B, pela metade')
+    t.st.refuse = true
+    t.arrive([])
+    assert.deepEqual(t.order(), [])
+    assert.deepEqual(t.blocks.open, ['file:b.md'])
+    await t.blocks.settle()
+    assert.deepEqual([t.editors[0]!.live, t.editors[0]!.text], [true, 'B, pela metade'], 'what could not be saved is not thrown away')
+  })
+
+  test('someone else writes the block: in reading it is read again, painted only when it differs; in writing it is left alone; out of sight it waits', async () => {
+    const list = (): IssueAttachment[] => [blocked(att('a.md', 3))]
+    const t = withBlocks(list(), { 'file:a.md': 'um' })
+    t.blocks.show('file:a.md'); await flush()
+    t.arrive(list()); await flush()
+    assert.deepEqual([t.st.reads.length, t.st.painted], [2, ['um']], 'the same text is not painted again')
+    t.st.texts['file:a.md'] = 'dois'
+    t.arrive(list()); await flush()
+    assert.deepEqual(t.st.painted, ['um', 'dois'])
+    t.blocks.changed(['p1'], t.st.doc); await flush()
+    assert.equal(t.st.reads.length, 3, 'a change with the same list of files asks for nothing')
+    t.st.visible = false
+    t.st.texts['file:a.md'] = 'três'
+    t.arrive(list()); await flush()
+    assert.equal(t.st.reads.length, 3)
+    t.st.visible = true
+    t.blocks.setVisible(true); await flush()
+    assert.equal(t.st.painted.at(-1), 'três')
+    await t.write('a.md', 'três, meu')
+    t.st.texts['file:a.md'] = 'de outro'
+    t.arrive(list()); await flush()
+    assert.deepEqual([t.st.reads.length, t.editors[0]!.text], [4, 'três, meu'])
+  })
+
+  test('a name with quotes, brackets, a backslash or an accent opens its own row and no other', async () => {
+    const names = ['a"] .x[b="é.md', 'a\\b.md', "ç'].md", 'a.md']
+    const t = withBlocks(names.map((n, i) => blocked(att(n, 9 - i))), Object.fromEntries(names.map((n) => [`file:${n}`, n])))
+    for (const n of names) { t.sign(n)!.fire('click', mouse()); await flush() }
+    assert.deepEqual(t.order(), names.flatMap((n) => [n, `[${n}]`]))
+    assert.deepEqual(t.st.painted, names)
+    await t.blocks.close(`file:${names[0]}`)
+    assert.deepEqual(names.map((n) => t.sign(n)!.getAttribute('aria-expanded')), ['false', 'true', 'true', 'true'])
   })
 })
 

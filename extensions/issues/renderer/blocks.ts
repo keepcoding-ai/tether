@@ -11,12 +11,12 @@
 import type { IssueDocument } from '../schema.ts'
 import type { ActResult } from './client.ts'
 import type { ActMenuRow } from './acts.ts'
-import { attachLink, DESCRIPTION_KEY, editorKey, handover, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS, type PastedFile } from './block-rules.ts'
+import { attachLink, carriesBlock, DESCRIPTION_KEY, editorKey, handover, insertionOf, offsetOf, signTitle, splitFiles, TYPING_MS, type PastedFile } from './block-rules.ts'
 import type { MarkdownReader } from './issue-pane.ts'
 import type { PlanRowHook } from './plan-view.ts'
-import { hasBlock } from './view-rules.ts'
 import { isTopicId } from '../rules.ts'
 import { icon } from '../../../app/renderer/icons.ts'
+import { attachmentName } from '../../../app/shared/tether-url.ts'
 
 /** The editor of the app's markdown (app/renderer/md-editor), as the blocks need it. */
 export interface LiveEditor {
@@ -218,12 +218,16 @@ export class Blocks {
   private readonly p: BlocksPorts
   private readonly entries = new Map<string, Entry>()
   private disposed = false
+  /** The attachments as the last change had them: every reading of the issue brings a new list (see `changed`). */
+  private files: IssueDocument['attachments']
 
   constructor(p: BlocksPorts) { this.p = p }
 
   /** The ids with a block open (reading or writing), for the tests. */
   get open(): string[] { return [...this.entries.keys()] }
   get editing(): string | undefined { for (const [id, e] of this.entries) if (e.edit && !e.edit.done) return id; return undefined }
+  /** The element of an open block: the attachments' list keeps it in place while it redraws the rows around it. */
+  elementOf(id: string): HTMLElement | undefined { return this.entries.get(id)?.el }
   get frames(): number { let n = 0; for (const e of this.entries.values()) if (e.reader) n++; return n }
 
   // ---- the rows ----------------------------------------------------------------------------
@@ -259,14 +263,17 @@ export class Blocks {
   }
 
   private rowOf(id: string): HTMLElement | undefined {
+    // A file's name comes from outside (quotes, brackets, backslashes): it is compared, never put in a selector.
+    const file = attachmentName(id)
+    if (file !== undefined) return [...this.p.root.querySelectorAll<HTMLElement>('.is-at')].find((r) => r.dataset.name === file)
     return this.p.root.querySelector<HTMLElement>(`[data-id="${id}"], [data-key="${id}"]`) ?? undefined
   }
 
-  /** Puts the block under its row: after the strip of a milestone's card, inside any other row. */
+  /** Puts the block under its row: after the strip of a milestone's card and after an attachment's row, inside any other row. */
   private mount(id: string, el: HTMLElement): boolean {
     const row = this.rowOf(id)
     if (!row) return false
-    if (row.parentElement?.classList.contains('pa-m')) row.after(el)
+    if (attachmentName(id) !== undefined || row.parentElement?.classList.contains('pa-m')) row.after(el)
     else row.append(el)
     return true
   }
@@ -289,7 +296,7 @@ export class Blocks {
     const had = this.entries.get(id)
     if (had) return had
     const doc = this.p.doc()
-    const withBlock = doc !== undefined && hasBlock(doc, id)
+    const withBlock = doc !== undefined && carriesBlock(doc, id)
     const e = this.make(id, withBlock)
     if (!this.mount(id, e.el)) return undefined
     this.entries.set(id, e)
@@ -308,7 +315,7 @@ export class Blocks {
     const doc = this.p.doc()
     // A topic is a line of the description: it has no block of its own.
     if (!doc || isTopicId(id)) return []
-    if (!hasBlock(doc, id)) return [{ id: 'issues.block-write', icon: 'text-align-left', label: 'Escrever um trecho', run: () => { this.write(id) } }]
+    if (!carriesBlock(doc, id)) return [{ id: 'issues.block-write', icon: 'text-align-left', label: 'Escrever um trecho', run: () => { this.write(id) } }]
     const open = this.entries.has(id)
     return [
       { id: 'issues.block-toggle', icon: 'text-align-left', label: signTitle(open), run: () => { this.toggle(id) } },
@@ -319,7 +326,11 @@ export class Blocks {
   async close(id: string): Promise<void> {
     const e = this.entries.get(id)
     if (!e) return
-    if (e.edit && !e.edit.done) { await e.edit.finish(); if (!e.edit.done) return }
+    if (writing(e)) {
+      await e.edit!.finish()
+      // Not saved: it stays open with the text. Ended empty: its own end has closed it already.
+      if (writing(e) || this.entries.get(id) !== e) return
+    }
     this.entries.delete(id)
     e.run++
     e.reader?.dispose()
@@ -350,10 +361,11 @@ export class Blocks {
     e.note.textContent = text ?? ''
   }
 
-  /** Reads the text and gives it to the reader. Only for a block that is open. */
+  /** Reads the text and gives it to the reader. Only for a block that is open. An attachment's already on show is read in silence: it may well be the same (see `changed`). */
   private async load(e: Entry): Promise<void> {
     const run = ++e.run
-    this.say(e, 'Lendo o trecho…')
+    const again = attachmentName(e.id) !== undefined && e.reader !== undefined
+    if (!again) this.say(e, 'Lendo o trecho…')
     let text: string
     try {
       text = await this.p.client.block(this.p.issue, e.id)
@@ -363,8 +375,10 @@ export class Blocks {
       return
     }
     if (this.gone(e, run)) return
+    const same = again && text === e.text
     e.text = text
     this.say(e, undefined)
+    if (same) return
     await this.paint(e, run)
   }
 
@@ -423,17 +437,24 @@ export class Blocks {
 
   // ---- what happens to the tab -------------------------------------------------------------
 
-  /** The items an event changed: an open block whose item has no block anymore (or is gone) closes; one the agent wrote is read again. */
+  /**
+   * The items an event changed: an open block whose item has no block anymore (or is gone) closes; one the agent wrote is read again.
+   * An attachment has no `updated` and no event names it: what says it may have changed is a new `attachments` list (one per reading of
+   * the issue), and then the open ones are read again, in silence, and painted only when the text differs.
+   */
   changed(ids: readonly string[], doc: IssueDocument): void {
+    const listed = doc.attachments !== this.files
+    this.files = doc.attachments
     if (this.entries.size === 0) return
-    for (const id of ids) {
+    const files = listed ? this.open.filter((id) => attachmentName(id) !== undefined) : []
+    for (const id of [...ids, ...files]) {
       const e = this.entries.get(id)
       if (!e) continue
-      if (!hasBlock(doc, id) && e.text !== '' && !(e.edit && !e.edit.done)) { void this.close(id); continue }
+      if (!carriesBlock(doc, id) && e.text !== '' && !(e.edit && !e.edit.done)) { void this.close(id); continue }
       const updated = itemUpdated(doc, id)
       if (updated !== undefined && updated === e.mine) continue
       if (e.edit && !e.edit.done) continue
-      if (!hasBlock(doc, id)) continue
+      if (!carriesBlock(doc, id)) continue
       if (this.p.visible()) e.loading = this.load(e)
       else e.stale = true
     }
@@ -463,7 +484,11 @@ export class Blocks {
   }
 }
 
+/** Something is being written in the block. (The end of the writing takes `edit` away.) */
+const writing = (e: Entry): boolean => e.edit !== undefined && !e.edit.done
+
 function itemUpdated(doc: IssueDocument, id: string): string | undefined {
+  if (attachmentName(id) !== undefined) return undefined
   const list = (id.startsWith('dev') ? doc.dev ?? [] : id[0] === 'r' ? doc.workflow ?? [] : id[0] === 'q' ? doc.questions : id[0] === 'p' ? doc.plan : id[0] === 'y' ? doc.yours : doc.deliverables) as { id: string; updated: string }[]
   return list.find((x) => x.id === id)?.updated
 }
