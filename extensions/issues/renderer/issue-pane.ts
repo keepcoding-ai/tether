@@ -60,6 +60,8 @@ export interface IssueHost {
    * It comes forward with the quote in its box. Undefined: there is none.
    */
   channelInSight?(channel: string, quote: OutsideQuote, from: string): boolean | undefined
+  /** Opens the channel's panel at the right of the pane `from` (which stays in sight); when the channel already has its panel, goes to it. */
+  openChannelBeside?(channel: string, from: string): void
   /** The header's ⋯: the app's action bar (its "more" button is the base's), whose menu is the issue's own acts. */
   bar(o: { label: string; entries(): ActMenuRow[]; tabRows?(): readonly ContextMenuEntry[]; /** Pins that stand elsewhere in the header, by id (ActionBarOptions.homes). */ homes?: Readonly<Record<string, HTMLElement>>; /** The rows a pinned submenu opens, read at the press (ActionBarOptions.groupRows). */ groupRows?(id: string): readonly ActMenuEntry[] | undefined; openMenu(x: number, y: number, opener: HTMLElement, rows?: readonly ActMenuEntry[]): void }): IssueBar
   /** The tab menu of the issue's guide (`ui.panes.tabMenuEntries`): the header's bar and its ⋯ list it after the issue's acts. */
@@ -350,6 +352,11 @@ export class IssuePane {
       showAgent: (id) => { this.host.showAgent?.(id) },
       copyLink: (item) => { this.host.copyLink(this.issueId, item); if (item === undefined) this.markCopied() },
       goChannel: () => (this.flipRoom && this.view !== 'channel' ? () => { this.flipTo('channel') } : undefined),
+      besideChannel: () => {
+        const room = this.flipRoom, from = this.api?.id
+        const open = this.host.openChannelBeside
+        return room && from && open && this.view !== 'channel' ? () => { open.call(this.host, room.id, from) } : undefined
+      },
       say: (text) => { this.host.say(text) },
       visible: () => this.visible,
       focusPane: () => { this.element.focus({ preventScroll: true }) },

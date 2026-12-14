@@ -186,6 +186,7 @@ describe('the header in the tab', () => {
     one(r.el, '[data-pv-sec]').fire('click')
     assert.equal(plan().attrs.get('aria-expanded'), 'true')
     one(r.el, '[data-pv-menu]').fire('click')
+    await tick(); await tick()
     assert.deepEqual(r.menuIds(), ['issues.channel-create', '-', 'issues.channel-tie:c_1'], 'the closed channel is not offered')
     r.menuRow('issues.channel-tie:c_1').run()
     await tick()

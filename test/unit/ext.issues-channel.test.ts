@@ -365,7 +365,7 @@ describe('the issue tab and its channel', () => {
   test('with no channel, Discutir asks where to talk: to create one, then the open channels with how many issues each has', async () => {
     const r = await setupActs(new Scene('a'))
     r.chan.list.push({ id: 'c_3', name: 'vazio' })
-    r.daemon.handler = (name) => (name === 'list' ? { issues: [{ channel: 'c_1' }, { channel: 'c_1' }, {}], total: 3 } : { acted: true })
+    r.daemon.handler = (name, args) => (name === 'list' ? { issues: [], total: args.channel === 'c_1' ? 2 : 0 } : { acted: true })
     await r.pane.discuss()
     assert.deepEqual(r.menus.at(-1)!.rows[0], { heading: 'Esta issue ainda não tem canal. Onde vocês conversam?' })
     assert.deepEqual(r.menuIds(), ['issues.talk-create', '-', 'issues.talk-in:c_1', 'issues.talk-in:c_3'], 'a closed channel is not offered')

@@ -36,7 +36,7 @@ import { PlanAccordion } from './renderer/plan-view.ts'
 import { IssueSeals } from './renderer/seal.ts'
 import { issueTab, TabWatch } from './renderer/tabs.ts'
 import { issueUrl, workflowUrl } from './rules.ts'
-import { channelPaneId } from '../channels/manifest.ts'
+import { CHANNEL_COMPONENT, CHANNEL_TAB, channelPaneId } from '../channels/manifest.ts'
 import { channelEmbeds } from '../channels/renderer/embed.ts'
 import { discussIn, issueQuote } from './renderer/channel-rules.ts'
 import { ChannelDirectory } from './renderer/channel-directory.ts'
@@ -205,6 +205,13 @@ export function activate(ui: TetherUi): Disposable[] {
       if (inSight(channelPaneId(channel))) return channelEmbeds.openWithQuote(channel, quote)
       for (const [id, pane] of live) if (id !== from && pane.shows(channel) && inSight(id)) { ui.panes.reveal(id); pane.quoteHere(quote); return true }
       return undefined
+    },
+    openChannelBeside: (channel, from) => {
+      const id = channelPaneId(channel)
+      if (ui.panes.find(id)) { ui.panes.reveal(id); return }
+      const room = channelEmbeds.list().find((c) => c.id === channel)
+      if (!room || room.closed || !ui.panes.find(from)) return
+      ui.panes.open({ id, component: CHANNEL_COMPONENT, tabComponent: CHANNEL_TAB, title: `#${room.name}`, params: { channelId: channel } }, { target: { level: 'pane', placement: 'right' }, reference: from })
     },
     bar: (o) => createActionBar({
       entries: o.entries, ...(o.tabRows ? { tabRows: o.tabRows } : {}), ...(o.homes ? { homes: o.homes } : {}), ...(o.groupRows ? { groupRows: (id: string) => o.groupRows!(id) as ContextMenuRow[] | undefined } : {}), label: o.label, surface: { id: ISSUE_MENU.menu, label: ISSUE_MENU.label }, moreLabel: 'Mais ações da issue',

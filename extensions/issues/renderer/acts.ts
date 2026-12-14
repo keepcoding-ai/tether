@@ -98,6 +98,8 @@ export interface ActsHost {
   pickAttachment?(): void
   /** The issue's channel comes into view (the flip, when it is offered); undefined: there is no way to it now. */
   goChannel?(): (() => void) | undefined
+  /** The issue's channel opens in a panel at the right of this tab, which stays in sight; undefined: this place has no way to do it (or the channel is not open). */
+  besideChannel?(): (() => void) | undefined
   /** The issue's menu rows for the workflow (write, apply a shared one); absent: the tab has none. */
   workflowRows?(): ActMenuRow[]
   /** Opens the writing of the vision at one of its topics; absent: the tab has none. */
@@ -145,6 +147,8 @@ interface Own { box?: HTMLInputElement; links: HTMLButtonElement[]; linksSig: st
 
 /** The most open channels a menu lists itself (the one of an issue with no channel, and "Discutir com quem?"). */
 const CHANNELS_IN_MENU = 12
+/** The most a menu waits for the issue counts of its channels; what did not come by then is drawn without its word. */
+const COUNTS_WAIT_MS = 200
 
 /** A submenu of the issue's menu: its rows under one line (none: nothing; one: that row in the line, a submenu of one is a detour). */
 function submenu(id: string, iconName: string, label: string, children: readonly ActMenuRow[]): ActMenuRow[] {
@@ -994,17 +998,57 @@ export class Acts implements RowActs {
     if (!doc) return
     if (doc.summary.channel !== undefined) {
       const go = this.host.goChannel?.()
-      this.host.menu(x, y, [...(go ? [{ id: 'issues.channel-go', icon: 'arrow-square-out', label: 'Ir para o canal', hint: 'Clique', run: go }, 'sep' as const] : []), ...this.channelRows(true)])
+      const beside = this.host.besideChannel?.()
+      this.host.menu(x, y, [
+        ...(go ? [{ id: 'issues.channel-go', icon: 'arrow-square-out', label: 'Ir para o canal', hint: 'Clique', run: go }] : []),
+        ...(beside ? [{ id: 'issues.channel-beside', icon: 'chats-circle', label: 'Abrir ao lado', run: beside }] : []),
+        ...(go || beside ? ['sep' as const] : []),
+        ...this.channelRows(true),
+      ])
       return
     }
+    void this.channelPicks(x, y)
+  }
+
+  /** The menu of an issue with no channel: the open channels with how many issues each has, read once as the menu opens. */
+  private async channelPicks(x: number, y: number): Promise<void> {
+    const shown = this.host.channels.list().filter((c) => !c.closed).slice(0, CHANNELS_IN_MENU)
+    const words = await this.channelWords(shown)
+    // The issue went away (or got a channel) while the counts were awaited: nothing opens, or the tied menu does.
+    if (this.disposed || !this.host.doc()) return
+    if (this.host.doc()!.summary.channel !== undefined) { this.channelMenu(x, y); return }
     const busy = this.running('channel')
     const open = this.host.channels.list().filter((c) => !c.closed)
     const [link, create] = this.channelRows(false)
     this.host.menu(x, y, [
       create!, ...(open.length > 0 ? ['sep' as const] : []),
-      ...open.slice(0, CHANNELS_IN_MENU).map((c): ActMenuRow => ({ id: `issues.channel-tie:${c.id}`, icon: 'chats-circle', label: `#${c.name}`, run: () => { void this.tieChannel(c.id) }, disabled: busy })),
+      ...open.slice(0, CHANNELS_IN_MENU).map((c): ActMenuRow => {
+        const hint = words.get(c.id)
+        return { id: `issues.channel-tie:${c.id}`, icon: 'chats-circle', label: `#${c.name}`, ...(hint ? { hint } : {}), run: () => { void this.tieChannel(c.id) }, disabled: busy }
+      }),
       ...(open.length > CHANNELS_IN_MENU ? ['sep' as const, link!] : []),
     ])
+  }
+
+  /**
+   * "1 issue", "3 issues" or "sem issue" for each channel: one request per channel (`total` of a page of one), all at once, and the
+   * menu waits for them no longer than COUNTS_WAIT_MS. A request that failed or came late leaves its channel out. Nothing is kept: the
+   * answers are not read into the client and a late one writes into a map nobody holds.
+   */
+  private async channelWords(channels: readonly ChannelInfo[]): Promise<Map<string, string>> {
+    const got = new Map<string, string>()
+    if (channels.length === 0) return got
+    const asks = channels.map(async (c) => {
+      try {
+        const page = await this.host.client.list({ channel: c.id, limit: 1 }, { keep: false })
+        if (typeof page.total === 'number') got.set(c.id, page.total === 0 ? 'sem issue' : plural(page.total, 'issue', 'issues'))
+      } catch { /* the row is drawn without its word */ }
+    })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([Promise.all(asks), new Promise<void>((done) => { timer = setTimeout(done, COUNTS_WAIT_MS) })])
+    clearTimeout(timer)
+    // A copy: what arrives after the wait goes to `got`, which nobody reads any more.
+    return new Map(got)
   }
 
   /** Ties the issue to the channel; answers it once the daemon took it. */
@@ -1185,13 +1229,9 @@ export class Acts implements RowActs {
   private async whereToTalk(item: string | undefined, ask?: TalkDraft): Promise<void> {
     const at = ask?.at ?? this.host.talkAnchor?.(item)
     const box = at?.getBoundingClientRect()
-    // The counts come from the daemon's memory; without them the rows are only the names.
-    const issues = await this.host.client.list({ limit: 200 }).then((p) => (p.next === undefined ? p.issues : undefined), () => undefined)
-    if (this.disposed) return
-    if (this.host.doc()?.summary.channel !== undefined) { await this.discuss(item, ask); return }
-    const count = new Map<string, number>()
-    for (const s of issues ?? []) if (s.channel !== undefined) count.set(s.channel, (count.get(s.channel) ?? 0) + 1)
-    const word = (id: string): string | undefined => { if (!issues) return undefined; const n = count.get(id) ?? 0; return n === 0 ? 'sem issue' : plural(n, 'issue', 'issues') }
+    const words = await this.channelWords(this.host.channels.list().filter((c) => !c.closed).slice(0, CHANNELS_IN_MENU))
+    if (this.disposed || !this.host.doc()) return
+    if (this.host.doc()!.summary.channel !== undefined) { await this.discuss(item, ask); return }
     const open = this.host.channels.list().filter((c) => !c.closed)
     const busy = this.running('channel')
     this.host.menu(box?.left ?? 0, (box?.bottom ?? 0) + 4, [
@@ -1199,7 +1239,7 @@ export class Acts implements RowActs {
       { id: 'issues.talk-create', icon: 'plus', label: 'Criar um canal', run: () => { void this.goOn(item, () => this.createChannel(), ask) }, disabled: busy },
       ...(open.length > 0 ? ['sep' as const] : []),
       ...open.slice(0, CHANNELS_IN_MENU).map((c): ActMenuRow => {
-        const hint = word(c.id)
+        const hint = words.get(c.id)
         return { id: `issues.talk-in:${c.id}`, icon: 'chats-circle', label: `#${c.name}`, ...(hint ? { hint } : {}), dynamic: true, disabled: busy, run: () => { void this.goOn(item, () => this.tieChannel(c.id), ask) } }
       }),
       ...(open.length > CHANNELS_IN_MENU ? ['sep' as const, { id: 'issues.talk-more', icon: 'magnifying-glass', label: 'Procurar um canal…', dynamic: true, disabled: busy, run: () => { void this.goOn(item, () => this.linkChannel(), ask) } }] : []),
