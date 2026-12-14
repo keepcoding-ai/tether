@@ -120,6 +120,13 @@ export interface PaneTypeContribution {
   /** How its panes reach the remote app (RemoteUse). Required: a new type answers before it compiles. */
   remote: RemoteUse
   /**
+   * The name of this type in the remote app's list of items or chats, in the plural as the person reads it ('Issues',
+   * 'Notas'). Required when `remote` is 'item' or 'chat' (arch.remote-use); the tab's own title names one pane, this the kind.
+   */
+  remoteTitle?: string
+  /** Its icon in the remote app: a Phosphor name in kebab-case (/^[a-z0-9][a-z0-9-]{0,63}$/). Required with `remoteTitle`. */
+  remoteIcon?: string
+  /**
    * The file a pane of this type shows, read off its saved params: the app tells tetherd in the desk map (DeskMapPane `file`),
    * where it stays. Absent: the type shows no file.
    */

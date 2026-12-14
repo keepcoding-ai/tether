@@ -9,7 +9,9 @@ export interface RemoteCatalogEntry {
   kind: 'paneType' | 'feature'
   id: string
   use: RemoteUse
+  /** The name the remote app shows: a feature's `title`, a pane type's `remoteTitle` (always set for 'item' and 'chat'). */
   title?: string
+  /** A Phosphor icon name: a feature's `icon`, a pane type's `remoteIcon`. */
   icon?: string
 }
 
@@ -21,7 +23,12 @@ const byKey = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 export function remoteCatalog(manifests: readonly ExtensionManifest[]): RemoteCatalogEntry[] {
   const out: RemoteCatalogEntry[] = []
   for (const m of manifests) {
-    for (const t of m.contributes?.paneTypes ?? []) out.push({ extension: m.id, kind: 'paneType', id: t.id, use: t.remote })
+    for (const t of m.contributes?.paneTypes ?? []) {
+      out.push({
+        extension: m.id, kind: 'paneType', id: t.id, use: t.remote,
+        ...(t.remoteTitle ? { title: t.remoteTitle } : {}), ...(t.remoteIcon ? { icon: t.remoteIcon } : {}),
+      })
+    }
     for (const f of m.contributes?.remote ?? []) {
       out.push({ extension: m.id, kind: 'feature', id: f.id, use: f.use, title: f.title, ...(f.icon ? { icon: f.icon } : {}) })
     }

@@ -36,3 +36,20 @@ test("the real catalog: engines are 'direct', rooms 'chat'", () => {
   assert.equal(use('note', 'note'), 'item')
   assert.equal(use('browser', 'web'), 'pc-only')
 })
+
+test('a pane type that reaches the remote app carries its remote title and icon into the catalog', () => {
+  const fake: ExtensionManifest = {
+    id: 'fake', version: '1.0.0', displayName: 'Fake', hosts: ['renderer'],
+    contributes: { paneTypes: [{ ...pane('thing', 'item'), remoteTitle: 'Coisas', remoteIcon: 'cube' }] },
+  }
+  assert.deepEqual(remoteCatalog([fake]), [{ extension: 'fake', kind: 'paneType', id: 'thing', use: 'item', title: 'Coisas', icon: 'cube' }])
+})
+
+test("the real catalog: every 'item' and 'chat' pane type has a title and an icon", () => {
+  const all = remoteCatalog(manifests).filter(e => e.kind === 'paneType' && (e.use === 'item' || e.use === 'chat'))
+  assert.ok(all.length > 0)
+  for (const e of all) assert.ok(e.title && e.icon, `${e.extension}/${e.id} sem título ou ícone`)
+  const of = (extension: string, id: string) => all.find(e => e.extension === extension && e.id === id)
+  assert.deepEqual([of('issues', 'issues-issue')?.title, of('issues', 'issues-issue')?.icon], ['Issues', 'clipboard-text'])
+  assert.deepEqual([of('efforts', 'efforts-workbench')?.title, of('channels', 'channel')?.use], ['Painel de frentes', 'chat'])
+})
