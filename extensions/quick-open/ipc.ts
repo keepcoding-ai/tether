@@ -10,11 +10,16 @@ export interface QuickOpenChannels {
      * opened ones (`recent`, absolute paths, newest first) on top. `projects` are the known projects, where a pasted path is also looked for. Null when a newer search replaced this one before it ran.
      */
     search: (paneCwd: string | undefined, query: string, recent: string[], projects: ProjectRef[]) => QuickOpenResult | null
+    /**
+     * The files of the other projects ranked together, each with its `project` (the folder is relative to it); nothing
+     * of the pane's own root. `pending` while a project is still being read: ask again. Null when a newer call replaced it.
+     */
+    searchOthers: (paneCwd: string | undefined, query: string, projects: ProjectRef[]) => QuickOpenResult | null
   }
   send: {
-    /** The box opened: a new search session, main lists the root now. */
-    refresh: (paneCwd: string | undefined) => void
-    /** The box closed: main drops the session's list and cache. */
+    /** The box opened: a new search session, main lists the root now and, in the background, the other `projects` whose lists are old. */
+    refresh: (paneCwd: string | undefined, projects?: ProjectRef[]) => void
+    /** The box closed: main drops the session's list and cache; the other projects' lists stay a while. */
     end: () => void
   }
 }

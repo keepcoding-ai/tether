@@ -21,7 +21,8 @@ export function activate(main: TetherMain): IDisposable[] {
   const service = new QuickOpenService(join(main.dist, 'file-index-worker.cjs'), join(main.dist, '..', '..'))
   return [
     ipc.handle('search', (paneCwd, query, recent, projects) => service.search(paneCwd, typeof query === 'string' ? query : '', strings(recent), projectRefs(projects))),
-    ipc.on('refresh', paneCwd => service.refresh(paneCwd)),
+    ipc.handle('searchOthers', (paneCwd, query, projects) => service.searchOthers(paneCwd, typeof query === 'string' ? query : '', projectRefs(projects))),
+    ipc.on('refresh', (paneCwd, projects) => service.refresh(paneCwd, projectRefs(projects))),
     ipc.on('end', () => service.end()),
     { dispose: () => service.dispose() },
   ]

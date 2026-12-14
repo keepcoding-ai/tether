@@ -8,6 +8,7 @@ const sessions = new Map<number, Shard>()
 parentPort?.on('message', (msg: ShardRequest) => {
   if (msg.op === 'load') { sessions.set(msg.sid, new Shard(msg.rels)); return }
   if (msg.op === 'drop') { sessions.delete(msg.sid); return }
+  if (msg.op === 'rest') { for (const s of sessions.values()) s.rest(); return }
   const shard = sessions.get(msg.sid)
   // A newer keystroke is already waiting (or the session is gone): the answer would be thrown away.
   if (!shard || Atomics.load(latest, 0) !== msg.seq) { parentPort!.postMessage({ job: msg.job, stale: true } satisfies ShardReply); return }

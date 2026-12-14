@@ -1,15 +1,19 @@
-// Quick Open (Ctrl+P), the renderer side: the palette's box without `>`. The files of the current project, that is the
-// project that contains the focused pane's folder, else that folder itself, else the explorer's current project (F8: the
-// scope is named in the field's placeholder). Main lists and ranks them with VS Code's scorer (app/main/file-index.ts), the recently opened ones on top, as
-// VS Code shows "recently opened" above "file results". `file:42` / `file:42:7` opens at the line and column.
+// Quick Open (Ctrl+P), the renderer side: the palette's box without `>`. Two parts: the files of the active project (the
+// project that contains the focused pane's folder, else that folder itself, else the explorer's current project) come
+// first, with the recently opened ones on top as VS Code shows "recently opened" above "file results"; then, later and
+// under "em outros projetos", the best files of every other project, each tagged with its project. Main lists and
+// ranks them with VS Code's scorer (app/main/file-index.ts). A pasted path is found in whichever project has it.
+// `file:42` / `file:42:7` opens at the line and column. A file opens from its own project's folder.
 // Enter opens in the focused pane's tab group (a tab already showing the file is focused, not duplicated), Ctrl+Enter
 // beside it; what a file opens as is the core's (app/renderer/file-open.ts) and the openers' (the note's).
 // The history of opened files lives in the renderer's localStorage (a UI convenience, like the palette's recents; under
-// TETHER_HOME/electron), one list for every root: each root shows the entries under it.
+// TETHER_HOME/electron), one list for every root: each root shows the entries under it. The composition (sections,
+// texts, the root of a path) is pure and lives in everywhere.ts.
 import { icon, ICON_NAMES, type IconName } from '../../app/renderer/icons.ts'
 import type { OpenFileOptions } from '../../app/renderer/file-open.ts'
 import { rangeRuns } from '../../app/renderer/word-filter.ts'
-import { failedResult, fileIcon, type LineColumn, listFailureText, parseLineSuffix, pushHistory, type ProjectRef, type QuickOpenItem, type QuickOpenResult, readHistory } from '../../app/shared/quick-open.ts'
+import { emptyTextOf, otherProjects, type OthersState, placeholderText, rootOfPath, sectionsOf, wantsOthers } from './everywhere.ts'
+import { failedResult, fileIcon, type LineColumn, parseLineSuffix, pushHistory, type ProjectRef, type QuickOpenItem, type QuickOpenResult, readHistory } from '../../app/shared/quick-open.ts'
 
 const HISTORY_KEY = 'tether.quickOpen.history'
 const ICON_SET = new Set<string>(ICON_NAMES)
@@ -27,9 +31,12 @@ export interface QuickOpenHost {
   scope(): QuickOpenScope
   /** The main side of the extension (extensions/quick-open/ipc.ts); `root` is the folder to list (undefined: the notes folder). */
   search(root: string | undefined, query: string, recent: string[], projects: ProjectRef[]): Promise<QuickOpenResult | null>
+  /** The other projects' files for the query (ranked together, each with its `project`); null when a newer call replaced it. */
+  searchOthers(root: string | undefined, query: string, projects: ProjectRef[]): Promise<QuickOpenResult | null>
   /** The known projects (the explorer's folders): a pasted path is also looked for in each. */
   projects(): ProjectRef[]
-  refresh(root: string | undefined): void
+  /** The box opened: `projects` are the known ones, whose lists main refreshes in the background. */
+  refresh(root: string | undefined, projects: ProjectRef[]): void
   end(): void
   /** Opens a file the way the core does (inspect, an opener, the system's program). */
   openFile(path: string, opts: OpenFileOptions): Promise<void>
@@ -39,11 +46,10 @@ export interface QuickOpenSearch {
   result: QuickOpenResult
   position: LineColumn | undefined
   query: string
-}
-
-function samePath(a: string, b: string): boolean {
-  const norm = (p: string): string => p.replace(/[\\/]+$/, '').replace(/\\/g, '/')
-  return caseSensitivePaths() ? norm(a) === norm(b) : norm(a).toLowerCase() === norm(b).toLowerCase()
+  /** The pane's folder the search started from (what main takes as the active root). */
+  cwd: string | undefined
+  /** The other projects, the answer of their part and its failure: captured per search, never shared between two. */
+  others: OthersState
 }
 
 function caseSensitivePaths(): boolean {
@@ -67,10 +73,17 @@ export class QuickOpen {
     try { localStorage.setItem(HISTORY_KEY, JSON.stringify(pushHistory(this.history(), path, caseSensitivePaths()))) } catch { /* storage unavailable: no history */ }
   }
 
-  /** The box opened in this mode: main starts a search session (lists the root now). */
+  private othersNow(root: string | undefined): ProjectRef[] {
+    return otherProjects(root, this.host.projects(), caseSensitivePaths())
+  }
+
+  /** The box opened in this mode: main starts a search session (lists the root now, and the other projects in the background). */
   begin(): void {
     // Best effort: whatever fails here fails the search too, which says why in the box.
-    try { this.host.refresh(this.host.scope().root) } catch (err) { console.error('quick open:', err) }
+    try {
+      const root = this.host.scope().root
+      this.host.refresh(root, this.host.projects())
+    } catch (err) { console.error('quick open:', err) }
   }
 
   /** The box closed: main drops the session's list and cache. */
@@ -82,49 +95,58 @@ export class QuickOpen {
   async search(text: string): Promise<QuickOpenSearch | null> {
     const { query, position } = parseLineSuffix(text)
     const cwd = this.host.scope().root
+    const projects = this.host.projects()
     let result: QuickOpenResult | null
     try {
-      result = await this.host.search(cwd, query, this.history(), this.host.projects())
+      result = await this.host.search(cwd, query, this.history(), projects)
     } catch (err) {
       console.error('quick open:', err)
       result = failedResult(cwd ?? '', err instanceof Error ? err.message : String(err))
     }
     if (!result) return null
-    this.last = { result, position, query }
+    this.last = { result, position, query, cwd, others: { projects: otherProjects(cwd, projects, caseSensitivePaths()) } }
     return this.last
+  }
+
+  /** Whether the search can still ask for the other projects (the first part's answer has no error and there are some). */
+  canMore(s: QuickOpenSearch): boolean {
+    return s.others.answer === undefined && s.others.failure === undefined && wantsOthers(s.query, s.others.projects, s.result)
+  }
+
+  /**
+   * The later part of `s`: the first part plus the other projects' files, as a new search value. Null when a newer
+   * search replaced this one. A failure leaves the first part as it is: the same search comes back with `failure`
+   * only when the first part has no rows (its empty text then says why); with rows it is null.
+   */
+  async more(s: QuickOpenSearch): Promise<QuickOpenSearch | null> {
+    let answer: QuickOpenResult | null
+    try {
+      answer = await this.host.searchOthers(s.cwd, s.query, s.others.projects)
+    } catch (err) {
+      console.error('quick open:', err)
+      const rows = sectionsOf(s.result, s.query, undefined, caseSensitivePaths()).length > 0
+      return rows ? null : { ...s, others: { ...s.others, failure: err instanceof Error ? err.message : String(err) } }
+    }
+    if (!answer) return null
+    const composed: QuickOpenSearch = { ...s, others: { ...s.others, answer } }
+    if (this.last === s) this.last = composed
+    return composed
   }
 
   /** The field's placeholder: it names the scope, so the person knows where the search looks. */
   placeholder(): string {
-    const { kind, name } = this.host.scope()
-    const where = kind === 'project' ? ` no projeto ${name}` : kind === 'folder' ? ` em ${name}` : ''
-    return `Procurar arquivo${where} pelo nome (arquivo:linha vai à linha); > procura comandos`
-  }
-
-  /** "em <folder>", or "no projeto <name>" when the root searched is the current project's. */
-  private inWhere(root: string): string {
     const scope = this.host.scope()
-    return scope.kind === 'project' && scope.root !== undefined && samePath(scope.root, root) ? `no projeto ${scope.name}` : `em ${root}`
+    return placeholderText(scope, this.othersNow(scope.root).length > 0)
   }
 
-  /** The rows for a search, under the two separators; returns how many items there are. */
+  /** The rows for a search, under their separators; returns how many items there are. */
   render(list: HTMLUListElement, s: QuickOpenSearch, idBase: string): number {
-    const { recent, files, direct } = s.result
     let i = 0
-    if (direct && direct.length > 0) {
-      // A pasted path that exists (in the root or in any project): first, whether or not the list would have shown it.
-      const sep = document.createElement('li'); sep.className = 'pal-sep'; sep.setAttribute('role', 'presentation'); sep.textContent = 'caminho'
+    for (const section of sectionsOf(s.result, s.query, s.others.answer, caseSensitivePaths())) {
+      const sep = document.createElement('li'); sep.className = 'pal-sep'; sep.setAttribute('role', 'presentation'); sep.textContent = section.label
       list.append(sep)
-      for (const item of direct) list.append(this.row(item, 'file', `${idBase}-${i++}`))
+      for (const item of section.items) list.append(this.row(item, section.kind, `${idBase}-${i++}`))
     }
-    const section = (label: string, items: QuickOpenItem[], kind: 'recent' | 'file'): void => {
-      if (items.length === 0) return
-      const sep = document.createElement('li'); sep.className = 'pal-sep'; sep.setAttribute('role', 'presentation'); sep.textContent = label
-      list.append(sep)
-      for (const item of items) list.append(this.row(item, kind, `${idBase}-${i++}`))
-    }
-    section('abertos recentemente', recent, 'recent')
-    if (s.query.trim() !== '') section(recent.length ? 'resultados de arquivo' : 'arquivos', files, 'file')
     return i
   }
 
@@ -162,19 +184,15 @@ export class QuickOpen {
   /** The text under the list when nothing matched (or nothing was opened yet). */
   emptyText(s: QuickOpenSearch | undefined): string {
     if (!s) return 'Procurando arquivos…'
-    const where = s.result.root
-    if (s.result.error !== undefined) return `Não consegui listar os arquivos${where ? ` de ${where}` : ''}: ${listFailureText(s.result.error)}`
-    if (s.query.trim() === '') return `Digite para procurar arquivos ${this.inWhere(where)}. Digite > para procurar um comando.`
-    if (s.result.pending && s.result.total === 0) return `Listando os arquivos de ${where}…`
-    return `Nenhum arquivo para “${s.query.trim()}” ${this.inWhere(where)}.`
+    return emptyTextOf({ scope: this.host.scope(), first: s.result, query: s.query, others: s.others, caseSensitive: caseSensitivePaths() })
   }
 
   /** Opens the file of a row. */
   async open(path: string, side: boolean): Promise<void> {
     const position = this.last?.position
     // A row from another project reaches the file from that project's folder (the note remembers it as its Ctrl+P root).
-    const project = this.last?.result.direct?.find(d => d.project && samePath(d.path, path))?.project
-    await this.host.openFile(path, { side, root: project?.path ?? this.last?.result.root ?? '', ...(position ? { position } : {}) })
+    const root = this.last ? rootOfPath(path, this.last.result, this.last.others.answer, caseSensitivePaths()) : ''
+    await this.host.openFile(path, { side, root, ...(position ? { position } : {}) })
   }
 }
 
