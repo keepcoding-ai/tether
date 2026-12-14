@@ -7,7 +7,8 @@ import { readFile, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { ExtensionManifest } from '../../extensions/types.ts'
-import { manifestOf, registeredManifest } from '../../app/shared/ext-manifest.ts'
+import { productPaneIdentities } from '../../app/shared/ext-catalog.ts'
+import { manifestOf, problemsText, productClashes, registeredManifest } from '../../app/shared/ext-manifest.ts'
 import { HOST_FILE, type Blockable } from '../../app/shared/external-ext.ts'
 import { EXTENSIONS_DIR, INSTALLED_FILE, MANIFEST_FILE, parseInstalled, type ExtensionFailure, type InstalledEntry } from '../../app/shared/installed-extensions.ts'
 
@@ -75,9 +76,11 @@ export async function readInstalledExtensions(home: string, taken: Iterable<stri
     const { entries, failed, removed } = parseInstalled(text)
     const root = await realpath(base)
     const ids = new Set(taken)
+    const product = productPaneIdentities()
     const own = entries.filter(entry => {
-      if (!ids.has(entry.id)) return true
-      failed.push({ id: entry.id, error: 'este id já é de uma extensão do Tether', displayName: entry.displayName })
+      const clash = ids.has(entry.id) ? [] : productClashes({ id: entry.id, contributes: { paneTypes: entry.paneTypes } }, product)
+      if (!ids.has(entry.id) && !clash.length) return true
+      failed.push({ id: entry.id, error: clash.length ? `usa o que já é de uma guia do Tether (${problemsText(clash)})` : 'este id já é de uma extensão do Tether', displayName: entry.displayName })
       return false
     })
     const extensions = await Promise.all(own.map(async (entry): Promise<InstalledExtension> => {

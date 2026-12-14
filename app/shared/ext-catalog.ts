@@ -3,6 +3,7 @@
 // A process that adds none (the CLI) has the product's alone.
 import { manifests } from '../../extensions/index.manifests.ts'
 import type { ExtensionManifest } from '../../extensions/types.ts'
+import type { PaneIdentity } from './installed-extensions.ts'
 
 const added: ExtensionManifest[] = []
 
@@ -11,3 +12,8 @@ export function addToCatalog(list: readonly ExtensionManifest[]): void { added.p
 
 /** Every extension this process knows, on or off. */
 export function extensionCatalog(): readonly ExtensionManifest[] { return added.length ? [...manifests, ...added] : manifests }
+
+/** The identity of every pane of the product's extensions alone (not the added ones): the names an extension from outside may not take. */
+export function productPaneIdentities(): PaneIdentity[] {
+  return manifests.flatMap(m => (m.contributes?.paneTypes ?? []).map(({ id, idPrefix, component, tabComponent }) => ({ id, idPrefix, component, tabComponent })))
+}

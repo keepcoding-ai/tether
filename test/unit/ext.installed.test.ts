@@ -170,3 +170,38 @@ function copyVariant(from: string, to: string): void {
   mkdirSync(to)
   for (const f of ['manifest.json', 'main.js']) copyFileSync(join(from, f), join(to, f))
 }
+
+describe('names Windows keeps, and names the product uses', () => {
+  test('a reserved name is no id and no part of a path, in any case, with or without an extension', () => {
+    for (const id of ['con', 'prn', 'aux', 'nul', 'com0', 'com1', 'com9', 'lpt0', 'lpt9']) assert.ok(!isExternalId(id), id)
+    for (const id of ['console', 'nullable', 'com10', 'con-x', 'lpt']) assert.ok(isExternalId(id), id)
+    for (const p of ['con', 'CON', 'nul.txt', 'NUL .js', 'a/Aux/b.js', 'lib/com1.tar.gz', 'com\u00b9', 'LPT\u00b2.x', 'COM\u00b3', 'conin$', 'CONOUT$.log', 'lpt0', 'com5.', 'prn  .a']) assert.ok(!isFilePath(p), p)
+    for (const p of ['console.js', 'nullable.js', 'com10.js', 'lib/aux-a/b.js', 'xcon', 'con-a.js', 'lpt.js', 'a.nul', 'com\u2074']) assert.ok(isFilePath(p), p)
+  })
+
+  test('the registry says which part of a path is reserved', () => {
+    const entry = { id: 'ok', version: '1', displayName: 'Ok', hosts: ['main'], paneTypes: [], digest: 'b'.repeat(16), source: 'C:/x', installedAt: '', files: { 'lib/NUL.txt': SUM } }
+    const [failed] = parseInstalled(JSON.stringify({ v: 1, extensions: [entry] })).failed
+    assert.equal(failed!.error, 'caminho recusado: lib/NUL.txt ("NUL.txt" é um nome reservado do Windows)')
+  })
+
+  test('on loading, an extension whose id or panes the product uses is left out with the cause, and the others stay', async () => {
+    const pane = (t: Record<string, string>) => ({ id: 'quick', idPrefix: 'quick:', component: 'quick', tabComponent: 'quick-tab', remote: 'pc-only', ...t })
+    const home = newHome()
+    installExternal(home, variant({ id: 'quick', contributes: { paneTypes: [pane({ idPrefix: 'quick-actions:' })] } }))
+    installExternal(home, variant({ id: 'terminal' }))
+    installExternal(home, variant({ id: 'fine', contributes: { paneTypes: [{ ...pane({ id: 'fine', idPrefix: 'fine:', component: 'fine', tabComponent: 'fine-tab' }) }] } }))
+    const r = await readInstalledExtensions(home, ['note'])
+    assert.deepEqual(r.extensions.map(x => x.manifest.id), ['fine'])
+    assert.deepEqual(r.failed.map(f => f.id).sort(), ['quick', 'terminal'])
+    assert.match(r.failed.find(f => f.id === 'quick')!.error, /"quick-actions:" já é de uma guia do Tether/)
+    assert.match(r.failed.find(f => f.id === 'terminal')!.error, /"terminal" já é nome de uma guia do Tether/)
+  })
+
+  test('the panes an older build declared are not read against the product: they only keep their place', async () => {
+    const home = newHome()
+    installExternal(home, variant({ id: 'fine' }), e => ({ ...e, formerPanes: [{ id: 'fine-old', idPrefix: 'fine-old:', component: 'fine-old', tabComponent: 'fine-old-tab' }] }))
+    const r = await readInstalledExtensions(home, ['note'])
+    assert.deepEqual([r.failed, r.extensions.length, r.extensions[0]!.former?.contributes?.paneTypes?.length], [[], 1, 1])
+  })
+})

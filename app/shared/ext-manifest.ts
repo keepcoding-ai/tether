@@ -5,7 +5,7 @@
 // nobody has is not a problem: it draws the default (app/renderer/icons.ts). Pure.
 import type { ExtensionManifest, KeyScope, PaneTypeContribution, RemoteUse } from '../../extensions/types.ts'
 import { HOSTS } from '../../extensions/types.ts'
-import { isExternalId, isHosts, isPlainObject, paneIdentityProblem, type InstalledEntry } from './installed-extensions.ts'
+import { CORE_PANE_NAMES, idProblemText, isExternalId, isHosts, isPlainObject, paneIdentityProblem, type InstalledEntry, type PaneIdentity } from './installed-extensions.ts'
 import { isValidSetting, type SettingSchema } from './vscode-configuration-registry.ts'
 import { deserialize } from './vscode-contextkey.ts'
 
@@ -100,7 +100,7 @@ export function manifestProblems(data: unknown): ManifestProblem[] {
   const add = (field: string, cause: string | undefined): void => { if (cause !== undefined) out.push({ field, cause }) }
 
   const id = isExternalId(data.id) ? data.id : undefined
-  if (id === undefined) add('id', 'use letras minúsculas sem acento, números e hífen, começando por letra')
+  if (id === undefined) add('id', idProblemText(data.id))
   for (const k of ['version', 'displayName'] as const) add(k, text(data[k]))
   add('description', optional(text)(data.description))
   if (!isHosts(data.hosts)) add('hosts', `precisa ser uma lista com ${HOSTS.map(h => `"${h}"`).join(', ')}`)
@@ -185,6 +185,37 @@ export function manifestProblems(data: unknown): ManifestProblem[] {
       unique(choices, 'id')
     }
   }
+  return out
+}
+
+/**
+ * What of a manifest (or of the registry's copy of one: its `id` and `contributes.paneTypes`) the product already uses: the names
+ * of its core's panes and the identity (id, prefix, component, tab) of the panes of its extensions, `product`. A prefix that
+ * would take in the other's panes counts as the same. Fields that do not hold their shape are not read (manifestProblems says).
+ */
+export function productClashes(data: unknown, product: readonly PaneIdentity[]): ManifestProblem[] {
+  if (!isPlainObject(data)) return []
+  const names = new Set<string>(CORE_PANE_NAMES)
+  const prefixes: string[] = []
+  for (const t of product) {
+    for (const v of [t.id, t.component, t.tabComponent]) names.add(v)
+    if (t.idPrefix !== '') { prefixes.push(t.idPrefix); names.add(t.idPrefix.replace(/:$/, '')) }
+  }
+  const out: ManifestProblem[] = []
+  if (typeof data.id === 'string' && names.has(data.id)) out.push({ field: 'id', cause: `"${data.id}" já é nome de uma guia do Tether: escolha outro` })
+  const c = data.contributes
+  const types = isPlainObject(c) && Array.isArray(c.paneTypes) ? c.paneTypes : []
+  types.forEach((t: unknown, i) => {
+    if (!isPlainObject(t)) return
+    for (const field of ['id', 'component', 'tabComponent'] as const) {
+      const v = t[field]
+      if (typeof v === 'string' && names.has(v)) out.push({ field: `contributes.paneTypes[${i}].${field}`, cause: `"${v}" já é de uma guia do Tether: escolha outro` })
+    }
+    const prefix = t.idPrefix
+    if (typeof prefix !== 'string' || prefix === '') return
+    const other = prefixes.find(q => q.startsWith(prefix) || prefix.startsWith(q)) ?? (names.has(prefix.replace(/:$/, '')) ? prefix : undefined)
+    if (other !== undefined) out.push({ field: `contributes.paneTypes[${i}].idPrefix`, cause: other === prefix ? `"${prefix}" já é de uma guia do Tether: escolha outro` : `"${prefix}" tomaria as guias que começam por "${other}", que são do Tether: escolha outro` })
+  })
   return out
 }
 

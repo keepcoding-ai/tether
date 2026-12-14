@@ -63,10 +63,37 @@ const SHA256 = /^[a-f0-9]{64}$/
 /** What a name of a relative path never has: separators, drive and stream marks, wildcards, controls, a final dot or space (Windows drops it). */
 const BAD_NAME = /[\\/:*?"<>|\u0000-\u001f]|[. ]$/
 
-export const isExternalId = (v: unknown): v is string => typeof v === 'string' && ID.test(v) && !NOT_IDS.includes(v)
+/** The names Windows keeps for devices: a file or folder of one of them, with any extension, cannot be made there. */
+const DEVICE_NAME = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)$/
+
+/** Whether Windows keeps this name (one part of a path) for a device: what comes before the first dot, without the spaces that end it, in any case. */
+export const isReservedName = (name: string): boolean => DEVICE_NAME.test(name.split('.')[0]!.replace(/ +$/, '').toLowerCase())
+
+/** The first part of a relative path (with `/`) that is a reserved name; undefined when there is none. */
+export const reservedPart = (path: string): string | undefined => path.split('/').find(isReservedName)
+
+/** Why a path with a reserved part is refused, as the person reads it (empty when it has none). */
+export const reservedPartText = (path: string): string => {
+  const part = reservedPart(path)
+  return part === undefined ? '' : `"${part}" é um nome reservado do Windows`
+}
+
+export const isExternalId = (v: unknown): v is string => typeof v === 'string' && ID.test(v) && !NOT_IDS.includes(v) && !isReservedName(v)
+
+/** Why `v` is not an id, as the person reads it. */
+export const idProblemText = (v: unknown): string => typeof v === 'string' && ID.test(v) && isReservedName(v)
+  ? `"${v}" é um nome reservado do Windows: escolha outro`
+  : 'use letras minúsculas sem acento, números e hífen, começando por letra'
+
+/**
+ * The names the core's own pane kinds use (app/renderer/core-pane-layouts.ts: id, component, tab and prefix without its colon),
+ * and those of the product's panes that an extension from outside would most likely pick: none of them is its to use. The
+ * panes of every other product extension are read from the catalog (ext-catalog.ts productPaneIdentities).
+ */
+export const CORE_PANE_NAMES: readonly string[] = ['empty', 'empty-tab', 'extensions', 'extensions-tab', 'issue', 'settings', 'slot-tab', 'terminal', 'web']
 export const isDigest = (v: unknown): v is string => typeof v === 'string' && DIGEST.test(v)
 /** A relative path with `/` that stays under its folder by its text alone (`.` and `..` end in a dot). */
-export const isFilePath = (v: string): boolean => v.length > 0 && v.length <= 512 && v.split('/').every(name => name !== '' && !BAD_NAME.test(name))
+export const isFilePath = (v: string): boolean => v.length > 0 && v.length <= 512 && v.split('/').every(name => name !== '' && !BAD_NAME.test(name) && !isReservedName(name))
 
 export const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
@@ -119,7 +146,7 @@ function entryProblem(e: Record<string, unknown>): string | undefined {
   for (const k of ['source', 'installedAt'] as const) if (typeof e[k] !== 'string') return `registro sem ${k}`
   if (!isPlainObject(e.files)) return 'registro sem a lista de arquivos'
   for (const [path, sum] of Object.entries(e.files)) {
-    if (!isFilePath(path)) return `caminho recusado: ${path}`
+    if (!isFilePath(path)) return `caminho recusado: ${path}${reservedPart(path) === undefined ? '' : ` (${reservedPartText(path)})`}`
     if (typeof sum !== 'string' || !SHA256.test(sum)) return `sha256 inválido: ${path}`
   }
   return undefined

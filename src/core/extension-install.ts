@@ -10,10 +10,11 @@ import { copyFile, lstat, mkdir, readdir, readFile, rename, rm } from 'node:fs/p
 import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import type { ExtensionManifest } from '../../extensions/types.ts'
-import { manifestProblems, wholeManifest, type ManifestProblem } from '../../app/shared/ext-manifest.ts'
+import { productPaneIdentities } from '../../app/shared/ext-catalog.ts'
+import { manifestProblems, productClashes, wholeManifest, type ManifestProblem } from '../../app/shared/ext-manifest.ts'
 import { HOST_FILE } from '../../app/shared/external-ext.ts'
 import {
-  EXTENSIONS_DIR, formerPanesOf, INSTALLED_FILE, isDigest, isFilePath, isHosts, isPlainObject, MANIFEST_FILE, readRegistry, registryText, withoutPrevious,
+  EXTENSIONS_DIR, formerPanesOf, INSTALLED_FILE, isDigest, isFilePath, isHosts, isPlainObject, MANIFEST_FILE, readRegistry, registryText, reservedPartText, withoutPrevious,
   type InstalledEntry, type PaneIdentity, type RegistryContent, type RemovedEntry,
 } from '../../app/shared/installed-extensions.ts'
 import type { Executor } from '../exec/executor.ts'
@@ -84,7 +85,7 @@ async function filesIn(root: string): Promise<string[]> {
       if (SKIPPED.includes(e.name.toLowerCase())) continue
       const path = folder === '' ? e.name : `${folder}/${e.name}`
       if (e.isSymbolicLink()) throw new InstallError(`A pasta tem um atalho que leva para outro lugar (${path}). Troque-o pelos arquivos e tente de novo.`)
-      if (!isFilePath(path)) throw new InstallError(`Este nome de arquivo não pode ser instalado: ${path}`)
+      if (!isFilePath(path)) throw new InstallError(`Este nome de arquivo não pode ser instalado: ${path}${reservedPartText(path) ? ` (${reservedPartText(path)})` : ''}`)
       if (e.isDirectory()) folders.push(path)
       else if (e.isFile()) { files.push(path); bytes += (await lstat(join(root, path))).size }
       else throw new InstallError(`${path} não é um arquivo comum.`)
@@ -189,6 +190,8 @@ export class ExtensionFolder {
     try { data = JSON.parse(await readFile(path, 'utf8')) } catch (e) { return wrong(`não é um JSON válido: ${(e as Error).message}`) }
     const problems = manifestProblems(data)
     const m: Record<string, unknown> = isPlainObject(data) ? data : {}
+    // The id of one the product has is told below, as taken.
+    problems.push(...productClashes(data, productPaneIdentities()).filter(p => !(p.field === 'id' && typeof m.id === 'string' && this.deps.taken.has(m.id))))
     if (typeof m.id === 'string') {
       if (this.deps.taken.has(m.id)) problems.push({ field: 'id', cause: `"${m.id}" já é de uma extensão do Tether: escolha outro` })
       else if (as !== undefined && m.id !== as) problems.push({ field: 'id', cause: `esta pasta é de "${m.id}", e a extensão a atualizar é "${as}"` })
